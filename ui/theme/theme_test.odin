@@ -1,0 +1,123 @@
+package theme
+
+import "core:testing"
+import "onaz:canvas"
+
+@(test)
+test_zero_and_nil_invalid :: proc(t: ^testing.T) {
+	th: Theme
+	testing.expect(t, !valid(&th), "zero Theme must be invalid")
+	testing.expect(t, !valid(nil), "nil Theme must be invalid")
+	init(nil)
+	init_dark(nil)
+}
+
+@(test)
+test_init_light_defaults :: proc(t: ^testing.T) {
+	th: Theme
+	init(&th)
+	testing.expect(t, valid(&th), "init defaults must be valid")
+	testing.expect_value(t, th.bg, canvas.Color(0xff_f3_f5_f5))
+	testing.expect_value(t, th.surface, canvas.Color(0xff_ff_ff_ff))
+	testing.expect_value(t, th.text, canvas.Color(0xff_0d_1b_1e))
+	testing.expect_value(t, th.font_size, i32(13))
+	testing.expect_value(t, th.pad, i32(8))
+	testing.expect_value(t, th.gap, i32(8))
+	testing.expect_value(t, th.radius, i32(6))
+	testing.expect_value(t, th.focus_ring_w, i32(2))
+	testing.expect_value(t, th.scrollbar_w, i32(12))
+}
+
+@(test)
+test_init_dark_defaults :: proc(t: ^testing.T) {
+	light, dark: Theme
+	init(&light)
+	init_dark(&dark)
+	testing.expect(t, valid(&dark), "init_dark defaults must be valid")
+	testing.expect(t, dark.bg != light.bg, "dark bg must differ from light")
+	testing.expect(t, dark.text != light.text, "dark text must differ from light")
+	testing.expect(t, dark.accent != light.accent, "dark accent must differ")
+	testing.expect_value(t, dark.font_size, light.font_size)
+	testing.expect_value(t, dark.pad, light.pad)
+	testing.expect_value(t, dark.gap, light.gap)
+	testing.expect_value(t, dark.radius, light.radius)
+	testing.expect_value(t, dark.focus_ring_w, light.focus_ring_w)
+	testing.expect_value(t, dark.scrollbar_w, light.scrollbar_w)
+}
+
+@(test)
+test_init_overwrites :: proc(t: ^testing.T) {
+	th: Theme
+	init_dark(&th)
+	th.font_size = 999
+	init(&th)
+	testing.expect(t, valid(&th), "re-init must restore valid light defaults")
+	testing.expect_value(t, th.bg, canvas.Color(0xff_f3_f5_f5))
+}
+
+@(test)
+test_metric_bounds :: proc(t: ^testing.T) {
+	bad: Theme
+	init(&bad)
+	bad.font_size = 7
+	testing.expect(t, !valid(&bad), "font_size below 8 must be invalid")
+	init(&bad)
+	bad.font_size = 129
+	testing.expect(t, !valid(&bad), "font_size above 128 must be invalid")
+	init(&bad)
+	bad.pad = -1
+	testing.expect(t, !valid(&bad), "negative pad must be invalid")
+	init(&bad)
+	bad.pad = 129
+	testing.expect(t, !valid(&bad), "pad above 128 must be invalid")
+	init(&bad)
+	bad.gap = -1
+	testing.expect(t, !valid(&bad), "negative gap must be invalid")
+	init(&bad)
+	bad.radius = 65
+	testing.expect(t, !valid(&bad), "radius above 64 must be invalid")
+	init(&bad)
+	bad.focus_ring_w = 0
+	testing.expect(t, !valid(&bad), "zero focus ring must be invalid")
+	init(&bad)
+	bad.focus_ring_w = 17
+	testing.expect(t, !valid(&bad), "focus ring above 16 must be invalid")
+	init(&bad)
+	bad.scrollbar_w = 0
+	testing.expect(t, !valid(&bad), "zero scrollbar width must be invalid")
+	init(&bad)
+	bad.scrollbar_w = 65
+	testing.expect(t, !valid(&bad), "scrollbar width above 64 must be invalid")
+}
+
+@(test)
+test_metric_boundary_edges_valid :: proc(t: ^testing.T) {
+	th: Theme
+	init(&th)
+	th.font_size = 8
+	th.pad = 0
+	th.gap = 128
+	th.radius = 0
+	th.focus_ring_w = 1
+	th.scrollbar_w = 1
+	testing.expect(t, valid(&th), "lower metric edges must be valid")
+	th.font_size = 128
+	th.radius = 64
+	th.focus_ring_w = 16
+	th.scrollbar_w = 64
+	testing.expect(t, valid(&th), "upper metric edges must be valid")
+}
+
+@(test)
+test_color_validity :: proc(t: ^testing.T) {
+	th: Theme
+	init(&th)
+	th.hover = canvas.Color(0)
+	testing.expect(t, !valid(&th), "transparent colour must be invalid")
+	init(&th)
+	th.text = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied colour must be invalid")
+	init(&th)
+	th.border = canvas.rgba(0x0d, 0x1b, 0x1e, 0x26)
+	testing.expect(t, valid(&th), "premultiplied translucent colour must be valid")
+}
