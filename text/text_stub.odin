@@ -1,0 +1,84 @@
+#+build !linux
+package text
+
+import "onaz:canvas"
+
+// Text_Error and Error are declared in text_error.odin (portable).
+// Glyph cache key (mirrors the Linux engine layout for callers).
+Glyph_Key :: struct {
+	font: int,
+	id:   u32,
+	px:   i32,
+}
+// Glyph describes cached pixels (unused on this platform).
+Glyph :: struct {
+	left, top, w, h: i32,
+	color:           bool,
+	offset:          int,
+}
+// Shaped_Glyph records a glyph and its run position.
+Shaped_Glyph :: struct {
+	font:                        int,
+	id, cluster:                 u32,
+	advance, x_offset, y_offset: i32,
+}
+// Engine is the unsupported-platform stub; the zero value is valid.
+Engine :: struct {
+	loaded: bool,
+	bold:   bool,
+	px:     i32,
+}
+
+// load always fails on this platform.
+@(require_results)
+load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
+	_ = allocator
+	e^ = {}
+	return Text_Error.Unsupported
+}
+
+// load_bold always fails on this platform.
+@(require_results)
+load_bold :: proc(e: ^Engine, allocator := context.allocator) -> Error {
+	return load(e, allocator)
+}
+
+// unload resets the stub engine.
+unload :: proc(e: ^Engine) {
+	e^ = {}
+}
+
+// set_pixel_size always fails on this platform.
+@(require_results)
+set_pixel_size :: proc(e: ^Engine, px: i32) -> Error {
+	_ = e
+	_ = px
+	return Text_Error.Unsupported
+}
+
+// metrics returns zeroes on this platform.
+metrics :: proc(e: ^Engine) -> (ascent, descent, line_height: i32) {
+	_ = e
+	return
+}
+
+// measure always fails on this platform.
+@(require_results)
+measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {
+	_ = e
+	_ = text
+	return 0, Text_Error.Unsupported
+}
+
+// draw always fails on this platform.
+@(require_results)
+draw :: proc(e: ^Engine, c: ^canvas.Canvas, x, baseline: i32, text: string, color: canvas.Color, max_width: i32) -> (width: i32, err: Error) {
+	_ = e
+	_ = c
+	_ = x
+	_ = baseline
+	_ = text
+	_ = color
+	_ = max_width
+	return 0, Text_Error.Unsupported
+}

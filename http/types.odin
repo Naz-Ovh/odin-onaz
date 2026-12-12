@@ -1,0 +1,263 @@
+package http
+
+// A reusable HTTP/1.1 client package: one TCP or TLS 1.3 connection that
+// sends requests, reads response heads and streams bodies. No decompression,
+// cookies, proxies or redirect following live here; the caller decides those.
+
+import "base:runtime"
+import "core:crypto/tls"
+import "core:net"
+import "core:strings"
+
+// Method is an HTTP request method. Unknown methods are not representable;
+// add one to this enum when a caller needs it.
+Method :: enum {
+	GET,
+	HEAD,
+	POST,
+	PUT,
+	PATCH,
+	DELETE,
+	OPTIONS,
+	TRACE,
+	CONNECT,
+}
+
+method_string :: proc "contextless" (method: Method) -> string {
+	switch method {
+	case .GET:
+		return "GET"
+	case .HEAD:
+		return "HEAD"
+	case .POST:
+		return "POST"
+	case .PUT:
+		return "PUT"
+	case .PATCH:
+		return "PATCH"
+	case .DELETE:
+		return "DELETE"
+	case .OPTIONS:
+		return "OPTIONS"
+	case .TRACE:
+		return "TRACE"
+	case .CONNECT:
+		return "CONNECT"
+	}
+	return "GET"
+}
+
+// Header is one HTTP field. Values are trimmed of surrounding whitespace
+// when parsed; writers emit them verbatim.
+Header :: struct {
+	name:  string,
+	value: string,
+}
+
+// Byte_Range is an inclusive HTTP byte range: `Range: bytes=start-end`, or
+// `bytes=start-` when end is nil.
+Byte_Range :: struct {
+	start: u64,
+	end:   Maybe(u64),
+}
+
+// Request is one HTTP request. Headers are written in the given order after
+// Host; Range, Connection and Content-Length lines are generated from the
+// other fields and must not be supplied as headers. Userinfo in url is
+// parsed out (see parse_url) and never written; build an Authorization
+// header from it when needed.
+Request :: struct {
+	method:  Method,
+	url:     string,
+	headers: []Header,
+	range:   Maybe(Byte_Range),
+	body:    []u8,
+}
+
+// Content_Range is a parsed Content-Range header. start and end are nil for
+// the unsatisfied form `bytes */total`; total is nil for `*`.
+Content_Range :: struct {
+	start: Maybe(u64),
+	end:   Maybe(u64),
+	total: Maybe(u64),
+}
+
+// Response is one parsed response head. Its strings and slice are allocated
+// with the allocator given to read_head and freed with free_response.
+Response :: struct {
+	status:         u16,
+	reason:         string,
+	headers:        []Header,
+	content_length: Maybe(u64),
+	chunked:        bool,
+	keep_alive:     bool,
+	content_range:  Maybe(Content_Range),
+}
+
+// free_response releases everything read_head allocated for resp.
+free_response :: proc(resp: Response, allocator := context.allocator) {
+	for header in resp.headers {
+		if len(header.name) > 0 {
+			delete(header.name, allocator)
+		}
+		if len(header.value) > 0 {
+			delete(header.value, allocator)
+		}
+	}
+	if len(resp.headers) > 0 {
+		delete(resp.headers, allocator)
+	}
+	if len(resp.reason) > 0 {
+		delete(resp.reason, allocator)
+	}
+}
+
+// header_value returns the first value for name (case-insensitive), or nil.
+header_value :: proc(resp: Response, name: string) -> Maybe(string) {
+	for header in resp.headers {
+		if eq_ignore_case(header.name, name) {
+			return header.value
+		}
+	}
+	return nil
+}
+
+// header returns the first value for name, or "" when absent.
+header :: proc(resp: Response, name: string) -> string {
+	value := header_value(resp, name)
+	if value == nil {
+		return ""
+	}
+	return value.(string)
+}
+
+// Http_Error describes failures detected by this package itself. Transport
+// and allocator failures arrive as their own union members in Error.
+Http_Error :: enum {
+	None,
+	Bad_Url,
+	Unsupported_Scheme,
+	Bad_Status_Line,
+	Bad_Header,
+	Head_Too_Large,
+	Too_Many_Headers,
+	Bad_Content_Length,
+	Bad_Content_Range,
+	Bad_Chunk_Size,
+	Unexpected_Eof,
+	Closed,
+	Bad_State,
+	Timed_Out,
+}
+
+// Error is the package error union: its own errors, net errors, tls errors
+// (a TLS 1.2-only server fails here during the handshake), and allocation
+// failures.
+Error :: union #shared_nil {
+	Http_Error,
+	net.Network_Error,
+	tls.Error,
+	runtime.Allocator_Error,
+}
+
+lower_byte :: proc "contextless" (c: byte) -> byte {
+	if c >= 'A' && c <= 'Z' {
+		return c + ('a' - 'A')
+	}
+	return c
+}
+
+eq_ignore_case :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i in 0 ..< len(a) {
+		if lower_byte(a[i]) != lower_byte(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+has_prefix_ignore_case :: proc "contextless" (s, prefix: string) -> bool {
+	if len(s) < len(prefix) {
+		return false
+	}
+	return eq_ignore_case(s[:len(prefix)], prefix)
+}
+
+// trim_ows trims HTTP optional whitespace (space and tab) from both ends.
+trim_ows :: proc "contextless" (s: string) -> string {
+	start := 0
+	end := len(s)
+	for start < end && (s[start] == ' ' || s[start] == '\t') {
+		start += 1
+	}
+	for end > start && (s[end - 1] == ' ' || s[end - 1] == '\t') {
+		end -= 1
+	}
+	return s[start:end]
+}
+
+// parse_u64_decimal parses a strict unsigned decimal: digits only, no sign,
+// no spaces. It reports false on any malformed digit or overflow.
+parse_u64_decimal :: proc "contextless" (s: string) -> (value: u64, ok: bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		digit := u64(c - '0')
+		if value > (max(u64) - digit) / 10 {
+			return 0, false
+		}
+		value = value * 10 + digit
+	}
+	return value, true
+}
+
+// parse_u64_hex parses a strict unsigned hexadecimal (chunk sizes).
+parse_u64_hex :: proc "contextless" (s: string) -> (value: u64, ok: bool) {
+	if len(s) == 0 {
+		return 0, false
+	}
+	for i in 0 ..< len(s) {
+		c := s[i]
+		digit: u64
+		switch {
+		case c >= '0' && c <= '9':
+			digit = u64(c - '0')
+		case c >= 'a' && c <= 'f':
+			digit = u64(c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			digit = u64(c - 'A' + 10)
+		case:
+			return 0, false
+		}
+		if value > (max(u64) - digit) / 16 {
+			return 0, false
+		}
+		value = value * 16 + digit
+	}
+	return value, true
+}
+
+write_u64_to_builder :: proc(b: ^strings.Builder, value: u64) {
+	digits: [20]byte
+	n := 0
+	v := value
+	for {
+		digits[n] = byte('0' + v % 10)
+		n += 1
+		v /= 10
+		if v == 0 {
+			break
+		}
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		strings.write_byte(b, digits[i])
+	}
+}
