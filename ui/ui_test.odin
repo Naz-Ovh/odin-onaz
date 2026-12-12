@@ -63,6 +63,16 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 	r.pixels = make([]u32, px)
 	r.fake.char_w = 6
 	theme.init(&r.theme)
+	// Fixture pin: layout tests assert exact rects derived from
+	// the original metrics, so pin them explicitly here instead
+	// of weakening assertions when shipped defaults change.
+	// Tests for the shipped defaults re-init (theme.init) afresh.
+	r.theme.font_size = 13
+	r.theme.pad = 8
+	r.theme.gap = 8
+	r.theme.radius = 6
+	r.theme.focus_ring_w = 2
+	r.theme.scrollbar_w = 12
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
 		damage = r.dmg, theme = &r.theme,

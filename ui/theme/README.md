@@ -17,7 +17,13 @@ accent preferences and applies overrides after `init`.
   accent_text, border, hover, pressed, focus, selection, track,
   thumb, disabled` as premultiplied `canvas.Color`; size fields
   `font_size, pad, gap, radius, focus_ring_w, scrollbar_w` as `i32`
-  logical pixels. No widget hard-codes a colour or size.
+  logical pixels. No widget hard-codes a colour or size. Two
+  optional colour fields are appended at the end:
+  `border_bottom` (crisp 1px border's darker bottom tone) and
+  `disabled_bg` (disabled fill, distinct from the disabled ink);
+  zero means unset and paint falls back to `border`/`surface`. `valid`
+  accepts unset optionals and rejects set-but-invalid ones, so
+  themes built before them stay valid.
 - `init(^Theme)`: fills light defaults, overwriting any previous
   value; nil is a no-op.
 - `init_dark(^Theme)`: same metrics, dark colours; nil is a no-op.
@@ -25,8 +31,14 @@ accent preferences and applies overrides after `init`.
   premultiplied colour (alpha > 0, channels <= alpha), and metrics
   in bounds: `font_size` 8..128, `pad`/`gap` 0..128, `radius` 0..64,
   `focus_ring_w` 1..16, `scrollbar_w` 1..64. The zero `Theme` is
-  invalid. Palette values are adapted from the app theme in
-  `src/ui/theme.odin` (light/dark token values only, no microui types).
+  invalid. Built-in defaults are the one shared Precision Compact
+  skin for light and dark: `font_size` 13, `pad` 8 (leaves use
+  half, 4px, vertically), default spacing `gap` 6, near-square
+  `radius` 2. Accent is deep emerald `#087B47` with white ink in
+  light and bright green `#49D68B` with dark ink in dark; focus,
+  selection, progress and the checked box derive from `accent`/`focus`
+  so a host override recolours every accent use. All tokens stay
+  caller-overridable after `init`/`init_dark`.
 
 ## Browser (js_wasm32) builds
 

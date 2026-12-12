@@ -85,6 +85,16 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 	return nil
 }
 
+// nominal_h raises a leaf height to the 24 logical px nominal
+// control height (scaled with the frame); taller fonts/lines win.
+nominal_h :: proc(ctx: ^Context, n: ^Node) {
+	h := scale_px(ctx, 24)
+	if n.pref_h < h {
+		n.pref_h = h
+	}
+	n.min_h = n.pref_h
+}
+
 // measure_node computes min/preferred sizes bottom-up on staged links.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
@@ -100,7 +110,15 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Label:
 		return leaf_sizes(ctx, n, n.s_text, false, true)
 	case .Button:
-		return leaf_sizes(ctx, n, n.s_text, false, false)
+		// Enabled primary buttons paint bold, so measure bold
+		// too (disabled primary paints neutral non-bold); the
+		// nominal control height is 24 logical px (scaled), but
+		// never below the real font line plus vertical insets.
+		if err := leaf_sizes(ctx, n, n.s_text, n.s_primary && !n.s_disabled, false); err != nil {
+			return err
+		}
+		nominal_h(ctx, n)
+		return nil
 	case .Checkbox:
 		style := text_style(ctx, false)
 		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -127,7 +145,11 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		if len(text) == 0 {
 			text = n.s_ph
 		}
-		return leaf_sizes(ctx, n, text, false, false)
+		if err := leaf_sizes(ctx, n, text, false, false); err != nil {
+			return err
+		}
+		nominal_h(ctx, n)
+		return nil
 	}
 	return nil
 }

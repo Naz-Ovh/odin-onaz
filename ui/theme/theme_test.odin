@@ -18,13 +18,20 @@ test_init_light_defaults :: proc(t: ^testing.T) {
 	th: Theme
 	init(&th)
 	testing.expect(t, valid(&th), "init defaults must be valid")
-	testing.expect_value(t, th.bg, canvas.Color(0xff_f3_f5_f5))
+	// Precision Compact light defaults (emerald accent).
+	testing.expect_value(t, th.bg, canvas.Color(0xff_f6_f7_f6))
 	testing.expect_value(t, th.surface, canvas.Color(0xff_ff_ff_ff))
-	testing.expect_value(t, th.text, canvas.Color(0xff_0d_1b_1e))
+	testing.expect_value(t, th.text, canvas.Color(0xff_26_30_3a))
+	testing.expect_value(t, th.accent, canvas.Color(0xff_08_7b_47))
+	testing.expect_value(t, th.accent_text, canvas.Color(0xff_ff_ff_ff))
+	testing.expect_value(t, th.border, canvas.Color(0xff_cd_d3_d9))
+	testing.expect_value(t, th.border_bottom, canvas.Color(0xff_a9_b1_bb))
+	testing.expect_value(t, th.disabled_bg, canvas.Color(0xff_ec_eff1))
+	testing.expect_value(t, th.selection, canvas.rgba(0x08, 0x7b, 0x47, 0x33))
 	testing.expect_value(t, th.font_size, i32(13))
 	testing.expect_value(t, th.pad, i32(8))
-	testing.expect_value(t, th.gap, i32(8))
-	testing.expect_value(t, th.radius, i32(6))
+	testing.expect_value(t, th.gap, i32(6))
+	testing.expect_value(t, th.radius, i32(2))
 	testing.expect_value(t, th.focus_ring_w, i32(2))
 	testing.expect_value(t, th.scrollbar_w, i32(12))
 }
@@ -38,6 +45,11 @@ test_init_dark_defaults :: proc(t: ^testing.T) {
 	testing.expect(t, dark.bg != light.bg, "dark bg must differ from light")
 	testing.expect(t, dark.text != light.text, "dark text must differ from light")
 	testing.expect(t, dark.accent != light.accent, "dark accent must differ")
+	testing.expect_value(t, dark.accent, canvas.Color(0xff_49_d6_8b))
+	testing.expect_value(t, dark.accent_text, canvas.Color(0xff_06_28_1a))
+	testing.expect_value(t, dark.focus, canvas.Color(0xff_49_d6_8b))
+	testing.expect_value(t, dark.border_bottom, canvas.Color(0xff_39_42_4c))
+	testing.expect_value(t, dark.disabled_bg, canvas.Color(0xff_25_2b_32))
 	testing.expect_value(t, dark.font_size, light.font_size)
 	testing.expect_value(t, dark.pad, light.pad)
 	testing.expect_value(t, dark.gap, light.gap)
@@ -53,7 +65,30 @@ test_init_overwrites :: proc(t: ^testing.T) {
 	th.font_size = 999
 	init(&th)
 	testing.expect(t, valid(&th), "re-init must restore valid light defaults")
-	testing.expect_value(t, th.bg, canvas.Color(0xff_f3_f5_f5))
+	testing.expect_value(t, th.bg, canvas.Color(0xff_f6_f7_f6))
+}
+
+@(test)
+test_optional_tones_fallback_valid :: proc(t: ^testing.T) {
+	// Zero border_bottom/disabled_bg means unset (paint falls
+	// back to border/surface) and stays valid; a set but invalid
+	// premultiplied value is rejected.
+	th: Theme
+	init(&th)
+	th.border_bottom = {}
+	th.disabled_bg = {}
+	testing.expect(t, valid(&th), "unset optional tones must stay valid")
+	init(&th)
+	th.border_bottom = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied border_bottom invalid")
+	init(&th)
+	th.disabled_bg = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied disabled_bg invalid")
+	// Caller overrides survive: accent/focus/selection are plain
+	// fields a host may replace after init.
+	init(&th)
+	th.accent = opaque(0x087b47) // same value, must remain valid
+	testing.expect(t, valid(&th), "overridden accent stays valid")
 }
 
 @(test)

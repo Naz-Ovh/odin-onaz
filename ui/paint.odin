@@ -13,6 +13,100 @@ cpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	return scale_px(ctx, v)
 }
 
+// border_bottom_of is the slightly darker bottom-edge tone;
+// themes built before the field existed fall back to border.
+border_bottom_of :: proc(ctx: ^Context) -> canvas.Color {
+	if u32(ctx.theme.border_bottom) != 0 {
+		return ctx.theme.border_bottom
+	}
+	return ctx.theme.border
+}
+
+// disabled_bg_of is the disabled fill; unset falls back to surface
+// (the disabled token itself is the readable disabled text tone).
+disabled_bg_of :: proc(ctx: ^Context) -> canvas.Color {
+	if u32(ctx.theme.disabled_bg) != 0 {
+		return ctx.theme.disabled_bg
+	}
+	return ctx.theme.surface
+}
+
+// shade scales the colour channels of c by num/den (alpha kept),
+// deriving darker tones (pressed primary, checked border) from
+// the theme accent so caller overrides carry through.
+shade :: proc(c: canvas.Color, num: u32, den: u32) -> canvas.Color {
+	v := u32(c)
+	scale_ch :: proc(ch: u32, num: u32, den: u32) -> u32 {
+		return (ch * num + den / 2) / den
+	}
+	a := v >> 24
+	r := scale_ch((v >> 16) & 0xff, num, den)
+	g := scale_ch((v >> 8) & 0xff, num, den)
+	b := scale_ch(v & 0xff, num, den)
+	return canvas.Color(a << 24 | r << 16 | g << 8 | b)
+}
+
+// tint mixes an opaque colour toward white by pct percent,
+// deriving the subtle primary hover fill from the theme accent
+// (host accent overrides carry through; translucent accents are
+// returned unchanged so premultiplication is never broken).
+tint :: proc(c: canvas.Color, pct: u32) -> canvas.Color {
+	v := u32(c)
+	if v >> 24 != 0xff {
+		return c
+	}
+	mix_ch :: proc(ch: u32, pct: u32) -> u32 {
+		return ch + (255 - ch) * pct / 100
+	}
+	r := mix_ch((v >> 16) & 0xff, pct)
+	g := mix_ch((v >> 8) & 0xff, pct)
+	b := mix_ch(v & 0xff, pct)
+	return canvas.Color(0xff00_0000 | r << 16 | g << 8 | b)
+}
+
+// colors_close reports whether two colours are within 32 per
+// channel (alpha included) — too close to tell apart side by
+// side, e.g. the default focus tone on the primary accent fill.
+colors_close :: proc(a: canvas.Color, b: canvas.Color) -> bool {
+	x, y := u32(a), u32(b)
+	for shift in ([3]i32{16, 8, 0}) {
+		d := i32((x >> uint(shift)) & 0xff) - i32((y >> uint(shift)) & 0xff)
+		if d < 0 {
+			d = -d
+		}
+		if d > 32 {
+			return false
+		}
+	}
+	da := i32(x >> 24) - i32(y >> 24)
+	if da < 0 {
+		da = -da
+	}
+	return da <= 32
+}
+
+// paint_border draws a crisp continuous 1px border inside rect,
+// then a bottom edge segment in the darker bottom tone along
+// the bottom pixel row between the corner centres. Flat: no
+// raised/inner/shadow lines. All drawing is clip-aware via canvas.
+paint_border :: proc(ctx: ^Context, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color) {
+	if rect.w <= 0 || rect.h <= 0 {
+		return
+	}
+	c := &ctx.surface
+	bw := max(1, scale_px(ctx, 1))
+	canvas.stroke_rounded_rect(c, rect, radius, bw, main)
+	if bottom != main && rect.w > 2 * radius {
+		y := f32(rect.y + rect.h) - 0.5
+		canvas.stroke_line(
+			c,
+			f32(rect.x + radius), y,
+			f32(rect.x + rect.w - 1 - radius), y,
+			f32(bw), bottom,
+		)
+	}
+}
+
 record_failed :: proc(ctx: ^Context, r: canvas.Rect) {
 	if ctx.failed_n < FAILED_RECTS_MAX {
 		ctx.failed[ctx.failed_n] = r
@@ -85,7 +179,13 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	rect := n.c_rect
 	bg := widget_bg(ctx, n)
 	if rect_area(rect) {
-		canvas.fill_rect(c, rect, bg)
+		if n.kind == .Button || n.kind == .Text_Field {
+			// Rounded fill matches the rounded border, so no
+			// square background corners poke out past it.
+			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
+		} else {
+			canvas.fill_rect(c, rect, bg)
+		}
 	}
 	first := paint_widget(ctx, idx)
 	for ch := n.c_first; ch >= 0; ch = ctx.nodes[ch].c_next {
@@ -99,12 +199,27 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	if idx == ctx.focus_idx && n.generation == ctx.focus_gen && focusable_kind(n.kind) {
-		// Inset ring: fully inside rect, so focus gain/loss damage
-		// (the rect itself) always covers it.
+		// Focus band sits directly inside the 1px border (no gap,
+		// so no inner line), fully inside rect: focus gain/loss
+		// damage (the rect itself) always covers it.
 		ring := scale_px(ctx, ctx.theme.focus_ring_w)
-		if rect.w > 2 * ring && rect.h > 2 * ring {
-			inset := canvas.Rect{rect.x + ring, rect.y + ring, rect.w - 2 * ring, rect.h - 2 * ring}
-			canvas.stroke_rounded_rect(c, inset, scale_px(ctx, ctx.theme.radius), max(1, ring), ctx.theme.focus)
+		bw := max(1, scale_px(ctx, 1))
+		rad := scale_px(ctx, ctx.theme.radius)
+		band := ctx.theme.focus
+		if u32(bg) >> 24 != 0 && colors_close(band, bg) {
+			// Focus tone would vanish against this fill (the
+			// default green focus on a green primary): switch
+			// to the contrasting ink directly against the fill.
+			// A host focus colour far from the fill is kept.
+			if n.kind == .Button && n.c_primary && !n.c_disabled {
+				band = ctx.theme.accent_text
+			} else {
+				band = ctx.theme.text
+			}
+		}
+		if rect.w > 2 * (bw + ring) && rect.h > 2 * (bw + ring) {
+			inset := canvas.Rect{rect.x + bw, rect.y + bw, rect.w - 2 * bw, rect.h - 2 * bw}
+			canvas.stroke_rounded_rect(c, inset, max(0, rad - bw), ring, band)
 		}
 	}
 	c.clip = saved_clip
@@ -115,17 +230,24 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label:
-		return ctx.theme.surface
+	case .Label, .Progress:
+		// Transparent: the container surface (or bg) beneath
+		// shows through. canvas fill with alpha 0 is a no-op,
+		// so this never paints black over a previous frame;
+		// damage rects are cleared to bg before every paint.
+		return canvas.Color(0)
 	case .Button:
 		if n.c_disabled {
-			return ctx.theme.disabled
+			return disabled_bg_of(ctx)
 		}
 		if n.c_primary {
+			if n.pressed {
+				return shade(ctx.theme.accent, 85, 100)
+			}
+			if n.hovered {
+				return tint(ctx.theme.accent, 10)
+			}
 			return ctx.theme.accent
-		}
-		if n.c_ghost {
-			return ctx.theme.surface
 		}
 		if n.pressed {
 			return ctx.theme.pressed
@@ -133,8 +255,11 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		if n.hovered {
 			return ctx.theme.hover
 		}
+		if n.c_ghost {
+			return canvas.Color(0) // transparent ghost; see Label
+		}
 		return ctx.theme.surface
-	case .Checkbox, .Progress, .Text_Field, .Column, .Row, .Scroll_Area:
+	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg
@@ -194,19 +319,37 @@ paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color
 }
 
 paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	radius := scale_px(ctx, ctx.theme.radius)
-	if !n.c_ghost && !n.c_primary {
-		canvas.stroke_rounded_rect(c, n.c_rect, radius, max(1, scale_px(ctx, 1)), ctx.theme.border)
+	if n.c_disabled {
+		// Disabled primary is flat neutral like a disabled
+		// default: uniform border, disabled ink, no accent.
+		paint_border(ctx, n.c_rect, radius, ctx.theme.border, ctx.theme.border)
+	} else if n.c_primary {
+		// Border main tone tracks the actual primary fill
+		// (accent, hover tint or pressed shade); the bottom
+		// edge takes its darker shade. One continuous 1px line.
+		fill := widget_bg(ctx, n)
+		paint_border(ctx, n.c_rect, radius, fill, shade(fill, 3, 4))
+	} else if !n.c_ghost {
+		main := ctx.theme.border
+		bottom := border_bottom_of(ctx)
+		if n.pressed {
+			main = bottom // pressed edge takes the darker tone
+		}
+		paint_border(ctx, n.c_rect, radius, main, bottom)
 	}
 	color := ctx.theme.text
-	if n.c_primary {
+	if n.c_primary && !n.c_disabled {
 		color = ctx.theme.accent_text
 	}
 	if n.c_disabled {
 		color = ctx.theme.disabled
 	}
-	return paint_text_node(ctx, n, n.c_text, n.c_primary, color)
+	// Disabled primary paints non-bold neutral ink density too:
+	// measure already sized it non-bold (bold only when enabled
+	// primary, see layout). Keep paint bold only then.
+	bold := n.c_primary && !n.c_disabled
+	return paint_text_node(ctx, n, n.c_text, bold, color)
 }
 
 paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
@@ -218,23 +361,31 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 	bx := rect.x + pad
 	by := rect.y + (rect.h - box) / 2
 	brect := canvas.Rect{bx, by, box, box}
+	rad := scale_px(ctx, ctx.theme.radius)
 	if n.c_disabled {
-		canvas.fill_rect(c, brect, ctx.theme.disabled)
+		canvas.fill_rounded_rect(c, brect, rad, disabled_bg_of(ctx))
+		paint_border(ctx, brect, rad, ctx.theme.border, ctx.theme.border)
+	} else if n.c_value {
+		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.accent)
+		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else {
-		if n.c_value {
-			canvas.fill_rounded_rect(c, brect, scale_px(ctx, ctx.theme.radius) / 2, ctx.theme.accent)
-		} else {
-			canvas.stroke_rounded_rect(c, brect, scale_px(ctx, ctx.theme.radius) / 2, max(1, scale_px(ctx, 1)), ctx.theme.border)
-		}
+		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.surface)
+		paint_border(ctx, brect, rad, border_bottom_of(ctx), border_bottom_of(ctx))
 	}
-	if n.c_value && !n.c_disabled {
-		s := f32(ctx.scale)
+	if n.c_value {
+		// Real check mark in box coordinates (logical px scaled
+		// by the frame scale), drawn over the box fill.
+		u := f32(ctx.scale) / 1000
 		pts := [3][2]f32{
-			{f32(bx) + 2 * s / 1000, f32(by) + 8 * s / 1000},
-			{f32(bx) + 6 * s / 1000, f32(by) + 12 * s / 1000},
-			{f32(bx) + 13 * s / 1000, f32(by) + 4 * s / 1000},
+			{f32(bx) + 3.5 * u, f32(by) + 8.5 * u},
+			{f32(bx) + 6.5 * u, f32(by) + 11.5 * u},
+			{f32(bx) + 12.5 * u, f32(by) + 4.5 * u},
 		}
-		canvas.stroke_polyline(c, pts[:], f32(max(1, scale_px(ctx, 2))), ctx.theme.accent_text)
+		mark := ctx.theme.accent_text
+		if n.c_disabled {
+			mark = ctx.theme.disabled
+		}
+		canvas.stroke_polyline(c, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
 	}
 	style := text_style(ctx, false)
 	tx := bx + box + gap
@@ -245,13 +396,24 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 
 paint_progress :: proc(ctx: ^Context, n: ^Node) {
 	c := &ctx.surface
-	radius := scale_px(ctx, ctx.theme.radius)
-	canvas.fill_rounded_rect(c, n.c_rect, radius, ctx.theme.track)
-	fw := i32(f32(n.c_rect.w) * n.c_frac)
+	// Thin 4px bar (scaled, clamped to the slot) centred in the
+	// rect; the slot around it stays transparent (container bg).
+	bar_h := min(n.c_rect.h, scale_px(ctx, 4))
+	if bar_h <= 0 || n.c_rect.w <= 0 {
+		return
+	}
+	bar := canvas.Rect{n.c_rect.x, n.c_rect.y + (n.c_rect.h - bar_h) / 2, n.c_rect.w, bar_h}
+	radius := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
+	canvas.fill_rounded_rect(c, bar, radius, ctx.theme.track)
+	fw := i32(f32(bar.w) * n.c_frac)
 	if fw > 0 {
-		fr := n.c_rect
+		fr := bar
 		fr.w = fw
-		canvas.fill_rounded_rect(c, fr, radius, ctx.theme.accent)
+		accent := ctx.theme.accent
+		if n.c_disabled {
+			accent = ctx.theme.disabled
+		}
+		canvas.fill_rounded_rect(c, fr, radius, accent)
 	}
 }
 
@@ -260,7 +422,17 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	c := &ctx.surface
 	rect := n.c_rect
 	radius := scale_px(ctx, ctx.theme.radius)
-	canvas.stroke_rounded_rect(c, rect, radius, max(1, scale_px(ctx, 1)), ctx.theme.border)
+	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
+	if focused {
+		// Focused field takes the focus colour as its border
+		// (the generic focus band in paint_node sits directly
+		// inside it, giving one readable thick accent edge).
+		paint_border(ctx, rect, radius, ctx.theme.focus, ctx.theme.focus)
+	} else if n.c_disabled {
+		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
+	} else {
+		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
+	}
 	pad := cpad_px(ctx, n)
 	style := text_style(ctx, false)
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -271,6 +443,15 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	if n.c_disabled {
 		color = ctx.theme.disabled
 	}
+	display_text := text
+	if len(display_text) == 0 && !n.c_disabled {
+		// Placeholder (committed) shows muted when empty, the
+		// same text sizing already uses in measure.
+		display_text = n.c_ph
+		color = ctx.theme.muted
+	} else if len(display_text) == 0 {
+		display_text = n.c_ph
+	}
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
 	if lo != hi {
@@ -280,11 +461,11 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			canvas.fill_rect(c, {x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, ctx.theme.selection)
 		}
 	}
-	err := draw_text(ctx, rect.x + pad, base, text, style, color, max_w)
-	if idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled {
+	err := draw_text(ctx, rect.x + pad, base, display_text, style, color, max_w)
+	if focused {
 		cx := text_x_for(ctx, rect, pad, text, n.caret, style)
 		top := base - ascent
-		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.text)
+		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	return err
 }

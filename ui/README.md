@@ -61,6 +61,40 @@ Widgets (M0): `column`, `row`, `scroll_area`/`end`, `label`, `button`,
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
 container `gap`/`pad` of `-1` mean theme defaults.
 
+## Precision Compact skin (built-in defaults)
+
+One shared desktop style for light and dark — no bevel, raised,
+inner-line, 3D or shadow painting anywhere. Flat near-square
+controls (`theme.radius` 2), 13px text, nominal 24px control
+height for buttons/fields/checkboxes (scaled with the frame and
+never below the real font line plus 4px vertical insets; primary
+buttons are measured bold because they paint bold), default
+spacing `gap` 6, 8px horizontal inset. Borders are a crisp
+continuous 1px stroke with a slightly darker bottom-edge tone
+(`theme.border_bottom`); the focus band (`theme.focus`) sits
+directly inside the border with no gap. Button/field backgrounds
+fill as rounded rects matching the border, so no square corners
+poke out. State fills are subtle
+(`hover`/`pressed`); primary hover is a derived 10% white tint
+of `accent`, pressed a derived shade, and when `focus` is too
+close to the primary fill to read (the default green on green)
+the band switches to the contrasting `accent_text` ink directly
+against the fill — a host focus colour far from the fill is kept.
+A disabled primary is flat neutral like a disabled default
+(`disabled_bg` fill, uniform `border`, `disabled` ink, no accent
+anywhere). Progress uses the emerald
+`accent` (pressed/checked/bottom tones are derived shades, so
+host accent overrides carry through), disabled controls use
+`disabled_bg` fill with `disabled` ink, progress is a thin 4px
+centred bar, and the checked box draws a real check mark in
+`accent_text`. Labels, ghost buttons and the progress slot are
+transparent (alpha-0 fill is a no-op in `onaz:canvas`; damage is
+cleared to `theme.bg` first, so no black/stale pixels appear) —
+they show the container surface beneath them. Focused fields
+caret in `theme.focus` and empty fields show their committed
+placeholder in `theme.muted`. Every token stays overridable via
+the `theme.Theme` value; no new caller fields are required.
+
 ## Frame contract
 
 1. `dispatch` host events (pointer/key/text/wheel) against the last

@@ -15,6 +15,11 @@ Theme :: struct {
 	track, thumb, disabled:             canvas.Color,
 	font_size, pad, gap:                i32,
 	radius, focus_ring_w, scrollbar_w:  i32,
+	// Optional Precision Compact tones (zero = unset, paint falls
+	// back to border / surface; init fills both). Appended at the
+	// end so existing named/positional literals keep their meaning.
+	border_bottom:                      canvas.Color,
+	disabled_bg:                        canvas.Color,
 }
 
 @(private)
@@ -41,18 +46,25 @@ init :: proc(t: ^Theme) {
 		return
 	}
 	t^ = Theme{
-		bg = opaque(0xf3f5f5), surface = opaque(0xffffff),
-		text = opaque(0x0d1b1e), muted = opaque(0x59656a),
-		accent = opaque(0x0ca678), accent_text = opaque(0xffffff),
-		border = canvas.rgba(0x0d, 0x1b, 0x1e, 0x26),
-		hover = canvas.rgba(0x0d, 0x1b, 0x1e, 0x0d),
-		pressed = canvas.rgba(0x0d, 0x1b, 0x1e, 0x16),
-		focus = opaque(0x087f5b),
-		selection = canvas.rgba(0x20, 0xc9, 0x97, 0x33),
-		track = canvas.rgba(0x0d, 0x1b, 0x1e, 0x12),
-		thumb = opaque(0x939c9e), disabled = opaque(0x939c9e),
-		font_size = 13, pad = 8, gap = 8,
-		radius = 6, focus_ring_w = 2, scrollbar_w = 12,
+		// Precision Compact (light): flat near-square controls,
+		// crisp 1px border with a slightly darker bottom tone,
+		// deep emerald accent, subtle state fills. Geometry and
+		// neutral tones follow the approved sheet; hosts may
+		// override any field after init.
+		bg = opaque(0xf6f7f6), surface = opaque(0xffffff),
+		text = opaque(0x26303a), muted = opaque(0x5a646c),
+		accent = opaque(0x087b47), accent_text = opaque(0xffffff),
+		border = opaque(0xcdd3d9),
+		hover = opaque(0xf0f3f5),
+		pressed = opaque(0xe9eef2),
+		focus = opaque(0x087b47),
+		selection = canvas.rgba(0x08, 0x7b, 0x47, 0x33),
+		track = opaque(0xdee4e8),
+		thumb = opaque(0xa9b1bb), disabled = opaque(0x9aa5ad),
+		font_size = 13, pad = 8, gap = 6,
+		radius = 2, focus_ring_w = 2, scrollbar_w = 12,
+		border_bottom = opaque(0xa9b1bb),
+		disabled_bg = opaque(0xeceff1),
 	}
 }
 
@@ -64,20 +76,22 @@ init_dark :: proc(t: ^Theme) {
 		return
 	}
 	init(t)
-	t.bg = opaque(0x111618)
-	t.surface = opaque(0x192124)
-	t.text = opaque(0xe8eeec)
-	t.muted = opaque(0x97a3a0)
-	t.accent = opaque(0x20c997)
-	t.accent_text = opaque(0x06110f)
-	t.border = canvas.rgba(0xff, 0xff, 0xff, 0x21)
-	t.hover = canvas.rgba(0xff, 0xff, 0xff, 0x0d)
-	t.pressed = canvas.rgba(0xff, 0xff, 0xff, 0x14)
-	t.focus = opaque(0x45e0b0)
-	t.selection = canvas.rgba(0x20, 0xc9, 0x97, 0x24)
-	t.track = canvas.rgba(0xff, 0xff, 0xff, 0x12)
-	t.thumb = opaque(0x5f6b69)
-	t.disabled = opaque(0x5f6b69)
+	t.bg = opaque(0x1f2329)
+	t.surface = opaque(0x262c34)
+	t.text = opaque(0xe8edf2)
+	t.muted = opaque(0x9aa6b2)
+	t.accent = opaque(0x49d68b)
+	t.accent_text = opaque(0x06281a)
+	t.border = opaque(0x4a545f)
+	t.hover = opaque(0x2f3946)
+	t.pressed = opaque(0x232830)
+	t.focus = opaque(0x49d68b)
+	t.selection = canvas.rgba(0x49, 0xd6, 0x8b, 0x40)
+	t.track = opaque(0x313842)
+	t.thumb = opaque(0x4a545f)
+	t.disabled = opaque(0x6e7a86)
+	t.border_bottom = opaque(0x39424c)
+	t.disabled_bg = opaque(0x252b32)
 }
 
 // valid reports whether t is usable: non-nil, every colour a visible
@@ -93,9 +107,15 @@ valid :: proc(t: ^Theme) -> bool {
 	   !metric_in(t.focus_ring_w, 1, 16) || !metric_in(t.scrollbar_w, 1, 64) {
 		return false
 	}
+	// border_bottom / disabled_bg are optional: zero means unset
+	// (paint falls back), a set value must be a valid colour.
+	opt_ok := proc(c: canvas.Color) -> bool {
+		return u32(c) == 0 || color_valid(c)
+	}
 	return color_valid(t.bg) && color_valid(t.surface) && color_valid(t.text) &&
 	       color_valid(t.muted) && color_valid(t.accent) && color_valid(t.accent_text) &&
 	       color_valid(t.border) && color_valid(t.hover) && color_valid(t.pressed) &&
 	       color_valid(t.focus) && color_valid(t.selection) && color_valid(t.track) &&
-	       color_valid(t.thumb) && color_valid(t.disabled)
+	       color_valid(t.thumb) && color_valid(t.disabled) &&
+	       opt_ok(t.border_bottom) && opt_ok(t.disabled_bg)
 }
