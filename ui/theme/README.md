@@ -27,3 +27,19 @@ accent preferences and applies overrides after `init`.
   `focus_ring_w` 1..16, `scrollbar_w` 1..64. The zero `Theme` is
   invalid. Palette values are adapted from the app theme in
   `src/ui/theme.odin` (light/dark token values only, no microui types).
+
+## Browser (js_wasm32) builds
+
+Production `js_wasm32` consumers link against this package and
+`onaz:canvas` directly. The `*_test.odin` files in both
+packages import `core:testing`, which pulls `core:os`
+(unsupported on js/wasm in the current Odin stdlib), so a js build
+type-check fails on test-only code. Each test file therefore starts
+with `#+build !js`: excluded on the js target only, included
+and run normally on linux/windows/darwin/wasi (`odin test`).
+There is no test-only build tag in this Odin (`#+build test` is
+an invalid platform tag). Future onaz packages whose tests import
+`core:testing` should use the same first line. Verified:
+`odin build <consumer> -target:js_wasm32 -collection:onaz=packages/onaz -o:speed`
+passes against the repo tree; `odin test` on linux runs the full
+canvas and theme suites unchanged.

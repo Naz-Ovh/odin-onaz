@@ -1,4 +1,5 @@
 // Adapted from opaste (clipboard-manager/src/render/render_test.odin); see README.md.
+#+build !js
 #+private
 package canvas
 
