@@ -1,0 +1,243 @@
+// Retained node slab: staged/committed layers, generational handles,
+// free list and ping-pong string packing for onaz:ui.
+package ui
+
+import "onaz:canvas"
+
+// Node_Handle is a generational reference into the caller slab.
+// The zero handle is invalid; a stale generation always fails lookup.
+Node_Handle :: struct {
+	index:      u32,
+	generation: u32,
+}
+
+// Node is one retained widget. Committed fields (c_) are read by
+// dispatch and paint; staged fields (s_) are written by the build
+// and become committed only at a successful frame_end commit.
+Node :: struct {
+	used:       bool,
+	staged_new: bool,
+	generation: u32,
+	kind:       Kind,
+	seen:       u32, // last build stamp that claimed this node
+
+	// Links (slab indices, -1 = none).
+	c_parent: i32,
+	c_first:  i32,
+	c_last:   i32,
+	c_next:   i32,
+	s_parent: i32,
+	s_first:  i32,
+	s_last:   i32,
+	s_next:   i32,
+	free_next: i32,
+
+	// Props. Strings are slices into a ping-pong half.
+	c_id:      string,
+	c_text:    string,
+	c_name:    string,
+	c_ph:      string, // text_field placeholder
+	c_value:   bool,   // checkbox
+	c_frac:    f32,    // progress 0..1
+	c_disabled: bool,
+	c_visible:  bool,
+	c_primary:  bool,  // button kind == Primary
+	c_ghost:    bool,  // button kind == Ghost
+	c_muted:    bool,  // label muted style
+	s_id:      string,
+	s_text:    string,
+	s_name:    string,
+	s_ph:      string,
+	s_value:   bool,
+	s_frac:    f32,
+	s_disabled: bool,
+	s_visible:  bool,
+	s_primary:  bool,
+	s_ghost:    bool,
+	s_muted:    bool,
+	prop_changed: bool, // staged props differ from committed (damage)
+	ext_set:      bool, // text_field staged external set (caret clamp)
+
+	// Container options (staged copy read by layout/paint).
+	s_gap:       i32, // -1 = theme default
+	s_pad:       i32, // -1 = theme default
+	s_align:     Align,
+	s_grow:      i32,
+	c_grow:      i32,
+	c_gap:       i32,
+	c_pad:       i32,
+	c_align:     Align,
+
+	// Layout results.
+	s_rect:  canvas.Rect,
+	s_clip:  canvas.Rect,
+	c_rect:  canvas.Rect,
+	c_clip:  canvas.Rect,
+	min_w:   i32,
+	min_h:   i32,
+	pref_w:  i32,
+	pref_h:  i32,
+	main_sz: i32, // arrange_linear scratch: staged main-axis size
+	content_w: i32, // scroll_area committed content size
+	content_h: i32,
+
+	// Interaction state (committed only, dispatch-owned).
+	hovered:    bool,
+	pressed:    bool,
+	pending_act: bool, // activation awaiting a committed build
+	pending_text: bool, // unacknowledged dispatch edit
+
+	// Scroll offsets (committed; staged clamp lands here at commit).
+	scroll_x: i32,
+	scroll_y: i32,
+
+	// Text field editing segment in the committed half, and its
+	// staged copy packed into the staging half during build.
+	edit_start:  int,
+	edit_len:   int,
+	edit_cap:   int,
+	s_edit_start: int,
+	s_edit_len:   int,
+	caret:      i32, // byte offsets into the buffer
+	anchor:     i32,
+}
+
+// init_slab zeroes the caller slab, bumps generations (invalidating
+// pre-reset handles), builds the free list, and creates the root.
+init_slab :: proc(ctx: ^Context) {
+	for &n in ctx.nodes {
+		g := n.generation + 1
+		if g == 0 {
+			g = 1
+		}
+		n = {}
+		n.generation = g
+		n.free_next = -1
+	}
+	ctx.free_head = -1
+	for i := len(ctx.nodes) - 1; i >= 1; i -= 1 {
+		ctx.nodes[i].free_next = ctx.free_head
+		ctx.free_head = i32(i)
+	}
+	root := &ctx.nodes[0]
+	root.used = true
+	root.kind = .Root
+	root.c_visible = true
+	root.s_visible = true
+	root.c_parent = -1
+	root.s_parent = -1
+	root.s_first = -1
+	root.s_last = -1
+	root.c_first = -1
+	root.c_last = -1
+	root.c_next = -1
+	root.s_next = -1
+}
+
+// alloc_slot takes a free slab slot or returns -1 when exhausted.
+// The slot keeps its generation (bumped when it was freed).
+alloc_slot :: proc(ctx: ^Context) -> i32 {
+	if ctx.free_head < 0 {
+		return -1
+	}
+	idx := ctx.free_head
+	ctx.free_head = ctx.nodes[idx].free_next
+	ctx.nodes[idx].free_next = -1
+	return idx
+}
+
+// free_slot returns a slot to the free list with a fresh generation.
+free_slot :: proc(ctx: ^Context, idx: i32) {
+	n := &ctx.nodes[idx]
+	g := n.generation + 1
+	if g == 0 {
+		g = 1
+	}
+	n^ = {}
+	n.generation = g
+	n.free_next = ctx.free_head
+	ctx.free_head = idx
+}
+
+// node_ok reports whether idx is a live committed node with gen.
+node_ok :: proc(ctx: ^Context, idx: i32, gen: u32) -> bool {
+	if idx < 0 || int(idx) >= len(ctx.nodes) {
+		return false
+	}
+	n := &ctx.nodes[idx]
+	return n.used && !n.staged_new && n.generation == gen
+}
+
+// handle_of returns the current handle for a committed node.
+handle_of :: proc(ctx: ^Context, idx: i32) -> Node_Handle {
+	if idx < 0 || int(idx) >= len(ctx.nodes) {
+		return {}
+	}
+	return {u32(idx), ctx.nodes[idx].generation}
+}
+
+// pack_bytes copies bytes into the staging half; returns its offset.
+// Overflow returns Out_Of_Strings and packs nothing.
+pack_bytes :: proc(ctx: ^Context, data: []u8) -> (int, Error) {
+	half := staging_half(ctx)
+	if ctx.stage_high + len(data) > len(half) {
+		return -1, Ui_Error.Out_Of_Strings
+	}
+	start := ctx.stage_high
+	copy(half[start:], data)
+	ctx.stage_high += len(data)
+	return start, nil
+}
+
+// pack_string copies a string into the staging half as a slice.
+pack_string :: proc(ctx: ^Context, s: string) -> (string, Error) {
+	if len(s) == 0 {
+		return "", nil
+	}
+	half := staging_half(ctx)
+	if ctx.stage_high + len(s) > len(half) {
+		return "", Ui_Error.Out_Of_Strings
+	}
+	start := ctx.stage_high
+	copy(half[start:], transmute([]u8)s)
+	ctx.stage_high += len(s)
+	return string(half[start:start + len(s)]), nil
+}
+
+// committed_text views a node's committed buffer segment.
+committed_text :: proc(ctx: ^Context, n: ^Node) -> string {
+	return slice_string(committed_half(ctx), n.edit_start, n.edit_len)
+}
+
+// staged_text views a node's staged buffer segment.
+staged_text :: proc(ctx: ^Context, n: ^Node) -> string {
+	return slice_string(staging_half(ctx), n.s_edit_start, n.s_edit_len)
+}
+
+// sat_add is saturating i32 addition for layout dimensions.
+sat_add :: proc(a: i32, b: i32) -> i32 {
+	s := i64(a) + i64(b)
+	if s > i64(max(i32)) {
+		return max(i32)
+	}
+	if s < i64(min(i32)) {
+		return min(i32)
+	}
+	return i32(s)
+}
+
+// rect_area reports whether a rect covers any pixel.
+rect_area :: proc(r: canvas.Rect) -> bool {
+	return r.w > 0 && r.h > 0
+}
+
+// rect_contains tests a point in a half-open rect.
+rect_contains :: proc(r: canvas.Rect, x: i32, y: i32) -> bool {
+	return x >= r.x && i64(x) < i64(r.x) + i64(r.w) &&
+	       y >= r.y && i64(y) < i64(r.y) + i64(r.h)
+}
+
+// rect_union_clip intersects a rect with a clip rect.
+rect_inter :: proc(a: canvas.Rect, b: canvas.Rect) -> canvas.Rect {
+	return canvas.intersect(a, b)
+}

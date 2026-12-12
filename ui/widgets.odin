@@ -1,0 +1,310 @@
+// Widget procs (M0 subset). All build returns are provisional until
+// frame_end commits; the app stages side effects (ui-core.md section 4).
+package ui
+
+
+Label_Opts :: struct {
+	disabled: bool,
+	hidden:   bool,
+	name:     string,
+	grow:     i32,
+	align:    Align,
+	muted:    bool,
+}
+
+Button_Opts :: struct {
+	kind:     Button_Kind,
+	disabled: bool,
+	hidden:   bool,
+	name:     string,
+	grow:     i32,
+	align:    Align,
+}
+
+Checkbox_Opts :: struct {
+	disabled: bool,
+	hidden:   bool,
+	name:     string,
+	grow:     i32,
+	align:    Align,
+}
+
+Progress_Opts :: struct {
+	disabled: bool,
+	hidden:   bool,
+	name:     string,
+	grow:     i32,
+	align:    Align,
+}
+
+Text_Field_Opts :: struct {
+	placeholder: string,
+	disabled:    bool,
+	hidden:      bool,
+	name:        string,
+	grow:        i32,
+	align:       Align,
+}
+
+// Container_Opts: gap/pad of -1 (or any negative) mean theme defaults.
+Container_Opts :: struct {
+	gap:     i32,
+	pad:     i32,
+	hidden:  bool,
+	grow:    i32,
+	align:   Align,
+}
+
+Scroll_Opts :: struct {
+	hidden:  bool,
+	grow:    i32,
+	align:   Align,
+}
+
+// set_props packs label/name into staging and records staged flags.
+// Returns the latched error, if any.
+set_props :: proc(ctx: ^Context, n: ^Node, text: string, name: string, disabled: bool, visible: bool, grow: i32, align: Align) -> Error {
+	packed_text, terr := pack_string(ctx, text)
+	if terr != nil {
+		return latch(ctx, terr)
+	}
+	eff_name := name
+	if len(eff_name) == 0 {
+		eff_name = text
+	}
+	packed_name, nerr := pack_string(ctx, eff_name)
+	if nerr != nil {
+		return latch(ctx, nerr)
+	}
+	if packed_text != n.c_text || packed_name != n.c_name ||
+	   disabled != n.c_disabled || visible != n.c_visible {
+		n.prop_changed = true
+	}
+	n.s_text = packed_text
+	n.s_name = packed_name
+	n.s_disabled = disabled
+	n.s_visible = visible
+	n.s_grow = grow
+	n.s_align = align
+	return nil
+}
+
+// label draws static text.
+@(require_results)
+label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> Error {
+	idx, err := resolve(ctx, id, .Label)
+	if err != nil {
+		return err
+	}
+	n := &ctx.nodes[idx]
+	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
+	if verr != nil {
+		return verr
+	}
+	if opts.muted != n.c_muted {
+		n.prop_changed = true
+	}
+	n.s_muted = opts.muted
+	return nil
+}
+
+// button returns a provisional clicked=true after an activating
+// release; the pending flag clears only at a successful commit.
+@(require_results)
+button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (bool, Error) {
+	idx, err := resolve(ctx, id, .Button)
+	if err != nil {
+		return false, err
+	}
+	n := &ctx.nodes[idx]
+	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
+	if verr != nil {
+		return false, verr
+	}
+	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Ghost) != n.c_ghost {
+		n.prop_changed = true
+	}
+	n.s_primary = opts.kind == .Primary
+	n.s_ghost = opts.kind == .Ghost
+	clicked := n.pending_act && !opts.disabled && !opts.hidden
+	return clicked, nil
+}
+
+// checkbox returns the provisional value (toggled when an activation
+// is pending) and stages it for display at commit.
+@(require_results)
+checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := Checkbox_Opts{}) -> (bool, Error) {
+	idx, err := resolve(ctx, id, .Checkbox)
+	if err != nil {
+		return value, err
+	}
+	n := &ctx.nodes[idx]
+	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
+	if verr != nil {
+		return value, verr
+	}
+	out := value
+	if n.pending_act && !opts.disabled && !opts.hidden {
+		out = !value
+	}
+	n.s_value = out
+	if out != n.c_value {
+		n.prop_changed = true
+	}
+	return out, nil
+}
+
+// progress paints a determinate bar; frac is clamped to 0..1.
+@(require_results)
+progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) -> Error {
+	idx, err := resolve(ctx, id, .Progress)
+	if err != nil {
+		return err
+	}
+	n := &ctx.nodes[idx]
+	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
+	if verr != nil {
+		return verr
+	}
+	f := clamp(frac, 0, 1)
+	n.s_frac = f
+	if f != n.c_frac {
+		n.prop_changed = true
+	}
+	return nil
+}
+
+// Text_Result is the text_field return bundle.
+Text_Result :: struct {
+	value:   string,
+	changed: bool,
+}
+
+// text_field is a single-line editor. A pending dispatch edit wins
+// over the passed value until a commit acknowledges it (section 4).
+@(require_results)
+text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_Opts{}) -> (Text_Result, Error) {
+	idx, err := resolve(ctx, id, .Text_Field)
+	if err != nil {
+		return {}, err
+	}
+	n := &ctx.nodes[idx]
+	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
+	if verr != nil {
+		return {}, verr
+	}
+	ph, perr := pack_string(ctx, opts.placeholder)
+	if perr != nil {
+		return {}, latch(ctx, perr)
+	}
+	if ph != n.c_ph {
+		n.prop_changed = true
+	}
+	n.s_ph = ph
+	committed_buf := committed_text(ctx, n)
+	if !n.staged_new && n.pending_text {
+		n.ext_set = false
+		verr2 := pack_buffer(ctx, n, committed_buf)
+		if verr2 != nil {
+			return {}, verr2
+		}
+	} else if n.staged_new || value != committed_buf {
+		n.ext_set = !n.staged_new
+		verr2 := pack_buffer(ctx, n, value)
+		if verr2 != nil {
+			return {}, verr2
+		}
+	} else {
+		n.ext_set = false
+		verr2 := pack_buffer(ctx, n, committed_buf)
+		if verr2 != nil {
+			return {}, verr2
+		}
+	}
+	res := Text_Result{value = staged_text(ctx, n), changed = n.pending_text}
+	return res, nil
+}
+
+// pack_buffer copies a buffer's bytes into the staging segment.
+pack_buffer :: proc(ctx: ^Context, n: ^Node, bytes: string) -> Error {
+	if len(bytes) == 0 {
+		n.s_edit_start = ctx.stage_high
+		n.s_edit_len = 0
+		return nil
+	}
+	start, err := pack_bytes(ctx, transmute([]u8)bytes)
+	if err != nil {
+		return latch(ctx, err)
+	}
+	n.s_edit_start = start
+	n.s_edit_len = len(bytes)
+	return nil
+}
+
+push_container :: proc(ctx: ^Context, idx: i32) -> Error {
+	if ctx.stack_len >= MAX_DEPTH {
+		return latch(ctx, Ui_Error.Frame_Order)
+	}
+	ctx.stack[ctx.stack_len] = idx
+	ctx.stack_len += 1
+	return nil
+}
+
+set_container :: proc(ctx: ^Context, n: ^Node, opts: Container_Opts) {
+	n.s_gap = opts.gap
+	n.s_pad = opts.pad
+	n.s_align = opts.align
+	n.s_grow = opts.grow
+	n.s_visible = !opts.hidden
+}
+
+// column opens a vertical container; close with end.
+@(require_results)
+column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
+	idx, err := resolve(ctx, id, .Column)
+	if err != nil {
+		return err
+	}
+	set_container(ctx, &ctx.nodes[idx], opts)
+	return push_container(ctx, idx)
+}
+
+// row opens a horizontal container; close with end.
+@(require_results)
+row :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
+	idx, err := resolve(ctx, id, .Row)
+	if err != nil {
+		return err
+	}
+	set_container(ctx, &ctx.nodes[idx], opts)
+	return push_container(ctx, idx)
+}
+
+// scroll_area opens a scroll viewport; close with end.
+@(require_results)
+scroll_area :: proc(ctx: ^Context, id: string, opts := Scroll_Opts{}) -> Error {
+	idx, err := resolve(ctx, id, .Scroll_Area)
+	if err != nil {
+		return err
+	}
+	n := &ctx.nodes[idx]
+	n.s_visible = !opts.hidden
+	n.s_grow = opts.grow
+	n.s_align = opts.align
+	n.s_gap = -1
+	n.s_pad = -1
+	return push_container(ctx, idx)
+}
+
+// end closes the innermost container.
+@(require_results)
+end :: proc(ctx: ^Context) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	if !ctx.in_frame || ctx.stack_len <= 1 {
+		return latch(ctx, Ui_Error.Frame_Order)
+	}
+	ctx.stack_len -= 1
+	return nil
+}

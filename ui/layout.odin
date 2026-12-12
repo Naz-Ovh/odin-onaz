@@ -1,0 +1,377 @@
+// Measure and arrange passes over the staged tree (ui-core.md section 7).
+package ui
+
+import "onaz:canvas"
+
+// sat_i32 clamps an i64 layout value into i32 range; layout
+// arithmetic widened to i64 never wraps.
+sat_i32 :: proc(v: i64) -> i32 {
+	if v > i64(max(i32)) {
+		return max(i32)
+	}
+	if v < i64(min(i32)) {
+		return min(i32)
+	}
+	return i32(v)
+}
+
+// grow_share is floor(pool*grow/total) for non-negative inputs
+// with total > 0, computed without forming pool*grow: callers
+// bound pool by a clamped i32 avail, so each product here is
+// <= max(i32)^2 < 2^63 and the result is <= pool.
+grow_share :: proc(pool: i64, grow: i64, total: i64) -> i64 {
+	q := pool / total
+	r := pool % total
+	return q * grow + r * grow / total
+}
+
+text_style :: proc(ctx: ^Context, bold: bool) -> Text_Style {
+	return {scale_px(ctx, ctx.theme.font_size), bold, false}
+}
+
+pad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	v := n.s_pad
+	if v < 0 {
+		v = ctx.theme.pad
+	}
+	return scale_px(ctx, v)
+}
+
+gap_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	v := n.s_gap
+	if v < 0 {
+		v = ctx.theme.gap
+	}
+	return scale_px(ctx, v)
+}
+
+// longest_word_w measures the widest space-separated word.
+longest_word_w :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32, Error) {
+	best: i32 = 0
+	start := 0
+	for i in 0..=len(text) {
+		if i == len(text) || text[i] == ' ' {
+			w, _, err := ctx.text.measure(ctx.text.ctx, text[start:i], style)
+			if err != nil {
+				return 0, Ui_Error.Text_Failed
+			}
+			best = max(best, w)
+			start = i + 1
+		}
+	}
+	return best, nil
+}
+
+leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: bool) -> Error {
+	style := text_style(ctx, bold)
+	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	pad := pad_px(ctx, n)
+	half_pad := max(1, pad / 2)
+	pref_w, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	if err != nil {
+		return Ui_Error.Text_Failed
+	}
+	n.pref_w = max(0, sat_add(pref_w, sat_add(pad, pad)))
+	n.min_w = n.pref_w
+	if wrap_min {
+		lw, werr := longest_word_w(ctx, text, style)
+		if werr != nil {
+			return werr
+		}
+		n.min_w = max(0, sat_add(lw, sat_add(pad, pad)))
+	}
+	n.pref_h = max(0, sat_add(line_h, sat_add(half_pad, half_pad)))
+	n.min_h = n.pref_h
+	return nil
+}
+
+// measure_node computes min/preferred sizes bottom-up on staged links.
+measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
+	n := &ctx.nodes[idx]
+	if !n.s_visible {
+		n.min_w, n.min_h, n.pref_w, n.pref_h = 0, 0, 0, 0
+		return nil
+	}
+	switch n.kind {
+	case .Root, .Column, .Row:
+		return measure_container(ctx, n, idx)
+	case .Scroll_Area:
+		return measure_scroll(ctx, n, idx)
+	case .Label:
+		return leaf_sizes(ctx, n, n.s_text, false, true)
+	case .Button:
+		return leaf_sizes(ctx, n, n.s_text, false, false)
+	case .Checkbox:
+		style := text_style(ctx, false)
+		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+		pad := pad_px(ctx, n)
+		box := scale_px(ctx, 16)
+		tw, _, err := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+		if err != nil {
+			return Ui_Error.Text_Failed
+		}
+		half_pad := max(1, pad / 2)
+		n.pref_w = max(0, sat_add(sat_add(sat_add(box, scale_px(ctx, ctx.theme.gap)), tw), sat_add(pad, pad)))
+		n.min_w = n.pref_w
+		n.pref_h = max(0, sat_add(max(line_h, box), sat_add(half_pad, half_pad)))
+		n.min_h = n.pref_h
+		return nil
+	case .Progress:
+		n.pref_w = scale_px(ctx, 120)
+		n.min_w = scale_px(ctx, 48)
+		n.pref_h = max(scale_px(ctx, 8), scale_px(ctx, ctx.theme.font_size) / 2)
+		n.min_h = n.pref_h
+		return nil
+	case .Text_Field:
+		text := staged_text(ctx, n)
+		if len(text) == 0 {
+			text = n.s_ph
+		}
+		return leaf_sizes(ctx, n, text, false, false)
+	}
+	return nil
+}
+
+measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
+	pad := pad_px(ctx, n)
+	gap := gap_px(ctx, n)
+	min_w: i32 = 0
+	min_h: i32 = 0
+	pref_w: i32 = 0
+	pref_h: i32 = 0
+	count: i32 = 0
+	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if err := measure_node(ctx, c); err != nil {
+			return err
+		}
+		ch := &ctx.nodes[c]
+		if !ch.s_visible {
+			continue
+		}
+		count += 1
+		if n.kind == .Row {
+			min_w = sat_add(min_w, ch.min_w)
+			pref_w = sat_add(pref_w, ch.pref_w)
+			min_h = max(min_h, ch.min_h)
+			pref_h = max(pref_h, ch.pref_h)
+		} else {
+			min_h = sat_add(min_h, ch.min_h)
+			pref_h = sat_add(pref_h, ch.pref_h)
+			min_w = max(min_w, ch.min_w)
+			pref_w = max(pref_w, ch.pref_w)
+		}
+	}
+	if count > 1 {
+		gaps := sat_i32(i64(gap) * i64(count - 1)) // gap >= 0 (scale_px), count <= slab size
+		if n.kind == .Row {
+			min_w = sat_add(min_w, gaps)
+			pref_w = sat_add(pref_w, gaps)
+		} else {
+			min_h = sat_add(min_h, gaps)
+			pref_h = sat_add(pref_h, gaps)
+		}
+	}
+	two_pad := sat_add(pad, pad)
+	n.min_w = max(0, sat_add(min_w, two_pad))
+	n.pref_w = max(0, sat_add(pref_w, two_pad))
+	n.min_h = max(0, sat_add(min_h, two_pad))
+	n.pref_h = max(0, sat_add(pref_h, two_pad))
+	_ = idx
+	return nil
+}
+
+measure_scroll :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
+	n.min_w, n.min_h, n.pref_w, n.pref_h = 0, 0, 0, 0
+	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if err := measure_node(ctx, c); err != nil {
+			return err
+		}
+		ch := &ctx.nodes[c]
+		if ch.s_visible {
+			n.min_w = min(ch.min_w, scale_px(ctx, 48))
+			n.min_h = min(ch.min_h, scale_px(ctx, ctx.theme.font_size))
+			n.pref_w, n.pref_h = ch.pref_w, ch.pref_h
+		}
+	}
+	return nil
+}
+
+// layout runs measure then arrange from the staged root.
+layout :: proc(ctx: ^Context) -> Error {
+	root := &ctx.nodes[0]
+	root.s_rect = {0, 0, ctx.dmg_w, ctx.dmg_h}
+	root.s_clip = root.s_rect
+	// Measure every top-level subtree (root size is the viewport).
+	for c := root.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if err := measure_node(ctx, c); err != nil {
+			return err
+		}
+	}
+	arrange_children(ctx, 0, root.s_rect, root.s_rect)
+	return nil
+}
+
+inset_rect :: proc(r: canvas.Rect, pad: i32) -> canvas.Rect {
+	x := sat_i32(i64(r.x) + i64(pad))
+	y := sat_i32(i64(r.y) + i64(pad))
+	w := max(0, sat_i32(i64(r.w) - 2 * i64(pad)))
+	h := max(0, sat_i32(i64(r.h) - 2 * i64(pad)))
+	return {x, y, w, h}
+}
+
+// arrange_children assigns staged rects to idx's children (recursing).
+arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
+	n := &ctx.nodes[idx]
+	switch n.kind {
+	case .Root, .Column:
+		arrange_linear(ctx, idx, rect, clip, false)
+	case .Row:
+		arrange_linear(ctx, idx, rect, clip, true)
+	case .Scroll_Area:
+		arrange_scroll(ctx, idx, rect, clip)
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field:
+	}
+}
+
+// axis_sizes_staged computes main-axis sizes in sibling order and
+// stores each visible child's size in its Node.main_sz scratch
+// field: mins first, then preferred increments in child order,
+// then grow shares of what remains (floor shares; any integer
+// remainder stays unassigned, as before). It makes three bounded
+// passes over the sibling list, allocates nothing, and needs no
+// child list or temp array. Returns the visible-child count.
+axis_sizes_staged :: proc(ctx: ^Context, idx: i32, horizontal: bool, content_main: i32, gap_v: i32) -> i32 {
+	count: i32 = 0
+	sum_min: i64 = 0
+	total_grow: i64 = 0
+	for c := ctx.nodes[idx].s_first; c >= 0; c = ctx.nodes[c].s_next {
+		ch := &ctx.nodes[c]
+		if !ch.s_visible {
+			continue
+		}
+		mn := ch.min_w if horizontal else ch.min_h
+		mn = max(0, mn)
+		ch.main_sz = mn
+		sum_min += i64(mn)
+		if ch.s_grow > 0 {
+			total_grow += i64(ch.s_grow)
+		}
+		count += 1
+	}
+	avail: i64 = i64(content_main)
+	if count > 1 {
+		avail -= i64(gap_v) * i64(count - 1)
+	}
+	if avail < 0 {
+		avail = 0
+	}
+	if avail > i64(max(i32)) {
+		avail = i64(max(i32))
+	}
+	surplus := avail - sum_min
+	if surplus < 0 {
+		return count
+	}
+	for c := ctx.nodes[idx].s_first; c >= 0 && surplus > 0; c = ctx.nodes[c].s_next {
+		ch := &ctx.nodes[c]
+		if !ch.s_visible {
+			continue
+		}
+		pref := ch.pref_w if horizontal else ch.pref_h
+		add := min(i64(pref) - i64(ch.main_sz), surplus)
+		if add > 0 {
+			ch.main_sz = sat_i32(i64(ch.main_sz) + add)
+			surplus -= add
+		}
+	}
+	if surplus > 0 && total_grow > 0 {
+		pool := surplus // <= avail <= max(i32): grow_share cannot overflow
+		for c := ctx.nodes[idx].s_first; c >= 0; c = ctx.nodes[c].s_next {
+			ch := &ctx.nodes[c]
+			if ch.s_visible && ch.s_grow > 0 {
+				share := grow_share(pool, i64(ch.s_grow), total_grow)
+				if share > 0 {
+					ch.main_sz = sat_i32(i64(ch.main_sz) + share)
+				}
+			}
+		}
+	}
+	return count
+}
+
+// arrange_linear lays out children along one axis (row or column).
+// Sizes live in each child's main_sz scratch (axis_sizes_staged);
+// recursing into a child only rewrites scratch on that child's own
+// descendants, so later siblings keep their staged sizes.
+arrange_linear :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect, horizontal: bool) {
+	n := &ctx.nodes[idx]
+	pad_v: i32 = 0
+	if idx != 0 {
+		pad_v = pad_px(ctx, n)
+	}
+	gap_v := gap_px(ctx, n)
+	content := inset_rect(rect, pad_v)
+	child_clip := rect_inter(clip, rect)
+	content_main := content.w if horizontal else content.h
+	_ = axis_sizes_staged(ctx, idx, horizontal, content_main, gap_v)
+	cursor := content.x if horizontal else content.y
+	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		ch := &ctx.nodes[c]
+		if !ch.s_visible {
+			ch.s_rect = {}
+			ch.s_clip = {}
+			continue
+		}
+		main_size := ch.main_sz
+		cross_size := content.h if horizontal else content.w
+		cross_pos := content.y if horizontal else content.x
+		pref_cross := ch.pref_h if horizontal else ch.pref_w
+		switch ch.s_align {
+		case .Stretch:
+		case .Start:
+			cross_size = max(0, min(pref_cross, cross_size))
+		case .Center:
+			cross_size = max(0, min(pref_cross, cross_size))
+			if horizontal {
+				cross_pos = sat_i32(i64(content.y) + (i64(content.h) - i64(cross_size)) / 2)
+			} else {
+				cross_pos = sat_i32(i64(content.x) + (i64(content.w) - i64(cross_size)) / 2)
+			}
+		case .End:
+			cross_size = max(0, min(pref_cross, cross_size))
+			if horizontal {
+				cross_pos = sat_i32(i64(content.y) + i64(content.h) - i64(cross_size))
+			} else {
+				cross_pos = sat_i32(i64(content.x) + i64(content.w) - i64(cross_size))
+			}
+		}
+		crect := canvas.Rect{x = cursor, y = cross_pos, w = main_size, h = cross_size} if horizontal else canvas.Rect{x = cross_pos, y = cursor, w = cross_size, h = main_size}
+		ch.s_rect = crect
+		ch.s_clip = child_clip
+		arrange_children(ctx, c, crect, child_clip)
+		cursor = sat_add(cursor, sat_add(main_size, gap_v))
+	}
+}
+
+arrange_scroll :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
+	n := &ctx.nodes[idx]
+	child_clip := rect_inter(clip, rect)
+	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		ch := &ctx.nodes[c]
+		if !ch.s_visible {
+			ch.s_rect = {}
+			ch.s_clip = {}
+			continue
+		}
+		content_w := max(0, max(ch.pref_w, rect.w))
+		content_h := max(0, max(ch.pref_h, rect.h))
+		n.pref_w = content_w
+		n.pref_h = content_h
+		n.scroll_x = clamp(n.scroll_x, 0, max(0, sat_i32(i64(content_w) - i64(rect.w))))
+		n.scroll_y = clamp(n.scroll_y, 0, max(0, sat_i32(i64(content_h) - i64(rect.h))))
+		crect := canvas.Rect{sat_i32(i64(rect.x) - i64(n.scroll_x)), sat_i32(i64(rect.y) - i64(n.scroll_y)), content_w, content_h}
+		ch.s_rect = crect
+		ch.s_clip = child_clip
+		arrange_children(ctx, c, crect, child_clip)
+	}
+}

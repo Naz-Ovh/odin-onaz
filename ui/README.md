@@ -1,0 +1,135 @@
+# onaz:ui — headless retained UI core (M0)
+
+Portable immediate-style widget core over a retained tree: caller-owned
+storage, staged/committed frames with rollback, one hit-test, focus and
+layout, painting into a caller-supplied `onaz:canvas.Canvas`. No OS
+code, no windows, no task pool, no FDM types. A host (native later,
+WASM later) feeds the events defined here and presents the pixels.
+Design contract: `docs/onaz/ui-core.md` in the FDM repo; this README is
+the package-level summary.
+
+Build with `-collection:onaz=<onaz root>` and `import "onaz:ui"`.
+Theme tokens come from the sibling subpackage `onaz:ui/theme`
+(caller-owned `theme.Theme`, `theme.init`/`init_dark`/`valid`).
+
+## API in one screen
+
+```odin
+package main
+
+import "onaz:canvas"
+import ui "onaz:ui"
+import theme "onaz:ui/theme"
+
+main :: proc() {
+	th: theme.Theme
+	theme.init(&th)
+	nodes: [256]ui.Node
+	strings_a: [8192]u8
+	strings_b: [8192]u8
+	damage: [16]canvas.Rect
+	pixels: [800 * 600]u32
+
+	ctx: ui.Context
+	cfg := ui.Config{
+		nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+		damage = damage[:], theme = &th, text = my_text_iface,
+	}
+	if err := ui.context_init(&ctx, cfg); err != nil { return }
+	surface := canvas.canvas_make(pixels[:], 800, 600, 800)
+
+	// Per host event batch: dispatch first, then build+paint, then
+	// present (host), then acknowledge. See "Frame contract".
+	_ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+	_ = ui.column(&ctx, "root", {gap = 8, pad = 8})
+	clicked, _ := ui.button(&ctx, "go", "Go")
+	if clicked {
+		// Provisional only: stage side effects, apply after a
+		// committed frame_end (see below).
+	}
+	_ = ui.end(&ctx)
+	committed, _ := ui.frame_end(&ctx)
+	if ui.context_needs_ack(&ctx) {
+		present(surface) // host/platform submit of the back buffer
+		_ = ui.context_present_ack(&ctx, true)
+	}
+}
+```
+
+Widgets (M0): `column`, `row`, `scroll_area`/`end`, `label`, `button`,
+`checkbox`, `progress`, `text_field`. Options use `hidden = false`
+(zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
+container `gap`/`pad` of `-1` mean theme defaults.
+
+## Frame contract
+
+1. `dispatch` host events (pointer/key/text/wheel) against the last
+   committed rects, before `frame_begin`. Input never touches a
+   half-built frame.
+2. `frame_begin` → widget calls → `frame_end`, which returns
+   `(committed, err)`. Build returns are **provisional**: stage side
+   effects in app state and apply them only when `committed` is true.
+   A rolled-back frame (latched error, measure failure) leaves the
+   previous tree, rects, damage and committed strings untouched, and
+   pending activations/edits fire on the next committed frame —
+   exactly once from the app's point of view.
+3. `frame_end` paints damage rects into the host surface and arms an
+   acknowledgement gate: call `context_present_ack` after presenting
+   (`true`) or cancelling/discarding the buffer (`false`), before
+   the next dispatch or `frame_begin`. `false` retains **all**
+   unpresented damage; `true` after a paint error retains only the
+   failed rects. `frame_end` itself never presents.
+
+**Backing-buffer rule:** incremental paint repaints only damage
+rects, so the presented buffer must still be the previous frame's
+pixels. When the host switches to a fresh/cleared buffer (new
+surface, resize realloc, first frame), call `context_damage_all`
+before `frame_begin` so the whole surface is repainted.
+`context_theme_changed` does the same after theme mutations.
+
+## Storage (caller-owned, fixed at init)
+
+- `nodes` slab: holds committed + staged-new nodes at once; size for
+  peak committed plus one frame of replacements (whole-tree swap
+  needs up to 2x the live tree) or frames fail `Out_Of_Nodes` and
+  roll back cleanly.
+- `strings_a`/`strings_b`: equal-length ping-pong halves. Every
+  build packs the live string set (ids, labels, accessible names,
+  field buffers) into the staging half; commit swaps halves and the
+  old half is rewound. Each half must hold the largest live set plus
+  typed-growth slack between builds. Frequently changing text (a
+  progress label) therefore never exhausts storage over time.
+- `damage`: rect storage for `canvas.Damage` (capacity overflow
+  falls back to full-surface repaint inside canvas).
+- No heap allocation in steady state; layout scratch uses
+  `context.temp_allocator`, reset by the caller per event batch.
+  Nothing is freed by the core: `context_reset` rewinds storage for
+  reuse by the caller.
+
+## Text
+
+The host supplies `Text_Iface{measure, draw, metrics}` in device
+pixels (the core scales `theme.font_size` first). Optional
+`step_cluster` supplies grapheme stepping; when nil the core falls
+back to UTF-8 rune boundaries (never splits a rune, but combining
+clusters may step inside a grapheme — documented M0 simplification).
+A measure error fails the frame (rollback); a draw error fails only
+that run's paint and is reported after commit.
+
+## M0 simplifications (deliberate, recorded)
+
+- Overlays/popups are not implemented yet (post-M0); window chrome
+  gestures stay the host backend's job, as designed.
+- No measure cache: text is measured every layout. Correct, just
+  not yet tuned; the cache keying is a later optimization.
+- Focus repair after a sweep picks the first focusable node rather
+  than the nearest successor.
+- Wheel: positive `dy`/`dx` scrolls content down/right.
+- Scroll viewports have a small minimum size (one line / 48 logical
+  px), so they shrink below their content instead of overflowing.
+
+## Tests
+
+Headless and deterministic (fake text interface, scripted events):
+`odin test . -collection:onaz=<root>` from this directory with the
+standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.

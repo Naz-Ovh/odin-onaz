@@ -1,0 +1,323 @@
+// Caller-owned context, storage binding and text interface for onaz:ui.
+// See docs/onaz/ui-core.md sections 2-3. No OS code, no allocation
+// beyond caller storage and caller-reset temp scratch.
+package ui
+
+import "base:runtime"
+import "onaz:canvas"
+import theme "onaz:ui/theme"
+
+// Error is the shared-nil result union of every fallible proc here.
+Error :: union #shared_nil {
+	Ui_Error,
+	runtime.Allocator_Error,
+}
+
+// Ui_Error is the complete failure vocabulary of the core.
+Ui_Error :: enum {
+	None,
+	Bad_Handle,
+	Bad_Config,
+	Bad_Theme,
+	Bad_Id,
+	Duplicate_Id,
+	Frame_Order,
+	Out_Of_Nodes,
+	Out_Of_Strings,
+	Bad_Scale,
+	Bad_Input,
+	Text_Failed,
+}
+
+// Kind identifies what a retained node is.
+Kind :: enum {
+	Root,
+	Column,
+	Row,
+	Scroll_Area,
+	Label,
+	Button,
+	Checkbox,
+	Progress,
+	Text_Field,
+}
+
+// Align is cross-axis placement inside a row/column.
+Align :: enum {
+	Stretch,
+	Start,
+	Center,
+	End,
+}
+
+// Button_Kind selects the built-in button paint.
+Button_Kind :: enum {
+	Default,
+	Primary,
+	Ghost,
+}
+
+// Text_Style is a device-pixel text request; the core scales the
+// theme font size before calling the host text interface.
+Text_Style :: struct {
+	size_px: i32,
+	bold:    bool,
+	italic:  bool,
+}
+
+// Text_Iface is supplied by the host. All procs take the host ctx.
+// step_cluster is optional (nil = core UTF-8 rune stepping fallback):
+// it moves one grapheme cluster from byte offset off in dir (+1/-1)
+// and returns the new offset clamped to [0, len(text)].
+Text_Iface :: struct {
+	ctx:          rawptr,
+	measure:      proc(ctx: rawptr, text: string, style: Text_Style) -> (w, h: i32, err: Error),
+	draw:         proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: Error),
+	metrics:      proc(ctx: rawptr, style: Text_Style) -> (ascent, descent, line_h: i32),
+	step_cluster: proc(ctx: rawptr, text: string, off: i32, dir: i32) -> i32,
+}
+
+// Config binds caller storage. nodes/strings/damage are never grown
+// or freed by the core; theme must outlive the context.
+Config :: struct {
+	nodes:     []Node,
+	strings_a: []u8,
+	strings_b: []u8,
+	damage:    []canvas.Rect,
+	theme:     ^theme.Theme,
+	text:      Text_Iface,
+}
+
+MAX_DEPTH :: 128
+FAILED_RECTS_MAX :: 16
+
+// Context is one window surface's retained UI state. The zero value
+// is invalid; every proc returns Bad_Config until context_init.
+Context :: struct {
+	initialized: bool,
+	nodes:       []Node,
+	strings_a:   []u8,
+	strings_b:   []u8,
+	half_a:      bool, // true when strings_a is the committed half
+	commit_high: int,  // live bytes used in the committed half
+	stage_high:  int,  // bytes packed in the staging half this build
+	theme:       ^theme.Theme,
+	theme_gen:   u32,
+	text:        Text_Iface,
+	damage:      canvas.Damage,
+	dmg_store:   []canvas.Rect,
+	dmg_w:       i32,
+	dmg_h:       i32,
+	free_head:   i32, // slab free list via Node.free_next, -1 = empty
+	in_frame:    bool,
+	latched:     Error,
+	frame_stamp: u32,
+	stack:       [MAX_DEPTH]i32,
+	stack_len:   int,
+	surface:     canvas.Canvas,
+	scale:       i32,
+	focus_idx:   i32,
+	focus_gen:   u32,
+	capture_idx: i32,
+	capture_gen: u32,
+	hover_idx:   i32,
+	hover_gen:   u32,
+	ptr_x:       i32,
+	ptr_y:       i32,
+	ptr_valid:   bool,
+	cap_thumb:    bool,
+	drag_y:      i32,
+	drag_scroll: i32,
+	needs_ack:   bool,
+	failed:      [FAILED_RECTS_MAX]canvas.Rect,
+	failed_n:    int,
+	failed_over: bool,
+}
+
+// committed_half returns the half dispatch and committed slices read.
+committed_half :: proc(ctx: ^Context) -> []u8 {
+	return ctx.strings_a if ctx.half_a else ctx.strings_b
+}
+
+// staging_half returns the half the current build packs into.
+staging_half :: proc(ctx: ^Context) -> []u8 {
+	return ctx.strings_b if ctx.half_a else ctx.strings_a
+}
+
+// slice_string views bytes of a half as a string without copying.
+slice_string :: proc(half: []u8, start: int, len_: int) -> string {
+	if start < 0 || len_ <= 0 || start + len_ > len(half) {
+		return ""
+	}
+	return string(half[start:start + len_])
+}
+
+// latch records the first error of a frame and returns it.
+latch :: proc(ctx: ^Context, err: Error) -> Error {
+	if ctx.latched == nil {
+		ctx.latched = err
+	}
+	return ctx.latched
+}
+
+// scale_px converts logical pixels to device pixels at the frame
+// scale (permille, 1000 = 1x), rounding halves up, minimum 1.
+scale_px :: proc(ctx: ^Context, logical: i32) -> i32 {
+	if logical <= 0 {
+		return 0
+	}
+	v := (i64(logical) * i64(ctx.scale) + 500) / 1000
+	if v < 1 {
+		return 1
+	}
+	if v > i64(max(i32)) {
+		return max(i32)
+	}
+	return i32(v)
+}
+
+// add_damage clips and accumulates one rect in committed damage.
+add_damage :: proc(ctx: ^Context, r: canvas.Rect) {
+	if !dmg_ready(ctx) {
+		return
+	}
+	derr := canvas.damage_add(&ctx.damage, r)
+	if derr != .None {
+		latch(ctx, Ui_Error.Bad_Input)
+	}
+}
+
+dmg_ready :: proc(ctx: ^Context) -> bool {
+	return ctx.dmg_w > 0 && ctx.dmg_h > 0
+}
+
+// context_damage_all marks the whole surface dirty. A host that
+// switches to a fresh/cleared backing buffer must call this (or
+// present into a buffer that still holds the previous frame):
+// incremental paint only repaints damage rects.
+@(require_results)
+context_damage_all :: proc(ctx: ^Context) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	if !dmg_ready(ctx) {
+		return Ui_Error.Bad_Input
+	}
+	add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
+	if ctx.latched != nil {
+		e := ctx.latched
+		ctx.latched = nil
+		return e
+	}
+	return nil
+}
+
+// context_theme_changed damages the whole surface after the host
+// mutated its Theme (light/dark/accent) and repaints with new tokens.
+@(require_results)
+context_theme_changed :: proc(ctx: ^Context) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	ctx.theme_gen += 1
+	if ctx.theme_gen == 0 {
+		ctx.theme_gen = 1
+	}
+	return context_damage_all(ctx)
+}
+
+// context_init binds caller storage after validating it. On error
+// the context is left uninitialised and nothing was allocated.
+@(require_results)
+context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
+	if ctx == nil {
+		return Ui_Error.Bad_Config
+	}
+	ctx^ = {}
+	if len(cfg.nodes) < 1 || len(cfg.strings_a) == 0 ||
+	   len(cfg.strings_a) != len(cfg.strings_b) || len(cfg.damage) == 0 ||
+	   cfg.theme == nil || !theme.valid(cfg.theme) ||
+	   cfg.text.measure == nil || cfg.text.draw == nil || cfg.text.metrics == nil {
+		return Ui_Error.Bad_Config
+	}
+	ctx.nodes = cfg.nodes
+	ctx.strings_a = cfg.strings_a
+	ctx.strings_b = cfg.strings_b
+	ctx.half_a = true
+	ctx.theme = cfg.theme
+	ctx.text = cfg.text
+	ctx.dmg_store = cfg.damage
+	ctx.focus_idx = -1
+	ctx.capture_idx = -1
+	ctx.hover_idx = -1
+	init_slab(ctx)
+	ctx.initialized = true
+	return nil
+}
+
+// context_reset clears the tree and all interaction state, rewinds
+// both string halves, and invalidates every outstanding handle.
+// Storage bindings (slices, theme, text) are kept.
+context_reset :: proc(ctx: ^Context) {
+	if ctx == nil || !ctx.initialized {
+		return
+	}
+	nodes := ctx.nodes
+	a, b := ctx.strings_a, ctx.strings_b
+	th, tx := ctx.theme, ctx.text
+	dmg_store := ctx.dmg_store
+	ctx^ = {}
+	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
+	ctx.theme, ctx.text = th, tx
+	ctx.dmg_store = dmg_store
+	ctx.half_a = true
+	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
+	init_slab(ctx)
+}
+
+// context_needs_ack reports whether a painted frame awaits ack.
+context_needs_ack :: proc(ctx: ^Context) -> bool {
+	return ctx != nil && ctx.initialized && ctx.needs_ack
+}
+
+// context_present_ack settles a painted frame. presented=true clears
+// the painted snapshot except paint-failed rects; false retains ALL
+// unpresented damage. Must be called before the next dispatch or
+// frame_begin after a painted frame_end (see ui-core.md section 9).
+@(require_results)
+context_present_ack :: proc(ctx: ^Context, presented: bool) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	if !ctx.needs_ack {
+		return Ui_Error.Frame_Order
+	}
+	ctx.needs_ack = false
+	if !presented {
+		ctx.failed_n = 0
+		ctx.failed_over = false
+		return nil
+	}
+	// No dispatch/build ran since paint (ack gate), so the current
+	// damage set is exactly the painted snapshot.
+	failed_n, failed_over := ctx.failed_n, ctx.failed_over
+	reset_err := canvas.damage_reset(&ctx.damage)
+	if reset_err != .None {
+		return Ui_Error.Bad_Input
+	}
+	if failed_over {
+		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
+	} else {
+		for i in 0..<failed_n {
+			add_damage(ctx, ctx.failed[i])
+		}
+	}
+	ctx.failed_n = 0
+	ctx.failed_over = false
+	if ctx.latched != nil {
+		e := ctx.latched
+		ctx.latched = nil
+		return e
+	}
+	return nil
+}
