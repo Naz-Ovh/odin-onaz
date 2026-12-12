@@ -1,0 +1,6 @@
+* text=auto eol=lf
+
+*.m4a binary
+*.mp4 binary
+*.webm binary
+*.ts binary

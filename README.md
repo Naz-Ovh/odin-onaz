@@ -27,7 +27,7 @@ main :: proc() {
 }
 ```
 
-Run `odin run . -collection:onaz=/path/to/packages` from that directory.
+Run `odin run . -collection:onaz=/path/to/odin-onaz` from that directory.
 Only applications using [js](js/README.md) need to prepare its native
 archive on Linux. Platform support varies by package.
 
@@ -48,7 +48,7 @@ Each package has one responsibility. It can use Odin's built-ins, stable
 `vendor:` packages and its siblings via `onaz:`. Application code belongs
 in the consuming project. Callers control memory and handle errors.
 
-From the repository root, run `odin test packages/canvas -collection:onaz=packages`
-for the drawing example and tests. The project gates discover packages
-recursively and check them without access to the application's collection.
+From the Onaz repository root, run `odin test canvas -collection:onaz=.`
+for the drawing example and tests. Run `odin test text -collection:onaz=.`
+to test a package that imports canvas.
 Live network tests require explicit opt-in.

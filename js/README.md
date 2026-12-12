@@ -7,9 +7,9 @@ timers), with heap, stack and wall-clock limits. Import it from any project with
     import "onaz:js"
 
 built with `-collection:onaz=<path to the copied packages directory>` — the
-collection root is the `packages/` folder itself, so a copied tree works as-is:
+collection root is the Onaz checkout. After building the archive, run
 
-    odin test <path>/packages/js -collection:onaz=<path>/packages
+    odin test <path>/odin-onaz/js -collection:onaz=<path>/odin-onaz
 
 ## Building the C archive (Linux)
 
@@ -17,7 +17,7 @@ On Linux the package links `lib/libfdm_qjs.a` next to the Odin sources. That
 generated archive is not shipped in a copied tree with a stamp, so build it once
 per copy (and after changing the QuickJS source or `c/shim.c`):
 
-    sh <path>/packages/js/build_lib.sh
+    sh <path>/odin-onaz/js/build_lib.sh
 
 The script needs only a POSIX shell, a C compiler (`cc`, override with a single
 program path in `CC`), `ar` and optionally `ranlib`. It never downloads anything
@@ -29,19 +29,19 @@ with C11, `QUICKJS_NG_BUILD` and `_GNU_SOURCE`.
 
 Set `ONAZ_QUICKJS_NG_DIR` to an existing quickjs-ng 0.17.0 directory containing
 `quickjs.c` (for example a checkout of the pinned commit in
-[../../docs/code/fdm-js.md](../../docs/code/fdm-js.md), or this repository's
+[quickjs-ng](https://github.com/quickjs-ng/quickjs/tree/6d46d07d04041b40f4f49eaa7fdebe44c314c699), or this repository's
 fetched copy). `QUICKJS_NG_DIR` is accepted as a fallback when the first
 variable is unset or empty. A relative path resolves against the working
 directory the script is run from:
 
-    ONAZ_QUICKJS_NG_DIR="/path with spaces/quickjs-ng-0.17.0" sh packages/js/build_lib.sh
+    ONAZ_QUICKJS_NG_DIR="/path with spaces/quickjs-ng-0.17.0" sh js/build_lib.sh
 
 When neither variable is set, the in-repo default two levels above this package
 is used, so a full repository checkout keeps working unchanged:
 
     <repo>/crates/fdm-js/vendor/quickjs-ng-0.17.0/
 
-Inside a standalone copy of `packages/` there is no Rust tree, so the default
+In a standalone Onaz checkout there is no Rust tree, so the default
 does not exist and the script stops with an error naming the missing directory —
 supply the source explicitly as above. Other QuickJS versions are not validated
 beyond the required files being present; the shim targets the 0.17.0 API.
