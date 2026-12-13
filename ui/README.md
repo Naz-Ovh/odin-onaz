@@ -177,6 +177,10 @@ that run's paint and is reported after commit.
 - Focus repair after a sweep picks the first focusable node rather
   than the nearest successor.
 - Wheel: positive `dy`/`dx` scrolls content down/right.
+- The vertical scrollbar sits above the content. Its default 6px rail
+  and thumb are centered in a 12px hit area. Drag the thumb to scroll,
+  even if the pointer slips sideways. Click the track above or below
+  the thumb to move by a page.
 - Scroll viewports have a small minimum size (one line / 48 logical
   px), so they shrink below their content instead of overflowing.
 

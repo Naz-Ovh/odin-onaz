@@ -21,7 +21,7 @@ erase them. Layout is verified at 760x480 and 640x420.
 Specimens: `button` (label/kind/disabled editable), `checkbox`,
 `text-field` (preview plus placeholder/disabled properties),
 `progress` (percent steps), `label` (text/muted/disabled), `scroll`
-(wheel, scrollbar drag, Tab + arrows; row count editable), `row`
+(wheel, thumb drag, track paging, Tab + arrows; row count editable), `row`
 (gap/grow), and `column` (gap/stretch). Switching components, Dark,
 and Reset always work. Reset restores specimen defaults; it keeps
 the selected component and theme. Close (header, id `window-close`)

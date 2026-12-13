@@ -137,6 +137,7 @@ Context :: struct {
 	cap_thumb:    bool,
 	drag_y:      i32,
 	drag_scroll: i32,
+	drag_thumb_off: i32, // thumb-top offset in lane at thumb grab
 	needs_ack:   bool,
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,

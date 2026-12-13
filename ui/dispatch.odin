@@ -129,10 +129,31 @@ hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 	if idx == 0 || !n.c_visible || n.c_disabled {
 		return result
 	}
+	// The painted scrollbar is drawn over this node's descendants,
+	// so its clipped hit lane wins over them. Later siblings of
+	// this node still win: the parent loop re-tests them after
+	// this subtree and overwrites a hit here.
+	if n.kind == .Scroll_Area {
+		if g, ok := scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return idx
+		}
+	}
 	if result < 0 && rect_contains(rect_inter(n.c_rect, n.c_clip), x, y) {
 		return idx
 	}
 	return result
+}
+
+// scroll_for_thumb_off inverts the painted thumb position:
+// a thumb-top offset in [0, travel] maps linearly onto
+// [0, max_scroll], rounded to nearest, endpoints exact. The
+// product fits i64 for i32 inputs (each factor < 2^31).
+scroll_for_thumb_off :: proc(g: Scrollbar_Geom, off: i64) -> i32 {
+	if g.travel <= 0 || g.max_scroll <= 0 {
+		return 0
+	}
+	clamped := clamp(off, 0, i64(g.travel))
+	return i32((clamped * i64(g.max_scroll) + i64(g.travel) / 2) / i64(g.travel))
 }
 
 track_ptr :: proc(ctx: ^Context, x: i32, y: i32) {
@@ -144,10 +165,19 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 	if ctx.capture_idx >= 0 && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		if ctx.cap_thumb && cap.kind == .Scroll_Area {
-			rect := cap.c_rect
-			delta := (e.y - ctx.drag_y) * max(1, cap.content_h) / max(1, rect.h)
-			cap.scroll_y = clamp(ctx.drag_scroll + delta, 0, max(0, cap.content_h - rect.h))
-			add_damage(ctx, rect)
+			if g, ok := scrollbar_geom(ctx, ctx.capture_idx); ok && g.travel > 0 {
+				desired := i64(e.y) - i64(ctx.drag_y) - i64(g.lane.y)
+				if desired == i64(ctx.drag_thumb_off) {
+					// Unchanged thumb offset (incl. return to the
+					// grab y): keep the exact grab-time scroll
+					// instead of snapping to the nearest value
+					// the quantised thumb offset represents.
+					cap.scroll_y = clamp(ctx.drag_scroll, 0, g.max_scroll)
+				} else {
+					cap.scroll_y = scroll_for_thumb_off(g, desired)
+				}
+			}
+			add_damage(ctx, cap.c_rect)
 			return true
 		}
 		if cap.kind == .Text_Field {
@@ -187,10 +217,21 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		add_damage(ctx, n.c_rect)
 		return true
 	case .Scroll_Area:
-		if thumb, ok := thumb_rect_of(ctx, n); ok && rect_contains(thumb, e.x, e.y) {
-			start_capture(ctx, hit, true)
-			ctx.drag_y = e.y
-			ctx.drag_scroll = n.scroll_y
+		if g, ok := scrollbar_geom(ctx, hit); ok && rect_contains(g.hit_lane, e.x, e.y) {
+			thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)
+			if rect_contains(thumb_hit, e.x, e.y) {
+				start_capture(ctx, hit, true)
+				ctx.drag_y = i32(clamp(i64(e.y) - i64(g.thumb_lane.y), 0, i64(max(1, g.thumb_lane.h - 1))))
+				ctx.drag_scroll = n.scroll_y
+				ctx.drag_thumb_off = i32(i64(g.thumb_lane.y) - i64(g.lane.y))
+				return true
+			}
+			// Light track pressed outside the thumb: page one
+			// viewport toward the click. The hit is the scroll
+			// node itself, so nothing underneath activates.
+			page_delta := -i64(g.lane.h) if e.y < g.thumb_lane.y else i64(g.lane.h)
+			n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
+			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false

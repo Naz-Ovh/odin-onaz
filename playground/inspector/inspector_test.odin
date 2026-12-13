@@ -316,6 +316,39 @@ test_label_props :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_scroll_drag_over_stretched_content :: proc(t: ^testing.T) {
+	r := rig_make(t, "scroll")
+	defer rig_free(r)
+	pump(t, r)
+	idx := find_node(r.s, "spec-scroll")
+	testing.expect(t, idx >= 0)
+	if idx < 0 {
+		return
+	}
+	area := &r.s.ctx.nodes[idx]
+	v := area.c_rect
+	x := v.x + v.w - r.s.th.scrollbar_w / 2
+	y := v.y + 10
+	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.thumb), "press on the painted thumb")
+	send(t, r, ui.Event(ui.Pointer_Down{x = x, y = y, button = 1, serial = 7}))
+	pump(t, r)
+	send(t, r, ui.Event(ui.Pointer_Move{x = x - 30, y = y + 30, buttons = 1}))
+	pump(t, r)
+	testing.expect(t, area.scroll_y > 0, "thumb retains capture off the track")
+	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.track), "thumb moved with the pointer")
+	send(t, r, ui.Event(ui.Pointer_Up{x = x - 30, y = y + 30, button = 1, serial = 8}))
+	pump(t, r)
+	offset := area.scroll_y
+	send(t, r, ui.Event(ui.Pointer_Move{x = x, y = y}))
+	pump(t, r)
+	testing.expect(t, area.scroll_y == offset, "release ends the drag")
+	send(t, r, ui.Event(ui.Pointer_Down{x = x, y = y, button = 1, serial = 9}))
+	send(t, r, ui.Event(ui.Pointer_Up{x = x, y = y, button = 1, serial = 10}))
+	pump(t, r)
+	testing.expect(t, area.scroll_y == 0, "clicking above the thumb pages back to the top")
+}
+
+@(test)
 test_scroll_wheel_and_rows :: proc(t: ^testing.T) {
 	r := rig_make(t, "scroll")
 	defer rig_free(r)

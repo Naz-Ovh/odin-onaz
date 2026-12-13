@@ -30,7 +30,9 @@ accent preferences and applies overrides after `init`.
 - `valid(^Theme) -> bool`: non-nil, every colour a visible
   premultiplied colour (alpha > 0, channels <= alpha), and metrics
   in bounds: `font_size` 8..128, `pad`/`gap` 0..128, `radius` 0..64,
-  `focus_ring_w` 1..16, `scrollbar_w` 1..64. The zero `Theme` is
+  `focus_ring_w` 1..16, `scrollbar_w` 1..64. The scrollbar width sets
+  the hit area (default 12px); the visible rail and thumb use half
+  that width, rounded up. The zero `Theme` is
   invalid. Built-in defaults are the one shared Precision Compact
   skin for light and dark: `font_size` 13, `pad` 8 (leaves use
   half, 4px, vertically), default spacing `gap` 6, near-square

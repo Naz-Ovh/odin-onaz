@@ -227,7 +227,7 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	if n.kind == .Scroll_Area {
-		if e := paint_scrollbar(ctx, n); e != nil && first == nil {
+		if e := paint_scrollbar(ctx, idx); e != nil && first == nil {
 			first = e
 		}
 	}
@@ -553,31 +553,95 @@ text_x_for :: proc(ctx: ^Context, rect: canvas.Rect, pad: i32, text: string, off
 	return rect.x + pad + w
 }
 
-paint_scrollbar :: proc(ctx: ^Context, n: ^Node) -> Error {
+// Scrollbar_Geom is the one geometry shared by painting, hit
+// testing and thumb dragging for a vertical scrollbar. lane is
+// the full-width hit lane (theme.scrollbar_w device px at the
+// right edge); track/thumb are the slim painted rects centred
+// in that lane (ceil(lane/2) device px: 6px at 1x in the default
+// 12px lane, following theme overrides and frame scale).
+// thumb_lane is the lane-width drag thumb at the painted
+// thumb's y/h; hit_lane is lane clipped to the actually painted
+// area (own rect/clip and ancestor clips, as paint applies).
+Scrollbar_Geom :: struct {
+	lane:       canvas.Rect,
+	track:      canvas.Rect,
+	thumb:      canvas.Rect,
+	thumb_lane: canvas.Rect,
+	hit_lane:   canvas.Rect,
+	travel:     i32,
+	max_scroll: i32,
+}
+
+// scrollbar_geom computes the shared geometry for committed
+// scroll node idx. All proportional math is i64: rect.h^2 and
+// travel*max_scroll each stay below 2^62 for i32 inputs.
+scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
+	g: Scrollbar_Geom
+	if idx <= 0 || int(idx) >= len(ctx.nodes) {
+		return g, false
+	}
+	n := &ctx.nodes[idx]
 	rect := n.c_rect
+	if !n.used || n.staged_new || n.kind != .Scroll_Area || !n.c_visible || n.c_disabled ||
+	   rect.w <= 0 || rect.h <= 0 || n.content_h <= rect.h {
+		return g, false
+	}
 	sw := scale_px(ctx, ctx.theme.scrollbar_w)
-	if n.content_h <= rect.h || sw <= 0 || rect.w <= sw {
+	if sw <= 0 || rect.w <= sw {
+		return g, false
+	}
+	max_scroll64 := i64(n.content_h) - i64(rect.h)
+	thumb_h64 := i64(rect.h) * i64(rect.h) / i64(n.content_h)
+	if min_thumb := i64(scale_px(ctx, 12)); thumb_h64 < min_thumb {
+		thumb_h64 = min_thumb
+	}
+	if thumb_h64 > i64(rect.h) {
+		thumb_h64 = i64(rect.h)
+	}
+	if thumb_h64 < 1 {
+		thumb_h64 = 1
+	}
+	thumb_h := i32(thumb_h64)
+	travel64 := i64(rect.h) - thumb_h64
+	scroll64 := clamp(i64(n.scroll_y), 0, max_scroll64)
+	// Nearest rounding, matching the drag inverse in dispatch:
+	// endpoints stay exact (0 at scroll 0, travel at max).
+	thumb_off := i32((travel64 * scroll64 + max_scroll64 / 2) / max_scroll64)
+	lane_x := sat_i32(i64(rect.x) + i64(rect.w) - i64(sw))
+	paint_w := i32((i64(sw) + 1) / 2)
+	if paint_w < 1 {
+		paint_w = 1
+	}
+	paint_x := sat_i32(i64(lane_x) + i64(sw - paint_w) / 2)
+	thumb_y := sat_i32(i64(rect.y) + i64(thumb_off))
+	g.lane = {lane_x, rect.y, sw, rect.h}
+	g.track = {paint_x, rect.y, paint_w, rect.h}
+	g.thumb = {paint_x, thumb_y, paint_w, thumb_h}
+	g.thumb_lane = {lane_x, thumb_y, sw, thumb_h}
+	g.travel = i32(travel64)
+	g.max_scroll = i32(max_scroll64)
+	visible := rect_inter(rect, rect_inter(n.c_clip, ancestor_clip_of(ctx, idx)))
+	g.hit_lane = rect_inter(g.lane, visible)
+	return g, true
+}
+
+paint_scrollbar :: proc(ctx: ^Context, idx: i32) -> Error {
+	g, ok := scrollbar_geom(ctx, idx)
+	if !ok {
 		return nil
 	}
 	c := &ctx.surface
-	track := canvas.Rect{rect.x + rect.w - sw, rect.y, sw, rect.h}
-	canvas.fill_rect(c, track, ctx.theme.track)
-	thumb_h := max(scale_px(ctx, 12), i32(i64(rect.h) * i64(rect.h) / i64(n.content_h)))
-	max_scroll := max(1, n.content_h - rect.h)
-	thumb_y := rect.y + i32(i64(rect.h - thumb_h) * i64(n.scroll_y) / i64(max_scroll))
-	canvas.fill_rect(c, {track.x, thumb_y, sw, thumb_h}, ctx.theme.thumb)
+	canvas.fill_rect(c, g.track, ctx.theme.track)
+	canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
 	return nil
 }
 
-// thumb_rect_of returns the scrollbar thumb for a scroll node.
-thumb_rect_of :: proc(ctx: ^Context, n: ^Node) -> (canvas.Rect, bool) {
-	rect := n.c_rect
-	sw := scale_px(ctx, ctx.theme.scrollbar_w)
-	if n.kind != .Scroll_Area || n.content_h <= rect.h || sw <= 0 {
+// thumb_rect_of returns the lane-width drag thumb for a scroll
+// node, clipped to the painted hit lane.
+thumb_rect_of :: proc(ctx: ^Context, idx: i32) -> (canvas.Rect, bool) {
+	g, ok := scrollbar_geom(ctx, idx)
+	if !ok {
 		return {}, false
 	}
-	thumb_h := max(scale_px(ctx, 12), i32(i64(rect.h) * i64(rect.h) / i64(n.content_h)))
-	max_scroll := max(1, n.content_h - rect.h)
-	thumb_y := rect.y + i32(i64(rect.h - thumb_h) * i64(n.scroll_y) / i64(max_scroll))
-	return {rect.x + rect.w - sw, thumb_y, sw, thumb_h}, true
+	return rect_inter(g.thumb_lane, g.hit_lane), true
 }
