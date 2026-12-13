@@ -13,7 +13,7 @@ message; `just check-cross` still type-checks every target.
 ## Run (from packages/onaz)
 
 ~~~text
-just playground                # button (default) window, 760x480
+just playground                # button (default) window, 800x600
 just playground checkbox       # any component below
 just playground --titlebar native
 just playground --titlebar custom --fixed-size
@@ -54,7 +54,7 @@ The default is `--titlebar custom --resizable`. The arrow stays visible
 while hovering or clicking the title. Press and drag the title or the
 space beside it to move the window. Drag any edge or corner to resize,
 or use the middle window button to maximize and restore. The minimum
-size is 640 × 420. Use `--fixed-size` to request 760 × 480 and hide
+size is 640 × 420. Use `--fixed-size` to request 800 × 600 and hide
 the custom maximize button and resize grip.
 
 `--titlebar native` requests the desktop's own decorations. Wayland
@@ -68,7 +68,7 @@ just playground --snapshot /tmp/shot.ppm button
 ./onaz-playground --snapshot=/tmp/shot.bmp text-field
 ~~~
 
-Renders exactly one inspector frame offscreen (760x480, real
+Renders exactly one inspector frame offscreen (800x600, real
 fonts) and writes P6 PPM, or 24-bit BMP when the path ends in
 `.bmp`. The caller owns the path; parent directories are not
 created. Same input, same bytes: suitable for diffing renders.

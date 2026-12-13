@@ -159,7 +159,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +
 	"  --resizable        allow resizing (default)\n" +
-	"  --fixed-size       request a fixed 760 x 480 window\n" +
+	"  --fixed-size       request a fixed 800 x 600 window\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +

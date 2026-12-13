@@ -19,8 +19,8 @@ import inspector "onaz:playground/inspector"
 
 // Window title and size for the interactive playground.
 WINDOW_TITLE :: "Onaz Playground"
-WINDOW_WIDTH :: 760
-WINDOW_HEIGHT :: 480
+WINDOW_WIDTH :: 800
+WINDOW_HEIGHT :: 600
 
 main :: proc() {
 	code := run(os.args[1:])
