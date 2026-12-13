@@ -25,7 +25,7 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
 `button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
-`split-pane`, `icon-button` and `image`. An unknown
+`split-pane`, `icon-button`, `image`, `center`, `stack` and `toast`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -62,6 +62,14 @@ independent of the window host.
 - `just playground icon-button` presses a `ui.icon_button` picker icon (Search/Settings/Trash/Pin/Play) with Kind, Pressed, Disabled and Rounded controls.
 - `just playground image` renders a procedural 96x64 test image (gradient, checker, disc and frame generated in a fixed array on inspector state, no asset file) through `ui.image`, with Fit (Contain/Cover/Fill/None), Rounded, Bordered and Empty placeholder controls.
 
+## Center, stack, toast and v1 polish options
+
+- `just playground center` centers a compact `ui.card` (or plain label, toggleable in Properties) inside a bordered `ui.container` via `ui.center`.
+- `just playground stack` layers a `Badge` button over the procedural test image via `ui.stack`; the badge can be hidden in Properties.
+- `just playground toast` pushes Info/Success/Warning/Error bubbles from [onaz:ui/toast](../ui/toast/README.md) with a Corner selector (Bottom right/Bottom left/Top right/Top left) and Clear. Toasts paint over the base UI (below any modal overlay), their action/dismiss buttons take pointer input before the base UI, and expiry wakes the host through `inspector.next_wake_ms`/`tick_timers` with no polling: the launcher blocks on the earliest of the tooltip and toast deadlines.
+- `checkbox` has an **Indeterminate** toggle, `progress` has **Indeterminate** plus an **Advance phase** stepper (quarter-turn steps), and `text-field` has **Password**, **Read-only** and **Invalid** toggles.
+- The playground host maps Ctrl+C/X/V (in addition to Ctrl+A) and the inspector wires a 1024-byte in-memory clipboard into `ui.Config.clipboard`, so copy/cut/paste work live in `text-field` on every platform (no OS clipboard is touched).
+
 ## Window options
 
 The default is `--titlebar custom --resizable`. The arrow stays visible
@@ -91,9 +99,9 @@ created. Same input, same bytes: suitable for diffing renders.
 
 ~~~text
 just build-playground          # odin build, -collection:onaz=. only
-just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, text
+just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, text
 just check-cross               # playground check for linux/windows/darwin amd64
-just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, text suites
+just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, text suites
 ~~~
 
 `just playground` forwards argv literally (just `[positional-arguments]`,

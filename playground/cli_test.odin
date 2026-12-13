@@ -105,7 +105,7 @@ test_window_options :: proc(t: ^testing.T) {
 
 @(test)
 test_button_group_component :: proc(t: ^testing.T) {
-	testing.expect(t, inspector.COMPONENT_COUNT == 27, "27 playground components")
+	testing.expect(t, inspector.COMPONENT_COUNT == 30, "30 playground components")
 	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
 	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
 	opts, err, _ := parse_args([]string{"button-group"})
@@ -136,4 +136,25 @@ test_wave2_components :: proc(t: ^testing.T) {
 	testing.expect(t, ok && comp == .Container, "container maps to Container")
 	comp2, ok2 := inspector.component_from_name("icon-button")
 	testing.expect(t, ok2 && comp2 == .Icon_Button, "icon-button maps to Icon_Button")
+}
+
+@(test)
+test_polish_components :: proc(t: ^testing.T) {
+	new_names := [3]string{"center", "stack", "toast"}
+	for name in new_names {
+		testing.expect(t, strings.contains(HELP_TEXT, name), "help lists polish component")
+		opts, err, _ := parse_args([]string{name})
+		testing.expect(t, err == .None && opts.component == name, "polish component parses")
+		flagged, ferr, _ := parse_args([]string{name, "--titlebar", "native", "--fixed-size"})
+		testing.expect(t, ferr == .None && flagged.component == name, "polish component with flags")
+		testing.expect(t, flagged.window.titlebar == .Native && !flagged.window.resizable, "flags land with polish component")
+		snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", name})
+		testing.expect(t, serr == .None && snap.component == name && snap.want_snapshot, "polish component with snapshot flag")
+	}
+	comp, ok := inspector.component_from_name("center")
+	testing.expect(t, ok && comp == .Center, "center maps to Center")
+	comp2, ok2 := inspector.component_from_name("stack")
+	testing.expect(t, ok2 && comp2 == .Stack, "stack maps to Stack")
+	comp3, ok3 := inspector.component_from_name("toast")
+	testing.expect(t, ok3 && comp3 == .Toast, "toast maps to Toast")
 }

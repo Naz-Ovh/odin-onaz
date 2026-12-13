@@ -56,6 +56,26 @@ test_key_mapping_ctrl_a :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_key_mapping_ctrl_cxv :: proc(t: ^testing.T) {
+	pairs := [3][2]u32{{0x63, 0x43}, {0x78, 0x58}, {0x76, 0x56}}
+	codes := [3]ui.Key_Code{.C, .X, .V}
+	for i in 0..<3 {
+		for sym in pairs[i] {
+			code, _ := key_code_for(sym, {.Ctrl})
+			testing.expect_value(t, code, codes[i])
+			plain, _ := key_code_for(sym, {})
+			testing.expect_value(t, plain, ui.Key_Code.None)
+			shifted, _ := key_code_for(sym, {.Shift})
+			testing.expect_value(t, shifted, ui.Key_Code.None)
+			testing.expect(t, !should_emit_text(sym, {.Ctrl}, "x"), "ctrl letter text suppressed")
+		}
+	}
+	code, shift := key_code_for(0x63, {.Ctrl, .Shift})
+	testing.expect_value(t, code, ui.Key_Code.C)
+	testing.expect(t, shift, "ctrl+shift+c keeps shift")
+}
+
+@(test)
 test_text_syms :: proc(t: ^testing.T) {
 	testing.expect(t, is_text_sym(0x20), "space is text")
 	testing.expect(t, is_text_sym(0x61), "letter is text")

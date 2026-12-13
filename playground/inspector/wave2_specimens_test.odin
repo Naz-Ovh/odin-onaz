@@ -10,8 +10,8 @@ import "onaz:canvas"
 
 @(test)
 test_wave2_catalog :: proc(t: ^testing.T) {
-	testing.expect(t, COMPONENT_COUNT == 27 && len(component_names) == 27, "27 components")
-	testing.expect(t, len(nav_ids) == 27 && len(component_titles) == 27, "27 nav ids and titles")
+	testing.expect(t, COMPONENT_COUNT == 30 && len(component_names) == 30, "30 components")
+	testing.expect(t, len(nav_ids) == 30 && len(component_titles) == 30, "30 nav ids and titles")
 	names := [8]string{"container", "card", "group-box", "grid", "tabs", "split-pane", "icon-button", "image"}
 	for name in names {
 		testing.expect(t, valid_component(name), "new name valid")

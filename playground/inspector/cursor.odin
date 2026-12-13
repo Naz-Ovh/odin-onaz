@@ -3,6 +3,7 @@
 package inspector
 
 import overlay "onaz:ui/overlay"
+import toast "onaz:ui/toast"
 import ui "onaz:ui"
 
 // cursor_kind reports the cursor the host should show now: hand
@@ -17,6 +18,9 @@ cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 	}
 	if overlay.is_open(&s.ov) {
 		return overlay.cursor_kind(&s.ov)
+	}
+	if toast.cursor_kind(&s.polish.toast) == .Pointer {
+		return .Pointer
 	}
 	return ui.cursor_kind(&s.ctx)
 }

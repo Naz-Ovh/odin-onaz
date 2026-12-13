@@ -4,10 +4,10 @@ Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
 row, and a fixed bottom Event/status strip. The nav is a
 single-column `ui.scroll_area` in a fixed 148px sidebar row
-(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-26`
+(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-29`
 in order; selected Primary, others Ghost; a trailing spacer
 reserves the 12px scrollbar lane), scrolling cleanly when
-the twenty-seven entries exceed the window height. The
+the thirty entries exceed the window height. The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -32,7 +32,7 @@ Step 10 snapping, integer readout), `separator` (horizontal and vertical
 rules around a spacer whose size is 4-32px), `context-menu` (rich menu
 items with shortcuts, a separator row and a disabled row; last action
 readout) and `tooltip` (hover/focus hint with selectable side and an
-Instant mode; Visible/Armed/Hidden readout) and `button-group` (Left/Center/Right selection, Horizontal/Vertical, Rounded and Disabled), plus the wave-2 specimens in `containers_specimens.odin`/`wave2_specimens.odin`: `container` (Horizontal/Bordered/Rounded around a label and button), `card` (optional title, Rounded, action button), `group-box` (`Download options` checkboxes), `grid` (six tiles, Cols 2/3), `tabs` (General/Network/Limits with Disabled), `split-pane` (two labelled panes, live ratio, Horizontal/Vertical), `icon-button` (icon picker Search/Settings/Trash/Pin/Play, Kind/Pressed/Disabled/Rounded) and `image` (procedural 96x64 `[WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32` array on State; Fit/Rounded/Bordered/Empty placeholder). The four floating examples
+Instant mode; Visible/Armed/Hidden readout) and `button-group` (Left/Center/Right selection, Horizontal/Vertical, Rounded and Disabled), plus the wave-2 specimens in `containers_specimens.odin`/`wave2_specimens.odin`: `container` (Horizontal/Bordered/Rounded around a label and button), `card` (optional title, Rounded, action button), `group-box` (`Download options` checkboxes), `grid` (six tiles, Cols 2/3), `tabs` (General/Network/Limits with Disabled), `split-pane` (two labelled panes, live ratio, Horizontal/Vertical), `icon-button` (icon picker Search/Settings/Trash/Pin/Play, Kind/Pressed/Disabled/Rounded) and `image` (procedural 96x64 `[WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32` array on State; Fit/Rounded/Bordered/Empty placeholder), plus the polish specimens in `polish_specimens.odin`: `center` (a compact `ui.card` or label centered by `ui.center` inside a bordered `ui.container`; Centered card toggle), `stack` (the procedural image layered under a Badge button by `ui.stack`; Show badge toggle) and `toast` (Info/Success/Warning/Error push buttons over [onaz:ui/toast](../../ui/toast/README.md), a Corner selector and Clear, with a live-count readout). The polish file also carries the v1 option toggles on existing specimens: `checkbox` Indeterminate, `progress` Indeterminate + Advance phase stepper, and `text-field` Password/Read-only/Invalid. The four floating examples
 use [onaz:ui/overlay](../../ui/overlay/README.md): `dropdown` reports actions,
 `select` keeps a value, `popover` has editable body text and `popup`
 has an editable confirmation label. While a panel is open, it owns
@@ -71,12 +71,12 @@ for again {
 }
 ```
 
-- `valid_component(name)` accepts exactly the 27 names `button`,
+- `valid_component(name)` accepts exactly the 30 names `button`,
   `checkbox`, `text-field`, `progress`, `label`, `scroll`, `row`,
   `column`, `dropdown`, `select`, `popover`, `popup`, `toggle`,
   `radio`, `slider`, `separator`, `context-menu`, `tooltip`, `button-group`,
   `container`, `card`, `group-box`, `grid`, `tabs`, `split-pane`,
-  `icon-button`, `image`.
+  `icon-button`, `image`, `center`, `stack`, `toast`.
 - `input` returns false only for an uninitialised State or while a
   painted frame still awaits `ack`. Ack before the next input/draw.
 - `draw` handles `frame_begin`/`frame_end` internally and forces
@@ -128,6 +128,24 @@ for again {
   window chrome and any overlay; `again` is set only on
   promote/hide transitions so the readout label updates without
   spinning when idle.
+- Toast: the specimen buttons push via a committed pending flag
+  (`toast.push` in `apply_polish_pending`, on the shared specimen
+  clock); `draw` ticks expiry before each frame and paints the
+  stack after the base UI but below any open modal overlay, and
+  `input` routes pointer events to `toast.input` before the base
+  UI (returning early only when `res.handled`, so outside clicks
+  still work; dismiss/action results land in the Event line).
+  `next_wake_ms` reports the earliest remaining ms across both
+  the tooltip and toast deadlines (zero polling), and
+  `tick_timers` ticks both, reporting true if either changed
+  visibility. Reset clears the stack and restores the
+  Bottom_Right corner.
+- Clipboard: `init` wires a 1024-byte in-memory buffer on
+  `State` (`s.polish.clip_buf`) into `ui.Config.clipboard`, so
+  Ctrl+C/X/V copy/cut/paste work live in `text-field` with no
+  OS clipboard involved, on every host platform. Password
+  fields block copy/cut and read-only fields block cut/paste
+  (enforced by the ui core).
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on
   UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
   never split.
@@ -155,4 +173,13 @@ header reset) and the single-column scroll nav (wheel brings nav-17 into view) a
   `wave2_specimens_test.odin`) are covered the same way: committed props,
   tab/split keyboard and divider interaction, icon/image state, the
   generated 96x64 pixels, placeholder painting and reset, within the
-  27-entry nav switch test.
+  30-entry nav switch test. The polish specimens
+  (`polish_specimens.odin`/`polish_specimens_test.odin`) are covered
+  the same way: centered-card geometry and toggle, stack layering
+  and badge toggle, toast push/corner/clear, deadline wake and
+  `tick_timers` expiry on the hand-advanced clock, expiry inside
+  `draw`, dismiss/action clicks through `toast.input`, outside
+  clicks still reaching the base UI, the Indeterminate/phase and
+  Password/Read-only/Invalid toggles committing to their nodes,
+  and Ctrl+C/X/V against the in-memory clipboard (blocked copy
+  in password fields, blocked typing/paste in read-only fields).

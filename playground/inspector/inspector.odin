@@ -8,6 +8,7 @@ package inspector
 import "onaz:canvas"
 import overlay "onaz:ui/overlay"
 import tooltip "onaz:ui/tooltip"
+import toast "onaz:ui/toast"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -40,9 +41,12 @@ Component :: enum {
 	Split_Pane,
 	Icon_Button,
 	Image,
+	Center,
+	Stack,
+	Toast,
 }
 
-COMPONENT_COUNT :: 27
+COMPONENT_COUNT :: 30
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -55,7 +59,7 @@ component_names := [COMPONENT_COUNT]string{
 	"popover", "popup", "toggle", "radio", "slider", "separator",
 	"context-menu", "tooltip", "button-group",
 	"container", "card", "group-box", "grid", "tabs", "split-pane",
-	"icon-button", "image",
+	"icon-button", "image", "center", "stack", "toast",
 }
 
 component_titles := [COMPONENT_COUNT]string{
@@ -64,7 +68,7 @@ component_titles := [COMPONENT_COUNT]string{
 	"Popover", "Popup", "Toggle", "Radio", "Slider", "Separator",
 	"Context-menu", "Tooltip", "Button group",
 	"Container", "Card", "Group box", "Grid", "Tabs", "Split pane",
-	"Icon button", "Image",
+	"Icon button", "Image", "Center", "Stack", "Toast",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
@@ -73,6 +77,7 @@ nav_ids := [COMPONENT_COUNT]string{
 	"nav-10", "nav-11", "nav-12", "nav-13", "nav-14", "nav-15",
 	"nav-16", "nav-17", "nav-18", "nav-19", "nav-20", "nav-21",
 	"nav-22", "nav-23", "nav-24", "nav-25", "nav-26",
+	"nav-27", "nav-28", "nav-29",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -197,6 +202,7 @@ Pending :: struct {
 	w2_img_empty_set: bool,
 	w2_img_empty: bool,
 	w2: Wave2_Pending,
+	polish: Polish_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -320,6 +326,7 @@ State :: struct {
 	w2_img_bordered: bool,
 	w2_img_empty: bool,
 	w2: Wave2_State,
+	polish: Polish_State,
 	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
 
 	event_buf: [EVENT_MAX]u8,
@@ -344,23 +351,6 @@ component_from_name :: proc(name: string) -> (Component, bool) {
 		}
 	}
 	return .Button, false
-}
-
-buf_string :: proc(buf: []u8, len_: int) -> string {
-	n := clamp(len_, 0, len(buf))
-	return string(buf[:n])
-}
-
-// set_buf copies src into dst truncated at a rune boundary and
-// returns the byte count stored.
-set_buf :: proc(dst: []u8, src: string) -> int {
-	n := utf8_prefix_len(src, len(dst))
-	copy(dst[:n], transmute([]u8)src)
-	return n
-}
-
-event_text :: proc(s: ^State) -> string {
-	return buf_string(s.event_buf[:], s.event_len)
 }
 
 // reset_specimens restores every specimen default. Selection, theme
@@ -398,6 +388,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_controls_specimens(s)
 	reset_containers_specimens(s)
 	reset_wave2_specimens(s)
+	reset_polish_specimens(s)
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -420,6 +411,7 @@ init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
 	cfg := ui.Config{
 		nodes = s.nodes[:], strings_a = s.strings_a[:], strings_b = s.strings_b[:],
 		damage = s.damage[:], theme = &s.th, text = text,
+		clipboard = ui.Clipboard_Iface{ctx = &s.polish, get = polish_clip_get, set = polish_clip_set},
 	}
 	if err := ui.context_init(&s.ctx, cfg); err != nil {
 		s^ = {}
@@ -458,6 +450,11 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 			_, err := ui.dispatch(&s.ctx, clear)
 			return err == nil
 		}
+		return true
+	}
+	res := toast.input(&s.polish.toast, ev)
+	if res.handled {
+		on_toast_result(s, res)
 		return true
 	}
 	if pd, ok := ev.(ui.Pointer_Down); ok && try_context_menu_right_click(s, pd) {
@@ -535,6 +532,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		_ = ui.context_damage_all(&s.ctx)
 	}
 	tt_changed := update_tooltip_before_frame(s)
+	toast_changed := update_toast_before_frame(s)
 	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
 		return false, false
 	}
@@ -553,7 +551,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		return false, false
 	}
 	again = apply_pending(s)
-	if tt_changed {
+	if tt_changed || toast_changed {
 		again = true
 	}
 	surface := c
@@ -566,6 +564,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		overlay.open(&s.ov, overlay_config(s))
 	}
 	paint_trigger_chevrons(s, &surface)
+	paint_toast_stamp(s, &surface)
 	ov_ok := true
 	if overlay.is_open(&s.ov) {
 		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
@@ -647,7 +646,7 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image:
+		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast:
 		}
 		again = true
 	}
@@ -773,6 +772,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_wave2_pending(s, p) {
+		again = true
+	}
+	if apply_polish_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

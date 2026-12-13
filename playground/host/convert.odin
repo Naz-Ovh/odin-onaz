@@ -43,6 +43,21 @@ key_code_for :: proc(sym: u32, mods: xkb.Modifiers) -> (code: ui.Key_Code, shift
 			return .A, shift
 		}
 		return .None, shift
+	case 0x63, 0x43:
+		if .Ctrl in mods {
+			return .C, shift
+		}
+		return .None, shift
+	case 0x78, 0x58:
+		if .Ctrl in mods {
+			return .X, shift
+		}
+		return .None, shift
+	case 0x76, 0x56:
+		if .Ctrl in mods {
+			return .V, shift
+		}
+		return .None, shift
 	case:
 		return .None, shift
 	}

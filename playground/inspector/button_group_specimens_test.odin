@@ -53,7 +53,7 @@ test_button_group_specimen :: proc(t: ^testing.T) {
 	r := rig_make(t, "button-group")
 	defer rig_free(r)
 	pump(t, r)
-	testing.expect(t, COMPONENT_COUNT == 27 && len(component_names) == 27, "27 components")
+	testing.expect(t, COMPONENT_COUNT == 30 && len(component_names) == 30, "30 components")
 	testing.expect(t, valid_component("button-group"), "button-group is a valid component")
 	gidx := find_node(r.s, "spec-btn-group")
 	testing.expect(t, gidx >= 0 && r.s.ctx.nodes[gidx].kind == .Button_Group, "group container committed")

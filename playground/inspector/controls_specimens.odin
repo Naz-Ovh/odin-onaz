@@ -10,6 +10,7 @@ package inspector
 import "core:time"
 import "onaz:canvas"
 import overlay "onaz:ui/overlay"
+import toast "onaz:ui/toast"
 import tooltip "onaz:ui/tooltip"
 import ui "onaz:ui"
 
@@ -377,7 +378,8 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 }
 
 // next_wake_ms reports how long the host should block before
-// the armed tooltip's deadline so a stationary pointer promotes
+// the earliest armed deadline (tooltip promotion or toast
+// expiry, whichever is sooner) so a stationary pointer promotes
 // it without another input event: (remaining_ms, true) while
 // armed and not yet visible (clamped to [0, max(i32)]), or
 // (0, false) when idle, visible or disarmed, so the host blocks
@@ -387,6 +389,9 @@ next_wake_ms :: proc(s: ^State) -> (ms: i32, armed: bool) {
 		return 0, false
 	}
 	deadline, tt_armed := tooltip.next_deadline_ms(&s.tt)
+	if d, t_armed := toast.next_deadline_ms(&s.polish.toast); t_armed && (!tt_armed || d < deadline) {
+		deadline, tt_armed = d, true
+	}
 	if !tt_armed {
 		return 0, false
 	}
@@ -411,7 +416,7 @@ tick_timers :: proc(s: ^State) -> (redraw: bool) {
 	if s == nil {
 		return false
 	}
-	return update_tooltip_before_frame(s)
+	return update_tooltip_before_frame(s) || update_toast_before_frame(s)
 }
 
 // paint_tooltip_stamp draws the tooltip last, after the ui

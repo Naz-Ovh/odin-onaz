@@ -51,3 +51,19 @@ utf8_rune_size :: proc(s: string, off: int) -> int {
 	return size
 }
 
+buf_string :: proc(buf: []u8, len_: int) -> string {
+	n := clamp(len_, 0, len(buf))
+	return string(buf[:n])
+}
+
+// set_buf copies src into dst truncated at a rune boundary and
+// returns the byte count stored.
+set_buf :: proc(dst: []u8, src: string) -> int {
+	n := utf8_prefix_len(src, len(dst))
+	copy(dst[:n], transmute([]u8)src)
+	return n
+}
+
+event_text :: proc(s: ^State) -> string {
+	return buf_string(s.event_buf[:], s.event_len)
+}

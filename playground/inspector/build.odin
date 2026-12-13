@@ -181,6 +181,12 @@ comp_hint :: proc(c: Component) -> string {
 		return "Press it. Pick icon, kind, pressed and rounding below."
 	case .Image:
 		return "Change fit, rounding and border below."
+	case .Center:
+		return "Toggle the centered card below."
+	case .Stack:
+		return "Press the badge. Toggle it below."
+	case .Toast:
+		return "Push a toast. Pick a corner, or clear, below."
 	}
 	return ""
 }
@@ -374,6 +380,8 @@ build_specimen :: proc(s: ^State) {
 		specimen_icon_button(s)
 	case .Image:
 		specimen_image(s)
+	case .Center, .Stack, .Toast:
+		specimen_polish(s)
 	}
 }
 
@@ -388,7 +396,7 @@ specimen_button :: proc(s: ^State) {
 
 specimen_checkbox :: proc(s: ^State) {
 	text := buf_string(s.chk_label[:], s.chk_label_len)
-	v := w_checkbox(s, "spec-checkbox", text, s.chk_checked, {disabled = s.chk_disabled, align = .Start})
+	v := w_checkbox(s, "spec-checkbox", text, s.chk_checked, {indeterminate = s.polish.chk_indet, disabled = s.chk_disabled, align = .Start})
 	if v != s.chk_checked {
 		s.pend.chk_checked_set = true
 		s.pend.chk_checked = v
@@ -403,6 +411,7 @@ specimen_text_field :: proc(s: ^State) {
 	// keeps its preferred height (never stretched vertically).
 	res := w_text(s, "spec-text", buf_string(s.text_value[:], s.text_value_len), {
 		placeholder = buf_string(s.text_ph[:], s.text_ph_len),
+		password = s.polish.text_password, read_only = s.polish.text_read_only, invalid = s.polish.text_invalid,
 		disabled = s.text_disabled,
 	})
 	if res.changed {
@@ -417,8 +426,8 @@ specimen_text_field :: proc(s: ^State) {
 
 specimen_progress :: proc(s: ^State) {
 	w_open_row(s, "spec-progress-row", {gap = 8, pad = 0})
-	_ = ui.progress(&s.ctx, "spec-progress", f32(s.progress_pct) / 100, {disabled = s.progress_disabled, grow = 1})
-	w_label(s, "spec-progress-value", pct_text(s, s.progress_pct))
+	_ = ui.progress(&s.ctx, "spec-progress", f32(s.progress_pct) / 100, {indeterminate = s.polish.progress_indet, phase = s.polish.progress_phase, disabled = s.progress_disabled, grow = 1})
+	w_label(s, "spec-progress-value", "Indeterminate" if s.polish.progress_indet else pct_text(s, s.progress_pct))
 	w_close(s)
 }
 
@@ -561,6 +570,8 @@ build_props :: proc(s: ^State) {
 		props_icon_button(s)
 	case .Image:
 		props_image(s)
+	case .Center, .Stack, .Toast:
+		props_polish(s)
 	}
 	w_close(s)
 }
@@ -625,12 +636,16 @@ props_button :: proc(s: ^State) {
 props_checkbox :: proc(s: ^State) {
 	prop_text_row(s, "prop-chk-label-row", "prop-chk-label-cap", "prop-chk-label",
 		"Label", buf_string(s.chk_label[:], s.chk_label_len), .Checkbox_Label, "Checkbox label changed")
+	prop_toggle(s, "prop-chk-indet", "Indeterminate", &s.polish.chk_indet, &s.pend.polish.chk_indet_set, &s.pend.polish.chk_indet, "Checkbox indeterminate: ")
 	prop_disabled(s, s.chk_disabled)
 }
 
 props_text_field :: proc(s: ^State) {
 	prop_text_row(s, "prop-text-ph-row", "prop-text-ph-cap", "prop-text-ph",
 		"Placeholder", buf_string(s.text_ph[:], s.text_ph_len), .Text_Placeholder, "Placeholder changed")
+	prop_toggle(s, "prop-text-password", "Password", &s.polish.text_password, &s.pend.polish.text_password_set, &s.pend.polish.text_password, "Text password: ")
+	prop_toggle(s, "prop-text-readonly", "Read-only", &s.polish.text_read_only, &s.pend.polish.text_read_only_set, &s.pend.polish.text_read_only, "Text read-only: ")
+	prop_toggle(s, "prop-text-invalid", "Invalid", &s.polish.text_invalid, &s.pend.polish.text_invalid_set, &s.pend.polish.text_invalid, "Text invalid: ")
 	prop_disabled(s, s.text_disabled)
 }
 
@@ -653,6 +668,8 @@ props_progress :: proc(s: ^State) {
 		set_progress(s, 100)
 	}
 	w_close(s)
+	prop_toggle(s, "prop-prog-indet", "Indeterminate", &s.polish.progress_indet, &s.pend.polish.progress_indet_set, &s.pend.polish.progress_indet, "Progress indeterminate: ")
+	prop_phase_step(s)
 	prop_disabled(s, s.progress_disabled)
 }
 
