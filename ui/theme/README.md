@@ -23,7 +23,15 @@ accent preferences and applies overrides after `init`.
   `disabled_bg` (disabled fill, distinct from the disabled ink), and
   `danger_bg`/`danger_text`/`danger_border` (the Danger button's
   light-red fill, deep-red ink and red-tinted 1px border in light;
-  dark-red surface, bright-red ink and muted red border in dark);
+  dark-red surface, bright-red ink and muted red border in dark),
+  plus the UIS refresh tokens: `surface_2`, `chrome`, `raised`,
+  `faint`, `accent_hover`/`accent_ink`/`accent_stroke`/
+  `accent_weak`/`accent_sel`, `line_strong`, `grid_line`,
+  `success`/`warning`/`danger`, per-type tile colours
+  (`tile_folder`...`tile_general`), `radius_s`/`radius_m`/
+  `radius_l`/`window_radius` and the type scale
+  `type_title`/`type_row`/`type_muted`/`type_upper` (see
+  tokens.odin accessors and `set_accent`).
   zero means unset and paint falls back to
   `border`/`surface`/`text`. `valid`
   accepts unset optionals and rejects set-but-invalid ones, so

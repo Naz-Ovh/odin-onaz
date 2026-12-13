@@ -14,6 +14,7 @@ Toggle_Opts :: struct {
 	name:     string,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 Radio_Opts :: struct {
@@ -22,6 +23,7 @@ Radio_Opts :: struct {
 	name:     string,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 Slider_Opts :: struct {
@@ -144,6 +146,7 @@ toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_
 	if verr != nil {
 		return false, verr
 	}
+	set_node_style(ctx, n, opts.style)
 	changed = n.pending_act && !opts.disabled && !opts.hidden
 	out := on
 	if changed {
@@ -175,6 +178,7 @@ radio :: proc(ctx: ^Context, id: string, label: string, selected: bool, opts: Ra
 	if verr != nil {
 		return selected, verr
 	}
+	set_node_style(ctx, n, opts.style)
 	activated := n.pending_act && !opts.disabled && !opts.hidden
 	selected_now = selected || activated
 	n.s_value = selected_now
@@ -265,7 +269,7 @@ spacer :: proc(ctx: ^Context, id: string, opts: Spacer_Opts = {}) -> Error {
 // measure_check_like sizes toggle/radio like checkbox: control
 // box, theme gap, label text, pad insets both axes.
 measure_check_like :: proc(ctx: ^Context, n: ^Node, ctrl_w: i32, ctrl_h: i32) -> Error {
-	style := text_style(ctx, false)
+	style := staged_style(ctx, n, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
 	box_w := scale_px(ctx, ctrl_w)
@@ -274,7 +278,7 @@ measure_check_like :: proc(ctx: ^Context, n: ^Node, ctrl_w: i32, ctrl_h: i32) ->
 	if terr != nil {
 		return Ui_Error.Text_Failed
 	}
-	half_pad := max(1, pad / 2)
+	half_pad := max(1, style_vpad_px(ctx, n) / 2)
 	gap_v := scale_px(ctx, ctx.theme.gap)
 	n.pref_w = max(0, sat_add(sat_add(sat_add(box_w, gap_v), tw), sat_add(pad, pad)))
 	n.min_w = n.pref_w

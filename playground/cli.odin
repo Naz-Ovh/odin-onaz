@@ -32,6 +32,7 @@ Options :: struct {
 	component_set: bool,
 	snapshot_path: string,
 	want_snapshot: bool,
+	dark:          bool,
 	help:          bool,
 	list:          bool,
 }
@@ -63,6 +64,8 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			opts.help = true
 		case arg == "--list" || arg == "--components" || arg == "components":
 			opts.list = true
+		case arg == "--dark":
+			opts.dark = true
 		case arg == "--resizable" || arg == "--fixed-size":
 			if size_set {
 				return {}, .Duplicate_Size_Mode, arg
@@ -160,12 +163,14 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  tabs split-pane icon-button image\n" +
 	"  center stack toast list table dialog\n" +
 	"  spinner file-picker text-area color-picker\n" +
+	"  wrap-text menu-bar canvas-view refresh\n" +
 	"\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +
 	"  --resizable        allow resizing (default)\n" +
 	"  --fixed-size       request a fixed 800 x 600 window\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
+	"  --dark             start in the dark theme (snapshots render dark)\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +
 	"  --list             list component names and exit\n"

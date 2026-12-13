@@ -21,11 +21,11 @@ Cursor_Kind :: enum {
 // scroll areas and their thumbs) the default arrow.
 cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table, .File_Picker, .Menu_Bar:
+	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table, .File_Picker, .Menu_Bar, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch:
 		return .Pointer
 	case .Text_Field, .Text_Area:
 		return .Text
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Spinner, .Canvas_View:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Spinner, .Canvas_View, .Settings_Card, .Settings_Row:
 		return .Default
 	}
 	return .Default

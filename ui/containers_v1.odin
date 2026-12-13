@@ -14,6 +14,7 @@ Container_Box_Opts :: struct {
 	min_width:  i32,
 	bg:         canvas.Color,
 	bordered:   bool,
+	style:      Style,
 	rounding:   Button_Rounding,
 	corners:    canvas.Corner_Radii,
 	hidden:     bool,
@@ -31,6 +32,7 @@ Card_Opts :: struct {
 	hidden:    bool,
 	grow:      i32,
 	align:     Align,
+	style:     Style,
 }
 
 Group_Box_Opts :: struct {
@@ -93,6 +95,7 @@ container :: proc(ctx: ^Context, id: string, opts: Container_Box_Opts = {}) -> E
 	   opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
+	set_node_style(ctx, n, opts.style)
 	n.s_text, n.s_name = "", ""
 	n.s_vertical = vertical
 	n.s_bg = opts.bg
@@ -126,6 +129,7 @@ card :: proc(ctx: ^Context, id: string, opts: Card_Opts = {}) -> Error {
 	   opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
+	set_node_style(ctx, n, opts.style)
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
 	n.s_gap = opts.gap

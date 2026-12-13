@@ -87,6 +87,11 @@ Node :: struct {
 	s_corners:  canvas.Corner_Radii,
 	c_bg:       canvas.Color, // container fill (0 = transparent/unset)
 	s_bg:       canvas.Color,
+	// Per-widget style override (U13, style.odin): zero Style is
+	// today's look everywhere; staged is written by the widget
+	// proc, committed at frame_end like every other prop.
+	c_style:    Style,
+	s_style:    Style,
 	c_bordered: bool, // container border on
 	s_bordered: bool,
 	c_cols:     i32, // grid/tabs count; list/table: row count

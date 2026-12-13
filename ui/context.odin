@@ -63,6 +63,13 @@ Kind :: enum {
 	Text_Area,
 	Canvas_View,
 	Menu_Bar,
+	Chip,
+	Segmented,
+	Select_Button,
+	Nav_Row,
+	Toggle_Switch,
+	Settings_Card,
+	Settings_Row,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -93,10 +100,16 @@ Button_Rounding :: enum {
 
 // Text_Style is a device-pixel text request; the core scales the
 // theme font size before calling the host text interface.
+// weight is the CSS-style 100-900 request: 0 means derive from
+// bold (400 regular / 700 bold), which keeps every pre-weight
+// host call byte-identical. A host that only reads bold treats
+// weight >= 600 as bold (the core sets bold alongside weight
+// whenever a style override carries one).
 Text_Style :: struct {
 	size_px: i32,
 	bold:    bool,
 	italic:  bool,
+	weight:  i16,
 }
 
 // Para_Opts controls paragraph layout requests (U5). Widths are

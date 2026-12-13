@@ -158,6 +158,9 @@ group_pos_staged :: proc(ctx: ^Context, n: ^Node) -> (pos: i32, count: i32, vert
 // radii for paint: its group's distributed outer corners when
 // grouped, else its own rounding.
 effective_button_corners :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii {
+	if n.c_style.has_radius {
+		return canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	}
 	if n.kind != .Button {
 		return canvas.corners_all(scale_px(ctx, ctx.theme.radius))
 	}
@@ -175,6 +178,9 @@ effective_button_corners :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii
 // layout time to flag buttons whose painted corners change even
 // when their rect does not (a sibling hiding, a group move).
 effective_button_corners_staged :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii {
+	if n.s_style.has_radius {
+		return canvas.corners_all(scale_px(ctx, max(0, n.s_style.radius)))
+	}
 	if n.kind != .Button {
 		return canvas.corners_all(scale_px(ctx, ctx.theme.radius))
 	}

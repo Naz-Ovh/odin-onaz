@@ -138,6 +138,7 @@ run_window :: proc(opts: Options) -> int {
 	}
 	// Real platform clipboard for copy/paste in the text
 	// fields; the snapshot path below keeps the in-memory one.
+	inspector.set_dark(&state, opts.dark)
 	inspector.attach_clipboard(&state, host.clipboard_iface(&h))
 
 	// First frame after open; later frames follow input or an
@@ -249,6 +250,7 @@ run_snapshot :: proc(opts: Options) -> int {
 
 	pixels := make([]u32, WINDOW_WIDTH * WINDOW_HEIGHT, context.allocator)
 	defer delete(pixels)
+	inspector.set_dark(&state, opts.dark)
 	inspector.configure_window(&state, opts.window.titlebar == .Custom, opts.window.resizable, false)
 	surface := canvas.canvas_make(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
 	_, dok := inspector.draw(&state, surface)

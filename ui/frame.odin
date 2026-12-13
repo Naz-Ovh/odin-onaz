@@ -221,6 +221,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_rounding = n.s_rounding
 		n.c_corners = n.s_corners
 		n.c_bg = n.s_bg
+		n.c_style = n.s_style
 		n.c_bordered = n.s_bordered
 		n.c_cols = n.s_cols
 		n.c_gap_x = n.s_gap_x

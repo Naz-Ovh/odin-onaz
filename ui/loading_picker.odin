@@ -264,6 +264,21 @@ paint_spinner :: proc(ctx: ^Context, n: ^Node) {
 // while a button waits (enabled ink, never the disabled ink).
 paint_button_content :: proc(ctx: ^Context, n: ^Node, bold: bool, color: canvas.Color) -> Error {
 	if !n.c_value || n.c_disabled {
+		if n.c_indet && !n.c_disabled {
+			// Leading icon (button_ex opts.has_icon): glyph at
+			// the pad inset, label after the theme gap, exactly
+			// the widths measure_button_node reserved.
+			rect := n.c_rect
+			pad := cpad_px(ctx, n)
+			size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
+			if size > 0 {
+				canvas.draw_icon(&ctx.surface, n.c_icon, rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
+			}
+			style2 := committed_style(ctx, n, bold)
+			tx := rect.x + pad + max(0, size) + scale_px(ctx, ctx.theme.gap)
+			base := baseline_for(ctx, rect, style2)
+			return draw_text(ctx, tx, base, n.c_text, style2, color, max(0, rect.x + rect.w - pad - tx))
+		}
 		return paint_text_node(ctx, n, n.c_text, bold, color)
 	}
 	rect := n.c_rect

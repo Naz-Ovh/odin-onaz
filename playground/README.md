@@ -28,7 +28,7 @@ From `packages/onaz` in PowerShell 7 (`pwsh`, `just` and Odin on PATH):
    `WM_DPICHANGED` -> `Configure`/`Scale_Changed`).
 4. `just playground --titlebar native` — the OS frame shows instead
    of the custom titlebar; `--fixed-size` hides resize/maximize.
-5. `just playground --snapshot shot.bmp button` — writes an
+5. `just playground --dark starts in the dark theme (window and snapshots). --snapshot shot.bmp button` — writes an
    800x600 BMP headlessly (no window) and exits 0.
 6. `just playground text-area`, then Ctrl+C/Ctrl+X/Ctrl+V inside it.
 

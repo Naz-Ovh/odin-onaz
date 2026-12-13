@@ -21,6 +21,7 @@ Label_Opts :: struct {
 	max_lines:  i32,
 	ellipsis:   bool,
 	text_align: Align,
+	style:      Style,
 }
 
 // Label wrap flags packed into the kind-scoped gap fields.
@@ -40,6 +41,11 @@ Button_Opts :: struct {
 	loading_kind:  Loading_Kind,
 	loading_label: string,
 	loading_phase: f32,
+	// Leading icon drawn before the label (icon is the glyph,
+	// has_icon distinguishes none from canvas.Icon zero).
+	icon:          canvas.Icon,
+	has_icon:      bool,
+	style:         Style,
 }
 
 Checkbox_Opts :: struct {
@@ -49,6 +55,7 @@ Checkbox_Opts :: struct {
 	name:     string,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 Progress_Opts :: struct {
@@ -59,6 +66,7 @@ Progress_Opts :: struct {
 	name:     string,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 Text_Field_Opts :: struct {
@@ -71,6 +79,7 @@ Text_Field_Opts :: struct {
 	name:        string,
 	grow:        i32,
 	align:       Align,
+	style:       Style,
 }
 
 // Container_Opts: gap/pad of -1 (or any negative) mean theme defaults.
@@ -81,6 +90,7 @@ Container_Opts :: struct {
 	hidden:  bool,
 	grow:    i32,
 	align:   Align,
+	style:   Style,
 }
 
 Scroll_Opts :: struct {
@@ -129,6 +139,7 @@ label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> 
 	if verr != nil {
 		return verr
 	}
+	set_node_style(ctx, n, opts.style)
 	if opts.muted != n.c_muted {
 		n.prop_changed = true
 	}
@@ -188,6 +199,12 @@ button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}
 	   (opts.kind == .Ghost) != n.c_ghost {
 		n.prop_changed = true
 	}
+	set_node_style(ctx, n, opts.style)
+	if opts.has_icon != n.c_indet || opts.icon != n.c_icon {
+		n.prop_changed = true
+	}
+	n.s_indet = opts.has_icon
+	n.s_icon = opts.icon
 	n.s_primary = opts.kind == .Primary
 	n.s_danger = opts.kind == .Danger
 	n.s_ghost = opts.kind == .Ghost
@@ -259,13 +276,13 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 	n := &ctx.nodes[idx]
 	pending := false
 	switch n.kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button:
+	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch:
 		pending = n.pending_act
 	case .File_Picker:
 		pending = n.pending_act || n.pending_text
-	case .List, .Table, .Tabs:
+	case .List, .Table, .Tabs, .Segmented:
 		pending = n.pending_act || n.pending_tab_set
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane, .Canvas_View, .Menu_Bar:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane, .Canvas_View, .Menu_Bar, .Settings_Card, .Settings_Row:
 	}
 	if !pending {
 		return 0, 0, false
@@ -287,6 +304,7 @@ checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := C
 	if verr != nil {
 		return value, verr
 	}
+	set_node_style(ctx, n, opts.style)
 	if opts.indeterminate != n.c_indet {
 		n.prop_changed = true
 	}
@@ -314,6 +332,7 @@ progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) 
 	if verr != nil {
 		return verr
 	}
+	set_node_style(ctx, n, opts.style)
 	ph := prog_phase_wrap(opts.phase)
 	if opts.indeterminate != n.c_prog_indet || ph != n.c_phase {
 		n.prop_changed = true
@@ -347,6 +366,7 @@ text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_
 	if verr != nil {
 		return {}, verr
 	}
+	set_node_style(ctx, n, opts.style)
 	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
 		n.prop_changed = true
 	}
@@ -411,6 +431,7 @@ push_container :: proc(ctx: ^Context, idx: i32) -> Error {
 }
 
 set_container :: proc(ctx: ^Context, n: ^Node, opts: Container_Opts) {
+	set_node_style(ctx, n, opts.style)
 	n.s_gap = opts.gap
 	n.s_pad = opts.pad
 	n.s_min_width = max(0, opts.min_width)

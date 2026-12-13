@@ -144,7 +144,7 @@ bridge_hash64 :: proc(str: string) -> u64 {
 bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
 	hash := bridge_hash64(str)
 	if b.lay_owned && b.lay_hash == hash && b.lay_len == len(str) &&
-	   b.lay_size == style.size_px && b.lay_bold == style.bold &&
+	   b.lay_size == style.size_px && b.lay_bold == bridge_bold(style) &&
 	   b.lay_italic == style.italic && b.lay_max_w == opts.max_w &&
 	   b.lay_max_lines == opts.max_lines && b.lay_align == opts.align &&
 	   b.lay_ellipsis == opts.ellipsis {
@@ -167,7 +167,7 @@ bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, o
 	b.lay_hash = hash
 	b.lay_len = len(str)
 	b.lay_size = style.size_px
-	b.lay_bold = style.bold
+	b.lay_bold = bridge_bold(style)
 	b.lay_italic = style.italic
 	b.lay_max_w = opts.max_w
 	b.lay_max_lines = opts.max_lines
@@ -283,6 +283,17 @@ bridge_selection :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: u
 	return count, nil
 }
 
+// bridge_bold resolves a text request to an engine face: an
+// explicit weight wins (>= 600 takes the bold face, the
+// 550-class requests stay on the regular face), otherwise the
+// bold flag decides, exactly as before weights existed.
+bridge_bold :: proc(style: ui.Text_Style) -> bool {
+	if style.weight != 0 {
+		return style.weight >= 600
+	}
+	return style.bold
+}
+
 // bridge_engine picks the regular or bold engine for a style and
 // grows/shrinks it to style.size_px when that size changed.
 @(require_results)
@@ -291,7 +302,7 @@ bridge_engine :: proc(b: ^Text_Bridge, style: ui.Text_Style) -> (^text.Engine, t
 	if size <= 0 {
 		size = FALLBACK_FONT_PX
 	}
-	if style.bold {
+	if bridge_bold(style) {
 		if b.bold_px != size {
 			if err := text.set_pixel_size(&b.bold_engine, size); err != nil {
 				return nil, err

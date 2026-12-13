@@ -439,13 +439,33 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Mnemonic letters are not interpreted.
 - `canvas_view(ctx, id, opts)`: app-drawn node. `opts.user` points
   at an app-owned `Canvas_Cbs{draw, event, user}` (stored on the
-  node, so `size_of(Node)` is unchanged at 896 bytes). Draw gets
+  node, so `size_of(Node)` is 992 bytes (UIS added two 48-byte Style slots)). Draw gets
   the host canvas clipped to damage intersect node clip, the
   device rect, and intersecting damage; pointer (hover/capture),
   wheel (hover) and key/text (focused, `opts.focusable`) events
   arrive node-relative. `canvas_view_damage(ctx, handle, rel)`
   requests sub-rect redraws (queued when called inside draw).
-- Node size: unchanged (896 bytes; label wrap flags, text-area
+- Node size: 992 bytes (UIS Style slots; other fields remain label wrap flags, text-area
   wrap flag, menu-bar open/active and canvas size ride
   kind-scoped fields). Context grew 4296 -> 4480 bytes (paint
   rect/phase + canvas damage queue).
+
+## UIS refresh additions
+
+- `Style` (style.odin) per-widget override on label/button/
+  checkbox/progress/text_field/toggle/radio/icon_button/card/
+  container opts: pad_x/pad_y, fixed width/height, radius, bg,
+  border, ink, font_size (logical px), font_weight (100-900),
+  italic. Zero Style is the shipped look byte-for-byte; unset
+  sizes use their has_* flags, unset colours are alpha 0.
+- `Text_Style.weight`: 0 derives from bold (400/700) as before;
+  an explicit weight rides alongside bold (bold = weight>=600).
+- Refresh primitives (primitives.odin, settings_card.odin):
+  `chip` (dot + count), `segmented` (tab pending semantics),
+  `select_button`, `nav_row` (icon/label/count/selected),
+  `toggle_switch` (bare 37x21 switch), `settings_card` +
+  `settings_row` (title/hint + trailing controls). Icons are
+  caller `canvas.Icon` handles; toolbar ghost buttons and the
+  leading-icon primary button compose from `icon_button` /
+  `button` with a Style. Theme tokens live in ui/theme
+  (tokens.odin accessors, `set_accent` for the accent picker).

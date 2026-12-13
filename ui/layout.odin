@@ -26,7 +26,7 @@ grow_share :: proc(pool: i64, grow: i64, total: i64) -> i64 {
 }
 
 text_style :: proc(ctx: ^Context, bold: bool) -> Text_Style {
-	return {scale_px(ctx, ctx.theme.font_size), bold, false}
+	return Text_Style{size_px = scale_px(ctx, ctx.theme.font_size), bold = bold}
 }
 
 pad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
@@ -63,10 +63,10 @@ longest_word_w :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32, 
 }
 
 leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: bool) -> Error {
-	style := text_style(ctx, bold)
+	style := staged_style(ctx, n, bold)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
-	half_pad := max(1, pad / 2)
+	half_pad := max(1, style_vpad_px(ctx, n) / 2)
 	pref_w, err := measure_w_cached(ctx, text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
@@ -94,10 +94,10 @@ measure_label_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.s_gap_x & LABEL_WRAP_ON == 0 {
 		return leaf_sizes(ctx, n, n.s_text, false, true)
 	}
-	style := text_style(ctx, false)
+	style := staged_style(ctx, n, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
-	half_pad := max(1, pad / 2)
+	half_pad := max(1, style_vpad_px(ctx, n) / 2)
 	pref_w, err := measure_w_cached(ctx, n.s_text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
@@ -165,6 +165,13 @@ measure_button_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 		n.pref_w = max(0, sat_add(n.pref_w, extra))
 		n.min_w = n.pref_w
 	}
+	if n.s_indet {
+		// Leading icon (button_ex opts): 16 logical px plus the
+		// theme gap, inside the pads leaf_sizes already added.
+		extra := sat_add(scale_px(ctx, 16), scale_px(ctx, ctx.theme.gap))
+		n.pref_w = max(0, sat_add(n.pref_w, extra))
+		n.min_w = n.pref_w
+	}
 	nominal_h(ctx, n)
 	return nil
 }
@@ -189,15 +196,30 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	return nil
 }
 
-// measure_node computes min/preferred sizes bottom-up on staged links.
+// measure_node is the styled wrapper: a pad_x override lands in
+// s_pad before the node's own measure, and fixed width/height
+// overrides apply after it. Zero Style changes nothing.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
+	n := &ctx.nodes[idx]
+	if n.s_style.has_pad_x {
+		n.s_pad = max(0, n.s_style.pad_x)
+	}
+	err := measure_node_inner(ctx, idx)
+	if err == nil && n.s_visible {
+		apply_style_sizes(ctx, n)
+	}
+	return err
+}
+
+// measure_node_inner computes min/preferred sizes bottom-up on staged links.
+measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	if !n.s_visible {
 		n.min_w, n.min_h, n.pref_w, n.pref_h = 0, 0, 0, 0
 		return nil
 	}
 	switch n.kind {
-	case .Root, .Column, .Row, .Button_Group, .Container:
+	case .Root, .Column, .Row, .Button_Group, .Container, .Settings_Card:
 		return measure_container(ctx, n, idx)
 	case .Card, .Group_Box:
 		return measure_titled(ctx, n, idx)
@@ -228,7 +250,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Button:
 		return measure_button_node(ctx, n)
 	case .Checkbox:
-		style := text_style(ctx, false)
+		style := staged_style(ctx, n, false)
 		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 		pad := pad_px(ctx, n)
 		box := scale_px(ctx, 16)
@@ -268,6 +290,18 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Spacer:
 		measure_spacer_node(ctx, n)
 		return nil
+	case .Chip:
+		return measure_chip(ctx, n)
+	case .Segmented:
+		return measure_segmented(ctx, n)
+	case .Select_Button:
+		return measure_select_button(ctx, n)
+	case .Nav_Row:
+		return measure_nav_row(ctx, n)
+	case .Toggle_Switch:
+		return measure_toggle_switch(ctx, n)
+	case .Settings_Row:
+		return measure_settings_row(ctx, n, idx)
 	}
 	return nil
 }
@@ -388,6 +422,10 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_linear(ctx, idx, rect, clip, !n.s_vertical)
 	case .Container:
 		arrange_linear(ctx, idx, rect, clip, !n.s_vertical)
+	case .Settings_Card:
+		arrange_linear(ctx, idx, rect, clip, false)
+	case .Settings_Row:
+		arrange_settings_row(ctx, idx, rect, clip)
 	case .Card, .Group_Box:
 		arrange_titled(ctx, idx, rect, clip)
 	case .Grid:
@@ -400,7 +438,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch:
 	}
 }
 

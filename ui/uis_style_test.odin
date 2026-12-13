@@ -1,0 +1,202 @@
+#+build !js
+// UIS: per-widget Style overrides (zero = shipped look) and
+// the refresh primitives (chip, segmented, select, nav row,
+// toggle switch, settings card/row, leading-icon button).
+package ui
+
+import "core:testing"
+import "onaz:gfx/canvas"
+
+@(test)
+test_uis_zero_style_is_shipped_look :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "plain", "Same")
+		_, _ = button(&r.ctx, "zero", "Same", {style = {}})
+		_ = label(&r.ctx, "lplain", "Text")
+		_ = label(&r.ctx, "lzero", "Text", {style = {}})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	b1 := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect
+	b2 := r.ctx.nodes[find_id(&r.ctx, "zero")].c_rect
+	testing.expect(t, b1.w == b2.w && b1.h == b2.h, "zero-style button size equals plain")
+	l1 := r.ctx.nodes[find_id(&r.ctx, "lplain")].c_rect
+	l2 := r.ctx.nodes[find_id(&r.ctx, "lzero")].c_rect
+	testing.expect(t, l1.w == l2.w && l1.h == l2.h, "zero-style label size equals plain")
+	// Interior pixels match at the same relative offset.
+	testing.expect(t, px_at(r, b1.x + 2, b1.y + 2) == px_at(r, b2.x + 2, b2.y + 2), "zero-style interior matches plain")
+}
+
+@(test)
+test_uis_style_size_radius_bg :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	custom_bg := canvas.Color(0xff_20_40_80)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "fixed", "Go", {style = {width = 120, height = 32, radius = 8, bg = canvas.Color(0xff_20_40_80), has_width = true, has_height = true, has_radius = true}, align = .Start})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	rect := r.ctx.nodes[find_id(&r.ctx, "fixed")].c_rect
+	testing.expect(t, rect.w == 120 && rect.h == 32, "style fixes button size")
+	testing.expect(t, px_at(r, rect.x + 4, rect.y + rect.h / 2) == u32(custom_bg), "style bg fills interior")
+	testing.expect(t, px_at(r, rect.x + 1, rect.y + 1) != u32(custom_bg), "style radius cuts the corner")
+	// Pad override widens a plain button.
+	draw_pad :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "plain", "Go", {align = .Start})
+		_, _ = button(&r.ctx, "padded", "Go", {align = .Start, style = {pad_x = 24, has_pad_x = true}})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw_pad)
+	pw := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect.w
+	pdw := r.ctx.nodes[find_id(&r.ctx, "padded")].c_rect.w
+	testing.expect(t, pdw > pw, "style pad_x widens the button")
+}
+
+@(test)
+test_uis_style_font_and_ink :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	ink := canvas.Color(0xff_c0_30_30)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_ = label(&r.ctx, "small", "Title")
+		_ = label(&r.ctx, "big", "Title", {style = {font_size = 20, font_weight = 650, ink = canvas.Color(0xff_c0_30_30)}})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	small := r.ctx.nodes[find_id(&r.ctx, "small")]
+	big := r.ctx.nodes[find_id(&r.ctx, "big")]
+	testing.expect(t, big.c_rect.h > small.c_rect.h, "style font_size grows the label")
+	testing.expect(t, count_px(r, big.c_rect, ink) > 0, "style ink paints the glyphs")
+	st := committed_style(&r.ctx, &big, false)
+	testing.expect(t, st.weight == 650 && st.bold, "style weight reaches the text request")
+}
+
+@(test)
+test_uis_chip_click_and_paint :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		if c, _ := chip(&r.ctx, "chip", "All", {selected = r.step == 1, count = 8, show_count = true}); c {
+			r.step = 1
+		}
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	rect := r.ctx.nodes[find_id(&r.ctx, "chip")].c_rect
+	testing.expect(t, rect.h == 28, "chip height is the design 28")
+	cx, cy := center_of(rect)
+	click(t, r, cx, cy)
+	rig_frame(t, r, draw)
+	testing.expect(t, r.step == 1, "chip clicked once")
+	rect2 := r.ctx.nodes[find_id(&r.ctx, "chip")].c_rect
+	testing.expect(t, px_at(r, rect2.x + 3, rect2.y + 3) != u32(r.theme.surface), "selected chip interior tinted (accent_weak blended)")
+}
+
+@(test)
+test_uis_segmented_click :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		labels := [3]string{"List", "Grid", "Map"}
+		_ = column(&r.ctx, "root", {pad = 8})
+		na, ch, _ := segmented(&r.ctx, "seg", labels[:], r.step, {align = .Start})
+		if ch {
+			r.step = na
+		}
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	rect := r.ctx.nodes[find_id(&r.ctx, "seg")].c_rect
+	testing.expect(t, rect.h == 28, "segmented height 28")
+	click(t, r, rect.x + rect.w - 6, rect.y + rect.h / 2)
+	rig_frame(t, r, draw)
+	testing.expect(t, r.step == 2, "last segment activated")
+	n := &r.ctx.nodes[find_id(&r.ctx, "seg")]
+	testing.expect(t, n.c_active == 2, "segmented committed active is last")
+}
+
+@(test)
+test_uis_switch_select_nav_clicks :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		if ch, _ := toggle_switch(&r.ctx, "sw", "", r.step == 1, {}); ch {
+			r.step = 1
+		}
+		if c, _ := select_button(&r.ctx, "sel", "Downloads", {}); c {
+			r.step = 2
+		}
+		if c, _ := nav_row(&r.ctx, "nav", "All downloads", .Files, r.step == 3, {count = 8, show_count = true, has_icon = true}); c {
+			r.step = 3
+		}
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	sw := r.ctx.nodes[find_id(&r.ctx, "sw")].c_rect
+	testing.expect(t, sw.h == 21, "switch height is the design 21")
+	cx, cy := center_of(sw)
+	click(t, r, cx, cy)
+	rig_frame(t, r, draw)
+	testing.expect(t, r.step == 1, "switch toggled")
+	sel := r.ctx.nodes[find_id(&r.ctx, "sel")].c_rect
+	cx2, cy2 := center_of(sel)
+	click(t, r, cx2, cy2)
+	rig_frame(t, r, draw)
+	testing.expect(t, r.step == 2, "select button clicked")
+	nav := r.ctx.nodes[find_id(&r.ctx, "nav")].c_rect
+	testing.expect(t, nav.h == 29, "nav row height is the design 29")
+	cx3, cy3 := center_of(nav)
+	click(t, r, cx3, cy3)
+	rig_frame(t, r, draw)
+	testing.expect(t, r.step == 3, "nav row clicked")
+	testing.expect(t, px_at(r, nav.x + 3, nav.y + 3) != u32(r.theme.surface), "selected nav row interior tinted (accent_weak blended)")
+}
+
+@(test)
+test_uis_settings_card_row :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_ = settings_card(&r.ctx, "card", {gap = 0, pad = 0})
+		_ = settings_row(&r.ctx, "row", "Auto-resume", "Restart things", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
+		_, _ = toggle_switch(&r.ctx, "sw", "", true, {align = .Start})
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	card := r.ctx.nodes[find_id(&r.ctx, "card")].c_rect
+	row := r.ctx.nodes[find_id(&r.ctx, "row")]
+	sw := r.ctx.nodes[find_id(&r.ctx, "sw")].c_rect
+	testing.expect(t, row.c_text == "Auto-resume", "row title staged")
+	testing.expect(t, row.c_rect.x >= card.x && row.c_rect.y >= card.y && row.c_rect.x + row.c_rect.w <= card.x + card.w, "row inside card")
+	testing.expect(t, sw.x + sw.w == row.c_rect.x + row.c_rect.w - 16, "switch right-aligned at pad_x")
+	testing.expect(t, count_px(r, row.c_rect, r.theme.text) > 0, "row title ink painted")
+}
+
+@(test)
+test_uis_primary_leading_icon :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "plain", "Open", {align = .Start})
+		_, _ = button(&r.ctx, "iconed", "Open", {kind = .Primary, icon = .Folder, has_icon = true, align = .Start})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	plain := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect
+	iconed := r.ctx.nodes[find_id(&r.ctx, "iconed")]
+	testing.expect(t, iconed.c_rect.w > plain.w, "leading icon widens the button")
+	testing.expect(t, count_px(r, iconed.c_rect, r.theme.accent_text) > 0, "icon painted in accent ink")
+}

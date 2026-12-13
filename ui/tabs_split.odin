@@ -33,6 +33,7 @@ Icon_Button_Opts :: struct {
 	hidden:   bool,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 // ---- tabs ----

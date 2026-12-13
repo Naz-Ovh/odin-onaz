@@ -1,0 +1,113 @@
+// Per-widget style overrides (U13): a widget opts struct carries
+// one Style and the widget keeps its exact shipped look when the
+// Style is zero. Every field is opt-in: sizes need their has_*
+// flag (so an explicit zero is expressible), colours use alpha 0
+// as unset, font_size/font_weight use 0 as unset.
+package ui
+
+import "onaz:gfx/canvas"
+
+// Style overrides one widget without forking it. Zero is today's
+// look. pad_x replaces the single theme pad on the horizontal
+// inset (measure width and paint x); pad_y replaces the leaf
+// vertical half-pad in measure. width/height fix the measured
+// size on that axis (min becomes the fixed size too). radius
+// replaces the corner radius on bordered/filled kinds.
+// bg replaces the widget fill, border the 1px border tone (both
+// tones), ink the text colour (disabled still wins). font_size
+// is logical px; font_weight is 100-900 (values outside clamp
+// through the host request unchanged when positive).
+Style :: struct {
+	pad_x:      i32,
+	pad_y:      i32,
+	width:      i32,
+	height:     i32,
+	radius:     i32,
+	font_size:  i32,
+	font_weight: i16,
+	bg:         canvas.Color,
+	border:     canvas.Color,
+	ink:        canvas.Color,
+	has_pad_x:  bool,
+	has_pad_y:  bool,
+	has_width:  bool,
+	has_height: bool,
+	has_radius: bool,
+	has_italic: bool,
+	italic:     bool,
+}
+
+// set_node_style stages one widget's override. The pad_x value
+// also lands in s_pad (the field leaf measure and the committed
+// paint inset already read), so padding needs no second path.
+set_node_style :: proc(ctx: ^Context, n: ^Node, style: Style) {
+	if style != n.c_style {
+		n.prop_changed = true
+	}
+	n.s_style = style
+	if style.has_pad_x {
+		n.s_pad = max(0, style.pad_x)
+	}
+}
+
+// resolve_style builds the host text request for one node from
+// its staged/committed Style over the theme default. bold is the
+// widget's own bold rule (e.g. enabled primary); a font_weight
+// override replaces it and sets bold from the weight.
+resolve_style :: proc(ctx: ^Context, style: Style, bold: bool) -> Text_Style {
+	size := ctx.theme.font_size
+	if style.font_size > 0 {
+		size = style.font_size
+	}
+	out := Text_Style{size_px = scale_px(ctx, size), bold = bold}
+	if style.font_weight > 0 {
+		out.weight = style.font_weight
+		out.bold = style.font_weight >= 600
+	}
+	if style.has_italic {
+		out.italic = style.italic
+	}
+	return out
+}
+
+staged_style :: proc(ctx: ^Context, n: ^Node, bold: bool) -> Text_Style {
+	return resolve_style(ctx, n.s_style, bold)
+}
+
+committed_style :: proc(ctx: ^Context, n: ^Node, bold: bool) -> Text_Style {
+	return resolve_style(ctx, n.c_style, bold)
+}
+
+// style_radius reports the override corner radius in device px.
+style_radius :: proc(ctx: ^Context, style: Style, rect: canvas.Rect) -> (canvas.Corner_Radii, bool) {
+	_ = rect
+	if !style.has_radius {
+		return {}, false
+	}
+	r := scale_px(ctx, max(0, style.radius))
+	return canvas.corners_all(r), true
+}
+
+// apply_style_sizes fixes the measured size after a node's own
+// measure ran: a fixed axis sets both preferred and minimum, so
+// containers reserve exactly that much (clipping handles a
+// too-narrow parent, as with any fixed-size widget).
+apply_style_sizes :: proc(ctx: ^Context, n: ^Node) {
+	if n.s_style.has_width {
+		w := scale_px(ctx, max(0, n.s_style.width))
+		n.pref_w, n.min_w = w, w
+	}
+	if n.s_style.has_height {
+		h := scale_px(ctx, max(0, n.s_style.height))
+		n.pref_h, n.min_h = h, h
+	}
+}
+
+// style_vpad_px is the leaf vertical pad in device px: pad_y
+// when set, else the pad_x/theme pad the width already used.
+style_vpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.s_style.has_pad_y {
+		return scale_px(ctx, max(0, n.s_style.pad_y))
+	}
+	return pad_px(ctx, n)
+}

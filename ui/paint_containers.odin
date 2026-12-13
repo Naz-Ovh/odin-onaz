@@ -48,6 +48,12 @@ icon_button_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 // container_corners resolves container/card/icon corners in
 // device px from the node's rounding mode and rect.
 container_corners :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect) -> canvas.Corner_Radii {
+	if n.c_style.has_radius {
+		return canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	}
+	if n.kind == .Chip {
+		return canvas.corners_all(max(0, rect.h / 2))
+	}
 	return own_button_corners(ctx, n.c_rounding, n.c_corners, rect)
 }
 
@@ -76,7 +82,7 @@ paint_card :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if len(n.c_text) == 0 || n.c_rect.w <= 0 {
 		return nil
 	}
-	style := text_style(ctx, true)
+	style := committed_style(ctx, n, true)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := cpad_px(ctx, n)
 	base := n.c_rect.y + pad + max(0, style.size_px * 4 / 5)
@@ -96,7 +102,7 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if len(n.c_text) == 0 {
 		return nil
 	}
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	base := rect.y + pad + max(0, style.size_px * 4 / 5)
 	return draw_text(ctx, rect.x + pad, base, n.c_text, style, ctx.theme.muted, max(0, rect.w - 2 * pad))
@@ -187,7 +193,9 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	eff_pressed := n.pressed || n.c_value
 	// Border/fill selection mirrors paint_button exactly,
 	// keyed on the dispatch press or the opts.pressed visual.
-	if n.c_disabled {
+	if u32(n.c_style.border) != 0 && !n.c_disabled {
+		paint_border_corners(ctx, rect, corners, n.c_style.border, n.c_style.border)
+	} else if n.c_disabled {
 		paint_border_corners(ctx, rect, corners, ctx.theme.border, ctx.theme.border)
 	} else if n.c_primary {
 		fill := widget_bg(ctx, n)
@@ -215,6 +223,8 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	if n.c_disabled {
 		col = ctx.theme.disabled
+	} else if u32(n.c_style.ink) != 0 {
+		col = n.c_style.ink
 	}
 	inset := scale_px(ctx, 4)
 	size := min(rect.w, rect.h) - 2 * inset

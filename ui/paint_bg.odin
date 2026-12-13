@@ -10,7 +10,8 @@ import "onaz:gfx/canvas"
 bg_plain_rect_fill :: proc(kind: Kind) -> bool {
 	return kind != .Button && kind != .Container && kind != .Card &&
 		kind != .Icon_Button && kind != .Text_Field && kind != .Text_Area &&
-		kind != .File_Picker
+		kind != .File_Picker && kind != .Chip && kind != .Segmented &&
+		kind != .Select_Button && kind != .Nav_Row && kind != .Settings_Card
 }
 
 // bg_covered_by_child reports whether one direct child paints

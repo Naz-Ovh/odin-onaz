@@ -525,7 +525,17 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		split_drag_to(ctx, n, e.x, e.y)
 		add_damage(ctx, n.c_rect)
 		return true
-	case .Button, .Checkbox, .Toggle, .Radio:
+	case .Segmented:
+		if seg := segm_at_x(ctx, n, e.x, e.y); seg >= 0 {
+			start_capture(ctx, hit, false)
+			n.pressed = true
+			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
+			tabs_set_committed(ctx, n, seg)
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
+	case .Button, .Checkbox, .Toggle, .Radio, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch:
 		if n.kind == .Button && n.c_value {
 			return true // loading: swallow the press, never activate
 		}
@@ -597,7 +607,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Settings_Card, .Settings_Row:
 		set_focus(ctx, -1)
 		return false
 	}
@@ -621,7 +631,7 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 		if cap.kind == .Canvas_View {
 			canvas_deliver(ctx, ctx.capture_idx, canvas_ptr_ev(.Pointer_Up, e.x, e.y, e.button, ctx.capture_clicks))
 		}
-		if !ctx.cap_thumb && e.button == ctx.capture_button && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
+		if !ctx.cap_thumb && e.button == ctx.capture_button && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button || cap.kind == .Chip || cap.kind == .Select_Button || cap.kind == .Nav_Row || cap.kind == .Toggle_Switch) &&
 		   hit == ctx.capture_idx && !(cap.kind == .Button && cap.c_value) {
 			set_pending_click(cap, e.button, ctx.capture_clicks)
 			cap.pending_act = true
@@ -732,7 +742,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		if e.down && n.kind == .Text_Area && e.code == .Enter {
 			return ta_enter(ctx, n)
 		}
-		if e.down && n.kind == .Tabs {
+		if e.down && (n.kind == .Tabs || n.kind == .Segmented) {
 			return tabs_key(ctx, n, e)
 		}
 		if e.down && n.kind == .Menu_Bar {
@@ -753,7 +763,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			add_damage(ctx, n.c_rect)
 			return true
 		}
-		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button) {
+		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Toggle_Switch) {
 			set_pending_click(n, 0, 1)
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
@@ -775,7 +785,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		if n.kind == .Slider && e.down {
 			return slider_key(ctx, n, e)
 		}
-		if n.kind == .Tabs && e.down {
+		if (n.kind == .Tabs || n.kind == .Segmented) && e.down {
 			return tabs_key(ctx, n, e)
 		}
 		if (n.kind == .List || n.kind == .Table) && e.down {

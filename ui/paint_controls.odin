@@ -93,7 +93,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 			canvas.stroke_circle(c, kcx, kcy, stroke_r, f32(bw), stroke_col)
 		}
 	}
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	gap_v := scale_px(ctx, ctx.theme.gap)
 	tx := track.x + track.w + gap_v
@@ -161,7 +161,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 			}
 		}
 	}
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	gap_v := scale_px(ctx, ctx.theme.gap)
 	tx := bx + d + gap_v
@@ -234,7 +234,7 @@ paint_separator :: proc(ctx: ^Context, n: ^Node) {
 // vertically in its rect (the measure height already includes
 // the half-pad insets). An ellipsized last line gets its glyph.
 paint_label_wrap :: proc(ctx: ^Context, n: ^Node) -> Error {
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	pad := cpad_px(ctx, n)
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	if line_h <= 0 {
@@ -271,7 +271,7 @@ max_w :: proc(v: i32) -> i32 {
 }
 
 paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color: canvas.Color) -> Error {
-	style := text_style(ctx, bold)
+	style := committed_style(ctx, n, bold)
 	pad := cpad_px(ctx, n)
 	base := baseline_for(ctx, n.c_rect, style)
 	return draw_text(ctx, n.c_rect.x + pad, base, text, style, color, max(0, n.c_rect.w - 2 * pad))

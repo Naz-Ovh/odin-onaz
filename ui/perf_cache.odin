@@ -23,6 +23,7 @@ Measure_Cache_Entry :: struct {
 	valid:     bool,
 	bold:      bool,
 	italic:    bool,
+	weight:    i16,
 	hash:      u64,
 	len_:      int,
 	size_px:   i32,
@@ -38,6 +39,7 @@ Para_Cache_Entry :: struct {
 	valid:     bool,
 	bold:      bool,
 	italic:    bool,
+	weight:    i16,
 	ellipsis:  bool,
 	hash:      u64,
 	len_:      int,
@@ -82,7 +84,7 @@ measure_w_cached :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32
 	iface := uintptr(ctx.text.ctx)
 	for &e in ctx.mcache {
 		if e.valid && e.hash == hash && e.len_ == len(text) && e.size_px == style.size_px &&
-		   e.bold == style.bold && e.italic == style.italic && e.theme_gen == ctx.theme_gen &&
+		   e.bold == style.bold && e.italic == style.italic && e.weight == style.weight && e.theme_gen == ctx.theme_gen &&
 		   e.iface == iface {
 			e.tick = mcache_touch(ctx)
 			return e.width, nil
@@ -100,6 +102,7 @@ measure_w_cached :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32
 	e.valid = true
 	e.bold = style.bold
 	e.italic = style.italic
+	e.weight = style.weight
 	e.hash = hash
 	e.len_ = len(text)
 	e.size_px = style.size_px
@@ -157,7 +160,7 @@ pcache_slot :: proc(ctx: ^Context) -> int {
 para_cache_match :: proc(e: ^Para_Cache_Entry, ctx: ^Context, hash: u64, text: string, style: Text_Style, opts: Para_Opts) -> bool {
 	return e.valid && e.hash == hash && e.len_ == len(text) && e.size_px == style.size_px &&
 		e.bold == style.bold && e.italic == style.italic && e.theme_gen == ctx.theme_gen &&
-		e.iface == uintptr(ctx.text.ctx) && e.max_w == opts.max_w &&
+		e.iface == uintptr(ctx.text.ctx) && e.weight == style.weight && e.max_w == opts.max_w &&
 		e.max_lines == opts.max_lines && e.align == opts.align && e.ellipsis == opts.ellipsis
 }
 
@@ -200,6 +203,7 @@ para_cache_put :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Par
 	e.valid = true
 	e.bold = style.bold
 	e.italic = style.italic
+	e.weight = style.weight
 	e.ellipsis = opts.ellipsis
 	e.hash = hash
 	e.len_ = len(text)

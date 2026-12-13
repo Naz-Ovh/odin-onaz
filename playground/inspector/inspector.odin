@@ -55,10 +55,11 @@ Component :: enum {
 	Wrap_Text,
 	Menu_Bar,
 	Canvas_View,
+	Refresh,
 }
 
 COMPONENT_COUNT :: 40
-NODE_COUNT :: 256
+NODE_COUNT :: 224 // UIS: Node grew by two Style slots; slab shrinks to hold the 256 KiB State budget (wave3_specimens_test)
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
 TEXT_MAX :: 64
@@ -74,6 +75,13 @@ component_names := [COMPONENT_COUNT]string{
 	"table", "dialog", "spinner", "file-picker", "text-area", "color-picker",
 	"wrap-text", "menu-bar", "canvas-view",
 }
+
+// Extra components beyond the shipped forty: reachable by
+// name (just playground <name>) but deliberately absent from
+// the sidebar list, whose rendering is part of the frozen
+// snapshot pages for the first forty.
+extra_component_names := [1]string{"refresh"}
+extra_component_titles := [1]string{"UI refresh"}
 
 component_titles := [COMPONENT_COUNT]string{
 	"Button", "Checkbox", "Text field", "Progress",
@@ -228,6 +236,7 @@ Pending :: struct {
 	polish: Polish_Pending,
 	data: Data_Pending,
 	w3: Wave3_Pending,
+	refresh: Refresh_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -362,6 +371,7 @@ State :: struct {
 	polish: Polish_State,
 	data: Data_State,
 	w3: Wave3_State,
+	refresh: Refresh_State,
 	// UI3 specimens: wrapped text area buffer, menu-bar open
 	// mirror, canvas-view callback bundle and pointer state.
 	ta_wrap_buf: [512]u8,
@@ -406,6 +416,9 @@ component_from_name :: proc(name: string) -> (Component, bool) {
 			return Component(i), true
 		}
 	}
+	if name == extra_component_names[0] {
+		return .Refresh, true
+	}
 	return .Button, false
 }
 
@@ -448,6 +461,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_data_specimens(s)
 	reset_wave3_specimens(s)
 	reset_ui3_specimens(s)
+	reset_refresh_specimens(s)
 }
 
 insp_snap_bufs: [8][256]u8
@@ -503,6 +517,22 @@ init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, meas
 	s.initialized = true
 	register_shortcuts(s)
 	return true
+}
+
+// set_dark switches the inspector theme (the snapshot --dark
+// route and the top-bar Dark toggle share this path). Safe on
+// an uninitialised State (a no-op) and idempotent.
+set_dark :: proc(s: ^State, dark: bool) {
+	if s == nil || !s.initialized || s.dark == dark {
+		return
+	}
+	s.dark = dark
+	if dark {
+		theme.init_dark(&s.th)
+	} else {
+		theme.init(&s.th)
+	}
+	s.pending_theme_damage = true
 }
 
 // input forwards one host event to the ui core. It returns true on
@@ -724,7 +754,7 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Menu_Bar, .Canvas_View, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack:
+		case .Scroll, .Row, .Column, .Separator, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Menu_Bar, .Canvas_View, .Refresh, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack:
 		}
 		again = true
 	}
@@ -841,6 +871,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_wave3_pending(s, p) {
+		again = true
+	}
+	if apply_refresh_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

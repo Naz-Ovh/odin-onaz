@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import theme "onaz:ui/theme"
 
 cpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	v := n.c_pad
@@ -226,10 +227,12 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			// Per-corner fill matches the per-corner border, so
 			// no square background corners poke out past it.
 			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
-		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button {
+		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Segmented || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Settings_Card {
 			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
 		} else if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .File_Picker {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
+		} else if n.c_style.has_radius {
+			canvas.fill_rounded_rect(c, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
 		} else {
 			canvas.fill_rect(c, rect, bg)
 		}
@@ -312,8 +315,13 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		corners = effective_button_corners(ctx, n)
 	} else if n.kind == .Icon_Button {
 		corners = own_button_corners(ctx, n.c_rounding, n.c_corners, n.c_rect)
+	} else if n.kind == .Chip {
+		corners = canvas.corners_all(max(0, n.c_rect.h / 2))
 	}
 	band := ctx.theme.focus
+	if n.c_style.has_radius {
+		corners = canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	}
 	bg := widget_bg(ctx, n)
 	if u32(bg) >> 24 != 0 && colors_close(band, bg) {
 		// Focus tone would vanish against this fill (the
@@ -337,6 +345,9 @@ paint_focus_outline :: proc(ctx: ^Context) {
 }
 
 widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
+	if n.kind != .Root && u32(n.c_style.bg) != 0 {
+		return n.c_style.bg // explicit per-widget fill wins
+	}
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
@@ -391,6 +402,51 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return ctx.theme.surface
 	case .Icon_Button:
 		return icon_button_bg(ctx, n)
+	case .Chip:
+		if n.c_disabled {
+			return disabled_bg_of(ctx)
+		}
+		if n.c_value {
+			return theme.accent_weak_of(ctx.theme)
+		}
+		if n.pressed {
+			return ctx.theme.pressed
+		}
+		if n.hovered {
+			return ctx.theme.hover
+		}
+		return ctx.theme.surface
+	case .Segmented:
+		return theme.surface_2_of(ctx.theme)
+	case .Select_Button:
+		if n.c_disabled {
+			return disabled_bg_of(ctx)
+		}
+		if n.pressed {
+			return ctx.theme.pressed
+		}
+		if n.hovered {
+			return ctx.theme.hover
+		}
+		return ctx.theme.surface
+	case .Nav_Row:
+		if n.c_disabled {
+			return canvas.Color(0)
+		}
+		if n.pressed {
+			return ctx.theme.pressed
+		}
+		if n.c_value {
+			return theme.accent_weak_of(ctx.theme)
+		}
+		if n.hovered {
+			return ctx.theme.hover
+		}
+		return canvas.Color(0)
+	case .Settings_Card:
+		return ctx.theme.surface
+	case .Toggle_Switch, .Settings_Row:
+		return canvas.Color(0)
 	case .Checkbox, .Text_Field, .Text_Area, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker:
 		return ctx.theme.surface
 	}
@@ -459,6 +515,21 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		return paint_menu_bar(ctx, n)
 	case .Canvas_View:
 		return paint_canvas_view(ctx, n)
+	case .Chip:
+		return paint_chip(ctx, n)
+	case .Segmented:
+		return paint_segmented(ctx, n)
+	case .Select_Button:
+		return paint_select_button(ctx, n)
+	case .Nav_Row:
+		return paint_nav_row(ctx, n)
+	case .Toggle_Switch:
+		return paint_toggle_switch(ctx, n)
+	case .Settings_Card:
+		paint_settings_card(ctx, n)
+		return nil
+	case .Settings_Row:
+		return paint_settings_row(ctx, n)
 	}
 	return nil
 }
@@ -466,6 +537,9 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 label_color :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	if n.c_disabled {
 		return ctx.theme.disabled
+	}
+	if u32(n.c_style.ink) != 0 {
+		return n.c_style.ink
 	}
 	if n.c_muted {
 		return ctx.theme.muted
@@ -491,7 +565,9 @@ draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Tex
 
 paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	corners := effective_button_corners(ctx, n)
-	if n.c_disabled {
+	if u32(n.c_style.border) != 0 && !n.c_disabled {
+		paint_border_corners(ctx, n.c_rect, corners, n.c_style.border, n.c_style.border)
+	} else if n.c_disabled {
 		// Disabled primary is flat neutral like a disabled
 		// default: uniform border, disabled ink, no accent.
 		paint_border_corners(ctx, n.c_rect, corners, ctx.theme.border, ctx.theme.border)
@@ -523,6 +599,8 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	if n.c_disabled {
 		color = ctx.theme.disabled
+	} else if u32(n.c_style.ink) != 0 {
+		color = n.c_style.ink
 	}
 	// Disabled primary paints non-bold neutral ink density too:
 	// measure already sized it non-bold (bold only when enabled
@@ -575,7 +653,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		canvas.stroke_polyline(c, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
 	}
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	tx := bx + box + gap
 	base := baseline_for(ctx, rect, style)
 	color := label_color(ctx, n)
@@ -630,7 +708,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
 	text := committed_text(ctx, n)

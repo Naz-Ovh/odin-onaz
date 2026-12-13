@@ -122,6 +122,9 @@ pct_text :: proc(s: ^State, pct: i32) -> string {
 }
 
 comp_title :: proc(c: Component) -> string {
+	if c == .Refresh {
+		return extra_component_titles[0]
+	}
 	return component_titles[int(c)]
 }
 
@@ -207,6 +210,8 @@ comp_hint :: proc(c: Component) -> string {
 		return "Alt/F10 focuses. Arrows move, Down opens, hover a submenu."
 	case .Canvas_View:
 		return "Move/click inside. Keys and wheel redraw a sub-rect."
+	case .Refresh:
+		return "Chips, segmented, select, nav rows, switches, settings card, type scale."
 	}
 	return ""
 }
@@ -412,6 +417,8 @@ build_specimen :: proc(s: ^State) {
 		specimen_menu_bar(s)
 	case .Canvas_View:
 		specimen_canvas(s)
+	case .Refresh:
+		specimen_refresh(s)
 	}
 }
 
@@ -599,6 +606,8 @@ build_props :: proc(s: ^State) {
 		props_wave3(s)
 	case .Wrap_Text, .Menu_Bar, .Canvas_View:
 		props_ui3(s)
+	case .Refresh:
+		props_refresh(s)
 	}
 	w_close(s)
 }
