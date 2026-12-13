@@ -196,6 +196,9 @@ paint_lt_rows :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_table_row_cells :: proc(ctx: ^Context, n: ^Node, row: i32, rrect: canvas.Rect, style: Text_Style, buf: ^[256]u8) -> Error {
+	if n.c_get_rich != nil {
+		return lt_paint_rich_row_cells(ctx, n, row, rrect, buf)
+	}
 	var_err: Error = nil
 	count := lt_col_count_c(n)
 	for col: i32 = 0; col < count; col += 1 {

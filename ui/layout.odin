@@ -272,6 +272,10 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	case .Text_Field:
 		return measure_text_field_node(ctx, n)
+	case .Search_Field:
+		return measure_search_field(ctx, n)
+	case .Stepper:
+		return measure_stepper(ctx, n)
 	case .Text_Area:
 		return measure_text_area_node(ctx, n)
 	case .Menu_Bar:
@@ -438,7 +442,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch, .Stepper, .Search_Field:
 	}
 }
 

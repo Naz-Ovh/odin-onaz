@@ -47,6 +47,10 @@ Menu_Item :: struct {
 	group:     int,
 	disabled:  bool,
 	separator: bool,
+	// UIM M4: leading glyph (built-in or app icon; empty = no
+	// icon slot) and the red danger ink for destructive rows.
+	icon_ref:  ui.Icon_Ref,
+	danger:    bool,
 }
 
 // Config is supplied on open() and on every draw(). anchor is the
@@ -126,6 +130,12 @@ SEPARATOR_HEIGHT :: 9
 // SHORTCUT_GAP is the px gap reserved between a Menu_Item label
 // and its right-aligned shortcut hint when sizing the menu.
 SHORTCUT_GAP :: 12
+
+// MENU_ICON_SIZE is the leading menu glyph box (px); the slot
+// reserved menu-wide is size + MENU_ICON_GAP when any row at
+// that level carries an icon.
+MENU_ICON_SIZE :: 16
+MENU_ICON_GAP :: 8
 
 MENU_GAP :: 4 // px between anchor and an anchored panel
 ACTION_GAP :: 8 // px between info body text and the action row

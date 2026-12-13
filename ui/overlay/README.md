@@ -145,3 +145,22 @@ the standard vet flags and
   Playground pages: `just playground menu-bar` (Alt/F10, arrows,
   hover a submenu), `wrap-text` and `canvas-view` for the
   sibling U5/U8 specimens.
+## Icons, danger rows and the select list (UIM M4/M9)
+
+- `Menu_Item.icon_ref` (a `ui.Icon_Ref`: built-in `canvas.Icon`
+  or an app `ui.App_Icon`) draws a leading glyph at
+  `MENU_ICON_SIZE` px; when any row at a menu level names an
+  icon, the whole level reserves the icon column so labels
+  align. `Menu_Item.danger` paints the label, glyph and
+  shortcut hint in the theme danger ink (`theme.danger_of`,
+  falling back to `danger_text`) for destructive rows.
+- `Select_Dropdown` (select.odin) is the list half of
+  `ui.select_button`: `select_dropdown_open(s, anchor, items,
+  selected, menu_items = nil)` opens a Kind.Select list under
+  the button rect (`select_anchor(ctx, id)` resolves it),
+  `select_dropdown_input` forwards events (arrows/Home/End/
+  Enter/Space/click, wheel scroll) and returns the chosen
+  index in `Select_Choice.chosen` with `changed` versus the
+  open-time selection, and `select_dropdown_draw` paints it
+  over the base UI like `draw`. `select_dropdown_tick` mirrors
+  `input_tick` for hosts that advance hover timers.

@@ -23,9 +23,11 @@ icon_button :: proc(ctx: ^Context, id: string, icon: canvas.Icon, tooltip_text: 
 		return false, verr
 	}
 	set_node_style(ctx, n, opts.style)
+	eff_ref := eff_icon_ref(icon, true, opts.icon_ref)
 	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Danger) != n.c_danger ||
 	   (opts.kind == .Ghost) != n.c_ghost || opts.rounding != n.c_rounding ||
-	   opts.corners != n.c_corners || opts.pressed != n.c_value || icon != n.c_icon {
+	   opts.corners != n.c_corners || opts.pressed != n.c_value || icon != n.c_icon ||
+	   eff_ref != n.c_icon_ref {
 		n.prop_changed = true
 	}
 	n.s_primary = opts.kind == .Primary
@@ -35,6 +37,7 @@ icon_button :: proc(ctx: ^Context, id: string, icon: canvas.Icon, tooltip_text: 
 	n.s_corners = opts.corners
 	n.s_value = opts.pressed
 	n.s_icon = icon
+	n.s_icon_ref = eff_ref
 	clicked = n.pending_act && !opts.disabled && !opts.hidden
 	return clicked, nil
 }

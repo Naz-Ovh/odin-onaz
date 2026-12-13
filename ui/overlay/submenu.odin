@@ -386,7 +386,7 @@ items_content_width :: proc(s: ^State, items: []Menu_Item, text: ui.Text_Iface, 
 		if it.separator {
 			continue
 		}
-		w := measure_w(text, it.label, style)
+		w := sat_add(measure_w(text, it.label, style), menu_icon_slot(items))
 		hint := it.shortcut
 		if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
 			hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
@@ -612,14 +612,20 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 	if it.checked && check_w > 0 {
 		paint_check_mark(c, f.bounds.x, cy, rh, pad_h, it.radio, th)
 	}
-	ink := th.disabled if it.disabled else th.text
+	ink := menu_item_ink(it, th)
 	base := baseline_in(cy, rh, ascent, line_h)
-	tx := sat_add(f.row0.x, sat_add(pad_h, check_w))
+	slot := menu_icon_slot(f.items)
+	tx := sat_add(f.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
+	if !ui.icon_ref_empty(it.icon_ref) {
+		isz := min(MENU_ICON_SIZE, max(1, rh - 6))
+		ix := sat_add(f.row0.x, sat_add(pad_h, check_w))
+		ui.draw_icon_ref(c, it.icon_ref, ix, sat_add(cy, (rh - isz) / 2), isz, ink)
+	}
 	arrow_w: i32 = 0
 	if len(it.children) > 0 {
 		arrow_w = 12
 	}
-	mw := max(0, sat_sub(sat_sub(sat_sub(f.row0.w, pad_h), sat_add(pad_h, check_w)), arrow_w))
+	mw := max(0, sat_sub(sat_sub(sat_sub(f.row0.w, pad_h), sat_add(pad_h, sat_add(check_w, slot))), arrow_w))
 	hint := it.shortcut
 	if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
 		hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
@@ -631,7 +637,7 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 	}
 	draw_line(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
-		hint_col := th.disabled if it.disabled else th.muted
+		hint_col := menu_item_ink(it, th) if it.danger else (th.disabled if it.disabled else th.muted)
 		sx := sat_sub(sat_sub(sat_sub(sat_add(f.row0.x, f.row0.w), pad_h), arrow_w), sw)
 		draw_line(c, text, hint, sx, base, style, hint_col, sw)
 	}

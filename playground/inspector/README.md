@@ -208,3 +208,10 @@ UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (
   in light and dark (`--dark`). It opens by name only; the
   sidebar list stays at the first forty components so their
   snapshot pages remain byte-identical.
+- `refresh` UIM rows (M1-M10): the folder `select_button` opens
+  a real select list (icons + one danger row), a connections
+  `stepper`, a `search_field` with Ctrl K hint chip and clear
+  button, an app-icon nav row, and a rich stretch table (type
+  tiles, two-line names, progress cells). Sidebar stays at the
+  first forty components; snapshots of those pages are
+  unchanged.

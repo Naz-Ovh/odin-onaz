@@ -289,6 +289,7 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 // ---- nav row ----
 
 Nav_Row_Opts :: struct {
+	icon_ref:   Icon_Ref, // app/built-in override; wins over the icon argument
 	count:      i32,
 	show_count: bool,
 	has_icon:   bool,
@@ -316,12 +317,15 @@ nav_row :: proc(ctx: ^Context, id: string, label: string, icon: canvas.Icon, sel
 	}
 	set_node_style(ctx, n, opts.style)
 	cnt := opts.count if opts.show_count else -1
-	if selected != n.c_value || icon != n.c_icon || opts.has_icon != n.c_indet || cnt != n.c_cols {
+	eff_ref := eff_icon_ref(icon, opts.has_icon, opts.icon_ref)
+	if selected != n.c_value || icon != n.c_icon || opts.has_icon != n.c_indet || cnt != n.c_cols ||
+	   eff_ref != n.c_icon_ref {
 		n.prop_changed = true
 	}
 	n.s_value = selected
 	n.s_icon = icon
-	n.s_indet = opts.has_icon
+	n.s_icon_ref = eff_ref
+	n.s_indet = opts.has_icon || !icon_ref_empty(eff_ref)
 	n.s_cols = cnt
 	n.s_rounding = .Custom
 	n.s_corners = canvas.corners_all(theme_radius_m(ctx))

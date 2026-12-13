@@ -29,9 +29,9 @@ lt_reset_app :: proc(st: ^LT_App) {
 	st.max_row = -1
 	st.rows = 10000
 	st.sort_col = -1
-	st.cols[0] = {"Name", 80, 48, .Left, true}
-	st.cols[1] = {"Size", 80, 48, .Right, true}
-	st.cols[2] = {"Note", 60, 48, .Center, false}
+	st.cols[0] = {"Name", 80, 48, .Left, true, false, 0}
+	st.cols[1] = {"Size", 80, 48, .Right, true, false, 0}
+	st.cols[2] = {"Note", 60, 48, .Center, false, false, 0}
 }
 
 lt_put_int :: proc(buf: []u8, n_in: int, v: int) -> int {

@@ -25,6 +25,7 @@ Split_Pane_Opts :: struct {
 }
 
 Icon_Button_Opts :: struct {
+	icon_ref: Icon_Ref, // app/built-in override; wins over the icon argument
 	kind:     Button_Kind,
 	rounding: Button_Rounding,
 	corners:  canvas.Corner_Radii,

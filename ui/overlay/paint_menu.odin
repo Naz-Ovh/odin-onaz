@@ -8,6 +8,30 @@ import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
+// menu_icon_slot is the menu-wide leading-icon column width:
+// MENU_ICON_SIZE + MENU_ICON_GAP when any row names a glyph.
+menu_icon_slot :: proc(items: []Menu_Item) -> i32 {
+	for it in items {
+		if !ui.icon_ref_empty(it.icon_ref) {
+			return MENU_ICON_SIZE + MENU_ICON_GAP
+		}
+	}
+	return 0
+}
+
+// menu_item_ink resolves a row's label ink (danger wins over
+// the default text ink, disabled over both).
+menu_item_ink :: proc(it: Menu_Item, th: theme.Theme) -> canvas.Color {
+	if it.disabled {
+		return th.disabled
+	}
+	if it.danger {
+		t := th
+		return theme.danger_of(&t)
+	}
+	return th.text
+}
+
 // menu_content_width is the widest row content: label plus,
 // when present, SHORTCUT_GAP and the shortcut hint text.
 menu_content_width :: proc(cfg: Config, text: ui.Text_Iface, style: ui.Text_Style) -> i32 {
@@ -17,7 +41,7 @@ menu_content_width :: proc(cfg: Config, text: ui.Text_Iface, style: ui.Text_Styl
 			if it.separator {
 				continue
 			}
-			w := measure_w(text, it.label, style)
+			w := sat_add(measure_w(text, it.label, style), menu_icon_slot(cfg.menu_items))
 			hint := it.shortcut
 			if len(hint) == 0 && len(it.action) > 0 && cfg.shortcut_ctx != nil {
 				hint = ui.shortcut_text_of(cfg.shortcut_ctx, it.action, cfg.shortcut_buf)
@@ -193,11 +217,17 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 	if it.checked && check_w > 0 {
 		paint_check_mark(c, s.bounds_rect.x, cy, rh, pad_h, it.radio, th)
 	}
-	ink := th.disabled if it.disabled else th.text
+	ink := menu_item_ink(it, th)
 	base := baseline_in(cy, rh, ascent, line_h)
-	tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
+	slot := menu_icon_slot(s.menu_items)
+	tx := sat_add(s.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
+	if !ui.icon_ref_empty(it.icon_ref) {
+		isz := min(MENU_ICON_SIZE, max(1, rh - 6))
+		ix := sat_add(s.row0.x, sat_add(pad_h, check_w))
+		ui.draw_icon_ref(c, it.icon_ref, ix, sat_add(cy, (rh - isz) / 2), isz, ink)
+	}
 	arrow_w: i32 = 12 if len(it.children) > 0 else 0
-	mw := max(0, sat_sub(sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, check_w)), arrow_w))
+	mw := max(0, sat_sub(sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, sat_add(check_w, slot))), arrow_w))
 	hint := it.shortcut
 	if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
 		hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
@@ -209,7 +239,7 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 	}
 	draw_line(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
-		hint_col := th.disabled if it.disabled else th.muted
+		hint_col := menu_item_ink(it, th) if it.danger else (th.disabled if it.disabled else th.muted)
 		sx := sat_sub(sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), arrow_w), sw)
 		draw_line(c, text, hint, sx, base, style, hint_col, sw)
 	}

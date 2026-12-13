@@ -70,6 +70,8 @@ Kind :: enum {
 	Toggle_Switch,
 	Settings_Card,
 	Settings_Row,
+	Stepper,
+	Search_Field,
 }
 
 // Align is cross-axis placement inside a row/column.

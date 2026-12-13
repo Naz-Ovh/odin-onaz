@@ -198,6 +198,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_text = n.s_text
 		n.c_name = n.s_name
 		n.c_ph = n.s_ph
+		n.c_hint = n.s_hint
 		n.c_value = n.s_value
 		n.c_indet = n.s_indet
 		n.c_prog_indet = n.s_prog_indet
@@ -231,6 +232,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_min_first = n.s_min_first
 		n.c_min_second = n.s_min_second
 		n.c_icon = n.s_icon
+		n.c_icon_ref = n.s_icon_ref
 		n.c_img_pixels = n.s_img_pixels
 		n.c_img_w = n.s_img_w
 		n.c_img_h = n.s_img_h
@@ -242,6 +244,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_user = n.s_user
 		n.c_get_row = n.s_get_row
 		n.c_get_cell = n.s_get_cell
+		n.c_get_rich = n.s_get_rich
 		n.c_table_cols = n.s_table_cols
 		n.c_sel = n.s_sel
 		n.c_min_second = n.s_min_second
@@ -256,7 +259,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.content_h = s_content_h(n, ctx)
 		n.edit_start = n.s_edit_start
 		n.edit_len = n.s_edit_len
-		if n.kind == .Text_Field || n.kind == .Text_Area {
+		if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .Search_Field {
 			n.edit_cap = n.s_edit_len
 		}
 		n.staged_new = false
@@ -353,7 +356,7 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 		n.c_ratio = 0
 	}
 	n.pending_col_set = false
-	if n.ext_set && (n.kind == .Text_Field || n.kind == .Text_Area) {
+	if n.ext_set && (is_text_edit_kind(n.kind) || n.kind == .Text_Area) {
 		// Clamp against the staged (new) text: at commit the
 		// halves have not swapped yet, so the committed view
 		// would still read the old buffer.

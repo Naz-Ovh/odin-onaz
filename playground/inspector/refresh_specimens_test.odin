@@ -2,6 +2,8 @@
 package inspector
 
 import "core:testing"
+import overlay "onaz:ui/overlay"
+import ui "onaz:ui"
 
 @(test)
 test_refresh_component_mapping :: proc(t: ^testing.T) {
@@ -42,4 +44,30 @@ test_refresh_specimen_interactions :: proc(t: ^testing.T) {
 		click_at(t, r, rect.x + rect.w - 6, rect.y + rect.h / 2)
 	}
 	testing.expect(t, r.s.refresh.seg_active == 2, "segment selection applied")
+}
+
+@(test)
+test_refresh_uim_pieces :: proc(t: ^testing.T) {
+	r := rig_make(t, "refresh")
+	defer rig_free(r)
+	pump(t, r)
+	for id in ([4]string{"r-step", "r-search", "r-rich", "r-nav-app"}) {
+		testing.expect(t, find_node(r.s, id) >= 0, "UIM specimen node mounted")
+	}
+	// Stepper plus zone increments (starts at 3).
+	idx := find_node(r.s, "r-step")
+	if idx >= 0 {
+		rect := r.s.ctx.nodes[idx].c_rect
+		click_at(t, r, rect.x + rect.w - 4, rect.y + rect.h / 2)
+	}
+	testing.expect(t, r.s.refresh.step_val == 4, "stepper increment applied")
+	// Select button opens the list; Down+Enter picks Desktop.
+	click_id(t, r, "r-sel2")
+	pump(t, r)
+	testing.expect(t, overlay.select_dropdown_is_open(&r.s.refresh.sel_dd), "select list opened from button")
+	send(t, r, ui.Event(ui.Key{code = .Down, down = true}))
+	send(t, r, ui.Event(ui.Key{code = .Enter, down = true}))
+	pump(t, r)
+	testing.expect(t, r.s.refresh.sel_idx == 1, "select choice applied")
+	testing.expect(t, !overlay.select_dropdown_is_open(&r.s.refresh.sel_dd), "select list closed after pick")
 }

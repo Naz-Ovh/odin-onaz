@@ -96,7 +96,7 @@ shortcut_try :: proc(ctx: ^Context, e: Key) -> bool {
 	focused_text := false
 	if ctx.focus_idx >= 0 && node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
 		fk := ctx.nodes[ctx.focus_idx].kind
-		focused_text = fk == .Text_Field || fk == .Text_Area
+		focused_text = is_text_edit_kind(fk) || fk == .Text_Area
 	}
 	if focused_text && mods == {} && is_text_bearing_code(e.code) {
 		return false

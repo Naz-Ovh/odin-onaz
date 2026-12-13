@@ -45,6 +45,7 @@ Button_Opts :: struct {
 	// has_icon distinguishes none from canvas.Icon zero).
 	icon:          canvas.Icon,
 	has_icon:      bool,
+	icon_ref:      Icon_Ref, // app/built-in override; wins over icon
 	style:         Style,
 }
 
@@ -200,11 +201,13 @@ button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}
 		n.prop_changed = true
 	}
 	set_node_style(ctx, n, opts.style)
-	if opts.has_icon != n.c_indet || opts.icon != n.c_icon {
+	eff_ref := eff_icon_ref(opts.icon, opts.has_icon, opts.icon_ref)
+	if (!icon_ref_empty(eff_ref)) != n.c_indet || eff_ref != n.c_icon_ref || opts.icon != n.c_icon {
 		n.prop_changed = true
 	}
-	n.s_indet = opts.has_icon
+	n.s_indet = !icon_ref_empty(eff_ref)
 	n.s_icon = opts.icon
+	n.s_icon_ref = eff_ref
 	n.s_primary = opts.kind == .Primary
 	n.s_danger = opts.kind == .Danger
 	n.s_ghost = opts.kind == .Ghost
@@ -279,6 +282,10 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch:
 		pending = n.pending_act
 	case .File_Picker:
+		pending = n.pending_act || n.pending_text
+	case .Stepper:
+		pending = n.pending_tab_set
+	case .Search_Field:
 		pending = n.pending_act || n.pending_text
 	case .List, .Table, .Tabs, .Segmented:
 		pending = n.pending_act || n.pending_tab_set

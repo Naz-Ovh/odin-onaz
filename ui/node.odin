@@ -37,6 +37,7 @@ Node :: struct {
 	c_text:    string,
 	c_name:    string,
 	c_ph:      string, // text_field placeholder
+	c_hint:    string, // search_field hint chip
 	c_value:   bool,   // checkbox/toggle/radio; table: sort_desc
 	c_indet:   bool,   // checkbox indeterminate dash
 	c_prog_indet: bool, // progress indeterminate sliding bar
@@ -63,6 +64,7 @@ Node :: struct {
 	s_text:    string,
 	s_name:    string,
 	s_ph:      string,
+	s_hint:    string,
 	s_value:   bool,
 	s_indet:   bool,
 	s_prog_indet: bool,
@@ -110,6 +112,8 @@ Node :: struct {
 	s_min_second: i32,
 	c_icon:     canvas.Icon, // icon_button glyph
 	s_icon:     canvas.Icon,
+	c_icon_ref: Icon_Ref, // app/built-in override (UIM)
+	s_icon_ref: Icon_Ref,
 	c_img_pixels: []u32, // borrowed ARGB32 source (must outlive frame_end paint)
 	s_img_pixels: []u32,
 	c_img_w:      i32, // image source dimensions
@@ -132,6 +136,8 @@ Node :: struct {
 	s_get_row:     List_Row_Fn,
 	c_get_cell:    Table_Cell_Fn,
 	s_get_cell:    Table_Cell_Fn,
+	c_get_rich:    Table_Rich_Cell_Fn, // rich cells (UIM M1); nil = text cells
+	s_get_rich:    Table_Rich_Cell_Fn,
 	c_table_cols:  []Table_Column, // borrowed until frame_end paints
 	s_table_cols:  []Table_Column,
 	prop_changed: bool, // staged props differ from committed (damage)
@@ -285,6 +291,20 @@ handle_of_id :: proc(ctx: ^Context, id: string) -> Node_Handle {
 		}
 	}
 	return {}
+}
+
+// node_rect returns the committed device-pixel rect of a live
+// handle (false for a stale or zero handle). Hosts use it to
+// anchor overlay popups (select lists, menus) on a widget.
+node_rect :: proc(ctx: ^Context, h: Node_Handle) -> (canvas.Rect, bool) {
+	if ctx == nil || !ctx.initialized {
+		return {}, false
+	}
+	idx := i32(h.index)
+	if !node_ok(ctx, idx, h.generation) {
+		return {}, false
+	}
+	return ctx.nodes[idx].c_rect, rect_area(ctx.nodes[idx].c_rect)
 }
 
 // set_pending_click records the activating pointer button and

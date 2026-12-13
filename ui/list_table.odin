@@ -55,6 +55,11 @@ Table_Column :: struct {
 	min_width: i32,
 	align:     Table_Align,
 	sortable:  bool,
+	// stretch columns share the viewport width left over by
+	// the fixed columns (grow is the share weight, <= 0 = 1);
+	// a stretch column never shrinks below its min_width.
+	stretch:   bool,
+	grow:      i32,
 }
 
 // Table_Cell_Fn fills up to len(buf) bytes for (row, col).
@@ -63,6 +68,7 @@ Table_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string
 // Table_Opts: row_height <= 0 defaults to 24 logical px;
 // sort_col < 0 means unsorted.
 Table_Opts :: struct {
+	rich_cell:  Table_Rich_Cell_Fn, // UIM M1; nil keeps text cells
 	row_height: i32,
 	selection: Selection_Iface,
 	sort_col:   int,
@@ -161,7 +167,8 @@ lt_cols_changed :: proc(old: []Table_Column, new: []Table_Column) -> bool {
 	for i in 0..<len(new) {
 		if old[i].title != new[i].title || old[i].width != new[i].width ||
 		   old[i].min_width != new[i].min_width || old[i].align != new[i].align ||
-		   old[i].sortable != new[i].sortable {
+		   old[i].sortable != new[i].sortable || old[i].stretch != new[i].stretch ||
+		   old[i].grow != new[i].grow {
 			return true
 		}
 	}
@@ -243,6 +250,7 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	n.s_sel = opts.selection
 	n.s_get_row = get_row
 	n.s_get_cell = nil
+	n.s_get_rich = nil
 	n.s_table_cols = nil
 	n.s_gap_x = -1
 	n.s_value = false
@@ -315,10 +323,11 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	n.s_sel = opts.selection
 	n.s_get_row = nil
 	n.s_get_cell = get_cell
+	n.s_get_rich = opts.rich_cell
 	n.s_table_cols = columns
 	n.s_gap_x = e_col
 	n.s_value = e_desc
-	if user != n.c_user || get_cell != n.c_get_cell || n.c_get_row != nil ||
+	if user != n.c_user || get_cell != n.c_get_cell || opts.rich_cell != n.c_get_rich || n.c_get_row != nil ||
 	   lt_cols_changed(n.c_table_cols, columns) || e_col != n.c_gap_x || e_desc != n.c_value {
 		n.prop_changed = true
 	}
@@ -346,471 +355,5 @@ measure_list_table :: proc(ctx: ^Context, n: ^Node) -> Error {
 		n.min_h = row_h
 	}
 	return nil
-}
-
-
-// ---- committed geometry (shared by paint, dispatch, cursor) ----
-
-lt_header_h :: proc(ctx: ^Context) -> i32 {
-	return scale_px(ctx, LT_HEADER_H)
-}
-
-lt_row_h_dev :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	return scale_px(ctx, lt_norm_row_h(n.c_min_first))
-}
-
-lt_body_top :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.kind == .Table {
-		return sat_add(n.c_rect.y, lt_header_h(ctx))
-	}
-	return n.c_rect.y
-}
-
-lt_body_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	top := lt_body_top(ctx, n)
-	body := max(0, sat_i32(i64(n.c_rect.y) + i64(n.c_rect.h) - i64(top)))
-	if h_has_lane(ctx, n) {
-		body = max(0, sat_i32(i64(body) - i64(h_lane_h(ctx))))
-	}
-	return body
-}
-
-lt_max_scroll :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	rows_px := lt_rows_px(ctx, n.c_cols, n.c_min_first)
-	return max(0, sat_i32(i64(rows_px) - i64(lt_body_h(ctx, n))))
-}
-
-lt_eff_scroll :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	return clamp(n.scroll_y, 0, lt_max_scroll(ctx, n))
-}
-
-lt_col_count_c :: proc(n: ^Node) -> i32 {
-	return lt_cols_count(n.c_table_cols)
-}
-
-lt_col_w_dev :: proc(ctx: ^Context, n: ^Node, col: i32) -> i32 {
-	return scale_px(ctx, lt_col_w_logical(n.c_table_cols, col, n.c_gap_y, n.c_size))
-}
-
-lt_col_rect :: proc(ctx: ^Context, n: ^Node, col: i32) -> (x: i32, w: i32, ok: bool) {
-	count := lt_col_count_c(n)
-	if col < 0 || col >= count {
-		return 0, 0, false
-	}
-	x = sat_i32(i64(n.c_rect.x) - i64(h_eff_scroll(ctx, n)))
-	for i: i32 = 0; i < col; i += 1 {
-		x = sat_add(x, lt_col_w_dev(ctx, n, i))
-	}
-	return x, lt_col_w_dev(ctx, n, col), true
-}
-
-lt_divider_px :: proc(ctx: ^Context) -> i32 {
-	return max(1, scale_px(ctx, LT_DIVIDER))
-}
-
-lt_divider_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
-	if n.kind != .Table || n.c_disabled || !n.c_visible {
-		return -1
-	}
-	hh := lt_header_h(ctx)
-	if y < n.c_rect.y || y >= sat_add(n.c_rect.y, hh) {
-		return -1
-	}
-	div := lt_divider_px(ctx)
-	half := div / 2
-	count := lt_col_count_c(n)
-	for c: i32 = 0; c + 1 < count; c += 1 {
-		cx, cw, ok := lt_col_rect(ctx, n, c)
-		if !ok {
-			continue
-		}
-		boundary := sat_add(cx, cw)
-		if x >= boundary - half && x < boundary + (div - half) {
-			return c
-		}
-	}
-	return -1
-}
-
-lt_header_col_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
-	if n.kind != .Table {
-		return -1
-	}
-	hh := lt_header_h(ctx)
-	if y < n.c_rect.y || y >= sat_add(n.c_rect.y, hh) {
-		return -1
-	}
-	count := lt_col_count_c(n)
-	for c: i32 = 0; c < count; c += 1 {
-		cx, cw, ok := lt_col_rect(ctx, n, c)
-		if ok && x >= cx && x < sat_add(cx, cw) {
-			return c
-		}
-	}
-	return -1
-}
-
-lt_row_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
-	if n.c_disabled || !n.c_visible || n.c_cols <= 0 {
-		return -1
-	}
-	if !rect_contains(rect_inter(n.c_rect, n.c_clip), x, y) {
-		return -1
-	}
-	if g, ok := lt_scrollbar_geom(ctx, lt_index_of(ctx, n)); ok && rect_contains(g.hit_lane, x, y) {
-		return -1
-	}
-	row_h := lt_row_h_dev(ctx, n)
-	if row_h <= 0 {
-		return -1
-	}
-	top := lt_body_top(ctx, n)
-	if y < top || y >= sat_add(top, lt_body_h(ctx, n)) {
-		return -1
-	}
-	rel := i64(y) - i64(top) + i64(lt_eff_scroll(ctx, n))
-	row := i32(rel / i64(row_h))
-	if row < 0 || row >= n.c_cols {
-		return -1
-	}
-	return row
-}
-
-lt_index_of :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	for i in 0..<len(ctx.nodes) {
-		if &ctx.nodes[i] == n {
-			return i32(i)
-		}
-	}
-	return -1
-}
-
-lt_visible_range :: proc(ctx: ^Context, n: ^Node) -> (first: i32, last: i32) {
-	rows := n.c_cols
-	if rows <= 0 {
-		return 0, 0
-	}
-	row_h := lt_row_h_dev(ctx, n)
-	body := lt_body_h(ctx, n)
-	if row_h <= 0 || body <= 0 {
-		return 0, 0
-	}
-	scroll := i64(lt_eff_scroll(ctx, n))
-	first = i32(scroll / i64(row_h))
-	count := i32((i64(body) + i64(row_h) - 1) / i64(row_h))
-	last = min(rows, sat_add(first, count))
-	return first, last
-}
-
-lt_ensure_visible :: proc(ctx: ^Context, n: ^Node, row: i32) {
-	row_h := lt_row_h_dev(ctx, n)
-	body := lt_body_h(ctx, n)
-	if row_h <= 0 || body <= 0 || row < 0 {
-		return
-	}
-	top_px := i64(row) * i64(row_h)
-	if top_px < i64(n.scroll_y) {
-		n.scroll_y = i32(top_px)
-	} else if top_px + i64(row_h) > i64(n.scroll_y) + i64(body) {
-		n.scroll_y = sat_i32(top_px + i64(row_h) - i64(body))
-	}
-	n.scroll_y = clamp(n.scroll_y, 0, lt_max_scroll(ctx, n))
-}
-
-lt_cur_sel :: proc(n: ^Node) -> i32 {
-	if n.pending_tab_set {
-		return n.pending_tab
-	}
-	return n.c_active
-}
-
-lt_set_sel_committed :: proc(ctx: ^Context, n: ^Node, row: i32) -> bool {
-	if n.c_cols <= 0 || n.c_disabled {
-		return false
-	}
-	target := clamp(row, 0, n.c_cols - 1)
-	changed_any := target != lt_cur_sel(n)
-	n.c_active = target
-	n.pending_tab = target
-	n.pending_tab_set = true
-	lt_ensure_visible(ctx, n, target)
-	add_damage(ctx, n.c_rect)
-	return changed_any
-}
-
-lt_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
-	if !e.down || n.c_disabled || n.c_cols <= 0 {
-		return false
-	}
-	if e.code == .A && e.ctrl && !e.alt && n.c_sel.contains != nil {
-		if n.c_sel.set_range != nil {
-			n.c_sel.set_range(n.c_sel.ctx, 0, int(n.c_cols) - 1, true)
-		}
-		n.c_ratio = 1
-		n.c_min_second = 0
-		n.c_indet = true
-		add_damage(ctx, n.c_rect)
-		return true
-	}
-	if e.shift && (e.code == .Down || e.code == .Up || e.code == .Home || e.code == .End) && n.c_sel.contains != nil {
-		return lt_key_shift(ctx, n, e)
-	}
-	cur := lt_cur_sel(n)
-	if cur < 0 {
-		cur = 0
-	}
-	target := cur
-	#partial switch e.code {
-	case .Down:
-		target = cur + 1
-	case .Up:
-		target = cur - 1
-	case .Home:
-		target = 0
-	case .End:
-		target = n.c_cols - 1
-	case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V, .Left, .Right, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
-		return false
-	}
-	_ = lt_set_sel_committed(ctx, n, target)
-	return true
-}
-
-lt_toggle_sort :: proc(ctx: ^Context, n: ^Node, col: i32) {
-	if col < 0 || col >= lt_col_count_c(n) || !n.c_table_cols[col].sortable {
-		return
-	}
-	cur_col := n.pending_sort_set ? n.c_gap_x : n.c_gap_x
-	cur_desc := n.pending_sort_set ? n.c_value : n.c_value
-	new_col := col
-	new_desc := false
-	if col == cur_col {
-		new_desc = !cur_desc
-	}
-	n.c_gap_x = new_col
-	n.c_value = new_desc
-	n.c_gap_x = new_col
-	n.c_value = new_desc
-	n.pending_sort_set = true
-	add_damage(ctx, n.c_rect)
-}
-
-lt_col_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
-	if n.c_disabled || ctx.drag_col < 0 {
-		return
-	}
-	col := ctx.drag_col
-	if col >= lt_col_count_c(n) {
-		return
-	}
-	new_dev := sat_add(ctx.drag_col_w, sat_i32(i64(x) - i64(ctx.drag_col_x)))
-	logical := lt_dev_to_logical(ctx, new_dev)
-	logical = max(logical, lt_col_min(n.c_table_cols[col]))
-	n.c_gap_y = col
-	n.c_size = logical
-	n.c_gap_y = col
-	n.c_size = logical
-	n.pending_col_set = true
-	add_damage(ctx, n.c_rect)
-}
-
-lt_dev_to_logical :: proc(ctx: ^Context, dev: i32) -> i32 {
-	if ctx.scale <= 0 {
-		return dev
-	}
-	return sat_i32((i64(dev) * 1000 + i64(ctx.scale) / 2) / i64(ctx.scale))
-}
-
-lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
-	idx := lt_index_of(ctx, n)
-	if hgr, hok := h_scrollbar_geom(ctx, idx); hok && rect_contains(hgr.hit_lane, x, y) {
-		h_scroll_down(ctx, idx, hgr, x, y)
-		return true
-	}
-	if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
-		thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)
-		if rect_contains(thumb_hit, x, y) {
-			start_capture(ctx, idx, true)
-			ctx.drag_y = i32(clamp(i64(y) - i64(g.thumb_lane.y), 0, i64(max(1, g.thumb_lane.h - 1))))
-			ctx.drag_scroll = n.scroll_y
-			ctx.drag_thumb_off = i32(i64(g.thumb_lane.y) - i64(g.lane.y))
-			n.pressed = true
-			return true
-		}
-		page_delta := -i64(g.lane.h) if y < g.thumb_lane.y else i64(g.lane.h)
-		n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
-		add_damage(ctx, n.c_rect)
-		return true
-	}
-	if n.kind == .Table {
-		if div_col := lt_divider_at(ctx, n, x, y); div_col >= 0 {
-			start_capture(ctx, idx, false)
-			ctx.drag_col = div_col
-			ctx.drag_col_x = x
-			_, cw, _ := lt_col_rect(ctx, n, div_col)
-			ctx.drag_col_w = cw
-			n.pressed = true
-			add_damage(ctx, n.c_rect)
-			return true
-		}
-		if hcol := lt_header_col_at(ctx, n, x, y); hcol >= 0 {
-			start_capture(ctx, idx, false)
-			n.pressed = true
-			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
-			lt_toggle_sort(ctx, n, hcol)
-			return true
-		}
-	}
-	if row := lt_row_at(ctx, n, x, y); row >= 0 {
-		start_capture(ctx, idx, false)
-		n.pressed = true
-		set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
-		lt_pointer_select(ctx, n, row, ctx.press_mods)
-		return true
-	}
-	start_capture(ctx, idx, false)
-	n.pressed = true
-	add_damage(ctx, n.c_rect)
-	return true
-}
-
-lt_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, y: i32) {
-	idx := lt_index_of(ctx, n)
-	g, ok := lt_scrollbar_geom(ctx, idx)
-	if !ok || g.travel <= 0 {
-		return
-	}
-	desired := i64(y) - i64(ctx.drag_y) - i64(g.lane.y)
-	if desired == i64(ctx.drag_thumb_off) {
-		n.scroll_y = clamp(ctx.drag_scroll, 0, g.max_scroll)
-	} else {
-		n.scroll_y = scroll_for_thumb_off(g, desired)
-	}
-	add_damage(ctx, n.c_rect)
-}
-
-lt_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
-	if dy == 0 || n.c_disabled {
-		return false
-	}
-	max_s := lt_max_scroll(ctx, n)
-	if max_s <= 0 {
-		return false
-	}
-	n.scroll_y = clamp(n.scroll_y + dy, 0, max_s)
-	add_damage(ctx, n.c_rect)
-	return true
-}
-
-// ---- multi-select (U6) ----
-
-lt_sel_mark_changed :: proc(n: ^Node) {
-	n.c_ratio = 1
-}
-
-lt_sel_anchor :: proc(n: ^Node) -> i32 {
-	if n.c_min_second < 0 {
-		return lt_cur_sel(n)
-	}
-	return clamp(n.c_min_second, 0, max(0, n.c_cols - 1))
-}
-
-lt_apply_range :: proc(ctx: ^Context, n: ^Node, anchor: i32, extent: i32) {
-	if n.c_sel.set_range == nil {
-		return
-	}
-	lo := min(anchor, extent)
-	hi := max(anchor, extent)
-	n.c_sel.set_range(n.c_sel.ctx, int(lo), int(hi), true)
-	lt_sel_mark_changed(n)
-}
-
-lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
-	cur := lt_cur_sel(n)
-	if cur < 0 {
-		cur = 0
-	}
-	anchor := lt_sel_anchor(n)
-	target := cur
-	#partial switch e.code {
-	case .Down:
-		target = cur + 1
-	case .Up:
-		target = cur - 1
-	case .Home:
-		target = 0
-	case .End:
-		target = n.c_cols - 1
-	case:
-		return false
-	}
-	target = clamp(target, 0, n.c_cols - 1)
-	_ = lt_set_sel_committed(ctx, n, target)
-	if n.c_sel.set_range != nil {
-		lt_apply_range(ctx, n, anchor, target)
-	}
-	n.c_indet = true
-	add_damage(ctx, n.c_rect)
-	return true
-}
-
-lt_pointer_select :: proc(ctx: ^Context, n: ^Node, row: i32, mods: Modifiers) {
-	if n.c_sel.contains == nil {
-		_ = lt_set_sel_committed(ctx, n, row)
-		n.c_min_second = row
-		n.s_min_second = row
-		return
-	}
-	ctrl := .Ctrl in mods
-	shift := .Shift in mods
-	if shift && ctrl {
-		// Ctrl+Shift: extend range without clearing.
-		anchor := lt_sel_anchor(n)
-		_ = lt_set_sel_committed(ctx, n, row)
-		if n.c_sel.set_range != nil {
-			lt_apply_range(ctx, n, anchor, row)
-		}
-		n.c_indet = true
-		n.s_indet = true
-		return
-	}
-	if shift {
-		anchor := lt_sel_anchor(n)
-		_ = lt_set_sel_committed(ctx, n, row)
-		if n.c_sel.clear_all != nil {
-			n.c_sel.clear_all(n.c_sel.ctx)
-		}
-		if n.c_sel.set_range != nil {
-			lt_apply_range(ctx, n, anchor, row)
-		}
-		n.c_indet = true
-		n.s_indet = true
-		return
-	}
-	if ctrl {
-		_ = lt_set_sel_committed(ctx, n, row)
-		if n.c_sel.set_row != nil {
-			now := sel_contains(n.c_sel, int(row))
-			n.c_sel.set_row(n.c_sel.ctx, int(row), !now)
-			lt_sel_mark_changed(n)
-		}
-		n.c_min_second = row
-		n.s_min_second = row
-		n.c_indet = false
-		n.s_indet = false
-		return
-	}
-	_ = lt_set_sel_committed(ctx, n, row)
-	if n.c_sel.clear_all != nil {
-		n.c_sel.clear_all(n.c_sel.ctx)
-	}
-	if n.c_sel.set_row != nil {
-		n.c_sel.set_row(n.c_sel.ctx, int(row), true)
-		lt_sel_mark_changed(n)
-	}
-	n.c_min_second = row
-	n.s_min_second = row
-	n.c_indet = false
-	n.s_indet = false
 }
 

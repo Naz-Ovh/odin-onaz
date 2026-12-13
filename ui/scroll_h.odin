@@ -22,7 +22,7 @@ h_content_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	if n.kind == .Table {
 		total: i64 = 0
 		for i in 0..<len(n.c_table_cols) {
-			total += i64(scale_px(ctx, lt_col_w_logical(n.c_table_cols, i32(i), n.c_gap_y, n.c_size)))
+			total += i64(lt_col_w_dev(ctx, n, i32(i))) // effective widths incl. stretch (UIM M2)
 		}
 		return sat_i32(total)
 	}

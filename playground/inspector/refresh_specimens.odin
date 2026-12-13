@@ -7,6 +7,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -16,9 +17,23 @@ Refresh_State :: struct {
 	chip_sel:   int,
 	switch_on:  bool,
 	switch2_on: bool,
+	// UIM page additions: select list, stepper, search field.
+	sel_idx:        int,
+	sel_dd:         overlay.Select_Dropdown,
+	sel_open_pending: bool,
+	step_val:       i32,
+	search_buf:     [TEXT_MAX]u8,
+	search_len:     int,
 }
 
 Refresh_Pending :: struct {
+	sel_open_set: bool,
+	sel_set:    bool,
+	sel:        int,
+	step_set:   bool,
+	step:       i32,
+	search_set: bool,
+	search_value: string, // slice into the ui staging half, same frame only
 	nav_set:    bool,
 	nav:        int,
 	chip_set:   bool,
@@ -32,8 +47,59 @@ Refresh_Pending :: struct {
 }
 
 reset_refresh_specimens :: proc(s: ^State) {
+	sel_dd := s.refresh.sel_dd
 	s.refresh = {}
+	s.refresh.sel_dd = sel_dd
 	s.refresh.switch_on = true
+	s.refresh.step_val = 3
+}
+
+// Folder choices for the select list (UIM M9/M4): leading
+// icons, plus one danger row to specimen the red ink.
+refresh_sel_items := [4]overlay.Menu_Item{
+	{label = "Downloads", icon_ref = {builtin = .Folder, has_builtin = true}},
+	{label = "Desktop", icon_ref = {builtin = .File, has_builtin = true}},
+	{label = "Documents", icon_ref = {builtin = .Files, has_builtin = true}},
+	{label = "Remove folder", danger = true, icon_ref = {builtin = .Trash, has_builtin = true}},
+}
+
+refresh_rich_cols := [3]ui.Table_Column{
+	{title = "File", width = 150, min_width = 90, align = .Left, sortable = true, stretch = true},
+	{title = "Progress", width = 120, min_width = 80, align = .Left},
+	{title = "Size", width = 70, min_width = 60, align = .Right},
+}
+
+// App-owned glyph (UIM M3 specimen): a square with a dash,
+// in 24-unit design coordinates, stroked at the house width.
+refresh_app_pts1 := [4][2]f32{{5, 5}, {19, 5}, {19, 19}, {5, 19}}
+refresh_app_pts2 := [2][2]f32{{9, 12}, {15, 12}}
+refresh_app_subs := []canvas.Path_Subpath{
+	{points = refresh_app_pts1[:], closed = true},
+	{points = refresh_app_pts2[:]},
+}
+refresh_app_icon := ui.App_Icon{subpaths = refresh_app_subs}
+
+// Rich-table demo rows (UIM M1/M2 specimen).
+refresh_row_names := [4]string{"movie.mp4", "report-final.pdf", "backup-2026.zip", "song-live.mp3"}
+refresh_row_metas := [4]string{"4.2 GB", "18 MB", "1.1 GB", "9 MB"}
+refresh_row_speeds := [4]string{"8.4 MB/s", "done", "paused", "1.2 MB/s"}
+refresh_row_fracs := [4]f32{0.62, 1, 0.31, 0.85}
+refresh_row_kinds := [4]theme.Tile_Kind{.Video, .Document, .Archive, .Music}
+refresh_row_labels := [4]string{"MP4", "PDF", "ZIP", "MP3"}
+refresh_row_sizes := [4]string{"4.2 GB", "18 MB", "1.1 GB", "9 MB"}
+
+refresh_rich_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> ui.Table_Cell {
+	_ = buf
+	s := cast(^State)user
+	r := clamp(row, 0, 3)
+	switch col {
+	case 0:
+		return {kind = .Tile, text = refresh_row_names[r], meta = refresh_row_metas[r],
+			tile_color = theme.tile_color(&s.th, refresh_row_kinds[r]), tile_label = refresh_row_labels[r]}
+	case 1:
+		return {kind = .Progress, frac = refresh_row_fracs[r], meta = refresh_row_speeds[r]}
+	}
+	return {kind = .Text, text = refresh_row_sizes[r]}
 }
 
 apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
@@ -57,6 +123,22 @@ apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if r.switch2_set {
 		s.refresh.switch2_on = r.switch2_on
+		again = true
+	}
+	if r.sel_open_set {
+		s.refresh.sel_open_pending = true
+		again = true
+	}
+	if r.sel_set {
+		s.refresh.sel_idx = r.sel
+		again = true
+	}
+	if r.step_set {
+		s.refresh.step_val = r.step
+		again = true
+	}
+	if r.search_set {
+		s.refresh.search_len = set_buf(s.refresh.search_buf[:], r.search_value)
 		again = true
 	}
 	return again
@@ -121,12 +203,16 @@ specimen_refresh :: proc(s: ^State) {
 	}
 	w_open_row(s, "r-body", {gap = 12, pad = 0})
 	w_open_col(s, "r-navcol", {gap = 2, pad = 0, align = .Start, style = {width = 200, has_width = true}})
-	nav_names := [3]string{"All downloads", "Unfinished", "Finished"}
-	nav_icons := [3]canvas.Icon{.Files, .Play, .Settings}
-	nav_counts := [3]i32{8, 5, 3}
-	nav_row_ids := [3]string{"r-nav-all", "r-nav-unf", "r-nav-fin"}
-	for i in 0..<3 {
-		if w_nav_row(s, nav_row_ids[i], nav_names[i], nav_icons[i], s.refresh.nav_sel == i, {count = nav_counts[i], show_count = true, has_icon = true}) {
+	nav_names := [4]string{"All downloads", "Unfinished", "Finished", "App icon row"}
+	nav_icons := [4]canvas.Icon{.Files, .Play, .Settings, .Search}
+	nav_counts := [4]i32{8, 5, 3, 1}
+	nav_row_ids := [4]string{"r-nav-all", "r-nav-unf", "r-nav-fin", "r-nav-app"}
+	for i in 0..<4 {
+		nav_opts := ui.Nav_Row_Opts{count = nav_counts[i], show_count = true, has_icon = true}
+		if i == 3 {
+			nav_opts.icon_ref = ui.icon_ref_app(&refresh_app_icon)
+		}
+		if w_nav_row(s, nav_row_ids[i], nav_names[i], nav_icons[i], s.refresh.nav_sel == i, nav_opts) {
 			s.pend.refresh.nav_set = true
 			s.pend.refresh.nav = i
 			fb_clear(s)
@@ -146,9 +232,11 @@ specimen_refresh :: proc(s: ^State) {
 	}
 	w_close(s) // r-row1
 	_ = ui.settings_row(&s.ctx, "r-row2", "Download folder", "Where files are saved", {pad = 11, style = refresh_row_style()})
-	if w_select(s, "r-sel2", "Downloads", {align = .Start, style = {width = 150, pad_x = 11, has_width = true, has_pad_x = true}}) {
+	sel_label := refresh_sel_items[clamp(s.refresh.sel_idx, 0, 3)].label
+	if w_select(s, "r-sel2", sel_label, {align = .Start, style = {width = 150, pad_x = 11, has_width = true, has_pad_x = true}}) {
+		s.pend.refresh.sel_open_set = true
 		fb_clear(s)
-		fb_add(s, "Refresh: folder select")
+		fb_add(s, "Refresh: folder list")
 	}
 	w_close(s) // r-row2
 	_ = ui.settings_row(&s.ctx, "r-row3", "Compact rows", "Denser download list", {pad = 11, style = refresh_row_style()})
@@ -162,10 +250,39 @@ specimen_refresh :: proc(s: ^State) {
 	w_close(s) // r-row3
 	w_close(s) // r-card
 	w_close(s) // r-body
+	// UIM additions: stepper, search field, rich stretch table.
+	w_open_row(s, "r-stepper-row", {gap = 8, pad = 0})
+	w_label(s, "r-stepper-cap", "Connections")
+	nv, step_changed, _ := ui.stepper(&s.ctx, "r-step", s.refresh.step_val, {min_val = 1, max_val = 8, step = 1, align = .Start})
+	if step_changed {
+		s.pend.refresh.step_set = true
+		s.pend.refresh.step = nv
+		fb_clear(s)
+		fb_add(s, "Refresh: connections ")
+		fb_add_int(s, nv)
+	}
+	w_close(s) // r-stepper-row
+	w_open_row(s, "r-search-row", {gap = 8, pad = 0})
+	w_label(s, "r-search-cap", "Search")
+	sres, _ := ui.search_field(&s.ctx, "r-search", buf_string(s.refresh.search_buf[:], s.refresh.search_len), {placeholder = "Search downloads", hint = "Ctrl K", grow = 1})
+	if sres.changed {
+		s.pend.refresh.search_set = true
+		s.pend.refresh.search_value = sres.value
+		fb_clear(s)
+		fb_add(s, "Refresh: search ")
+		if sres.cleared {
+			fb_add(s, "cleared")
+		} else {
+			fb_add(s, "updated")
+		}
+	}
+	w_close(s) // r-search-row
+	_, _ = ui.table_rich(&s.ctx, "r-rich", refresh_rich_cols[:], 4, 0, s, refresh_rich_cell, {row_height = 38, grow = 1})
 }
 
 props_refresh :: proc(s: ^State) {
 	w_label(s, "r-props-note", "Dark: top-right toggle. Style lives on each widget opts.", {muted = true})
+	w_label(s, "r-props-uim", "UIM rows: folder select list, connections stepper, search hint/clear, rich stretch table.", {muted = true})
 }
 
 w_icon_button :: proc(s: ^State, id: string, icon: canvas.Icon, name: string, opts: ui.Icon_Button_Opts = {}) -> bool {

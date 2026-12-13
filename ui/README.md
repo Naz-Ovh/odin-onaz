@@ -439,13 +439,13 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Mnemonic letters are not interpreted.
 - `canvas_view(ctx, id, opts)`: app-drawn node. `opts.user` points
   at an app-owned `Canvas_Cbs{draw, event, user}` (stored on the
-  node, so `size_of(Node)` is 992 bytes (UIS added two 48-byte Style slots)). Draw gets
+  node, so `size_of(Node)` is 1088 bytes (UIS added two 48-byte Style slots; UIM added icon refs, rich-cell and search-hint slots)). Draw gets
   the host canvas clipped to damage intersect node clip, the
   device rect, and intersecting damage; pointer (hover/capture),
   wheel (hover) and key/text (focused, `opts.focusable`) events
   arrive node-relative. `canvas_view_damage(ctx, handle, rel)`
   requests sub-rect redraws (queued when called inside draw).
-- Node size: 992 bytes (UIS Style slots; other fields remain label wrap flags, text-area
+- Node size: 1088 bytes (UIS Style slots + UIM slots; other fields remain label wrap flags, text-area
   wrap flag, menu-bar open/active and canvas size ride
   kind-scoped fields). Context grew 4296 -> 4480 bytes (paint
   rect/phase + canvas damage queue).
@@ -469,3 +469,40 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   leading-icon primary button compose from `icon_button` /
   `button` with a Style. Theme tokens live in ui/theme
   (tokens.odin accessors, `set_accent` for the accent picker).
+
+## UIM additions (M1-M4, M8-M10)
+
+- App icons (app_icon.odin): `App_Icon{subpaths, design_size,
+  stroke_width}` is a borrowed stroked path set in design
+  coordinates (24-unit grid by default, 1.5 design-unit stroke
+  by default) drawn with the canvas stroker under a pushed
+  transform. `Icon_Ref{builtin, app, has_builtin}` unifies it
+  with `canvas.Icon`: a non-empty ref wins over the positional
+  built-in in `button` opts, `icon_button` opts, `nav_row` opts,
+  overlay `Menu_Item.icon_ref` and rich table cells. onaz
+  embeds no app glyphs; points stay in caller storage.
+- Rich table cells (list_table_rich.odin, paint_table_rich.odin):
+  `Table_Opts.rich_cell` / `table_rich` stage a
+  `Table_Rich_Cell_Fn` returning `Table_Cell{kind, text, meta,
+  icon_ref, tile_color, tile_label, img, frac, tint}` with kinds
+  Text, Icon_Text, Tile (coloured type tile or valid `img`
+  thumbnail), Two_Line (13px/550 name over 11.5px muted meta)
+  and Progress (thin bar + percent or meta speed text). Only
+  visible rows are queried. Text-only `Table_Cell_Fn` tables
+  paint exactly as before (rich runs only when staged).
+- Stretch columns: `Table_Column.stretch` + `grow` (share weight,
+  <= 0 = 1) share the viewport leftover after fixed columns;
+  the last stretch column takes the rounding remainder and no
+  column drops below its min_width. Content width follows the
+  effective widths, so a stretched table never h-scrolls just
+  to fill the viewport.
+- `stepper` (stepper.odin): minus/value/plus pill, `opts.min_val/
+  max_val/step`; pointer zones and Left/Right/Up/Down/Home/End
+  keys return the provisional clamped value like tabs.
+- `search_field` (search_field.odin): text_field editing plus a
+  trailing hint chip while empty (`opts.hint`, e.g. "Ctrl K")
+  and a clear button while non-empty; `Search_Result{value,
+  changed, cleared}` reports a clear release in the clear rect.
+- `node_rect(ctx, handle)` returns a committed node's device
+  rect (hosts anchor overlay popups with it); the select list
+  half of `select_button` lives in onaz:ui/overlay (below).

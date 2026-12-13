@@ -9,7 +9,8 @@ import "onaz:gfx/canvas"
 // fill_rect in paint_node (every other kind uses a rounded fill).
 bg_plain_rect_fill :: proc(kind: Kind) -> bool {
 	return kind != .Button && kind != .Container && kind != .Card &&
-		kind != .Icon_Button && kind != .Text_Field && kind != .Text_Area &&
+		kind != .Icon_Button && kind != .Text_Field && kind != .Text_Area && kind != .Search_Field &&
+		kind != .Stepper &&
 		kind != .File_Picker && kind != .Chip && kind != .Segmented &&
 		kind != .Select_Button && kind != .Nav_Row && kind != .Settings_Card
 }

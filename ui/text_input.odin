@@ -11,7 +11,7 @@ on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 	if n.kind == .Canvas_View && !n.c_disabled {
 		return canvas_deliver(ctx, ctx.focus_idx, Canvas_Event{kind = .Text_Input, bytes = e.bytes})
 	}
-	if (n.kind != .Text_Field && n.kind != .Text_Area) || n.c_disabled || n.c_read_only {
+	if (!is_text_edit_kind(n.kind) && n.kind != .Text_Area) || n.c_disabled || n.c_read_only {
 		return false
 	}
 	ok := edit_insert(ctx, n, string(e.bytes))

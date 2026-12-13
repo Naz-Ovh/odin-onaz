@@ -272,7 +272,7 @@ paint_button_content :: proc(ctx: ^Context, n: ^Node, bold: bool, color: canvas.
 			pad := cpad_px(ctx, n)
 			size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
 			if size > 0 {
-				canvas.draw_icon(&ctx.surface, n.c_icon, rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
+				draw_icon_ref(&ctx.surface, comm_icon_ref(n), rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
 			}
 			style2 := committed_style(ctx, n, bold)
 			tx := rect.x + pad + max(0, size) + scale_px(ctx, ctx.theme.gap)

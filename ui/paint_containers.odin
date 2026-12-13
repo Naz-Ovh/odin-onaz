@@ -236,5 +236,5 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	ix := rect.x + (rect.w - size) / 2
 	iy := rect.y + (rect.h - size) / 2
-	canvas.draw_icon(&ctx.surface, n.c_icon, ix, iy, size, col)
+	draw_icon_ref(&ctx.surface, comm_icon_ref(n), ix, iy, size, col)
 }
