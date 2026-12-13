@@ -54,6 +54,8 @@ HarfBuzz :: struct {
 		_: c.int,
 	),
 	hb_buffer_guess_segment_properties: proc "c" (_: rawptr),
+	hb_buffer_set_script:                proc "c" (_: rawptr, _: u32),
+	hb_buffer_set_direction:             proc "c" (_: rawptr, _: u32),
 	hb_buffer_get_glyph_infos:          proc "c" (_: rawptr, _: ^u32) -> [^]HB_Glyph_Info,
 	hb_buffer_get_glyph_positions:      proc "c" (_: rawptr, _: ^u32) -> [^]HB_Glyph_Position,
 	hb_shape:                           proc "c" (_: rawptr, _: rawptr, _: rawptr, _: u32),

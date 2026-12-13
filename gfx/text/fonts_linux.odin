@@ -123,12 +123,14 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	if n < 0 {
 		return Text_Error.Library_Missing
 	}
-	if n != 11 ||
+	if n != 13 ||
 	   e.hb.hb_buffer_create == nil ||
 	   e.hb.hb_buffer_destroy == nil ||
 	   e.hb.hb_buffer_clear_contents == nil ||
 	   e.hb.hb_buffer_add_utf8 == nil ||
 	   e.hb.hb_buffer_guess_segment_properties == nil ||
+	   e.hb.hb_buffer_set_script == nil ||
+	   e.hb.hb_buffer_set_direction == nil ||
 	   e.hb.hb_buffer_get_glyph_infos == nil ||
 	   e.hb.hb_buffer_get_glyph_positions == nil ||
 	   e.hb.hb_shape == nil ||

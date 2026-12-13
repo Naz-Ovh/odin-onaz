@@ -1,14 +1,19 @@
 # onaz:gfx/text
 
-Portable grouping of backend-resolved text clusters into runs, plus
-(on Linux) text shaping and rasterization over fontconfig + FreeType
-+ HarfBuzz, loaded lazily with `core:dynlib` (no distro packages, no
-link-time libraries). The Linux engine is adapted from opaste
+Portable grouping of backend-resolved text clusters into runs, a
+pure-Odin Unicode Bidirectional Algorithm (UAX #9) resolver with
+script itemization, portable paragraph layout with visual (L2) run
+order, cluster-aware hit testing, plus (on Linux) text shaping and
+rasterization over fontconfig + FreeType + HarfBuzz, loaded lazily
+with `core:dynlib` (no distro packages, no link-time libraries).
+The Linux engine is adapted from opaste
 (`clipboard-manager/src/text/`).
 
 Import as `import "onaz:gfx/text"` with `-collection:onaz=packages`.
-The run construction in `runs.odin` is portable and compiles on
-every target; the shaping engine is Linux only — on other targets
+Run construction (`runs.odin`), bidi resolution (`bidi*.odin`,
+`script*.odin`), paragraph layout (`paragraph.odin`, `break*.odin`)
+and hit testing (`hit.odin`) are portable and compile on every
+target; the shaping engine is Linux only — on other targets
 `text_stub.odin` returns `Text_Error.Unsupported` and the zero
 `Engine` stays valid.
 
@@ -23,30 +28,34 @@ every target; the shaping engine is Linux only — on other targets
   line_height`, `measure(engine, str) -> width` (device pixels),
   `draw(engine, canvas, x, baseline, str, color, max_width) -> width`
   with ellipsis truncation at cluster boundaries. `draw` paints into
-  an `onaz:gfx/canvas` `Canvas`.
+  an `onaz:gfx/canvas` `Canvas`. The one-line `draw`/`measure` path
+  still guesses HarfBuzz segment properties per font run; the
+  paragraph path below sets script/direction explicitly.
 - Glyph cache is bounded by `GLYPH_CACHE_MAX` (4096): at the cap the
   whole cache flushes (safe between glyph draws). Shaping scratch uses
   `context.temp_allocator`, so callers free the temp allocator per frame.
 
 ## Run construction API (`runs.odin`, portable)
 
-This is the portable middle layer only. It does not shape, measure,
+`build_runs` only groups clusters; it does not shape, measure,
 rasterize, pick fonts, detect scripts, resolve bidi levels, or
-reorder visually (see "Logical vs visual order" below). Those stay
-with the per-OS backends, seeded by the Linux engine in this package.
+reorder visually (see "Logical vs visual order" below). Script
+detection and bidi resolution live in `bidi.odin`/`script.odin`;
+`layout_into` applies them.
 
 - `Cluster{start, end, script, bidi_level, font}`: one indivisible unit.
   start/end are UTF-8 byte offsets into the original text (end
   exclusive). script (`Script_Id`) and font (`Font_Id`) are opaque
   backend-assigned u32 identifiers; this package compares them for
-  equality only and never interprets their values.
+  equality only and never interprets their values. On Linux the
+  backend stores `Text_Script` values in `script` (see below).
 - `Run{start, end, first_cluster, cluster_count, script, bidi_level,
   font}`: a maximal group of consecutive clusters sharing one
   (script, bidi_level, font) triple. Slice the text with
   `text[run.start:run.end]`.
 - `build_runs(clusters, text, out) -> (count, Text_Error)`: validates
-  and groups in logical order. Caller-owned out, no allocation, no
-  globals, no OS code.
+  and groups in logical order using the clusters' own `bidi_level`.
+  Caller-owned out, no allocation, no globals, no OS code.
 
 Errors: `None`, `Bad_Span` (clusters do not tile the text),
 `Invalid_Utf8`, `Buffer_Too_Small` — variants of the shared
@@ -62,6 +71,50 @@ needed, err := text.build_runs(clusters, line, nil)
 Validation runs before the size check, so malformed input is
 reported even with a short out. On `Bad_Span`/`Invalid_Utf8` count is 0.
 
+## Bidi resolution and script itemization (portable, bidi*.odin, script.odin)
+
+Pure-Odin UAX #9 over the text itself. `core:unicode` has no bidi
+class or script property, so `bidi_table.odin`, `script_table.odin`
+and `bracket_table.odin` are checked-in compact range tables
+generated from Unicode 16.0.0 data by the portable Odin program in
+`tools/gen_bidi/` (see `tools/README.md`; regenerate only to move
+Unicode versions). Algorithm: paragraphs split at B-class runes
+(P1), paragraph level auto (P2/P3) / LTR / RTL, explicit levels
+X1-X8 (LRI/RLI/FSI/PDI, LRE/RLE/PDF/LRO/RLO), isolating run
+sequences (BD13) with weak rules W1-W7, bracket pairs (N0/BD16,
+canonical U+2329/U+232A equivalence included), neutrals N1-N2 and
+implicit levels I1-I2. X9-removed characters (explicit format
+codes, BN) take the preceding character's level (paragraph level
+at the start), as in the reference implementation. Rule L1 is not
+applied by the resolver; `layout_into` excludes trailing
+whitespace from lines, and `bidi_visual_order` applies L2 to a
+level array it is given.
+
+- `Bidi_Class` (L zero/default, R, AL, EN, ... PDI), `bidi_class(r)`,
+  `mirrored_rune(r) -> rune` (0 when none; substitute it for
+  mirrored brackets in odd-level runs).
+- `Paragraph_Direction{Auto, LTR, RTL}` (zero = Auto/P2/P3).
+- `resolve_bidi_into(text, dir, out_levels, out_para_levels) -> (rune_count, Text_Error)`:
+  per-rune levels into caller slices (`out_para_levels` may be nil).
+  Short outs return the count with `Buffer_Too_Small`, untouched.
+  Scratch is stack arrays up to `BIDI_STACK_RUNES` (256) runes and
+  temp-allocator slices above that. `bidi_levels(text, dir, allocator)`
+  is the allocating convenience (levels only).
+- `bidi_visual_order(levels, out) -> (count, Text_Error)`: L2 visual
+  order of logical indexes into a caller slice, same counting idiom.
+- `Text_Script` (zero = Unknown; whitelisted scripts Latin, Arabic,
+  Hebrew, Bengali, ... Common, Inherited), `script_of(r)`,
+  `script_tag(s) -> u32` (packed ISO 15924 tag, 0 for Unknown).
+  Scripts outside the whitelist are Unknown; the Linux backend then
+  falls back to HarfBuzz guessing for that run. A cluster's level in
+  layout is its first non-BN rune's level (first rune if all BN);
+  its script for shaping is its first non-common rune's script,
+  with Common/Inherited clusters inheriting a neighbour's script.
+
+Conformance: `bidi_test.odin` embeds a subset of
+BidiCharacterTest.txt (levels + visual order, X9 cases excluded;
+file cited in the test) plus the UAX #9 mixed/isolate examples.
+
 ## Paragraph layout API (portable, paragraph.odin)
 
 Hard newlines, soft wrapping to a max width, alignment and ellipsis
@@ -69,31 +122,41 @@ on the last allowed line, over the same backend clusters as runs.
 The OS backend only shapes and reports advances (one
 `shape_paragraph` implementation per compile-time backend file:
 HarfBuzz on Linux, `Unsupported` stub elsewhere today, DirectWrite
-later); breaking and line assembly are portable.
+later); breaking, bidi resolution, line assembly and L2 run
+reordering are portable.
 
-- `Paragraph_Opts{max_width, max_lines, align, line_height, ellipsis}`
-  (zero = unwrapped, font line height, unlimited lines).
-  `max_width` 0 means unlimited; `max_lines` 0 means unlimited.
+- `Paragraph_Opts{max_width, max_lines, align, line_height, ellipsis, direction}`
+  (zero = unwrapped, font line height, unlimited lines, Auto
+  paragraph direction). `max_width` 0 means unlimited;
+  `max_lines` 0 means unlimited. `align` is logical: Start is the
+  paragraph start edge (right in an RTL paragraph), End the other.
 - `layout_paragraph(engine, text, opts, allocator) -> (Paragraph_Layout, Error)`:
-  allocating entry point on an Engine. Release the result with
-  `delete_paragraph_layout`.
+  allocating entry point on an Engine. The result owns copies of
+  the backend clusters/advances (`Paragraph_Layout.clusters/`
+  `advances`, plus `line_height`/`ascent`) for hit testing.
+  Release the result with `delete_paragraph_layout`.
 - `layout_into(text, clusters, advances, metrics, opts, out_lines, out_runs) -> (line_count, run_count, Text_Error)`:
-  the no-allocation portable core. `advances[i]` is cluster i's
-  device-pixel width; `metrics` carries ellipsis width and font
+  the portable core. `advances[i]` is cluster i's device-pixel
+  width; `metrics` carries ellipsis width and font
   ascent/descent/line height. Same counting idiom as `build_runs`:
   a short or nil out returns the required counts with
   `Buffer_Too_Small` and writes nothing; validation
   (`Bad_Span`, `Invalid_Utf8`, `Bad_Advance`, `Bad_Options`)
-  runs before the size check.
+  runs before the size check. The outs are caller-owned (no output
+  allocation); bidi scratch comes from the temp allocator. Cluster
+  `bidi_level` fields are ignored here — levels are resolved from
+  `text` and `opts.direction` — while `build_runs` uses them as given.
 - `Line{start, end, width, baseline_y, x, first_run, run_count, ellipsized}`:
   byte range of visible content (soft-break spaces and the hard-break
   cluster excluded), device-pixel width, first baseline at
   `metrics.ascent`, alignment offset `x`. A trailing hard newline
   produces a final empty line. No ellipsis run is emitted: draw
   U+2026 at `x + width - ellipsis_w` when `ellipsized` is set.
-- `Positioned_Run{run, x, width, line}`: a line-clipped segment of a
-  logical `Run` (runs crossing a break appear once per line), in
-  logical order with `bidi_level` intact for T2 reordering.
+- `Positioned_Run{run, x, width, line, level}`: a line-clipped
+  segment of a logical `Run` (runs crossing a break appear once per
+  line), in **visual order per line**, `x` assigned left to right
+  after L2 reordering; `level` and `run.bidi_level` are the resolved
+  level (runs split at level changes).
 
 Line breaking is a checked-in UAX 14 subset (`break.odin`,
 `break_table.odin`, under 1 KB of tables): Latin spaces, Bengali/
@@ -105,12 +168,52 @@ always win: a break never falls inside a cluster, so a word wider
 than `max_width` splits between clusters (emergency break) and a
 single wider cluster is emitted alone, overflowing. Backends must
 emit hard-break runes as their own cluster (CRLF pairs stay one
-cluster); the Linux backend reports grapheme clusters from
-HarfBuzz-shaped advances, with script 0 and level 0 for now.
+cluster). The Linux backend itemizes clusters by (effective
+script, direction, font) and shapes each run with explicit
+HarfBuzz script/direction (guess only for scriptless runs such as
+emoji), reporting the resolved script/level on each cluster.
 
 Errors: `Bad_Advance` (advance count mismatch or a negative
 advance), `Bad_Options` (negative max width/lines/metrics), plus
 the run-construction values above.
+
+## Hit testing API (portable, hit.odin)
+
+Cluster-aware caret/selection mapping over a `Paragraph_Layout`.
+Core procs take the layout plus the clusters/advances that produced
+it; with empty slices they use the copies stored by
+`layout_paragraph` (the `_in_layout` conveniences). Offsets snap
+to cluster boundaries and are never inside a cluster; a selection
+range snaps outward to whole clusters. All write into caller
+slices with the counting idiom and do not allocate.
+
+- `caret_position(layout, clusters, advances, offset, affinity) -> (Caret_Position, Text_Error)`
+  and `caret_position_in_layout`: `Caret_Position{x, y, height, line, offset}`
+  (`offset` is the snapped boundary used). Interior offsets snap
+  to the nearest boundary (ties downstream). `Caret_Affinity`
+  `Downstream` (zero) sticks to the following cluster's leading
+  edge, `Upstream` to the preceding cluster's trailing edge;
+  they differ only at bidi run/line boundaries. Offsets in a
+  hard/soft-break gap sit at the neighbouring line's end/start per
+  affinity; an offset on an empty line stays on that line.
+- `offset_for_point(layout, clusters, advances, x, y) -> (int, Text_Error)`
+  and `offset_for_point_in_layout`: nearest cluster boundary on
+  the point's line (ties keep the visual-left boundary). Past
+  either visual end returns that end's logical boundary (left end
+  of an RTL line is its logical end).
+- `selection_rects(layout, clusters, advances, start, end, out) -> (count, Text_Error)`
+  and `selection_rects_in_layout`: one `Selection_Rect{x, y, width,
+  height, line}` per (line, run) segment covered (touching segments
+  are not merged). Reversed ranges swap, offsets clamp, empty
+  ranges yield no rects; negative offsets are `Bad_Range`.
+- `logical_next_cluster_offset(clusters, offset)` /
+  `logical_prev_cluster_offset(clusters, offset)`: logical caret
+  movement by one cluster (clamped). `visual_next_offset` /
+  `visual_prev_offset(layout, clusters, advances, offset, affinity)`:
+  one visual cluster right/left, crossing lines at the ends.
+- Errors: `Bad_Range` (no lines, negative selection offset),
+  `Bad_Advance` (advances/clusters length mismatch), `Bad_Span`
+  (layout runs outside the clusters), `Buffer_Too_Small`.
 
 ## Backend requirements
 
@@ -126,9 +229,10 @@ supply, for every cluster:
   own mapping of a HarfBuzz script tag, a DirectWrite script, or a
   CoreText script). Common/inherited and neutral characters (spaces,
   punctuation) need a deliberate assignment: give them the run they
-  belong to, since equal tags merge.
-- The resolved bidi embedding level for the cluster (already
-  resolved by the backend; this package does not compute levels).
+  belong to, since equal tags merge. (`layout_into` re-resolves
+  levels from text but groups by this script and the font.)
+- The resolved bidi embedding level for the cluster (used by
+  `build_runs`; `layout_into` resolves its own from text).
 - Its local font identifier for the font it chose for the cluster.
 
 Clusters must be indivisible shaping units (grapheme/shaping
@@ -145,14 +249,15 @@ their replacement characters will pass through as real runes.
 
 ## Logical vs visual order
 
-Input clusters and output runs are in logical order — the order the
-text is stored in, not the order it is seen on screen. A
-right-to-left run keeps its logical position and carries its
-bidi_level; `build_runs` never reorders runs. Visual ordering
-(applying the Unicode bidirectional algorithm's display order),
-per-run shaping, glyph positioning, caret and hit-test mapping
-are later milestones for the backends; the bidi_level and byte
-offsets carried here are exactly what those steps need.
+Input clusters are in logical order — the order the text is stored
+in. `build_runs` output runs stay logical, carrying the backend's
+`bidi_level`. `layout_into`/`layout_paragraph` (`Positioned_Run`s)
+are in **visual order per line** after UAX #9 resolution and L2
+reordering: an RTL run's clusters appear right-to-left on screen
+(the run's byte range stays logical; shaping an odd-level run in
+RTL direction is what reverses its glyphs). Caret and hit-test
+mapping (`hit.odin`) works in visual coordinates and converts to
+logical byte offsets at cluster boundaries.
 
 ## Example
 
