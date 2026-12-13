@@ -110,7 +110,13 @@ the band switches to the contrasting `accent_text` ink directly
 against the fill — a host focus colour far from the fill is kept.
 A disabled primary is flat neutral like a disabled default
 (`disabled_bg` fill, uniform `border`, `disabled` ink, no accent
-anywhere). Toggles paint a pill track with a sliding knob (emerald
+anywhere). Danger buttons (`Button_Kind.Danger`) paint the optional
+`danger_bg` fill with `danger_text` ink and a crisp 1px
+`danger_border` (steady across states, darker shade along the
+bottom edge), with hover/press fills derived from `danger_bg`
+(10% white tint / 85% shade, like primary) and fallbacks to
+`surface`/`text`/`border` when the tokens are unset; a disabled
+danger is flat neutral exactly like a disabled primary/default. Toggles paint a pill track with a sliding knob (emerald
 `accent` when on), radios a ring with an accent dot when selected,
 sliders an `accent` filled track with a draggable thumb, and
 separators a crisp 1px `border` line. Progress uses the emerald

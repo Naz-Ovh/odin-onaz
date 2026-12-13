@@ -19,6 +19,18 @@ px_at :: proc(r: ^Rig, x: i32, y: i32) -> u32 {
 	return r.pixels[int(y) * 200 + int(x)]
 }
 
+count_px :: proc(r: ^Rig, rect: canvas.Rect, col: canvas.Color) -> int {
+	n := 0
+	for yy in rect.y..<rect.y + rect.h {
+		for xx in rect.x..<rect.x + rect.w {
+			if px_at(r, xx, yy) == u32(col) {
+				n += 1
+			}
+		}
+	}
+	return n
+}
+
 @(test)
 test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	r := rig_make(t)
@@ -487,4 +499,132 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y) == u32(r.theme.accent_text), "dark primary focus border row dark ink")
 	testing.expect(t, u32(r.theme.accent) == 0xff_49_d6_8b, "dark accent constant")
 	testing.expect(t, u32(r.theme.accent_text) == 0xff_06_28_1a, "dark accent ink constant")
+}
+
+// T8: Danger buttons paint the danger tokens (light-red fill,
+// deep-red ink, red border with darker bottom shade), derive
+// hover/pressed fills from danger_bg, keep the normal focus band,
+// and go flat neutral when disabled.
+@(test)
+test_precision_danger_light_states :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
+		_, _ = button(&r.ctx, "ddel", "Delete", {kind = .Danger, disabled = true})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	del := r.ctx.nodes[find_id(&r.ctx, "del")].c_rect
+	ddel := r.ctx.nodes[find_id(&r.ctx, "ddel")].c_rect
+	midx := del.x + del.w / 2
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.danger_bg), "danger rest fill is danger_bg")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "danger top border is danger_border")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.danger_border, 85, 100)), "danger bottom border darker shade")
+	testing.expect(t, count_px(r, del, th.danger_text) > 0, "danger ink pixels are danger_text")
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) != u32(th.surface), "danger fill is not plain surface")
+	// Disabled danger is flat neutral before any focus stroke.
+	dx := ddel.x + ddel.w / 2
+	testing.expect(t, px_at(r, ddel.x + 2, ddel.y + 2) == u32(th.disabled_bg), "disabled danger fill neutral")
+	testing.expect(t, px_at(r, dx, ddel.y) == u32(th.border), "disabled danger top border neutral")
+	testing.expect(t, px_at(r, dx, ddel.y + ddel.h - 1) == u32(th.border), "disabled danger bottom border neutral")
+	testing.expect(t, count_px(r, ddel, th.danger_bg) == 0, "disabled danger has no danger_bg pixels")
+	testing.expect(t, count_px(r, ddel, th.danger_text) == 0, "disabled danger has no danger_text pixels")
+	testing.expect(t, count_px(r, ddel, th.danger_border) == 0, "disabled danger has no danger_border pixels")
+	testing.expect(t, count_px(r, ddel, th.disabled) > 0, "disabled danger ink is disabled tone")
+	cx, cy := center_of(del)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = cx, y = cy}))
+	rig_frame(t, r, draw)
+	hover_fill := tint(th.danger_bg, 10)
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(hover_fill), "danger hover fill tinted from danger_bg")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "danger hover border steady")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, serial = 8}))
+	testing.expect(t, r.ctx.nodes[find_id(&r.ctx, "del")].pressed, "danger pressed")
+	rig_frame(t, r, draw)
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(shade(th.danger_bg, 85, 100)), "danger pressed fill shaded from danger_bg")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = cx, y = cy, button = 1, serial = 8}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 1, y = 1}))
+	fh, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, fh, "tab handled toward danger")
+	rig_frame(t, r, draw)
+	del_f := r.ctx.nodes[find_id(&r.ctx, "del")].c_rect
+	fmid := del_f.x + del_f.w / 2
+	testing.expect(t, px_at(r, fmid, del_f.y - 1) == u32(th.focus), "danger focus outer pixel keeps focus tone")
+	testing.expect(t, px_at(r, fmid, del_f.y) == u32(th.focus), "danger focus replaces border row")
+	testing.expect(t, px_at(r, fmid, del_f.y + 1) == u32(th.danger_bg), "danger focus interior untouched")
+// (disabled-neutral checks run before the focus section below:
+	// the focused row's outer stroke paints over the adjacent
+	// sibling's top pixel in this gap-0 column.)
+}
+
+@(test)
+test_precision_danger_dark_and_fallback :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
+		_ = end(&r.ctx)
+	}
+	theme.init_dark(&r.theme)
+	rig_frame(t, r, draw)
+	th := &r.theme
+	del := r.ctx.nodes[find_id(&r.ctx, "del")].c_rect
+	midx := del.x + del.w / 2
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.danger_bg), "dark danger fill")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.danger_border), "dark danger top border")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.danger_border, 85, 100)), "dark danger bottom shade")
+	testing.expect(t, count_px(r, del, th.danger_text) > 0, "dark danger ink pixels")
+	testing.expect(t, u32(th.danger_bg) == 0xff_3a_20_24, "dark danger_bg constant")
+	testing.expect(t, u32(th.danger_text) == 0xff_ff_8a_8a, "dark danger_text constant")
+	testing.expect(t, u32(th.danger_border) == 0xff_6e_36_3c, "dark danger_border constant")
+	shipped(r)
+	r.theme.danger_bg = {}
+	r.theme.danger_text = {}
+	r.theme.danger_border = {}
+	testing.expect(t, context_theme_changed(&r.ctx) == nil, "fallback theme damages all")
+	rig_frame(t, r, draw)
+	testing.expect(t, px_at(r, del.x + 2, del.y + 2) == u32(th.surface), "unset danger_bg falls back to surface")
+	testing.expect(t, px_at(r, midx, del.y) == u32(th.border), "unset danger_border falls back to border")
+	testing.expect(t, px_at(r, midx, del.y + del.h - 1) == u32(shade(th.border, 85, 100)), "unset danger bottom derives from border")
+	testing.expect(t, count_px(r, del, th.text) > 0, "unset danger_text falls back to text ink")
+}
+
+@(test)
+test_precision_danger_partial_parity :: proc(t: ^testing.T) {
+	a := rig_make(t)
+	b := rig_make(t)
+	defer rig_free(a)
+	defer rig_free(b)
+	shipped(a)
+	shipped(b)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, a, draw)
+	rig_frame(t, b, draw)
+	del := a.ctx.nodes[find_id(&a.ctx, "del")].c_rect
+	cx, cy := center_of(del)
+	for r in ([2]^Rig{a, b}) {
+		_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = cx, y = cy}))
+	}
+	rig_frame(t, a, draw)
+	for i in 0..<len(b.pixels) {
+		b.pixels[i] = 0xDEADBEEF
+	}
+	testing.expect(t, context_damage_all(&b.ctx) == nil, "forced rig damages all")
+	rig_frame(t, b, draw)
+	mismatch := 0
+	for i in 0..<len(a.pixels) {
+		if a.pixels[i] != b.pixels[i] {
+			mismatch += 1
+		}
+	}
+	testing.expect(t, mismatch == 0, "danger incremental pixels equal forced-full pixels")
+	testing.expect(t, px_at(a, del.x + 2, del.y + 2) == u32(tint(a.theme.danger_bg, 10)), "parity frame shows danger hover fill")
 }

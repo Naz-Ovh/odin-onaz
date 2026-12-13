@@ -122,10 +122,12 @@ button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -
 	if verr != nil {
 		return false, verr
 	}
-	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Ghost) != n.c_ghost {
+	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Danger) != n.c_danger ||
+	   (opts.kind == .Ghost) != n.c_ghost {
 		n.prop_changed = true
 	}
 	n.s_primary = opts.kind == .Primary
+	n.s_danger = opts.kind == .Danger
 	n.s_ghost = opts.kind == .Ghost
 	clicked := n.pending_act && !opts.disabled && !opts.hidden
 	return clicked, nil

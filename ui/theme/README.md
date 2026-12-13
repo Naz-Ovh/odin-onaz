@@ -19,9 +19,13 @@ accent preferences and applies overrides after `init`.
   `font_size, pad, gap, radius, focus_ring_w, scrollbar_w` as `i32`
   logical pixels. No widget hard-codes a colour or size. Two
   optional colour fields are appended at the end:
-  `border_bottom` (crisp 1px border's darker bottom tone) and
-  `disabled_bg` (disabled fill, distinct from the disabled ink);
-  zero means unset and paint falls back to `border`/`surface`. `valid`
+  `border_bottom` (crisp 1px border's darker bottom tone),
+  `disabled_bg` (disabled fill, distinct from the disabled ink), and
+  `danger_bg`/`danger_text`/`danger_border` (the Danger button's
+  light-red fill, deep-red ink and red-tinted 1px border in light;
+  dark-red surface, bright-red ink and muted red border in dark);
+  zero means unset and paint falls back to
+  `border`/`surface`/`text`. `valid`
   accepts unset optionals and rejects set-but-invalid ones, so
   themes built before them stay valid.
 - `init(^Theme)`: fills light defaults, overwriting any previous

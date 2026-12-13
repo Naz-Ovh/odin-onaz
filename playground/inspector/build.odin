@@ -544,16 +544,16 @@ prop_text_row :: proc(s: ^State, row_id: string, cap_id: string, field_id: strin
 	w_close(s)
 }
 
-kind_ids := [3]string{"prop-kind-primary", "prop-kind-default", "prop-kind-ghost"}
-kind_names := [3]string{"Primary", "Default", "Ghost"}
-kind_values := [3]ui.Button_Kind{.Primary, .Default, .Ghost}
+kind_ids := [4]string{"prop-kind-primary", "prop-kind-default", "prop-kind-ghost", "prop-kind-danger"}
+kind_names := [4]string{"Primary", "Default", "Ghost", "Danger"}
+kind_values := [4]ui.Button_Kind{.Primary, .Default, .Ghost, .Danger}
 
 props_button :: proc(s: ^State) {
 	prop_text_row(s, "prop-btn-label-row", "prop-btn-label-cap", "prop-btn-label",
 		"Label", buf_string(s.btn_label[:], s.btn_label_len), .Button_Label, "Button label changed")
 	w_open_row(s, "prop-btn-kind-row", {gap = 8, pad = 0})
 	w_label(s, "prop-btn-kind-cap", "Kind")
-	for i in 0..<3 {
+	for i in 0..<len(kind_ids) {
 		kind: ui.Button_Kind = .Primary if kind_values[i] == s.btn_kind else .Default
 		if w_button(s, kind_ids[i], kind_names[i], {kind = kind, align = .Start}) {
 			s.pend.btn_kind_set = true

@@ -31,6 +31,30 @@ disabled_bg_of :: proc(ctx: ^Context) -> canvas.Color {
 	return ctx.theme.surface
 }
 
+// danger_bg_of / danger_text_of / danger_border_of are the Danger
+// fill, ink and border tones; unset falls back to surface / text /
+// border so themes built before them still paint a sane button.
+danger_bg_of :: proc(ctx: ^Context) -> canvas.Color {
+	if u32(ctx.theme.danger_bg) != 0 {
+		return ctx.theme.danger_bg
+	}
+	return ctx.theme.surface
+}
+
+danger_text_of :: proc(ctx: ^Context) -> canvas.Color {
+	if u32(ctx.theme.danger_text) != 0 {
+		return ctx.theme.danger_text
+	}
+	return ctx.theme.text
+}
+
+danger_border_of :: proc(ctx: ^Context) -> canvas.Color {
+	if u32(ctx.theme.danger_border) != 0 {
+		return ctx.theme.danger_border
+	}
+	return ctx.theme.border
+}
+
 // shade scales the colour channels of c by num/den (alpha kept),
 // deriving darker tones (pressed primary, checked border) from
 // the theme accent so caller overrides carry through.
@@ -288,6 +312,8 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		// A host focus colour far from the fill is kept.
 		if n.kind == .Button && n.c_primary && !n.c_disabled {
 			band = ctx.theme.accent_text
+		} else if n.kind == .Button && n.c_danger && !n.c_disabled {
+			band = danger_text_of(ctx)
 		} else {
 			band = ctx.theme.text
 		}
@@ -322,6 +348,16 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 				return tint(ctx.theme.accent, 10)
 			}
 			return ctx.theme.accent
+		}
+		if n.c_danger {
+			base := danger_bg_of(ctx)
+			if n.pressed {
+				return shade(base, 85, 100)
+			}
+			if n.hovered {
+				return tint(base, 10)
+			}
+			return base
 		}
 		if n.pressed {
 			return ctx.theme.pressed
@@ -416,6 +452,11 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 		// edge takes its darker shade. One continuous 1px line.
 		fill := widget_bg(ctx, n)
 		paint_border(ctx, n.c_rect, radius, fill, shade(fill, 3, 4))
+	} else if n.c_danger {
+		// Crisp 1px danger border, steady across hover/press
+		// (only the fill shifts); bottom edge a darker shade.
+		main := danger_border_of(ctx)
+		paint_border(ctx, n.c_rect, radius, main, shade(main, 85, 100))
 	} else if !n.c_ghost {
 		main := ctx.theme.border
 		bottom := border_bottom_of(ctx)
@@ -427,6 +468,9 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	color := ctx.theme.text
 	if n.c_primary && !n.c_disabled {
 		color = ctx.theme.accent_text
+	}
+	if n.c_danger && !n.c_disabled {
+		color = danger_text_of(ctx)
 	}
 	if n.c_disabled {
 		color = ctx.theme.disabled

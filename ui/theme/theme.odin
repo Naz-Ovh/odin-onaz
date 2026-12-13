@@ -16,10 +16,14 @@ Theme :: struct {
 	font_size, pad, gap:                i32,
 	radius, focus_ring_w, scrollbar_w:  i32,
 	// Optional Precision Compact tones (zero = unset, paint falls
-	// back to border / surface; init fills both). Appended at the
-	// end so existing named/positional literals keep their meaning.
+	// back to border / surface / text; init fills all). Appended at
+	// the end so existing named/positional literals keep their
+	// meaning.
 	border_bottom:                      canvas.Color,
 	disabled_bg:                        canvas.Color,
+	danger_bg:                          canvas.Color,
+	danger_text:                        canvas.Color,
+	danger_border:                      canvas.Color,
 }
 
 @(private)
@@ -65,6 +69,8 @@ init :: proc(t: ^Theme) {
 		radius = 2, focus_ring_w = 2, scrollbar_w = 12,
 		border_bottom = opaque(0xa9b1bb),
 		disabled_bg = opaque(0xeceff1),
+		danger_bg = opaque(0xfdecec), danger_text = opaque(0xa61c1c),
+		danger_border = opaque(0xe8b4b4),
 	}
 }
 
@@ -92,6 +98,9 @@ init_dark :: proc(t: ^Theme) {
 	t.disabled = opaque(0x6e7a86)
 	t.border_bottom = opaque(0x39424c)
 	t.disabled_bg = opaque(0x252b32)
+	t.danger_bg = opaque(0x3a2024)
+	t.danger_text = opaque(0xff8a8a)
+	t.danger_border = opaque(0x6e363c)
 }
 
 // valid reports whether t is usable: non-nil, every colour a visible
@@ -107,8 +116,8 @@ valid :: proc(t: ^Theme) -> bool {
 	   !metric_in(t.focus_ring_w, 1, 16) || !metric_in(t.scrollbar_w, 1, 64) {
 		return false
 	}
-	// border_bottom / disabled_bg are optional: zero means unset
-	// (paint falls back), a set value must be a valid colour.
+	// border_bottom / disabled_bg / danger_* are optional: zero
+	// means unset (paint falls back), a set value must be valid.
 	opt_ok := proc(c: canvas.Color) -> bool {
 		return u32(c) == 0 || color_valid(c)
 	}
@@ -117,5 +126,6 @@ valid :: proc(t: ^Theme) -> bool {
 	       color_valid(t.border) && color_valid(t.hover) && color_valid(t.pressed) &&
 	       color_valid(t.focus) && color_valid(t.selection) && color_valid(t.track) &&
 	       color_valid(t.thumb) && color_valid(t.disabled) &&
-	       opt_ok(t.border_bottom) && opt_ok(t.disabled_bg)
+	       opt_ok(t.border_bottom) && opt_ok(t.disabled_bg) &&
+	       opt_ok(t.danger_bg) && opt_ok(t.danger_text) && opt_ok(t.danger_border)
 }

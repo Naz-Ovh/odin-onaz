@@ -205,6 +205,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_disabled = n.s_disabled
 		n.c_visible = n.s_visible
 		n.c_primary = n.s_primary
+		n.c_danger = n.s_danger
 		n.c_ghost = n.s_ghost
 		n.c_muted = n.s_muted
 		n.c_grow = n.s_grow

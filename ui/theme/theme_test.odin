@@ -27,6 +27,9 @@ test_init_light_defaults :: proc(t: ^testing.T) {
 	testing.expect_value(t, th.border, canvas.Color(0xff_cd_d3_d9))
 	testing.expect_value(t, th.border_bottom, canvas.Color(0xff_a9_b1_bb))
 	testing.expect_value(t, th.disabled_bg, canvas.Color(0xff_ec_eff1))
+	testing.expect_value(t, th.danger_bg, canvas.Color(0xff_fd_ec_ec))
+	testing.expect_value(t, th.danger_text, canvas.Color(0xff_a6_1c_1c))
+	testing.expect_value(t, th.danger_border, canvas.Color(0xff_e8_b4_b4))
 	testing.expect_value(t, th.selection, canvas.rgba(0x08, 0x7b, 0x47, 0x33))
 	testing.expect_value(t, th.font_size, i32(13))
 	testing.expect_value(t, th.pad, i32(8))
@@ -50,6 +53,12 @@ test_init_dark_defaults :: proc(t: ^testing.T) {
 	testing.expect_value(t, dark.focus, canvas.Color(0xff_49_d6_8b))
 	testing.expect_value(t, dark.border_bottom, canvas.Color(0xff_39_42_4c))
 	testing.expect_value(t, dark.disabled_bg, canvas.Color(0xff_25_2b_32))
+	testing.expect(t, dark.danger_bg != light.danger_bg, "dark danger_bg must differ")
+	testing.expect(t, dark.danger_text != light.danger_text, "dark danger_text must differ")
+	testing.expect(t, dark.danger_border != light.danger_border, "dark danger_border must differ")
+	testing.expect_value(t, dark.danger_bg, canvas.Color(0xff_3a_20_24))
+	testing.expect_value(t, dark.danger_text, canvas.Color(0xff_ff_8a_8a))
+	testing.expect_value(t, dark.danger_border, canvas.Color(0xff_6e_36_3c))
 	testing.expect_value(t, dark.font_size, light.font_size)
 	testing.expect_value(t, dark.pad, light.pad)
 	testing.expect_value(t, dark.gap, light.gap)
@@ -77,6 +86,9 @@ test_optional_tones_fallback_valid :: proc(t: ^testing.T) {
 	init(&th)
 	th.border_bottom = {}
 	th.disabled_bg = {}
+	th.danger_bg = {}
+	th.danger_text = {}
+	th.danger_border = {}
 	testing.expect(t, valid(&th), "unset optional tones must stay valid")
 	init(&th)
 	th.border_bottom = canvas.Color(0x0d_0d_1b_1e)
@@ -84,6 +96,15 @@ test_optional_tones_fallback_valid :: proc(t: ^testing.T) {
 	init(&th)
 	th.disabled_bg = canvas.Color(0x0d_0d_1b_1e)
 	testing.expect(t, !valid(&th), "non-premultiplied disabled_bg invalid")
+	init(&th)
+	th.danger_bg = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied danger_bg invalid")
+	init(&th)
+	th.danger_text = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied danger_text invalid")
+	init(&th)
+	th.danger_border = canvas.Color(0x0d_0d_1b_1e)
+	testing.expect(t, !valid(&th), "non-premultiplied danger_border invalid")
 	// Caller overrides survive: accent/focus/selection are plain
 	// fields a host may replace after init.
 	init(&th)

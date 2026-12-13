@@ -241,6 +241,12 @@ test_button_kinds_label_disabled :: proc(t: ^testing.T) {
 	idx := find_node(r.s, "spec-btn")
 	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_ghost, "ghost kind committed")
 	testing.expect(t, event_has(r.s, "Button kind: Ghost"), "kind event")
+	click_id(t, r, "prop-kind-danger")
+	idx = find_node(r.s, "spec-btn")
+	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_danger, "danger kind committed")
+	testing.expect(t, idx >= 0 && !r.s.ctx.nodes[idx].c_ghost && !r.s.ctx.nodes[idx].c_primary, "danger clears ghost/primary")
+	testing.expect(t, r.s.btn_kind == .Danger, "danger kind state")
+	testing.expect(t, event_has(r.s, "Button kind: Danger"), "danger kind event")
 	type_id(t, r, "prop-btn-label", "!")
 	lbl := buf_string(r.s.btn_label[:], r.s.btn_label_len)
 	testing.expect(t, strings.contains(lbl, "!"), "label edit landed")
@@ -251,6 +257,12 @@ test_button_kinds_label_disabled :: proc(t: ^testing.T) {
 	before := event_text(r.s)
 	click_id(t, r, "spec-btn")
 	testing.expect(t, event_text(r.s) == before, "disabled button does not activate")
+	// Switching the kind away from Danger clears the committed
+	// flag (no stale danger paint on a default button).
+	click_id(t, r, "prop-kind-default")
+	idx = find_node(r.s, "spec-btn")
+	testing.expect(t, idx >= 0 && !r.s.ctx.nodes[idx].c_danger, "default clears danger")
+	testing.expect(t, event_has(r.s, "Button kind: Default"), "default kind event")
 }
 
 @(test)

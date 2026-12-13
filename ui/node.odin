@@ -48,6 +48,7 @@ Node :: struct {
 	c_disabled: bool,
 	c_visible:  bool,
 	c_primary:  bool,  // button kind == Primary
+	c_danger:   bool,  // button kind == Danger
 	c_ghost:    bool,  // button kind == Ghost
 	c_muted:    bool,  // label muted style
 	s_id:      string,
@@ -65,6 +66,7 @@ Node :: struct {
 	s_disabled: bool,
 	s_visible:  bool,
 	s_primary:  bool,
+	s_danger:   bool,
 	s_ghost:    bool,
 	s_muted:    bool,
 	prop_changed: bool, // staged props differ from committed (damage)

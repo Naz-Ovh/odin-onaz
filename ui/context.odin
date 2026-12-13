@@ -59,6 +59,7 @@ Align :: enum {
 Button_Kind :: enum {
 	Default,
 	Primary,
+	Danger,
 	Ghost,
 }
 
