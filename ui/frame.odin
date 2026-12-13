@@ -208,6 +208,8 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_danger = n.s_danger
 		n.c_ghost = n.s_ghost
 		n.c_muted = n.s_muted
+		n.c_rounding = n.s_rounding
+		n.c_corners = n.s_corners
 		n.c_grow = n.s_grow
 		n.c_gap = n.s_gap
 		n.c_pad = n.s_pad

@@ -4,10 +4,10 @@ Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
 row, and a fixed bottom Event/status strip. The nav is a
 single-column `ui.scroll_area` in a fixed 148px sidebar row
-(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-17`
+(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-18`
 in order; selected Primary, others Ghost; a trailing spacer
 reserves the 12px scrollbar lane), scrolling cleanly when
-the eighteen entries exceed the window height. The
+the nineteen entries exceed the window height. The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -22,7 +22,7 @@ strip) are drawn from the committed layout rects after each ui paint
 and redrawn on every committed frame, so partial repaints cannot
 erase them. Layout is verified at 760x480 and 640x420.
 
-Specimens: `button` (label/kind/disabled editable), `checkbox`,
+Specimens: `button` (label/kind/rounding/disabled editable), `checkbox`,
 `text-field` (preview plus placeholder/disabled properties),
 `progress` (percent steps), `label` (text/muted/disabled), `scroll`
 (wheel, thumb drag, track paging, Tab + arrows; row count editable), `row`
@@ -32,7 +32,7 @@ Step 10 snapping, integer readout), `separator` (horizontal and vertical
 rules around a spacer whose size is 4-32px), `context-menu` (rich menu
 items with shortcuts, a separator row and a disabled row; last action
 readout) and `tooltip` (hover/focus hint with selectable side and an
-Instant mode; Visible/Armed/Hidden readout). The four floating examples
+Instant mode; Visible/Armed/Hidden readout) and `button-group` (Left/Center/Right selection, Horizontal/Vertical, Rounded and Disabled). The four floating examples
 use [onaz:ui/overlay](../../ui/overlay/README.md): `dropdown` reports actions,
 `select` keeps a value, `popover` has editable body text and `popup`
 has an editable confirmation label. While a panel is open, it owns
@@ -71,10 +71,10 @@ for again {
 }
 ```
 
-- `valid_component(name)` accepts exactly the 18 names `button`,
+- `valid_component(name)` accepts exactly the 19 names `button`,
   `checkbox`, `text-field`, `progress`, `label`, `scroll`, `row`,
   `column`, `dropdown`, `select`, `popover`, `popup`, `toggle`,
-  `radio`, `slider`, `separator`, `context-menu`, `tooltip`.
+  `radio`, `slider`, `separator`, `context-menu`, `tooltip`, `button-group`.
 - `input` returns false only for an uninitialised State or while a
   painted frame still awaits `ack`. Ack before the next input/draw.
 - `draw` handles `frame_begin`/`frame_end` internally and forces

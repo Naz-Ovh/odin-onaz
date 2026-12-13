@@ -2,6 +2,7 @@
 // frame_end commits; the app stages side effects (ui-core.md section 4).
 package ui
 
+import "onaz:canvas"
 
 Label_Opts :: struct {
 	disabled: bool,
@@ -14,6 +15,8 @@ Label_Opts :: struct {
 
 Button_Opts :: struct {
 	kind:     Button_Kind,
+	rounding: Button_Rounding,
+	corners:  canvas.Corner_Radii, // logical px; used when rounding == .Custom
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -129,6 +132,11 @@ button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -
 	n.s_primary = opts.kind == .Primary
 	n.s_danger = opts.kind == .Danger
 	n.s_ghost = opts.kind == .Ghost
+	if opts.rounding != n.c_rounding || opts.corners != n.c_corners {
+		n.prop_changed = true
+	}
+	n.s_rounding = opts.rounding
+	n.s_corners = opts.corners
 	clicked := n.pending_act && !opts.disabled && !opts.hidden
 	return clicked, nil
 }

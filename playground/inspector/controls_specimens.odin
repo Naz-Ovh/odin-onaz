@@ -33,6 +33,7 @@ reset_controls_specimens :: proc(s: ^State) {
 	s.tt_instant = false
 	s.tt_now_ms = 0
 	s.tt_clock_set = false
+	reset_button_specimens(s)
 }
 
 apply_controls_pending :: proc(s: ^State, p: Pending) -> bool {

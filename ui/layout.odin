@@ -103,7 +103,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	}
 	switch n.kind {
-	case .Root, .Column, .Row:
+	case .Root, .Column, .Row, .Button_Group:
 		return measure_container(ctx, n, idx)
 	case .Scroll_Area:
 		return measure_scroll(ctx, n, idx)
@@ -168,7 +168,12 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 
 measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 	pad := pad_px(ctx, n)
-	gap := gap_px(ctx, n)
+	gap_v := gap_px(ctx, n)
+	is_row := n.kind == .Row || (n.kind == .Button_Group && !n.s_vertical)
+	if n.kind == .Button_Group {
+		// Adjacent 1px borders collapse: overlap one border width.
+		gap_v = -max(1, scale_px(ctx, 1))
+	}
 	min_w: i32 = 0
 	min_h: i32 = 0
 	pref_w: i32 = 0
@@ -183,7 +188,7 @@ measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 			continue
 		}
 		count += 1
-		if n.kind == .Row {
+		if is_row {
 			min_w = sat_add(min_w, ch.min_w)
 			pref_w = sat_add(pref_w, ch.pref_w)
 			min_h = max(min_h, ch.min_h)
@@ -196,8 +201,8 @@ measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 		}
 	}
 	if count > 1 {
-		gaps := sat_i32(i64(gap) * i64(count - 1)) // gap >= 0 (scale_px), count <= slab size
-		if n.kind == .Row {
+		gaps := sat_i32(i64(gap_v) * i64(count - 1)) // count <= slab size; group gap is the -1px overlap
+		if is_row {
 			min_w = sat_add(min_w, gaps)
 			pref_w = sat_add(pref_w, gaps)
 		} else {
@@ -243,6 +248,7 @@ layout :: proc(ctx: ^Context) -> Error {
 		}
 	}
 	arrange_children(ctx, 0, root.s_rect, root.s_rect)
+	flag_staged_button_corners(ctx)
 	return nil
 }
 
@@ -262,6 +268,8 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_linear(ctx, idx, rect, clip, false)
 	case .Row:
 		arrange_linear(ctx, idx, rect, clip, true)
+	case .Button_Group:
+		arrange_linear(ctx, idx, rect, clip, !n.s_vertical)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
 	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer:
@@ -345,6 +353,9 @@ arrange_linear :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 		pad_v = pad_px(ctx, n)
 	}
 	gap_v := gap_px(ctx, n)
+	if n.kind == .Button_Group {
+		gap_v = -max(1, scale_px(ctx, 1)) // collapse adjacent 1px borders into one seam
+	}
 	content := inset_rect(rect, pad_v)
 	child_clip := rect_inter(clip, rect)
 	content_main := content.w if horizontal else content.h

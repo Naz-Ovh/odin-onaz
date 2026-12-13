@@ -200,7 +200,7 @@ specimen_ids := [COMPONENT_COUNT]string{
 	"spec-label", "spec-scroll", "spec-row", "spec-column", "spec-dropdown-trigger",
 	"spec-select-trigger", "spec-popover-trigger", "spec-popup-trigger",
 	"spec-toggle", "spec-radio-balanced", "spec-slider", "spec-sep-h",
-	"spec-context-trigger", "spec-tooltip-trigger",
+	"spec-context-trigger", "spec-tooltip-trigger", "spec-btn-group",
 }
 
 @(test)

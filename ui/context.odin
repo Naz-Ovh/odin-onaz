@@ -45,6 +45,7 @@ Kind :: enum {
 	Slider,
 	Separator,
 	Spacer,
+	Button_Group,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -61,6 +62,16 @@ Button_Kind :: enum {
 	Primary,
 	Danger,
 	Ghost,
+}
+
+// Button_Rounding selects a button's corner radii: Default uses
+// theme.radius, Full is a pill (radius = height/2), Custom uses
+// the per-corner radii on the opts. The zero value is Default, so
+// existing callers keep the shipped look.
+Button_Rounding :: enum {
+	Default,
+	Full,
+	Custom,
 }
 
 // Text_Style is a device-pixel text request; the core scales the

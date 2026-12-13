@@ -155,6 +155,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  dropdown select   popover     popup\n" +
 	"  toggle  radio     slider      separator\n" +
 	"  context-menu tooltip\n" +
+	"  button-group\n" +
 	"\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +

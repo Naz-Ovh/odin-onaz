@@ -18,6 +18,7 @@ just playground slider
 just playground separator
 just playground context-menu
 just playground tooltip
+just playground button-group
 just playground --list
 ```
 

@@ -51,6 +51,8 @@ Node :: struct {
 	c_danger:   bool,  // button kind == Danger
 	c_ghost:    bool,  // button kind == Ghost
 	c_muted:    bool,  // label muted style
+	c_rounding: Button_Rounding, // button/group corner mode
+	c_corners:  canvas.Corner_Radii, // button/group custom corners (logical px)
 	s_id:      string,
 	s_text:    string,
 	s_name:    string,
@@ -69,6 +71,8 @@ Node :: struct {
 	s_danger:   bool,
 	s_ghost:    bool,
 	s_muted:    bool,
+	s_rounding: Button_Rounding,
+	s_corners:  canvas.Corner_Radii,
 	prop_changed: bool, // staged props differ from committed (damage)
 	ext_set:      bool, // text_field staged external set (caret clamp)
 

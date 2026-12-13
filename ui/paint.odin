@@ -236,9 +236,11 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	rect := n.c_rect
 	bg := widget_bg(ctx, n)
 	if rect_area(rect) {
-		if n.kind == .Button || n.kind == .Text_Field {
-			// Rounded fill matches the rounded border, so no
-			// square background corners poke out past it.
+		if n.kind == .Button {
+			// Per-corner fill matches the per-corner border, so
+			// no square background corners poke out past it.
+			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
+		} else if n.kind == .Text_Field {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else {
 			canvas.fill_rect(c, rect, bg)
@@ -248,6 +250,20 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	for ch := n.c_first; ch >= 0; ch = ctx.nodes[ch].c_next {
 		if e := paint_node(ctx, ch); e != nil && first == nil {
 			first = e
+		}
+	}
+	if n.kind == .Button_Group {
+		// Hovered/pressed/focused children repaint on top, so
+		// an adjacent sibling cannot overwrite their border
+		// (or the fill under the focus ring) at the 1px seam.
+		for ch := n.c_first; ch >= 0; ch = ctx.nodes[ch].c_next {
+			cn := &ctx.nodes[ch]
+			focused := ch == ctx.focus_idx && cn.generation == ctx.focus_gen
+			if cn.kind == .Button && cn.c_visible && (cn.hovered || cn.pressed || focused) {
+				if e := paint_node(ctx, ch); e != nil && first == nil {
+					first = e
+				}
+			}
 		}
 	}
 	if n.kind == .Scroll_Area {
@@ -302,7 +318,10 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		return
 	}
 	_, ring, outer := focus_ring_geom(ctx)
-	rad := scale_px(ctx, ctx.theme.radius)
+	corners := canvas.corners_all(scale_px(ctx, ctx.theme.radius))
+	if n.kind == .Button {
+		corners = effective_button_corners(ctx, n)
+	}
 	band := ctx.theme.focus
 	bg := widget_bg(ctx, n)
 	if u32(bg) >> 24 != 0 && colors_close(band, bg) {
@@ -322,7 +341,7 @@ paint_focus_outline :: proc(ctx: ^Context) {
 	base_clip := c.clip
 	c.clip = rect_inter(base_clip, ancestor_clip_of(ctx, idx))
 	orect := focus_outset_rect(ctx, rect)
-	canvas.stroke_rounded_rect(c, orect, rad + outer, ring, band)
+	canvas.stroke_rounded_rect_corners(c, orect, canvas.Corner_Radii{corners.tl + outer, corners.tr + outer, corners.br + outer, corners.bl + outer}, ring, band)
 	c.clip = base_clip
 }
 
@@ -330,7 +349,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -378,7 +397,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	switch n.kind {
-	case .Root, .Column, .Row, .Scroll_Area:
+	case .Root, .Column, .Row, .Scroll_Area, .Button_Group:
 		return nil
 	case .Label:
 		return paint_text_node(ctx, n, n.c_text, false, label_color(ctx, n))
@@ -441,29 +460,29 @@ paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color
 }
 
 paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
-	radius := scale_px(ctx, ctx.theme.radius)
+	corners := effective_button_corners(ctx, n)
 	if n.c_disabled {
 		// Disabled primary is flat neutral like a disabled
 		// default: uniform border, disabled ink, no accent.
-		paint_border(ctx, n.c_rect, radius, ctx.theme.border, ctx.theme.border)
+		paint_border_corners(ctx, n.c_rect, corners, ctx.theme.border, ctx.theme.border)
 	} else if n.c_primary {
 		// Border main tone tracks the actual primary fill
 		// (accent, hover tint or pressed shade); the bottom
 		// edge takes its darker shade. One continuous 1px line.
 		fill := widget_bg(ctx, n)
-		paint_border(ctx, n.c_rect, radius, fill, shade(fill, 3, 4))
+		paint_border_corners(ctx, n.c_rect, corners, fill, shade(fill, 3, 4))
 	} else if n.c_danger {
 		// Crisp 1px danger border, steady across hover/press
 		// (only the fill shifts); bottom edge a darker shade.
 		main := danger_border_of(ctx)
-		paint_border(ctx, n.c_rect, radius, main, shade(main, 85, 100))
+		paint_border_corners(ctx, n.c_rect, corners, main, shade(main, 85, 100))
 	} else if !n.c_ghost {
 		main := ctx.theme.border
 		bottom := border_bottom_of(ctx)
 		if n.pressed {
 			main = bottom // pressed edge takes the darker tone
 		}
-		paint_border(ctx, n.c_rect, radius, main, bottom)
+		paint_border_corners(ctx, n.c_rect, corners, main, bottom)
 	}
 	color := ctx.theme.text
 	if n.c_primary && !n.c_disabled {

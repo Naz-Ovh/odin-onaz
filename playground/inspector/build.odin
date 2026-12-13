@@ -163,6 +163,8 @@ comp_hint :: proc(c: Component) -> string {
 		return "Open it and choose an action."
 	case .Tooltip:
 		return "Hover or focus it. Adjust side below."
+	case .Button_Group:
+		return "Pick one. Toggle orientation, rounding, disabled below."
 	}
 	return ""
 }
@@ -248,7 +250,7 @@ build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
 
 build_nav :: proc(s: ^State) {
 	// Single-column sidebar: one scroll viewport holds all
-	// eighteen entries (~24px each) and scrolls cleanly
+	// nineteen entries (~24px each) and scrolls cleanly
 	// when the list exceeds the window height. The trailing
 	// 12px spacer reserves the scrollbar lane
 	// (theme.scrollbar_w) so button labels never run under
@@ -338,12 +340,14 @@ build_specimen :: proc(s: ^State) {
 		specimen_context_menu(s)
 	case .Tooltip:
 		specimen_tooltip(s)
+	case .Button_Group:
+		specimen_button_group(s)
 	}
 }
 
 specimen_button :: proc(s: ^State) {
 	text := buf_string(s.btn_label[:], s.btn_label_len)
-	if w_button(s, "spec-btn", text, {kind = s.btn_kind, disabled = s.btn_disabled, align = .Start}) {
+	if w_button(s, "spec-btn", text, {kind = s.btn_kind, disabled = s.btn_disabled, rounding = s.btn_rounding, corners = s.btn_corners, align = .Start}) {
 		fb_clear(s)
 		fb_add(s, "Button activated: ")
 		fb_add(s, text)
@@ -507,6 +511,8 @@ build_props :: proc(s: ^State) {
 		props_context_menu(s)
 	case .Tooltip:
 		props_tooltip(s)
+	case .Button_Group:
+		props_button_group(s)
 	}
 	w_close(s)
 }
@@ -564,6 +570,7 @@ props_button :: proc(s: ^State) {
 		}
 	}
 	w_close(s)
+	props_button_rounding(s)
 	prop_disabled(s, s.btn_disabled)
 }
 

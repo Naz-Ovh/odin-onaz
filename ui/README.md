@@ -58,7 +58,7 @@ main :: proc() {
 }
 ```
 
-Widgets (M0): `column`, `row`, `scroll_area`/`end`, `label`, `button`,
+Widgets (M0): `column`, `row`, `button_group`, `scroll_area`/`end`, `label`, `button`,
 `checkbox`, `progress`, `text_field`. V1 adds `toggle`, `radio`,
 `slider`, `separator` and `spacer` (next paragraph). Options use `hidden = false`
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
@@ -87,6 +87,18 @@ when `step <= 0`), Home/End jump to the ends. `separator` (1px
 `theme.border` line, `vertical` for the upright form) and `spacer`
 (`size` logical px, or expansion via `grow`) are non-focusable and
 non-interactive, like labels for hit-testing purposes.
+
+`button` opts gain `rounding`: `.Default` (zero value; theme
+radius, so existing callers are unchanged), `.Full` (pill,
+radius = height/2) or `.Custom` (independent per-corner
+`corners` in logical px, `{tl, tr, br, bl}`, scaled and clamped
+>= 0), painted with the per-corner canvas fill/stroke including
+the darker bottom segment and the focus outline. `button_group`
+(opened/closed like `row`, `vertical = true` to stack) overlaps
+adjacent visible buttons by 1px so their borders collapse into
+one seam: outer corners come from the group's rounding/corners,
+inner corners are sharp, a single child keeps all four, and a
+hovered/pressed/focused child repaints on top at the seam.
 
 ## Precision Compact skin (built-in defaults)
 

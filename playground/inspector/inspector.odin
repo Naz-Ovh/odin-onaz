@@ -31,9 +31,10 @@ Component :: enum {
 	Separator,
 	Context_Menu,
 	Tooltip,
+	Button_Group,
 }
 
-COMPONENT_COUNT :: 18
+COMPONENT_COUNT :: 19
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -44,21 +45,21 @@ component_names := [COMPONENT_COUNT]string{
 	"button", "checkbox", "text-field", "progress",
 	"label", "scroll", "row", "column", "dropdown", "select",
 	"popover", "popup", "toggle", "radio", "slider", "separator",
-	"context-menu", "tooltip",
+	"context-menu", "tooltip", "button-group",
 }
 
 component_titles := [COMPONENT_COUNT]string{
 	"Button", "Checkbox", "Text field", "Progress",
 	"Label", "Scroll", "Row", "Column", "Dropdown", "Select",
 	"Popover", "Popup", "Toggle", "Radio", "Slider", "Separator",
-	"Context-menu", "Tooltip",
+	"Context-menu", "Tooltip", "Button group",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
 	"nav-0", "nav-1", "nav-2", "nav-3",
 	"nav-4", "nav-5", "nav-6", "nav-7", "nav-8", "nav-9",
 	"nav-10", "nav-11", "nav-12", "nav-13", "nav-14", "nav-15",
-	"nav-16", "nav-17",
+	"nav-16", "nav-17", "nav-18",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -132,6 +133,18 @@ Pending :: struct {
 	tt_instant:       bool,
 	ctx_anchor_clear_set: bool,
 	ctx_clear_set:        bool,
+	btn_rounding_set:     bool,
+	btn_rounding:         ui.Button_Rounding,
+	btn_corners_set:      bool,
+	btn_corners:          canvas.Corner_Radii,
+	grp_vertical_set:     bool,
+	grp_vertical:         bool,
+	grp_rounding_set:     bool,
+	grp_rounding:         ui.Button_Rounding,
+	grp_corners_set:      bool,
+	grp_corners:          canvas.Corner_Radii,
+	grp_sel_set:          bool,
+	grp_sel:              int,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -172,6 +185,13 @@ State :: struct {
 	btn_label_len:  int,
 	btn_kind:       ui.Button_Kind,
 	btn_disabled:   bool,
+	btn_rounding:   ui.Button_Rounding,
+	btn_corners:    canvas.Corner_Radii,
+	grp_vertical:   bool,
+	grp_rounding:   ui.Button_Rounding,
+	grp_corners:    canvas.Corner_Radii,
+	grp_selected:   int,
+	grp_disabled:   bool,
 	chk_label:      [TEXT_MAX]u8,
 	chk_label_len:  int,
 	chk_checked:    bool,
@@ -591,6 +611,8 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.slider_disabled = p.disabled
 		case .Context_Menu:
 			s.ctx_disabled = p.disabled
+		case .Button_Group:
+			s.grp_disabled = p.disabled
 		case .Scroll, .Row, .Column, .Separator, .Tooltip:
 		}
 		again = true
@@ -708,6 +730,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_controls_pending(s, p) {
+		again = true
+	}
+	if apply_button_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

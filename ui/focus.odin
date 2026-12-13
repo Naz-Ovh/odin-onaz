@@ -6,7 +6,7 @@ focusable_kind :: proc(kind: Kind) -> bool {
 	switch kind {
 	case .Button, .Checkbox, .Text_Field, .Scroll_Area, .Toggle, .Radio, .Slider:
 		return true
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group:
 		return false
 	}
 	return false

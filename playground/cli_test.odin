@@ -102,3 +102,19 @@ test_window_options :: proc(t: ^testing.T) {
 	_, invalid, _ := parse_args([]string{"--titlebar=other"})
 	testing.expect(t, invalid == .Invalid_Titlebar)
 }
+
+@(test)
+test_button_group_component :: proc(t: ^testing.T) {
+	testing.expect(t, inspector.COMPONENT_COUNT == 19, "19 playground components")
+	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
+	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
+	opts, err, _ := parse_args([]string{"button-group"})
+	testing.expect(t, err == .None && opts.component == "button-group", "button-group parses")
+	flagged, ferr, _ := parse_args([]string{"button-group", "--titlebar", "native", "--fixed-size"})
+	testing.expect(t, ferr == .None && flagged.component == "button-group", "button-group with flags")
+	testing.expect(t, flagged.window.titlebar == .Native && !flagged.window.resizable, "flags land with button-group")
+	snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", "button-group"})
+	testing.expect(t, serr == .None && snap.component == "button-group" && snap.want_snapshot, "button-group with snapshot flag")
+	comp, ok := inspector.component_from_name("button-group")
+	testing.expect(t, ok && comp == .Button_Group, "button-group maps to Button_Group")
+}
