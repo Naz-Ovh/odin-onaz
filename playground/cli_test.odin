@@ -1,5 +1,6 @@
 package main
 
+import "core:strings"
 import "core:testing"
 import "onaz:playground/inspector"
 
@@ -71,6 +72,19 @@ test_parse_flags_and_duplicates :: proc(t: ^testing.T) {
 	testing.expect(t, ed == .Duplicate_Component)
 	d, edd, _ := parse_args([]string{"--", "text-field"})
 	testing.expect(t, edd == .None && d.component == "text-field")
+}
+
+@(test)
+test_help_lists_new_components_and_flags :: proc(t: ^testing.T) {
+	new_names := [6]string{"toggle", "radio", "slider", "separator", "context-menu", "tooltip"}
+	for name in new_names {
+		testing.expect(t, strings.contains(HELP_TEXT, name), "help lists new component")
+		opts, err, _ := parse_args([]string{name, "--titlebar", "native", "--fixed-size"})
+		testing.expect(t, err == .None && opts.component == name, "new component with flags")
+		testing.expect(t, opts.window.titlebar == .Native && !opts.window.resizable, "flags land with new component")
+		snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", name})
+		testing.expect(t, serr == .None && snap.component == name && snap.want_snapshot, "new component with snapshot flag")
+	}
 }
 
 @(test)

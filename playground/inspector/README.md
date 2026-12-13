@@ -2,8 +2,11 @@
 
 Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
-row, and a fixed bottom Event/status strip. The nav is one aligned
-full-width column (132px minimum; selected Primary, others Ghost). The
+row, and a fixed bottom Event/status strip. The nav is a row
+holding two aligned columns of nine (row id `nav`, columns
+`nav-col-0`/`nav-col-1`, ids `nav-0`..`nav-17` in order;
+selected Primary, others Ghost), so all eighteen entries fit
+at 640x420. The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -22,7 +25,13 @@ Specimens: `button` (label/kind/disabled editable), `checkbox`,
 `text-field` (preview plus placeholder/disabled properties),
 `progress` (percent steps), `label` (text/muted/disabled), `scroll`
 (wheel, thumb drag, track paging, Tab + arrows; row count editable), `row`
-(gap/grow), and `column` (gap/stretch). The four floating examples
+(gap/grow), `column` (gap/stretch), `toggle` (On/Off readout),
+`radio` (Fast/Balanced/Quiet), `slider` (drag, Tab + arrows, optional
+Step 10 snapping, integer readout), `separator` (horizontal and vertical
+rules around a spacer whose size is 4-32px), `context-menu` (rich menu
+items with shortcuts, a separator row and a disabled row; last action
+readout) and `tooltip` (hover/focus hint with selectable side and an
+Instant mode; Visible/Armed/Hidden readout). The four floating examples
 use [onaz:ui/overlay](../../ui/overlay/README.md): `dropdown` reports actions,
 `select` keeps a value, `popover` has editable body text and `popup`
 has an editable confirmation label. While a panel is open, it owns
@@ -61,9 +70,10 @@ for again {
 }
 ```
 
-- `valid_component(name)` accepts exactly `button`, `checkbox`,
-  `text-field`, `progress`, `label`, `scroll`, `row`, `column`,
-  `dropdown`, `select`, `popover`, `popup`.
+- `valid_component(name)` accepts exactly the 18 names `button`,
+  `checkbox`, `text-field`, `progress`, `label`, `scroll`, `row`,
+  `column`, `dropdown`, `select`, `popover`, `popup`, `toggle`,
+  `radio`, `slider`, `separator`, `context-menu`, `tooltip`.
 - `input` returns false only for an uninitialised State or while a
   painted frame still awaits `ack`. Ack before the next input/draw.
 - `draw` handles `frame_begin`/`frame_end` internally and forces
@@ -91,6 +101,24 @@ for again {
   the ui core's committed hit-test. Leave, `Cancel` and focus loss read
   `Default` until the next pointer move re-tracks. Safe for
   nil/zero State; pure query — call after an input/draw batch.
+- Context menu: the trigger button opens anchored below the trigger
+  (stored anchor cleared on button open). A right-button press
+  (`ui.Pointer_Down` button 3) inside `spec-context-area` while the
+  menu is closed opens it anchored at the press point; the menu item
+  slice is a package-level static array retained by reference per
+  the overlay contract. Difference to note: the current Linux host
+  drops non-left buttons before queueing, so live right-clicks never
+  reach the inspector today — the button is the live path, and tests
+  exercise button 3 at the inspector level.
+- Tooltip: ticking is event/frame driven, with no polling and no
+  host timer API. Before each `frame_begin`, `draw` arms/ticks the
+  tooltip from the last committed hover/focus of the trigger using
+  `tooltip_now_ms` (monotonic `core:time` ms; tests set
+  `tt_clock_set` and advance `tt_now_ms`). While visible, each frame
+  forces full damage and stamps the tooltip last, after the ui paint,
+  window chrome and any overlay; `again` is set only on
+  promote/hide transitions so the readout label updates without
+  spinning when idle.
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on
   UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
   never split.
@@ -109,4 +137,9 @@ theme toggle, reset, close latch, header/nav/status layout at
 UTF-8-safe truncation, ack gating, `ack(false)` damage retention,
 buffer-switch repaint, non-spinning idle draws, and cursor
 transitions (button/checkbox -> field -> blank, capture drags,
-leave/focus-loss re-entry, disabled under a stationary pointer).
+leave/focus-loss re-entry, disabled under a stationary pointer),
+plus the toggle/radio/slider/separator/context-menu/tooltip
+specimens (committed-open context menu via button and button-3
+press, anchored panel bounds, delayed/instant/focus tooltips on
+a hand-advanced clock, side placement, disabled gating and
+header reset) and all-eighteen nav visibility at 640x420.

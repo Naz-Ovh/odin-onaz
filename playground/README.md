@@ -22,7 +22,8 @@ just playground --list         # component names
 ~~~
 
 Components: `button` (default), `checkbox`, `text-field`,
-`progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover` and `popup`. An unknown
+`progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
+`toggle`, `radio`, `slider`, `separator`, `context-menu` and `tooltip`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -40,6 +41,12 @@ Tick **Disabled** and check that the disabled button no longer shows a hand.
 Activate the example button, then use the pointer or keyboard. Escape
 dismisses the panel. The [ui/overlay package](../ui/overlay/README.md) is
 independent of the window host.
+
+## Controls, context menu and tooltip
+
+- `just playground toggle` flips a switch and reports On/Off; `radio` picks one of three options; `slider` drags or takes arrow keys (enable Step 10 in Properties for snapped values); `separator` shows horizontal/vertical rules around a resizable spacer.
+- `just playground context-menu` opens a right-aligned-shortcut menu via its **Open menu** button (keyboard accessible) or a right-button press inside the specimen area at the inspector level. Note the difference: the Linux host currently drops non-left buttons before queueing them (only `BUTTON_LEFT` is in the host protocol), so live right-clicks do not reach the inspector today and the trigger button is the way to open the menu in a real window. Tests send button 3 directly to the inspector, bypassing the host.
+- `just playground tooltip` arms a hint on hover or focus of its button and shows the current side/delay behaviour in Properties. The inspector has no timer and the host has no timer API, so the tooltip tick is event/frame driven: each `draw` arms/ticks from the last committed hover/focus state (using a monotonic `core:time` clock, or a hand-advanced clock in tests) with no polling and no host change. A delayed tooltip therefore promotes on the first frame drawn after its deadline.
 
 ## Window options
 
@@ -70,9 +77,9 @@ created. Same input, same bytes: suitable for diffing renders.
 
 ~~~text
 just build-playground          # odin build, -collection:onaz=. only
-just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, text
+just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, text
 just check-cross               # playground check for linux/windows/darwin amd64
-just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, text suites
+just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, text suites
 ~~~
 
 `just playground` forwards argv literally (just `[positional-arguments]`,

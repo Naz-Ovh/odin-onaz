@@ -2,7 +2,7 @@
 // (dropdown/select/popover/popup): committed-open only, modal
 // capture with no press-through, keyboard choice, persistence,
 // dismissal feedback, disabled triggers, stable idle pixels,
-// and all-twelve nav visibility at 640x420. Written against the
+// and all-eighteen nav visibility at 640x420. Written against the
 // onaz:ui/overlay contract (verified here with a scratch stub).
 package inspector
 
@@ -161,6 +161,12 @@ test_overlay_disabled_triggers :: proc(t: ^testing.T) {
 		testing.expect(t, !overlay.is_open(&r.s.ov), "disabled trigger never opens")
 		rig_free(r)
 	}
+	r := rig_make(t, "context-menu")
+	defer rig_free(r)
+	pump(t, r)
+	click_id(t, r, "prop-disabled")
+	click_id(t, r, "spec-context-trigger")
+	testing.expect(t, !overlay.is_open(&r.s.ov), "disabled context trigger never opens")
 }
 
 @(test)
@@ -189,7 +195,7 @@ test_overlay_stable_idle_pixels :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_nav_all_twelve_visible_small :: proc(t: ^testing.T) {
+test_nav_all_eighteen_visible_small :: proc(t: ^testing.T) {
 	r := rig_make_size(t, "button", 640, 420)
 	defer rig_free(r)
 	pump(t, r)
@@ -197,7 +203,7 @@ test_nav_all_twelve_visible_small :: proc(t: ^testing.T) {
 	st, sok := rect_of(r.s, "status")
 	testing.expect(t, sok, "status exists at small size")
 	nav, _ := rect_of(r.s, "nav")
-	testing.expect(t, nav.w >= 96 && nav.w <= 140, "compact nav width")
+	testing.expect(t, nav.w >= 180 && nav.w <= 260, "two-column nav width")
 	for i in 0..<COMPONENT_COUNT {
 		rc, ok := rect_of(r.s, nav_ids[i])
 		testing.expect(t, ok, "nav entry exists")

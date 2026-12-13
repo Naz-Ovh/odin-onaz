@@ -7,6 +7,7 @@ package inspector
 
 import "onaz:canvas"
 import overlay "onaz:ui/overlay"
+import tooltip "onaz:ui/tooltip"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -24,9 +25,15 @@ Component :: enum {
 	Select,
 	Popover,
 	Popup,
+	Toggle,
+	Radio,
+	Slider,
+	Separator,
+	Context_Menu,
+	Tooltip,
 }
 
-COMPONENT_COUNT :: 12
+COMPONENT_COUNT :: 18
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -36,19 +43,22 @@ EVENT_MAX :: 160
 component_names := [COMPONENT_COUNT]string{
 	"button", "checkbox", "text-field", "progress",
 	"label", "scroll", "row", "column", "dropdown", "select",
-	"popover", "popup",
+	"popover", "popup", "toggle", "radio", "slider", "separator",
+	"context-menu", "tooltip",
 }
 
 component_titles := [COMPONENT_COUNT]string{
 	"Button", "Checkbox", "Text field", "Progress",
 	"Label", "Scroll", "Row", "Column", "Dropdown", "Select",
-	"Popover", "Popup",
+	"Popover", "Popup", "Toggle", "Radio", "Slider", "Separator",
+	"Context-menu", "Tooltip",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
 	"nav-0", "nav-1", "nav-2", "nav-3",
 	"nav-4", "nav-5", "nav-6", "nav-7", "nav-8", "nav-9",
-	"nav-10", "nav-11",
+	"nav-10", "nav-11", "nav-12", "nav-13", "nav-14", "nav-15",
+	"nav-16", "nav-17",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -106,6 +116,22 @@ Pending :: struct {
 	col_stretch:      bool,
 	col_checked_set:  bool,
 	col_checked:      bool,
+	tog_on_set:       bool,
+	tog_on:           bool,
+	radio_sel_set:    bool,
+	radio_sel:        int,
+	slider_val_set:   bool,
+	slider_val:       f32,
+	slider_step_set:  bool,
+	slider_stepped:   bool,
+	sep_size_set:     bool,
+	sep_size:         i32,
+	tt_side_set:      bool,
+	tt_side:          int,
+	tt_instant_set:   bool,
+	tt_instant:       bool,
+	ctx_anchor_clear_set: bool,
+	ctx_clear_set:        bool,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -181,6 +207,24 @@ State :: struct {
 	popup_confirm:  [TEXT_MAX]u8,
 	popup_confirm_len: int,
 	popup_disabled: bool,
+
+	tog_on:         bool,
+	tog_disabled:   bool,
+	radio_selected:  int,
+	radio_disabled:  bool,
+	slider_val:      f32,
+	slider_stepped:  bool,
+	slider_disabled: bool,
+	sep_size:        i32,
+	ctx_disabled:    bool,
+	ctx_last:        int,
+	ctx_anchor:      canvas.Rect,
+	ctx_anchor_set:  bool,
+	tt:              tooltip.State,
+	tt_side:         int,
+	tt_instant:      bool,
+	tt_now_ms:       u64,
+	tt_clock_set:    bool,
 
 	event_buf: [EVENT_MAX]u8,
 	event_len: int,
@@ -303,6 +347,7 @@ reset_specimens :: proc(s: ^State) {
 	s.pop_disabled = false
 	s.popup_confirm_len = set_buf(s.popup_confirm[:], "Clear")
 	s.popup_disabled = false
+	reset_controls_specimens(s)
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -363,6 +408,9 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 			_, err := ui.dispatch(&s.ctx, clear)
 			return err == nil
 		}
+		return true
+	}
+	if pd, ok := ev.(ui.Pointer_Down); ok && try_context_menu_right_click(s, pd) {
 		return true
 	}
 	_, err := ui.dispatch(&s.ctx, ev)
@@ -436,6 +484,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// full repaint so no stale chrome survives anywhere.
 		_ = ui.context_damage_all(&s.ctx)
 	}
+	tt_changed := update_tooltip_before_frame(s)
 	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
 		return false, false
 	}
@@ -454,6 +503,9 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		return false, false
 	}
 	again = apply_pending(s)
+	if tt_changed {
+		again = true
+	}
 	surface := c
 	paint_separators(s, &surface)
 	paint_window_chrome(s, &surface)
@@ -468,6 +520,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	if overlay.is_open(&s.ov) {
 		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
 	}
+	paint_tooltip_stamp(s, &surface)
 	return again, ov_ok
 }
 
@@ -530,7 +583,15 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.pop_disabled = p.disabled
 		case .Popup:
 			s.popup_disabled = p.disabled
-		case .Scroll, .Row, .Column:
+		case .Toggle:
+			s.tog_disabled = p.disabled
+		case .Radio:
+			s.radio_disabled = p.disabled
+		case .Slider:
+			s.slider_disabled = p.disabled
+		case .Context_Menu:
+			s.ctx_disabled = p.disabled
+		case .Scroll, .Row, .Column, .Separator, .Tooltip:
 		}
 		again = true
 	}
@@ -644,6 +705,9 @@ apply_pending :: proc(s: ^State) -> bool {
 	}
 	if p.sel_sel_set {
 		s.sel_selected = clamp(p.sel_sel, 0, len(select_items) - 1)
+		again = true
+	}
+	if apply_controls_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

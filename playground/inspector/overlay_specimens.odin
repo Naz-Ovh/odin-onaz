@@ -24,7 +24,9 @@ trigger_id_of :: proc(c: Component) -> string {
 		return "spec-popover-trigger"
 	case .Popup:
 		return "spec-popup-trigger"
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column:
+	case .Context_Menu:
+		return "spec-context-trigger"
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip:
 		return ""
 	}
 	return ""
@@ -40,7 +42,9 @@ overlay_kind_of :: proc(c: Component) -> overlay.Kind {
 		return .Popover
 	case .Popup:
 		return .Popup
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column:
+	case .Context_Menu:
+		return .Context_Menu
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip:
 		return .Dropdown
 	}
 	return .Dropdown
@@ -80,7 +84,9 @@ overlay_config :: proc(s: ^State) -> overlay.Config {
 		cfg.title = "Clear history?"
 		cfg.body = "Clear the sample history?"
 		cfg.confirm = buf_string(s.popup_confirm[:], s.popup_confirm_len)
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column:
+	case .Context_Menu:
+		context_menu_config(s, &cfg)
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip:
 	}
 	return cfg
 }
@@ -127,7 +133,9 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 		} else {
 			fb_add(s, "Popup dismissed")
 		}
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column:
+	case .Context_Menu:
+		on_context_menu_closed(s, res)
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip:
 		fb_add(s, "Overlay dismissed")
 	}
 	commit_event(s)

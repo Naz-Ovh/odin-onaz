@@ -12,6 +12,12 @@ From this directory on a Linux Wayland desktop, run:
 just playground
 just playground text-field
 just playground select
+just playground toggle
+just playground radio
+just playground slider
+just playground separator
+just playground context-menu
+just playground tooltip
 just playground --list
 ```
 
@@ -51,7 +57,7 @@ archive on Linux. Platform support varies by package.
 
 | Area | Packages |
 | --- | --- |
-| Interface | [ui](ui/) lays out, handles input and paints widgets into caller-owned pixels. [ui/theme](ui/theme/) supplies light and dark defaults. [ui/overlay](ui/overlay/) provides action menus, selection lists, popovers and modal prompts. |
+| Interface | [ui](ui/) lays out, handles input and paints widgets into caller-owned pixels. [ui/theme](ui/theme/) supplies light and dark defaults. [ui/overlay](ui/overlay/) provides action menus, selection lists, popovers and modal prompts. [ui/tooltip](ui/tooltip/) provides hover/focus tooltips. |
 | Jobs | [task](task/) runs bounded batches on the calling thread and delivers results, progress and cancellation. |
 | Drawing and windows | [canvas](canvas/) draws shapes, images and icons and tracks redraw regions. [text](text/) groups text runs and provides Linux shaping. [platform](platform/) tracks frame ownership. [mu_render](mu_render/) draws microui commands. |
 | Desktop protocols | [wayland](wayland/), [dbus](dbus/) and [xkb](xkb/) handle display, bus and keyboard communication. |

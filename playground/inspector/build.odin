@@ -151,6 +151,18 @@ comp_hint :: proc(c: Component) -> string {
 		return "Open it for details. Esc dismisses."
 	case .Popup:
 		return "Open it, then confirm or dismiss."
+	case .Toggle:
+		return "Toggle it. Disabled below."
+	case .Radio:
+		return "Pick one. Disabled below."
+	case .Slider:
+		return "Drag it, or focus and use arrow keys."
+	case .Separator:
+		return "Adjust the spacer size below."
+	case .Context_Menu:
+		return "Open it and choose an action."
+	case .Tooltip:
+		return "Hover or focus it. Adjust side below."
 	}
 	return ""
 }
@@ -235,21 +247,31 @@ build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
 }
 
 build_nav :: proc(s: ^State) {
-	// Full-width aligned column, compact enough for all twelve
-	// entries at 640x420: ~26px buttons, no gaps, small pad.
-	// Reserve enough width that bolding the selection never shifts the preview.
-	w_open_col(s, "nav", {gap = 0, pad = 6, min_width = 132})
-	for i in 0..<COMPONENT_COUNT {
-		kind: ui.Button_Kind = .Primary if Component(i) == s.comp else .Ghost
-		if w_button(s, nav_ids[i], component_titles[i], {kind = kind}) {
-			s.pend.comp_set = true
-			s.pend.comp = Component(i)
-			fb_clear(s)
-			fb_add(s, "Component: ")
-			fb_add(s, component_titles[i])
+	// Two columns of nine inside one row, compact enough for
+	// all eighteen entries at 640x420: ~24px buttons, small
+	// pad. Reserve enough width that bolding the selection
+	// never shifts the preview.
+	w_open_row(s, "nav", {gap = 6, pad = 6, min_width = 204})
+	for col in 0..<2 {
+		col_id := "nav-col-0" if col == 0 else "nav-col-1"
+		w_open_col(s, col_id, {gap = 0, pad = 0})
+		for i in col * 9..<(col + 1) * 9 {
+			build_nav_button(s, i)
 		}
+		w_close(s)
 	}
 	w_close(s)
+}
+
+build_nav_button :: proc(s: ^State, i: int) {
+	kind: ui.Button_Kind = .Primary if Component(i) == s.comp else .Ghost
+	if w_button(s, nav_ids[i], component_titles[i], {kind = kind}) {
+		s.pend.comp_set = true
+		s.pend.comp = Component(i)
+		fb_clear(s)
+		fb_add(s, "Component: ")
+		fb_add(s, component_titles[i])
+	}
 }
 
 build_main :: proc(s: ^State) {
@@ -299,6 +321,18 @@ build_specimen :: proc(s: ^State) {
 		specimen_popover(s)
 	case .Popup:
 		specimen_popup(s)
+	case .Toggle:
+		specimen_toggle(s)
+	case .Radio:
+		specimen_radio(s)
+	case .Slider:
+		specimen_slider(s)
+	case .Separator:
+		specimen_separator(s)
+	case .Context_Menu:
+		specimen_context_menu(s)
+	case .Tooltip:
+		specimen_tooltip(s)
 	}
 }
 
@@ -456,6 +490,18 @@ build_props :: proc(s: ^State) {
 		props_popover(s)
 	case .Popup:
 		props_popup(s)
+	case .Toggle:
+		props_toggle(s)
+	case .Radio:
+		props_radio(s)
+	case .Slider:
+		props_slider(s)
+	case .Separator:
+		props_separator(s)
+	case .Context_Menu:
+		props_context_menu(s)
+	case .Tooltip:
+		props_tooltip(s)
 	}
 	w_close(s)
 }

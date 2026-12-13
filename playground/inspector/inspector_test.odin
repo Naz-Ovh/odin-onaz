@@ -179,6 +179,8 @@ specimen_ids := [COMPONENT_COUNT]string{
 	"spec-btn", "spec-checkbox", "spec-text", "spec-progress",
 	"spec-label", "spec-scroll", "spec-row", "spec-column", "spec-dropdown-trigger",
 	"spec-select-trigger", "spec-popover-trigger", "spec-popup-trigger",
+	"spec-toggle", "spec-radio-balanced", "spec-slider", "spec-sep-h",
+	"spec-context-trigger", "spec-tooltip-trigger",
 }
 
 @(test)
@@ -530,21 +532,26 @@ test_header_nav_status_layout :: proc(t: ^testing.T) {
 	testing.expect(t, close_rc.x + close_rc.w > reset_rc.x + reset_rc.w, "close is far right")
 	testing.expect(t, close_rc.x + close_rc.w <= W, "close inside surface")
 	nav, nok := rect_of(r.s, "nav")
-	testing.expect(t, nok && nav.w >= 128 && nav.w <= 140, "nav width pinned by spacer (120+pad)")
-	first_x: i32 = -1
-	first_w: i32 = -1
+	testing.expect(t, nok && nav.w >= 180 && nav.w <= 260, "two-column nav width")
+	col_x: [2]i32 = {-1, -1}
+	col_w: [2]i32 = {-1, -1}
 	for i in 0..<COMPONENT_COUNT {
 		idx := find_node(r.s, nav_ids[i])
 		testing.expect(t, idx >= 0, "nav entry exists")
 		n := &r.s.ctx.nodes[idx]
+		col := i / 9
+		if col_x[col] < 0 {
+			col_x[col], col_w[col] = n.c_rect.x, n.c_rect.w
+		} else {
+			testing.expect(t, n.c_rect.x == col_x[col] && n.c_rect.w == col_w[col], "nav column entries aligned")
+		}
 		if i == 0 {
-			first_x, first_w = n.c_rect.x, n.c_rect.w
 			testing.expect(t, n.c_primary, "selected nav entry is primary")
 		} else {
-			testing.expect(t, n.c_rect.x == first_x && n.c_rect.w == first_w, "nav entries aligned full-width")
 			testing.expect(t, n.c_ghost, "unselected nav entries are ghost")
 		}
 	}
+	testing.expect(t, col_x[1] > col_x[0], "second nav column sits right of the first")
 	st, sok := rect_of(r.s, "status")
 	testing.expect(t, sok && st.y + st.h == H && st.x == 0 && st.w == W, "status strip fixed at bottom")
 	testing.expect(t, find_node(r.s, "eventbox") < 0, "event line lives in the status strip")
@@ -601,7 +608,7 @@ test_small_window_640x420 :: proc(t: ^testing.T) {
 		top, tok := rect_of(r.s, "top")
 		testing.expect(t, tok && top.h >= 30 && top.h <= 50, "header fits at 640x420")
 		nav, nok := rect_of(r.s, "nav")
-		testing.expect(t, nok && nav.w >= 100 && nav.w <= 135, "nav width stable at 640 wide")
+		testing.expect(t, nok && nav.w >= 180 && nav.w <= 260, "two-column nav width stable at 640 wide")
 		st, sok := rect_of(r.s, "status")
 		testing.expect(t, sok && st.y + st.h == 420, "status strip at bottom at 420 high")
 		props, pok := rect_of(r.s, "props")

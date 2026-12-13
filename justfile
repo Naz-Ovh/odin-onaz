@@ -5,9 +5,10 @@
 #
 # just check / just test scope (exact, deliberately narrow):
 #   check: playground, playground/host, playground/inspector,
-#          canvas, ui, ui/theme, ui/overlay, text
+#          canvas, ui, ui/theme, ui/overlay, ui/tooltip, text
 #   test:  playground, playground/host, playground/inspector,
-#          canvas, ui, ui/theme, ui/overlay, text (each in its own directory)
+#          canvas, ui, ui/theme, ui/overlay, ui/tooltip, text
+#          (each in its own directory)
 # Host-internal packages (platform, wayland, xkb) are type-checked
 # transitively through playground/host, but their own test suites
 # are not run here; the FDM root gate covers every package.
@@ -59,6 +60,7 @@ check:
     odin check ui -collection:onaz=. -no-entry-point {{ vet }}
     odin check ui/theme -collection:onaz=. -no-entry-point {{ vet }}
     odin check ui/overlay -collection:onaz=. -no-entry-point {{ vet }}
+    odin check ui/tooltip -collection:onaz=. -no-entry-point {{ vet }}
     odin check text -collection:onaz=. -no-entry-point {{ vet }}
 
 # Type-check the playground for Linux, Windows and macOS
@@ -76,4 +78,5 @@ test:
     cd ui && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd ui/theme && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd ui/overlay && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd ui/tooltip && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd text && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
