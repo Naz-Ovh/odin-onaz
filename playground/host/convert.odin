@@ -107,6 +107,23 @@ clamp_configure_size :: proc(w, h, fallback_w, fallback_h, min_w, min_h: i32) ->
 	return max(cw, 1), max(ch, 1)
 }
 
+// ui_button_for_linux maps a Linux input button code to the
+// portable UI button number (1 primary, 2 middle, 3 secondary).
+// Values mirror BUTTON_LEFT/RIGHT/MIDDLE in protocol_linux.odin;
+// literals keep this helper portable to non-Linux targets.
+ui_button_for_linux :: proc(linux_btn: u32) -> (i32, bool) {
+	switch linux_btn {
+	case 0x110:
+		return 1, true
+	case 0x111:
+		return 3, true
+	case 0x112:
+		return 2, true
+	case:
+		return 0, false
+	}
+}
+
 // wheel_rows accumulates axis units (15 per wheel detent) into
 // whole detents.
 wheel_rows :: proc(acc: ^f64, value: f64) -> i32 {

@@ -79,9 +79,8 @@ queue_pop :: proc(h: ^Host) -> (Event, bool) {
 buttons_mask :: proc(h: ^Host) -> i32 {
 	mask: i32 = 0
 	for i in 0 ..< h.held_count {
-		code := h.held_buttons[i]
-		if code >= BUTTON_LEFT && code <= BUTTON_LEFT + 7 {
-			mask |= i32(1) << uint(code - BUTTON_LEFT)
+		if btn, known := ui_button_for_linux(h.held_buttons[i]); known {
+			mask |= i32(1) << uint(btn - 1)
 		}
 	}
 	return mask
@@ -332,10 +331,18 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		return false
 	}
 	pressed := state == INPUT_STATE_PRESSED
-	note_button_held(h, button, pressed)
-	// The inspector has no context menu. Only primary clicks activate controls.
-	if button != BUTTON_LEFT {
+	ui_button, known := ui_button_for_linux(button)
+	if !known {
 		return true
+	}
+	note_button_held(h, button, pressed)
+	// Middle/right clicks forward to the UI as buttons 2/3 and
+	// never start titlebar drag, resize or double-click gestures.
+	if ui_button != 1 {
+		if pressed {
+			return queue_push_input(h, ui.Pointer_Down{x = h.pointer_x, y = h.pointer_y, button = ui_button, serial = serial})
+		}
+		return queue_push_input(h, ui.Pointer_Up{x = h.pointer_x, y = h.pointer_y, button = ui_button, serial = serial})
 	}
 	if pressed {
 		if serial != 0 && custom_titlebar(h) {
@@ -368,7 +375,7 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		} else {
 			h.has_last_click = false
 		}
-		return queue_push_input(h, ui.Pointer_Down{x = h.pointer_x, y = h.pointer_y, button = 1, serial = serial})
+		return queue_push_input(h, ui.Pointer_Down{x = h.pointer_x, y = h.pointer_y, button = ui_button, serial = serial})
 	}
 	if h.gesture_button != 0 && button == h.gesture_button {
 		_ = drag_release(h)
@@ -378,7 +385,7 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		}
 		return true
 	}
-	return queue_push_input(h, ui.Pointer_Up{x = h.pointer_x, y = h.pointer_y, button = 1, serial = serial})
+	return queue_push_input(h, ui.Pointer_Up{x = h.pointer_x, y = h.pointer_y, button = ui_button, serial = serial})
 }
 
 @(private, require_results)

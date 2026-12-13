@@ -56,7 +56,10 @@ the full canvas, `present` on success.
   repeat uses a timerfd armed only while a key is held. Repeated
 space is text-only (no repeated button/checkbox activation)
 and Tab/Shift-Tab do not repeat; Backspace and arrows repeat.
-- **Pointer:** enter/move/down/up in canvas pixels, wheel as
+- **Pointer:** enter/move/down/up in canvas pixels (left,
+  middle and right forwarded as UI buttons 1, 2 and 3; other
+  buttons ignored; only the primary button triggers titlebar
+  gestures), wheel as
   canvas-pixel deltas (one detent = 120px per axis, accumulated
   across `wl_pointer.frame` batches). Leave emits `ui.Cancel`
   (never a synthesized up that could activate), after moving the

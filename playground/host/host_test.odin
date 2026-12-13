@@ -65,6 +65,23 @@ test_text_syms :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_ui_button_for_linux :: proc(t: ^testing.T) {
+	left, lok := ui_button_for_linux(0x110)
+	testing.expect(t, lok, "left button known")
+	testing.expect_value(t, left, i32(1))
+	right, rok := ui_button_for_linux(0x111)
+	testing.expect(t, rok, "right button known")
+	testing.expect_value(t, right, i32(3))
+	middle, mok := ui_button_for_linux(0x112)
+	testing.expect(t, mok, "middle button known")
+	testing.expect_value(t, middle, i32(2))
+	_, uok := ui_button_for_linux(0x113)
+	testing.expect(t, !uok, "side button unknown")
+	_, zok := ui_button_for_linux(0)
+	testing.expect(t, !zok, "zero button unknown")
+}
+
+@(test)
 test_pixel_conversion :: proc(t: ^testing.T) {
 	testing.expect_value(t, pixel_for_fixed(256, 120), i32(1))
 	testing.expect_value(t, pixel_for_fixed(256, 240), i32(2))
