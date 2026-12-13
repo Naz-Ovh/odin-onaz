@@ -338,7 +338,7 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.c_style.font_weight == 0 {
 		tstyle.weight = 550
 	}
-	_, tasc, th := ctx.text.metrics(ctx.text.ctx, tstyle)
+	tasc, _, th := ctx.text.metrics(ctx.text.ctx, tstyle)
 	logical := n.c_style.font_size if n.c_style.font_size > 0 else ctx.theme.font_size
 	hstyle := tstyle
 	hstyle.size_px = scale_px(ctx, max(8, logical - 2))
@@ -362,7 +362,7 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	if len(n.c_name) > 0 {
 		// Hint baseline: title block bottom plus hint ascent.
-		_, hasc, _ := ctx.text.metrics(ctx.text.ctx, hstyle)
+		hasc, _, _ := ctx.text.metrics(ctx.text.ctx, hstyle)
 		hbase := top + th + scale_px(ctx, 1) + hasc
 		if err := draw_text(ctx, rect.x + pad, hbase, n.c_name, hstyle, ctx.theme.muted, text_avail); err != nil && var_err == nil {
 			var_err = err

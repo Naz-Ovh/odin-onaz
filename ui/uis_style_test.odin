@@ -254,3 +254,66 @@ test_uis_icon_select_style_width_stretch :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-srow")].pref_w, i32(120))
 	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-srow")].min_w, i32(120))
 }
+
+// centre_diff_px returns |title ink centre - toggle centre|
+// in device px for a settings row (fake glyphs are solid
+// rects above the baseline, so the ink bbox centre is the
+// glyph visual centre).
+settings_centre_diff :: proc(r: ^Rig, row_id: string, toggle_id: string) -> i32 {
+	row := r.ctx.nodes[find_id(&r.ctx, row_id)].c_rect
+	tg := r.ctx.nodes[find_id(&r.ctx, toggle_id)].c_rect
+	ink := u32(r.theme.text)
+	min_y, max_y: i32 = max(i32), min(i32)
+	for y in row.y..<row.y + row.h {
+		for x in row.x..<tg.x {
+			if px_at(r, x, y) == ink {
+				if y < min_y { min_y = y }
+				if y > max_y { max_y = y }
+			}
+		}
+	}
+	ink_c := (min_y + max_y) / 2
+	tg_c := tg.y + tg.h / 2
+	d := ink_c - tg_c
+	return -d if d < 0 else d
+}
+
+settings_nohint_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {pad = 8})
+	_ = settings_card(&r.ctx, "card", {gap = 0, pad = 0})
+	_ = settings_row(&r.ctx, "row1", "Limit downloads by quota", "", {gap = 10, pad = 12})
+	_, _ = toggle_switch(&r.ctx, "tg1", "", true, {align = .Center})
+	_ = end(&r.ctx)
+	_ = settings_row(&r.ctx, "row2", "Warn when quota is nearly used", "", {gap = 10, pad = 12})
+	_, _ = toggle_switch(&r.ctx, "tg2", "", false, {align = .Center})
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_uis_settings_nohint_title_centred_100 :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, settings_nohint_draw)
+	// Regression: paint used descent instead of ascent for
+	// the title baseline, lifting the glyphs ~8px above the
+	// centred toggle. Correct placement centres the glyph
+	// box on the control within fake-metrics leading (<=2px).
+	testing.expect(t, settings_centre_diff(r, "row1", "tg1") <= 2, "no-hint title glyphs centre on the toggle at 100%")
+	testing.expect(t, settings_centre_diff(r, "row2", "tg2") <= 2, "second no-hint title centres on its toggle at 100%")
+}
+
+@(test)
+test_uis_settings_nohint_title_centred_120 :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	err := frame_begin(&r.ctx, rig_canvas(r), 167, 167, 1200)
+	testing.expect(t, err == nil, "frame_begin at 120% scale")
+	settings_nohint_draw(r)
+	committed, ferr := frame_end(&r.ctx)
+	testing.expect(t, committed && ferr == nil, "120% frame commits")
+	testing.expect(t, context_present_ack(&r.ctx, true) == nil, "120% ack")
+	testing.expect(t, settings_centre_diff(r, "row1", "tg1") <= 3, "no-hint title glyphs centre on the toggle at 120%")
+	testing.expect(t, settings_centre_diff(r, "row2", "tg2") <= 3, "second no-hint title centres on its toggle at 120%")
+}

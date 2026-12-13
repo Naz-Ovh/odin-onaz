@@ -607,7 +607,10 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   `toggle_switch` (bare 37x21 switch), `settings_card` +
   `settings_row` (title/hint + trailing controls; an empty or
   whitespace-only hint means no hint line: the title alone
-  centres against the trailing control). Icons are
+  centres against the trailing control — title/hint
+  baselines are `top + ascent` (the first `Text_Iface.metrics`
+  return), so the glyph box centres on the control at any
+  scale). Icons are
   caller `canvas.Icon` handles; toolbar ghost buttons and the
   leading-icon primary button compose from `icon_button` /
   `button` with a Style. Theme tokens live in ui/theme
