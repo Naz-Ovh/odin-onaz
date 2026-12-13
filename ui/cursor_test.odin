@@ -231,6 +231,72 @@ scroll_frame :: proc(t: ^testing.T, r: ^Rig) {
 	}
 }
 
+build_split_cursor_tree :: proc(r: ^Rig, vertical: bool) {
+	_ = column(&r.ctx, "root", {gap = 4, pad = 8, grow = 1})
+	_, _, _ = split_pane(&r.ctx, "split", 0.5, {vertical = vertical, grow = 1})
+	_ = column(&r.ctx, "left", {pad = 4})
+	_, _ = button(&r.ctx, "pane-btn", "B", {align = .Start})
+	_ = end(&r.ctx)
+	_ = column(&r.ctx, "right", {pad = 4})
+	_ = label(&r.ctx, "pane-lab", "R", {align = .Start})
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+}
+
+split_cursor_frame :: proc(t: ^testing.T, r: ^Rig, vertical: bool) {
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "split cursor frame_begin")
+	build_split_cursor_tree(r, vertical)
+	committed, ferr := frame_end(&r.ctx)
+	testing.expect(t, committed && ferr == nil, "split cursor frame committed")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "split cursor ack")
+	}
+}
+
+@(test)
+test_cursor_split_divider_resize :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	split_cursor_frame(t, r, false)
+	div := split_divider_rect(&r.ctx, &r.ctx.nodes[find_id(&r.ctx, "split")])
+	dx, dy := center_of(div)
+	move_to(t, r, dx, dy)
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "horizontal divider hover is col-resize")
+	bx, by := point_of(t, r, "pane-btn")
+	move_to(t, r, bx, by)
+	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "button inside pane keeps hand, not resize")
+	lx, ly := point_of(t, r, "pane-lab")
+	move_to(t, r, lx, ly)
+	testing.expect(t, cursor_kind(&r.ctx) == .Default, "label inside pane is default, not resize")
+	move_to(t, r, dx, dy)
+	send_cursor(t, r, Event(Pointer_Down{x = dx, y = dy, button = 1, serial = 9}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "pressed divider is col-resize")
+	move_to(t, r, bx, by)
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "drag over pane button keeps col-resize")
+	move_to(t, r, 195, 195)
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "drag over blank keeps col-resize")
+	send_cursor(t, r, Event(Pointer_Up{x = 195, y = 195, button = 1, serial = 9}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Default, "release over blank is default")
+	r2 := rig_make(t)
+	defer rig_free(r2)
+	split_cursor_frame(t, r2, true)
+	div2 := split_divider_rect(&r2.ctx, &r2.ctx.nodes[find_id(&r2.ctx, "split")])
+	vx, vy := center_of(div2)
+	move_to(t, r2, vx, vy)
+	testing.expect(t, cursor_kind(&r2.ctx) == .Row_Resize, "vertical divider hover is row-resize")
+	bx2, by2 := point_of(t, r2, "pane-btn")
+	move_to(t, r2, bx2, by2)
+	testing.expect(t, cursor_kind(&r2.ctx) == .Pointer, "button inside vertical pane keeps hand")
+	move_to(t, r2, vx, vy)
+	send_cursor(t, r2, Event(Pointer_Down{x = vx, y = vy, button = 1, serial = 10}))
+	testing.expect(t, cursor_kind(&r2.ctx) == .Row_Resize, "pressed vertical divider is row-resize")
+	move_to(t, r2, bx2, by2)
+	testing.expect(t, cursor_kind(&r2.ctx) == .Row_Resize, "vertical drag over pane button keeps row-resize")
+	send_cursor(t, r2, Event(Pointer_Up{x = bx2, y = by2, button = 1, serial = 10}))
+	testing.expect(t, cursor_kind(&r2.ctx) == .Pointer, "release over pane button restores hand")
+}
+
 @(test)
 test_cursor_scroll_under_stationary_pointer :: proc(t: ^testing.T) {
 	r := rig_make(t)

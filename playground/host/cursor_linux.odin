@@ -10,7 +10,7 @@ import "onaz:wayland"
 // the surface and its pools already exist.
 
 CURSOR_SIZE :: 32
-CURSOR_FALLBACK_COUNT :: 12
+CURSOR_FALLBACK_COUNT :: 14
 
 fallback_shape :: proc(slot: int) -> u32 {
 	switch slot {
@@ -36,6 +36,10 @@ fallback_shape :: proc(slot: int) -> u32 {
 		return SHAPE_SE_RESIZE
 	case 11:
 		return SHAPE_SW_RESIZE
+	case 12:
+		return SHAPE_COL_RESIZE
+	case 13:
+		return SHAPE_ROW_RESIZE
 	case:
 		return SHAPE_DEFAULT
 	}
@@ -77,6 +81,10 @@ fallback_slot :: proc(shape: u32) -> int {
 		return 10
 	case SHAPE_SW_RESIZE:
 		return 11
+	case SHAPE_COL_RESIZE:
+		return 12
+	case SHAPE_ROW_RESIZE:
+		return 13
 	case:
 		return 0
 	}

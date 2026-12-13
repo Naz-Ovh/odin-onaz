@@ -43,6 +43,12 @@ seg_in :: proc(x, y, ax, ay, bx, by: i32, half_width: f32) -> bool {
 
 @(private, require_results)
 resize_inside :: proc(shape: u32, x, y: i32) -> bool {
+	if shape == SHAPE_COL_RESIZE {
+		return resize_inside(SHAPE_E_RESIZE, x, y) || resize_inside(SHAPE_W_RESIZE, x, y)
+	}
+	if shape == SHAPE_ROW_RESIZE {
+		return resize_inside(SHAPE_N_RESIZE, x, y) || resize_inside(SHAPE_S_RESIZE, x, y)
+	}
 	dx: f32 = 0
 	dy: f32 = 0
 	switch shape {
@@ -108,7 +114,8 @@ cursor_inside :: proc(shape: u32, x, y: i32) -> bool {
 			   tri_in(x, y, 16, 2, 11, 9, 21, 9) || tri_in(x, y, 16, 30, 11, 23, 21, 23) ||
 			   tri_in(x, y, 2, 16, 9, 11, 9, 21) || tri_in(x, y, 30, 16, 23, 11, 23, 21)
 	case SHAPE_N_RESIZE, SHAPE_S_RESIZE, SHAPE_E_RESIZE, SHAPE_W_RESIZE,
-		 SHAPE_NE_RESIZE, SHAPE_NW_RESIZE, SHAPE_SE_RESIZE, SHAPE_SW_RESIZE:
+		 SHAPE_NE_RESIZE, SHAPE_NW_RESIZE, SHAPE_SE_RESIZE, SHAPE_SW_RESIZE,
+		 SHAPE_COL_RESIZE, SHAPE_ROW_RESIZE:
 		return resize_inside(shape, x, y)
 	case:
 		return tri_in(x, y, 4, 2, 4, 14, 14, 2) || seg_in(x, y, 8, 8, 22, 22, 2.8)

@@ -229,10 +229,10 @@ test_v1_split_drag :: proc(t: ^testing.T) {
 	_, derr := dispatch(&r.ctx, Event(Pointer_Down{x = dx, y = dy, button = 1, serial = 3}))
 	testing.expect(t, derr == nil, "split press dispatch")
 	testing.expect(t, r.ctx.capture_idx == idx && r.ctx.nodes[idx].pressed, "divider press captures split")
-	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "captured split keeps pointer cursor")
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "captured split keeps col-resize cursor")
 	// Drag to x=rect.x+60: ratio (60-3)/178 ~= 0.32.
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = rect.x + 60, y = dy, buttons = 1}))
-	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "dragging split keeps pointer cursor off-handle")
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "dragging split keeps col-resize cursor off-handle")
 	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = rect.x + 60, y = dy, button = 1, serial = 3}))
 	ts_split_frame(t, r, &st)
 	testing.expect(t, st.ratio_changed, "drag reports ratio change")
@@ -242,11 +242,39 @@ test_v1_split_drag :: proc(t: ^testing.T) {
 	testing.expect(t, !st.ratio_changed, "adopted ratio does not refire")
 	left := r.ctx.nodes[find_id(&r.ctx, "left")]
 	testing.expect(t, left.c_rect.w == 57, "committed first pane follows dragged ratio")
-	// Hovering the divider (no capture) shows pointer cursor.
+	// Hovering the divider (no capture) shows the resize cursor.
 	div2 := split_divider_rect(&r.ctx, &r.ctx.nodes[idx])
 	hx, hy := center_of(div2)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = hx, y = hy}))
-	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "divider hover gives pointer cursor")
+	testing.expect(t, cursor_kind(&r.ctx) == .Col_Resize, "divider hover gives col-resize cursor")
+	// Inside a pane the child cursor shows, not resize.
+	lx, ly := center_of(r.ctx.nodes[find_id(&r.ctx, "left")].c_rect)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = lx, y = ly}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Default, "inside pane gives child cursor, not resize")
+}
+
+@(test)
+test_v1_split_cursor_vertical_resize :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	st: TS_State
+	st.ratio = 0.5
+	st.vertical = true
+	ts_split_frame(t, r, &st)
+	idx := find_id(&r.ctx, "split")
+	div := split_divider_rect(&r.ctx, &r.ctx.nodes[idx])
+	dx, dy := center_of(div)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = dx, y = dy}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Row_Resize, "vertical divider hover gives row-resize cursor")
+	lx, ly := center_of(r.ctx.nodes[find_id(&r.ctx, "left")].c_rect)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = lx, y = ly}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Default, "inside vertical pane gives child cursor, not resize")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = dx, y = dy}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = dx, y = dy, button = 1, serial = 4}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Row_Resize, "pressed vertical divider is row-resize")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = dx, y = div.y - 20, buttons = 1}))
+	testing.expect(t, cursor_kind(&r.ctx) == .Row_Resize, "dragging vertical divider keeps row-resize off-handle")
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = dx, y = div.y - 20, button = 1, serial = 4}))
 }
 
 @(test)

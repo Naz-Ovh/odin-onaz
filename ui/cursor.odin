@@ -10,22 +10,43 @@ Cursor_Kind :: enum {
 	Default,
 	Pointer,
 	Text,
+	Col_Resize,
+	Row_Resize,
 }
 
 // cursor_for_kind maps a committed node kind to cursor intent:
 // buttons and checkboxes take the hand, text fields the I-beam,
-// everything else (labels, containers, progress, scroll areas and
-// their thumbs) the default arrow.
+// a split pane is handled by cursor_for_node (resize on its
+// divider only), everything else (labels, containers, progress,
+// scroll areas and their thumbs) the default arrow.
 cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button:
+	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button:
 		return .Pointer
 	case .Text_Field:
 		return .Text
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image:
 		return .Default
 	}
 	return .Default
+}
+
+// cursor_for_node maps one committed node at (x, y) to cursor
+// intent. A split pane reports resize only on its divider strip
+// (or anywhere while captured, for the whole drag): Col_Resize
+// for a horizontal split, Row_Resize for a vertical one. A hit
+// inside a pane is the pane child itself, so the child cursor
+// shows there; a split hit off its divider (e.g. over a pane
+// child that cannot hit) is Default, never resize.
+cursor_for_node :: proc(ctx: ^Context, idx: i32, x: i32, y: i32, captured: bool) -> Cursor_Kind {
+	n := &ctx.nodes[idx]
+	if n.kind == .Split_Pane {
+		if captured || rect_contains(split_divider_rect(ctx, n), x, y) {
+			return .Row_Resize if n.c_vertical else .Col_Resize
+		}
+		return .Default
+	}
+	return cursor_for_kind(n.kind)
 }
 
 // capture_node returns the captured node index when a live,
@@ -61,7 +82,7 @@ cursor_kind :: proc(ctx: ^Context) -> Cursor_Kind {
 		return .Default
 	}
 	if cap := capture_node(ctx); cap >= 0 {
-		return cursor_for_kind(ctx.nodes[cap].kind)
+		return cursor_for_node(ctx, cap, ctx.ptr_x, ctx.ptr_y, true)
 	}
 	if !ctx.ptr_valid {
 		return .Default
@@ -70,5 +91,5 @@ cursor_kind :: proc(ctx: ^Context) -> Cursor_Kind {
 	if hit < 0 {
 		return .Default
 	}
-	return cursor_for_kind(ctx.nodes[hit].kind)
+	return cursor_for_node(ctx, hit, ctx.ptr_x, ctx.ptr_y, false)
 }

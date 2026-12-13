@@ -43,6 +43,10 @@ test_cursor_dedupe_and_reentry :: proc(t: ^testing.T) {
 	testing.expect_value(t, fallback_slot(SHAPE_POINTER), 1)
 	testing.expect_value(t, fallback_slot(SHAPE_DEFAULT), 0)
 	testing.expect_value(t, fallback_slot(SHAPE_NW_RESIZE), 9)
+	testing.expect_value(t, fallback_slot(SHAPE_COL_RESIZE), 12)
+	testing.expect_value(t, fallback_slot(SHAPE_ROW_RESIZE), 13)
+	testing.expect_value(t, fallback_shape(12), u32(SHAPE_COL_RESIZE))
+	testing.expect_value(t, fallback_shape(13), u32(SHAPE_ROW_RESIZE))
 	_, is_kind := any(h.cursor_want).(ui.Cursor_Kind)
 	_ = is_kind
 }

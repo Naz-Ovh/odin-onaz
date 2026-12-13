@@ -222,11 +222,14 @@ before `frame_begin` so the whole surface is repainted.
 
 ## Cursor
 
-`cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text`)
+`cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text` /
+`Col_Resize` / `Row_Resize`)
 reports the cursor intent for the tracked pointer against the
 committed tree, so the host can set its OS cursor shape (hand for
-buttons/checkboxes/toggles/radios/sliders/tabs/split divider/icon
-buttons, I-beam for text fields,
+buttons/checkboxes/toggles/radios/sliders/tabs/icon buttons,
+`Col_Resize` over a horizontal `split_pane` divider and
+`Row_Resize` over a vertical one's divider — hover or capture
+drag, never inside the panes — I-beam for text fields,
 default arrow for everything else, separators/spacers included). It reuses the one committed hit-test — no second
 region list: an eligible capture wins for the whole drag, otherwise
 the hit node at the last tracked position decides, which covers

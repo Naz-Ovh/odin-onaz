@@ -203,6 +203,8 @@ SHAPE_S_RESIZE :: 22
 SHAPE_SE_RESIZE :: 23
 SHAPE_SW_RESIZE :: 24
 SHAPE_W_RESIZE :: 25
+SHAPE_COL_RESIZE :: 30
+SHAPE_ROW_RESIZE :: 31
 
 native_shape_for_kind :: proc(kind: ui.Cursor_Kind) -> u32 {
 	switch kind {
@@ -212,6 +214,10 @@ native_shape_for_kind :: proc(kind: ui.Cursor_Kind) -> u32 {
 		return SHAPE_POINTER
 	case .Text:
 		return SHAPE_TEXT
+	case .Col_Resize:
+		return SHAPE_COL_RESIZE
+	case .Row_Resize:
+		return SHAPE_ROW_RESIZE
 	}
 	return SHAPE_DEFAULT
 }
