@@ -33,6 +33,8 @@ test_zero_handle_rejected :: proc(t: ^testing.T) {
 	testing.expect(t, window_start_move(p, 0, 7) == Error(Platform_Error.Bad_Handle), "start_move zero handle")
 	testing.expect(t, window_start_resize(p, 0, 7, {.Left}) == Error(Platform_Error.Bad_Handle), "start_resize zero handle")
 	testing.expect(t, window_request_frame(p, 0) == Error(Platform_Error.Bad_Handle), "request_frame zero handle")
+	testing.expect(t, window_set_fullscreen(p, 0, true) == Error(Platform_Error.Bad_Handle), "set_fullscreen zero handle")
+	testing.expect(t, window_set_text_input(p, 0, true) == Error(Platform_Error.Bad_Handle), "set_text_input zero handle")
 	_, cerr := clipboard_get(p, 0, scratch[:])
 	testing.expect(t, cerr == Error(Platform_Error.Bad_Handle), "clipboard_get zero handle")
 	testing.expect(t, clipboard_set(p, 0, "x") == Error(Platform_Error.Bad_Handle), "clipboard_set zero handle")

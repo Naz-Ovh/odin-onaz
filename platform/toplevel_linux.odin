@@ -85,6 +85,30 @@ send_toggle_maximize :: proc(b: ^Linux_Backend, w: ^Linux_Window) -> bool {
 	return send_toplevel_message(b, &m)
 }
 
+@(private)
+build_fullscreen_message :: proc(m: ^wayland.Message, toplevel: u32, on: bool, output: u32) {
+	if on {
+		wayland.message_begin(m, toplevel, XDG_TOPLEVEL_REQUEST_SET_FULLSCREEN)
+		wayland.put_object(m, output)
+	} else {
+		wayland.message_begin(m, toplevel, XDG_TOPLEVEL_REQUEST_UNSET_FULLSCREEN)
+	}
+}
+
+// send_fullscreen asks the compositor to fullscreen (on the
+// window's current output, or the compositor's choice when it
+// has none) or to leave fullscreen. The state change itself
+// arrives back through configure.
+@(private, require_results)
+send_fullscreen :: proc(b: ^Linux_Backend, w: ^Linux_Window, on: bool) -> bool {
+	if w == nil || !w.occupied || w.closed || w.toplevel == 0 {
+		return false
+	}
+	m: wayland.Message
+	build_fullscreen_message(&m, w.toplevel, on, w.output_obj)
+	return send_toplevel_message(b, &m)
+}
+
 @(private, require_results)
 double_click_at :: proc(w: ^Linux_Window, time_ms: u32, x, y: i32) -> bool {
 	if !w.has_last_click {
@@ -250,13 +274,16 @@ configure_toplevel :: proc(b: ^Linux_Backend, w: ^Linux_Window, ev: ^wayland.Eve
 		return false
 	}
 	maximized := false
+	fullscreen := false
 	minimized := false
 	for i in 0 ..< len(states) / 4 {
 		state := u32(states[i * 4]) | u32(states[i * 4 + 1]) << 8 | u32(states[i * 4 + 2]) << 16 | u32(states[i * 4 + 3]) << 24
-		// xdg states: 1 maximized, 2 fullscreen (reported as
-		// maximized, as the playground host did), 4 minimized.
-		if state == 1 || state == 2 {
+		// xdg states: 1 maximized, 2 fullscreen, 4 minimized.
+		if state == 1 {
 			maximized = true
+		}
+		if state == 2 {
+			fullscreen = true
 		}
 		if state == 4 {
 			minimized = true
@@ -264,6 +291,10 @@ configure_toplevel :: proc(b: ^Linux_Backend, w: ^Linux_Window, ev: ^wayland.Eve
 	}
 	if w.maximized != maximized {
 		w.maximized = maximized
+		w.frame_wanted = true
+	}
+	if w.fullscreen != fullscreen {
+		w.fullscreen = fullscreen
 		w.frame_wanted = true
 	}
 	if w.minimized != minimized {
@@ -324,6 +355,12 @@ handle_surface_wire :: proc(b: ^Linux_Backend, idx: int, ev: ^wayland.Event) -> 
 		_, fatal := complete_pending(b, w)
 		return !fatal
 	}
+	if ev.object == w.surface && ev.opcode == WL_SURFACE_EVENT_ENTER {
+		return surface_output_enter(b, w, ev)
+	}
+	if ev.object == w.surface && ev.opcode == WL_SURFACE_EVENT_LEAVE {
+		return surface_output_leave(b, w, ev)
+	}
 	if w.decoration != 0 && ev.object == w.decoration && ev.opcode == ZXDG_TOPLEVEL_DECORATION_V1_EVENT_CONFIGURE {
 		mode, ok := arg_uint(ev)
 		if !ok {
@@ -340,7 +377,12 @@ handle_surface_wire :: proc(b: ^Linux_Backend, idx: int, ev: ^wayland.Event) -> 
 		if !ok {
 			return false
 		}
-		return note_preferred_scale(b, w, scale)
+		if scale == 0 || scale > 120 * 16 {
+			return true
+		}
+		w.fractional_scale = scale
+		w.fractional_seen = true
+		return refresh_window_scale(b, w)
 	}
 	if ev.object == w.surface && ev.opcode == WL_SURFACE_EVENT_PREFERRED_BUFFER_SCALE && w.fractional == 0 {
 		scale, ok := arg_int(ev)
@@ -348,7 +390,9 @@ handle_surface_wire :: proc(b: ^Linux_Backend, idx: int, ev: ^wayland.Event) -> 
 			return false
 		}
 		if scale > 0 && scale <= 16 {
-			return note_preferred_scale(b, w, u32(scale) * 120)
+			w.pref_scale = u32(scale) * 120
+			w.pref_seen = true
+			return refresh_window_scale(b, w)
 		}
 		return true
 	}
@@ -377,6 +421,13 @@ handle_wire_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 			return false
 		}
 		return bind_global(b, g)
+	}
+	if b.registry != 0 && ev.object == b.registry && ev.opcode == wayland.REGISTRY_GLOBAL_REMOVE {
+		name, ok := arg_uint(ev)
+		if !ok {
+			return false
+		}
+		return output_remove_by_name(b, name)
 	}
 	if b.wm_base != 0 && ev.object == b.wm_base && ev.opcode == XDG_WM_BASE_EVENT_PING {
 		serial, ok := arg_uint(ev)
@@ -409,6 +460,18 @@ handle_wire_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	}
 	if pidx := popup_idx_for_object(b, ev.object); pidx >= 0 {
 		return popup_event(b, pidx, ev)
+	}
+	if b.text_input != 0 && ev.object == b.text_input {
+		return ime_event(b, ev)
+	}
+	if b.touch != 0 && ev.object == b.touch {
+		return touch_event(b, ev)
+	}
+	if (b.gesture_swipe != 0 && ev.object == b.gesture_swipe) || (b.gesture_pinch != 0 && ev.object == b.gesture_pinch) {
+		return gesture_event(b, ev)
+	}
+	if oidx := output_idx_for_object(b, ev.object); oidx >= 0 {
+		return output_event(b, &b.outputs[oidx], ev)
 	}
 	// Buffer releases (opcode 0) share their opcode with the
 	// configure events, so only a real pool buffer object is a

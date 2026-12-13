@@ -33,6 +33,8 @@ test_linux_validation_and_stale_handle :: proc(t: ^testing.T) {
 	testing.expect(t, clipboard_set(p, h, "x") == Error(Platform_Error.Bad_Handle), "clipboard_set stale handle")
 	_, ierr := window_info(p, h)
 	testing.expect(t, ierr == Error(Platform_Error.Bad_Handle), "info stale handle")
+	testing.expect(t, window_set_fullscreen(p, h, true) == Error(Platform_Error.Bad_Handle), "set_fullscreen stale handle")
+	testing.expect(t, window_set_text_input(p, h, true) == Error(Platform_Error.Bad_Handle), "set_text_input stale handle")
 	testing.expect(t, window_set_title(p, h, "y") == Error(Platform_Error.Bad_Handle), "set_title stale handle")
 	_, werr := wait_events(p, 0)
 	testing.expect(t, werr == Error(Platform_Error.Unsupported), "wait_events unconnected")
@@ -186,4 +188,92 @@ test_linux_window_compositor_smoke :: proc(t: ^testing.T) {
 	window_close(p, h)
 	_, serr := window_info(p, h)
 	testing.expect(t, serr == Error(Platform_Error.Bad_Handle), "closed handle is stale")
+}
+
+// Two-toplevel live smoke (A5): both windows configure and
+// present independently in one Platform; fullscreen toggles on
+// one without disturbing the other; text-input enable is
+// accepted or Unsupported depending on the compositor manager.
+// Skips cleanly without a compositor, like the smoke above.
+@(test)
+test_linux_two_windows_compositor_smoke :: proc(t: ^testing.T) {
+	if _, found := os.lookup_env("WAYLAND_DISPLAY", context.temp_allocator); !found {
+		return
+	}
+	p, err := platform_init()
+	testing.expect(t, err == nil && p != nil, "platform_init")
+	defer platform_destroy(p)
+	h1, oerr1 := window_open(p, "onaz two windows 1", 320, 240, {titlebar = .Custom, resizable = true, min_w = 160, min_h = 120})
+	testing.expect(t, oerr1 == nil && h1 != 0, "first window_open")
+	if oerr1 != nil {
+		return
+	}
+	defer window_close(p, h1)
+	h2, oerr2 := window_open(p, "onaz two windows 2", 300, 200, {titlebar = .Custom, resizable = true, min_w = 160, min_h = 100})
+	testing.expect(t, oerr2 == nil && h2 != 0, "second window_open")
+	if oerr2 != nil {
+		return
+	}
+	defer window_close(p, h2)
+	testing.expect(t, h1 != h2, "distinct handles")
+
+	pw1, ph1, pw2, ph2: i32
+	got1, got2 := false, false
+	for attempt in 0 ..< 50 {
+		_ = attempt
+		if got1 && got2 {
+			break
+		}
+		batch, werr := wait_events(p, 100)
+		testing.expect(t, werr == nil, "wait_events for configures")
+		for ev in batch {
+			if cfg, is_cfg := ev.(Configure); is_cfg {
+				if cfg.window == h1 {
+					pw1, ph1 = cfg.physical_w, cfg.physical_h
+					got1 = true
+				}
+				if cfg.window == h2 {
+					pw2, ph2 = cfg.physical_w, cfg.physical_h
+					got2 = true
+				}
+			}
+		}
+	}
+	testing.expect(t, got1 && pw1 > 0 && ph1 > 0, "first Configure arrives")
+	testing.expect(t, got2 && pw2 > 0 && ph2 > 0, "second Configure arrives")
+
+	pixels1 := make([]u32, int(pw1) * int(ph1), context.allocator)
+	defer delete(pixels1)
+	for i in 0 ..< len(pixels1) {
+		pixels1[i] = 0xff224466
+	}
+	buf1 := Pixel_Buffer{pixels = pixels1, width = pw1, height = ph1, stride = pw1}
+	testing.expect(t, window_present(p, h1, buf1, nil) == nil, "present first window")
+
+	pixels2 := make([]u32, int(pw2) * int(ph2), context.allocator)
+	defer delete(pixels2)
+	for i in 0 ..< len(pixels2) {
+		pixels2[i] = 0xff446622
+	}
+	buf2 := Pixel_Buffer{pixels = pixels2, width = pw2, height = ph2, stride = pw2}
+	testing.expect(t, window_present(p, h2, buf2, nil) == nil, "present second window")
+
+	testing.expect(t, window_set_fullscreen(p, h1, true) == nil, "set_fullscreen on")
+	testing.expect(t, window_set_fullscreen(p, h1, false) == nil, "set_fullscreen off")
+
+	terr := window_set_text_input(p, h2, true)
+	testing.expect(t, terr == nil || terr == Error(Platform_Error.Unsupported), "set_text_input accepted or Unsupported")
+	if terr == nil {
+		testing.expect(t, window_set_text_input(p, h2, false) == nil, "set_text_input off")
+	}
+
+	info2, ierr2 := window_info(p, h2)
+	testing.expect(t, ierr2 == nil && info2.physical_w == pw2 && info2.physical_h == ph2, "second window info stable")
+
+	window_close(p, h1)
+	window_close(p, h2)
+	_, serr1 := window_info(p, h1)
+	testing.expect(t, serr1 == Error(Platform_Error.Bad_Handle), "first handle stale after close")
+	_, serr2 := window_info(p, h2)
+	testing.expect(t, serr2 == Error(Platform_Error.Bad_Handle), "second handle stale after close")
 }

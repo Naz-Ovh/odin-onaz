@@ -192,6 +192,16 @@ window_toggle_maximize :: proc(p: ^Platform, h: Window_Handle) -> Error {
 	return Platform_Error.Unsupported
 }
 
+// window_set_fullscreen always fails Unsupported on the stub.
+@(require_results)
+window_set_fullscreen :: proc(p: ^Platform, h: Window_Handle, on: bool) -> Error {
+	_ = on
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	return Platform_Error.Unsupported
+}
+
 // window_set_cursor always fails Unsupported on the stub.
 @(require_results)
 window_set_cursor :: proc(p: ^Platform, h: Window_Handle, kind: Cursor_Kind) -> Error {
@@ -225,6 +235,18 @@ window_set_ime_area :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Error
 		return err
 	}
 	if err := check_rect(rect); err != nil {
+		return err
+	}
+	return Platform_Error.Unsupported
+}
+
+// window_set_text_input always fails Unsupported on the stub.
+// enabled selects IME (text-input-v3 on Linux) while the window
+// holds text focus.
+@(require_results)
+window_set_text_input :: proc(p: ^Platform, h: Window_Handle, enabled: bool) -> Error {
+	_ = enabled
+	if err := check_window(p, h); err != nil {
 		return err
 	}
 	return Platform_Error.Unsupported

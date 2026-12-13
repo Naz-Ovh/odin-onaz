@@ -16,8 +16,10 @@ import "onaz:platform/linux/xkb"
 // conversions), pools_linux.odin (shm buffers+present),
 // input_linux.odin (queue, pointer, keyboard, repeat),
 // toplevel_linux.odin (configure/scale/decoration wire),
-// cursor_linux.odin + cursor_draw_linux.odin (cursor shapes), and
-// events_linux.odin (wait_events/wake loop).
+// outputs_linux.odin (wl_output tracking/scale precedence),
+// ime_linux.odin (text-input-v3) and touch_linux.odin (touch +
+// pointer gestures), cursor_linux.odin + cursor_draw_linux.odin
+// (cursor shapes), and events_linux.odin (wait_events/wake).
 
 MAX_WINDOWS :: 8
 MIN_WIDTH :: 640
@@ -59,6 +61,38 @@ Linux_Backend :: struct {
 	keyboard:           u32,
 	data_manager:       u32,
 	data_device:        u32,
+	outputs:             [MAX_OUTPUTS]Output_Entry,
+	text_input_manager:  u32,
+	pointer_gestures:    u32,
+	text_input:          u32,
+	ti_window:           int,
+	ti_commit_count:     u32,
+	ti_last_done_serial: u32,
+	ti_serial_mismatches: int,
+	ti_dropped_deletes:  int,
+	ti_dropped_bytes:    int,
+	ti_preedit_buf:      [IME_TEXT_CAP]byte,
+	ti_preedit_len:      int,
+	ti_preedit_cb:       i32,
+	ti_preedit_ce:       i32,
+	ti_preedit_pending:  bool,
+	ti_commit_buf:       [IME_TEXT_CAP]byte,
+	ti_commit_len:       int,
+	ti_delete_before:    u32,
+	ti_delete_after:     u32,
+	ti_applied_preedit:  bool,
+	touch:               u32,
+	touch_id:            i32,
+	touch_active:        bool,
+	touch_window:        int,
+	touch_serial:        u32,
+	touch_gesture:       bool,
+	gesture_swipe:       u32,
+	gesture_pinch:       u32,
+	swipe_window:        int,
+	swipe_active:        bool,
+	pinch_window:        int,
+	pinch_active:        bool,
 	last_serial:         u32,
 	offers:             [DATA_OFFER_SLOTS]Data_Offer,
 	selection_offer:     u32,
@@ -176,6 +210,14 @@ Linux_Window :: struct {
 	last_logical_w:     i32,
 	last_logical_h:     i32,
 	last_scale:         u32,
+	output_obj:         u32,
+	fractional_seen:    bool,
+	fractional_scale:   u32,
+	pref_seen:          bool,
+	pref_scale:         u32,
+	fullscreen:         bool,
+	want_text_input:    bool,
+	ime_active:         bool,
 }
 
 @(private, require_results)
@@ -287,6 +329,23 @@ close_connection :: proc(b: ^Linux_Backend) {
 	destroy_cursor_buffers(b)
 	destroy_cursor_device(b)
 	if b.conn.open {
+		if b.text_input != 0 {
+			_ = request_empty(b, b.text_input, wayland.ZWP_TEXT_INPUT_V3_REQUEST_DESTROY)
+		}
+		if b.gesture_swipe != 0 {
+			_ = request_empty(b, b.gesture_swipe, wayland.ZWP_POINTER_GESTURE_SWIPE_V1_REQUEST_DESTROY)
+		}
+		if b.gesture_pinch != 0 {
+			_ = request_empty(b, b.gesture_pinch, wayland.ZWP_POINTER_GESTURE_PINCH_V1_REQUEST_DESTROY)
+		}
+		if b.touch != 0 && b.seat_version >= 3 {
+			_ = request_empty(b, b.touch, wayland.WL_TOUCH_REQUEST_RELEASE)
+		}
+		for i in 0 ..< MAX_OUTPUTS {
+			if b.outputs[i].occupied && b.outputs[i].version >= 3 {
+				_ = request_empty(b, b.outputs[i].object, wayland.WL_OUTPUT_REQUEST_RELEASE)
+			}
+		}
 		if b.pointer != 0 && b.seat_version >= 3 {
 			_ = request_empty(b, b.pointer, WL_POINTER_REQUEST_RELEASE)
 		}
@@ -342,6 +401,25 @@ close_connection :: proc(b: ^Linux_Backend) {
 	b.seat_caps = 0
 	b.pointer = 0
 	b.keyboard = 0
+	b.touch = 0
+	b.text_input = 0
+	b.text_input_manager = 0
+	b.pointer_gestures = 0
+	b.gesture_swipe = 0
+	b.gesture_pinch = 0
+	b.ti_window = -1
+	b.touch_window = -1
+	b.swipe_window = -1
+	b.pinch_window = -1
+	b.ti_commit_count = 0
+	b.ti_last_done_serial = 0
+	b.ti_serial_mismatches = 0
+	b.ti_dropped_deletes = 0
+	b.ti_dropped_bytes = 0
+	for i in 0 ..< MAX_OUTPUTS {
+		b.outputs[i] = {}
+	}
+	reset_ti_pending(b)
 	b.cursor_device = 0
 	b.pointer_focus = -1
 	b.keyboard_focus = -1
@@ -399,6 +477,10 @@ platform_init :: proc(allocator := context.allocator) -> (^Platform, Error) {
 	b.keyboard_focus = -1
 	b.drop_window = -1
 	b.repeat_window = -1
+	b.ti_window = -1
+	b.touch_window = -1
+	b.swipe_window = -1
+	b.pinch_window = -1
 	b.repeat_rate = 25
 	b.repeat_delay = 600
 	for i in 0 ..< MAX_WINDOWS {
@@ -551,6 +633,9 @@ window_info :: proc(p: ^Platform, h: Window_Handle) -> (Window_Info, Error) {
 	}
 	if w.minimized {
 		info.state += {.Minimized}
+	}
+	if w.fullscreen {
+		info.state += {.Fullscreen}
 	}
 	info.custom_titlebar = window_custom_titlebar(w)
 	info.focused = w.kbd_focused

@@ -28,11 +28,14 @@ WL_SURFACE_REQUEST_FRAME :: 3
 WL_SURFACE_REQUEST_COMMIT :: 6
 WL_SURFACE_REQUEST_SET_BUFFER_SCALE :: 8
 WL_SURFACE_REQUEST_DAMAGE_BUFFER :: 9
+WL_SURFACE_EVENT_ENTER :: 0
+WL_SURFACE_EVENT_LEAVE :: 1
 WL_SURFACE_EVENT_PREFERRED_BUFFER_SCALE :: 2
 
 WL_SEAT_INTERFACE :: "wl_seat"
 WL_SEAT_REQUEST_GET_POINTER :: 0
 WL_SEAT_REQUEST_GET_KEYBOARD :: 1
+WL_SEAT_REQUEST_GET_TOUCH :: 2
 WL_SEAT_REQUEST_RELEASE :: 3
 WL_SEAT_EVENT_CAPABILITIES :: 0
 
@@ -71,6 +74,8 @@ XDG_TOPLEVEL_REQUEST_SET_MAX_SIZE :: 7
 XDG_TOPLEVEL_REQUEST_SET_MAXIMIZED :: 9
 XDG_TOPLEVEL_REQUEST_UNSET_MAXIMIZED :: 10
 XDG_TOPLEVEL_REQUEST_SET_MINIMIZED :: 13
+XDG_TOPLEVEL_REQUEST_SET_FULLSCREEN :: 11
+XDG_TOPLEVEL_REQUEST_UNSET_FULLSCREEN :: 12
 XDG_TOPLEVEL_REQUEST_MOVE :: 5
 XDG_TOPLEVEL_REQUEST_RESIZE :: 6
 XDG_TOPLEVEL_REQUEST_SET_MIN_SIZE :: 8
@@ -111,6 +116,7 @@ WL_POINTER_REQUEST_SET_CURSOR :: 0
 SHM_FORMAT_ARGB8888 :: 0
 SEAT_CAPABILITY_POINTER :: 1
 SEAT_CAPABILITY_KEYBOARD :: 2
+SEAT_CAPABILITY_TOUCH :: 4
 KEYMAP_FORMAT_XKB_V1 :: 1
 INPUT_STATE_PRESSED :: 1
 POINTER_AXIS_VERTICAL :: 0
@@ -210,6 +216,9 @@ create_child :: proc(b: ^Linux_Backend, parent: u32, opcode: u16, arg: u32, has_
 
 @(private, require_results)
 bind_global :: proc(b: ^Linux_Backend, g: wayland.Global) -> bool {
+	if g.interface == wayland.WL_OUTPUT_INTERFACE {
+		return bind_output(b, g)
+	}
 	target: ^u32
 	version: u32
 	switch g.interface {
@@ -240,6 +249,12 @@ bind_global :: proc(b: ^Linux_Backend, g: wayland.Global) -> bool {
 	case WP_CURSOR_SHAPE_MANAGER_V1_INTERFACE:
 		target = &b.cursor_manager
 		version = 1
+	case wayland.ZWP_TEXT_INPUT_MANAGER_V3_INTERFACE:
+		target = &b.text_input_manager
+		version = 1
+	case wayland.ZWP_POINTER_GESTURES_V1_INTERFACE:
+		target = &b.pointer_gestures
+		version = 2
 	case:
 		return true
 	}
@@ -299,6 +314,15 @@ connect_and_bind_globals :: proc(b: ^Linux_Backend) -> bool {
 			} else if ev.object == b.registry && ev.opcode == wayland.REGISTRY_GLOBAL {
 				g, ge := wayland.read_global(&ev)
 				if ge != .None || !bind_global(b, g) {
+					return false
+				}
+			} else if ev.object == b.registry && ev.opcode == wayland.REGISTRY_GLOBAL_REMOVE {
+				name, nok := arg_uint(&ev)
+				if !nok || !output_remove_by_name(b, name) {
+					return false
+				}
+			} else if oidx := output_idx_for_object(b, ev.object); oidx >= 0 {
+				if !output_event(b, &b.outputs[oidx], &ev) {
 					return false
 				}
 			} else if ev.object == b.seat && ev.opcode == WL_SEAT_EVENT_CAPABILITIES {

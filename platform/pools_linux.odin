@@ -304,6 +304,9 @@ window_state_bits :: proc(w: ^Linux_Window) -> bit_set[Window_State] {
 	if w.minimized {
 		result += {.Minimized}
 	}
+	if w.fullscreen {
+		result += {.Fullscreen}
+	}
 	return result
 }
 

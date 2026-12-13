@@ -89,6 +89,9 @@ Windows_Window :: struct {
 	drag_rect: Rect,
 	drag_valid: bool,
 	ime_rect: Rect,
+	fullscreen: bool,
+	fs_saved_rect: win.RECT,
+	fs_saved_style: win.LONG_PTR,
 	char_state: Char_State,
 	held_count: i32,
 	mem_dc: win.HDC,
@@ -378,6 +381,9 @@ update_geometry_cache :: proc "contextless" (w: ^Windows_Window) -> bool {
 	}
 	if win.IsIconic(w.hwnd) != false {
 		new_state += {.Minimized}
+	}
+	if w.fullscreen {
+		new_state += {.Fullscreen}
 	}
 	changed := new_permille != w.scale_permille || new_state != w.state
 	w.scale_permille = new_permille

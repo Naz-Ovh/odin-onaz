@@ -72,6 +72,18 @@ update_capabilities :: proc(b: ^Linux_Backend, caps: u32) -> bool {
 		b.pointer = id
 	} else if caps & SEAT_CAPABILITY_POINTER == 0 && b.pointer != 0 {
 		destroy_cursor_device(b)
+		if b.gesture_swipe != 0 {
+			_ = request_empty(b, b.gesture_swipe, wayland.ZWP_POINTER_GESTURE_SWIPE_V1_REQUEST_DESTROY)
+			b.gesture_swipe = 0
+			b.swipe_active = false
+			b.swipe_window = -1
+		}
+		if b.gesture_pinch != 0 {
+			_ = request_empty(b, b.gesture_pinch, wayland.ZWP_POINTER_GESTURE_PINCH_V1_REQUEST_DESTROY)
+			b.gesture_pinch = 0
+			b.pinch_active = false
+			b.pinch_window = -1
+		}
 		if b.pointer_focus >= 0 {
 			w := &b.windows[b.pointer_focus]
 			was_inside := w.pointer_inside
@@ -94,6 +106,22 @@ update_capabilities :: proc(b: ^Linux_Backend, caps: u32) -> bool {
 			_ = request_empty(b, b.pointer, WL_POINTER_REQUEST_RELEASE)
 		}
 		b.pointer = 0
+	}
+	if caps & SEAT_CAPABILITY_TOUCH != 0 && b.touch == 0 {
+		id, ok := create_child(b, b.seat, WL_SEAT_REQUEST_GET_TOUCH, 0, false)
+		if !ok {
+			return false
+		}
+		b.touch = id
+	} else if caps & SEAT_CAPABILITY_TOUCH == 0 && b.touch != 0 {
+		touch_cancel_local(b)
+		if b.seat_version >= 3 {
+			_ = request_empty(b, b.touch, wayland.WL_TOUCH_REQUEST_RELEASE)
+		}
+		b.touch = 0
+	}
+	if !ensure_pointer_gestures(b) {
+		return false
 	}
 	if b.data_manager != 0 && b.data_device == 0 && !ensure_data_device(b) {
 		return false

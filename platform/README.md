@@ -113,7 +113,8 @@ and its texts/paths stay valid until the next call), `wake(p)`
 (any thread, coalescing), `window_request_frame`, setters
 (`window_set_title/size/min_size/max_size`, `window_minimize`,
 `window_toggle_maximize`, `window_set_cursor`,
-`window_set_drag_region`, `window_set_ime_area`),
+`window_set_drag_region`, `window_set_ime_area`,
+`window_set_fullscreen`, `window_set_text_input` (A5/A6)),
 `window_start_move`/`window_start_resize` (press
 `Button_Serial`), `clipboard_get`/`clipboard_set` (bounded
 text, see the Linux mapping), and `window_open_popup(p,
@@ -187,8 +188,53 @@ pixels per detent).
   the initial size is the `window_open` size). Fixed-size
   windows are `min == max` on both axes (toggle-maximize
   declines `Unsupported`). `window_set_ime_area` stores the
-  rect; IME events are never emitted in A2 (text-input-v3 is
-  A6). Clipboard and drag-and-drop arrive with A3 (below).
+  rect (and stages it as the IME cursor rectangle once IME is
+  active; A6 below). Clipboard and drag-and-drop arrive with A3 (below).
+
+IME (A6, `ime_linux.odin`): `window_set_text_input(p, h,
+  enabled)` records per-window IME want; the seat text-input
+  object (`zwp_text_input_manager_v3`, bound v1) is enabled for
+  the keyboard-focused window that wants it (enable + cursor
+  rectangle from `window_set_ime_area`, converted
+  physical->logical, + commit; disable + commit on leave/off).
+  `preedit_string`/`commit_string`/`delete_surrounding_text`
+  stage pending state and apply on `done` in protocol order as
+  `Ime_Preedit`/`Ime_Commit`; a `done` serial that differs from
+  the commit-request count still applies (per protocol) and is
+  counted. Surrounding text is never sent (the contract has no
+  surrounding-text API; the protocol makes it optional). While
+  IME is active on a window, plain typing emits `Key` without
+  text and no `Text_Input`. Contract gap:
+  `delete_surrounding_text` has no contract event, so deletions
+  are dropped on `done` and counted, never invented around.
+
+Outputs, fullscreen, several windows (A5, `outputs_linux.odin`):
+  up to 16 `wl_output`s are tracked (integer scale, name,
+  geometry x/y, current mode) with a per-window current output
+  from `wl_surface` enter/leave (and removal via registry
+  `global_remove`). Effective scale precedence: fractional
+  scale (`wp_fractional_scale`) when it has reported, else
+  `wl_surface.preferred_buffer_scale` (v6), else the current
+  output's scale; changes run the pending-scale path, emitting
+  `Scale_Changed` (or `Configure` on resize). `window_set_fullscreen(p, h, on)`
+  sends `xdg_toplevel.set_fullscreen` (carrying the current
+  output) / `unset_fullscreen`, and configure state 2 now
+  reports the new `Fullscreen` bit (A1-A4 folded it into
+  Maximized). Pointer/keyboard focus was already routed per
+  surface with per-window pools and frame callbacks; keyboard
+  enter additionally clears a stale focused flag and disables
+  the previous window's IME on a direct focus switch.
+
+Touch and gestures (A7, `touch_linux.odin`): the primary
+  `wl_touch` point maps to pointer events (down = `Pointer_Move`
+  then pressed `Pointer_Button{Left}` with the down serial,
+  motion = `Pointer_Move` with Left held, up/cancel = released
+  `Pointer_Button{Left}`; secondary points ignored; frame,
+  shape and orientation emit nothing). Touch follows the same
+  custom-titlebar drag/resize gestures as mouse.
+  `zwp_pointer_gestures_v1` swipe updates map to precise
+  `Pointer_Wheel`; pinch updates are parsed and ignored (no
+  zoom contract event); hold gestures are never created.
 
 Clipboard/drag-and-drop (A3, `clipboard_linux.odin`):
 `wl_data_device_manager` v3 bound when offered;
@@ -293,6 +339,10 @@ MsgWaitForMultipleObjectsEx, GetMessageTime, GetTickCount64).
   DragAcceptFiles/WM_DROPFILES to File_Drop, and CF_UNICODETEXT
   clipboard get/set plus Clipboard_Data on WM_CLIPBOARDUPDATE.
   IME events are not emitted yet (W4); the IME area is stored.
+  Fullscreen (A5) is a simple borderless monitor-sized window
+  (saved rect/style restored on unset, `Fullscreen` state bit
+  while on); `window_set_text_input` returns `Unsupported`
+  until W4 lands IMM/TSF.
 - Hosts build it with just playground button on Windows (the
   playground check-cross recipe type-checks it). Cross-building
   from Linux needs a Windows SDK root (-windows-sdk-root); without

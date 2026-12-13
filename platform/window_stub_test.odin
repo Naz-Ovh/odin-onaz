@@ -37,6 +37,8 @@ test_stub_returns_unsupported :: proc(t: ^testing.T) {
 	testing.expect(t, window_set_max_size(p, h, 0, 0) == Error(Platform_Error.Unsupported), "set_max_size stub")
 	testing.expect(t, window_minimize(p, h) == Error(Platform_Error.Unsupported), "minimize stub")
 	testing.expect(t, window_toggle_maximize(p, h) == Error(Platform_Error.Unsupported), "toggle_maximize stub")
+	testing.expect(t, window_set_fullscreen(p, h, true) == Error(Platform_Error.Unsupported), "set_fullscreen stub")
+	testing.expect(t, window_set_text_input(p, h, true) == Error(Platform_Error.Unsupported), "set_text_input stub")
 	testing.expect(t, window_set_cursor(p, h, .Text) == Error(Platform_Error.Unsupported), "set_cursor stub")
 	testing.expect(t, window_set_drag_region(p, h, {0, 0, 10, 10}) == Error(Platform_Error.Unsupported), "drag_region stub")
 	testing.expect(t, window_set_ime_area(p, h, {0, 0, 10, 10}) == Error(Platform_Error.Unsupported), "ime_area stub")

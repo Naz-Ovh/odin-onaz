@@ -214,6 +214,89 @@ window_set_drag_region :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Er
 	return nil
 }
 
+// window_set_fullscreen makes the window borderless and
+// monitor-sized (on), or restores the saved frame rect and
+// style (off). The placement is saved on the way in; WM_SIZE
+// delivers the new geometry as Configure with the Fullscreen
+// state bit set while fullscreen. Already in the wanted state
+// is a no-op success.
+@(require_results)
+window_set_fullscreen :: proc(p: ^Platform, h: Window_Handle, on: bool) -> Error {
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	b, idx, lerr := lookup_window(p, h)
+	if lerr != nil {
+		return lerr
+	}
+	w := &b.windows[idx]
+	if !hwnd_is_valid(w.hwnd) {
+		return Platform_Error.Os_Failed
+	}
+	if on {
+		if w.fullscreen {
+			return nil
+		}
+		mon := win.MonitorFromWindow(w.hwnd, .MONITOR_DEFAULTTONEAREST)
+		if cast(rawptr)mon == nil {
+			return Platform_Error.Os_Failed
+		}
+		mi: win.MONITORINFO
+		mi.cbSize = win.DWORD(size_of(win.MONITORINFO))
+		if win.GetMonitorInfoW(mon, &mi) == false {
+			return Platform_Error.Os_Failed
+		}
+		_ = win.GetWindowRect(w.hwnd, &w.fs_saved_rect)
+		w.fs_saved_style = win.GetWindowLongPtrW(w.hwnd, win.GWL_STYLE)
+		_ = win.SetWindowLongPtrW(w.hwnd, win.GWL_STYLE, win.LONG_PTR(win.WS_POPUP) | win.LONG_PTR(win.WS_VISIBLE))
+		rc := mi.rcMonitor
+		wdt := rc.right - rc.left
+		hgt := rc.bottom - rc.top
+		flags := win.UINT(win.SWP_FRAMECHANGED | win.SWP_NOOWNERZORDER | win.SWP_SHOWWINDOW)
+		if win.SetWindowPos(w.hwnd, {}, win.INT(rc.left), win.INT(rc.top), win.INT(wdt), win.INT(hgt), flags) == false {
+			_ = win.SetWindowLongPtrW(w.hwnd, win.GWL_STYLE, w.fs_saved_style)
+			return Platform_Error.Os_Failed
+		}
+		w.fullscreen = true
+		return nil
+	}
+	if !w.fullscreen {
+		return nil
+	}
+	_ = win.SetWindowLongPtrW(w.hwnd, win.GWL_STYLE, w.fs_saved_style)
+	rc := w.fs_saved_rect
+	wdt := rc.right - rc.left
+	hgt := rc.bottom - rc.top
+	if wdt <= 0 || hgt <= 0 {
+		wdt = w.phys_w
+		hgt = w.phys_h
+		rc.left = 0
+		rc.top = 0
+	}
+	flags := win.UINT(win.SWP_FRAMECHANGED | win.SWP_NOOWNERZORDER | win.SWP_SHOWWINDOW)
+	if win.SetWindowPos(w.hwnd, {}, win.INT(rc.left), win.INT(rc.top), win.INT(wdt), win.INT(hgt), flags) == false {
+		return Platform_Error.Os_Failed
+	}
+	w.fullscreen = false
+	return nil
+}
+
+// window_set_text_input is not implemented on Windows yet:
+// IME delivery is task W4 (IMM32/TSF). It validates and looks
+// the window up, then reports Unsupported; WM_CHAR text still
+// arrives as Text_Input.
+@(require_results)
+window_set_text_input :: proc(p: ^Platform, h: Window_Handle, enabled: bool) -> Error {
+	_ = enabled
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	if _, _, lerr := lookup_window(p, h); lerr != nil {
+		return lerr
+	}
+	return Platform_Error.Unsupported
+}
+
 // window_set_ime_area records the physical-pixel IME caret
 // area. IME event delivery is task W4; no IME events are
 // emitted yet and WM_CHAR text arrives as Text_Input.

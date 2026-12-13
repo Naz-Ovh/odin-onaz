@@ -219,6 +219,14 @@ build_batch :: proc(b: ^Linux_Backend) -> []Event {
 			t.text = scratch_copy(b, string(entry.text[:ntext]))
 			ev = Event(t)
 		}
+		if pre, is_pre := ev.(Ime_Preedit); is_pre && ntext > 0 {
+			pre.text = scratch_copy(b, string(entry.text[:ntext]))
+			ev = Event(pre)
+		}
+		if com, is_com := ev.(Ime_Commit); is_com && ntext > 0 {
+			com.text = scratch_copy(b, string(entry.text[:ntext]))
+			ev = Event(com)
+		}
 		if fd_ev, is_drop := ev.(File_Drop); is_drop && entry.path_count > 0 {
 			ndrop := min(entry.path_count, len(b.batch_paths))
 			for pi in 0 ..< ndrop {

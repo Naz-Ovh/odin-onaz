@@ -24,6 +24,14 @@ Import as `import "onaz:platform/linux/wayland"` with `-collection:onaz=packages
   opcodes (A3 clipboard/drag-and-drop wire facts).
 - `popup.odin` (portable): `xdg_positioner`/`xdg_popup` request,
   event and enum values (A4 popup wire facts).
+- `output.odin` (portable): `wl_output` request/event opcodes
+  (A5 output tracking wire facts).
+- `text_input.odin` (portable): `zwp_text_input_manager_v3` and
+  `zwp_text_input_v3` request/event opcodes (A6 IME wire facts).
+- `touch.odin` (portable): `wl_touch` request/event opcodes
+  (A7 touch wire facts).
+- `pointer_gestures.odin` (portable): `zwp_pointer_gestures_v1`
+  swipe/pinch/hold request and event opcodes (A7 gesture facts).
 
 On non-Linux targets `connection_stub.odin` fails cleanly with
 `Wayland_Error.No_Display`; the portable wire codec still works.

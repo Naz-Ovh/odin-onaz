@@ -186,6 +186,7 @@ Popup_Options :: struct {
 Window_State :: enum {
 	Maximized,
 	Minimized,
+	Fullscreen,
 }
 
 Window_Info :: struct {
@@ -491,7 +492,12 @@ Ime_Preedit :: struct {
 }
 
 // Ime_Commit is finished IME text, delivered instead of one
-// Text_Input per rune.
+// Text_Input per rune. There is deliberately no
+// delete-surrounding-text event: an IME delete request has no
+// contract representation, so backends drop it (the Linux
+// backend counts dropped deletions for debugging; see
+// ime_linux.odin). Apps that need surrounding-text edits must
+// treat a following preedit/commit as the new state.
 Ime_Commit :: struct {
 	window: Window_Handle,
 	text:   string,

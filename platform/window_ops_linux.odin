@@ -168,6 +168,30 @@ window_toggle_maximize :: proc(p: ^Platform, h: Window_Handle) -> Error {
 	return nil
 }
 
+// window_fullscreen asks the compositor to fullscreen the
+// window on its current output, or unset fullscreen. The
+// result arrives back as Configure carrying the new size and
+// the Fullscreen state bit. Popups have no toplevel to
+// fullscreen and report Unsupported.
+@(require_results)
+window_set_fullscreen :: proc(p: ^Platform, h: Window_Handle, on: bool) -> Error {
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	b, idx, lerr := lookup_window(p, h)
+	if lerr != nil {
+		return lerr
+	}
+	w := &b.windows[idx]
+	if w.toplevel == 0 {
+		return Platform_Error.Unsupported
+	}
+	if !send_fullscreen(b, w, on) {
+		return Platform_Error.Os_Failed
+	}
+	return nil
+}
+
 // window_set_cursor records the wanted cursor kind for the
 // window and applies it now when the pointer is inside it
 // (native cursor-shape where offered, drawn shm fallback
@@ -211,10 +235,9 @@ window_set_drag_region :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Er
 	return nil
 }
 
-// window_set_ime_area records the physical-pixel IME caret area.
-// IME delivery itself (text-input-v3, task A6) is not implemented
-// in A2, so no IME events are ever emitted; the area is retained
-// for that task.
+// window_set_ime_area records the physical-pixel IME caret area
+// and, when IME is active on the window, stages it as the
+// text-input cursor rectangle and commits (see ime_linux.odin).
 @(require_results)
 window_set_ime_area :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Error {
 	if err := check_window(p, h); err != nil {
@@ -229,6 +252,11 @@ window_set_ime_area :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Error
 	}
 	b := backend_of(p)
 	b.windows[idx].ime_rect = rect
+	if b.windows[idx].ime_active {
+		if !ime_send_cursor_rectangle(b, idx) || !ime_send_commit(b) || wayland.flush(&b.conn) != nil {
+			return Platform_Error.Os_Failed
+		}
+	}
 	return nil
 }
 

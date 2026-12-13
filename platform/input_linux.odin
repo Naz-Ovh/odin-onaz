@@ -13,7 +13,7 @@ import "onaz:platform/linux/xkb"
 
 QUEUE_CAP :: 64
 QUEUE_PAUSE :: 32
-TEXT_CAP :: 128
+TEXT_CAP :: 1024
 
 Queue_Entry :: struct {
 	ev:        Event,
@@ -47,6 +47,41 @@ queue_push_text :: proc(b: ^Linux_Backend, window: Window_Handle, text: string) 
 	copy(entry.text[:], transmute([]byte)text[:n])
 	entry.text_len = n
 	entry.ev = Event(Text_Input{window = window, text = string(entry.text[:n])})
+	b.queue_count += 1
+	return true
+}
+
+// queue_push_ime_preedit stores an Ime_Preedit event, copying
+// its text (may be capped at TEXT_CAP) into the entry slot.
+// The backend's own IME buffers are the same cap, so IME text
+// is never truncated twice.
+@(private, require_results)
+queue_push_ime_preedit :: proc(b: ^Linux_Backend, window: Window_Handle, text: string, cursor_begin, cursor_end: i32) -> bool {
+	if b.queue_count >= QUEUE_CAP {
+		return false
+	}
+	idx := (b.queue_head + b.queue_count) % QUEUE_CAP
+	entry := &b.queue[idx]
+	n := min(len(text), TEXT_CAP)
+	copy(entry.text[:], transmute([]byte)text[:n])
+	entry.text_len = n
+	entry.ev = Event(Ime_Preedit{window = window, text = string(entry.text[:n]), cursor_begin = cursor_begin, cursor_end = cursor_end})
+	b.queue_count += 1
+	return true
+}
+
+// queue_push_ime_commit stores an Ime_Commit event the same way.
+@(private, require_results)
+queue_push_ime_commit :: proc(b: ^Linux_Backend, window: Window_Handle, text: string) -> bool {
+	if b.queue_count >= QUEUE_CAP {
+		return false
+	}
+	idx := (b.queue_head + b.queue_count) % QUEUE_CAP
+	entry := &b.queue[idx]
+	n := min(len(text), TEXT_CAP)
+	copy(entry.text[:], transmute([]byte)text[:n])
+	entry.text_len = n
+	entry.ev = Event(Ime_Commit{window = window, text = string(entry.text[:n])})
 	b.queue_count += 1
 	return true
 }
@@ -162,7 +197,9 @@ set_repeat :: proc(b: ^Linux_Backend, enabled: bool) -> bool {
 
 // emit_key queues the portable Key event for one xkb keysym and,
 // for plain typed text, the matching Text_Input right after it
-// (Key.text carries the same text). Repeat ticks follow the host
+// (Key.text carries the same text). While IME is enabled on
+// the window, typed is suppressed entirely: text arrives as
+// Ime_Commit instead (contract). Repeat ticks follow the host
 // rules: space repeats as text only, Tab/Shift-Tab never repeat
 // a Key. Keys with no keysym (no keymap yet) emit nothing.
 @(private)
@@ -172,7 +209,7 @@ emit_key :: proc(b: ^Linux_Backend, w: ^Linux_Window, raw: u32, serial: u32, tim
 	}
 	mods := xkb.modifiers(&b.xkb)
 	code, out_mods := key_code_for(sym, mods)
-	typed := text if pressed && should_emit_text(sym, mods, text) else ""
+	typed := text if pressed && should_emit_text(sym, mods, text) && !w.ime_active else ""
 	if !repeat || repeat_emits_key(sym) {
 		_ = queue_push_key(b, Key{
 			window = w.handle, code = code, raw = raw, pressed = pressed,
@@ -456,8 +493,27 @@ keyboard_enter_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	}
 	b.keyboard_focus = idx
 	w := &b.windows[idx]
+	for i in 0 ..< MAX_WINDOWS {
+		if i == idx {
+			continue
+		}
+		other := &b.windows[i]
+		if other.kbd_focused {
+			other.kbd_focused = false
+			_ = queue_push(b, Event(Focus_Changed{window = other.handle, gained = false}))
+		}
+		if other.ime_active && !ime_disable_window(b, i) {
+			return false
+		}
+	}
 	w.kbd_focused = true
-	return queue_push(b, Event(Focus_Changed{window = w.handle, gained = true}))
+	if !queue_push(b, Event(Focus_Changed{window = w.handle, gained = true})) {
+		return false
+	}
+	if w.want_text_input && !w.ime_active {
+		return ime_enable_window(b, idx)
+	}
+	return true
 }
 
 @(private, require_results)
@@ -482,6 +538,9 @@ keyboard_leave_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 		b.repeat_window = -1
 	}
 	if !set_repeat(b, false) {
+		return false
+	}
+	if w.ime_active && !ime_disable_window(b, idx) {
 		return false
 	}
 	if had {
