@@ -57,6 +57,11 @@ node_accept_response :: proc(node: ^Node, msg: ^Message, from: Address) {
 		return
 	}
 	verified_contact(&node.table, contact, time.tick_now())
+	if node.has_table6 {
+		for referred6 in msg.response.nodes6 {
+			table6_insert_at(&node.table6, referred6, time.Tick{})
+		}
+	}
 	store_last_response(node, msg)
 	if pending.has_lookup {
 		if node.active_lookup != nil && node.active_lookup.id == pending.lookup_id {
@@ -90,6 +95,9 @@ node_accept_error :: proc(node: ^Node, msg: ^Message, from: Address) {
 // still registered with an immediate deadline (counted against the
 // caller's budget, as in the Rust scheduler).
 rpc_send :: proc(node: ^Node, addr: Address, expected: Node_Id, has_expected: bool, query: Query, lookup_id: u64, has_lookup: bool, announce: bool) -> (tx: [8]u8, ok: bool) {
+	if !rate_allow_outgoing(&node.rate, time.tick_now()) {
+		return [8]u8{}, false
+	}
 	if node.pending_len >= MAX_PENDING {
 		return [8]u8{}, false
 	}
@@ -203,7 +211,11 @@ node_ping :: proc(node: ^Node, contact: Contact, timeout: time.Duration) -> bool
 }
 
 // node_find_node queries one contact for the nodes closest to target.
+// On a dual-stack node it asks for both families (BEP 32 want).
 node_find_node :: proc(node: ^Node, contact: Contact, target: Node_Id, timeout: time.Duration, out: ^Response_Data) -> bool {
+	if node.has_table6 {
+		return node_find_node_ex(node, contact, target, true, true, timeout, out)
+	}
 	resp, ok := rpc_call(node, contact.addr, contact.id, true, find_node_query(target), timeout)
 	if !ok {
 		return false
@@ -212,6 +224,28 @@ node_find_node :: proc(node: ^Node, contact: Contact, target: Node_Id, timeout: 
 	return true
 }
 
+// node_find_node_ex is node_find_node with an explicit want list.
+node_find_node_ex :: proc(node: ^Node, contact: Contact, target: Node_Id, want_v4: bool, want_v6: bool, timeout: time.Duration, out: ^Response_Data) -> bool {
+	resp, ok := rpc_call(node, contact.addr, contact.id, true, find_node_query_want(target, want_v4, want_v6), timeout)
+	if !ok {
+		return false
+	}
+	out^ = resp
+	return true
+}
+
+// node_find_node_any queries an address whose node id is not yet
+// known (bootstrap seeds): any responder id is accepted, learned
+// by the response path, and returned in out.
+node_find_node_any :: proc(node: ^Node, addr: Address, target: Node_Id, timeout: time.Duration, out: ^Response_Data) -> bool {
+	query := find_node_query_want(target, true, node.has_table6)
+	resp, ok := rpc_call(node, addr, Node_Id{}, false, query, timeout)
+	if !ok {
+		return false
+	}
+	out^ = resp
+	return true
+}
 // run_lookup is the iterative driver shared by get_peers and announce:
 // alpha-3 queries, referrals folded in, 64-query budget, then (when
 // announce_port != 0) announce to up to 8 token holders. Peers found
@@ -311,6 +345,11 @@ pump_lookup :: proc(node: ^Node, state: ^Lookup) -> bool {
 		}
 		candidate := state.candidates[index]
 		query := lookup_query_for(state, candidate)
+		if node.has_table6 && !state.announcing {
+			query.want_v4 = true
+			query.want_v6 = true
+			query.has_want = true
+		}
 		_, sent := rpc_send(node, candidate.contact.addr, candidate.contact.id, true, query, state.id, true, state.announcing)
 		if !sent {
 			break

@@ -149,3 +149,47 @@ token_verify :: proc(tm: ^Token_Manager, ip: net.IP4_Address, token: []u8, now: 
 	}
 	return hmac.verify(hash.Algorithm.SHA256, token[8:40], message[:], secret[:])
 }
+
+// token_issue6 is token_issue for IPv6: the HMAC message is the
+// 8-byte issue-seconds plus the 16-byte IPv6 address (24 bytes), so
+// tokens stay 40 bytes and the rotating-secret scheme is unchanged.
+token_issue6 :: proc(tm: ^Token_Manager, ip: net.IP6_Address, now: time.Tick, out: []u8) -> bool {
+	if tm == nil || !tm.ready || len(out) != TOKEN_SIZE {
+		return false
+	}
+	seconds := token_rotate(tm, now)
+	secret, secret_ok := token_secret_for_epoch(tm, seconds / TOKEN_EPOCH_SECONDS)
+	if !secret_ok {
+		return false
+	}
+	write_u64_be(out[0:8], seconds)
+	message: [24]u8
+	copy(message[0:8], out[0:8])
+	raw := transmute([16]u8)ip
+	copy(message[8:24], raw[:])
+	tag: [32]u8
+	hmac.sum(hash.Algorithm.SHA256, tag[:], message[:], secret[:])
+	copy(out[8:40], tag[:])
+	return true
+}
+
+// token_verify6 is token_verify for IPv6 tokens (see token_issue6).
+token_verify6 :: proc(tm: ^Token_Manager, ip: net.IP6_Address, token: []u8, now: time.Tick) -> bool {
+	if tm == nil || !tm.ready || len(token) != TOKEN_SIZE {
+		return false
+	}
+	seconds := token_rotate(tm, now)
+	issued := read_u64_be(token[0:8])
+	if issued > seconds || seconds - issued > TOKEN_VALID_SECONDS {
+		return false
+	}
+	secret, secret_ok := token_secret_for_epoch(tm, issued / TOKEN_EPOCH_SECONDS)
+	if !secret_ok {
+		return false
+	}
+	message: [24]u8
+	copy(message[0:8], token[0:8])
+	raw := transmute([16]u8)ip
+	copy(message[8:24], raw[:])
+	return hmac.verify(hash.Algorithm.SHA256, token[8:40], message[:], secret[:])
+}

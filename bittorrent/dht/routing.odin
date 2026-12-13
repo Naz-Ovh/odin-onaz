@@ -416,6 +416,41 @@ refresh_target :: proc(table: ^Table, random_id: Node_Id, now: time.Tick) -> (ta
 	return Node_Id{}, false
 }
 
+// table_contains reports whether a contact id is already stored.
+table_contains :: proc(table: ^Table, contact: Contact) -> bool {
+	if table == nil || !table.ready {
+		return false
+	}
+	for i in 0 ..< len(table.buckets) {
+		for j in 0 ..< table.buckets[i].len {
+			if table.buckets[i].entries[j].contact.id == contact.id {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// table_insert_at inserts contact stamped at tick at (persistence
+// restore uses the zero tick so entries start Questionable). An
+// already-stored id is left untouched and reports true.
+table_insert_at :: proc(table: ^Table, contact: Contact, at: time.Tick) -> bool {
+	if table == nil || !table.ready || contact.id == table.own {
+		return false
+	}
+	if table_contains(table, contact) {
+		return true
+	}
+	for {
+		index := find_bucket_index(table, contact.id)
+		if index < 0 {
+			return false
+		}
+		if verified_into_bucket(table, index, contact, at) {
+			return true
+		}
+	}
+}
 // table_bucket_count exposes the bucket count (tests, diagnostics).
 table_bucket_count :: proc(table: ^Table) -> int {
 	if table == nil {

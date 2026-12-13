@@ -13,6 +13,10 @@ MAX_RESPONSE_NODES :: 32
 MAX_RESPONSE_PEERS :: 64
 MAX_ENCODED_NODES :: 8
 MAX_ENCODED_PEERS :: 50
+MAX_RESPONSE_NODES6 :: 32
+MAX_ENCODED_NODES6 :: 8
+COMPACT6_PEER_SIZE :: 18
+COMPACT6_NODE_SIZE :: 38
 
 bytes_of :: proc "contextless" (s: string) -> []u8 {
 	return transmute([]u8)s
@@ -92,6 +96,9 @@ Query :: struct {
 	port:         u16,
 	implied_port: bool,
 	token:        []u8,
+	want_v4:      bool,
+	want_v6:      bool,
+	has_want:     bool,
 }
 
 ping_query :: proc() -> Query {
@@ -110,13 +117,29 @@ announce_peer_query :: proc(hash: Node_Id, port: u16, implied_port: bool, token:
 	return Query{kind = .Announce_Peer, hash = hash, port = port, implied_port = implied_port, token = token}
 }
 
+// find_node_query_want is find_node_query with an explicit BEP 32 want
+// list (has_want is always set, even for an empty list).
+find_node_query_want :: proc(target: Node_Id, want_v4: bool, want_v6: bool) -> Query {
+	return Query{kind = .Find_Node, target = target, want_v4 = want_v4, want_v6 = want_v6, has_want = true}
+}
+
+// get_peers_query_want is get_peers_query with an explicit want list.
+get_peers_query_want :: proc(hash: Node_Id, want_v4: bool, want_v6: bool) -> Query {
+	return Query{kind = .Get_Peers, hash = hash, want_v4 = want_v4, want_v6 = want_v6, has_want = true}
+}
+
 // Response_Data is the decoded `r` dict: nodes and peer values are
 // validated copies (unusable compact addresses are dropped, as in Rust).
 Response_Data :: struct {
-	id:    Node_Id,
-	nodes: []Contact,
-	peers: []Address,
-	token: []u8,
+	id:       Node_Id,
+	nodes:    []Contact,
+	peers:    []Address,
+	token:    []u8,
+	nodes6:   []Contact6,
+	peers6:   []Address6,
+	want_v4:  bool,
+	want_v6:  bool,
+	has_want: bool,
 }
 
 Message_Kind :: enum {
@@ -163,6 +186,12 @@ message_destroy :: proc(msg: ^Message, allocator := context.allocator) {
 	if len(msg.response.peers) > 0 {
 		delete(msg.response.peers, allocator)
 	}
+	if len(msg.response.nodes6) > 0 {
+		delete(msg.response.nodes6, allocator)
+	}
+	if len(msg.response.peers6) > 0 {
+		delete(msg.response.peers6, allocator)
+	}
 	if len(msg.response.token) > 0 {
 		delete(msg.response.token, allocator)
 	}
@@ -192,6 +221,33 @@ dict_id :: proc(d: ^bencode.Dict, key: string) -> (id: Node_Id, ok: bool) {
 		return Node_Id{}, false
 	}
 	return id_from_bytes(bs)
+}
+
+// parse_want reads a BEP 32 want list. Absent means has_want=false;
+// unknown entries are ignored, non-list or non-bytes entries fail.
+parse_want :: proc(d: ^bencode.Dict) -> (want_v4: bool, want_v6: bool, has_want: bool, ok: bool) {
+	v := bencode.dict_get(d, "want")
+	if v == nil {
+		return false, false, false, true
+	}
+	list, is_list := bencode.value_as_list(v^)
+	if !is_list {
+		return false, false, true, false
+	}
+	for item in list.items {
+		raw, is_bytes := bencode.value_as_bytes(item)
+		if !is_bytes {
+			return false, false, true, false
+		}
+		switch transmute(string)raw {
+		case "n4":
+			want_v4 = true
+		case "n6":
+			want_v6 = true
+		case:
+		}
+	}
+	return want_v4, want_v6, true, true
 }
 
 // decode_message parses one KRPC packet (at most MAX_PACKET bytes).
@@ -256,6 +312,13 @@ decode_query_message :: proc(dict: ^bencode.Dict, msg: ^Message, allocator: mem.
 	msg.sender = sender
 	ro, has_ro := bencode.dict_get_int(dict, "ro")
 	msg.read_only = has_ro && ro == 1
+	wv4, wv6, whas, wok := parse_want(&args)
+	if !wok {
+		return false
+	}
+	msg.query.want_v4 = wv4
+	msg.query.want_v6 = wv6
+	msg.query.has_want = whas
 	q_bytes, q_present, q_ok := dict_bytes_strict(dict, "q")
 	if !q_present || !q_ok {
 		msg.query.kind = .Unknown
@@ -344,6 +407,16 @@ decode_response_message :: proc(dict: ^bencode.Dict, msg: ^Message, allocator: m
 	if !decode_response_values(&args, msg, allocator) {
 		return false
 	}
+	if !decode_response_nodes6(&args, msg, allocator) {
+		return false
+	}
+	rwv4, rwv6, rwhas, rwok := parse_want(&args)
+	if !rwok {
+		return false
+	}
+	msg.response.want_v4 = rwv4
+	msg.response.want_v6 = rwv6
+	msg.response.has_want = rwhas
 	token_bytes, token_present, token_ok := dict_bytes_strict(&args, "token")
 	if !token_ok || (token_present && len(token_bytes) > TOKEN_MAX_SIZE) {
 		return false
@@ -384,6 +457,38 @@ decode_response_nodes :: proc(args: ^bencode.Dict, msg: ^Message, allocator: mem
 	return true
 }
 
+
+// decode_response_nodes6 strict-decodes the BEP 32 nodes6 byte string:
+// length a multiple of 38, at most MAX_RESPONSE_NODES6 entries.
+decode_response_nodes6 :: proc(args: ^bencode.Dict, msg: ^Message, allocator: mem.Allocator) -> bool {
+	raw, present, strict_ok := dict_bytes_strict(args, "nodes6")
+	if !present {
+		return strict_ok
+	}
+	if !strict_ok || len(raw) % COMPACT6_NODE_SIZE != 0 || len(raw) / COMPACT6_NODE_SIZE > MAX_RESPONSE_NODES6 {
+		return false
+	}
+	nodes := make([]Contact6, len(raw) / COMPACT6_NODE_SIZE, allocator)
+	count := 0
+	for offset := 0; offset < len(raw); offset += COMPACT6_NODE_SIZE {
+		contact, contact_ok := parse_compact_node6(raw[offset:offset + COMPACT6_NODE_SIZE])
+		if contact_ok {
+			nodes[count] = contact
+			count += 1
+		}
+	}
+	if count == 0 {
+		delete(nodes, allocator)
+		msg.response.nodes6 = nil
+	} else {
+		msg.response.nodes6 = nodes[:count]
+	}
+	return true
+}
+
+// decode_response_values strict-decodes the values list: 6-byte IPv4
+// peers go to peers, 18-byte IPv6 peers (BEP 32) go to peers6, and
+// any other length fails the whole packet.
 decode_response_values :: proc(args: ^bencode.Dict, msg: ^Message, allocator: mem.Allocator) -> bool {
 	v := bencode.dict_get(args, "values")
 	if v == nil {
@@ -394,23 +499,45 @@ decode_response_values :: proc(args: ^bencode.Dict, msg: ^Message, allocator: me
 		return false
 	}
 	peers := make([]Address, len(list.items), allocator)
-	count := 0
+	peers6 := make([]Address6, len(list.items), allocator)
+	defer {
+		delete(peers, allocator)
+		delete(peers6, allocator)
+	}
+	count4 := 0
+	count6 := 0
+	ok := true
 	for item in list.items {
 		raw, is_bytes := bencode.value_as_bytes(item)
-		if !is_bytes || len(raw) != 6 {
-			delete(peers, allocator)
-			return false
+		if !is_bytes {
+			ok = false
+			break
 		}
-		if addr, addr_ok := parse_compact_address(raw); addr_ok {
-			peers[count] = addr
-			count += 1
+		if len(raw) == 6 {
+			if addr, addr_ok := parse_compact_address(raw); addr_ok {
+				peers[count4] = addr
+				count4 += 1
+			}
+		} else if len(raw) == COMPACT6_PEER_SIZE {
+			if addr, addr_ok := parse_compact_address6(raw); addr_ok {
+				peers6[count6] = addr
+				count6 += 1
+			}
+		} else {
+			ok = false
+			break
 		}
 	}
-	if count == 0 {
-		delete(peers, allocator)
-		msg.response.peers = nil
-	} else {
-		msg.response.peers = peers[:count]
+	if !ok {
+		return false
+	}
+	if count4 > 0 {
+		msg.response.peers = peers[:count4]
+		peers = nil
+	}
+	if count6 > 0 {
+		msg.response.peers6 = peers6[:count6]
+		peers6 = nil
 	}
 	return true
 }
@@ -432,7 +559,7 @@ encode_query :: proc(buf: ^[dynamic]u8, tx: []u8, sender: Node_Id, query: Query,
 	sender_id := sender
 	target_id := query.target
 	hash_id := query.hash
-	args_buf: [5]bencode.Dict_Entry
+	args_buf: [6]bencode.Dict_Entry
 	args_count := 0
 	args_buf[args_count] = bencode.Dict_Entry{key = bytes_of("id"), value = sender_id[:]}
 	args_count += 1
@@ -454,6 +581,20 @@ encode_query :: proc(buf: ^[dynamic]u8, tx: []u8, sender: Node_Id, query: Query,
 		args_buf[args_count] = bencode.Dict_Entry{key = bytes_of("port"), value = i64(query.port)}
 		args_count += 1
 		args_buf[args_count] = bencode.Dict_Entry{key = bytes_of("token"), value = query.token}
+		args_count += 1
+	}
+	if query.has_want {
+		want_items: [2]bencode.Value
+		want_count := 0
+		if query.want_v4 {
+			want_items[want_count] = bytes_of("n4")
+			want_count += 1
+		}
+		if query.want_v6 {
+			want_items[want_count] = bytes_of("n6")
+			want_count += 1
+		}
+		args_buf[args_count] = bencode.Dict_Entry{key = bytes_of("want"), value = bencode.List{items = want_items[:want_count]}}
 		args_count += 1
 	}
 	outer_buf: [5]bencode.Dict_Entry
@@ -525,6 +666,89 @@ encode_response :: proc(buf: ^[dynamic]u8, tx: []u8, sender: Node_Id, nodes: []C
 	return ok
 }
 
+// encode_response_ex writes an `r` packet with optional IPv6 data:
+// nodes6 (38-byte contacts) when nodes6 is non-empty, 18-byte IPv6
+// peers appended to values alongside IPv4 peers (50 total), and a
+// want echo when has_want. With no peers it carries nodes like
+// encode_response; with peers it carries values instead.
+encode_response_ex :: proc(buf: ^[dynamic]u8, tx: []u8, sender: Node_Id, nodes: []Contact, nodes6: []Contact6, peers: []Address, peers6: []Address6, token: []u8, has_token: bool, want_v4: bool, want_v6: bool, has_want: bool, allocator := context.allocator) -> bool {
+	sender_id := sender
+	raw_peers: [MAX_ENCODED_PEERS][6]u8
+	raw_peers6: [MAX_ENCODED_PEERS][COMPACT6_PEER_SIZE]u8
+	items: [MAX_ENCODED_PEERS]bencode.Value
+	r_buf: [6]bencode.Dict_Entry
+	r_count := 0
+	r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("id"), value = sender_id[:]}
+	r_count += 1
+	has_peers := len(peers) > 0 || len(peers6) > 0
+	if !has_peers {
+		raw_nodes: [MAX_ENCODED_NODES * 26]u8
+		raw_used := 0
+		shown := min(len(nodes), MAX_ENCODED_NODES)
+		for i in 0 ..< shown {
+			compact := compact_node(nodes[i])
+			copy(raw_nodes[raw_used:raw_used + 26], compact[:])
+			raw_used += 26
+		}
+		r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("nodes"), value = raw_nodes[:raw_used]}
+		r_count += 1
+	}
+	if len(nodes6) > 0 && !has_peers {
+		raw_nodes6: [MAX_ENCODED_NODES6 * COMPACT6_NODE_SIZE]u8
+		raw6_used := 0
+		shown6 := min(len(nodes6), MAX_ENCODED_NODES6)
+		for i in 0 ..< shown6 {
+			compact6 := compact_node6(nodes6[i])
+			copy(raw_nodes6[raw6_used:raw6_used + COMPACT6_NODE_SIZE], compact6[:])
+			raw6_used += COMPACT6_NODE_SIZE
+		}
+		r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("nodes6"), value = raw_nodes6[:raw6_used]}
+		r_count += 1
+	}
+	if has_token {
+		r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("token"), value = token}
+		r_count += 1
+	}
+	if has_peers {
+		shown := 0
+		for i in 0 ..< min(len(peers), MAX_ENCODED_PEERS) {
+			raw_peers[shown] = compact_address(peers[i])
+			items[shown] = raw_peers[shown][:]
+			shown += 1
+		}
+		for i in 0 ..< min(len(peers6), MAX_ENCODED_PEERS) {
+				if shown >= MAX_ENCODED_PEERS {
+				break
+			}
+			raw_peers6[i] = compact_address6(peers6[i])
+			items[shown] = raw_peers6[i][:]
+			shown += 1
+		}
+		r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("values"), value = bencode.List{items = items[:shown]}}
+		r_count += 1
+	}
+	if has_want {
+		want_items: [2]bencode.Value
+		want_count := 0
+		if want_v4 {
+			want_items[want_count] = bytes_of("n4")
+			want_count += 1
+		}
+		if want_v6 {
+			want_items[want_count] = bytes_of("n6")
+			want_count += 1
+		}
+		r_buf[r_count] = bencode.Dict_Entry{key = bytes_of("want"), value = bencode.List{items = want_items[:want_count]}}
+		r_count += 1
+	}
+	outer_buf: [4]bencode.Dict_Entry
+	outer_buf[0] = bencode.Dict_Entry{key = bytes_of("r"), value = bencode.Dict{entries = r_buf[:r_count]}}
+	outer_buf[1] = bencode.Dict_Entry{key = bytes_of("t"), value = tx}
+	outer_buf[2] = bencode.Dict_Entry{key = bytes_of("v"), value = protocol_version()}
+	outer_buf[3] = bencode.Dict_Entry{key = bytes_of("y"), value = bytes_of("r")}
+	ok, _ := encode_outer(buf, outer_buf[:], allocator)
+	return ok
+}
 // encode_error writes an `e` packet: e=[code, text].
 encode_error :: proc(buf: ^[dynamic]u8, tx: []u8, code: i64, text: string, allocator := context.allocator) -> bool {
 	items: [2]bencode.Value
