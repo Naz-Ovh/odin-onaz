@@ -307,6 +307,9 @@ arrange_titled :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 		cross_pos := body.x
 		switch ch.s_align {
 		case .Stretch:
+			if style_fixed_cross(ch, true) {
+				cross_size = max(0, min(ch.pref_w, cross_size))
+			}
 		case .Start:
 			cross_size = max(0, min(ch.pref_w, cross_size))
 		case .Center:
@@ -459,6 +462,14 @@ arrange_grid_cell :: proc(ctx: ^Context, idx: i32, cell: canvas.Rect, clip: canv
 	crect := cell
 	switch ch.s_align {
 	case .Stretch:
+		if style_fixed_kind(ch) {
+			if ch.s_style.has_width {
+				crect.w = max(0, min(ch.pref_w, cell.w))
+			}
+			if ch.s_style.has_height {
+				crect.h = max(0, min(ch.pref_h, cell.h))
+			}
+		}
 	case .Start:
 		crect.w = max(0, min(ch.pref_w, cell.w))
 		crect.h = max(0, min(ch.pref_h, cell.h))

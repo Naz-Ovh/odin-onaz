@@ -42,9 +42,16 @@ footer, around a caller-filled content rect. No OS code, no
   `is_open(s)` reports state.
 - `layout(s, canvas_w, canvas_h, cfg, text, th) -> (content, ok)`
   computes the centred panel (header, content, footer) without
-  painting and stores it for hit-testing. `draw_frame(s, canvas,
+  painting and stores it for hit-testing. Caller content
+  painted into that rect BEFORE `draw_frame` stays visible:
+  the panel surface and the modal backdrop wash are filled
+  around the content rect (in clipped strips), never over
+  it, so the `layout -> paint content -> draw_frame` pattern
+  works as well as painting after `draw_frame` returns the
+  rect. `draw_frame(s, canvas,
   cfg, text, th) -> (content, ok)` does the same and paints:
-  modal backdrop wash (one composite), flat panel, centred
+  modal backdrop wash (one composite, excluding the panel),
+  flat panel, centred
   title, optional `×`, header/footer rules, footer buttons.
   Both return the exact content rect for an inner `ui.Context`
   or custom widgets. `bounds(s)`/`content_rect(s)` return the

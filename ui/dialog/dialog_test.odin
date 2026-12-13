@@ -257,7 +257,11 @@ test_draw_frame_validation_and_paint :: proc(t: ^testing.T) {
 	b := bounds(&r.st)
 	testing.expect(t, px_at(r, 1, 1) != 0x11223344, "modal backdrop wash over corner")
 	testing.expect(t, px_at(r, b.x + b.w / 2, b.y) == u32(r.th.border), "top border tone")
-	testing.expect(t, px_at(r, content.x + 2, content.y + 2) == u32(r.th.surface), "panel surface in content")
+	// The frame fills around the content rect, never over
+	// it: the pre-filled caller pixel survives untouched,
+	// while the padding beside content is panel surface.
+	testing.expect(t, px_at(r, content.x + 2, content.y + 2) == 0x11223344, "frame leaves caller content untouched")
+	testing.expect(t, px_at(r, content.x - 2, content.y + 2) == u32(r.th.surface), "panel surface beside content")
 	testing.expect(t, count_color_in(r, r.st.header_rect, u32(r.th.text)) > 0, "title ink in header")
 	testing.expect(t, count_color_in(r, r.st.primary_r, u32(r.th.accent_text)) > 0, "primary label ink")
 	testing.expect(t, count_color_in(r, r.st.secondary_r, u32(r.th.text)) > 0, "secondary label ink")
@@ -594,4 +598,53 @@ test_danger_unset_tokens_fallback :: proc(t: ^testing.T) {
 	testing.expect(t, count_color_in(r, r.st.primary_r, u32(r.th.surface)) > 0, "unset danger_bg falls back to surface")
 	testing.expect(t, count_color_in(r, r.st.primary_r, u32(r.th.text)) > 0, "unset danger_text falls back to text ink")
 	testing.expect(t, count_color_in(r, r.st.primary_r, u32(r.th.accent)) == 0, "danger fallback never uses accent")
+}
+
+@(test)
+test_draw_frame_keeps_caller_content_visible :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	cfg := full_cfg()
+	open(&r.st, cfg)
+	content, ok := layout(&r.st, r.w, r.h, cfg, iface_of(r), r.th)
+	testing.expect(t, ok, "layout ok")
+	// Caller paints content into the content rect BEFORE
+	// draw_frame (the layout -> paint -> frame pattern).
+	marker := canvas.Color(0xff_12_34_56)
+	inner := canvas.Rect{content.x + 4, content.y + 4, 40, 16}
+	c := rig_canvas(r)
+	canvas.fill_rect(&c, inner, marker)
+	content2, ok2 := draw_frame(&r.st, rig_canvas(r), cfg, iface_of(r), r.th)
+	testing.expect(t, ok2 && content2 == content, "draw_frame ok, same content rect")
+	testing.expect(t, px_at(r, inner.x + 2, inner.y + 2) == u32(marker), "caller content drawn before draw_frame stays visible")
+	testing.expect(t, count_color_in(r, inner, u32(marker)) == int(inner.w) * int(inner.h), "whole caller patch survives the panel fill")
+	// The panel look is unchanged outside the content rect:
+	// header/footer strips and the padding around content are
+	// surface, and the border is stroked.
+	b := bounds(&r.st)
+	pad_pt := canvas.Rect{content.x - 2, content.y + 2, 1, 1}
+	d_ := px_at(r, pad_pt.x, pad_pt.y)
+	testing.expect(t, d_ == u32(r.th.surface), "padding beside content is panel surface")
+	thead := canvas.Rect{b.x + 4, b.y + 2, 8, 2}
+	testing.expect(t, count_color_in(r, thead, u32(r.th.surface)) > 0, "header strip painted")
+	testing.expect(t, px_at(r, b.x, b.y + b.h / 2) == u32(r.th.border), "left border stroked")
+	corner := px_at(r, b.x + 1, b.y + 1)
+	testing.expect(t, corner != u32(marker), "corner not marker")
+}
+
+@(test)
+test_draw_frame_content_after_still_visible :: proc(t: ^testing.T) {
+	// The draw_frame-then-paint pattern (playground) keeps
+	// working: content painted afterwards is untouched.
+	r := rig_make(t)
+	defer rig_free(r)
+	cfg := full_cfg()
+	open(&r.st, cfg)
+	content, ok := draw_cfg(r, cfg)
+	testing.expect(t, ok, "draw_frame ok")
+	marker := canvas.Color(0xff_65_43_21)
+	c := rig_canvas(r)
+	canvas.fill_rect(&c, content, marker)
+	testing.expect(t, px_at(r, content.x + 3, content.y + 3) == u32(marker), "content painted after draw_frame visible")
+	testing.expect(t, count_color_in(r, content, u32(marker)) == int(content.w) * int(content.h), "full content rect painted by caller")
 }

@@ -594,6 +594,11 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   border, ink, font_size (logical px), font_weight (100-900),
   italic. Zero Style is the shipped look byte-for-byte; unset
   sizes use their has_* flags, unset colours are alpha 0.
+  A fixed `width`/`height` sets both preferred and minimum
+  on that axis; for `icon_button`/`select_button` it also
+  wins over `.Stretch` cross-axis fill in row/column/titled/
+  grid containers, so a Style-sized icon or select button
+  keeps its width (and height) instead of stretching.
 - `Text_Style.weight`: 0 derives from bold (400/700) as before;
   an explicit weight rides alongside bold (bold = weight>=600).
 - Refresh primitives (primitives.odin, settings_card.odin):

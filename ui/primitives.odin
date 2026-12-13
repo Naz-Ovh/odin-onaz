@@ -296,6 +296,9 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, sat_add(half_pad, half_pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
+	// Style width/height fix the measured axis (min too),
+	// like every other leaf (measure_node also applies it).
+	apply_style_sizes(ctx, n)
 	return nil
 }
 

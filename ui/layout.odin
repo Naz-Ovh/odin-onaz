@@ -563,6 +563,12 @@ arrange_linear :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 		pref_cross := ch.pref_h if horizontal else ch.pref_w
 		switch ch.s_align {
 		case .Stretch:
+			// A Style-fixed cross size on icon/select buttons
+			// wins over stretch fill; other widgets keep the
+			// shipped stretch behaviour.
+			if style_fixed_cross(ch, !horizontal) {
+				cross_size = max(0, min(pref_cross, cross_size))
+			}
 		case .Start:
 			cross_size = max(0, min(pref_cross, cross_size))
 		case .Center:

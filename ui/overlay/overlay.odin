@@ -116,9 +116,17 @@ RESULT_PATH_MAX :: SUBMENU_MAX + 1
 // travel inside the safe triangle never starts the delay.
 SUBMENU_DELAY_MS :: 250
 
-// MAX_VISIBLE_ROWS bounds menu height; longer lists scroll with
-// the keyboard/pointer highlight (see input).
+// MAX_VISIBLE_ROWS is the pre-draw fallback window (open()
+// seeds visible_n with it until the first draw fits the window
+// to the canvas). It does not cap menu height: draw() sizes
+// the visible window to the space available on screen, and
+// longer lists scroll with the keyboard/pointer highlight
+// (see input, paint_menu_scrollbar).
 MAX_VISIBLE_ROWS :: 8
+
+// SCROLLBAR_MIN_THUMB is the smallest painted scrollbar thumb
+// height (px), matching ui.list.
+SCROLLBAR_MIN_THUMB :: 12
 
 // MAX_BODY_LINES bounds wrapped Popover/Popup body text.
 MAX_BODY_LINES :: 8
@@ -207,6 +215,12 @@ State :: struct {
 	shortcut_buf: []u8,
 	row_h:       i32,
 	sep_h:       i32,
+	// Root-menu scrollbar geometry from the last draw (zero
+	// when no lane is showing) and drag state.
+	sb_lane:      canvas.Rect,
+	sb_thumb:     canvas.Rect,
+	sb_drag:      bool,
+	sb_grab_off:  i32,
 	// Submenu stack (U9): subs[sub_depth-1] is deepest open.
 	subs:         [SUBMENU_MAX]Sub_Frame,
 	sub_depth:    int,
@@ -554,6 +568,7 @@ input :: proc(s: ^State, ev: ui.Event) -> Result {
 		// armed press and hover only — never a dismissal.
 		// Escape, window focus loss and outside clicks dismiss.
 		s.arm = .None
+		s.sb_drag = false
 		s.hover_item = -1
 		s.hover_act = -1
 		s.ptr_valid = false
@@ -570,6 +585,10 @@ input_pointer_move :: proc(s: ^State, e: ui.Pointer_Move) {
 		s.ptr_prev_x, s.ptr_prev_y = e.x, e.y
 	}
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if s.sb_drag && is_list_kind(s.kind) {
+		scrollbar_drag_to(s, e.y)
+		return
+	}
 	if !is_list_kind(s.kind) {
 		s.hover_item = -1
 		s.hover_act = action_at(s, e.x, e.y)
@@ -641,6 +660,16 @@ input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> (Result, bool) {
 	}
 	clicks := compute_clicks(s, e)
 	if is_list_kind(s.kind) {
+		if in_lane, on_thumb := scrollbar_at(s, e.x, e.y); in_lane {
+			if on_thumb {
+				s.sb_drag = true
+				s.sb_grab_off = sat_sub(e.y, s.sb_thumb.y)
+			} else {
+				dir := -1 if e.y < s.sb_thumb.y else 1
+				scroll_window_by(s, dir * max(1, s.visible_n))
+			}
+			return no_result(), false
+		}
 		for d := s.sub_depth; d >= 0; d -= 1 {
 			bounds, gok := frame_bounds(s, d)
 			if !gok || !point_in(bounds, e.x, e.y) {
@@ -705,6 +734,10 @@ clear_frame_arms :: proc(s: ^State) {
 
 input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> (Result, bool) {
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if s.sb_drag {
+		s.sb_drag = false
+		return no_result(), false
+	}
 	if is_list_kind(s.kind) {
 		for d := s.sub_depth; d >= 0; d -= 1 {
 			armed, aidx, btn, clicks := frame_arm(s, d)
@@ -752,28 +785,3 @@ frame_arm :: proc(s: ^State, depth: int) -> (armed: bool, idx: int, button: i32,
 	return false, -1, 0, 0
 }
 
-input_pointer_wheel :: proc(s: ^State, e: ui.Pointer_Wheel) {
-	if !is_list_kind(s.kind) || s.item_count == 0 {
-		return
-	}
-	steps := int(e.dy) / 60
-	if e.dy > 0 && steps < 1 {
-		steps = 1
-	}
-	if e.dy < 0 && steps > -1 {
-		steps = -1
-	}
-	vis := max(1, s.visible_n)
-	s.scroll_off = clamp_int(s.scroll_off + steps, 0, max(0, s.item_count - vis))
-	if s.highlight >= 0 {
-		if s.highlight < s.scroll_off {
-			s.highlight = s.scroll_off
-		}
-		if s.highlight >= s.scroll_off + vis {
-			s.highlight = s.scroll_off + vis - 1
-		}
-		if !item_selectable(s, s.highlight) {
-			s.highlight = nearest_selectable_in(s, s.highlight, s.scroll_off, s.scroll_off + vis)
-		}
-	}
-}

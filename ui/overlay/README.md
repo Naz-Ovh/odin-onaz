@@ -71,7 +71,15 @@ package is imported only by hosts that use it.
   Tab/arrows/Home/End navigate (wrapping, skipping
   disabled/separator rows; Home/End land on the first/last
   selectable row), Enter/Space activate, wheel scrolls long
-  menus. `closed` is true exactly
+  menus. The visible window sizes to the canvas height
+  available on screen (not a fixed row cap: draw fits as
+  many rows as the canvas minus the 8px edge margins hold);
+  when rows overflow, a slim scrollbar (theme lane/track/
+  thumb, like `ui.list`) shows at the panel's right inside
+  edge — lane clicks page by one window and the thumb drags.
+  Menu labels stay single-line: a label that does not fit
+  beside its shortcut hint is ellipsized (`…`) instead of
+  overflowing the shortcut column. `closed` is true exactly
   once, on the closing event. `index` is the activated item
   (Dropdown/Select/Context_Menu) or -1 (Popover/Popup,
   dismissals). When no row is selectable the highlight is
@@ -91,8 +99,10 @@ package is imported only by hosts that use it.
 
 - Anchored panels flip above the anchor when they would leave
   the canvas and clamp to an 8px edge margin at any size;
-  menus cap at `MAX_VISIBLE_ROWS` (8) rows and scroll with
-  keyboard/wheel; Popup/Popover body text wraps to
+  menus show as many rows as fit the canvas height (the
+  `MAX_VISIBLE_ROWS` constant is only the pre-first-draw
+  fallback window) and scroll with keyboard/wheel/scrollbar
+  when the rest overflow; Popup/Popover body text wraps to
   `MAX_BODY_LINES` (8) lines. Minimum menu width is 120px.
   Context_Menu is point-anchored with no trigger gap: its
   top-left sits at `(anchor.x, anchor.y)`, flipping so its

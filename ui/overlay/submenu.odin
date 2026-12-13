@@ -499,19 +499,11 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		if items_need_check(f.items) {
 			check_w = 16 + gap
 		}
-		content_w := items_content_width(s, f.items, text, style)
-		desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
-		desired_w = max(desired_w, 120)
-		w := desired_w
-		if c.width > 2 * margin_x {
-			w = min(w, c.width - 2 * margin_x)
-		}
-		w = max(0, w)
 		avail_h: i32 = 0
 		if c.height > 2 * margin_y {
 			avail_h = c.height - 2 * margin_y - 2
 		}
-		vis := min(len(f.items), MAX_VISIBLE_ROWS)
+		vis := len(f.items)
 		for _ in 0..<max(1, len(f.items)) {
 			prev_vis, prev_off := vis, f.scroll_off
 			if avail_h > 0 {
@@ -525,6 +517,24 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		}
 		f.visible_n = vis
 		h := sub_panel_height(f, row_h)
+		visible_h := max(0, sat_sub(h, 2))
+		sub_total: i32 = 0
+		for i in 0..<len(f.items) {
+			sub_total = sat_add(sub_total, sub_row_height(f.items, i, row_h, SEPARATOR_HEIGHT))
+		}
+		lane_w := menu_lane_w(sub_total, visible_h, th)
+		content_w := items_content_width(s, f.items, text, style)
+		desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
+		desired_w = max(desired_w, 120)
+		desired_w = sat_add(desired_w, lane_w)
+		w := desired_w
+		if c.width > 2 * margin_x {
+			w = min(w, c.width - 2 * margin_x)
+		}
+		w = max(0, w)
+		if lane_w > 0 && w <= lane_w + 2 {
+			lane_w = 0
+		}
 		pb, _ := frame_bounds(s, depth - 1)
 		x := sat_add(pb.x, sat_sub(pb.w, 2))
 		if sat_add(x, w) > sat_sub(c.width, margin_x) {
@@ -534,11 +544,14 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		y := clamp_axis(parent_row_top(s, depth), h, c.height, margin_y)
 		rect := canvas.Rect{x, y, w, h}
 		f.bounds = rect
-		f.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, rect.w - 2), row_h}
+		f.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, sat_sub(sat_sub(rect.w, 2), lane_w)), row_h}
 		f.geom_valid = true
 		canvas.fill_rounded_rect(c, rect, radius, th.surface)
 		paint_sub_rows(s, f, c, th)
 		paint_sub_items(s, f, c, text, th, check_w, pad_h, ascent, line_h, style)
+		if lane_w > 0 {
+			paint_sub_scrollbar(f, c, th)
+		}
 		panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
 	}
 }
@@ -635,11 +648,11 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 		sw = measure_w(text, hint, style)
 		mw = max(0, mw - sw - SHORTCUT_GAP)
 	}
-	draw_line(c, text, it.label, tx, base, style, ink, mw)
+	draw_line_ellipsized(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
 		hint_col := menu_item_ink(it, th) if it.danger else (th.disabled if it.disabled else th.muted)
 		sx := sat_sub(sat_sub(sat_sub(sat_add(f.row0.x, f.row0.w), pad_h), arrow_w), sw)
-		draw_line(c, text, hint, sx, base, style, hint_col, sw)
+		draw_line_ellipsized(c, text, hint, sx, base, style, hint_col, sw)
 	}
 	if arrow_w > 0 {
 		ax := sat_sub(sat_sub(sat_add(f.row0.x, f.row0.w), pad_h), 8)

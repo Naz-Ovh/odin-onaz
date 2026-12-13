@@ -200,3 +200,57 @@ test_uis_primary_leading_icon :: proc(t: ^testing.T) {
 	testing.expect(t, iconed.c_rect.w > plain.w, "leading icon widens the button")
 	testing.expect(t, count_px(r, iconed.c_rect, r.theme.accent_text) > 0, "icon painted in accent ink")
 }
+
+@(test)
+test_uis_icon_and_select_style_width :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = icon_button(&r.ctx, "ibtn", canvas.Icon.Settings, "Settings", {align = .Start, style = {width = 40, height = 36, has_width = true, has_height = true}})
+		_, _ = select_button(&r.ctx, "sel", "Downloads", {align = .Start, style = {width = 180, has_width = true}})
+		_ = row(&r.ctx, "row2", {gap = 6, pad = 0})
+		_, _ = icon_button(&r.ctx, "ibtn2", canvas.Icon.Settings, "Settings2", {align = .Start, style = {width = 44, has_width = true}})
+		_, _ = select_button(&r.ctx, "sel2", "Downloads folder", {align = .Start, style = {width = 220, has_width = true}})
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	ib := r.ctx.nodes[find_id(&r.ctx, "ibtn")].c_rect
+	sel := r.ctx.nodes[find_id(&r.ctx, "sel")].c_rect
+	ib2 := r.ctx.nodes[find_id(&r.ctx, "ibtn2")].c_rect
+	sel2 := r.ctx.nodes[find_id(&r.ctx, "sel2")].c_rect
+	testing.expect(t, ib.w == 40 && ib.h == 36, "icon_button honours Style width/height")
+	testing.expect(t, sel.w == 180, "select_button honours Style width")
+	testing.expect(t, ib2.w == 44, "icon_button in a row honours Style width")
+	testing.expect(t, sel2.w == 220, "select_button in a row honours Style width")
+}
+
+@(test)
+test_uis_icon_select_style_width_stretch :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = icon_button(&r.ctx, "s-ib", canvas.Icon.Settings, "A", {style = {width = 40, has_width = true}})
+		_, _ = select_button(&r.ctx, "s-sel", "Downloads", {style = {width = 180, has_width = true}})
+		_ = row(&r.ctx, "s-row", {gap = 6, pad = 0})
+		_, _ = icon_button(&r.ctx, "s-ib-center", canvas.Icon.Settings, "B", {align = .Center, style = {width = 40, has_width = true}})
+		_ = end(&r.ctx)
+		_ = row(&r.ctx, "s-row2", {gap = 6, pad = 0})
+		_, _ = select_button(&r.ctx, "s-sel-center", "Downloads", {align = .Center, style = {width = 150, has_width = true}})
+		_ = end(&r.ctx)
+		_ = settings_row(&r.ctx, "s-srow", "Lang", "", {})
+		_, _ = select_button(&r.ctx, "s-sel-srow", "Downloads", {align = .Center, style = {width = 120, has_width = true}})
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-ib")].c_rect.w, i32(40))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel")].c_rect.w, i32(180))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-ib-center")].c_rect.w, i32(40))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-center")].c_rect.w, i32(150))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-srow")].c_rect.w, i32(120))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-srow")].pref_w, i32(120))
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-sel-srow")].min_w, i32(120))
+}

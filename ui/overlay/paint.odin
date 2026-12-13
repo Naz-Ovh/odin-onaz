@@ -142,6 +142,51 @@ draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, b
 	_, _ = text.draw(text.ctx, c, x, baseline, str, style, color, max_w)
 }
 
+// prev_rune_start steps one UTF-8 rune back from end (valid
+// input assumed; stray bytes step one byte).
+prev_rune_start :: proc(str: string, end: int) -> int {
+	if end <= 0 {
+		return 0
+	}
+	i := end - 1
+	for i > 0 && (str[i] & 0xc0) == 0x80 {
+		i -= 1
+	}
+	return i
+}
+
+// draw_line_ellipsized draws str within max_w on one line,
+// trimming trailing runes and appending "…" when the full
+// string does not fit, so long menu labels never overflow
+// the shortcut column. When even "…" does not fit, the
+// clipped prefix is drawn without a glyph.
+draw_line_ellipsized :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
+	if len(str) == 0 || max_w <= 0 {
+		return
+	}
+	if measure_w(text, str, style) <= max_w {
+		draw_line(c, text, str, x, baseline, style, color, max_w)
+		return
+	}
+	ew := measure_w(text, "…", style)
+	if ew <= 0 || ew > max_w {
+		draw_line(c, text, str, x, baseline, style, color, max_w)
+		return
+	}
+	end := len(str)
+	for end > 0 {
+		if sat_add(measure_w(text, str[:end], style), ew) <= max_w {
+			break
+		}
+		end = prev_rune_start(str, end)
+	}
+	if end > 0 {
+		draw_line(c, text, str[:end], x, baseline, style, color, max_w)
+	}
+	pw := measure_w(text, str[:end], style)
+	draw_line(c, text, "…", sat_add(x, pw), baseline, style, color, sat_sub(max_w, pw))
+}
+
 // panel_border strokes the crisp continuous 1px border inside
 // rect with a slightly darker bottom-edge tone. Flat: no bevel,
 // inner line, or shadow.
@@ -325,18 +370,8 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	if s.kind == .Select || items_need_check(s.menu_items) {
 		check_w = 16 + gap
 	}
-	content_w := menu_content_width(cfg, text, style)
-	desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
-	desired_w = max(desired_w, max(max(0, s.anchor.w), 120))
 	margin_x := edge_margin(c.width)
 	margin_y := edge_margin(c.height)
-	w := desired_w
-	if c.width > 2 * margin_x {
-		w = min(w, c.width - 2 * margin_x)
-	} else {
-		w = c.width
-	}
-	w = max(0, w)
 	avail_h: i32 = 0
 	if c.height > 2 * margin_y {
 		avail_h = c.height - 2*margin_y - 2
@@ -347,8 +382,28 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 			s.highlight = nearest_selectable(s, s.highlight)
 		}
 	}
+	// Size the visible window to the space available on
+	// screen (canvas height minus edge margins); overflow
+	// scrolls. The scrollbar lane then reserves its width
+	// inside the panel so rows never paint under it.
 	vis := menu_window_fit(s, row_h, avail_h)
 	h := menu_panel_height(s, row_h)
+	visible_h := max(0, sat_sub(h, 2))
+	lane_w := menu_lane_w(menu_total_height(s, row_h), visible_h, th)
+	content_w := menu_content_width(cfg, text, style)
+	desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
+	desired_w = max(desired_w, max(max(0, s.anchor.w), 120))
+	desired_w = sat_add(desired_w, lane_w)
+	w := desired_w
+	if c.width > 2 * margin_x {
+		w = min(w, c.width - 2 * margin_x)
+	} else {
+		w = c.width
+	}
+	w = max(0, w)
+	if lane_w > 0 && w <= lane_w + 2 {
+		lane_w = 0
+	}
 	x: i32
 	y: i32
 	if s.kind == .Context_Menu {
@@ -370,7 +425,7 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	}
 	rect := canvas.Rect{x, y, w, h}
 	s.bounds_rect = rect
-	s.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, rect.w - 2), row_h}
+	s.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, sat_sub(sat_sub(rect.w, 2), lane_w)), row_h}
 	s.geom_valid = true
 	canvas.fill_rounded_rect(c, rect, radius, th.surface)
 	paint_menu_rows(s, c, vis, row_h, th)
@@ -378,6 +433,12 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		paint_menu_check(s, c, cfg.selected, vis, row_h, pad_h, th)
 	}
 	paint_menu_items(s, c, cfg, text, th, vis, row_h, check_w, pad_h, ascent, line_h, style)
+	if lane_w > 0 {
+		paint_menu_scrollbar(s, c, th)
+	} else {
+		s.sb_lane = {}
+		s.sb_thumb = {}
+	}
 	panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
 	draw_submenus(s, c, cfg, text, th)
 	return true

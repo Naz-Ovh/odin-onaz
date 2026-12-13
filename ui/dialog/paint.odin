@@ -2,7 +2,9 @@
 // draw_frame() recompute geometry from the Config supplied that
 // frame, store it in State for input() hit-testing, and (for
 // draw_frame) paint: optional modal backdrop wash (one
-// composite), flat Precision Compact panel, centred header
+// composite), flat Precision Compact panel (filled around but
+// never over the content rect, so caller content drawn before
+// draw_frame stays visible), centred header
 // title with optional close button, crisp header/footer rules,
 // and footer buttons. Style follows theme.Theme tokens: flat
 // surface, 1px border with darker bottom tone, 2px radius from
@@ -184,6 +186,48 @@ radius_for :: proc(r: canvas.Rect, th: theme.Theme) -> i32 {
 	return min(rad, half)
 }
 
+// paint_surface_excluding fills bounds WITHOUT
+// painting over the caller's content rect: callers may draw
+// their content (via layout()'s rect) before draw_frame, and
+// that content must stay visible. The rounded fill is clipped
+// to the four strips around content (top, bottom, left,
+// right) so corners and look are unchanged, and no strip
+// overlaps another (a translucent surface is composited
+// exactly once per pixel, as before). An empty or
+// out-of-panel content rect fills the whole panel.
+paint_surface_excluding :: proc(c: ^canvas.Canvas, bounds: canvas.Rect, content: canvas.Rect, rad: i32, col: canvas.Color, rounded: bool) {
+	if bounds.w <= 0 || bounds.h <= 0 {
+		return
+	}
+	hole := canvas.intersect(content, bounds)
+	if hole.w <= 0 || hole.h <= 0 {
+		if rounded {
+			canvas.fill_rounded_rect(c, bounds, rad, col)
+		} else {
+			canvas.fill_rect(c, bounds, col)
+		}
+		return
+	}
+	strips := [4]canvas.Rect{
+		{bounds.x, bounds.y, bounds.w, sat_sub(hole.y, bounds.y)},
+		{bounds.x, sat_add(hole.y, hole.h), bounds.w, sat_sub(sat_add(bounds.y, bounds.h), sat_add(hole.y, hole.h))},
+		{bounds.x, hole.y, sat_sub(hole.x, bounds.x), hole.h},
+		{sat_add(hole.x, hole.w), hole.y, sat_sub(sat_add(bounds.x, bounds.w), sat_add(hole.x, hole.w)), hole.h},
+	}
+	for strip in strips {
+		if strip.w <= 0 || strip.h <= 0 {
+			continue
+		}
+		if canvas.canvas_push_clip_rect(c, strip) {
+			if rounded {
+				canvas.fill_rounded_rect(c, bounds, rad, col)
+			} else {
+				canvas.fill_rect(c, bounds, col)
+			}
+			_ = canvas.canvas_pop_clip(c)
+		}
+	}
+}
 // layout computes the centred panel for canvas_w x canvas_h,
 // stores the geometry in s for input() hit-testing, and returns
 // the exact content rect the caller paints arbitrary widgets
@@ -214,10 +258,13 @@ draw_frame :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	cc := c
 	compute_geometry(s, cfg, c.width, c.height, text, th)
 	if cfg.modal {
-		canvas.fill_rect(&cc, {0, 0, cc.width, cc.height}, backdrop_color(th))
+		// The backdrop wash excludes the panel bounds so
+		// caller content painted inside the content rect
+		// before draw_frame is neither washed nor covered.
+		paint_surface_excluding(&cc, {0, 0, cc.width, cc.height}, s.bounds_rect, 0, backdrop_color(th), false)
 	}
 	rad := radius_for(s.bounds_rect, th)
-	canvas.fill_rounded_rect(&cc, s.bounds_rect, rad, th.surface)
+	paint_surface_excluding(&cc, s.bounds_rect, s.content_r, rad, th.surface, true)
 	paint_header(s, &cc, cfg, text, th, rad)
 	paint_footer(s, &cc, cfg, text, th, rad)
 	panel_border(&cc, s.bounds_rect, rad, th.border, border_bottom_of(th))

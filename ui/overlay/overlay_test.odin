@@ -321,8 +321,13 @@ test_menu_overflow_scroll_and_wheel :: proc(t: ^testing.T) {
 	cfg := Config{kind = .Dropdown, anchor = {20, 20, 120, 24}, items = many_items[:]}
 	open(&r.st, cfg)
 	_ = draw_cfg(r, cfg)
-	testing.expect(t, r.st.visible_n == MAX_VISIBLE_ROWS, "visible rows bounded")
-	testing.expect(t, bounds(&r.st).h == MAX_VISIBLE_ROWS * 24 + 2, "bounded menu height")
+	// The window sizes to the screen: 240px canvas minus 8px
+	// edge margins and the 2px border fits 9 rows of 24px
+	// (more than the old 8-row cap), and the panel fits.
+	testing.expect(t, r.st.visible_n == 9, "visible rows fit the canvas")
+	testing.expect(t, r.st.visible_n > MAX_VISIBLE_ROWS, "window grows past the old cap on a tall canvas")
+	testing.expect(t, bounds(&r.st).h == 9 * 24 + 2, "canvas-fitted menu height")
+	testing.expect(t, bounds(&r.st).h <= r.h - 2 * EDGE_MARGIN, "menu height bounded by the canvas")
 	_ = send_key(r, .End)
 	testing.expect(t, r.st.highlight == 19, "End reaches last item")
 	_ = draw_cfg(r, cfg)
@@ -592,4 +597,118 @@ test_above_menu_no_hit :: proc(t: ^testing.T) {
 	testing.expect(t, !res.closed && is_open(&r.st), "release above menu does not activate first item")
 	res = send_key(r, .Escape)
 	testing.expect(t, res.closed && !res.accepted, "escape closes after above-menu release")
+}
+
+@(test)
+test_menu_wheel_reaches_last_item :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	cfg := Config{kind = .Dropdown, anchor = {20, 20, 120, 24}, items = many_items[:]}
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	testing.expect(t, r.st.visible_n < len(many_items), "20 items do not all fit the 240px canvas")
+	testing.expect(t, r.st.sb_lane.w == 12, "scrollbar lane shows for an overflowing menu")
+	testing.expect(t, count_color_in(r, r.st.sb_thumb, u32(r.th.thumb)) > 0, "scrollbar thumb painted")
+	// Wheel to the bottom: the window reaches the last row.
+	for _ in 0..<12 {
+		_ = input(&r.st, ui.Event(ui.Pointer_Wheel{x = 30, y = 30, dy = 120}))
+	}
+	testing.expect(t, r.st.scroll_off + r.st.visible_n == len(many_items), "wheel scrolls the window to the last row")
+	_ = draw_cfg(r, cfg)
+	testing.expect(t, r.st.scroll_off + r.st.visible_n == len(many_items), "scrolled window persists across draws")
+	// From the wheel position, Down walks the highlight to the
+	// last item (kept visible) and Enter activates it.
+	for _ in 0..<len(many_items) {
+		if r.st.highlight == len(many_items) - 1 {
+			break
+		}
+		_ = send_key(r, .Down)
+	}
+	testing.expect(t, r.st.highlight == len(many_items) - 1, "Down reaches the last item after wheel scroll")
+	_ = draw_cfg(r, cfg)
+	testing.expect(t, r.st.scroll_off + r.st.visible_n - 1 == len(many_items) - 1, "last row visible after Down walk")
+	res := send_key(r, .Enter)
+	testing.expect(t, res.closed && res.accepted && res.index == len(many_items) - 1, "Enter activates the last item")
+}
+
+@(test)
+test_menu_scrollbar_page_and_drag :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	cfg := Config{kind = .Dropdown, anchor = {20, 20, 120, 24}, items = many_items[:]}
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	lane := r.st.sb_lane
+	testing.expect(t, lane.w == 12 && lane.h > 0, "lane geometry stored")
+	// Page-down click below the thumb scrolls one window.
+	lx := lane.x + lane.w / 2
+	_ = send_down(r, lx, lane.y + lane.h - 1)
+	_ = send_up(r, lx, lane.y + lane.h - 1)
+	testing.expect(t, r.st.scroll_off == r.st.visible_n, "lane click pages down one window")
+	testing.expect(t, r.st.highlight >= r.st.scroll_off, "highlight kept in window after paging")
+	// Thumb drag to the bottom scrolls to the last window.
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	lane = r.st.sb_lane
+	thumb := r.st.sb_thumb
+	grab_y := thumb.y + thumb.h / 2
+	_ = send_down(r, lx, grab_y)
+	testing.expect(t, r.st.sb_drag, "thumb press starts a drag")
+	_ = send_move(r, lx, lane.y + lane.h - 1)
+	_ = send_up(r, lx, lane.y + lane.h - 1)
+	testing.expect(t, !r.st.sb_drag, "release ends the drag")
+	testing.expect(t, r.st.scroll_off + r.st.visible_n == len(many_items), "drag to bottom reaches the last window")
+	_ = draw_cfg(r, cfg)
+	testing.expect(t, r.st.sb_thumb.y + r.st.sb_thumb.h == r.st.sb_lane.y + r.st.sb_lane.h, "thumb sits at the lane bottom")
+	// Page-up click above the thumb scrolls back one window.
+	lane = r.st.sb_lane
+	_ = send_down(r, lx, lane.y)
+	_ = send_up(r, lx, lane.y)
+	testing.expect(t, r.st.scroll_off < len(many_items) - r.st.visible_n, "lane click above thumb pages up")
+}
+
+@(test)
+test_draw_line_ellipsized_trims :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	fill_all(r, 0)
+	c := rig_canvas(r)
+	style := ui.Text_Style{size_px = 13}
+	draw_line_ellipsized(&c, iface_of(r), "abcdefghij", 4, 12, style, r.th.text, 30)
+	ink := 0
+	for yy in 0..<20 {
+		for xx in 4..<34 {
+			if px_at(r, i32(xx), i32(yy)) == u32(r.th.text) {
+				ink += 1
+			}
+		}
+	}
+	// Fake text: 6px/char, ellipsis is 3 UTF-8 bytes (18px),
+	// so 2 chars + ellipsis fill exactly the 30px budget.
+	testing.expect(t, ink == 30 * 8, "ellipsized text fills but never exceeds max_w")
+	if px_at(r, 34, 8) == u32(r.th.text) {
+		testing.expect(t, false, "no ink past max_w")
+	}
+}
+
+@(test)
+test_menu_long_label_ellipsizes_before_shortcut :: proc(t: ^testing.T) {
+	r := rig_make(t, 220, 160)
+	defer rig_free(r)
+	items := [2]Menu_Item{
+		{label = "A very long menu label that cannot possibly fit beside its shortcut hint", shortcut = "Ctrl+S"},
+		{label = "Short", shortcut = "Ctrl+O"},
+	}
+	cfg := Config{kind = .Dropdown, anchor = {10, 10, 100, 24}, menu_items = items[:]}
+	open(&r.st, cfg)
+	testing.expect(t, draw_cfg(r, cfg), "narrow menu draws")
+	b := bounds(&r.st)
+	testing.expect(t, b.x >= 0 && b.x + b.w <= r.w && b.y >= 0 && b.y + b.h <= r.h, "narrow menu stays on canvas")
+	// The shortcut hint is painted at the right edge in muted
+	// ink, and no label ink leaks into the hint rect.
+	hint_w := i32(len("Ctrl+S")) * r.fake.char_w
+	hfx := r.st.row0.x + r.st.row0.w - 8 - hint_w
+	hint_rect := canvas.Rect{hfx, r.st.row0.y, hint_w, r.st.row0.h}
+	testing.expect(t, count_color_in(r, hint_rect, u32(r.th.muted)) > 0, "shortcut hint painted at right edge")
+	testing.expect(t, count_color_in(r, hint_rect, u32(r.th.text)) == 0, "long label ellipsizes before the shortcut column")
 }

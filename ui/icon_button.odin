@@ -44,8 +44,13 @@ icon_button :: proc(ctx: ^Context, id: string, icon: canvas.Icon, tooltip_text: 
 }
 
 // measure_icon_button sizes the square 24 logical px control.
+// A Style width/height fixes that axis (min becomes the fixed
+// size too), exactly like every other leaf: the wrap in
+// measure_node applies the same fix, this keeps the measure
+// proc correct on its own.
 measure_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	sz := scale_px(ctx, 24)
 	n.pref_w, n.min_w = sz, sz
 	n.pref_h, n.min_h = sz, sz
+	apply_style_sizes(ctx, n)
 }

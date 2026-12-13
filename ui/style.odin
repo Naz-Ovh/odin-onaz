@@ -103,6 +103,24 @@ apply_style_sizes :: proc(ctx: ^Context, n: ^Node) {
 	}
 }
 
+// style_fixed_kind reports whether this node's kind treats
+// a fixed Style size as binding even under .Stretch
+// cross-axis alignment (icon_button/select_button: a Style
+// width must not be stretched away by the container).
+style_fixed_kind :: proc(n: ^Node) -> bool {
+	return n.kind == .Icon_Button || n.kind == .Select_Button
+}
+
+// style_fixed_cross reports whether a Style-fixed size on
+// the cross axis (width in a column, height in a row)
+// constrains this node to its preferred cross size.
+style_fixed_cross :: proc(n: ^Node, cross_is_width: bool) -> bool {
+	if !style_fixed_kind(n) {
+		return false
+	}
+	return n.s_style.has_width if cross_is_width else n.s_style.has_height
+}
+
 // style_vpad_px is the leaf vertical pad in device px: pad_y
 // when set, else the pad_x/theme pad the width already used.
 style_vpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {

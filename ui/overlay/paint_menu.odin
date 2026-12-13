@@ -91,7 +91,7 @@ menu_fit_count :: proc(s: ^State, max_vis: int, row_h: i32, avail_in: i32) -> in
 // scrolls it onto the highlight, iterating because scrolling
 // can move the window onto taller/shorter (separator) rows.
 menu_window_fit :: proc(s: ^State, row_h: i32, avail_h: i32) -> int {
-	vis := min(s.item_count, MAX_VISIBLE_ROWS)
+	vis := s.item_count
 	for _ in 0..<max(1, s.item_count) {
 		prev_vis, prev_off := vis, s.scroll_off
 		if avail_h > 0 {
@@ -122,6 +122,146 @@ menu_panel_height :: proc(s: ^State, row_h: i32) -> i32 {
 		sum = sat_add(sum, row_height_at(s, idx))
 	}
 	return sat_add(sum, 2)
+}
+
+// menu_total_height sums every row height (the full content
+// height the scrollbar thumb ratio is computed from).
+menu_total_height :: proc(s: ^State, row_h: i32) -> i32 {
+	sum: i32 = 0
+	for idx in 0..<s.item_count {
+		sum = sat_add(sum, row_height_at(s, idx))
+	}
+	_ = row_h
+	return sum
+}
+
+// menu_scroll_px is the pixel offset of row scroll_off.
+menu_scroll_px :: proc(s: ^State) -> i32 {
+	sum: i32 = 0
+	for idx in 0..<s.scroll_off {
+		if idx >= s.item_count {
+			break
+		}
+		sum = sat_add(sum, row_height_at(s, idx))
+	}
+	return sum
+}
+
+// menu_off_for_px inverts menu_scroll_px: the first row whose
+// cumulative bottom passes target_px.
+menu_off_for_px :: proc(s: ^State, target_px: i32) -> int {
+	acc: i32 = 0
+	for idx in 0..<s.item_count {
+		rh := row_height_at(s, idx)
+		if sat_add(acc, rh) > target_px {
+			return idx
+		}
+		acc = sat_add(acc, rh)
+	}
+	return max(0, s.item_count - max(1, s.visible_n))
+}
+
+// menu_lane_w is the scrollbar lane width when the content
+// overflows the visible window, else 0. Mirrors ui.list: the
+// theme lane width, painted track/thumb centred inside it.
+menu_lane_w :: proc(total_h: i32, visible_h: i32, th: theme.Theme) -> i32 {
+	if total_h <= visible_h || visible_h <= 0 {
+		return 0
+	}
+	w := th.scrollbar_w
+	if w <= 0 {
+		w = 12
+	}
+	return w
+}
+
+// menu_thumb_geom maps (total, visible, scroll_px) to a thumb
+// offset/height inside a visible_h lane (ui.list maths).
+menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32) -> (off: i32, thumb_h: i32, ok: bool) {
+	if total_h <= visible_h || visible_h <= 0 {
+		return 0, 0, false
+	}
+	th64 := i64(visible_h) * i64(visible_h) / i64(total_h)
+	if th64 < SCROLLBAR_MIN_THUMB {
+		th64 = SCROLLBAR_MIN_THUMB
+	}
+	if th64 > i64(visible_h) {
+		th64 = i64(visible_h)
+	}
+	if th64 < 1 {
+		th64 = 1
+	}
+	travel := i64(visible_h) - th64
+	max_px := i64(total_h) - i64(visible_h)
+	spx := clamp(i64(scroll_px), 0, max_px)
+	off64: i64 = 0
+	if max_px > 0 {
+		off64 = (travel * spx + max_px / 2) / max_px
+	}
+	return i32(off64), i32(th64), true
+}
+
+// paint_menu_scrollbar paints the slim track/thumb in the
+// root lane (right inside the border) and stores the lane and
+// thumb rects for input hit-testing. No-op without a lane.
+paint_menu_scrollbar :: proc(s: ^State, c: ^canvas.Canvas, th: theme.Theme) {
+	s.sb_lane = {}
+	s.sb_thumb = {}
+	visible_h := max(0, sat_sub(s.bounds_rect.h, 2))
+	total_h := menu_total_height(s, s.row_h)
+	lane_w := menu_lane_w(total_h, visible_h, th)
+	if lane_w <= 0 || s.bounds_rect.w <= lane_w {
+		return
+	}
+	lane := canvas.Rect{sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), lane_w), sat_add(s.bounds_rect.y, 1), lane_w, visible_h}
+	off, thumb_h, ok := menu_thumb_geom(total_h, visible_h, menu_scroll_px(s))
+	if !ok {
+		return
+	}
+	paint_w := i32((i64(lane_w) + 1) / 2)
+	if paint_w < 1 {
+		paint_w = 1
+	}
+	paint_x := sat_add(lane.x, max(0, (lane_w - paint_w) / 2))
+	canvas.fill_rect(c, {paint_x, lane.y, paint_w, lane.h}, th.track)
+	thumb := canvas.Rect{paint_x, sat_add(lane.y, off), paint_w, thumb_h}
+	canvas.fill_rect(c, thumb, th.thumb)
+	s.sb_lane = lane
+	s.sb_thumb = {lane.x, thumb.y, lane_w, thumb_h}
+}
+
+// paint_sub_scrollbar paints the slim track/thumb in a
+// submenu lane (right inside the border), like the root menu.
+paint_sub_scrollbar :: proc(f: ^Sub_Frame, c: ^canvas.Canvas, th: theme.Theme) {
+	visible_h := max(0, sat_sub(f.bounds.h, 2))
+	total_h: i32 = 0
+	for i in 0..<len(f.items) {
+		total_h = sat_add(total_h, sub_row_height(f.items, i, f.row_h, f.sep_h))
+	}
+	lane_w := menu_lane_w(total_h, visible_h, th)
+	if lane_w <= 0 || f.bounds.w <= lane_w {
+		return
+	}
+	scroll_px: i32 = 0
+	for i in 0..<f.scroll_off {
+		if i >= len(f.items) {
+			break
+		}
+		scroll_px = sat_add(scroll_px, sub_row_height(f.items, i, f.row_h, f.sep_h))
+	}
+	off, thumb_h, ok := menu_thumb_geom(total_h, visible_h, scroll_px)
+	if !ok {
+		return
+	}
+	lane_x := sat_sub(sat_sub(sat_add(f.bounds.x, f.bounds.w), 1), lane_w)
+	paint_w := i32((i64(lane_w) + 1) / 2)
+	if paint_w < 1 {
+		paint_w = 1
+	}
+	paint_x := sat_add(lane_x, max(0, (lane_w - paint_w) / 2))
+	lane_y := sat_add(f.bounds.y, 1)
+	canvas.fill_rect(c, {paint_x, lane_y, paint_w, visible_h}, th.track)
+	canvas.fill_rect(c, {paint_x, sat_add(lane_y, off), paint_w, thumb_h}, th.thumb)
 }
 
 // Rows: highlight (single selection blend) beats hover, armed
@@ -195,7 +335,7 @@ paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Tex
 			base := baseline_in(cy, rh, ascent, line_h)
 			tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
 			mw := max(0, sat_add(s.row0.w, -pad_h - pad_h - check_w))
-			draw_line(c, text, cfg.items[idx], tx, base, style, th.text, mw)
+			draw_line_ellipsized(c, text, cfg.items[idx], tx, base, style, th.text, mw)
 		}
 		cy = sat_add(cy, rh)
 	}
@@ -237,11 +377,11 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 		sw = measure_w(text, hint, style)
 		mw = max(0, mw - sw - SHORTCUT_GAP)
 	}
-	draw_line(c, text, it.label, tx, base, style, ink, mw)
+	draw_line_ellipsized(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
 		hint_col := menu_item_ink(it, th) if it.danger else (th.disabled if it.disabled else th.muted)
 		sx := sat_sub(sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), arrow_w), sw)
-		draw_line(c, text, hint, sx, base, style, hint_col, sw)
+		draw_line_ellipsized(c, text, hint, sx, base, style, hint_col, sw)
 	}
 	if arrow_w > 0 {
 		ax := sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), 8)
