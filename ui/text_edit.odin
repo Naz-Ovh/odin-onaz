@@ -6,7 +6,7 @@ package ui
 // cluster boundaries (called at commit against the
 // staged text after an external set).
 clamp_caret :: proc(ctx: ^Context, n: ^Node, text: string) {
-	if n.kind != .Text_Field {
+	if n.kind != .Text_Field && n.kind != .Text_Area {
 		return
 	}
 	n.caret = snap_boundary(ctx, text, n.caret)

@@ -187,6 +187,11 @@ hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 			return idx
 		}
 	}
+	if n.kind == .Text_Area {
+		if g, ok := ta_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return idx
+		}
+	}
 	if result < 0 && rect_contains(rect_inter(n.c_rect, n.c_clip), x, y) {
 		return idx
 	}
@@ -253,6 +258,10 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			add_damage(ctx, cap.c_rect)
 			return true
 		}
+		if cap.kind == .Text_Area {
+			ta_pointer_move(ctx, cap, e.x, e.y)
+			return true
+		}
 		return true
 	}
 	set_hover(ctx, hit_test(ctx, 0, e.x, e.y))
@@ -313,6 +322,8 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		n.pressed = true
 		add_damage(ctx, n.c_rect)
 		return true
+	case .Text_Area:
+		return ta_pointer_down(ctx, n, e.x, e.y)
 	case .File_Picker:
 		start_capture(ctx, hit, false)
 		n.pressed = true
@@ -386,6 +397,12 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 		n := &ctx.nodes[idx]
 		if n.kind == .List || n.kind == .Table {
 			if lt_wheel_scroll(ctx, n, dy) {
+				return true
+			}
+			continue
+		}
+		if n.kind == .Text_Area {
+			if ta_wheel_scroll(ctx, n, dy) {
 				return true
 			}
 			continue
@@ -468,6 +485,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return true
 		}
 	case .Enter, .Space:
+		if e.down && n.kind == .Text_Area && e.code == .Enter {
+			return ta_enter(ctx, n)
+		}
 		if e.down && n.kind == .Tabs {
 			return tabs_key(ctx, n, e)
 		}
@@ -492,6 +512,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .A, .C, .X, .V:
 		if n.kind == .Text_Field {
 			return text_key(ctx, n, e)
+		}
+		if n.kind == .Text_Area {
+			return ta_text_key(ctx, n, e)
 		}
 		if n.kind == .Scroll_Area && e.down {
 			return scroll_key(ctx, n, e)
@@ -540,10 +563,14 @@ on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 		return false
 	}
 	n := &ctx.nodes[ctx.focus_idx]
-	if n.kind != .Text_Field || n.c_disabled || n.c_read_only {
+	if (n.kind != .Text_Field && n.kind != .Text_Area) || n.c_disabled || n.c_read_only {
 		return false
 	}
-	return edit_insert(ctx, n, string(e.bytes))
+	ok := edit_insert(ctx, n, string(e.bytes))
+	if ok && n.kind == .Text_Area {
+		ta_after_edit(ctx, n)
+	}
+	return ok
 }
 
 // ---- UTF-8 rune stepping (host cluster stepping overrides it) ----

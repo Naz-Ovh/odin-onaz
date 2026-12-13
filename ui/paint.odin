@@ -242,7 +242,7 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
 		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button {
 			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
-		} else if n.kind == .Text_Field || n.kind == .File_Picker {
+		} else if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .File_Picker {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else {
 			canvas.fill_rect(c, rect, bg)
@@ -404,7 +404,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return ctx.theme.surface
 	case .Icon_Button:
 		return icon_button_bg(ctx, n)
-	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker:
+	case .Checkbox, .Text_Field, .Text_Area, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg
@@ -441,6 +441,8 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	case .Text_Field:
 		return paint_text_field(ctx, idx)
+	case .Text_Area:
+		return paint_text_area(ctx, idx)
 	case .Toggle:
 		return paint_toggle(ctx, n)
 	case .Radio:

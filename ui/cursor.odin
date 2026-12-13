@@ -23,7 +23,7 @@ cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table, .File_Picker:
 		return .Pointer
-	case .Text_Field:
+	case .Text_Field, .Text_Area:
 		return .Text
 	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Spinner:
 		return .Default
@@ -69,6 +69,11 @@ cursor_for_node :: proc(ctx: ^Context, idx: i32, x: i32, y: i32, captured: bool)
 			return .Default
 		}
 		return .Pointer
+	}
+	if n.kind == .Text_Area {
+		if g, ok := ta_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return .Default
+		}
 	}
 	return cursor_for_kind(n.kind)
 }

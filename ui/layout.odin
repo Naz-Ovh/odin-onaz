@@ -95,6 +95,45 @@ nominal_h :: proc(ctx: ^Context, n: ^Node) {
 	n.min_h = n.pref_h
 }
 
+// measure_button_node sizes a button leaf (see the case that
+// used to live inline in measure_node).
+measure_button_node :: proc(ctx: ^Context, n: ^Node) -> Error {
+	btn_text := n.s_text
+	if n.s_value && len(n.s_ph) > 0 {
+		btn_text = n.s_ph
+	}
+	if err := leaf_sizes(ctx, n, btn_text, n.s_primary && !n.s_disabled, false); err != nil {
+		return err
+	}
+	if n.s_value {
+		extra := sat_add(scale_px(ctx, 20), scale_px(ctx, ctx.theme.gap))
+		n.pref_w = max(0, sat_add(n.pref_w, extra))
+		n.min_w = n.pref_w
+	}
+	nominal_h(ctx, n)
+	return nil
+}
+
+// measure_text_field_node sizes a single-line text leaf.
+measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
+	text := staged_text(ctx, n)
+	if len(text) == 0 {
+		if err := leaf_sizes(ctx, n, n.s_ph, false, false); err != nil {
+			return err
+		}
+	} else if n.s_password {
+		mask_buf: [1024]u8
+		masked := mask_into(mask_buf[:], text)
+		if err := leaf_sizes(ctx, n, masked, false, false); err != nil {
+			return err
+		}
+	} else if err := leaf_sizes(ctx, n, text, false, false); err != nil {
+		return err
+	}
+	nominal_h(ctx, n)
+	return nil
+}
+
 // measure_node computes min/preferred sizes bottom-up on staged links.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
@@ -132,26 +171,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .File_Picker:
 		return measure_file_picker(ctx, n)
 	case .Button:
-		// Enabled primary buttons paint bold, so measure bold
-		// too (disabled primary paints neutral non-bold); the
-		// nominal control height is 24 logical px (scaled), but
-		// never below the real font line plus vertical insets.
-		// A loading button sizes for its loading label plus the
-		// animation slot at its left.
-		btn_text := n.s_text
-		if n.s_value && len(n.s_ph) > 0 {
-			btn_text = n.s_ph
-		}
-		if err := leaf_sizes(ctx, n, btn_text, n.s_primary && !n.s_disabled, false); err != nil {
-			return err
-		}
-		if n.s_value {
-			extra := sat_add(scale_px(ctx, 20), scale_px(ctx, ctx.theme.gap))
-			n.pref_w = max(0, sat_add(n.pref_w, extra))
-			n.min_w = n.pref_w
-		}
-		nominal_h(ctx, n)
-		return nil
+		return measure_button_node(ctx, n)
 	case .Checkbox:
 		style := text_style(ctx, false)
 		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -174,23 +194,9 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		n.min_h = n.pref_h
 		return nil
 	case .Text_Field:
-		text := staged_text(ctx, n)
-		if len(text) == 0 {
-			text = n.s_ph
-			if err := leaf_sizes(ctx, n, text, false, false); err != nil {
-				return err
-			}
-		} else if n.s_password {
-			mask_buf: [1024]u8
-			masked := mask_into(mask_buf[:], text)
-			if err := leaf_sizes(ctx, n, masked, false, false); err != nil {
-				return err
-			}
-		} else if err := leaf_sizes(ctx, n, text, false, false); err != nil {
-			return err
-		}
-		nominal_h(ctx, n)
-		return nil
+		return measure_text_field_node(ctx, n)
+	case .Text_Area:
+		return measure_text_area_node(ctx, n)
 	case .Toggle:
 		return measure_check_like(ctx, n, 32, 16)
 	case .Radio:
@@ -325,7 +331,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker:
 	}
 }
 

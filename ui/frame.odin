@@ -248,7 +248,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.content_h = s_content_h(n, ctx)
 		n.edit_start = n.s_edit_start
 		n.edit_len = n.s_edit_len
-		if n.kind == .Text_Field {
+		if n.kind == .Text_Field || n.kind == .Text_Area {
 			n.edit_cap = n.s_edit_len
 		}
 		n.staged_new = false
@@ -315,6 +315,9 @@ s_content_w :: proc(n: ^Node, ctx: ^Context) -> i32 {
 }
 
 s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
+	if n.kind == .Text_Area {
+		return ta_total_h(ctx, staged_text(ctx, n))
+	}
 	if n.kind == .List || n.kind == .Table {
 		total := lt_rows_px(ctx, n.s_cols, n.s_min_first)
 		if n.kind == .Table {
@@ -335,7 +338,7 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_ratio = false
 	n.pending_sort_set = false
 	n.pending_col_set = false
-	if n.ext_set && n.kind == .Text_Field {
+	if n.ext_set && (n.kind == .Text_Field || n.kind == .Text_Area) {
 		// Clamp against the staged (new) text: at commit the
 		// halves have not swapped yet, so the committed view
 		// would still read the old buffer.
