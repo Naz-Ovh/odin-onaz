@@ -1,11 +1,12 @@
 #+build !linux
+#+build !windows
 
 package platform
 
 import "core:testing"
 
 // Stub-backend tests: only compiled where window_stub.odin builds
-// (every OS except Linux in A2). On Linux the real backend
+// (every OS except Linux and Windows). On Linux the real backend
 // replaces Unsupported with Os_Failed/Bad_Handle behaviour,
 // covered by window_linux_test.odin. Input-validation precedence
 // is shared and stays in window_test.odin where it is not

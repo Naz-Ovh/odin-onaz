@@ -1,13 +1,17 @@
 #+build !linux
+#+build !windows
 // Unsupported stub backend for every OS without a real backend
-// (Windows/macOS until W1; Linux uses window_linux.odin). Every proc
+// (macOS today; Linux uses window_linux.odin, Windows uses
+// window_windows.odin). Every proc
 // returns Unsupported for a valid Platform/handle pair, after the
 // same input validation a real backend performs (nil Platform is
 // Bad_Input, zero handle is Bad_Handle, bad sizes/buffers carry
 // their own errors). That keeps every OS building and testable
 // while A2 (window_linux.odin) and W1 (window_windows.odin) are
-// written: A2 adds the Linux file and puts a !linux build tag on
-// this file, W1 adds the Windows file and narrows the tag again.
+// written: A2 adds the Linux file and puts !linux on this file,
+// W1 adds the Windows file and narrows the tag to !linux plus
+// !windows (two #+build lines: comma within one line is OR in
+// Odin, separate lines are AND).
 // Nothing here touches an OS API.
 package platform
 

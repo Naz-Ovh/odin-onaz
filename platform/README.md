@@ -95,9 +95,11 @@ Linux implements it in `window_linux.odin` plus
 `gestures_linux.odin`, `toplevel_linux.odin`, `cursor_linux.odin`,
 `cursor_draw_linux.odin` and `events_linux.odin` (all
 `_linux.odin`, split by responsibility). The stub
-(`window_stub.odin`) is tagged `#+build !linux` and still
-builds on Windows/macOS until W1; selection is compile-time by
-file suffix/tag only. The Linux backend imports
+(`window_stub.odin`) is tagged `#+build !linux` plus
+`#+build !windows` (two lines are AND in Odin; a comma within
+one line is OR) and builds only where no real backend exists
+(macOS today); selection is compile-time by file suffix/tag
+only. The Linux backend imports
 `onaz:platform/linux/wayland` and `onaz:platform/linux/xkb`;
 those packages import nothing back.
 
@@ -192,3 +194,62 @@ precedence); `test_linux_window_compositor_smoke` in
 `window_linux_test.odin` opens a real window and skips
 cleanly when `WAYLAND_DISPLAY` is unset. The playground host
 (`onaz:playground/host`) is a thin user of this backend.
+
+### Windows (Win32) mapping (W1)
+
+Windows implements the same contract in window_windows.odin,
+wndproc_windows.odin, events_windows.odin, ops_windows.odin,
+present_windows.odin, convert_windows.odin (pure DPI/VK/hit-test/
+UTF-16 logic with headless tests in convert_windows_test.odin) and
+ffi_windows.odin (the three procs core:sys/windows lacks:
+MsgWaitForMultipleObjectsEx, GetMessageTime, GetTickCount64).
+
+- Class per Platform (name derived from the backend pointer, so
+  two Platforms coexist), CreateWindowExW with UTF-16 titles,
+  style WS_OVERLAPPEDWINDOW minus thick frame and maximize box
+  when fixed or not resizable.
+- wait_events blocks in MsgWaitForMultipleObjectsEx over the wake
+  event handle plus QS_ALLINPUT (0% idle CPU), then drains the
+  thread queue (PeekMessageW + TranslateMessage +
+  DispatchMessageW); wake sets the event from any thread
+  (manual-reset, coalesced). Windows must be created and pumped
+  on one thread, as Win32 requires. Before the first window_open,
+  wait_events/wake return Unsupported, mirroring Linux.
+- platform_init sets per-monitor DPI awareness v2
+  (SetProcessDpiAwarenessContext, best effort). WM_DPICHANGED
+  applies the suggested rect and emits Scale_Changed when only
+  the scale moved, else Configure; scale_permille is
+  dpi * 1000 / 96. window_set_size is supported (unlike Linux)
+  via AdjustWindowRectExForDpi + SetWindowPos; min/max limits are
+  logical pixels scaled at the window DPI in WM_GETMINMAXINFO.
+- Present copies damage rows of the caller premultiplied ARGB
+  buffer into a per-window top-down 32-bpp DIB section and BitBlts
+  each clipped rect (nil/empty or fully clipped damage presents
+  the whole surface, as on Linux); WM_PAINT repaints the DIB.
+  Buffers must match the latest Configure physical size
+  (Bad_Buffer), before it Not_Configured.
+- Custom titlebars are frameless: WM_NCCALCSIZE returns 0 so the
+  client covers the window, WM_NCHITTEST maps the drag rect to
+  HTCAPTION and an 8-logical-pixel DPI-scaled edge band (corners
+  first, none while maximized) to resize codes, so DefWindowProcW
+  runs the modal move/size loops and caption double-click
+  maximize. Titlebar.Native keeps the default frame and hit
+  testing. window_start_move/window_start_resize send the same
+  WM_NCLBUTTONDOWN.
+- Pointer: button/wheel messages with GetMessageTime as time_ms,
+  XBUTTON1/2 as Back/Forward, TrackMouseEvent leave tracking with
+  synthesized Pointer_Enter, capture while held, wheel precise
+  for non-120 deltas (detents reported as 120 px). Keyboard:
+  WM_KEYDOWN/WM_SYSKEYDOWN with the repeat bit, VK to Key_Code
+  mapping (raw VK in Key.raw, numpad digits as digits, OEM keys
+  by US layout), WM_CHAR surrogate pairs joined into Text_Input
+  (control codes never become text). Focus, close request (once;
+  the app destroys), minimize/maximize, cursor shapes via
+  SetCursor on WM_SETCURSOR (edge kinds win in custom mode),
+  DragAcceptFiles/WM_DROPFILES to File_Drop, and CF_UNICODETEXT
+  clipboard get/set plus Clipboard_Data on WM_CLIPBOARDUPDATE.
+  IME events are not emitted yet (W4); the IME area is stored.
+- Hosts build it with just playground button on Windows (the
+  playground check-cross recipe type-checks it). Cross-building
+  from Linux needs a Windows SDK root (-windows-sdk-root); without
+  one, odin build -target:windows_amd64 stops at the SDK check.
