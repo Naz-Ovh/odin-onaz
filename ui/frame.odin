@@ -220,6 +220,14 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_min_first = n.s_min_first
 		n.c_min_second = n.s_min_second
 		n.c_icon = n.s_icon
+		n.c_img_pixels = n.s_img_pixels
+		n.c_img_w = n.s_img_w
+		n.c_img_h = n.s_img_h
+		n.c_img_stride = n.s_img_stride
+		n.c_img_fit = n.s_img_fit
+		n.c_sample = n.s_sample
+		n.c_img_opt_w = n.s_img_opt_w
+		n.c_img_opt_h = n.s_img_opt_h
 		n.c_grow = n.s_grow
 		n.c_gap = n.s_gap
 		n.c_pad = n.s_pad

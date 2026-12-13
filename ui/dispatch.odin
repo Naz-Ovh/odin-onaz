@@ -270,7 +270,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image:
 		set_focus(ctx, -1)
 		return false
 	}

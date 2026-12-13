@@ -22,7 +22,7 @@ cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 		return .Pointer
 	case .Text_Field:
 		return .Text
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image:
 		return .Default
 	}
 	return .Default

@@ -114,6 +114,30 @@ tooltip_text, opts)` is a square 24px button mirroring
 `tooltip_text` stored as the accessible `name` and `pressed`
 painting the pressed fill.
 
+T16 image (exact): `image(ctx, id, view, opts)` paints a
+caller-owned premultiplied ARGB32 buffer (`Image_View{pixels,
+width, height, stride}`, `stride == 0` means `width`) borrowed
+until `frame_end` paints it, like staged strings — it must stay
+valid that long. `opts.width`/`height` are logical px (`<= 0`
+per axis uses the natural image size, 0 for an invalid view);
+`fit` is `.Contain` (zero value; letterbox/pillarbox centred),
+`.Cover` (centre-crop filling the rect), `.Fill` (stretch) or
+`.None` (natural size at the frame scale, centred and clipped
+cleanly to the rect); `sample` is `.Bilinear` (zero value) or
+`.Nearest`, via `canvas.blit_scaled_rounded`. `rounding`/
+`corners` resolve like buttons, except `.Full` uses
+`min(w, h) / 2` so a square image is a circular avatar;
+`bordered` adds a crisp 1px `theme.border` stroke over the
+image edge. `alt` is stored as the accessible name (never
+painted). An invalid/empty view (bad dimensions, stride or
+buffer length) paints a muted placeholder — `theme.surface`
+fill plus the 1px border — whenever sized, and never panics.
+Damage fires when the buffer identity, view
+metadata/dimensions, fit, sample, size, rounding or border
+changes; mutating pixels in place behind an unchanged view
+needs `context_damage_all`. `image` is non-focusable with the
+default cursor, like `separator`/`spacer`.
+
 `button` opts gain `rounding`: `.Default` (zero value; theme
 radius, so existing callers are unchanged), `.Full` (pill,
 radius = height/2) or `.Custom` (independent per-corner

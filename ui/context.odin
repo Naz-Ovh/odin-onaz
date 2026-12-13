@@ -53,6 +53,7 @@ Kind :: enum {
 	Tabs,
 	Split_Pane,
 	Icon_Button,
+	Image,
 }
 
 // Align is cross-axis placement inside a row/column.

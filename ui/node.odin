@@ -93,6 +93,22 @@ Node :: struct {
 	s_min_second: i32,
 	c_icon:     canvas.Icon, // icon_button glyph
 	s_icon:     canvas.Icon,
+	c_img_pixels: []u32, // borrowed ARGB32 source (must outlive frame_end paint)
+	s_img_pixels: []u32,
+	c_img_w:      i32, // image source dimensions
+	s_img_w:      i32,
+	c_img_h:      i32,
+	s_img_h:      i32,
+	c_img_stride: i32, // source stride, 0 = width
+	s_img_stride: i32,
+	c_img_fit:    Image_Fit,
+	s_img_fit:    Image_Fit,
+	c_sample:     canvas.Sample_Mode,
+	s_sample:     canvas.Sample_Mode,
+	c_img_opt_w:  i32, // requested logical size, <= 0 = natural size
+	s_img_opt_w:  i32,
+	c_img_opt_h:  i32,
+	s_img_opt_h:  i32,
 	prop_changed: bool, // staged props differ from committed (damage)
 	ext_set:      bool, // text_field staged external set (caret clamp)
 
