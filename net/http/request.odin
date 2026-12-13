@@ -53,6 +53,16 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 			return Http_Error.Bad_Header
 		}
 	}
+	_, has_range := req.range.(Byte_Range)
+	caller_accept_encoding := false
+	for header in req.headers {
+		if eq_ignore_case(header.name, "Accept-Encoding") {
+			caller_accept_encoding = true
+		}
+	}
+	// Decoding is opt-in and never combined with a Range request: a
+	// ranged download must stay byte-exact.
+	want_decode := req.decode_content_encoding && !has_range
 	b := strings.builder_make(context.temp_allocator)
 	defer strings.builder_destroy(&b)
 	strings.write_string(&b, method_string(req.method))
@@ -74,6 +84,9 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 		strings.write_string(&b, ": ")
 		strings.write_string(&b, header.value)
 		strings.write_string(&b, "\r\n")
+	}
+	if want_decode && !caller_accept_encoding {
+		strings.write_string(&b, "Accept-Encoding: gzip, deflate\r\n")
 	}
 	if range, ok := req.range.(Byte_Range); ok {
 		strings.write_string(&b, "Range: bytes=")
@@ -103,5 +116,9 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 	conn.last_method = req.method
 	conn.framing = .None
 	conn.reusable = false
+	conn.want_decode = want_decode
+	conn.max_decoded = req.max_decoded_bytes
+	conn.decode_kind = .Identity
+	conn.decode_done = false
 	return nil
 }

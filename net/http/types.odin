@@ -1,13 +1,16 @@
 package http
 
 // A reusable HTTP/1.1 client package: one TCP or TLS 1.3 connection that
-// sends requests, reads response heads and streams bodies. No decompression,
-// cookies, proxies or redirect following live here; the caller decides those.
+// sends requests, reads response heads and streams bodies. Content-Encoding
+// decoding is opt-in per request and redirect following is an explicit
+// helper (fetch_with_redirects); cookies and proxies stay with the caller.
 
 import "base:runtime"
+import "core:crypto/cert_store"
 import "core:crypto/tls"
 import "core:net"
 import "core:strings"
+import "core:time"
 
 // Method is an HTTP request method. Unknown methods are not representable;
 // add one to this enum when a caller needs it.
@@ -67,11 +70,37 @@ Byte_Range :: struct {
 // parsed out (see parse_url) and never written; build an Authorization
 // header from it when needed.
 Request :: struct {
-	method:  Method,
-	url:     string,
-	headers: []Header,
-	range:   Maybe(Byte_Range),
-	body:    []u8,
+	method:                 Method,
+	url:                    string,
+	headers:                []Header,
+	range:                  Maybe(Byte_Range),
+	body:                   []u8,
+	decode_content_encoding: bool,
+	max_decoded_bytes:      u64,
+}
+
+// Dial_Options tunes one dial. A zero timeout uses the package default
+// (CONNECT_TIMEOUT / READ_TIMEOUT / WRITE_TIMEOUT); a negative timeout
+// disables that window (blocking io), as with net socket options.
+// tls_root_store is the trusted-certificate store for this connection's
+// handshake; nil uses the process default (OS roots, unless
+// set_tls_root_store installed one). The store is borrowed for the
+// dial only and is not retained by the Conn.
+Dial_Options :: struct {
+	connect_timeout: time.Duration,
+	read_timeout:    time.Duration,
+	write_timeout:   time.Duration,
+	tls_root_store:  ^cert_store.Store,
+}
+
+// Content_Encoding names the single Content-Encoding token of a
+// response, when one is present. Unsupported covers any token this
+// package does not decode (including stacked encodings).
+Content_Encoding :: enum {
+	Identity,
+	Gzip,
+	Deflate,
+	Unsupported,
 }
 
 // Content_Range is a parsed Content-Range header. start and end are nil for
@@ -85,13 +114,14 @@ Content_Range :: struct {
 // Response is one parsed response head. Its strings and slice are allocated
 // with the allocator given to read_head and freed with free_response.
 Response :: struct {
-	status:         u16,
-	reason:         string,
-	headers:        []Header,
-	content_length: Maybe(u64),
-	chunked:        bool,
-	keep_alive:     bool,
-	content_range:  Maybe(Content_Range),
+	status:           u16,
+	reason:           string,
+	headers:          []Header,
+	content_length:   Maybe(u64),
+	chunked:          bool,
+	keep_alive:       bool,
+	content_range:    Maybe(Content_Range),
+	content_encoding: Content_Encoding,
 }
 
 // free_response releases everything read_head allocated for resp.
@@ -148,6 +178,12 @@ Http_Error :: enum {
 	Closed,
 	Bad_State,
 	Timed_Out,
+	Unsupported_Content_Encoding,
+	Bad_Content_Encoding,
+	Decoded_Body_Too_Large,
+	Body_Too_Large,
+	Too_Many_Redirects,
+	Redirect_Downgrade,
 }
 
 // Error is the package error union: its own errors, net errors, tls errors

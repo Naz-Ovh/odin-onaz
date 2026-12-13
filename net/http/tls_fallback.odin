@@ -36,9 +36,12 @@ tls12_heap_alloc :: proc() -> runtime.Allocator {
 	return tls12_hosts_alloc
 }
 
-// root_store_override, when non-nil, replaces the system roots for
-// both handshakes. Production code never sets it (nil); the package
-// tests install a store holding their loopback certificate.
+// root_store_override is the process-wide default store, consulted
+// only when a dial passes no per-connection store (Dial_Options.
+// tls_root_store); nil means the operating system's roots. Production
+// code should prefer the per-connection option; this setter remains
+// for existing callers and the package tests, which install a store
+// holding their loopback certificate.
 root_store_override_mu: sync.Mutex
 root_store_override: ^cert_store.Store
 
@@ -251,13 +254,13 @@ tls12_error_is_timeout :: proc "contextless" (terr: tls12.Error) -> bool {
 }
 
 // connect_timed makes one timed TCP connection and applies the
-// standard read/write socket windows, closing the socket on failure.
-connect_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration) -> (net.TCP_Socket, Error) {
+// given read/write socket windows, closing the socket on failure.
+connect_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration, read_timeout: time.Duration, write_timeout: time.Duration) -> (net.TCP_Socket, Error) {
 	tcp, derr := dial.dial_tcp_timed(endpoint, timeout)
 	if derr != .None {
 		return {}, map_dial_error(derr)
 	}
-	if terr := apply_socket_timeouts(tcp, READ_TIMEOUT, WRITE_TIMEOUT); terr != nil {
+	if terr := apply_socket_timeouts(tcp, read_timeout, write_timeout); terr != nil {
 		net.close(tcp)
 		return {}, terr
 	}
@@ -266,12 +269,16 @@ connect_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration) -> (net.TC
 
 // handshake13_into_conn runs the TLS 1.3 handshake into conn's union
 // slot. On failure the caller owns closing tcp.
-handshake13_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, allocator: runtime.Allocator) -> Error {
+handshake13_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, store: ^cert_store.Store, allocator: runtime.Allocator) -> Error {
 	conn.sock = tls.Socket{}
 	alpn := []tls.Alpn_Protocols{.Http_1_1}
+	effective_store := store
+	if effective_store == nil {
+		effective_store = tls_root_store()
+	}
 	switch &s in conn.sock {
 	case tls.Socket:
-		herr := tls.client_handshake(&s, tcp, host, tls_root_store(), alpn, false, nil, allocator)
+		herr := tls.client_handshake(&s, tcp, host, effective_store, alpn, false, nil, allocator)
 		if herr != nil {
 			return wrap_tls_error(herr)
 		}
@@ -284,11 +291,15 @@ handshake13_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, al
 // handshake12_into_conn runs the TLS 1.2 handshake into conn's union
 // slot. On failure the caller owns closing tcp (tls12 does not close
 // it on handshake error).
-handshake12_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, allocator: runtime.Allocator) -> Error {
+handshake12_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, store: ^cert_store.Store, allocator: runtime.Allocator) -> Error {
 	conn.sock = tls12.Socket{}
+	effective_store := store
+	if effective_store == nil {
+		effective_store = tls_root_store()
+	}
 	switch &s in conn.sock {
 	case tls12.Socket:
-		herr := tls12.client_handshake(&s, tcp, host, tls_root_store(), allocator)
+		herr := tls12.client_handshake(&s, tcp, host, effective_store, allocator)
 		if herr != nil {
 			return wrap_tls12_error(herr)
 		}

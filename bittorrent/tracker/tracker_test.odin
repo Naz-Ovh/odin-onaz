@@ -273,10 +273,33 @@ test_udp_wire_codecs :: proc(t: ^testing.T) {
 // ---- live HTTP server ----
 
 Http_Test_Server :: struct {
-	listen:    net.TCP_Socket,
-	body:      []u8,
-	requests:  [dynamic]u8,
-	failed:    bool,
+	listen:      net.TCP_Socket,
+	body:        []u8,
+	redirect_to: string,
+	requests:    [dynamic]u8,
+	failed:      bool,
+}
+
+http_server_read_request :: proc(server: ^Http_Test_Server, client: net.TCP_Socket) -> bool {
+	start := len(server.requests)
+	buf: [1024]u8
+	for {
+		count, rerr := net.recv_tcp(client, buf[:])
+		if rerr != nil || count == 0 {
+			return false
+		}
+		for i in 0 ..< count {
+			if _, aerr := append(&server.requests, buf[i]); aerr != nil {
+				return false
+			}
+		}
+		if strings.contains(transmute(string)server.requests[start:], "\r\n\r\n") {
+			return true
+		}
+		if len(server.requests) - start > 65536 {
+			return false
+		}
+	}
 }
 
 http_test_server_thread :: proc(data: rawptr) {
@@ -287,24 +310,17 @@ http_test_server_thread :: proc(data: rawptr) {
 		return
 	}
 	defer net.close(client)
-	buf: [1024]u8
-	for {
-		count, rerr := net.recv_tcp(client, buf[:])
-		if rerr != nil || count == 0 {
-			server.failed = true
-			return
-		}
-		for i in 0 ..< count {
-			_, aerr2 := append(&server.requests, buf[i])
-			if aerr2 != nil {
-				server.failed = true
-				return
-			}
-		}
-		if strings.contains(transmute(string)server.requests[:], "\r\n\r\n") {
-			break
-		}
-		if len(server.requests) > 65536 {
+	if !http_server_read_request(server, client) {
+		server.failed = true
+		return
+	}
+	if len(server.redirect_to) > 0 {
+		redirect_builder := strings.builder_make(context.temp_allocator)
+		strings.write_string(&redirect_builder, "HTTP/1.1 302 Found\r\nLocation: ")
+		strings.write_string(&redirect_builder, server.redirect_to)
+		strings.write_string(&redirect_builder, "\r\nContent-Length: 0\r\n\r\n")
+		payload := transmute([]byte)strings.to_string(redirect_builder)
+		if !send_all_tcp(client, payload) || !http_server_read_request(server, client) {
 			server.failed = true
 			return
 		}
@@ -370,6 +386,51 @@ test_live_http_announce :: proc(t: ^testing.T) {
 	tracker_error_destroy(&err, allocator)
 	testing.expect(t, !server.failed, "http test server failed")
 	testing.expect(t, strings.contains(transmute(string)server.requests[:], "passkey=x&info_hash=%FF%FF%FF"), "live request missing encoded hash")
+	delete(server.requests)
+	free(server, allocator)
+}
+
+@(test)
+test_live_http_announce_redirect :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	server := new(Http_Test_Server, allocator)
+	server.body = transmute([]u8)compact_body()
+	server.redirect_to = "/final"
+	server.requests = make([dynamic]u8, 0, allocator)
+	listen, lerr := net.listen_tcp(net.Endpoint{address = net.IP4_Address{127, 0, 0, 1}, port = 0})
+	if !testing.expect(t, lerr == nil, "http listen failed") {
+		delete(server.requests)
+		free(server, allocator)
+		return
+	}
+	server.listen = listen
+	ep, eperr := net.bound_endpoint(listen)
+	if !testing.expect(t, eperr == nil, "http bound endpoint failed") {
+		net.close(listen)
+		delete(server.requests)
+		free(server, allocator)
+		return
+	}
+	th := thread.create_and_start_with_data(rawptr(server), http_test_server_thread)
+	port_builder := strings.builder_make(allocator)
+	strings.write_string(&port_builder, "http://127.0.0.1:")
+	write_u64_decimal(&port_builder, u64(ep.port))
+	strings.write_string(&port_builder, "/announce?passkey=x")
+	base_url := strings.to_string(port_builder)
+	defer delete(base_url)
+	resp, err := http_announce(base_url, test_request(), 0x1234, nil, allocator)
+	thread.join(th)
+	thread.destroy(th)
+	net.close(listen)
+	if testing.expect(t, err.kind == .None, "redirected live http announce failed") {
+		testing.expect_value(t, len(resp.peers), 2)
+		testing.expect_value(t, resp.interval, u64(30))
+	}
+	announce_response_destroy(&resp, allocator)
+	tracker_error_destroy(&err, allocator)
+	testing.expect(t, !server.failed, "http test server failed")
+	testing.expect(t, strings.contains(transmute(string)server.requests[:], "GET /announce?"), "first request missing")
+	testing.expect(t, strings.contains(transmute(string)server.requests[:], "GET /final HTTP/1.1"), "redirect target never requested")
 	delete(server.requests)
 	free(server, allocator)
 }

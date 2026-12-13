@@ -34,6 +34,30 @@ write_server_response :: proc(client: net.TCP_Socket, response: string) -> bool 
 	return true
 }
 
+request_body_length :: proc(head: string) -> int {
+	start := 0
+	for start <= len(head) {
+		rel := strings.index(head[start:], "\r\n")
+		line_end := len(head)
+		if rel >= 0 {
+			line_end = start + rel
+		}
+		line := head[start:line_end]
+		if len(line) > 15 && eq_ignore_case(line[:15], "Content-Length:") {
+			value, ok := parse_u64_decimal(trim_ows(line[15:]))
+			if ok && value <= 65536 {
+				return int(value)
+			}
+			return 0
+		}
+		if rel < 0 {
+			break
+		}
+		start = line_end + 2
+	}
+	return 0
+}
+
 read_server_request :: proc(server: ^Test_Server, client: net.TCP_Socket) -> bool {
 	start := len(server.requests)
 	buf: [1024]byte
@@ -45,8 +69,12 @@ read_server_request :: proc(server: ^Test_Server, client: net.TCP_Socket) -> boo
 		for i in 0 ..< n {
 			append(&server.requests, buf[i])
 		}
-		if strings.contains(string(server.requests[start:]), "\r\n\r\n") {
-			return true
+		captured := string(server.requests[start:])
+		if head_end := strings.index(captured, "\r\n\r\n"); head_end >= 0 {
+			need := head_end + 4 + request_body_length(captured[:head_end])
+			if len(server.requests) - start >= need {
+				return true
+			}
 		}
 		if len(server.requests) - start > 65536 {
 			return false

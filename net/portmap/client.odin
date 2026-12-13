@@ -39,8 +39,8 @@ http_exchange :: proc(method: http.Method, url: string, headers: []http.Header, 
 	if derr := http.dial(conn, url, allocator); derr != nil {
 		return 0, nil, http_error_wrap(derr)
 	}
-	if serr := net.set_option(conn.tcp, net.Socket_Option.Receive_Timeout, HTTP_TIMEOUT); serr != nil {
-		return 0, nil, net_error_wrap(net.Network_Error(serr))
+	if serr := http.set_read_timeout(conn, HTTP_TIMEOUT); serr != nil {
+		return 0, nil, http_error_wrap(serr)
 	}
 	if serr := http.send(conn, http.Request{method = method, url = url, headers = headers, body = body}); serr != nil {
 		return 0, nil, http_error_wrap(serr)

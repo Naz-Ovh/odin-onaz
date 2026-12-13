@@ -604,6 +604,16 @@ start_fb_server :: proc(
 	refuse_first: bool,
 	expect_conns: int,
 ) -> (srv: ^Fb_Srv, store: ^cert_store.Store, url: string, th: ^thread.Thread) {
+	return start_fb_server_ex(t, san, refuse_first, expect_conns, true)
+}
+
+start_fb_server_ex :: proc(
+	t: ^testing.T,
+	san: string,
+	refuse_first: bool,
+	expect_conns: int,
+	install_global: bool,
+) -> (srv: ^Fb_Srv, store: ^cert_store.Store, url: string, th: ^thread.Thread) {
 	sync.lock(&fb_test_mu)
 	allocator := context.allocator
 	srv_ptr, nerr := new(Fb_Srv, allocator)
@@ -628,7 +638,9 @@ start_fb_server :: proc(
 	cert_store.init(store, allocator)
 	aerr := cert_store.append_der(store, srv.cert_der)
 	testing.expect(t, aerr == nil, "fb store append")
-	set_tls_root_store(store)
+	if install_global {
+		set_tls_root_store(store)
+	}
 	th = thread.create_and_start_with_data(rawptr(srv), fb_thread)
 	b := strings_builder_make(allocator)
 	strings_write(&b, "https://localhost:")

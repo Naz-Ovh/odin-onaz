@@ -1,6 +1,7 @@
 package http
 
 import "base:runtime"
+import "core:crypto/cert_store"
 import "core:crypto/tls"
 import "core:net"
 import "core:time"
@@ -58,6 +59,11 @@ Conn :: struct {
 	chunk_state:  Chunk_State,
 	body_done:    bool,
 	reusable:     bool,
+	want_decode:  bool,
+	max_decoded:  u64,
+	decode_kind:  Content_Encoding,
+	decode_done:  bool,
+	decoder:      ^Decode_State,
 }
 
 wrap_net_error :: proc "contextless" (err: net.Network_Error) -> Error {
@@ -149,7 +155,7 @@ resolve_endpoint :: proc(host: string, port: int) -> (endpoint: net.Endpoint, er
 // failure conn is left closed.
 @(require_results)
 dial :: proc(conn: ^Conn, url: string, allocator := context.allocator) -> Error {
-	return dial_with_timeout(conn, url, CONNECT_TIMEOUT, allocator)
+	return dial_with_options(conn, url, {}, allocator)
 }
 
 // dial_with_timeout is dial with an explicit connect-attempt window;
@@ -157,6 +163,29 @@ dial :: proc(conn: ^Conn, url: string, allocator := context.allocator) -> Error 
 // READ_TIMEOUT / WRITE_TIMEOUT.
 @(require_results)
 dial_with_timeout :: proc(conn: ^Conn, url: string, timeout: time.Duration, allocator := context.allocator) -> Error {
+	return dial_with_options(conn, url, Dial_Options{connect_timeout = timeout}, allocator)
+}
+
+// dial_with_options is dial with per-connection timeouts and trust
+// roots. Zero timeout fields use CONNECT_TIMEOUT / READ_TIMEOUT /
+// WRITE_TIMEOUT. Read and write windows are applied to the TCP
+// socket before any TLS handshake and carried onto the TLS 1.2
+// fallback's fresh socket, so they hold on plain, TLS 1.3 and
+// TLS 1.2 connections alike.
+@(require_results)
+dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, allocator := context.allocator) -> Error {
+	connect_timeout := options.connect_timeout
+	if connect_timeout == 0 {
+		connect_timeout = CONNECT_TIMEOUT
+	}
+	read_timeout := options.read_timeout
+	if read_timeout == 0 {
+		read_timeout = READ_TIMEOUT
+	}
+	write_timeout := options.write_timeout
+	if write_timeout == 0 {
+		write_timeout = WRITE_TIMEOUT
+	}
 	if conn == nil {
 		return Http_Error.Bad_State
 	}
@@ -172,7 +201,7 @@ dial_with_timeout :: proc(conn: ^Conn, url: string, timeout: time.Duration, allo
 	if eperr != nil {
 		return eperr
 	}
-	tcp, cerr := connect_timed(endpoint, timeout)
+	tcp, cerr := connect_timed(endpoint, connect_timeout, read_timeout, write_timeout)
 	if cerr != nil {
 		return cerr
 	}
@@ -189,7 +218,7 @@ dial_with_timeout :: proc(conn: ^Conn, url: string, timeout: time.Duration, allo
 	conn.body_done = true
 	conn.last_method = .GET
 	if eq_ignore_case(parsed.scheme, "https") {
-		if herr := dial_tls(conn, tcp, endpoint, parsed.host, port, timeout, allocator); herr != nil {
+		if herr := dial_tls(conn, tcp, endpoint, parsed.host, port, connect_timeout, read_timeout, write_timeout, options.tls_root_store, allocator); herr != nil {
 			return dial_fail(conn, conn.tcp, origin, allocator, herr)
 		}
 		conn.is_tls = true
@@ -213,12 +242,15 @@ dial_tls :: proc(
 	host: string,
 	port: int,
 	timeout: time.Duration,
+	read_timeout: time.Duration,
+	write_timeout: time.Duration,
+	store: ^cert_store.Store,
 	allocator: runtime.Allocator,
 ) -> Error {
 	if host_needs_tls12(host, port) {
-		return handshake12_into_conn(conn, tcp, host, allocator)
+		return handshake12_into_conn(conn, tcp, host, store, allocator)
 	}
-	herr := handshake13_into_conn(conn, tcp, host, allocator)
+	herr := handshake13_into_conn(conn, tcp, host, store, allocator)
 	if herr == nil {
 		return nil
 	}
@@ -227,13 +259,13 @@ dial_tls :: proc(
 	}
 	net.close(tcp)
 	conn.sock = nil
-	tcp2, cerr := connect_timed(endpoint, timeout)
+	tcp2, cerr := connect_timed(endpoint, timeout, read_timeout, write_timeout)
 	if cerr != nil {
 		conn.tcp = {}
 		return cerr
 	}
 	conn.tcp = tcp2
-	if herr12 := handshake12_into_conn(conn, tcp2, host, allocator); herr12 != nil {
+	if herr12 := handshake12_into_conn(conn, tcp2, host, store, allocator); herr12 != nil {
 		return herr12
 	}
 	remember_tls12_host(host, port)
@@ -255,6 +287,7 @@ close :: proc(conn: ^Conn) {
 	if conn == nil {
 		return
 	}
+	destroy_decode_state(conn)
 	switch &s in conn.sock {
 	case tls.Socket:
 		tls.close(&s)
@@ -613,9 +646,22 @@ read_body_chunked :: proc(conn: ^Conn, buf: []u8) -> (n: int, done: bool, err: E
 // read_body streams body bytes into buf (never buffering a whole body).
 // n is the byte count, done is true when the body is complete (including
 // immediately for HEAD and 204/304 responses). After an error the
-// connection is unusable and should be closed.
+// connection is unusable and should be closed. When the request opted
+// into decoding (Request.decode_content_encoding) and the response
+// carries a gzip or deflate Content-Encoding, the bytes delivered are
+// the decoded ones; see decode.odin.
 @(require_results)
 read_body :: proc(conn: ^Conn, buf: []u8) -> (n: int, done: bool, err: Error) {
+	if conn != nil && conn.open && !conn.broken && conn.want_decode && conn.decode_kind != .Identity {
+		return read_body_decoded(conn, buf)
+	}
+	return read_body_raw(conn, buf)
+}
+
+// read_body_raw is read_body without Content-Encoding decoding: the
+// framed bytes exactly as they arrive.
+@(require_results)
+read_body_raw :: proc(conn: ^Conn, buf: []u8) -> (n: int, done: bool, err: Error) {
 	if conn == nil || !conn.open || conn.broken {
 		return 0, false, Http_Error.Closed
 	}

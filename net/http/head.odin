@@ -203,6 +203,51 @@ value_has_token :: proc "contextless" (value, token: string) -> bool {
 	return false
 }
 
+// content_encoding_of folds every Content-Encoding header into the
+// single encoding this package can decode. Stacked or unknown tokens
+// are Unsupported, never silently half-decoded.
+content_encoding_of :: proc(headers: []Header) -> Content_Encoding {
+	result := Content_Encoding.Identity
+	for header in headers {
+		if !eq_ignore_case(header.name, "Content-Encoding") {
+			continue
+		}
+		value := header.value
+		start := 0
+		for start <= len(value) {
+			rel := strings.index_byte(value[start:], ',')
+			seg_end := len(value)
+			if rel >= 0 {
+				seg_end = start + rel
+			}
+			segment := trim_ows(value[start:seg_end])
+			if semi := strings.index_byte(segment, ';'); semi >= 0 {
+				segment = trim_ows(segment[:semi])
+			}
+			if len(segment) > 0 && !eq_ignore_case(segment, "identity") {
+				kind: Content_Encoding
+				switch {
+				case eq_ignore_case(segment, "gzip") || eq_ignore_case(segment, "x-gzip"):
+					kind = .Gzip
+				case eq_ignore_case(segment, "deflate"):
+					kind = .Deflate
+				case:
+					return .Unsupported
+				}
+				if result != .Identity && result != kind {
+					return .Unsupported
+				}
+				result = kind
+			}
+			if rel < 0 {
+				break
+			}
+			start = seg_end + 1
+		}
+	}
+	return result
+}
+
 headers_have_token :: proc(headers: []Header, name, token: string) -> bool {
 	for header in headers {
 		if eq_ignore_case(header.name, name) && value_has_token(header.value, token) {
@@ -296,6 +341,12 @@ set_framing :: proc(conn: ^Conn, resp: Response) {
 		conn.body_done = false
 	}
 	conn.reusable = resp.keep_alive && conn.framing != .Until_Close
+	conn.decode_done = false
+	if conn.want_decode && !conn.body_done {
+		conn.decode_kind = content_encoding_of(resp.headers)
+	} else {
+		conn.decode_kind = .Identity
+	}
 }
 
 read_head_once :: proc(conn: ^Conn, allocator: runtime.Allocator) -> (resp: Response, err: Error) {
@@ -351,6 +402,7 @@ read_head_once :: proc(conn: ^Conn, allocator: runtime.Allocator) -> (resp: Resp
 	resp.chunked = chunked
 	resp.keep_alive = keep_alive
 	resp.content_range = content_range
+	resp.content_encoding = content_encoding_of(headers[:])
 	return resp, nil
 }
 

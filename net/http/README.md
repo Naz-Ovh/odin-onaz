@@ -4,7 +4,9 @@ A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
 server refuses 1.3. One `Conn` carries a TCP or TLS connection and is reused
 for keep-alive requests. Bodies stream into a caller buffer; nothing here
-decompresses, handles cookies, uses proxies, or follows redirects. Calls
+handles cookies or uses proxies. Content-Encoding decoding (gzip/deflate)
+is opt-in per request and off by default, and redirects are followed only
+through the explicit `fetch_with_redirects` helper. Calls
 block, within socket timeouts: dial applies a 30 s connect window
 (`CONNECT_TIMEOUT`, or `dial_with_timeout` for an explicit one) and
 30 s read/write windows (`READ_TIMEOUT`/`WRITE_TIMEOUT`, retunable
@@ -53,14 +55,20 @@ same origin.
 - `Header{name, value: string}`.
 - `Byte_Range{start: u64, end: Maybe(u64)}` — inclusive end, as in
   `Range: bytes=start-end` (`end == nil` asks for `bytes=start-`).
-- `Request{method, url: string, headers: []Header, range: Maybe(Byte_Range), body: []u8}` —
+- `Request{method, url: string, headers: []Header, range: Maybe(Byte_Range), body: []u8, decode_content_encoding: bool, max_decoded_bytes: u64}` —
   headers are written in the given order after `Host`; `Range`,
-  `Connection: Keep-Alive` and `Content-Length` (when `body != nil`) are
-  generated, so supplying `Host`, `Content-Length` or `Range` as a header
-  is rejected. Userinfo in `url` is never sent; see `parse_url`.
+  `Connection: Keep-Alive`, `Content-Length` (when `body != nil`) and
+  `Accept-Encoding: gzip, deflate` (only when decoding is opted in and
+  the caller supplied none) are generated, so supplying `Host`,
+  `Content-Length` or `Range` as a header is rejected. Userinfo in
+  `url` is never sent; see `parse_url`. Decoding is ignored when
+  `range` is set, so ranged downloads stay byte-exact.
 - `Response{status: u16, reason: string, headers: []Header,
   content_length: Maybe(u64), chunked, keep_alive: bool,
-  content_range: Maybe(Content_Range)}` — allocated by `read_head` with
+  content_range: Maybe(Content_Range), content_encoding: Content_Encoding}` —
+  `content_encoding` is the single encoding token (`Identity`, `Gzip`,
+  `Deflate` or `Unsupported` for unknown/stacked encodings). Allocated
+  by `read_head` with
   your allocator, freed by `free_response(resp, allocator)`.
   `header_value(resp, name)` / `header(resp, name)` look up values
   case-insensitively.
@@ -69,7 +77,12 @@ same origin.
 - `Conn` — one connection; `Conn{}` is a valid closed state.
   `dial(conn: ^Conn, url, allocator) -> Error`
   (30 s connect/read/write windows; `dial_with_timeout(conn, url,
-  timeout, allocator)` for an explicit connect window),
+  timeout, allocator)` for an explicit connect window;
+  `dial_with_options(conn, url, Dial_Options, allocator)` for
+  per-connection timeouts and trust roots — `Dial_Options` zero fields
+  use the defaults, and `tls_root_store` (borrowed for the dial only)
+  replaces the OS roots for this connection; nil uses the process
+  default),
   `set_timeouts(conn, read, write) -> Error`,
   `set_read_timeout(conn, timeout) -> Error`,
   `send(conn, req) -> Error`, `read_head(conn, allocator) -> (Response, Error)`,
@@ -79,6 +92,14 @@ same origin.
   slice into the input). `Parsed_Url` exposes `userinfo`, `username`,
   `password` and `has_password` so the caller can build an `Authorization`
   header; the package never sends userinfo.
+- `fetch_with_redirects(req, Redirect_Options, allocator) -> (Response, []u8, Error)` —
+  one-shot request that follows 301/302/303/307/308 redirects and
+  returns the final head plus the whole body (bounded, see below).
+  `Redirect_Options{max_redirects, allow_downgrade, max_body_bytes,
+  connect_timeout, read_timeout, write_timeout, tls_root_store,
+  decode_content_encoding, max_decoded_bytes}`: `max_redirects` 0 means
+  10 (`DEFAULT_MAX_REDIRECTS`), negative follows none;
+  `max_body_bytes` 0 means 16 MiB (`DEFAULT_MAX_REDIRECT_BODY_BYTES`).
 - `resolve_location(base_url, location, allocator) -> (string, Error)` —
   resolves a `Location` value against the base URL (absolute,
   scheme-relative, absolute-path, query-only and relative references,
@@ -97,6 +118,27 @@ same origin.
 - Bodies: `Content-Length`, chunked (extensions and trailers handled,
   sizes may split across packets) and read-until-close. `HEAD` and
   204/304 responses have no body. 1xx interims (except 101) are skipped.
+- Content-Encoding (opt-in): with `decode_content_encoding`, `send`
+  advertises `Accept-Encoding: gzip, deflate` (unless the caller
+  supplied one) and `read_body` streams decoded bytes through a
+  `core:compress/deflate` reader — bounded working memory, no
+  whole-body buffering. `deflate` accepts both zlib-wrapped and raw
+  DEFLATE (sniffed from the first two bytes). Decoded output is capped
+  by `max_decoded_bytes` (0 = `DEFAULT_MAX_DECODED_BYTES`, 64 MiB;
+  over the cap is `Decoded_Body_Too_Large`); corrupt streams are
+  `Bad_Content_Encoding` and unknown/stacked encodings are
+  `Unsupported_Content_Encoding`. With decoding off (the default)
+  bytes pass through untouched.
+- Redirects (`fetch_with_redirects` only): 301/302/303 rewrite to a
+  bodyless GET (HEAD stays HEAD), 307/308 keep method and body;
+  relative `Location` values resolve via `resolve_location`;
+  https-to-http downgrades are refused (`Redirect_Downgrade`) unless
+  `allow_downgrade`, targets with userinfo are refused, and exceeding
+  the hop limit is `Too_Many_Redirects`. `Authorization` is stripped
+  on cross-origin hops and entity headers when the body is dropped.
+  A drained same-origin response reuses its connection; otherwise
+  each hop dials fresh. A redirect without `Location` is returned
+  as the final response.
 - Keep-alive: HTTP/1.1 unless the response says `Connection: close`;
   HTTP/1.0 only with `Connection: keep-alive`. Until-close bodies and
   unfinished bodies are never reusable.
@@ -110,6 +152,11 @@ same origin.
 
 Loopback tests (a thread serving canned responses) cover keep-alive reuse,
 chunked bodies split across writes, until-close, HEAD/204, ranges,
-oversized heads and malformed input. They need no internet. A live HTTPS
+oversized heads and malformed input, gzip/deflate (zlib and raw) decoding
+with encoding off by default, cap and corruption errors, every redirect
+status rule plus hop limit, downgrade refusal, cross-origin Authorization
+stripping and body caps, per-connection TLS roots, the TLS 1.2 host
+cache under concurrency, and timeouts on TLS-typed connections. They
+need no internet. A live HTTPS
 test exists only behind `-define:HTTP_LIVE_TESTS=true`; run it with
 `odin test` on this package plus that define.
