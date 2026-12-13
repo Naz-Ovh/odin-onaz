@@ -37,7 +37,7 @@ Node :: struct {
 	c_text:    string,
 	c_name:    string,
 	c_ph:      string, // text_field placeholder
-	c_value:   bool,   // checkbox/toggle/radio
+	c_value:   bool,   // checkbox/toggle/radio; table: sort_desc
 	c_indet:   bool,   // checkbox indeterminate dash
 	c_prog_indet: bool, // progress indeterminate sliding bar
 	c_phase:   f32,    // progress indeterminate phase 0..1
@@ -50,7 +50,7 @@ Node :: struct {
 	c_step_val: f32,
 	c_slider_val: f32,
 	c_vertical: bool, // separator orientation
-	c_size:     i32, // spacer logical size
+	c_size:     i32, // spacer logical size; table: resized width (logical px)
 	c_disabled: bool,
 	c_visible:  bool,
 	c_primary:  bool,  // button kind == Primary
@@ -89,17 +89,17 @@ Node :: struct {
 	s_bg:       canvas.Color,
 	c_bordered: bool, // container border on
 	s_bordered: bool,
-	c_cols:     i32, // grid columns
+	c_cols:     i32, // grid/tabs count; list/table: row count
 	s_cols:     i32,
-	c_gap_x:    i32, // grid horizontal gap (-1 = theme default)
+	c_gap_x:    i32, // grid h-gap; table: sort_col (-1 = unsorted)
 	s_gap_x:    i32,
-	c_gap_y:    i32, // grid vertical gap (-1 = theme default)
+	c_gap_y:    i32, // grid v-gap; table: resized column (-1 = none)
 	s_gap_y:    i32,
-	c_active:   i32, // tabs active index
+	c_active:   i32, // tabs active index; list/table: selection (-1 = none)
 	s_active:   i32,
 	c_ratio:    f32, // split_pane divider ratio 0..1
 	s_ratio:    f32,
-	c_min_first:  i32, // split_pane minimum first pane (logical px)
+	c_min_first:  i32, // split_pane min first; list/table: row height (logical px)
 	s_min_first:  i32,
 	c_min_second: i32, // split_pane minimum second pane (logical px)
 	s_min_second: i32,
@@ -121,6 +121,14 @@ Node :: struct {
 	s_img_opt_w:  i32,
 	c_img_opt_h:  i32,
 	s_img_opt_h:  i32,
+	c_user:        rawptr, // list/table callback user data (borrowed)
+	s_user:        rawptr,
+	c_get_row:     List_Row_Fn,
+	s_get_row:     List_Row_Fn,
+	c_get_cell:    Table_Cell_Fn,
+	s_get_cell:    Table_Cell_Fn,
+	c_table_cols:  []Table_Column, // borrowed until frame_end paints
+	s_table_cols:  []Table_Column,
 	prop_changed: bool, // staged props differ from committed (damage)
 	ext_set:      bool, // text_field staged external set (caret clamp)
 
@@ -159,6 +167,8 @@ Node :: struct {
 	pending_tab_set: bool,
 	pending_ratio_val: f32,
 	pending_ratio: bool,
+	pending_sort_set:  bool, // table dispatch sort (values in c_gap_x/c_value)
+	pending_col_set:   bool, // table dispatch resize (values in c_gap_y/c_size)
 
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,

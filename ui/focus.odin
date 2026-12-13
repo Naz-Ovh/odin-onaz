@@ -4,7 +4,7 @@ package ui
 // focusable_kind reports whether a kind can hold keyboard focus.
 focusable_kind :: proc(kind: Kind) -> bool {
 	switch kind {
-	case .Button, .Checkbox, .Text_Field, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button:
+	case .Button, .Checkbox, .Text_Field, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button, .List, .Table:
 		return true
 	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack:
 		return false

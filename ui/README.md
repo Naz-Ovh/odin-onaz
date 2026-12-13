@@ -163,6 +163,29 @@ contents clamp to a 1024-byte stack scratch trimmed to a valid
 UTF-8 prefix). Plain C/X/V key events without Ctrl remain the
 host's. Mask/paste scratch buffers cap at 1024 runes/bytes.
 
+T23 list/table (exact): `list(ctx, id, row_count, selected, user, get_row, opts)`
+and `table(ctx, id, columns, row_count, selected, user, get_cell, opts)` are
+one retained node each for virtualized scrolling (`row_height <= 0` means
+24 logical px, table header 26px). Paint computes the visible range from
+`scroll_y` and calls `get_row`/`get_cell` only for those rows with a
+[256]u8 stack buffer, so 10,000-row lists query ~a screenful per frame
+with zero steady-state heap allocation. The borrowed `columns` slice and
+callbacks must remain valid until `frame_end` paints (same pattern as
+`Image_View` / `overlay.menu_items`). Wheel and the slim 6px scrollbar in
+the 12px hit lane (thumb drag, track page) scroll; clicks select,
+Up/Down/Home/End move selection and auto-scroll into view, and list
+Enter/Space reports `activated` once per committed press. An empty list
+reports `selected = -1`; otherwise selection clamps into range and
+`changed` fires only on the committed frame a dispatch lands (adopt
+`res.selected` after `frame_end`). Table headers are sticky with a sort
+arrow on `sort_col`: clicking a sortable header toggles sort (new column
+ascending, same column flips, `sort_changed`), and dragging the 6px
+divider between headers resizes the left column clamped to `min_width`
+(`<= 0` means 48 logical px; `Col_Resize` cursor on hover and drag),
+reporting `col_resized`/`new_col_width` for one frame. Column `width <= 0`
+uses its effective min width. Adopt sort/resize results after commit,
+like `slider`/`tabs`.
+
 `button` opts gain `rounding`: `.Default` (zero value; theme
 radius, so existing callers are unchanged), `.Full` (pill,
 radius = height/2) or `.Custom` (independent per-corner

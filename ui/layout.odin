@@ -121,6 +121,8 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Image:
 		measure_image_node(ctx, n)
 		return nil
+	case .List, .Table:
+		return measure_list_table(ctx, n)
 	case .Scroll_Area:
 		return measure_scroll(ctx, n, idx)
 	case .Label:
@@ -308,7 +310,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table:
 	}
 }
 

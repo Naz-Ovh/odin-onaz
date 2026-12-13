@@ -159,6 +159,11 @@ hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 			return idx
 		}
 	}
+	if n.kind == .List || n.kind == .Table {
+		if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return idx
+		}
+	}
 	if result < 0 && rect_contains(rect_inter(n.c_rect, n.c_clip), x, y) {
 		return idx
 	}
@@ -207,6 +212,17 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 		}
 		if cap.kind == .Split_Pane {
 			split_drag_to(ctx, cap, e.x, e.y)
+			return true
+		}
+		if cap.kind == .List || cap.kind == .Table {
+			if ctx.cap_thumb {
+				lt_thumb_drag_to(ctx, cap, e.y)
+				return true
+			}
+			if cap.kind == .Table && ctx.drag_col >= 0 {
+				lt_col_drag_to(ctx, cap, e.x)
+				return true
+			}
 			return true
 		}
 		if cap.kind == .Text_Field {
@@ -271,6 +287,8 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		n.pressed = true
 		add_damage(ctx, n.c_rect)
 		return true
+	case .List, .Table:
+		return lt_pointer_down(ctx, n, e.x, e.y)
 	case .Scroll_Area:
 		if g, ok := scrollbar_geom(ctx, hit); ok && rect_contains(g.hit_lane, e.x, e.y) {
 			thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)
@@ -328,6 +346,12 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	dx := scale_delta(ctx, e.dx)
 	for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
 		n := &ctx.nodes[idx]
+		if n.kind == .List || n.kind == .Table {
+			if lt_wheel_scroll(ctx, n, dy) {
+				return true
+			}
+			continue
+		}
 		if n.kind != .Scroll_Area {
 			continue
 		}
@@ -371,6 +395,7 @@ on_window_focus :: proc(ctx: ^Context, e: Window_Focus) {
 }
 
 start_capture :: proc(ctx: ^Context, idx: i32, thumb: bool) {
+	ctx.drag_col = -1
 	ctx.capture_idx = idx
 	ctx.capture_gen = ctx.nodes[idx].generation
 	ctx.cap_thumb = thumb
@@ -387,6 +412,7 @@ clear_capture :: proc(ctx: ^Context) {
 	ctx.capture_idx = -1
 	ctx.capture_gen = 0
 	ctx.cap_thumb = false
+	ctx.drag_col = -1
 }
 
 on_key :: proc(ctx: ^Context, e: Key) -> bool {
@@ -407,6 +433,11 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		if e.down && n.kind == .Tabs {
 			return tabs_key(ctx, n, e)
 		}
+		if e.down && n.kind == .List {
+			n.pending_act = true
+			add_damage(ctx, n.c_rect)
+			return true
+		}
 		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button) {
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
@@ -424,6 +455,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		}
 		if n.kind == .Tabs && e.down {
 			return tabs_key(ctx, n, e)
+		}
+		if (n.kind == .List || n.kind == .Table) && e.down {
+			return lt_key(ctx, n, e)
 		}
 		if n.kind == .Split_Pane && e.down {
 			return split_key(ctx, n, e)

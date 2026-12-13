@@ -21,7 +21,7 @@ Cursor_Kind :: enum {
 // scroll areas and their thumbs) the default arrow.
 cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button:
+	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table:
 		return .Pointer
 	case .Text_Field:
 		return .Text
@@ -45,6 +45,27 @@ cursor_for_node :: proc(ctx: ^Context, idx: i32, x: i32, y: i32, captured: bool)
 			return .Row_Resize if n.c_vertical else .Col_Resize
 		}
 		return .Default
+	}
+	if n.kind == .Table {
+		if captured && ctx.drag_col >= 0 {
+			return .Col_Resize
+		}
+		if lt_divider_at(ctx, n, x, y) >= 0 {
+			return .Col_Resize
+		}
+		if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return .Default
+		}
+		return .Pointer
+	}
+	if n.kind == .List {
+		if captured {
+			return .Default
+		}
+		if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return .Default
+		}
+		return .Pointer
 	}
 	return cursor_for_kind(n.kind)
 }

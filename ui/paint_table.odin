@@ -1,0 +1,260 @@
+// Painting for virtualized list/table (ui/list_table.odin).
+// Only rows in the visible range invoke the caller callbacks,
+// with a stack [256]u8 scratch buffer: zero heap steady state.
+package ui
+
+import "onaz:canvas"
+
+lt_cell_pad :: proc(ctx: ^Context) -> i32 {
+	return max(1, scale_px(ctx, 6))
+}
+
+// lt_scrollbar_geom is scrollbar_geom for List/Table: the lane
+// spans the scrollable body (below the sticky table header),
+// the painted track/thumb are the slim centred rects.
+lt_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
+	g: Scrollbar_Geom
+	if idx <= 0 || int(idx) >= len(ctx.nodes) {
+		return g, false
+	}
+	n := &ctx.nodes[idx]
+	if n.kind != .List && n.kind != .Table {
+		return g, false
+	}
+	rect := n.c_rect
+	body_top := lt_body_top(ctx, n)
+	body_h := lt_body_h(ctx, n)
+	content := lt_rows_px(ctx, n.c_cols, n.c_min_first)
+	if !n.used || n.staged_new || !n.c_visible || n.c_disabled || rect.w <= 0 || body_h <= 0 || content <= body_h {
+		return g, false
+	}
+	sw := scale_px(ctx, ctx.theme.scrollbar_w)
+	if sw <= 0 || rect.w <= sw {
+		return g, false
+	}
+	max_scroll64 := i64(content) - i64(body_h)
+	thumb_h64 := i64(body_h) * i64(body_h) / i64(content)
+	if min_thumb := i64(scale_px(ctx, 12)); thumb_h64 < min_thumb {
+		thumb_h64 = min_thumb
+	}
+	if thumb_h64 > i64(body_h) {
+		thumb_h64 = i64(body_h)
+	}
+	if thumb_h64 < 1 {
+		thumb_h64 = 1
+	}
+	thumb_h := i32(thumb_h64)
+	travel64 := i64(body_h) - thumb_h64
+	scroll64 := clamp(i64(n.scroll_y), 0, max_scroll64)
+	thumb_off := i32((travel64 * scroll64 + max_scroll64 / 2) / max_scroll64)
+	lane_x := sat_i32(i64(rect.x) + i64(rect.w) - i64(sw))
+	paint_w := i32((i64(sw) + 1) / 2)
+	if paint_w < 1 {
+		paint_w = 1
+	}
+	paint_x := sat_i32(i64(lane_x) + i64(sw - paint_w) / 2)
+	thumb_y := sat_i32(i64(body_top) + i64(thumb_off))
+	g.lane = {lane_x, body_top, sw, body_h}
+	g.track = {paint_x, body_top, paint_w, body_h}
+	g.thumb = {paint_x, thumb_y, paint_w, thumb_h}
+	g.thumb_lane = {lane_x, thumb_y, sw, thumb_h}
+	g.travel = i32(travel64)
+	g.max_scroll = i32(max_scroll64)
+	visible := rect_inter(rect, rect_inter(n.c_clip, ancestor_clip_of(ctx, lt_index_of(ctx, n))))
+	g.hit_lane = rect_inter(g.lane, visible)
+	return g, true
+}
+
+lt_lane_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if g, ok := lt_scrollbar_geom(ctx, lt_index_of(ctx, n)); ok {
+		return g.lane.w
+	}
+	return 0
+}
+
+lt_hover_row :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if !n.hovered || !ctx.ptr_valid || n.c_disabled {
+		return -1
+	}
+	return lt_row_at(ctx, n, ctx.ptr_x, ctx.ptr_y)
+}
+
+lt_text_x :: proc(ctx: ^Context, cell: canvas.Rect, text: string, style: Text_Style, align: Table_Align, pad: i32) -> i32 {
+	if align == .Left {
+		return cell.x + pad
+	}
+	tw, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	if err != nil {
+		return cell.x + pad
+	}
+	if align == .Center {
+		return cell.x + max(pad, (cell.w - tw) / 2)
+	}
+	return cell.x + cell.w - pad - tw
+}
+
+lt_draw_cell :: proc(ctx: ^Context, cell: canvas.Rect, text: string, style: Text_Style, color: canvas.Color, align: Table_Align) -> Error {
+	if len(text) == 0 || cell.w <= 0 || cell.h <= 0 {
+		return nil
+	}
+	pad := lt_cell_pad(ctx)
+	tx := lt_text_x(ctx, cell, text, style, align, pad)
+	base := baseline_for(ctx, cell, style)
+	return draw_text(ctx, tx, base, text, style, color, max(0, cell.x + cell.w - pad - tx))
+}
+
+lt_row_rect :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Rect {
+	row_h := lt_row_h_dev(ctx, n)
+	top := sat_add(lt_body_top(ctx, n), sat_i32(i64(row) * i64(row_h) - i64(lt_eff_scroll(ctx, n))))
+	w := max(0, n.c_rect.w - lt_lane_w(ctx, n))
+	return {n.c_rect.x, top, w, row_h}
+}
+
+lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
+	if rect.w <= 0 || rect.h <= 0 {
+		return
+	}
+	c := &ctx.surface
+	if row == n.c_active && !n.c_disabled {
+		canvas.fill_rect(c, rect, ctx.theme.accent)
+	} else if row == lt_hover_row(ctx, n) {
+		canvas.fill_rect(c, rect, ctx.theme.hover)
+	}
+}
+
+lt_row_color :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Color {
+	if n.c_disabled {
+		return ctx.theme.disabled
+	}
+	if row == n.c_active {
+		return ctx.theme.accent_text
+	}
+	return ctx.theme.text
+}
+
+paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
+	n := &ctx.nodes[idx]
+	rect := n.c_rect
+	if rect.w <= 0 || rect.h <= 0 {
+		return nil
+	}
+	c := &ctx.surface
+	saved_clip := c.clip
+	c.clip = rect_inter(saved_clip, rect)
+	rad := min(scale_px(ctx, ctx.theme.radius), min(rect.w, rect.h) / 2)
+	paint_border(ctx, rect, rad, ctx.theme.border, border_bottom_of(ctx))
+	var_err: Error = nil
+	if n.kind == .Table {
+		if e := paint_table_header(ctx, n); e != nil {
+			var_err = e
+		}
+	}
+	if e := paint_lt_rows(ctx, n); e != nil && var_err == nil {
+		var_err = e
+	}
+	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
+		canvas.fill_rect(&ctx.surface, g.track, ctx.theme.track)
+		canvas.fill_rect(&ctx.surface, g.thumb, ctx.theme.thumb)
+	}
+	ctx.surface.clip = saved_clip
+	return var_err
+}
+
+paint_lt_rows :: proc(ctx: ^Context, n: ^Node) -> Error {
+	first, last := lt_visible_range(ctx, n)
+	style := text_style(ctx, false)
+	buf: [256]u8
+	var_err: Error = nil
+	for row in first..<last {
+		rrect := lt_row_rect(ctx, n, row)
+		lt_paint_row_bg(ctx, n, row, rrect)
+		text := ""
+		if n.kind == .Table {
+			if e := paint_table_row_cells(ctx, n, row, rrect, style, &buf); e != nil && var_err == nil {
+				var_err = e
+			}
+			continue
+		}
+		if n.c_get_row != nil {
+			text = n.c_get_row(n.c_user, int(row), buf[:])
+		}
+		if e := lt_draw_cell(ctx, rrect, text, style, lt_row_color(ctx, n, row), .Left); e != nil && var_err == nil {
+			var_err = e
+		}
+	}
+	return var_err
+}
+
+paint_table_row_cells :: proc(ctx: ^Context, n: ^Node, row: i32, rrect: canvas.Rect, style: Text_Style, buf: ^[256]u8) -> Error {
+	var_err: Error = nil
+	count := lt_col_count_c(n)
+	for col: i32 = 0; col < count; col += 1 {
+		cx, cw, ok := lt_col_rect(ctx, n, col)
+		if !ok {
+			continue
+		}
+		cell := canvas.Rect{cx, rrect.y, cw, rrect.h}
+		text := ""
+		if n.c_get_cell != nil {
+			text = n.c_get_cell(n.c_user, int(row), int(col), buf[:])
+		}
+		align := n.c_table_cols[col].align
+		if e := lt_draw_cell(ctx, cell, text, style, lt_row_color(ctx, n, row), align); e != nil && var_err == nil {
+			var_err = e
+		}
+	}
+	return var_err
+}
+
+paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
+	rect := n.c_rect
+	hh := lt_header_h(ctx)
+	if hh <= 0 || rect.w <= 0 {
+		return nil
+	}
+	c := &ctx.surface
+	header := canvas.Rect{rect.x, rect.y, max(0, rect.w - lt_lane_w(ctx, n)), hh}
+	canvas.fill_rect(c, header, ctx.theme.hover)
+	bw := max(1, scale_px(ctx, 1))
+	canvas.fill_rect(c, {rect.x, rect.y + hh - bw, header.w, bw}, border_bottom_of(ctx))
+	style := text_style(ctx, true)
+	pad := lt_cell_pad(ctx)
+	var_err: Error = nil
+	count := lt_col_count_c(n)
+	for col: i32 = 0; col < count; col += 1 {
+		cx, cw, ok := lt_col_rect(ctx, n, col)
+		if !ok || cw <= 0 {
+			continue
+		}
+		cell := canvas.Rect{cx, rect.y, cw, hh}
+		coldef := n.c_table_cols[col]
+		title := coldef.title
+		colr := ctx.theme.text
+		if n.c_disabled {
+			colr = ctx.theme.disabled
+		}
+		if e := lt_draw_cell(ctx, cell, title, style, colr, coldef.align); e != nil && var_err == nil {
+			var_err = e
+		}
+		if col == n.c_gap_x && n.c_gap_x >= 0 {
+			arrow := "^" if !n.c_value else "v"
+			tw, _, _ := ctx.text.measure(ctx.text.ctx, title, style)
+			cell_w := cw
+			tx := lt_text_x(ctx, cell, title, style, coldef.align, pad)
+			ax := tx + tw + scale_px(ctx, 4)
+			max_x := cell.x + cell_w - pad - scale_px(ctx, 6)
+			if ax < max_x {
+				base := baseline_for(ctx, cell, style)
+				if e := draw_text(ctx, ax, base, arrow, style, colr, max(0, max_x - ax)); e != nil && var_err == nil {
+					var_err = e
+				}
+			}
+		}
+		if col + 1 < count {
+			boundary := sat_add(cx, cw)
+			dx := boundary - bw / 2
+			canvas.fill_rect(c, {dx, rect.y, bw, hh}, ctx.theme.border)
+		}
+	}
+	return var_err
+}

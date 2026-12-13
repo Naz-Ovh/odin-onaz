@@ -234,6 +234,10 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_sample = n.s_sample
 		n.c_img_opt_w = n.s_img_opt_w
 		n.c_img_opt_h = n.s_img_opt_h
+		n.c_user = n.s_user
+		n.c_get_row = n.s_get_row
+		n.c_get_cell = n.s_get_cell
+		n.c_table_cols = n.s_table_cols
 		n.c_grow = n.s_grow
 		n.c_gap = n.s_gap
 		n.c_pad = n.s_pad
@@ -311,6 +315,13 @@ s_content_w :: proc(n: ^Node, ctx: ^Context) -> i32 {
 }
 
 s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
+	if n.kind == .List || n.kind == .Table {
+		total := lt_rows_px(ctx, n.s_cols, n.s_min_first)
+		if n.kind == .Table {
+			total = sat_add(total, scale_px(ctx, LT_HEADER_H))
+		}
+		return total
+	}
 	return n.pref_h
 }
 
@@ -322,6 +333,8 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_slider = false
 	n.pending_tab_set = false
 	n.pending_ratio = false
+	n.pending_sort_set = false
+	n.pending_col_set = false
 	if n.ext_set && n.kind == .Text_Field {
 		// Clamp against the staged (new) text: at commit the
 		// halves have not swapped yet, so the committed view

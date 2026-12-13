@@ -404,7 +404,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return ctx.theme.surface
 	case .Icon_Button:
 		return icon_button_bg(ctx, n)
-	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area:
+	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area, .List, .Table:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg
@@ -456,6 +456,8 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Image:
 		paint_image(ctx, n)
 		return nil
+	case .List, .Table:
+		return paint_list_table(ctx, idx)
 	}
 	return nil
 }

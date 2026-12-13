@@ -56,6 +56,8 @@ Kind :: enum {
 	Image,
 	Center,
 	Stack,
+	List,
+	Table,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -178,6 +180,9 @@ Context :: struct {
 	drag_y:      i32,
 	drag_scroll: i32,
 	drag_thumb_off: i32, // thumb-top offset in lane at thumb grab
+	drag_col:       i32, // table divider drag column, -1 = none
+	drag_col_x:     i32, // table divider grab x (device px)
+	drag_col_w:     i32, // table divider grab width (device px)
 	needs_ack:   bool,
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,
@@ -301,6 +306,7 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
 	ctx.hover_idx = -1
+	ctx.drag_col = -1
 	init_slab(ctx)
 	ctx.initialized = true
 	return nil
@@ -325,6 +331,7 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.dmg_store = dmg_store
 	ctx.half_a = true
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
+	ctx.drag_col = -1
 	init_slab(ctx)
 }
 
