@@ -1,10 +1,13 @@
 // Text undo/redo (U3): bounded per-widget snapshot history in
-// caller storage (Config.undo_snaps). Typing coalesces into
-// word-sized steps; paste, cut, delete-selection and word
-// deletes are single steps. Caret/selection restore with
-// the text. Node state rides kind-scoped fields so
-// size_of(Node) is unchanged: head slot in c_min_second,
-// coalesce kind in c_img_opt_h, slots-used in c_img_opt_w.
+// caller storage (Config.undo_snaps), shared by all text widgets.
+// Each slot holds one text state of one node, either on that
+// node's undo stack or its redo stack; seq orders the stacks
+// (highest seq = top). An undo moves its slot to the redo stack
+// holding the text being left, a redo moves it back, and a new
+// edit drops the node's redo entries. When every slot is used the
+// oldest entry is evicted, so recording never stops. Typing
+// coalesces into word-sized steps via the last edit kind, kept in
+// the kind-scoped c_img_opt_h so size_of(Node) is unchanged.
 package ui
 
 UNDO_SNAPS_MAX :: 64
@@ -16,10 +19,12 @@ Undo_Kind :: enum {
 	Delete_Back,
 	Delete_Fwd,
 	Other,
+	Insert_Space, // spaces/punctuation: join the word typed before them
 }
 
 Undo_Snap :: struct {
 	valid:    bool,
+	redo:     bool,
 	node_idx: i32,
 	node_gen: u32,
 	caret:    i32,
@@ -33,56 +38,97 @@ undo_enabled :: proc(ctx: ^Context) -> bool {
 	return ctx != nil && ctx.initialized && len(ctx.undo_snaps) > 0 && len(ctx.undo_snaps) <= UNDO_SNAPS_MAX
 }
 
+// undo_node_idx finds n's slab index by address (constant time);
+// -1 when n is not inside ctx.nodes.
 undo_node_idx :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	for i in 0..<len(ctx.nodes) {
-		if &ctx.nodes[i] == n {
-			return i32(i)
-		}
+	if n == nil || len(ctx.nodes) == 0 {
+		return -1
 	}
-	return -1
-}
-
-undo_head :: proc(n: ^Node) -> i32 {
-	return n.c_min_second
+	base := uintptr(&ctx.nodes[0])
+	addr := uintptr(n)
+	if addr < base {
+		return -1
+	}
+	off := addr - base
+	if off % size_of(Node) != 0 {
+		return -1
+	}
+	i := int(off / size_of(Node))
+	if i >= len(ctx.nodes) {
+		return -1
+	}
+	return i32(i)
 }
 
 undo_kind_of :: proc(n: ^Node) -> Undo_Kind {
 	return Undo_Kind(n.c_img_opt_h)
 }
 
-undo_snapshot :: proc(ctx: ^Context, n: ^Node, kind: Undo_Kind) {
-	if !undo_enabled(ctx) || n.c_read_only {
-		return
-	}
-	text := committed_text(ctx, n)
-	if len(text) > UNDO_BYTES_MAX {
-		return
-	}
+undo_set_kind :: proc(n: ^Node, kind: Undo_Kind) {
+	n.c_img_opt_h = i32(kind)
+	n.s_img_opt_h = n.c_img_opt_h
+}
+
+@(private = "file")
+snap_owned :: proc(s: ^Undo_Snap, idx: i32, n: ^Node) -> bool {
+	return s.valid && s.node_idx == idx && s.node_gen == n.generation
+}
+
+// undo_top returns the slot of n's newest entry on the undo
+// (redo = false) or redo stack, or -1.
+undo_top :: proc(ctx: ^Context, n: ^Node, redo: bool) -> i32 {
 	idx := undo_node_idx(ctx, n)
-	if idx < 0 {
-		return
-	}
-	prev_kind := undo_kind_of(n)
-	head := undo_head(n)
-	if kind != .Other && kind == prev_kind && head >= 0 && head < i32(len(ctx.undo_snaps)) {
-		return
-	}
-	slot := -1
-	for i in 0..<len(ctx.undo_snaps) {
-		if !ctx.undo_snaps[i].valid {
-			slot = i
-			break
+	best: i32 = -1
+	best_seq: i32 = -1
+	for i in 0 ..< len(ctx.undo_snaps) {
+		s := &ctx.undo_snaps[i]
+		if snap_owned(s, idx, n) && s.redo == redo && s.seq > best_seq {
+			best = i32(i)
+			best_seq = s.seq
 		}
 	}
-	if slot < 0 {
-		return
+	return best
+}
+
+@(private = "file")
+drop_redo :: proc(ctx: ^Context, n: ^Node) {
+	idx := undo_node_idx(ctx, n)
+	for i in 0 ..< len(ctx.undo_snaps) {
+		s := &ctx.undo_snaps[i]
+		if snap_owned(s, idx, n) && s.redo {
+			s.valid = false
+		}
 	}
+}
+
+// alloc_slot returns a free slot, else evicts the oldest entry
+// (lowest seq) of any node. Never returns keep.
+@(private = "file")
+alloc_slot :: proc(ctx: ^Context, keep: i32) -> i32 {
+	oldest: i32 = -1
+	oldest_seq: i32 = max(i32)
+	for i in 0 ..< len(ctx.undo_snaps) {
+		s := &ctx.undo_snaps[i]
+		if !s.valid {
+			return i32(i)
+		}
+		if i32(i) != keep && s.seq < oldest_seq {
+			oldest = i32(i)
+			oldest_seq = s.seq
+		}
+	}
+	return oldest
+}
+
+@(private = "file")
+store :: proc(ctx: ^Context, slot: i32, n: ^Node, idx: i32, text: string, redo: bool) -> bool {
 	s := &ctx.undo_snaps[slot]
 	if len(s.bytes) < len(text) {
-		return
+		return false
 	}
 	copy(s.bytes, transmute([]u8)text)
 	s.valid = true
+	s.redo = redo
 	s.node_idx = idx
 	s.node_gen = n.generation
 	s.caret = n.caret
@@ -90,12 +136,40 @@ undo_snapshot :: proc(ctx: ^Context, n: ^Node, kind: Undo_Kind) {
 	s.seq = i32(ctx.undo_base)
 	s.len = len(text)
 	ctx.undo_base += 1
-	n.c_min_second = i32(slot)
-	n.c_img_opt_w = i32(slot)
-	n.c_img_opt_h = i32(kind)
-	n.s_min_second = n.c_min_second
-	n.s_img_opt_w = n.c_img_opt_w
-	n.s_img_opt_h = n.c_img_opt_h
+	return true
+}
+
+// undo_snapshot records n's text before an edit of kind. A run of
+// the same non-Other kind records only its first edit.
+undo_snapshot :: proc(ctx: ^Context, n: ^Node, kind: Undo_Kind) {
+	if !undo_enabled(ctx) || n.c_read_only {
+		return
+	}
+	idx := undo_node_idx(ctx, n)
+	if idx < 0 {
+		return
+	}
+	prev := undo_kind_of(n)
+	has_top := undo_top(ctx, n, false) >= 0
+	if has_top && kind != .Other && kind == prev {
+		return
+	}
+	// "word " is one step: a space after a typed word keeps the step
+	// open; the next word then starts a new one.
+	if has_top && kind == .Insert_Space && prev == .Insert_Run {
+		undo_set_kind(n, .Insert_Space)
+		return
+	}
+	text := committed_text(ctx, n)
+	if len(text) > UNDO_BYTES_MAX {
+		return
+	}
+	drop_redo(ctx, n)
+	slot := alloc_slot(ctx, -1)
+	if slot < 0 || !store(ctx, slot, n, idx, text, false) {
+		return
+	}
+	undo_set_kind(n, kind)
 }
 
 undo_restore :: proc(ctx: ^Context, n: ^Node, snap_text: string, caret: i32, anchor: i32) -> bool {
@@ -126,111 +200,48 @@ undo_restore :: proc(ctx: ^Context, n: ^Node, snap_text: string, caret: i32, anc
 	return true
 }
 
-undo_chain_head :: proc(ctx: ^Context, n: ^Node) -> i32 {
+// undo_step pops the top of one stack (redo = false: undo) and
+// pushes the text being left onto the other stack in the same slot.
+@(private = "file")
+undo_step :: proc(ctx: ^Context, n: ^Node, from_redo: bool) -> bool {
 	if !undo_enabled(ctx) {
-		return -1
+		return false
 	}
 	idx := undo_node_idx(ctx, n)
-	head := undo_head(n)
-	if idx < 0 || head < 0 || head >= i32(len(ctx.undo_snaps)) {
-		return -1
-	}
-	s := &ctx.undo_snaps[head]
-	if !s.valid || s.node_idx != idx || s.node_gen != n.generation {
-		return -1
-	}
-	return head
-}
-
-undo_prev_slot :: proc(ctx: ^Context, n: ^Node, below_seq: i32) -> i32 {
-	idx := undo_node_idx(ctx, n)
-	best: i32 = -1
-	best_seq: i32 = -1
-	for i in 0..<len(ctx.undo_snaps) {
-		s := &ctx.undo_snaps[i]
-		if !s.valid || s.node_idx != idx || s.node_gen != n.generation {
-			continue
-		}
-		if s.seq < below_seq && s.seq > best_seq {
-			best = i32(i)
-			best_seq = s.seq
-		}
-	}
-	return best
-}
-
-undo_do :: proc(ctx: ^Context, n: ^Node) -> bool {
-	head := undo_chain_head(ctx, n)
-	if head < 0 {
+	top := undo_top(ctx, n, from_redo)
+	if idx < 0 || top < 0 {
 		return false
 	}
 	cur := committed_text(ctx, n)
 	if len(cur) > UNDO_BYTES_MAX {
 		return false
 	}
-	s := &ctx.undo_snaps[head]
-	target := string(s.bytes[:s.len])
-	if target == cur {
-		return false
-	}
+	s := &ctx.undo_snaps[top]
 	buf: [UNDO_BYTES_MAX]u8
-	if len(target) > len(buf) {
-		return false
-	}
-	copy(buf[:], transmute([]u8)target)
+	tlen := s.len
+	copy(buf[:], s.bytes[:tlen])
 	tcaret, tanchor := s.caret, s.anchor
-	hseq := s.seq
-	copy(s.bytes, transmute([]u8)cur)
-	s.caret, s.anchor, s.len = n.caret, n.anchor, len(cur)
-	prev := undo_prev_slot(ctx, n, hseq)
-	if !undo_restore(ctx, n, string(buf[:len(target)]), tcaret, tanchor) {
+	// The slot now holds the state being left, on the other stack.
+	if !store(ctx, top, n, idx, cur, !from_redo) {
 		return false
 	}
-	n.c_img_opt_h = i32(Undo_Kind.Other)
-	n.s_img_opt_h = n.c_img_opt_h
-	if prev >= 0 {
-		n.c_min_second = prev
-		n.c_img_opt_w = prev
-	} else {
-		n.c_min_second = head
-		n.c_img_opt_w = head
+	if !undo_restore(ctx, n, string(buf[:tlen]), tcaret, tanchor) {
+		return false
 	}
-	n.s_min_second = n.c_min_second
-	n.s_img_opt_w = n.c_img_opt_w
+	// Break coalescing: the next typed run starts a new step.
+	undo_set_kind(n, .Other)
 	if n.kind == .Text_Area {
 		ta_after_edit(ctx, n)
 	}
 	return true
 }
 
+undo_do :: proc(ctx: ^Context, n: ^Node) -> bool {
+	return undo_step(ctx, n, false)
+}
+
 undo_redo :: proc(ctx: ^Context, n: ^Node) -> bool {
-	head := undo_chain_head(ctx, n)
-	if head < 0 {
-		return false
-	}
-	s := &ctx.undo_snaps[head]
-	cur := committed_text(ctx, n)
-	target := string(s.bytes[:s.len])
-	if target == cur {
-		return false
-	}
-	buf: [UNDO_BYTES_MAX]u8
-	if len(target) > len(buf) {
-		return false
-	}
-	copy(buf[:], transmute([]u8)target)
-	tcaret, tanchor := s.caret, s.anchor
-	copy(s.bytes, transmute([]u8)cur)
-	s.caret, s.anchor, s.len = n.caret, n.anchor, len(cur)
-	if !undo_restore(ctx, n, string(buf[:len(target)]), tcaret, tanchor) {
-		return false
-	}
-	n.c_img_opt_h = i32(Undo_Kind.Other)
-	n.s_img_opt_h = n.c_img_opt_h
-	if n.kind == .Text_Area {
-		ta_after_edit(ctx, n)
-	}
-	return true
+	return undo_step(ctx, n, true)
 }
 
 undo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
@@ -258,10 +269,9 @@ undo_insert_kind :: proc(ctx: ^Context, text: string, off: i32) -> Undo_Kind {
 	case .Word:
 		return .Insert_Run
 	case .Space:
-		return .Other
+		return .Insert_Space
 	case .Punct:
-		return .Other
+		return .Insert_Space
 	}
 	return .Insert_Run
 }
-
