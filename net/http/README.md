@@ -112,7 +112,10 @@ same origin.
   returns a health-probed idle conn or a fresh dial (caller owns it);
   `pool_checkin(&pool, conn)` stores it when reusable and under the
   caps, else closes it (checkin always consumes the pointer);
-  `pool_idle_count(&pool)`, `pool_close(&pool)`.
+  `pool_idle_count(&pool)`, `pool_close(&pool)`. The pool owns a
+  `tls12.Session_Cache` (destroyed by `pool_close`) that fresh dials
+  use for TLS 1.2 resumption unless `Dial_Options.tls12_session_cache`
+  names a caller-owned cache for the dial.
 - `pool_request(&pool, req, Pool_Request_Options{dial, cookies,
   now_unix, max_body_bytes, basic_auth}, allocator) -> (Response, []u8, Error)` —
   checkout + send + bounded whole-body read + checkin, storing
@@ -144,7 +147,9 @@ same origin.
 
 - Plain `http://` and `https://` (TLS 1.3 first; on a version refusal
   only, one fresh-connection retry with TLS 1.2, remembered per
-  host:port for the process; certificate failures never retry).
+  host:port for the process; certificate failures never retry). TLS 1.2
+  fallback handshakes resume sessions through the dial's session
+  cache when one is set (pool-owned for pooled dials).
   Default ports 80/443,
   IPv6 literal hosts supported.
 - Proxies (opt-in): `Dial_Options.proxy` tunnels every origin,

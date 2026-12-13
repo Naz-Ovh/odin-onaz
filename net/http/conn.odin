@@ -239,7 +239,7 @@ dial_tls :: proc(
 	allocator: runtime.Allocator,
 ) -> Error {
 	if host_needs_tls12(host, port) {
-		return handshake12_into_conn(conn, tcp, host, options.tls_root_store, allocator)
+		return handshake12_into_conn(conn, tcp, host, port, options.tls_root_store, options.tls12_session_cache, allocator)
 	}
 	herr := handshake13_into_conn(conn, tcp, host, options.tls_root_store, allocator)
 	if herr == nil {
@@ -256,7 +256,7 @@ dial_tls :: proc(
 		return terr
 	}
 	conn.tcp = tcp2
-	if herr12 := handshake12_into_conn(conn, tcp2, host, options.tls_root_store, allocator); herr12 != nil {
+	if herr12 := handshake12_into_conn(conn, tcp2, host, port, options.tls_root_store, options.tls12_session_cache, allocator); herr12 != nil {
 		return herr12
 	}
 	remember_tls12_host(host, port)

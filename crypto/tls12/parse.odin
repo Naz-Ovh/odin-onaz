@@ -17,6 +17,7 @@ HS_CERTIFICATE_REQUEST :: 13
 HS_SERVER_HELLO_DONE :: 14
 HS_CLIENT_KEY_EXCHANGE :: 16
 HS_FINISHED :: 20
+HS_NEW_SESSION_TICKET :: 4
 
 EXT_SERVER_NAME :: 0
 EXT_EC_POINT_FORMATS :: 11
@@ -25,6 +26,7 @@ EXT_SIGNATURE_ALGORITHMS :: 13
 EXT_ALPN :: 16
 EXT_EXTENDED_MASTER_SECRET :: 23
 EXT_RENEGOTIATION_INFO :: 65281
+EXT_SESSION_TICKET :: 35
 
 GROUP_SECP256R1 :: 0x0017
 GROUP_X25519 :: 0x001d
@@ -198,8 +200,14 @@ build_client_hello :: proc(
 	host: string,
 	is_ip: bool,
 	client_random: []byte,
+	session_id: []byte,
+	ticket: []byte,
+	offer_ticket: bool,
 	out: ^[dynamic]byte,
 ) -> Error {
+	if len(session_id) > 32 || len(ticket) > MAX_SESSION_TICKET {
+		return Protocol_Error.Illegal_Parameter
+	}
 	ext_made, ext_err := make([dynamic]byte, 0, 512, allocator)
 	if ext_err != nil {
 		return ext_err
@@ -240,6 +248,13 @@ build_client_hello :: proc(
 	put_u16d(&ext, u16(1 + len(alpn)))
 	append(&ext, byte(len(alpn))) or_return
 	append(&ext, ..alpn) or_return
+	// session_ticket (RFC 5077): cached ticket when resuming by
+	// ticket, otherwise empty to request a new ticket.
+	if offer_ticket {
+		append(&ext, byte(EXT_SESSION_TICKET >> 8), byte(EXT_SESSION_TICKET)) or_return
+		put_u16d(&ext, u16(len(ticket)))
+		append(&ext, ..ticket) or_return
+	}
 
 	body_made, body_err := make([dynamic]byte, 0, 512, allocator)
 	if body_err != nil {
@@ -249,7 +264,8 @@ build_client_hello :: proc(
 	defer delete(body)
 	put_u16d(&body, VERSION_1_2)
 	append(&body, ..client_random) or_return
-	append(&body, 0) or_return // empty session id
+	append(&body, byte(len(session_id))) or_return
+	append(&body, ..session_id) or_return
 	put_u16d(&body, u16(2 * len(OFFERED_SUITES)))
 	for s in OFFERED_SUITES {
 		put_u16d(&body, u16(s))
@@ -295,12 +311,15 @@ send_handshake_encrypted :: proc(sock: ^Socket, msg: []byte) -> Error {
 }
 
 Server_Hello_Info :: struct {
-	random:      [32]byte,
-	suite:       Cipher_Suite,
-	info:        Suite_Info,
-	got_ems:     bool,
-	got_alpn:    bool,
-	ext_raw_len: int,
+	random:          [32]byte,
+	session_id:      [32]byte,
+	session_id_len:  int,
+	suite:           Cipher_Suite,
+	info:            Suite_Info,
+	got_ems:         bool,
+	got_alpn:        bool,
+	ticket_supported: bool,
+	ext_raw_len:     int,
 }
 
 parse_server_hello :: proc(msg: []byte) -> (Server_Hello_Info, Error) {
@@ -319,9 +338,12 @@ parse_server_hello :: proc(msg: []byte) -> (Server_Hello_Info, Error) {
 	if !sok || int(sid_len) > 32 {
 		return info, Protocol_Error.Decode_Error
 	}
-	if _, ok2 := cur_bytes(&c, int(sid_len)); !ok2 {
+	sid_bytes, ok2 := cur_bytes(&c, int(sid_len))
+	if !ok2 {
 		return info, Protocol_Error.Decode_Error
 	}
+	copy(info.session_id[:], sid_bytes)
+	info.session_id_len = int(sid_len)
 	suite_val, cok := cur_u16(&c)
 	if !cok {
 		return info, Protocol_Error.Decode_Error
@@ -373,6 +395,8 @@ parse_server_hello :: proc(msg: []byte) -> (Server_Hello_Info, Error) {
 			if err := check_alpn_ext(edata); err != nil {
 				return info, err
 			}
+		case EXT_SESSION_TICKET:
+			info.ticket_supported = true
 		case EXT_RENEGOTIATION_INFO:
 			if len(edata) != 1 || edata[0] != 0 {
 				return info, Protocol_Error.No_Renegotiation

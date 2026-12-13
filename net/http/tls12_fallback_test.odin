@@ -34,6 +34,14 @@ Fb_Srv :: struct {
 	san:         string,
 	refuse_first: bool,
 	expect_conns: int,
+	resume_mode: bool,
+	offer_sid:   []byte,
+	next_sid:    [32]byte,
+	saved_sid:   [32]byte,
+	saved_master: [48]byte,
+	have_saved:  bool,
+	full_count:  int,
+	resumed_count: int,
 	priv:        ecdsa.Private_Key,
 	cert_der:    []byte,
 	failed:      bool,
@@ -277,6 +285,9 @@ fb_handshake12 :: proc(fd: net.TCP_Socket, srv: ^Fb_Srv) -> (Fb_Conn, bool) {
 	append(&ch_msg, ..payload)
 	client_random: [32]byte
 	copy(client_random[:], payload[6:38])
+	if srv.resume_mode {
+		return fb_handshake12_v2(fd, srv, ch_msg[:], client_random[:])
+	}
 	transcript: hash.Context
 	hash.init(&transcript, .SHA256)
 	hash.update(&transcript, ch_msg[:])
@@ -317,7 +328,8 @@ fb_send_flight12 :: proc(
 	defer delete(sh_body)
 	fb_put16d(&sh_body, 0x0303)
 	append(&sh_body, ..server_random[:])
-	append(&sh_body, 0)
+	append(&sh_body, byte(len(srv.offer_sid)))
+	append(&sh_body, ..srv.offer_sid)
 	fb_put16d(&sh_body, 0xC02B)
 	append(&sh_body, 0)
 	ext, eerr := make([dynamic]byte, 0, 64, allocator)

@@ -13,6 +13,12 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
+Resume_Mode :: enum {
+	Off,
+	Ticket,
+	Session_Id,
+}
+
 Srv :: struct {
 	listen:    net.TCP_Socket,
 	allocator: runtime.Allocator,
@@ -21,6 +27,18 @@ Srv :: struct {
 	use_ems:   bool,
 	use_alpn:  bool,
 	corrupt:   bool,
+	resume_mode: Resume_Mode,
+	decline_resume: bool,
+	resume_ems_omit: bool,
+	resume_corrupt_master: bool,
+	expect_conns: int,
+	saved_master: [48]byte,
+	saved_sid: [32]byte,
+	saved_ticket: []byte,
+	have_saved: bool,
+	ticket_seq: int,
+	full_count: int,
+	resumed_count: int,
 	priv:      ecdsa.Private_Key,
 	cert_der:  []byte,
 	failed:    bool,
@@ -172,6 +190,8 @@ make_test_cert :: proc(srv: ^Srv) -> bool {
 srv_build_server_hello :: proc(
 	srv: ^Srv,
 	allocator: runtime.Allocator,
+	session_id: []byte,
+	use_ems: bool,
 ) -> (msg: [dynamic]byte, server_random: [32]byte, ok: bool) {
 	crypto.rand_bytes(server_random[:])
 	sh_body, merr := make([dynamic]byte, 0, 128, allocator)
@@ -181,7 +201,8 @@ srv_build_server_hello :: proc(
 	defer delete(sh_body)
 	put_u16d(&sh_body, VERSION_1_2)
 	append(&sh_body, ..server_random[:])
-	append(&sh_body, 0)
+	append(&sh_body, byte(len(session_id)))
+	append(&sh_body, ..session_id)
 	put_u16d(&sh_body, u16(srv.suite))
 	append(&sh_body, 0)
 	ext, eerr := make([dynamic]byte, 0, 64, allocator)
@@ -189,7 +210,7 @@ srv_build_server_hello :: proc(
 		return {}, server_random, false
 	}
 	defer delete(ext)
-	if srv.use_ems {
+	if use_ems {
 		append(&ext, 0, 23, 0, 0)
 	}
 	if srv.use_alpn {
@@ -257,7 +278,23 @@ srv_handshake :: proc(fd: net.TCP_Socket, srv: ^Srv) -> (Srv_Conn, bool) {
 	}
 	defer delete(ch_msg)
 	client_random := hello_random[:]
-	sh_msg, server_random, sh_ok := srv_build_server_hello(srv, allocator)
+	ch_sid, ch_ticket := srv_parse_client_hello_session(ch_msg[:])
+	will_resume := srv_will_resume(srv, ch_sid, ch_ticket)
+	new_sid: [32]byte
+	if !will_resume && srv.resume_mode == .Session_Id {
+		crypto.rand_bytes(new_sid[:])
+	}
+	sh_sid: []byte
+	sh_use_ems := srv.use_ems
+	if will_resume {
+		sh_use_ems = srv.use_ems && !srv.resume_ems_omit
+		if srv.resume_mode == .Session_Id {
+			sh_sid = srv.saved_sid[:]
+		}
+	} else if srv.resume_mode == .Session_Id {
+		sh_sid = new_sid[:]
+	}
+	sh_msg, server_random, sh_ok := srv_build_server_hello(srv, allocator, sh_sid, sh_use_ems)
 	if !sh_ok {
 		return sc, false
 	}
@@ -267,6 +304,12 @@ srv_handshake :: proc(fd: net.TCP_Socket, srv: ^Srv) -> (Srv_Conn, bool) {
 	hash.init(&transcript, algo)
 	hash.update(&transcript, ch_msg[:])
 	hash.update(&transcript, sh_msg[:])
+	if will_resume {
+		if srv_do_resume(fd, srv, &sc, &transcript, sh_msg[:], client_random, server_random[:]) {
+			return sc, true
+		}
+		return sc, false
+	}
 	ems_hash: [hash.MAX_DIGEST_SIZE]byte
 	ems_slice: []byte
 	if !srv_send_plain(fd, CONTENT_HANDSHAKE, sh_msg[:]) {
@@ -332,7 +375,41 @@ srv_handshake :: proc(fd: net.TCP_Socket, srv: ^Srv) -> (Srv_Conn, bool) {
 	crypto.zero_explicit(&kb_buf, size_of(kb_buf))
 	crypto.zero_explicit(&shared, size_of(shared))
 
-	if !srv_finish_exchange(&sc, &transcript, master[:], algo) {
+	srv.full_count += 1
+	copy(srv.saved_master[:], master[:])
+	if srv.resume_mode == .Session_Id {
+		copy(srv.saved_sid[:], new_sid[:])
+	}
+	srv.have_saved = true
+	nst_msg: [dynamic]byte
+	if srv.resume_mode == .Ticket {
+		ticket_buf: [32]byte
+		ticket_bytes := srv_next_ticket(srv, ticket_buf[:])
+		made_nst, nst_ok := srv_build_nst(ticket_bytes, allocator)
+		if !nst_ok {
+			return sc, false
+		}
+		nst_msg = made_nst
+		if !srv_send_plain(fd, CONTENT_HANDSHAKE, nst_msg[:]) {
+			delete(nst_msg)
+			return sc, false
+		}
+		srv_store_ticket(srv, ticket_bytes)
+	}
+
+	// The NewSessionTicket enters the transcript only after the
+	// client Finished is verified (it is included in the server
+	// Finished transcript, not the client's).
+	fin_ok := false
+	if srv.resume_mode == .Ticket {
+		fin_ok = srv_finish_exchange_nst(&sc, &transcript, master[:], algo, nst_msg[:])
+	} else {
+		fin_ok = srv_finish_exchange(&sc, &transcript, master[:], algo)
+	}
+	if len(nst_msg) > 0 {
+		delete(nst_msg)
+	}
+	if !fin_ok {
 		return sc, false
 	}
 	crypto.zero_explicit(&master, size_of(master))
@@ -517,44 +594,58 @@ srv_contains :: proc(data: []byte, needle: string) -> bool {
 
 srv_thread :: proc(data: rawptr) {
 	srv := (^Srv)(data)
-	client, _, aerr := net.accept_tcp(srv.listen)
-	if aerr != nil {
-		srv.failed = true
-		return
+	want := srv.expect_conns
+	if want < 1 {
+		want = 1
 	}
-	defer net.close(client)
-	sc, ok := srv_handshake(client, srv)
-	if !ok {
-		srv.failed = true
-		return
-	}
-	buf: [MAX_PLAINTEXT]byte
-	for _ in 0 ..< 8 {
-		typ, n, rok := srv_recv_enc(&sc, buf[:])
-		if !rok {
+	handled := 0
+	for handled < want {
+		client, _, aerr := net.accept_tcp(srv.listen)
+		if aerr != nil {
 			srv.failed = true
 			return
 		}
-		if typ == CONTENT_ALERT {
-			if n == 2 && buf[1] == 0 {
-				return
-			}
+		sc, ok := srv_handshake(client, srv)
+		if !ok {
 			srv.failed = true
+			net.close(client)
 			return
 		}
-		if typ != CONTENT_APPLICATION_DATA {
-			srv.failed = true
-			return
-		}
-		append(&srv.got_app, ..buf[:n])
-		if srv_contains(buf[:n], "ping") {
-			if !srv_send_enc(&sc, CONTENT_APPLICATION_DATA, transmute([]byte)string("pong")) {
+		closed_ok := false
+		buf: [MAX_PLAINTEXT]byte
+		for _ in 0 ..< 8 {
+			typ, n, rok := srv_recv_enc(&sc, buf[:])
+			if !rok {
 				srv.failed = true
-				return
+				break
+			}
+			if typ == CONTENT_ALERT {
+				if n == 2 && buf[1] == 0 {
+					closed_ok = true
+				} else {
+					srv.failed = true
+				}
+				break
+			}
+			if typ != CONTENT_APPLICATION_DATA {
+				srv.failed = true
+				break
+			}
+			append(&srv.got_app, ..buf[:n])
+			if srv_contains(buf[:n], "ping") {
+				if !srv_send_enc(&sc, CONTENT_APPLICATION_DATA, transmute([]byte)string("pong")) {
+					srv.failed = true
+					break
+				}
 			}
 		}
+		net.close(client)
+		if !closed_ok {
+			srv.failed = true
+			return
+		}
+		handled += 1
 	}
-	srv.failed = true
 }
 
 start_srv :: proc(
@@ -607,6 +698,9 @@ stop_srv :: proc(t: ^testing.T, srv: ^Srv, store: ^cert_store.Store, th: ^thread
 	delete(srv.cert_der, srv.allocator)
 	ecdsa.private_key_clear(&srv.priv)
 	delete(srv.got_app)
+	if len(srv.saved_ticket) > 0 {
+		delete(srv.saved_ticket, srv.allocator)
+	}
 	free(srv, srv.allocator)
 }
 

@@ -12,6 +12,7 @@ import "core:net"
 import "core:strings"
 import "core:time"
 import "onaz:net/dial"
+import "onaz:crypto/tls12"
 
 // Method is an HTTP request method. Unknown methods are not representable;
 // add one to this enum when a caller needs it.
@@ -117,6 +118,11 @@ Dial_Options :: struct {
 	read_timeout:    time.Duration,
 	write_timeout:   time.Duration,
 	tls_root_store:  ^cert_store.Store,
+	// tls12_session_cache, when non-nil, is the caller-owned TLS 1.2
+	// session cache for the fallback handshake. Borrowed for the dial
+	// only; nil disables resumption (or uses the Pool's own cache
+	// when the pool dials).
+	tls12_session_cache: ^tls12.Session_Cache,
 	// proxy, when kind is not None, tunnels the connection (see
 	// Proxy_Options). cancel, when non-nil, aborts the connect
 	// phase promptly once triggered (see onaz:net/dial).

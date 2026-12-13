@@ -275,7 +275,7 @@ handshake13_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, st
 // handshake12_into_conn runs the TLS 1.2 handshake into conn's union
 // slot. On failure the caller owns closing tcp (tls12 does not close
 // it on handshake error).
-handshake12_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, store: ^cert_store.Store, allocator: runtime.Allocator) -> Error {
+handshake12_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, port: int, store: ^cert_store.Store, cache: ^tls12.Session_Cache, allocator: runtime.Allocator) -> Error {
 	conn.sock = tls12.Socket{}
 	effective_store := store
 	if effective_store == nil {
@@ -283,7 +283,7 @@ handshake12_into_conn :: proc(conn: ^Conn, tcp: net.TCP_Socket, host: string, st
 	}
 	switch &s in conn.sock {
 	case tls12.Socket:
-		herr := tls12.client_handshake(&s, tcp, host, effective_store, allocator)
+		herr := tls12.client_handshake_with_cache(&s, tcp, host, port, effective_store, cache, allocator)
 		if herr != nil {
 			return wrap_tls12_error(herr)
 		}

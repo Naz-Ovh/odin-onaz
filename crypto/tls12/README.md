@@ -40,6 +40,8 @@ rn, rerr := tls12.recv(&sock, buf)
   hostname, validity dates) is always on. On error the TCP socket is
   NOT closed: the caller closes it (or calls `close`) and zeroes the
   `Socket`. On success `close(socket)` must be called.
+- `client_handshake_with_cache(socket, tcp, host_name, port, store = nil, cache = nil, allocator)` — the same handshake with client-side session resumption. `port` is the destination TCP port and, with `host_name`, keys the cache. A nil cache is exactly `client_handshake`. With a cache, the cached ticket (else session ID) is offered, a NewSessionTicket / session ID from a full handshake is stored, and a server that accepts resumption completes the abbreviated handshake (keys from the cached master secret; suite and EMS flag must match the cached session, and a session-ID presentation must be echoed). A server that declines (full flight instead of ChangeCipherSpec) falls back to a full handshake on the same connection and the stale entry is dropped; a failed Finished check is an error and drops the entry, never a silent fallback.
+- `Session_Cache` — caller-owned resumption cache; `Session_Cache{}` is valid and initialises lazily. Bounded at `SESSION_CACHE_MAX_ENTRIES` (128) entries with oldest-used eviction; entries are keyed by lowercased host name + port and honour the ticket lifetime hint. Master secrets and ticket bytes are zeroed on eviction, replacement, expiry and `session_cache_destroy(cache)`. Safe for concurrent use from several connection threads (one short-held mutex, never held across I/O). The caller destroys it; the cache allocates entry storage with the handshake allocator on first use.
 - `send(socket, buf) -> (n, Error)`, `recv(socket, buf) -> (n, Error)`
   — application data; recv returns `Protocol_Error.Close_Notify` with
   `n == 0` after the peer's close_notify.
@@ -56,8 +58,10 @@ P-256; extended master secret (RFC 7627) when the server accepts it;
 ALPN `http/1.1`; secure renegotiation refused (an empty
 `renegotiation_info` is sent, post-handshake messages are rejected).
 No CBC, RC4, RSA key exchange, compression, client certificates
-(an empty Certificate is sent when the server asks) or session
-resumption. Handshake flights are capped at 256 KiB, plaintext
+(an empty Certificate is sent when the server asks). Session
+resumption (RFC 5077 tickets, RFC 5246 session IDs) is available
+through `client_handshake_with_cache` above; tickets over 4096
+bytes are not stored. Handshake flights are capped at 256 KiB, plaintext
 records at 16384 bytes, certificate chains at 32 certificates; every
 length read from the wire is checked before use.
 
@@ -67,7 +71,12 @@ length read from the wire is checked before use.
 secret and key block, EMS, Finished, AES-GCM and ChaCha20-Poly1305
 records), a loopback handshake against a TLS 1.2 server built in the
 test file from the same primitives (three suites/groups, EMS on and
-off, wrong-host and bad-signature rejection), and — behind
+off, wrong-host and bad-signature rejection). `session_test.odin`
+covers the cache (host/port keying, expiry, replacement, eviction
+zeroing) and loopback resumption (ticket and session-ID reuse,
+server decline to full, wrong-port non-resume, EMS-mismatch
+refusal, bad resumed Finished); both modes were also verified
+against a real OpenSSL s_server loopback. The live checks stay behind
 `-define:TLS12_LIVE_TESTS=true` — live checks against
 `tls-v1-2.badssl.com:1012` (fetch `/`) plus rejection checks for
 `expired.badssl.com` and `wrong.host.badssl.com`.

@@ -53,6 +53,10 @@ Pool :: struct {
 	options:   Pool_Options,
 	allocator: runtime.Allocator,
 	closed:    bool,
+	// tls12_sessions is the pool-owned TLS 1.2 session cache used
+	// by fresh dials that did not name a Dial_Options cache.
+	// Destroyed by pool_close; zero value is valid.
+	tls12_sessions: tls12.Session_Cache,
 }
 
 init_pool :: proc(pool: ^Pool, options: Pool_Options, allocator := context.allocator) {
@@ -114,6 +118,7 @@ pool_close :: proc(pool: ^Pool) {
 	if entries != nil {
 		delete(entries)
 	}
+	tls12.session_cache_destroy(&pool.tls12_sessions)
 }
 
 proxy_identity_of :: proc(proxy: Proxy_Options, allocator: runtime.Allocator) -> (string, Error) {
@@ -339,7 +344,11 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 	if merr != nil {
 		return nil, merr
 	}
-	if derr := dial_with_options(conn, url, options, allocator); derr != nil {
+	dial_options := options
+	if dial_options.tls12_session_cache == nil {
+		dial_options.tls12_session_cache = &pool.tls12_sessions
+	}
+	if derr := dial_with_options(conn, url, dial_options, allocator); derr != nil {
 		free(conn, allocator)
 		return nil, derr
 	}
