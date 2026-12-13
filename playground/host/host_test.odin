@@ -108,3 +108,12 @@ test_window_options_and_rect :: proc(t: ^testing.T) {
 	testing.expect_value(t, rw, i32(1200))
 	testing.expect_value(t, rh, i32(900))
 }
+@(test)
+test_drag_threshold :: proc(t: ^testing.T) {
+	testing.expect(t, !drag_threshold_passed(0, 0), "no movement")
+	testing.expect(t, !drag_threshold_passed(3, 0), "3px x stationary")
+	testing.expect(t, !drag_threshold_passed(0, -3), "3px y stationary")
+	testing.expect(t, drag_threshold_passed(4, 0), "4px x starts")
+	testing.expect(t, drag_threshold_passed(0, -4), "4px y starts")
+	testing.expect(t, drag_threshold_passed(-4, 3), "negative direction starts")
+}

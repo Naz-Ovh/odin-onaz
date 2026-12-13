@@ -239,6 +239,11 @@ update_capabilities :: proc(h: ^Host, caps: u32) -> bool {
 	} else if caps & SEAT_CAPABILITY_POINTER == 0 && h.pointer != 0 {
 		destroy_cursor_device(h)
 		h.enter_serial = 0
+		h.drag_pending = false
+		h.drag_active = false
+		h.drag_serial = 0
+		h.gesture_button = 0
+		h.has_last_click = false
 		was_inside := h.pointer_inside
 		h.held_count = 0
 		h.pointer_inside = false
@@ -251,6 +256,70 @@ update_capabilities :: proc(h: ^Host, caps: u32) -> bool {
 		}
 	}
 	return true
+}
+
+@(private)
+drag_press_begin :: proc(h: ^Host, serial: u32, time_ms: u32) {
+	h.drag_pending = true
+	h.drag_active = false
+	h.drag_serial = serial
+	h.drag_press_x = h.pointer_x
+	h.drag_press_y = h.pointer_y
+	h.drag_press_time = time_ms
+	h.gesture_button = BUTTON_LEFT
+}
+
+@(private, require_results)
+drag_should_start :: proc(h: ^Host) -> bool {
+	if !h.drag_pending {
+		return false
+	}
+	return drag_threshold_passed(h.pointer_x - h.drag_press_x, h.pointer_y - h.drag_press_y)
+}
+
+// drag_release ends a pending/active titlebar drag. A stationary
+// press commits as a click candidate for double-click; an
+// activated drag clears it. True when a drag was in progress.
+@(private, require_results)
+drag_release :: proc(h: ^Host) -> bool {
+	was_pending := h.drag_pending
+	was_active := h.drag_active
+	if was_pending {
+		h.has_last_click = true
+		h.last_click_time = h.drag_press_time
+		h.last_click_x = h.drag_press_x
+		h.last_click_y = h.drag_press_y
+	}
+	if was_active {
+		h.has_last_click = false
+	}
+	h.drag_pending = false
+	h.drag_active = false
+	h.drag_serial = 0
+	return was_pending || was_active
+}
+
+// drag_on_motion consumes pending/active drag motion so it never
+// queues to the UI. Apply the desktop's cursor policy before
+// requesting a move with the original press serial.
+@(private, require_results)
+drag_on_motion :: proc(h: ^Host) -> (handled: bool, ok: bool) {
+	if h.drag_active {
+		return true, true
+	}
+	if !h.drag_pending {
+		return false, true
+	}
+	if !drag_should_start(h) {
+		return true, true
+	}
+	h.drag_active = true
+	h.drag_pending = false
+	h.has_last_click = false
+	if !apply_effective_cursor(h) {
+		return true, false
+	}
+	return true, request_move_gesture(h, h.drag_serial)
 }
 
 @(private, require_results)
@@ -288,12 +357,11 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 					h.gesture_button = button
 					return true
 				}
-				h.has_last_click = true
-				h.last_click_time = time_ms
-				h.last_click_x = h.pointer_x
-				h.last_click_y = h.pointer_y
-				h.gesture_button = button
-				return request_move_gesture(h, serial)
+				drag_press_begin(h, serial, time_ms)
+				if !apply_effective_cursor(h) {
+					return false
+				}
+				return true
 			} else {
 				h.has_last_click = false
 			}
@@ -303,7 +371,11 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		return queue_push_input(h, ui.Pointer_Down{x = h.pointer_x, y = h.pointer_y, button = 1, serial = serial})
 	}
 	if h.gesture_button != 0 && button == h.gesture_button {
+		_ = drag_release(h)
 		h.gesture_button = 0
+		if !apply_effective_cursor(h) {
+			return false
+		}
 		return true
 	}
 	return queue_push_input(h, ui.Pointer_Up{x = h.pointer_x, y = h.pointer_y, button = 1, serial = serial})
@@ -342,6 +414,9 @@ pointer_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		h.pointer_inside = false
 		note_pointer_leave(h)
 		h.gesture_button = 0
+		h.drag_pending = false
+		h.drag_active = false
+		h.drag_serial = 0
 		h.axis_x = 0
 		h.axis_y = 0
 		if was_inside {
@@ -361,6 +436,13 @@ pointer_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		}
 		h.pointer_x = pixel_for_fixed(x, h.scale)
 		h.pointer_y = pixel_for_fixed(y, h.scale)
+		handled, dok := drag_on_motion(h)
+		if !dok {
+			return false
+		}
+		if handled {
+			return true
+		}
 		return queue_push_move(h, ui.Pointer_Move{x = h.pointer_x, y = h.pointer_y, buttons = buttons_mask(h)})
 	case WL_POINTER_EVENT_BUTTON:
 		return pointer_button_event(h, ev)

@@ -32,7 +32,8 @@ Tick **Disabled** and check that the disabled button no longer shows a hand.
 
 ## Window options
 
-The default is `--titlebar custom --resizable`. Drag the title or empty
+The default is `--titlebar custom --resizable`. The arrow stays visible
+while hovering or clicking the title. Press and drag the title or the
 space beside it to move the window. Drag any edge or corner to resize,
 or use the middle window button to maximize and restore. The minimum
 size is 640 × 420. Use `--fixed-size` to request 760 × 480 and hide

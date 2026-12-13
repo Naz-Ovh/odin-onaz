@@ -1,6 +1,7 @@
 package host
 
 import "base:runtime"
+import "core:os"
 import "core:sys/linux"
 import "onaz:canvas"
 import "onaz:ui"
@@ -86,6 +87,13 @@ Host :: struct {
 	last_click_time:  u32,
 	last_click_x:     i32,
 	last_click_y:     i32,
+	drag_pending:     bool,
+	drag_active:      bool,
+	desktop_move_cursor: bool,
+	drag_serial:      u32,
+	drag_press_x:     i32,
+	drag_press_y:     i32,
+	drag_press_time:  u32,
 	enter_serial:     u32,
 	cursor_want:      ui.Cursor_Kind,
 	cursor_sent_valid: bool,
@@ -451,6 +459,9 @@ open :: proc(h: ^Host, title: string, width, height: i32, options: Window_Option
 	h.scale = 120
 	h.pending_scale = 120
 	h.titlebar_option = options.titlebar
+	if desktop, found := os.lookup_env("XDG_CURRENT_DESKTOP", context.temp_allocator); found {
+		h.desktop_move_cursor = desktop_owns_move_cursor(desktop)
+	}
 	h.resizable = options.resizable
 	h.fixed_width = h.width
 	h.fixed_height = h.height

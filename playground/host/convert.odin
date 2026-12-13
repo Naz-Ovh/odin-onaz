@@ -202,12 +202,12 @@ shape_for_edge_mask :: proc(mask: u32) -> u32 {
 }
 
 // effective_shape applies undecorated overrides: edge resize wins,
-// then the reserved title region (move/grab), then the UI kind.
-effective_shape :: proc(kind: ui.Cursor_Kind, mask: u32, in_title: bool, fallback: bool) -> u32 {
+// then an active titlebar drag (grabbing), then the UI kind.
+effective_shape :: proc(kind: ui.Cursor_Kind, mask: u32, grabbing: bool, fallback: bool) -> u32 {
 	if fallback && mask != 0 {
 		return shape_for_edge_mask(mask)
 	}
-	if fallback && in_title {
+	if fallback && grabbing {
 		return SHAPE_GRABBING
 	}
 	return native_shape_for_kind(kind)
@@ -224,4 +224,11 @@ fixed_configure_size :: proc(w, h, fallback_w, fallback_h, min_w, min_h: i32, re
 		return fixed_w, fixed_h
 	}
 	return cw, ch
+}
+
+// drag_threshold_passed reports movement past the ~3px canvas-
+// pixel threshold that turns a stationary titlebar press into
+// an actual drag (Chebyshev distance).
+drag_threshold_passed :: proc(dx, dy: i32) -> bool {
+	return dx < -3 || dx > 3 || dy < -3 || dy > 3
 }

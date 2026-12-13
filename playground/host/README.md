@@ -70,11 +70,17 @@ client-side decorations, `Native` requests server-side.
 including configure-only transitions (mode changes request a
 redraw); Native transparently falls back to custom behavior
 when the manager or server mode is unavailable, and the two
-are never requested at once. In custom mode, drag the
+are never requested at once. In custom mode, a primary press in the
 inspector-provided drag region (`set_drag_region`, default
-top-left 180 x 40 canvas pixels) to move, double-click it to
-maximize/restore, and drag the outer 8 canvas pixels to
-resize (with matching resize cursors). The inspector provides
+top-left 180 x 40 canvas pixels) keeps the normal UI cursor
+while stationary; moving past ~3 canvas pixels starts the
+compositor move with the original press serial and suppresses
+grabbed motion from the UI queue. The host requests the grabbing
+cursor only during a drag. On GNOME, Mutter owns the cursor during
+the move and uses an arrow; the host leaves the arrow in place
+to prevent a grabbing cursor flashing on release. Release, leave or seat loss
+restores the UI cursor (flushed immediately, no frame
+needed). Double-clicking the region maximizes/restores. The inspector provides
 its own header buttons including Close. `resizable=false`
 requests min = max = the initial size, disables resize
 gestures, resize cursors and maximize, and remains movable

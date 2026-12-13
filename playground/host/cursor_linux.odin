@@ -335,22 +335,36 @@ apply_cursor_shape :: proc(h: ^Host, shape: u32) -> bool {
 	return apply_fallback_cursor(h, shape)
 }
 
+// Mutter overrides the pointer during a native move. A client grab
+// shape would become visible only as the compositor returns focus.
+// XDG_CURRENT_DESKTOP is a colon-separated list, e.g. ubuntu:GNOME.
+@(private)
+desktop_owns_move_cursor :: proc(desktop: string) -> bool {
+	start := 0
+	for i in 0..=len(desktop) {
+		if i == len(desktop) || desktop[i] == ':' {
+			if desktop[start:i] == "GNOME" {
+				return true
+			}
+			start = i + 1
+		}
+	}
+	return false
+}
+
 @(private, require_results)
 apply_effective_cursor :: proc(h: ^Host) -> bool {
 	if !h.pointer_inside || h.enter_serial == 0 {
 		return true
 	}
 	mask: u32 = 0
-	title := false
 	custom := custom_titlebar(h)
-	if custom {
-		if h.resizable {
-			cw, ch := canvas_size(h)
-			mask = resize_edge_mask(h.pointer_x, h.pointer_y, cw, ch, h.maximized)
-		}
-		title = point_in_rect(h.drag_rect, h.pointer_x, h.pointer_y)
+	if custom && h.resizable && !h.drag_active && !h.drag_pending {
+		cw, ch := canvas_size(h)
+		mask = resize_edge_mask(h.pointer_x, h.pointer_y, cw, ch, h.maximized)
 	}
-	shape := effective_shape(h.cursor_want, mask, title, custom)
+	grabbing := h.drag_active && !h.desktop_move_cursor
+	shape := effective_shape(h.cursor_want, mask, grabbing, custom)
 	return apply_cursor_shape(h, shape)
 }
 
