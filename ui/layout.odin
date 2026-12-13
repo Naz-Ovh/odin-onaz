@@ -103,8 +103,19 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	}
 	switch n.kind {
-	case .Root, .Column, .Row, .Button_Group:
+	case .Root, .Column, .Row, .Button_Group, .Container:
 		return measure_container(ctx, n, idx)
+	case .Card, .Group_Box:
+		return measure_titled(ctx, n, idx)
+	case .Grid:
+		return measure_grid(ctx, n, idx)
+	case .Tabs:
+		return measure_tabs_node(ctx, n)
+	case .Split_Pane:
+		return measure_split(ctx, n, idx)
+	case .Icon_Button:
+		measure_icon_button(ctx, n)
+		return nil
 	case .Scroll_Area:
 		return measure_scroll(ctx, n, idx)
 	case .Label:
@@ -169,7 +180,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 	pad := pad_px(ctx, n)
 	gap_v := gap_px(ctx, n)
-	is_row := n.kind == .Row || (n.kind == .Button_Group && !n.s_vertical)
+	is_row := n.kind == .Row || (n.kind == .Container && !n.s_vertical) || (n.kind == .Button_Group && !n.s_vertical)
 	if n.kind == .Button_Group {
 		// Adjacent 1px borders collapse: overlap one border width.
 		gap_v = -max(1, scale_px(ctx, 1))
@@ -270,9 +281,17 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_linear(ctx, idx, rect, clip, true)
 	case .Button_Group:
 		arrange_linear(ctx, idx, rect, clip, !n.s_vertical)
+	case .Container:
+		arrange_linear(ctx, idx, rect, clip, !n.s_vertical)
+	case .Card, .Group_Box:
+		arrange_titled(ctx, idx, rect, clip)
+	case .Grid:
+		arrange_grid(ctx, idx, rect, clip)
+	case .Split_Pane:
+		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button:
 	}
 }
 

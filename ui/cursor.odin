@@ -18,11 +18,11 @@ Cursor_Kind :: enum {
 // their thumbs) the default arrow.
 cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Slider:
+	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button:
 		return .Pointer
 	case .Text_Field:
 		return .Text
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid:
 		return .Default
 	}
 	return .Default

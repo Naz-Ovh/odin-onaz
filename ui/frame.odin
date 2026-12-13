@@ -210,6 +210,16 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_muted = n.s_muted
 		n.c_rounding = n.s_rounding
 		n.c_corners = n.s_corners
+		n.c_bg = n.s_bg
+		n.c_bordered = n.s_bordered
+		n.c_cols = n.s_cols
+		n.c_gap_x = n.s_gap_x
+		n.c_gap_y = n.s_gap_y
+		n.c_active = n.s_active
+		n.c_ratio = n.s_ratio
+		n.c_min_first = n.s_min_first
+		n.c_min_second = n.s_min_second
+		n.c_icon = n.s_icon
 		n.c_grow = n.s_grow
 		n.c_gap = n.s_gap
 		n.c_pad = n.s_pad
@@ -296,6 +306,8 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_act = false
 	n.pending_text = false
 	n.pending_slider = false
+	n.pending_tab_set = false
+	n.pending_ratio = false
 	if n.ext_set && n.kind == .Text_Field {
 		// Clamp against the staged (new) text: at commit the
 		// halves have not swapped yet, so the committed view

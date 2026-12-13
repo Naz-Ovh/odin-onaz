@@ -46,6 +46,13 @@ Kind :: enum {
 	Separator,
 	Spacer,
 	Button_Group,
+	Container,
+	Card,
+	Group_Box,
+	Grid,
+	Tabs,
+	Split_Pane,
+	Icon_Button,
 }
 
 // Align is cross-axis placement inside a row/column.

@@ -185,6 +185,10 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			slider_drag_to(ctx, cap, e.x)
 			return true
 		}
+		if cap.kind == .Split_Pane {
+			split_drag_to(ctx, cap, e.x, e.y)
+			return true
+		}
 		if cap.kind == .Text_Field {
 			cap.caret = caret_from_x(ctx, cap, e.x)
 			add_damage(ctx, cap.c_rect)
@@ -209,6 +213,26 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		set_focus(ctx, hit)
 	}
 	switch n.kind {
+	case .Icon_Button:
+		start_capture(ctx, hit, false)
+		n.pressed = true
+		add_damage(ctx, n.c_rect)
+		return true
+	case .Tabs:
+		if seg := tabs_at_x(ctx, n, e.x); seg >= 0 {
+			start_capture(ctx, hit, false)
+			n.pressed = true
+			tabs_set_committed(ctx, n, seg)
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
+	case .Split_Pane:
+		start_capture(ctx, hit, false)
+		n.pressed = true
+		split_drag_to(ctx, n, e.x, e.y)
+		add_damage(ctx, n.c_rect)
+		return true
 	case .Button, .Checkbox, .Toggle, .Radio:
 		start_capture(ctx, hit, false)
 		n.pressed = true
@@ -246,7 +270,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid:
 		set_focus(ctx, -1)
 		return false
 	}
@@ -259,7 +283,7 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 	if had && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		hit := hit_test(ctx, 0, e.x, e.y)
-		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio) &&
+		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
 		   hit == ctx.capture_idx {
 			cap.pending_act = true
 		}
@@ -360,7 +384,10 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return true
 		}
 	case .Enter, .Space:
-		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio) {
+		if e.down && n.kind == .Tabs {
+			return tabs_key(ctx, n, e)
+		}
+		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button) {
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true
@@ -374,6 +401,12 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		}
 		if n.kind == .Slider && e.down {
 			return slider_key(ctx, n, e)
+		}
+		if n.kind == .Tabs && e.down {
+			return tabs_key(ctx, n, e)
+		}
+		if n.kind == .Split_Pane && e.down {
+			return split_key(ctx, n, e)
 		}
 	case .Tab, .None:
 	}

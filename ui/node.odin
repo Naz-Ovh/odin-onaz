@@ -73,6 +73,26 @@ Node :: struct {
 	s_muted:    bool,
 	s_rounding: Button_Rounding,
 	s_corners:  canvas.Corner_Radii,
+	c_bg:       canvas.Color, // container fill (0 = transparent/unset)
+	s_bg:       canvas.Color,
+	c_bordered: bool, // container border on
+	s_bordered: bool,
+	c_cols:     i32, // grid columns
+	s_cols:     i32,
+	c_gap_x:    i32, // grid horizontal gap (-1 = theme default)
+	s_gap_x:    i32,
+	c_gap_y:    i32, // grid vertical gap (-1 = theme default)
+	s_gap_y:    i32,
+	c_active:   i32, // tabs active index
+	s_active:   i32,
+	c_ratio:    f32, // split_pane divider ratio 0..1
+	s_ratio:    f32,
+	c_min_first:  i32, // split_pane minimum first pane (logical px)
+	s_min_first:  i32,
+	c_min_second: i32, // split_pane minimum second pane (logical px)
+	s_min_second: i32,
+	c_icon:     canvas.Icon, // icon_button glyph
+	s_icon:     canvas.Icon,
 	prop_changed: bool, // staged props differ from committed (damage)
 	ext_set:      bool, // text_field staged external set (caret clamp)
 
@@ -107,6 +127,10 @@ Node :: struct {
 	pending_text: bool, // unacknowledged dispatch edit
 	pending_slider_val: f32,
 	pending_slider: bool, // slider dispatch value awaiting a committed build
+	pending_tab: i32,
+	pending_tab_set: bool,
+	pending_ratio_val: f32,
+	pending_ratio: bool,
 
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,

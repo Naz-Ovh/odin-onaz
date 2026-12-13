@@ -240,6 +240,8 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			// Per-corner fill matches the per-corner border, so
 			// no square background corners poke out past it.
 			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
+		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button {
+			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
 		} else if n.kind == .Text_Field {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else {
@@ -321,6 +323,8 @@ paint_focus_outline :: proc(ctx: ^Context) {
 	corners := canvas.corners_all(scale_px(ctx, ctx.theme.radius))
 	if n.kind == .Button {
 		corners = effective_button_corners(ctx, n)
+	} else if n.kind == .Icon_Button {
+		corners = own_button_corners(ctx, n.c_rounding, n.c_corners, n.c_rect)
 	}
 	band := ctx.theme.focus
 	bg := widget_bg(ctx, n)
@@ -329,9 +333,9 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		// default green focus on a green primary): switch
 		// to the contrasting ink directly against the fill.
 		// A host focus colour far from the fill is kept.
-		if n.kind == .Button && n.c_primary && !n.c_disabled {
+		if (n.kind == .Button || n.kind == .Icon_Button) && n.c_primary && !n.c_disabled {
 			band = ctx.theme.accent_text
-		} else if n.kind == .Button && n.c_danger && !n.c_disabled {
+		} else if (n.kind == .Button || n.kind == .Icon_Button) && n.c_danger && !n.c_disabled {
 			band = danger_text_of(ctx)
 		} else {
 			band = ctx.theme.text
@@ -349,7 +353,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -388,6 +392,18 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 			return canvas.Color(0) // transparent ghost; see Label
 		}
 		return ctx.theme.surface
+	case .Container:
+		if u32(n.c_bg) != 0 {
+			return n.c_bg
+		}
+		if n.c_bordered {
+			return ctx.theme.surface
+		}
+		return canvas.Color(0)
+	case .Card:
+		return ctx.theme.surface
+	case .Icon_Button:
+		return icon_button_bg(ctx, n)
 	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area:
 		return ctx.theme.surface
 	}
@@ -397,7 +413,22 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	switch n.kind {
-	case .Root, .Column, .Row, .Scroll_Area, .Button_Group:
+	case .Root, .Column, .Row, .Scroll_Area, .Button_Group, .Grid:
+		return nil
+	case .Container:
+		paint_container(ctx, n)
+		return nil
+	case .Card:
+		return paint_card(ctx, n)
+	case .Group_Box:
+		return paint_group_box(ctx, n)
+	case .Tabs:
+		return paint_tabs(ctx, n)
+	case .Split_Pane:
+		paint_split_pane(ctx, n)
+		return nil
+	case .Icon_Button:
+		paint_icon_button(ctx, n)
 		return nil
 	case .Label:
 		return paint_text_node(ctx, n, n.c_text, false, label_color(ctx, n))

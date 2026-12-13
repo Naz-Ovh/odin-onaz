@@ -60,7 +60,9 @@ main :: proc() {
 
 Widgets (M0): `column`, `row`, `button_group`, `scroll_area`/`end`, `label`, `button`,
 `checkbox`, `progress`, `text_field`. V1 adds `toggle`, `radio`,
-`slider`, `separator` and `spacer` (next paragraph). Options use `hidden = false`
+`slider`, `separator` and `spacer`, plus `container`, `card`,
+`group_box`, `grid`, `tabs`, `split_pane` and `icon_button`
+(next paragraph). Options use `hidden = false`
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
 container `gap`/`pad` of `-1` mean theme defaults. A row or column
 can reserve `min_width` logical pixels including padding, e.g. for
@@ -87,6 +89,30 @@ when `step <= 0`), Home/End jump to the ends. `separator` (1px
 `theme.border` line, `vertical` for the upright form) and `spacer`
 (`size` logical px, or expansion via `grow`) are non-focusable and
 non-interactive, like labels for hit-testing purposes.
+
+T15 containers/controls (exact): `container(opts)` is a general
+styled box (`horizontal`, `bg` alpha-zero = transparent unless
+`bordered`, `rounding`/`corners`, `gap`/`pad`/`min_width`);
+`card(opts)` is the bordered surface card with an optional bold
+`title` header; `group_box(title, opts)` is the labelled
+bordered fieldset (`muted` title). `gap`/`pad` below zero mean
+theme defaults for all of them. `grid(opts)` lays visible
+children row-major into equal-width columns (`cols <= 0` means
+2, row height = tallest child in the row, child `align` applies
+inside its cell). `tabs(labels, active, opts)` returns
+`(new_active, changed)`: a pending click/keyboard selection
+wins over the passed value until a commit consumes it (like
+`slider`), empty `labels` safely return `0, false, nil`, and
+Left/Right (wrapping), Home/End switch tabs while focused.
+`split_pane(ratio, opts)` returns `(new_ratio, changed)` the
+same way: it lays out the first two visible children around a
+6px draggable divider (1px hairline paint), clamped by
+`min_first`/`min_second` and `[0.05, 0.95]`, and the split-axis
+arrow keys nudge the ratio by 0.05 when focused. `icon_button(icon,
+tooltip_text, opts)` is a square 24px button mirroring
+`button` activation/keyboard/cursor/kind paint, with
+`tooltip_text` stored as the accessible `name` and `pressed`
+painting the pressed fill.
 
 `button` opts gain `rounding`: `.Default` (zero value; theme
 radius, so existing callers are unchanged), `.Full` (pill,
@@ -175,7 +201,8 @@ before `frame_begin` so the whole surface is repainted.
 `cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text`)
 reports the cursor intent for the tracked pointer against the
 committed tree, so the host can set its OS cursor shape (hand for
-buttons/checkboxes/toggles/radios/sliders, I-beam for text fields,
+buttons/checkboxes/toggles/radios/sliders/tabs/split divider/icon
+buttons, I-beam for text fields,
 default arrow for everything else, separators/spacers included). It reuses the one committed hit-test — no second
 region list: an eligible capture wins for the whole drag, otherwise
 the hit node at the last tracked position decides, which covers
