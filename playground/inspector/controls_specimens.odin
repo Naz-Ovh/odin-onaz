@@ -420,6 +420,38 @@ next_wake_ms :: proc(s: ^State) -> (ms: i32, armed: bool) {
 // redraw immediately. It is safe between frames: committed nodes
 // from the last frame are still valid, and a tooltip that is
 // not due reports false.
+// now_ms is the inspector specimen clock (tooltip_now_ms):
+// host-side monotonic ms for ui animation deadlines.
+now_ms :: proc(s: ^State) -> u64 {
+	if s == nil {
+		return 0
+	}
+	return tooltip_now_ms(s)
+}
+
+// tick_animation ticks the ui animation clock to now and
+// reports whether a transition or scroll flight is still in
+// flight (the host must keep asking for frames). Idle is
+// false: no timers, no wakeups.
+tick_animation :: proc(s: ^State) -> bool {
+	if s == nil || !s.initialized {
+		return false
+	}
+	return ui.context_tick(&s.ctx, tooltip_now_ms(s))
+}
+
+// animation_next_frame_at forwards the ui wake contract:
+// (at_ms, true) while animating, (0, false) when idle. The
+// host arms a one-shot timeout of at_ms-now (host.
+// wake_delay_ms) and asks the platform for a frame; on the
+// Timer wake it calls tick_animation and redraws.
+animation_next_frame_at :: proc(s: ^State) -> (u64, bool) {
+	if s == nil || !s.initialized {
+		return 0, false
+	}
+	return ui.context_next_frame_at(&s.ctx)
+}
+
 tick_timers :: proc(s: ^State) -> (redraw: bool) {
 	if s == nil {
 		return false

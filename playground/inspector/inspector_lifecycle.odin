@@ -15,13 +15,15 @@ import tooltip "onaz:ui/tooltip"
 // defaults; the Dark control switches to the built-in dark defaults.
 // The host text context must outlive the State.
 init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
-	return init_with_caches(s, text, component, nil, nil)
+	return init_with_caches(s, text, component, nil, nil, nil)
 }
 
 // init_with_caches is init plus caller-owned text measurement
-// cache storage for the ui context (PF2; nil slices disable
-// the caches). The slices must outlive the State.
-init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry) -> bool {
+// cache storage and the ui animation side pool (PF2/U12; nil
+// slices disable the caches and animation, keeping the
+// settled look init and the snapshot path render). The
+// slices must outlive the State.
+init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry) -> bool {
 	if s == nil {
 		return false
 	}
@@ -43,6 +45,7 @@ init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, meas
 	cfg.para_cache = para_cache
 	cfg.shortcuts = s.shortcuts[:]
 	cfg.undo_snaps = s.snaps[:]
+	cfg.anims = anims
 	s.snap_bufs = &insp_snap_bufs
 	s.w2_img_pixels = &insp_w2_pixels
 	ui.bitset_sel_init(&s.list_sel, s.list_bits[:], 10000)
@@ -90,6 +93,7 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 	if ui.context_needs_ack(&s.ctx) {
 		return false
 	}
+	_ = ui.context_tick(&s.ctx, tooltip_now_ms(s))
 	if overlay.is_open(&s.ov) {
 		// Modal capture: the overlay owns this event. Base widgets
 		// under it can never be pressed through.
@@ -226,6 +230,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	tt_changed := update_tooltip_before_frame(s)
 	toast_changed := update_toast_before_frame(s)
 	w3_changed := wave3_before_frame(s)
+	_ = ui.context_tick(&s.ctx, tooltip_now_ms(s))
 	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
 		return false, false
 	}

@@ -210,6 +210,7 @@ reveal_focus :: proc(ctx: ^Context, idx: i32) {
 		if anc.kind != .Scroll_Area {
 			continue
 		}
+		anim_scroll_cancel(ctx, anc)
 		vp := anc.c_rect
 		ch := ctx.nodes[idx].c_rect
 		if ch.y < vp.y {

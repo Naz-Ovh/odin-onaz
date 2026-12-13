@@ -131,8 +131,13 @@ run_window :: proc(opts: Options) -> int {
 	defer delete(measure_cache)
 	para_cache := make([]ui.Para_Cache_Entry, ui.PARA_CACHE_MAX)
 	defer delete(para_cache)
+	// U12: ui animation side pool (hover fades, knob slides,
+	// smooth scroll). Heap storage bound for the window
+	// session; snapshots pass nil and stay settled.
+	anims := make([]ui.Anim_Entry, inspector.ANIM_POOL)
+	defer delete(anims)
 	state: inspector.State
-	if !inspector.init_with_caches(&state, text_iface(&bridge), opts.component, measure_cache, para_cache) {
+	if !inspector.init_with_caches(&state, text_iface(&bridge), opts.component, measure_cache, para_cache, anims) {
 		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
 		return 1
 	}
@@ -148,6 +153,17 @@ run_window :: proc(opts: Options) -> int {
 		wake_ms: i32 = -1
 		if ms, armed := inspector.next_wake_ms(&state); armed {
 			wake_ms = ms
+		}
+		// U12: ui animation deadline (hover fades, knob slides,
+		// smooth scroll). Idle reports no deadline, so the host
+		// still blocks indefinitely with zero polling; while
+		// animating the wake fires at the next-frame time and
+		// the platform frame callback paces the redraw.
+		if at, anim_active := inspector.animation_next_frame_at(&state); anim_active {
+			d := host.wake_delay_ms(at, inspector.now_ms(&state))
+			if wake_ms < 0 || d < wake_ms {
+				wake_ms = d
+			}
 		}
 		ev, ok := host.next_timeout(&h, wake_ms)
 		if !ok {
@@ -166,7 +182,7 @@ run_window :: proc(opts: Options) -> int {
 			}
 			host.request_frame(&h)
 		case .Timer:
-			if inspector.tick_timers(&state) {
+			if inspector.tick_timers(&state) || inspector.tick_animation(&state) {
 				host.request_frame(&h)
 			}
 		case .Frame:
@@ -206,6 +222,8 @@ run_window :: proc(opts: Options) -> int {
 			}
 			if again {
 				host.request_frame(&h)
+			} else if at, anim_active := inspector.animation_next_frame_at(&state); anim_active {
+				_ = host.request_frame_at(&h, at, inspector.now_ms(&state))
 			}
 		}
 		free_all(context.temp_allocator)

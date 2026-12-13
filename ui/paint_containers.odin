@@ -10,39 +10,33 @@ import "onaz:gfx/canvas"
 // icon_button_bg mirrors widget_bg's Button case with the
 // opts.pressed visual folded into the dispatch press.
 icon_button_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
-	pressed_eff := n.pressed || n.c_value
 	if n.c_disabled {
 		return disabled_bg_of(ctx)
 	}
+	// The opts.pressed visual (c_value) is an app-set state, not
+	// a dispatch press: it applies instantly over the fade.
+	opt_pressed := n.c_value && !n.pressed
 	if n.c_primary {
-		if pressed_eff {
+		if opt_pressed {
 			return shade(ctx.theme.accent, 85, 100)
 		}
-		if n.hovered {
-			return tint(ctx.theme.accent, 10)
-		}
-		return ctx.theme.accent
+		return anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
 	}
 	if n.c_danger {
 		base := danger_bg_of(ctx)
-		if pressed_eff {
+		if opt_pressed {
 			return shade(base, 85, 100)
 		}
-		if n.hovered {
-			return tint(base, 10)
-		}
-		return base
+		return anim_state_color(ctx, n, base, tint(base, 10), shade(base, 85, 100))
 	}
-	if pressed_eff {
+	if opt_pressed {
 		return ctx.theme.pressed
 	}
-	if n.hovered {
-		return ctx.theme.hover
-	}
+	base := ctx.theme.surface
 	if n.c_ghost {
-		return canvas.Color(0)
+		base = canvas.Color(0)
 	}
-	return ctx.theme.surface
+	return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
 }
 
 // container_corners resolves container/card/icon corners in

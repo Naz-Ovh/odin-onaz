@@ -205,6 +205,14 @@ Config :: struct {
 	// DEFAULT_DOUBLE_CLICK_DIST (400 ms / 4 px).
 	double_click_ms:   i32,
 	double_click_dist: i32,
+	// Animation side pool (animation.odin): caller storage for
+	// per-node transition state, keyed by node-id hash plus slot
+	// plus generation. nil/empty disables animation (settled
+	// paint, instant scroll - the pre-U12 behaviour).
+	// reduced_motion makes every transition instant even with
+	// a pool. Hosts tick the clock with context_tick.
+	anims:          []Anim_Entry,
+	reduced_motion: bool,
 }
 
 MAX_DEPTH :: 128
@@ -313,6 +321,14 @@ Context :: struct {
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,
 	failed_over: bool,
+	// Animation state (animation.odin): caller side-pool
+	// binding plus the injected host clock. The clock is
+	// unset until the first context_tick, which keeps
+	// single-frame snapshot renders settled.
+	anims:           []Anim_Entry,
+	reduced_motion:  bool,
+	anim_clock_set:  bool,
+	anim_now_ms:     u64,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -452,6 +468,11 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.last_click_idx = -1
 	ctx.double_click_ms = cfg.double_click_ms if cfg.double_click_ms > 0 else DEFAULT_DOUBLE_CLICK_MS
 	ctx.double_click_dist = cfg.double_click_dist if cfg.double_click_dist > 0 else DEFAULT_DOUBLE_CLICK_DIST
+	ctx.anims = cfg.anims
+	ctx.reduced_motion = cfg.reduced_motion
+	for &e in ctx.anims {
+		e = {}
+	}
 	init_slab(ctx)
 	ctx.initialized = true
 	return nil
@@ -474,6 +495,8 @@ context_reset :: proc(ctx: ^Context) {
 	pc := ctx.pcache
 	dmg_store := ctx.dmg_store
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
+	anims := ctx.anims
+	anim_reduced := ctx.reduced_motion
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
@@ -484,6 +507,11 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.pcache = pc
 	ctx.dmg_store = dmg_store
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
+	ctx.anims = anims
+	ctx.reduced_motion = anim_reduced
+	for &e in ctx.anims {
+		e = {}
+	}
 	ctx.half_a = true
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
 	ctx.drag_col = -1

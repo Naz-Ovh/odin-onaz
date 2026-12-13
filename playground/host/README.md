@@ -16,6 +16,8 @@ rendering, and layout. Import as
 | `open(h, title, width, height, options := {Custom, resizable=true}) -> bool` | Open the platform window, wait (bounded ~1s) for the first Configure. Uses `context.allocator` (freed by `close`). |
 | `close(h)` | Release everything; safe on a zero `Host`. |
 | `request_frame(h)` | Ask for one `Frame` delivery. |
+| `request_frame_at(h, at_ms, now_ms) -> bool` | U12: request a frame now when the ui animation deadline is due (within 16 ms), else leave waking to `next_timeout`. |
+| `wake_delay_ms(at_ms, now_ms) -> i32` | U12: absolute deadline to `next_timeout` delay (0 when due, clamped). |
 | `next(h) -> (Event, bool)` | Block until input, a deliverable frame, or `Quit`. `false` is fatal: close the host. |
 | `next_timeout(h, timeout_ms) -> (Event, bool)` | As `next`, but an expiry returns `Timer` (one-shot deadlines, e.g. tooltips). |
 | `begin(h) -> (canvas.Canvas, bool)` | Canvas over the host pixel buffer at the latest configured physical size, for a full render. |

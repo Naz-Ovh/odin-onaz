@@ -65,6 +65,8 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 		add_damage(ctx, ctx.canvas_dmg[i])
 	}
 	ctx.canvas_dmg_n = 0
+	anim_sync(ctx)
+	anim_damage_active(ctx)
 	if resized || previous_scale != scale_permille {
 		// Full repaint covers any old outline; prev device-px
 		// bounds are meaningless at the new size/scale.
@@ -394,6 +396,8 @@ frame_end :: proc(ctx: ^Context) -> (bool, Error) {
 	}
 	commit_frame(ctx)
 	ctx.in_frame = false
+	anim_sync(ctx)
+	anim_damage_active(ctx)
 	perr := paint_frame(ctx)
 	return true, perr
 }

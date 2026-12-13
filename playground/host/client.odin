@@ -283,6 +283,38 @@ close :: proc(h: ^Host) {
 	h^ = {}
 }
 
+// wake_delay_ms converts an absolute monotonic deadline
+// (ui animation next-frame time) into a next_timeout delay:
+// 0 when the deadline is due, clamped to max(i32).
+wake_delay_ms :: proc(at_ms: u64, now_ms: u64) -> i32 {
+	if at_ms <= now_ms {
+		return 0
+	}
+	d := at_ms - now_ms
+	if d > u64(max(i32)) {
+		return max(i32)
+	}
+	return i32(d)
+}
+
+// request_frame_at asks the platform for a frame now when
+// the ui deadline is due (or within one frame), else leaves
+// the wake to next_timeout(wake_delay_ms(at, now)) so an
+// idle host still blocks with no polling: the deadline only
+// ever arms from an active animation. Returns true when a
+// platform frame was requested.
+@(require_results)
+request_frame_at :: proc(h: ^Host, at_ms: u64, now_ms: u64) -> bool {
+	if !host_valid(h) {
+		return false
+	}
+	if wake_delay_ms(at_ms, now_ms) > 16 {
+		return false
+	}
+	request_frame(h)
+	return true
+}
+
 // request_frame asks the platform for one Frame delivery. Safe
 // to call repeatedly; the platform paces it by frame callback.
 request_frame :: proc(h: ^Host) {

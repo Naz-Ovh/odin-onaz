@@ -15,6 +15,16 @@ import "onaz:ui"
 // control guards.
 
 @(test)
+test_wake_delay_and_frame_at :: proc(t: ^testing.T) {
+	testing.expect_value(t, wake_delay_ms(1000, 1000), i32(0))
+	testing.expect_value(t, wake_delay_ms(900, 1000), i32(0))
+	testing.expect_value(t, wake_delay_ms(1016, 1000), i32(16))
+	testing.expect_value(t, wake_delay_ms(u64(max(i32)) + 5000, 0), max(i32))
+	h: Host
+	testing.expect(t, !request_frame_at(&h, 1000, 1000), "zero host requests nothing")
+}
+
+@(test)
 test_zero_host_safe :: proc(t: ^testing.T) {
 	h: Host
 	close(&h)

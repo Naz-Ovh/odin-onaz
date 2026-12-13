@@ -295,6 +295,36 @@ surface, resize realloc, first frame), call `context_damage_all`
 before `frame_begin` so the whole surface is repainted.
 `context_theme_changed` does the same after theme mutations.
 
+## Animation (U12)
+
+Optional, caller-owned, zero-idle-cost. Bind storage with
+`Config.anims` (a fixed `[]Anim_Entry` side pool; nil/empty
+disables animation and keeps the settled pre-U12 look) and set
+`Config.reduced_motion` for instant transitions. `Node` is
+unchanged (1088 bytes): entries are keyed by node-id hash plus
+slab index plus generation. The core reads no clock: the host
+injects monotonic milliseconds with `context_tick(&ctx, now_ms)`
+before dispatching a batch and before `frame_begin` (pointer
+down/up timestamps also advance it). Covered transitions:
+hover/press colour fades on buttons, icon buttons, chips,
+select buttons, nav rows and toggles (switch knob slides),
+the focus-ring fade-in, and eased wheel/keyboard/page
+scrolling in scroll containers and lists/tables (thumb drags
+stay instant). Damage covers only animating nodes' rects.
+
+Wake contract for hosts: after dispatch and after `frame_end`,
+call `context_next_frame_at(&ctx) -> (at_ms, active)`.
+`(0, false)` means idle: block with no timer armed. When
+active, `at_ms` (host-clock time, capped 16 ms ahead) is when
+to redraw next: request a platform frame
+(`platform.window_request_frame`, compositor-paced) and/or
+arm a one-shot timeout of `at_ms - now`; on the wake call
+`context_tick` with the new time and frame again. Until the
+first `context_tick`, transitions settle instantly, so
+single-frame snapshot renders are byte-identical to the
+settled look. `context_set_reduced_motion` flips the flag at
+runtime (snaps in-flight transitions and damages all).
+
 ## Cursor
 
 `cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text` /

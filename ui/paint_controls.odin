@@ -35,30 +35,20 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 	track, radius := toggle_track_geom(ctx, n)
 	if track.w > 0 && track.h > 0 {
 		bw := max(1, scale_px(ctx, 1))
-		on := n.c_value && !n.c_disabled
+		switch_t := anim_switch_t(ctx, n)
 		fill: canvas.Color
 		if n.c_disabled {
 			fill = disabled_bg_of(ctx)
 			canvas.fill_rounded_rect(c, track, radius, fill)
 			paint_border(ctx, track, radius, ctx.theme.border, ctx.theme.border)
-		} else if on {
-			fill = ctx.theme.accent
-			if n.pressed {
-				fill = shade(ctx.theme.accent, 85, 100)
-			} else if n.hovered {
-				fill = tint(ctx.theme.accent, 10)
-			}
-			canvas.fill_rounded_rect(c, track, radius, fill)
-			paint_border(ctx, track, radius, fill, shade(fill, 7, 10))
 		} else {
-			fill = ctx.theme.surface
-			if n.pressed {
-				fill = ctx.theme.pressed
-			} else if n.hovered {
-				fill = ctx.theme.hover
-			}
+			off_fill := anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
+			on_fill := anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
+			fill = blend_color(off_fill, on_fill, switch_t)
 			canvas.fill_rounded_rect(c, track, radius, fill)
-			paint_border(ctx, track, radius, ctx.theme.border, border_bottom_of(ctx))
+			main_col := blend_color(ctx.theme.border, on_fill, switch_t)
+			bottom_col := blend_color(border_bottom_of(ctx), shade(on_fill, 7, 10), switch_t)
+			paint_border(ctx, track, radius, main_col, bottom_col)
 		}
 		// Knob: track height less a 2 logical px inset per side,
 		// parked left when off and right when on.
@@ -70,18 +60,17 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if knob_d > track.w {
 			knob_d = track.w
 		}
-		kx := track.x + inset
-		if n.c_value {
-			kx = track.x + track.w - inset - knob_d
-		}
-		kcx := f32(kx) + f32(knob_d) / 2
+		kx_left := f32(track.x + inset)
+		kx_right := f32(track.x + track.w - inset - knob_d)
+		kx := kx_left + (kx_right - kx_left) * anim_switch_t(ctx, n)
+		kcx := kx + f32(knob_d) / 2
 		kcy := f32(track.y) + f32(track.h) / 2
 		kr := f32(knob_d) / 2
 		knob_fill := ctx.theme.surface
 		if n.c_disabled {
 			knob_fill = ctx.theme.disabled
-		} else if n.c_value {
-			knob_fill = ctx.theme.accent_text
+		} else {
+			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_switch_t(ctx, n))
 		}
 		canvas.fill_circle(c, kcx, kcy, kr, knob_fill)
 		stroke_r := kr - f32(bw) / 2

@@ -123,7 +123,10 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 			return true
 		}
 		page_delta := -i64(g.lane.h) if y < g.thumb_lane.y else i64(g.lane.h)
-		n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
+		{
+			bx, by := anim_scroll_pos(ctx, n)
+			anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
+		}
 		add_damage(ctx, n.c_rect)
 		return true
 	}
@@ -165,6 +168,7 @@ lt_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, y: i32) {
 	if !ok || g.travel <= 0 {
 		return
 	}
+	anim_scroll_cancel(ctx, n)
 	desired := i64(y) - i64(ctx.drag_y) - i64(g.lane.y)
 	if desired == i64(ctx.drag_thumb_off) {
 		n.scroll_y = clamp(ctx.drag_scroll, 0, g.max_scroll)
@@ -182,7 +186,8 @@ lt_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 	if max_s <= 0 {
 		return false
 	}
-	n.scroll_y = clamp(n.scroll_y + dy, 0, max_s)
+	bx, by := anim_scroll_pos(ctx, n)
+	anim_scroll_set(ctx, n, bx, clamp(by + dy, 0, max_s))
 	add_damage(ctx, n.c_rect)
 	return true
 }

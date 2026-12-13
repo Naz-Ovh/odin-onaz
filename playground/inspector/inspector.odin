@@ -58,6 +58,7 @@ Component :: enum {
 
 COMPONENT_COUNT :: 40
 NODE_COUNT :: 204 // UIM: Node grew (icon refs, rich cells, search hints); slab shrinks to hold the 256 KiB State budget (wave3_specimens_test)
+ANIM_POOL :: 40 // U12: ui side-pool storage inside State (slack-checked vs the budget test)
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
 TEXT_MAX :: 64

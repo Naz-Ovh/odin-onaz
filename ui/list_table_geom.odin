@@ -225,6 +225,7 @@ lt_visible_range :: proc(ctx: ^Context, n: ^Node) -> (first: i32, last: i32) {
 }
 
 lt_ensure_visible :: proc(ctx: ^Context, n: ^Node, row: i32) {
+	anim_scroll_cancel(ctx, n)
 	row_h := lt_row_h_dev(ctx, n)
 	body := lt_body_h(ctx, n)
 	if row_h <= 0 || body <= 0 || row < 0 {

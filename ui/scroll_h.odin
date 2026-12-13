@@ -144,7 +144,10 @@ h_scroll_down :: proc(ctx: ^Context, idx: i32, g: Scrollbar_Geom, x: i32, y: i32
 		return true
 	}
 	page_delta := -i64(g.lane.w) if x < g.thumb_lane.x else i64(g.lane.w)
-	n.scroll_x = i32(clamp(i64(n.scroll_x) + page_delta, 0, i64(g.max_scroll)))
+	{
+		bx, by := anim_scroll_pos(ctx, n)
+		anim_scroll_set(ctx, n, i32(clamp(i64(bx) + page_delta, 0, i64(g.max_scroll))), by)
+	}
 	add_damage(ctx, n.c_rect)
 	return true
 }
@@ -155,6 +158,7 @@ h_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
 	if !ok || g.travel <= 0 {
 		return
 	}
+	anim_scroll_cancel(ctx, n)
 	desired := i64(x) - i64(ctx.drag_x) - i64(g.lane.x)
 	if desired == i64(ctx.drag_thumb_off_x) {
 		n.scroll_x = clamp(ctx.drag_scroll_x, 0, g.max_scroll)
@@ -177,13 +181,15 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 			continue
 		}
 		if n.kind == .List || n.kind == .Table {
+			bx, by := anim_scroll_pos(ctx, n)
 			if rdy != 0 {
 				mxx := lt_max_scroll(ctx, n)
 				if mxx > 0 {
-					want := clamp(n.scroll_y + rdy, 0, mxx)
-					rdy -= want - n.scroll_y
-					if want != n.scroll_y {
-						n.scroll_y = want
+					want := clamp(by + rdy, 0, mxx)
+					rdy -= want - by
+					if want != by {
+						anim_scroll_set(ctx, n, bx, want)
+						bx, by = anim_scroll_pos(ctx, n)
 						moved_any = true
 					}
 				}
@@ -191,10 +197,10 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 			if rdx != 0 {
 				mxx := h_max_scroll(ctx, n)
 				if mxx > 0 {
-					want := clamp(n.scroll_x + rdx, 0, mxx)
-					rdx -= want - n.scroll_x
-					if want != n.scroll_x {
-						n.scroll_x = want
+					want := clamp(bx + rdx, 0, mxx)
+					rdx -= want - bx
+					if want != bx {
+						anim_scroll_set(ctx, n, want, by)
 						moved_any = true
 					}
 				}
@@ -214,19 +220,21 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 		if n.kind != .Scroll_Area {
 			continue
 		}
+		bx, by := anim_scroll_pos(ctx, n)
 		if rdy != 0 && n.content_h > n.c_rect.h {
-			want := clamp(n.scroll_y + rdy, 0, n.content_h - n.c_rect.h)
-			rdy -= want - n.scroll_y
-			if want != n.scroll_y {
-				n.scroll_y = want
+			want := clamp(by + rdy, 0, n.content_h - n.c_rect.h)
+			rdy -= want - by
+			if want != by {
+				anim_scroll_set(ctx, n, bx, want)
+				bx, by = anim_scroll_pos(ctx, n)
 				moved_any = true
 			}
 		}
 		if rdx != 0 && n.content_w > n.c_rect.w {
-			want := clamp(n.scroll_x + rdx, 0, n.content_w - n.c_rect.w)
-			rdx -= want - n.scroll_x
-			if want != n.scroll_x {
-				n.scroll_x = want
+			want := clamp(bx + rdx, 0, n.content_w - n.c_rect.w)
+			rdx -= want - bx
+			if want != bx {
+				anim_scroll_set(ctx, n, want, by)
 				moved_any = true
 			}
 		}
@@ -259,19 +267,20 @@ paint_h_scrollbar :: proc(ctx: ^Context, idx: i32) {
 
 scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	line := scale_px(ctx, 24)
+	bx, by := anim_scroll_pos(ctx, n)
 	switch e.code {
 	case .Down:
-		n.scroll_y = clamp(n.scroll_y + line, 0, max(0, n.content_h - n.c_rect.h))
+		anim_scroll_set(ctx, n, bx, clamp(by + line, 0, max(0, n.content_h - n.c_rect.h)))
 	case .Up:
-		n.scroll_y = clamp(n.scroll_y - line, 0, max(0, n.content_h - n.c_rect.h))
+		anim_scroll_set(ctx, n, bx, clamp(by - line, 0, max(0, n.content_h - n.c_rect.h)))
 	case .Right:
-		n.scroll_x = clamp(n.scroll_x + line, 0, max(0, n.content_w - n.c_rect.w))
+		anim_scroll_set(ctx, n, clamp(bx + line, 0, max(0, n.content_w - n.c_rect.w)), by)
 	case .Left:
-		n.scroll_x = clamp(n.scroll_x - line, 0, max(0, n.content_w - n.c_rect.w))
+		anim_scroll_set(ctx, n, clamp(bx - line, 0, max(0, n.content_w - n.c_rect.w)), by)
 	case .Home:
-		n.scroll_y = 0
+		anim_scroll_set(ctx, n, bx, 0)
 	case .End:
-		n.scroll_y = max(0, n.content_h - n.c_rect.h)
+		anim_scroll_set(ctx, n, bx, max(0, n.content_h - n.c_rect.h))
 	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}

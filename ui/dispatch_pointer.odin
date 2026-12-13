@@ -14,33 +14,43 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 	if ctx.in_frame || ctx.needs_ack {
 		return false, Ui_Error.Frame_Order
 	}
+	// Pointer timestamps also drive the animation clock
+	// (same host monotonic source hosts pass to context_tick).
+	if pd, is_down := ev.(Pointer_Down); is_down && pd.time_ms > 0 {
+		anim_set_clock(ctx, pd.time_ms)
+	}
+	if pu, is_up := ev.(Pointer_Up); is_up && pu.time_ms > 0 {
+		anim_set_clock(ctx, pu.time_ms)
+	}
+	handled := false
 	switch e in ev {
 	case Pointer_Move:
-		return on_pointer_move(ctx, e), nil
+		handled = on_pointer_move(ctx, e)
 	case Pointer_Down:
-		return on_pointer_down(ctx, e), nil
+		handled = on_pointer_down(ctx, e)
 	case Pointer_Up:
-		return on_pointer_up(ctx, e), nil
+		handled = on_pointer_up(ctx, e)
 	case Pointer_Wheel:
-		return on_pointer_wheel(ctx, e), nil
+		handled = on_pointer_wheel(ctx, e)
 	case Key:
-		return on_key(ctx, e), nil
+		handled = on_key(ctx, e)
 	case Text_Input:
-		return on_text_input(ctx, e), nil
+		handled = on_text_input(ctx, e)
 	case Window_Focus:
 		on_window_focus(ctx, e)
-		return true, nil
+		handled = true
 	case Cancel:
 		on_cancel(ctx)
-		return true, nil
+		handled = true
 	case Drop_Hover:
-		return on_drop_hover(ctx, e), nil
+		handled = on_drop_hover(ctx, e)
 	case Drop_Leave:
-		return on_drop_leave(ctx), nil
+		handled = on_drop_leave(ctx)
 	case File_Drop:
-		return on_file_drop(ctx, e), nil
+		handled = on_file_drop(ctx, e)
 	}
-	return false, nil
+	anim_sync(ctx)
+	return handled, nil
 }
 
 // hit_test finds the deepest eligible committed node at a point;
@@ -156,8 +166,10 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 					// grab y): keep the exact grab-time scroll
 					// instead of snapping to the nearest value
 					// the quantised thumb offset represents.
+					anim_scroll_cancel(ctx, cap)
 					cap.scroll_y = clamp(ctx.drag_scroll, 0, g.max_scroll)
 				} else {
+					anim_scroll_cancel(ctx, cap)
 					cap.scroll_y = scroll_for_thumb_off(g, desired)
 				}
 			}
@@ -343,7 +355,10 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			// viewport toward the click. The hit is the scroll
 			// node itself, so nothing underneath activates.
 			page_delta := -i64(g.lane.h) if e.y < g.thumb_lane.y else i64(g.lane.h)
-			n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
+			{
+				bx, by := anim_scroll_pos(ctx, n)
+				anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
+			}
 			add_damage(ctx, n.c_rect)
 			return true
 		}

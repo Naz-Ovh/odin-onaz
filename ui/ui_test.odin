@@ -52,6 +52,7 @@ Rig :: struct {
 	sb:    []u8,
 	dmg:   []canvas.Rect,
 	pixels: []u32,
+	anims:  []Anim_Entry,
 }
 
 rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200) -> ^Rig {
@@ -84,6 +85,9 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 }
 
 rig_free :: proc(r: ^Rig) {
+	if r.anims != nil {
+		delete(r.anims)
+	}
 	delete(r.nodes)
 	delete(r.sa)
 	delete(r.sb)

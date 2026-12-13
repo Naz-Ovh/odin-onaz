@@ -336,6 +336,13 @@ paint_focus_outline :: proc(ctx: ^Context) {
 			band = ctx.theme.text
 		}
 	}
+	if ft := anim_focus_t(ctx, idx); ft < 1 {
+		backdrop := bg
+		if u32(backdrop) >> 24 == 0 {
+			backdrop = ctx.theme.bg
+		}
+		band = blend_color(backdrop, band, ft)
+	}
 	c := &ctx.surface
 	base_clip := c.clip
 	c.clip = rect_inter(base_clip, ancestor_clip_of(ctx, idx))
@@ -362,34 +369,17 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 			return disabled_bg_of(ctx)
 		}
 		if n.c_primary {
-			if n.pressed {
-				return shade(ctx.theme.accent, 85, 100)
-			}
-			if n.hovered {
-				return tint(ctx.theme.accent, 10)
-			}
-			return ctx.theme.accent
+			return anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
 		}
 		if n.c_danger {
 			base := danger_bg_of(ctx)
-			if n.pressed {
-				return shade(base, 85, 100)
-			}
-			if n.hovered {
-				return tint(base, 10)
-			}
-			return base
+			return anim_state_color(ctx, n, base, tint(base, 10), shade(base, 85, 100))
 		}
-		if n.pressed {
-			return ctx.theme.pressed
-		}
-		if n.hovered {
-			return ctx.theme.hover
-		}
+		base := ctx.theme.surface
 		if n.c_ghost {
-			return canvas.Color(0) // transparent ghost; see Label
+			base = canvas.Color(0) // transparent ghost; see Label
 		}
-		return ctx.theme.surface
+		return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
 	case .Container:
 		if u32(n.c_bg) != 0 {
 			return n.c_bg
@@ -409,40 +399,26 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		if n.c_value {
 			return theme.accent_weak_of(ctx.theme)
 		}
-		if n.pressed {
-			return ctx.theme.pressed
-		}
-		if n.hovered {
-			return ctx.theme.hover
-		}
-		return ctx.theme.surface
+		return anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
 	case .Segmented:
 		return theme.surface_2_of(ctx.theme)
 	case .Select_Button:
 		if n.c_disabled {
 			return disabled_bg_of(ctx)
 		}
-		if n.pressed {
-			return ctx.theme.pressed
-		}
-		if n.hovered {
-			return ctx.theme.hover
-		}
-		return ctx.theme.surface
+		return anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
 	case .Nav_Row:
 		if n.c_disabled {
 			return canvas.Color(0)
 		}
-		if n.pressed {
-			return ctx.theme.pressed
-		}
-		if n.c_value {
+		if n.c_value && !n.pressed {
 			return theme.accent_weak_of(ctx.theme)
 		}
-		if n.hovered {
-			return ctx.theme.hover
+		base := canvas.Color(0)
+		if n.c_value {
+			base = theme.accent_weak_of(ctx.theme)
 		}
-		return canvas.Color(0)
+		return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
 	case .Settings_Card:
 		return ctx.theme.surface
 	case .Toggle_Switch, .Settings_Row, .Stepper, .Search_Field:
