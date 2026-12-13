@@ -236,6 +236,42 @@ rectangle for the whole package: a half-open `[x,x+w) by [y,y+h)`
 rect, with `w <= 0` or `h <= 0` describing an empty rect. The damage
 API below reuses this same `Rect`.
 
+## Tiles for parallel rendering (C6)
+
+`tile.odin`: split one canvas into independent tile sub-canvases
+so the same scene can be rasterized per tile on separate threads.
+This package does not import `onaz:task` (canvas is lower in the
+package graph); the split is pure data and the caller supplies
+the threading.
+
+- `canvas_split_tiles(c, tile_w, tile_h, storage) -> int` and
+  `canvas_split_row_bands(c, band_height, storage) -> int` write
+  `Tile{canvas, rect}` values into caller storage and return the
+  tile count (0 = invalid input or too little storage; nothing
+  is written). Tiles are disjoint and cover the canvas exactly,
+  with right/bottom edge tiles shrunk to fit.
+- Each tile canvas shares the parent's pixel buffer, width,
+  height and stride, and snapshots the parent's clip
+  intersected with its rect, current transform, blend mode and
+  global alpha at split time. Configure the parent first, split,
+  then run the identical draw proc on every tile.
+- Scratch is never shared: `Tile_Storage.scratch` is partitioned
+  into disjoint per-tile slices (at least one cell per tile), and
+  clip masks (when the parent has one installed) are copied into
+  disjoint per-tile storage — insufficient mask storage refuses
+  the split rather than sharing a mask that clip pushes write
+  in place. Tiles carry no damage sink (their rects are the
+  damage) and splitting refuses while a layer is open.
+- Drawing must not touch the parent while tiles are in use.
+
+Runnable example: `tile_parallel_test/tile_parallel_test.odin`
+renders a scene (clear, rects, gradient, path fill, circle,
+rounded rect, stroke — all crossing band boundaries) through
+`onaz:task.parallel_for` with 4 workers over row-band tiles and
+asserts pixel-identical output to the serial unsplit render.
+`tile_test.odin` checks exact disjoint coverage, disjoint
+scratch/mask ranges, and the snapshot/refusal rules.
+
 ## Damage API
 
 Clipped dirty-rect accumulation for partial redraw: no allocation,

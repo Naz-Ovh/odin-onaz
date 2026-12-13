@@ -12,6 +12,7 @@ package task
 import "base:runtime"
 import sync "core:sync"
 import "core:thread"
+import "core:time"
 
 // Error is the complete failure vocabulary of this package.
 Error :: enum {
@@ -41,6 +42,33 @@ Config :: struct {
 	init_context:     Maybe(runtime.Context),
 }
 
+// Priority is a queued job's class (K2); zero is Normal, so plain
+// submit is unchanged. FIFO within one effective priority; a
+// waiting job gains one level per PRIORITY_AGING_DEQUEUES dequeues.
+Priority :: enum {
+	Low    = -1,
+	Normal = 0,
+	High   = 1,
+}
+
+// Anti-starvation step (see Priority above), maximum High.
+PRIORITY_AGING_DEQUEUES :: 4
+
+// Submit_Policy: what submit_with does when full. Zero Fail_Fast
+// never blocks; Block waits (cond var) for space/shutdown/timeout.
+Submit_Policy :: enum {
+	Fail_Fast,
+	Block,
+}
+
+// Submit_Options tunes one submit. The zero value is exactly the
+// historical submit: Normal priority, fail fast, no wait.
+Submit_Options :: struct {
+	priority: Priority,    // scheduling class; zero = Normal
+	policy:   Submit_Policy, // zero = Fail_Fast
+	timeout:  time.Duration, // Block only; 0 = wait until space or shutdown
+}
+
 Job_Id :: struct {
 	index:      u32,
 	generation: u32,
@@ -59,6 +87,9 @@ Result_Kind :: enum {
 	Progress,
 	Finished,
 	Cancelled,
+	// Failed: job reported failure (fail_job / assertion handler);
+	// like Finished/Cancelled, no payload, frees the slot on release.
+	Failed,
 }
 
 Result :: struct {
@@ -85,9 +116,11 @@ Job_State :: enum {
 }
 
 Submit_Entry :: struct {
-	job:       u32,
-	tombstone: bool,
-	_pad:      [3]byte,
+	job:         u32,
+	enqueued_at: u64, // pool.dequeue_seq at submit time (aging stamp)
+	priority:    Priority,
+	tombstone:   bool,
+	_pad:        [6]byte,
 }
 
 Job_Slot :: struct {
@@ -102,6 +135,7 @@ Job_Slot :: struct {
 	cancel_requested:  bool,
 	progress_dirty:    bool,
 	terminal_cancelled: bool,
+	failed:            bool, // fail_job / assertion handler marked this job
 }
 
 Result_Entry :: struct {
@@ -124,6 +158,11 @@ Pool :: struct {
 	threads:       []^thread.Thread,
 	mu:            sync.Mutex,
 	submit_cond:   sync.Cond,
+	// space_cond wakes Block-policy submitters when a ring slot is
+	// popped or a job slot is freed, and on shutdown/destroy. Waited
+	// on only with pool.mu held (cond_wait releases it), signalled
+	// only with pool.mu held, so no wake-up can be lost.
+	space_cond:    sync.Cond,
 	state:         Pool_State,
 	closing:       bool,
 	destroying:    bool,
@@ -136,6 +175,7 @@ Pool :: struct {
 	borrowed_valid: bool,
 	borrowed:      Result,
 	next_seq:      u64,
+	dequeue_seq:   u64, // submit-ring pops so far; the aging clock
 	owned:         bool,
 }
 
@@ -147,6 +187,17 @@ Pool :: struct {
 // is set, and destroy asserts on it.
 @(thread_local)
 in_job_thread: bool
+
+// current_job is the job running on this thread (valid only while
+// in_job_thread). The executors set it around every job proc call so
+// job_assertion_failure_proc (failure.odin) can mark the asserting
+// job Failed. Thread-local storage needs no lock, and the value is
+// written only by the thread that later reads it in the handler.
+@(thread_local)
+current_job: Job_Ctx
+
+@(thread_local)
+current_job_valid: bool
 
 @(private)
 Layout :: struct {
@@ -396,6 +447,9 @@ shutdown :: proc(pool: ^Pool) {
 	sync.mutex_lock(&pool.mu)
 	pool.closing = true
 	sync.cond_broadcast(&pool.submit_cond)
+	// Wake Block-policy submitters so they observe closing and
+	// return .Shutting_Down instead of waiting forever.
+	sync.cond_broadcast(&pool.space_cond)
 	sync.mutex_unlock(&pool.mu)
 }
 
@@ -420,6 +474,7 @@ destroy :: proc(pool: ^Pool) {
 	pool.destroying = true
 	pool.closing = true
 	sync.cond_broadcast(&pool.submit_cond)
+	sync.cond_broadcast(&pool.space_cond)
 	owned := pool.owned
 	storage := pool.owned_base
 	allocator := pool.allocator

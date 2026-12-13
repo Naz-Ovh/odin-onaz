@@ -29,7 +29,9 @@ defer task.destroy(pool)
 - `pool_init_into(pool, storage, config) -> Error` — caller-storage
   form; `storage` holds everything except the `Pool` header.
 - `submit(pool, job, user_data) -> (Job_Id, Error)` — never blocks;
-  `.Queue_Full` / `.Shutting_Down` instead of growing.
+  `.Queue_Full` / `.Shutting_Down` instead of growing. This is
+  `submit_with(pool, job, user_data, Submit_Options{})`: Normal
+  priority, fail fast (see priorities/backpressure below).
 - `cancel(pool, id) -> bool` — queued: reserved `.Cancelled` terminal;
   running: cooperative flag.
 - `pump(pool, max_jobs = -1) -> int` — inline pools only: runs queued
@@ -100,13 +102,59 @@ defer task.destroy(pool)
 - Inline jobs run on the consumer thread via `pump` — long jobs block
   it, by design. Cross-job delivery order is unspecified; per-job
   order is guaranteed.
+
+## Priorities, backpressure, failure and parallel_for (K2)
+
+- **Priorities.** `submit_with(pool, job, user_data,
+  Submit_Options{priority = .High})` with `Priority{Low, Normal,
+  High}` (zero value Normal: plain `submit` is unchanged). Queued
+  jobs run highest effective priority first, FIFO within a
+  priority. Aging uses a dequeue counter, not wall time: a waiting
+  job gains one effective level per `PRIORITY_AGING_DEQUEUES` (4)
+  dequeues (capped at High), so Low cannot starve behind a steady
+  High stream — after 8 dequeues a waited Low competes as High and
+  wins FIFO ties. Selection is shared by the inline and threaded
+  executors.
+- **Backpressure.** `Submit_Options{policy = .Block, timeout = ...}`
+  makes `submit_with` wait on a condition variable (no polling)
+  until ring/slot space frees, the pool shuts down
+  (`.Shutting_Down`), or the deadline expires (`.Queue_Full`).
+  `timeout = 0` waits until space or shutdown. The default
+  `Fail_Fast` never blocks, so a UI thread on the default path can
+  never block here; `Block` is per-call opt-in and the caller owns
+  the deadline. On an inline pool nobody frees space while the
+  consumer waits, so `Block` there simply expires by timeout.
+- **Failure.** A job that hits an expected failure calls
+  `fail_job(ctx)` (check with `job_failed(ctx)`) instead of
+  asserting: later publishes are rejected and its terminal record
+  is the new `.Failed` kind; other jobs and workers are unaffected.
+  Odin assertions cannot be caught and resumed (the failure proc
+  returns `!` and traps), so `job_assertion_failure_proc` is an
+  opt-in `init_context` handler that marks the asserting job
+  `.Failed` (best-effort) and then chains to the default trapping
+  handler — attributed and loud, not silent. Details in
+  `failure.odin` and `docs/code/onaz-task.md` section 10.
+- **parallel_for.** `parallel_for(pool, count, work, data) -> Error`
+  runs `work(start, end, data)` over balanced chunks covering
+  `[0, count)` exactly once (chunk count = workers, 1 inline,
+  max 64) and returns only after every chunk returned, waiting on
+  a mutex+cond latch (no busy-wait). Chunks run as ordinary jobs
+  with no pool lock held, so `work` must keep its per-range state
+  disjoint (shared state is the caller's synchronisation). Chunk
+  `.Finished` terminals stay queued for the consumer to drain like
+  any job's — drain them or slots stay occupied. Calling it from
+  inside a job proc returns `.Invalid_Config`. It allocates
+  nothing. Natural use: canvas row-band tiles
+  (`onaz:gfx/canvas` `canvas_split_row_bands`, example in
+  `gfx/canvas/tile_parallel_test/`).
 - Memory budget is the storage formula above (measure with
   `pool_storage_size`); RSS/CPU numbers land with the stage-4
   measurement gate, not estimated here.
 
 ## Imports and backends
 
-Imports: `base:runtime`, `core:mem`, `core:sync`, `core:thread`, and
+Imports: `base:runtime`, `core:mem`, `core:sync`, `core:thread`,
+`core:time` (Block submit deadlines), and
 `core:os` (default worker count, desktop helper file only). The wake
 handle still belongs to the caller's platform backend. Linux,
 Windows and macOS run both executors; WASM (`js_wasm32`) runs inline
@@ -120,8 +168,13 @@ the house vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`:
 config/storage exactness, ordering, back-pressure without eviction,
 queued-cancel slot retention and generation reuse, self-cancellation,
 wake coalescing, pump bounds, shutdown/destroy, progress fairness,
-zero pool, plus deterministic threaded lost-wake interleavings
-(disarm-wins and publish-wins), and the stage-2 threaded suite:
+zero pool, plus the K2 suites (`priority_test.odin`,
+`parallel_for_test.odin`: priority order and aging, fail-fast and
+Block deadline/shutdown-wake policies, `.Failed` terminals inline
+and threaded, assertion-handler marking, parallel_for covering
+every index exactly once), deterministic threaded lost-wake
+interleavings (disarm-wins and publish-wins), and the stage-2
+threaded suite:
 1000 jobs across 4 workers exactly-once, cancel-queued vs
 cancel-running, shutdown-drain then destroy, destroy abandoning
 queued jobs, default worker count, and threaded `pool_init_into`.

@@ -33,6 +33,11 @@ pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int {
 	}
 	pool.in_pump = true
 	snapshot := pool.submit_count
+	// Snapshot eligibility: only entries stamped at or before the
+	// dequeue clock at entry may run in this pump. Jobs submitted
+	// during the pump stamp later and wait for the next one, even
+	// at High priority (see pop_submit_locked_upto).
+	stamp_limit := pool.dequeue_seq
 	sync.mutex_unlock(&pool.mu)
 	defer {
 		sync.mutex_lock(&pool.mu)
@@ -52,8 +57,12 @@ pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int {
 			sync.mutex_unlock(&pool.mu)
 			break
 		}
-		entry, pok := pop_submit_locked(pool)
-		assert(pok, "task.pump: submit ring empty after count check")
+		entry, pok := pop_submit_locked_upto(pool, stamp_limit)
+		if !pok {
+			// Only post-snapshot entries remain: this pump is done.
+			sync.mutex_unlock(&pool.mu)
+			break
+		}
 		processed += 1
 		if entry.tombstone {
 			sync.mutex_unlock(&pool.mu)
@@ -69,9 +78,13 @@ pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int {
 			user_data = slot.user_data,
 		}
 		in_job_thread = true
+		current_job = ctx
+		current_job_valid = true
 		sync.mutex_unlock(&pool.mu)
 
 		job_proc(&ctx)
+		current_job_valid = false
+		current_job = {}
 
 		sync.mutex_lock(&pool.mu)
 		fire := finish_job_locked(pool, slot, ctx.job)

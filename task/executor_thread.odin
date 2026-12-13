@@ -31,6 +31,7 @@ start_workers :: proc(pool: ^Pool) -> Error {
 			pool.destroying = true
 			pool.closing = true
 			sync.cond_broadcast(&pool.submit_cond)
+			sync.cond_broadcast(&pool.space_cond)
 			sync.mutex_unlock(&pool.mu)
 			join_workers(pool.threads)
 			return .Bad_Size
@@ -98,7 +99,13 @@ worker_main :: proc(th: ^thread.Thread) {
 		sync.mutex_unlock(&pool.mu)
 
 		in_job_thread = true
+		current_job = ctx
+		current_job_valid = true
 		job_proc(&ctx)
+		// Clear before finish_job_locked: an internal assert there
+		// must not be attributed to this (already returned) job.
+		current_job_valid = false
+		current_job = {}
 
 		sync.mutex_lock(&pool.mu)
 		fire := finish_job_locked(pool, slot, ctx.job)
