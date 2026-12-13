@@ -27,6 +27,13 @@ damage-rect storage are both caller-owned.
   plus the `Icon_Cache` mask cache.
 - `blit.odin`: `blend_mask` (A8 glyph masks), `blend_bitmap`,
   `fit_size`, `scale_image`, `scale_bitmap`.
+- `blit_scaled.odin`: `blit_scaled`, `blit_scaled_rounded`,
+  `Sample_Mode{Bilinear, Nearest}` — zero-allocation scaled copies
+  of a clamped `src_rect` into a destination rect, clipped by the
+  canvas clip/bounds, composited with `over`. `blit_scaled_rounded`
+  intersects the same `Corner_Radii` mask as
+  `fill_rounded_rect_corners`, so a uniform source matches that fill
+  pixel-for-pixel. Degenerate inputs are a safe no-op.
 - `icon.odin`: `draw_icon` placeholder glyphs.
 
 `fill_rounded_rect` and `stroke_rounded_rect` are the uniform-radius
