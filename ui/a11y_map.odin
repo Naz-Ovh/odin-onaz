@@ -247,7 +247,9 @@ a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 			e.has_value_num = true
 		}
 	case .Tabs, .Segmented:
-		if n.c_cols > 0 {
+		// Segmented -1 (none active) reports no numeric value,
+		// like a list with no selection.
+		if n.c_cols > 0 && n.c_active >= 0 {
 			e.value_num = f32(n.c_active)
 			e.min_val = 0
 			e.max_val = f32(n.c_cols - 1)

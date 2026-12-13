@@ -128,3 +128,38 @@ test_refresh_token_validity :: proc(t: ^testing.T) {
 	th.accent_hover = {}
 	testing.expect(t, valid(&th), "unset accent_hover valid (fallback)")
 }
+
+@(test)
+test_contrast_ratio_basics :: proc(t: ^testing.T) {
+	white := opaque(0xffffff)
+	black := opaque(0x000000)
+	testing.expect(t, contrast_ratio(white, black) > 20, "white vs black is ~21:1")
+	testing.expect(t, contrast_ratio(black, white) > 20, "contrast ratio is symmetric")
+	same := contrast_ratio(white, white)
+	testing.expect(t, same > 0.99 && same < 1.01, "identical colours are 1:1")
+}
+
+// Default mint in both themes plus three other accents: the
+// derived accent_text (set_accent / on_accent_ink) must meet
+// WCAG AA 4.5:1 against the accent fill it sits on.
+@(test)
+test_accent_text_meets_wcag_aa :: proc(t: ^testing.T) {
+	light, dark: Theme
+	init(&light)
+	init_dark(&dark)
+	testing.expect(t, contrast_ratio(light.accent, light.accent_text) >= 4.5, "light default mint ink passes AA")
+	testing.expect(t, contrast_ratio(dark.accent, dark.accent_text) >= 4.5, "dark default mint ink passes AA")
+	accents := [4]canvas.Color{opaque(0x0ca678), opaque(0x228be6), opaque(0xf59f00), opaque(0x7048e8)}
+	for a in accents {
+		th: Theme
+		init(&th)
+		// Poison the ink with the stale white that failed on
+		// bright accents (1.9:1 on the dark mint).
+		th.accent_text = opaque(0xffffff)
+		set_accent(&th, a)
+		testing.expect(t, contrast_ratio(th.accent, th.accent_text) >= 4.5, "set_accent ink passes AA on the accent")
+		testing.expect(t, contrast_ratio(a, on_accent_ink(a)) >= 4.5, "on_accent_ink passes AA on the accent")
+	}
+	// The reported failure shape: white on bright dark mint.
+	testing.expect(t, contrast_ratio(opaque(0x49d68b), opaque(0xffffff)) < 4.5, "white on bright mint indeed fails AA")
+}

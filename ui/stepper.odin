@@ -47,7 +47,9 @@ measure_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	pad := pad_px(ctx, n)
 	zone := scale_px(ctx, 28)
-	h := max(scale_px(ctx, 28), sat_add(line_h, scale_px(ctx, 6)))
+	// Same nominal control height as button/text field/select
+	// at this density; a taller line still wins.
+	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, scale_px(ctx, 6)))
 	w := sat_add(sat_add(zone, zone), sat_add(max(0, tw), sat_add(pad, pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h

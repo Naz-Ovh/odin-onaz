@@ -17,6 +17,7 @@ Refresh_State :: struct {
 	chip_sel:   int,
 	switch_on:  bool,
 	switch2_on: bool,
+	seg_none_active: int,
 	// UIM page additions: select list, stepper, search field.
 	sel_idx:        int,
 	sel_dd:         overlay.Select_Dropdown,
@@ -47,6 +48,8 @@ Refresh_Pending :: struct {
 	switch_on:  bool,
 	switch2_set: bool,
 	switch2_on: bool,
+	seg_none_set: bool,
+	seg_none:     int,
 	name_set:    bool,
 	name_value:  string, // slice into the ui staging half, same frame only
 }
@@ -57,6 +60,7 @@ reset_refresh_specimens :: proc(s: ^State) {
 	s.refresh.sel_dd = sel_dd
 	s.refresh.switch_on = true
 	s.refresh.step_val = 3
+	s.refresh.seg_none_active = -1
 }
 
 // Folder choices for the select list (UIM M9/M4): leading
@@ -128,6 +132,10 @@ apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if r.switch2_set {
 		s.refresh.switch2_on = r.switch2_on
+		again = true
+	}
+	if r.seg_none_set {
+		s.refresh.seg_none_active = r.seg_none
 		again = true
 	}
 	if r.sel_open_set {
@@ -248,7 +256,7 @@ specimen_refresh :: proc(s: ^State) {
 		fb_add(s, "Refresh: folder list")
 	}
 	w_close(s) // r-row2
-	_ = ui.settings_row(&s.ctx, "r-row3", "Compact rows", "Denser download list", {pad = 11, style = refresh_row_style()})
+	_ = ui.settings_row(&s.ctx, "r-row3", "Compact rows", "", {pad = 11, style = refresh_row_style()})
 	if w_switch(s, "r-sw2", "", s.refresh.switch2_on, {align = .Start}) {
 		s.pend.refresh.switch2_set = true
 		s.pend.refresh.switch2_on = !s.refresh.switch2_on
@@ -299,12 +307,54 @@ specimen_refresh :: proc(s: ^State) {
 	// UIF selection style: translucent wash fill (normal ink
 	// kept), left accent marker on the cursor row.
 	_, _ = ui.table_rich(&s.ctx, "r-rich", refresh_rich_cols[:], 4, 0, s, refresh_rich_cell, {row_height = 38, grow = 1, style = {bg = theme.accent_sel_of(&s.th), border = theme.accent_ink_of(&s.th)}, sel_marker_w = 3})
+	specimen_refresh_uip(s)
+}
+
+
+// UIP specimens: segmented with no preset active (-1),
+// progress thickness (default vs 12px), and one row of
+// button/select/text/stepper/search at the shared height.
+specimen_refresh_uip :: proc(s: ^State) {
+	w_label(s, "r-uip-cap", "UIP polish", {muted = true})
+	w_open_row(s, "r-segnone-row", {gap = 8, pad = 0})
+	w_label(s, "r-segnone-cap", "Max connections (custom 3)")
+	conn_labels := [6]string{"1", "2", "4", "8", "16", "32"}
+	nn, nch := w_segmented(s, "r-seg-none", conn_labels[:], s.refresh.seg_none_active, {align = .Start})
+	if nch {
+		s.pend.refresh.seg_none_set = true
+		s.pend.refresh.seg_none = nn
+		fb_clear(s)
+		fb_add(s, "Refresh: connections preset ")
+		if nn >= 0 {
+			fb_add(s, conn_labels[nn])
+		} else {
+			fb_add(s, "none")
+		}
+	}
+	w_close(s) // r-segnone-row
+	w_open_row(s, "r-prog-row", {gap = 8, pad = 0})
+	w_label(s, "r-prog-cap", "Progress")
+	_ = ui.progress(&s.ctx, "r-prog-def", 0.62, {align = .Start, style = {width = 160, has_width = true}})
+	_ = ui.progress(&s.ctx, "r-prog-thick", 0.62, {thickness = 12, align = .Start, style = {width = 160, has_width = true}})
+	w_close(s) // r-prog-row
+	w_open_row(s, "r-heights-row", {gap = 6, pad = 0})
+	_, _ = ui.button(&s.ctx, "r-h-btn", "Go", {align = .Start})
+	_, _ = ui.select_button(&s.ctx, "r-h-sel", "Downloads", {align = .Start})
+	_, _ = ui.text_field(&s.ctx, "r-h-txt", "", {placeholder = "Name", align = .Start})
+	hv, hch, _ := ui.stepper(&s.ctx, "r-h-step", s.refresh.step_val, {min_val = 1, max_val = 8, align = .Start})
+	if hch {
+		s.pend.refresh.step_set = true
+		s.pend.refresh.step = hv
+	}
+	_, _ = ui.search_field(&s.ctx, "r-h-search", "", {placeholder = "Search", align = .Start})
+	w_close(s) // r-heights-row
 }
 
 props_refresh :: proc(s: ^State) {
 	w_label(s, "r-props-note", "Dark: top-right toggle. Style lives on each widget opts.", {muted = true})
 	w_label(s, "r-props-uim", "UIM rows: folder select list, connections stepper, search hint/clear, rich stretch table.", {muted = true})
 	w_label(s, "r-props-uif", "UIF rows: icon text field; washed cursor row with left marker (no-selection = -1).", {muted = true})
+	w_label(s, "r-props-uip", "UIP rows: no-hint settings row, progress thickness, segmented none (-1), primary AA ink (dark), shared control heights.", {muted = true})
 }
 
 w_icon_button :: proc(s: ^State, id: string, icon: canvas.Icon, name: string, opts: ui.Icon_Button_Opts = {}) -> bool {

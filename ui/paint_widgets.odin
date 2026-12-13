@@ -120,6 +120,51 @@ draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Tex
 	return nil
 }
 
+// primary_fill_ref is the fill primary contrast is judged
+// against: an explicit style fill wins, else the rest accent.
+// Hover/pressed tints animate around it and keep the shipped
+// ink (the light hover tint keeps white, as before).
+primary_fill_ref :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
+	if u32(n.c_style.bg) != 0 {
+		return n.c_style.bg
+	}
+	return ctx.theme.accent
+}
+
+// primary_ink is the text/icon ink on a primary (accent-filled)
+// button: the theme accent_text while it meets WCAG AA (4.5:1)
+// against the actual fill, else the best-contrast candidate
+// among white, black and the UIS accent_ink/accent_stroke
+// tokens. The shipped light/dark accent_text values pass, so
+// the default look is unchanged; a host-set bright accent with
+// a stale white accent_text (the dark "Start Download" case)
+// falls back to a passing ink instead of 1.9:1 white.
+// accent_ink/accent_stroke alone cannot pass (they sit within
+// ~1.1-1.4:1 of the fill), so they are candidates, never the
+// forced choice.
+primary_ink :: proc(ctx: ^Context, fill: canvas.Color) -> canvas.Color {
+	best := ctx.theme.accent_text
+	best_cr := theme.contrast_ratio(best, fill)
+	if best_cr >= 4.5 {
+		return best
+	}
+	cands := [5]canvas.Color{
+		opaque_color(0xffffff), opaque_color(0x000000),
+		theme.accent_ink_of(ctx.theme), theme.accent_stroke_of(ctx.theme),
+		theme.on_accent_ink(fill),
+	}
+	for c in cands {
+		if cr := theme.contrast_ratio(c, fill); cr > best_cr {
+			best, best_cr = c, cr
+		}
+	}
+	return best
+}
+
+opaque_color :: proc(rgb: u32) -> canvas.Color {
+	return canvas.Color(0xff00_0000 | rgb)
+}
+
 paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	corners := effective_button_corners(ctx, n)
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
@@ -149,7 +194,7 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	color := ctx.theme.text
 	if n.c_primary && !n.c_disabled {
-		color = ctx.theme.accent_text
+		color = primary_ink(ctx, primary_fill_ref(ctx, n))
 	}
 	if n.c_danger && !n.c_disabled {
 		color = danger_text_of(ctx)
@@ -219,9 +264,11 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 
 paint_progress :: proc(ctx: ^Context, n: ^Node) {
 	c := &ctx.surface
-	// Thin 4px bar (scaled, clamped to the slot) centred in the
+	// Thin bar (scaled, clamped to the slot) centred in the
 	// rect; the slot around it stays transparent (container bg).
-	bar_h := min(n.c_rect.h, scale_px(ctx, 4))
+	// Thickness is the committed logical px (default 4).
+	thick := n.c_cols if n.c_cols > 0 else PROGRESS_THICK_DEFAULT
+	bar_h := min(n.c_rect.h, scale_px(ctx, thick))
 	if bar_h <= 0 || n.c_rect.w <= 0 {
 		return
 	}

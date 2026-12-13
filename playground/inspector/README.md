@@ -218,6 +218,12 @@ UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (
 - `refresh` UIF rows: an icon-bearing `text_field`, and the
   rich table's cursor row with a translucent wash fill,
   normal ink and a left accent marker (selection style).
+- `refresh` UIP rows (page end): a no-hint settings row
+  (third card row), a max-connections `segmented` starting
+  at `-1` (none), default vs 12px `progress` bars, and a
+  button/select/text/stepper/search row at the shared
+  control height. Primary-button AA ink shows on the
+  `Add URL` button in dark.
 
 ## Accessibility dev panel (U10)
 

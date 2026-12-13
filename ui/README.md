@@ -147,7 +147,19 @@ align}` with `pad < 0` clamped to 0 and close with `end`.
 `checkbox` gains `indeterminate` (accented box with a crisp
 horizontal dash instead of the check mark). `progress` gains
 `indeterminate` + `phase` (wrapped to `[0, 1)`; an accent
-segment one third of the track slides across). `text_field`
+segment one third of the track slides across) and
+`thickness` (bar thickness in logical px; `<= 0` is the
+shipped 4px). `segmented` accepts `active = -1` for no
+segment active (custom values matching no preset); clicking
+a segment activates it. `button`/`icon_button` primary ink
+is the theme `accent_text` while it meets WCAG AA (4.5:1)
+on the rest accent, else the best-contrast candidate
+(white/black/`accent_ink`/`accent_stroke`), and
+`theme.set_accent` derives `accent_text` the same way
+(`theme.contrast_ratio`/`theme.on_accent_ink`). Single-line
+controls (`button`, `text_field`, `search_field`,
+`select_button`, `stepper`) share the `CONTROL_H` (24px
+logical) nominal height at one density. `text_field`
 gains `password` (paints `'*'` per rune: measure, paint,
 caret and selection all use the masked run while the real
 UTF-8 buffer is preserved), `read_only` (focusable, selectable
@@ -588,7 +600,9 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   `chip` (dot + count), `segmented` (tab pending semantics),
   `select_button`, `nav_row` (icon/label/count/selected),
   `toggle_switch` (bare 37x21 switch), `settings_card` +
-  `settings_row` (title/hint + trailing controls). Icons are
+  `settings_row` (title/hint + trailing controls; an empty or
+  whitespace-only hint means no hint line: the title alone
+  centres against the trailing control). Icons are
   caller `canvas.Icon` handles; toolbar ghost buttons and the
   leading-icon primary button compose from `icon_button` /
   `button` with a Style. Theme tokens live in ui/theme

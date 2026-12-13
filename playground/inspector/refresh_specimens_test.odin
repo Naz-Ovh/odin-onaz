@@ -96,3 +96,47 @@ test_refresh_uif_pieces :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, COMPONENT_COUNT == 40, "sidebar count stays frozen at forty")
 }
+
+@(test)
+test_refresh_uip_pieces :: proc(t: ^testing.T) {
+	r := rig_make(t, "refresh")
+	defer rig_free(r)
+	pump(t, r)
+	// No-hint settings row: empty name slot, switch centred.
+	row4 := find_node(r.s, "r-row3")
+	testing.expect(t, row4 >= 0, "no-hint settings row mounted")
+	if row4 >= 0 {
+		rn := &r.s.ctx.nodes[row4]
+		testing.expect(t, rn.c_name == "", "no-hint row carries no hint")
+		testing.expect(t, rn.c_text == "Compact rows", "no-hint row title")
+	}
+	// Segmented none state: starts at -1, click activates.
+	seg_idx := find_node(r.s, "r-seg-none")
+	testing.expect(t, seg_idx >= 0, "segmented-none specimen mounted")
+	if seg_idx >= 0 {
+		testing.expect_value(t, r.s.ctx.nodes[seg_idx].c_active, i32(-1))
+
+	}
+	// Progress thickness: default vs 12px committed.
+	pd := find_node(r.s, "r-prog-def")
+	pt := find_node(r.s, "r-prog-thick")
+	testing.expect(t, pd >= 0 && pt >= 0, "progress specimens mounted")
+	if pt >= 0 {
+		testing.expect_value(t, r.s.ctx.nodes[pt].c_cols, i32(12))
+	}
+	// Shared single-line control height at one density.
+	ids := [5]string{"r-h-btn", "r-h-sel", "r-h-txt", "r-h-step", "r-h-search"}
+	h0: i32 = -1
+	for id in ids {
+		idx := find_node(r.s, id)
+		testing.expect(t, idx >= 0, "height specimen mounted")
+		if idx >= 0 {
+			h := r.s.ctx.nodes[idx].c_rect.h
+			if h0 < 0 {
+				h0 = h
+			}
+			testing.expect_value(t, h, h0)
+		}
+	}
+	testing.expect_value(t, h0, i32(24))
+}

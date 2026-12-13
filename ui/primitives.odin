@@ -167,7 +167,9 @@ segmented :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts
 		}
 	}
 	count := i32(len(labels))
-	passed := clamp(i32(active), 0, count - 1)
+	// -1 (or any negative) means no segment active: app values
+	// such as a custom max-connections count match no preset.
+	passed := i32(-1) if active < 0 else clamp(i32(active), 0, count - 1)
 	eff := passed
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	if pending_wins {
@@ -195,7 +197,7 @@ measure_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 	total := sat_add(scale_px(ctx, SEGM_TRACK_PAD), scale_px(ctx, SEGM_TRACK_PAD))
 	count := max(0, n.s_cols)
 	for i: i32 = 0; i < count; i += 1 {
-		total = sat_add(total, segm_seg_w_staged(ctx, n, tabs_label_at(n.s_text, i), i == clamp(n.s_active, 0, max(0, count - 1))))
+		total = sat_add(total, segm_seg_w_staged(ctx, n, tabs_label_at(n.s_text, i), i == n.s_active))
 		if i > 0 {
 			total = sat_add(total, scale_px(ctx, SEGM_GAP))
 		}
@@ -213,7 +215,7 @@ segm_seg_rect :: proc(ctx: ^Context, n: ^Node, idx: i32) -> (canvas.Rect, bool) 
 	}
 	x := sat_add(n.c_rect.x, scale_px(ctx, SEGM_TRACK_PAD))
 	p := scale_px(ctx, SEGM_SEG_PAD_X)
-	active := clamp(n.c_active, 0, max(0, count - 1))
+	active := n.c_active // -1 = none active; never clamps to 0
 	for i: i32 = 0; i < idx; i += 1 {
 		tw, _ := measure_w_cached(ctx, tabs_label_at(n.c_text, i), committed_style(ctx, n, i == active))
 		x = sat_add(x, sat_add(sat_add(max(0, tw), sat_add(p, p)), scale_px(ctx, SEGM_GAP)))
@@ -289,9 +291,9 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	w := sat_add(sat_add(max(0, tw), pad), sat_add(scale_px(ctx, 8), scale_px(ctx, 14)))
 	w = sat_add(w, scale_px(ctx, 8))
 	half_pad := max(1, style_vpad_px(ctx, n) / 2)
-	// Same nominal 24px control height as button/text field at
-	// this density; a taller line/pad still wins.
-	h := max(scale_px(ctx, 24), sat_add(line_h, sat_add(half_pad, half_pad)))
+	// Same nominal control height as button/text field at this
+	// density; a taller line/pad still wins.
+	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, sat_add(half_pad, half_pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
 	return nil

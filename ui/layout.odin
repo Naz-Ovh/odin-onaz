@@ -140,10 +140,21 @@ wrap_hints_update :: proc(ctx: ^Context, idx: i32) -> bool {
 	}
 	return changed
 }
-// nominal_h raises a leaf height to the 24 logical px nominal
-// control height (scaled with the frame); taller fonts/lines win.
+// CONTROL_H is the one nominal height (logical px) shared by
+// every single-line control at a density: button, text field,
+// search field, select button and stepper all measure at
+// least this (scaled with the frame); taller lines, pads or
+// an explicit Style height still win.
+CONTROL_H :: 24
+
+// PROGRESS_THICK_DEFAULT is the shipped progress bar thickness
+// in logical px (Progress_Opts.thickness <= 0).
+PROGRESS_THICK_DEFAULT :: 4
+
+// nominal_h raises a leaf height to the nominal control
+// height; taller fonts/lines win.
 nominal_h :: proc(ctx: ^Context, n: ^Node) {
-	h := scale_px(ctx, 24)
+	h := scale_px(ctx, CONTROL_H)
 	if n.pref_h < h {
 		n.pref_h = h
 	}
@@ -272,6 +283,10 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 		n.pref_w = scale_px(ctx, 120)
 		n.min_w = scale_px(ctx, 48)
 		n.pref_h = max(scale_px(ctx, 8), scale_px(ctx, ctx.theme.font_size) / 2)
+		// A thicker bar reserves its thickness so the slot
+		// never clips it (paint clamps to the rect regardless).
+		thick := n.s_cols if n.s_cols > 0 else PROGRESS_THICK_DEFAULT
+		n.pref_h = max(n.pref_h, scale_px(ctx, thick))
 		n.min_h = n.pref_h
 		return nil
 	case .Text_Field:

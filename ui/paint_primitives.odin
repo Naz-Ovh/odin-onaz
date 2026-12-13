@@ -83,7 +83,7 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	paint_border_corners(ctx, rect, corners, border_col, border_col)
 	count := tabs_count_committed(n)
-	active := clamp(n.c_active, 0, max(0, count - 1))
+	active := n.c_active // -1 = no segment active (no raised pill)
 	seg_pad := scale_px(ctx, SEGM_SEG_PAD_X)
 	seg_rad := scale_px(ctx, 7)
 	var_err: Error = nil

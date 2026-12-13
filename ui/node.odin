@@ -96,7 +96,7 @@ Node :: struct {
 	s_style:    Style,
 	c_bordered: bool, // container border on
 	s_bordered: bool,
-	c_cols:     i32, // grid/tabs count; list/table: row count
+	c_cols:     i32, // grid/tabs count; list/table: row count; progress: bar thickness (logical px, 0 = 4)
 	s_cols:     i32,
 	c_gap_x:    i32, // grid h-gap; table: sort_col (-1 = unsorted)
 	s_gap_x:    i32,

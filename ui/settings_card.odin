@@ -76,6 +76,16 @@ settings_row :: proc(ctx: ^Context, id: string, title: string, hint: string, opt
 	if verr != nil {
 		return verr
 	}
+	if hint_is_blank(hint) {
+		// No hint line: set_props fell back to the title as its
+		// name slot, which paint would draw as a second text
+		// line. Clear it so the title centres alone against
+		// the trailing control (paint_settings_row block_h).
+		if len(n.c_name) > 0 {
+			n.prop_changed = true
+		}
+		n.s_name = ""
+	}
 	set_node_style(ctx, n, opts.style)
 	if opts.gap != n.c_gap || opts.pad != n.c_pad {
 		n.prop_changed = true
@@ -86,6 +96,17 @@ settings_row :: proc(ctx: ^Context, id: string, title: string, hint: string, opt
 	n.s_vertical = false
 	n.s_visible = !opts.hidden
 	return push_container(ctx, idx)
+}
+
+// hint_is_blank reports an empty or whitespace-only hint (the
+// " " sentinel callers used before empty meant no hint).
+hint_is_blank :: proc(hint: string) -> bool {
+	for i in 0..<len(hint) {
+		if hint[i] != ' ' && hint[i] != '\t' {
+			return false
+		}
+	}
+	return true
 }
 
 // settings_title_logical is the row title size in logical px.

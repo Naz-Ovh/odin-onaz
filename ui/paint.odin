@@ -331,7 +331,7 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		// to the contrasting ink directly against the fill.
 		// A host focus colour far from the fill is kept.
 		if (n.kind == .Button || n.kind == .Icon_Button) && n.c_primary && !n.c_disabled {
-			band = ctx.theme.accent_text
+			band = primary_ink(ctx, primary_fill_ref(ctx, n))
 		} else if (n.kind == .Button || n.kind == .Icon_Button) && n.c_danger && !n.c_disabled {
 			band = danger_text_of(ctx)
 		} else {

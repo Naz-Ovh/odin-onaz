@@ -70,6 +70,7 @@ Progress_Opts :: struct {
 	a11y_description: string,
 	indeterminate: bool,
 	phase:       f32,
+	thickness:   i32, // bar thickness in logical px; <= 0 = the 4px default
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -369,6 +370,13 @@ progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) 
 	}
 	n.s_prog_indet = opts.indeterminate
 	n.s_phase = ph
+	// Thickness rides the kind-scoped cols slot (see node.odin),
+	// keeping the Node size budget.
+	thick := max(0, opts.thickness)
+	if thick != n.c_cols {
+		n.prop_changed = true
+	}
+	n.s_cols = thick
 	f := clamp(frac, 0, 1)
 	n.s_frac = f
 	if f != n.c_frac {

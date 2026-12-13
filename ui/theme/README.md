@@ -32,7 +32,10 @@ accent preferences and applies overrides after `init`.
   `radius_l`/`window_radius` and the type scale
   `type_title`/`type_row`/`type_muted`/`type_upper` (see
   tokens.odin accessors and `set_accent`).
-  zero means unset and paint falls back to
+  `set_accent` also derives `accent_text` via `on_accent_ink`
+  (white or black, whichever contrasts more against the accent;
+  `contrast_ratio` is the WCAG ratio), so text on an accent
+  fill meets 4.5:1 for opaque accents. Zero means unset and paint falls back to
   `border`/`surface`/`text`. `valid`
   accepts unset optionals and rejects set-but-invalid ones, so
   themes built before them stay valid.

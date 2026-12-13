@@ -210,7 +210,7 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	col := ctx.theme.text
 	if n.c_primary && !n.c_disabled {
-		col = ctx.theme.accent_text
+		col = primary_ink(ctx, primary_fill_ref(ctx, n))
 	}
 	if n.c_danger && !n.c_disabled {
 		col = danger_text_of(ctx)
