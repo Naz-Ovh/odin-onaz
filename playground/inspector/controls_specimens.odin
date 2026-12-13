@@ -237,8 +237,9 @@ on_context_menu_closed :: proc(s: ^State, res: overlay.Result) {
 }
 
 // try_context_menu_right_click opens the menu at a right-button
-// press (button 3; the ui core treats only button 1 as primary)
-// inside the specimen area, anchored at the press point. The
+// press (button 3) inside the specimen area, anchored at the
+// press point; the overlay then accepts the matched
+// right-click release as the choice (see onaz:ui/overlay). The
 // Linux host forwards right-button presses (fixed in T14), so
 // live users reach this path with a right-click; the trigger
 // button remains the keyboard-accessible alternative, and tests

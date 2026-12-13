@@ -8,18 +8,47 @@ Pointer_Move :: struct {
 	x, y, buttons: i32,
 }
 
-// Pointer_Down starts a capture on the hit node.
+// Pointer_Down starts a capture on the hit node. time_ms is a
+// host-supplied monotonic timestamp in milliseconds (0 = the
+// host passes no timestamps; double-click counting then never
+// triggers). button is the host button code (1 = primary,
+// 3 = right on the Linux host; see playground/host).
 Pointer_Down :: struct {
-	x, y:   i32,
-	button: i32,
-	serial: u32,
+	x, y:    i32,
+	button:  i32,
+	serial:  u32,
+	time_ms: u64,
 }
 
-// Pointer_Up ends a capture; inside the pressed node it activates.
+// Pointer_Up ends a capture; inside the pressed node, released
+// with the same button that pressed it, it activates.
 Pointer_Up :: struct {
-	x, y:   i32,
-	button: i32,
-	serial: u32,
+	x, y:    i32,
+	button:  i32,
+	serial:  u32,
+	time_ms: u64,
+}
+
+// Default double-click thresholds (Config overrides them):
+// a repeat press within 400 ms and 4 device px of the previous
+// press on the same node with the same button counts up.
+DEFAULT_DOUBLE_CLICK_MS :: 400
+DEFAULT_DOUBLE_CLICK_DIST :: 4
+
+// within_double_click reports whether a press at (time_ms, x, y)
+// repeats the previous press at (prev_ms, prev_x, prev_y) under
+// the given limits (<= 0 selects the defaults). Overlay and
+// dialog hosts share this math so every surface agrees.
+within_double_click :: proc(prev_ms: u64, prev_x: i32, prev_y: i32, time_ms: u64, x: i32, y: i32, ms_limit: i32, dist_limit: i32) -> bool {
+	ms := ms_limit if ms_limit > 0 else DEFAULT_DOUBLE_CLICK_MS
+	dist := dist_limit if dist_limit > 0 else DEFAULT_DOUBLE_CLICK_DIST
+	if time_ms < prev_ms || time_ms - prev_ms > u64(ms) {
+		return false
+	}
+	dx := i64(x) - i64(prev_x)
+	dy := i64(y) - i64(prev_y)
+	d := i64(dist)
+	return dx * dx + dy * dy <= d * d
 }
 
 // Pointer_Wheel deltas are logical pixels (host-scaled).
@@ -214,6 +243,30 @@ track_ptr :: proc(ctx: ^Context, x: i32, y: i32) {
 	ctx.ptr_x, ctx.ptr_y, ctx.ptr_valid = x, y, true
 }
 
+// compute_clicks folds a Pointer_Down into the click count for
+// the press on node hit: it counts up (1, 2, 3, ...) while
+// presses repeat on the same node with the same button inside
+// the time/distance thresholds, else restarts at 1. Hosts that
+// pass no timestamps (all zero) always read 1.
+compute_clicks :: proc(ctx: ^Context, hit: i32, e: Pointer_Down) -> i32 {
+	clicks: i32 = 1
+	gen := ctx.nodes[hit].generation
+	if ctx.last_click_valid && ctx.last_click_idx == hit && ctx.last_click_gen == gen &&
+	   e.button == ctx.last_click_button && !(e.time_ms == 0 && ctx.last_click_ms == 0) &&
+	   within_double_click(ctx.last_click_ms, ctx.last_click_x, ctx.last_click_y,
+	                       e.time_ms, e.x, e.y, ctx.double_click_ms, ctx.double_click_dist) {
+		clicks = ctx.last_click_count + 1
+	}
+	ctx.last_click_ms = e.time_ms
+	ctx.last_click_x, ctx.last_click_y = e.x, e.y
+	ctx.last_click_button = e.button
+	ctx.last_click_count = clicks
+	ctx.last_click_idx = hit
+	ctx.last_click_gen = gen
+	ctx.last_click_valid = true
+	return clicks
+}
+
 on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 	track_ptr(ctx, e.x, e.y)
 	if ctx.capture_idx >= 0 && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
@@ -277,6 +330,8 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		return false
 	}
 	n := &ctx.nodes[hit]
+	ctx.capture_button = e.button
+	ctx.capture_clicks = compute_clicks(ctx, hit, e)
 	if focusable_kind(n.kind) {
 		set_focus(ctx, hit)
 	}
@@ -290,6 +345,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		if seg := tabs_at_x(ctx, n, e.x); seg >= 0 {
 			start_capture(ctx, hit, false)
 			n.pressed = true
+			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
 			tabs_set_committed(ctx, n, seg)
 			add_damage(ctx, n.c_rect)
 			return true
@@ -363,15 +419,17 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 	if had && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		hit := hit_test(ctx, 0, e.x, e.y)
-		if cap.kind == .File_Picker && hit == ctx.capture_idx {
+		if cap.kind == .File_Picker && hit == ctx.capture_idx && e.button == ctx.capture_button {
+			set_pending_click(cap, e.button, ctx.capture_clicks)
 			if len(cap.c_text) > 0 && rect_contains(fp_clear_rect(ctx, cap), e.x, e.y) {
 				cap.pending_text = true // picker: clear strip
 			} else {
 				cap.pending_act = true // picker: browse elsewhere
 			}
 		}
-		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
+		if !ctx.cap_thumb && e.button == ctx.capture_button && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
 		   hit == ctx.capture_idx && !(cap.kind == .Button && cap.c_value) {
+			set_pending_click(cap, e.button, ctx.capture_clicks)
 			cap.pending_act = true
 		}
 		cap.pressed = false
@@ -468,6 +526,8 @@ clear_capture :: proc(ctx: ^Context) {
 	ctx.capture_gen = 0
 	ctx.cap_thumb = false
 	ctx.drag_col = -1
+	ctx.capture_button = 0
+	ctx.capture_clicks = 0
 }
 
 on_key :: proc(ctx: ^Context, e: Key) -> bool {
@@ -492,6 +552,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return tabs_key(ctx, n, e)
 		}
 		if e.down && n.kind == .List {
+			set_pending_click(n, 0, 1)
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true
@@ -500,11 +561,13 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return true // loading: Enter/Space cannot submit
 		}
 		if e.down && n.kind == .File_Picker {
+			set_pending_click(n, 0, 1)
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true
 		}
 		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button) {
+			set_pending_click(n, 0, 1)
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true

@@ -152,6 +152,7 @@ tabs_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	if count <= 0 {
 		return false
 	}
+	set_pending_click(n, 0, 1)
 	cur := clamp(n.c_active, 0, count - 1)
 	switch e.code {
 	case .Right:

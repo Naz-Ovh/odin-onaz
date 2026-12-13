@@ -66,10 +66,16 @@ Config :: struct {
 // confirm/activate path (vs Escape, outside click, focus loss,
 // Cancel). index is the activated item for Dropdown/Select and
 // -1 for Popover/Popup and for every non-closing result.
+// button/clicks describe the closing press (1 primary, 3 right;
+// 0 for keyboard/focus-loss closings with clicks 1) and its
+// click count, so a right-click release selecting a menu item
+// is distinguishable from a primary click.
 Result :: struct {
 	closed:   bool,
 	accepted: bool,
 	index:    int,
+	button:   i32,
+	clicks:   i32,
 }
 
 // MAX_VISIBLE_ROWS bounds menu height; longer lists scroll with
@@ -112,6 +118,14 @@ State :: struct {
 	focus_act:   int,
 	arm:         Arm,
 	arm_index:   int,
+	arm_button:  i32,
+	arm_clicks:  i32,
+	last_ms:     u64,
+	last_x:      i32,
+	last_y:      i32,
+	last_button: i32,
+	last_count:  i32,
+	last_valid:  bool,
 	ptr_x:       i32,
 	ptr_y:       i32,
 	ptr_valid:   bool,
@@ -164,6 +178,8 @@ close :: proc(s: ^State) {
 	}
 	s.open = false
 	s.arm = .None
+	s.arm_button = 0
+	s.arm_clicks = 0
 }
 
 // is_open reports whether s is currently open.
@@ -379,19 +395,46 @@ action_count :: proc(s: ^State) -> int {
 }
 
 // finish closes s and builds the one-shot closing result.
-finish :: proc(s: ^State, accepted: bool, index: int) -> Result {
+finish :: proc(s: ^State, accepted: bool, index: int, button: i32, clicks: i32) -> Result {
 	s.open = false
 	s.arm = .None
-	return Result{closed = true, accepted = accepted, index = index}
+	s.arm_button = 0
+	s.arm_clicks = 0
+	return Result{closed = true, accepted = accepted, index = index, button = button, clicks = clicks}
 }
 
-activate_action :: proc(s: ^State, act: int) -> Result {
+activate_action :: proc(s: ^State, act: int, button: i32, clicks: i32) -> Result {
 	// Popover action 0 is its dismiss action (accepted); Popup
 	// action 0 is Cancel, action 1 is Confirm.
 	if s.kind == .Popup && act == 0 {
-		return finish(s, false, -1)
+		return finish(s, false, -1, button, clicks)
 	}
-	return finish(s, true, -1)
+	return finish(s, true, -1, button, clicks)
+}
+
+// is_menu_button reports whether a pointer button may arm and
+// activate a menu row or action (primary 1, right 3 — desktop
+// menus accept a matched right-click release as a choice).
+is_menu_button :: proc(button: i32) -> bool {
+	return button == 1 || button == 3
+}
+
+// compute_clicks folds a press into the click count, mirroring
+// the ui core: counts up on the same button within the default
+// double-click time/distance (ui.within_double_click), else 1.
+// Hosts passing no timestamps (all zero) always read 1.
+compute_clicks :: proc(s: ^State, e: ui.Pointer_Down) -> i32 {
+	clicks: i32 = 1
+	if s.last_valid && e.button == s.last_button && !(e.time_ms == 0 && s.last_ms == 0) &&
+	   ui.within_double_click(s.last_ms, s.last_x, s.last_y, e.time_ms, e.x, e.y, 0, 0) {
+		clicks = s.last_count + 1
+	}
+	s.last_ms = e.time_ms
+	s.last_x, s.last_y = e.x, e.y
+	s.last_button = e.button
+	s.last_count = clicks
+	s.last_valid = true
+	return clicks
 }
 
 advance :: proc(s: ^State, dir: int) {
@@ -422,8 +465,8 @@ no_result :: proc() -> Result {
 
 // input consumes one event while open and mutates s. Every event
 // is consumed (nothing clicks through to base widgets): outside
-// Pointer_Down dismisses, matched primary down/up on the same
-// row or button activates, pointer leave (move off-surface then
+// Pointer_Down dismisses, matched primary-or-right down/up on
+// the same row or button activates, pointer leave (move off-surface then
 // Cancel) only disarms and clears hover, Escape and window
 // focus loss dismiss unaccepted, Tab/arrows/Home/End
 // navigate, Enter/Space activate. Returns the closing result
@@ -453,7 +496,7 @@ input :: proc(s: ^State, ev: ui.Event) -> Result {
 		}
 	case ui.Window_Focus:
 		if !e.gained {
-			return finish(s, false, -1)
+			return finish(s, false, -1, 0, 1)
 		}
 	case ui.Cancel:
 		// Host lost-grab/pointer-leave signal (Linux sends
@@ -482,52 +525,59 @@ input_pointer_move :: proc(s: ^State, e: ui.Pointer_Move) {
 
 input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> (Result, bool) {
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
-	if e.button != 1 || !s.geom_valid {
+	if !is_menu_button(e.button) || !s.geom_valid {
 		return no_result(), false
 	}
+	clicks := compute_clicks(s, e)
 	if is_list_kind(s.kind) {
 		idx := item_at(s, e.x, e.y)
 		if idx >= 0 {
 			s.arm, s.arm_index = .Item, idx
+			s.arm_button, s.arm_clicks = e.button, clicks
 			s.highlight = idx
 			ensure_visible(s)
 		} else if point_in(s.bounds_rect, e.x, e.y) {
 			s.arm = .None // panel but no row: consume, stay open
+			s.arm_button, s.arm_clicks = 0, 0
 		} else {
-			return finish(s, false, -1), true // outside click dismisses
+			return finish(s, false, -1, e.button, clicks), true // outside click dismisses
 		}
 	} else {
 		act := action_at(s, e.x, e.y)
 		if act >= 0 {
 			s.arm, s.arm_index = .Action, act
+			s.arm_button, s.arm_clicks = e.button, clicks
 			s.focus_act = act
 		} else if point_in(s.bounds_rect, e.x, e.y) {
 			s.arm = .None
+			s.arm_button, s.arm_clicks = 0, 0
 		} else {
-			return finish(s, false, -1), true
+			return finish(s, false, -1, e.button, clicks), true
 		}
 	}
 	return no_result(), false
 }
 
 input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> (Result, bool) {
-	if e.button != 1 {
-		return no_result(), false // only the matching primary release activates
-	}
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if s.arm == .None || e.button != s.arm_button {
+		return no_result(), false // only the matching release activates
+	}
 	if s.arm == .Item {
 		idx := item_at(s, e.x, e.y)
-		armed := s.arm_index
+		armed, btn, clicks := s.arm_index, s.arm_button, s.arm_clicks
 		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 		if idx >= 0 && idx == armed {
-			return finish(s, true, idx), true
+			return finish(s, true, idx, btn, clicks), true
 		}
 	} else if s.arm == .Action {
 		act := action_at(s, e.x, e.y)
-		armed := s.arm_index
+		armed, btn, clicks := s.arm_index, s.arm_button, s.arm_clicks
 		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 		if act >= 0 && act == armed {
-			return activate_action(s, act), true
+			return activate_action(s, act, btn, clicks), true
 		}
 	}
 	return no_result(), false
@@ -562,7 +612,7 @@ input_pointer_wheel :: proc(s: ^State, e: ui.Pointer_Wheel) {
 handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 	switch e.code {
 	case .Escape:
-		return finish(s, false, -1), true
+		return finish(s, false, -1, 0, 1), true
 	case .Tab:
 		advance(s, -1 if e.shift else 1)
 	case .Down:
@@ -594,10 +644,10 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 	case .Enter, .Space:
 		if is_list_kind(s.kind) {
 			if s.highlight >= 0 && item_selectable(s, s.highlight) {
-				return finish(s, true, s.highlight), true
+				return finish(s, true, s.highlight, 0, 1), true
 			}
 		} else {
-			return activate_action(s, s.focus_act), true
+			return activate_action(s, s.focus_act, 0, 1), true
 		}
 	case .None, .Backspace, .Delete, .A, .C, .X, .V:
 	}

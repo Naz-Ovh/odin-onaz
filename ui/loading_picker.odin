@@ -71,6 +71,9 @@ File_Picker_Result :: struct {
 	cleared:        bool,
 	dropped:        bool,
 	dropped_path:   string,
+	// Press behind browse_clicked/cleared (see List_Result).
+	button:         i32,
+	clicks:         i32,
 }
 
 loading_kind_from_int :: proc(v: i32) -> Loading_Kind {
@@ -406,9 +409,11 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 	enabled := !opts.disabled && !opts.hidden && !n.staged_new
 	if enabled && n.pending_act {
 		res.browse_clicked = true
+		res.button, res.clicks = pending_click(n)
 	}
 	if enabled && n.pending_text && len(selected_path) > 0 {
 		res.cleared = true
+		res.button, res.clicks = pending_click(n)
 	}
 	if enabled && n.pending_tab_set {
 		raw := slice_string(committed_half(ctx), int(n.c_gap_x), int(n.c_gap_y))

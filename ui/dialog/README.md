@@ -51,12 +51,14 @@ footer, around a caller-filled content rect. No OS code, no
   last laid-out rects (zero when closed/undrawn). Layout tolerates
   a nil text iface (theme-font fallback metrics); draw_frame
   requires one.
-- `input(s, ev) -> Result{handled, closed, action}` with
+- `input(s, ev) -> Result{handled, closed, action, button, clicks}` with
   `Action{None, Primary, Secondary, Close, Escape, Backdrop}`:
   Escape closes (`.Escape`); a backdrop Pointer_Down closes
   (`.Backdrop`) only when `modal && dismiss_on_backdrop`;
-  `×`/footer buttons activate on a matched primary down/up pair
-  on the same target. `closed` fires exactly once. When modal,
+  `×`/footer buttons activate on a matched primary-or-right
+  down/up pair on the same target (`button`/`clicks` on the
+  closing result name that press; 0/1 for keyboard). `closed`
+  fires exactly once. When modal,
   every pointer/wheel event outside content is consumed (no
   click-through); events inside content return `handled=false`
   for forwarding to inner widgets. Modeless dialogs consume only
@@ -65,7 +67,12 @@ footer, around a caller-filled content rect. No OS code, no
   Enter/Space activate the focused button; other keys, key
   releases, `Text_Input` and `Cancel` are never consumed, so
   inner widgets keep their input. `cursor_kind(s)` is Pointer
-  over `×`/footer buttons, else Default.
+  over `×`/footer buttons, else Default. Optional
+  `bind_context(s, ctx, root)` ties the dialog to a `ui.Context`
+  subtree (root from `ui.handle_of_id`): opening a modal dialog
+  then traps Tab inside that subtree (`ui.push_modal`) and
+  closing restores the pre-dialog focus; unbound dialogs behave
+  exactly as before.
 - Painting is flat Precision Compact: surface panel, 1px border
   with darker bottom tone, 2px theme radius, crisp header/footer
   rules, subtle hover/press fills, centred 2px focus ring.

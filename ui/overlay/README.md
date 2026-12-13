@@ -59,9 +59,12 @@ package is imported only by hosts that use it.
 - `State{}` zero value is a valid closed state.
   `open(s, cfg)` resets/starts; `close(s)` dismisses silently;
   `is_open(s)` reports state. All procs are nil-safe.
-- `input(s, ev) -> Result{closed, accepted, index}` consumes
+- `input(s, ev) -> Result{closed, accepted, index, button, clicks}` consumes
   every event while open (nothing clicks through): matched
-  primary down/up on the same row/button activates; an outside
+  primary-or-right down/up on the same row/button activates
+  (desktop menus accept a right-click release as a choice);
+  `button`/`clicks` on the closing result name that press
+  (0/1 for keyboard closings); an outside
   Pointer_Down dismisses unaccepted; Escape and window focus
   loss dismiss unaccepted; pointer leave (move off-surface,
   then `ui.Cancel`) only clears the armed press and hover;

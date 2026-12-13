@@ -96,6 +96,16 @@ send_up :: proc(r: ^Rig, x: i32, y: i32) -> Result {
 	return input(&r.st, ui.Event(ui.Pointer_Up{x = x, y = y, button = 1, serial = 1}))
 }
 
+// send_down_btn / send_up_btn script a specific pointer button
+// (1 primary, 3 right) with a host timestamp.
+send_down_btn :: proc(r: ^Rig, x: i32, y: i32, button: i32, time_ms: u64) -> Result {
+	return input(&r.st, ui.Event(ui.Pointer_Down{x = x, y = y, button = button, serial = 1, time_ms = time_ms}))
+}
+
+send_up_btn :: proc(r: ^Rig, x: i32, y: i32, button: i32, time_ms: u64) -> Result {
+	return input(&r.st, ui.Event(ui.Pointer_Up{x = x, y = y, button = button, serial = 1, time_ms = time_ms}))
+}
+
 // Local replica of canvas premultiplied-over for single-blend
 // pixel expectations.
 div255 :: proc(x: u32) -> u32 {

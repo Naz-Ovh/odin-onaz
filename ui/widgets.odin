@@ -122,18 +122,39 @@ label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> 
 	return nil
 }
 
+// Button_Result is button_ex's return bundle: clicked is the
+// provisional activation (pending flag clears only at a
+// successful commit, like button); button is the pointer
+// button that activated it (1 primary, 3 right; 0 for
+// Enter/Space) and clicks the click count (1 single, 2
+// double). Both are 0 when clicked is false.
+Button_Result :: struct {
+	clicked: bool,
+	button:  i32,
+	clicks:  i32,
+}
+
 // button returns a provisional clicked=true after an activating
 // release; the pending flag clears only at a successful commit.
 @(require_results)
 button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (bool, Error) {
+	res, err := button_ex(ctx, id, text, opts)
+	return res.clicked, err
+}
+
+// button_ex is button plus the activating button and click
+// count, so apps can tell a primary click from a right-click
+// or a double-click. button keeps its exact old behaviour.
+@(require_results)
+button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (Button_Result, Error) {
 	idx, err := resolve(ctx, id, .Button)
 	if err != nil {
-		return false, err
+		return {}, err
 	}
 	n := &ctx.nodes[idx]
 	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
-		return false, verr
+		return {}, verr
 	}
 	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Danger) != n.c_danger ||
 	   (opts.kind == .Ghost) != n.c_ghost {
@@ -163,15 +184,66 @@ button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -
 	if len(opts.loading_label) > 0 {
 		packed_ll, llerr := pack_string(ctx, opts.loading_label)
 		if llerr != nil {
-			return false, latch(ctx, llerr)
+			return {}, latch(ctx, llerr)
 		}
 		if packed_ll != n.c_ph {
 			n.prop_changed = true
 		}
 		n.s_ph = packed_ll
 	}
-	clicked := n.pending_act && !opts.disabled && !opts.hidden && !opts.loading
-	return clicked, nil
+	res := Button_Result{clicked = n.pending_act && !opts.disabled && !opts.hidden && !opts.loading}
+	if res.clicked {
+		res.button, res.clicks = pending_click(n)
+	}
+	return res, nil
+}
+
+// activation_of reports the activating button and click count
+// pending for the widget built under the given id in the
+// current container this frame (button 1 primary, 3 right,
+// 0 for Enter/Space; clicks 1 single, 2 double). It is the
+// any-widget companion to button_ex/List_Result: call it right
+// after the widget proc in the same build. ok is false when no
+// activation is pending for that widget.
+activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, ok: bool) {
+	if ctx == nil || !ctx.initialized || !ctx.in_frame || ctx.stack_len < 1 || len(id) == 0 {
+		return 0, 0, false
+	}
+	parent := &ctx.nodes[stack_parent(ctx)]
+	idx: i32 = -1
+	for c := parent.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if ctx.nodes[c].s_id == id {
+			idx = c
+			break
+		}
+	}
+	if idx < 0 {
+		for c := parent.c_first; c >= 0; c = ctx.nodes[c].c_next {
+			if ctx.nodes[c].c_id == id {
+				idx = c
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return 0, 0, false
+	}
+	n := &ctx.nodes[idx]
+	pending := false
+	switch n.kind {
+	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button:
+		pending = n.pending_act
+	case .File_Picker:
+		pending = n.pending_act || n.pending_text
+	case .List, .Table, .Tabs:
+		pending = n.pending_act || n.pending_tab_set
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane:
+	}
+	if !pending {
+		return 0, 0, false
+	}
+	button, clicks = pending_click(n)
+	return button, clicks, true
 }
 
 // checkbox returns the provisional value (toggled when an activation

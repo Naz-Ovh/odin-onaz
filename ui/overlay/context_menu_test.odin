@@ -258,3 +258,36 @@ test_rich_select_checkmark :: proc(t: ^testing.T) {
 	res := send_key(r, .Enter)
 	testing.expect(t, res.closed && res.accepted && res.index == 4, "rich Select returns new menu_items index")
 }
+
+@(test)
+test_context_menu_right_click_selects :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	cfg := rich_cfg(.Context_Menu, 0)
+	cfg.anchor = {60, 50, 0, 0}
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	x3, y3 := rich_row_center(r, 3)
+	// Matched right-button down/up selects, like a desktop menu.
+	_ = send_down_btn(r, x3, y3, 3, 1000)
+	res := send_up_btn(r, x3, y3, 3, 1010)
+	testing.expect(t, res.closed && res.accepted && res.index == 3, "right-click release selects Gamma")
+	testing.expect(t, res.button == 3 && res.clicks == 1, "result reports the right button, one click")
+	// A mismatched release (right down, primary up) never selects.
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	_ = send_down_btn(r, x3, y3, 3, 2000)
+	res = send_up_btn(r, x3, y3, 1, 2010)
+	testing.expect(t, !res.closed && is_open(&r.st), "mismatched release does not select")
+	// The matching primary pair still selects afterwards.
+	_ = send_down_btn(r, x3, y3, 1, 2100)
+	res = send_up_btn(r, x3, y3, 1, 2110)
+	testing.expect(t, res.closed && res.accepted && res.index == 3 && res.button == 1, "primary click still selects")
+	// Dropdowns accept the right release too.
+	open(&r.st, rich_cfg(.Dropdown, 0))
+	_ = draw_cfg(r, rich_cfg(.Dropdown, 0))
+	x0, y0 := rich_row_center(r, 0)
+	_ = send_down_btn(r, x0, y0, 3, 3000)
+	res = send_up_btn(r, x0, y0, 3, 3010)
+	testing.expect(t, res.closed && res.accepted && res.index == 0 && res.button == 3, "dropdown right-click selects Alpha")
+}

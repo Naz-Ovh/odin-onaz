@@ -190,6 +190,29 @@ T29 loading/file-picker (exact): `spinner(ctx, id, phase, opts)` paints one of `
 
 T30 text_area (exact): `text_area(ctx, id, value, opts)` returns `(out, changed, err)` with the same staged/committed semantics as `text_field` (a pending dispatch edit wins over the passed value until a commit acknowledges it, and `changed` reports it for that frame). `opts.rows <= 0` means 4 visible lines (the preferred height); lines are explicit `\n` splits, `Enter` inserts `\n`, long lines clip horizontally (no horizontal scroll), and excess lines scroll vertically via the wheel, the slim 6px scrollbar (thumb drag / track page in the 12px hit lane) and auto-scroll to the caret. Editing: Left/Right by cluster (Ctrl by word), Up/Down by line preserving the goal column (Up on the first line lands at its start, Down on the last at its end), Home/End at the current line's bounds, Shift extends the selection across lines, Ctrl+A selects all, Ctrl+Backspace/Delete delete words, Ctrl+C/X/V go through `Config.clipboard` preserving newlines, and click/drag places the caret and selection on any line. `read_only` is focusable, selectable and copyable but not editable; `invalid` paints the crisp `danger_border`; `disabled` is neither focusable nor hit (Default cursor; enabled areas report `Text`); an empty value paints the (possibly multi-line) `placeholder` muted. Node storage reuses kind-scoped fields, so `size_of(ui.Node)` is unchanged.
 
+Pointer buttons and click counts (exact): every pointer
+button reaches widgets — a press captures with its host button
+code (1 primary, 3 right on the Linux host) and only a release
+with the same button activates. `Pointer_Down`/`Pointer_Up`
+carry a host `time_ms` (the core never reads an OS clock; all
+zero means no timestamps); the core counts repeat presses on
+the same node with the same button inside `Config.double_click_ms`
+/ `double_click_dist` (defaults 400 ms / 4 device px,
+`ui.DEFAULT_DOUBLE_CLICK_MS`/`DEFAULT_DOUBLE_CLICK_DIST`) as
+clicks 1, 2, 3... `button_ex` returns `Button_Result{clicked,
+button, clicks}` while `button` keeps its exact old `(bool,
+Error)` shape; for any other widget call `activation_of(ctx,
+id)` right after its proc in the same build. `List_Result` /
+`Table_Result` / `File_Picker_Result` gain `button`/`clicks`
+fields the same way (0 for Enter/Space and arrows, clicks 1).
+Modal focus traps (exact): `push_modal(ctx, root)` (root from
+`handle_of_id`) saves the current focus and traps Tab /
+Shift+Tab plus pointer focus inside root's subtree until
+`pop_modal` restores the saved widget (cleared if it is gone);
+`modal_depth` reports nesting (max 8) and `focused_handle`
+reads the current focus. `onaz:ui/dialog` `bind_context`
+wires this to a modal dialog's content subtree.
+
 `button` opts gain `rounding`: `.Default` (zero value; theme
 radius, so existing callers are unchanged), `.Full` (pill,
 radius = height/2) or `.Custom` (independent per-corner

@@ -130,6 +130,11 @@ Config :: struct {
 	theme:     ^theme.Theme,
 	text:      Text_Iface,
 	clipboard: Clipboard_Iface,
+	// Double-click thresholds, in host milliseconds and device
+	// pixels: a value <= 0 uses DEFAULT_DOUBLE_CLICK_MS /
+	// DEFAULT_DOUBLE_CLICK_DIST (400 ms / 4 px).
+	double_click_ms:   i32,
+	double_click_dist: i32,
 }
 
 MAX_DEPTH :: 128
@@ -186,6 +191,26 @@ Context :: struct {
 	drag_col:       i32, // table divider drag column, -1 = none
 	drag_col_x:     i32, // table divider grab x (device px)
 	drag_col_w:     i32, // table divider grab width (device px)
+	// Pointer-button / click-count tracking (dispatch-owned).
+	// Hosts pass time_ms on Pointer_Down/Up; the core never
+	// reads an OS clock. capture_* describe the press that
+	// holds capture; last_click_* is the previous press the
+	// double-click comparison runs against.
+	capture_button:    i32,
+	capture_clicks:    i32,
+	last_click_ms:     u64,
+	last_click_x:      i32,
+	last_click_y:      i32,
+	last_click_button: i32,
+	last_click_count:  i32,
+	last_click_idx:    i32,
+	last_click_gen:    u32,
+	last_click_valid:  bool,
+	double_click_ms:   i32, // resolved at init (Config, else default)
+	double_click_dist: i32,
+	// Modal focus-trap stack (focus.odin): push_modal/pop_modal.
+	modal_frames:  [MODAL_MAX]Modal_Frame,
+	modal_depth_n: int,
 	needs_ack:   bool,
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,
@@ -310,6 +335,9 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.capture_idx = -1
 	ctx.hover_idx = -1
 	ctx.drag_col = -1
+	ctx.last_click_idx = -1
+	ctx.double_click_ms = cfg.double_click_ms if cfg.double_click_ms > 0 else DEFAULT_DOUBLE_CLICK_MS
+	ctx.double_click_dist = cfg.double_click_dist if cfg.double_click_dist > 0 else DEFAULT_DOUBLE_CLICK_DIST
 	init_slab(ctx)
 	ctx.initialized = true
 	return nil
@@ -327,14 +355,17 @@ context_reset :: proc(ctx: ^Context) {
 	th, tx := ctx.theme, ctx.text
 	cb := ctx.clipboard
 	dmg_store := ctx.dmg_store
+	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
 	ctx.clipboard = cb
 	ctx.dmg_store = dmg_store
+	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
 	ctx.half_a = true
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
 	ctx.drag_col = -1
+	ctx.last_click_idx = -1
 	init_slab(ctx)
 }
 

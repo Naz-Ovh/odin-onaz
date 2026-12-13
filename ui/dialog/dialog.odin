@@ -69,10 +69,14 @@ Action :: enum {
 // (events inside the content rect return handled=false for the
 // caller to forward). closed is true exactly once, on the event
 // that closes the dialog, with action naming the cause.
+// button/clicks describe the closing press (1 primary, 3 right;
+// 0 for keyboard closings with clicks 1) and its click count.
 Result :: struct {
 	handled: bool,
 	closed:  bool,
 	action:  Action,
+	button:  i32,
+	clicks:  i32,
 }
 
 @(private)
@@ -104,27 +108,82 @@ State :: struct {
 	ptr_valid:   bool,
 	arm:         Target,
 	focus:       Target,
+	arm_button:  i32,
+	arm_clicks:  i32,
+	last_ms:     u64,
+	last_x:      i32,
+	last_y:      i32,
+	last_button: i32,
+	last_count:  i32,
+	last_valid:  bool,
+	// Optional ui.Context binding (bind_context): while a
+	// modal dialog is open, keyboard focus is trapped inside
+	// the bound subtree and restored on close.
+	ctx:         ^ui.Context,
+	root:        ui.Node_Handle,
+	bound:       bool,
+	pushed:      bool,
 }
 
 // open resets s for cfg and marks it open. Keyboard focus starts
 // on the primary button, else secondary, else the close button.
+// A bound modal dialog (see bind_context) pushes its focus
+// trap here; re-opening first pops any previous trap.
 open :: proc(s: ^State, cfg: Config) {
 	if s == nil {
 		return
 	}
+	if s.pushed {
+		ui.pop_modal(s.ctx)
+	}
+	bctx, broot, bbound := s.ctx, s.root, s.bound
 	s^ = State{open_flag = true, cfg = cfg}
+	s.ctx, s.root, s.bound = bctx, broot, bbound
 	s.focus = default_focus(cfg)
+	if s.bound && cfg.modal {
+		s.pushed = ui.push_modal(s.ctx, s.root)
+	}
 }
 
-// close dismisses s without a result. Safe on nil/closed state.
+// close dismisses s without a result, popping the focus trap
+// (and restoring the pre-dialog focus) when one is active.
+// Safe on nil/closed state.
 close :: proc(s: ^State) {
 	if s == nil {
 		return
 	}
+	if s.pushed {
+		ui.pop_modal(s.ctx)
+		s.pushed = false
+	}
 	s.open_flag = false
 	s.arm = .None
+	s.arm_button = 0
+	s.arm_clicks = 0
 	s.focus = .None
 	s.ptr_valid = false
+}
+
+// bind_context ties s to a ui.Context subtree root (typically
+// the handle of the container holding the dialog content
+// widgets, from ui.handle_of_id). While a modal dialog is
+// open, Tab/Shift+Tab in that context cycle only inside the
+// subtree; closing the dialog restores the focus saved at
+// open. Binding survives open(); rebinding pops any active
+// trap first. A stale root simply never pushes (the dialog's
+// own footer focus still works). Nil-safe.
+bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle) {
+	if s == nil {
+		return
+	}
+	if s.pushed {
+		ui.pop_modal(s.ctx)
+		s.pushed = false
+	}
+	s.ctx, s.root, s.bound = ctx, root, ctx != nil
+	if s.bound && s.open_flag && s.cfg.modal {
+		s.pushed = ui.push_modal(s.ctx, s.root)
+	}
 }
 
 // is_open reports whether s is currently open.
@@ -226,9 +285,31 @@ button_at :: proc(s: ^State, x: i32, y: i32) -> Target {
 }
 
 // finish closes s and builds the one-shot closing result.
-finish :: proc(s: ^State, act: Action) -> Result {
+finish :: proc(s: ^State, act: Action, button: i32, clicks: i32) -> Result {
 	close(s)
-	return Result{handled = true, closed = true, action = act}
+	return Result{handled = true, closed = true, action = act, button = button, clicks = clicks}
+}
+
+// is_menu_button reports whether a pointer button may arm and
+// activate a dialog button (primary 1, right 3).
+is_menu_button :: proc(button: i32) -> bool {
+	return button == 1 || button == 3
+}
+
+// compute_clicks folds a press into the click count, mirroring
+// the ui core (ui.within_double_click, default thresholds).
+compute_clicks :: proc(s: ^State, e: ui.Pointer_Down) -> i32 {
+	clicks: i32 = 1
+	if s.last_valid && e.button == s.last_button && !(e.time_ms == 0 && s.last_ms == 0) &&
+	   ui.within_double_click(s.last_ms, s.last_x, s.last_y, e.time_ms, e.x, e.y, 0, 0) {
+		clicks = s.last_count + 1
+	}
+	s.last_ms = e.time_ms
+	s.last_x, s.last_y = e.x, e.y
+	s.last_button = e.button
+	s.last_count = clicks
+	s.last_valid = true
+	return clicks
 }
 
 in_content :: proc(s: ^State, x: i32, y: i32) -> bool {
@@ -274,8 +355,10 @@ advance_focus :: proc(s: ^State, dir: int) -> bool {
 // input consumes one event while open and mutates s. Escape
 // closes with .Escape; backdrop Pointer_Down outside the panel
 // closes with .Backdrop when modal && dismiss_on_backdrop; the
-// close/footer buttons activate on a matched primary down/up
-// pair on the same target (.Close/.Primary/.Secondary). When
+// close/footer buttons activate on a matched primary-or-right
+// down/up pair on the same target (.Close/.Primary/.Secondary).
+// A bound ui.Context (bind_context) traps Tab inside its
+// subtree while modal is open. When
 // modal every event outside content is consumed; events inside
 // content return handled=false so the caller forwards them to
 // its inner widgets. Modeless events outside the panel are not
@@ -325,25 +408,29 @@ input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> Result {
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
 	if in_content(s, e.x, e.y) {
 		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 		return {}
 	}
-	if e.button != 1 {
+	if !is_menu_button(e.button) {
 		return Result{handled = consumed_at(s, e.x, e.y)}
 	}
+	clicks := compute_clicks(s, e)
 	if !s.geom_valid {
 		return Result{handled = s.cfg.modal}
 	}
 	if !point_in(s.bounds_rect, e.x, e.y) {
 		if s.cfg.modal && s.cfg.dismiss_on_backdrop {
-			return finish(s, .Backdrop)
+			return finish(s, .Backdrop, e.button, clicks)
 		}
 		return Result{handled = s.cfg.modal}
 	}
 	if tgt := button_at(s, e.x, e.y); tgt != .None {
 		s.arm = tgt
+		s.arm_button, s.arm_clicks = e.button, clicks
 		s.focus = tgt
 	} else {
 		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 	}
 	return Result{handled = true}
 }
@@ -352,15 +439,17 @@ input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> Result {
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
 	if in_content(s, e.x, e.y) {
 		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 		return {}
 	}
-	if e.button != 1 {
+	if !is_menu_button(e.button) || s.arm == .None || e.button != s.arm_button {
 		return Result{handled = consumed_at(s, e.x, e.y)}
 	}
-	armed := s.arm
+	armed, btn, clicks := s.arm, s.arm_button, s.arm_clicks
 	s.arm = .None
-	if armed != .None && s.geom_valid && button_at(s, e.x, e.y) == armed {
-		return finish(s, action_of(armed))
+	s.arm_button, s.arm_clicks = 0, 0
+	if s.geom_valid && button_at(s, e.x, e.y) == armed {
+		return finish(s, action_of(armed), btn, clicks)
 	}
 	return Result{handled = consumed_at(s, e.x, e.y)}
 }
@@ -371,14 +460,14 @@ input_key :: proc(s: ^State, e: ui.Key) -> Result {
 	}
 	switch e.code {
 	case .Escape:
-		return finish(s, .Escape)
+		return finish(s, .Escape, 0, 1)
 	case .Tab:
 		if advance_focus(s, -1 if e.shift else 1) {
 			return Result{handled = true}
 		}
 	case .Enter, .Space:
 		if s.focus != .None && target_available(s.cfg, s.focus) {
-			return finish(s, action_of(s.focus))
+			return finish(s, action_of(s.focus), 0, 1)
 		}
 	case .None, .Backspace, .Delete, .Left, .Right, .Up, .Down, .Home, .End, .A, .C, .X, .V:
 	}

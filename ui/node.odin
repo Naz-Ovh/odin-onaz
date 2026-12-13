@@ -165,6 +165,8 @@ Node :: struct {
 	pending_slider: bool, // slider dispatch value awaiting a committed build
 	pending_tab: i32,
 	pending_tab_set: bool,
+	pending_button:  i8, // activating pointer button (set_pending_click)
+	pending_clicks:  u8, // click count of that activation
 	pending_ratio_val: f32,
 	pending_ratio: bool,
 	pending_sort_set:  bool, // table dispatch sort (values in c_gap_x/c_value)
@@ -257,6 +259,41 @@ handle_of :: proc(ctx: ^Context, idx: i32) -> Node_Handle {
 		return {}
 	}
 	return {u32(idx), ctx.nodes[idx].generation}
+}
+
+// handle_of_id returns the handle of the first committed node
+// with c_id == id, or the zero handle when none is committed.
+// Hosts use it to name a subtree root (e.g. a modal dialog's
+// content container) for push_modal.
+handle_of_id :: proc(ctx: ^Context, id: string) -> Node_Handle {
+	if ctx == nil || !ctx.initialized || len(id) == 0 {
+		return {}
+	}
+	for i in 1..<len(ctx.nodes) {
+		n := &ctx.nodes[i]
+		if n.used && !n.staged_new && n.c_id == id {
+			return handle_of(ctx, i32(i))
+		}
+	}
+	return {}
+}
+
+// set_pending_click records the activating pointer button and
+// click count (1 = single, 2 = double) on n, read back by the
+// widget procs while the matching pending flag is live. The
+// pair lives in the dedicated pending_button/pending_clicks
+// fields (they sit in the struct padding after
+// pending_tab_set, so size_of(Node) does not grow); values
+// saturate to the field ranges. Only activatable kinds
+// (button-like, list/table, tabs, file picker) carry it.
+set_pending_click :: proc(n: ^Node, button: i32, clicks: i32) {
+	n.pending_button = i8(clamp(button, i32(min(i8)), i32(max(i8))))
+	n.pending_clicks = u8(clamp(clicks, 0, i32(max(u8))))
+}
+
+// pending_click reads back set_pending_click's pair.
+pending_click :: proc(n: ^Node) -> (button: i32, clicks: i32) {
+	return i32(n.pending_button), i32(n.pending_clicks)
 }
 
 // pack_bytes copies bytes into the staging half; returns its offset.

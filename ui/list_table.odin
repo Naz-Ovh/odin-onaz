@@ -27,10 +27,16 @@ List_Opts :: struct {
 
 // List_Result: selected is -1 when row_count is 0; activated
 // fires once per committed Enter/Space press while focused.
+// button/clicks describe the press behind this frame's
+// selection/activation (1 primary, 3 right, 0 keyboard) and
+// its click count (1 single, 2 double); both 0 when neither
+// a selection nor an activation is pending.
 List_Result :: struct {
 	selected:  int,
 	changed:   bool,
 	activated: bool,
+	button:    i32,
+	clicks:    i32,
 }
 
 Table_Align :: enum {
@@ -75,6 +81,9 @@ Table_Result :: struct {
 	sort_changed: bool,
 	col_resized:  int,
 	new_col_width: i32,
+	// Press behind this frame's selection/sort (see List_Result).
+	button:       i32,
+	clicks:       i32,
 }
 
 LT_DEFAULT_ROW_H :: 24
@@ -218,6 +227,9 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	res.selected = int(eff)
 	res.changed = pending_wins && rows > 0 && eff != passed
 	res.activated = n.pending_act && !opts.disabled && !opts.hidden
+	if res.activated || pending_wins {
+		res.button, res.clicks = pending_click(n)
+	}
 	n.s_active = eff
 	if eff != n.c_active {
 		n.prop_changed = true
@@ -283,6 +295,9 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	res.sort_col = int(e_col)
 	res.sort_desc = e_desc
 	res.sort_changed = sort_wins && (e_col != p_col || e_desc != p_desc)
+	if pending_wins || sort_wins {
+		res.button, res.clicks = pending_click(n)
+	}
 	res.col_resized = int(col_resized)
 	res.new_col_width = new_w
 	n.s_active = eff
@@ -612,6 +627,7 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		if hcol := lt_header_col_at(ctx, n, x, y); hcol >= 0 {
 			start_capture(ctx, idx, false)
 			n.pressed = true
+			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
 			lt_toggle_sort(ctx, n, hcol)
 			return true
 		}
@@ -619,6 +635,7 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	if row := lt_row_at(ctx, n, x, y); row >= 0 {
 		start_capture(ctx, idx, false)
 		n.pressed = true
+		set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
 		_ = lt_set_sel_committed(ctx, n, row)
 		return true
 	}

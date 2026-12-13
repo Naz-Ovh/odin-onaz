@@ -148,6 +148,11 @@ apply_data_pending :: proc(s: ^State, p: Pending) -> bool {
 		again = true
 	}
 	if p.data.dlg_open_set {
+		// Trap Tab inside the page tree while the modal dialog
+		// is open; closing it restores the pre-dialog focus.
+		// (This specimen paints text lines in the content rect,
+		// so the page root is the honest subtree here.)
+		dialog.bind_context(&s.data.dialog, &s.ctx, ui.handle_of_id(&s.ctx, "root"))
 		dialog.open(&s.data.dialog, data_dialog_config(s))
 		again = true
 	}
@@ -328,6 +333,12 @@ specimen_list :: proc(s: ^State) {
 		fb_add(s, "List selected: ")
 		buf: [48]u8
 		fb_add(s, data_list_row_text(sel, buf[:]))
+		if res.clicks > 1 {
+			fb_add(s, " (double-click)")
+		}
+		if res.button == 3 {
+			fb_add(s, " (right-click)")
+		}
 	}
 	if res.activated {
 		sel := clamp(res.selected, 0, DATA_LIST_ROWS - 1)
@@ -358,6 +369,12 @@ specimen_table :: proc(s: ^State) {
 		fb_add(s, "Table selected: ")
 		buf: [64]u8
 		fb_add(s, data_table_cell_text(under, 0, buf[:]))
+		if res.clicks > 1 {
+			fb_add(s, " (double-click)")
+		}
+		if res.button == 3 {
+			fb_add(s, " (right-click)")
+		}
 	}
 	if res.sort_changed && res.sort_col >= 0 && res.sort_col < 4 {
 		s.pend.data.table_sort_set = true

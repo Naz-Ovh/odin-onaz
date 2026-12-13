@@ -333,6 +333,8 @@ s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
 consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_act = false
 	n.pending_text = false
+	n.pending_button = 0
+	n.pending_clicks = 0
 	n.pending_slider = false
 	n.pending_tab_set = false
 	n.pending_ratio = false
