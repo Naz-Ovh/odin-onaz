@@ -9,6 +9,7 @@ test_parse_no_args_defaults_button :: proc(t: ^testing.T) {
 	testing.expect(t, opts.component == "button")
 	testing.expect(t, !opts.want_snapshot)
 	testing.expect(t, !opts.help && !opts.list)
+	testing.expect(t, opts.window.titlebar == .Custom && opts.window.resizable)
 }
 
 @(test)
@@ -69,4 +70,20 @@ test_parse_flags_and_duplicates :: proc(t: ^testing.T) {
 	testing.expect(t, ed == .Duplicate_Component)
 	d, edd, _ := parse_args([]string{"--", "text-field"})
 	testing.expect(t, edd == .None && d.component == "text-field")
+}
+
+@(test)
+test_window_options :: proc(t: ^testing.T) {
+	a, ea, _ := parse_args([]string{"text-field", "--titlebar", "native", "--fixed-size"})
+	testing.expect(t, ea == .None && a.window.titlebar == .Native && !a.window.resizable)
+	b, eb, _ := parse_args([]string{"--titlebar=custom", "--resizable", "scroll"})
+	testing.expect(t, eb == .None && b.window.titlebar == .Custom && b.window.resizable)
+	_, duplicate, _ := parse_args([]string{"--resizable", "--fixed-size"})
+	testing.expect(t, duplicate == .Duplicate_Size_Mode)
+	_, ambiguous, _ := parse_args([]string{"--titlebar=native", "--titlebar", "custom"})
+	testing.expect(t, ambiguous == .Duplicate_Titlebar)
+	_, missing, _ := parse_args([]string{"--titlebar"})
+	testing.expect(t, missing == .Invalid_Titlebar)
+	_, invalid, _ := parse_args([]string{"--titlebar=other"})
+	testing.expect(t, invalid == .Invalid_Titlebar)
 }

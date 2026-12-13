@@ -68,6 +68,12 @@ print_parse_error :: proc(err: Parse_Error, bad: string) {
 		fmt.eprintfln("onaz-playground: --snapshot path must not be empty")
 	case .Duplicate_Snapshot:
 		fmt.eprintfln("onaz-playground: --snapshot given twice (%s)", bad)
+	case .Invalid_Titlebar:
+		fmt.eprintfln("onaz-playground: --titlebar needs custom or native, got %q", bad)
+	case .Duplicate_Titlebar:
+		fmt.eprintfln("onaz-playground: specify --titlebar only once")
+	case .Duplicate_Size_Mode:
+		fmt.eprintfln("onaz-playground: choose one of --resizable and --fixed-size")
 	case .Unknown_Flag:
 		fmt.eprintfln("onaz-playground: unknown option %s", bad)
 	case .Unknown_Component:
@@ -102,11 +108,14 @@ run_window :: proc(opts: Options) -> int {
 	defer unload_text_bridge(&bridge)
 
 	h: host.Host
-	if !host.open(&h, WINDOW_TITLE, WINDOW_WIDTH, WINDOW_HEIGHT) {
+	if !host.open(&h, WINDOW_TITLE, WINDOW_WIDTH, WINDOW_HEIGHT, opts.window) {
 		fmt.eprintfln("onaz-playground: could not open window (host unavailable on this platform?)")
 		return 1
 	}
 	defer host.close(&h)
+	if opts.window.titlebar == .Native && host.custom_titlebar(&h) {
+		fmt.eprintfln("onaz-playground: desktop decorations unavailable; using the custom title bar")
+	}
 
 	state: inspector.State
 	if !inspector.init(&state, text_iface(&bridge), opts.component) {
@@ -141,6 +150,7 @@ run_window :: proc(opts: Options) -> int {
 				free_all(context.temp_allocator)
 				return 1
 			}
+			inspector.configure_window(&state, host.custom_titlebar(&h), opts.window.resizable, host.maximized(&h))
 			again, dok := inspector.draw(&state, c)
 			if !dok {
 				fmt.eprintfln("onaz-playground: inspector draw failed")
@@ -151,9 +161,9 @@ run_window :: proc(opts: Options) -> int {
 			// Ack after every successful draw, even when present
 			// failed, so the inspector settles its painted frame.
 			inspector.ack(&state, presented)
-			free_all(context.temp_allocator)
 			if !presented {
 				fmt.eprintfln("onaz-playground: host present failed")
+				free_all(context.temp_allocator)
 				return 1
 			}
 			// Committed close click: exit cleanly now that the
@@ -162,13 +172,37 @@ run_window :: proc(opts: Options) -> int {
 				free_all(context.temp_allocator)
 				return 0
 			}
+			host.set_drag_region(&h, inspector.drag_region(&state))
+			if !apply_window_action(&h, inspector.take_window_action(&state)) {
+				fmt.eprintfln("onaz-playground: window request failed")
+				free_all(context.temp_allocator)
+				return 1
+			}
 			if again {
 				host.request_frame(&h)
 			}
-			continue
 		}
 		free_all(context.temp_allocator)
+		// Input can arrive while the compositor is withholding a frame.
+		// Also refresh after layout changes under a stationary pointer.
+		if !host.set_cursor(&h, inspector.cursor_kind(&state)) {
+			fmt.eprintfln("onaz-playground: cursor update failed")
+			return 1
+		}
 	}
+}
+
+@(require_results)
+apply_window_action :: proc(h: ^host.Host, action: inspector.Window_Action) -> bool {
+	switch action {
+	case .None:
+		return true
+	case .Minimize:
+		return host.minimize(h)
+	case .Toggle_Maximize:
+		return host.toggle_maximize(h)
+	}
+	return false
 }
 
 // run_snapshot renders exactly one inspector frame into an offscreen
@@ -190,6 +224,7 @@ run_snapshot :: proc(opts: Options) -> int {
 
 	pixels := make([]u32, WINDOW_WIDTH * WINDOW_HEIGHT, context.allocator)
 	defer delete(pixels)
+	inspector.configure_window(&state, opts.window.titlebar == .Custom, opts.window.resizable, false)
 	surface := canvas.canvas_make(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
 	_, dok := inspector.draw(&state, surface)
 	if !dok {

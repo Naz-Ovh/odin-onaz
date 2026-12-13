@@ -71,8 +71,9 @@ never below the real font line plus 4px vertical insets; primary
 buttons are measured bold because they paint bold), default
 spacing `gap` 6, 8px horizontal inset. Borders are a crisp
 continuous 1px stroke with a slightly darker bottom-edge tone
-(`theme.border_bottom`); the focus band (`theme.focus`) sits
-directly inside the border with no gap. Button/field backgrounds
+(`theme.border_bottom`). At 1× the default focus outline replaces
+the border pixel and adds one pixel outside. Text, caret and padding
+stay in place. Ancestor clips still apply. Button/field backgrounds
 fill as rounded rects matching the border, so no square corners
 poke out. State fills are subtle
 (`hover`/`pressed`); primary hover is a derived 10% white tint
@@ -120,6 +121,23 @@ pixels. When the host switches to a fresh/cleared buffer (new
 surface, resize realloc, first frame), call `context_damage_all`
 before `frame_begin` so the whole surface is repainted.
 `context_theme_changed` does the same after theme mutations.
+
+## Cursor
+
+`cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text`)
+reports the cursor intent for the tracked pointer against the
+committed tree, so the host can set its OS cursor shape (hand for
+buttons/checkboxes, I-beam for text fields, default arrow for
+everything else). It reuses the one committed hit-test — no second
+region list: an eligible capture wins for the whole drag, otherwise
+the hit node at the last tracked position decides, which covers
+disabled/hidden nodes and nodes moved, scrolled, swept or disabled
+under a stationary pointer. Pointer leave/`Cancel` and window
+focus loss drop the tracked position (next `Pointer_*` event
+re-tracks it), so the answer is `Default` until re-entry. The
+query is pure (no allocation, damage or hover mutation) and safe
+for nil/uninitialised contexts; call it after a dispatch/draw
+batch, per event — never poll it.
 
 ## Storage (caller-owned, fixed at init)
 

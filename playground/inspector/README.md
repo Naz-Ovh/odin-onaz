@@ -1,8 +1,7 @@
 # onaz:playground/inspector — component inspector
 
 Reusable playground view over the shipped `onaz:ui` widgets. The root
-fills the surface: a ~42px header (title `Onaz Playground` in the left
-180px host-drag reserve, Dark / Reset / Close at the right), a body
+fills the surface: a ~42px header, a body
 row, and a fixed bottom Event/status strip. The nav is one aligned
 full-width column (~110-130px; selected Primary, others Ghost). The
 preview is compact — Properties sit directly under it, with surplus
@@ -69,9 +68,21 @@ for again {
 - `ack(s, presented)` forwards to the ui ack gate, then applies the
   deferred full damage of a theme toggle. Safe to call when nothing
   is outstanding (no-op).
+- Before drawing, call `configure_window(s, custom, resizable, maximized)`.
+  The custom header reserves space for dragging beside the title and
+  shows minimize, maximize/restore (resizable only) and close. Native
+  mode keeps the theme and reset tools without duplicating the title.
+  After presentation, use `drag_region(s)` for the host's move target
+  and consume `take_window_action(s)` once for minimize or maximize/restore.
 - `should_close(s)` reports a committed Close click. It latches until
   re-init; poll it after `ack` and close the host window yourself.
   It is false for a zero/nil State and never set before commit.
+- `cursor_kind(s) -> ui.Cursor_Kind` reports the host cursor intent
+  (`Pointer` over buttons/checkboxes, `Text` over text fields,
+  `Default` elsewhere) from the ui core's single committed
+  hit-test, capture-aware. Leave, `Cancel` and focus loss read
+  `Default` until the next pointer move re-tracks. Safe for
+  nil/zero State; pure query — call after an input/draw batch.
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on
   UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
   never split.
@@ -88,4 +99,6 @@ activation, keyboard Space, edits, disabled gating, wheel scroll,
 theme toggle, reset, close latch, header/nav/status layout at
 760x480 and 640x420, separator pixels (incl. after partial repaint),
 UTF-8-safe truncation, ack gating, `ack(false)` damage retention,
-buffer-switch repaint, and non-spinning idle draws.
+buffer-switch repaint, non-spinning idle draws, and cursor
+transitions (button/checkbox -> field -> blank, capture drags,
+leave/focus-loss re-entry, disabled under a stationary pointer).

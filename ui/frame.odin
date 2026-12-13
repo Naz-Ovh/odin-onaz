@@ -62,6 +62,9 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	ctx.stack[0] = 0
 	ctx.stack_len = 1
 	if resized || previous_scale != scale_permille {
+		// Full repaint covers any old outline; prev device-px
+		// bounds are meaningless at the new size/scale.
+		ctx.prev_focus_valid = false
 		add_damage(ctx, {0, 0, dw, dh})
 	}
 	if ctx.latched != nil {
@@ -226,6 +229,46 @@ commit_frame :: proc(ctx: ^Context) {
 	ctx.commit_high = ctx.stage_high
 	ctx.stage_high = 0
 	repair_interaction(ctx)
+	damage_focus_bounds(ctx)
+}
+
+// damage_focus_bounds compares the current focus outline
+// snapshot (validity, expanded outset rect, ancestor outline
+// clip) with the previous commit's. Unchanged — the common
+// stable-idle case — adds no damage at all. On any change
+// (focus gained/lost/moved, node swept or disabled, layout or
+// scroll moved the rect, clip-only change) it damages the
+// actual old outset (ghost pixels repaint) and the actual new
+// outset, then snapshots the new state. Theme colour swaps go
+// through context_theme_changed's full damage and need no
+// outline damage here. Runs inside commit_frame, after
+// repair_interaction has settled focus, before paint_frame.
+// Plain rects only — no node references are retained.
+damage_focus_bounds :: proc(ctx: ^Context) {
+	cur_valid := false
+	cur_outset: canvas.Rect
+	cur_clip: canvas.Rect
+	if ctx.focus_idx >= 0 && node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
+		n := &ctx.nodes[ctx.focus_idx]
+		if focusable_kind(n.kind) && n.c_visible && rect_area(n.c_rect) {
+			cur_outset = focus_outset_rect(ctx, n.c_rect)
+			cur_clip = ancestor_clip_of(ctx, ctx.focus_idx)
+			cur_valid = true
+		}
+	}
+	if cur_valid == ctx.prev_focus_valid &&
+	   (!cur_valid || (cur_outset == ctx.prev_focus_outset && cur_clip == ctx.prev_focus_clip)) {
+		return // unchanged outline: no damage, idle stays idle
+	}
+	if ctx.prev_focus_valid {
+		add_damage(ctx, ctx.prev_focus_outset)
+	}
+	if cur_valid {
+		add_damage(ctx, cur_outset)
+	}
+	ctx.prev_focus_outset = cur_outset
+	ctx.prev_focus_clip = cur_clip
+	ctx.prev_focus_valid = cur_valid
 }
 
 // s_content_w/h read staged content sizes computed by layout. They

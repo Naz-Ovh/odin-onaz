@@ -1,0 +1,361 @@
+#+build !js
+// Focus outline: centred 2px stroke (1px outside the rect,
+// 1px replacing the control border row, never inward), painted
+// against the ancestor clip, with prev-focus outset damage so
+// focus gain/loss/move/removal/scroll/disable/theme/cancel
+// transitions leave no ghost pixels. Incremental frames must
+// match forced-full frames pixel for pixel.
+package ui
+
+import "core:testing"
+import "onaz:canvas"
+import theme "onaz:ui/theme"
+
+@(test)
+test_focus_outline_geometry_and_scale :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = button(&r.ctx, "g", "Ghost", {kind = .Ghost})
+		_, _ = text_field(&r.ctx, "f", "x")
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	// Focus ghost button (first focusable): outline centred on
+	// its edge, interior untouched (transparent over surface).
+	h1, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, h1, "tab to ghost")
+	rig_frame(t, r, draw)
+	g := r.ctx.nodes[find_id(&r.ctx, "g")].c_rect
+	gx := g.x + g.w / 2
+	testing.expect(t, px_at(r, gx, g.y - 1) == u32(th.focus), "ghost focus outer top pixel")
+	testing.expect(t, px_at(r, gx, g.y) == u32(th.focus), "ghost focus edge row")
+	testing.expect(t, px_at(r, gx, g.y + 1) == u32(th.surface), "ghost focus never inward")
+	testing.expect(t, px_at(r, g.x - 1, g.y + g.h / 2) == u32(th.focus), "ghost focus outer left pixel")
+	testing.expect(t, px_at(r, g.x, g.y + g.h / 2) == u32(th.focus), "ghost focus left edge column")
+	testing.expect(t, px_at(r, g.x + 1, g.y + g.h / 2) == u32(th.surface), "ghost focus left interior untouched")
+	// Move focus to the field: ghost outline must be gone
+	// (prev-focus outset damage), field outline centred.
+	h2, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, h2, "tab to field")
+	rig_frame(t, r, draw)
+	g2 := r.ctx.nodes[find_id(&r.ctx, "g")].c_rect
+	f := r.ctx.nodes[find_id(&r.ctx, "f")].c_rect
+	fx := f.x + f.w / 2
+	testing.expect(t, px_at(r, gx, g2.y - 1) == u32(th.surface), "ghost outline cleared after focus move")
+	testing.expect(t, px_at(r, gx, g2.y) == u32(th.surface), "ghost edge row restored after focus move")
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.focus), "field focus outer top pixel")
+	testing.expect(t, px_at(r, fx, f.y) == u32(th.focus), "field focus replaces border row")
+	testing.expect(t, px_at(r, fx, f.y + 1) == u32(th.surface), "field focus never inward of border")
+	testing.expect(t, px_at(r, f.x - 1, f.y + f.h / 2) == u32(th.focus), "field focus outer left pixel")
+	testing.expect(t, px_at(r, f.x + f.w, f.y + f.h / 2) == u32(th.focus), "field focus outer right pixel")
+	// Text and caret interior preserved: fake glyph block for
+	// "x" starts at x+pad, baseline-centred.
+	testing.expect(t, px_at(r, f.x + 9, f.y + 6) == u32(th.text), "field text glyphs intact under focus")
+	// Scaled 2x (bw=2, ring=4, outer=2): exactly two device px
+	// outside, two replacing the border, none further inward.
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 100, 100, 2000) == nil)
+	draw(r)
+	cm, fe := frame_end(&r.ctx)
+	testing.expect(t, cm && fe == nil)
+	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+	fs := r.ctx.nodes[find_id(&r.ctx, "f")].c_rect
+	fxs := fs.x + fs.w / 2
+	testing.expect(t, px_at(r, fxs, fs.y - 2) == u32(th.focus), "scaled focus outer row -2")
+	testing.expect(t, px_at(r, fxs, fs.y - 1) == u32(th.focus), "scaled focus outer row -1")
+	testing.expect(t, px_at(r, fxs, fs.y) == u32(th.focus), "scaled focus border row 0")
+	testing.expect(t, px_at(r, fxs, fs.y + 1) == u32(th.focus), "scaled focus border row 1")
+	testing.expect(t, px_at(r, fxs, fs.y + 2) == u32(th.surface), "scaled focus never inward of border rows")
+	testing.expect(t, px_at(r, fs.x - 2, fs.y + fs.h / 2) == u32(th.focus), "scaled focus outer col -2")
+	testing.expect(t, px_at(r, fs.x + 2, fs.y + fs.h / 2) == u32(th.surface), "scaled focus left interior untouched")
+	testing.expect(t, fs.h == 48, "scaled field height unchanged by focus paint")
+}
+
+focus_switch_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	if r.step != 5 && r.step != 6 {
+		_, _ = text_field(&r.ctx, "f1", "aa")
+	}
+	_, _ = text_field(&r.ctx, "f2", "bb", {disabled = r.step == 6})
+	_, _ = button(&r.ctx, "b", "B")
+	_ = end(&r.ctx)
+}
+
+// Two-field oracle: incremental rig vs forced-full rig over
+// focus gain, field-to-field-to-button moves, Escape, removal
+// of the focused field, and disabling the focused field.
+@(test)
+test_focus_switch_pixel_oracle :: proc(t: ^testing.T) {
+	a := rig_make(t)
+	b := rig_make(t)
+	defer rig_free(a)
+	defer rig_free(b)
+	shipped(a)
+	shipped(b)
+	for step in 0..<7 {
+		a.step = step
+		b.step = step
+		if step >= 1 {
+			for r in ([2]^Rig{a, b}) {
+				if step == 4 {
+					eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
+					testing.expect(t, eh, "escape clears focus")
+				} else if step != 6 {
+					th, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+					testing.expect(t, th, "tab moves focus")
+				}
+			}
+		}
+		testing.expect(t, frame_begin(&a.ctx, rig_canvas(a), 200, 200, 1000) == nil)
+		focus_switch_draw(a)
+		ca, ea := frame_end(&a.ctx)
+		testing.expect(t, ca && ea == nil, "incremental focus frame commits")
+		testing.expect(t, context_present_ack(&a.ctx, true) == nil)
+		for i in 0..<len(b.pixels) {
+			b.pixels[i] = 0xDEADBEEF
+		}
+		testing.expect(t, frame_begin(&b.ctx, rig_canvas(b), 200, 200, 1000) == nil)
+		testing.expect(t, context_damage_all(&b.ctx) == nil)
+		focus_switch_draw(b)
+		cb, eb := frame_end(&b.ctx)
+		testing.expect(t, cb && eb == nil, "forced focus frame commits")
+		testing.expect(t, context_present_ack(&b.ctx, true) == nil)
+		mismatch := 0
+		for i in 0..<len(a.pixels) {
+			if a.pixels[i] != b.pixels[i] {
+				mismatch += 1
+			}
+		}
+		testing.expect(t, mismatch == 0, "focus transitions: incremental == forced")
+		th := &a.theme
+		if step == 2 {
+			// Focus moved f1 -> f2: f1 outline fully restored.
+			f1 := a.ctx.nodes[find_id(&a.ctx, "f1")].c_rect
+			f2 := a.ctx.nodes[find_id(&a.ctx, "f2")].c_rect
+			testing.expect(t, px_at(a, f1.x + f1.w / 2, f1.y - 1) == u32(th.surface), "f1 outer pixel restored after move")
+			testing.expect(t, px_at(a, f1.x + f1.w / 2, f1.y) == u32(th.border), "f1 border row restored after move")
+			testing.expect(t, px_at(a, f2.x + f2.w / 2, f2.y - 1) == u32(th.focus), "f2 outer pixel focused after move")
+		}
+		if step == 4 {
+			f1 := a.ctx.nodes[find_id(&a.ctx, "f1")].c_rect
+			f2 := a.ctx.nodes[find_id(&a.ctx, "f2")].c_rect
+			testing.expect(t, px_at(a, f1.x + f1.w / 2, f1.y - 1) == u32(th.surface), "f1 outer pixel clear after escape")
+			testing.expect(t, px_at(a, f2.x + f2.w / 2, f2.y - 1) == u32(th.surface), "f2 outer pixel clear after escape")
+		}
+		if step == 6 {
+			// Focused field disabled by the app: focus repaired
+			// away, outline gone, neutral disabled border.
+			f2 := a.ctx.nodes[find_id(&a.ctx, "f2")].c_rect
+			testing.expect(t, px_at(a, f2.x + f2.w / 2, f2.y - 1) == u32(th.surface), "disabled field outer pixel cleared")
+			testing.expect(t, px_at(a, f2.x + f2.w / 2, f2.y) == u32(th.border), "disabled field border neutral")
+		}
+	}
+}
+
+// The outline respects ancestor/scroll clipping: scrolled so
+// the focused field pokes above the viewport, the outer stroke
+// above the field must not paint outside the viewport, while
+// the parts inside the clip still paint.
+@(test)
+test_focus_outline_scroll_clipped :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_ = scroll_area(&r.ctx, "view", {grow = 1})
+		_ = column(&r.ctx, "content", {pad = 0})
+		_, _ = text_field(&r.ctx, "sf", "x")
+		for i in 0..<8 {
+			_, _ = button(&r.ctx, fmt_id(i), "row")
+		}
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	// Tabs: scroll area itself is focusable, then the field.
+	for _ in 0..<2 {
+		h, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+		testing.expect(t, h, "tab toward scrolled field")
+	}
+	testing.expect(t, r.ctx.focus_idx == find_id(&r.ctx, "sf"), "scrolled field focused")
+	// Scroll the content up 12px directly (same state wheel
+	// dispatch maintains), then repaint incrementally.
+	vi := find_id(&r.ctx, "view")
+	r.ctx.nodes[vi].scroll_y = 12
+	rig_frame(t, r, draw)
+	vp := r.ctx.nodes[find_id(&r.ctx, "view")].c_rect
+	sf := r.ctx.nodes[find_id(&r.ctx, "sf")].c_rect
+	testing.expect(t, sf.y < vp.y && sf.y + sf.h > vp.y, "field partially above viewport")
+	midx := sf.x + sf.w / 2
+	testing.expect(t, px_at(r, midx, vp.y - 1) == u32(th.surface), "outline clipped above viewport")
+	testing.expect(t, px_at(r, midx, sf.y + sf.h) == u32(th.focus), "bottom outline pixel inside viewport paints")
+	testing.expect(t, px_at(r, midx, sf.y + sf.h - 1) == u32(th.focus), "bottom border row inside viewport paints")
+	testing.expect(t, px_at(r, midx, sf.y + sf.h + 1) != u32(th.focus), "no focus pixel below bottom outline")
+}
+
+// Cancelled presents and theme changes leave no outline ghosts:
+// retained damage repaints the outset on the next frame, and a
+// theme swap repaints outer pixels in the new focus tone, then
+// clears them on focus loss.
+@(test)
+test_focus_cancel_and_theme_no_ghost :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_, _ = text_field(&r.ctx, "f", "hi")
+		_, _ = button(&r.ctx, "b", "B")
+		_ = end(&r.ctx)
+	}
+	manual_frame :: proc(t: ^testing.T, r: ^Rig, present: bool) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		draw(r)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "manual frame commits")
+		testing.expect(t, context_present_ack(&r.ctx, present) == nil, "ack settles")
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	manual_frame(t, r, false) // cancelled present retains damage
+	f := r.ctx.nodes[find_id(&r.ctx, "f")].c_rect
+	fx := f.x + f.w / 2
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.focus), "focused outline painted (cancelled frame)")
+	manual_frame(t, r, true) // repaint retained damage
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.focus), "focused outline survives cancel+repaint")
+	// Lose focus, cancel that present too: outset must clear.
+	eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
+	testing.expect(t, eh, "escape handled")
+	manual_frame(t, r, false)
+	manual_frame(t, r, true)
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.surface), "outline cleared after focus loss + cancel")
+	testing.expect(t, px_at(r, fx, f.y) == u32(th.border), "border row neutral after focus loss + cancel")
+	// Theme swap while focused: damage-all with new green, then
+	// focus loss clears in the new palette.
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	theme.init_dark(&r.theme)
+	testing.expect(t, context_theme_changed(&r.ctx) == nil)
+	rig_frame(t, r, draw)
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.focus), "dark focus outline after theme change")
+	testing.expect(t, u32(th.focus) == 0xff_49_d6_8b, "dark focus is bright green")
+	eh2, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
+	testing.expect(t, eh2, "escape in dark handled")
+	rig_frame(t, r, draw)
+	testing.expect(t, px_at(r, fx, f.y - 1) == u32(th.surface), "dark outline outer pixel cleared on focus loss")
+	testing.expect(t, u32(th.surface) == 0xff_26_2c_34, "dark surface constant")
+}
+
+// Unchanged focused outline must add zero damage: a stable idle
+// frame commits with an empty damage set and nothing to ack.
+// Real transitions (gain, move, loss, clip/scroll move, theme
+// swap via its full damage) still damage the actual old/new
+// outset regions.
+@(test)
+test_focus_idle_no_damage_and_transitions :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+		_, _ = text_field(&r.ctx, "f", "hi")
+		_, _ = text_field(&r.ctx, "f2", "yo")
+		_ = end(&r.ctx)
+	}
+	// One manual frame; returns the damage-rect count snapshot
+	// taken after frame_end, before any ack.
+	frame_damage_n :: proc(t: ^testing.T, r: ^Rig) -> int {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		draw(r)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "idle-test frame commits")
+		n := len(canvas.damage_rects(&r.ctx.damage))
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
+		return n
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	testing.expect(t, frame_damage_n(t, r) == 0, "unfocused idle frame adds no damage")
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, r.ctx.focus_idx == find_id(&r.ctx, "f"), "first field focused")
+	testing.expect(t, frame_damage_n(t, r) > 0, "focus gain damages outline outset")
+	f := r.ctx.nodes[find_id(&r.ctx, "f")].c_rect
+	testing.expect(t, px_at(r, f.x + f.w / 2, f.y - 1) == u32(th.focus), "focused outer pixel painted")
+	testing.expect(t, frame_damage_n(t, r) == 0, "unchanged focused outline: idle frame damage empty")
+	testing.expect(t, frame_damage_n(t, r) == 0, "stable idle stays empty frame after frame")
+	testing.expect(t, px_at(r, f.x + f.w / 2, f.y - 1) == u32(th.focus), "outline pixels retained in idle")
+	// Move focus to the second field: transition damages both.
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, frame_damage_n(t, r) > 0, "focus move damages old+new outset")
+	f2 := r.ctx.nodes[find_id(&r.ctx, "f2")].c_rect
+	testing.expect(t, px_at(r, f.x + f.w / 2, f.y - 1) == u32(th.surface), "old field outer cleared on move")
+	testing.expect(t, px_at(r, f2.x + f2.w / 2, f2.y - 1) == u32(th.focus), "new field outer painted on move")
+	testing.expect(t, frame_damage_n(t, r) == 0, "idle again after move")
+	// Lose focus: old outset damaged exactly once, then idle.
+	eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
+	testing.expect(t, eh, "escape handled")
+	testing.expect(t, frame_damage_n(t, r) > 0, "focus loss damages old outset")
+	testing.expect(t, px_at(r, f2.x + f2.w / 2, f2.y - 1) == u32(th.surface), "outer cleared on loss")
+	testing.expect(t, frame_damage_n(t, r) == 0, "idle after loss adds nothing")
+	// Theme swap: context_theme_changed full damage paints the
+	// outline in the new palette; the following idle is empty.
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	testing.expect(t, frame_damage_n(t, r) > 0, "refocus after loss damages outset")
+	theme.init_dark(&r.theme)
+	testing.expect(t, context_theme_changed(&r.ctx) == nil)
+	testing.expect(t, frame_damage_n(t, r) > 0, "theme change full damage repaints outline")
+	testing.expect(t, px_at(r, f.x + f.w / 2, f.y - 1) == u32(th.focus), "dark outline after theme swap")
+	testing.expect(t, frame_damage_n(t, r) == 0, "idle in new theme adds nothing")
+}
+
+// Scroll/clip transition on a focused field: moving the rect
+// (scroll) damages old+new outset; idle after settling is empty.
+@(test)
+test_focus_scroll_transition_then_idle :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {pad = 8})
+		_ = scroll_area(&r.ctx, "view", {grow = 1})
+		_ = column(&r.ctx, "content", {pad = 0})
+		_, _ = text_field(&r.ctx, "sf", "x")
+		for i in 0..<8 {
+			_, _ = button(&r.ctx, fmt_id(i), "row")
+		}
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	frame_damage_n :: proc(t: ^testing.T, r: ^Rig) -> int {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		draw(r)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "scroll-test frame commits")
+		n := len(canvas.damage_rects(&r.ctx.damage))
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
+		return n
+	}
+	rig_frame(t, r, draw)
+	for _ in 0..<2 {
+		h, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+		testing.expect(t, h, "tab toward scrolled field")
+	}
+	testing.expect(t, r.ctx.focus_idx == find_id(&r.ctx, "sf"), "field focused")
+	testing.expect(t, frame_damage_n(t, r) > 0, "focus gain damages outset")
+	testing.expect(t, frame_damage_n(t, r) == 0, "focused scrolled field idle is empty")
+	vi := find_id(&r.ctx, "view")
+	r.ctx.nodes[vi].scroll_y = 12
+	testing.expect(t, frame_damage_n(t, r) > 0, "scroll move damages old+new outset")
+	testing.expect(t, frame_damage_n(t, r) == 0, "idle after scroll settle is empty")
+}

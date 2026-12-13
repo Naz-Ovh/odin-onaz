@@ -1,5 +1,6 @@
 package host
 
+import "onaz:canvas"
 import "onaz:ui"
 import "onaz:xkb"
 
@@ -114,10 +115,14 @@ in_title_region :: proc(x, y: i32) -> bool {
 }
 
 // resize_edge_mask maps a canvas-pixel point to xdg resize edges,
-// or 0 outside the edge band and while maximized.
+// or 0 outside the edge band and corner grip, or while maximized.
 resize_edge_mask :: proc(x, y, w, h: i32, maximized: bool) -> u32 {
-	if maximized || w <= 0 || h <= 0 {
+	if maximized || x < 0 || y < 0 || x >= w || y >= h {
 		return 0
+	}
+	// The inspector paints all three grip marks in this 22px square.
+	if x >= w - 22 && y >= h - 22 {
+		return EDGE_BOTTOM | EDGE_RIGHT
 	}
 	mask: u32 = 0
 	if y >= 0 && y < EDGE_RESIZE_PX {
@@ -145,4 +150,78 @@ repeat_emits_key :: proc(sym: u32) -> bool {
 	case:
 		return true
 	}
+}
+
+// wp_cursor_shape_v1 shape values (cursor-shape-v1.xml).
+SHAPE_DEFAULT :: 1
+SHAPE_POINTER :: 4
+SHAPE_TEXT :: 9
+SHAPE_GRABBING :: 17
+SHAPE_E_RESIZE :: 18
+SHAPE_N_RESIZE :: 19
+SHAPE_NE_RESIZE :: 20
+SHAPE_NW_RESIZE :: 21
+SHAPE_S_RESIZE :: 22
+SHAPE_SE_RESIZE :: 23
+SHAPE_SW_RESIZE :: 24
+SHAPE_W_RESIZE :: 25
+
+native_shape_for_kind :: proc(kind: ui.Cursor_Kind) -> u32 {
+	switch kind {
+	case .Default:
+		return SHAPE_DEFAULT
+	case .Pointer:
+		return SHAPE_POINTER
+	case .Text:
+		return SHAPE_TEXT
+	}
+	return SHAPE_DEFAULT
+}
+
+shape_for_edge_mask :: proc(mask: u32) -> u32 {
+	switch mask {
+	case EDGE_TOP:
+		return SHAPE_N_RESIZE
+	case EDGE_BOTTOM:
+		return SHAPE_S_RESIZE
+	case EDGE_LEFT:
+		return SHAPE_W_RESIZE
+	case EDGE_RIGHT:
+		return SHAPE_E_RESIZE
+	case EDGE_TOP | EDGE_LEFT:
+		return SHAPE_NW_RESIZE
+	case EDGE_TOP | EDGE_RIGHT:
+		return SHAPE_NE_RESIZE
+	case EDGE_BOTTOM | EDGE_LEFT:
+		return SHAPE_SW_RESIZE
+	case EDGE_BOTTOM | EDGE_RIGHT:
+		return SHAPE_SE_RESIZE
+	case:
+		return SHAPE_DEFAULT
+	}
+}
+
+// effective_shape applies undecorated overrides: edge resize wins,
+// then the reserved title region (move/grab), then the UI kind.
+effective_shape :: proc(kind: ui.Cursor_Kind, mask: u32, in_title: bool, fallback: bool) -> u32 {
+	if fallback && mask != 0 {
+		return shape_for_edge_mask(mask)
+	}
+	if fallback && in_title {
+		return SHAPE_GRABBING
+	}
+	return native_shape_for_kind(kind)
+}
+point_in_rect :: proc(r: canvas.Rect, x, y: i32) -> bool {
+	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+// fixed_configure_size clamps a configure size; in fixed mode
+// (not resizable) the requested initial size always wins.
+fixed_configure_size :: proc(w, h, fallback_w, fallback_h, min_w, min_h: i32, resizable: bool, fixed_w, fixed_h: i32) -> (i32, i32) {
+	cw, ch := clamp_configure_size(w, h, fallback_w, fallback_h, min_w, min_h)
+	if !resizable && fixed_w > 0 && fixed_h > 0 {
+		return fixed_w, fixed_h
+	}
+	return cw, ch
 }

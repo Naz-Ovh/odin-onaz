@@ -215,7 +215,9 @@ test_checkbox_toggle_staged :: proc(t: ^testing.T) {
 		_ = end(&r.ctx)
 		cm, _ := frame_end(&r.ctx)
 		testing.expect(t, cm)
-		testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
 		return v
 	}
 	_ = frame_check(t, r, app_on)

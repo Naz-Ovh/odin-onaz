@@ -62,6 +62,9 @@ test_title_and_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, resize_edge_mask(30, 30, 640, 480, false), u32(0))
 	testing.expect_value(t, resize_edge_mask(0, 0, 640, 480, false), u32(EDGE_TOP | EDGE_LEFT))
 	testing.expect_value(t, resize_edge_mask(639, 479, 640, 480, false), u32(EDGE_BOTTOM | EDGE_RIGHT))
+	testing.expect_value(t, resize_edge_mask(622, 466, 640, 480, false), u32(EDGE_BOTTOM | EDGE_RIGHT))
+	testing.expect_value(t, resize_edge_mask(622, 466, 640, 480, true), u32(0))
+	testing.expect_value(t, resize_edge_mask(640, 479, 640, 480, false), u32(0))
 	testing.expect_value(t, resize_edge_mask(320, 479, 640, 480, false), u32(EDGE_BOTTOM))
 	testing.expect_value(t, resize_edge_mask(0, 0, 640, 480, true), u32(0))
 }
@@ -77,4 +80,31 @@ test_clamp_and_wheel :: proc(t: ^testing.T) {
 	acc: f64
 	testing.expect_value(t, wheel_rows(&acc, 7.0), i32(0))
 	testing.expect_value(t, wheel_rows(&acc, 10.0), i32(1))
+}
+@(test)
+test_cursor_shape_mapping :: proc(t: ^testing.T) {
+	testing.expect_value(t, native_shape_for_kind(.Default), u32(SHAPE_DEFAULT))
+	testing.expect_value(t, native_shape_for_kind(.Pointer), u32(SHAPE_POINTER))
+	testing.expect_value(t, native_shape_for_kind(.Text), u32(SHAPE_TEXT))
+	testing.expect_value(t, shape_for_edge_mask(EDGE_TOP | EDGE_LEFT), u32(SHAPE_NW_RESIZE))
+	testing.expect_value(t, shape_for_edge_mask(EDGE_BOTTOM), u32(SHAPE_S_RESIZE))
+	testing.expect_value(t, effective_shape(.Text, EDGE_RIGHT, false, true), u32(SHAPE_E_RESIZE))
+	testing.expect_value(t, effective_shape(.Text, 0, true, true), u32(SHAPE_GRABBING))
+	testing.expect_value(t, effective_shape(.Text, EDGE_RIGHT, true, false), u32(SHAPE_TEXT))
+	testing.expect_value(t, effective_shape(.Pointer, 0, false, true), u32(SHAPE_POINTER))
+}
+@(test)
+test_window_options_and_rect :: proc(t: ^testing.T) {
+	zero: Window_Options
+	testing.expect_value(t, zero.titlebar, Titlebar.Custom)
+	testing.expect(t, point_in_rect({10, 20, 180, 40}, 10, 20), "rect origin inside")
+	testing.expect(t, point_in_rect({10, 20, 180, 40}, 189, 59), "rect far corner inside")
+	testing.expect(t, !point_in_rect({10, 20, 180, 40}, 190, 20), "past rect width")
+	testing.expect(t, !point_in_rect({10, 20, 180, 40}, 10, 60), "past rect height")
+	fw, fh := fixed_configure_size(1200, 900, 640, 480, 640, 420, false, 800, 600)
+	testing.expect_value(t, fw, i32(800))
+	testing.expect_value(t, fh, i32(600))
+	rw, rh := fixed_configure_size(1200, 900, 640, 480, 640, 420, true, 800, 600)
+	testing.expect_value(t, rw, i32(1200))
+	testing.expect_value(t, rh, i32(900))
 }

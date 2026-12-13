@@ -9,11 +9,17 @@ owns the loop, rendering, and layout. Import as
 
 | proc | meaning |
 | --- | --- |
-| `open(h, title, width, height) -> bool` | Connect, negotiate globals, create the toplevel, wait for the first configure. Uses `context.allocator` (freed by `close`). |
+| `open(h, title, width, height, options := {Custom, resizable=true}) -> bool` | Connect, negotiate globals, create the toplevel, wait for the first configure. Uses `context.allocator` (freed by `close`). |
 | `close(h)` | Release everything; safe on a zero `Host`. |
 | `request_frame(h)` | Ask for one `Frame` delivery. |
 | `next(h) -> (Event, bool)` | Block until input, a deliverable frame, or `Quit`. `false` is fatal: close the host. |
 | `begin(h) -> (canvas.Canvas, bool)` | Acquire a buffer at canvas (device) pixel size for a full render. |
+| `set_cursor(h, kind) -> bool` | Record hover kind; applies now when inside (native shape or shm fallback). True on no-op. |
+| `custom_titlebar(h) -> bool` | Actual negotiated mode: true when no server decoration is active. |
+| `maximized(h) -> bool` | Last compositor configure maximized state. |
+| `minimize(h) -> bool` | Ask compositor to minimize (xdg-shell 4+); false if unsupported. |
+| `toggle_maximize(h) -> bool` | Flip maximized state; false when fixed-size or unsupported. |
+| `set_drag_region(h, rect)` | Custom titlebar drag rect in canvas pixels (default 0,0,180x40). |
 | `present(h) -> bool` | Commit the drawn buffer and request the frame callback. |
 
 `Event{kind, input}` carries `ui.Event` for `Input` deliveries.
@@ -58,18 +64,41 @@ and Tab/Shift-Tab do not repeat; Backspace and arrows repeat.
 
 ## Window controls
 
-The host requests server-side decorations when available. Otherwise,
-drag the top-left title region (180 × 40 canvas pixels) to move the
-window and the outer 8 pixels to resize. The inspector provides a
-Close button. The minimum logical size is 640 × 420. The host does
-not set a custom cursor.
+Titlebar mode is an open option: `Custom` (default) requests
+client-side decorations, `Native` requests server-side.
+`custom_titlebar` reports the actual negotiated result,
+including configure-only transitions (mode changes request a
+redraw); Native transparently falls back to custom behavior
+when the manager or server mode is unavailable, and the two
+are never requested at once. In custom mode, drag the
+inspector-provided drag region (`set_drag_region`, default
+top-left 180 x 40 canvas pixels) to move, double-click it to
+maximize/restore, and drag the outer 8 canvas pixels to
+resize (with matching resize cursors). The inspector provides
+its own header buttons including Close. `resizable=false`
+requests min = max = the initial size, disables resize
+gestures, resize cursors and maximize, and remains movable
+and minimizable. Resizable windows request a minimum logical
+size of 640 x 420.
+
+## Cursors
+
+`set_cursor` maps `ui.Cursor_Kind` to native
+`wp_cursor_shape_manager_v1` shapes (bound at version 1;
+device created lazily on first pointer enter, shapes sent
+with the enter serial, flushed immediately, deduplicated
+per shape+serial, re-sent on reentry). Without the
+protocol, procedural shm cursor surfaces (arrow, hand, text,
+grab and resize arrows drawn in `cursor_draw_linux.odin`)
+are used. Undecorated edge/title overrides win over the UI
+kind; native shapes have priority where supported.
 
 ## Platforms
 
 Linux/Wayland is the real implementation (`host_linux.odin`,
 `wire_linux.odin`, `input_linux.odin`, `pools_linux.odin`,
-`protocol_linux.odin`).
-Other targets build `host_stub.odin` with the same API: `open`
+`protocol_linux.odin`, `cursor_linux.odin`, `cursor_draw_linux.odin`, `toplevel_linux.odin`).
+Other targets build `host_stub.odin` with the same API (including the window-control and cursor procs as no-op/false stubs): `open`
 and `present` fail, `next` reports fatal, `close` is a no-op.
 Scale comes from fractional-scale (120ths) or the surface
 preferred buffer scale, falling back to 120 (1x) when neither is

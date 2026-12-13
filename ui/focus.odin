@@ -146,7 +146,10 @@ repair_interaction :: proc(ctx: ^Context) {
 		ctx.hover_idx = -1
 		ctx.hover_gen = 0
 	}
-	if ctx.ptr_valid {
+	// While an eligible capture holds the pointer, hover stays
+	// frozen on the capturer (captured moves never re-hover);
+	// the release re-hovers. Cursor follows the capture too.
+	if ctx.ptr_valid && capture_node(ctx) < 0 {
 		refresh_hover(ctx)
 	}
 }
@@ -157,8 +160,14 @@ refresh_hover :: proc(ctx: ^Context) {
 	set_hover(ctx, hit)
 }
 
-// set_hover updates hover flags and damages transitions.
+// set_hover updates hover flags and damages transitions. A move
+// that stays on the same live node is not a transition: no damage
+// is re-added for the node (or on every commit's hover refresh).
 set_hover :: proc(ctx: ^Context, idx: i32) {
+	if idx == ctx.hover_idx && idx >= 0 && node_ok(ctx, idx, ctx.hover_gen) {
+		ctx.nodes[idx].hovered = true
+		return
+	}
 	if ctx.hover_idx >= 0 && node_ok(ctx, ctx.hover_idx, ctx.hover_gen) && ctx.hover_idx != idx {
 		ctx.nodes[ctx.hover_idx].hovered = false
 		add_damage(ctx, ctx.nodes[ctx.hover_idx].c_rect)

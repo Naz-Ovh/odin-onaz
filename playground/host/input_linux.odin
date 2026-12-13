@@ -172,7 +172,7 @@ read_repeat :: proc(h: ^Host) -> bool {
 // server-side reported back.
 @(private, require_results)
 fallback_decorations :: proc(h: ^Host) -> bool {
-	return h.decoration == 0 || h.decoration_mode != DECORATION_MODE_SERVER_SIDE
+	return custom_titlebar(h)
 }
 
 @(private, require_results)
@@ -190,9 +190,7 @@ request_move_gesture :: proc(h: ^Host, serial: u32) -> bool {
 		return false
 	}
 	m: wayland.Message
-	wayland.message_begin(&m, h.toplevel, XDG_TOPLEVEL_REQUEST_MOVE)
-	wayland.put_object(&m, h.seat)
-	wayland.put_uint(&m, serial)
+	build_move_message(&m, h.toplevel, h.seat, serial)
 	if wayland.send(&h.conn, &m) != nil {
 		return false
 	}
@@ -205,10 +203,7 @@ request_resize_gesture :: proc(h: ^Host, serial: u32, edges: u32) -> bool {
 		return false
 	}
 	m: wayland.Message
-	wayland.message_begin(&m, h.toplevel, XDG_TOPLEVEL_REQUEST_RESIZE)
-	wayland.put_object(&m, h.seat)
-	wayland.put_uint(&m, serial)
-	wayland.put_uint(&m, edges)
+	build_resize_message(&m, h.toplevel, h.seat, serial, edges)
 	if wayland.send(&h.conn, &m) != nil {
 		return false
 	}
@@ -242,6 +237,8 @@ update_capabilities :: proc(h: ^Host, caps: u32) -> bool {
 		}
 		h.pointer = id
 	} else if caps & SEAT_CAPABILITY_POINTER == 0 && h.pointer != 0 {
+		destroy_cursor_device(h)
+		h.enter_serial = 0
 		was_inside := h.pointer_inside
 		h.held_count = 0
 		h.pointer_inside = false
@@ -259,7 +256,7 @@ update_capabilities :: proc(h: ^Host, caps: u32) -> bool {
 @(private, require_results)
 pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 	serial, ok1 := arg_uint(ev)
-	_, ok2 := arg_uint(ev)
+	time_ms, ok2 := arg_uint(ev)
 	button, ok3 := arg_uint(ev)
 	state, ok4 := arg_uint(ev)
 	if !ok1 || !ok2 || !ok3 || !ok4 {
@@ -272,17 +269,36 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		return true
 	}
 	if pressed {
-		if serial != 0 && fallback_decorations(h) {
+		if serial != 0 && custom_titlebar(h) {
 			cw, ch := canvas_size(h)
-			mask := resize_edge_mask(h.pointer_x, h.pointer_y, cw, ch, h.maximized)
-			if mask != 0 && request_resize_gesture(h, serial, mask) {
-				h.gesture_button = button
-				return true
+			mask: u32 = 0
+			if h.resizable {
+				mask = resize_edge_mask(h.pointer_x, h.pointer_y, cw, ch, h.maximized)
 			}
-			if mask == 0 && in_title_region(h.pointer_x, h.pointer_y) && request_move_gesture(h, serial) {
+			if mask != 0 {
 				h.gesture_button = button
-				return true
+				return request_resize_gesture(h, serial, mask)
 			}
+			if point_in_rect(h.drag_rect, h.pointer_x, h.pointer_y) {
+				if h.resizable && double_click_at(h, time_ms, h.pointer_x, h.pointer_y) {
+					h.has_last_click = false
+					if !toggle_maximize(h) {
+						return false
+					}
+					h.gesture_button = button
+					return true
+				}
+				h.has_last_click = true
+				h.last_click_time = time_ms
+				h.last_click_x = h.pointer_x
+				h.last_click_y = h.pointer_y
+				h.gesture_button = button
+				return request_move_gesture(h, serial)
+			} else {
+				h.has_last_click = false
+			}
+		} else {
+			h.has_last_click = false
 		}
 		return queue_push_input(h, ui.Pointer_Down{x = h.pointer_x, y = h.pointer_y, button = 1, serial = serial})
 	}
@@ -297,7 +313,7 @@ pointer_button_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 pointer_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 	switch ev.opcode {
 	case WL_POINTER_EVENT_ENTER:
-		_, ok1 := arg_uint(ev)
+		serial, ok1 := arg_uint(ev)
 		surface_obj, ok2 := arg_object(ev)
 		x, ok3 := arg_int(ev)
 		y, ok4 := arg_int(ev)
@@ -307,9 +323,13 @@ pointer_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		if surface_obj != h.surface {
 			return true
 		}
+		h.enter_serial = serial
 		h.pointer_inside = true
 		h.pointer_x = pixel_for_fixed(x, h.scale)
 		h.pointer_y = pixel_for_fixed(y, h.scale)
+		if !apply_effective_cursor(h) {
+			return false
+		}
 		return queue_push_move(h, ui.Pointer_Move{x = h.pointer_x, y = h.pointer_y, buttons = buttons_mask(h)})
 	case WL_POINTER_EVENT_LEAVE:
 		_, ok1 := arg_uint(ev)
@@ -320,6 +340,7 @@ pointer_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		was_inside := h.pointer_inside
 		h.held_count = 0
 		h.pointer_inside = false
+		note_pointer_leave(h)
 		h.gesture_button = 0
 		h.axis_x = 0
 		h.axis_y = 0

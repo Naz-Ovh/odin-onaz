@@ -168,7 +168,11 @@ test_button_activation_once :: proc(t: ^testing.T) {
 		_ = end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil)
-		testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		// Second loop frame is idle (focus/outline unchanged):
+		// no damage, nothing to ack.
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
 	}
 	testing.expect(t, clicked_frames == 1, "activation fires exactly once")
 }

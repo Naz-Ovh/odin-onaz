@@ -118,6 +118,15 @@ Context :: struct {
 	scale:       i32,
 	focus_idx:   i32,
 	focus_gen:   u32,
+	// Last committed focus outline snapshot (expanded outset
+	// rect + ancestor outline clip, device px). Commits compare
+	// against it and damage the outset only when validity,
+	// bounds or clip actually changed — stable idle adds no
+	// damage (frame.odin damage_focus_bounds). Cleared on
+	// resize/scale change in frame_begin.
+	prev_focus_outset: canvas.Rect,
+	prev_focus_clip:   canvas.Rect,
+	prev_focus_valid:  bool,
 	capture_idx: i32,
 	capture_gen: u32,
 	hover_idx:   i32,

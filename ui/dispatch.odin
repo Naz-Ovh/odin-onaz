@@ -108,7 +108,7 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 		on_window_focus(ctx, e)
 		return true, nil
 	case Cancel:
-		clear_capture(ctx)
+		on_cancel(ctx)
 		return true, nil
 	}
 	return false, nil
@@ -222,6 +222,9 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	track_ptr(ctx, e.x, e.y)
 	hit := hit_test(ctx, 0, e.x, e.y)
+	if capture_node(ctx) < 0 {
+		set_hover(ctx, hit)
+	}
 	scale_delta :: proc(ctx: ^Context, v: i32) -> i32 {
 		return i32(i64(v) * i64(ctx.scale) / 1000)
 	}
@@ -247,6 +250,18 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 		}
 	}
 	return false
+}
+
+// on_cancel handles a lost grab / pointer leave: capture and
+// hover end at once and no pointer position is trusted until the
+// next Pointer_* event re-tracks it (re-entry). Without this, a
+// leave during capture left hover (and the cursor) on the pressed
+// node, and the next commit re-hit the stale position. It is not
+// a synthesised release: it never activates.
+on_cancel :: proc(ctx: ^Context) {
+	clear_capture(ctx)
+	set_hover(ctx, -1)
+	ctx.ptr_valid = false
 }
 
 on_window_focus :: proc(ctx: ^Context, e: Window_Focus) {

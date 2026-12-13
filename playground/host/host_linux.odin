@@ -3,6 +3,7 @@ package host
 import "base:runtime"
 import "core:sys/linux"
 import "onaz:canvas"
+import "onaz:ui"
 import plat "onaz:platform"
 import "onaz:wayland"
 import "onaz:xkb"
@@ -33,6 +34,7 @@ Host :: struct {
 	viewporter:       u32,
 	scale_manager:    u32,
 	decoration_manager: u32,
+	cursor_manager:     u32,
 	surface_version:  u32,
 	seat_version:     u32,
 	seat_caps:        u32,
@@ -44,6 +46,7 @@ Host :: struct {
 	decoration:       u32,
 	decoration_mode:  u32,
 	callback:         u32,
+	cursor_device:    u32,
 	pointer:          u32,
 	keyboard:         u32,
 	width:            i32,
@@ -74,6 +77,21 @@ Host :: struct {
 	pointer_inside:   bool,
 	kbd_focus:        bool,
 	gesture_button:   u32,
+	titlebar_option:  Titlebar,
+	resizable:        bool,
+	fixed_width:      i32,
+	fixed_height:     i32,
+	drag_rect:        canvas.Rect,
+	has_last_click:   bool,
+	last_click_time:  u32,
+	last_click_x:     i32,
+	last_click_y:     i32,
+	enter_serial:     u32,
+	cursor_want:      ui.Cursor_Kind,
+	cursor_sent_valid: bool,
+	cursor_serial_sent: u32,
+	cursor_shape_sent: u32,
+	cursor_fb:         [CURSOR_FALLBACK_COUNT]Cursor_Buffer,
 	held_buttons:     [4]u32,
 	held_count:       int,
 	xkb:              xkb.Keyboard,
@@ -127,9 +145,7 @@ request_uint :: proc(h: ^Host, object: u32, opcode: u16, value: u32) -> bool {
 @(private, require_results)
 request_pair :: proc(h: ^Host, object: u32, opcode: u16, a, b: i32) -> bool {
 	m: wayland.Message
-	wayland.message_begin(&m, object, opcode)
-	wayland.put_int(&m, a)
-	wayland.put_int(&m, b)
+	build_pair_message(&m, object, opcode, a, b)
 	return wayland.send(&h.conn, &m) == nil
 }
 
@@ -187,6 +203,9 @@ bind_global :: proc(h: ^Host, g: wayland.Global) -> bool {
 		version = 1
 	case ZXDG_DECORATION_MANAGER_V1_INTERFACE:
 		target = &h.decoration_manager
+		version = 1
+	case WP_CURSOR_SHAPE_MANAGER_V1_INTERFACE:
+		target = &h.cursor_manager
 		version = 1
 	case:
 		return true
@@ -334,8 +353,17 @@ create_toplevel_role :: proc(h: ^Host, title: string) -> bool {
 	if wayland.send(&h.conn, &m) != nil {
 		return false
 	}
-	if !request_pair(h, h.toplevel, XDG_TOPLEVEL_REQUEST_SET_MIN_SIZE, MIN_WIDTH, MIN_HEIGHT) {
-		return false
+	if h.resizable {
+		if !request_pair(h, h.toplevel, XDG_TOPLEVEL_REQUEST_SET_MIN_SIZE, MIN_WIDTH, MIN_HEIGHT) {
+			return false
+		}
+	} else {
+		if !request_pair(h, h.toplevel, XDG_TOPLEVEL_REQUEST_SET_MIN_SIZE, h.fixed_width, h.fixed_height) {
+			return false
+		}
+		if !request_pair(h, h.toplevel, XDG_TOPLEVEL_REQUEST_SET_MAX_SIZE, h.fixed_width, h.fixed_height) {
+			return false
+		}
 	}
 	if h.decoration_manager != 0 {
 		dec, dok := create_child(h, h.decoration_manager, ZXDG_DECORATION_MANAGER_V1_REQUEST_GET_TOPLEVEL_DECORATION, h.toplevel, true)
@@ -343,10 +371,13 @@ create_toplevel_role :: proc(h: ^Host, title: string) -> bool {
 			return false
 		}
 		h.decoration = dec
-		if !request_uint(h, h.decoration, ZXDG_TOPLEVEL_DECORATION_V1_REQUEST_SET_MODE, DECORATION_MODE_SERVER_SIDE) {
+		requested_mode: u32 = DECORATION_MODE_SERVER_SIDE if h.titlebar_option == .Native else DECORATION_MODE_CLIENT_SIDE
+		dm: wayland.Message
+		build_set_mode_message(&dm, h.decoration, requested_mode)
+		if wayland.send(&h.conn, &dm) != nil {
 			return false
 		}
-		h.decoration_mode = DECORATION_MODE_SERVER_SIDE
+		h.decoration_mode = requested_mode
 	}
 	if !update_capabilities(h, h.seat_caps) {
 		return false
@@ -408,7 +439,7 @@ wait_first_configure :: proc(h: ^Host) -> bool {
 // decorations when offered), creates the toplevel, and waits a
 // bounded second for its first configure.
 @(require_results)
-open :: proc(h: ^Host, title: string, width, height: i32) -> bool {
+open :: proc(h: ^Host, title: string, width, height: i32, options: Window_Options = {titlebar = .Custom, resizable = true}) -> bool {
 	if h == nil || h.opened {
 		return false
 	}
@@ -419,6 +450,11 @@ open :: proc(h: ^Host, title: string, width, height: i32) -> bool {
 	h.pending_width, h.pending_height = h.width, h.height
 	h.scale = 120
 	h.pending_scale = 120
+	h.titlebar_option = options.titlebar
+	h.resizable = options.resizable
+	h.fixed_width = h.width
+	h.fixed_height = h.height
+	h.drag_rect = {0, 0, TITLE_REGION_W, TITLE_REGION_H}
 	h.repeat_rate = 25
 	h.repeat_delay = 600
 	if plat.init(&h.frames, h.slots[:], FRAME_BUFFERS_PER_POOL) != .None {
@@ -452,6 +488,7 @@ close :: proc(h: ^Host) {
 		return
 	}
 	destroy_all_pools(h)
+	destroy_cursor_buffers(h)
 	if h.conn.open {
 		if h.decoration != 0 {
 			_ = request_empty(h, h.decoration, ZXDG_TOPLEVEL_DECORATION_V1_REQUEST_DESTROY)
@@ -471,11 +508,15 @@ close :: proc(h: ^Host) {
 		if h.surface != 0 {
 			_ = request_empty(h, h.surface, WL_SURFACE_REQUEST_DESTROY)
 		}
+		destroy_cursor_device(h)
 		if h.pointer != 0 && h.seat_version >= 3 {
 			_ = request_empty(h, h.pointer, WL_POINTER_REQUEST_RELEASE)
 		}
 		if h.keyboard != 0 && h.seat_version >= 3 {
 			_ = request_empty(h, h.keyboard, WL_KEYBOARD_REQUEST_RELEASE)
+		}
+		if h.cursor_manager != 0 {
+			_ = request_empty(h, h.cursor_manager, WP_CURSOR_SHAPE_MANAGER_V1_REQUEST_DESTROY)
 		}
 		if h.decoration_manager != 0 {
 			_ = request_empty(h, h.decoration_manager, ZXDG_DECORATION_MANAGER_V1_REQUEST_DESTROY)

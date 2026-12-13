@@ -182,8 +182,12 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 			}
 		}
 	}
-	testing.expect(t, px_at(r, fx2, fld2.y) == u32(th.focus), "focused field border is focus tone")
-	testing.expect(t, px_at(r, fx2, fld2.y + 1) == u32(th.focus), "focus band adjacent inside border, no gap")
+	testing.expect(t, px_at(r, fx2, fld2.y) == u32(th.focus), "focused field border row replaced by focus tone")
+	testing.expect(t, px_at(r, fx2, fld2.y - 1) == u32(th.focus), "focus stroke outer pixel above field")
+	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h) == u32(th.focus), "focus stroke outer pixel below field")
+	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h - 1) == u32(th.focus), "focused field bottom border row")
+	testing.expect(t, px_at(r, fx2, fld2.y + 1) == u32(th.surface), "no focus pixel inward of border row")
+	testing.expect(t, px_at(r, fx2, fld2.y + fld2.h - 2) == u32(th.surface), "no focus pixel inward of bottom border row")
 	testing.expect(t, focus_n > 40, "focus border+band+caret pixels present")
 }
 
@@ -262,7 +266,9 @@ test_precision_incremental_vs_forced_and_hits :: proc(t: ^testing.T) {
 		_ = end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil)
-		testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
 	}
 	hit_frame(t, a, &clicks)
 	bi := find_id(&a.ctx, "go")
@@ -354,9 +360,13 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw)
 	pri_f := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
 	fmidx := pri_f.x + pri_f.w / 2
-	testing.expect(t, px_at(r, fmidx, pri_f.y + 1) == u32(th.accent_text), "primary focus band is contrasting ink")
-	testing.expect(t, px_at(r, fmidx, pri_f.y + 1) != u32(th.focus), "primary focus band is not the invisible green")
-	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 2) == u32(th.accent_text), "primary focus band bottom row")
+	testing.expect(t, px_at(r, fmidx, pri_f.y - 1) == u32(th.accent_text), "primary focus outer pixel is contrasting ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y) == u32(th.accent_text), "primary focus replaces border row with ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y - 1) != u32(th.focus), "primary focus stroke is not the invisible green")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + 1) == u32(hover_fill), "primary focus never inward of border row")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 1) == u32(th.accent_text), "primary focus bottom border row ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h) == u32(th.accent_text), "primary focus bottom outer pixel ink")
+	testing.expect(t, px_at(r, fmidx, pri_f.y + pri_f.h - 2) == u32(hover_fill), "primary focus bottom interior untouched")
 	testing.expect(t, px_at(r, pri_f.x + 4, pri_f.y + 4) == u32(hover_fill), "primary ink band only at edges, fill intact inside")
 	// Disabled primary: flat neutral, zero accent pixels in rect.
 	dx := dpri.x + dpri.w / 2
@@ -388,7 +398,9 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	testing.expect(t, dh, "tab to default")
 	rig_frame(t, r, draw)
 	def_f := r.ctx.nodes[find_id(&r.ctx, "def")].c_rect
-	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y + 1) == u32(th.focus), "default focus band keeps focus tone")
+	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y - 1) == u32(th.focus), "default focus outer pixel keeps focus tone")
+	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y) == u32(th.focus), "default focus replaces border row")
+	testing.expect(t, px_at(r, def_f.x + def_f.w / 2, def_f.y + 1) == u32(th.surface), "default focus interior untouched")
 	_ = th2
 }
 
@@ -454,7 +466,8 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
 	rig_frame(t, r, draw)
 	pri_f := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
-	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y + 1) == u32(host_focus), "host focus colour honoured on primary")
+	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y - 1) == u32(host_focus), "host focus outer pixel honoured on primary")
+	testing.expect(t, px_at(r, pri_f.x + pri_f.w / 2, pri_f.y) == u32(host_focus), "host focus replaces primary border row")
 	// Dark palette: bright green fill, dark ink text and band.
 	theme.init_dark(&r.theme)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 1, y = 1}))
@@ -470,7 +483,8 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, ink_n > 0, "dark primary ink pixels present (band and/or text)")
-	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y + 1) == u32(r.theme.accent_text), "dark primary focus band dark ink on bright green")
+	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y - 1) == u32(r.theme.accent_text), "dark primary focus outer pixel dark ink on bright green")
+	testing.expect(t, px_at(r, pri_d.x + pri_d.w / 2, pri_d.y) == u32(r.theme.accent_text), "dark primary focus border row dark ink")
 	testing.expect(t, u32(r.theme.accent) == 0xff_49_d6_8b, "dark accent constant")
 	testing.expect(t, u32(r.theme.accent_text) == 0xff_06_28_1a, "dark accent ink constant")
 }

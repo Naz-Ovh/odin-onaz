@@ -27,28 +27,36 @@ note_preferred_scale :: proc(h: ^Host, scale120: u32) -> bool {
 }
 
 @(private, require_results)
+configure_toplevel :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
+	w, ok1 := arg_int(ev)
+	hh, ok2 := arg_int(ev)
+	states, se := wayland.read_array(&ev.args)
+	if !ok1 || !ok2 || se != .None {
+		return false
+	}
+	maximized := false
+	for i in 0 ..< len(states) / 4 {
+		state := u32(states[i * 4]) | u32(states[i * 4 + 1]) << 8 | u32(states[i * 4 + 2]) << 16 | u32(states[i * 4 + 3]) << 24
+		if state == 1 || state == 2 {
+			maximized = true
+		}
+	}
+	if h.maximized != maximized {
+		h.maximized = maximized
+		h.frame_wanted = true
+	}
+	new_w, new_h := fixed_configure_size(w, hh, h.pending_width, h.pending_height, MIN_WIDTH, MIN_HEIGHT, h.resizable, h.fixed_width, h.fixed_height)
+	h.pending_width, h.pending_height = new_w, new_h
+	if new_w != h.width || new_h != h.height {
+		h.size_pending = true
+	}
+	return true
+}
+
+@(private, require_results)
 handle_surface_wire :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 	if ev.object == h.toplevel && ev.opcode == XDG_TOPLEVEL_EVENT_CONFIGURE {
-		w, ok1 := arg_int(ev)
-		hh, ok2 := arg_int(ev)
-		states, se := wayland.read_array(&ev.args)
-		if !ok1 || !ok2 || se != .None {
-			return false
-		}
-		maximized := false
-		for i in 0 ..< len(states) / 4 {
-			state := u32(states[i * 4]) | u32(states[i * 4 + 1]) << 8 | u32(states[i * 4 + 2]) << 16 | u32(states[i * 4 + 3]) << 24
-			if state == 1 || state == 2 {
-				maximized = true
-			}
-		}
-		h.maximized = maximized
-		new_w, new_h := clamp_configure_size(w, hh, h.pending_width, h.pending_height, MIN_WIDTH, MIN_HEIGHT)
-		h.pending_width, h.pending_height = new_w, new_h
-		if new_w != h.width || new_h != h.height {
-			h.size_pending = true
-		}
-		return true
+		return configure_toplevel(h, ev)
 	}
 	if ev.object == h.toplevel && ev.opcode == XDG_TOPLEVEL_EVENT_CONFIGURE_BOUNDS {
 		_, ok1 := arg_int(ev)
@@ -89,7 +97,10 @@ handle_surface_wire :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 		if !ok {
 			return false
 		}
-		h.decoration_mode = mode
+		if mode != h.decoration_mode {
+			h.decoration_mode = mode
+			h.frame_wanted = true
+		}
 		return true
 	}
 	if h.fractional != 0 && ev.object == h.fractional && ev.opcode == WP_FRACTIONAL_SCALE_V1_EVENT_PREFERRED_SCALE {
@@ -127,6 +138,13 @@ handle_surface_wire :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
 
 @(private, require_results)
 handle_wire_event :: proc(h: ^Host, ev: ^wayland.Event) -> bool {
+	if h.registry != 0 && ev.object == h.registry && ev.opcode == wayland.REGISTRY_GLOBAL {
+		g, ge := wayland.read_global(ev)
+		if ge != .None {
+			return false
+		}
+		return bind_global(h, g)
+	}
 	if ev.object == h.wm_base && h.wm_base != 0 && ev.opcode == XDG_WM_BASE_EVENT_PING {
 		serial, ok := arg_uint(ev)
 		if !ok {

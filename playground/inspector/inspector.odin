@@ -63,6 +63,8 @@ Pending :: struct {
 	theme_toggle: bool,
 	reset:       bool,
 	close_set:    bool,
+	win_action_set: bool,
+	win_action:   Window_Action,
 	text_target: Text_Target,
 	text_value:  string, // slice into the ui staging half, same frame only
 
@@ -107,6 +109,13 @@ State :: struct {
 	dark: bool,
 	// Latched by a committed Close click; see should_close.
 	close_requested: bool,
+	// Window chrome configuration: desired (configure_window)
+	// vs applied (last begun frame). Unset = custom resizable.
+	win_cfg_set:     bool,
+	win_desired:     Win_Cfg,
+	applied_cfg_set: bool,
+	applied_cfg:     Win_Cfg,
+	win_action_pending: Window_Action,
 	// Set when a committed frame toggled the theme. The full damage
 	// is applied in ack, after the ack gate resets painted damage.
 	pending_theme_damage: bool,
@@ -361,9 +370,17 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// paint would leave stale pixels, so force a full repaint.
 		_ = ui.context_damage_all(&s.ctx)
 	}
+	desired_cfg := window_config(s)
+	if desired_cfg != applied_window_config(s) {
+		// Window mode changed since the last begun frame: force a
+		// full repaint so no stale chrome survives anywhere.
+		_ = ui.context_damage_all(&s.ctx)
+	}
 	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
 		return false, false
 	}
+	s.applied_cfg = desired_cfg
+	s.applied_cfg_set = true
 	s.have_canvas = true
 	s.last_pixels = pix
 	s.last_w, s.last_h, s.last_stride = c.width, c.height, c.stride
@@ -379,6 +396,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	again = apply_pending(s)
 	surface := c
 	paint_separators(s, &surface)
+	paint_window_chrome(s, &surface)
 	return again, true
 }
 
@@ -520,6 +538,10 @@ apply_pending :: proc(s: ^State) -> bool {
 			theme.init(&s.th)
 		}
 		s.pending_theme_damage = true
+		again = true
+	}
+	if p.win_action_set {
+		s.win_action_pending = p.win_action
 		again = true
 	}
 	if p.close_set {

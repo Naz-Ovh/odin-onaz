@@ -170,10 +170,16 @@ build_status :: proc(s: ^State) {
 }
 
 build_top :: proc(s: ^State) {
-	// Header (~42px): title in the left 180px host-drag reserve
-	// (a plain label, no control lives there), actions at right.
+	// Header (~42px). Custom mode: title plus ample blank drag
+	// area on the left (see drag_region), inspector tools, then
+	// ghost caption buttons whose glyphs are canvas strokes
+	// (empty button text; accessible names carry the words).
+	// Native mode: only the tool row — no title, no captions.
+	cfg := window_config(s)
 	w_open_row(s, "top", {gap = 8, pad = 8})
-	w_label(s, "title", "Onaz Playground")
+	if cfg.custom {
+		w_label(s, "title", "Onaz Playground")
+	}
 	w_label(s, "top-spacer", "", {grow = 1})
 	if w_button(s, "dark-toggle", "Light" if s.dark else "Dark", {align = .Start}) {
 		s.pend.theme_toggle = true
@@ -185,12 +191,39 @@ build_top :: proc(s: ^State) {
 		fb_clear(s)
 		fb_add(s, "Reset to defaults")
 	}
-	if w_button(s, "window-close", "Close", {kind = .Ghost, align = .Start}) {
+	if cfg.custom {
+		build_caption_buttons(s, cfg)
+	}
+	w_close(s)
+}
+
+// build_caption_buttons builds the native-style window controls
+// (custom mode only, after the inspector tools). The buttons are
+// real ghost buttons — pointer, keyboard, focus and activation
+// all come from onaz:ui — with blank text and an accessible name;
+// paint_window_chrome strokes the glyphs over them. Fixed-size
+// windows omit the maximize/restore button.
+build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
+	if w_button(s, "window-minimize", "   ", {kind = .Ghost, align = .Start, name = "Minimize"}) {
+		s.pend.win_action_set = true
+		s.pend.win_action = .Minimize
+		fb_clear(s)
+		fb_add(s, "Window: minimize requested")
+	}
+	if cfg.resizable {
+		max_name := "Restore" if cfg.maximized else "Maximize"
+		if w_button(s, "window-maximize", "   ", {kind = .Ghost, align = .Start, name = max_name}) {
+			s.pend.win_action_set = true
+			s.pend.win_action = .Toggle_Maximize
+			fb_clear(s)
+			fb_add(s, "Window: restore requested" if cfg.maximized else "Window: maximize requested")
+		}
+	}
+	if w_button(s, "window-close", "   ", {kind = .Ghost, align = .Start, name = "Close"}) {
 		s.pend.close_set = true
 		fb_clear(s)
 		fb_add(s, "Close requested")
 	}
-	w_close(s)
 }
 
 build_nav :: proc(s: ^State) {

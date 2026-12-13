@@ -15,6 +15,8 @@ message; `just check-cross` still type-checks every target.
 ~~~text
 just playground                # button (default) window, 760x480
 just playground checkbox       # any component below
+just playground --titlebar native
+just playground --titlebar custom --fixed-size
 just playground --help         # usage
 just playground --list         # component names
 ~~~
@@ -23,6 +25,22 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
+
+To check the pointer, run `just playground button`. Move from **Save changes**
+to the **Label** field and then into empty space: hand → text cursor → arrow.
+Tick **Disabled** and check that the disabled button no longer shows a hand.
+
+## Window options
+
+The default is `--titlebar custom --resizable`. Drag the title or empty
+space beside it to move the window. Drag any edge or corner to resize,
+or use the middle window button to maximize and restore. The minimum
+size is 640 × 420. Use `--fixed-size` to request 760 × 480 and hide
+the custom maximize button and resize grip.
+
+`--titlebar native` requests the desktop's own decorations. Wayland
+compositors that don't supply them get the custom controls instead.
+A native-mode snapshot shows only the client area.
 
 ## Headless snapshot (visual verification)
 

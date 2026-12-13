@@ -7,6 +7,8 @@
 // before opening anything.
 package main
 
+import "onaz:playground/host"
+
 // DEFAULT_COMPONENT is shown when no component argument is given.
 DEFAULT_COMPONENT :: "button"
 
@@ -31,10 +33,14 @@ Parse_Error :: enum {
 	Unknown_Flag,
 	Unknown_Component,
 	Duplicate_Component,
+	Invalid_Titlebar,
+	Duplicate_Titlebar,
+	Duplicate_Size_Mode,
 }
 
 // Options is the parsed command line.
 Options :: struct {
+	window:        host.Window_Options,
 	component:     string, // DEFAULT_COMPONENT unless set
 	component_set: bool,
 	snapshot_path: string,
@@ -69,6 +75,8 @@ is_valid_component_name :: proc(name: string) -> bool {
 // error bad names the offending argument.
 parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: string) {
 	opts.component = DEFAULT_COMPONENT
+	opts.window = {titlebar = .Custom, resizable = true}
+	title_set, size_set := false, false
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -78,6 +86,32 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			opts.help = true
 		case arg == "--list" || arg == "--components" || arg == "list" || arg == "components":
 			opts.list = true
+		case arg == "--resizable" || arg == "--fixed-size":
+			if size_set {
+				return {}, .Duplicate_Size_Mode, arg
+			}
+			size_set = true
+			opts.window.resizable = arg == "--resizable"
+		case arg == "--titlebar" || (len(arg) >= len("--titlebar=") && arg[:len("--titlebar=")] == "--titlebar="):
+			if title_set {
+				return {}, .Duplicate_Titlebar, arg
+			}
+			title_set = true
+			mode := ""
+			if arg != "--titlebar" {
+				mode = arg[len("--titlebar="):]
+			} else if i < len(args) {
+				mode = args[i]
+				i += 1
+			}
+			switch mode {
+			case "native":
+				opts.window.titlebar = .Native
+			case "custom":
+				opts.window.titlebar = .Custom
+			case:
+				return {}, .Invalid_Titlebar, mode
+			}
 		case arg == "--snapshot":
 			if opts.want_snapshot {
 				return {}, .Duplicate_Snapshot, arg
@@ -143,7 +177,7 @@ COMPONENT_LIST_TEXT :: "button (default)\n" +
 HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"\n" +
 	"usage:\n" +
-	"  onaz-playground [component]\n" +
+	"  onaz-playground [component] [--titlebar custom|native] [--resizable|--fixed-size]\n" +
 	"  onaz-playground --snapshot <path> [component]\n" +
 	"  onaz-playground <component> --snapshot=<path>\n" +
 	"  onaz-playground --help | --list\n" +
@@ -153,6 +187,9 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  label   scroll    row         column\n" +
 	"\n" +
 	"options:\n" +
+	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +
+	"  --resizable        allow resizing (default)\n" +
+	"  --fixed-size       request a fixed 760 x 480 window\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +

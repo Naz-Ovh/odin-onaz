@@ -130,7 +130,11 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	for r in rects {
 		canvas.set_clip(&ctx.surface, r)
 		clear_rect_pixels(ctx, r)
-		if perr := paint_node(ctx, 0); perr != nil {
+		perr := paint_node(ctx, 0)
+		// Focus outline paints last, over every sibling, so its
+		// outer row cannot be overpainted by the next widget.
+		paint_focus_outline(ctx)
+		if perr != nil {
 			record_failed(ctx, r)
 			if first == nil {
 				first = perr
@@ -166,6 +170,35 @@ clear_rect_pixels :: proc(ctx: ^Context, r: canvas.Rect) {
 	}
 }
 
+// focus_ring_geom returns the 1-logical-px border width (bw),
+// the total focus stroke width (ring), and how far it extends
+// outside the rect (outer), all in device px. The stroke is
+// centred on the existing 1px control border: outer/bw device
+// px outside the rect, bw inside replacing the border pixel —
+// never further inward, at any scale. Total width is at least
+// the compact 2px (2*bw); a host focus_ring_w larger than that
+// grows only outward.
+focus_ring_geom :: proc(ctx: ^Context) -> (bw: i32, ring: i32, outer: i32) {
+	bw = max(1, scale_px(ctx, 1))
+	ring = max(2 * bw, scale_px(ctx, ctx.theme.focus_ring_w))
+	outer = ring - bw
+	return
+}
+
+// focus_outset_rect expands rect by the focus stroke's outer
+// extent (saturating, like inset_rect). Commits damage this
+// rect for the previous and current focus (frame.odin) so the
+// outer pixel row repaints on every focus transition.
+focus_outset_rect :: proc(ctx: ^Context, rect: canvas.Rect) -> canvas.Rect {
+	_, _, outer := focus_ring_geom(ctx)
+	return {
+		sat_i32(i64(rect.x) - i64(outer)),
+		sat_i32(i64(rect.y) - i64(outer)),
+		sat_add(rect.w, sat_add(outer, outer)),
+		sat_add(rect.h, sat_add(outer, outer)),
+	}
+}
+
 paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	if !n.c_visible && idx != 0 {
@@ -198,32 +231,73 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			first = e
 		}
 	}
-	if idx == ctx.focus_idx && n.generation == ctx.focus_gen && focusable_kind(n.kind) {
-		// Focus band sits directly inside the 1px border (no gap,
-		// so no inner line), fully inside rect: focus gain/loss
-		// damage (the rect itself) always covers it.
-		ring := scale_px(ctx, ctx.theme.focus_ring_w)
-		bw := max(1, scale_px(ctx, 1))
-		rad := scale_px(ctx, ctx.theme.radius)
-		band := ctx.theme.focus
-		if u32(bg) >> 24 != 0 && colors_close(band, bg) {
-			// Focus tone would vanish against this fill (the
-			// default green focus on a green primary): switch
-			// to the contrasting ink directly against the fill.
-			// A host focus colour far from the fill is kept.
-			if n.kind == .Button && n.c_primary && !n.c_disabled {
-				band = ctx.theme.accent_text
-			} else {
-				band = ctx.theme.text
-			}
-		}
-		if rect.w > 2 * (bw + ring) && rect.h > 2 * (bw + ring) {
-			inset := canvas.Rect{rect.x + bw, rect.y + bw, rect.w - 2 * bw, rect.h - 2 * bw}
-			canvas.stroke_rounded_rect(c, inset, max(0, rad - bw), ring, band)
-		}
-	}
 	c.clip = saved_clip
 	return first
+}
+
+// paint_focus_outline draws the centred focus stroke for the
+// committed focus node after the whole tree painted (topmost,
+// so following siblings cannot overpaint its outer row). The
+// stroke is one border-width outside the rect plus the border
+// pixel row itself (replaced by the band colour), nothing
+// further inward — text, caret and padding keep their usual
+// interior. No stacked inner band, no bevel. It paints against
+// the ancestor clip chain only (root..parent c_clips over the
+// damage clip), never the node's own c_clip, which may equal
+// its own bounds (pad-0 stretched parent) and would clip the
+// outer row; ancestor and scroll clips still apply.
+// ancestor_clip_of intersects the committed c_clips on the
+// root..parent chain of idx (the clip the focus outline paints
+// against, before the damage clip). Used by the focus painter
+// and by damage accounting so a clip-only change (scroll,
+// ancestor resize) counts as an outline change.
+ancestor_clip_of :: proc(ctx: ^Context, idx: i32) -> canvas.Rect {
+	clip := ctx.nodes[0].c_clip
+	depth := 0
+	for p := ctx.nodes[idx].c_parent; p >= 0 && depth < MAX_DEPTH; p = ctx.nodes[p].c_parent {
+		clip = rect_inter(clip, ctx.nodes[p].c_clip)
+		depth += 1
+		if p == 0 {
+			break
+		}
+	}
+	return clip
+}
+
+paint_focus_outline :: proc(ctx: ^Context) {
+	idx := ctx.focus_idx
+	if idx < 0 || int(idx) >= len(ctx.nodes) {
+		return
+	}
+	n := &ctx.nodes[idx]
+	if !n.used || n.staged_new || !n.c_visible || n.generation != ctx.focus_gen || !focusable_kind(n.kind) {
+		return
+	}
+	rect := n.c_rect
+	if !rect_area(rect) {
+		return
+	}
+	_, ring, outer := focus_ring_geom(ctx)
+	rad := scale_px(ctx, ctx.theme.radius)
+	band := ctx.theme.focus
+	bg := widget_bg(ctx, n)
+	if u32(bg) >> 24 != 0 && colors_close(band, bg) {
+		// Focus tone would vanish against this fill (the
+		// default green focus on a green primary): switch
+		// to the contrasting ink directly against the fill.
+		// A host focus colour far from the fill is kept.
+		if n.kind == .Button && n.c_primary && !n.c_disabled {
+			band = ctx.theme.accent_text
+		} else {
+			band = ctx.theme.text
+		}
+	}
+	c := &ctx.surface
+	base_clip := c.clip
+	c.clip = rect_inter(base_clip, ancestor_clip_of(ctx, idx))
+	orect := focus_outset_rect(ctx, rect)
+	canvas.stroke_rounded_rect(c, orect, rad + outer, ring, band)
+	c.clip = base_clip
 }
 
 widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
