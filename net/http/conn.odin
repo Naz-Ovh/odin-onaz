@@ -1,7 +1,6 @@
 package http
 
 import "base:runtime"
-import "core:crypto/cert_store"
 import "core:crypto/tls"
 import "core:net"
 import "core:time"
@@ -126,25 +125,16 @@ map_dial_error :: proc "contextless" (derr: dial.Dial_Error) -> Error {
 		return wrap_net_error(net.Network_Error(net.Dial_Error.Refused))
 	case .Unreachable:
 		return wrap_net_error(net.Network_Error(net.Dial_Error.Host_Unreachable))
+	case .Cancelled:
+		return Http_Error.Cancelled
+	case .Resolve_Failed:
+		return wrap_net_error(net.Network_Error(net.Resolve_Error.Unable_To_Resolve))
 	case .Invalid:
 		return Http_Error.Bad_Url
 	case .Io, .None:
 		return wrap_net_error(net.Network_Error(net.Dial_Error.Unknown))
 	}
 	return wrap_net_error(net.Network_Error(net.Dial_Error.Unknown))
-}
-
-resolve_endpoint :: proc(host: string, port: int) -> (endpoint: net.Endpoint, err: Error) {
-	ep4, ep6, rerr := net.resolve(host)
-	if rerr != nil {
-		return {}, wrap_net_error(rerr)
-	}
-	endpoint = ep4 if ep4.address != nil else ep6
-	if endpoint.address == nil {
-		return {}, Http_Error.Bad_Url
-	}
-	endpoint.port = port
-	return endpoint, nil
 }
 
 // dial opens a connection to url's origin (http on 80, https on 443 unless
@@ -166,12 +156,14 @@ dial_with_timeout :: proc(conn: ^Conn, url: string, timeout: time.Duration, allo
 	return dial_with_options(conn, url, Dial_Options{connect_timeout = timeout}, allocator)
 }
 
-// dial_with_options is dial with per-connection timeouts and trust
-// roots. Zero timeout fields use CONNECT_TIMEOUT / READ_TIMEOUT /
+// dial_with_options is dial with per-connection timeouts, trust roots,
+// proxy tunnelling and cancellation. Zero timeout fields use CONNECT_TIMEOUT / READ_TIMEOUT /
 // WRITE_TIMEOUT. Read and write windows are applied to the TCP
 // socket before any TLS handshake and carried onto the TLS 1.2
 // fallback's fresh socket, so they hold on plain, TLS 1.3 and
-// TLS 1.2 connections alike.
+// TLS 1.2 connections alike. The connect itself is Happy
+// Eyeballs (see onaz:net/dial) directly or to the proxy host,
+// and options.cancel aborts that phase promptly.
 @(require_results)
 dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, allocator := context.allocator) -> Error {
 	connect_timeout := options.connect_timeout
@@ -197,13 +189,9 @@ dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, alloc
 		return perr
 	}
 	port := int(parsed.port)
-	endpoint, eperr := resolve_endpoint(parsed.host, port)
-	if eperr != nil {
-		return eperr
-	}
-	tcp, cerr := connect_timed(endpoint, connect_timeout, read_timeout, write_timeout)
-	if cerr != nil {
-		return cerr
+	tcp, terr := open_transport(parsed.host, port, connect_timeout, read_timeout, write_timeout, options)
+	if terr != nil {
+		return terr
 	}
 	origin, oerr := origin_of(parsed, allocator)
 	if oerr != nil {
@@ -218,7 +206,7 @@ dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, alloc
 	conn.body_done = true
 	conn.last_method = .GET
 	if eq_ignore_case(parsed.scheme, "https") {
-		if herr := dial_tls(conn, tcp, endpoint, parsed.host, port, connect_timeout, read_timeout, write_timeout, options.tls_root_store, allocator); herr != nil {
+		if herr := dial_tls(conn, tcp, parsed.host, port, connect_timeout, read_timeout, write_timeout, options, allocator); herr != nil {
 			return dial_fail(conn, conn.tcp, origin, allocator, herr)
 		}
 		conn.is_tls = true
@@ -229,7 +217,8 @@ dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, alloc
 // dial_tls runs the HTTPS handshake for a fresh connection: TLS 1.3
 // first, unless this host is remembered as TLS 1.2-only, in which
 // case TLS 1.2 goes first. A version refusal from TLS 1.3 retries
-// once on a fresh timed TCP connection with TLS 1.2 and remembers
+// once on a fresh transport connection (reopening any proxy
+// tunnel) with TLS 1.2 and remembers
 // the host; any other TLS 1.3 failure (including certificate
 // failures) is returned without retrying. On failure tcp ownership
 // stays with the caller (see dial_fail); on the fallback path the
@@ -238,19 +227,18 @@ dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, alloc
 dial_tls :: proc(
 	conn: ^Conn,
 	tcp: net.TCP_Socket,
-	endpoint: net.Endpoint,
 	host: string,
 	port: int,
 	timeout: time.Duration,
 	read_timeout: time.Duration,
 	write_timeout: time.Duration,
-	store: ^cert_store.Store,
+	options: Dial_Options,
 	allocator: runtime.Allocator,
 ) -> Error {
 	if host_needs_tls12(host, port) {
-		return handshake12_into_conn(conn, tcp, host, store, allocator)
+		return handshake12_into_conn(conn, tcp, host, options.tls_root_store, allocator)
 	}
-	herr := handshake13_into_conn(conn, tcp, host, store, allocator)
+	herr := handshake13_into_conn(conn, tcp, host, options.tls_root_store, allocator)
 	if herr == nil {
 		return nil
 	}
@@ -259,13 +247,13 @@ dial_tls :: proc(
 	}
 	net.close(tcp)
 	conn.sock = nil
-	tcp2, cerr := connect_timed(endpoint, timeout, read_timeout, write_timeout)
-	if cerr != nil {
+	tcp2, terr := open_transport(host, port, timeout, read_timeout, write_timeout, options)
+	if terr != nil {
 		conn.tcp = {}
-		return cerr
+		return terr
 	}
 	conn.tcp = tcp2
-	if herr12 := handshake12_into_conn(conn, tcp2, host, store, allocator); herr12 != nil {
+	if herr12 := handshake12_into_conn(conn, tcp2, host, options.tls_root_store, allocator); herr12 != nil {
 		return herr12
 	}
 	remember_tls12_host(host, port)

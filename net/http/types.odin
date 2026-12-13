@@ -11,6 +11,7 @@ import "core:crypto/tls"
 import "core:net"
 import "core:strings"
 import "core:time"
+import "onaz:net/dial"
 
 // Method is an HTTP request method. Unknown methods are not representable;
 // add one to this enum when a caller needs it.
@@ -79,6 +80,31 @@ Request :: struct {
 	max_decoded_bytes:      u64,
 }
 
+// Proxy_Kind selects how Dial_Options.proxy reaches the origin:
+// None dials the origin directly (Happy Eyeballs), Http tunnels
+// through an HTTP CONNECT proxy, Socks5 through a SOCKS5 proxy
+// (RFC 1928/1929, remote DNS). Both tunnel kinds work for plain
+// and TLS origins alike; the request itself is sent origin-form
+// over the tunnel.
+Proxy_Kind :: enum {
+	None,
+	Http,
+	Socks5,
+}
+
+// Proxy_Options describes one proxy hop. host/port name the proxy
+// (port 0 defaults to 80 for Http, 1080 for Socks5); username and
+// password are borrowed for the dial and sent only to the proxy
+// (Basic auth for CONNECT, RFC 1929 for SOCKS5). Credentials never
+// appear in errors. The strings are not retained by the Conn.
+Proxy_Options :: struct {
+	kind:     Proxy_Kind,
+	host:     string,
+	port:     int,
+	username: string,
+	password: string,
+}
+
 // Dial_Options tunes one dial. A zero timeout uses the package default
 // (CONNECT_TIMEOUT / READ_TIMEOUT / WRITE_TIMEOUT); a negative timeout
 // disables that window (blocking io), as with net socket options.
@@ -91,6 +117,11 @@ Dial_Options :: struct {
 	read_timeout:    time.Duration,
 	write_timeout:   time.Duration,
 	tls_root_store:  ^cert_store.Store,
+	// proxy, when kind is not None, tunnels the connection (see
+	// Proxy_Options). cancel, when non-nil, aborts the connect
+	// phase promptly once triggered (see onaz:net/dial).
+	proxy:           Proxy_Options,
+	cancel:          ^dial.Cancel_Token,
 }
 
 // Content_Encoding names the single Content-Encoding token of a
@@ -184,6 +215,9 @@ Http_Error :: enum {
 	Body_Too_Large,
 	Too_Many_Redirects,
 	Redirect_Downgrade,
+	Cancelled,
+	Proxy_Auth_Failed,
+	Proxy_Protocol,
 }
 
 // Error is the package error union: its own errors, net errors, tls errors

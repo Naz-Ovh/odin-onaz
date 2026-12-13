@@ -4,7 +4,7 @@ A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
 server refuses 1.3. One `Conn` carries a TCP or TLS connection and is reused
 for keep-alive requests. Bodies stream into a caller buffer; nothing here
-handles cookies or uses proxies. Content-Encoding decoding (gzip/deflate)
+handles cookies. Proxies are opt-in per dial (see below). Content-Encoding decoding (gzip/deflate)
 is opt-in per request and off by default, and redirects are followed only
 through the explicit `fetch_with_redirects` helper. Calls
 block, within socket timeouts: dial applies a 30 s connect window
@@ -82,7 +82,8 @@ same origin.
   per-connection timeouts and trust roots — `Dial_Options` zero fields
   use the defaults, and `tls_root_store` (borrowed for the dial only)
   replaces the OS roots for this connection; nil uses the process
-  default),
+  default; `proxy` tunnels through HTTP CONNECT or SOCKS5 and
+  `cancel` (a `dial.Cancel_Token`) aborts the connect phase),
   `set_timeouts(conn, read, write) -> Error`,
   `set_read_timeout(conn, timeout) -> Error`,
   `send(conn, req) -> Error`, `read_head(conn, allocator) -> (Response, Error)`,
@@ -97,7 +98,7 @@ same origin.
   returns the final head plus the whole body (bounded, see below).
   `Redirect_Options{max_redirects, allow_downgrade, max_body_bytes,
   connect_timeout, read_timeout, write_timeout, tls_root_store,
-  decode_content_encoding, max_decoded_bytes}`: `max_redirects` 0 means
+  decode_content_encoding, max_decoded_bytes, proxy, cancel}`: `max_redirects` 0 means
   10 (`DEFAULT_MAX_REDIRECTS`), negative follows none;
   `max_body_bytes` 0 means 16 MiB (`DEFAULT_MAX_REDIRECT_BODY_BYTES`).
 - `resolve_location(base_url, location, allocator) -> (string, Error)` —
@@ -115,6 +116,19 @@ same origin.
   host:port for the process; certificate failures never retry).
   Default ports 80/443,
   IPv6 literal hosts supported.
+- Proxies (opt-in): `Dial_Options.proxy` tunnels every origin,
+  plain or TLS, through HTTP CONNECT (optional Basic auth) or
+  SOCKS5 (no-auth or username/password, remote DNS with a domain
+  ATYP for hostnames, ATYP 1/4 for IP literals). The request stays
+  origin-form over the tunnel and TLS handshakes over it; the TLS
+  1.2 fallback reopens the tunnel. A 407 or SOCKS5 auth refusal is
+  `Proxy_Auth_Failed`; malformed, oversized (16 KiB CONNECT head)
+  or truncated proxy replies are `Proxy_Protocol`. Credentials go
+  only to the proxy socket and never appear in errors. Direct
+  dials (and dials to the proxy host) race addresses Happy-Eyeballs
+  style via `onaz:net/dial`, bounded by the connect window as the
+  overall and per-attempt deadline; `Dial_Options.cancel` aborts
+  that phase promptly (`Http_Error.Cancelled`).
 - Bodies: `Content-Length`, chunked (extensions and trailers handled,
   sizes may split across packets) and read-until-close. `HEAD` and
   204/304 responses have no body. 1xx interims (except 101) are skipped.
@@ -155,7 +169,9 @@ chunked bodies split across writes, until-close, HEAD/204, ranges,
 oversized heads and malformed input, gzip/deflate (zlib and raw) decoding
 with encoding off by default, cap and corruption errors, every redirect
 status rule plus hop limit, downgrade refusal, cross-origin Authorization
-stripping and body caps, per-connection TLS roots, the TLS 1.2 host
+stripping and body caps, per-connection TLS roots, proxy tunnels (CONNECT and SOCKS5 with
+auth, domain/IPv4 ATYPs, 407 and malformed/oversized reply
+rejection) and dial cancellation, the TLS 1.2 host
 cache under concurrency, and timeouts on TLS-typed connections. They
 need no internet. A live HTTPS
 test exists only behind `-define:HTTP_LIVE_TESTS=true`; run it with

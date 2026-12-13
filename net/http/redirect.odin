@@ -12,6 +12,7 @@ package http
 import "base:runtime"
 import "core:crypto/cert_store"
 import "core:time"
+import "onaz:net/dial"
 
 DEFAULT_MAX_REDIRECTS :: 10
 DEFAULT_MAX_REDIRECT_BODY_BYTES :: 16 * 1024 * 1024
@@ -27,6 +28,8 @@ Redirect_Options :: struct {
 	tls_root_store:          ^cert_store.Store,
 	decode_content_encoding: bool,
 	max_decoded_bytes:       u64,
+	proxy:                   Proxy_Options,
+	cancel:                  ^dial.Cancel_Token,
 }
 
 is_redirect_status :: proc "contextless" (status: u16) -> bool {
@@ -281,6 +284,8 @@ fetch_with_redirects :: proc(req: Request, options: Redirect_Options, allocator 
 		read_timeout = options.read_timeout,
 		write_timeout = options.write_timeout,
 		tls_root_store = options.tls_root_store,
+		proxy = options.proxy,
+		cancel = options.cancel,
 	}
 	current_url := req.url
 	owned_url: string = ""

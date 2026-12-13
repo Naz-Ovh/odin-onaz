@@ -5,8 +5,6 @@ import "core:crypto/cert_store"
 import "core:crypto/tls"
 import "core:net"
 import "core:sync"
-import "core:time"
-import "onaz:net/dial"
 import "onaz:crypto/tls12"
 
 // TLS 1.2 fallback: when core:crypto/tls (TLS 1.3) is refused with a
@@ -251,20 +249,6 @@ tls12_error_is_timeout :: proc "contextless" (terr: tls12.Error) -> bool {
 	case:
 		return false
 	}
-}
-
-// connect_timed makes one timed TCP connection and applies the
-// given read/write socket windows, closing the socket on failure.
-connect_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration, read_timeout: time.Duration, write_timeout: time.Duration) -> (net.TCP_Socket, Error) {
-	tcp, derr := dial.dial_tcp_timed(endpoint, timeout)
-	if derr != .None {
-		return {}, map_dial_error(derr)
-	}
-	if terr := apply_socket_timeouts(tcp, read_timeout, write_timeout); terr != nil {
-		net.close(tcp)
-		return {}, terr
-	}
-	return tcp, nil
 }
 
 // handshake13_into_conn runs the TLS 1.3 handshake into conn's union
