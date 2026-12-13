@@ -63,6 +63,9 @@ Conn :: struct {
 	decode_kind:  Content_Encoding,
 	decode_done:  bool,
 	decoder:      ^Decode_State,
+	// pool_identity is owned (conn.allocator) and set by the
+	// connection pool at checkout; empty for direct dials.
+	pool_identity: string,
 }
 
 wrap_net_error :: proc "contextless" (err: net.Network_Error) -> Error {
@@ -288,6 +291,9 @@ close :: proc(conn: ^Conn) {
 	}
 	if len(conn.origin) > 0 {
 		delete(conn.origin, conn.allocator)
+	}
+	if len(conn.pool_identity) > 0 {
+		delete(conn.pool_identity, conn.allocator)
 	}
 	conn^ = Conn{}
 }

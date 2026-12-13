@@ -3,8 +3,10 @@
 A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
 server refuses 1.3. One `Conn` carries a TCP or TLS connection and is reused
-for keep-alive requests. Bodies stream into a caller buffer; nothing here
-handles cookies. Proxies are opt-in per dial (see below). Content-Encoding decoding (gzip/deflate)
+for keep-alive requests. Bodies stream into a caller buffer. An opt-in
+connection pool, an RFC 6265 cookie jar and HTTP Basic auth helpers sit
+on top; cookies and auth attach only when the caller supplies a
+jar/credentials. Proxies are opt-in per dial (see below). Content-Encoding decoding (gzip/deflate)
 is opt-in per request and off by default, and redirects are followed only
 through the explicit `fetch_with_redirects` helper. Calls
 block, within socket timeouts: dial applies a 30 s connect window
@@ -101,6 +103,35 @@ same origin.
   decode_content_encoding, max_decoded_bytes, proxy, cancel}`: `max_redirects` 0 means
   10 (`DEFAULT_MAX_REDIRECTS`), negative follows none;
   `max_body_bytes` 0 means 16 MiB (`DEFAULT_MAX_REDIRECT_BODY_BYTES`).
+- `Pool` — bounded thread-safe idle-connection pool keyed by
+  (scheme, host, port, proxy identity, TLS root store identity).
+  `init_pool(&pool, Pool_Options{max_idle_total, max_idle_per_origin,
+  idle_timeout}, allocator)` (zero `Pool{}` also works; defaults
+  32 total / 4 per origin / 90 s idle);
+  `pool_checkout(&pool, url, Dial_Options, allocator) -> (^Conn, Error)`
+  returns a health-probed idle conn or a fresh dial (caller owns it);
+  `pool_checkin(&pool, conn)` stores it when reusable and under the
+  caps, else closes it (checkin always consumes the pointer);
+  `pool_idle_count(&pool)`, `pool_close(&pool)`.
+- `pool_request(&pool, req, Pool_Request_Options{dial, cookies,
+  now_unix, max_body_bytes, basic_auth}, allocator) -> (Response, []u8, Error)` —
+  checkout + send + bounded whole-body read + checkin, storing
+  response cookies and attaching Cookie/Authorization headers.
+- `Cookie_Jar` — RFC 6265 jar. `init_cookie_jar(&jar, Cookie_Jar_Options{max_cookies,
+  max_per_domain}, allocator)` (defaults 1024 total / 50 per domain);
+  `cookie_jar_store(&jar, set_cookie, url, now_unix) -> (bool, Error)`,
+  `cookie_jar_store_response(&jar, headers, url, now_unix)`,
+  `cookie_jar_cookie_header(&jar, url, now_unix, allocator) -> (string, Error)`,
+  `cookie_jar_count(&jar, now_unix)`,
+  `cookie_jar_serialize(&jar, now_unix, allocator) -> (string, Error)` /
+  `cookie_jar_deserialize(&jar, data, allocator) -> Error` (text
+  format; the caller does crash-safe file writes),
+  `parse_set_cookie(value, host, path, now_unix, allocator) -> (Cookie, bool, Error)`,
+  `free_cookie_jar(&jar)`. All times are caller-supplied Unix seconds.
+- `Basic_Credentials{username, password, set}`,
+  `basic_credentials_from_url(url, allocator) -> (Basic_Credentials, Error)`
+  (percent-decoded userinfo; `free_basic_credentials`),
+  `basic_auth_header_value(creds, allocator) -> (string, Error)`.
 - `resolve_location(base_url, location, allocator) -> (string, Error)` —
   resolves a `Location` value against the base URL (absolute,
   scheme-relative, absolute-path, query-only and relative references,
@@ -156,6 +187,27 @@ same origin.
 - Keep-alive: HTTP/1.1 unless the response says `Connection: close`;
   HTTP/1.0 only with `Connection: keep-alive`. Until-close bodies and
   unfinished bodies are never reusable.
+- Pool: checkout prunes idle-expired entries, health-probes the
+  chosen conn with a 5 ms socket window (peer close surfaces as
+  EOF/error; any stray byte counts as desync and discards), and
+  dials outside the mutex. Checkin stores only `reusable` conns
+  (body fully read, keep-alive allowed) under the total/per-origin
+  idle caps. `fetch_with_redirects` uses the pool when
+  `Redirect_Options.pool` is set (per-hop checkout/checkin).
+- Cookies (opt-in): Set-Cookie parsing covers Domain, Path,
+  Expires (all three RFC 6265 date shapes), Max-Age (wins over
+  Expires), Secure, HttpOnly, SameSite. Domain must domain-match
+  the request host; a bare-TLD Domain is rejected and an IP host
+  only matches an identical Domain. No Domain means host-only.
+  Sending requires domain-match + path-match, Secure only over
+  https, unexpired at the caller clock; order is longest path
+  first, then earliest creation. Expired-on-store deletes.
+- Basic auth (opt-in): explicit `Basic_Credentials` or URL
+  userinfo (percent-decoded) become one `Authorization: Basic ...`
+  header unless the caller supplied one. In redirects the header
+  is baked into the base headers, so the existing cross-origin
+  stripping removes it on origin change and it is never
+  regenerated for a new origin. Digest/NTLM are out of scope.
 - Untrusted input is bounded: response head capped at 256 KiB and 128
   headers, chunk-size lines at 8 KiB, and `Content-Length` /
   `Content-Range` / chunk sizes parsed with checked arithmetic. Malformed

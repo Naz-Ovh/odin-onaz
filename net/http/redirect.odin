@@ -30,6 +30,19 @@ Redirect_Options :: struct {
 	max_decoded_bytes:       u64,
 	proxy:                   Proxy_Options,
 	cancel:                  ^dial.Cancel_Token,
+	// pool, when non-nil, supplies connections per hop via
+	// pool_checkout/pool_checkin instead of fresh dials.
+	pool:                    ^Pool,
+	// cookies, when non-nil, receives every hop's Set-Cookie
+	// headers and supplies each hop's Cookie header (matched
+	// against that hop's URL at now_unix; 0 means current time).
+	cookies:                 ^Cookie_Jar,
+	now_unix:                i64,
+	// basic_auth supplies explicit Basic credentials for the
+	// first origin; when set is false, the initial URL's userinfo
+	// is used instead. The generated Authorization header rides
+	// the normal cross-origin stripping rules below.
+	basic_auth:              Basic_Credentials,
 }
 
 is_redirect_status :: proc "contextless" (status: u16) -> bool {
@@ -236,10 +249,79 @@ redirect_bounds :: proc(options: Redirect_Options) -> (limit: int, follow: bool,
 	return limit, follow, cap_body
 }
 
-// dial_and_send dials conn_slot when empty, sends send_req and
-// reads the response head.
-dial_and_send :: proc(conn_slot: ^^Conn, url: string, method: Method, body: []u8, headers: []Header, decode: bool, max_decoded: u64, dial_options: Dial_Options, allocator: runtime.Allocator) -> (Response, Error) {
+// hop_send_headers copies headers plus the jar's Cookie header
+// for url when no Cookie header is present. added owns its string
+// ("" when nothing was added and out is headers unchanged).
+hop_send_headers :: proc(headers: []Header, url: string, jar: ^Cookie_Jar, now_unix: i64, allocator: runtime.Allocator) -> (out: []Header, added: string, err: Error) {
+	if jar == nil || has_header(headers, "Cookie") {
+		return headers, "", nil
+	}
+	value, cerr := cookie_jar_cookie_header(jar, url, now_unix, allocator)
+	if cerr != nil {
+		return nil, "", cerr
+	}
+	if len(value) == 0 {
+		return headers, "", nil
+	}
+	merged, merr := make([]Header, len(headers) + 1, allocator)
+	if merr != nil {
+		delete(value, allocator)
+		return nil, "", merr
+	}
+	copy(merged, headers)
+	merged[len(headers)] = Header{name = "Cookie", value = value}
+	return merged, value, nil
+}
+
+// initial_auth_headers bakes the generated Authorization header
+// (explicit creds, else the initial URL userinfo) into a copy of
+// headers when the caller supplied none. value owns its string.
+initial_auth_headers :: proc(headers: []Header, url: string, creds: Basic_Credentials, allocator: runtime.Allocator) -> (out: []Header, value: string, err: Error) {
+	if has_header(headers, "Authorization") {
+		return headers, "", nil
+	}
+	auth_creds := creds
+	url_creds: Basic_Credentials
+	if !auth_creds.set {
+		extracted, cerr := basic_credentials_from_url(url, allocator)
+		if cerr != nil {
+			return nil, "", cerr
+		}
+		if !extracted.set {
+			return headers, "", nil
+		}
+		auth_creds = extracted
+		url_creds = extracted
+	}
+	auth_value, verr := basic_auth_header_value(auth_creds, allocator)
+	if url_creds.set {
+		free_basic_credentials(url_creds, allocator)
+	}
+	if verr != nil {
+		return nil, "", verr
+	}
+	merged, merr := make([]Header, len(headers) + 1, allocator)
+	if merr != nil {
+		delete(auth_value, allocator)
+		return nil, "", merr
+	}
+	copy(merged, headers)
+	merged[len(headers)] = Header{name = "Authorization", value = auth_value}
+	return merged, auth_value, nil
+}
+
+// dial_and_send dials conn_slot when empty (or checks one out of
+// pool when non-nil), sends send_req and reads the response head.
+dial_and_send :: proc(conn_slot: ^^Conn, url: string, method: Method, body: []u8, headers: []Header, decode: bool, max_decoded: u64, dial_options: Dial_Options, pool: ^Pool, allocator: runtime.Allocator) -> (Response, Error) {
 	conn := conn_slot^
+	if conn == nil && pool != nil {
+		checked, cerr := pool_checkout(pool, url, dial_options, allocator)
+		if cerr != nil {
+			return {}, cerr
+		}
+		conn = checked
+		conn_slot^ = checked
+	}
 	if conn == nil {
 		new_conn, merr := new(Conn, allocator)
 		if merr != nil {
@@ -302,15 +384,53 @@ fetch_with_redirects :: proc(req: Request, options: Redirect_Options, allocator 
 	conn: ^Conn = nil
 	defer {
 		if conn != nil {
-			close(conn)
-			free(conn, allocator)
+			if options.pool != nil {
+				pool_checkin(options.pool, conn)
+			} else {
+				close(conn)
+				free(conn, allocator)
+			}
+		}
+	}
+	now_unix := options.now_unix
+	if now_unix == 0 {
+		now_unix = time.time_to_unix(time.now())
+	}
+	// Bake the first origin's Authorization header into the base
+	// headers so the usual cross-origin stripping governs it.
+	{
+		baked, auth_value_str, aerr := initial_auth_headers(current_headers, current_url, options.basic_auth, allocator)
+		if aerr != nil {
+			return {}, nil, aerr
+		}
+		if len(auth_value_str) > 0 {
+			defer delete(auth_value_str, allocator)
+			if owned_headers != nil {
+				delete(owned_headers, allocator)
+			}
+			owned_headers = baked
+			current_headers = baked
 		}
 	}
 	hops := 0
 	for {
-		current_resp, rerr := dial_and_send(&conn, current_url, current_method, current_body, current_headers, effective_decode, effective_max_decoded, dial_options, allocator)
+		send_headers, added_cookie, send_herr := hop_send_headers(current_headers, current_url, options.cookies, now_unix, allocator)
+		if send_herr != nil {
+			return {}, nil, send_herr
+		}
+		current_resp, rerr := dial_and_send(&conn, current_url, current_method, current_body, send_headers, effective_decode, effective_max_decoded, dial_options, options.pool, allocator)
+		if len(added_cookie) > 0 {
+			delete(added_cookie, allocator)
+			delete(send_headers, allocator)
+		}
 		if rerr != nil {
 			return {}, nil, rerr
+		}
+		if options.cookies != nil {
+			if serr := cookie_jar_store_response(options.cookies, current_resp.headers, current_url, now_unix); serr != nil {
+				free_response(current_resp, allocator)
+				return {}, nil, serr
+			}
 		}
 		location := ""
 		if is_redirect_status(current_resp.status) {
@@ -337,7 +457,10 @@ fetch_with_redirects :: proc(req: Request, options: Redirect_Options, allocator 
 				}
 			}
 			free_response(current_resp, allocator)
-			if !reusable_conn {
+			if options.pool != nil {
+				pool_checkin(options.pool, conn)
+				conn = nil
+			} else if !reusable_conn {
 				close(conn)
 				free(conn, allocator)
 				conn = nil
@@ -364,6 +487,10 @@ fetch_with_redirects :: proc(req: Request, options: Redirect_Options, allocator 
 		if berr != nil {
 			free_response(current_resp, allocator)
 			return {}, nil, berr
+		}
+		if options.pool != nil {
+			pool_checkin(options.pool, conn)
+			conn = nil
 		}
 		return current_resp, final_body, nil
 	}

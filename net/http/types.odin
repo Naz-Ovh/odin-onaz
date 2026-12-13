@@ -218,6 +218,7 @@ Http_Error :: enum {
 	Cancelled,
 	Proxy_Auth_Failed,
 	Proxy_Protocol,
+	Bad_Cookie,
 }
 
 // Error is the package error union: its own errors, net errors, tls errors
