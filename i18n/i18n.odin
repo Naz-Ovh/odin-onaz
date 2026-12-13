@@ -28,6 +28,14 @@ Catalog :: struct {
 	lang_rtl:         []bool,
 	text_offsets:     []u32,
 	text_lens:        []u16,
+	// Optional plural-form tables, one entry per
+	// language*key*PLURAL_CATEGORY_COUNT in Plural_Category order
+	// (other, zero, one, two, few, many), language-major then key
+	// then category. Nil/empty (the zero value) disables plural
+	// forms: get_plural then behaves exactly like get. Short tables
+	// fail safe per entry, like the plain text tables.
+	plural_text_offsets: []u32,
+	plural_text_lens:    []u16,
 }
 
 // Lang_Info describes one language of a catalog.
@@ -104,15 +112,19 @@ text_at :: proc(catalog: Catalog, lang: int, key: int) -> string {
 	)
 }
 
-// get returns the text of key in lang, falling back to the
-// catalog's default language when the entry is empty or out of
-// range. "" when the fallback entry is missing too.
+// get returns the text of key in lang, walking the fallback
+// chain resolved from lang's code (chain.odin: pt-BR -> pt ->
+// the catalog default language) until a non-empty entry is
+// found. "" when no entry in the chain has the key. Callers that
+// look up many keys should resolve the chain once with
+// resolve_chain / chain_for_lang and use get_in_chain instead.
 get :: proc(catalog: Catalog, lang: int, key: int) -> string {
-	text := text_at(catalog, lang, key)
-	if len(text) > 0 {
+	// Fast path: the selected language almost always has the text, so
+	// build the fallback chain (subtag search) only on a miss.
+	if text := text_at(catalog, lang, key); len(text) > 0 {
 		return text
 	}
-	return text_at(catalog, fallback_index(catalog), key)
+	return get_in_chain(catalog, chain_for_lang(catalog, lang), key)
 }
 
 // lang_info returns the code, native name and rtl flag of lang, or

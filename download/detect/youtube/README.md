@@ -20,7 +20,11 @@ Solver_Context :: struct { ctx: rawptr, eval: Js_Eval_Hook }
 patched-player script (stub + `with (__fdmScope)` + exports +
 `fdmBatch` epilogue, exactly as in `crates/fdm-youtube/src/solver/`),
 appends one `fdmBatch(...)` call, and hands the single script to the
-hook. Wave 9 plugs `onaz:js` QuickJS directly into `Js_Eval_Hook`.
+hook. For a ready-made hook on `onaz:js` (QuickJS-ng) with memory
+and time limits on every eval, import the separate
+`download/detect/youtube/jsdecipher` subpackage and install
+`jsdecipher.make_context(solver)`; importing this package alone
+never links QuickJS.
 
 ## Main entry
 
