@@ -96,9 +96,10 @@ Linux implements it in `window_linux.odin` plus
 `cursor_draw_linux.odin` and `events_linux.odin` (all
 `_linux.odin`, split by responsibility). The stub
 (`window_stub.odin`) is tagged `#+build !linux` plus
-`#+build !windows` (two lines are AND in Odin; a comma within
-one line is OR) and builds only where no real backend exists
-(macOS today); selection is compile-time by file suffix/tag
+`#+build !windows` plus `#+build !darwin` (separate lines
+are AND in Odin; a comma within one line is OR) and builds
+only where no real backend exists; selection is compile-time
+by file suffix/tag
 only. The Linux backend imports
 `onaz:platform/linux/wayland` and `onaz:platform/linux/xkb`;
 those packages import nothing back.
@@ -555,3 +556,124 @@ Owner test list (W5 - run on a real Windows machine with
   Row_Resize and all eight resize directions on the matching
   window edges/corners in custom mode; no edge cursors while
   maximized.
+
+### macOS (AppKit) mapping (M1)
+
+macOS implements the same contract in `window_darwin.odin`,
+`view_darwin.odin` (NSView subclass + NSTextInputClient),
+`input_darwin.odin`, `dragdrop_darwin.odin`,
+`present_darwin.odin`, `draw_darwin.odin`, `ops_darwin.odin`,
+`ime_darwin.odin`, `delegate_darwin.odin`,
+`events_darwin.odin`, `external_darwin.odin`,
+`ffi_darwin.odin` (missing AppKit/CF calls, Apple headers
+cited inline) and `darwin_convert.odin` (pure scale/key/
+flip/damage/UTF-16 logic with headless tests in
+`darwin_convert_test.odin` on every OS). The stub is now
+tagged `#+build !linux` + `#+build !windows` +
+`#+build !darwin` and builds only where no real backend
+exists. Selection is compile-time by file suffix/tag only.
+
+- One `NSWindow` per slot (`initWithContentRect:styleMask:
+  backing:defer:` Buffered) with `releasedWhenClosed=false`;
+  style is Titled/Closable/Miniaturizable (+Resizable unless
+  fixed/not resizable, +FullSizeContentView for Custom).
+  Custom titlebars add `titlebarAppearsTransparent` and keep
+  real traffic lights; the drag region is owned by the view
+  (press swallowed until ~3 physical px, then
+  `performDragWithEvent:` runs the system move loop;
+  double-click in the region toggles zoom via AppKit).
+- The content view is an `OnazDarwinView` NSView subclass
+  (objc_allocateClassPair, indexed-ivar state) that is
+  layer-backed, flipped (`isFlipped` true), accepts first
+  responder, and implements NSTextInputClient. AppKit
+  bottom-left logical coordinates convert to contract
+  physical top-left via `phys_point` (darwin_convert.odin).
+- `wait_events` runs `CFRunLoopRunInMode(kCFRunLoopDefaultMode)`
+  - AppKit events arrive as run-loop sources in that mode,
+  alongside the wake pipe CFSocket and every
+  `external_wait_register` fd CFSocket
+  (`CFSocketCreateWithNative` + `CFSocketCreateRunLoopSource`),
+  so one blocking call serves windows, wake and app fds at
+  0% idle CPU. `wake` writes one byte to the pipe from any
+  thread (coalesced; a full pipe still guarantees delivery).
+  Before the first window or registration, wait/wake report
+  Unsupported, mirroring Linux/Windows.
+- Present copies the caller premultiplied ARGB buffer
+  (damage rows only) into a per-window backing store, makes
+  a `CGImage` over it
+  (`kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst`,
+  matching the contract memory layout), sets it as the
+  layer contents at the backing scale, and invalidates the
+  clipped damage rects (nil/empty or fully-clipped damage
+  presents the whole surface). Draw-in-place hands out the
+  backing store itself (`stale` always empty;
+  `full_redraw` only right after (re)creation, as on
+  Windows). Buffers must match the latest Configure
+  physical size (`Bad_Buffer`), before it `Not_Configured`.
+- Keyboard: kVK codes map in `darwin_convert.odin`
+  (`Key.raw` keeps the code); plain text goes through
+  `interpretKeyEvents:` into the NSTextInputClient methods
+  and also rides `Key.text` (consumers use one or the
+  other, as on Linux). IME follows the A6 contract exactly
+  (`ime_plan_for` in ime_convert.odin): `setMarkedText:`
+  -> `Ime_Preedit`, `insertText:` -> `Ime_Commit`,
+  `unmarkText` clears; `firstRectForCharacterRange:`
+  anchors candidates at `window_set_ime_area`. While a
+  composition is active, plain typing emits `Key` without
+  text and no `Text_Input`.
+- Clipboard is NSPasteboard general
+  (`public.utf8-plain-text`, 1 MiB cap, LF as-is - no CRLF
+  conversion on macOS). `Clipboard_Data` is not emitted on
+  macOS (NSPasteboard has no change notification; poll
+  `changeCount` only if a future worker needs it).
+- Cursors use `addCursorRect:forCursor:` (whole view at the
+  wanted kind; 8px logical edge/corner bands in custom
+  mode). Diagonal resize kinds have no NSCursor counterpart
+  and use the nearest axis cursor. File drop registers
+  `public.file-url` only; enter/update map to
+  Pointer_Move, exit to Pointer_Leave, perform reads file
+  URLs (16-path cap) into one File_Drop.
+- `window_start_move` runs `performDragWithEvent:` with the
+  retained press event (serial must match). `window_start_resize`
+  validates and returns Unsupported: AppKit has no public
+  modal-resize API (users drag edges/corners, which AppKit
+  hit-tests itself while Resizable is set). `window_open_popup`
+  validates and returns Unsupported, like Windows.
+  Fullscreen is `toggleFullScreen:` (animated; geometry
+  arrives as Configure with the Fullscreen bit).
+
+Owner test list (M1 - run on a real Mac with
+`just playground button` / the demo app):
+
+- Open/resize: window opens centered at logical size,
+  Retina (2x) reports scale_permille 2000 and physical size
+  2x logical; drag an edge/corner and confirm Configure
+  streams with correct physical sizes; move between 1x/2x
+  displays and confirm Scale_Changed/Configure.
+- Custom titlebar: traffic lights visible and clickable,
+  drag region moves the window after ~3px (stationary
+  click does not), double-click drag region zooms,
+  edge hover shows resize cursors (diagonals use axis
+  cursors - confirm acceptable).
+- Present/draw-in-place: copy-in present with partial
+  damage shows only damaged rects updated; draw-in-place
+  acquire with full_redraw paints first frame, then
+  partial presents show correctly; resize mid-draw.
+- Keyboard+IME: plain typing (Text_Input/Key.text once,
+  no doubles), Cmd+C/V clipboard round-trip with LF text,
+  Japanese/Bangla IME preedit at caret, candidate window
+  anchored at the text field, commit inserts once;
+  emoji insertion (no replacement chars).
+- Scroll: mouse-wheel detents and trackpad precise deltas
+  (sign: wheel up scrolls content up in the contract),
+  Shift+wheel horizontal.
+- File drop: Finder file(s) onto the window (paths correct,
+  drop point matches release point), non-file drags ignored.
+- External waits + wake: IPC socket registered before
+  first window wakes wait_events with External_Ready;
+  wake() from a worker thread wakes promptly; idle CPU ~0%
+  in Activity Monitor while blocked in wait_events.
+- Close/minimize/zoom/fullscreen: red button queues
+  Close_Request (app closes via window_close), yellow
+  miniaturizes, green/zoom and fullscreen toggle with
+  Configure state bits updating.

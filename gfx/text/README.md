@@ -377,3 +377,38 @@ logical byte offsets at cluster boundaries.
 `example_fake_backend_runs` in `example_test.odin` wires a fake
 backend (hand-resolved clusters for a Bangla + Latin + Hebrew
 line) through the count-then-build idiom.
+
+## macOS backend (`*_darwin.odin`)
+
+CoreText mirrors the Linux/Windows API exactly (same procs,
+`Text_Error` values and 26.6-style fixed-point advances).
+`load` only records state; system faces are created lazily
+on first text use, so a hidden window loads nothing.
+Fallback resolves per rune through the CoreText cascade
+(`CTFontCreateForString` over the default face, styled to
+weight/italic), caching each covering face as a slot; a
+colour-table face (COLR/CPAL/sbix/CBDT probe) wins for emoji
+runs. Paragraph shaping itemizes by the portable (script,
+level, font, style) exactly as on Linux/Windows and calls
+`CTLineCreateWithAttributedString` per run, reading glyphs,
+positions, advances and string indexes back through
+`CTRunGetGlyphs/GetPositions/GetAdvances/GetStringIndices`;
+UTF-16 indexes map to UTF-8 bytes in `darwin_convert.odin`
+(headless tests there). Glyphs rasterize with
+`CTFontDrawGlyphs` into a `CGBitmapContext` (white on
+transparent for mono coverage read from alpha; native
+colour for colour faces) into the same bounded cache.
+`register_font_file` uses `CTFontManagerRegisterFontsForURL`
+(process scope); `register_font_memory` uses
+`CGFontCreateWithDataProvider` +
+`CTFontManagerRegisterGraphicsFont` +
+`CTFontCreateWithGraphicsFont`, with the same
+caller-owned-bytes contract as the other backends.
+Diffs from the other backends: weighted faces are matched
+by CoreText symbolic-trait / traits-dict copies (no
+variable-font `wght` pinning), and multi-face collections
+match by family (CoreText exposes no face-index API).
+FFI glue the shipped bindings lack lives in
+`ffi_darwin.odin` (Apple headers cited inline). On a Mac:
+`just playground text-field` and `just playground text-area`
+with Bangla and Arabic text, plus colour-emoji checks.

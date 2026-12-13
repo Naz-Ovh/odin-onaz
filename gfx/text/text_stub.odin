@@ -1,5 +1,6 @@
 #+build !linux
 #+build !windows
+#+build !darwin
 package text
 
 import "core:mem"

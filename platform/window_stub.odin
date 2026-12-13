@@ -1,5 +1,6 @@
 #+build !linux
 #+build !windows
+#+build !darwin
 // Unsupported stub backend for every OS without a real backend
 // (macOS today; Linux uses window_linux.odin, Windows uses
 // window_windows.odin). Every proc
