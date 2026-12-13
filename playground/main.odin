@@ -17,7 +17,6 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "onaz:gfx/canvas"
 import host "onaz:playground/host"
 import inspector "onaz:playground/inspector"
 import ui "onaz:ui"
@@ -136,19 +135,15 @@ run_window :: proc(opts: Options) -> int {
 	// session; snapshots pass nil and stay settled.
 	anims := make([]ui.Anim_Entry, inspector.ANIM_POOL)
 	defer delete(anims)
-	// U10 accessibility pools: the dev panel (--a11y on the
-	// snapshot path, a11y_dump in-process) reads these; the
-	// snapshot itself never paints differently.
-	a11y_nodes := make([]ui.A11y_Node, inspector.A11Y_POOL)
-	defer delete(a11y_nodes)
-	a11y_prev := make([]ui.A11y_Node, inspector.A11Y_POOL)
-	defer delete(a11y_prev)
-	a11y_changes := make([]ui.A11y_Change, inspector.A11Y_POOL)
-	defer delete(a11y_changes)
-	a11y_overrides := make([]ui.A11y_Override, inspector.A11Y_OVERRIDES)
-	defer delete(a11y_overrides)
+	// U10 accessibility pools (A11YFIX: owned as one struct so the
+	// release is an explicit call in this scope, never a defer
+	// inside a conditional block). The dev panel (a11y_dump
+	// in-process) reads these; the inspector never paints
+	// differently, so the window renders as without a11y.
+	a11y := a11y_pools_make(true)
+	defer a11y_pools_destroy(&a11y)
 	state: inspector.State
-	if !inspector.init_with_a11y(&state, text_iface(&bridge), opts.component, measure_cache, para_cache, anims, a11y_nodes, a11y_prev, a11y_changes, a11y_overrides) {
+	if !inspector.init_with_a11y(&state, text_iface(&bridge), opts.component, measure_cache, para_cache, anims, a11y.nodes, a11y.prev, a11y.changes, a11y.overrides) {
 		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
 		return 1
 	}
@@ -264,6 +259,11 @@ apply_window_action :: proc(h: ^host.Host, action: inspector.Window_Action) -> b
 // canvas with the real text engines and writes it to the caller's
 // path (PPM, or BMP for .bmp paths). No window is opened, so this
 // path works headless and is byte-for-byte reproducible.
+//
+// --a11y additionally binds the snapshot pools and prints the
+// accessibility tree; snapshot_render owns those pools for exactly
+// as long as its inspector State, and without --a11y the plain init
+// path renders byte-identically (a11y never paints).
 run_snapshot :: proc(opts: Options) -> int {
 	bridge: Text_Bridge
 	if !load_bridge_or_report(&bridge) {
@@ -271,54 +271,15 @@ run_snapshot :: proc(opts: Options) -> int {
 	}
 	defer unload_text_bridge(&bridge)
 
-	state: inspector.State
-	// --a11y binds snapshot pools for this one frame and the
-	// tree is dumped to stdout below; without it the plain
-	// init path renders byte-identically (a11y never paints).
-	a11y_nodes: []ui.A11y_Node
-	a11y_prev_p: []ui.A11y_Node
-	a11y_changes_p: []ui.A11y_Change
-	a11y_overrides_p: []ui.A11y_Override
-	if opts.a11y {
-		a11y_nodes = make([]ui.A11y_Node, inspector.A11Y_POOL)
-		defer delete(a11y_nodes)
-		a11y_prev_p = make([]ui.A11y_Node, inspector.A11Y_POOL)
-		defer delete(a11y_prev_p)
-		a11y_changes_p = make([]ui.A11y_Change, inspector.A11Y_POOL)
-		defer delete(a11y_changes_p)
-		a11y_overrides_p = make([]ui.A11y_Override, inspector.A11Y_OVERRIDES)
-		defer delete(a11y_overrides_p)
-	}
-	inited := false
-	if opts.a11y {
-		inited = inspector.init_with_a11y(&state, text_iface(&bridge), opts.component, nil, nil, nil, a11y_nodes, a11y_prev_p, a11y_changes_p, a11y_overrides_p)
-	} else {
-		inited = inspector.init(&state, text_iface(&bridge), opts.component)
-	}
-	if !inited {
-		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
+	pixels, dump, ok := snapshot_render(opts, text_iface(&bridge))
+	if !ok {
+		fmt.eprintfln("onaz-playground: snapshot frame failed for %q", opts.component)
 		return 1
 	}
-
-	pixels := make([]u32, WINDOW_WIDTH * WINDOW_HEIGHT, context.allocator)
 	defer delete(pixels)
-	inspector.set_dark(&state, opts.dark)
-	inspector.configure_window(&state, opts.window.titlebar == .Custom, opts.window.resizable, false)
-	surface := canvas.canvas_make(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
-	_, dok := inspector.draw(&state, surface)
-	if !dok {
-		fmt.eprintfln("onaz-playground: inspector draw failed")
-		free_all(context.temp_allocator)
-		return 1
-	}
-	// The snapshot buffer itself was presented by writing it out.
-	inspector.ack(&state, true)
-	free_all(context.temp_allocator)
+	defer delete(dump)
 	if opts.a11y {
-		dump := make([]u8, 32768)
-		defer delete(dump)
-		n := inspector.a11y_dump(&state, dump)
-		fmt.print(string(dump[:n]))
+		fmt.print(string(dump[:]))
 	}
 
 	if werr := write_snapshot(opts.snapshot_path, pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH); werr != nil {

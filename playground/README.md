@@ -144,6 +144,15 @@ that frame to stdout (role/name/bounds/states per node, live in
 the window session via `inspector.a11y_dump`); enabling it never
 changes the rendered bytes.
 
+The frame itself comes from `snapshot_render` (snapshot_frame.odin),
+which owns the four a11y pools the ui context borrows for its whole
+lifetime: `a11y_pools_make` builds them and `a11y_pools_destroy`
+releases them once that context is done (the window loop does the
+same with `A11y_Pools`). Odin's `defer` is scope-based, so the
+release is an explicit call in the owner's scope, never a `defer`
+inside a conditional block: doing the latter frees the pools while the
+context still points at them and corrupts the heap (A11YFIX).
+
 ## Build / check / test
 
 ~~~text
@@ -165,6 +174,7 @@ host, but their own test suites are not part of `just test` here.
 | file | role |
 | --- | --- |
 | `main.odin` | CLI dispatch, host run loop, snapshot driver |
+| `snapshot_frame.odin` (+test) | a11y pool owner and the one-frame headless render |
 | `cli.odin` (+test) | literal argument parser, help/list text |
 | `text_bridge.odin` (+test) | onaz:gfx/text -> ui.Text_Iface bridge |
 | `snapshot.odin` (+test) | PPM/BMP encoding of canvas pixels |
