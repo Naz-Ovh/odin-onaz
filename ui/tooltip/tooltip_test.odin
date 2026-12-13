@@ -138,6 +138,7 @@ test_delay_timing_and_deadline :: proc(t: ^testing.T) {
 	d, armed = next_deadline_ms(&r.st)
 	testing.expect(t, !armed && d == 0, "no deadline once visible (no busy timer)")
 	// Default delay when delay_ms == 0.
+	testing.expect(t, DEFAULT_DELAY_MS == 250, "default delay is 250ms")
 	s2: State
 	arm(&s2, anchor, "Hello", 0)
 	d, armed = next_deadline_ms(&s2)

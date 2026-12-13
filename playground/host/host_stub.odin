@@ -37,6 +37,14 @@ next :: proc(h: ^Host) -> (Event, bool) {
 	return {}, false
 }
 
+// next_timeout always reports a fatal error on this platform.
+@(require_results)
+next_timeout :: proc(h: ^Host, timeout_ms: i32) -> (Event, bool) {
+	_ = h
+	_ = timeout_ms
+	return {}, false
+}
+
 // begin never yields a canvas on this platform.
 @(require_results)
 begin :: proc(h: ^Host) -> (canvas.Canvas, bool) {

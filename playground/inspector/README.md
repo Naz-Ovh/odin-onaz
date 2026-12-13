@@ -111,12 +111,18 @@ for again {
   drops non-left buttons before queueing, so live right-clicks never
   reach the inspector today — the button is the live path, and tests
   exercise button 3 at the inspector level.
-- Tooltip: ticking is event/frame driven, with no polling and no
-  host timer API. Before each `frame_begin`, `draw` arms/ticks the
-  tooltip from the last committed hover/focus of the trigger using
-  `tooltip_now_ms` (monotonic `core:time` ms; tests set
-  `tt_clock_set` and advance `tt_now_ms`). While visible, each frame
-  forces full damage and stamps the tooltip last, after the ui paint,
+- Tooltip: zero-polling one-shot wake. Before each `frame_begin`,
+  `draw` arms/ticks the tooltip from the last committed hover/focus
+  of the trigger using `tooltip_now_ms` (monotonic `core:time` ms;
+  tests set `tt_clock_set` and advance `tt_now_ms`); the default
+  delay is 250ms. Between frames the host blocks on
+  `next_wake_ms(s) -> (remaining_ms, armed)` (`armed` false when
+  idle or already visible, so the host waits indefinitely); at the
+  deadline a host `Timer` event calls `tick_timers(s)`, which ticks
+  against the current clock and reports a visibility change for an
+  immediate redraw — a stationary pointer therefore shows the
+  tooltip with no further input. While visible, each frame forces
+  full damage and stamps the tooltip last, after the ui paint,
   window chrome and any overlay; `again` is set only on
   promote/hide transitions so the readout label updates without
   spinning when idle.

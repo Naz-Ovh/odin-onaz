@@ -137,3 +137,15 @@ test_drag_threshold :: proc(t: ^testing.T) {
 	testing.expect(t, drag_threshold_passed(0, -4), "4px y starts")
 	testing.expect(t, drag_threshold_passed(-4, 3), "negative direction starts")
 }
+
+@(test)
+test_next_timeout_zero_host_and_timer_kind :: proc(t: ^testing.T) {
+	h: Host
+	timeouts := [3]i32{-1, 0, 250}
+	for timeout_ms in timeouts {
+		_, ok := next_timeout(&h, timeout_ms)
+		testing.expect(t, !ok, "zero host next_timeout must fail")
+	}
+	ev := Event{kind = .Timer}
+	testing.expect(t, ev.kind == .Timer && ev.kind != .Input && ev.kind != .Frame && ev.kind != .Quit, "Timer is its own event kind")
+}

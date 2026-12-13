@@ -288,10 +288,10 @@ tt_side_names := [5]string{"Auto", "Top", "Bottom", "Left", "Right"}
 
 // tooltip_now_ms is the specimen clock in milliseconds. Tests
 // set tt_clock_set and advance tt_now_ms by hand; otherwise the
-// monotonic core:time tick is used. Ticking is event/frame
-// driven from draw (update_tooltip_before_frame), never polled:
-// the host has no timer API, so a delayed tooltip promotes on
-// the first frame drawn after its deadline.
+// monotonic core:time tick is used. Ticking stays zero-polling:
+// draw arms/ticks via update_tooltip_before_frame, and between
+// frames the host wakes once at next_wake_ms so tick_timers can
+// promote a stationary hover at its deadline with no extra input.
 tooltip_now_ms :: proc(s: ^State) -> u64 {
 	if s.tt_clock_set {
 		return s.tt_now_ms
@@ -373,6 +373,44 @@ update_tooltip_before_frame :: proc(s: ^State) -> bool {
 		_ = ui.context_damage_all(&s.ctx)
 	}
 	return changed
+}
+
+// next_wake_ms reports how long the host should block before
+// the armed tooltip's deadline so a stationary pointer promotes
+// it without another input event: (remaining_ms, true) while
+// armed and not yet visible (clamped to [0, max(i32)]), or
+// (0, false) when idle, visible or disarmed, so the host blocks
+// indefinitely with zero polling.
+next_wake_ms :: proc(s: ^State) -> (ms: i32, armed: bool) {
+	if s == nil {
+		return 0, false
+	}
+	deadline, tt_armed := tooltip.next_deadline_ms(&s.tt)
+	if !tt_armed {
+		return 0, false
+	}
+	now := tooltip_now_ms(s)
+	if deadline <= now {
+		return 0, true
+	}
+	remaining := deadline - now
+	if remaining > u64(max(i32)) {
+		return max(i32), true
+	}
+	return i32(remaining), true
+}
+
+// tick_timers ticks the tooltip timers against the current
+// clock (the same arm/tick/hide pass draw runs before a frame)
+// and reports true when visibility changed, so the caller can
+// redraw immediately. It is safe between frames: committed nodes
+// from the last frame are still valid, and a tooltip that is
+// not due reports false.
+tick_timers :: proc(s: ^State) -> (redraw: bool) {
+	if s == nil {
+		return false
+	}
+	return update_tooltip_before_frame(s)
 }
 
 // paint_tooltip_stamp draws the tooltip last, after the ui

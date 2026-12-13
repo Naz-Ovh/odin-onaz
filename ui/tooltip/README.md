@@ -45,7 +45,7 @@ is imported only by hosts that use it.
   keeps the original start, so calling it every frame while
   hovered is fine; a changed anchor or text resets the timer
   and hides a visible tooltip immediately. Empty text
-  disarms. `delay_ms == 0` uses 450ms.
+  disarms. `delay_ms == 0` uses 250ms.
 - `tick(s, now_ms) -> visible_changed` promotes the tooltip
   exactly once when `now_ms - armed_ms >= delay`. A clock
   reading earlier than the arm time (regression) never

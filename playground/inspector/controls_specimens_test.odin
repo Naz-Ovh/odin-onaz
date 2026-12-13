@@ -197,10 +197,10 @@ test_tooltip_hover_delay_and_hide :: proc(t: ^testing.T) {
 	send(t, r, ui.Event(ui.Pointer_Move{x = cx, y = cy}))
 	pump(t, r)
 	testing.expect(t, !tooltip.is_visible(&r.s.tt), "delayed tooltip hidden on hover")
-	r.s.tt_now_ms = 1000 + 449
+	r.s.tt_now_ms = 1000 + 249
 	pump(t, r)
 	testing.expect(t, !tooltip.is_visible(&r.s.tt), "tooltip hidden before deadline")
-	r.s.tt_now_ms = 1000 + 450
+	r.s.tt_now_ms = 1000 + 250
 	pump(t, r)
 	testing.expect(t, tooltip.is_visible(&r.s.tt), "tooltip visible at deadline")
 	b := tooltip.bounds(&r.s.tt)
@@ -210,6 +210,43 @@ test_tooltip_hover_delay_and_hide :: proc(t: ^testing.T) {
 	send(t, r, ui.Event(ui.Pointer_Move{x = 2, y = 2}))
 	pump(t, r)
 	testing.expect(t, !tooltip.is_visible(&r.s.tt), "tooltip hides when pointer leaves")
+}
+
+@(test)
+test_tooltip_wake_and_tick_timers :: proc(t: ^testing.T) {
+	r := rig_make(t, "tooltip")
+	defer rig_free(r)
+	pump(t, r)
+	r.s.tt_clock_set = true
+	r.s.tt_now_ms = 1000
+	_, nil_armed := next_wake_ms(nil)
+	testing.expect(t, !nil_armed && !tick_timers(nil), "nil state never arms a wake")
+	testing.expect(t, !tick_timers(r.s), "idle tick_timers changes nothing")
+	ms0, armed0 := next_wake_ms(r.s)
+	testing.expect(t, !armed0 && ms0 == 0, "idle has no wake deadline (host blocks indefinitely)")
+	cx, cy := center_of(r.s, "spec-tooltip-trigger")
+	testing.expect(t, cx >= 0, "tooltip trigger exists")
+	send(t, r, ui.Event(ui.Pointer_Move{x = cx, y = cy}))
+	pump(t, r)
+	testing.expect(t, !tooltip.is_visible(&r.s.tt), "tooltip hidden before the delay")
+	ms, armed := next_wake_ms(r.s)
+	testing.expect(t, armed && ms > 0 && ms <= 250, "hover arms a wake within the default delay")
+	r.s.tt_now_ms = 1249
+	testing.expect(t, !tick_timers(r.s), "tick_timers before the deadline changes nothing")
+	testing.expect(t, !tooltip.is_visible(&r.s.tt), "still hidden at 249ms")
+	ms1, armed1 := next_wake_ms(r.s)
+	testing.expect(t, armed1 && ms1 == 1, "one ms remains at 249ms")
+	r.s.tt_now_ms = 1250
+	testing.expect(t, tick_timers(r.s), "tick_timers at the deadline reports the change")
+	testing.expect(t, tooltip.is_visible(&r.s.tt), "stationary hover promotes at 250ms with no extra input")
+	_, armed2 := next_wake_ms(r.s)
+	testing.expect(t, !armed2, "visible tooltip arms no wake (no polling)")
+	testing.expect(t, !tick_timers(r.s), "second tick_timers is a no-op")
+	send(t, r, ui.Event(ui.Pointer_Move{x = 2, y = 2}))
+	pump(t, r)
+	testing.expect(t, !tooltip.is_visible(&r.s.tt), "tooltip hides when pointer leaves")
+	_, armed3 := next_wake_ms(r.s)
+	testing.expect(t, !armed3, "pointer left disarms the wake")
 }
 
 @(test)
@@ -250,7 +287,7 @@ test_tooltip_side_bottom :: proc(t: ^testing.T) {
 	send(t, r, ui.Event(ui.Pointer_Move{x = cx, y = cy}))
 	pump(t, r)
 	testing.expect(t, !tooltip.is_visible(&r.s.tt), "tooltip still delayed")
-	r.s.tt_now_ms = 1000 + 450
+	r.s.tt_now_ms = 1000 + 250
 	pump(t, r)
 	testing.expect(t, tooltip.is_visible(&r.s.tt), "tooltip visible after delay")
 	b := tooltip.bounds(&r.s.tt)

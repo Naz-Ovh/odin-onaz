@@ -39,7 +39,7 @@ Config :: struct {
 
 // DEFAULT_DELAY_MS is the hover delay used when arm() (or a
 // Config) passes 0.
-DEFAULT_DELAY_MS :: 450
+DEFAULT_DELAY_MS :: 250
 
 // DEFAULT_MAX_WIDTH is the panel width cap in px used when a
 // Config passes max_width <= 0.

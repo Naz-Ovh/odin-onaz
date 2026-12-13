@@ -6,6 +6,7 @@ import "onaz:ui"
 Kind :: enum {
 	Input,
 	Frame,
+	Timer,
 	Quit,
 }
 
@@ -23,8 +24,9 @@ Window_Options :: struct {
 }
 
 // Event is one host delivery: input for the UI core, a frame
-// opportunity, or a compositor close request. For Input, text
-// bytes stay valid until the next call to next.
+// opportunity, a one-shot timer expiry, or a compositor close
+// request. For Input, text bytes stay valid until the next call
+// to next/next_timeout.
 Event :: struct {
 	kind:  Kind,
 	input: ui.Event,

@@ -8,7 +8,11 @@
 // pixels, present, and finally ack the inspector with the present
 // result. Any failure aborts the loop (window closed by defer);
 // there is no polling and no idle spin. The temp allocator is reset
-// after every event batch.
+// after every event batch. Before blocking, the loop arms a
+// one-shot host wake from inspector.next_wake_ms; a Timer event
+// ticks the inspector timers and redraws on a visibility change,
+// so a stationary hover promotes its tooltip at the deadline with
+// no further input (idle still blocks indefinitely).
 package main
 
 import "core:fmt"
@@ -130,7 +134,11 @@ run_window :: proc(opts: Options) -> int {
 	// inspector draw that asks for another frame (again).
 	host.request_frame(&h)
 	for {
-		ev, ok := host.next(&h)
+		wake_ms: i32 = -1
+		if ms, armed := inspector.next_wake_ms(&state); armed {
+			wake_ms = ms
+		}
+		ev, ok := host.next_timeout(&h, wake_ms)
 		if !ok {
 			fmt.eprintfln("onaz-playground: host event stream failed")
 			return 1
@@ -146,6 +154,10 @@ run_window :: proc(opts: Options) -> int {
 				return 1
 			}
 			host.request_frame(&h)
+		case .Timer:
+			if inspector.tick_timers(&state) {
+				host.request_frame(&h)
+			}
 		case .Frame:
 			c, bok := host.begin(&h)
 			if !bok {
