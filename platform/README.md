@@ -84,3 +84,52 @@ stays backend state; this package owns buffer ownership only.
 
 Runnable usage: `example_fake_backend_lifecycle` in
 `example_test.odin` (fake backend, resize retire, close mid-draw).
+
+## Window/event contract (A1, stub backend)
+
+`window.odin` is the OS-agnostic window/event contract every
+backend implements and apps consume; `window_stub.odin` is the
+only backend in A1 (untagged, builds on every OS, every proc
+returns `Unsupported` after input validation). A2 adds
+`window_linux.odin` (Wayland) and tags the stub `!linux`; W1
+adds `window_windows.odin` likewise. Selection is compile-time
+by file suffix/tag only.
+
+Ownership: `platform_init(allocator) -> (^Platform, Error)` /
+`platform_destroy(p)` (nil-safe). No hidden global state: two
+Platforms coexist, and every proc takes `p: ^Platform` first:
+`window_open`, `window_close` (infallible teardown),
+`window_info`, `window_present`, `wait_events(p, timeout_ms)`
+(-1 forever, 0 poll; blocks in the OS wait; the returned slice
+and its texts/paths stay valid until the next call), `wake(p)`
+(any thread, coalescing), `window_request_frame`, setters
+(`window_set_title/size/min_size/max_size`, `window_minimize`,
+`window_toggle_maximize`, `window_set_cursor`,
+`window_set_drag_region`, `window_set_ime_area`),
+`window_start_move`/`window_start_resize` (press
+`Button_Serial`), `clipboard_get`/`clipboard_set`.
+
+Coordinates are physical pixels everywhere except the logical
+fields of `Configure`/`Scale_Changed`/`Window_Options`, which
+carry `scale_permille` (1000 = 1x) beside the physical size, so
+the app allocates its `Pixel_Buffer` at physical size from the
+latest `Configure`. `window_present` takes one caller-owned
+premultiplied-ARGB `Pixel_Buffer` and `[]Rect` damage (nil =
+full surface); the A1 contract is copy-in — a backend copies the
+buffer synchronously into its OS buffer (Wayland shm pools via
+`Frame_Buffers` above, Win32 DIB) and presents the clipped
+damage. `Window_Handle` is a generational `distinct u32`
+(0 invalid, rejected as `Bad_Handle`); enter/button/keyboard
+serials are distinct types. Pointer/key events carry monotonic
+`time_ms` for double-click/repeat in the consumer;
+`Pointer_Wheel` also carries `mods` and `precise` (touchpad
+pixels vs wheel detents); `Ime_Preedit` carries a byte-offset
+caret range (-1/-1 hides it).
+
+A2 maps Wayland onto this as: epoll(display + wake fd) ->
+`wait_events`/`wake`, xdg configure + fractional scale ->
+`Configure`/`Scale_Changed`, frame callback -> `Frame`, seat
+serials -> `Pointer_Enter`/`Pointer_Button`, xkb ->
+`Key`/`Text_Input`, cursor-shape -> `window_set_cursor`, xdg
+move/resize -> `window_start_*`, text-input-v3 -> IME events,
+data-device -> `File_Drop`/`Clipboard_Data`.
