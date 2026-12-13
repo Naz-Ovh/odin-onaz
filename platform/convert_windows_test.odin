@@ -141,12 +141,12 @@ test_win_edges_and_cursors :: proc(t: ^testing.T) {
 	testing.expect(t, ok2 && kind2 == .Resize_W, "left cursor")
 	_, ok3 := hit_code_cursor_kind(2)
 	testing.expect(t, !ok3, "caption has no edge cursor")
-	testing.expect(t, cursor_resource_id(.Default) == 32512, "arrow resource")
-	testing.expect(t, cursor_resource_id(.Pointer) == 32649, "hand resource")
-	testing.expect(t, cursor_resource_id(.Text) == 32513, "ibeam resource")
-	testing.expect(t, cursor_resource_id(.Grabbing) == 32646, "sizeall resource")
-	testing.expect(t, cursor_resource_id(.Col_Resize) == cursor_resource_id(.Resize_E), "column resize is sizewe")
-	testing.expect(t, cursor_resource_id(.Resize_NW) != cursor_resource_id(.Resize_NE), "diagonals differ")
+	testing.expect(t, cursor_resource_ids(.Default) == 32512, "arrow resource")
+	testing.expect(t, cursor_resource_ids(.Pointer) == 32649, "hand resource")
+	testing.expect(t, cursor_resource_ids(.Text) == 32513, "ibeam resource")
+	testing.expect(t, cursor_resource_ids(.Grabbing) == 32646, "sizeall resource")
+	testing.expect(t, cursor_resource_ids(.Col_Resize) == cursor_resource_ids(.Resize_E), "column resize is sizewe")
+	testing.expect(t, cursor_resource_ids(.Resize_NW) != cursor_resource_ids(.Resize_NE), "diagonals differ")
 }
 
 @(test)

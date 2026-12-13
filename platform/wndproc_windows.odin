@@ -110,17 +110,10 @@ handle_getminmaxinfo :: proc "contextless" (hwnd: win.HWND, w: ^Windows_Window, 
 	return result
 }
 
-@(private, require_results)
-handle_nchittest :: proc "contextless" (hwnd: win.HWND, b: ^Windows_Backend, w: ^Windows_Window, l_param: win.LPARAM) -> win.LRESULT {
-	_ = b
-	pt: win.POINT
-	pt.x, pt.y = lparam_xy(u32(l_param))
-	if win.ScreenToClient(hwnd, &pt) == false {
-		return win.LRESULT(win.HTNOWHERE)
-	}
-	hit := hit_test_client(pt.x, pt.y, w.phys_w, w.phys_h, w.drag_rect, w.drag_valid, resize_edge_px(w.dpi), w.resizable, .Maximized in w.state)
-	return win.LRESULT(hit)
-}
+// handle_nchittest is superseded by handle_nchittest_custom in
+// dragdrop_windows.odin (W5: window-relative point minus the
+// maximized frame inset). Kept name-only comment for readers
+// tracing the old entry point.
 
 @(private)
 handle_dpi_changed :: proc "contextless" (hwnd: win.HWND, b: ^Windows_Backend, w: ^Windows_Window, w_param: win.WPARAM, l_param: win.LPARAM) {
@@ -345,49 +338,8 @@ handle_paint :: proc "contextless" (hwnd: win.HWND, w: ^Windows_Window) {
 	_ = win.EndPaint(hwnd, &ps)
 }
 
-// handle_drop_files converts one WM_DROPFILES batch. Paths are
-// capped (16 per drop, 1023 wide units per path); strings land
-// in the scratch arena and headers in a ring slot so the event
-// survives until the batch is built.
-@(private)
-handle_drop_files :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window, w_param: win.WPARAM, l_param: win.LPARAM) {
-	drop := cast(win.HDROP)cast(rawptr)uintptr(w_param)
-	pt: win.POINT
-	_ = win.DragQueryPoint(drop, &pt)
-	_ = l_param
-	total := win.DragQueryFileW(drop, 0xFFFF_FFFF, nil, 0)
-	collected: [WIN_MAX_DROP_PATHS]string
-	count := 0
-	for i: win.UINT = 0; i < total && count < WIN_MAX_DROP_PATHS; i += 1 {
-		need := win.DragQueryFileW(drop, i, nil, 0)
-		if need == 0 {
-			continue
-		}
-		cap_units := win.UINT(len(b.drop_name_buf))
-		want := need + 1
-		if want > cap_units {
-			want = cap_units
-		}
-		wide_dst := cast(win.LPWSTR)raw_data(b.drop_name_buf[:])
-		got := win.DragQueryFileW(drop, i, wide_dst, want)
-		n := int(got)
-		if n > len(b.drop_name_buf) {
-			n = len(b.drop_name_buf)
-		}
-		collected[count] = scratch_utf16(b, b.drop_name_buf[:n])
-		count += 1
-	}
-	win.DragFinish(drop)
-	if count == 0 {
-		return
-	}
-	slot := b.drop_path_head % len(b.drop_path_sets)
-	b.drop_path_head += 1
-	for i in 0 ..< count {
-		b.drop_path_sets[slot][i] = collected[i]
-	}
-	_ = queue_push(b, Event(File_Drop{window = w.handle, x = pt.x, y = pt.y, paths = b.drop_path_sets[slot][:count]}))
-}
+// handle_drop_batch (WM_DROPFILES -> File_Drop with checked
+// lengths) lives in dragdrop_windows.odin (W5).
 
 wnd_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, w_param: win.WPARAM, l_param: win.LPARAM) -> win.LRESULT {
 	return wnd_proc_dispatch(hwnd, msg, w_param, l_param)
@@ -417,13 +369,19 @@ wnd_proc_dispatch :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_param:
 	case win.WM_GETMINMAXINFO:
 		return handle_getminmaxinfo(hwnd, w, l_param)
 	case win.WM_NCCALCSIZE:
-		if w.titlebar == .Custom && w_param != 0 {
-			return 0
+		if w.titlebar == .Custom {
+			return handle_nccalcsize(hwnd, w, w_param, l_param)
 		}
 		return win.DefWindowProcW(hwnd, msg, w_param, l_param)
 	case win.WM_NCHITTEST:
 		if w.titlebar == .Custom {
-			return handle_nchittest(hwnd, b, w, l_param)
+			return handle_nchittest_custom(hwnd, w, l_param)
+		}
+		return win.DefWindowProcW(hwnd, msg, w_param, l_param)
+	case win.WM_NCLBUTTONDBLCLK:
+		if w.titlebar == .Custom {
+			caption_double_click(w)
+			return 0
 		}
 		return win.DefWindowProcW(hwnd, msg, w_param, l_param)
 	case win.WM_SETCURSOR:
@@ -536,7 +494,7 @@ wnd_proc_dispatch_rest :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_p
 		sync_on_size(b, w)
 		return 0
 	case win.WM_DROPFILES:
-		handle_drop_files(b, w, w_param, l_param)
+		handle_drop_batch(b, w, w_param)
 		return 0
 	case win.WM_CLIPBOARDUPDATE:
 		_ = queue_push(b, Event(Clipboard_Data{window = w.handle}))

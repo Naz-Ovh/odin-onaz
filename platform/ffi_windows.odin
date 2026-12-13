@@ -1,8 +1,11 @@
 #+build windows
 // Win32 bindings missing from core:sys/windows (checked
 // /usr/local/Odin/core/sys/windows): MsgWaitForMultipleObjectsEx
-// and GetMessageTime (user32), GetTickCount64 (kernel32), and
-// the IMM32 composition procs below (ImmGetContext,
+// and GetMessageTime (user32), GetTickCount64 (kernel32),
+// DwmExtendFrameIntoClientArea (dwmapi; the stdlib dwmapi.odin
+// declares it but dragdrop_windows.odin is the only user, so the
+// binding lives here with the other missing procs), and the
+// IMM32 composition procs below (ImmGetContext,
 // ImmReleaseContext, ImmGetCompositionStringW,
 // ImmSetCompositionWindow, ImmSetCandidateWindow). Kept in
 // this one foreign block so everything else uses the stdlib
@@ -14,6 +17,7 @@ import win "core:sys/windows"
 foreign import onaz_user32 "system:User32.lib"
 foreign import onaz_kernel32 "system:Kernel32.lib"
 foreign import onaz_imm32 "system:Imm32.lib"
+foreign import onaz_dwmapi "system:Dwmapi.lib"
 
 // MWMO_INPUTAVAILABLE: MsgWait returns as soon as input is
 // available instead of waiting for a peekable message.
@@ -28,6 +32,17 @@ foreign onaz_user32 {
 @(default_calling_convention = "system")
 foreign onaz_kernel32 {
 	GetTickCount64 :: proc() -> win.ULONGLONG ---
+}
+
+// DwmExtendFrameIntoClientArea (dwmapi.h): extends the DWM frame
+// into the client area by the MARGINS amounts (win.MARGINS from
+// ux_theme.odin). A 1px margin on every side keeps the drop
+// shadow and resize border of a frameless (WM_NCCALCSIZE) custom
+// titlebar window while the client covers the window rect
+// (W5; see dragdrop_windows.odin). HRESULT success is >= 0.
+@(default_calling_convention = "system")
+foreign onaz_dwmapi {
+	DwmExtendFrameIntoClientArea :: proc(hWnd: win.HWND, pMarInset: ^win.MARGINS) -> win.HRESULT ---
 }
 
 // IMM32 (imm.h) shapes core:sys/windows lacks. HIMC is the

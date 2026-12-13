@@ -381,11 +381,16 @@ Windows implements the same contract in window_windows.odin,
 wndproc_windows.odin, events_windows.odin, ops_windows.odin,
 present_windows.odin, convert_windows.odin (pure DPI/VK/hit-test/
 UTF-16 logic with headless tests in convert_windows_test.odin),
+dragdrop_windows.odin + drop_convert.odin (W5: DWM shadow, cursor
+shapes, checked drop conversion and the maximized hit-test
+inset; the pure logic is tested headlessly in
+drop_convert_test.odin on every OS),
 ime_windows.odin + ime_convert.odin (IMM32 composition and the
 portable planning/clipboard helpers, tested headlessly in
 ime_convert_test.odin on every OS) and ffi_windows.odin (the
 procs core:sys/windows lacks: MsgWaitForMultipleObjectsEx,
-GetMessageTime, GetTickCount64, and the IMM32 composition procs).
+GetMessageTime, GetTickCount64, DwmExtendFrameIntoClientArea,
+and the IMM32 composition procs).
 
 - Class per Platform (name derived from the backend pointer, so
   two Platforms coexist), CreateWindowExW with UTF-16 titles,
@@ -420,12 +425,22 @@ GetMessageTime, GetTickCount64, and the IMM32 composition procs).
   Buffers must match the latest Configure physical size
   (Bad_Buffer), before it Not_Configured.
 - Custom titlebars are frameless: WM_NCCALCSIZE returns 0 so the
-  client covers the window, WM_NCHITTEST maps the drag rect to
-  HTCAPTION and an 8-logical-pixel DPI-scaled edge band (corners
-  first, none while maximized) to resize codes, so DefWindowProcW
-  runs the modal move/size loops and caption double-click
-  maximize. Titlebar.Native keeps the default frame and hit
-  testing. window_start_move/window_start_resize send the same
+  client covers the window (maximized: rgrc[0] is inset by the
+  sizing frame + padded border at the window DPI and WVR_REDRAW
+  is returned, so the client covers the work area exactly with no
+  1px sliver), and a 1px DWM frame is extended into the client
+  area at open (DwmExtendFrameIntoClientArea) so the drop shadow
+  and resize border survive frame removal. WM_NCHITTEST tests
+  the point in window-relative coordinates minus the maximized
+  frame inset, maps the drag rect to HTCAPTION and an
+  8-logical-pixel DPI-scaled edge band (corners first, none
+  while maximized) to resize codes, so DefWindowProcW runs the
+  modal move/size loops (Aero snap - Win+arrows, drag to screen
+  edges - keeps working because the system owns the frame loop)
+  and WM_NCLBUTTONDBLCLK over the drag region toggles maximize
+  (a fixed-size window declines). Titlebar.Native keeps the
+  default frame and hit testing.
+  window_start_move/window_start_resize send the same
   WM_NCLBUTTONDOWN.
 - Pointer: button/wheel messages with GetMessageTime as time_ms,
   XBUTTON1/2 as Back/Forward, TrackMouseEvent leave tracking with
@@ -436,9 +451,20 @@ GetMessageTime, GetTickCount64, and the IMM32 composition procs).
   by US layout), WM_CHAR surrogate pairs joined into Text_Input
   (control codes never become text). Focus, close request (once;
   the app destroys), minimize/maximize, cursor shapes via
-  SetCursor on WM_SETCURSOR (edge kinds win in custom mode),
-  DragAcceptFiles/WM_DROPFILES to File_Drop, and CF_UNICODETEXT
-  clipboard get/set plus Clipboard_Data on WM_CLIPBOARDUPDATE.
+  LoadCursorW + SetCursor on WM_SETCURSOR (every Cursor_Kind
+  maps to its stock IDC_* cursor - arrow/hand/ibeam/sizeall and
+  the four resize directions; edge kinds win in custom mode;
+  .Default is the arrow, as on Linux; the pointer is never
+  hidden), DragAcceptFiles/WM_DROPFILES
+  to File_Drop (the same event Linux emits: count and per-path
+  lengths are queried before copying, capped at 16 paths and a
+  1024-wide-unit buffer with an explicit need+1 overflow guard,
+  UTF-16 -> UTF-8 truncated at whole runes, zero-byte conversions
+  skipped, DragFinish always; no OLE IDropTarget - the contract
+  has no drag-hover event, and Linux maps hover to
+  Pointer_Move/Pointer_Leave, which WM_DROPFILES cannot supply),
+  and CF_UNICODETEXT clipboard get/set plus Clipboard_Data on
+  WM_CLIPBOARDUPDATE.
   Fullscreen (A5) is a simple borderless monitor-sized window
   (saved rect/style restored on unset, `Fullscreen` state bit
   while on).
@@ -504,3 +530,28 @@ and `window_set_text_input` enabled):
   playground check-cross recipe type-checks it). Cross-building
   from Linux needs a Windows SDK root (-windows-sdk-root); without
   one, odin build -target:windows_amd64 stops at the SDK check.
+
+Owner test list (W5 - run on a real Windows machine with
+`just playground button` / the demo app, custom titlebar):
+
+- Aero snap: Win+Left/Right/Up to snap and restore; drag the
+  titlebar to the top edge (maximize), left/right edges (half
+  snap) and pull back down to restore - the window follows the
+  system snap because DefWindowProcW owns the drag loop.
+- Maximize inset: maximize and confirm no 1px border/gap at the
+  top or left edge and no 1-frame offset content (the
+  WM_NCCALCSIZE inset); restore and confirm the normal frame.
+- Drop shadow: a custom-titlebar window shows the DWM drop
+  shadow and resize border (the 1px extended frame), and a
+  Native-titlebar window is unchanged.
+- Caption double-click: double-click the drag region to
+  maximize, again to restore; double-click elsewhere in the
+  client does nothing.
+- Drag files from Explorer: drop one file, several files, a
+  file with a long Unicode/emoji name, and >16 files (only 16
+  arrive); confirm paths are correct UTF-8 with no truncation
+  artifacts and the drop point is where released.
+- Every cursor: Default (arrow), Pointer, Text, Grabbing, Col_Resize,
+  Row_Resize and all eight resize directions on the matching
+  window edges/corners in custom mode; no edge cursors while
+  maximized.

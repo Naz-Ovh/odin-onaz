@@ -89,6 +89,11 @@ Windows_Window :: struct {
 	close_delivered: bool,
 	frame_wanted: bool,
 	cursor_want: Cursor_Kind,
+	// frame_extended records that the DWM frame was extended 1px
+	// into the client area (custom titlebars; keeps the shadow
+	// while WM_NCCALCSIZE removes the frame). See
+	// dragdrop_windows.odin ensure_frame_extended.
+	frame_extended: bool,
 	drag_rect: Rect,
 	drag_valid: bool,
 	ime_rect: Rect,
@@ -323,44 +328,9 @@ scratch_utf16 :: proc "contextless" (b: ^Windows_Backend, src: []u16) -> string 
 	return scratch_copy(b, string(tmp[:n]))
 }
 
-@(private, require_results)
-load_cursor_for :: proc "contextless" (b: ^Windows_Backend, kind: Cursor_Kind) -> win.HCURSOR {
-	idx := int(kind)
-	if idx < 0 || idx >= len(b.cursors) {
-		return {}
-	}
-	if !b.cursor_loaded[idx] {
-		b.cursor_loaded[idx] = true
-		res := win.MAKEINTRESOURCEW(int(cursor_resource_id(kind)))
-		name := cast(win.LPCWSTR)res
-		b.cursors[idx] = win.LoadCursorW(nil, name)
-	}
-	if cast(rawptr)b.cursors[idx] == nil && kind != .Default {
-		return load_cursor_for(b, .Default)
-	}
-	return b.cursors[idx]
-}
-
-// apply_cursor sets the effective cursor now: edge resize
-// kinds win over the wanted kind in custom titlebar mode while
-// the pointer is over a resize edge.
-@(private)
-apply_cursor :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window) {
-	kind := w.cursor_want
-	if w.titlebar == .Custom && hwnd_is_valid(w.hwnd) {
-		pt: win.POINT
-		if win.GetCursorPos(&pt) != false && win.ScreenToClient(w.hwnd, &pt) != false {
-			hit := hit_test_client(pt.x, pt.y, w.phys_w, w.phys_h, w.drag_rect, w.drag_valid, resize_edge_px(w.dpi), w.resizable && !w.fixed, .Maximized in w.state)
-			if edge_kind, is_edge := hit_code_cursor_kind(hit); is_edge {
-				kind = edge_kind
-			}
-		}
-	}
-	cursor := load_cursor_for(b, kind)
-	if cast(rawptr)cursor != nil {
-		_ = win.SetCursor(cursor)
-	}
-}
+// load_cursor_for and apply_cursor live in dragdrop_windows.odin
+// (W5: every Cursor_Kind maps to a stock cursor; .Default is the
+// arrow).
 
 // update_geometry_cache refreshes cached logical/physical
 // size, DPI, permille and state from the live window. Returns
@@ -480,7 +450,7 @@ ensure_class_registered :: proc(b: ^Windows_Backend) -> bool {
 	inst := win.GetModuleHandleW(nil)
 	b.instance = cast(win.HINSTANCE)inst
 	class_name := cast(win.LPCWSTR)raw_data(b.class_name[:])
-	arrow := cast(win.LPCWSTR)win.MAKEINTRESOURCEW(int(cursor_resource_id(.Default)))
+	arrow := cast(win.LPCWSTR)win.MAKEINTRESOURCEW(int(cursor_resource_ids(.Default)))
 	wc: win.WNDCLASSEXW
 	wc.cbSize = win.UINT(size_of(win.WNDCLASSEXW))
 	wc.style = win.CS_HREDRAW | win.CS_VREDRAW | win.CS_DBLCLKS
@@ -680,6 +650,7 @@ window_open :: proc(p: ^Platform, title: string, logical_w, logical_h: i32, opts
 	}
 	w.hwnd = hwnd
 	win.DragAcceptFiles(hwnd, true)
+	ensure_frame_extended(w)
 	_ = win.AddClipboardFormatListener(hwnd)
 	if !w.configured {
 		_ = update_geometry_cache(w)
