@@ -2,14 +2,38 @@
 // onaz:ui v1 containers. Like the other specimen files,
 // builds only record provisional results into s.pend;
 // state lands after a committed frame via
-// apply_containers_pending. Custom rounding reuses one
-// fixed asymmetric corner set (12/4/12/4): the wave-2
-// panels expose the Rounded mode only, not per-corner
-// steppers, keeping Properties compact at 640x420.
+// apply_containers_pending. Custom rounding edits a
+// per-specimen corner set (default 12/4/12/4) through
+// the shared props_corner_steppers, laid out compactly
+// on two rows so Properties fit at 640x420.
 package inspector
 
 import "onaz:canvas"
 import ui "onaz:ui"
+
+// Wave2_State holds the per-specimen Custom corner sets
+// for the container/card/icon-button/image specimens.
+// Kept out of inspector.odin (near the line cap): State
+// embeds it as the single field s.w2.
+Wave2_State :: struct {
+	cont_corners: canvas.Corner_Radii,
+	card_corners: canvas.Corner_Radii,
+	icon_corners: canvas.Corner_Radii,
+	img_corners:  canvas.Corner_Radii,
+}
+
+// Wave2_Pending is the provisional counterpart, embedded
+// in Pending as pend.w2.
+Wave2_Pending :: struct {
+	cont_corners_set: bool,
+	cont_corners:     canvas.Corner_Radii,
+	card_corners_set: bool,
+	card_corners:     canvas.Corner_Radii,
+	icon_corners_set: bool,
+	icon_corners:     canvas.Corner_Radii,
+	img_corners_set:  bool,
+	img_corners:      canvas.Corner_Radii,
+}
 
 // --- defaults and pending application ---
 
@@ -17,8 +41,10 @@ reset_containers_specimens :: proc(s: ^State) {
 	s.w2_cont_horizontal = true
 	s.w2_cont_bordered = true
 	s.w2_cont_rounding = .Default
+	s.w2.cont_corners = w2_custom_corners()
 	s.w2_card_title = true
 	s.w2_card_rounding = .Default
+	s.w2.card_corners = w2_custom_corners()
 	s.w2_gb_resume = true
 	s.w2_gb_verify = false
 	s.w2_grid_cols = 3
@@ -38,12 +64,20 @@ apply_containers_pending :: proc(s: ^State, p: Pending) -> bool {
 		s.w2_cont_rounding = p.w2_cont_rounding
 		again = true
 	}
+	if p.w2.cont_corners_set {
+		s.w2.cont_corners = clamp_corners(p.w2.cont_corners)
+		again = true
+	}
 	if p.w2_card_title_set {
 		s.w2_card_title = p.w2_card_title
 		again = true
 	}
 	if p.w2_card_rounding_set {
 		s.w2_card_rounding = p.w2_card_rounding
+		again = true
+	}
+	if p.w2.card_corners_set {
+		s.w2.card_corners = clamp_corners(p.w2.card_corners)
 		again = true
 	}
 	if p.w2_gb_resume_set {
@@ -61,8 +95,9 @@ apply_containers_pending :: proc(s: ^State, p: Pending) -> bool {
 	return again
 }
 
-// w2_custom_corners is the fixed Custom corner set shared
-// by every wave-2 specimen that offers Rounded=Custom.
+// w2_custom_corners is the shared default Custom corner
+// set: every wave-2 specimen copies it at reset, then
+// edits its own copy via props_corner_steppers.
 w2_custom_corners :: proc() -> canvas.Corner_Radii {
 	return {12, 4, 12, 4}
 }
@@ -73,7 +108,7 @@ specimen_container :: proc(s: ^State) {
 	_ = ui.container(&s.ctx, "spec-container", {
 		horizontal = s.w2_cont_horizontal, gap = 8, pad = 8,
 		bordered = s.w2_cont_bordered, rounding = s.w2_cont_rounding,
-		corners = w2_custom_corners(), align = .Start,
+		corners = s.w2.cont_corners, align = .Start,
 	})
 	w_label(s, "spec-container-label", "Inside the container", {align = .Start})
 	if w_button(s, "spec-container-btn", "Container button", {align = .Start}) {
@@ -84,6 +119,10 @@ specimen_container :: proc(s: ^State) {
 }
 
 cont_rounding_ids := [3]string{"prop-cont-round-default", "prop-cont-round-full", "prop-cont-round-custom"}
+cont_corner_row_ids := [2]string{"prop-cont-corner-top-row", "prop-cont-corner-bottom-row"}
+cont_corner_cap_ids := [4]string{"prop-cont-corner-tl-cap", "prop-cont-corner-tr-cap", "prop-cont-corner-br-cap", "prop-cont-corner-bl-cap"}
+cont_corner_dec_ids := [4]string{"prop-cont-corner-tl-dec", "prop-cont-corner-tr-dec", "prop-cont-corner-br-dec", "prop-cont-corner-bl-dec"}
+cont_corner_inc_ids := [4]string{"prop-cont-corner-tl-inc", "prop-cont-corner-tr-inc", "prop-cont-corner-br-inc", "prop-cont-corner-bl-inc"}
 
 props_container :: proc(s: ^State) {
 	v := w_checkbox(s, "prop-cont-horizontal", "Horizontal", s.w2_cont_horizontal, {align = .Start})
@@ -110,6 +149,15 @@ props_container :: proc(s: ^State) {
 		fb_add(s, "Container rounding: ")
 		fb_add(s, rounding_name(chosen))
 	}
+	if s.w2_cont_rounding == .Custom {
+		corners, cchanged := props_corner_steppers(s, cont_corner_row_ids, cont_corner_cap_ids, cont_corner_dec_ids, cont_corner_inc_ids, s.w2.cont_corners)
+		if cchanged {
+			s.pend.w2.cont_corners_set = true
+			s.pend.w2.cont_corners = corners
+			fb_clear(s)
+			fb_add(s, "Container corners changed")
+		}
+	}
 }
 
 // --- card ---
@@ -118,7 +166,7 @@ specimen_card :: proc(s: ^State) {
 	title := "Download ready" if s.w2_card_title else ""
 	_ = ui.card(&s.ctx, "spec-card", {
 		title = title, gap = 8, pad = 10, rounding = s.w2_card_rounding,
-		corners = w2_custom_corners(), align = .Start,
+		corners = s.w2.card_corners, align = .Start,
 	})
 	w_label(s, "spec-card-body", "Your file is ready to save.", {align = .Start})
 	if w_button(s, "spec-card-action", "Save now", {kind = .Primary, align = .Start}) {
@@ -129,6 +177,10 @@ specimen_card :: proc(s: ^State) {
 }
 
 card_rounding_ids := [3]string{"prop-card-round-default", "prop-card-round-full", "prop-card-round-custom"}
+card_corner_row_ids := [2]string{"prop-card-corner-top-row", "prop-card-corner-bottom-row"}
+card_corner_cap_ids := [4]string{"prop-card-corner-tl-cap", "prop-card-corner-tr-cap", "prop-card-corner-br-cap", "prop-card-corner-bl-cap"}
+card_corner_dec_ids := [4]string{"prop-card-corner-tl-dec", "prop-card-corner-tr-dec", "prop-card-corner-br-dec", "prop-card-corner-bl-dec"}
+card_corner_inc_ids := [4]string{"prop-card-corner-tl-inc", "prop-card-corner-tr-inc", "prop-card-corner-br-inc", "prop-card-corner-bl-inc"}
 
 props_card :: proc(s: ^State) {
 	v := w_checkbox(s, "prop-card-title", "Show title", s.w2_card_title, {align = .Start})
@@ -146,6 +198,15 @@ props_card :: proc(s: ^State) {
 		fb_clear(s)
 		fb_add(s, "Card rounding: ")
 		fb_add(s, rounding_name(chosen))
+	}
+	if s.w2_card_rounding == .Custom {
+		corners, cchanged := props_corner_steppers(s, card_corner_row_ids, card_corner_cap_ids, card_corner_dec_ids, card_corner_inc_ids, s.w2.card_corners)
+		if cchanged {
+			s.pend.w2.card_corners_set = true
+			s.pend.w2.card_corners = corners
+			fb_clear(s)
+			fb_add(s, "Card corners changed")
+		}
 	}
 }
 

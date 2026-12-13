@@ -172,22 +172,27 @@ props_rounding_row :: proc(s: ^State, row_id: string, cap_id: string, ids: [3]st
 	return chosen, changed
 }
 
-// props_corner_rows builds TL/TR/BR/BL -/+ rows (1px per click)
-// for one Custom corner set. Returns the edited set, if any.
-props_corner_rows :: proc(s: ^State, row_ids: [4]string, cap_ids: [4]string, dec_ids: [4]string, inc_ids: [4]string, corners: canvas.Corner_Radii) -> (canvas.Corner_Radii, bool) {
+// props_corner_steppers builds the TL/TR/BR/BL -/+ steppers
+// (1px per click) for one Custom corner set: TL+TR on the
+// first row, BR+BL on the second, so Properties stay
+// compact at 640x420. Returns the edited set, if any.
+props_corner_steppers :: proc(s: ^State, row_ids: [2]string, cap_ids: [4]string, dec_ids: [4]string, inc_ids: [4]string, corners: canvas.Corner_Radii) -> (canvas.Corner_Radii, bool) {
 	out := corners
 	changed := false
-	for i in 0..<4 {
-		v := corner_of(corners, i)
-		w_open_row(s, row_ids[i], {gap = 8, pad = 0})
-		w_label(s, cap_ids[i], corner_text(s, corner_names[i], v))
-		if w_button(s, dec_ids[i], "-", {align = .Start}) {
-			out = with_corner(out, i, clamp_corner_value(v - 1))
-			changed = true
-		}
-		if w_button(s, inc_ids[i], "+", {align = .Start}) {
-			out = with_corner(out, i, clamp_corner_value(v + 1))
-			changed = true
+	for r in 0..<2 {
+		w_open_row(s, row_ids[r], {gap = 8, pad = 0})
+		for k in 0..<2 {
+			i := r * 2 + k
+			v := corner_of(corners, i)
+			w_label(s, cap_ids[i], corner_text(s, corner_names[i], v))
+			if w_button(s, dec_ids[i], "-", {align = .Start}) {
+				out = with_corner(out, i, clamp_corner_value(v - 1))
+				changed = true
+			}
+			if w_button(s, inc_ids[i], "+", {align = .Start}) {
+				out = with_corner(out, i, clamp_corner_value(v + 1))
+				changed = true
+			}
 		}
 		w_close(s)
 	}
@@ -197,7 +202,7 @@ props_corner_rows :: proc(s: ^State, row_ids: [4]string, cap_ids: [4]string, dec
 // --- button specimen rounding props (called from props_button) ---
 
 btn_rounding_ids := [3]string{"prop-btn-round-default", "prop-btn-round-full", "prop-btn-round-custom"}
-btn_corner_row_ids := [4]string{"prop-btn-corner-tl-row", "prop-btn-corner-tr-row", "prop-btn-corner-br-row", "prop-btn-corner-bl-row"}
+btn_corner_row_ids := [2]string{"prop-btn-corner-top-row", "prop-btn-corner-bottom-row"}
 btn_corner_cap_ids := [4]string{"prop-btn-corner-tl-cap", "prop-btn-corner-tr-cap", "prop-btn-corner-br-cap", "prop-btn-corner-bl-cap"}
 btn_corner_dec_ids := [4]string{"prop-btn-corner-tl-dec", "prop-btn-corner-tr-dec", "prop-btn-corner-br-dec", "prop-btn-corner-bl-dec"}
 btn_corner_inc_ids := [4]string{"prop-btn-corner-tl-inc", "prop-btn-corner-tr-inc", "prop-btn-corner-br-inc", "prop-btn-corner-bl-inc"}
@@ -212,7 +217,7 @@ props_button_rounding :: proc(s: ^State) {
 		fb_add(s, rounding_name(chosen))
 	}
 	if s.btn_rounding == .Custom {
-		corners, cchanged := props_corner_rows(s, btn_corner_row_ids, btn_corner_cap_ids, btn_corner_dec_ids, btn_corner_inc_ids, s.btn_corners)
+		corners, cchanged := props_corner_steppers(s, btn_corner_row_ids, btn_corner_cap_ids, btn_corner_dec_ids, btn_corner_inc_ids, s.btn_corners)
 		if cchanged {
 			s.pend.btn_corners_set = true
 			s.pend.btn_corners = corners
@@ -250,7 +255,7 @@ specimen_button_group :: proc(s: ^State) {
 // --- button-group props ---
 
 grp_rounding_ids := [3]string{"prop-grp-round-default", "prop-grp-round-full", "prop-grp-round-custom"}
-grp_corner_row_ids := [4]string{"prop-grp-corner-tl-row", "prop-grp-corner-tr-row", "prop-grp-corner-br-row", "prop-grp-corner-bl-row"}
+grp_corner_row_ids := [2]string{"prop-grp-corner-top-row", "prop-grp-corner-bottom-row"}
 grp_corner_cap_ids := [4]string{"prop-grp-corner-tl-cap", "prop-grp-corner-tr-cap", "prop-grp-corner-br-cap", "prop-grp-corner-bl-cap"}
 grp_corner_dec_ids := [4]string{"prop-grp-corner-tl-dec", "prop-grp-corner-tr-dec", "prop-grp-corner-br-dec", "prop-grp-corner-bl-dec"}
 grp_corner_inc_ids := [4]string{"prop-grp-corner-tl-inc", "prop-grp-corner-tr-inc", "prop-grp-corner-br-inc", "prop-grp-corner-bl-inc"}
@@ -282,7 +287,7 @@ props_button_group :: proc(s: ^State) {
 		fb_add(s, rounding_name(chosen))
 	}
 	if s.grp_rounding == .Custom {
-		corners, cchanged := props_corner_rows(s, grp_corner_row_ids, grp_corner_cap_ids, grp_corner_dec_ids, grp_corner_inc_ids, s.grp_corners)
+		corners, cchanged := props_corner_steppers(s, grp_corner_row_ids, grp_corner_cap_ids, grp_corner_dec_ids, grp_corner_inc_ids, s.grp_corners)
 		if cchanged {
 			s.pend.grp_corners_set = true
 			s.pend.grp_corners = corners

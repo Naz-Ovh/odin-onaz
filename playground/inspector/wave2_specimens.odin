@@ -25,8 +25,10 @@ reset_wave2_specimens :: proc(s: ^State) {
 	s.w2_icon_pressed = false
 	s.w2_icon_disabled = false
 	s.w2_icon_rounding = .Default
+	s.w2.icon_corners = w2_custom_corners()
 	s.w2_img_fit = .Contain
 	s.w2_img_rounding = .Default
+	s.w2.img_corners = w2_custom_corners()
 	s.w2_img_bordered = true
 	s.w2_img_empty = false
 	generate_wave2_image(s.w2_img_pixels[:])
@@ -62,12 +64,20 @@ apply_wave2_pending :: proc(s: ^State, p: Pending) -> bool {
 		s.w2_icon_rounding = p.w2_icon_rounding
 		again = true
 	}
+	if p.w2.icon_corners_set {
+		s.w2.icon_corners = clamp_corners(p.w2.icon_corners)
+		again = true
+	}
 	if p.w2_img_fit_set {
 		s.w2_img_fit = p.w2_img_fit
 		again = true
 	}
 	if p.w2_img_rounding_set {
 		s.w2_img_rounding = p.w2_img_rounding
+		again = true
+	}
+	if p.w2.img_corners_set {
+		s.w2.img_corners = clamp_corners(p.w2.img_corners)
 		again = true
 	}
 	if p.w2_img_bordered_set {
@@ -197,13 +207,17 @@ icon_values := [5]canvas.Icon{.Search, .Settings, .Trash, .Pin, .Play}
 icon_prop_ids := [5]string{"prop-icon-search", "prop-icon-settings", "prop-icon-trash", "prop-icon-pin", "prop-icon-play"}
 icon_kind_ids := [4]string{"prop-icon-kind-primary", "prop-icon-kind-default", "prop-icon-kind-ghost", "prop-icon-kind-danger"}
 icon_rounding_ids := [3]string{"prop-icon-round-default", "prop-icon-round-full", "prop-icon-round-custom"}
+icon_corner_row_ids := [2]string{"prop-icon-corner-top-row", "prop-icon-corner-bottom-row"}
+icon_corner_cap_ids := [4]string{"prop-icon-corner-tl-cap", "prop-icon-corner-tr-cap", "prop-icon-corner-br-cap", "prop-icon-corner-bl-cap"}
+icon_corner_dec_ids := [4]string{"prop-icon-corner-tl-dec", "prop-icon-corner-tr-dec", "prop-icon-corner-br-dec", "prop-icon-corner-bl-dec"}
+icon_corner_inc_ids := [4]string{"prop-icon-corner-tl-inc", "prop-icon-corner-tr-inc", "prop-icon-corner-br-inc", "prop-icon-corner-bl-inc"}
 
 specimen_icon_button :: proc(s: ^State) {
 	idx := clamp(s.w2_icon_idx, 0, 4)
 	w_open_row(s, "spec-icon-row", {gap = 8, pad = 0})
 	clicked, _ := ui.icon_button(&s.ctx, "spec-icon-btn", icon_values[idx], icon_names[idx], {
 		kind = s.w2_icon_kind, rounding = s.w2_icon_rounding,
-		corners = w2_custom_corners(), pressed = s.w2_icon_pressed,
+		corners = s.w2.icon_corners, pressed = s.w2_icon_pressed,
 		disabled = s.w2_icon_disabled, align = .Start,
 	})
 	if clicked {
@@ -249,6 +263,15 @@ props_icon_button :: proc(s: ^State) {
 		fb_clear(s)
 		fb_add(s, "Icon button rounding: ")
 		fb_add(s, rounding_name(chosen))
+	}
+	if s.w2_icon_rounding == .Custom {
+		corners, cchanged := props_corner_steppers(s, icon_corner_row_ids, icon_corner_cap_ids, icon_corner_dec_ids, icon_corner_inc_ids, s.w2.icon_corners)
+		if cchanged {
+			s.pend.w2.icon_corners_set = true
+			s.pend.w2.icon_corners = corners
+			fb_clear(s)
+			fb_add(s, "Icon button corners changed")
+		}
 	}
 	v := w_checkbox(s, "prop-icon-pressed", "Pressed", s.w2_icon_pressed, {align = .Start})
 	if v != s.w2_icon_pressed {
@@ -302,7 +325,7 @@ specimen_image :: proc(s: ^State) {
 	}
 	_ = ui.image(&s.ctx, "spec-image", view, {
 		width = 192, height = 80, fit = s.w2_img_fit,
-		rounding = s.w2_img_rounding, corners = w2_custom_corners(),
+		rounding = s.w2_img_rounding, corners = s.w2.img_corners,
 		bordered = s.w2_img_bordered, alt = "Procedural gradient test image", align = .Start,
 	})
 }
@@ -311,6 +334,10 @@ img_fit_ids := [4]string{"prop-img-fit-contain", "prop-img-fit-cover", "prop-img
 img_fit_names := [4]string{"Contain", "Cover", "Fill", "None"}
 img_fit_values := [4]ui.Image_Fit{.Contain, .Cover, .Fill, .None}
 img_rounding_ids := [3]string{"prop-img-round-default", "prop-img-round-full", "prop-img-round-custom"}
+img_corner_row_ids := [2]string{"prop-img-corner-top-row", "prop-img-corner-bottom-row"}
+img_corner_cap_ids := [4]string{"prop-img-corner-tl-cap", "prop-img-corner-tr-cap", "prop-img-corner-br-cap", "prop-img-corner-bl-cap"}
+img_corner_dec_ids := [4]string{"prop-img-corner-tl-dec", "prop-img-corner-tr-dec", "prop-img-corner-br-dec", "prop-img-corner-bl-dec"}
+img_corner_inc_ids := [4]string{"prop-img-corner-tl-inc", "prop-img-corner-tr-inc", "prop-img-corner-br-inc", "prop-img-corner-bl-inc"}
 
 props_image :: proc(s: ^State) {
 	w_open_row(s, "prop-img-fit-row", {gap = 8, pad = 0})
@@ -333,6 +360,15 @@ props_image :: proc(s: ^State) {
 		fb_clear(s)
 		fb_add(s, "Image rounding: ")
 		fb_add(s, rounding_name(chosen))
+	}
+	if s.w2_img_rounding == .Custom {
+		corners, cchanged := props_corner_steppers(s, img_corner_row_ids, img_corner_cap_ids, img_corner_dec_ids, img_corner_inc_ids, s.w2.img_corners)
+		if cchanged {
+			s.pend.w2.img_corners_set = true
+			s.pend.w2.img_corners = corners
+			fb_clear(s)
+			fb_add(s, "Image corners changed")
+		}
 	}
 	w_open_row(s, "prop-img-toggles-row", {gap = 8, pad = 0})
 	v := w_checkbox(s, "prop-img-bordered", "Bordered", s.w2_img_bordered, {align = .Start})

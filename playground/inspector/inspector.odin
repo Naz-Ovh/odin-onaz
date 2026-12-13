@@ -196,6 +196,7 @@ Pending :: struct {
 	w2_img_bordered: bool,
 	w2_img_empty_set: bool,
 	w2_img_empty: bool,
+	w2: Wave2_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -318,6 +319,7 @@ State :: struct {
 	w2_img_rounding: ui.Button_Rounding,
 	w2_img_bordered: bool,
 	w2_img_empty: bool,
+	w2: Wave2_State,
 	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
 
 	event_buf: [EVENT_MAX]u8,
