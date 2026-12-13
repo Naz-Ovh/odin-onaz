@@ -194,8 +194,9 @@ measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 		}
 	}
 	two_pad := sat_add(pad, pad)
-	n.min_w = max(0, sat_add(min_w, two_pad))
-	n.pref_w = max(0, sat_add(pref_w, two_pad))
+	width_floor := scale_px(ctx, n.s_min_width)
+	n.min_w = max(width_floor, sat_add(min_w, two_pad))
+	n.pref_w = max(width_floor, sat_add(pref_w, two_pad))
 	n.min_h = max(0, sat_add(min_h, two_pad))
 	n.pref_h = max(0, sat_add(pref_h, two_pad))
 	_ = idx

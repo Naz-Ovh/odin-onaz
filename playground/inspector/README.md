@@ -3,7 +3,7 @@
 Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
 row, and a fixed bottom Event/status strip. The nav is one aligned
-full-width column (~110-130px; selected Primary, others Ghost). The
+full-width column (132px minimum; selected Primary, others Ghost). The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -22,8 +22,15 @@ Specimens: `button` (label/kind/disabled editable), `checkbox`,
 `text-field` (preview plus placeholder/disabled properties),
 `progress` (percent steps), `label` (text/muted/disabled), `scroll`
 (wheel, thumb drag, track paging, Tab + arrows; row count editable), `row`
-(gap/grow), and `column` (gap/stretch). Switching components, Dark,
-and Reset always work. Reset restores specimen defaults; it keeps
+(gap/grow), and `column` (gap/stretch). The four floating examples
+use [onaz:ui/overlay](../../ui/overlay/README.md): `dropdown` reports actions,
+`select` keeps a value, `popover` has editable body text and `popup`
+has an editable confirmation label. While a panel is open, it owns
+input and the title drag region is empty. Escape and outside clicks
+dismiss it without activating the widgets below. Keyboard focus
+stays on the trigger unless the window loses focus.
+
+Reset restores specimen defaults; it keeps
 the selected component and theme. Close (header, id `window-close`)
 requests window close via `should_close` below.
 
@@ -55,7 +62,8 @@ for again {
 ```
 
 - `valid_component(name)` accepts exactly `button`, `checkbox`,
-  `text-field`, `progress`, `label`, `scroll`, `row`, `column`.
+  `text-field`, `progress`, `label`, `scroll`, `row`, `column`,
+  `dropdown`, `select`, `popover`, `popup`.
 - `input` returns false only for an uninitialised State or while a
   painted frame still awaits `ack`. Ack before the next input/draw.
 - `draw` handles `frame_begin`/`frame_end` internally and forces
@@ -79,8 +87,8 @@ for again {
   It is false for a zero/nil State and never set before commit.
 - `cursor_kind(s) -> ui.Cursor_Kind` reports the host cursor intent
   (`Pointer` over buttons/checkboxes, `Text` over text fields,
-  `Default` elsewhere) from the ui core's single committed
-  hit-test, capture-aware. Leave, `Cancel` and focus loss read
+  `Default` elsewhere) from the active panel or, when closed,
+  the ui core's committed hit-test. Leave, `Cancel` and focus loss read
   `Default` until the next pointer move re-tracks. Safe for
   nil/zero State; pure query — call after an input/draw batch.
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on

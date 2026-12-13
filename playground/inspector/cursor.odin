@@ -2,6 +2,7 @@
 // single committed hit-test. See README.md host contract.
 package inspector
 
+import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 
 // cursor_kind reports the cursor the host should show now: hand
@@ -13,6 +14,9 @@ import ui "onaz:ui"
 cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 	if s == nil || !s.initialized {
 		return .Default
+	}
+	if overlay.is_open(&s.ov) {
+		return overlay.cursor_kind(&s.ov)
 	}
 	return ui.cursor_kind(&s.ctx)
 }

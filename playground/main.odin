@@ -42,20 +42,23 @@ run :: proc(args: []string) -> int {
 		return 0
 	}
 	if opts.list {
-		fmt.print(COMPONENT_LIST_TEXT)
+		for name in inspector.component_names {
+			fmt.printfln("%s%s", name, " (default)" if name == DEFAULT_COMPONENT else "")
+		}
 		return 0
-	}
-	// The inspector is the contract authority for component names;
-	// re-check here so a stale CLI table can never open a bad window.
-	if !inspector.valid_component(opts.component) {
-		fmt.eprintfln("onaz-playground: unknown component %q", opts.component)
-		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
-		return 2
 	}
 	if opts.want_snapshot {
 		return run_snapshot(opts)
 	}
 	return run_window(opts)
+}
+
+print_component_names :: proc() {
+	fmt.eprint("components:")
+	for name in inspector.component_names {
+		fmt.eprint(" ", name)
+	}
+	fmt.eprint("\n")
 }
 
 // print_parse_error reports a parse failure with the valid names.
@@ -78,10 +81,10 @@ print_parse_error :: proc(err: Parse_Error, bad: string) {
 		fmt.eprintfln("onaz-playground: unknown option %s", bad)
 	case .Unknown_Component:
 		fmt.eprintfln("onaz-playground: unknown component %q", bad)
-		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
+		print_component_names()
 	case .Duplicate_Component:
 		fmt.eprintfln("onaz-playground: component given twice (%s)", bad)
-		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
+		print_component_names()
 	}
 	fmt.eprint("try: onaz-playground --help\n")
 }

@@ -6,6 +6,7 @@
 package inspector
 
 import "onaz:canvas"
+import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -19,9 +20,13 @@ Component :: enum {
 	Scroll,
 	Row,
 	Column,
+	Dropdown,
+	Select,
+	Popover,
+	Popup,
 }
 
-COMPONENT_COUNT :: 8
+COMPONENT_COUNT :: 12
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -30,17 +35,20 @@ EVENT_MAX :: 160
 
 component_names := [COMPONENT_COUNT]string{
 	"button", "checkbox", "text-field", "progress",
-	"label", "scroll", "row", "column",
+	"label", "scroll", "row", "column", "dropdown", "select",
+	"popover", "popup",
 }
 
 component_titles := [COMPONENT_COUNT]string{
 	"Button", "Checkbox", "Text field", "Progress",
-	"Label", "Scroll", "Row", "Column",
+	"Label", "Scroll", "Row", "Column", "Dropdown", "Select",
+	"Popover", "Popup",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
 	"nav-0", "nav-1", "nav-2", "nav-3",
-	"nav-4", "nav-5", "nav-6", "nav-7",
+	"nav-4", "nav-5", "nav-6", "nav-7", "nav-8", "nav-9",
+	"nav-10", "nav-11",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -52,6 +60,8 @@ Text_Target :: enum {
 	Text_Value,
 	Text_Placeholder,
 	Label_Text,
+	Popover_Body,
+	Popup_Confirm,
 }
 
 // Pending collects provisional build results until frame_end commits.
@@ -65,6 +75,12 @@ Pending :: struct {
 	close_set:    bool,
 	win_action_set: bool,
 	win_action:   Window_Action,
+	ov_open_set:   bool,
+	dd_sel_set:    bool,
+	dd_sel:        int,
+	dd_clear_set:  bool,
+	sel_sel_set:   bool,
+	sel_sel:       int,
 	text_target: Text_Target,
 	text_value:  string, // slice into the ui staging half, same frame only
 
@@ -152,6 +168,20 @@ State :: struct {
 	col_stretch:    bool,
 	col_checked:    bool,
 
+	ov: overlay.State,
+	ov_open_pending: bool,
+	dd_selected:    int,
+	dd_last:        int,
+	dd_disabled:    bool,
+	sel_selected:   int,
+	sel_disabled:   bool,
+	pop_body:       [TEXT_MAX]u8,
+	pop_body_len:   int,
+	pop_disabled:   bool,
+	popup_confirm:  [TEXT_MAX]u8,
+	popup_confirm_len: int,
+	popup_disabled: bool,
+
 	event_buf: [EVENT_MAX]u8,
 	event_len: int,
 	pend:      Pending,
@@ -161,7 +191,7 @@ State :: struct {
 	scratch_len: int,
 }
 
-// valid_component accepts exactly the eight specimen names.
+// valid_component accepts the names listed in component_names.
 valid_component :: proc(name: string) -> bool {
 	_, ok := component_from_name(name)
 	return ok
@@ -264,6 +294,15 @@ reset_specimens :: proc(s: ^State) {
 	s.col_gap = 8
 	s.col_stretch = true
 	s.col_checked = true
+	s.dd_selected = 0
+	s.dd_last = -1
+	s.dd_disabled = false
+	s.sel_selected = 1
+	s.sel_disabled = false
+	s.pop_body_len = set_buf(s.pop_body[:], "Pressed states, focus and feedback, live.")
+	s.pop_disabled = false
+	s.popup_confirm_len = set_buf(s.popup_confirm[:], "Clear")
+	s.popup_disabled = false
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -309,6 +348,22 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 	}
 	if ui.context_needs_ack(&s.ctx) {
 		return false
+	}
+	if overlay.is_open(&s.ov) {
+		// Modal capture: the overlay owns this event. Base widgets
+		// under it can never be pressed through.
+		res := overlay.input(&s.ov, ev)
+		if res.closed {
+			on_overlay_closed(s, res)
+			// The trigger keeps keyboard focus unless the window itself lost it.
+			clear: ui.Event = ui.Cancel{}
+			if focus, ok := ev.(ui.Window_Focus); ok && !focus.gained {
+				clear = focus
+			}
+			_, err := ui.dispatch(&s.ctx, clear)
+			return err == nil
+		}
+		return true
 	}
 	_, err := ui.dispatch(&s.ctx, ev)
 	return err == nil
@@ -370,6 +425,11 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// paint would leave stale pixels, so force a full repaint.
 		_ = ui.context_damage_all(&s.ctx)
 	}
+	if overlay.is_open(&s.ov) {
+		// Every overlay frame repaints the base in full, then the
+		// overlay stamps over it (see the end of draw).
+		_ = ui.context_damage_all(&s.ctx)
+	}
 	desired_cfg := window_config(s)
 	if desired_cfg != applied_window_config(s) {
 		// Window mode changed since the last begun frame: force a
@@ -397,7 +457,18 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	surface := c
 	paint_separators(s, &surface)
 	paint_window_chrome(s, &surface)
-	return again, true
+	if s.ov_open_pending {
+		// Opened only from a committed trigger activation, and
+		// before the trigger chevron flips to its open direction.
+		s.ov_open_pending = false
+		overlay.open(&s.ov, overlay_config(s))
+	}
+	paint_trigger_chevrons(s, &surface)
+	ov_ok := true
+	if overlay.is_open(&s.ov) {
+		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
+	}
+	return again, ov_ok
 }
 
 // rect_of finds a committed node's rect by id.
@@ -451,6 +522,14 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.progress_disabled = p.disabled
 		case .Label:
 			s.label_disabled = p.disabled
+		case .Dropdown:
+			s.dd_disabled = p.disabled
+		case .Select:
+			s.sel_disabled = p.disabled
+		case .Popover:
+			s.pop_disabled = p.disabled
+		case .Popup:
+			s.popup_disabled = p.disabled
 		case .Scroll, .Row, .Column:
 		}
 		again = true
@@ -522,6 +601,12 @@ apply_pending :: proc(s: ^State) -> bool {
 	case .Label_Text:
 		s.label_text_len = set_buf(s.label_text[:], p.text_value)
 		again = true
+	case .Popover_Body:
+		s.pop_body_len = set_buf(s.pop_body[:], p.text_value)
+		again = true
+	case .Popup_Confirm:
+		s.popup_confirm_len = set_buf(s.popup_confirm[:], p.text_value)
+		again = true
 	}
 	if apply_scalars(s, p) {
 		again = true
@@ -542,6 +627,23 @@ apply_pending :: proc(s: ^State) -> bool {
 	}
 	if p.win_action_set {
 		s.win_action_pending = p.win_action
+		again = true
+	}
+	if p.ov_open_set {
+		s.ov_open_pending = true
+		again = true
+	}
+	if p.dd_clear_set {
+		s.dd_last = -1
+		s.dd_selected = 0
+		again = true
+	}
+	if p.dd_sel_set {
+		s.dd_selected = clamp(p.dd_sel, 0, len(dropdown_items) - 1)
+		again = true
+	}
+	if p.sel_sel_set {
+		s.sel_selected = clamp(p.sel_sel, 0, len(select_items) - 1)
 		again = true
 	}
 	if p.close_set {

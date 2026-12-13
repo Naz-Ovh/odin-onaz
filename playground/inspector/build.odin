@@ -143,6 +143,14 @@ comp_hint :: proc(c: Component) -> string {
 		return "Press a button. Adjust gap and grow below."
 	case .Column:
 		return "Press a button. Adjust gap and stretch below."
+	case .Dropdown:
+		return "Open it and choose an action."
+	case .Select:
+		return "Open the list and pick a value."
+	case .Popover:
+		return "Open it for details. Esc dismisses."
+	case .Popup:
+		return "Open it, then confirm or dismiss."
 	}
 	return ""
 }
@@ -227,10 +235,10 @@ build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
 }
 
 build_nav :: proc(s: ^State) {
-	// Full-width aligned column: the column pad sets the ~110-130px
-	// width from the widest entry; buttons stretch to one edge.
-	w_open_col(s, "nav", {gap = 4, pad = 16})
-	w_label(s, "nav-title", "Components", {muted = true})
+	// Full-width aligned column, compact enough for all twelve
+	// entries at 640x420: ~26px buttons, no gaps, small pad.
+	// Reserve enough width that bolding the selection never shifts the preview.
+	w_open_col(s, "nav", {gap = 0, pad = 6, min_width = 132})
 	for i in 0..<COMPONENT_COUNT {
 		kind: ui.Button_Kind = .Primary if Component(i) == s.comp else .Ghost
 		if w_button(s, nav_ids[i], component_titles[i], {kind = kind}) {
@@ -283,6 +291,14 @@ build_specimen :: proc(s: ^State) {
 		specimen_row(s)
 	case .Column:
 		specimen_column(s)
+	case .Dropdown:
+		specimen_dropdown(s)
+	case .Select:
+		specimen_select(s)
+	case .Popover:
+		specimen_popover(s)
+	case .Popup:
+		specimen_popup(s)
 	}
 }
 
@@ -432,6 +448,14 @@ build_props :: proc(s: ^State) {
 		props_row(s)
 	case .Column:
 		props_column(s)
+	case .Dropdown:
+		props_dropdown(s)
+	case .Select:
+		props_select(s)
+	case .Popover:
+		props_popover(s)
+	case .Popup:
+		props_popup(s)
 	}
 	w_close(s)
 }

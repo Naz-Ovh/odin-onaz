@@ -61,6 +61,7 @@ Node :: struct {
 	// Container options (staged copy read by layout/paint).
 	s_gap:       i32, // -1 = theme default
 	s_pad:       i32, // -1 = theme default
+	s_min_width: i32, // container measurement only
 	s_align:     Align,
 	s_grow:      i32,
 	c_grow:      i32,

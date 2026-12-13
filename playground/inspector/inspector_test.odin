@@ -177,7 +177,8 @@ test_uninitialized_and_bad_init :: proc(t: ^testing.T) {
 
 specimen_ids := [COMPONENT_COUNT]string{
 	"spec-btn", "spec-checkbox", "spec-text", "spec-progress",
-	"spec-label", "spec-scroll", "spec-row", "spec-column",
+	"spec-label", "spec-scroll", "spec-row", "spec-column", "spec-dropdown-trigger",
+	"spec-select-trigger", "spec-popover-trigger", "spec-popup-trigger",
 }
 
 @(test)
@@ -529,7 +530,7 @@ test_header_nav_status_layout :: proc(t: ^testing.T) {
 	testing.expect(t, close_rc.x + close_rc.w > reset_rc.x + reset_rc.w, "close is far right")
 	testing.expect(t, close_rc.x + close_rc.w <= W, "close inside surface")
 	nav, nok := rect_of(r.s, "nav")
-	testing.expect(t, nok && nav.w >= 100 && nav.w <= 135, "nav column about 110-130px")
+	testing.expect(t, nok && nav.w >= 128 && nav.w <= 140, "nav width pinned by spacer (120+pad)")
 	first_x: i32 = -1
 	first_w: i32 = -1
 	for i in 0..<COMPONENT_COUNT {

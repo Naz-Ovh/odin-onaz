@@ -1,6 +1,7 @@
 package main
 
 import "core:testing"
+import "onaz:playground/inspector"
 
 @(test)
 test_parse_no_args_defaults_button :: proc(t: ^testing.T) {
@@ -14,7 +15,7 @@ test_parse_no_args_defaults_button :: proc(t: ^testing.T) {
 
 @(test)
 test_parse_every_component :: proc(t: ^testing.T) {
-	for name in COMPONENTS {
+	for name in inspector.component_names {
 		opts, err, _ := parse_args([]string{name})
 		testing.expect(t, err == .None, name)
 		testing.expect(t, opts.component == name, name)
@@ -26,8 +27,8 @@ test_parse_unknown_component_refused :: proc(t: ^testing.T) {
 	_, err, bad := parse_args([]string{"bogus"})
 	testing.expect(t, err == .Unknown_Component)
 	testing.expect(t, bad == "bogus")
-	testing.expect(t, !is_valid_component_name("bogus"))
-	testing.expect(t, is_valid_component_name("button"))
+	testing.expect(t, !inspector.valid_component("bogus"))
+	testing.expect(t, inspector.valid_component("button"))
 }
 
 @(test)

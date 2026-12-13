@@ -9,6 +9,7 @@
 package inspector
 
 import "onaz:canvas"
+import overlay "onaz:ui/overlay"
 
 // Window_Action is a committed caption-button request, delivered
 // once by take_window_action. Close is not an action here; it
@@ -85,7 +86,8 @@ take_window_action :: proc(s: ^State) -> Window_Action {
 // mode this covers the title and the blank spacer; in native mode
 // it is the empty tool-row lead-in.
 drag_region :: proc(s: ^State) -> canvas.Rect {
-	if s == nil || !s.initialized {
+	if s == nil || !s.initialized || overlay.is_open(&s.ov) {
+		// No window drag while an overlay is modal.
 		return {}
 	}
 	top, ok := rect_of(s, "top")

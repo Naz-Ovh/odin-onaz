@@ -2,27 +2,14 @@
 //
 // Pure and allocation-free: arguments are taken literally (no shell is
 // ever involved), so a component or snapshot path cannot inject
-// commands. The component table here mirrors the inspector contract;
-// main re-checks the chosen name with inspector.valid_component
-// before opening anything.
+// commands. The inspector owns the component names.
 package main
 
 import "onaz:playground/host"
+import "onaz:playground/inspector"
 
 // DEFAULT_COMPONENT is shown when no component argument is given.
 DEFAULT_COMPONENT :: "button"
-
-// COMPONENTS lists every accepted component name, in help order.
-COMPONENTS :: []string{
-	"button",
-	"checkbox",
-	"text-field",
-	"progress",
-	"label",
-	"scroll",
-	"row",
-	"column",
-}
 
 // Parse_Error is the complete failure vocabulary of parse_args.
 Parse_Error :: enum {
@@ -47,16 +34,6 @@ Options :: struct {
 	want_snapshot: bool,
 	help:          bool,
 	list:          bool,
-}
-
-// is_valid_component_name reports whether name is a known component.
-is_valid_component_name :: proc(name: string) -> bool {
-	for c in COMPONENTS {
-		if c == name {
-			return true
-		}
-	}
-	return false
 }
 
 // parse_args parses argv (without the program name) into Options.
@@ -142,7 +119,7 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			if opts.component_set {
 				return {}, .Duplicate_Component, name
 			}
-			if !is_valid_component_name(name) {
+			if !inspector.valid_component(name) {
 				return {}, .Unknown_Component, name
 			}
 			opts.component = name
@@ -153,7 +130,7 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			if opts.component_set {
 				return {}, .Duplicate_Component, arg
 			}
-			if !is_valid_component_name(arg) {
+			if !inspector.valid_component(arg) {
 				return {}, .Unknown_Component, arg
 			}
 			opts.component = arg
@@ -162,16 +139,6 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 	}
 	return opts, .None, ""
 }
-
-// COMPONENT_LIST_TEXT is the --list output: one name per line.
-COMPONENT_LIST_TEXT :: "button (default)\n" +
-	"checkbox\n" +
-	"text-field\n" +
-	"progress\n" +
-	"label\n" +
-	"scroll\n" +
-	"row\n" +
-	"column\n"
 
 // HELP_TEXT is the --help output.
 HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
@@ -185,6 +152,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"components (default: button):\n" +
 	"  button  checkbox  text-field  progress\n" +
 	"  label   scroll    row         column\n" +
+	"  dropdown select   popover     popup\n" +
 	"\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +

@@ -50,6 +50,7 @@ Text_Field_Opts :: struct {
 Container_Opts :: struct {
 	gap:     i32,
 	pad:     i32,
+	min_width: i32, // logical pixels including padding, zero for content width
 	hidden:  bool,
 	grow:    i32,
 	align:   Align,
@@ -253,6 +254,7 @@ push_container :: proc(ctx: ^Context, idx: i32) -> Error {
 set_container :: proc(ctx: ^Context, n: ^Node, opts: Container_Opts) {
 	n.s_gap = opts.gap
 	n.s_pad = opts.pad
+	n.s_min_width = max(0, opts.min_width)
 	n.s_align = opts.align
 	n.s_grow = opts.grow
 	n.s_visible = !opts.hidden

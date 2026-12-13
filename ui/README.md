@@ -11,6 +11,8 @@ the package-level summary.
 Build with `-collection:onaz=<onaz root>` and `import "onaz:ui"`.
 Theme tokens come from the sibling subpackage `onaz:ui/theme`
 (caller-owned `theme.Theme`, `theme.init`/`init_dark`/`valid`).
+Floating panels (dropdown/select menus, popovers, modal popups)
+come from the sibling subpackage `onaz:ui/overlay`.
 
 ## API in one screen
 
@@ -59,7 +61,9 @@ main :: proc() {
 Widgets (M0): `column`, `row`, `scroll_area`/`end`, `label`, `button`,
 `checkbox`, `progress`, `text_field`. Options use `hidden = false`
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
-container `gap`/`pad` of `-1` mean theme defaults.
+container `gap`/`pad` of `-1` mean theme defaults. A row or column
+can reserve `min_width` logical pixels including padding, e.g. for
+a sidebar whose selected label changes weight. Zero sizes to content.
 
 ## Precision Compact skin (built-in defaults)
 
@@ -170,8 +174,9 @@ that run's paint and is reported after commit.
 
 ## M0 simplifications (deliberate, recorded)
 
-- Overlays/popups are not implemented yet (post-M0); window chrome
-  gestures stay the host backend's job, as designed.
+- Overlays/popups live in the sibling `onaz:ui/overlay` subpackage
+  (post-M0), painted over the committed base frame by the host;
+  window chrome gestures stay the host backend's job, as designed.
 - No measure cache: text is measured every layout. Correct, just
   not yet tuned; the cache keying is a later optimization.
 - Focus repair after a sweep picks the first focusable node rather
