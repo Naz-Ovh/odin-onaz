@@ -16,9 +16,11 @@ QUEUE_PAUSE :: 32
 TEXT_CAP :: 128
 
 Queue_Entry :: struct {
-	ev:       Event,
-	text:     [TEXT_CAP]byte,
-	text_len: int,
+	ev:        Event,
+	text:      [TEXT_CAP]byte,
+	text_len:  int,
+	drop_slot: int,
+	path_count: int,
 }
 
 @(private, require_results)
@@ -29,6 +31,7 @@ queue_push :: proc(b: ^Linux_Backend, ev: Event) -> bool {
 	idx := (b.queue_head + b.queue_count) % QUEUE_CAP
 	b.queue[idx].ev = ev
 	b.queue[idx].text_len = 0
+	b.queue[idx].path_count = 0
 	b.queue_count += 1
 	return true
 }
@@ -226,6 +229,7 @@ pointer_button_event :: proc(b: ^Linux_Backend, w: ^Linux_Window, ev: ^wayland.E
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return false
 	}
+	b.last_serial = serial
 	pressed := state == INPUT_STATE_PRESSED
 	plat_button, known := mouse_button_for_linux(button)
 	if !known {
@@ -297,6 +301,7 @@ pointer_enter_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	}
 	w := &b.windows[idx]
 	b.pointer_focus = idx
+	b.last_serial = serial
 	w.enter_serial = serial
 	w.pointer_inside = true
 	w.pointer_x = pixel_for_fixed(x, w.scale)
@@ -436,7 +441,10 @@ keyboard_keymap_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 
 @(private, require_results)
 keyboard_enter_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
-	_, ok1 := arg_uint(ev)
+	serial, ok1 := arg_uint(ev)
+	if ok1 && serial != 0 {
+		b.last_serial = serial
+	}
 	surface_obj, ok2 := arg_object(ev)
 	_, aerr := wayland.read_array(&ev.args)
 	if !ok1 || !ok2 || aerr != .None {

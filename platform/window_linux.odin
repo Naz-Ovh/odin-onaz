@@ -57,6 +57,21 @@ Linux_Backend :: struct {
 	seat_caps:          u32,
 	pointer:            u32,
 	keyboard:           u32,
+	data_manager:       u32,
+	data_device:        u32,
+	last_serial:         u32,
+	offers:             [DATA_OFFER_SLOTS]Data_Offer,
+	selection_offer:     u32,
+	drop_offer:          u32,
+	offer_pending:       u32,
+	drop_window:         int,
+	receiving:           bool,
+	clip_source:         u32,
+	clip_text:           []u8,
+	clip_writes:         [MAX_CLIP_WRITES]Clip_Write,
+	drop_buf:            [DROP_READ_CAP]u8,
+	drop_slots:          [2]Drop_Storage,
+	batch_paths:         [MAX_DROP_PATHS]string,
 	cursor_device:      u32,
 	cursor_sent_valid:  bool,
 	cursor_serial_sent: u32,
@@ -93,6 +108,9 @@ Linux_Window :: struct {
 	fractional:         u32,
 	role:               u32,
 	toplevel:           u32,
+	is_popup:            bool,
+	popup:               u32,
+	parent_idx:          int,
 	decoration:         u32,
 	decoration_mode:    u32,
 	callback:           u32,
@@ -207,6 +225,14 @@ close_window_os :: proc(b: ^Linux_Backend, idx: int) {
 	if !w.occupied {
 		return
 	}
+	// Popups parented here cannot outlive their parent
+	// surface; close them first (recursion depth <= slots).
+	for i in 0 ..< MAX_WINDOWS {
+		if i != idx && b.windows[i].occupied && b.windows[i].is_popup && b.windows[i].parent_idx == idx {
+			close_window_os(b, i)
+		}
+	}
+	w = &b.windows[idx]
 	destroy_all_pools(b, w)
 	if b.conn.open {
 		if w.decoration != 0 {
@@ -220,6 +246,9 @@ close_window_os :: proc(b: ^Linux_Backend, idx: int) {
 		}
 		if w.toplevel != 0 {
 			_ = request_empty(b, w.toplevel, XDG_TOPLEVEL_REQUEST_DESTROY)
+		}
+		if w.popup != 0 {
+			_ = request_empty(b, w.popup, wayland.XDG_POPUP_REQUEST_DESTROY)
 		}
 		if w.role != 0 {
 			_ = request_empty(b, w.role, XDG_SURFACE_REQUEST_DESTROY)
@@ -243,6 +272,7 @@ close_window_os :: proc(b: ^Linux_Backend, idx: int) {
 	w^ = {}
 	w.generation = gen
 	w.current_idx = -1
+	w.parent_idx = -1
 }
 
 @(private)
@@ -253,6 +283,7 @@ close_connection :: proc(b: ^Linux_Backend) {
 	for i in 0 ..< MAX_WINDOWS {
 		close_window_os(b, i)
 	}
+	cleanup_clipboard(b)
 	destroy_cursor_buffers(b)
 	destroy_cursor_device(b)
 	if b.conn.open {
@@ -314,6 +345,8 @@ close_connection :: proc(b: ^Linux_Backend) {
 	b.cursor_device = 0
 	b.pointer_focus = -1
 	b.keyboard_focus = -1
+	b.drop_window = -1
+	b.last_serial = 0
 	b.repeating = false
 	b.repeat_window = -1
 	b.queue_head = 0
@@ -364,6 +397,7 @@ platform_init :: proc(allocator := context.allocator) -> (^Platform, Error) {
 	b.allocator = allocator
 	b.pointer_focus = -1
 	b.keyboard_focus = -1
+	b.drop_window = -1
 	b.repeat_window = -1
 	b.repeat_rate = 25
 	b.repeat_delay = 600

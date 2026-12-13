@@ -279,3 +279,22 @@ clipboard_set :: proc(p: ^Platform, h: Window_Handle, text: string) -> Error {
 	}
 	return Platform_Error.Unsupported
 }
+
+// window_open_popup always fails Unsupported on the stub, after
+// validating the parent handle and the popup options. A real
+// backend (Linux xdg_popup today) opens a popup surface and
+// returns a normal Window_Handle for it.
+@(require_results)
+window_open_popup :: proc(p: ^Platform, parent: Window_Handle, logical_w, logical_h: i32, opts: Popup_Options, allocator := context.allocator) -> (Window_Handle, Error) {
+	_ = allocator
+	if err := check_window(p, parent); err != nil {
+		return 0, err
+	}
+	if err := check_logical_size(logical_w, logical_h); err != nil {
+		return 0, err
+	}
+	if err := check_popup_options(opts); err != nil {
+		return 0, err
+	}
+	return 0, Platform_Error.Unsupported
+}

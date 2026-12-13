@@ -140,6 +140,10 @@ read_wake_fd :: proc(b: ^Linux_Backend) {
 @(private, require_results)
 process_ready :: proc(b: ^Linux_Backend, ready: []linux.EPoll_Event, n: int) -> bool {
 	for i in 0 ..< n {
+		if ready[i].data.u64 >= TAG_CLIP_WRITE_BASE && ready[i].data.u64 < TAG_CLIP_WRITE_BASE + MAX_CLIP_WRITES {
+			_ = clip_write_ready(b, int(ready[i].data.u64 - TAG_CLIP_WRITE_BASE))
+			continue
+		}
 		switch ready[i].data.u64 {
 		case TAG_REPEAT:
 			if !read_repeat(b) {
@@ -214,6 +218,14 @@ build_batch :: proc(b: ^Linux_Backend) -> []Event {
 		if t, is_text := ev.(Text_Input); is_text && ntext > 0 {
 			t.text = scratch_copy(b, string(entry.text[:ntext]))
 			ev = Event(t)
+		}
+		if fd_ev, is_drop := ev.(File_Drop); is_drop && entry.path_count > 0 {
+			ndrop := min(entry.path_count, len(b.batch_paths))
+			for pi in 0 ..< ndrop {
+				b.batch_paths[pi] = scratch_copy(b, b.drop_slots[entry.drop_slot].paths[pi])
+			}
+			fd_ev.paths = b.batch_paths[:ndrop]
+			ev = Event(fd_ev)
 		}
 		b.queue_head = (b.queue_head + 1) % QUEUE_CAP
 		b.queue_count -= 1

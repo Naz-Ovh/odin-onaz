@@ -110,6 +110,76 @@ Window_Options :: struct {
 	max_h:     i32,
 }
 
+// Popup_Anchor names the point on the anchor rect the popup
+// attaches to (xdg_positioner anchor values). None uses the
+// rect's top-left corner.
+Popup_Anchor :: enum {
+	None,
+	Top,
+	Bottom,
+	Left,
+	Right,
+	Top_Left,
+	Bottom_Left,
+	Top_Right,
+	Bottom_Right,
+}
+
+// Popup_Gravity names the direction the popup extends from the
+// anchor point (xdg_positioner gravity values) and, in the
+// client-side placement math, which popup corner/edge sits on
+// the anchor point: South puts the popup's top edge on the
+// point, South_East its top-left corner, North_West its
+// bottom-right corner, and so on. None centres the popup on
+// the point.
+Popup_Gravity :: enum {
+	None,
+	North,
+	North_East,
+	East,
+	South_East,
+	South,
+	South_West,
+	West,
+	North_West,
+}
+
+// Popup_Constraint is one xdg_positioner constraint_adjustment
+// bit: Flip_X/Flip_Y mirror the gravity when the popup would
+// cross the parent edge; Slide_X/Slide_Y slide the popup
+// along the parent edge instead of flipping. (Flip and slide
+// on the same axis are mutually exclusive in xdg-shell;
+// sending both is a protocol error.)
+Popup_Constraint :: enum {
+	Flip_X,
+	Flip_Y,
+	Slide_X,
+	Slide_Y,
+}
+
+Popup_Constraints :: bit_set[Popup_Constraint; u16]
+
+// Popup_Options describes one window_open_popup call. The zero
+// value is a tooltip-style popup anchored at the parent's
+// top-left corner with no grab. anchor_rect is in parent
+// surface-local logical pixels (the space xdg_positioner
+// uses); an empty rect anchors at its x/y point. serial is
+// the Button_Serial of the press that opened the popup and is
+// required when grab is set (menus dismiss on outside press
+// through the compositor grab); grab=false popups (tooltips)
+// ignore serial. The popup takes a normal Window_Handle:
+// present, info, input events and window_close work on it
+// exactly like a toplevel, and a compositor dismissal arrives
+// as Close_Request for that handle.
+Popup_Options :: struct {
+	anchor_rect: Rect,
+	anchor:      Popup_Anchor,
+	gravity:     Popup_Gravity,
+	constraints: Popup_Constraints,
+	grab:        bool,
+	serial:      Button_Serial,
+}
+
 // Window_State bit_set reports compositor window state in
 // Configure and Window_Info. Focus is reported separately by
 // Focus_Changed and Window_Info.focused.
@@ -438,6 +508,14 @@ Close_Request :: struct {
 	window: Window_Handle,
 }
 
+// File_Drop is emitted once per completed drag-and-drop onto
+// the window, with the dropped file paths already decoded
+// from the URI list (non-file schemes are rejected whole).
+// There is no dedicated drag-hover event in this contract:
+// on Linux, drag enter/motion map to Pointer_Move for the
+// target window and drag leave to Pointer_Leave, so a UI can
+// highlight the drop target but cannot tell a drag hover
+// from a real pointer hover.
 File_Drop :: struct {
 	window:   Window_Handle,
 	x, y:     i32,
@@ -537,6 +615,17 @@ check_rect :: proc(r: Rect) -> Error {
 // check_pixel_buffer validates a present buffer with checked
 // arithmetic: computing stride*height in i64 before narrowing
 // keeps a hostile or buggy size from wrapping into a short read.
+@(private, require_results)
+check_popup_options :: proc(opts: Popup_Options) -> Error {
+	if err := check_rect(opts.anchor_rect); err != nil {
+		return err
+	}
+	if opts.grab && opts.serial == 0 {
+		return Platform_Error.Bad_Input
+	}
+	return Platform_Error.None
+}
+
 @(private, require_results)
 check_pixel_buffer :: proc(buf: Pixel_Buffer) -> Error {
 	if buf.width <= 0 || buf.height <= 0 || buf.stride < buf.width {

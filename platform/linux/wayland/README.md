@@ -20,6 +20,10 @@ Import as `import "onaz:platform/linux/wayland"` with `-collection:onaz=packages
   allocator errors.
 - `display_linux.odin`: registry helpers `get_registry`, `sync`, `bind`,
   `read_global`.
+- `data_device.odin` (portable): `wl_data_device*` request/event
+  opcodes (A3 clipboard/drag-and-drop wire facts).
+- `popup.odin` (portable): `xdg_positioner`/`xdg_popup` request,
+  event and enum values (A4 popup wire facts).
 
 On non-Linux targets `connection_stub.odin` fails cleanly with
 `Wayland_Error.No_Display`; the portable wire codec still works.

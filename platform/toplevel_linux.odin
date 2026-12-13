@@ -116,7 +116,7 @@ window_idx_for_object :: proc(b: ^Linux_Backend, object: u32) -> int {
 			continue
 		}
 		if object == w.surface || object == w.role || object == w.toplevel ||
-		   object == w.decoration || object == w.fractional || (w.callback != 0 && object == w.callback) {
+		   object == w.decoration || object == w.fractional || (w.is_popup && object == w.popup) || (w.callback != 0 && object == w.callback) {
 			return i
 		}
 	}
@@ -397,6 +397,18 @@ handle_wire_event :: proc(b: ^Linux_Backend, ev: ^wayland.Event) -> bool {
 	}
 	if b.keyboard != 0 && ev.object == b.keyboard {
 		return keyboard_event(b, ev)
+	}
+	if b.data_device != 0 && ev.object == b.data_device {
+		return data_device_event(b, ev)
+	}
+	if b.clip_source != 0 && ev.object == b.clip_source {
+		return data_source_event(b, ev)
+	}
+	if offer_find(b, ev.object) >= 0 {
+		return data_offer_event(b, ev)
+	}
+	if pidx := popup_idx_for_object(b, ev.object); pidx >= 0 {
+		return popup_event(b, pidx, ev)
 	}
 	// Buffer releases (opcode 0) share their opcode with the
 	// configure events, so only a real pool buffer object is a

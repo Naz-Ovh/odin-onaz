@@ -234,6 +234,9 @@ bind_global :: proc(b: ^Linux_Backend, g: wayland.Global) -> bool {
 	case ZXDG_DECORATION_MANAGER_V1_INTERFACE:
 		target = &b.decoration_manager
 		version = 1
+	case wayland.WL_DATA_DEVICE_MANAGER_INTERFACE:
+		target = &b.data_manager
+		version = 3
 	case WP_CURSOR_SHAPE_MANAGER_V1_INTERFACE:
 		target = &b.cursor_manager
 		version = 1

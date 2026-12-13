@@ -115,7 +115,11 @@ and its texts/paths stay valid until the next call), `wake(p)`
 `window_toggle_maximize`, `window_set_cursor`,
 `window_set_drag_region`, `window_set_ime_area`),
 `window_start_move`/`window_start_resize` (press
-`Button_Serial`), `clipboard_get`/`clipboard_set`.
+`Button_Serial`), `clipboard_get`/`clipboard_set` (bounded
+text, see the Linux mapping), and `window_open_popup(p,
+parent, logical_w, logical_h, Popup_Options)` (A4: a popup
+surface returned as a normal `Window_Handle`, so present/
+info/close and input events work on it like a toplevel).
 
 Coordinates are physical pixels everywhere except the logical
 fields of `Configure`/`Scale_Changed`/`Window_Options`, which
@@ -184,9 +188,49 @@ pixels per detent).
   windows are `min == max` on both axes (toggle-maximize
   declines `Unsupported`). `window_set_ime_area` stores the
   rect; IME events are never emitted in A2 (text-input-v3 is
-  A6). `clipboard_get`/`clipboard_set` return `Unsupported`
-  in A2 (data-device is A3); no `File_Drop`/`Clipboard_Data`
-  events are emitted yet.
+  A6). Clipboard and drag-and-drop arrive with A3 (below).
+
+Clipboard/drag-and-drop (A3, `clipboard_linux.odin`):
+`wl_data_device_manager` v3 bound when offered;
+`clipboard_set` copies the text (bounded to 1 MiB, larger
+is `Bad_Input`) and offers `text/plain;charset=utf-8`,
+`UTF8_STRING` and `text/plain` from one `wl_data_source`,
+selected with the last seat serial (key, button or enter).
+`wl_data_source.send` answers are written from a private
+copy per request: one immediate non-blocking attempt, then
+EPOLLOUT through the epoll loop, so a slow reader never
+blocks it; finishing frees the copy. `clipboard_get` reads
+the current selection offer's preferred text mime into the
+caller buffer with a 500 ms deadline (polling display +
+pipe, draining display events meanwhile); no selection or
+no text mime is `(0, nil)`. Selection changes emit
+`Clipboard_Data` (keyboard-focused window, else pointer,
+else first open). Drops: data-device enter/motion map to
+`Pointer_Move` for the target window and leave to
+`Pointer_Leave` (the contract has no drag-hover event, so
+a UI cannot tell drag hover from pointer hover);
+`drop` reads `text/uri-list` (bounded 64 KiB), percent-
+decodes `file://` URIs to paths (localhost host allowed,
+any other scheme/host rejects the whole drop) and emits
+`File_Drop`, then finishes/destroys the offer. Primary
+selection is not implemented (no contract proc for it).
+Popups (A4, `popup_linux.odin`): `window_open_popup`
+builds an `xdg_positioner` from `Popup_Options` (logical
+size, anchor rect in parent surface-local logical pixels,
+anchor, gravity, flip/slide constraints, parent size) and
+an `xdg_popup` off the parent's `xdg_surface`; `grab=true`
+grabs the seat with `opts.serial` (required then), for
+menus that dismiss on outside press. The popup is a full
+window slot: `Configure` (from `xdg_popup.configure`,
+whose size wins), `Frame`, pointer/keyboard input and
+`window_present` behave as for toplevels, and a compositor
+dismissal (`popup_done`) arrives once as `Close_Request`;
+closing a parent closes its popups first. Popups share the
+8 window slots with toplevels. `popup_origin` in the same
+file mirrors the compositor placement math client-side
+(anchor point, gravity, flip mirroring gravity, slide
+clamping) for tests/embedders; the compositor does the
+real placement from the positioner.
 
 Headless tests cover the pure conversions (keys, edges, scale,
 cursor shapes, drag threshold, wire builders, validation

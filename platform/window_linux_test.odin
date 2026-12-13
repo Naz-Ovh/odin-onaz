@@ -109,9 +109,80 @@ test_linux_window_compositor_smoke :: proc(t: ^testing.T) {
 	empty_buf: [0]u8
 	_, cerr := clipboard_get(p, h, empty_buf[:])
 	testing.expect(t, cerr == Error(Platform_Error.Bad_Input), "clipboard_get empty buffer on real window")
-	small: [4]u8
-	_, cerr2 := clipboard_get(p, h, small[:])
-	testing.expect(t, cerr2 == Error(Platform_Error.Unsupported), "clipboard_get unsupported in A2")
+	// set_selection needs a seat serial: wait (bounded) for
+	// keyboard focus, whose enter event supplies one.
+	saw_focus := false
+	for attempt in 0 ..< 50 {
+		_ = attempt
+		if saw_focus {
+			break
+		}
+		batch, berr := wait_events(p, 100)
+		testing.expect(t, berr == nil, "wait_events for focus")
+		for ev in batch {
+			if fc, is_fc := ev.(Focus_Changed); is_fc && fc.window == h && fc.gained {
+				saw_focus = true
+			}
+		}
+	}
+	testing.expect(t, saw_focus, "keyboard focus arrives")
+	clip_text := "onaz-clip-check"
+	testing.expect(t, clipboard_set(p, h, clip_text) == nil, "clipboard_set offers text")
+	// The selection event for our own offer lands async; poll
+	// (bounded) until a get returns exactly our text. Until
+	// then get returns whatever selection preceded ours.
+	clip_buf: [64]u8
+	roundtrip := false
+	for attempt in 0 ..< 50 {
+		_ = attempt
+		if roundtrip {
+			break
+		}
+		batch, berr := wait_events(p, 100)
+		testing.expect(t, berr == nil, "wait_events for Clipboard_Data")
+		for ev in batch {
+			if cd, is_cd := ev.(Clipboard_Data); is_cd && cd.window == h {
+				nclip, clip_err := clipboard_get(p, h, clip_buf[:])
+				if clip_err == nil && nclip == len(clip_text) && string(clip_buf[:nclip]) == clip_text {
+					roundtrip = true
+				}
+			}
+		}
+	}
+	testing.expect(t, roundtrip, "clipboard_get round-trips own text after Clipboard_Data")
+
+	popup_opts := Popup_Options{anchor_rect = {10, 10, 20, 10}, anchor = .Bottom, gravity = .South, constraints = {.Flip_Y, .Slide_X}}
+	pu, pop_err := window_open_popup(p, h, 120, 80, popup_opts)
+	testing.expect(t, pop_err == nil && pu != 0, "window_open_popup")
+	if pop_err == nil && pu != 0 {
+		ppw, pph: i32
+		popup_configured := false
+		for attempt in 0 ..< 50 {
+			_ = attempt
+			if popup_configured {
+				break
+			}
+			batch, werr3 := wait_events(p, 100)
+			testing.expect(t, werr3 == nil, "wait_events for popup configure")
+			for ev in batch {
+				if cfg, is_cfg := ev.(Configure); is_cfg && cfg.window == pu {
+					ppw, pph = cfg.physical_w, cfg.physical_h
+					popup_configured = true
+				}
+			}
+		}
+		testing.expect(t, popup_configured && ppw > 0 && pph > 0, "popup Configure arrives")
+		prev := make([]u32, int(ppw) * int(pph), context.allocator)
+		defer delete(prev)
+		for i in 0 ..< len(prev) {
+			prev[i] = 0xff114422
+		}
+		pbuf := Pixel_Buffer{pixels = prev, width = ppw, height = pph, stride = ppw}
+		testing.expect(t, window_present(p, pu, pbuf, nil) == nil, "popup present")
+		window_close(p, pu)
+		_, perr := window_info(p, pu)
+		testing.expect(t, perr == Error(Platform_Error.Bad_Handle), "closed popup handle is stale")
+	}
 	window_close(p, h)
 	_, serr := window_info(p, h)
 	testing.expect(t, serr == Error(Platform_Error.Bad_Handle), "closed handle is stale")

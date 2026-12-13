@@ -371,3 +371,25 @@ clipboard_set :: proc(p: ^Platform, h: Window_Handle, text: string) -> Error {
 	}
 	return nil
 }
+
+// window_open_popup is not implemented on Windows yet: it
+// validates the parent handle and options, looks the parent
+// up, then returns Unsupported (the Linux xdg_popup backend
+// is the reference implementation for the contract).
+@(require_results)
+window_open_popup :: proc(p: ^Platform, parent: Window_Handle, logical_w, logical_h: i32, opts: Popup_Options, allocator := context.allocator) -> (Window_Handle, Error) {
+	_ = allocator
+	if err := check_window(p, parent); err != nil {
+		return 0, err
+	}
+	if err := check_logical_size(logical_w, logical_h); err != nil {
+		return 0, err
+	}
+	if err := check_popup_options(opts); err != nil {
+		return 0, err
+	}
+	if _, _, lerr := lookup_window(p, parent); lerr != nil {
+		return 0, lerr
+	}
+	return 0, Platform_Error.Unsupported
+}

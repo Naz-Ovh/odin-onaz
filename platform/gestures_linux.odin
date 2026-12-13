@@ -95,6 +95,9 @@ update_capabilities :: proc(b: ^Linux_Backend, caps: u32) -> bool {
 		}
 		b.pointer = 0
 	}
+	if b.data_manager != 0 && b.data_device == 0 && !ensure_data_device(b) {
+		return false
+	}
 	return true
 }
 

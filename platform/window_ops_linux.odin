@@ -4,7 +4,8 @@ import "onaz:platform/linux/wayland"
 
 // Window operations of the Linux backend: present, frame request,
 // title/size setters, minimize/maximize, cursor, drag region, IME
-// area, move/resize gestures and the (A2: unsupported) clipboard.
+// area, move/resize gestures and (in clipboard_linux.odin)
+// the wl_data_device clipboard and drag-and-drop.
 // window_present copies the caller-owned premultiplied ARGB
 // buffer into a free shm pool buffer and commits it (full damage
 // when damage is nil/empty, else one clipped damage_buffer per
@@ -272,32 +273,6 @@ window_start_resize :: proc(p: ^Platform, h: Window_Handle, serial: Button_Seria
 	return nil
 }
 
-// clipboard_get returns Unsupported in A2 (data-device is task
-// A3), after input validation and handle lookup.
-@(require_results)
-clipboard_get :: proc(p: ^Platform, h: Window_Handle, buf: []u8) -> (int, Error) {
-	if err := check_window(p, h); err != nil {
-		return 0, err
-	}
-	if len(buf) == 0 {
-		return 0, Platform_Error.Bad_Input
-	}
-	if _, _, lerr := lookup_window(p, h); lerr != nil {
-		return 0, lerr
-	}
-	return 0, Platform_Error.Unsupported
-}
+// clipboard_get / clipboard_set live in clipboard_linux.odin
+// (wl_data_device, task A3).
 
-// clipboard_set returns Unsupported in A2 (task A3), after
-// validation and handle lookup.
-@(require_results)
-clipboard_set :: proc(p: ^Platform, h: Window_Handle, text: string) -> Error {
-	_ = text
-	if err := check_window(p, h); err != nil {
-		return err
-	}
-	if _, _, lerr := lookup_window(p, h); lerr != nil {
-		return lerr
-	}
-	return Platform_Error.Unsupported
-}
