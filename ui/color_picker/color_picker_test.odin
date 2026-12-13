@@ -1,10 +1,11 @@
 #+build !js
 // color_picker tests: fake text (dialog style), scripted
 // events, exact geometry/pixels. Package-internal state is
-// inspected where geometry is the contract (hit rects).
+// inspected where geometry is the contract (hit areas).
 package color_picker
 
 import "base:runtime"
+import "core:math"
 import "core:mem"
 import "core:testing"
 import "onaz:gfx/canvas"
@@ -36,12 +37,12 @@ fake_metrics :: proc(ctx: rawptr, style: ui.Text_Style) -> (i32, i32, i32) {
 }
 
 Rig :: struct {
-	st:     State,
-	fake:   Fake_Text,
-	th:     theme.Theme,
+	st: State,
+	fake: Fake_Text,
+	th: theme.Theme,
 	pixels: []u32,
-	w:      i32,
-	h:      i32,
+	w: i32,
+	h: i32,
 }
 
 rig_make :: proc(t: ^testing.T, w: i32 = 320, h: i32 = 300) -> ^Rig {
@@ -95,6 +96,22 @@ center_of :: proc(rect: canvas.Rect) -> (i32, i32) {
 	return rect.x + rect.w / 2, rect.y + rect.h / 2
 }
 
+// ring_point is a canvas point at angle deg (atan2 with y
+// down) and radius rad from the wheel center.
+ring_point :: proc(g: Geom, deg: f32, rad: f32) -> (i32, i32) {
+	th := deg * DEG2RAD
+	return i32(g.cx + rad * math.cos(th)), i32(g.cy + rad * math.sin(th))
+}
+
+ring_mid :: proc(g: Geom) -> f32 {
+	return (g.r_outer + g.r_inner) / 2
+}
+
+// inset_point moves vertex v toward the wheel center.
+inset_point :: proc(g: Geom, v: [2]f32, f: f32) -> (i32, i32) {
+	return i32(v[0] + (g.cx - v[0]) * f), i32(v[1] + (g.cy - v[1]) * f)
+}
+
 full_cfg :: proc() -> Config {
 	return Config{
 		bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
@@ -133,6 +150,17 @@ approx :: proc(a: f32, b: f32, tol: f32) -> bool {
 
 expect_near :: proc(t: ^testing.T, got: f32, want: f32, tol: f32, msg: string) {
 	testing.expect(t, approx(got, want, tol), msg)
+}
+
+expect_hue_near :: proc(t: ^testing.T, got: f32, want: f32, tol: f32, msg: string) {
+	d := got - want
+	if d < 0 {
+		d = -d
+	}
+	if d > 180 {
+		d = 360 - d
+	}
+	testing.expect(t, d <= tol, msg)
 }
 
 chan_at :: proc(c: canvas.Color, shift: uint) -> i32 {
@@ -255,7 +283,7 @@ test_init_color_set_color :: proc(t: ^testing.T) {
 	init(&st, red)
 	testing.expect(t, st.original == red, "init stores original")
 	testing.expect(t, st.hsva.h == 0 && st.hsva.s == 1 && st.hsva.v == 1 && st.hsva.a == 1, "init red hsva")
-	testing.expect(t, color(&st) == red, "init color red")
+	testing.expect(t, color(&st) == red, "init red color")
 	green := canvas.Color(0xff00ff00)
 	init(&st, green)
 	set_color(&st, canvas.Color(0xff808080))
@@ -272,67 +300,161 @@ test_init_color_set_color :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_sv_drag_capture_and_clamp :: proc(t: ^testing.T) {
+test_wheel_hue_ring_and_360_drag :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	init(&r.st, canvas.Color(0xffff0000))
 	cfg := full_cfg()
 	testing.expect(t, draw_cfg(r, cfg), "draw ok")
 	g := r.st.geom
-	testing.expect(t, g.valid && g.sv.w == g.sv.h && g.sv.w > 32, "sv square laid out")
-	cx, cy := center_of(g.sv)
-	res := send_down(r, cfg, cx, cy)
-	testing.expect(t, res.handled, "sv down handled")
-	expect_near(t, r.st.hsva.s, 0.5, 0.02, "sv center saturation")
-	expect_near(t, r.st.hsva.v, 0.5, 0.02, "sv center value")
-	res = send_move(r, cfg, g.sv.x - 80, g.sv.y - 80)
-	testing.expect(t, res.handled && res.changed, "drag past top-left handled and changed")
-	testing.expect(t, r.st.hsva.s == 0 && r.st.hsva.v == 1, "drag past top-left clamps")
-	res = send_move(r, cfg, g.sv.x + g.sv.w + 80, g.sv.y + g.sv.h + 80)
-	testing.expect(t, res.handled && res.changed, "drag past bottom-right handled and changed")
-	testing.expect(t, r.st.hsva.s == 1 && r.st.hsva.v == 0, "drag past bottom-right clamps")
-	res = send_move(r, cfg, g.sv.x + g.sv.w + 80, g.sv.y + g.sv.h + 80)
-	testing.expect(t, res.handled && !res.changed, "repeat move handled without change")
-	res = send_up(r, cfg, g.sv.x + g.sv.w + 80, g.sv.y + g.sv.h + 80)
-	testing.expect(t, res.handled, "sv up handled")
+	testing.expect(t, g.valid && g.wheel.w == g.wheel.h && g.wheel.w > 32, "wheel laid out")
+	testing.expect(t, g.sv == g.wheel && g.hue == g.wheel, "legacy sv and hue alias the wheel square")
+	testing.expect(t, g.r_outer > g.r_inner && g.r_inner > g.r_tri && g.r_tri > 0, "radii ordered")
+	thick_frac := (g.r_outer - g.r_inner) / g.r_outer
+	testing.expect(t, thick_frac >= 0.13 && thick_frac <= 0.17, "ring thickness about 15 percent")
+	testing.expect(t, g.r_inner - g.r_tri >= 1 && g.r_inner - g.r_tri <= 6, "triangle breathing gap")
+	mid := ring_mid(g)
+	// The airy gap between triangle and ring captures neither.
+	gx, gy := ring_point(g, 180, g.r_inner - 2)
+	res := send_down(r, cfg, gx, gy)
+	testing.expect(t, res == Result{} && r.st.drag == .None, "gap down ignored")
+	ex, ey := ring_point(g, 0, mid)
+	res = send_down(r, cfg, ex, ey)
+	testing.expect(t, res.handled, "ring east down handled")
+	expect_hue_near(t, r.st.hsva.h, 0, 2, "east is hue 0")
+	testing.expect(t, r.st.hsva.s == 1 && r.st.hsva.v == 1, "hue drag keeps s and v")
+	sx, sy := ring_point(g, 90, mid)
+	res = send_move(r, cfg, sx, sy)
+	testing.expect(t, res.handled && res.changed, "ring drag to south handled")
+	expect_hue_near(t, r.st.hsva.h, 90, 2, "south is hue 90")
+	wx, wy := ring_point(g, 180, mid)
+	_ = send_move(r, cfg, wx, wy)
+	expect_hue_near(t, r.st.hsva.h, 180, 2, "west is hue 180")
+	nx, ny := ring_point(g, 270, mid)
+	_ = send_move(r, cfg, nx, ny)
+	expect_hue_near(t, r.st.hsva.h, 270, 2, "north is hue 270")
+	fx := i32(g.cx) + 400
+	fy := i32(g.cy) + 400
+	res = send_move(r, cfg, fx, fy)
+	testing.expect(t, res.handled && res.changed, "far outside drag still captures hue")
+	expect_hue_near(t, r.st.hsva.h, 45, 2, "far south-east is hue 45")
+	res = send_up(r, cfg, nx, ny)
+	testing.expect(t, res.handled, "ring up handled")
+	expect_hue_near(t, r.st.hsva.h, 270, 2, "up applies release point")
 	before := r.st.hsva
-	res = send_move(r, cfg, cx, cy)
+	res = send_move(r, cfg, ex, ey)
 	testing.expect(t, res == Result{} && r.st.hsva == before, "move after up does nothing")
-	res = send_down(r, cfg, cx, cy, 3)
-	testing.expect(t, res == Result{} && r.st.drag == .None, "non-primary down ignored")
+	res = send_down(r, cfg, ex, ey, 3)
+	testing.expect(t, res == Result{} && r.st.drag == .None, "non-primary ring down ignored")
 }
 
 @(test)
-test_hue_and_alpha_drag :: proc(t: ^testing.T) {
+test_sv_triangle_barycentric_vertices_clamp :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	red := canvas.Color(0xffff0000)
+	init(&r.st, red)
+	cfg := full_cfg()
+	testing.expect(t, draw_cfg(r, cfg), "draw ok")
+	g := r.st.geom
+	hues := [3]f32{0, 90, 200}
+	svs := [6][2]f32{{1, 1}, {0, 1}, {0, 0}, {0.5, 0.5}, {0.25, 0.75}, {0.8, 0.3}}
+	for hd in hues {
+		ph, pw, pb := tri_vertices(g, hd)
+		wh, ww, wb := tri_bary(ph, pw, pb, ph)
+		expect_near(t, wh, 1, 0.001, "vertex H weight")
+		expect_near(t, ww, 0, 0.001, "vertex H white weight")
+		expect_near(t, wb, 0, 0.001, "vertex H black weight")
+		_, ww2, wb2 := tri_bary(ph, pw, pb, pw)
+		expect_near(t, ww2, 1, 0.001, "vertex W weight")
+		expect_near(t, wb2, 0, 0.001, "vertex W black weight")
+		wh3, _, wb3 := tri_bary(ph, pw, pb, pb)
+		expect_near(t, wh3, 0, 0.001, "vertex B hue weight")
+		expect_near(t, wb3, 1, 0.001, "vertex B weight")
+		for pair in svs {
+			p := tri_sv_to_point(g, hd, pair[0], pair[1])
+			wh4, ww4, wb4 := tri_bary(ph, pw, pb, p)
+			expect_near(t, wh4 + ww4 + wb4, 1, 0.0001, "weights sum to one")
+			expect_near(t, wh4, pair[0] * pair[1], 0.002, "forward hue weight s*v")
+			expect_near(t, ww4, (1 - pair[0]) * pair[1], 0.002, "forward white weight")
+			expect_near(t, wb4, 1 - pair[1], 0.002, "forward black weight")
+			s2, v2 := tri_point_to_sv(g, hd, p)
+			expect_near(t, s2, pair[0], 0.002, "roundtrip saturation")
+			expect_near(t, v2, pair[1], 0.002, "roundtrip value")
+		}
+	}
+	ph, pw, pb := tri_vertices(g, 0)
+	init(&r.st, red)
+	res := send_down(r, cfg, i32(ph[0]), i32(ph[1]))
+	testing.expect(t, res.handled, "hue vertex down handled")
+	expect_near(t, r.st.hsva.s, 1, 0.03, "hue vertex is pure hue saturation")
+	expect_near(t, r.st.hsva.v, 1, 0.03, "hue vertex is pure hue value")
+	_ = send_up(r, cfg, i32(ph[0]), i32(ph[1]))
+	init(&r.st, red)
+	res = send_down(r, cfg, i32(pw[0]), i32(pw[1]))
+	testing.expect(t, res.handled, "white vertex down handled")
+	expect_near(t, r.st.hsva.s, 0, 0.03, "white vertex saturation zero")
+	expect_near(t, r.st.hsva.v, 1, 0.03, "white vertex value one")
+	_ = send_up(r, cfg, i32(pw[0]), i32(pw[1]))
+	init(&r.st, red)
+	res = send_down(r, cfg, i32(pb[0]), i32(pb[1]))
+	testing.expect(t, res.handled, "black vertex down handled")
+	expect_near(t, r.st.hsva.v, 0, 0.03, "black vertex value zero")
+	_ = send_up(r, cfg, i32(pb[0]), i32(pb[1]))
+	init(&r.st, red)
+	ccx, ccy := i32(g.cx), i32(g.cy)
+	res = send_down(r, cfg, ccx, ccy)
+	testing.expect(t, res.handled, "center down handled")
+	expect_near(t, r.st.hsva.s, 0.5, 0.02, "centroid saturation")
+	expect_near(t, r.st.hsva.v, 2.0 / 3.0, 0.02, "centroid value")
+	res = send_move(r, cfg, ccx + 500, ccy)
+	testing.expect(t, res.handled && res.changed, "drag past hue vertex handled")
+	expect_near(t, r.st.hsva.s, 1, 0.01, "drag past hue vertex clamps saturation")
+	expect_near(t, r.st.hsva.v, 1, 0.01, "drag past hue vertex clamps value")
+	res = send_move(r, cfg, ccx - 500, ccy)
+	testing.expect(t, res.handled, "drag past white-black edge handled")
+	expect_near(t, r.st.hsva.s, 0, 0.02, "white-black edge saturation zero")
+	expect_near(t, r.st.hsva.v, 0.5, 0.02, "white-black edge midpoint value")
+	res = send_move(r, cfg, ccx - 500, ccy - 500)
+	testing.expect(t, res.handled, "drag past black vertex handled")
+	expect_near(t, r.st.hsva.s, 0, 0.03, "past black vertex saturation zero")
+	expect_near(t, r.st.hsva.v, 0, 0.03, "past black vertex value zero")
+	res = send_up(r, cfg, ccx, ccy)
+	testing.expect(t, res.handled, "sv up handled")
+	before := r.st.hsva
+	res = send_move(r, cfg, ccx + 30, ccy + 30)
+	testing.expect(t, res == Result{} && r.st.hsva == before, "move after up does nothing")
+}
+
+@(test)
+test_alpha_pill_drag :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	init(&r.st, canvas.Color(0xffff0000))
 	cfg := full_cfg()
 	testing.expect(t, draw_cfg(r, cfg), "draw ok")
 	g := r.st.geom
-	testing.expect(t, g.show_alpha && g.hue.w > 0 && g.alpha.w > 0, "bars laid out")
-	hx := g.hue.x + g.hue.w / 2
-	hy := g.hue.y + g.hue.h / 2
-	res := send_down(r, cfg, hx, hy)
-	testing.expect(t, res.handled && res.changed, "hue down handled")
-	expect_near(t, r.st.hsva.h, 180, 2, "hue middle is 180")
-	testing.expect(t, r.st.hsva.s == 1 && r.st.hsva.v == 1, "hue drag keeps s and v")
-	res = send_move(r, cfg, hx, g.hue.y + g.hue.h + 60)
-	testing.expect(t, res.handled, "hue drag past bottom handled")
-	testing.expect(t, r.st.hsva.h == 0, "hue past bottom wraps to red")
-	res = send_up(r, cfg, hx, hy)
-	testing.expect(t, res.handled, "hue up handled")
-	ax := g.alpha.x + g.alpha.w / 2
-	res = send_down(r, cfg, ax, g.alpha.y)
-	testing.expect(t, res.handled, "alpha down handled")
+	testing.expect(t, g.show_alpha && g.alpha.w >= 12 && g.alpha.w <= 16, "slim alpha pill width")
+	testing.expect(t, g.alpha.h == g.wheel.h, "alpha pill matches wheel height")
+	gap := g.alpha.x - (g.wheel.x + g.wheel.w)
+	testing.expect(t, gap >= 10 && gap <= 18, "alpha pill gap beside wheel")
+	ax, _ := center_of(g.alpha)
+	res := send_down(r, cfg, ax, g.alpha.y)
+	testing.expect(t, res.handled, "alpha top down handled")
 	testing.expect(t, r.st.hsva.a == 1, "alpha top is opaque")
+	_ = send_up(r, cfg, ax, g.alpha.y)
+	res = send_down(r, cfg, g.alpha.x, g.alpha.y)
+	testing.expect(t, res == Result{} && r.st.drag == .None, "alpha pill corner outside rounded end ignored")
+	res = send_down(r, cfg, ax, g.alpha.y)
+	testing.expect(t, res.handled, "alpha down again handled")
 	res = send_move(r, cfg, ax, g.alpha.y + g.alpha.h + 60)
 	testing.expect(t, res.handled && res.changed, "alpha drag past bottom handled")
 	testing.expect(t, r.st.hsva.a == 0, "alpha past bottom transparent")
-	res = send_move(r, cfg, ax, g.alpha.y + g.alpha.h / 2)
+	_ = send_move(r, cfg, ax, g.alpha.y + g.alpha.h / 2)
 	expect_near(t, r.st.hsva.a, 0.5, 0.02, "alpha middle")
-	_ = send_up(r, cfg, ax, g.alpha.y)
-	testing.expect(t, r.st.hsva.a == 1, "alpha up applies release point")
+	res = send_up(r, cfg, ax, g.alpha.y + 2)
+	testing.expect(t, res.handled, "alpha up handled")
+	testing.expect(t, r.st.hsva.a > 0.95 && r.st.hsva.a < 1, "alpha up applies release point")
 }
 
 @(test)
@@ -351,9 +473,8 @@ test_preset_and_restore_clicks :: proc(t: ^testing.T) {
 	res := send_down(r, cfg, px, py)
 	testing.expect(t, res.handled && color(&r.st) == custom[1], "preset click sets green")
 	_ = send_up(r, cfg, px, py)
-	cx, cy := center_of(g.sv)
-	_ = send_down(r, cfg, cx, cy)
-	_ = send_up(r, cfg, cx, cy)
+	_ = send_down(r, cfg, i32(g.cx), i32(g.cy))
+	_ = send_up(r, cfg, i32(g.cx), i32(g.cy))
 	testing.expect(t, color(&r.st) != red, "sv drag moved away from red")
 	vx, vy := center_of(g.prev)
 	res = send_down(r, cfg, vx, vy)
@@ -383,9 +504,8 @@ test_keyboard_nudge_and_focus :: proc(t: ^testing.T) {
 	res := send_key(r, cfg, .Left)
 	testing.expect(t, res == Result{}, "unfocused arrow ignored")
 	g := r.st.geom
-	cx, cy := center_of(g.sv)
-	_ = send_down(r, cfg, cx, cy)
-	_ = send_up(r, cfg, cx, cy)
+	_ = send_down(r, cfg, i32(g.cx), i32(g.cy))
+	_ = send_up(r, cfg, i32(g.cx), i32(g.cy))
 	s0, v0 := r.st.hsva.s, r.st.hsva.v
 	res = send_key(r, cfg, .Left)
 	testing.expect(t, res.handled && res.changed, "left nudges saturation")
@@ -409,28 +529,30 @@ test_disabled_and_cursor :: proc(t: ^testing.T) {
 	cfg := full_cfg()
 	testing.expect(t, draw_cfg(r, cfg), "draw ok")
 	g := r.st.geom
-	cx, cy := center_of(g.sv)
-	_ = send_move(r, cfg, cx, cy)
-	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over sv")
-	hx, hy := center_of(g.hue)
-	_ = send_move(r, cfg, hx, hy)
-	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over hue")
+	_ = send_move(r, cfg, i32(g.cx), i32(g.cy))
+	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over triangle")
+	ex, ey := ring_point(g, 0, ring_mid(g))
+	_ = send_move(r, cfg, ex, ey)
+	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over wheel ring")
 	ax, ay := center_of(g.alpha)
 	_ = send_move(r, cfg, ax, ay)
-	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over alpha")
+	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over alpha pill")
 	vx, vy := center_of(g.prev)
 	_ = send_move(r, cfg, vx, vy)
 	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over previous swatch")
+	gx, gy := ring_point(g, 180, g.r_inner - 2)
+	_ = send_move(r, cfg, gx, gy)
+	testing.expect(t, cursor_kind(&r.st, cfg) == .Default, "default in wheel gap")
 	_ = send_move(r, cfg, 1, 1)
 	testing.expect(t, cursor_kind(&r.st, cfg) == .Default, "default outside picker")
 	dis := cfg
 	dis.disabled = true
-	_ = send_move(r, dis, cx, cy)
+	_ = send_move(r, dis, i32(g.cx), i32(g.cy))
 	testing.expect(t, cursor_kind(&r.st, dis) == .Default, "disabled cursor default")
 	before := r.st.hsva
-	res := send_down(r, dis, cx, cy)
+	res := send_down(r, dis, i32(g.cx), i32(g.cy))
 	testing.expect(t, res == Result{} && r.st.hsva == before, "disabled down ignored")
-	res = send_move(r, dis, cx + 20, cy + 20)
+	res = send_move(r, dis, i32(g.cx) + 20, i32(g.cy) + 20)
 	testing.expect(t, res == Result{} && r.st.hsva == before, "disabled move ignored")
 }
 
@@ -459,7 +581,7 @@ test_nil_safety_and_tiny_bounds :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_paint_sv_hue_and_reticle :: proc(t: ^testing.T) {
+test_paint_wheel_triangle_and_indicators :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	init(&r.st, canvas.Color(0xffff0000))
@@ -467,33 +589,88 @@ test_paint_sv_hue_and_reticle :: proc(t: ^testing.T) {
 	fill_all(r, 0x11223344)
 	testing.expect(t, draw_cfg(r, cfg), "draw ok")
 	g := r.st.geom
-	tl := px_at(r, g.sv.x + 3, g.sv.y + 3)
-	testing.expect(t, u32(tl) >> 24 == 0xff && chan_at(canvas.Color(tl), 16) >= 248 && chan_at(canvas.Color(tl), 8) >= 238 && chan_at(canvas.Color(tl), 0) >= 238, "sv top-left near white")
-	tr := canvas.Color(px_at(r, g.sv.x + g.sv.w - 4, g.sv.y + g.sv.h / 4))
-	testing.expect(t, chan_at(tr, 16) >= 180 && chan_at(tr, 16) <= 205 && chan_at(tr, 8) <= 16 && chan_at(tr, 0) <= 16, "sv right edge pure hue")
-	bl := canvas.Color(px_at(r, g.sv.x + 3, g.sv.y + g.sv.h - 4))
-	testing.expect(t, chan_at(bl, 16) <= 16 && chan_at(bl, 8) <= 16 && chan_at(bl, 0) <= 16, "sv bottom black")
-	hue_top := canvas.Color(px_at(r, g.hue.x + 3, g.hue.y + 2))
-	testing.expect(t, chan_at(hue_top, 16) == 255 && chan_at(hue_top, 8) <= 40 && chan_at(hue_top, 0) == 0, "hue top red")
-	hue_mid := canvas.Color(px_at(r, g.hue.x + 2, g.hue.y + g.hue.h * 3 / 4))
-	testing.expect(t, chan_at(hue_mid, 0) >= 248 && chan_at(hue_mid, 16) >= 80 && chan_at(hue_mid, 16) <= 180, "hue three-quarter violet")
+	mid := ring_mid(g)
+	ex, ey := ring_point(g, 0, mid)
+	east := canvas.Color(px_at(r, ex, ey))
+	testing.expect(t, chan_at(east, 16) >= 248 && chan_at(east, 8) <= 40 && chan_at(east, 0) == 0, "wheel east red")
+	sx, sy := ring_point(g, 90, mid)
+	south := canvas.Color(px_at(r, sx, sy))
+	testing.expect(t, chan_at(south, 16) >= 110 && chan_at(south, 16) <= 145 && chan_at(south, 8) >= 248 && chan_at(south, 0) <= 16, "wheel south hue 90")
+	wx, wy := ring_point(g, 180, mid)
+	west := canvas.Color(px_at(r, wx, wy))
+	testing.expect(t, chan_at(west, 16) <= 16 && chan_at(west, 8) >= 248 && chan_at(west, 0) >= 248, "wheel west cyan")
+	nx, ny := ring_point(g, 270, mid)
+	north := canvas.Color(px_at(r, nx, ny))
+	testing.expect(t, chan_at(north, 16) >= 110 && chan_at(north, 16) <= 145 && chan_at(north, 8) <= 16 && chan_at(north, 0) >= 248, "wheel north hue 270")
+	dx45, dy45 := ring_point(g, 315, mid)
+	diag := canvas.Color(px_at(r, dx45, dy45))
+	testing.expect(t, chan_at(diag, 16) >= 248 && chan_at(diag, 8) <= 16 && chan_at(diag, 0) >= 180 && chan_at(diag, 0) <= 205, "wheel north-east hue 315")
+	ox, oy := ring_point(g, 45, g.r_outer + 3)
+	testing.expect(t, px_at(r, ox, oy) == u32(r.th.surface), "outside rim shows clean surface")
+	testing.expect(t, px_at(r, g.wheel.x + 4, g.wheel.y + 4) == u32(r.th.surface), "wheel square corner shows surface")
+	ph, pw, pb := tri_vertices(g, 0)
+	hx, hy := inset_point(g, ph, 0.25)
+	hp := canvas.Color(px_at(r, hx, hy))
+	testing.expect(t, chan_at(hp, 16) >= 220 && chan_at(hp, 8) <= 50 && chan_at(hp, 0) <= 50, "near hue vertex pure hue")
+	wx2, wy2 := inset_point(g, pw, 0.25)
+	wp := canvas.Color(px_at(r, wx2, wy2))
+	testing.expect(t, chan_at(wp, 16) >= 200 && chan_at(wp, 8) >= 200 && chan_at(wp, 0) >= 200, "near white vertex white")
+	bx, by := inset_point(g, pb, 0.25)
+	bp := canvas.Color(px_at(r, bx, by))
+	testing.expect(t, chan_at(bp, 16) <= 55 && chan_at(bp, 8) <= 55 && chan_at(bp, 0) <= 55, "near black vertex black")
+	cc := canvas.Color(px_at(r, i32(g.cx), i32(g.cy)))
+	testing.expect(t, chan_at(cc, 16) >= 160 && chan_at(cc, 16) <= 180 && chan_at(cc, 8) >= 75 && chan_at(cc, 8) <= 95 && chan_at(cc, 0) >= 75 && chan_at(cc, 0) <= 95, "triangle centroid muted red")
+	// SV reticle at s=0.5, v=0.5: opaque fill plus rings.
 	r.st.hsva = HSVA{h = 0, s = 0.5, v = 0.5, a = 1}
 	testing.expect(t, draw_cfg(r, cfg), "reticle draw ok")
-	rcx := g.sv.x + g.sv.w / 2
-	rcy := g.sv.y + g.sv.h / 2
-	near_black, near_white := 0, 0
+	rp := tri_sv_to_point(g, 0, 0.5, 0.5)
+	rcx, rcy := i32(rp[0]), i32(rp[1])
+	expect_color_close(t, canvas.Color(px_at(r, rcx, rcy)), canvas.Color(0xff804040), 3, "reticle center is current color")
+	near_white, near_dark := 0, 0
 	for yy in rcy - 9 ..< rcy + 10 {
 		for xx in rcx - 9 ..< rcx + 10 {
 			p := canvas.Color(px_at(r, xx, yy))
-			if chan_at(p, 16) <= 60 && chan_at(p, 8) <= 60 && chan_at(p, 0) <= 60 {
-				near_black += 1
-			}
-			if chan_at(p, 16) >= 170 && chan_at(p, 8) >= 150 && chan_at(p, 0) >= 150 {
+			if chan_at(p, 16) >= 250 && chan_at(p, 8) >= 250 && chan_at(p, 0) >= 250 {
 				near_white += 1
+			}
+			if chan_at(p, 16) <= 100 && chan_at(p, 8) <= 100 && chan_at(p, 0) <= 100 {
+				near_dark += 1
 			}
 		}
 	}
-	testing.expect(t, near_black > 0 && near_white > 0, "reticle double ring visible")
+	testing.expect(t, near_white > 0 && near_dark > 0, "reticle white and dark rings visible")
+	// Hue thumb at hue 90 sits on the south ring point.
+	r.st.hsva = HSVA{h = 90, s = 0.5, v = 0.5, a = 1}
+	testing.expect(t, draw_cfg(r, cfg), "hue thumb draw ok")
+	expect_color_close(t, canvas.Color(px_at(r, sx, sy)), hsva_to_color(HSVA{h = 90, s = 1, v = 1, a = 1}), 3, "hue thumb center is pure hue")
+	// Alpha knob at a=1 sits at the top of the pill.
+	ax := i32(f32(g.alpha.x) + f32(g.alpha.w) / 2)
+	expect_color_close(t, canvas.Color(px_at(r, ax, g.alpha.y + 3)), hsva_to_color(HSVA{h = 90, s = 0.5, v = 0.5, a = 1}), 3, "alpha knob center is current color")
+	bottom := canvas.Rect{g.alpha.x + 2, g.alpha.y + g.alpha.h - 22, g.alpha.w - 4, 18}
+	bright, midtone := 0, 0
+	for yy in bottom.y ..< bottom.y + bottom.h {
+		for xx in bottom.x ..< bottom.x + bottom.w {
+			p := canvas.Color(px_at(r, xx, yy))
+			if chan_at(p, 16) >= 200 && chan_at(p, 8) >= 200 && chan_at(p, 0) >= 200 {
+				bright += 1
+			}
+			if chan_at(p, 16) >= 140 && chan_at(p, 16) <= 215 && chan_at(p, 8) >= 140 && chan_at(p, 8) <= 215 && chan_at(p, 0) >= 140 && chan_at(p, 0) <= 215 {
+				midtone += 1
+			}
+		}
+	}
+	testing.expect(t, bright > 0 && midtone > 0, "checkerboard shows through transparent pill bottom")
+	testing.expect(t, px_at(r, g.alpha.x - 2, g.alpha.y + g.alpha.h / 2) == u32(r.th.surface), "outside pill corner shows surface")
+	// Preview pill: current on the left, original on the right.
+	r.st.hsva = HSVA{h = 240, s = 1, v = 1, a = 1}
+	testing.expect(t, draw_cfg(r, cfg), "preview draw ok")
+	pcx, pcy := center_of(g.curr)
+	testing.expect(t, px_at(r, pcx, pcy) == 0xff0000ff, "preview left is current blue")
+	qcx, qcy := center_of(g.prev)
+	testing.expect(t, px_at(r, qcx, qcy) == 0xffff0000, "preview right is original red")
+	testing.expect(t, px_at(r, g.curr.x + 2, g.curr.y + 1) == u32(r.th.surface), "preview pill corner shows surface")
+	scx, scy := center_of(g.presets[2])
+	testing.expect(t, px_at(r, scx, scy) == 0xffff0000, "builtin preset red painted")
 	testing.expect(t, count_color_in(r, g.hex_rect, u32(r.th.text)) > 0, "hex text painted")
 	testing.expect(t, count_color_in(r, g.rgba_rect, u32(r.th.muted)) > 0, "rgba text painted")
 }
@@ -511,18 +688,17 @@ test_paint_checkerboard_and_clip :: proc(t: ^testing.T) {
 	testing.expect(t, count_color_in(r, g.curr, u32(CHECKER_DARK)) > 0, "checker dark in preview")
 	init(&r.st, canvas.Color(0xffff0000))
 	cc := rig_canvas(r)
-	canvas.set_clip(&cc, canvas.Rect{x = g.sv.x, y = g.sv.y, w = 8, h = 8})
+	canvas.set_clip(&cc, canvas.Rect{x = g.wheel.x, y = g.wheel.y, w = 8, h = 8})
 	fill_all(r, 0x11223344)
 	testing.expect(t, draw(&r.st, cc, cfg, iface_of(r), r.th), "clipped draw ok")
-	testing.expect(t, px_at(r, g.sv.x + 30, g.sv.y + 30) == 0x11223344, "clip leaves outside untouched")
-	inside := canvas.Color(px_at(r, g.sv.x + 2, g.sv.y + 2))
-	testing.expect(t, chan_at(inside, 16) >= 240, "clip paints inside")
+	testing.expect(t, px_at(r, g.wheel.x + 40, g.wheel.y + 2) == 0x11223344, "clip leaves outside untouched")
+	testing.expect(t, px_at(r, g.wheel.x + 2, g.wheel.y + 2) == u32(r.th.surface), "clip paints surface inside")
 	testing.expect(t, px_at(r, 1, 1) == 0x11223344, "clip leaves canvas corner untouched")
 }
 
 Counting_Alloc :: struct {
 	calls: ^int,
-	base:  mem.Allocator,
+	base: mem.Allocator,
 }
 
 cp_counting_alloc :: proc(ad: rawptr, mode: mem.Allocator_Mode, size: int, alignment: int, old_memory: rawptr, old_size: int, location: runtime.Source_Code_Location = #caller_location) -> ([]byte, mem.Allocator_Error) {
@@ -534,9 +710,9 @@ cp_counting_alloc :: proc(ad: rawptr, mode: mem.Allocator_Mode, size: int, align
 }
 
 Counting_Guard :: struct {
-	calls:      int,
-	heap_ca:    Counting_Alloc,
-	temp_ca:    Counting_Alloc,
+	calls: int,
+	heap_ca: Counting_Alloc,
+	temp_ca: Counting_Alloc,
 	saved_heap: mem.Allocator,
 	saved_temp: mem.Allocator,
 }
@@ -574,10 +750,13 @@ test_zero_allocations :: proc(t: ^testing.T) {
 	_ = color(&st)
 	cfg := full_cfg()
 	g := compute_geom(cfg)
-	cx, cy := center_of(g.sv)
-	_ = input(&st, ui.Event(ui.Pointer_Down{x = cx, y = cy, button = 1}), cfg)
-	_ = input(&st, ui.Event(ui.Pointer_Move{x = cx + 10, y = cy + 10}), cfg)
-	_ = input(&st, ui.Event(ui.Pointer_Up{x = cx, y = cy, button = 1}), cfg)
+	_ = input(&st, ui.Event(ui.Pointer_Down{x = i32(g.cx), y = i32(g.cy), button = 1}), cfg)
+	_ = input(&st, ui.Event(ui.Pointer_Move{x = i32(g.cx) + 10, y = i32(g.cy) + 10}), cfg)
+	_ = input(&st, ui.Event(ui.Pointer_Up{x = i32(g.cx), y = i32(g.cy), button = 1}), cfg)
+	ex, ey := ring_point(g, 90, ring_mid(g))
+	_ = input(&st, ui.Event(ui.Pointer_Down{x = ex, y = ey, button = 1}), cfg)
+	_ = input(&st, ui.Event(ui.Pointer_Move{x = ex + 5, y = ey + 5}), cfg)
+	_ = input(&st, ui.Event(ui.Pointer_Up{x = ex, y = ey, button = 1}), cfg)
 	_ = draw(&st, rig_canvas(r), cfg, iface_of(r), r.th)
 	_ = cursor_kind(&st, cfg)
 	calls := cp_guard_done(&guard)

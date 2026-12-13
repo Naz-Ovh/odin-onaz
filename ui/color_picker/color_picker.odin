@@ -1,16 +1,17 @@
 // Portable ImGui-style HSV color picker for onaz:ui hosts:
-// a 2D Saturation x Value gradient square with a draggable
-// circular reticle, a vertical Hue rainbow bar, an optional
-// vertical Alpha bar over a checkerboard, a split
-// current/previous preview swatch with hex and RGBA readouts,
-// and an optional row of preset swatches.
+// a Hue wheel (outer ring) enclosing a rotating equilateral
+// Saturation x Value triangle, an optional slim vertical
+// rounded Alpha pill bar, and a minimalist footer with a
+// split current/previous preview pill, hex and RGBA
+// readouts, and an optional row of preset swatches.
 //
 // The caller owns the event loop: forward events to input()
 // before the base UI, then draw() the picker into cfg.bounds
 // every frame. draw() recomputes geometry from cfg.bounds and
 // stores it in State; input()/cursor_kind() recompute the same
-// geometry from the Config they are given, so hit-testing is
-// correct before the first draw as well. All state is
+// geometry from the Config they are given (the SV triangle
+// additionally rotates with the current hue), so hit-testing
+// is correct before the first draw as well. All state is
 // caller-owned; the zero State is valid and behaves as
 // transparent black until init(). No OS code, no foreign, no
 // heap allocation: dependencies are only onaz:gfx/canvas,
@@ -33,17 +34,17 @@ HSVA :: struct {
 
 // Config is supplied on every input()/draw() call. bounds is
 // the picker rectangle in canvas pixels. show_alpha adds the
-// vertical Alpha bar to the right of the Hue bar.
+// vertical Alpha pill to the right of the wheel.
 // show_swatches adds a preset row at the bottom: presets when
 // non-empty (at most MAX_PRESETS are used), otherwise the
 // built-in 8-color palette. disabled ignores all input and
 // paints a dimmed picker.
 Config :: struct {
-	bounds:        canvas.Rect,
-	show_alpha:    bool,
+	bounds: canvas.Rect,
+	show_alpha: bool,
 	show_swatches: bool,
-	presets:       []canvas.Color,
-	disabled:      bool,
+	presets: []canvas.Color,
+	disabled: bool,
 }
 
 // Result is returned by input(). handled is true when the
@@ -60,17 +61,25 @@ Result :: struct {
 // truncated to the first MAX_PRESETS entries.
 MAX_PRESETS :: 32
 
-// BAR_W is the Hue (and Alpha) bar width in px.
+// BAR_W is the legacy bar width in px (the Alpha pill width).
 BAR_W :: 14
 
-// BAR_GAP is the px gap between the SV square and the bars,
-// and between the bars.
+// BAR_GAP is the legacy bar gap between bars (kept for compat).
 BAR_GAP :: 6
+
+// ALPHA_W is the slim vertical Alpha pill width in px.
+ALPHA_W :: 14
+
+// ALPHA_GAP is the px gap between the wheel and the Alpha pill.
+ALPHA_GAP :: 14
+
+// MIN_SIDE is the smallest wheel diameter that lays out valid.
+MIN_SIDE :: 8
 
 // ROW_GAP is the px gap between stacked picker rows.
 ROW_GAP :: 4
 
-// PREVIEW_H is the split preview swatch row height in px.
+// PREVIEW_H is the split preview pill row height in px.
 PREVIEW_H :: 24
 
 // READOUT_H is the RGBA numeric readout row height in px.
@@ -81,6 +90,9 @@ SWATCH_H :: 18
 
 // SWATCH_GAP is the px gap between preset swatches.
 SWATCH_GAP :: 3
+
+RAD2DEG :: f32(57.29577951308232)
+DEG2RAD :: f32(0.017453292519943295)
 
 // BUILTIN_PRESETS is the preset palette used when
 // show_swatches is set and Config.presets is empty: black,
@@ -105,19 +117,31 @@ Drag_Target :: enum {
 
 // Geom is the laid-out picker geometry for one Config: hit
 // rects recomputed by compute_geom and stored by draw().
+// wheel is the square bounding the Hue wheel; sv and hue are
+// legacy aliases of wheel kept for existing callers (the
+// center of sv is the SV triangle centroid). cx/cy is the
+// wheel center in continuous canvas coordinates (pixel
+// centers sit at +0.5); r_outer/r_inner are the wheel ring
+// radii and r_tri the SV triangle circumradius.
 Geom :: struct {
-	bounds:     canvas.Rect,
-	sv:         canvas.Rect,
-	hue:        canvas.Rect,
-	alpha:      canvas.Rect,
-	curr:       canvas.Rect,
-	prev:       canvas.Rect,
-	hex_rect:   canvas.Rect,
-	rgba_rect:  canvas.Rect,
-	presets:    [MAX_PRESETS]canvas.Rect,
-	preset_n:   int,
+	bounds: canvas.Rect,
+	wheel: canvas.Rect,
+	sv: canvas.Rect,
+	hue: canvas.Rect,
+	alpha: canvas.Rect,
+	curr: canvas.Rect,
+	prev: canvas.Rect,
+	hex_rect: canvas.Rect,
+	rgba_rect: canvas.Rect,
+	presets: [MAX_PRESETS]canvas.Rect,
+	preset_n: int,
 	show_alpha: bool,
-	valid:      bool,
+	valid: bool,
+	cx: f32,
+	cy: f32,
+	r_outer: f32,
+	r_inner: f32,
+	r_tri: f32,
 }
 
 // State is the retained picker state: the current HSVA color,
@@ -126,15 +150,15 @@ Geom :: struct {
 // tracked pointer. The zero value is valid (transparent
 // black, unfocused, no capture).
 State :: struct {
-	hsva:       HSVA,
-	original:   canvas.Color,
+	hsva: HSVA,
+	original: canvas.Color,
 	geom_valid: bool,
-	geom:       Geom,
-	drag:       Drag_Target,
-	focused:    bool,
-	ptr_x:      i32,
-	ptr_y:      i32,
-	ptr_valid:  bool,
+	geom: Geom,
+	drag: Drag_Target,
+	focused: bool,
+	ptr_x: i32,
+	ptr_y: i32,
+	ptr_valid: bool,
 }
 
 clamp01 :: proc(v: f32) -> f32 {
@@ -377,13 +401,13 @@ clamp_rect_in :: proc(r: canvas.Rect, bounds: canvas.Rect) -> canvas.Rect {
 	return canvas.intersect(r, bounds)
 }
 
-// compute_geom lays out the picker inside cfg.bounds: SV
-// square top-left, Hue bar right of it, Alpha bar right of
-// Hue, preview row under the square, RGBA readout under that,
-// preset row at the bottom. On short bounds the readout row
-// drops first, then the preview row shrinks; every rect is
-// clamped inside bounds. valid is false when no SV square
-// fits. Pure: depends only on cfg.
+// compute_geom lays out the picker inside cfg.bounds: the
+// wheel square top-left, the Alpha pill right of it (same
+// height), preview pill under the wheel, RGBA readout under
+// that, preset row at the bottom. On short bounds the
+// readout row drops first, then the preview row shrinks;
+// every rect is clamped inside bounds. valid is false when
+// no wheel of at least MIN_SIDE px fits. Pure: cfg only.
 compute_geom :: proc(cfg: Config) -> Geom {
 	g: Geom
 	b := cfg.bounds
@@ -412,21 +436,24 @@ compute_geom :: proc(cfg: Config) -> Geom {
 		bottom = preview_h + swatch_extra
 		top_avail = b.h - bottom
 	}
-	bars_w: i32 = BAR_W + BAR_GAP
+	avail_w := b.w
 	if cfg.show_alpha {
-		bars_w += BAR_W + BAR_GAP
+		avail_w = max(0, b.w - ALPHA_W - ALPHA_GAP)
 	}
-	side := max(i32(0), min(b.w - bars_w, top_avail))
-	if side <= 0 {
+	side := max(i32(0), min(avail_w, top_avail))
+	if side < MIN_SIDE {
 		return g
 	}
 	g.valid = true
-	g.sv = canvas.Rect{b.x, b.y, side, side}
-	hue_x := sat_add(sat_add(b.x, side), BAR_GAP)
-	g.hue = clamp_rect_in(canvas.Rect{hue_x, b.y, BAR_W, side}, b)
+	g.wheel = canvas.Rect{b.x, b.y, side, side}
+	g.sv = g.wheel
+	g.hue = g.wheel
+	g.cx = f32(b.x) + f32(side) / 2
+	g.cy = f32(b.y) + f32(side) / 2
+	g.r_outer, g.r_inner, g.r_tri = wheel_radii(side)
 	if cfg.show_alpha {
-		alpha_x := sat_add(sat_add(g.hue.x, g.hue.w), BAR_GAP)
-		g.alpha = clamp_rect_in(canvas.Rect{alpha_x, b.y, BAR_W, side}, b)
+		alpha_x := sat_add(sat_add(b.x, side), ALPHA_GAP)
+		g.alpha = clamp_rect_in(canvas.Rect{alpha_x, b.y, ALPHA_W, side}, b)
 		g.show_alpha = g.alpha.w > 0 && g.alpha.h > 0
 	}
 	preview_y := sat_add(sat_add(b.y, side), ROW_GAP)
@@ -477,19 +504,27 @@ axis_param :: proc(pos: i32, start: i32, size: i32) -> f32 {
 	return clamp01((f32(pos) - f32(start)) / f32(size))
 }
 
+// apply_sv sets s/v from a pointer via the rotating triangle
+// at the current hue, clamped to the triangle boundary.
 apply_sv :: proc(s: ^State, g: Geom, x: i32, y: i32) -> bool {
 	old := normalize_hsva(s.hsva)
 	n := old
-	n.s = axis_param(x, g.sv.x, g.sv.w)
-	n.v = 1 - axis_param(y, g.sv.y, g.sv.h)
+	n.s, n.v = tri_point_to_sv(g, old.h, {f32(x) + 0.5, f32(y) + 0.5})
 	s.hsva = n
 	return n != old
 }
 
-apply_hue :: proc(s: ^State, g: Geom, y: i32) -> bool {
+// apply_hue sets hue from the pointer angle around the wheel
+// center; a pointer exactly at the center keeps the hue.
+apply_hue :: proc(s: ^State, g: Geom, x: i32, y: i32) -> bool {
+	dx := f32(x) + 0.5 - g.cx
+	dy := f32(y) + 0.5 - g.cy
+	if dx == 0 && dy == 0 {
+		return false
+	}
 	old := normalize_hsva(s.hsva)
 	n := old
-	n.h = wrap_hue(axis_param(y, g.hue.y, g.hue.h) * 360)
+	n.h = wrap_hue(math.atan2(dy, dx) * RAD2DEG)
 	s.hsva = n
 	return n != old
 }
@@ -507,7 +542,7 @@ apply_drag :: proc(s: ^State, g: Geom, x: i32, y: i32) -> bool {
 	case .SV:
 		return apply_sv(s, g, x, y)
 	case .Hue:
-		return apply_hue(s, g, y)
+		return apply_hue(s, g, x, y)
 	case .Alpha:
 		return apply_alpha(s, g, y)
 	case .None:
@@ -538,19 +573,18 @@ restore_original :: proc(s: ^State) -> bool {
 }
 
 // input consumes one event while mutating s. Pointer_Down on
-// the SV square, Hue bar or Alpha bar starts a drag (focus
-// follows the press) and jumps the value to the press point;
-// Pointer_Move drags with capture, clamped to 0..1 even when
-// the pointer leaves the rect, and Pointer_Up applies the
-// release point then ends the capture. Preset swatches and
-// the previous half of the preview swatch activate on
-// Pointer_Down (the previous half restores original exactly);
-// the current half only takes focus. Arrow keys nudge S
-// (Left/Right) and V (Up/Down) by 0.01 (0.1 with Shift) while
-// focused; other keys, releases, wheel and text input are
-// never consumed. Cancel and window-focus loss end any drag.
-// A disabled Config ignores every event and clears capture.
-// All procs are nil-safe.
+// the SV triangle, the wheel ring or the Alpha pill starts a
+// drag (focus follows the press) and jumps the value to the
+// press point; Pointer_Move drags with capture (SV clamps to
+// the triangle, Hue follows the angle anywhere, Alpha clamps
+// to 0..1), and Pointer_Up applies the release point then
+// ends capture. Preset swatches and the previous half of the
+// preview pill activate on Pointer_Down (the previous half
+// restores original exactly); the current half only takes
+// focus. Arrow keys nudge S/V by 0.01 (0.1 with Shift) while
+// focused; other keys, wheel and text are never consumed.
+// Cancel and window-focus loss end any drag. A disabled
+// Config ignores every event and clears capture. Nil-safe.
 input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result {
 	if s == nil {
 		return {}
@@ -592,17 +626,18 @@ input_down :: proc(s: ^State, e: ui.Pointer_Down, cfg: Config) -> Result {
 	if !g.valid {
 		return {}
 	}
-	if point_in(g.sv, e.x, e.y) {
+	hue_now := normalize_hsva(s.hsva).h
+	if tri_hit(g, hue_now, e.x, e.y) {
 		s.drag = .SV
 		s.focused = true
 		return Result{changed = apply_sv(s, g, e.x, e.y), handled = true}
 	}
-	if point_in(g.hue, e.x, e.y) {
+	if hue_hit(g, e.x, e.y) {
 		s.drag = .Hue
 		s.focused = true
-		return Result{changed = apply_hue(s, g, e.y), handled = true}
+		return Result{changed = apply_hue(s, g, e.x, e.y), handled = true}
 	}
-	if g.show_alpha && point_in(g.alpha, e.x, e.y) {
+	if g.show_alpha && pill_hit(g.alpha, e.x, e.y) {
 		s.drag = .Alpha
 		s.focused = true
 		return Result{changed = apply_alpha(s, g, e.y), handled = true}
@@ -659,10 +694,10 @@ input_key :: proc(s: ^State, e: ui.Key) -> Result {
 	return Result{changed = n != old, handled = true}
 }
 
-// cursor_kind reports Pointer over the SV square, Hue bar,
-// Alpha bar, preview swatches or preset swatches (and
-// anywhere while a drag is captured), Default elsewhere,
-// when disabled, or with no tracked pointer. Nil-safe.
+// cursor_kind reports Pointer over the SV triangle, the Hue
+// wheel ring, the Alpha pill, preview pill or preset
+// swatches (and anywhere while a drag is captured), Default
+// elsewhere, when disabled, or with no tracked pointer.
 cursor_kind :: proc(s: ^State, cfg: Config) -> ui.Cursor_Kind {
 	if s == nil || cfg.disabled {
 		return .Default
@@ -677,8 +712,9 @@ cursor_kind :: proc(s: ^State, cfg: Config) -> ui.Cursor_Kind {
 	if !g.valid {
 		return .Default
 	}
-	if point_in(g.sv, s.ptr_x, s.ptr_y) || point_in(g.hue, s.ptr_x, s.ptr_y) ||
-	   (g.show_alpha && point_in(g.alpha, s.ptr_x, s.ptr_y)) ||
+	hue_now := normalize_hsva(s.hsva).h
+	if tri_hit(g, hue_now, s.ptr_x, s.ptr_y) || hue_hit(g, s.ptr_x, s.ptr_y) ||
+	   (g.show_alpha && pill_hit(g.alpha, s.ptr_x, s.ptr_y)) ||
 	   point_in(g.curr, s.ptr_x, s.ptr_y) || point_in(g.prev, s.ptr_x, s.ptr_y) ||
 	   preset_at(g, s.ptr_x, s.ptr_y) >= 0 {
 		return .Pointer
