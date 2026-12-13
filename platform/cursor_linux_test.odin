@@ -1,9 +1,8 @@
 #+build linux
 
-package host
+package platform
 
 import "core:testing"
-import "onaz:ui"
 import "onaz:platform/linux/wayland"
 
 @(test)
@@ -26,20 +25,21 @@ test_set_shape_message_wire :: proc(t: ^testing.T) {
 
 @(test)
 test_cursor_dedupe_and_reentry :: proc(t: ^testing.T) {
-	h: Host
-	testing.expect(t, !cursor_needs_send(&h, SHAPE_POINTER, 0), "serial 0 never sends")
-	testing.expect(t, cursor_needs_send(&h, SHAPE_POINTER, 99), "first send needed")
-	h.cursor_sent_valid = true
-	h.cursor_shape_sent = SHAPE_POINTER
-	h.cursor_serial_sent = 99
-	testing.expect(t, !cursor_needs_send(&h, SHAPE_POINTER, 99), "same shape+serial deduped")
-	testing.expect(t, cursor_needs_send(&h, SHAPE_TEXT, 99), "shape change sends")
-	testing.expect(t, cursor_needs_send(&h, SHAPE_POINTER, 100), "reentry new serial sends")
-	h.enter_serial = 99
-	note_pointer_leave(&h)
-	testing.expect_value(t, h.enter_serial, u32(0))
-	testing.expect(t, !h.cursor_sent_valid, "leave invalidates cache")
-	testing.expect(t, cursor_needs_send(&h, SHAPE_POINTER, 100), "after leave resends")
+	b: Linux_Backend
+	w: Linux_Window
+	testing.expect(t, !cursor_needs_send(&b, SHAPE_POINTER, 0), "serial 0 never sends")
+	testing.expect(t, cursor_needs_send(&b, SHAPE_POINTER, 99), "first send needed")
+	b.cursor_sent_valid = true
+	b.cursor_shape_sent = SHAPE_POINTER
+	b.cursor_serial_sent = 99
+	testing.expect(t, !cursor_needs_send(&b, SHAPE_POINTER, 99), "same shape+serial deduped")
+	testing.expect(t, cursor_needs_send(&b, SHAPE_TEXT, 99), "shape change sends")
+	testing.expect(t, cursor_needs_send(&b, SHAPE_POINTER, 100), "reentry new serial sends")
+	w.enter_serial = 99
+	note_pointer_leave(&b, &w)
+	testing.expect_value(t, w.enter_serial, u32(0))
+	testing.expect(t, !b.cursor_sent_valid, "leave invalidates cache")
+	testing.expect(t, cursor_needs_send(&b, SHAPE_POINTER, 100), "after leave resends")
 	testing.expect_value(t, fallback_slot(SHAPE_POINTER), 1)
 	testing.expect_value(t, fallback_slot(SHAPE_DEFAULT), 0)
 	testing.expect_value(t, fallback_slot(SHAPE_NW_RESIZE), 9)
@@ -47,6 +47,4 @@ test_cursor_dedupe_and_reentry :: proc(t: ^testing.T) {
 	testing.expect_value(t, fallback_slot(SHAPE_ROW_RESIZE), 13)
 	testing.expect_value(t, fallback_shape(12), u32(SHAPE_COL_RESIZE))
 	testing.expect_value(t, fallback_shape(13), u32(SHAPE_ROW_RESIZE))
-	_, is_kind := any(h.cursor_want).(ui.Cursor_Kind)
-	_ = is_kind
 }

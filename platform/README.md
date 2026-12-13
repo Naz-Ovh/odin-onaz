@@ -85,15 +85,21 @@ stays backend state; this package owns buffer ownership only.
 Runnable usage: `example_fake_backend_lifecycle` in
 `example_test.odin` (fake backend, resize retire, close mid-draw).
 
-## Window/event contract (A1, stub backend)
+## Window/event contract (A1) and Linux backend (A2)
 
 `window.odin` is the OS-agnostic window/event contract every
-backend implements and apps consume; `window_stub.odin` is the
-only backend in A1 (untagged, builds on every OS, every proc
-returns `Unsupported` after input validation). A2 adds
-`window_linux.odin` (Wayland) and tags the stub `!linux`; W1
-adds `window_windows.odin` likewise. Selection is compile-time
-by file suffix/tag only.
+backend implements and apps consume; it is unchanged by A2.
+Linux implements it in `window_linux.odin` plus
+`window_ops_linux.odin`, `wire_linux.odin`,
+`convert_linux.odin`, `pools_linux.odin`, `input_linux.odin`,
+`gestures_linux.odin`, `toplevel_linux.odin`, `cursor_linux.odin`,
+`cursor_draw_linux.odin` and `events_linux.odin` (all
+`_linux.odin`, split by responsibility). The stub
+(`window_stub.odin`) is tagged `#+build !linux` and still
+builds on Windows/macOS until W1; selection is compile-time by
+file suffix/tag only. The Linux backend imports
+`onaz:platform/linux/wayland` and `onaz:platform/linux/xkb`;
+those packages import nothing back.
 
 Ownership: `platform_init(allocator) -> (^Platform, Error)` /
 `platform_destroy(p)` (nil-safe). No hidden global state: two
@@ -115,21 +121,74 @@ carry `scale_permille` (1000 = 1x) beside the physical size, so
 the app allocates its `Pixel_Buffer` at physical size from the
 latest `Configure`. `window_present` takes one caller-owned
 premultiplied-ARGB `Pixel_Buffer` and `[]Rect` damage (nil =
-full surface); the A1 contract is copy-in — a backend copies the
-buffer synchronously into its OS buffer (Wayland shm pools via
-`Frame_Buffers` above, Win32 DIB) and presents the clipped
-damage. `Window_Handle` is a generational `distinct u32`
+full surface); the contract is copy-in — the Linux backend
+copies the buffer synchronously into its shm pool buffer (via
+`Frame_Buffers` above) and presents the clipped damage.
+`Window_Handle` is a generational `distinct u32`
 (0 invalid, rejected as `Bad_Handle`); enter/button/keyboard
 serials are distinct types. Pointer/key events carry monotonic
-`time_ms` for double-click/repeat in the consumer;
-`Pointer_Wheel` also carries `mods` and `precise` (touchpad
-pixels vs wheel detents); `Ime_Preedit` carries a byte-offset
-caret range (-1/-1 hides it).
+`time_ms` from the Wayland event times for double-click/repeat
+in the consumer; `Pointer_Wheel` also carries `mods` and
+`precise` (A2 emits detents only: `precise=false`, 120 physical
+pixels per detent).
 
-A2 maps Wayland onto this as: epoll(display + wake fd) ->
-`wait_events`/`wake`, xdg configure + fractional scale ->
-`Configure`/`Scale_Changed`, frame callback -> `Frame`, seat
-serials -> `Pointer_Enter`/`Pointer_Button`, xkb ->
-`Key`/`Text_Input`, cursor-shape -> `window_set_cursor`, xdg
-move/resize -> `window_start_*`, text-input-v3 -> IME events,
-data-device -> `File_Drop`/`Clipboard_Data`.
+### Linux (Wayland) mapping
+
+- Connection/epoll/timerfd/eventfd are opened lazily by the
+  first `window_open` (up to 8 windows per Platform); before
+  that `wait_events`/`wake` return `Unsupported`.
+  `platform_init` never needs a compositor. The xdg app_id is
+  `"onaz"`.
+- `wait_events` blocks in epoll(display + repeat timerfd + wake
+  eventfd): 0% idle CPU, `timeout_ms` expiry returns an empty
+  batch with nil error. Event slices and their strings live in
+  per-platform scratch storage reset at the next call.
+- xdg configure + fractional scale -> `Configure` (logical size
+  changed) / `Scale_Changed` (scale only), emitted only after
+  the ack and the fresh shm pool exist; the ack is deferred
+  until the pool is ready and retried on buffer release, as in
+  the playground host this code came from. Pools retire on
+  resize and are destroyed only once `pool_reclaimable`.
+- `Frame` is delivered when requested with
+  `window_request_frame`, the frame callback has fired and a
+  buffer is free. Completing a configure (resize/scale) also
+  asks for one frame so the app redraws at the new size;
+  `window_present` itself does not auto-request (that would
+  spin the playground loop at vsync rate). `window_present`
+  before the first `Configure` (or while a resize is pending)
+  returns `Not_Configured`; a size mismatch is `Bad_Buffer`.
+  Present blocks only while no pool buffer is free, pumping
+  release events into the next batch.
+- Seat serials -> `Pointer_Enter`/`Pointer_Button` (typed
+  serials, `time_ms` from the events), xkb -> `Key` (with
+  `text`) plus a following `Text_Input` for plain typing
+  (Ctrl chords suppress text; space repeats as text only;
+  Tab/Shift-Tab do not repeat; repeat runs on a timerfd armed
+  only while a key is held). `Key.text` duplicates the
+  following `Text_Input`; consumers use one or the other.
+- Custom titlebar gestures are backend-owned, started from the
+  press handler (never a redraw): an edge press resizes at
+  once, a press in the `window_set_drag_region` rect is
+  swallowed until motion past ~3 physical pixels starts the xdg
+  move with the original press serial, a stationary release
+  commits a click candidate and a double-press toggles
+  maximize. `window_start_move`/`window_start_resize` expose
+  the same requests to apps. Cursor shapes use
+  wp_cursor_shape_v1 when offered, else drawn shm fallback
+  surfaces; edge/grabbing overrides win in custom mode.
+- `window_set_size` returns `Unsupported` on Linux:
+  xdg-shell has no set-size request (the compositor decides;
+  the initial size is the `window_open` size). Fixed-size
+  windows are `min == max` on both axes (toggle-maximize
+  declines `Unsupported`). `window_set_ime_area` stores the
+  rect; IME events are never emitted in A2 (text-input-v3 is
+  A6). `clipboard_get`/`clipboard_set` return `Unsupported`
+  in A2 (data-device is A3); no `File_Drop`/`Clipboard_Data`
+  events are emitted yet.
+
+Headless tests cover the pure conversions (keys, edges, scale,
+cursor shapes, drag threshold, wire builders, validation
+precedence); `test_linux_window_compositor_smoke` in
+`window_linux_test.odin` opens a real window and skips
+cleanly when `WAYLAND_DISPLAY` is unset. The playground host
+(`onaz:playground/host`) is a thin user of this backend.

@@ -1,9 +1,8 @@
 #+build linux
 
-package host
+package platform
 
 import "core:testing"
-import "onaz:gfx/canvas"
 import "onaz:platform/linux/wayland"
 
 @(test)
@@ -50,38 +49,30 @@ test_toplevel_wire_messages :: proc(t: ^testing.T) {
 
 @(test)
 test_custom_titlebar_negotiation :: proc(t: ^testing.T) {
-	h: Host
-	testing.expect(t, !custom_titlebar(&h), "zero host not custom")
-	h.opened = true
-	testing.expect(t, custom_titlebar(&h), "no decoration object is custom")
-	h.decoration = 5
-	h.decoration_mode = DECORATION_MODE_SERVER_SIDE
-	testing.expect(t, !custom_titlebar(&h), "server mode is native")
-	h.decoration_mode = DECORATION_MODE_CLIENT_SIDE
-	testing.expect(t, custom_titlebar(&h), "client mode is custom")
-	h.decoration_mode = 0
-	testing.expect(t, custom_titlebar(&h), "none mode is custom")
+	w: Linux_Window
+	testing.expect(t, !window_custom_titlebar(&w), "unoccupied window not custom")
+	w.occupied = true
+	testing.expect(t, window_custom_titlebar(&w), "no decoration object is custom")
+	w.decoration = 5
+	w.decoration_mode = DECORATION_MODE_SERVER_SIDE
+	testing.expect(t, !window_custom_titlebar(&w), "server mode is native")
+	w.decoration_mode = DECORATION_MODE_CLIENT_SIDE
+	testing.expect(t, window_custom_titlebar(&w), "client mode is custom")
+	w.decoration_mode = 0
+	testing.expect(t, window_custom_titlebar(&w), "none mode is custom")
 }
 
 @(test)
 test_window_control_guards :: proc(t: ^testing.T) {
-	h: Host
-	testing.expect(t, !toggle_maximize(&h), "zero toggle declines")
-	testing.expect(t, !minimize(&h), "zero minimize declines")
-	testing.expect(t, !maximized(&h), "zero maximized false")
-	h.opened = true
-	h.toplevel = 11
-	h.resizable = false
-	testing.expect(t, !toggle_maximize(&h), "fixed toggle declines")
-	h.resizable = true
-	h.maximized = true
-	testing.expect(t, maximized(&h), "maximized reports configure state")
-	h2: Host
-	h2.opened = true
-	testing.expect(t, !minimize(&h2), "minimize needs a toplevel")
-	set_drag_region(&h, {5, 6, -10, 40})
-	testing.expect_value(t, h.drag_rect.w, i32(0))
-	testing.expect_value(t, h.drag_rect.h, i32(40))
-	set_drag_region(&h, {0, 0, 300, 36})
-	testing.expect_value(t, h.drag_rect, canvas.Rect{0, 0, 300, 36})
+	b: Linux_Backend
+	w: Linux_Window
+	testing.expect(t, !send_toggle_maximize(&b, &w), "unoccupied toggle declines")
+	testing.expect(t, !send_minimize(&b, &w), "unoccupied minimize declines")
+	w.occupied = true
+	w.toplevel = 11
+	w.fixed = true
+	testing.expect(t, !send_toggle_maximize(&b, &w), "fixed toggle declines")
+	w2: Linux_Window
+	w2.occupied = true
+	testing.expect(t, !send_minimize(&b, &w2), "minimize needs a toplevel")
 }

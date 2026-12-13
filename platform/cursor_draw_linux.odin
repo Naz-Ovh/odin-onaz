@@ -1,4 +1,4 @@
-package host
+package platform
 
 // Procedural 32x32 cursor bitmaps for the shm fallback path.
 // Every shape is drawn from simple geometry here; no theme

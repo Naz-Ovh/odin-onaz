@@ -1,5 +1,6 @@
-// A1 backend: the unsupported stub. This is the ONLY backend in
-// A1, so it builds on every OS (no build tag yet) and every proc
+#+build !linux
+// Unsupported stub backend for every OS without a real backend
+// (Windows/macOS until W1; Linux uses window_linux.odin). Every proc
 // returns Unsupported for a valid Platform/handle pair, after the
 // same input validation a real backend performs (nil Platform is
 // Bad_Input, zero handle is Bad_Handle, bad sizes/buffers carry
