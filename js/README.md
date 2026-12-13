@@ -13,7 +13,7 @@ collection root is the Onaz checkout. After building the archive, run
 
 ## Building the C archive (Linux)
 
-On Linux the package links `lib/libfdm_qjs.a` next to the Odin sources. That
+On Linux the package links `lib/libonaz_qjs.a` next to the Odin sources. That
 generated archive is not shipped in a copied tree with a stamp, so build it once
 per copy (and after changing the QuickJS source or `c/shim.c`):
 
@@ -29,33 +29,34 @@ with C11, `QUICKJS_NG_BUILD` and `_GNU_SOURCE`.
 
 Set `ONAZ_QUICKJS_NG_DIR` to an existing quickjs-ng 0.17.0 directory containing
 `quickjs.c` (for example a checkout of the pinned commit in
-[quickjs-ng](https://github.com/quickjs-ng/quickjs/tree/6d46d07d04041b40f4f49eaa7fdebe44c314c699), or this repository's
-fetched copy). `QUICKJS_NG_DIR` is accepted as a fallback when the first
-variable is unset or empty. A relative path resolves against the working
+[quickjs-ng](https://github.com/quickjs-ng/quickjs/tree/6d46d07d04041b40f4f49eaa7fdebe44c314c699),
+or a host app's fetched copy). `QUICKJS_NG_DIR` is accepted as a
+fallback when the first variable is unset or empty. A relative path resolves against the working
 directory the script is run from:
 
     ONAZ_QUICKJS_NG_DIR="/path with spaces/quickjs-ng-0.17.0" sh js/build_lib.sh
 
-When neither variable is set, the in-repo default two levels above this package
-is used, so a full repository checkout keeps working unchanged:
+When neither variable is set, the script looks inside this package:
 
-    <repo>/crates/fdm-js/vendor/quickjs-ng-0.17.0/
+    js/vendor/quickjs-ng-0.17.0/
 
-In a standalone Onaz checkout there is no Rust tree, so the default
-does not exist and the script stops with an error naming the missing directory —
-supply the source explicitly as above. Other QuickJS versions are not validated
+Drop a pinned quickjs-ng 0.17.0 tree there (`js/vendor/` is git-ignored) for a
+standalone Onaz checkout. If it is missing too, the script stops with an error
+naming both options. A host app may instead set `ONAZ_QUICKJS_NG_DIR` from its
+own build (for example its justfile pointing at its fetched copy), so existing
+host builds keep working unchanged. Other QuickJS versions are not validated
 beyond the required files being present; the shim targets the 0.17.0 API.
 
 ### Freshness and switching sources
 
 A successful build writes the canonical source path to
-`lib/.libfdm_qjs.source` next to the archive. A later run reuses the archive
+`lib/.libonaz_qjs.source` next to the archive. A later run reuses the archive
 only when that stamp matches the selected source directory and no source,
 `quickjs.h`, the shim or the script is newer than the archive. Pointing the
 variable at a different directory therefore always rebuilds, even if the new
 sources are older than the archive — an archive built from one path is never
 reused for another. To force a rebuild from the same source, delete
-`lib/libfdm_qjs.a` and `lib/.libfdm_qjs.source`.
+`lib/libonaz_qjs.a` and `lib/.libonaz_qjs.source`.
 
 All paths (source directory, this package, `CC`, intermediate objects) are
 quoted, so directories containing spaces work.
@@ -67,7 +68,7 @@ quoted, so directories containing spaces work.
 - **Windows and macOS:** no archive build is provided yet. The package still
   type-checks against the stubs in `ffi_stub.odin`: `QJS_SUPPORTED` is false and
   `engine_create` returns `Js_Error.Unsupported` without touching C. Do not reuse
-  a Linux `libfdm_qjs.a` on another OS.
+  a Linux `libonaz_qjs.a` on another OS.
 
 ## API
 

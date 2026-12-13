@@ -1,31 +1,31 @@
 /*
- * Thin C layer between Odin and QuickJS (quickjs-ng), adapted from crates/fdm-js/src/shim.c.
+ * Thin C layer between Odin and QuickJS (quickjs-ng).
  *
  * QuickJS passes JSValue by value and its layout depends on the target (a 16-byte struct on
  * 64-bit, a NaN-boxed uint64_t on 32-bit) and many helpers are static inline. Odin therefore
  * never sees a JSValue: this file exposes a handful of functions with plain C types only
- * (pointers, sizes, ints), declared by hand in src/ffi.rs (Odin: ffi_linux.odin).
+ * (pointers, sizes, ints), declared by hand in ffi_linux.odin.
  *
  * Every string handed back to Odin comes from JS_ToCStringLen and must be released with
- * fdm_qjs_str_free. Every JSValue created here is freed here: JS_FreeRuntime asserts that
+ * onaz_qjs_str_free. Every JSValue created here is freed here: JS_FreeRuntime asserts that
  * nothing leaked.
  */
 #include <string.h>
 
 #include "quickjs.h"
 
-typedef struct FdmQjsStr {
+typedef struct OnazQjsStr {
     const char *ptr;
     size_t len;
-} FdmQjsStr;
+} OnazQjsStr;
 
 /* Return codes shared with ffi_linux.odin. */
-#define FDM_OK 0
-#define FDM_THROWN 1        /* exception: msg/stack filled when they could be converted */
-#define FDM_OUT_OF_MEMORY 2 /* allocation failed (QuickJS throws null or "out of memory") */
-#define FDM_NOT_FUNCTION 3  /* fdm_qjs_call: the global is missing or not callable */
+#define ONAZ_OK 0
+#define ONAZ_THROWN 1        /* exception: msg/stack filled when they could be converted */
+#define ONAZ_OUT_OF_MEMORY 2 /* allocation failed (QuickJS throws null or "out of memory") */
+#define ONAZ_NOT_FUNCTION 3  /* onaz_qjs_call: the global is missing or not callable */
 
-JSRuntime *fdm_qjs_runtime_new(size_t memory_limit, size_t max_stack,
+JSRuntime *onaz_qjs_runtime_new(size_t memory_limit, size_t max_stack,
                               JSInterruptHandler *on_interrupt, void *opaque)
 {
     JSRuntime *rt = JS_NewRuntime();
@@ -39,12 +39,12 @@ JSRuntime *fdm_qjs_runtime_new(size_t memory_limit, size_t max_stack,
 
 /* Standard ECMAScript globals only. quickjs-libc (std/os modules, print, setTimeout)
    is not compiled in, so a script has no way to reach files, sockets or processes. */
-JSContext *fdm_qjs_context_new(JSRuntime *rt)
+JSContext *onaz_qjs_context_new(JSRuntime *rt)
 {
     return JS_NewContext(rt);
 }
 
-void fdm_qjs_free(JSRuntime *rt, JSContext *ctx)
+void onaz_qjs_free(JSRuntime *rt, JSContext *ctx)
 {
     if (ctx)
         JS_FreeContext(ctx);
@@ -52,19 +52,19 @@ void fdm_qjs_free(JSRuntime *rt, JSContext *ctx)
         JS_FreeRuntime(rt);
 }
 
-void fdm_qjs_update_stack_top(JSRuntime *rt)
+void onaz_qjs_update_stack_top(JSRuntime *rt)
 {
     JS_UpdateStackTop(rt);
 }
 
-void fdm_qjs_str_free(JSContext *ctx, const char *ptr)
+void onaz_qjs_str_free(JSContext *ctx, const char *ptr)
 {
     if (ptr)
         JS_FreeCString(ctx, ptr);
 }
 
 /* Converts v to a string (String(v)) and frees v. Returns 0, or -1 when it threw. */
-static int take_string(JSContext *ctx, JSValue v, FdmQjsStr *out)
+static int take_string(JSContext *ctx, JSValue v, OnazQjsStr *out)
 {
     size_t len = 0;
     const char *s = JS_ToCStringLen(ctx, &len, v);
@@ -93,12 +93,12 @@ static int is_oom(JSContext *ctx, JSValueConst e)
 }
 
 /* Takes the pending exception: message = String(e), stack = e.stack (Error objects). */
-static int take_exception(JSContext *ctx, FdmQjsStr *msg, FdmQjsStr *stack)
+static int take_exception(JSContext *ctx, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue e = JS_GetException(ctx);
     if (is_oom(ctx, e)) {
         JS_FreeValue(ctx, e);
-        return FDM_OUT_OF_MEMORY;
+        return ONAZ_OUT_OF_MEMORY;
     }
     if (JS_IsError(e)) {
         JSValue st = JS_GetPropertyStr(ctx, e, "stack");
@@ -111,30 +111,30 @@ static int take_exception(JSContext *ctx, FdmQjsStr *msg, FdmQjsStr *stack)
     }
     if (take_string(ctx, e, msg) < 0) /* e.g. a throw of an object whose toString throws */
         JS_FreeValue(ctx, JS_GetException(ctx));
-    return FDM_THROWN;
+    return ONAZ_THROWN;
 }
 
-static int finish(JSContext *ctx, JSValue r, FdmQjsStr *out, FdmQjsStr *msg, FdmQjsStr *stack)
+static int finish(JSContext *ctx, JSValue r, OnazQjsStr *out, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     if (JS_IsException(r))
         return take_exception(ctx, msg, stack);
     if (take_string(ctx, r, out) < 0)
         return take_exception(ctx, msg, stack);
-    return FDM_OK;
+    return ONAZ_OK;
 }
 
 /* Evaluates global (non-module) script code. src[len] must be '\0' (JS_Eval's contract). */
-int fdm_qjs_eval(JSContext *ctx, const char *src, size_t len, const char *filename,
-                FdmQjsStr *out, FdmQjsStr *msg, FdmQjsStr *stack)
+int onaz_qjs_eval(JSContext *ctx, const char *src, size_t len, const char *filename,
+                OnazQjsStr *out, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue r = JS_Eval(ctx, src, len, filename, JS_EVAL_TYPE_GLOBAL);
     return finish(ctx, r, out, msg, stack);
 }
 
 /* Calls the global function `name`[name_len] with string arguments, this = globalThis. */
-int fdm_qjs_call(JSContext *ctx, const char *name, size_t name_len,
-                const FdmQjsStr *args, size_t argc,
-                FdmQjsStr *out, FdmQjsStr *msg, FdmQjsStr *stack)
+int onaz_qjs_call(JSContext *ctx, const char *name, size_t name_len,
+                const OnazQjsStr *args, size_t argc,
+                OnazQjsStr *out, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue global = JS_GetGlobalObject(ctx);
     JSAtom atom = JS_NewAtomLen(ctx, name, name_len);
@@ -151,7 +151,7 @@ int fdm_qjs_call(JSContext *ctx, const char *name, size_t name_len,
     if (!JS_IsFunction(ctx, fn)) {
         JS_FreeValue(ctx, fn);
         JS_FreeValue(ctx, global);
-        return FDM_NOT_FUNCTION;
+        return ONAZ_NOT_FUNCTION;
     }
 
     JSValue *argv = NULL;
@@ -183,10 +183,10 @@ done:
 }
 
 /* Sets globalThis[name] = the string value[name/value_len]. JS_SetProperty consumes the
-   value JSValue. Returns FDM_OK, FDM_THROWN (msg/stack filled) or FDM_OUT_OF_MEMORY. */
-int fdm_qjs_set_global_string(JSContext *ctx, const char *name, size_t name_len,
+   value JSValue. Returns ONAZ_OK, ONAZ_THROWN (msg/stack filled) or ONAZ_OUT_OF_MEMORY. */
+int onaz_qjs_set_global_string(JSContext *ctx, const char *name, size_t name_len,
                               const char *value, size_t value_len,
-                              FdmQjsStr *msg, FdmQjsStr *stack)
+                              OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue global = JS_GetGlobalObject(ctx);
     JSAtom atom = JS_NewAtomLen(ctx, name, name_len);
@@ -205,12 +205,12 @@ int fdm_qjs_set_global_string(JSContext *ctx, const char *name, size_t name_len,
     JS_FreeValue(ctx, global);
     if (r < 0)
         return take_exception(ctx, msg, stack);
-    return FDM_OK;
+    return ONAZ_OK;
 }
 
 /* Drains pending jobs (promise reactions) until none remain. The interrupt handler
-   still applies, so a job that loops forever ends with FDM_THROWN and a timeout stop. */
-int fdm_qjs_run_jobs(JSContext *ctx, FdmQjsStr *msg, FdmQjsStr *stack)
+   still applies, so a job that loops forever ends with ONAZ_THROWN and a timeout stop. */
+int onaz_qjs_run_jobs(JSContext *ctx, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
     JSContext *job_ctx = ctx;
@@ -219,20 +219,20 @@ int fdm_qjs_run_jobs(JSContext *ctx, FdmQjsStr *msg, FdmQjsStr *stack)
         if (r < 0)
             return take_exception(job_ctx ? job_ctx : ctx, msg, stack);
         if (r == 0)
-            return FDM_OK;
+            return ONAZ_OK;
         if (job_ctx)
             ctx = job_ctx;
     }
 }
 
-/* ---- memory and precompiled code (fdm-youtube: small heap, player bytecode cache) ---- */
+/* ---- memory and precompiled code (small heap, bytecode cache) ---- */
 
-void fdm_qjs_run_gc(JSRuntime *rt)
+void onaz_qjs_run_gc(JSRuntime *rt)
 {
     JS_RunGC(rt);
 }
 
-void fdm_qjs_set_memory_limit(JSRuntime *rt, size_t limit)
+void onaz_qjs_set_memory_limit(JSRuntime *rt, size_t limit)
 {
     JS_SetMemoryLimit(rt, limit);
 }
@@ -240,7 +240,7 @@ void fdm_qjs_set_memory_limit(JSRuntime *rt, size_t limit)
 /* out[0] = bytes allocated (malloc_size), out[1] = allocation count,
    out[2] = bytes in use by objects (memory_used_size), out[3] = function bytecode bytes,
    out[4] = function source + debug bytes (js_func_size - code size), out[5] = string bytes. */
-void fdm_qjs_memory_usage(JSRuntime *rt, int64_t out[6])
+void onaz_qjs_memory_usage(JSRuntime *rt, int64_t out[6])
 {
     JSMemoryUsage u;
     JS_ComputeMemoryUsage(rt, &u);
@@ -254,9 +254,9 @@ void fdm_qjs_memory_usage(JSRuntime *rt, int64_t out[6])
 
 /* Compiles global script code without running it and serialises the bytecode.
    strip != 0 leaves out function source text and debug info (line tables).
-   The buffer comes from js_malloc and must be released with fdm_qjs_buf_free. */
-int fdm_qjs_compile(JSContext *ctx, const char *src, size_t len, const char *filename,
-                   int strip, uint8_t **buf, size_t *buf_len, FdmQjsStr *msg, FdmQjsStr *stack)
+   The buffer comes from js_malloc and must be released with onaz_qjs_buf_free. */
+int onaz_qjs_compile(JSContext *ctx, const char *src, size_t len, const char *filename,
+                   int strip, uint8_t **buf, size_t *buf_len, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue f = JS_Eval(ctx, src, len, filename,
                         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
@@ -272,19 +272,19 @@ int fdm_qjs_compile(JSContext *ctx, const char *src, size_t len, const char *fil
         return take_exception(ctx, msg, stack);
     *buf = out;
     *buf_len = size;
-    return FDM_OK;
+    return ONAZ_OK;
 }
 
-void fdm_qjs_buf_free(JSContext *ctx, uint8_t *buf)
+void onaz_qjs_buf_free(JSContext *ctx, uint8_t *buf)
 {
     if (buf)
         js_free(ctx, buf);
 }
 
-/* Runs bytecode written by fdm_qjs_compile (trusted input only: QuickJS does not
+/* Runs bytecode written by onaz_qjs_compile (trusted input only: QuickJS does not
    validate bytecode against a hostile producer). */
-int fdm_qjs_eval_bytecode(JSContext *ctx, const uint8_t *buf, size_t len,
-                         FdmQjsStr *out, FdmQjsStr *msg, FdmQjsStr *stack)
+int onaz_qjs_eval_bytecode(JSContext *ctx, const uint8_t *buf, size_t len,
+                         OnazQjsStr *out, OnazQjsStr *msg, OnazQjsStr *stack)
 {
     JSValue f = JS_ReadObject(ctx, buf, len, JS_READ_OBJ_BYTECODE);
     if (JS_IsException(f))

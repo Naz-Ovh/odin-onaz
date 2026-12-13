@@ -1,12 +1,14 @@
 package applog
 
-// One central log file for every process: <data dir>/logs/<file_name>,
-// where file_name defaults to fdm.log (the Fast Download Manager
-// default, unchanged) and any app may pick its own single filename.
-// appended with O_APPEND, one whole line per write, so concurrent
-// processes never interleave inside a line. A Logger_Proc for core:log
-// (set as context.logger once in each process main), rotation to
-// fdm.log.1 past MAX_BYTES, start/exit lines, and URL redaction for
+// One central log file for every process: <data dir>/logs/<file_name>.
+// The caller picks the file name (default app.log), the process label
+// written as "<label>[pid]" (default app) and optionally the name of
+// an environment variable whose "debug" value lowers the level; this
+// package hardcodes no app's names. Appended with O_APPEND, one whole
+// line per write, so concurrent processes never interleave inside a
+// line. A Logger_Proc for core:log (set as context.logger once in
+// each process main), rotation to "<file_name>.1" past MAX_BYTES,
+// start/exit lines, and URL redaction for
 // anything a caller might accidentally hand over (query strings,
 // fragments, and userinfo are stripped; scheme + host + path stay).
 // OS-agnostic: core:os/core:log/core:time/core:sync only. The caller
@@ -25,41 +27,26 @@ import "core:unicode/utf8"
 MAX_BYTES :: 2 * 1024 * 1024
 LINE_MAX :: 4096
 LOGS_DIR_NAME :: "logs"
-LOG_NAME :: "fdm.log"
-LOG_NAME_1 :: "fdm.log.1"
+DEFAULT_FILE_NAME :: "app.log"
+DEFAULT_LABEL :: "app"
 // 253 so the rotated "<file_name>.1" also fits a 255-byte component.
 FILE_NAME_MAX :: 253
 LABEL_MAX :: 128
 
-Process :: enum {
-	Service,
-	Ui,
-	Host,
-}
-
-process_name :: proc(process: Process) -> string {
-	switch process {
-	case .Service:
-		return "service"
-	case .Ui:
-		return "ui"
-	case .Host:
-		return "host"
-	}
-	return "service"
-}
-
 // Options selects the app-specific parts of install_with_options.
-// The zero value is valid and means: file_name=LOG_NAME,
-// process_label=process_name(process), lowest level Info. The
-// environment is never consulted by install_with_options; set
-// has_lowest_level to make lowest_level explicit (e.g. Debug).
-// file_name and process_label are used only during the install
-// call: file_name is folded into the owned paths and a non-empty
-// process_label is cloned, so callers may free their strings after.
+// The zero value is valid and means: file_name=DEFAULT_FILE_NAME,
+// process_label=DEFAULT_LABEL, lowest level Info, and no
+// environment read (env_var=""). A caller that wants an env switch
+// sets env_var to its own variable's name; an explicit
+// lowest_level (has_lowest_level) then wins over it (see
+// install_with_options). file_name and process_label are used only
+// during the install call: file_name is folded into the owned paths
+// and a non-empty process_label is cloned, so callers may free
+// their strings after.
 Options :: struct {
 	file_name:        string,
 	process_label:   string,
+	env_var:         string,
 	lowest_level:    log.Level,
 	has_lowest_level: bool,
 }
@@ -163,7 +150,7 @@ is_windows_device_name :: proc(name: string) -> bool {
 // in "<label>[pid]": 1..LABEL_MAX bytes, no NUL/control bytes
 // (the < 0x20 check includes NUL and newlines, keeping one log
 // call on one physical line) and no '[', ']' or separators.
-// An empty Options.process_label means "use the Process label";
+// An empty Options.process_label means "use DEFAULT_LABEL";
 // it is not a valid explicit label.
 valid_process_label :: proc(label: string) -> bool {
 	if len(label) == 0 || len(label) > LABEL_MAX {
@@ -178,17 +165,32 @@ valid_process_label :: proc(label: string) -> bool {
 	return true
 }
 
+// valid_env_var_name reports whether name (when non-empty) may be
+// looked up as the caller's debug-switch variable: printable
+// ASCII (0x21..0x7e) with no '=', whitespace, NUL or
+// control byte (an empty name is not passed here; install treats
+// "" as "no environment read").
+valid_env_var_name :: proc(name: string) -> bool {
+	if len(name) == 0 {
+		return false
+	}
+	for i in 0 ..< len(name) {
+		c := name[i]
+		if c < 0x21 || c > 0x7e || c == '=' {
+			return false
+		}
+	}
+	return true
+}
+
 // state_label is the label written for state: the cloned custom
-// label when present, otherwise process_name(state.process). The
-// default (legacy install) path stores no label and clones nothing.
+// label when present, otherwise DEFAULT_LABEL. The default path
+// stores no label and clones nothing.
 state_label :: proc(state: ^Data) -> string {
 	if state != nil && len(state.process_label) > 0 {
 		return state.process_label
 	}
-	if state == nil {
-		return process_name(.Service)
-	}
-	return process_name(state.process)
+	return DEFAULT_LABEL
 }
 
 // Data owns the cloned paths and the mutex guarding rotation within
@@ -200,47 +202,51 @@ Data :: struct {
 	logs_dir:       string,
 	path:           string,
 	rotated_path:   string,
-	process:        Process,
-	process_label:  string, // owned clone when non-empty; "" = use process
+	process_label:  string, // owned clone when non-empty; "" = DEFAULT_LABEL
 	pid:            int,
 	mirror_stderr:  bool,
 	max_bytes:      i64,
 }
 
-// install is the compatible Fast Download Manager default: fdm.log,
-// the Process label, and FDM_LOG ("debug"
-// enables DEBUG, anything else keeps INFO), and returns a Logger
-// whose data is the new Data. The file and its folder are created on
-// first write, not here. Caller keeps state and calls destroy once.
-// Assigning the result to context.logger must happen at a proc body
-// top level: Odin restores context mutations at nested-block exit,
-// so an assignment inside an if never reaches later calls (the mains
+// install is the short form for any app: the generic default file
+// name (DEFAULT_FILE_NAME), the caller's process_label ("" selects
+// DEFAULT_LABEL), level Info, and no environment read. Use
+// install_with_options when the app needs its own file name, an
+// env-var-named debug switch, or an explicit level. The file and
+// its folder are created on first write, not here. Caller keeps
+// state and calls destroy once. Assigning the result to
+// context.logger must happen at a proc body top level: Odin
+// restores context mutations at nested-block exit, so an
+// assignment inside an if never reaches later calls (the mains
 // therefore run their body through a small *_logged proc).
-install :: proc(data_dir: string, process: Process, mirror_stderr: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool) {
-	return install_impl(data_dir, process, mirror_stderr, {}, true, allocator)
+@(require_results)
+install :: proc(data_dir: string, process_label: string, mirror_stderr: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool) {
+	return install_with_options(data_dir, mirror_stderr, Options{process_label = process_label}, allocator)
 }
 
-// install_with_options is install for any app: the caller picks the
-// log file_name (one safe component, see valid_file_name), the
-// process_label written as "<label>[pid]", and the lowest log level
-// (Options.has_lowest_level). FDM_LOG is never read here, so an
-// explicit level works in every environment. Invalid names or
-// labels fail before any allocation and return ok=false.
+// install_with_options installs the caller-chosen app identity: the
+// log file_name (one safe component, see valid_file_name; "" selects
+// DEFAULT_FILE_NAME), the process_label written as "<label>[pid]"
+// ("" selects DEFAULT_LABEL), and the lowest log level. Level
+// precedence: an explicit lowest_level (has_lowest_level) wins;
+// otherwise, when env_var names an environment variable and its
+// value is exactly "debug", Debug; otherwise Info. env_var is only
+// a name supplied by the caller - this package hardcodes no app's
+// variable, file name or label. Invalid names, labels or env-var
+// names fail before any allocation and return ok=false.
 @(require_results)
-install_with_options :: proc(data_dir: string, process: Process, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool) {
-	return install_impl(data_dir, process, mirror_stderr, options, false, allocator)
-}
-
-@(require_results)
-install_impl :: proc(data_dir: string, process: Process, mirror_stderr: bool, options: Options, use_env: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool) {
+install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool) {
 	file_name := options.file_name
 	if len(file_name) == 0 {
-		file_name = LOG_NAME
+		file_name = DEFAULT_FILE_NAME
 	}
 	if !valid_file_name(file_name) {
 		return {}, nil, false
 	}
 	if len(options.process_label) > 0 && !valid_process_label(options.process_label) {
+		return {}, nil, false
+	}
+	if len(options.env_var) > 0 && !valid_env_var_name(options.env_var) {
 		return {}, nil, false
 	}
 	made, merr := new(Data, allocator)
@@ -249,7 +255,6 @@ install_impl :: proc(data_dir: string, process: Process, mirror_stderr: bool, op
 	}
 	state = made
 	state.allocator = allocator
-	state.process = process
 	state.pid = os.get_pid()
 	state.mirror_stderr = mirror_stderr
 	state.max_bytes = MAX_BYTES
@@ -272,10 +277,10 @@ install_impl :: proc(data_dir: string, process: Process, mirror_stderr: bool, op
 	}
 	state.rotated_path = rotated
 	// A custom label is cloned once here and freed by destroy. A
-	// label equal to the Process default needs no clone: the empty
+	// label equal to DEFAULT_LABEL needs no clone: the empty
 	// process_label already selects it, so the default path allocates
 	// nothing extra for the label.
-	if len(options.process_label) > 0 && options.process_label != process_name(process) {
+	if len(options.process_label) > 0 && options.process_label != DEFAULT_LABEL {
 		label, lerr := clone_owned(options.process_label, allocator)
 		if lerr != nil {
 			destroy(state)
@@ -284,16 +289,16 @@ install_impl :: proc(data_dir: string, process: Process, mirror_stderr: bool, op
 		state.process_label = label
 	}
 	lowest := log.Level.Info
-	if use_env {
-		if value, found := os.lookup_env("FDM_LOG", allocator); found {
+	if options.has_lowest_level {
+		lowest = options.lowest_level
+	} else if len(options.env_var) > 0 {
+		if value, found := os.lookup_env(options.env_var, allocator); found {
 			debug := value == "debug"
 			delete(value, allocator)
 			if debug {
 				lowest = log.Level.Debug
 			}
 		}
-	} else if options.has_lowest_level {
-		lowest = options.lowest_level
 	}
 	logger = log.Logger{procedure = logger_proc, data = rawptr(state), lowest_level = lowest, options = {}}
 	return logger, state, true
@@ -630,7 +635,7 @@ write_exit :: proc(state: ^Data, code: int) {
 // write_line opens the log append-only, rotates when the next line
 // would pass the cap, writes the whole line, and closes. Per-line
 // open is deliberate: another process may have renamed the file, and
-// opening by path always lands on the current fdm.log. The mutex
+// opening by path always lands on the current log file. The mutex
 // serializes threads of this process; O_APPEND plus one write per
 // line serializes processes with each other. Failures never panic:
 // a broken file still mirrors to stderr when enabled.
@@ -685,13 +690,13 @@ mirror_line :: proc(state: ^Data, line: []byte) {
 	}
 }
 
-// rotate renames the log file to "<file>.1" (fdm.log.1 by default). A racing
+// rotate renames the log file to "<file>.1". A racing
 // process may win the rename, or the destination may exist on
 // platforms whose rename refuses to replace: both are tolerated by
 // retrying once after removing the destination, and by ignoring a
 // final failure. Lines already written are never in the renamed-away
 // file's successor path: the next open by path creates a fresh
-// fdm.log, so the current line still lands.
+// log file, so the current line still lands.
 rotate :: proc(state: ^Data) {
 	if rerr := os.rename(state.path, state.rotated_path); rerr == nil {
 		return

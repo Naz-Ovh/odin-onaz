@@ -6,10 +6,11 @@ because Odin forbids a second `package log` next to `core:log`.
 One central log file for every process: `<data dir>/logs/<file_name>`,
 appended one whole line per write (O_APPEND open/append/close per line),
 rotating to `<file_name>.1` past 2 MiB, plus start/exit lines and URL
-redaction. Any Odin app may use it: `install` is the unchanged Fast
-Download Manager default (`fdm.log`, the `Process` label, `FDM_LOG`),
-and `install_with_options` lets a caller pick the file name, the
-process label and an explicit lowest log level. OS-agnostic
+redaction. The package is app-neutral: it hardcodes no app's file name,
+process label or environment variable. The generic defaults are
+`app.log` and the label `app`; `install_with_options` takes the file
+name, the process label and, optionally, the name of an environment
+variable whose `debug` value enables DEBUG from the caller. OS-agnostic
 (core:os/core:log/core:time/core:sync/core:unicode/utf8 only); the caller decides stderr
 mirroring because the terminal check lives outside the allowed imports here.
 
@@ -17,7 +18,7 @@ mirroring because the terminal check lives outside the allowed imports here.
 import applog "onaz:log"
 import "core:log"
 
-logger, state, ok := applog.install(data_dir, .Service, mirror_stderr, context.allocator)
+logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
 if ok {
     context.logger = logger
     applog.write_start(state)
@@ -27,16 +28,17 @@ if ok {
 log.infof("download started id=%d file=%s", id, name)
 ```
 
-For any other app, pick the name, label and level explicitly:
+For an app with its own names and a debug switch, pick them explicitly:
 
 ```odin
 import applog "onaz:log"
 import "core:log"
 
-logger, state, ok := applog.install_with_options(data_dir, .Service, mirror_stderr, applog.Options{
-	file_name = "myapp.log",          // "" would keep fdm.log
-	process_label = "worker",         // "" would keep the Process label
-	lowest_level = .Debug, has_lowest_level = true, // FDM_LOG is never read here
+logger, state, ok := applog.install_with_options(data_dir, mirror_stderr, applog.Options{
+	file_name = "myapp.log",          // "" selects app.log
+	process_label = "worker",         // "" selects app
+	env_var = "MYAPP_LOG",            // "" never reads the environment; "debug" enables Debug
+	// lowest_level = .Debug, has_lowest_level = true, // an explicit level wins over env_var
 }, context.allocator)
 if ok {
 	context.logger = logger
@@ -45,9 +47,16 @@ if ok {
 }
 ```
 
-`Options{}` is valid and means the defaults above with level Info
-(the environment is not consulted). `file_name` must be one safe
-filename component (`valid_file_name`): at most 253 bytes, valid UTF-8,
+`Options{}` is valid: `app.log`, label `app`, level INFO, and no
+environment read in any environment. Level precedence in
+`install_with_options`: an explicit `lowest_level`
+(`has_lowest_level`) wins; otherwise a set `env_var` read as exactly
+`debug` gives DEBUG; otherwise INFO. A host app reproduces its legacy
+names purely through these options - for example file `fdm.log`,
+labels `service`/`ui`/`host` and `env_var = "FDM_LOG"` give the old
+file, labels and `FDM_LOG=debug` gate back unchanged.
+
+`file_name` must be one safe filename component (`valid_file_name`): at most 253 bytes, valid UTF-8,
 not `""`, `"."` or `".."`, no NUL/control runes, `/`, `\`, `:`, other
 Windows-reserved characters, Windows device stems (`CON`, `NUL.log`,
 `COM1`, including superscript-digit forms), or a trailing `.`/space;
@@ -56,8 +65,10 @@ as `../evil.log` is rejected before anything is allocated. A custom
 `process_label` (`valid_process_label`, at most 128 bytes, no
 controls, `[`/`]` or separators) is cloned once at install and freed
 by `destroy`, and `file_name` is folded into the owned paths, so both
-caller strings are needed only during the install call. No per-line
-allocation is added, and the legacy `install` path clones nothing for
-the label or file name (an empty label selects the `Process` name).
+caller strings are needed only during the install call. A non-empty
+`env_var` must be printable ASCII without `=` or whitespace
+(`valid_env_var_name`); `""` means no environment read. No per-line
+allocation is added, and the default path clones nothing for the
+label (an empty label, or the literal `app`, selects the default).
 Never log cookies, auth values, header values, POST data, or URL query
 strings/fragments: `redact_url` keeps scheme + host + path only.

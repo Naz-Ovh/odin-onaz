@@ -1,46 +1,49 @@
 #!/bin/sh
-# Builds lib/libfdm_qjs.a (next to this script) from pinned quickjs-ng 0.17.0 C sources
-# plus the local shim (c/shim.c). Flags mirror crates/fdm-js/build.rs (C11,
-# QUICKJS_NG_BUILD, _GNU_SOURCE). Linux/POSIX only: see README.md.
+# Builds lib/libonaz_qjs.a (next to this script) from pinned quickjs-ng 0.17.0 C sources
+# plus the local shim (c/shim.c). Flags: C11, QUICKJS_NG_BUILD, _GNU_SOURCE.
+# Linux/POSIX only: see README.md.
 #
-# Source directory: ONAZ_QUICKJS_NG_DIR (fallback: QUICKJS_NG_DIR) must point at an
-# existing quickjs-ng 0.17.0 checkout containing quickjs.c. When neither is set, the
-# in-repo default next to a copied packages/ tree is used:
-#   <repo>/crates/fdm-js/vendor/quickjs-ng-0.17.0/
+# Source directory, in order:
+#   1. ONAZ_QUICKJS_NG_DIR (fallback: QUICKJS_NG_DIR) - an existing quickjs-ng
+#      0.17.0 checkout containing quickjs.c. A host app's build (for example a
+#      justfile) may set this to its own fetched copy.
+#   2. vendor/quickjs-ng-0.17.0 next to this script (packages/onaz/js/vendor/
+#      in a checkout) - drop a pinned quickjs-ng 0.17.0 tree there; that
+#      directory is git-ignored (see ../.gitignore).
+# If neither exists the script fails with a message naming both options.
 # This script never downloads anything and has no dependencies beyond a C compiler
 # (CC, default cc), ar and optionally ranlib. Relative paths resolve against the
 # caller's working directory. Every path is quoted, so spaces are safe.
 #
-# Rebuild rule: the archive is reused only when lib/.libfdm_qjs.source (written by a
+# Rebuild rule: the archive is reused only when lib/.libonaz_qjs.source (written by a
 # successful build) records the same canonical source directory and no source is
 # newer than the archive. Switching ONAZ_QUICKJS_NG_DIR therefore always rebuilds,
 # even when the new sources carry older timestamps than the archive.
 set -eu
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-root=$(CDPATH= cd -- "$script_dir/../.." && pwd -P)
 
 vendor=${ONAZ_QUICKJS_NG_DIR:-${QUICKJS_NG_DIR:-}}
 if [ -z "$vendor" ]; then
-    vendor="$root/crates/fdm-js/vendor/quickjs-ng-0.17.0"
+    vendor="$script_dir/vendor/quickjs-ng-0.17.0"
 fi
 if [ ! -d "$vendor" ]; then
     echo "build_lib.sh: QuickJS source directory not found: $vendor" >&2
-    echo "build_lib.sh: set ONAZ_QUICKJS_NG_DIR to an existing pinned quickjs-ng 0.17.0 directory containing quickjs.c (this script downloads nothing)." >&2
+    echo "build_lib.sh: set ONAZ_QUICKJS_NG_DIR to an existing pinned quickjs-ng 0.17.0 directory containing quickjs.c, or place one at $script_dir/vendor/quickjs-ng-0.17.0 (this script downloads nothing)." >&2
     exit 1
 fi
 vendor=$(CDPATH= cd -- "$vendor" && pwd -P)
 
 out_dir="$script_dir/lib"
-out="$out_dir/libfdm_qjs.a"
-stamp="$out_dir/.libfdm_qjs.source"
+out="$out_dir/libonaz_qjs.a"
+stamp="$out_dir/.libonaz_qjs.source"
 cc=${CC:-cc}
 shim="$script_dir/c/shim.c"
 
 require_file() {
     if [ ! -f "$1" ]; then
         echo "build_lib.sh: missing source $1" >&2
-        echo "build_lib.sh: point ONAZ_QUICKJS_NG_DIR at an existing pinned quickjs-ng 0.17.0 directory containing quickjs.c (this script downloads nothing)." >&2
+        echo "build_lib.sh: set ONAZ_QUICKJS_NG_DIR to an existing pinned quickjs-ng 0.17.0 directory containing quickjs.c, or place one at $script_dir/vendor/quickjs-ng-0.17.0 (this script downloads nothing)." >&2
         exit 1
     fi
 }
@@ -84,13 +87,13 @@ obj_shim="$tmp_dir/shim.o"
 "$cc" "$@" -c "$vendor/libunicode.c" -o "$obj_libunicode"
 "$cc" "$@" -c "$shim" -o "$obj_shim"
 
-tmp_out="$tmp_dir/libfdm_qjs.a"
+tmp_out="$tmp_dir/libonaz_qjs.a"
 ar rcs "$tmp_out" "$obj_quickjs" "$obj_dtoa" "$obj_libregexp" "$obj_libunicode" "$obj_shim"
 if command -v ranlib >/dev/null 2>&1; then
     ranlib "$tmp_out"
 fi
 mv "$tmp_out" "$out"
 
-tmp_stamp="$tmp_dir/libfdm_qjs.source"
+tmp_stamp="$tmp_dir/libonaz_qjs.source"
 printf '%s\n' "$vendor" > "$tmp_stamp"
 mv "$tmp_stamp" "$stamp"

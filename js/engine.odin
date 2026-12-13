@@ -1,8 +1,8 @@
 package js
 
 // QuickJS-ng (quickjs-ng 0.17.0) wrapper: one sandboxed runtime + context per Engine,
-// mirroring crates/fdm-js (engine.rs / types.rs). Scripts get ECMAScript globals only:
-// no std/os modules, files, network or timers (see crates/fdm-js/src/shim.c).
+// Scripts get ECMAScript globals only: no std/os modules, files, network or timers
+// (see c/shim.c).
 //
 // Ownership: strings and byte slices returned by eval/call/compile are allocated with
 // the caller-supplied allocator and freed by the caller (delete with that allocator).
@@ -22,8 +22,8 @@ JSRuntime :: struct {}
 JSContext :: struct {}
 
 // A UTF-8 string viewed by C. ptr is not NUL-terminated for arguments; strings the
-// shim hands back come from JS_ToCStringLen and are freed with fdm_qjs_str_free.
-Fdm_Qjs_Str :: struct {
+// shim hands back come from JS_ToCStringLen and are freed with onaz_qjs_str_free.
+Onaz_Qjs_Str :: struct {
 	ptr: cstring,
 	len:  c.size_t,
 }
@@ -32,19 +32,19 @@ Fdm_Qjs_Str :: struct {
 Interrupt_Handler :: proc "c" (rt: ^JSRuntime, opaque: rawptr) -> c.int
 
 // Return codes shared with c/shim.c.
-FDM_QJS_OK :: c.int(0)
-FDM_QJS_THROWN :: c.int(1)
-FDM_QJS_OUT_OF_MEMORY :: c.int(2)
-FDM_QJS_NOT_FUNCTION :: c.int(3)
+ONAZ_QJS_OK :: c.int(0)
+ONAZ_QJS_THROWN :: c.int(1)
+ONAZ_QJS_OUT_OF_MEMORY :: c.int(2)
+ONAZ_QJS_NOT_FUNCTION :: c.int(3)
 
-// Defaults from crates/fdm-js/src/types.rs (Limits::default).
+// Default limits.
 DEFAULT_MEMORY_LIMIT :: 128 << 20
 DEFAULT_MAX_STACK :: 512 << 10
 DEFAULT_TIMEOUT_MS :: i64(2000)
 // Largest timeout that cannot overflow a Duration when converted to nanoseconds.
 MAX_TIMEOUT_MS :: i64(4_000_000_000_000)
 
-EVAL_FILENAME :: cstring("<fdm>")
+EVAL_FILENAME :: cstring("<onaz>")
 
 // Resource limits of one Engine. The zero value is valid: every zero field takes its
 // default. A negative timeout_ms disables the wall-clock limit.
@@ -146,7 +146,7 @@ on_interrupt :: proc "c" (_: ^JSRuntime, opaque: rawptr) -> c.int {
 }
 
 // Creates an engine with the given limits (zero fields take defaults).
-// Returns .Unsupported where no libfdm_qjs.a is built, .Init when QuickJS cannot
+// Returns .Unsupported where no libonaz_qjs.a is built, .Init when QuickJS cannot
 // create its runtime or context.
 @(require_results)
 engine_create :: proc(config: Config = {}, allocator := context.allocator) -> (^Engine, Js_Error) {
@@ -177,16 +177,16 @@ engine_create :: proc(config: Config = {}, allocator := context.allocator) -> (^
 	eng.allocator = allocator
 	eng.guard = guard
 	eng.timeout_ms = timeout_ms
-	rt := fdm_qjs_runtime_new(c.size_t(memory_limit), c.size_t(max_stack), on_interrupt, rawptr(guard))
+	rt := onaz_qjs_runtime_new(c.size_t(memory_limit), c.size_t(max_stack), on_interrupt, rawptr(guard))
 	if rt == nil {
 		free(guard, allocator)
 		free(eng, allocator)
 		return nil, .Init
 	}
 	eng.rt = rt
-	ctx := fdm_qjs_context_new(rt)
+	ctx := onaz_qjs_context_new(rt)
 	if ctx == nil {
-		fdm_qjs_free(rt, nil)
+		onaz_qjs_free(rt, nil)
 		free(guard, allocator)
 		free(eng, allocator)
 		return nil, .Init
@@ -203,7 +203,7 @@ engine_destroy :: proc(eng: ^Engine) {
 	}
 	allocator := eng.allocator
 	if eng.rt != nil {
-		fdm_qjs_free(eng.rt, eng.ctx)
+		onaz_qjs_free(eng.rt, eng.ctx)
 	}
 	free_owned_string(eng.last_message, allocator)
 	free_owned_string(eng.last_stack, allocator)
@@ -242,7 +242,7 @@ engine_set_timeout_ms :: proc(eng: ^Engine, timeout_ms: i64) {
 // already allocated makes the next allocations fail with .Out_Of_Memory.
 engine_set_memory_limit :: proc(eng: ^Engine, bytes: uint) {
 	if eng != nil && eng.rt != nil {
-		fdm_qjs_set_memory_limit(eng.rt, c.size_t(bytes))
+		onaz_qjs_set_memory_limit(eng.rt, c.size_t(bytes))
 	}
 }
 
@@ -295,21 +295,21 @@ engine_call :: proc(eng: ^Engine, name: string, args: []string, allocator := con
 	if has_nul(name) {
 		return "", .Invalid_Name
 	}
-	raw_args := make([]Fdm_Qjs_Str, len(args), allocator)
+	raw_args := make([]Onaz_Qjs_Str, len(args), allocator)
 	if len(raw_args) == 0 && len(args) > 0 {
 		return "", .Allocation_Failed
 	}
 	defer delete(raw_args, allocator)
 	for arg, i in args {
-		raw_args[i] = Fdm_Qjs_Str{ptr = cast(cstring)raw_data(arg), len = c.size_t(len(arg))}
+		raw_args[i] = Onaz_Qjs_Str{ptr = cast(cstring)raw_data(arg), len = c.size_t(len(arg))}
 	}
-	argv := cast([^]Fdm_Qjs_Str)rawptr(nil)
+	argv := cast([^]Onaz_Qjs_Str)rawptr(nil)
 	if len(raw_args) > 0 {
-		argv = cast([^]Fdm_Qjs_Str)&raw_args[0]
+		argv = cast([^]Onaz_Qjs_Str)&raw_args[0]
 	}
 	run_begin(eng)
-	out, msg, stack: Fdm_Qjs_Str
-	code := fdm_qjs_call(eng.ctx, cast(cstring)raw_data(name), c.size_t(len(name)), argv, c.size_t(len(raw_args)), &out, &msg, &stack)
+	out, msg, stack: Onaz_Qjs_Str
+	code := onaz_qjs_call(eng.ctx, cast(cstring)raw_data(name), c.size_t(len(name)), argv, c.size_t(len(raw_args)), &out, &msg, &stack)
 	result, err := run_finish(eng, code, out, msg, stack, allocator)
 	if err == .Not_A_Function {
 		// The shim reports the code only; surface the name like the Rust engine does.
@@ -331,9 +331,9 @@ engine_set_global_string :: proc(eng: ^Engine, name: string, value: string) -> J
 		return .Invalid_Name
 	}
 	run_begin(eng)
-	msg, stack: Fdm_Qjs_Str
-	empty: Fdm_Qjs_Str
-	code := fdm_qjs_set_global_string(eng.ctx, cast(cstring)raw_data(name), c.size_t(len(name)), cast(cstring)raw_data(value), c.size_t(len(value)), &msg, &stack)
+	msg, stack: Onaz_Qjs_Str
+	empty: Onaz_Qjs_Str
+	code := onaz_qjs_set_global_string(eng.ctx, cast(cstring)raw_data(name), c.size_t(len(name)), cast(cstring)raw_data(value), c.size_t(len(value)), &msg, &stack)
 	discarded, err := run_finish(eng, code, empty, msg, stack, eng.allocator)
 	free_owned_string(discarded, eng.allocator)
 	return err
@@ -347,9 +347,9 @@ engine_run_jobs :: proc(eng: ^Engine) -> Js_Error {
 		return .Invalid_Argument
 	}
 	run_begin(eng)
-	msg, stack: Fdm_Qjs_Str
-	empty: Fdm_Qjs_Str
-	code := fdm_qjs_run_jobs(eng.ctx, &msg, &stack)
+	msg, stack: Onaz_Qjs_Str
+	empty: Onaz_Qjs_Str
+	code := onaz_qjs_run_jobs(eng.ctx, &msg, &stack)
 	discarded, err := run_finish(eng, code, empty, msg, stack, eng.allocator)
 	free_owned_string(discarded, eng.allocator)
 	return err
@@ -358,7 +358,7 @@ engine_run_jobs :: proc(eng: ^Engine) -> Js_Error {
 // Runs QuickJS cycle collection now; also frees garbage only cycles keep alive.
 engine_gc :: proc(eng: ^Engine) {
 	if eng != nil && eng.rt != nil {
-		fdm_qjs_run_gc(eng.rt)
+		onaz_qjs_run_gc(eng.rt)
 	}
 }
 
@@ -368,7 +368,7 @@ engine_memory_usage :: proc(eng: ^Engine) -> Memory_Usage {
 		return Memory_Usage{}
 	}
 	out: [6]i64
-	fdm_qjs_memory_usage(eng.rt, &out)
+	onaz_qjs_memory_usage(eng.rt, &out)
 	return Memory_Usage{
 		allocated = nonneg(out[0]),
 		allocations = nonneg(out[1]),
@@ -396,14 +396,14 @@ engine_compile :: proc(eng: ^Engine, source: string, strip: bool, allocator := c
 	run_begin(eng)
 	buf: ^u8
 	buf_len: c.size_t
-	msg, stack: Fdm_Qjs_Str
-	empty: Fdm_Qjs_Str
-	code := fdm_qjs_compile(eng.ctx, cast(cstring)&src[0], c.size_t(len(source)), EVAL_FILENAME, c.int(1 if strip else 0), &buf, &buf_len, &msg, &stack)
+	msg, stack: Onaz_Qjs_Str
+	empty: Onaz_Qjs_Str
+	code := onaz_qjs_compile(eng.ctx, cast(cstring)&src[0], c.size_t(len(source)), EVAL_FILENAME, c.int(1 if strip else 0), &buf, &buf_len, &msg, &stack)
 	discarded, err := run_finish(eng, code, empty, msg, stack, eng.allocator)
 	free_owned_string(discarded, eng.allocator)
 	if err != .None {
 		if buf != nil {
-			fdm_qjs_buf_free(eng.ctx, buf)
+			onaz_qjs_buf_free(eng.ctx, buf)
 		}
 		return nil, err
 	}
@@ -412,13 +412,13 @@ engine_compile :: proc(eng: ^Engine, source: string, strip: bool, allocator := c
 	}
 	out := make([]u8, int(buf_len), allocator)
 	if buf_len > 0 && out == nil {
-		fdm_qjs_buf_free(eng.ctx, buf)
+		onaz_qjs_buf_free(eng.ctx, buf)
 		return nil, .Allocation_Failed
 	}
 	if buf_len > 0 {
 		copy(out, (cast([^]u8)buf)[:int(buf_len)])
 	}
-	fdm_qjs_buf_free(eng.ctx, buf)
+	onaz_qjs_buf_free(eng.ctx, buf)
 	return out, .None
 }
 
@@ -430,8 +430,8 @@ engine_eval_bytecode :: proc(eng: ^Engine, bytecode: []u8, allocator := context.
 		return "", .Invalid_Argument
 	}
 	run_begin(eng)
-	out, msg, stack: Fdm_Qjs_Str
-	code := fdm_qjs_eval_bytecode(eng.ctx, cast([^]u8)empty_ptr(bytecode), c.size_t(len(bytecode)), &out, &msg, &stack)
+	out, msg, stack: Onaz_Qjs_Str
+	code := onaz_qjs_eval_bytecode(eng.ctx, cast([^]u8)empty_ptr(bytecode), c.size_t(len(bytecode)), &out, &msg, &stack)
 	return run_finish(eng, code, out, msg, stack, allocator)
 }
 
@@ -445,8 +445,8 @@ eval_ptr :: proc(eng: ^Engine, ptr: cstring, len: int, allocator: mem.Allocator)
 	}
 	defer delete(src, allocator)
 	run_begin(eng)
-	out, msg, stack: Fdm_Qjs_Str
-	code := fdm_qjs_eval(eng.ctx, cast(cstring)&src[0], c.size_t(len), EVAL_FILENAME, &out, &msg, &stack)
+	out, msg, stack: Onaz_Qjs_Str
+	code := onaz_qjs_eval(eng.ctx, cast(cstring)&src[0], c.size_t(len), EVAL_FILENAME, &out, &msg, &stack)
 	return run_finish(eng, code, out, msg, stack, allocator)
 }
 
@@ -494,13 +494,13 @@ run_begin :: proc(eng: ^Engine) {
 		timeout_ms := min(eng.timeout_ms, MAX_TIMEOUT_MS)
 		guard.deadline = time.tick_add(time.tick_now(), time.Duration(timeout_ms) * time.Millisecond)
 	}
-	fdm_qjs_update_stack_top(eng.rt)
+	onaz_qjs_update_stack_top(eng.rt)
 }
 
 // Takes the script result: copies every C string out, then frees each C string once.
 // Message/stack land in the engine (engine allocator); the result uses `allocator`.
 @(require_results)
-run_finish :: proc(eng: ^Engine, code: c.int, out: Fdm_Qjs_Str, msg: Fdm_Qjs_Str, stack: Fdm_Qjs_Str, allocator: mem.Allocator) -> (string, Js_Error) {
+run_finish :: proc(eng: ^Engine, code: c.int, out: Onaz_Qjs_Str, msg: Onaz_Qjs_Str, stack: Onaz_Qjs_Str, allocator: mem.Allocator) -> (string, Js_Error) {
 	guard := eng.guard
 	stopped := guard.stopped
 	guard.has_deadline = false
@@ -509,7 +509,7 @@ run_finish :: proc(eng: ^Engine, code: c.int, out: Fdm_Qjs_Str, msg: Fdm_Qjs_Str
 	eng.last_message = take_qjs_string(eng, msg, eng.allocator)
 	eng.last_stack = take_qjs_string(eng, stack, eng.allocator)
 	switch code {
-	case FDM_QJS_OK:
+	case ONAZ_QJS_OK:
 		clear_last_errors(eng)
 		return result, .None
 	case:
@@ -520,9 +520,9 @@ run_finish :: proc(eng: ^Engine, code: c.int, out: Fdm_Qjs_Str, msg: Fdm_Qjs_Str
 			return result, .Cancelled
 		}
 		switch code {
-		case FDM_QJS_OUT_OF_MEMORY:
+		case ONAZ_QJS_OUT_OF_MEMORY:
 			return result, .Out_Of_Memory
-		case FDM_QJS_NOT_FUNCTION:
+		case ONAZ_QJS_NOT_FUNCTION:
 			return result, .Not_A_Function
 		case:
 			if len(eng.last_message) == 0 && stopped == .None {
@@ -537,7 +537,7 @@ run_finish :: proc(eng: ^Engine, code: c.int, out: Fdm_Qjs_Str, msg: Fdm_Qjs_Str
 }
 
 // Copies one shim string and frees the C buffer. Empty when the shim gave none.
-take_qjs_string :: proc(eng: ^Engine, s: Fdm_Qjs_Str, allocator: mem.Allocator) -> string {
+take_qjs_string :: proc(eng: ^Engine, s: Onaz_Qjs_Str, allocator: mem.Allocator) -> string {
 	if s.ptr == nil {
 		return ""
 	}
@@ -545,13 +545,13 @@ take_qjs_string :: proc(eng: ^Engine, s: Fdm_Qjs_Str, allocator: mem.Allocator) 
 	if s.len > 0 {
 		bytes := (cast([^]u8)s.ptr)[:int(s.len)]
 		// QuickJS encodes lone surrogates as WTF-8; replace invalid UTF-8 with U+FFFD
-		// here, matching Rust String::from_utf8_lossy in crates/fdm-js.
+		// here (invalid bytes become U+FFFD, a lossy conversion).
 		text, ok := clone_lossy_utf8(bytes, allocator)
 		if ok {
 			cloned = text
 		}
 	}
-	fdm_qjs_str_free(eng.ctx, s.ptr)
+	onaz_qjs_str_free(eng.ctx, s.ptr)
 	return cloned
 }
 

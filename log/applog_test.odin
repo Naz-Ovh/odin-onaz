@@ -7,7 +7,7 @@ import "core:strings"
 import "core:testing"
 
 test_dir :: proc(t: ^testing.T, name: string) -> (dir: string, ok: bool) {
-	raw := fmt.tprintf("/tmp/fdm-applog-%d-%s", os.get_pid(), name)
+	raw := fmt.tprintf("/tmp/onaz-applog-%d-%s", os.get_pid(), name)
 	_ = os.remove_all(raw)
 	if merr := os.make_directory_all(raw); merr != nil {
 		testing.expect(t, false, "make test dir")
@@ -37,10 +37,13 @@ read_log :: proc(t: ^testing.T, dir: string, name: string) -> string {
 
 // The caller assigns context.logger = logger itself: context is
 // passed by value, so an assignment here would not reach the test.
+// install_test_logger passes the legacy host-app values (file
+// fdm.log, label service, env var FDM_LOG) as caller options, so
+// the legacy tests keep their exact file, label and env gate.
 install_test_logger :: proc(t: ^testing.T, dir: string) -> (logger: log.Logger, state: ^Data, ok: bool) {
 	st: ^Data
 	iok: bool
-	logger, st, iok = install(dir, .Service, false, context.allocator)
+	logger, st, iok = install_with_options(dir, false, Options{file_name = "fdm.log", process_label = "service", env_var = "FDM_LOG"}, context.allocator)
 	if !testing.expect(t, iok, "install logger") {
 		return {}, nil, false
 	}
@@ -66,7 +69,7 @@ test_install_writes_lines :: proc(t: ^testing.T) {
 	write_exit(state, 0)
 	// The second log message carries a newline on purpose: the whole
 	// file must still hold exactly four physical lines.
-	text := read_log(t, dir, LOG_NAME)
+	text := read_log(t, dir, "fdm.log")
 	testing.expect(t, strings.contains(text, "=== start service pid="), "start line")
 	testing.expect(t, strings.contains(text, "args="), "start args")
 	testing.expect(t, strings.contains(text, "hello file=a.bin size=42"), "info line")
@@ -94,7 +97,7 @@ test_debug_only_with_env :: proc(t: ^testing.T) {
 	log.debugf("hidden debug")
 	log.infof("shown info")
 	destroy(state)
-	text := read_log(t, dir, LOG_NAME)
+	text := read_log(t, dir, "fdm.log")
 	testing.expect(t, !strings.contains(text, "hidden debug"), "debug suppressed without env")
 	testing.expect(t, strings.contains(text, "shown info"), "info shown")
 	_ = os.set_env("FDM_LOG", "debug")
@@ -106,7 +109,7 @@ test_debug_only_with_env :: proc(t: ^testing.T) {
 	}
 	defer destroy(state2)
 	log.debugf("visible debug")
-	text2 := read_log(t, dir, LOG_NAME)
+	text2 := read_log(t, dir, "fdm.log")
 	testing.expect(t, strings.contains(text2, "visible debug"), "debug shown with env")
 }
 
@@ -127,8 +130,8 @@ test_rotation :: proc(t: ^testing.T) {
 	for n in 0 ..< 8 {
 		log.infof("rotation filler line number %d with some padding text", n)
 	}
-	rotated := read_log(t, dir, LOG_NAME_1)
-	current := read_log(t, dir, LOG_NAME)
+	rotated := read_log(t, dir, "fdm.log.1")
+	current := read_log(t, dir, "fdm.log")
 	testing.expect(t, len(rotated) > 0, "rotated file exists")
 	testing.expect(t, len(current) > 0, "current file exists after rotation")
 	testing.expect(t, !strings.contains(current, "number 0"), "old lines moved to rotated file")
@@ -150,9 +153,9 @@ test_survives_external_rename :: proc(t: ^testing.T) {
 	log.infof("before rename")
 	// Another process rotating under us: same rename, then our next
 	// line must open the fresh path instead of the renamed file.
-	_ = os.rename(log_path(state), fmt.tprintf("%s/logs/%s", dir, LOG_NAME_1))
+	_ = os.rename(log_path(state), fmt.tprintf("%s/logs/%s", dir, "fdm.log.1"))
 	log.infof("after rename")
-	current := read_log(t, dir, LOG_NAME)
+	current := read_log(t, dir, "fdm.log")
 	testing.expect(t, strings.contains(current, "after rename"), "line after external rename")
 	testing.expect(t, !strings.contains(current, "before rename"), "renamed line not in new file")
 }
@@ -189,7 +192,7 @@ test_component_of :: proc(t: ^testing.T) {
 install_options_logger :: proc(t: ^testing.T, dir: string, options: Options) -> (logger: log.Logger, state: ^Data, ok: bool) {
 	st: ^Data
 	iok: bool
-	logger, st, iok = install_with_options(dir, .Service, false, options, context.allocator)
+	logger, st, iok = install_with_options(dir, false, options, context.allocator)
 	if !testing.expect(t, iok, "install_with_options logger") {
 		return {}, nil, false
 	}
@@ -251,7 +254,8 @@ test_install_with_options_custom :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(text, "=== exit worker pid="), "custom exit line")
 	testing.expect(t, strings.contains(text, "code=3"), "custom exit code")
 	testing.expect(t, strings.contains(text, "custom debug visible"), "explicit Debug without env")
-	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/fdm.log", dir)), "default file not created")
+	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/app.log", dir)), "default file not created")
+	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/fdm.log", dir)), "no app-specific file created")
 	state.max_bytes = 300
 	for n in 0 ..< 8 {
 		log.infof("rotation filler line number %d with some padding text", n)
@@ -281,15 +285,15 @@ test_install_with_options_level_independent :: proc(t: ^testing.T) {
 	log.debugf("env debug must stay hidden")
 	log.infof("explicit info shown")
 	destroy(state)
-	text := read_log(t, dir, LOG_NAME)
-	testing.expect(t, !strings.contains(text, "env debug must stay hidden"), "FDM_LOG ignored by install_with_options")
+	text := read_log(t, dir, "app.log")
+	testing.expect(t, !strings.contains(text, "env debug must stay hidden"), "empty env_var: FDM_LOG not read")
 	testing.expect(t, strings.contains(text, "explicit info shown"), "explicit Info shown")
 	dir2, dok2 := test_dir(t, "lvl-default")
 	if !dok2 {
 		return
 	}
 	defer test_cleanup(dir2)
-	logger2, state2, iok2 := install_with_options(dir2, .Ui, false, {}, context.allocator)
+	logger2, state2, iok2 := install_with_options(dir2, false, {}, context.allocator)
 	context.logger = logger2
 	testing.expect(t, iok2, "zero Options installs")
 	if !iok2 {
@@ -298,9 +302,9 @@ test_install_with_options_level_independent :: proc(t: ^testing.T) {
 	defer destroy(state2)
 	log.debugf("zero options debug hidden")
 	log.infof("zero options info shown")
-	text2 := read_log(t, dir2, LOG_NAME)
+	text2 := read_log(t, dir2, "app.log")
 	testing.expect(t, !strings.contains(text2, "zero options debug hidden"), "zero Options defaults to Info, not env")
-	testing.expect(t, strings.contains(text2, "ui["), "zero Options uses Process label")
+	testing.expect(t, strings.contains(text2, "app["), "zero Options uses DEFAULT_LABEL")
 }
 
 @(test)
@@ -312,7 +316,7 @@ test_install_with_options_invalid_fails_clean :: proc(t: ^testing.T) {
 	defer test_cleanup(dir)
 	bad_names := [?]string{"../evil.log", "a/b.log", "a\\b.log", "..", "a\x00b.log", "bad:name.log", "CON.log", "nul.log", "com\xc2\xb9.log"}
 	for name in bad_names {
-		_, st, ok := install_with_options(dir, .Service, false, Options{file_name = name}, context.allocator)
+		_, st, ok := install_with_options(dir, false, Options{file_name = name}, context.allocator)
 		testing.expect(t, !ok && st == nil, "invalid file name rejected")
 		if st != nil {
 			destroy(st)
@@ -320,14 +324,25 @@ test_install_with_options_invalid_fails_clean :: proc(t: ^testing.T) {
 	}
 	bad_labels := [?]string{"a\nb", "a[b]", "a\x00b", "a/b"}
 	for label in bad_labels {
-		_, st, ok := install_with_options(dir, .Service, false, Options{process_label = label}, context.allocator)
+		_, st, ok := install_with_options(dir, false, Options{process_label = label}, context.allocator)
 		testing.expect(t, !ok && st == nil, "invalid label rejected")
 		if st != nil {
 			destroy(st)
 		}
 	}
+	bad_env_vars := [?]string{"BAD=NAME", "A B", "a\x00b", "a\nb"}
+	for name in bad_env_vars {
+		_, st, ok := install_with_options(dir, false, Options{env_var = name}, context.allocator)
+		testing.expect(t, !ok && st == nil, "invalid env var name rejected")
+		if st != nil {
+			destroy(st)
+		}
+	}
+	testing.expect(t, valid_env_var_name("FDM_LOG"), "valid env var name")
+	testing.expect(t, valid_env_var_name("MYAPP_LOG"), "valid env var name")
+	testing.expect(t, !valid_env_var_name(""), "empty name is not an explicit env var")
 	testing.expect(t, !os.exists(fmt.tprintf("%s/evil.log", dir)), "traversal target not created")
-	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/fdm.log", dir)), "no log file from rejected installs")
+	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/app.log", dir)), "no log file from rejected installs")
 }
 
 @(test)
@@ -347,7 +362,7 @@ test_custom_label_is_cloned :: proc(t: ^testing.T) {
 		label_buf[i] = word[i]
 	}
 	_ = os.unset_env("FDM_LOG")
-	logger, state, iok := install_with_options(dir, .Service, false, Options{file_name = "owned.log", process_label = string(label_buf)}, context.allocator)
+	logger, state, iok := install_with_options(dir, false, Options{file_name = "owned.log", process_label = string(label_buf)}, context.allocator)
 	context.logger = logger
 	if !iok {
 		return
@@ -448,8 +463,116 @@ test_join_owned_suffix_paths_preserved :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(got), len(c.want))
 		delete(got, context.allocator)
 	}
-	joined, jerr := join_owned("data/logs", "fdm.log", context.allocator)
+	joined, jerr := join_owned("data/logs", "app.log", context.allocator)
 	testing.expect(t, jerr == nil, "join_owned succeeds")
-	testing.expect_value(t, joined, "data/logs/fdm.log")
+	testing.expect_value(t, joined, "data/logs/app.log")
 	delete(joined, context.allocator)
+}
+
+@(test)
+test_default_options_no_fdm_name :: proc(t: ^testing.T) {
+	dir, dok := test_dir(t, "default")
+	if !dok {
+		return
+	}
+	defer test_cleanup(dir)
+	_ = os.set_env("FDM_LOG", "debug")
+	defer _ = os.unset_env("FDM_LOG")
+	logger, state, iok := install_with_options(dir, false, {}, context.allocator)
+	context.logger = logger
+	testing.expect(t, iok, "zero Options installs")
+	if !iok {
+		return
+	}
+	defer destroy(state)
+	testing.expect_value(t, log_path(state), fmt.tprintf("%s/logs/%s", dir, DEFAULT_FILE_NAME))
+	testing.expect(t, !strings.contains(log_path(state), "fdm"), "default path has no app-specific name")
+	testing.expect_value(t, state_label(state), DEFAULT_LABEL)
+	log.debugf("default debug hidden")
+	log.infof("default info shown")
+	text := read_log(t, dir, DEFAULT_FILE_NAME)
+	testing.expect(t, !strings.contains(text, "default debug hidden"), "zero Options ignores env, stays Info")
+	testing.expect(t, strings.contains(text, "default info shown"), "zero Options info shown")
+	testing.expect(t, strings.contains(text, "app["), "zero Options uses default label")
+	testing.expect(t, !os.exists(fmt.tprintf("%s/logs/fdm.log", dir)), "no legacy file created by default")
+}
+
+@(test)
+test_fdm_options_reproduce_old_names :: proc(t: ^testing.T) {
+	dir, dok := test_dir(t, "fdm-options")
+	if !dok {
+		return
+	}
+	defer test_cleanup(dir)
+	options := Options{file_name = "fdm.log", process_label = "service", env_var = "FDM_LOG"}
+	logger, state, iok := install_with_options(dir, false, options, context.allocator)
+	context.logger = logger
+	testing.expect(t, iok, "legacy-name options install")
+	if !iok {
+		return
+	}
+	defer destroy(state)
+	testing.expect_value(t, log_path(state), fmt.tprintf("%s/logs/fdm.log", dir))
+	testing.expect_value(t, state_label(state), "service")
+	log.infof("legacy options info line")
+	text := read_log(t, dir, "fdm.log")
+	testing.expect(t, strings.contains(text, "legacy options info line"), "legacy file gets the line")
+	testing.expect(t, strings.contains(text, "service["), "legacy label tag")
+	state.max_bytes = 300
+	for n in 0 ..< 8 {
+		log.infof("legacy rotation filler line number %d with padding", n)
+	}
+	rotated := read_log(t, dir, "fdm.log.1")
+	current := read_log(t, dir, "fdm.log")
+	testing.expect(t, len(rotated) > 0, "rotated legacy file exists")
+	testing.expect(t, strings.contains(rotated, "legacy rotation filler"), "old lines in legacy rotated file")
+	testing.expect(t, len(current) > 0 && !strings.contains(current, "number 0"), "current legacy file after rotation")
+}
+
+@(test)
+test_caller_env_var_name :: proc(t: ^testing.T) {
+	dir, dok := test_dir(t, "caller-env")
+	if !dok {
+		return
+	}
+	defer test_cleanup(dir)
+	_ = os.unset_env("MYAPP_LOG")
+	_ = os.set_env("FDM_LOG", "debug")
+	defer _ = os.unset_env("FDM_LOG")
+	defer _ = os.unset_env("MYAPP_LOG")
+	options := Options{file_name = "myapp.log", process_label = "worker", env_var = "MYAPP_LOG"}
+	logger, state, iok := install_with_options(dir, false, options, context.allocator)
+	context.logger = logger
+	testing.expect(t, iok, "caller env options install")
+	if !iok {
+		return
+	}
+	log.debugf("caller env debug hidden")
+	log.infof("caller env info shown")
+	destroy(state)
+	text := read_log(t, dir, "myapp.log")
+	testing.expect(t, !strings.contains(text, "caller env debug hidden"), "FDM_LOG ignored when env_var names another variable")
+	testing.expect(t, strings.contains(text, "caller env info shown"), "info shown without caller env")
+	_ = os.set_env("MYAPP_LOG", "debug")
+	logger2, state2, iok2 := install_with_options(dir, false, options, context.allocator)
+	context.logger = logger2
+	testing.expect(t, iok2, "caller env debug install")
+	if !iok2 {
+		return
+	}
+	log.debugf("caller env debug visible")
+	destroy(state2)
+	text2 := read_log(t, dir, "myapp.log")
+	testing.expect(t, strings.contains(text2, "caller env debug visible"), "caller env debug enables Debug")
+	explicit := Options{file_name = "myapp.log", process_label = "worker", env_var = "MYAPP_LOG", lowest_level = .Info, has_lowest_level = true}
+	logger3, state3, iok3 := install_with_options(dir, false, explicit, context.allocator)
+	context.logger = logger3
+	testing.expect(t, iok3, "explicit level install")
+	if !iok3 {
+		return
+	}
+	log.debugf("explicit info hides env debug")
+	destroy(state3)
+	text3 := read_log(t, dir, "myapp.log")
+	testing.expect(t, !strings.contains(text3, "explicit info hides env debug"), "explicit level wins over env var")
 }

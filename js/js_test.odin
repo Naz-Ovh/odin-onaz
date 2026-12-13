@@ -6,7 +6,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-// Ported from crates/fdm-js/src/tests.rs. Every returned string/slice is freed here; the
+// Every returned string/slice is freed here; the
 // engine frees its last-error copies on the next run and on destroy, so a passing run
 // under ODIN_TEST_FAIL_ON_BAD_MEMORY means zero leaked Odin memory.
 
