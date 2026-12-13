@@ -1,1 +1,6 @@
 /js/lib/
+
+# playground launcher build output
+/onaz-playground
+/onaz-playground.exe
+/.playground-build/

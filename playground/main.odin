@@ -1,0 +1,210 @@
+// Onaz playground launcher: a standalone executable that drives the
+// inspector component browser through the playground host window,
+// with real fonts bridged from onaz:text into onaz:ui.Text_Iface.
+//
+// Window contract (see host package): open once, request a frame
+// after open and on every input, then for each Frame event call
+// begin once, draw the inspector into the returned canvas at canvas
+// pixels, present, and finally ack the inspector with the present
+// result. Any failure aborts the loop (window closed by defer);
+// there is no polling and no idle spin. The temp allocator is reset
+// after every event batch.
+package main
+
+import "core:fmt"
+import "core:os"
+import "onaz:canvas"
+import host "onaz:playground/host"
+import inspector "onaz:playground/inspector"
+
+// Window title and size for the interactive playground.
+WINDOW_TITLE :: "Onaz Playground"
+WINDOW_WIDTH :: 760
+WINDOW_HEIGHT :: 480
+
+main :: proc() {
+	code := run(os.args[1:])
+	if code != 0 {
+		os.exit(code)
+	}
+}
+
+// run executes one parsed invocation and returns the exit code:
+// 0 ok/help/list, 1 runtime failure, 2 usage error.
+run :: proc(args: []string) -> int {
+	opts, perr, bad := parse_args(args)
+	if perr != .None {
+		print_parse_error(perr, bad)
+		return 2
+	}
+	if opts.help {
+		fmt.print(HELP_TEXT)
+		return 0
+	}
+	if opts.list {
+		fmt.print(COMPONENT_LIST_TEXT)
+		return 0
+	}
+	// The inspector is the contract authority for component names;
+	// re-check here so a stale CLI table can never open a bad window.
+	if !inspector.valid_component(opts.component) {
+		fmt.eprintfln("onaz-playground: unknown component %q", opts.component)
+		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
+		return 2
+	}
+	if opts.want_snapshot {
+		return run_snapshot(opts)
+	}
+	return run_window(opts)
+}
+
+// print_parse_error reports a parse failure with the valid names.
+print_parse_error :: proc(err: Parse_Error, bad: string) {
+	switch err {
+	case .None:
+	case .Missing_Snapshot_Path:
+		fmt.eprintfln("onaz-playground: --snapshot needs a path")
+	case .Empty_Snapshot_Path:
+		fmt.eprintfln("onaz-playground: --snapshot path must not be empty")
+	case .Duplicate_Snapshot:
+		fmt.eprintfln("onaz-playground: --snapshot given twice (%s)", bad)
+	case .Unknown_Flag:
+		fmt.eprintfln("onaz-playground: unknown option %s", bad)
+	case .Unknown_Component:
+		fmt.eprintfln("onaz-playground: unknown component %q", bad)
+		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
+	case .Duplicate_Component:
+		fmt.eprintfln("onaz-playground: component given twice (%s)", bad)
+		fmt.eprint("components: button (default), checkbox, text-field, progress, label, scroll, row, column\n")
+	}
+	fmt.eprint("try: onaz-playground --help\n")
+}
+
+// load_bridge_or_report loads the text engines, reporting failures
+// (including the unsupported-platform stub) as one clear line.
+load_bridge_or_report :: proc(bridge: ^Text_Bridge) -> bool {
+	err := load_text_bridge(bridge)
+	if err != nil {
+		fmt.eprintfln("onaz-playground: text engine unavailable (%v); Linux Wayland is supported first", err)
+		return false
+	}
+	return true
+}
+
+// run_window opens the host window and pumps input/frame events
+// until quit. Errors abort immediately; the window is closed by
+// defer on every path out.
+run_window :: proc(opts: Options) -> int {
+	bridge: Text_Bridge
+	if !load_bridge_or_report(&bridge) {
+		return 1
+	}
+	defer unload_text_bridge(&bridge)
+
+	h: host.Host
+	if !host.open(&h, WINDOW_TITLE, WINDOW_WIDTH, WINDOW_HEIGHT) {
+		fmt.eprintfln("onaz-playground: could not open window (host unavailable on this platform?)")
+		return 1
+	}
+	defer host.close(&h)
+
+	state: inspector.State
+	if !inspector.init(&state, text_iface(&bridge), opts.component) {
+		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
+		return 1
+	}
+
+	// First frame after open; later frames follow input or an
+	// inspector draw that asks for another frame (again).
+	host.request_frame(&h)
+	for {
+		ev, ok := host.next(&h)
+		if !ok {
+			fmt.eprintfln("onaz-playground: host event stream failed")
+			return 1
+		}
+		switch ev.kind {
+		case .Quit:
+			free_all(context.temp_allocator)
+			return 0
+		case .Input:
+			if !inspector.input(&state, ev.input) {
+				fmt.eprintfln("onaz-playground: inspector input failed")
+				free_all(context.temp_allocator)
+				return 1
+			}
+			host.request_frame(&h)
+		case .Frame:
+			c, bok := host.begin(&h)
+			if !bok {
+				fmt.eprintfln("onaz-playground: host begin failed")
+				free_all(context.temp_allocator)
+				return 1
+			}
+			again, dok := inspector.draw(&state, c)
+			if !dok {
+				fmt.eprintfln("onaz-playground: inspector draw failed")
+				free_all(context.temp_allocator)
+				return 1
+			}
+			presented := host.present(&h)
+			// Ack after every successful draw, even when present
+			// failed, so the inspector settles its painted frame.
+			inspector.ack(&state, presented)
+			free_all(context.temp_allocator)
+			if !presented {
+				fmt.eprintfln("onaz-playground: host present failed")
+				return 1
+			}
+			// Committed close click: exit cleanly now that the
+			// frame that carries it has been presented and acked.
+			if inspector.should_close(&state) {
+				free_all(context.temp_allocator)
+				return 0
+			}
+			if again {
+				host.request_frame(&h)
+			}
+			continue
+		}
+		free_all(context.temp_allocator)
+	}
+}
+
+// run_snapshot renders exactly one inspector frame into an offscreen
+// canvas with the real text engines and writes it to the caller's
+// path (PPM, or BMP for .bmp paths). No window is opened, so this
+// path works headless and is byte-for-byte reproducible.
+run_snapshot :: proc(opts: Options) -> int {
+	bridge: Text_Bridge
+	if !load_bridge_or_report(&bridge) {
+		return 1
+	}
+	defer unload_text_bridge(&bridge)
+
+	state: inspector.State
+	if !inspector.init(&state, text_iface(&bridge), opts.component) {
+		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
+		return 1
+	}
+
+	pixels := make([]u32, WINDOW_WIDTH * WINDOW_HEIGHT, context.allocator)
+	defer delete(pixels)
+	surface := canvas.canvas_make(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
+	_, dok := inspector.draw(&state, surface)
+	if !dok {
+		fmt.eprintfln("onaz-playground: inspector draw failed")
+		free_all(context.temp_allocator)
+		return 1
+	}
+	// The snapshot buffer itself was presented by writing it out.
+	inspector.ack(&state, true)
+	free_all(context.temp_allocator)
+
+	if werr := write_snapshot(opts.snapshot_path, pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH); werr != nil {
+		fmt.eprintfln("onaz-playground: write snapshot %s: %v", opts.snapshot_path, werr)
+		return 1
+	}
+	fmt.printf("onaz-playground: wrote %s (%dx%d)\n", opts.snapshot_path, WINDOW_WIDTH, WINDOW_HEIGHT)
+	return 0
+}

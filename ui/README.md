@@ -3,8 +3,8 @@
 Portable immediate-style widget core over a retained tree: caller-owned
 storage, staged/committed frames with rollback, one hit-test, focus and
 layout, painting into a caller-supplied `onaz:canvas.Canvas`. No OS
-code, no windows, no task pool, no FDM types. A host (native later,
-WASM later) feeds the events defined here and presents the pixels.
+code, no windows, no task pool, no FDM types. The [native playground](../playground/README.md) shows how a host
+feeds the events defined here and presents the pixels.
 Design contract: `docs/onaz/ui-core.md` in the FDM repo; this README is
 the package-level summary.
 

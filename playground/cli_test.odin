@@ -1,0 +1,72 @@
+package main
+
+import "core:testing"
+
+@(test)
+test_parse_no_args_defaults_button :: proc(t: ^testing.T) {
+	opts, err, _ := parse_args(nil)
+	testing.expect(t, err == .None)
+	testing.expect(t, opts.component == "button")
+	testing.expect(t, !opts.want_snapshot)
+	testing.expect(t, !opts.help && !opts.list)
+}
+
+@(test)
+test_parse_every_component :: proc(t: ^testing.T) {
+	for name in COMPONENTS {
+		opts, err, _ := parse_args([]string{name})
+		testing.expect(t, err == .None, name)
+		testing.expect(t, opts.component == name, name)
+	}
+}
+
+@(test)
+test_parse_unknown_component_refused :: proc(t: ^testing.T) {
+	_, err, bad := parse_args([]string{"bogus"})
+	testing.expect(t, err == .Unknown_Component)
+	testing.expect(t, bad == "bogus")
+	testing.expect(t, !is_valid_component_name("bogus"))
+	testing.expect(t, is_valid_component_name("button"))
+}
+
+@(test)
+test_parse_snapshot_forms :: proc(t: ^testing.T) {
+	a, ea, _ := parse_args([]string{"--snapshot", "/tmp/a.ppm", "label"})
+	testing.expect(t, ea == .None)
+	testing.expect(t, a.want_snapshot && a.snapshot_path == "/tmp/a.ppm")
+	testing.expect(t, a.component == "label")
+	b, eb, _ := parse_args([]string{"checkbox", "--snapshot=/tmp/b.bmp"})
+	testing.expect(t, eb == .None)
+	testing.expect(t, b.want_snapshot && b.snapshot_path == "/tmp/b.bmp")
+	testing.expect(t, b.component == "checkbox")
+	c, ec, _ := parse_args([]string{"--snapshot", "/tmp/c.ppm"})
+	testing.expect(t, ec == .None && c.component == "button")
+}
+
+@(test)
+test_parse_snapshot_errors :: proc(t: ^testing.T) {
+	_, e1, _ := parse_args([]string{"--snapshot"})
+	testing.expect(t, e1 == .Missing_Snapshot_Path)
+	_, e2, _ := parse_args([]string{"--snapshot="})
+	testing.expect(t, e2 == .Empty_Snapshot_Path)
+	_, e3, _ := parse_args([]string{"--snapshot", ""})
+	testing.expect(t, e3 == .Empty_Snapshot_Path)
+	_, e4, _ := parse_args([]string{"--snapshot", "/tmp/a.ppm", "--snapshot=/tmp/b.ppm"})
+	testing.expect(t, e4 == .Duplicate_Snapshot)
+}
+
+@(test)
+test_parse_flags_and_duplicates :: proc(t: ^testing.T) {
+	h, eh, _ := parse_args([]string{"--help"})
+	testing.expect(t, eh == .None && h.help)
+	h2, eh2, _ := parse_args([]string{"-h"})
+	testing.expect(t, eh2 == .None && h2.help)
+	l, el, _ := parse_args([]string{"list"})
+	testing.expect(t, el == .None && l.list)
+	_, ef, bad := parse_args([]string{"--bogus"})
+	testing.expect(t, ef == .Unknown_Flag && bad == "--bogus")
+	_, ed, _ := parse_args([]string{"button", "label"})
+	testing.expect(t, ed == .Duplicate_Component)
+	d, edd, _ := parse_args([]string{"--", "text-field"})
+	testing.expect(t, edd == .None && d.component == "text-field")
+}

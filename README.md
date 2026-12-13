@@ -4,6 +4,21 @@ This directory is the root of the `onaz` Odin collection. Use it in place
 or copy it into another project. Keep the directory structure so sibling
 imports resolve. The application chooses the packages it uses.
 
+## Try the native UI
+
+From this directory on a Linux Wayland desktop, run:
+
+```sh
+just playground
+just playground text-field
+just playground --list
+```
+
+The [playground](playground/README.md) uses the same widgets as an app.
+Change properties, try Tab and Space, switch between light and dark,
+then reset the example. The window host is separate from the library:
+applications using `onaz:ui` do not import the inspector.
+
 ## Use from another project
 
 Save this as `main.odin` in an empty directory.

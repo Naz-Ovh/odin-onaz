@@ -1,0 +1,77 @@
+# Onaz playground launcher (packages/onaz/playground).
+# Run from packages/onaz:  just playground [component]
+# and:  just playground --snapshot /tmp/shot.ppm button
+# Only -collection:onaz=. is used; nothing from the FDM root.
+#
+# just check / just test scope (exact, deliberately narrow):
+#   check: playground, playground/host, playground/inspector,
+#          canvas, ui, ui/theme, text
+#   test:  playground, playground/host, playground/inspector,
+#          canvas, ui, ui/theme, text (each in its own directory)
+# Host-internal packages (platform, wayland, xkb) are type-checked
+# transitively through playground/host, but their own test suites
+# are not run here; the FDM root gate covers every package.
+
+# PowerShell 7.4+ required on Windows: -CommandWithArgs is what
+# makes just positional arguments reach recipes at all (upstream
+# just docs); plain -Command does not deliver them to $args.
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-CommandWithArgs"]
+
+exe_suffix := if os() == "windows" { ".exe" } else { "" }
+bin := "onaz-playground" + exe_suffix
+vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
+
+# List recipes
+default:
+    @just --list --unsorted
+
+# [positional-arguments] forwards argv literally as $@ (Unix).
+# On Windows, -CommandWithArgs puts the recipe name plus args in
+# $args, so the recipe below drops $args[0] and splats the rest:
+# elements are data, never evaluated as code, on both shells.
+# (Embedded double quotes cannot occur in Windows file names.)
+# Build and run the playground (default component: button)
+[linux]
+[positional-arguments]
+playground *args: build-playground
+    ./{{ bin }} "$@"
+
+[macos]
+[positional-arguments]
+playground *args: build-playground
+    ./{{ bin }} "$@"
+
+[windows]
+[positional-arguments]
+playground *args: build-playground
+    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; ./{{ bin }} @pgArgs
+
+# Build the playground executable into packages/onaz/
+build-playground:
+    odin build playground -collection:onaz=. -thread-count:6 -out:{{ bin }}
+
+# Type-check the playground and its named libraries (host OS only)
+check:
+    odin check playground -collection:onaz=. {{ vet }}
+    odin check playground/host -collection:onaz=. -no-entry-point {{ vet }}
+    odin check playground/inspector -collection:onaz=. -no-entry-point {{ vet }}
+    odin check canvas -collection:onaz=. -no-entry-point {{ vet }}
+    odin check ui -collection:onaz=. -no-entry-point {{ vet }}
+    odin check ui/theme -collection:onaz=. -no-entry-point {{ vet }}
+    odin check text -collection:onaz=. -no-entry-point {{ vet }}
+
+# Type-check the playground for Linux, Windows and macOS
+check-cross:
+    odin check playground -collection:onaz=. -target:linux_amd64 {{ vet }}
+    odin check playground -collection:onaz=. -target:windows_amd64 {{ vet }}
+    odin check playground -collection:onaz=. -target:darwin_amd64 {{ vet }}
+
+# Run the launcher tests plus the named library tests
+test:
+    cd playground && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd playground/host && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd playground/inspector && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd canvas && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd ui && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd ui/theme && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd text && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
