@@ -193,6 +193,14 @@ comp_hint :: proc(c: Component) -> string {
 		return "Pick a row, sort a header, drag a divider. Disabled below."
 	case .Dialog:
 		return "Open it. Toggle modal, backdrop, danger and close below."
+	case .Spinner:
+		return "Pick an animation. Toggle size and label below."
+	case .File_Picker:
+		return "Browse, clear, or simulate a drop below."
+	case .Text_Area:
+		return "Click and type multiple lines. Toggles below."
+	case .Color_Picker:
+		return "Drag the picker. Toggle alpha, swatches, disabled below."
 	}
 	return ""
 }
@@ -318,12 +326,12 @@ build_main :: proc(s: ^State) {
 	// Preview grows only for the scroll specimen (bounded viewport);
 	// compact specimens size to content so Properties sit directly
 	// under the preview, with the surplus below Properties.
-	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table else 0
+	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker else 0
 	w_open_col(s, "preview", {gap = 8, pad = 12, grow = preview_grow})
 	build_specimen(s)
 	w_close(s)
 	build_props(s)
-	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table else 1
+	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker else 1
 	w_label(s, "main-spacer", "", {grow = spacer_grow})
 	w_close(s)
 }
@@ -390,15 +398,8 @@ build_specimen :: proc(s: ^State) {
 		specimen_polish(s)
 	case .List, .Table, .Dialog:
 		specimen_data(s)
-	}
-}
-
-specimen_button :: proc(s: ^State) {
-	text := buf_string(s.btn_label[:], s.btn_label_len)
-	if w_button(s, "spec-btn", text, {kind = s.btn_kind, disabled = s.btn_disabled, rounding = s.btn_rounding, corners = s.btn_corners, align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Button activated: ")
-		fb_add(s, text)
+	case .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+		specimen_wave3(s)
 	}
 }
 
@@ -582,6 +583,8 @@ build_props :: proc(s: ^State) {
 		props_polish(s)
 	case .List, .Table, .Dialog:
 		props_data(s)
+	case .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+		props_wave3(s)
 	}
 	w_close(s)
 }
@@ -617,30 +620,6 @@ prop_text_row :: proc(s: ^State, row_id: string, cap_id: string, field_id: strin
 		fb_add(s, "'")
 	}
 	w_close(s)
-}
-
-kind_ids := [4]string{"prop-kind-primary", "prop-kind-default", "prop-kind-ghost", "prop-kind-danger"}
-kind_names := [4]string{"Primary", "Default", "Ghost", "Danger"}
-kind_values := [4]ui.Button_Kind{.Primary, .Default, .Ghost, .Danger}
-
-props_button :: proc(s: ^State) {
-	prop_text_row(s, "prop-btn-label-row", "prop-btn-label-cap", "prop-btn-label",
-		"Label", buf_string(s.btn_label[:], s.btn_label_len), .Button_Label, "Button label changed")
-	w_open_row(s, "prop-btn-kind-row", {gap = 8, pad = 0})
-	w_label(s, "prop-btn-kind-cap", "Kind")
-	for i in 0..<len(kind_ids) {
-		kind: ui.Button_Kind = .Primary if kind_values[i] == s.btn_kind else .Default
-		if w_button(s, kind_ids[i], kind_names[i], {kind = kind, align = .Start}) {
-			s.pend.btn_kind_set = true
-			s.pend.btn_kind = kind_values[i]
-			fb_clear(s)
-			fb_add(s, "Button kind: ")
-			fb_add(s, kind_names[i])
-		}
-	}
-	w_close(s)
-	props_button_rounding(s)
-	prop_disabled(s, s.btn_disabled)
 }
 
 props_checkbox :: proc(s: ^State) {

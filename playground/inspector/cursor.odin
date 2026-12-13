@@ -22,6 +22,9 @@ cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 	if ck, handled := data_cursor_kind(s); handled {
 		return ck
 	}
+	if ck, handled := wave3_cursor_kind(s); handled {
+		return ck
+	}
 	if toast.cursor_kind(&s.polish.toast) == .Pointer {
 		return .Pointer
 	}

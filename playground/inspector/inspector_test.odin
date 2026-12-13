@@ -204,6 +204,7 @@ specimen_ids := [COMPONENT_COUNT]string{
 	"spec-container", "spec-card", "spec-groupbox", "spec-grid", "spec-tabs",
 	"spec-split", "spec-icon-btn", "spec-image", "spec-center-card", "spec-stack",
 	"spec-toast-info", "spec-list", "spec-table", "spec-dialog-open",
+	"spec-spinner", "spec-file-picker", "spec-text-area", "spec-color-anchor",
 }
 
 @(test)

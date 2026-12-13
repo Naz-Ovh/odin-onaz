@@ -48,9 +48,13 @@ Component :: enum {
 	List,
 	Table,
 	Dialog,
+	Spinner,
+	File_Picker,
+	Text_Area,
+	Color_Picker,
 }
 
-COMPONENT_COUNT :: 33
+COMPONENT_COUNT :: 37
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -64,7 +68,7 @@ component_names := [COMPONENT_COUNT]string{
 	"context-menu", "tooltip", "button-group",
 	"container", "card", "group-box", "grid", "tabs", "split-pane",
 	"icon-button", "image", "center", "stack", "toast", "list",
-	"table", "dialog",
+	"table", "dialog", "spinner", "file-picker", "text-area", "color-picker",
 }
 
 component_titles := [COMPONENT_COUNT]string{
@@ -74,7 +78,7 @@ component_titles := [COMPONENT_COUNT]string{
 	"Context-menu", "Tooltip", "Button group",
 	"Container", "Card", "Group box", "Grid", "Tabs", "Split pane",
 	"Icon button", "Image", "Center", "Stack", "Toast", "List",
-	"Table", "Dialog",
+	"Table", "Dialog", "Spinner", "File picker", "Text area", "Color picker",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
@@ -84,6 +88,7 @@ nav_ids := [COMPONENT_COUNT]string{
 	"nav-16", "nav-17", "nav-18", "nav-19", "nav-20", "nav-21",
 	"nav-22", "nav-23", "nav-24", "nav-25", "nav-26",
 	"nav-27", "nav-28", "nav-29", "nav-30", "nav-31", "nav-32",
+	"nav-33", "nav-34", "nav-35", "nav-36",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -210,6 +215,7 @@ Pending :: struct {
 	w2: Wave2_Pending,
 	polish: Polish_Pending,
 	data: Data_Pending,
+	w3: Wave3_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -335,6 +341,7 @@ State :: struct {
 	w2: Wave2_State,
 	polish: Polish_State,
 	data: Data_State,
+	w3: Wave3_State,
 	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
 
 	event_buf: [EVENT_MAX]u8,
@@ -398,6 +405,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_wave2_specimens(s)
 	reset_polish_specimens(s)
 	reset_data_specimens(s)
+	reset_wave3_specimens(s)
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -467,6 +475,9 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 	res := toast.input(&s.polish.toast, ev)
 	if res.handled {
 		on_toast_result(s, res)
+		return true
+	}
+	if wave3_color_input(s, ev) {
 		return true
 	}
 	if pd, ok := ev.(ui.Pointer_Down); ok && try_context_menu_right_click(s, pd) {
@@ -545,6 +556,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	}
 	tt_changed := update_tooltip_before_frame(s)
 	toast_changed := update_toast_before_frame(s)
+	w3_changed := wave3_before_frame(s)
 	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
 		return false, false
 	}
@@ -563,7 +575,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		return false, false
 	}
 	again = apply_pending(s)
-	if tt_changed || toast_changed {
+	if tt_changed || toast_changed || w3_changed {
 		again = true
 	}
 	surface := c
@@ -578,23 +590,13 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	paint_trigger_chevrons(s, &surface)
 	paint_toast_stamp(s, &surface)
 	paint_dialog_stamp(s, &surface)
+	paint_color_stamp(s, &surface)
 	ov_ok := true
 	if overlay.is_open(&s.ov) {
 		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
 	}
 	paint_tooltip_stamp(s, &surface)
 	return again, ov_ok
-}
-
-// rect_of finds a committed node's rect by id.
-rect_of :: proc(s: ^State, id: string) -> (canvas.Rect, bool) {
-	for i in 0..<len(s.ctx.nodes) {
-		n := &s.ctx.nodes[i]
-		if n.used && !n.staged_new && n.c_id == id {
-			return n.c_rect, n.c_rect.w > 0 && n.c_rect.h > 0
-		}
-	}
-	return {}, false
 }
 
 apply_scalars :: proc(s: ^State, p: Pending) -> bool {
@@ -641,7 +643,7 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast, .Dialog:
+		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
 		}
 		again = true
 	}
@@ -695,28 +697,7 @@ apply_pending :: proc(s: ^State) -> bool {
 		reset_specimens(s)
 		again = true
 	}
-	switch p.text_target {
-	case .None:
-	case .Button_Label:
-		s.btn_label_len = set_buf(s.btn_label[:], p.text_value)
-		again = true
-	case .Checkbox_Label:
-		s.chk_label_len = set_buf(s.chk_label[:], p.text_value)
-		again = true
-	case .Text_Value:
-		s.text_value_len = set_buf(s.text_value[:], p.text_value)
-		again = true
-	case .Text_Placeholder:
-		s.text_ph_len = set_buf(s.text_ph[:], p.text_value)
-		again = true
-	case .Label_Text:
-		s.label_text_len = set_buf(s.label_text[:], p.text_value)
-		again = true
-	case .Popover_Body:
-		s.pop_body_len = set_buf(s.pop_body[:], p.text_value)
-		again = true
-	case .Popup_Confirm:
-		s.popup_confirm_len = set_buf(s.popup_confirm[:], p.text_value)
+	if apply_text_target(s, p) {
 		again = true
 	}
 	if apply_scalars(s, p) {
@@ -773,6 +754,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_data_pending(s, p) {
+		again = true
+	}
+	if apply_wave3_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

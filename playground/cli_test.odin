@@ -105,7 +105,7 @@ test_window_options :: proc(t: ^testing.T) {
 
 @(test)
 test_button_group_component :: proc(t: ^testing.T) {
-	testing.expect(t, inspector.COMPONENT_COUNT == 33, "33 playground components")
+	testing.expect(t, inspector.COMPONENT_COUNT == 37, "37 playground components")
 	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
 	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
 	opts, err, _ := parse_args([]string{"button-group"})
@@ -178,4 +178,23 @@ test_data_components :: proc(t: ^testing.T) {
 	testing.expect(t, ok2 && comp2 == .Table, "table maps to Table")
 	comp3, ok3 := inspector.component_from_name("dialog")
 	testing.expect(t, ok3 && comp3 == .Dialog, "dialog maps to Dialog")
+}
+
+@(test)
+test_wave3_components :: proc(t: ^testing.T) {
+	new_names := [4]string{"spinner", "file-picker", "text-area", "color-picker"}
+	for name in new_names {
+		testing.expect(t, strings.contains(HELP_TEXT, name), "help lists wave-3 component")
+		opts, err, _ := parse_args([]string{name})
+		testing.expect(t, err == .None && opts.component == name, "wave-3 component parses")
+		flagged, ferr, _ := parse_args([]string{name, "--titlebar", "native", "--fixed-size"})
+		testing.expect(t, ferr == .None && flagged.component == name, "wave-3 component with flags")
+		testing.expect(t, flagged.window.titlebar == .Native && !flagged.window.resizable, "flags land with wave-3 component")
+		snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", name})
+		testing.expect(t, serr == .None && snap.component == name && snap.want_snapshot, "wave-3 component with snapshot flag")
+	}
+	comp, ok := inspector.component_from_name("spinner")
+	testing.expect(t, ok && comp == .Spinner, "spinner maps to Spinner")
+	comp2, ok2 := inspector.component_from_name("color-picker")
+	testing.expect(t, ok2 && comp2 == .Color_Picker, "color-picker maps to Color_Picker")
 }

@@ -392,14 +392,21 @@ next_wake_ms :: proc(s: ^State) -> (ms: i32, armed: bool) {
 	if d, t_armed := toast.next_deadline_ms(&s.polish.toast); t_armed && (!tt_armed || d < deadline) {
 		deadline, tt_armed = d, true
 	}
-	if !tt_armed {
+	anim := wave3_anim_active(s)
+	if !tt_armed && !anim {
 		return 0, false
+	}
+	if !tt_armed {
+		return W3_TICK_MS, true
 	}
 	now := tooltip_now_ms(s)
 	if deadline <= now {
 		return 0, true
 	}
 	remaining := deadline - now
+	if anim && remaining > u64(W3_TICK_MS) {
+		return W3_TICK_MS, true
+	}
 	if remaining > u64(max(i32)) {
 		return max(i32), true
 	}
@@ -416,7 +423,10 @@ tick_timers :: proc(s: ^State) -> (redraw: bool) {
 	if s == nil {
 		return false
 	}
-	return update_tooltip_before_frame(s) || update_toast_before_frame(s)
+	tt := update_tooltip_before_frame(s)
+	to := update_toast_before_frame(s)
+	w3 := wave3_tick(s)
+	return tt || to || w3
 }
 
 // paint_tooltip_stamp draws the tooltip last, after the ui

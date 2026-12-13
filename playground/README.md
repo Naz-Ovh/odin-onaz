@@ -25,7 +25,7 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
 `button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
-`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table` and `dialog`. An unknown
+`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table`, `dialog`, `spinner`, `file-picker`, `text-area` and `color-picker`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -76,6 +76,14 @@ independent of the window host.
 - `just playground table` shows 2,000 procedural download rows (File, Size, Status, Speed) through `ui.table`: click a header to sort (click again to reverse), drag a column divider and the new width persists in specimen state, and the Event bar reports selection, sort and resize. Properties has a Disabled toggle.
 - `just playground dialog` opens a frame from [onaz:ui/dialog](../ui/dialog/README.md) over the base UI with an **Open dialog** button and Modal, Dismiss on backdrop, Danger primary and Show close toggles in Properties. The dialog paints readable content lines inside its content rect, routes input/cursor ahead of the base UI while open, and reports Primary/Secondary/Close/Escape/Backdrop closures in the Event bar.
 
+## Spinner, file picker, text area and color picker
+
+- `just playground spinner` shows `ui.spinner` animating live (Spinner/Dots/Pulse Anim selector, Large (32px) and Show label toggles in Properties).
+- The `button` specimen gained the same Anim selector plus a **Loading** toggle and a **Simulate async (2s)** button: the button enters its waiting state (clicks blocked) and resolves with `Done!` in the Event bar after 2 seconds. While the spinner specimen or a loading/async button is active, `inspector.next_wake_ms` arms a 33ms wake so `tick_timers` advances the animation phase smoothly; every other specimen blocks indefinitely at zero idle CPU.
+- `just playground file-picker` shows `ui.file_picker` with Browse/Clear, a Disabled toggle, and **Simulate drop**, which dispatches a hover (highlight paints for a frame) followed by a file drop between frames so the dropped path lands in the specimen and the Event bar.
+- `just playground text-area` shows a five-line `ui.text_area` sample (scrolling, Enter, Up/Down, Ctrl+A, Ctrl+Backspace and Ctrl+C/X/V all work live through the in-memory clipboard) with Read-only, Invalid and Disabled toggles.
+- `just playground color-picker` stamps the ImGui-style [onaz:ui/color_picker](../ui/color_picker/README.md) (SV square, hue rainbow bar, alpha bar, split preview, hex/RGBA readout, preset swatches) over a reserved area, with Show alpha, Show swatches and Disabled toggles; drags and swatch clicks report the new hex value in the Event bar.
+
 ## Window options
 
 The default is `--titlebar custom --resizable`. The arrow stays visible
@@ -105,9 +113,9 @@ created. Same input, same bytes: suitable for diffing renders.
 
 ~~~text
 just build-playground          # odin build, -collection:onaz=. only
-just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, text
+just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, text
 just check-cross               # playground check for linux/windows/darwin amd64
-just test                      # playground, host, inspector, gfx/canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, gfx/text suites
+just test                      # playground, host, inspector, gfx/canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, gfx/text suites
 ~~~
 
 `just playground` forwards argv literally (just `[positional-arguments]`,

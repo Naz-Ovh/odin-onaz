@@ -33,6 +33,10 @@ just playground toast
 just playground list
 just playground table
 just playground dialog
+just playground spinner
+just playground file-picker
+just playground text-area
+just playground color-picker
 just playground --list
 ```
 
@@ -72,7 +76,7 @@ archive on Linux. Platform support varies by package.
 
 | Area | Packages |
 | --- | --- |
-| Interface | [ui](ui/) lays out, handles input and paints widgets into caller-owned pixels. [ui/theme](ui/theme/) supplies light and dark defaults. [ui/overlay](ui/overlay/) provides action menus, selection lists, popovers and modal prompts. [ui/tooltip](ui/tooltip/) provides hover/focus tooltips. [ui/toast](ui/toast/) provides transient notification bubbles. [ui/dialog](ui/dialog/) provides centred dialog frames around caller-filled content; virtualized lists and tables live in `ui`. |
+| Interface | [ui](ui/) lays out, handles input and paints widgets into caller-owned pixels. [ui/theme](ui/theme/) supplies light and dark defaults. [ui/overlay](ui/overlay/) provides action menus, selection lists, popovers and modal prompts. [ui/tooltip](ui/tooltip/) provides hover/focus tooltips. [ui/toast](ui/toast/) provides transient notification bubbles. [ui/dialog](ui/dialog/) provides centred dialog frames around caller-filled content; virtualized lists and tables live in `ui`. [ui/color_picker](ui/color_picker/) provides an HSV picker (SV square, hue/alpha bars, split preview, hex/RGBA readout, preset swatches). |
 | Jobs | [task](task/) runs bounded batches on the calling thread and delivers results, progress and cancellation. |
 | Drawing and windows | [gfx/canvas](gfx/canvas/) draws shapes, images and icons and tracks redraw regions. [gfx/text](gfx/text/) groups text runs and provides Linux shaping. [platform](platform/) tracks frame ownership. |
 | Desktop protocols | [platform/linux/wayland](platform/linux/wayland/), [platform/linux/dbus](platform/linux/dbus/) and [platform/linux/xkb](platform/linux/xkb/) handle display, bus and keyboard communication. |

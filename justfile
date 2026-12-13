@@ -5,9 +5,9 @@
 #
 # just check / just test scope (exact, deliberately narrow):
 #   check: playground, playground/host, playground/inspector,
-#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, gfx/text
+#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, gfx/text
 #   test:  playground, playground/host, playground/inspector,
-#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, gfx/text
+#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, gfx/text
 #          (each in its own directory)
 # Host-internal packages (platform, platform/linux/wayland, platform/linux/xkb) are type-checked
 # transitively through playground/host, but their own test suites
@@ -63,6 +63,7 @@ check:
     odin check ui/tooltip -collection:onaz=. -no-entry-point {{ vet }}
     odin check ui/toast -collection:onaz=. -no-entry-point {{ vet }}
     odin check ui/dialog -collection:onaz=. -no-entry-point {{ vet }}
+    odin check ui/color_picker -collection:onaz=. -no-entry-point {{ vet }}
     odin check gfx/text -collection:onaz=. -no-entry-point {{ vet }}
 
 # Type-check the playground for Linux, Windows and macOS
@@ -83,4 +84,5 @@ test:
     cd ui/tooltip && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd ui/toast && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd ui/dialog && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    cd ui/color_picker && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     cd gfx/text && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
