@@ -89,3 +89,33 @@ test:
     odin test ui/dialog -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     odin test ui/color_picker -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
     odin test gfx/text -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+
+# Build the QuickJS-ng static archive for this OS (js/README.md).
+# On Windows this runs build_lib.ps1 (cl or clang-cl + /MD /O2);
+# on Linux/macOS it runs build_lib.sh (cc). Set ONAZ_QUICKJS_NG_DIR to the
+# pinned quickjs-ng 0.17.0 checkout if vendor/quickjs-ng-0.17.0 is absent.
+[windows]
+js-lib:
+    pwsh -NoLogo -NoProfile -File js/build_lib.ps1
+
+[linux]
+js-lib:
+    sh js/build_lib.sh
+
+[macos]
+js-lib:
+    sh js/build_lib.sh
+
+# Windows-only: build libonaz_qjs.lib here, then `just check` + the js tests.
+[windows]
+js-windows:
+    pwsh -NoLogo -NoProfile -File js/build_lib.ps1
+    odin check js -collection:onaz=. -no-entry-point {{ vet }}
+    odin test js -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+
+# Cross-check the js package for Windows and macOS (check only; no archive
+# is built for those targets here). Run on any host with Odin.
+check-js-cross:
+    odin check js -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check js -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check js -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}

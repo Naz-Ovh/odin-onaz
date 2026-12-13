@@ -113,6 +113,7 @@ Engine :: struct {
 	timeout_ms:   i64,
 	last_message: string,
 	last_stack:   string,
+	hosts:        ^Host_Fn, // callback registrations, freed in engine_destroy
 }
 
 // The default limits: 128 MiB heap, 512 KiB JS stack, 2 s per run.
@@ -204,6 +205,12 @@ engine_destroy :: proc(eng: ^Engine) {
 	allocator := eng.allocator
 	if eng.rt != nil {
 		onaz_qjs_free(eng.rt, eng.ctx)
+	}
+	record := eng.hosts
+	for record != nil {
+		next := record.next
+		free(record, allocator)
+		record = next
 	}
 	free_owned_string(eng.last_message, allocator)
 	free_owned_string(eng.last_stack, allocator)
