@@ -1,0 +1,91 @@
+# onaz:playground/inspector — component inspector
+
+Reusable playground view over the shipped `onaz:ui` widgets. The root
+fills the surface: a ~42px header (title `Onaz Playground` in the left
+180px host-drag reserve, Dark / Reset / Close at the right), a body
+row, and a fixed bottom Event/status strip. The nav is one aligned
+full-width column (~110-130px; selected Primary, others Ghost). The
+preview is compact — Properties sit directly under it, with surplus
+space below Properties (the scroll specimen instead fills a bounded
+viewport above Properties) — followed by editable properties and one
+concise hint per component.
+No web cards, no metrics, no counters — the Event line only reports
+real activations and changes from the current frame. Colour comes
+only from `onaz:ui/theme` (`theme.init` / `theme.init_dark`); the
+inspector hardcodes no colours, so built-in palettes (including the
+accent used by Primary selection) apply unchanged. 1px theme-border
+hairlines (below the header, right of the nav, above the status
+strip) are drawn from the committed layout rects after each ui paint
+and redrawn on every committed frame, so partial repaints cannot
+erase them. Layout is verified at 760x480 and 640x420.
+
+Specimens: `button` (label/kind/disabled editable), `checkbox`,
+`text-field` (preview plus placeholder/disabled properties),
+`progress` (percent steps), `label` (text/muted/disabled), `scroll`
+(wheel, scrollbar drag, Tab + arrows; row count editable), `row`
+(gap/grow), and `column` (gap/stretch). Switching components, Dark,
+and Reset always work. Reset restores specimen defaults; it keeps
+the selected component and theme. Close (header, id `window-close`)
+requests window close via `should_close` below.
+
+## Host contract
+
+The caller holds one stable `State` (zero value = uninitialised) and
+supplies the text interface. Draw at scale 1x: the canvas size is the
+viewport, so a ~760x480 canvas gives the intended layout.
+
+```odin
+import ui "onaz:ui"
+import insp "onaz:playground/inspector"
+
+s: insp.State
+if !insp.init(&s, my_text_iface, "button") { /* bad component/text */ }
+
+// Per host event batch (free context.temp_allocator afterwards, as
+// the ui core may scratch-allocate while dispatching):
+_ = insp.input(&s, ev) // true = accepted, even if unconsumed
+again, ok := insp.draw(&s, canvas)
+if ok {
+    present(canvas)
+    insp.ack(&s, true) // or false if the buffer was discarded
+}
+for again {
+    again, ok = insp.draw(&s, canvas)
+    if ok { present(canvas); insp.ack(&s, true) }
+}
+```
+
+- `valid_component(name)` accepts exactly `button`, `checkbox`,
+  `text-field`, `progress`, `label`, `scroll`, `row`, `column`.
+- `input` returns false only for an uninitialised State or while a
+  painted frame still awaits `ack`. Ack before the next input/draw.
+- `draw` handles `frame_begin`/`frame_end` internally and forces
+  full damage (`context_damage_all`) when the host canvas buffer
+  identity or size changes, so double-buffer switches never show
+  stale pixels; the first frame is always full too.
+- `again` is true only after a committed state change needed one
+  more frame to paint (switch, theme, edit, event line). Idle
+  redraws return `again=false` — no spin.
+- `ack(s, presented)` forwards to the ui ack gate, then applies the
+  deferred full damage of a theme toggle. Safe to call when nothing
+  is outstanding (no-op).
+- `should_close(s)` reports a committed Close click. It latches until
+  re-init; poll it after `ack` and close the host window yourself.
+  It is false for a zero/nil State and never set before commit.
+- Fixed-buffer text (`set_buf`, event feedback) truncates only on
+  UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
+  never split.
+- Specimen edits and activations apply only after a committed
+  frame; a rolled-back frame never applies them twice.
+- No allocation, teardown, commands, or tasks here: storage is fixed
+  inside `State` (256 nodes, 2x8 KiB string halves), and text/present
+  stay host-owned.
+
+## Tests
+
+Headless with fake text and scripted events, for every component:
+activation, keyboard Space, edits, disabled gating, wheel scroll,
+theme toggle, reset, close latch, header/nav/status layout at
+760x480 and 640x420, separator pixels (incl. after partial repaint),
+UTF-8-safe truncation, ack gating, `ack(false)` damage retention,
+buffer-switch repaint, and non-spinning idle draws.

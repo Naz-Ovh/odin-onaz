@@ -1,0 +1,536 @@
+// Inspector state, public API and frame lifecycle for the Onaz
+// component playground. The caller owns one stable State value and a
+// host text interface; the inspector owns all UI storage inside State
+// so steady-state input/draw allocate nothing of their own. See
+// README.md for the host loop contract.
+package inspector
+
+import "onaz:canvas"
+import ui "onaz:ui"
+import theme "onaz:ui/theme"
+
+// Component selects which specimen the preview exercises.
+Component :: enum {
+	Button,
+	Checkbox,
+	Text_Field,
+	Progress,
+	Label,
+	Scroll,
+	Row,
+	Column,
+}
+
+COMPONENT_COUNT :: 8
+NODE_COUNT :: 256
+STRING_HALF :: 8192
+DAMAGE_COUNT :: 32
+TEXT_MAX :: 64
+EVENT_MAX :: 160
+
+component_names := [COMPONENT_COUNT]string{
+	"button", "checkbox", "text-field", "progress",
+	"label", "scroll", "row", "column",
+}
+
+component_titles := [COMPONENT_COUNT]string{
+	"Button", "Checkbox", "Text field", "Progress",
+	"Label", "Scroll", "Row", "Column",
+}
+
+nav_ids := [COMPONENT_COUNT]string{
+	"nav-0", "nav-1", "nav-2", "nav-3",
+	"nav-4", "nav-5", "nav-6", "nav-7",
+}
+
+// Text_Target names the editable buffer a provisional text edit
+// belongs to; the edit is copied only after a committed frame.
+Text_Target :: enum {
+	None,
+	Button_Label,
+	Checkbox_Label,
+	Text_Value,
+	Text_Placeholder,
+	Label_Text,
+}
+
+// Pending collects provisional build results until frame_end commits.
+// Nothing here is applied to specimen state before commit (ui frame
+// contract), so a rolled-back frame can never double-apply a click.
+Pending :: struct {
+	comp_set:    bool,
+	comp:        Component,
+	theme_toggle: bool,
+	reset:       bool,
+	close_set:    bool,
+	text_target: Text_Target,
+	text_value:  string, // slice into the ui staging half, same frame only
+
+	btn_kind_set:     bool,
+	btn_kind:         ui.Button_Kind,
+	disabled_set:     bool,
+	disabled:         bool,
+	chk_checked_set:  bool,
+	chk_checked:      bool,
+	label_muted_set:  bool,
+	label_muted:      bool,
+	progress_set:     bool,
+	progress_pct:     i32,
+	scroll_rows_set:  bool,
+	scroll_rows:      i32,
+	row_gap_set:      bool,
+	row_gap:          i32,
+	row_grow_set:     bool,
+	row_grow:         bool,
+	col_gap_set:      bool,
+	col_gap:          i32,
+	col_stretch_set:  bool,
+	col_stretch:      bool,
+	col_checked_set:  bool,
+	col_checked:      bool,
+}
+
+// State is the whole inspector. The zero value is valid but
+// uninitialised: input and draw reject it until init succeeds. The
+// caller must keep the State address stable after init (the ui
+// context points at State storage and State theme).
+State :: struct {
+	initialized: bool,
+	ctx:         ui.Context,
+	th:          theme.Theme,
+	nodes:       [NODE_COUNT]ui.Node,
+	strings_a:   [STRING_HALF]u8,
+	strings_b:   [STRING_HALF]u8,
+	damage:      [DAMAGE_COUNT]canvas.Rect,
+
+	comp: Component,
+	dark: bool,
+	// Latched by a committed Close click; see should_close.
+	close_requested: bool,
+	// Set when a committed frame toggled the theme. The full damage
+	// is applied in ack, after the ack gate resets painted damage.
+	pending_theme_damage: bool,
+
+	have_canvas:  bool,
+	last_pixels:  rawptr,
+	last_w:       i32,
+	last_h:       i32,
+	last_stride:  i32,
+
+	btn_label:      [TEXT_MAX]u8,
+	btn_label_len:  int,
+	btn_kind:       ui.Button_Kind,
+	btn_disabled:   bool,
+	chk_label:      [TEXT_MAX]u8,
+	chk_label_len:  int,
+	chk_checked:    bool,
+	chk_disabled:   bool,
+	text_value:     [TEXT_MAX]u8,
+	text_value_len: int,
+	text_ph:        [TEXT_MAX]u8,
+	text_ph_len:    int,
+	text_disabled:  bool,
+	progress_pct:   i32,
+	progress_disabled: bool,
+	label_text:     [TEXT_MAX]u8,
+	label_text_len: int,
+	label_muted:    bool,
+	label_disabled: bool,
+	scroll_rows:    i32,
+	row_gap:        i32,
+	row_grow:       bool,
+	col_gap:        i32,
+	col_stretch:    bool,
+	col_checked:    bool,
+
+	event_buf: [EVENT_MAX]u8,
+	event_len: int,
+	pend:      Pending,
+	pend_fb:   [EVENT_MAX]u8,
+	pend_fb_len: int,
+	scratch:   [32]u8,
+	scratch_len: int,
+}
+
+// valid_component accepts exactly the eight specimen names.
+valid_component :: proc(name: string) -> bool {
+	_, ok := component_from_name(name)
+	return ok
+}
+
+component_from_name :: proc(name: string) -> (Component, bool) {
+	for n, i in component_names {
+		if n == name {
+			return Component(i), true
+		}
+	}
+	return .Button, false
+}
+
+buf_string :: proc(buf: []u8, len_: int) -> string {
+	n := clamp(len_, 0, len(buf))
+	return string(buf[:n])
+}
+
+// utf8_prefix_len returns the largest byte count <= max_bytes
+// that ends on a rune boundary in s, so fixed-buffer truncation
+// never splits a multi-byte rune. An invalid byte counts as one
+// byte (progress is guaranteed); all inspector text is valid
+// UTF-8, for which the result is always a whole-rune prefix.
+utf8_prefix_len :: proc(s: string, max_bytes: int) -> int {
+	if max_bytes <= 0 {
+		return 0
+	}
+	limit := min(max_bytes, len(s))
+	n := 0
+	for n < limit {
+		size := utf8_rune_size(s, n)
+		if n + size > limit {
+			break
+		}
+		n += size
+	}
+	return n
+}
+
+utf8_rune_size :: proc(s: string, off: int) -> int {
+	b := s[off]
+	if b < 0x80 {
+		return 1
+	}
+	size: int = 0
+	switch {
+	case b >= 0xc2 && b <= 0xdf:
+		size = 2
+	case b >= 0xe0 && b <= 0xef:
+		size = 3
+	case b >= 0xf0 && b <= 0xf4:
+		size = 4
+	case:
+		return 1
+	}
+	if off + size > len(s) {
+		return 1
+	}
+	for i := 1; i < size; i += 1 {
+		if s[off + i] < 0x80 || s[off + i] > 0xbf {
+			return 1
+		}
+	}
+	return size
+}
+
+// set_buf copies src into dst truncated at a rune boundary and
+// returns the byte count stored.
+set_buf :: proc(dst: []u8, src: string) -> int {
+	n := utf8_prefix_len(src, len(dst))
+	copy(dst[:n], transmute([]u8)src)
+	return n
+}
+
+event_text :: proc(s: ^State) -> string {
+	return buf_string(s.event_buf[:], s.event_len)
+}
+
+// reset_specimens restores every specimen default. Selection, theme
+// and the event line are the caller's to keep or change separately.
+reset_specimens :: proc(s: ^State) {
+	s.btn_label_len = set_buf(s.btn_label[:], "Save changes")
+	s.btn_kind = .Primary
+	s.btn_disabled = false
+	s.chk_label_len = set_buf(s.chk_label[:], "Auto-resume downloads")
+	s.chk_checked = true
+	s.chk_disabled = false
+	s.text_value_len = set_buf(s.text_value[:], "quarterly-report.odin")
+	s.text_ph_len = set_buf(s.text_ph[:], "File name")
+	s.text_disabled = false
+	s.progress_pct = 62
+	s.progress_disabled = false
+	s.label_text_len = set_buf(s.label_text[:], "Dense, quiet desktop controls.")
+	s.label_muted = false
+	s.label_disabled = false
+	s.scroll_rows = 12
+	s.row_gap = 8
+	s.row_grow = false
+	s.col_gap = 8
+	s.col_stretch = true
+	s.col_checked = true
+}
+
+// init binds host text and the first specimen. A failed init leaves
+// the State zeroed and uninitialised. Theme uses the built-in light
+// defaults; the Dark control switches to the built-in dark defaults.
+// The host text context must outlive the State.
+init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
+	if s == nil {
+		return false
+	}
+	s^ = {}
+	if text.measure == nil || text.draw == nil || text.metrics == nil {
+		return false
+	}
+	comp, ok := component_from_name(component)
+	if !ok {
+		return false
+	}
+	theme.init(&s.th)
+	cfg := ui.Config{
+		nodes = s.nodes[:], strings_a = s.strings_a[:], strings_b = s.strings_b[:],
+		damage = s.damage[:], theme = &s.th, text = text,
+	}
+	if err := ui.context_init(&s.ctx, cfg); err != nil {
+		s^ = {}
+		return false
+	}
+	s.comp = comp
+	reset_specimens(s)
+	s.event_len = set_buf(s.event_buf[:], "Ready")
+	s.initialized = true
+	return true
+}
+
+// input forwards one host event to the ui core. It returns true on
+// success, including events the core did not consume (hover moves,
+// keys with no focus target). It returns false for an uninitialised
+// State, or when a painted frame still awaits ack: the host must
+// present and ack before more input, per the ui frame contract.
+input :: proc(s: ^State, ev: ui.Event) -> bool {
+	if s == nil || !s.initialized {
+		return false
+	}
+	if ui.context_needs_ack(&s.ctx) {
+		return false
+	}
+	_, err := ui.dispatch(&s.ctx, ev)
+	return err == nil
+}
+
+// ack settles the painted frame with the ui core, then applies any
+// deferred full damage from a theme toggle. Calling ack when no
+// frame awaits acknowledgement is a no-op.
+ack :: proc(s: ^State, presented: bool) {
+	if s == nil || !s.initialized {
+		return
+	}
+	if ui.context_needs_ack(&s.ctx) {
+		_ = ui.context_present_ack(&s.ctx, presented)
+	}
+	if s.pending_theme_damage {
+		s.pending_theme_damage = false
+		_ = ui.context_theme_changed(&s.ctx)
+	}
+}
+
+// should_close reports a committed Close click (header button
+// "window-close"). The flag latches until re-init; the host polls
+// it after ack and owns the window itself.
+should_close :: proc(s: ^State) -> bool {
+	return s != nil && s.initialized && s.close_requested
+}
+
+// draw builds and paints one inspector frame into c (scale 1x, so
+// c width/height are the viewport). again is true only when applying
+// this committed frame changed inspector state and one more frame is
+// needed to paint the result (new specimen, new label, theme, event
+// line); an idle redraw returns again=false. ok is false when no
+// frame could be built: uninitialised State, bad canvas, an ack
+// still outstanding, or a rolled-back frame. A committed frame
+// returns ok=true even if a paint run failed; the failed rects are
+// retained by the ack gate for the next draw.
+draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
+	if s == nil || !s.initialized {
+		return false, false
+	}
+	if c.width <= 0 || c.height <= 0 || c.stride < c.width {
+		return false, false
+	}
+	if i64(c.stride) * i64(c.height) > i64(len(c.pixels)) {
+		return false, false
+	}
+	if ui.context_needs_ack(&s.ctx) {
+		return false, false
+	}
+	pix: rawptr = nil
+	if len(c.pixels) > 0 {
+		pix = rawptr(&c.pixels[0])
+	}
+	switched := s.have_canvas && (pix != s.last_pixels || c.width != s.last_w ||
+		c.height != s.last_h || c.stride != s.last_stride)
+	if switched {
+		// Host double-buffer switch (or a fresh buffer): incremental
+		// paint would leave stale pixels, so force a full repaint.
+		_ = ui.context_damage_all(&s.ctx)
+	}
+	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
+		return false, false
+	}
+	s.have_canvas = true
+	s.last_pixels = pix
+	s.last_w, s.last_h, s.last_stride = c.width, c.height, c.stride
+	s.pend = {}
+	s.pend_fb_len = 0
+	build_tree(s)
+	committed, _ := ui.frame_end(&s.ctx)
+	if !committed {
+		s.pend = {}
+		s.pend_fb_len = 0
+		return false, false
+	}
+	again = apply_pending(s)
+	surface := c
+	paint_separators(s, &surface)
+	return again, true
+}
+
+// rect_of finds a committed node's rect by id.
+rect_of :: proc(s: ^State, id: string) -> (canvas.Rect, bool) {
+	for i in 0..<len(s.ctx.nodes) {
+		n := &s.ctx.nodes[i]
+		if n.used && !n.staged_new && n.c_id == id {
+			return n.c_rect, n.c_rect.w > 0 && n.c_rect.h > 0
+		}
+	}
+	return {}, false
+}
+
+// paint_separators draws 1px theme-border hairlines (below the
+// header, right of the nav, above the status strip) from the
+// committed layout rects, after the ui paint. It runs on every
+// committed draw, so partial repaints that erase a line are
+// followed by a redraw here, and buffer switches (full repaint)
+// get the lines too. The caller's clip is saved and restored.
+paint_separators :: proc(s: ^State, c: ^canvas.Canvas) {
+	saved := c.clip
+	canvas.set_clip(c, {0, 0, c.width, c.height})
+	col := s.th.border
+	if top, ok := rect_of(s, "top"); ok {
+		canvas.fill_rect(c, {top.x, top.y + top.h - 1, top.w, 1}, col)
+	}
+	if nav, ok := rect_of(s, "nav"); ok {
+		canvas.fill_rect(c, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
+	}
+	if st, ok := rect_of(s, "status"); ok {
+		canvas.fill_rect(c, {st.x, st.y, st.w, 1}, col)
+	}
+	c.clip = saved
+}
+
+apply_scalars :: proc(s: ^State, p: Pending) -> bool {
+	again := false
+	if p.btn_kind_set {
+		s.btn_kind = p.btn_kind
+		again = true
+	}
+	if p.disabled_set {
+		switch s.comp {
+		case .Button:
+			s.btn_disabled = p.disabled
+		case .Checkbox:
+			s.chk_disabled = p.disabled
+		case .Text_Field:
+			s.text_disabled = p.disabled
+		case .Progress:
+			s.progress_disabled = p.disabled
+		case .Label:
+			s.label_disabled = p.disabled
+		case .Scroll, .Row, .Column:
+		}
+		again = true
+	}
+	if p.chk_checked_set {
+		s.chk_checked = p.chk_checked
+		again = true
+	}
+	if p.label_muted_set {
+		s.label_muted = p.label_muted
+		again = true
+	}
+	if p.progress_set {
+		s.progress_pct = clamp(p.progress_pct, 0, 100)
+		again = true
+	}
+	if p.scroll_rows_set {
+		s.scroll_rows = clamp(p.scroll_rows, 4, 24)
+		again = true
+	}
+	if p.row_gap_set {
+		s.row_gap = clamp(p.row_gap, 0, 32)
+		again = true
+	}
+	if p.row_grow_set {
+		s.row_grow = p.row_grow
+		again = true
+	}
+	if p.col_gap_set {
+		s.col_gap = clamp(p.col_gap, 0, 32)
+		again = true
+	}
+	if p.col_stretch_set {
+		s.col_stretch = p.col_stretch
+		again = true
+	}
+	if p.col_checked_set {
+		s.col_checked = p.col_checked
+		again = true
+	}
+	return again
+}
+
+// apply_pending moves provisional build results into specimen state
+// after a committed frame. Any applied change needs one more frame
+// to paint its result, except damage the ui core already painted
+// this frame (hover, press, caret) which needs none.
+apply_pending :: proc(s: ^State) -> bool {
+	p := s.pend
+	again := false
+	if p.reset {
+		reset_specimens(s)
+		again = true
+	}
+	switch p.text_target {
+	case .None:
+	case .Button_Label:
+		s.btn_label_len = set_buf(s.btn_label[:], p.text_value)
+		again = true
+	case .Checkbox_Label:
+		s.chk_label_len = set_buf(s.chk_label[:], p.text_value)
+		again = true
+	case .Text_Value:
+		s.text_value_len = set_buf(s.text_value[:], p.text_value)
+		again = true
+	case .Text_Placeholder:
+		s.text_ph_len = set_buf(s.text_ph[:], p.text_value)
+		again = true
+	case .Label_Text:
+		s.label_text_len = set_buf(s.label_text[:], p.text_value)
+		again = true
+	}
+	if apply_scalars(s, p) {
+		again = true
+	}
+	if p.comp_set {
+		s.comp = p.comp
+		again = true
+	}
+	if p.theme_toggle {
+		s.dark = !s.dark
+		if s.dark {
+			theme.init_dark(&s.th)
+		} else {
+			theme.init(&s.th)
+		}
+		s.pending_theme_damage = true
+		again = true
+	}
+	if p.close_set {
+		s.close_requested = true
+		again = true
+	}
+	if s.pend_fb_len > 0 {
+		s.event_len = set_buf(s.event_buf[:], buf_string(s.pend_fb[:], s.pend_fb_len))
+		again = true
+	}
+	s.pend = {}
+	s.pend_fb_len = 0
+	return again
+}
