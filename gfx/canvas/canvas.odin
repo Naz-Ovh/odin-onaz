@@ -7,18 +7,32 @@ Color :: distinct u32
 Rect :: struct {
 	x, y, w, h: i32,
 }
-// Canvas describes a pixel buffer and its clip.
+// Canvas describes a pixel buffer and its clip. The first five
+// fields are the original layout; everything after clip is added
+// state for transforms (C1), the scanline rasterizer (C2) and
+// damage reporting. canvas_make sets the identity transform;
+// scratch_cells and damage stay nil-unless-set (see raster.odin).
 Canvas :: struct {
 	pixels:                []u32,
 	width, height, stride: i32,
 	clip:                  Rect,
+	transform:             Affine,
+	transform_stack:       [TRANSFORM_STACK_MAX]Affine,
+	transform_depth:       int,
+	transform_set:         bool,
+	damage:                ^Damage,
+	scratch_cells:         []Raster_Cell,
 }
 
 // canvas_make wraps a caller-owned pixel buffer.
 canvas_make :: proc(pixels: []u32, width, height, stride: i32) -> Canvas {
 	assert(width >= 0 && height >= 0 && stride >= width)
 	assert(i64(len(pixels)) >= i64(stride) * i64(height))
-	return Canvas{pixels, width, height, stride, {0, 0, width, height}}
+	return Canvas{
+		pixels = pixels, width = width, height = height, stride = stride,
+		clip = {0, 0, width, height},
+		transform = AFFINE_IDENTITY, transform_set = true,
+	}
 }
 
 // div255 divides a channel product by 255 with rounding.
@@ -93,8 +107,18 @@ clear :: proc(c: ^Canvas, color: Color) {
 	}
 }
 
-// fill_rect composites a rectangle into the clip.
+// fill_rect composites a rectangle into the clip. With a
+// non-identity canvas transform the rectangle is a user-space quad
+// and fills through the scanline rasterizer; with the identity
+// transform it is the exact legacy fast path.
 fill_rect :: proc(c: ^Canvas, r: Rect, color: Color) {
+	if c != nil && !transform_is_identity(canvas_current_transform(c)) {
+		x0, y0 := f32(r.x), f32(r.y)
+		x1, y1 := f32(r.x) + f32(r.w), f32(r.y) + f32(r.h)
+		pts := [4][2]f32{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
+		fill_path_rule(c, []Path_Subpath{{points = pts[:], closed = true}}, color, .Nonzero)
+		return
+	}
 	src := u32(color)
 	a := src >> 24
 	if a == 0 {

@@ -97,9 +97,21 @@ stroke_circle :: proc(c: ^Canvas, cx, cy, radius, width: f32, color: Color) {
 	}
 }
 
-// fill_circle draws an antialiased filled circle.
+// fill_circle draws an antialiased filled circle. With a
+// non-identity canvas transform the circle is an ellipse in device
+// space and fills through the scanline rasterizer (64-gon, sagitta
+// about 0.1% of the radius); the identity path is the exact SDF.
 fill_circle :: proc(c: ^Canvas, cx, cy, radius: f32, color: Color) {
 	if radius <= 0 || u32(color) >> 24 == 0 {
+		return
+	}
+	if c != nil && !transform_is_identity(canvas_current_transform(c)) {
+		pts: [64][2]f32
+		for i in 0 ..< len(pts) {
+			angle := f32(math.TAU) * f32(i) / f32(len(pts))
+			pts[i] = {cx + radius * math.cos(angle), cy + radius * math.sin(angle)}
+		}
+		fill_path_rule(c, []Path_Subpath{{points = pts[:], closed = true}}, color, .Nonzero)
 		return
 	}
 	pad := radius + 1
@@ -113,8 +125,15 @@ fill_circle :: proc(c: ^Canvas, cx, cy, radius: f32, color: Color) {
 }
 
 // fill_triangle draws an antialiased triangle of either winding.
+// With a non-identity canvas transform it fills through the
+// scanline rasterizer; identity keeps the exact SDF path.
 fill_triangle :: proc(c: ^Canvas, a, b, p: [2]f32, color: Color) {
 	if u32(color) >> 24 == 0 {
+		return
+	}
+	if c != nil && !transform_is_identity(canvas_current_transform(c)) {
+		pts := [3][2]f32{a, b, p}
+		fill_path_rule(c, []Path_Subpath{{points = pts[:], closed = true}}, color, .Nonzero)
 		return
 	}
 	area := (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])

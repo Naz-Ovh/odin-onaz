@@ -23,8 +23,9 @@ damage-rect storage are both caller-owned.
 - `corners.odin`: `Corner_Radii{tl, tr, br, bl}` and the `corners_all`,
   `corners_left`, `corners_right`, `corners_top`, `corners_bottom`
   constructors for per-corner rounded rects.
-- `path.odin`: `fill_path`, `stroke_path` over `Path_Subpath` contours,
-  plus the `Icon_Cache` mask cache.
+- `path.odin`: `stroke_path` over `Path_Subpath` contours, plus the
+  `Icon_Cache` mask cache. Filling lives in `raster.odin` (below);
+  `fill_path` keeps its original signature there.
 - `blit.odin`: `blend_mask` (A8 glyph masks), `blend_bitmap`,
   `fit_size`, `scale_image`, `scale_bitmap`.
 - `blit_scaled.odin`: `blit_scaled`, `blit_scaled_rounded`,
@@ -40,6 +41,88 @@ damage-rect storage are both caller-owned.
 cases of the per-corner procs (`corners_all`). Negative per-corner radii
 become 0; oversized radii scale down proportionally per edge (the CSS
 border-radius rule), so adjacent corners never overlap.
+
+## Transforms (C1)
+
+`transform.odin`: `Affine{a, b, c, d, e, f}` maps `(x, y)` to
+`(a*x + c*y + e, b*x + d*y + f)`, with `transform_identity`,
+`transform_translate`, `transform_scale`, `transform_rotate`
+(positive = clockwise on screen, y-down), `transform_skew`,
+`transform_multiply` (apply the right operand first),
+`transform_apply`, `transform_determinant`,
+`transform_scale_factor`, `transform_is_finite` and
+`transform_invert -> (Affine, bool)`.
+
+The canvas carries a transform stack (depth
+`TRANSFORM_STACK_MAX = 32`): `canvas_current_transform`,
+`canvas_set_transform`, `canvas_reset_transform`,
+`canvas_concat_transform`, `canvas_translate`, `canvas_scale`,
+`canvas_rotate`, `canvas_skew`, `canvas_push_transform` /
+`canvas_pop_transform` (aliases `canvas_save` / `canvas_restore`;
+push/pop return false without changing state on overflow/underflow).
+Composition post-multiplies: ops act in the current user space, so
+`canvas_translate` then `canvas_rotate` rotates about the
+translated origin.
+
+Path drawing honors the current transform: `fill_path`,
+`fill_path_rule`, `fill_path_builder` and `stroke_path` map
+user-space points by it (stroke width stays in device pixels), and
+with any non-identity transform `fill_rect`, `fill_triangle`,
+`fill_circle` and `fill_rounded_rect_corners` route through the
+rasterizer as transformed outlines. With the identity transform
+every one of those keeps its exact legacy implementation (aliases
+and SDF), so existing pixel output is unchanged there.
+`clear`, clips and the blit family are device-space and ignore
+the transform. A hand-built `Canvas{}` reads as identity until a
+transform is set.
+
+## Path builder and scanline rasterizer (C2)
+
+`path_builder.odin`: `Path_Builder` accumulates `Path_Segment`s
+(`Move_To`, `Line_To`, `Quad_To`, `Cubic_To`, `Close`) in
+user space. The zero builder is valid; `path_builder_init(b,
+allocator)` binds storage up front, `path_builder_free` /
+`path_builder_clear` release/reset. Verbs are
+`path_move_to` / `path_line_to` / `path_quad_to` /
+`path_cubic_to` / `path_close` (all `-> bool`,
+`@(require_results)`: false on allocation failure or non-finite
+input; a first line/curve with no current point acts as a move),
+plus `path_rect(x, y, w, h)`, `path_arc_to(center, radius,
+start_angle, end_angle, clockwise)` (stored as <=90-degree cubic
+segments; sweep normalized to one turn, so 0 -> 2*pi is a full
+circle) and `path_circle(center, radius)`. Arcs connect from the
+current point with a line when needed.
+
+`path_builder_flatten(b, tolerance, allocator) -> (Flattened_Path,
+bool)` adaptive-subdivides curves (de Casteljau, deviation bounded
+by tolerance, depth-capped) into one shared points array sliced by
+`Path_Subpath`s; `flattened_path_free` releases it with the same
+allocator. `path_builder_walk` is the rasterizer's input: it
+emits flattened device-space edges (transform first, then subdivide
+against a device-pixel tolerance) and implicitly closes open
+contours.
+
+`raster.odin` fills by sparse scanline cell accumulation (the
+tiny-skia/font-rs approach): edges are clipped to each scanline,
+split at pixel boundaries, and accumulated as signed dy / dy*mid-x
+per cell, giving exact area coverage per pixel. `Fill_Rule{Nonzero,
+Even_Odd}` selects the rule (even-odd folds the signed coverage
+with period 2). Entry points: `fill_path_rule(c, subpaths, color,
+rule)`, legacy `fill_path` (= `.Nonzero`, same signature), and
+`fill_path_builder(c, b, color, rule, tolerance =
+PATH_DEFAULT_TOLERANCE)` (alias `fill_builder`). All fill the
+canvas clip; open contours close implicitly. Fills and strokes
+allocate nothing: cells come from `canvas_set_raster_scratch`
+(caller-owned, must outlive the fill) or a fixed 1024-cell stack
+buffer, and scanlines wider than the buffer are windowed (re-walked
+per window) instead of growing. `canvas_set_damage(c, d)` attaches
+a `Damage` that path fills and strokes report their painted
+bounds to.
+
+Hooks left for later tasks: stroking is still the SDF union in
+`stroke_path` (C3 replaces it), there are no gradients (C4) and
+no blend/clip-to-path (C5); `raster_add_segment` /
+`Raster_Sink` are the seams those will build on.
 
 `Canvas{}` is not usable until `canvas_make` wraps a real buffer.
 

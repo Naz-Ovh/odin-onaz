@@ -126,6 +126,18 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
+	// Non-identity transform: the rounded rect becomes a general
+	// outline (arcs turn into ellipses), filled by the rasterizer.
+	// The identity path below keeps the exact per-pixel results.
+	if c != nil && !transform_is_identity(canvas_current_transform(c)) {
+		corners_t := clamped_corners(r, radii)
+		pts, count := rounded_rect_outline(r, corners_t)
+		if count < 2 {
+			return
+		}
+		fill_path_rule(c, []Path_Subpath{{points = pts[:count], closed = true}}, color, .Nonzero)
+		return
+	}
 	corners := clamped_corners(r, radii)
 	bounds := intersect(intersect(r, c.clip), {0, 0, c.width, c.height})
 	if bounds.w == 0 || bounds.h == 0 {
@@ -291,4 +303,44 @@ stroke_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, wi
 			shape_blend(c, x, y, color, coverage)
 		}
 	}
+}
+
+// rounded_rect_outline builds the user-space outline of a rounded
+// rect (lines plus 8-step corner arcs) into a fixed buffer: at most
+// 4 edges + 4 corners x 8 steps + slack = 40 points. Radii must
+// already be clamped by clamped_corners.
+@(private)
+rounded_rect_outline :: proc(r: Rect, radii: Corner_Radii) -> ([40][2]f32, int) {
+	pts: [40][2]f32
+	count: int
+	x0, y0 := f32(r.x), f32(r.y)
+	x1, y1 := f32(r.x) + f32(r.w), f32(r.y) + f32(r.h)
+	add :: proc(pts: ^[40][2]f32, count: ^int, p: [2]f32) {
+		if count^ < len(pts^) {
+			pts[count^] = p
+			count^ += 1
+		}
+	}
+	arc :: proc(pts: ^[40][2]f32, count: ^int, center: [2]f32, rad: f32, a0, a1: f32) {
+		if rad <= 0 {
+			return
+		}
+		steps := 8
+		for i in 1 ..= steps {
+			angle := a0 + (a1 - a0) * f32(i) / f32(steps)
+			p := center + rad * [2]f32{math.cos(angle), math.sin(angle)}
+			add(pts, count, p)
+		}
+	}
+	half_pi := f32(math.PI) / 2
+	add(&pts, &count, {x0 + f32(radii.tl), y0})
+	add(&pts, &count, {x1 - f32(radii.tr), y0})
+	arc(&pts, &count, {x1 - f32(radii.tr), y0 + f32(radii.tr)}, f32(radii.tr), -half_pi, 0)
+	add(&pts, &count, {x1, y1 - f32(radii.br)})
+	arc(&pts, &count, {x1 - f32(radii.br), y1 - f32(radii.br)}, f32(radii.br), 0, half_pi)
+	add(&pts, &count, {x0 + f32(radii.bl), y1})
+	arc(&pts, &count, {x0 + f32(radii.bl), y1 - f32(radii.bl)}, f32(radii.bl), half_pi, f32(math.PI))
+	add(&pts, &count, {x0, y0 + f32(radii.tl)})
+	arc(&pts, &count, {x0 + f32(radii.tl), y0 + f32(radii.tl)}, f32(radii.tl), f32(math.PI), f32(math.PI) * 1.5)
+	return pts, count
 }

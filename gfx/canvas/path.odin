@@ -1,5 +1,8 @@
-// Adapted drawing style from opaste's shape.odin (see README.md): paths
-// are flattened polylines, coverage is analytic signed-distance AA.
+// Path stroking and the icon mask cache. Filling lives in
+// raster.odin (exact scanline coverage); stroking here is still the
+// signed-distance union of segments (round caps/joins), to be
+// replaced by the C3 stroker. Stroke points honor the canvas
+// transform; the width is in device pixels.
 package canvas
 
 import "core:math"
@@ -12,124 +15,71 @@ Path_Subpath :: struct {
 	closed: bool,
 }
 
-// is_left reports the signed area of edge a->b against point p (winding).
-@(private)
-is_left :: proc(a, b, p: [2]f32) -> f32 {
-	return (b[0]-a[0])*(p[1]-a[1]) - (p[0]-a[0])*(b[1]-a[1])
-}
-
-// path_bounds returns the padded pixel bounds of all subpaths.
-@(private)
-path_bounds :: proc(c: ^Canvas, subpaths: []Path_Subpath, pad: f32) -> Rect {
-	x0, y0, x1, y1: f32
-	first := true
-	for sp in subpaths {
-		for p in sp.points {
-			if first {
-				x0, y0, x1, y1 = p[0], p[1], p[0], p[1]
-				first = false
-			} else {
-				x0, y0 = min(x0, p[0]), min(y0, p[1])
-				x1, y1 = max(x1, p[0]), max(y1, p[1])
-			}
-		}
-	}
-	if first {
-		return {}
-	}
-	return shape_bounds(c, x0 - pad, y0 - pad, x1 + pad, y1 + pad)
-}
-
-// fill_path fills subpaths with the nonzero winding rule and
-// signed-distance antialiasing. Every subpath is implicitly closed
-// for filling, per SVG.
-fill_path :: proc(c: ^Canvas, subpaths: []Path_Subpath, color: Color) {
-	if len(subpaths) == 0 || u32(color) >> 24 == 0 {
+// stroke_path strokes subpaths as one distance-field union:
+// coverage comes from the minimum distance to any segment, which
+// gives round caps and round joins without double-blending at
+// crossings. Points are user-space (canvas transform applied);
+// width is in device pixels.
+stroke_path :: proc(c: ^Canvas, subpaths: []Path_Subpath, width: f32, color: Color) {
+	if c == nil || len(subpaths) == 0 || !path_value_finite(width) || width <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	edges := make([dynamic][2][2]f32, context.temp_allocator)
-	for sp in subpaths {
-		n := len(sp.points)
-		if n < 2 {
-			continue
-		}
-		for i in 0 ..< n {
-			append(&edges, [2][2]f32{sp.points[i], sp.points[(i + 1) % n]})
-		}
-	}
-	if len(edges) == 0 {
+	transform := canvas_current_transform(c)
+	if !transform_is_finite(transform) {
 		return
 	}
-	bounds := path_bounds(c, subpaths, 1)
-	for y in bounds.y ..< bounds.y + bounds.h {
-		py := f32(y) + 0.5
-		for x in bounds.x ..< bounds.x + bounds.w {
-			px := f32(x) + 0.5
-			p := [2]f32{px, py}
-			wn: i32
-			dist := math.INF_F32
-			for e in edges {
-				a, b := e[0], e[1]
-				d := segment_distance(px, py, a, b)
-				if d < dist {
-					dist = d
-				}
-				if a[1] <= py {
-					if b[1] > py && is_left(a, b, p) > 0 {
-						wn += 1
-					}
-				} else if b[1] <= py && is_left(a, b, p) < 0 {
-					wn -= 1
-				}
-			}
-			if wn == 0 && dist > 0.5 {
+	lo, hi: [2]f32
+	has := false
+	for sp in subpaths {
+		for pt in sp.points {
+			p := transform_apply(transform, pt)
+			if !path_point_finite(p) {
 				continue
 			}
-			sd := dist
-			if wn != 0 {
-				sd = -dist
-			}
-			shape_blend(c, x, y, color, clamp(0.5 - sd, 0, 1))
-		}
-	}
-}
-
-// stroke_path strokes subpaths as one distance-field union: coverage
-// comes from the minimum distance to any segment, which gives round
-// caps and round joins without double-blending at crossings.
-stroke_path :: proc(c: ^Canvas, subpaths: []Path_Subpath, width: f32, color: Color) {
-	if len(subpaths) == 0 || width <= 0 || u32(color) >> 24 == 0 {
-		return
-	}
-	edges := make([dynamic][2][2]f32, context.temp_allocator)
-	for sp in subpaths {
-		n := len(sp.points)
-		limit := n if sp.closed else n - 1
-		for i in 0 ..< limit {
-			if n >= 2 {
-				append(&edges, [2][2]f32{sp.points[i], sp.points[(i + 1) % n]})
+			if !has {
+				lo = p
+				hi = p
+				has = true
+			} else {
+				lo[0] = min(lo[0], p[0])
+				lo[1] = min(lo[1], p[1])
+				hi[0] = max(hi[0], p[0])
+				hi[1] = max(hi[1], p[1])
 			}
 		}
 	}
-	if len(edges) == 0 {
+	if !has {
 		return
 	}
-	bounds := path_bounds(c, subpaths, width / 2 + 1)
+	pad := width / 2 + 1
+	bounds := shape_bounds(c, lo[0] - pad, lo[1] - pad, hi[0] + pad, hi[1] + pad)
 	half := width / 2
+	painted: Raster_Painted
 	for y in bounds.y ..< bounds.y + bounds.h {
-		py := f32(y) + 0.5
 		for x in bounds.x ..< bounds.x + bounds.w {
 			px := f32(x) + 0.5
+			py := f32(y) + 0.5
 			dist := math.INF_F32
-			for e in edges {
-				d := segment_distance(px, py, e[0], e[1])
-				if d < dist {
-					dist = d
+			for sp in subpaths {
+				n := len(sp.points)
+				if n < 2 {
+					continue
+				}
+				limit := n if sp.closed else n - 1
+				for i in 0 ..< limit {
+					a := transform_apply(transform, sp.points[i])
+					b := transform_apply(transform, sp.points[(i + 1) % n])
+					d := segment_distance(px, py, a, b)
+					if d < dist {
+						dist = d
+					}
 				}
 			}
-			shape_blend(c, x, y, color, clamp(half + 0.5 - dist, 0, 1))
+			coverage := clamp(half + 0.5 - dist, 0, 1)
+			raster_paint_pixel(c, x, y, color, coverage, &painted)
 		}
 	}
+	raster_report_damage(c, painted)
 }
 
 // Icon_Cache_Entry is one rasterized icon mask (alpha per pixel).
