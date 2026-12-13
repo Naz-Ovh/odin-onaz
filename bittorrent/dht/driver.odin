@@ -51,6 +51,9 @@ node_accept_response :: proc(node: ^Node, msg: ^Message, from: Address) {
 		return
 	}
 	pending_remove_at(node, index)
+	if msg.has_ip {
+		_ = node_observe_external_ip(node, node_address_of4(from), msg.ip.ip)
+	}
 	contact := Contact{id = msg.response.id, addr = from}
 	if contact.id == node.id {
 		lookup_decrement_in_flight(node, pending)
@@ -111,7 +114,7 @@ rpc_send :: proc(node: ^Node, addr: Address, expected: Node_Id, has_expected: bo
 			return [8]u8{}, false
 		}
 	}
-	if !encode_query(&node.out, tx[:], node.id, query, node.allocator) {
+	if !encode_query_any(&node.out, tx[:], node.id, query, node.allocator) {
 		return [8]u8{}, false
 	}
 	now := time.tick_now()

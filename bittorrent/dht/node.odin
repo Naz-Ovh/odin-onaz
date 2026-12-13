@@ -73,6 +73,10 @@ Node :: struct {
 	has_error6:      bool,
 	last_tx6:        [8]u8,
 	last_tx_len6:    int,
+	items:         Item_Store,
+	ext_votes:     Ext_Ip_Votes,
+	ext_ip:      net.IP4_Address,
+	has_ext_ip:    bool,
 	ready:         bool,
 }
 
@@ -160,7 +164,7 @@ node_init_with_options :: proc(node: ^Node, id: Node_Id, opts: Node_Options, all
 	}
 	now := time.tick_now()
 	_ = rate_limiter_init(&node.rate, opts.rate, now)
-	init_ok := table_init(&node.table, id, now, allocator) && token_manager_init(&node.tokens, now) && peer_store_init(&node.store, allocator) && peer_store6_init(&node.store6, allocator)
+	init_ok := table_init(&node.table, id, now, allocator) && token_manager_init(&node.tokens, now) && peer_store_init(&node.store, allocator) && peer_store6_init(&node.store6, allocator) && item_store_init(&node.items, allocator)
 	if init_ok && opts.enable_ipv6 {
 		init_ok = table6_init(&node.table6, id, now, allocator)
 	}
@@ -209,6 +213,7 @@ node_close :: proc(node: ^Node) {
 	table6_destroy(&node.table6)
 	peer_store_destroy(&node.store)
 	peer_store6_destroy(&node.store6)
+	item_store_destroy(&node.items)
 	response_data_destroy(&node.last_response, node.allocator)
 	response_data_destroy(&node.last_response6, node.allocator)
 	if node.out != nil {
@@ -240,6 +245,12 @@ response_data_destroy :: proc(resp: ^Response_Data, allocator := context.allocat
 	if len(resp.token) > 0 {
 		delete(resp.token, allocator)
 	}
+	if len(resp.value) > 0 {
+		delete(resp.value, allocator)
+	}
+	if len(resp.samples) > 0 {
+		delete(resp.samples, allocator)
+	}
 	resp^ = Response_Data{}
 }
 
@@ -266,6 +277,23 @@ clone_response :: proc(resp: Response_Data, allocator: mem.Allocator) -> Respons
 		copy(out.peers6, resp.peers6)
 	}
 	out.token = clone_bytes(resp.token, allocator)
+	out.value = clone_bytes(resp.value, allocator)
+	out.has_value = resp.has_value
+	out.pubkey = resp.pubkey
+	out.has_pubkey = resp.has_pubkey
+	out.seq = resp.seq
+	out.has_seq = resp.has_seq
+	out.sig = resp.sig
+	out.has_sig = resp.has_sig
+	out.interval = resp.interval
+	out.num = resp.num
+	out.has_num = resp.has_num
+	out.samples = clone_bytes(resp.samples, allocator)
+	out.has_samples = resp.has_samples
+	out.ip = resp.ip
+	out.has_ip = resp.has_ip
+	out.ip6 = resp.ip6
+	out.has_ip6 = resp.has_ip6
 	return out
 }
 
@@ -435,6 +463,8 @@ node_answer_query :: proc(node: ^Node, msg: ^Message, from: Address) -> bool {
 			return send_response_to(node, msg.tx, to, nil, nil, nil, nil, nil, false, want_v4, want_v6, msg.query.has_want)
 		}
 		return send_error(node, msg.tx, from, 203, "Invalid token or port")
+	case .Get_Item, .Put_Item, .Sample_Infohashes:
+		return node_answer44(node, msg, to, false)
 	case .Unknown:
 		return send_error(node, msg.tx, from, 204, "Method unknown")
 	}
@@ -459,7 +489,9 @@ send_response :: proc(node: ^Node, tx: []u8, to: Address, nodes: []Contact, peer
 // send_response_to encodes a full BEP 32 response and sends it on
 // whichever socket matches the destination family.
 send_response_to :: proc(node: ^Node, tx: []u8, to: Node_Address, nodes: []Contact, nodes6: []Contact6, peers: []Address, peers6: []Address6, token: []u8, has_token: bool, want_v4: bool, want_v6: bool, has_want: bool) -> bool {
-	if !encode_response_ex(&node.out, tx, node.id, nodes, nodes6, peers, peers6, token, has_token, want_v4, want_v6, has_want, node.allocator) {
+	ip_bytes: [COMPACT6_PEER_SIZE]u8
+	recipient_ip := recipient_ip_bytes(to, &ip_bytes)
+	if !encode_response_full(&node.out, tx, node.id, nodes, nodes6, peers, peers6, token, has_token, want_v4, want_v6, has_want, Response_Extra{}, recipient_ip, node.allocator) {
 		return false
 	}
 	switch dest in to {

@@ -85,10 +85,15 @@ Query_Kind :: enum {
 	Get_Peers,
 	Announce_Peer,
 	Unknown,
+	Get_Item,
+	Put_Item,
+	Sample_Infohashes,
 }
 
-// Query is one decoded or to-be-encoded KRPC query. token is owned by a
-// decoded Message and borrowed on encode.
+// Query is one decoded or to-be-encoded KRPC query. token, value and
+// salt are owned by a decoded Message and borrowed on encode. The
+// BEP 44 fields (value, pubkey, salt, seq, cas, sig) stay zero for
+// the classic BEP 5 queries.
 Query :: struct {
 	kind:         Query_Kind,
 	target:       Node_Id,
@@ -99,6 +104,16 @@ Query :: struct {
 	want_v4:      bool,
 	want_v6:      bool,
 	has_want:     bool,
+	seq:          i64,
+	has_seq:      bool,
+	cas:          i64,
+	has_cas:      bool,
+	value:        []u8,
+	pubkey:       [ITEM_PUBKEY_SIZE]u8,
+	has_pubkey:   bool,
+	salt:         []u8,
+	sig:          [ITEM_SIG_SIZE]u8,
+	has_sig:      bool,
 }
 
 ping_query :: proc() -> Query {
@@ -128,37 +143,14 @@ get_peers_query_want :: proc(hash: Node_Id, want_v4: bool, want_v6: bool) -> Que
 	return Query{kind = .Get_Peers, hash = hash, want_v4 = want_v4, want_v6 = want_v6, has_want = true}
 }
 
-// Response_Data is the decoded `r` dict: nodes and peer values are
-// validated copies (unusable compact addresses are dropped, as in Rust).
-Response_Data :: struct {
-	id:       Node_Id,
-	nodes:    []Contact,
-	peers:    []Address,
-	token:    []u8,
-	nodes6:   []Contact6,
-	peers6:   []Address6,
-	want_v4:  bool,
-	want_v6:  bool,
-	has_want: bool,
-}
-
 Message_Kind :: enum {
 	Query_Message,
 	Response_Message,
 	Error_Message,
 }
 
-// Message is one decoded KRPC packet. All slices are owned copies.
-Message :: struct {
-	kind:       Message_Kind,
-	tx:         []u8,
-	sender:     Node_Id,
-	query:      Query,
-	response:   Response_Data,
-	error_code: i64,
-	error_text: []u8,
-	read_only:  bool,
-}
+// Response_Data and Message live in krpc44.odin (they carry the
+// BEP 42/44/51 fields).
 
 clone_bytes :: proc(bytes: []u8, allocator: mem.Allocator) -> []u8 {
 	if len(bytes) == 0 {
@@ -180,6 +172,12 @@ message_destroy :: proc(msg: ^Message, allocator := context.allocator) {
 	if len(msg.query.token) > 0 {
 		delete(msg.query.token, allocator)
 	}
+	if len(msg.query.value) > 0 {
+		delete(msg.query.value, allocator)
+	}
+	if len(msg.query.salt) > 0 {
+		delete(msg.query.salt, allocator)
+	}
 	if len(msg.response.nodes) > 0 {
 		delete(msg.response.nodes, allocator)
 	}
@@ -194,6 +192,12 @@ message_destroy :: proc(msg: ^Message, allocator := context.allocator) {
 	}
 	if len(msg.response.token) > 0 {
 		delete(msg.response.token, allocator)
+	}
+	if len(msg.response.value) > 0 {
+		delete(msg.response.value, allocator)
+	}
+	if len(msg.response.samples) > 0 {
+		delete(msg.response.samples, allocator)
 	}
 	if len(msg.error_text) > 0 {
 		delete(msg.error_text, allocator)
@@ -270,6 +274,7 @@ decode_message :: proc(packet: []u8, allocator := context.allocator) -> (msg: Me
 		return Message{}, false
 	}
 	msg.tx = clone_bytes(tx_bytes, allocator)
+	decode_top_level_ip(&dict, &msg)
 	y_bytes, y_present, y_ok := dict_bytes_strict(&dict, "y")
 	if !y_present || !y_ok {
 		message_destroy(&msg, allocator)
@@ -343,6 +348,12 @@ decode_query_message :: proc(dict: ^bencode.Dict, msg: ^Message, allocator: mem.
 		msg.query.hash = hash
 	case "announce_peer":
 		return decode_announce_query(&args, msg, allocator)
+	case "get":
+		return decode_get_query(&args, msg, allocator)
+	case "put":
+		return decode_put_query(&args, msg, allocator)
+	case "sample_infohashes":
+		return decode_sample_query(&args, msg, allocator)
 	case:
 		msg.query.kind = .Unknown
 	}
@@ -408,6 +419,12 @@ decode_response_message :: proc(dict: ^bencode.Dict, msg: ^Message, allocator: m
 		return false
 	}
 	if !decode_response_nodes6(&args, msg, allocator) {
+		return false
+	}
+	if !decode_response_item(&args, msg, allocator) {
+		return false
+	}
+	if !decode_response_sample(&args, msg, allocator) {
 		return false
 	}
 	rwv4, rwv6, rwhas, rwok := parse_want(&args)
@@ -568,7 +585,7 @@ encode_query :: proc(buf: ^[dynamic]u8, tx: []u8, sender: Node_Id, query: Query,
 		args_count += 1
 	}
 	switch query.kind {
-	case .Ping, .Unknown:
+	case .Ping, .Unknown, .Get_Item, .Put_Item, .Sample_Infohashes:
 	case .Find_Node:
 		args_buf[args_count] = bencode.Dict_Entry{key = bytes_of("target"), value = target_id[:]}
 		args_count += 1
@@ -615,7 +632,7 @@ query_name :: proc "contextless" (query: Query) -> string {
 		return "get_peers"
 	case .Announce_Peer:
 		return "announce_peer"
-	case .Ping, .Unknown:
+	case .Ping, .Unknown, .Get_Item, .Put_Item, .Sample_Infohashes:
 		return "ping"
 	}
 	return "ping"

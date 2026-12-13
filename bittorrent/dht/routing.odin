@@ -24,6 +24,7 @@ Entry :: struct {
 	query_at:    time.Tick,
 	has_query:   bool,
 	failures:    u8,
+	secure:      bool,
 }
 
 Bucket :: struct {
@@ -135,7 +136,7 @@ find_bucket_index :: proc(table: ^Table, id: Node_Id) -> int {
 }
 
 new_entry :: proc(contact: Contact, now: time.Tick) -> Entry {
-	return Entry{contact = contact, response_at = now}
+	return Entry{contact = contact, response_at = now, secure = contact_is_secure(contact)}
 }
 
 // verified_contact inserts or refreshes a contact proven by a correctly
@@ -186,6 +187,20 @@ verified_into_bucket :: proc(table: ^Table, index: int, contact: Contact, now: t
 	}
 	if bucket_contains(&table.buckets[index], table.own) && table.buckets[index].depth < ID_BITS {
 		return split_bucket(table, index, now)
+	}
+	if fresh.secure {
+		oldest := -1
+		for i in 0 ..< table.buckets[index].len {
+			entry := &table.buckets[index].entries[i]
+			if !entry.secure && (oldest < 0 || time.tick_diff(entry.response_at, table.buckets[index].entries[oldest].response_at) < 0) {
+				oldest = i
+			}
+		}
+		if oldest >= 0 {
+			table.buckets[index].entries[oldest] = fresh
+			table.buckets[index].changed_at = now
+			return true
+		}
 	}
 	table.buckets[index].replacement = fresh
 	table.buckets[index].has_repl = true

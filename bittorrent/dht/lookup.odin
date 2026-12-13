@@ -19,6 +19,7 @@ Candidate :: struct {
 	queried:   bool,
 	token:     []u8,
 	announced: bool,
+	secure:    bool,
 }
 
 Lookup :: struct {
@@ -69,6 +70,11 @@ lookup_destroy :: proc(state: ^Lookup) {
 }
 
 candidate_distance_less :: proc(a, b: Candidate, target: Node_Id) -> bool {
+	// Secure (BEP 42 compliant or exempt) nodes rank ahead of
+	// insecure ones; distance decides within a rank.
+	if a.secure != b.secure {
+		return a.secure
+	}
 	return contact_less_than(a.contact, b.contact, target)
 }
 
@@ -112,7 +118,7 @@ lookup_add :: proc(state: ^Lookup, contact: Contact, own: Node_Id) {
 		}
 		ordered_remove(&state.candidates, index)
 	}
-	candidate := Candidate{contact = contact}
+	candidate := Candidate{contact = contact, secure = contact_is_secure(contact)}
 	if _, err := append(&state.candidates, candidate); err != nil {
 		return
 	}

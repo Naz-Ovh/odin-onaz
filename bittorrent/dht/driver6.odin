@@ -53,6 +53,9 @@ node_accept_response6 :: proc(node: ^Node, msg: ^Message, from: Address6) {
 		return
 	}
 	pending6_remove_at(node, index)
+	if msg.has_ip {
+		_ = node_observe_external_ip(node, node_address_of6(from), msg.ip.ip)
+	}
 	contact := Contact6{id = msg.response.id, addr = from}
 	if contact.id == node.id {
 		return
@@ -96,7 +99,7 @@ rpc_send6 :: proc(node: ^Node, addr: Address6, expected: Node_Id, has_expected: 
 			return [8]u8{}, false
 		}
 	}
-	if !encode_query(&node.out, tx[:], node.id, query, node.allocator) {
+	if !encode_query_any(&node.out, tx[:], node.id, query, node.allocator) {
 		return [8]u8{}, false
 	}
 	now := time.tick_now()
@@ -267,6 +270,8 @@ node_answer_query6 :: proc(node: ^Node, msg: ^Message, from: Address6) -> bool {
 			return send_response_to(node, msg.tx, to, nil, nil, nil, nil, nil, false, want_v4, want_v6, msg.query.has_want)
 		}
 		return send_error6(node, msg.tx, from, 203, "Invalid token or port")
+	case .Get_Item, .Put_Item, .Sample_Infohashes:
+		return node_answer44(node, msg, to, true)
 	case .Unknown:
 		return send_error6(node, msg.tx, from, 204, "Method unknown")
 	}

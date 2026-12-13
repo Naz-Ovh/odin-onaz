@@ -78,6 +78,40 @@ answered incoming queries are limited per source IP. Buckets are
 fixed-size (256 sources, round-robin eviction) with no allocation
 per packet. `burst <= 0` means burst equals the per-second rate.
 
+
+BEP 42 node-ID security: `bep42_validate4/6` checks an ID against
+its IP (CRC32C of the masked address with `r` from the ID's last
+byte; private/loopback addresses are exempt). Routing entries carry
+a `secure` mark (insecure contacts are kept, ranked behind secure
+ones in lookup candidates and replaced by secure contacts when a
+bucket is full). Responses carry the top-level `ip` field; a strict
+majority of at least 3 distinct reporters regenerates the node ID
+(`node_observe_external_ip`). Private/loopback reports never
+regenerate.
+
+BEP 44 arbitrary items: immutable values keyed by SHA-1 of the
+bencoded value, mutable values keyed by SHA-1 of the ed25519
+public key plus optional salt, with `seq`/`cas`/signature rules
+(error codes 205/206/207/301/302). Values are exact encoded
+bencode, capped at 1000 bytes; received items are hash- and
+signature-verified and held in a bounded LRU store (256 items,
+2-hour TTL).
+
+```odin
+// Immutable and mutable put (get-first token collection inside),
+// then a verified get. Mutable signing uses a 32-byte seed.
+ack, ok := dht.node_put_immutable(node, encoded_value, seeds, 30 * time.Second)
+pub, _ := dht.mutable_item_pubkey(seed32)
+ack, ok = dht.node_put_mutable(node, seed32, salt, seq, encoded_value, seeds, 30 * time.Second)
+item: dht.Stored_Item
+found := dht.node_get_item(node, target, seeds, 30 * time.Second, &item) // _ex takes a salt
+defer dht.item_destroy(&item)
+```
+
+BEP 51: `node_sample_infohashes` asks one contact for a reservoir
+sample (at most 24 hashes, with `num` and a 3600 s `interval`);
+nodes answer it from the infohashes they hold peers for.
+
 ## Files
 
 - `krpc.odin` / `krpc6.odin` — query/response/error codec, compact
@@ -104,6 +138,16 @@ per packet. `burst <= 0` means burst equals the per-second rate.
 - `persist.odin` — versioned bencode state blob (`v`, `id`, `n4`,
   `n6`); decode validates version, lengths, counts, addresses,
   duplicates and self-references; capture/restore for nodes.
+- `bep42.odin` — CRC32C node-ID generation/validation, private-IP
+  exemption, external-IP majority voting and ID regeneration.
+- `item.odin` / `itemstore.odin` — BEP 44 item types, SHA-1 targets,
+  ed25519 sign/verify over the signed buffer, bounded LRU item store
+  with seq/cas enforcement.
+- `krpc44.odin` — get/put/sample_infohashes codec, full response
+  encoder with BEP 42 `ip` and BEP 44/51 fields.
+- `node44.odin` — server answers for get/put/sample_infohashes
+  (BEP 44 error codes) on both families.
+- `driver44.odin` — iterative get search and put/sample client drivers.
 - `ratelimit.odin` — token buckets for outgoing queries and
   per-source-IP answered incoming queries; fixed-size, no heap
   allocation per packet.
