@@ -12,12 +12,15 @@ Pointer_Move :: struct {
 // host-supplied monotonic timestamp in milliseconds (0 = the
 // host passes no timestamps; double-click counting then never
 // triggers). button is the host button code (1 = primary,
-// 3 = right on the Linux host; see playground/host).
+// 3 = right on the Linux host; see playground/host). mods
+// carries the host modifier state at press (Ctrl/Shift drive
+// list/table multi-select; see list_table.odin).
 Pointer_Down :: struct {
 	x, y:    i32,
 	button:  i32,
 	serial:  u32,
 	time_ms: u64,
+	mods:    Modifiers,
 }
 
 // Pointer_Up ends a capture; inside the pressed node, released
@@ -27,6 +30,7 @@ Pointer_Up :: struct {
 	button:  i32,
 	serial:  u32,
 	time_ms: u64,
+	mods:    Modifiers,
 }
 
 // Default double-click thresholds (Config overrides them):
@@ -35,10 +39,6 @@ Pointer_Up :: struct {
 DEFAULT_DOUBLE_CLICK_MS :: 400
 DEFAULT_DOUBLE_CLICK_DIST :: 4
 
-// within_double_click reports whether a press at (time_ms, x, y)
-// repeats the previous press at (prev_ms, prev_x, prev_y) under
-// the given limits (<= 0 selects the defaults). Overlay and
-// dialog hosts share this math so every surface agrees.
 within_double_click :: proc(prev_ms: u64, prev_x: i32, prev_y: i32, time_ms: u64, x: i32, y: i32, ms_limit: i32, dist_limit: i32) -> bool {
 	ms := ms_limit if ms_limit > 0 else DEFAULT_DOUBLE_CLICK_MS
 	dist := dist_limit if dist_limit > 0 else DEFAULT_DOUBLE_CLICK_DIST
@@ -51,41 +51,191 @@ within_double_click :: proc(prev_ms: u64, prev_x: i32, prev_y: i32, time_ms: u64
 	return dx * dx + dy * dy <= d * d
 }
 
-// Pointer_Wheel deltas are logical pixels (host-scaled).
+// Pointer_Wheel deltas are logical pixels (host-scaled). mods
+// carries the host modifier state for this wheel event
+// (Shift+wheel scrolls horizontally; see on_pointer_wheel).
 Pointer_Wheel :: struct {
 	x, y: i32,
 	dx:   i32,
 	dy:   i32,
+	mods: Modifiers,
 }
 
-// Key_Code is the core's portable key vocabulary.
+// Modifier is one keyboard modifier bit in Modifiers.
+Modifier :: enum {
+	Shift,
+	Ctrl,
+	Alt,
+	Meta,
+}
+
+Modifiers :: bit_set[Modifier; u8]
+
+// Key_Code is the core's portable key vocabulary. It mirrors
+// onaz:platform's Key_Code name-for-name and in the same order
+// (letters, digits, F1-F12, punctuation, modifiers) so a host
+// converts by name; ui never imports platform. Unknown catches
+// keys with no portable meaning (hosts map to it, never drop).
 Key_Code :: enum {
 	None,
-	Tab,
+	Unknown,
 	Escape,
 	Enter,
 	Space,
+	Tab,
 	Backspace,
 	Delete,
+	Insert,
+	Home,
+	End,
+	Page_Up,
+	Page_Down,
 	Left,
 	Right,
 	Up,
 	Down,
-	Home,
-	End,
+	Shift,
+	Ctrl,
+	Alt,
+	Meta,
+	Caps_Lock,
+	Num_Lock,
+	Print_Screen,
+	Scroll_Lock,
+	Pause,
+	Menu,
+	F1,
+	F2,
+	F3,
+	F4,
+	F5,
+	F6,
+	F7,
+	F8,
+	F9,
+	F10,
+	F11,
+	F12,
 	A,
+	B,
 	C,
-	X,
+	D,
+	E,
+	F,
+	G,
+	H,
+	I,
+	J,
+	K,
+	L,
+	M,
+	N,
+	O,
+	P,
+	Q,
+	R,
+	S,
+	T,
+	U,
 	V,
+	W,
+	X,
+	Y,
+	Z,
+	Digit_0,
+	Digit_1,
+	Digit_2,
+	Digit_3,
+	Digit_4,
+	Digit_5,
+	Digit_6,
+	Digit_7,
+	Digit_8,
+	Digit_9,
+	Comma,
+	Period,
+	Slash,
+	Backslash,
+	Semicolon,
+	Apostrophe,
+	Bracket_Left,
+	Bracket_Right,
+	Minus,
+	Equal,
+	Grave,
 }
 
-// Key is one key press or release (host-mapped).
+// Key is one key press or release (host-mapped). shift/ctrl/alt
+// stay for existing callers; meta and the portable mods set are
+// the U1 additions. Hosts should fill mods; mods_of unions both
+// spellings so either one alone behaves identically.
 Key :: struct {
 	code:  Key_Code,
 	down:  bool,
 	shift: bool,
 	ctrl:  bool,
 	alt:   bool,
+	meta:  bool,
+	mods:  Modifiers,
+}
+
+// mods_of resolves the effective modifier set for a key event:
+// the portable mods bits unioned with the legacy flags (meta
+// included), so hosts may fill either spelling. Shortcut
+// matching compares mods_of values for exact equality.
+mods_of :: proc(e: Key) -> Modifiers {
+	m := e.mods
+	if e.shift {
+		m += {.Shift}
+	}
+	if e.ctrl {
+		m += {.Ctrl}
+	}
+	if e.alt {
+		m += {.Alt}
+	}
+	if e.meta {
+		m += {.Meta}
+	}
+	return m
+}
+
+// mods_empty reports whether e carries no modifiers in either
+// spelling (plain keys eligible for overlay navigation etc.).
+mods_empty :: proc(e: Key) -> bool {
+	return mods_of(e) == {}
+}
+
+// is_chord_code reports whether code is a letter or digit key
+// (contiguous enum ranges): the keys whose plain press types.
+is_chord_code :: proc(code: Key_Code) -> bool {
+	c := int(code)
+	if c >= int(Key_Code.A) && c <= int(Key_Code.Z) {
+		return true
+	}
+	if c >= int(Key_Code.Digit_0) && c <= int(Key_Code.Digit_9) {
+		return true
+	}
+	return false
+}
+
+// is_text_bearing_code reports whether a plain (unmodified)
+// press of code types text in a text field: letters, digits,
+// punctuation, Space, and Enter (which inserts a newline in a
+// text_area). Shortcut dispatch never fires a plain chord on
+// these keys while a text widget is focused, whatever scope
+// registered it; modified chords and non-text keys (F5, Tab
+// chords, arrows) still fire.
+is_text_bearing_code :: proc(code: Key_Code) -> bool {
+	if is_chord_code(code) {
+		return true
+	}
+	#partial switch code {
+	case .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave, .Space, .Enter:
+		return true
+	case:
+		return false
+	}
 }
 
 // Text_Input carries composed bytes valid for this dispatch call.
@@ -221,6 +371,10 @@ hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 			return idx
 		}
 	}
+
+	if g, ok := h_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+		return idx
+	}
 	if result < 0 && rect_contains(rect_inter(n.c_rect, n.c_clip), x, y) {
 		return idx
 	}
@@ -306,6 +460,10 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			}
 			return true
 		}
+		if ctx.h_drag && (cap.kind == .Scroll_Area || cap.kind == .List || cap.kind == .Table) {
+			h_thumb_drag_to(ctx, cap, e.x)
+			return true
+		}
 		if cap.kind == .Text_Field {
 			cap.caret = caret_from_x(ctx, cap, e.x)
 			add_damage(ctx, cap.c_rect)
@@ -331,6 +489,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	}
 	n := &ctx.nodes[hit]
 	ctx.capture_button = e.button
+	ctx.press_mods = e.mods
 	ctx.capture_clicks = compute_clicks(ctx, hit, e)
 	if focusable_kind(n.kind) {
 		set_focus(ctx, hit)
@@ -388,6 +547,10 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	case .List, .Table:
 		return lt_pointer_down(ctx, n, e.x, e.y)
 	case .Scroll_Area:
+		if hgr, hok := h_scrollbar_geom(ctx, hit); hok && rect_contains(hgr.hit_lane, e.x, e.y) {
+			h_scroll_down(ctx, hit, hgr, e.x, e.y)
+			return true
+		}
 		if g, ok := scrollbar_geom(ctx, hit); ok && rect_contains(g.hit_lane, e.x, e.y) {
 			thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)
 			if rect_contains(thumb_hit, e.x, e.y) {
@@ -451,38 +614,17 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	}
 	dy := scale_delta(ctx, e.dy)
 	dx := scale_delta(ctx, e.dx)
-	for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
-		n := &ctx.nodes[idx]
-		if n.kind == .List || n.kind == .Table {
-			if lt_wheel_scroll(ctx, n, dy) {
-				return true
-			}
-			continue
-		}
-		if n.kind == .Text_Area {
-			if ta_wheel_scroll(ctx, n, dy) {
-				return true
-			}
-			continue
-		}
-		if n.kind != .Scroll_Area {
-			continue
-		}
-		moved := false
-		if dy != 0 && n.content_h > n.c_rect.h {
-			n.scroll_y = clamp(n.scroll_y + dy, 0, n.content_h - n.c_rect.h)
-			moved = true
-		}
-		if dx != 0 && n.content_w > n.c_rect.w {
-			n.scroll_x = clamp(n.scroll_x + dx, 0, n.content_w - n.c_rect.w)
-			moved = true
-		}
-		if moved {
-			add_damage(ctx, n.c_rect)
-			return true
-		}
+	// Shift+wheel scrolls horizontally: the vertical wheel
+	// delta rides the horizontal axis; no vertical movement
+	// happens on this event.
+	if .Shift in e.mods {
+		dx += dy
+		dy = 0
 	}
-	return false
+	if dx == 0 && dy == 0 {
+		return false
+	}
+	return wheel_bubble(ctx, hit, dx, dy)
 }
 
 // on_cancel handles a lost grab / pointer leave: capture and
@@ -523,6 +665,8 @@ clear_capture :: proc(ctx: ^Context) {
 		}
 	}
 	ctx.capture_idx = -1
+	ctx.h_drag = false
+	ctx.press_mods = {}
 	ctx.capture_gen = 0
 	ctx.cap_thumb = false
 	ctx.drag_col = -1
@@ -533,6 +677,9 @@ clear_capture :: proc(ctx: ^Context) {
 on_key :: proc(ctx: ^Context, e: Key) -> bool {
 	if e.code == .Tab && e.down {
 		return move_focus(ctx, -1 if e.shift else 1)
+	}
+	if shortcut_try(ctx, e) {
+		return true
 	}
 	if ctx.focus_idx < 0 || !node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
 		return false
@@ -572,7 +719,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			add_damage(ctx, n.c_rect)
 			return true
 		}
-	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .A, .C, .X, .V:
+	case .Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down, .Backspace, .Delete, .Insert, .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z, .Comma, .Period, .Unknown, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		if n.kind == .Text_Field {
 			return text_key(ctx, n, e)
 		}
@@ -614,138 +761,9 @@ scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		n.scroll_y = 0
 	case .End:
 		n.scroll_y = max(0, n.content_h - n.c_rect.h)
-	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V:
+	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
 	add_damage(ctx, n.c_rect)
 	return true
-}
-
-on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
-	if ctx.focus_idx < 0 || !node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
-		return false
-	}
-	n := &ctx.nodes[ctx.focus_idx]
-	if (n.kind != .Text_Field && n.kind != .Text_Area) || n.c_disabled || n.c_read_only {
-		return false
-	}
-	ok := edit_insert(ctx, n, string(e.bytes))
-	if ok && n.kind == .Text_Area {
-		ta_after_edit(ctx, n)
-	}
-	return ok
-}
-
-// ---- UTF-8 rune stepping (host cluster stepping overrides it) ----
-
-rune_len_at :: proc(s: string, off: i32) -> (i32, bool) {
-	if off < 0 || off >= i32(len(s)) {
-		return 0, false
-	}
-	b := s[off]
-	if b < 0x80 {
-		return 1, true
-	}
-	size: i32 = 0
-	switch {
-	case b >= 0xc2 && b <= 0xdf:
-		size = 2
-	case b >= 0xe0 && b <= 0xef:
-		size = 3
-	case b >= 0xf0 && b <= 0xf4:
-		size = 4
-	case:
-		return 0, false
-	}
-	if off + size > i32(len(s)) {
-		return 0, false
-	}
-	for i: i32 = 1; i < size; i += 1 {
-		if s[off + i] < 0x80 || s[off + i] > 0xbf {
-			return 0, false
-		}
-	}
-	return size, true
-}
-
-valid_utf8 :: proc(s: string) -> bool {
-	for off: i32 = 0; off < i32(len(s)); {
-		size, ok := rune_len_at(s, off)
-		if !ok {
-			return false
-		}
-		off += size
-	}
-	return true
-}
-
-next_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	off := clamp(off_in, 0, i32(len(text)))
-	if ctx.text.step_cluster != nil {
-		r := ctx.text.step_cluster(ctx.text.ctx, text, off, 1)
-		if r > off && r <= i32(len(text)) {
-			return r
-		}
-	}
-	if off >= i32(len(text)) {
-		return i32(len(text))
-	}
-	size, ok := rune_len_at(text, off)
-	if !ok {
-		return off + 1
-	}
-	return off + size
-}
-
-prev_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	off := clamp(off_in, 0, i32(len(text)))
-	if ctx.text.step_cluster != nil {
-		r := ctx.text.step_cluster(ctx.text.ctx, text, off, -1)
-		if r >= 0 && r < off {
-			return r
-		}
-	}
-	pos: i32 = 0
-	for pos < off {
-		next := next_boundary_rune(text, pos)
-		if next >= off {
-			return pos
-		}
-		pos = next
-	}
-	return pos
-}
-
-next_boundary_rune :: proc(text: string, off: i32) -> i32 {
-	if off >= i32(len(text)) {
-		return i32(len(text))
-	}
-	size, ok := rune_len_at(text, off)
-	if !ok {
-		return off + 1
-	}
-	return off + size
-}
-
-// snap_boundary returns the largest rune/cluster boundary <= off.
-snap_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	off := clamp(off_in, 0, i32(len(text)))
-	pos: i32 = 0
-	for pos < off {
-		pos = next_boundary(ctx, text, pos)
-	}
-	if pos == off {
-		return off
-	}
-	// pos overshot or equals len: walk back via prev steps.
-	prev := off
-	for prev > 0 && prev_boundary(ctx, text, prev) >= prev {
-		prev -= 1
-	}
-	// prev_boundary from off gives the boundary at-or-below off when
-	// stepping by clusters; use it directly as the snap result.
-	if off == i32(len(text)) {
-		return off
-	}
-	return prev_boundary(ctx, text, off)
 }

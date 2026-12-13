@@ -82,6 +82,7 @@ edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
 	if len(bytes) == 0 || !valid_utf8(bytes) {
 		return false
 	}
+	undo_snapshot(ctx, n, undo_insert_kind(ctx, string(transmute([]u8)bytes), 0))
 	buf := committed_text(ctx, n)
 	lo := clamp(min(n.caret, n.anchor), 0, i32(n.edit_len))
 	hi := clamp(max(n.caret, n.anchor), lo, i32(n.edit_len))
@@ -121,6 +122,7 @@ edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bo
 	if lo == hi {
 		return false
 	}
+	undo_snapshot(ctx, n, .Delete_Back if hi <= n.caret else .Delete_Fwd)
 	half := committed_half(ctx)
 	seg := half[n.edit_start:n.edit_start + n.edit_cap]
 	copy(seg[lo:], seg[hi:n.edit_len])
@@ -310,11 +312,20 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			return true
 		case .A:
 			return e.ctrl
+		case .Z, .Y:
+			return e.ctrl
 		case .C, .X, .V:
 			return e.ctrl
-		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None:
+		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 			return false
 		}
+	}
+	if e.code == .Z || e.code == .Y {
+		if undo_key(ctx, n, e) {
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
 	}
 	switch e.code {
 	case .A:
@@ -390,7 +401,7 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		if !e.shift {
 			n.anchor = i32(len(text))
 		}
-	case .Tab, .Escape, .Enter, .Space, .None:
+	case .Tab, .Escape, .Enter, .Space, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
 	add_damage(ctx, n.c_rect)

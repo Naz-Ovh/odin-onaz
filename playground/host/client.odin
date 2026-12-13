@@ -160,18 +160,18 @@ process_batch :: proc(h: ^Host, batch: []plat.Event) -> bool {
 		case plat.Pointer_Button:
 			if button, known := ui_button_number(e.button); known {
 				if e.pressed {
-					_ = queue_push_input(h, ui.Pointer_Down{x = e.x, y = e.y, button = button, serial = u32(e.serial), time_ms = e.time_ms})
+					_ = queue_push_input(h, ui.Pointer_Down{x = e.x, y = e.y, button = button, serial = u32(e.serial), time_ms = e.time_ms, mods = ui_mods_for(e.mods)})
 				} else {
-					_ = queue_push_input(h, ui.Pointer_Up{x = e.x, y = e.y, button = button, serial = u32(e.serial), time_ms = e.time_ms})
+					_ = queue_push_input(h, ui.Pointer_Up{x = e.x, y = e.y, button = button, serial = u32(e.serial), time_ms = e.time_ms, mods = ui_mods_for(e.mods)})
 				}
 			}
 		case plat.Pointer_Wheel:
-			_ = queue_push_input(h, ui.Pointer_Wheel{x = e.x, y = e.y, dx = e.dx, dy = e.dy})
+			_ = queue_push_input(h, ui.Pointer_Wheel{x = e.x, y = e.y, dx = e.dx, dy = e.dy, mods = ui_mods_for(e.mods)})
 		case plat.Key:
 			if code, known := ui_key_code_for(e.code, e.mods); known {
 				_ = queue_push_input(h, ui.Key{
 					code = code, down = e.pressed,
-					shift = .Shift in e.mods, ctrl = .Ctrl in e.mods, alt = .Alt in e.mods,
+					shift = .Shift in e.mods, ctrl = .Ctrl in e.mods, alt = .Alt in e.mods, meta = .Meta in e.mods, mods = ui_mods_for(e.mods),
 				})
 			}
 		case plat.Text_Input:

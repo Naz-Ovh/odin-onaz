@@ -107,7 +107,11 @@ lt_row_rect :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Rect {
 	row_h := lt_row_h_dev(ctx, n)
 	top := sat_add(lt_body_top(ctx, n), sat_i32(i64(row) * i64(row_h) - i64(lt_eff_scroll(ctx, n))))
 	w := max(0, n.c_rect.w - lt_lane_w(ctx, n))
-	return {n.c_rect.x, top, w, row_h}
+	if n.kind == .Table {
+		w = h_content_w(ctx, n)
+	}
+	x := sat_i32(i64(n.c_rect.x) - i64(h_eff_scroll(ctx, n)))
+	return {x, top, w, row_h}
 }
 
 lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
@@ -115,6 +119,11 @@ lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
 		return
 	}
 	c := &ctx.surface
+	// c_ratio mirrors n.c_active accent for the cursor row:
+	// extra selected rows paint the selection tint underneath.
+	if sel_contains(n.c_sel, int(row)) && n.c_sel.contains != nil && !n.c_disabled && row != n.c_active {
+		canvas.fill_rect(c, rect, ctx.theme.selection)
+	}
 	if row == n.c_active && !n.c_disabled {
 		canvas.fill_rect(c, rect, ctx.theme.accent)
 	} else if row == lt_hover_row(ctx, n) {
@@ -156,6 +165,7 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 		canvas.fill_rect(&ctx.surface, g.track, ctx.theme.track)
 		canvas.fill_rect(&ctx.surface, g.thumb, ctx.theme.thumb)
 	}
+	paint_h_scrollbar(ctx, idx)
 	ctx.surface.clip = saved_clip
 	return var_err
 }

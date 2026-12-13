@@ -256,7 +256,7 @@ specimen_stack :: proc(s: ^State) {
 	_ = ui.stack(&s.ctx, "spec-stack", {pad = 0})
 	view: ui.Image_View
 	if !s.w2_img_empty {
-		view = {pixels = s.w2_img_pixels[:], width = WAVE2_IMAGE_W, height = WAVE2_IMAGE_H, stride = WAVE2_IMAGE_W}
+		view = {pixels = s.w2_img_pixels^[:], width = WAVE2_IMAGE_W, height = WAVE2_IMAGE_H, stride = WAVE2_IMAGE_W}
 	}
 	_ = ui.image(&s.ctx, "spec-stack-image", view, {
 		width = 192, height = 80, fit = s.w2_img_fit,

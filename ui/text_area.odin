@@ -711,9 +711,18 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			return true
 		case .A, .C, .X, .V:
 			return e.ctrl
-		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None:
+		case .Z, .Y:
+			return e.ctrl
+		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 			return false
 		}
+	}
+	if e.code == .Z || e.code == .Y {
+		if undo_key(ctx, n, e) {
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
 	}
 	switch e.code {
 	case .A:
@@ -735,7 +744,7 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		ta_move_vertical(ctx, n, -1, e.shift)
 	case .Down:
 		ta_move_vertical(ctx, n, 1, e.shift)
-	case .Tab, .Escape, .Enter, .Space, .None:
+	case .Tab, .Escape, .Enter, .Space, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
 	add_damage(ctx, n.c_rect)

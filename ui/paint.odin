@@ -269,6 +269,7 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	if n.kind == .Scroll_Area {
+		paint_h_scrollbar(ctx, idx)
 		if e := paint_scrollbar(ctx, idx); e != nil && first == nil {
 			first = e
 		}

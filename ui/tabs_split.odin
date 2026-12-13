@@ -169,7 +169,7 @@ tabs_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		tabs_set_committed(ctx, n, count - 1)
 	case .Enter, .Space:
 		tabs_set_committed(ctx, n, cur)
-	case .Tab, .Escape, .Up, .Down, .Backspace, .Delete, .None, .A, .C, .X, .V:
+	case .Tab, .Escape, .Up, .Down, .Backspace, .Delete, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
 	return true
@@ -369,7 +369,7 @@ split_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			delta = 0.05
 		case .Up:
 			delta = -0.05
-		case .Left, .Right, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V:
+		case .Left, .Right, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 			return false
 		}
 	} else {
@@ -378,7 +378,7 @@ split_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			delta = 0.05
 		case .Left:
 			delta = -0.05
-		case .Up, .Down, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V:
+		case .Up, .Down, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 			return false
 		}
 	}

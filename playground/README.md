@@ -134,3 +134,5 @@ host, but their own test suites are not part of `just test` here.
 | `text_bridge.odin` (+test) | onaz:gfx/text -> ui.Text_Iface bridge |
 | `snapshot.odin` (+test) | PPM/BMP encoding of canvas pixels |
 | `host/`, `inspector/` | [Wayland window and input](host/README.md) and [component view](inspector/README.md) |
+
+UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (Ctrl/Shift multi-select, Shift+wheel); Scroll Aria with wide content + nested scroll areas (wheel hand-off); Ctrl+K/Ctrl+S/F1 fire registered shortcuts shown in the event line.

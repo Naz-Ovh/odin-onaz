@@ -470,6 +470,11 @@ arrange_scroll :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 		}
 		content_w := max(0, max(ch.pref_w, rect.w))
 		content_h := max(0, max(ch.pref_h, rect.h))
+		// Reserve the horizontal lane strip when content is wider
+		// than the viewport so the lane never covers content.
+		if content_w > rect.w {
+			content_h = sat_add(content_h, h_lane_h(ctx))
+		}
 		n.pref_w = content_w
 		n.pref_h = content_h
 		n.scroll_x = clamp(n.scroll_x, 0, max(0, sat_i32(i64(content_w) - i64(rect.w))))

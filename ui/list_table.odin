@@ -18,6 +18,7 @@ List_Row_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 // List_Opts: row_height is logical px (<= 0 defaults to 24).
 List_Opts :: struct {
 	row_height: i32,
+	selection: Selection_Iface,
 	disabled:   bool,
 	hidden:     bool,
 	name:       string,
@@ -34,6 +35,7 @@ List_Opts :: struct {
 List_Result :: struct {
 	selected:  int,
 	changed:   bool,
+	sel_changed: bool,
 	activated: bool,
 	button:    i32,
 	clicks:    i32,
@@ -62,6 +64,7 @@ Table_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string
 // sort_col < 0 means unsorted.
 Table_Opts :: struct {
 	row_height: i32,
+	selection: Selection_Iface,
 	sort_col:   int,
 	sort_desc:  bool,
 	disabled:   bool,
@@ -76,6 +79,7 @@ Table_Opts :: struct {
 Table_Result :: struct {
 	selected:     int,
 	changed:      bool,
+	sel_changed: bool,
 	sort_col:     int,
 	sort_desc:    bool,
 	sort_changed: bool,
@@ -226,6 +230,7 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
 	res.selected = int(eff)
 	res.changed = pending_wins && rows > 0 && eff != passed
+	res.sel_changed = n.c_ratio != 0 && !opts.disabled && !opts.hidden
 	res.activated = n.pending_act && !opts.disabled && !opts.hidden
 	if res.activated || pending_wins {
 		res.button, res.clicks = pending_click(n)
@@ -235,6 +240,7 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 		n.prop_changed = true
 	}
 	n.s_user = user
+	n.s_sel = opts.selection
 	n.s_get_row = get_row
 	n.s_get_cell = nil
 	n.s_table_cols = nil
@@ -292,6 +298,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 			e_col, e_desc = -1, false
 		}
 	}
+	res.sel_changed = n.c_ratio != 0 && !opts.disabled && !opts.hidden
 	res.sort_col = int(e_col)
 	res.sort_desc = e_desc
 	res.sort_changed = sort_wins && (e_col != p_col || e_desc != p_desc)
@@ -305,6 +312,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 		n.prop_changed = true
 	}
 	n.s_user = user
+	n.s_sel = opts.selection
 	n.s_get_row = nil
 	n.s_get_cell = get_cell
 	n.s_table_cols = columns
@@ -360,7 +368,11 @@ lt_body_top :: proc(ctx: ^Context, n: ^Node) -> i32 {
 
 lt_body_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	top := lt_body_top(ctx, n)
-	return max(0, sat_i32(i64(n.c_rect.y) + i64(n.c_rect.h) - i64(top)))
+	body := max(0, sat_i32(i64(n.c_rect.y) + i64(n.c_rect.h) - i64(top)))
+	if h_has_lane(ctx, n) {
+		body = max(0, sat_i32(i64(body) - i64(h_lane_h(ctx))))
+	}
+	return body
 }
 
 lt_max_scroll :: proc(ctx: ^Context, n: ^Node) -> i32 {
@@ -385,7 +397,7 @@ lt_col_rect :: proc(ctx: ^Context, n: ^Node, col: i32) -> (x: i32, w: i32, ok: b
 	if col < 0 || col >= count {
 		return 0, 0, false
 	}
-	x = n.c_rect.x
+	x = sat_i32(i64(n.c_rect.x) - i64(h_eff_scroll(ctx, n)))
 	for i: i32 = 0; i < col; i += 1 {
 		x = sat_add(x, lt_col_w_dev(ctx, n, i))
 	}
@@ -530,12 +542,25 @@ lt_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	if !e.down || n.c_disabled || n.c_cols <= 0 {
 		return false
 	}
+	if e.code == .A && e.ctrl && !e.alt && n.c_sel.contains != nil {
+		if n.c_sel.set_range != nil {
+			n.c_sel.set_range(n.c_sel.ctx, 0, int(n.c_cols) - 1, true)
+		}
+		n.c_ratio = 1
+		n.c_min_second = 0
+		n.c_indet = true
+		add_damage(ctx, n.c_rect)
+		return true
+	}
+	if e.shift && (e.code == .Down || e.code == .Up || e.code == .Home || e.code == .End) && n.c_sel.contains != nil {
+		return lt_key_shift(ctx, n, e)
+	}
 	cur := lt_cur_sel(n)
 	if cur < 0 {
 		cur = 0
 	}
 	target := cur
-	switch e.code {
+	#partial switch e.code {
 	case .Down:
 		target = cur + 1
 	case .Up:
@@ -544,7 +569,7 @@ lt_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		target = 0
 	case .End:
 		target = n.c_cols - 1
-	case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V, .Left, .Right:
+	case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V, .Left, .Right, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
 	_ = lt_set_sel_committed(ctx, n, target)
@@ -598,6 +623,10 @@ lt_dev_to_logical :: proc(ctx: ^Context, dev: i32) -> i32 {
 
 lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	idx := lt_index_of(ctx, n)
+	if hgr, hok := h_scrollbar_geom(ctx, idx); hok && rect_contains(hgr.hit_lane, x, y) {
+		h_scroll_down(ctx, idx, hgr, x, y)
+		return true
+	}
 	if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
 		thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)
 		if rect_contains(thumb_hit, x, y) {
@@ -636,7 +665,7 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		start_capture(ctx, idx, false)
 		n.pressed = true
 		set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
-		_ = lt_set_sel_committed(ctx, n, row)
+		lt_pointer_select(ctx, n, row, ctx.press_mods)
 		return true
 	}
 	start_capture(ctx, idx, false)
@@ -672,3 +701,116 @@ lt_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 	add_damage(ctx, n.c_rect)
 	return true
 }
+
+// ---- multi-select (U6) ----
+
+lt_sel_mark_changed :: proc(n: ^Node) {
+	n.c_ratio = 1
+}
+
+lt_sel_anchor :: proc(n: ^Node) -> i32 {
+	if n.c_min_second < 0 {
+		return lt_cur_sel(n)
+	}
+	return clamp(n.c_min_second, 0, max(0, n.c_cols - 1))
+}
+
+lt_apply_range :: proc(ctx: ^Context, n: ^Node, anchor: i32, extent: i32) {
+	if n.c_sel.set_range == nil {
+		return
+	}
+	lo := min(anchor, extent)
+	hi := max(anchor, extent)
+	n.c_sel.set_range(n.c_sel.ctx, int(lo), int(hi), true)
+	lt_sel_mark_changed(n)
+}
+
+lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
+	cur := lt_cur_sel(n)
+	if cur < 0 {
+		cur = 0
+	}
+	anchor := lt_sel_anchor(n)
+	target := cur
+	#partial switch e.code {
+	case .Down:
+		target = cur + 1
+	case .Up:
+		target = cur - 1
+	case .Home:
+		target = 0
+	case .End:
+		target = n.c_cols - 1
+	case:
+		return false
+	}
+	target = clamp(target, 0, n.c_cols - 1)
+	_ = lt_set_sel_committed(ctx, n, target)
+	if n.c_sel.set_range != nil {
+		lt_apply_range(ctx, n, anchor, target)
+	}
+	n.c_indet = true
+	add_damage(ctx, n.c_rect)
+	return true
+}
+
+lt_pointer_select :: proc(ctx: ^Context, n: ^Node, row: i32, mods: Modifiers) {
+	if n.c_sel.contains == nil {
+		_ = lt_set_sel_committed(ctx, n, row)
+		n.c_min_second = row
+		n.s_min_second = row
+		return
+	}
+	ctrl := .Ctrl in mods
+	shift := .Shift in mods
+	if shift && ctrl {
+		// Ctrl+Shift: extend range without clearing.
+		anchor := lt_sel_anchor(n)
+		_ = lt_set_sel_committed(ctx, n, row)
+		if n.c_sel.set_range != nil {
+			lt_apply_range(ctx, n, anchor, row)
+		}
+		n.c_indet = true
+		n.s_indet = true
+		return
+	}
+	if shift {
+		anchor := lt_sel_anchor(n)
+		_ = lt_set_sel_committed(ctx, n, row)
+		if n.c_sel.clear_all != nil {
+			n.c_sel.clear_all(n.c_sel.ctx)
+		}
+		if n.c_sel.set_range != nil {
+			lt_apply_range(ctx, n, anchor, row)
+		}
+		n.c_indet = true
+		n.s_indet = true
+		return
+	}
+	if ctrl {
+		_ = lt_set_sel_committed(ctx, n, row)
+		if n.c_sel.set_row != nil {
+			now := sel_contains(n.c_sel, int(row))
+			n.c_sel.set_row(n.c_sel.ctx, int(row), !now)
+			lt_sel_mark_changed(n)
+		}
+		n.c_min_second = row
+		n.s_min_second = row
+		n.c_indet = false
+		n.s_indet = false
+		return
+	}
+	_ = lt_set_sel_committed(ctx, n, row)
+	if n.c_sel.clear_all != nil {
+		n.c_sel.clear_all(n.c_sel.ctx)
+	}
+	if n.c_sel.set_row != nil {
+		n.c_sel.set_row(n.c_sel.ctx, int(row), true)
+		lt_sel_mark_changed(n)
+	}
+	n.c_min_second = row
+	n.s_min_second = row
+	n.c_indet = false
+	n.s_indet = false
+}
+

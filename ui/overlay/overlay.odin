@@ -31,6 +31,7 @@ Kind :: enum {
 Menu_Item :: struct {
 	label:     string,
 	shortcut:  string,
+	action:    string,
 	disabled:  bool,
 	separator: bool,
 }
@@ -52,6 +53,8 @@ Menu_Item :: struct {
 // Popup); Popup's other action is "Cancel".
 Config :: struct {
 	kind:       Kind,
+	shortcut_ctx: ^ui.Context,
+	shortcut_buf: []u8,
 	anchor:     canvas.Rect,
 	items:      []string,
 	menu_items: []Menu_Item,
@@ -137,6 +140,8 @@ State :: struct {
 	btn1:        canvas.Rect,
 	has_btn1:    bool,
 	menu_items:  []Menu_Item,
+	shortcut_ctx: ^ui.Context,
+	shortcut_buf: []u8,
 	row_h:       i32,
 	sep_h:       i32,
 }
@@ -149,6 +154,10 @@ State :: struct {
 // must stay valid and unchanged until close or the next open.
 // Popup focus starts on Cancel, Popover focus on dismiss.
 open :: proc(s: ^State, cfg: Config) {
+	if s != nil {
+		s.shortcut_ctx = cfg.shortcut_ctx
+		s.shortcut_buf = cfg.shortcut_buf
+	}
 	if s == nil {
 		return
 	}
@@ -489,7 +498,7 @@ input :: proc(s: ^State, ev: ui.Event) -> Result {
 	case ui.Pointer_Wheel:
 		input_pointer_wheel(s, e)
 	case ui.Key:
-		if e.down && !e.ctrl && !e.alt {
+		if e.down && (ui.mods_empty(e) || (e.code == .Tab && ui.mods_of(e) == {.Shift})) {
 			if r, done := handle_key(s, e); done {
 				return r
 			}
@@ -649,7 +658,7 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 		} else {
 			return activate_action(s, s.focus_act, 0, 1), true
 		}
-	case .None, .Backspace, .Delete, .A, .C, .X, .V:
+	case .None, .Backspace, .Delete, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 	}
 	return no_result(), false
 }

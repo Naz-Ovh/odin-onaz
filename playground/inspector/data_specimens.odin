@@ -323,7 +323,7 @@ data_table_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
 
 specimen_list :: proc(s: ^State) {
 	res, _ := ui.list(&s.ctx, "spec-list", DATA_LIST_ROWS, s.data.list_selected, &s.data, data_list_row, {
-		disabled = s.data.list_disabled, grow = 1,
+		disabled = s.data.list_disabled, grow = 1, selection = ui.bitset_sel_iface(&s.list_sel),
 	})
 	if res.changed {
 		sel := clamp(res.selected, 0, DATA_LIST_ROWS - 1)
@@ -359,6 +359,7 @@ specimen_table :: proc(s: ^State) {
 	res, _ := ui.table(&s.ctx, "spec-table", s.data.table_cols[:], DATA_TABLE_ROWS, s.data.table_selected, &s.data, data_table_cell, {
 		disabled = s.data.table_disabled, grow = 1,
 		sort_col = s.data.table_sort_col, sort_desc = s.data.table_sort_desc,
+		selection = ui.bitset_sel_iface(&s.table_sel),
 	})
 	if res.changed {
 		sel := clamp(res.selected, 0, DATA_TABLE_ROWS - 1)

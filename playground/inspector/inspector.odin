@@ -342,8 +342,17 @@ State :: struct {
 	polish: Polish_State,
 	data: Data_State,
 	w3: Wave3_State,
-	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
+	w2_img_pixels: ^[WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32, // -> insp_w2_pixels
 
+	// UI2: shortcut registry + undo ring + selection bitsets.
+	shortcuts: [16]ui.Shortcut,
+	sc_buf: [32]u8,
+	snaps: [8]ui.Undo_Snap,
+	snap_bufs: ^[8][256]u8, // -> insp_snap_bufs
+	list_bits: [1250]u8,
+	list_sel: ui.Bitset_Sel,
+	table_bits: [250]u8,
+	table_sel: ui.Bitset_Sel,
 	event_buf: [EVENT_MAX]u8,
 	event_len: int,
 	pend:      Pending,
@@ -408,6 +417,9 @@ reset_specimens :: proc(s: ^State) {
 	reset_wave3_specimens(s)
 }
 
+insp_snap_bufs: [8][256]u8
+insp_w2_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32
+
 // init binds host text and the first specimen. A failed init leaves
 // the State zeroed and uninitialised. Theme uses the built-in light
 // defaults; the Dark control switches to the built-in dark defaults.
@@ -430,6 +442,15 @@ init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
 		damage = s.damage[:], theme = &s.th, text = text,
 		clipboard = ui.Clipboard_Iface{ctx = &s.polish, get = polish_clip_get, set = polish_clip_set},
 	}
+	cfg.shortcuts = s.shortcuts[:]
+	cfg.undo_snaps = s.snaps[:]
+	s.snap_bufs = &insp_snap_bufs
+	s.w2_img_pixels = &insp_w2_pixels
+	ui.bitset_sel_init(&s.list_sel, s.list_bits[:], 10000)
+	ui.bitset_sel_init(&s.table_sel, s.table_bits[:], 2000)
+	for i in 0..<len(s.snap_bufs^) {
+		s.snaps[i].bytes = s.snap_bufs^[i][:]
+	}
 	if err := ui.context_init(&s.ctx, cfg); err != nil {
 		s^ = {}
 		return false
@@ -438,6 +459,7 @@ init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
 	reset_specimens(s)
 	s.event_len = set_buf(s.event_buf[:], "Ready")
 	s.initialized = true
+	register_shortcuts(s)
 	return true
 }
 
@@ -484,6 +506,12 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 		return true
 	}
 	_, err := ui.dispatch(&s.ctx, ev)
+	if act, ok := ui.shortcut_pending(&s.ctx); ok {
+		fb_clear(s)
+		fb_add(s, "Shortcut: ")
+		fb_add(s, act)
+		commit_event(s)
+	}
 	return err == nil
 }
 
@@ -770,4 +798,11 @@ apply_pending :: proc(s: ^State) -> bool {
 	s.pend = {}
 	s.pend_fb_len = 0
 	return again
+}
+
+
+register_shortcuts :: proc(s: ^State) {
+	_ = ui.shortcut_register(&s.ctx, .K, {.Ctrl}, "open")
+	_ = ui.shortcut_register(&s.ctx, .S, {.Ctrl}, "save")
+	_ = ui.shortcut_register(&s.ctx, .F1, {}, "help")
 }

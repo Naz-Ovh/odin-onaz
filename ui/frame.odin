@@ -238,6 +238,9 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_get_row = n.s_get_row
 		n.c_get_cell = n.s_get_cell
 		n.c_table_cols = n.s_table_cols
+		n.c_sel = n.s_sel
+		n.c_min_second = n.s_min_second
+		n.c_indet = n.s_indet
 		n.c_grow = n.s_grow
 		n.c_gap = n.s_gap
 		n.c_pad = n.s_pad
@@ -262,6 +265,8 @@ commit_frame :: proc(ctx: ^Context) {
 			free_slot(ctx, i32(i))
 		}
 	}
+	ctx.pending_shortcut_set = false
+	ctx.pending_shortcut = ""
 	ctx.half_a = !ctx.half_a
 	ctx.commit_high = ctx.stage_high
 	ctx.stage_high = 0
@@ -339,6 +344,9 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_tab_set = false
 	n.pending_ratio = false
 	n.pending_sort_set = false
+	if n.kind == .List || n.kind == .Table {
+		n.c_ratio = 0
+	}
 	n.pending_col_set = false
 	if n.ext_set && (n.kind == .Text_Field || n.kind == .Text_Area) {
 		// Clamp against the staged (new) text: at commit the

@@ -31,7 +31,7 @@ reset_wave2_specimens :: proc(s: ^State) {
 	s.w2.img_corners = w2_custom_corners()
 	s.w2_img_bordered = true
 	s.w2_img_empty = false
-	generate_wave2_image(s.w2_img_pixels[:])
+	generate_wave2_image(s.w2_img_pixels^[:])
 }
 
 apply_wave2_pending :: proc(s: ^State, p: Pending) -> bool {
@@ -321,7 +321,7 @@ generate_wave2_image :: proc(pixels: []u32) {
 specimen_image :: proc(s: ^State) {
 	view: ui.Image_View
 	if !s.w2_img_empty {
-		view = {pixels = s.w2_img_pixels[:], width = WAVE2_IMAGE_W, height = WAVE2_IMAGE_H, stride = WAVE2_IMAGE_W}
+		view = {pixels = s.w2_img_pixels^[:], width = WAVE2_IMAGE_W, height = WAVE2_IMAGE_H, stride = WAVE2_IMAGE_W}
 	}
 	_ = ui.image(&s.ctx, "spec-image", view, {
 		width = 192, height = 80, fit = s.w2_img_fit,

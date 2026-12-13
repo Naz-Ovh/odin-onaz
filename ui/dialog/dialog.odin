@@ -455,7 +455,7 @@ input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> Result {
 }
 
 input_key :: proc(s: ^State, e: ui.Key) -> Result {
-	if !e.down || e.ctrl || e.alt {
+	if !e.down || !(ui.mods_empty(e) || (e.code == .Tab && ui.mods_of(e) == {.Shift})) {
 		return {}
 	}
 	switch e.code {
@@ -469,7 +469,7 @@ input_key :: proc(s: ^State, e: ui.Key) -> Result {
 		if s.focus != .None && target_available(s.cfg, s.focus) {
 			return finish(s, action_of(s.focus), 0, 1)
 		}
-	case .None, .Backspace, .Delete, .Left, .Right, .Up, .Down, .Home, .End, .A, .C, .X, .V:
+	case .None, .Backspace, .Delete, .Left, .Right, .Up, .Down, .Home, .End, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 	}
 	return {}
 }

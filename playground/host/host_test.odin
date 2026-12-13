@@ -39,8 +39,8 @@ test_ui_key_mapping :: proc(t: ^testing.T) {
 	testing.expect(t, known3 && code3 == .Enter, "enter maps")
 	code4, known4 := ui_key_code_for(.Space, {})
 	testing.expect(t, known4 && code4 == .Space, "space maps")
-	_, plain_a := ui_key_code_for(.A, {})
-	testing.expect(t, !plain_a, "plain a has no ui key (text only, as before)")
+	code_a, plain_a := ui_key_code_for(.A, {})
+	testing.expect(t, plain_a && code_a == .A, "plain a now maps (full key coverage)")
 	code5, ctrl_a := ui_key_code_for(.A, {.Ctrl})
 	testing.expect(t, ctrl_a && code5 == .A, "ctrl+a maps")
 	code6, ctrl_shift_a := ui_key_code_for(.A, {.Ctrl, .Shift})
@@ -50,13 +50,13 @@ test_ui_key_mapping :: proc(t: ^testing.T) {
 	for i in 0..<3 {
 		c, k := ui_key_code_for(pairs[i], {.Ctrl})
 		testing.expect(t, k && c == codes[i], "ctrl chord maps")
-		_, kp := ui_key_code_for(pairs[i], {.Shift})
-		testing.expect(t, !kp, "shift-only letter has no ui key")
+		c2, kp := ui_key_code_for(pairs[i], {.Shift})
+		testing.expect(t, kp && c2 == codes[i], "shift-only letter maps (mods ride separately)")
 	}
-	_, f1 := ui_key_code_for(.F1, {})
-	testing.expect(t, !f1, "F1 has no ui key")
-	_, digit := ui_key_code_for(.Digit_1, {})
-	testing.expect(t, !digit, "digits have no ui key (text only)")
+	code_f1, f1 := ui_key_code_for(.F1, {})
+	testing.expect(t, f1 && code_f1 == .F1, "F1 maps")
+	code_d, digit := ui_key_code_for(.Digit_1, {})
+	testing.expect(t, digit && code_d == .Digit_1, "digits map (text still flows via Text_Input)")
 }
 
 @(test)
@@ -163,7 +163,10 @@ test_translate_batch_reproduces_old_stream :: proc(t: ^testing.T) {
 	k, is_key := ev.input.(ui.Key)
 	testing.expect(t, is_key && k.code == .A && k.down && k.ctrl, "ctrl+a is a ui Key")
 	ev, _ = queue_pop(&h)
-	// Plain-a Key produced no ui.Key; its Text_Input follows.
+	ka, is_ka := ev.input.(ui.Key)
+	testing.expect(t, is_ka && ka.code == .A && ka.down && !ka.ctrl, "plain a is now a ui Key too")
+	ev, _ = queue_pop(&h)
+	// Plain-a Text_Input follows its Key.
 	txt, is_text := ev.input.(ui.Text_Input)
 	testing.expect(t, is_text && string(txt.bytes) == "a", "plain a is text only")
 	ev, _ = queue_pop(&h)

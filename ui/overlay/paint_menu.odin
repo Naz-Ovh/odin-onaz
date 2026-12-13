@@ -18,8 +18,12 @@ menu_content_width :: proc(cfg: Config, text: ui.Text_Iface, style: ui.Text_Styl
 				continue
 			}
 			w := measure_w(text, it.label, style)
-			if len(it.shortcut) > 0 {
-				w = sat_add(w, sat_add(measure_w(text, it.shortcut, style), SHORTCUT_GAP))
+			hint := it.shortcut
+			if len(hint) == 0 && len(it.action) > 0 && cfg.shortcut_ctx != nil {
+				hint = ui.shortcut_text_of(cfg.shortcut_ctx, it.action, cfg.shortcut_buf)
+			}
+			if len(hint) > 0 {
+				w = sat_add(w, sat_add(measure_w(text, hint, style), SHORTCUT_GAP))
 			}
 			content_w = max(content_w, w)
 		}
@@ -187,16 +191,20 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 	base := baseline_in(cy, rh, ascent, line_h)
 	tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
 	mw := max(0, sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, check_w)))
+	hint := it.shortcut
+	if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
+		hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
+	}
 	sw: i32 = 0
-	if len(it.shortcut) > 0 {
-		sw = measure_w(text, it.shortcut, style)
+	if len(hint) > 0 {
+		sw = measure_w(text, hint, style)
 		mw = max(0, mw - sw - SHORTCUT_GAP)
 	}
 	draw_line(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
-		hint := th.disabled if it.disabled else th.muted
+		hint_col := th.disabled if it.disabled else th.muted
 		sx := sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), sw)
-		draw_line(c, text, it.shortcut, sx, base, style, hint, sw)
+		draw_line(c, text, hint, sx, base, style, hint_col, sw)
 	}
 }
 

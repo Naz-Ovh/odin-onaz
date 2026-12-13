@@ -194,3 +194,5 @@ header reset) and the single-column scroll nav (wheel brings nav-17 into view) a
   Password/Read-only/Invalid toggles committing to their nodes,
   and Ctrl+C/X/V against the in-memory clipboard (blocked copy
   in password fields, blocked typing/paste in read-only fields). The data specimens (`data_specimens.odin`/`data_specimens_test.odin`) are covered the same way: generator strings at the first/last rows, permutation mappings for every sortable column, committed selection by click and keyboard, disabled gating, header sort toggles, divider resize into persisted widths, dialog open/content/cursor/primary/Escape/backdrop close, modal blocking of base clicks, modeless pass-through, and the `Data_State` size budget under the stack-object vet limit.
+
+UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (Ctrl/Shift multi-select, Shift+wheel); Scroll Aria with wide content + nested scroll areas (wheel hand-off); Ctrl+K/Ctrl+S/F1 fire registered shortcuts shown in the event line.

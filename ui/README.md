@@ -380,3 +380,24 @@ See the T21 polish paragraph for `password` masking,
 Headless and deterministic (fake text interface, scripted events):
 `odin test . -collection:onaz=<root>` from this directory with the
 standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
+
+## Keys, shortcuts, undo, selection, horizontal scroll (U1/U3/U6/U7)
+
+- `Key_Code` mirrors platform (letters, digits, F1-F12, punctuation,
+  modifiers + Meta); `Key.mods`/`mods_of` union legacy flags.
+- Shortcuts: `Config.shortcuts` caller storage; `shortcut_register`,
+  `shortcut_register_scoped`, `shortcut_unregister`, `shortcut_pending`,
+  `shortcut_text_of`. Lookup precedes widget keys; plain typing in a
+  focused text widget never fires a plain chord.
+- Undo: `Config.undo_snaps` caller ring (max 64 snaps, 4 KiB each);
+  Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y in text_field/text_area; word-run
+  coalescing; paste/cut/delete-selection are single steps.
+- Multi-select: `List_Opts.selection`/`Table_Opts.selection`
+  (`Selection_Iface`); `bitset_sel_init`/`bitset_sel_iface` ready-made
+  caller bitset. Ctrl+click toggle, Shift+click range, Ctrl+A,
+  Shift+arrows extend. `sel_changed` on results.
+- Horizontal scroll: Shift+wheel and wheel dx; bottom lane when
+  content is wider (scroll_area/list/table); nested hand-off via
+  `wheel_bubble` remainders.
+- Node size: 808 -> 896 bytes (c_sel/s_sel Selection_Iface in Node;
+  anchor reuses c_min_second, valid reuses c_indet, kind-scoped).

@@ -130,6 +130,12 @@ Config :: struct {
 	theme:     ^theme.Theme,
 	text:      Text_Iface,
 	clipboard: Clipboard_Iface,
+	// Caller shortcut registry storage (see shortcuts.odin).
+	// nil/empty disables shortcuts; borrowed, never grown.
+	shortcuts: []Shortcut,
+	// Caller undo snapshot storage (see text_undo.odin).
+	// nil/empty disables undo; bounded ring, never grown.
+	undo_snaps: []Undo_Snap,
 	// Double-click thresholds, in host milliseconds and device
 	// pixels: a value <= 0 uses DEFAULT_DOUBLE_CLICK_MS /
 	// DEFAULT_DOUBLE_CLICK_DIST (400 ms / 4 px).
@@ -211,6 +217,22 @@ Context :: struct {
 	// Modal focus-trap stack (focus.odin): push_modal/pop_modal.
 	modal_frames:  [MODAL_MAX]Modal_Frame,
 	modal_depth_n: int,
+	// Shortcut registry (shortcuts.odin): caller-registered
+	// chords matched before focused-widget key handling.
+	shortcuts: []Shortcut,
+	shortcut_n: int,
+	pending_shortcut: string,
+	pending_shortcut_set: bool,
+	// Undo storage (text_undo.odin): caller snapshot ring.
+	undo_snaps: []Undo_Snap,
+	undo_n: int,
+	undo_base: int,
+	// Horizontal scrollbar thumb drag (scroll_h.odin).
+	h_drag: bool,
+	press_mods: Modifiers, // mods of the press holding capture
+	drag_x: i32,
+	drag_scroll_x: i32,
+	drag_thumb_off_x: i32,
 	needs_ack:   bool,
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,
@@ -330,6 +352,8 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.theme = cfg.theme
 	ctx.text = cfg.text
 	ctx.clipboard = cfg.clipboard
+	ctx.shortcuts = cfg.shortcuts
+	ctx.undo_snaps = cfg.undo_snaps
 	ctx.dmg_store = cfg.damage
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
@@ -354,12 +378,16 @@ context_reset :: proc(ctx: ^Context) {
 	a, b := ctx.strings_a, ctx.strings_b
 	th, tx := ctx.theme, ctx.text
 	cb := ctx.clipboard
+	scuts := ctx.shortcuts
+	usnaps := ctx.undo_snaps
 	dmg_store := ctx.dmg_store
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
 	ctx.clipboard = cb
+	ctx.shortcuts = scuts
+	ctx.undo_snaps = usnaps
 	ctx.dmg_store = dmg_store
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
 	ctx.half_a = true

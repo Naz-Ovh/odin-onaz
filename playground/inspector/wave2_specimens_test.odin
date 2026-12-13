@@ -243,7 +243,7 @@ test_image_specimen :: proc(t: ^testing.T) {
 	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_img_h == 64, "source height committed")
 	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_img_fit == .Contain, "Contain by default")
 	testing.expect(t, idx >= 0 && rawptr(&r.s.ctx.nodes[idx].c_img_pixels[0]) == rawptr(&r.s.w2_img_pixels[0]), "borrowed State pixels")
-	testing.expect(t, len(r.s.w2_img_pixels) == 96 * 64, "fixed pixel array size")
+	testing.expect(t, len(r.s.w2_img_pixels^) == 96 * 64, "fixed pixel array size")
 	testing.expect(t, r.s.w2_img_pixels[32 * 96 + 28] == u32(canvas.rgba(255, 200, 0, 255)), "gold disc pixel generated")
 	testing.expect(t, r.s.w2_img_pixels[0] != r.s.w2_img_pixels[96 + 10], "gradient pixels differ")
 	rc, rok := rect_of(r.s, "spec-image")

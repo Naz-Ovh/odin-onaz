@@ -131,6 +131,10 @@ Node :: struct {
 	s_table_cols:  []Table_Column,
 	prop_changed: bool, // staged props differ from committed (damage)
 	ext_set:      bool, // text_field staged external set (caret clamp)
+	// List/table multi-select (U6): committed selection iface,
+	// anchor row and extent-valid flag (kind-scoped).
+	c_sel: Selection_Iface,
+	s_sel: Selection_Iface,
 
 	// Container options (staged copy read by layout/paint).
 	s_gap:       i32, // -1 = theme default
