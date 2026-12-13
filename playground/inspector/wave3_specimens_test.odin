@@ -246,32 +246,62 @@ test_color_picker_specimen :: proc(t: ^testing.T) {
 	r := rig_make(t, "color-picker")
 	defer rig_free(r)
 	pump(t, r)
-	anchor, aok := rect_of(r.s, "spec-color-anchor")
-	testing.expect(t, aok && anchor.w > 0 && anchor.h > 0, "anchor mounted")
-	testing.expect(t, r.s.w3.picker.geom_valid, "picker painted a valid frame")
-	testing.expect(t, r.s.w3.color_bounds.w > 0 && r.s.w3.color_bounds.h > 0, "bounds stored for input")
+	testing.expect(t, find_node(r.s, "spec-color-anchor") >= 0, "anchor row mounted")
+	btn_idx := find_node(r.s, "spec-color-button")
+	testing.expect(t, btn_idx >= 0, "preview button mounted")
+	if btn_idx >= 0 {
+	testing.expect(t, r.s.ctx.nodes[btn_idx].c_text == "#3A7BD5FF", "button shows live hex (with alpha)")
+	}
+	testing.expect(t, !r.s.w3.color_inline && !color_picker.is_popover_open(&r.s.w3.picker), "popover mode default, closed")
 	testing.expect(t, color_picker.color(&r.s.w3.picker) == W3_COLOR_INITIAL, "initial color")
-	idx := find_node(r.s, "spec-color-value")
-	testing.expect(t, idx >= 0, "readout label mounted")
-	// Drag inside the SV square: the color changes and the
-	// event bar reports the new hex value.
-	g := color_picker.compute_geom(wave3_color_config(r.s))
-	testing.expect(t, g.valid && g.sv.w > 32, "SV geometry laid out")
-	cx := g.sv.x + g.sv.w / 2
-	cy := g.sv.y + g.sv.h / 2
-	send(t, r, ui.Event(ui.Pointer_Down{x = cx, y = cy, button = 1, serial = 7}))
+	btn, bok := rect_of(r.s, "spec-color-button")
+	testing.expect(t, bok && btn.w > 24 && btn.h > 4, "button rect")
+	if bok {
+		testing.expect(t, pixel_at(r, btn.x + 17, btn.y + btn.h / 2) == u32(W3_COLOR_INITIAL), "button chip paints current color")
+	}
+		// Clicking the preview button opens the floating popover.
+	click_id(t, r, "spec-color-button")
+	testing.expect(t, color_picker.is_popover_open(&r.s.w3.picker), "button click opens popover")
+	testing.expect(t, event_has(r.s, "Color picker opened"), "open event")
+	pop := color_picker.popover_bounds(&r.s.w3.picker)
+	testing.expect(t, pop.w > 0 && pop.h > 0 && pop.x >= 12 && pop.y >= 12 && pop.x + pop.w <= W - 12 && pop.y + pop.h <= H - 12, "popover rect inside canvas margin")
+	testing.expect(t, r.s.w3.picker.geom_valid, "picker painted inside popover")
+		// Dragging inside the popover updates the color live.
+	g := r.s.w3.picker.geom
+	testing.expect(t, g.valid && g.sv.w > 32, "popover SV geometry laid out")
+	send(t, r, ui.Event(ui.Pointer_Down{x = i32(g.cx), y = i32(g.cy), button = 1, serial = 7}))
 	pump(t, r)
-	testing.expect(t, color_picker.color(&r.s.w3.picker) != W3_COLOR_INITIAL, "SV drag changed the color")
+	testing.expect(t, color_picker.color(&r.s.w3.picker) != W3_COLOR_INITIAL, "popover SV drag changed the color")
 	testing.expect(t, event_has(r.s, "Color changed: #"), "color change event")
-	send(t, r, ui.Event(ui.Pointer_Up{x = cx, y = cy, button = 1, serial = 7}))
+	send(t, r, ui.Event(ui.Pointer_Up{x = i32(g.cx), y = i32(g.cy), button = 1, serial = 7}))
 	pump(t, r)
-	// A preset swatch click selects the built-in palette color.
+		// A preset swatch click inside the popover selects it.
+	g = r.s.w3.picker.geom
+	testing.expect(t, g.preset_n == 16 && g.presets[12].w > 0, "16 presets in popover")
+	click_at(t, r, g.presets[12].x + g.presets[12].w / 2, g.presets[12].y + g.presets[12].h / 2)
+	testing.expect(t, color_picker.color(&r.s.w3.picker) == canvas.Color(0xff3b82f6), "preset blue selected")
+		// An outside click closes the popover.
+	click_at(t, r, 5, 5)
+	testing.expect(t, !color_picker.is_popover_open(&r.s.w3.picker), "outside click closes popover")
+		// Reopen, then Escape closes it again.
+	click_id(t, r, "spec-color-button")
+	testing.expect(t, color_picker.is_popover_open(&r.s.w3.picker), "popover reopened")
+	send(t, r, ui.Event(ui.Key{code = .Escape, down = true}))
+	pump(t, r)
+	testing.expect(t, !color_picker.is_popover_open(&r.s.w3.picker), "Escape closes popover")
+		// Inline mode embeds the picker over the spacer anchor.
+	click_id(t, r, "prop-color-inline")
+	testing.expect(t, r.s.w3.color_inline, "inline toggle landed")
+	testing.expect(t, find_node(r.s, "spec-color-button") < 0, "preview button gone inline")
+	anchor, aok := rect_of(r.s, "spec-color-anchor")
+	testing.expect(t, aok && anchor.w > 0 && anchor.h > 0, "inline anchor mounted")
+	testing.expect(t, r.s.w3.picker.geom_valid, "inline picker painted")
 	g = color_picker.compute_geom(wave3_color_config(r.s))
-	testing.expect(t, g.preset_n == 8 && g.presets[2].w > 0, "preset row laid out")
-	pre := g.presets[2]
-	click_at(t, r, pre.x + pre.w / 2, pre.y + pre.h / 2)
-	testing.expect(t, color_picker.color(&r.s.w3.picker) == canvas.Color(0xffff0000), "preset red selected")
-	// Alpha / swatches toggles reshape the geometry.
+	testing.expect(t, g.valid && g.preset_n == 16, "inline geometry has 16 presets")
+	before := color_picker.color(&r.s.w3.picker)
+	click_at(t, r, g.sv.x + g.sv.w / 2, g.sv.y + g.sv.h / 2)
+	testing.expect(t, color_picker.color(&r.s.w3.picker) != before, "inline SV drag changed the color")
+		// Alpha / swatches toggles reshape the geometry.
 	click_id(t, r, "prop-color-alpha")
 	testing.expect(t, !r.s.w3.color_show_alpha, "alpha toggle landed")
 	g = color_picker.compute_geom(wave3_color_config(r.s))
@@ -279,13 +309,19 @@ test_color_picker_specimen :: proc(t: ^testing.T) {
 	click_id(t, r, "prop-color-swatches")
 	g = color_picker.compute_geom(wave3_color_config(r.s))
 	testing.expect(t, !r.s.w3.color_show_swatches && g.preset_n == 0, "swatches gone from geometry")
-	// Disabled ignores picker input entirely.
+		// Disabled ignores picker input entirely.
 	click_id(t, r, "prop-color-disabled")
-	before := color_picker.color(&r.s.w3.picker)
+	before = color_picker.color(&r.s.w3.picker)
 	g = color_picker.compute_geom(wave3_color_config(r.s))
 	click_at(t, r, g.sv.x + g.sv.w / 2, g.sv.y + g.sv.h / 2)
 	testing.expect(t, color_picker.color(&r.s.w3.picker) == before, "disabled picker ignores drags")
+		// Reset restores everything, back to popover mode.
 	click_id(t, r, "reset")
 	testing.expect(t, color_picker.color(&r.s.w3.picker) == W3_COLOR_INITIAL, "reset restores the initial color")
-	testing.expect(t, r.s.w3.color_show_alpha && r.s.w3.color_show_swatches && !r.s.w3.color_disabled, "reset restores toggles")
+	testing.expect(t, r.s.w3.color_show_alpha && r.s.w3.color_show_swatches && !r.s.w3.color_disabled && !r.s.w3.color_inline, "reset restores toggles")
+	testing.expect(t, !color_picker.is_popover_open(&r.s.w3.picker), "reset leaves popover closed")
+		// A disabled preview button does not open the popover.
+	click_id(t, r, "prop-color-disabled")
+	click_id(t, r, "spec-color-button")
+	testing.expect(t, !color_picker.is_popover_open(&r.s.w3.picker), "disabled button does not open popover")
 }

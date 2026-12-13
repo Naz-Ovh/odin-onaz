@@ -14,7 +14,11 @@
 // reserves a spacer anchor, paint_color_stamp draws the picker
 // over the anchor rect after the base paint, and
 // wave3_color_input routes pointer/key events to it before
-// the base UI, mirroring the dialog specimen. The simulated
+// the base UI, mirroring the dialog specimen. Default mode
+// is a Color Preview Button opening the floating popover
+// (draw_popover stamped over the base paint, input_popover
+// routing, outside click/Escape closes); Inline embeds the
+// picker over the spacer anchor instead. The simulated
 // drop dispatches Drop_Hover then File_Drop between frames
 // (wave3_before_frame, before frame_begin) so the highlight
 // paints for one frame before the drop lands. rect_of moved
@@ -65,6 +69,7 @@ Wave3_State :: struct {
 	color_show_alpha: bool,
 	color_show_swatches: bool,
 	color_disabled: bool,
+	color_inline: bool,
 }
 
 // Wave3_Pending is the provisional counterpart, embedded in
@@ -102,6 +107,9 @@ Wave3_Pending :: struct {
 	color_swatches: bool,
 	color_disabled_set: bool,
 	color_disabled: bool,
+	color_inline_set: bool,
+	color_inline: bool,
+	color_pop_open_set: bool,
 }
 
 // rect_of finds a committed node's rect by id. Moved from
@@ -139,6 +147,7 @@ reset_wave3_specimens :: proc(s: ^State) {
 	s.w3.color_show_alpha = true
 	s.w3.color_show_swatches = true
 	s.w3.color_disabled = false
+	s.w3.color_inline = false
 }
 
 apply_wave3_pending :: proc(s: ^State, p: Pending) -> bool {
@@ -214,6 +223,17 @@ apply_wave3_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if p.w3.color_disabled_set {
 		s.w3.color_disabled = p.w3.color_disabled
+		again = true
+	}
+	if p.w3.color_inline_set {
+		s.w3.color_inline = p.w3.color_inline
+		if p.w3.color_inline {
+			color_picker.close_popover(&s.w3.picker)
+		}
+		again = true
+	}
+	if p.w3.color_pop_open_set {
+		color_picker.open_popover(&s.w3.picker)
 		again = true
 	}
 	return again
@@ -562,11 +582,30 @@ wave3_color_hex :: proc(c: canvas.Color, buf: []u8) -> string {
 }
 
 specimen_color_picker :: proc(s: ^State) {
-	_ = ui.spacer(&s.ctx, "spec-color-anchor", {size = W3_COLOR_MIN_H, grow = 1, align = .Stretch})
-	w_open_row(s, "spec-color-value-row", {gap = 8, pad = 0})
+	if s.w3.color_inline {
+		_ = ui.spacer(&s.ctx, "spec-color-anchor", {size = W3_COLOR_MIN_H, grow = 1, align = .Stretch})
+		w_open_row(s, "spec-color-value-row", {gap = 8, pad = 0})
+		w_label(s, "spec-color-value-cap", "Color")
+		buf: [10]u8
+		w_label(s, "spec-color-value", wave3_color_hex(color_picker.color(&s.w3.picker), buf[:]), {grow = 1})
+		w_close(s)
+		return
+	}
+	// Default mode: a Color Preview Button showing the live
+	// hex (the painted swatch chip is stamped inside it by
+	// paint_color_stamp). Clicking it opens the floating
+	// picker popover (provisional: lands via apply_wave3_pending
+	// like the overlay triggers). The row keeps the anchor id
+	// the catalog test looks up for this specimen.
+	w_open_row(s, "spec-color-anchor", {gap = 8, pad = 0})
 	w_label(s, "spec-color-value-cap", "Color")
 	buf: [10]u8
-	w_label(s, "spec-color-value", wave3_color_hex(color_picker.color(&s.w3.picker), buf[:]), {grow = 1})
+	hexs := color_picker.format_hex(color_picker.color(&s.w3.picker), s.w3.color_show_alpha, buf[:])
+	if w_button(s, "spec-color-button", hexs, {grow = 1, align = .Start, disabled = s.w3.color_disabled}) && !s.w3.color_disabled {
+		s.pend.w3.color_pop_open_set = true
+		fb_clear(s)
+		fb_add(s, "Color picker opened")
+	}
 	w_close(s)
 }
 
@@ -596,15 +635,51 @@ props_color_picker :: proc(s: ^State) {
 		fb_add(s, "Color disabled: ")
 		fb_add(s, fb_bool(dis))
 	}
+	inl := w_checkbox(s, "prop-color-inline", "Inline", s.w3.color_inline, {align = .Start})
+	if inl != s.w3.color_inline {
+		s.pend.w3.color_inline_set = true
+		s.pend.w3.color_inline = inl
+		fb_clear(s)
+		fb_add(s, "Color inline: ")
+		fb_add(s, fb_bool(inl))
+	}
 	w_close(s)
 }
 
+// wave3_color_popover_open reports the floating picker
+// popover state (inspector.draw forces a full repaint while
+// it is open, like the overlay and dialog stamps).
+wave3_color_popover_open :: proc(s: ^State) -> bool {
+	return s != nil && s.comp == .Color_Picker && color_picker.is_popover_open(&s.w3.picker)
+}
+
 // wave3_color_input routes one event to the color picker
-// while its specimen is active. Handled events (drags,
-// swatch/preview clicks, focused arrows) never reach the
-// base UI; a color change reports in the event bar at once.
+// while its specimen is active. With the popover open it is
+// modal: every event goes to input_popover and nothing
+// reaches the base UI (outside click / Escape closes it).
+// Inline, handled events (drags, swatch/preview clicks,
+// focused arrows) never reach the base UI. A color change
+// reports in the event bar at once; popover-mode closed
+// leaves events to the base UI so the button can activate.
 wave3_color_input :: proc(s: ^State, ev: ui.Event) -> bool {
 	if s.comp != .Color_Picker {
+		return false
+	}
+	if color_picker.is_popover_open(&s.w3.picker) {
+		res, closed := color_picker.input_popover(&s.w3.picker, ev, wave3_color_config(s))
+		if res.changed {
+			buf: [10]u8
+			fb_clear(s)
+			fb_add(s, "Color changed: ")
+			fb_add(s, wave3_color_hex(color_picker.color(&s.w3.picker), buf[:]))
+			commit_event(s)
+		}
+		if res.changed || closed {
+			_ = ui.context_damage_all(&s.ctx)
+		}
+		return true
+	}
+	if !s.w3.color_inline {
 		return false
 	}
 	res := color_picker.input(&s.w3.picker, ev, wave3_color_config(s))
@@ -619,33 +694,72 @@ wave3_color_input :: proc(s: ^State, ev: ui.Event) -> bool {
 	return res.handled
 }
 
-// wave3_cursor_kind claims the Pointer answer over picker
-// hot zones while the specimen is active (see cursor.odin).
+// wave3_cursor_kind claims the cursor while the specimen is
+// active (see cursor.odin): over the popover panel it answers
+// for the panel (Pointer over picker hot zones and mid-drag,
+// Default elsewhere on the panel), inline over picker hot
+// zones, and not at all otherwise.
 wave3_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 	if s.comp != .Color_Picker {
+		return .Default, false
+	}
+	if color_picker.is_popover_open(&s.w3.picker) {
+		cfg := wave3_color_config(s)
+		cfg.bounds = color_picker.popover_bounds(&s.w3.picker)
+		return color_picker.cursor_kind(&s.w3.picker, cfg), true
+	}
+	if !s.w3.color_inline {
 		return .Default, false
 	}
 	ck := color_picker.cursor_kind(&s.w3.picker, wave3_color_config(s))
 	return ck, ck == .Pointer
 }
 
-// paint_color_stamp draws the picker over the anchor spacer
-// rect (inspector.draw calls this after the base paint and
-// the dialog stamp). The bounds are stored for input routing
-// and recomputed from the committed anchor every frame.
+// paint_color_button_chip stamps the live rounded color
+// swatch inside the Color Preview Button: a border-ringed
+// disc at the button's left pad, filled with the current
+// color (composited, so translucent colors blend over the
+// button face).
+paint_color_button_chip :: proc(s: ^State, c: ^canvas.Canvas, btn: canvas.Rect) {
+	if btn.w <= 24 || btn.h <= 4 {
+		return
+	}
+	cx := f32(btn.x) + 17
+	cy := f32(btn.y) + f32(btn.h) / 2
+	canvas.fill_circle(c, cx, cy, 8, s.th.border)
+	canvas.fill_circle(c, cx, cy, 7, color_picker.color(&s.w3.picker))
+}
+
+// paint_color_stamp stamps the picker over the base paint
+// (inspector.draw calls this after the dialog stamp). Inline
+// draws over the anchor spacer rect (bounds stored for input
+// routing, recomputed from the committed anchor every frame);
+// popover mode stamps the button chip and, while open, the
+// floating popover anchored at the button rect.
 paint_color_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
 	if s.comp != .Color_Picker {
 		return
 	}
-	anchor, ok := rect_of(s, "spec-color-anchor")
-	if !ok || anchor.w <= 0 || anchor.h <= 0 {
+	if s.w3.color_inline {
+		anchor, ok := rect_of(s, "spec-color-anchor")
+		if !ok || anchor.w <= 0 || anchor.h <= 0 {
+			return
+		}
+		s.w3.color_bounds = canvas.Rect{
+			x = anchor.x, y = anchor.y,
+			w = min(anchor.w, W3_COLOR_W), h = anchor.h,
+		}
+		_ = color_picker.draw(&s.w3.picker, c^, wave3_color_config(s), s.ctx.text, s.th)
 		return
 	}
-	s.w3.color_bounds = canvas.Rect{
-		x = anchor.x, y = anchor.y,
-		w = min(anchor.w, W3_COLOR_W), h = anchor.h,
+	btn, ok := rect_of(s, "spec-color-button")
+	if !ok || btn.w <= 0 || btn.h <= 0 {
+		return
 	}
-	_ = color_picker.draw(&s.w3.picker, c^, wave3_color_config(s), s.ctx.text, s.th)
+	paint_color_button_chip(s, c, btn)
+	if color_picker.is_popover_open(&s.w3.picker) {
+		_ = color_picker.draw_popover(&s.w3.picker, c^, btn, wave3_color_config(s), s.ctx.text, s.th)
+	}
 }
 
 // --- dispatch (one call from build.odin per switch) ---

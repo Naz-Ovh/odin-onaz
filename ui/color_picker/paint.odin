@@ -6,8 +6,9 @@
 // 1px-antialiased Hue wheel ring, a rotating equilateral SV
 // triangle with signed-distance antialiased edges, an
 // optional slim rounded Alpha pill over a checkerboard, a
-// split current/previous preview pill over a checkerboard,
-// hex/RGBA text readout, rounded preset swatches, and crisp
+// single current-color preview chip over a checkerboard,
+// hex/RGBA text readout, rounded preset swatches in 2 rows,
+// and crisp
 // double-ring indicators (white ring plus subtle dark
 // outline). Style follows theme.Theme tokens where the
 // content does not dictate its own colors.
@@ -336,7 +337,7 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	if g.show_alpha {
 		paint_alpha_pill(&cc, g, cur_hsva)
 	}
-	paint_preview_pill(&cc, g, cur, s.original)
+	paint_preview_pill(&cc, g, cur)
 	if cfg.show_swatches {
 		hover := -1
 		if s.ptr_valid {
@@ -483,34 +484,17 @@ paint_alpha_pill :: proc(c: ^canvas.Canvas, g: Geom, base: HSVA) {
 	}
 }
 
-// paint_preview_pill paints the split preview pill: the
-// current color on the left half, the original on the
-// right half, both over a checkerboard masked to the
-// fully rounded pill, so translucent colors read cleanly.
-paint_preview_pill :: proc(c: ^canvas.Canvas, g: Geom, cur: canvas.Color, orig: canvas.Color) {
-	combined := canvas.Rect{g.curr.x, g.curr.y, sat_add(g.curr.w, g.prev.w), g.curr.h}
-	if combined.w <= 0 || combined.h <= 0 {
+// paint_preview_pill paints the single current-color chip:
+// the current color over a checkerboard masked to the
+// chip's rounded corners (radius 4), so translucent colors
+// read cleanly. The 1px theme border is stroked by
+// paint_preview_border.
+paint_preview_pill :: proc(c: ^canvas.Canvas, g: Geom, cur: canvas.Color) {
+	if g.curr.w <= 0 || g.curr.h <= 0 {
 		return
 	}
-	rad := f32(min(combined.w, combined.h)) / 2
-	bbox := canvas.Rect{sat_sub(combined.x, 1), sat_sub(combined.y, 1), sat_add(combined.w, 2), sat_add(combined.h, 2)}
-	vis := visible_rect(c, bbox)
-	if vis.w <= 0 || vis.h <= 0 {
-		return
-	}
-	for y in vis.y ..< vis.y + vis.h {
-		py := f32(y) + 0.5
-		for x in vis.x ..< vis.x + vis.w {
-			px := f32(x) + 0.5
-			cov := rounded_cov(px, py, combined, rad)
-			if cov <= 0 {
-				continue
-			}
-			blend_cov(c, x, y, checker_at(x, y, combined.x, combined.y), cov)
-			col := cur if x < g.prev.x else orig
-			blend_cov(c, x, y, col, cov)
-		}
-	}
+	paint_rounded_checker(c, g.curr, 4)
+	canvas.fill_rounded_rect(c, g.curr, 4, cur)
 }
 
 // paint_rounded_checker fills r with the checkerboard
@@ -667,19 +651,13 @@ outer_border :: proc(c: ^canvas.Canvas, r: canvas.Rect, th: theme.Theme) {
 	}
 }
 
-// paint_preview_border strokes the preview pill outline and
-// the divider between the current and previous halves.
+// paint_preview_border strokes the single preview chip's
+// 1px theme border (radius 4, matching its fill).
 paint_preview_border :: proc(c: ^canvas.Canvas, g: Geom, th: theme.Theme) {
-	combined := canvas.Rect{g.curr.x, g.curr.y, sat_add(g.curr.w, g.prev.w), g.curr.h}
-	if combined.w <= 0 || combined.h <= 0 {
+	if g.curr.w <= 0 || g.curr.h <= 0 {
 		return
 	}
-	rad := min(combined.w, combined.h) / 2
-	border := border_of(th)
-	canvas.stroke_rounded_rect(c, combined, rad, 1, border)
-	if g.prev.w > 0 && g.prev.h > 4 {
-		canvas.fill_rect(c, canvas.Rect{g.prev.x, sat_add(combined.y, 2), 1, combined.h - 4}, border)
-	}
+	canvas.stroke_rounded_rect(c, g.curr, 4, 1, border_of(th))
 }
 
 metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, line_h: i32) {

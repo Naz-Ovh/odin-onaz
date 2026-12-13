@@ -543,7 +543,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// paint would leave stale pixels, so force a full repaint.
 		_ = ui.context_damage_all(&s.ctx)
 	}
-	if overlay.is_open(&s.ov) || dialog.is_open(&s.data.dialog) {
+	if overlay.is_open(&s.ov) || dialog.is_open(&s.data.dialog) || wave3_color_popover_open(s) {
 		// Every overlay frame repaints the base in full, then the
 		// overlay stamps over it (see the end of draw).
 		_ = ui.context_damage_all(&s.ctx)

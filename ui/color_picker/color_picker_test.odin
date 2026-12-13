@@ -114,7 +114,7 @@ inset_point :: proc(g: Geom, v: [2]f32, f: f32) -> (i32, i32) {
 
 full_cfg :: proc() -> Config {
 	return Config{
-		bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
+		bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 260},
 		show_alpha = true,
 		show_swatches = true,
 	}
@@ -310,6 +310,12 @@ test_wheel_hue_ring_and_360_drag :: proc(t: ^testing.T) {
 	testing.expect(t, g.valid && g.wheel.w == g.wheel.h && g.wheel.w > 32, "wheel laid out")
 	testing.expect(t, g.sv == g.wheel && g.hue == g.wheel, "legacy sv and hue alias the wheel square")
 	testing.expect(t, g.r_outer > g.r_inner && g.r_inner > g.r_tri && g.r_tri > 0, "radii ordered")
+	testing.expect(t, g.inner_rect.x == cfg.bounds.x + PAD && g.inner_rect.y == cfg.bounds.y + PAD && g.inner_rect.w == cfg.bounds.w - 2 * PAD && g.inner_rect.h == cfg.bounds.h - 2 * PAD, "16px padding inset on all sides")
+	testing.expect(t, g.wheel.x >= g.inner_rect.x && g.wheel.y == g.inner_rect.y && g.alpha.x + g.alpha.w <= g.inner_rect.x + g.inner_rect.w, "wheel and alpha inside padded rect")
+	left_gap := g.wheel.x - g.inner_rect.x
+	right_gap := g.inner_rect.x + g.inner_rect.w - (g.alpha.x + g.alpha.w)
+	testing.expect(t, left_gap >= 0 && right_gap >= 0 && left_gap - right_gap >= -1 && left_gap - right_gap <= 1, "wheel+alpha assembly centered in padded rect")
+	testing.expect(t, g.alpha.y - 7 > cfg.bounds.y && g.alpha.y + g.alpha.h + 7 < cfg.bounds.y + cfg.bounds.h, "alpha knob extremes (center +-7px) strictly inside panel")
 	thick_frac := (g.r_outer - g.r_inner) / g.r_outer
 	testing.expect(t, thick_frac >= 0.13 && thick_frac <= 0.17, "ring thickness about 15 percent")
 	testing.expect(t, g.r_inner - g.r_tri >= 1 && g.r_inner - g.r_tri <= 6, "triangle breathing gap")
@@ -458,7 +464,7 @@ test_alpha_pill_drag :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_preset_and_restore_clicks :: proc(t: ^testing.T) {
+test_preset_and_chip_clicks :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	red := canvas.Color(0xffff0000)
@@ -476,17 +482,23 @@ test_preset_and_restore_clicks :: proc(t: ^testing.T) {
 	_ = send_down(r, cfg, i32(g.cx), i32(g.cy))
 	_ = send_up(r, cfg, i32(g.cx), i32(g.cy))
 	testing.expect(t, color(&r.st) != red, "sv drag moved away from red")
-	vx, vy := center_of(g.prev)
-	res = send_down(r, cfg, vx, vy)
-	testing.expect(t, res.handled && res.changed, "previous swatch click handled")
-	testing.expect(t, color(&r.st) == red && r.st.hsva.h == 0 && r.st.hsva.s == 1, "previous swatch restores original")
-	_ = send_up(r, cfg, vx, vy)
+	testing.expect(t, g.prev.w == 0 && g.prev.h == 0, "no previous half anymore")
+	moved := color(&r.st)
+	cx2, cy2 := center_of(g.curr)
+	res = send_down(r, cfg, cx2, cy2)
+	testing.expect(t, res.handled && !res.changed && color(&r.st) == moved, "preview chip only takes focus")
+	_ = send_up(r, cfg, cx2, cy2)
 	cfg2 := full_cfg()
 	testing.expect(t, draw_cfg(r, cfg2), "builtin draw ok")
-	testing.expect(t, r.st.geom.preset_n == 8, "builtin preset count is 8")
-	bx, by := center_of(r.st.geom.presets[4])
+	g = r.st.geom
+	testing.expect(t, g.preset_n == 16, "builtin preset count is 16")
+	testing.expect(t, BUILTIN_PRESETS[0] == canvas.Color(0xff111827) && BUILTIN_PRESETS[4] == canvas.Color(0xffef4444) && BUILTIN_PRESETS[9] == canvas.Color(0xff10b981) && BUILTIN_PRESETS[15] == canvas.Color(0xffec4899), "builtin palette is the curated 16")
+	testing.expect(t, g.presets[0].y == g.presets[7].y && g.presets[8].y > g.presets[0].y, "swatches lay out in 2 rows")
+	testing.expect(t, g.presets[1].x - (g.presets[0].x + g.presets[0].w) == SWATCH_GAP, "swatch column gap")
+	testing.expect(t, g.presets[8].y - (g.presets[0].y + g.presets[0].h) == SWATCH_GAP, "swatch row gap")
+	bx, by := center_of(g.presets[12])
 	res = send_down(r, cfg2, bx, by)
-	testing.expect(t, res.handled && color(&r.st) == BUILTIN_PRESETS[4], "builtin preset click sets blue")
+	testing.expect(t, res.handled && color(&r.st) == BUILTIN_PRESETS[12], "builtin preset click sets blue")
 	_ = send_up(r, cfg2, bx, by)
 	cfg3 := full_cfg()
 	cfg3.show_swatches = false
@@ -537,9 +549,9 @@ test_disabled_and_cursor :: proc(t: ^testing.T) {
 	ax, ay := center_of(g.alpha)
 	_ = send_move(r, cfg, ax, ay)
 	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over alpha pill")
-	vx, vy := center_of(g.prev)
+	vx, vy := center_of(g.curr)
 	_ = send_move(r, cfg, vx, vy)
-	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over previous swatch")
+	testing.expect(t, cursor_kind(&r.st, cfg) == .Pointer, "pointer over preview chip")
 	gx, gy := ring_point(g, 180, g.r_inner - 2)
 	_ = send_move(r, cfg, gx, gy)
 	testing.expect(t, cursor_kind(&r.st, cfg) == .Default, "default in wheel gap")
@@ -661,16 +673,15 @@ test_paint_wheel_triangle_and_indicators :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, bright > 0 && midtone > 0, "checkerboard shows through transparent pill bottom")
 	testing.expect(t, px_at(r, g.alpha.x - 2, g.alpha.y + g.alpha.h / 2) == u32(r.th.surface), "outside pill corner shows surface")
-	// Preview pill: current on the left, original on the right.
+	// Preview chip: the single chip shows the current color.
 	r.st.hsva = HSVA{h = 240, s = 1, v = 1, a = 1}
 	testing.expect(t, draw_cfg(r, cfg), "preview draw ok")
 	pcx, pcy := center_of(g.curr)
-	testing.expect(t, px_at(r, pcx, pcy) == 0xff0000ff, "preview left is current blue")
-	qcx, qcy := center_of(g.prev)
-	testing.expect(t, px_at(r, qcx, qcy) == 0xffff0000, "preview right is original red")
-	testing.expect(t, px_at(r, g.curr.x + 2, g.curr.y + 1) == u32(r.th.surface), "preview pill corner shows surface")
-	scx, scy := center_of(g.presets[2])
-	testing.expect(t, px_at(r, scx, scy) == 0xffff0000, "builtin preset red painted")
+	testing.expect(t, px_at(r, pcx, pcy) == 0xff0000ff, "preview chip is current blue")
+	testing.expect(t, g.curr.w == CHIP_SIZE && g.curr.h == CHIP_SIZE, "preview is a single 18px chip")
+	testing.expect(t, px_at(r, g.curr.x, g.curr.y) == u32(r.th.surface), "preview chip corner shows surface")
+	scx, scy := center_of(g.presets[4])
+	testing.expect(t, px_at(r, scx, scy) == 0xffef4444, "builtin preset red painted")
 	testing.expect(t, count_color_in(r, g.hex_rect, u32(r.th.text)) > 0, "hex text painted")
 	testing.expect(t, count_color_in(r, g.rgba_rect, u32(r.th.muted)) > 0, "rgba text painted")
 }
@@ -759,6 +770,11 @@ test_zero_allocations :: proc(t: ^testing.T) {
 	_ = input(&st, ui.Event(ui.Pointer_Up{x = ex, y = ey, button = 1}), cfg)
 	_ = draw(&st, rig_canvas(r), cfg, iface_of(r), r.th)
 	_ = cursor_kind(&st, cfg)
+	open_popover(&st)
+	_ = draw_popover(&st, rig_canvas(r), canvas.Rect{x = 8, y = 8, w = 80, h = 24}, cfg, iface_of(r), r.th)
+	_, _ = input_popover(&st, ui.Event(ui.Pointer_Down{x = i32(st.geom.cx), y = i32(st.geom.cy), button = 1}), cfg)
+	_, _ = input_popover(&st, ui.Event(ui.Pointer_Up{x = i32(st.geom.cx), y = i32(st.geom.cy), button = 1}), cfg)
+	close_popover(&st)
 	calls := cp_guard_done(&guard)
 	testing.expect(t, calls == 0, "picker procs allocate nothing")
 }

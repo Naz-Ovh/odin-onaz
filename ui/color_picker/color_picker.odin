@@ -2,8 +2,12 @@
 // a Hue wheel (outer ring) enclosing a rotating equilateral
 // Saturation x Value triangle, an optional slim vertical
 // rounded Alpha pill bar, and a minimalist footer with a
-// split current/previous preview pill, hex and RGBA
-// readouts, and an optional row of preset swatches.
+// single current-color chip, hex and RGBA readouts, and
+// optional preset swatches in two rows. The picker can also
+// float as an anchored popover (see popover.odin): open_popover
+// marks it open, draw_popover paints the panel over the base
+// UI, and input_popover routes events to it (outside click
+// or Escape closes).
 //
 // The caller owns the event loop: forward events to input()
 // before the base UI, then draw() the picker into cfg.bounds
@@ -33,12 +37,13 @@ HSVA :: struct {
 }
 
 // Config is supplied on every input()/draw() call. bounds is
-// the picker rectangle in canvas pixels. show_alpha adds the
-// vertical Alpha pill to the right of the wheel.
-// show_swatches adds a preset row at the bottom: presets when
-// non-empty (at most MAX_PRESETS are used), otherwise the
-// built-in 8-color palette. disabled ignores all input and
-// paints a dimmed picker.
+// the picker rectangle in canvas pixels; the picker lays out
+// inside it with PAD px of inner padding on every side.
+// show_alpha adds the vertical Alpha pill to the right of the
+// wheel. show_swatches adds preset rows at the bottom:
+// presets when non-empty (at most MAX_PRESETS are used),
+// otherwise the built-in 16-color palette. disabled ignores
+// all input and paints a dimmed picker.
 Config :: struct {
 	bounds: canvas.Rect,
 	show_alpha: bool,
@@ -49,7 +54,7 @@ Config :: struct {
 
 // Result is returned by input(). handled is true when the
 // event was consumed by the picker (a drag, a preset or
-// previous-swatch click, or a focused arrow key) and must not
+// preview-chip click, or a focused arrow key) and must not
 // reach widgets underneath. changed is true when the event
 // moved the current color.
 Result :: struct {
@@ -57,9 +62,17 @@ Result :: struct {
 	handled: bool,
 }
 
-// MAX_PRESETS caps the preset row; longer preset slices are
+// MAX_PRESETS caps the preset rows; longer preset slices are
 // truncated to the first MAX_PRESETS entries.
 MAX_PRESETS :: 32
+
+// PAD is the inner padding (px) between the picker bounds
+// and every laid-out element, on all four sides: the wheel,
+// Alpha pill (knob overhang up to 7px), footer text and
+// swatches all stay strictly inside the padded inner rect.
+// On bounds too small for PAD plus a minimum wheel the
+// padding shrinks just enough to keep a MIN_SIDE wheel.
+PAD :: 16
 
 // BAR_W is the legacy bar width in px (the Alpha pill width).
 BAR_W :: 14
@@ -79,8 +92,13 @@ MIN_SIDE :: 8
 // ROW_GAP is the px gap between stacked picker rows.
 ROW_GAP :: 4
 
-// PREVIEW_H is the split preview pill row height in px.
+// PREVIEW_H is the preview row height in px: the single
+// current-color chip plus the hex readout beside it.
 PREVIEW_H :: 24
+
+// CHIP_SIZE is the current-color preview chip side in px
+// (painted as a rounded rect, radius 4).
+CHIP_SIZE :: 18
 
 // READOUT_H is the RGBA numeric readout row height in px.
 READOUT_H :: 18
@@ -88,24 +106,39 @@ READOUT_H :: 18
 // SWATCH_H is the preset swatch row height in px.
 SWATCH_H :: 18
 
-// SWATCH_GAP is the px gap between preset swatches.
-SWATCH_GAP :: 3
+// SWATCH_GAP is the px gap between preset swatches, in both
+// the horizontal and the vertical direction.
+SWATCH_GAP :: 6
+
+// SWATCH_COLS is the number of preset swatch columns; the
+// built-in 16 presets lay out as 2 rows of 8.
+SWATCH_COLS :: 8
 
 RAD2DEG :: f32(57.29577951308232)
 DEG2RAD :: f32(0.017453292519943295)
 
 // BUILTIN_PRESETS is the preset palette used when
-// show_swatches is set and Config.presets is empty: black,
-// white, and the six pure hues.
-BUILTIN_PRESETS :: [8]canvas.Color{
-	canvas.Color(0xff000000),
+// show_swatches is set and Config.presets is empty: 16
+// curated common colors in 2 rows of 8 (charcoal, slate,
+// grey, white, red, orange, amber, yellow, then green,
+// emerald, teal, cyan, blue, indigo, violet, pink).
+BUILTIN_PRESETS :: [16]canvas.Color{
+	canvas.Color(0xff111827),
+	canvas.Color(0xff4b5563),
+	canvas.Color(0xff9ca3af),
 	canvas.Color(0xffffffff),
-	canvas.Color(0xffff0000),
-	canvas.Color(0xff00ff00),
-	canvas.Color(0xff0000ff),
-	canvas.Color(0xffffff00),
-	canvas.Color(0xff00ffff),
-	canvas.Color(0xffff00ff),
+	canvas.Color(0xffef4444),
+	canvas.Color(0xfff97316),
+	canvas.Color(0xfff59e0b),
+	canvas.Color(0xffeab308),
+	canvas.Color(0xff22c55e),
+	canvas.Color(0xff10b981),
+	canvas.Color(0xff14b8a6),
+	canvas.Color(0xff06b6d4),
+	canvas.Color(0xff3b82f6),
+	canvas.Color(0xff6366f1),
+	canvas.Color(0xff8b5cf6),
+	canvas.Color(0xffec4899),
 }
 
 Drag_Target :: enum {
@@ -117,14 +150,16 @@ Drag_Target :: enum {
 
 // Geom is the laid-out picker geometry for one Config: hit
 // rects recomputed by compute_geom and stored by draw().
-// wheel is the square bounding the Hue wheel; sv and hue are
-// legacy aliases of wheel kept for existing callers (the
-// center of sv is the SV triangle centroid). cx/cy is the
-// wheel center in continuous canvas coordinates (pixel
-// centers sit at +0.5); r_outer/r_inner are the wheel ring
-// radii and r_tri the SV triangle circumradius.
+// inner_rect is bounds inset by PAD; every other rect lies
+// inside it. wheel is the Hue wheel square (sv/hue legacy
+// aliases of it; the center of sv is the SV triangle
+// centroid). curr is the single preview chip; prev is a
+// legacy field kept for existing callers, always zero now.
+// cx/cy is the wheel center in continuous canvas coordinates
+// (pixel centers at +0.5); r_outer/r_inner/r_tri are radii.
 Geom :: struct {
 	bounds: canvas.Rect,
+	inner_rect: canvas.Rect,
 	wheel: canvas.Rect,
 	sv: canvas.Rect,
 	hue: canvas.Rect,
@@ -145,10 +180,12 @@ Geom :: struct {
 }
 
 // State is the retained picker state: the current HSVA color,
-// the original color the previous-swatch half restores, the
-// last drawn geometry, drag capture, keyboard focus and the
-// tracked pointer. The zero value is valid (transparent
-// black, unfocused, no capture).
+// the original color init() started from, the last drawn
+// geometry, drag capture, keyboard focus, the tracked
+// pointer, and the floating-popover state (pop_open plus the
+// panel rect from the last draw_popover; see popover.odin).
+// The zero value is valid (transparent black, unfocused, no
+// capture, popover closed).
 State :: struct {
 	hsva: HSVA,
 	original: canvas.Color,
@@ -159,6 +196,8 @@ State :: struct {
 	ptr_x: i32,
 	ptr_y: i32,
 	ptr_valid: bool,
+	pop_open: bool,
+	pop_rect: canvas.Rect,
 }
 
 clamp01 :: proc(v: f32) -> f32 {
@@ -401,13 +440,17 @@ clamp_rect_in :: proc(r: canvas.Rect, bounds: canvas.Rect) -> canvas.Rect {
 	return canvas.intersect(r, bounds)
 }
 
-// compute_geom lays out the picker inside cfg.bounds: the
-// wheel square top-left, the Alpha pill right of it (same
-// height), preview pill under the wheel, RGBA readout under
-// that, preset row at the bottom. On short bounds the
-// readout row drops first, then the preview row shrinks;
-// every rect is clamped inside bounds. valid is false when
-// no wheel of at least MIN_SIDE px fits. Pure: cfg only.
+// compute_geom lays out the picker inside cfg.bounds: every
+// element sits inside inner_rect (bounds inset by PAD on all
+// sides, shrunk only on bounds too small for PAD plus a
+// minimum wheel), the (wheel + gap + Alpha pill) assembly is
+// centered horizontally inside inner_rect, the single
+// preview chip and the hex readout beside it sit under the
+// assembly, the RGBA readout under that, and the preset
+// swatches in 2 rows (SWATCH_COLS columns) at the bottom. On
+// short bounds the readout row drops first, then the preview
+// row shrinks; every rect is clamped inside bounds. valid is
+// false when no wheel of at least MIN_SIDE px fits. Pure.
 compute_geom :: proc(cfg: Config) -> Geom {
 	g: Geom
 	b := cfg.bounds
@@ -417,82 +460,105 @@ compute_geom :: proc(cfg: Config) -> Geom {
 	if b.w <= 0 || b.h <= 0 {
 		return g
 	}
+	pad_x: i32 = PAD
+	if b.w < 2 * PAD + MIN_SIDE {
+		pad_x = max(0, (b.w - MIN_SIDE) / 2)
+	}
+	pad_y: i32 = PAD
+	if b.h < 2 * PAD + MIN_SIDE {
+		pad_y = max(0, (b.h - MIN_SIDE) / 2)
+	}
+	inner := canvas.Rect{sat_add(b.x, pad_x), sat_add(b.y, pad_y), max(0, b.w - 2 * pad_x), max(0, b.h - 2 * pad_y)}
+	g.inner_rect = inner
+	n := preset_count_of(cfg)
+	cols := min(max(n, 1), SWATCH_COLS)
+	rows := 0
+	if n > 0 {
+		rows = (n + cols - 1) / cols
+	}
 	readout_h: i32 = READOUT_H
 	preview_h: i32 = PREVIEW_H
 	swatch_extra: i32 = 0
-	if cfg.show_swatches {
-		swatch_extra = ROW_GAP + SWATCH_H
+	if rows > 0 {
+		swatch_extra = ROW_GAP + i32(rows) * SWATCH_H + i32(rows - 1) * SWATCH_GAP
 	}
 	bottom := preview_h + ROW_GAP + readout_h + swatch_extra
-	top_avail := b.h - bottom
+	top_avail := inner.h - bottom
 	if top_avail < 16 {
 		readout_h = 0
 		bottom = preview_h + swatch_extra
-		top_avail = b.h - bottom
+		top_avail = inner.h - bottom
 	}
 	if top_avail < 8 {
 		readout_h = 0
-		preview_h = max(0, b.h - 8 - swatch_extra)
+		preview_h = max(0, inner.h - 8 - swatch_extra)
 		bottom = preview_h + swatch_extra
-		top_avail = b.h - bottom
+		top_avail = inner.h - bottom
 	}
-	avail_w := b.w
+	avail_w := inner.w
 	if cfg.show_alpha {
-		avail_w = max(0, b.w - ALPHA_W - ALPHA_GAP)
+		avail_w = max(0, inner.w - ALPHA_W - ALPHA_GAP)
 	}
 	side := max(i32(0), min(avail_w, top_avail))
 	if side < MIN_SIDE {
 		return g
 	}
 	g.valid = true
-	g.wheel = canvas.Rect{b.x, b.y, side, side}
+	assembly_w := side
+	if cfg.show_alpha {
+		assembly_w = sat_add(assembly_w, sat_add(ALPHA_GAP, ALPHA_W))
+	}
+	assembly_x := sat_add(inner.x, max(0, (inner.w - assembly_w) / 2))
+	g.wheel = canvas.Rect{assembly_x, inner.y, side, side}
 	g.sv = g.wheel
 	g.hue = g.wheel
-	g.cx = f32(b.x) + f32(side) / 2
-	g.cy = f32(b.y) + f32(side) / 2
+	g.cx = f32(assembly_x) + f32(side) / 2
+	g.cy = f32(inner.y) + f32(side) / 2
 	g.r_outer, g.r_inner, g.r_tri = wheel_radii(side)
 	if cfg.show_alpha {
-		alpha_x := sat_add(sat_add(b.x, side), ALPHA_GAP)
-		g.alpha = clamp_rect_in(canvas.Rect{alpha_x, b.y, ALPHA_W, side}, b)
+		alpha_x := sat_add(sat_add(assembly_x, side), ALPHA_GAP)
+		g.alpha = clamp_rect_in(canvas.Rect{alpha_x, inner.y, ALPHA_W, side}, inner)
 		g.show_alpha = g.alpha.w > 0 && g.alpha.h > 0
 	}
-	preview_y := sat_add(sat_add(b.y, side), ROW_GAP)
-	preview_w := min(b.w, 120)
-	if b.w >= 48 {
-		preview_w = max(48, preview_w)
-	}
-	preview_w = min(preview_w, b.w)
-	prow := clamp_rect_in(canvas.Rect{b.x, preview_y, preview_w, preview_h}, b)
-	half_cur := prow.w / 2
-	g.curr = canvas.Rect{prow.x, prow.y, half_cur, prow.h}
-	g.prev = canvas.Rect{sat_add(prow.x, half_cur), prow.y, prow.w - half_cur, prow.h}
-	hex_x := sat_add(sat_add(b.x, preview_w), BAR_GAP)
-	hex_w := sat_sub(sat_add(b.x, b.w), hex_x)
+	preview_y := sat_add(sat_add(inner.y, side), ROW_GAP)
+	chip_h := min(CHIP_SIZE, preview_h)
+	chip_w := min(CHIP_SIZE, inner.w)
+	chip_y := sat_add(preview_y, max(0, (preview_h - chip_h) / 2))
+	g.curr = clamp_rect_in(canvas.Rect{inner.x, chip_y, chip_w, chip_h}, b)
+	hex_x := sat_add(sat_add(inner.x, chip_w), 8)
+	hex_w := max(0, sat_sub(sat_add(inner.x, inner.w), hex_x))
 	g.hex_rect = clamp_rect_in(canvas.Rect{hex_x, preview_y, hex_w, preview_h}, b)
 	y_cursor := sat_add(preview_y, preview_h)
 	if readout_h > 0 {
 		y_cursor = sat_add(y_cursor, ROW_GAP)
-		g.rgba_rect = clamp_rect_in(canvas.Rect{b.x, y_cursor, b.w, readout_h}, b)
+		g.rgba_rect = clamp_rect_in(canvas.Rect{inner.x, y_cursor, inner.w, readout_h}, b)
 		y_cursor = sat_add(y_cursor, readout_h)
 	}
-	if cfg.show_swatches {
+	if rows > 0 {
 		y_cursor = sat_add(y_cursor, ROW_GAP)
-		n := preset_count_of(cfg)
-		g.preset_n = n
-		if n > 0 {
-			total_gap := i32(n - 1) * SWATCH_GAP
-			each := max(0, (b.w - total_gap) / i32(n))
-			for i in 0 ..< n {
-				px := sat_add(b.x, i32(i) * sat_add(each, SWATCH_GAP))
-				pw := each
-				if i == n - 1 {
-					pw = max(0, sat_sub(sat_add(b.x, b.w), px))
-				}
-				g.presets[i] = clamp_rect_in(canvas.Rect{px, y_cursor, pw, SWATCH_H}, b)
-			}
-		}
+		layout_swatches(&g, inner, n, cols, rows, y_cursor)
 	}
 	return g
+}
+
+// layout_swatches fills g.presets[0..<n] in cols columns and
+// rows rows starting at y, each row centered horizontally
+// inside inner, with SWATCH_GAP px between columns and rows
+// (the last, possibly partial, row centers on its own width).
+layout_swatches :: proc(g: ^Geom, inner: canvas.Rect, n: int, cols: int, rows: int, y: i32) {
+	g.preset_n = n
+	each := max(0, (inner.w - i32(cols - 1) * SWATCH_GAP) / i32(cols))
+	for row in 0 ..< rows {
+		row_n := min(cols, n - row * cols)
+		row_w := i32(row_n) * each + i32(max(row_n - 1, 0)) * SWATCH_GAP
+		row_x := sat_add(inner.x, max(0, (inner.w - row_w) / 2))
+		ry := sat_add(y, i32(row) * sat_add(SWATCH_H, SWATCH_GAP))
+		for col in 0 ..< row_n {
+			idx := row * cols + col
+			px := sat_add(row_x, i32(col) * sat_add(each, SWATCH_GAP))
+			g.presets[idx] = clamp_rect_in(canvas.Rect{px, ry, each, SWATCH_H}, g.bounds)
+		}
+	}
 }
 
 // axis_param maps a pointer coordinate onto [0, 1] across a
@@ -566,25 +632,18 @@ activate_preset :: proc(s: ^State, cfg: Config, idx: int) -> bool {
 	return normalize_hsva(s.hsva) != old
 }
 
-restore_original :: proc(s: ^State) -> bool {
-	old := normalize_hsva(s.hsva)
-	s.hsva = color_to_hsva(s.original)
-	return s.hsva != old
-}
-
 // input consumes one event while mutating s. Pointer_Down on
 // the SV triangle, the wheel ring or the Alpha pill starts a
 // drag (focus follows the press) and jumps the value to the
 // press point; Pointer_Move drags with capture (SV clamps to
 // the triangle, Hue follows the angle anywhere, Alpha clamps
 // to 0..1), and Pointer_Up applies the release point then
-// ends capture. Preset swatches and the previous half of the
-// preview pill activate on Pointer_Down (the previous half
-// restores original exactly); the current half only takes
-// focus. Arrow keys nudge S/V by 0.01 (0.1 with Shift) while
-// focused; other keys, wheel and text are never consumed.
-// Cancel and window-focus loss end any drag. A disabled
-// Config ignores every event and clears capture. Nil-safe.
+// ends capture. Preset swatches activate on Pointer_Down;
+// the single preview chip only takes focus. Arrow keys nudge
+// S/V by 0.01 (0.1 with Shift) while focused; other keys,
+// wheel and text are never consumed. Cancel and window-focus
+// loss end any drag. A disabled Config ignores every event
+// and clears capture. Nil-safe.
 input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result {
 	if s == nil {
 		return {}
@@ -645,10 +704,6 @@ input_down :: proc(s: ^State, e: ui.Pointer_Down, cfg: Config) -> Result {
 	if idx := preset_at(g, e.x, e.y); idx >= 0 {
 		s.focused = true
 		return Result{changed = activate_preset(s, cfg, idx), handled = true}
-	}
-	if point_in(g.prev, e.x, e.y) {
-		s.focused = true
-		return Result{changed = restore_original(s), handled = true}
 	}
 	if point_in(g.curr, e.x, e.y) {
 		s.focused = true
@@ -715,7 +770,7 @@ cursor_kind :: proc(s: ^State, cfg: Config) -> ui.Cursor_Kind {
 	hue_now := normalize_hsva(s.hsva).h
 	if tri_hit(g, hue_now, s.ptr_x, s.ptr_y) || hue_hit(g, s.ptr_x, s.ptr_y) ||
 	   (g.show_alpha && pill_hit(g.alpha, s.ptr_x, s.ptr_y)) ||
-	   point_in(g.curr, s.ptr_x, s.ptr_y) || point_in(g.prev, s.ptr_x, s.ptr_y) ||
+	   point_in(g.curr, s.ptr_x, s.ptr_y) ||
 	   preset_at(g, s.ptr_x, s.ptr_y) >= 0 {
 		return .Pointer
 	}
