@@ -33,6 +33,7 @@ Darwin_View_State :: struct {
 	backend: ^Darwin_Backend,
 	slot:    int,
 	ctx:     runtime.Context,
+	a11y:    ^A11y_Bridge,
 }
 
 // view_state_of extracts the indexed ivar from self.
@@ -347,6 +348,7 @@ darwin_register_view_class :: proc(name: cstring) -> ObjC.Class {
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("prepareForDragOperation:"), cast(ObjC.IMP)cast(rawptr)prepare_for_drag_imp, "B@:@@")
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("performDragOperation:"), cast(ObjC.IMP)cast(rawptr)perform_drag_imp, "B@:@@")
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("draggingUpdated:"), cast(ObjC.IMP)cast(rawptr)dragging_updated_imp, "Q@:@@")
+	a11y_darwin_register_a11y_methods(cls)
 	darwin_register_ime_methods(cls)
 	if proto := ObjC.objc_getProtocol("NSTextInputClient"); proto != nil {
 		_ = ObjC.class_addProtocol(cls, proto)

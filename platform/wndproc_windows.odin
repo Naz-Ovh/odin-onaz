@@ -485,6 +485,12 @@ wnd_proc_dispatch_rest :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_p
 			_ = queue_push(b, Event(Close_Request{window = w.handle}))
 		}
 		return 0
+	case win.WM_GETOBJECT:
+		// M3: UI Automation (host glue lives in a11y_windows_host.odin).
+		if a11y_handle_getobject_bridge(b, w, w_param, l_param) {
+			return a11y_uia_last_result()
+		}
+		return win.DefWindowProcW(hwnd, msg, w_param, l_param)
 	case win.WM_CAPTURECHANGED:
 		w.held_count = 0
 		return 0

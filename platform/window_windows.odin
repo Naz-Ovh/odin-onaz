@@ -112,6 +112,7 @@ Windows_Window :: struct {
 	// dib_painted is false until a present shows the DIB's whole
 	// content, so the next acquire can ask for a full redraw.
 	dib_painted: bool,
+	a11y: ^A11y_Bridge,
 	mem_dc: win.HDC,
 	dib: win.HBITMAP,
 	dib_bits: rawptr,

@@ -677,3 +677,161 @@ Owner test list (M1 - run on a real Mac with
   Close_Request (app closes via window_close), yellow
   miniaturizes, green/zoom and fullscreen toggle with
   Configure state bits updating.
+
+## Screen-reader bridges (M3)
+
+Three OS bridges expose the `onaz:ui` accessibility snapshot
+(`ui/a11y.odin`) to the platform screen reader, raise events
+from the per-frame change list, and route OS action requests
+to `ui.a11y_invoke`. The portable core
+(`a11y_core.odin`: lazy pools, tree walking, change
+classification) and the pure mapping layers
+(`a11y_uia_map.odin`, `a11y_atspi_map.odin`,
+`a11y_ns_map.odin`, each with headless `*_test.odin` on
+every OS) are shared; OS code lives in
+`a11y_windows.odin` (+ `_patterns`/`_host`),
+`a11y_linux.odin` (+ `_events`/`_handlers`, `#+build linux`)
+and `a11y_darwin.odin`.
+
+Bridge lifecycle (all backends): the host builds one
+`A11y_Bridge` per window with `a11y_bridge_attach`
+(`A11y_Bridge_Config{ctx, nodes/prev/changes/overrides
+optional, x_off/y_off screen offset, scale_permille}`),
+then one of the attach procs (`a11y_windows_attach` +
+WM_GETOBJECT glue on Windows, `a11y_bridge_attach_linux`
+on Linux, view-state `a11y` field on macOS). Per committed
+frame the host calls the backend flush
+(`a11y_bridge_flush_windows` / `a11y_bridge_flush_linux` /
+`a11y_bridge_flush_darwin`), and per wait batch the Linux
+poll (`a11y_bridge_poll_linux`) / macOS poll
+(`a11y_bridge_poll_darwin`). Detach with
+`a11y_bridge_detach` (+ `_linux`).
+
+Zero cost when no screen reader is active: the ui snapshot
+stays off until the OS asks — first `WM_GETOBJECT` (UIA),
+the `org.a11y.Status` `IsEnabled` property read + watch
+(AT-SPI), `isAccessibilityEnabled` poll (macOS). Enabling
+lazily needs one `ui.context_init` re-init (ui has no
+runtime toggle; the tree resets and the first frame reports
+every node Added — exactly the structure-changed event an
+enabling reader expects). Pools allocate once at first
+enable (512 nodes / 512 changes / 128 overrides ≈ 96 KiB)
+from the bridge allocator; host-bound pools are never
+freed by the bridge.
+
+- **Windows (UI Automation, R2 header-verified)**: one COM
+  object per node implementing sixteen interfaces as
+  sub-objects of one allocation (Simple, Fragment,
+  FragmentRoot on the window root, plus Invoke, Toggle,
+  Value, RangeValue, Selection, SelectionItem,
+  ExpandCollapse, ScrollItem, Scroll, Table, TableItem,
+  Grid, GridItem), each with its OWN vtable and IID exactly
+  as UIAutomationCore.h declares them (verified against
+  mingw-w64's uiautomationcore.h / uiautomationclient.h:
+  Simple = ProviderOptions/GetPatternProvider/
+  GetPropertyValue/HostRawElementProvider; Fragment =
+  Navigate/GetRuntimeId/BoundingRectangle(UiaRect doubles)/
+  GetEmbeddedFragmentRoots/SetFocus/FragmentRoot; patterns
+  per header slot order). Hand-built vtables in Odin, no
+  C++. Answered from `WM_GETOBJECT` via
+  `UiaReturnRawElementProvider` (glue in `wndproc_windows`);
+  `GetPatternProvider` and QI return pattern sub-objects
+  only when the node supports the pattern
+  (`a11y_uia_has_pattern`). Properties go through real
+  VARIANTs (VT_BSTR via SysAllocString — client frees —,
+  VT_I4, VT_BOOL with VARIANT_TRUE=-1, VT_R8,
+  VT_ARRAY|VT_I4/VT_UNKNOWN SAFEARRAYs). Events via
+  `UiaRaiseAutomationPropertyChangedEvent` (real old/new
+  VARIANTs) / `UiaRaiseStructureChangedEvent` /
+  `UiaRaiseAutomationEvent(UIA_Invoke_InvokedEventId)`.
+  Layouts are pinned by `a11y_windows_layout_test.odin`
+  (offset_of == index*ptrsize for every slot, runs on
+  Linux) + `a11y_windows_provider_test.odin` (windows).
+  Honest status: NOT yet exercised against a real UIA
+  client on Windows (compile + layout pins only) — the
+  owner runbook below is the first real-client check.
+- **Linux (AT-SPI2)**: session bus `org.a11y.Bus GetAddress`
+  → a11y bus → `org.a11y.atspi.Registry RegisterEvent`
+  handshake (the daemon calls `Socket.Embed` back on our
+  socket object; we answer the app path), per-node objects
+  under `/org/a11y/atspi/app/<pid>/node/<id>` serving
+  `Accessible`, `Component`, `Action`, `Value`, `Text`,
+  `Selection` (by role/action bits), events as
+  `org.a11y.atspi.Event.Object` signals with body
+  `siiva{sv}` (type, detail1, detail2, any_data,
+  attributes) on the source object's path — verified live
+  against GTK with `busctl monitor` on this desktop.
+  Live test: `odin test platform -define:A11Y_LIVE_TESTS=true`
+  (`a11y_linux_test.odin`, skips cleanly without the bus).
+- **macOS (NSAccessibility)**: the `OnazDarwinView` subclass
+  gains `accessibilityChildren/Role/Label/Value/Frame/
+  Actions`, `performAccessibilityAction:` and
+  `accessibilityElementAtPoint:` IMPs (installed in
+  `darwin_register_view_class`); per-node elements are
+  `NSAccessibilityElement` values cached by id. Thinner by
+  design (cross-checked only; notifications are the
+  standard `AX…` names via `a11y_darwin_post`).
+
+Wiring note for hosts (playground/FDM): after
+`window_open`, attach (`a11y_windows_attach` /
+`a11y_bridge_attach_linux` / set `Darwin_View_State.a11y`),
+after each committed frame call the matching flush, and
+register the Linux session/a11y fds with
+`external_wait_register` (or handle `TAG_A11Y_BUS` 300 in
+the backend epoll) then call `a11y_bridge_poll_linux` per
+batch. A `--a11y-bridge` playground flag belongs in this
+host wiring (left out here while another worker fixes the
+playground snapshot crash).
+
+Owner test list (M3 — run on a real machine with the demo
+app and the bridge attached):
+
+- Windows/Narrator + Inspect (R2 runbook — run on a real
+  Windows machine with the demo app and the bridge
+  attached; R2 is compile+layout-pinned only, this is the
+  first real-client exercise):
+  1. Build/run the demo (`just playground button` or the
+     FDM app) with a bridge attached; confirm no crash on
+     open (WM_GETOBJECT must not fire before attach).
+  2. Start Narrator (Win+Ctrl+Enter), focus the window,
+     VO+arrow through it: names/control types must match
+     the snapshot (Name via GetPropertyValue, not host
+     fallback). Press a button by keyboard (Invoke fires
+     once, no double), toggle a checkbox (ToggleState
+     announces On/Off), set a slider (RangeValue announces),
+     type in a text field (Value announces edits).
+  3. Accessibility Insights for Windows (or Inspect.exe
+     from the Windows SDK): hover the window — the UIA
+     tree must show our elements with runtime ids,
+     bounding rectangles in screen coords, and patterns
+     Invoke/Toggle/Value/RangeValue where supported;
+     run "Fast Failures"/checks: no UIA_E_ELEMENTNOTAVAILABLE
+     storms, no missing Name/ControlType, focus rectangle
+     tracks keyboard focus. In Inspect's showcase, invoke
+     each pattern button and confirm the app reacts once.
+  4. Stop Narrator; confirm zero idle CPU growth beyond
+     the snapshot cost (snapshot-off is not automatic:
+     UIA has no disable signal — see gaps).
+- Linux/Orca: enable Orca, confirm the app appears in the
+  AT-SPI tree (`accerciser` or `busctl --address=$(busctl
+  --user call org.a11y.Bus /org/a11y/bus org.a11y.Bus
+  GetAddress | cut -d'"' -f2)`), navigate, activate a
+  button, change a slider; disable Orca and confirm the
+  snapshot turns off via the Status watch.
+- macOS/VoiceOver: enable VoiceOver (⌘F5), VO+arrow through
+  the window, press buttons, confirm labels/values match
+  the snapshot; disable VoiceOver and confirm no per-frame
+  cost returns (snapshot stays on until the app disables
+  it — the poll only enables, never disables).
+
+Known gaps (reported, not fixed here — `ui/**` is owned by
+another worker): (1) no runtime a11y toggle in ui, so
+enable/disable re-inits the context (tree reset + one
+all-Added frame); (2) UIA has no screen-reader-off signal,
+so Windows never auto-disables; (3) AT-SPI `GetChildren`
+element `(so)` struct alignment and the `Embed` handshake
+reply are verified live only to the extent above —
+`accerciser`/Orca traversal is the owner check; (4)
+NSManagedObject-free element identity on macOS reuses the
+role/frame from creation time (labels refresh on flush via
+notifications, frames on next ask).
