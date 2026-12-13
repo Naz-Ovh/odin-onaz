@@ -11,7 +11,7 @@ import "onaz:gfx/canvas"
 
 // wrap_measure is the fallback width oracle (host measure proc).
 wrap_measure :: proc(ctx: ^Context, text: string, style: Text_Style) -> i32 {
-	w, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	w, err := measure_w_cached(ctx, text, style)
 	if err != nil || w < 0 {
 		return 0
 	}
@@ -190,36 +190,27 @@ para_layout_fallback :: proc(ctx: ^Context, text: string, style: Text_Style, opt
 // para_layout returns the total line count and fills out[0:n].
 // A host paragraph proc error falls back to measure wrapping.
 para_layout :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Para_Opts, out: []Para_Line) -> int {
+	if count, hit := para_cache_get(ctx, text, style, opts, out); hit {
+		return count
+	}
 	if ctx.text.layout != nil {
 		n, err := ctx.text.layout(ctx.text.ctx, text, style, opts, out)
 		if err == nil && n >= 0 {
+			para_cache_put(ctx, text, style, opts, out, n)
 			return n
 		}
 	}
-	return para_layout_fallback(ctx, text, style, opts, out)
+	n := para_layout_fallback(ctx, text, style, opts, out)
+	para_cache_put(ctx, text, style, opts, out, n)
+	return n
 }
 
-// para_count counts lines after the cap without storing them.
+// para_count counts lines after the cap without storing them
+// beyond this call: it goes through para_layout (and its cache)
+// so repeated counts of an unchanged paragraph cost one hash.
 para_count :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Para_Opts) -> int {
-	if ctx.text.layout != nil {
-		n, err := ctx.text.layout(ctx.text.ctx, text, style, opts, nil)
-		if err == nil && n >= 0 {
-			return n
-		}
-	}
-	sc: Wrap_Scan
-	wrap_scan_init(&sc, text)
-	count := 0
-	for {
-		if _, ok := wrap_next_line(ctx, &sc, text, style, opts.max_w); !ok {
-			break
-		}
-		count += 1
-		if opts.max_lines > 0 && i32(count) >= opts.max_lines {
-			break
-		}
-	}
-	return count
+	buf: [MAX_PARA_LINES]Para_Line
+	return para_layout(ctx, text, style, opts, buf[:])
 }
 
 // para_line_height is the uniform line height for a style.

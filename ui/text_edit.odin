@@ -34,7 +34,7 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 			mask_buf: [1024]u8
 			src = mask_into(mask_buf[:], src)
 		}
-		w, _, err := ctx.text.measure(ctx.text.ctx, src, style)
+		w, err := measure_w_cached(ctx, src, style)
 		if err != nil {
 			return -1
 		}

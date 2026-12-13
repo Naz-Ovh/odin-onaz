@@ -62,6 +62,11 @@ Engine :: struct {
 	cache:            map[Glyph_Key]Glyph,
 	gray:             [dynamic]u8,
 	color_pixels:     [dynamic]u32,
+	shaped:           [SHAPE_CACHE_MAX]Shape_Cache_Entry,
+	shape_tick:       u32,
+	shape_fonts:      int,
+	pshaped:          [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
+	pshape_tick:      u32,
 }
 
 // dw_release calls Release on a COM object of any of this
@@ -250,6 +255,8 @@ unload :: proc(e: ^Engine) {
 	dw_release(e.system_collection)
 	dw_release_factory2(e.factory2)
 	dw_release(e.factory)
+	shape_cache_clear(e)
+	para_shape_cache_clear(e)
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)

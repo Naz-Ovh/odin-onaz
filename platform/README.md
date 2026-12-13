@@ -130,7 +130,12 @@ latest `Configure`. `window_present` takes one caller-owned
 premultiplied-ARGB `Pixel_Buffer` and `[]Rect` damage (nil =
 full surface); the contract is copy-in — the Linux backend
 copies the buffer synchronously into its shm pool buffer (via
-`Frame_Buffers` above) and presents the clipped damage.
+`Frame_Buffers` above) and presents the clipped damage. With
+damage, the Linux copy is partial (PF2): only the damage union
+the target slot's tracked stale rects is copied and damaged,
+so alternating pool slots converge; a never-filled slot, a new
+caller buffer identity, empty damage, or stale overflow past
+16 rects falls back to a full copy.
 `Window_Handle` is a generational `distinct u32`
 (0 invalid, rejected as `Bad_Handle`); enter/button/keyboard
 serials are distinct types. Pointer/key events carry monotonic

@@ -173,30 +173,6 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	return first
 }
 
-// clear_rect_pixels writes the theme bg directly (no blending), so
-// the backdrop under every blended widget fill is deterministic
-// regardless of the buffer's previous contents.
-clear_rect_pixels :: proc(ctx: ^Context, r: canvas.Rect) {
-	col := u32(ctx.theme.bg)
-	for yy in 0..<r.h {
-		y := r.y + yy
-		if y < 0 || y >= ctx.surface.height {
-			continue
-		}
-		base := y * ctx.surface.stride
-		for xx in 0..<r.w {
-			x := r.x + xx
-			if x < 0 || x >= ctx.surface.width {
-				continue
-			}
-			idx := base + x
-			if idx >= 0 && int(idx) < len(ctx.surface.pixels) {
-				ctx.surface.pixels[idx] = col
-			}
-		}
-	}
-}
-
 // focus_ring_geom returns the 1-logical-px border width (bw),
 // the total focus stroke width (ring), and how far it extends
 // outside the rect (outer), all in device px. The stroke is
@@ -234,11 +210,18 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	c := &ctx.surface
 	saved_clip := c.clip
 	if idx != 0 {
+		// Nothing in this subtree can paint into the current
+		// damage rect: every paint below is clipped by the
+		// c_clip chain, so prune the whole subtree at once.
+		visible := canvas.intersect(n.c_clip, ctx.paint_rect)
+		if visible.w <= 0 || visible.h <= 0 {
+			return nil
+		}
 		c.clip = rect_inter(saved_clip, n.c_clip)
 	}
 	rect := n.c_rect
 	bg := widget_bg(ctx, n)
-	if rect_area(rect) {
+	if rect_area(rect) && u32(bg) >> 24 != 0 && !bg_covered_by_child(ctx, n) {
 		if n.kind == .Button {
 			// Per-corner fill matches the per-corner border, so
 			// no square background corners poke out past it.
@@ -698,7 +681,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 
 text_x_for :: proc(ctx: ^Context, rect: canvas.Rect, pad: i32, text: string, off: i32, style: Text_Style) -> i32 {
 	off_c := clamp(off, 0, i32(len(text)))
-	w, _, err := ctx.text.measure(ctx.text.ctx, text[:off_c], style)
+	w, err := measure_w_cached(ctx, text[:off_c], style)
 	if err != nil {
 		return rect.x + pad
 	}

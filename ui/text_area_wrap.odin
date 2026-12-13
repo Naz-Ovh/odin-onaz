@@ -168,7 +168,7 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 	}
 	x0 := interior.x
 	if seg_lo > line_start {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[line_start:seg_lo], style)
+		w, err := measure_w_cached(ctx, text[line_start:seg_lo], style)
 		if err != nil {
 			return
 		}
@@ -176,7 +176,7 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 	}
 	x1 := interior.x + interior.w
 	if hi <= line_end {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[line_start:seg_hi], style)
+		w, err := measure_w_cached(ctx, text[line_start:seg_hi], style)
 		if err != nil {
 			return
 		}

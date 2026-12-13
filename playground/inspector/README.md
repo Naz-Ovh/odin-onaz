@@ -156,7 +156,12 @@ for again {
   Ctrl+C/X/V copy/cut/paste work live in `text-field` and `text-area` with no
   OS clipboard involved, on every host platform. Password
   fields block copy/cut and read-only fields block cut/paste
-  (enforced by the ui core).
+  (enforced by the ui core). The playground window replaces it
+  via `attach_clipboard(s, host.clipboard_iface(h))` with the
+  real platform clipboard; snapshots/tests keep the in-memory
+  buffer. `painted_damage(s)` returns the last frame's painted
+  rects (full surface while a post-frame stamp is active) for
+  `host.present_damage`, valid between `draw` and `ack`.
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on
   UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
   never split.

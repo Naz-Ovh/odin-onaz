@@ -91,7 +91,7 @@ tabs_label_at :: proc(packed: string, idx: i32) -> string {
 tabs_segment_w :: proc(ctx: ^Context, n: ^Node, label: string) -> i32 {
 	pad := cpad_px(ctx, n)
 	style := text_style(ctx, false)
-	tw, _, _ := ctx.text.measure(ctx.text.ctx, label, style)
+	tw, _ := measure_w_cached(ctx, label, style)
 	return max(0, sat_add(tw, sat_add(pad, pad)))
 }
 
@@ -244,7 +244,7 @@ measure_tabs_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	// Staged labels live in s_text packed; measure each segment.
 	for i: i32 = 0; i < count; i += 1 {
 		lab := tabs_label_at(n.s_text, i)
-		tw, _, terr := ctx.text.measure(ctx.text.ctx, lab, style)
+		tw, terr := measure_w_cached(ctx, lab, style)
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}

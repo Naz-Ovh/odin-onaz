@@ -270,7 +270,7 @@ measure_check_like :: proc(ctx: ^Context, n: ^Node, ctrl_w: i32, ctrl_h: i32) ->
 	pad := pad_px(ctx, n)
 	box_w := scale_px(ctx, ctrl_w)
 	box_h := scale_px(ctx, ctrl_h)
-	tw, _, terr := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+	tw, terr := measure_w_cached(ctx, n.s_text, style)
 	if terr != nil {
 		return Ui_Error.Text_Failed
 	}

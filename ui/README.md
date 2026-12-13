@@ -330,6 +330,14 @@ batch, per event — never poll it.
   progress label) therefore never exhausts storage over time.
 - `damage`: rect storage for `canvas.Damage` (capacity overflow
   falls back to full-surface repaint inside canvas).
+- `measure_cache`/`para_cache` (PF2): caller slices of
+  `MEASURE_CACHE_MAX`/`PARA_CACHE_MAX` entries caching text
+  widths and paragraph layouts by (text hash, style, theme
+  generation, wrap opts), so unchanged lines/words/breaks are
+  measured once per edit instead of per frame. Nil disables
+  caching entirely (the pre-PF2 behaviour). `context_damage_rects`
+  exposes the painted damage (valid until ack) for partial
+  host presents.
 - No heap allocation in steady state; layout scratch uses
   `context.temp_allocator`, reset by the caller per event batch.
   Nothing is freed by the core: `context_reset` rewinds storage for

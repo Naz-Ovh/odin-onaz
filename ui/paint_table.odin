@@ -83,7 +83,7 @@ lt_text_x :: proc(ctx: ^Context, cell: canvas.Rect, text: string, style: Text_St
 	if align == .Left {
 		return cell.x + pad
 	}
-	tw, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	tw, err := measure_w_cached(ctx, text, style)
 	if err != nil {
 		return cell.x + pad
 	}
@@ -248,7 +248,7 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		if col == n.c_gap_x && n.c_gap_x >= 0 {
 			arrow := "^" if !n.c_value else "v"
-			tw, _, _ := ctx.text.measure(ctx.text.ctx, title, style)
+			tw, _ := measure_w_cached(ctx, title, style)
 			cell_w := cw
 			tx := lt_text_x(ctx, cell, title, style, coldef.align, pad)
 			ax := tx + tw + scale_px(ctx, 4)

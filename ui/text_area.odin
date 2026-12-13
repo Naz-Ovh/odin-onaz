@@ -104,7 +104,7 @@ ta_bounds_of_line :: proc(text: string, line_in: i32) -> (start: i32, end: i32) 
 ta_col_px :: proc(ctx: ^Context, text: string, off: i32, style: Text_Style) -> i32 {
 	ls := ta_line_start(text, off)
 	off_c := clamp(off, ls, ta_line_end(text, off))
-	w, _, err := ctx.text.measure(ctx.text.ctx, text[ls:off_c], style)
+	w, err := measure_w_cached(ctx, text[ls:off_c], style)
 	if err != nil {
 		return 0
 	}
@@ -289,7 +289,7 @@ ta_line_widths :: proc(ctx: ^Context, src: string, style: Text_Style) -> (wide: 
 			end += 1
 		}
 		line := src[start:end]
-		w, _, merr := ctx.text.measure(ctx.text.ctx, line, style)
+		w, merr := measure_w_cached(ctx, line, style)
 		if merr != nil {
 			return 0, 0, Ui_Error.Text_Failed
 		}

@@ -207,8 +207,7 @@ shape_paragraph_impl :: proc(
 	styled := spans != nil
 	a, d, h := metrics(e)
 	pm = {ascent = a, descent = d, line_height = h}
-	ellipsis, eerr := shape(e, "\u2026")
-	defer delete(ellipsis)
+	ellipsis, eerr := shape_borrowed(e, "\u2026")
 	if eerr != nil {
 		return nil, nil, {}, nil, nil, eerr
 	}
@@ -217,6 +216,11 @@ shape_paragraph_impl :: proc(
 		ell_raw += g.advance
 	}
 	pm.ellipsis_w = (ell_raw + 32) >> 6
+	if !styled {
+		if cl, ad, cpm, hit := para_shape_cache_get(e, text, allocator); hit {
+			return cl, ad, cpm, nil, nil, nil
+		}
+	}
 	if len(text) == 0 {
 		if styled {
 			ec := make([]Cluster, 0, allocator) or_return
@@ -273,6 +277,9 @@ shape_paragraph_impl :: proc(
 	}
 	if styled {
 		compute_cluster_metrics(e, text, clusters, slots, st, cm, pm)
+	}
+	if !styled {
+		para_shape_cache_put(e, text, clusters, advances, pm)
 	}
 	restore_engine_faces(e)
 	return clusters, advances, pm, styles, cluster_metrics, nil

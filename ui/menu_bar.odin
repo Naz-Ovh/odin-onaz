@@ -264,7 +264,7 @@ measure_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	for i: i32 = 0; i < count; i += 1 {
 		lab := tabs_label_at(n.s_text, i)
-		tw, _, terr := ctx.text.measure(ctx.text.ctx, lab, style)
+		tw, terr := measure_w_cached(ctx, lab, style)
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}

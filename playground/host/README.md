@@ -19,6 +19,8 @@ rendering, and layout. Import as
 | `next_timeout(h, timeout_ms) -> (Event, bool)` | As `next`, but an expiry returns `Timer` (one-shot deadlines, e.g. tooltips). |
 | `begin(h) -> (canvas.Canvas, bool)` | Canvas over the host pixel buffer at the latest configured physical size, for a full render. |
 | `present(h) -> bool` | Copy the drawn buffer through `window_present` (full damage). |
+| `present_damage(h, damage) -> bool` | As `present`, copying/damaging only the given physical-pixel rects (nil/empty or >64 rects fall back to full). |
+| `clipboard_iface(h) -> ui.Clipboard_Iface` | Real platform clipboard (Wayland/CF_UNICODETEXT via `onaz:platform`); a zero host fails closed. |
 | `set_cursor(h, kind) -> bool` | Record hover kind; the platform applies it when inside (native shape or drawn fallback). True on no-op. |
 | `custom_titlebar(h) -> bool` | Actual negotiated mode: true when no server decoration is active. |
 | `maximized(h) -> bool` | Last compositor configure maximized state. |

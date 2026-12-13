@@ -263,6 +263,14 @@ State :: struct {
 	last_w:       i32,
 	last_h:       i32,
 	last_stride:  i32,
+	// Post-frame stamps active at the last draw (toast,
+	// overlay, dialog, color popover, tooltip): those frames
+	// already repaint in full, and painted_damage reports the
+	// full surface for them so a partial pool copy can never
+	// drop a stamp drawn after the ui paint. See
+	// polish_specimens.odin painted_damage.
+	stamp_full:   bool,
+	full_dmg:     [1]canvas.Rect,
 
 	btn_label:      [TEXT_MAX]u8,
 	btn_label_len:  int,
@@ -450,6 +458,13 @@ insp_w2_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32
 // defaults; the Dark control switches to the built-in dark defaults.
 // The host text context must outlive the State.
 init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
+	return init_with_caches(s, text, component, nil, nil)
+}
+
+// init_with_caches is init plus caller-owned text measurement
+// cache storage for the ui context (PF2; nil slices disable
+// the caches). The slices must outlive the State.
+init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry) -> bool {
 	if s == nil {
 		return false
 	}
@@ -467,6 +482,8 @@ init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
 		damage = s.damage[:], theme = &s.th, text = text,
 		clipboard = ui.Clipboard_Iface{ctx = &s.polish, get = polish_clip_get, set = polish_clip_set},
 	}
+	cfg.measure_cache = measure_cache
+	cfg.para_cache = para_cache
 	cfg.shortcuts = s.shortcuts[:]
 	cfg.undo_snaps = s.snaps[:]
 	s.snap_bufs = &insp_snap_bufs
@@ -627,6 +644,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	s.last_w, s.last_h, s.last_stride = c.width, c.height, c.stride
 	s.pend = {}
 	s.pend_fb_len = 0
+	s.stamp_full = false
 	build_tree(s)
 	committed, _ := ui.frame_end(&s.ctx)
 	if !committed {
@@ -656,6 +674,9 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
 	}
 	paint_tooltip_stamp(s, &surface)
+	s.stamp_full = toast.count(&s.polish.toast) > 0 || overlay.is_open(&s.ov) ||
+		dialog.is_open(&s.data.dialog) || wave3_color_popover_open(s) ||
+		tooltip.is_visible(&s.tt)
 	return again, ov_ok
 }
 

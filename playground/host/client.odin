@@ -341,16 +341,37 @@ begin :: proc(h: ^Host) -> (canvas.Canvas, bool) {
 }
 
 // present copies the buffer drawn by begin into the platform
-// and commits it (full-surface damage, as before).
+// and commits it (full-surface damage).
 @(require_results)
 present :: proc(h: ^Host) -> bool {
+	return present_damage(h, nil)
+}
+
+// present_damage is present with caller damage: only the given
+// rects (physical pixels, the regions repainted since the last
+// present) are copied into the platform pool buffer and
+// damaged. Nil/empty damage (or more rects than the conversion
+// cap) falls back to a full-surface present, which is always
+// correct. The rects must cover every pixel changed in the
+// buffer since the last present (the inspector supplies its
+// painted ui damage; see inspector.painted_damage).
+@(require_results)
+present_damage :: proc(h: ^Host, damage: []canvas.Rect) -> bool {
 	if !host_valid(h) || !h.drawing || h.pixels == nil {
 		return false
 	}
 	h.drawing = false
 	pw, ph := h.phys_w, h.phys_h
 	buf := plat.Pixel_Buffer{pixels = h.pixels, width = pw, height = ph, stride = pw}
-	err := plat.window_present(h.platform, h.window, buf, nil)
+	rects: [64]plat.Rect
+	dmg: []plat.Rect
+	if len(damage) > 0 && len(damage) <= len(rects) {
+		for r, i in damage {
+			rects[i] = plat.Rect{x = r.x, y = r.y, w = r.w, h = r.h}
+		}
+		dmg = rects[:len(damage)]
+	}
+	err := plat.window_present(h.platform, h.window, buf, dmg)
 	if h.phys_pending {
 		_ = ensure_pixels(h, h.pend_phys_w, h.pend_phys_h)
 	}

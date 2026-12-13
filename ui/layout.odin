@@ -51,7 +51,7 @@ longest_word_w :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32, 
 	start := 0
 	for i in 0..=len(text) {
 		if i == len(text) || text[i] == ' ' {
-			w, _, err := ctx.text.measure(ctx.text.ctx, text[start:i], style)
+			w, err := measure_w_cached(ctx, text[start:i], style)
 			if err != nil {
 				return 0, Ui_Error.Text_Failed
 			}
@@ -67,7 +67,7 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
 	half_pad := max(1, pad / 2)
-	pref_w, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	pref_w, err := measure_w_cached(ctx, text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
 	}
@@ -98,7 +98,7 @@ measure_label_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
 	half_pad := max(1, pad / 2)
-	pref_w, _, err := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+	pref_w, err := measure_w_cached(ctx, n.s_text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
 	}
@@ -232,7 +232,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 		pad := pad_px(ctx, n)
 		box := scale_px(ctx, 16)
-		tw, _, err := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+		tw, err := measure_w_cached(ctx, n.s_text, style)
 		if err != nil {
 			return Ui_Error.Text_Failed
 		}

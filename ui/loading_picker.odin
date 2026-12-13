@@ -211,7 +211,7 @@ measure_spinner_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	style := text_style(ctx, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	tw, _, err := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+	tw, err := measure_w_cached(ctx, n.s_text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
 	}
@@ -308,7 +308,7 @@ fp_browse_label_c :: proc(ctx: ^Context, n: ^Node) -> string {
 
 fp_text_w :: proc(ctx: ^Context, text: string) -> i32 {
 	style := text_style(ctx, false)
-	w, _, err := ctx.text.measure(ctx.text.ctx, text, style)
+	w, err := measure_w_cached(ctx, text, style)
 	if err != nil {
 		return i32(len(text)) * max(1, scale_px(ctx, ctx.theme.font_size)) / 2
 	}
@@ -439,11 +439,11 @@ measure_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if len(n.s_text) > 0 {
 		display = n.s_text
 	}
-	dw, _, err := ctx.text.measure(ctx.text.ctx, display, style)
+	dw, err := measure_w_cached(ctx, display, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
 	}
-	bw, _, berr := ctx.text.measure(ctx.text.ctx, fp_browse_label_s(ctx, n), style)
+	bw, berr := measure_w_cached(ctx, fp_browse_label_s(ctx, n), style)
 	if berr != nil {
 		return Ui_Error.Text_Failed
 	}

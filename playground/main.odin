@@ -20,6 +20,7 @@ import "core:os"
 import "onaz:gfx/canvas"
 import host "onaz:playground/host"
 import inspector "onaz:playground/inspector"
+import ui "onaz:ui"
 
 // Window title and size for the interactive playground.
 WINDOW_TITLE :: "Onaz Playground"
@@ -124,11 +125,20 @@ run_window :: proc(opts: Options) -> int {
 		fmt.eprintfln("onaz-playground: desktop decorations unavailable; using the custom title bar")
 	}
 
+	// PF2 text measurement caches: heap storage bound into
+	// the ui context for the window session (freed on return).
+	measure_cache := make([]ui.Measure_Cache_Entry, ui.MEASURE_CACHE_MAX)
+	defer delete(measure_cache)
+	para_cache := make([]ui.Para_Cache_Entry, ui.PARA_CACHE_MAX)
+	defer delete(para_cache)
 	state: inspector.State
-	if !inspector.init(&state, text_iface(&bridge), opts.component) {
+	if !inspector.init_with_caches(&state, text_iface(&bridge), opts.component, measure_cache, para_cache) {
 		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
 		return 1
 	}
+	// Real platform clipboard for copy/paste in the text
+	// fields; the snapshot path below keeps the in-memory one.
+	inspector.attach_clipboard(&state, host.clipboard_iface(&h))
 
 	// First frame after open; later frames follow input or an
 	// inspector draw that asks for another frame (again).
@@ -172,7 +182,7 @@ run_window :: proc(opts: Options) -> int {
 				free_all(context.temp_allocator)
 				return 1
 			}
-			presented := host.present(&h)
+			presented := host.present_damage(&h, inspector.painted_damage(&state))
 			// Ack after every successful draw, even when present
 			// failed, so the inspector settles its painted frame.
 			inspector.ack(&state, presented)

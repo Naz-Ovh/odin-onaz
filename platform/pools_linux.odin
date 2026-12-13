@@ -14,6 +14,16 @@ FRAME_POOLS_MAX :: 3
 FRAME_BUFFERS_PER_POOL :: 2
 FRAME_SLOTS :: FRAME_POOLS_MAX * FRAME_BUFFERS_PER_POOL
 
+// POOL_STALE_MAX bounds tracked stale rects per pool slot (the
+// regions where a slot may differ from the last presented
+// caller buffer). Overflow marks the slot fully stale, which
+// forces a full copy on its next present.
+POOL_STALE_MAX :: 16
+
+// POOL_COPY_RECTS_MAX bounds the effective copy/damage rect
+// list built per present (caller damage plus stale rects).
+POOL_COPY_RECTS_MAX :: POOL_STALE_MAX + 64
+
 Pool_Entry :: struct {
 	id:           Pool_Id,
 	pool:         u32,
@@ -26,6 +36,18 @@ Pool_Entry :: struct {
 	pixel_height: i32,
 	memfd:        linux.Fd,
 	memfd_open:   bool,
+	// Present bookkeeping (PF2): identity of the caller buffer
+	// the slots were last filled from, plus per-slot stale
+	// rects (slot contents may differ from the last presented
+	// caller buffer there). A slot with stale_full set is
+	// always re-copied in full before use.
+	src_pixels:  rawptr,
+	src_w:       i32,
+	src_h:       i32,
+	src_stride:  i32,
+	stale:       [FRAME_BUFFERS_PER_POOL][POOL_STALE_MAX]Rect,
+	stale_n:     [FRAME_BUFFERS_PER_POOL]int,
+	stale_full:  [FRAME_BUFFERS_PER_POOL]bool,
 }
 
 @(private, require_results)
@@ -178,6 +200,9 @@ create_pool_os :: proc(b: ^Linux_Backend, entry: ^Pool_Entry, logical_w, logical
 	entry.pixel_width = width
 	entry.pixel_height = height
 	entry.slot_free = {true, true}
+	entry.src_pixels = nil
+	entry.stale_full = {true, true}
+	entry.stale_n = {}
 	pool_id, ie := wayland.new_id(&b.conn)
 	if ie != nil {
 		return false
@@ -432,6 +457,172 @@ copy_into_pool :: proc(entry: ^Pool_Entry, slot: int, buf: Pixel_Buffer) {
 	}
 }
 
+// copy_rect_into_pool copies one clipped rect from the caller
+// buffer into a pool slot (rows honour the caller stride).
+// Bounds: buf was validated by check_pixel_buffer and its dims
+// equal the pool dims; the rect is clipped to the pool here.
+@(private)
+copy_rect_into_pool :: proc(entry: ^Pool_Entry, slot: int, buf: Pixel_Buffer, r: Rect) {
+	cr, ok := clip_damage_rect(r, entry.pixel_width, entry.pixel_height)
+	if !ok {
+		return
+	}
+	count := int(entry.pixel_width) * int(entry.pixel_height)
+	base := int(slot) * count
+	dst_all := ([^]u32)(entry.pixels)[:count * FRAME_BUFFERS_PER_POOL]
+	for row in 0..<int(cr.h) {
+		y := cr.y + i32(row)
+		src_off := int(y) * int(buf.stride) + int(cr.x)
+		dst_off := base + int(y) * int(entry.pixel_width) + int(cr.x)
+		copy(dst_all[dst_off:][:int(cr.w)], buf.pixels[src_off:][:int(cr.w)])
+	}
+}
+
+@(private, require_results)
+pool_rect_contains :: proc(a, b: Rect) -> bool {
+	return i64(b.x) >= i64(a.x) && i64(b.y) >= i64(a.y) &&
+		i64(b.x) + i64(b.w) <= i64(a.x) + i64(a.w) &&
+		i64(b.y) + i64(b.h) <= i64(a.y) + i64(a.h)
+}
+
+@(private, require_results)
+pool_rect_overlaps :: proc(a, b: Rect) -> bool {
+	x0 := max(i64(a.x), i64(b.x))
+	y0 := max(i64(a.y), i64(b.y))
+	x1 := min(i64(a.x) + i64(a.w), i64(b.x) + i64(b.w))
+	y1 := min(i64(a.y) + i64(a.h), i64(b.y) + i64(b.h))
+	return x1 > x0 && y1 > y0
+}
+
+@(private, require_results)
+pool_rect_bbox :: proc(a, b: Rect) -> Rect {
+	x0 := min(i64(a.x), i64(b.x))
+	y0 := min(i64(a.y), i64(b.y))
+	x1 := max(i64(a.x) + i64(a.w), i64(b.x) + i64(b.w))
+	y1 := max(i64(a.y) + i64(a.h), i64(b.y) + i64(b.h))
+	return {i32(x0), i32(y0), i32(x1 - x0), i32(y1 - y0)}
+}
+
+// stale_add merges r into one slot stale list; overflow sets full.
+@(private)
+stale_add :: proc(list: []Rect, n: ^int, full: ^bool, r: Rect) {
+	if full^ || r.w <= 0 || r.h <= 0 {
+		return
+	}
+	for i in 0..<n^ {
+		if pool_rect_contains(list[i], r) {
+			return
+		}
+	}
+	cur := r
+	merged := true
+	for merged {
+		merged = false
+		for i in 0..<n^ {
+			if pool_rect_overlaps(list[i], cur) {
+				cur = pool_rect_bbox(list[i], cur)
+				n^ -= 1
+				list[i] = list[n^]
+				merged = true
+				break
+			}
+		}
+	}
+	if n^ < len(list) {
+		list[n^] = cur
+		n^ += 1
+	} else {
+		full^ = true
+	}
+}
+
+// pool_src_matches reports whether buf is the caller buffer
+// (identity and shape) the pool slots were last filled from.
+@(private, require_results)
+pool_src_matches :: proc(entry: ^Pool_Entry, buf: Pixel_Buffer) -> bool {
+	if entry.src_pixels == nil || len(buf.pixels) == 0 {
+		return false
+	}
+	return entry.src_pixels == rawptr(&buf.pixels[0]) &&
+		entry.src_w == buf.width && entry.src_h == buf.height &&
+		entry.src_stride == buf.stride
+}
+
+// pool_present_bookkeep records a successful present of buf
+// into slot whose caller-side changes since the previous
+// successful present were the clipped changed rects (empty
+// slice means the whole surface changed). The presented slot
+// now matches buf everywhere; every other slot gains the
+// changed rects as stale (or goes fully stale when the source
+// buffer identity changed or the whole surface changed).
+@(private)
+pool_present_bookkeep :: proc(entry: ^Pool_Entry, slot: int, buf: Pixel_Buffer, changed: []Rect) {
+	src_changed := !pool_src_matches(entry, buf)
+	if src_changed {
+		for s in 0..<FRAME_BUFFERS_PER_POOL {
+			if s != slot {
+				entry.stale_full[s] = true
+			}
+			entry.stale_n[s] = 0
+		}
+	}
+	if len(changed) == 0 {
+		for s in 0..<FRAME_BUFFERS_PER_POOL {
+			if s != slot {
+				entry.stale_full[s] = true
+				entry.stale_n[s] = 0
+			}
+		}
+	} else {
+		for s in 0..<FRAME_BUFFERS_PER_POOL {
+			if s == slot {
+				continue
+			}
+			for r in changed {
+				stale_add(entry.stale[s][:], &entry.stale_n[s], &entry.stale_full[s], r)
+			}
+		}
+	}
+	entry.stale_n[slot] = 0
+	entry.stale_full[slot] = false
+	entry.src_pixels = rawptr(&buf.pixels[0])
+	entry.src_w = buf.width
+	entry.src_h = buf.height
+	entry.src_stride = buf.stride
+}
+
+// pool_effective_rects builds the rects a present into slot
+// must copy (and damage): the caller damage union the slots
+// stale rects. full=true means copy/damage the whole surface
+// (empty caller damage, a fully stale slot, a new source
+// buffer, or overflow past out capacity).
+@(private, require_results)
+pool_effective_rects :: proc(entry: ^Pool_Entry, slot: int, buf: Pixel_Buffer, damage: []Rect, out: []Rect) -> (n: int, full: bool) {
+	if len(damage) == 0 || entry.stale_full[slot] || !pool_src_matches(entry, buf) {
+		return 0, true
+	}
+	if len(damage) + entry.stale_n[slot] > len(out) {
+		return 0, true
+	}
+	pw, ph := entry.pixel_width, entry.pixel_height
+	for r in damage {
+		if cr, ok := clip_damage_rect(r, pw, ph); ok {
+			out[n] = cr
+			n += 1
+		}
+	}
+	for i in 0..<entry.stale_n[slot] {
+		if cr, ok := clip_damage_rect(entry.stale[slot][i], pw, ph); ok {
+			out[n] = cr
+			n += 1
+		}
+	}
+	if n == 0 {
+		return 0, true
+	}
+	return n, false
+}
+
 // send_damage_buffer sends one damage_buffer request (whole
 // surface when rect is the full pool size, else the clipped
 // rect already computed by the caller).
@@ -504,16 +695,42 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 		}
 		return Platform_Error.Os_Failed
 	}
-	copy_into_pool(entry, int(hh.slot), buf)
 	slot := int(hh.slot)
+	// Copy only what this slot is missing: the caller damage
+	// union the slots stale rects (see pool_present_bookkeep).
+	// A fully stale slot, a new source buffer or empty damage
+	// copies the whole surface. The clipped caller damage is
+	// also the change set recorded for the other slot on
+	// success; oversized damage falls back to a full copy.
+	copy_rects: [POOL_COPY_RECTS_MAX]Rect
+	changed: [POOL_COPY_RECTS_MAX]Rect
+	changed_n := 0
+	for r in damage {
+		if cr, ok := clip_damage_rect(r, entry.pixel_width, entry.pixel_height); ok {
+			if changed_n < len(changed) {
+				changed[changed_n] = cr
+				changed_n += 1
+			}
+		}
+	}
+	eff_n, eff_full := pool_effective_rects(entry, slot, buf, damage, copy_rects[:])
+	if eff_full {
+		copy_into_pool(entry, slot, buf)
+	} else {
+		for i in 0..<eff_n {
+			copy_rect_into_pool(entry, slot, buf, copy_rects[i])
+		}
+	}
 	if !preflight_present(b, w) {
 		_ = cancel(&w.frames, hh)
 		entry.slot_free[slot] = true
+		entry.stale_full[slot] = true
 		reclaim_drained_pools(b, w)
 		return Platform_Error.Os_Failed
 	}
 	serr := submit(&w.frames, hh)
 	if serr != .None {
+		entry.stale_full[slot] = true
 		if serr == .Pool_Retired {
 			_ = cancel(&w.frames, hh)
 			entry.slot_free[slot] = true
@@ -521,6 +738,7 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 		}
 		return Platform_Error.Os_Failed
 	}
+	pool_present_bookkeep(entry, slot, buf, changed[:changed_n] if !eff_full else nil)
 	entry.submitted[slot] = hh
 	entry.slot_free[slot] = false
 	m: wayland.Message
@@ -531,7 +749,13 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 	if wayland.send(&b.conn, &m) != nil {
 		return Platform_Error.Os_Failed
 	}
-	if !send_present_damage(b, w, entry, damage) {
+	// Damage exactly what was copied into this slot, so the
+	// compositor re-reads every pixel that changed in it.
+	if eff_full {
+		if !send_present_damage(b, w, entry, nil) {
+			return Platform_Error.Os_Failed
+		}
+	} else if !send_present_damage(b, w, entry, copy_rects[:eff_n]) {
 		return Platform_Error.Os_Failed
 	}
 	id, ok := create_child(b, w.surface, WL_SURFACE_REQUEST_FRAME, 0, false)

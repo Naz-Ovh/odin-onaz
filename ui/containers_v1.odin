@@ -207,7 +207,7 @@ measure_titled :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 	header := titled_header_h(ctx, n, n.kind == .Card)
 	title_w: i32 = 0
 	if header > 0 {
-		tw, _, terr := ctx.text.measure(ctx.text.ctx, n.s_text, text_style(ctx, n.kind == .Card))
+		tw, terr := measure_w_cached(ctx, n.s_text, text_style(ctx, n.kind == .Card))
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}

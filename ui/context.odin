@@ -180,6 +180,11 @@ Config :: struct {
 	// Caller undo snapshot storage (see text_undo.odin).
 	// nil/empty disables undo; bounded ring, never grown.
 	undo_snaps: []Undo_Snap,
+	// Caller text measurement cache storage (perf_cache.odin):
+	// nil/empty disables the PF2 measure/para caches (the
+	// pre-PF2 behaviour); never grown or freed by the core.
+	measure_cache: []Measure_Cache_Entry,
+	para_cache:    []Para_Cache_Entry,
 	// Double-click thresholds, in host milliseconds and device
 	// pixels: a value <= 0 uses DEFAULT_DOUBLE_CLICK_MS /
 	// DEFAULT_DOUBLE_CLICK_DIST (400 ms / 4 px).
@@ -208,6 +213,10 @@ Context :: struct {
 	dmg_store:   []canvas.Rect,
 	dmg_w:       i32,
 	dmg_h:       i32,
+	// Text measurement cache bindings (perf_cache.odin):
+	// caller storage from Config (nil disables caching).
+	mcache: []Measure_Cache_Entry,
+	pcache: []Para_Cache_Entry,
 	free_head:   i32, // slab free list via Node.free_next, -1 = empty
 	in_frame:    bool,
 	latched:     Error,
@@ -369,6 +378,18 @@ context_damage_all :: proc(ctx: ^Context) -> Error {
 	return nil
 }
 
+// context_damage_rects returns the live painted damage rects
+// (clipped, pairwise disjoint) awaiting ack, or nil when the
+// context is uninitialised. The slice is valid until the next
+// context_present_ack, dispatch or frame_begin; hosts use it to
+// present only the repainted regions.
+context_damage_rects :: proc(ctx: ^Context) -> []canvas.Rect {
+	if ctx == nil || !ctx.initialized {
+		return nil
+	}
+	return canvas.damage_rects(&ctx.damage)
+}
+
 // context_theme_changed damages the whole surface after the host
 // mutated its Theme (light/dark/accent) and repaints with new tokens.
 @(require_results)
@@ -406,6 +427,8 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.clipboard = cfg.clipboard
 	ctx.shortcuts = cfg.shortcuts
 	ctx.undo_snaps = cfg.undo_snaps
+	ctx.mcache = cfg.measure_cache
+	ctx.pcache = cfg.para_cache
 	ctx.dmg_store = cfg.damage
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
@@ -432,6 +455,8 @@ context_reset :: proc(ctx: ^Context) {
 	cb := ctx.clipboard
 	scuts := ctx.shortcuts
 	usnaps := ctx.undo_snaps
+	mc := ctx.mcache
+	pc := ctx.pcache
 	dmg_store := ctx.dmg_store
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	ctx^ = {}
@@ -440,6 +465,8 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.clipboard = cb
 	ctx.shortcuts = scuts
 	ctx.undo_snaps = usnaps
+	ctx.mcache = mc
+	ctx.pcache = pc
 	ctx.dmg_store = dmg_store
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
 	ctx.half_a = true

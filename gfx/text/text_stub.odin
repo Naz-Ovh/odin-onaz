@@ -2,6 +2,7 @@
 #+build !windows
 package text
 
+import "core:mem"
 import "onaz:gfx/canvas"
 
 // Text_Error and Error are declared in text_error.odin (portable).
@@ -26,9 +27,15 @@ Shaped_Glyph :: struct {
 }
 // Engine is the unsupported-platform stub; the zero value is valid.
 Engine :: struct {
-	loaded: bool,
-	bold:   bool,
-	px:     i32,
+	loaded:      bool,
+	bold:        bool,
+	px:          i32,
+	allocator:   mem.Allocator,
+	shaped:      [SHAPE_CACHE_MAX]Shape_Cache_Entry,
+	shape_tick:  u32,
+	shape_fonts: int,
+	pshaped:     [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
+	pshape_tick: u32,
 }
 
 // load always fails on this platform.

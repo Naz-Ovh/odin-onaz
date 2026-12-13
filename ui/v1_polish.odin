@@ -200,7 +200,7 @@ text_x_for_field :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, o
 	if n.c_password && len(text) > 0 {
 		idx := snap_boundary(ctx, text, clamp(off, 0, i32(len(text))))
 		mask_buf: [1024]u8
-		w, _, err := ctx.text.measure(ctx.text.ctx, mask_into(mask_buf[:], text[:idx]), style)
+		w, err := measure_w_cached(ctx, mask_into(mask_buf[:], text[:idx]), style)
 		if err != nil {
 			return rect.x + pad
 		}

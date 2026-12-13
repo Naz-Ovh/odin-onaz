@@ -138,6 +138,37 @@ polish_clip_set :: proc(ctx: rawptr, text: string) -> bool {
 	return true
 }
 
+// attach_clipboard replaces the in-memory clipboard with a
+// host-supplied one (the playground host wires the real
+// platform clipboard this way; headless snapshots and tests
+// keep the in-memory buffer above). Safe on an uninitialised
+// State (a no-op). The iface ctx must outlive the State.
+attach_clipboard :: proc(s: ^State, clip: ui.Clipboard_Iface) {
+	if s == nil || !s.initialized {
+		return
+	}
+	s.ctx.clipboard = clip
+}
+
+// painted_damage returns the rects the last draw changed in
+// the canvas, for a partial present: the painted ui damage,
+// or one full-surface rect when a post-frame stamp was active
+// (toast, overlay, dialog, color popover or tooltip — those
+// stamps paint after the ui damage is settled, and their
+// frames already repaint in full). Call between draw and ack;
+// after ack the ui damage is cleared and the result is empty
+// (callers treat empty as full damage).
+painted_damage :: proc(s: ^State) -> []canvas.Rect {
+	if s == nil || !s.initialized {
+		return nil
+	}
+	if s.stamp_full {
+		s.full_dmg[0] = {0, 0, s.last_w, s.last_h}
+		return s.full_dmg[:]
+	}
+	return ui.context_damage_rects(&s.ctx)
+}
+
 // --- shared property toggle helper ---
 
 // prop_toggle is one checkbox property row whose value lives in

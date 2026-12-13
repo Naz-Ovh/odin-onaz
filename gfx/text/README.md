@@ -36,6 +36,14 @@ the zero `Engine` stays valid.
   an `onaz:gfx/canvas` `Canvas`. The one-line `draw`/`measure` path
   still guesses HarfBuzz segment properties per font run; the
   paragraph path below sets script/direction explicitly.
+- Shaped runs are cached per engine (PF2): `measure`/`draw`
+  borrow engine-owned glyphs for an exact (text, pixel size,
+  bold engine, font-set size) request from a 128-entry LRU with
+  no allocation on a hit (`shape()` still returns an owning
+  copy), and plain paragraph shaping caches shaped
+  clusters/advances in a 4-entry LRU. Entries are freed on
+  unload; registering fonts changes the font-set size and
+  therefore misses.
 - Glyph cache is bounded by `GLYPH_CACHE_MAX` (4096): at the cap the
   whole cache flushes (safe between glyph draws). Shaping scratch uses
   `context.temp_allocator`, so callers free the temp allocator per frame.

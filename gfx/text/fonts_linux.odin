@@ -66,6 +66,11 @@ Engine :: struct {
 	cache:           map[Glyph_Key]Glyph,
 	gray:            [dynamic]u8,
 	color_pixels:    [dynamic]u32,
+	shaped:          [SHAPE_CACHE_MAX]Shape_Cache_Entry,
+	shape_tick:      u32,
+	shape_fonts:     int,
+	pshaped:         [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
+	pshape_tick:     u32,
 }
 // Fontconfig state is process-wide, so only the last engine to unload may finalize it.
 @(private = "file")
@@ -309,6 +314,8 @@ unload :: proc(e: ^Engine) {
 		e.fc.FcConfigDestroy(e.config)
 	}
 	fc_release(e)
+	shape_cache_clear(e)
+	para_shape_cache_clear(e)
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)

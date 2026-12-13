@@ -32,7 +32,7 @@ Shaped_Glyph :: struct {
 // The caller owns 'out' (allocated with 'allocator', default the
 // temp batch) on success and on failure alike, and deletes it.
 @(private, require_results)
-shape :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
+shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
 	out = make([dynamic]Shaped_Glyph, allocator)
 	if len(text) == 0 {
 		return
@@ -69,6 +69,50 @@ shape :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> 
 	}
 	return
 }
+// shape_borrowed returns the shaped run for text as a borrowed
+// slice into engine-owned cache storage (never delete it; see
+// shape_cache.odin for the lifetime). On a miss it shapes fresh
+// and stores a copy in the cache.
+@(private, require_results)
+shape_borrowed :: proc(e: ^Engine, text: string) -> ([]Shaped_Glyph, Error) {
+	e.shape_fonts = len(e.fonts)
+	if glyphs, hit := shape_cache_get(e, text); hit {
+		return glyphs, nil
+	}
+	fresh, serr := shape_fresh(e, text)
+	if serr != nil {
+		delete(fresh)
+		return nil, serr
+	}
+	stored := shape_cache_put(e, text, fresh[:])
+	if stored == nil {
+		// Not cached (overlong run or allocation failure):
+		// lend the temp-owned fresh run until the caller's
+		// temp batch resets.
+		return fresh[:], nil
+	}
+	delete(fresh)
+	return stored, nil
+}
+
+// shape is the owning entry point: cache hits are copied into a
+// fresh caller-owned dynamic (allocated with allocator);
+// misses shape fresh exactly as before and populate the cache.
+@(private, require_results)
+shape :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
+	e.shape_fonts = len(e.fonts)
+	if glyphs, hit := shape_cache_get(e, text); hit {
+		out = make([dynamic]Shaped_Glyph, allocator)
+		append(&out, ..glyphs)
+		return out, nil
+	}
+	out, err = shape_fresh(e, text, allocator)
+	if err == nil {
+		_ = shape_cache_put(e, text, out[:])
+	}
+	return out, err
+}
+
 // shape_run shapes an entire font run with surrounding UTF-8 context.
 @(private, require_results)
 shape_run :: proc(
@@ -206,8 +250,7 @@ measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {
 	if !e.loaded {
 		return 0, Text_Error.Shape_Failed
 	}
-	glyphs, shape_err := shape(e, text)
-	defer delete(glyphs)
+	glyphs, shape_err := shape_borrowed(e, text)
 	if shape_err != nil {
 		return 0, shape_err
 	}
@@ -233,8 +276,7 @@ draw :: proc(
 	if !e.loaded {
 		return 0, Text_Error.Shape_Failed
 	}
-	glyphs, shape_err := shape(e, text)
-	defer delete(glyphs)
+	glyphs, shape_err := shape_borrowed(e, text)
 	if shape_err != nil {
 		return 0, shape_err
 	}
@@ -242,11 +284,10 @@ draw :: proc(
 	for g in glyphs {
 		total += g.advance
 	}
-	ellipsis: [dynamic]Shaped_Glyph
-	defer delete(ellipsis)
+	ellipsis: []Shaped_Glyph
 	limit := len(glyphs)
 	if (total + 32) >> 6 > max_width {
-		ellipsis, err = shape(e, "…")
+		ellipsis, err = shape_borrowed(e, "…")
 		if err != nil {
 			return 0, err
 		}

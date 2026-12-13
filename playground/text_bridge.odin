@@ -10,6 +10,7 @@
 // fall back to the regular face (onaz:gfx/text has no italic engine).
 package main
 
+import "base:runtime"
 import text "onaz:gfx/text"
 import ui "onaz:ui"
 import "onaz:gfx/canvas"
@@ -26,6 +27,24 @@ Text_Bridge :: struct {
 	regular_px:  i32,
 	bold_px:     i32,
 	loaded:      bool,
+	// One-entry paragraph layout cache (PF2): layout, caret,
+	// offset and selection calls for the same paragraph share
+	// one shaped layout instead of re-shaping per call. The
+	// cached layout is allocated with alloc (set at load) and
+	// released on replace/unload; callers borrow it and must
+	// not delete it. Key: text hash + length + style + opts.
+	alloc:         runtime.Allocator,
+	lay:           text.Paragraph_Layout,
+	lay_owned:     bool,
+	lay_hash:      u64,
+	lay_len:       int,
+	lay_size:      i32,
+	lay_bold:      bool,
+	lay_italic:    bool,
+	lay_max_w:     i32,
+	lay_max_lines: i32,
+	lay_align:     ui.Align,
+	lay_ellipsis:  bool,
 }
 
 // load_text_bridge opens the regular and bold-preferring engines.
@@ -37,6 +56,7 @@ load_text_bridge :: proc(b: ^Text_Bridge) -> text.Error {
 		return nil
 	}
 	b^ = {}
+	b.alloc = context.allocator
 	if err := text.load(&b.regular); err != nil {
 		text.unload(&b.regular)
 		return err
@@ -52,6 +72,10 @@ load_text_bridge :: proc(b: ^Text_Bridge) -> text.Error {
 
 // unload_text_bridge releases both engines and resets the bridge.
 unload_text_bridge :: proc(b: ^Text_Bridge) {
+	if b.lay_owned {
+		lay := b.lay
+		bridge_delete_layout(&lay, b.alloc)
+	}
 	text.unload(&b.regular)
 	text.unload(&b.bold_engine)
 	b^ = {}
@@ -100,25 +124,64 @@ bridge_para_opts :: proc(opts: ui.Para_Opts) -> text.Paragraph_Opts {
 	}
 }
 
-// bridge_make_layout shapes and lays out text on the corrected
-// allocator pairing: delete_paragraph_layout releases with the
-// ambient allocator, so swap in the temp allocator for the
-// delete (restored immediately).
+bridge_hash64 :: proc(str: string) -> u64 {
+	h: u64 = 0xcbf29ce484222325
+	for i in 0..<len(str) {
+		h ~= u64(str[i])
+		h *= 0x100000001b3
+	}
+	h ~= u64(len(str)) + 0x9e3779b97f4a7c15
+	h ~= h >> 29
+	h *= 0xbf58476d1ce4e5b9
+	h ~= h >> 32
+	return h
+}
+
+// bridge_make_layout returns the shaped layout for (str, style,
+// opts), borrowed from the one-entry cache: callers must not
+// delete it. A miss shapes fresh with the bridge allocator and
+// replaces the cached entry.
 bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
+	hash := bridge_hash64(str)
+	if b.lay_owned && b.lay_hash == hash && b.lay_len == len(str) &&
+	   b.lay_size == style.size_px && b.lay_bold == style.bold &&
+	   b.lay_italic == style.italic && b.lay_max_w == opts.max_w &&
+	   b.lay_max_lines == opts.max_lines && b.lay_align == opts.align &&
+	   b.lay_ellipsis == opts.ellipsis {
+		return b.lay, true
+	}
 	engine, eerr := bridge_engine(b, style)
 	if eerr != nil {
 		return {}, false
 	}
-	lay, lerr := text.layout_paragraph(engine, str, bridge_para_opts(opts), context.temp_allocator)
+	lay, lerr := text.layout_paragraph(engine, str, bridge_para_opts(opts), b.alloc)
 	if lerr != nil {
 		return {}, false
 	}
+	if b.lay_owned {
+		old := b.lay
+		bridge_delete_layout(&old, b.alloc)
+	}
+	b.lay = lay
+	b.lay_owned = true
+	b.lay_hash = hash
+	b.lay_len = len(str)
+	b.lay_size = style.size_px
+	b.lay_bold = style.bold
+	b.lay_italic = style.italic
+	b.lay_max_w = opts.max_w
+	b.lay_max_lines = opts.max_lines
+	b.lay_align = opts.align
+	b.lay_ellipsis = opts.ellipsis
 	return lay, true
 }
 
-bridge_delete_layout :: proc(lay: ^text.Paragraph_Layout) {
+// bridge_delete_layout releases a layout allocated with alloc:
+// delete_paragraph_layout releases with the ambient allocator,
+// so swap in alloc for the delete (restored immediately).
+bridge_delete_layout :: proc(lay: ^text.Paragraph_Layout, alloc: runtime.Allocator) {
 	saved := context.allocator
-	context.allocator = context.temp_allocator
+	context.allocator = alloc
 	text.delete_paragraph_layout(lay)
 	context.allocator = saved
 }
@@ -135,7 +198,6 @@ bridge_layout :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.P
 	if !ok {
 		return 0, ui.Ui_Error.Text_Failed
 	}
-	defer bridge_delete_layout(&lay)
 	engine, _ := bridge_engine(b, style)
 	ew: i32 = 0
 	if engine != nil {
@@ -171,7 +233,6 @@ bridge_caret :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Pa
 	if !ok {
 		return 0, 0, 0, 0, ui.Ui_Error.Text_Failed
 	}
-	defer bridge_delete_layout(&lay)
 	aff := text.Caret_Affinity.Downstream if downstream else text.Caret_Affinity.Upstream
 	pos, cerr := text.caret_position_in_layout(lay, int(off), aff)
 	if cerr != nil {
@@ -190,7 +251,6 @@ bridge_offset :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.P
 	if !ok {
 		return 0, ui.Ui_Error.Text_Failed
 	}
-	defer bridge_delete_layout(&lay)
 	v, oerr := text.offset_for_point_in_layout(lay, x, y)
 	if oerr != nil {
 		return 0, ui.Ui_Error.Text_Failed
@@ -209,7 +269,6 @@ bridge_selection :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: u
 	if !ok {
 		return 0, ui.Ui_Error.Text_Failed
 	}
-	defer bridge_delete_layout(&lay)
 	sel_buf: [64]text.Selection_Rect
 	sel := sel_buf[:]
 	n, serr := text.selection_rects_in_layout(lay, int(lo), int(hi), sel)
