@@ -1,5 +1,5 @@
-// Portable in-window overlay controls (dropdown/select menus,
-// anchored popovers, centred modal popups) for onaz:ui hosts.
+// Portable in-window overlay controls (dropdown/select/context
+// menus, anchored popovers, centred modal popups) for onaz:ui hosts.
 //
 // The caller owns the trigger widget, the selected index and the
 // event loop: open() a State, forward ui.Events to input() while
@@ -17,28 +17,48 @@ import ui "onaz:ui"
 Kind :: enum {
 	Dropdown,
 	Select,
+	Context_Menu,
 	Popover,
 	Popup,
+}
+
+// Menu_Item is one rich menu row. label is the row text;
+// shortcut is an optional right-aligned hint (e.g. "Ctrl+C")
+// drawn muted (disabled-toned when disabled); disabled rows are
+// painted in the disabled ink, never highlighted/hovered and
+// skipped by keyboard navigation; separator rows are compact
+// non-focusable divider rows (label/shortcut ignored).
+Menu_Item :: struct {
+	label:     string,
+	shortcut:  string,
+	disabled:  bool,
+	separator: bool,
 }
 
 // Config is supplied on open() and on every draw(). anchor is the
 // trigger rect in canvas pixels (dropdown/select/popover align
 // to it and flip when the panel would leave the canvas; popup
-// ignores it and centres). items is the menu list for
-// Dropdown/Select (ignored otherwise). selected is the caller's
-// current choice index for Select (checkmark + initial
-// highlight) and the initial highlight for Dropdown. title/body
-// are the Popover/Popup heading and wrapped body text. confirm
-// labels the accepting action ("Dismiss" default for Popover,
-// "OK" default for Popup); Popup's other action is "Cancel".
+// ignores it and centres; Context_Menu instead anchors its
+// top-left at (anchor.x, anchor.y), the pointer point, and
+// flips left/up past the canvas edges). items is the menu list
+// for Dropdown/Select (ignored otherwise); when menu_items is
+// non-empty it drives the rows for Dropdown/Select/Context_Menu
+// instead, with Result.index counting into menu_items.
+// selected is the caller's current choice index for Select
+// (checkmark + initial highlight) and the initial highlight for
+// Dropdown/Context_Menu. title/body are the Popover/Popup
+// heading and wrapped body text. confirm labels the accepting
+// action ("Dismiss" default for Popover, "OK" default for
+// Popup); Popup's other action is "Cancel".
 Config :: struct {
-	kind:     Kind,
-	anchor:   canvas.Rect,
-	items:    []string,
-	selected: int,
-	title:    string,
-	body:     string,
-	confirm:  string,
+	kind:       Kind,
+	anchor:     canvas.Rect,
+	items:      []string,
+	menu_items: []Menu_Item,
+	selected:   int,
+	title:      string,
+	body:       string,
+	confirm:    string,
 }
 
 // Result is returned by input(). closed is true exactly once, on
@@ -58,6 +78,14 @@ MAX_VISIBLE_ROWS :: 8
 
 // MAX_BODY_LINES bounds wrapped Popover/Popup body text.
 MAX_BODY_LINES :: 8
+
+// SEPARATOR_HEIGHT is the compact Menu_Item separator row
+// height in px (vs a full text row).
+SEPARATOR_HEIGHT :: 9
+
+// SHORTCUT_GAP is the px gap reserved between a Menu_Item label
+// and its right-aligned shortcut hint when sizing the menu.
+SHORTCUT_GAP :: 12
 
 MENU_GAP :: 4 // px between anchor and an anchored panel
 ACTION_GAP :: 8 // px between info body text and the action row
@@ -94,12 +122,18 @@ State :: struct {
 	btn0:        canvas.Rect,
 	btn1:        canvas.Rect,
 	has_btn1:    bool,
+	menu_items:  []Menu_Item,
+	row_h:       i32,
+	sep_h:       i32,
 }
 
 // open resets s for cfg and marks it open. The initial highlight
-// is cfg.selected clamped into range (0 when items exist and
-// selected is out of range). Popup focus starts on Cancel,
-// Popover focus on its dismiss action.
+// is cfg.selected clamped into range, then moved to the nearest
+// selectable row (forward first); it is -1 when no row is
+// selectable. For list kinds cfg.menu_items (when non-empty) is
+// retained by reference, not copied — like Config strings it
+// must stay valid and unchanged until close or the next open.
+// Popup focus starts on Cancel, Popover focus on dismiss.
 open :: proc(s: ^State, cfg: Config) {
 	if s == nil {
 		return
@@ -108,7 +142,8 @@ open :: proc(s: ^State, cfg: Config) {
 		open = true,
 		kind = cfg.kind,
 		anchor = cfg.anchor,
-		item_count = len(cfg.items),
+		item_count = cfg_item_count(cfg) if is_list_kind(cfg.kind) else len(cfg.items),
+		menu_items = cfg.menu_items if is_list_kind(cfg.kind) else nil,
 		highlight = -1,
 		hover_item = -1,
 		hover_act = -1,
@@ -116,14 +151,8 @@ open :: proc(s: ^State, cfg: Config) {
 		visible_n = MAX_VISIBLE_ROWS,
 	}
 	if s.item_count > 0 {
-		h := cfg.selected
-		if h < 0 {
-			h = 0
-		}
-		if h > s.item_count - 1 {
-			h = s.item_count - 1
-		}
-		s.highlight = h
+		h := clamp_int(cfg.selected, 0, s.item_count - 1)
+		s.highlight = nearest_selectable(s, h)
 	}
 	ensure_visible(s)
 }
@@ -172,7 +201,101 @@ cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 }
 
 is_list_kind :: proc(kind: Kind) -> bool {
-	return kind == .Dropdown || kind == .Select
+	return kind == .Dropdown || kind == .Select || kind == .Context_Menu
+}
+
+// cfg_item_count is the effective row count: menu_items wins
+// over items when non-empty.
+cfg_item_count :: proc(cfg: Config) -> int {
+	return len(cfg.menu_items) if len(cfg.menu_items) > 0 else len(cfg.items)
+}
+
+is_separator_index :: proc(s: ^State, idx: int) -> bool {
+	return idx >= 0 && idx < len(s.menu_items) && s.menu_items[idx].separator
+}
+
+// item_selectable reports whether idx is an in-range row the
+// keyboard/pointer may land on (enabled, not a separator).
+item_selectable :: proc(s: ^State, idx: int) -> bool {
+	if idx < 0 || idx >= s.item_count {
+		return false
+	}
+	if idx < len(s.menu_items) {
+		return !s.menu_items[idx].disabled && !s.menu_items[idx].separator
+	}
+	return true
+}
+
+first_selectable :: proc(s: ^State) -> int {
+	for i in 0..<s.item_count {
+		if item_selectable(s, i) {
+			return i
+		}
+	}
+	return -1
+}
+
+last_selectable :: proc(s: ^State) -> int {
+	for i := s.item_count - 1; i >= 0; i -= 1 {
+		if item_selectable(s, i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// nearest_selectable_in prefers start, then forward, then back.
+nearest_selectable_in :: proc(s: ^State, start: int, lo: int, hi: int) -> int {
+	if item_selectable(s, start) && start >= lo && start < hi {
+		return start
+	}
+	for i := max(start, lo); i < hi; i += 1 {
+		if item_selectable(s, i) {
+			return i
+		}
+	}
+	for i := min(start - 1, hi - 1); i >= lo; i -= 1 {
+		if item_selectable(s, i) {
+			return i
+		}
+	}
+	return -1
+}
+
+nearest_selectable :: proc(s: ^State, start: int) -> int {
+	return nearest_selectable_in(s, start, 0, s.item_count)
+}
+
+// next_selectable wraps from `from` in dir, skipping ineligible
+// rows; -1 when none is selectable.
+next_selectable :: proc(s: ^State, from: int, dir: int) -> int {
+	if s.item_count <= 0 {
+		return -1
+	}
+	step := 1 if dir >= 0 else -1
+	i := from
+	for _ in 0..<s.item_count {
+		i += step
+		if i < 0 {
+			i += s.item_count
+		}
+		if i >= s.item_count {
+			i -= s.item_count
+		}
+		if item_selectable(s, i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// row_height_at is the drawn height of row idx: compact for
+// separators, the normal text row otherwise.
+row_height_at :: proc(s: ^State, idx: int) -> i32 {
+	if is_separator_index(s, idx) {
+		return s.sep_h if s.sep_h > 0 else SEPARATOR_HEIGHT
+	}
+	return s.row_h if s.row_h > 0 else s.row0.h
 }
 
 point_in :: proc(r: canvas.Rect, x: i32, y: i32) -> bool {
@@ -208,8 +331,9 @@ ensure_visible :: proc(s: ^State) {
 	s.scroll_off = clamp_int(s.scroll_off, 0, max_off)
 }
 
-// item_at returns the item index under (x,y) in the last drawn
-// geometry, or -1.
+// item_at returns the selectable item index under (x,y) in the
+// last drawn geometry, or -1. Disabled rows and separators are
+// never returned, so hover/click/cursor ignore them.
 item_at :: proc(s: ^State, x: i32, y: i32) -> int {
 	if !s.geom_valid || !is_list_kind(s.kind) || s.row0.h <= 0 {
 		return -1
@@ -220,15 +344,19 @@ item_at :: proc(s: ^State, x: i32, y: i32) -> int {
 	if y < s.row0.y {
 		return -1 // above the first row: truncating division would hit row 0
 	}
-	row := int((i64(y) - i64(s.row0.y)) / i64(s.row0.h))
-	if row < 0 || row >= s.visible_n {
-		return -1
+	cy := s.row0.y
+	for row in 0..<s.visible_n {
+		idx := s.scroll_off + row
+		if idx < 0 || idx >= s.item_count {
+			return -1
+		}
+		rh := row_height_at(s, idx)
+		if y >= cy && y < cy + rh {
+			return idx if item_selectable(s, idx) else -1
+		}
+		cy += rh
 	}
-	idx := s.scroll_off + row
-	if idx < 0 || idx >= s.item_count {
-		return -1
-	}
-	return idx
+	return -1
 }
 
 // action_at returns 0/1 for the popover/popup action buttons
@@ -272,12 +400,11 @@ advance :: proc(s: ^State, dir: int) {
 	}
 	if is_list_kind(s.kind) {
 		if s.highlight < 0 {
-			s.highlight = 0
+			s.highlight = first_selectable(s) if dir >= 0 else last_selectable(s)
+		} else if nxt := next_selectable(s, s.highlight, dir); nxt >= 0 {
+			s.highlight = nxt
 		} else {
-			s.highlight = (s.highlight + dir) %% s.item_count
-			if s.highlight < 0 {
-				s.highlight += s.item_count
-			}
+			s.highlight = -1
 		}
 		ensure_visible(s)
 		return
@@ -426,6 +553,9 @@ input_pointer_wheel :: proc(s: ^State, e: ui.Pointer_Wheel) {
 		if s.highlight >= s.scroll_off + vis {
 			s.highlight = s.scroll_off + vis - 1
 		}
+		if !item_selectable(s, s.highlight) {
+			s.highlight = nearest_selectable_in(s, s.highlight, s.scroll_off, s.scroll_off + vis)
+		}
 	}
 }
 
@@ -441,19 +571,15 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 		advance(s, -1)
 	case .Home:
 		if is_list_kind(s.kind) {
-			if s.item_count > 0 {
-				s.highlight = 0
-				ensure_visible(s)
-			}
+			s.highlight = first_selectable(s)
+			ensure_visible(s)
 		} else {
 			s.focus_act = 0
 		}
 	case .End:
 		if is_list_kind(s.kind) {
-			if s.item_count > 0 {
-				s.highlight = s.item_count - 1
-				ensure_visible(s)
-			}
+			s.highlight = last_selectable(s)
+			ensure_visible(s)
 		} else {
 			s.focus_act = action_count(s) - 1
 		}
@@ -467,7 +593,7 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 		}
 	case .Enter, .Space:
 		if is_list_kind(s.kind) {
-			if s.highlight >= 0 && s.highlight < s.item_count {
+			if s.highlight >= 0 && item_selectable(s, s.highlight) {
 				return finish(s, true, s.highlight), true
 			}
 		} else {

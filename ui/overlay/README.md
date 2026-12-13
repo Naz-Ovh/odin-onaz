@@ -1,8 +1,8 @@
 # onaz:ui/overlay
 
 Portable in-window overlay controls for `onaz:ui` hosts: action
-menus, single-choice selects, anchored info popovers, and
-centred modal popups. No OS code, no `foreign`, no allocation,
+menus, context menus, single-choice selects, anchored info
+popovers, and centred modal popups. No OS code, no `foreign`, no allocation,
 no dependencies beyond `onaz:canvas`, `onaz:ui` types and `onaz:ui/theme`. The
 package is imported only by hosts that use it.
 
@@ -16,15 +16,46 @@ package is imported only by hosts that use it.
         items = choices[:], selected = my_selected,
     }
 
+    // Rich rows (disabled/separators/shortcuts) and context
+    // menus at a pointer point:
+    rows := []overlay.Menu_Item{
+        {label = "Copy", shortcut = "Ctrl+C"},
+        {separator = true},
+        {label = "Paste", disabled = true},
+    }
+    ctx_cfg := overlay.Config{
+        kind = .Context_Menu, anchor = {ptr_x, ptr_y, 0, 0},
+        menu_items = rows, selected = 0,
+    }
+
 ## Contract
 
-- `Kind :: enum {Dropdown, Select, Popover, Popup}`.
-- `Config{kind, anchor, items, selected, title, body, confirm}`:
-  `anchor` is the trigger rect (Popup centres instead and
-  ignores it); `items`/`selected` drive Dropdown/Select;
+- `Kind :: enum {Dropdown, Select, Context_Menu, Popover, Popup}`.
+- `Config{kind, anchor, items, menu_items, selected, title,
+  body, confirm}`: `anchor` is the trigger rect (Popup
+  centres instead and ignores it; Context_Menu takes a
+  pointer point in `anchor.x`/`anchor.y`, conventionally with
+  zero size); `items`/`selected` drive Dropdown/Select;
+  when `menu_items` is non-empty it instead drives the rows
+  for Dropdown/Select/Context_Menu (see `Menu_Item` below)
+  and `Result.index` counts into it; `items` alone keeps the
+  original plain-string behaviour unchanged.
   `title`/`body`/`confirm` drive Popover (dismiss action) and
   Popup (Cancel + confirm). All strings are borrowed — keep
   them valid until the next `draw`, as with `onaz:ui` widgets.
+- `Menu_Item{label, shortcut, disabled, separator}`: optional
+  right-aligned `shortcut` hint (e.g. `"Ctrl+C"`, muted, or
+  disabled-toned when `disabled`); `disabled` rows paint in
+  the disabled ink with no hover/highlight and are skipped;
+  `separator` rows are compact (`SEPARATOR_HEIGHT` px, vs a
+  full text row) border-rule dividers whose label/shortcut
+  are ignored. Disabled/separator rows are non-focusable and
+  non-activatable by keyboard or pointer. The `menu_items`
+  slice header is retained in `State` by reference (no copy,
+  no allocation, no item-count cap beyond the caller's
+  slice): keep it valid and unchanged from `open` until
+  `close` (a fresh `draw` Config may replace it). Menu
+  width accounts for label + `SHORTCUT_GAP` + shortcut.
 - `State{}` zero value is a valid closed state.
   `open(s, cfg)` resets/starts; `close(s)` dismisses silently;
   `is_open(s)` reports state. All procs are nil-safe.
@@ -34,17 +65,22 @@ package is imported only by hosts that use it.
   Pointer_Down dismisses unaccepted; Escape and window focus
   loss dismiss unaccepted; pointer leave (move off-surface,
   then `ui.Cancel`) only clears the armed press and hover;
-  Tab/arrows/Home/End navigate (wrapping), Enter/Space
-  activate, wheel scrolls long menus. `closed` is true exactly
+  Tab/arrows/Home/End navigate (wrapping, skipping
+  disabled/separator rows; Home/End land on the first/last
+  selectable row), Enter/Space activate, wheel scrolls long
+  menus. `closed` is true exactly
   once, on the closing event. `index` is the activated item
-  (Dropdown/Select) or -1 (Popover/Popup, dismissals).
+  (Dropdown/Select/Context_Menu) or -1 (Popover/Popup,
+  dismissals). When no row is selectable the highlight is
+  -1 and Enter/Space/clicks do nothing (Escape/outside
+  clicks still dismiss).
 - `draw(s, canvas, cfg, text_iface, theme) -> bool` recomputes
   geometry, stores it for hit-testing, and paints when open.
   The caller repaints the base UI first every frame while open
   and invalidates on close. `bounds(s)` returns the last drawn
   panel rect (zero when closed/undrawn). `cursor_kind(s)`
-  returns `ui.Cursor_Kind` Pointer over rows/buttons, else
-  Default.
+  returns `ui.Cursor_Kind` Pointer over enabled rows/buttons
+  (Default over disabled/separator rows), else Default.
 - The caller owns the trigger (`ui.button`) and, for Select,
   the final selected index: apply `Result.index` on accept.
 
@@ -55,8 +91,15 @@ package is imported only by hosts that use it.
   menus cap at `MAX_VISIBLE_ROWS` (8) rows and scroll with
   keyboard/wheel; Popup/Popover body text wraps to
   `MAX_BODY_LINES` (8) lines. Minimum menu width is 120px.
-- Dropdown is an action menu (activating returns the item
-  index, no persistent check). Select persists one choice:
+  Context_Menu is point-anchored with no trigger gap: its
+  top-left sits at `(anchor.x, anchor.y)`, flipping so its
+  right edge is at `anchor.x` past the right canvas edge
+  and its bottom edge is at `anchor.y` past the bottom
+  edge, then clamping inside the edge margin (so a
+  bottom-right pointer flips the menu left and up).
+- Dropdown and Context_Menu are action menus (activating
+  returns the item index, no persistent check). Select
+  persists one choice:
   the `selected` row carries an accent check mark, rows keep
   a reserved check column so labels align.
 - Popover focus starts on its dismiss action (accepted on

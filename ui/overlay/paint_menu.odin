@@ -1,0 +1,202 @@
+// Rich-menu painting and geometry helpers for draw_menu:
+// content sizing (labels + shortcut hints), row fitting with
+// compact separator rows, and row/check/item painting.
+// Split from paint.odin to keep each file under the line cap.
+package overlay
+
+import "onaz:canvas"
+import ui "onaz:ui"
+import theme "onaz:ui/theme"
+
+// menu_content_width is the widest row content: label plus,
+// when present, SHORTCUT_GAP and the shortcut hint text.
+menu_content_width :: proc(cfg: Config, text: ui.Text_Iface, style: ui.Text_Style) -> i32 {
+	content_w: i32 = 0
+	if len(cfg.menu_items) > 0 {
+		for it in cfg.menu_items {
+			if it.separator {
+				continue
+			}
+			w := measure_w(text, it.label, style)
+			if len(it.shortcut) > 0 {
+				w = sat_add(w, sat_add(measure_w(text, it.shortcut, style), SHORTCUT_GAP))
+			}
+			content_w = max(content_w, w)
+		}
+		return content_w
+	}
+	for it in cfg.items {
+		content_w = max(content_w, measure_w(text, it, style))
+	}
+	return content_w
+}
+
+// menu_fit_count counts rows from scroll_off (at most max_vis)
+// whose cumulative heights fit avail_h; at least one row when
+// the menu is non-empty.
+menu_fit_count :: proc(s: ^State, max_vis: int, row_h: i32, avail_in: i32) -> int {
+	if max_vis <= 0 || s.item_count <= 0 {
+		return 0
+	}
+	avail_h := max(avail_in, row_h)
+	acc: i32 = 0
+	n := 0
+	for n < max_vis {
+		idx := s.scroll_off + n
+		if idx < 0 || idx >= s.item_count {
+			break
+		}
+		rh := row_height_at(s, idx)
+		if n > 0 && sat_add(acc, rh) > avail_h {
+			break
+		}
+		acc = sat_add(acc, rh)
+		n += 1
+	}
+	return max(1, n)
+}
+
+// menu_window_fit fits the visible window to avail_h and
+// scrolls it onto the highlight, iterating because scrolling
+// can move the window onto taller/shorter (separator) rows.
+menu_window_fit :: proc(s: ^State, row_h: i32, avail_h: i32) -> int {
+	vis := min(s.item_count, MAX_VISIBLE_ROWS)
+	for _ in 0..<max(1, s.item_count) {
+		prev_vis, prev_off := vis, s.scroll_off
+		if avail_h > 0 {
+			vis = menu_fit_count(s, vis, row_h, avail_h)
+		}
+		s.visible_n = vis
+		ensure_visible(s)
+		if vis == prev_vis && s.scroll_off == prev_off {
+			break
+		}
+	}
+	s.visible_n = vis
+	return vis
+}
+
+// menu_panel_height sums the visible row heights plus the 1px
+// border top and bottom (one normal row when empty).
+menu_panel_height :: proc(s: ^State, row_h: i32) -> i32 {
+	if s.item_count <= 0 || s.visible_n <= 0 {
+		return sat_add(row_h, 2)
+	}
+	sum: i32 = 0
+	for row in 0..<s.visible_n {
+		idx := s.scroll_off + row
+		if idx < 0 || idx >= s.item_count {
+			break
+		}
+		sum = sat_add(sum, row_height_at(s, idx))
+	}
+	return sat_add(sum, 2)
+}
+
+// Rows: highlight (single selection blend) beats hover, armed
+// shows pressed. No fill stacking. Disabled rows and
+// separators never get a fill.
+paint_menu_rows :: proc(s: ^State, c: ^canvas.Canvas, vis: int, row_h: i32, th: theme.Theme) {
+	_ = row_h
+	cy := s.row0.y
+	for row in 0..<vis {
+		idx := s.scroll_off + row
+		if idx < 0 || idx >= s.item_count {
+			break
+		}
+		rh := row_height_at(s, idx)
+		if item_selectable(s, idx) {
+			rrect := canvas.Rect{s.row0.x, cy, s.row0.w, rh}
+			if idx == s.highlight {
+				fill := th.selection
+				if s.arm == .Item && s.arm_index == idx {
+					fill = th.pressed
+				}
+				canvas.fill_rect(c, rrect, fill)
+			} else if (s.arm == .Item && s.arm_index == idx) {
+				canvas.fill_rect(c, rrect, th.pressed)
+			} else if idx == s.hover_item {
+				canvas.fill_rect(c, rrect, th.hover)
+			}
+		}
+		cy = sat_add(cy, rh)
+	}
+}
+
+paint_menu_check :: proc(s: ^State, c: ^canvas.Canvas, selected: int, vis: int, row_h: i32, pad_h: i32, th: theme.Theme) {
+	_ = row_h
+	if is_separator_index(s, selected) {
+		return
+	}
+	cy := s.row0.y
+	for row in 0..<vis {
+		idx := s.scroll_off + row
+		if idx < 0 || idx >= s.item_count {
+			break
+		}
+		rh := row_height_at(s, idx)
+		if idx == selected {
+			bx := sat_add(s.bounds_rect.x, sat_add(1, pad_h))
+			by := sat_add(cy, (rh - 16) / 2)
+			pts := [3][2]f32{
+				{f32(bx) + 3.5, f32(by) + 8.5},
+				{f32(bx) + 6.5, f32(by) + 11.5},
+				{f32(bx) + 12.5, f32(by) + 4.5},
+			}
+			canvas.stroke_polyline(c, pts[:], 2, th.accent)
+		}
+		cy = sat_add(cy, rh)
+	}
+}
+
+paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, vis: int, row_h: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
+	_ = row_h
+	cy := s.row0.y
+	for row in 0..<vis {
+		idx := s.scroll_off + row
+		if idx < 0 || idx >= s.item_count {
+			break
+		}
+		rh := row_height_at(s, idx)
+		if len(s.menu_items) > 0 {
+			paint_rich_item(s, c, s.menu_items[idx], text, th, cy, rh, check_w, pad_h, ascent, line_h, style)
+		} else {
+			base := baseline_in(cy, rh, ascent, line_h)
+			tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
+			mw := max(0, sat_add(s.row0.w, -pad_h - pad_h - check_w))
+			draw_line(c, text, cfg.items[idx], tx, base, style, th.text, mw)
+		}
+		cy = sat_add(cy, rh)
+	}
+}
+
+// paint_rich_item paints one Menu_Item row at (row0.x, cy):
+// a border rule centred in a separator row, otherwise the
+// label (disabled ink when disabled) plus, when set, the
+// shortcut hint right-aligned muted (disabled when disabled).
+paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
+	if it.separator {
+		x1 := sat_add(s.row0.x, pad_h)
+		x2 := sat_sub(sat_add(s.row0.x, s.row0.w), pad_h)
+		if x2 > x1 {
+			canvas.fill_rect(c, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), 1}, th.border)
+		}
+		return
+	}
+	ink := th.disabled if it.disabled else th.text
+	base := baseline_in(cy, rh, ascent, line_h)
+	tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
+	mw := max(0, sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, check_w)))
+	sw: i32 = 0
+	if len(it.shortcut) > 0 {
+		sw = measure_w(text, it.shortcut, style)
+		mw = max(0, mw - sw - SHORTCUT_GAP)
+	}
+	draw_line(c, text, it.label, tx, base, style, ink, mw)
+	if sw > 0 {
+		hint := th.disabled if it.disabled else th.muted
+		sx := sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), sw)
+		draw_line(c, text, it.shortcut, sx, base, style, hint, sw)
+	}
+}
+

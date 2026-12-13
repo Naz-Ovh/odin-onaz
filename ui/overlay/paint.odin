@@ -28,7 +28,13 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	}
 	cc := c
 	s.kind = cfg.kind
-	s.item_count = len(cfg.items)
+	if is_list_kind(s.kind) {
+		s.menu_items = cfg.menu_items
+		s.item_count = cfg_item_count(cfg)
+	} else {
+		s.menu_items = nil
+		s.item_count = len(cfg.items)
+	}
 	if is_list_kind(s.kind) {
 		return draw_menu(s, &cc, cfg, text, th)
 	}
@@ -312,15 +318,14 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	pad_v := max(4, th.pad / 2)
 	gap := max(0, th.gap)
 	row_h := max(24, line_h + 2 * pad_v)
+	s.row_h = row_h
+	s.sep_h = SEPARATOR_HEIGHT
 	radius := max(0, th.radius)
 	check_w: i32 = 0
 	if s.kind == .Select {
 		check_w = 16 + gap
 	}
-	content_w: i32 = 0
-	for it in cfg.items {
-		content_w = max(content_w, measure_w(text, it, style))
-	}
+	content_w := menu_content_width(cfg, text, style)
 	desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
 	desired_w = max(desired_w, max(max(0, s.anchor.w), 120))
 	margin_x := edge_margin(c.width)
@@ -332,23 +337,37 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		w = c.width
 	}
 	w = max(0, w)
-	vis := min(s.item_count, MAX_VISIBLE_ROWS)
-	if row_h > 0 && c.height > 2 * margin_y {
-		fit := int((c.height - 2*margin_y - 2) / row_h)
-		if fit < 1 {
-			fit = 1
-		}
-		vis = min(vis, fit)
+	avail_h: i32 = 0
+	if c.height > 2 * margin_y {
+		avail_h = c.height - 2*margin_y - 2
 	}
-	s.visible_n = vis
 	if s.highlight >= 0 {
 		s.highlight = clamp_int(s.highlight, 0, max(0, s.item_count - 1))
+		if !item_selectable(s, s.highlight) {
+			s.highlight = nearest_selectable(s, s.highlight)
+		}
 	}
-	ensure_visible(s)
-	disp_rows := max(1, vis)
-	h := sat_add(i32(disp_rows) * row_h, 2)
-	x := clamp_axis(s.anchor.x, w, c.width, margin_x)
-	y := anchored_y(s.anchor, h, c.height, margin_y)
+	vis := menu_window_fit(s, row_h, avail_h)
+	h := menu_panel_height(s, row_h)
+	x: i32
+	y: i32
+	if s.kind == .Context_Menu {
+		// Point-anchored: top-left at the pointer, flipping
+		// left/up when the panel would leave the canvas.
+		x = s.anchor.x
+		if sat_add(x, w) > sat_sub(c.width, margin_x) {
+			x = sat_sub(s.anchor.x, w)
+		}
+		y = s.anchor.y
+		if sat_add(y, h) > sat_sub(c.height, margin_y) {
+			y = sat_sub(s.anchor.y, h)
+		}
+		x = clamp_axis(x, w, c.width, margin_x)
+		y = clamp_axis(y, h, c.height, margin_y)
+	} else {
+		x = clamp_axis(s.anchor.x, w, c.width, margin_x)
+		y = anchored_y(s.anchor, h, c.height, margin_y)
+	}
 	rect := canvas.Rect{x, y, w, h}
 	s.bounds_rect = rect
 	s.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, rect.w - 2), row_h}
@@ -361,59 +380,6 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	paint_menu_items(s, c, cfg, text, th, vis, row_h, check_w, pad_h, ascent, line_h, style)
 	panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
 	return true
-}
-
-// Rows: highlight (single selection blend) beats hover, armed
-// shows pressed. No fill stacking.
-paint_menu_rows :: proc(s: ^State, c: ^canvas.Canvas, vis: int, row_h: i32, th: theme.Theme) {
-	for row in 0..<vis {
-		idx := s.scroll_off + row
-		if idx < 0 || idx >= s.item_count {
-			break
-		}
-		rrect := canvas.Rect{s.row0.x, sat_add(s.row0.y, i32(row) * row_h), s.row0.w, row_h}
-		if idx == s.highlight {
-			fill := th.selection
-			if s.arm == .Item && s.arm_index == idx {
-				fill = th.pressed
-			}
-			canvas.fill_rect(c, rrect, fill)
-		} else if (s.arm == .Item && s.arm_index == idx) {
-			canvas.fill_rect(c, rrect, th.pressed)
-		} else if idx == s.hover_item {
-			canvas.fill_rect(c, rrect, th.hover)
-		}
-	}
-}
-
-paint_menu_check :: proc(s: ^State, c: ^canvas.Canvas, selected: int, vis: int, row_h: i32, pad_h: i32, th: theme.Theme) {
-	for row in 0..<vis {
-		if s.scroll_off + row != selected {
-			continue
-		}
-		bx := sat_add(s.bounds_rect.x, sat_add(1, pad_h))
-		by := sat_add(s.row0.y, sat_add(i32(row) * row_h, (row_h - 16) / 2))
-		pts := [3][2]f32{
-			{f32(bx) + 3.5, f32(by) + 8.5},
-			{f32(bx) + 6.5, f32(by) + 11.5},
-			{f32(bx) + 12.5, f32(by) + 4.5},
-		}
-		canvas.stroke_polyline(c, pts[:], 2, th.accent)
-	}
-}
-
-paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, vis: int, row_h: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
-	for row in 0..<vis {
-		idx := s.scroll_off + row
-		if idx < 0 || idx >= s.item_count {
-			break
-		}
-		ry := sat_add(s.row0.y, i32(row) * row_h)
-		base := baseline_in(ry, row_h, ascent, line_h)
-		tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
-		mw := max(0, sat_add(s.row0.w, -pad_h - pad_h - check_w))
-		draw_line(c, text, cfg.items[idx], tx, base, style, th.text, mw)
-	}
 }
 
 // Info_Layout is the measured geometry of a Popover/Popup
