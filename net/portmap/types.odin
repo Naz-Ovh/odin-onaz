@@ -231,6 +231,17 @@ ipv4_is_usable :: proc "contextless" (ip: net.IP4_Address) -> bool {
 	return !ipv4_is_unspecified(ip) && !ipv4_is_multicast(ip)
 }
 
+ipv6_is_usable :: proc "contextless" (ip: net.IP6_Address) -> bool {
+	bytes := ip6_to_bytes(ip)
+	unspecified := true
+	for b in bytes {
+		if b != 0 {
+			unspecified = false
+		}
+	}
+	return !unspecified && bytes[0] != 0xff
+}
+
 ip6_to_bytes :: proc "contextless" (addr: net.IP6_Address) -> [16]u8 {
 	out: [16]u8
 	for i in 0 ..< 8 {

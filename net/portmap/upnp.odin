@@ -248,7 +248,7 @@ parse_igd_description :: proc(body: string, allocator := context.allocator) -> (
 // of zero builds a DeletePortMapping. The action is a static string; the
 // arguments are allocated with allocator and deleted by the caller. All
 // inserted values are constants or validated numeric addresses/ports.
-upnp_mapping_action :: proc(transport: Transport, local_ip: net.IP4_Address, internal_port, external_port: u16, lifetime: u32, allocator := context.allocator) -> (action: string, arguments: string, err: Portmap_Error) {
+upnp_mapping_arguments :: proc(transport: Transport, internal_client: net.Address, internal_port, external_port: u16, lifetime: u32, allocator := context.allocator) -> (arguments: string, err: Portmap_Error) {
 	b := strings.builder_make(allocator)
 	defer if err.kind != .None {
 		strings.builder_destroy(&b)
@@ -259,16 +259,29 @@ upnp_mapping_action :: proc(transport: Transport, local_ip: net.IP4_Address, int
 	strings.write_string(&b, transport_name(transport))
 	strings.write_string(&b, "</NewProtocol>")
 	if lifetime == 0 {
-		return "DeletePortMapping", strings.to_string(b), {}
+		return strings.to_string(b), {}
 	}
 	strings.write_string(&b, "<NewInternalPort>")
 	write_decimal_to_builder(&b, u64(internal_port))
 	strings.write_string(&b, "</NewInternalPort><NewInternalClient>")
-	net.address_to_string_builder(net.Address(local_ip), &b)
+	net.address_to_string_builder(internal_client, &b)
 	strings.write_string(&b, "</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>FDM BitTorrent</NewPortMappingDescription><NewLeaseDuration>")
 	write_decimal_to_builder(&b, u64(lifetime))
 	strings.write_string(&b, "</NewLeaseDuration>")
-	return "AddPortMapping", strings.to_string(b), {}
+	return strings.to_string(b), {}
+}
+
+// upnp_mapping_action builds the action name and argument XML for one
+// IPv4 mapping change; see upnp_mapping_arguments for the wire shape.
+upnp_mapping_action :: proc(transport: Transport, local_ip: net.IP4_Address, internal_port, external_port: u16, lifetime: u32, allocator := context.allocator) -> (action: string, arguments: string, err: Portmap_Error) {
+	args, aerr := upnp_mapping_arguments(transport, net.Address(local_ip), internal_port, external_port, lifetime, allocator)
+	if aerr.kind != .None {
+		return "", "", aerr
+	}
+	if lifetime == 0 {
+		return "DeletePortMapping", args, {}
+	}
+	return "AddPortMapping", args, {}
 }
 
 // soap_envelope wraps action arguments in a SOAP envelope, mirroring Rust
@@ -397,4 +410,186 @@ check_soap_response :: proc(body: string, action: string, allocator := context.a
 parse_soap_fault :: proc(body: string, allocator := context.allocator) -> (Soap_Fault, Portmap_Error) {
 	fault, _, err := check_soap_response(body, "", allocator)
 	return fault, err
+}
+// ---- IGDv2: AddAnyPortMapping and GetSpecificPortMappingEntry ----
+
+// upnp_service_supports_any reports whether a WAN service type is a
+// version-2 service (WANIPConnection:2 / WANPPPConnection:2), which
+// offers AddAnyPortMapping. Version-1 services only ever see
+// AddPortMapping from this package.
+upnp_service_supports_any :: proc(service_type: string) -> bool {
+	return strings.has_suffix(service_type, ":2")
+}
+
+// upnp_mapping_action_for picks the mapping action for service_type:
+// DeletePortMapping for a zero lifetime, AddAnyPortMapping for a
+// creation on a version-2 service (the router assigns the external
+// port, so external_port may be zero), and AddPortMapping otherwise.
+// The internal client may be IPv4 or IPv6. Arguments are allocated
+// with allocator; the action is a static string.
+upnp_mapping_action_for :: proc(service_type: string, transport: Transport, internal_client: net.Address, internal_port, external_port: u16, lifetime: u32, allocator := context.allocator) -> (action: string, arguments: string, err: Portmap_Error) {
+	args, aerr := upnp_mapping_arguments(transport, internal_client, internal_port, external_port, lifetime, allocator)
+	if aerr.kind != .None {
+		return "", "", aerr
+	}
+	if lifetime == 0 {
+		return "DeletePortMapping", args, {}
+	}
+	if upnp_service_supports_any(service_type) {
+		return "AddAnyPortMapping", args, {}
+	}
+	return "AddPortMapping", args, {}
+}
+
+// upnp_specific_mapping_action builds the GetSpecificPortMappingEntry
+// request arguments for one external port and protocol.
+upnp_specific_mapping_action :: proc(transport: Transport, external_port: u16, allocator := context.allocator) -> (action: string, arguments: string, err: Portmap_Error) {
+	b := strings.builder_make(allocator)
+	defer if err.kind != .None {
+		strings.builder_destroy(&b)
+	}
+	strings.write_string(&b, "<NewRemoteHost></NewRemoteHost><NewExternalPort>")
+	write_decimal_to_builder(&b, u64(external_port))
+	strings.write_string(&b, "</NewExternalPort><NewProtocol>")
+	strings.write_string(&b, transport_name(transport))
+	strings.write_string(&b, "</NewProtocol>")
+	return "GetSpecificPortMappingEntry", strings.to_string(b), {}
+}
+
+// Upnp_Specific_Mapping is the entry the router reports for one
+// external port. description is owned with the parse allocator;
+// release with upnp_specific_mapping_destroy.
+Upnp_Specific_Mapping :: struct {
+	internal_client: net.Address,
+	internal_port:   u16,
+	enabled:         bool,
+	description:     string,
+	lease_duration:  u32,
+}
+
+upnp_specific_mapping_destroy :: proc(mapping: ^Upnp_Specific_Mapping, allocator := context.allocator) {
+	if mapping == nil {
+		return
+	}
+	if len(mapping.description) > 0 {
+		delete(mapping.description, allocator)
+	}
+	mapping^ = Upnp_Specific_Mapping{}
+}
+
+upnp_specific_mapping_matches :: proc "contextless" (mapping: Upnp_Specific_Mapping, expected_client: net.Address, expected_port: u16) -> bool {
+	return mapping.internal_client == expected_client && mapping.internal_port == expected_port
+}
+
+specific_text :: proc(root: ^Xml_Node, name: string, allocator: mem.Allocator) -> (text: string, present: bool, err: Portmap_Error) {
+	node_found, ok := xml_find(root, name)
+	if !ok {
+		return "", false, {}
+	}
+	value, verr := xml_value(node_found^, allocator)
+	if verr.kind != .None {
+		return "", false, verr
+	}
+	return value, true, {}
+}
+
+// parse_upnp_specific_mapping_response parses a
+// GetSpecificPortMappingEntryResponse body. NewInternalPort and
+// NewInternalClient are required; the remaining fields default when
+// absent. On error nothing is retained by the result.
+parse_upnp_specific_mapping_response :: proc(body: string, allocator := context.allocator) -> (mapping: Upnp_Specific_Mapping, err: Portmap_Error) {
+	root, perr := xml_parse(body, allocator)
+	if perr.kind != .None {
+		return {}, perr
+	}
+	defer xml_destroy(root, allocator)
+	defer if err.kind != .None {
+		upnp_specific_mapping_destroy(&mapping, allocator)
+	}
+	port_text, has_port, port_err := specific_text(&root, "NewInternalPort", allocator)
+	if port_err.kind != .None {
+		return {}, port_err
+	}
+	defer if len(port_text) > 0 {
+		delete(port_text, allocator)
+	}
+	if !has_port {
+		return {}, malformed_error("missing UPnP internal port")
+	}
+	port_num, port_ok := parse_u32_decimal(port_text)
+	if !port_ok || port_num == 0 || port_num > u32(max(u16)) {
+		return {}, malformed_error("invalid UPnP internal port")
+	}
+	mapping.internal_port = u16(port_num)
+	client_text, has_client, client_err := specific_text(&root, "NewInternalClient", allocator)
+	if client_err.kind != .None {
+		return {}, client_err
+	}
+	defer if len(client_text) > 0 {
+		delete(client_text, allocator)
+	}
+	if !has_client {
+		return {}, malformed_error("missing UPnP internal client")
+	}
+	client_addr: net.Address
+	if ip4, ok4 := net.parse_ip4_address(client_text); ok4 {
+		client_addr = ip4
+	} else if ip6, ok6 := net.parse_ip6_address(client_text); ok6 {
+		client_addr = ip6
+	} else {
+		return {}, malformed_error("invalid UPnP internal client")
+	}
+	mapping.internal_client = client_addr
+	enabled_text, has_enabled, enabled_err := specific_text(&root, "NewEnabled", allocator)
+	if enabled_err.kind != .None {
+		return {}, enabled_err
+	}
+	defer if len(enabled_text) > 0 {
+		delete(enabled_text, allocator)
+	}
+	if has_enabled {
+		mapping.enabled = enabled_text == "1" || eq_ignore_case(enabled_text, "true")
+	}
+	desc_text, has_desc, desc_err := specific_text(&root, "NewPortMappingDescription", allocator)
+	if desc_err.kind != .None {
+		return {}, desc_err
+	}
+	if has_desc {
+		mapping.description = desc_text
+	}
+	lease_text, has_lease, lease_err := specific_text(&root, "NewLeaseDuration", allocator)
+	if lease_err.kind != .None {
+		return {}, lease_err
+	}
+	defer if len(lease_text) > 0 {
+		delete(lease_text, allocator)
+	}
+	if has_lease {
+		lease_num, lease_ok := parse_u32_decimal(lease_text)
+		if !lease_ok {
+			return {}, malformed_error("invalid UPnP lease duration")
+		}
+		mapping.lease_duration = lease_num
+	}
+	return mapping, {}
+}
+
+// parse_upnp_external_port extracts NewExternalPort (the port an
+// AddAnyPortMapping response assigned) from a SOAP body.
+parse_upnp_external_port :: proc(body: string, allocator := context.allocator) -> (u16, bool) {
+	root, perr := xml_parse(body, allocator)
+	if perr.kind != .None {
+		return 0, false
+	}
+	defer xml_destroy(root, allocator)
+	text, present, terr := specific_text(&root, "NewExternalPort", allocator)
+	if terr.kind != .None || !present {
+		return 0, false
+	}
+	defer delete(text, allocator)
+	num, ok := parse_u32_decimal(text)
+	if !ok || num == 0 || num > u32(max(u16)) {
+		return 0, false
+	}
+	return u16(num), true
 }

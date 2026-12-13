@@ -5,9 +5,10 @@ package portmap
 // behavior: three attempts with doubling waits (PCP starts at 3s with
 // +-10% jitter, NAT-PMP at 250ms), unrelated replies ignored until the
 // attempt deadline, duplicate create/delete acknowledgements filtered, and
-// granted leases validated before they reach the caller. Gateway address
-// discovery (an OS route-table read in Rust) stays with the caller, who
-// passes the router endpoint in; nothing here reads OS routing tables.
+// granted leases validated before they reach the caller. Callers pass
+// the router endpoint in; discover_gateways (gateway.odin) reads it
+// from the OS routing table per family, and PCP also speaks to IPv6
+// gateways (udp_client_open_ipv6).
 
 import "onaz:net/http"
 import "core:crypto"
@@ -103,6 +104,19 @@ resolve_route_ipv4 :: proc(socket: net.UDP_Socket, peer: net.Endpoint) -> (net.I
 	return ip4, ok
 }
 
+// resolve_route_ipv6 is resolve_route_ipv4 for an IPv6 peer.
+resolve_route_ipv6 :: proc(socket: net.UDP_Socket, peer: net.Endpoint) -> (net.IP6_Address, bool) {
+	if _, serr := net.send_udp(socket, {}, peer); serr != nil {
+		return {}, false
+	}
+	ep, eperr := net.bound_endpoint(socket)
+	if eperr != nil {
+		return {}, false
+	}
+	ip6, ok := ep.address.(net.IP6_Address)
+	return ip6, ok
+}
+
 // ---- UDP client (PCP and NAT-PMP) ----
 
 // Udp_Client is one bound UDP socket talking to a router at endpoint.
@@ -113,6 +127,8 @@ Udp_Client :: struct {
 	router:       net.Endpoint,
 	method:       Method,
 	local_ip:     net.IP4_Address,
+	local_ip6:    net.IP6_Address,
+	is_ipv6:      bool,
 	public_ip:    net.IP4_Address,
 	nonce:        [12]u8,
 	open:         bool,
@@ -183,6 +199,46 @@ udp_client_open :: proc(router: net.Endpoint, method: Method, local_ip: net.IP4_
 	return client, {}
 }
 
+// udp_client_open_ipv6 binds a UDP IPv6 socket for PCP against an
+// IPv6 router (usually gateway:5351). NAT-PMP has no IPv6 form, so
+// the method is always PCP. When local_ip is the zero address it is
+// resolved from the route toward the router, like udp_client_open.
+@(require_results)
+udp_client_open_ipv6 :: proc(router: net.Endpoint, local_ip: net.IP6_Address = {}, allocator := context.allocator) -> (Udp_Client, Portmap_Error) {
+	router_ip6, is_v6 := router.address.(net.IP6_Address)
+	if !is_v6 || !ipv6_is_usable(router_ip6) || endpoint_port_u16(router) == 0 {
+		return {}, invalid_error("IPv6 gateway required")
+	}
+	socket, serr := net.make_bound_udp_socket(net.IP6_Any, 0)
+	if serr != nil {
+		return {}, net_error_wrap(net.Network_Error(serr))
+	}
+	local := local_ip
+	if local == net.IP6_Any {
+		resolved, ok := resolve_route_ipv6(socket, router)
+		if !ok || resolved == net.IP6_Any {
+			net.close(socket)
+			return {}, invalid_error("IPv6 gateway required")
+		}
+		local = resolved
+	}
+	buffer := make([]u8, UDP_RECV_BUFFER, allocator)
+	client := Udp_Client{
+		socket = socket,
+		router = router,
+		method = .Pcp,
+		local_ip6 = local,
+		is_ipv6 = true,
+		open = true,
+		attempts = UDP_ATTEMPTS,
+		buffer = buffer,
+		allocator = allocator,
+	}
+	client.initial_wait = 3 * time.Second
+	crypto.rand_bytes(client.nonce[:])
+	return client, {}
+}
+
 // udp_client_address fetches and validates the NAT-PMP external address.
 // For PCP it is a no-op, matching the Rust client.
 udp_client_address :: proc(client: ^Udp_Client) -> Portmap_Error {
@@ -220,7 +276,12 @@ udp_client_map :: proc(client: ^Udp_Client, transport: Transport, internal_port:
 	result: Decode_Result
 	switch client.method {
 	case .Pcp:
-		request := pcp_request(client.local_ip, client.nonce, transport, internal_port, suggested, lifetime)
+		request: [60]u8
+		if client.is_ipv6 {
+			request = pcp_request_ipv6(client.local_ip6, client.nonce, transport, internal_port, suggested, lifetime)
+		} else {
+			request = pcp_request(client.local_ip, client.nonce, transport, internal_port, suggested, lifetime)
+		}
 		result = udp_exchange(client, request[:], .Pcp_Map, transport, internal_port, deleting)
 	case .Nat_Pmp:
 		external_port: u16 = 0
@@ -327,10 +388,14 @@ udp_exchange :: proc(client: ^Udp_Client, request: []u8, job: Udp_Job, transport
 Upnp_Client :: struct {
 	control_url: string,
 	service_type: string,
-	local_ip:     net.IP4_Address,
-	external_ip:  net.IP4_Address,
-	open:         bool,
-	allocator:    mem.Allocator,
+	local_ip:        net.IP4_Address,
+	local_ip6:       net.IP6_Address,
+	has_local_ipv6:  bool,
+	external_ip:    net.IP4_Address,
+	external_ip6:   net.IP6_Address,
+	has_external_ipv6: bool,
+	open:              bool,
+	allocator:         mem.Allocator,
 }
 
 upnp_client_destroy :: proc(client: ^Upnp_Client, allocator := context.allocator) {
@@ -546,7 +611,11 @@ upnp_client_map :: proc(client: ^Upnp_Client, transport: Transport, internal_por
 	if !request_lifetime_valid(lifetime) {
 		return {}, invalid_error("lease must be 60-86400 seconds")
 	}
-	action, arguments, aerr := upnp_mapping_action(transport, client.local_ip, internal_port, external_port, lifetime, allocator)
+	local_addr: net.Address = net.Address(client.local_ip)
+	if client.has_local_ipv6 {
+		local_addr = client.local_ip6
+	}
+	action, arguments, aerr := upnp_mapping_action_for(client.service_type, transport, local_addr, internal_port, external_port, lifetime, allocator)
 	if aerr.kind != .None {
 		return {}, aerr
 	}
@@ -555,11 +624,50 @@ upnp_client_map :: proc(client: ^Upnp_Client, transport: Transport, internal_por
 	if serr.kind != .None {
 		return {}, serr
 	}
+	assigned_port := external_port
+	if action == "AddAnyPortMapping" {
+		if any_port, port_ok := parse_upnp_external_port(transmute(string)body, allocator); port_ok {
+			assigned_port = any_port
+		} else if external_port == 0 {
+			delete(body, allocator)
+			return {}, malformed_error("missing UPnP external port")
+		}
+	}
 	delete(body, allocator)
+	external_addr: net.Address = net.Address(client.external_ip)
+	if client.has_external_ipv6 {
+		external_addr = client.external_ip6
+	}
 	return Lease{
-		external = net.Endpoint{address = client.external_ip, port = int(external_port)},
+		external = net.Endpoint{address = external_addr, port = int(assigned_port)},
 		lifetime = lifetime,
 	}, {}
+}
+
+// upnp_client_get_specific_mapping reads back the entry the router
+// holds for external_port and transport (IGD GetSpecificPortMappingEntry),
+// so callers can verify a mapping is really present. The returned
+// description is owned with allocator; release it with
+// upnp_specific_mapping_destroy.
+@(require_results)
+upnp_client_get_specific_mapping :: proc(client: ^Upnp_Client, transport: Transport, external_port: u16, allocator := context.allocator) -> (Upnp_Specific_Mapping, Portmap_Error) {
+	if client == nil || !client.open {
+		return {}, invalid_error("UPnP client is not open")
+	}
+	if external_port == 0 {
+		return {}, invalid_error("external port must be between 1 and 65535")
+	}
+	_, arguments, aerr := upnp_specific_mapping_action(transport, external_port, allocator)
+	if aerr.kind != .None {
+		return {}, aerr
+	}
+	defer delete(arguments, allocator)
+	body, serr := upnp_soap_call(client, "GetSpecificPortMappingEntry", arguments, allocator)
+	if serr.kind != .None {
+		return {}, serr
+	}
+	defer delete(body, allocator)
+	return parse_upnp_specific_mapping_response(transmute(string)body, allocator)
 }
 
 // upnp_soap_call performs one SOAP action, mirroring Rust soap: a Fault in

@@ -37,15 +37,28 @@ endpoint_ip_bytes :: proc "contextless" (endpoint: net.Endpoint) -> [16]u8 {
 	}
 }
 
-// pcp_request builds the 60-byte MAP request. Reserved bytes stay zero; a
-// lifetime of zero deletes the mapping.
+// pcp_request builds the 60-byte MAP request for an IPv4 client: its
+// address goes on the wire in IPv6-mapped form (RFC 6887 section 5.1).
+// Reserved bytes stay zero; a lifetime of zero deletes the mapping.
 pcp_request :: proc "contextless" (client_ip: net.IP4_Address, nonce: [12]u8, transport: Transport, internal_port: u16, external: net.Endpoint, lifetime: u32) -> [60]u8 {
+	return pcp_request_bytes(ipv4_mapped_bytes(client_ip), nonce, transport, internal_port, external, lifetime)
+}
+
+// pcp_request_ipv6 builds the 60-byte MAP request for an IPv6 client
+// talking to an IPv6 PCP server: the client address goes out verbatim
+// (no IPv6 mapping), and the suggested external endpoint may itself be
+// IPv6 (see endpoint_ip_bytes).
+pcp_request_ipv6 :: proc "contextless" (client_ip: net.IP6_Address, nonce: [12]u8, transport: Transport, internal_port: u16, external: net.Endpoint, lifetime: u32) -> [60]u8 {
+	return pcp_request_bytes(ip6_to_bytes(client_ip), nonce, transport, internal_port, external, lifetime)
+}
+
+pcp_request_bytes :: proc "contextless" (client_bytes: [16]u8, nonce: [12]u8, transport: Transport, internal_port: u16, external: net.Endpoint, lifetime: u32) -> [60]u8 {
 	packet: [60]u8
 	packet[0] = PCP_REQUEST_VERSION
 	packet[1] = 1
 	put_u32_be(packet[:], 4, lifetime)
-	client_bytes := ipv4_mapped_bytes(client_ip)
-	copy(packet[8:24], client_bytes[:])
+	client_copy := client_bytes
+	copy(packet[8:24], client_copy[:])
 	nonce_copy := nonce
 	copy(packet[24:36], nonce_copy[:])
 	packet[36] = transport_number(transport)
