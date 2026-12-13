@@ -1,0 +1,231 @@
+// Painting for the v1 controls (toggle, radio, slider,
+// separator). Flat Precision Compact fills derived from theme
+// tokens only; the spacer paints nothing. All drawing is
+// clip-aware via canvas because paint_node sets the clip chain.
+package ui
+
+import "onaz:canvas"
+
+// toggle_track_geom returns the pill track rect inside n: the
+// 32x16 logical pill at the pad inset, clamped to the rect and
+// vertically centred, plus its corner radius (half the height).
+toggle_track_geom :: proc(ctx: ^Context, n: ^Node) -> (track: canvas.Rect, radius: i32) {
+	rect := n.c_rect
+	pad := cpad_px(ctx, n)
+	avail_w := max(0, rect.w - 2 * pad)
+	tw := min(scale_px(ctx, 32), avail_w)
+	th := min(scale_px(ctx, 16), max(0, rect.h))
+	if tw < 1 && avail_w > 0 {
+		tw = 1
+	}
+	if th < 1 && rect.h > 0 {
+		th = 1
+	}
+	track = {rect.x + pad, rect.y + (rect.h - th) / 2, tw, th}
+	radius = th / 2
+	return
+}
+
+paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
+	c := &ctx.surface
+	rect := n.c_rect
+	if rect.w <= 0 || rect.h <= 0 {
+		return nil
+	}
+	track, radius := toggle_track_geom(ctx, n)
+	if track.w > 0 && track.h > 0 {
+		bw := max(1, scale_px(ctx, 1))
+		on := n.c_value && !n.c_disabled
+		fill: canvas.Color
+		if n.c_disabled {
+			fill = disabled_bg_of(ctx)
+			canvas.fill_rounded_rect(c, track, radius, fill)
+			paint_border(ctx, track, radius, ctx.theme.border, ctx.theme.border)
+		} else if on {
+			fill = ctx.theme.accent
+			if n.pressed {
+				fill = shade(ctx.theme.accent, 85, 100)
+			} else if n.hovered {
+				fill = tint(ctx.theme.accent, 10)
+			}
+			canvas.fill_rounded_rect(c, track, radius, fill)
+			paint_border(ctx, track, radius, fill, shade(fill, 7, 10))
+		} else {
+			fill = ctx.theme.surface
+			if n.pressed {
+				fill = ctx.theme.pressed
+			} else if n.hovered {
+				fill = ctx.theme.hover
+			}
+			canvas.fill_rounded_rect(c, track, radius, fill)
+			paint_border(ctx, track, radius, ctx.theme.border, border_bottom_of(ctx))
+		}
+		// Knob: track height less a 2 logical px inset per side,
+		// parked left when off and right when on.
+		inset := scale_px(ctx, 2)
+		knob_d := track.h - 2 * inset
+		if knob_d < 1 {
+			knob_d = 1
+		}
+		if knob_d > track.w {
+			knob_d = track.w
+		}
+		kx := track.x + inset
+		if n.c_value {
+			kx = track.x + track.w - inset - knob_d
+		}
+		kcx := f32(kx) + f32(knob_d) / 2
+		kcy := f32(track.y) + f32(track.h) / 2
+		kr := f32(knob_d) / 2
+		knob_fill := ctx.theme.surface
+		if n.c_disabled {
+			knob_fill = ctx.theme.disabled
+		} else if n.c_value {
+			knob_fill = ctx.theme.accent_text
+		}
+		canvas.fill_circle(c, kcx, kcy, kr, knob_fill)
+		stroke_r := kr - f32(bw) / 2
+		if stroke_r > 0 {
+			stroke_col := border_bottom_of(ctx)
+			if n.c_disabled {
+				stroke_col = ctx.theme.border
+			}
+			canvas.stroke_circle(c, kcx, kcy, stroke_r, f32(bw), stroke_col)
+		}
+	}
+	style := text_style(ctx, false)
+	pad := cpad_px(ctx, n)
+	gap_v := scale_px(ctx, ctx.theme.gap)
+	tx := track.x + track.w + gap_v
+	base := baseline_for(ctx, rect, style)
+	return draw_text(ctx, tx, base, n.c_text, style, label_color(ctx, n), max(0, rect.x + rect.w - pad - tx))
+}
+
+// radio_geom returns the outer circle centre/radius for n: a
+// 16 logical px circle at the pad inset, vertically centred,
+// clamped to the rect height.
+radio_geom :: proc(ctx: ^Context, n: ^Node) -> (cx: f32, cy: f32, r: f32, bx: i32, d: i32) {
+	rect := n.c_rect
+	pad := cpad_px(ctx, n)
+	d = min(scale_px(ctx, 16), max(0, rect.h))
+	if d < 1 && rect.h > 0 {
+		d = 1
+	}
+	bx = rect.x + pad
+	by := rect.y + (rect.h - d) / 2
+	cx = f32(bx) + f32(d) / 2
+	cy = f32(by) + f32(d) / 2
+	r = f32(d) / 2
+	return
+}
+
+paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
+	c := &ctx.surface
+	rect := n.c_rect
+	if rect.w <= 0 || rect.h <= 0 {
+		return nil
+	}
+	cx, cy, r, bx, d := radio_geom(ctx, n)
+	if d > 0 {
+		bw := max(1, scale_px(ctx, 1))
+		fill := ctx.theme.surface
+		if n.c_disabled {
+			fill = disabled_bg_of(ctx)
+		} else if n.pressed {
+			fill = ctx.theme.pressed
+		} else if n.hovered {
+			fill = ctx.theme.hover
+		}
+		canvas.fill_circle(c, cx, cy, r, fill)
+		stroke_col := border_bottom_of(ctx)
+		if n.c_disabled {
+			stroke_col = ctx.theme.border
+		} else if n.c_value {
+			stroke_col = ctx.theme.accent
+		}
+		stroke_r := r - f32(bw) / 2
+		if stroke_r > 0 {
+			canvas.stroke_circle(c, cx, cy, stroke_r, f32(bw), stroke_col)
+		}
+		if n.c_value {
+			dot_r := f32(scale_px(ctx, 4))
+			if dot_r >= r {
+				dot_r = r / 2
+			}
+			if dot_r > 0 {
+				dot_col := ctx.theme.accent
+				if n.c_disabled {
+					dot_col = ctx.theme.disabled
+				}
+				canvas.fill_circle(c, cx, cy, dot_r, dot_col)
+			}
+		}
+	}
+	style := text_style(ctx, false)
+	pad := cpad_px(ctx, n)
+	gap_v := scale_px(ctx, ctx.theme.gap)
+	tx := bx + d + gap_v
+	base := baseline_for(ctx, rect, style)
+	return draw_text(ctx, tx, base, n.c_text, style, label_color(ctx, n), max(0, rect.x + rect.w - pad - tx))
+}
+
+paint_slider :: proc(ctx: ^Context, n: ^Node) {
+	c := &ctx.surface
+	g, ok := slider_geom(ctx, n)
+	if !ok {
+		return
+	}
+	if g.track.w > 0 && g.track.h > 0 {
+		radius := min(scale_px(ctx, ctx.theme.radius), g.track.h / 2)
+		canvas.fill_rounded_rect(c, g.track, radius, ctx.theme.track)
+		filled := ctx.theme.accent
+		if n.c_disabled {
+			filled = ctx.theme.disabled
+		}
+		fw := i32(g.frac * f32(g.track.w) + 0.5)
+		if fw > 0 {
+			fr := g.track
+			fr.w = fw
+			canvas.fill_rounded_rect(c, fr, radius, filled)
+		}
+	}
+	if g.thumb_r > 0 {
+		bw := max(1, scale_px(ctx, 1))
+		thumb_fill := ctx.theme.surface
+		if n.c_disabled {
+			thumb_fill = disabled_bg_of(ctx)
+		} else if n.pressed {
+			thumb_fill = ctx.theme.pressed
+		} else if n.hovered {
+			thumb_fill = ctx.theme.hover
+		}
+		canvas.fill_circle(c, g.thumb_cx, g.thumb_cy, g.thumb_r, thumb_fill)
+		stroke_r := g.thumb_r - f32(bw) / 2
+		if stroke_r > 0 {
+			stroke_col := border_bottom_of(ctx)
+			if n.c_disabled {
+				stroke_col = ctx.theme.border
+			}
+			canvas.stroke_circle(c, g.thumb_cx, g.thumb_cy, stroke_r, f32(bw), stroke_col)
+		}
+	}
+}
+
+// paint_separator draws one crisp 1px theme.border line through
+// the centre of the rect (the whole rect when the thin axis is
+// already 1 device px); the rest of the rect stays transparent.
+paint_separator :: proc(ctx: ^Context, n: ^Node) {
+	rect := n.c_rect
+	if rect.w <= 0 || rect.h <= 0 {
+		return
+	}
+	c := &ctx.surface
+	bw := max(1, scale_px(ctx, 1))
+	if n.c_vertical {
+		lw := min(bw, rect.w)
+		canvas.fill_rect(c, {rect.x + (rect.w - lw) / 2, rect.y, lw, rect.h}, ctx.theme.border)
+	} else {
+		lh := min(bw, rect.h)
+		canvas.fill_rect(c, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, ctx.theme.border)
+	}
+}

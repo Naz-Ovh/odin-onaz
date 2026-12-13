@@ -304,7 +304,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -355,6 +355,18 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	case .Text_Field:
 		return paint_text_field(ctx, idx)
+	case .Toggle:
+		return paint_toggle(ctx, n)
+	case .Radio:
+		return paint_radio(ctx, n)
+	case .Slider:
+		paint_slider(ctx, n)
+		return nil
+	case .Separator:
+		paint_separator(ctx, n)
+		return nil
+	case .Spacer:
+		return nil
 	}
 	return nil
 }

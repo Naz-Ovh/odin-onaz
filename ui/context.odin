@@ -40,6 +40,11 @@ Kind :: enum {
 	Checkbox,
 	Progress,
 	Text_Field,
+	Toggle,
+	Radio,
+	Slider,
+	Separator,
+	Spacer,
 }
 
 // Align is cross-axis placement inside a row/column.

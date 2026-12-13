@@ -150,6 +150,18 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		nominal_h(ctx, n)
 		return nil
+	case .Toggle:
+		return measure_check_like(ctx, n, 32, 16)
+	case .Radio:
+		return measure_check_like(ctx, n, 16, 16)
+	case .Slider:
+		return measure_slider_node(ctx, n)
+	case .Separator:
+		measure_separator_node(ctx, n)
+		return nil
+	case .Spacer:
+		measure_spacer_node(ctx, n)
+		return nil
 	}
 	return nil
 }
@@ -252,7 +264,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_linear(ctx, idx, rect, clip, true)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer:
 	}
 }
 

@@ -196,6 +196,12 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_ph = n.s_ph
 		n.c_value = n.s_value
 		n.c_frac = n.s_frac
+		n.c_min_val = n.s_min_val
+		n.c_max_val = n.s_max_val
+		n.c_step_val = n.s_step_val
+		n.c_slider_val = n.s_slider_val
+		n.c_vertical = n.s_vertical
+		n.c_size = n.s_size
 		n.c_disabled = n.s_disabled
 		n.c_visible = n.s_visible
 		n.c_primary = n.s_primary
@@ -286,6 +292,7 @@ s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
 consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_act = false
 	n.pending_text = false
+	n.pending_slider = false
 	if n.ext_set && n.kind == .Text_Field {
 		clamp_caret(ctx, n)
 	}

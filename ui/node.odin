@@ -37,8 +37,14 @@ Node :: struct {
 	c_text:    string,
 	c_name:    string,
 	c_ph:      string, // text_field placeholder
-	c_value:   bool,   // checkbox
+	c_value:   bool,   // checkbox/toggle/radio
 	c_frac:    f32,    // progress 0..1
+	c_min_val: f32, // slider range/step/value (committed)
+	c_max_val: f32,
+	c_step_val: f32,
+	c_slider_val: f32,
+	c_vertical: bool, // separator orientation
+	c_size:     i32, // spacer logical size
 	c_disabled: bool,
 	c_visible:  bool,
 	c_primary:  bool,  // button kind == Primary
@@ -50,6 +56,12 @@ Node :: struct {
 	s_ph:      string,
 	s_value:   bool,
 	s_frac:    f32,
+	s_min_val: f32, // slider range/step (staged)
+	s_max_val: f32,
+	s_step_val: f32,
+	s_slider_val: f32,
+	s_vertical: bool, // separator orientation
+	s_size:     i32, // spacer logical size
 	s_disabled: bool,
 	s_visible:  bool,
 	s_primary:  bool,
@@ -87,6 +99,8 @@ Node :: struct {
 	pressed:    bool,
 	pending_act: bool, // activation awaiting a committed build
 	pending_text: bool, // unacknowledged dispatch edit
+	pending_slider_val: f32,
+	pending_slider: bool, // slider dispatch value awaiting a committed build
 
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,

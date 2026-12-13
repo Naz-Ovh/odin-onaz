@@ -180,6 +180,10 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			add_damage(ctx, cap.c_rect)
 			return true
 		}
+		if cap.kind == .Slider {
+			slider_drag_to(ctx, cap, e.x)
+			return true
+		}
 		if cap.kind == .Text_Field {
 			cap.caret = caret_from_x(ctx, cap, e.x)
 			add_damage(ctx, cap.c_rect)
@@ -204,9 +208,15 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		set_focus(ctx, hit)
 	}
 	switch n.kind {
-	case .Button, .Checkbox:
+	case .Button, .Checkbox, .Toggle, .Radio:
 		start_capture(ctx, hit, false)
 		n.pressed = true
+		add_damage(ctx, n.c_rect)
+		return true
+	case .Slider:
+		start_capture(ctx, hit, true)
+		n.pressed = true
+		slider_drag_to(ctx, n, e.x)
 		add_damage(ctx, n.c_rect)
 		return true
 	case .Text_Field:
@@ -235,7 +245,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer:
 		set_focus(ctx, -1)
 		return false
 	}
@@ -248,7 +258,7 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 	if had && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		hit := hit_test(ctx, 0, e.x, e.y)
-		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox) &&
+		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio) &&
 		   hit == ctx.capture_idx {
 			cap.pending_act = true
 		}
@@ -349,7 +359,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return true
 		}
 	case .Enter, .Space:
-		if e.down && (n.kind == .Button || n.kind == .Checkbox) {
+		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio) {
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true
@@ -360,6 +370,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		}
 		if n.kind == .Scroll_Area && e.down {
 			return scroll_key(ctx, n, e)
+		}
+		if n.kind == .Slider && e.down {
+			return slider_key(ctx, n, e)
 		}
 	case .Tab, .None:
 	}

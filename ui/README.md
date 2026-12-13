@@ -59,11 +59,34 @@ main :: proc() {
 ```
 
 Widgets (M0): `column`, `row`, `scroll_area`/`end`, `label`, `button`,
-`checkbox`, `progress`, `text_field`. Options use `hidden = false`
+`checkbox`, `progress`, `text_field`. V1 adds `toggle`, `radio`,
+`slider`, `separator` and `spacer` (next paragraph). Options use `hidden = false`
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
 container `gap`/`pad` of `-1` mean theme defaults. A row or column
 can reserve `min_width` logical pixels including padding, e.g. for
 a sidebar whose selected label changes weight. Zero sizes to content.
+
+V1 semantics (exact): `toggle(label, on)` returns `changed = true`
+only on the frame a pending activation (release-inside click, or
+Space/Enter while focused) is consumed, like `button`'s click —
+flip your own state when the frame commits (`if changed { on = !on }`);
+the staged pill already paints the new side. `radio(label, selected)`
+returns `selected_now`, the post-activation selected state: true on
+idle frames when already selected, and true on the activation frame
+that selects it (clicking a selected radio re-reports true,
+idempotent). `slider(value, opts)` returns `(new_val, changed)`:
+a pending drag/keyboard value (stored on the committed node like
+scroll offsets) wins over the passed value until a commit consumes
+it, and `changed` compares it against the normalised passed value.
+Ranges are sanitised: non-finite bounds fall back (lo 0, hi lo+1),
+`max_val <= min_val` widens to `lo+1` (all-zero opts therefore mean
+0..1), values clamp into `[min_val, max_val]` and quantise to the
+nearest `step` when `step > 0` (halves up; never NaN, never a zero
+range). Keyboard: Left/Right/Up/Down step by `step` (5% of range
+when `step <= 0`), Home/End jump to the ends. `separator` (1px
+`theme.border` line, `vertical` for the upright form) and `spacer`
+(`size` logical px, or expansion via `grow`) are non-focusable and
+non-interactive, like labels for hit-testing purposes.
 
 ## Precision Compact skin (built-in defaults)
 
@@ -87,7 +110,10 @@ the band switches to the contrasting `accent_text` ink directly
 against the fill — a host focus colour far from the fill is kept.
 A disabled primary is flat neutral like a disabled default
 (`disabled_bg` fill, uniform `border`, `disabled` ink, no accent
-anywhere). Progress uses the emerald
+anywhere). Toggles paint a pill track with a sliding knob (emerald
+`accent` when on), radios a ring with an accent dot when selected,
+sliders an `accent` filled track with a draggable thumb, and
+separators a crisp 1px `border` line. Progress uses the emerald
 `accent` (pressed/checked/bottom tones are derived shades, so
 host accent overrides carry through), disabled controls use
 `disabled_bg` fill with `disabled` ink, progress is a thin 4px
@@ -131,8 +157,8 @@ before `frame_begin` so the whole surface is repainted.
 `cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text`)
 reports the cursor intent for the tracked pointer against the
 committed tree, so the host can set its OS cursor shape (hand for
-buttons/checkboxes, I-beam for text fields, default arrow for
-everything else). It reuses the one committed hit-test — no second
+buttons/checkboxes/toggles/radios/sliders, I-beam for text fields,
+default arrow for everything else, separators/spacers included). It reuses the one committed hit-test — no second
 region list: an eligible capture wins for the whole drag, otherwise
 the hit node at the last tracked position decides, which covers
 disabled/hidden nodes and nodes moved, scrolled, swept or disabled
