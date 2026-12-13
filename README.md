@@ -82,7 +82,7 @@ archive on Linux. Platform support varies by package.
 | Desktop protocols | [platform/linux/wayland](platform/linux/wayland/), [platform/linux/dbus](platform/linux/dbus/) and [platform/linux/xkb](platform/linux/xkb/) handle display, bus and keyboard communication. |
 | Networking | [net/http](net/http/), [net/dial](net/dial/), [crypto/tls12](crypto/tls12/) and [net/portmap](net/portmap/) provide HTTP, connection setup, TLS fallback and port mapping. |
 | BitTorrent | [bittorrent/bencode](bittorrent/bencode/), [bittorrent/tracker](bittorrent/tracker/) and [bittorrent/dht](bittorrent/dht/) handle metadata and peer discovery. |
-| Downloads | [download/detect](download/detect/), [download/detect/youtube](download/detect/youtube/), [download/detect/youtube/jsdecipher](download/detect/youtube/jsdecipher/) and [download/mux](download/mux/) identify, resolve and package media. |
+| Downloads | [download/detect](download/detect/), [download/detect/youtube](download/detect/youtube/), [download/detect/youtube/jsdecipher](download/detect/youtube/jsdecipher/) and [download/mux](download/mux/) and [download/thumbnail](download/thumbnail/) identify, resolve, package media and cache site thumbnails. |
 | Utilities | [log](log/), [download/batch](download/batch/), [i18n](i18n/) and [js](js/) provide logging, URL expansion, translation and JavaScript execution. |
 
 ## Development
