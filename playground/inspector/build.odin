@@ -165,6 +165,22 @@ comp_hint :: proc(c: Component) -> string {
 		return "Hover or focus it. Adjust side below."
 	case .Button_Group:
 		return "Pick one. Toggle orientation, rounding, disabled below."
+	case .Container:
+		return "Toggle orientation, border and rounding below."
+	case .Card:
+		return "Toggle the title and rounding below."
+	case .Group_Box:
+		return "Tick the options inside the box."
+	case .Grid:
+		return "Press a tile. Switch between 2 and 3 columns below."
+	case .Tabs:
+		return "Switch tabs. Disabled below."
+	case .Split_Pane:
+		return "Drag the divider. Toggle orientation below."
+	case .Icon_Button:
+		return "Press it. Pick icon, kind, pressed and rounding below."
+	case .Image:
+		return "Change fit, rounding and border below."
 	}
 	return ""
 }
@@ -250,7 +266,7 @@ build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
 
 build_nav :: proc(s: ^State) {
 	// Single-column sidebar: one scroll viewport holds all
-	// nineteen entries (~24px each) and scrolls cleanly
+	// twenty-seven entries (~24px each) and scrolls cleanly
 	// when the list exceeds the window height. The trailing
 	// 12px spacer reserves the scrollbar lane
 	// (theme.scrollbar_w) so button labels never run under
@@ -342,6 +358,22 @@ build_specimen :: proc(s: ^State) {
 		specimen_tooltip(s)
 	case .Button_Group:
 		specimen_button_group(s)
+	case .Container:
+		specimen_container(s)
+	case .Card:
+		specimen_card(s)
+	case .Group_Box:
+		specimen_group_box(s)
+	case .Grid:
+		specimen_grid(s)
+	case .Tabs:
+		specimen_tabs(s)
+	case .Split_Pane:
+		specimen_split_pane(s)
+	case .Icon_Button:
+		specimen_icon_button(s)
+	case .Image:
+		specimen_image(s)
 	}
 }
 
@@ -513,6 +545,22 @@ build_props :: proc(s: ^State) {
 		props_tooltip(s)
 	case .Button_Group:
 		props_button_group(s)
+	case .Container:
+		props_container(s)
+	case .Card:
+		props_card(s)
+	case .Group_Box:
+		props_group_box(s)
+	case .Grid:
+		props_grid(s)
+	case .Tabs:
+		props_tabs(s)
+	case .Split_Pane:
+		props_split_pane(s)
+	case .Icon_Button:
+		props_icon_button(s)
+	case .Image:
+		props_image(s)
 	}
 	w_close(s)
 }

@@ -24,7 +24,8 @@ just playground --list         # component names
 Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
-`button-group`. An unknown
+`button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
+`split-pane`, `icon-button` and `image`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -47,8 +48,19 @@ independent of the window host.
 
 - `just playground button` has a **Rounded** selector in Properties: Default (theme radius), Full (pill) or Custom with per-corner TL/TR/BR/BL steppers in px. `just playground button-group` shows Left/Center/Right (Top/Middle/Bottom when Vertical) grouped buttons with one selected segment, plus Horizontal/Vertical, Rounded (Default/Full/Custom + corners) and Disabled controls.
 - `just playground toggle` flips a switch and reports On/Off; `radio` picks one of three options; `slider` drags or takes arrow keys (enable Step 10 in Properties for snapped values); `separator` shows horizontal/vertical rules around a resizable spacer.
-- `just playground context-menu` opens a right-aligned-shortcut menu via its **Open menu** button (keyboard accessible) or a right-button press inside the specimen area at the inspector level. Note the difference: the Linux host currently drops non-left buttons before queueing them (only `BUTTON_LEFT` is in the host protocol), so live right-clicks do not reach the inspector today and the trigger button is the way to open the menu in a real window. Tests send button 3 directly to the inspector, bypassing the host.
+- `just playground context-menu` opens a right-aligned-shortcut menu via its **Open menu** button (keyboard accessible) or a right-button press inside the specimen area. The Linux host forwards right-button presses (fixed in T14), so a live right-click opens the menu at the press point; the trigger button remains the keyboard-accessible path. Tests also send button 3 directly to the inspector.
 - `just playground tooltip` arms a hint on hover or focus of its button and shows the current side/delay behaviour in Properties. The default hover delay is 250ms. Each `draw` arms/ticks from the last committed hover/focus state (using a monotonic `core:time` clock, or a hand-advanced clock in tests); between frames the launcher queries `inspector.next_wake_ms` and blocks in `host.next_timeout` with that one-shot timeout (`-1`, indefinitely, when nothing is armed), so a stationary pointer promotes the tooltip at its deadline via a host `Timer` event and `inspector.tick_timers` — no extra mouse move and no polling.
+
+## Containers, tabs, split, icon-button and image
+
+- `just playground container` holds a label and button in a `ui.container` with Horizontal, Bordered and Rounded (Default/Full/Custom) controls.
+- `just playground card` shows a `ui.card` with an optional title, Rounded selector and a Save action button.
+- `just playground group-box` shows `Download options` checkboxes (Auto-resume, Verify checksums) inside a labelled `ui.group_box`.
+- `just playground grid` shows six tiles in a `ui.grid` with a Cols 2/3 selector.
+- `just playground tabs` switches General/Network/Limits content in `ui.tabs` (click a segment or use arrow keys) with a Disabled toggle.
+- `just playground split-pane` shows two labelled panes in `ui.split_pane`: drag the divider (or focus it and use arrow keys) and watch the ratio readout, or toggle Vertical.
+- `just playground icon-button` presses a `ui.icon_button` picker icon (Search/Settings/Trash/Pin/Play) with Kind, Pressed, Disabled and Rounded controls.
+- `just playground image` renders a procedural 96x64 test image (gradient, checker, disc and frame generated in a fixed array on inspector state, no asset file) through `ui.image`, with Fit (Contain/Cover/Fill/None), Rounded, Bordered and Empty placeholder controls.
 
 ## Window options
 

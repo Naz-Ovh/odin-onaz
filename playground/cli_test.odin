@@ -105,7 +105,7 @@ test_window_options :: proc(t: ^testing.T) {
 
 @(test)
 test_button_group_component :: proc(t: ^testing.T) {
-	testing.expect(t, inspector.COMPONENT_COUNT == 19, "19 playground components")
+	testing.expect(t, inspector.COMPONENT_COUNT == 27, "27 playground components")
 	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
 	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
 	opts, err, _ := parse_args([]string{"button-group"})
@@ -117,4 +117,23 @@ test_button_group_component :: proc(t: ^testing.T) {
 	testing.expect(t, serr == .None && snap.component == "button-group" && snap.want_snapshot, "button-group with snapshot flag")
 	comp, ok := inspector.component_from_name("button-group")
 	testing.expect(t, ok && comp == .Button_Group, "button-group maps to Button_Group")
+}
+
+@(test)
+test_wave2_components :: proc(t: ^testing.T) {
+	new_names := [8]string{"container", "card", "group-box", "grid", "tabs", "split-pane", "icon-button", "image"}
+	for name in new_names {
+		testing.expect(t, strings.contains(HELP_TEXT, name), "help lists wave-2 component")
+		opts, err, _ := parse_args([]string{name})
+		testing.expect(t, err == .None && opts.component == name, "wave-2 component parses")
+		flagged, ferr, _ := parse_args([]string{name, "--titlebar", "native", "--fixed-size"})
+		testing.expect(t, ferr == .None && flagged.component == name, "wave-2 component with flags")
+		testing.expect(t, flagged.window.titlebar == .Native && !flagged.window.resizable, "flags land with wave-2 component")
+		snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", name})
+		testing.expect(t, serr == .None && snap.component == name && snap.want_snapshot, "wave-2 component with snapshot flag")
+	}
+	comp, ok := inspector.component_from_name("container")
+	testing.expect(t, ok && comp == .Container, "container maps to Container")
+	comp2, ok2 := inspector.component_from_name("icon-button")
+	testing.expect(t, ok2 && comp2 == .Icon_Button, "icon-button maps to Icon_Button")
 }

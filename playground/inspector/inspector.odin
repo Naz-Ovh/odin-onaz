@@ -32,9 +32,17 @@ Component :: enum {
 	Context_Menu,
 	Tooltip,
 	Button_Group,
+	Container,
+	Card,
+	Group_Box,
+	Grid,
+	Tabs,
+	Split_Pane,
+	Icon_Button,
+	Image,
 }
 
-COMPONENT_COUNT :: 19
+COMPONENT_COUNT :: 27
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -46,6 +54,8 @@ component_names := [COMPONENT_COUNT]string{
 	"label", "scroll", "row", "column", "dropdown", "select",
 	"popover", "popup", "toggle", "radio", "slider", "separator",
 	"context-menu", "tooltip", "button-group",
+	"container", "card", "group-box", "grid", "tabs", "split-pane",
+	"icon-button", "image",
 }
 
 component_titles := [COMPONENT_COUNT]string{
@@ -53,13 +63,16 @@ component_titles := [COMPONENT_COUNT]string{
 	"Label", "Scroll", "Row", "Column", "Dropdown", "Select",
 	"Popover", "Popup", "Toggle", "Radio", "Slider", "Separator",
 	"Context-menu", "Tooltip", "Button group",
+	"Container", "Card", "Group box", "Grid", "Tabs", "Split pane",
+	"Icon button", "Image",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
 	"nav-0", "nav-1", "nav-2", "nav-3",
 	"nav-4", "nav-5", "nav-6", "nav-7", "nav-8", "nav-9",
 	"nav-10", "nav-11", "nav-12", "nav-13", "nav-14", "nav-15",
-	"nav-16", "nav-17", "nav-18",
+	"nav-16", "nav-17", "nav-18", "nav-19", "nav-20", "nav-21",
+	"nav-22", "nav-23", "nav-24", "nav-25", "nav-26",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -145,6 +158,44 @@ Pending :: struct {
 	grp_corners:          canvas.Corner_Radii,
 	grp_sel_set:          bool,
 	grp_sel:              int,
+	w2_cont_h_set: bool,
+	w2_cont_horizontal: bool,
+	w2_cont_bordered_set: bool,
+	w2_cont_bordered: bool,
+	w2_cont_rounding_set: bool,
+	w2_cont_rounding: ui.Button_Rounding,
+	w2_card_title_set: bool,
+	w2_card_title: bool,
+	w2_card_rounding_set: bool,
+	w2_card_rounding: ui.Button_Rounding,
+	w2_gb_resume_set: bool,
+	w2_gb_resume: bool,
+	w2_gb_verify_set: bool,
+	w2_gb_verify: bool,
+	w2_grid_cols_set: bool,
+	w2_grid_cols: int,
+	w2_tabs_active_set: bool,
+	w2_tabs_active: int,
+	w2_split_ratio_set: bool,
+	w2_split_ratio: f32,
+	w2_split_vertical_set: bool,
+	w2_split_vertical: bool,
+	w2_icon_idx_set: bool,
+	w2_icon_idx: int,
+	w2_icon_kind_set: bool,
+	w2_icon_kind: ui.Button_Kind,
+	w2_icon_pressed_set: bool,
+	w2_icon_pressed: bool,
+	w2_icon_rounding_set: bool,
+	w2_icon_rounding: ui.Button_Rounding,
+	w2_img_fit_set: bool,
+	w2_img_fit: ui.Image_Fit,
+	w2_img_rounding_set: bool,
+	w2_img_rounding: ui.Button_Rounding,
+	w2_img_bordered_set: bool,
+	w2_img_bordered: bool,
+	w2_img_empty_set: bool,
+	w2_img_empty: bool,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -246,6 +297,29 @@ State :: struct {
 	tt_now_ms:       u64,
 	tt_clock_set:    bool,
 
+	w2_cont_horizontal: bool,
+	w2_cont_bordered: bool,
+	w2_cont_rounding: ui.Button_Rounding,
+	w2_card_title: bool,
+	w2_card_rounding: ui.Button_Rounding,
+	w2_gb_resume: bool,
+	w2_gb_verify: bool,
+	w2_grid_cols: int,
+	w2_tabs_active: int,
+	w2_tabs_disabled: bool,
+	w2_split_ratio: f32,
+	w2_split_vertical: bool,
+	w2_icon_idx: int,
+	w2_icon_kind: ui.Button_Kind,
+	w2_icon_pressed: bool,
+	w2_icon_disabled: bool,
+	w2_icon_rounding: ui.Button_Rounding,
+	w2_img_fit: ui.Image_Fit,
+	w2_img_rounding: ui.Button_Rounding,
+	w2_img_bordered: bool,
+	w2_img_empty: bool,
+	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
+
 	event_buf: [EVENT_MAX]u8,
 	event_len: int,
 	pend:      Pending,
@@ -273,54 +347,6 @@ component_from_name :: proc(name: string) -> (Component, bool) {
 buf_string :: proc(buf: []u8, len_: int) -> string {
 	n := clamp(len_, 0, len(buf))
 	return string(buf[:n])
-}
-
-// utf8_prefix_len returns the largest byte count <= max_bytes
-// that ends on a rune boundary in s, so fixed-buffer truncation
-// never splits a multi-byte rune. An invalid byte counts as one
-// byte (progress is guaranteed); all inspector text is valid
-// UTF-8, for which the result is always a whole-rune prefix.
-utf8_prefix_len :: proc(s: string, max_bytes: int) -> int {
-	if max_bytes <= 0 {
-		return 0
-	}
-	limit := min(max_bytes, len(s))
-	n := 0
-	for n < limit {
-		size := utf8_rune_size(s, n)
-		if n + size > limit {
-			break
-		}
-		n += size
-	}
-	return n
-}
-
-utf8_rune_size :: proc(s: string, off: int) -> int {
-	b := s[off]
-	if b < 0x80 {
-		return 1
-	}
-	size: int = 0
-	switch {
-	case b >= 0xc2 && b <= 0xdf:
-		size = 2
-	case b >= 0xe0 && b <= 0xef:
-		size = 3
-	case b >= 0xf0 && b <= 0xf4:
-		size = 4
-	case:
-		return 1
-	}
-	if off + size > len(s) {
-		return 1
-	}
-	for i := 1; i < size; i += 1 {
-		if s[off + i] < 0x80 || s[off + i] > 0xbf {
-			return 1
-		}
-	}
-	return size
 }
 
 // set_buf copies src into dst truncated at a rune boundary and
@@ -368,6 +394,8 @@ reset_specimens :: proc(s: ^State) {
 	s.popup_confirm_len = set_buf(s.popup_confirm[:], "Clear")
 	s.popup_disabled = false
 	reset_controls_specimens(s)
+	reset_containers_specimens(s)
+	reset_wave2_specimens(s)
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -613,7 +641,11 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.ctx_disabled = p.disabled
 		case .Button_Group:
 			s.grp_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Tooltip:
+		case .Tabs:
+			s.w2_tabs_disabled = p.disabled
+		case .Icon_Button:
+			s.w2_icon_disabled = p.disabled
+		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image:
 		}
 		again = true
 	}
@@ -733,6 +765,12 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_button_pending(s, p) {
+		again = true
+	}
+	if apply_containers_pending(s, p) {
+		again = true
+	}
+	if apply_wave2_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

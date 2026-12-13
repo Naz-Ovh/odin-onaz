@@ -4,10 +4,10 @@ Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
 row, and a fixed bottom Event/status strip. The nav is a
 single-column `ui.scroll_area` in a fixed 148px sidebar row
-(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-18`
+(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-26`
 in order; selected Primary, others Ghost; a trailing spacer
 reserves the 12px scrollbar lane), scrolling cleanly when
-the nineteen entries exceed the window height. The
+the twenty-seven entries exceed the window height. The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -32,7 +32,7 @@ Step 10 snapping, integer readout), `separator` (horizontal and vertical
 rules around a spacer whose size is 4-32px), `context-menu` (rich menu
 items with shortcuts, a separator row and a disabled row; last action
 readout) and `tooltip` (hover/focus hint with selectable side and an
-Instant mode; Visible/Armed/Hidden readout) and `button-group` (Left/Center/Right selection, Horizontal/Vertical, Rounded and Disabled). The four floating examples
+Instant mode; Visible/Armed/Hidden readout) and `button-group` (Left/Center/Right selection, Horizontal/Vertical, Rounded and Disabled), plus the wave-2 specimens in `containers_specimens.odin`/`wave2_specimens.odin`: `container` (Horizontal/Bordered/Rounded around a label and button), `card` (optional title, Rounded, action button), `group-box` (`Download options` checkboxes), `grid` (six tiles, Cols 2/3), `tabs` (General/Network/Limits with Disabled), `split-pane` (two labelled panes, live ratio, Horizontal/Vertical), `icon-button` (icon picker Search/Settings/Trash/Pin/Play, Kind/Pressed/Disabled/Rounded) and `image` (procedural 96x64 `[WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32` array on State; Fit/Rounded/Bordered/Empty placeholder). The four floating examples
 use [onaz:ui/overlay](../../ui/overlay/README.md): `dropdown` reports actions,
 `select` keeps a value, `popover` has editable body text and `popup`
 has an editable confirmation label. While a panel is open, it owns
@@ -71,10 +71,12 @@ for again {
 }
 ```
 
-- `valid_component(name)` accepts exactly the 19 names `button`,
+- `valid_component(name)` accepts exactly the 27 names `button`,
   `checkbox`, `text-field`, `progress`, `label`, `scroll`, `row`,
   `column`, `dropdown`, `select`, `popover`, `popup`, `toggle`,
-  `radio`, `slider`, `separator`, `context-menu`, `tooltip`, `button-group`.
+  `radio`, `slider`, `separator`, `context-menu`, `tooltip`, `button-group`,
+  `container`, `card`, `group-box`, `grid`, `tabs`, `split-pane`,
+  `icon-button`, `image`.
 - `input` returns false only for an uninitialised State or while a
   painted frame still awaits `ack`. Ack before the next input/draw.
 - `draw` handles `frame_begin`/`frame_end` internally and forces
@@ -107,10 +109,10 @@ for again {
   (`ui.Pointer_Down` button 3) inside `spec-context-area` while the
   menu is closed opens it anchored at the press point; the menu item
   slice is a package-level static array retained by reference per
-  the overlay contract. Difference to note: the current Linux host
-  drops non-left buttons before queueing, so live right-clicks never
-  reach the inspector today — the button is the live path, and tests
-  exercise button 3 at the inspector level.
+  the overlay contract. The Linux host forwards right-button presses (fixed in T14), so live
+  right-clicks reach the inspector and open the menu at the press point;
+  the trigger button remains the keyboard-accessible path, and tests
+  also exercise button 3 at the inspector level.
 - Tooltip: zero-polling one-shot wake. Before each `frame_begin`,
   `draw` arms/ticks the tooltip from the last committed hover/focus
   of the trigger using `tooltip_now_ms` (monotonic `core:time` ms;
@@ -149,4 +151,8 @@ plus the toggle/radio/slider/separator/context-menu/tooltip
 specimens (committed-open context menu via button and button-3
 press, anchored panel bounds, delayed/instant/focus tooltips on
 a hand-advanced clock, side placement, disabled gating and
-header reset) and the single-column scroll nav (wheel brings nav-17 into view) at 640x420.
+header reset) and the single-column scroll nav (wheel brings nav-17 into view) at 640x420. The wave-2 specimens (`containers_specimens.odin`, `wave2_specimens.odin`,
+  `wave2_specimens_test.odin`) are covered the same way: committed props,
+  tab/split keyboard and divider interaction, icon/image state, the
+  generated 96x64 pixels, placeholder painting and reset, within the
+  27-entry nav switch test.

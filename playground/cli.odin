@@ -156,6 +156,8 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  toggle  radio     slider      separator\n" +
 	"  context-menu tooltip\n" +
 	"  button-group\n" +
+	"  container card group-box grid\n" +
+	"  tabs split-pane icon-button image\n" +
 	"\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +

@@ -238,9 +238,10 @@ on_context_menu_closed :: proc(s: ^State, res: overlay.Result) {
 // try_context_menu_right_click opens the menu at a right-button
 // press (button 3; the ui core treats only button 1 as primary)
 // inside the specimen area, anchored at the press point. The
-// Linux host currently drops non-left buttons before queueing,
-// so live users use the trigger button; this path is exercised
-// at the inspector level by tests sending button 3 directly.
+// Linux host forwards right-button presses (fixed in T14), so
+// live users reach this path with a right-click; the trigger
+// button remains the keyboard-accessible alternative, and tests
+// also send button 3 directly at the inspector level.
 try_context_menu_right_click :: proc(s: ^State, pd: ui.Pointer_Down) -> bool {
 	if s.comp != .Context_Menu || pd.button != 3 || overlay.is_open(&s.ov) || s.ctx_disabled {
 		return false
