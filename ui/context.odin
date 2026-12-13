@@ -58,6 +58,8 @@ Kind :: enum {
 	Stack,
 	List,
 	Table,
+	Spinner,
+	File_Picker,
 }
 
 // Align is cross-axis placement inside a row/column.

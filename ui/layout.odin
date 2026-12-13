@@ -127,13 +127,28 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		return measure_scroll(ctx, n, idx)
 	case .Label:
 		return leaf_sizes(ctx, n, n.s_text, false, true)
+	case .Spinner:
+		return measure_spinner_node(ctx, n)
+	case .File_Picker:
+		return measure_file_picker(ctx, n)
 	case .Button:
 		// Enabled primary buttons paint bold, so measure bold
 		// too (disabled primary paints neutral non-bold); the
 		// nominal control height is 24 logical px (scaled), but
 		// never below the real font line plus vertical insets.
-		if err := leaf_sizes(ctx, n, n.s_text, n.s_primary && !n.s_disabled, false); err != nil {
+		// A loading button sizes for its loading label plus the
+		// animation slot at its left.
+		btn_text := n.s_text
+		if n.s_value && len(n.s_ph) > 0 {
+			btn_text = n.s_ph
+		}
+		if err := leaf_sizes(ctx, n, btn_text, n.s_primary && !n.s_disabled, false); err != nil {
 			return err
+		}
+		if n.s_value {
+			extra := sat_add(scale_px(ctx, 20), scale_px(ctx, ctx.theme.gap))
+			n.pref_w = max(0, sat_add(n.pref_w, extra))
+			n.min_w = n.pref_w
 		}
 		nominal_h(ctx, n)
 		return nil
@@ -310,7 +325,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker:
 	}
 }
 

@@ -21,11 +21,11 @@ Cursor_Kind :: enum {
 // scroll areas and their thumbs) the default arrow.
 cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 	switch kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table:
+	case .Button, .Checkbox, .Toggle, .Radio, .Slider, .Tabs, .Icon_Button, .List, .Table, .File_Picker:
 		return .Pointer
 	case .Text_Field:
 		return .Text
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Spinner:
 		return .Default
 	}
 	return .Default
@@ -40,6 +40,9 @@ cursor_for_kind :: proc(kind: Kind) -> Cursor_Kind {
 // child that cannot hit) is Default, never resize.
 cursor_for_node :: proc(ctx: ^Context, idx: i32, x: i32, y: i32, captured: bool) -> Cursor_Kind {
 	n := &ctx.nodes[idx]
+	if n.kind == .Button && n.c_value {
+		return .Default // loading buttons are not clickable
+	}
 	if n.kind == .Split_Pane {
 		if captured || rect_contains(split_divider_rect(ctx, n), x, y) {
 			return .Row_Resize if n.c_vertical else .Col_Resize

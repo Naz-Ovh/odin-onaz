@@ -72,6 +72,20 @@ Window_Focus :: struct {
 // Cancel reports a lost grab/leave from the host.
 Cancel :: struct {}
 
+// Drop_Hover reports a host drag hovering at device px.
+Drop_Hover :: struct {
+	x, y: i32,
+}
+
+// Drop_Leave reports the host drag leaving the surface.
+Drop_Leave :: struct {}
+
+// File_Drop delivers a dropped file path at device px.
+File_Drop :: struct {
+	x, y: i32,
+	path: string,
+}
+
 // Event is one portable input batch entry.
 Event :: union {
 	Pointer_Move,
@@ -82,6 +96,9 @@ Event :: union {
 	Text_Input,
 	Window_Focus,
 	Cancel,
+	Drop_Hover,
+	Drop_Leave,
+	File_Drop,
 }
 
 // dispatch applies one event to committed state. Returns whether
@@ -114,6 +131,12 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 	case Cancel:
 		on_cancel(ctx)
 		return true, nil
+	case Drop_Hover:
+		return on_drop_hover(ctx, e), nil
+	case Drop_Leave:
+		return on_drop_leave(ctx), nil
+	case File_Drop:
+		return on_file_drop(ctx, e), nil
 	}
 	return false, nil
 }
@@ -270,6 +293,9 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		add_damage(ctx, n.c_rect)
 		return true
 	case .Button, .Checkbox, .Toggle, .Radio:
+		if n.kind == .Button && n.c_value {
+			return true // loading: swallow the press, never activate
+		}
 		start_capture(ctx, hit, false)
 		n.pressed = true
 		add_damage(ctx, n.c_rect)
@@ -283,6 +309,11 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	case .Text_Field:
 		n.caret = caret_from_x(ctx, n, e.x)
 		n.anchor = n.caret
+		start_capture(ctx, hit, false)
+		n.pressed = true
+		add_damage(ctx, n.c_rect)
+		return true
+	case .File_Picker:
 		start_capture(ctx, hit, false)
 		n.pressed = true
 		add_damage(ctx, n.c_rect)
@@ -308,7 +339,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner:
 		set_focus(ctx, -1)
 		return false
 	}
@@ -321,8 +352,15 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 	if had && node_ok(ctx, ctx.capture_idx, ctx.capture_gen) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		hit := hit_test(ctx, 0, e.x, e.y)
+		if cap.kind == .File_Picker && hit == ctx.capture_idx {
+			if len(cap.c_text) > 0 && rect_contains(fp_clear_rect(ctx, cap), e.x, e.y) {
+				cap.pending_text = true // picker: clear strip
+			} else {
+				cap.pending_act = true // picker: browse elsewhere
+			}
+		}
 		if !ctx.cap_thumb && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
-		   hit == ctx.capture_idx {
+		   hit == ctx.capture_idx && !(cap.kind == .Button && cap.c_value) {
 			cap.pending_act = true
 		}
 		cap.pressed = false
@@ -434,6 +472,14 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return tabs_key(ctx, n, e)
 		}
 		if e.down && n.kind == .List {
+			n.pending_act = true
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		if e.down && n.kind == .Button && n.c_value {
+			return true // loading: Enter/Space cannot submit
+		}
+		if e.down && n.kind == .File_Picker {
 			n.pending_act = true
 			add_damage(ctx, n.c_rect)
 			return true

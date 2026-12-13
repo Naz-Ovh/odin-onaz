@@ -14,14 +14,18 @@ Label_Opts :: struct {
 }
 
 Button_Opts :: struct {
-	kind:     Button_Kind,
-	rounding: Button_Rounding,
-	corners:  canvas.Corner_Radii, // logical px; used when rounding == .Custom
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
+	kind:          Button_Kind,
+	rounding:      Button_Rounding,
+	corners:       canvas.Corner_Radii, // logical px; used when rounding == .Custom
+	disabled:      bool,
+	hidden:        bool,
+	name:          string,
+	grow:          i32,
+	align:         Align,
+	loading:       bool,
+	loading_kind:  Loading_Kind,
+	loading_label: string,
+	loading_phase: f32,
 }
 
 Checkbox_Opts :: struct {
@@ -143,7 +147,30 @@ button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -
 	}
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
-	clicked := n.pending_act && !opts.disabled && !opts.hidden
+	// Loading state rides kind-scoped fields (see
+	// loading_picker.odin): c_value/c_cols/c_phase/c_ph.
+	lph := prog_phase_wrap(opts.loading_phase)
+	if opts.loading != n.c_value || i32(opts.loading_kind) != n.c_cols || lph != n.c_phase {
+		n.prop_changed = true
+	}
+	n.s_value = opts.loading
+	n.s_cols = i32(opts.loading_kind)
+	n.s_phase = lph
+	n.s_ph = ""
+	if len(opts.loading_label) == 0 && len(n.c_ph) > 0 {
+		n.prop_changed = true
+	}
+	if len(opts.loading_label) > 0 {
+		packed_ll, llerr := pack_string(ctx, opts.loading_label)
+		if llerr != nil {
+			return false, latch(ctx, llerr)
+		}
+		if packed_ll != n.c_ph {
+			n.prop_changed = true
+		}
+		n.s_ph = packed_ll
+	}
+	clicked := n.pending_act && !opts.disabled && !opts.hidden && !opts.loading
 	return clicked, nil
 }
 

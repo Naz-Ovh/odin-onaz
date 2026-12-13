@@ -242,7 +242,7 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
 		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button {
 			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
-		} else if n.kind == .Text_Field {
+		} else if n.kind == .Text_Field || n.kind == .File_Picker {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else {
 			canvas.fill_rect(c, rect, bg)
@@ -353,7 +353,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image, .Center, .Stack:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image, .Center, .Stack, .Spinner:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -404,7 +404,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return ctx.theme.surface
 	case .Icon_Button:
 		return icon_button_bg(ctx, n)
-	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area, .List, .Table:
+	case .Checkbox, .Text_Field, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg
@@ -456,6 +456,11 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Image:
 		paint_image(ctx, n)
 		return nil
+	case .Spinner:
+		paint_spinner(ctx, n)
+		return nil
+	case .File_Picker:
+		return paint_file_picker(ctx, n)
 	case .List, .Table:
 		return paint_list_table(ctx, idx)
 	}
@@ -534,7 +539,7 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	// measure already sized it non-bold (bold only when enabled
 	// primary, see layout). Keep paint bold only then.
 	bold := n.c_primary && !n.c_disabled
-	return paint_text_node(ctx, n, n.c_text, bold, color)
+	return paint_button_content(ctx, n, bold, color)
 }
 
 paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
