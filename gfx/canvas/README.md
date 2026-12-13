@@ -166,6 +166,15 @@ its signature and delegates with round joins/caps.
 - Zero-length subpaths draw a dot with round/square caps
   (nothing for butt). Solid closed paths stroke as two
   opposite-winding loops (ring with the centre unfilled).
+- Repeated points are zero-length segments and are merged
+  before the joins are computed, so a closed contour whose
+  final point repeats the first (`M a ... L a Z`, common in
+  SVG output) and a repeated interior point stroke exactly like
+  the same path without the duplicate, seam joins included.
+  A solid closed contour with fewer than three distinct
+  vertices has no loop and strokes as the single line between
+  its two distinct points (caps apply); a contour of identical
+  points follows the dot rule above.
 - The outline is streamed into the rasterizer (forward left
   side + end cap, reverse right side + start cap), never
   materialized, so stroking subpaths allocates nothing at any

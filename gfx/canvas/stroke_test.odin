@@ -178,6 +178,131 @@ test_stroke_closed_ring_and_dot :: proc(t: ^testing.T) {
 	testing.expect_value(t, stroke_alpha(p2, 32, 20, 16), u32(0))
 }
 
+@(private)
+stroke_render :: proc(points: [][2]f32, closed: bool, style: Stroke_Style, w, h: i32) -> []u32 {
+	c, pixels := stroke_test_canvas(w, h)
+	stroke_path_paint(&c, []Path_Subpath{{points = points, closed = closed}}, style, paint_solid(Color(0xffffffff)))
+	return pixels
+}
+
+// stroke_expect_same asserts two renders are byte-identical, naming
+// the first differing pixel.
+@(private)
+stroke_expect_same :: proc(t: ^testing.T, msg: string, want, got: []u32) {
+	testing.expect_value(t, len(got), len(want))
+	for i in 0 ..< min(len(want), len(got)) {
+		if got[i] != want[i] {
+			testing.expectf(t, false, "%s: pixel %d is %#08x, want %#08x", msg, i, got[i], want[i])
+			return
+		}
+	}
+}
+
+@(test)
+test_stroke_closed_duplicate_point_circle :: proc(t: ^testing.T) {
+	// A closed contour whose last point repeats the first (common
+	// SVG output: M a ... L a Z) must stroke pixel-identically to
+	// the same contour without the duplicate. The duplicate is a
+	// zero-length closing segment: joins are taken between real
+	// neighbouring segments, including at the seam.
+	CIRCLE_N :: 64
+	circle: [CIRCLE_N][2]f32
+	repeated: [CIRCLE_N + 1][2]f32
+	for i in 0 ..< CIRCLE_N {
+		angle := f32(math.TAU) * f32(i) / f32(CIRCLE_N)
+		circle[i] = {48 + 32 * math.cos(angle), 48 + 32 * math.sin(angle)}
+		repeated[i] = circle[i]
+	}
+	repeated[CIRCLE_N] = circle[0]
+	for join in ([2]Line_Join{.Miter, .Round}) {
+		style := stroke_style_make(7, join, .Butt)
+		stroke_expect_same(
+			t,
+			"circle with duplicated closing point",
+			stroke_render(circle[:], true, style, 96, 96),
+			stroke_render(repeated[:], true, style, 96, 96),
+		)
+	}
+}
+
+@(test)
+test_stroke_closed_duplicate_point_polygon :: proc(t: ^testing.T) {
+	// The 4-point square with a repeated closing point must match
+	// the plain square (this used to lose half its outline), and a
+	// repeated interior point must be merged the same way.
+	square := [][2]f32{{16, 16}, {80, 16}, {80, 80}, {16, 80}}
+	closing_dup := [][2]f32{{16, 16}, {80, 16}, {80, 80}, {16, 80}, {16, 16}}
+	interior_dup := [][2]f32{{16, 16}, {80, 16}, {80, 16}, {80, 80}, {16, 80}}
+	for join in ([2]Line_Join{.Miter, .Round}) {
+		style := stroke_style_make(7, join, .Butt)
+		plain := stroke_render(square, true, style, 96, 96)
+		stroke_expect_same(
+			t,
+			"square with duplicated closing point",
+			plain,
+			stroke_render(closing_dup, true, style, 96, 96),
+		)
+		stroke_expect_same(
+			t,
+			"square with repeated interior point",
+			plain,
+			stroke_render(interior_dup, true, style, 96, 96),
+		)
+	}
+}
+
+@(test)
+test_stroke_closed_duplicate_point_dash :: proc(t: ^testing.T) {
+	// Dashed closed contours walk arclength, and a zero-length
+	// closing segment adds no length: the seams must match too.
+	rect := [][2]f32{{16, 16}, {80, 16}, {80, 80}, {16, 80}}
+	repeated := [][2]f32{{16, 16}, {80, 16}, {80, 80}, {16, 80}, {16, 16}}
+	style := stroke_style_make(6, .Miter, .Butt)
+	style.dash = []f32{9, 5}
+	style.dash_offset = 3
+	stroke_expect_same(
+		t,
+		"dashed square with duplicated closing point",
+		stroke_render(rect, true, style, 96, 96),
+		stroke_render(repeated, true, style, 96, 96),
+	)
+}
+
+@(test)
+test_stroke_degenerate_repeated_points :: proc(t: ^testing.T) {
+	// A contour of repeated identical points is a zero-length
+	// subpath: no crash. By cap rule a butt cap draws nothing and
+	// round/square caps draw the zero-length dot, for open and
+	// closed contours alike.
+	same := [][2]f32{{48, 48}, {48, 48}, {48, 48}, {48, 48}}
+	for closed in ([2]bool{false, true}) {
+		butt := stroke_render(same, closed, stroke_style_make(8, .Miter, .Butt), 96, 96)
+		for alpha in butt {
+			testing.expect_value(t, alpha, u32(0))
+		}
+		round := stroke_render(same, closed, stroke_style_make(8, .Miter, .Round), 96, 96)
+		testing.expect_value(t, stroke_alpha(round, 96, 48, 48), u32(255))
+		testing.expect_value(t, stroke_alpha(round, 96, 54, 48), u32(0))
+		square := stroke_render(same, closed, stroke_style_make(8, .Miter, .Square), 96, 96)
+		testing.expect_value(t, stroke_alpha(square, 96, 51, 48), u32(255))
+		testing.expect_value(t, stroke_alpha(square, 96, 53, 48), u32(0))
+	}
+	// A closed contour with only two distinct vertices (a there and
+	// back line) has no loop to outline; it strokes as the single
+	// line between them, with caps.
+	line := [][2]f32{{16, 48}, {80, 48}}
+	back := [][2]f32{{16, 48}, {80, 48}, {16, 48}}
+	for cap in ([2]Line_Cap{.Butt, .Round}) {
+		style := stroke_style_make(8, .Round, cap)
+		stroke_expect_same(
+			t,
+			"collapsed closed contour strokes as a line",
+			stroke_render(line, false, style, 96, 96),
+			stroke_render(back, true, style, 96, 96),
+		)
+	}
+}
+
 @(test)
 test_stroke_builder :: proc(t: ^testing.T) {
 	c, pixels := stroke_test_canvas(32, 32)

@@ -335,45 +335,152 @@ stroke_outline_open_run :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, points:
 	stroke_emitter_close(em)
 }
 
+// ---- distinct-vertex helpers ----
+
+// stroke_vertex_kept reports whether vertex i takes part in the
+// outline. A point equal to its cyclic successor starts no
+// segment, so the last point of a run of equal points represents
+// the run. For a repeated closing point (M a ... L a Z) that is
+// index 0, which keeps the vertex order of the path identical to
+// the same path without the duplicate.
+@(private)
+stroke_vertex_kept :: proc(points: [][2]f32, i: int) -> bool {
+	n := len(points)
+	ni := i + 1
+	if ni >= n {
+		ni = 0
+	}
+	return points[i] != points[ni]
+}
+
+// stroke_vertex_distinct counts the surviving segments, i.e. the
+// vertices stroke_vertex_kept keeps.
+@(private)
+stroke_vertex_distinct :: proc(points: [][2]f32) -> int {
+	count := 0
+	for i in 0 ..< len(points) {
+		if stroke_vertex_kept(points, i) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// stroke_vertex_next returns the nearest vertex after i (cyclic)
+// whose point differs from points[i], or -1 when all are equal.
+@(private)
+stroke_vertex_next :: proc(points: [][2]f32, i: int) -> int {
+	n := len(points)
+	for k in 1 ..< n {
+		j := i + k
+		if j >= n {
+			j -= n
+		}
+		if points[j] != points[i] {
+			return j
+		}
+	}
+	return -1
+}
+
+// stroke_vertex_prev returns the nearest vertex before i (cyclic)
+// whose point differs from points[i], or -1 when all are equal.
+@(private)
+stroke_vertex_prev :: proc(points: [][2]f32, i: int) -> int {
+	n := len(points)
+	for k in 1 ..< n {
+		j := i - k
+		if j < 0 {
+			j += n
+		}
+		if points[j] != points[i] {
+			return j
+		}
+	}
+	return -1
+}
+
+// stroke_closed_vertex emits the join at vertex i between its
+// nearest distinct neighbours. reverse walks the loop the other
+// way, which swaps the incoming and outgoing directions.
+@(private)
+stroke_closed_vertex :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, points: [][2]f32, i: int, reverse: bool) {
+	pi := stroke_vertex_prev(points, i)
+	ni := stroke_vertex_next(points, i)
+	if pi < 0 || ni < 0 {
+		return
+	}
+	v := points[i]
+	d_in, d_out: [2]f32
+	if reverse {
+		d_in, _ = stroke_dir(points[ni], v)
+		d_out, _ = stroke_dir(v, points[pi])
+	} else {
+		d_in, _ = stroke_dir(points[pi], v)
+		d_out, _ = stroke_dir(v, points[ni])
+	}
+	if d_in == {} || d_out == {} {
+		return
+	}
+	buf: [24][2]f32
+	count := stroke_join_points(v, d_in, d_out, 1, norm.half, norm, &buf)
+	for j in 0 ..< count {
+		stroke_emitter_point(em, buf[j])
+	}
+}
+
 // stroke_outline_closed_loop outlines a solid closed path as
-// two opposite-winding loops (outer ring, inner hole).
+// two opposite-winding loops (outer ring, inner hole). Repeated
+// points (zero-length segments) are skipped and each join is
+// computed between the nearest distinct neighbours, so a
+// duplicated closing point yields exactly the outline of the
+// same path without it.
 @(private)
 stroke_outline_closed_loop :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, points: [][2]f32) {
 	n := len(points)
 	for i in 0 ..< n {
-		v := points[i]
-		prev_pt := points[(i - 1 + n) % n]
-		next_pt := points[(i + 1) % n]
-		d_in, _ := stroke_dir(prev_pt, v)
-		d_out, _ := stroke_dir(v, next_pt)
-		if d_in == {} || d_out == {} {
+		if !stroke_vertex_kept(points, i) {
 			continue
 		}
-		buf: [24][2]f32
-		count := stroke_join_points(v, d_in, d_out, 1, norm.half, norm, &buf)
-		for j in 0 ..< count {
-			stroke_emitter_point(em, buf[j])
-		}
+		stroke_closed_vertex(em, norm, points, i, false)
 	}
 	stroke_emitter_close(em)
 	// Reversed traversal: its perp side is the original
-	// opposite side, wound the other way.
-	for i in 0 ..< n {
-		v := points[(n - i) % n]
-		prev_pt := points[(n - (i - 1 + n) % n) % n]
-		next_pt := points[(n - ((i + 1) % n)) % n]
-		d_in, _ := stroke_dir(prev_pt, v)
-		d_out, _ := stroke_dir(v, next_pt)
-		if d_in == {} || d_out == {} {
+	// opposite side, wound the other way. The index order
+	// 0, n-1, ..., 1 keeps the streamed edges of a
+	// duplicate-free path bit-identical to the earlier walk.
+	for k in 0 ..< n {
+		i := (n - k) % n
+		if !stroke_vertex_kept(points, i) {
 			continue
 		}
-		buf: [24][2]f32
-		count := stroke_join_points(v, d_in, d_out, 1, norm.half, norm, &buf)
-		for j in 0 ..< count {
-			stroke_emitter_point(em, buf[j])
-		}
+		stroke_closed_vertex(em, norm, points, i, true)
 	}
 	stroke_emitter_close(em)
+}
+
+// stroke_outline_collapsed strokes a closed contour with fewer
+// than three distinct vertices (a line or a single point): there
+// is no loop to outline, so it draws the one segment between the
+// two distinct vertices with caps. A single distinct point is
+// handled as a dot before this runs.
+@(private)
+stroke_outline_collapsed :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, points: [][2]f32) {
+	for i in 0 ..< len(points) {
+		if !stroke_vertex_kept(points, i) {
+			continue
+		}
+		j := stroke_vertex_next(points, i)
+		if j < 0 {
+			return
+		}
+		_, length := stroke_dir(points[i], points[j])
+		if length <= 0 {
+			return
+		}
+		stroke_outline_open_run(em, norm, points, false, length, 0, length)
+		return
+	}
 }
 
 // stroke_outline_dot draws a zero-length subpath.
@@ -467,6 +574,10 @@ stroke_walk_subpath :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, sp: Path_Su
 		return
 	}
 	if closed && !norm.has_dash {
+		if stroke_vertex_distinct(sp.points) < 3 {
+			stroke_outline_collapsed(em, norm, sp.points)
+			return
+		}
 		stroke_outline_closed_loop(em, norm, sp.points)
 		return
 	}
