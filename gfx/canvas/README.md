@@ -44,6 +44,15 @@ cases of the per-corner procs (`corners_all`). Negative per-corner radii
 become 0; oversized radii scale down proportionally per edge (the CSS
 border-radius rule), so adjacent corners never overlap.
 
+The `shape.odin`/`corners.odin` strokes and circle/triangle fills
+visit only candidate bands (straight edge bands plus
+radius+width+1 corner boxes for rounded strokes; per-row capsule,
+circle and triangle-slice intervals for the shape fills) and
+evaluate the exact SDF only there, deciding the compositing
+state once per shape call. Output is pixel-identical to the
+previous full-rectangle scans (`stroke_band_test.odin` keeps
+copies of those scans as references); interior pixels are skipped.
+
 ## Transforms (C1)
 
 `transform.odin`: `Affine{a, b, c, d, e, f}` maps `(x, y)` to
