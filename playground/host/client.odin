@@ -182,10 +182,10 @@ process_batch :: proc(h: ^Host, batch: []plat.Event) -> bool {
 			_ = queue_push_input(h, ui.Window_Focus{gained = e.gained})
 		case plat.Close_Request:
 			_ = queue_push(h, Event{kind = .Quit})
-		case plat.Ime_Preedit, plat.Ime_Commit, plat.File_Drop, plat.Clipboard_Data, plat.Wake:
+		case plat.Ime_Preedit, plat.Ime_Commit, plat.File_Drop, plat.Clipboard_Data, plat.Wake, plat.External_Ready:
 			// Not produced by the A2 backend (IME/clipboard/drop
-			// are later tasks; Wake only matters to direct
-			// platform users) — nothing to forward.
+			// are later tasks; Wake and External_Ready only matter
+			// to direct platform users) — nothing to forward.
 		}
 	}
 	return true

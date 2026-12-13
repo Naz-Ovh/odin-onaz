@@ -27,6 +27,9 @@ win_clip_damage_rect :: proc "contextless" (r: Rect, pw, ph: i32) -> (Rect, bool
 
 @(private)
 destroy_dib :: proc "contextless" (w: ^Windows_Window) {
+	// No DIB, no painted frame: the next draw-in-place acquire
+	// reports full_redraw (draw_windows.odin).
+	w.dib_painted = false
 	if cast(rawptr)w.dib == nil {
 		w.dib_bits = nil
 		w.dib_w = 0

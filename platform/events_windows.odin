@@ -3,9 +3,10 @@ package platform
 import win "core:sys/windows"
 
 // wait_events/wake: MsgWaitForMultipleObjectsEx over the wake
-// event handle plus all queued input wakes immediately (0%
-// idle CPU; no polling). Woken, the loop drains the thread
-// queue with PeekMessage (translate + dispatch; the WndProc
+// event handle and the app's external handles plus all queued
+// input wakes immediately (0% idle CPU; no polling). Woken, the
+// loop drains the thread queue with PeekMessage (translate +
+// dispatch; the WndProc
 // queues contract events) and returns one batch. Texts and
 // File_Drop paths live in the backend scratch arena, reset at
 // the first wait that starts with an empty queue, so a batch
@@ -75,8 +76,12 @@ build_batch :: proc(b: ^Windows_Backend) -> []Event {
 
 // wait_events blocks in MsgWaitForMultipleObjectsEx until a
 // batch is ready or timeout_ms elapses (empty batch, nil
-// error). Unsupported before the first window_open, mirroring
-// Linux. A wait failure reports Os_Failed.
+// error). The object list is the wake event plus every
+// external_wait_register handle (external_windows.odin), so one
+// blocking call serves windows, wake and app objects together.
+// Unsupported before the first window_open or the first external
+// registration, mirroring Linux. A wait failure (including a
+// registered handle the app closed) reports Os_Failed.
 @(require_results)
 wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 	if err := check_platform(p); err != nil {
@@ -86,7 +91,10 @@ wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 	if b == nil {
 		return nil, Platform_Error.Bad_Input
 	}
-	if !b.ready {
+	// External waits alone can drive the loop before the first
+	// window exists (an IPC-only app), so readiness is
+	// "a window was opened or an object was registered".
+	if !b.ready && b.waits.count == 0 {
 		return nil, Platform_Error.Unsupported
 	}
 	if b.queue_count == 0 {
@@ -97,12 +105,8 @@ wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 	if has_deadline {
 		deadline = u64(GetTickCount64()) + u64(timeout_ms)
 	}
-	handles: [1]win.HANDLE
-	n_handles: win.DWORD = 0
-	if handle_is_valid(b.wake_event) {
-		handles[0] = b.wake_event
-		n_handles = 1
-	}
+	handles: [1 + EXT_MAX_WAITS]win.HANDLE
+	n_handles, wake_count := build_wait_handles(b, handles[:])
 	handle_ptr := raw_data(handles[:])
 	for {
 		_ = synthesize_frames(b)
@@ -132,9 +136,11 @@ wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 		if result == win.WAIT_TIMEOUT {
 			return b.batch[:0], nil
 		}
-		if result == win.WAIT_OBJECT_0 && n_handles > 0 {
-			_ = win.ResetEvent(b.wake_event)
-			queue_push_wake(b)
+		if result >= win.WAIT_OBJECT_0 && result < win.WAIT_OBJECT_0 + n_handles {
+			// One object (wake event or a registered external
+			// handle) is ready; the slot mapping is in
+			// external_windows.odin.
+			wait_object_event(b, int(result - win.WAIT_OBJECT_0), wake_count)
 		}
 		// WAIT_OBJECT_0 + n_handles: input available. Any result
 		// loops back to pump at the top.
@@ -154,7 +160,7 @@ wake :: proc(p: ^Platform) -> Error {
 	if b == nil {
 		return Platform_Error.Bad_Input
 	}
-	if !b.ready || !handle_is_valid(b.wake_event) {
+	if (!b.ready && b.waits.count == 0) || !handle_is_valid(b.wake_event) {
 		return Platform_Error.Unsupported
 	}
 	if win.SetEvent(b.wake_event) == false {

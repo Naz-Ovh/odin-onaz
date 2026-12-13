@@ -4,7 +4,8 @@ import "core:sys/linux"
 import "onaz:platform/linux/wayland"
 
 // wait_events/wake: one epoll over the display fd, the key-repeat
-// timerfd and the wake eventfd. wait_events blocks in epoll
+// timerfd, the wake eventfd and the app's external fds
+// (external_linux.odin). wait_events blocks in epoll
 // (0% idle CPU) until at least one event is queued, a frame is
 // deliverable, or the timeout expires (empty batch, nil error).
 // The returned batch and its strings live in per-platform scratch
@@ -94,6 +95,11 @@ queue_has_close :: proc(b: ^Linux_Backend) -> bool {
 // so the caller makes progress and nothing is lost.
 @(private, require_results)
 drain_read_events :: proc(b: ^Linux_Backend) -> (drained: bool, ok: bool) {
+	if !b.conn.open {
+		// A Platform with external waits but no window has no
+		// display connection yet: epoll still drives the wait.
+		return false, true
+	}
 	for {
 		ev, ev_ok, ee := wayland.next_event(&b.conn)
 		if ee != nil {
@@ -142,6 +148,10 @@ process_ready :: proc(b: ^Linux_Backend, ready: []linux.EPoll_Event, n: int) -> 
 	for i in 0 ..< n {
 		if ready[i].data.u64 >= TAG_CLIP_WRITE_BASE && ready[i].data.u64 < TAG_CLIP_WRITE_BASE + MAX_CLIP_WRITES {
 			_ = clip_write_ready(b, int(ready[i].data.u64 - TAG_CLIP_WRITE_BASE))
+			continue
+		}
+		if ready[i].data.u64 >= TAG_EXTERNAL_BASE && ready[i].data.u64 < TAG_EXTERNAL_BASE + EXT_MAX_WAITS {
+			external_ready(b, int(ready[i].data.u64 - TAG_EXTERNAL_BASE))
 			continue
 		}
 		switch ready[i].data.u64 {
@@ -248,6 +258,13 @@ build_batch :: proc(b: ^Linux_Backend) -> []Event {
 // A negative timeout blocks forever; 0 is a poll. The batch and
 // its texts stay valid until the next wait_events call on this
 // Platform. A fatal connection failure reports Os_Failed.
+//
+// The epoll set holds the display fd (once a window connected),
+// the repeat timerfd, the wake eventfd and every fd registered
+// with external_wait_register, so one blocked epoll_wait serves
+// windows, wake and app fds together; a ready app fd arrives as
+// External_Ready in the batch (external_linux.odin). Before any
+// of that exists the call reports Unsupported.
 @(require_results)
 wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 	if err := check_platform(p); err != nil {
@@ -257,7 +274,7 @@ wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error) {
 	if b == nil {
 		return nil, Platform_Error.Bad_Input
 	}
-	if !b.connected || !b.epoll_open {
+	if !b.epoll_open {
 		return nil, Platform_Error.Unsupported
 	}
 	b.scratch_used = 0

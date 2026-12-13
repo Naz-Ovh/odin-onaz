@@ -117,10 +117,15 @@ and its texts/paths stay valid until the next call), `wake(p)`
 `window_set_fullscreen`, `window_set_text_input` (A5/A6)),
 `window_start_move`/`window_start_resize` (press
 `Button_Serial`), `clipboard_get`/`clipboard_set` (bounded
-text, see the Linux mapping), and `window_open_popup(p,
+text, see the Linux mapping), `window_open_popup(p,
 parent, logical_w, logical_h, Popup_Options)` (A4: a popup
 surface returned as a normal `Window_Handle`, so present/
-info/close and input events work on it like a toplevel).
+info/close and input events work on it like a toplevel),
+`external_wait_register`/`external_wait_unregister` (PFD: app
+fd/HANDLE joining the one idle wait, see "External waits"
+below), and the draw-in-place present `window_acquire_draw`/
+`window_present_draw`/`window_cancel_draw` (PFD: draw into the
+window's own buffer, see "Draw-in-place present" below).
 
 Coordinates are physical pixels everywhere except the logical
 fields of `Configure`/`Scale_Changed`/`Window_Options`, which
@@ -144,17 +149,97 @@ in the consumer; `Pointer_Wheel` also carries `mods` and
 `precise` (A2 emits detents only: `precise=false`, 120 physical
 pixels per detent).
 
+### External waits (PFD)
+
+An app that must block on more than the window system (FDM's UI
+waits on its service IPC socket and the theme portal next to the
+compositor) registers the object once; `wait_events` then covers
+it with the same single blocking call, in the same batch, in
+arrival order.
+
+| proc | meaning |
+| --- | --- |
+| `external_wait_register(p, src: External_Handle, token: u64) -> (External_Wait_Id, Error)` | add one OS pollable; the token is echoed back |
+| `external_wait_unregister(p, id) -> Error` | forget it (never closes/resets the object); unknown id is `Bad_Input` |
+
+`External_Handle` is the object widened to `uintptr` (Linux fd,
+Windows `HANDLE`; 0 is `Bad_Input`), so the contract carries no
+OS type. Readiness arrives as the new `Event` variant
+`External_Ready{id, token}`; it carries no window. Semantics:
+
+- **Level-triggered**: the object stays ready until the app
+  drains it, so a partly-read socket wakes the next wait too.
+  Readiness coalesces per object within a batch (one event, like
+  `Wake`), and a full event queue drops it safely because the
+  OS re-reports it.
+- **No polling, no thread**: the object joins the backend's one
+  wait. On Linux that is the epoll instance whose fds open on
+  demand, so an app can register before its first
+  `window_open` and `wait_events` already blocks on it
+  (before any registration or window it still reports
+  `Unsupported`).
+- **Bounded and owned**: `EXT_MAX_WAITS` (16) per Platform; a
+  full table is `Limit_Reached`. One registration per object
+  (`Bad_Input` for a second one). The app closes the object,
+  not the platform.
+- **Errors are not swallowed**: a registered handle the app
+  closed makes the Windows wait fail with `Os_Failed`; on Linux
+  the kernel drops the dead fd from the epoll set.
+
+### Draw-in-place present (PFD)
+
+`window_present` copies the caller's frame into a pool buffer, so
+a window costs two full-size pixel buffers. The draw-in-place
+path removes the caller's copy: the app draws into the buffer the
+compositor will take, so a window costs one.
+
+| proc | meaning |
+| --- | --- |
+| `window_acquire_draw(p, h, opts := {}) -> (Draw_Buffer, Error)` | next presentable buffer (caller storage for stale rects in `opts.stale`); one in flight per window |
+| `window_present_draw(p, h, damage) -> Error` | attach/commit that buffer with `damage` (empty = whole surface), unioned with its stale rects |
+| `window_cancel_draw(p, h) -> Error` | give the buffer back unpresented (its slot becomes fully stale) |
+
+`Draw_Buffer` is `pixels` (premultiplied ARGB `[]u32`), `width`,
+`height`, `stride` (tight, `== width`) at the physical size of the
+latest `Configure`, plus the buffer-age report: `stale` lists the
+rects this buffer may differ from the compositor's last frame in
+(the damage of the presents since it was last drawn) and
+`full_redraw` means draw every pixel (never-drawn slot, a
+cancelled draw, or stale rects that did not fit `opts.stale` — a
+required redraw is never truncated). `window_present_draw`
+damages the app's `damage` union the stale rects, so a partial
+redraw never shows an older frame, and it copies nothing. A
+`full_redraw` acquire (or a window that never presented) damages
+the whole surface on present, so a full redraw is never shown
+partially.
+
+Buffer age is the existing per-slot stale tracking (PF2):
+`pool_stale_copy` reports a slot's stale rects, and a
+draw-in-place present records its damage as stale on every other
+slot and clears its own. A draw-in-place present also clears the
+copy path's caller-buffer identity, so mixing both APIs on one
+window stays correct (the next `window_present` fills in full).
+Acquiring blocks only while every pool slot is held, like
+`window_present`; the copy-in path is unchanged.
+
 ### Linux (Wayland) mapping
 
 - Connection/epoll/timerfd/eventfd are opened lazily by the
-  first `window_open` (up to 8 windows per Platform); before
-  that `wait_events`/`wake` return `Unsupported`.
+  first `window_open` or `external_wait_register` (up to 8
+  windows and 16 external waits per Platform); before that
+  `wait_events`/`wake` return `Unsupported`.
   `platform_init` never needs a compositor. The xdg app_id is
   `"onaz"`.
-- `wait_events` blocks in epoll(display + repeat timerfd + wake
-  eventfd): 0% idle CPU, `timeout_ms` expiry returns an empty
-  batch with nil error. Event slices and their strings live in
-  per-platform scratch storage reset at the next call.
+- `wait_events` blocks in epoll(display + repeat timerfd +
+  wake eventfd + every `external_wait_register` fd, tag
+  `TAG_EXTERNAL_BASE + slot`): 0% idle CPU, `timeout_ms`
+  expiry returns an empty batch with nil error. Event slices and
+  their strings live in per-platform scratch storage reset at
+  the next call. The epoll/timerfd/eventfd set opens on demand
+  (`ensure_epoll`), so registering an external fd works before
+  the first window; the display fd joins it when `window_open`
+  connects. External fds are level-triggered `EPOLLIN` and are
+  never read, made non-blocking or closed by the backend.
 - xdg configure + fractional scale -> `Configure` (logical size
   changed) / `Scale_Changed` (scale only), emitted only after
   the ack and the fresh shm pool exist; the ack is deferred
@@ -307,11 +392,15 @@ GetMessageTime, GetTickCount64, and the IMM32 composition procs).
   style WS_OVERLAPPEDWINDOW minus thick frame and maximize box
   when fixed or not resizable.
 - wait_events blocks in MsgWaitForMultipleObjectsEx over the wake
-  event handle plus QS_ALLINPUT (0% idle CPU), then drains the
-  thread queue (PeekMessageW + TranslateMessage +
-  DispatchMessageW); wake sets the event from any thread
-  (manual-reset, coalesced). Windows must be created and pumped
-  on one thread, as Win32 requires. Before the first window_open,
+  event handle, every `external_wait_register` HANDLE, plus
+  QS_ALLINPUT (0% idle CPU), then drains the thread queue
+  (PeekMessageW + TranslateMessage + DispatchMessageW); wake sets
+  the event from any thread (manual-reset, coalesced). A wait
+  result index maps back through `external_slot_for_index`
+  (external_wait.odin) to its registration, so wake and external
+  readiness are told apart without a second thread. Windows must
+  be created and pumped on one thread, as Win32 requires. Before
+  the first window_open or external registration,
   wait_events/wake return Unsupported, mirroring Linux.
 - platform_init sets per-monitor DPI awareness v2
   (SetProcessDpiAwarenessContext, best effort). WM_DPICHANGED
@@ -324,6 +413,10 @@ GetMessageTime, GetTickCount64, and the IMM32 composition procs).
   buffer into a per-window top-down 32-bpp DIB section and BitBlts
   each clipped rect (nil/empty or fully clipped damage presents
   the whole surface, as on Linux); WM_PAINT repaints the DIB.
+  Draw-in-place (PFD) hands out that DIB's bits instead, so a
+  present is only the BitBlts: no copy at all, and buffer age is
+  trivial (the DIB keeps its content, so `stale` is always empty
+  and `full_redraw` is set only right after the DIB is created).
   Buffers must match the latest Configure physical size
   (Bad_Buffer), before it Not_Configured.
 - Custom titlebars are frameless: WM_NCCALCSIZE returns 0 so the

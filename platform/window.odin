@@ -48,6 +48,7 @@ Platform_Error :: enum {
 	Bad_Scale,
 	Not_Configured,
 	Os_Failed,
+	Limit_Reached,
 }
 
 // Platform is the opaque per-instance backend state. The zero
@@ -384,6 +385,7 @@ Event :: union {
 	File_Drop,
 	Clipboard_Data,
 	Wake,
+	External_Ready,
 }
 
 Configure :: struct {
@@ -538,6 +540,17 @@ Clipboard_Data :: struct {
 // publish wired to wake): drain pending app work, then redraw
 // if needed. It carries no window.
 Wake :: struct {}
+
+// External_Ready reports that a registered external wait
+// (external_wait_register: an app fd on Linux, a HANDLE on
+// Windows) is readable/signalled. Drain the object; readiness is
+// level-triggered and coalesces to one event per object per
+// batch. id names the registration, token echoes what
+// external_wait_register was given. It carries no window.
+External_Ready :: struct {
+	id:    External_Wait_Id,
+	token: u64,
+}
 
 @(private, require_results)
 make_window_handle :: proc(generation: u32, slot: u32) -> Window_Handle {

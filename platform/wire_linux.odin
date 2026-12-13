@@ -129,6 +129,11 @@ BUTTON_MIDDLE :: 0x112
 TAG_DISPLAY :: 1
 TAG_REPEAT :: 2
 TAG_WAKE :: 3
+// TAG_EXTERNAL_BASE + slot: one app-registered fd each
+// (external_linux.odin). The block sits above the clipboard
+// write tags (TAG_CLIP_WRITE_BASE = 100) and is disjoint from
+// them because EXT_MAX_WAITS is far smaller than 100.
+TAG_EXTERNAL_BASE :: 200
 
 @(private, require_results)
 arg_uint :: proc(ev: ^wayland.Event) -> (u32, bool) {
@@ -339,40 +344,81 @@ connect_and_bind_globals :: proc(b: ^Linux_Backend) -> bool {
 	return true
 }
 
-// open_backend_fds creates the epoll instance, the key-repeat
-// timerfd and the wake eventfd, registers all three, and loads
-// xkb. Any failure leaves the partially opened fds for the
-// caller's connection teardown to close.
+// close_epoll_fds closes the epoll instance, the key-repeat
+// timerfd and the wake eventfd. It is the failure path of
+// ensure_epoll and part of connection teardown; app-registered
+// external fds are never closed here (they belong to the app).
+@(private)
+close_epoll_fds :: proc(b: ^Linux_Backend) {
+	if b.timer_open {
+		_ = linux.close(b.timer)
+		b.timer_open = false
+	}
+	if b.wake_open {
+		_ = linux.close(b.wake_fd)
+		b.wake_open = false
+	}
+	if b.epoll_open {
+		_ = linux.close(b.epoll_fd)
+		b.epoll_open = false
+	}
+}
+
+// ensure_epoll creates the epoll instance, the key-repeat
+// timerfd and the wake eventfd, and registers the two internal
+// fds. It needs no Wayland connection, so an app can register an
+// external wait (external_wait_register) and block in one wait
+// before it opens its first window. Any failure closes what it
+// opened and leaves epoll_open false.
 @(private, require_results)
-open_backend_fds :: proc(b: ^Linux_Backend) -> bool {
+ensure_epoll :: proc(b: ^Linux_Backend) -> bool {
+	if b.epoll_open {
+		return true
+	}
 	efd, ee := linux.epoll_create1({.FDCLOEXEC})
 	if ee != nil {
 		return false
 	}
 	b.epoll_fd = efd
 	b.epoll_open = true
-	ready := linux.EPoll_Event{events = {.IN}, data = {u64 = TAG_DISPLAY}}
-	if linux.epoll_ctl(efd, .ADD, b.conn.fd, &ready) != nil {
-		return false
-	}
 	tfd, tfe := linux.timerfd_create(.MONOTONIC, {.NONBLOCK, .CLOEXEC})
 	if tfe != nil {
+		close_epoll_fds(b)
 		return false
 	}
 	b.timer = tfd
 	b.timer_open = true
-	ready.data.u64 = TAG_REPEAT
+	ready := linux.EPoll_Event{events = {.IN}, data = {u64 = TAG_REPEAT}}
 	if linux.epoll_ctl(efd, .ADD, b.timer, &ready) != nil {
+		close_epoll_fds(b)
 		return false
 	}
 	wfd, we := linux.eventfd(0, {.NONBLOCK, .CLOEXEC})
 	if we != nil {
+		close_epoll_fds(b)
 		return false
 	}
 	b.wake_fd = wfd
 	b.wake_open = true
 	ready.data.u64 = TAG_WAKE
 	if linux.epoll_ctl(efd, .ADD, b.wake_fd, &ready) != nil {
+		close_epoll_fds(b)
+		return false
+	}
+	return true
+}
+
+// open_backend_fds opens the wait machinery (ensure_epoll),
+// adds the Wayland display fd to it and loads xkb. Any failure
+// leaves the partially opened fds for the caller's connection
+// teardown to close.
+@(private, require_results)
+open_backend_fds :: proc(b: ^Linux_Backend) -> bool {
+	if !ensure_epoll(b) {
+		return false
+	}
+	ready := linux.EPoll_Event{events = {.IN}, data = {u64 = TAG_DISPLAY}}
+	if linux.epoll_ctl(b.epoll_fd, .ADD, b.conn.fd, &ready) != nil {
 		return false
 	}
 	if xkb.load(&b.xkb) != nil {

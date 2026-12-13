@@ -115,6 +115,68 @@ wake :: proc(p: ^Platform) -> Error {
 	return Platform_Error.Unsupported
 }
 
+// external_wait_register always fails Unsupported on the stub,
+// after validating the handle and the platform. A real backend
+// adds the object to its one idle wait (Linux epoll, Windows
+// MsgWaitForMultipleObjectsEx) and reports it as External_Ready.
+@(require_results)
+external_wait_register :: proc(p: ^Platform, src: External_Handle, token: u64) -> (External_Wait_Id, Error) {
+	_ = token
+	if err := check_platform(p); err != nil {
+		return 0, err
+	}
+	if err := check_external_handle(src); err != nil {
+		return 0, err
+	}
+	return 0, Platform_Error.Unsupported
+}
+
+// external_wait_unregister always fails Unsupported on the stub,
+// after validation. A zero id is Bad_Input.
+@(require_results)
+external_wait_unregister :: proc(p: ^Platform, id: External_Wait_Id) -> Error {
+	if err := check_platform(p); err != nil {
+		return err
+	}
+	if id == 0 {
+		return Platform_Error.Bad_Input
+	}
+	return Platform_Error.Unsupported
+}
+
+// window_acquire_draw always fails Unsupported on the stub, after
+// validating the handle and the draw options. A real backend
+// hands out its next presentable buffer for direct drawing.
+@(require_results)
+window_acquire_draw :: proc(p: ^Platform, h: Window_Handle, opts: Draw_Options = {}) -> (Draw_Buffer, Error) {
+	if err := check_window(p, h); err != nil {
+		return {}, err
+	}
+	if err := check_draw_options(opts); err != nil {
+		return {}, err
+	}
+	return {}, Platform_Error.Unsupported
+}
+
+// window_present_draw always fails Unsupported on the stub.
+@(require_results)
+window_present_draw :: proc(p: ^Platform, h: Window_Handle, damage: []Rect) -> Error {
+	_ = damage
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	return Platform_Error.Unsupported
+}
+
+// window_cancel_draw always fails Unsupported on the stub.
+@(require_results)
+window_cancel_draw :: proc(p: ^Platform, h: Window_Handle) -> Error {
+	if err := check_window(p, h); err != nil {
+		return err
+	}
+	return Platform_Error.Unsupported
+}
+
 // window_request_frame always fails Unsupported on the stub.
 @(require_results)
 window_request_frame :: proc(p: ^Platform, h: Window_Handle) -> Error {

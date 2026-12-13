@@ -92,6 +92,31 @@ test_linux_window_compositor_smoke :: proc(t: ^testing.T) {
 	}
 	buf := Pixel_Buffer{pixels = pixels, width = pw, height = ph, stride = pw}
 	testing.expect(t, window_present(p, h, buf, nil) == nil, "present solid frame")
+	// Draw-in-place present on the real compositor: the slot the
+	// copy present left free has never been drawn, so it asks for
+	// a full redraw, and the frame goes to the compositor straight
+	// from the pool's own pixels (no copy). Only one acquire is
+	// issued here: a second one would block until the compositor
+	// releases the first buffer, which the alternating-slot tests
+	// in draw_linux_test.odin cover headlessly.
+	drawn, derr := window_acquire_draw(p, h, {})
+	testing.expect(t, derr == nil, "acquire a draw buffer")
+	if derr == nil {
+		testing.expect(t, drawn.width == pw && drawn.height == ph && drawn.stride == pw, "draw buffer matches the configure")
+		testing.expect(t, drawn.scale_permille >= PERMILLE_1X, "draw buffer reports the configure scale")
+		testing.expect(t, len(drawn.pixels) == int(pw) * int(ph), "draw buffer is one full frame")
+		testing.expect(t, drawn.full_redraw && len(drawn.stale) == 0, "a never-drawn slot asks for a full redraw")
+		_, second_err := window_acquire_draw(p, h, {})
+		testing.expect(t, second_err == Error(Platform_Error.Bad_Input), "a second acquire while one is out is rejected")
+		for i in 0..<len(drawn.pixels) {
+			drawn.pixels[i] = 0xff669933
+		}
+		testing.expect(t, window_present_draw(p, h, nil) == nil, "present the drawn buffer")
+		// A present without an acquire is a caller bug, and cancel
+		// needs an outstanding draw.
+		testing.expect(t, window_present_draw(p, h, nil) == Error(Platform_Error.Bad_Input), "present_draw without acquire")
+		testing.expect(t, window_cancel_draw(p, h) == Error(Platform_Error.Bad_Input), "cancel without acquire")
+	}
 	testing.expect(t, wake(p) == nil, "wake connected")
 	saw_wake := false
 	for attempt in 0 ..< 10 {

@@ -741,12 +741,9 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 	pool_present_bookkeep(entry, slot, buf, changed[:changed_n] if !eff_full else nil)
 	entry.submitted[slot] = hh
 	entry.slot_free[slot] = false
-	m: wayland.Message
-	wayland.message_begin(&m, w.surface, WL_SURFACE_REQUEST_ATTACH)
-	wayland.put_object(&m, entry.buffers[slot])
-	wayland.put_int(&m, 0)
-	wayland.put_int(&m, 0)
-	if wayland.send(&b.conn, &m) != nil {
+	// Attach, damage, frame callback, commit (draw_linux.odin
+	// shares this tail with the draw-in-place present).
+	if !send_attach(b, w, entry, slot) {
 		return Platform_Error.Os_Failed
 	}
 	// Damage exactly what was copied into this slot, so the
@@ -758,18 +755,7 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 	} else if !send_present_damage(b, w, entry, copy_rects[:eff_n]) {
 		return Platform_Error.Os_Failed
 	}
-	id, ok := create_child(b, w.surface, WL_SURFACE_REQUEST_FRAME, 0, false)
-	if !ok {
-		return Platform_Error.Os_Failed
-	}
-	w.callback = id
-	w.frame_pending = true
-	w.callback_ready = false
-	w.ever_presented = true
-	if !request_empty(b, w.surface, WL_SURFACE_REQUEST_COMMIT) {
-		return Platform_Error.Os_Failed
-	}
-	if wayland.flush(&b.conn) != nil {
+	if !send_frame_and_commit(b, w) {
 		return Platform_Error.Os_Failed
 	}
 	return nil

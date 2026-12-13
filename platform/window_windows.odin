@@ -41,6 +41,8 @@ Windows_Backend :: struct {
 	wake_event: win.HANDLE,
 	owner_thread: win.DWORD,
 	next_serial: u32,
+	waits:        External_Waits,
+	wait_handles: [EXT_MAX_WAITS]win.HANDLE,
 	queue: [WIN_QUEUE_CAP]Event,
 	queue_head: int,
 	queue_count: int,
@@ -100,6 +102,11 @@ Windows_Window :: struct {
 	fs_saved_style: win.LONG_PTR,
 	char_state: Char_State,
 	held_count: i32,
+	draw_active: bool,
+	draw_fresh: bool,
+	// dib_painted is false until a present shows the DIB's whole
+	// content, so the next acquire can ask for a full redraw.
+	dib_painted: bool,
 	mem_dc: win.HDC,
 	dib: win.HBITMAP,
 	dib_bits: rawptr,
@@ -273,6 +280,8 @@ purge_window_events :: proc "contextless" (b: ^Windows_Backend, h: Window_Handle
 		case Clipboard_Data:
 			drop = e.window == h
 		case Wake:
+			drop = false
+		case External_Ready:
 			drop = false
 		case:
 			drop = false

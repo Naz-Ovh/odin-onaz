@@ -119,6 +119,8 @@ Linux_Backend :: struct {
 	repeat_window:      int,
 	last_key_serial:    u32,
 	key_buf:            [128]byte,
+	waits:              External_Waits,
+	wait_handles:       [EXT_MAX_WAITS]External_Handle,
 	queue:              [QUEUE_CAP]Queue_Entry,
 	queue_head:         int,
 	queue_count:        int,
@@ -218,6 +220,17 @@ Linux_Window :: struct {
 	fullscreen:         bool,
 	want_text_input:    bool,
 	ime_active:         bool,
+	// Draw-in-place present (draw_linux.odin): the slot reserved
+	// by window_acquire_draw, the pool it came from, the stale
+	// rects reported to the app (clipped at acquire) and the
+	// handle that present submits or cancel drops.
+	draw_active:        bool,
+	draw_pool:          Pool_Id,
+	draw_slot:          int,
+	draw_handle:        Buffer_Handle,
+	draw_stale:         [POOL_STALE_MAX]Rect,
+	draw_stale_n:       int,
+	draw_full:          bool,
 }
 
 @(private, require_results)
@@ -372,18 +385,11 @@ close_connection :: proc(b: ^Linux_Backend) {
 		}
 		_ = wayland.flush(&b.conn)
 	}
-	if b.timer_open {
-		_ = linux.close(b.timer)
-		b.timer_open = false
-	}
-	if b.wake_open {
-		_ = linux.close(b.wake_fd)
-		b.wake_open = false
-	}
-	if b.epoll_open {
-		_ = linux.close(b.epoll_fd)
-		b.epoll_open = false
-	}
+	close_epoll_fds(b)
+	// External registrations die with the epoll set; the fds
+	// belong to the app and are never closed here.
+	b.waits = {}
+	b.wait_handles = {}
 	xkb.unload(&b.xkb)
 	wayland.close(&b.conn)
 	b.connected = false
