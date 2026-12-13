@@ -667,12 +667,12 @@ test_invalid_pieces_and_structure :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_v2_only_rejected_and_hybrid_has_v2_hash :: proc(t: ^testing.T) {
+test_v2_only_needs_pieces_root_and_hybrid_has_v2_hash :: proc(t: ^testing.T) {
 	b := tdyn()
 	defer delete(b)
 	_ = dyn_push_byte(&b, 'd')
 	tpush_len_str(&b, "file tree")
-	_ = dyn_push_string(&b, "d1:ad1:ed6:lengthi16eeee")
+	_ = dyn_push_string(&b, "d1:ad0:d6:lengthi16eeee")
 	tpush_kv_int(&b, "meta version", 2)
 	tpush_kv_str(&b, "name", "a")
 	tpush_kv_int(&b, "piece length", 16384)
@@ -681,33 +681,46 @@ test_v2_only_rejected_and_hybrid_has_v2_hash :: proc(t: ^testing.T) {
 	defer if len(torrent) > 0 {
 		delete(torrent)
 	}
-	expect_meta_error(t, torrent, .V2_Only, "")
+	expect_meta_error(t, torrent, .Invalid, "pieces root")
 	hb := tdyn()
 	defer delete(hb)
 	_ = dyn_push_byte(&hb, 'd')
+	tpush_len_str(&hb, "file tree")
+	_ = dyn_push_string(&hb, "d1:ad0:d6:lengthi16e11:pieces root32:")
+	for _ in 0 ..< 32 {
+		_ = dyn_push_byte(&hb, 0xab)
+	}
+	_ = dyn_push_string(&hb, "eee")
 	tpush_kv_int(&hb, "length", 16)
 	tpush_kv_int(&hb, "meta version", 2)
 	tpush_kv_str(&hb, "name", "a")
-	tpush_kv_int(&hb, "piece length", 16)
+	tpush_kv_int(&hb, "piece length", 16384)
 	tpush_len_str(&hb, "pieces")
 	_ = dyn_push_string(&hb, "20:")
 	for _ in 0 ..< 20 {
 		_ = dyn_push_byte(&hb, 0)
 	}
 	_ = dyn_push_byte(&hb, 'e')
-	htorrent := wrap_info(hb[:])
-	defer if len(htorrent) > 0 {
-		delete(htorrent)
-	}
+	tb := tdyn()
+	defer delete(tb)
+	_ = dyn_push_string(&tb, "d4:info")
+	_ = dyn_push_bytes(&tb, hb[:])
+	_ = dyn_push_string(&tb, "12:piece layersdee")
+	htorrent := tb[:]
 	meta, err := parse_torrent(htorrent)
 	if testing.expect(t, err.kind == .None, "hybrid parse failed") {
 		testing.expect(t, meta.has_v2, "no v2 hash")
+		testing.expect(t, meta.hybrid, "not hybrid")
 		testing.expect_value(t, meta.info_hash_v2, sha256_of(hb[:]))
 		testing.expect_value(t, meta.info_hash, sha1_of(hb[:]))
+		testing.expect_value(t, len(meta.files), 1)
+		if len(meta.files) == 1 {
+			testing.expect_value(t, meta.files[0].pieces_root[0], u8(0xab))
+			testing.expect_value(t, meta.files[0].length, u64(16))
+		}
 		metainfo_destroy(&meta)
 	}
 }
-
 @(test)
 test_parse_info_bytes_checks_the_hash :: proc(t: ^testing.T) {
 	info := single_info("m", 40, 16, 3)

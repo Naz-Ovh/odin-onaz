@@ -454,6 +454,10 @@ magnet_to_uri :: proc(m: ^Magnet, allocator := context.allocator) -> (string, Ma
 	if m.has_v1 || !m.has_v2 {
 		ok = ok && dyn_push_string(&buf, "btih:")
 		ok = ok && hex_encode_into(&buf, m.info_hash[:])
+		if m.has_v2 {
+			ok = ok && dyn_push_string(&buf, "&xt=urn:btmh:1220")
+			ok = ok && hex_encode_into(&buf, m.info_hash_v2[:])
+		}
 	} else {
 		ok = ok && dyn_push_string(&buf, "btmh:1220")
 		ok = ok && hex_encode_into(&buf, m.info_hash_v2[:])

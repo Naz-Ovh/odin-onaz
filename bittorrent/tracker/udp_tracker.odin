@@ -14,6 +14,7 @@ UDP_MAGIC :: 0x0417_2710_1980
 UDP_INITIAL_WAIT :: 15 * time.Second
 UDP_CONNECTION_TTL :: 60 * time.Second
 UDP_MAX_ATTEMPTS :: 4
+UDP_EXCHANGE_MAX :: 2048
 
 // ---- big-endian wire helpers (bounds-checked by construction) ----
 
@@ -408,10 +409,10 @@ udp_client_connect :: proc(client: ^Udp_Client) -> (u64, Tracker_Error) {
 // udp_exchange sends request (patching a refreshed connection id before
 // each retry, as the Rust client does) and returns the reply length.
 udp_exchange :: proc(client: ^Udp_Client, request: []u8, transaction: u32, action: u32) -> (int, Tracker_Error) {
-	if len(request) > 98 || len(request) < 16 {
+	if len(request) > UDP_EXCHANGE_MAX || len(request) < 16 {
 		return 0, invalid_error("udp request is too long")
 	}
-	packet: [98]u8
+	packet: [UDP_EXCHANGE_MAX]u8
 	copy(packet[:], request)
 	wait := client.initial_wait
 	for attempt in 0 ..< int(client.attempts) {

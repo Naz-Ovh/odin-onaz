@@ -1,12 +1,13 @@
 package bencode
 
-// .torrent metainfo (BEP 3, BEP 47 padding, BEP 19 web seeds): the v1
-// SHA-1 info hash is over the raw info dict bytes, never a re-encoding.
-// Hybrid torrents (meta version 2 plus v1 pieces) also get the v2 SHA-256
-// of the same raw bytes. V2-only torrents (no v1 pieces, file-tree only)
-// are rejected with V2_Only, matching the Rust reference. File paths are
-// sanitized below the torrent name on every OS; components that sanitize
-// to nothing are dropped, and a file whose path becomes empty is rejected.
+// .torrent metainfo (BEP 3, BEP 47 padding, BEP 19 web seeds, BEP 52
+// v2/hybrid): the v1 SHA-1 and v2 SHA-256 info hashes are over the raw
+// info dict bytes, never a re-encoding. V2-only torrents (meta version
+// 2, file tree, no v1 pieces) parse with piece_hashes empty; hybrid
+// torrents carry both views and are cross-checked (see v2.odin). File
+// paths are sanitized below the torrent name on every OS; components
+// that sanitize to nothing are dropped, and a file whose path becomes
+// empty is rejected.
 
 import "core:crypto/hash"
 import "core:mem"
@@ -51,10 +52,12 @@ meta_bencode_error :: proc "contextless" (e: Error) -> Metainfo_Error {
 
 // File_Entry is one file of the torrent content.
 File_Entry :: struct {
-	path:    []string,
-	length:  u64,
-	offset:  u64,
-	padding: bool,
+	path:            []string,
+	length:          u64,
+	offset:          u64,
+	padding:         bool,
+	pieces_root:     [32]u8,
+	has_pieces_root: bool,
 }
 
 // Metainfo is a parsed .torrent file. All slices and strings are owned
@@ -63,6 +66,8 @@ Metainfo :: struct {
 	info_hash:    [20]u8,
 	info_hash_v2: [32]u8,
 	has_v2:       bool,
+	meta_version: u32,
+	hybrid:       bool,
 	info_bytes:   []u8,
 	name:         string,
 	piece_length: u32,
@@ -158,7 +163,18 @@ parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, 
 	if !iok {
 		return Metainfo{}, meta_error(.Missing, "info")
 	}
-	meta, merr := parse_info_dict(&info, info.raw, allocator)
+	layers: ^Dict
+	layers_present := false
+	if lv := dict_get(&root, "piece layers"); lv != nil {
+		layer_dict, lok := value_as_dict(lv^)
+		if !lok {
+			return Metainfo{}, meta_error(.Invalid, "piece layers")
+		}
+		layers_copy := layer_dict
+		layers = &layers_copy
+		layers_present = true
+	}
+	meta, merr := parse_info_dict(&info, info.raw, allocator, layers, layers_present, true)
 	if merr.kind != .None {
 		return Metainfo{}, merr
 	}
@@ -196,13 +212,33 @@ parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, 
 // magnet link; the bytes must hash (v1 SHA-1) to expected. Trackers are
 // borrowed tiers, cleaned and cloned into the result.
 parse_info_bytes :: proc(data: []u8, expected: [20]u8, trackers: [][]string, allocator := context.allocator) -> (Metainfo, Metainfo_Error) {
+	return parse_info_bytes_impl(data, expected, [32]u8{}, false, trackers, allocator)
+}
+
+// parse_info_bytes_v2 builds a Metainfo from an info dict fetched via a
+// magnet link; the bytes must hash (v2 SHA-256) to expected. Piece
+// layers are not part of the info dict, so they cannot be validated on
+// this path.
+parse_info_bytes_v2 :: proc(data: []u8, expected: [32]u8, trackers: [][]string, allocator := context.allocator) -> (Metainfo, Metainfo_Error) {
+	return parse_info_bytes_impl(data, [20]u8{}, expected, true, trackers, allocator)
+}
+
+parse_info_bytes_impl :: proc(data: []u8, expected_v1: [20]u8, expected_v2: [32]u8, use_v2: bool, trackers: [][]string, allocator: mem.Allocator) -> (Metainfo, Metainfo_Error) {
 	if len(data) > MAX_TORRENT_BYTES {
 		return Metainfo{}, meta_error(.Too_Large, "")
 	}
-	digest: [20]u8
-	hash.hash_bytes_to_buffer(.Insecure_SHA1, data, digest[:])
-	if digest != expected {
-		return Metainfo{}, meta_error(.Hash_Mismatch, "")
+	if use_v2 {
+		digest32: [32]u8
+		hash.hash_bytes_to_buffer(.SHA256, data, digest32[:])
+		if digest32 != expected_v2 {
+			return Metainfo{}, meta_error(.Hash_Mismatch, "")
+		}
+	} else {
+		digest: [20]u8
+		hash.hash_bytes_to_buffer(.Insecure_SHA1, data, digest[:])
+		if digest != expected_v1 {
+			return Metainfo{}, meta_error(.Hash_Mismatch, "")
+		}
 	}
 	val, berr := decode(data, allocator)
 	if berr.kind != .None {
@@ -213,7 +249,7 @@ parse_info_bytes :: proc(data: []u8, expected: [20]u8, trackers: [][]string, all
 	if !ok {
 		return Metainfo{}, meta_error(.Invalid, "info structure")
 	}
-	meta, merr := parse_info_dict(&dict, data, allocator)
+	meta, merr := parse_info_dict(&dict, data, allocator, nil, false, false)
 	if merr.kind != .None {
 		return Metainfo{}, merr
 	}
@@ -227,12 +263,18 @@ parse_info_bytes :: proc(data: []u8, expected: [20]u8, trackers: [][]string, all
 }
 
 // parse_info_dict fills the info-derived fields of a Metainfo. On error
-// everything allocated so far is freed.
-parse_info_dict :: proc(info: ^Dict, raw_info: []u8, allocator: mem.Allocator) -> (Metainfo, Metainfo_Error) {
+// everything allocated so far is freed. layers/layers_present describe
+// the top-level piece layers dict (v2 validation); validate_layers is
+// false for info bytes fetched without the torrent root (magnets).
+parse_info_dict :: proc(info: ^Dict, raw_info: []u8, allocator: mem.Allocator, layers: ^Dict, layers_present: bool, validate_layers: bool) -> (Metainfo, Metainfo_Error) {
 	meta: Metainfo
 	hash.hash_bytes_to_buffer(.Insecure_SHA1, raw_info, meta.info_hash[:])
-	if int_field_is(info, "meta version", 2) {
+	if mv, mv_ok := dict_get_int(info, "meta version"); mv_ok {
+		if mv != 2 {
+			return Metainfo{}, meta_error(.Invalid, "meta version")
+		}
 		meta.has_v2 = true
+		meta.meta_version = 2
 		hash.hash_bytes_to_buffer(.SHA256, raw_info, meta.info_hash_v2[:])
 	}
 	meta.info_bytes = clone_bytes(raw_info, allocator)
@@ -242,33 +284,45 @@ parse_info_dict :: proc(info: ^Dict, raw_info: []u8, allocator: mem.Allocator) -
 		return Metainfo{}, meta_error(.Invalid, "piece length")
 	}
 	meta.piece_length = u32(piece_length)
-	hashes, herr := parse_piece_hashes(info, allocator)
-	if herr.kind != .None {
+	if meta.has_v2 && (!is_pow2_u32(meta.piece_length) || meta.piece_length < V2_BLOCK_SIZE) {
 		metainfo_destroy(&meta, allocator)
-		return Metainfo{}, herr
+		return Metainfo{}, meta_error(.Invalid, "piece length")
 	}
-	meta.piece_hashes = hashes
-	name, nerr := parse_torrent_name(info, meta.info_hash, allocator)
-	if nerr.kind != .None {
-		metainfo_destroy(&meta, allocator)
-		return Metainfo{}, nerr
-	}
-	meta.name = name
-	files, total, multi, ferr := parse_files(info, name, allocator)
-	if ferr.kind != .None {
-		metainfo_destroy(&meta, allocator)
-		return Metainfo{}, ferr
-	}
-	meta.files = files
-	meta.total_length = total
-	meta.multi_file = multi
-	want_pieces := total / u64(meta.piece_length)
-	if total % u64(meta.piece_length) != 0 {
-		want_pieces += 1
-	}
-	if want_pieces != u64(len(meta.piece_hashes)) {
-		metainfo_destroy(&meta, allocator)
-		return Metainfo{}, meta_error(.Invalid, "piece count")
+	if meta.has_v2 {
+		verr := fill_metainfo_v2(&meta, info, layers, layers_present, validate_layers, allocator)
+		if verr.kind != .None {
+			metainfo_destroy(&meta, allocator)
+			return Metainfo{}, verr
+		}
+	} else {
+		hashes, herr := parse_piece_hashes(info, allocator)
+		if herr.kind != .None {
+			metainfo_destroy(&meta, allocator)
+			return Metainfo{}, herr
+		}
+		meta.piece_hashes = hashes
+		name, nerr := parse_torrent_name(info, meta.info_hash, allocator)
+		if nerr.kind != .None {
+			metainfo_destroy(&meta, allocator)
+			return Metainfo{}, nerr
+		}
+		meta.name = name
+		files, total, multi, ferr := parse_files(info, name, allocator)
+		if ferr.kind != .None {
+			metainfo_destroy(&meta, allocator)
+			return Metainfo{}, ferr
+		}
+		meta.files = files
+		meta.total_length = total
+		meta.multi_file = multi
+		want_pieces := total / u64(meta.piece_length)
+		if total % u64(meta.piece_length) != 0 {
+			want_pieces += 1
+		}
+		if want_pieces != u64(len(meta.piece_hashes)) {
+			metainfo_destroy(&meta, allocator)
+			return Metainfo{}, meta_error(.Invalid, "piece count")
+		}
 	}
 	if priv, pok := dict_get_int(info, "private"); pok && priv == 1 {
 		meta.private = true
