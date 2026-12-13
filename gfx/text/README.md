@@ -3,9 +3,11 @@
 Portable grouping of backend-resolved text clusters into runs, a
 pure-Odin Unicode Bidirectional Algorithm (UAX #9) resolver with
 script itemization, portable paragraph layout with visual (L2) run
-order, cluster-aware hit testing, plus (on Linux) text shaping and
-rasterization over fontconfig + FreeType + HarfBuzz, loaded lazily
-with `core:dynlib` (no distro packages, no link-time libraries),
+order, cluster-aware hit testing, plus text shaping and
+rasterization on Linux over fontconfig + FreeType + HarfBuzz
+(loaded lazily with `core:dynlib`, no distro packages, no
+link-time libraries) and on Windows over DirectWrite (see
+"Windows backend" below),
 plus caller-registered file/memory fonts and per-run styles
 (size, weight 100-900, italic, color, family) over a paragraph.
 The Linux engine is adapted from opaste
@@ -15,15 +17,16 @@ Import as `import "onaz:gfx/text"` with `-collection:onaz=packages`.
 Run construction (`runs.odin`), bidi resolution (`bidi*.odin`,
 `script*.odin`), paragraph layout (`paragraph.odin`, `break*.odin`)
 and hit testing (`hit.odin`) are portable and compile on every
-target; the shaping engine is Linux only — on other targets
-`text_stub.odin` returns `Text_Error.Unsupported` and the zero
-`Engine` stays valid.
+target; the shaping engine is Linux or Windows — on other
+targets `text_stub.odin` returns `Text_Error.Unsupported` and
+the zero `Engine` stays valid.
 
-## Engine API (Linux; stub elsewhere)
+## Engine API (Linux and Windows; stub elsewhere)
 
 - `Engine` (zero value valid, unloaded): `load(engine, allocator)` for
   regular text, `load_bold(engine, allocator)` for a bold-preferring
-  fontconfig match (`sans-serif:weight=bold`), `unload`.
+  fontconfig match (`sans-serif:weight=bold` on Linux, weight 700 on Windows),
+  `unload`.
 - Missing library/symbol/font errors are `Text_Error` values inside
   `Error`; nothing links at build time.
 - `set_pixel_size(engine, px)`, `metrics(engine) -> ascent, descent,
@@ -41,7 +44,7 @@ target; the shaping engine is Linux only — on other targets
   engine size and the slot's home weight.
 - `register_font_file(engine, family, path, weight, italic, face_index)`
   and `register_font_memory(engine, family, data, weight, italic,
-  face_index) -> (Font_Id, Error)` (Linux; stub returns
+  face_index) -> (Font_Id, Error)` (stub returns
   `Unsupported`): register a named family that takes priority over
   fontconfig fallback in styled shaping. Weight 0 auto-detects from
   the face style (name/flags); an empty family takes the face's own
@@ -144,8 +147,8 @@ Hard newlines, soft wrapping to a max width, alignment and ellipsis
 on the last allowed line, over the same backend clusters as runs.
 The OS backend only shapes and reports advances (one
 `shape_paragraph` implementation per compile-time backend file:
-HarfBuzz on Linux, `Unsupported` stub elsewhere today, DirectWrite
-later); breaking, bidi resolution, line assembly and L2 run
+HarfBuzz on Linux, DirectWrite on Windows, `Unsupported` stub
+elsewhere); breaking, bidi resolution, line assembly and L2 run
 reordering are portable.
 
 - `Paragraph_Opts{max_width, max_lines, align, line_height, ellipsis, direction}`
@@ -201,7 +204,45 @@ Errors: `Bad_Advance` (advance count mismatch or a negative
 advance), `Bad_Options` (negative max width/lines/metrics), plus
 the run-construction values above.
 
-## Styled spans (portable types, Linux shaping)
+## Windows backend (`*_windows.odin`)
+
+DirectWrite mirrors the Linux API exactly (same procs,
+`Text_Error` values and 26.6-style fixed-point advances).
+`load` only records state: the `IDWriteFactory` (shared),
+system font collection and text analyzer are created lazily
+on first text use, so a hidden window loads nothing.
+Fallback resolves per rune through
+`IDWriteFontFallback.MapCharacters` against the system
+collection (with a `HasCharacter` family scan behind it),
+caching each covering face as a slot; a color face wins
+for emoji runs. Paragraph shaping itemizes by the portable
+(script, level, font, style) exactly as on Linux and calls
+`IDWriteTextAnalyzer.GetGlyphs`/`GetGlyphPlacements` per
+run with the itemizer script (mapped to DirectWrite script
+indexes in `convert_windows.odin`) and direction. Glyphs
+rasterize through `IDWriteGlyphRunAnalysis` with the
+OUTLINE rendering mode (grayscale coverage, ClearType off)
+into the same bounded cache. COLR/CPAL layers go through
+`IDWriteFactory2.TranslateColorGlyphRun` and composite as
+premultiplied pixels; bitmap-strike fonts (sbix/CBDT) and
+any translation failure fall back to monochrome.
+`register_font_file` uses `CreateFontFileReference`;
+`register_font_memory` uses the
+`IDWriteInMemoryFontFileLoader` from `IDWriteFactory5`
+(Windows 10+; `Face_Failed` where unavailable), with the
+same caller-owned-bytes contract as Linux. Diffs from the
+Linux backend: a styled weight picks the nearest matching
+system/registered face instead of setting a variable-font
+`wght` design coordinate, and weight/family auto-detection
+for registered faces goes through `IDWriteFontFace3` (then
+the system collection), falling back to 400/empty. COM
+bindings live in `ffi_windows.odin` (core:sys/windows and
+vendor:directx have no DirectWrite bindings); pure-logic
+tests are in `text_windows_test.odin`. On a Windows
+machine: `just playground text-field` and
+`just playground text-area` with Bangla and Arabic text.
+
+## Styled spans (portable types, Linux and Windows shaping)
 
 `Text_Style{family, size_px, weight, italic, color}` (zero =
 default: engine size, weight 400, fontconfig fallback, black when
@@ -229,7 +270,7 @@ violations are `Bad_Style`. Colors are `onaz:gfx/canvas` colors.
   by line, `Paragraph_Layout.height` is the sum of line heights,
   and hit testing uses each line's own height/ascent.
 - `draw_paragraph_styled(engine, canvas, text, layout, x, y)`
-  (Linux): paints a layout's positioned runs at their own size,
+  (Linux/Windows): paints a layout's positioned runs at their own size,
   weight, family and color (zero color = black). Ellipsized lines
   draw truncated, without the ellipsis glyph.
 

@@ -1,4 +1,5 @@
 #+build !linux
+#+build !windows
 package text
 
 import "onaz:gfx/canvas"
