@@ -1,0 +1,386 @@
+// Portable arbitrary-content dialog frames for onaz:ui hosts:
+// a centred Precision Compact panel with a title bar (optional
+// × close button), an optional modal backdrop wash, an
+// optional footer with primary/secondary action buttons, and a
+// caller-filled content rect between header and footer.
+//
+// The caller owns the event loop and paints the base UI first
+// every frame. While open, forward events to input() before the
+// base UI: input() consumes events outside the content rect
+// when modal (no click-through), and returns handled=false for
+// events inside content so the caller can forward them to an
+// inner ui.Context or custom widgets drawn in the rect returned
+// by layout()/draw_frame(). Modeless dialogs consume only the
+// panel itself; events outside the panel pass through.
+//
+// Strings in Config are borrowed and must stay valid until the
+// next open/layout/draw_frame, exactly as with ui widget calls.
+// No OS code, no foreign, no heap allocation: dependencies are
+// only onaz:canvas, onaz:ui and onaz:ui/theme.
+package dialog
+
+import "onaz:canvas"
+import ui "onaz:ui"
+
+// DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when
+// Config.width/height are <= 0 (clamped to the canvas minus the
+// edge margin on small canvases).
+DEFAULT_WIDTH :: 420
+DEFAULT_HEIGHT :: 260
+
+// EDGE_MARGIN is the px kept from the canvas edge when clamping
+// the panel (8px, matching overlay).
+EDGE_MARGIN :: 8
+
+// Config is supplied on open() and on every layout()/draw_frame().
+// title is the header text, centred in the title bar;
+// show_close draws a compact × button at the header's right
+// edge. width/height <= 0 use DEFAULT_WIDTH/DEFAULT_HEIGHT.
+// modal paints a backdrop wash and blocks events outside the
+// content rect; dismiss_on_backdrop additionally closes on a
+// backdrop Pointer_Down. primary_label/secondary_label, when
+// non-empty, paint footer buttons at the panel's right inset
+// (secondary left of primary); danger_primary paints the
+// primary button with the theme danger tokens instead of accent.
+Config :: struct {
+	title:               string,
+	width:               i32,
+	height:              i32,
+	modal:               bool,
+	dismiss_on_backdrop:  bool,
+	show_close:          bool,
+	primary_label:       string,
+	secondary_label:     string,
+	danger_primary:      bool,
+}
+
+// Action identifies what closed (or was activated in) a dialog.
+Action :: enum {
+	None,
+	Primary,
+	Secondary,
+	Close,
+	Escape,
+	Backdrop,
+}
+
+// Result is returned by input(). handled is true when the event
+// was consumed by the dialog and must not reach base widgets
+// (events inside the content rect return handled=false for the
+// caller to forward). closed is true exactly once, on the event
+// that closes the dialog, with action naming the cause.
+Result :: struct {
+	handled: bool,
+	closed:  bool,
+	action:  Action,
+}
+
+@(private)
+Target :: enum {
+	None,
+	Close,
+	Primary,
+	Secondary,
+}
+
+// State is the retained dialog state. The zero value is a valid
+// closed state; open() resets it for reuse. cfg is the last
+// Config from open/layout/draw_frame (strings borrowed).
+State :: struct {
+	open_flag:   bool,
+	cfg:         Config,
+	geom_valid:  bool,
+	bounds_rect: canvas.Rect,
+	header_rect: canvas.Rect,
+	content_r:   canvas.Rect,
+	footer_rect: canvas.Rect,
+	close_r:     canvas.Rect,
+	primary_r:   canvas.Rect,
+	secondary_r: canvas.Rect,
+	has_primary: bool,
+	has_secondary: bool,
+	ptr_x:       i32,
+	ptr_y:       i32,
+	ptr_valid:   bool,
+	arm:         Target,
+	focus:       Target,
+}
+
+// open resets s for cfg and marks it open. Keyboard focus starts
+// on the primary button, else secondary, else the close button.
+open :: proc(s: ^State, cfg: Config) {
+	if s == nil {
+		return
+	}
+	s^ = State{open_flag = true, cfg = cfg}
+	s.focus = default_focus(cfg)
+}
+
+// close dismisses s without a result. Safe on nil/closed state.
+close :: proc(s: ^State) {
+	if s == nil {
+		return
+	}
+	s.open_flag = false
+	s.arm = .None
+	s.focus = .None
+	s.ptr_valid = false
+}
+
+// is_open reports whether s is currently open.
+is_open :: proc(s: ^State) -> bool {
+	return s != nil && s.open_flag
+}
+
+// bounds returns the panel rect from the last layout/draw_frame,
+// or the zero rect when closed or not yet laid out.
+bounds :: proc(s: ^State) -> canvas.Rect {
+	if s == nil || !s.open_flag || !s.geom_valid {
+		return {}
+	}
+	return s.bounds_rect
+}
+
+// content_rect returns the caller-filled content rect from the
+// last layout/draw_frame, or the zero rect when closed or not
+// yet laid out. Pointer events inside it are not consumed.
+content_rect :: proc(s: ^State) -> canvas.Rect {
+	if s == nil || !s.open_flag || !s.geom_valid {
+		return {}
+	}
+	return s.content_r
+}
+
+// cursor_kind reports Pointer over the close or footer buttons
+// at the last tracked pointer position, Default elsewhere
+// (including inside content, where inner widgets decide).
+cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
+	if s == nil || !s.open_flag || !s.ptr_valid || !s.geom_valid {
+		return .Default
+	}
+	if button_at(s, s.ptr_x, s.ptr_y) != .None {
+		return .Pointer
+	}
+	return .Default
+}
+
+point_in :: proc(r: canvas.Rect, x: i32, y: i32) -> bool {
+	return r.w > 0 && r.h > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+target_available :: proc(cfg: Config, t: Target) -> bool {
+	switch t {
+	case .Close:
+		return cfg.show_close
+	case .Primary:
+		return len(cfg.primary_label) > 0
+	case .Secondary:
+		return len(cfg.secondary_label) > 0
+	case .None:
+	}
+	return false
+}
+
+default_focus :: proc(cfg: Config) -> Target {
+	if target_available(cfg, .Primary) {
+		return .Primary
+	}
+	if target_available(cfg, .Secondary) {
+		return .Secondary
+	}
+	if target_available(cfg, .Close) {
+		return .Close
+	}
+	return .None
+}
+
+action_of :: proc(t: Target) -> Action {
+	switch t {
+	case .Primary:
+		return .Primary
+	case .Secondary:
+		return .Secondary
+	case .Close:
+		return .Close
+	case .None:
+	}
+	return .None
+}
+
+// button_at returns the close/footer target under (x,y) in the
+// last laid-out geometry, or None.
+button_at :: proc(s: ^State, x: i32, y: i32) -> Target {
+	if s == nil || !s.geom_valid {
+		return .None
+	}
+	if s.cfg.show_close && point_in(s.close_r, x, y) {
+		return .Close
+	}
+	if s.has_primary && point_in(s.primary_r, x, y) {
+		return .Primary
+	}
+	if s.has_secondary && point_in(s.secondary_r, x, y) {
+		return .Secondary
+	}
+	return .None
+}
+
+// finish closes s and builds the one-shot closing result.
+finish :: proc(s: ^State, act: Action) -> Result {
+	close(s)
+	return Result{handled = true, closed = true, action = act}
+}
+
+in_content :: proc(s: ^State, x: i32, y: i32) -> bool {
+	return s.geom_valid && point_in(s.content_r, x, y)
+}
+
+// consumed_outside reports whether a pointer event at (x,y) that
+// hit no button is consumed: always inside the panel, and
+// everywhere when modal; modeless events outside pass through.
+consumed_at :: proc(s: ^State, x: i32, y: i32) -> bool {
+	if s.cfg.modal {
+		return true
+	}
+	return s.geom_valid && point_in(s.bounds_rect, x, y)
+}
+
+advance_focus :: proc(s: ^State, dir: int) -> bool {
+	targets := [3]Target{.Close, .Secondary, .Primary}
+	cur := -1
+	for i in 0 ..< 3 {
+		if targets[i] == s.focus {
+			cur = i
+		}
+	}
+	for step in 0 ..< 3 {
+		idx := cur + dir * (step + 1)
+		idx %%= 3
+		if idx < 0 {
+			idx += 3
+		}
+		if target_available(s.cfg, targets[idx]) {
+			s.focus = targets[idx]
+			return true
+		}
+	}
+	if cur < 0 {
+		s.focus = default_focus(s.cfg)
+		return s.focus != .None
+	}
+	return false
+}
+
+// input consumes one event while open and mutates s. Escape
+// closes with .Escape; backdrop Pointer_Down outside the panel
+// closes with .Backdrop when modal && dismiss_on_backdrop; the
+// close/footer buttons activate on a matched primary down/up
+// pair on the same target (.Close/.Primary/.Secondary). When
+// modal every event outside content is consumed; events inside
+// content return handled=false so the caller forwards them to
+// its inner widgets. Modeless events outside the panel are not
+// consumed. Keys other than Escape/Tab/Enter/Space, Text_Input
+// and key releases are never consumed (inner-widget input).
+// Cancel and window-focus loss only clear the armed press and
+// tracked pointer. Returns the closing result exactly once;
+// input on a closed state is a no-op. All procs are nil-safe.
+input :: proc(s: ^State, ev: ui.Event) -> Result {
+	if s == nil || !s.open_flag {
+		return {}
+	}
+	#partial switch e in ev {
+	case ui.Pointer_Move:
+		s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+		if in_content(s, e.x, e.y) {
+			return {}
+		}
+		return Result{handled = consumed_at(s, e.x, e.y)}
+	case ui.Pointer_Down:
+		return input_pointer_down(s, e)
+	case ui.Pointer_Up:
+		return input_pointer_up(s, e)
+	case ui.Pointer_Wheel:
+		s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+		if in_content(s, e.x, e.y) {
+			return {}
+		}
+		return Result{handled = consumed_at(s, e.x, e.y)}
+	case ui.Key:
+		return input_key(s, e)
+	case ui.Window_Focus:
+		if !e.gained {
+			s.arm = .None
+			s.ptr_valid = false
+		}
+		return Result{handled = s.cfg.modal}
+	case ui.Cancel:
+		s.arm = .None
+		s.ptr_valid = false
+	case ui.Text_Input:
+	}
+	return {}
+}
+
+input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> Result {
+	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if in_content(s, e.x, e.y) {
+		s.arm = .None
+		return {}
+	}
+	if e.button != 1 {
+		return Result{handled = consumed_at(s, e.x, e.y)}
+	}
+	if !s.geom_valid {
+		return Result{handled = s.cfg.modal}
+	}
+	if !point_in(s.bounds_rect, e.x, e.y) {
+		if s.cfg.modal && s.cfg.dismiss_on_backdrop {
+			return finish(s, .Backdrop)
+		}
+		return Result{handled = s.cfg.modal}
+	}
+	if tgt := button_at(s, e.x, e.y); tgt != .None {
+		s.arm = tgt
+		s.focus = tgt
+	} else {
+		s.arm = .None
+	}
+	return Result{handled = true}
+}
+
+input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> Result {
+	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if in_content(s, e.x, e.y) {
+		s.arm = .None
+		return {}
+	}
+	if e.button != 1 {
+		return Result{handled = consumed_at(s, e.x, e.y)}
+	}
+	armed := s.arm
+	s.arm = .None
+	if armed != .None && s.geom_valid && button_at(s, e.x, e.y) == armed {
+		return finish(s, action_of(armed))
+	}
+	return Result{handled = consumed_at(s, e.x, e.y)}
+}
+
+input_key :: proc(s: ^State, e: ui.Key) -> Result {
+	if !e.down || e.ctrl || e.alt {
+		return {}
+	}
+	switch e.code {
+	case .Escape:
+		return finish(s, .Escape)
+	case .Tab:
+		if advance_focus(s, -1 if e.shift else 1) {
+			return Result{handled = true}
+		}
+	case .Enter, .Space:
+		if s.focus != .None && target_available(s.cfg, s.focus) {
+			return finish(s, action_of(s.focus))
+		}
+	case .None, .Backspace, .Delete, .Left, .Right, .Up, .Down, .Home, .End, .A, .C, .X, .V:
+	}
+	return {}
+}
