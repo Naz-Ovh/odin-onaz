@@ -1,8 +1,6 @@
 // Adapted from opaste (clipboard-manager/src/render/canvas.odin); see README.md.
 package canvas
 
-import "core:math"
-
 // Color is a premultiplied ARGB pixel.
 Color :: distinct u32
 // Rect describes a pixel rectangle.
@@ -120,46 +118,5 @@ fill_rect :: proc(c: ^Canvas, r: Rect, color: Color) {
 
 // fill_rounded_rect composites a rectangle with antialiased circular corners.
 fill_rounded_rect :: proc(c: ^Canvas, r: Rect, radius: i32, color: Color) {
-	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
-		return
-	}
-	rad := clamp(radius, 0, min(r.w, r.h) / 2)
-	if rad == 0 {
-		fill_rect(c, r, color)
-		return
-	}
-	fill_rect(c, {r.x, r.y + rad, r.w, r.h - 2 * rad}, color)
-	fill_rect(c, {r.x + rad, r.y, r.w - 2 * rad, rad}, color)
-	fill_rect(c, {r.x + rad, r.y + r.h - rad, r.w - 2 * rad, rad}, color)
-	bounds := intersect(intersect(r, c.clip), {0, 0, c.width, c.height})
-	if bounds.w == 0 || bounds.h == 0 {
-		return
-	}
-	for y in bounds.y ..< bounds.y + bounds.h {
-		ly := y - r.y
-		if ly >= rad && ly < r.h - rad {
-			continue
-		}
-		cy := f32(rad)
-		if ly >= r.h - rad {
-			cy = f32(r.h - rad)
-		}
-		row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
-		for &pixel, i in row {
-			lx := bounds.x + i32(i) - r.x
-			if lx >= rad && lx < r.w - rad {
-				continue
-			}
-			cx := f32(rad)
-			if lx >= r.w - rad {
-				cx = f32(r.w - rad)
-			}
-			dx, dy := f32(lx) + 0.5 - cx, f32(ly) + 0.5 - cy
-			coverage := clamp(f32(rad) + 0.5 - math.sqrt(dx * dx + dy * dy), 0, 1)
-			cov := u32(coverage * 255 + 0.5)
-			if cov > 0 {
-				pixel = over(pixel, scale(u32(color), cov))
-			}
-		}
-	}
+	fill_rounded_rect_corners(c, r, corners_all(radius), color)
 }

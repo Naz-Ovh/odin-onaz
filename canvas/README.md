@@ -15,15 +15,24 @@ damage-rect storage are both caller-owned.
   caller buffer with a full-canvas clip. Every draw intersects the clip
   and then the canvas bounds, so no write can leave the buffer.
 - Colours: `Color` is a premultiplied `u32`; `rgba(r,g,b,a)` builds one.
-- `clear`, `fill_rect`, `fill_rounded_rect`, `set_clip`, `reset_clip`,
-  `intersect`.
+- `clear`, `fill_rect`, `fill_rounded_rect`, `fill_rounded_rect_corners`,
+  `set_clip`, `reset_clip`, `intersect`.
 - `shape.odin`: `stroke_line`, `stroke_polyline`, `stroke_circle`,
-  `fill_circle`, `fill_triangle`, `stroke_rounded_rect`.
+  `fill_circle`, `fill_triangle`, `stroke_rounded_rect`,
+  `stroke_rounded_rect_corners`.
+- `corners.odin`: `Corner_Radii{tl, tr, br, bl}` and the `corners_all`,
+  `corners_left`, `corners_right`, `corners_top`, `corners_bottom`
+  constructors for per-corner rounded rects.
 - `path.odin`: `fill_path`, `stroke_path` over `Path_Subpath` contours,
   plus the `Icon_Cache` mask cache.
 - `blit.odin`: `blend_mask` (A8 glyph masks), `blend_bitmap`,
   `fit_size`, `scale_image`, `scale_bitmap`.
 - `icon.odin`: `draw_icon` placeholder glyphs.
+
+`fill_rounded_rect` and `stroke_rounded_rect` are the uniform-radius
+cases of the per-corner procs (`corners_all`). Negative per-corner radii
+become 0; oversized radii scale down proportionally per edge (the CSS
+border-radius rule), so adjacent corners never overlap.
 
 `Canvas{}` is not usable until `canvas_make` wraps a real buffer.
 

@@ -152,39 +152,5 @@ fill_triangle :: proc(c: ^Canvas, a, b, p: [2]f32, color: Color) {
 
 // stroke_rounded_rect draws an antialiased border inside a rounded rectangle.
 stroke_rounded_rect :: proc(c: ^Canvas, r: Rect, radius, width: i32, color: Color) {
-	if r.w <= 0 || r.h <= 0 || width <= 0 || u32(color) >> 24 == 0 {
-		return
-	}
-	half_side := min(r.w, r.h) / 2
-	rad := f32(clamp(radius, 0, half_side))
-	hx, hy := f32(r.w) / 2, f32(r.h) / 2
-	cx, cy := f32(r.x) + hx, f32(r.y) + hy
-	bounds := shape_bounds(
-		c,
-		f32(r.x) - 1,
-		f32(r.y) - 1,
-		f32(r.x) + f32(r.w) + 1,
-		f32(r.y) + f32(r.h) + 1,
-	)
-	// Pixels this far inside the rectangle have zero border coverage.
-	inset := max(i32(rad), min(width, half_side))
-	x_end := bounds.x + bounds.w
-	inner_left := clamp(r.x + inset, bounds.x, x_end)
-	inner_right := clamp(r.x + r.w - inset, bounds.x, x_end)
-	for y in bounds.y ..< bounds.y + bounds.h {
-		spans := [2][2]i32{{bounds.x, x_end}, {x_end, x_end}}
-		if width <= half_side && y >= r.y + inset && y < r.y + r.h - inset {
-			spans = {{bounds.x, inner_left}, {inner_right, x_end}}
-		}
-		qy := abs(f32(y) + 0.5 - cy) - (hy - rad)
-		for span in spans {
-			for x in span[0] ..< span[1] {
-				qx := abs(f32(x) + 0.5 - cx) - (hx - rad)
-				ox, oy := max(qx, 0), max(qy, 0)
-				sd := math.sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0) - rad
-				coverage := clamp(0.5 - sd, 0, 1) - clamp(0.5 - (sd + f32(width)), 0, 1)
-				shape_blend(c, x, y, color, coverage)
-			}
-		}
-	}
+	stroke_rounded_rect_corners(c, r, corners_all(radius), width, color)
 }
