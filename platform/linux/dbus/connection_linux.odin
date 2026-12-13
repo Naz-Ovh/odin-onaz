@@ -20,6 +20,8 @@ Dbus_Error :: enum u8 {
 	Invalid_Message,
 	Connection_Lost,
 	Timed_Out,
+	Remote_Error,
+	Invalid_Argument,
 }
 // A connection, system, or allocation error.
 Error :: union #shared_nil {
@@ -55,6 +57,12 @@ Connection :: struct {
 	auth_buf:     [256]u8,
 	auth_len:     int,
 	unique_name:  string,
+	pending:      [QUEUE_MAX]Message,
+	p_head:       int,
+	p_count:      int,
+	objects:      [dynamic]Registered_Object,
+	signal_handler: Signal_Handler,
+	signal_user:  rawptr,
 }
 
 now_ms :: proc() -> i64 {
@@ -94,6 +102,13 @@ connect :: proc(c: ^Connection, allocator := context.allocator) -> (err: Error) 
 	if !have {
 		return Dbus_Error.No_Address
 	}
+	return open_unix(c, &sun, allocator)
+}
+
+// open_unix connects the socket at sun and initialises c.
+@(require_results)
+open_unix :: proc(c: ^Connection, sun: ^linux.Sock_Addr_Un, allocator: runtime.Allocator) -> Error {
+	c^ = {}
 	fd, serr := linux.socket(.UNIX, .STREAM, {.NONBLOCK, .CLOEXEC}, .HOPOPT)
 	if serr != nil {
 		return serr
@@ -102,7 +117,7 @@ connect :: proc(c: ^Connection, allocator := context.allocator) -> (err: Error) 
 	c.open = true
 	c.allocator = allocator
 	c.next_serial = 1
-	cerr := linux.connect(fd, &sun)
+	cerr := linux.connect(fd, sun)
 	if cerr == .EINPROGRESS {
 		if werr := wait_writable(c, 150); werr != nil {
 			close(c)
@@ -206,6 +221,7 @@ hex_val :: proc(c: u8) -> (u8, bool) {
 
 // close releases the socket; a zero connection is safe to close.
 close :: proc(c: ^Connection) {
+	free_objects(c)
 	if c.open {
 		_ = linux.close(c.fd)
 	}
@@ -540,8 +556,17 @@ pool_copy_str :: proc(c: ^Connection, s: string) -> string {
 	return string(dst)
 }
 
-// next_message pops the oldest queued message.
+// next_message pops the oldest message: stashed (routed-aside)
+// messages first, then the raw receive queue.
 next_message :: proc(c: ^Connection) -> (Message, bool) {
+	if msg, ok := take_pending(c); ok {
+		return msg, true
+	}
+	return pop_queue(c)
+}
+
+// pop_queue pops the oldest raw queued message, bypassing pending.
+pop_queue :: proc(c: ^Connection) -> (Message, bool) {
 	if c.q_count == 0 {
 		return {}, false
 	}
@@ -549,4 +574,27 @@ next_message :: proc(c: ^Connection) -> (Message, bool) {
 	c.q_head = (c.q_head + 1) % QUEUE_MAX
 	c.q_count -= 1
 	return msg, true
+}
+
+// take_pending pops the oldest stashed message.
+take_pending :: proc(c: ^Connection) -> (Message, bool) {
+	if c.p_count == 0 {
+		return {}, false
+	}
+	msg := c.pending[c.p_head]
+	c.p_head = (c.p_head + 1) % QUEUE_MAX
+	c.p_count -= 1
+	return msg, true
+}
+
+// stash_message keeps a routed-aside message for next_message.
+// Returns false when the pending ring is full (message dropped).
+stash_message :: proc(c: ^Connection, msg: Message) -> bool {
+	if c.p_count >= QUEUE_MAX {
+		return false
+	}
+	idx := (c.p_head + c.p_count) % QUEUE_MAX
+	c.pending[idx] = msg
+	c.p_count += 1
+	return true
 }

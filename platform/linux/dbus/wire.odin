@@ -129,17 +129,9 @@ w_struct :: proc(w: ^Writer, fill: proc(w_: ^Writer)) {
 
 // w_array writes a u32 byte-length prefix, aligns, then fills.
 w_array :: proc(w: ^Writer, elem_align: int, fill: proc(w_: ^Writer)) {
-	w_align(w, 4)
-	len_pos := len(w.buf)
-	append(&w.buf, 0, 0, 0, 0)
-	w_align(w, elem_align)
-	start := len(w.buf)
+	len_pos, start := w_array_begin(w, elem_align)
 	fill(w)
-	n := u32(len(w.buf) - start)
-	w.buf[len_pos] = u8(n)
-	w.buf[len_pos + 1] = u8(n >> 8)
-	w.buf[len_pos + 2] = u8(n >> 16)
-	w.buf[len_pos + 3] = u8(n >> 24)
+	w_array_end(w, len_pos, start)
 }
 
 // w_bytes_array writes an array of bytes (align 1).
@@ -259,7 +251,7 @@ r_align :: proc(r: ^Reader, align: int) -> bool {
 }
 
 r_take :: proc(r: ^Reader, n: int) -> []u8 {
-	if !r.ok || n < 0 || r.pos + n > len(r.buf) {
+	if !r.ok || n < 0 || n > len(r.buf) - r.pos {
 		r.ok = false
 		return nil
 	}
@@ -304,7 +296,10 @@ r_string :: proc(r: ^Reader) -> string {
 	if !r.ok {
 		return ""
 	}
-	_ = r_u8(r)
+	if r_u8(r) != 0 {
+		r.ok = false
+		return ""
+	}
 	if !r.ok {
 		return ""
 	}
@@ -325,7 +320,10 @@ r_signature :: proc(r: ^Reader) -> string {
 	if !r.ok {
 		return ""
 	}
-	_ = r_u8(r)
+	if r_u8(r) != 0 {
+		r.ok = false
+		return ""
+	}
 	if !r.ok {
 		return ""
 	}
@@ -344,12 +342,11 @@ r_array_end :: proc(r: ^Reader, elem_align: int) -> (int, bool) {
 	if !r.ok || !r_align(r, elem_align) {
 		return 0, false
 	}
-	end := r.pos + int(byte_len)
-	if end > len(r.buf) {
+	if u64(byte_len) > u64(len(r.buf) - r.pos) {
 		r.ok = false
 		return 0, false
 	}
-	return end, true
+	return r.pos + int(byte_len), true
 }
 
 // r_i32_array reads an array of i32. The caller owns the result and
@@ -482,11 +479,11 @@ skip_array :: proc(r: ^Reader, sig: []u8) -> (int, bool) {
 	if !r_align(r, type_align(sig[1:])) {
 		return 0, false
 	}
-	end := r.pos + int(byte_len)
-	if end > len(r.buf) {
+	if u64(byte_len) > u64(len(r.buf) - r.pos) {
 		r.ok = false
 		return 0, false
 	}
+	end := r.pos + int(byte_len)
 	r.pos = end
 	return complete_type_len(sig), true
 }
@@ -573,7 +570,7 @@ decode_message :: proc(buf: []u8) -> (msg: Message, consumed: int, status: Decod
 	if len(buf) < 16 {
 		return {}, 0, .Incomplete
 	}
-	if buf[0] != 'l' {
+	if buf[0] != 'l' || buf[1] < MSG_METHOD_CALL || buf[1] > MSG_SIGNAL || buf[3] != 1 {
 		return {}, 0, .Invalid
 	}
 	body_len := int(read_u32le(buf[4:8]))

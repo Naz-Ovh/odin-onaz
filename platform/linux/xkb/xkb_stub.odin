@@ -9,6 +9,8 @@ Xkb_Error :: enum u8 {
 	Context_Failed,
 	Keymap_Failed,
 	Unsupported,
+	Compose_Failed,
+	Bad_Layout,
 }
 // A keyboard error.
 Error :: union #shared_nil {
@@ -23,6 +25,21 @@ Modifier :: enum u8 {
 }
 // Active modifiers.
 Modifiers :: bit_set[Modifier; u8]
+// Caps-lock and Num-lock state.
+Locks :: struct {
+	caps, num: bool,
+}
+// Result of feeding a keysym to the compose state.
+Compose_Status :: enum u8 {
+	None,
+	Nothing,
+	Composing,
+	Composed,
+	Cancelled,
+}
+// Invalid modifier or layout index.
+MOD_INDEX_INVALID :: 0xffff_ffff
+LAYOUT_INVALID :: 0xffff_ffff
 // Keyboard is the unsupported-platform stub.
 Keyboard :: struct {
 	loaded: bool,
@@ -117,3 +134,94 @@ keysym_name :: proc(k: ^Keyboard, sym: u32, buf: []byte) -> string {
 	_ = buf
 	return ""
 }
+
+// locks returns no locks on this platform.
+locks :: proc(k: ^Keyboard) -> Locks {
+	_ = k
+	return {}
+}
+
+// mod_index returns an invalid index on this platform.
+mod_index :: proc(k: ^Keyboard, name: cstring) -> u32 {
+	_ = k
+	_ = name
+	return MOD_INDEX_INVALID
+}
+
+// set_compose_from_buffer always fails on this platform.
+@(require_results)
+set_compose_from_buffer :: proc(k: ^Keyboard, buffer: string, locale: cstring) -> Error {
+	_ = k
+	_ = buffer
+	_ = locale
+	return Xkb_Error.Unsupported
+}
+
+// set_compose_locale always fails on this platform.
+@(require_results)
+set_compose_locale :: proc(k: ^Keyboard, locale: cstring) -> Error {
+	_ = k
+	_ = locale
+	return Xkb_Error.Unsupported
+}
+
+// reset_compose is a no-op on this platform.
+reset_compose :: proc(k: ^Keyboard) {
+	_ = k
+}
+
+// compose_feed never composes on this platform.
+compose_feed :: proc(k: ^Keyboard, sym: u32, buf: []byte) -> (status: Compose_Status, out_sym: u32, text: string) {
+	_ = k
+	_ = buf
+	return .None, sym, ""
+}
+
+// key_repeats is false on this platform.
+key_repeats :: proc(k: ^Keyboard, wl_keycode: u32) -> bool {
+	_ = k
+	_ = wl_keycode
+	return false
+}
+
+// num_layouts is zero on this platform.
+num_layouts :: proc(k: ^Keyboard) -> u32 {
+	_ = k
+	return 0
+}
+
+// layout_group is zero on this platform.
+layout_group :: proc(k: ^Keyboard) -> u32 {
+	_ = k
+	return 0
+}
+
+// layout_name returns nothing on this platform.
+layout_name :: proc(k: ^Keyboard, group: u32, buf: []byte) -> string {
+	_ = k
+	_ = group
+	_ = buf
+	return ""
+}
+
+// layout_index returns an invalid index on this platform.
+layout_index :: proc(k: ^Keyboard, name: cstring) -> u32 {
+	_ = k
+	_ = name
+	return LAYOUT_INVALID
+}
+
+// set_layout_group always fails on this platform.
+@(require_results)
+set_layout_group :: proc(k: ^Keyboard, group: u32) -> Error {
+	_ = k
+	_ = group
+	return Xkb_Error.Unsupported
+}
+
+// compose_locale is empty on this platform.
+compose_locale :: proc(allocator := context.temp_allocator) -> string {
+	_ = allocator
+	return ""
+}
+
