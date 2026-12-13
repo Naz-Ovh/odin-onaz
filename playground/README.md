@@ -25,7 +25,7 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
 `button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
-`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table`, `dialog`, `spinner`, `file-picker`, `text-area` and `color-picker`. An unknown
+`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table`, `dialog`, `spinner`, `file-picker`, `text-area`, `color-picker`, `wrap-text`, `menu-bar` and `canvas-view`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -83,6 +83,9 @@ independent of the window host.
 - `just playground file-picker` shows `ui.file_picker` with Browse/Clear, a Disabled toggle, and **Simulate drop**, which dispatches a hover (highlight paints for a frame) followed by a file drop between frames so the dropped path lands in the specimen and the Event bar.
 - `just playground text-area` shows a five-line `ui.text_area` sample (scrolling, Enter, Up/Down, Ctrl+A, Ctrl+Backspace and Ctrl+C/X/V all work live through the in-memory clipboard) with Read-only, Invalid and Disabled toggles.
 - `just playground color-picker` stamps the ImGui-style [onaz:ui/color_picker](../ui/color_picker/README.md) (SV square, hue rainbow bar, alpha bar, split preview, hex/RGBA readout, preset swatches) over a reserved area, with Show alpha, Show swatches and Disabled toggles; drags and swatch clicks report the new hex value in the Event bar.
+- `just playground wrap-text` shows wrapped labels (grow/ellipsis/centre) and a soft-wrapped `ui.text_area`: Up/Down/Home/End cross visual lines.
+- `just playground menu-bar` shows `ui.menu_bar` with overlay submenus, checkable and radio items: Alt/F10 focuses, arrows move and open, hover (after the delay) or Right opens a submenu, Left/Escape step back.
+- `just playground canvas-view` shows an app-drawn `ui.canvas_view`: move/click/keys/wheel inside redraw sub-rects and report event counts below.
 
 ## Window options
 

@@ -58,3 +58,33 @@ test_bridge_measure_draw_and_clip :: proc(t: ^testing.T) {
 	testing.expect(t, painted_in, "glyphs paint inside the clip")
 	testing.expect(t, !painted_out, "glyphs clipped outside the clip rect")
 }
+
+@(test)
+test_bridge_paragraph_wrap_and_hit :: proc(t: ^testing.T) {
+	bridge: Text_Bridge
+	err := load_text_bridge(&bridge)
+	if err != nil {
+		testing.expect(t, !bridge.loaded)
+		return
+	}
+	defer unload_text_bridge(&bridge)
+	style := ui.Text_Style{size_px = 16}
+	text := "one two three four five six seven"
+	out: [16]ui.Para_Line
+	count, lerr := bridge_layout(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, out[:])
+	testing.expect(t, lerr == nil && count > 1, "paragraph layout wraps via gfx/text")
+	testing.expect(t, out[0].end > out[0].start && out[0].width > 0, "first line has content")
+	_, _, line_h := bridge_metrics(rawptr(&bridge), style)
+	off, oerr := bridge_offset(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, 2, line_h + 2)
+	testing.expect(t, oerr == nil, "offset_for_point succeeds")
+	testing.expect(t, off > i32(out[0].end), "point below line 1 hits a later line")
+	cx, cy, ch, line, cerr := bridge_caret(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, i32(out[1].start), true)
+	testing.expect(t, cerr == nil && line >= 1 && ch > 0 && cy >= line_h, "caret on line 2 reports its line")
+	_ = cx
+	rects: [8]canvas.Rect
+	scount, serr := bridge_selection(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, 0, 10, rects[:])
+	testing.expect(t, serr == nil && scount >= 1, "selection rects over wrapped text")
+	// Ellipsis truncation through the real backend.
+	count2, _ := bridge_layout(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90, max_lines = 1, ellipsis = true}, out[:])
+	testing.expect(t, count2 == 1 && out[0].ellipsized, "max_lines ellipsizes through gfx/text")
+}

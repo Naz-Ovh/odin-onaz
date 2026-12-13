@@ -152,6 +152,8 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	ctx.failed_over = false
 	first: Error = nil
 	for r in rects {
+		ctx.paint_rect = r
+		ctx.painting = true
 		canvas.set_clip(&ctx.surface, r)
 		clear_rect_pixels(ctx, r)
 		perr := paint_node(ctx, 0)
@@ -166,6 +168,7 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 		}
 	}
 	canvas.reset_clip(&ctx.surface)
+	ctx.painting = false
 	ctx.needs_ack = true
 	return first
 }
@@ -354,7 +357,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image, .Center, .Stack, .Spinner:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image, .Center, .Stack, .Spinner, .Menu_Bar, .Canvas_View:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -432,6 +435,9 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		paint_icon_button(ctx, n)
 		return nil
 	case .Label:
+		if n.c_gap_x & LABEL_WRAP_ON != 0 {
+			return paint_label_wrap(ctx, n)
+		}
 		return paint_text_node(ctx, n, n.c_text, false, label_color(ctx, n))
 	case .Button:
 		return paint_button(ctx, n)
@@ -466,6 +472,10 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		return paint_file_picker(ctx, n)
 	case .List, .Table:
 		return paint_list_table(ctx, idx)
+	case .Menu_Bar:
+		return paint_menu_bar(ctx, n)
+	case .Canvas_View:
+		return paint_canvas_view(ctx, n)
 	}
 	return nil
 }
@@ -494,13 +504,6 @@ draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Tex
 		return Ui_Error.Text_Failed
 	}
 	return nil
-}
-
-paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color: canvas.Color) -> Error {
-	style := text_style(ctx, bold)
-	pad := cpad_px(ctx, n)
-	base := baseline_for(ctx, n.c_rect, style)
-	return draw_text(ctx, n.c_rect.x + pad, base, text, style, color, max(0, n.c_rect.w - 2 * pad))
 }
 
 paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {

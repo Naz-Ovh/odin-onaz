@@ -11,10 +11,13 @@ package ui
 import "onaz:gfx/canvas"
 
 // Text_Area_Opts for text_area. rows <= 0 defaults to 4 visible
-// lines.
+// lines. wrap enables soft word wrap at the interior width:
+// Up/Down, Home/End and pointer hits then move over visual
+// (wrapped) lines; unwrapped areas keep hard-line behaviour.
 Text_Area_Opts :: struct {
 	placeholder: string,
 	rows:        i32,
+	wrap:        bool,
 	read_only:   bool,
 	invalid:     bool,
 	disabled:    bool,
@@ -150,7 +153,7 @@ ta_total_h :: proc(ctx: ^Context, text: string) -> i32 {
 }
 
 ta_max_scroll_text :: proc(ctx: ^Context, n: ^Node, text: string) -> i32 {
-	return max(0, sat_i32(i64(ta_total_h(ctx, text)) - i64(ta_view_h(ctx, n))))
+	return max(0, sat_i32(i64(ta_total_h_for(ctx, n, text, ta_wrap_flag(ctx, n))) - i64(ta_view_h(ctx, n))))
 }
 
 ta_eff_scroll :: proc(ctx: ^Context, n: ^Node) -> i32 {
@@ -164,12 +167,19 @@ ta_ensure_caret_visible :: proc(ctx: ^Context, n: ^Node) {
 	if line_h <= 0 || view <= 0 {
 		return
 	}
-	top := i64(ta_line_index(text, n.caret)) * i64(line_h)
+	top64: i64
+	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		style := text_style(ctx, false)
+		_, cy, _, _ := para_caret_pos(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, true)
+		top64 = i64(cy)
+	} else {
+		top64 = i64(ta_line_index(text, n.caret)) * i64(line_h)
+	}
 	cur := i64(ta_eff_scroll(ctx, n))
-	if top < cur {
-		cur = top
-	} else if top + i64(line_h) > cur + i64(view) {
-		cur = top + i64(line_h) - i64(view)
+	if top64 < cur {
+		cur = top64
+	} else if top64 + i64(line_h) > cur + i64(view) {
+		cur = top64 + i64(line_h) - i64(view)
 	}
 	n.scroll_y = i32(clamp(cur, 0, i64(ta_max_scroll_text(ctx, n, text))))
 }
@@ -182,11 +192,17 @@ ta_after_edit :: proc(ctx: ^Context, n: ^Node) {
 }
 
 // ta_goal_reset pins the vertical goal column to the caret's
-// current pixel column (any non-vertical move or edit).
+// current pixel column (any non-vertical move or edit). Wrapped
+// areas pin the paragraph-relative x instead.
 ta_goal_reset :: proc(ctx: ^Context, n: ^Node) {
 	text := committed_text(ctx, n)
 	style := text_style(ctx, false)
-	n.c_gap_x = ta_col_px(ctx, text, n.caret, style)
+	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		cx, _, _, _ := para_caret_pos(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, true)
+		n.c_gap_x = cx
+	} else {
+		n.c_gap_x = ta_col_px(ctx, text, n.caret, style)
+	}
 	n.c_gap_y = 1
 }
 
@@ -220,6 +236,10 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 	if opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
 		n.prop_changed = true
 	}
+	if opts.wrap != n.c_value {
+		n.prop_changed = true
+	}
+	n.s_value = opts.wrap // wrap flag rides the kind-scoped value field
 	n.s_read_only = opts.read_only
 	n.s_invalid = opts.invalid
 	n.s_password = false
@@ -325,7 +345,7 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 		return g, false
 	}
 	view := ta_view_h(ctx, n)
-	total := ta_total_h(ctx, committed_text(ctx, n))
+	total := ta_total_h_for(ctx, n, committed_text(ctx, n), ta_wrap_flag(ctx, n))
 	if view <= 0 || total <= view {
 		return g, false
 	}
@@ -366,54 +386,6 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	return g, true
 }
 // ---- painting (dispatched from paint.odin) ----
-
-ta_paint_border :: proc(ctx: ^Context, n: ^Node, focused: bool) {
-	rect := n.c_rect
-	radius := scale_px(ctx, ctx.theme.radius)
-	if n.c_invalid && !n.c_disabled {
-		main := danger_border_of(ctx)
-		paint_border(ctx, rect, radius, main, shade(main, 85, 100))
-	} else if focused {
-		paint_border(ctx, rect, radius, ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
-	} else {
-		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
-	}
-}
-
-// ta_paint_selection_line highlights [lo,hi] on one line; a
-// selection continuing past the line end extends to the
-// interior's right edge.
-ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, top_y: i32, line_h: i32, lo: i32, hi: i32) {
-	if lo == hi {
-		return
-	}
-	seg_lo := max(lo, line_start)
-	seg_hi := min(hi, line_end)
-	if seg_lo >= seg_hi && hi <= line_end {
-		return
-	}
-	x0 := interior.x
-	if seg_lo > line_start {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[line_start:seg_lo], style)
-		if err != nil {
-			return
-		}
-		x0 += w
-	}
-	x1 := interior.x + interior.w
-	if hi <= line_end {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[line_start:seg_hi], style)
-		if err != nil {
-			return
-		}
-		x1 = interior.x + w
-	}
-	if x1 > x0 {
-		canvas.fill_rect(&ctx.surface, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
-	}
-}
 
 ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focused: bool, interior: canvas.Rect, style: Text_Style, ascent: i32, line_h: i32, color: canvas.Color) -> Error {
 	text := committed_text(ctx, n)
@@ -495,7 +467,12 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 	c := &ctx.surface
 	saved_clip := c.clip
 	c.clip = rect_inter(saved_clip, interior)
-	err := ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+	err: Error = nil
+	if ta_wrap_flag(ctx, n) {
+		err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
+	} else {
+		err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+	}
 	c.clip = saved_clip
 	if has_bar {
 		canvas.fill_rect(c, g.track, ctx.theme.track)
@@ -516,6 +493,10 @@ ta_caret_from_xy :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 	pad := cpad_px(ctx, n)
 	half_pad := ta_half_pad(pad)
 	rel := i64(y) - i64(n.c_rect.y) - i64(half_pad) + i64(ta_eff_scroll(ctx, n))
+	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		rx := i64(x) - i64(n.c_rect.x) - i64(pad)
+		return para_offset_for_pt(ctx, text, style, ta_para_opts(ctx, n, text), i32(rx), i32(rel))
+	}
 	line := clamp(i32(rel / i64(line_h)), 0, max(0, ta_count_lines(text)-1))
 	start, end := ta_bounds_of_line(text, line)
 	target := x - (n.c_rect.x + pad)
@@ -591,6 +572,10 @@ ta_enter :: proc(ctx: ^Context, n: ^Node) -> bool {
 ta_move_vertical :: proc(ctx: ^Context, n: ^Node, dir: i32, shift: bool) {
 	text := committed_text(ctx, n)
 	style := text_style(ctx, false)
+	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		ta_move_vertical_wrap(ctx, n, text, style, dir, shift)
+		return
+	}
 	line := ta_line_index(text, n.caret)
 	goal := n.c_gap_x
 	if n.c_gap_y != 1 {
@@ -680,12 +665,22 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 			n.anchor = n.caret
 		}
 	case .Home:
-		n.caret = ta_line_start(text, n.caret)
+		if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+			st, _, _ := para_line_bounds(ctx, text, text_style(ctx, false), ta_para_opts(ctx, n, text), n.caret, true)
+			n.caret = st
+		} else {
+			n.caret = ta_line_start(text, n.caret)
+		}
 		if !e.shift {
 			n.anchor = n.caret
 		}
 	case .End:
-		n.caret = ta_line_end(text, n.caret)
+		if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+			_, en, _ := para_line_bounds(ctx, text, text_style(ctx, false), ta_para_opts(ctx, n, text), n.caret, true)
+			n.caret = en
+		} else {
+			n.caret = ta_line_end(text, n.caret)
+		}
 		if !e.shift {
 			n.anchor = n.caret
 		}

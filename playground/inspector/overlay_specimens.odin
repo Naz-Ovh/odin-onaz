@@ -26,7 +26,9 @@ trigger_id_of :: proc(c: Component) -> string {
 		return "spec-popup-trigger"
 	case .Context_Menu:
 		return "spec-context-trigger"
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+	case .Menu_Bar:
+		return "spec-menubar"
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View:
 		return ""
 	}
 	return ""
@@ -44,7 +46,9 @@ overlay_kind_of :: proc(c: Component) -> overlay.Kind {
 		return .Popup
 	case .Context_Menu:
 		return .Context_Menu
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+	case .Menu_Bar:
+		return .Dropdown
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View:
 		return .Dropdown
 	}
 	return .Dropdown
@@ -86,7 +90,9 @@ overlay_config :: proc(s: ^State) -> overlay.Config {
 		cfg.confirm = buf_string(s.popup_confirm[:], s.popup_confirm_len)
 	case .Context_Menu:
 		context_menu_config(s, &cfg)
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+	case .Menu_Bar:
+		menubar_overlay_config(s, &cfg)
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View:
 	}
 	return cfg
 }
@@ -135,7 +141,9 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 		}
 	case .Context_Menu:
 		on_context_menu_closed(s, res)
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+	case .Menu_Bar:
+		on_menubar_closed(s, res)
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View:
 		fb_add(s, "Overlay dismissed")
 	}
 	commit_event(s)

@@ -85,6 +85,61 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 	return nil
 }
 
+// measure_label_node sizes a label. Unwrapped labels keep the
+// leaf_sizes one-line path. Wrapped labels prefer the unwrapped
+// width, shrink to the longest word, and take their height from
+// the line count at the width hint (s_size, set by the layout
+// adjust pass from the arranged width; 0 = unwrapped hint).
+measure_label_node :: proc(ctx: ^Context, n: ^Node) -> Error {
+	if n.s_gap_x & LABEL_WRAP_ON == 0 {
+		return leaf_sizes(ctx, n, n.s_text, false, true)
+	}
+	style := text_style(ctx, false)
+	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	pad := pad_px(ctx, n)
+	half_pad := max(1, pad / 2)
+	pref_w, _, err := ctx.text.measure(ctx.text.ctx, n.s_text, style)
+	if err != nil {
+		return Ui_Error.Text_Failed
+	}
+	lw, werr := longest_word_w(ctx, n.s_text, style)
+	if werr != nil {
+		return werr
+	}
+	two_pad := sat_add(pad, pad)
+	n.pref_w = max(0, sat_add(pref_w, two_pad))
+	n.min_w = max(0, sat_add(lw, two_pad))
+	opts := Para_Opts{max_w = n.s_size, max_lines = n.s_cols, align = Align(n.s_gap_y), ellipsis = n.s_gap_x & LABEL_ELLIPSIS != 0}
+	lines := para_count(ctx, n.s_text, style, opts)
+	if lines < 1 {
+		lines = 1
+	}
+	text_h := sat_i32(i64(lines) * i64(line_h))
+	n.pref_h = max(0, sat_add(text_h, sat_add(half_pad, half_pad)))
+	n.min_h = max(0, sat_add(line_h, sat_add(half_pad, half_pad)))
+	return nil
+}
+
+// wrap_hints_update records arranged inner widths on wrapped
+// labels so the next measure pass sizes heights to them.
+// Returns true when any hint changed (re-layout needed).
+wrap_hints_update :: proc(ctx: ^Context, idx: i32) -> bool {
+	n := &ctx.nodes[idx]
+	changed := false
+	if n.kind == .Label && n.s_visible && n.s_gap_x & LABEL_WRAP_ON != 0 {
+		inner := max(0, sat_i32(i64(n.s_rect.w) - 2 * i64(pad_px(ctx, n))))
+		if inner > 0 && inner != n.s_size {
+			n.s_size = inner
+			changed = true
+		}
+	}
+	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if wrap_hints_update(ctx, c) {
+			changed = true
+		}
+	}
+	return changed
+}
 // nominal_h raises a leaf height to the 24 logical px nominal
 // control height (scaled with the frame); taller fonts/lines win.
 nominal_h :: proc(ctx: ^Context, n: ^Node) {
@@ -165,7 +220,7 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Scroll_Area:
 		return measure_scroll(ctx, n, idx)
 	case .Label:
-		return leaf_sizes(ctx, n, n.s_text, false, true)
+		return measure_label_node(ctx, n)
 	case .Spinner:
 		return measure_spinner_node(ctx, n)
 	case .File_Picker:
@@ -197,6 +252,10 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		return measure_text_field_node(ctx, n)
 	case .Text_Area:
 		return measure_text_area_node(ctx, n)
+	case .Menu_Bar:
+		return measure_menu_bar(ctx, n)
+	case .Canvas_View:
+		return measure_canvas_view(ctx, n)
 	case .Toggle:
 		return measure_check_like(ctx, n, 32, 16)
 	case .Radio:
@@ -288,13 +347,23 @@ layout :: proc(ctx: ^Context) -> Error {
 	root := &ctx.nodes[0]
 	root.s_rect = {0, 0, ctx.dmg_w, ctx.dmg_h}
 	root.s_clip = root.s_rect
-	// Measure every top-level subtree (root size is the viewport).
-	for c := root.s_first; c >= 0; c = ctx.nodes[c].s_next {
-		if err := measure_node(ctx, c); err != nil {
-			return err
+	// Wrapped labels size their height to their arranged width,
+	// which measure cannot know bottom-up: iterate measure +
+	// arrange, feeding each arranged inner width back as the
+	// next hint (widths are stable once heights settle; three
+	// passes bound the loop).
+	for _ in 0..<3 {
+		// Measure every top-level subtree (root size is the viewport).
+		for c := root.s_first; c >= 0; c = ctx.nodes[c].s_next {
+			if err := measure_node(ctx, c); err != nil {
+				return err
+			}
+		}
+		arrange_children(ctx, 0, root.s_rect, root.s_rect)
+		if !wrap_hints_update(ctx, 0) {
+			break
 		}
 	}
-	arrange_children(ctx, 0, root.s_rect, root.s_rect)
 	flag_staged_button_corners(ctx)
 	return nil
 }
@@ -331,7 +400,7 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker:
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View:
 	}
 }
 

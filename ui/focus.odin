@@ -2,9 +2,10 @@
 package ui
 
 // focusable_kind reports whether a kind can hold keyboard focus.
+// focusable_kind reports whether a kind can hold keyboard focus.
 focusable_kind :: proc(kind: Kind) -> bool {
 	switch kind {
-	case .Button, .Checkbox, .Text_Field, .Text_Area, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button, .List, .Table, .File_Picker:
+	case .Button, .Checkbox, .Text_Field, .Text_Area, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button, .List, .Table, .File_Picker, .Menu_Bar, .Canvas_View:
 		return true
 	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner:
 		return false
@@ -23,6 +24,9 @@ node_focusable_now :: proc(ctx: ^Context, idx: i32) -> bool {
 	}
 	if !focusable_kind(n.kind) {
 		return false
+	}
+	if n.kind == .Canvas_View && !n.c_value {
+		return false // focusable only when the app opts in
 	}
 	return rect_area(rect_inter(n.c_rect, n.c_clip))
 }
@@ -190,6 +194,13 @@ set_focus :: proc(ctx: ^Context, target: i32) {
 	} else {
 		ctx.focus_gen = 0
 	}
+	if old_idx >= 0 && old_idx != idx && node_ok(ctx, old_idx, old_gen) && ctx.nodes[old_idx].kind == .Canvas_View {
+		o := &ctx.nodes[old_idx]
+		canvas_deliver(ctx, old_idx, canvas_ptr_ev(.Focus_Lost, o.c_rect.x, o.c_rect.y, 0, 0))
+	}
+	if idx >= 0 && idx != old_idx {
+		canvas_deliver(ctx, idx, canvas_ptr_ev(.Focus_Gained, ctx.nodes[idx].c_rect.x, ctx.nodes[idx].c_rect.y, 0, 0))
+	}
 }
 
 // reveal_focus scrolls scroll ancestors so idx becomes visible.
@@ -327,4 +338,16 @@ set_hover :: proc(ctx: ^Context, idx: i32) {
 		ctx.nodes[idx].hovered = true
 		add_damage(ctx, ctx.nodes[idx].c_rect)
 	}
+}
+
+// on_cancel handles a lost grab / pointer leave: capture and
+// hover end at once and no pointer position is trusted until the
+// next Pointer_* event re-tracks it (re-entry). Without this, a
+// leave during capture left hover (and the cursor) on the pressed
+// node, and the next commit re-hit the stale position. It is not
+// a synthesised release: it never activates.
+on_cancel :: proc(ctx: ^Context) {
+	clear_capture(ctx)
+	set_hover(ctx, -1)
+	ctx.ptr_valid = false
 }

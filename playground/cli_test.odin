@@ -105,7 +105,7 @@ test_window_options :: proc(t: ^testing.T) {
 
 @(test)
 test_button_group_component :: proc(t: ^testing.T) {
-	testing.expect(t, inspector.COMPONENT_COUNT == 37, "37 playground components")
+	testing.expect(t, inspector.COMPONENT_COUNT == 40, "40 playground components")
 	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
 	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
 	opts, err, _ := parse_args([]string{"button-group"})

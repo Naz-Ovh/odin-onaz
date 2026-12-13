@@ -401,3 +401,43 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   `wheel_bubble` remainders.
 - Node size: 808 -> 896 bytes (c_sel/s_sel Selection_Iface in Node;
   anchor reuses c_min_second, valid reuses c_indet, kind-scoped).
+## Wrap, menu bar, canvas view (U5/U9/U8)
+
+- Paragraph text: `Text_Iface` gains optional paragraph procs
+  (`layout`, `caret`, `offset_for_point`, `selection_rects`) over
+  `Para_Opts{max_w, max_lines, align, ellipsis}` / `Para_Line`.
+  Nil procs (or a host error) fall back to the core measure-based
+  wrapper in `text_wrap.odin` (word wrap, hard breaks, alignment,
+  ellipsis trim); the one-line measure/draw path is unchanged.
+  Layouts over `MAX_PARA_LINES` (256) lines stream for caret/hit
+  mapping. The playground bridge wires the procs to
+  `onaz:gfx/text` paragraph layout (bidi + hit testing).
+- `label` wrap: `Label_Opts{wrap, max_lines, ellipsis,
+  text_align}`. Height follows the wrapped line count at the
+  arranged width (layout iterates measure/arrange with the width
+  as a hint); width preference stays unwrapped, minimum is the
+  longest word.
+- `text_area` soft wrap: `Text_Area_Opts.wrap`. Up/Down move over
+  visual lines with a pixel goal column, Home/End stop at visual
+  line bounds, clicks/drags hit-test through the wrapped layout,
+  and scrolling/selection paint over visual lines. Off keeps the
+  exact hard-line behaviour.
+- `menu_bar(ctx, id, titles, opts) -> (open_idx, changed, err)`:
+  Alt/F10 focuses the first bar, arrows/Home/End move, Down/
+  Enter/Space open, Up/Escape close, click toggles; with a menu
+  open, arrows move the open menu too. Hosts render the dropdown
+  (see `onaz:ui/overlay`), anchor it with
+  `menu_bar_item_rect`, and call `menu_bar_close` on close.
+  Mnemonic letters are not interpreted.
+- `canvas_view(ctx, id, opts)`: app-drawn node. `opts.user` points
+  at an app-owned `Canvas_Cbs{draw, event, user}` (stored on the
+  node, so `size_of(Node)` is unchanged at 896 bytes). Draw gets
+  the host canvas clipped to damage intersect node clip, the
+  device rect, and intersecting damage; pointer (hover/capture),
+  wheel (hover) and key/text (focused, `opts.focusable`) events
+  arrive node-relative. `canvas_view_damage(ctx, handle, rel)`
+  requests sub-rect redraws (queued when called inside draw).
+- Node size: unchanged (896 bytes; label wrap flags, text-area
+  wrap flag, menu-bar open/active and canvas size ride
+  kind-scoped fields). Context grew 4296 -> 4480 bytes (paint
+  rect/phase + canvas damage queue).

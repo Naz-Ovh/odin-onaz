@@ -201,6 +201,12 @@ comp_hint :: proc(c: Component) -> string {
 		return "Click and type multiple lines. Toggles below."
 	case .Color_Picker:
 		return "Drag the picker. Toggle alpha, swatches, disabled below."
+	case .Wrap_Text:
+		return "Type in the wrapped area. Up/Down cross wrapped lines."
+	case .Menu_Bar:
+		return "Alt/F10 focuses. Arrows move, Down opens, hover a submenu."
+	case .Canvas_View:
+		return "Move/click inside. Keys and wheel redraw a sub-rect."
 	}
 	return ""
 }
@@ -326,12 +332,12 @@ build_main :: proc(s: ^State) {
 	// Preview grows only for the scroll specimen (bounded viewport);
 	// compact specimens size to content so Properties sit directly
 	// under the preview, with the surplus below Properties.
-	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker else 0
+	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text else 0
 	w_open_col(s, "preview", {gap = 8, pad = 12, grow = preview_grow})
 	build_specimen(s)
 	w_close(s)
 	build_props(s)
-	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker else 1
+	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text else 1
 	w_label(s, "main-spacer", "", {grow = spacer_grow})
 	w_close(s)
 }
@@ -400,6 +406,12 @@ build_specimen :: proc(s: ^State) {
 		specimen_data(s)
 	case .Spinner, .File_Picker, .Text_Area, .Color_Picker:
 		specimen_wave3(s)
+	case .Wrap_Text:
+		specimen_wrap_text(s)
+	case .Menu_Bar:
+		specimen_menu_bar(s)
+	case .Canvas_View:
+		specimen_canvas(s)
 	}
 }
 
@@ -585,6 +597,8 @@ build_props :: proc(s: ^State) {
 		props_data(s)
 	case .Spinner, .File_Picker, .Text_Area, .Color_Picker:
 		props_wave3(s)
+	case .Wrap_Text, .Menu_Bar, .Canvas_View:
+		props_ui3(s)
 	}
 	w_close(s)
 }

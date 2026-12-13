@@ -4,14 +4,28 @@ package ui
 
 import "onaz:gfx/canvas"
 
+// Label_Opts: wrap enables multi-line word wrap at the
+// arranged width (height grows to fit); max_lines <= 0 is
+// unlimited, ellipsis cuts the last kept line with "…" when
+// max_lines truncates, text_align places lines inside the width
+// (.Stretch acts as .Start). Unwrapped labels keep the exact
+// one-line behaviour.
 Label_Opts :: struct {
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	muted:    bool,
+	disabled:   bool,
+	hidden:     bool,
+	name:       string,
+	grow:       i32,
+	align:      Align,
+	muted:      bool,
+	wrap:       bool,
+	max_lines:  i32,
+	ellipsis:   bool,
+	text_align: Align,
 }
+
+// Label wrap flags packed into the kind-scoped gap fields.
+LABEL_WRAP_ON :: 1
+LABEL_ELLIPSIS :: 2
 
 Button_Opts :: struct {
 	kind:          Button_Kind,
@@ -119,6 +133,20 @@ label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> 
 		n.prop_changed = true
 	}
 	n.s_muted = opts.muted
+	flags: i32 = 0
+	if opts.wrap {
+		flags |= LABEL_WRAP_ON
+	}
+	if opts.ellipsis {
+		flags |= LABEL_ELLIPSIS
+	}
+	ml := max(0, opts.max_lines)
+	if flags != n.c_gap_x || ml != n.c_cols || i32(opts.text_align) != n.c_gap_y {
+		n.prop_changed = true
+	}
+	n.s_gap_x = flags
+	n.s_cols = ml
+	n.s_gap_y = i32(opts.text_align)
 	return nil
 }
 
@@ -237,7 +265,7 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 		pending = n.pending_act || n.pending_text
 	case .List, .Table, .Tabs:
 		pending = n.pending_act || n.pending_tab_set
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane, .Canvas_View, .Menu_Bar:
 	}
 	if !pending {
 		return 0, 0, false

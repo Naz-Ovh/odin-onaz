@@ -322,7 +322,7 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	s.sep_h = SEPARATOR_HEIGHT
 	radius := max(0, th.radius)
 	check_w: i32 = 0
-	if s.kind == .Select {
+	if s.kind == .Select || items_need_check(s.menu_items) {
 		check_w = 16 + gap
 	}
 	content_w := menu_content_width(cfg, text, style)
@@ -379,6 +379,7 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	}
 	paint_menu_items(s, c, cfg, text, th, vis, row_h, check_w, pad_h, ascent, line_h, style)
 	panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
+	draw_submenus(s, c, cfg, text, th)
 	return true
 }
 

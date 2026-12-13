@@ -473,9 +473,18 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			ta_pointer_move(ctx, cap, e.x, e.y)
 			return true
 		}
+		if cap.kind == .Canvas_View {
+			canvas_deliver(ctx, ctx.capture_idx, canvas_ptr_ev(.Pointer_Move, e.x, e.y, 0, 0))
+			return true
+		}
 		return true
 	}
-	set_hover(ctx, hit_test(ctx, 0, e.x, e.y))
+	hit := hit_test(ctx, 0, e.x, e.y)
+	set_hover(ctx, hit)
+	if hit >= 0 && ctx.nodes[hit].kind == .Canvas_View {
+		canvas_deliver(ctx, hit, canvas_ptr_ev(.Pointer_Move, e.x, e.y, 0, 0))
+		return true
+	}
 	return false
 }
 
@@ -491,7 +500,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	ctx.capture_button = e.button
 	ctx.press_mods = e.mods
 	ctx.capture_clicks = compute_clicks(ctx, hit, e)
-	if focusable_kind(n.kind) {
+	if focusable_kind(n.kind) && (n.kind != .Canvas_View || n.c_value) {
 		set_focus(ctx, hit)
 	}
 	switch n.kind {
@@ -539,6 +548,25 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		return true
 	case .Text_Area:
 		return ta_pointer_down(ctx, n, e.x, e.y)
+	case .Canvas_View:
+		start_capture(ctx, hit, false)
+		n.pressed = true
+		add_damage(ctx, n.c_rect)
+		canvas_deliver(ctx, hit, canvas_ptr_ev(.Pointer_Down, e.x, e.y, e.button, ctx.capture_clicks))
+		return true
+	case .Menu_Bar:
+		if seg := menubar_at_x(ctx, n, e.x); seg >= 0 {
+			set_pending_click(n, e.button, ctx.capture_clicks)
+			if menubar_open_committed(n) == seg {
+				menubar_set_open(ctx, n, -1)
+			} else {
+				n.c_active = seg
+				menubar_set_open(ctx, n, seg)
+			}
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
 	case .File_Picker:
 		start_capture(ctx, hit, false)
 		n.pressed = true
@@ -590,6 +618,9 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 				cap.pending_act = true // picker: browse elsewhere
 			}
 		}
+		if cap.kind == .Canvas_View {
+			canvas_deliver(ctx, ctx.capture_idx, canvas_ptr_ev(.Pointer_Up, e.x, e.y, e.button, ctx.capture_clicks))
+		}
 		if !ctx.cap_thumb && e.button == ctx.capture_button && (cap.kind == .Button || cap.kind == .Checkbox || cap.kind == .Toggle || cap.kind == .Radio || cap.kind == .Icon_Button) &&
 		   hit == ctx.capture_idx && !(cap.kind == .Button && cap.c_value) {
 			set_pending_click(cap, e.button, ctx.capture_clicks)
@@ -624,19 +655,12 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	if dx == 0 && dy == 0 {
 		return false
 	}
+	if hit >= 0 && ctx.nodes[hit].kind == .Canvas_View {
+		if canvas_deliver(ctx, hit, Canvas_Event{kind = .Pointer_Wheel, x = e.x, y = e.y, dx = dx, dy = dy}) {
+			return true
+		}
+	}
 	return wheel_bubble(ctx, hit, dx, dy)
-}
-
-// on_cancel handles a lost grab / pointer leave: capture and
-// hover end at once and no pointer position is trusted until the
-// next Pointer_* event re-tracks it (re-entry). Without this, a
-// leave during capture left hover (and the cursor) on the pressed
-// node, and the next commit re-hit the stale position. It is not
-// a synthesised release: it never activates.
-on_cancel :: proc(ctx: ^Context) {
-	clear_capture(ctx)
-	set_hover(ctx, -1)
-	ctx.ptr_valid = false
 }
 
 on_window_focus :: proc(ctx: ^Context, e: Window_Focus) {
@@ -678,6 +702,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 	if e.code == .Tab && e.down {
 		return move_focus(ctx, -1 if e.shift else 1)
 	}
+	if e.down && (e.code == .F10 || e.code == .Alt) && menubar_focus_first(ctx) {
+		return true
+	}
 	if shortcut_try(ctx, e) {
 		return true
 	}
@@ -685,8 +712,18 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		return false
 	}
 	n := &ctx.nodes[ctx.focus_idx]
+	if n.kind == .Canvas_View {
+		if canvas_deliver(ctx, ctx.focus_idx, Canvas_Event{kind = .Key, key = e}) {
+			return true
+		}
+		return false
+	}
 	switch e.code {
 	case .Escape:
+		if e.down && n.kind == .Menu_Bar && menubar_open_committed(n) >= 0 {
+			menubar_set_open(ctx, n, -1)
+			return true
+		}
 		if e.down {
 			set_focus(ctx, -1)
 			return true
@@ -697,6 +734,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		}
 		if e.down && n.kind == .Tabs {
 			return tabs_key(ctx, n, e)
+		}
+		if e.down && n.kind == .Menu_Bar {
+			return menubar_key(ctx, n, e)
 		}
 		if e.down && n.kind == .List {
 			set_pending_click(n, 0, 1)
@@ -720,6 +760,9 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			return true
 		}
 	case .Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down, .Backspace, .Delete, .Insert, .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z, .Comma, .Period, .Unknown, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
+		if n.kind == .Menu_Bar && e.down {
+			return menubar_key(ctx, n, e)
+		}
 		if n.kind == .Text_Field {
 			return text_key(ctx, n, e)
 		}
@@ -746,24 +789,3 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 	return false
 }
 
-scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
-	line := scale_px(ctx, 24)
-	switch e.code {
-	case .Down:
-		n.scroll_y = clamp(n.scroll_y + line, 0, max(0, n.content_h - n.c_rect.h))
-	case .Up:
-		n.scroll_y = clamp(n.scroll_y - line, 0, max(0, n.content_h - n.c_rect.h))
-	case .Right:
-		n.scroll_x = clamp(n.scroll_x + line, 0, max(0, n.content_w - n.c_rect.w))
-	case .Left:
-		n.scroll_x = clamp(n.scroll_x - line, 0, max(0, n.content_w - n.c_rect.w))
-	case .Home:
-		n.scroll_y = 0
-	case .End:
-		n.scroll_y = max(0, n.content_h - n.c_rect.h)
-	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
-		return false
-	}
-	add_damage(ctx, n.c_rect)
-	return true
-}

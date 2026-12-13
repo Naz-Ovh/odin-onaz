@@ -61,6 +61,10 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	root.s_parent = -1
 	ctx.stack[0] = 0
 	ctx.stack_len = 1
+	for i in 0..<ctx.canvas_dmg_n {
+		add_damage(ctx, ctx.canvas_dmg[i])
+	}
+	ctx.canvas_dmg_n = 0
 	if resized || previous_scale != scale_permille {
 		// Full repaint covers any old outline; prev device-px
 		// bounds are meaningless at the new size/scale.
@@ -321,7 +325,7 @@ s_content_w :: proc(n: ^Node, ctx: ^Context) -> i32 {
 
 s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
 	if n.kind == .Text_Area {
-		return ta_total_h(ctx, staged_text(ctx, n))
+		return ta_total_h_for(ctx, n, staged_text(ctx, n), n.s_value)
 	}
 	if n.kind == .List || n.kind == .Table {
 		total := lt_rows_px(ctx, n.s_cols, n.s_min_first)

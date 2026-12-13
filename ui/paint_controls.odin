@@ -229,3 +229,50 @@ paint_separator :: proc(ctx: ^Context, n: ^Node) {
 		canvas.fill_rect(c, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, ctx.theme.border)
 	}
 }
+
+// paint_label_wrap draws a wrapped label line by line, centred
+// vertically in its rect (the measure height already includes
+// the half-pad insets). An ellipsized last line gets its glyph.
+paint_label_wrap :: proc(ctx: ^Context, n: ^Node) -> Error {
+	style := text_style(ctx, false)
+	pad := cpad_px(ctx, n)
+	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	if line_h <= 0 {
+		return nil
+	}
+	inner_w := max(0, n.c_rect.w - 2 * pad)
+	opts := Para_Opts{max_w = inner_w, max_lines = n.c_cols, align = Align(n.c_gap_y), ellipsis = n.c_gap_x & LABEL_ELLIPSIS != 0}
+	buf: [MAX_PARA_LINES]Para_Line
+	count := para_layout(ctx, n.c_text, style, opts, buf[:])
+	lines := buf[:min(count, len(buf))]
+	total_h := sat_i32(i64(len(lines)) * i64(line_h))
+	top := n.c_rect.y + max(0, (n.c_rect.h - total_h) / 2)
+	color := label_color(ctx, n)
+	var_err: Error = nil
+	for l, i in lines {
+		baseline := top + i32(i) * line_h + ascent
+		x := n.c_rect.x + pad + l.x
+		seg := n.c_text[l.start:l.end]
+		if e := draw_text(ctx, x, baseline, seg, style, color, max_w(inner_w - l.x)); e != nil && var_err == nil {
+			var_err = e
+		}
+		if l.ellipsized {
+			ew_x := x + l.width
+			if e := draw_text(ctx, ew_x, baseline, "…", style, color, max_w(inner_w - l.x - l.width)); e != nil && var_err == nil {
+				var_err = e
+			}
+		}
+	}
+	return var_err
+}
+
+max_w :: proc(v: i32) -> i32 {
+	return max(0, v)
+}
+
+paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color: canvas.Color) -> Error {
+	style := text_style(ctx, bold)
+	pad := cpad_px(ctx, n)
+	base := baseline_for(ctx, n.c_rect, style)
+	return draw_text(ctx, n.c_rect.x + pad, base, text, style, color, max(0, n.c_rect.w - 2 * pad))
+}

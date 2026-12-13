@@ -58,14 +58,170 @@ unload_text_bridge :: proc(b: ^Text_Bridge) {
 }
 
 // text_iface builds the ui.Text_Iface backed by this bridge.
-// step_cluster stays nil: ui falls back to UTF-8 rune stepping.
+// The paragraph procs (U5) forward to onaz:gfx/text paragraph
+// layout with bidi and hit testing; layouts are built on the
+// temp allocator and released before returning, so hosts must
+// free the temp allocator per frame as with the shaping
+// scratch. step_cluster stays nil: ui falls back to UTF-8 rune
+// stepping.
 text_iface :: proc(b: ^Text_Bridge) -> ui.Text_Iface {
 	return ui.Text_Iface{
 		ctx = rawptr(b),
 		measure = bridge_measure,
 		draw = bridge_draw,
 		metrics = bridge_metrics,
+		layout = bridge_layout,
+		caret = bridge_caret,
+		offset_for_point = bridge_offset,
+		selection_rects = bridge_selection,
 	}
+}
+
+// bridge_align converts ui alignment to text alignment.
+bridge_align :: proc(a: ui.Align) -> text.Align {
+	switch a {
+	case .Center:
+		return .Center
+	case .End:
+		return .End
+	case .Start, .Stretch:
+		return .Start
+	}
+	return .Start
+}
+
+// bridge_para_opts converts ui paragraph options.
+bridge_para_opts :: proc(opts: ui.Para_Opts) -> text.Paragraph_Opts {
+	return text.Paragraph_Opts{
+		max_width = opts.max_w,
+		max_lines = int(opts.max_lines),
+		align = bridge_align(opts.align),
+		ellipsis = opts.ellipsis,
+	}
+}
+
+// bridge_make_layout shapes and lays out text on the corrected
+// allocator pairing: delete_paragraph_layout releases with the
+// ambient allocator, so swap in the temp allocator for the
+// delete (restored immediately).
+bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
+	engine, eerr := bridge_engine(b, style)
+	if eerr != nil {
+		return {}, false
+	}
+	lay, lerr := text.layout_paragraph(engine, str, bridge_para_opts(opts), context.temp_allocator)
+	if lerr != nil {
+		return {}, false
+	}
+	return lay, true
+}
+
+bridge_delete_layout :: proc(lay: ^text.Paragraph_Layout) {
+	saved := context.allocator
+	context.allocator = context.temp_allocator
+	text.delete_paragraph_layout(lay)
+	context.allocator = saved
+}
+
+// bridge_layout fills ui lines from a gfx paragraph layout.
+// Line widths exclude the ellipsis glyph (the ui draws it);
+// empty text still reports one empty line like the fallback.
+bridge_layout :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, out: []ui.Para_Line) -> (count: int, err: ui.Error) {
+	b := cast(^Text_Bridge)ctx
+	if b == nil || !b.loaded {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	lay, ok := bridge_make_layout(b, str, style, opts)
+	if !ok {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	defer bridge_delete_layout(&lay)
+	engine, _ := bridge_engine(b, style)
+	ew: i32 = 0
+	if engine != nil {
+		w, _ := text.measure(engine, "…")
+		ew = w
+	}
+	count = len(lay.lines)
+	if count == 0 && len(str) == 0 {
+		count = 1
+		if len(out) > 0 {
+			out[0] = ui.Para_Line{}
+		}
+		return count, nil
+	}
+	for i in 0..<min(count, len(out)) {
+		l := lay.lines[i]
+		width := l.width
+		if l.ellipsized {
+			width = max(0, width - ew)
+		}
+		out[i] = ui.Para_Line{start = l.start, end = l.end, width = width, x = l.x, ellipsized = l.ellipsized}
+	}
+	return count, nil
+}
+
+// bridge_caret maps an offset through caret_position_in_layout.
+bridge_caret :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, off: i32, downstream: bool) -> (x, y, h, line: i32, err: ui.Error) {
+	b := cast(^Text_Bridge)ctx
+	if b == nil || !b.loaded {
+		return 0, 0, 0, 0, ui.Ui_Error.Text_Failed
+	}
+	lay, ok := bridge_make_layout(b, str, style, opts)
+	if !ok {
+		return 0, 0, 0, 0, ui.Ui_Error.Text_Failed
+	}
+	defer bridge_delete_layout(&lay)
+	aff := text.Caret_Affinity.Downstream if downstream else text.Caret_Affinity.Upstream
+	pos, cerr := text.caret_position_in_layout(lay, int(off), aff)
+	if cerr != nil {
+		return 0, 0, 0, 0, ui.Ui_Error.Text_Failed
+	}
+	return pos.x, pos.y, pos.height, i32(pos.line), nil
+}
+
+// bridge_offset maps a point through offset_for_point_in_layout.
+bridge_offset :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, x, y: i32) -> (off: i32, err: ui.Error) {
+	b := cast(^Text_Bridge)ctx
+	if b == nil || !b.loaded {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	lay, ok := bridge_make_layout(b, str, style, opts)
+	if !ok {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	defer bridge_delete_layout(&lay)
+	v, oerr := text.offset_for_point_in_layout(lay, x, y)
+	if oerr != nil {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	return i32(v), nil
+}
+
+// bridge_selection converts selection rects, counting past the
+// output buffer like the core fallback.
+bridge_selection :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, lo, hi: i32, out: []canvas.Rect) -> (count: int, err: ui.Error) {
+	b := cast(^Text_Bridge)ctx
+	if b == nil || !b.loaded {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	lay, ok := bridge_make_layout(b, str, style, opts)
+	if !ok {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	defer bridge_delete_layout(&lay)
+	sel_buf: [64]text.Selection_Rect
+	sel := sel_buf[:]
+	n, serr := text.selection_rects_in_layout(lay, int(lo), int(hi), sel)
+	if serr != nil && serr != text.Text_Error.Buffer_Too_Small {
+		return 0, ui.Ui_Error.Text_Failed
+	}
+	count = n
+	for i in 0..<min(count, len(out), len(sel)) {
+		r := sel[i]
+		out[i] = canvas.Rect{r.x, r.y, r.width, r.height}
+	}
+	return count, nil
 }
 
 // bridge_engine picks the regular or bold engine for a style and

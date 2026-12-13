@@ -25,6 +25,9 @@ menu_content_width :: proc(cfg: Config, text: ui.Text_Iface, style: ui.Text_Styl
 			if len(hint) > 0 {
 				w = sat_add(w, sat_add(measure_w(text, hint, style), SHORTCUT_GAP))
 			}
+			if len(it.children) > 0 {
+				w = sat_add(w, 12)
+			}
 			content_w = max(content_w, w)
 		}
 		return content_w
@@ -187,10 +190,14 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 		}
 		return
 	}
+	if it.checked && check_w > 0 {
+		paint_check_mark(c, s.bounds_rect.x, cy, rh, pad_h, it.radio, th)
+	}
 	ink := th.disabled if it.disabled else th.text
 	base := baseline_in(cy, rh, ascent, line_h)
 	tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
-	mw := max(0, sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, check_w)))
+	arrow_w: i32 = 12 if len(it.children) > 0 else 0
+	mw := max(0, sat_sub(sat_sub(sat_sub(s.row0.w, pad_h), sat_add(pad_h, check_w)), arrow_w))
 	hint := it.shortcut
 	if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
 		hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
@@ -203,8 +210,14 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 	draw_line(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
 		hint_col := th.disabled if it.disabled else th.muted
-		sx := sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), sw)
+		sx := sat_sub(sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), arrow_w), sw)
 		draw_line(c, text, hint, sx, base, style, hint_col, sw)
+	}
+	if arrow_w > 0 {
+		ax := sat_sub(sat_sub(sat_add(s.row0.x, s.row0.w), pad_h), 8)
+		mid := sat_add(cy, rh / 2)
+		canvas.stroke_line(c, f32(ax), f32(mid - 4), f32(ax + 6), f32(mid), 2, ink)
+		canvas.stroke_line(c, f32(ax + 6), f32(mid), f32(ax), f32(mid + 4), 2, ink)
 	}
 }
 

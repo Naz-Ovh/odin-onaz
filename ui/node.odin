@@ -121,7 +121,7 @@ Node :: struct {
 	s_img_opt_w:  i32,
 	c_img_opt_h:  i32,
 	s_img_opt_h:  i32,
-	c_user:        rawptr, // list/table callback user data (borrowed)
+	c_user:        rawptr, // list/table callback data; canvas_view: ^Canvas_Cbs (borrowed)
 	s_user:        rawptr,
 	c_get_row:     List_Row_Fn,
 	s_get_row:     List_Row_Fn,

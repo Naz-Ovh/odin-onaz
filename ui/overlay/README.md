@@ -43,7 +43,7 @@ package is imported only by hosts that use it.
   `title`/`body`/`confirm` drive Popover (dismiss action) and
   Popup (Cancel + confirm). All strings are borrowed — keep
   them valid until the next `draw`, as with `onaz:ui` widgets.
-- `Menu_Item{label, shortcut, disabled, separator}`: optional
+- `Menu_Item{label, shortcut, action, children, checked, checkable, radio, group, disabled, separator}`: optional
   right-aligned `shortcut` hint (e.g. `"Ctrl+C"`, muted, or
   disabled-toned when `disabled`); `disabled` rows paint in
   the disabled ink with no hover/highlight and are skipped;
@@ -59,7 +59,7 @@ package is imported only by hosts that use it.
 - `State{}` zero value is a valid closed state.
   `open(s, cfg)` resets/starts; `close(s)` dismisses silently;
   `is_open(s)` reports state. All procs are nil-safe.
-- `input(s, ev) -> Result{closed, accepted, index, button, clicks}` consumes
+- `input(s, ev) -> Result{closed, accepted, index, button, clicks, path, path_len, checked}` consumes
   every event while open (nothing clicks through): matched
   primary-or-right down/up on the same row/button activates
   (desktop menus accept a right-click release as a choice);
@@ -123,3 +123,25 @@ Headless with a fake text interface and scripted events:
 `odin test . -collection:onaz=<root>` from this directory with
 the standard vet flags and
 `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
+## Submenus, checkable/radio items (U9)
+
+- `Menu_Item` gains `children`, `checked`, `checkable`, `radio`,
+  `group`. A row with non-empty `children` is a submenu parent:
+  Right/Enter opens it, click opens it, hover opens it after
+  `SUBMENU_DELAY_MS` (250 ms) — hosts call `input_tick(s, now_ms)`
+  with a monotonic clock to advance hover timing (no tick = no
+  hover-open; keyboard/click always work). Left/Escape close one
+  level; diagonal pointer travel inside the safe triangle (from
+  the previous pointer position across the submenu's near edge)
+  never switches or closes. Depth caps at `SUBMENU_MAX` (3).
+- `checkable` rows toggle `checked` on activation; `radio` rows
+  check exclusively within their `group`. The overlay mutates
+  `checked` in the caller's slice, so the slice must reference a
+  mutable array. `Result` gains `path`/`path_len` (full index
+  chain for a submenu leaf; `index` stays the leaf index) and
+  `checked` (post-toggle state). Both are additive: plain menus
+  report `path_len == 1`.
+- Menu width accounts for the check column and submenu arrow.
+  Playground pages: `just playground menu-bar` (Alt/F10, arrows,
+  hover a submenu), `wrap-text` and `canvas-view` for the
+  sibling U5/U8 specimens.

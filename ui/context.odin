@@ -61,6 +61,8 @@ Kind :: enum {
 	Spinner,
 	File_Picker,
 	Text_Area,
+	Canvas_View,
+	Menu_Bar,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -97,7 +99,45 @@ Text_Style :: struct {
 	italic:  bool,
 }
 
+// Para_Opts controls paragraph layout requests (U5). Widths are
+// device pixels; max_w <= 0 means unlimited (one line per hard
+// break), max_lines <= 0 means unlimited. align .Stretch acts as
+// .Start. ellipsis reserves room for a trailing "…" on a line cut
+// short by max_lines (the line is trimmed to fit it).
+Para_Opts :: struct {
+	max_w:     i32,
+	max_lines: i32,
+	align:     Align,
+	ellipsis:  bool,
+}
+
+// Para_Line is one laid-out visual line: byte offsets [start, end)
+// of visible content (trailing soft-break spaces and the hard-break
+// newline excluded), content width in device px excluding any ellipsis
+// glyph, and x, the alignment offset inside max_w. ellipsized marks
+// a last line cut by max_lines; draw "…" right after its content.
+Para_Line :: struct {
+	start, end: int,
+	width:      i32,
+	x:          i32,
+	ellipsized: bool,
+}
+
+// MAX_PARA_LINES bounds the core's stack line buffers: layouts
+// longer than this fall back to streaming measure-based wrapping
+// for caret/hit mapping (still correct, but without backend bidi).
+MAX_PARA_LINES :: 256
+
 // Text_Iface is supplied by the host. All procs take the host ctx.
+// layout/caret/offset_for_point/selection_rects are the optional
+// paragraph-level procs (nil = core measure-based fallback, which
+// keeps the one-line path intact): layout fills out with at most
+// len(out) lines and returns the total line count (nil out just
+// counts); caret maps a byte offset to (x, y, height, line) with
+// downstream/upstream affinity at soft breaks; offset_for_point
+// maps a point relative to the paragraph origin (0,0) back to the
+// nearest byte offset; selection_rects writes one rect per covered
+// line segment. Coordinates are relative to the paragraph origin.
 // step_cluster is optional (nil = core UTF-8 rune stepping fallback):
 // it moves one grapheme cluster from byte offset off in dir (+1/-1)
 // and returns the new offset clamped to [0, len(text)].
@@ -107,6 +147,10 @@ Text_Iface :: struct {
 	draw:         proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: Error),
 	metrics:      proc(ctx: rawptr, style: Text_Style) -> (ascent, descent, line_h: i32),
 	step_cluster: proc(ctx: rawptr, text: string, off: i32, dir: i32) -> i32,
+	layout:           proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, out: []Para_Line) -> (count: int, err: Error),
+	caret:            proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, off: i32, downstream: bool) -> (x, y, h, line: i32, err: Error),
+	offset_for_point: proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, x, y: i32) -> (off: i32, err: Error),
+	selection_rects:  proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, lo, hi: i32, out: []canvas.Rect) -> (count: int, err: Error),
 }
 
 // Clipboard_Iface is the optional host clipboard supplied via
@@ -234,6 +278,14 @@ Context :: struct {
 	drag_scroll_x: i32,
 	drag_thumb_off_x: i32,
 	needs_ack:   bool,
+	// Paint-phase state (paint_frame-owned): the damage rect
+	// currently painting, and whether paint is running. Canvas
+	// draw callbacks request redraws through a queue flushed at
+	// the next frame_begin, so damage never grows mid-paint.
+	paint_rect: canvas.Rect,
+	painting:   bool,
+	canvas_dmg: [8]canvas.Rect,
+	canvas_dmg_n: int,
 	failed:      [FAILED_RECTS_MAX]canvas.Rect,
 	failed_n:    int,
 	failed_over: bool,

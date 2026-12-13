@@ -28,10 +28,23 @@ Kind :: enum {
 // painted in the disabled ink, never highlighted/hovered and
 // skipped by keyboard navigation; separator rows are compact
 // non-focusable divider rows (label/shortcut ignored).
+// children (U9) makes the row a submenu parent: non-empty
+// children open a nested panel on hover (after the delay, see
+// input_tick), arrow-right/Enter, or click, and the row itself
+// never activates. checked paints a check mark (checkable) or
+// a filled mark (radio); checkable rows toggle checked on
+// activation and radio rows check exclusively within their
+// group — the overlay mutates checked in the caller's slice, so
+// the slice must reference a mutable array the app keeps.
 Menu_Item :: struct {
 	label:     string,
 	shortcut:  string,
 	action:    string,
+	children:  []Menu_Item,
+	checked:   bool,
+	checkable: bool,
+	radio:     bool,
+	group:     int,
 	disabled:  bool,
 	separator: bool,
 }
@@ -72,14 +85,32 @@ Config :: struct {
 // button/clicks describe the closing press (1 primary, 3 right;
 // 0 for keyboard/focus-loss closings with clicks 1) and its
 // click count, so a right-click release selecting a menu item
-// is distinguishable from a primary click.
+// is distinguishable from a primary click. For a submenu leaf,
+// path[0:path_len] is the full index chain from the root menu
+// to the leaf (index == path[path_len-1]); plain menus report
+// path_len 1. checked is the item's post-toggle state when a
+// checkable/radio item activated, else false.
 Result :: struct {
 	closed:   bool,
 	accepted: bool,
 	index:    int,
 	button:   i32,
 	clicks:   i32,
+	path:     [RESULT_PATH_MAX]int,
+	path_len: int,
+	checked:  bool,
 }
+
+// SUBMENU_MAX bounds nested submenu depth beyond the root menu;
+// RESULT_PATH_MAX is the matching Result.path capacity.
+SUBMENU_MAX :: 3
+RESULT_PATH_MAX :: SUBMENU_MAX + 1
+
+// SUBMENU_DELAY_MS is the hover delay before a submenu opens
+// (or a sibling hover closes deeper levels), measured on the
+// host-supplied clock advanced by input_tick. Diagonal pointer
+// travel inside the safe triangle never starts the delay.
+SUBMENU_DELAY_MS :: 250
 
 // MAX_VISIBLE_ROWS bounds menu height; longer lists scroll with
 // the keyboard/pointer highlight (see input).
@@ -107,6 +138,26 @@ Arm :: enum {
 	Action,
 }
 
+// Sub_Frame is one open submenu level (U9): its items, keyboard
+// highlight, scroll window, last-drawn geometry, and press arm.
+Sub_Frame :: struct {
+	items:      []Menu_Item,
+	parent_idx: int, // highlighted index in the parent frame
+	highlight:  int,
+	hover:      int,
+	scroll_off: int,
+	visible_n:  int,
+	bounds:     canvas.Rect,
+	row0:       canvas.Rect,
+	geom_valid: bool,
+	row_h:      i32,
+	sep_h:      i32,
+	armed:      bool,
+	arm_idx:    int,
+	arm_button: i32,
+	arm_clicks: i32,
+}
+
 // State is the retained overlay state. The zero value is a valid
 // closed state; open() resets it for reuse.
 State :: struct {
@@ -132,6 +183,8 @@ State :: struct {
 	ptr_x:       i32,
 	ptr_y:       i32,
 	ptr_valid:   bool,
+	ptr_prev_x:  i32,
+	ptr_prev_y:  i32,
 	geom_valid:  bool,
 	bounds_rect: canvas.Rect,
 	row0:        canvas.Rect,
@@ -144,6 +197,16 @@ State :: struct {
 	shortcut_buf: []u8,
 	row_h:       i32,
 	sep_h:       i32,
+	// Submenu stack (U9): subs[sub_depth-1] is deepest open.
+	subs:         [SUBMENU_MAX]Sub_Frame,
+	sub_depth:    int,
+	// Pending hover switch: at pend_depth, item pend_idx (-1 =
+	// close deeper levels) takes effect at pend_due.
+	pend_valid:   bool,
+	pend_depth:   int,
+	pend_idx:     int,
+	pend_due:     u64,
+	last_tick_ms: u64,
 }
 
 // open resets s for cfg and marks it open. The initial highlight
@@ -189,6 +252,8 @@ close :: proc(s: ^State) {
 	s.arm = .None
 	s.arm_button = 0
 	s.arm_clicks = 0
+	s.sub_depth = 0
+	s.pend_valid = false
 }
 
 // is_open reports whether s is currently open.
@@ -209,13 +274,18 @@ bounds :: proc(s: ^State) -> canvas.Rect {
 // cursor_kind reports the pointer intent for the last tracked
 // pointer position: Pointer over a menu row or action button,
 // Default everywhere else (including closed/not-yet-drawn).
+// cursor_kind reports the pointer intent for the last tracked
+// pointer position: Pointer over a menu row or action button,
+// Default everywhere else (including closed/not-yet-drawn).
 cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 	if s == nil || !s.open || !s.ptr_valid || !s.geom_valid {
 		return .Default
 	}
 	if is_list_kind(s.kind) {
-		if item_at(s, s.ptr_x, s.ptr_y) >= 0 {
-			return .Pointer
+		for d := s.sub_depth; d >= 0; d -= 1 {
+			if frame_item_at(s, d, s.ptr_x, s.ptr_y) >= 0 {
+				return .Pointer
+			}
 		}
 		return .Default
 	}
@@ -403,50 +473,11 @@ action_count :: proc(s: ^State) -> int {
 	return 2 if (s.kind == .Popup && s.has_btn1) else 1
 }
 
-// finish closes s and builds the one-shot closing result.
-finish :: proc(s: ^State, accepted: bool, index: int, button: i32, clicks: i32) -> Result {
-	s.open = false
-	s.arm = .None
-	s.arm_button = 0
-	s.arm_clicks = 0
-	return Result{closed = true, accepted = accepted, index = index, button = button, clicks = clicks}
-}
-
-activate_action :: proc(s: ^State, act: int, button: i32, clicks: i32) -> Result {
-	// Popover action 0 is its dismiss action (accepted); Popup
-	// action 0 is Cancel, action 1 is Confirm.
-	if s.kind == .Popup && act == 0 {
-		return finish(s, false, -1, button, clicks)
-	}
-	return finish(s, true, -1, button, clicks)
-}
-
-// is_menu_button reports whether a pointer button may arm and
-// activate a menu row or action (primary 1, right 3 — desktop
-// menus accept a matched right-click release as a choice).
-is_menu_button :: proc(button: i32) -> bool {
-	return button == 1 || button == 3
-}
-
-// compute_clicks folds a press into the click count, mirroring
-// the ui core: counts up on the same button within the default
-// double-click time/distance (ui.within_double_click), else 1.
-// Hosts passing no timestamps (all zero) always read 1.
-compute_clicks :: proc(s: ^State, e: ui.Pointer_Down) -> i32 {
-	clicks: i32 = 1
-	if s.last_valid && e.button == s.last_button && !(e.time_ms == 0 && s.last_ms == 0) &&
-	   ui.within_double_click(s.last_ms, s.last_x, s.last_y, e.time_ms, e.x, e.y, 0, 0) {
-		clicks = s.last_count + 1
-	}
-	s.last_ms = e.time_ms
-	s.last_x, s.last_y = e.x, e.y
-	s.last_button = e.button
-	s.last_count = clicks
-	s.last_valid = true
-	return clicks
-}
-
 advance :: proc(s: ^State, dir: int) {
+	if s.sub_depth > 0 {
+		advance_frame(s, dir)
+		return
+	}
 	if s.item_count == 0 && is_list_kind(s.kind) {
 		return
 	}
@@ -523,13 +554,74 @@ input :: proc(s: ^State, ev: ui.Event) -> Result {
 }
 
 input_pointer_move :: proc(s: ^State, e: ui.Pointer_Move) {
-	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
-	s.hover_item = item_at(s, e.x, e.y)
-	if s.hover_item >= 0 {
-		s.highlight = s.hover_item
-		ensure_visible(s)
+	if s.ptr_valid {
+		s.ptr_prev_x, s.ptr_prev_y = s.ptr_x, s.ptr_y
+	} else {
+		s.ptr_prev_x, s.ptr_prev_y = e.x, e.y
 	}
-	s.hover_act = action_at(s, e.x, e.y)
+	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if !is_list_kind(s.kind) {
+		s.hover_item = -1
+		s.hover_act = action_at(s, e.x, e.y)
+		return
+	}
+	s.hover_act = -1
+	for d := s.sub_depth; d >= 0; d -= 1 {
+		bounds, gok := frame_bounds(s, d)
+		if !gok || !point_in(bounds, e.x, e.y) {
+			continue
+		}
+		idx := frame_item_at(s, d, e.x, e.y)
+		if d == s.sub_depth {
+			// Deepest open frame: hover highlights immediately.
+			if d == 0 {
+				s.hover_item = idx
+			} else {
+				s.subs[d - 1].hover = idx
+			}
+			if idx >= 0 {
+				frame_set_highlight(s, d, idx)
+				if frame_has_children(s, d, idx) && !frame_is_open_for(s, d, idx) {
+					schedule_switch(s, d, idx) // hover-open after the delay
+					return
+				}
+			}
+			s.pend_valid = false
+			return
+		}
+		// An ancestor frame while deeper levels are open:
+		// diagonal travel inside the safe triangle is ignored;
+		// otherwise highlight and schedule the switch.
+		if in_safe_triangle(s, e.x, e.y) {
+			return
+		}
+		if d == 0 {
+			s.hover_item = idx
+		} else {
+			s.subs[d - 1].hover = idx
+		}
+		if idx >= 0 {
+			frame_set_highlight(s, d, idx)
+			if frame_has_children(s, d, idx) && !frame_is_open_for(s, d, idx) {
+				schedule_switch(s, d, idx)
+			} else if !frame_has_children(s, d, idx) {
+				schedule_switch(s, d, -1)
+			} else {
+				s.pend_valid = false
+			}
+		} else {
+			schedule_switch(s, d, -1)
+		}
+		return
+	}
+	// Outside every panel.
+	s.hover_item = -1
+	for k in 0..<s.sub_depth {
+		s.subs[k].hover = -1
+	}
+	if s.sub_depth > 0 && !in_safe_triangle(s, e.x, e.y) {
+		schedule_switch(s, 0, -1)
+	}
 }
 
 input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> (Result, bool) {
@@ -539,48 +631,91 @@ input_pointer_down :: proc(s: ^State, e: ui.Pointer_Down) -> (Result, bool) {
 	}
 	clicks := compute_clicks(s, e)
 	if is_list_kind(s.kind) {
-		idx := item_at(s, e.x, e.y)
-		if idx >= 0 {
-			s.arm, s.arm_index = .Item, idx
-			s.arm_button, s.arm_clicks = e.button, clicks
-			s.highlight = idx
-			ensure_visible(s)
-		} else if point_in(s.bounds_rect, e.x, e.y) {
-			s.arm = .None // panel but no row: consume, stay open
-			s.arm_button, s.arm_clicks = 0, 0
-		} else {
-			return finish(s, false, -1, e.button, clicks), true // outside click dismisses
+		for d := s.sub_depth; d >= 0; d -= 1 {
+			bounds, gok := frame_bounds(s, d)
+			if !gok || !point_in(bounds, e.x, e.y) {
+				continue
+			}
+			idx := frame_item_at(s, d, e.x, e.y)
+			if idx >= 0 && frame_has_children(s, d, idx) {
+				// Submenu parent: open on press, never arm.
+				clear_frame_arms(s)
+				open_submenu_at(s, d, idx)
+				return no_result(), false
+			}
+			if idx >= 0 {
+				arm_frame_item(s, d, idx, e.button, clicks)
+				frame_set_highlight(s, d, idx)
+			} else if d == 0 {
+				s.arm = .None // panel but no row: consume, stay open
+				s.arm_button, s.arm_clicks = 0, 0
+			} else {
+				s.subs[d - 1].armed = false
+			}
+			return no_result(), false
 		}
+		return finish(s, false, -1, e.button, clicks), true // outside click dismisses
+	}
+	act := action_at(s, e.x, e.y)
+	if act >= 0 {
+		s.arm, s.arm_index = .Action, act
+		s.arm_button, s.arm_clicks = e.button, clicks
+		s.focus_act = act
+	} else if point_in(s.bounds_rect, e.x, e.y) {
+		s.arm = .None
+		s.arm_button, s.arm_clicks = 0, 0
 	} else {
-		act := action_at(s, e.x, e.y)
-		if act >= 0 {
-			s.arm, s.arm_index = .Action, act
-			s.arm_button, s.arm_clicks = e.button, clicks
-			s.focus_act = act
-		} else if point_in(s.bounds_rect, e.x, e.y) {
-			s.arm = .None
-			s.arm_button, s.arm_clicks = 0, 0
-		} else {
-			return finish(s, false, -1, e.button, clicks), true
-		}
+		return finish(s, false, -1, e.button, clicks), true
 	}
 	return no_result(), false
 }
 
+// arm_frame_item arms a leaf press in frame depth.
+arm_frame_item :: proc(s: ^State, depth: int, idx: int, button: i32, clicks: i32) {
+	clear_frame_arms(s)
+	if depth <= 0 {
+		s.arm, s.arm_index = .Item, idx
+		s.arm_button, s.arm_clicks = button, clicks
+		return
+	}
+	f := &s.subs[depth - 1]
+	f.armed = true
+	f.arm_idx = idx
+	f.arm_button = button
+	f.arm_clicks = clicks
+}
+
+clear_frame_arms :: proc(s: ^State) {
+	s.arm = .None
+	s.arm_button, s.arm_clicks = 0, 0
+	for k in 0..<SUBMENU_MAX {
+		s.subs[k].armed = false
+	}
+}
+
 input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> (Result, bool) {
 	s.ptr_x, s.ptr_y, s.ptr_valid = e.x, e.y, true
+	if is_list_kind(s.kind) {
+		for d := s.sub_depth; d >= 0; d -= 1 {
+			armed, aidx, btn, clicks := frame_arm(s, d)
+			if !armed {
+				continue
+			}
+			if e.button != btn {
+				return no_result(), false // only the matching release activates; arm stays
+			}
+			clear_frame_arms(s)
+			if frame_item_at(s, d, e.x, e.y) == aidx && aidx >= 0 {
+				return activate_leaf(s, d, aidx, btn, clicks), true
+			}
+			return no_result(), false
+		}
+		return no_result(), false
+	}
 	if s.arm == .None || e.button != s.arm_button {
 		return no_result(), false // only the matching release activates
 	}
-	if s.arm == .Item {
-		idx := item_at(s, e.x, e.y)
-		armed, btn, clicks := s.arm_index, s.arm_button, s.arm_clicks
-		s.arm = .None
-		s.arm_button, s.arm_clicks = 0, 0
-		if idx >= 0 && idx == armed {
-			return finish(s, true, idx, btn, clicks), true
-		}
-	} else if s.arm == .Action {
+	if s.arm == .Action {
 		act := action_at(s, e.x, e.y)
 		armed, btn, clicks := s.arm_index, s.arm_button, s.arm_clicks
 		s.arm = .None
@@ -590,6 +725,21 @@ input_pointer_up :: proc(s: ^State, e: ui.Pointer_Up) -> (Result, bool) {
 		}
 	}
 	return no_result(), false
+}
+
+// frame_arm reads one frame's press arm.
+frame_arm :: proc(s: ^State, depth: int) -> (armed: bool, idx: int, button: i32, clicks: i32) {
+	if depth <= 0 {
+		if s.arm == .Item {
+			return true, s.arm_index, s.arm_button, s.arm_clicks
+		}
+		return false, -1, 0, 0
+	}
+	f := &s.subs[depth - 1]
+	if f.armed {
+		return true, f.arm_idx, f.arm_button, f.arm_clicks
+	}
+	return false, -1, 0, 0
 }
 
 input_pointer_wheel :: proc(s: ^State, e: ui.Pointer_Wheel) {
@@ -616,49 +766,4 @@ input_pointer_wheel :: proc(s: ^State, e: ui.Pointer_Wheel) {
 			s.highlight = nearest_selectable_in(s, s.highlight, s.scroll_off, s.scroll_off + vis)
 		}
 	}
-}
-
-handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
-	switch e.code {
-	case .Escape:
-		return finish(s, false, -1, 0, 1), true
-	case .Tab:
-		advance(s, -1 if e.shift else 1)
-	case .Down:
-		advance(s, 1)
-	case .Up:
-		advance(s, -1)
-	case .Home:
-		if is_list_kind(s.kind) {
-			s.highlight = first_selectable(s)
-			ensure_visible(s)
-		} else {
-			s.focus_act = 0
-		}
-	case .End:
-		if is_list_kind(s.kind) {
-			s.highlight = last_selectable(s)
-			ensure_visible(s)
-		} else {
-			s.focus_act = action_count(s) - 1
-		}
-	case .Left:
-		if !is_list_kind(s.kind) {
-			s.focus_act = 0
-		}
-	case .Right:
-		if !is_list_kind(s.kind) {
-			s.focus_act = action_count(s) - 1
-		}
-	case .Enter, .Space:
-		if is_list_kind(s.kind) {
-			if s.highlight >= 0 && item_selectable(s, s.highlight) {
-				return finish(s, true, s.highlight, 0, 1), true
-			}
-		} else {
-			return activate_action(s, s.focus_act, 0, 1), true
-		}
-	case .None, .Backspace, .Delete, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
-	}
-	return no_result(), false
 }

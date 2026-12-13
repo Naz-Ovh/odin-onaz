@@ -11,8 +11,8 @@ import ui "onaz:ui"
 
 @(test)
 test_data_catalog :: proc(t: ^testing.T) {
-	testing.expect(t, COMPONENT_COUNT == 37 && len(component_names) == 37, "37 components")
-	testing.expect(t, len(nav_ids) == 37 && len(component_titles) == 37, "37 nav ids and titles")
+	testing.expect(t, COMPONENT_COUNT == 40 && len(component_names) == 40, "40 components")
+	testing.expect(t, len(nav_ids) == 40 && len(component_titles) == 40, "40 nav ids and titles")
 	for bad in ([]string{"lists", "tables", "dialogs", "modal"}) {
 		testing.expect(t, !valid_component(bad), "near-miss name invalid")
 	}

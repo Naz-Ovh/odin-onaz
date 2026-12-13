@@ -257,3 +257,24 @@ paint_h_scrollbar :: proc(ctx: ^Context, idx: i32) {
 	canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
 }
 
+scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
+	line := scale_px(ctx, 24)
+	switch e.code {
+	case .Down:
+		n.scroll_y = clamp(n.scroll_y + line, 0, max(0, n.content_h - n.c_rect.h))
+	case .Up:
+		n.scroll_y = clamp(n.scroll_y - line, 0, max(0, n.content_h - n.c_rect.h))
+	case .Right:
+		n.scroll_x = clamp(n.scroll_x + line, 0, max(0, n.content_w - n.c_rect.w))
+	case .Left:
+		n.scroll_x = clamp(n.scroll_x - line, 0, max(0, n.content_w - n.c_rect.w))
+	case .Home:
+		n.scroll_y = 0
+	case .End:
+		n.scroll_y = max(0, n.content_h - n.c_rect.h)
+	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
+		return false
+	}
+	add_damage(ctx, n.c_rect)
+	return true
+}

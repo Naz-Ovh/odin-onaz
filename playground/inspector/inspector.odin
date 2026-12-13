@@ -52,9 +52,12 @@ Component :: enum {
 	File_Picker,
 	Text_Area,
 	Color_Picker,
+	Wrap_Text,
+	Menu_Bar,
+	Canvas_View,
 }
 
-COMPONENT_COUNT :: 37
+COMPONENT_COUNT :: 40
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -69,6 +72,7 @@ component_names := [COMPONENT_COUNT]string{
 	"container", "card", "group-box", "grid", "tabs", "split-pane",
 	"icon-button", "image", "center", "stack", "toast", "list",
 	"table", "dialog", "spinner", "file-picker", "text-area", "color-picker",
+	"wrap-text", "menu-bar", "canvas-view",
 }
 
 component_titles := [COMPONENT_COUNT]string{
@@ -79,6 +83,7 @@ component_titles := [COMPONENT_COUNT]string{
 	"Container", "Card", "Group box", "Grid", "Tabs", "Split pane",
 	"Icon button", "Image", "Center", "Stack", "Toast", "List",
 	"Table", "Dialog", "Spinner", "File picker", "Text area", "Color picker",
+	"Wrap text", "Menu bar", "Canvas view",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
@@ -88,7 +93,7 @@ nav_ids := [COMPONENT_COUNT]string{
 	"nav-16", "nav-17", "nav-18", "nav-19", "nav-20", "nav-21",
 	"nav-22", "nav-23", "nav-24", "nav-25", "nav-26",
 	"nav-27", "nav-28", "nav-29", "nav-30", "nav-31", "nav-32",
-	"nav-33", "nav-34", "nav-35", "nav-36",
+	"nav-33", "nav-34", "nav-35", "nav-36", "nav-37", "nav-38", "nav-39",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -123,6 +128,13 @@ Pending :: struct {
 	sel_sel:       int,
 	text_target: Text_Target,
 	text_value:  string, // slice into the ui staging half, same frame only
+	// UI3 specimen pending results (wrap-text / menu-bar).
+	ta_wrap_set:  bool,
+	ta_wrap_value: string,
+	mb_open_set:  bool,
+	mb_open:      int,
+	ui3_disabled_set: bool,
+	ui3_disabled: bool,
 
 	btn_kind_set:     bool,
 	btn_kind:         ui.Button_Kind,
@@ -342,6 +354,18 @@ State :: struct {
 	polish: Polish_State,
 	data: Data_State,
 	w3: Wave3_State,
+	// UI3 specimens: wrapped text area buffer, menu-bar open
+	// mirror, canvas-view callback bundle and pointer state.
+	ta_wrap_buf: [512]u8,
+	ta_wrap_len: int,
+	mb_open:     int,
+	ui3_disabled: bool,
+	ov_now_ms:   u64,
+	cv_cbs:      ui.Canvas_Cbs,
+	cv_x:        i32,
+	cv_y:        i32,
+	cv_events:   int,
+	cv_last_key: int,
 	w2_img_pixels: ^[WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32, // -> insp_w2_pixels
 
 	// UI2: shortcut registry + undo ring + selection bitsets.
@@ -415,6 +439,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_polish_specimens(s)
 	reset_data_specimens(s)
 	reset_wave3_specimens(s)
+	reset_ui3_specimens(s)
 }
 
 insp_snap_bufs: [8][256]u8
@@ -478,6 +503,9 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 	if overlay.is_open(&s.ov) {
 		// Modal capture: the overlay owns this event. Base widgets
 		// under it can never be pressed through.
+		if pd, ok := ev.(ui.Pointer_Down); ok {
+			overlay.input_tick(&s.ov, pd.time_ms)
+		}
 		res := overlay.input(&s.ov, ev)
 		if res.closed {
 			on_overlay_closed(s, res)
@@ -582,6 +610,10 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// full repaint so no stale chrome survives anywhere.
 		_ = ui.context_damage_all(&s.ctx)
 	}
+	if overlay.is_open(&s.ov) {
+		s.ov_now_ms += 16 // nominal frame step for hover delays
+		overlay.input_tick(&s.ov, s.ov_now_ms)
+	}
 	tt_changed := update_tooltip_before_frame(s)
 	toast_changed := update_toast_before_frame(s)
 	w3_changed := wave3_before_frame(s)
@@ -671,7 +703,7 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker:
+		case .Scroll, .Row, .Column, .Separator, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Menu_Bar, .Canvas_View, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack:
 		}
 		again = true
 	}
@@ -729,6 +761,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_scalars(s, p) {
+		again = true
+	}
+	if apply_ui3_pending(s, p) {
 		again = true
 	}
 	if p.comp_set {
