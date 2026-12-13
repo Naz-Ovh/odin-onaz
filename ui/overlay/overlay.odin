@@ -599,7 +599,7 @@ handle_key :: proc(s: ^State, e: ui.Key) -> (Result, bool) {
 		} else {
 			return activate_action(s, s.focus_act), true
 		}
-	case .None, .Backspace, .Delete:
+	case .None, .Backspace, .Delete, .A:
 	}
 	return no_result(), false
 }

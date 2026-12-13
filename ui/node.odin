@@ -115,8 +115,8 @@ Node :: struct {
 	edit_cap:   int,
 	s_edit_start: int,
 	s_edit_len:   int,
-	caret:      i32, // byte offsets into the buffer
-	anchor:     i32,
+	caret:      i32, // byte offsets into the buffer; anchor is the
+	anchor:     i32, // selection anchor (== caret: no selection)
 }
 
 // init_slab zeroes the caller slab, bumps generations (invalidating

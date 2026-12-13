@@ -36,6 +36,13 @@ key_code_for :: proc(sym: u32, mods: xkb.Modifiers) -> (code: ui.Key_Code, shift
 		return .Home, shift
 	case xkb.KEY_END:
 		return .End, shift
+	case 0x61, 0x41:
+		// 'a'/'A' keysyms: only a shortcut (Ctrl+A) surfaces as
+		// a Key; plain typing stays Text_Input-only (.None).
+		if .Ctrl in mods {
+			return .A, shift
+		}
+		return .None, shift
 	case:
 		return .None, shift
 	}
@@ -54,6 +61,20 @@ is_text_sym :: proc(sym: u32) -> bool {
 	case:
 		return true
 	}
+}
+
+// should_emit_text reports whether key text may be emitted as
+// Text_Input: printable text for a text-reporting keysym, and
+// never while Ctrl is held (Ctrl+A must not insert as well as
+// select; other Ctrl chords must not leak their letter).
+should_emit_text :: proc(sym: u32, mods: xkb.Modifiers, text: string) -> bool {
+	if len(text) == 0 || text[0] < 0x20 {
+		return false
+	}
+	if .Ctrl in mods {
+		return false
+	}
+	return is_text_sym(sym)
 }
 
 // pixel_for_fixed converts a wl_fixed coordinate (24.8) at the

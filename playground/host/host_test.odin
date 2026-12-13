@@ -36,6 +36,26 @@ test_key_mapping :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_key_mapping_ctrl_a :: proc(t: ^testing.T) {
+	code, _ := key_code_for(0x61, {.Ctrl})
+	testing.expect_value(t, code, ui.Key_Code.A)
+	code2, _ := key_code_for(0x41, {.Ctrl})
+	testing.expect_value(t, code2, ui.Key_Code.A)
+	code3, shift3 := key_code_for(0x61, {.Ctrl, .Shift})
+	testing.expect_value(t, code3, ui.Key_Code.A)
+	testing.expect(t, shift3, "ctrl+shift+a keeps shift")
+	code4, _ := key_code_for(0x61, {})
+	testing.expect_value(t, code4, ui.Key_Code.None)
+	code5, _ := key_code_for(0x41, {.Shift})
+	testing.expect_value(t, code5, ui.Key_Code.None)
+	testing.expect(t, !should_emit_text(0x61, {.Ctrl}, "a"), "ctrl+a text suppressed")
+	testing.expect(t, !should_emit_text(0x41, {.Ctrl, .Shift}, "A"), "ctrl+shift+a text suppressed")
+	testing.expect(t, should_emit_text(0x61, {}, "a"), "plain a still emits text")
+	testing.expect(t, should_emit_text(0x41, {.Shift}, "A"), "shift+A still emits text")
+	testing.expect(t, !should_emit_text(xkb.KEY_BACKSPACE, {}, ""), "backspace emits no text")
+}
+
+@(test)
 test_text_syms :: proc(t: ^testing.T) {
 	testing.expect(t, is_text_sym(0x20), "space is text")
 	testing.expect(t, is_text_sym(0x61), "letter is text")

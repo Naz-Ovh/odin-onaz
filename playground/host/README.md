@@ -50,7 +50,7 @@ the full canvas, `present` on success.
   and pointer-ups from one wire event are never dropped.
 - **Keyboard:** xkb keysyms map to `ui.Key` (Tab, Shift+Tab via
   ISO left tab, Enter, Space, Escape, Backspace, Delete, arrows,
-  Home, End) plus `Text_Input` for printable text. Space emits
+  Home, End) plus `Text_Input` for printable text. With Ctrl held, `a`/`A` map to `ui.Key_Code.A` (Ctrl+A select-all) and text emission is suppressed, so Ctrl+A, Ctrl+Backspace, Ctrl+Delete and Ctrl+arrow chords reach the core without inserting their letter; plain `a`/`A` typing is unchanged. Space emits
   both: the core activates buttons on the key and inserts text on
   text input, ignoring each where it does not apply. Managed
   repeat uses a timerfd armed only while a key is held. Repeated

@@ -148,7 +148,7 @@ emit_key :: proc(h: ^Host, sym: u32, pressed: bool, text: string, repeat: bool) 
 	// Space is both a Key (button activation in the core) and
 	// text (insertion in a text field); the core ignores each
 	// where it does not apply, so it is never duplicated.
-	if pressed && len(text) > 0 && is_text_sym(sym) && text[0] >= 0x20 {
+	if pressed && should_emit_text(sym, mods, text) {
 		_ = queue_push_text(h, text)
 	}
 }

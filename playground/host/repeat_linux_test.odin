@@ -42,3 +42,18 @@ test_repeat_space_tab_and_text :: proc(t: ^testing.T) {
 	mv, is_move := ev4.input.(ui.Pointer_Move)
 	testing.expect(t, is_move && mv.x == 3 && mv.y == 4, "moves coalesce to latest")
 }
+
+@(test)
+test_emit_plain_a_is_text_only :: proc(t: ^testing.T) {
+	h: Host
+	emit_key(&h, 0x61, true, "a", false)
+	testing.expect_value(t, h.queue_count, 1)
+	ev, _ := queue_pop(&h)
+	txt, is_text := ev.input.(ui.Text_Input)
+	testing.expect(t, is_text && string(txt.bytes) == "a", "plain a emits text only, no key")
+	emit_key(&h, 0x41, true, "A", false)
+	testing.expect_value(t, h.queue_count, 1)
+	ev2, _ := queue_pop(&h)
+	txt2, is_text2 := ev2.input.(ui.Text_Input)
+	testing.expect(t, is_text2 && string(txt2.bytes) == "A", "plain shift+A emits text only")
+}

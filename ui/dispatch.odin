@@ -44,6 +44,7 @@ Key_Code :: enum {
 	Down,
 	Home,
 	End,
+	A,
 }
 
 // Key is one key press or release (host-mapped).
@@ -364,7 +365,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			add_damage(ctx, n.c_rect)
 			return true
 		}
-	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete:
+	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .A:
 		if n.kind == .Text_Field {
 			return text_key(ctx, n, e)
 		}
@@ -394,7 +395,7 @@ scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		n.scroll_y = 0
 	case .End:
 		n.scroll_y = max(0, n.content_h - n.c_rect.h)
-	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None:
+	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A:
 		return false
 	}
 	add_damage(ctx, n.c_rect)
@@ -524,183 +525,4 @@ snap_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
 		return off
 	}
 	return prev_boundary(ctx, text, off)
-}
-
-// clamp_caret forces caret/anchor inside the committed buffer on
-// cluster boundaries (called at commit after an external set).
-clamp_caret :: proc(ctx: ^Context, n: ^Node) {
-	if n.kind != .Text_Field {
-		return
-	}
-	text := committed_text(ctx, n)
-	n.caret = snap_boundary(ctx, text, n.caret)
-	n.anchor = snap_boundary(ctx, text, n.anchor)
-}
-
-caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
-	text := committed_text(ctx, n)
-	style := text_style(ctx, false)
-	pad := cpad_px(ctx, n)
-	target := x - (n.c_rect.x + pad)
-	// Bounded search: collect byte boundaries once (cheap rune or
-	// host cluster steps), then binary-search with O(log n) measure
-	// calls instead of measuring every prefix.
-	bounds: [dynamic]i32 = make([dynamic]i32, context.temp_allocator) // temp-owned
-	append(&bounds, 0)
-	for off: i32 = 0; off < i32(len(text)); {
-		off = next_boundary(ctx, text, off)
-		append(&bounds, off)
-	}
-	measure_w :: proc(ctx: ^Context, text: string, off: i32, style: Text_Style) -> i32 {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[:off], style)
-		if err != nil {
-			return -1
-		}
-		return w
-	}
-	lo, hi := 0, len(bounds) - 1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		w := measure_w(ctx, text, bounds[mid], style)
-		if w < 0 {
-			return n.caret
-		}
-		if w <= target {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	best := bounds[lo]
-	best_w := measure_w(ctx, text, best, style)
-	if best_w < 0 {
-		return n.caret
-	}
-	if lo + 1 < len(bounds) {
-		nw := measure_w(ctx, text, bounds[lo + 1], style)
-		if nw >= 0 {
-			d0 := best_w - target
-			if d0 < 0 { d0 = -d0 }
-			d1 := nw - target
-			if d1 < 0 { d1 = -d1 }
-			if d1 < d0 {
-				best = bounds[lo + 1]
-			}
-		}
-	}
-	return best
-}
-
-// ---- Text editing on the committed segment ----
-
-edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
-	if len(bytes) == 0 || !valid_utf8(bytes) {
-		return false
-	}
-	buf := committed_text(ctx, n)
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
-	new_len := len(buf) - int(hi - lo) + len(bytes)
-	half := committed_half(ctx)
-	if new_len <= n.edit_cap {
-		seg := half[n.edit_start:n.edit_start + n.edit_cap]
-		copy(seg[lo + i32(len(bytes)):new_len], seg[hi:len(buf)])
-		copy(seg[lo:], transmute([]u8)bytes)
-	} else {
-		new_start := ctx.commit_high
-		if new_start + new_len > len(half) {
-			return false
-		}
-		dst := half[new_start:new_start + new_len]
-		copy(dst, transmute([]u8)buf[:lo])
-		copy(dst[lo:], transmute([]u8)bytes)
-		copy(dst[lo + i32(len(bytes)):], transmute([]u8)buf[hi:])
-		n.edit_start = new_start
-		n.edit_cap = new_len
-		ctx.commit_high = new_start + new_len
-	}
-	n.edit_len = new_len
-	n.caret = lo + i32(len(bytes))
-	n.anchor = n.caret
-	n.pending_text = true
-	add_damage(ctx, n.c_rect)
-	return true
-}
-
-edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bool {
-	lo := clamp(lo_in, 0, i32(n.edit_len))
-	hi := clamp(hi_in, lo, i32(n.edit_len))
-	if lo == hi {
-		return false
-	}
-	half := committed_half(ctx)
-	seg := half[n.edit_start:n.edit_start + n.edit_cap]
-	copy(seg[lo:], seg[hi:n.edit_len])
-	n.edit_len -= int(hi - lo)
-	n.caret = lo
-	n.anchor = lo
-	n.pending_text = true
-	add_damage(ctx, n.c_rect)
-	return true
-}
-
-text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
-	has_sel := lo != hi
-	text := committed_text(ctx, n)
-	if !e.down {
-		switch e.code {
-		case .Left, .Right, .Up, .Down, .Home, .End:
-			return true
-		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None:
-			return false
-		}
-	}
-	switch e.code {
-	case .Backspace:
-		if has_sel {
-			return edit_delete_range(ctx, n, lo, hi)
-		}
-		return edit_delete_range(ctx, n, prev_boundary(ctx, text, n.caret), n.caret)
-	case .Delete:
-		if has_sel {
-			return edit_delete_range(ctx, n, lo, hi)
-		}
-		return edit_delete_range(ctx, n, n.caret, next_boundary(ctx, text, n.caret))
-	case .Left:
-		if e.shift {
-			n.caret = prev_boundary(ctx, text, n.caret)
-		} else if has_sel {
-			n.caret = lo
-			n.anchor = lo
-		} else {
-			n.caret = prev_boundary(ctx, text, n.caret)
-			n.anchor = n.caret
-		}
-	case .Right:
-		if e.shift {
-			n.caret = next_boundary(ctx, text, n.caret)
-		} else if has_sel {
-			n.caret = hi
-			n.anchor = hi
-		} else {
-			n.caret = next_boundary(ctx, text, n.caret)
-			n.anchor = n.caret
-		}
-	case .Home, .Up:
-		n.caret = 0
-		if !e.shift {
-			n.anchor = 0
-		}
-	case .End, .Down:
-		n.caret = i32(len(text))
-		if !e.shift {
-			n.anchor = i32(len(text))
-		}
-	case .Tab, .Escape, .Enter, .Space, .None:
-		return false
-	}
-	add_damage(ctx, n.c_rect)
-	return true
 }

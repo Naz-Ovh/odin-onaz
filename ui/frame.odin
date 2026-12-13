@@ -295,7 +295,10 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_text = false
 	n.pending_slider = false
 	if n.ext_set && n.kind == .Text_Field {
-		clamp_caret(ctx, n)
+		// Clamp against the staged (new) text: at commit the
+		// halves have not swapped yet, so the committed view
+		// would still read the old buffer.
+		clamp_caret(ctx, n, staged_text(ctx, n))
 	}
 }
 

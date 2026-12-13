@@ -410,7 +410,7 @@ slider_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		target = lo
 	case .End:
 		target = hi
-	case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None:
+	case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A:
 		return false
 	}
 	_ = slider_set_committed(ctx, n, slider_normalize(lo, hi, step, target))

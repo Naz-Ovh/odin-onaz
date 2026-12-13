@@ -584,11 +584,21 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
-	if lo != hi {
+	if focused && lo != hi {
+		// Selection highlight: the theme selection token is a
+		// translucent accent-derived tint, so glyphs drawn over
+		// it stay readable in both themes. Clipped to the field
+		// interior (inside the 1px border) as well as the node
+		// clip paint_node already applied.
 		x0 := text_x_for(ctx, rect, pad, text, lo, style)
 		x1 := text_x_for(ctx, rect, pad, text, hi, style)
 		if x1 > x0 {
-			canvas.fill_rect(c, {x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, ctx.theme.selection)
+			bw := max(1, scale_px(ctx, 1))
+			interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
+			sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
+			if rect_area(sel) {
+				canvas.fill_rect(c, sel, ctx.theme.selection)
+			}
 		}
 	}
 	err := draw_text(ctx, rect.x + pad, base, display_text, style, color, max_w)

@@ -204,6 +204,16 @@ clusters may step inside a grapheme — documented M0 simplification).
 A measure error fails the frame (rollback); a draw error fails only
 that run's paint and is reported after commit.
 
+Text fields support standard keyboard editing: caret motion with
+Left/Right/Home/End (Up/Down alias Home/End), Shift extending the
+selection, Ctrl+Left/Right jumping by word, Ctrl+Backspace/Delete
+deleting the previous/next word (skipping adjacent whitespace;
+word characters are alphanumerics and underscore plus non-ASCII
+letters, other runs are punctuation), Ctrl+A selecting all, and
+typing, Backspace or Delete replacing/deleting the selection. The
+selection paints as a translucent `theme.selection` highlight
+clipped to the field interior and clears on focus loss.
+
 ## M0 simplifications (deliberate, recorded)
 
 - Overlays/popups live in the sibling `onaz:ui/overlay` subpackage

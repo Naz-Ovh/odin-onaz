@@ -59,7 +59,12 @@ set_focus :: proc(ctx: ^Context, idx: i32) {
 		return
 	}
 	if old_idx >= 0 && node_ok(ctx, old_idx, old_gen) {
-		add_damage(ctx, ctx.nodes[old_idx].c_rect)
+		old := &ctx.nodes[old_idx]
+		if old.kind == .Text_Field {
+			// Focus loss clears any text selection.
+			old.anchor = old.caret
+		}
+		add_damage(ctx, old.c_rect)
 	}
 	ctx.focus_idx = idx
 	if idx >= 0 {
@@ -127,6 +132,9 @@ repair_interaction :: proc(ctx: ^Context) {
 	if ctx.focus_idx >= 0 {
 		if !node_ok(ctx, ctx.focus_idx, ctx.focus_gen) || !node_focusable_now(ctx, ctx.focus_idx) {
 			old := ctx.focus_idx
+			if old >= 0 && int(old) < len(ctx.nodes) && ctx.nodes[old].used && ctx.nodes[old].kind == .Text_Field {
+				ctx.nodes[old].anchor = ctx.nodes[old].caret
+			}
 			ctx.focus_idx = -1
 			ctx.focus_gen = 0
 			if old >= 0 && int(old) < len(ctx.nodes) && ctx.nodes[old].used {
