@@ -3,15 +3,16 @@
 # and:  just playground --snapshot /tmp/shot.ppm button
 # Only -collection:onaz=. is used; nothing from the FDM root.
 #
-# just check / just test scope (exact, deliberately narrow):
-#   check: playground, playground/host, playground/inspector,
-#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, gfx/text
-#   test:  playground, playground/host, playground/inspector,
-#          gfx/canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, ui/color_picker, gfx/text
-#          (each in its own directory)
-# Host-internal packages (platform, platform/linux/wayland, platform/linux/xkb) are type-checked
-# transitively through playground/host, but their own test suites
-# are not run here; the FDM root gate covers every package.
+# just check / just test / just check-cross scope: every package in
+# this collection, discovered at run time by tools/gate (any dir
+# with .odin files; test only where *_test.odin exists; programs
+# without -no-entry-point, libraries with it). The discovery and
+# command running live in that Odin tool, so the recipes below are
+# identical on Linux, macOS and Windows (pwsh) with no shell-only
+# syntax. Set ONAZ_SKIP_COMPOSITOR_SMOKE=1 to run the platform
+# tests without WAYLAND_DISPLAY in the child environment, skipping
+# the live-compositor smoke tests on machines without a focused
+# desktop (see README.md).
 
 # PowerShell 7.4+ required on Windows: -CommandWithArgs is what
 # makes just positional arguments reach recipes at all (upstream
@@ -51,44 +52,19 @@ playground *args: build-playground
 build-playground:
     odin build playground -collection:onaz=. -thread-count:6 -out:{{ bin }}
 
-# Type-check the playground and its named libraries (host OS only)
+# Type-check every package in the collection (host OS only)
 check:
-    odin check playground -collection:onaz=. {{ vet }}
-    odin check playground/host -collection:onaz=. -no-entry-point {{ vet }}
-    odin check playground/inspector -collection:onaz=. -no-entry-point {{ vet }}
-    odin check gfx/canvas -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/theme -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/overlay -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/tooltip -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/toast -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/dialog -collection:onaz=. -no-entry-point {{ vet }}
-    odin check ui/color_picker -collection:onaz=. -no-entry-point {{ vet }}
-    odin check gfx/text -collection:onaz=. -no-entry-point {{ vet }}
+    odin run tools/gate -collection:onaz=. -- check
 
-# Type-check the playground for Linux, Windows and macOS
+# Type-check every package for Windows and macOS (arm64)
 check-cross:
-    odin check playground -collection:onaz=. -target:linux_amd64 {{ vet }}
-    odin check playground -collection:onaz=. -target:windows_amd64 {{ vet }}
-    odin check playground -collection:onaz=. -target:darwin_amd64 {{ vet }}
+    odin run tools/gate -collection:onaz=. -- check-cross
 
-# Run the launcher tests plus the named library tests. No `cd`:
-# each package is named from the justfile dir with the onaz
-# collection rooted there, so the recipe reads the same under
-# pwsh on Windows and sh on Linux/macOS.
+# Run every package's tests (only packages with *_test.odin).
+# ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
+# live-compositor smoke tests (README.md).
 test:
-    odin test playground -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test playground/host -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test playground/inspector -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test gfx/canvas -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/theme -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/overlay -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/tooltip -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/toast -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/dialog -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test ui/color_picker -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    odin test gfx/text -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin run tools/gate -collection:onaz=. -- test
 
 # Build the QuickJS-ng static archive for this OS (js/README.md).
 # On Windows this runs build_lib.ps1 (cl or clang-cl + /MD /O2);

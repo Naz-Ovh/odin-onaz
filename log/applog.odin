@@ -7,8 +7,11 @@ package applog
 // package hardcodes no app's names. Appended with O_APPEND, one whole
 // line per write, so concurrent processes never interleave inside a
 // line. A Logger_Proc for core:log (set as context.logger once in
-// each process main), rotation to "<file_name>.1" past MAX_BYTES,
-// start/exit lines, and URL redaction for
+// each process main), rotation to "<file_name>.1" .. ".<backups>"
+// past MAX_BYTES, start/exit lines, structured key=value fields
+// and JSON-lines output (fields.odin), several outputs at once
+// (rotated file and/or stderr, each text or JSON), and URL
+// redaction for
 // anything a caller might accidentally hand over (query strings,
 // fragments, and userinfo are stripped; scheme + host + path stay).
 // OS-agnostic: core:os/core:log/core:time/core:sync only. The caller
@@ -22,7 +25,6 @@ import "core:log"
 import "core:os"
 import "core:sync"
 import "core:time"
-import "core:unicode/utf8"
 
 MAX_BYTES :: 2 * 1024 * 1024
 LINE_MAX :: 4096
@@ -32,6 +34,39 @@ DEFAULT_LABEL :: "app"
 // 253 so the rotated "<file_name>.1" also fits a 255-byte component.
 FILE_NAME_MAX :: 253
 LABEL_MAX :: 128
+// Default rotated backups kept ("<file_name>.1"); Options.max_backups
+// raises it (Options{} keeps this default for existing callers).
+DEFAULT_BACKUPS :: 1
+MAX_BACKUPS :: 99
+
+// Line_Format selects how one log line is rendered.
+Line_Format :: enum {
+	Text, // "<ts> <LEVEL> <process>[pid] <component>: <message> [k=v ...]"
+	Json_Lines, // one JSON object per line (see fields.odin)
+}
+
+// Output_Kind selects where a rendered line goes.
+Output_Kind :: enum {
+	File,
+	Stderr,
+}
+
+// Output is one destination. has_format=false uses the install
+// Options.format; the output_file/output_stderr constructors set
+// it explicitly.
+Output :: struct {
+	kind:       Output_Kind,
+	format:     Line_Format,
+	has_format: bool,
+}
+
+output_file :: proc(format: Line_Format) -> Output {
+	return Output{kind = .File, format = format, has_format = true}
+}
+
+output_stderr :: proc(format: Line_Format) -> Output {
+	return Output{kind = .Stderr, format = format, has_format = true}
+}
 
 // Options selects the app-specific parts of install_with_options.
 // The zero value is valid and means: file_name=DEFAULT_FILE_NAME,
@@ -49,138 +84,20 @@ Options :: struct {
 	env_var:         string,
 	lowest_level:    log.Level,
 	has_lowest_level: bool,
-}
-
-// valid_file_name reports whether name is one safe filename
-// component on every OS: not empty, not "." or "..", at most
-// FILE_NAME_MAX bytes, valid UTF-8, and no NUL/control runes
-// (U+0000..U+001F and U+007F..U+009F), separators ('/', '\\', ':'),
-// Windows-reserved characters, Windows device names (see
-// is_windows_device_name), or a trailing '.' or space (which
-// Windows would strip, aliasing another file).
-valid_file_name :: proc(name: string) -> bool {
-	if len(name) == 0 || len(name) > FILE_NAME_MAX {
-		return false
-	}
-	if name == "." || name == ".." {
-		return false
-	}
-	if name[len(name) - 1] == '.' || name[len(name) - 1] == ' ' {
-		return false
-	}
-	if !utf8.valid_string(name) {
-		return false
-	}
-	at := 0
-	for at < len(name) {
-		r, size := utf8.decode_rune_in_string(name[at:])
-		if size <= 0 {
-			return false
-		}
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
-			return false
-		}
-		switch r {
-		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
-			return false
-		}
-		at += size
-	}
-	if is_windows_device_name(name) {
-		return false
-	}
-	return true
-}
-
-ascii_lower :: proc(c: byte) -> byte {
-	if c >= 'A' && c <= 'Z' {
-		return c + 32
-	}
-	return c
-}
-
-// is_windows_device_name reports whether the stem of name (the
-// part before the first '.', with trailing spaces stripped, as
-// Win32 does) is a reserved device name, case-insensitively:
-// CON, PRN, AUX, NUL, COM0..COM9, LPT0..LPT9. A COM/LPT digit may
-// also be a Win32 superscript digit (U+00B9..U+00B3, i.e. 1, 2, 3);
-// "com10", "console" and "com\u2074" are not device names.
-is_windows_device_name :: proc(name: string) -> bool {
-	stem_end := len(name)
-	for i in 0 ..< len(name) {
-		if name[i] == '.' {
-			stem_end = i
-			break
-		}
-	}
-	stem := name[:stem_end]
-	for len(stem) > 0 && stem[len(stem) - 1] == ' ' {
-		stem = stem[:len(stem) - 1]
-	}
-	if len(stem) == 3 {
-		a := ascii_lower(stem[0])
-		b := ascii_lower(stem[1])
-		c := ascii_lower(stem[2])
-		return (a == 'c' && b == 'o' && c == 'n') || (a == 'p' && b == 'r' && c == 'n') || (a == 'a' && b == 'u' && c == 'x') || (a == 'n' && b == 'u' && c == 'l')
-	}
-	if len(stem) < 4 {
-		return false
-	}
-	a := ascii_lower(stem[0])
-	b := ascii_lower(stem[1])
-	c := ascii_lower(stem[2])
-	is_com := a == 'c' && b == 'o' && c == 'm'
-	is_lpt := a == 'l' && b == 'p' && c == 't'
-	if !is_com && !is_lpt {
-		return false
-	}
-	rest := stem[3:]
-	if len(rest) == 1 {
-		digit := rest[0]
-		return digit >= '0' && digit <= '9'
-	}
-	r, size := utf8.decode_rune_in_string(rest)
-	if size != len(rest) {
-		return false
-	}
-	return r == 0x00b9 || r == 0x00b2 || r == 0x00b3
-}
-
-// valid_process_label reports whether label may appear verbatim
-// in "<label>[pid]": 1..LABEL_MAX bytes, no NUL/control bytes
-// (the < 0x20 check includes NUL and newlines, keeping one log
-// call on one physical line) and no '[', ']' or separators.
-// An empty Options.process_label means "use DEFAULT_LABEL";
-// it is not a valid explicit label.
-valid_process_label :: proc(label: string) -> bool {
-	if len(label) == 0 || len(label) > LABEL_MAX {
-		return false
-	}
-	for i in 0 ..< len(label) {
-		c := label[i]
-		if c < 0x20 || c == 0x7f || c == '[' || c == ']' || c == '/' || c == '\\' {
-			return false
-		}
-	}
-	return true
-}
-
-// valid_env_var_name reports whether name (when non-empty) may be
-// looked up as the caller's debug-switch variable: printable
-// ASCII (0x21..0x7e) with no '=', whitespace, NUL or
-// control byte (an empty name is not passed here; install treats
-// "" as "no environment read").
-valid_env_var_name :: proc(name: string) -> bool {
-	if len(name) == 0 {
-		return false
-	}
-	for i in 0 ..< len(name) {
-		c := name[i]
-		if c < 0x21 || c > 0x7e || c == '=' {
-			return false
-		}
-	}
-	return true
+	// format is the default line format for every output without
+	// its own (.Text, the zero value, keeps the legacy lines).
+	format:           Line_Format,
+	// outputs replaces the default destinations (file, plus
+	// stderr when mirror_stderr was passed) when non-empty. It is
+	// cloned at install; the caller may free it after.
+	outputs:          []Output,
+	// max_backups is the number of rotated files kept; 0 selects
+	// DEFAULT_BACKUPS (1). Negative or > MAX_BACKUPS fails install.
+	max_backups:      int,
+	// max_bytes overrides MAX_BYTES per file; 0 selects the
+	// default. Negative fails install. Tests may also assign
+	// state.max_bytes directly, as before.
+	max_bytes:        i64,
 }
 
 // state_label is the label written for state: the cloned custom
@@ -204,8 +121,12 @@ Data :: struct {
 	rotated_path:   string,
 	process_label:  string, // owned clone when non-empty; "" = DEFAULT_LABEL
 	pid:            int,
-	mirror_stderr:  bool,
+	mirror_stderr:  bool, // derived: any Stderr output configured
 	max_bytes:      i64,
+	lowest_level:   log.Level,
+	format:         Line_Format,
+	outputs:        []Output, // owned clone, freed by destroy
+	max_backups:    int,
 }
 
 // install is the short form for any app: the generic default file
@@ -249,6 +170,21 @@ install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Opt
 	if len(options.env_var) > 0 && !valid_env_var_name(options.env_var) {
 		return {}, nil, false
 	}
+	if options.max_backups < 0 || options.max_backups > MAX_BACKUPS || options.max_bytes < 0 {
+		return {}, nil, false
+	}
+	for out in options.outputs {
+		switch out.kind {
+		case .File, .Stderr:
+		case:
+			return {}, nil, false
+		}
+		switch out.format {
+		case .Text, .Json_Lines:
+		case:
+			return {}, nil, false
+		}
+	}
 	made, merr := new(Data, allocator)
 	if merr != nil {
 		return {}, nil, false
@@ -257,7 +193,15 @@ install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Opt
 	state.allocator = allocator
 	state.pid = os.get_pid()
 	state.mirror_stderr = mirror_stderr
-	state.max_bytes = MAX_BYTES
+	state.format = options.format
+	state.max_backups = options.max_backups
+	if state.max_backups == 0 {
+		state.max_backups = DEFAULT_BACKUPS
+	}
+	state.max_bytes = options.max_bytes
+	if state.max_bytes == 0 {
+		state.max_bytes = MAX_BYTES
+	}
 	logs_dir, derr := join_owned(data_dir, LOGS_DIR_NAME, allocator)
 	if derr != nil {
 		destroy(state)
@@ -300,8 +244,50 @@ install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Opt
 			}
 		}
 	}
+	state.lowest_level = lowest
+	if !install_outputs(state, mirror_stderr, options, allocator) {
+		destroy(state)
+		return {}, nil, false
+	}
 	logger = log.Logger{procedure = logger_proc, data = rawptr(state), lowest_level = lowest, options = {}}
 	return logger, state, true
+}
+
+// install_outputs resolves the destination list into owned state:
+// the caller's outputs when given (format filled from
+// options.format where unset), otherwise the legacy default of
+// the file plus stderr when mirror_stderr is set. mirror_stderr
+// is re-derived from the resolved list.
+install_outputs :: proc(state: ^Data, mirror_stderr: bool, options: Options, allocator: runtime.Allocator) -> bool {
+	if len(options.outputs) > 0 {
+		owned, aerr := make([]Output, len(options.outputs), allocator)
+		if aerr != nil {
+			return false
+		}
+		for out, i in options.outputs {
+			owned[i] = out
+			if !owned[i].has_format {
+				owned[i].format = state.format
+				owned[i].has_format = true
+			}
+			if owned[i].kind == .Stderr {
+				state.mirror_stderr = true
+			}
+		}
+		state.outputs = owned
+		return true
+	}
+	count := mirror_stderr ? 2 : 1
+	owned, aerr := make([]Output, count, allocator)
+	if aerr != nil {
+		return false
+	}
+	owned[0] = Output{kind = .File, format = state.format, has_format = true}
+	if mirror_stderr {
+		owned[1] = Output{kind = .Stderr, format = state.format, has_format = true}
+	}
+	state.outputs = owned
+	return true
 }
 
 // destroy frees every string install cloned plus the Data itself,
@@ -323,6 +309,9 @@ destroy :: proc(state: ^Data) {
 	}
 	if len(state.process_label) > 0 {
 		delete(state.process_label, allocator)
+	}
+	if len(state.outputs) > 0 {
+		delete(state.outputs, allocator)
 	}
 	free(state, allocator)
 }
@@ -411,17 +400,64 @@ join_owned_suffix :: proc(dir: string, name: string, suffix: string, allocator: 
 
 logger_proc :: proc(data: rawptr, level: log.Level, text: string, options: log.Options, location: runtime.Source_Code_Location) {
 	_ = options
-	state := cast(^Data)data
+	emit(cast(^Data)data, level, text, nil, component_of(location.file_path))
+}
+
+// emit renders one line in each format the outputs use (stack
+// buffers only, no allocation) and writes it, under the state
+// mutex, to every configured output. force bypasses the level
+// filter (start/exit lines always land, as before).
+emit :: proc(state: ^Data, level: log.Level, text: string, fields: []Field, component: string, force := false) {
 	if state == nil {
 		return
 	}
-	buf: [LINE_MAX]byte
-	line := Line_Buf{data = buf[:]}
-	begin_line(&line, state, level_name(level), component_of(location.file_path))
-	put_text(&line, ": ")
-	put_text_clean(&line, text)
-	finish_line(&line)
-	write_line(state, line.data[:line.len])
+	if !force && level < state.lowest_level {
+		return
+	}
+	need_text := false
+	need_json := false
+	for out in state.outputs {
+		switch out.format {
+		case .Text:
+			need_text = true
+		case .Json_Lines:
+			need_json = true
+		}
+	}
+	if !need_text && !need_json {
+		need_text = true
+	}
+	text_buf: [LINE_MAX]byte
+	text_line := Line_Buf{data = text_buf[:]}
+	if need_text {
+		begin_line(&text_line, state, level_name(level), component)
+		put_text(&text_line, ": ")
+		put_text_clean(&text_line, text)
+		put_fields_text(&text_line, fields)
+		finish_line(&text_line)
+	}
+	json_buf: [LINE_MAX]byte
+	json_line := Line_Buf{data = json_buf[:]}
+	if need_json {
+		begin_json_line(&json_line, state, level_name(level), component)
+		put_json_message(&json_line, text)
+		finish_json_line(&json_line, fields)
+	}
+	sync.mutex_lock(&state.mu)
+	defer sync.mutex_unlock(&state.mu)
+	wrote := false
+	for out in state.outputs {
+		line_data := need_json && out.format == .Json_Lines ? json_line.data[:json_line.len] : text_line.data[:text_line.len]
+		switch out.kind {
+		case .File:
+			wrote = write_file_line(state, line_data) || wrote
+		case .Stderr:
+			wrote = write_stderr_line(line_data) || wrote
+		}
+	}
+	if !wrote && len(state.outputs) == 0 && state.mirror_stderr {
+		write_stderr_line(text_line.data[:text_line.len])
+	}
 }
 
 level_name :: proc(level: log.Level) -> string {
@@ -591,15 +627,15 @@ finish_line :: proc(line: ^Line_Buf) {
 // write_start appends "=== start <process> pid=<n> args=<redacted>".
 // Args pass through redact_url piece by piece, so a URL argument
 // loses its query, fragment and userinfo before it reaches disk.
+// In JSON output this text is the "message" member.
 write_start :: proc(state: ^Data) {
 	if state == nil {
 		return
 	}
 	buf: [LINE_MAX]byte
 	line := Line_Buf{data = buf[:]}
-	begin_line(&line, state, "INFO", "app")
-	put_text(&line, ": === start ")
-	put_text(&line, state_label(state))
+	put_text(&line, "=== start ")
+	put_text_clean(&line, state_label(state))
 	put_text(&line, " pid=")
 	put_i64(&line, i64(state.pid))
 	put_text(&line, " args=")
@@ -610,8 +646,7 @@ write_start :: proc(state: ^Data) {
 		}
 		put_text_clean(&line, redact_url(arg, redact_buf[:]))
 	}
-	finish_line(&line)
-	write_line(state, line.data[:line.len])
+	emit(state, .Info, string(line.data[:line.len]), nil, "app", true)
 }
 
 // write_exit appends "=== exit <process> pid=<n> code=<n>".
@@ -621,38 +656,29 @@ write_exit :: proc(state: ^Data, code: int) {
 	}
 	buf: [LINE_MAX]byte
 	line := Line_Buf{data = buf[:]}
-	begin_line(&line, state, "INFO", "app")
-	put_text(&line, ": === exit ")
-	put_text(&line, state_label(state))
+	put_text(&line, "=== exit ")
+	put_text_clean(&line, state_label(state))
 	put_text(&line, " pid=")
 	put_i64(&line, i64(state.pid))
 	put_text(&line, " code=")
 	put_i64(&line, i64(code))
-	finish_line(&line)
-	write_line(state, line.data[:line.len])
+	emit(state, .Info, string(line.data[:line.len]), nil, "app", true)
 }
 
-// write_line opens the log append-only, rotates when the next line
-// would pass the cap, writes the whole line, and closes. Per-line
-// open is deliberate: another process may have renamed the file, and
-// opening by path always lands on the current log file. The mutex
-// serializes threads of this process; O_APPEND plus one write per
-// line serializes processes with each other. Failures never panic:
-// a broken file still mirrors to stderr when enabled.
-write_line :: proc(state: ^Data, line: []byte) {
-	if state == nil || len(line) == 0 {
-		return
-	}
-	sync.mutex_lock(&state.mu)
-	defer sync.mutex_unlock(&state.mu)
+// write_file_line opens the log append-only (caller holds the
+// mutex), rotates when the next line would pass the cap, writes
+// the whole line, and closes. Per-line open is deliberate:
+// another process may have renamed the file, and opening by path
+// always lands on the current log file. O_APPEND plus one write
+// per line serializes processes. Reports whether the line landed;
+// failures never panic.
+write_file_line :: proc(state: ^Data, line: []byte) -> bool {
 	if merr := os.make_directory_all(state.logs_dir, os.Permissions{.Read_User, .Write_User, .Execute_User}); merr != nil && merr != .Exist {
-		mirror_line(state, line)
-		return
+		return false
 	}
 	handle, oerr := os.open(state.path, {.Write, .Append, .Create}, os.Permissions_Default_File)
 	if oerr != nil {
-		mirror_line(state, line)
-		return
+		return false
 	}
 	size, serr := os.seek(handle, 0, .End)
 	if serr == nil && size > 0 && size + i64(len(line)) > state.max_bytes {
@@ -660,102 +686,92 @@ write_line :: proc(state: ^Data, line: []byte) {
 		rotate(state)
 		handle, oerr = os.open(state.path, {.Write, .Append, .Create}, os.Permissions_Default_File)
 		if oerr != nil {
-			mirror_line(state, line)
-			return
+			return false
 		}
 	}
 	sent := 0
+	ok := true
 	for sent < len(line) {
 		n, werr := os.write(handle, line[sent:])
 		if werr != nil || n == 0 {
+			ok = false
 			break
 		}
 		sent += n
 	}
 	_ = os.close(handle)
-	mirror_line(state, line)
+	return ok
 }
 
-mirror_line :: proc(state: ^Data, line: []byte) {
-	if !state.mirror_stderr || os.stderr == nil {
-		return
+// write_stderr_line writes one whole line to stderr (best effort).
+write_stderr_line :: proc(line: []byte) -> bool {
+	if os.stderr == nil {
+		return false
 	}
 	sent := 0
 	for sent < len(line) {
 		n, werr := os.write(os.stderr, line[sent:])
 		if werr != nil || n == 0 {
-			return
+			return false
 		}
 		sent += n
 	}
+	return true
 }
 
-// rotate renames the log file to "<file>.1". A racing
-// process may win the rename, or the destination may exist on
-// platforms whose rename refuses to replace: both are tolerated by
-// retrying once after removing the destination, and by ignoring a
-// final failure. Lines already written are never in the renamed-away
-// file's successor path: the next open by path creates a fresh
-// log file, so the current line still lands.
+// rotate keeps state.max_backups rotated files: the oldest kept
+// backup is removed, each ".<i>" shifts to ".<i+1>", and the
+// current log becomes ".1". A racing process may win a rename,
+// or the destination may exist on platforms whose rename refuses
+// to replace: both are tolerated by retrying once after removing
+// the destination, and by ignoring a final failure. The next
+// open by path creates a fresh log file, so the current line
+// still lands.
 rotate :: proc(state: ^Data) {
-	if rerr := os.rename(state.path, state.rotated_path); rerr == nil {
+	backups := state.max_backups
+	if backups < 1 {
+		backups = DEFAULT_BACKUPS
+	}
+	src_buf: [1024]byte
+	dst_buf: [1024]byte
+	if oldest := backup_path(state, backups, src_buf[:]); len(oldest) > 0 {
+		_ = os.remove(oldest)
+	}
+	for i := backups - 1; i >= 1; i -= 1 {
+		src := backup_path(state, i, src_buf[:])
+		dst := backup_path(state, i + 1, dst_buf[:])
+		if len(src) > 0 && len(dst) > 0 {
+			rename_replace(src, dst)
+		}
+	}
+	rename_replace(state.path, state.rotated_path)
+}
+
+rename_replace :: proc(src: string, dst: string) {
+	if rerr := os.rename(src, dst); rerr == nil {
 		return
 	}
-	_ = os.remove(state.rotated_path)
-	_ = os.rename(state.path, state.rotated_path)
+	_ = os.remove(dst)
+	_ = os.rename(src, dst)
 }
 
-// redact_url writes scheme://host/path (no userinfo, query, or
-// fragment) into buf and returns it as a string borrowing buf.
-// Without a scheme it strips query/fragment and any userinfo in the
-// first segment. Output is truncated at len(buf).
-redact_url :: proc(url: string, buf: []byte) -> string {
-	at := 0
-	emit := proc(buf: []byte, at: ^int, text: string) {
-		for i in 0 ..< len(text) {
-			if at^ < len(buf) {
-				buf[at^] = text[i]
-				at^ += 1
-			}
-		}
+// backup_path builds "<logs_dir>/<file_name>.<n>" into buf (""
+// when it does not fit). The file name is recovered from
+// state.path, which install built under logs_dir.
+backup_path :: proc(state: ^Data, n: int, buf: []byte) -> string {
+	name := state.path
+	prefix_len := len(state.logs_dir) + 1 // logs_dir + '/'
+	if len(state.path) > prefix_len && state.path[:len(state.logs_dir)] == state.logs_dir {
+		name = state.path[prefix_len:]
 	}
-	end := len(url)
-	for i in 0 ..< len(url) {
-		if url[i] == '?' || url[i] == '#' {
-			end = i
-			break
-		}
+	line := Line_Buf{data = buf}
+	put_text(&line, state.logs_dir)
+	put_byte(&line, '/')
+	put_text_clean(&line, name)
+	put_byte(&line, '.')
+	put_i64(&line, i64(n))
+	if line.len >= len(buf) {
+		return ""
 	}
-	body := url[:end]
-	has_scheme := false
-	scheme_end := -1
-	for i in 0 ..< len(body) - 2 {
-		if body[i] == ':' && body[i + 1] == '/' && body[i + 2] == '/' {
-			scheme_end = i
-			has_scheme = true
-			break
-		}
-	}
-	rest := body
-	if has_scheme {
-		emit(buf, &at, body[:scheme_end + 3])
-		rest = body[scheme_end + 3:]
-	}
-	authority_end := len(rest)
-	for i in 0 ..< len(rest) {
-		if rest[i] == '/' {
-			authority_end = i
-			break
-		}
-	}
-	authority := rest[:authority_end]
-	host := authority
-	for i in 0 ..< len(authority) {
-		if authority[i] == '@' {
-			host = authority[i + 1:]
-		}
-	}
-	emit(buf, &at, host)
-	emit(buf, &at, rest[authority_end:])
-	return string(buf[:at])
+	return string(line.data[:line.len])
 }

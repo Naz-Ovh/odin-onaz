@@ -72,3 +72,45 @@ allocation is added, and the default path clones nothing for the
 label (an empty label, or the literal `app`, selects the default).
 Never log cookies, auth values, header values, POST data, or URL query
 strings/fragments: `redact_url` keeps scheme + host + path only.
+
+## Structured fields, formats and outputs (D2)
+
+`Options{}` still reproduces the legacy behaviour exactly: text
+lines, one rotated file (`.1`), stderr only when `mirror_stderr`
+was passed. Three additive options extend it:
+
+- `format = .Json_Lines` renders one JSON object per line
+  (`ts`, `level`, `process`, `pid`, `component`, `message`, then
+  fields). The default `.Text` is unchanged.
+- `outputs` replaces the destinations; each output carries its
+  own format (`output_file(.Text)`, `output_stderr(.Json_Lines)`).
+  Empty means the legacy default (file, plus stderr when
+  `mirror_stderr`). Outputs are cloned at install.
+- `max_backups` keeps that many rotated files (`.1` .. `.<n>`,
+  oldest deleted; 0 = 1, valid range 1..99) and `max_bytes`
+  overrides the 2 MiB per-file cap. Out-of-range values fail
+  install before allocating.
+
+Fields attach to a direct call (the `core:log` logger proc has no
+field channel). They honour the installed lowest level and add
+no allocation per line:
+
+```odin
+applog.info_fields(state, "download done", {
+	applog.field_str("file", "a b.bin"),
+	applog.field_i64("size", 42),
+	applog.field_u64("id", 7),
+	applog.field_f64("ratio", 1.5),
+	applog.field_bool("ok", true),
+})
+applog.warn_fields(state, "retrying", {applog.field_str("error", err_text)})
+// debug_fields / error_fields likewise; write_fields(state, level, text, fields) is the general form.
+```
+
+Text output appends `key=value` pairs (a string with spaces,
+quotes or controls is double-quoted with escapes; an empty key,
+or a key with spaces/`=`/quotes/controls, is skipped). JSON
+output embeds `"key":value` with full string escaping;
+non-finite `f64` values become `null`. In JSON, a `write_start`/`write_exit`
+line is a normal object whose `message` holds the
+`=== start ...` text.

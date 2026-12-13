@@ -95,3 +95,32 @@ From the Onaz repository root, run `odin test gfx/canvas -collection:onaz=.`
 for the drawing example and tests. Run `odin test gfx/text -collection:onaz=.`
 to test a package that imports canvas.
 Live network tests require explicit opt-in.
+
+## Gate: `just check` / `just test` / `just check-cross`
+
+From this directory, `just check`, `just test` and
+`just check-cross` cover **every** package in the collection.
+Discovery is automatic (any directory holding `.odin` files;
+tests run only where `*_test.odin` exists; programs are checked
+without `-no-entry-point`, libraries with it) and lives in the
+Odin tool [tools/gate](tools/gate/main.odin), so the recipes run
+identically on Linux, macOS and Windows (pwsh). `check-cross`
+checks every package for `windows_amd64` and `darwin_arm64`.
+
+The platform live-compositor smoke tests
+(`platform.test_linux_window_compositor_smoke` and siblings) need
+a focused Wayland desktop; they self-skip when `WAYLAND_DISPLAY`
+is unset. On a machine with a display but no focused desktop,
+skip them explicitly without weakening the tests:
+
+```sh
+ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test   # Linux/macOS
+```
+
+```powershell
+$env:ONAZ_SKIP_COMPOSITOR_SMOKE = "1"; just test   # Windows
+```
+
+With that set, the gate runs the `platform` tests with
+`WAYLAND_DISPLAY` removed from the child environment, so the
+smoke tests take their normal no-compositor skip path.
