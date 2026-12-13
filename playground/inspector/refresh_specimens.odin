@@ -28,6 +28,10 @@ Refresh_State :: struct {
 	// UIF text-field specimen (leading icon).
 	name_buf:       [TEXT_MAX]u8,
 	name_len:       int,
+	// ONZMENU tree-check specimen: per-row tri-state +
+	// expansion for the 6-row files table below.
+	tree_check:    [4]ui.Check_State,
+	tree_expanded: [4]bool,
 }
 
 Refresh_Pending :: struct {
@@ -52,6 +56,12 @@ Refresh_Pending :: struct {
 	seg_none:     int,
 	name_set:    bool,
 	name_value:  string, // slice into the ui staging half, same frame only
+	tree_check_set:   bool,
+	tree_check_row:   int,
+	tree_check_state: ui.Check_State,
+	tree_chev_set:    bool,
+	tree_chev_row:    int,
+	tree_chev_expanded: bool,
 }
 
 reset_refresh_specimens :: proc(s: ^State) {
@@ -61,6 +71,8 @@ reset_refresh_specimens :: proc(s: ^State) {
 	s.refresh.switch_on = true
 	s.refresh.step_val = 3
 	s.refresh.seg_none_active = -1
+	s.refresh.tree_check = {.Partial, .Checked, .Unchecked, .Checked}
+	s.refresh.tree_expanded = {true, false, false, false}
 }
 
 // Folder choices for the select list (UIM M9/M4): leading
@@ -111,6 +123,67 @@ refresh_rich_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> ui.Tab
 	return {kind = .Text, text = refresh_row_sizes[r]}
 }
 
+// Tree-check specimen rows (ONZMENU): folder rows carry a
+// chevron in the check column; files are indented in Name.
+refresh_tree_names := [4]string{"Music", "  Rock.mp3", "  Jazz.mp3", "Photos"}
+refresh_tree_sizes := [4]string{"12 items", "4.2 MB", "3.8 MB", "38 items"}
+refresh_tree_folder := [4]bool{true, false, false, true}
+refresh_tree_cols := [3]ui.Table_Column{
+	{title = "", width = 64, min_width = 48, align = .Left},
+	{title = "Name", width = 160, min_width = 96, align = .Left, stretch = true, grow = 1},
+	{title = "Size", width = 80, min_width = 56, align = .Right},
+}
+
+refresh_tree_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> ui.Table_Cell {
+	_ = buf
+	s := cast(^State)user
+	if s == nil || row < 0 || row >= 4 || col < 0 || col >= 3 {
+		return {}
+	}
+	switch col {
+	case 0:
+		chev: ui.Chevron_State = .None
+		if refresh_tree_folder[row] {
+			chev = .Down if s.refresh.tree_expanded[row] else .Right
+		}
+		return {kind = .Check, check = s.refresh.tree_check[row], chevron = chev}
+	case 1:
+		return {kind = .Text, text = refresh_tree_names[row]}
+	case 2:
+		return {kind = .Text, text = refresh_tree_sizes[row]}
+	}
+	return {}
+}
+
+// specimen_refresh_tree is the tri-state check-column table:
+// box clicks toggle the row state, chevron clicks expand.
+specimen_refresh_tree :: proc(s: ^State) {
+	w_label(s, "r-tree-cap", "Files (check tree)", {muted = true})
+	res, _ := ui.table_rich(&s.ctx, "r-tree", refresh_tree_cols[:], 4, -1, s, refresh_tree_cell, {row_height = 28, sort_col = -1, style = {has_height = true, height = 26 + 4 * 28}})
+	if res.cell_part == .Check && res.cell_clicked_row >= 0 && res.cell_clicked_row < 4 {
+		next: ui.Check_State = .Checked
+		switch res.check_state {
+		case .Checked: next = .Unchecked
+		case .Partial, .Unchecked: next = .Checked
+		}
+		s.pend.refresh.tree_check_set = true
+		s.pend.refresh.tree_check_row = res.cell_clicked_row
+		s.pend.refresh.tree_check_state = next
+		fb_clear(s)
+		fb_add(s, "Refresh: tree check row ")
+		fb_add_int(s, i32(res.cell_clicked_row))
+	}
+	if res.cell_part == .Chevron && res.cell_clicked_row >= 0 && res.cell_clicked_row < 4 {
+		r := res.cell_clicked_row
+		s.pend.refresh.tree_chev_set = true
+		s.pend.refresh.tree_chev_row = r
+		s.pend.refresh.tree_chev_expanded = !s.refresh.tree_expanded[r]
+		fb_clear(s)
+		fb_add(s, "Refresh: tree expand row ")
+		fb_add_int(s, i32(r))
+	}
+}
+
 apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	r := p.refresh
 	again := false
@@ -156,6 +229,14 @@ apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if r.name_set {
 		s.refresh.name_len = set_buf(s.refresh.name_buf[:], r.name_value)
+		again = true
+	}
+	if r.tree_check_set && r.tree_check_row >= 0 && r.tree_check_row < 4 {
+		s.refresh.tree_check[r.tree_check_row] = r.tree_check_state
+		again = true
+	}
+	if r.tree_chev_set && r.tree_chev_row >= 0 && r.tree_chev_row < 4 {
+		s.refresh.tree_expanded[r.tree_chev_row] = r.tree_chev_expanded
 		again = true
 	}
 	return again
@@ -307,6 +388,9 @@ specimen_refresh :: proc(s: ^State) {
 	// UIF selection style: translucent wash fill (normal ink
 	// kept), left accent marker on the cursor row.
 	_, _ = ui.table_rich(&s.ctx, "r-rich", refresh_rich_cols[:], 4, 0, s, refresh_rich_cell, {row_height = 38, grow = 1, style = {bg = theme.accent_sel_of(&s.th), border = theme.accent_ink_of(&s.th)}, sel_marker_w = 3})
+	// ONZMENU tri-state check tree (below the rich table so
+	// the fixed-height page sections above keep their spots).
+	specimen_refresh_tree(s)
 	specimen_refresh_uip(s)
 }
 

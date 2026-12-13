@@ -163,6 +163,12 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		start_capture(ctx, idx, false)
 		n.pressed = true
 		set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
+		if n.kind == .Table {
+			if col := lt_col_at(ctx, n, x); col >= 0 {
+				part, cstate := lt_cell_click_at(ctx, n, row, col, x, y)
+				lt_cell_pending_set(n, row, col, part, cstate)
+			}
+		}
 		lt_pointer_select(ctx, n, row, ctx.press_mods)
 		return true
 	}

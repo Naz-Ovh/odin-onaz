@@ -267,6 +267,8 @@ lt_paint_rich_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, 
 		return lt_draw_cell(ctx, rect, cell.text, lt_rich_name_style(ctx), lt_rich_color(ctx, n, row, cell), align)
 	case .Progress:
 		return lt_paint_progress_cell(ctx, n, row, cell, rect, buf)
+	case .Check:
+		return lt_paint_check_cell(ctx, n, row, cell, rect, align)
 	case .Icon_Text:
 		size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		tx := rect.x + pad

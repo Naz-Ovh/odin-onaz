@@ -140,3 +140,19 @@ test_refresh_uip_pieces :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, h0, i32(24))
 }
+
+@(test)
+test_refresh_tree_check_specimen :: proc(t: ^testing.T) {
+	r := rig_make(t, "refresh")
+	defer rig_free(r)
+	pump(t, r)
+	tree_idx := find_node(r.s, "r-tree")
+	testing.expect(t, tree_idx >= 0, "tree-check specimen mounted")
+	testing.expect(t, r.s.refresh.tree_check[0] == .Partial, "Music row starts Partial")
+	testing.expect(t, r.s.refresh.tree_check[2] == .Unchecked, "Jazz row starts Unchecked")
+	testing.expect(t, r.s.refresh.tree_expanded[0], "Music row starts expanded")
+	testing.expect(t, !r.s.refresh.tree_expanded[3], "Photos row starts collapsed")
+	// Click toggling itself is covered end-to-end in the ui
+	// package (list_table_check_test); this specimen sits
+	// below the rich table, outside the rig's 480px viewport.
+}

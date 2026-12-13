@@ -113,6 +113,18 @@ Table_Result :: struct {
 	// Press behind this frame's selection/sort (see List_Result).
 	button:       i32,
 	clicks:       i32,
+	// Body-cell click behind this frame (rich or text table):
+	// row/col are -1 when no cell was clicked this frame.
+	// cell_part says whether the press hit the cell body, a
+	// Check cell's box, or its chevron; check_state is the
+	// box state the callback reported at click time (valid
+	// when cell_part == .Check). The caller owns the model:
+	// toggle its check/expand state for (row, col) on the
+	// frame this reports, exactly like selection adoption.
+	cell_clicked_row: int,
+	cell_clicked_col: int,
+	cell_part:        Cell_Click_Part,
+	check_state:      Check_State,
 }
 
 LT_DEFAULT_ROW_H :: 24
@@ -346,6 +358,14 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	}
 	res.col_resized = int(col_resized)
 	res.new_col_width = new_w
+	res.cell_clicked_row = -1
+	res.cell_clicked_col = -1
+	if crow, ccol, cpart, cstate, cok := lt_cell_pending_get(n); cok && !n.staged_new && !opts.disabled && !opts.hidden {
+		res.cell_clicked_row = crow
+		res.cell_clicked_col = ccol
+		res.cell_part = cpart
+		res.check_state = cstate
+	}
 	n.s_active = eff
 	if eff != n.c_active {
 		n.prop_changed = true

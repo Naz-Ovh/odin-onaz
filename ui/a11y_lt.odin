@@ -74,14 +74,18 @@ a11y_lt_joined :: proc(ctx: ^Context, parts: []string) -> string {
 	return a11y_lt_copy(ctx, string(buf[:n]))
 }
 
-// a11y_lt_cell_text queries one cell's display text. The
+// a11y_lt_cell_text queries one cell's display text plus,
+// for rich Check cells, its tri-state/chevron info. The
 // result may alias buf; callers copy before the next query.
-a11y_lt_cell_text :: proc(ctx: ^Context, n: ^Node, row: i32, col: i32, buf: []u8) -> string {
+a11y_lt_cell_text :: proc(ctx: ^Context, n: ^Node, row: i32, col: i32, buf: []u8) -> (text: string, check: Check_State, has_check: bool, chevron: Chevron_State) {
 	if n.c_get_rich != nil {
 		cell := n.c_get_rich(n.c_user, int(row), int(col), buf)
+		if cell.kind == .Check {
+			return cell.text, cell.check, true, cell.chevron
+		}
 		switch cell.kind {
 		case .Progress:
-			return lt_progress_text(ctx, cell, buf)
+			return lt_progress_text(ctx, cell, buf), .Unchecked, false, .None
 		case .Two_Line:
 			if len(cell.meta) > 0 && len(cell.text) > 0 {
 				// Join "text, meta" into the scratch buffer.
@@ -92,18 +96,32 @@ a11y_lt_cell_text :: proc(ctx: ^Context, n: ^Node, row: i32, col: i32, buf: []u8
 					nn += 2
 					nn += copy(buf[nn:], cell.meta)
 				}
-				return string(buf[:nn])
+				return string(buf[:nn]), .Unchecked, false, .None
 			}
-			return cell.text
-		case .Text, .Icon_Text, .Tile:
-			return cell.text
+			return cell.text, .Unchecked, false, .None
+		case .Text, .Icon_Text, .Tile, .Check:
+			return cell.text, .Unchecked, false, .None
 		}
-		return cell.text
+		return cell.text, .Unchecked, false, .None
 	}
 	if n.c_get_cell != nil {
-		return n.c_get_cell(n.c_user, int(row), int(col), buf)
+		return n.c_get_cell(n.c_user, int(row), int(col), buf), .Unchecked, false, .None
 	}
-	return ""
+	return "", .Unchecked, false, .None
+}
+
+// a11y_check_word is the fallback accessible name for a
+// Check cell with no label text.
+a11y_check_word :: proc(st: Check_State) -> string {
+	switch st {
+	case .Checked:
+		return "Checked"
+	case .Partial:
+		return "Partially checked"
+	case .Unchecked:
+		return "Unchecked"
+	}
+	return "Unchecked"
 }
 
 // a11y_walk_lt_rows emits the visible rows (and table cells)
@@ -121,11 +139,18 @@ a11y_walk_lt_rows :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_entry
 	for row in first..<last {
 		rrect := lt_row_rect(ctx, n, row)
 		texts: [A11Y_LT_MAX_COLS]string
+		checks: [A11Y_LT_MAX_COLS]Check_State
+		chevs: [A11Y_LT_MAX_COLS]Chevron_State
+		has_checks: [A11Y_LT_MAX_COLS]bool
 		count := 0
 		if n.kind == .Table {
 			cols := lt_col_count_c(n)
 			for col: i32 = 0; col < cols && count < A11Y_LT_MAX_COLS; col += 1 {
-				texts[count] = a11y_lt_copy(ctx, a11y_lt_cell_text(ctx, n, row, col, buf[:]))
+				ctext, ccheck, chas, cchev := a11y_lt_cell_text(ctx, n, row, col, buf[:])
+				texts[count] = a11y_lt_copy(ctx, ctext)
+				checks[count] = ccheck
+				chevs[count] = cchev
+				has_checks[count] = chas
 				count += 1
 			}
 		} else if n.c_get_row != nil {
@@ -184,6 +209,28 @@ a11y_walk_lt_rows :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_entry
 				max_val = f32(max(0, cols - 1)),
 				has_value_num = true,
 				bounds = {cx, rrect.y, cw, rrect.h},
+			}
+			if has_checks[col] {
+				// Rich Check cell: a checkbox entry carrying
+				// the tri-state (Checked/Mixed, mirroring the
+				// checkbox widget) plus tree expansion.
+				ce.role = .Checkbox
+				switch checks[col] {
+				case .Checked:
+					ce.states += {.Checked}
+				case .Partial:
+					ce.states += {.Mixed}
+				case .Unchecked:
+				}
+				if chevs[col] == .Down {
+					ce.states += {.Expanded}
+				}
+				if len(ce.name) == 0 {
+					ce.name = a11y_lt_copy(ctx, a11y_check_word(checks[col]))
+				}
+				if !hidden_eff && !n.c_disabled {
+					ce.actions += {.Toggle}
+				}
 			}
 			if n.c_disabled {
 				ce.states += {.Disabled}

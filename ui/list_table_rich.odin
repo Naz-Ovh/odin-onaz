@@ -17,9 +17,39 @@ Table_Cell_Kind :: enum {
 	Tile,
 	Two_Line,
 	Progress,
+	Check,
 }
 
-// Table_Cell is one rich cell. text is the main label (or the
+// Check_State is a Check cell's tri-state value.
+Check_State :: enum {
+	Unchecked,
+	Checked,
+	Partial,
+}
+
+// Chevron_State is a Check cell's optional leading tree
+// chevron: None paints no slot, Right is collapsed, Down is
+// expanded.
+Chevron_State :: enum {
+	None,
+	Right,
+	Down,
+}
+
+// Cell_Click_Part says which part of a clicked body cell the
+// press landed on (Table_Result.cell_part): the cell body, a
+// Check cell's box, or its leading chevron.
+Cell_Click_Part :: enum {
+	None,
+	Cell,
+	Check,
+	Chevron,
+}
+
+// Table_Cell is one rich cell. For kind Check, check is the
+// tri-state box value, chevron the optional leading tree
+// chevron, and text an optional label right of the box.
+// text is the main label (or the
 // text right of a tile/icon); meta is the muted second line
 // (Two_Line) or the trailing progress text (Progress, e.g.
 // "1.2 MB/s"; empty formats the percent from frac). icon_ref
@@ -31,6 +61,8 @@ Table_Cell_Kind :: enum {
 // row ink; a set tint never applies on the selected row.
 Table_Cell :: struct {
 	kind:       Table_Cell_Kind,
+	check:      Check_State,
+	chevron:    Chevron_State,
 	text:       string,
 	meta:       string,
 	icon_ref:   Icon_Ref,

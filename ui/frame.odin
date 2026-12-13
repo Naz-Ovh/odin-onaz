@@ -356,6 +356,7 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_sort_set = false
 	if n.kind == .List || n.kind == .Table {
 		n.c_ratio = 0
+		n.edit_start = 0 // pending cell click consumed (list_table_check.odin)
 	}
 	n.pending_col_set = false
 	if n.ext_set && (is_text_edit_kind(n.kind) || n.kind == .Text_Area) {

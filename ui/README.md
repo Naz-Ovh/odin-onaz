@@ -636,6 +636,19 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   and Progress (thin bar + percent or meta speed text). Only
   visible rows are queried. Text-only `Table_Cell_Fn` tables
   paint exactly as before (rich runs only when staged).
+- Check cells (list_table_check.odin): kind `Check` paints a
+  tri-state box (`check: Check_State` Unchecked/Checked/
+  Partial, checkbox-widget styling) with an optional leading
+  tree chevron (`chevron: Chevron_State` None/Right/Down) and
+  optional label text right of the box. Body clicks report
+  `Table_Result.cell_clicked_row/col` (-1 when none),
+  `cell_part` (Cell/Check/Chevron — which painted part was
+  hit) and `check_state` at click time; the caller toggles
+  its own model for that (row, col) on that frame. In the
+  a11y snapshot a Check cell is a Checkbox entry (Checked /
+  Mixed states, Expanded when the chevron is down, Toggle
+  action). Playground: the refresh page's "Files (check
+  tree)" table.
 - Stretch columns: `Table_Column.stretch` + `grow` (share weight,
   <= 0 = 1) share the viewport leftover after fixed columns;
   the last stretch column takes the rounding remainder and no

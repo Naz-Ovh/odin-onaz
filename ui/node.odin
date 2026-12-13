@@ -193,6 +193,10 @@ Node :: struct {
 
 	// Text field editing segment in the committed half, and its
 	// staged copy packed into the staging half during build.
+	// List/Table kinds reuse edit_start/edit_len/edit_cap as
+	// the pending cell-click pack (row+1/col/part|state<<2 -
+	// see list_table_check.odin); text kinds never share a node
+	// with a table, and consume_pending clears it for tables.
 	edit_start:  int,
 	edit_len:   int,
 	edit_cap:   int,
