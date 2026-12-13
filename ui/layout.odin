@@ -192,6 +192,10 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	} else if err := leaf_sizes(ctx, n, text, false, false); err != nil {
 		return err
 	}
+	if slot := icon_slot_w(ctx, n.s_icon_ref, 16); slot > 0 {
+		n.pref_w = sat_add(n.pref_w, slot)
+		n.min_w = sat_add(n.min_w, slot)
+	}
 	nominal_h(ctx, n)
 	return nil
 }

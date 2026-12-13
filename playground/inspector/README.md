@@ -215,6 +215,9 @@ UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (
   tiles, two-line names, progress cells). Sidebar stays at the
   first forty components; snapshots of those pages are
   unchanged.
+- `refresh` UIF rows: an icon-bearing `text_field`, and the
+  rich table's cursor row with a translucent wash fill,
+  normal ink and a left accent marker (selection style).
 
 ## Accessibility dev panel (U10)
 

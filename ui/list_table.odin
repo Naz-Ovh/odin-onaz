@@ -26,9 +26,21 @@ List_Opts :: struct {
 	name:       string,
 	grow:       i32,
 	align:      Align,
+	// Selection-row style (paint_table.odin): style.bg is the
+	// cursor-row fill (0 = theme.accent; a translucent value
+	// washes over the surface), style.ink is the cursor-row
+	// text ink (0 = accent_text, or normal ink when bg is set),
+	// style.border is the optional left accent-marker colour
+	// (0 = no marker). Other Style fields are ignored except
+	// font_size/font_weight (cell text) and has_radius (the
+	// outer border radius). sel_marker_w is the marker width
+	// in logical px (<= 0 = 3).
+	style:         Style,
+	sel_marker_w:  i32,
 }
 
-// List_Result: selected is -1 when row_count is 0; activated
+// List_Result: selected is -1 when row_count is 0 or when no
+// row is selected (selected < 0 passed in); activated
 // fires once per committed Enter/Space press while focused.
 // button/clicks describe the press behind this frame's
 // selection/activation (1 primary, 3 right, 0 keyboard) and
@@ -82,6 +94,9 @@ Table_Opts :: struct {
 	name:       string,
 	grow:       i32,
 	align:      Align,
+	// Selection-row style: same fields as List_Opts.style.
+	style:         Style,
+	sel_marker_w:  i32,
 }
 
 // Table_Result: col_resized >= 0 when a divider drag is pending
@@ -130,7 +145,7 @@ lt_clamp_sel :: proc(selected: int, rows: i32) -> i32 {
 		return rows - 1
 	}
 	if selected < 0 {
-		return 0
+		return -1 // no selection (never clamps to row 0)
 	}
 	return clamp(i32(selected), 0, rows - 1)
 }
@@ -232,11 +247,16 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	}
 	n := &ctx.nodes[idx]
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	set_node_style(ctx, n, opts.style)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
 	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, -1, 0); verr != nil {
 		return {}, verr
 	}
+	if opts.sel_marker_w != n.c_img_w {
+		n.prop_changed = true // kind-scoped: list/table marker width
+	}
+	n.s_img_w = opts.sel_marker_w
 	passed := lt_clamp_sel(selected, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
@@ -277,6 +297,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	}
 	n := &ctx.nodes[idx]
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	set_node_style(ctx, n, opts.style)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
 	count := lt_cols_count(columns)
@@ -290,6 +311,10 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 		new_w = max(n.c_size, lt_col_min(columns[n.c_gap_y]))
 		over_col, over_w = col_resized, new_w
 	}
+	if opts.sel_marker_w != n.c_img_w {
+		n.prop_changed = true // kind-scoped: list/table marker width
+	}
+	n.s_img_w = opts.sel_marker_w
 	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, over_col, over_w); verr != nil {
 		return {}, verr
 	}

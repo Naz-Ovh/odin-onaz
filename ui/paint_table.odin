@@ -114,18 +114,60 @@ lt_row_rect :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Rect {
 	return {x, top, w, row_h}
 }
 
+// lt_sel_fill is the cursor-row fill: opts.style.bg when set
+// (a translucent value washes over the surface), else the
+// theme accent (the shipped look).
+lt_sel_fill :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
+	if u32(n.c_style.bg) != 0 {
+		return n.c_style.bg
+	}
+	return ctx.theme.accent
+}
+
+// lt_sel_ink resolves cursor-row ink over the normal ink:
+// an explicit style.ink wins; a custom fill without ink keeps
+// the normal ink (never forced accent_text); the zero style
+// keeps the shipped accent_text on the accent fill.
+lt_sel_ink :: proc(ctx: ^Context, n: ^Node, normal: canvas.Color) -> canvas.Color {
+	if u32(n.c_style.ink) != 0 {
+		return n.c_style.ink
+	}
+	if u32(n.c_style.bg) != 0 {
+		return normal
+	}
+	return ctx.theme.accent_text
+}
+
 lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
 	c := &ctx.surface
-	// c_ratio mirrors n.c_active accent for the cursor row:
-	// extra selected rows paint the selection tint underneath.
+	// Extra selected rows paint the selection tint underneath;
+	// the cursor row (n.c_active; -1 = no selection) paints its
+	// own fill over any tint.
 	if sel_contains(n.c_sel, int(row)) && n.c_sel.contains != nil && !n.c_disabled && row != n.c_active {
 		canvas.fill_rect(c, rect, ctx.theme.selection)
 	}
 	if row == n.c_active && !n.c_disabled {
-		canvas.fill_rect(c, rect, ctx.theme.accent)
+		canvas.fill_rect(c, rect, lt_sel_fill(ctx, n))
+		if u32(n.c_style.border) != 0 {
+			// Left accent marker (style.border), pinned to the
+			// visible left edge so horizontal scrolling cannot
+			// carry it off-screen.
+			mw := n.c_img_w
+			if mw <= 0 {
+				mw = 3
+			}
+			w := min(scale_px(ctx, mw), rect.w)
+			if w > 0 {
+				mx := rect.x
+				if n.kind == .Table && mx < n.c_rect.x {
+					mx = n.c_rect.x
+				}
+				canvas.fill_rect(c, {mx, rect.y, w, rect.h}, n.c_style.border)
+			}
+		}
 	} else if row == lt_hover_row(ctx, n) {
 		canvas.fill_rect(c, rect, ctx.theme.hover)
 	}
@@ -136,7 +178,7 @@ lt_row_color :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Color {
 		return ctx.theme.disabled
 	}
 	if row == n.c_active {
-		return ctx.theme.accent_text
+		return lt_sel_ink(ctx, n, ctx.theme.text)
 	}
 	return ctx.theme.text
 }
@@ -151,6 +193,9 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 	saved_clip := c.clip
 	c.clip = rect_inter(saved_clip, rect)
 	rad := min(scale_px(ctx, ctx.theme.radius), min(rect.w, rect.h) / 2)
+	if n.c_style.has_radius {
+		rad = min(scale_px(ctx, max(0, n.c_style.radius)), min(rect.w, rect.h) / 2)
+	}
 	paint_border(ctx, rect, rad, ctx.theme.border, border_bottom_of(ctx))
 	var_err: Error = nil
 	if n.kind == .Table {
@@ -172,7 +217,7 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 
 paint_lt_rows :: proc(ctx: ^Context, n: ^Node) -> Error {
 	first, last := lt_visible_range(ctx, n)
-	style := text_style(ctx, false)
+	style := committed_style(ctx, n, false)
 	buf: [256]u8
 	var_err: Error = nil
 	for row in first..<last {

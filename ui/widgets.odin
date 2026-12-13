@@ -92,6 +92,10 @@ Text_Field_Opts :: struct {
 	grow:        i32,
 	align:       Align,
 	style:       Style,
+	// Optional leading icon adornment (16 logical px plus the
+	// theme gap); the zero ref draws nothing and reserves
+	// nothing, so existing fields keep their exact look.
+	icon_ref:    Icon_Ref,
 }
 
 // Container_Opts: gap/pad of -1 (or any negative) mean theme defaults.
@@ -394,6 +398,10 @@ text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_
 		return {}, verr
 	}
 	set_node_style(ctx, n, opts.style)
+	if opts.icon_ref != n.c_icon_ref {
+		n.prop_changed = true
+	}
+	n.s_icon_ref = opts.icon_ref
 	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
 		n.prop_changed = true
 	}

@@ -291,9 +291,22 @@ a11y_invoke_synthetic :: proc(ctx: ^Context, n: ^Node, entry: A11y_Node, action:
 			set_focus(ctx, idx)
 			return a11y_expand_menu_bar(ctx, n, sub)
 		case .Table:
-			lt_toggle_sort(ctx, n, sub)
-			return true
-		case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .List, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
+			if entry.role == .Column_Header {
+				lt_toggle_sort(ctx, n, sub)
+				return true
+			}
+			if entry.role == .Row {
+				set_focus(ctx, idx)
+				_ = lt_set_sel_committed(ctx, n, sub)
+				return true
+			}
+		case .List:
+			if entry.role == .Row {
+				set_focus(ctx, idx)
+				_ = lt_set_sel_committed(ctx, n, sub)
+				return true
+			}
+		case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
 		}
 		return false
 	case .Expand:

@@ -196,9 +196,10 @@ a11y_name_desc :: proc(ctx: ^Context, n: ^Node, ov_name: string, ov_desc: string
 // a11y_fill_value writes the value fields of e from committed
 // node state. Text values borrow the committed edit buffer;
 // a password field reports no text value at all (bridges must
-// never read back a password). Virtualized list/table rows and
-// cells are never queried here: only the selection index is
-// materialized, so snapshot cost stays bounded by the tree.
+// never read back a password). Visible list/table rows and
+// cells are materialized separately (a11y_lt.odin, built at
+// commit while the row callbacks still borrow validly); this
+// proc only carries the selection index on the parent entry.
 a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 	switch n.kind {
 	case .Text_Field, .Search_Field:
@@ -237,7 +238,9 @@ a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 		e.indeterminate = n.c_prog_indet
 		e.has_value_num = true
 	case .List, .Table:
-		if n.c_cols > 0 {
+		// c_active -1 (no selection) reports no numeric value;
+		// the visible row entries carry the selection instead.
+		if n.c_cols > 0 && n.c_active >= 0 {
 			e.value_num = f32(n.c_active)
 			e.min_val = 0
 			e.max_val = f32(n.c_cols - 1)

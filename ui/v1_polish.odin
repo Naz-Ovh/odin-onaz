@@ -202,17 +202,20 @@ mask_into :: proc(buf: []u8, text: string) -> string {
 // password fields measure the masked prefix, so caret and
 // selection x positions track the painted '*' run.
 text_x_for_field :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, off: i32, style: Text_Style) -> i32 {
+	// Leading-icon slot (text_field icon_ref; zero for search
+	// fields, which never stage one).
+	xpad := pad + icon_slot_w(ctx, n.c_icon_ref, 16)
 	text := committed_text(ctx, n)
 	if n.c_password && len(text) > 0 {
 		idx := snap_boundary(ctx, text, clamp(off, 0, i32(len(text))))
 		mask_buf: [1024]u8
 		w, err := measure_w_cached(ctx, mask_into(mask_buf[:], text[:idx]), style)
 		if err != nil {
-			return rect.x + pad
+			return rect.x + xpad
 		}
-		return rect.x + pad + w
+		return rect.x + xpad + w
 	}
-	return text_x_for(ctx, rect, pad, text, off, style)
+	return text_x_for(ctx, rect, xpad, text, off, style)
 }
 
 // clip_sel_range clamps the caret/anchor selection to the buffer.

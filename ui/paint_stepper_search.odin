@@ -207,7 +207,7 @@ search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 		style.bold = true
 		tw, _ := measure_w_cached(ctx, n.c_hint, style)
 		tx := hrect.x + max(0, (hrect.w - max(0, tw)) / 2)
-		_, asc, line_h := ctx.text.metrics(ctx.text.ctx, style)
+		asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 		base := hrect.y + asc + max(0, (hrect.h - line_h) / 2)
 		col := theme.faint_of(ctx.theme)
 		if n.c_disabled {

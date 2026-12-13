@@ -162,6 +162,13 @@ the caret replacing the selection (blocked when `read_only`;
 contents clamp to a 1024-byte stack scratch trimmed to a valid
 UTF-8 prefix). Plain C/X/V key events without Ctrl remain the
 host's. Mask/paste scratch buffers cap at 1024 runes/bytes.
+UIF: `Text_Field_Opts.icon_ref` adds a 16px leading icon
+adornment (zero ref reserves and draws nothing); the field
+corner radius is `style.radius` when set, else the
+`radius_m` theme token (the token `search_field`/
+`select_button` already paint with); and text_field,
+`select_button` and `button` share the nominal 24 logical px
+default control height at the same density.
 
 T23 list/table (exact): `list(ctx, id, row_count, selected, user, get_row, opts)`
 and `table(ctx, id, columns, row_count, selected, user, get_cell, opts)` are
@@ -175,7 +182,10 @@ callbacks must remain valid until `frame_end` paints (same pattern as
 the 12px hit lane (thumb drag, track page) scroll; clicks select,
 Up/Down/Home/End move selection and auto-scroll into view, and list
 Enter/Space reports `activated` once per committed press. An empty list
-reports `selected = -1`; otherwise selection clamps into range and
+reports `selected = -1`; a negative `selected` input likewise
+means no selection (`-1`, never row 0; Down/Home then take the
+first row, Up/End the last); otherwise selection clamps into
+range and
 `changed` fires only on the committed frame a dispatch lands (adopt
 `res.selected` after `frame_end`). Table headers are sticky with a sort
 arrow on `sort_col`: clicking a sortable header toggles sort (new column
@@ -185,6 +195,17 @@ divider between headers resizes the left column clamped to `min_width`
 reporting `col_resized`/`new_col_width` for one frame. Column `width <= 0`
 uses its effective min width. Adopt sort/resize results after commit,
 like `slider`/`tabs`.
+
+UIF selection style (exact): `List_Opts`/`Table_Opts` gain
+`style: Style` and `sel_marker_w` (logical px, `<= 0` = 3). For
+list/table, `style.bg` is the cursor-row fill (alpha 0 = solid
+`theme.accent`; a translucent colour washes over the surface),
+`style.ink` is the cursor-row text ink (alpha 0 = `accent_text`,
+or the normal row ink when `bg` is set — never forced), and
+`style.border` is an optional left accent-marker colour
+(alpha 0 = no marker; pinned to the visible left edge under
+horizontal scroll). Rich-cell tints/meta/progress follow the
+same ink rule. The zero style is the shipped look.
 
 T29 loading/file-picker (exact): `spinner(ctx, id, phase, opts)` paints one of `Loading_Kind{.Spinner,.Dots,.Pulse}` (zero heap, caller-driven `phase` wrapped to `[0,1)`; `Spinner_Opts.size <= 0` means 16 logical px and `color == 0` means `theme.accent`, with an optional right-hand `label`). `button` opts gain `loading`, `loading_kind`, `loading_label` and `loading_phase`: while `loading` the button keeps its enabled kind identity (accent/danger/default fills and ink, never the disabled tones), paints the animation plus `loading_label` (or its `label` when empty), ignores clicks and Enter/Space, and reports the `Default` cursor — it activates again as soon as the caller clears `loading`. Portable drag events `Drop_Hover{x,y}`, `Drop_Leave{}` and `File_Drop{x,y,path}` join `Event`; `file_picker(ctx, id, selected_path, opts)` is a Precision Compact drop zone showing the selected path or `Drop file here or Browse...` (plus an optional ` (accept)` hint) with a `Browse` button and a `×` clear strip when a path is set. `Drop_Hover` over an enabled picker paints the emerald `theme.accent` border/tint highlight and `Drop_Leave` clears it; `File_Drop` inside latches the path (zero heap) and the next build returns `res.dropped`/`res.dropped_path` (valid until the next frame — copy to adopt), while a click outside the clear strip or Enter/Space while focused returns `browse_clicked` and a click on `×` returns `cleared`; disabled pickers ignore drops, hover and clicks. Adopt all three results only after a committed `frame_end`, like other provisional returns.
 
@@ -367,9 +388,15 @@ reports the Required state. Password fields never expose
 a text value. Composite widgets emit synthetic child
 entries (tabs/segmented segments, menu bar titles, table
 column headers) with segment bounds and Selected/Expanded
-states; virtualized list/table rows and cells are not
-materialized (their callbacks stay paint-time) — the
-list/table node carries the selection index instead.
+states. UIF: visible list/table rows are materialized too —
+one `row` entry per visible row (name joined from the cell
+texts, `value_num` = row index, min 0, max row_count-1,
+Selected state, bounded by the row rect) with one `cell`
+entry per column under it (tables). Callbacks run at commit
+over the visible range only; retained names are copied past
+the committed strings. Pressing a row entry selects that row.
+The list/table parent carries the selection index as its
+numeric value only while a row is selected.
 
 Actions: `a11y_invoke(ctx, id, action, text_value,
 num_value) -> (bool, Error)` between frames. Press/Toggle
@@ -501,7 +528,9 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Shift+arrows extend. `sel_changed` on results.
 - Horizontal scroll: Shift+wheel and wheel dx; bottom lane when
   content is wider (scroll_area/list/table); nested hand-off via
-  `wheel_bubble` remainders.
+  `wheel_bubble` remainders. UIF: the lane keys on overflow of
+  the full width — a showing vertical lane alone never reserves
+  or shows a horizontal lane (arrange reserve and paint agree).
 - Node size: 808 -> 896 bytes (c_sel/s_sel Selection_Iface in Node;
   anchor reuses c_min_second, valid reuses c_indet, kind-scoped).
 ## Wrap, menu bar, canvas view (U5/U9/U8)
@@ -601,3 +630,18 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 - `node_rect(ctx, handle)` returns a committed node's device
   rect (hosts anchor overlay popups with it); the select list
   half of `select_button` lives in onaz:ui/overlay (below).
+
+## UIF additions
+
+- Selection style on list/table (above): wash fill, unforced
+  ink, left marker; `selected < 0` means no selection.
+- Tile-label and search hint-chip baselines centre on the
+  ascent slot (they read descent as ascent before).
+- Horizontal scroll lane only on genuine full-width overflow.
+- `text_field`: `radius_m` token radius (style radius wins),
+  optional `icon_ref` leading icon, nominal-height parity
+  with `select_button`/`button`.
+- A11y: visible virtualized rows/cells materialized (above).
+All zero-value defaults keep the shipped look; `size_of(Node)`
+stays 1088 (selection style rides `c_style`, marker width
+a kind-scoped field).

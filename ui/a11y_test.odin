@@ -327,7 +327,9 @@ test_a11y_roles_states_names_values :: proc(t: ^testing.T) {
 
 	tbl, _ := a11y_by_widget(&r.ctx, "tbl")
 	testing.expect_value(t, tbl.role, A11y_Role.Table)
-	testing.expect_value(t, tbl.child_count, i32(2))
+	// 2 headers + one entry per visible row (UIF a11y rows).
+	tbl_first, tbl_last := lt_visible_range(&r.ctx, &r.ctx.nodes[find_id(&r.ctx, "tbl")])
+	testing.expect_value(t, tbl.child_count, i32(2 + (tbl_last - tbl_first)))
 	h0, _ := a11y_child_at(&r.ctx, tbl.id, 0)
 	h1, _ := a11y_child_at(&r.ctx, tbl.id, 1)
 	testing.expect_value(t, h0.role, A11y_Role.Column_Header)

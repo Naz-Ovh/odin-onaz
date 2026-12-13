@@ -289,7 +289,9 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	w := sat_add(sat_add(max(0, tw), pad), sat_add(scale_px(ctx, 8), scale_px(ctx, 14)))
 	w = sat_add(w, scale_px(ctx, 8))
 	half_pad := max(1, style_vpad_px(ctx, n) / 2)
-	h := max(scale_px(ctx, 30), sat_add(line_h, sat_add(half_pad, half_pad)))
+	// Same nominal 24px control height as button/text field at
+	// this density; a taller line/pad still wins.
+	h := max(scale_px(ctx, 24), sat_add(line_h, sat_add(half_pad, half_pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
 	return nil

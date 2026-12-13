@@ -229,7 +229,9 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
 		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Segmented || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Settings_Card {
 			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
-		} else if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .File_Picker {
+		} else if n.kind == .Text_Field {
+			canvas.fill_rounded_rect(c, rect, text_field_radius(ctx, n), bg)
+		} else if n.kind == .Text_Area || n.kind == .File_Picker {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else if n.c_style.has_radius {
 			canvas.fill_rounded_rect(c, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
@@ -352,7 +354,10 @@ paint_focus_outline :: proc(ctx: ^Context) {
 }
 
 widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
-	if n.kind != .Root && u32(n.c_style.bg) != 0 {
+	// List/Table repurpose style.bg as the cursor-row fill (see
+	// lt_sel_fill), so the generic full-widget fill must not
+	// consume it there.
+	if n.kind != .Root && n.kind != .List && n.kind != .Table && u32(n.c_style.bg) != 0 {
 		return n.c_style.bg // explicit per-widget fill wins
 	}
 	switch n.kind {

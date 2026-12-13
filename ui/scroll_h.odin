@@ -33,9 +33,17 @@ h_content_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
 }
 
 h_view_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	// The vertical lane only narrows the horizontal view when
+	// the content genuinely overflows the full width: a scroll
+	// area whose content fits the width must not reserve or
+	// show a horizontal lane merely because the vertical lane
+	// is showing (the lane reserve in arrange_scroll already
+	// keys on the full width).
 	lane: i32 = 0
-	if g, ok := scrollbar_geom(ctx, lt_index_of(ctx, n)); ok {
-		lane = g.lane.w
+	if h_content_w(ctx, n) > n.c_rect.w {
+		if g, ok := scrollbar_geom(ctx, lt_index_of(ctx, n)); ok {
+			lane = g.lane.w
+		}
 	}
 	return max(0, sat_i32(i64(n.c_rect.w) - i64(lane)))
 }

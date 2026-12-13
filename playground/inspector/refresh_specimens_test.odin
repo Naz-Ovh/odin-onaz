@@ -71,3 +71,28 @@ test_refresh_uim_pieces :: proc(t: ^testing.T) {
 	testing.expect(t, r.s.refresh.sel_idx == 1, "select choice applied")
 	testing.expect(t, !overlay.select_dropdown_is_open(&r.s.refresh.sel_dd), "select list closed after pick")
 }
+@(test)
+test_refresh_uif_pieces :: proc(t: ^testing.T) {
+	r := rig_make(t, "refresh")
+	defer rig_free(r)
+	pump(t, r)
+	name_idx := find_node(r.s, "r-name")
+	testing.expect(t, name_idx >= 0, "UIF icon text field mounted")
+	if name_idx >= 0 {
+		nn := &r.s.ctx.nodes[name_idx]
+		testing.expect(t, nn.c_icon_ref.has_builtin, "leading icon staged")
+		// Nominal 24px control height at this density (the plain
+		// select/button parity is asserted in ui/uif_test.odin;
+		// r-sel carries a pad_x style, so it sizes taller).
+		testing.expect_value(t, nn.c_rect.h, i32(24))
+	}
+	rich_idx := find_node(r.s, "r-rich")
+	testing.expect(t, rich_idx >= 0, "UIF styled rich table mounted")
+	if rich_idx >= 0 {
+		rn := &r.s.ctx.nodes[rich_idx]
+		testing.expect(t, u32(rn.c_style.bg) != 0, "selection wash staged")
+		testing.expect(t, u32(rn.c_style.border) != 0, "selection marker staged")
+		testing.expect_value(t, rn.c_img_w, i32(3))
+	}
+	testing.expect(t, COMPONENT_COUNT == 40, "sidebar count stays frozen at forty")
+}

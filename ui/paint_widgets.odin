@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import theme "onaz:ui/theme"
 
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
@@ -243,11 +244,22 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 	}
 }
 
+// text_field_radius is the committed corner radius for a text
+// field: a style radius override wins, else the medium theme
+// radius token (radius_m, falling back to radius) — the same
+// token search_field and select_button paint with.
+text_field_radius :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.c_style.has_radius {
+		return scale_px(ctx, max(0, n.c_style.radius))
+	}
+	return scale_px(ctx, theme.radius_m_of(ctx.theme))
+}
+
 paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	c := &ctx.surface
 	rect := n.c_rect
-	radius := scale_px(ctx, ctx.theme.radius)
+	radius := text_field_radius(ctx, n)
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
 	if n.c_invalid && !n.c_disabled {
 		main := danger_border_of(ctx)
@@ -268,7 +280,8 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
 	text := committed_text(ctx, n)
-	max_w := max(0, rect.w - 2 * pad)
+	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
+	max_w := max(0, rect.w - 2 * pad - slot)
 	color := ctx.theme.text
 	if n.c_disabled {
 		color = ctx.theme.disabled
@@ -304,7 +317,17 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			}
 		}
 	}
-	err := draw_text(ctx, rect.x + pad, base, display_text, style, color, max_w)
+	if slot > 0 {
+		isize := min(scale_px(ctx, 16), rect.h)
+		if isize > 0 {
+			icol := ctx.theme.muted
+			if n.c_disabled {
+				icol = ctx.theme.disabled
+			}
+			draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+		}
+	}
+	err := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w)
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
 		top := base - ascent

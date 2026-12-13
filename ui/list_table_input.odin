@@ -41,10 +41,20 @@ lt_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		return lt_key_shift(ctx, n, e)
 	}
 	cur := lt_cur_sel(n)
-	if cur < 0 {
-		cur = 0
-	}
 	target := cur
+	if cur < 0 {
+		// No selection: Down/Home take the first row, Up/End the last.
+		#partial switch e.code {
+		case .Down, .Home:
+			target = 0
+		case .Up, .End:
+			target = n.c_cols - 1
+		case:
+			return false
+		}
+		_ = lt_set_sel_committed(ctx, n, target)
+		return true
+	}
 	#partial switch e.code {
 	case .Down:
 		target = cur + 1
@@ -217,11 +227,29 @@ lt_apply_range :: proc(ctx: ^Context, n: ^Node, anchor: i32, extent: i32) {
 
 lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	cur := lt_cur_sel(n)
-	if cur < 0 {
-		cur = 0
-	}
 	anchor := lt_sel_anchor(n)
 	target := cur
+	if cur < 0 {
+		// No selection: Down/Home take the first row, Up/End the
+		// last, and the range anchors on that row.
+		#partial switch e.code {
+		case .Down, .Home:
+			target = 0
+		case .Up, .End:
+			target = n.c_cols - 1
+		case:
+			return false
+		}
+		anchor = target
+		target = clamp(target, 0, n.c_cols - 1)
+		_ = lt_set_sel_committed(ctx, n, target)
+		if n.c_sel.set_range != nil {
+			lt_apply_range(ctx, n, anchor, target)
+		}
+		n.c_indet = true
+		add_damage(ctx, n.c_rect)
+		return true
+	}
 	#partial switch e.code {
 	case .Down:
 		target = cur + 1

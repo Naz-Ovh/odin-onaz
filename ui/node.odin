@@ -116,7 +116,7 @@ Node :: struct {
 	s_icon_ref: Icon_Ref,
 	c_img_pixels: []u32, // borrowed ARGB32 source (must outlive frame_end paint)
 	s_img_pixels: []u32,
-	c_img_w:      i32, // image source dimensions
+	c_img_w:      i32, // image source dimensions; list/table: sel marker width (logical px)
 	s_img_w:      i32,
 	c_img_h:      i32,
 	s_img_h:      i32,

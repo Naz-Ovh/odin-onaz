@@ -32,6 +32,16 @@ lt_rich_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) -> ca
 		return ctx.theme.disabled
 	}
 	if row == n.c_active {
+		if u32(n.c_style.ink) != 0 {
+			return n.c_style.ink
+		}
+		if u32(n.c_style.bg) != 0 {
+			// Custom wash: normal ink (cell tint still applies).
+			if u32(cell.tint) != 0 {
+				return cell.tint
+			}
+			return ctx.theme.text
+		}
 		return ctx.theme.accent_text
 	}
 	if u32(cell.tint) != 0 {
@@ -46,6 +56,15 @@ lt_rich_icon_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) 
 		return ctx.theme.disabled
 	}
 	if row == n.c_active {
+		if u32(n.c_style.ink) != 0 {
+			return n.c_style.ink
+		}
+		if u32(n.c_style.bg) != 0 {
+			if u32(cell.tint) != 0 {
+				return cell.tint
+			}
+			return ctx.theme.muted
+		}
 		return ctx.theme.accent_text
 	}
 	if u32(cell.tint) != 0 {
@@ -122,7 +141,7 @@ lt_paint_tile_label :: proc(ctx: ^Context, box: canvas.Rect, label: string) {
 	style.weight = 600
 	style.bold = true
 	tw, _ := measure_w_cached(ctx, label, style)
-	_, asc, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	tx := box.x + max(0, (box.w - max(0, tw)) / 2)
 	base := box.y + asc + max(0, (box.h - line_h) / 2)
 	_ = draw_text(ctx, tx, base, label, style, canvas.Color(0xffffffff), max(0, box.x + box.w - tx))
@@ -150,7 +169,7 @@ lt_paint_two_line :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, t
 	if n.c_disabled {
 		mcol = ctx.theme.disabled
 	} else if row == n.c_active {
-		mcol = ctx.theme.accent_text
+		mcol = lt_sel_ink(ctx, n, ctx.theme.muted)
 	}
 	if merr := draw_text(ctx, tx, top + nline + gap + masc, cell.meta, meta_st, mcol, avail); merr != nil && err == nil {
 		err = merr
@@ -227,7 +246,7 @@ lt_paint_progress_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Ce
 			if n.c_disabled {
 				fill = ctx.theme.disabled
 			} else if row == n.c_active {
-				fill = ctx.theme.accent_text
+				fill = lt_sel_ink(ctx, n, ctx.theme.accent)
 			}
 			canvas.fill_rounded_rect(c, fr, rad, fill)
 		}

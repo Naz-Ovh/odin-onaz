@@ -28,10 +28,12 @@
 // Composite widgets with item structure (tabs, segmented,
 // menu bar titles, table column headers) additionally emit
 // synthetic child entries whose ids encode parent index plus
-// item index (see a11y_synthetic_id). Virtualized list/table
-// rows and cells are deliberately not materialized (the row
-// callbacks are paint-time only); the list/table node itself
-// carries the selection index as its numeric value.
+// item index (see a11y_synthetic_id). Visible list/table
+// rows and cells are materialized too (a11y_lt.odin): the
+// row callbacks run at commit over the visible range only,
+// so a screen reader can read the current page of rows. The
+// list/table node itself carries the selection index as its
+// numeric value when a row is selected.
 package ui
 
 import "onaz:gfx/canvas"
@@ -469,7 +471,10 @@ a11y_walk_synthetic :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_ent
 			}
 			_ = a11y_emit(ctx, se, parent_entry)
 		}
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .List, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
+		a11y_walk_lt_rows(ctx, idx, parent, parent_entry, hidden_eff)
+	case .List:
+		a11y_walk_lt_rows(ctx, idx, parent, parent_entry, hidden_eff)
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
 	}
 }
 

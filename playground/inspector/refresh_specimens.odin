@@ -24,6 +24,9 @@ Refresh_State :: struct {
 	step_val:       i32,
 	search_buf:     [TEXT_MAX]u8,
 	search_len:     int,
+	// UIF text-field specimen (leading icon).
+	name_buf:       [TEXT_MAX]u8,
+	name_len:       int,
 }
 
 Refresh_Pending :: struct {
@@ -44,6 +47,8 @@ Refresh_Pending :: struct {
 	switch_on:  bool,
 	switch2_set: bool,
 	switch2_on: bool,
+	name_set:    bool,
+	name_value:  string, // slice into the ui staging half, same frame only
 }
 
 reset_refresh_specimens :: proc(s: ^State) {
@@ -139,6 +144,10 @@ apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if r.search_set {
 		s.refresh.search_len = set_buf(s.refresh.search_buf[:], r.search_value)
+		again = true
+	}
+	if r.name_set {
+		s.refresh.name_len = set_buf(s.refresh.name_buf[:], r.name_value)
 		again = true
 	}
 	return again
@@ -277,12 +286,25 @@ specimen_refresh :: proc(s: ^State) {
 		}
 	}
 	w_close(s) // r-search-row
-	_, _ = ui.table_rich(&s.ctx, "r-rich", refresh_rich_cols[:], 4, 0, s, refresh_rich_cell, {row_height = 38, grow = 1})
+	w_open_row(s, "r-name-row", {gap = 8, pad = 0})
+	w_label(s, "r-name-cap", "Folder name")
+	nres, _ := ui.text_field(&s.ctx, "r-name", buf_string(s.refresh.name_buf[:], s.refresh.name_len), {placeholder = "Downloads", grow = 1, icon_ref = ui.icon_ref_builtin(.Folder)})
+	if nres.changed {
+		s.pend.refresh.name_set = true
+		s.pend.refresh.name_value = nres.value
+		fb_clear(s)
+		fb_add(s, "Refresh: folder name updated")
+	}
+	w_close(s) // r-name-row
+	// UIF selection style: translucent wash fill (normal ink
+	// kept), left accent marker on the cursor row.
+	_, _ = ui.table_rich(&s.ctx, "r-rich", refresh_rich_cols[:], 4, 0, s, refresh_rich_cell, {row_height = 38, grow = 1, style = {bg = theme.accent_sel_of(&s.th), border = theme.accent_ink_of(&s.th)}, sel_marker_w = 3})
 }
 
 props_refresh :: proc(s: ^State) {
 	w_label(s, "r-props-note", "Dark: top-right toggle. Style lives on each widget opts.", {muted = true})
 	w_label(s, "r-props-uim", "UIM rows: folder select list, connections stepper, search hint/clear, rich stretch table.", {muted = true})
+	w_label(s, "r-props-uif", "UIF rows: icon text field; washed cursor row with left marker (no-selection = -1).", {muted = true})
 }
 
 w_icon_button :: proc(s: ^State, id: string, icon: canvas.Icon, name: string, opts: ui.Icon_Button_Opts = {}) -> bool {
