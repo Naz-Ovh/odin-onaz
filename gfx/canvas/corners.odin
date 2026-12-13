@@ -85,16 +85,21 @@ corner_coverage :: proc(lx, ly: i32, cx, cy: f32, rad: i32) -> u32 {
 
 // fill_corner_span paints one row span lying in a single corner square.
 @(private)
-fill_corner_span :: proc(row: []u32, x0: i32, r: Rect, y, lo, hi: i32, cx, cy: f32, rad: i32, color: Color) {
+fill_corner_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, cx, cy: f32, rad: i32, color: Color) {
 	if lo >= hi {
 		return
 	}
 	ly := y - r.y
+	fast := canvas_compositing_is_default(c)
 	for lx in lo ..< hi {
-		pixel := &row[int(lx - x0)]
 		cov := corner_coverage(lx, ly, cx, cy, rad)
 		if cov > 0 {
-			pixel^ = over(pixel^, scale(u32(color), cov))
+			if fast {
+				index := int(y) * int(c.stride) + int(r.x + lx)
+				c.pixels[index] = over(c.pixels[index], scale(u32(color), cov))
+			} else {
+				_ = composite_pixel(c, r.x + lx, y, u32(color), cov)
+			}
 		}
 	}
 }
@@ -103,17 +108,22 @@ fill_corner_span :: proc(row: []u32, x0: i32, r: Rect, y, lo, hi: i32, cx, cy: f
 // corner squares; the smaller coverage wins, so no pixel is outside
 // either corner's disc.
 @(private)
-fill_corner_overlap_span :: proc(row: []u32, x0: i32, r: Rect, y, lo, hi: i32, lcx, lcy: f32, lrad: i32, rcx, rcy: f32, rrad: i32, color: Color) {
+fill_corner_overlap_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, lcx, lcy: f32, lrad: i32, rcx, rcy: f32, rrad: i32, color: Color) {
 	if lo >= hi {
 		return
 	}
 	ly := y - r.y
+	fast := canvas_compositing_is_default(c)
 	for lx in lo ..< hi {
-		pixel := &row[int(lx - x0)]
 		cov := corner_coverage(lx, ly, lcx, lcy, lrad)
 		cov = min(cov, corner_coverage(lx, ly, rcx, rcy, rrad))
 		if cov > 0 {
-			pixel^ = over(pixel^, scale(u32(color), cov))
+			if fast {
+				index := int(y) * int(c.stride) + int(r.x + lx)
+				c.pixels[index] = over(c.pixels[index], scale(u32(color), cov))
+			} else {
+				_ = composite_pixel(c, r.x + lx, y, u32(color), cov)
+			}
 		}
 	}
 }
@@ -165,20 +175,19 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 			right_rad = corners.br
 			right_cy = f32(r.h - corners.br)
 		}
-		row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
 		right_start := r.w - right_rad
 		if left_rad <= right_start {
-			fill_corner_span(row, x0, r, y, x0, min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, color)
+			fill_corner_span(c, r, y, x0, min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, color)
 			mid_lo := max(x0, left_rad)
 			mid_hi := min(right_start, x_hi)
 			if mid_lo < mid_hi {
 				fill_rect(c, {r.x + mid_lo, y, mid_hi - mid_lo, 1}, color)
 			}
-			fill_corner_span(row, x0, r, y, max(x0, right_start), x_hi, f32(r.w - right_rad), right_cy, right_rad, color)
+			fill_corner_span(c, r, y, max(x0, right_start), x_hi, f32(r.w - right_rad), right_cy, right_rad, color)
 		} else {
-			fill_corner_span(row, x0, r, y, x0, min(right_start, x_hi), f32(left_rad), left_cy, left_rad, color)
-			fill_corner_overlap_span(row, x0, r, y, max(x0, right_start), min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, f32(r.w - right_rad), right_cy, right_rad, color)
-			fill_corner_span(row, x0, r, y, max(x0, left_rad), x_hi, f32(r.w - right_rad), right_cy, right_rad, color)
+			fill_corner_span(c, r, y, x0, min(right_start, x_hi), f32(left_rad), left_cy, left_rad, color)
+			fill_corner_overlap_span(c, r, y, max(x0, right_start), min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, f32(r.w - right_rad), right_cy, right_rad, color)
+			fill_corner_span(c, r, y, max(x0, left_rad), x_hi, f32(r.w - right_rad), right_cy, right_rad, color)
 		}
 	}
 }

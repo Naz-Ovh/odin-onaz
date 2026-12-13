@@ -28,14 +28,21 @@ segment_distance :: proc(x, y: f32, a, b: [2]f32) -> f32 {
 	return math.sqrt(dx * dx + dy * dy)
 }
 
-// shape_blend composites one covered pixel.
+// shape_blend composites one covered pixel. In the default
+// compositing state it is the legacy inline over() arithmetic;
+// only non-default state takes composite_pixel.
 @(private)
 shape_blend :: proc(c: ^Canvas, x, y: i32, color: Color, coverage: f32) {
 	cov := u32(clamp(coverage, 0, 1) * 255 + 0.5)
-	if cov > 0 {
+	if cov == 0 {
+		return
+	}
+	if c != nil && canvas_compositing_is_default(c) {
 		index := int(y) * int(c.stride) + int(x)
 		c.pixels[index] = over(c.pixels[index], scale(u32(color), cov))
+		return
 	}
+	_ = composite_pixel(c, x, y, u32(color), cov)
 }
 
 // stroke_line draws an antialiased capsule.

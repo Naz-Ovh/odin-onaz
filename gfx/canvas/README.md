@@ -1,7 +1,8 @@
 # onaz:gfx/canvas
 
 Premultiplied-ARGB software canvas: clipped rects, rounded rects,
-antialiased strokes and shapes, mask/bitmap blitting, simple icons,
+antialiased strokes (outlined, C3) and shapes, gradient fills
+(C4), blend modes and mask clipping (C5), mask/bitmap blitting, simple icons,
 and bounded damage accumulation for partial redraw. The rasterizer
 is adapted from opaste (`clipboard-manager/src/render/`).
 
@@ -23,9 +24,10 @@ damage-rect storage are both caller-owned.
 - `corners.odin`: `Corner_Radii{tl, tr, br, bl}` and the `corners_all`,
   `corners_left`, `corners_right`, `corners_top`, `corners_bottom`
   constructors for per-corner rounded rects.
-- `path.odin`: `stroke_path` over `Path_Subpath` contours, plus the
-  `Icon_Cache` mask cache. Filling lives in `raster.odin` (below);
-  `fill_path` keeps its original signature there.
+- `path.odin`: legacy `stroke_path` over `Path_Subpath` contours
+  (now the C3 stroker with round joins/caps, see below), plus the
+  `Icon_Cache` mask cache. Filling lives in `raster.odin`/`paint.odin`
+  (below); `fill_path` keeps its original signature there.
 - `blit.odin`: `blend_mask` (A8 glyph masks), `blend_bitmap`,
   `fit_size`, `scale_image`, `scale_bitmap`.
 - `blit_scaled.odin`: `blit_scaled`, `blit_scaled_rounded`,
@@ -66,7 +68,8 @@ translated origin.
 
 Path drawing honors the current transform: `fill_path`,
 `fill_path_rule`, `fill_path_builder` and `stroke_path` map
-user-space points by it (stroke width stays in device pixels), and
+user-space points by it (stroke width is in user units and
+gradient coordinates are user space; see C3/C4 below), and
 with any non-identity transform `fill_rect`, `fill_triangle`,
 `fill_circle` and `fill_rounded_rect_corners` route through the
 rasterizer as transformed outlines. With the identity transform
@@ -119,10 +122,112 @@ per window) instead of growing. `canvas_set_damage(c, d)` attaches
 a `Damage` that path fills and strokes report their painted
 bounds to.
 
-Hooks left for later tasks: stroking is still the SDF union in
-`stroke_path` (C3 replaces it), there are no gradients (C4) and
-no blend/clip-to-path (C5); `raster_add_segment` /
-`Raster_Sink` are the seams those will build on.
+## Stroker (C3)
+
+`stroke.odin`, `stroke_outline.odin` and `stroke_dash.odin` turn a
+path into outline polygons in user space and fill them with the
+scanline rasterizer. `Stroke_Style{width, join, cap, miter_limit,
+dash, dash_offset}` with `Line_Join{Miter, Round, Bevel}` and
+`Line_Cap{Butt, Square, Round}`; `stroke_style_make(width, join,
+cap, miter_limit)` builds a solid style. Entry points:
+`stroke_path_paint(c, subpaths, style, paint)` and
+`stroke_path_builder_paint(c, b, style, paint, allocator)` (the
+builder variant flattens with the given allocator and frees the
+flattening before returning; the subpath variant allocates
+nothing). Legacy `stroke_path(c, subpaths, width, color)` keeps
+its signature and delegates with round joins/caps.
+
+- Width is in user units under the canvas transform (outline
+  points are generated in user space, then transformed).
+- Miter limit (default 4, zero/non-finite means 4, clamped to
+  at least 1) is the SVG ratio miter-length/stroke-width =
+  `1/sin(theta/2)`; exceeding it falls back to bevel.
+- Dashes are alternating on/off lengths along the path with
+  `dash_offset` wrapping over the pattern total; an odd-length
+  array repeats as its own inverse phase, and any non-positive
+  or non-finite entry makes the stroke solid. A dash run that
+  crosses a closed path's seam point is merged into one run.
+- Hairlines: width 0 is a 1-device-pixel line (converted to
+  user units via the transform scale factor); widths in
+  (0, 1) stay fractional and get exact proportional coverage
+  (a centred 0.5px line covers its row by half). Negative or
+  non-finite widths draw nothing. Legacy `stroke_path` /
+  `stroke_polyline` are the exception: width 0 draws nothing
+  there, as before (hairline-at-0 is `stroke_path_paint` only).
+- Zero-length subpaths draw a dot with round/square caps
+  (nothing for butt). Solid closed paths stroke as two
+  opposite-winding loops (ring with the centre unfilled).
+- The outline is streamed into the rasterizer (forward left
+  side + end cap, reverse right side + start cap), never
+  materialized, so stroking subpaths allocates nothing at any
+  path size. Reversal (180-degree) joins fall back to bevel.
+
+## Paints and gradients (C4)
+
+`paint.odin`: `Paint{kind, color, ...}` with
+`Paint_Kind{Solid, Linear, Radial}`, built by `paint_solid(color)`,
+`paint_linear(x0, y0, x1, y1, stops, spread)`,
+`paint_radial(cx, cy, radius, stops, spread)` and
+`paint_radial_focal(cx, cy, radius, fx, fy, stops, spread)`
+(t=0 circle collapses to the focal point; the focal point is
+clamped inside the end circle). `Gradient_Stop{offset, color}`
+lists are caller-owned, borrowed and expected in ascending
+offset order (equal offsets are hard transitions); `stops` is
+never copied. `Spread_Mode{Pad, Repeat, Reflect}` folds the
+gradient parameter before stop lookup. Interpolation between
+stops is premultiplied. `paint_eval(paint, user_point)` samples
+a paint directly.
+
+Fill and stroke accept paints: `fill_path_paint`,
+`fill_path_rule_paint(c, subpaths, paint, rule)`,
+`fill_path_builder_paint`, `fill_rect_paint` and
+`stroke_path_paint` (above). Gradient coordinates are user
+space: each painted device pixel is mapped through the inverse
+of the transform in effect for that fill. Evaluating a paint
+allocates nothing.
+
+## Blend modes, global alpha, layers and clipping (C5)
+
+`blend.odin`: `Blend_Mode{Source_Over, Source, Clear, Multiply,
+Screen, Overlay, Darken, Lighten, Plus, Difference,
+Destination_In, Destination_Out}` (Plus is additive), set
+with `canvas_set_blend_mode` / `canvas_blend_mode`, plus
+`canvas_set_global_alpha` / `canvas_global_alpha` (255 when
+never set) and `canvas_reset_global_alpha`. Hot loops (blits,
+`fill_rect`, rasterizer spans) check the default state once per
+call and keep their inline legacy arithmetic there; non-default
+state funnels through one composite path (coverage × clip-mask
+× global alpha, then the blend mode), covering path fills and
+strokes, rect/shape fills, rounded corners and blits, with
+identical results in the default state. Separable modes follow the W3C compositing
+formulas; Clear/Destination_In/Destination_Out act on the
+destination by the effective coverage factor, so even a
+transparent source clears where the shape covers.
+
+Alpha layers are cheap here and implemented:
+`canvas_save_layer(c, layer_pixels, alpha)` redirects drawing
+into a caller-owned pixel buffer (zeroed over the canvas area,
+at least `stride*height` pixels) and
+`canvas_restore_layer(c)` composites it back with the layer
+alpha and the blend mode/state saved at push (depth
+`LAYER_STACK_MAX = 8`).
+
+`clip.odin`: the canvas carries a clip stack (depth
+`CLIP_STACK_MAX = 32`). Each mask level is a caller-owned
+packed canvas-sized 8-bit coverage mask (`y*width+x`),
+intersected with the level below by coverage product when
+pushed; rect clip remains the fast path and applies
+underneath any mask. `canvas_clip_path(c, subpaths, rule, mask)`
+and `canvas_clip_path_builder` rasterize a path into the mask
+and push it; `canvas_push_clip_mask` pushes a caller-filled
+mask (the buffer is consumed as the active level,
+intersection writes into it in place — keep pushed buffers
+valid until popped); `canvas_push_clip_rect` intersects the
+rect clip (unlike legacy `set_clip`, which replaces);
+`canvas_pop_clip` restores; `canvas_set_clip_mask` installs a
+base mask at setup; `canvas_clip_reset` clears mask, stack and
+rect. Pushing/popping and painting allocate nothing: masks
+come from the caller at setup/push time.
 
 `Canvas{}` is not usable until `canvas_make` wraps a real buffer.
 

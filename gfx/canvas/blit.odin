@@ -1,47 +1,71 @@
 // Adapted from opaste (clipboard-manager/src/render/blit.odin); see README.md.
 package canvas
 
-// blend_mask composites an A8 glyph mask through the clip.
+// blend_mask composites an A8 glyph mask through the clip. In
+// the default compositing state this is the legacy inline loop
+// (checked once per call); only non-default state (blend mode,
+// global alpha, clip mask or an open layer) takes the shared
+// composite_pixel path per pixel.
 blend_mask :: proc(c: ^Canvas, x, y: i32, mask: []u8, w, h, stride: i32, color: Color) {
 	assert(w >= 0 && h >= 0 && stride >= w && i64(len(mask)) >= i64(stride) * i64(h))
 	bounds := intersect(intersect({x, y, w, h}, c.clip), {0, 0, c.width, c.height})
 	if bounds.w == 0 || bounds.h == 0 {
 		return
 	}
+	fast := canvas_compositing_is_default(c)
 	for py in bounds.y ..< bounds.y + bounds.h {
 		dst := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
 		src := mask[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
-		for &pixel, i in dst {
-			cov := u32(src[i])
-			if cov == 0 {
-				continue
+		if fast {
+			for &pixel, i in dst {
+				cov := u32(src[i])
+				if cov == 0 {
+					continue
+				}
+				if cov == 255 && u32(color) >> 24 == 255 {
+					pixel = u32(color)
+				} else {
+					pixel = over(pixel, scale(u32(color), cov))
+				}
 			}
-			if cov == 255 && u32(color) >> 24 == 255 {
-				pixel = u32(color)
-			} else {
-				pixel = over(pixel, scale(u32(color), cov))
+		} else {
+			for i in 0 ..< len(dst) {
+				cov := u32(src[i])
+				if cov == 0 {
+					continue
+				}
+				_ = composite_pixel(c, bounds.x + i32(i), py, u32(color), cov)
 			}
 		}
 	}
 }
 
 // blend_bitmap composites a premultiplied ARGB bitmap through the clip.
+// Default-state calls keep the legacy inline loop (checked once
+// per call); non-default state takes composite_pixel per pixel.
 blend_bitmap :: proc(c: ^Canvas, x, y: i32, src: []u32, w, h, stride: i32) {
 	assert(w >= 0 && h >= 0 && stride >= w && i64(len(src)) >= i64(stride) * i64(h))
 	bounds := intersect(intersect({x, y, w, h}, c.clip), {0, 0, c.width, c.height})
 	if bounds.w == 0 || bounds.h == 0 {
 		return
 	}
+	fast := canvas_compositing_is_default(c)
 	for py in bounds.y ..< bounds.y + bounds.h {
 		dst_row := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
 		src_row := src[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
-		for &pixel, i in dst_row {
-			s := src_row[i]
-			a := s >> 24
-			if a == 255 {
-				pixel = s
-			} else if a != 0 {
-				pixel = over(pixel, s)
+		if fast {
+			for &pixel, i in dst_row {
+				s := src_row[i]
+				a := s >> 24
+				if a == 255 {
+					pixel = s
+				} else if a != 0 {
+					pixel = over(pixel, s)
+				}
+			}
+		} else {
+			for i in 0 ..< len(dst_row) {
+				_ = composite_pixel(c, bounds.x + i32(i), py, src_row[i], 255)
 			}
 		}
 	}

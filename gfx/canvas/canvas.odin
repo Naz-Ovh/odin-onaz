@@ -9,8 +9,11 @@ Rect :: struct {
 }
 // Canvas describes a pixel buffer and its clip. The first five
 // fields are the original layout; everything after clip is added
-// state for transforms (C1), the scanline rasterizer (C2) and
-// damage reporting. canvas_make sets the identity transform;
+// state for transforms (C1), the scanline rasterizer (C2),
+// damage reporting, blend/alpha state and the clip-mask stack
+// (C5; see blend.odin/clip.odin). All of it is zero-value valid:
+// blend zero is Source_Over, an unset alpha reads as 255,
+// a nil mask is rect-only. canvas_make sets the identity transform;
 // scratch_cells and damage stay nil-unless-set (see raster.odin).
 Canvas :: struct {
 	pixels:                []u32,
@@ -22,6 +25,14 @@ Canvas :: struct {
 	transform_set:         bool,
 	damage:                ^Damage,
 	scratch_cells:         []Raster_Cell,
+	blend_mode:             Blend_Mode,
+	global_alpha:         u8,
+	global_alpha_set:     bool,
+	clip_mask:            []u8,
+	clip_saved:           [CLIP_STACK_MAX]Clip_Saved,
+	clip_depth:           int,
+	layer_saved:          [LAYER_STACK_MAX]Layer_Saved,
+	layer_depth:          int,
 }
 
 // canvas_make wraps a caller-owned pixel buffer.
@@ -99,6 +110,19 @@ clear :: proc(c: ^Canvas, color: Color) {
 	if r.w == 0 || r.h == 0 {
 		return
 	}
+	if c.clip_mask != nil {
+		for y in r.y ..< r.y + r.h {
+			for x in r.x ..< r.x + r.w {
+				cov := clip_mask_coverage(c, x, y)
+				if cov == 0 {
+					continue
+				}
+				index := int(y) * int(c.stride) + int(x)
+				c.pixels[index] = over(scale(c.pixels[index], 255 - cov), scale(u32(color), cov))
+			}
+		}
+		return
+	}
 	for y in r.y ..< r.y + r.h {
 		row := c.pixels[int(y) * int(c.stride) + int(r.x):][:int(r.w)]
 		for &pixel in row {
@@ -117,6 +141,10 @@ fill_rect :: proc(c: ^Canvas, r: Rect, color: Color) {
 		x1, y1 := f32(r.x) + f32(r.w), f32(r.y) + f32(r.h)
 		pts := [4][2]f32{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
 		fill_path_rule(c, []Path_Subpath{{points = pts[:], closed = true}}, color, .Nonzero)
+		return
+	}
+	if !canvas_compositing_is_default(c) {
+		fill_rect_paint(c, r, paint_solid(color))
 		return
 	}
 	src := u32(color)

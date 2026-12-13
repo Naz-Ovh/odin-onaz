@@ -52,26 +52,42 @@ blit_scaled_impl :: proc(c: ^Canvas, dst: Rect, radii: Corner_Radii, rounded: bo
 	if bounds.w == 0 || bounds.h == 0 {
 		return
 	}
+	fast := canvas_compositing_is_default(c)
 	for y in bounds.y ..< bounds.y + bounds.h {
 		ly := y - dst.y
-		row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
-		for i in 0 ..< int(bounds.w) {
-			lx := bounds.x + i32(i) - dst.x
-			sample := blit_scaled_sample(src_pixels, src_stride, source, dst, lx, ly, mode)
-			if rounded {
-				cov := blit_scaled_coverage(lx, ly, dst, corners)
-				if cov == 0 {
-					continue
+		if fast {
+			row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+			for &pixel, i in row {
+				lx := bounds.x + i32(i) - dst.x
+				sample := blit_scaled_sample(src_pixels, src_stride, source, dst, lx, ly, mode)
+				if rounded {
+					cov := blit_scaled_coverage(lx, ly, dst, corners)
+					if cov == 0 {
+						continue
+					}
+					if cov != 255 {
+						sample = scale(sample, cov)
+					}
 				}
-				if cov != 255 {
-					sample = scale(sample, cov)
+				a := sample >> 24
+				if a == 255 {
+					pixel = sample
+				} else if a != 0 {
+					pixel = over(pixel, sample)
 				}
 			}
-			a := sample >> 24
-			if a == 255 {
-				row[i] = sample
-			} else if a != 0 {
-				row[i] = over(row[i], sample)
+		} else {
+			for i in 0 ..< int(bounds.w) {
+				lx := bounds.x + i32(i) - dst.x
+				sample := blit_scaled_sample(src_pixels, src_stride, source, dst, lx, ly, mode)
+				cov: u32 = 255
+				if rounded {
+					cov = blit_scaled_coverage(lx, ly, dst, corners)
+					if cov == 0 {
+						continue
+					}
+				}
+				_ = composite_pixel(c, bounds.x + i32(i), y, sample, cov)
 			}
 		}
 	}

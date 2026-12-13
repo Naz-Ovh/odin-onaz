@@ -1,11 +1,11 @@
-// Path stroking and the icon mask cache. Filling lives in
-// raster.odin (exact scanline coverage); stroking here is still the
-// signed-distance union of segments (round caps/joins), to be
-// replaced by the C3 stroker. Stroke points honor the canvas
-// transform; the width is in device pixels.
+// Legacy stroke_path entry point and the icon mask cache.
+// Stroking proper lives in stroke.odin/stroke_outline.odin:
+// paths become outline polygons in user space (stroke width in
+// user units under the canvas transform) filled by the exact
+// scanline rasterizer in raster.odin. Filling also lives in
+// raster.odin/paint.odin.
 package canvas
 
-import "core:math"
 import vmem "core:mem/virtual"
 
 // Path_Subpath is one flattened contour: polyline points plus whether
@@ -15,71 +15,21 @@ Path_Subpath :: struct {
 	closed: bool,
 }
 
-// stroke_path strokes subpaths as one distance-field union:
-// coverage comes from the minimum distance to any segment, which
-// gives round caps and round joins without double-blending at
-// crossings. Points are user-space (canvas transform applied);
-// width is in device pixels.
+// stroke_path strokes subpaths with round joins and round caps
+// (the legacy signed-distance union's look), now as an outline
+// polygon from the C3 stroker filled by the scanline
+// rasterizer. Points are user space (canvas transform applied)
+// and width is in user units under that transform; at the
+// identity transform output matches the old SDF within its
+// antialiasing tolerance. Legacy semantics: width 0 (or
+// less, or non-finite) draws nothing; the hairline-at-0 rule
+// lives in stroke_path_paint only.
 stroke_path :: proc(c: ^Canvas, subpaths: []Path_Subpath, width: f32, color: Color) {
-	if c == nil || len(subpaths) == 0 || !path_value_finite(width) || width <= 0 || u32(color) >> 24 == 0 {
+	if !(width > 0) {
 		return
 	}
-	transform := canvas_current_transform(c)
-	if !transform_is_finite(transform) {
-		return
-	}
-	lo, hi: [2]f32
-	has := false
-	for sp in subpaths {
-		for pt in sp.points {
-			p := transform_apply(transform, pt)
-			if !path_point_finite(p) {
-				continue
-			}
-			if !has {
-				lo = p
-				hi = p
-				has = true
-			} else {
-				lo[0] = min(lo[0], p[0])
-				lo[1] = min(lo[1], p[1])
-				hi[0] = max(hi[0], p[0])
-				hi[1] = max(hi[1], p[1])
-			}
-		}
-	}
-	if !has {
-		return
-	}
-	pad := width / 2 + 1
-	bounds := shape_bounds(c, lo[0] - pad, lo[1] - pad, hi[0] + pad, hi[1] + pad)
-	half := width / 2
-	painted: Raster_Painted
-	for y in bounds.y ..< bounds.y + bounds.h {
-		for x in bounds.x ..< bounds.x + bounds.w {
-			px := f32(x) + 0.5
-			py := f32(y) + 0.5
-			dist := math.INF_F32
-			for sp in subpaths {
-				n := len(sp.points)
-				if n < 2 {
-					continue
-				}
-				limit := n if sp.closed else n - 1
-				for i in 0 ..< limit {
-					a := transform_apply(transform, sp.points[i])
-					b := transform_apply(transform, sp.points[(i + 1) % n])
-					d := segment_distance(px, py, a, b)
-					if d < dist {
-						dist = d
-					}
-				}
-			}
-			coverage := clamp(half + 0.5 - dist, 0, 1)
-			raster_paint_pixel(c, x, y, color, coverage, &painted)
-		}
-	}
-	raster_report_damage(c, painted)
+	style := Stroke_Style{width = width, join = .Round, cap = .Round, miter_limit = 4}
+	stroke_path_paint(c, subpaths, style, paint_solid(color))
 }
 
 // Icon_Cache_Entry is one rasterized icon mask (alpha per pixel).
