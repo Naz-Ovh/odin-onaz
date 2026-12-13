@@ -24,6 +24,7 @@ WIN_QUEUE_CAP :: 64
 WIN_SCRATCH_CAP :: 16384
 WIN_MAX_DROP_PATHS :: 16
 WIN_MAX_BATCH_PATHS :: 32
+WIN_IME_COMP_CAP :: 512
 
 // Windows_Backend is the per-Platform backend behind
 // Platform.backend. The zero value is valid; platform_init
@@ -89,6 +90,11 @@ Windows_Window :: struct {
 	drag_rect: Rect,
 	drag_valid: bool,
 	ime_rect: Rect,
+	want_text_input: bool,
+	ime_active: bool,
+	ime_comp_buf: [WIN_IME_COMP_CAP]u16,
+	ime_result_buf: [WIN_IME_COMP_CAP]u16,
+	ime_preedit_applied: bool,
 	fullscreen: bool,
 	fs_saved_rect: win.RECT,
 	fs_saved_style: win.LONG_PTR,

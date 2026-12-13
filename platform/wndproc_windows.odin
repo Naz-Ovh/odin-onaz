@@ -283,8 +283,37 @@ handle_key :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window, w_par
 
 @(private)
 handle_char :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window, w_param: win.WPARAM) {
+	// While an IME composition is active the IME owns the
+	// keystrokes: its result arrives as Ime_Commit, never as
+	// WM_CHAR text (mirrors Linux suppression under IME).
+	if w.ime_active {
+		return
+	}
 	r, complete := char_feed(&w.char_state, u16(w_param))
 	if !complete || !char_is_text_rune(r) {
+		return
+	}
+	text := scratch_rune(b, r)
+	if len(text) == 0 {
+		return
+	}
+	_ = queue_push(b, Event(Text_Input{window = w.handle, text = text}))
+}
+
+// handle_unichar delivers one WM_UNICHAR code point (full
+// rune in wParam, unlike WM_CHAR UTF-16 units) as Text_Input
+// outside a composition. The lParam == 0xFFFF (UNICODE_NOCHAR)
+// query probe delivers nothing.
+@(private)
+handle_unichar :: proc "contextless" (b: ^Windows_Backend, w: ^Windows_Window, w_param: win.WPARAM, l_param: win.LPARAM) {
+	if l_param == 0xFFFF {
+		return
+	}
+	if w.ime_active {
+		return
+	}
+	r := rune(w_param)
+	if !char_is_text_rune(r) {
 		return
 	}
 	text := scratch_rune(b, r)
@@ -461,6 +490,18 @@ wnd_proc_dispatch_rest :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_p
 	case win.WM_CHAR:
 		handle_char(b, w, w_param)
 		return 0
+	case win.WM_UNICHAR:
+		handle_unichar(b, w, w_param, l_param)
+		return 0
+	case win.WM_IME_STARTCOMPOSITION:
+		handle_ime_start(b, w)
+		return 0
+	case win.WM_IME_COMPOSITION:
+		handle_ime_composition(b, w, w_param, l_param)
+		return 0
+	case win.WM_IME_ENDCOMPOSITION:
+		handle_ime_end(b, w)
+		return 0
 	case win.WM_SETFOCUS:
 		w.focused = true
 		_ = queue_push(b, Event(Focus_Changed{window = w.handle, gained = true}))
@@ -469,6 +510,8 @@ wnd_proc_dispatch_rest :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_p
 		w.focused = false
 		w.char_state.has_pending = false
 		w.char_state.pending = 0
+		w.ime_active = false
+		w.ime_preedit_applied = false
 		_ = queue_push(b, Event(Focus_Changed{window = w.handle, gained = false}))
 		return 0
 	case win.WM_CLOSE:

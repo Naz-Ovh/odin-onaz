@@ -281,25 +281,43 @@ window_set_fullscreen :: proc(p: ^Platform, h: Window_Handle, on: bool) -> Error
 	return nil
 }
 
-// window_set_text_input is not implemented on Windows yet:
-// IME delivery is task W4 (IMM32/TSF). It validates and looks
-// the window up, then reports Unsupported; WM_CHAR text still
-// arrives as Text_Input.
+// window_set_text_input records whether the window wants
+// IMM32 IME while it holds text focus, mirroring Linux
+// (ime_linux.odin): enabling positions the composition and
+// candidate windows at the caret rect (window_set_ime_area)
+// so the first candidate list anchors correctly; the
+// composition itself starts at the next
+// WM_IME_STARTCOMPOSITION. Disabling clears the want and any
+// applied preedit tracking; an in-flight composition still
+// finishes through its normal commit/end path. While IME is
+// active, typed text for this window arrives as
+// Ime_Preedit/Ime_Commit instead of Text_Input.
 @(require_results)
 window_set_text_input :: proc(p: ^Platform, h: Window_Handle, enabled: bool) -> Error {
-	_ = enabled
 	if err := check_window(p, h); err != nil {
 		return err
 	}
-	if _, _, lerr := lookup_window(p, h); lerr != nil {
+	b, idx, lerr := lookup_window(p, h)
+	if lerr != nil {
 		return lerr
 	}
-	return Platform_Error.Unsupported
+	w := &b.windows[idx]
+	w.want_text_input = enabled
+	if enabled {
+		_ = ime_ensure_positioned(w)
+		return nil
+	}
+	w.ime_preedit_applied = false
+	return nil
 }
 
 // window_set_ime_area records the physical-pixel IME caret
-// area. IME event delivery is task W4; no IME events are
-// emitted yet and WM_CHAR text arrives as Text_Input.
+// area (the text-input rectangle). While a composition is
+// active the new rect is applied to the IMM context at once
+// (ImmSetCompositionWindow/ImmSetCandidateWindow) so the
+// candidate list follows the caret mid-composition; outside
+// a composition it takes effect at the next
+// WM_IME_STARTCOMPOSITION / WM_IME_COMPOSITION.
 @(require_results)
 window_set_ime_area :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Error {
 	if err := check_window(p, h); err != nil {
@@ -312,7 +330,11 @@ window_set_ime_area :: proc(p: ^Platform, h: Window_Handle, rect: Rect) -> Error
 	if lerr != nil {
 		return lerr
 	}
-	b.windows[idx].ime_rect = rect
+	w := &b.windows[idx]
+	w.ime_rect = rect
+	if w.ime_active {
+		_ = ime_ensure_positioned(w)
+	}
 	return nil
 }
 
@@ -365,8 +387,9 @@ window_start_resize :: proc(p: ^Platform, h: Window_Handle, serial: Button_Seria
 }
 
 // clipboard_get copies at most len(buf) bytes of CF_UNICODETEXT
-// as UTF-8 (whole runes only) and returns the byte count. No
-// text on the clipboard is (0, nil).
+// as contract UTF-8 (whole runes only): CRLF and lone CR become
+// LF (clipboard_utf16_to_utf8, ime_convert.odin). No text on
+// the clipboard is (0, nil).
 @(require_results)
 clipboard_get :: proc(p: ^Platform, h: Window_Handle, buf: []u8) -> (int, Error) {
 	if err := check_window(p, h); err != nil {
@@ -403,29 +426,37 @@ clipboard_get :: proc(p: ^Platform, h: Window_Handle, buf: []u8) -> (int, Error)
 	for count < units && all[count] != 0 {
 		count += 1
 	}
-	n := utf16_to_utf8(buf, all[:count])
+	n := clipboard_utf16_to_utf8(buf, all[:count])
 	_ = win.GlobalUnlock(hmem)
 	return n, nil
 }
 
-// clipboard_set replaces the clipboard with CF_UNICODETEXT.
-// Ownership of the global block passes to the OS on success;
-// on failure it is freed here.
+// clipboard_set replaces the clipboard with CF_UNICODETEXT:
+// contract LF becomes CRLF (utf8_to_utf16_crlf,
+// ime_convert.odin; an existing CRLF is not doubled), capped
+// at 1 MiB of UTF-16 like the Linux backend. Ownership of the
+// global block passes to the OS on success; on failure it is
+// freed here.
 @(require_results)
 clipboard_set :: proc(p: ^Platform, h: Window_Handle, text: string) -> Error {
 	if err := check_window(p, h); err != nil {
 		return err
 	}
+	if len(text) > 1024 * 1024 {
+		return Platform_Error.Bad_Input
+	}
 	b, idx, lerr := lookup_window(p, h)
 	if lerr != nil {
 		return lerr
 	}
-	tmp := make([]u16, len(text) + 1, context.temp_allocator)
+	n := utf8_clipboard_utf16_len(text)
+	tmp := make([]u16, n + 1, context.temp_allocator)
 	if tmp == nil {
 		return Platform_Error.Os_Failed
 	}
-	n := utf8_to_utf16(tmp, text)
-	tmp[n] = 0
+	m := utf8_to_utf16_crlf(tmp, text)
+	tmp[m] = 0
+	n = m
 	hmem_raw := win.GlobalAlloc(win.GMEM_MOVEABLE, win.SIZE_T((n + 1) * 2))
 	if hmem_raw == nil {
 		return Platform_Error.Os_Failed

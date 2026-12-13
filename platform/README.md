@@ -295,9 +295,12 @@ cleanly when `WAYLAND_DISPLAY` is unset. The playground host
 Windows implements the same contract in window_windows.odin,
 wndproc_windows.odin, events_windows.odin, ops_windows.odin,
 present_windows.odin, convert_windows.odin (pure DPI/VK/hit-test/
-UTF-16 logic with headless tests in convert_windows_test.odin) and
-ffi_windows.odin (the three procs core:sys/windows lacks:
-MsgWaitForMultipleObjectsEx, GetMessageTime, GetTickCount64).
+UTF-16 logic with headless tests in convert_windows_test.odin),
+ime_windows.odin + ime_convert.odin (IMM32 composition and the
+portable planning/clipboard helpers, tested headlessly in
+ime_convert_test.odin on every OS) and ffi_windows.odin (the
+procs core:sys/windows lacks: MsgWaitForMultipleObjectsEx,
+GetMessageTime, GetTickCount64, and the IMM32 composition procs).
 
 - Class per Platform (name derived from the backend pointer, so
   two Platforms coexist), CreateWindowExW with UTF-16 titles,
@@ -343,11 +346,67 @@ MsgWaitForMultipleObjectsEx, GetMessageTime, GetTickCount64).
   SetCursor on WM_SETCURSOR (edge kinds win in custom mode),
   DragAcceptFiles/WM_DROPFILES to File_Drop, and CF_UNICODETEXT
   clipboard get/set plus Clipboard_Data on WM_CLIPBOARDUPDATE.
-  IME events are not emitted yet (W4); the IME area is stored.
   Fullscreen (A5) is a simple borderless monitor-sized window
   (saved rect/style restored on unset, `Fullscreen` state bit
-  while on); `window_set_text_input` returns `Unsupported`
-  until W4 lands IMM/TSF.
+  while on).
+
+IME (W4, `ime_windows.odin`): IMM32 composition drives the
+same contract as Linux text-input-v3 (A6).
+`WM_IME_STARTCOMPOSITION` marks the window IME-active (so
+`WM_CHAR` text is suppressed for that window, mirroring
+Linux) and anchors the composition/candidate windows at the
+`window_set_ime_area` caret rect via
+`ImmSetCompositionWindow`/`ImmSetCandidateWindow` (reapplied
+on every `WM_IME_COMPOSITION` and when the area changes
+mid-composition). `WM_IME_COMPOSITION` reads
+`GCS_RESULTSTR` (finished text -> `Ime_Commit`),
+`GCS_COMPSTR` (in-progress -> `Ime_Preedit`) and
+`GCS_CURSORPOS` (caret, mapped UTF-16 units -> UTF-8 byte
+offsets by `composition_cursor_byte_offsets` in
+`ime_convert.odin`) through `ImmGetCompositionStringW`;
+delivery order mirrors `ime_apply_done` (clear old preedit,
+commit, new preedit) via `ime_plan_for`.
+`WM_IME_ENDCOMPOSITION` delivers any trailing result, clears
+a shown preedit, and re-enables `WM_CHAR`.
+`window_set_text_input` records the per-window want and, on
+enable, positions the IMM windows at the caret rect;
+disabling clears preedit tracking while an in-flight
+composition still finishes normally. `WM_UNICHAR` (TSF path)
+delivers its full code point as `Text_Input` outside a
+composition (the `UNICODE_NOCHAR` probe delivers nothing);
+the Win+. emoji panel never starts a composition, so its
+`WM_CHAR` surrogate pairs keep arriving as `Text_Input`.
+Composition buffers are fixed per window and reused (no
+allocation per keystroke, capped at 512 UTF-16 units).
+Clipboard `CF_UNICODETEXT` converts CRLF<->LF at the
+boundary (`ime_convert.odin`: inbound CRLF/lone CR -> LF,
+outbound LF -> CRLF without doubling an existing CRLF) and
+caps `clipboard_set` at 1 MiB like Linux.
+
+Owner test list (run on a real Windows machine with
+`just playground button` / the demo app, text field focused
+and `window_set_text_input` enabled):
+
+- Bangla keyboard (Avro / Microsoft Bangla): type a conjunct
+  with preedit (e.g. typing the keys for ক্ষ), confirm the
+  preedit shows inline at the caret, the candidate list
+  anchors under the caret rect, and commit inserts the final
+  grapheme — no doubled or lost characters.
+- Microsoft Pinyin (or Japanese IME): type `nihao`, pick a
+  candidate with Space/number keys, confirm preedit follows
+  keystrokes, commit inserts 你好 once, and the candidate
+  window tracks the caret when the field is narrow/scrolled.
+- Win+. emoji panel: insert 😀 and a ZWJ sequence (e.g.
+  👨‍💻); confirm each arrives as one `Text_Input` (no
+  replacement chars, no split surrogates).
+- Ctrl+C / Ctrl+V with CRLF: copy multi-line text from
+  Notepad into the app (lines arrive LF-separated, no stray
+  CR), then copy from the app back to Notepad (lines stay
+  CRLF, no blank lines from doubled CR).
+- Plain typing regression: with IME enabled but no
+  composition, ASCII letters and dead-key accents still
+  arrive as `Text_Input`; with IME disabled, key repeat
+  and `WM_CHAR` behave as before.
 - Hosts build it with just playground button on Windows (the
   playground check-cross recipe type-checks it). Cross-building
   from Linux needs a Windows SDK root (-windows-sdk-root); without
