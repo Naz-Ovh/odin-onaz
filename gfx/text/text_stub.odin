@@ -70,6 +70,20 @@ measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {
 	return 0, Text_Error.Unsupported
 }
 
+// shape_paragraph always fails on this platform: paragraph layout
+// is available through the portable layout_into core only.
+@(private, require_results)
+shape_paragraph :: proc(
+	e: ^Engine,
+	text: string,
+	allocator := context.temp_allocator,
+) -> (clusters: []Cluster, advances: []i32, metrics: Paragraph_Metrics, err: Error) {
+	_ = e
+	_ = text
+	_ = allocator
+	return nil, nil, {}, Text_Error.Unsupported
+}
+
 // draw always fails on this platform.
 @(require_results)
 draw :: proc(e: ^Engine, c: ^canvas.Canvas, x, baseline: i32, text: string, color: canvas.Color, max_width: i32) -> (width: i32, err: Error) {

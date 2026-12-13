@@ -62,6 +62,56 @@ needed, err := text.build_runs(clusters, line, nil)
 Validation runs before the size check, so malformed input is
 reported even with a short out. On `Bad_Span`/`Invalid_Utf8` count is 0.
 
+## Paragraph layout API (portable, paragraph.odin)
+
+Hard newlines, soft wrapping to a max width, alignment and ellipsis
+on the last allowed line, over the same backend clusters as runs.
+The OS backend only shapes and reports advances (one
+`shape_paragraph` implementation per compile-time backend file:
+HarfBuzz on Linux, `Unsupported` stub elsewhere today, DirectWrite
+later); breaking and line assembly are portable.
+
+- `Paragraph_Opts{max_width, max_lines, align, line_height, ellipsis}`
+  (zero = unwrapped, font line height, unlimited lines).
+  `max_width` 0 means unlimited; `max_lines` 0 means unlimited.
+- `layout_paragraph(engine, text, opts, allocator) -> (Paragraph_Layout, Error)`:
+  allocating entry point on an Engine. Release the result with
+  `delete_paragraph_layout`.
+- `layout_into(text, clusters, advances, metrics, opts, out_lines, out_runs) -> (line_count, run_count, Text_Error)`:
+  the no-allocation portable core. `advances[i]` is cluster i's
+  device-pixel width; `metrics` carries ellipsis width and font
+  ascent/descent/line height. Same counting idiom as `build_runs`:
+  a short or nil out returns the required counts with
+  `Buffer_Too_Small` and writes nothing; validation
+  (`Bad_Span`, `Invalid_Utf8`, `Bad_Advance`, `Bad_Options`)
+  runs before the size check.
+- `Line{start, end, width, baseline_y, x, first_run, run_count, ellipsized}`:
+  byte range of visible content (soft-break spaces and the hard-break
+  cluster excluded), device-pixel width, first baseline at
+  `metrics.ascent`, alignment offset `x`. A trailing hard newline
+  produces a final empty line. No ellipsis run is emitted: draw
+  U+2026 at `x + width - ellipsis_w` when `ellipsized` is set.
+- `Positioned_Run{run, x, width, line}`: a line-clipped segment of a
+  logical `Run` (runs crossing a break appear once per line), in
+  logical order with `bidi_level` intact for T2 reordering.
+
+Line breaking is a checked-in UAX 14 subset (`break.odin`,
+`break_table.odin`, under 1 KB of tables): Latin spaces, Bengali/
+Indic conjuncts (never before a linker/spacing mark, never after a
+linker before a consonant), CJK ideographs (break between them),
+Hangul syllables (never inside a jamo sequence), regional-indicator
+pairs, emoji clusters (never before Extend/ZWJ/modifiers). Clusters
+always win: a break never falls inside a cluster, so a word wider
+than `max_width` splits between clusters (emergency break) and a
+single wider cluster is emitted alone, overflowing. Backends must
+emit hard-break runes as their own cluster (CRLF pairs stay one
+cluster); the Linux backend reports grapheme clusters from
+HarfBuzz-shaped advances, with script 0 and level 0 for now.
+
+Errors: `Bad_Advance` (advance count mismatch or a negative
+advance), `Bad_Options` (negative max width/lines/metrics), plus
+the run-construction values above.
+
 ## Backend requirements
 
 The backend resolves clusters before calling `build_runs`. It must
