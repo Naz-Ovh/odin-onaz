@@ -113,14 +113,24 @@ job_progress_only :: proc(ctx: ^Job_Ctx) {
 test_config_validation :: proc(t: ^testing.T) {
 	base := test_config()
 	bad_workers := base
-	bad_workers.workers = 1
+	bad_workers.workers = -2
 	_, err := pool_storage_size(bad_workers)
-	testing.expect(t, err == .Unsupported, "workers>0 must be Unsupported in stage 1")
+	testing.expect(t, err == .Invalid_Config, "workers < -1 must be Invalid_Config")
+
+	threaded := base
+	threaded.workers = 1
+	tbytes, terr := pool_storage_size(threaded)
+	testing.expect(t, terr == .None && tbytes > 0, "workers=1 must size a threaded pool")
+
+	deflt := base
+	deflt.workers = -1
+	dbytes, derr := pool_storage_size(deflt)
+	testing.expect(t, derr == .None && dbytes > 0, "workers=-1 must size the default pool")
 
 	bad_ctx := base
 	bad_ctx.init_context = runtime.default_context()
 	_, err2 := pool_storage_size(bad_ctx)
-	testing.expect(t, err2 == .Invalid_Config, "init_context must be rejected in stage 1")
+	testing.expect(t, err2 == .None, "init_context must be accepted with the threaded executor")
 
 	bad_cap := base
 	bad_cap.submit_capacity = 0

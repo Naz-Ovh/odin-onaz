@@ -50,7 +50,45 @@ submit :: proc(pool: ^Pool, job: Job_Proc, user_data: rawptr) -> (id: Job_Id, er
 	tail := (pool.submit_head + pool.submit_count) % len(pool.submit_ring)
 	pool.submit_ring[tail] = Submit_Entry{job = u32(free_idx)}
 	pool.submit_count += 1
+	// Signal under mu: a worker re-checks submit_count under mu
+	// before waiting, so this wake-up cannot be lost between the
+	// enqueue above and the worker's wait.
+	sync.cond_signal(&pool.submit_cond)
 	return {index = u32(free_idx), generation = slot.generation}, .None
+}
+
+// pop_submit_locked assumes pool.mu is held. Pops the head entry
+// (possibly a cancellation tombstone) and shrinks the ring.
+@(private)
+pop_submit_locked :: proc(pool: ^Pool) -> (entry: Submit_Entry, ok: bool) {
+	if pool.submit_count == 0 {
+		return {}, false
+	}
+	entry = pool.submit_ring[pool.submit_head]
+	pool.submit_ring[pool.submit_head] = {}
+	pool.submit_head = (pool.submit_head + 1) % len(pool.submit_ring)
+	pool.submit_count -= 1
+	return entry, true
+}
+
+// finish_job_locked assumes pool.mu is held and the job proc has
+// returned. Writes the reserved .Finished terminal exactly once and
+// reports whether the wake must fire after unlocking. Shared by the
+// inline pump and the threaded workers. The slot is still the
+// executor's: it cannot be freed until its terminal is released, and
+// only the executor that ran the job transitions Running -> ready.
+@(private)
+finish_job_locked :: proc(pool: ^Pool, slot: ^Job_Slot, job: Job_Id) -> bool {
+	if slot.state == .Running && slot.generation == job.generation {
+		slot.state = .Terminal_Ready
+		slot.terminal_kind = .Finished
+		slot.terminal_cancelled = slot.cancel_requested
+		slot.terminal_seq = next_seq_locked(pool)
+		return arm_wake_locked(pool)
+	}
+	assert(slot.state == .Terminal_Ready,
+		"task: job slot changed state under a running job")
+	return false
 }
 
 // cancel requests cancellation. Queued: the job never runs, a reserved
@@ -251,7 +289,7 @@ next_result :: proc(pool: ^Pool) -> (Result, bool) {
 	}
 	sync.mutex_lock(&pool.mu)
 	defer sync.mutex_unlock(&pool.mu)
-	if pool.in_pump || pool.in_job {
+	if pool.in_pump || in_job_thread {
 		// Re-entrant call from a job proc or a wake callback: refuse
 		// (signal-only wake contract), never deadlock or corrupt drain.
 		return {}, false
@@ -270,7 +308,7 @@ release_result :: proc(pool: ^Pool, rec: Result) {
 	}
 	sync.mutex_lock(&pool.mu)
 	defer sync.mutex_unlock(&pool.mu)
-	if pool.in_pump || pool.in_job {
+	if pool.in_pump || in_job_thread {
 		return
 	}
 	if !pool.borrowed_valid {

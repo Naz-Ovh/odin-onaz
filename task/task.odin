@@ -1,14 +1,17 @@
 package task
 
-// onaz:task stage 1: the inline task pool. Caller-controlled storage,
-// bounded queues, publish + coalesced wake, reserved terminals, no OS
-// imports and no threads yet (see docs/code/onaz-task.md in FDM, and
-// README.md here). Jobs run only when the consumer calls pump, on the
-// caller's thread. Stage 2 adds the threaded executor behind the same
-// contract.
+// onaz:task: a bounded task pool with two executors behind one
+// contract. workers == 0 runs jobs inline on the consumer thread via
+// pump; workers > 0 runs them on that many core:thread workers;
+// workers == -1 defaults to max(1, processor cores - 1). See
+// docs/code/onaz-task.md in FDM and README.md here. No proc in this
+// package allocates after init. Memory ordering is mutex-based: every
+// shared pool field lives under pool.mu, so lock release/acquire
+// pairs are the happens-before edges (executor_thread.odin).
 
 import "base:runtime"
 import sync "core:sync"
+import "core:thread"
 
 // Error is the complete failure vocabulary of this package.
 Error :: enum {
@@ -20,10 +23,14 @@ Error :: enum {
 	Unsupported,
 }
 
-// Config sizes and wires one pool. workers must be 0 in stage 1 (the
-// inline executor); init_context must be nil in stage 1. wake may be nil
-// (consumer drains by calling next_result directly); wake_ctx is passed
-// to wake unchanged and may itself be nil.
+// Config sizes and wires one pool. workers: 0 = inline/pump executor,
+// > 0 = that many worker threads, -1 = default workers (processor
+// cores - 1, minimum 1). wake may be nil (consumer drains by calling
+// next_result directly); wake_ctx is passed to wake unchanged and may
+// itself be nil. init_context, when set, becomes every worker
+// thread's context; nil leaves core:thread's default context. With
+// workers > 0 the allocator in context at pool_make/pool_init_into
+// must be thread-safe (it allocates the core:thread.Thread handles).
 Config :: struct {
 	workers:          int,
 	submit_capacity:  int,
@@ -113,6 +120,8 @@ Pool :: struct {
 	submit_ring:   []Submit_Entry,
 	results:       []Result_Entry,
 	arena:         []u8,
+	worker_count:   int,
+	threads:       []^thread.Thread,
 	mu:            sync.Mutex,
 	submit_cond:   sync.Cond,
 	state:         Pool_State,
@@ -120,7 +129,6 @@ Pool :: struct {
 	destroying:    bool,
 	wake_armed:    bool,
 	in_pump:       bool,
-	in_job:        bool,
 	submit_head:   int,
 	submit_count:  int,
 	result_head:   int,
@@ -131,6 +139,15 @@ Pool :: struct {
 	owned:         bool,
 }
 
+// in_job_thread is true only on a thread currently inside a job proc
+// (a worker thread, or the consumer thread inside pump). It replaces
+// the stage-1 pool-global flag: with N workers, one running job must
+// not make next_result/release_result refuse on the consumer thread.
+// Thread-local storage needs no lock. The drain procs refuse while it
+// is set, and destroy asserts on it.
+@(thread_local)
+in_job_thread: bool
+
 @(private)
 Layout :: struct {
 	total:        int,
@@ -139,21 +156,33 @@ Layout :: struct {
 	slots_off:    int,
 	results_off:  int,
 	arena_off:    int,
+	workers_off:   int,
 	arena_bytes:  int,
+	resolved_workers: int,
+	slot_count:       int,
 	max_align:    int,
 }
 
 @(private)
+resolved_workers :: proc(config: Config) -> int {
+	switch config.workers {
+	case 0:
+		return 0
+	case -1:
+		return default_worker_count()
+	case:
+		return config.workers
+	}
+}
+
+@(private)
 config_validate :: proc(config: Config) -> Error {
-	if config.workers < 0 || config.submit_capacity < 1 ||
+	if config.workers < -1 || config.submit_capacity < 1 ||
 		config.result_capacity < 1 || config.max_result_bytes < 0 {
 		return .Invalid_Config
 	}
-	if config.workers > 0 {
+	if resolved_workers(config) > 0 && !thread.IS_SUPPORTED {
 		return .Unsupported
-	}
-	if config.init_context != nil {
-		return .Invalid_Config
 	}
 	return .None
 }
@@ -192,18 +221,24 @@ layout_for :: proc(config: Config) -> (Layout, Error) {
 		return {}, err
 	}
 	l: Layout
-	l.max_align = max(align_of(Pool), align_of(Submit_Entry), align_of(Job_Slot), align_of(Result_Entry))
+	l.max_align = max(align_of(Pool), align_of(Submit_Entry), align_of(Job_Slot), align_of(Result_Entry), align_of(^thread.Thread))
 	header, ok1 := align_up_checked(size_of(Pool), align_of(Pool))
+	resolved := resolved_workers(config)
+	if resolved > max(int) - config.submit_capacity {
+		return {}, .Bad_Size
+	}
+	slot_count := config.submit_capacity + resolved
 	submit_bytes, ok2 := checked_mul(config.submit_capacity, size_of(Submit_Entry))
-	slots_bytes, ok3 := checked_mul(config.submit_capacity, size_of(Job_Slot))
+	slots_bytes, ok3 := checked_mul(slot_count, size_of(Job_Slot))
 	results_bytes, ok4 := checked_mul(config.result_capacity, size_of(Result_Entry))
 	arena_bytes, ok5 := checked_mul(config.result_capacity, config.max_result_bytes)
-	if !(ok1 && ok2 && ok3 && ok4 && ok5) {
+	threads_bytes, ok6 := checked_mul(resolved, size_of(^thread.Thread))
+	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6) {
 		return {}, .Bad_Size
 	}
 	l.header_span = header
 	off := header
-	steps := [4]struct {
+	steps := [5]struct {
 		size, align: int,
 		dst:         ^int,
 	}{
@@ -211,6 +246,7 @@ layout_for :: proc(config: Config) -> (Layout, Error) {
 		{slots_bytes, align_of(Job_Slot), &l.slots_off},
 		{results_bytes, align_of(Result_Entry), &l.results_off},
 		{arena_bytes, align_of(u8), &l.arena_off},
+		{threads_bytes, align_of(^thread.Thread), &l.workers_off},
 	}
 	for step in steps {
 		aligned, aok := align_up_checked(off, step.align)
@@ -230,6 +266,8 @@ layout_for :: proc(config: Config) -> (Layout, Error) {
 	}
 	l.total = total
 	l.arena_bytes = arena_bytes
+	l.resolved_workers = resolved
+	l.slot_count = slot_count
 	return l, .None
 }
 
@@ -255,7 +293,10 @@ pool_live :: proc(pool: ^Pool) -> bool {
 // from an allocator (make([]u8, ...) or an arena) satisfies this;
 // a subslice at an odd offset usually does not and is rejected with
 // .Bad_Size at runtime in all build modes, before any typed cast.
-// It allocates nothing and copies config by value.
+// It allocates no pool storage and copies config by value. With
+// workers > 0 it also starts the worker threads (the caller's context
+// allocator must be thread-safe; see README) and returns .Bad_Size if
+// a thread cannot be created, after joining any already started.
 @(require_results)
 pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error {
 	if pool == nil {
@@ -281,14 +322,26 @@ pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error {
 	a_rel := l.arena_off - l.header_span
 	pool^ = Pool{
 		config = config,
-		slots = (cast([^]Job_Slot)raw_data(storage[sl_rel:]))[:config.submit_capacity],
+		allocator = context.allocator,
+		slots = (cast([^]Job_Slot)raw_data(storage[sl_rel:]))[:l.slot_count],
 		submit_ring = (cast([^]Submit_Entry)raw_data(storage[s_rel:]))[:config.submit_capacity],
 		results = (cast([^]Result_Entry)raw_data(storage[r_rel:]))[:config.result_capacity],
 		arena = storage[a_rel:][:l.arena_bytes],
+		worker_count = l.resolved_workers,
 		state = .Live,
+	}
+	if l.resolved_workers > 0 {
+		w_rel := l.workers_off - l.header_span
+		pool.threads = (cast([^]^thread.Thread)raw_data(storage[w_rel:]))[:l.resolved_workers]
 	}
 	for &slot in pool.slots {
 		slot = Job_Slot{generation = 1}
+	}
+	if l.resolved_workers > 0 {
+		if serr := start_workers(pool); serr != .None {
+			pool^ = Pool{state = .Destroyed}
+			return serr
+		}
 	}
 	return .None
 }
@@ -316,7 +369,11 @@ pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Poo
 	off := (uintptr(l.max_align) - base_addr % uintptr(l.max_align)) % uintptr(l.max_align)
 	storage := base_alloc[int(off):][:size]
 	p := cast(^Pool)raw_data(storage)
-	if ierr := pool_init_into(p, storage[l.header_span:], config); ierr != .None {
+	prev_allocator := context.allocator
+	context.allocator = allocator
+	ierr := pool_init_into(p, storage[l.header_span:], config)
+	context.allocator = prev_allocator
+	if ierr != .None {
 		delete(base_alloc, allocator)
 		return nil, ierr
 	}
@@ -329,8 +386,9 @@ pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Poo
 
 // shutdown stops accepting new jobs (later submit returns
 // .Shutting_Down). It joins nothing, frees nothing, and discards
-// nothing: queued jobs still run via pump. Idempotent; safe in any
-// state (a no-op on an empty/destroyed pool).
+// nothing: queued jobs still run (inline via pump; threaded workers
+// drain the submit ring, then exit). Idempotent; safe in any state
+// (a no-op on an empty/destroyed pool).
 shutdown :: proc(pool: ^Pool) {
 	if !pool_live(pool) {
 		return
@@ -348,12 +406,15 @@ shutdown :: proc(pool: ^Pool) {
 // used afterwards). For a pool_init_into pool it zeroes the header to
 // the Destroyed state, so a second destroy is a no-op. Legal and
 // expected after shutdown: shutdown does not join or free, destroy does.
+// Threaded pools: workers are joined (outside the lock, so they can
+// finish their current job and observe destroying) before the header
+// is zeroed, so no thread touches the pool or user_data afterwards.
 destroy :: proc(pool: ^Pool) {
 	if pool == nil || pool.state == .Empty || pool.state == .Destroyed {
 		return
 	}
 	sync.mutex_lock(&pool.mu)
-	assert(!pool.in_job, "task.destroy must not be called from a job proc")
+	assert(!in_job_thread, "task.destroy must not be called from a job proc")
 	assert(!pool.in_pump, "task.destroy must not be called from inside pump or a wake callback")
 	assert(!pool.borrowed_valid, "task.destroy with a borrowed Result outstanding")
 	pool.destroying = true
@@ -362,6 +423,13 @@ destroy :: proc(pool: ^Pool) {
 	owned := pool.owned
 	storage := pool.owned_base
 	allocator := pool.allocator
+	threads := pool.threads
+	sync.mutex_unlock(&pool.mu)
+	// Join outside the lock: workers need mu to write their current
+	// job's terminal and to observe destroying on exit. The join is
+	// also the happens-before edge for freeing below.
+	join_workers(threads)
+	sync.mutex_lock(&pool.mu)
 	pool^ = Pool{state = .Destroyed}
 	sync.mutex_unlock(&pool.mu)
 	if owned {
@@ -390,7 +458,7 @@ arm_wake_locked :: proc(pool: ^Pool) -> bool {
 // post a message, write a wakeup fd, set a flag — never synchronously
 // call pump, next_result, release_result or destroy from inside it.
 // Those re-entrant calls are guarded (pump/next/release return empty
-// when in_pump/in_job, destroy asserts) but relying on the guard is a
+// when in_pump/in_job_thread, destroy asserts) but relying on the guard is a
 // bug in the callback, not a supported pattern.
 @(private)
 fire_wake :: proc(pool: ^Pool, fire: bool) {
