@@ -5,3 +5,7 @@
 /onaz-playground
 /onaz-playground.exe
 /.playground-build/
+
+# odin test binaries and worker scratch
+*.bin
+/build/
