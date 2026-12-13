@@ -217,7 +217,7 @@ test_paragraph_counts_and_validation :: proc(t: ^testing.T) {
 	cs: [6]Cluster
 	ad: [6]i32
 	clusters, advances := fake_data(text, cs[:], ad[:], 10)
-	sentinel := Line{-99, -99, -99, -99, -99, -99, -99, false}
+	sentinel := Line{-99, -99, -99, -99, -99, -99, -99, false, -99, -99}
 	lines: [2]Line
 	lines[0] = sentinel
 	runs: [2]Positioned_Run

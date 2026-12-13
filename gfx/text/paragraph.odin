@@ -52,6 +52,11 @@ Line :: struct {
 	width, baseline_y, x:     i32,
 	first_run, run_count:     int,
 	ellipsized:               bool,
+	// Per-line height and ascent: the maximum over the line's
+	// runs. layout_into sets both to the uniform metrics values;
+	// layout_into_styled sets the styled maxima (empty lines use
+	// the uniform metrics). Zero in a manually built line.
+	height, ascent:          i32,
 }
 
 // Positioned_Run is a line-clipped segment of a logical run (see
@@ -64,6 +69,9 @@ Positioned_Run :: struct {
 	x, width:   i32,
 	line:        int,
 	level:       u8,
+	// Resolved style of the segment (layout_into_styled and
+	// layout_paragraph_styled); zero for plain layout_into.
+	style:       Text_Style,
 }
 
 // Paragraph_Layout is the allocating result of layout_paragraph.
@@ -73,7 +81,7 @@ Paragraph_Layout :: struct {
 	lines:     [dynamic]Line,
 	runs:      [dynamic]Positioned_Run,
 	width:     i32, // max_width when set, else the longest line
-	height:    i32, // line count times effective line height
+	height:    i32, // sum of line heights (uniform: count times line height)
 	truncated: bool,
 	// Owned copies of the backend clusters and per-cluster advances
 	// that produced lines/runs, so hit testing (hit.odin) can map
@@ -82,6 +90,10 @@ Paragraph_Layout :: struct {
 	// clusters/advances instead. Released by delete_paragraph_layout.
 	clusters:    [dynamic]Cluster,
 	advances:    [dynamic]i32,
+	// Per-cluster resolved styles stored by the styled entry
+	// points (empty for plain layout_paragraph). Released by
+	// delete_paragraph_layout.
+	styles:      [dynamic]Text_Style,
 	line_height: i32, // effective line height used for lines
 	ascent:      i32, // metrics ascent (first baseline), for caret y
 }
@@ -254,6 +266,9 @@ Line_Scan :: struct {
 	pos:                int,
 	cluster_levels:     []u8, // per-cluster resolved levels (may be nil)
 	cluster_para:       []u8, // per-cluster paragraph levels (may be nil)
+	cluster_styles:     []Text_Style, // per-cluster styles (styled core; may be nil)
+	cluster_metrics:    []Paragraph_Metrics, // per-cluster metrics (styled core; may be nil)
+	line_top:           i32, // cumulative top of the next line (styled core)
 	line_no:            int,
 	pending_empty:      bool,
 	skip_leading_space: bool,
@@ -266,7 +281,28 @@ scan_line :: proc(sc: ^Line_Scan, b: Line_Build, ellipsized: bool) -> (line: Lin
 	line.run_count = 0
 	line.ellipsized = ellipsized
 	line.width = b.width
-	line.baseline_y = sc.metrics.ascent + i32(sc.line_no) * effective_line_height(sc.opts, sc.metrics)
+	if sc.cluster_metrics != nil {
+		// Styled core: this line's ascent/height are the maxima
+		// over its clusters (uniform metrics on an empty line),
+		// and baselines accumulate line tops.
+		line.ascent = sc.metrics.ascent
+		line.height = effective_line_height(sc.opts, sc.metrics)
+		for ci := b.first_c; ci < b.end_c; ci += 1 {
+			cm := sc.cluster_metrics[ci]
+			if cm.ascent > line.ascent {
+				line.ascent = cm.ascent
+			}
+			ch := effective_line_height({}, cm)
+			if ch > line.height {
+				line.height = ch
+			}
+		}
+		line.baseline_y = sc.line_top + line.ascent
+	} else {
+		line.ascent = sc.metrics.ascent
+		line.height = effective_line_height(sc.opts, sc.metrics)
+		line.baseline_y = sc.metrics.ascent + i32(sc.line_no) * effective_line_height(sc.opts, sc.metrics)
+	}
 	rtl := false
 	if sc.cluster_para != nil && len(sc.cluster_para) > 0 {
 		pi := b.first_c
@@ -308,6 +344,7 @@ scan_next_line :: proc(sc: ^Line_Scan) -> (line: Line, first_c, end_c: int, ok: 
 			sc.pending_empty = false
 			b := Line_Build{first_c = sc.pos, end_c = sc.pos, next_c = sc.pos}
 			line, _ = scan_line(sc, b, false)
+			sc.line_top += line.height
 			return line, sc.pos, sc.pos, true
 		}
 		return {}, 0, 0, false
@@ -322,6 +359,7 @@ scan_next_line :: proc(sc: ^Line_Scan) -> (line: Line, first_c, end_c: int, ok: 
 			if sc.opts.max_width > 0 && sc.metrics.ellipsis_w > sc.opts.max_width {
 				eb := Line_Build{first_c = start, end_c = start, next_c = b.next_c}
 				line, _ = scan_line(sc, eb, true)
+				sc.line_top += line.height
 				return line, start, start, true
 			}
 			limit2: i32 = 0
@@ -331,12 +369,15 @@ scan_next_line :: proc(sc: ^Line_Scan) -> (line: Line, first_c, end_c: int, ok: 
 			b = build_line(sc.text, sc.clusters, sc.advances, start, limit2)
 			b.width += sc.metrics.ellipsis_w
 			line, _ = scan_line(sc, b, true)
+			sc.line_top += line.height
 			return line, b.first_c, b.end_c, true
 		}
 		line, _ = scan_line(sc, b, false)
+		sc.line_top += line.height
 		return line, b.first_c, b.end_c, true
 	}
 	line, _ = scan_line(sc, b, false)
+	sc.line_top += line.height
 	sc.pos = b.next_c
 	sc.pending_empty = b.pending_empty
 	sc.skip_leading_space = !b.hard
@@ -353,7 +394,7 @@ cluster_level_at :: proc(clusters: []Cluster, levels: []u8, i: int) -> u8 {
 }
 
 @(private)
-count_segment_runs :: proc(clusters: []Cluster, levels: []u8, first_c, end_c: int) -> int {
+count_segment_runs :: proc(clusters: []Cluster, levels: []u8, styles: []Text_Style, first_c, end_c: int) -> int {
 	count := 0
 	for i := first_c; i < end_c; i += 1 {
 		if i == first_c {
@@ -361,7 +402,7 @@ count_segment_runs :: proc(clusters: []Cluster, levels: []u8, first_c, end_c: in
 			continue
 		}
 		p, c := clusters[i - 1], clusters[i]
-		if c.script != p.script || cluster_level_at(clusters, levels, i) != cluster_level_at(clusters, levels, i - 1) || c.font != p.font {
+		if c.script != p.script || cluster_level_at(clusters, levels, i) != cluster_level_at(clusters, levels, i - 1) || c.font != p.font || (styles != nil && !styles_equal(styles[i], styles[i - 1])) {
 			count += 1
 		}
 	}
@@ -414,6 +455,7 @@ resolve_cluster_levels_for_layout :: proc(
 fill_segment_runs :: proc(
 	clusters: []Cluster,
 	levels: []u8,
+	styles: []Text_Style,
 	advances: []i32,
 	first_c, end_c: int,
 	line: Line,
@@ -429,7 +471,7 @@ fill_segment_runs :: proc(
 		group_w := advances[i]
 		for j < end_c {
 			p, c := clusters[j - 1], clusters[j]
-			if c.script != p.script || cluster_level_at(clusters, levels, j) != cluster_level_at(clusters, levels, j - 1) || c.font != p.font {
+			if c.script != p.script || cluster_level_at(clusters, levels, j) != cluster_level_at(clusters, levels, j - 1) || c.font != p.font || (styles != nil && !styles_equal(styles[j], styles[j - 1])) {
 				break
 			}
 			group_w += advances[j]
@@ -449,6 +491,7 @@ fill_segment_runs :: proc(
 			width = group_w,
 			line = line_idx,
 			level = cluster_level_at(clusters, levels, i),
+			style = styles[i] if styles != nil else Text_Style{},
 		}
 		x += group_w
 		written += 1
@@ -519,6 +562,83 @@ reorder_positioned_runs :: proc(runs: []Positioned_Run) {
 // outs themselves are caller-owned and never allocated. Two
 // deterministic passes over the same scan.
 @(require_results)
+layout_into_ex :: proc(
+	text: string,
+	clusters: []Cluster,
+	advances: []i32,
+	metrics: Paragraph_Metrics,
+	cluster_styles: []Text_Style,
+	cluster_metrics: []Paragraph_Metrics,
+	opts: Paragraph_Opts,
+	out_lines: []Line,
+	out_runs: []Positioned_Run,
+) -> (line_count, run_count: int, err: Text_Error) {
+	if verr := validate_layout_input(text, clusters, advances, metrics, opts); verr != nil {
+		return 0, 0, verr
+	}
+	if cluster_styles != nil && len(cluster_styles) != len(clusters) {
+		return 0, 0, .Bad_Advance
+	}
+	if cluster_metrics != nil {
+		if len(cluster_metrics) != len(clusters) {
+			return 0, 0, .Bad_Options
+		}
+		for cm in cluster_metrics {
+			if cm.ellipsis_w < 0 || cm.ascent < 0 || cm.descent < 0 || cm.line_height < 0 {
+				return 0, 0, .Bad_Options
+			}
+		}
+	}
+	if cluster_styles != nil {
+		for st in cluster_styles {
+			if serr := validate_style(st); serr != nil {
+				return 0, 0, serr
+			}
+		}
+	}
+	cluster_levels, cluster_para, berr := resolve_cluster_levels_for_layout(text, clusters, opts.direction)
+	if berr != nil {
+		return 0, 0, berr
+	}
+	defer delete(cluster_levels, context.temp_allocator)
+	defer delete(cluster_para, context.temp_allocator)
+	sc := Line_Scan{text = text, clusters = clusters, advances = advances, metrics = metrics, opts = opts, cluster_levels = cluster_levels, cluster_para = cluster_para, cluster_styles = cluster_styles, cluster_metrics = cluster_metrics}
+	for {
+		_, fc, ec, ok := scan_next_line(&sc)
+		if !ok {
+			break
+		}
+		line_count += 1
+		run_count += count_segment_runs(clusters, cluster_levels, cluster_styles, fc, ec)
+	}
+	if line_count > len(out_lines) || run_count > len(out_runs) {
+		return line_count, run_count, .Buffer_Too_Small
+	}
+	sc = {}
+	sc.text, sc.clusters, sc.advances = text, clusters, advances
+	sc.cluster_levels, sc.cluster_para = cluster_levels, cluster_para
+	sc.cluster_styles, sc.cluster_metrics = cluster_styles, cluster_metrics
+	sc.metrics, sc.opts = metrics, opts
+	line_i, run_i := 0, 0
+	for {
+		line, fc, ec, ok := scan_next_line(&sc)
+		if !ok {
+			break
+		}
+		line.first_run = run_i
+		n := fill_segment_runs(clusters, cluster_levels, cluster_styles, advances, fc, ec, line, line_i, out_runs, run_i)
+		reorder_positioned_runs(out_runs[run_i:run_i + n])
+		line.run_count = n
+		out_lines[line_i] = line
+		line_i += 1
+		run_i += n
+	}
+	return line_i, run_i, nil
+}
+
+// layout_into is the portable core without styles; see
+// layout_into_styled (styled.odin) for the styled variant.
+@(require_results)
 layout_into :: proc(
 	text: string,
 	clusters: []Cluster,
@@ -528,46 +648,7 @@ layout_into :: proc(
 	out_lines: []Line,
 	out_runs: []Positioned_Run,
 ) -> (line_count, run_count: int, err: Text_Error) {
-	if verr := validate_layout_input(text, clusters, advances, metrics, opts); verr != nil {
-		return 0, 0, verr
-	}
-	cluster_levels, cluster_para, berr := resolve_cluster_levels_for_layout(text, clusters, opts.direction)
-	if berr != nil {
-		return 0, 0, berr
-	}
-	defer delete(cluster_levels, context.temp_allocator)
-	defer delete(cluster_para, context.temp_allocator)
-	sc := Line_Scan{text = text, clusters = clusters, advances = advances, metrics = metrics, opts = opts, cluster_levels = cluster_levels, cluster_para = cluster_para}
-	for {
-		_, fc, ec, ok := scan_next_line(&sc)
-		if !ok {
-			break
-		}
-		line_count += 1
-		run_count += count_segment_runs(clusters, cluster_levels, fc, ec)
-	}
-	if line_count > len(out_lines) || run_count > len(out_runs) {
-		return line_count, run_count, .Buffer_Too_Small
-	}
-	sc = {}
-	sc.text, sc.clusters, sc.advances = text, clusters, advances
-	sc.cluster_levels, sc.cluster_para = cluster_levels, cluster_para
-	sc.metrics, sc.opts = metrics, opts
-	line_i, run_i := 0, 0
-	for {
-		line, fc, ec, ok := scan_next_line(&sc)
-		if !ok {
-			break
-		}
-		line.first_run = run_i
-		n := fill_segment_runs(clusters, cluster_levels, advances, fc, ec, line, line_i, out_runs, run_i)
-		reorder_positioned_runs(out_runs[run_i:run_i + n])
-		line.run_count = n
-		out_lines[line_i] = line
-		line_i += 1
-		run_i += n
-	}
-	return line_i, run_i, nil
+	return layout_into_ex(text, clusters, advances, metrics, nil, nil, opts, out_lines, out_runs)
 }
 
 // layout_paragraph shapes text through the compile-time backend for
@@ -588,7 +669,26 @@ layout_paragraph :: proc(
 	}
 	defer delete(clusters, allocator)
 	defer delete(advances, allocator)
-	line_count, run_count, terr := layout_into(text, clusters, advances, metrics, opts, nil, nil)
+	return finish_paragraph_layout(text, clusters, advances, metrics, nil, nil, opts, allocator)
+}
+
+// finish_paragraph_layout lays out shaped clusters through
+// layout_into_ex (with per-cluster styles/metrics when given),
+// stores owned copies of clusters/advances/styles, and sums the
+// per-line heights into the result. Shared by layout_paragraph
+// and layout_paragraph_styled.
+@(private, require_results)
+finish_paragraph_layout :: proc(
+	text: string,
+	clusters: []Cluster,
+	advances: []i32,
+	metrics: Paragraph_Metrics,
+	cluster_styles: []Text_Style,
+	cluster_metrics: []Paragraph_Metrics,
+	opts: Paragraph_Opts,
+	allocator := context.allocator,
+) -> (out: Paragraph_Layout, err: Error) {
+	line_count, run_count, terr := layout_into_ex(text, clusters, advances, metrics, cluster_styles, cluster_metrics, opts, nil, nil)
 	if terr != nil && terr != .Buffer_Too_Small {
 		return {}, terr
 	}
@@ -598,7 +698,7 @@ layout_paragraph :: proc(
 		delete(lines)
 		return {}, runs_err
 	}
-	lc, _, terr2 := layout_into(text, clusters, advances, metrics, opts, lines[:], runs[:])
+	lc, _, terr2 := layout_into_ex(text, clusters, advances, metrics, cluster_styles, cluster_metrics, opts, lines[:], runs[:])
 	if terr2 != nil {
 		delete(lines)
 		delete(runs)
@@ -608,7 +708,7 @@ layout_paragraph :: proc(
 	if opts.max_lines > 0 {
 		uncapped := opts
 		uncapped.max_lines = 0
-		ulines, _, uerr := layout_into(text, clusters, advances, metrics, uncapped, nil, nil)
+		ulines, _, uerr := layout_into_ex(text, clusters, advances, metrics, cluster_styles, cluster_metrics, uncapped, nil, nil)
 		truncated = uerr == .Buffer_Too_Small && ulines > lc
 	}
 	width := opts.max_width
@@ -619,7 +719,14 @@ layout_paragraph :: proc(
 			}
 		}
 	}
-	height := i32(lc) * effective_line_height(opts, metrics)
+	height: i32
+	max_line_h := effective_line_height(opts, metrics)
+	for l in lines {
+		height += l.height
+		if l.height > max_line_h {
+			max_line_h = l.height
+		}
+	}
 	stored_clusters, sc_err := make([dynamic]Cluster, len(clusters), len(clusters), allocator)
 	if sc_err != nil {
 		delete(lines)
@@ -635,6 +742,23 @@ layout_paragraph :: proc(
 		return {}, sa_err
 	}
 	copy(stored_advances[:], advances)
+	stored_styles := [dynamic]Text_Style{}
+	if cluster_styles != nil {
+		ss, ss_err := make([dynamic]Text_Style, len(cluster_styles), len(cluster_styles), allocator)
+		if ss_err != nil {
+			delete(lines)
+			delete(runs)
+			delete(stored_clusters)
+			delete(stored_advances)
+			return {}, ss_err
+		}
+		copy(ss[:], cluster_styles)
+		stored_styles = ss
+	}
+	ascent := metrics.ascent
+	if len(lines) > 0 {
+		ascent = lines[0].ascent
+	}
 	return Paragraph_Layout {
 		lines = lines,
 		runs = runs,
@@ -643,11 +767,11 @@ layout_paragraph :: proc(
 		truncated = truncated,
 		clusters = stored_clusters,
 		advances = stored_advances,
-		line_height = effective_line_height(opts, metrics),
-		ascent = metrics.ascent,
+		styles = stored_styles,
+		line_height = max_line_h,
+		ascent = ascent,
 	}, nil
 }
-
 // delete_paragraph_layout releases a layout_paragraph result and
 // resets it to the valid zero value. Safe on a zero layout.
 delete_paragraph_layout :: proc(l: ^Paragraph_Layout) {
@@ -658,5 +782,6 @@ delete_paragraph_layout :: proc(l: ^Paragraph_Layout) {
 	delete(l.runs)
 	delete(l.clusters)
 	delete(l.advances)
+	delete(l.styles)
 	l^ = {}
 }

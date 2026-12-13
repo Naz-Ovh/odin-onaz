@@ -87,6 +87,27 @@ hit_line_height :: proc(layout: Paragraph_Layout) -> i32 {
 	return 0
 }
 
+// hit_line_height_at is this line's own height when the layout
+// carries per-line heights (styled layouts), else the layout-wide
+// fallback from hit_line_height.
+@(private)
+hit_line_height_at :: proc(layout: Paragraph_Layout, li: int) -> i32 {
+	if li >= 0 && li < len(layout.lines) && layout.lines[li].height > 0 {
+		return layout.lines[li].height
+	}
+	return hit_line_height(layout)
+}
+
+// hit_line_ascent_at is this line's own ascent when set, else the
+// layout-wide ascent from hit_ascent.
+@(private)
+hit_line_ascent_at :: proc(layout: Paragraph_Layout, li: int) -> i32 {
+	if li >= 0 && li < len(layout.lines) && layout.lines[li].ascent > 0 {
+		return layout.lines[li].ascent
+	}
+	return hit_ascent(layout)
+}
+
 // run_line_runs returns the runs of a layout line, validating the
 // line's slice against layout.runs.
 @(private)
@@ -318,8 +339,8 @@ caret_position :: proc(
 	}
 	return Caret_Position {
 		x = x,
-		y = line.baseline_y - hit_ascent(layout),
-		height = hit_line_height(layout),
+		y = line.baseline_y - hit_line_ascent_at(layout, line_idx),
+		height = hit_line_height_at(layout, line_idx),
 		line = line_idx,
 		offset = snapped,
 	}, nil
@@ -356,10 +377,9 @@ offset_for_point :: proc(
 	if len(layout.lines) == 0 {
 		return -1, .Bad_Range
 	}
-	ascent := hit_ascent(layout)
 	line_idx := len(layout.lines) - 1
 	for l, li in layout.lines {
-		if y < l.baseline_y-ascent {
+		if y < l.baseline_y-hit_line_ascent_at(layout, li) {
 			line_idx = li
 			break
 		}
@@ -418,9 +438,9 @@ selection_pass :: proc(
 	fill: bool,
 ) -> (int, Text_Error) {
 	count := 0
-	height := hit_line_height(layout)
-	ascent := hit_ascent(layout)
 	for line, li in layout.lines {
+		height := hit_line_height_at(layout, li)
+		ascent := hit_line_ascent_at(layout, li)
 		runs, ok := run_line_runs(layout, li)
 		if !ok {
 			return 0, .Bad_Span

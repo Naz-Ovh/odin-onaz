@@ -39,6 +39,14 @@ FreeType :: struct {
 	FT_Set_Pixel_Sizes: proc "c" (_: ^FT_Face, _: u32, _: u32) -> c.int,
 	FT_Load_Glyph:      proc "c" (_: ^FT_Face, _: u32, _: i32) -> c.int,
 	FT_Render_Glyph:    proc "c" (_: ^FT_Glyph_Slot, _: c.int) -> c.int,
+	FT_New_Memory_Face: proc "c" (_: rawptr, _: [^]u8, _: c.long, _: c.long, _: ^^FT_Face) -> c.int,
+	FT_Get_Char_Index:  proc "c" (_: ^FT_Face, _: u32) -> u32,
+	FT_Get_Multi_Master: proc "c" (_: ^FT_Face, _: ^^FT_Multi_Master) -> c.int,
+	FT_Set_Var_Design_Coordinates: proc "c" (
+		_: ^FT_Face,
+		_: u32,
+		_: [^]c.long,
+	) -> c.int,
 }
 // HarfBuzz contains dynamically resolved shaping functions.
 HarfBuzz :: struct {
@@ -143,6 +151,21 @@ FT_Size :: struct {
 	face:    rawptr,
 	generic: FT_Generic,
 	metrics: FT_Size_Metrics,
+}
+// FT_MM_Axis is one variable-font axis (FreeType FT_MM_Axis).
+FT_MM_Axis :: struct {
+	name:                 cstring,
+	tag:                  u32,
+	minimum, maximum, def: c.long,
+}
+// FT_Multi_Master is a face's variable-font table (FreeType
+// FT_Multi_Master, obtained through FT_Get_Multi_Master and freed
+// by calling it again with a nil out pointer; FT_Get_MMVar and
+// FT_Done_MMVar are macros over this in the C headers).
+FT_Multi_Master :: struct {
+	num_axes, num_designs: u32,
+	axis:                  [^]FT_MM_Axis,
+	instance:              rawptr,
 }
 // HB_Glyph_Info describes one shaped glyph.
 HB_Glyph_Info :: struct {

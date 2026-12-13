@@ -8,111 +8,17 @@ import "core:unicode/utf8"
 HB_DIRECTION_LTR :: u32(4)
 HB_DIRECTION_RTL :: u32(5)
 
-// shape_paragraph is the Linux backend for layout_paragraph. It
-// resolves bidi levels and scripts with the portable resolver,
-// itemizes grapheme clusters by (effective script, direction,
-// font), shapes each itemized run with HarfBuzz with explicit
-// segment script/direction (hb_buffer_guess_segment_properties
-// only where no script applies, e.g. emoji clusters), and reports
-// grapheme clusters tiling the text with per-cluster advances.
-// Hard-break runes are their own grapheme cluster (CR LF pairs
-// stay together) with zero advance. Returned slices are allocated
-// with allocator; the caller deletes them with the same allocator.
+// shape_paragraph is the Linux backend for layout_paragraph. The
+// implementation (shared with the styled entry point) lives in
+// paragraph_styled_linux.odin.
 @(private, require_results)
 shape_paragraph :: proc(
 	e: ^Engine,
 	text: string,
 	allocator := context.temp_allocator,
 ) -> (clusters: []Cluster, advances: []i32, pm: Paragraph_Metrics, err: Error) {
-	if !e.loaded {
-		return nil, nil, {}, Text_Error.Shape_Failed
-	}
-	a, d, h := metrics(e)
-	pm = {ascent = a, descent = d, line_height = h}
-	ellipsis, eerr := shape(e, "…")
-	defer delete(ellipsis)
-	if eerr != nil {
-		return nil, nil, {}, eerr
-	}
-	ell_raw: i32
-	for g in ellipsis {
-		ell_raw += g.advance
-	}
-	pm.ellipsis_w = (ell_raw + 32) >> 6
-	if len(text) == 0 {
-		return nil, nil, pm, nil
-	}
-	// Sanitized copy: same byte length/offsets, controls other than
-	// newline/carriage-return/tab blanked exactly like shape().
-	s := make([]u8, len(text), context.temp_allocator) or_return
-	defer delete(s, context.temp_allocator)
-	copy(s, transmute([]u8)text)
-	for &b in s {
-		if (b < 0x20 && b != '\n' && b != '\r' && b != '\t') || b == 0x7f {
-			b = ' '
-		}
-	}
-	ss := string(s)
-	graphemes, _, _ := utf8.grapheme_count(ss)
-	cl := make([]Cluster, graphemes, allocator) or_return
-	ad, ad_err := make([]i32, graphemes, allocator)
-	if ad_err != nil {
-		delete(cl, allocator)
-		return nil, nil, {}, ad_err
-	}
-	clusters, advances = cl, ad
-	it := utf8.decode_grapheme_iterator_make(ss)
-	idx := 0
-	for seg, g in utf8.decode_grapheme_iterate(&it) {
-		if idx >= graphemes {
-			break
-		}
-		clusters[idx] = Cluster {
-			start = g.byte_index,
-			end = g.byte_index + len(seg),
-		}
-		idx += 1
-	}
-	// Bidi + script itemization over the sanitized text (same rune
-	// count and byte offsets as the original). Temp slices.
-	eff_scripts, cluster_levels, ierr := setup_itemization(text, ss, clusters)
-	if ierr != nil {
-		delete(cl, allocator)
-		delete(ad, allocator)
-		return nil, nil, {}, ierr
-	}
-	defer delete(eff_scripts, context.temp_allocator)
-	defer delete(cluster_levels, context.temp_allocator)
-	glyphs := make([dynamic]Abs_Glyph, context.temp_allocator)
-	defer delete(glyphs)
-	if gerr := shape_itemized(e, ss, clusters, eff_scripts, cluster_levels, &glyphs); gerr != nil {
-		delete(cl, allocator)
-		delete(ad, allocator)
-		return nil, nil, {}, gerr
-	}
-	raw := make([]i32, graphemes, context.temp_allocator) or_return
-	defer delete(raw, context.temp_allocator)
-	for g in glyphs {
-		ci := cluster_index_at(clusters, g.cluster)
-		if ci < 0 {
-			continue
-		}
-		raw[ci] += g.advance
-		if clusters[ci].font == 0 {
-			clusters[ci].font = Font_Id(g.font + 1)
-		}
-	}
-	for i in 0 ..< graphemes {
-		if cluster_is_hard_break(text, clusters[i]) {
-			advances[i] = 0
-		} else {
-			advances[i] = (raw[i] + 32) >> 6
-		}
-		if clusters[i].font > 0 {
-			clusters[i].font -= 1
-		}
-	}
-	return clusters, advances, pm, nil
+	c2, a2, m2, _, _, serr := shape_paragraph_impl(e, text, nil, allocator)
+	return c2, a2, m2, serr
 }
 
 // setup_itemization resolves bidi levels and effective scripts
@@ -252,12 +158,15 @@ shape_itemized :: proc(
 	clusters: []Cluster,
 	scripts: []Text_Script,
 	levels: []u8,
+	styles: []Text_Style,
+	slots: []int,
 	out: ^[dynamic]Abs_Glyph,
 ) -> Error {
 	start := 0
 	seg_font := -1
 	seg_script: Text_Script
 	seg_rtl := false
+	seg_style: Text_Style
 	previous := -1
 	for c, ci in clusters {
 		first_r, _ := utf8.decode_rune_in_string(s[c.start:c.end])
@@ -265,27 +174,38 @@ shape_itemized :: proc(
 		if ci + 1 < len(clusters) {
 			next_r, _ = utf8.decode_rune_in_string(s[clusters[ci + 1].start:clusters[ci + 1].end])
 		}
+		st: Text_Style
 		font := choose_font(e, first_r, next_r, previous)
+		if styles != nil {
+			st = styles[ci]
+			font = choose_font_styled(e, first_r, next_r, previous, st)
+		}
+		if slots != nil {
+			slots[ci] = font
+		}
 		rtl := levels[ci] % 2 == 1
-		if seg_font >= 0 && (font != seg_font || rtl != seg_rtl || scripts[ci] != seg_script) {
-			if err := shape_run_abs(e, s, start, c.start, seg_font, seg_script, seg_rtl, out); err != nil {
+		style_split := styles != nil && !styles_equal(st, seg_style)
+		if seg_font >= 0 && (font != seg_font || rtl != seg_rtl || scripts[ci] != seg_script || style_split) {
+			if err := shape_run_abs(e, s, start, c.start, seg_font, seg_script, seg_rtl, seg_style.size_px, seg_style.weight, out); err != nil {
 				return err
 			}
 			start = c.start
 			seg_font = font
 			seg_script = scripts[ci]
 			seg_rtl = rtl
+			seg_style = st
 		}
 		if seg_font < 0 {
 			seg_font = font
 			seg_script = scripts[ci]
 			seg_rtl = rtl
+			seg_style = st
 			start = c.start
 		}
 		previous = font
 	}
 	if seg_font >= 0 {
-		return shape_run_abs(e, s, start, len(s), seg_font, seg_script, seg_rtl, out)
+		return shape_run_abs(e, s, start, len(s), seg_font, seg_script, seg_rtl, seg_style.size_px, seg_style.weight, out)
 	}
 	return nil
 }
@@ -302,9 +222,16 @@ shape_run_abs :: proc(
 	start, end, font_index: int,
 	script: Text_Script,
 	rtl: bool,
+	size_px: i32,
+	weight: i16,
 	out: ^[dynamic]Abs_Glyph,
 ) -> Error {
 	if !open_font(e, font_index) {
+		return Text_Error.Face_Failed
+	}
+	px := size_px if size_px > 0 else e.px
+	want_w := weight if weight > 0 else font_home_weight(e.fonts[font_index])
+	if !ensure_font_px(e, font_index, int(px)) || !ensure_var_weight(e, font_index, want_w) {
 		return Text_Error.Face_Failed
 	}
 	font := &e.fonts[font_index]
@@ -327,7 +254,7 @@ shape_run_abs :: proc(
 	for i in 0 ..< int(count) {
 		adv := positions[i].x_advance
 		if font.color && font.strike_px > 0 {
-			adv = i32(i64(adv) * i64(e.px) / i64(font.strike_px))
+			adv = i32(i64(adv) * i64(px) / i64(font.strike_px))
 		}
 		append(out, Abs_Glyph{font = font_index, cluster = start + int(infos[i].cluster), advance = adv}) or_return
 	}

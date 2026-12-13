@@ -5,7 +5,9 @@ pure-Odin Unicode Bidirectional Algorithm (UAX #9) resolver with
 script itemization, portable paragraph layout with visual (L2) run
 order, cluster-aware hit testing, plus (on Linux) text shaping and
 rasterization over fontconfig + FreeType + HarfBuzz, loaded lazily
-with `core:dynlib` (no distro packages, no link-time libraries).
+with `core:dynlib` (no distro packages, no link-time libraries),
+plus caller-registered file/memory fonts and per-run styles
+(size, weight 100-900, italic, color, family) over a paragraph.
 The Linux engine is adapted from opaste
 (`clipboard-manager/src/text/`).
 
@@ -34,6 +36,27 @@ target; the shaping engine is Linux only — on other targets
 - Glyph cache is bounded by `GLYPH_CACHE_MAX` (4096): at the cap the
   whole cache flushes (safe between glyph draws). Shaping scratch uses
   `context.temp_allocator`, so callers free the temp allocator per frame.
+  The cache key includes pixel size and weight, so a variable font
+  rasterizes per weight; the one-line path always pins faces to the
+  engine size and the slot's home weight.
+- `register_font_file(engine, family, path, weight, italic, face_index)`
+  and `register_font_memory(engine, family, data, weight, italic,
+  face_index) -> (Font_Id, Error)` (Linux; stub returns
+  `Unsupported`): register a named family that takes priority over
+  fontconfig fallback in styled shaping. Weight 0 auto-detects from
+  the face style (name/flags); an empty family takes the face's own
+  family name. File paths are copied by the engine. Memory bytes
+  are caller-owned and NOT copied: `data` must outlive the
+  registration (until `unload`) and must not be mutated meanwhile;
+  the engine never frees it. Registration needs a loaded engine,
+  opens the face eagerly, and the returned `Font_Id` is a valid
+  engine slot until `unload`.
+- Variable fonts: when a face exposes a `wght` axis (FreeType
+  multi-master table) the requested weight sets the design
+  coordinate (clamped to the axis) instead of picking a nearest
+  face; static faces use nearest-weight selection among registered
+  faces of the family. Italic picks the nearest italic/upright
+  face; there is no synthetic oblique.
 
 ## Run construction API (`runs.odin`, portable)
 
@@ -146,10 +169,11 @@ reordering are portable.
   allocation); bidi scratch comes from the temp allocator. Cluster
   `bidi_level` fields are ignored here — levels are resolved from
   `text` and `opts.direction` — while `build_runs` uses them as given.
-- `Line{start, end, width, baseline_y, x, first_run, run_count, ellipsized}`:
-  byte range of visible content (soft-break spaces and the hard-break
-  cluster excluded), device-pixel width, first baseline at
-  `metrics.ascent`, alignment offset `x`. A trailing hard newline
+- `Line{start, end, width, baseline_y, x, first_run, run_count, ellipsized,
+  height, ascent}`: byte range of visible content (soft-break spaces
+  and the hard-break cluster excluded), device-pixel width, first
+  baseline at `metrics.ascent` (styled: per-line max ascent, see
+  styled spans below), alignment offset `x`. A trailing hard newline
   produces a final empty line. No ellipsis run is emitted: draw
   U+2026 at `x + width - ellipsis_w` when `ellipsized` is set.
 - `Positioned_Run{run, x, width, line, level}`: a line-clipped
@@ -176,6 +200,46 @@ emoji), reporting the resolved script/level on each cluster.
 Errors: `Bad_Advance` (advance count mismatch or a negative
 advance), `Bad_Options` (negative max width/lines/metrics), plus
 the run-construction values above.
+
+## Styled spans (portable types, Linux shaping)
+
+`Text_Style{family, size_px, weight, italic, color}` (zero =
+default: engine size, weight 400, fontconfig fallback, black when
+drawn) and `Styled_Span{start, end, style}` byte ranges over the
+paragraph text. Spans must be sorted, non-overlapping, in bounds
+(`Bad_Span` otherwise); gaps take the default style. Weight must
+be 0 (default) or 100-900, size non-negative, and family free of
+fontconfig pattern separators (`:`, `,`, `"`, controls) —
+violations are `Bad_Style`. Colors are `onaz:gfx/canvas` colors.
+
+- `layout_paragraph_styled(engine, text, spans, opts, allocator)`:
+  shapes each span at its size/weight (registered family first,
+  then a fontconfig query for a named family or non-default
+  weight/italic, then the usual fallback) and lays out with
+  `layout_into_styled`. Every `Positioned_Run` carries its
+  resolved `style`; runs also split at style changes.
+- `layout_into_styled(text, clusters, advances, metrics,
+  cluster_styles, cluster_metrics, opts, out_lines, out_runs)`:
+  the portable styled core, same counting idiom as `layout_into`
+  (styles length mismatch `Bad_Advance`, metrics `Bad_Options`,
+  bad style values `Bad_Style`).
+- Line heights: `Line.height`/`Line.ascent` are per line — the
+  maximum over the line's runs (uniform metrics for plain
+  `layout_into` and for empty lines). Baselines accumulate line
+  by line, `Paragraph_Layout.height` is the sum of line heights,
+  and hit testing uses each line's own height/ascent.
+- `draw_paragraph_styled(engine, canvas, text, layout, x, y)`
+  (Linux): paints a layout's positioned runs at their own size,
+  weight, family and color (zero color = black). Ellipsized lines
+  draw truncated, without the ellipsis glyph.
+
+Script shaping goldens (Linux): `script_golden_linux_test.odin`
+pins real HarfBuzz behavior — Bangla conjunct glyph counts and
+wrap-safe boundaries, Arabic initial-vs-isolated forms and RTL
+visual cluster order, the mixed English/Arabic/number visual run
+order, and the emoji ZWJ sequence as one glyph/cluster. Each
+test skips cleanly when the libraries or a covering font are
+absent; golden data is glyph counts/ids/clusters and run order.
 
 ## Hit testing API (portable, hit.odin)
 

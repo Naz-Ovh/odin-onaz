@@ -9,7 +9,18 @@ import "core:unicode"
 
 // Text_Error and Error are declared in text_error.odin (portable).
 MAX_OPEN_FACES :: 16
-// Font holds a fontconfig match and its lazily opened face.
+// Font_Kind says where a Font slot came from. The zero value is
+// the fontconfig fallback the engine loaded at startup.
+Font_Kind :: enum u8 {
+	Fontconfig_File,
+	Registered_File,
+	Registered_Memory,
+}
+// Font holds a fontconfig match and its lazily opened face, or a
+// caller-registered file/memory face. Registered faces are opened
+// at registration and stay open until unload. For memory fonts
+// the data slice is caller-owned: the engine stores it as-is and
+// never copies or frees it (see register_font_memory).
 Font :: struct {
 	file:           cstring,
 	index:          i32,
@@ -20,6 +31,21 @@ Font :: struct {
 	emoji:          bool,
 	strike_px:      i32,
 	opened, failed: bool,
+	kind:           Font_Kind,
+	family:         string, // registered family name (owned copy)
+	weight:         i16, // CSS-scale home weight (0 = 400)
+	italic:         bool,
+	data:           []u8, // caller-owned memory source (not freed)
+	file_copy:      []u8, // owned copy of a registered file path
+	keep_pattern:   rawptr, // queried fontconfig pattern owning charset
+	mmvar:          rawptr, // FT_MM_Var when the face is variable
+	var_defaults:   []c.long, // design-coordinate defaults per axis
+	wght_axis:      int,
+	wght_min:       i32, // wght axis range in CSS weight units
+	wght_max:       i32,
+	has_wght:       bool,
+	cur_px:         i32, // pixel size currently set on the face
+	cur_wght:       i32, // wght coordinate currently set (0 = unset)
 }
 // Engine owns the libraries, font matches, and popup-lifetime text state.
 Engine :: struct {
@@ -108,7 +134,7 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	if n < 0 {
 		return Text_Error.Library_Missing
 	}
-	if n != 8 ||
+	if n != 12 ||
 	   e.ft.FT_Init_FreeType == nil ||
 	   e.ft.FT_Done_FreeType == nil ||
 	   e.ft.FT_New_Face == nil ||
@@ -116,7 +142,11 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	   e.ft.FT_Select_Size == nil ||
 	   e.ft.FT_Set_Pixel_Sizes == nil ||
 	   e.ft.FT_Load_Glyph == nil ||
-	   e.ft.FT_Render_Glyph == nil {
+	   e.ft.FT_Render_Glyph == nil ||
+	   e.ft.FT_New_Memory_Face == nil ||
+	   e.ft.FT_Get_Char_Index == nil ||
+	   e.ft.FT_Get_Multi_Master == nil ||
+	   e.ft.FT_Set_Var_Design_Coordinates == nil {
 		return Text_Error.Symbol_Missing
 	}
 	n, _ = dynlib.initialize_symbols(&e.hb, "libharfbuzz.so.0")
@@ -241,8 +271,23 @@ unload :: proc(e: ^Engine) {
 		if font.hb != nil {
 			e.hb.hb_font_destroy(font.hb)
 		}
+		if font.mmvar != nil {
+			done_mmvar(e, font.face)
+		}
 		if font.face != nil {
 			_ = e.ft.FT_Done_Face(font.face)
+		}
+		if font.keep_pattern != nil && e.fc.FcPatternDestroy != nil {
+			e.fc.FcPatternDestroy(font.keep_pattern)
+		}
+		if len(font.var_defaults) > 0 {
+			delete(font.var_defaults, e.allocator)
+		}
+		if len(font.family) > 0 {
+			delete(font.family, e.allocator)
+		}
+		if len(font.file_copy) > 0 {
+			delete(font.file_copy, e.allocator)
 		}
 	}
 	if e.library != nil {
@@ -297,7 +342,11 @@ open_font :: proc(e: ^Engine, index: int) -> bool {
 		}
 		font.failed = true
 	}
-	if e.ft.FT_New_Face(e.library, font.file, c.long(font.index), &font.face) != 0 {
+	if font.kind == .Registered_Memory {
+		if len(font.data) == 0 || e.ft.FT_New_Memory_Face(e.library, raw_data(font.data), c.long(len(font.data)), c.long(font.index), &font.face) != 0 {
+			return false
+		}
+	} else if e.ft.FT_New_Face(e.library, font.file, c.long(font.index), &font.face) != 0 {
 		return false
 	}
 	face := font.face
@@ -309,13 +358,17 @@ open_font :: proc(e: ^Engine, index: int) -> bool {
 		if font.strike_px <= 0 || e.ft.FT_Select_Size(face, 0) != 0 {
 			return false
 		}
+		font.cur_px = font.strike_px
 	} else if e.ft.FT_Set_Pixel_Sizes(face, 0, u32(e.px)) != 0 {
 		return false
+	} else {
+		font.cur_px = e.px
 	}
 	font.hb = e.hb.hb_ft_font_create_referenced(face)
 	if font.hb == nil {
 		return false
 	}
+	probe_var_font(e, index)
 	font.opened = true
 	e.open_faces += 1
 	ok = true
@@ -331,12 +384,9 @@ set_pixel_size :: proc(e: ^Engine, px: i32) -> Error {
 		return nil
 	}
 	e.px = px
-	for &font in e.fonts {
-		if font.opened {
-			if !font.color && e.ft.FT_Set_Pixel_Sizes(font.face, 0, u32(px)) != 0 {
-				return Text_Error.Face_Failed
-			}
-			e.hb.hb_ft_font_changed(font.hb)
+	for &font, i in e.fonts {
+		if font.opened && !font.color && !ensure_font_px(e, i, int(px)) {
+			return Text_Error.Face_Failed
 		}
 	}
 	return nil

@@ -10,9 +10,10 @@ GLYPH_CACHE_MAX :: 4096
 
 // Glyph_Key identifies a rasterized glyph by font and pixel size.
 Glyph_Key :: struct {
-	font: int,
-	id:   u32,
-	px:   i32,
+	font:   int,
+	id:     u32,
+	px:     i32,
+	weight: i16,
 }
 // Glyph describes pixels stored in the engine's flat buffers.
 Glyph :: struct {
@@ -79,6 +80,9 @@ shape_run :: proc(
 	if !open_font(e, font_index) {
 		return Text_Error.Face_Failed
 	}
+	if !ensure_font_px(e, font_index, int(e.px)) || !ensure_var_weight(e, font_index, font_home_weight(e.fonts[font_index])) {
+		return Text_Error.Face_Failed
+	}
 	font := &e.fonts[font_index]
 	e.hb.hb_buffer_clear_contents(e.buffer)
 	e.hb.hb_buffer_add_utf8(e.buffer, raw_data(line), i32(len(line)), u32(start), i32(end - start))
@@ -121,6 +125,13 @@ rasterize :: proc(e: ^Engine, key: Glyph_Key) -> (g: Glyph, err: Error) {
 		clear(&e.color_pixels)
 	}
 	font := &e.fonts[key.font]
+	if !font.color && !ensure_font_px(e, key.font, int(key.px)) {
+		return {}, Text_Error.Face_Failed
+	}
+	want_w := key.weight if key.weight > 0 else font_home_weight(e.fonts[key.font])
+	if !ensure_var_weight(e, key.font, want_w) {
+		return {}, Text_Error.Face_Failed
+	}
 	flags: i32 = FT_LOAD_TARGET_LIGHT
 	mode: c.int = FT_RENDER_MODE_LIGHT
 	if font.color {
@@ -169,14 +180,14 @@ rasterize :: proc(e: ^Engine, key: Glyph_Key) -> (g: Glyph, err: Error) {
 				}
 			}
 			w, h :=
-				max(1, i32(i64(g.w) * i64(e.px) / i64(font.strike_px))),
-				max(1, i32(i64(g.h) * i64(e.px) / i64(font.strike_px)))
+				max(1, i32(i64(g.w) * i64(key.px) / i64(font.strike_px))),
+				max(1, i32(i64(g.h) * i64(key.px) / i64(font.strike_px)))
 			dst := make([]u32, int(w) * int(h), e.allocator) or_return
 			defer delete(dst, e.allocator)
 			canvas.scale_bitmap(dst, w, h, src, g.w, g.h, g.w)
 			g.w, g.h = w, h
-			g.left = i32(i64(g.left) * i64(e.px) / i64(font.strike_px))
-			g.top = i32(i64(g.top) * i64(e.px) / i64(font.strike_px))
+			g.left = i32(i64(g.left) * i64(key.px) / i64(font.strike_px))
+			g.top = i32(i64(g.top) * i64(key.px) / i64(font.strike_px))
 			g.offset = len(e.color_pixels)
 			append(&e.color_pixels, ..dst) or_return
 		} else {
@@ -266,14 +277,14 @@ draw :: proc(
 	}
 	pen: i32
 	for g in glyphs[:limit] {
-		err = draw_glyph(e, c, x, baseline, pen, g, color)
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
 		if err != nil {
 			return 0, err
 		}
 		pen += g.advance
 	}
 	for g in ellipsis {
-		err = draw_glyph(e, c, x, baseline, pen, g, color)
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
 		if err != nil {
 			return 0, err
 		}
@@ -289,18 +300,20 @@ draw_glyph :: proc(
 	x, baseline, pen: i32,
 	shaped: Shaped_Glyph,
 	color: canvas.Color,
+	px: i32,
+	weight: i16,
 ) -> Error {
-	g := rasterize(e, {shaped.font, shaped.id, e.px}) or_return
+	g := rasterize(e, {shaped.font, shaped.id, px, weight}) or_return
 	if g.w == 0 || g.h == 0 {
 		return nil
 	}
-	px := x + ((pen + shaped.x_offset + 32) >> 6) + g.left
+	gx := x + ((pen + shaped.x_offset + 32) >> 6) + g.left
 	py := baseline - ((shaped.y_offset + 32) >> 6) - g.top
 	n := int(g.w) * int(g.h)
 	if g.color {
-		canvas.blend_bitmap(c, px, py, e.color_pixels[g.offset:][:n], g.w, g.h, g.w)
+		canvas.blend_bitmap(c, gx, py, e.color_pixels[g.offset:][:n], g.w, g.h, g.w)
 	} else {
-		canvas.blend_mask(c, px, py, e.gray[g.offset:][:n], g.w, g.h, g.w, color)
+		canvas.blend_mask(c, gx, py, e.gray[g.offset:][:n], g.w, g.h, g.w, color)
 	}
 	return nil
 }

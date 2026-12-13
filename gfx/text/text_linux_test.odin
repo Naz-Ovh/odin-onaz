@@ -85,7 +85,7 @@ test_glyph_cache_sizes :: proc(t: ^testing.T) {
 	if shape_err != nil || len(glyphs) != 1 {
 		return
 	}
-	key := Glyph_Key{glyphs[0].font, glyphs[0].id, 14}
+	key := Glyph_Key{glyphs[0].font, glyphs[0].id, 14, 400}
 	small, found := e.cache[key]
 	testing.expect(t, found)
 	err = set_pixel_size(&e, 20)
