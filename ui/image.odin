@@ -38,6 +38,8 @@ Image_View :: struct {
 // sized). alt is the accessible name, stored like icon_button's
 // tooltip text; it is never painted.
 Image_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	width:    i32,
 	height:   i32,
 	fit:      Image_Fit,
@@ -93,6 +95,7 @@ image :: proc(ctx: ^Context, id: string, img: Image_View, opts: Image_Opts = {})
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", opts.alt, false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr

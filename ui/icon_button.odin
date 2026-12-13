@@ -18,6 +18,7 @@ icon_button :: proc(ctx: ^Context, id: string, icon: canvas.Icon, tooltip_text: 
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", tooltip_text, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr

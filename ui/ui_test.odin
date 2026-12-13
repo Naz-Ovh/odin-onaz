@@ -53,6 +53,25 @@ Rig :: struct {
 	dmg:   []canvas.Rect,
 	pixels: []u32,
 	anims:  []Anim_Entry,
+	a11y_nodes_o: []A11y_Node,
+	a11y_prev_o: []A11y_Node,
+	a11y_changes_o: []A11y_Change,
+	a11y_overrides_o: []A11y_Override,
+	// Per-test a11y specimen state (tests run in parallel;
+	// never file-scope globals). See a11y_test.odin.
+	a11y_chk:          bool,
+	a11y_chk_pending:  bool,
+	a11y_btn_clicked:  bool,
+	a11y_slider:       f32,
+	a11y_slider_new:   f32,
+	a11y_tab:          int,
+	a11y_tab_new:      int,
+	a11y_sort:         int,
+	a11y_lab:          string,
+	a11y_variant:      bool,
+	a11y_text_buf:     [64]u8,
+	a11y_text_len:     int,
+	a11y_text_res:     string,
 }
 
 rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200) -> ^Rig {
@@ -87,6 +106,18 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 rig_free :: proc(r: ^Rig) {
 	if r.anims != nil {
 		delete(r.anims)
+	}
+	if r.a11y_nodes_o != nil {
+		delete(r.a11y_nodes_o)
+	}
+	if r.a11y_prev_o != nil {
+		delete(r.a11y_prev_o)
+	}
+	if r.a11y_changes_o != nil {
+		delete(r.a11y_changes_o)
+	}
+	if r.a11y_overrides_o != nil {
+		delete(r.a11y_overrides_o)
 	}
 	delete(r.nodes)
 	delete(r.sa)

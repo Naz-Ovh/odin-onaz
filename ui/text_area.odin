@@ -15,6 +15,9 @@ import "onaz:gfx/canvas"
 // Up/Down, Home/End and pointer hits then move over visual
 // (wrapped) lines; unwrapped areas keep hard-line behaviour.
 Text_Area_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
+	required: bool,
 	placeholder: string,
 	rows:        i32,
 	wrap:        bool,
@@ -229,6 +232,7 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 		return "", false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
 	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return "", false, verr

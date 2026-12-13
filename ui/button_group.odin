@@ -12,6 +12,8 @@ import "onaz:gfx/canvas"
 // Button_Group_Opts: vertical stacks the buttons top-to-bottom,
 // rounding/corners give the group's outer corners.
 Button_Group_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	vertical: bool,
 	rounding: Button_Rounding,
 	corners:  canvas.Corner_Radii, // logical px; used when rounding == .Custom
@@ -31,6 +33,7 @@ button_group :: proc(ctx: ^Context, id: string, opts: Button_Group_Opts = {}) ->
 		return err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	if opts.vertical != n.c_vertical || opts.rounding != n.c_rounding || opts.corners != n.c_corners {
 		n.prop_changed = true
 	}

@@ -396,6 +396,7 @@ frame_end :: proc(ctx: ^Context) -> (bool, Error) {
 	}
 	commit_frame(ctx)
 	ctx.in_frame = false
+	a11y_build(ctx)
 	anim_sync(ctx)
 	anim_damage_active(ctx)
 	perr := paint_frame(ctx)

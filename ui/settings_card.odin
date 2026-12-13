@@ -11,6 +11,8 @@ import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 Settings_Card_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	gap:       i32,
 	pad:       i32,
 	min_width: i32,
@@ -21,6 +23,8 @@ Settings_Card_Opts :: struct {
 }
 
 Settings_Row_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	gap:    i32,
 	pad:    i32,
 	hidden: bool,
@@ -39,6 +43,7 @@ settings_card :: proc(ctx: ^Context, id: string, opts: Settings_Card_Opts = {}) 
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_node_style(ctx, n, opts.style)
 	if opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
@@ -66,6 +71,7 @@ settings_row :: proc(ctx: ^Context, id: string, title: string, hint: string, opt
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, title, hint, false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr

@@ -50,6 +50,8 @@ count_text_w :: proc(ctx: ^Context, n: ^Node, v: i32, bold: bool = false) -> i32
 // ---- chip ----
 
 Chip_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	selected:   bool,
 	dot:        canvas.Color,
 	count:      i32,
@@ -71,6 +73,7 @@ chip :: proc(ctx: ^Context, id: string, label: string, opts: Chip_Opts = {}) -> 
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr
@@ -113,6 +116,8 @@ measure_chip :: proc(ctx: ^Context, n: ^Node) -> Error {
 // ---- segmented ----
 
 Segmented_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -136,6 +141,7 @@ segmented :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts
 		return 0, false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	if len(labels) == 0 {
 		verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 		if verr != nil {
@@ -232,6 +238,8 @@ segm_at_x :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 // ---- select button ----
 
 Select_Button_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -254,6 +262,7 @@ select_button :: proc(ctx: ^Context, id: string, value: string, opts: Select_But
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr
@@ -289,6 +298,8 @@ measure_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 // ---- nav row ----
 
 Nav_Row_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	icon_ref:   Icon_Ref, // app/built-in override; wins over the icon argument
 	count:      i32,
 	show_count: bool,
@@ -311,6 +322,7 @@ nav_row :: proc(ctx: ^Context, id: string, label: string, icon: canvas.Icon, sel
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr
@@ -361,6 +373,8 @@ measure_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 // ---- toggle switch ----
 
 Toggle_Switch_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -379,6 +393,7 @@ toggle_switch :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: 
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr

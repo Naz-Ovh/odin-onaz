@@ -36,6 +36,8 @@ Loading_Kind :: enum {
 // to the right of the animation when non-empty. phase is
 // supplied per frame to spinner() and wraps cleanly.
 Spinner_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	kind:   Loading_Kind,
 	size:   i32,
 	label:  string,
@@ -51,6 +53,8 @@ Spinner_Opts :: struct {
 // placeholder; browse_label defaults to "Browse"; folder marks
 // a directory picker (stored, informational).
 File_Picker_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	placeholder:  string,
 	accept:       string,
 	browse_label: string,
@@ -183,6 +187,7 @@ spinner :: proc(ctx: ^Context, id: string, phase: f32, opts: Spinner_Opts = {}) 
 		return err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, opts.label, "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -392,6 +397,7 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 		return {}, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, selected_path, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return {}, verr

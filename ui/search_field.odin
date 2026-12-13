@@ -9,6 +9,9 @@ package ui
 import "onaz:gfx/canvas"
 
 Search_Field_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
+	required: bool,
 	placeholder: string,
 	hint:        string, // trailing chip while empty; "" = none
 	password:    bool,
@@ -44,6 +47,7 @@ search_field :: proc(ctx: ^Context, id: string, value: string, opts: Search_Fiel
 		return {}, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
 	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return {}, verr

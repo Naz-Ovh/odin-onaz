@@ -9,6 +9,8 @@ import "core:math"
 import "onaz:gfx/canvas"
 
 Toggle_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -18,6 +20,8 @@ Toggle_Opts :: struct {
 }
 
 Radio_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -27,6 +31,8 @@ Radio_Opts :: struct {
 }
 
 Slider_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	min_val:  f32,
 	max_val:  f32,
 	step:     f32,
@@ -38,6 +44,8 @@ Slider_Opts :: struct {
 }
 
 Separator_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	vertical: bool,
 	hidden:   bool,
 	grow:     i32,
@@ -45,6 +53,8 @@ Separator_Opts :: struct {
 }
 
 Spacer_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	size:   i32,
 	hidden: bool,
 	grow:   i32,
@@ -142,6 +152,7 @@ toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_
 		return false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return false, verr
@@ -174,6 +185,7 @@ radio :: proc(ctx: ^Context, id: string, label: string, selected: bool, opts: Ra
 		return selected, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return selected, verr
@@ -204,6 +216,7 @@ slider :: proc(ctx: ^Context, id: string, value: f32, opts: Slider_Opts = {}) ->
 		return value, false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return value, false, verr
@@ -233,6 +246,7 @@ separator :: proc(ctx: ^Context, id: string, opts: Separator_Opts = {}) -> Error
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -254,6 +268,7 @@ spacer :: proc(ctx: ^Context, id: string, opts: Spacer_Opts = {}) -> Error {
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr

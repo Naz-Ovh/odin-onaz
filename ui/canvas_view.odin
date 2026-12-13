@@ -58,6 +58,8 @@ Canvas_Event_Fn :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_
 // node as its user pointer, so size_of(Node) does not grow);
 // nil user paints and delivers nothing.
 Canvas_View_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	user:      rawptr,
 	width:     i32,
 	height:    i32,
@@ -90,6 +92,7 @@ canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> E
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr

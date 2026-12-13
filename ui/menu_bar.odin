@@ -12,6 +12,8 @@ package ui
 import "onaz:gfx/canvas"
 
 Menu_Bar_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -200,6 +202,7 @@ menu_bar :: proc(ctx: ^Context, id: string, titles: []string, opts: Menu_Bar_Opt
 		return -1, false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	if len(titles) == 0 {
 		verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 		if verr != nil {

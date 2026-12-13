@@ -11,6 +11,8 @@ import "onaz:gfx/canvas"
 // (.Stretch acts as .Start). Unwrapped labels keep the exact
 // one-line behaviour.
 Label_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled:   bool,
 	hidden:     bool,
 	name:       string,
@@ -29,6 +31,8 @@ LABEL_WRAP_ON :: 1
 LABEL_ELLIPSIS :: 2
 
 Button_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	kind:          Button_Kind,
 	rounding:      Button_Rounding,
 	corners:       canvas.Corner_Radii, // logical px; used when rounding == .Custom
@@ -50,6 +54,8 @@ Button_Opts :: struct {
 }
 
 Checkbox_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	indeterminate: bool,
 	disabled: bool,
 	hidden:   bool,
@@ -60,6 +66,8 @@ Checkbox_Opts :: struct {
 }
 
 Progress_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	indeterminate: bool,
 	phase:       f32,
 	disabled: bool,
@@ -71,6 +79,9 @@ Progress_Opts :: struct {
 }
 
 Text_Field_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
+	required: bool,
 	password:   bool,
 	read_only:  bool,
 	invalid:    bool,
@@ -85,6 +96,8 @@ Text_Field_Opts :: struct {
 
 // Container_Opts: gap/pad of -1 (or any negative) mean theme defaults.
 Container_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	gap:     i32,
 	pad:     i32,
 	min_width: i32, // logical pixels including padding, zero for content width
@@ -95,6 +108,8 @@ Container_Opts :: struct {
 }
 
 Scroll_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	hidden:  bool,
 	grow:    i32,
 	align:   Align,
@@ -136,6 +151,7 @@ label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> 
 		return err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -192,6 +208,7 @@ button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}
 		return {}, err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return {}, verr
@@ -307,6 +324,7 @@ checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := C
 		return value, err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, text, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return value, verr
@@ -335,6 +353,7 @@ progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) 
 		return err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -369,6 +388,7 @@ text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_
 		return {}, err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
 	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return {}, verr
@@ -454,6 +474,7 @@ column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
 	if err != nil {
 		return err
 	}
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_container(ctx, &ctx.nodes[idx], opts)
 	return push_container(ctx, idx)
 }
@@ -465,6 +486,7 @@ row :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
 	if err != nil {
 		return err
 	}
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_container(ctx, &ctx.nodes[idx], opts)
 	return push_container(ctx, idx)
 }
@@ -477,6 +499,7 @@ scroll_area :: proc(ctx: ^Context, id: string, opts := Scroll_Opts{}) -> Error {
 		return err
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	n.s_visible = !opts.hidden
 	n.s_grow = opts.grow
 	n.s_align = opts.align

@@ -10,6 +10,8 @@ import "onaz:gfx/canvas"
 // Center_Opts for center. pad below zero clamps to 0 (unlike the
 // theme-default containers, an explicit zero pad means flush).
 Center_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	pad:    i32,
 	hidden: bool,
 	grow:   i32,
@@ -18,6 +20,8 @@ Center_Opts :: struct {
 
 // Stack_Opts for stack. pad below zero clamps to 0.
 Stack_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	pad:    i32,
 	hidden: bool,
 	grow:   i32,
@@ -47,6 +51,7 @@ center :: proc(ctx: ^Context, id: string, opts: Center_Opts = {}) -> Error {
 	if rerr != nil {
 		return rerr
 	}
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_center_stack(ctx, &ctx.nodes[idx], opts.pad, opts.hidden, opts.grow, opts.align)
 	return push_container(ctx, idx)
 }
@@ -60,6 +65,7 @@ stack :: proc(ctx: ^Context, id: string, opts: Stack_Opts = {}) -> Error {
 	if rerr != nil {
 		return rerr
 	}
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_center_stack(ctx, &ctx.nodes[idx], opts.pad, opts.hidden, opts.grow, opts.align)
 	return push_container(ctx, idx)
 }

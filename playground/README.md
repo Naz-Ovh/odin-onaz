@@ -139,6 +139,11 @@ fonts) and writes P6 PPM, or 24-bit BMP when the path ends in
 `.bmp`. The caller owns the path; parent directories are not
 created. Same input, same bytes: suitable for diffing renders.
 
+`--a11y` additionally dumps the accessibility tree (U10) of
+that frame to stdout (role/name/bounds/states per node, live in
+the window session via `inspector.a11y_dump`); enabling it never
+changes the rendered bytes.
+
 ## Build / check / test
 
 ~~~text

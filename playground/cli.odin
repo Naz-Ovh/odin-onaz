@@ -33,6 +33,7 @@ Options :: struct {
 	snapshot_path: string,
 	want_snapshot: bool,
 	dark:          bool,
+	a11y:          bool,
 	help:          bool,
 	list:          bool,
 }
@@ -66,6 +67,8 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			opts.list = true
 		case arg == "--dark":
 			opts.dark = true
+		case arg == "--a11y":
+			opts.a11y = true
 		case arg == "--resizable" || arg == "--fixed-size":
 			if size_set {
 				return {}, .Duplicate_Size_Mode, arg
@@ -171,6 +174,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  --fixed-size       request a fixed 800 x 600 window\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
 	"  --dark             start in the dark theme (snapshots render dark)\n" +
+	"  --a11y             snapshot mode: also dump the accessibility tree to stdout\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +
 	"  --list             list component names and exit\n"

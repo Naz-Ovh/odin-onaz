@@ -8,6 +8,8 @@ package ui
 import "onaz:gfx/canvas"
 
 Tabs_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -16,6 +18,8 @@ Tabs_Opts :: struct {
 }
 
 Split_Pane_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	vertical:   bool,
 	min_first:  i32,
 	min_second: i32,
@@ -25,6 +29,8 @@ Split_Pane_Opts :: struct {
 }
 
 Icon_Button_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	icon_ref: Icon_Ref, // app/built-in override; wins over the icon argument
 	kind:     Button_Kind,
 	rounding: Button_Rounding,
@@ -188,6 +194,7 @@ tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tab
 		return 0, false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	if len(labels) == 0 {
 		verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 		if verr != nil {
@@ -398,6 +405,7 @@ split_pane :: proc(ctx: ^Context, id: string, ratio: f32, opts: Split_Pane_Opts 
 		return split_clamp_ratio(ratio), false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return split_clamp_ratio(ratio), false, verr

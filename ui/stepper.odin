@@ -9,6 +9,8 @@ package ui
 import "onaz:gfx/canvas"
 
 Stepper_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	min_val:  i32,
 	max_val:  i32,
 	step:     i32, // <= 0 means 1
@@ -61,6 +63,7 @@ stepper :: proc(ctx: ^Context, id: string, value: i32, opts: Stepper_Opts = {}) 
 		return value, false, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return value, false, verr

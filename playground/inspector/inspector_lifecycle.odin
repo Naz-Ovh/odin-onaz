@@ -24,6 +24,20 @@ init :: proc(s: ^State, text: ui.Text_Iface, component: string) -> bool {
 // settled look init and the snapshot path render). The
 // slices must outlive the State.
 init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry) -> bool {
+	return init_full(s, text, component, measure_cache, para_cache, anims, false, nil, nil, nil, nil)
+}
+
+// init_with_a11y is init_with_caches plus the accessibility
+// snapshot pools (U10, a11y_panel.odin): caller storage for
+// the current/previous snapshots, the change list and the
+// override side table. The pools must outlive the State.
+// Enabling never changes painting: the window and snapshot
+// paths render byte-identically (see playground README).
+init_with_a11y :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry, a11y_nodes: []ui.A11y_Node, a11y_prev: []ui.A11y_Node, a11y_changes: []ui.A11y_Change, a11y_overrides: []ui.A11y_Override) -> bool {
+	return init_full(s, text, component, measure_cache, para_cache, anims, true, a11y_nodes, a11y_prev, a11y_changes, a11y_overrides)
+}
+
+init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry, a11y_enabled: bool, a11y_nodes: []ui.A11y_Node, a11y_prev: []ui.A11y_Node, a11y_changes: []ui.A11y_Change, a11y_overrides: []ui.A11y_Override) -> bool {
 	if s == nil {
 		return false
 	}
@@ -46,6 +60,11 @@ init_with_caches :: proc(s: ^State, text: ui.Text_Iface, component: string, meas
 	cfg.shortcuts = s.shortcuts[:]
 	cfg.undo_snaps = s.snaps[:]
 	cfg.anims = anims
+	cfg.a11y_enabled = a11y_enabled
+	cfg.a11y_nodes = a11y_nodes
+	cfg.a11y_prev = a11y_prev
+	cfg.a11y_changes = a11y_changes
+	cfg.a11y_overrides = a11y_overrides
 	s.snap_bufs = &insp_snap_bufs
 	s.w2_img_pixels = &insp_w2_pixels
 	ui.bitset_sel_init(&s.list_sel, s.list_bits[:], 10000)

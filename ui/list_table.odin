@@ -17,6 +17,8 @@ List_Row_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 
 // List_Opts: row_height is logical px (<= 0 defaults to 24).
 List_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	row_height: i32,
 	selection: Selection_Iface,
 	disabled:   bool,
@@ -68,6 +70,8 @@ Table_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string
 // Table_Opts: row_height <= 0 defaults to 24 logical px;
 // sort_col < 0 means unsorted.
 Table_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	rich_cell:  Table_Rich_Cell_Fn, // UIM M1; nil keeps text cells
 	row_height: i32,
 	selection: Selection_Iface,
@@ -227,6 +231,7 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 		return {}, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
 	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, -1, 0); verr != nil {
@@ -271,6 +276,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 		return {}, rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
 	count := lt_cols_count(columns)

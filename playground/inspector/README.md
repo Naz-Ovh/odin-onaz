@@ -215,3 +215,13 @@ UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (
   tiles, two-line names, progress cells). Sidebar stays at the
   first forty components; snapshots of those pages are
   unchanged.
+
+## Accessibility dev panel (U10)
+
+`init_with_a11y` binds the a11y snapshot pools alongside the
+caches/animation pool (the window session always does), and
+`a11y_dump(s, buf)` formats the current page's accessibility
+tree (role, name, description, bounds, states per node,
+indented by depth) into a caller buffer for bridge
+development. The snapshot path enables it only with `--a11y`;
+rendering is byte-identical either way.

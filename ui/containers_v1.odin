@@ -8,6 +8,8 @@ package ui
 import "onaz:gfx/canvas"
 
 Container_Box_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	horizontal: bool,
 	gap:        i32,
 	pad:        i32,
@@ -23,6 +25,8 @@ Container_Box_Opts :: struct {
 }
 
 Card_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	title:     string,
 	gap:       i32,
 	pad:       i32,
@@ -36,6 +40,8 @@ Card_Opts :: struct {
 }
 
 Group_Box_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	gap:       i32,
 	pad:       i32,
 	min_width: i32,
@@ -45,6 +51,8 @@ Group_Box_Opts :: struct {
 }
 
 Grid_Opts :: struct {
+	a11y_name: string,
+	a11y_description: string,
 	cols:   i32,
 	gap_x:  i32,
 	gap_y:  i32,
@@ -89,6 +97,7 @@ container :: proc(ctx: ^Context, id: string, opts: Container_Box_Opts = {}) -> E
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	vertical := !opts.horizontal
 	if vertical != n.c_vertical || opts.bg != n.c_bg || opts.bordered != n.c_bordered ||
 	   opts.rounding != n.c_rounding || opts.corners != n.c_corners ||
@@ -121,6 +130,7 @@ card :: proc(ctx: ^Context, id: string, opts: Card_Opts = {}) -> Error {
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, opts.title, "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -148,6 +158,7 @@ group_box :: proc(ctx: ^Context, id: string, title: string, opts: Group_Box_Opts
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	verr := set_props(ctx, n, title, "", false, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return verr
@@ -173,6 +184,7 @@ grid :: proc(ctx: ^Context, id: string, opts: Grid_Opts = {}) -> Error {
 		return rerr
 	}
 	n := &ctx.nodes[idx]
+	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	cols := grid_cols_of(opts.cols)
 	if cols != n.c_cols || opts.gap_x != n.c_gap_x || opts.gap_y != n.c_gap_y ||
 	   opts.pad != n.c_pad || !opts.hidden != n.c_visible {

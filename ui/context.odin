@@ -213,6 +213,20 @@ Config :: struct {
 	// a pool. Hosts tick the clock with context_tick.
 	anims:          []Anim_Entry,
 	reduced_motion: bool,
+	// Accessibility snapshot storage (a11y.odin): caller-owned
+	// pools, like anims. a11y_enabled opts in (default off: zero
+	// cost, no work per frame). When enabled, a11y_nodes and
+	// a11y_prev must be non-empty (current + previous snapshot
+	// for the per-frame change list); a11y_changes holds the
+	// latest diff (may be empty: overflow is reported) and
+	// a11y_overrides the per-widget name/description/required
+	// side table (may be empty: overrides are then ignored).
+	// Borrowed, never grown or freed by the core.
+	a11y_enabled:   bool,
+	a11y_nodes:     []A11y_Node,
+	a11y_prev:      []A11y_Node,
+	a11y_changes:   []A11y_Change,
+	a11y_overrides: []A11y_Override,
 }
 
 MAX_DEPTH :: 128
@@ -329,6 +343,20 @@ Context :: struct {
 	reduced_motion:  bool,
 	anim_clock_set:  bool,
 	anim_now_ms:     u64,
+	// Accessibility snapshot state (a11y.odin): bindings plus
+	// the live counts. All zero/inert while a11y_enabled is
+	// false, which is the default for every existing host.
+	a11y_enabled:    bool,
+	a11y_nodes:      []A11y_Node,
+	a11y_prev:       []A11y_Node,
+	a11y_changes:    []A11y_Change,
+	a11y_overrides:  []A11y_Override,
+	a11y_n:          int,
+	a11y_prev_n:     int,
+	a11y_change_n:   int,
+	a11y_overflow:   bool,
+	a11y_focused:    A11y_Id,
+	a11y_prev_focus: A11y_Id,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -449,6 +477,9 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	   cfg.text.measure == nil || cfg.text.draw == nil || cfg.text.metrics == nil {
 		return Ui_Error.Bad_Config
 	}
+	if cfg.a11y_enabled && (len(cfg.a11y_nodes) == 0 || len(cfg.a11y_prev) == 0) {
+		return Ui_Error.Bad_Config
+	}
 	ctx.nodes = cfg.nodes
 	ctx.strings_a = cfg.strings_a
 	ctx.strings_b = cfg.strings_b
@@ -471,6 +502,20 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.anims = cfg.anims
 	ctx.reduced_motion = cfg.reduced_motion
 	for &e in ctx.anims {
+		e = {}
+	}
+	ctx.a11y_enabled = cfg.a11y_enabled
+	ctx.a11y_nodes = cfg.a11y_nodes
+	ctx.a11y_prev = cfg.a11y_prev
+	ctx.a11y_changes = cfg.a11y_changes
+	ctx.a11y_overrides = cfg.a11y_overrides
+	for &e in ctx.a11y_nodes {
+		e = {}
+	}
+	for &e in ctx.a11y_prev {
+		e = {}
+	}
+	for &e in ctx.a11y_overrides {
 		e = {}
 	}
 	init_slab(ctx)
@@ -497,6 +542,11 @@ context_reset :: proc(ctx: ^Context) {
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	anims := ctx.anims
 	anim_reduced := ctx.reduced_motion
+	a11y_on := ctx.a11y_enabled
+	a11y_nodes_pool := ctx.a11y_nodes
+	a11y_prev_pool := ctx.a11y_prev
+	a11y_changes_pool := ctx.a11y_changes
+	a11y_overrides_pool := ctx.a11y_overrides
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
@@ -510,6 +560,20 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.anims = anims
 	ctx.reduced_motion = anim_reduced
 	for &e in ctx.anims {
+		e = {}
+	}
+	ctx.a11y_enabled = a11y_on
+	ctx.a11y_nodes = a11y_nodes_pool
+	ctx.a11y_prev = a11y_prev_pool
+	ctx.a11y_changes = a11y_changes_pool
+	ctx.a11y_overrides = a11y_overrides_pool
+	for &e in ctx.a11y_nodes {
+		e = {}
+	}
+	for &e in ctx.a11y_prev {
+		e = {}
+	}
+	for &e in ctx.a11y_overrides {
 		e = {}
 	}
 	ctx.half_a = true

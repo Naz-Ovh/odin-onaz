@@ -325,6 +325,71 @@ single-frame snapshot renders are byte-identical to the
 settled look. `context_set_reduced_motion` flips the flag at
 runtime (snaps in-flight transitions and damages all).
 
+## Accessibility (U10)
+
+Opt-in snapshot for OS bridges (M3: UI Automation /
+AT-SPI / NSAccessibility). Off by default with zero cost:
+bind caller pools and set `Config.a11y_enabled = true`
+(`a11y_nodes` + `a11y_prev` required, `a11y_changes` and
+`a11y_overrides` sized like the PF2/U12 side pools) or
+accessibility is inert. After every committed frame the
+core rebuilds `a11y_snapshot(ctx) -> []A11y_Node` in
+preorder: stable `A11y_Id` (slab index+generation, valid
+exactly while the widget lives), parent id + `child_count`,
+`role` (window, group, button, checkbox, switch, radio,
+text field/area, label, list, table + column headers,
+tab list/tab, menu/menu item, slider, spin button,
+progress bar, combo box, scroll area, image, separator;
+`a11y_role_name` gives the bridge spelling), accessible
+`name`/`description`, `value_text` or numeric
+`value_num` with `min_val`/`max_val`/`step_val`, state bits
+(focused, focusable, disabled, checked/mixed, selected,
+expanded, pressed, read-only, required, invalid, modal,
+hidden, indeterminate), action bits and device-px
+`bounds`. `a11y_change_list(ctx)` returns the frame diff
+(added/changed in preorder, then removed, plus
+`focus_changed`/`prev_focus`/`focus`) so bridges raise
+events without re-diffing. Pool overflow truncates and
+sets `A11y_Changes.overflow`. Strings borrow the
+committed half (valid until the next `frame_begin`).
+`size_of(Node)` stays 1088: names/values compute from
+committed fields; overrides live in the side table.
+
+Names: explicit `opts.name` wins, then the widget label,
+then kind fallbacks (placeholder for fields, tooltip for
+icon buttons, alt for images, title for cards), then the
+widget id for focusable kinds. `opts.a11y_name` /
+`opts.a11y_description` (every widget opts struct) override
+both via the side table, staged and committed like every
+other prop (rolled-back frames keep the old override);
+`opts.required` exists on text field/area/search and
+reports the Required state. Password fields never expose
+a text value. Composite widgets emit synthetic child
+entries (tabs/segmented segments, menu bar titles, table
+column headers) with segment bounds and Selected/Expanded
+states; virtualized list/table rows and cells are not
+materialized (their callbacks stay paint-time) — the
+list/table node carries the selection index instead.
+
+Actions: `a11y_invoke(ctx, id, action, text_value,
+num_value) -> (bool, Error)` between frames. Press/Toggle
+stage the same pending activation a click or Enter/Space
+dispatches (button/checkbox/toggle/radio/chip/select/nav/
+file picker/list activation/tab select/menu open/header
+sort/canvas-view click), Set_Value stages slider/stepper/
+split/list/table/tab pendings or replaces text through
+the real edit path, Expand toggles the menu bar, Focus
+and Scroll_Into_View act at once via `set_focus`/
+`reveal_focus`. Unavailable actions return `(false, nil)`;
+stale ids `(false, Bad_Handle)`. Sibling packages mirror
+this: `onaz:ui/overlay` `a11y_snapshot`/`a11y_invoke`
+(menu/dialog panel + rows, invoked as a synthesized
+click returning `input`'s Result) and `onaz:ui/dialog`
+likewise (panel + close/footer buttons, reserved id tags
+1/2 via `ui.a11y_reserved_id` so bridges can merge trees).
+Core `Link`/`Dialog`/`Tooltip` roles are reserved for
+bridges; no core widget kind maps to them yet.
+
 ## Cursor
 
 `cursor_kind(&ctx) -> Cursor_Kind` (`Default` / `Pointer` / `Text` /
