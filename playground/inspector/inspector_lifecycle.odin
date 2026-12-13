@@ -100,6 +100,16 @@ set_dark :: proc(s: ^State, dark: bool) {
 	s.pending_theme_damage = true
 }
 
+// set_scale sets the frame scale in permille (1000 = 100%)
+// for subsequent draws; the snapshot --scale route uses it.
+// 0 leaves the default scale in draw. Safe uninitialised.
+set_scale :: proc(s: ^State, permille: i32) {
+	if s == nil || !s.initialized {
+		return
+	}
+	s.scale_permille = permille
+}
+
 // input forwards one host event to the ui core. It returns true on
 // success, including events the core did not consume (hover moves,
 // keys with no focus target). It returns false for an uninitialised
@@ -250,7 +260,16 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	toast_changed := update_toast_before_frame(s)
 	w3_changed := wave3_before_frame(s)
 	_ = ui.context_tick(&s.ctx, tooltip_now_ms(s))
-	if err := ui.frame_begin(&s.ctx, c, c.width, c.height, 1000); err != nil {
+	permille := s.scale_permille
+	if permille <= 0 {
+		permille = 1000
+	}
+	// The canvas is device pixels; frame_begin takes the
+	// logical viewport (device size unscaled back). Identity
+	// at the default 1000 permille.
+	vw := c.width * 1000 / permille
+	vh := c.height * 1000 / permille
+	if err := ui.frame_begin(&s.ctx, c, vw, vh, permille); err != nil {
 		return false, false
 	}
 	s.applied_cfg = desired_cfg

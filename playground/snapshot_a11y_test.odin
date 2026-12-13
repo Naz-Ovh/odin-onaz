@@ -75,16 +75,16 @@ test_a11y_snapshot_pages_render :: proc(t: ^testing.T) {
 	iface := snap_test_iface()
 	for name in SNAP_TEST_PAGES {
 		opts := snap_test_opts(name, true)
-		pixels, dump, ok := snapshot_render(opts, iface)
+		pixels, dump, snap_w, snap_h, ok := snapshot_render(opts, iface)
 		testing.expectf(t, ok, "a11y snapshot render for %q", name)
 		if !ok {
 			continue
 		}
-		testing.expectf(t, len(pixels) == WINDOW_WIDTH * WINDOW_HEIGHT, "%q: full pixel buffer", name)
+		testing.expectf(t, len(pixels) == int(snap_w) * int(snap_h), "%q: full pixel buffer", name)
 		testing.expectf(t, len(dump) > 0, "%q: a11y tree dump is not empty", name)
 		testing.expectf(t, snap_test_any_pixel(pixels), "%q: frame painted", name)
-		testing.expectf(t, snapshot_bounds(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH), "%q: buffer shape", name)
-		data, eok := encode_snapshot(opts.snapshot_path, pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
+		testing.expectf(t, snapshot_bounds(pixels, snap_w, snap_h, snap_w), "%q: buffer shape", name)
+		data, eok := encode_snapshot(opts.snapshot_path, pixels, snap_w, snap_h, snap_w)
 		testing.expectf(t, eok, "%q: snapshot encodes", name)
 		delete(data)
 		delete(pixels)
@@ -98,8 +98,8 @@ test_a11y_snapshot_pages_render :: proc(t: ^testing.T) {
 @(test)
 test_a11y_snapshot_paints_identically :: proc(t: ^testing.T) {
 	iface := snap_test_iface()
-	a_pixels, a_dump, a_ok := snapshot_render(snap_test_opts("table", true), iface)
-	p_pixels, p_dump, p_ok := snapshot_render(snap_test_opts("table", false), iface)
+	a_pixels, a_dump, _, _, a_ok := snapshot_render(snap_test_opts("table", true), iface)
+	p_pixels, p_dump, _, _, p_ok := snapshot_render(snap_test_opts("table", false), iface)
 	testing.expect(t, a_ok && p_ok, "both paths render")
 	if a_ok && p_ok {
 		testing.expect(t, len(a_dump) > 0 && len(p_dump) == 0, "only the a11y path dumps a tree")

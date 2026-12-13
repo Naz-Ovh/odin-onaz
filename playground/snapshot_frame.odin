@@ -62,14 +62,15 @@ a11y_pools_destroy :: proc(p: ^A11y_Pools) {
 }
 
 // snapshot_render renders exactly one headless inspector frame for
-// opts into a fresh WINDOW_WIDTH x WINDOW_HEIGHT pixel buffer, and
+// opts into a fresh device pixel buffer (WINDOW_WIDTH x
+// WINDOW_HEIGHT logical, scaled by opts.scale_permille), and
 // when opts.a11y is set also builds the accessibility tree dump text.
 // The a11y pools and the inspector State both live for the whole
 // call; the pools are released before it returns, never while the
 // context still points at them. text must be a loaded iface. On ok
 // the caller owns pixels and dump (empty when a11y is off).
 @(require_results)
-snapshot_render :: proc(opts: Options, text: ui.Text_Iface) -> (pixels: []u32, dump: [dynamic]u8, ok: bool) {
+snapshot_render :: proc(opts: Options, text: ui.Text_Iface) -> (pixels: []u32, dump: [dynamic]u8, width: i32, height: i32, ok: bool) {
 	pools := a11y_pools_make(opts.a11y)
 	defer a11y_pools_destroy(&pools)
 
@@ -81,16 +82,23 @@ snapshot_render :: proc(opts: Options, text: ui.Text_Iface) -> (pixels: []u32, d
 		inited = inspector.init(&state, text, opts.component)
 	}
 	if !inited {
-		return nil, nil, false
+		return nil, nil, 0, 0, false
 	}
 
-	pixels = make([]u32, WINDOW_WIDTH * WINDOW_HEIGHT, context.allocator)
+	permille := opts.scale_permille
+	if permille <= 0 {
+		permille = 1000
+	}
+	width = i32((i64(WINDOW_WIDTH) * i64(permille) + 500) / 1000)
+	height = i32((i64(WINDOW_HEIGHT) * i64(permille) + 500) / 1000)
+	pixels = make([]u32, width * height, context.allocator)
 	inspector.set_dark(&state, opts.dark)
+	inspector.set_scale(&state, opts.scale_permille)
 	inspector.configure_window(&state, opts.window.titlebar == .Custom, opts.window.resizable, false)
-	surface := canvas.canvas_make(pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH)
+	surface := canvas.canvas_make(pixels, width, height, width)
 	if _, dok := inspector.draw(&state, surface); !dok {
 		delete(pixels)
-		return nil, nil, false
+		return nil, nil, 0, 0, false
 	}
 	// The snapshot buffer itself was presented by writing it out.
 	inspector.ack(&state, true)

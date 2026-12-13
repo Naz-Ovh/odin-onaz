@@ -113,7 +113,17 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 			col = n.c_style.ink
 		}
 		base := baseline_for(ctx, seg, style)
-		if err := draw_text(ctx, seg.x + seg_pad, base, tabs_label_at(n.c_text, i), style, col, max(0, seg.w - 2 * seg_pad)); err != nil && var_err == nil {
+		tx := seg.x + seg_pad
+		ref := tab_icon_at(n.c_ph, i)
+		slot := icon_slot_w(ctx, ref, TAB_ICON_SIZE)
+		if slot > 0 {
+			icon_size := scale_px(ctx, TAB_ICON_SIZE)
+			iy := seg.y + max(0, (seg.h - icon_size) / 2)
+			draw_icon_ref(c, ref, tx, iy, icon_size, col)
+			tx += slot
+		}
+		avail := max(0, seg.x + seg.w - seg_pad - tx)
+		if err := draw_text(ctx, tx, base, tabs_label_at(n.c_text, i), style, col, avail); err != nil && var_err == nil {
 			var_err = err
 		}
 	}

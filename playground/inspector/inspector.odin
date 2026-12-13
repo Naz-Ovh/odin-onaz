@@ -253,6 +253,7 @@ State :: struct {
 
 	comp: Component,
 	dark: bool,
+	scale_permille: i32, // frame scale for draw (0 = 1000); snapshot --scale
 	// Latched by a committed Close click; see should_close.
 	close_requested: bool,
 	// Window chrome configuration: desired (configure_window)

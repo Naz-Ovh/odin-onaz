@@ -198,3 +198,17 @@ test_wave3_components :: proc(t: ^testing.T) {
 	comp2, ok2 := inspector.component_from_name("color-picker")
 	testing.expect(t, ok2 && comp2 == .Color_Picker, "color-picker maps to Color_Picker")
 }
+@(test)
+test_snapshot_scale_flag :: proc(t: ^testing.T) {
+	testing.expect(t, strings.contains(HELP_TEXT, "--scale"), "help lists --scale")
+	opts, err, _ := parse_args([]string{"refresh", "--snapshot=/tmp/shot.ppm", "--scale", "120"})
+	testing.expect(t, err == .None && opts.scale_permille == 1200, "scale percent parses to permille")
+	eq_opts, eerr, _ := parse_args([]string{"--dark", "--scale=100"})
+	testing.expect(t, eerr == .None && eq_opts.scale_permille == 1000, "scale= form parses")
+	_, berr, _ := parse_args([]string{"--scale", "12x"})
+	testing.expect(t, berr == .Invalid_Scale, "non-digit scale rejected")
+	_, rerr, _ := parse_args([]string{"--scale", "10"})
+	testing.expect(t, rerr == .Invalid_Scale, "out-of-range scale rejected")
+	_, derr, _ := parse_args([]string{"--scale=110", "--scale=120"})
+	testing.expect(t, derr == .Duplicate_Scale, "scale given twice rejected")
+}

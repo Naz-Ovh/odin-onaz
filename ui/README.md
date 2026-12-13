@@ -104,6 +104,17 @@ inside its cell). `tabs(labels, active, opts)` returns
 wins over the passed value until a commit consumes it (like
 `slider`), empty `labels` safely return `0, false, nil`, and
 Left/Right (wrapping), Home/End switch tabs while focused.
+ONZTABS: `Tabs_Opts.icons` takes a per-item `[]Icon_Ref`
+parallel to `labels` (the same refs buttons/menus use; a
+short slice leaves the rest label-only, nil is label-only
+everywhere) and `Tabs_Opts.tab_style` picks the chrome:
+`.Default` (the shipped look), `.Underline_Bottom` or
+`.Underline_Top` (2px accent bar on that edge, active label
+in strong/bold text, inactive labels muted, hover tint, the
+generic focus ring around the strip). Icons are packed into
+the kind-scoped placeholder slot like the labels, so
+`size_of(Node)` stays 1088; segment geometry, hit-testing
+and a11y bounds include the icon slots automatically.
 `split_pane(ratio, opts)` returns `(new_ratio, changed)` the
 same way: it lays out the first two visible children around a
 6px draggable divider (1px hairline paint), clamped by
@@ -151,7 +162,10 @@ segment one third of the track slides across) and
 `thickness` (bar thickness in logical px; `<= 0` is the
 shipped 4px). `segmented` accepts `active = -1` for no
 segment active (custom values matching no preset); clicking
-a segment activates it. `button`/`icon_button` primary ink
+a segment activates it. ONZTABS: `Segmented_Opts.icons`
+takes the same per-item `[]Icon_Ref` as tabs (nil/short =
+label-only segments); the icon slot widths into measure,
+paint, hit-testing and a11y bounds like tabs. `button`/`icon_button` primary ink
 is the theme `accent_text` while it meets WCAG AA (4.5:1)
 on the rest accent, else the best-contrast candidate
 (white/black/`accent_ink`/`accent_stroke`), and

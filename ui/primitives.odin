@@ -124,6 +124,7 @@ Segmented_Opts :: struct {
 	grow:     i32,
 	align:    Align,
 	style:    Style,
+	icons:    []Icon_Ref, // per item, parallel to labels; a short slice leaves the rest label-only, nil = label-only everywhere
 }
 
 SEGM_TRACK_PAD :: 2
@@ -149,16 +150,25 @@ segmented :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts
 		}
 		set_node_style(ctx, n, opts.style)
 		n.s_cols, n.s_active, n.s_pad, n.s_gap = 0, 0, -1, -1
+		n.s_ph = ""
 		return 0, false, nil
 	}
 	packed, perr := tabs_pack_labels(ctx, labels)
 	if perr != nil {
 		return 0, false, perr
 	}
+	icon_packed, ierr := tabs_pack_icons(ctx, opts.icons)
+	if ierr != nil {
+		return 0, false, ierr
+	}
 	verr := set_props(ctx, n, packed, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return 0, false, verr
 	}
+	if icon_packed != n.c_ph {
+		n.prop_changed = true
+	}
+	n.s_ph = icon_packed
 	set_node_style(ctx, n, opts.style)
 	if len(opts.name) == 0 {
 		n.s_name = ""
@@ -186,18 +196,20 @@ segmented :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts
 	return int(eff), changed, nil
 }
 
-segm_seg_w_staged :: proc(ctx: ^Context, n: ^Node, label: string, is_active: bool = false) -> i32 {
+segm_seg_w_staged :: proc(ctx: ^Context, n: ^Node, label: string, idx: i32, is_active: bool = false) -> i32 {
 	style := staged_style(ctx, n, is_active)
 	tw, _ := measure_w_cached(ctx, label, style)
 	p := scale_px(ctx, SEGM_SEG_PAD_X)
-	return max(0, sat_add(max(0, tw), sat_add(p, p)))
+	w := sat_add(max(0, tw), sat_add(p, p))
+	w = sat_add(w, icon_slot_w(ctx, tab_icon_at(n.s_ph, idx), TAB_ICON_SIZE))
+	return max(0, w)
 }
 
 measure_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 	total := sat_add(scale_px(ctx, SEGM_TRACK_PAD), scale_px(ctx, SEGM_TRACK_PAD))
 	count := max(0, n.s_cols)
 	for i: i32 = 0; i < count; i += 1 {
-		total = sat_add(total, segm_seg_w_staged(ctx, n, tabs_label_at(n.s_text, i), i == n.s_active))
+		total = sat_add(total, segm_seg_w_staged(ctx, n, tabs_label_at(n.s_text, i), i, i == n.s_active))
 		if i > 0 {
 			total = sat_add(total, scale_px(ctx, SEGM_GAP))
 		}
@@ -218,10 +230,12 @@ segm_seg_rect :: proc(ctx: ^Context, n: ^Node, idx: i32) -> (canvas.Rect, bool) 
 	active := n.c_active // -1 = none active; never clamps to 0
 	for i: i32 = 0; i < idx; i += 1 {
 		tw, _ := measure_w_cached(ctx, tabs_label_at(n.c_text, i), committed_style(ctx, n, i == active))
-		x = sat_add(x, sat_add(sat_add(max(0, tw), sat_add(p, p)), scale_px(ctx, SEGM_GAP)))
+		sw := sat_add(sat_add(max(0, tw), sat_add(p, p)), icon_slot_w(ctx, tab_icon_at(n.c_ph, i), TAB_ICON_SIZE))
+		x = sat_add(x, sat_add(sw, scale_px(ctx, SEGM_GAP)))
 	}
 	tw, _ := measure_w_cached(ctx, tabs_label_at(n.c_text, idx), committed_style(ctx, n, idx == active))
-	w := max(0, sat_add(max(0, tw), sat_add(p, p)))
+	w := sat_add(max(0, tw), sat_add(p, p))
+	w = max(0, sat_add(w, icon_slot_w(ctx, tab_icon_at(n.c_ph, idx), TAB_ICON_SIZE)))
 	inset := scale_px(ctx, SEGM_TRACK_PAD)
 	return {x, sat_add(n.c_rect.y, inset), w, max(0, n.c_rect.h - 2 * inset)}, true
 }

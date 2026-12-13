@@ -102,8 +102,11 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 	return draw_text(ctx, rect.x + pad, base, n.c_text, style, ctx.theme.muted, max(0, rect.w - 2 * pad))
 }
 
-// paint_tabs draws segment hover fills, segment labels and the
-// 2px accent indicator under the active segment.
+// paint_tabs draws segment hover fills, optional per-item
+// icons, segment labels and the 2px accent indicator on the
+// active segment (bottom edge, or top in Underline_Top). The
+// underline styles draw the active label strong (bold text
+// colour); inactive labels stay muted in every style.
 paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 	c := &ctx.surface
 	rect := n.c_rect
@@ -113,8 +116,15 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 	count := tabs_count_committed(n)
 	pad := cpad_px(ctx, n)
 	style := text_style(ctx, false)
+	bold_style := text_style(ctx, true)
+	tstyle := tabs_style_committed(n)
+	underline := tabs_underline(tstyle)
 	active := clamp(n.c_active, 0, max(0, count - 1))
 	indicator_h := min(rect.h, max(1, scale_px(ctx, 2)))
+	bar_y := rect.y + rect.h - indicator_h
+	if tstyle == .Underline_Top {
+		bar_y = rect.y
+	}
 	var_err: Error = nil
 	for i: i32 = 0; i < count; i += 1 {
 		seg, ok := tabs_seg_rect(ctx, n, i)
@@ -135,7 +145,21 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else if !is_active {
 			col = ctx.theme.muted
 		}
-		if err := draw_text(ctx, seg.x + pad, base, label, style, col, max(0, seg.w - 2 * pad)); err != nil && var_err == nil {
+		lab_style := style
+		if underline && is_active {
+			lab_style = bold_style
+		}
+		tx := seg.x + pad
+		ref := tab_icon_at(n.c_ph, i)
+		slot := icon_slot_w(ctx, ref, TAB_ICON_SIZE)
+		if slot > 0 {
+			icon_size := scale_px(ctx, TAB_ICON_SIZE)
+			iy := seg.y + max(0, (seg.h - icon_size) / 2)
+			draw_icon_ref(c, ref, tx, iy, icon_size, col)
+			tx += slot
+		}
+		avail := max(0, seg.x + seg.w - pad - tx)
+		if err := draw_text(ctx, tx, base, label, lab_style, col, avail); err != nil && var_err == nil {
 			var_err = err
 		}
 		if is_active && count > 0 {
@@ -143,7 +167,7 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 			if n.c_disabled {
 				ind_col = ctx.theme.disabled
 			}
-			canvas.fill_rect(c, {seg.x, rect.y + rect.h - indicator_h, seg.w, indicator_h}, ind_col)
+			canvas.fill_rect(c, {seg.x, bar_y, seg.w, indicator_h}, ind_col)
 		}
 	}
 	return var_err

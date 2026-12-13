@@ -32,6 +32,11 @@ Refresh_State :: struct {
 	// expansion for the 6-row files table below.
 	tree_check:    [4]ui.Check_State,
 	tree_expanded: [4]bool,
+	// ONZTABS specimen: underline icon tabs (top/bottom bars)
+	// and a segmented control with per-item icons.
+	tab_active:     int,
+	tab_bot_active: int,
+	seg_icon_active: int,
 }
 
 Refresh_Pending :: struct {
@@ -62,6 +67,12 @@ Refresh_Pending :: struct {
 	tree_chev_set:    bool,
 	tree_chev_row:    int,
 	tree_chev_expanded: bool,
+	tab_set:      bool,
+	tab:          int,
+	tab_bot_set:  bool,
+	tab_bot:      int,
+	seg_icon_set: bool,
+	seg_icon:     int,
 }
 
 reset_refresh_specimens :: proc(s: ^State) {
@@ -209,6 +220,18 @@ apply_refresh_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if r.seg_none_set {
 		s.refresh.seg_none_active = r.seg_none
+		again = true
+	}
+	if r.tab_set {
+		s.refresh.tab_active = r.tab
+		again = true
+	}
+	if r.tab_bot_set {
+		s.refresh.tab_bot_active = r.tab_bot
+		again = true
+	}
+	if r.seg_icon_set {
+		s.refresh.seg_icon_active = r.seg_icon
 		again = true
 	}
 	if r.sel_open_set {
@@ -360,6 +383,10 @@ specimen_refresh :: proc(s: ^State) {
 		fb_add_int(s, nv)
 	}
 	w_close(s) // r-stepper-row
+	// After the stepper row (not above it) so the rig-fold
+	// interaction tests keep their click targets; still in
+	// the 800x600 snapshot fold at 100% and 120%.
+	specimen_refresh_onztabs(s)
 	w_open_row(s, "r-search-row", {gap = 8, pad = 0})
 	w_label(s, "r-search-cap", "Search")
 	sres, _ := ui.search_field(&s.ctx, "r-search", buf_string(s.refresh.search_buf[:], s.refresh.search_len), {placeholder = "Search downloads", hint = "Ctrl K", grow = 1})
@@ -434,11 +461,58 @@ specimen_refresh_uip :: proc(s: ^State) {
 	w_close(s) // r-heights-row
 }
 
+// ONZTABS specimen: icon tabs in both underline styles and
+// a segmented control with per-item icons. Placed after
+// the stepper row so the headless snapshot fold shows it
+// without pushing the rig-fold click targets down; results
+// stage into pend like every other refresh row.
+specimen_refresh_onztabs :: proc(s: ^State) {
+	w_open_row(s, "r-onztabs-row", {gap = 12, pad = 0})
+	w_label(s, "r-onztabs-cap", "Underline tabs + icons:", {muted = true})
+	tab_labels := [3]string{"Overview", "Peers", "Files"}
+	tab_icons := [3]ui.Icon_Ref{
+		{builtin = .Files, has_builtin = true},
+		{builtin = .Play, has_builtin = true},
+		{builtin = .Folder, has_builtin = true},
+	}
+	na, ch, _ := ui.tabs(&s.ctx, "r-tabs-top", tab_labels[:], s.refresh.tab_active, {align = .Start, tab_style = .Underline_Top, icons = tab_icons[:]})
+	if ch {
+		s.pend.refresh.tab_set = true
+		s.pend.refresh.tab = na
+		fb_clear(s)
+		fb_add(s, "Refresh: top tab ")
+		fb_add(s, tab_labels[na])
+	}
+	nb, chb, _ := ui.tabs(&s.ctx, "r-tabs-bot", tab_labels[:], s.refresh.tab_bot_active, {align = .Start, tab_style = .Underline_Bottom, icons = tab_icons[:]})
+	w_close(s) // r-onztabs-row
+	if chb {
+		s.pend.refresh.tab_bot_set = true
+		s.pend.refresh.tab_bot = nb
+		fb_clear(s)
+		fb_add(s, "Refresh: bottom tab ")
+		fb_add(s, tab_labels[nb])
+	}
+	seg_icons := [3]ui.Icon_Ref{
+		{builtin = .Files, has_builtin = true},
+		{builtin = .Folder, has_builtin = true},
+		{builtin = .Settings, has_builtin = true},
+	}
+	ns, chs, _ := ui.segmented(&s.ctx, "r-seg-icons", tab_labels[:], s.refresh.seg_icon_active, {align = .Start, icons = seg_icons[:]})
+	if chs {
+		s.pend.refresh.seg_icon_set = true
+		s.pend.refresh.seg_icon = ns
+		fb_clear(s)
+		fb_add(s, "Refresh: icon segment ")
+		fb_add(s, tab_labels[ns])
+	}
+}
+
 props_refresh :: proc(s: ^State) {
 	w_label(s, "r-props-note", "Dark: top-right toggle. Style lives on each widget opts.", {muted = true})
 	w_label(s, "r-props-uim", "UIM rows: folder select list, connections stepper, search hint/clear, rich stretch table.", {muted = true})
 	w_label(s, "r-props-uif", "UIF rows: icon text field; washed cursor row with left marker (no-selection = -1).", {muted = true})
 	w_label(s, "r-props-uip", "UIP rows: no-hint settings row, progress thickness, segmented none (-1), primary AA ink (dark), shared control heights.", {muted = true})
+	w_label(s, "r-props-onztabs", "ONZTABS rows: icon tabs, underline top/bottom bars, icon segmented.", {muted = true})
 }
 
 w_icon_button :: proc(s: ^State, id: string, icon: canvas.Icon, name: string, opts: ui.Icon_Button_Opts = {}) -> bool {

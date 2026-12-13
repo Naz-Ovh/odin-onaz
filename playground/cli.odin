@@ -23,6 +23,8 @@ Parse_Error :: enum {
 	Invalid_Titlebar,
 	Duplicate_Titlebar,
 	Duplicate_Size_Mode,
+	Invalid_Scale,
+	Duplicate_Scale,
 }
 
 // Options is the parsed command line.
@@ -34,6 +36,7 @@ Options :: struct {
 	want_snapshot: bool,
 	dark:          bool,
 	a11y:          bool,
+	scale_permille: i32, // snapshot frame scale (0 = 100%); --scale N = N percent
 	help:          bool,
 	list:          bool,
 }
@@ -55,7 +58,7 @@ Options :: struct {
 parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: string) {
 	opts.component = DEFAULT_COMPONENT
 	opts.window = {titlebar = .Custom, resizable = true}
-	title_set, size_set := false, false
+	title_set, size_set, scale_set := false, false, false
 	i := 0
 	for i < len(args) {
 		arg := args[i]
@@ -69,6 +72,23 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 			opts.dark = true
 		case arg == "--a11y":
 			opts.a11y = true
+		case arg == "--scale" || (len(arg) >= len("--scale=") && arg[:len("--scale=")] == "--scale="):
+			if scale_set {
+				return {}, .Duplicate_Scale, arg
+			}
+			scale_set = true
+			pct := ""
+			if arg != "--scale" {
+				pct = arg[len("--scale="):]
+			} else if i < len(args) {
+				pct = args[i]
+				i += 1
+			}
+			pct_v, pct_ok := parse_scale_pct(pct)
+			if !pct_ok {
+				return {}, .Invalid_Scale, pct
+			}
+			opts.scale_permille = pct_v * 10
 		case arg == "--resizable" || arg == "--fixed-size":
 			if size_set {
 				return {}, .Duplicate_Size_Mode, arg
@@ -146,6 +166,25 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 	return opts, .None, ""
 }
 
+// parse_scale_pct parses a --scale percent (50..=400, digits
+// only); ok=false for empty, non-digit or out-of-range text.
+parse_scale_pct :: proc(text: string) -> (pct: i32, ok: bool) {
+	if len(text) == 0 || len(text) > 3 {
+		return 0, false
+	}
+	v: i32 = 0
+	for c in text {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v * 10 + i32(c - '0')
+	}
+	if v < 50 || v > 400 {
+		return 0, false
+	}
+	return v, true
+}
+
 // HELP_TEXT is the --help output.
 HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"\n" +
@@ -174,6 +213,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  --fixed-size       request a fixed 800 x 600 window\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
 	"  --dark             start in the dark theme (snapshots render dark)\n" +
+	"  --scale <pct>      snapshot frame scale percent, 50-400 (default 100)\n" +
 	"  --a11y             snapshot mode: also dump the accessibility tree to stdout\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +

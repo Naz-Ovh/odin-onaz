@@ -79,6 +79,10 @@ print_parse_error :: proc(err: Parse_Error, bad: string) {
 		fmt.eprintfln("onaz-playground: --titlebar needs custom or native, got %q", bad)
 	case .Duplicate_Titlebar:
 		fmt.eprintfln("onaz-playground: specify --titlebar only once")
+	case .Invalid_Scale:
+		fmt.eprintfln("onaz-playground: --scale needs a percent from 50 to 400, got %q", bad)
+	case .Duplicate_Scale:
+		fmt.eprintfln("onaz-playground: --scale given twice (%s)", bad)
 	case .Duplicate_Size_Mode:
 		fmt.eprintfln("onaz-playground: choose one of --resizable and --fixed-size")
 	case .Unknown_Flag:
@@ -271,7 +275,7 @@ run_snapshot :: proc(opts: Options) -> int {
 	}
 	defer unload_text_bridge(&bridge)
 
-	pixels, dump, ok := snapshot_render(opts, text_iface(&bridge))
+	pixels, dump, snap_w, snap_h, ok := snapshot_render(opts, text_iface(&bridge))
 	if !ok {
 		fmt.eprintfln("onaz-playground: snapshot frame failed for %q", opts.component)
 		return 1
@@ -282,10 +286,10 @@ run_snapshot :: proc(opts: Options) -> int {
 		fmt.print(string(dump[:]))
 	}
 
-	if werr := write_snapshot(opts.snapshot_path, pixels, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_WIDTH); werr != nil {
+	if werr := write_snapshot(opts.snapshot_path, pixels, snap_w, snap_h, snap_w); werr != nil {
 		fmt.eprintfln("onaz-playground: write snapshot %s: %v", opts.snapshot_path, werr)
 		return 1
 	}
-	fmt.printf("onaz-playground: wrote %s (%dx%d)\n", opts.snapshot_path, WINDOW_WIDTH, WINDOW_HEIGHT)
+	fmt.printf("onaz-playground: wrote %s (%dx%d)\n", opts.snapshot_path, snap_w, snap_h)
 	return 0
 }

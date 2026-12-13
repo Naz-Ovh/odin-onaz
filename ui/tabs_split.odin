@@ -7,6 +7,18 @@ package ui
 
 import "onaz:gfx/canvas"
 
+// Tabs_Style selects the tab-strip chrome. Default is the
+// shipped look (hover fill, 2px accent bar under the active
+// segment). The underline styles keep the bar but switch the
+// active label to strong text: Underline_Bottom puts the bar
+// at the strip bottom (the default position), Underline_Top
+// at the top edge (the details-drawer design).
+Tabs_Style :: enum {
+	Default,
+	Underline_Bottom,
+	Underline_Top,
+}
+
 Tabs_Opts :: struct {
 	a11y_name: string,
 	a11y_description: string,
@@ -15,6 +27,8 @@ Tabs_Opts :: struct {
 	name:     string,
 	grow:     i32,
 	align:    Align,
+	tab_style: Tabs_Style,
+	icons:     []Icon_Ref, // per item, parallel to labels; a short slice leaves the rest label-only, nil = label-only everywhere
 }
 
 Split_Pane_Opts :: struct {
@@ -68,6 +82,84 @@ tabs_pack_labels :: proc(ctx: ^Context, labels: []string) -> (string, Error) {
 	return slice_string(staging_half(ctx), start, ctx.stage_high - start), nil
 }
 
+// Per-item icons ride the kind-scoped placeholder string
+// (s_ph/c_ph, unused by Tabs/Segmented), packed like the
+// labels so Node does not grow: one fixed 16-byte record per
+// item (flags, built-in glyph, app glyph address). A slice
+// shorter than the labels reads empty (label-only) items.
+TAB_ICON_SIZE :: 16 // logical px square, centred in the segment
+TAB_ICON_REC :: 16
+
+@(require_results)
+tabs_pack_icons :: proc(ctx: ^Context, icons: []Icon_Ref) -> (string, Error) {
+	if len(icons) == 0 {
+		return "", nil
+	}
+	start := ctx.stage_high
+	for ref in icons {
+		rec: [TAB_ICON_REC]u8
+		flags: u8 = 0
+		if ref.has_builtin {
+			flags |= 1
+		}
+		if ref.app != nil {
+			flags |= 2
+		}
+		rec[0] = flags
+		rec[1] = u8(ref.builtin)
+		addr := u64(uintptr(ref.app))
+		for b in 0 ..< 8 {
+			rec[2 + b] = u8(addr >> uint(8 * b))
+		}
+		if _, err := pack_bytes(ctx, rec[:]); err != nil {
+			return "", latch(ctx, err)
+		}
+	}
+	return slice_string(staging_half(ctx), start, ctx.stage_high - start), nil
+}
+
+// tab_icon_at decodes item idx's packed icon record; out of
+// range (short slice, no icons) is the empty Icon_Ref.
+tab_icon_at :: proc(packed: string, idx: i32) -> Icon_Ref {
+	if idx < 0 {
+		return {}
+	}
+	off := int(idx) * TAB_ICON_REC
+	if off + TAB_ICON_REC > len(packed) {
+		return {}
+	}
+	rec := packed[off:off + TAB_ICON_REC]
+	ref: Icon_Ref
+	if rec[0] & 1 != 0 {
+		ref.has_builtin = true
+		ref.builtin = canvas.Icon(rec[1])
+	}
+	if rec[0] & 2 != 0 {
+		addr: u64 = 0
+		for b in 0 ..< 8 {
+			addr |= u64(rec[2 + b]) << uint(8 * b)
+		}
+		if addr != 0 {
+			ref.app = transmute(^App_Icon)uintptr(addr)
+		}
+	}
+	return ref
+}
+
+tabs_underline :: proc(style: Tabs_Style) -> bool {
+	return style == .Underline_Bottom || style == .Underline_Top
+}
+
+// Tabs kind-scopes c_size/s_size for its style (zero = Default
+// keeps the shipped look exactly).
+tabs_style_staged :: proc(n: ^Node) -> Tabs_Style {
+	return Tabs_Style(clamp(n.s_size, 0, 2))
+}
+
+tabs_style_committed :: proc(n: ^Node) -> Tabs_Style {
+	return Tabs_Style(clamp(n.c_size, 0, 2))
+}
+
 // tabs_count_committed is the committed label count (s_cols/c_cols).
 tabs_count_committed :: proc(n: ^Node) -> i32 {
 	if n.c_cols < 0 {
@@ -95,12 +187,18 @@ tabs_label_at :: proc(packed: string, idx: i32) -> string {
 	return ""
 }
 
-// tabs_segment_w is one segment width: text plus pad insets.
-tabs_segment_w :: proc(ctx: ^Context, n: ^Node, label: string) -> i32 {
+// tabs_segment_w is one committed segment width: text plus
+// pad insets plus the item's icon slot when it names a glyph.
+// The underline styles measure the active label bold, exactly
+// as paint draws it.
+tabs_segment_w :: proc(ctx: ^Context, n: ^Node, label: string, idx: i32) -> i32 {
 	pad := cpad_px(ctx, n)
-	style := text_style(ctx, false)
+	bold := n.kind == .Tabs && tabs_underline(tabs_style_committed(n)) && idx == n.c_active
+	style := text_style(ctx, bold)
 	tw, _ := measure_w_cached(ctx, label, style)
-	return max(0, sat_add(tw, sat_add(pad, pad)))
+	w := sat_add(max(0, tw), sat_add(pad, pad))
+	w = sat_add(w, icon_slot_w(ctx, tab_icon_at(n.c_ph, idx), TAB_ICON_SIZE))
+	return max(0, w)
 }
 
 // tabs_seg_rect_committed returns segment idx's rect (committed).
@@ -111,9 +209,9 @@ tabs_seg_rect :: proc(ctx: ^Context, n: ^Node, idx: i32) -> (canvas.Rect, bool) 
 	}
 	x := n.c_rect.x
 	for i: i32 = 0; i < idx; i += 1 {
-		x = sat_add(x, tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i)))
+		x = sat_add(x, tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i), i))
 	}
-	w := tabs_segment_w(ctx, n, tabs_label_at(n.c_text, idx))
+	w := tabs_segment_w(ctx, n, tabs_label_at(n.c_text, idx), idx)
 	return {x, n.c_rect.y, w, n.c_rect.h}, true
 }
 
@@ -204,16 +302,27 @@ tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tab
 		n.s_active = 0
 		n.s_pad = -1
 		n.s_gap = -1
+		n.s_ph = ""
+		n.s_size = 0
 		return 0, false, nil
 	}
 	packed, perr := tabs_pack_labels(ctx, labels)
 	if perr != nil {
 		return 0, false, perr
 	}
+	icon_packed, ierr := tabs_pack_icons(ctx, opts.icons)
+	if ierr != nil {
+		return 0, false, ierr
+	}
 	verr := set_props(ctx, n, packed, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
 	if verr != nil {
 		return 0, false, verr
 	}
+	if icon_packed != n.c_ph || opts.tab_style != tabs_style_committed(n) {
+		n.prop_changed = true
+	}
+	n.s_ph = icon_packed
+	n.s_size = i32(opts.tab_style)
 	if len(opts.name) == 0 {
 		// set_props falls back to the text as name; for tabs
 		// the text is the packed label set, not a name.
@@ -244,7 +353,6 @@ tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tab
 // the nominal control height.
 measure_tabs_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	pad := pad_px(ctx, n)
-	style := text_style(ctx, false)
 	total: i32 = 0
 	count := n.s_cols
 	if count < 0 {
@@ -253,11 +361,14 @@ measure_tabs_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	// Staged labels live in s_text packed; measure each segment.
 	for i: i32 = 0; i < count; i += 1 {
 		lab := tabs_label_at(n.s_text, i)
-		tw, terr := measure_w_cached(ctx, lab, style)
+		bold := tabs_underline(tabs_style_staged(n)) && i == n.s_active
+		tw, terr := measure_w_cached(ctx, lab, text_style(ctx, bold))
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}
-		total = sat_add(total, sat_add(tw, sat_add(pad, pad)))
+		seg_w := sat_add(max(0, tw), sat_add(pad, pad))
+		seg_w = sat_add(seg_w, icon_slot_w(ctx, tab_icon_at(n.s_ph, i), TAB_ICON_SIZE))
+		total = sat_add(total, seg_w)
 	}
 	n.pref_w = total
 	n.min_w = total

@@ -30,6 +30,10 @@ From `packages/onaz` in PowerShell 7 (`pwsh`, `just` and Odin on PATH):
    of the custom titlebar; `--fixed-size` hides resize/maximize.
 5. `just playground --dark starts in the dark theme (window and snapshots). --snapshot shot.bmp button` — writes an
    800x600 BMP headlessly (no window) and exits 0.
+   `--scale <pct>` (50-400, snapshots only) renders the snapshot at
+   that frame scale (120 -> a 960x720 buffer for the 800x600 logical
+   window); the refresh page carries the ONZTABS specimen rows
+   (icon tabs, underline top/bottom bars, icon segmented).
 6. `just playground text-area`, then Ctrl+C/Ctrl+X/Ctrl+V inside it.
 
 If text is missing/boxes, the DirectWrite factory failed — capture
