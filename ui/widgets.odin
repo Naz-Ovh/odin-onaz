@@ -25,6 +25,7 @@ Button_Opts :: struct {
 }
 
 Checkbox_Opts :: struct {
+	indeterminate: bool,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -33,6 +34,8 @@ Checkbox_Opts :: struct {
 }
 
 Progress_Opts :: struct {
+	indeterminate: bool,
+	phase:       f32,
 	disabled: bool,
 	hidden:   bool,
 	name:     string,
@@ -41,6 +44,9 @@ Progress_Opts :: struct {
 }
 
 Text_Field_Opts :: struct {
+	password:   bool,
+	read_only:  bool,
+	invalid:    bool,
 	placeholder: string,
 	disabled:    bool,
 	hidden:      bool,
@@ -154,6 +160,10 @@ checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := C
 	if verr != nil {
 		return value, verr
 	}
+	if opts.indeterminate != n.c_indet {
+		n.prop_changed = true
+	}
+	n.s_indet = opts.indeterminate
 	out := value
 	if n.pending_act && !opts.disabled && !opts.hidden {
 		out = !value
@@ -177,6 +187,12 @@ progress :: proc(ctx: ^Context, id: string, frac: f32, opts := Progress_Opts{}) 
 	if verr != nil {
 		return verr
 	}
+	ph := prog_phase_wrap(opts.phase)
+	if opts.indeterminate != n.c_prog_indet || ph != n.c_phase {
+		n.prop_changed = true
+	}
+	n.s_prog_indet = opts.indeterminate
+	n.s_phase = ph
 	f := clamp(frac, 0, 1)
 	n.s_frac = f
 	if f != n.c_frac {
@@ -204,6 +220,12 @@ text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_
 	if verr != nil {
 		return {}, verr
 	}
+	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
+		n.prop_changed = true
+	}
+	n.s_password = opts.password
+	n.s_read_only = opts.read_only
+	n.s_invalid = opts.invalid
 	ph, perr := pack_string(ctx, opts.placeholder)
 	if perr != nil {
 		return {}, latch(ctx, perr)

@@ -61,8 +61,8 @@ main :: proc() {
 Widgets (M0): `column`, `row`, `button_group`, `scroll_area`/`end`, `label`, `button`,
 `checkbox`, `progress`, `text_field`. V1 adds `toggle`, `radio`,
 `slider`, `separator` and `spacer`, plus `container`, `card`,
-`group_box`, `grid`, `tabs`, `split_pane` and `icon_button`
-(next paragraph). Options use `hidden = false`
+`group_box`, `grid`, `tabs`, `split_pane`, `icon_button`,
+`center` and `stack` (next paragraphs). Options use `hidden = false`
 (zero value = shown), `grow`, `align` (Stretch/Start/Center/End);
 container `gap`/`pad` of `-1` mean theme defaults. A row or column
 can reserve `min_width` logical pixels including padding, e.g. for
@@ -137,6 +137,31 @@ metadata/dimensions, fit, sample, size, rounding or border
 changes; mutating pixels in place behind an unchanged view
 needs `context_damage_all`. `image` is non-focusable with the
 default cursor, like `separator`/`spacer`.
+
+T21 polish (exact): `center(opts)` centers each visible child
+at its preferred size inside the padded rect; `stack(opts)`
+layers every visible child over the same padded rect (later
+children paint on top and win hit-testing; hidden/disabled
+top layers fall through). Both take `{pad, hidden, grow,
+align}` with `pad < 0` clamped to 0 and close with `end`.
+`checkbox` gains `indeterminate` (accented box with a crisp
+horizontal dash instead of the check mark). `progress` gains
+`indeterminate` + `phase` (wrapped to `[0, 1)`; an accent
+segment one third of the track slides across). `text_field`
+gains `password` (paints `'*'` per rune: measure, paint,
+caret and selection all use the masked run while the real
+UTF-8 buffer is preserved), `read_only` (focusable, selectable
+and copyable; typing, Ctrl+V paste, Ctrl+X cut and delete are
+blocked, while app-driven sets still apply) and `invalid`
+(crisp `theme.danger_border`). Hosts may supply
+`Config.clipboard` (`Clipboard_Iface{ctx, get, set}` with a
+caller-owned buffer; the zero value is a safe no-op): Ctrl+C
+copies the selection (blocked when `password`), Ctrl+X cuts it
+(blocked when `password` or `read_only`) and Ctrl+V pastes at
+the caret replacing the selection (blocked when `read_only`;
+contents clamp to a 1024-byte stack scratch trimmed to a valid
+UTF-8 prefix). Plain C/X/V key events without Ctrl remain the
+host's. Mask/paste scratch buffers cap at 1024 runes/bytes.
 
 `button` opts gain `rounding`: `.Default` (zero value; theme
 radius, so existing callers are unchanged), `.Full` (pill,
@@ -279,6 +304,9 @@ letters, other runs are punctuation), Ctrl+A selecting all, and
 typing, Backspace or Delete replacing/deleting the selection. The
 selection paints as a translucent `theme.selection` highlight
 clipped to the field interior and clears on focus loss.
+See the T21 polish paragraph for `password` masking,
+`read_only` edit blocks, the `invalid` border and
+`Config.clipboard` Ctrl+C/X/V handling.
 
 ## M0 simplifications (deliberate, recorded)
 

@@ -195,6 +195,12 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_name = n.s_name
 		n.c_ph = n.s_ph
 		n.c_value = n.s_value
+		n.c_indet = n.s_indet
+		n.c_prog_indet = n.s_prog_indet
+		n.c_phase = n.s_phase
+		n.c_password = n.s_password
+		n.c_read_only = n.s_read_only
+		n.c_invalid = n.s_invalid
 		n.c_frac = n.s_frac
 		n.c_min_val = n.s_min_val
 		n.c_max_val = n.s_max_val

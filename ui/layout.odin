@@ -109,6 +109,8 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		return measure_titled(ctx, n, idx)
 	case .Grid:
 		return measure_grid(ctx, n, idx)
+	case .Center, .Stack:
+		return measure_center_stack(ctx, n, idx)
 	case .Tabs:
 		return measure_tabs_node(ctx, n)
 	case .Split_Pane:
@@ -158,8 +160,16 @@ measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		text := staged_text(ctx, n)
 		if len(text) == 0 {
 			text = n.s_ph
-		}
-		if err := leaf_sizes(ctx, n, text, false, false); err != nil {
+			if err := leaf_sizes(ctx, n, text, false, false); err != nil {
+				return err
+			}
+		} else if n.s_password {
+			mask_buf: [1024]u8
+			masked := mask_into(mask_buf[:], text)
+			if err := leaf_sizes(ctx, n, masked, false, false); err != nil {
+				return err
+			}
+		} else if err := leaf_sizes(ctx, n, text, false, false); err != nil {
 			return err
 		}
 		nominal_h(ctx, n)
@@ -290,6 +300,10 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_titled(ctx, idx, rect, clip)
 	case .Grid:
 		arrange_grid(ctx, idx, rect, clip)
+	case .Center:
+		arrange_center(ctx, idx, rect, clip)
+	case .Stack:
+		arrange_stack(ctx, idx, rect, clip)
 	case .Split_Pane:
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:

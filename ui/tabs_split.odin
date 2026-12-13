@@ -168,7 +168,7 @@ tabs_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		tabs_set_committed(ctx, n, count - 1)
 	case .Enter, .Space:
 		tabs_set_committed(ctx, n, cur)
-	case .Tab, .Escape, .Up, .Down, .Backspace, .Delete, .None, .A:
+	case .Tab, .Escape, .Up, .Down, .Backspace, .Delete, .None, .A, .C, .X, .V:
 		return false
 	}
 	return true
@@ -368,7 +368,7 @@ split_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			delta = 0.05
 		case .Up:
 			delta = -0.05
-		case .Left, .Right, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A:
+		case .Left, .Right, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V:
 			return false
 		}
 	} else {
@@ -377,7 +377,7 @@ split_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			delta = 0.05
 		case .Left:
 			delta = -0.05
-		case .Up, .Down, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A:
+		case .Up, .Down, .Home, .End, .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None, .A, .C, .X, .V:
 			return false
 		}
 	}

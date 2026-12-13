@@ -45,6 +45,9 @@ Key_Code :: enum {
 	Home,
 	End,
 	A,
+	C,
+	X,
+	V,
 }
 
 // Key is one key press or release (host-mapped).
@@ -120,7 +123,24 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 	n := &ctx.nodes[idx]
 	result: i32 = -1
-	if n.c_visible {
+	if n.c_visible && n.kind == .Stack {
+		// Top-most (last painted) layered child wins: visit
+		// siblings last-first and stop at the first hit, so a
+		// disabled/invisible overlay falls through to the layer
+		// beneath it. Predecessors are found by rescanning the
+		// sibling list (no allocation, bounded by the slab).
+		for c := n.c_last; c >= 0; {
+			if h := hit_test(ctx, c, x, y); h >= 0 {
+				result = h
+				break
+			}
+			prev: i32 = -1
+			for s := n.c_first; s >= 0 && s != c; s = ctx.nodes[s].c_next {
+				prev = s
+			}
+			c = prev
+		}
+	} else if n.c_visible {
 		for c := n.c_first; c >= 0; c = ctx.nodes[c].c_next {
 			if h := hit_test(ctx, c, x, y); h >= 0 {
 				result = h
@@ -270,7 +290,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			return true
 		}
 		return false
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack:
 		set_focus(ctx, -1)
 		return false
 	}
@@ -392,7 +412,7 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 			add_damage(ctx, n.c_rect)
 			return true
 		}
-	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .A:
+	case .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .A, .C, .X, .V:
 		if n.kind == .Text_Field {
 			return text_key(ctx, n, e)
 		}
@@ -428,7 +448,7 @@ scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		n.scroll_y = 0
 	case .End:
 		n.scroll_y = max(0, n.content_h - n.c_rect.h)
-	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A:
+	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V:
 		return false
 	}
 	add_damage(ctx, n.c_rect)
@@ -440,7 +460,7 @@ on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 		return false
 	}
 	n := &ctx.nodes[ctx.focus_idx]
-	if n.kind != .Text_Field || n.c_disabled {
+	if n.kind != .Text_Field || n.c_disabled || n.c_read_only {
 		return false
 	}
 	return edit_insert(ctx, n, string(e.bytes))

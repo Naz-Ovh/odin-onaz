@@ -28,8 +28,13 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 		off = next_boundary(ctx, text, off)
 		append(&bounds, off)
 	}
-	measure_w :: proc(ctx: ^Context, text: string, off: i32, style: Text_Style) -> i32 {
-		w, _, err := ctx.text.measure(ctx.text.ctx, text[:off], style)
+	measure_w :: proc(ctx: ^Context, n: ^Node, text: string, off: i32, style: Text_Style) -> i32 {
+		src := text[:off]
+		if n.c_password {
+			mask_buf: [1024]u8
+			src = mask_into(mask_buf[:], src)
+		}
+		w, _, err := ctx.text.measure(ctx.text.ctx, src, style)
 		if err != nil {
 			return -1
 		}
@@ -38,7 +43,7 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 	lo, hi := 0, len(bounds) - 1
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		w := measure_w(ctx, text, bounds[mid], style)
+		w := measure_w(ctx, n, text, bounds[mid], style)
 		if w < 0 {
 			return n.caret
 		}
@@ -49,12 +54,12 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 		}
 	}
 	best := bounds[lo]
-	best_w := measure_w(ctx, text, best, style)
+	best_w := measure_w(ctx, n, text, best, style)
 	if best_w < 0 {
 		return n.caret
 	}
 	if lo + 1 < len(bounds) {
-		nw := measure_w(ctx, text, bounds[lo + 1], style)
+		nw := measure_w(ctx, n, text, bounds[lo + 1], style)
 		if nw >= 0 {
 			d0 := best_w - target
 			if d0 < 0 { d0 = -d0 }
@@ -71,6 +76,9 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 // ---- Text editing on the committed segment ----
 
 edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
+	if n.c_read_only {
+		return false
+	}
 	if len(bytes) == 0 || !valid_utf8(bytes) {
 		return false
 	}
@@ -105,6 +113,9 @@ edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
 }
 
 edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bool {
+	if n.c_read_only {
+		return false
+	}
 	lo := clamp(lo_in, 0, i32(n.edit_len))
 	hi := clamp(hi_in, lo, i32(n.edit_len))
 	if lo == hi {
@@ -299,6 +310,8 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			return true
 		case .A:
 			return e.ctrl
+		case .C, .X, .V:
+			return e.ctrl
 		case .Tab, .Escape, .Enter, .Space, .Backspace, .Delete, .None:
 			return false
 		}
@@ -310,6 +323,21 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		}
 		n.anchor = 0
 		n.caret = i32(len(text))
+	case .C:
+		if !e.ctrl || e.alt {
+			return false
+		}
+		return clipboard_copy(ctx, n)
+	case .X:
+		if !e.ctrl || e.alt {
+			return false
+		}
+		return clipboard_cut(ctx, n)
+	case .V:
+		if !e.ctrl || e.alt {
+			return false
+		}
+		return clipboard_paste(ctx, n)
 	case .Backspace:
 		if has_sel {
 			return edit_delete_range(ctx, n, lo, hi)

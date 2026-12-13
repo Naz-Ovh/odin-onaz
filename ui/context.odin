@@ -54,6 +54,8 @@ Kind :: enum {
 	Split_Pane,
 	Icon_Button,
 	Image,
+	Center,
+	Stack,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -102,6 +104,17 @@ Text_Iface :: struct {
 	step_cluster: proc(ctx: rawptr, text: string, off: i32, dir: i32) -> i32,
 }
 
+// Clipboard_Iface is the optional host clipboard supplied via
+// Config (zero value = no clipboard; copy/cut/paste then no-op).
+// get copies at most len(buf) bytes into the caller buffer and
+// returns the count; set stores the text. The core passes stack
+// scratch buffers, so clipboard use allocates nothing.
+Clipboard_Iface :: struct {
+	ctx: rawptr,
+	get: proc(ctx: rawptr, buf: []u8) -> (n: int, ok: bool),
+	set: proc(ctx: rawptr, text: string) -> bool,
+}
+
 // Config binds caller storage. nodes/strings/damage are never grown
 // or freed by the core; theme must outlive the context.
 Config :: struct {
@@ -111,6 +124,7 @@ Config :: struct {
 	damage:    []canvas.Rect,
 	theme:     ^theme.Theme,
 	text:      Text_Iface,
+	clipboard: Clipboard_Iface,
 }
 
 MAX_DEPTH :: 128
@@ -129,6 +143,7 @@ Context :: struct {
 	theme:       ^theme.Theme,
 	theme_gen:   u32,
 	text:        Text_Iface,
+	clipboard:   Clipboard_Iface,
 	damage:      canvas.Damage,
 	dmg_store:   []canvas.Rect,
 	dmg_w:       i32,
@@ -281,6 +296,7 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.half_a = true
 	ctx.theme = cfg.theme
 	ctx.text = cfg.text
+	ctx.clipboard = cfg.clipboard
 	ctx.dmg_store = cfg.damage
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
@@ -300,10 +316,12 @@ context_reset :: proc(ctx: ^Context) {
 	nodes := ctx.nodes
 	a, b := ctx.strings_a, ctx.strings_b
 	th, tx := ctx.theme, ctx.text
+	cb := ctx.clipboard
 	dmg_store := ctx.dmg_store
 	ctx^ = {}
 	ctx.nodes, ctx.strings_a, ctx.strings_b = nodes, a, b
 	ctx.theme, ctx.text = th, tx
+	ctx.clipboard = cb
 	ctx.dmg_store = dmg_store
 	ctx.half_a = true
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1

@@ -353,7 +353,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	switch n.kind {
 	case .Root:
 		return ctx.theme.bg
-	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image:
+	case .Label, .Progress, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Group_Box, .Grid, .Tabs, .Split_Pane, .Image, .Center, .Stack:
 		// Transparent: the container surface (or bg) beneath
 		// shows through. canvas fill with alpha 0 is a no-op,
 		// so this never paints black over a previous frame;
@@ -413,7 +413,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
 	switch n.kind {
-	case .Root, .Column, .Row, .Scroll_Area, .Button_Group, .Grid:
+	case .Root, .Column, .Row, .Scroll_Area, .Button_Group, .Grid, .Center, .Stack:
 		return nil
 	case .Container:
 		paint_container(ctx, n)
@@ -548,14 +548,23 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.c_disabled {
 		canvas.fill_rounded_rect(c, brect, rad, disabled_bg_of(ctx))
 		paint_border(ctx, brect, rad, ctx.theme.border, ctx.theme.border)
-	} else if n.c_value {
+	} else if n.c_value || n.c_indet {
 		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.accent)
 		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else {
 		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.surface)
 		paint_border(ctx, brect, rad, border_bottom_of(ctx), border_bottom_of(ctx))
 	}
-	if n.c_value {
+	if n.c_indet {
+		// Tri-state dash: a crisp horizontal bar across the
+		// box midline, spanning the check mark's extent.
+		u := f32(ctx.scale) / 1000
+		mark := ctx.theme.accent_text
+		if n.c_disabled {
+			mark = ctx.theme.disabled
+		}
+		canvas.stroke_line(c, f32(bx) + 3.5 * u, f32(by) + 8 * u, f32(bx) + 12.5 * u, f32(by) + 8 * u, f32(max(1, scale_px(ctx, 2))), mark)
+	} else if n.c_value {
 		// Real check mark in box coordinates (logical px scaled
 		// by the frame scale), drawn over the box fill.
 		u := f32(ctx.scale) / 1000
@@ -588,6 +597,10 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 	bar := canvas.Rect{n.c_rect.x, n.c_rect.y + (n.c_rect.h - bar_h) / 2, n.c_rect.w, bar_h}
 	radius := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
 	canvas.fill_rounded_rect(c, bar, radius, ctx.theme.track)
+	if n.c_prog_indet {
+		paint_progress_indeterminate(ctx, n, bar)
+		return
+	}
 	fw := i32(f32(bar.w) * n.c_frac)
 	if fw > 0 {
 		fr := bar
@@ -606,7 +619,10 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	rect := n.c_rect
 	radius := scale_px(ctx, ctx.theme.radius)
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
-	if focused {
+	if n.c_invalid && !n.c_disabled {
+		main := danger_border_of(ctx)
+		paint_border(ctx, rect, radius, main, shade(main, 85, 100))
+	} else if focused {
 		// Focused field takes the focus colour as its border
 		// (the generic focus band in paint_node sits directly
 		// inside it, giving one readable thick accent edge).
@@ -616,6 +632,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	} else {
 		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
 	}
+	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
 	style := text_style(ctx, false)
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -627,6 +644,9 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		color = ctx.theme.disabled
 	}
 	display_text := text
+	if n.c_password && len(text) > 0 {
+		display_text = mask_into(mask_buf[:], text)
+	}
 	if len(display_text) == 0 && !n.c_disabled {
 		// Placeholder (committed) shows muted when empty, the
 		// same text sizing already uses in measure.
@@ -643,8 +663,8 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		// it stay readable in both themes. Clipped to the field
 		// interior (inside the 1px border) as well as the node
 		// clip paint_node already applied.
-		x0 := text_x_for(ctx, rect, pad, text, lo, style)
-		x1 := text_x_for(ctx, rect, pad, text, hi, style)
+		x0 := text_x_for_field(ctx, n, rect, pad, lo, style)
+		x1 := text_x_for_field(ctx, n, rect, pad, hi, style)
 		if x1 > x0 {
 			bw := max(1, scale_px(ctx, 1))
 			interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
@@ -656,7 +676,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	err := draw_text(ctx, rect.x + pad, base, display_text, style, color, max_w)
 	if focused {
-		cx := text_x_for(ctx, rect, pad, text, n.caret, style)
+		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
 		top := base - ascent
 		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}

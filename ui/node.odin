@@ -38,6 +38,12 @@ Node :: struct {
 	c_name:    string,
 	c_ph:      string, // text_field placeholder
 	c_value:   bool,   // checkbox/toggle/radio
+	c_indet:   bool,   // checkbox indeterminate dash
+	c_prog_indet: bool, // progress indeterminate sliding bar
+	c_phase:   f32,    // progress indeterminate phase 0..1
+	c_password: bool,  // text_field masks the buffer when painting
+	c_read_only: bool, // text_field focusable/selectable, not editable
+	c_invalid: bool,   // text_field danger border
 	c_frac:    f32,    // progress 0..1
 	c_min_val: f32, // slider range/step/value (committed)
 	c_max_val: f32,
@@ -58,6 +64,12 @@ Node :: struct {
 	s_name:    string,
 	s_ph:      string,
 	s_value:   bool,
+	s_indet:   bool,
+	s_prog_indet: bool,
+	s_phase:   f32,
+	s_password: bool,
+	s_read_only: bool,
+	s_invalid: bool,
 	s_frac:    f32,
 	s_min_val: f32, // slider range/step (staged)
 	s_max_val: f32,
