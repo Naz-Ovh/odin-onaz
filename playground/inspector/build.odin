@@ -247,20 +247,25 @@ build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
 }
 
 build_nav :: proc(s: ^State) {
-	// Two columns of nine inside one row, compact enough for
-	// all eighteen entries at 640x420: ~24px buttons, small
-	// pad. Reserve enough width that bolding the selection
-	// never shifts the preview.
-	w_open_row(s, "nav", {gap = 6, pad = 6, min_width = 204})
-	for col in 0..<2 {
-		col_id := "nav-col-0" if col == 0 else "nav-col-1"
-		w_open_col(s, col_id, {gap = 0, pad = 0})
-		for i in col * 9..<(col + 1) * 9 {
-			build_nav_button(s, i)
-		}
-		w_close(s)
+	// Single-column sidebar: one scroll viewport holds all
+	// eighteen entries (~24px each) and scrolls cleanly
+	// when the list exceeds the window height. The trailing
+	// 12px spacer reserves the scrollbar lane
+	// (theme.scrollbar_w) so button labels never run under
+	// the slim scrollbar. Reserve fixed sidebar width that
+	// bolding the selection never shifts the preview.
+	w_open_row(s, "nav", {gap = 0, pad = 0, min_width = 148})
+	_ = ui.scroll_area(&s.ctx, "nav-scroll", {grow = 1, align = .Stretch})
+	w_open_row(s, "nav-content-row", {gap = 0, pad = 6})
+	w_open_col(s, "nav-content", {gap = 0, pad = 0, grow = 1})
+	for i in 0..<COMPONENT_COUNT {
+		build_nav_button(s, i)
 	}
-	w_close(s)
+	w_close(s) // nav-content
+	_ = ui.spacer(&s.ctx, "nav-scroll-clear", {size = 12})
+	w_close(s) // nav-content-row
+	w_close(s) // nav-scroll
+	w_close(s) // nav
 }
 
 build_nav_button :: proc(s: ^State, i: int) {

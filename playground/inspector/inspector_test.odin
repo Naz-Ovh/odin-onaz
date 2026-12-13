@@ -128,6 +128,26 @@ click_id :: proc(t: ^testing.T, r: ^Rig, id: string) {
 	pump(t, r)
 }
 
+// ensure_nav_in_view wheels the nav scroll viewport until
+// the entry rect sits fully inside it (bounded: a broken
+// wheel/clamp fails instead of spinning).
+ensure_nav_in_view :: proc(t: ^testing.T, r: ^Rig, id: string) {
+	for _ in 0..<6 {
+		vp, vok := rect_of(r.s, "nav-scroll")
+		rc, rok := rect_of(r.s, id)
+		testing.expect(t, vok && rok, "nav viewport and entry exist")
+		if !vok || !rok {
+			return
+		}
+		if rc.y >= vp.y && rc.y + rc.h <= vp.y + vp.h {
+			return
+		}
+		send(t, r, ui.Event(ui.Pointer_Wheel{x = vp.x + vp.w / 2, y = vp.y + vp.h / 2, dy = 100000}))
+		pump(t, r)
+	}
+	testing.expect(t, false, "nav entry scrolled into view")
+}
+
 type_id :: proc(t: ^testing.T, r: ^Rig, id: string, text: string) {
 	click_id(t, r, id)
 	send(t, r, ui.Event(ui.Text_Input{bytes = transmute([]u8)text}))
@@ -202,6 +222,7 @@ test_every_component_and_nav :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	pump(t, r)
 	for ci in 0..<COMPONENT_COUNT {
+		ensure_nav_in_view(t, r, nav_ids[ci])
 		click_id(t, r, nav_ids[ci])
 		testing.expect(t, r.s.comp == Component(ci), "nav selects component")
 		testing.expect(t, find_node(r.s, specimen_ids[ci]) >= 0, "specimen shown after switch")
@@ -532,26 +553,27 @@ test_header_nav_status_layout :: proc(t: ^testing.T) {
 	testing.expect(t, close_rc.x + close_rc.w > reset_rc.x + reset_rc.w, "close is far right")
 	testing.expect(t, close_rc.x + close_rc.w <= W, "close inside surface")
 	nav, nok := rect_of(r.s, "nav")
-	testing.expect(t, nok && nav.w >= 180 && nav.w <= 260, "two-column nav width")
-	col_x: [2]i32 = {-1, -1}
-	col_w: [2]i32 = {-1, -1}
+	testing.expect(t, nok && nav.w >= 132 && nav.w <= 160, "single-column scroll nav width")
+	col_x: i32 = -1
+	col_w: i32 = -1
 	for i in 0..<COMPONENT_COUNT {
 		idx := find_node(r.s, nav_ids[i])
 		testing.expect(t, idx >= 0, "nav entry exists")
 		n := &r.s.ctx.nodes[idx]
-		col := i / 9
-		if col_x[col] < 0 {
-			col_x[col], col_w[col] = n.c_rect.x, n.c_rect.w
+		if col_x < 0 {
+			col_x, col_w = n.c_rect.x, n.c_rect.w
 		} else {
-			testing.expect(t, n.c_rect.x == col_x[col] && n.c_rect.w == col_w[col], "nav column entries aligned")
+			testing.expect(t, n.c_rect.x == col_x && n.c_rect.w == col_w, "nav entries share one column")
 		}
+		testing.expect(t, n.c_rect.x + n.c_rect.w <= nav.x + nav.w - r.s.th.scrollbar_w, "nav buttons clear the scrollbar lane")
 		if i == 0 {
 			testing.expect(t, n.c_primary, "selected nav entry is primary")
 		} else {
 			testing.expect(t, n.c_ghost, "unselected nav entries are ghost")
 		}
 	}
-	testing.expect(t, col_x[1] > col_x[0], "second nav column sits right of the first")
+	sidx := find_node(r.s, "nav-scroll")
+	testing.expect(t, sidx >= 0 && r.s.ctx.nodes[sidx].content_h > r.s.ctx.nodes[sidx].c_rect.h, "nav scrolls when the list overflows")
 	st, sok := rect_of(r.s, "status")
 	testing.expect(t, sok && st.y + st.h == H && st.x == 0 && st.w == W, "status strip fixed at bottom")
 	testing.expect(t, find_node(r.s, "eventbox") < 0, "event line lives in the status strip")
@@ -608,7 +630,7 @@ test_small_window_640x420 :: proc(t: ^testing.T) {
 		top, tok := rect_of(r.s, "top")
 		testing.expect(t, tok && top.h >= 30 && top.h <= 50, "header fits at 640x420")
 		nav, nok := rect_of(r.s, "nav")
-		testing.expect(t, nok && nav.w >= 180 && nav.w <= 260, "two-column nav width stable at 640 wide")
+		testing.expect(t, nok && nav.w >= 132 && nav.w <= 160, "single-column scroll nav width stable at 640 wide")
 		st, sok := rect_of(r.s, "status")
 		testing.expect(t, sok && st.y + st.h == 420, "status strip at bottom at 420 high")
 		props, pok := rect_of(r.s, "props")

@@ -2,7 +2,7 @@
 // (dropdown/select/popover/popup): committed-open only, modal
 // capture with no press-through, keyboard choice, persistence,
 // dismissal feedback, disabled triggers, stable idle pixels,
-// and all-eighteen nav visibility at 640x420. Written against the
+// and the single-column scroll nav at 640x420. Written against the
 // onaz:ui/overlay contract (verified here with a scratch stub).
 package inspector
 
@@ -195,18 +195,34 @@ test_overlay_stable_idle_pixels :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_nav_all_eighteen_visible_small :: proc(t: ^testing.T) {
+test_nav_single_column_scroll_small :: proc(t: ^testing.T) {
 	r := rig_make_size(t, "button", 640, 420)
 	defer rig_free(r)
 	pump(t, r)
-	top, _ := rect_of(r.s, "top")
 	st, sok := rect_of(r.s, "status")
-	testing.expect(t, sok, "status exists at small size")
-	nav, _ := rect_of(r.s, "nav")
-	testing.expect(t, nav.w >= 180 && nav.w <= 260, "two-column nav width")
+	testing.expect(t, sok && st.y + st.h == 420, "status exists at small size")
+	nav, nok := rect_of(r.s, "nav")
+	testing.expect(t, nok && nav.w >= 132 && nav.w <= 160, "single-column scroll nav width")
+	vp, vok := rect_of(r.s, "nav-scroll")
+	testing.expect(t, vok, "nav scroll viewport exists")
+	sidx := find_node(r.s, "nav-scroll")
+	testing.expect(t, sidx >= 0 && r.s.ctx.nodes[sidx].content_h > vp.h, "nav content overflows the viewport at 640x420")
+	testing.expect(t, r.s.ctx.nodes[sidx].scroll_y == 0, "nav starts scrolled to the top")
+	col_x: i32 = -1
 	for i in 0..<COMPONENT_COUNT {
 		rc, ok := rect_of(r.s, nav_ids[i])
 		testing.expect(t, ok, "nav entry exists")
-		testing.expect(t, rc.y >= top.y + top.h && rc.y + rc.h <= st.y, "every nav entry visible at 640x420")
+		if col_x < 0 {
+			col_x = rc.x
+		} else {
+			testing.expect(t, rc.x == col_x, "every nav entry in one column")
+		}
 	}
+	last, lok := rect_of(r.s, "nav-17")
+	testing.expect(t, lok && last.y + last.h > vp.y + vp.h, "nav-17 starts below the fold")
+	send(t, r, ui.Event(ui.Pointer_Wheel{x = vp.x + vp.w / 2, y = vp.y + vp.h / 2, dy = 100000}))
+	pump(t, r)
+	testing.expect(t, r.s.ctx.nodes[sidx].scroll_y > 0, "wheel scrolled the nav")
+	last2, lok2 := rect_of(r.s, "nav-17")
+	testing.expect(t, lok2 && last2.y >= vp.y && last2.y + last2.h <= vp.y + vp.h, "scrolling brings nav-17 into view")
 }

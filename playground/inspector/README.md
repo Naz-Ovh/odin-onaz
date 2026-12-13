@@ -2,11 +2,12 @@
 
 Reusable playground view over the shipped `onaz:ui` widgets. The root
 fills the surface: a ~42px header, a body
-row, and a fixed bottom Event/status strip. The nav is a row
-holding two aligned columns of nine (row id `nav`, columns
-`nav-col-0`/`nav-col-1`, ids `nav-0`..`nav-17` in order;
-selected Primary, others Ghost), so all eighteen entries fit
-at 640x420. The
+row, and a fixed bottom Event/status strip. The nav is a
+single-column `ui.scroll_area` in a fixed 148px sidebar row
+(row id `nav`, viewport `nav-scroll`, ids `nav-0`..`nav-17`
+in order; selected Primary, others Ghost; a trailing spacer
+reserves the 12px scrollbar lane), scrolling cleanly when
+the eighteen entries exceed the window height. The
 preview is compact — Properties sit directly under it, with surplus
 space below Properties (the scroll specimen instead fills a bounded
 viewport above Properties) — followed by editable properties and one
@@ -142,4 +143,4 @@ plus the toggle/radio/slider/separator/context-menu/tooltip
 specimens (committed-open context menu via button and button-3
 press, anchored panel bounds, delayed/instant/focus tooltips on
 a hand-advanced clock, side placement, disabled gating and
-header reset) and all-eighteen nav visibility at 640x420.
+header reset) and the single-column scroll nav (wheel brings nav-17 into view) at 640x420.
