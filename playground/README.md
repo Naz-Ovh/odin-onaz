@@ -6,9 +6,36 @@ Standalone executable that opens the component inspector
 bridged into `onaz:ui.Text_Iface` (measure/draw/metrics, regular +
 bold, glyph paint clipped by the canvas clip rect).
 
-Linux Wayland first. On other hosts the text engine stub and the
+Linux (Wayland/fontconfig) and Windows (Win32/DirectWrite) open a
+real window (W3). On any other host the text engine stub and the
 host stub report unsupported and the launcher exits 1 with a clear
 message; `just check-cross` still type-checks every target.
+
+### Verify on Windows (owner, no Windows machine in CI yet)
+
+From `packages/onaz` in PowerShell 7 (`pwsh`, `just` and Odin on PATH):
+
+1. `just playground button` — a window opens (custom titlebar by
+   default). Look for: readable Segoe UI text (DirectWrite, not
+   boxes), hover cursor hand in the text field vs arrow in empty
+   space, and the window moving by dragging its title area.
+2. Type in the **Label** text field, select all with Ctrl+A, copy
+   with Ctrl+C, clear, paste with Ctrl+V — the `CF_UNICODETEXT`
+   platform clipboard (`platform/ops_windows.odin`) must round-trip.
+3. Drag any window edge/corner to resize (minimum 640x420) and
+   confirm the content repaints at the new size with no smearing;
+   on a scaled display (125%/150%) confirm text stays sharp (DPI
+   `WM_DPICHANGED` -> `Configure`/`Scale_Changed`).
+4. `just playground --titlebar native` — the OS frame shows instead
+   of the custom titlebar; `--fixed-size` hides resize/maximize.
+5. `just playground --snapshot shot.bmp button` — writes an
+   800x600 BMP headlessly (no window) and exits 0.
+6. `just playground text-area`, then Ctrl+C/Ctrl+X/Ctrl+V inside it.
+
+If text is missing/boxes, the DirectWrite factory failed — capture
+the `text engine unavailable` line. If the window never appears,
+check `could not open window` and Task Manager for a hung process
+(a `wait_events` block would show ~0% CPU but no window).
 
 ## Run (from packages/onaz)
 

@@ -1,8 +1,9 @@
 # onaz:playground/host — thin window host over onaz:platform
 
 Standalone single-window host for the Onaz Playground inspector.
-Since A2 the Wayland window code lives in the library
-(`onaz:platform`, Linux backend); this package is only the
+Since A2 the window code lives in the library
+(`onaz:platform`: Wayland on Linux, Win32 on Windows since W1/W3);
+this package is only the
 adapter the playground loop already used. No FDM imports and no
 runtime helpers: the caller (the runner) owns the loop,
 rendering, and layout. Import as
@@ -70,8 +71,16 @@ render the full canvas, `present` on success.
 ## Platforms
 
 The adapter is portable and builds everywhere `onaz:platform`
-does: on Linux it drives the Wayland backend; elsewhere the
-platform stub makes `open` fail (the old `host_stub` behaviour,
-now inherited instead of duplicated). Scale comes from the
-platform Configure (fractional scale in 120ths, permille on the
-event).
+does: on Linux it drives the Wayland backend, on Windows the
+W1 Win32 backend (`platform/*_windows.odin`: message pump,
+DIB present with damage, `WM_CHAR` text, `WM_DPICHANGED` DPI,
+`CF_UNICODETEXT` clipboard in `platform/ops_windows.odin`);
+elsewhere the platform stub makes `open` fail (the old
+`host_stub` behaviour, now inherited instead of duplicated).
+Scale comes from the platform Configure (fractional scale in
+120ths on Linux, DPI permille on Windows). The host needs no
+Windows-specific file of its own: `client.odin` already speaks
+only the portable `platform.*` contract, so Windows input,
+resize, DPI, damage present and clipboard flow through it
+unchanged. Runbook for the owner: see `playground/README.md`
+("Verify on Windows").

@@ -99,7 +99,7 @@ print_parse_error :: proc(err: Parse_Error, bad: string) {
 load_bridge_or_report :: proc(bridge: ^Text_Bridge) -> bool {
 	err := load_text_bridge(bridge)
 	if err != nil {
-		fmt.eprintfln("onaz-playground: text engine unavailable (%v); Linux Wayland is supported first", err)
+		fmt.eprintfln("onaz-playground: text engine unavailable (%v); supported on Linux (Wayland/fontconfig) and Windows (DirectWrite)", err)
 		return false
 	}
 	return true

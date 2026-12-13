@@ -72,17 +72,20 @@ check-cross:
     odin check playground -collection:onaz=. -target:windows_amd64 {{ vet }}
     odin check playground -collection:onaz=. -target:darwin_amd64 {{ vet }}
 
-# Run the launcher tests plus the named library tests
+# Run the launcher tests plus the named library tests. No `cd`:
+# each package is named from the justfile dir with the onaz
+# collection rooted there, so the recipe reads the same under
+# pwsh on Windows and sh on Linux/macOS.
 test:
-    cd playground && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd playground/host && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd playground/inspector && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd gfx/canvas && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui && odin test . -collection:onaz=.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/theme && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/overlay && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/tooltip && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/toast && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/dialog && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd ui/color_picker && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
-    cd gfx/text && odin test . -collection:onaz=../.. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test playground -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test playground/host -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test playground/inspector -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test gfx/canvas -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/theme -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/overlay -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/tooltip -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/toast -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/dialog -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test ui/color_picker -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
+    odin test gfx/text -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6
