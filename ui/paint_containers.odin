@@ -4,7 +4,7 @@
 // is clip-aware via canvas (paint_node sets the clip chain).
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 
 // icon_button_bg mirrors widget_bg's Button case with the

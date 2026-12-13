@@ -6,7 +6,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 img_src_4x2 := [8]u32{
 	0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff,

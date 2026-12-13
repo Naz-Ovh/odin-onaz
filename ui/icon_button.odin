@@ -3,7 +3,7 @@
 // paint_button in paint_containers.odin.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // icon_button returns clicked=true only on the frame a pending
 // activation (release inside, or Space/Enter while focused) is

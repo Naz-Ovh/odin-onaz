@@ -2,10 +2,10 @@
 
 Portable transient notification bubbles for `onaz:ui` hosts.
 No OS code, no `foreign`, no allocation, no dependencies beyond
-`onaz:canvas`, `onaz:ui` types and `onaz:ui/theme`. The package
+`onaz:gfx/canvas`, `onaz:ui` types and `onaz:ui/theme`. The package
 is imported only by hosts that use it.
 
-    import "onaz:canvas"
+    import "onaz:gfx/canvas"
     import ui "onaz:ui"
     import theme "onaz:ui/theme"
     import "onaz:ui/toast"

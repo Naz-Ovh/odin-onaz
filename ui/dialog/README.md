@@ -4,10 +4,10 @@ Portable arbitrary-content dialog frames for `onaz:ui` hosts: a
 centred panel with a title bar (optional `×` close button), an
 optional modal backdrop wash, and an optional primary/secondary
 footer, around a caller-filled content rect. No OS code, no
-`foreign`, no allocation, no dependencies beyond `onaz:canvas`,
+`foreign`, no allocation, no dependencies beyond `onaz:gfx/canvas`,
 `onaz:ui` and `onaz:ui/theme`.
 
-    import "onaz:canvas"
+    import "onaz:gfx/canvas"
     import ui "onaz:ui"
     import theme "onaz:ui/theme"
     import "onaz:ui/dialog"

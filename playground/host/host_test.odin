@@ -2,7 +2,7 @@ package host
 
 import "core:testing"
 import "onaz:ui"
-import "onaz:xkb"
+import "onaz:platform/linux/xkb"
 
 @(test)
 test_zero_host_safe :: proc(t: ^testing.T) {

@@ -8,7 +8,7 @@
 // and interprets actions, drag_region, and should_close.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import overlay "onaz:ui/overlay"
 
 // Window_Action is a committed caption-button request, delivered

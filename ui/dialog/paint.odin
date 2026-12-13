@@ -10,7 +10,7 @@
 // the danger tokens when danger_primary).
 package dialog
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 

@@ -8,7 +8,7 @@
 // on two rows so Properties fit at 640x420.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // Wave2_State holds the per-specimen Custom corner sets

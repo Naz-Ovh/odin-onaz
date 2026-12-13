@@ -7,7 +7,7 @@
 // until the next draw), props, feedback and the trigger chevron.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 

@@ -5,7 +5,7 @@
 // README.md for the host loop contract.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import dialog "onaz:ui/dialog"
 import overlay "onaz:ui/overlay"
 import tooltip "onaz:ui/tooltip"

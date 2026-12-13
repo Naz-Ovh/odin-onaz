@@ -7,10 +7,10 @@
 // paint the base UI, then draw() the overlay on top every frame.
 // Strings in Config are borrowed and must stay valid until the
 // next draw, exactly as with ui widget calls. No OS code, no
-// allocation, no dependencies beyond onaz:canvas and onaz:ui.
+// allocation, no dependencies beyond onaz:gfx/canvas and onaz:ui.
 package overlay
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // Kind selects the overlay behaviour and painting.

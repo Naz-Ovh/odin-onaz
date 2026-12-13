@@ -8,7 +8,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 @(test)

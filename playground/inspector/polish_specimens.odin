@@ -10,7 +10,7 @@
 // tt_now_ms by hand, the host uses the monotonic core:time tick.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import toast "onaz:ui/toast"
 import ui "onaz:ui"
 

@@ -5,7 +5,7 @@
 package inspector
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 grip_pixels :: proc(r: ^Rig) -> int {

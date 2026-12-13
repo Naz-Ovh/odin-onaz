@@ -4,7 +4,7 @@ package ui
 
 import "core:fmt"
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 @(test)
 test_row_layout_exact :: proc(t: ^testing.T) {

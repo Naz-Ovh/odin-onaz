@@ -7,7 +7,7 @@
 // specimen needs no external asset and allocates nothing.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // --- defaults and pending application ---

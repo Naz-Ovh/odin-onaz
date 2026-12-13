@@ -3,8 +3,8 @@
 package host
 
 import "core:testing"
-import "onaz:canvas"
-import "onaz:wayland"
+import "onaz:gfx/canvas"
+import "onaz:platform/linux/wayland"
 
 @(test)
 test_toplevel_wire_messages :: proc(t: ^testing.T) {

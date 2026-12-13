@@ -2,7 +2,7 @@
 package theme
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 @(test)
 test_zero_and_nil_invalid :: proc(t: ^testing.T) {

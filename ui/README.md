@@ -2,7 +2,7 @@
 
 Portable immediate-style widget core over a retained tree: caller-owned
 storage, staged/committed frames with rollback, one hit-test, focus and
-layout, painting into a caller-supplied `onaz:canvas.Canvas`. No OS
+layout, painting into a caller-supplied `onaz:gfx/canvas.Canvas`. No OS
 code, no windows, no task pool, no FDM types. The [native playground](../playground/README.md) shows how a host
 feeds the events defined here and presents the pixels.
 Design contract: `docs/onaz/ui-core.md` in the FDM repo; this README is
@@ -19,7 +19,7 @@ come from the sibling subpackage `onaz:ui/overlay`.
 ```odin
 package main
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -235,7 +235,7 @@ host accent overrides carry through), disabled controls use
 `disabled_bg` fill with `disabled` ink, progress is a thin 4px
 centred bar, and the checked box draws a real check mark in
 `accent_text`. Labels, ghost buttons and the progress slot are
-transparent (alpha-0 fill is a no-op in `onaz:canvas`; damage is
+transparent (alpha-0 fill is a no-op in `onaz:gfx/canvas`; damage is
 cleared to `theme.bg` first, so no black/stale pixels appear) —
 they show the container surface beneath them. Focused fields
 caret in `theme.focus` and empty fields show their committed

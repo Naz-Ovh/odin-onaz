@@ -6,7 +6,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // V1_State is the simulated app state handed to build_v1_basic;
 // the *_changed / *_now / slider_new fields capture each

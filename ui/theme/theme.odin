@@ -3,7 +3,7 @@
 // applies its own overrides after init. No OS code, no preferences.
 package theme
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Theme holds every colour and size the widgets read. Colours are
 // premultiplied canvas.Color values; sizes are i32 logical pixels.

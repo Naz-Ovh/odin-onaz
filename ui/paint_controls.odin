@@ -4,7 +4,7 @@
 // clip-aware via canvas because paint_node sets the clip chain.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // toggle_track_geom returns the pill track rect inside n: the
 // 32x16 logical pill at the pad inset, clamped to the rect and

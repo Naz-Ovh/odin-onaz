@@ -11,7 +11,7 @@
 // cursor ahead of the base widgets while it is open.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import dialog "onaz:ui/dialog"
 import ui "onaz:ui"
 

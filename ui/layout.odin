@@ -1,7 +1,7 @@
 // Measure and arrange passes over the staged tree (ui-core.md section 7).
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // sat_i32 clamps an i64 layout value into i32 range; layout
 // arithmetic widened to i64 never wraps.

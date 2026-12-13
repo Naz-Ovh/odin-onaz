@@ -1,7 +1,7 @@
 package host
 
 import plat "onaz:platform"
-import "onaz:wayland"
+import "onaz:platform/linux/wayland"
 
 // Surface, toplevel, decoration, scale, callback, and buffer
 // release wire events for the single surface.

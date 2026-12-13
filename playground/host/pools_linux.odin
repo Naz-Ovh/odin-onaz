@@ -2,7 +2,7 @@ package host
 
 import "core:sys/linux"
 import plat "onaz:platform"
-import "onaz:wayland"
+import "onaz:platform/linux/wayland"
 
 // Shm pool ownership for the single surface, built on
 // onaz:platform. A retired pool is destroyed only after every

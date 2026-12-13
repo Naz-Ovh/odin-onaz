@@ -48,7 +48,7 @@ Save this as `main.odin` in an empty directory.
 ```odin
 package main
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 main :: proc() {
 	pixels: [64]u32
@@ -74,12 +74,12 @@ archive on Linux. Platform support varies by package.
 | --- | --- |
 | Interface | [ui](ui/) lays out, handles input and paints widgets into caller-owned pixels. [ui/theme](ui/theme/) supplies light and dark defaults. [ui/overlay](ui/overlay/) provides action menus, selection lists, popovers and modal prompts. [ui/tooltip](ui/tooltip/) provides hover/focus tooltips. [ui/toast](ui/toast/) provides transient notification bubbles. [ui/dialog](ui/dialog/) provides centred dialog frames around caller-filled content; virtualized lists and tables live in `ui`. |
 | Jobs | [task](task/) runs bounded batches on the calling thread and delivers results, progress and cancellation. |
-| Drawing and windows | [canvas](canvas/) draws shapes, images and icons and tracks redraw regions. [text](text/) groups text runs and provides Linux shaping. [platform](platform/) tracks frame ownership. [mu_render](mu_render/) draws microui commands. |
-| Desktop protocols | [wayland](wayland/), [dbus](dbus/) and [xkb](xkb/) handle display, bus and keyboard communication. |
-| Networking | [http](http/), [netdial](netdial/), [tls12](tls12/) and [portmap](portmap/) provide HTTP, connection setup, TLS fallback and port mapping. |
-| BitTorrent | [bencode](bencode/), [tracker](tracker/) and [dht](dht/) handle metadata and peer discovery. |
-| Media | [detect](detect/), [youtube](youtube/) and [mux](mux/) identify, resolve and package media. |
-| Utilities | [applog](applog/), [batch](batch/), [i18n](i18n/) and [js](js/) provide logging, URL expansion, translation and JavaScript execution. |
+| Drawing and windows | [gfx/canvas](gfx/canvas/) draws shapes, images and icons and tracks redraw regions. [gfx/text](gfx/text/) groups text runs and provides Linux shaping. [platform](platform/) tracks frame ownership. |
+| Desktop protocols | [platform/linux/wayland](platform/linux/wayland/), [platform/linux/dbus](platform/linux/dbus/) and [platform/linux/xkb](platform/linux/xkb/) handle display, bus and keyboard communication. |
+| Networking | [net/http](net/http/), [net/dial](net/dial/), [crypto/tls12](crypto/tls12/) and [net/portmap](net/portmap/) provide HTTP, connection setup, TLS fallback and port mapping. |
+| BitTorrent | [bittorrent/bencode](bittorrent/bencode/), [bittorrent/tracker](bittorrent/tracker/) and [bittorrent/dht](bittorrent/dht/) handle metadata and peer discovery. |
+| Downloads | [download/detect](download/detect/), [download/detect/youtube](download/detect/youtube/) and [download/mux](download/mux/) identify, resolve and package media. |
+| Utilities | [log](log/), [download/batch](download/batch/), [i18n](i18n/) and [js](js/) provide logging, URL expansion, translation and JavaScript execution. |
 
 ## Development
 
@@ -87,7 +87,7 @@ Each package has one responsibility. It can use Odin's built-ins, stable
 `vendor:` packages and its siblings via `onaz:`. Application code belongs
 in the consuming project. Callers control memory and handle errors.
 
-From the Onaz repository root, run `odin test canvas -collection:onaz=.`
-for the drawing example and tests. Run `odin test text -collection:onaz=.`
+From the Onaz repository root, run `odin test gfx/canvas -collection:onaz=.`
+for the drawing example and tests. Run `odin test gfx/text -collection:onaz=.`
 to test a package that imports canvas.
 Live network tests require explicit opt-in.

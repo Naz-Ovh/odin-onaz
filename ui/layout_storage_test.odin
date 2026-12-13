@@ -9,7 +9,7 @@ package ui
 import "base:runtime"
 import "core:mem"
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Counting_Alloc forwards to a captured base allocator and counts
 // every allocation request made through it.

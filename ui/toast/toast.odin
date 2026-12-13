@@ -9,11 +9,11 @@
 // copied into fixed inline buffers on the Slot, so callers
 // may pass stack-formatted (transient) strings safely; no
 // allocation ever happens. No OS code, no foreign, no heap:
-// dependencies are only onaz:canvas, onaz:ui types and
+// dependencies are only onaz:gfx/canvas, onaz:ui types and
 // onaz:ui/theme.
 package toast
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // MAX_TOASTS bounds the live stack; pushing past it evicts

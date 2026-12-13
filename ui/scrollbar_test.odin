@@ -7,7 +7,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 sb_btn_ids := [4]string{"sb-b0", "sb-b1", "sb-b2", "sb-b3"}
 

@@ -5,7 +5,7 @@
 package overlay
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 

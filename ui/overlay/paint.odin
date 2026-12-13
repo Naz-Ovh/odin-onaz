@@ -9,7 +9,7 @@
 // translucent fill is composited exactly once per draw.
 package overlay
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 

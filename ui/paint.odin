@@ -3,7 +3,7 @@
 // the previous frame, or an explicit context_damage_all (see README).
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 cpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	v := n.c_pad

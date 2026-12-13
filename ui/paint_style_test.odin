@@ -5,7 +5,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 // shipped restores the built-in defaults on a rig. rig_make pins

@@ -7,7 +7,7 @@
 // buffer behind an unchanged view. Zero allocation throughout.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Image_Fit selects how the source maps into the widget rect.
 // The zero value is Contain, so a bare Image_Opts{} letterboxes.

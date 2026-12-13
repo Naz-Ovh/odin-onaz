@@ -1,7 +1,7 @@
 # onaz:ui/theme
 
 Portable colour and metric tokens for the headless `onaz:ui` core
-(M0). No OS code, no `foreign`, no dependencies beyond `onaz:canvas`.
+(M0). No OS code, no `foreign`, no dependencies beyond `onaz:gfx/canvas`.
 The caller owns the `Theme` value; the host owns light/dark and
 accent preferences and applies overrides after `init`.
 
@@ -49,7 +49,7 @@ accent preferences and applies overrides after `init`.
 ## Browser (js_wasm32) builds
 
 Production `js_wasm32` consumers link against this package and
-`onaz:canvas` directly. The `*_test.odin` files in both
+`onaz:gfx/canvas` directly. The `*_test.odin` files in both
 packages import `core:testing`, which pulls `core:os`
 (unsupported on js/wasm in the current Odin stdlib), so a js build
 type-check fails on test-only code. Each test file therefore starts

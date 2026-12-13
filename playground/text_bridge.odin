@@ -1,4 +1,4 @@
-// Real-font bridge from onaz:ui.Text_Iface to onaz:text engines.
+// Real-font bridge from onaz:ui.Text_Iface to onaz:gfx/text engines.
 //
 // ui asks for device-pixel measure/draw/metrics at a Text_Style size;
 // this bridge keeps one regular and one bold text.Engine, resizes the
@@ -7,12 +7,12 @@
 // text.draw goes through canvas.blend_mask/blend_bitmap, which honour
 // canvas.clip, so text is clipped exactly like every other widget
 // paint: this bridge never resets the canvas clip. Italic requests
-// fall back to the regular face (onaz:text has no italic engine).
+// fall back to the regular face (onaz:gfx/text has no italic engine).
 package main
 
-import text "onaz:text"
+import text "onaz:gfx/text"
 import ui "onaz:ui"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // FALLBACK_FONT_PX is used when ui passes a non-positive style size
 // (it normally passes the scaled theme font size, 13 at 1x).

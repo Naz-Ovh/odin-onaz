@@ -16,10 +16,10 @@
 // Strings in Config are borrowed and must stay valid until the
 // next open/layout/draw_frame, exactly as with ui widget calls.
 // No OS code, no foreign, no heap allocation: dependencies are
-// only onaz:canvas, onaz:ui and onaz:ui/theme.
+// only onaz:gfx/canvas, onaz:ui and onaz:ui/theme.
 package dialog
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when

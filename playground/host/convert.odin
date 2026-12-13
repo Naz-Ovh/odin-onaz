@@ -1,8 +1,8 @@
 package host
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import "onaz:ui"
-import "onaz:xkb"
+import "onaz:platform/linux/xkb"
 
 // key_code_for maps an xkb keysym to the portable key vocabulary.
 // The returned shift flag reflects the modifier state, forced on

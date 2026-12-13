@@ -1,8 +1,8 @@
 package main
 
 import "core:testing"
-import "onaz:canvas"
-import text "onaz:text"
+import "onaz:gfx/canvas"
+import text "onaz:gfx/text"
 import ui "onaz:ui"
 
 @(test)

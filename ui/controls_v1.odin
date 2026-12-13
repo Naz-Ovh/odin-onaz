@@ -6,7 +6,7 @@
 package ui
 
 import "core:math"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 Toggle_Opts :: struct {
 	disabled: bool,

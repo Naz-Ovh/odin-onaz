@@ -8,7 +8,7 @@ package inspector
 
 import "core:strings"
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 

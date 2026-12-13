@@ -5,7 +5,7 @@ package ui
 
 import "core:fmt"
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 // Fake_Text is a deterministic Text_Iface: width = byte count x char_w

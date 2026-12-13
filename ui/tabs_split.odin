@@ -5,7 +5,7 @@
 // split, icon) except tab text which paints there too.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 Tabs_Opts :: struct {
 	disabled: bool,

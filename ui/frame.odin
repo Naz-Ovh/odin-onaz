@@ -1,7 +1,7 @@
 // Frame lifecycle: begin/build/end, node resolution, commit/rollback.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 // frame_begin starts a build. surface wraps the host pixel buffer;

@@ -2,7 +2,7 @@
 // frame_end commits; the app stages side effects (ui-core.md section 4).
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 Label_Opts :: struct {
 	disabled: bool,

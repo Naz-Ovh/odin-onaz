@@ -1,7 +1,7 @@
 #+build !linux
 package host
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import "onaz:ui"
 
 // Host is the unsupported-platform stub. The zero value is valid.

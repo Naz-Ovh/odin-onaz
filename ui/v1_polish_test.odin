@@ -6,7 +6,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 VP_Clip :: struct {
 	buf:       [1024]u8,

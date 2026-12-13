@@ -3,7 +3,7 @@
 // with a stack [256]u8 scratch buffer: zero heap steady state.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 lt_cell_pad :: proc(ctx: ^Context) -> i32 {
 	return max(1, scale_px(ctx, 6))

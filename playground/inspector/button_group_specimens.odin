@@ -5,7 +5,7 @@
 // like controls_specimens.odin.
 package inspector
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 // --- defaults and pending application ---

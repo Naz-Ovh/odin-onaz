@@ -8,7 +8,7 @@
 package inspector
 
 import "core:time"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import overlay "onaz:ui/overlay"
 import toast "onaz:ui/toast"
 import tooltip "onaz:ui/tooltip"

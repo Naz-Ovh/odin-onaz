@@ -2,7 +2,7 @@
 // free list and ping-pong string packing for onaz:ui.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Node_Handle is a generational reference into the caller slab.
 // The zero handle is invalid; a stale generation always fails lookup.

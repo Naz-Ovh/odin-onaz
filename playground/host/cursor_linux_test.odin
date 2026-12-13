@@ -4,7 +4,7 @@ package host
 
 import "core:testing"
 import "onaz:ui"
-import "onaz:wayland"
+import "onaz:platform/linux/wayland"
 
 @(test)
 test_set_shape_message_wire :: proc(t: ^testing.T) {

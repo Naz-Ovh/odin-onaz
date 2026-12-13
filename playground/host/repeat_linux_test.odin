@@ -4,7 +4,7 @@ package host
 
 import "core:testing"
 import "onaz:ui"
-import "onaz:xkb"
+import "onaz:platform/linux/xkb"
 
 @(test)
 test_repeat_space_tab_and_text :: proc(t: ^testing.T) {

@@ -5,7 +5,7 @@
 // fixed stack buffers.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Center_Opts for center. pad below zero clamps to 0 (unlike the
 // theme-default containers, an explicit zero pad means flush).

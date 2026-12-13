@@ -2,7 +2,7 @@ package host
 
 import "core:sys/linux"
 import "onaz:ui"
-import "onaz:wayland"
+import "onaz:platform/linux/wayland"
 
 // Cursor support: native wp_cursor_shape when the compositor
 // offers it, with procedural shm cursor surfaces as fallback.

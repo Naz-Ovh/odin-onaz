@@ -7,7 +7,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 build_cursor_tree :: proc(r: ^Rig, disabled: bool, hidden: bool, present: bool) {
 	_ = column(&r.ctx, "root", {gap = 4, pad = 8})

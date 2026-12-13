@@ -4,7 +4,7 @@
 // Split from paint.odin to keep each file under the line cap.
 package overlay
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 

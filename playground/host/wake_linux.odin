@@ -7,7 +7,7 @@
 package host
 
 import "core:sys/linux"
-import "onaz:wayland"
+import "onaz:platform/linux/wayland"
 
 // next blocks indefinitely; see next_timeout.
 @(require_results)

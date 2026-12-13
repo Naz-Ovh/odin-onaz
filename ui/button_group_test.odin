@@ -5,7 +5,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // --- shared draws ---
 

@@ -2,8 +2,8 @@ package host
 
 import "core:sys/linux"
 import "onaz:ui"
-import "onaz:wayland"
-import "onaz:xkb"
+import "onaz:platform/linux/wayland"
+import "onaz:platform/linux/xkb"
 
 // Bounded delivery queue. next() pauses reading the socket while
 // at least QUEUE_PAUSE entries are queued, so a key press or

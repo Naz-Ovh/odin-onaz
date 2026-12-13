@@ -1,7 +1,7 @@
 package host
 
-import "onaz:canvas"
-import "onaz:wayland"
+import "onaz:gfx/canvas"
+import "onaz:platform/linux/wayland"
 
 // Toplevel wire builders and exported window controls. Builders
 // are shared by the gesture paths so wire tests exercise the

@@ -4,7 +4,7 @@
 package ui
 
 import "base:runtime"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 // Error is the shared-nil result union of every fallible proc here.

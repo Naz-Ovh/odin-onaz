@@ -1,6 +1,6 @@
 // Onaz playground launcher: a standalone executable that drives the
 // inspector component browser through the playground host window,
-// with real fonts bridged from onaz:text into onaz:ui.Text_Iface.
+// with real fonts bridged from onaz:gfx/text into onaz:ui.Text_Iface.
 //
 // Window contract (see host package): open once, request a frame
 // after open and on every input, then for each Frame event call
@@ -17,7 +17,7 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import host "onaz:playground/host"
 import inspector "onaz:playground/inspector"
 

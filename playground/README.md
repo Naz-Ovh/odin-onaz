@@ -2,7 +2,7 @@
 
 Standalone executable that opens the component inspector
 (`onaz:playground/inspector`) in the playground host window
-(`onaz:playground/host`), with real fonts: `onaz:text` engines are
+(`onaz:playground/host`), with real fonts: `onaz:gfx/text` engines are
 bridged into `onaz:ui.Text_Iface` (measure/draw/metrics, regular +
 bold, glyph paint clipped by the canvas clip rect).
 
@@ -107,14 +107,14 @@ created. Same input, same bytes: suitable for diffing renders.
 just build-playground          # odin build, -collection:onaz=. only
 just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, text
 just check-cross               # playground check for linux/windows/darwin amd64
-just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, text suites
+just test                      # playground, host, inspector, gfx/canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, gfx/text suites
 ~~~
 
 `just playground` forwards argv literally (just `[positional-arguments]`,
 PowerShell 7.4+ via `-CommandWithArgs` on Windows:
 `$@` on Unix, `@args` on PowerShell), so quoted snapshot paths with
 spaces or shell metacharacters arrive unchanged. `platform`,
-`wayland` and `xkb` are host-internal: type-checked transitively via
+`platform/linux/wayland` and `platform/linux/xkb` are host-internal: type-checked transitively via
 host, but their own test suites are not part of `just test` here.
 
 ## Files
@@ -123,6 +123,6 @@ host, but their own test suites are not part of `just test` here.
 | --- | --- |
 | `main.odin` | CLI dispatch, host run loop, snapshot driver |
 | `cli.odin` (+test) | literal argument parser, help/list text |
-| `text_bridge.odin` (+test) | onaz:text -> ui.Text_Iface bridge |
+| `text_bridge.odin` (+test) | onaz:gfx/text -> ui.Text_Iface bridge |
 | `snapshot.odin` (+test) | PPM/BMP encoding of canvas pixels |
 | `host/`, `inspector/` | [Wayland window and input](host/README.md) and [component view](inspector/README.md) |

@@ -3,11 +3,11 @@ package host
 import "base:runtime"
 import "core:os"
 import "core:sys/linux"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import "onaz:ui"
 import plat "onaz:platform"
-import "onaz:wayland"
-import "onaz:xkb"
+import "onaz:platform/linux/wayland"
+import "onaz:platform/linux/xkb"
 
 TAG_DISPLAY :: 1
 TAG_REPEAT :: 2

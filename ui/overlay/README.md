@@ -3,10 +3,10 @@
 Portable in-window overlay controls for `onaz:ui` hosts: action
 menus, context menus, single-choice selects, anchored info
 popovers, and centred modal popups. No OS code, no `foreign`, no allocation,
-no dependencies beyond `onaz:canvas`, `onaz:ui` types and `onaz:ui/theme`. The
+no dependencies beyond `onaz:gfx/canvas`, `onaz:ui` types and `onaz:ui/theme`. The
 package is imported only by hosts that use it.
 
-    import "onaz:canvas"
+    import "onaz:gfx/canvas"
     import ui "onaz:ui"
     import theme "onaz:ui/theme"
     import "onaz:ui/overlay"

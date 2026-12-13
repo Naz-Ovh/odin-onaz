@@ -7,7 +7,7 @@
 package ui
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 LT_App :: struct {
 	calls:     int,

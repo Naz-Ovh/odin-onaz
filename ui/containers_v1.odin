@@ -5,7 +5,7 @@
 // in paint_containers.odin.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 Container_Box_Opts :: struct {
 	horizontal: bool,

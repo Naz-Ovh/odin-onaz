@@ -7,10 +7,10 @@
 // while visible. Strings and anchors are borrowed and must
 // stay valid until the next arm/draw, exactly as with ui
 // widget calls. No OS code, no allocation, no dependencies
-// beyond onaz:canvas, onaz:ui types and onaz:ui/theme.
+// beyond onaz:gfx/canvas, onaz:ui types and onaz:ui/theme.
 package tooltip
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Side selects which edge of the anchor the tooltip attaches
 // to. Auto prefers Top and falls back to Bottom when the top

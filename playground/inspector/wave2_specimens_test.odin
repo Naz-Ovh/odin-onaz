@@ -6,7 +6,7 @@
 package inspector
 
 import "core:testing"
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 @(test)
 test_wave2_catalog :: proc(t: ^testing.T) {

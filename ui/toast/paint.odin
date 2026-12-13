@@ -9,7 +9,7 @@
 // radius from the theme, compact padding, no shadows.
 package toast
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 

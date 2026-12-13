@@ -7,7 +7,7 @@
 // border painter used by paint_button.
 package ui
 
-import "onaz:canvas"
+import "onaz:gfx/canvas"
 
 // Button_Group_Opts: vertical stacks the buttons top-to-bottom,
 // rounding/corners give the group's outer corners.
