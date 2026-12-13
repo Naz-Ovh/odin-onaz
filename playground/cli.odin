@@ -44,7 +44,7 @@ Options :: struct {
 //	onaz-playground --snapshot PATH [component]
 //	onaz-playground <component> --snapshot=PATH
 //	onaz-playground --help | -h | help    usage, exit 0
-//	onaz-playground --list | list         component names, exit 0
+//	onaz-playground --list            component names, exit 0
 //	onaz-playground -- <component>        literal component
 //
 // --snapshot consumes the next argument literally as its path, even
@@ -61,7 +61,7 @@ parse_args :: proc(args: []string) -> (opts: Options, err: Parse_Error, bad: str
 		switch {
 		case arg == "--help" || arg == "-h" || arg == "help":
 			opts.help = true
-		case arg == "--list" || arg == "--components" || arg == "list" || arg == "components":
+		case arg == "--list" || arg == "--components" || arg == "components":
 			opts.list = true
 		case arg == "--resizable" || arg == "--fixed-size":
 			if size_set {
@@ -158,7 +158,7 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  button-group\n" +
 	"  container card group-box grid\n" +
 	"  tabs split-pane icon-button image\n" +
-	"  center stack toast\n" +
+	"  center stack toast list table dialog\n" +
 	"\n" +
 	"options:\n" +
 	"  --titlebar <mode>  custom (default) or native with a custom fallback\n" +
@@ -167,4 +167,4 @@ HELP_TEXT :: "Onaz Playground - standalone UI component inspector\n" +
 	"  --snapshot <path>  render one frame headlessly to <path> and exit\n" +
 	"                     (.ppm by default, .bmp when the path ends in .bmp)\n" +
 	"  --help, -h, help   show this help and exit\n" +
-	"  --list, list       list component names and exit\n"
+	"  --list             list component names and exit\n"

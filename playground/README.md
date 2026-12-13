@@ -25,7 +25,7 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
 `button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
-`split-pane`, `icon-button`, `image`, `center`, `stack` and `toast`. An unknown
+`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table` and `dialog`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -70,6 +70,12 @@ independent of the window host.
 - `checkbox` has an **Indeterminate** toggle, `progress` has **Indeterminate** plus an **Advance phase** stepper (quarter-turn steps), and `text-field` has **Password**, **Read-only** and **Invalid** toggles.
 - The playground host maps Ctrl+C/X/V (in addition to Ctrl+A) and the inspector wires a 1024-byte in-memory clipboard into `ui.Config.clipboard`, so copy/cut/paste work live in `text-field` on every platform (no OS clipboard is touched).
 
+## Lists, tables and dialog
+
+- `just playground list` virtualizes 10,000 procedural `Download item #N` rows through `ui.list` with no row storage or allocation (only visible rows are generated). Wheel, click or use arrow/Home/End keys; Properties has a Disabled toggle and the Event bar reports the selected/activated row.
+- `just playground table` shows 2,000 procedural download rows (File, Size, Status, Speed) through `ui.table`: click a header to sort (click again to reverse), drag a column divider and the new width persists in specimen state, and the Event bar reports selection, sort and resize. Properties has a Disabled toggle.
+- `just playground dialog` opens a frame from [onaz:ui/dialog](../ui/dialog/README.md) over the base UI with an **Open dialog** button and Modal, Dismiss on backdrop, Danger primary and Show close toggles in Properties. The dialog paints readable content lines inside its content rect, routes input/cursor ahead of the base UI while open, and reports Primary/Secondary/Close/Escape/Backdrop closures in the Event bar.
+
 ## Window options
 
 The default is `--titlebar custom --resizable`. The arrow stays visible
@@ -99,9 +105,9 @@ created. Same input, same bytes: suitable for diffing renders.
 
 ~~~text
 just build-playground          # odin build, -collection:onaz=. only
-just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, text
+just check                     # playground, host, inspector, canvas, ui, ui/theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, text
 just check-cross               # playground check for linux/windows/darwin amd64
-just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, text suites
+just test                      # playground, host, inspector, canvas, ui, theme, ui/overlay, ui/tooltip, ui/toast, ui/dialog, text suites
 ~~~
 
 `just playground` forwards argv literally (just `[positional-arguments]`,

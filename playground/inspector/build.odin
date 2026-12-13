@@ -187,6 +187,12 @@ comp_hint :: proc(c: Component) -> string {
 		return "Press the badge. Toggle it below."
 	case .Toast:
 		return "Push a toast. Pick a corner, or clear, below."
+	case .List:
+		return "Pick a row. Wheel, keys and Disabled below."
+	case .Table:
+		return "Pick a row, sort a header, drag a divider. Disabled below."
+	case .Dialog:
+		return "Open it. Toggle modal, backdrop, danger and close below."
 	}
 	return ""
 }
@@ -312,12 +318,12 @@ build_main :: proc(s: ^State) {
 	// Preview grows only for the scroll specimen (bounded viewport);
 	// compact specimens size to content so Properties sit directly
 	// under the preview, with the surplus below Properties.
-	preview_grow: i32 = 1 if s.comp == .Scroll else 0
+	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table else 0
 	w_open_col(s, "preview", {gap = 8, pad = 12, grow = preview_grow})
 	build_specimen(s)
 	w_close(s)
 	build_props(s)
-	spacer_grow: i32 = 0 if s.comp == .Scroll else 1
+	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table else 1
 	w_label(s, "main-spacer", "", {grow = spacer_grow})
 	w_close(s)
 }
@@ -382,6 +388,8 @@ build_specimen :: proc(s: ^State) {
 		specimen_image(s)
 	case .Center, .Stack, .Toast:
 		specimen_polish(s)
+	case .List, .Table, .Dialog:
+		specimen_data(s)
 	}
 }
 
@@ -572,6 +580,8 @@ build_props :: proc(s: ^State) {
 		props_image(s)
 	case .Center, .Stack, .Toast:
 		props_polish(s)
+	case .List, .Table, .Dialog:
+		props_data(s)
 	}
 	w_close(s)
 }

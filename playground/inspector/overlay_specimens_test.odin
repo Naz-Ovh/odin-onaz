@@ -218,11 +218,11 @@ test_nav_single_column_scroll_small :: proc(t: ^testing.T) {
 			testing.expect(t, rc.x == col_x, "every nav entry in one column")
 		}
 	}
-	last, lok := rect_of(r.s, "nav-17")
-	testing.expect(t, lok && last.y + last.h > vp.y + vp.h, "nav-17 starts below the fold")
+	last, lok := rect_of(r.s, "nav-32")
+	testing.expect(t, lok && last.y + last.h > vp.y + vp.h, "nav-32 starts below the fold")
 	send(t, r, ui.Event(ui.Pointer_Wheel{x = vp.x + vp.w / 2, y = vp.y + vp.h / 2, dy = 100000}))
 	pump(t, r)
 	testing.expect(t, r.s.ctx.nodes[sidx].scroll_y > 0, "wheel scrolled the nav")
-	last2, lok2 := rect_of(r.s, "nav-17")
-	testing.expect(t, lok2 && last2.y >= vp.y && last2.y + last2.h <= vp.y + vp.h, "scrolling brings nav-17 into view")
+	last2, lok2 := rect_of(r.s, "nav-32")
+	testing.expect(t, lok2 && last2.y >= vp.y && last2.y + last2.h <= vp.y + vp.h, "scrolling brings nav-32 into view")
 }

@@ -19,6 +19,9 @@ cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind {
 	if overlay.is_open(&s.ov) {
 		return overlay.cursor_kind(&s.ov)
 	}
+	if ck, handled := data_cursor_kind(s); handled {
+		return ck
+	}
 	if toast.cursor_kind(&s.polish.toast) == .Pointer {
 		return .Pointer
 	}

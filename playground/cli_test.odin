@@ -64,7 +64,7 @@ test_parse_flags_and_duplicates :: proc(t: ^testing.T) {
 	testing.expect(t, eh == .None && h.help)
 	h2, eh2, _ := parse_args([]string{"-h"})
 	testing.expect(t, eh2 == .None && h2.help)
-	l, el, _ := parse_args([]string{"list"})
+	l, el, _ := parse_args([]string{"--list"})
 	testing.expect(t, el == .None && l.list)
 	_, ef, bad := parse_args([]string{"--bogus"})
 	testing.expect(t, ef == .Unknown_Flag && bad == "--bogus")
@@ -105,7 +105,7 @@ test_window_options :: proc(t: ^testing.T) {
 
 @(test)
 test_button_group_component :: proc(t: ^testing.T) {
-	testing.expect(t, inspector.COMPONENT_COUNT == 30, "30 playground components")
+	testing.expect(t, inspector.COMPONENT_COUNT == 33, "33 playground components")
 	testing.expect(t, inspector.valid_component("button-group"), "button-group valid")
 	testing.expect(t, strings.contains(HELP_TEXT, "button-group"), "help lists button-group")
 	opts, err, _ := parse_args([]string{"button-group"})
@@ -157,4 +157,25 @@ test_polish_components :: proc(t: ^testing.T) {
 	testing.expect(t, ok2 && comp2 == .Stack, "stack maps to Stack")
 	comp3, ok3 := inspector.component_from_name("toast")
 	testing.expect(t, ok3 && comp3 == .Toast, "toast maps to Toast")
+}
+
+@(test)
+test_data_components :: proc(t: ^testing.T) {
+	new_names := [3]string{"list", "table", "dialog"}
+	for name in new_names {
+		testing.expect(t, strings.contains(HELP_TEXT, name), "help lists data component")
+		opts, err, _ := parse_args([]string{name})
+		testing.expect(t, err == .None && opts.component == name, "data component parses")
+		flagged, ferr, _ := parse_args([]string{name, "--titlebar", "native", "--fixed-size"})
+		testing.expect(t, ferr == .None && flagged.component == name, "data component with flags")
+		testing.expect(t, flagged.window.titlebar == .Native && !flagged.window.resizable, "flags land with data component")
+		snap, serr, _ := parse_args([]string{"--snapshot=/tmp/shot.ppm", name})
+		testing.expect(t, serr == .None && snap.component == name && snap.want_snapshot, "data component with snapshot flag")
+	}
+	comp, ok := inspector.component_from_name("list")
+	testing.expect(t, ok && comp == .List, "list maps to List")
+	comp2, ok2 := inspector.component_from_name("table")
+	testing.expect(t, ok2 && comp2 == .Table, "table maps to Table")
+	comp3, ok3 := inspector.component_from_name("dialog")
+	testing.expect(t, ok3 && comp3 == .Dialog, "dialog maps to Dialog")
 }

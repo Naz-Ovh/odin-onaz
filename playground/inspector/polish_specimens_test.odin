@@ -21,8 +21,8 @@ text_value_of :: proc(s: ^State) -> string {
 
 @(test)
 test_polish_catalog :: proc(t: ^testing.T) {
-	testing.expect(t, COMPONENT_COUNT == 30 && len(component_names) == 30, "30 components")
-	testing.expect(t, len(nav_ids) == 30 && len(component_titles) == 30, "30 nav ids and titles")
+	testing.expect(t, COMPONENT_COUNT == 33 && len(component_names) == 33, "33 components")
+	testing.expect(t, len(nav_ids) == 33 && len(component_titles) == 33, "33 nav ids and titles")
 	for bad in ([]string{"centre", "stacks", "toasts"}) {
 		testing.expect(t, !valid_component(bad), "near-miss name invalid")
 	}

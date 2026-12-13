@@ -6,6 +6,7 @@
 package inspector
 
 import "onaz:canvas"
+import dialog "onaz:ui/dialog"
 import overlay "onaz:ui/overlay"
 import tooltip "onaz:ui/tooltip"
 import toast "onaz:ui/toast"
@@ -44,9 +45,12 @@ Component :: enum {
 	Center,
 	Stack,
 	Toast,
+	List,
+	Table,
+	Dialog,
 }
 
-COMPONENT_COUNT :: 30
+COMPONENT_COUNT :: 33
 NODE_COUNT :: 256
 STRING_HALF :: 8192
 DAMAGE_COUNT :: 32
@@ -59,7 +63,8 @@ component_names := [COMPONENT_COUNT]string{
 	"popover", "popup", "toggle", "radio", "slider", "separator",
 	"context-menu", "tooltip", "button-group",
 	"container", "card", "group-box", "grid", "tabs", "split-pane",
-	"icon-button", "image", "center", "stack", "toast",
+	"icon-button", "image", "center", "stack", "toast", "list",
+	"table", "dialog",
 }
 
 component_titles := [COMPONENT_COUNT]string{
@@ -68,7 +73,8 @@ component_titles := [COMPONENT_COUNT]string{
 	"Popover", "Popup", "Toggle", "Radio", "Slider", "Separator",
 	"Context-menu", "Tooltip", "Button group",
 	"Container", "Card", "Group box", "Grid", "Tabs", "Split pane",
-	"Icon button", "Image", "Center", "Stack", "Toast",
+	"Icon button", "Image", "Center", "Stack", "Toast", "List",
+	"Table", "Dialog",
 }
 
 nav_ids := [COMPONENT_COUNT]string{
@@ -77,7 +83,7 @@ nav_ids := [COMPONENT_COUNT]string{
 	"nav-10", "nav-11", "nav-12", "nav-13", "nav-14", "nav-15",
 	"nav-16", "nav-17", "nav-18", "nav-19", "nav-20", "nav-21",
 	"nav-22", "nav-23", "nav-24", "nav-25", "nav-26",
-	"nav-27", "nav-28", "nav-29",
+	"nav-27", "nav-28", "nav-29", "nav-30", "nav-31", "nav-32",
 }
 
 // Text_Target names the editable buffer a provisional text edit
@@ -203,6 +209,7 @@ Pending :: struct {
 	w2_img_empty: bool,
 	w2: Wave2_Pending,
 	polish: Polish_Pending,
+	data: Data_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -327,6 +334,7 @@ State :: struct {
 	w2_img_empty: bool,
 	w2: Wave2_State,
 	polish: Polish_State,
+	data: Data_State,
 	w2_img_pixels: [WAVE2_IMAGE_W * WAVE2_IMAGE_H]u32,
 
 	event_buf: [EVENT_MAX]u8,
@@ -389,6 +397,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_containers_specimens(s)
 	reset_wave2_specimens(s)
 	reset_polish_specimens(s)
+	reset_data_specimens(s)
 }
 
 // init binds host text and the first specimen. A failed init leaves
@@ -450,6 +459,9 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 			_, err := ui.dispatch(&s.ctx, clear)
 			return err == nil
 		}
+		return true
+	}
+	if data_input_dialog(s, ev) {
 		return true
 	}
 	res := toast.input(&s.polish.toast, ev)
@@ -520,7 +532,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// paint would leave stale pixels, so force a full repaint.
 		_ = ui.context_damage_all(&s.ctx)
 	}
-	if overlay.is_open(&s.ov) {
+	if overlay.is_open(&s.ov) || dialog.is_open(&s.data.dialog) {
 		// Every overlay frame repaints the base in full, then the
 		// overlay stamps over it (see the end of draw).
 		_ = ui.context_damage_all(&s.ctx)
@@ -565,6 +577,7 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	}
 	paint_trigger_chevrons(s, &surface)
 	paint_toast_stamp(s, &surface)
+	paint_dialog_stamp(s, &surface)
 	ov_ok := true
 	if overlay.is_open(&s.ov) {
 		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
@@ -582,28 +595,6 @@ rect_of :: proc(s: ^State, id: string) -> (canvas.Rect, bool) {
 		}
 	}
 	return {}, false
-}
-
-// paint_separators draws 1px theme-border hairlines (below the
-// header, right of the nav, above the status strip) from the
-// committed layout rects, after the ui paint. It runs on every
-// committed draw, so partial repaints that erase a line are
-// followed by a redraw here, and buffer switches (full repaint)
-// get the lines too. The caller's clip is saved and restored.
-paint_separators :: proc(s: ^State, c: ^canvas.Canvas) {
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
-	col := s.th.border
-	if top, ok := rect_of(s, "top"); ok {
-		canvas.fill_rect(c, {top.x, top.y + top.h - 1, top.w, 1}, col)
-	}
-	if nav, ok := rect_of(s, "nav"); ok {
-		canvas.fill_rect(c, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
-	}
-	if st, ok := rect_of(s, "status"); ok {
-		canvas.fill_rect(c, {st.x, st.y, st.w, 1}, col)
-	}
-	c.clip = saved
 }
 
 apply_scalars :: proc(s: ^State, p: Pending) -> bool {
@@ -642,11 +633,15 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.ctx_disabled = p.disabled
 		case .Button_Group:
 			s.grp_disabled = p.disabled
+		case .List:
+			s.data.list_disabled = p.disabled
+		case .Table:
+			s.data.table_disabled = p.disabled
 		case .Tabs:
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
-		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast:
+		case .Scroll, .Row, .Column, .Separator, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack, .Toast, .Dialog:
 		}
 		again = true
 	}
@@ -775,6 +770,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_polish_pending(s, p) {
+		again = true
+	}
+	if apply_data_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

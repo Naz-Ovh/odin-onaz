@@ -142,7 +142,7 @@ ensure_nav_in_view :: proc(t: ^testing.T, r: ^Rig, id: string) {
 		if rc.y >= vp.y && rc.y + rc.h <= vp.y + vp.h {
 			return
 		}
-		send(t, r, ui.Event(ui.Pointer_Wheel{x = vp.x + vp.w / 2, y = vp.y + vp.h / 2, dy = 100000}))
+		send(t, r, ui.Event(ui.Pointer_Wheel{x = vp.x + vp.w / 2, y = vp.y + vp.h / 2, dy = rc.y - vp.y}))
 		pump(t, r)
 	}
 	testing.expect(t, false, "nav entry scrolled into view")
@@ -203,7 +203,7 @@ specimen_ids := [COMPONENT_COUNT]string{
 	"spec-context-trigger", "spec-tooltip-trigger", "spec-btn-group",
 	"spec-container", "spec-card", "spec-groupbox", "spec-grid", "spec-tabs",
 	"spec-split", "spec-icon-btn", "spec-image", "spec-center-card", "spec-stack",
-	"spec-toast-info",
+	"spec-toast-info", "spec-list", "spec-table", "spec-dialog-open",
 }
 
 @(test)
