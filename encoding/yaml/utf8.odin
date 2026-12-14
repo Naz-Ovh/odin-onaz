@@ -1,5 +1,4 @@
-// Pure-Odin UTF-8 codec, YAML 1.2 Chapter 5 character predicates, and Chapter 5.7
-// escape parser/writer ported from cyaml's cyaml_utf8.c.
+// UTF-8 decoding, YAML 1.2 Chapter 5 character predicates, and escape writing.
 package yaml
 
 import "core:strings"
@@ -19,13 +18,11 @@ UTF8_WIDTH_TABLE := [32]i8{
 	2, 2, 2, 2, 3, 3, 4, 0,
 }
 
-// utf8_char_len returns expected byte width (1..4) for lead byte c, or 0 if invalid.
 @(require_results)
 utf8_char_len :: proc(c: u8) -> int {
 	return int(UTF8_WIDTH_TABLE[c >> 3])
 }
 
-// utf8_decode decodes one UTF-8 codepoint from s, returning bytes consumed (0 on error).
 @(require_results)
 utf8_decode :: proc(s: string) -> (cp: rune, consumed: int) {
 	if len(s) == 0 {
@@ -74,7 +71,6 @@ utf8_decode :: proc(s: string) -> (cp: rune, consumed: int) {
 	return rune(code), width
 }
 
-// utf8_encode writes one Unicode scalar value as UTF-8 into dst[0..4].
 @(require_results)
 utf8_encode :: proc(cp: rune, dst: []u8) -> int {
 	c := i32(cp)
@@ -103,7 +99,6 @@ utf8_encode :: proc(cp: rune, dst: []u8) -> int {
 	return 4
 }
 
-// utf8_valid reports whether s consists purely of valid UTF-8 codepoints.
 @(require_results)
 utf8_valid :: proc(s: string) -> bool {
 	pos := 0
@@ -126,27 +121,27 @@ write_utf8_rune :: proc(b: ^strings.Builder, cp: rune) {
 }
 
 @(require_results)
-is_valid_ascii_nb :: proc(c: u8) -> bool {
+is_valid_ascii_nb :: #force_inline proc(c: u8) -> bool {
 	return (c >= 0x20 && c <= 0x7E) || c == '\t'
 }
 
 @(require_results)
-is_ascii :: proc(c: u8) -> bool {
+is_ascii :: #force_inline proc(c: u8) -> bool {
 	return c < 0x80
 }
 
 @(require_results)
-is_break :: proc(c: u8) -> bool {
+is_break :: #force_inline proc(c: u8) -> bool {
 	return c == '\n' || c == '\r'
 }
 
 @(require_results)
-is_white :: proc(c: u8) -> bool {
+is_white :: #force_inline proc(c: u8) -> bool {
 	return c == ' ' || c == '\t'
 }
 
 @(require_results)
-is_blank :: proc(c: u8) -> bool {
+is_blank :: #force_inline proc(c: u8) -> bool {
 	return is_white(c) || is_break(c)
 }
 
@@ -156,12 +151,12 @@ is_blankz :: proc(c: u8) -> bool {
 }
 
 @(require_results)
-is_digit :: proc(c: u8) -> bool {
+is_digit :: #force_inline proc(c: u8) -> bool {
 	return c >= '0' && c <= '9'
 }
 
 @(require_results)
-is_hex :: proc(c: u8) -> bool {
+is_hex :: #force_inline proc(c: u8) -> bool {
 	return is_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f')
 }
 
@@ -199,7 +194,7 @@ is_indicator :: proc(c: u8) -> bool {
 }
 
 @(require_results)
-is_flow :: proc(c: u8) -> bool {
+is_flow :: #force_inline proc(c: u8) -> bool {
 	return c == ',' || c == '[' || c == ']' || c == '{' || c == '}'
 }
 
@@ -249,50 +244,6 @@ is_printable :: proc(cp: rune) -> bool {
 	return false
 }
 
-// is_json_char checks YAML 1.2 [5.1] nb-json (Rule 002).
-@(require_results)
-is_json_char :: proc(cp: rune) -> bool {
-	c := i32(cp)
-	return c == 0x09 || (c >= 0x20 && c <= 0x10FFFF)
-}
-
-// is_nb_char checks YAML 1.2 [5.4] nb-char (Rule 027).
-@(require_results)
-is_nb_char :: proc(cp: rune) -> bool {
-	if !is_printable(cp) {
-		return false
-	}
-	if cp == '\n' || cp == '\r' || cp == CP_BOM {
-		return false
-	}
-	return true
-}
-
-// is_uri_char checks YAML 1.2 [5.7] ns-uri-char (Rule 039).
-@(require_results)
-is_uri_char :: proc(cp: rune) -> bool {
-	if cp <= 0x7F && is_word(u8(cp)) {
-		return true
-	}
-	switch cp {
-	case '#', ';', '/', '?', ':', '@', '&', '=', '+', '$', ',', '_', '.', '!', '~', '*', '\'', '(', ')', '[', ']', '%':
-		return true
-	}
-	return false
-}
-
-// is_tag_char checks YAML 1.2 [5.7] ns-tag-char (Rule 040).
-@(require_results)
-is_tag_char :: proc(cp: rune) -> bool {
-	if !is_uri_char(cp) {
-		return false
-	}
-	if cp == '!' || cp == ',' || cp == '[' || cp == ']' || cp == '{' || cp == '}' {
-		return false
-	}
-	return true
-}
-
 @(private, require_results)
 parse_hex_escape :: proc(s: string, digits: int) -> (cp: rune, consumed: int) {
 	if len(s) < 1 + digits {
@@ -312,15 +263,15 @@ parse_hex_escape :: proc(s: string, digits: int) -> (cp: rune, consumed: int) {
 	return rune(val), 1 + digits
 }
 
-// parse_escape decodes one YAML 1.2 [5.7] escape sequence starting after '\'.
-@(require_results)
+// parse_escape parses the character after a backslash in a double-quoted scalar.
+@(private, require_results)
 parse_escape :: proc(s: string) -> (cp: rune, consumed: int) {
 	if len(s) == 0 {
 		return CP_INVALID, 0
 	}
 	switch s[0] {
 	case '0':
-		return rune(0x00), 1
+		return rune(0), 1
 	case 'a':
 		return rune(0x07), 1
 	case 'b':
@@ -340,19 +291,19 @@ parse_escape :: proc(s: string) -> (cp: rune, consumed: int) {
 	case ' ':
 		return rune(0x20), 1
 	case '"':
-		return rune(0x22), 1
+		return rune('"'), 1
 	case '/':
-		return rune(0x2F), 1
+		return rune('/'), 1
 	case '\\':
-		return rune(0x5C), 1
+		return rune('\\'), 1
 	case 'N':
-		return rune(0x85), 1
+		return CP_NEL, 1
 	case '_':
-		return rune(0xA0), 1
+		return CP_NBSP, 1
 	case 'L':
-		return rune(0x2028), 1
+		return CP_LS, 1
 	case 'P':
-		return rune(0x2029), 1
+		return CP_PS, 1
 	case 'x':
 		return parse_hex_escape(s, 2)
 	case 'u':
@@ -363,7 +314,7 @@ parse_escape :: proc(s: string) -> (cp: rune, consumed: int) {
 	return CP_INVALID, 0
 }
 
-// write_escape writes a YAML escape sequence for cp to b if escaping is needed.
+// write_escape writes a YAML escape sequence for cp if escaping is needed.
 write_escape :: proc(b: ^strings.Builder, cp: rune) -> bool {
 	c := i32(cp)
 	simple := ""

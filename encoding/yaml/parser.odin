@@ -1,656 +1,657 @@
-// YAML 1.2 event parser state machine [9] for onaz:encoding/yaml,
-// ported from cyaml's cyaml_parser.c.
+// Parser core: cursor, flat tree growth, filtered-scalar storage, anchors,
+// directives, and the stream/document loop. No token queue: every scan goes
+// directly from source bytes into the final node tree.
 package yaml
 
 import "base:runtime"
 
-@(private)
-Parse_State :: enum u8 {
-	Stream_Start = 0,
-	Implicit_Doc_Start,
-	Doc_Start,
-	Doc_Content,
-	Doc_End,
-	Block_Node,
-	Block_Node_Or_Indentless_Seq,
-	Flow_Node,
-	Block_Seq_First_Entry,
-	Block_Seq_Entry,
-	Indentless_Seq_Entry,
-	Block_Map_First_Key,
-	Block_Map_Key,
-	Block_Map_Value,
-	Flow_Seq_First_Entry,
-	Flow_Seq_Entry,
-	Flow_Seq_Entry_Map_Key,
-	Flow_Seq_Entry_Map_Value,
-	Flow_Seq_Entry_Map_End,
-	Flow_Map_First_Key,
-	Flow_Map_Key,
-	Flow_Map_Value,
-	Flow_Map_Empty_Value,
-	End,
+Anchor_Entry :: struct {
+	name: string,
+	node: Node_Id,
+}
+
+ANCHOR_SMALL :: 64
+
+Anchor_Set :: struct {
+	small:    [ANCHOR_SMALL]Anchor_Entry,
+	n:        int,
+	overflow: [dynamic]Anchor_Entry,
+	alloc:    runtime.Allocator,
 }
 
 @(private)
-Event_Kind :: enum u8 {
-	None = 0,
-	Stream_Start,
-	Stream_End,
-	Doc_Start,
-	Doc_End,
-	Alias,
-	Scalar,
-	Seq_Start,
-	Seq_End,
-	Map_Start,
-	Map_End,
+anchor_set_reset :: proc(a: ^Anchor_Set) {
+	a.n = 0
+	if a.overflow.allocator.procedure != nil {
+		clear(&a.overflow)
+	}
 }
 
 @(private)
-Event :: struct {
-	kind:            Event_Kind,
-	anchor:          Span,
-	tag:             Span,
-	value:           Span,
-	style:           Scalar_Style,
-	chomp:           Chomp,
-	indent:          u8,
-	leading_breaks:  u8,
-	trailing_breaks: u8,
-	scalar_flags:    Scalar_Flags,
-	implicit:        bool,
-	block:           bool,
-	tab_sep:         bool,
-}
-
-@(private)
-Yaml_Parser :: struct {
-	scanner: ^Scanner,
-	state:   Parse_State,
-	states:  [dynamic]Parse_State,
+anchor_set_destroy :: proc(a: ^Anchor_Set) {
+	if a.overflow.allocator.procedure != nil {
+		delete(a.overflow)
+	}
+	a.overflow = {}
 }
 
 @(private, require_results)
-yaml_parser_init :: proc(scanner: ^Scanner, alloc: runtime.Allocator) -> Yaml_Parser {
-	return Yaml_Parser{
-		scanner = scanner,
-		state   = .Stream_Start,
-		states  = make([dynamic]Parse_State, 0, 16, alloc),
-	}
-}
-
-@(private)
-yaml_parser_destroy :: proc(p: ^Yaml_Parser) {
-	delete(p.states)
-}
-
-@(private, require_results)
-empty_span_from :: proc(tok: ^Scan_Token) -> Span {
-	if tok == nil {
-		return {}
-	}
-	return Span{
-		off        = tok.span.off,
-		start_line = tok.span.start_line,
-		start_col  = tok.span.start_col,
-		end_line   = tok.span.start_line,
-		end_col    = tok.span.start_col,
-	}
-}
-
-@(private)
-push_state :: proc(p: ^Yaml_Parser, st: Parse_State) {
-	append(&p.states, st)
-}
-
-@(private, require_results)
-pop_state :: proc(p: ^Yaml_Parser) -> Parse_State {
-	if len(p.states) > 0 {
-		return pop(&p.states)
-	}
-	return .End
-}
-
-@(private, require_results)
-parse_stream_start :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil || tok.kind != .Stream_Start {
-		set_synerr(p.scanner, .Expected_Stream_Start)
-		return {}, false
-	}
-	skip_token(p.scanner)
-	p.state = .Implicit_Doc_Start
-	return Event{kind = .Stream_Start}, true
-}
-
-@(private, require_results)
-parse_doc_start :: proc(p: ^Yaml_Parser, implicit: bool) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	saw_doc_end := false
-	for tok.kind == .Doc_End {
-		saw_doc_end = true
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
+anchor_set_lookup :: proc(a: ^Anchor_Set, name: string) -> (Node_Id, bool) {
+	for i := a.n - 1; i >= 0; i -= 1 {
+		if a.small[i].name == name {
+			return a.small[i].node, true
 		}
 	}
-	if (implicit || saw_doc_end) && tok.kind != .Doc_Start && tok.kind != .Stream_End {
-		p.scanner.flags -= {.Directive_Seen}
-		push_state(p, .Doc_End)
-		p.state = .Block_Node
-		return Event{kind = .Doc_Start, implicit = true}, true
-	}
-	if tok.kind == .Stream_End {
-		if .Directive_Seen in p.scanner.flags {
-			set_synerr(p.scanner, .Directive_Without_Doc)
-			return {}, false
+	for i := len(a.overflow) - 1; i >= 0; i -= 1 {
+		if a.overflow[i].name == name {
+			return a.overflow[i].node, true
 		}
-		p.state = .End
-		skip_token(p.scanner)
-		return Event{kind = .Stream_End}, true
 	}
-	if tok.kind == .Doc_Start {
-		tab_sep := tok.tab_sep
-		skip_token(p.scanner)
-		p.scanner.flags -= {.Directive_Seen}
-		push_state(p, .Doc_End)
-		p.state = .Doc_Content
-		return Event{kind = .Doc_Start, implicit = false, tab_sep = tab_sep}, true
-	}
-	set_synerr(p.scanner, .Expected_Doc_Start)
-	return {}, false
+	return NO_NODE, false
 }
 
 @(private, require_results)
-parse_doc_content :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
+anchor_set_put :: proc(a: ^Anchor_Set, name: string, node: Node_Id) -> bool {
+	for i := a.n - 1; i >= 0; i -= 1 {
+		if a.small[i].name == name {
+			a.small[i].node = node
+			return true
+		}
 	}
-	if tok.kind == .Doc_Start || tok.kind == .Doc_End || tok.kind == .Stream_End {
-		p.state = pop_state(p)
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
+	for i := len(a.overflow) - 1; i >= 0; i -= 1 {
+		if a.overflow[i].name == name {
+			a.overflow[i].node = node
+			return true
+		}
 	}
-	return parse_node(p, true, false)
-}
-
-@(private, require_results)
-parse_doc_end :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	implicit := true
-	if tok.kind == .Doc_End {
-		skip_token(p.scanner)
-		implicit = false
-		p.state = .Implicit_Doc_Start
-	} else {
-		p.state = .Doc_Start
-	}
-	return Event{kind = .Doc_End, implicit = implicit}, true
-}
-
-@(private, require_results)
-validate_tag_handle :: proc(p: ^Yaml_Parser, tag: Span) -> bool {
-	src := p.scanner.src
-	t := src[tag.off : tag.off + tag.len]
-	if len(t) <= 1 || t[0] != '!' || t[len(t) - 1] == '>' || t[1] == '<' {
+	if a.n < ANCHOR_SMALL {
+		a.small[a.n] = Anchor_Entry{name = name, node = node}
+		a.n += 1
 		return true
 	}
-	handle_len := 1
-	if t[1] == '!' {
-		handle_len = 2
-	} else {
-		for i in 1 ..< len(t) {
-			if t[i] == '!' {
-				handle_len = i + 1
-				break
-			}
+	if a.overflow.allocator.procedure == nil {
+		arr, err := make([dynamic]Anchor_Entry, 0, 16, a.alloc)
+		if err != nil {
+			return false
 		}
+		a.overflow = arr
 	}
-	if handle_len <= 2 || t[handle_len - 1] != '!' {
-		return true
-	}
-	doc := p.scanner.doc
-	if doc != nil {
-		for i in 0 ..< int(doc.tag_count) {
-			hs := span_slice(doc, doc.tags[i].handle)
-			if hs == t[:handle_len] {
-				return true
-			}
-		}
-	}
-	set_synerr(p.scanner, .Undefined_Tag_Handle)
-	return false
+	_, aerr := append(&a.overflow, Anchor_Entry{name = name, node = node})
+	return aerr == nil
+}
+
+@(private)
+Parser :: struct {
+	src:           string,
+	off:           int,
+	line:          u32,
+	line_start:    int,
+	opts:          Parse_Opts,
+	tree:          ^Tree,
+	err:           Error,
+	depth:         u32,
+	doc_index:     int,
+	anchors:       Anchor_Set,
+	doc_tags_off:  u32,
+	doc_tag_count: u32,
+	filter_used:   int,
+	content_seen:  bool,
+	doc_has_alias: bool,
+	doc_yaml_seen: bool,
+}
+
+@(private)
+FILTER_CHUNK_MIN :: 4096
+
+@(private, require_results)
+p_char :: proc(p: ^Parser) -> u8 {
+	return p.src[p.off] if p.off < len(p.src) else 0
 }
 
 @(private, require_results)
-parse_node_properties :: proc(p: ^Yaml_Parser) -> (anchor, tag: Span, tok: ^Scan_Token, ok: bool) {
-	tok = peek_token(p.scanner)
-	if tok == nil {
-		return {}, {}, nil, false
+p_peek :: #force_inline proc(p: ^Parser, ahead: int) -> u8 {
+	idx := p.off + ahead
+	return p.src[idx] if idx >= 0 && idx < len(p.src) else 0
+}
+
+@(private, require_results)
+p_eof :: #force_inline proc(p: ^Parser) -> bool {
+	return p.off >= len(p.src)
+}
+
+@(private, require_results)
+p_col :: #force_inline proc(p: ^Parser) -> u32 {
+	return u32(p.off - p.line_start) + 1
+}
+
+@(private)
+p_set_error :: proc(p: ^Parser, code: Error_Code, line, col: u32, offset: int, msg: string) {
+	if p.err.code == .None {
+		p.err = Error{code = code, line = line, col = col, offset = u32(offset), msg = msg}
 	}
-	for tok != nil && (tok.kind == .Anchor || tok.kind == .Tag) {
-		if tok.kind == .Anchor {
-			if anchor.len > 0 {
-				set_synerr(p.scanner, .Multiple_Anchors)
-				return {}, {}, nil, false
-			}
-			anchor = tok.span
+}
+
+@(private)
+p_fail :: proc(p: ^Parser, code: Error_Code, msg: string) {
+	p_set_error(p, code, p.line, p_col(p), p.off, msg)
+}
+
+@(private)
+p_fail_at :: proc(p: ^Parser, code: Error_Code, off: int, msg: string) {
+	line := p.line
+	col := u32(off - p.line_start) + 1
+	if off < p.line_start || off > len(p.src) {
+		col = p_col(p)
+	}
+	p_set_error(p, code, line, col, off, msg)
+}
+
+@(private)
+p_consume_break :: #force_inline proc(p: ^Parser) {
+	if p.off >= len(p.src) {
+		return
+	}
+	c := p.src[p.off]
+	if c == '\r' {
+		p.off += 1
+		if p.off < len(p.src) && p.src[p.off] == '\n' {
+			p.off += 1
+		}
+	} else if c == '\n' {
+		p.off += 1
+	} else {
+		return
+	}
+	p.line += 1
+	p.line_start = p.off
+}
+
+@(private)
+p_skip_inline_ws :: #force_inline proc(p: ^Parser) {
+	for p.off < len(p.src) {
+		c := p.src[p.off]
+		if c != ' ' && c != '\t' {
+			break
+		}
+		p.off += 1
+	}
+}
+
+@(private, require_results)
+p_skip_inline_ws_tab :: #force_inline proc(p: ^Parser) -> (saw_tab: bool) {
+	for p.off < len(p.src) {
+		c := p.src[p.off]
+		if c == ' ' {
+			p.off += 1
+		} else if c == '\t' {
+			saw_tab = true
+			p.off += 1
 		} else {
-			if tag.len > 0 {
-				set_synerr(p.scanner, .Multiple_Tags)
-				return {}, {}, nil, false
+			break
+		}
+	}
+	return saw_tab
+}
+
+@(private, require_results)
+validate_char_step :: proc(src: string, idx: int) -> (next: int, code: Error_Code) {
+	if idx >= len(src) {
+		return idx, .None
+	}
+	c := src[idx]
+	if c < 0x80 {
+		if c == '\t' || c == '\n' || c == '\r' {
+			return idx + 1, .None
+		}
+		if c < 0x20 || c == 0x7F {
+			return idx, .Syntax
+		}
+		return idx + 1, .None
+	}
+	cp, n := utf8_decode(src[idx:])
+	if n <= 0 || cp == CP_INVALID {
+		return idx, .Syntax
+	}
+	if !is_printable(cp) {
+		return idx, .Syntax
+	}
+	return idx + n, .None
+}
+
+@(private, require_results)
+p_scan_char_validate :: proc(p: ^Parser, off: int) -> (next: int, ok: bool) {
+	adv, code := validate_char_step(p.src, off)
+	if code != .None {
+		p_fail_at(p, code, off, "Invalid character")
+		return off, false
+	}
+	return adv, true
+}
+
+// filter_reserve returns a writable buffer of max_len bytes in stable
+// tree-owned chunked storage. Views into returned buffers stay valid until
+// tree_destroy because chunks are never reallocated.
+@(private, require_results)
+filter_reserve :: proc(p: ^Parser, max_len: int) -> ([]u8, bool) {
+	t := p.tree
+	if max_len < 0 || p.filter_used > max(int) - max_len {
+		p_fail(p, .Limit, "Scalar filter size overflow")
+		return nil, false
+	}
+	if len(t.filter_chunks) > 0 {
+		last := &t.filter_chunks[len(t.filter_chunks) - 1]
+		if p.filter_used + max_len <= len(last^) {
+			dst := last^[p.filter_used : p.filter_used + max_len]
+			p.filter_used += max_len
+			return dst, true
+		}
+	}
+	cap_n := max(FILTER_CHUNK_MIN, max_len)
+	chunk, cerr := make([]u8, cap_n, t.allocator)
+	if cerr != nil {
+		p_fail(p, .No_Mem, "Out of memory")
+		return nil, false
+	}
+	if t.filter_chunks.allocator.procedure == nil {
+		arr, ferr := make([dynamic][]u8, 0, 4, t.allocator)
+		if ferr != nil {
+			delete(chunk, t.allocator)
+			p_fail(p, .No_Mem, "Out of memory")
+			return nil, false
+		}
+		t.filter_chunks = arr
+	}
+	_, aerr := append(&t.filter_chunks, chunk)
+	if aerr != nil {
+		delete(chunk, t.allocator)
+		p_fail(p, .No_Mem, "Out of memory")
+		return nil, false
+	}
+	p.filter_used = max_len
+	return chunk[:max_len], true
+}
+
+@(private, require_results)
+tree_new_node :: proc(p: ^Parser, kind: Node_Kind, val_style: Scalar_Style, line, col: u32) -> Node_Id {
+	t := p.tree
+	n := Node{
+		kind      = kind,
+		doc_index = u16(p.doc_index),
+		line      = line,
+		col       = col,
+	}
+	node_set_val_style(&n, val_style)
+	_, aerr := append(&t.nodes, n)
+	if aerr != nil {
+		p_fail(p, .No_Mem, "Out of memory")
+		return NO_NODE
+	}
+	return Node_Id(len(t.nodes) - 1)
+}
+
+@(private)
+attach_child :: proc(p: ^Parser, parent, child: Node_Id) {
+	if parent == NO_NODE || child == NO_NODE {
+		return
+	}
+	t := p.tree
+	cn := &t.nodes[int(child)]
+	cn.parent = parent
+	pn := &t.nodes[int(parent)]
+	if pn.last_child == NO_NODE {
+		pn.first_child = child
+	} else {
+		t.nodes[int(pn.last_child)].next_sibling = child
+	}
+	pn.last_child = child
+}
+
+@(private, require_results)
+check_size_limit :: proc(src_len: u64, max_size: u32) -> Error {
+	if src_len > u64(max(u32)) {
+		return Error{code = .Limit, msg = "Source exceeds maximum span length"}
+	}
+	if max_size > 0 && src_len > u64(max_size) {
+		return Error{code = .Limit, msg = "Source exceeds max_size"}
+	}
+	return {}
+}
+
+@(private, require_results)
+estimate_node_cap :: proc(src_len: int) -> int {
+	if src_len >= 16 * 65536 {
+		return 65536
+	}
+	est := src_len / 16 + 32
+	if est < 64 {
+		est = 64
+	}
+	return est
+}
+
+@(private)
+init_parser :: proc(p: ^Parser, src: string, opts: Parse_Opts, t: ^Tree) {
+	p^ = Parser{
+		src           = src,
+		off           = 0,
+		line          = 1,
+		line_start    = 0,
+		opts          = opts,
+		tree          = t,
+		depth         = 0,
+		doc_index     = -1,
+		doc_tags_off  = 0,
+		doc_tag_count = 0,
+		filter_used   = 0,
+	}
+	p.anchors.alloc = t.allocator
+}
+
+@(private, require_results)
+init_tree :: proc(src: string, opts: Parse_Opts, alloc: runtime.Allocator) -> (Tree, Error) {
+	t := Tree{
+		allocator       = alloc,
+		max_alias_nodes = opts.max_alias_nodes,
+		src             = src,
+	}
+	cap_n := estimate_node_cap(len(src))
+	nodes, nerr := make([dynamic]Node, 0, cap_n, alloc)
+	if nerr != nil {
+		return Tree{}, Error{code = .No_Mem, msg = "Out of memory"}
+	}
+	t.nodes = nodes
+	_, aerr := append(&t.nodes, Node{})
+	if aerr != nil {
+		delete(t.nodes)
+		return Tree{}, Error{code = .No_Mem, msg = "Out of memory"}
+	}
+	docs, derr := make([dynamic]Doc_Info, 0, 4, alloc)
+	if derr != nil {
+		delete(t.nodes)
+		return Tree{}, Error{code = .No_Mem, msg = "Out of memory"}
+	}
+	t.docs = docs
+	return t, {}
+}
+
+@(private)
+start_doc :: proc(p: ^Parser, explicit_start: bool) -> (int, bool) {
+	t := p.tree
+	if len(t.docs) >= 65535 {
+		p_fail(p, .Limit, "Too many documents")
+		return -1, false
+	}
+	di := Doc_Info{
+		root          = NO_NODE,
+		tags_off      = p.doc_tags_off,
+		tag_count     = p.doc_tag_count,
+		version_major = 1,
+		version_minor = 2,
+	}
+	if explicit_start {
+		di.flags += {.Explicit_Start}
+	}
+	if p.doc_yaml_seen {
+		di.flags += {.Has_Yaml_Directive}
+	}
+	if p.doc_tag_count > 0 || p.doc_yaml_seen {
+		di.flags += {.Has_Directive}
+	}
+	_, aerr := append(&t.docs, di)
+	if aerr != nil {
+		p_fail(p, .No_Mem, "Out of memory")
+		return -1, false
+	}
+	p.doc_index = len(t.docs) - 1
+	p.doc_has_alias = false
+	anchor_set_reset(&p.anchors)
+	return p.doc_index, true
+}
+
+@(private)
+finish_doc_root :: proc(p: ^Parser, root: Node_Id) {
+	if p.doc_index >= 0 && p.doc_index < len(p.tree.docs) {
+		p.tree.docs[p.doc_index].root = root
+	}
+}
+
+@(private, require_results)
+parse_stream_prolog :: proc(p: ^Parser) -> (explicit_start, has_content, at_eof, ok: bool) {
+	for {
+		ind, _, nok := next_top_content(p)
+		if !nok {
+			return false, false, false, false
+		}
+		if p.off >= len(p.src) {
+			break
+		}
+		if ind == 0 && p.src[p.off] == '%' {
+			if !parse_directive_line(p) {
+				return false, false, false, false
 			}
-			tag = tok.span
-			if !validate_tag_handle(p, tag) {
-				return {}, {}, nil, false
+			continue
+		}
+		if ind == 0 && is_doc_end_at(p.src, p.off) {
+			if p.doc_tag_count > 0 || p.doc_yaml_seen {
+				p_fail(p, .Syntax, "Directive without document")
+				return false, false, false, false
+			}
+			p.off += 3
+			if !check_line_tail(p) {
+				p_fail(p, .Syntax, "Invalid content after '...'")
+				return false, false, false, false
+			}
+			if p.off < len(p.src) {
+				p_consume_break(p)
+			}
+			p.content_seen = false
+			p.doc_yaml_seen = false
+			continue
+		}
+		if ind == 0 && is_doc_start_at(p.src, p.off) {
+			explicit_start = true
+			has_content = true
+			break
+		}
+		has_content = true
+		break
+	}
+	if p.off >= len(p.src) {
+		if p.doc_tag_count > 0 || p.doc_yaml_seen {
+			p_fail(p, .Syntax, "Directive without document")
+			return false, false, false, false
+		}
+		return false, false, true, true
+	}
+	if (p.doc_tag_count > 0 || p.doc_yaml_seen) && !explicit_start {
+		p_fail(p, .Syntax, "Expected document start after directive")
+		return false, false, false, false
+	}
+	return explicit_start, has_content, false, true
+}
+
+@(private, require_results)
+parse_explicit_root_start :: proc(p: ^Parser) -> (root_indent: int, root_inline_line: u32, skip_doc: bool, ok: bool) {
+	p.content_seen = true
+	marker_line := p.line
+	p.off += 3
+	p_skip_inline_ws(p)
+	if p.off < len(p.src) && p.src[p.off] == '#' {
+		if !scan_comment(p) {
+			return 0, 0, false, false
+		}
+	}
+	if p.off >= len(p.src) || is_break(p.src[p.off]) {
+		if p.off < len(p.src) {
+			p_consume_break(p)
+		}
+		ind2, _, ok2 := next_top_content(p)
+		if !ok2 {
+			return 0, 0, false, false
+		}
+		if p.off >= len(p.src) {
+			root := tree_new_node(p, .Null, .Plain, p.line, p_col(p))
+			if root == NO_NODE {
+				return 0, 0, false, false
+			}
+			finish_doc_root(p, root)
+			return 0, 0, true, true
+		}
+		root_indent = p.off - p.line_start
+		if ind2 == 0 && (is_doc_start_at(p.src, p.off) || is_doc_end_at(p.src, p.off) || p.src[p.off] == '%') {
+			root := tree_new_node(p, .Null, .Plain, p.line, p_col(p))
+			if root == NO_NODE {
+				return 0, 0, false, false
+			}
+			finish_doc_root(p, root)
+			if is_doc_end_at(p.src, p.off) {
+				p.off += 3
+				if !check_line_tail(p) {
+					p_fail(p, .Syntax, "Invalid content after '...'")
+					return 0, 0, false, false
+				}
+				if p.doc_index >= 0 {
+					p.tree.docs[p.doc_index].flags += {.Explicit_End}
+				}
+				if p.off < len(p.src) {
+					p_consume_break(p)
+				}
+				p.content_seen = false
+			}
+			return 0, 0, true, true
+		}
+		return root_indent, 0, false, true
+	}
+	return p.off - p.line_start, marker_line, false, true
+}
+
+@(private, require_results)
+finish_doc_boundary :: proc(p: ^Parser) -> bool {
+	for {
+		ind2, _, ok2 := next_top_content(p)
+		if !ok2 {
+			return false
+		}
+		if p.off >= len(p.src) {
+			return true
+		}
+		if ind2 == 0 && is_doc_end_at(p.src, p.off) {
+			p.off += 3
+			if !check_line_tail(p) {
+				p_fail(p, .Syntax, "Invalid content after '...'")
+				return false
+			}
+			if p.doc_index >= 0 {
+				p.tree.docs[p.doc_index].flags += {.Explicit_End}
+			}
+			if p.off < len(p.src) {
+				p_consume_break(p)
+			}
+			p.content_seen = false
+			return true
+		}
+		if ind2 == 0 && (is_doc_start_at(p.src, p.off) || p.src[p.off] == '%') {
+			return true
+		}
+		p_fail(p, .Syntax, "Unexpected content after document root")
+		return false
+	}
+}
+
+@(private, require_results)
+parse_tree_internal :: proc(p: ^Parser) -> bool {
+	for {
+		p.doc_tags_off = u32(len(p.tree.tags))
+		p.doc_tag_count = 0
+		p.doc_yaml_seen = false
+		explicit_start, has_content, at_eof, pok := parse_stream_prolog(p)
+		if !pok {
+			return false
+		}
+		if at_eof {
+			break
+		}
+		if !has_content {
+			break
+		}
+		if _, dok := start_doc(p, explicit_start); !dok {
+			return false
+		}
+		root_indent := 0
+		root_inline_line: u32 = 0
+		if explicit_start {
+			skip_doc: bool
+			sok: bool
+			root_indent, root_inline_line, skip_doc, sok = parse_explicit_root_start(p)
+			if !sok {
+				return false
+			}
+			if skip_doc {
+				continue
+			}
+		} else {
+			root_indent = p.off - p.line_start
+		}
+		ctx := Node_Ctx{
+			flow          = false,
+			parent_indent = -1,
+			line_indent   = root_indent,
+			indentless_ok = false,
+			root          = true,
+			inline_line   = root_inline_line,
+		}
+		root, consumes, rok := parse_block_into(p, ctx, NO_NODE)
+		if !rok {
+			return false
+		}
+		finish_doc_root(p, root)
+		p.content_seen = true
+		if p.doc_has_alias && p.opts.max_alias_nodes > 0 {
+			if !check_doc_alias_budget(p.tree, p.doc_index, p.opts.max_alias_nodes) {
+				if p.err.code == .None {
+					p_fail(p, .Limit, "Alias expansion node limit exceeded")
+				}
+				return false
 			}
 		}
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-	}
-	if tok == nil {
-		return {}, {}, nil, false
-	}
-	return anchor, tag, tok, true
-}
-
-@(private, require_results)
-parse_node :: proc(p: ^Yaml_Parser, block, indentless_seq: bool) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Alias {
-		p.state = pop_state(p)
-		ev := Event{kind = .Alias, anchor = tok.span}
-		skip_token(p.scanner)
-		return ev, true
-	}
-
-	anchor, tag, ntok, pok := parse_node_properties(p)
-	if !pok {
-		return {}, false
-	}
-	if indentless_seq && ntok.kind == .Block_Entry {
-		p.state = .Indentless_Seq_Entry
-		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, value = empty_span_from(ntok), block = true}, true
-	}
-	if block && ntok.kind == .Block_Seq_Start {
-		push_state(p, pop_state(p))
-		p.state = .Block_Seq_First_Entry
-		sp := empty_span_from(ntok)
-		skip_token(p.scanner)
-		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, value = sp, block = true}, true
-	}
-	if block && ntok.kind == .Block_Map_Start {
-		push_state(p, pop_state(p))
-		p.state = .Block_Map_First_Key
-		sp := empty_span_from(ntok)
-		skip_token(p.scanner)
-		return Event{kind = .Map_Start, anchor = anchor, tag = tag, value = sp, block = true}, true
-	}
-	if ntok.kind == .Flow_Seq_Start {
-		push_state(p, pop_state(p))
-		p.state = .Flow_Seq_First_Entry
-		ev := Event{
-			kind   = .Seq_Start,
-			anchor = anchor,
-			tag    = tag,
-			value  = Span{start_line = ntok.span.start_line, start_col = ntok.span.start_col},
-			block  = false,
-		}
-		skip_token(p.scanner)
-		return ev, true
-	}
-	if ntok.kind == .Flow_Map_Start {
-		push_state(p, pop_state(p))
-		p.state = .Flow_Map_First_Key
-		ev := Event{
-			kind   = .Map_Start,
-			anchor = anchor,
-			tag    = tag,
-			value  = Span{start_line = ntok.span.start_line, start_col = ntok.span.start_col},
-			block  = false,
-		}
-		skip_token(p.scanner)
-		return ev, true
-	}
-	if ntok.kind == .Scalar {
-		p.state = pop_state(p)
-		ev := Event{
-			kind            = .Scalar,
-			anchor          = anchor,
-			tag             = tag,
-			value           = ntok.span,
-			style           = ntok.style,
-			chomp           = ntok.chomp,
-			indent          = ntok.indent,
-			leading_breaks  = ntok.leading_breaks,
-			trailing_breaks = ntok.trailing_breaks,
-		}
-		skip_token(p.scanner)
-		return ev, true
-	}
-	#partial switch ntok.kind {
-	case .Block_End, .Block_Entry, .Flow_Seq_End, .Flow_Map_End, .Flow_Entry, .Doc_End, .Doc_Start, .Stream_End, .Key, .Value:
-		p.state = pop_state(p)
-		return Event{kind = .Scalar, anchor = anchor, tag = tag, value = empty_span_from(ntok), style = .Plain}, true
-	}
-	set_synerr(p.scanner, .Expected_Node)
-	return {}, false
-}
-
-@(private, require_results)
-parse_block_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Block_Entry {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Block_Entry && tok.kind != .Block_End {
-			push_state(p, .Block_Seq_Entry)
-			return parse_node(p, true, false)
-		}
-		p.state = .Block_Seq_Entry
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-	}
-	if tok.kind == .Block_End {
-		p.state = pop_state(p)
-		skip_token(p.scanner)
-		return Event{kind = .Seq_End}, true
-	}
-	set_synerr(p.scanner, .Expected_Block_Entry)
-	return {}, false
-}
-
-@(private, require_results)
-parse_indentless_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Block_Entry {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Block_Entry && tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
-			push_state(p, .Indentless_Seq_Entry)
-			return parse_node(p, true, false)
-		}
-		p.state = .Indentless_Seq_Entry
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-	}
-	p.state = pop_state(p)
-	return Event{kind = .Seq_End}, true
-}
-
-@(private, require_results)
-parse_block_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Key {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
-			push_state(p, .Block_Map_Value)
-			return parse_node(p, true, true)
-		}
-		p.state = .Block_Map_Value
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-	}
-	if tok.kind == .Value {
-		p.state = .Block_Map_Value
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-	}
-	if tok.kind == .Block_End {
-		p.state = pop_state(p)
-		skip_token(p.scanner)
-		return Event{kind = .Map_End}, true
-	}
-	set_synerr(p.scanner, .Expected_Map_Key)
-	return {}, false
-}
-
-@(private, require_results)
-parse_block_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Value {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
-			push_state(p, .Block_Map_Key)
-			return parse_node(p, true, true)
-		}
-	}
-	p.state = .Block_Map_Key
-	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-}
-
-@(private, require_results)
-parse_flow_seq_entry :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if first && tok.kind == .Flow_Entry {
-		set_synerr(p.scanner, .Leading_Comma)
-		return {}, false
-	}
-	if !first {
-		if tok.kind == .Flow_Entry {
-			skip_token(p.scanner)
-			tok = peek_token(p.scanner)
-			if tok == nil {
-				return {}, false
+		if !consumes {
+			if !check_line_tail(p) {
+				p_fail(p, .Syntax, "Unexpected content after document root")
+				return false
 			}
-			if tok.kind == .Flow_Entry {
-				set_synerr(p.scanner, .Empty_Flow_Entry)
-				return {}, false
+			if p.off < len(p.src) {
+				p_consume_break(p)
 			}
-		} else if tok.kind != .Flow_Seq_End {
-			set_synerr(p.scanner, .Expected_Flow_Seq_Sep)
-			return {}, false
+		}
+		if !finish_doc_boundary(p) {
+			return false
 		}
 	}
-	if tok.kind == .Key {
-		p.state = .Flow_Seq_Entry_Map_Key
-		skip_token(p.scanner)
-		return Event{kind = .Map_Start, block = false}, true
-	}
-	if tok.kind != .Flow_Seq_End {
-		push_state(p, .Flow_Seq_Entry)
-		return parse_node(p, false, false)
-	}
-	p.state = pop_state(p)
-	ev := Event{
-		kind  = .Seq_End,
-		value = Span{end_line = tok.span.end_line, end_col = tok.span.end_col},
-	}
-	skip_token(p.scanner)
-	return ev, true
+	return true
 }
 
-@(private, require_results)
-parse_flow_seq_entry_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
+// parse parses a whole YAML 1.2 stream into a flat Tree.
+@(require_results)
+parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Tree, Error) {
+	if serr := check_size_limit(u64(len(src)), opts.max_size); serr.code != .None {
+		return {}, serr
 	}
-	if tok.kind != .Value && tok.kind != .Flow_Entry && tok.kind != .Flow_Seq_End {
-		push_state(p, .Flow_Seq_Entry_Map_Value)
-		return parse_node(p, false, false)
+	t, terr := init_tree(src, opts, allocator)
+	if terr.code != .None {
+		return {}, terr
 	}
-	p.state = .Flow_Seq_Entry_Map_Value
-	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-}
-
-@(private, require_results)
-parse_flow_seq_entry_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Value {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
+	p: Parser
+	init_parser(&p, src, opts, &t)
+	defer anchor_set_destroy(&p.anchors)
+	ok := parse_tree_internal(&p)
+	if !ok {
+		tree_destroy(&t)
+		err := p.err
+		if err.code == .None {
+			err.code = .Syntax
+			err.msg = "Syntax error"
 		}
-		if tok.kind != .Flow_Entry && tok.kind != .Flow_Seq_End {
-			push_state(p, .Flow_Seq_Entry_Map_End)
-			return parse_node(p, false, false)
-		}
+		return {}, err
 	}
-	p.state = .Flow_Seq_Entry_Map_End
-	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-}
-
-@(private, require_results)
-parse_flow_map_key :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if first && tok.kind == .Flow_Entry {
-		set_synerr(p.scanner, .Leading_Comma)
-		return {}, false
-	}
-	if !first {
-		if tok.kind == .Flow_Entry {
-			skip_token(p.scanner)
-			tok = peek_token(p.scanner)
-			if tok == nil {
-				return {}, false
-			}
-			if tok.kind == .Flow_Entry {
-				set_synerr(p.scanner, .Empty_Flow_Entry)
-				return {}, false
-			}
-		} else if tok.kind != .Flow_Map_End {
-			set_synerr(p.scanner, .Expected_Flow_Map_Sep)
-			return {}, false
-		}
-	}
-	if tok.kind == .Key {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Value && tok.kind != .Flow_Entry && tok.kind != .Flow_Map_End {
-			push_state(p, .Flow_Map_Value)
-			return parse_node(p, false, false)
-		}
-		p.state = .Flow_Map_Value
-		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
-	}
-	if tok.kind != .Flow_Map_End {
-		push_state(p, .Flow_Map_Empty_Value)
-		return parse_node(p, false, false)
-	}
-	p.state = pop_state(p)
-	ev := Event{
-		kind  = .Map_End,
-		value = Span{end_line = tok.span.end_line, end_col = tok.span.end_col},
-	}
-	skip_token(p.scanner)
-	return ev, true
-}
-
-@(private, require_results)
-parse_flow_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	tok := peek_token(p.scanner)
-	if tok == nil {
-		return {}, false
-	}
-	if tok.kind == .Value {
-		skip_token(p.scanner)
-		tok = peek_token(p.scanner)
-		if tok == nil {
-			return {}, false
-		}
-		if tok.kind != .Flow_Entry && tok.kind != .Flow_Map_End {
-			push_state(p, .Flow_Map_Key)
-			return parse_node(p, false, false)
-		}
-	}
-	p.state = .Flow_Map_Key
-	ev := Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}
-	return ev, true
-}
-
-@(private, require_results)
-parse_event :: proc(p: ^Yaml_Parser) -> (Event, bool) {
-	switch p.state {
-	case .Stream_Start:
-		return parse_stream_start(p)
-	case .Implicit_Doc_Start:
-		return parse_doc_start(p, true)
-	case .Doc_Start:
-		return parse_doc_start(p, false)
-	case .Doc_Content:
-		return parse_doc_content(p)
-	case .Doc_End:
-		return parse_doc_end(p)
-	case .Block_Node:
-		return parse_node(p, true, false)
-	case .Block_Node_Or_Indentless_Seq:
-		return parse_node(p, true, true)
-	case .Flow_Node:
-		return parse_node(p, false, false)
-	case .Block_Seq_First_Entry, .Block_Seq_Entry:
-		return parse_block_seq_entry(p)
-	case .Indentless_Seq_Entry:
-		return parse_indentless_seq_entry(p)
-	case .Block_Map_First_Key, .Block_Map_Key:
-		return parse_block_map_key(p)
-	case .Block_Map_Value:
-		return parse_block_map_value(p)
-	case .Flow_Seq_First_Entry:
-		return parse_flow_seq_entry(p, true)
-	case .Flow_Seq_Entry:
-		return parse_flow_seq_entry(p, false)
-	case .Flow_Seq_Entry_Map_Key:
-		return parse_flow_seq_entry_map_key(p)
-	case .Flow_Seq_Entry_Map_Value:
-		return parse_flow_seq_entry_map_value(p)
-	case .Flow_Seq_Entry_Map_End:
-		p.state = .Flow_Seq_Entry
-		return Event{kind = .Map_End}, true
-	case .Flow_Map_First_Key:
-		return parse_flow_map_key(p, true)
-	case .Flow_Map_Key:
-		return parse_flow_map_key(p, false)
-	case .Flow_Map_Value, .Flow_Map_Empty_Value:
-		return parse_flow_map_value(p)
-	case .End:
-		return Event{kind = .None}, true
-	}
-	return {}, false
+	return t, {}
 }

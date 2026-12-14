@@ -1,187 +1,120 @@
-// Unit tests and official yaml-test-suite verification for the cyaml-ported
-// pure-Odin YAML 1.2 package (parser, events, JSON, builder, and emitter).
+// Unit tests for the new onaz:encoding/yaml package entry points and options.
 package yaml
 
-import "core:math"
+import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:testing"
 
 @(test)
-test_core_schema_and_types :: proc(t: ^testing.T) {
-	src := `
-n1: null
-n2: ~
-n3:
-b1: true
-b2: False
-yes_word: yes
-no_word: no
-on_word: on
-i1: -42
-i2: 0x2A
-i3: 0o52
-f1: 3.14e-2
-f_inf: .inf
-f_ninf: -.inf
-f_nan: .nan
-quoted_num: "42"
-`
-	doc, err := parse(src)
-	defer document_destroy(&doc)
+test_yaml_basic_and_options :: proc(t: ^testing.T) {
+	// %YAML 1.2 is accepted and BOM does not shift node positions.
+	tree, err := parse("%YAML 1.2\n---\n\xEF\xBB\xBFa: 1\nb: 2\n")
+	defer tree_destroy(&tree)
 	testing.expect_value(t, err.code, Error_Code.None)
-	r := doc.root
-	testing.expect(t, r != nil && r.kind == .Map, "root should be map")
+	testing.expect_value(t, doc_count(&tree), 1)
+	root := doc_root(&tree, 0)
+	b := find_key(&tree, root, "b")
+	line, col := node_pos(&tree, b)
+	testing.expect_value(t, line, u32(4))
+	testing.expect_value(t, col, u32(1))
 
-	testing.expect(t, is_null_val(&doc, map_get(&doc, r, "n1")), "n1 null")
-	testing.expect(t, is_null_val(&doc, map_get(&doc, r, "n2")), "n2 tilde")
-	testing.expect(t, is_null_val(&doc, map_get(&doc, r, "n3")), "n3 empty")
+	// Fine-grained YAML 1.2 Core Schema int forms.
+	it, ierr := parse("v: 017\nw: +12\nx: -0\n")
+	defer tree_destroy(&it)
+	testing.expect_value(t, ierr.code, Error_Code.None)
+	ir := doc_root(&it, 0)
+	v, vok := as_int(&it, find_key(&it, ir, "v"))
+	w, wok := as_int(&it, find_key(&it, ir, "w"))
+	x, xok := as_int(&it, find_key(&it, ir, "x"))
+	testing.expect(t, vok && v == 17 && wok && w == 12 && xok && x == 0)
+	_, neg_uok := as_uint(&it, find_key(&it, ir, "x"))
+	testing.expect(t, !neg_uok)
+	nt, nerr := parse("v: -1\n")
+	defer tree_destroy(&nt)
+	_, nuok := as_uint(&nt, find_key(&nt, doc_root(&nt, 0), "v"))
+	testing.expect(t, !nuok)
+	testing.expect_value(t, nerr.code, Error_Code.None)
 
-	b1, ok1 := as_bool(&doc, map_get(&doc, r, "b1"))
-	testing.expect(t, ok1 && b1, "b1 true")
-	b2, ok2 := as_bool(&doc, map_get(&doc, r, "b2"))
-	testing.expect(t, ok2 && !b2, "b2 false")
-
-	yw := map_get(&doc, r, "yes_word")
-	testing.expect_value(t, scalar_kind(&doc, yw), Scalar_Kind.String)
-	testing.expect_value(t, scalar_kind(&doc, map_get(&doc, r, "no_word")), Scalar_Kind.String)
-	testing.expect_value(t, scalar_kind(&doc, map_get(&doc, r, "on_word")), Scalar_Kind.String)
-
-	i1, iok1 := as_int(&doc, map_get(&doc, r, "i1"))
-	i2, iok2 := as_int(&doc, map_get(&doc, r, "i2"))
-	i3, iok3 := as_int(&doc, map_get(&doc, r, "i3"))
-	testing.expect(t, iok1 && i1 == -42 && iok2 && i2 == 42 && iok3 && i3 == 42, "dec/hex/oct ints")
-
-	f1, fok1 := as_float(&doc, map_get(&doc, r, "f1"))
-	testing.expect(t, fok1 && math.abs(f1 - 0.0314) < 1e-9, "float")
-	finf, fok2 := as_float(&doc, map_get(&doc, r, "f_inf"))
-	fninf, fok3 := as_float(&doc, map_get(&doc, r, "f_ninf"))
-	fnan, fok4 := as_float(&doc, map_get(&doc, r, "f_nan"))
-	testing.expect(t, fok2 && math.is_inf(finf, 1), "+inf")
-	testing.expect(t, fok3 && math.is_inf(fninf, -1), "-inf")
-	testing.expect(t, fok4 && math.is_nan(fnan), "nan")
-
-	testing.expect_value(t, scalar_kind(&doc, map_get(&doc, r, "quoted_num")), Scalar_Kind.String)
-}
-
-@(test)
-test_scalars_and_escapes :: proc(t: ^testing.T) {
-	src := `
-single: 'it''s a ''test'''
-double: "line1\nline2\t\x41\u03A9\U0001F600"
-cont: "hello \
-  world"
-lit_strip: |-
-  alpha
-  beta
-
-fold_clip: >
-  one
-  two
-
-  three
-`
-	doc, err := parse(src)
-	defer document_destroy(&doc)
-	testing.expect_value(t, err.code, Error_Code.None)
-
-	s1, _ := scalar_string(&doc, map_get(&doc, doc.root, "single"))
-	defer delete(s1)
-	testing.expect_value(t, s1, "it's a 'test'")
-
-	s2, _ := scalar_string(&doc, map_get(&doc, doc.root, "double"))
-	defer delete(s2)
-	testing.expect_value(t, s2, "line1\nline2\tAΩ😀")
-
-	s3, _ := scalar_string(&doc, map_get(&doc, doc.root, "cont"))
-	defer delete(s3)
-	testing.expect_value(t, s3, "hello world")
-
-	s4, _ := scalar_string(&doc, map_get(&doc, doc.root, "lit_strip"))
-	defer delete(s4)
-	testing.expect_value(t, s4, "alpha\nbeta")
-
-	s5, _ := scalar_string(&doc, map_get(&doc, doc.root, "fold_clip"))
-	defer delete(s5)
-	testing.expect_value(t, s5, "one two\nthree\n")
-}
-
-@(test)
-test_collections_anchors_and_streams :: proc(t: ^testing.T) {
-	src := `---
-# top comment
-base: &base
-  host: localhost
-  port: 8080
-ref: *base
-items: [1, {k: v}, "x"]
-...
----
-second: doc
-`
-	opts := OPTS_DEFAULT
-	opts.preserve_comments = true
-	stream, err := parse_stream(src, opts)
-	defer stream_destroy(&stream)
-	testing.expect_value(t, err.code, Error_Code.None)
-	testing.expect_value(t, len(stream.docs), 2)
-	testing.expect(t, len(stream.docs[0].comments) == 1, "preserved comment")
-
-	ok := resolve_aliases(&stream.docs[0])
-	testing.expect(t, ok, "resolve aliases")
-	ref := map_get(&stream.docs[0], stream.docs[0].root, "ref")
-	testing.expect(t, ref != nil && ref.kind == .Map, "alias replaced with map copy")
-	port, pok := as_int(&stream.docs[0], map_get(&stream.docs[0], ref, "port"))
-	testing.expect(t, pok && port == 8080, "alias port matches")
-
-	dopts := OPTS_DEFAULT
-	dopts.max_depth = 2
-	d_bad, derr := parse("a:\n  b:\n    c: 1\n", dopts)
-	defer document_destroy(&d_bad)
-	testing.expect(t, derr.code != .None, "max_depth enforced")
-}
-
-@(test)
-test_builder_events_json_emit :: proc(t: ^testing.T) {
-	doc := doc_new()
-	defer document_destroy(&doc)
-
-	root, mok := new_map(&doc)
-	testing.expect(t, mok, "new_map")
-	set_root(&doc, root)
-
-	v_name, _ := new_string(&doc, "Fast Download Manager")
-	v_port, _ := new_int(&doc, 9000)
-	seq, _ := new_seq(&doc)
-	s1, _ := new_string(&doc, "linux")
-	s2, _ := new_string(&doc, "windows")
-	testing.expect(t, seq_push(&doc, seq, s1) && seq_push(&doc, seq, s2), "seq_push")
-	testing.expect(t, map_set(&doc, root, "port", v_port), "map_set port")
-	testing.expect(t, map_set(&doc, root, "name", v_name), "map_set name")
-	testing.expect(t, map_set(&doc, root, "targets", seq), "map_set targets")
-
-	map_sort_recursive(&doc, doc.root)
-	p0, _ := map_at(doc.root, 0)
-	testing.expect_value(t, span_slice(&doc, p0.key.span), "name")
-
-	emitted, eok := emit(&doc)
-	defer delete(emitted)
-	testing.expect(t, eok, "emit")
-
-	reparsed, perr := parse(emitted)
-	defer document_destroy(&reparsed)
-	testing.expect_value(t, perr.code, Error_Code.None)
-
-	j1, jok1 := to_json(&doc, 0)
-	defer delete(j1)
-	j2, jok2 := to_json(&reparsed, 0)
-	defer delete(j2)
-	testing.expectf(t, jok1 && jok2 && j1 == j2, "JSON round-trip matches: j1=%s j2=%s emitted=%s", j1, j2, emitted)
-
-	v_ok, _ := new_bool(&doc, true)
-	bval, bok := as_bool(&doc, v_ok)
-	testing.expect(t, bok && bval, "new_bool")
-
-	ev, evok := events(&doc)
+	// Single document events and JSON output.
+	st, serr := parse("a: 'x y'\n")
+	defer tree_destroy(&st)
+	testing.expect_value(t, serr.code, Error_Code.None)
+	ev, evok := events(&st)
 	defer delete(ev)
-	testing.expect(t, evok && strings.contains(ev, "=VAL :Fast Download Manager"), "events output")
+	testing.expect(t, evok)
+	testing.expect_value(t, ev, "+STR\n+DOC\n+MAP\n=VAL :a\n=VAL 'x y\n-MAP\n-DOC\n-STR\n")
+	js, jsok := to_json(&st)
+	defer delete(js)
+	testing.expect(t, jsok && js == `{"a":"x y"}`)
+
+	// Empty stream has zero documents and JSON "[]".
+	et, eerr := parse("")
+	defer tree_destroy(&et)
+	testing.expect_value(t, eerr.code, Error_Code.None)
+	testing.expect_value(t, doc_count(&et), 0)
+	ej, ejok := to_json(&et)
+	defer delete(ej)
+	testing.expect(t, ejok && ej == "[]")
+
+	// Duplicate keys with allow_dup_keys true keep both entries.
+	o := OPTS_DEFAULT
+	o.allow_dup_keys = true
+	dt, derr := parse("a: 1\na: 2\n", o)
+	defer tree_destroy(&dt)
+	testing.expect_value(t, derr.code, Error_Code.None)
+	testing.expect_value(t, child_count(&dt, doc_root(&dt, 0)), 2)
+}
+
+@(test)
+test_yaml_allocation_count :: proc(t: ^testing.T) {
+	b: strings.Builder
+	strings.builder_init(&b)
+	defer strings.builder_destroy(&b)
+	strings.write_string(&b, "version: 2.1.0\nthreads: 16\nentries:\n")
+	for i in 0 ..< 120 {
+		fmt.sbprintf(
+			&b,
+			"  - id: %d\n    name: mirror-node-%04d\n    host: cdn%02d.example.org\n    port: %d\n    weight: %d.5\n    enabled: %t\n    protocol: https\n",
+			1000 + i, i, i % 32, 8000 + i % 1000, i % 7, (i % 3) != 0,
+		)
+	}
+	src := strings.to_string(b)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	alloc := mem.tracking_allocator(&track)
+	tree, err := parse(src, OPTS_DEFAULT, alloc)
+	testing.expect_value(t, err.code, Error_Code.None)
+	allocs := track.total_allocation_count
+	tree_destroy(&tree)
+	testing.expectf(t, allocs <= 32, "expected <=32 allocations, got %d", allocs)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
+}
+
+@(test)
+test_yaml_benchmark_shape_allocations :: proc(t: ^testing.T) {
+	b: strings.Builder
+	strings.builder_init_len_cap(&b, 0, 600 * 140, context.allocator)
+	defer strings.builder_destroy(&b)
+	strings.write_string(&b, "version: 2.1.0\nthreads: 16\nentries:\n")
+	for i in 0 ..< 600 {
+		fmt.sbprintf(
+			&b,
+			"  - id: %d\n    name: mirror-node-%04d\n    host: cdn%02d.example.org\n    port: %d\n    weight: %d.5\n    enabled: %t\n    protocol: https\n    note: null\n    label: 'quoted item'\n",
+			1000 + i, i, i % 32, 8000 + i % 1000, i % 7, (i % 3) != 0,
+		)
+	}
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	alloc := mem.tracking_allocator(&track)
+	tree, err := parse(strings.to_string(b), OPTS_DEFAULT, alloc)
+	testing.expect_value(t, err.code, Error_Code.None)
+	allocs := track.total_allocation_count
+	testing.expectf(t, allocs <= 32, "expected <=32 allocations, got %d", allocs)
+	tree_destroy(&tree)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
 }

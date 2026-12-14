@@ -1,5 +1,5 @@
-// JSON serialization (to_json / stream_to_json) following YAML 1.2 Core Schema,
-// ported from cyaml's cyaml_json.c.
+// Compact JSON serializer following YAML 1.2 Core Schema values, with alias
+// expansion cycle detection and the alias node budget.
 package yaml
 
 import "base:runtime"
@@ -9,31 +9,14 @@ import "core:strings"
 @(private)
 Json_Emitter :: struct {
 	b:           strings.Builder,
-	indent:      int,
-	doc:         ^Document,
-	visited:     [dynamic]^Node,
+	t:           ^Tree,
+	doc:         int,
+	visited:     [dynamic]Node_Id,
 	alias_nodes: u64,
 	alias_limit: u64,
 	in_alias:    int,
 	failed:      bool,
 	alloc:       runtime.Allocator,
-}
-
-@(private)
-json_write_indent :: proc(e: ^Json_Emitter, depth: int) {
-	if e.indent <= 0 {
-		return
-	}
-	for _ in 0 ..< depth * e.indent {
-		strings.write_byte(&e.b, ' ')
-	}
-}
-
-@(private)
-json_write_newline :: proc(e: ^Json_Emitter) {
-	if e.indent > 0 {
-		strings.write_byte(&e.b, '\n')
-	}
 }
 
 @(private)
@@ -77,19 +60,19 @@ json_quoted_string :: proc(e: ^Json_Emitter, s: string) {
 			i += 1
 			continue
 		}
-		if is_ascii(c) {
+		if c < 0x80 {
 			strings.write_byte(&e.b, c)
 			i += 1
 			continue
 		}
-		cp, bytes := utf8_decode(s[i:])
-		if bytes <= 0 || cp == CP_INVALID {
+		cp, n := utf8_decode(s[i:])
+		if n <= 0 || cp == CP_INVALID {
 			strings.write_string(&e.b, "\xEF\xBF\xBD")
 			i += 1
 			continue
 		}
-		strings.write_string(&e.b, s[i : i + bytes])
-		i += bytes
+		strings.write_string(&e.b, s[i : i + n])
+		i += n
 	}
 	strings.write_byte(&e.b, '"')
 }
@@ -136,7 +119,7 @@ json_write_norm_float :: proc(e: ^Json_Emitter, s: string) {
 	for j + 1 < len(int_part) && int_part[j] == '0' {
 		j += 1
 	}
-	if j >= len(int_part) {
+	if len(int_part) == 0 || j >= len(int_part) {
 		strings.write_byte(&e.b, '0')
 	} else {
 		strings.write_string(&e.b, int_part[j:])
@@ -167,80 +150,55 @@ json_write_norm_float :: proc(e: ^Json_Emitter, s: string) {
 
 @(private)
 json_write_scalar :: proc(e: ^Json_Emitter, n: ^Node) {
-	sk := resolve_scalar_kind(e.doc, n)
+	sk := scalar_kind_node(e.t, n)
 	if sk == .Null {
 		strings.write_string(&e.b, "null")
 		return
 	}
-	str, ok := scalar_string(e.doc, n, e.alloc)
-	defer if ok {
-		delete(str, e.alloc)
-	}
-	if !ok {
-		strings.write_string(&e.b, `""`)
-		return
-	}
+	s := n.val
 	switch sk {
 	case .Null:
 		strings.write_string(&e.b, "null")
 	case .Bool:
-		b, _ := parse_core_bool(str)
+		b, _ := parse_core_bool(s)
 		strings.write_string(&e.b, "true" if b else "false")
 	case .Int:
-		if len(str) >= 2 && str[0] == '0' && (str[1] == 'x' || str[1] == 'o') {
-			if uv, uok := parse_u64_str(str); uok {
+		if len(s) >= 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'o') {
+			if uv, uok := parse_u64_str(s); uok {
 				fmt.sbprintf(&e.b, "%d", uv)
 				return
 			}
-			json_quoted_string(e, str)
+			json_quoted_string(e, s)
 			return
 		}
-		json_write_decimal_int(e, str)
+		json_write_decimal_int(e, s)
 	case .Float:
-		if _, fok := parse_core_special_float(str); fok {
-			json_quoted_string(e, str)
+		if _, fok := parse_core_special_float(s); fok {
+			json_quoted_string(e, s)
 			return
 		}
-		if !scan_float(str) && scan_int_decimal(str) {
-			json_write_decimal_int(e, str)
+		if !scan_float(s) && scan_int_decimal(s) {
+			json_write_decimal_int(e, s)
 			return
 		}
-		json_write_norm_float(e, str)
+		json_write_norm_float(e, s)
 	case .String:
-		json_quoted_string(e, str)
+		json_quoted_string(e, s)
 	}
 }
 
 @(private, require_results)
-json_is_visited :: proc(e: ^Json_Emitter, n: ^Node) -> bool {
+json_is_visited :: proc(e: ^Json_Emitter, id: Node_Id) -> bool {
 	for v in e.visited {
-		if v == n {
+		if v == id {
 			return true
 		}
 	}
 	return false
 }
 
-@(private, require_results)
-json_resolve_map_key :: proc(e: ^Json_Emitter, k: ^Node) -> (^Node, bool) {
-	cur := k
-	for cur != nil && cur.kind == .Alias {
-		if cur.alias_target == nil || json_is_visited(e, cur.alias_target) {
-			e.failed = true
-			return nil, false
-		}
-		e.alias_nodes += 1
-		if e.alias_limit > 0 && e.alias_nodes > e.alias_limit {
-			e.failed = true
-			return nil, false
-		}
-		cur = cur.alias_target
-	}
-	return cur, true
-}
-
 @(private)
-json_write_node :: proc(e: ^Json_Emitter, n: ^Node, depth: int) {
+json_write_node :: proc(e: ^Json_Emitter, id: Node_Id, depth: int) {
 	if e.failed {
 		return
 	}
@@ -251,160 +209,124 @@ json_write_node :: proc(e: ^Json_Emitter, n: ^Node, depth: int) {
 			return
 		}
 	}
-	if n == nil {
+	if id == NO_NODE || int(id) >= len(e.t.nodes) {
 		strings.write_string(&e.b, "null")
 		return
 	}
+	n := &e.t.nodes[int(id)]
 	switch n.kind {
-	case .None, .Null, .Scalar:
+	case .Null, .Scalar:
 		json_write_scalar(e, n)
 	case .Alias:
-		if n.alias_target == nil || json_is_visited(e, n.alias_target) {
+		target := n.alias_target
+		if target == NO_NODE || json_is_visited(e, target) {
 			e.failed = true
 			return
 		}
-		append(&e.visited, n.alias_target)
+		append(&e.visited, target)
 		e.in_alias += 1
-		json_write_node(e, n.alias_target, depth)
+		json_write_node(e, target, depth)
 		e.in_alias -= 1
 		pop(&e.visited)
 	case .Seq:
 		strings.write_byte(&e.b, '[')
-		if len(n.seq) == 0 {
-			strings.write_byte(&e.b, ']')
-			return
-		}
-		json_write_newline(e)
-		for ch, i in n.seq {
-			if i > 0 {
+		first := true
+		for ch := n.first_child; ch != NO_NODE; ch = e.t.nodes[int(ch)].next_sibling {
+			if !first {
 				strings.write_byte(&e.b, ',')
-				json_write_newline(e)
 			}
-			json_write_indent(e, depth + 1)
+			first = false
 			json_write_node(e, ch, depth + 1)
 			if e.failed {
 				return
 			}
 		}
-		json_write_newline(e)
-		json_write_indent(e, depth)
 		strings.write_byte(&e.b, ']')
 	case .Map:
 		strings.write_byte(&e.b, '{')
-		if len(n.map_pairs) == 0 {
-			strings.write_byte(&e.b, '}')
-			return
-		}
-		json_write_newline(e)
-		for pair, i in n.map_pairs {
-			if i > 0 {
+		first := true
+		for ch := n.first_child; ch != NO_NODE; ch = e.t.nodes[int(ch)].next_sibling {
+			if !first {
 				strings.write_byte(&e.b, ',')
-				json_write_newline(e)
 			}
-			json_write_indent(e, depth + 1)
-			key, kok_a := json_resolve_map_key(e, pair.key)
-			if !kok_a {
-				return
-			}
-			kstr, kok := scalar_string(e.doc, key, e.alloc)
-			defer if kok {
-				delete(kstr, e.alloc)
-			}
-			json_quoted_string(e, kstr if kok else "")
+			first = false
+			cn := &e.t.nodes[int(ch)]
+			json_quoted_string(e, cn.key)
 			strings.write_byte(&e.b, ':')
-			if e.indent > 0 {
-				strings.write_byte(&e.b, ' ')
-			}
-			json_write_node(e, pair.val, depth + 1)
+			json_write_node(e, ch, depth + 1)
 			if e.failed {
 				return
 			}
 		}
-		json_write_newline(e)
-		json_write_indent(e, depth)
 		strings.write_byte(&e.b, '}')
 	}
 }
 
-// to_json converts a single Document into JSON (indent == 0 produces compact JSON).
-@(require_results)
-to_json :: proc(doc: ^Document, indent := 2, allocator := context.allocator) -> (string, bool) {
-	if doc == nil {
+@(private, require_results)
+json_write_doc_root :: proc(e: ^Json_Emitter, root_id: Node_Id) -> bool {
+	json_write_node(e, root_id, 0)
+	return !e.failed
+}
+
+// to_json_doc serializes one document root (used by the test-suite runner).
+@(private, require_results)
+to_json_doc :: proc(t: ^Tree, doc_index: int, allocator := context.allocator) -> (string, bool) {
+	if t == nil || doc_index < 0 || doc_index >= len(t.docs) {
 		return "", false
 	}
 	e := Json_Emitter{
-		indent      = max(indent, 0),
-		doc         = doc,
-		visited     = make([dynamic]^Node, 0, 16, allocator),
-		alias_limit = u64(doc.max_alias_nodes),
+		t           = t,
+		doc         = doc_index,
+		visited     = make([dynamic]Node_Id, 0, 8, allocator),
+		alias_limit = u64(t.max_alias_nodes),
 		alloc       = allocator,
 	}
 	defer delete(e.visited)
-	strings.builder_init_len_cap(&e.b, 0, EMIT_INIT_CAP, allocator)
-
-	json_write_node(&e, doc.root, 0)
-	if e.failed {
+	strings.builder_init_len_cap(&e.b, 0, 128, allocator)
+	if !json_write_doc_root(&e, t.docs[doc_index].root) {
 		strings.builder_destroy(&e.b)
 		return "", false
-	}
-	if e.indent > 0 {
-		strings.write_byte(&e.b, '\n')
 	}
 	return strings.to_string(e.b), true
 }
 
-// stream_to_json converts a YAML Stream into JSON (single doc -> value; multi-doc -> array).
+// to_json converts the tree to compact JSON: a single document becomes its
+// root value, multiple documents become an array of root values.
 @(require_results)
-stream_to_json :: proc(
-	stream: ^Stream,
-	indent := 2,
-	allocator := context.allocator,
-) -> (string, bool) {
-	if stream == nil {
+to_json :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool) {
+	if t == nil {
 		return "", false
 	}
-	if len(stream.docs) == 0 {
-		return strings.clone("[]", allocator), true
+	if len(t.docs) == 0 {
+		s, err := strings.clone("[]", allocator)
+		return s, err == nil
 	}
-	if len(stream.docs) == 1 {
-		return to_json(&stream.docs[0], indent, allocator)
+	if len(t.docs) == 1 {
+		return to_json_doc(t, 0, allocator)
 	}
 	e := Json_Emitter{
-		indent  = max(indent, 0),
-		visited = make([dynamic]^Node, 0, 16, allocator),
-		alloc   = allocator,
+		t           = t,
+		visited     = make([dynamic]Node_Id, 0, 8, allocator),
+		alias_limit = u64(t.max_alias_nodes),
+		alloc       = allocator,
 	}
 	defer delete(e.visited)
-	strings.builder_init_len_cap(&e.b, 0, EMIT_INIT_CAP, allocator)
-
+	strings.builder_init_len_cap(&e.b, 0, 128, allocator)
 	strings.write_byte(&e.b, '[')
-	if e.indent > 0 {
-		strings.write_byte(&e.b, '\n')
-	}
-	for &doc, i in stream.docs {
-		if e.indent > 0 {
-			json_write_indent(&e, 1)
+	for i in 0 ..< len(t.docs) {
+		if i > 0 {
+			strings.write_byte(&e.b, ',')
 		}
-		e.doc = &doc
-		e.alias_nodes = 0
-		e.alias_limit = u64(doc.max_alias_nodes)
-		e.in_alias = 0
 		clear(&e.visited)
-		json_write_node(&e, doc.root, 1)
-		if e.failed {
+		e.in_alias = 0
+		e.alias_nodes = 0
+		e.alias_limit = u64(t.max_alias_nodes)
+		e.failed = false
+		if !json_write_doc_root(&e, t.docs[i].root) {
 			strings.builder_destroy(&e.b)
 			return "", false
 		}
-		if i + 1 < len(stream.docs) {
-			strings.write_byte(&e.b, ',')
-		}
-		if e.indent > 0 {
-			strings.write_byte(&e.b, '\n')
-		}
 	}
 	strings.write_byte(&e.b, ']')
-	if e.indent > 0 {
-		strings.write_byte(&e.b, '\n')
-	}
 	return strings.to_string(e.b), true
 }

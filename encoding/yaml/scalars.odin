@@ -1,8 +1,7 @@
-// Locale-independent YAML 1.2 number scanners, checked parsers, and the single
-// Core Schema + tag scalar resolver for onaz:encoding/yaml.
+// YAML 1.2 Core Schema scalar resolution, numbers, explicit core-tag
+// validation, duplicate-key key hashing, and on-demand value accessors.
 package yaml
 
-import "base:runtime"
 import "core:math"
 import "core:strconv"
 import "core:strings"
@@ -20,17 +19,12 @@ DIGIT_VAL := [256]u8{
 
 @(private, require_results)
 digit_lookup :: proc(c: u8) -> u8 {
-	base := DIGIT_VAL[c]
-	if base == 0xFF {
-		return 0xFF
-	}
-	if c >= '0' && c <= '9' {
+	switch c {
+	case '0' ..= '9':
 		return c - '0'
-	}
-	if c >= 'A' && c <= 'F' {
+	case 'A' ..= 'F':
 		return c - 'A' + 10
-	}
-	if c >= 'a' && c <= 'f' {
+	case 'a' ..= 'f':
 		return c - 'a' + 10
 	}
 	return 0xFF
@@ -102,8 +96,7 @@ parse_u64_oct :: proc(s: string) -> (val: u64, consumed: int, overflow: bool) {
 	return acc, i, false
 }
 
-// parse_u64_str parses an unsigned YAML 1.2 integer (decimal, 0x hex, 0o octal).
-@(require_results)
+@(private, require_results)
 parse_u64_str :: proc(s: string) -> (out: u64, ok: bool) {
 	if len(s) == 0 {
 		return 0, false
@@ -111,7 +104,6 @@ parse_u64_str :: proc(s: string) -> (out: u64, ok: bool) {
 	val: u64
 	consumed: int
 	overflow: bool
-
 	if len(s) >= 2 && s[0] == '0' && s[1] == 'x' {
 		if len(s) < 3 || !is_hex(s[2]) {
 			return 0, false
@@ -136,8 +128,7 @@ parse_u64_str :: proc(s: string) -> (out: u64, ok: bool) {
 	return val, true
 }
 
-// parse_i64_str parses a signed YAML 1.2 integer (optional +/- dec, or unsigned 0x/0o).
-@(require_results)
+@(private, require_results)
 parse_i64_str :: proc(s: string) -> (out: i64, ok: bool) {
 	if len(s) == 0 {
 		return 0, false
@@ -176,15 +167,6 @@ parse_i64_str :: proc(s: string) -> (out: i64, ok: bool) {
 	return i64(uval), true
 }
 
-// parse_f64_str parses a finite decimal/scientific float in C locale (always '.').
-@(require_results)
-parse_f64_str :: proc(s: string) -> (out: f64, ok: bool) {
-	if !scan_float(s) && !scan_int_decimal(s) {
-		return 0, false
-	}
-	return strconv.parse_f64(s)
-}
-
 @(private, require_results)
 scan_int_decimal :: proc(s: string) -> bool {
 	if len(s) == 0 {
@@ -206,8 +188,7 @@ scan_int_decimal :: proc(s: string) -> bool {
 	return i == len(s)
 }
 
-// scan_int checks whether s matches YAML 1.2 Core Schema integer syntax.
-@(require_results)
+@(private, require_results)
 scan_int :: proc(s: string) -> bool {
 	if len(s) == 0 {
 		return false
@@ -250,8 +231,7 @@ scan_int :: proc(s: string) -> bool {
 	return i == len(s)
 }
 
-// scan_float checks whether s matches YAML 1.2 Core Schema finite float syntax.
-@(require_results)
+@(private, require_results)
 scan_float :: proc(s: string) -> bool {
 	if len(s) == 0 {
 		return false
@@ -266,7 +246,6 @@ scan_float :: proc(s: string) -> bool {
 	has_digits := false
 	has_dot := false
 	has_exp := false
-
 	for i < len(s) && is_digit(s[i]) {
 		has_digits = true
 		i += 1
@@ -296,6 +275,15 @@ scan_float :: proc(s: string) -> bool {
 		}
 	}
 	return i == len(s) && (has_dot || has_exp)
+}
+
+@(private, require_results)
+parse_f64_str :: proc(s: string) -> (out: f64, ok: bool) {
+	if !scan_float(s) && !scan_int_decimal(s) {
+		return 0, false
+	}
+	v, pOk := strconv.parse_f64(s)
+	return v, pOk
 }
 
 @(private)
@@ -333,47 +321,42 @@ match_yaml_core_suffix :: proc(suffix: string) -> Core_Tag {
 	return .Other
 }
 
-// resolve_tag resolves a YAML 1.2 tag span (accounting for %TAG directives on doc).
+// resolve_tag_in resolves a raw YAML tag against the given %TAG directives.
 @(private, require_results)
-resolve_tag :: proc(doc: ^Document, tag_span: Span) -> Core_Tag {
-	if doc == nil || tag_span.len == 0 {
+resolve_tag_in :: proc(tags: []Tag_Directive, tag: string) -> Core_Tag {
+	if len(tag) == 0 {
 		return .None
 	}
-	t := span_slice(doc, tag_span)
-	if len(t) == 0 {
-		return .None
-	}
-	if t == "!" {
+	if tag == "!" {
 		return .Non_Specific
 	}
 	YAML_NS :: "tag:yaml.org,2002:"
-	if len(t) >= 3 && t[0] == '!' && t[1] == '<' && t[len(t) - 1] == '>' {
-		uri := t[2 : len(t) - 1]
+	if len(tag) >= 3 && tag[0] == '!' && tag[1] == '<' && tag[len(tag) - 1] == '>' {
+		uri := tag[2 : len(tag) - 1]
 		if strings.has_prefix(uri, YAML_NS) {
 			return match_yaml_core_suffix(uri[len(YAML_NS):])
 		}
 		return .Other
 	}
-	if t[0] != '!' {
+	if tag[0] != '!' {
 		return .Other
 	}
 	handle_len := 1
-	if len(t) >= 2 && t[1] == '!' {
+	if len(tag) >= 2 && tag[1] == '!' {
 		handle_len = 2
 	} else {
-		for i in 1 ..< len(t) {
-			if t[i] == '!' {
+		for i in 1 ..< len(tag) {
+			if tag[i] == '!' {
 				handle_len = i + 1
 				break
 			}
 		}
 	}
-	handle := t[:handle_len]
-	suffix := t[handle_len:]
-	for i in 0 ..< int(doc.tag_count) {
-		td := doc.tags[i]
-		if span_slice(doc, td.handle) == handle {
-			if span_slice(doc, td.prefix) == YAML_NS {
+	handle := tag[:handle_len]
+	suffix := tag[handle_len:]
+	for td in tags {
+		if td.handle == handle {
+			if td.prefix == YAML_NS {
 				return match_yaml_core_suffix(suffix)
 			}
 			return .Other
@@ -385,13 +368,33 @@ resolve_tag :: proc(doc: ^Document, tag_span: Span) -> Core_Tag {
 	return .Other
 }
 
-// is_core_null reports whether s matches YAML 1.2 Core Schema null (~|null|Null|NULL|empty).
+@(private, require_results)
+doc_tags_slice :: proc(t: ^Tree, doc_index: int) -> []Tag_Directive {
+	if t == nil || doc_index < 0 || doc_index >= len(t.docs) {
+		return nil
+	}
+	di := t.docs[doc_index]
+	off := int(di.tags_off)
+	cnt := int(di.tag_count)
+	if off < 0 || cnt < 0 || off + cnt > len(t.tags) {
+		return nil
+	}
+	return t.tags[off : off + cnt]
+}
+
+@(private, require_results)
+resolve_node_tag :: proc(t: ^Tree, n: ^Node) -> Core_Tag {
+	if n == nil || len(n.tag) == 0 {
+		return .None
+	}
+	return resolve_tag_in(doc_tags_slice(t, int(n.doc_index)), n.tag)
+}
+
 @(private, require_results)
 is_core_null :: proc(s: string) -> bool {
 	return len(s) == 0 || s == "~" || s == "null" || s == "Null" || s == "NULL"
 }
 
-// parse_core_bool parses strictly YAML 1.2 Core Schema bools (true|True|TRUE|false|False|FALSE).
 @(private, require_results)
 parse_core_bool :: proc(s: string) -> (val: bool, ok: bool) {
 	switch s {
@@ -403,7 +406,6 @@ parse_core_bool :: proc(s: string) -> (val: bool, ok: bool) {
 	return false, false
 }
 
-// parse_core_special_float parses strictly YAML 1.2 Core Schema .inf/.nan case variants.
 @(private, require_results)
 parse_core_special_float :: proc(s: string) -> (val: f64, ok: bool) {
 	switch s {
@@ -417,7 +419,6 @@ parse_core_special_float :: proc(s: string) -> (val: f64, ok: bool) {
 	return 0, false
 }
 
-// resolve_plain_scalar classifies a plain scalar string using YAML 1.2 Core Schema rules.
 @(private, require_results)
 resolve_plain_scalar :: proc(s: string) -> Scalar_Kind {
 	n := len(s)
@@ -474,43 +475,45 @@ resolve_plain_scalar :: proc(s: string) -> Scalar_Kind {
 	return .String
 }
 
+// validate_core_tagged_scalar checks whether a scalar matches an explicit Core Schema tag.
 @(private, require_results)
-has_ascii_break :: proc(s: string) -> bool {
-	for i in 0 ..< len(s) {
-		if s[i] == '\n' || s[i] == '\r' {
-			return true
+validate_core_tagged_scalar :: proc(s: string, ct: Core_Tag) -> bool {
+	switch ct {
+	case .Null:
+		return is_core_null(s)
+	case .Bool:
+		_, ok := parse_core_bool(s)
+		return ok
+	case .Int:
+		return scan_int(s)
+	case .Float:
+		_, sok := parse_core_special_float(s)
+		return sok || scan_float(s) || scan_int_decimal(s)
+	case .None, .Non_Specific, .Str, .Map, .Seq, .Other:
+		return true
+	}
+	return true
+}
+
+@(private, require_results)
+deref_alias :: proc(t: ^Tree, id: Node_Id) -> Node_Id {
+	cur := id
+	for _ in 0 ..< 64 {
+		if !node_ok(t, cur) {
+			return NO_NODE
 		}
+		n := &t.nodes[int(cur)]
+		if n.kind != .Alias || n.alias_target == NO_NODE {
+			return cur
+		}
+		cur = n.alias_target
 	}
-	return false
+	return cur
 }
 
-// decode_scalar_view returns decoded scalar text without allocating for single-line plain scalars.
 @(private, require_results)
-decode_scalar_view :: proc(doc: ^Document, n: ^Node, alloc: runtime.Allocator) -> (s: string, allocated, ok: bool) {
-	if doc == nil || n == nil || n.kind == .Null || n.kind == .None {
-		return "", false, n != nil && (n.kind == .Null || n.kind == .None)
-	}
-	if n.kind != .Scalar {
-		return "", false, false
-	}
-	raw := span_slice(doc, n.span)
-	if n.style == .Plain && !has_ascii_break(raw) {
-		return raw, false, true
-	}
-	dec, dok := scalar_string(doc, n, alloc)
-	if !dok {
-		return "", false, false
-	}
-	return dec, true, true
-}
-
-// resolve_scalar_kind is the single YAML 1.2 Core Schema + tag resolver used everywhere.
-@(private, require_results)
-resolve_scalar_kind :: proc(doc: ^Document, n: ^Node) -> Scalar_Kind {
-	if n == nil || n.kind == .None {
-		return .Null
-	}
-	ct := resolve_tag(doc, n.tag)
+scalar_kind_node :: proc(t: ^Tree, n: ^Node) -> Scalar_Kind {
+	ct := resolve_node_tag(t, n)
 	switch ct {
 	case .Str, .Non_Specific, .Other, .Map, .Seq:
 		return .String
@@ -527,47 +530,107 @@ resolve_scalar_kind :: proc(doc: ^Document, n: ^Node) -> Scalar_Kind {
 	if n.kind == .Null {
 		return .Null
 	}
-	if n.kind != .Scalar || n.style != .Plain {
+	if n.kind != .Scalar || node_val_style(n) != .Plain {
 		return .String
 	}
-	if n.span.len == 0 {
-		return .String if .Explicit_Empty in n.scalar_flags else .Null
+	if len(n.val) == 0 {
+		return .Null
 	}
-	return resolve_plain_scalar(span_slice(doc, n.span))
+	return resolve_plain_scalar(n.val)
 }
 
-// validate_core_tagged_scalar checks whether a scalar node matches an explicit Core Schema tag.
-@(private, require_results)
-validate_core_tagged_scalar :: proc(doc: ^Document, n: ^Node, ct: Core_Tag, alloc: runtime.Allocator) -> bool {
-	s, salloc, sok := decode_scalar_view(doc, n, alloc)
-	defer if salloc {
-		delete(s, alloc)
+@(require_results)
+scalar_kind :: proc(t: ^Tree, id: Node_Id) -> Scalar_Kind {
+	d := deref_alias(t, id)
+	if d == NO_NODE {
+		return .Null
 	}
-	if !sok {
-		return false
+	return scalar_kind_node(t, &t.nodes[int(d)])
+}
+
+@(require_results)
+parse_float_value :: proc(s: string) -> (f64, bool) {
+	if sv, sok := parse_core_special_float(s); sok {
+		return sv, true
 	}
-	#partial switch ct {
-	case .Null:
-		return is_core_null(s)
-	case .Bool:
-		_, ok := parse_core_bool(s)
-		return ok
-	case .Int:
-		return scan_int(s)
-	case .Float:
-		_, sok_f := parse_core_special_float(s)
-		return sok_f || scan_float(s) || scan_int_decimal(s)
+	return parse_f64_str(s)
+}
+
+@(require_results)
+as_bool :: proc(t: ^Tree, id: Node_Id) -> (val: bool, ok: bool) {
+	if scalar_kind(t, id) != .Bool {
+		return false, false
 	}
-	return true
+	d := deref_alias(t, id)
+	if d == NO_NODE {
+		return false, false
+	}
+	return parse_core_bool(t.nodes[int(d)].val)
+}
+
+@(require_results)
+as_int :: proc(t: ^Tree, id: Node_Id) -> (val: i64, ok: bool) {
+	if scalar_kind(t, id) != .Int {
+		return 0, false
+	}
+	d := deref_alias(t, id)
+	if d == NO_NODE {
+		return 0, false
+	}
+	return parse_i64_str(t.nodes[int(d)].val)
+}
+
+@(require_results)
+as_uint :: proc(t: ^Tree, id: Node_Id) -> (val: u64, ok: bool) {
+	if scalar_kind(t, id) != .Int {
+		return 0, false
+	}
+	d := deref_alias(t, id)
+	if d == NO_NODE {
+		return 0, false
+	}
+	return parse_u64_str(t.nodes[int(d)].val)
+}
+
+@(require_results)
+as_float :: proc(t: ^Tree, id: Node_Id) -> (val: f64, ok: bool) {
+	sk := scalar_kind(t, id)
+	if sk != .Float && sk != .Int {
+		return 0, false
+	}
+	d := deref_alias(t, id)
+	if d == NO_NODE {
+		return 0, false
+	}
+	return parse_float_value(t.nodes[int(d)].val)
+}
+
+@(require_results)
+is_null :: proc(t: ^Tree, id: Node_Id) -> bool {
+	if id == NO_NODE {
+		return true
+	}
+	return scalar_kind(t, id) == .Null
 }
 
 @(private, require_results)
-deref_key_alias :: proc(n: ^Node) -> ^Node {
-	cur := n
-	for steps := 0; cur != nil && cur.kind == .Alias && cur.alias_target != nil && steps < 64; steps += 1 {
-		cur = cur.alias_target
+fnv1a_bytes :: proc(h: u64, data: []u8) -> u64 {
+	res := h
+	for b in data {
+		res = (res ~ u64(b)) * 0x100000001b3
 	}
-	return cur
+	return res
+}
+
+@(private, require_results)
+fnv1a_str :: proc(h: u64, s: string) -> u64 {
+	res := h
+	// Safe: read-only byte view aliases the string storage for this loop only.
+	bs := transmute([]u8)s
+	for b in bs {
+		res = (res ~ u64(b)) * 0x100000001b3
+	}
+	return res
 }
 
 @(private, require_results)
@@ -587,125 +650,97 @@ norm_decimal_digits :: proc(s: string) -> (neg: bool, digits: string) {
 	return neg, digits
 }
 
+// hash_scalar_value hashes a resolved scalar value after the kind-tagged seed.
 @(private, require_results)
-fnv1a_bytes :: proc(h: u64, data: []u8) -> u64 {
-	res := h
-	for b in data {
-		res = (res ~ u64(b)) * 0x100000001b3
+hash_scalar_value :: proc(base: u64, sk: Scalar_Kind, s: string) -> u64 {
+	switch sk {
+	case .Null:
+		return base
+	case .Bool:
+		b, _ := parse_core_bool(s)
+		return fnv1a_bytes(base, []u8{1 if b else 0})
+	case .Int:
+		if iv, ok := parse_i64_str(s); ok {
+			// Safe: hash the 8-byte integer representation; value bits only.
+			buf := transmute([8]u8)iv
+			return fnv1a_bytes(base, buf[:])
+		}
+		neg, digs := norm_decimal_digits(s)
+		h1 := fnv1a_bytes(base, []u8{1 if neg else 0})
+		return fnv1a_str(h1, digs)
+	case .Float:
+		fv, _ := parse_float_value(s)
+		if math.is_nan(fv) {
+			return fnv1a_bytes(base, []u8{0xFA, 0xCE})
+		}
+		if fv == 0 {
+			fv = 0
+		}
+		// Safe: hash the 8-byte float representation; value bits only.
+		buf := transmute([8]u8)fv
+		return fnv1a_bytes(base, buf[:])
+	case .String:
+		return fnv1a_str(base, s)
 	}
-	return res
+	return base
 }
 
-// hash_scalar_key hashes a resolved scalar key for duplicate-key detection.
+// hash_key hashes a mapping key by resolved Core Schema value for duplicate detection.
 @(private, require_results)
-hash_scalar_key :: proc(doc: ^Document, node: ^Node, alloc: runtime.Allocator) -> (h: u64, is_scalar: bool) {
-	n := node
-	if n != nil && n.kind == .Alias {
-		n = deref_key_alias(n)
+hash_key :: proc(t: ^Tree, id: Node_Id) -> (h: u64, is_scalar: bool) {
+	nid := deref_alias(t, id)
+	if nid == NO_NODE {
+		return fnv1a_bytes(0xcbf29ce484222325, []u8{u8(Scalar_Kind.Null)}), true
 	}
-	if n == nil || n.kind == .None || n.kind == .Null {
+	n := &t.nodes[int(nid)]
+	if n.kind == .Null {
 		return fnv1a_bytes(0xcbf29ce484222325, []u8{u8(Scalar_Kind.Null)}), true
 	}
 	if n.kind != .Scalar {
 		return 0, false
 	}
-	// Fast path for untagged single-line plain scalars (the common mapping key case).
-	if n.tag.len == 0 && n.style == .Plain {
-		raw := span_slice(doc, n.span)
-		if resolve_plain_scalar(raw) == .String {
-			res := u64(0xcbf29ce484222325) ~ u64(Scalar_Kind.String)
-			res *= 0x100000001b3
-			saw_break := false
-			for i in 0 ..< len(raw) {
-				b := raw[i]
-				if b == '\n' || b == '\r' {
-					saw_break = true
-					break
-				}
-				res = (res ~ u64(b)) * 0x100000001b3
-			}
-			if !saw_break {
-				return res, true
-			}
+	// Fast path for untagged single-line plain string keys (the common case).
+	if len(n.tag) == 0 && node_val_style(n) == .Plain {
+		val := n.val
+		if len(val) > 0 && resolve_plain_scalar(val) == .String {
+			base := fnv1a_bytes(0xcbf29ce484222325, []u8{u8(Scalar_Kind.String)})
+			return fnv1a_str(base, val), true
 		}
 	}
-	sk := resolve_scalar_kind(doc, n)
+	sk := scalar_kind_node(t, n)
 	base := fnv1a_bytes(0xcbf29ce484222325, []u8{u8(sk)})
 	if sk == .Null {
 		return base, true
 	}
-	s, salloc, sok := decode_scalar_view(doc, n, alloc)
-	defer if salloc {
-		delete(s, alloc)
-	}
-	if !sok {
-		return base, true
-	}
-	switch sk {
-	case .Null:
-		return base, true
-	case .Bool:
-		b, _ := parse_core_bool(s)
-		return fnv1a_bytes(base, []u8{1 if b else 0}), true
-	case .Int:
-		if iv, ok := parse_i64_str(s); ok {
-			buf := transmute([8]u8)iv
-			return fnv1a_bytes(base, buf[:]), true
-		}
-		neg, digs := norm_decimal_digits(s)
-		h1 := fnv1a_bytes(base, []u8{1 if neg else 0})
-		return fnv1a_bytes(h1, transmute([]u8)digs), true
-	case .Float:
-		fv: f64
-		if sv, sok_f := parse_core_special_float(s); sok_f {
-			fv = sv
-		} else {
-			fv, _ = parse_f64_str(s)
-		}
-		if math.is_nan(fv) {
-			return fnv1a_bytes(base, []u8{0xFA, 0xCE}), true
-		}
-		if fv == 0 {
-			fv = 0
-		}
-		buf := transmute([8]u8)fv
-		return fnv1a_bytes(base, buf[:]), true
-	case .String:
-		return fnv1a_bytes(base, transmute([]u8)s), true
-	}
-	return base, true
+	return hash_scalar_value(base, sk, n.val), true
 }
 
-// scalar_keys_equal compares two mapping keys by resolved YAML 1.2 Core Schema value.
+// keys_equal compares two mapping keys by resolved Core Schema value.
 @(private, require_results)
-scalar_keys_equal :: proc(doc: ^Document, ka, kb: ^Node, alloc: runtime.Allocator) -> bool {
-	a := deref_key_alias(ka)
-	b := deref_key_alias(kb)
-	if a != nil && (a.kind == .Seq || a.kind == .Map || a.kind == .Alias) {
+keys_equal :: proc(t: ^Tree, ka, kb: Node_Id) -> bool {
+	a := deref_alias(t, ka)
+	b := deref_alias(t, kb)
+	if a == NO_NODE || b == NO_NODE {
+		return a == b
+	}
+	na := &t.nodes[int(a)]
+	nb := &t.nodes[int(b)]
+	if na.kind == .Seq || na.kind == .Map || na.kind == .Alias {
 		return false
 	}
-	if b != nil && (b.kind == .Seq || b.kind == .Map || b.kind == .Alias) {
+	if nb.kind == .Seq || nb.kind == .Map || nb.kind == .Alias {
 		return false
 	}
-	ska := resolve_scalar_kind(doc, a)
-	skb := resolve_scalar_kind(doc, b)
+	ska := scalar_kind_node(t, na)
+	skb := scalar_kind_node(t, nb)
 	if ska != skb {
 		return false
 	}
 	if ska == .Null {
 		return true
 	}
-	sa, aa, oka := decode_scalar_view(doc, a, alloc)
-	defer if aa {
-		delete(sa, alloc)
-	}
-	sb, ab, okb := decode_scalar_view(doc, b, alloc)
-	defer if ab {
-		delete(sb, alloc)
-	}
-	if !oka || !okb {
-		return false
-	}
+	sa := na.val
+	sb := nb.val
 	switch ska {
 	case .Null:
 		return true
@@ -730,21 +765,12 @@ scalar_keys_equal :: proc(doc: ^Document, ka, kb: ^Node, alloc: runtime.Allocato
 		if oua != oub {
 			return false
 		}
-		na, da := norm_decimal_digits(sa)
-		nb, db := norm_decimal_digits(sb)
-		return na == nb && da == db
+		na2, da := norm_decimal_digits(sa)
+		nb2, db := norm_decimal_digits(sb)
+		return na2 == nb2 && da == db
 	case .Float:
-		fa, fb: f64
-		if sva, soka := parse_core_special_float(sa); soka {
-			fa = sva
-		} else {
-			fa, _ = parse_f64_str(sa)
-		}
-		if svb, sokb := parse_core_special_float(sb); sokb {
-			fb = svb
-		} else {
-			fb, _ = parse_f64_str(sb)
-		}
+		fa, _ := parse_float_value(sa)
+		fb, _ := parse_float_value(sb)
 		if math.is_nan(fa) && math.is_nan(fb) {
 			return true
 		}

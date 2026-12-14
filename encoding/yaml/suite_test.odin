@@ -1,5 +1,6 @@
-// Official yaml-test-suite conformance runner driven by -define:YAML_TEST_SUITE_DIR=<path>.
-// Verifies 100% rejection of error cases, canonical test.event matching, and in.json equivalence.
+// Official yaml-test-suite conformance runner driven by
+// -define:YAML_TEST_SUITE_DIR=<path>: 100% error rejection, exact test.event
+// matching for valid cases, and in.json equivalence per document.
 package yaml
 
 import "base:runtime"
@@ -27,10 +28,6 @@ Suite_Stats :: struct {
 	json_total:  int,
 	json_pass:   int,
 	json_fail:   int,
-	emit_total:  int,
-	emit_pass:   int,
-	emit_fail:   int,
-	emit_skip:   int,
 }
 
 @(private, rodata)
@@ -38,21 +35,12 @@ SUITE_SKIP_REASONS := [?]struct {
 	id:     string,
 	reason: string,
 }{
-	{"2JQS", "duplicate empty keys ': a\\n: b\\n' rejected when dup_keys = false"},
-}
-
-@(private, rodata)
-SUITE_EMIT_SKIP_REASONS := [?]struct {
-	id:     string,
-	reason: string,
-}{
-	{"EX5H", "multiline plain scalars are quoted to preserve their decoded value"},
+	{"2JQS", "duplicate empty keys ': a\n: b\n' rejected when allow_dup_keys = false"},
 }
 
 @(private, require_results)
 suite_skip_reason :: proc(id: string) -> (string, bool) {
-	tbl := SUITE_SKIP_REASONS
-	for s in tbl {
+	for s in SUITE_SKIP_REASONS {
 		if s.id == id {
 			return s.reason, true
 		}
@@ -215,10 +203,9 @@ json_values_equal :: proc(a, b: json.Value) -> bool {
 }
 
 @(private, require_results)
-verify_suite_json :: proc(st: ^Stream, exp_json: string, alloc: runtime.Allocator) -> bool {
+verify_suite_json :: proc(t: ^Tree, exp_json: string, alloc: runtime.Allocator) -> bool {
 	exp_pieces := make([dynamic]string, 0, 4, alloc)
 	defer delete(exp_pieces)
-
 	rest := exp_json
 	for {
 		j := 0
@@ -236,11 +223,11 @@ verify_suite_json :: proc(st: ^Stream, exp_json: string, alloc: runtime.Allocato
 		append(&exp_pieces, rest[:end_idx])
 		rest = rest[end_idx:]
 	}
-	if len(exp_pieces) != len(st.docs) {
+	if len(exp_pieces) != doc_count(t) {
 		return false
 	}
-	for i in 0 ..< len(st.docs) {
-		got_str, gok := to_json(&st.docs[i], 0, alloc)
+	for i in 0 ..< doc_count(t) {
+		got_str, gok := to_json_doc(t, i, alloc)
 		if !gok {
 			return false
 		}
@@ -259,16 +246,14 @@ verify_suite_json :: proc(st: ^Stream, exp_json: string, alloc: runtime.Allocato
 @(private)
 run_suite_case :: proc(t: ^testing.T, case_dir, id: string, stats: ^Suite_Stats, scratch: runtime.Allocator) {
 	defer free_all(scratch)
-
 	yaml_raw, yok := suite_read_file(case_dir, "in.yaml", false, scratch)
 	if !yok {
 		return
 	}
 	err_path, _ := filepath.join({case_dir, "error"}, scratch)
 	expect_err := os.exists(err_path)
-
-	st, err := parse_stream(yaml_raw, OPTS_DEFAULT, scratch)
-	defer stream_destroy(&st)
+	tree, err := parse(yaml_raw, OPTS_DEFAULT, scratch)
+	defer tree_destroy(&tree)
 
 	if expect_err {
 		stats.err_total += 1
@@ -281,56 +266,33 @@ run_suite_case :: proc(t: ^testing.T, case_dir, id: string, stats: ^Suite_Stats,
 		return
 	}
 
+	stats.valid_total += 1
 	if _, skipped := suite_skip_reason(id); skipped {
 		stats.valid_skip += 1
 		return
 	}
-
-	stats.valid_total += 1
 	if err.code != .None {
 		stats.valid_fail += 1
-		log.errorf("suite valid case %s failed to parse: %v (%s)", id, err.code, err.msg)
+		log.errorf("suite valid case %s failed to parse: %v (%s) at %d:%d", id, err.code, err.msg, err.line, err.col)
 		return
 	}
-
 	exp_ev, has_ev := suite_read_file(case_dir, "test.event", true, scratch)
+	ev_ok := true
 	if has_ev {
-		got_ev, gok := stream_events(&st, false, scratch)
+		got_ev, gok := events(&tree, scratch)
 		if !gok || got_ev != exp_ev {
+			ev_ok = false
 			stats.valid_fail += 1
 			log.errorf("suite valid case %s test.event mismatch", id)
-			return
 		}
 	}
-
-	exp_emit, has_emit := suite_read_file(case_dir, "emit.yaml", false, scratch)
-	if has_emit {
-		skip_emit := false
-		for skip in SUITE_EMIT_SKIP_REASONS {
-			if id == skip.id {
-				skip_emit = true
-				break
-			}
-		}
-		if skip_emit {
-			stats.emit_skip += 1
-		} else {
-			stats.emit_total += 1
-			got_emit, ok := stream_emit(&st, scratch)
-			if ok && got_emit == exp_emit {
-				stats.emit_pass += 1
-			} else {
-				stats.emit_fail += 1
-				log.errorf("suite valid case %s emit.yaml mismatch: got %q expected %q", id, got_emit, exp_emit)
-			}
-		}
-	}
-
+	rep, _ := filepath.join({case_dir, "test.event"}, scratch)
+	_ = rep
 	exp_json, has_json := suite_read_file(case_dir, "in.json", true, scratch)
 	json_ok := true
 	if has_json {
 		stats.json_total += 1
-		if verify_suite_json(&st, exp_json, scratch) {
+		if verify_suite_json(&tree, exp_json, scratch) {
 			stats.json_pass += 1
 		} else {
 			stats.json_fail += 1
@@ -338,28 +300,24 @@ run_suite_case :: proc(t: ^testing.T, case_dir, id: string, stats: ^Suite_Stats,
 			log.errorf("suite valid case %s in.json mismatch", id)
 		}
 	}
-	if json_ok {
+	if ev_ok && json_ok {
 		stats.valid_pass += 1
-	} else {
-		stats.valid_fail += 1
 	}
 }
 
 @(test)
 test_yaml_test_suite_conformance :: proc(t: ^testing.T) {
 	if len(YAML_TEST_SUITE_DIR) == 0 {
-		log.warn("yaml-test-suite skipped: pass -define:YAML_TEST_SUITE_DIR=<checkout> (from git clone -b data https://github.com/yaml/yaml-test-suite <checkout>)")
+		log.warn("yaml-test-suite skipped: pass -define:YAML_TEST_SUITE_DIR=<checkout> (git clone -b data https://github.com/yaml/yaml-test-suite)")
 		return
 	}
 	dir_alloc := context.temp_allocator
 	defer free_all(dir_alloc)
-
 	entries, err := os.read_directory_by_path(YAML_TEST_SUITE_DIR, -1, dir_alloc)
 	if err != nil {
 		testing.expectf(t, false, "YAML_TEST_SUITE_DIR %q could not be read: %v", YAML_TEST_SUITE_DIR, err)
 		return
 	}
-
 	arena: vmem.Arena
 	if aerr := vmem.arena_init_growing(&arena); aerr != nil {
 		testing.expect(t, false, "failed to init suite scratch arena")
@@ -374,7 +332,10 @@ test_yaml_test_suite_conformance :: proc(t: ^testing.T) {
 			continue
 		}
 		if ent.name == "name" || ent.name == "tags" {
-			continue
+			top_in, _ := filepath.join({ent.fullpath, "in.yaml"}, dir_alloc)
+			if !os.exists(top_in) {
+				continue
+			}
 		}
 		top_in, _ := filepath.join({ent.fullpath, "in.yaml"}, dir_alloc)
 		if os.exists(top_in) {
@@ -393,22 +354,15 @@ test_yaml_test_suite_conformance :: proc(t: ^testing.T) {
 			run_suite_case(t, sub.fullpath, sub_id, &stats, scratch)
 		}
 	}
-
 	log.infof(
-		"yaml-test-suite: error=%d/%d valid=%d/%d (skipped=%d) json=%d/%d emit=%d/%d (skipped=%d)",
+		"yaml-test-suite: error=%d/%d valid=%d/%d (skipped=%d) json=%d/%d",
 		stats.err_pass, stats.err_total,
 		stats.valid_pass, stats.valid_total, stats.valid_skip,
 		stats.json_pass, stats.json_total,
-		stats.emit_pass, stats.emit_total, stats.emit_skip,
 	)
 	testing.expect(t, stats.err_total > 0 && stats.valid_total > 0, "expected suite cases to execute")
 	testing.expectf(t, stats.err_fail == 0, "expected 100%% error cases rejected, failed %d/%d", stats.err_fail, stats.err_total)
-	testing.expectf(
-		t,
-		stats.valid_pass * 100 >= stats.valid_total * 97,
-		"expected >=97%% valid cases passing, got %d/%d",
-		stats.valid_pass, stats.valid_total,
-	)
+	testing.expectf(t, stats.valid_pass + stats.valid_skip >= stats.valid_total, "expected all non-skipped valid cases passing, got %d/%d", stats.valid_pass, stats.valid_total)
 	testing.expectf(t, stats.json_fail == 0, "expected 0 JSON mismatches, got %d/%d", stats.json_fail, stats.json_total)
-	testing.expectf(t, stats.emit_fail == 0, "expected 0 emit mismatches, got %d/%d", stats.emit_fail, stats.emit_total)
+	testing.expectf(t, stats.json_total == 279, "expected 279 json cases, got %d", stats.json_total)
 }
