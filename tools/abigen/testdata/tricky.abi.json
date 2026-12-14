@@ -1,0 +1,36 @@
+[
+  {"type":"function","name":"noop","inputs":[],"outputs":[],"stateMutability":"nonpayable"},
+  {"type":"function","name":"getPair","inputs":[],"outputs":[{"name":"a","type":"uint256"},{"name":"b","type":"address"}],"stateMutability":"view"},
+  {"type":"function","name":"over","inputs":[{"name":"x","type":"uint256"}],"outputs":[{"name":"","type":"bytes32"}],"stateMutability":"pure"},
+  {"type":"function","name":"over","inputs":[{"name":"s","type":"string"},{"name":"flags","type":"bool[]"}],"outputs":[],"stateMutability":"pure"},
+  {"type":"function","name":"process","inputs":[
+    {"name":"order","type":"tuple","components":[
+      {"name":"maker","type":"address"},
+      {"name":"amounts","type":"uint256[]"},
+      {"name":"meta","type":"tuple","components":[
+        {"name":"tag","type":"bytes4"},
+        {"name":"memo","type":"string"}
+      ]},
+      {"name":"flags","type":"bool[2]"}
+    ]},
+    {"name":"matrix","type":"uint256[2][]"},
+    {"name":"labels","type":"string[2]"},
+    {"name":"raw","type":"bytes"}
+  ],"outputs":[
+    {"name":"ok","type":"bool"},
+    {"name":"result","type":"tuple","components":[{"name":"value","type":"uint256"},{"name":"data","type":"bytes"}]}
+  ],"stateMutability":"nonpayable"},
+  {"type":"event","name":"OrderFilled","inputs":[
+    {"name":"maker","type":"address","indexed":true},
+    {"name":"id","type":"bytes32","indexed":true},
+    {"name":"memo","type":"string","indexed":true},
+    {"name":"pair","type":"uint256[2]","indexed":true},
+    {"name":"tag","type":"bytes4","indexed":false},
+    {"name":"amounts","type":"uint256[]","indexed":false},
+    {"name":"nonce","type":"uint256","indexed":false}
+  ],"anonymous":false},
+  {"type":"event","name":"Anon","inputs":[{"name":"x","type":"uint256","indexed":false}],"anonymous":true},
+  {"type":"event","name":"Ping","inputs":[],"anonymous":false},
+  {"type":"error","name":"InsufficientBalance","inputs":[{"name":"available","type":"uint256"},{"name":"required","type":"uint256"}]},
+  {"type":"error","name":"EmptyError","inputs":[]}
+]
