@@ -313,7 +313,7 @@ damage_focus_bounds :: proc(ctx: ^Context) {
 	cur_clip: canvas.Rect
 	if ctx.focus_idx >= 0 && node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
 		n := &ctx.nodes[ctx.focus_idx]
-		if focusable_kind(n.kind) && n.c_visible && rect_area(n.c_rect) {
+		if focusable_kind(n.kind) && n.c_visible && rect_area(n.c_rect) && focus_outline_visible(ctx, n) {
 			cur_outset = focus_outset_rect(ctx, n.c_rect)
 			cur_clip = ancestor_clip_of(ctx, ctx.focus_idx)
 			cur_valid = true

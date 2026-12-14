@@ -23,6 +23,7 @@ Search_Field_Opts :: struct {
 	grow:        i32,
 	align:       Align,
 	style:       Style,
+	icon_ref:    Icon_Ref, // optional leading icon adornment (16 logical px + gap)
 }
 
 // Search_Result is search_field's return bundle.
@@ -53,12 +54,13 @@ search_field :: proc(ctx: ^Context, id: string, value: string, opts: Search_Fiel
 		return {}, verr
 	}
 	set_node_style(ctx, n, opts.style)
-	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
+	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid || opts.icon_ref != n.c_icon_ref {
 		n.prop_changed = true
 	}
 	n.s_password = opts.password
 	n.s_read_only = opts.read_only
 	n.s_invalid = opts.invalid
+	n.s_icon_ref = opts.icon_ref
 	ph, perr := pack_string(ctx, opts.placeholder)
 	if perr != nil {
 		return {}, latch(ctx, perr)

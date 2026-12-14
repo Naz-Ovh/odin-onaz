@@ -359,3 +359,61 @@ test_focus_scroll_transition_then_idle :: proc(t: ^testing.T) {
 	testing.expect(t, frame_damage_n(t, r) > 0, "scroll move damages old+new outset")
 	testing.expect(t, frame_damage_n(t, r) == 0, "idle after scroll settle is empty")
 }
+
+// Pointer clicks on non-text controls (nav rows, buttons) keep
+// keyboard focus without painting the focus outline (:focus-visible).
+// Keyboard Tab shows the outline; clicking a text field keeps its
+// outline; clicking back to a nav row clears the old outline cleanly.
+@(test)
+test_focus_outline_pointer_hidden :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	shipped(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {gap = 6, pad = 8})
+		_, _ = nav_row(&r.ctx, "nav", "Compressed", canvas.Icon(0), true, {})
+		_, _ = button(&r.ctx, "btn", "Go", {kind = .Default})
+		_, _ = text_field(&r.ctx, "fld", "x")
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	th := &r.theme
+	nav_idx := find_id(&r.ctx, "nav")
+	nav_r := r.ctx.nodes[nav_idx].c_rect
+	nx, ny := nav_r.x + nav_r.w / 2, nav_r.y + nav_r.h / 2
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = nx, y = ny, button = 1, time_ms = 10}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = nx, y = ny, button = 1, time_ms = 20}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 1, y = 1}))
+	rig_frame(t, r, draw)
+	testing.expect_value(t, r.ctx.focus_idx, nav_idx)
+	testing.expect(t, !r.ctx.focus_visible, "pointer click keeps focus_visible false")
+	testing.expect(t, px_at(r, nx, nav_r.y - 1) == u32(th.surface), "no outer focus ring on pointer-clicked nav row")
+
+	// Tab reveals focus outline on the next widget (btn).
+	btn_idx := find_id(&r.ctx, "btn")
+	_, _ = dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
+	rig_frame(t, r, draw)
+	testing.expect_value(t, r.ctx.focus_idx, btn_idx)
+	testing.expect(t, r.ctx.focus_visible, "tab turns focus_visible true")
+	btn_r := r.ctx.nodes[btn_idx].c_rect
+	testing.expect(t, px_at(r, btn_r.x + btn_r.w / 2, btn_r.y - 1) == u32(th.focus), "tab paints focus ring on button")
+
+	// Clicking nav row clears the old button ring and paints no ring on nav.
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = nx, y = ny, button = 1, time_ms = 100}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = nx, y = ny, button = 1, time_ms = 110}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 1, y = 1}))
+	rig_frame(t, r, draw)
+	testing.expect_value(t, r.ctx.focus_idx, nav_idx)
+	testing.expect(t, px_at(r, btn_r.x + btn_r.w / 2, btn_r.y - 1) == u32(th.surface), "old button focus ring cleared on pointer click")
+	testing.expect(t, px_at(r, nx, nav_r.y - 1) == u32(th.surface), "nav row still has no focus ring after pointer click")
+
+	// Clicking a text_field still shows its focus outline.
+	fld_idx := find_id(&r.ctx, "fld")
+	fld_r := r.ctx.nodes[fld_idx].c_rect
+	fx, fy := fld_r.x + fld_r.w / 2, fld_r.y + fld_r.h / 2
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = fx, y = fy, button = 1, time_ms = 200}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = fx, y = fy, button = 1, time_ms = 210}))
+	rig_frame(t, r, draw)
+	testing.expect_value(t, r.ctx.focus_idx, fld_idx)
+	testing.expect(t, px_at(r, fx, fld_r.y - 1) == u32(th.focus), "text field shows focus outline on pointer click")
+}

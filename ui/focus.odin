@@ -123,7 +123,7 @@ push_modal :: proc(ctx: ^Context, root: Node_Handle) -> bool {
 	f.root_idx, f.root_gen = root_idx, root.generation
 	f.saved_idx, f.saved_gen = ctx.focus_idx, ctx.focus_gen
 	ctx.modal_depth_n += 1
-	set_focus(ctx, first_focusable_in(ctx, root_idx))
+	set_focus(ctx, first_focusable_in(ctx, root_idx), ctx.focus_visible)
 	return true
 }
 
@@ -137,7 +137,7 @@ pop_modal :: proc(ctx: ^Context) -> bool {
 	ctx.modal_depth_n -= 1
 	f := &ctx.modal_frames[ctx.modal_depth_n]
 	if f.saved_idx >= 0 && node_ok(ctx, f.saved_idx, f.saved_gen) && node_focusable_now(ctx, f.saved_idx) {
-		set_focus(ctx, f.saved_idx)
+		set_focus(ctx, f.saved_idx, ctx.focus_visible)
 	} else {
 		set_focus(ctx, -1)
 	}
@@ -163,19 +163,37 @@ modal_depth :: proc(ctx: ^Context) -> int {
 	return ctx.modal_depth_n
 }
 
+// focus_outline_visible reports whether the focused node paints
+// its focus outline (:focus-visible): keyboard/a11y focus always
+// shows the ring; pointer focus shows it only on text inputs.
+focus_outline_visible :: proc(ctx: ^Context, n: ^Node) -> bool {
+	if ctx == nil || n == nil {
+		return false
+	}
+	return ctx.focus_visible || is_text_edit_kind(n.kind) || n.kind == .Text_Area
+}
+
 // set_focus moves focus, damaging old and new rects. While a
 // modal trap is active, a target outside its subtree redirects
 // to the subtree's first focusable (or -1), so focus can never
-// escape through any dispatch path; -1 always lands.
-set_focus :: proc(ctx: ^Context, target: i32) {
+// escape through any dispatch path; -1 always lands. visible
+// tracks :focus-visible (true for keyboard/a11y, false for pointer).
+set_focus :: proc(ctx: ^Context, target: i32, visible := true) {
 	idx := target
 	if idx >= 0 && ctx.modal_depth_n > 0 {
 		if root := modal_root_idx(ctx); root >= 0 && !in_modal_subtree(ctx, idx, root) {
 			idx = first_focusable_in(ctx, root)
 		}
 	}
+	want_vis := visible && idx >= 0
 	old_idx, old_gen := ctx.focus_idx, ctx.focus_gen
 	if old_idx == idx && (idx < 0 || old_gen == ctx.nodes[idx].generation) {
+		if ctx.focus_visible != want_vis {
+			ctx.focus_visible = want_vis
+			if idx >= 0 {
+				add_damage(ctx, ctx.nodes[idx].c_rect)
+			}
+		}
 		return
 	}
 	if old_idx >= 0 && node_ok(ctx, old_idx, old_gen) {
@@ -188,6 +206,7 @@ set_focus :: proc(ctx: ^Context, target: i32) {
 		add_damage(ctx, old.c_rect)
 	}
 	ctx.focus_idx = idx
+	ctx.focus_visible = want_vis
 	if idx >= 0 {
 		ctx.focus_gen = ctx.nodes[idx].generation
 		add_damage(ctx, ctx.nodes[idx].c_rect)
@@ -273,7 +292,7 @@ repair_interaction :: proc(ctx: ^Context) {
 				add_damage(ctx, ctx.nodes[old].c_rect)
 			}
 			if nxt := first_focusable(ctx); nxt >= 0 {
-				set_focus(ctx, nxt)
+				set_focus(ctx, nxt, ctx.focus_visible)
 			}
 		}
 	}

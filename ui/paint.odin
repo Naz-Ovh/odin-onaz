@@ -308,7 +308,7 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		return
 	}
 	n := &ctx.nodes[idx]
-	if !n.used || n.staged_new || !n.c_visible || n.generation != ctx.focus_gen || !focusable_kind(n.kind) {
+	if !n.used || n.staged_new || !n.c_visible || n.generation != ctx.focus_gen || !focusable_kind(n.kind) || !focus_outline_visible(ctx, n) {
 		return
 	}
 	rect := n.c_rect

@@ -183,3 +183,27 @@ test_flat_table_and_style_borders :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, tr.x, tr.y) == u32(r.theme.surface), "flat table omits outer border")
 	testing.expect(t, px_at(r, tr.x + 80, tr.y + 4) == u32(r.theme.surface), "flat table omits vertical header divider")
 }
+
+search_icon_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	_, _ = search_field(&r.ctx, "sf", "", {placeholder = "Search", icon_ref = icon_ref_builtin(.Search), style = {has_width = true, width = 180, has_height = true, height = 32}})
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_search_field_leading_icon :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, search_icon_draw)
+	sr := r.ctx.nodes[find_id(&r.ctx, "sf")].c_rect
+	bg := u32(r.theme.surface)
+	ink_px := 0
+	for y in sr.y + 6 ..< sr.y + sr.h - 6 {
+		for x in sr.x + 6 ..< sr.x + 24 {
+			if px_at(r, x, y) != bg {
+				ink_px += 1
+			}
+		}
+	}
+	testing.expect(t, ink_px > 0, "search_field paints leading icon in left slot")
+}

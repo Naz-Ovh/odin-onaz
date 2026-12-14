@@ -645,6 +645,13 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   built-in in `button` opts, `icon_button` opts, `nav_row` opts,
   overlay `Menu_Item.icon_ref` and rich table cells. onaz
   embeds no app glyphs; points stay in caller storage.
+- `Search_Field_Opts.icon_ref` stages a leading 16px icon slot (same
+  as `Text_Field_Opts.icon_ref`), offsetting text, caret, and hit-testing.
+- Focus outlines follow `:focus-visible`: keyboard (`Tab`, `F10`/`Alt`)
+  and accessibility focus paint the 2px outline on every focusable
+  control; pointer clicks paint the outline only on text inputs
+  (`Text_Field`, `Search_Field`, `Number_Input`, `Combo_Box`,
+  `Text_Area`) while still moving keyboard focus.
 - Rich table cells (list_table_rich.odin, paint_table_rich.odin):
   `Table_Opts.rich_cell` / `table_rich` stage a
   `Table_Rich_Cell_Fn` returning `Table_Cell{kind, text, meta,

@@ -127,7 +127,15 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	if reserve > 0 {
 		reserve += scale_px(ctx, 6)
 	}
-	max_w := max(0, rect.w - 2 * pad - reserve)
+	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
+	max_w := max(0, rect.w - 2 * pad - slot - reserve)
+	if slot > 0 {
+		isize := min(scale_px(ctx, 14), rect.h)
+		if isize > 0 {
+			icol := ctx.theme.disabled if n.c_disabled else theme.faint_of(ctx.theme)
+			draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+		}
+	}
 	text := committed_text(ctx, n)
 	color := ctx.theme.text
 	if n.c_disabled {
@@ -143,7 +151,7 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
 	err := search_paint_selection(ctx, n, rect, pad, lo, hi, line_h, focused)
-	if err2 := draw_text(ctx, rect.x + pad, base, display_text, style, color, max_w); err2 != nil && err == nil {
+	if err2 := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w); err2 != nil && err == nil {
 		err = err2
 	}
 	if focused {

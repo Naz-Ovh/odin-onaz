@@ -271,7 +271,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	ctx.press_mods = e.mods
 	ctx.capture_clicks = compute_clicks(ctx, hit, e)
 	if focusable_kind(n.kind) && (n.kind != .Canvas_View || n.c_value) {
-		set_focus(ctx, hit)
+		set_focus(ctx, hit, false)
 	}
 	switch n.kind {
 	case .Icon_Button:

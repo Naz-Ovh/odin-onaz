@@ -271,8 +271,9 @@ Context :: struct {
 	stack_len:   int,
 	surface:     canvas.Canvas,
 	scale:       i32,
-	focus_idx:   i32,
-	focus_gen:   u32,
+	focus_idx:     i32,
+	focus_gen:     u32,
+	focus_visible: bool, // true for keyboard/a11y focus; pointer focus hides non-text outlines
 	// Last committed focus outline snapshot (expanded outset
 	// rect + ancestor outline clip, device px). Commits compare
 	// against it and damage the outset only when validity,

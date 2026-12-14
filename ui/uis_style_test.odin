@@ -96,8 +96,9 @@ test_uis_chip_click_and_paint :: proc(t: ^testing.T) {
 	click(t, r, cx, cy)
 	rig_frame(t, r, draw)
 	testing.expect(t, r.step == 1, "chip clicked once")
+	rig_frame(t, r, draw)
 	rect2 := r.ctx.nodes[find_id(&r.ctx, "chip")].c_rect
-	testing.expect(t, px_at(r, rect2.x + 3, rect2.y + 3) != u32(r.theme.surface), "selected chip interior tinted (accent_weak blended)")
+	testing.expect(t, px_at(r, rect2.x + rect2.h / 2, rect2.y + 3) != u32(r.theme.surface), "selected chip interior tinted (accent_weak blended)")
 }
 
 @(test)

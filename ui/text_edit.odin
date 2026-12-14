@@ -17,7 +17,7 @@ clamp_caret :: proc(ctx: ^Context, n: ^Node, text: string) {
 caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 	text := committed_text(ctx, n)
 	style := text_style(ctx, false)
-	pad := cpad_px(ctx, n)
+	pad := cpad_px(ctx, n) + icon_slot_w(ctx, n.c_icon_ref, 16)
 	target := x - (n.c_rect.x + pad)
 	// Bounded search: collect byte boundaries once (cheap rune or
 	// host cluster steps), then binary-search with O(log n) measure
