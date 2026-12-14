@@ -2,6 +2,7 @@
 /js/vendor/
 /crypto/secp256k1/lib/
 /crypto/secp256k1/vendor/
+/text/unicode_norm/ucd/
 
 # playground launcher build output
 /onaz-playground
