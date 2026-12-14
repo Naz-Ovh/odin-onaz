@@ -10,10 +10,10 @@
 package bip32
 
 import secp "onaz:crypto/secp256k1"
+import ripemd160 "onaz:crypto/ripemd160"
 
 import "core:crypto/hash"
 import "core:crypto/hmac"
-import "core:crypto/sha2"
 import "core:mem"
 
 // Extended_Key is one node of the BIP-32 tree. For a private key, key is
@@ -90,32 +90,13 @@ hmac_sha512 :: proc(key: []u8, msg: []u8, out: ^[64]u8) {
 	hmac.sum(hash.Algorithm.SHA512, out[:], msg, key)
 }
 
-// sha256_of writes SHA-256(data) into out.
-@(private = "package")
-sha256_of :: proc(data: []u8, out: ^[32]u8) {
-	ctx: sha2.Context_256
-	sha2.init_256(&ctx)
-	sha2.update(&ctx, data)
-	sha2.final(&ctx, out[:])
-}
-
-// hash160_of_pubkey returns RIPEMD-160(SHA-256(pubkey)) (20 bytes).
-@(private = "package", require_results)
-hash160_of_pubkey :: proc(pubkey: [33]u8) -> [20]u8 {
-	pk := pubkey
-	digest: [32]u8
-	sha256_of(pk[:], &digest)
-	out: [20]u8
-	ripemd160_hash(digest[:], &out)
-	mem.zero_explicit(raw_data(&digest), size_of(digest))
-	return out
-}
-
 // fingerprint_of_pubkey returns the first 4 bytes of HASH160(pubkey):
-// the BIP-32 fingerprint of the holder of pubkey.
+// the BIP-32 fingerprint of the holder of pubkey. HASH160 comes from
+// the shared onaz:crypto/ripemd160 package.
 @(require_results)
 fingerprint_of_pubkey :: proc(pubkey: [33]u8) -> [4]u8 {
-	h := hash160_of_pubkey(pubkey)
+	pk := pubkey
+	h := ripemd160.hash160(pk[:])
 	out: [4]u8
 	copy(out[:], h[:4])
 	return out

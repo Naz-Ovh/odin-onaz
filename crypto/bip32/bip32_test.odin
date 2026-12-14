@@ -5,6 +5,7 @@
 package bip32
 
 import secp "onaz:crypto/secp256k1"
+import ripemd160 "onaz:crypto/ripemd160"
 
 import evm_types "onaz:chain/evm/types"
 
@@ -347,8 +348,7 @@ test_ripemd160_vectors :: proc(t: ^testing.T) {
 		{"abcdefghijklmnopqrstuvwxyz", "f71c27109c692c1b56bbdceb5b9d2865b3708dbc"},
 	}
 	for c in cases {
-		got: [20]u8
-		ripemd160_hash(transmute([]u8)c.msg, &got)
+		got := ripemd160.hash(transmute([]u8)c.msg)
 		want: [20]u8
 		testing.expect(t, hex_fill(c.want, want[:]))
 		testing.expectf(t, bytes_match(got[:], want[:]), "ripemd160(%q) mismatch", c.msg)

@@ -5,9 +5,8 @@ BIP-32 hierarchical deterministic keys with BIP-44 paths, over
 verification) and `core:crypto/hmac` with SHA-512. Extended keys
 serialize to the 78-byte payload and its Base58Check `xprv`/`xpub`
 string form (mainnet version bytes) through `onaz:encoding/base58`.
-Fingerprints are HASH160 (SHA-256 then RIPEMD-160; Odin's core has no
-RIPEMD-160, so a small private implementation from the designers'
-published pseudo-code lives in `ripemd160.odin`).
+Fingerprints are HASH160 (SHA-256 then RIPEMD-160) through the shared
+`onaz:crypto/ripemd160` package.
 
 Import it as `import "onaz:crypto/bip32"` with `-collection:onaz=.`.
 A secp256k1 context from `onaz:crypto/secp256k1` is passed explicitly to
@@ -77,7 +76,6 @@ exit paths; no secret is logged or included in an error.
 | `bip32.odin` | `Extended_Key`, master key, `derive_child`, `neuter`, fingerprints. |
 | `path.odin` | `parse_path`, `derive_path`, `evm_account_key`. |
 | `serialize.odin` | 78-byte serialization, `to_string`/`from_string`. |
-| `ripemd160.odin` | Private RIPEMD-160 for HASH160 fingerprints. |
 | `bip32_test.odin` | Official vectors, path/error cases, Anvil EVM accounts. |
 | `vectors_test.odin` | Official BIP-32 vectors 1-5, extracted verbatim. |
 | `example/main.odin` | Runnable high-level then low-level demo. |
@@ -100,8 +98,8 @@ give the well-known Anvil secrets and addresses (`0xf39F...2266`,
 
 Vectors: BIP-32 specification test vectors 1-5 (bitcoin/bips). The
 `I_L >= n` / zero-child rejection is exercised through the secp256k1
-tweak-add failure path. RIPEMD-160 test vectors are the designers'
-published examples.
+tweak-add failure path. RIPEMD-160 itself lives in `onaz:crypto/ripemd160` (with the
+designers' published vectors, including the 8x"1234567890" case).
 
 Reference ideas: BIP-32 itself, and the edge-case handling of
 coins-bip32 / bitcoin-rust (path parsing, TV5 rejection rules).
