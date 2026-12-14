@@ -1,0 +1,12 @@
+# onaz:chain
+
+Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`, with future `chain/sui/*`, `chain/solana/*`, and `chain/hedera/*`). Shared encoding and cryptography live in `onaz:encoding/*` (such as `encoding/rlp`) and `onaz:crypto/*` (such as `crypto/secp256k1`).
+
+## Packages
+
+| Package | Brief |
+| --- | --- |
+| [evm/types](evm/types/) | Core EVM primitive types (`U256`, `I256`, EIP-55 `Address`, `Hash`, `Bloom`, EIP-2/EIP-155 `Signature`, `keccak256`, and unit parsing/formatting) (`onaz:chain/evm/types`). |
+| [evm/tx](evm/tx/) | Ethereum transaction envelopes (Legacy/EIP-155, EIP-2930, EIP-1559, EIP-7702), signing hashes, secp256k1 signing, sender recovery, and EIP-7702 authorizations (`onaz:chain/evm/tx`). |
+| [evm/abi](evm/abi/) | Pure-Odin Solidity ABI type parser, head/tail encode/decode, `encode_packed`, selectors/topics, event log & revert decoders, and JSON ABI parser (`onaz:chain/evm/abi`). |
+| [evm/eip712](evm/eip712/) | Pure-Odin EIP-191 (`personal_sign`, validator data) and EIP-712 typed structured data hashing + `eth_signTypedData_v4` JSON parser (`onaz:chain/evm/eip712`). |
