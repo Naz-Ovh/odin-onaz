@@ -14,3 +14,4 @@ Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`
 | [evm/signer](evm/signer/) | Wallet-to-client signing boundary: local, HD (mnemonic) and external signers behind one tagged union for messages, EIP-712, transactions and EIP-7702 authorizations (`onaz:chain/evm/signer`). |
 | [evm/client](evm/client/) | High-level client: tx filling/sending, receipt polling, contract calls with revert decoding, ERC-20/721/1155 and Multicall3 helpers, EIP-1193 wallet router with approval hook (`onaz:chain/evm/client`). |
 | [sui/core](sui/core/) | Sui Ed25519 keys (`suiprivkey`), addresses, intent signing, BCS `TransactionData` V1, `pay_sui` builder and digests (`onaz:chain/sui/core`). |
+| [hedera/core](hedera/core/) | Hedera account IDs (HIP-15 checksums), Ed25519/ECDSA keys (DER, mnemonic), CryptoTransfer transactions: build, sign, hash, parse, verify (`onaz:chain/hedera/core`). |
