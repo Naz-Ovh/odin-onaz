@@ -28,6 +28,17 @@ Suite_Stats :: struct {
 	json_total:  int,
 	json_pass:   int,
 	json_fail:   int,
+	emit_total:  int,
+	emit_pass:   int,
+	emit_fail:   int,
+	emit_skip:   int,
+	rt_total:    int,
+	rt_pass:     int,
+	rt_fail:     int,
+	rtc_total:   int,
+	rtc_pass:    int,
+	rtc_fail:    int,
+	rtc_skip:    int,
 }
 
 @(private, rodata)
@@ -36,6 +47,41 @@ SUITE_SKIP_REASONS := [?]struct {
 	reason: string,
 }{
 	{"2JQS", "duplicate empty keys ': a\n: b\n' rejected when allow_dup_keys = false"},
+}
+
+@(private, rodata)
+SUITE_EMIT_SKIP_REASONS := [0]struct {
+	id:     string,
+	reason: string,
+}{}
+
+@(private, rodata)
+SUITE_CANONICAL_RT_SKIP_REASONS := [?]struct {
+	id:     string,
+	reason: string,
+}{
+	{"DK95/07", "reference canonical emitter spells the empty directive document root as '--- null', changing the value token from empty to null"},
+	{"MUS6/03", "reference canonical emitter spells the empty directive document root as '--- null', changing the value token from empty to null"},
+}
+
+@(private, require_results)
+suite_emit_skip_reason :: proc(id: string) -> (string, bool) {
+	for s in SUITE_EMIT_SKIP_REASONS {
+		if s.id == id {
+			return s.reason, true
+		}
+	}
+	return "", false
+}
+
+@(private, require_results)
+suite_canonical_rt_skip_reason :: proc(id: string) -> (string, bool) {
+	for s in SUITE_CANONICAL_RT_SKIP_REASONS {
+		if s.id == id {
+			return s.reason, true
+		}
+	}
+	return "", false
 }
 
 @(private, require_results)
@@ -243,6 +289,63 @@ verify_suite_json :: proc(t: ^Tree, exp_json: string, alloc: runtime.Allocator) 
 	return true
 }
 
+@(private, require_results)
+suite_normalize_events_style :: proc(src: string, alloc: runtime.Allocator) -> string {
+	b: strings.Builder
+	strings.builder_init_len_cap(&b, 0, len(src) + 16, alloc)
+	i := 0
+	for i < len(src) {
+		end := i
+		for end < len(src) && src[end] != '\n' {
+			end += 1
+		}
+		line := src[i:end]
+		has_nl := end < len(src)
+		if line == "+DOC ---" {
+			strings.write_string(&b, "+DOC")
+		} else if line == "-DOC ..." {
+			strings.write_string(&b, "-DOC")
+		} else if len(line) >= 7 && line[:4] == "+SEQ" && line[4:7] == " []" {
+			strings.write_string(&b, "+SEQ")
+			strings.write_string(&b, line[7:])
+		} else if len(line) >= 7 && line[:4] == "+MAP" && line[4:7] == " {}" {
+			strings.write_string(&b, "+MAP")
+			strings.write_string(&b, line[7:])
+		} else if len(line) >= 6 && line[:4] == "=VAL" {
+			pos := 4
+			if pos + 1 < len(line) && line[pos] == ' ' && line[pos + 1] == '&' {
+				pos += 1
+				for pos < len(line) && line[pos] != ' ' {
+					pos += 1
+				}
+			}
+			if pos + 1 < len(line) && line[pos] == ' ' && line[pos + 1] == '<' {
+				pos += 1
+				for pos < len(line) && line[pos] != '>' {
+					pos += 1
+				}
+				if pos < len(line) {
+					pos += 1
+				}
+			}
+			if pos + 1 < len(line) && line[pos] == ' ' {
+				strings.write_string(&b, line[:pos + 1])
+				strings.write_byte(&b, ':')
+				strings.write_string(&b, line[pos + 2:])
+			} else {
+				strings.write_string(&b, line)
+			}
+		} else {
+			strings.write_string(&b, line)
+		}
+		if has_nl {
+			strings.write_byte(&b, '\n')
+		}
+		i = end + (1 if has_nl else 0)
+	}
+	return strings.to_string(b)
+}
+
 @(private)
 run_suite_case :: proc(t: ^testing.T, case_dir, id: string, stats: ^Suite_Stats, scratch: runtime.Allocator) {
 	defer free_all(scratch)
@@ -288,6 +391,76 @@ run_suite_case :: proc(t: ^testing.T, case_dir, id: string, stats: ^Suite_Stats,
 	}
 	rep, _ := filepath.join({case_dir, "test.event"}, scratch)
 	_ = rep
+
+	exp_emit, has_emit := suite_read_file(case_dir, "emit.yaml", false, scratch)
+	if has_emit {
+		if reason, skipped := suite_emit_skip_reason(id); skipped {
+			_ = reason
+			stats.emit_skip += 1
+		} else {
+			stats.emit_total += 1
+			got_emit, emit_ok := emit(&tree, EMIT_DEFAULT, scratch)
+			if emit_ok && got_emit == exp_emit {
+				stats.emit_pass += 1
+			} else {
+				stats.emit_fail += 1
+				log.errorf("suite valid case %s emit.yaml mismatch", id)
+			}
+		}
+	}
+
+	stats.rt_total += 1
+	orig_ev, orig_ev_ok := events(&tree, scratch)
+	rt_emit, rt_emit_ok := emit(&tree, Emit_Opts{indent = 2, style = .Preserve}, scratch)
+	if !rt_emit_ok {
+		stats.rt_fail += 1
+		log.errorf("suite valid case %s preserve round-trip emit failed", id)
+	} else {
+		rt_tree, rt_err := parse(rt_emit, OPTS_DEFAULT, scratch)
+		if rt_err.code != .None {
+			stats.rt_fail += 1
+			log.errorf("suite valid case %s preserve round-trip parse failed: %v at %d:%d", id, rt_err.code, rt_err.line, rt_err.col)
+		} else {
+			got_ev, got_ev_ok := events(&rt_tree, scratch)
+			if orig_ev_ok && got_ev_ok && orig_ev == got_ev {
+				stats.rt_pass += 1
+			} else {
+				stats.rt_fail += 1
+				log.errorf("suite valid case %s preserve round-trip events mismatch", id)
+			}
+		}
+		tree_destroy(&rt_tree)
+	}
+
+	stats.rtc_total += 1
+	if reason, skipped := suite_canonical_rt_skip_reason(id); skipped {
+		_ = reason
+		stats.rtc_skip += 1
+	} else {
+		canon_emit, canon_emit_ok := emit(&tree, EMIT_DEFAULT, scratch)
+		if !canon_emit_ok {
+			stats.rtc_fail += 1
+			log.errorf("suite valid case %s canonical round-trip emit failed", id)
+		} else {
+			ct_tree, ct_err := parse(canon_emit, OPTS_DEFAULT, scratch)
+			if ct_err.code != .None {
+				stats.rtc_fail += 1
+				log.errorf("suite valid case %s canonical round-trip parse failed: %v at %d:%d", id, ct_err.code, ct_err.line, ct_err.col)
+			} else {
+				got_ev, got_ev_ok := events(&ct_tree, scratch)
+				norm_orig := suite_normalize_events_style(orig_ev, scratch) if orig_ev_ok else ""
+				norm_got := suite_normalize_events_style(got_ev, scratch) if got_ev_ok else ""
+				if orig_ev_ok && got_ev_ok && norm_orig == norm_got {
+					stats.rtc_pass += 1
+				} else {
+					stats.rtc_fail += 1
+					log.errorf("suite valid case %s canonical round-trip events mismatch", id)
+				}
+			}
+			tree_destroy(&ct_tree)
+		}
+	}
+
 	exp_json, has_json := suite_read_file(case_dir, "in.json", true, scratch)
 	json_ok := true
 	if has_json {
@@ -355,14 +528,22 @@ test_yaml_test_suite_conformance :: proc(t: ^testing.T) {
 		}
 	}
 	log.infof(
-		"yaml-test-suite: error=%d/%d valid=%d/%d (skipped=%d) json=%d/%d",
+		"yaml-test-suite: error=%d/%d valid=%d/%d (skipped=%d) json=%d/%d emit=%d/%d (skipped=%d) roundtrip_preserve=%d/%d roundtrip_canonical=%d/%d (skipped=%d)",
 		stats.err_pass, stats.err_total,
 		stats.valid_pass, stats.valid_total, stats.valid_skip,
 		stats.json_pass, stats.json_total,
+		stats.emit_pass, stats.emit_total, stats.emit_skip,
+		stats.rt_pass, stats.rt_total,
+		stats.rtc_pass, stats.rtc_total, stats.rtc_skip,
 	)
 	testing.expect(t, stats.err_total > 0 && stats.valid_total > 0, "expected suite cases to execute")
 	testing.expectf(t, stats.err_fail == 0, "expected 100%% error cases rejected, failed %d/%d", stats.err_fail, stats.err_total)
 	testing.expectf(t, stats.valid_pass + stats.valid_skip >= stats.valid_total, "expected all non-skipped valid cases passing, got %d/%d", stats.valid_pass, stats.valid_total)
 	testing.expectf(t, stats.json_fail == 0, "expected 0 JSON mismatches, got %d/%d", stats.json_fail, stats.json_total)
 	testing.expectf(t, stats.json_total == 279, "expected 279 json cases, got %d", stats.json_total)
+	testing.expectf(t, stats.emit_fail == 0, "expected 0 emit mismatches, got %d/%d", stats.emit_fail, stats.emit_total)
+	testing.expectf(t, stats.rt_fail == 0, "expected 0 preserve round-trip failures, got %d/%d", stats.rt_fail, stats.rt_total)
+	testing.expectf(t, stats.rt_pass == stats.rt_total, "expected every valid case preserve round-tripping, got %d/%d", stats.rt_pass, stats.rt_total)
+	testing.expectf(t, stats.rtc_fail == 0, "expected 0 canonical round-trip failures, got %d/%d", stats.rtc_fail, stats.rtc_total)
+	testing.expectf(t, stats.rtc_pass + stats.rtc_skip == stats.rtc_total, "expected every valid case canonical round-tripping, got %d/%d", stats.rtc_pass, stats.rtc_total)
 }

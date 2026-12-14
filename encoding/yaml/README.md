@@ -1,8 +1,8 @@
 # onaz:encoding/yaml
 
 Pure-Odin, dependency-free, platform-independent **YAML 1.2 (Core Schema)**
-parser, flat DOM tree, on-demand value access, canonical event-stream
-formatter, and JSON converter.
+parser, flat DOM tree, on-demand value access, YAML emitter (canonical or
+style-preserving), canonical event-stream formatter, and JSON converter.
 
 The design follows rapidyaml (MIT, Copyright (c) biojppm): one flat node
 array linked by indices, zero-copy scalar views, no token queue, line-at-a-time
@@ -70,6 +70,41 @@ and byte offset.
 - Rejections: undefined aliases, empty anchors/aliases, NUL and C0 controls
   (plus DEL), invalid escapes/surrogates, tabs used as indentation, `%YAML`
   major versions other than 1, and nesting/alias/size limits (`.Limit`).
+
+## Emitting YAML
+
+```odin
+text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
+defer delete(text, allocator)
+```
+
+- `emit(t, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, bool)`
+  writes every document in `Tree` as YAML text. Returns `false` for a nil tree
+  or allocation failure; the returned string is owned by the caller.
+- `Emit_Opts{indent: u8, style: Emit_Style}` configures formatting. `indent`
+  is the number of spaces per indentation level (default `2`). `style` is
+  `Emit_Style.Canonical` (default) or `Emit_Style.Preserve`.
+- `Emit_Style` selects between `Canonical`, which matches the reference
+  emitter's canonical output, and `Preserve`, which keeps the source tree's
+  styles, flow/block choices, scalar spellings, and document markers.
+- `EMIT_DEFAULT` is `Emit_Opts{indent = 2, style = .Canonical}`.
+
+Behaviour: `Preserve` keeps scalar styles (`Plain`, `Single`, `Double`,
+`Literal`, `Folded`), block chomping/indent indicators inferred from the
+decoded value, flow and block collections, empty collections (`[]`, `{}`),
+document markers, `%YAML` directives, tags (with `%TAG` handles expanded to
+`!<...>`), anchors/aliases, and complex keys (`? `). `Canonical` converts
+non-empty flow collections to block style, quotes structurally ambiguous plain
+scalars (including `---word`/`...word`, empty or trailing-space block scalars
+as double quotes), applies the reference document-start rules for tabs, flow
+roots, and block-scalar conversions, and writes `--- null` for an empty root
+document whose YAML directive is suppressed. Both modes preserve values, tags,
+anchors, aliases, structure, and multiple documents, and are covered by the
+suite's round-trip checks (canonical event comparison normalises only flow,
+scalar-style, and document-marker tokens; two cases where the reference
+`--- null` output changes the empty root value are listed with reasons in the
+canonical round-trip skip table). `emit` borrows the tree/source only for the
+duration of the call.
 
 ## Marshal and unmarshal
 
