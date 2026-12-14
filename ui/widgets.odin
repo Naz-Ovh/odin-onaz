@@ -118,6 +118,7 @@ Scroll_Opts :: struct {
 	hidden:  bool,
 	grow:    i32,
 	align:   Align,
+	style:   Style,
 }
 
 // set_props packs label/name into staging and records staged flags.
@@ -521,6 +522,7 @@ scroll_area :: proc(ctx: ^Context, id: string, opts := Scroll_Opts{}) -> Error {
 	n.s_align = opts.align
 	n.s_gap = -1
 	n.s_pad = -1
+	set_node_style(ctx, n, opts.style)
 	return push_container(ctx, idx)
 }
 
