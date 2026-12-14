@@ -50,10 +50,10 @@ test_namehash_rejects_invalid_labels :: proc(t: ^testing.T) {
 		{".eth", .Empty_Label},
 		{"eth.", .Empty_Label},
 		{"foo..eth", .Empty_Label},
-		{"foo bar.eth", .Invalid_Label_Character},
+		{"foo bar.eth", .Disallowed_Character},
 		{"foo_bar.eth", .Invalid_Underscore_Position},
 		{"ab--cd.eth", .Invalid_Hyphen_Position},
-		{"\xff.eth", .Non_Ascii_Unsupported},
+		{"\xff.eth", .Invalid_UTF8},
 	}
 	for tc in bad {
 		_, err := namehash(tc.name)
@@ -252,7 +252,7 @@ test_resolve_address_recorded_rpc :: proc(t: ^testing.T) {
 
 	// Invalid name never touches the transport.
 	_, nerr := resolve_address(&c, "bad name.eth")
-	testing.expect_value(t, nerr, .Invalid_Label_Character)
+	testing.expect_value(t, nerr, .Disallowed_Character)
 }
 
 @(test)

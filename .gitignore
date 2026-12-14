@@ -3,6 +3,7 @@
 /crypto/secp256k1/lib/
 /crypto/secp256k1/vendor/
 /text/unicode_norm/ucd/
+/tools/ensip15_gen/data/
 
 # playground launcher build output
 /onaz-playground

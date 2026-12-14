@@ -4,7 +4,9 @@ import "base:runtime"
 import "core:strings"
 import types "onaz:chain/evm/types"
 
-// Error is the single error enum returned by this package.
+// Error is the single error enum returned by this package. The
+// ENSIP-15 normalization failures (from Invalid_UTF8 on) are also
+// reported with label/code point detail by normalize_detailed.
 Error :: enum {
 	None,
 	Empty_Label,
@@ -26,6 +28,17 @@ Error :: enum {
 	Record_Not_Found,
 	Name_Not_Found,
 	Forward_Mismatch,
+	Invalid_UTF8,
+	Disallowed_Character,
+	Leading_Combining_Mark,
+	Combining_Mark_After_Emoji,
+	Fenced_Leading,
+	Fenced_Trailing,
+	Fenced_Adjacent,
+	Mixed_Script,
+	Whole_Script_Confusable,
+	Duplicate_NSM,
+	Excessive_NSM,
 }
 
 // ENS registry on Ethereum mainnet (ENSIP-1 / EIP-137). Source:
@@ -50,55 +63,25 @@ ENS_REVERSE_DOMAIN :: "addr.reverse"
 // ENS_COIN_TYPE_ETH is the SLIP-0044 coin type for Ethereum in ENSIP-9.
 ENS_COIN_TYPE_ETH :: u64(60)
 
-// MAX_LABEL_LEN is the DNS wire-format label limit used by ENS names.
+// MAX_LABEL_LEN is the maximum normalized label byte length accepted by
+// namehash, labelhash and dns_encode in this package. ENSIP-15 itself
+// imposes no label length limit; normalize and beautify accept longer
+// labels (the official test vectors include them).
 MAX_LABEL_LEN :: 255
 
-// normalize_name lowercases and validates an ASCII ENS name and returns
-// an owned string (release with delete(result, allocator)).
-//
-// Normalization scope: this package implements the ASCII subset of
-// ENSIP-15. Bytes 0x80..0xFF are rejected with .Non_Ascii_Unsupported;
-// full ENSIP-15 requires the Unicode normalisation/confusable tables and
-// is intentionally not bundled here. ASCII labels accept [a-z0-9$-],
-// uppercase A-Z is lowercased, '_' is allowed only as a leading prefix,
-// and the 3rd and 4th characters may not both be '-'. The empty name is
-// valid and normalizes to "".
+// normalize_name is the legacy name for normalize (full ENSIP-15).
+// Prefer normalize; this wrapper keeps existing callers working.
 @(require_results)
 normalize_name :: proc(name: string, allocator := context.allocator) -> (string, Error) {
-	if len(name) == 0 {
-		return "", .None
-	}
-	out, aerr := make([]u8, len(name), allocator)
-	if aerr != nil {
-		return "", .Alloc_Failed
-	}
-	ok := false
-	defer if !ok {
-		delete(out, allocator)
-	}
-	start := 0
-	for i in 0 ..= len(name) {
-		if i != len(name) && name[i] != '.' {
-			continue
-		}
-		label := name[start:i]
-		_, lerr := normalize_label_into(label, out[start:i])
-		if lerr != .None {
-			return "", lerr
-		}
-		if i < len(name) {
-			out[i] = '.'
-		}
-		start = i + 1
-	}
-	ok = true
-	return string(out), .None
+	return normalize(name, allocator)
 }
 
-// namehash computes the EIP-137 / ENSIP-1 namehash of name. Each label is
-// normalized with the ASCII ENSIP-15 rules (see normalize_name) before
-// hashing; invalid labels return a clear error. The empty name hashes to
-// the zero node. Zero allocation.
+// namehash computes the EIP-137 / ENSIP-1 namehash of name. Each label
+// is normalized with the full ENSIP-15 rules (see normalize) before
+// hashing; invalid labels return a clear error. A normalized label
+// longer than MAX_LABEL_LEN bytes is rejected with .Label_Too_Long.
+// The empty name hashes to the zero node. Normalized labels are
+// allocated with context.allocator and released before returning.
 @(require_results)
 namehash :: proc(name: string) -> (types.Hash, Error) {
 	if len(name) == 0 {
@@ -106,18 +89,18 @@ namehash :: proc(name: string) -> (types.Hash, Error) {
 	}
 	node := types.HASH_ZERO
 	end := len(name)
-	label_buf: [MAX_LABEL_LEN]u8
 	combined: [64]u8
 	for {
 		start := end
 		for start > 0 && name[start - 1] != '.' {
 			start -= 1
 		}
-		n, lerr := normalize_label_into(name[start:end], label_buf[:])
+		normalized, lerr := normalized_label_checked(name[start:end], context.allocator)
 		if lerr != .None {
 			return {}, lerr
 		}
-		label_hash := types.keccak256(label_buf[:n])
+		label_hash := types.keccak256(transmute([]u8)normalized)
+		delete(normalized, context.allocator)
 		copy(combined[:32], node[:])
 		copy(combined[32:], label_hash[:])
 		node = types.keccak256(combined[:])
@@ -129,21 +112,24 @@ namehash :: proc(name: string) -> (types.Hash, Error) {
 	return node, .None
 }
 
-// labelhash returns keccak256 of one normalized ASCII label.
+// labelhash returns keccak256 of one ENSIP-15-normalized label. A
+// normalized label longer than MAX_LABEL_LEN bytes is rejected with
+// .Label_Too_Long.
 @(require_results)
 labelhash :: proc(label: string) -> (types.Hash, Error) {
-	label_buf: [MAX_LABEL_LEN]u8
-	n, lerr := normalize_label_into(label, label_buf[:])
-	if lerr != .None {
-		return {}, lerr
+	normalized, err := normalized_label_checked(label, context.allocator)
+	if err != .None {
+		return {}, err
 	}
-	return types.keccak256(label_buf[:n]), .None
+	defer delete(normalized, context.allocator)
+	return types.keccak256(transmute([]u8)normalized), .None
 }
 
 // dns_encode normalizes name and encodes it in DNS wire format for the
 // ENS Universal Resolver (ENSIP-10): length-prefixed labels followed by
 // a zero terminator. The empty name encodes to the single root byte 0.
-// The returned slice is owned by the caller.
+// A normalized label longer than MAX_LABEL_LEN bytes is rejected with
+// .Label_Too_Long. The returned slice is owned by the caller.
 @(require_results)
 dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error) {
 	if len(name) == 0 {
@@ -154,19 +140,21 @@ dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error
 		out[0] = 0
 		return out, .None
 	}
+	// First pass: validate every label and size the output exactly.
+	total := 1
 	start := 0
-	tmp: [MAX_LABEL_LEN]u8
 	for i in 0 ..= len(name) {
 		if i != len(name) && name[i] != '.' {
 			continue
 		}
-		_, lerr := normalize_label_into(name[start:i], tmp[:])
+		normalized, lerr := normalized_label_checked(name[start:i], allocator)
 		if lerr != .None {
 			return nil, lerr
 		}
+		total += 1 + len(normalized)
+		delete(normalized, allocator)
 		start = i + 1
 	}
-	total := len(name) + 2
 	out, aerr := make([]u8, total, allocator)
 	if aerr != nil {
 		return nil, .Alloc_Failed
@@ -177,15 +165,16 @@ dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error
 		if i != len(name) && name[i] != '.' {
 			continue
 		}
-		n, lerr := normalize_label_into(name[start:i], tmp[:])
+		normalized, lerr := normalized_label_checked(name[start:i], allocator)
 		if lerr != .None {
 			delete(out, allocator)
 			return nil, lerr
 		}
-		out[pos] = u8(n)
+		out[pos] = u8(len(normalized))
 		pos += 1
-		copy(out[pos:pos + n], tmp[:n])
-		pos += n
+		copy(out[pos:], transmute([]u8)normalized)
+		pos += len(normalized)
+		delete(normalized, allocator)
 		start = i + 1
 	}
 	out[pos] = 0
@@ -197,49 +186,22 @@ dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error
 	return out, .None
 }
 
+// normalized_label_checked ENSIP-15-normalizes one label and enforces
+// the MAX_LABEL_LEN byte limit used by the hashing/encoding procs.
 @(private, require_results)
-normalize_label_into :: proc(label: string, dst: []u8) -> (int, Error) {
+normalized_label_checked :: proc(label: string, allocator: runtime.Allocator) -> (string, Error) {
 	if len(label) == 0 {
-		return 0, .Empty_Label
+		return "", .Empty_Label
 	}
-	if len(label) > MAX_LABEL_LEN {
-		return 0, .Label_Too_Long
+	normalized, err := normalize_label(label, allocator)
+	if err != .None {
+		return "", err
 	}
-	if len(dst) < len(label) {
-		return 0, .Buffer_Too_Small
+	if len(normalized) > MAX_LABEL_LEN {
+		delete(normalized, allocator)
+		return "", .Label_Too_Long
 	}
-	seen_non_underscore := false
-	for i in 0 ..< len(label) {
-		c := label[i]
-		out: u8
-		switch {
-		case c >= 'A' && c <= 'Z':
-			out = c - 'A' + 'a'
-		case c >= 'a' && c <= 'z':
-			out = c
-		case c >= '0' && c <= '9':
-			out = c
-		case c == '$' || c == '-':
-			out = c
-		case c == '_':
-			if seen_non_underscore {
-				return 0, .Invalid_Underscore_Position
-			}
-			out = c
-		case c >= 0x80:
-			return 0, .Non_Ascii_Unsupported
-		case:
-			return 0, .Invalid_Label_Character
-		}
-		if out != '_' {
-			seen_non_underscore = true
-		}
-		dst[i] = out
-	}
-	if len(label) >= 4 && dst[2] == '-' && dst[3] == '-' {
-		return 0, .Invalid_Hyphen_Position
-	}
-	return len(label), .None
+	return normalized, .None
 }
 
 // clone_string copies a string into allocator; empty input yields "".

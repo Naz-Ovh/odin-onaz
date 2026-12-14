@@ -26,7 +26,39 @@ main :: proc() {
 	c := client.client_init(rpc.client_init(mock))
 	defer client.client_destroy(&c)
 
-	// High-level: one-call Universal Resolver lookup.
+	// High-level ENSIP-15 normalization and beautify.
+	normalized, norm_err := ens.normalize("\u00D6BB.AT")
+	if norm_err != .None {
+		fmt.println("normalize failed:", norm_err)
+		return
+	}
+	defer delete(normalized)
+	fmt.println("normalize:", normalized)
+	beautified, beauty_err := ens.beautify("\u03BE\u03BE")
+	if beauty_err != .None {
+		fmt.println("beautify failed:", beauty_err)
+		return
+	}
+	defer delete(beautified)
+	fmt.println("beautify xi:", beautified)
+
+	// Low-level: same normalization pipeline from its building blocks.
+	mapped, is_mapped := ens.mapped_cps('A')
+	fmt.println("mapped A:", is_mapped, mapped)
+	consumed, canonical, is_emoji := ens.consume_emoji([]rune{'\U0001F4A9'})
+	fmt.println("emoji match:", is_emoji, consumed, canonical)
+	input := []rune{'\u00D6', 'B', 'B', '.'}
+	tokens, tok_err := ens.tokenize_label(input[:3])
+	if tok_err != .None {
+		fmt.println("tokenize failed:", tok_err)
+		return
+	}
+	defer delete(tokens)
+	for token in tokens {
+		fmt.println("token:", token.kind, token.input_start, token.cps)
+	}
+
+	// One-call Universal Resolver lookup.
 	high, herr := ens.resolve_address(&c, "vitalik.eth")
 	if herr != .None {
 		fmt.println("resolve failed:", herr)
