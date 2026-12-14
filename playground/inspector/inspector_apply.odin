@@ -49,6 +49,13 @@ apply_scalars :: proc(s: ^State, p: Pending) -> bool {
 			s.w2_tabs_disabled = p.disabled
 		case .Icon_Button:
 			s.w2_icon_disabled = p.disabled
+		case .Number_Input:
+			s.uwid.num_disabled = p.disabled
+		case .Combo_Box:
+			s.uwid.combo_disabled = p.disabled
+		case .Tree_View:
+			s.uwid.tree_disabled = p.disabled
+		case .Collapsing_Header, .Ime_Preedit:
 		case .Scroll, .Row, .Column, .Separator, .Toast, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Menu_Bar, .Canvas_View, .Refresh, .Tooltip, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Image, .Center, .Stack:
 		}
 		again = true
@@ -169,6 +176,9 @@ apply_pending :: proc(s: ^State) -> bool {
 		again = true
 	}
 	if apply_refresh_pending(s, p) {
+		again = true
+	}
+	if apply_uwid_pending(s, p) {
 		again = true
 	}
 	if p.close_set {

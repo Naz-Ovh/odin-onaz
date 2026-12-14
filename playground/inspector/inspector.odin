@@ -54,6 +54,11 @@ Component :: enum {
 	Menu_Bar,
 	Canvas_View,
 	Refresh,
+	Number_Input,
+	Combo_Box,
+	Tree_View,
+	Collapsing_Header,
+	Ime_Preedit,
 }
 
 COMPONENT_COUNT :: 40
@@ -79,8 +84,8 @@ component_names := [COMPONENT_COUNT]string{
 // name (just playground <name>) but deliberately absent from
 // the sidebar list, whose rendering is part of the frozen
 // snapshot pages for the first forty.
-extra_component_names := [1]string{"refresh"}
-extra_component_titles := [1]string{"UI refresh"}
+extra_component_names := [6]string{"refresh", "number-input", "combo-box", "tree-view", "collapsing-header", "ime-preedit"}
+extra_component_titles := [6]string{"UI refresh", "Number input", "Combo box", "Tree view", "Collapsing header", "IME preedit"}
 
 component_titles := [COMPONENT_COUNT]string{
 	"Button", "Checkbox", "Text field", "Progress",
@@ -236,6 +241,7 @@ Pending :: struct {
 	data: Data_Pending,
 	w3: Wave3_Pending,
 	refresh: Refresh_Pending,
+	uwid: Uwid_Pending,
 }
 
 // State is the whole inspector. The zero value is valid but
@@ -372,6 +378,7 @@ State :: struct {
 	data: Data_State,
 	w3: Wave3_State,
 	refresh: Refresh_State,
+	uwid: Uwid_State,
 	// UI3 specimens: wrapped text area buffer, menu-bar open
 	// mirror, canvas-view callback bundle and pointer state.
 	ta_wrap_buf: [512]u8,
@@ -416,8 +423,10 @@ component_from_name :: proc(name: string) -> (Component, bool) {
 			return Component(i), true
 		}
 	}
-	if name == extra_component_names[0] {
-		return .Refresh, true
+	for n, i in extra_component_names {
+		if n == name {
+			return Component(40 + i), true
+		}
 	}
 	return .Button, false
 }
@@ -462,6 +471,7 @@ reset_specimens :: proc(s: ^State) {
 	reset_wave3_specimens(s)
 	reset_ui3_specimens(s)
 	reset_refresh_specimens(s)
+	reset_uwid_specimens(s)
 }
 
 insp_snap_bufs: [8][256]u8

@@ -53,6 +53,36 @@ queue_push_text :: proc(h: ^Host, text: string) -> bool {
 }
 
 @(private, require_results)
+queue_push_ime_preedit :: proc(h: ^Host, text: string, cursor_begin: i32, cursor_end: i32) -> bool {
+	if h.queue_count >= HOST_QUEUE_CAP {
+		return false
+	}
+	idx := (h.queue_head + h.queue_count) % HOST_QUEUE_CAP
+	entry := &h.queue[idx]
+	n := min(len(text), HOST_TEXT_CAP)
+	copy(entry.text[:], transmute([]byte)text[:n])
+	entry.text_len = n
+	entry.ev = Event{kind = .Input, input = ui.Ime_Preedit{bytes = entry.text[:n], cursor_begin = cursor_begin, cursor_end = cursor_end}}
+	h.queue_count += 1
+	return true
+}
+
+@(private, require_results)
+queue_push_ime_commit :: proc(h: ^Host, text: string) -> bool {
+	if h.queue_count >= HOST_QUEUE_CAP {
+		return false
+	}
+	idx := (h.queue_head + h.queue_count) % HOST_QUEUE_CAP
+	entry := &h.queue[idx]
+	n := min(len(text), HOST_TEXT_CAP)
+	copy(entry.text[:], transmute([]byte)text[:n])
+	entry.text_len = n
+	entry.ev = Event{kind = .Input, input = ui.Ime_Commit{bytes = entry.text[:n]}}
+	h.queue_count += 1
+	return true
+}
+
+@(private, require_results)
 queue_push_move :: proc(h: ^Host, move: ui.Pointer_Move) -> bool {
 	if h.queue_count > 0 {
 		tail := &h.queue[(h.queue_head + h.queue_count - 1) % HOST_QUEUE_CAP]
@@ -182,7 +212,11 @@ process_batch :: proc(h: ^Host, batch: []plat.Event) -> bool {
 			_ = queue_push_input(h, ui.Window_Focus{gained = e.gained})
 		case plat.Close_Request:
 			_ = queue_push(h, Event{kind = .Quit})
-		case plat.Ime_Preedit, plat.Ime_Commit, plat.File_Drop, plat.Clipboard_Data, plat.Wake, plat.External_Ready:
+		case plat.Ime_Preedit:
+			_ = queue_push_ime_preedit(h, e.text, e.cursor_begin, e.cursor_end)
+		case plat.Ime_Commit:
+			_ = queue_push_ime_commit(h, e.text)
+		case plat.File_Drop, plat.Clipboard_Data, plat.Wake, plat.External_Ready:
 			// Not produced by the A2 backend (IME/clipboard/drop
 			// are later tasks; Wake and External_Ready only matter
 			// to direct platform users) — nothing to forward.
@@ -486,5 +520,27 @@ set_drag_region :: proc(h: ^Host, rect: canvas.Rect) {
 	h.drag_rect = r
 	if host_valid(h) {
 		_ = plat.window_set_drag_region(h.platform, h.window, plat.Rect{x = r.x, y = r.y, w = r.w, h = r.h})
+	}
+}
+
+// sync_ime_area tells the platform where the IME candidate
+// window belongs (U4): enabled follows text focus, rect is
+// the physical-pixel caret rect from ui.ime_caret_rect.
+// Unchanged values are not resent (the main loop calls this
+// after every frame). Disabling turns text input off so the
+// compositor/IME releases the surface.
+sync_ime_area :: proc(h: ^Host, rect: canvas.Rect, enabled: bool) {
+	if !host_valid(h) {
+		return
+	}
+	if h.ime_synced && h.ime_enabled == enabled && (!enabled || h.ime_rect == rect) {
+		return
+	}
+	h.ime_synced = true
+	h.ime_enabled = enabled
+	h.ime_rect = rect
+	_ = plat.window_set_text_input(h.platform, h.window, enabled)
+	if enabled && rect.w > 0 && rect.h > 0 {
+		_ = plat.window_set_ime_area(h.platform, h.window, plat.Rect{x = rect.x, y = rect.y, w = rect.w, h = rect.h})
 	}
 }

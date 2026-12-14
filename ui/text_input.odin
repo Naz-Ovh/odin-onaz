@@ -14,7 +14,19 @@ on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 	if (!is_text_edit_kind(n.kind) && n.kind != .Text_Area) || n.c_disabled || n.c_read_only {
 		return false
 	}
+	// Plain typing during a composition ends it first (the
+	// platform contract delivers IME text as Ime_Commit, so a
+	// Text_Input here is non-IME text racing the composition).
+	if ctx.ime_active && ctx.ime_idx == ctx.focus_idx {
+		ime_clear(ctx)
+	}
+	if n.kind == .Number_Input && !number_text_allowed(string(e.bytes)) {
+		return false
+	}
 	ok := edit_insert(ctx, n, string(e.bytes))
+	if ok && n.kind == .Combo_Box {
+		combo_after_text_edit(ctx, n)
+	}
 	if ok && n.kind == .Text_Area {
 		ta_after_edit(ctx, n)
 	}

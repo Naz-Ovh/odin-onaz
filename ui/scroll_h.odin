@@ -188,7 +188,7 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 		if n.c_disabled || !n.c_visible {
 			continue
 		}
-		if n.kind == .List || n.kind == .Table {
+		if n.kind == .List || n.kind == .Table || n.kind == .Tree_View {
 			bx, by := anim_scroll_pos(ctx, n)
 			if rdy != 0 {
 				mxx := lt_max_scroll(ctx, n)
@@ -202,7 +202,7 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 					}
 				}
 			}
-			if rdx != 0 {
+			if rdx != 0 && n.kind != .Tree_View {
 				mxx := h_max_scroll(ctx, n)
 				if mxx > 0 {
 					want := clamp(bx + rdx, 0, mxx)
@@ -253,7 +253,7 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 	if moved_any {
 		for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
 			n := &ctx.nodes[idx]
-			if n.kind == .Scroll_Area || n.kind == .List || n.kind == .Table || n.kind == .Text_Area {
+			if n.kind == .Scroll_Area || n.kind == .List || n.kind == .Table || n.kind == .Text_Area || n.kind == .Tree_View {
 				add_damage(ctx, n.c_rect)
 			}
 		}

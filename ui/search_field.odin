@@ -34,7 +34,7 @@ Search_Result :: struct {
 
 // is_text_edit_kind reports the single-line edit kinds.
 is_text_edit_kind :: proc(kind: Kind) -> bool {
-	return kind == .Text_Field || kind == .Search_Field
+	return kind == .Text_Field || kind == .Search_Field || kind == .Number_Input || kind == .Combo_Box
 }
 
 // search_field is a text_field with hint/clear adornments. A

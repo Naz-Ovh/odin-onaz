@@ -65,6 +65,7 @@ init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cac
 	cfg.a11y_prev = a11y_prev
 	cfg.a11y_changes = a11y_changes
 	cfg.a11y_overrides = a11y_overrides
+	cfg.tree_cbs = s.uwid.tree_pool[:]
 	s.snap_bufs = &insp_snap_bufs
 	s.w2_img_pixels = &insp_w2_pixels
 	ui.bitset_sel_init(&s.list_sel, s.list_bits[:], 10000)

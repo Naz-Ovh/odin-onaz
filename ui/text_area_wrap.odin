@@ -53,10 +53,11 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 // ta_paint_lines_wrap draws visual lines of a wrapped area. The
 // interior width already excludes the scrollbar lane.
 ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: bool, interior: canvas.Rect, style: Text_Style, ascent: i32, line_h: i32, color: canvas.Color) -> Error {
-	text := committed_text(ctx, n)
 	scroll := ta_eff_scroll(ctx, n)
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
+	// Display coordinates (composed preedit range while IME
+	// is active; display is composed then).
+	lo, hi := ime_disp_sel(ctx, n)
+	caret_off := ime_disp_caret(ctx, n)
 	opts := Para_Opts{max_w = interior.w, align = .Start}
 	buf: [MAX_PARA_LINES]Para_Line
 	count := para_layout(ctx, display, style, opts, buf[:])
@@ -68,7 +69,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 			continue
 		}
 		top_y := interior.y + top
-		if focused && len(text) > 0 && lo != hi {
+		if focused && len(display) > 0 && lo != hi {
 			seg_lo := max(lo, i32(l.start))
 			seg_hi := min(hi, i32(l.end))
 			spans := hi > i32(l.end) && i32(l.end) >= lo
@@ -89,9 +90,12 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, max(0, interior.w - l.x)); e != nil && var_err == nil {
 			var_err = e
 		}
+		if _, _, ime_on := ime_range(ctx, n); ime_on {
+			ta_paint_ime_line(ctx, display, {interior.x + l.x, interior.y, interior.w, interior.h}, style, i32(l.start), i32(l.end), top_y + ascent, color)
+		}
 	}
-	if focused && len(text) > 0 {
-		cx, cy, ch, _ := para_caret_pos(ctx, text, style, opts, n.caret, true)
+	if focused && len(display) > 0 {
+		cx, cy, ch, _ := para_caret_pos(ctx, display, style, opts, caret_off, true)
 		top := sat_i32(i64(cy) - i64(scroll))
 		if ch > 0 && top + ch > 0 && top < interior.h {
 			x := interior.x + cx

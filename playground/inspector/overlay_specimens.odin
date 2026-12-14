@@ -28,7 +28,7 @@ trigger_id_of :: proc(c: Component) -> string {
 		return "spec-context-trigger"
 	case .Menu_Bar:
 		return "spec-menubar"
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh:
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header, .Ime_Preedit:
 		return ""
 	}
 	return ""
@@ -48,7 +48,7 @@ overlay_kind_of :: proc(c: Component) -> overlay.Kind {
 		return .Context_Menu
 	case .Menu_Bar:
 		return .Dropdown
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh:
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header, .Ime_Preedit:
 		return .Dropdown
 	}
 	return .Dropdown
@@ -92,7 +92,7 @@ overlay_config :: proc(s: ^State) -> overlay.Config {
 		context_menu_config(s, &cfg)
 	case .Menu_Bar:
 		menubar_overlay_config(s, &cfg)
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh:
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header, .Ime_Preedit:
 	}
 	return cfg
 }
@@ -143,7 +143,7 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 		on_context_menu_closed(s, res)
 	case .Menu_Bar:
 		on_menubar_closed(s, res)
-	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh:
+	case .Button, .Checkbox, .Text_Field, .Progress, .Label, .Scroll, .Row, .Column, .Toggle, .Radio, .Slider, .Separator, .Tooltip, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Toast, .List, .Table, .Dialog, .Spinner, .File_Picker, .Text_Area, .Color_Picker, .Wrap_Text, .Canvas_View, .Refresh, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header, .Ime_Preedit:
 		fb_add(s, "Overlay dismissed")
 	}
 	commit_event(s)

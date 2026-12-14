@@ -225,6 +225,10 @@ run_window :: proc(opts: Options) -> int {
 				return 0
 			}
 			host.set_drag_region(&h, inspector.drag_region(&state))
+			// Anchor the IME candidate window at the text
+			// caret (U4); no-op when unchanged or unfocused.
+			ime_rect, ime_on := inspector.ime_caret_rect(&state)
+			host.sync_ime_area(&h, ime_rect, ime_on)
 			if !apply_window_action(&h, inspector.take_window_action(&state)) {
 				fmt.eprintfln("onaz-playground: window request failed")
 				free_all(context.temp_allocator)

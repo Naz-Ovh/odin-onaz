@@ -392,10 +392,13 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 // ---- painting (dispatched from paint.odin) ----
 
 ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focused: bool, interior: canvas.Rect, style: Text_Style, ascent: i32, line_h: i32, color: canvas.Color) -> Error {
-	text := committed_text(ctx, n)
 	scroll := ta_eff_scroll(ctx, n)
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
+	// Display coordinates: the committed caret/selection, or
+	// the composed preedit range while an IME composition is
+	// active (display is the composed string then).
+	lo, hi := ime_disp_sel(ctx, n)
+	caret_off := ime_disp_caret(ctx, n)
+	_, _, ime_on := ime_range(ctx, n)
 	var_err: Error = nil
 	pos: i32 = 0
 	line: i32 = 0
@@ -407,11 +410,14 @@ ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focus
 		top := sat_i32(i64(line) * i64(line_h) - i64(scroll))
 		if line_h > 0 && top + line_h > 0 && top < interior.h {
 			top_y := interior.y + top
-			if focused && len(text) > 0 {
-				ta_paint_selection_line(ctx, text, interior, style, pos, end, top_y, line_h, lo, hi)
+			if focused && len(display) > 0 {
+				ta_paint_selection_line(ctx, display, interior, style, pos, end, top_y, line_h, lo, hi)
 			}
 			if e := draw_text(ctx, interior.x, top_y + ascent, display[pos:end], style, color, interior.w); e != nil && var_err == nil {
 				var_err = e
+			}
+			if ime_on {
+				ta_paint_ime_line(ctx, display, interior, style, pos, end, top_y + ascent, color)
 			}
 		}
 		if end >= i32(len(display)) {
@@ -421,14 +427,35 @@ ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focus
 		line += 1
 	}
 	if focused {
-		ta_paint_caret(ctx, n, text, interior, style, line_h, scroll)
+		ta_paint_caret(ctx, n, display, caret_off, interior, style, line_h, scroll)
 	}
 	return var_err
 }
 
-ta_paint_caret :: proc(ctx: ^Context, n: ^Node, text: string, interior: canvas.Rect, style: Text_Style, line_h: i32, scroll: i32) {
-	col := ta_col_px(ctx, text, n.caret, style)
-	top := sat_i32(i64(ta_line_index(text, n.caret)) * i64(line_h) - i64(scroll))
+// ta_paint_ime_line underlines the preedit segment of one
+// display line (display offsets; the committed range is
+// lo..hi with the preedit inserted at lo).
+ta_paint_ime_line :: proc(ctx: ^Context, display: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, base: i32, color: canvas.Color) {
+	plo: i32 = 0
+	if ctx.focus_idx >= 0 {
+		ilo, _, _ := ime_range(ctx, &ctx.nodes[ctx.focus_idx])
+		plo = ilo
+	}
+	phi := plo + i32(ctx.ime_len)
+	seg_lo := max(plo, line_start)
+	seg_hi := min(phi, line_end)
+	if seg_lo >= seg_hi {
+		return
+	}
+	x0 := interior.x + text_w_or(ctx, display[line_start:seg_lo], style)
+	x1 := interior.x + text_w_or(ctx, display[line_start:seg_hi], style)
+	_, descent, _ := ctx.text.metrics(ctx.text.ctx, style)
+	ime_paint_underline(ctx, x0, base, descent, x1 - x0, color)
+}
+
+ta_paint_caret :: proc(ctx: ^Context, n: ^Node, text: string, caret_off: i32, interior: canvas.Rect, style: Text_Style, line_h: i32, scroll: i32) {
+	col := ta_col_px(ctx, text, caret_off, style)
+	top := sat_i32(i64(ta_line_index(text, caret_off)) * i64(line_h) - i64(scroll))
 	if line_h <= 0 || top + line_h <= 0 || top >= interior.h {
 		return
 	}
@@ -452,11 +479,16 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	text := committed_text(ctx, n)
 	display := text
+	comp_buf: [4096]u8
 	color := ctx.theme.text
 	if n.c_disabled {
 		color = ctx.theme.disabled
 	}
-	if len(text) == 0 {
+	if _, _, ime_on := ime_range(ctx, n); ime_on {
+		// Composed display (prefix + preedit + suffix); the
+		// placeholder only shows with no composition active.
+		display = ime_compose_text_area(ctx, n, text, comp_buf[:])
+	} else if len(text) == 0 {
 		display = n.c_ph
 		if !n.c_disabled {
 			color = ctx.theme.muted
@@ -508,6 +540,7 @@ ta_caret_from_xy :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 }
 
 ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
+	ime_cancel_for(ctx, n)
 	idx := lt_index_of(ctx, n)
 	if g, ok := ta_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
 		thumb_hit := rect_inter(g.thumb_lane, g.hit_lane)

@@ -291,6 +291,14 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 		return nil
 	case .Text_Field:
 		return measure_text_field_node(ctx, n)
+	case .Number_Input:
+		return measure_text_field_node(ctx, n)
+	case .Combo_Box:
+		return measure_combo_box(ctx, n)
+	case .Tree_View:
+		return measure_list_table(ctx, n)
+	case .Collapsing_Header:
+		return measure_collapsing_header(ctx, n, idx)
 	case .Search_Field:
 		return measure_search_field(ctx, n)
 	case .Stepper:
@@ -461,7 +469,9 @@ arrange_children :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canva
 		arrange_split(ctx, idx, rect, clip)
 	case .Scroll_Area:
 		arrange_scroll(ctx, idx, rect, clip)
-	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch, .Stepper, .Search_Field:
+	case .Collapsing_Header:
+		arrange_collapsing_header(ctx, idx, rect, clip)
+	case .Label, .Button, .Checkbox, .Progress, .Text_Field, .Text_Area, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Tabs, .Icon_Button, .Image, .List, .Table, .Spinner, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch, .Stepper, .Search_Field, .Number_Input, .Combo_Box, .Tree_View:
 	}
 }
 

@@ -18,7 +18,7 @@ lt_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 		return g, false
 	}
 	n := &ctx.nodes[idx]
-	if n.kind != .List && n.kind != .Table {
+	if n.kind != .List && n.kind != .Table && n.kind != .Tree_View {
 		return g, false
 	}
 	rect := n.c_rect

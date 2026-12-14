@@ -25,6 +25,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 	r.a11y_prev_o = make([]A11y_Node, pool)
 	r.a11y_changes_o = make([]A11y_Change, pool)
 	r.a11y_overrides_o = make([]A11y_Override, 32)
+	r.tree_cbs = make([]Tree_Entry, 8)
 	r.fake.char_w = 6
 	theme.init(&r.theme)
 	r.theme.font_size = 13
@@ -40,6 +41,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 		a11y_enabled = enabled,
 		a11y_nodes = r.a11y_nodes_o, a11y_prev = r.a11y_prev_o,
 		a11y_changes = r.a11y_changes_o, a11y_overrides = r.a11y_overrides_o,
+		tree_cbs = r.tree_cbs,
 	}
 	err := context_init(&r.ctx, cfg)
 	testing.expect(t, err == nil, "a11y rig context_init")

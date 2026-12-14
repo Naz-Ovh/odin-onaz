@@ -72,6 +72,10 @@ Kind :: enum {
 	Settings_Row,
 	Stepper,
 	Search_Field,
+	Number_Input,
+	Combo_Box,
+	Tree_View,
+	Collapsing_Header,
 }
 
 // Align is cross-axis placement inside a row/column.
@@ -227,6 +231,11 @@ Config :: struct {
 	a11y_prev:      []A11y_Node,
 	a11y_changes:   []A11y_Change,
 	a11y_overrides: []A11y_Override,
+	// Tree-view callback side pool (tree_view.odin): caller
+	// storage keyed by node index plus generation, like the
+	// a11y override table. nil/empty disables the row
+	// callback (rows paint blank); never grown or freed.
+	tree_cbs: []Tree_Entry,
 }
 
 MAX_DEPTH :: 128
@@ -357,6 +366,21 @@ Context :: struct {
 	a11y_overflow:   bool,
 	a11y_focused:    A11y_Id,
 	a11y_prev_focus: A11y_Id,
+	// IME composition state (ime.odin, U4): one composition
+	// at a time, owned by the focused text node. The
+	// committed buffer is untouched until commit; lo/hi is
+	// the committed range the preedit replaces on commit.
+	ime_active: bool,
+	ime_idx:    i32,
+	ime_gen:    u32,
+	ime_buf:    [IME_CAP]u8,
+	ime_len:    int,
+	ime_cb:     i32, // byte offsets into ime_buf text
+	ime_ce:     i32,
+	ime_lo:     i32,
+	ime_hi:     i32,
+	// Tree-view callback side pool binding (Config.tree_cbs).
+	tree_cbs: []Tree_Entry,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -505,6 +529,10 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 		e = {}
 	}
 	ctx.a11y_enabled = cfg.a11y_enabled
+	ctx.tree_cbs = cfg.tree_cbs
+	for &e in ctx.tree_cbs {
+		e = {}
+	}
 	ctx.a11y_nodes = cfg.a11y_nodes
 	ctx.a11y_prev = cfg.a11y_prev
 	ctx.a11y_changes = cfg.a11y_changes

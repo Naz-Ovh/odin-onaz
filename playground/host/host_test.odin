@@ -211,3 +211,31 @@ test_next_timeout_zero_host_and_timer_kind :: proc(t: ^testing.T) {
 	ev := Event{kind = .Timer}
 	testing.expect(t, ev.kind == .Timer && ev.kind != .Input && ev.kind != .Frame && ev.kind != .Quit, "Timer is its own event kind")
 }
+
+@(test)
+test_translate_ime_events :: proc(t: ^testing.T) {
+	h: Host
+	h.opened = true
+	h.allocator = context.allocator
+	win := plat.Window_Handle(0x0001_0001)
+	batch := []plat.Event{
+		plat.Ime_Preedit{window = win, text = "ka", cursor_begin = 1, cursor_end = 1},
+		plat.Ime_Preedit{window = win, text = "", cursor_begin = -1, cursor_end = -1},
+		plat.Ime_Commit{window = win, text = "ka"},
+	}
+	testing.expect(t, process_batch(&h, batch), "ime batch translates")
+	defer close(&h)
+	ev, _ := queue_pop(&h)
+	pre, is_pre := ev.input.(ui.Ime_Preedit)
+	testing.expect(t, is_pre && string(pre.bytes) == "ka" && pre.cursor_begin == 1 && pre.cursor_end == 1, "preedit forwarded with cursors")
+	ev, _ = queue_pop(&h)
+	clear_pre, is_clear := ev.input.(ui.Ime_Preedit)
+	testing.expect(t, is_clear && len(clear_pre.bytes) == 0 && clear_pre.cursor_begin == -1, "clear preedit forwarded")
+	ev, _ = queue_pop(&h)
+	com, is_com := ev.input.(ui.Ime_Commit)
+	testing.expect(t, is_com && string(com.bytes) == "ka", "commit forwarded")
+	_, more := queue_pop(&h)
+	testing.expect(t, !more, "ime batch drained")
+	// sync_ime_area on a zero host is a safe no-op.
+	sync_ime_area(&h, canvas.Rect{10, 10, 2, 12}, true)
+}

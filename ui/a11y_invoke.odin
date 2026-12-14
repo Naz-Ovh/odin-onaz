@@ -133,6 +133,21 @@ a11y_invoke :: proc(ctx: ^Context, id: A11y_Id, action: A11y_Action, text_value:
 		reveal_focus(ctx, idx)
 		return true, nil
 	case .Expand:
+		if n.kind == .Collapsing_Header {
+			collapsing_press(ctx, n)
+			return true, nil
+		}
+		if n.kind == .Combo_Box {
+			combo_open_set(ctx, n, !n.c_value)
+			return true, nil
+		}
+		if n.kind == .Tree_View {
+			if n.c_active >= 0 {
+				tree_toggle_request(ctx, n, n.c_active)
+				return true, nil
+			}
+			return false, nil
+		}
 		return a11y_expand_menu_bar(ctx, n, n.c_active), nil
 	case .Press, .Toggle:
 		return a11y_press_node(ctx, n, action), nil
@@ -150,6 +165,12 @@ a11y_press_node :: proc(ctx: ^Context, n: ^Node, action: A11y_Action) -> bool {
 		return false
 	}
 	switch n.kind {
+	case .Collapsing_Header:
+		collapsing_press(ctx, n)
+		return true
+	case .Combo_Box:
+		combo_open_set(ctx, n, !n.c_value)
+		return true
 	case .Button, .Icon_Button, .Chip, .Checkbox, .Toggle, .Radio, .Select_Button, .Nav_Row, .Toggle_Switch, .File_Picker:
 		if n.kind == .Button && n.c_value {
 			return false // loading buttons swallow activation
@@ -158,7 +179,7 @@ a11y_press_node :: proc(ctx: ^Context, n: ^Node, action: A11y_Action) -> bool {
 		n.pending_act = true
 		add_damage(ctx, n.c_rect)
 		return true
-	case .List:
+	case .List, .Tree_View:
 		set_pending_click(n, 1, 1)
 		n.pending_act = true // activation of the selected row
 		add_damage(ctx, n.c_rect)
@@ -175,7 +196,7 @@ a11y_press_node :: proc(ctx: ^Context, n: ^Node, action: A11y_Action) -> bool {
 		return true
 	case .Menu_Bar:
 		return a11y_expand_menu_bar(ctx, n, n.c_active)
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Text_Field, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Segmented, .Split_Pane, .Image, .Center, .Stack, .Table, .Spinner, .Text_Area, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Progress, .Text_Field, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs, .Segmented, .Split_Pane, .Image, .Center, .Stack, .Table, .Spinner, .Text_Area, .Settings_Card, .Settings_Row, .Stepper, .Search_Field, .Number_Input:
 	}
 	return false
 }
@@ -236,12 +257,24 @@ a11y_set_value :: proc(ctx: ^Context, n: ^Node, text_value: string, num_value: f
 		}
 		split_set_committed(ctx, n, num_value)
 		return true
-	case .List, .Table:
+	case .List, .Table, .Tree_View:
 		if n.c_cols <= 0 || !finite_f32(num_value) {
 			return false
 		}
 		_ = lt_set_sel_committed(ctx, n, a11y_round_i32(num_value))
 		return true
+	case .Number_Input:
+		if n.c_disabled || !finite_f32(num_value) {
+			return false
+		}
+		return number_commit_value(ctx, n, clamp(num_value, n.c_min_val, n.c_max_val))
+	case .Combo_Box:
+		if n.c_read_only || !valid_utf8(text_value) {
+			return false
+		}
+		n.anchor = 0
+		n.caret = i32(n.edit_len)
+		return edit_insert(ctx, n, text_value)
 	case .Tabs, .Segmented:
 		if n.c_cols <= 0 || !finite_f32(num_value) {
 			return false
@@ -259,7 +292,7 @@ a11y_set_value :: proc(ctx: ^Context, n: ^Node, text_value: string, num_value: f
 		n.anchor = 0
 		n.caret = i32(n.edit_len)
 		return edit_insert(ctx, n, text_value)
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Toggle, .Radio, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Canvas_View, .Menu_Bar, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row:
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Toggle, .Radio, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Canvas_View, .Menu_Bar, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Collapsing_Header:
 	}
 	return false
 }
@@ -306,7 +339,7 @@ a11y_invoke_synthetic :: proc(ctx: ^Context, n: ^Node, entry: A11y_Node, action:
 				_ = lt_set_sel_committed(ctx, n, sub)
 				return true
 			}
-		case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
+		case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header:
 		}
 		return false
 	case .Expand:

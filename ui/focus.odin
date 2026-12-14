@@ -5,7 +5,7 @@ package ui
 // focusable_kind reports whether a kind can hold keyboard focus.
 focusable_kind :: proc(kind: Kind) -> bool {
 	switch kind {
-	case .Button, .Checkbox, .Text_Field, .Text_Area, .Search_Field, .Stepper, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button, .List, .Table, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch:
+	case .Button, .Checkbox, .Text_Field, .Text_Area, .Search_Field, .Stepper, .Scroll_Area, .Toggle, .Radio, .Slider, .Tabs, .Split_Pane, .Icon_Button, .List, .Table, .File_Picker, .Menu_Bar, .Canvas_View, .Chip, .Segmented, .Select_Button, .Nav_Row, .Toggle_Switch, .Number_Input, .Combo_Box, .Tree_View, .Collapsing_Header:
 		return true
 	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Settings_Card, .Settings_Row:
 		return false
@@ -180,6 +180,7 @@ set_focus :: proc(ctx: ^Context, target: i32) {
 	}
 	if old_idx >= 0 && node_ok(ctx, old_idx, old_gen) {
 		old := &ctx.nodes[old_idx]
+		ime_cancel_for(ctx, old)
 		if is_text_edit_kind(old.kind) || old.kind == .Text_Area {
 			// Focus loss clears any text selection.
 			old.anchor = old.caret

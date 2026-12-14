@@ -261,7 +261,7 @@ commit_frame :: proc(ctx: ^Context) {
 		n.content_h = s_content_h(n, ctx)
 		n.edit_start = n.s_edit_start
 		n.edit_len = n.s_edit_len
-		if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .Search_Field {
+		if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .Search_Field || n.kind == .Number_Input || n.kind == .Combo_Box {
 			n.edit_cap = n.s_edit_len
 		}
 		n.staged_new = false
@@ -333,7 +333,7 @@ s_content_h :: proc(n: ^Node, ctx: ^Context) -> i32 {
 	if n.kind == .Text_Area {
 		return ta_total_h_for(ctx, n, staged_text(ctx, n), n.s_value)
 	}
-	if n.kind == .List || n.kind == .Table {
+	if n.kind == .List || n.kind == .Table || n.kind == .Tree_View {
 		total := lt_rows_px(ctx, n.s_cols, n.s_min_first)
 		if n.kind == .Table {
 			total = sat_add(total, scale_px(ctx, LT_HEADER_H))
@@ -357,6 +357,9 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	if n.kind == .List || n.kind == .Table {
 		n.c_ratio = 0
 		n.edit_start = 0 // pending cell click consumed (list_table_check.odin)
+	}
+	if n.kind == .Tree_View {
+		n.edit_start = 0 // pending tree part consumed (tree_view.odin)
 	}
 	n.pending_col_set = false
 	if n.ext_set && (is_text_edit_kind(n.kind) || n.kind == .Text_Area) {

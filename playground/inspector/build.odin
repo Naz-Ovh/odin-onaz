@@ -122,8 +122,8 @@ pct_text :: proc(s: ^State, pct: i32) -> string {
 }
 
 comp_title :: proc(c: Component) -> string {
-	if c == .Refresh {
-		return extra_component_titles[0]
+	if int(c) >= COMPONENT_COUNT {
+		return extra_component_titles[int(c) - COMPONENT_COUNT]
 	}
 	return component_titles[int(c)]
 }
@@ -212,6 +212,16 @@ comp_hint :: proc(c: Component) -> string {
 		return "Move/click inside. Keys and wheel redraw a sub-rect."
 	case .Refresh:
 		return "Chips, segmented, select, nav rows, switches, settings card, type scale."
+	case .Number_Input:
+		return "Type a number, Enter commits clamped. Arrows and wheel step."
+	case .Combo_Box:
+		return "Type to filter, arrows move, Enter picks, Esc closes."
+	case .Tree_View:
+		return "Arrows move. Left/Right collapse/expand. Click a box to check."
+	case .Collapsing_Header:
+		return "Click a header (or Enter/Space) to toggle its section."
+	case .Ime_Preedit:
+		return "Compose with an IME: preedit underlines at the caret, commit lands it."
 	}
 	return ""
 }
@@ -337,12 +347,12 @@ build_main :: proc(s: ^State) {
 	// Preview grows only for the scroll specimen (bounded viewport);
 	// compact specimens size to content so Properties sit directly
 	// under the preview, with the surplus below Properties.
-	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text else 0
+	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text || s.comp == .Tree_View || s.comp == .Ime_Preedit else 0
 	w_open_col(s, "preview", {gap = 8, pad = 12, grow = preview_grow})
 	build_specimen(s)
 	w_close(s)
 	build_props(s)
-	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text else 1
+	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text || s.comp == .Tree_View || s.comp == .Ime_Preedit else 1
 	w_label(s, "main-spacer", "", {grow = spacer_grow})
 	w_close(s)
 }
@@ -419,6 +429,16 @@ build_specimen :: proc(s: ^State) {
 		specimen_canvas(s)
 	case .Refresh:
 		specimen_refresh(s)
+	case .Number_Input:
+		specimen_number_input(s)
+	case .Combo_Box:
+		specimen_combo_box(s)
+	case .Tree_View:
+		specimen_tree_view(s)
+	case .Collapsing_Header:
+		specimen_collapsing_header(s)
+	case .Ime_Preedit:
+		specimen_ime_preedit(s)
 	}
 }
 
@@ -608,6 +628,16 @@ build_props :: proc(s: ^State) {
 		props_ui3(s)
 	case .Refresh:
 		props_refresh(s)
+	case .Number_Input:
+		props_number_input(s)
+	case .Combo_Box:
+		props_combo_box(s)
+	case .Tree_View:
+		props_tree_view(s)
+	case .Collapsing_Header:
+		props_collapsing_header(s)
+	case .Ime_Preedit:
+		props_ime_preedit(s)
 	}
 	w_close(s)
 }

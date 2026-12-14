@@ -694,3 +694,56 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 All zero-value defaults keep the shipped look; `size_of(Node)`
 stays 1088 (selection style rides `c_style`, marker width
 a kind-scoped field).
+
+## UWID additions (U4 IME preedit, U11 controls)
+
+- IME preedit (U4, ime.odin): `ui.Ime_Preedit{bytes,
+  cursor_begin, cursor_end}`, `ui.Ime_Commit{bytes}` and
+  `ui.Ime_Cancel{}` join `Event`, mirroring the platform
+  contract (empty preedit or -1/-1 cursors cancel). The
+  focused `text_field`/`text_area` (and number/combo
+  fields) paint prefix + underlined preedit + suffix with
+  the IME caret/selection inside it; the committed buffer
+  is untouched until commit replaces the captured range,
+  cancel (or Escape, or plain typing) drops it.
+  `ime_caret_rect(ctx)` reports the physical-pixel caret
+  rect so hosts can call platform `window_set_ime_area`
+  (plus `window_set_text_input` on focus change); the
+  playground host does this in `host.sync_ime_area`.
+- `number_input(ctx, id, value, opts)` (number_input.odin):
+  `Number_Result{value, text, changed, valid, invalid}`;
+  typed entry gated to numeric chars, Enter commits
+  clamped, Up/Down/Page/Wheel step by `opts.step` (<= 0
+  means 1), range sanitised like slider. Out-of-range or
+  unparseable text shows the danger border and
+  `valid=false`; `changed` fires only on a commit gesture.
+  Role `spin button`.
+- `combo_box(ctx, id, value, item_count, user, get_item,
+  opts)` (combo_box.odin): editable field (text_field
+  buffer) + chevron + dropdown of case-insensitive
+  substring-filtered suggestions painted below the field.
+  Typing opens, Down/Up move (wrapping), Enter accepts the
+  highlight or free text, Escape closes; chevron and row
+  clicks toggle/accept. `Combo_Result{text, changed,
+  selected, accepted, accepted_index, open}`; role
+  `combo box` with Expanded state.
+- `tree_view(ctx, id, row_count, selected, user, get_row,
+  opts)` (tree_view.odin): virtualized visible rows over a
+  caller-flattened model; `Tree_Row{label, level,
+  has_children, expanded, checkable, check}` comes from a
+  `Tree_Row_Fn` in the caller-owned `Config.tree_cbs`
+  side pool (like a11y overrides). Indent + chevron
+  expand/collapse, optional tri-state check boxes (the
+  check-cell look), Left/Right/Up/Down/Home/End/Page keys,
+  Enter/Space activation. `Tree_Result{selected, changed,
+  activated, activated_row, toggle_row, toggle_to,
+  check_row, check_state, button, clicks}` — the caller
+  owns expansion/check state and adopts reports after
+  commit. Role `tree` with `tree item` children.
+- `collapsing_header(ctx, id, title, expanded, opts)`
+  (collapsing_header.odin): a container closed with `end`;
+  the header row (chevron + title) toggles the body by
+  click or Enter/Space. Returns `(expanded_now, toggled,
+  err)` provisional like button; while collapsed the body
+  measures/arranges/paints as nothing. Role `button`
+  with the Expanded state.

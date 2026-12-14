@@ -426,9 +426,9 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
 	case .Settings_Card:
 		return ctx.theme.surface
-	case .Toggle_Switch, .Settings_Row, .Stepper, .Search_Field:
+	case .Toggle_Switch, .Settings_Row, .Stepper, .Search_Field, .Combo_Box, .Tree_View, .Collapsing_Header:
 		return canvas.Color(0) // paint their own rounded fill
-	case .Checkbox, .Text_Field, .Text_Area, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker:
+	case .Checkbox, .Text_Field, .Text_Area, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker, .Number_Input:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg

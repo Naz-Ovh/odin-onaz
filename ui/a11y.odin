@@ -78,6 +78,8 @@ A11y_Role :: enum {
 	Scroll_Area,
 	Image,
 	Separator,
+	Tree,
+	Tree_Item,
 }
 
 // A11y_State is one state-estimate bit. .Expanded absent on an
@@ -474,7 +476,9 @@ a11y_walk_synthetic :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_ent
 		a11y_walk_lt_rows(ctx, idx, parent, parent_entry, hidden_eff)
 	case .List:
 		a11y_walk_lt_rows(ctx, idx, parent, parent_entry, hidden_eff)
-	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field:
+	case .Tree_View:
+		a11y_walk_tree_rows(ctx, idx, parent, parent_entry, hidden_eff)
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Button, .Checkbox, .Progress, .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Icon_Button, .Image, .Center, .Stack, .Spinner, .File_Picker, .Text_Area, .Canvas_View, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper, .Search_Field, .Number_Input, .Combo_Box, .Collapsing_Header:
 	}
 }
 

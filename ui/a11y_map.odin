@@ -24,8 +24,14 @@ a11y_role :: proc(kind: Kind) -> A11y_Role {
 		return .Label
 	case .Button, .Icon_Button, .Chip, .Nav_Row, .File_Picker:
 		return .Button
-	case .Select_Button:
+	case .Select_Button, .Combo_Box:
 		return .Combo_Box
+	case .Number_Input:
+		return .Spin_Button
+	case .Tree_View:
+		return .Tree
+	case .Collapsing_Header:
+		return .Button
 	case .Checkbox:
 		return .Checkbox
 	case .Toggle, .Toggle_Switch:
@@ -123,13 +129,17 @@ a11y_role_name :: proc(role: A11y_Role) -> string {
 		return "image"
 	case .Separator:
 		return "separator"
+	case .Tree:
+		return "tree"
+	case .Tree_Item:
+		return "tree item"
 	}
 	return "none"
 }
 
 // a11y_is_text_kind reports the editable text roles.
 a11y_is_text_kind :: proc(kind: Kind) -> bool {
-	return kind == .Text_Field || kind == .Text_Area || kind == .Search_Field
+	return kind == .Text_Field || kind == .Text_Area || kind == .Search_Field || kind == .Number_Input || kind == .Combo_Box
 }
 
 // a11y_name_desc resolves the accessible name and description
@@ -143,7 +153,7 @@ a11y_is_text_kind :: proc(kind: Kind) -> bool {
 a11y_name_desc :: proc(ctx: ^Context, n: ^Node, ov_name: string, ov_desc: string) -> (name: string, desc: string) {
 	desc = ov_desc
 	switch n.kind {
-	case .Label, .Checkbox, .Toggle, .Radio, .Toggle_Switch, .Nav_Row, .Chip, .Spinner, .Card, .Group_Box, .Settings_Row:
+	case .Label, .Checkbox, .Toggle, .Radio, .Toggle_Switch, .Nav_Row, .Chip, .Spinner, .Card, .Group_Box, .Settings_Row, .Collapsing_Header:
 		name = n.c_text
 		if n.kind == .Settings_Row && len(desc) == 0 && n.c_name != n.c_text {
 			desc = n.c_name // settings_row packs its hint into the name slot
@@ -155,7 +165,7 @@ a11y_name_desc :: proc(ctx: ^Context, n: ^Node, ov_name: string, ov_desc: string
 		}
 	case .Icon_Button, .Image:
 		name = n.c_name // tooltip text / alt text
-	case .Text_Field, .Text_Area, .Search_Field:
+	case .Text_Field, .Text_Area, .Search_Field, .Number_Input, .Combo_Box:
 		// set_props falls back name -> value, so an explicit
 		// opts.name is exactly c_name when it differs from the
 		// passed value (c_text). Otherwise the placeholder is
@@ -178,7 +188,7 @@ a11y_name_desc :: proc(ctx: ^Context, n: ^Node, ov_name: string, ov_desc: string
 		if len(n.c_name) > 0 && n.c_name != n.c_text {
 			name = n.c_name
 		}
-	case .Slider, .Stepper, .Progress, .Tabs, .Segmented, .Menu_Bar, .List, .Table, .Canvas_View:
+	case .Slider, .Stepper, .Progress, .Tabs, .Segmented, .Menu_Bar, .List, .Table, .Canvas_View, .Tree_View:
 		name = n.c_name
 	case .Root, .Column, .Row, .Scroll_Area, .Separator, .Spacer, .Button_Group, .Container, .Grid, .Split_Pane, .Center, .Stack, .Settings_Card:
 		name = n.c_name
@@ -207,9 +217,17 @@ a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 			e.value_text = committed_text(ctx, n)
 			e.has_value_text = true
 		}
-	case .Text_Area:
+	case .Text_Area, .Combo_Box:
 		e.value_text = committed_text(ctx, n)
 		e.has_value_text = true
+	case .Number_Input:
+		e.value_num = n.c_slider_val
+		e.min_val = n.c_min_val
+		e.max_val = n.c_max_val
+		e.step_val = n.c_step_val
+		e.has_value_num = true
+		e.value_text = committed_text(ctx, n)
+		e.has_value_text = len(n.c_text) > 0
 	case .File_Picker:
 		e.value_text = n.c_text
 		e.has_value_text = len(n.c_text) > 0
@@ -237,7 +255,7 @@ a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 		e.max_val = 1
 		e.indeterminate = n.c_prog_indet
 		e.has_value_num = true
-	case .List, .Table:
+	case .List, .Table, .Tree_View:
 		// c_active -1 (no selection) reports no numeric value;
 		// the visible row entries carry the selection instead.
 		if n.c_cols > 0 && n.c_active >= 0 {
@@ -266,7 +284,7 @@ a11y_fill_value :: proc(ctx: ^Context, n: ^Node, e: ^A11y_Node) {
 			e.value_num = f32(n.c_cols)
 			e.has_value_num = true
 		}
-	case .Root, .Column, .Row, .Scroll_Area, .Button, .Checkbox, .Toggle, .Radio, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Icon_Button, .Image, .Center, .Stack, .Spinner, .Canvas_View, .Menu_Bar, .Toggle_Switch, .Settings_Card, .Settings_Row:
+	case .Root, .Column, .Row, .Scroll_Area, .Button, .Checkbox, .Toggle, .Radio, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Icon_Button, .Image, .Center, .Stack, .Spinner, .Canvas_View, .Menu_Bar, .Toggle_Switch, .Settings_Card, .Settings_Row, .Collapsing_Header:
 	}
 }
 
@@ -310,9 +328,17 @@ a11y_states :: proc(ctx: ^Context, idx: i32, n: ^Node, hidden_eff: bool, ov_requ
 		if n.c_value {
 			st += {.Selected}
 		}
-	case .List, .Table:
+	case .List, .Table, .Tree_View:
 		if n.c_active >= 0 {
 			st += {.Selected}
+		}
+	case .Combo_Box:
+		if n.c_value {
+			st += {.Expanded}
+		}
+	case .Collapsing_Header:
+		if n.c_value {
+			st += {.Expanded}
 		}
 	case .Menu_Bar:
 		if menubar_open_committed(n) >= 0 {
@@ -368,10 +394,21 @@ a11y_actions :: proc(ctx: ^Context, idx: i32, n: ^Node, hidden_eff: bool) -> A11
 		act += {.Press}
 	case .Checkbox, .Toggle, .Toggle_Switch, .Radio:
 		act += {.Press, .Toggle}
-	case .Text_Field, .Text_Area, .Search_Field:
+	case .Text_Field, .Text_Area, .Search_Field, .Combo_Box:
 		if !n.c_read_only {
 			act += {.Set_Value}
 		}
+		if n.kind == .Combo_Box {
+			act += {.Expand}
+		}
+	case .Number_Input:
+		act += {.Set_Value}
+	case .Tree_View:
+		if n.c_cols > 0 {
+			act += {.Press, .Set_Value}
+		}
+	case .Collapsing_Header:
+		act += {.Press, .Expand}
 	case .Slider, .Stepper, .Split_Pane:
 		act += {.Set_Value}
 	case .List, .Table:

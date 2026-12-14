@@ -301,7 +301,7 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 	n := &ctx.nodes[idx]
 	pending := false
 	switch n.kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch:
+	case .Button, .Checkbox, .Toggle, .Radio, .Icon_Button, .Chip, .Select_Button, .Nav_Row, .Toggle_Switch, .Number_Input, .Tree_View, .Collapsing_Header:
 		pending = n.pending_act
 	case .File_Picker:
 		pending = n.pending_act || n.pending_text
@@ -311,7 +311,7 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 		pending = n.pending_act || n.pending_text
 	case .List, .Table, .Tabs, .Segmented:
 		pending = n.pending_act || n.pending_tab_set
-	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane, .Canvas_View, .Menu_Bar, .Settings_Card, .Settings_Row:
+	case .Root, .Column, .Row, .Label, .Progress, .Separator, .Spacer, .Button_Group, .Container, .Card, .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Field, .Text_Area, .Slider, .Scroll_Area, .Split_Pane, .Canvas_View, .Menu_Bar, .Settings_Card, .Settings_Row, .Combo_Box:
 	}
 	if !pending {
 		return 0, 0, false

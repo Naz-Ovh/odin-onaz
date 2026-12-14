@@ -53,6 +53,11 @@ Rig :: struct {
 	dmg:   []canvas.Rect,
 	pixels: []u32,
 	anims:  []Anim_Entry,
+	tree_cbs: []Tree_Entry,
+	num_res: Number_Result,
+	combo_res: Combo_Result,
+	tree_res: Tree_Result,
+	tree_m: Tree_Model,
 	a11y_nodes_o: []A11y_Node,
 	a11y_prev_o: []A11y_Node,
 	a11y_changes_o: []A11y_Change,
@@ -93,10 +98,12 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 	r.theme.radius = 6
 	r.theme.focus_ring_w = 2
 	r.theme.scrollbar_w = 12
+	r.tree_cbs = make([]Tree_Entry, 8)
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
 		damage = r.dmg, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
+		tree_cbs = r.tree_cbs,
 	}
 	err := context_init(&r.ctx, cfg)
 	testing.expect(t, err == nil, "rig context_init")
@@ -106,6 +113,9 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 rig_free :: proc(r: ^Rig) {
 	if r.anims != nil {
 		delete(r.anims)
+	}
+	if r.tree_cbs != nil {
+		delete(r.tree_cbs)
 	}
 	if r.a11y_nodes_o != nil {
 		delete(r.a11y_nodes_o)

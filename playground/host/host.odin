@@ -36,7 +36,7 @@ Event :: struct {
 }
 
 HOST_QUEUE_CAP :: 64
-HOST_TEXT_CAP :: 128
+HOST_TEXT_CAP :: 512
 
 Host_Queue_Entry :: struct {
 	ev:       Event,
@@ -64,6 +64,9 @@ Host :: struct {
 	pend_phys_h:      i32,
 	phys_pending:     bool,
 	drawing:          bool,
+	ime_rect:         canvas.Rect,
+	ime_enabled:      bool,
+	ime_synced:       bool,
 	queue:            [HOST_QUEUE_CAP]Host_Queue_Entry,
 	queue_head:       int,
 	queue_count:      int,

@@ -184,6 +184,29 @@ Text_Input :: struct {
 	bytes: []u8,
 }
 
+// Ime_Preedit is one typing-method composition update (U4),
+// mirroring onaz:platform.Ime_Preedit: text is the in-progress
+// composition valid for this dispatch call, cursor_begin/
+// cursor_end are byte offsets into text (-1/-1, or empty text,
+// cancels the composition). Hosts copy platform events into
+// this shape exactly like Text_Input bytes.
+Ime_Preedit :: struct {
+	bytes:        []u8,
+	cursor_begin: i32,
+	cursor_end:   i32,
+}
+
+// Ime_Commit is finished IME text (U4), mirroring
+// onaz:platform.Ime_Commit: the widget inserts it at the
+// caret (replacing any active preedit/selection) and the
+// composition ends.
+Ime_Commit :: struct {
+	bytes: []u8,
+}
+
+// Ime_Cancel drops the active composition without inserting.
+Ime_Cancel :: struct {}
+
 // Window_Focus reports OS window focus gain/loss.
 Window_Focus :: struct {
 	gained: bool,
@@ -214,6 +237,9 @@ Event :: union {
 	Pointer_Wheel,
 	Key,
 	Text_Input,
+	Ime_Preedit,
+	Ime_Commit,
+	Ime_Cancel,
 	Window_Focus,
 	Cancel,
 	Drop_Hover,

@@ -202,6 +202,14 @@ header reset) and the single-column scroll nav (wheel brings nav-17 into view) a
 
 UI2 try: Text Field/Text Area specimens (type, Ctrl+Z/Y); List/Table specimens (Ctrl/Shift multi-select, Shift+wheel); Scroll Aria with wide content + nested scroll areas (wheel hand-off); Ctrl+K/Ctrl+S/F1 fire registered shortcuts shown in the event line.
 
+- `number-input`, `combo-box`, `tree-view`, `collapsing-header`
+  and `ime-preedit` specimens (UWID): typed/clamped number
+  entry with stepping, a filtering combo box with its core
+  dropdown, a flattened-model tree with checks, two
+  collapsing sections, and text field/area IME composition
+  (the host forwards platform preedit/commit events and
+  anchors the candidate window at the caret). Name-only
+  like `refresh`; the sidebar stays at the first forty.
 - `refresh` specimen (UIS): chips with counts, segmented,
   select buttons, sidebar nav rows, toggle switches in a
   settings card, primary/toolbar buttons and the type scale,

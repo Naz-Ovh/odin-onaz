@@ -38,8 +38,14 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Progress:
 		paint_progress(ctx, n)
 		return nil
-	case .Text_Field:
+	case .Text_Field, .Number_Input:
 		return paint_text_field(ctx, idx)
+	case .Combo_Box:
+		return paint_combo_box(ctx, idx)
+	case .Tree_View:
+		return paint_tree_view(ctx, idx)
+	case .Collapsing_Header:
+		return paint_collapsing_header(ctx, idx)
 	case .Search_Field:
 		return paint_search_field(ctx, idx)
 	case .Stepper:
@@ -324,7 +330,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
 	text := committed_text(ctx, n)
 	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
@@ -332,6 +338,59 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	color := ctx.theme.text
 	if n.c_disabled {
 		color = ctx.theme.disabled
+	}
+	// IME preedit (U4): prefix + underlined preedit + suffix,
+	// caret and selection inside the preedit. The committed
+	// buffer (and placeholder when empty-but-composing) is
+	// untouched until commit.
+	if ilo, ihi, ime_on := ime_range(ctx, n); ime_on && !n.c_disabled {
+		if slot > 0 {
+			isize := min(scale_px(ctx, 16), rect.h)
+			if isize > 0 {
+				icol := ctx.theme.muted
+				draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+			}
+		}
+		pre_buf: [1024]u8
+		suf_buf: [1024]u8
+		pre := ime_text(ctx)
+		if n.c_password {
+			pre = mask_into(pre_buf[:], pre)
+		}
+		prefix := text[:ilo]
+		suffix := text[ihi:]
+		if n.c_password {
+			prefix = mask_into(mask_buf[:], text[:ilo])
+			suffix = mask_into(suf_buf[:], text[ihi:])
+		}
+		err := draw_text(ctx, rect.x + pad + slot, base, prefix, style, color, max_w)
+		x := sat_add(rect.x + pad + slot, text_w_or(ctx, prefix, style))
+		// Selection inside the preedit.
+		{
+			slo, shi := ime_disp_sel(ctx, n)
+			if shi > slo {
+				sx0 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_cb, 0, i32(len(pre)))], style))
+				sx1 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_ce, 0, i32(len(pre)))], style))
+				if sx1 > sx0 {
+					top := rect.y + max(0, (rect.h - line_h) / 2)
+					canvas.fill_rect(c, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+				}
+			}
+		}
+		if e := draw_text(ctx, x, base, pre, style, color, max(0, max_w - text_w_or(ctx, prefix, style))); e != nil && err == nil {
+			err = e
+		}
+		ime_paint_underline(ctx, x, base, descent, text_w_or(ctx, pre, style), color)
+		x = sat_add(x, text_w_or(ctx, pre, style))
+		if e := draw_text(ctx, x, base, suffix, style, color, max(0, max_w - text_w_or(ctx, prefix, style) - text_w_or(ctx, pre, style))); e != nil && err == nil {
+			err = e
+		}
+		if focused {
+			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
+			top := base - ascent
+			canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		}
+		return err
 	}
 	display_text := text
 	if n.c_password && len(text) > 0 {

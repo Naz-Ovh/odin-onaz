@@ -36,6 +36,12 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 		handled = on_key(ctx, e)
 	case Text_Input:
 		handled = on_text_input(ctx, e)
+	case Ime_Preedit:
+		handled = on_ime_preedit(ctx, e)
+	case Ime_Commit:
+		handled = on_ime_commit(ctx, e)
+	case Ime_Cancel:
+		handled = on_ime_cancel(ctx)
 	case Window_Focus:
 		on_window_focus(ctx, e)
 		handled = true
@@ -101,6 +107,19 @@ hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
 	}
 	if n.kind == .Text_Area {
 		if g, ok := ta_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return idx
+		}
+	}
+	if n.kind == .Tree_View {
+		if g, ok := lt_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
+			return idx
+		}
+	}
+	if n.kind == .Combo_Box && n.c_value && !n.c_disabled && y >= n.c_rect.y + n.c_rect.h && x >= n.c_rect.x && x < n.c_rect.x + n.c_rect.w {
+		// The painted dropdown extends below the field rect;
+		// points in a row hit the combo (combo_row_at bounds
+		// the exact filtered panel).
+		if combo_row_at(ctx, n, x, y) >= 0 {
 			return idx
 		}
 	}
@@ -199,6 +218,9 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			h_thumb_drag_to(ctx, cap, e.x)
 			return true
 		}
+		if cap.kind == .Combo_Box && ctx.drag_y != 0 {
+			return true // chevron/row-armed press: no caret drag
+		}
 		if is_text_edit_kind(cap.kind) && !(cap.kind == .Search_Field && ctx.drag_y != 0) {
 			cap.caret = caret_from_x(ctx, cap, e.x)
 			add_damage(ctx, cap.c_rect)
@@ -284,7 +306,46 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		slider_drag_to(ctx, n, e.x)
 		add_damage(ctx, n.c_rect)
 		return true
+	case .Number_Input:
+		ime_cancel_for(ctx, n)
+		n.caret = caret_from_x(ctx, n, e.x)
+		n.anchor = n.caret
+		start_capture(ctx, hit, false)
+		n.pressed = true
+		add_damage(ctx, n.c_rect)
+		return true
+	case .Combo_Box:
+		{
+			armed_row: i32 = -1
+			ctx.drag_y = 0
+			if crect := combo_chevron_rect(ctx, n); rect_contains(crect, e.x, e.y) {
+				ctx.drag_y = 1 // chevron-armed: toggles on release
+			} else if row_pos := combo_row_at(ctx, n, e.x, e.y); row_pos >= 0 {
+				ctx.drag_y = 2 // dropdown-row-armed
+				armed_row = row_pos
+			} else {
+				ime_cancel_for(ctx, n)
+				n.caret = caret_from_x(ctx, n, e.x)
+				n.anchor = n.caret
+			}
+			start_capture(ctx, hit, false)
+			ctx.drag_col = armed_row
+			n.pressed = true
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+	case .Tree_View:
+		return tree_pointer_down(ctx, n, e.x, e.y)
+	case .Collapsing_Header:
+		if rect_contains(collapsing_header_strip(ctx, n), e.x, e.y) {
+			start_capture(ctx, hit, false)
+			n.pressed = true
+			add_damage(ctx, n.c_rect)
+			return true
+		}
+		return false
 	case .Text_Field:
+		ime_cancel_for(ctx, n)
 		n.caret = caret_from_x(ctx, n, e.x)
 		n.anchor = n.caret
 		start_capture(ctx, hit, false)
@@ -399,6 +460,30 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 			}
 			ctx.drag_y = 0
 		}
+		if cap.kind == .Combo_Box && !ctx.cap_thumb && e.button == ctx.capture_button && hit == ctx.capture_idx {
+			if ctx.drag_y == 1 {
+				if crect := combo_chevron_rect(ctx, cap); rect_contains(crect, e.x, e.y) {
+					set_pending_click(cap, e.button, ctx.capture_clicks)
+					combo_open_set(ctx, cap, !cap.c_value)
+				}
+			} else if ctx.drag_y == 2 {
+				if row_pos := combo_row_at(ctx, cap, e.x, e.y); row_pos == ctx.drag_col && row_pos >= 0 {
+					query := committed_text(ctx, cap)
+					buf: [COMBO_FILTER_CAP]i32
+					count := combo_filter_committed(ctx, cap, query, buf[:])
+					if row_pos < count {
+						combo_accept_item(ctx, cap, buf[row_pos])
+					}
+				}
+			}
+			ctx.drag_y = 0
+		}
+		if cap.kind == .Collapsing_Header && !ctx.cap_thumb && e.button == ctx.capture_button && hit == ctx.capture_idx {
+			if rect_contains(collapsing_header_strip(ctx, cap), e.x, e.y) {
+				set_pending_click(cap, e.button, ctx.capture_clicks)
+				cap.pending_act = true
+			}
+		}
 		if cap.kind == .Canvas_View {
 			canvas_deliver(ctx, ctx.capture_idx, canvas_ptr_ev(.Pointer_Up, e.x, e.y, e.button, ctx.capture_clicks))
 		}
@@ -438,6 +523,11 @@ on_pointer_wheel :: proc(ctx: ^Context, e: Pointer_Wheel) -> bool {
 	}
 	if hit >= 0 && ctx.nodes[hit].kind == .Canvas_View {
 		if canvas_deliver(ctx, hit, Canvas_Event{kind = .Pointer_Wheel, x = e.x, y = e.y, dx = dx, dy = dy}) {
+			return true
+		}
+	}
+	if hit >= 0 && ctx.nodes[hit].kind == .Number_Input {
+		if number_wheel(ctx, &ctx.nodes[hit], e.dy) {
 			return true
 		}
 	}

@@ -56,7 +56,9 @@ Components: `button` (default), `checkbox`, `text-field`,
 `progress`, `label`, `scroll`, `row`, `column`, `dropdown`, `select`, `popover`, `popup`,
 `toggle`, `radio`, `slider`, `separator`, `context-menu`, `tooltip` and
 `button-group`, `container`, `card`, `group-box`, `grid`, `tabs`,
-`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table`, `dialog`, `spinner`, `file-picker`, `text-area`, `color-picker`, `wrap-text`, `menu-bar` and `canvas-view`. An unknown
+`split-pane`, `icon-button`, `image`, `center`, `stack`, `toast`, `list`, `table`, `dialog`, `spinner`, `file-picker`, `text-area`, `color-picker`, `wrap-text`, `menu-bar` and `canvas-view`, plus the name-only
+`refresh`, `number-input`, `combo-box`, `tree-view`,
+`collapsing-header` and `ime-preedit`. An unknown
 component or option is refused (exit 2) with the valid list; no
 shell is involved in parsing, so arguments cannot inject commands.
 
@@ -117,6 +119,14 @@ independent of the window host.
 - `just playground wrap-text` shows wrapped labels (grow/ellipsis/centre) and a soft-wrapped `ui.text_area`: Up/Down/Home/End cross visual lines.
 - `just playground menu-bar` shows `ui.menu_bar` with overlay submenus, checkable and radio items: Alt/F10 focuses, arrows move and open, hover (after the delay) or Right opens a submenu, Left/Escape step back.
 - `just playground canvas-view` shows an app-drawn `ui.canvas_view`: move/click/keys/wheel inside redraw sub-rects and report event counts below.
+
+## Number input, combo box, tree, collapsing headers and IME
+
+- `just playground number-input` shows `ui.number_input`: type digits (letters are rejected), Enter commits clamped to 0..100, Up/Down and the wheel step by 5, bad text paints the danger border.
+- `just playground combo-box` shows `ui.combo_box` over five fruit names: typing filters (case-insensitive substring) and opens the dropdown, Down/Up move, Enter picks (or accepts free text), Escape closes, the chevron toggles.
+- `just playground tree-view` shows `ui.tree_view` over a flattened folder model with expandable `src`/`Docs` branches and checkable rows; arrows move, Left/Right collapse/expand or jump to parent/child.
+- `just playground collapsing-header` shows two `ui.collapsing_header` sections toggled by click or Enter/Space.
+- `just playground ime-preedit` shows a text field and area with live IME composition: on Linux (Wayland text-input-v3 via IBus/Fcitx) and Windows (IMM32) the preedit underlines at the caret and the candidate window anchors there (`host.sync_ime_area` -> platform `window_set_ime_area`); commit lands the text, Escape cancels.
 
 ## Window options
 
