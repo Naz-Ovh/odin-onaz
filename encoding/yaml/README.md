@@ -71,6 +71,39 @@ and byte offset.
   (plus DEL), invalid escapes/surrogates, tabs used as indentation, `%YAML`
   major versions other than 1, and nesting/alias/size limits (`.Limit`).
 
+## Format-preserving scalar editing
+
+```odin
+import yaml "onaz:encoding/yaml"
+
+edited, err := yaml.edit_scalar(src, "server.port", "443", allocator)
+if err.code == .None {
+    // `edited` is owned by allocator; only the target scalar bytes changed.
+}
+```
+
+- `edit_scalar(src, keypath, replacement: string, allocator := context.allocator) -> (string, Error)`
+  replaces one scalar value in the text of `src`, returning new text owned by
+  `allocator`. `keypath` is dot-separated; map keys match exact text and
+  sequence items use 0-based indices (`servers.1.port`). Quoted keypath
+  segments are accepted.
+- `src` must parse cleanly with `OPTS_DEFAULT`, so syntax errors and duplicate
+  keys are returned as errors. `keypath` misses and out-of-range indices return
+  `.Syntax` with a descriptive message.
+- `replacement` must be exactly one scalar or one flow node, parsed from its
+  own bytes. Structure-adding, node-less, or malformed replacements such as
+  `"x\ny: 2"`, `"[1,"`, `"1, c: 3"`, `"# x"`, `"   "`, or block scalars are
+  rejected; explicit nulls such as `"~"` and `"null"` are allowed.
+- Targets may be plain, single/double quoted, multiline plain, or block (`|`/`>`)
+  scalars in block or flow context, including implicit empty values. Only the
+  value span is replaced: comments, indentation, quoting elsewhere, anchors,
+  tags, flow layout, CRLF endings, other bytes, document count, and structure
+  are preserved and revalidated by reparsing.
+- Tests in `edit_test.odin` cover CRLF, flow maps/sequences, block scalars,
+  no-trailing-newline input, anchors/tags, BOM, multi-doc input, missing paths,
+  out-of-range indices, duplicate keys, parse errors, node-less replacements,
+  and injection rejection.
+
 ## Tests
 
 ```sh
