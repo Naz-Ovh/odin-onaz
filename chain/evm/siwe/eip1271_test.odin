@@ -57,13 +57,15 @@ test_eip1271_contract_signature_magic :: proc(t: ^testing.T) {
 	}}
 	c := client.client_init(rpc.client_init(mock))
 	defer client.client_destroy(&c)
+	sig65 := types.signature_to_bytes65(sig, legacy_v = true)
 	now := time.unix(1633019124, 0)
 	opts := Verify_Options{domain = "example.com", nonce = "32891756", scheme = "https", chain_id = 1, address = addr}
-	testing.expect_value(t, verify_with_client(&c, text, sig, now, opts, context.allocator), Error.None)
+	testing.expect_value(t, verify_with_client(&c, text, sig65[:], now, opts, context.allocator), Error.None)
+	testing.expect_value(t, verify_with_client_signature(&c, text, sig, now, opts, context.allocator), Error.None)
 	// Claim checks still run before the contract RPC call.
 	wrong_domain := opts
 	wrong_domain.domain = "evil.example"
-	testing.expect_value(t, verify_with_client(&c, text, sig, now, wrong_domain, context.allocator), .Domain_Mismatch)
+	testing.expect_value(t, verify_with_client(&c, text, sig65[:], now, wrong_domain, context.allocator), .Domain_Mismatch)
 }
 
 @(test)
@@ -93,9 +95,10 @@ test_eip1271_contract_signature_wrong_return :: proc(t: ^testing.T) {
 	}}
 	c := client.client_init(rpc.client_init(mock))
 	defer client.client_destroy(&c)
+	sig65 := types.signature_to_bytes65(sig, legacy_v = true)
 	now := time.unix(1633019124, 0)
 	opts := Verify_Options{domain = "example.com", nonce = "32891756"}
-	testing.expect_value(t, verify_with_client(&c, text, sig, now, opts, context.allocator), .Invalid_Signature)
+	testing.expect_value(t, verify_with_client(&c, text, sig65[:], now, opts, context.allocator), .Invalid_Signature)
 }
 
 @(test)
@@ -122,12 +125,16 @@ test_eip1271_eoa_path_unchanged :: proc(t: ^testing.T) {
 	}}
 	c := client.client_init(rpc.client_init(mock))
 	defer client.client_destroy(&c)
+	sig65 := types.signature_to_bytes65(sig, legacy_v = true)
 	now := time.unix(1633019124, 0)
 	opts := Verify_Options{domain = "example.com", nonce = "32891756", scheme = "https", chain_id = 1, address = addr}
-	testing.expect_value(t, verify_with_client(&c, text, sig, now, opts, context.allocator), Error.None)
+	testing.expect_value(t, verify_with_client(&c, text, sig65[:], now, opts, context.allocator), Error.None)
+	// Wrong signature length is rejected before recovery.
+	short_sig := sig65[:64]
+	testing.expect_value(t, verify_with_client(&c, text, short_sig, now, opts, context.allocator), .Invalid_Signature)
 	// Tampered signature still reports the EOA mismatch.
 	tampered := sig
 	tampered.r.limbs[0] ~= 1
-	err := verify_with_client(&c, text, tampered, now, opts, context.allocator)
+	err := verify_with_client_signature(&c, text, tampered, now, opts, context.allocator)
 	testing.expect(t, err == .Invalid_Signature || err == .Signature_Mismatch)
 }

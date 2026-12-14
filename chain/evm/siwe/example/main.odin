@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:time"
+import abi "onaz:chain/evm/abi"
 import client "onaz:chain/evm/client"
 import rpc "onaz:chain/evm/rpc"
 import signer "onaz:chain/evm/signer"
@@ -98,14 +99,65 @@ main :: proc() {
 	}}
 	c := client.client_init(rpc.client_init(mock))
 	defer client.client_destroy(&c)
+	low_sig := types.signature_to_bytes65(contract_sig, legacy_v = true)
 	fmt.println(
 		"verify_with_client (EIP-1271):",
-		siwe.verify_with_client(&c, contract_text, contract_sig, now, opts, context.allocator) == .None,
+		siwe.verify_with_client(&c, contract_text, low_sig[:], now, opts, context.allocator) == .None,
 	)
 	low_hash := siwe.signing_hash(contract_text)
-	low_sig := types.signature_to_bytes65(contract_sig, legacy_v = true)
 	fmt.println(
 		"verify_eip1271 (low-level):",
 		siwe.verify_eip1271(&c, contract_addr, low_hash, low_sig[:], context.allocator) == .None,
 	)
+
+	// ERC-6492 counterfactual wallet, offline through a mocked RPC.
+	wrap_types := [3]abi.Abi_Type{
+		abi.Type_Address{},
+		abi.Type_Bytes{},
+		abi.Type_Bytes{},
+	}
+	calldata := []u8{0xde, 0xad, 0xbe, 0xef}
+	wrap_values := [3]abi.Abi_Value{
+		abi.Val_Address{value = contract_addr},
+		abi.Val_Bytes{data = calldata},
+		abi.Val_Bytes{data = low_sig[:]},
+	}
+	encoded_wrap, ew_err := abi.encode_params(wrap_types[:], wrap_values[:], context.allocator)
+	if ew_err == .None {
+		defer delete(encoded_wrap, context.allocator)
+		magic := siwe.ERC6492_MAGIC_SUFFIX
+		wrapped := make([]u8, len(encoded_wrap) + len(magic), context.allocator)
+		defer delete(wrapped, context.allocator)
+		copy(wrapped, encoded_wrap)
+		copy(wrapped[len(encoded_wrap):], magic[:])
+		mock6492 := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+			{
+				method   = "eth_call",
+				params   = "",
+				response = `{"jsonrpc":"2.0","id":1,"result":"0x01"}`,
+			},
+		}}
+		c6492 := client.client_init(rpc.client_init(mock6492))
+		defer client.client_destroy(&c6492)
+		fmt.println(
+			"verify_with_client (ERC-6492):",
+			siwe.verify_with_client(&c6492, contract_text, wrapped, now, opts, context.allocator) == .None,
+		)
+		fmt.println(
+			"verify_erc6492 (low-level):",
+			siwe.verify_erc6492(&c6492, contract_addr, low_hash, wrapped, context.allocator) == .None,
+		)
+		got_factory, got_calldata, got_inner, uerr := siwe.unwrap_erc6492(wrapped, context.allocator)
+		if uerr == .None {
+			defer delete(got_calldata, context.allocator)
+			defer delete(got_inner, context.allocator)
+			fmt.println(
+				"is_erc6492_signature/unwrap:",
+				siwe.is_erc6492_signature(wrapped) &&
+				got_factory == contract_addr &&
+				len(got_calldata) == len(calldata) &&
+				len(got_inner) == len(low_sig),
+			)
+		}
+	}
 }

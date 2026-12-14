@@ -14,18 +14,20 @@ import types "onaz:chain/evm/types"
 //      chain_id and optional address.
 //   3. Check expiration_time (now >= expiry is .Expired) and not_before
 //      (now < not-before is .Not_Yet_Valid), then
-//   4. Resolve the signer: call eth_getCode on the message address. If
-//      the address has code, verify with EIP-1271 isValidSignature on
-//      that contract. Otherwise it is an EOA, so recover the EIP-191
-//      signer and require it to equal the message address.
+//   4. Resolve the signer in the ERC-6492 order:
+//      - if the signature ends with the ERC-6492 magic suffix, verify it
+//        through the universal validator deployless eth_call (this
+//        applies even if the wallet already has code);
+//      - otherwise call eth_getCode on the message address. If the
+//        address has code, verify with EIP-1271 isValidSignature on that
+//        contract with the raw signature bytes;
+//      - otherwise it is an EOA: require a 65-byte r||s||v signature,
+//        recover the EIP-191 signer and require it to equal the message
+//        address.
 // This mirrors the siwe reference crate, which validates the message
 // claims and time window before checking EIP-191 and falling back to
-// EIP-1271 contract validation for a non-matching/contract signer.
-//
-// ERC-6492 counterfactual (not-yet-deployed) wallet signatures are not
-// supported: the high-level API takes a fixed types.Signature and has no
-// factory-calldata wrapper path. Deploy the contract wallet first or use
-// verify_eip1271 directly.
+// EIP-1271 contract validation for a non-matching/contract signer, with
+// ERC-6492 detection running first.
 
 // EIP1271_MAGIC_VALUE is the bytes4 return value of a successful
 // isValidSignature(bytes32,bytes) call.
@@ -95,19 +97,23 @@ verify_eip1271 :: proc(
 
 // verify_with_client verifies an EIP-4361 message against a live or
 // mocked EVM client. It follows the same claim checks and order as
-// verify (parse, option bindings, time window), then:
-//   - if eth_getCode(msg.address) is non-empty, treats the address as a
-//     contract wallet and verifies the 65-byte r||s||v (legacy v 27/28)
-//     signature through EIP-1271 isValidSignature on that address;
-//   - otherwise recovers the EIP-191 EOA signer and requires it to match
-//     msg.address.
+// verify (parse, option bindings, time window), then resolves the
+// signature in ERC-6492 order:
+//   - if signature ends with the ERC-6492 suffix, verify it through the
+//     universal validator deployless eth_call;
+//   - otherwise, if eth_getCode(msg.address) is non-empty, treat the
+//     address as a contract wallet and verify the raw signature bytes
+//     through EIP-1271 isValidSignature on that address;
+//   - otherwise recover the EIP-191 EOA signer from a 65-byte r||s||v
+//     signature and require it to match msg.address.
 // RPC errors return .Rpc_Error; a contract returning anything other than
-// 0x1626ba7e returns .Invalid_Signature.
+// 0x1626ba7e or a validator returning anything other than 0x01 returns
+// .Invalid_Signature.
 @(require_results)
 verify_with_client :: proc(
 	c: ^client.Client,
 	msg_text: string,
-	signature: types.Signature,
+	signature: []u8,
 	now: time.Time,
 	opts: Verify_Options,
 	allocator := context.allocator,
@@ -123,6 +129,10 @@ verify_with_client :: proc(
 	if err := verify_claims(msg, now, opts); err != .None {
 		return err
 	}
+	hash := signing_hash(msg_text)
+	if is_erc6492_signature(signature) {
+		return verify_erc6492(c, msg.address, hash, signature, allocator)
+	}
 	code, gerr := rpc.get_code(&c.rpc, msg.address, rpc.Block_Tag_Name.Latest, allocator)
 	if gerr != nil {
 		err := gerr
@@ -133,13 +143,18 @@ verify_with_client :: proc(
 		delete(code, allocator)
 	}
 	if len(code) > 0 {
-		if signature.y_parity > 1 {
-			return .Invalid_Signature
-		}
-		sig65 := types.signature_to_bytes65(signature, legacy_v = true)
-		return verify_eip1271(c, msg.address, signing_hash(msg_text), sig65[:], allocator)
+		return verify_eip1271(c, msg.address, hash, signature, allocator)
 	}
-	recovered, rerr := recover_address(msg_text, signature)
+	if len(signature) != 65 {
+		return .Invalid_Signature
+	}
+	sig65: [65]u8
+	copy(sig65[:], signature)
+	sig, derr := types.signature_from_bytes65(sig65)
+	if derr != .None {
+		return .Invalid_Signature
+	}
+	recovered, rerr := recover_address(msg_text, sig)
 	if rerr != .None {
 		return rerr
 	}
@@ -147,4 +162,24 @@ verify_with_client :: proc(
 		return .Signature_Mismatch
 	}
 	return .None
+}
+
+// verify_with_client_signature is the thin wrapper around
+// verify_with_client for callers that already hold a parsed
+// types.Signature. It serializes the signature as 65-byte legacy
+// r||s||v (v = 27/28) and delegates.
+@(require_results)
+verify_with_client_signature :: proc(
+	c: ^client.Client,
+	msg_text: string,
+	signature: types.Signature,
+	now: time.Time,
+	opts: Verify_Options,
+	allocator := context.allocator,
+) -> Error {
+	if signature.y_parity > 1 {
+		return .Invalid_Signature
+	}
+	sig65 := types.signature_to_bytes65(signature, legacy_v = true)
+	return verify_with_client(c, msg_text, sig65[:], now, opts, allocator)
 }
