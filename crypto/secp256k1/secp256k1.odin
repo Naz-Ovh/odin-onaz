@@ -5,10 +5,11 @@ import "core:crypto"
 
 // Odin binding over Bitcoin Core libsecp256k1 v0.8.0 (pinned commit
 // 6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d, MIT) with the recovery and ECDH
-// modules, built into lib/libonaz_secp256k1.a (POSIX) or
-// lib/libonaz_secp256k1.lib (Windows) from vendor/secp256k1-0.8.0 plus
-// c/shim.c. All C FFI is isolated in ffi_linux.odin, ffi_windows.odin,
-// ffi_darwin.odin and ffi_stub.odin; everything here is flat byte buffers.
+// modules, built into lib/libonaz_secp256k1.a (POSIX),
+// lib/libonaz_secp256k1.lib (Windows) or lib/libonaz_secp256k1.wasm.o
+// (js_wasm32) from vendor/secp256k1-0.8.0 plus c/shim.c. All C FFI is
+// isolated in ffi_linux.odin, ffi_windows.odin, ffi_darwin.odin,
+// ffi_js.odin and ffi_stub.odin; everything here is flat byte buffers.
 // See README.md for build instructions.
 
 Error :: enum {

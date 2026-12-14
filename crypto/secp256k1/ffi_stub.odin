@@ -1,6 +1,7 @@
 #+build !linux
 #+build !windows
 #+build !darwin
+#+build !js
 package secp256k1
 
 import "core:c"

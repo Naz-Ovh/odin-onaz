@@ -26,6 +26,11 @@
 # Usage (PowerShell 7):
 #   pwsh crypto/secp256k1/build_lib.ps1
 #   $env:ONAZ_SECP256K1_DIR = "C:\src\secp256k1-0.8.0"; pwsh crypto/secp256k1/build_lib.ps1
+#
+# Wasm32 (js_wasm32): this script does not build
+# lib/libonaz_secp256k1.wasm.o. Use `sh crypto/secp256k1/build_lib.sh wasm`
+# from a POSIX shell (WSL/Git Bash or another host) with clang's wasm32
+# target, wasm-ld and Odin's vendor/libc-shim headers; see README.md.
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest

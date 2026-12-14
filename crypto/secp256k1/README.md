@@ -6,7 +6,8 @@ RFC 6979 deterministic ECDSA signing with strict low-S verification,
 recoverable signatures for Ethereum-style public key recovery, and ECDH.
 The recovery (`ENABLE_MODULE_RECOVERY=1`) and ECDH (`ENABLE_MODULE_ECDH=1`)
 modules are compiled in; all other upstream modules (Schnorr, MuSig, ...)
-are not. Import it from any project with
+are not. Native Linux/Windows/macOS and `js_wasm32` targets are supported.
+Import it from any project with
 
     import "onaz:crypto/secp256k1"
 
@@ -18,8 +19,10 @@ collection root is the Onaz checkout. After building the archive, run
 ## Building the C archive
 
 The archive (`lib/libonaz_secp256k1.a` on POSIX, `lib/libonaz_secp256k1.lib`
-on Windows) next to the Odin sources is generated, not shipped, so build it
-once per copy (and after changing the libsecp256k1 source or `c/shim.c`).
+on Windows) and the wasm32 relocatable object
+(`lib/libonaz_secp256k1.wasm.o` for `js_wasm32`) next to the Odin sources
+are generated, not shipped, so build the one you need once per copy (and
+after changing the libsecp256k1 source, `c/shim.c` or `c/wasm_runtime.c`).
 
 ### Linux and macOS (build_lib.sh)
 
@@ -44,6 +47,36 @@ compiled with `-Wall -Wextra` and must stay warning-free; upstream
 `-Wextra` when the other modules are disabled), so those flags are not
 applied to it.
 
+### WebAssembly / js_wasm32 (build_lib.sh wasm)
+
+    sh crypto/secp256k1/build_lib.sh wasm
+    # or, from the Onaz root:
+    just secp256k1-wasm-lib
+
+This builds `lib/libonaz_secp256k1.wasm.o`, a relocatable `wasm32` object
+that `ffi_js.odin` links into Odin `-target:js_wasm32` builds through
+`foreign import secp {"lib/libonaz_secp256k1.wasm.o"}`. It compiles the same
+three upstream sources and `c/shim.c` plus `c/wasm_runtime.c` with
+`clang --target=wasm32-unknown-unknown -O2 -ffreestanding -nostdlib` (same
+module and precomputed-table defines as native), then combines them with
+`wasm-ld -r`. Wasm mode needs clang with the `wasm32` target, `wasm-ld`, a
+POSIX shell, and the header-only `vendor/libc-shim/include` directory from
+the installed Odin tree (found through `ODIN_ROOT` or `odin root`). Override
+the tools with `WASM_CC` and `WASM_LD`. `-std=gnu11` is used because Odin's
+libc-shim `stdlib.h` uses `typeof`; `-DUSE_EXTERNAL_DEFAULT_CALLBACKS=1` lets
+`c/wasm_runtime.c` supply the default callbacks without pulling in stdio.
+`build_lib.ps1` has no wasm mode; run `build_lib.sh wasm` from a POSIX shell
+(for example WSL or Git Bash on Windows).
+
+`c/wasm_runtime.c` supplies `malloc`/`free` from a 128 KiB static heap with
+a coalescing first-fit free list, `memcmp`, and the two default callbacks
+(trapping, matching upstream's abort). Odin's js runtime already provides
+`memcpy`, `memset`, `memmove` and `__multi3`, so the wasm object does not
+define those. `core:crypto.rand_bytes` on `js_wasm32` reaches
+`crypto.getRandomValues` through Odin's `odin_env.rand_bytes` import
+(`base/runtime/os_specific_js.odin`, `core/sys/wasm/js/odin.js`), so context
+randomization works in the browser and under Node with `odin.js`.
+
 ### Pointing at the libsecp256k1 source
 
 Set `ONAZ_SECP256K1_DIR` to an existing libsecp256k1 v0.8.0 directory
@@ -67,13 +100,14 @@ shim targets the v0.8.0 API.
 ### Freshness and switching sources
 
 A successful build writes the canonical source path to
-`lib/.libonaz_secp256k1.source` next to the archive. A later run reuses
-the archive only when that stamp matches the selected source directory
-and no source (`src/secp256k1.c`, the two precomputed tables, the three
-public headers), the shim or the script is newer than the archive.
-Pointing `ONAZ_SECP256K1_DIR` at a different tree therefore always
-rebuilds, even when the new sources carry older timestamps than the
-archive.
+`lib/.libonaz_secp256k1.source` (native) or
+`lib/.libonaz_secp256k1.wasm.source` (wasm) next to the artifact. A later
+run reuses the artifact only when that stamp matches the selected source
+directory and no source (`src/secp256k1.c`, the two precomputed tables, the
+three public headers), the shim, `c/wasm_runtime.c` (wasm mode) or the
+script is newer than the artifact. Pointing `ONAZ_SECP256K1_DIR` at a
+different tree therefore always rebuilds, even when the new sources carry
+older timestamps than the artifact.
 
 ### Windows (build_lib.ps1)
 
@@ -106,10 +140,15 @@ above. Cross-checks from Linux are listed under "Tests" below.
 - **macOS:** supported after `build_lib.sh` on the Mac;
   `SECP256K1_SUPPORTED` is true (`ffi_darwin.odin`). Cross-checks run
   anywhere.
-- Targets with none of the three bindings use `ffi_stub.odin`:
+- **WebAssembly (`js_wasm32`):** supported after `build_lib.sh wasm`;
+  `SECP256K1_SUPPORTED` is true (`ffi_js.odin` links
+  `lib/libonaz_secp256k1.wasm.o`). The Odin side must provide its
+  `odin_env` imports (`write`, `rand_bytes`); Odin's
+  `core/sys/wasm/js/odin.js` runtime does.
+- Targets with none of those bindings use `ffi_stub.odin`:
   `SECP256K1_SUPPORTED` is false and `context_create` returns
-  `Error.Unsupported_Platform` without touching C. Never reuse one OS's
-  archive on another.
+  `Error.Unsupported_Platform` without touching C. Never reuse one target's
+  archive or object on another.
 
 ## C shim (c/shim.c)
 
@@ -121,7 +160,8 @@ illegal/error callbacks on every context it creates, validates all
 pointers and lengths before calling upstream, and returns 1/0 instead of
 aborting. Secret keys are copied to a stack buffer inside the shim, used,
 and scrubbed with a volatile loop; failing tweak operations never write
-partial results to the caller's buffer.
+partial results to the caller's buffer. On `js_wasm32`, `c/wasm_runtime.c`
+also supplies the tiny freestanding runtime described above.
 
 ## API
 
@@ -175,11 +215,24 @@ Run from the Onaz root:
 
     odin test crypto/secp256k1 -collection:onaz=. -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
+`secp256k1_test.odin` carries `#+build !js` because `core:testing` does not
+compile for `js_wasm32`; the wasm binding is exercised by `example_wasm/`
+instead. It signs, verifies and recovers the Foundry/Anvil account #0 key
+vector above, printing deterministic results on native and `js_wasm32`:
+
+    odin build crypto/secp256k1/example_wasm -collection:onaz=. -target:js_wasm32 -out:/tmp/example_wasm.wasm
+    node crypto/secp256k1/example_wasm/run_node.cjs /tmp/example_wasm.wasm
+    odin run crypto/secp256k1/example_wasm -collection:onaz=.
+
+`run_node.cjs` loads Odin's `core/sys/wasm/js/odin.js` runtime with a small
+file-based `fetch` shim; the wasm and native outputs are identical.
+
 Cross-checks that need no Windows/macOS archive on a Linux host
 (`odin check` type-checks the foreign bindings without linking):
 
     odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:windows_amd64
     odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_arm64
+    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:js_wasm32
 
 ## Upstream
 
@@ -187,8 +240,8 @@ Pinned: libsecp256k1 v0.8.0, commit
 `6e2c8bc4ecdc6e71dbe7a368f360d8d453ce435d` (Bitcoin Core). Distributed
 under the MIT license; see `COPYING` in the vendored tree
 (`vendor/secp256k1-0.8.0/COPYING`). The vendored tree is git-ignored and
-never modified by the build scripts — `c/shim.c` is the only local C
-code. Cross-check a rebuilt archive against upstream by building the
+never modified by the build scripts — `c/shim.c` and `c/wasm_runtime.c` are
+the only local C code. Cross-check a rebuilt archive against upstream by building the
 same commit with CMake (`-DSECP256K1_ENABLE_MODULE_RECOVERY=ON
 -DSECP256K1_ENABLE_MODULE_ECDH=ON`, default `SECP256K1_ECMULT_GEN_KB=86`
 and `SECP256K1_ECMULT_WINDOW_SIZE=15`) and comparing the public-key

@@ -121,3 +121,8 @@ check-secp256k1-cross:
     odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
     odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
     odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}
+
+# Build the libsecp256k1 wasm32 object for js_wasm32 (clang + wasm-ld;
+# crypto/secp256k1/README.md). POSIX shell only: build_lib.ps1 has no wasm mode.
+secp256k1-wasm-lib:
+    sh crypto/secp256k1/build_lib.sh wasm

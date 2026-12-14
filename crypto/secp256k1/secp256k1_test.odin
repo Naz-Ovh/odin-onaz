@@ -1,3 +1,4 @@
+#+build !js
 package secp256k1
 
 import "core:crypto/legacy/keccak"
