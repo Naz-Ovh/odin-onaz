@@ -29,11 +29,10 @@ WASM_TARGET :: "js_wasm32"
 // files. Excluded candidates:
 //   - net/jsonrpc: pulls core:os through net/http (net/dial, core:net,
 //     core:crypto/cert_store); core:os panics on js/wasm at compile time.
-//   - chain/evm/signer, chain/hedera/core, chain/wallet, crypto/bip32,
-//     crypto/vault: import crypto/secp256k1 (C libsecp256k1 FFI), which
-//     needs a wasm build of libsecp256k1 before those packages can run
-//     in the browser. (chain/evm/tx type-checks against the secp256k1
-//     non-native stub, so its encoding/decoding API is covered here.)
+//   - chain/evm/signer, chain/wallet, crypto/vault: their file APIs
+//     import core:os (and chain/wallet casts max(u32) to int, which
+//     overflows on 32-bit targets). crypto/secp256k1 itself builds for
+//     js_wasm32 (ffi_js.odin + lib/libonaz_secp256k1.wasm.o).
 WASM_PKGS :: [?]string{
 	"chain/evm/types",
 	"chain/evm/abi",
@@ -52,6 +51,9 @@ WASM_PKGS :: [?]string{
 	"text/unicode_norm",
 	"chain/solana/core",
 	"chain/sui/core",
+	"crypto/secp256k1",
+	"crypto/bip32",
+	"chain/hedera/core",
 }
 
 Pkg :: struct {
