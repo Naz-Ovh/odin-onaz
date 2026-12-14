@@ -102,7 +102,7 @@ for the drawing example and tests. Run `odin test gfx/text -collection:onaz=.`
 to test a package that imports canvas.
 Live network tests require explicit opt-in.
 
-## Gate: `just check` / `just test` / `just check-cross`
+## Gate: `just check` / `just test` / `just check-cross` / `just check-wasm`
 
 From this directory, `just check`, `just test` and
 `just check-cross` cover **every** package in the collection.
@@ -112,6 +112,16 @@ without `-no-entry-point`, libraries with it) and lives in the
 Odin tool [tools/gate](tools/gate/main.odin), so the recipes run
 identically on Linux, macOS and Windows (pwsh). `check-cross`
 checks every package for `windows_amd64` and `darwin_arm64`.
+
+`just check-wasm` type-checks the named WASM-safe pure packages
+(the crypto, encoding, EVM, Solana and Sui core packages listed in
+[tools/gate](tools/gate/main.odin)) for `js_wasm32` with
+`-no-entry-point`, the same vet flags and all `*_test.odin` files
+excluded through the compiler's `-overlay` (tests import
+`core:testing` -> `core:os`, which is unsupported on js/wasm).
+File helpers such as `yaml.unmarshal_file` and
+`toml.unmarshal_file` are excluded from js builds with
+`#+build !js` and remain available on native targets.
 
 The platform live-compositor smoke tests
 (`platform.test_linux_window_compositor_smoke` and siblings) need

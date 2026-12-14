@@ -5,7 +5,6 @@ package yaml
 
 import "base:runtime"
 import "core:mem"
-import "core:os"
 import "core:reflect"
 import "core:strings"
 import "onaz:encoding/codec"
@@ -680,21 +679,6 @@ mar_unmarshal_any :: proc(
 	return mar_unmarshal_node(&ctx, root, dst)
 }
 
-@(private, require_results)
-mar_unmarshal_file_any :: proc(
-	path: string,
-	dst: any,
-	opts := UNMARSHAL_DEFAULT,
-	allocator := context.allocator,
-) -> Unmarshal_Error {
-	raw, rerr := os.read_entire_file_from_path(path, allocator)
-	if rerr != nil {
-		return Unmarshal_Error{kind = .Io_Error, message = "failed to read YAML file"}
-	}
-	defer delete(raw, allocator)
-	return mar_unmarshal_any(string(raw), dst, opts, allocator)
-}
-
 // unmarshal decodes UTF-8 YAML bytes directly into ptr using allocator.
 @(require_results)
 unmarshal :: proc(
@@ -715,15 +699,4 @@ unmarshal_string :: proc(
 	allocator := context.allocator,
 ) -> Unmarshal_Error {
 	return mar_unmarshal_any(data, any{ptr, typeid_of(T)}, opts, allocator)
-}
-
-// unmarshal_file reads a YAML file at path and decodes it directly into ptr.
-@(require_results)
-unmarshal_file :: proc(
-	path: string,
-	ptr: ^$T,
-	opts := UNMARSHAL_DEFAULT,
-	allocator := context.allocator,
-) -> Unmarshal_Error {
-	return mar_unmarshal_file_any(path, any{ptr, typeid_of(T)}, opts, allocator)
 }

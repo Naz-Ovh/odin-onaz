@@ -203,7 +203,8 @@ When `TOML_TEST_DIR` is unset (empty), `test_official_toml_test_1_1_corpus` logs
 | [edit.odin](edit.odin) | Format-preserving `edit_scalar` validating full source before splicing value spans. |
 | [reflect_common.odin](reflect_common.odin) | Shared reflection field cache, custom hook types, integer/string map helpers, and error-path formatting. |
 | [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder` (custom hooks, multi-variant unions, int maps). |
-| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file` with exact line/column and field-path diagnostics. |
+| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` with exact line/column and field-path diagnostics. |
+| [unmarshal_file.odin](unmarshal_file.odin) | Native-only `unmarshal_file` (excluded on js/wasm and freestanding targets). |
 | [toml_test.odin](toml_test.odin) | Unit tests covering parser, emitter, builder, editor, and `#config(TOML_TEST_DIR, "")` `toml-test` 1.1 corpus runner. |
 | [marshal_test.odin](marshal_test.odin) | Round-trip, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |
 | [edit_test.odin](edit_test.odin) | Focused tests for `edit_scalar` (dotted keys, AOT entries, comments, CRLF, multi-line arrays, invalid/duplicate rejection). |

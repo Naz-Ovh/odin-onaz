@@ -5,7 +5,6 @@ package toml
 
 import "base:runtime"
 import "core:mem"
-import "core:os"
 import "core:reflect"
 import "core:strconv"
 import "core:strings"
@@ -644,16 +643,6 @@ unmarshal_any :: proc(data: string, dst: any, opts := UNMARSHAL_DEFAULT, allocat
 	return unmarshal_node(&ctx, root, dst)
 }
 
-@(private, require_results)
-unmarshal_file_any :: proc(path: string, dst: any, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error {
-	raw, rerr := os.read_entire_file_from_path(path, allocator)
-	if rerr != nil {
-		return Unmarshal_Error{kind = .Io_Error, message = "failed to read TOML file"}
-	}
-	defer delete(raw, allocator)
-	return unmarshal_any(string(raw), dst, opts, allocator)
-}
-
 // unmarshal decodes UTF-8 TOML bytes directly into ptr using allocator.
 @(require_results)
 unmarshal :: proc(
@@ -674,15 +663,4 @@ unmarshal_string :: proc(
 	allocator := context.allocator,
 ) -> Unmarshal_Error {
 	return unmarshal_any(data, any{ptr, typeid_of(T)}, opts, allocator)
-}
-
-// unmarshal_file reads a TOML file at path and decodes it directly into ptr.
-@(require_results)
-unmarshal_file :: proc(
-	path: string,
-	ptr: ^$T,
-	opts := UNMARSHAL_DEFAULT,
-	allocator := context.allocator,
-) -> Unmarshal_Error {
-	return unmarshal_file_any(path, any{ptr, typeid_of(T)}, opts, allocator)
 }

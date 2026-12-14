@@ -60,6 +60,10 @@ check:
 check-cross:
     odin run tools/gate -collection:onaz=. -- check-cross
 
+# Type-check the WASM-safe pure packages for js_wasm32 (test files excluded)
+check-wasm:
+    odin run tools/gate -collection:onaz=. -- check-wasm
+
 # Run every package's tests (only packages with *_test.odin).
 # ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
 # live-compositor smoke tests (README.md).

@@ -14,18 +14,51 @@ package main
 // collection README).
 
 import "core:fmt"
+import tool_format "core:odin/tool-format"
 import "core:os"
+import "core:path/filepath"
 import "core:sort"
 import "core:strings"
 
 VET :: "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 SKIP_ENV :: "ONAZ_SKIP_COMPOSITOR_SMOKE"
 SKIP_PKG :: "platform"
+WASM_TARGET :: "js_wasm32"
+
+// Pure, WASM-safe packages checked with -target:js_wasm32 and no test
+// files. Excluded candidates:
+//   - net/jsonrpc: pulls core:os through net/http (net/dial, core:net,
+//     core:crypto/cert_store); core:os panics on js/wasm at compile time.
+//   - chain/evm/signer, chain/hedera/core, chain/wallet, crypto/bip32,
+//     crypto/vault: import crypto/secp256k1 (C libsecp256k1 FFI), which
+//     needs a wasm build of libsecp256k1 before those packages can run
+//     in the browser. (chain/evm/tx type-checks against the secp256k1
+//     non-native stub, so its encoding/decoding API is covered here.)
+WASM_PKGS :: [?]string{
+	"chain/evm/types",
+	"chain/evm/abi",
+	"chain/evm/eip712",
+	"chain/evm/tx",
+	"encoding/rlp",
+	"encoding/base58",
+	"encoding/bcs",
+	"encoding/protobuf",
+	"encoding/yaml",
+	"encoding/toml",
+	"encoding/codec",
+	"crypto/bip39",
+	"crypto/ripemd160",
+	"crypto/slip10",
+	"text/unicode_norm",
+	"chain/solana/core",
+	"chain/sui/core",
+}
 
 Pkg :: struct {
-	dir:      string,
-	is_main:  bool,
-	has_test: bool,
+	dir:        string,
+	is_main:    bool,
+	has_test:   bool,
+	test_files: [dynamic]string,
 }
 
 main :: proc() {
@@ -44,6 +77,10 @@ main :: proc() {
 	}
 	defer {
 		for pkg in pkgs {
+			for test_file in pkg.test_files {
+				delete(test_file, context.allocator)
+			}
+			delete(pkg.test_files)
 			delete(pkg.dir, context.allocator)
 		}
 		delete(pkgs, context.allocator)
@@ -60,8 +97,11 @@ main :: proc() {
 	case "check-cross":
 		code := run_gate(root, pkgs, false, {"windows_amd64", "darwin_arm64"}, context.allocator)
 		os.exit(code)
+	case "check-wasm":
+		code := run_wasm(root, pkgs, context.allocator)
+		os.exit(code)
 	case:
-		fmt.eprintf("gate: unknown mode %s (check|test|check-cross|list)\n", mode)
+		fmt.eprintf("gate: unknown mode %s (check|test|check-cross|check-wasm|list)\n", mode)
 		os.exit(2)
 	}
 }
@@ -104,6 +144,12 @@ discover :: proc(root: string, allocator := context.allocator) -> ([]Pkg, bool) 
 		}
 		if strings.has_suffix(info.name, "_test.odin") {
 			pkgs[idx].has_test = true
+			test_path, clone_err := strings.clone(info.fullpath, allocator)
+			if clone_err != nil {
+				delete(pkgs)
+				return nil, false
+			}
+			append(&pkgs[idx].test_files, test_path)
 		} else if package_is_main(info.fullpath) {
 			pkgs[idx].is_main = true
 		}
@@ -231,6 +277,104 @@ child_env :: proc(pkg: Pkg, skip_smoke: bool) -> []string {
 		}
 	}
 	return out[:]
+}
+
+// run_wasm checks the named WASM-safe packages for js_wasm32. Odin has
+// no flag to skip *_test.odin files, so every discovered test file is
+// deleted through the compiler's -overlay JSON (no shell, no copy tree).
+// Tests import core:testing -> core:os, which panics on js/wasm.
+run_wasm :: proc(root: string, pkgs: []Pkg, allocator := context.allocator) -> int {
+	overlay_path, ok := write_test_overlay(pkgs, allocator)
+	if !ok {
+		return 1
+	}
+	defer {
+		if rerr := os.remove(overlay_path); rerr != nil {
+			fmt.eprintf("gate: remove overlay %s: %s\n", overlay_path, rerr)
+		}
+		delete(overlay_path, allocator)
+	}
+	failures := 0
+	for pkg_dir in WASM_PKGS {
+		pkg_path, join_err := filepath.join({root, pkg_dir}, context.temp_allocator)
+		if join_err != nil {
+			fmt.eprintf("gate: join path %s: %v\n", pkg_dir, join_err)
+			failures += 1
+			continue
+		}
+		fmt.printf("gate: check-wasm %s [%s]\n", pkg_dir, WASM_TARGET)
+		args := wasm_args(root, pkg_path, overlay_path, allocator)
+		code := run_command(args, nil)
+		free_all(context.temp_allocator)
+		if code != 0 {
+			failures += 1
+			fmt.eprintf("gate: FAIL %s [%s] (exit %d)\n", pkg_dir, WASM_TARGET, code)
+		}
+	}
+	if failures > 0 {
+		fmt.printf("gate: %d of %d wasm commands failed\n", failures, len(WASM_PKGS))
+		return 1
+	}
+	fmt.printf("gate: all %d wasm commands passed\n", len(WASM_PKGS))
+	return 0
+}
+
+// write_test_overlay writes a Go/Odin -overlay JSON deleting every
+// *_test.odin file found anywhere in the collection (including test files
+// of packages imported transitively). The returned path is owned by
+// allocator and must be removed by the caller.
+write_test_overlay :: proc(pkgs: []Pkg, allocator := context.allocator) -> (path: string, ok: bool) {
+	overlay := tool_format.Overlay{replace = make(map[string]string)}
+	defer delete(overlay.replace)
+	for pkg in pkgs {
+		for test_file in pkg.test_files {
+			overlay.replace[test_file] = ""
+		}
+	}
+	data, merr := tool_format.marshal_overlay(overlay, context.temp_allocator)
+	if merr != nil {
+		fmt.eprintf("gate: marshal overlay: %v\n", merr)
+		return "", false
+	}
+	f, ferr := os.create_temp_file("", "onaz-wasm-overlay-*.json")
+	if ferr != nil {
+		fmt.eprintf("gate: create overlay: %s\n", ferr)
+		return "", false
+	}
+	file_path := os.name(f)
+	path_clone, cerr := strings.clone(file_path, allocator)
+	if cerr != nil {
+		_ = os.close(f)
+		fmt.eprintf("gate: clone overlay path failed\n")
+		return "", false
+	}
+	if err := os.close(f); err != nil {
+		delete(path_clone, allocator)
+		fmt.eprintf("gate: close overlay: %s\n", err)
+		return "", false
+	}
+	if err := os.write_entire_file(path_clone, data); err != nil {
+		_ = os.remove(path_clone)
+		delete(path_clone, allocator)
+		fmt.eprintf("gate: write overlay: %s\n", err)
+		return "", false
+	}
+	return path_clone, true
+}
+
+wasm_args :: proc(root: string, pkg_path: string, overlay_path: string, allocator := context.allocator) -> []string {
+	args: [dynamic]string
+	args.allocator = allocator
+	defer delete(args)
+	append(&args, "odin", "check", pkg_path, fmt.tprintf("-collection:onaz=%s", root))
+	append(&args, "-no-entry-point", fmt.tprintf("-target:%s", WASM_TARGET))
+	append(&args, fmt.tprintf("-overlay:%s", overlay_path))
+	for flag in strings.fields(VET) {
+		append(&args, flag)
+	}
+	result := make([]string, len(args), allocator)
+	copy(result, args[:])
+	return result
 }
 
 // run_gate runs the check (or test) command for each selected
