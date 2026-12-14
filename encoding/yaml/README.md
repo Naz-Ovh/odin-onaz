@@ -34,7 +34,7 @@ import yaml "onaz:encoding/yaml"
 
 ### 1. Basic — Go-style `unmarshal` and `marshal` straight into structs
 
-Load YAML directly into Odin structs (supporting `yaml:"name,omitempty"`, `yaml:"-"`, `&anchor`/`*alias` expansion, `null` -> `Maybe(T)`/`^T`, enums, `bit_set`, maps, slices, and explicit allocator control):
+Load YAML directly into Odin structs (supporting `yaml:"name,omitempty"`, `yaml:"-"`, `&anchor`/`*alias` expansion, `null` -> `Maybe(T)`/`^T`, multi-variant unions, enums, `bit_set`, string/integer maps, readable multiline `|` block scalars, custom per-type hooks, exact failing-path errors, and explicit allocator control):
 
 ```odin
 Mirror :: struct {
@@ -51,6 +51,7 @@ App_Config :: struct {
 	opt_note:  string            `yaml:"note,omitempty"`,
 	mirrors:   []Mirror,
 	labels:    map[string]string,
+	routes:    map[u16]string,   // integer-keyed maps supported
 }
 
 src := `
@@ -62,6 +63,8 @@ max_connections: 8
 beta: false
 labels:
   env: prod
+routes:
+  443: https
 mirrors:
   - *def
 `
@@ -74,12 +77,13 @@ alloc := vmem.arena_allocator(&arena)
 
 cfg: App_Config
 if err := yaml.unmarshal_string(src, &cfg, yaml.UNMARSHAL_DEFAULT, alloc); err.kind != .None {
-	fmt.eprintfln("line %d:%d: %s", err.line, err.column, err.message)
+	path := yaml.unmarshal_error_path(&err)
+	fmt.eprintfln("%s (line %d:%d): %s", path, err.line, err.column, err.message)
 	return
 }
 fmt.printfln("%s (%d mirrors)", cfg.name, len(cfg.mirrors))
 
-// Marshal any struct straight back to YAML bytes/string
+// Marshal any struct straight back to YAML bytes/string (multiline strings use clean | blocks)
 encoded, merr := yaml.marshal_string(cfg)
 defer delete(encoded)
 if merr == .None {
@@ -210,6 +214,14 @@ defer delete(yaml_text)
 
 json_text, _ := yaml.to_json(&out_doc, indent = 2)
 defer delete(json_text)
+
+// Format-preserving single-value edit (keeps comments and layout untouched)
+raw_yml := "# Service config\nserver:\n  port: 80 # HTTP\n"
+edited_yml, edit_err := yaml.edit_scalar(raw_yml, "server.port", "443")
+defer delete(edited_yml)
+if edit_err.code == .None {
+	fmt.println(edited_yml)
+}
 ```
 
 ## Files
@@ -229,7 +241,9 @@ defer delete(json_text)
 | [emit_scalars.odin](emit_scalars.odin) | Scalar style heuristics, quoting, and block scalar writers. |
 | [events.odin](events.odin) | Canonical `yaml-test-suite` event formatter (`events`, `stream_events`). |
 | [json.odin](json.odin) | YAML 1.2 Core Schema to JSON serializer (`to_json`, `stream_to_json`). |
-| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder`. |
-| [unmarshal.odin](unmarshal.odin) | Struct-cached, alias-expanding `unmarshal` / `unmarshal_string` / `unmarshal_file`. |
+| [edit.odin](edit.odin) | Format-preserving `edit_scalar` splicing exact value spans. |
+| [reflect_common.odin](reflect_common.odin) | Shared reflection field cache, custom hook types, integer/string map helpers, and error-path formatting. |
+| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder` (multiline `|` blocks, unions, int maps). |
+| [unmarshal.odin](unmarshal.odin) | Struct-cached, alias-expanding `unmarshal` / `unmarshal_string` / `unmarshal_file` with exact field-path diagnostics. |
 | [yaml_test.odin](yaml_test.odin) | Unit tests and `yaml-test-suite` verification runner. |
 | [marshal_test.odin](marshal_test.odin) | Round-trip, anchor, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |

@@ -1,35 +1,13 @@
 // Direct-to-buffer Go-style YAML 1.2 Core Schema marshaling from typed Odin
-// values without building an intermediate DOM document.
+// values without an intermediate DOM document, supporting custom hooks,
+// multi-variant unions, string/integer maps, and readable literal blocks.
 package yaml
 
 import "base:runtime"
 import "core:math"
 import "core:mem"
-import "core:reflect"
-import "core:slice"
 import "core:strconv"
 import "core:strings"
-
-// Marshal_Options configures YAML marshaling formatting.
-Marshal_Options :: struct {
-	use_enum_names:   bool,
-	sort_maps_by_key: bool,
-	omit_empty_all:   bool,
-	indent:           int,
-}
-
-MARSHAL_DEFAULT :: Marshal_Options{
-	use_enum_names = true,
-	indent         = 2,
-}
-
-// Marshal_Error classifies YAML marshaling failures.
-Marshal_Error :: enum u8 {
-	None = 0,
-	Unsupported_Type,
-	Invalid_Key,
-	Out_Of_Memory,
-}
 
 @(private)
 Marshal_Ctx :: struct {
@@ -40,137 +18,13 @@ Marshal_Ctx :: struct {
 }
 
 @(private, require_results)
-read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) -> (ival: i64, uval: u64, is_signed: bool, ok: bool) {
-	if iti.signed {
-		switch size {
-		case 1:
-			return i64((^i8)(ptr)^), 0, true, true
-		case 2:
-			return i64((^i16)(ptr)^), 0, true, true
-		case 4:
-			return i64((^i32)(ptr)^), 0, true, true
-		case 8:
-			return (^i64)(ptr)^, 0, true, true
-		case 16:
-			v128 := (^i128)(ptr)^
-			if v128 < i128(min(i64)) || v128 > i128(max(i64)) {
-				return 0, 0, true, false
-			}
-			return i64(v128), 0, true, true
-		}
-		return 0, 0, true, false
-	}
-	uv: u64
-	switch size {
-	case 1:
-		uv = u64((^u8)(ptr)^)
-	case 2:
-		uv = u64((^u16)(ptr)^)
-	case 4:
-		uv = u64((^u32)(ptr)^)
-	case 8:
-		uv = (^u64)(ptr)^
-	case 16:
-		v128 := (^u128)(ptr)^
-		if v128 > u128(max(u64)) {
-			return 0, 0, false, false
-		}
-		uv = u64(v128)
-	case:
-		return 0, 0, false, false
-	}
-	return 0, uv, false, true
-}
-
-@(private, require_results)
-read_bit_set_bits :: proc(ptr: rawptr, size: int) -> (u128, bool) {
-	switch size {
-	case 0:
-		return 0, true
-	case 1:
-		return u128((^u8)(ptr)^), true
-	case 2:
-		return u128((^u16)(ptr)^), true
-	case 4:
-		return u128((^u32)(ptr)^), true
-	case 8:
-		return u128((^u64)(ptr)^), true
-	case 16:
-		return (^u128)(ptr)^, true
-	}
-	return 0, false
-}
-
-@(private, require_results)
-unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool) {
-	if v.data == nil || v.id == nil {
-		return {}, true
-	}
-	cur := v
-	for {
-		ti := runtime.type_info_base(type_info_of(cur.id))
-		#partial switch var in ti.variant {
-		case ^runtime.Type_Info_Pointer:
-			p := (^rawptr)(cur.data)^
-			if p == nil {
-				return {}, true
-			}
-			cur = any{p, var.elem.id}
-		case ^runtime.Type_Info_Union:
-			if var.no_nil || len(var.variants) != 1 {
-				return cur, false
-			}
-			if reflect.is_nil(cur) {
-				return {}, true
-			}
-			cur = any{cur.data, var.variants[0].id}
-		case:
-			return cur, false
+find_custom_marshaler :: proc(m: ^Marshal_Ctx, id: typeid) -> (Custom_Marshaler, bool) {
+	for entry in m.opts.custom_marshalers {
+		if entry.id == id && entry.fn != nil {
+			return entry.fn, true
 		}
 	}
-}
-
-@(private, require_results)
-is_empty_any :: proc(v: any) -> bool {
-	unwrapped, is_null := unwrap_nullable(v)
-	if is_null {
-		return true
-	}
-	ti := runtime.type_info_base(type_info_of(unwrapped.id))
-	#partial switch var in ti.variant {
-	case ^runtime.Type_Info_String:
-		if var.is_cstring {
-			cs := (^cstring)(unwrapped.data)^
-			return cs == nil || len(cs) == 0
-		}
-		return len((^string)(unwrapped.data)^) == 0
-	case ^runtime.Type_Info_Boolean:
-		return !(^bool)(unwrapped.data)^
-	case ^runtime.Type_Info_Integer:
-		iv, uv, signed, ok := read_any_int(unwrapped.data, var, ti.size)
-		return ok && ((signed && iv == 0) || (!signed && uv == 0))
-	case ^runtime.Type_Info_Float:
-		switch ti.size {
-		case 2:
-			return (^f16)(unwrapped.data)^ == 0
-		case 4:
-			return (^f32)(unwrapped.data)^ == 0
-		case 8:
-			return (^f64)(unwrapped.data)^ == 0
-		}
-	case ^runtime.Type_Info_Slice:
-		return (^mem.Raw_Slice)(unwrapped.data).len == 0
-	case ^runtime.Type_Info_Dynamic_Array:
-		return (^mem.Raw_Dynamic_Array)(unwrapped.data).len == 0
-	case ^runtime.Type_Info_Array:
-		return var.count == 0
-	case ^runtime.Type_Info_Map:
-		return (^mem.Raw_Map)(unwrapped.data).len == 0
-	case ^runtime.Type_Info_Bit_Set:
-		bits, ok := read_bit_set_bits(unwrapped.data, ti.size)
-		return ok && bits == 0
-	}
-	return false
+	return nil, false
 }
 
 @(private, require_results)
@@ -190,8 +44,72 @@ yaml_scalar_needs_quotes :: proc(s: string) -> bool {
 	return false
 }
 
+@(private, require_results)
+can_emit_block_literal :: proc(s: string) -> bool {
+	has_nl := false
+	has_non_nl := false
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c == '\n' {
+			has_nl = true
+			continue
+		}
+		if c == '\r' || c == 0x7F || (c < 0x20 && c != '\t') {
+			return false
+		}
+		has_non_nl = true
+	}
+	return has_nl && has_non_nl
+}
+
 @(private)
-emit_yaml_str :: proc(m: ^Marshal_Ctx, s: string) {
+emit_yaml_block_literal :: proc(m: ^Marshal_Ctx, s: string, depth: int) {
+	trailing := 0
+	for i := len(s) - 1; i >= 0 && s[i] == '\n'; i -= 1 {
+		trailing += 1
+	}
+	strings.write_byte(&m.e.b, '|')
+	if s[0] == ' ' || s[0] == '\t' || s[0] == '\n' {
+		ind := int(m.e.opts.indent)
+		if ind >= 1 && ind <= 9 {
+			strings.write_byte(&m.e.b, u8('0' + ind))
+		}
+	}
+	if trailing == 0 {
+		strings.write_byte(&m.e.b, '-')
+	} else if trailing >= 2 {
+		strings.write_byte(&m.e.b, '+')
+	}
+	strings.write_byte(&m.e.b, '\n')
+
+	body := s[:len(s) - trailing]
+	pos := 0
+	for pos <= len(body) {
+		nl := strings.index_byte(body[pos:], '\n')
+		line := body[pos : pos + nl] if nl >= 0 else body[pos:]
+		if len(line) > 0 {
+			emit_indent(&m.e, depth)
+			strings.write_string(&m.e.b, line)
+		}
+		if nl < 0 {
+			break
+		}
+		strings.write_byte(&m.e.b, '\n')
+		pos += nl + 1
+	}
+	if trailing >= 2 {
+		for _ in 0 ..< (trailing - 1) {
+			strings.write_byte(&m.e.b, '\n')
+		}
+	}
+}
+
+@(private)
+emit_yaml_key_or_scalar :: proc(m: ^Marshal_Ctx, s: string, allow_block: bool, depth: int) {
+	if allow_block && can_emit_block_literal(s) {
+		emit_yaml_block_literal(m, s, depth)
+		return
+	}
 	if !yaml_scalar_needs_quotes(s) {
 		strings.write_string(&m.e.b, s)
 		return
@@ -200,24 +118,15 @@ emit_yaml_str :: proc(m: ^Marshal_Ctx, s: string) {
 }
 
 @(private, require_results)
-sequence_raw_view :: proc(v: any, ti: ^runtime.Type_Info) -> (base: rawptr, count: int, elem: ^runtime.Type_Info) {
-	#partial switch var in ti.variant {
-	case ^runtime.Type_Info_Slice:
-		raw := (^mem.Raw_Slice)(v.data)
-		return raw.data, raw.len, var.elem
-	case ^runtime.Type_Info_Dynamic_Array:
-		raw := (^mem.Raw_Dynamic_Array)(v.data)
-		return raw.data, raw.len, var.elem
-	case ^runtime.Type_Info_Array:
-		return v.data, var.count, var.elem
-	}
-	return nil, 0, nil
-}
-
-@(private, require_results)
 val_is_block_container :: proc(m: ^Marshal_Ctx, v: any) -> bool {
+	if _, has_hook := find_custom_marshaler(m, v.id); has_hook {
+		return false
+	}
 	unwrapped, is_null := unwrap_nullable(v)
 	if is_null {
+		return false
+	}
+	if _, has_hook := find_custom_marshaler(m, unwrapped.id); has_hook {
 		return false
 	}
 	ti := runtime.type_info_base(type_info_of(unwrapped.id))
@@ -225,6 +134,9 @@ val_is_block_container :: proc(m: ^Marshal_Ctx, v: any) -> bool {
 	case ^runtime.Type_Info_Struct:
 		for f in field_cache_get(&m.cache, unwrapped.id, "yaml") {
 			fv := any{rawptr(uintptr(unwrapped.data) + f.offset), f.ti.id}
+			if _, has_fh := find_custom_marshaler(m, fv.id); has_fh {
+				return true
+			}
 			if !((f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv)) {
 				return true
 			}
@@ -242,42 +154,8 @@ val_is_block_container :: proc(m: ^Marshal_Ctx, v: any) -> bool {
 	return false
 }
 
-@(private)
-Map_KV :: struct {
-	key: string,
-	val: rawptr,
-}
-
 @(private, require_results)
-collect_map_entries :: proc(m: ^Marshal_Ctx, raw_map: ^mem.Raw_Map, tmi: ^runtime.Type_Info_Map, out: ^[dynamic]Map_KV) -> Marshal_Error {
-	kbase := runtime.type_info_base(tmi.key)
-	kst, kis := kbase.variant.(^runtime.Type_Info_String)
-	if !kis || kst.encoding != .UTF_8 {
-		return .Invalid_Key
-	}
-	if raw_map.len == 0 || tmi.map_info == nil {
-		return .None
-	}
-	map_cap := uintptr(runtime.map_cap(raw_map^))
-	ks, vs, hs, _, _ := runtime.map_kvh_data_dynamic(raw_map^, tmi.map_info)
-	is_cstr := kst.is_cstring
-	for b in 0 ..< map_cap {
-		if !runtime.map_hash_is_valid(hs[b]) {
-			continue
-		}
-		kp := rawptr(runtime.map_cell_index_dynamic(ks, tmi.map_info.ks, b))
-		vp := rawptr(runtime.map_cell_index_dynamic(vs, tmi.map_info.vs, b))
-		kstr := string((^cstring)(kp)^) if is_cstr else (^string)(kp)^
-		append(out, Map_KV{key = kstr, val = vp})
-	}
-	if m.opts.sort_maps_by_key && len(out) > 1 {
-		slice.sort_by(out[:], proc(a, b: Map_KV) -> bool { return a.key < b.key })
-	}
-	return .None
-}
-
-@(private, require_results)
-marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set, size: int, depth: int, inline_first: bool) -> Marshal_Error {
+marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set, size, depth: int, inline_first: bool) -> Marshal_Error {
 	bits, ok := read_bit_set_bits(v.data, size)
 	if !ok {
 		return .Unsupported_Type
@@ -299,15 +177,13 @@ marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set
 				continue
 			}
 			if !first || inline_first {
-				if emit_needs_nl(&m.e) {
-					strings.write_byte(&m.e.b, '\n')
-				}
+				strings.write_byte(&m.e.b, '\n')
 				emit_indent(&m.e, depth)
 			}
 			first = false
 			strings.write_string(&m.e.b, "- ")
 			if m.opts.use_enum_names {
-				emit_yaml_str(m, eti.names[idx])
+				emit_yaml_key_or_scalar(m, eti.names[idx], false, depth)
 			} else {
 				strings.write_i64(&m.e.b, i64(ev))
 			}
@@ -320,9 +196,7 @@ marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set
 			continue
 		}
 		if !first || inline_first {
-			if emit_needs_nl(&m.e) {
-				strings.write_byte(&m.e.b, '\n')
-			}
+			strings.write_byte(&m.e.b, '\n')
 			emit_indent(&m.e, depth)
 		}
 		first = false
@@ -342,9 +216,7 @@ marshal_seq :: proc(m: ^Marshal_Ctx, v: any, ti: ^runtime.Type_Info, depth: int,
 	for i in 0 ..< count {
 		item := any{rawptr(uintptr(base) + uintptr(i * elem.size)), elem.id}
 		if i > 0 || inline_first {
-			if emit_needs_nl(&m.e) {
-				strings.write_byte(&m.e.b, '\n')
-			}
+			strings.write_byte(&m.e.b, '\n')
 			emit_indent(&m.e, depth)
 		}
 		strings.write_string(&m.e.b, "- ")
@@ -377,17 +249,17 @@ marshal_struct :: proc(m: ^Marshal_Ctx, v: any, depth: int, inline_first: bool) 
 	first := true
 	for f in fields {
 		fv := any{rawptr(uintptr(v.data) + f.offset), f.ti.id}
-		if (f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv) {
-			continue
+		if _, has_hook := find_custom_marshaler(m, fv.id); !has_hook {
+			if (f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv) {
+				continue
+			}
 		}
 		if !first || inline_first {
-			if emit_needs_nl(&m.e) {
-				strings.write_byte(&m.e.b, '\n')
-			}
+			strings.write_byte(&m.e.b, '\n')
 			emit_indent(&m.e, depth)
 		}
 		first = false
-		emit_yaml_str(m, f.name)
+		emit_yaml_key_or_scalar(m, f.name, false, depth)
 		strings.write_byte(&m.e.b, ':')
 		if val_is_block_container(m, fv) {
 			strings.write_byte(&m.e.b, '\n')
@@ -412,22 +284,20 @@ marshal_struct :: proc(m: ^Marshal_Ctx, v: any, depth: int, inline_first: bool) 
 marshal_map :: proc(m: ^Marshal_Ctx, v: any, tmi: ^runtime.Type_Info_Map, depth: int, inline_first: bool) -> Marshal_Error {
 	entries := make([dynamic]Map_KV, 0, (^mem.Raw_Map)(v.data).len, m.alloc)
 	defer delete(entries)
-	if err := collect_map_entries(m, (^mem.Raw_Map)(v.data), tmi, &entries); err != .None {
+	if err := collect_map_entries((^mem.Raw_Map)(v.data), tmi, m.opts.sort_maps_by_key, &entries); err != .None {
 		return err
 	}
 	if len(entries) == 0 {
 		strings.write_string(&m.e.b, "{}")
 		return .None
 	}
-	for e, i in entries {
+	for &e, i in entries {
 		ev := any{e.val, tmi.value.id}
 		if i > 0 || inline_first {
-			if emit_needs_nl(&m.e) {
-				strings.write_byte(&m.e.b, '\n')
-			}
+			strings.write_byte(&m.e.b, '\n')
 			emit_indent(&m.e, depth)
 		}
-		emit_yaml_str(m, e.key)
+		emit_yaml_key_or_scalar(m, map_kv_key_str(&e), false, depth)
 		strings.write_byte(&m.e.b, ':')
 		if val_is_block_container(m, ev) {
 			strings.write_byte(&m.e.b, '\n')
@@ -446,11 +316,11 @@ marshal_map :: proc(m: ^Marshal_Ctx, v: any, tmi: ^runtime.Type_Info_Map, depth:
 }
 
 @(private, require_results)
-marshal_scalar :: proc(m: ^Marshal_Ctx, unwrapped: any, ti: ^runtime.Type_Info) -> Marshal_Error {
+marshal_scalar :: proc(m: ^Marshal_Ctx, unwrapped: any, ti: ^runtime.Type_Info, depth: int) -> Marshal_Error {
 	#partial switch var in ti.variant {
 	case ^runtime.Type_Info_String:
 		s := string((^cstring)(unwrapped.data)^) if var.is_cstring else (^string)(unwrapped.data)^
-		emit_yaml_str(m, s)
+		emit_yaml_key_or_scalar(m, s, true, depth)
 	case ^runtime.Type_Info_Boolean:
 		strings.write_string(&m.e.b, "true" if (^bool)(unwrapped.data)^ else "false")
 	case ^runtime.Type_Info_Integer:
@@ -500,7 +370,7 @@ marshal_scalar :: proc(m: ^Marshal_Ctx, unwrapped: any, ti: ^runtime.Type_Info) 
 		if m.opts.use_enum_names {
 			for ev, idx in var.values {
 				if i64(ev) == val {
-					emit_yaml_str(m, var.names[idx])
+					emit_yaml_key_or_scalar(m, var.names[idx], false, depth)
 					return .None
 				}
 			}
@@ -514,10 +384,18 @@ marshal_scalar :: proc(m: ^Marshal_Ctx, unwrapped: any, ti: ^runtime.Type_Info) 
 
 @(private, require_results)
 marshal_value :: proc(m: ^Marshal_Ctx, v: any, depth: int, inline_first: bool) -> Marshal_Error {
+	if custom_fn, ok := find_custom_marshaler(m, v.id); ok {
+		return custom_fn(&m.e.b, v, &m.opts)
+	}
 	unwrapped, is_null := unwrap_nullable(v)
 	if is_null {
 		strings.write_string(&m.e.b, "null")
 		return .None
+	}
+	if unwrapped.id != v.id {
+		if custom_fn, ok := find_custom_marshaler(m, unwrapped.id); ok {
+			return custom_fn(&m.e.b, unwrapped, &m.opts)
+		}
 	}
 	ti := runtime.type_info_base(type_info_of(unwrapped.id))
 	#partial switch var in ti.variant {
@@ -530,7 +408,7 @@ marshal_value :: proc(m: ^Marshal_Ctx, v: any, depth: int, inline_first: bool) -
 	case ^runtime.Type_Info_Bit_Set:
 		return marshal_bit_set(m, unwrapped, var, ti.size, depth, inline_first)
 	}
-	return marshal_scalar(m, unwrapped, ti)
+	return marshal_scalar(m, unwrapped, ti, depth)
 }
 
 // marshal_to_builder serializes any typed Odin value directly into b as YAML.
@@ -543,8 +421,8 @@ marshal_to_builder :: proc(b: ^strings.Builder, v: any, opts := MARSHAL_DEFAULT)
 	alloc := b.buf.allocator if b.buf.allocator.procedure != nil else context.allocator
 	ctx := Marshal_Ctx{
 		e = Emitter{
-			b    = b^,
-			opts = Emit_Opts{indent = u8(indent), width = 80},
+			b     = b^,
+			opts  = Emit_Opts{indent = u8(indent), width = 80},
 			alloc = alloc,
 		},
 		opts  = opts,
@@ -558,9 +436,7 @@ marshal_to_builder :: proc(b: ^strings.Builder, v: any, opts := MARSHAL_DEFAULT)
 	if err := marshal_value(&ctx, v, 0, false); err != .None {
 		return err
 	}
-	if strings.builder_len(ctx.e.b) == 0 || ctx.e.b.buf[strings.builder_len(ctx.e.b) - 1] != '\n' {
-		strings.write_byte(&ctx.e.b, '\n')
-	}
+	strings.write_byte(&ctx.e.b, '\n')
 	return .None
 }
 

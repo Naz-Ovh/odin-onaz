@@ -3,8 +3,10 @@
 // Datetime, error cases, and arena bulk-free).
 package toml
 
+import "base:runtime"
 import "core:fmt"
 import vmem "core:mem/virtual"
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 
@@ -116,6 +118,7 @@ test_toml_marshal_unmarshal_full :: proc(t: ^testing.T) {
 	testing.expect(t, !strings.contains(raw, "secret-skip-me"))
 	testing.expect(t, !strings.contains(raw, "opt_empty"))
 	testing.expect(t, strings.contains(raw, `name = 'FDM'`))
+	testing.expect(t, strings.contains(raw, "released = 2026-12-14T09:30:00"))
 	testing.expect(t, strings.contains(raw, "[[mirrors]]"))
 
 	dst_cfg: Test_Config
@@ -152,6 +155,7 @@ test_toml_unmarshal_errors_and_arena :: proc(t: ^testing.T) {
 
 	unknown_err := unmarshal_string("port = 80\nextra = 1\n", &s, Unmarshal_Options{disallow_unknown_fields = true})
 	testing.expect_value(t, unknown_err.kind, Unmarshal_Error_Kind.Unknown_Field)
+	testing.expect_value(t, unmarshal_error_path(&unknown_err), "extra")
 
 	arena: vmem.Arena
 	testing.expect_value(t, vmem.arena_init_growing(&arena), vmem.Allocator_Error.None)
@@ -209,4 +213,116 @@ test_toml_marshal_unmarshal_1000_items_arena :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(decoded.items), 1000)
 	testing.expect_value(t, decoded.items[999].name, "mirror-999")
 	testing.expect_value(t, decoded.items[500].active, true)
+}
+
+@(private)
+Custom_Hex :: distinct u32
+
+@(private)
+marshal_hex_u32 :: proc(b: ^strings.Builder, v: any, opts: ^Marshal_Options) -> Marshal_Error {
+	_ = opts
+	val := (^Custom_Hex)(v.data)^
+	fmt.sbprintf(b, "'0x%04x'", u32(val))
+	return .None
+}
+
+@(private)
+unmarshal_hex_u32 :: proc(node: ^Node, dst: any, alloc: runtime.Allocator) -> Unmarshal_Error {
+	_ = alloc
+	s, ok := as_string(node)
+	if !ok || !strings.has_prefix(s, "0x") {
+		return Unmarshal_Error{kind = .Type_Mismatch, message = "expected 0x hex string"}
+	}
+	v, pok := strconv.parse_u64_of_base(s[2:], 16)
+	if !pok || v > u64(max(u32)) {
+		return Unmarshal_Error{kind = .Integer_Overflow, message = "hex out of u32 range"}
+	}
+	(^Custom_Hex)(dst.data)^ = Custom_Hex(v)
+	return {}
+}
+
+@(test)
+test_toml_error_paths_hooks_unions_int_maps :: proc(t: ^testing.T) {
+	// 1. Exact nested error path (e.g. "mirrors[1].weight")
+	Nested :: struct {
+		mirrors: []Test_Mirror,
+	}
+	bad_txt := `
+[[mirrors]]
+url = "https://ok.example"
+weight = 10
+
+[[mirrors]]
+url = "https://bad.example"
+weight = 99999
+`
+	n: Nested
+	defer for m in n.mirrors {
+		delete(m.url)
+	}
+	defer delete(n.mirrors)
+	nerr := unmarshal_string(bad_txt, &n)
+	testing.expect_value(t, nerr.kind, Unmarshal_Error_Kind.Integer_Overflow)
+	testing.expect_value(t, unmarshal_error_path(&nerr), "mirrors[1].weight")
+
+	// 2. Multi-variant union + integer-keyed map + custom marshaler/unmarshaler
+	Endpoint_A :: struct {
+		host: string,
+	}
+	Endpoint_B :: struct {
+		socket: string,
+		chmod:  u16,
+	}
+	Target_Union :: union {
+		string,
+		i64,
+		Endpoint_A,
+		Endpoint_B,
+	}
+	Full_Ext :: struct {
+		color:    Custom_Hex,
+		primary:  Target_Union,
+		fallback: Target_Union,
+		num:      Target_Union,
+		routes:   map[u16]string,
+	}
+
+	arena: vmem.Arena
+	testing.expect_value(t, vmem.arena_init_growing(&arena), vmem.Allocator_Error.None)
+	defer vmem.arena_destroy(&arena)
+	alloc := vmem.arena_allocator(&arena)
+
+	src := Full_Ext{
+		color    = Custom_Hex(0x1A2B),
+		primary  = Endpoint_B{socket = "/run/fdm.sock", chmod = 660},
+		fallback = "https://direct.example",
+		num      = i64(1234),
+		routes   = make(map[u16]string, 2, alloc),
+	}
+	src.routes[80] = "http"
+	src.routes[443] = "https"
+
+	m_hooks := [?]Custom_Marshal_Entry{{id = typeid_of(Custom_Hex), fn = marshal_hex_u32}}
+	u_hooks := [?]Custom_Unmarshal_Entry{{id = typeid_of(Custom_Hex), fn = unmarshal_hex_u32}}
+	mopts := MARSHAL_DEFAULT
+	mopts.sort_maps_by_key = true
+	mopts.custom_marshalers = m_hooks[:]
+	uopts := UNMARSHAL_DEFAULT
+	uopts.custom_unmarshalers = u_hooks[:]
+
+	encoded, merr := marshal_string(src, mopts, alloc)
+	testing.expect_value(t, merr, Marshal_Error.None)
+
+	dst: Full_Ext
+	uerr := unmarshal_string(encoded, &dst, uopts, alloc)
+	testing.expect_value(t, uerr.kind, Unmarshal_Error_Kind.None)
+	testing.expect_value(t, dst.color, Custom_Hex(0x1A2B))
+	ep_b, is_b := dst.primary.(Endpoint_B)
+	testing.expect(t, is_b && ep_b.socket == "/run/fdm.sock" && ep_b.chmod == 660)
+	fb_s, is_s := dst.fallback.(string)
+	testing.expect(t, is_s && fb_s == "https://direct.example")
+	num_v, is_i := dst.num.(i64)
+	testing.expect(t, is_i && num_v == 1234)
+	testing.expect_value(t, dst.routes[80], "http")
+	testing.expect_value(t, dst.routes[443], "https")
 }

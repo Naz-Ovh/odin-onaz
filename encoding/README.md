@@ -6,5 +6,11 @@ General-purpose, dependency-free, platform-independent encoding and decoding pac
 
 | Package | Brief |
 | --- | --- |
-| [toml](toml/) | Pure-Odin TOML 1.1 parser, DOM, canonical TOML/JSON emitters, stack `Builder`, and format-preserving scalar editor (`onaz:encoding/toml`). |
-| [yaml](yaml/) | Pure-Odin YAML 1.2 Core Schema parser, event-stream formatter, JSON converter, document builder, and emitter (`onaz:encoding/yaml`). |
+| [toml](toml/) | Pure-Odin TOML 1.1 parser, Go-style `marshal`/`unmarshal`, DOM, canonical TOML/JSON emitters, stack `Builder`, and format-preserving `edit_scalar` (`onaz:encoding/toml`). |
+| [yaml](yaml/) | Pure-Odin YAML 1.2 Core Schema parser, Go-style `marshal`/`unmarshal`, event-stream formatter, JSON converter, builder, emitter, and format-preserving `edit_scalar` (`onaz:encoding/yaml`). |
+
+Run the included CPU benchmark comparing `toml`, `yaml`, and `core:encoding/json` with:
+
+```sh
+odin run tools/bench_encoding -collection:onaz=. -o:speed
+```

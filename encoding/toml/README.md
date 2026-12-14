@@ -29,6 +29,7 @@ App_Config :: struct {
 	opt_note:  string            `toml:"note,omitempty"`,
 	mirrors:   []Mirror,
 	labels:    map[string]string,
+	routes:    map[u16]string,   // integer-keyed maps are supported too
 }
 
 src := `
@@ -38,6 +39,9 @@ resume = true
 
 [labels]
 env = "prod"
+
+[routes]
+443 = "https"
 
 [[mirrors]]
 url = "https://mirror-a.example/files"
@@ -53,7 +57,8 @@ alloc := vmem.arena_allocator(&arena)
 
 cfg: App_Config
 if err := toml.unmarshal_string(src, &cfg, toml.UNMARSHAL_DEFAULT, alloc); err.kind != .None {
-	fmt.eprintfln("line %d:%d: %s", err.line, err.column, err.message)
+	path := toml.unmarshal_error_path(&err)
+	fmt.eprintfln("%s (line %d:%d): %s", path, err.line, err.column, err.message)
 	return
 }
 fmt.printfln("%s (%d mirrors, tls=%v)", cfg.name, len(cfg.mirrors), cfg.mirrors[0].tls)
@@ -184,7 +189,8 @@ if est == .Ok {
 | [emit.odin](emit.odin) | Canonical TOML `emit`, `toml-test` tagged `emit_json`, and `emit_json_natural`. |
 | [build.odin](build.odin) | Stack-based `Builder` API for constructing TOML documents procedurally. |
 | [edit.odin](edit.odin) | Format-preserving `edit_scalar` splicing exact value spans. |
-| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder`. |
-| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file`. |
+| [reflect_common.odin](reflect_common.odin) | Shared reflection field cache, custom hook types, integer/string map helpers, and error-path formatting. |
+| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder` (custom hooks, multi-variant unions, int maps). |
+| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file` with exact field-path diagnostics. |
 | [toml_test.odin](toml_test.odin) | Unit tests covering parser, emitter, builder, editor, and `toml-test` 1.1 fixtures. |
 | [marshal_test.odin](marshal_test.odin) | Round-trip, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |
