@@ -145,3 +145,41 @@ test_disabled_ghost_button_no_fill_or_border :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == u32(r.theme.border), "disabled default button keeps border")
 	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == u32(disabled_bg_of(&r.ctx)), "disabled default button keeps disabled fill")
 }
+
+flat_table_cols := [2]Table_Column{
+	{title = "A", width = 80, min_width = 40},
+	{title = "B", width = 80, min_width = 40},
+}
+
+flat_table_cell :: proc(user: rawptr, row, col: int, buf: []u8) -> Table_Cell {
+	_ = user
+	_ = row
+	_ = col
+	_ = buf
+	return Table_Cell{kind = .Text, text = ""}
+}
+
+flat_and_border_draw :: proc(r: ^Rig) {
+	custom := canvas.rgba(0xaa, 0x33, 0x44, 0xff)
+	_ = column(&r.ctx, "root", {gap = 4, pad = 4})
+	_ = container(&r.ctx, "cbox", {bordered = true, pad = 4, style = {border = custom, has_height = true, height = 20}})
+	_ = end(&r.ctx)
+	_ = separator(&r.ctx, "csep", {style = {border = custom}})
+	_, _ = table_rich(&r.ctx, "ftbl", flat_table_cols[:], 1, -1, nil, flat_table_cell, {flat = true, row_height = 44, grow = 1})
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_flat_table_and_style_borders :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, flat_and_border_draw)
+	custom := u32(canvas.rgba(0xaa, 0x33, 0x44, 0xff))
+	cr := r.ctx.nodes[find_id(&r.ctx, "cbox")].c_rect
+	sr := r.ctx.nodes[find_id(&r.ctx, "csep")].c_rect
+	tr := r.ctx.nodes[find_id(&r.ctx, "ftbl")].c_rect
+	testing.expect(t, px_at(r, cr.x + cr.w / 2, cr.y) == custom, "container uses style.border")
+	testing.expect(t, px_at(r, sr.x + sr.w / 2, sr.y) == custom, "separator uses style.border")
+	testing.expect(t, px_at(r, tr.x, tr.y) == u32(r.theme.surface), "flat table omits outer border")
+	testing.expect(t, px_at(r, tr.x + 80, tr.y + 4) == u32(r.theme.surface), "flat table omits vertical header divider")
+}

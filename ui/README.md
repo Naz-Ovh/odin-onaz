@@ -651,9 +651,15 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   icon_ref, tile_color, tile_label, img, frac, tint}` with kinds
   Text, Icon_Text, Tile (coloured type tile or valid `img`
   thumbnail), Two_Line (13px/550 name over 11.5px muted meta)
-  and Progress (thin bar + percent or meta speed text). Only
+  and Progress (thin bar + percent or meta speed text). Setting
+  `Table_Opts.flat` omits the outer table border and header
+  vertical dividers, paints a surface header + row hairlines,
+  soft tinted tiles, and stacked progress cells (`text` + `meta`
+  over a full-width 4px bar). Only
   visible rows are queried. Text-only `Table_Cell_Fn` tables
   paint exactly as before (rich runs only when staged).
+  `Separator_Opts.style` and `Container_Box_Opts.style.border`
+  override the 1px border/line colour when non-zero.
 - Check cells (list_table_check.odin): kind `Check` paints a
   tri-state box (`check: Check_State` Unchecked/Checked/
   Partial, checkbox-widget styling) with an optional leading

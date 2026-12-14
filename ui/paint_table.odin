@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import theme "onaz:ui/theme"
 
 lt_cell_pad :: proc(ctx: ^Context) -> i32 {
 	return max(1, scale_px(ctx, 6))
@@ -197,7 +198,9 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 	if n.c_style.has_radius {
 		rad = min(scale_px(ctx, max(0, n.c_style.radius)), min(rect.w, rect.h) / 2)
 	}
-	paint_border(ctx, rect, rad, ctx.theme.border, border_bottom_of(ctx))
+	if !(n.kind == .Table && n.c_bordered) {
+		paint_border(ctx, rect, rad, ctx.theme.border, border_bottom_of(ctx))
+	}
 	var_err: Error = nil
 	if n.kind == .Table {
 		if e := paint_table_header(ctx, n); e != nil {
@@ -228,6 +231,10 @@ paint_lt_rows :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if n.kind == .Table {
 			if e := paint_table_row_cells(ctx, n, row, rrect, style, &buf); e != nil && var_err == nil {
 				var_err = e
+			}
+			if n.c_bordered && rrect.h > 0 && rrect.w > 0 {
+				bw := max(1, scale_px(ctx, 1))
+				canvas.fill_rect(&ctx.surface, {rrect.x, rrect.y + rrect.h - bw, rrect.w, bw}, theme.grid_line_of(ctx.theme))
 			}
 			continue
 		}
@@ -272,11 +279,17 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	c := &ctx.surface
+	flat := n.c_bordered
 	header := canvas.Rect{rect.x, rect.y, max(0, rect.w - lt_lane_w(ctx, n)), hh}
-	canvas.fill_rect(c, header, ctx.theme.hover)
+	canvas.fill_rect(c, header, ctx.theme.surface if flat else ctx.theme.hover)
 	bw := max(1, scale_px(ctx, 1))
-	canvas.fill_rect(c, {rect.x, rect.y + hh - bw, header.w, bw}, border_bottom_of(ctx))
-	style := text_style(ctx, true)
+	line_col := theme.grid_line_of(ctx.theme) if flat else border_bottom_of(ctx)
+	canvas.fill_rect(c, {rect.x, rect.y + hh - bw, header.w, bw}, line_col)
+	style := text_style(ctx, !flat)
+	if flat {
+		style.size_px = max(1, scale_px(ctx, theme.type_muted_of(ctx.theme)))
+		style.weight = 500
+	}
 	pad := lt_cell_pad(ctx)
 	var_err: Error = nil
 	count := lt_col_count_c(n)
@@ -288,7 +301,7 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 		cell := canvas.Rect{cx, rect.y, cw, hh}
 		coldef := n.c_table_cols[col]
 		title := coldef.title
-		colr := ctx.theme.text
+		colr := ctx.theme.muted if flat else ctx.theme.text
 		if n.c_disabled {
 			colr = ctx.theme.disabled
 		}
@@ -309,7 +322,7 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 				}
 			}
 		}
-		if col + 1 < count {
+		if !flat && col + 1 < count {
 			boundary := sat_add(cx, cw)
 			dx := boundary - bw / 2
 			canvas.fill_rect(c, {dx, rect.y, bw, hh}, ctx.theme.border)

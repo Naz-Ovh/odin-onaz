@@ -211,13 +211,17 @@ paint_separator :: proc(ctx: ^Context, n: ^Node) {
 		return
 	}
 	c := &ctx.surface
+	col := ctx.theme.border
+	if u32(n.c_style.border) != 0 {
+		col = n.c_style.border
+	}
 	bw := max(1, scale_px(ctx, 1))
 	if n.c_vertical {
 		lw := min(bw, rect.w)
-		canvas.fill_rect(c, {rect.x + (rect.w - lw) / 2, rect.y, lw, rect.h}, ctx.theme.border)
+		canvas.fill_rect(c, {rect.x + (rect.w - lw) / 2, rect.y, lw, rect.h}, col)
 	} else {
 		lh := min(bw, rect.h)
-		canvas.fill_rect(c, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, ctx.theme.border)
+		canvas.fill_rect(c, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, col)
 	}
 }
 

@@ -61,7 +61,13 @@ paint_container_box :: proc(ctx: ^Context, n: ^Node) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	paint_border_corners(ctx, rect, container_corners(ctx, n, rect), ctx.theme.border, border_bottom_of(ctx))
+	main := ctx.theme.border
+	bottom := border_bottom_of(ctx)
+	if u32(n.c_style.border) != 0 {
+		main = n.c_style.border
+		bottom = n.c_style.border
+	}
+	paint_border_corners(ctx, rect, container_corners(ctx, n, rect), main, bottom)
 }
 
 // paint_container paints the bordered box when bordered; the

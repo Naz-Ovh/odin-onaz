@@ -97,6 +97,10 @@ Table_Opts :: struct {
 	// Selection-row style: same fields as List_Opts.style.
 	style:         Style,
 	sel_marker_w:  i32,
+	// flat omits the outer table border and header vertical
+	// dividers, paints a surface header with a hairline, row
+	// hairlines, soft tinted tiles, and stacked progress cells.
+	flat:          bool,
 }
 
 // Table_Result: col_resized >= 0 when a divider drag is pending
@@ -378,8 +382,10 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	n.s_table_cols = columns
 	n.s_gap_x = e_col
 	n.s_value = e_desc
+	n.s_bordered = opts.flat
 	if user != n.c_user || get_cell != n.c_get_cell || opts.rich_cell != n.c_get_rich || n.c_get_row != nil ||
-	   lt_cols_changed(n.c_table_cols, columns) || e_col != n.c_gap_x || e_desc != n.c_value {
+	   lt_cols_changed(n.c_table_cols, columns) || e_col != n.c_gap_x || e_desc != n.c_value ||
+	   opts.flat != n.c_bordered {
 		n.prop_changed = true
 	}
 	return res, nil

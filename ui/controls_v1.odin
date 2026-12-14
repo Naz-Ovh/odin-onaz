@@ -50,6 +50,7 @@ Separator_Opts :: struct {
 	hidden:   bool,
 	grow:     i32,
 	align:    Align,
+	style:    Style,
 }
 
 Spacer_Opts :: struct {
@@ -251,6 +252,7 @@ separator :: proc(ctx: ^Context, id: string, opts: Separator_Opts = {}) -> Error
 	if verr != nil {
 		return verr
 	}
+	set_node_style(ctx, n, opts.style)
 	if opts.vertical != n.c_vertical {
 		n.prop_changed = true
 	}

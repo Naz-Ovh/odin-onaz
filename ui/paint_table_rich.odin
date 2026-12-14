@@ -120,19 +120,27 @@ lt_paint_tile :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, rect:
 		if u32(fill) == 0 {
 			fill = theme.tile_color(ctx.theme, .General)
 		}
-		canvas.fill_rounded_rect(c, box, rad, fill)
+		if n.c_bordered {
+			bg := blend_color(ctx.theme.surface, fill, 0.15)
+			bd := blend_color(ctx.theme.surface, fill, 0.30)
+			canvas.fill_rounded_rect(c, box, rad, bg)
+			paint_border(ctx, box, rad, bd, bd)
+		} else {
+			canvas.fill_rounded_rect(c, box, rad, fill)
+		}
 		label := cell.tile_label
 		if len(label) == 0 {
 			label = lt_tile_label_of(cell.text)
 		}
-		lt_paint_tile_label(ctx, box, label)
+		lcol := fill if n.c_bordered else canvas.Color(0xffffffff)
+		lt_paint_tile_label(ctx, box, label, lcol)
 	}
 	_ = row
 	return box.x + box.w + scale_px(ctx, 8)
 }
 
 // lt_paint_tile_label centres the tile's 2-3 letters in box.
-lt_paint_tile_label :: proc(ctx: ^Context, box: canvas.Rect, label: string) {
+lt_paint_tile_label :: proc(ctx: ^Context, box: canvas.Rect, label: string, col := canvas.Color(0xffffffff)) {
 	if len(label) == 0 || box.w <= 0 || box.h <= 0 {
 		return
 	}
@@ -144,7 +152,7 @@ lt_paint_tile_label :: proc(ctx: ^Context, box: canvas.Rect, label: string) {
 	asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	tx := box.x + max(0, (box.w - max(0, tw)) / 2)
 	base := box.y + asc + max(0, (box.h - line_h) / 2)
-	_ = draw_text(ctx, tx, base, label, style, canvas.Color(0xffffffff), max(0, box.x + box.w - tx))
+	_ = draw_text(ctx, tx, base, label, style, col, max(0, box.x + box.w - tx))
 }
 
 // lt_paint_two_line paints name (13/550) over meta (11.5 muted)
@@ -224,8 +232,63 @@ lt_progress_text :: proc(ctx: ^Context, cell: Table_Cell, buf: []u8) -> string {
 	return string(buf[:n])
 }
 
+// lt_paint_progress_stacked paints pct + meta above a full-width 4px bar.
+lt_paint_progress_stacked :: proc(ctx: ^Context, n: ^Node, cell: Table_Cell, rect: canvas.Rect, buf: []u8) -> Error {
+	pad := lt_cell_pad(ctx)
+	pct_st := text_style(ctx, false)
+	pct_st.size_px = max(1, scale_px(ctx, 11))
+	pct_st.weight = 600
+	meta_st := pct_st
+	meta_st.weight = 400
+	asc, _, line_h := ctx.text.metrics(ctx.text.ctx, pct_st)
+	gap := max(1, scale_px(ctx, 4))
+	bar_h := min(rect.h, max(1, scale_px(ctx, 4)))
+	total_h := sat_add(line_h, sat_add(gap, bar_h))
+	top := rect.y + max(0, (rect.h - total_h) / 2)
+	inner_w := max(0, rect.w - 2 * pad)
+	err: Error = nil
+	pct_txt := cell.text
+	if len(pct_txt) == 0 && len(cell.meta) == 0 {
+		pct_txt = lt_progress_text(ctx, cell, buf)
+	}
+	pct_col := ctx.theme.disabled if n.c_disabled else ctx.theme.text
+	meta_col := ctx.theme.disabled if n.c_disabled else ctx.theme.muted
+	if len(pct_txt) > 0 && len(cell.meta) > 0 {
+		mw, _ := measure_w_cached(ctx, cell.meta, meta_st)
+		mw = max(0, min(mw, inner_w))
+		pw := max(0, inner_w - mw - scale_px(ctx, 6))
+		err = draw_text(ctx, rect.x + pad, top + asc, pct_txt, pct_st, pct_col, pw)
+		if merr := draw_text(ctx, rect.x + rect.w - pad - mw, top + asc, cell.meta, meta_st, meta_col, mw); merr != nil && err == nil {
+			err = merr
+		}
+	} else if len(pct_txt) > 0 {
+		err = draw_text(ctx, rect.x + pad, top + asc, pct_txt, pct_st, pct_col, inner_w)
+	} else if len(cell.meta) > 0 {
+		err = draw_text(ctx, rect.x + pad, top + asc, cell.meta, meta_st, meta_col, inner_w)
+	}
+	if inner_w > 0 {
+		bar := canvas.Rect{rect.x + pad, top + line_h + gap, inner_w, bar_h}
+		rad := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
+		canvas.fill_rounded_rect(&ctx.surface, bar, rad, ctx.theme.hover)
+		fw := i32(f32(inner_w) * clamp(cell.frac, 0, 1))
+		if fw > 0 {
+			fr := bar
+			fr.w = fw
+			fill := cell.tint if u32(cell.tint) != 0 else ctx.theme.accent
+			if n.c_disabled {
+				fill = ctx.theme.disabled
+			}
+			canvas.fill_rounded_rect(&ctx.surface, fr, rad, fill)
+		}
+	}
+	return err
+}
+
 // lt_paint_progress_cell paints the thin bar plus trailing text.
 lt_paint_progress_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, rect: canvas.Rect, buf: []u8) -> Error {
+	if n.c_bordered && rect.h >= scale_px(ctx, 36) {
+		return lt_paint_progress_stacked(ctx, n, cell, rect, buf)
+	}
 	pad := lt_cell_pad(ctx)
 	style := lt_rich_name_style(ctx)
 	text := lt_progress_text(ctx, cell, buf)
