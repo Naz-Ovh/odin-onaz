@@ -17,3 +17,4 @@ Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`
 | [hedera/core](hedera/core/) | Hedera account IDs (HIP-15 checksums), Ed25519/ECDSA keys (DER, mnemonic), CryptoTransfer transactions: build, sign, hash, parse, verify (`onaz:chain/hedera/core`). |
 | [hedera/mirror](hedera/mirror/) | Read-only Hedera Mirror Node REST client: accounts, balances, tokens, transactions, fees, nodes, contract call simulation, paging (`onaz:chain/hedera/mirror`). |
 | [solana/core](solana/core/) | Solana keys, PDAs/ATAs, compact-u16, legacy and v0 messages with lookup tables, transactions, System/ComputeBudget/Memo/SPL Token instructions (`onaz:chain/solana/core`). |
+| [wallet](wallet/) | Multi-chain wallet core: locked/unlocked state, BIP-39/BIP-32/SLIP-0010 accounts on EVM/Solana/Sui/Hedera, message/transaction signing dispatch, Hedera account-id mappings, and versioned vault-backed OWAL storage (`onaz:chain/wallet`). |
