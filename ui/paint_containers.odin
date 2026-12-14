@@ -252,10 +252,10 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	if n.c_disabled {
 		col = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 {
+	} else if u32(n.c_style.ink) != 0 && !(n.c_ghost && n.hovered && !n.c_primary && !n.c_danger) {
 		col = n.c_style.ink
 	}
-	inset := scale_px(ctx, 4)
+	inset := scale_px(ctx, max(0, n.c_style.pad_x)) if n.c_style.has_pad_x else scale_px(ctx, 4)
 	size := min(rect.w, rect.h) - 2 * inset
 	if size < 1 {
 		size = min(rect.w, rect.h)

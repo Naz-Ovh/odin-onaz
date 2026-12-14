@@ -645,6 +645,10 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   built-in in `button` opts, `icon_button` opts, `nav_row` opts,
   overlay `Menu_Item.icon_ref` and rich table cells. onaz
   embeds no app glyphs; points stay in caller storage.
+- `Icon_Button_Opts.style.pad_x` (when `has_pad_x` is set) sets the
+  icon inset inside the button rect (default 4px), so a 32x32 toolbar
+  button with `pad_x = 8` paints a crisp 16px icon; hovered ghost icon
+  buttons darken from `style.ink` to `theme.text`.
 - `Search_Field_Opts.icon_ref` stages a leading 16px icon slot (same
   as `Text_Field_Opts.icon_ref`), offsetting text, caret, and hit-testing.
 - Focus outlines follow `:focus-visible`: keyboard (`Tab`, `F10`/`Alt`)

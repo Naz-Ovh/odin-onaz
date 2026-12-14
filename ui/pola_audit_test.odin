@@ -207,3 +207,29 @@ test_search_field_leading_icon :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, ink_px > 0, "search_field paints leading icon in left slot")
 }
+
+icon_inset_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	_, _ = icon_button(&r.ctx, "ib", .Play, "Play", {kind = .Ghost, style = {has_width = true, width = 32, has_height = true, height = 32, has_pad_x = true, pad_x = 8, ink = r.theme.muted}})
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_icon_button_pad_x_inset :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, icon_inset_draw)
+	ir := r.ctx.nodes[find_id(&r.ctx, "ib")].c_rect
+	bg := u32(r.theme.surface)
+	// With pad_x = 8 on a 32x32 button, the outer 6px margin stays clear.
+	testing.expect(t, px_at(r, ir.x + 5, ir.y + ir.h / 2) == bg, "outer margin clear with pad_x=8")
+	ink_px := 0
+	for y in ir.y + 8 ..< ir.y + ir.h - 8 {
+		for x in ir.x + 8 ..< ir.x + ir.w - 8 {
+			if px_at(r, x, y) != bg {
+				ink_px += 1
+			}
+		}
+	}
+	testing.expect(t, ink_px > 0, "16px icon paints inside padded 32x32 button")
+}
