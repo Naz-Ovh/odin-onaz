@@ -430,6 +430,37 @@ scale_px :: proc(ctx: ^Context, logical: i32) -> i32 {
 	return i32(v)
 }
 
+// scale_of returns the frame scale (permille, 1000 = 1x) for
+// hosts that paint beside the core (onaz:ui/overlay panels):
+// 0 for a nil context, else the last frame_begin scale.
+scale_of :: proc(ctx: ^Context) -> i32 {
+	if ctx == nil {
+		return 0
+	}
+	return ctx.scale
+}
+
+// scale_at converts logical pixels to device pixels at an
+// explicit permille scale (0 = 1x), like scale_px but for
+// painters that hold no Context (overlay panels).
+scale_at :: proc(scale: i32, logical: i32) -> i32 {
+	if logical <= 0 {
+		return 0
+	}
+	sc := scale
+	if sc <= 0 {
+		sc = 1000
+	}
+	v := (i64(logical) * i64(sc) + 500) / 1000
+	if v < 1 {
+		return 1
+	}
+	if v > i64(max(i32)) {
+		return max(i32)
+	}
+	return i32(v)
+}
+
 // add_damage clips and accumulates one rect in committed damage.
 add_damage :: proc(ctx: ^Context, r: canvas.Rect) {
 	if !dmg_ready(ctx) {

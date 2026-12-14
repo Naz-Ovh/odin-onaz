@@ -386,16 +386,20 @@ items_content_width :: proc(s: ^State, items: []Menu_Item, text: ui.Text_Iface, 
 		if it.separator {
 			continue
 		}
-		w := sat_add(measure_w(text, it.label, style), menu_icon_slot(items))
+		sc := s.scale
+		if sc <= 0 {
+			sc = 1000
+		}
+		w := sat_add(measure_w(text, it.label, style), menu_icon_slot(items, sc))
 		hint := it.shortcut
 		if len(hint) == 0 && len(it.action) > 0 && s.shortcut_ctx != nil {
 			hint = ui.shortcut_text_of(s.shortcut_ctx, it.action, s.shortcut_buf)
 		}
 		if len(hint) > 0 {
-			w = sat_add(w, sat_add(measure_w(text, hint, style), SHORTCUT_GAP))
+			w = sat_add(w, sat_add(measure_w(text, hint, style), spx(sc, SHORTCUT_GAP)))
 		}
 		if len(it.children) > 0 {
-			w = sat_add(w, 12)
+			w = sat_add(w, spx(sc, 12))
 		}
 		content_w = max(content_w, w)
 	}
@@ -478,27 +482,28 @@ parent_row_top :: proc(s: ^State, depth: int) -> i32 {
 
 // draw_submenus paints every open level above its parent panel.
 draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
-	_ = cfg
 	if s.sub_depth <= 0 {
 		return
 	}
-	style := ui.Text_Style{size_px = th.font_size}
+	sc := s.scale
+	if sc <= 0 {
+		sc = cfg_scale(cfg)
+		s.scale = sc
+	}
+	style := ui.Text_Style{size_px = spx(sc, th.font_size)}
 	ascent, line_h := metrics_of(text, style)
-	pad_h := max(8, th.pad)
-	pad_v := max(4, th.pad / 2)
-	gap := max(0, th.gap)
-	row_h := max(24, line_h + 2 * pad_v)
-	radius := max(0, th.radius)
-	margin_x := edge_margin(c.width)
-	margin_y := edge_margin(c.height)
+	pad_h := spx(sc, max(8, th.pad))
+	pad_v := spx(sc, max(4, th.pad / 2))
+	gap := spx(sc, max(0, th.gap))
+	row_h := max(spx(sc, 24), line_h + 2 * pad_v)
+	radius := spx(sc, max(0, th.radius))
+	margin_x := edge_margin_sc(c.width, sc)
+	margin_y := edge_margin_sc(c.height, sc)
 	for depth in 1..=s.sub_depth {
 		f := &s.subs[depth - 1]
 		f.row_h = row_h
-		f.sep_h = SEPARATOR_HEIGHT
-		check_w: i32 = 0
-		if items_need_check(f.items) {
-			check_w = 16 + gap
-		}
+		f.sep_h = spx(sc, SEPARATOR_HEIGHT)
+		check_w := menu_check_col(f.items, false, sc, gap)
 		avail_h: i32 = 0
 		if c.height > 2 * margin_y {
 			avail_h = c.height - 2 * margin_y - 2
@@ -520,12 +525,12 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		visible_h := max(0, sat_sub(h, 2))
 		sub_total: i32 = 0
 		for i in 0..<len(f.items) {
-			sub_total = sat_add(sub_total, sub_row_height(f.items, i, row_h, SEPARATOR_HEIGHT))
+			sub_total = sat_add(sub_total, sub_row_height(f.items, i, row_h, f.sep_h))
 		}
-		lane_w := menu_lane_w(sub_total, visible_h, th)
+		lane_w := spx(sc, menu_lane_w(sub_total, visible_h, th))
 		content_w := items_content_width(s, f.items, text, style)
-		desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, 2))
-		desired_w = max(desired_w, 120)
+		desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, spx(sc, 2)))
+		desired_w = max(desired_w, spx(sc, 120))
 		desired_w = sat_add(desired_w, lane_w)
 		w := desired_w
 		if c.width > 2 * margin_x {
@@ -550,7 +555,7 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		paint_sub_rows(s, f, c, th)
 		paint_sub_items(s, f, c, text, th, check_w, pad_h, ascent, line_h, style)
 		if lane_w > 0 {
-			paint_sub_scrollbar(f, c, th)
+			paint_sub_scrollbar(f, c, th, sc)
 		}
 		panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
 	}
@@ -597,20 +602,23 @@ paint_sub_items :: proc(s: ^State, f: ^Sub_Frame, c: ^canvas.Canvas, text: ui.Te
 }
 
 // paint_check_mark draws a check (checkable) or a filled tick
-// square (radio) in the check column of a row.
-paint_check_mark :: proc(c: ^canvas.Canvas, bounds_x: i32, cy: i32, rh: i32, pad_h: i32, radio: bool, th: theme.Theme) {
+// square (radio) in the check column of a row, at frame
+// scale sc (permille; glyph box 16 logical px).
+paint_check_mark :: proc(c: ^canvas.Canvas, bounds_x: i32, cy: i32, rh: i32, pad_h: i32, radio: bool, th: theme.Theme, sc: i32 = 1000) {
+	box := spx(sc, 16)
 	bx := sat_add(bounds_x, sat_add(1, pad_h))
-	by := sat_add(cy, (rh - 16) / 2)
+	by := sat_add(cy, (rh - box) / 2)
 	if radio {
-		canvas.fill_rect(c, {sat_add(bx, 4), sat_add(by, 5), 8, 6}, th.accent)
+		canvas.fill_rect(c, {sat_add(bx, spx(sc, 4)), sat_add(by, spx(sc, 5)), spx(sc, 8), spx(sc, 6)}, th.accent)
 		return
 	}
+	u := f32(sc) / 1000
 	pts := [3][2]f32{
-		{f32(bx) + 3.5, f32(by) + 8.5},
-		{f32(bx) + 6.5, f32(by) + 11.5},
-		{f32(bx) + 12.5, f32(by) + 4.5},
+		{f32(bx) + 3.5 * u, f32(by) + 8.5 * u},
+		{f32(bx) + 6.5 * u, f32(by) + 11.5 * u},
+		{f32(bx) + 12.5 * u, f32(by) + 4.5 * u},
 	}
-	canvas.stroke_polyline(c, pts[:], 2, th.accent)
+	canvas.stroke_polyline(c, pts[:], f32(max(1, spx(sc, 2))), th.accent)
 }
 
 paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^canvas.Canvas, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
@@ -622,21 +630,25 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 		}
 		return
 	}
+	sc := s.scale
+	if sc <= 0 {
+		sc = 1000
+	}
 	if it.checked && check_w > 0 {
-		paint_check_mark(c, f.bounds.x, cy, rh, pad_h, it.radio, th)
+		paint_check_mark(c, f.bounds.x, cy, rh, pad_h, it.radio, th, sc)
 	}
 	ink := menu_item_ink(it, th)
 	base := baseline_in(cy, rh, ascent, line_h)
-	slot := menu_icon_slot(f.items)
+	slot := menu_icon_slot(f.items, sc)
 	tx := sat_add(f.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
 	if !ui.icon_ref_empty(it.icon_ref) {
-		isz := min(MENU_ICON_SIZE, max(1, rh - 6))
+		isz := min(spx(sc, MENU_ICON_SIZE), max(1, rh - spx(sc, 6)))
 		ix := sat_add(f.row0.x, sat_add(pad_h, check_w))
 		ui.draw_icon_ref(c, it.icon_ref, ix, sat_add(cy, (rh - isz) / 2), isz, ink)
 	}
 	arrow_w: i32 = 0
 	if len(it.children) > 0 {
-		arrow_w = 12
+		arrow_w = spx(sc, 12)
 	}
 	mw := max(0, sat_sub(sat_sub(sat_sub(f.row0.w, pad_h), sat_add(pad_h, sat_add(check_w, slot))), arrow_w))
 	hint := it.shortcut
@@ -646,7 +658,7 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 	sw: i32 = 0
 	if len(hint) > 0 {
 		sw = measure_w(text, hint, style)
-		mw = max(0, mw - sw - SHORTCUT_GAP)
+		mw = max(0, mw - sw - spx(sc, SHORTCUT_GAP))
 	}
 	draw_line_ellipsized(c, text, it.label, tx, base, style, ink, mw)
 	if sw > 0 {
@@ -655,14 +667,17 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 		draw_line_ellipsized(c, text, hint, sx, base, style, hint_col, sw)
 	}
 	if arrow_w > 0 {
-		ax := sat_sub(sat_sub(sat_add(f.row0.x, f.row0.w), pad_h), 8)
+		ax := sat_sub(sat_sub(sat_add(f.row0.x, f.row0.w), pad_h), spx(sc, 8))
 		mid := sat_add(cy, rh / 2)
+		dy := f32(spx(sc, 4))
+		dx := f32(spx(sc, 6))
+		lw := f32(max(1, spx(sc, 2)))
 		pts := [2][2]f32{
-			{f32(ax), f32(mid - 4)},
-			{f32(ax + 6), f32(mid)},
+			{f32(ax), f32(mid) - dy},
+			{f32(ax) + dx, f32(mid)},
 		}
-		canvas.stroke_polyline(c, pts[:], 2, ink)
-		canvas.stroke_line(c, f32(ax + 6), f32(mid), f32(ax), f32(mid + 4), 2, ink)
+		canvas.stroke_polyline(c, pts[:], lw, ink)
+		canvas.stroke_line(c, f32(ax) + dx, f32(mid), f32(ax), f32(mid) + dy, lw, ink)
 	}
 	_ = idx
 }

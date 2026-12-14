@@ -81,6 +81,16 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
 		border_col = n.c_style.border
 	}
+	// Track fill first: the raised active pill below reads
+	// against it in both themes (white-on-white was invisible
+	// in light when the track stayed transparent).
+	track_fill := ctx.theme.pressed
+	if u32(track_fill) == 0 {
+		track_fill = theme.surface_2_of(ctx.theme)
+	}
+	if !n.c_disabled {
+		canvas.fill_rounded_rect(c, rect, scale_px(ctx, 9), track_fill)
+	}
 	paint_border_corners(ctx, rect, corners, border_col, border_col)
 	count := tabs_count_committed(n)
 	active := n.c_active // -1 = no segment active (no raised pill)

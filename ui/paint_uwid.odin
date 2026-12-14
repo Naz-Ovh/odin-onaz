@@ -295,9 +295,9 @@ paint_tree_check :: proc(ctx: ^Context, n: ^Node, box: canvas.Rect, state: Check
 	if state == .Unchecked {
 		return
 	}
-	// On accent fills the mark is accent_text, like check cells.
+	// On accent fills the mark is the primary ink, like check cells.
 	if !n.c_disabled && state != .Unchecked {
-		mark = ctx.theme.accent_text
+		mark = primary_ink(ctx, ctx.theme.accent)
 		if u32(mark) == 0 {
 			mark = ctx.theme.text
 		}

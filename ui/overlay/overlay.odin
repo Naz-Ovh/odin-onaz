@@ -72,6 +72,12 @@ Config :: struct {
 	kind:       Kind,
 	shortcut_ctx: ^ui.Context,
 	shortcut_buf: []u8,
+	// scale is the frame scale in permille (1000 = 1x) every
+	// panel metric follows, like base widgets: <= 0 falls back
+	// to shortcut_ctx's scale, then to 1000. New optional field;
+	// existing callers keep the shipped 1x look until they pass
+	// their frame scale (ui.scale_of(ctx)).
+	scale:      i32,
 	anchor:     canvas.Rect,
 	items:      []string,
 	menu_items: []Menu_Item,
@@ -215,6 +221,9 @@ State :: struct {
 	shortcut_buf: []u8,
 	row_h:       i32,
 	sep_h:       i32,
+	// scale is the permille frame scale from the last draw
+	// (1000 at 1x); geometry helpers read it via spx.
+	scale:       i32,
 	// Root-menu scrollbar geometry from the last draw (zero
 	// when no lane is showing) and drag state.
 	sb_lane:      canvas.Rect,

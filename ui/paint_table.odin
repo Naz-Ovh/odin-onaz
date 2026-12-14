@@ -127,7 +127,8 @@ lt_sel_fill :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 // lt_sel_ink resolves cursor-row ink over the normal ink:
 // an explicit style.ink wins; a custom fill without ink keeps
 // the normal ink (never forced accent_text); the zero style
-// keeps the shipped accent_text on the accent fill.
+// keeps the shipped primary ink (accent_text while it meets
+// AA on the accent fill) on the accent fill.
 lt_sel_ink :: proc(ctx: ^Context, n: ^Node, normal: canvas.Color) -> canvas.Color {
 	if u32(n.c_style.ink) != 0 {
 		return n.c_style.ink
@@ -135,7 +136,7 @@ lt_sel_ink :: proc(ctx: ^Context, n: ^Node, normal: canvas.Color) -> canvas.Colo
 	if u32(n.c_style.bg) != 0 {
 		return normal
 	}
-	return ctx.theme.accent_text
+	return primary_ink(ctx, lt_sel_fill(ctx, n))
 }
 
 lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {

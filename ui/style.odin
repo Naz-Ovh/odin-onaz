@@ -106,9 +106,27 @@ apply_style_sizes :: proc(ctx: ^Context, n: ^Node) {
 // style_fixed_kind reports whether this node's kind treats
 // a fixed Style size as binding even under .Stretch
 // cross-axis alignment (icon_button/select_button: a Style
-// width must not be stretched away by the container).
+// width must not be stretched away by the container; the
+// single-line controls too, so a Style height of 32 in a
+// toolbar row stays 32 instead of stretching to the row).
 style_fixed_kind :: proc(n: ^Node) -> bool {
-	return n.kind == .Icon_Button || n.kind == .Select_Button
+	#partial switch n.kind {
+	case .Icon_Button, .Select_Button, .Search_Field, .Text_Field, .Number_Input, .Combo_Box, .Stepper:
+		return true
+	}
+	return false
+}
+
+// style_fixed_center reports whether a stretched fixed-size
+// single-line control centres on the cross axis (toolbar
+// convention: it lines up with centred sibling buttons
+// instead of hugging the row's start edge).
+style_fixed_center :: proc(n: ^Node) -> bool {
+	#partial switch n.kind {
+	case .Search_Field, .Text_Field, .Number_Input, .Combo_Box, .Stepper:
+		return true
+	}
+	return false
 }
 
 // style_fixed_cross reports whether a Style-fixed size on

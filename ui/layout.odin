@@ -573,11 +573,20 @@ arrange_linear :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 		pref_cross := ch.pref_h if horizontal else ch.pref_w
 		switch ch.s_align {
 		case .Stretch:
-			// A Style-fixed cross size on icon/select buttons
-			// wins over stretch fill; other widgets keep the
-			// shipped stretch behaviour.
+			// A Style-fixed cross size wins over stretch fill;
+			// other widgets keep the shipped stretch behaviour.
+			// Fixed single-line controls centre on the cross
+			// axis so a 32px search field lines up with centred
+			// 32px sibling buttons in a taller row.
 			if style_fixed_cross(ch, !horizontal) {
 				cross_size = max(0, min(pref_cross, cross_size))
+				if style_fixed_center(ch) {
+					if horizontal && cross_size < content.h {
+						cross_pos = sat_i32(i64(content.y) + (i64(content.h) - i64(cross_size)) / 2)
+					} else if !horizontal && cross_size < content.w {
+						cross_pos = sat_i32(i64(content.x) + (i64(content.w) - i64(cross_size)) / 2)
+					}
+				}
 			}
 		case .Start:
 			cross_size = max(0, min(pref_cross, cross_size))
@@ -614,7 +623,22 @@ arrange_scroll :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 			ch.s_clip = {}
 			continue
 		}
-		content_w := max(0, max(ch.pref_w, rect.w))
+		// Reserve the vertical scrollbar lane inside the scroll
+		// area whenever the content overflows vertically: the
+		// child lays out in the narrower width and clips there,
+		// so the painted bar never covers content at the right
+		// edge (icons, fields, tiles). Content genuinely wider
+		// than the viewport keeps its width (horizontal scroll).
+		avail_w := rect.w
+		sw := scale_px(ctx, ctx.theme.scrollbar_w)
+		if ch.pref_h > rect.h && sw > 0 && rect.w > sw {
+			avail_w = rect.w - sw
+			child_clip = rect_inter(child_clip, canvas.Rect{rect.x, rect.y, avail_w, rect.h})
+		}
+		content_w := max(0, max(ch.pref_w, avail_w))
+		if ch.pref_w <= rect.w {
+			content_w = avail_w
+		}
 		content_h := max(0, max(ch.pref_h, rect.h))
 		// Reserve the horizontal lane strip when content is wider
 		// than the viewport so the lane never covers content.

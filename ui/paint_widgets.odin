@@ -241,7 +241,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 		// Tri-state dash: a crisp horizontal bar across the
 		// box midline, spanning the check mark's extent.
 		u := f32(ctx.scale) / 1000
-		mark := ctx.theme.accent_text
+		mark := primary_ink(ctx, ctx.theme.accent)
 		if n.c_disabled {
 			mark = ctx.theme.disabled
 		}
@@ -255,7 +255,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 			{f32(bx) + 6.5 * u, f32(by) + 11.5 * u},
 			{f32(bx) + 12.5 * u, f32(by) + 4.5 * u},
 		}
-		mark := ctx.theme.accent_text
+		mark := primary_ink(ctx, ctx.theme.accent)
 		if n.c_disabled {
 			mark = ctx.theme.disabled
 		}

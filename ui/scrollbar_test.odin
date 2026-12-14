@@ -1,9 +1,10 @@
 #+build !js
 // Scrollbar hit priority, drag and slim-paint regressions. The
 // painted track/thumb is the slim rect centred in the full
-// theme.scrollbar_w hit lane; the lane (clipped as painted)
-// wins over stretched scroll content and interactive underlay,
-// while later siblings still win over the lane.
+// theme.scrollbar_w hit lane; arrange_scroll reserves that
+// lane inside the scroll area, so stretched content ends at
+// the lane's left edge and the lane (clipped as painted) wins
+// hit-testing, while later siblings still win over the lane.
 package ui
 
 import "core:testing"
@@ -88,7 +89,8 @@ test_scrollbar_lane_priority_over_button_underlay :: proc(t: ^testing.T) {
 	b0 := find_id(&r.ctx, "sb-b0")
 	lane_cx := g.lane.x + g.lane.w / 2
 	thumb_y := g.thumb_lane.y + 2
-	testing.expect(t, rect_contains(r.ctx.nodes[b0].c_rect, lane_cx, thumb_y), "button underlays the lane at the thumb")
+	testing.expect(t, r.ctx.nodes[b0].c_rect.x + r.ctx.nodes[b0].c_rect.w <= g.lane.x, "button ends at the reserved lane, never under it")
+	testing.expect(t, !rect_contains(r.ctx.nodes[b0].c_rect, lane_cx, thumb_y), "lane point is outside the button")
 	testing.expect(t, hit_test(&r.ctx, 0, lane_cx, thumb_y) == view, "lane hit is the scroll node, not the button")
 	handled := sb_down(t, r, lane_cx, thumb_y)
 	testing.expect(t, handled, "thumb press handled")
@@ -160,7 +162,7 @@ test_scrollbar_track_click_pages :: proc(t: ^testing.T) {
 	b3 := find_id(&r.ctx, "sb-b3")
 	page_y := r.ctx.nodes[b3].c_rect.y + 3
 	testing.expect(t, page_y >= g.thumb_lane.y + g.thumb_lane.h && rect_contains(g.hit_lane, lane_cx, page_y), "page point in track below thumb")
-	testing.expect(t, rect_contains(r.ctx.nodes[b3].c_rect, lane_cx, page_y), "button underlays the track click")
+	testing.expect(t, r.ctx.nodes[b3].c_rect.x + r.ctx.nodes[b3].c_rect.w <= g.lane.x, "button ends at the reserved lane, never under the track")
 	handled := sb_down(t, r, lane_cx, page_y)
 	testing.expect(t, handled, "track press handled")
 	testing.expect(t, r.ctx.nodes[view].scroll_y == g.lane.h, "track click pages down one viewport")

@@ -1,0 +1,118 @@
+#+build !js
+// POLA render-audit regressions (onaz side): scrollbar lane
+// reserve, search-field fixed height in a tall toolbar row,
+// progress-cell trailing text, segmented active fill.
+package ui
+
+import "core:testing"
+import "onaz:gfx/canvas"
+
+@(test)
+test_pola_scrollbar_lane_reserved_shrinks_content :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, sb_draw)
+	view := sb_view(t, r)
+	g := sb_geom(t, r)
+	content_idx := find_id(&r.ctx, "content")
+	testing.expect(t, content_idx >= 0, "scroll content exists")
+	vw := r.ctx.nodes[view].c_rect.w
+	cw := r.ctx.nodes[content_idx].c_rect.w
+	testing.expect(t, cw == vw - g.lane.w, "content width shrinks by the reserved lane")
+	testing.expect(t, r.ctx.nodes[content_idx].c_rect.x + cw <= g.lane.x, "content ends at the lane, never under the bar")
+}
+
+pola_fits_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	_ = scroll_area(&r.ctx, "view", {grow = 1})
+	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
+	_, _ = button(&r.ctx, "only", "Only", {})
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_pola_scrollbar_no_lane_when_content_fits :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, pola_fits_draw)
+	view := sb_view(t, r)
+	_, ok := scrollbar_geom(&r.ctx, view)
+	testing.expect(t, !ok, "no scrollbar when content fits")
+	content_idx := find_id(&r.ctx, "content")
+	testing.expect(t, r.ctx.nodes[content_idx].c_rect.w == r.ctx.nodes[view].c_rect.w, "full-width content when no lane shows")
+}
+
+pola_toolbar_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
+	_ = row(&r.ctx, "tb", {gap = 4, pad = 0})
+	_, _ = button(&r.ctx, "add", "Add", {align = .Center, style = {has_height = true, height = 32}})
+	_ = separator(&r.ctx, "sep", {vertical = true, align = .Center})
+	_, _ = search_field(&r.ctx, "search", "", {placeholder = "Search", style = {has_width = true, width = 120, has_height = true, height = 32}})
+	_ = end(&r.ctx)
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_pola_search_fixed_height_in_tall_row :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, pola_toolbar_draw)
+	search_idx := find_id(&r.ctx, "search")
+	testing.expect(t, search_idx >= 0, "search field exists")
+	sr := r.ctx.nodes[search_idx].c_rect
+	testing.expect(t, sr.h == 32, "search keeps its 32px Style height in a taller row")
+	row_idx := find_id(&r.ctx, "tb")
+	rr := r.ctx.nodes[row_idx].c_rect
+	testing.expect(t, rr.h >= sr.h, "row is at least the search height")
+	if rr.h > sr.h {
+		testing.expect(t, sr.y == rr.y + (rr.h-sr.h)/2, "search centres against sibling buttons")
+	}
+	add_idx := find_id(&r.ctx, "add")
+	testing.expect(t, r.ctx.nodes[add_idx].c_rect.h == 32, "sibling button stays 32px")
+}
+
+@(test)
+test_pola_progress_text_prefers_pct :: proc(t: ^testing.T) {
+	buf: [64]u8
+	cell := Table_Cell{kind = .Progress, text = "100%", meta = "100% \u00b7 1.91 GB", frac = 1}
+	got := lt_progress_text(nil, cell, buf[:])
+	testing.expect(t, got == "100%", "pct text wins over long meta for the trailing label")
+	cell2 := Table_Cell{kind = .Progress, meta = "12 MB/s", frac = 0.5}
+	got2 := lt_progress_text(nil, cell2, buf[:])
+	testing.expect(t, got2 == "12 MB/s", "meta is the fallback trailing label")
+	cell3 := Table_Cell{kind = .Progress, frac = 0.42}
+	got3 := lt_progress_text(nil, cell3, buf[:])
+	testing.expect(t, got3 == "42%", "formatted percent when neither text nor meta is set")
+}
+
+pola_seg_labels := [3]string{"1", "4", "8"}
+
+pola_seg_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 0, pad = 8})
+	_, _, _ = segmented(&r.ctx, "seg", pola_seg_labels[:], 2, {align = .Start})
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_pola_segmented_active_fill_visible :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, pola_seg_draw)
+	seg_idx := find_id(&r.ctx, "seg")
+	testing.expect(t, seg_idx >= 0, "segmented exists")
+	n := &r.ctx.nodes[seg_idx]
+	active_rect, ok := segm_seg_rect(&r.ctx, n, 2)
+	testing.expect(t, ok, "active segment rect resolves")
+	idle_rect, ok2 := segm_seg_rect(&r.ctx, n, 0)
+	testing.expect(t, ok2, "idle segment rect resolves")
+	ax := active_rect.x + 3
+	ay := active_rect.y + active_rect.h / 2
+	ix := idle_rect.x + 3
+	iy := idle_rect.y + idle_rect.h / 2
+	testing.expect(t, px_at(r, ax, ay) == u32(r.theme.raised), "active segment interior paints the raised fill")
+	testing.expect(t, px_at(r, ix, iy) != px_at(r, ax, ay), "idle segment differs from the active fill")
+	testing.expect(t, px_at(r, ix, iy) == u32(r.theme.pressed), "idle segment shows the track fill")
+	_ = canvas.Rect{}
+}

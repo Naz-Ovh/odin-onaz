@@ -291,3 +291,60 @@ test_context_menu_right_click_selects :: proc(t: ^testing.T) {
 	res = send_up_btn(r, x0, y0, 3, 3010)
 	testing.expect(t, res.closed && res.accepted && res.index == 0 && res.button == 3, "dropdown right-click selects Alpha")
 }
+@(test)
+test_pola_overlay_scale_scales_metrics :: proc(t: ^testing.T) {
+	r := rig_make(t, 640, 480)
+	defer rig_free(r)
+	cfg := rich_cfg(.Context_Menu, 0)
+	cfg.anchor = {20, 20, 120, 24}
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	base_h := bounds(&r.st).h
+	base_row_h := r.st.row0.h
+	testing.expect(t, base_row_h == 24, "1x row height is the shipped 24px")
+	cfg.scale = 1800
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	testing.expect(t, r.st.row0.h == 43, "180% row height scales like base widgets")
+	testing.expect(t, r.st.sep_h == 16, "180% separator height scales (9 -> 16)")
+	testing.expect(t, bounds(&r.st).h > base_h, "180% panel grows with scaled rows")
+	testing.expect(t, r.st.row_h == r.st.row0.h, "stored row height matches drawn rows")
+}
+
+pola_check_items :: proc() -> [3]Menu_Item {
+	return [3]Menu_Item{
+		{label = "Icon row", icon_ref = ui.icon_ref_builtin(.Trash)},
+		{label = "Download in order", checkable = true, checked = false},
+		{label = "Seed when finished", checkable = true, checked = true},
+	}
+}
+
+@(test)
+test_pola_menu_check_column_separate_from_icon :: proc(t: ^testing.T) {
+	r := rig_make(t, 640, 480)
+	defer rig_free(r)
+	// One fixed check column (16 + gap 6) for every row, then
+	// the icon slot (16 + 8) after it.
+	items := pola_check_items()
+	testing.expect(t, menu_check_col(items[:], false, 1000, 6) == 22, "fixed check column width")
+	testing.expect(t, menu_icon_slot(items[:], 1000) == 24, "icon slot after the check column")
+	testing.expect(t, menu_check_col(items[:], false, 1800, 11) == 40, "check column scales")
+	cfg := Config{kind = .Context_Menu, anchor = {20, 20, 0, 0}, menu_items = items[:], selected = 0}
+	open(&r.st, cfg)
+	_ = draw_cfg(r, cfg)
+	// Checked row (index 2): accent check pixels live in the
+	// check column (left of the icon column), never in the
+	// icon slot; the unchecked checkable row has none there.
+	row_y := r.st.row0.y + 2 * r.st.row0.h
+	check_zone := canvas.Rect{r.st.bounds_rect.x + 1, row_y, 30, r.st.row0.h}
+	icon_zone := canvas.Rect{check_zone.x + check_zone.w, row_y, 30, r.st.row0.h}
+	accent := u32(r.th.accent)
+	testing.expect(t, count_color_in(r, check_zone, accent) > 0, "check mark paints in the check column")
+	testing.expect(t, count_color_in(r, icon_zone, accent) == 0, "no check mark in the icon column")
+	row1_y := r.st.row0.y + r.st.row0.h
+	testing.expect(t, count_color_in(r, canvas.Rect{r.st.bounds_rect.x + 1, row1_y, 30, r.st.row0.h}, accent) == 0, "unchecked checkable row paints no check")
+	// Panel width covers check column + icon slot + widest label.
+	content_w := menu_content_width(cfg, iface_of(r), ui.Text_Style{size_px = r.th.font_size}, 1000)
+	need := content_w + 22 + 16 + 2
+	testing.expect(t, r.st.bounds_rect.w >= need, "panel width fits check column, icon slot and labels")
+}

@@ -527,7 +527,11 @@ See the T21 polish paragraph for `password` masking,
 - The vertical scrollbar sits above the content. Its default 6px rail
   and thumb are centered in a 12px hit area. Drag the thumb to scroll,
   even if the pointer slips sideways. Click the track above or below
-  the thumb to move by a page.
+  the thumb to move by a page. The scroll area reserves the lane
+  inside its width whenever content overflows vertically (content
+  lays out and clips in the narrower width), so the bar never paints
+  over right-edge content; content wider than the viewport keeps
+  its width for horizontal scrolling.
 - Scroll viewports have a small minimum size (one line / 48 logical
   px), so they shrink below their content instead of overflowing.
 

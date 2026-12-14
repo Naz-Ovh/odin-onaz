@@ -50,7 +50,14 @@ package is imported only by hosts that use it.
   `separator` rows are compact (`SEPARATOR_HEIGHT` px, vs a
   full text row) border-rule dividers whose label/shortcut
   are ignored. Disabled/separator rows are non-focusable and
-  non-activatable by keyboard or pointer. The `menu_items`
+  non-activatable by keyboard or pointer. `Config.scale`
+  (permille, 0 = unset) scales every panel metric like base
+  widgets — text size, pads, row/separator heights, icon and
+  check columns, minimum width and edge margins; unset falls
+  back to `shortcut_ctx`'s frame scale (`ui.scale_of`), then
+  1000. A menu with any checkable/radio/checked row (or a
+  Select) reserves one fixed check column for all rows, with
+  the icon column after it. The `menu_items`
   slice header is retained in `State` by reference (no copy,
   no allocation, no item-count cap beyond the caller's
   slice): keep it valid and unchanged from `open` until

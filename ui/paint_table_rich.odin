@@ -42,7 +42,7 @@ lt_rich_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) -> ca
 			}
 			return ctx.theme.text
 		}
-		return ctx.theme.accent_text
+		return primary_ink(ctx, ctx.theme.accent)
 	}
 	if u32(cell.tint) != 0 {
 		return cell.tint
@@ -65,7 +65,7 @@ lt_rich_icon_color :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell) 
 			}
 			return ctx.theme.muted
 		}
-		return ctx.theme.accent_text
+		return primary_ink(ctx, ctx.theme.accent)
 	}
 	if u32(cell.tint) != 0 {
 		return cell.tint
@@ -202,9 +202,16 @@ lt_two_line_x :: proc(ctx: ^Context, cell: Table_Cell, rect: canvas.Rect, align:
 }
 
 // lt_progress_text is the trailing progress text: the cell
-// meta when set, else the formatted percent into buf.
+// text when set (the percent, e.g. "100%"), else the cell
+// meta when set, else the formatted percent into buf. The
+// short percent sizes the bar track (cell width minus text
+// width); a long meta ("100% · 1.91 GB") would squeeze the
+// bar to a stub, so it stays secondary text for other kinds.
 lt_progress_text :: proc(ctx: ^Context, cell: Table_Cell, buf: []u8) -> string {
 	_ = ctx
+	if len(cell.text) > 0 {
+		return cell.text
+	}
 	if len(cell.meta) > 0 {
 		return cell.meta
 	}

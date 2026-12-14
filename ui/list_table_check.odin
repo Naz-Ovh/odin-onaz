@@ -101,7 +101,7 @@ lt_paint_check_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell,
 		}
 		bw, bh := f32(box.w), f32(box.h)
 		bx, by := f32(box.x), f32(box.y)
-		mark := ctx.theme.accent_text
+		mark := primary_ink(ctx, ctx.theme.accent)
 		if n.c_disabled {
 			mark = ctx.theme.disabled
 		}
