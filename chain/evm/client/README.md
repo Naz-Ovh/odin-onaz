@@ -1,0 +1,186 @@
+# onaz:chain/evm/client
+
+High-level EVM client composing `chain/evm/{rpc,abi,tx,eip712,signer,types}`
+for dApps and wallets. It fills, signs and sends transactions; calls
+contracts with ABI decoding and revert decoding; exposes ERC-20, ERC-721,
+ERC-1155 and Multicall3 helpers; and answers EIP-1193 wallet requests.
+Every layer below the one-call helpers is public for callers that need a
+faster or more explicit path.
+
+Import it as `import "onaz:chain/evm/client"` with `-collection:onaz=.`.
+
+## Example
+
+```odin
+import "core:fmt"
+import "onaz:chain/evm/client"
+import rpc "onaz:chain/evm/rpc"
+import signer "onaz:chain/evm/signer"
+import tx "onaz:chain/evm/tx"
+import types "onaz:chain/evm/types"
+
+local, _ := signer.from_hex("ac0974...ff80") // Anvil account #0
+s: signer.Signer = local
+c := client.client_init(rpc.client_init(mock_transport), s)
+defer client.client_destroy(&c)
+
+// High-level: one call for balances, transfers and fills.
+bal, err := client.erc20_balance_of(&c, token, owner)
+hash, herr := client.erc20_transfer(&c, token, recipient, types.u256_from_u64(1000))
+
+// Lower-level: calldata, rpc, tx and signer building blocks.
+data, _ := client.erc20_transfer_calldata(recipient, types.u256_from_u64(1000))
+defer delete(data)
+t, _ := client.fill_tx(&c, client.Tx_Request{to = token, data = data})
+defer tx.tx_destroy(&t)
+signed, _ := signer.signer_sign_tx(&s, t)
+raw, _ := tx.signed_tx_encode(signed)
+defer delete(raw)
+h, _ := rpc.send_raw_transaction(&c.rpc, raw)
+```
+
+A complete offline runnable program is in `example/main.odin`; it shows
+the high-level ERC-20 balance and transfer and then repeats both through
+low-level calldata, `rpc`, `signer` and `tx` calls.
+
+## API
+
+### High-level
+
+- `Client{rpc, signer: Maybe(signer.Signer), chain_id, ...}`,
+  `client_init(rpc_client, signer := nil)`, `client_destroy(c)`.
+  `client_set_approval_hook(c, user, hook)` installs the EIP-1193
+  approval callback. The client owns any moved-in signer.
+- `fill_tx(c, req, allocator) -> (tx.Tx, Error)` fills absently set chain
+  id (cached on the client), pending nonce, fees and gas estimate, never
+  overriding caller fields. EIP-1559 fees come from `eth_feeHistory` base
+  fee x2 plus `eth_maxPriorityFeePerGas` (with a `feeHistory` reward
+  fallback); chains without a base fee fall back to legacy `gas_price`.
+- `send_tx(c, req, allocator) -> (types.Hash, Error)` fills, signs with
+  the client signer and calls `eth_sendRawTransaction`.
+- `wait_for_receipt(c, hash, confirmations := 1, timeout, poll_interval,
+  allocator) -> (rpc.Receipt, Error)` blocks the calling thread; the sleep
+  between polls is the only wait. The receipt is caller-owned
+  (`rpc.receipt_destroy`).
+- `call_contract(c, to, function, args, block, allocator)` and
+  `call_contract(c, to, selector, param_types, args, return_types, block,
+  allocator)` return owned `[]abi.Abi_Value` values. Reverts with data are
+  decoded through `abi.decode_revert` and returned as `Revert{decoded,
+  reason}`.
+- `balance`, `nonce`, `chain_id` read helpers (`chain_id` is cached).
+- ERC-20: `erc20_name`, `erc20_symbol`, `erc20_decimals`,
+  `erc20_total_supply`, `erc20_balance_of`, `erc20_allowance`,
+  `erc20_transfer`, `erc20_approve`, `erc20_transfer_from`.
+- ERC-721: `erc721_owner_of`, `erc721_balance_of`, `erc721_token_uri`,
+  `erc721_safe_transfer_from`.
+- ERC-1155: `erc1155_balance_of`, `erc1155_balance_of_batch`,
+  `erc1155_uri`, `erc1155_safe_transfer_from`.
+- Multicall3: `multicall3_aggregate3(c, calls, block, allocator)` at
+  `0xcA11bde05977b3631167028862bE2a173976CA11`.
+- EIP-1193: `wallet_handle_request(c, method, params_json, allocator) ->
+  (result_json, Error)` handles `eth_chainId`, `eth_accounts`,
+  `eth_requestAccounts`, `personal_sign`, opt-in `eth_sign`,
+  `eth_signTypedData_v4`, `eth_sendTransaction` and opt-in
+  `wallet_switchEthereumChain`; every other `eth_*` method is passed
+  through to the RPC transport. The approval hook runs before signing and
+  denial returns code 4001. With no hook set (`client_set_approval_hook`),
+  every signing request is rejected with 4001: wallets must opt in. `error_code(err)` maps errors to EIP-1193 /
+  EIP-1474 codes including 4001, 4100, 4200, -32602 and -32603.
+
+`eth_sign` is refused with 4200 unless `Client.allow_eth_sign` is set;
+`wallet_switchEthereumChain` is refused with 4200 unless
+`Client.switch_chain_enabled` is set (optionally constrained by
+`switch_chain_target`).
+
+### Low-level
+
+- `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,
+  `nonce`, `gas_limit`, `max_fee_per_gas`, `max_priority_fee_per_gas`,
+  `gas_price`, `access_list`, `chain_id`, `authorization_list`, `kind`.
+  `tx_request_destroy` releases builder/parsed slices.
+- `Error`, `Client_Error`, `Eip1193_Error`, `Revert`, `error_destroy`,
+  `revert_destroy`, `Approval_Request`.
+- `call_contract_calldata(c, to, calldata, return_types, block, allocator)`
+  is the raw `eth_call` plus ABI decode path.
+- `call_contract_selector`, `call_contract_function` are the two forms
+  behind the `call_contract` proc group.
+- ERC-20 calldata builders: `erc20_name_calldata`,
+  `erc20_symbol_calldata`, `erc20_decimals_calldata`,
+  `erc20_total_supply_calldata`, `erc20_balance_of_calldata`,
+  `erc20_allowance_calldata`, `erc20_transfer_calldata`,
+  `erc20_approve_calldata`, `erc20_transfer_from_calldata`;
+  request builders `erc20_transfer_request`, `erc20_approve_request`,
+  `erc20_transfer_from_request`; log topics/filters/decoders
+  `erc20_transfer_topic`, `erc20_approval_topic`,
+  `erc20_transfer_filter`, `erc20_approval_filter`, `log_filter_destroy`,
+  `erc20_decode_transfer_log`, `erc20_decode_approval_log` and the
+  `ERC20_Transfer` / `ERC20_Approval` structs.
+- ERC-721 calldata builders and decoders:
+  `erc721_owner_of_calldata`, `erc721_balance_of_calldata`,
+  `erc721_token_uri_calldata`, `erc721_safe_transfer_from_calldata`,
+  `erc721_decode_owner_of`, `erc721_decode_balance_of`,
+  `erc721_decode_token_uri`, `erc721_safe_transfer_from_request`.
+- ERC-1155 calldata builders and decoders:
+  `erc1155_balance_of_calldata`, `erc1155_balance_of_batch_calldata`,
+  `erc1155_uri_calldata`, `erc1155_safe_transfer_from_calldata`,
+  `erc1155_decode_balance_of`, `erc1155_decode_balance_of_batch`,
+  `erc1155_decode_uri`, `erc1155_safe_transfer_from_request`.
+- Multicall3: `MULTICALL3_ADDRESS`, `Multicall3_Call`,
+  `Multicall3_Result`, `multicall3_aggregate3_calldata`,
+  `multicall3_decode_aggregate3`, `multicall3_destroy_results`.
+
+## Memory and errors
+
+All allocating/fallible procs are `@(require_results)`. `fill_tx` clones
+caller `data`, `access_list` and `authorization_list` into the returned
+`tx.Tx`, so release it with `tx.tx_destroy`. Encoded calldata, call
+results, decoded `[]abi.Abi_Value`, receipt logs and JSON result strings
+are caller-owned; destroy them with the matching package destroy proc or
+`delete(result, allocator)`. Call `error_destroy(&err, allocator)` on
+errors that may hold an `Rpc_Error` or `Revert`. Signer secrets are wiped
+by `client_destroy` and are never logged or included in errors.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `client.odin` | Client lifecycle, Tx_Request, Error/Revert, reads, contract calls |
+| `transactions.odin` | fill_tx, fee/nonce/gas resolution, send_tx, wait_for_receipt |
+| `eip1193.odin` | Router entry, error codes and approval check |
+| `eip1193_json.odin` | JSON param parsing, formatting and tx request parsing |
+| `eip1193_methods.odin` | Wallet method handlers and eth_* pass-through |
+| `erc20.odin` | ERC-20 reads, calldata/request builders, log filters/decoders |
+| `erc721.odin` | ERC-721 reads, calldata builders/decoders, transfer helpers |
+| `erc1155.odin` | ERC-1155 reads, calldata builders/decoders, transfer helpers |
+| `multicall3.odin` | Multicall3 aggregate3 encode/decode and call |
+| `client_test.odin` | fill/send/receipt/revert offline tests |
+| `tokens_test.odin` | ERC-20 known bytes, high-level read, Multicall3 tests |
+| `eip1193_test.odin` | personal_sign, typed-data Mail, pass-through, opt-in |
+| `example/main.odin` | Runnable high-level and low-level example |
+
+## Tests
+
+```
+odin check chain/evm/client -collection:onaz=. -no-entry-point -vet ...
+odin test chain/evm/client -collection:onaz=. -vet ... -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin run chain/evm/client/example -collection:onaz=.
+```
+
+All tests run offline with recorded JSON responses through
+`rpc.Mock_Transport` (with tiny recording/sequencing wrappers around a
+mock for raw-tx capture and poll count). They cover EIP-1559 and legacy
+`fill_tx` with caller fields kept, `send_tx` sender recovery as Anvil #0,
+receipt after N polls and timeout, `Error(string)` and custom revert
+decoding, ERC-20 calldata known bytes (`0xa9059cbb`), Multicall3 `aggregate3` encode/decode, and EIP-1193 `personal_sign`
+approve/deny (4001), `eth_signTypedData_v4` Mail, unknown method (4200),
+`eth_sign` opt-in refusal and `eth_blockNumber` pass-through, with zero
+leaks including error paths.
+
+## Credits
+
+Semantics and API shape follow [alloy](https://github.com/alloy-rs/alloy)
+(TX fillers, Provider builder, `sol!` call ergonomics; MIT OR Apache-2.0),
+EIP-1193, EIP-1474, ERC-20, ERC-721, ERC-1155 and Multicall3
+specifications. Test vectors use the EIP-712 Mail example and Anvil
+account #0. This is an original Odin implementation against those public
+specs and sibling onaz packages; no upstream code is copied.
