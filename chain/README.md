@@ -13,9 +13,12 @@ Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`
 | [evm/rpc](evm/rpc/) | Ethereum JSON-RPC 2.0 client: HTTP / mock / custom transports, batch requests, strict QUANTITY/DATA parsing, typed `eth_*` calls (`onaz:chain/evm/rpc`). |
 | [evm/signer](evm/signer/) | Wallet-to-client signing boundary: local, HD (mnemonic) and external signers behind one tagged union for messages, EIP-712, transactions and EIP-7702 authorizations (`onaz:chain/evm/signer`). |
 | [evm/client](evm/client/) | High-level client: tx filling/sending, receipt polling, contract calls with revert decoding, ERC-20/721/1155 and Multicall3 helpers, EIP-1193 wallet router with approval hook (`onaz:chain/evm/client`). |
+| [evm/ens](evm/ens/) | ENS namehash, labelhash, DNS encoding, ASCII ENSIP-15 normalization, resolver/Universal Resolver calldata and decoders, and Universal Resolver address/text/reverse lookup (`onaz:chain/evm/ens`). |
+| [evm/siwe](evm/siwe/) | EIP-4361 Sign-In with Ethereum: `Message`, strict ABNF parse/byte-exact format, EIP-191 verify, signer signing and nonce generation (`onaz:chain/evm/siwe`). |
 | [sui/core](sui/core/) | Sui Ed25519 keys (`suiprivkey`), addresses, intent signing, BCS `TransactionData` V1, `pay_sui` builder and digests (`onaz:chain/sui/core`). |
 | [sui/rpc](sui/rpc/) | Sui JSON-RPC client on net/jsonrpc: balances, coins, objects, gas price, dry run, execute, transaction blocks, events, gas coin selection, `pay_sui_and_execute` (`onaz:chain/sui/rpc`). |
 | [hedera/core](hedera/core/) | Hedera account IDs (HIP-15 checksums), Ed25519/ECDSA keys (DER, mnemonic), CryptoTransfer transactions: build, sign, hash, parse, verify (`onaz:chain/hedera/core`). |
 | [hedera/mirror](hedera/mirror/) | Read-only Hedera Mirror Node REST client: accounts, balances, tokens, transactions, fees, nodes, contract call simulation, paging (`onaz:chain/hedera/mirror`). |
 | [solana/core](solana/core/) | Solana keys, PDAs/ATAs, compact-u16, legacy and v0 messages with lookup tables, transactions, System/ComputeBudget/Memo/SPL Token instructions (`onaz:chain/solana/core`). |
+| [solana/rpc](solana/rpc/) | Solana JSON-RPC client on net/jsonrpc: balances, accounts, blockhash, fees, simulate, send, confirm, token accounts, WebSocket subscriptions (`onaz:chain/solana/rpc`). |
 | [wallet](wallet/) | Multi-chain wallet core: locked/unlocked state, BIP-39/BIP-32/SLIP-0010 accounts on EVM/Solana/Sui/Hedera, message/transaction signing dispatch, Hedera account-id mappings, and versioned vault-backed OWAL storage (`onaz:chain/wallet`). |
