@@ -19,7 +19,9 @@ build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linu
 		return {}, .Bad_Input
 	}
 	arch := pack.effective_arch(opts)
-	build_id, berr := pack.compute_build_id(info.version, files, [][]u8{info.icon_svg, info.icon_png, opts.setup_exe}, allocator)
+	extras_buf := [3][]u8{info.icon_svg, info.icon_png, opts.setup_exe}
+	extras := extras_buf[:3] if len(opts.setup_exe) > 0 else extras_buf[:2]
+	build_id, berr := pack.compute_build_id(info.version, files, extras, allocator)
 	if berr != .None {
 		return {}, berr
 	}
@@ -381,10 +383,11 @@ if [ -f "$INST_DIR/$APP_ID.svg" ]; then
     cp -f "$INST_DIR/$APP_ID.svg" "$ICON_DIR/$APP_ID.svg"
 fi
 if [ -f "$tmp/unpack/$APP_ID.desktop.in" ]; then
-    first_link=${BIN_LINKS%% *}
-    first_name=${first_link%%:*}
-    exec_bin="$BIN_DIR/$first_name"
-    [ -n "$first_name" ] || exec_bin="$INST_DIR/$APP_ID"
+    orig_exec=$(awk -F= '/^Exec=/{print $2; exit}' "$tmp/unpack/$APP_ID.desktop.in")
+    exec_base=${orig_exec##*/}
+    exec_name=${exec_base%% *}
+    exec_bin="$BIN_DIR/$exec_name"
+    [ -e "$exec_bin" ] || exec_bin="$INST_DIR/$exec_name"
     sed "s|^Exec=.*|Exec=$exec_bin|" "$tmp/unpack/$APP_ID.desktop.in" > "$APP_DIR/$APP_ID.desktop"
 fi
 
