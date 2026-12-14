@@ -13,3 +13,4 @@ Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`
 | [evm/rpc](evm/rpc/) | Ethereum JSON-RPC 2.0 client: HTTP / mock / custom transports, batch requests, strict QUANTITY/DATA parsing, typed `eth_*` calls (`onaz:chain/evm/rpc`). |
 | [evm/signer](evm/signer/) | Wallet-to-client signing boundary: local, HD (mnemonic) and external signers behind one tagged union for messages, EIP-712, transactions and EIP-7702 authorizations (`onaz:chain/evm/signer`). |
 | [evm/client](evm/client/) | High-level client: tx filling/sending, receipt polling, contract calls with revert decoding, ERC-20/721/1155 and Multicall3 helpers, EIP-1193 wallet router with approval hook (`onaz:chain/evm/client`). |
+| [sui/core](sui/core/) | Sui Ed25519 keys (`suiprivkey`), addresses, intent signing, BCS `TransactionData` V1, `pay_sui` builder and digests (`onaz:chain/sui/core`). |
