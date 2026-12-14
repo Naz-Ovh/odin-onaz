@@ -411,10 +411,16 @@ test_negative_validation :: proc(t: ^testing.T) {
 	testing.expect_value(t, validate(tab_space), Error.Invalid_Whitespace)
 
 	non_ascii_mnemonic :: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon café"
-	testing.expect_value(t, validate(non_ascii_mnemonic), Error.Non_ASCII)
+	testing.expect_value(t, validate(non_ascii_mnemonic), Error.Unknown_Word)
 
-	_, non_ascii_passphrase_err := to_seed(ZERO_MNEMONIC, "café")
-	testing.expect_value(t, non_ascii_passphrase_err, Error.Non_ASCII)
+	invalid_utf8_mnemonic :: "abandon \xff abandon"
+	testing.expect_value(t, validate(invalid_utf8_mnemonic), Error.Invalid_UTF8)
+	_, invalid_mnemonic_err := mnemonic_to_entropy(invalid_utf8_mnemonic)
+	testing.expect_value(t, invalid_mnemonic_err, Error.Invalid_UTF8)
+	_, invalid_passphrase_err := to_seed(ZERO_MNEMONIC, "\xff")
+	testing.expect_value(t, invalid_passphrase_err, Error.Invalid_UTF8)
+	_, invalid_low_err := seed_from_normalized(ZERO_MNEMONIC, "\xff")
+	testing.expect_value(t, invalid_low_err, Error.Invalid_UTF8)
 
 	short_entropy: [15]u8
 	_, short_err := entropy_to_mnemonic(short_entropy[:])

@@ -1,14 +1,18 @@
 // BIP-39 English mnemonics: entropy/checksum encoding, word validation, and
 // conversion between entropy and the 12/15/18/21/24-word mnemonic forms.
 //
-// Only ASCII input is accepted: ASCII is already NFKD-normalised, so non-ASCII
-// text is rejected with Error.Non_ASCII rather than carrying Unicode tables.
+// BIP-39 requires NFKD normalisation of the mnemonic and passphrase. ASCII
+// input is already NFKD and takes an allocation-free fast path; other valid
+// UTF-8 input is normalised through onaz:text/unicode_norm.nfkd. Invalid
+// UTF-8 fails with Error.Invalid_UTF8.
 package bip39
 
+import "base:runtime"
 import "core:crypto"
 import "core:crypto/hash"
 import "core:mem"
 import "core:strings"
+import "onaz:text/unicode_norm"
 
 // Seed is the 64-byte BIP-39 seed. It is returned by value and is not wiped
 // automatically; the caller must wipe it with mem.zero_explicit after use.
@@ -33,7 +37,7 @@ Error :: enum {
 	Invalid_Checksum,
 	Random_Failed,
 	Out_Of_Memory,
-	Non_ASCII,
+	Invalid_UTF8,
 	Invalid_Whitespace,
 	Invalid_Index,
 	Input_Too_Long,
@@ -67,6 +71,39 @@ is_ascii :: proc(s: string) -> bool {
 		}
 	}
 	return true
+}
+
+// nfkd_fast_path normalises UTF-8 text to NFKD, returning the input unchanged
+// (owned=false) for ASCII and an allocator-owned copy otherwise.
+@(private, require_results)
+nfkd_fast_path :: proc(
+	s: string,
+	allocator := context.allocator,
+) -> (normalized: string, owned: bool, err: Error) {
+	if is_ascii(s) {
+		return s, false, .None
+	}
+	out, nerr := unicode_norm.nfkd(s, allocator)
+	switch nerr {
+	case .None:
+		return out, true, .None
+	case .Out_Of_Memory:
+		return "", false, .Out_Of_Memory
+	case .Invalid_UTF8, .Invalid_State:
+		return "", false, .Invalid_UTF8
+	}
+	return "", false, .Invalid_UTF8
+}
+
+// wipe_free_owned_string wipes and frees a string allocated by nfkd_fast_path.
+@(private)
+wipe_free_owned_string :: proc(s: string, owned: bool, allocator: runtime.Allocator) {
+	if !owned || len(s) == 0 {
+		return
+	}
+	buf := transmute([]u8)s
+	mem.zero_explicit(raw_data(buf), len(buf))
+	delete(buf, allocator)
 }
 
 @(private, require_results)
@@ -157,13 +194,10 @@ index_word :: proc(index: int) -> (string, Error) {
 
 // parse_indices accepts exactly single-space-separated lowercase English
 // words with no leading, trailing, repeated, or non-space whitespace, and
-// requires a valid word count. It does not check the checksum.
+// requires a valid word count. It assumes valid UTF-8 input already
+// NFKD-normalised and does not check the checksum.
 @(private, require_results)
 parse_indices :: proc(mnemonic: string) -> (indices: [MAX_WORDS]u16, count: int, err: Error) {
-	if !is_ascii(mnemonic) {
-		err = .Non_ASCII
-		return
-	}
 	if len(mnemonic) == 0 {
 		err = .Invalid_Word_Count
 		return
@@ -180,10 +214,6 @@ parse_indices :: proc(mnemonic: string) -> (indices: [MAX_WORDS]u16, count: int,
 			b := mnemonic[pos]
 			if is_ascii_whitespace(b) {
 				err = .Invalid_Whitespace
-				return
-			}
-			if b >= 0x80 {
-				err = .Non_ASCII
 				return
 			}
 			pos += 1
@@ -263,10 +293,21 @@ decode_indices :: proc(indices: []u16) -> (entropy: [MAX_ENTROPY_BYTES]u8, err: 
 	return entropy, .None
 }
 
-// validate checks the mnemonic's ASCII encoding, exact single-space
-// separators, word count, English words, and checksum.
+// validate checks the mnemonic's UTF-8 validity (normalising to NFKD),
+// exact single-space separators, word count, English words, and checksum.
+// ASCII input takes the allocation-free fast path.
 @(require_results)
 validate :: proc(mnemonic: string) -> Error {
+	normalized, owned, nerr := nfkd_fast_path(mnemonic, context.allocator)
+	if nerr != .None {
+		return nerr
+	}
+	defer wipe_free_owned_string(normalized, owned, context.allocator)
+	return validate_normalized(normalized)
+}
+
+@(private, require_results)
+validate_normalized :: proc(mnemonic: string) -> Error {
 	indices, count, perr := parse_indices(mnemonic)
 	defer mem.zero_explicit(&indices, size_of(indices))
 	if perr != .None {
@@ -340,12 +381,17 @@ entropy_to_mnemonic :: proc(entropy: []u8, allocator := context.allocator) -> (s
 	return string(out), .None
 }
 
-// mnemonic_to_entropy validates the mnemonic and decodes it back to 16, 20,
-// 24, 28, or 32 bytes of entropy. The returned slice is owned by the caller
-// and released with delete(entropy, allocator).
+// mnemonic_to_entropy normalises the mnemonic to NFKD, validates it, and
+// decodes it back to 16, 20, 24, 28, or 32 bytes of entropy. The returned
+// slice is owned by the caller and released with delete(entropy, allocator).
 @(require_results)
 mnemonic_to_entropy :: proc(mnemonic: string, allocator := context.allocator) -> ([]u8, Error) {
-	indices, count, perr := parse_indices(mnemonic)
+	normalized, owned, nerr := nfkd_fast_path(mnemonic, allocator)
+	if nerr != .None {
+		return nil, nerr
+	}
+	defer wipe_free_owned_string(normalized, owned, allocator)
+	indices, count, perr := parse_indices(normalized)
 	defer mem.zero_explicit(&indices, size_of(indices))
 	if perr != .None {
 		return nil, perr
