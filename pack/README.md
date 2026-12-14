@@ -15,32 +15,27 @@ automatically.
 ```odin
 import "onaz:pack"
 
-cfg := pack.Config{
-	name = "Example App",
-	id = "example-app",
-	version_file = "scripts/version/VERSION",
-	author = "Example Org",
-	maintainer = "Dev <dev@example.com>",
-	homepage = "https://example.com",
-	icons = { svg_path = "assets/icon.svg", ico_path = "assets/icon.ico" },
-	additional_dirs = {{ src_dir = "assets/themes", dest_prefix = "themes" }},
-	linux = { bin_dir = "build", binaries = {{ rel_path = "example-app" }} },
-	windows = { upgrade_code = "{...}", bin_dir = "build", binaries = {{ rel_path = "example-app.exe" }} },
-	script = {
-		bash = { download_base_url = "https://dl.example.com/latest" },
-		pwsh = { download_base_url = "https://dl.example.com/latest" },
-	},
-}
+// Option 1: load a compose-style pack.yml file
+lc, _ := pack.load_yaml_file("pack.yml")
+defer pack.loaded_config_destroy(&lc)
 
-lrep, _ := pack.run_linux(&cfg)
-wrep, _ := pack.run_windows(&cfg)
+// Option 2: or construct pack.Config directly in Odin code
+lrep, _ := pack.run_linux(&lc.config)
+defer pack.run_report_destroy(&lrep)
+wrep, _ := pack.run_windows(&lc.config)
+defer pack.run_report_destroy(&wrep)
 ```
+
+Three usage tiers (no lock-in):
+1. **Compose-style `.yml`** (`pack.load_yaml_file` / `pack.load_yaml_bytes` backed by `onaz:yaml`).
+2. **Unified `pack.Config` in code** (`run_linux`, `run_windows`, `run_bash`, `run_pwsh`).
+3. **Individual lower-level builders** (`import "onaz:pack/linux"`, `"onaz:pack/windows"`, `"onaz:pack/squashfs"`, `"onaz:pack/core"`).
 
 ## Subpackages
 
 | Package | Purpose |
 | --- | --- |
-| `onaz:pack` | Unified `Config` struct, file/folder/icon/version collector, `run_linux`, `run_windows`, `run_bash`, and `run_pwsh`. |
+| `onaz:pack` | Unified `Config` struct, YAML compose loader (`load_yaml_file`), file/folder/icon collector, `run_linux`, `run_windows`, `run_bash`, `run_pwsh`. |
 | [pack/core](core/) | Low-level primitives: SHA-256/SHA-1/MD5, 9-hex `build_id`, POSIX `tar`/`ar`/`cpio`, compression, ELF glibc detection, `/usr` tree builder, and JSON manifests. |
 | [pack/squashfs](squashfs/) | Pure-Odin SquashFS v4.0 writer using `zlib` compression (`core:compress/deflate`). |
 | [pack/linux](linux/) | Direct Linux builders: `.deb`, `.rpm`, Arch `.pkg.tar.zst`, `.tar.zst`/`.tar.gz`, `.run`, `.AppImage`, and `install.sh`. |
