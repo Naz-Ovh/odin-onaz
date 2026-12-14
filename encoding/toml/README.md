@@ -10,33 +10,65 @@ Import the package via the `onaz` collection:
 import toml "onaz:encoding/toml"
 ```
 
-### 1. Basic — Parse a config and read typed values
+### 1. Basic — Go-style `unmarshal` and `marshal` straight into structs
+
+The simplest way to read or write TOML needs no manual document cleanup when writing, and if you pass an arena (or temp) allocator on `unmarshal`, all decoded strings, slices, and maps free together in one call:
 
 ```odin
+Mirror :: struct {
+	url:    string,
+	weight: u16,
+	tls:    Maybe(bool),
+}
+
+App_Config :: struct {
+	name:      string            `toml:"name"`,
+	threads:   int               `toml:"max_connections"`,
+	resume:    bool,
+	secret:    string            `toml:"-"`,            // skipped
+	opt_note:  string            `toml:"note,omitempty"`,
+	mirrors:   []Mirror,
+	labels:    map[string]string,
+}
+
 src := `
 name = "fast-download-manager"
 max_connections = 8
 resume = true
+
+[labels]
+env = "prod"
+
+[[mirrors]]
+url = "https://mirror-a.example/files"
+weight = 10
+tls = true
 `
 
-doc, st := toml.parse(src)
-defer toml.document_destroy(&doc)
-if st != .Ok {
-	err := toml.document_error(&doc)
+// Arena gives zero-hassle bulk cleanup for decoded strings/slices/maps
+arena: vmem.Arena
+_ = vmem.arena_init_growing(&arena)
+defer vmem.arena_destroy(&arena)
+alloc := vmem.arena_allocator(&arena)
+
+cfg: App_Config
+if err := toml.unmarshal_string(src, &cfg, toml.UNMARSHAL_DEFAULT, alloc); err.kind != .None {
 	fmt.eprintfln("line %d:%d: %s", err.line, err.column, err.message)
 	return
 }
+fmt.printfln("%s (%d mirrors, tls=%v)", cfg.name, len(cfg.mirrors), cfg.mirrors[0].tls)
 
-root := toml.document_root(&doc)
-name, _ := toml.as_string(toml.table_get(root, "name"))
-conns, _ := toml.as_int(toml.table_get(root, "max_connections"))
-resume, _ := toml.as_bool(toml.table_get(root, "resume"))
-fmt.printfln("%s conns=%d resume=%v", name, conns, resume)
+// Marshal back to TOML (uses default heap allocator here)
+encoded, merr := toml.marshal_string(cfg)
+defer delete(encoded)
+if merr == .None {
+	fmt.println(encoded)
+}
 ```
 
-### 2. Intermediate — Dotted `seek`, arrays of tables, and TOML 1.1 features
+### 2. Low-level DOM — Parse dynamic configs, dotted `seek`, and TOML 1.1 features
 
-Supports dotted-path lookups (`seek`), iterating tables/arrays, multiline inline tables with comments & trailing commas, `\e` / `\xNN` escapes, and TOML 1.1 optional-seconds datetimes (`07:32`, `1979-05-27 07:32-05:00`). Note that unescaped keys and plain single-line strings slice `src`, so keep `src` alive while `doc` is used.
+When the schema is dynamic or unknown at compile time, use `parse` + `defer document_destroy(&doc)` with zero-copy table keys, dotted-path lookups (`seek`), multiline inline tables (`{ ... }`), and TOML 1.1 optional-seconds datetimes (`07:32`):
 
 ```odin
 cfg_src := `
@@ -152,4 +184,7 @@ if est == .Ok {
 | [emit.odin](emit.odin) | Canonical TOML `emit`, `toml-test` tagged `emit_json`, and `emit_json_natural`. |
 | [build.odin](build.odin) | Stack-based `Builder` API for constructing TOML documents procedurally. |
 | [edit.odin](edit.odin) | Format-preserving `edit_scalar` splicing exact value spans. |
+| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder`. |
+| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file`. |
 | [toml_test.odin](toml_test.odin) | Unit tests covering parser, emitter, builder, editor, and `toml-test` 1.1 fixtures. |
+| [marshal_test.odin](marshal_test.odin) | Round-trip, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |

@@ -32,9 +32,64 @@ Import the package via the `onaz` collection:
 import yaml "onaz:encoding/yaml"
 ```
 
-### 1. Basic — Parse a config and read typed scalars
+### 1. Basic — Go-style `unmarshal` and `marshal` straight into structs
 
-YAML 1.2 Core Schema distinguishes strings (`yes` / `no`), booleans (`true` / `false`), integers (decimal, `0x`, `0o`), floats (`.inf`, `.nan`), and null (`null` / `~`). Always free strings returned by `scalar_string` and release the document with `document_destroy`.
+Load YAML directly into Odin structs (supporting `yaml:"name,omitempty"`, `yaml:"-"`, `&anchor`/`*alias` expansion, `null` -> `Maybe(T)`/`^T`, enums, `bit_set`, maps, slices, and explicit allocator control):
+
+```odin
+Mirror :: struct {
+	url:    string,
+	weight: u16,
+	tls:    Maybe(bool),
+}
+
+App_Config :: struct {
+	name:      string            `yaml:"name"`,
+	threads:   int               `yaml:"max_connections"`,
+	beta:      bool,
+	secret:    string            `yaml:"-"`,            // skipped
+	opt_note:  string            `yaml:"note,omitempty"`,
+	mirrors:   []Mirror,
+	labels:    map[string]string,
+}
+
+src := `
+defaults: &def
+  url: https://mirror-a.example/files
+  weight: 10
+name: fast-download-manager
+max_connections: 8
+beta: false
+labels:
+  env: prod
+mirrors:
+  - *def
+`
+
+// Pass an arena allocator to free all decoded strings, slices, and maps at once
+arena: vmem.Arena
+_ = vmem.arena_init_growing(&arena)
+defer vmem.arena_destroy(&arena)
+alloc := vmem.arena_allocator(&arena)
+
+cfg: App_Config
+if err := yaml.unmarshal_string(src, &cfg, yaml.UNMARSHAL_DEFAULT, alloc); err.kind != .None {
+	fmt.eprintfln("line %d:%d: %s", err.line, err.column, err.message)
+	return
+}
+fmt.printfln("%s (%d mirrors)", cfg.name, len(cfg.mirrors))
+
+// Marshal any struct straight back to YAML bytes/string
+encoded, merr := yaml.marshal_string(cfg)
+defer delete(encoded)
+if merr == .None {
+	fmt.println(encoded)
+}
+```
+
+### 2. Low-level DOM — Parse dynamic YAML and read typed scalars
+
+For unknown schemas or preserving document comments/styles, use `parse` + `defer document_destroy(&doc)`. Always free strings returned by `scalar_string`:
 
 ```odin
 src := `
@@ -174,4 +229,7 @@ defer delete(json_text)
 | [emit_scalars.odin](emit_scalars.odin) | Scalar style heuristics, quoting, and block scalar writers. |
 | [events.odin](events.odin) | Canonical `yaml-test-suite` event formatter (`events`, `stream_events`). |
 | [json.odin](json.odin) | YAML 1.2 Core Schema to JSON serializer (`to_json`, `stream_to_json`). |
+| [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder`. |
+| [unmarshal.odin](unmarshal.odin) | Struct-cached, alias-expanding `unmarshal` / `unmarshal_string` / `unmarshal_file`. |
 | [yaml_test.odin](yaml_test.odin) | Unit tests and `yaml-test-suite` verification runner. |
+| [marshal_test.odin](marshal_test.odin) | Round-trip, anchor, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |
