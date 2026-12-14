@@ -23,6 +23,9 @@ Transport_Error :: enum {
 	Response_Too_Large,
 	Unsupported_Transport,
 	Mock_Response_Invalid,
+	Ws_Failed,
+	Subscription_Queue_Full,
+	Subscription_Not_Found,
 }
 
 // DEFAULT_MAX_RESPONSE_BYTES caps transport responses (4 MiB) unless the

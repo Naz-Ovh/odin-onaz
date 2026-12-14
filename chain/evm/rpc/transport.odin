@@ -12,6 +12,7 @@ Transport :: union {
 	Http_Transport,
 	Mock_Transport,
 	Custom_Transport,
+	Ws_Transport,
 }
 
 // Http_State is the heap-owned keep-alive pool behind an Http_Transport
@@ -84,6 +85,8 @@ transport_destroy :: proc(t: ^Transport, allocator := context.allocator) {
 		// borrowed entries
 	case Custom_Transport:
 		// borrowed callback/user
+	case Ws_Transport:
+		ws_transport_destroy(&v)
 	}
 }
 
@@ -122,6 +125,8 @@ transport_send :: proc(t: Transport, request_bytes: []u8, allocator := context.a
 		return mock_transport_send(v, request_bytes, allocator)
 	case Custom_Transport:
 		return custom_transport_send(v, request_bytes, allocator)
+	case Ws_Transport:
+		return ws_transport_send(v, request_bytes, allocator)
 	}
 	return nil, Transport_Error.Unsupported_Transport
 }

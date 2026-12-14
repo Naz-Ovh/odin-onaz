@@ -4,8 +4,10 @@ Ethereum JSON-RPC 2.0 client in pure Odin, modelled on alloy's
 provider/transport split and alloy-rpc-types semantics. It never handles
 secrets: it only sends signed raw transaction bytes. Transports are a
 tagged union with no vtables and no global state, so the same client works
-over HTTP, an offline mock table, or a custom callback (WASM fetch or an
-EIP-1193 bridge).
+over HTTP, a WebSocket (`ws://`/`wss://`) connection, an offline mock table,
+or a custom callback (WASM fetch or an EIP-1193 bridge). The WebSocket
+transport also provides `eth_subscribe` pub/sub with a bounded notification
+queue and no hidden threads: the caller drives every read.
 
 Import it as `import "onaz:chain/evm/rpc"` with `-collection:onaz=.`.
 
@@ -37,7 +39,24 @@ fmt.println("chain id", cid)
 
 A complete runnable program is in `example/main.odin`; it shows the
 high-level call and then the same request through the low-level builder,
-`transport_send`, and `parse_response`.
+`transport_send`, and `parse_response`, plus a mocked WebSocket subscription
+through an in-memory frame source, `parse_subscription_notification` and
+`Subscription_Queue`.
+
+WebSocket subscriptions:
+
+```odin
+// Live: c := rpc.client_init(rpc.ws_transport_init("wss://node.example"))
+sub, err := rpc.subscribe_new_heads(&c)
+if err != nil { return }
+defer rpc.subscription_destroy(&sub)
+event, nerr := rpc.subscription_next(&c, &sub)
+if nerr == nil {
+    // event is Block_Header, Log or types.Hash depending on the subscription
+    rpc.subscription_event_destroy(&event)
+}
+_ = rpc.unsubscribe(&c, &sub)
+```
 
 ## API
 
@@ -61,14 +80,40 @@ high-level call and then the same request through the low-level builder,
 - `client_batch_send(request_bytes, allocator) -> []Rpc_Response` —
   sends a batch and parses the response array; match by id with
   `batch_response_find`.
+- Subscriptions (require a `Ws_Transport`):
+  `subscribe_new_heads(c) -> (Subscription, Error)`,
+  `subscribe_logs(c, filter) -> (Subscription, Error)`,
+  `subscribe_pending_txs(c) -> (Subscription, Error)`;
+  `subscription_next(c, &sub, allocator) -> (Subscription_Event, Error)`;
+  `unsubscribe(c, &sub) -> Error`. `subscription_destroy` releases a
+  handle and `subscription_event_destroy` releases a `Block_Header` or `Log`
+  event.
 
 Types: `Block_Tag` (`u64` or `Block_Tag_Name`), `Call_Request` (all
 `Maybe` fields), `Log`, `Log_Filter`, `Receipt`, `Transaction_Info`,
-`Block_Header`, `Fee_History`, `Access_List_Entry`.
+`Block_Header`, `Fee_History`, `Access_List_Entry`, `Subscription`,
+`Subscription_Kind`, `Subscription_Event` (`Block_Header` | `Log` |
+`types.Hash`).
 
 ### Low-level
 
-- `Transport :: union { Http_Transport, Mock_Transport, Custom_Transport }`.
+- `Transport :: union { Http_Transport, Mock_Transport, Custom_Transport,
+  Ws_Transport }`.
+- `ws_transport_init(url, options := WS_TRANSPORT_DEFAULT, allocator) ->
+  Ws_Transport` — lazily dials one `onaz:net/ws` connection, sends each
+  request as a text frame and matches responses by JSON-RPC id. Notifications
+  arriving while waiting for a response go into the bounded queue.
+  `Ws_Transport_Options{connect: ws.Connect_Options, queue_capacity}`
+  controls connect/socket timeouts (including `read_timeout`), message size
+  cap and queue bound (default `DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY` = 64).
+  `ws_transport_init_frames(source, options, allocator)` drives the same
+  transport from a custom `Ws_Frame_Source{user, send_text, recv_text}` for
+  embedding or offline tests; `ws_transport_destroy` closes it. Queue
+  overflow returns `Transport_Error.Subscription_Queue_Full`; WebSocket
+  wire/connect failures return `Transport_Error.Ws_Failed`. There is no
+  hidden reader thread: only `transport_send` and `subscription_next` read.
+  `onaz:net/ws` only exposes a socket timeout at connect time
+  (`ws.Connect_Options.read_timeout`), so per-call timeout is not exposed.
 - `http_transport_init(url) -> Http_Transport`,
   `http_transport_destroy`, `transport_destroy`,
   `transport_send(transport, request_bytes, allocator) -> ([]u8, Error)`.
@@ -89,6 +134,15 @@ Types: `Block_Tag` (`u64` or `Block_Tag_Name`), `Call_Request` (all
   `parse_data_bytes`, `parse_data_address`, `parse_data_hash`.
   QUANTITY accepts `0x0` and minimal hex, rejecting `0x` and leading
   zeros; DATA requires a 0x prefix and an even digit count.
+- Subscription primitives: `parse_subscription_notification(data,
+  allocator) -> (sub_id, result_raw, Error)` parses one
+  `eth_subscription` notification (owned strings; release with
+  `subscription_notification_destroy`), and `Subscription_Queue` is the
+  bounded FIFO: `subscription_queue_init(capacity, allocator)`,
+  `subscription_queue_len`, `subscription_queue_push` (returns
+  `Subscription_Queue_Full` when at capacity and takes ownership on
+  success), `subscription_queue_pop`, `subscription_queue_destroy`. The zero
+  queue is valid and uses the default capacity on first push.
 - Responses: `parse_response(data, allocator) -> (Rpc_Response, Error)`
   exposes the raw `result` JSON text or `Rpc_Error{code, message, data}`;
   `parse_batch_responses`, `batch_response_find`,
@@ -103,9 +157,10 @@ Types: `Block_Tag` (`u64` or `Block_Tag_Name`), `Call_Request` (all
 
 `Error :: union { Transport_Error, Rpc_Error, Decode_Error }`. A
 `Transport_Error` means no usable response was produced (including
-`Response_Too_Large` past the response cap); `Rpc_Error` carries the
-server's JSON-RPC error object; `Decode_Error` marks malformed or
-unexpected payloads. `Rpc_Error.message` and `Rpc_Error.data` are owned:
+`Response_Too_Large` past the response cap, `Ws_Failed` for WebSocket
+failures, and `Subscription_Queue_Full` when the notification queue is
+full); `Rpc_Error` carries the server's JSON-RPC error object;
+`Decode_Error` marks malformed or unexpected payloads. `Rpc_Error.message` and `Rpc_Error.data` are owned:
 call `error_destroy(&err, allocator)` when done with a returned error
 (and `rpc_response_destroy` for a parsed `Rpc_Response`). Returned bytes
 from `call`/`get_code` are deleted by the caller; `Maybe` results own
@@ -120,12 +175,16 @@ proc. `Call_Request` and `Log_Filter` borrow caller memory.
 | `json_write.odin` | JSON escaping, request/batch builder, param writers |
 | `json_parse.odin` | Raw JSON envelope scanner, strict QUANTITY/DATA parsing, response/batch parsing |
 | `transport.odin` | Transport union, HTTP pool transport, mock table, custom callback |
+| `ws_transport.odin` | WebSocket transport over `onaz:net/ws`, frame-source adapter, id matching, bounded notification enqueue |
+| `subscription.odin` | Notification parser, bounded queue, subscribe/next/unsubscribe and event decoding |
 | `client.odin` | Client lifecycle and the typed eth_* call wrappers |
 | `decode.odin`, `decode_results.odin` | JSON-to-type decoding with partial-result cleanup |
 | `live_test.odin` | Optional live test behind `#config(EVM_RPC_URL, "")` |
+| `live_ws_test.odin` | Optional live WebSocket subscription test behind `#config(EVM_WS_URL, "")` |
 | `example/main.odin` | Runnable high-level and low-level example |
 | `protocol_test.odin` | Request/response/batch/error/cap/transport tests |
 | `calls_test.odin` | Offline typed-call tests with recorded geth/anvil-style JSON |
+| `subscription_test.odin` | Offline notification parsing, queue overflow, interleaved response/notification, unsubscribe and frame-source transport tests |
 
 ## Tests
 
@@ -135,18 +194,25 @@ odin test chain/evm/rpc -collection:onaz=. -vet ... -define:ODIN_TEST_FAIL_ON_BA
 odin run chain/evm/rpc/example -collection:onaz=.
 ```
 
-All tests are offline through `Mock_Transport` (plus one `Custom_Transport`
-test) and use recorded-style geth/anvil JSON for every typed call. They
-cover QUANTITY/DATA edge cases (including `0x`, leading zeros and
-overflow), null receipts/transactions, batch replies with out-of-order
-ids, RPC error objects with revert bytes `data`, per-call method/params
-matching, the response size cap, and zero leaks including error paths.
-The live test runs only with `-define:EVM_RPC_URL=http://127.0.0.1:8545`
-and is skipped when the define is empty.
+All default tests are offline: `Mock_Transport` and `Custom_Transport` for
+typed calls, and an in-memory `Ws_Frame_Source` for the WebSocket transport
+(no real sockets). They use recorded-style geth/anvil JSON for every typed
+call and recorded-style geth `eth_subscription` notifications for `newHeads`,
+`logs` and `newPendingTransactions`. They cover QUANTITY/DATA edge cases
+(including `0x`, leading zeros and overflow), null receipts/transactions,
+batch replies with out-of-order ids, RPC error objects with revert bytes
+`data`, per-call method/params matching, the response size cap, notification
+parsing, interleaved response/notification ordering, bounded-queue overflow,
+unsubscribe (including a `false` result), and zero leaks including error
+paths. Live HTTP runs only with `-define:EVM_RPC_URL=http://127.0.0.1:8545`
+and live WebSocket only with `-define:EVM_WS_URL=wss://...`; both are skipped
+when empty.
 
 ## Credits
 
 Semantics follow the JSON-RPC 2.0 and Ethereum JSON-RPC specifications
-and Paradigm's alloy-rs / alloy-rpc-types design (MIT / Apache-2.0). This
+and Paradigm's alloy-rs / alloy-rpc-types and `PubSubFrontend`
+(`subscribe_blocks` / `subscribe_logs`) design (MIT / Apache-2.0). This
 is an original Odin implementation written against those public specs; no
-upstream code is copied.
+upstream code is copied. WebSocket framing and transport reuse the
+repository's own `onaz:net/ws` package (RFC 6455).
