@@ -178,7 +178,10 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	} else if n.c_disabled {
 		// Disabled primary is flat neutral like a disabled
 		// default: uniform border, disabled ink, no accent.
-		paint_border_corners(ctx, n.c_rect, corners, ctx.theme.border, ctx.theme.border)
+		// A disabled ghost keeps no border, like its fill.
+		if !n.c_ghost {
+			paint_border_corners(ctx, n.c_rect, corners, ctx.theme.border, ctx.theme.border)
+		}
 	} else if n.c_primary {
 		// Border main tone tracks the actual primary fill
 		// (accent, hover tint or pressed shade); the bottom

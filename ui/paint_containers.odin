@@ -11,7 +11,10 @@ import "onaz:gfx/canvas"
 // opts.pressed visual folded into the dispatch press.
 icon_button_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 	if n.c_disabled {
-		return disabled_bg_of(ctx)
+		// A disabled ghost stays transparent: toolbars of
+		// ghost icons must not turn into grey slabs when
+		// nothing is selected; the disabled ink says it.
+		return canvas.Color(0) if n.c_ghost else disabled_bg_of(ctx)
 	}
 	// The opts.pressed visual (c_value) is an app-set state, not
 	// a dispatch press: it applies instantly over the fade.
@@ -214,7 +217,9 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
 		paint_border_corners(ctx, rect, corners, n.c_style.border, n.c_style.border)
 	} else if n.c_disabled {
-		paint_border_corners(ctx, rect, corners, ctx.theme.border, ctx.theme.border)
+		if !n.c_ghost {
+			paint_border_corners(ctx, rect, corners, ctx.theme.border, ctx.theme.border)
+		}
 	} else if n.c_primary {
 		fill := widget_bg(ctx, n)
 		if eff_pressed && !n.pressed {

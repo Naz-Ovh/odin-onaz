@@ -375,7 +375,7 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return canvas.Color(0)
 	case .Button:
 		if n.c_disabled {
-			return disabled_bg_of(ctx)
+			return canvas.Color(0) if n.c_ghost else disabled_bg_of(ctx)
 		}
 		if n.c_primary {
 			return anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))

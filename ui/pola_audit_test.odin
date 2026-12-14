@@ -116,3 +116,32 @@ test_pola_segmented_active_fill_visible :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, ix, iy) == u32(r.theme.pressed), "idle segment shows the track fill")
 	_ = canvas.Rect{}
 }
+
+disabled_ghost_draw :: proc(r: ^Rig) {
+	_ = column(&r.ctx, "root", {gap = 8, pad = 8})
+	_, _ = button(&r.ctx, "ghost-btn", "Disabled", {kind = .Ghost, disabled = true})
+	_, _ = icon_button(&r.ctx, "ghost-ico", .Play, "Play", {kind = .Ghost, disabled = true, style = {has_width = true, width = 32, has_height = true, height = 32}})
+	_, _ = button(&r.ctx, "def-btn", "Default", {disabled = true})
+	_ = end(&r.ctx)
+}
+
+@(test)
+test_disabled_ghost_button_no_fill_or_border :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_frame(t, r, disabled_ghost_draw)
+	bg := u32(r.theme.surface)
+	for id in ([2]string{"ghost-btn", "ghost-ico"}) {
+		idx := find_id(&r.ctx, id)
+		testing.expect(t, idx >= 0, "disabled ghost widget exists")
+		rc := r.ctx.nodes[idx].c_rect
+		testing.expect(t, px_at(r, rc.x + rc.w / 2, rc.y) == bg, "disabled ghost has no top border")
+		testing.expect(t, px_at(r, rc.x, rc.y + rc.h / 2) == bg, "disabled ghost has no left border")
+		testing.expect(t, px_at(r, rc.x + 2, rc.y + 2) == bg, "disabled ghost interior stays transparent")
+	}
+	def_idx := find_id(&r.ctx, "def-btn")
+	testing.expect(t, def_idx >= 0, "disabled default button exists")
+	dr := r.ctx.nodes[def_idx].c_rect
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == u32(r.theme.border), "disabled default button keeps border")
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == u32(disabled_bg_of(&r.ctx)), "disabled default button keeps disabled fill")
+}
