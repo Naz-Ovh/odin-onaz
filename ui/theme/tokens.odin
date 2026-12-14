@@ -97,6 +97,20 @@ line_strong_of :: proc(t: ^Theme) -> canvas.Color {
 	return set_or(t.line_strong, t.border)
 }
 
+// control_outline_of resolves the identifying stroke for
+// unchecked boxes, radios, the off toggle, the slider thumb
+// and floating panel edges. Unset falls back to border_bottom
+// (the pre-token stroke those paints used), then border.
+control_outline_of :: proc(t: ^Theme) -> canvas.Color {
+	if t == nil {
+		return {}
+	}
+	if u32(t.control_outline) != 0 {
+		return t.control_outline
+	}
+	return set_or(t.border_bottom, t.border)
+}
+
 grid_line_of :: proc(t: ^Theme) -> canvas.Color {
 	if t == nil {
 		return {}

@@ -43,6 +43,14 @@ Theme :: struct {
 	window_radius:                      i32, // 0 = unset
 	type_title, type_row:               i32, // logical px, 0 = unset
 	type_muted, type_upper:             i32, // logical px, 0 = unset
+	// Control outline (optional, appended last): the stroke
+	// that identifies unchecked checkbox/radio boxes, the off
+	// toggle track and knob, the slider thumb and floating
+	// panel edges. Zero = unset (control_outline_of falls back
+	// to border_bottom, then border). init fills it with the
+	// light border_bottom tone; init_dark with a tone meeting
+	// 3:1 against the dark surfaces it sits on.
+	control_outline:                    canvas.Color,
 }
 
 @(private)
@@ -106,6 +114,7 @@ init :: proc(t: ^Theme) {
 		tile_general = opaque(0x6b807a),
 		radius_s = 6, radius_m = 8, radius_l = 12, window_radius = 10,
 		type_title = 20, type_row = 13, type_muted = 12, type_upper = 11,
+		control_outline = opaque(0xa9b1bb),
 	}
 }
 
@@ -129,14 +138,14 @@ init_dark :: proc(t: ^Theme) {
 	t.focus = opaque(0x49d68b)
 	t.selection = canvas.rgba(0x49, 0xd6, 0x8b, 0x40)
 	t.track = opaque(0x313842)
-	t.thumb = opaque(0x4a545f)
+	t.thumb = opaque(0x7d8894)
 	t.disabled = opaque(0x6e7a86)
 	t.border_bottom = opaque(0x39424c)
 	t.disabled_bg = opaque(0x252b32)
 	t.danger_bg = opaque(0x3a2024)
 	t.danger_text = opaque(0xff8a8a)
 	t.danger_border = opaque(0x6e363c)
-	t.surface_2 = opaque(0x12181a)
+	t.surface_2 = opaque(0x222933)
 	t.chrome = opaque(0x111618)
 	t.raised = opaque(0x192124)
 	t.faint = opaque(0x5f6b69)
@@ -157,6 +166,10 @@ init_dark :: proc(t: ^Theme) {
 	t.tile_program = opaque(0xa48bff)
 	t.tile_archive = opaque(0xe0a45a)
 	t.tile_general = opaque(0x9bb0aa)
+	// 0x7d8894 meets 3:1 against dark surface, bg, track and
+	// hover (see dark_contrast_test.odin); light keeps the
+	// border_bottom tone above.
+	t.control_outline = opaque(0x7d8894)
 }
 
 // valid reports whether t is usable: non-nil, every colour a visible

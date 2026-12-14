@@ -235,7 +235,8 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else {
 		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.surface)
-		paint_border(ctx, brect, rad, border_bottom_of(ctx), border_bottom_of(ctx))
+		outline := theme.control_outline_of(ctx.theme)
+		paint_border(ctx, brect, rad, outline, outline)
 	}
 	if n.c_indet {
 		// Tri-state dash: a crisp horizontal bar across the

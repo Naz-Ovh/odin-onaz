@@ -37,7 +37,7 @@ test_refresh_tokens_dark :: proc(t: ^testing.T) {
 	init(&light)
 	init_dark(&dark)
 	testing.expect(t, valid(&dark), "dark tokens valid")
-	testing.expect_value(t, dark.surface_2, opaque(0x12181a))
+	testing.expect_value(t, dark.surface_2, opaque(0x222933))
 	testing.expect_value(t, dark.chrome, opaque(0x111618))
 	testing.expect_value(t, dark.faint, opaque(0x5f6b69))
 	testing.expect_value(t, dark.accent_hover, opaque(0x3dd6a6))

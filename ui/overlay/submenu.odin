@@ -557,7 +557,9 @@ draw_submenus :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_I
 		if lane_w > 0 {
 			paint_sub_scrollbar(f, c, th, sc)
 		}
-		panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
+		thc := th
+		panel_outline := theme.control_outline_of(&thc)
+		panel_border(c, rect, radius, panel_outline, panel_outline, th)
 	}
 }
 

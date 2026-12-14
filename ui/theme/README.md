@@ -30,8 +30,17 @@ accent preferences and applies overrides after `init`.
   `success`/`warning`/`danger`, per-type tile colours
   (`tile_folder`...`tile_general`), `radius_s`/`radius_m`/
   `radius_l`/`window_radius` and the type scale
-  `type_title`/`type_row`/`type_muted`/`type_upper` (see
-  tokens.odin accessors and `set_accent`).
+  `type_title`/`type_row`/`type_muted`/`type_upper`, plus
+  `control_outline` (the identifying stroke for unchecked
+  checkbox/radio boxes, the off toggle track/knob, the slider
+  thumb and floating panel edges; `control_outline_of` falls
+  back to `border_bottom`, then `border`). Light
+  `control_outline` is the shipped `border_bottom` tone; dark
+  is `#7D8894`, meeting 3:1 against the dark surfaces it sits
+  on (WCAG 1.4.11, asserted in ui/dark_contrast_test.odin).
+  Dark `thumb` is the same tone and dark `surface_2` is
+  `#222933` (a subtle step from `surface`, not a near-black
+  slab). See tokens.odin accessors and `set_accent`.
   `set_accent` also derives `accent_text` via `on_accent_ink`
   (white or black, whichever contrasts more against the accent;
   `contrast_ratio` is the WCAG ratio), so text on an accent

@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import theme "onaz:ui/theme"
 
 // toggle_track_geom returns the pill track rect inside n: the
 // 32x16 logical pill at the pad inset, clamped to the rect and
@@ -46,8 +47,9 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 			on_fill := anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
 			fill = blend_color(off_fill, on_fill, switch_t)
 			canvas.fill_rounded_rect(c, track, radius, fill)
-			main_col := blend_color(ctx.theme.border, on_fill, switch_t)
-			bottom_col := blend_color(border_bottom_of(ctx), shade(on_fill, 7, 10), switch_t)
+			outline := theme.control_outline_of(ctx.theme)
+			main_col := blend_color(outline, on_fill, switch_t)
+			bottom_col := blend_color(outline, shade(on_fill, 7, 10), switch_t)
 			paint_border(ctx, track, radius, main_col, bottom_col)
 		}
 		// Knob: track height less a 2 logical px inset per side,
@@ -75,7 +77,7 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		canvas.fill_circle(c, kcx, kcy, kr, knob_fill)
 		stroke_r := kr - f32(bw) / 2
 		if stroke_r > 0 {
-			stroke_col := border_bottom_of(ctx)
+			stroke_col := theme.control_outline_of(ctx.theme)
 			if n.c_disabled {
 				stroke_col = ctx.theme.border
 			}
@@ -126,7 +128,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 			fill = ctx.theme.hover
 		}
 		canvas.fill_circle(c, cx, cy, r, fill)
-		stroke_col := border_bottom_of(ctx)
+		stroke_col := theme.control_outline_of(ctx.theme)
 		if n.c_disabled {
 			stroke_col = ctx.theme.border
 		} else if n.c_value {
@@ -191,7 +193,7 @@ paint_slider :: proc(ctx: ^Context, n: ^Node) {
 		canvas.fill_circle(c, g.thumb_cx, g.thumb_cy, g.thumb_r, thumb_fill)
 		stroke_r := g.thumb_r - f32(bw) / 2
 		if stroke_r > 0 {
-			stroke_col := border_bottom_of(ctx)
+			stroke_col := theme.control_outline_of(ctx.theme)
 			if n.c_disabled {
 				stroke_col = ctx.theme.border
 			}

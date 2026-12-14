@@ -476,7 +476,9 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		s.sb_lane = {}
 		s.sb_thumb = {}
 	}
-	panel_border(c, rect, radius, th.border, border_bottom_of(th), th)
+	thc := th
+	panel_outline := theme.control_outline_of(&thc)
+	panel_border(c, rect, radius, panel_outline, panel_outline, th)
 	draw_submenus(s, c, cfg, text, th)
 	return true
 }
@@ -700,6 +702,8 @@ draw_info_panel :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 	if lay.is_popup {
 		paint_action_button(c, s.btn1, lay.label1, true, s.focus_act == 1, s.arm == .Action && s.arm_index == 1, s.hover_act == 1, th, text, s.scale)
 	}
-	panel_border(c, rect, lay.radius, th.border, border_bottom_of(th), th)
+	thc := th
+	panel_outline := theme.control_outline_of(&thc)
+	panel_border(c, rect, lay.radius, panel_outline, panel_outline, th)
 	return true
 }
