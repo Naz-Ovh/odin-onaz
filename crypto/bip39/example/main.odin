@@ -2,7 +2,6 @@
 // high-level API and the low-level building blocks.
 package main
 
-import "core:crypto"
 import "core:fmt"
 import "core:mem"
 import "onaz:crypto/bip39"
