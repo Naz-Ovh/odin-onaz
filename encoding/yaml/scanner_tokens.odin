@@ -4,6 +4,9 @@ package yaml
 
 @(private, require_results)
 fetch_stream_start :: proc(s: ^Scanner) -> bool {
+	if s.pos == 0 && is_bom_at(s) {
+		skip_bom(s)
+	}
 	s.indent = -1
 	s.flags += {.Simple_Key_Allowed, .Stream_Start_Produced}
 	append(&s.simple_keys, Simple_Key{})
@@ -48,42 +51,49 @@ parse_yaml_directive :: proc(s: ^Scanner) -> bool {
 		return false
 	}
 	s.flags += {.Yaml_Directive_Seen}
-	for is_white(s_peek(s)) {
+	for !s_eof(s) && is_white(s_peek(s)) {
 		s_skip(s)
 	}
 	major, minor: u32
 	major_digits, minor_digits: int
-	for is_digit(s_peek(s)) {
-		major = major * 10 + u32(s_peek(s) - '0')
+	for !s_eof(s) && is_digit(s_peek(s)) {
+		if major <= 255 {
+			major = major * 10 + u32(s_peek(s) - '0')
+		}
 		major_digits += 1
 		s_skip(s)
 	}
-	if s_peek(s) != '.' || major_digits == 0 {
+	if s_eof(s) || s_peek(s) != '.' || major_digits == 0 {
 		set_synerr(s, .Invalid_Yaml_Version)
 		return false
 	}
 	s_skip(s)
-	for is_digit(s_peek(s)) {
-		minor = minor * 10 + u32(s_peek(s) - '0')
+	for !s_eof(s) && is_digit(s_peek(s)) {
+		if minor <= 255 {
+			minor = minor * 10 + u32(s_peek(s) - '0')
+		}
 		minor_digits += 1
 		s_skip(s)
 	}
-	if minor_digits == 0 || major > 255 || minor > 255 {
+	if minor_digits == 0 || major != 1 || minor > 255 {
 		set_synerr(s, .Invalid_Yaml_Version)
 		return false
 	}
 	if s.doc != nil {
 		s.doc.version = Version_Tag{major = u8(major), minor = u8(minor)}
+		s.doc.flags += {.Has_Yaml_Directive}
 	}
-	if s_peek(s) == '#' {
+	if !s_eof(s) && s_peek(s) == '#' {
 		set_synerr(s, .Comment_Ws)
 		return false
 	}
-	for is_white(s_peek(s)) {
+	for !s_eof(s) && is_white(s_peek(s)) {
 		s_skip(s)
 	}
-	skip_comment(s)
-	if s_peek(s) != 0 && !is_break(s_peek(s)) {
+	if !skip_comment(s) {
+		return false
+	}
+	if !s_eof(s) && !is_break(s_peek(s)) {
 		set_synerr(s, .Extra_Directive_Content)
 		return false
 	}
@@ -92,21 +102,39 @@ parse_yaml_directive :: proc(s: ^Scanner) -> bool {
 
 @(private, require_results)
 parse_tag_directive :: proc(s: ^Scanner) -> bool {
-	for is_white(s_peek(s)) {
+	for !s_eof(s) && is_white(s_peek(s)) {
 		s_skip(s)
 	}
 	handle_start := s.pos
-	for s_peek(s) != 0 && !is_blankz(s_peek(s)) {
-		s_skip(s)
+	for !is_blank_or_eof(s, 0) {
+		c := s_peek(s)
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false
+		}
 	}
 	handle_len := s.pos - handle_start
 
-	for is_white(s_peek(s)) {
+	for !s_eof(s) && is_white(s_peek(s)) {
 		s_skip(s)
 	}
 	prefix_start := s.pos
-	for s_peek(s) != 0 && !is_blankz(s_peek(s)) {
-		s_skip(s)
+	for !is_blank_or_eof(s, 0) {
+		c := s_peek(s)
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false
+		}
 	}
 	prefix_len := s.pos - prefix_start
 
@@ -117,11 +145,13 @@ parse_tag_directive :: proc(s: ^Scanner) -> bool {
 		}
 		s.doc.tag_count += 1
 	}
-	for is_white(s_peek(s)) {
+	for !s_eof(s) && is_white(s_peek(s)) {
 		s_skip(s)
 	}
-	skip_comment(s)
-	if s_peek(s) != 0 && !is_break(s_peek(s)) {
+	if !skip_comment(s) {
+		return false
+	}
+	if !s_eof(s) && !is_break(s_peek(s)) {
 		set_synerr(s, .Extra_Directive_Content)
 		return false
 	}
@@ -144,7 +174,12 @@ fetch_directive :: proc(s: ^Scanner) -> bool {
 	}
 	s_skip(s)
 	name_start := s.pos
-	for s_peek(s) != 0 && !is_blankz(s_peek(s)) {
+	for !is_blank_or_eof(s, 0) {
+		c := s_peek(s)
+		if is_ascii(c) && !is_valid_ascii_nb(c) {
+			set_synerr(s, .Invalid_Char)
+			return false
+		}
 		s_skip(s)
 	}
 	name := s.src[name_start:s.pos]
@@ -157,10 +192,19 @@ fetch_directive :: proc(s: ^Scanner) -> bool {
 			return false
 		}
 	}
-	for s_peek(s) != 0 && !is_break(s_peek(s)) {
-		s_skip(s)
+	for !s_eof(s) && !is_break(s_peek(s)) {
+		c := s_peek(s)
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false
+		}
 	}
-	if is_break(s_peek(s)) {
+	if !s_eof(s) && is_break(s_peek(s)) {
 		skip_line(s)
 	}
 	return true
@@ -177,14 +221,16 @@ fetch_doc_indicator :: proc(s: ^Scanner, kind: Scan_Token_Kind) -> bool {
 	s_skip(s)
 	s_skip(s)
 
-	tab_sep := kind == .Doc_Start && s_peek(s) == '\t'
+	tab_sep := kind == .Doc_Start && !s_eof(s) && s_peek(s) == '\t'
 	if kind == .Doc_End {
 		s.flags -= {.Content_Seen, .Yaml_Directive_Seen}
-		for is_white(s_peek(s)) {
+		for !s_eof(s) && is_white(s_peek(s)) {
 			s_skip(s)
 		}
-		skip_comment(s)
-		if s_peek(s) != 0 && !is_break(s_peek(s)) {
+		if !skip_comment(s) {
+			return false
+		}
+		if !s_eof(s) && !is_break(s_peek(s)) {
 			set_synerr(s, .Invalid_Doc_End)
 			return false
 		}
@@ -210,7 +256,9 @@ fetch_flow_collection_start :: proc(s: ^Scanner, kind: Scan_Token_Kind) -> bool 
 	if !save_simple_key(s) {
 		return false
 	}
-	increase_flow_level(s)
+	if !increase_flow_level(s) {
+		return false
+	}
 	s.flags += {.Simple_Key_Allowed, .Content_Seen}
 	line, col := s.line, s.col
 	start := s.pos
@@ -481,8 +529,33 @@ fetch_anchor :: proc(s: ^Scanner, kind: Scan_Token_Kind) -> bool {
 	line, col := s.line, s.col
 	start := s.pos + 1
 	s_skip(s)
-	for s_peek(s) != 0 && !is_blankz(s_peek(s)) && !is_flow(s_peek(s)) {
-		s_skip(s)
+	for !is_blank_or_eof(s, 0) && !is_flow(s_peek(s)) {
+		c := s_peek(s)
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false
+		}
+	}
+	if s.pos == start {
+		sp := Span{
+			off        = u32(start - 1),
+			len        = 1,
+			start_line = line,
+			start_col  = col,
+			end_line   = s.line,
+			end_col    = s.col,
+		}
+		if kind == .Anchor {
+			set_err(s, .Anchor, sp, "Empty anchor name")
+		} else {
+			set_err(s, .Alias, sp, "Empty alias name")
+		}
+		return false
 	}
 	return enqueue_token(s, Scan_Token{
 		kind = kind,
@@ -507,20 +580,38 @@ fetch_tag :: proc(s: ^Scanner) -> bool {
 	line, col := s.line, s.col
 	start := s.pos
 	s_skip(s)
-	if s_peek(s) == '<' {
+	if !s_eof(s) && s_peek(s) == '<' {
 		s_skip(s)
-		for s_peek(s) != 0 && s_peek(s) != '>' {
-			s_skip(s)
+		for !s_eof(s) && s_peek(s) != '>' {
+			c := s_peek(s)
+			if is_ascii(c) {
+				if !is_valid_ascii_nb(c) || is_break(c) {
+					set_synerr(s, .Invalid_Char)
+					return false
+				}
+				s_skip(s)
+			} else if !skip_utf8(s) {
+				return false
+			}
 		}
-		if s_peek(s) == '>' {
+		if !s_eof(s) && s_peek(s) == '>' {
 			s_skip(s)
 		} else {
 			set_synerr(s, .Unterminated_Tag)
 			return false
 		}
 	} else {
-		for s_peek(s) != 0 && !is_blankz(s_peek(s)) && !is_flow(s_peek(s)) {
-			s_skip(s)
+		for !is_blank_or_eof(s, 0) && !is_flow(s_peek(s)) {
+			c := s_peek(s)
+			if is_ascii(c) {
+				if !is_valid_ascii_nb(c) {
+					set_synerr(s, .Invalid_Char)
+					return false
+				}
+				s_skip(s)
+			} else if !skip_utf8(s) {
+				return false
+			}
 		}
 	}
 	return enqueue_token(s, Scan_Token{
@@ -545,9 +636,13 @@ fetch_next_token :: proc(s: ^Scanner) -> bool {
 		return false
 	}
 
-	c := s_peek(s)
-	if c == 0 {
+	if s_eof(s) {
 		return fetch_stream_end(s)
+	}
+	c := s_peek(s)
+	if is_ascii(c) && !is_valid_ascii_nb(c) {
+		set_synerr(s, .Invalid_Char)
+		return false
 	}
 	if s.col == 1 && c == '%' && s.flow_level == 0 {
 		return fetch_directive(s)
@@ -580,15 +675,15 @@ fetch_next_token :: proc(s: ^Scanner) -> bool {
 	case '"':
 		return fetch_flow_scalar(s, false)
 	}
-	if c == '-' && is_blankz(s_peek_at(s, 1)) {
+	if c == '-' && is_blank_or_eof(s, 1) {
 		return fetch_block_entry(s)
 	}
-	if c == '?' && is_blankz(s_peek_at(s, 1)) {
+	if c == '?' && is_blank_or_eof(s, 1) {
 		return fetch_key(s)
 	}
 	if c == ':' {
 		adj := s.has_adjacent_value_mark && s.pos == s.adjacent_value_allowed_at
-		if is_blankz(s_peek_at(s, 1)) ||
+		if is_blank_or_eof(s, 1) ||
 			(s.flow_level > 0 && (is_flow(s_peek_at(s, 1)) || adj || .Json_Key_Pending in s.flags)) {
 			return fetch_value(s)
 		}
@@ -596,10 +691,10 @@ fetch_next_token :: proc(s: ^Scanner) -> bool {
 	if (c == '|' || c == '>') && s.flow_level == 0 {
 		return fetch_block_scalar(s, c == '|')
 	}
-	if !is_blankz(c) && !is_indicator(c) {
+	if !is_blank(c) && !is_indicator(c) {
 		return fetch_plain_scalar(s)
 	}
-	if (c == '-' || c == '?' || c == ':') && !is_blankz(s_peek_at(s, 1)) {
+	if (c == '-' || c == '?' || c == ':') && !is_blank_or_eof(s, 1) {
 		if s.flow_level > 0 && is_flow(s_peek_at(s, 1)) {
 			set_synerr(s, .Invalid_Flow_Char)
 			return false

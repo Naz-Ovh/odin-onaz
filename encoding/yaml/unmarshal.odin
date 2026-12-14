@@ -70,13 +70,25 @@ read_scalar_view :: proc(doc: ^Document, n: ^Node, tmp_alloc: runtime.Allocator)
 
 @(private, require_results)
 node_is_yaml_null :: proc(doc: ^Document, node: ^Node) -> bool {
-	if node == nil || node.kind == .Null || node.kind == .None {
+	if node == nil || node.kind == .None {
 		return true
 	}
-	if node.kind == .Scalar && node.style == .Plain {
-		return is_null_val(doc, node)
+	if node.tag.len > 0 {
+		ct := resolve_tag(doc, node.tag)
+		if ct != .None {
+			return ct == .Null
+		}
 	}
-	return false
+	if node.kind == .Null {
+		return true
+	}
+	if node.kind != .Scalar || node.style != .Plain {
+		return false
+	}
+	if node.span.len == 0 {
+		return .Explicit_Empty not_in node.scalar_flags
+	}
+	return is_core_null(span_slice(doc, node.span))
 }
 
 @(private, require_results)
@@ -263,6 +275,9 @@ parse_int_map_key :: proc(
 	if iti.signed {
 		iv, ok := strconv.parse_i64_of_base(kstr, 10)
 		if !ok {
+			if scan_int(kstr) {
+				return make_err(u, key_node, .Integer_Overflow, "signed integer map key out of range", kstr)
+			}
 			return make_err(u, key_node, .Type_Mismatch, "invalid signed integer map key", kstr)
 		}
 		if ik := write_int_checked(dst_buf, iti, size, iv, 0, false); ik != .None {
@@ -272,6 +287,9 @@ parse_int_map_key :: proc(
 	}
 	uv, ok := strconv.parse_u64_of_base(kstr, 10)
 	if !ok {
+		if scan_int(kstr) {
+			return make_err(u, key_node, .Integer_Overflow, "unsigned integer map key out of range", kstr)
+		}
 		return make_err(u, key_node, .Type_Mismatch, "invalid unsigned integer map key", kstr)
 	}
 	if ik := write_int_checked(dst_buf, iti, size, 0, uv, true); ik != .None {
@@ -417,26 +435,7 @@ score_union_variant :: proc(u: ^Unmarshal_Ctx, node: ^Node, var_ti: ^runtime.Typ
 	base := runtime.type_info_base(var_ti)
 	#partial switch node.kind {
 	case .Scalar:
-		if node.style != .Plain {
-			if _, ok := base.variant.(^runtime.Type_Info_String); ok {
-				return 100
-			}
-			if eti, ok := base.variant.(^runtime.Type_Info_Enum); ok {
-				s, salloc, sok := read_scalar_view(u.doc, node, u.cache.alloc)
-				defer if salloc {
-					delete(s, u.cache.alloc)
-				}
-				if sok {
-					for name in eti.names {
-						if name == s {
-							return 95
-						}
-					}
-				}
-			}
-			return -1
-		}
-		sk := scalar_kind(u.doc, node)
+		sk := resolve_scalar_kind(u.doc, node)
 		switch sk {
 		case .Bool:
 			_, ok := base.variant.(^runtime.Type_Info_Boolean)
@@ -460,10 +459,15 @@ score_union_variant :: proc(u: ^Unmarshal_Ctx, node: ^Node, var_ti: ^runtime.Typ
 				return 100
 			}
 			if eti, ok := base.variant.(^runtime.Type_Info_Enum); ok {
-				s := span_slice(u.doc, node.span)
-				for name in eti.names {
-					if name == s {
-						return 95
+				s, salloc, sok := read_scalar_view(u.doc, node, u.cache.alloc)
+				defer if salloc {
+					delete(s, u.cache.alloc)
+				}
+				if sok {
+					for name in eti.names {
+						if name == s {
+							return 95
+						}
 					}
 				}
 			}
@@ -538,11 +542,43 @@ unmarshal_union :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, uv: ^runtime.T
 }
 
 @(private, require_results)
+unmarshal_integer :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, v: ^runtime.Type_Info_Integer, size: int) -> Unmarshal_Error {
+	if v.signed {
+		iv, iok := as_int(u.doc, node)
+		if !iok {
+			if resolve_scalar_kind(u.doc, node) == .Int {
+				return make_err(u, node, .Integer_Overflow, "integer value overflows signed target")
+			}
+			return make_err(u, node, .Type_Mismatch, "expected YAML integer")
+		}
+		if ik := write_int_checked(dst.data, v, size, iv, 0, false); ik != .None {
+			return make_err(u, node, ik, "integer value out of target range")
+		}
+		return {}
+	}
+	uv, uok := as_uint(u.doc, node)
+	if !uok {
+		if resolve_scalar_kind(u.doc, node) == .Int {
+			return make_err(u, node, .Integer_Overflow, "integer value invalid or overflows unsigned target")
+		}
+		return make_err(u, node, .Type_Mismatch, "expected unsigned YAML integer")
+	}
+	if ik := write_int_checked(dst.data, v, size, 0, uv, true); ik != .None {
+		return make_err(u, node, ik, "unsigned integer out of target range")
+	}
+	return {}
+}
+
+@(private, require_results)
 unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.Type_Info) -> Unmarshal_Error {
 	#partial switch v in ti.variant {
 	case ^runtime.Type_Info_String:
 		if node.kind != .Scalar {
 			return make_err(u, node, .Type_Mismatch, "expected YAML string scalar")
+		}
+		ct := resolve_tag(u.doc, node.tag)
+		if ct == .Null || ct == .Bool || ct == .Int || ct == .Float {
+			return make_err(u, node, .Type_Mismatch, "explicitly typed scalar cannot unmarshal into string")
 		}
 		raw := span_slice(u.doc, node.span)
 		dec: string
@@ -578,30 +614,7 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 		(^bool)(dst.data)^ = bv
 		return {}
 	case ^runtime.Type_Info_Integer:
-		if v.signed {
-			iv, iok := as_int(u.doc, node)
-			if !iok {
-				if _, uok := as_uint(u.doc, node); uok {
-					return make_err(u, node, .Integer_Overflow, "integer value overflows signed target")
-				}
-				return make_err(u, node, .Type_Mismatch, "expected YAML integer")
-			}
-			if ik := write_int_checked(dst.data, v, ti.size, iv, 0, false); ik != .None {
-				return make_err(u, node, ik, "integer value out of target range")
-			}
-			return {}
-		}
-		uv, uok := as_uint(u.doc, node)
-		if !uok {
-			if iv, iok := as_int(u.doc, node); iok && iv < 0 {
-				return make_err(u, node, .Integer_Overflow, "negative integer for unsigned target")
-			}
-			return make_err(u, node, .Type_Mismatch, "expected unsigned YAML integer")
-		}
-		if ik := write_int_checked(dst.data, v, ti.size, 0, uv, true); ik != .None {
-			return make_err(u, node, ik, "unsigned integer out of target range")
-		}
-		return {}
+		return unmarshal_integer(u, node, dst, v, ti.size)
 	case ^runtime.Type_Info_Float:
 		fv, fok := as_float(u.doc, node)
 		if !fok {

@@ -126,6 +126,11 @@ write_utf8_rune :: proc(b: ^strings.Builder, cp: rune) {
 }
 
 @(require_results)
+is_valid_ascii_nb :: proc(c: u8) -> bool {
+	return (c >= 0x20 && c <= 0x7E) || c == '\t'
+}
+
+@(require_results)
 is_ascii :: proc(c: u8) -> bool {
 	return c < 0x80
 }
@@ -301,7 +306,7 @@ parse_hex_escape :: proc(s: string, digits: int) -> (cp: rune, consumed: int) {
 		}
 		val = (val << 4) | u32(hv)
 	}
-	if val > 0x10FFFF {
+	if (val >= 0xD800 && val <= 0xDFFF) || val > 0x10FFFF {
 		return CP_INVALID, 0
 	}
 	return rune(val), 1 + digits
@@ -320,7 +325,7 @@ parse_escape :: proc(s: string) -> (cp: rune, consumed: int) {
 		return rune(0x07), 1
 	case 'b':
 		return rune(0x08), 1
-	case 't':
+	case 't', '\t':
 		return rune(0x09), 1
 	case 'n':
 		return rune(0x0A), 1

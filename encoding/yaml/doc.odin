@@ -7,6 +7,20 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 
+@(private, require_results)
+skip_one_break :: proc(raw: string, p: int) -> int {
+	if p < len(raw) && raw[p] == '\r' {
+		if p + 1 < len(raw) && raw[p + 1] == '\n' {
+			return p + 2
+		}
+		return p + 1
+	}
+	if p < len(raw) && raw[p] == '\n' {
+		return p + 1
+	}
+	return p
+}
+
 @(private)
 extract_block_scalar :: proc(raw: string, n: ^Node, b: ^strings.Builder) {
 	for _ in 0 ..< int(n.leading_breaks) {
@@ -27,13 +41,13 @@ extract_block_scalar :: proc(raw: string, n: ^Node, b: ^strings.Builder) {
 		skip_indent = false
 		more_indented := p < len(raw) && (raw[p] == ' ' || raw[p] == '\t')
 		line_start := strings.builder_len(b^)
-		for p < len(raw) && raw[p] != '\n' {
+		for p < len(raw) && !is_break(raw[p]) {
 			strings.write_byte(b, raw[p])
 			p += 1
 		}
 		line_len := strings.builder_len(b^) - line_start
-		if p < len(raw) && raw[p] == '\n' {
-			p += 1
+		if p < len(raw) && is_break(raw[p]) {
+			p = skip_one_break(raw, p)
 			if !is_folded {
 				strings.write_byte(b, '\n')
 				continue
@@ -44,9 +58,9 @@ extract_block_scalar :: proc(raw: string, n: ^Node, b: ^strings.Builder) {
 				for i := 0; i < indent && look < len(raw) && raw[look] == ' '; i += 1 {
 					look += 1
 				}
-				if look < len(raw) && raw[look] == '\n' {
+				if look < len(raw) && is_break(raw[look]) {
 					empty_lines += 1
-					look += 1
+					look = skip_one_break(raw, look)
 				} else {
 					break
 				}
@@ -198,107 +212,88 @@ span_ieq :: proc(doc: ^Document, sp: Span, s: string) -> bool {
 	return ascii_ieq(span_slice(doc, sp), s)
 }
 
-// is_null_val reports whether n represents YAML 1.2 Core Schema null (~, null, empty).
+// is_null_val reports whether n resolves to YAML 1.2 Core Schema null.
 @(require_results)
 is_null_val :: proc(doc: ^Document, n: ^Node) -> bool {
-	if n == nil || n.kind == .Null || n.kind == .None {
-		return true
-	}
-	if n.kind != .Scalar {
-		return false
-	}
-	if n.span.len == 0 {
-		return .Explicit_Empty not_in n.scalar_flags
-	}
-	s := span_slice(doc, n.span)
-	return s == "~" || ascii_ieq(s, "null")
+	return resolve_scalar_kind(doc, n) == .Null
 }
 
 // as_bool parses n as a YAML 1.2 Core Schema boolean.
 @(require_results)
 as_bool :: proc(doc: ^Document, n: ^Node) -> (val: bool, ok: bool) {
-	if doc == nil || n == nil || n.kind != .Scalar {
+	if resolve_scalar_kind(doc, n) != .Bool {
 		return false, false
 	}
-	s := span_slice(doc, n.span)
-	if ascii_ieq(s, "true") {
-		return true, true
+	alloc := doc_alloc(doc)
+	s, salloc, sok := decode_scalar_view(doc, n, alloc)
+	defer if salloc {
+		delete(s, alloc)
 	}
-	if ascii_ieq(s, "false") {
-		return false, true
+	if !sok {
+		return false, false
 	}
-	return false, false
+	return parse_core_bool(s)
 }
 
 // as_int parses n as a signed 64-bit integer (dec, 0x hex, 0o octal).
 @(require_results)
 as_int :: proc(doc: ^Document, n: ^Node) -> (val: i64, ok: bool) {
-	if doc == nil || n == nil || n.kind != .Scalar {
+	if resolve_scalar_kind(doc, n) != .Int {
 		return 0, false
 	}
-	return parse_i64_str(span_slice(doc, n.span))
+	alloc := doc_alloc(doc)
+	s, salloc, sok := decode_scalar_view(doc, n, alloc)
+	defer if salloc {
+		delete(s, alloc)
+	}
+	if !sok {
+		return 0, false
+	}
+	return parse_i64_str(s)
 }
 
 // as_uint parses n as an unsigned 64-bit integer (dec, 0x hex, 0o octal).
 @(require_results)
 as_uint :: proc(doc: ^Document, n: ^Node) -> (val: u64, ok: bool) {
-	if doc == nil || n == nil || n.kind != .Scalar {
+	if resolve_scalar_kind(doc, n) != .Int {
 		return 0, false
 	}
-	return parse_u64_str(span_slice(doc, n.span))
+	alloc := doc_alloc(doc)
+	s, salloc, sok := decode_scalar_view(doc, n, alloc)
+	defer if salloc {
+		delete(s, alloc)
+	}
+	if !sok {
+		return 0, false
+	}
+	return parse_u64_str(s)
 }
 
 // as_float parses n as a YAML 1.2 float (including .inf, -.inf, .nan).
 @(require_results)
 as_float :: proc(doc: ^Document, n: ^Node) -> (val: f64, ok: bool) {
-	if doc == nil || n == nil || n.kind != .Scalar {
+	sk := resolve_scalar_kind(doc, n)
+	if sk != .Float && sk != .Int {
 		return 0, false
 	}
-	s := span_slice(doc, n.span)
-	if ascii_ieq(s, ".nan") {
-		return math.nan_f64(), true
+	alloc := doc_alloc(doc)
+	s, salloc, sok := decode_scalar_view(doc, n, alloc)
+	defer if salloc {
+		delete(s, alloc)
 	}
-	if ascii_ieq(s, ".inf") || ascii_ieq(s, "+.inf") {
-		return math.inf_f64(1), true
+	if !sok {
+		return 0, false
 	}
-	if ascii_ieq(s, "-.inf") {
-		return math.inf_f64(-1), true
+	if fv, fok := parse_core_special_float(s); fok {
+		return fv, true
 	}
 	return parse_f64_str(s)
 }
 
-// scalar_kind infers the YAML 1.2 Core Schema type of n.
+// scalar_kind infers the YAML 1.2 Core Schema type of n (respecting explicit tags).
 @(require_results)
 scalar_kind :: proc(doc: ^Document, n: ^Node) -> Scalar_Kind {
-	if n == nil || n.kind == .Null || n.kind == .None {
-		return .Null
-	}
-	if n.kind != .Scalar {
-		return .String
-	}
-	if n.style == .Single || n.style == .Double || n.style == .Literal || n.style == .Folded {
-		return .String
-	}
-	if n.span.len == 0 {
-		return .String if .Explicit_Empty in n.scalar_flags else .Null
-	}
-	s := span_slice(doc, n.span)
-	if s == "~" || ascii_ieq(s, "null") {
-		return .Null
-	}
-	if ascii_ieq(s, "true") || ascii_ieq(s, "false") {
-		return .Bool
-	}
-	if ascii_ieq(s, ".nan") || ascii_ieq(s, ".inf") || ascii_ieq(s, "+.inf") || ascii_ieq(s, "-.inf") {
-		return .Float
-	}
-	if scan_int(s) {
-		return .Int
-	}
-	if scan_float(s) {
-		return .Float
-	}
-	return .String
+	return resolve_scalar_kind(doc, n)
 }
 
 @(require_results)
@@ -333,8 +328,17 @@ map_get :: proc(doc: ^Document, n: ^Node, key: string) -> ^Node {
 	if doc == nil || n == nil || n.kind != .Map {
 		return nil
 	}
+	alloc := doc_alloc(doc)
 	for p in n.map_pairs {
-		if p.key != nil && p.key.kind == .Scalar && span_slice(doc, p.key.span) == key {
+		if p.key == nil || p.key.kind != .Scalar {
+			continue
+		}
+		ks, kalloc, kok := decode_scalar_view(doc, p.key, alloc)
+		matched := kok && ks == key
+		if kalloc {
+			delete(ks, alloc)
+		}
+		if matched {
 			return p.val
 		}
 	}
@@ -350,9 +354,10 @@ map_has :: proc(doc: ^Document, n: ^Node, key: string) -> bool {
 @(require_results)
 doc_new :: proc(allocator := context.allocator) -> Document {
 	return Document{
-		mode      = .Building,
-		version   = Version_Tag{major = 1, minor = 2},
-		allocator = allocator,
+		mode            = .Building,
+		version         = Version_Tag{major = 1, minor = 2},
+		max_alias_nodes = DEFAULT_MAX_ALIAS_NODES,
+		allocator       = allocator,
 	}
 }
 
@@ -370,8 +375,8 @@ new_null :: proc(doc: ^Document) -> (^Node, bool) {
 	return node_new(doc, .Null)
 }
 
-@(require_results)
-new_string :: proc(doc: ^Document, str: string) -> (^Node, bool) {
+@(private, require_results)
+new_plain_scalar :: proc(doc: ^Document, str: string) -> (^Node, bool) {
 	n, nok := node_new(doc, .Scalar)
 	if !nok {
 		return nil, false
@@ -388,35 +393,47 @@ new_string :: proc(doc: ^Document, str: string) -> (^Node, bool) {
 }
 
 @(require_results)
+new_string :: proc(doc: ^Document, str: string) -> (^Node, bool) {
+	n, ok := new_plain_scalar(doc, str)
+	if !ok {
+		return nil, false
+	}
+	if len(str) > 0 && resolve_plain_scalar(str) != .String {
+		n.style = .Double
+	}
+	return n, true
+}
+
+@(require_results)
 new_int :: proc(doc: ^Document, val: i64) -> (^Node, bool) {
 	buf: [32]u8
 	s := fmt.bprintf(buf[:], "%d", val)
-	return new_string(doc, s)
+	return new_plain_scalar(doc, s)
 }
 
 @(require_results)
 new_uint :: proc(doc: ^Document, val: u64) -> (^Node, bool) {
 	buf: [32]u8
 	s := fmt.bprintf(buf[:], "%d", val)
-	return new_string(doc, s)
+	return new_plain_scalar(doc, s)
 }
 
 @(require_results)
 new_float :: proc(doc: ^Document, val: f64) -> (^Node, bool) {
 	if math.is_nan(val) {
-		return new_string(doc, ".nan")
+		return new_plain_scalar(doc, ".nan")
 	}
 	if math.is_inf(val, 0) {
-		return new_string(doc, ".inf" if val > 0 else "-.inf")
+		return new_plain_scalar(doc, ".inf" if val > 0 else "-.inf")
 	}
 	buf: [64]u8
 	s := fmt.bprintf(buf[:], "%g", val)
-	return new_string(doc, s)
+	return new_plain_scalar(doc, s)
 }
 
 @(require_results)
 new_bool :: proc(doc: ^Document, val: bool) -> (^Node, bool) {
-	return new_string(doc, "true" if val else "false")
+	return new_plain_scalar(doc, "true" if val else "false")
 }
 
 @(require_results)
@@ -682,6 +699,9 @@ resolve_aliases :: proc(doc: ^Document, allocator := context.allocator) -> bool 
 	}
 	if doc.root == nil {
 		return true
+	}
+	if ok, _ := check_doc_alias_budget(doc, doc.max_alias_nodes, allocator); !ok {
+		return false
 	}
 	active, merr := make([dynamic]^Node, 0, 16, allocator)
 	if merr != nil {

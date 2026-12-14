@@ -174,12 +174,14 @@ Scanner :: struct {
 	has_adjacent_value_mark:   bool,
 	doc:                       ^Document,
 	err:                       Error,
+	max_depth:                 u32,
+	last_stale_line:           u32,
 	spec:                      Spec_Version,
 	alloc:                     runtime.Allocator,
 }
 
 @(private, require_results)
-scanner_init :: proc(src: string, spec: Spec_Version, alloc: runtime.Allocator) -> Scanner {
+scanner_init :: proc(src: string, opts: Parse_Opts, alloc: runtime.Allocator) -> Scanner {
 	return Scanner{
 		src         = src,
 		line        = 1,
@@ -189,7 +191,8 @@ scanner_init :: proc(src: string, spec: Spec_Version, alloc: runtime.Allocator) 
 		indent      = -1,
 		simple_keys = make([dynamic]Simple_Key, 0, 8, alloc),
 		flags       = {.Simple_Key_Allowed},
-		spec        = spec,
+		max_depth   = opts.max_depth,
+		spec        = opts.spec,
 		alloc       = alloc,
 	}
 }
@@ -199,6 +202,37 @@ scanner_destroy :: proc(s: ^Scanner) {
 	delete(s.tokens)
 	delete(s.indents)
 	delete(s.simple_keys)
+}
+
+@(private, require_results)
+s_eof :: proc(s: ^Scanner) -> bool {
+	return s.pos >= len(s.src)
+}
+
+@(private, require_results)
+s_eof_at :: proc(s: ^Scanner, off: int) -> bool {
+	idx := s.pos + off
+	return idx < 0 || idx >= len(s.src)
+}
+
+@(private, require_results)
+is_blank_or_eof :: proc(s: ^Scanner, off: int) -> bool {
+	return s_eof_at(s, off) || is_blank(s_peek_at(s, off))
+}
+
+@(private, require_results)
+is_bom_at :: proc(s: ^Scanner) -> bool {
+	return s.pos + 2 < len(s.src) &&
+		s.src[s.pos] == 0xEF &&
+		s.src[s.pos + 1] == 0xBB &&
+		s.src[s.pos + 2] == 0xBF
+}
+
+@(private)
+skip_bom :: proc(s: ^Scanner) {
+	if is_bom_at(s) {
+		s.pos += 3
+	}
 }
 
 @(private, require_results)
@@ -234,15 +268,24 @@ skip_line :: proc(s: ^Scanner) {
 	s.col = 1
 }
 
-@(private)
-skip_comment :: proc(s: ^Scanner) {
-	if s_peek(s) != '#' {
-		return
+@(private, require_results)
+skip_comment :: proc(s: ^Scanner) -> bool {
+	if s_eof(s) || s_peek(s) != '#' {
+		return true
 	}
 	start := s.pos
 	line, col := s.line, s.col
-	for s_peek(s) != 0 && !is_break(s_peek(s)) {
-		s_skip(s)
+	for !s_eof(s) && !is_break(s_peek(s)) {
+		c := s_peek(s)
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false
+		}
 	}
 	if s.doc != nil && s.doc.comments.allocator.procedure != nil {
 		append(&s.doc.comments, Span{
@@ -254,14 +297,46 @@ skip_comment :: proc(s: ^Scanner) {
 			end_col    = s.col,
 		})
 	}
+	return true
+}
+
+@(private)
+set_err :: proc(s: ^Scanner, code: Error_Code, span: Span, msg: string) {
+	if s.err.code == .None {
+		s.err = Error{
+			code = code,
+			span = span,
+			msg  = msg,
+		}
+	}
 }
 
 @(private)
 set_synerr :: proc(s: ^Scanner, err: Syn_Err) {
 	if s.err.code == .None {
+		code := Error_Code.Syntax
+		switch err {
+		case .No_Mem:
+			code = .No_Mem
+		case .Invalid_Escape:
+			code = .Escape
+		case .Max_Depth:
+			code = .Limit
+		case .Tab_Indent, .Comment_Ws, .Expected_Colon, .Flow_Indent,
+			.Directive_After_Content, .Dup_Yaml_Directive, .Invalid_Yaml_Version,
+			.Extra_Directive_Content, .Invalid_Doc_End, .Block_Seq_Not_Allowed,
+			.Map_Key_Not_Allowed, .Map_Value_Not_Allowed, .Unterminated_Tag,
+			.Invalid_Block_Header, .Leading_Spaces, .Multiline_Indent,
+			.Doc_Marker_In_Scalar, .Unterminated_Scalar, .Invalid_Flow_Char,
+			.Invalid_Char, .Invalid_Utf8, .Expected_Stream_Start,
+			.Directive_Without_Doc, .Expected_Doc_Start, .Multiple_Anchors,
+			.Multiple_Tags, .Undefined_Tag_Handle, .Expected_Node,
+			.Expected_Block_Entry, .Expected_Map_Key, .Leading_Comma,
+			.Empty_Flow_Entry, .Expected_Flow_Seq_Sep, .Expected_Flow_Map_Sep:
+		}
 		s.err = Error{
-			code = .No_Mem if err == .No_Mem else .Syntax,
-			span = Span{start_line = s.line, start_col = s.col},
+			code = code,
+			span = Span{off = u32(s.pos), start_line = s.line, start_col = s.col},
 			msg  = synerr_msg(err),
 		}
 	}
@@ -272,6 +347,10 @@ skip_utf8 :: proc(s: ^Scanner) -> bool {
 	cp, consumed := utf8_decode(s.src[s.pos:])
 	if consumed <= 0 || cp == CP_INVALID {
 		set_synerr(s, .Invalid_Utf8)
+		return false
+	}
+	if !is_printable(cp) {
+		set_synerr(s, .Invalid_Char)
 		return false
 	}
 	s.pos += consumed
@@ -373,6 +452,9 @@ skip_token :: proc(s: ^Scanner) {
 
 @(private, require_results)
 stale_simple_keys :: proc(s: ^Scanner) -> bool {
+	if s.line == s.last_stale_line {
+		return true
+	}
 	for &sk in s.simple_keys {
 		if sk.possible && sk.mark_line < s.line {
 			if sk.required {
@@ -382,6 +464,7 @@ stale_simple_keys :: proc(s: ^Scanner) -> bool {
 			sk.possible = false
 		}
 	}
+	s.last_stale_line = s.line
 	return true
 }
 
@@ -423,10 +506,15 @@ remove_simple_key :: proc(s: ^Scanner) -> bool {
 	return true
 }
 
-@(private)
-increase_flow_level :: proc(s: ^Scanner) {
+@(private, require_results)
+increase_flow_level :: proc(s: ^Scanner) -> bool {
+	if s.max_depth > 0 && u32(s.flow_level + len(s.indents) + 1) > s.max_depth {
+		set_synerr(s, .Max_Depth)
+		return false
+	}
 	append(&s.simple_keys, Simple_Key{})
 	s.flow_level += 1
+	return true
 }
 
 @(private)
@@ -451,6 +539,10 @@ roll_indent :: proc(
 		return true
 	}
 	if s.indent < column {
+		if s.max_depth > 0 && u32(s.flow_level + len(s.indents) + 1) > s.max_depth {
+			set_synerr(s, .Max_Depth)
+			return false
+		}
 		append(&s.indents, s.indent)
 		s.indent = column
 		tok := Scan_Token{
@@ -501,13 +593,12 @@ unroll_indent :: proc(s: ^Scanner, column: int) -> bool {
 
 @(private, require_results)
 check_tab_indent :: proc(s: ^Scanner) -> bool {
-	if s_peek(s) == '\t' && s.indent >= 0 {
+	if !s_eof(s) && s_peek(s) == '\t' && s.indent >= 0 {
 		j := 0
-		for s_peek_at(s, j) == '\t' || s_peek_at(s, j) == ' ' {
+		for !s_eof_at(s, j) && (s_peek_at(s, j) == '\t' || s_peek_at(s, j) == ' ') {
 			j += 1
 		}
-		c := s_peek_at(s, j)
-		if c != 0 && !is_break(c) {
+		if !s_eof_at(s, j) && !is_break(s_peek_at(s, j)) {
 			set_synerr(s, .Tab_Indent)
 			return false
 		}
@@ -516,16 +607,31 @@ check_tab_indent :: proc(s: ^Scanner) -> bool {
 }
 
 @(private, require_results)
+is_doc_start_after_bom :: proc(s: ^Scanner) -> bool {
+	return s.pos + 5 < len(s.src) &&
+		s.src[s.pos + 3] == '-' &&
+		s.src[s.pos + 4] == '-' &&
+		s.src[s.pos + 5] == '-' &&
+		is_blank_or_eof(s, 6)
+}
+
+@(private, require_results)
 scan_to_next_token :: proc(s: ^Scanner) -> bool {
 	for {
-		for is_white(s_peek(s)) {
+		if s.col == 1 && s.flow_level == 0 && is_bom_at(s) && (.Content_Seen not_in s.flags || is_doc_start_after_bom(s)) {
+			skip_bom(s)
+			continue
+		}
+		for !s_eof(s) && is_white(s_peek(s)) {
 			if s_peek(s) == '\t' {
 				s.flags += {.Tabs_In_Line}
 			}
 			s_skip(s)
 		}
-		skip_comment(s)
-		if is_break(s_peek(s)) {
+		if !skip_comment(s) {
+			return false
+		}
+		if !s_eof(s) && is_break(s_peek(s)) {
 			skip_line(s)
 			if s.flow_level == 0 {
 				s.flags += {.Simple_Key_Allowed}
@@ -535,11 +641,10 @@ scan_to_next_token :: proc(s: ^Scanner) -> bool {
 				return false
 			}
 			if s.flow_level > 0 {
-				for is_white(s_peek(s)) {
+				for !s_eof(s) && is_white(s_peek(s)) {
 					s_skip(s)
 				}
-				c := s_peek(s)
-				if c != 0 && !is_break(c) && int(s.col) - 1 <= s.indent {
+				if !s_eof(s) && !is_break(s_peek(s)) && int(s.col) - 1 <= s.indent {
 					set_synerr(s, .Flow_Indent)
 					return false
 				}
@@ -558,7 +663,7 @@ is_doc_start :: proc(s: ^Scanner) -> bool {
 		s.src[s.pos] == '-' &&
 		s.src[s.pos + 1] == '-' &&
 		s.src[s.pos + 2] == '-' &&
-		is_blankz(s_peek_at(s, 3))
+		is_blank_or_eof(s, 3)
 }
 
 @(private, require_results)
@@ -568,5 +673,5 @@ is_doc_end :: proc(s: ^Scanner) -> bool {
 		s.src[s.pos] == '.' &&
 		s.src[s.pos + 1] == '.' &&
 		s.src[s.pos + 2] == '.' &&
-		is_blankz(s_peek_at(s, 3))
+		is_blank_or_eof(s, 3)
 }

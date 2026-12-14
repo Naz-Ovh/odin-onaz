@@ -38,10 +38,7 @@ yaml_scalar_needs_quotes :: proc(s: string) -> bool {
 	if s[0] == '+' || s[0] == '.' {
 		return true
 	}
-	if scan_int(s) || scan_float(s) {
-		return true
-	}
-	return false
+	return resolve_plain_scalar(s) != .String
 }
 
 @(private, require_results)
@@ -68,9 +65,10 @@ emit_yaml_block_literal :: proc(m: ^Marshal_Ctx, s: string, depth: int) {
 	for i := len(s) - 1; i >= 0 && s[i] == '\n'; i -= 1 {
 		trailing += 1
 	}
+	content_depth := depth if depth > 0 else 1
 	strings.write_byte(&m.e.b, '|')
 	if s[0] == ' ' || s[0] == '\t' || s[0] == '\n' {
-		ind := int(m.e.opts.indent)
+		ind := content_depth * int(m.e.opts.indent) if depth == 0 else int(m.e.opts.indent)
 		if ind >= 1 && ind <= 9 {
 			strings.write_byte(&m.e.b, u8('0' + ind))
 		}
@@ -88,7 +86,7 @@ emit_yaml_block_literal :: proc(m: ^Marshal_Ctx, s: string, depth: int) {
 		nl := strings.index_byte(body[pos:], '\n')
 		line := body[pos : pos + nl] if nl >= 0 else body[pos:]
 		if len(line) > 0 {
-			emit_indent(&m.e, depth)
+			emit_indent(&m.e, content_depth)
 			strings.write_string(&m.e.b, line)
 		}
 		if nl < 0 {

@@ -71,7 +71,26 @@ emit_props :: proc(e: ^Emitter, n: ^Node) {
 		strings.write_byte(&e.b, ' ')
 	}
 	if n.tag.len > 0 {
-		strings.write_string(&e.b, span_slice(e.doc, n.tag))
+		tag := span_slice(e.doc, n.tag)
+		handle_len := 1
+		if len(tag) > 1 && tag[0] == '!' && tag[1] != '<' {
+			for i in 1 ..< len(tag) {
+				if tag[i] == '!' {
+					handle_len = i + 1
+					break
+				}
+			}
+			for td in e.doc.tags[:e.doc.tag_count] {
+				if span_slice(e.doc, td.handle) == tag[:handle_len] {
+					strings.write_string(&e.b, "!<")
+					strings.write_string(&e.b, span_slice(e.doc, td.prefix))
+					strings.write_string(&e.b, tag[handle_len:])
+					strings.write_string(&e.b, "> ")
+					return
+				}
+			}
+		}
+		strings.write_string(&e.b, tag)
 		strings.write_byte(&e.b, ' ')
 	}
 }
@@ -214,7 +233,7 @@ emit_node_impl :: proc(e: ^Emitter, n: ^Node, depth: int, skip_props: bool) {
 		if !skip_props {
 			emit_props(e, n)
 		}
-		use_flow := n.coll == .Flow || e.opts.coll == .Flow
+		use_flow := n.coll == .Flow || e.opts.coll == .Flow || len(n.seq) == 0
 		convert_to_block := !e.opts.preserve_style && !e.is_dump && n.coll == .Flow && len(n.seq) > 0
 		if convert_to_block || !use_flow {
 			emit_block_seq(e, n, depth)
@@ -232,7 +251,7 @@ emit_node_impl :: proc(e: ^Emitter, n: ^Node, depth: int, skip_props: bool) {
 		if !skip_props {
 			emit_props(e, n)
 		}
-		use_flow := n.coll == .Flow || e.opts.coll == .Flow
+		use_flow := n.coll == .Flow || e.opts.coll == .Flow || len(n.map_pairs) == 0
 		convert_to_block := !e.opts.preserve_style && !e.is_dump && n.coll == .Flow && len(n.map_pairs) > 0
 		if convert_to_block || !use_flow {
 			for p, i in n.map_pairs {
@@ -497,7 +516,7 @@ stream_emit :: proc(stream: ^Stream, allocator := context.allocator) -> (string,
 	for &doc in stream.docs {
 		e.doc = &doc
 		skip_directive := false
-		if .Has_Directive in doc.flags && doc.version.major > 0 {
+		if .Has_Yaml_Directive in doc.flags && doc.version.major > 0 {
 			src := doc_src(&doc)
 			for j in 0 ..< len(src) {
 				if src[j] == '\t' {
@@ -554,8 +573,8 @@ stream_emit :: proc(stream: ^Stream, allocator := context.allocator) -> (string,
 
 		if doc.root != nil && doc.root.kind != .Null && doc.root.kind != .None {
 			emit_node_impl(&e, doc.root, 0, false)
-		}
-		if emit_needs_nl(&e) {
+			strings.write_byte(&e.b, '\n')
+		} else if emit_needs_nl(&e) {
 			strings.write_byte(&e.b, '\n')
 		}
 		if .Doc_End in doc.flags {

@@ -11,6 +11,7 @@ SEQ_INIT_CAP :: 8
 MAP_INIT_CAP :: 8
 EMIT_INIT_CAP :: 256
 DEFAULT_MAX_DEPTH :: 1000
+DEFAULT_MAX_ALIAS_NODES :: 1_000_000
 
 // Node_Kind identifies the structural category of a YAML node.
 Node_Kind :: enum u8 {
@@ -74,6 +75,7 @@ Doc_Flag :: enum u8 {
 	Doc_End,
 	Has_Directive,
 	Doc_Tab_Sep,
+	Has_Yaml_Directive,
 }
 
 Doc_Flags :: bit_set[Doc_Flag; u8]
@@ -97,6 +99,7 @@ Error_Code :: enum u8 {
 	Tag,
 	Dup_Key,
 	Io,
+	Limit,
 }
 
 // Span is a zero-copy byte range and 1-based source location into document text.
@@ -162,8 +165,9 @@ Document :: struct {
 	tags:         [MAX_TAG_DIRECTIVES]Tag_Directive,
 	tag_count:    u8,
 	flags:        Doc_Flags,
-	comments:     [dynamic]Span,
-	allocator:    runtime.Allocator,
+	comments:        [dynamic]Span,
+	max_alias_nodes: u32,
+	allocator:       runtime.Allocator,
 }
 
 // Stream holds one or more YAML documents sharing a source string.
@@ -186,6 +190,7 @@ Parse_Opts :: struct {
 	preserve_comments: bool,
 	max_depth:         u32,
 	max_size:          u32,
+	max_alias_nodes:   u32,
 	spec:              Spec_Version,
 }
 
@@ -194,6 +199,7 @@ OPTS_DEFAULT :: Parse_Opts{
 	preserve_comments = false,
 	max_depth         = DEFAULT_MAX_DEPTH,
 	max_size          = 0,
+	max_alias_nodes   = DEFAULT_MAX_ALIAS_NODES,
 	spec              = .Auto,
 }
 
@@ -316,6 +322,9 @@ doc_append_src :: proc(doc: ^Document, str: string) -> (off: u32, ok: bool) {
 		}
 		doc.owned_src = buf
 	}
+	if u64(len(doc.owned_src)) + u64(len(str)) > u64(max(u32)) {
+		return 0, false
+	}
 	off = u32(len(doc.owned_src))
 	if len(str) > 0 {
 		if _, aerr := append(&doc.owned_src, ..transmute([]u8)str); aerr != nil {
@@ -386,6 +395,8 @@ error_string :: proc(code: Error_Code) -> string {
 		return "Duplicate key"
 	case .Io:
 		return "I/O error"
+	case .Limit:
+		return "Limit exceeded"
 	}
 	return "Unknown error"
 }

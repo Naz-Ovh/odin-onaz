@@ -85,6 +85,20 @@ yaml_parser_destroy :: proc(p: ^Yaml_Parser) {
 	delete(p.states)
 }
 
+@(private, require_results)
+empty_span_from :: proc(tok: ^Scan_Token) -> Span {
+	if tok == nil {
+		return {}
+	}
+	return Span{
+		off        = tok.span.off,
+		start_line = tok.span.start_line,
+		start_col  = tok.span.start_col,
+		end_line   = tok.span.start_line,
+		end_col    = tok.span.start_col,
+	}
+}
+
 @(private)
 push_state :: proc(p: ^Yaml_Parser, st: Parse_State) {
 	append(&p.states, st)
@@ -160,7 +174,7 @@ parse_doc_content :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 	}
 	if tok.kind == .Doc_Start || tok.kind == .Doc_End || tok.kind == .Stream_End {
 		p.state = pop_state(p)
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	return parse_node(p, true, false)
 }
@@ -267,19 +281,21 @@ parse_node :: proc(p: ^Yaml_Parser, block, indentless_seq: bool) -> (Event, bool
 	}
 	if indentless_seq && ntok.kind == .Block_Entry {
 		p.state = .Indentless_Seq_Entry
-		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, block = true}, true
+		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, value = empty_span_from(ntok), block = true}, true
 	}
 	if block && ntok.kind == .Block_Seq_Start {
 		push_state(p, pop_state(p))
 		p.state = .Block_Seq_First_Entry
+		sp := empty_span_from(ntok)
 		skip_token(p.scanner)
-		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, block = true}, true
+		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, value = sp, block = true}, true
 	}
 	if block && ntok.kind == .Block_Map_Start {
 		push_state(p, pop_state(p))
 		p.state = .Block_Map_First_Key
+		sp := empty_span_from(ntok)
 		skip_token(p.scanner)
-		return Event{kind = .Map_Start, anchor = anchor, tag = tag, block = true}, true
+		return Event{kind = .Map_Start, anchor = anchor, tag = tag, value = sp, block = true}, true
 	}
 	if ntok.kind == .Flow_Seq_Start {
 		push_state(p, pop_state(p))
@@ -326,7 +342,7 @@ parse_node :: proc(p: ^Yaml_Parser, block, indentless_seq: bool) -> (Event, bool
 	#partial switch ntok.kind {
 	case .Block_End, .Block_Entry, .Flow_Seq_End, .Flow_Map_End, .Flow_Entry, .Doc_End, .Doc_Start, .Stream_End, .Key, .Value:
 		p.state = pop_state(p)
-		return Event{kind = .Scalar, anchor = anchor, tag = tag, style = .Plain}, true
+		return Event{kind = .Scalar, anchor = anchor, tag = tag, value = empty_span_from(ntok), style = .Plain}, true
 	}
 	set_synerr(p.scanner, .Expected_Node)
 	return {}, false
@@ -349,7 +365,7 @@ parse_block_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 			return parse_node(p, true, false)
 		}
 		p.state = .Block_Seq_Entry
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	if tok.kind == .Block_End {
 		p.state = pop_state(p)
@@ -377,7 +393,7 @@ parse_indentless_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 			return parse_node(p, true, false)
 		}
 		p.state = .Indentless_Seq_Entry
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	p.state = pop_state(p)
 	return Event{kind = .Seq_End}, true
@@ -400,11 +416,11 @@ parse_block_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 			return parse_node(p, true, true)
 		}
 		p.state = .Block_Map_Value
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	if tok.kind == .Value {
 		p.state = .Block_Map_Value
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	if tok.kind == .Block_End {
 		p.state = pop_state(p)
@@ -433,7 +449,7 @@ parse_block_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 		}
 	}
 	p.state = .Block_Map_Key
-	return Event{kind = .Scalar, style = .Plain}, true
+	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 }
 
 @(private, require_results)
@@ -491,7 +507,7 @@ parse_flow_seq_entry_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 		return parse_node(p, false, false)
 	}
 	p.state = .Flow_Seq_Entry_Map_Value
-	return Event{kind = .Scalar, style = .Plain}, true
+	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 }
 
 @(private, require_results)
@@ -512,7 +528,7 @@ parse_flow_seq_entry_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 		}
 	}
 	p.state = .Flow_Seq_Entry_Map_End
-	return Event{kind = .Scalar, style = .Plain}, true
+	return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 }
 
 @(private, require_results)
@@ -521,11 +537,19 @@ parse_flow_map_key :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
 	if tok == nil {
 		return {}, false
 	}
+	if first && tok.kind == .Flow_Entry {
+		set_synerr(p.scanner, .Leading_Comma)
+		return {}, false
+	}
 	if !first {
 		if tok.kind == .Flow_Entry {
 			skip_token(p.scanner)
 			tok = peek_token(p.scanner)
 			if tok == nil {
+				return {}, false
+			}
+			if tok.kind == .Flow_Entry {
+				set_synerr(p.scanner, .Empty_Flow_Entry)
 				return {}, false
 			}
 		} else if tok.kind != .Flow_Map_End {
@@ -544,7 +568,7 @@ parse_flow_map_key :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
 			return parse_node(p, false, false)
 		}
 		p.state = .Flow_Map_Value
-		return Event{kind = .Scalar, style = .Plain}, true
+		return Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}, true
 	}
 	if tok.kind != .Flow_Map_End {
 		push_state(p, .Flow_Map_Empty_Value)
@@ -577,10 +601,7 @@ parse_flow_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
 		}
 	}
 	p.state = .Flow_Map_Key
-	ev := Event{kind = .Scalar, style = .Plain}
-	if tok.kind == .Flow_Map_End {
-		ev.scalar_flags += {.Explicit_Empty}
-	}
+	ev := Event{kind = .Scalar, style = .Plain, value = empty_span_from(tok)}
 	return ev, true
 }
 

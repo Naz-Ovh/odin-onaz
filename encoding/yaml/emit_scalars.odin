@@ -42,16 +42,19 @@ emit_indent :: proc(e: ^Emitter, depth: int) {
 }
 
 @(private, require_results)
-needs_quoting_ex :: proc(s: string, tag_len: u32) -> bool {
+needs_structural_quoting :: proc(s: string) -> bool {
 	if len(s) == 0 {
 		return true
 	}
 	first := s[0]
 	second := s[1] if len(s) > 1 else u8(0)
+	if is_white(first) || is_white(s[len(s) - 1]) {
+		return true
+	}
 	if is_flow(first) {
 		return true
 	}
-	if (first == '-' || first == ':' || first == '?') && is_white(second) {
+	if (first == '-' || first == ':' || first == '?') && is_blankz(second) {
 		return true
 	}
 	if len(s) >= 3 && (s[:3] == "---" || s[:3] == "...") {
@@ -66,7 +69,7 @@ needs_quoting_ex :: proc(s: string, tag_len: u32) -> bool {
 	}
 	for i in 0 ..< len(s) {
 		c := s[i]
-		if is_break(c) {
+		if is_break(c) || c == 0x7F || (c < 0x20 && c != '\t') {
 			return true
 		}
 		if c == '#' && i > 0 && is_white(s[i - 1]) {
@@ -76,10 +79,16 @@ needs_quoting_ex :: proc(s: string, tag_len: u32) -> bool {
 			return true
 		}
 	}
-	if tag_len == 0 {
-		if s == "~" || ascii_ieq(s, "null") || ascii_ieq(s, "true") || ascii_ieq(s, "false") {
-			return true
-		}
+	return false
+}
+
+@(private, require_results)
+needs_quoting_ex :: proc(s: string, tag_len: u32) -> bool {
+	if needs_structural_quoting(s) {
+		return true
+	}
+	if tag_len == 0 && resolve_plain_scalar(s) != .String {
+		return true
 	}
 	return false
 }
@@ -167,6 +176,9 @@ block_needs_indicator :: proc(e: ^Emitter, s: string, leading_breaks: u8) -> boo
 	if s[pos] == ' ' {
 		return true
 	}
+	if pos > 0 && s[pos] == '#' {
+		return true
+	}
 	if pos > 0 && leading_breaks == 0 {
 		return true
 	}
@@ -224,9 +236,15 @@ emit_literal :: proc(e: ^Emitter, s: string, n: ^Node, depth: int) {
 		}
 	}
 	if emitted_keep {
-		breaks := n.leading_breaks if (len(body) == 0 && n.trailing_breaks == 0) else n.trailing_breaks
-		for _ in 0 ..< int(breaks) {
-			strings.write_byte(&e.b, '\n')
+		if empty_content {
+			breaks := int(n.leading_breaks) if n.trailing_breaks == 0 else int(n.trailing_breaks)
+			for _ in 0 ..< breaks {
+				strings.write_byte(&e.b, '\n')
+			}
+		} else if n.trailing_breaks >= 2 {
+			for _ in 1 ..< int(n.trailing_breaks) {
+				strings.write_byte(&e.b, '\n')
+			}
 		}
 	}
 }
@@ -301,10 +319,21 @@ emit_scalar :: proc(e: ^Emitter, n: ^Node, depth: int) {
 		return
 	}
 	style := n.style
+	emit_str := s
 	switch style {
 	case .Plain:
-		if needs_quoting_ex(s, n.tag.len) {
+		sk := resolve_scalar_kind(e.doc, n)
+		if n.tag.len == 0 && sk != .String {
+			if sk == .Null {
+				emit_str = "null"
+			} else if needs_structural_quoting(s) {
+				style = .Double
+			}
+		} else if needs_quoting_ex(s, n.tag.len) {
 			style = .Double
+			if len(s) >= 3 && (s[:3] == "---" || s[:3] == "...") && can_be_single(s) {
+				style = .Single
+			}
 		}
 	case .Single:
 		if !can_be_single(s) {
@@ -326,14 +355,14 @@ emit_scalar :: proc(e: ^Emitter, n: ^Node, depth: int) {
 	}
 	switch style {
 	case .Double:
-		emit_double_quoted(e, s)
+		emit_double_quoted(e, emit_str)
 	case .Single:
-		emit_single_quoted(e, s, depth)
+		emit_single_quoted(e, emit_str, depth)
 	case .Literal:
-		emit_literal(e, s, n, depth)
+		emit_literal(e, emit_str, n, depth)
 	case .Folded:
-		emit_folded(e, s, n, depth)
+		emit_folded(e, emit_str, n, depth)
 	case .Plain:
-		strings.write_string(&e.b, s)
+		strings.write_string(&e.b, emit_str)
 	}
 }

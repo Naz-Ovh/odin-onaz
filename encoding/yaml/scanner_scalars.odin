@@ -6,7 +6,7 @@ package yaml
 parse_block_scalar_header :: proc(s: ^Scanner) -> (chomp: Chomp, explicit_indent: int, ok: bool) {
 	chomp = .Clip
 	seen_blank := false
-	for s_peek(s) != 0 && !is_break(s_peek(s)) {
+	for !s_eof(s) && !is_break(s_peek(s)) {
 		c := s_peek(s)
 		if c == '-' {
 			chomp = .Strip
@@ -25,17 +25,19 @@ parse_block_scalar_header :: proc(s: ^Scanner) -> (chomp: Chomp, explicit_indent
 				set_synerr(s, .Comment_Ws)
 				return .Clip, 0, false
 			}
-			skip_comment(s)
+			if !skip_comment(s) {
+				return .Clip, 0, false
+			}
 			break
 		} else {
 			break
 		}
 	}
-	if !is_break(s_peek(s)) && s_peek(s) != 0 {
+	if !s_eof(s) && !is_break(s_peek(s)) {
 		set_synerr(s, .Invalid_Block_Header)
 		return .Clip, 0, false
 	}
-	if is_break(s_peek(s)) {
+	if !s_eof(s) && is_break(s_peek(s)) {
 		skip_line(s)
 	}
 	return chomp, explicit_indent, true
@@ -44,27 +46,28 @@ parse_block_scalar_header :: proc(s: ^Scanner) -> (chomp: Chomp, explicit_indent
 @(private, require_results)
 detect_block_scalar_indent :: proc(s: ^Scanner, explicit_indent: int) -> (block_indent: int, ok: bool) {
 	if explicit_indent > 0 {
-		return s.indent + explicit_indent, true
+		base := s.indent if s.indent >= 0 else 0
+		return base + explicit_indent, true
 	}
 	block_indent = s.indent + 1
 	max_empty_spaces := 0
 	found_content := false
 	save_pos, save_line, save_col := s.pos, s.line, s.col
 
-	for s_peek(s) != 0 {
+	for !s_eof(s) {
 		spaces := 0
-		for s_peek(s) == ' ' {
+		for !s_eof(s) && s_peek(s) == ' ' {
 			s_skip(s)
 			spaces += 1
 		}
-		if is_break(s_peek(s)) {
+		if !s_eof(s) && is_break(s_peek(s)) {
 			if spaces > max_empty_spaces {
 				max_empty_spaces = spaces
 			}
 			skip_line(s)
 			continue
 		}
-		if s_peek(s) == 0 {
+		if s_eof(s) {
 			break
 		}
 		if spaces > s.indent {
@@ -82,6 +85,26 @@ detect_block_scalar_indent :: proc(s: ^Scanner, explicit_indent: int) -> (block_
 	return block_indent, true
 }
 
+@(private, require_results)
+scan_block_line_chars :: proc(s: ^Scanner) -> (has_content, ok: bool) {
+	for !s_eof(s) && !is_break(s_peek(s)) {
+		c := s_peek(s)
+		if c != ' ' {
+			has_content = true
+		}
+		if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false, false
+			}
+			s_skip(s)
+		} else if !skip_utf8(s) {
+			return false, false
+		}
+	}
+	return has_content, true
+}
+
 @(private)
 Block_Scan_State :: struct {
 	block_indent:    int,
@@ -95,20 +118,20 @@ Block_Scan_State :: struct {
 @(private, require_results)
 scan_block_content :: proc(s: ^Scanner, block_indent: int) -> (st: Block_Scan_State, ok: bool) {
 	st = Block_Scan_State{block_indent = block_indent, first_line = true}
-	for s_peek(s) != 0 {
+	for !s_eof(s) {
 		indent_spaces := 0
-		for s_peek(s) == ' ' && indent_spaces < block_indent {
+		for !s_eof(s) && s_peek(s) == ' ' && indent_spaces < block_indent {
 			s_skip(s)
 			indent_spaces += 1
 		}
 		if indent_spaces < block_indent {
-			if is_break(s_peek(s)) || s_peek(s) == 0 {
+			if s_eof(s) || is_break(s_peek(s)) {
 				if st.first_line {
 					st.leading_breaks += 1
 				} else {
 					st.trailing_breaks += 1
 				}
-				if is_break(s_peek(s)) {
+				if !s_eof(s) && is_break(s_peek(s)) {
 					skip_line(s)
 				}
 				continue
@@ -138,25 +161,17 @@ scan_block_content :: proc(s: ^Scanner, block_indent: int) -> (st: Block_Scan_St
 			skip_line(s)
 			continue
 		}
-		if s_peek(s) == 0 {
+		if s_eof(s) {
 			break
 		}
 		line_start := s.pos
-		has_content := false
-		for s_peek(s) != 0 && !is_break(s_peek(s)) {
-			c := s_peek(s)
-			if c != ' ' {
-				has_content = true
-			}
-			if is_ascii(c) {
-				s_skip(s)
-			} else if !skip_utf8(s) {
-				return {}, false
-			}
+		has_content, lok := scan_block_line_chars(s)
+		if !lok {
+			return {}, false
 		}
 		if !has_content && st.first_line {
 			st.leading_breaks += 1
-			if is_break(s_peek(s)) {
+			if !s_eof(s) && is_break(s_peek(s)) {
 				skip_line(s)
 			}
 			continue
@@ -167,10 +182,10 @@ scan_block_content :: proc(s: ^Scanner, block_indent: int) -> (st: Block_Scan_St
 			st.first_line = false
 		}
 		st.content_end = s.pos
-		if is_break(s_peek(s)) {
+		if !s_eof(s) && is_break(s_peek(s)) {
 			st.trailing_breaks = 1
 			skip_line(s)
-		} else if s_peek(s) == 0 {
+		} else if s_eof(s) {
 			st.trailing_breaks = 1
 		}
 	}
@@ -221,43 +236,54 @@ fetch_block_scalar :: proc(s: ^Scanner, literal: bool) -> bool {
 }
 
 @(private, require_results)
-scan_double_escape :: proc(s: ^Scanner) -> bool {
+scan_hex_escape_digits :: proc(s: ^Scanner, digits: int, esc_off: int, esc_line, esc_col: u32) -> bool {
 	s_skip(s)
+	val: u32
+	for _ in 0 ..< digits {
+		if s_eof(s) {
+			set_err(s, .Escape, Span{off = u32(esc_off), start_line = esc_line, start_col = esc_col}, synerr_msg(.Invalid_Escape))
+			return false
+		}
+		hv := hex_value(s_peek(s))
+		if hv < 0 {
+			set_err(s, .Escape, Span{off = u32(esc_off), start_line = esc_line, start_col = esc_col}, synerr_msg(.Invalid_Escape))
+			return false
+		}
+		val = (val << 4) | u32(hv)
+		s_skip(s)
+	}
+	if (val >= 0xD800 && val <= 0xDFFF) || val > 0x10FFFF {
+		set_err(s, .Escape, Span{off = u32(esc_off), start_line = esc_line, start_col = esc_col}, synerr_msg(.Invalid_Escape))
+		return false
+	}
+	return true
+}
+
+@(private, require_results)
+scan_double_escape :: proc(s: ^Scanner) -> bool {
+	esc_off, esc_line, esc_col := s.pos, s.line, s.col
+	s_skip(s)
+	if s_eof(s) {
+		set_err(s, .Escape, Span{off = u32(esc_off), start_line = esc_line, start_col = esc_col}, synerr_msg(.Invalid_Escape))
+		return false
+	}
 	esc := s_peek(s)
 	switch esc {
 	case '0', 'a', 'b', 't', 'n', 'v', 'f', 'r', 'e', ' ', '"', '/', '\\', 'N', '_', 'L', 'P', '\t':
 		s_skip(s)
 		return true
 	case 'x':
-		s_skip(s)
-		for _ in 0 ..< 2 {
-			if s_peek(s) != 0 {
-				s_skip(s)
-			}
-		}
-		return true
+		return scan_hex_escape_digits(s, 2, esc_off, esc_line, esc_col)
 	case 'u':
-		s_skip(s)
-		for _ in 0 ..< 4 {
-			if s_peek(s) != 0 {
-				s_skip(s)
-			}
-		}
-		return true
+		return scan_hex_escape_digits(s, 4, esc_off, esc_line, esc_col)
 	case 'U':
-		s_skip(s)
-		for _ in 0 ..< 8 {
-			if s_peek(s) != 0 {
-				s_skip(s)
-			}
-		}
-		return true
+		return scan_hex_escape_digits(s, 8, esc_off, esc_line, esc_col)
 	}
 	if is_break(esc) {
 		skip_line(s)
 		return true
 	}
-	set_synerr(s, .Invalid_Escape)
+	set_err(s, .Escape, Span{off = u32(esc_off), start_line = esc_line, start_col = esc_col}, synerr_msg(.Invalid_Escape))
 	return false
 }
 
@@ -293,10 +319,10 @@ fetch_flow_scalar :: proc(s: ^Scanner, single: bool) -> bool {
 	start := s.pos
 	s_skip(s)
 
-	for s_peek(s) != 0 {
+	for !s_eof(s) {
 		c := s_peek(s)
 		if c == quote {
-			if single && s_peek_at(s, 1) == '\'' {
+			if single && !s_eof_at(s, 1) && s_peek_at(s, 1) == '\'' {
 				s_skip(s)
 				s_skip(s)
 				continue
@@ -311,17 +337,23 @@ fetch_flow_scalar :: proc(s: ^Scanner, single: bool) -> bool {
 			if !check_quoted_newline(s, quote) {
 				return false
 			}
+		} else if is_ascii(c) {
+			if !is_valid_ascii_nb(c) {
+				set_synerr(s, .Invalid_Char)
+				return false
+			}
+			s_skip(s)
 		} else if !skip_utf8(s) {
 			return false
 		}
 	}
 
-	if s_peek(s) != quote {
+	if s_eof(s) || s_peek(s) != quote {
 		set_synerr(s, .Unterminated_Scalar)
 		return false
 	}
 	s_skip(s)
-	if s_peek(s) == '#' {
+	if !s_eof(s) && s_peek(s) == '#' {
 		set_synerr(s, .Comment_Ws)
 		return false
 	}
@@ -347,26 +379,28 @@ fetch_flow_scalar :: proc(s: ^Scanner, single: bool) -> bool {
 @(private, require_results)
 plain_continue_flow :: proc(s: ^Scanner, save_pos: int, save_line, save_col: u32) -> bool {
 	saw_comment := false
-	for s_peek(s) != 0 {
-		for s_peek(s) == ' ' || s_peek(s) == '\t' {
+	for !s_eof(s) {
+		for !s_eof(s) && (s_peek(s) == ' ' || s_peek(s) == '\t') {
 			s_skip(s)
 		}
-		if s_peek(s) == '#' {
-			skip_comment(s)
+		if !s_eof(s) && s_peek(s) == '#' {
+			if !skip_comment(s) {
+				return false
+			}
 			saw_comment = true
 		}
-		if is_break(s_peek(s)) {
+		if !s_eof(s) && is_break(s_peek(s)) {
 			skip_line(s)
 			continue
 		}
 		break
 	}
-	if saw_comment {
+	if saw_comment || s_eof(s) {
 		s.pos, s.line, s.col = save_pos, save_line, save_col
 		return false
 	}
 	nc := s_peek(s)
-	if nc == 0 || is_flow(nc) || (nc == ':' && is_blankz(s_peek_at(s, 1))) {
+	if is_flow(nc) || (nc == ':' && is_blank_or_eof(s, 1)) {
 		s.pos, s.line, s.col = save_pos, save_line, save_col
 		return false
 	}
@@ -385,20 +419,30 @@ fetch_plain_scalar :: proc(s: ^Scanner) -> bool {
 	end := s.pos
 	base_indent := s.indent
 
+	src := s.src
+	src_len := len(src)
 	for {
-		for s_peek(s) != 0 && !is_break(s_peek(s)) {
-			c := s_peek(s)
-			if c == '#' && s.pos > start && is_white(s.src[s.pos - 1]) {
+		for s.pos < src_len {
+			c := src[s.pos]
+			if is_break(c) {
 				break
 			}
-			if c == ':' && is_blankz(s_peek_at(s, 1)) {
+			if c == '#' && s.pos > start && is_white(src[s.pos - 1]) {
+				break
+			}
+			if c == ':' && is_blank_or_eof(s, 1) {
 				break
 			}
 			if s.flow_level > 0 && ((c == ':' && is_flow(s_peek_at(s, 1))) || is_flow(c)) {
 				break
 			}
-			if is_ascii(c) {
-				s_skip(s)
+			if c < 0x80 {
+				if c < 0x20 && c != '\t' || c == 0x7F {
+					set_synerr(s, .Invalid_Char)
+					return false
+				}
+				s.pos += 1
+				s.col += 1
 			} else if !skip_utf8(s) {
 				return false
 			}
@@ -406,26 +450,29 @@ fetch_plain_scalar :: proc(s: ^Scanner) -> bool {
 				end = s.pos
 			}
 		}
-		if !is_break(s_peek(s)) {
+		if s_eof(s) || !is_break(s_peek(s)) {
 			break
 		}
 		save_pos, save_line, save_col := s.pos, s.line, s.col
 		skip_line(s)
 		if s.flow_level > 0 {
 			if !plain_continue_flow(s, save_pos, save_line, save_col) {
+				if s.err.code != .None {
+					return false
+				}
 				break
 			}
 			continue
 		}
-		for is_break(s_peek(s)) {
+		for !s_eof(s) && is_break(s_peek(s)) {
 			skip_line(s)
 		}
 		spaces := 0
-		for s_peek(s) == ' ' {
+		for !s_eof(s) && s_peek(s) == ' ' {
 			s_skip(s)
 			spaces += 1
 		}
-		if spaces <= base_indent || s_peek(s) == 0 || is_doc_start(s) || is_doc_end(s) {
+		if spaces <= base_indent || s_eof(s) || is_doc_start(s) || is_doc_end(s) {
 			s.pos, s.line, s.col = save_pos, save_line, save_col
 			break
 		}
