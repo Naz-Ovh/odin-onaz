@@ -1,4 +1,4 @@
-package pack
+package pack_core
 
 import "core:compress/deflate"
 import "core:os"

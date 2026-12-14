@@ -5,7 +5,7 @@ package pack_linux
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // build_deb writes <out_dir>/<id>_<ver>.<build_id>-<rel>_<deb_arch>.deb
 // and upserts the "deb" entry into <manifest_file>.

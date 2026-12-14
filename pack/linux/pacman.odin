@@ -5,7 +5,7 @@ package pack_linux
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // build_pacman writes <out_dir>/<id>-<ver>.<build_id>-<rel>-<arch>.pkg.tar.zst
 // and upserts the "pacman" entry into <manifest_file>.

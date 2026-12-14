@@ -5,7 +5,7 @@ package pack_windows
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // build_msi writes <out_dir>/<prefix>-<ver>-<build_id>-x64.msi and returns Build_Result.
 @(require_results)
@@ -60,6 +60,15 @@ build_msi :: proc(
 			return {}, .Io_Failed
 		}
 		sha := pack.sha256_hex(existing, allocator) or_return
+		if len(opts.manifest_file) > 0 {
+			parts := pack.collect_part_stats(files, context.temp_allocator) or_return
+			defer delete(parts)
+			pack.manifest_upsert(out_clean, opts.manifest_file, display_ver, "", "x64", "msi", pack.Artifact_Meta{
+				file = fname,
+				sha256 = sha,
+				size = u64(len(existing)),
+			}, parts) or_return
+		}
 		ok = true
 		return pack.Build_Result{
 			path = path,
@@ -119,6 +128,15 @@ build_msi :: proc(
 	pack.write_file_atomic(path, msi_bytes) or_return
 
 	sha := pack.sha256_hex(msi_bytes, allocator) or_return
+	if len(opts.manifest_file) > 0 {
+		parts := pack.collect_part_stats(files, context.temp_allocator) or_return
+		defer delete(parts)
+		pack.manifest_upsert(out_clean, opts.manifest_file, display_ver, "", "x64", "msi", pack.Artifact_Meta{
+			file = fname,
+			sha256 = sha,
+			size = u64(len(msi_bytes)),
+		}, parts) or_return
+	}
 	ok = true
 	return pack.Build_Result{
 		path = path,

@@ -3,7 +3,7 @@
 package pack_windows
 
 import "core:encoding/endian"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 CAB_BLOCK :: 32 * 1024
 CAB_MSZIP :: u16(1)

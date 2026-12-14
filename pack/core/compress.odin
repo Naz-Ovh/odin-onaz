@@ -1,7 +1,7 @@
 // Compression wrappers for onaz:pack. Deflate, zlib, and gzip come
 // straight from Odin's core:compress/deflate; zstd shells out to the
 // standard single-threaded `zstd` CLI (-19 -T1 for reproducibility).
-package pack
+package pack_core
 
 import "core:compress/deflate"
 import "core:fmt"

@@ -4,7 +4,7 @@ package pack_windows
 
 import "core:fmt"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(require_results)
 populate_custom_actions :: proc(t: []Msi_Table, opts: Windows_Options, items: []Prepared_File) -> pack.Error {

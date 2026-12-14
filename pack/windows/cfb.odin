@@ -5,7 +5,7 @@ package pack_windows
 
 import "core:encoding/endian"
 import "core:sort"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 CFB_SECTOR :: 512
 CFB_MINI :: 64

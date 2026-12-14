@@ -56,6 +56,7 @@ Windows_Options :: struct {
 	embedded_ui_dll:        []u8,
 	embedded_ui_filename:   string,
 	embedded_ui_messages:   i32,
+	manifest_file:          string,
 	extra_properties:       []Property_KV,
 	test_mode:              bool,
 	mtime:                  u64,

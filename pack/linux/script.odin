@@ -6,7 +6,7 @@ package pack_linux
 
 import "core:fmt"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 Script_Options :: struct {
 	app_name:                     string,
@@ -16,6 +16,7 @@ Script_Options :: struct {
 	manifest_file:                string,
 	quit_command:                 string,
 	post_install_user_cmd:        string,
+	script_file_name:             string,
 }
 
 // render_install_script builds a standalone POSIX `sh` installer script.
@@ -44,14 +45,15 @@ render_install_script :: proc(sopts: Script_Options, allocator := context.alloca
 // write_install_script renders and writes <out_dir>/<file_name> with 0755 permissions.
 @(require_results)
 write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := "install.sh", allocator := context.allocator) -> (string, pack.Error) {
-	if len(out_dir) == 0 || len(file_name) == 0 {
+	fname := sopts.script_file_name if len(sopts.script_file_name) > 0 else file_name
+	if len(out_dir) == 0 || len(fname) == 0 {
 		return "", .Bad_Input
 	}
 	txt, rerr := render_install_script(sopts, context.temp_allocator)
 	if rerr != .None {
 		return "", rerr
 	}
-	path := fmt.aprintf("%s/%s", strings.trim_right(out_dir, "/\\"), file_name, allocator = allocator)
+	path := fmt.aprintf("%s/%s", strings.trim_right(out_dir, "/\\"), fname, allocator = allocator)
 	if len(path) == 0 {
 		return "", .Alloc_Failed
 	}

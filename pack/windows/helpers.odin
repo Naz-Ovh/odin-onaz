@@ -5,7 +5,7 @@ package pack_windows
 import "core:encoding/endian"
 import "core:fmt"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // msi_identifier formats a readable MSI identifier (max 72 chars, [A-Za-z0-9_.]).
 @(require_results)

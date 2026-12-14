@@ -9,7 +9,7 @@ import "core:fmt"
 import "core:os"
 import "core:sort"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // build_run writes <out_dir>/<prefix>-<ver>-<build_id>-<arch>.run and
 // upserts the "run" (plus parts) entry into <manifest_file>.

@@ -8,7 +8,7 @@ import "core:fmt"
 import "core:sort"
 import "core:strconv"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 MSI_CODEPAGE :: u16(1252)
 

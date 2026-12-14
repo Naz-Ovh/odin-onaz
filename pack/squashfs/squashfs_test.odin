@@ -3,7 +3,7 @@ package pack_squashfs
 
 import "core:encoding/endian"
 import "core:testing"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(test)
 test_squashfs_superblock_and_multiblock :: proc(t: ^testing.T) {

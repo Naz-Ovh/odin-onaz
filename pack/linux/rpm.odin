@@ -8,7 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:sort"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(private = "file")
 Rpm_Type :: enum u32 {

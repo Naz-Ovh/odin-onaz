@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:sort"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 Tarball_Compression :: enum u8 {
 	Zstd,

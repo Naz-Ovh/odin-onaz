@@ -7,7 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:sort"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 import pack_squashfs "onaz:pack/squashfs"
 
 // build_appimage writes <out_dir>/<prefix>-<ver>-<build_id>-<arch>.AppImage

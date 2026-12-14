@@ -5,7 +5,7 @@ package pack_windows
 
 import "core:fmt"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 UI_VISIBLE :: i32(1)
 UI_ENABLED :: i32(2)

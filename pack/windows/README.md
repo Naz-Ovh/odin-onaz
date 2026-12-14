@@ -21,4 +21,5 @@ deterministic Windows installers on Linux, Windows, and macOS hosts.
 | `tables.odin` | Properties, directories, components, features, files, shortcuts, registry, PATH |
 | `actions.odin` | Custom actions, `InstallExecuteSequence`, `InstallUISequence`, `ActionText` |
 | `dialogs.odin` | Parameterized native MSI setup dialogs (`Welcome`, `Maintenance`, `Progress`, `Exit`, etc.) |
-| `builder.odin` | Public `build_msi` entry point |
+| `builder.odin` | Public `build_msi` entry point (plus optional `windows-manifest.json` upsert) |
+| `script_pwsh.odin` | Configurable PowerShell 7 online installer (`install.ps1`) with SHA-256 verification and uninstall |

@@ -1,6 +1,6 @@
 // Scans ELF payloads for GLIBC_<major>.<minor> version strings in
 // `.dynstr` to determine the minimum glibc version required at runtime.
-package pack
+package pack_core
 
 import "base:runtime"
 import "core:bytes"

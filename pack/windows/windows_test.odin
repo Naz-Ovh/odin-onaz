@@ -7,7 +7,7 @@ import "core:encoding/endian"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(test)
 test_cfb_header_and_ministream :: proc(t: ^testing.T) {
@@ -139,4 +139,47 @@ test_build_msi_native_and_embedded :: proc(t: ^testing.T) {
 	testing.expect(t, rerr == nil && len(raw) > 2048, "read MSI")
 	sig := [8]u8{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
 	testing.expect(t, strings.compare(string(raw[:8]), string(sig[:])) == 0, "MSI CFB signature")
+}
+
+@(test)
+test_pwsh_script_and_windows_manifest :: proc(t: ^testing.T) {
+	tmp_base, _ := os.temp_directory(context.temp_allocator)
+	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-pwsh-*", context.temp_allocator)
+	testing.expect(t, derr == nil, "make_directory_temp")
+	defer _ = os.remove_all(out_dir)
+	defer free_all(context.temp_allocator)
+
+	info := pack.App_Info{name = "Custom Tool", id = "custom-tool", version = "1.0.0"}
+	files := [1]pack.File_Entry{{rel_path = "custom.exe", data = transmute([]u8)string("MZ"), part = "App", executable = true}}
+	opts := Windows_Options{
+		upgrade_code = "{11111111-2222-3333-4444-555555555555}",
+		manifest_file = "windows-manifest.json",
+	}
+	res, err := build_msi(info, files[:], opts, out_dir)
+	defer pack.build_result_destroy(&res)
+	testing.expect_value(t, err, pack.Error.None)
+
+	man_raw, merr := os.read_entire_file(strings.concatenate([]string{out_dir, "/windows-manifest.json"}, context.temp_allocator), context.temp_allocator)
+	testing.expect(t, merr == nil, "windows-manifest.json written")
+	man_txt := string(man_raw)
+	testing.expect(t, strings.contains(man_txt, "\"msi\"") && strings.contains(man_txt, res.file_name), "manifest contains msi entry")
+
+	spath, serr := write_pwsh_script(Pwsh_Script_Options{
+		app_name = "Custom Tool",
+		pkg_id = "custom-tool",
+		upgrade_code = opts.upgrade_code,
+		default_base_url = "https://dl.custom.invalid/win",
+		version_url_template = "https://dl.custom.invalid/win/v@VERSION@",
+		manifest_file = "windows-manifest.json",
+	}, out_dir)
+	defer delete(spath)
+	testing.expect_value(t, serr, pack.Error.None)
+
+	ps_raw, perr := os.read_entire_file(spath, context.temp_allocator)
+	testing.expect(t, perr == nil, "install.ps1 written")
+	ps_txt := string(ps_raw)
+	testing.expect(t, strings.contains(ps_txt, "#Requires -Version 7.0"), "requires pwsh 7")
+	testing.expect(t, strings.contains(ps_txt, "https://dl.custom.invalid/win"), "configurable url")
+	testing.expect(t, strings.contains(ps_txt, "Get-FileHash") && strings.contains(ps_txt, "msiexec.exe"), "hash + msiexec")
+	testing.expect(t, !strings.contains(ps_txt, "fastdownloadmanager") && !strings.contains(ps_txt, "Naz-Ovh"), "zero hardcoded app URLs")
 }

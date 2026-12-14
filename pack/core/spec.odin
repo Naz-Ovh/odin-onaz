@@ -1,7 +1,7 @@
 // Core packaging configuration types, result handles, and shared
 // validation helpers for onaz:pack. Zero application-specific
 // defaults live here: callers pass metadata, files, and options.
-package pack
+package pack_core
 
 DEFAULT_MTIME :: u64(1_700_000_000)
 

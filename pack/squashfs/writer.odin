@@ -7,7 +7,7 @@ import "base:runtime"
 import "core:encoding/endian"
 import "core:sort"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 SQFS_MAGIC :: u32(0x73717368)
 DATA_BLOCK_SIZE :: u32(131072)

@@ -1,7 +1,7 @@
 // Standard Unix `ar` archive writer (dpkg-deb compatible: `!<arch>\n`,
 // space-padded 60-byte headers without GNU `/` name terminator, odd
 // member bodies padded with `\n`).
-package pack
+package pack_core
 
 import "core:fmt"
 

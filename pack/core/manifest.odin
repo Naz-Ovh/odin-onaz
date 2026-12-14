@@ -1,7 +1,7 @@
 // Deterministic 2-space JSON manifest upsert for Linux releases
 // (`linux-manifest.json`), compatible with POSIX shell awk parsers
 // and `install.sh` / online setup scripts.
-package pack
+package pack_core
 
 import "core:encoding/json"
 import "core:fmt"
@@ -181,7 +181,9 @@ render_manifest_json :: proc(
 	b := strings.builder_make(allocator)
 	strings.write_string(&b, "{\n")
 	write_json_kv(&b, 2, "version", version, true)
-	write_json_kv(&b, 2, "glibc", glibc, true)
+	if len(glibc) > 0 {
+		write_json_kv(&b, 2, "glibc", glibc, true)
+	}
 	write_json_kv(&b, 2, "arch", arch, true)
 
 	// Sort parts and artifacts deterministically.

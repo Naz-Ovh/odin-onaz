@@ -1,7 +1,7 @@
 // Materializes a Linux `/usr` installation tree from App_Info,
 // File_Entry payload, and Linux_Options, plus shared file-writing
 // and desktop-entry helpers.
-package pack
+package pack_core
 
 import "base:runtime"
 import "core:fmt"

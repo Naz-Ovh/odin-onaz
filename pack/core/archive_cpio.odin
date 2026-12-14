@@ -1,7 +1,7 @@
 // SVR4 CPIO `newc` (070701) archive writer used inside RPM v4 packages.
 // 110-byte ASCII hex headers, 4-byte aligned names and bodies, ending
 // with `TRAILER!!!`.
-package pack
+package pack_core
 
 import "core:fmt"
 

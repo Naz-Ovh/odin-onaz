@@ -1,7 +1,7 @@
 // Standard Windows Installer (MSI) table schema definitions.
 package pack_windows
 
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 // build_schema creates all 29 MSI tables in standard column order.
 @(require_results)

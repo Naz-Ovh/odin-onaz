@@ -1,7 +1,7 @@
 // Minimal POSIX ustar archive writer (512-byte header blocks,
 // prefix+name splitting up to 256 bytes total, data padded to 512,
 // two 512-byte zero trailer blocks).
-package pack
+package pack_core
 
 import "core:fmt"
 

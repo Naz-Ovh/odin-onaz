@@ -4,7 +4,7 @@ package pack_windows
 
 import "core:fmt"
 import "core:strings"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(require_results)
 populate_properties :: proc(t: []Msi_Table, info: pack.App_Info, opts: Windows_Options, items: []Prepared_File, display_ver, product_code: string) -> pack.Error {

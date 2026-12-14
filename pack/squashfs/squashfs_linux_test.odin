@@ -6,7 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(test)
 test_squashfs_unsquashfs_roundtrip :: proc(t: ^testing.T) {

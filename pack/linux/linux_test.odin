@@ -7,7 +7,7 @@ import "core:encoding/endian"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import pack "onaz:pack"
+import pack "onaz:pack/core"
 
 @(private = "file")
 SAMPLE_CATS := [1]string{"Utility"}

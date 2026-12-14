@@ -1,6 +1,6 @@
 // Digest helpers (SHA-256, SHA-1, MD5) and deterministic 9-hex-char
 // build_id computation backed by Odin's core:crypto packages.
-package pack
+package pack_core
 
 import "core:crypto/hash"
 import "core:crypto/legacy/md5"
