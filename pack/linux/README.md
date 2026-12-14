@@ -13,6 +13,7 @@ Reusable, app-agnostic Linux package and installer builders built on
 | `rpm.odin` | Fedora/RHEL/openSUSE `.rpm` (`dnf`/`zypper`/`rpm`) | None (pure Odin v4 RPM + CPIO `newc` + `gzip`) |
 | `tarball.odin` | Portable `.tar.zst` or `.tar.gz` | `zstd` for `.tar.zst`; none for `.tar.gz` |
 | `run.odin` | Self-extracting `.run` (bundles custom setup exe or built-in POSIX user/system installer) | None (runtime needs `gzip` + `tar`) |
+| `appimage.odin` | `.AppImage` from caller-supplied runtime + pure-Odin SquashFS v4 image (`pack/squashfs`) | None (caller passes type-2 runtime binary) |
 | `script.odin` | Configurable online `install.sh` (custom download URL, distro auto-detect, SHA-256 verify, `--uninstall`) | None |
 
 Every package builder also updates `<out_dir>/<manifest_file>`

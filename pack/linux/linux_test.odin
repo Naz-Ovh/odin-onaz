@@ -201,3 +201,24 @@ test_install_script_and_zstd_packages :: proc(t: ^testing.T) {
 		testing.expect(t, strings.has_suffix(tz_res.file_name, ".tar.zst"), "tar.zst suffix")
 	}
 }
+
+@(test)
+test_appimage_with_stub_runtime :: proc(t: ^testing.T) {
+	tmp_base, _ := os.temp_directory(context.temp_allocator)
+	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-appimg-*", context.temp_allocator)
+	testing.expect(t, derr == nil, "make_directory_temp")
+	defer _ = os.remove_all(out_dir)
+	defer free_all(context.temp_allocator)
+
+	info, files, opts := sample_app()
+	opts.appimage_runtime = []u8{0x7f, 'E', 'L', 'F', 'A', 'I', 0x02, 0x00}
+	res, err := build_appimage(info, files[:], opts, out_dir)
+	defer pack.build_result_destroy(&res)
+	testing.expect_value(t, err, pack.Error.None)
+	testing.expect(t, strings.has_suffix(res.file_name, ".AppImage"), "AppImage suffix")
+
+	raw, rerr := os.read_entire_file(res.path, context.temp_allocator)
+	testing.expect(t, rerr == nil && len(raw) > 8 + 96, "read AppImage")
+	sqfs_magic, _ := endian.get_u32(raw[8:12], .Little)
+	testing.expect_value(t, sqfs_magic, u32(0x73717368))
+}

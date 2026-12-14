@@ -86,6 +86,7 @@ Linux_Options :: struct {
 	file_prefix:                  string,
 	setup_exe:                    []u8,
 	setup_exe_name:               string,
+	appimage_runtime:             []u8,
 	mtime:                        u64,
 	keep_existing:                bool,
 }
