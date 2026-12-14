@@ -516,7 +516,8 @@ platform_destroy :: proc(p: ^Platform) {
 // window_open connects lazily, binds globals, creates the
 // toplevel and commits an empty surface. The first Configure
 // arrives through wait_events; window_present before it reports
-// Not_Configured. APP_ID ("onaz") is sent as the xdg app_id.
+// Not_Configured. opts.app_id (or APP_ID "onaz" when empty) is
+// sent as the xdg app_id.
 @(require_results)
 window_open :: proc(p: ^Platform, title: string, logical_w, logical_h: i32, opts: Window_Options = {}, allocator := context.allocator) -> (Window_Handle, Error) {
 	_ = allocator
@@ -582,7 +583,7 @@ window_open :: proc(p: ^Platform, title: string, logical_w, logical_h: i32, opts
 		return 0, Platform_Error.Os_Failed
 	}
 	w.occupied = true
-	if !create_toplevel_role(b, w, title) {
+	if !create_toplevel_role(b, w, title, opts.app_id) {
 		close_window_os(b, idx)
 		return 0, Platform_Error.Os_Failed
 	}

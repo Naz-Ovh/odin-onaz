@@ -165,7 +165,7 @@ window_idx_for_surface :: proc(b: ^Linux_Backend, surface: u32) -> int {
 // toplevel (+decoration when offered), sets title/app_id/sizes,
 // requests the titlebar mode, refreshes seat devices and commits.
 @(private, require_results)
-create_toplevel_role :: proc(b: ^Linux_Backend, w: ^Linux_Window, title: string) -> bool {
+create_toplevel_role :: proc(b: ^Linux_Backend, w: ^Linux_Window, title: string, app_id := "") -> bool {
 	surface, sok := create_child(b, b.compositor, WL_COMPOSITOR_REQUEST_CREATE_SURFACE, 0, false)
 	if !sok {
 		return false
@@ -201,8 +201,9 @@ create_toplevel_role :: proc(b: ^Linux_Backend, w: ^Linux_Window, title: string)
 	if wayland.send(&b.conn, &m) != nil {
 		return false
 	}
+	id := app_id if len(app_id) > 0 else APP_ID
 	wayland.message_begin(&m, w.toplevel, XDG_TOPLEVEL_REQUEST_SET_APP_ID)
-	wayland.put_string(&m, APP_ID)
+	wayland.put_string(&m, id)
 	if wayland.send(&b.conn, &m) != nil {
 		return false
 	}

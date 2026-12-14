@@ -19,6 +19,7 @@ DEFAULT_ANIMS :: 128
 // Window_Spec configures one opened window.
 Window_Spec :: struct {
 	title:        string,
+	app_id:       string,
 	width:        i32,
 	height:       i32,
 	min_w:        i32,
@@ -216,7 +217,7 @@ open_window :: proc(r: ^Runner, spec: Window_Spec) -> ^Window {
 		return nil
 	}
 	opts := plat.Window_Options{
-		titlebar = spec.titlebar, resizable = spec.resizable,
+		titlebar = spec.titlebar, resizable = spec.resizable, app_id = spec.app_id,
 		min_w = spec.min_w, min_h = spec.min_h, max_w = spec.max_w, max_h = spec.max_h,
 	}
 	handle, werr := plat.window_open(r.platform, spec.title, spec.width, spec.height, opts, r.allocator)

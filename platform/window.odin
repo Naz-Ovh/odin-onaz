@@ -98,13 +98,15 @@ Titlebar :: enum {
 	Native,
 }
 
-// Window_Options selects titlebar negotiation, resizability and
-// logical-pixel size limits. The zero value is
-// Custom/resizable with no limits; an axis of 0 (or an all-zero
-// max) means unset. Limits are logical pixels.
+// Window_Options selects titlebar negotiation, resizability,
+// optional desktop application id (Linux Wayland xdg app_id;
+// empty uses the backend default "onaz") and logical-pixel size
+// limits. The zero value is Custom/resizable with no limits; an
+// axis of 0 (or an all-zero max) means unset. Limits are logical pixels.
 Window_Options :: struct {
 	titlebar:  Titlebar,
 	resizable: bool,
+	app_id:    string,
 	min_w:     i32,
 	min_h:     i32,
 	max_w:     i32,
