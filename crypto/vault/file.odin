@@ -1,3 +1,7 @@
+#+build !freestanding
+#+build !js
+// File-based vault persistence. Excluded on js/wasm and freestanding targets,
+// where core:os file I/O is unavailable.
 package vault
 
 import "core:crypto"

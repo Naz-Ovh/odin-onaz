@@ -8,6 +8,9 @@ belong to the caller. The package clears its temporary derived keys, scrypt
 working memory and cipher contexts. Odin value arguments can involve copies;
 callers should minimize their own copies.
 
+Native-only API: `save_file`, `load_file` and `MAX_BLOB_FILE_BYTES` are
+built with `#+build !js`; all in-memory APIs build for js/wasm.
+
 ## High-level API
 
 - `keystore_encrypt(secret, password, opts, allocator)` creates a v3 JSON
@@ -56,7 +59,7 @@ RFC vectors still exercise the standard algorithm.
 | `scrypt.odin` | scrypt, PBKDF2 and errors |
 | `keystore_parse.odin`, `keystore.odin` | v3 JSON parsing, encryption and decryption |
 | `blob.odin` | authenticated binary format |
-| `file.odin` | atomic file replacement and loading |
+| `file.odin` | atomic file replacement and loading (native only, `#+build !js`) |
 | `*_test.odin` | vectors, error paths and round trips |
 | `example/main.odin` | high-level and composed low-level examples |
 

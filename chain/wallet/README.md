@@ -71,6 +71,9 @@ key with `mem.zero_explicit`. Every derived account secret is wiped
 immediately after use; the unlocked seed is the only long-lived secret.
 Created/imported wallets are returned unlocked.
 
+Native-only API: `wallet_save` and `wallet_load` live in `storage_file.odin`
+with `#+build !js`; all in-memory wallet APIs build for js/wasm.
+
 ## API
 
 ### [high]
@@ -131,7 +134,8 @@ high-level + low-level example using `LIGHT_KDF` and a temporary directory.
 | `accounts.odin` | Account metadata add/list/remove/address and Hedera account-id mapping. |
 | `derive.odin` | `derive_secret`, `public_key_of`, `address_of`, `address_from_public`. |
 | `sign.odin` | `Tx_Payload`/signature unions, per-chain message and transaction signers, wallet dispatch. |
-| `storage.odin` | OWAL file encoding/decoding, metadata MAC, checksum, `wallet_save`/`wallet_load`. |
+| `storage.odin` | OWAL metadata/secret-payload encoding, metadata MAC and MAC verification. |
+| `storage_file.odin` | Native-only (`#+build !js`) OWAL file checksum, `wallet_save` and `wallet_load`. |
 | `wallet_test.odin` | Vector, round-trip, tamper, locked-operation, wiping and per-chain verification tests. |
 | `example/main.odin` | Runnable high-level then low-level demo in the temp dir. |
 
@@ -144,7 +148,7 @@ odin test chain/wallet -collection:onaz=. \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 ```
 
-Covers 7 tests, 0 leaks:
+Covers 8 tests, 0 leaks:
 
 - `test test ... junk` mnemonic account 0 for all five chains: pinned
   secrets/addresses (EVM Anvil #0, Solana/Sui account 0 vectors from
@@ -164,6 +168,8 @@ Covers 7 tests, 0 leaks:
   transaction sign/deserialize/verify and message signature, Sui
   TransactionData signature verification, Hedera body/outer transaction
   verification, and payload/chain mismatch rejection.
+- u32 length bound (`fits_u32`, `read_bytes`) rejects a fake length just over
+  `max(u32)` without allocating 4 GiB, and stays correct on 32-bit int.
 
 ## Credits
 

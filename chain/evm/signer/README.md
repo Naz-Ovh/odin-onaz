@@ -2,6 +2,9 @@
 
 The signer is the boundary between EVM payloads and local, derived, or external signing keys. It delegates EIP-191 and EIP-712 hashing to `eip712` and transaction and authorization hashing to `tx`. External callbacks are synchronous and may block. Callbacks and input slices are borrowed. A signed transaction borrows the original transaction's slices; encode it with `tx.signed_tx_encode` before sending its bytes to RPC.
 
+Native-only API: none — the whole package builds for js/wasm (`from_keystore`
+takes an in-memory JSON string, not a file).
+
 ## High-level API
 
 - `from_secret`, `from_hex`, `from_keystore`, `random`, `from_mnemonic`, `hd_account` construct owned signers. HD accounts use `m/44'/60'/0'/0/i` with a non-hardened index. BIP-39 input is ASCII only, as in `crypto/bip39`.

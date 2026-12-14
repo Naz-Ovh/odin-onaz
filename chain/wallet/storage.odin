@@ -24,7 +24,6 @@ package wallet
 
 import "core:crypto"
 import "core:crypto/hmac"
-import "core:crypto/sha2"
 import "core:encoding/endian"
 import "core:strings"
 import bip39 "onaz:crypto/bip39"
@@ -89,6 +88,14 @@ checked_add :: proc(a, b: int) -> (int, bool) {
 	return a + b, true
 }
 
+// fits_u32 reports whether a count or byte length fits an encoded u32 field.
+// Taking u64 keeps the bound identical on 32- and 64-bit int targets instead
+// of casting max(u32) to int (which is -1 on 32-bit).
+@(private, require_results)
+fits_u32 :: proc(n: u64) -> bool {
+	return n <= u64(max(u32))
+}
+
 @(private)
 put_u32 :: proc(dst: []u8, offset: int, value: u32) {
 	endian.unchecked_put_u32le(dst[offset:offset + 4], value)
@@ -101,7 +108,7 @@ metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8,
 	if w == nil {
 		return nil, .Invalid_Account
 	}
-	if len(w.accounts) > int(max(u32)) || len(w.hedera_ids) > int(max(u32)) {
+	if !fits_u32(u64(len(w.accounts))) || !fits_u32(u64(len(w.hedera_ids))) {
 		return nil, .Invalid_Payload
 	}
 	size := 4
@@ -112,7 +119,7 @@ metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8,
 		}
 		size = n
 		n, ok = checked_add(size, len(acc.label))
-		if !ok || len(acc.label) > int(max(u32)) {
+		if !ok || !fits_u32(u64(len(acc.label))) {
 			return nil, .Invalid_Payload
 		}
 		size = n
@@ -122,7 +129,7 @@ metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8,
 		}
 		size = n
 		n, ok = checked_add(size, len(acc.address_string))
-		if !ok || len(acc.address_string) > int(max(u32)) {
+		if !ok || !fits_u32(u64(len(acc.address_string))) {
 			return nil, .Invalid_Payload
 		}
 		size = n
@@ -139,7 +146,7 @@ metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8,
 		}
 		size = n
 		n, ok = checked_add(size, len(entry.account_id))
-		if !ok || len(entry.account_id) > int(max(u32)) {
+		if !ok || !fits_u32(u64(len(entry.account_id))) {
 			return nil, .Invalid_Payload
 		}
 		size = n
@@ -196,10 +203,15 @@ read_u32 :: proc(data: []u8, pos: ^int) -> (u32, bool) {
 
 @(private, require_results)
 read_bytes :: proc(data: []u8, pos: ^int, length: u32) -> ([]u8, bool) {
-	n := int(length)
-	if n < 0 || pos^ < 0 || pos^ > len(data) || n > len(data) - pos^ {
+	if pos^ < 0 || pos^ > len(data) {
 		return nil, false
 	}
+	// Check the u32 length in u64 before narrowing so the int cast cannot
+	// truncate on 32-bit targets.
+	if u64(length) > u64(len(data) - pos^) {
+		return nil, false
+	}
+	n := int(length)
 	out := data[pos^:pos^ + n]
 	pos^ += n
 	return out, true
@@ -216,7 +228,7 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 	if !ok {
 		return .Corrupt
 	}
-	if int(count) > (len(data) - pos) / 13 {
+	if u64(count) > u64(len(data) - pos) / 13 {
 		return .Corrupt
 	}
 	for _ in 0 ..< int(count) {
@@ -278,7 +290,7 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 	if !hok {
 		return .Corrupt
 	}
-	if int(hcount) > (len(data) - pos) / 9 {
+	if u64(hcount) > u64(len(data) - pos) / 9 {
 		return .Corrupt
 	}
 	for _ in 0 ..< int(hcount) {
@@ -335,7 +347,7 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 
 @(private, require_results)
 metadata_mac_compute :: proc(secret_bytes: []u8, metadata: []u8, blob: []u8) -> ([32]u8, Error) {
-	if len(metadata) > int(max(u32)) {
+	if !fits_u32(u64(len(metadata))) {
 		return {}, .Invalid_Payload
 	}
 	prefix: [FILE_PREFIX_SIZE]u8
@@ -402,142 +414,4 @@ verify_metadata_mac :: proc(w: ^Wallet, secret_bytes: []u8) -> Error {
 		return .Corrupt
 	}
 	return .None
-}
-
-@(private, require_results)
-file_checksum :: proc(data: []u8) -> [FILE_CHECKSUM_SIZE]u8 {
-	ctx: sha2.Context_256
-	sha2.init_256(&ctx)
-	sha2.update(&ctx, data)
-	out: [FILE_CHECKSUM_SIZE]u8
-	sha2.final(&ctx, out[:])
-	return out
-}
-
-// wallet_save serializes the wallet to a versioned OWAL file and writes it
-// crash-safely through crypto/vault.save_file. Works locked and unlocked
-// because metadata and secret_blob are kept current in memory.
-@(require_results)
-wallet_save :: proc(w: ^Wallet, path: string) -> Error {
-	if w == nil {
-		return .Invalid_Account
-	}
-	if len(w.secret_blob) < MIN_BLOB_SIZE {
-		return .Corrupt
-	}
-	metadata, merr := metadata_serialize(w, w.allocator)
-	if merr != .None {
-		return merr
-	}
-	defer delete(metadata, w.allocator)
-	if len(metadata) > int(max(u32)) {
-		return .Invalid_Payload
-	}
-	total := FILE_PREFIX_SIZE
-	var_ok: bool
-	total, var_ok = checked_add(total, len(metadata))
-	if !var_ok {
-		return .Invalid_Payload
-	}
-	total, var_ok = checked_add(total, METADATA_MAC_SIZE)
-	if !var_ok {
-		return .Invalid_Payload
-	}
-	total, var_ok = checked_add(total, len(w.secret_blob))
-	if !var_ok {
-		return .Invalid_Payload
-	}
-	total, var_ok = checked_add(total, FILE_CHECKSUM_SIZE)
-	if !var_ok {
-		return .Invalid_Payload
-	}
-	out, aerr := make([]u8, total, w.allocator)
-	if aerr != nil {
-		return .Out_Of_Memory
-	}
-	defer delete(out, w.allocator)
-	copy(out[:4], MAGIC)
-	out[4] = VERSION
-	out[5] = 0
-	put_u32(out, 6, u32(len(metadata)))
-	pos := FILE_PREFIX_SIZE
-	copy(out[pos:], metadata)
-	pos += len(metadata)
-	copy(out[pos:], w.metadata_mac[:])
-	pos += METADATA_MAC_SIZE
-	copy(out[pos:], w.secret_blob)
-	pos += len(w.secret_blob)
-	body := out[:pos]
-	sum := file_checksum(body)
-	copy(out[pos:], sum[:])
-	if ferr := vault.save_file(path, out); ferr != .None {
-		return map_vault_file_error(ferr)
-	}
-	return .None
-}
-
-// wallet_load reads and strictly parses an OWAL file, verifies its SHA-256
-// checksum and vault header, and returns a locked wallet with its metadata
-// populated. Unlock with wallet_unlock to recover the seed/key and verify
-// the secret-keyed metadata MAC. A missing file is .Io_Error; a malformed,
-// truncated or tampered file is .Corrupt.
-@(require_results)
-wallet_load :: proc(path: string, allocator := context.allocator) -> (Wallet, Error) {
-	data, lerr := vault.load_file(path, allocator)
-	if lerr != .None {
-		return {}, .Io_Error
-	}
-	defer delete(data, allocator)
-	if len(data) < FILE_PREFIX_SIZE + METADATA_MAC_SIZE + MIN_BLOB_SIZE + FILE_CHECKSUM_SIZE {
-		return {}, .Corrupt
-	}
-	body_end := len(data) - FILE_CHECKSUM_SIZE
-	sum := file_checksum(data[:body_end])
-	if crypto.compare_constant_time(sum[:], data[body_end:]) != 1 {
-		return {}, .Corrupt
-	}
-	if string(data[:4]) != MAGIC || data[4] != VERSION || data[5] != 0 {
-		return {}, .Corrupt
-	}
-	metadata_len := endian.unchecked_get_u32le(data[6:10])
-	pos := FILE_PREFIX_SIZE
-	if u64(metadata_len) > u64(body_end - pos) {
-		return {}, .Corrupt
-	}
-	metadata_end := pos + int(metadata_len)
-	if metadata_end + METADATA_MAC_SIZE + MIN_BLOB_SIZE > body_end {
-		return {}, .Corrupt
-	}
-	metadata := data[pos:metadata_end]
-	pos = metadata_end
-	mac_start := pos
-	pos += METADATA_MAC_SIZE
-	mac := data[mac_start:pos]
-	blob := data[pos:body_end]
-	header, herr := vault.header_parse(blob)
-	if herr != .None {
-		return {}, .Corrupt
-	}
-	w, ierr := wallet_init(allocator, header.params)
-	if ierr != .None {
-		return {}, ierr
-	}
-	if perr := parse_metadata(&w, metadata); perr != .None {
-		wallet_destroy(&w)
-		if perr == .Out_Of_Memory {
-			return {}, .Out_Of_Memory
-		}
-		return {}, .Corrupt
-	}
-	blob_copy, berr := make([]u8, len(blob), allocator)
-	if berr != nil {
-		wallet_destroy(&w)
-		return {}, .Out_Of_Memory
-	}
-	copy(blob_copy, blob)
-	w.secret_blob = blob_copy
-	copy(w.metadata_mac[:], mac)
-	w.kdf = header.params
-	w.unlocked = false
-	return w, .None
 }

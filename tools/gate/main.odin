@@ -29,15 +29,17 @@ WASM_TARGET :: "js_wasm32"
 // files. Excluded candidates:
 //   - net/jsonrpc: pulls core:os through net/http (net/dial, core:net,
 //     core:crypto/cert_store); core:os panics on js/wasm at compile time.
-//   - chain/evm/signer, chain/wallet, crypto/vault: their file APIs
-//     import core:os (and chain/wallet casts max(u32) to int, which
-//     overflows on 32-bit targets). crypto/secp256k1 itself builds for
-//     js_wasm32 (ffi_js.odin + lib/libonaz_secp256k1.wasm.o).
+// File-based APIs in crypto/vault (save_file/load_file) and chain/wallet
+// (wallet_save/wallet_load) live in *_file.odin files with #+build !js;
+// chain/evm/signer only reached core:os through crypto/vault.
+// crypto/secp256k1 builds for js_wasm32 (ffi_js.odin +
+// lib/libonaz_secp256k1.wasm.o).
 WASM_PKGS :: [?]string{
 	"chain/evm/types",
 	"chain/evm/abi",
 	"chain/evm/eip712",
 	"chain/evm/tx",
+	"chain/evm/signer",
 	"encoding/rlp",
 	"encoding/base58",
 	"encoding/bcs",
@@ -53,7 +55,9 @@ WASM_PKGS :: [?]string{
 	"chain/sui/core",
 	"crypto/secp256k1",
 	"crypto/bip32",
+	"crypto/vault",
 	"chain/hedera/core",
+	"chain/wallet",
 }
 
 Pkg :: struct {

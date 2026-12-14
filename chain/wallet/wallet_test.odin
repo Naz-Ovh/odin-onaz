@@ -619,3 +619,15 @@ test_derive_secret_rejects_bad_index_and_secret :: proc(t: ^testing.T) {
 	_, bad_secret := address_of(.Evm, zero)
 	testing.expect_value(t, bad_secret, .Invalid_Secret)
 }
+
+@(test)
+test_u32_length_bound_rejects_oversize :: proc(t: ^testing.T) {
+	testing.expect(t, fits_u32(0))
+	testing.expect(t, fits_u32(u64(max(u32))))
+	testing.expect(t, !fits_u32(u64(max(u32)) + 1))
+	data := []u8{0, 0}
+	pos := 0
+	_, ok := read_bytes(data, &pos, max(u32))
+	testing.expect(t, !ok)
+	testing.expect_value(t, pos, 0)
+}
