@@ -1,168 +1,22 @@
-// Shared reflection, type-cache, numeric/container helpers, custom hook types,
-// and zero-alloc error-path tracking for TOML marshal and unmarshal.
-package toml
+// Shared reflection field cache, struct-tag parsing, nullable unwrapping,
+// container/map views, and checked numeric helpers for format codecs.
+package codec
 
 import "base:runtime"
-import "core:fmt"
 import "core:mem"
 import "core:reflect"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
 
-MAX_ERROR_PATH :: 64
-
-// Custom_Marshaler writes a custom TOML representation directly into b.
-Custom_Marshaler :: #type proc(b: ^strings.Builder, v: any, opts: ^Marshal_Options) -> Marshal_Error
-
-// Custom_Marshal_Entry pairs a typeid with a custom TOML marshaler callback.
-Custom_Marshal_Entry :: struct {
-	id: typeid,
-	fn: Custom_Marshaler,
-}
-
-// Custom_Unmarshaler decodes node into dst using alloc for any allocations.
-Custom_Unmarshaler :: #type proc(node: ^Node, dst: any, alloc: runtime.Allocator) -> Unmarshal_Error
-
-// Custom_Unmarshal_Entry pairs a typeid with a custom TOML unmarshaler callback.
-Custom_Unmarshal_Entry :: struct {
-	id: typeid,
-	fn: Custom_Unmarshaler,
-}
-
-// Marshal_Options configures TOML marshaling behavior.
-Marshal_Options :: struct {
-	use_enum_names:    bool,
-	sort_maps_by_key:  bool,
-	omit_empty_all:    bool,
-	custom_marshalers: []Custom_Marshal_Entry,
-}
-
-MARSHAL_DEFAULT :: Marshal_Options{
-	use_enum_names = true,
-}
-
-// Marshal_Error classifies TOML marshaling failures.
-Marshal_Error :: enum u8 {
+// Map_Error classifies map key extraction failures during marshaling.
+Map_Error :: enum u8 {
 	None = 0,
-	Unsupported_Type,
-	Root_Must_Be_Table,
 	Invalid_Key,
-	Out_Of_Memory,
 }
 
-// Unmarshal_Options configures TOML struct unmarshaling.
-Unmarshal_Options :: struct {
-	disallow_unknown_fields: bool,
-	max_depth:               u32,
-	custom_unmarshalers:     []Custom_Unmarshal_Entry,
-}
-
-UNMARSHAL_DEFAULT :: Unmarshal_Options{}
-
-// Unmarshal_Error_Kind classifies unmarshaling failures.
-Unmarshal_Error_Kind :: enum u8 {
-	None = 0,
-	Parse_Error,
-	Io_Error,
-	Invalid_Target,
-	Type_Mismatch,
-	Integer_Overflow,
-	Unknown_Field,
-	Unsupported_Type,
-	Out_Of_Memory,
-}
-
-// Unmarshal_Error describes a TOML unmarshaling failure with inline failing path.
-Unmarshal_Error :: struct {
-	kind:     Unmarshal_Error_Kind,
-	line:     int,
-	column:   int,
-	message:  string,
-	path_buf: [128]u8,
-	path_len: u8,
-}
-
-// unmarshal_error_path returns the formatted field path (e.g. "mirrors[3].port").
-@(require_results)
-unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string {
-	if err == nil || err.path_len == 0 {
-		return ""
-	}
-	return string(err.path_buf[:err.path_len])
-}
-
-@(private)
-Path_Seg :: struct {
-	key:      string,
-	is_index: bool,
-	index:    int,
-}
-
-@(private)
-Path_Stack :: struct {
-	segs:  [MAX_ERROR_PATH]Path_Seg,
-	depth: int,
-}
-
-@(private)
-path_push_key :: proc(ps: ^Path_Stack, key: string) {
-	if ps.depth < MAX_ERROR_PATH {
-		ps.segs[ps.depth] = Path_Seg{key = key}
-	}
-	ps.depth += 1
-}
-
-@(private)
-path_push_index :: proc(ps: ^Path_Stack, idx: int) {
-	if ps.depth < MAX_ERROR_PATH {
-		ps.segs[ps.depth] = Path_Seg{is_index = true, index = idx}
-	}
-	ps.depth += 1
-}
-
-@(private)
-path_pop :: proc(ps: ^Path_Stack) {
-	if ps.depth > 0 {
-		ps.depth -= 1
-	}
-}
-
-@(private)
-format_error_path :: proc(ps: ^Path_Stack, err: ^Unmarshal_Error, extra_key := "") {
-	n := 0
-	cap := len(err.path_buf)
-	append_str := proc(buf: []u8, pos: ^int, cap: int, s: string) {
-		take := min(len(s), cap - pos^)
-		if take > 0 {
-			copy(buf[pos^:pos^ + take], s[:take])
-			pos^ += take
-		}
-	}
-	count := min(ps.depth, MAX_ERROR_PATH)
-	for i in 0 ..< count {
-		seg := ps.segs[i]
-		if seg.is_index {
-			idx_buf: [24]u8
-			idx_s := fmt.bprintf(idx_buf[:], "[%d]", seg.index)
-			append_str(err.path_buf[:], &n, cap, idx_s)
-		} else {
-			if n > 0 {
-				append_str(err.path_buf[:], &n, cap, ".")
-			}
-			append_str(err.path_buf[:], &n, cap, seg.key)
-		}
-	}
-	if len(extra_key) > 0 {
-		if n > 0 {
-			append_str(err.path_buf[:], &n, cap, ".")
-		}
-		append_str(err.path_buf[:], &n, cap, extra_key)
-	}
-	err.path_len = u8(n)
-}
-
-@(private)
+// Struct_Field_Meta is one resolved struct field ready for marshaling or
+// unmarshaling. hash is the FNV-1a hash used by TOML table lookup.
 Struct_Field_Meta :: struct {
 	name:       string,
 	hash:       u64,
@@ -171,19 +25,17 @@ Struct_Field_Meta :: struct {
 	omit_empty: bool,
 }
 
-@(private)
+// Field_Cache memoizes resolved struct field lists per typeid for one operation.
 Field_Cache :: struct {
 	entries: map[typeid][]Struct_Field_Meta,
 	alloc:   runtime.Allocator,
 }
 
-@(private)
 field_cache_init :: proc(fc: ^Field_Cache, alloc: runtime.Allocator) {
 	fc.alloc = alloc
 	fc.entries = make(map[typeid][]Struct_Field_Meta, 16, alloc)
 }
 
-@(private)
 field_cache_destroy :: proc(fc: ^Field_Cache) {
 	for _, list in fc.entries {
 		delete(list, fc.alloc)
@@ -192,7 +44,18 @@ field_cache_destroy :: proc(fc: ^Field_Cache) {
 	fc^ = {}
 }
 
-@(private)
+@(private, require_results)
+mar_key_hash :: proc(key: string) -> u64 {
+	h := u64(1469598103934665603)
+	for i in 0 ..< len(key) {
+		h ~= u64(key[i])
+		h *= 1099511628211
+	}
+	return h
+}
+
+// parse_field_tag parses `name,omitempty` and `-` struct tags for a format key.
+@(require_results)
 parse_field_tag :: proc(raw_tag, key, default_name: string) -> (name: string, skip, omit_empty: bool) {
 	val, has_tag := reflect.struct_tag_lookup(reflect.Struct_Tag(raw_tag), key)
 	if !has_tag {
@@ -220,7 +83,7 @@ parse_field_tag :: proc(raw_tag, key, default_name: string) -> (name: string, sk
 }
 
 @(private)
-collect_struct_fields :: proc(tid: typeid, base_off: uintptr, tag_key: string, out: ^[dynamic]Struct_Field_Meta) {
+mar_collect_struct_fields :: proc(tid: typeid, base_off: uintptr, tag_key: string, out: ^[dynamic]Struct_Field_Meta) {
 	ti := runtime.type_info_base(type_info_of(tid))
 	st, sok := ti.variant.(^runtime.Type_Info_Struct)
 	if !sok {
@@ -232,7 +95,7 @@ collect_struct_fields :: proc(tid: typeid, base_off: uintptr, tag_key: string, o
 		if .Using in st.field_flags[i] {
 			ft_base := runtime.type_info_base(ft)
 			if _, is_sub := ft_base.variant.(^runtime.Type_Info_Struct); is_sub {
-				collect_struct_fields(ft.id, off, tag_key, out)
+				mar_collect_struct_fields(ft.id, off, tag_key, out)
 				continue
 			}
 		}
@@ -242,7 +105,7 @@ collect_struct_fields :: proc(tid: typeid, base_off: uintptr, tag_key: string, o
 		}
 		append(out, Struct_Field_Meta{
 			name       = fname,
-			hash       = key_hash(fname),
+			hash       = mar_key_hash(fname),
 			offset     = off,
 			ti         = ft,
 			omit_empty = omit,
@@ -250,20 +113,30 @@ collect_struct_fields :: proc(tid: typeid, base_off: uintptr, tag_key: string, o
 	}
 }
 
-@(private, require_results)
+// field_cache_get resolves and caches struct fields for tag_key and tid.
+@(require_results)
 field_cache_get :: proc(fc: ^Field_Cache, tid: typeid, tag_key: string) -> []Struct_Field_Meta {
 	if existing, ok := fc.entries[tid]; ok {
 		return existing
 	}
 	list := make([dynamic]Struct_Field_Meta, 0, 16, fc.alloc)
-	collect_struct_fields(tid, 0, tag_key, &list)
+	mar_collect_struct_fields(tid, 0, tag_key, &list)
 	slice_out := list[:]
 	fc.entries[tid] = slice_out
 	return slice_out
 }
 
-@(private, require_results)
-write_int_checked :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int, val: i64, uval: u64, is_unsigned: bool) -> Unmarshal_Error_Kind {
+// write_int_checked narrows and stores an integer, reporting overflow or an
+// unsupported integer width without truncating.
+@(require_results)
+write_int_checked :: proc(
+	ptr: rawptr,
+	iti: ^runtime.Type_Info_Integer,
+	size: int,
+	val: i64,
+	uval: u64,
+	is_unsigned: bool,
+) -> Unmarshal_Error_Kind {
 	if iti.signed {
 		sval := val
 		if is_unsigned {
@@ -330,8 +203,13 @@ write_int_checked :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: in
 	return .None
 }
 
-@(private, require_results)
-read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) -> (ival: i64, uval: u64, is_signed: bool, ok: bool) {
+// read_any_int reads any signed or unsigned integer width into 64-bit storage.
+@(require_results)
+read_any_int :: proc(
+	ptr: rawptr,
+	iti: ^runtime.Type_Info_Integer,
+	size: int,
+) -> (ival: i64, uval: u64, is_signed: bool, ok: bool) {
 	if iti.signed {
 		switch size {
 		case 1:
@@ -373,7 +251,8 @@ read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) ->
 	return 0, uv, false, true
 }
 
-@(private, require_results)
+// read_bit_set_bits reads the backing integer of a bit_set as u128.
+@(require_results)
 read_bit_set_bits :: proc(ptr: rawptr, size: int) -> (u128, bool) {
 	switch size {
 	case 0:
@@ -392,7 +271,9 @@ read_bit_set_bits :: proc(ptr: rawptr, size: int) -> (u128, bool) {
 	return 0, false
 }
 
-@(private, require_results)
+// unwrap_nullable dereferences pointers and active union/Maybe variants,
+// reporting is_null when the value is nil or has no active variant.
+@(require_results)
 unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool) {
 	if v.data == nil || v.id == nil {
 		return {}, true
@@ -419,7 +300,8 @@ unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool) {
 	}
 }
 
-@(private, require_results)
+// is_empty_any reports whether a value is its type's zero/empty value.
+@(require_results)
 is_empty_any :: proc(v: any) -> bool {
 	unwrapped, is_null := unwrap_nullable(v)
 	if is_null {
@@ -462,7 +344,8 @@ is_empty_any :: proc(v: any) -> bool {
 	return false
 }
 
-@(private, require_results)
+// sequence_raw_view exposes slice, dynamic-array, and fixed-array storage.
+@(require_results)
 sequence_raw_view :: proc(v: any, ti: ^runtime.Type_Info) -> (base: rawptr, count: int, elem: ^runtime.Type_Info) {
 	#partial switch var in ti.variant {
 	case ^runtime.Type_Info_Slice:
@@ -477,7 +360,7 @@ sequence_raw_view :: proc(v: any, ti: ^runtime.Type_Info) -> (base: rawptr, coun
 	return nil, 0, nil
 }
 
-@(private)
+// Map_KV is one extracted map entry for ordered/sorted emission.
 Map_KV :: struct {
 	key:      string,
 	key_buf:  [32]u8,
@@ -487,18 +370,21 @@ Map_KV :: struct {
 	val:      rawptr,
 }
 
-@(private, require_results)
+// map_kv_key_str returns the textual key for a Map_KV entry.
+@(require_results)
 map_kv_key_str :: proc(kv: ^Map_KV) -> string {
 	return string(kv.key_buf[:kv.key_len]) if kv.key_len > 0 else kv.key
 }
 
-@(private, require_results)
+// collect_map_entries extracts all entries of a string- or integer-keyed map,
+// optionally sorting them by key.
+@(require_results)
 collect_map_entries :: proc(
 	raw_map: ^mem.Raw_Map,
 	tmi: ^runtime.Type_Info_Map,
 	sort_keys: bool,
 	out: ^[dynamic]Map_KV,
-) -> Marshal_Error {
+) -> Map_Error {
 	if raw_map.len == 0 || tmi.map_info == nil {
 		return .None
 	}

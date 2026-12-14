@@ -115,7 +115,7 @@ bench_toml :: proc(src: string, sample: Bench_Config, iters: int) {
 }
 
 @(private)
-bench_yaml :: proc(src: string, iters: int) {
+bench_yaml :: proc(src: string, sample: Bench_Config, iters: int) {
 	wd, werr := yaml.parse(src, yaml.OPTS_DEFAULT, context.allocator)
 	assert(werr.code == .None)
 	yaml.tree_destroy(&wd)
@@ -127,6 +127,45 @@ bench_yaml :: proc(src: string, iters: int) {
 		yaml.tree_destroy(&d)
 	}
 	report_bench("yaml.parse (DOM)", len(src), iters, time.tick_since(t0))
+
+	// Reserve 4 MB so the parser's preallocated node array (about 1.1 MB for
+	// this fixture) stays in one block instead of being unmapped and refaulted
+	// by arena_free_all every iteration.
+	arena: vmem.Arena
+	_ = vmem.arena_init_growing(&arena, 4 * 1024 * 1024)
+	defer vmem.arena_destroy(&arena)
+	alloc := vmem.arena_allocator(&arena)
+
+	// Warmup
+	{
+		dst: Bench_Config
+		uerr := yaml.unmarshal_string(src, &dst, yaml.UNMARSHAL_DEFAULT, alloc)
+		assert(uerr.kind == .None)
+		vmem.arena_free_all(&arena)
+	}
+
+	t1 := time.tick_now()
+	for _ in 0 ..< iters {
+		dst: Bench_Config
+		uerr := yaml.unmarshal_string(src, &dst, yaml.UNMARSHAL_DEFAULT, alloc)
+		assert(uerr.kind == .None)
+		vmem.arena_free_all(&arena)
+	}
+	report_bench("yaml.unmarshal (arena)", len(src), iters, time.tick_since(t1))
+
+	{
+		enc, merr := yaml.marshal_string(sample, yaml.MARSHAL_DEFAULT, alloc)
+		assert(merr == .None && len(enc) > 0)
+		vmem.arena_free_all(&arena)
+	}
+
+	t2 := time.tick_now()
+	for _ in 0 ..< iters {
+		enc, merr := yaml.marshal_string(sample, yaml.MARSHAL_DEFAULT, alloc)
+		assert(merr == .None && len(enc) > 0)
+		vmem.arena_free_all(&arena)
+	}
+	report_bench("yaml.marshal (arena)", len(src), iters, time.tick_since(t2))
 }
 
 @(private)
@@ -170,6 +209,6 @@ main :: proc() {
 	iters := 100
 	fmt.printfln("=== Encoding CPU Benchmark (1,000 entries x %d iters, -o:speed) ===", iters)
 	bench_toml(toml_src, sample, iters)
-	bench_yaml(yaml_src, iters)
+	bench_yaml(yaml_src, sample, iters)
 	bench_json(json_src, sample, iters)
 }

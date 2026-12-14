@@ -7,23 +7,56 @@ import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:strings"
+import "onaz:encoding/codec"
+
+// Custom_Marshaler writes a custom TOML representation directly into b.
+Custom_Marshaler :: #type proc(b: ^strings.Builder, v: any, opts: ^Marshal_Options) -> Marshal_Error
+
+// Custom_Marshal_Entry pairs a typeid with a custom TOML marshaler callback.
+Custom_Marshal_Entry :: struct {
+	id: typeid,
+	fn: Custom_Marshaler,
+}
+
+// Marshal_Options configures TOML marshaling behavior.
+Marshal_Options :: struct {
+	use_enum_names:    bool,
+	sort_maps_by_key:  bool,
+	omit_empty_all:    bool,
+	custom_marshalers: []Custom_Marshal_Entry,
+}
+
+MARSHAL_DEFAULT :: Marshal_Options{
+	use_enum_names = true,
+}
+
+// Marshal_Error classifies TOML marshaling failures.
+Marshal_Error :: enum u8 {
+	None = 0,
+	Unsupported_Type,
+	Root_Must_Be_Table,
+	Invalid_Key,
+	Out_Of_Memory,
+}
 
 @(private)
 Marshal_Ctx :: struct {
 	b:     ^strings.Builder,
 	opts:  Marshal_Options,
-	cache: Field_Cache,
+	cache: codec.Field_Cache,
 	alloc: runtime.Allocator,
 }
 
 @(private, require_results)
 find_custom_marshaler :: proc(m: ^Marshal_Ctx, id: typeid) -> (Custom_Marshaler, bool) {
-	for entry in m.opts.custom_marshalers {
-		if entry.id == id && entry.fn != nil {
-			return entry.fn, true
-		}
+	if len(m.opts.custom_marshalers) == 0 {
+		return nil, false
 	}
-	return nil, false
+	idx, ok := codec.find_hook_index(m.opts.custom_marshalers, id)
+	if !ok {
+		return nil, false
+	}
+	return m.opts.custom_marshalers[idx].fn, true
 }
 
 @(private, require_results)
@@ -60,7 +93,7 @@ toml_val_is_section :: proc(m: ^Marshal_Ctx, v: any) -> bool {
 	if _, has_hook := find_custom_marshaler(m, v.id); has_hook {
 		return false
 	}
-	unwrapped, is_null := unwrap_nullable(v)
+	unwrapped, is_null := codec.unwrap_nullable(v)
 	if is_null {
 		return false
 	}
@@ -86,7 +119,7 @@ toml_val_is_section :: proc(m: ^Marshal_Ctx, v: any) -> bool {
 
 @(private, require_results)
 marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set, size: int) -> Marshal_Error {
-	bits, ok := read_bit_set_bits(v.data, size)
+	bits, ok := codec.read_bit_set_bits(v.data, size)
 	if !ok {
 		return .Unsupported_Type
 	}
@@ -129,13 +162,13 @@ marshal_bit_set :: proc(m: ^Marshal_Ctx, v: any, bti: ^runtime.Type_Info_Bit_Set
 
 @(private, require_results)
 marshal_inline_seq :: proc(m: ^Marshal_Ctx, v: any, ti: ^runtime.Type_Info) -> Marshal_Error {
-	base, count, elem := sequence_raw_view(v, ti)
+	base, count, elem := codec.sequence_raw_view(v, ti)
 	strings.write_byte(m.b, '[')
 	first := true
 	for i in 0 ..< count {
 		item := any{rawptr(uintptr(base) + uintptr(i * elem.size)), elem.id}
 		if _, has_hook := find_custom_marshaler(m, item.id); !has_hook {
-			if _, is_null := unwrap_nullable(item); is_null {
+			if _, is_null := codec.unwrap_nullable(item); is_null {
 				continue
 			}
 		}
@@ -153,15 +186,15 @@ marshal_inline_seq :: proc(m: ^Marshal_Ctx, v: any, ti: ^runtime.Type_Info) -> M
 
 @(private, require_results)
 marshal_inline_struct :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
-	fields := field_cache_get(&m.cache, v.id, "toml")
+	fields := codec.field_cache_get(&m.cache, v.id, "toml")
 	strings.write_byte(m.b, '{')
 	first := true
 	for f in fields {
 		fv := any{rawptr(uintptr(v.data) + f.offset), f.ti.id}
-		if _, is_null := unwrap_nullable(fv); is_null {
+		if _, is_null := codec.unwrap_nullable(fv); is_null {
 			continue
 		}
-		if (f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv) {
+		if (f.omit_empty || m.opts.omit_empty_all) && codec.is_empty_any(fv) {
 			continue
 		}
 		if !first {
@@ -180,23 +213,23 @@ marshal_inline_struct :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
 
 @(private, require_results)
 marshal_inline_map :: proc(m: ^Marshal_Ctx, v: any, tmi: ^runtime.Type_Info_Map) -> Marshal_Error {
-	entries := make([dynamic]Map_KV, 0, (^mem.Raw_Map)(v.data).len, m.alloc)
+	entries := make([dynamic]codec.Map_KV, 0, (^mem.Raw_Map)(v.data).len, m.alloc)
 	defer delete(entries)
-	if err := collect_map_entries((^mem.Raw_Map)(v.data), tmi, m.opts.sort_maps_by_key, &entries); err != .None {
-		return err
+	if codec.collect_map_entries((^mem.Raw_Map)(v.data), tmi, m.opts.sort_maps_by_key, &entries) != .None {
+		return .Invalid_Key
 	}
 	strings.write_byte(m.b, '{')
 	first := true
 	for &e in entries {
 		ev := any{e.val, tmi.value.id}
-		if _, is_null := unwrap_nullable(ev); is_null {
+		if _, is_null := codec.unwrap_nullable(ev); is_null {
 			continue
 		}
 		if !first {
 			strings.write_string(m.b, ", ")
 		}
 		first = false
-		emit_key(m.b, map_kv_key_str(&e))
+		emit_key(m.b, codec.map_kv_key_str(&e))
 		strings.write_string(m.b, " = ")
 		if err := marshal_scalar_or_inline(m, ev); err != .None {
 			return err
@@ -211,7 +244,7 @@ marshal_scalar_or_inline :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
 	if custom_fn, ok := find_custom_marshaler(m, v.id); ok {
 		return custom_fn(m.b, v, &m.opts)
 	}
-	unwrapped, is_null := unwrap_nullable(v)
+	unwrapped, is_null := codec.unwrap_nullable(v)
 	if is_null {
 		return .Unsupported_Type
 	}
@@ -244,7 +277,7 @@ marshal_scalar_or_inline :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
 	case ^runtime.Type_Info_Boolean:
 		strings.write_string(m.b, "true" if (^bool)(unwrapped.data)^ else "false")
 	case ^runtime.Type_Info_Integer:
-		iv, uv, signed, ok := read_any_int(unwrapped.data, var, ti.size)
+		iv, uv, signed, ok := codec.read_any_int(unwrapped.data, var, ti.size)
 		if !ok || (!signed && uv > u64(max(i64))) {
 			return .Unsupported_Type
 		}
@@ -272,7 +305,7 @@ marshal_scalar_or_inline :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
 		if !bok {
 			return .Unsupported_Type
 		}
-		iv, uv, signed, ok := read_any_int(unwrapped.data, biti, bti.size)
+		iv, uv, signed, ok := codec.read_any_int(unwrapped.data, biti, bti.size)
 		if !ok || (!signed && uv > u64(max(i64))) {
 			return .Unsupported_Type
 		}
@@ -302,7 +335,7 @@ marshal_scalar_or_inline :: proc(m: ^Marshal_Ctx, v: any) -> Marshal_Error {
 
 @(private, require_results)
 marshal_section :: proc(m: ^Marshal_Ctx, prefix, key: string, v: any) -> Marshal_Error {
-	unwrapped, is_null := unwrap_nullable(v)
+	unwrapped, is_null := codec.unwrap_nullable(v)
 	if is_null {
 		return .None
 	}
@@ -321,10 +354,10 @@ marshal_section :: proc(m: ^Marshal_Ctx, prefix, key: string, v: any) -> Marshal
 	ti := runtime.type_info_base(type_info_of(unwrapped.id))
 	#partial switch var in ti.variant {
 	case ^runtime.Type_Info_Slice, ^runtime.Type_Info_Dynamic_Array, ^runtime.Type_Info_Array:
-		base, count, elem := sequence_raw_view(unwrapped, ti)
+		base, count, elem := codec.sequence_raw_view(unwrapped, ti)
 		for i in 0 ..< count {
 			elem_v := any{rawptr(uintptr(base) + uintptr(i * elem.size)), elem.id}
-			ev, enull := unwrap_nullable(elem_v)
+			ev, enull := codec.unwrap_nullable(elem_v)
 			if enull {
 				continue
 			}
@@ -348,14 +381,14 @@ marshal_table_body :: proc(m: ^Marshal_Ctx, prefix: string, v: any) -> Marshal_E
 	ti := runtime.type_info_base(type_info_of(v.id))
 	#partial switch var in ti.variant {
 	case ^runtime.Type_Info_Struct:
-		fields := field_cache_get(&m.cache, v.id, "toml")
+		fields := codec.field_cache_get(&m.cache, v.id, "toml")
 		for f in fields {
 			fv := any{rawptr(uintptr(v.data) + f.offset), f.ti.id}
 			if _, has_hook := find_custom_marshaler(m, fv.id); !has_hook {
-				if _, is_null := unwrap_nullable(fv); is_null {
+				if _, is_null := codec.unwrap_nullable(fv); is_null {
 					continue
 				}
-				if (f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv) {
+				if (f.omit_empty || m.opts.omit_empty_all) && codec.is_empty_any(fv) {
 					continue
 				}
 			}
@@ -371,10 +404,10 @@ marshal_table_body :: proc(m: ^Marshal_Ctx, prefix: string, v: any) -> Marshal_E
 		}
 		for f in fields {
 			fv := any{rawptr(uintptr(v.data) + f.offset), f.ti.id}
-			if _, is_null := unwrap_nullable(fv); is_null {
+			if _, is_null := codec.unwrap_nullable(fv); is_null {
 				continue
 			}
-			if (f.omit_empty || m.opts.omit_empty_all) && is_empty_any(fv) {
+			if (f.omit_empty || m.opts.omit_empty_all) && codec.is_empty_any(fv) {
 				continue
 			}
 			if !toml_val_is_section(m, fv) {
@@ -386,17 +419,17 @@ marshal_table_body :: proc(m: ^Marshal_Ctx, prefix: string, v: any) -> Marshal_E
 		}
 		return .None
 	case ^runtime.Type_Info_Map:
-		entries := make([dynamic]Map_KV, 0, (^mem.Raw_Map)(v.data).len, m.alloc)
+		entries := make([dynamic]codec.Map_KV, 0, (^mem.Raw_Map)(v.data).len, m.alloc)
 		defer delete(entries)
-		if err := collect_map_entries((^mem.Raw_Map)(v.data), var, m.opts.sort_maps_by_key, &entries); err != .None {
-			return err
+		if codec.collect_map_entries((^mem.Raw_Map)(v.data), var, m.opts.sort_maps_by_key, &entries) != .None {
+			return .Invalid_Key
 		}
 		for &e in entries {
 			ev := any{e.val, var.value.id}
-			if _, is_null := unwrap_nullable(ev); is_null || toml_val_is_section(m, ev) {
+			if _, is_null := codec.unwrap_nullable(ev); is_null || toml_val_is_section(m, ev) {
 				continue
 			}
-			emit_key(m.b, map_kv_key_str(&e))
+			emit_key(m.b, codec.map_kv_key_str(&e))
 			strings.write_string(m.b, " = ")
 			if err := marshal_scalar_or_inline(m, ev); err != .None {
 				return err
@@ -405,10 +438,10 @@ marshal_table_body :: proc(m: ^Marshal_Ctx, prefix: string, v: any) -> Marshal_E
 		}
 		for &e in entries {
 			ev := any{e.val, var.value.id}
-			if _, is_null := unwrap_nullable(ev); is_null || !toml_val_is_section(m, ev) {
+			if _, is_null := codec.unwrap_nullable(ev); is_null || !toml_val_is_section(m, ev) {
 				continue
 			}
-			if err := marshal_section(m, prefix, map_kv_key_str(&e), ev); err != .None {
+			if err := marshal_section(m, prefix, codec.map_kv_key_str(&e), ev); err != .None {
 				return err
 			}
 		}
@@ -423,7 +456,7 @@ marshal_to_builder :: proc(b: ^strings.Builder, v: any, opts := MARSHAL_DEFAULT)
 	if b == nil {
 		return .Unsupported_Type
 	}
-	unwrapped, is_null := unwrap_nullable(v)
+	unwrapped, is_null := codec.unwrap_nullable(v)
 	if is_null {
 		return .Root_Must_Be_Table
 	}
@@ -438,8 +471,8 @@ marshal_to_builder :: proc(b: ^strings.Builder, v: any, opts := MARSHAL_DEFAULT)
 	}
 	alloc := b.buf.allocator if b.buf.allocator.procedure != nil else context.allocator
 	ctx := Marshal_Ctx{b = b, opts = opts, alloc = alloc}
-	field_cache_init(&ctx.cache, alloc)
-	defer field_cache_destroy(&ctx.cache)
+	codec.field_cache_init(&ctx.cache, alloc)
+	defer codec.field_cache_destroy(&ctx.cache)
 	return marshal_table_body(&ctx, "", unwrapped)
 }
 

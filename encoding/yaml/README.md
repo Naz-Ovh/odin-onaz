@@ -71,6 +71,52 @@ and byte offset.
   (plus DEL), invalid escapes/surrogates, tabs used as indentation, `%YAML`
   major versions other than 1, and nesting/alias/size limits (`.Limit`).
 
+## Marshal and unmarshal
+
+Go-style decoding straight into structs, and encoding from them, on top of the
+same parser. Struct tags use `yaml:"name"`, `yaml:"name,omitempty"`, and
+`yaml:"-"`; the shared reflection, tag, and error-path helpers live in
+[`encoding/codec`](../codec/README.md), which `encoding/toml` also uses.
+
+```odin
+Cfg :: struct {
+	name:  string,
+	port:  u16,
+	tags:  []string,
+	inner: Inner `yaml:"inner"`,
+}
+
+cfg: Cfg
+if err := yaml.unmarshal_string(src, &cfg, yaml.UNMARSHAL_DEFAULT, arena_alloc); err.kind != .None {
+	path := yaml.unmarshal_error_path(&err) // e.g. "inner.a"
+	// err.line, err.column, err.message
+}
+out, merr := yaml.marshal_string(cfg, yaml.MARSHAL_DEFAULT, allocator)
+```
+
+- **Entry points:** `unmarshal(data, &v)`, `unmarshal_string`, `unmarshal_file`;
+  `marshal(v) -> ([]byte, Marshal_Error)`, `marshal_string`,
+  `marshal_to_builder`.
+- **Types:** integers with range checks (`.Integer_Overflow`), floats
+  (`.inf`, `.nan`), bools, strings, enums by name, structs, slices, dynamic
+  and fixed arrays, `map[K]V`, `Maybe(T)`, pointers (`null` gives `nil`),
+  unions, and bit sets. Aliases are always expanded, within the parser's
+  alias budget.
+- **`Unmarshal_Options`:** `disallow_unknown_fields`, `max_depth`,
+  `custom_unmarshalers` (`proc(tree: ^Tree, node: Node_Id, dst: any, alloc)`),
+  and `max_alias_nodes` (overrides `Parse_Opts.max_alias_nodes` when non-zero).
+- **`Marshal_Options`:** `use_enum_names` (default `true`), `sort_maps_by_key`,
+  `omit_empty_all`, `indent` (default `2`), and `custom_marshalers`. Strings
+  that would read back as another type (`"true"`, `"1"`, `"null"`, leading
+  spaces, `#`, `- `) are quoted, and multi-line strings use literal blocks, so
+  a marshal then unmarshal round trip gives back the same value.
+- **Errors:** `Unmarshal_Error{kind, line, column, message}` with kinds
+  `Parse_Error`, `Io_Error`, `Invalid_Target`, `Type_Mismatch`,
+  `Integer_Overflow`, `Unknown_Field`, `Unsupported_Type`, `Out_Of_Memory`;
+  `Marshal_Error` is `Unsupported_Type`, `Invalid_Key`, or `Out_Of_Memory`.
+- Pass an arena allocator to `unmarshal` so every decoded string, slice, and
+  map is freed in one call. Tests live in `mar_marshal_test.odin`.
+
 ## Format-preserving scalar editing
 
 ```odin

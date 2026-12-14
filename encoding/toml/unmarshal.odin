@@ -9,14 +9,45 @@ import "core:os"
 import "core:reflect"
 import "core:strconv"
 import "core:strings"
+import "onaz:encoding/codec"
+
+// Custom_Unmarshaler decodes node into dst using alloc for any allocations.
+Custom_Unmarshaler :: #type proc(node: ^Node, dst: any, alloc: runtime.Allocator) -> Unmarshal_Error
+
+// Custom_Unmarshal_Entry pairs a typeid with a custom TOML unmarshaler callback.
+Custom_Unmarshal_Entry :: struct {
+	id: typeid,
+	fn: Custom_Unmarshaler,
+}
+
+// Unmarshal_Options configures TOML struct unmarshaling.
+Unmarshal_Options :: struct {
+	disallow_unknown_fields: bool,
+	max_depth:               u32,
+	custom_unmarshalers:     []Custom_Unmarshal_Entry,
+}
+
+UNMARSHAL_DEFAULT :: Unmarshal_Options{}
+
+// Unmarshal_Error_Kind classifies unmarshaling failures.
+Unmarshal_Error_Kind :: codec.Unmarshal_Error_Kind
+
+// Unmarshal_Error describes a TOML unmarshaling failure with inline failing path.
+Unmarshal_Error :: codec.Unmarshal_Error
+
+// unmarshal_error_path returns the formatted field path (e.g. "mirrors[3].port").
+@(require_results)
+unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string {
+	return codec.unmarshal_error_path(err)
+}
 
 @(private)
 Unmarshal_Ctx :: struct {
 	opts:    Unmarshal_Options,
 	alloc:   runtime.Allocator,
 	doc_src: string,
-	cache:   Field_Cache,
-	path:    Path_Stack,
+	cache:   codec.Field_Cache,
+	path:    codec.Path_Stack,
 }
 
 @(private, require_results)
@@ -26,19 +57,21 @@ make_err :: proc(u: ^Unmarshal_Ctx, node: ^Node, kind: Unmarshal_Error_Kind, msg
 		if node != nil && len(u.doc_src) > 0 {
 			err.line, err.column = compute_line_col(u.doc_src, int(node.src_off))
 		}
-		format_error_path(&u.path, &err, extra_key)
+		codec.format_error_path(&u.path, &err, extra_key)
 	}
 	return err
 }
 
 @(private, require_results)
 find_custom_unmarshaler :: proc(u: ^Unmarshal_Ctx, id: typeid) -> (Custom_Unmarshaler, bool) {
-	for entry in u.opts.custom_unmarshalers {
-		if entry.id == id && entry.fn != nil {
-			return entry.fn, true
-		}
+	if len(u.opts.custom_unmarshalers) == 0 {
+		return nil, false
 	}
-	return nil, false
+	idx, ok := codec.find_hook_index(u.opts.custom_unmarshalers, id)
+	if !ok {
+		return nil, false
+	}
+	return u.opts.custom_unmarshalers[idx].fn, true
 }
 
 @(private, require_results)
@@ -71,21 +104,21 @@ unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtim
 		if is_enum {
 			ev, ek := resolve_enum_node(item, eti)
 			if ek != .None {
-				path_push_index(&u.path, i)
-				defer path_pop(&u.path)
+				codec.path_push_index(&u.path, i)
+				defer codec.path_pop(&u.path)
 				return make_err(u, item, ek, "invalid enum member in bit_set")
 			}
 			v = ev
 		} else if item.kind == .Integer {
 			v = item.i
 		} else {
-			path_push_index(&u.path, i)
-			defer path_pop(&u.path)
+			codec.path_push_index(&u.path, i)
+			defer codec.path_pop(&u.path)
 			return make_err(u, item, .Type_Mismatch, "expected integer or enum string in bit_set")
 		}
 		if v < bti.lower || v > bti.upper {
-			path_push_index(&u.path, i)
-			defer path_pop(&u.path)
+			codec.path_push_index(&u.path, i)
+			defer codec.path_pop(&u.path)
 			return make_err(u, item, .Integer_Overflow, "bit_set element out of range")
 		}
 		bits |= u128(1) << u128(v - bti.lower)
@@ -109,7 +142,7 @@ unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtim
 }
 
 @(private, require_results)
-find_unknown_table_key :: proc(node: ^Node, fields: []Struct_Field_Meta) -> string {
+find_unknown_table_key :: proc(node: ^Node, fields: []codec.Struct_Field_Meta) -> string {
 	for i in 0 ..< node.table_len {
 		k := node.entries[i].key
 		known := false
@@ -131,7 +164,7 @@ unmarshal_struct :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_
 	if node.kind != .Table {
 		return make_err(u, node, .Type_Mismatch, "expected TOML table for struct")
 	}
-	fields := field_cache_get(&u.cache, dst.id, "toml")
+	fields := codec.field_cache_get(&u.cache, dst.id, "toml")
 	matched := 0
 	for f in fields {
 		e, _ := dom_table_probe_slot(node, f.hash, f.name)
@@ -139,10 +172,10 @@ unmarshal_struct :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_
 			continue
 		}
 		matched += 1
-		path_push_key(&u.path, f.name)
+		codec.path_push_key(&u.path, f.name)
 		ft_ptr := rawptr(uintptr(dst.data) + f.offset)
 		err := unmarshal_node(u, e.value, any{ft_ptr, f.ti.id})
-		path_pop(&u.path)
+		codec.path_pop(&u.path)
 		if err.kind != .None {
 			return err
 		}
@@ -202,10 +235,10 @@ unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtim
 	}
 
 	for i in 0 ..< count {
-		path_push_index(&u.path, i)
+		codec.path_push_index(&u.path, i)
 		ep := rawptr(uintptr(base_ptr) + uintptr(i * elem.size))
 		err := unmarshal_node(u, node.items[i], any{ep, elem.id})
-		path_pop(&u.path)
+		codec.path_pop(&u.path)
 		if err.kind != .None {
 			return err
 		}
@@ -227,7 +260,7 @@ parse_int_map_key :: proc(
 		if !ok {
 			return make_err(u, val_node, .Type_Mismatch, "invalid signed integer map key", kstr)
 		}
-		if ik := write_int_checked(dst_buf, iti, size, iv, 0, false); ik != .None {
+		if ik := codec.write_int_checked(dst_buf, iti, size, iv, 0, false); ik != .None {
 			return make_err(u, val_node, ik, "integer map key out of range", kstr)
 		}
 		return {}
@@ -236,7 +269,7 @@ parse_int_map_key :: proc(
 	if !ok {
 		return make_err(u, val_node, .Type_Mismatch, "invalid unsigned integer map key", kstr)
 	}
-	if ik := write_int_checked(dst_buf, iti, size, 0, uv, true); ik != .None {
+	if ik := codec.write_int_checked(dst_buf, iti, size, 0, uv, true); ik != .None {
 		return make_err(u, val_node, ik, "unsigned integer map key out of range", kstr)
 	}
 	return {}
@@ -277,9 +310,9 @@ unmarshal_map_entry :: proc(
 	}
 
 	mem.zero(elem_ptr, tmi.value.size)
-	path_push_key(&u.path, key_str)
+	codec.path_push_key(&u.path, key_str)
 	err := unmarshal_node(u, val_node, any{elem_ptr, tmi.value.id})
-	path_pop(&u.path)
+	codec.path_pop(&u.path)
 	if err.kind != .None {
 		if !is_int_key {
 			delete(key_clone, u.alloc)
@@ -419,7 +452,7 @@ score_union_variant :: proc(u: ^Unmarshal_Ctx, node: ^Node, var_ti: ^runtime.Typ
 		return -1
 	case .Table:
 		if _, ok := base.variant.(^runtime.Type_Info_Struct); ok {
-			fields := field_cache_get(&u.cache, var_ti.id, "toml")
+			fields := codec.field_cache_get(&u.cache, var_ti.id, "toml")
 			hits := 0
 			for f in fields {
 				if e, _ := dom_table_probe_slot(node, f.hash, f.name); e != nil {
@@ -499,7 +532,7 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 		if node.kind != .Integer {
 			return make_err(u, node, .Type_Mismatch, "expected TOML integer")
 		}
-		if ik := write_int_checked(dst.data, v, ti.size, node.i, 0, false); ik != .None {
+		if ik := codec.write_int_checked(dst.data, v, ti.size, node.i, 0, false); ik != .None {
 			return make_err(u, node, ik, "integer value out of target range")
 		}
 		return {}
@@ -533,7 +566,7 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 		if !bok {
 			return make_err(u, node, .Unsupported_Type, "unsupported enum backing type")
 		}
-		if ik := write_int_checked(dst.data, biti, bti.size, ev, 0, false); ik != .None {
+		if ik := codec.write_int_checked(dst.data, biti, bti.size, ev, 0, false); ik != .None {
 			return make_err(u, node, ik, "enum value out of range")
 		}
 		return {}
@@ -553,7 +586,7 @@ unmarshal_node :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_Er
 				err.line, err.column = compute_line_col(u.doc_src, int(node.src_off))
 			}
 			if err.path_len == 0 {
-				format_error_path(&u.path, &err)
+				codec.format_error_path(&u.path, &err)
 			}
 		}
 		return err
@@ -606,8 +639,8 @@ unmarshal_any :: proc(data: string, dst: any, opts := UNMARSHAL_DEFAULT, allocat
 		return Unmarshal_Error{kind = .Parse_Error, message = "missing TOML document root"}
 	}
 	ctx := Unmarshal_Ctx{opts = opts, alloc = allocator, doc_src = doc.src}
-	field_cache_init(&ctx.cache, allocator)
-	defer field_cache_destroy(&ctx.cache)
+	codec.field_cache_init(&ctx.cache, allocator)
+	defer codec.field_cache_destroy(&ctx.cache)
 	return unmarshal_node(&ctx, root, dst)
 }
 
