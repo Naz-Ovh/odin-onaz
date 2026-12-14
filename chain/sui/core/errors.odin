@@ -52,7 +52,7 @@ Error :: enum {
 	Bip39_Invalid_Checksum,
 	Bip39_Random_Failed,
 	Bip39_Out_Of_Memory,
-	Bip39_Non_ASCII,
+	Bip39_Invalid_UTF8,
 	Bip39_Invalid_Whitespace,
 	Bip39_Invalid_Index,
 	Bip39_Input_Too_Long,
@@ -99,7 +99,7 @@ map_bip39_error :: proc(err: bip39.Error) -> Error {
 	case .Invalid_Checksum: return .Bip39_Invalid_Checksum
 	case .Random_Failed: return .Bip39_Random_Failed
 	case .Out_Of_Memory: return .Bip39_Out_Of_Memory
-	case .Non_ASCII: return .Bip39_Non_ASCII
+	case .Invalid_UTF8: return .Bip39_Invalid_UTF8
 	case .Invalid_Whitespace: return .Bip39_Invalid_Whitespace
 	case .Invalid_Index: return .Bip39_Invalid_Index
 	case .Input_Too_Long: return .Bip39_Input_Too_Long

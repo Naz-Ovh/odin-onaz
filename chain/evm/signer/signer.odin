@@ -40,7 +40,7 @@ Error :: enum {
 	Bip39_Invalid_Checksum,
 	Bip39_Random_Failed,
 	Bip39_Out_Of_Memory,
-	Bip39_Non_ASCII,
+	Bip39_Invalid_UTF8,
 	Bip39_Invalid_Whitespace,
 	Bip39_Invalid_Index,
 	Bip39_Input_Too_Long,
