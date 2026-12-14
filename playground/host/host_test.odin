@@ -239,3 +239,37 @@ test_translate_ime_events :: proc(t: ^testing.T) {
 	// sync_ime_area on a zero host is a safe no-op.
 	sync_ime_area(&h, canvas.Rect{10, 10, 2, 12}, true)
 }
+
+@(test)
+test_translate_long_ime_commit_chunks :: proc(t: ^testing.T) {
+	h: Host
+	h.opened = true
+	h.allocator = context.allocator
+	win := plat.Window_Handle(0x0001_0001)
+	// 1500 ASCII bytes + a multibyte tail: exceeds one queue
+	// entry (HOST_TEXT_CAP) and must arrive whole in chunks.
+	long_text: [1600]byte
+	for i in 0..<1500 {
+		long_text[i] = byte('a' + i % 26)
+	}
+	copy(long_text[1500:], "éé")
+	text := string(long_text[:1504])
+	batch := []plat.Event{plat.Ime_Commit{window = win, text = text}}
+	testing.expect(t, process_batch(&h, batch), "long commit translates")
+	defer close(&h)
+	got: [1600]byte
+	gl := 0
+	chunks := 0
+	for {
+		ev, ok := queue_pop(&h)
+		if !ok {
+			break
+		}
+		com, is_com := ev.input.(ui.Ime_Commit)
+		testing.expect(t, is_com, "every chunk is an Ime_Commit")
+		gl += copy(got[gl:], com.bytes)
+		chunks += 1
+	}
+	testing.expect(t, chunks >= 3, "commit split into multiple chunks")
+	testing.expect(t, string(got[:gl]) == text, "chunks reassemble to the whole commit")
+}

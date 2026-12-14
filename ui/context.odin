@@ -381,6 +381,11 @@ Context :: struct {
 	ime_hi:     i32,
 	// Tree-view callback side pool binding (Config.tree_cbs).
 	tree_cbs: []Tree_Entry,
+	// Last painted combo popup panel union (combo_box.odin):
+	// frame_begin re-damages it so a closing/moving panel
+	// repaints cleanly; the popup pass refreshes it.
+	combo_panel_rect:  canvas.Rect,
+	combo_panel_valid: bool,
 }
 
 // committed_half returns the half dispatch and committed slices read.

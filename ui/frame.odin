@@ -53,6 +53,9 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	ctx.stage_high = 0
 	ctx.latched = nil
 	ctx.in_frame = true
+	if ctx.combo_panel_valid && rect_area(ctx.combo_panel_rect) {
+		add_damage(ctx, ctx.combo_panel_rect)
+	}
 	root := &ctx.nodes[0]
 	root.seen = ctx.frame_stamp
 	root.s_first = -1
@@ -267,6 +270,14 @@ commit_frame :: proc(ctx: ^Context) {
 		n.staged_new = false
 		n.prop_changed = false
 		n.ext_set = false
+	}
+	// Open combo panels live outside the field rect: damage
+	// their (possibly flipped/moved) areas at the new rect.
+	for i in 0..<len(ctx.nodes) {
+		n := &ctx.nodes[i]
+		if n.used && n.seen == stamp && n.kind == .Combo_Box && n.c_value && !n.c_disabled {
+			add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
+		}
 	}
 	for i in 1..<len(ctx.nodes) {
 		n := &ctx.nodes[i]

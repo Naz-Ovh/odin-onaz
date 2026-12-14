@@ -21,6 +21,7 @@ Uwid_State :: struct {
 	tree_kids:    [6]bool,
 	tree_exp:     [6]bool,
 	tree_checked: [6]bool,
+	tree_partial: [6]bool,
 	ch_expanded:  [2]bool,
 	ime_buf:      [128]u8,
 	ime_len:      int,
@@ -69,8 +70,9 @@ reset_uwid_specimens :: proc(s: ^State) {
 	s.uwid.tree_labels = {"Project", "src", "main.odin", "util.odin", "README.md", "Docs"}
 	s.uwid.tree_levels = {0, 1, 2, 2, 1, 0}
 	s.uwid.tree_kids = {true, true, false, false, false, true}
-	s.uwid.tree_exp = {true, false, false, false, false, false}
-	s.uwid.tree_checked = {false, true, true, false, false, false}
+	s.uwid.tree_exp = {true, true, false, false, false, false}
+	s.uwid.tree_checked = {false, true, false, false, false, true}
+	s.uwid.tree_partial = {true, false, false, true, false, false}
 	s.uwid.ch_expanded = {true, false}
 	s.uwid.ime_len = set_buf(s.uwid.ime_buf[:], "Hello")
 	s.ta_wrap_len = set_buf(s.ta_wrap_buf[:], "First line\nSecond line")
@@ -101,7 +103,8 @@ apply_uwid_pending :: proc(s: ^State, p: Pending) -> bool {
 	}
 	if u.has_check && u.tree_check_row >= 0 && u.tree_check_row < 6 {
 		if idx := uwid_tree_visible_index(s, u.tree_check_row); idx >= 0 {
-			s.uwid.tree_checked[idx] = u.tree_check_state != .Unchecked
+			s.uwid.tree_checked[idx] = !s.uwid.tree_checked[idx]
+			s.uwid.tree_partial[idx] = false
 			again = true
 		}
 	}
@@ -160,7 +163,7 @@ combo_choice_item :: proc(user: rawptr, row: int, buf: []u8) -> string {
 
 specimen_combo_box :: proc(s: ^State) {
 	res, _ := ui.combo_box(&s.ctx, "spec-combo", buf_string(s.uwid.combo_buf[:], s.uwid.combo_len), 5, nil, combo_choice_item, {
-		placeholder = "Type to filter", disabled = s.uwid.combo_disabled, grow = 1,
+		placeholder = "Type to filter", open = true, disabled = s.uwid.combo_disabled, grow = 1,
 	})
 	if res.changed {
 		s.pend.uwid.combo_set = true
@@ -179,13 +182,12 @@ specimen_combo_box :: proc(s: ^State) {
 			fb_add(s, "Combo accepted free text")
 		}
 	}
-	// Reserve room for the open dropdown so following rows
-	// do not paint over the panel.
-	reserve: i32 = 0
-	if res.open {
-		reserve = 4 * 24 + 8
+	// A widget directly below the field: the popup layer
+	// paints the open list over it (and hit-tests first).
+	if w_button(s, "spec-combo-below", "Below widget", {align = .Start}) {
+		fb_clear(s)
+		fb_add(s, "Below widget activated")
 	}
-	_ = ui.spacer(&s.ctx, "spec-combo-reserve", {size = reserve})
 }
 
 props_combo_box :: proc(s: ^State) {
@@ -233,19 +235,21 @@ uwid_tree_get :: proc(user: rawptr, row: int, buf: []u8) -> ui.Tree_Row {
 	check := ui.Check_State.Unchecked
 	if s.uwid.tree_checked[i] {
 		check = .Checked
+	} else if s.uwid.tree_partial[i] {
+		check = .Partial
 	}
 	return ui.Tree_Row{
 		label = s.uwid.tree_labels[i],
 		level = s.uwid.tree_levels[i],
 		has_children = s.uwid.tree_kids[i],
 		expanded = s.uwid.tree_exp[i],
-		checkable = i == 1 || i == 2 || i == 3,
+		checkable = false, // boxes come from Tree_Opts.checks
 		check = check,
 	}
 }
 
 specimen_tree_view :: proc(s: ^State) {
-	res, _ := ui.tree_view(&s.ctx, "spec-tree", uwid_tree_visible_count(s), s.uwid.tree_selected, rawptr(s), uwid_tree_get, {grow = 1, disabled = s.uwid.tree_disabled})
+	res, _ := ui.tree_view(&s.ctx, "spec-tree", uwid_tree_visible_count(s), s.uwid.tree_selected, rawptr(s), uwid_tree_get, {grow = 1, checks = true, disabled = s.uwid.tree_disabled})
 	if res.changed {
 		s.pend.uwid.tree_sel_set = true
 		s.pend.uwid.tree_sel = res.selected

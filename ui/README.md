@@ -724,13 +724,17 @@ a kind-scoped field).
   substring-filtered suggestions painted below the field.
   Typing opens, Down/Up move (wrapping), Enter accepts the
   highlight or free text, Escape closes; chevron and row
-  clicks toggle/accept. `Combo_Result{text, changed,
+  clicks toggle/accept. The list is a popup layer (painted
+  after all nodes, hit-tested first, flipping above the
+  field when the window has no room below); `opts.open`
+  seeds a new node's list open. `Combo_Result{text, changed,
   selected, accepted, accepted_index, open}`; role
   `combo box` with Expanded state.
 - `tree_view(ctx, id, row_count, selected, user, get_row,
   opts)` (tree_view.odin): virtualized visible rows over a
   caller-flattened model; `Tree_Row{label, level,
   has_children, expanded, checkable, check}` comes from a
+  (`opts.checks` shows a tri-state box on every row)
   `Tree_Row_Fn` in the caller-owned `Config.tree_cbs`
   side pool (like a11y overrides). Indent + chevron
   expand/collapse, optional tri-state check boxes (the

@@ -223,6 +223,40 @@ test_tree_a11y_items :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_tree_checks_enabled_every_row :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	m: Tree_Model
+	tree_model_init(&m)
+	// checks=true: even rows whose callback says checkable=false
+	// (Project, README, Docs) show a box; README is Unchecked.
+	frame :: proc(t: ^testing.T, r: ^Rig, m: ^Tree_Model) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "checks begin")
+		_ = column(&r.ctx, "root", {pad = 8})
+		res, _ := tree_view(&r.ctx, "tree", tree_visible_count(m), 0, rawptr(m), tree_get, {grow = 1, checks = true})
+		r.tree_res = res
+		_ = end(&r.ctx)
+		c, ferr := frame_end(&r.ctx)
+		testing.expect(t, c && ferr == nil, "checks commits")
+		_ = context_present_ack(&r.ctx, true)
+	}
+	frame(t, r, &m)
+	n := tree_node(r)
+	testing.expect(t, n.c_indet, "checks flag committed")
+	buf: [256]u8
+	// Visible row 2 under the collapsed model is README.md.
+	data := tree_row_of(&r.ctx, n, 2, buf[:])
+	testing.expect(t, !data.checkable, "callback row itself not checkable")
+	rrect := lt_row_rect(&r.ctx, n, 2)
+	// Leaf boxes sit after the (empty) chevron slot, aligned with siblings'.
+	data.checkable = true
+	box := tree_check_rect(&r.ctx, canvas.Rect{rrect.x + tree_indent_px(&r.ctx, n, data), rrect.y, rrect.w, rrect.h}, data)
+	testing.expect(t, box.x >= rrect.x + tree_indent_px(&r.ctx, n, data) + scale_px(&r.ctx, TREE_CHEV), "leaf box keeps the chevron slot")
+	part, state := tree_part_at(&r.ctx, n, 2, box.x + box.w / 2, box.y + box.h / 2, buf[:])
+	testing.expect(t, part == .Check && state == .Unchecked, "unchecked row box hit-tests as check")
+}
+
+@(test)
 test_collapsing_header_toggle :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)

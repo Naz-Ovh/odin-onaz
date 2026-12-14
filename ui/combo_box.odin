@@ -29,6 +29,7 @@ Combo_Box_Opts :: struct {
 	required:    bool,
 	placeholder: string,
 	max_visible: i32, // <= 0 means 6
+	open:        bool, // seeds a NEW node's list open (ignored after)
 	disabled:    bool,
 	hidden:      bool,
 	name:        string,
@@ -139,16 +140,41 @@ combo_row_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	return h
 }
 
-// combo_dropdown_rect is the painted panel below the field
-// for shown rows (device px).
+// combo_dropdown_rect is the painted panel for shown rows
+// (device px): below the field, flipping above it when the
+// window has no room below (clamped inside the window).
 combo_dropdown_rect :: proc(ctx: ^Context, n: ^Node, shown: i32) -> canvas.Rect {
 	if shown <= 0 || n.c_rect.w <= 0 {
 		return {}
 	}
 	rh := combo_row_h(ctx, n)
 	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
-	y := sat_add(sat_add(n.c_rect.y, n.c_rect.h), scale_px(ctx, 2))
-	return {n.c_rect.x, y, n.c_rect.w, h}
+	gap := scale_px(ctx, 2)
+	below_y := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
+	win_h := ctx.dmg_h
+	if win_h > 0 && sat_add(below_y, h) > win_h {
+		above_y := sat_i32(i64(n.c_rect.y) - i64(h) - i64(gap))
+		if above_y >= 0 {
+			return {n.c_rect.x, above_y, n.c_rect.w, h}
+		}
+		return {n.c_rect.x, max(0, sat_i32(i64(win_h) - i64(h))), n.c_rect.w, h}
+	}
+	return {n.c_rect.x, below_y, n.c_rect.w, h}
+}
+
+// combo_damage_panels damages both possible panel sides (used
+// on open/close transitions, before the flip side is known
+// to the next layout).
+combo_damage_panels :: proc(ctx: ^Context, n: ^Node) {
+	shown := combo_max_visible(n)
+	rh := combo_row_h(ctx, n)
+	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
+	gap := scale_px(ctx, 2)
+	below := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
+	above := sat_i32(i64(n.c_rect.y) - i64(h) - i64(gap))
+	add_damage(ctx, {n.c_rect.x, below, n.c_rect.w, h})
+	add_damage(ctx, {n.c_rect.x, above, n.c_rect.w, h})
+	add_damage(ctx, n.c_rect)
 }
 
 // combo_shown_count caps the filtered count at max_visible.
@@ -188,10 +214,7 @@ combo_open_set :: proc(ctx: ^Context, n: ^Node, open: bool) {
 	if !open {
 		n.c_active = -1
 	}
-	add_damage(ctx, n.c_rect)
-	if open {
-		add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
-	}
+	combo_damage_panels(ctx, n)
 }
 
 // combo_after_text_edit opens the list after typed input and
@@ -418,6 +441,9 @@ combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, use
 		res.accepted_index = int(n.pending_tab)
 	}
 	open := n.c_value && !opts.disabled && !opts.hidden
+	if n.staged_new && opts.open && !opts.disabled {
+		open = true
+	}
 	if n.pending_text && !accepted_wins && !n.staged_new {
 		// Typing (re)opens; highlight was reset at dispatch.
 		open = true

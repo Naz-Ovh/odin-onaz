@@ -161,6 +161,10 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 		// Focus outline paints last, over every sibling, so its
 		// outer row cannot be overpainted by the next widget.
 		paint_focus_outline(ctx)
+		// Combo popup layer (U11 R2): open dropdowns paint
+		// after every node, over later siblings, clipped to
+		// the current damage rect (window-clipped panel).
+		paint_combo_popups(ctx)
 		if perr != nil {
 			record_failed(ctx, r)
 			if first == nil {

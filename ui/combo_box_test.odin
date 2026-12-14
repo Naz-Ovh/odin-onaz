@@ -165,3 +165,74 @@ test_combo_a11y_expanded_state :: proc(t: ^testing.T) {
 	e = num_a11y_find(&r.ctx, "c")
 	testing.expect(t, .Expanded in e.states, "expanded state after invoke")
 }
+
+@(test)
+test_combo_popup_layer_over_sibling :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	value := "ban"
+	frame :: proc(t: ^testing.T, r: ^Rig, v: string) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "popup begin")
+		_ = column(&r.ctx, "root", {pad = 8})
+		res, _ := combo_box(&r.ctx, "c", v, 4, rawptr(&combo_items), combo_item, {grow = 1})
+		r.combo_res = res
+		_, _ = button(&r.ctx, "below", "Below widget")
+		_ = end(&r.ctx)
+		c, ferr := frame_end(&r.ctx)
+		testing.expect(t, c && ferr == nil, "popup commits")
+		_ = context_present_ack(&r.ctx, true)
+	}
+	frame(t, r, value)
+	combo_focus(t, r)
+	testing.expect(t, combo_t_key(t, r, .Down), "down opens")
+	frame(t, r, value)
+	n := combo_node(r)
+	testing.expect(t, n.c_value, "list open")
+	panel := combo_dropdown_rect(&r.ctx, n, 1)
+	below := &r.ctx.nodes[find_id(&r.ctx, "below")]
+	testing.expect(t, panel.y < below.c_rect.y + below.c_rect.h && panel.y + panel.h > below.c_rect.y, "panel overlaps the widget below")
+	// The highlighted row paints as the top layer: accent
+	// fill at the panel's left edge, over the button beneath.
+	px := px_at(r, panel.x + 2, panel.y + combo_row_h(&r.ctx, n) / 2)
+	testing.expect(t, px == u32(r.theme.accent), "popup row paints over sibling")
+	// Clicking the row accepts through the popup layer and
+	// never reaches the button below.
+	rx := panel.x + panel.w / 2
+	ry := panel.y + combo_row_h(&r.ctx, n) / 2
+	click(t, r, rx, ry)
+	testing.expect(t, !below.pending_act, "button below not activated through panel")
+	frame(t, r, value)
+	testing.expect(t, r.combo_res.accepted && r.combo_res.accepted_index == 2, "popup row click accepts Banana")
+	testing.expect(t, committed_text(&r.ctx, combo_node(r)) == "Banana", "popup accept commits text")
+}
+
+@(test)
+test_combo_popup_flips_above :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	frame :: proc(t: ^testing.T, r: ^Rig) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "flip begin")
+		_ = column(&r.ctx, "root", {pad = 8})
+		_ = spacer(&r.ctx, "push", {size = 150})
+		_, _ = combo_box(&r.ctx, "c", "ap", 4, rawptr(&combo_items), combo_item, {grow = 1, open = true})
+		_ = end(&r.ctx)
+		c, ferr := frame_end(&r.ctx)
+		testing.expect(t, c && ferr == nil, "flip commits")
+		_ = context_present_ack(&r.ctx, true)
+	}
+	frame(t, r)
+	n := combo_node(r)
+	testing.expect(t, n.c_value, "seeded open")
+	cx, cy := center_of(n.c_rect)
+	click(t, r, cx, cy)
+	testing.expect(t, combo_t_key(t, r, .Down), "down highlights first row")
+	frame(t, r)
+	n = combo_node(r)
+	panel := combo_dropdown_rect(&r.ctx, n, 3) // "ap" matches 3 of 4 items
+	testing.expect(t, panel.y + panel.h <= n.c_rect.y + 2, "panel flips above the field near the bottom")
+	testing.expect(t, panel.y >= 0, "panel inside the window")
+	hlr := n.c_active
+	hy := sat_add(sat_add(panel.y, max(1, scale_px(&r.ctx, 1))), sat_i32(i64(hlr) * i64(combo_row_h(&r.ctx, n)))) + combo_row_h(&r.ctx, n) / 2
+	px := px_at(r, panel.x + 2, hy)
+	testing.expect(t, px == u32(r.theme.accent), "flipped panel paints highlighted row")
+}

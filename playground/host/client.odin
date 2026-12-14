@@ -67,19 +67,55 @@ queue_push_ime_preedit :: proc(h: ^Host, text: string, cursor_begin: i32, cursor
 	return true
 }
 
+// queue_push_ime_commit forwards a commit whole: text
+// longer than one queue entry is split into sequential
+// Ime_Commit chunks (the core inserts each at the moving
+// caret, so the reassembled text lands intact). A commit
+// that needs more entries than the queue holds returns
+// false after queueing what fit.
 @(private, require_results)
 queue_push_ime_commit :: proc(h: ^Host, text: string) -> bool {
-	if h.queue_count >= HOST_QUEUE_CAP {
-		return false
+	if len(text) == 0 {
+		if h.queue_count >= HOST_QUEUE_CAP {
+			return false
+		}
+		idx := (h.queue_head + h.queue_count) % HOST_QUEUE_CAP
+		entry := &h.queue[idx]
+		entry.text_len = 0
+		entry.ev = Event{kind = .Input, input = ui.Ime_Commit{bytes = entry.text[:0]}}
+		h.queue_count += 1
+		return true
 	}
-	idx := (h.queue_head + h.queue_count) % HOST_QUEUE_CAP
-	entry := &h.queue[idx]
-	n := min(len(text), HOST_TEXT_CAP)
-	copy(entry.text[:], transmute([]byte)text[:n])
-	entry.text_len = n
-	entry.ev = Event{kind = .Input, input = ui.Ime_Commit{bytes = entry.text[:n]}}
-	h.queue_count += 1
-	return true
+	ok := true
+	for off := 0; off < len(text); {
+		if h.queue_count >= HOST_QUEUE_CAP {
+			return false
+		}
+		n := min(len(text) - off, HOST_TEXT_CAP)
+		// Never split a rune across chunks.
+		for n > 0 && off + n < len(text) && !utf8_boundary(text, off + n) {
+			n -= 1
+		}
+		if n <= 0 {
+			n = min(len(text) - off, HOST_TEXT_CAP)
+		}
+		idx := (h.queue_head + h.queue_count) % HOST_QUEUE_CAP
+		entry := &h.queue[idx]
+		copy(entry.text[:], transmute([]byte)text[off:off + n])
+		entry.text_len = n
+		entry.ev = Event{kind = .Input, input = ui.Ime_Commit{bytes = entry.text[:n]}}
+		h.queue_count += 1
+		off += n
+	}
+	return ok
+}
+
+// utf8_boundary reports whether off is a rune boundary.
+utf8_boundary :: proc(s: string, off: int) -> bool {
+	if off <= 0 || off >= len(s) {
+		return true
+	}
+	return s[off] < 0x80 || s[off] >= 0xc0
 }
 
 @(private, require_results)

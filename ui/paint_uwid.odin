@@ -117,14 +117,50 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 		if n.c_disabled {
 			ccol = ctx.theme.disabled
 		}
-		lt_paint_chevron(c, chev, .Down if n.c_value else .Right, ccol)
+		lt_paint_chevron(c, chev, .Up if n.c_value else .Down, ccol)
 	}
-	if n.c_value && !n.c_disabled {
-		if e := paint_combo_dropdown(ctx, n, style); e != nil && err == nil {
-			err = e
+	// The dropdown is NOT painted here: paint_combo_popups
+	// runs after all nodes (top layer pass in paint_frame).
+	return err
+}
+
+// paint_combo_popups is the deferred popup-layer pass: every
+// open combo's panel paints over all base widgets (clipped
+// by the current damage clip), and the painted union rect
+// is remembered so frame_begin can re-damage it (closing or
+// moving panels repaint cleanly).
+paint_combo_popups :: proc(ctx: ^Context) {
+	union_rect: canvas.Rect
+	any_open := false
+	for idx in 1..<len(ctx.nodes) {
+		n := &ctx.nodes[idx]
+		if !n.used || n.staged_new || n.kind != .Combo_Box || !n.c_value || n.c_disabled || !n.c_visible {
+			continue
+		}
+		style := committed_style(ctx, n, false)
+		_ = paint_combo_dropdown(ctx, n, style)
+		panel := combo_dropdown_rect(ctx, n, combo_max_visible(n))
+		if !any_open {
+			union_rect = panel
+			any_open = true
+		} else {
+			union_rect = rect_union(union_rect, panel)
 		}
 	}
-	return err
+	if any_open {
+		ctx.combo_panel_rect = union_rect
+		ctx.combo_panel_valid = true
+	} else {
+		ctx.combo_panel_valid = false
+	}
+}
+
+rect_union :: proc(a: canvas.Rect, b: canvas.Rect) -> canvas.Rect {
+	x0 := min(a.x, b.x)
+	y0 := min(a.y, b.y)
+	x1 := max(sat_add(a.x, a.w), sat_add(b.x, b.w))
+	y1 := max(sat_add(a.y, a.h), sat_add(b.y, b.h))
+	return {x0, y0, sat_i32(i64(x1) - i64(x0)), sat_i32(i64(y1) - i64(y0))}
 }
 
 text_w_or :: proc(ctx: ^Context, s: string, style: Text_Style) -> i32 {
@@ -198,6 +234,7 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 	buf: [256]u8
 	for row in first..<last {
 		data := tree_row_of(ctx, n, row, buf[:])
+		data.checkable = data.checkable || n.c_indet
 		rrect := lt_row_rect(ctx, n, row)
 		if !rect_area(rect_inter(rrect, rect)) {
 			continue

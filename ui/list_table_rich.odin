@@ -34,6 +34,7 @@ Chevron_State :: enum {
 	None,
 	Right,
 	Down,
+	Up,
 }
 
 // Cell_Click_Part says which part of a clicked body cell the

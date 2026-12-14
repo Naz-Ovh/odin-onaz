@@ -45,6 +45,7 @@ Tree_Opts :: struct {
 	a11y_name: string,
 	a11y_description: string,
 	row_height: i32,
+	checks:     bool, // show a tri-state box on every row
 	disabled:   bool,
 	hidden:     bool,
 	name:       string,
@@ -130,6 +131,7 @@ a11y_walk_tree_rows :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_ent
 	buf: [256]u8
 	for row in first..<last {
 		data := tree_row_of(ctx, n, row, buf[:])
+		data.checkable = data.checkable || n.c_indet
 		re := A11y_Node{
 			id = a11y_synthetic_id(parent, a11y_lt_row_sub(row)),
 			parent = parent,
@@ -205,7 +207,7 @@ tree_chev_rect :: proc(ctx: ^Context, row_rect: canvas.Rect, row: Tree_Row) -> c
 	return {x, sat_add(row_rect.y, max(0, (row_rect.h-sz)/2)), sz, sz}
 }
 
-// tree_check_rect is the check box rect (after the chevron).
+// tree_check_rect is the check box rect (after the chevron slot).
 tree_check_rect :: proc(ctx: ^Context, row_rect: canvas.Rect, row: Tree_Row) -> canvas.Rect {
 	if !row.checkable {
 		return {}
@@ -214,10 +216,8 @@ tree_check_rect :: proc(ctx: ^Context, row_rect: canvas.Rect, row: Tree_Row) -> 
 	if max_sz := row_rect.h - scale_px(ctx, 4); sz > max_sz {
 		sz = max(0, max_sz)
 	}
-	x := row_rect.x
-	if row.has_children {
-		x = sat_add(x, sat_add(scale_px(ctx, TREE_CHEV), scale_px(ctx, TREE_GAP)))
-	}
+	// Leaves keep the chevron slot too, so sibling boxes line up.
+	x := sat_add(row_rect.x, sat_add(scale_px(ctx, TREE_CHEV), scale_px(ctx, TREE_GAP)))
 	if sz <= 0 {
 		return {}
 	}
@@ -246,6 +246,7 @@ tree_text_x :: proc(ctx: ^Context, row_rect: canvas.Rect, n: ^Node, row: Tree_Ro
 // tree_row_rect commits to lt_row_rect geometry (shared).
 tree_part_at :: proc(ctx: ^Context, n: ^Node, row: i32, x: i32, y: i32, buf: []u8) -> (Tree_Part, Check_State) {
 	data := tree_row_of(ctx, n, row, buf)
+	data.checkable = data.checkable || n.c_indet
 	rrect := lt_row_rect(ctx, n, row)
 	shifted := canvas.Rect{sat_add(rrect.x, tree_indent_px(ctx, n, data)), rrect.y, rrect.w, rrect.h}
 	if data.has_children {
@@ -452,6 +453,10 @@ tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user
 		n.prop_changed = true
 	}
 	n.s_img_w = opts.sel_marker_w
+	if opts.checks != n.c_indet {
+		n.prop_changed = true
+	}
+	n.s_indet = opts.checks
 	passed := lt_clamp_sel(selected, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)

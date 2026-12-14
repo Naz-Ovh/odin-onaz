@@ -72,6 +72,8 @@ lt_paint_chevron :: proc(c: ^canvas.Canvas, rect: canvas.Rect, st: Chevron_State
 		pts = {{x0 + 0.35 * w, y0 + 0.25 * h}, {x0 + 0.65 * w, y0 + 0.5 * h}, {x0 + 0.35 * w, y0 + 0.75 * h}}
 	case .Down:
 		pts = {{x0 + 0.25 * w, y0 + 0.35 * h}, {x0 + 0.5 * w, y0 + 0.65 * h}, {x0 + 0.75 * w, y0 + 0.35 * h}}
+	case .Up:
+		pts = {{x0 + 0.25 * w, y0 + 0.65 * h}, {x0 + 0.5 * w, y0 + 0.35 * h}, {x0 + 0.75 * w, y0 + 0.65 * h}}
 	case .None:
 	}
 	canvas.stroke_polyline(c, pts[:], 2, col)

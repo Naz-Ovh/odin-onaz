@@ -62,6 +62,19 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 // hit_test finds the deepest eligible committed node at a point;
 // later siblings win. Disabled/invisible nodes never hit.
 hit_test :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> i32 {
+	if idx == 0 {
+		// Popup layer first chance (U11 R2): an open combo
+		// panel wins over every base widget under it, so row
+		// clicks never fall through to siblings below.
+		for i := len(ctx.nodes) - 1; i >= 1; i -= 1 {
+			cn := &ctx.nodes[i]
+			if cn.used && !cn.staged_new && cn.kind == .Combo_Box && cn.c_value && !cn.c_disabled && cn.c_visible {
+				if combo_row_at(ctx, cn, x, y) >= 0 {
+					return i32(i)
+				}
+			}
+		}
+	}
 	n := &ctx.nodes[idx]
 	result: i32 = -1
 	if n.c_visible && n.kind == .Stack {
