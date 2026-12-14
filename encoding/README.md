@@ -12,6 +12,7 @@ General-purpose, dependency-free, platform-independent encoding and decoding pac
 | [rlp](rlp/) | Canonical Ethereum RLP encoder and strict zero-copy decoder (`onaz:encoding/rlp`). |
 | [base58](base58/) | Base58 and Base58Check (Bitcoin alphabet) with allocating and buffer-based APIs (`onaz:encoding/base58`). |
 | [bcs](bcs/) | Binary Canonical Serialization (Sui/Aptos): strict zero-copy encoder/decoder plus reflection marshal/unmarshal (`onaz:encoding/bcs`). |
+| [protobuf](protobuf/) | Proto3 wire-format codec without a compiler: strict zero-copy encoder/decoder plus `pb`-tag reflection marshal/unmarshal (`onaz:encoding/protobuf`). |
 
 Run the included CPU benchmark comparing `toml`, `yaml`, and `core:encoding/json` with:
 
