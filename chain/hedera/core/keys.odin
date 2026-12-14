@@ -9,8 +9,10 @@
 // compressed point, exactly as the Hedera SDKs require.
 //
 // DER forms are the fixed Hedera layouts named by the *_DER_*_PREFIX
-// constants in hedera_core.odin: they are parsed structurally (exact
-// length, exact prefix); ECDSA secret validity is enforced by
+// constants in hedera_core.odin: parses are exact (length, prefix).
+// Public keys are additionally validated (ECDSA compressed point
+// on-curve; Ed25519 canonical encoding and not small-order). ECDSA
+// private parses stay structural; scalar validity is enforced by
 // ecdsa_key_from_secret / ecdsa_public_key.
 //
 // ECDSA operations create and destroy a libsecp256k1 context per call
@@ -20,6 +22,7 @@
 // signers pay one context creation per operation.
 package hedera_core
 
+import "core:crypto"
 import "core:crypto/ed25519"
 import "core:crypto/legacy/keccak"
 import "core:mem"
@@ -391,11 +394,17 @@ ecdsa_key_from_hex :: proc(s: string) -> (Ecdsa_Key, Error) {
 @(require_results)
 key_to_hex :: proc(k: Key, allocator := context.allocator) -> (string, Error) {
 	secret: [32]u8
+	found := true
 	switch v in k {
 	case Ed25519_Key:
 		secret = v.secret
 	case Ecdsa_Key:
 		secret = v.secret
+	case:
+		found = false
+	}
+	if !found {
+		return "", .Invalid_Key
 	}
 	defer mem.zero_explicit(raw_data(&secret), size_of(secret))
 	digits := "0123456789abcdef"
@@ -417,8 +426,9 @@ ed25519_der_encode_private :: proc(key: Ed25519_Key) -> [ED25519_DER_PRIVATE_SIZ
 	out: [ED25519_DER_PRIVATE_SIZE]u8
 	prefix := ED25519_DER_PRIVATE_PREFIX
 	copy(out[:], prefix[:])
-	secret := key.secret
-	copy(out[size_of(prefix):], secret[:])
+	for i in 0 ..< 32 {
+		out[size_of(prefix) + i] = key.secret[i]
+	}
 	return out
 }
 
@@ -438,8 +448,9 @@ ecdsa_der_encode_private :: proc(key: Ecdsa_Key) -> [ECDSA_DER_PRIVATE_SIZE]u8 {
 	out: [ECDSA_DER_PRIVATE_SIZE]u8
 	prefix := ECDSA_DER_PRIVATE_PREFIX
 	copy(out[:], prefix[:])
-	secret := key.secret
-	copy(out[size_of(prefix):], secret[:])
+	for i in 0 ..< 32 {
+		out[size_of(prefix) + i] = key.secret[i]
+	}
 	return out
 }
 
@@ -480,7 +491,41 @@ ed25519_der_parse_private :: proc(der: []u8) -> (Ed25519_Key, Error) {
 	return key, .None
 }
 
-// ed25519_der_parse_public parses a 44-byte Ed25519 SPKI DER key.
+// The 8 canonical small-order Ed25519 encodings (points annihilated
+// by 8, including the identity). core:crypto/ed25519 tracks these
+// internally but exposes no query, so they are listed here.
+ED25519_SMALL_ORDER_ENCODINGS :: [8][32]u8{
+	{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+	{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80},
+	{0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+	{0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05},
+	{0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x85},
+	{0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0x7a},
+	{0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0xfa},
+	{0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f},
+}
+
+// ed25519_public_key_valid reports whether pub is a canonical,
+// on-curve, non-small-order Ed25519 encoding.
+@(private = "package", require_results)
+ed25519_public_key_valid :: proc(pub: Ed25519_Public_Key) -> bool {
+	pk: ed25519.Public_Key
+	defer ed25519.public_key_clear(&pk)
+	pub_local := pub
+	if !ed25519.public_key_set_bytes(&pk, pub_local[:]) {
+		return false
+	}
+	for cand in ED25519_SMALL_ORDER_ENCODINGS {
+		cand_local := cand
+		if crypto.compare_constant_time(pub_local[:], cand_local[:]) == 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// ed25519_der_parse_public parses a 44-byte Ed25519 SPKI DER key and
+// validates the encoding (canonical, on-curve, not small-order).
 @(require_results)
 ed25519_der_parse_public :: proc(der: []u8) -> (Ed25519_Public_Key, Error) {
 	prefix := ED25519_DER_PUBLIC_PREFIX
@@ -489,6 +534,9 @@ ed25519_der_parse_public :: proc(der: []u8) -> (Ed25519_Public_Key, Error) {
 	}
 	out: Ed25519_Public_Key
 	copy(out[:], der[size_of(prefix):])
+	if !ed25519_public_key_valid(out) {
+		return {}, .Invalid_Der
+	}
 	return out, .None
 }
 
@@ -506,7 +554,8 @@ ecdsa_der_parse_private :: proc(der: []u8) -> (Ecdsa_Key, Error) {
 	return key, .None
 }
 
-// ecdsa_der_parse_public parses a 47-byte ECDSA SPKI DER key.
+// ecdsa_der_parse_public parses a 47-byte ECDSA SPKI DER key and
+// validates the compressed point (0x02/0x03 prefix, on-curve).
 @(require_results)
 ecdsa_der_parse_public :: proc(der: []u8) -> (Ecdsa_Public_Key, Error) {
 	prefix := ECDSA_DER_PUBLIC_PREFIX
@@ -515,6 +564,17 @@ ecdsa_der_parse_public :: proc(der: []u8) -> (Ecdsa_Public_Key, Error) {
 	}
 	out: Ecdsa_Public_Key
 	copy(out[:], der[size_of(prefix):])
+	if out[0] != 0x02 && out[0] != 0x03 {
+		return {}, .Invalid_Der
+	}
+	ctx, cerr := secp256k1.context_create(false)
+	if cerr != .None {
+		return {}, .Crypto_Failed
+	}
+	defer secp256k1.context_destroy(&ctx)
+	if !secp256k1.public_key_verify(&ctx, out[:]) {
+		return {}, .Invalid_Der
+	}
 	return out, .None
 }
 
@@ -545,9 +605,11 @@ key_to_der :: proc(k: Key, allocator := context.allocator) -> ([]u8, Error) {
 	switch v in k {
 	case Ed25519_Key:
 		der := ed25519_der_encode_private(v)
+		defer mem.zero_explicit(raw_data(&der), size_of(der))
 		return dup_bytes(der[:], allocator)
 	case Ecdsa_Key:
 		der := ecdsa_der_encode_private(v)
+		defer mem.zero_explicit(raw_data(&der), size_of(der))
 		return dup_bytes(der[:], allocator)
 	}
 	return nil, .Invalid_Key
@@ -610,6 +672,7 @@ ed25519_key_from_mnemonic :: proc(mnemonic, passphrase: string, index: u32) -> (
 	if merr != .None {
 		return {}, .Derivation_Failed
 	}
+	defer slip10.key_wipe(&master)
 	current := master
 	steps := [5]u32 {
 		44 | slip10.HARDENED,

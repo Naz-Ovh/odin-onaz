@@ -237,6 +237,35 @@ test_sign_recoverable_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, err_id, Error.Invalid_Recovery_Id)
 	_, err_id2 := recover_xy(&ctx, hash, bogus)
 	testing.expect_value(t, err_id2, Error.Invalid_Recovery_Id)
+	// High-S malleation (r, n-s, recid^1): default recovery rejects it
+	// with .High_S; only the explicit allow_high_s form recovers.
+	n_bytes: [32]u8
+	fill_hex(t, n_bytes[:], CURVE_ORDER_HEX)
+	malleated := rs
+	borrow: i32 = 0
+	for i := 31; i >= 0; i -= 1 {
+		diff := i32(n_bytes[i]) - i32(rs.s[i]) - borrow
+		if diff < 0 {
+			diff += 256
+			borrow = 1
+		} else {
+			borrow = 0
+		}
+		malleated.s[i] = u8(diff)
+	}
+	malleated.recovery_id = rs.recovery_id ~ 1
+	_, err_high := recover_compressed(&ctx, hash, malleated)
+	testing.expect_value(t, err_high, Error.High_S)
+	_, err_high_xy := recover_xy(&ctx, hash, malleated)
+	testing.expect_value(t, err_high_xy, Error.High_S)
+	_, err_high_uncomp := recover_uncompressed(&ctx, hash, malleated)
+	testing.expect_value(t, err_high_uncomp, Error.High_S)
+	got_high, err_allow := recover_compressed_allow_high_s(&ctx, hash, malleated)
+	testing.expect_value(t, err_allow, Error.None)
+	testing.expect_value(t, got_high, expected_comp)
+	got_high_xy, err_allow_xy := recover_xy_allow_high_s(&ctx, hash, malleated)
+	testing.expect_value(t, err_allow_xy, Error.None)
+	testing.expect_value(t, got_high_xy, expected_xy)
 	wrong_hash := hash
 	wrong_hash[0] ~= 1
 	wrong_comp, err_w := recover_compressed(&ctx, wrong_hash, rs)

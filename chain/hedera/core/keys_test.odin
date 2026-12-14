@@ -185,6 +185,48 @@ test_ecdsa_der_roundtrip_and_bad :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_der_public_validation_and_nil_key :: proc(t: ^testing.T) {
+	// ECDSA DER public: wrong point prefix (0x04) and x >= p rejected.
+	ec_prefix := ECDSA_DER_PUBLIC_PREFIX
+	firsts := [2]u8{0x04, 0x02}
+	for first in firsts {
+		der: [ECDSA_DER_PUBLIC_SIZE]u8
+		copy(der[:], ec_prefix[:])
+		der[size_of(ec_prefix)] = first
+		for i in size_of(ec_prefix) + 1 ..< len(der) {
+			der[i] = 0xFF
+		}
+		_, perr := ecdsa_der_parse_public(der[:])
+		testing.expect_value(t, perr, .Invalid_Der)
+		_, gerr := public_key_from_der(der[:])
+		testing.expect_value(t, gerr, .Invalid_Der)
+	}
+	// Ed25519 DER public: small-order identity encoding rejected.
+	ed_prefix := ED25519_DER_PUBLIC_PREFIX
+	der_ed: [ED25519_DER_PUBLIC_SIZE]u8
+	copy(der_ed[:], ed_prefix[:])
+	der_ed[size_of(ed_prefix)] = 0x01 // rest zero: identity point
+	_, eperr := ed25519_der_parse_public(der_ed[:])
+	testing.expect_value(t, eperr, .Invalid_Der)
+	_, egerr := public_key_from_der(der_ed[:])
+	testing.expect_value(t, egerr, .Invalid_Der)
+
+	// Nil Key union: every fallible Key proc fails closed, none
+	// reports success on a forged all-zero secret.
+	nil_key: Key
+	hexstr, herr := key_to_hex(nil_key)
+	testing.expect_value(t, herr, .Invalid_Key)
+	testing.expect_value(t, hexstr, "")
+	msg := transmute([]u8)string("x")
+	_, serr := key_sign(nil_key, msg)
+	testing.expect_value(t, serr, .Invalid_Key)
+	_, kperr := key_public_key(nil_key)
+	testing.expect_value(t, kperr, .Invalid_Key)
+	_, kderr := key_to_der(nil_key)
+	testing.expect_value(t, kderr, .Invalid_Key)
+}
+
+@(test)
 test_mnemonic_standard_vector :: proc(t: ^testing.T) {
 	mnemonic := "inmate flip alley wear offer often piece magnet surge toddler submit right radio absent pear floor belt raven price stove replace reduce plate home"
 	key, err := ed25519_key_from_mnemonic(mnemonic, "", 0)

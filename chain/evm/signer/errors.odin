@@ -19,6 +19,7 @@ map_secp_error :: proc(err: secp.Error) -> Error {
 	case .Invalid_Public_Key: return .Secp_Invalid_Public_Key
 	case .Invalid_Tweak: return .Secp_Invalid_Tweak
 	case .Invalid_Signature: return .Secp_Invalid_Signature
+	case .High_S: return .Secp_High_S
 	case .Invalid_Recovery_Id: return .Secp_Invalid_Recovery_Id
 	case .Sign_Failed: return .Secp_Sign_Failed
 	case .Recover_Failed: return .Secp_Recover_Failed

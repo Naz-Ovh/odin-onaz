@@ -1,5 +1,7 @@
 package sui_core
 
+import "core:mem"
+
 // Bech32 (BIP-173, checksum constant 1) for Sui `suiprivkey1...` strings.
 // This is the classic Bech32 encoding used by @mysten/sui via @scure/base
 // `bech32`, not Bech32m. Kept package-private and allocation-explicit so the
@@ -169,7 +171,11 @@ bech32_decode :: proc(s: string, allocator := context.allocator) -> (Bech32_Deco
 		return {}, .Invalid_Bech32_Checksum
 	}
 	payload_words := data_len - 6
+	// out_buf (and words) hold decoded key material; wipe both on
+	// every exit path once conversion has consumed them.
+	defer mem.zero_explicit(raw_data(&words), size_of(words))
 	out_buf: [BECH32_MAX_LENGTH]u8
+	defer mem.zero_explicit(raw_data(&out_buf), size_of(out_buf))
 	n, conv_err := bech32_convert_5_to_8(words[:payload_words], out_buf[:])
 	if conv_err != .None {
 		return {}, conv_err

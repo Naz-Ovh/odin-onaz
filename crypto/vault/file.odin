@@ -1,9 +1,17 @@
 package vault
 
 import "core:crypto"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import types "onaz:chain/evm/types"
+
+// MAX_BLOB_FILE_BYTES caps load_file input. Vault blobs wrap key
+// material (tens of bytes; header+tag add 74), so 1 MiB is orders of
+// magnitude of headroom — the same cap keystore_parse puts on JSON
+// input — while keeping a hostile multi-GB file from OOMing the
+// loader before any header check can run.
+MAX_BLOB_FILE_BYTES :: 1 << 20
 
 // save_file writes a private temporary file beside path, syncs and renames it.
 // On POSIX the containing directory is also synced after the rename.
@@ -61,12 +69,33 @@ save_file :: proc(path: string, blob: []u8) -> Error {
 	return .None
 }
 
-// load_file reads a complete blob. The caller owns the returned allocation.
+// load_file reads a complete blob of at most MAX_BLOB_FILE_BYTES.
+// The caller owns the returned allocation.
 @(require_results)
 load_file :: proc(path: string, allocator := context.allocator) -> ([]u8, Error) {
+	f, open_err := os.open(path)
+	if open_err != nil {
+		return nil, .Io_Error
+	}
+	size, size_err := os.file_size(f)
+	close_err := os.close(f)
+	if size_err != nil || close_err != nil {
+		return nil, .Io_Error
+	}
+	if size < 0 || size > MAX_BLOB_FILE_BYTES {
+		return nil, .Invalid_Params
+	}
 	data, err := os.read_entire_file(path, allocator)
 	if err != nil {
 		return nil, .Io_Error
+	}
+	if len(data) > MAX_BLOB_FILE_BYTES {
+		// File grew between stat and read; refuse and wipe the copy.
+		if len(data) > 0 {
+			mem.zero_explicit(raw_data(data), len(data))
+		}
+		delete(data, allocator)
+		return nil, .Invalid_Params
 	}
 	return data, .None
 }

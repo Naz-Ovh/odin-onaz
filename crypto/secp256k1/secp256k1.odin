@@ -21,6 +21,7 @@ Error :: enum {
 	Invalid_Public_Key,
 	Invalid_Tweak,
 	Invalid_Signature,
+	High_S,
 	Invalid_Recovery_Id,
 	Sign_Failed,
 	Recover_Failed,
@@ -44,6 +45,25 @@ Recoverable_Signature :: struct {
 }
 
 GENERATE_ATTEMPTS :: 128
+
+// HALF_N is (n-1)/2 for the secp256k1 group order n; recovery rejects
+// s > HALF_N unless the caller explicitly allows a non-canonical
+// (high-S) signature via a recover_*_allow_high_s proc.
+HALF_N :: [32]u8{
+	0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x5d, 0x57, 0x6e, 0x73, 0x57, 0xa4, 0x50, 0x1d, 0xdf, 0xe9, 0x2f, 0x46, 0x68, 0x1b, 0x20, 0xa0,
+}
+
+@(private, require_results)
+is_high_s :: proc "contextless" (s: [32]u8) -> bool {
+	half := HALF_N
+	for i in 0 ..< 32 {
+		if s[i] != half[i] {
+			return s[i] > half[i]
+		}
+	}
+	return false
+}
 
 // Lifecycle
 
@@ -212,6 +232,7 @@ secret_key_tweak_add :: proc(ctx: ^Context, seckey: Secret_Key, tweak: [32]u8) -
 	}
 	key := seckey
 	tw := tweak
+	defer crypto.zero_explicit(&tw, size_of(tw))
 	out: Secret_Key
 	rc := onaz_secp256k1_seckey_tweak_add(ctx.handle, raw_data(key[:]), raw_data(tw[:]), raw_data(out[:]))
 	secret_key_zero(&key)
@@ -232,6 +253,7 @@ public_key_tweak_add :: proc(ctx: ^Context, pub: Public_Key_Compressed, tweak: [
 	}
 	input := pub
 	tw := tweak
+	defer crypto.zero_explicit(&tw, size_of(tw))
 	out: Public_Key_Compressed
 	rc := onaz_secp256k1_pubkey_tweak_add(ctx.handle, raw_data(input[:]), raw_data(tw[:]), raw_data(out[:]))
 	if rc != 1 {
@@ -298,9 +320,23 @@ sign_recoverable :: proc(ctx: ^Context, msg_hash: [32]u8, seckey: Secret_Key) ->
 	return rs, .None
 }
 
+// recover_* reject a non-canonical high-S signature (s > (n-1)/2)
+// with .High_S; the *_allow_high_s forms accept one explicitly for
+// callers that handle malleability themselves.
 @(require_results)
 recover_compressed :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_Compressed, Error) {
-	bytes, err := recover_bytes(ctx, msg_hash, sig, true)
+	bytes, err := recover_bytes(ctx, msg_hash, sig, true, false)
+	if err != .None {
+		return {}, err
+	}
+	out: Public_Key_Compressed
+	copy(out[:], bytes[:33])
+	return out, .None
+}
+
+@(require_results)
+recover_compressed_allow_high_s :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_Compressed, Error) {
+	bytes, err := recover_bytes(ctx, msg_hash, sig, true, true)
 	if err != .None {
 		return {}, err
 	}
@@ -311,7 +347,18 @@ recover_compressed :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Sig
 
 @(require_results)
 recover_uncompressed :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_Uncompressed, Error) {
-	bytes, err := recover_bytes(ctx, msg_hash, sig, false)
+	bytes, err := recover_bytes(ctx, msg_hash, sig, false, false)
+	if err != .None {
+		return {}, err
+	}
+	out: Public_Key_Uncompressed
+	copy(out[:], bytes[:])
+	return out, .None
+}
+
+@(require_results)
+recover_uncompressed_allow_high_s :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_Uncompressed, Error) {
+	bytes, err := recover_bytes(ctx, msg_hash, sig, false, true)
 	if err != .None {
 		return {}, err
 	}
@@ -322,7 +369,18 @@ recover_uncompressed :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_S
 
 @(require_results)
 recover_xy :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_XY, Error) {
-	bytes, err := recover_bytes(ctx, msg_hash, sig, false)
+	bytes, err := recover_bytes(ctx, msg_hash, sig, false, false)
+	if err != .None {
+		return {}, err
+	}
+	out: Public_Key_XY
+	copy(out[:], bytes[1:65])
+	return out, .None
+}
+
+@(require_results)
+recover_xy_allow_high_s :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature) -> (Public_Key_XY, Error) {
+	bytes, err := recover_bytes(ctx, msg_hash, sig, false, true)
 	if err != .None {
 		return {}, err
 	}
@@ -377,12 +435,15 @@ pubkey_create_bytes :: proc(ctx: ^Context, seckey: Secret_Key, compressed: bool)
 }
 
 @(private)
-recover_bytes :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature, compressed: bool) -> ([65]u8, Error) {
+recover_bytes :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Recoverable_Signature, compressed: bool, allow_high_s: bool) -> ([65]u8, Error) {
 	if !context_valid(ctx) {
 		return {}, .Context_Invalid
 	}
 	if sig.recovery_id > 3 {
 		return {}, .Invalid_Recovery_Id
+	}
+	if !allow_high_s && is_high_s(sig.s) {
+		return {}, .High_S
 	}
 	compact: Signature
 	r_part := sig.r

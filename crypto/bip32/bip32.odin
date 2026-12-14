@@ -74,8 +74,9 @@ secret_of :: proc "contextless" (key: Extended_Key) -> [32]u8 {
 	if !key.is_private {
 		return out
 	}
-	k := key
-	copy(out[:], k.key[1:33])
+	for i in 0 ..< 32 {
+		out[i] = key.key[1 + i]
+	}
 	return out
 }
 
@@ -220,8 +221,9 @@ derive_child :: proc(ctx: ^secp.Context, key: Extended_Key, index: u32) -> (Exte
 		if key.key[0] != 0 {
 			return {}, .Invalid_Key
 		}
-		k := key
-		copy(data[:33], k.key[:])
+		for i in 0 ..< 33 {
+			data[i] = key.key[i]
+		}
 	} else {
 		pub, perr := public_key_of(ctx, key)
 		if perr != .None {

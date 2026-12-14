@@ -93,7 +93,10 @@ Plus: `account_id_validate`, `account_id_equal`,
   them, never destroy them.
 - Key values are plain copies. Wipe every copy with `key_wipe` /
   `mem.zero_explicit` when done; procs here wipe their internal
-  secret copies on every path. ECDSA procs create and destroy a
+  secret copies on every path. Because `Key`/`Ed25519_Key`/
+  `Ecdsa_Key` are passed by value, callee frames also hold copies
+  that only the caller's wipe discipline (plus stack reuse) clears —
+  keep live copies few and wipe each one. ECDSA procs create and destroy a
   libsecp256k1 context per call (deterministic RFC 6979 signing,
   matching the Java SDK vector modulo low-S normalization, which
   libsecp256k1 applies and BouncyCastle does not; `r` is identical

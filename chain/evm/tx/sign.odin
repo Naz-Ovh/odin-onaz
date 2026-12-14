@@ -35,9 +35,9 @@ sign_hash :: proc(ctx: ^secp256k1.Context, hash: types.Hash, seckey: secp256k1.S
 }
 
 @(private, require_results)
-recover_address_from_hash :: proc(ctx: ^secp256k1.Context, hash: types.Hash, sig: types.Signature) -> (types.Address, Error) {
+recover_address_from_hash :: proc(ctx: ^secp256k1.Context, hash: types.Hash, sig: types.Signature, allow_high_s := false) -> (types.Address, Error) {
 	rs := recoverable_from_sig(sig)
-	xy, err := secp256k1.recover_xy(ctx, hash, rs)
+	xy, err := (secp256k1.recover_xy_allow_high_s if allow_high_s else secp256k1.recover_xy)(ctx, hash, rs)
 	if err != .None {
 		return {}, .Recover_Failed
 	}
@@ -82,7 +82,7 @@ signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, alloca
 	if herr != .None {
 		return {}, herr
 	}
-	return recover_address_from_hash(ctx, hash, stx.signature)
+	return recover_address_from_hash(ctx, hash, stx.signature, !enforce_low_s)
 }
 
 // authorization_signing_hash is keccak256(0x05 || rlp([chain_id,

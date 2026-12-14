@@ -12,21 +12,26 @@ import "core:mem"
 // (32) || key data (33). No checksum is included; to_string adds it.
 @(require_results)
 serialize :: proc(key: Extended_Key) -> [78]u8 {
-	k := key
 	out: [78]u8
 	version := VERSION_PUBLIC
-	if k.is_private {
+	if key.is_private {
 		version = VERSION_PRIVATE
 	}
 	copy(out[0:4], version[:])
-	out[4] = k.depth
-	copy(out[5:9], k.parent_fingerprint[:])
-	out[9] = u8(k.child_number >> 24)
-	out[10] = u8(k.child_number >> 16)
-	out[11] = u8(k.child_number >> 8)
-	out[12] = u8(k.child_number)
-	copy(out[13:45], k.chain_code[:])
-	copy(out[45:78], k.key[:])
+	out[4] = key.depth
+	for i in 0 ..< 4 {
+		out[5 + i] = key.parent_fingerprint[i]
+	}
+	out[9] = u8(key.child_number >> 24)
+	out[10] = u8(key.child_number >> 16)
+	out[11] = u8(key.child_number >> 8)
+	out[12] = u8(key.child_number)
+	for i in 0 ..< 32 {
+		out[13 + i] = key.chain_code[i]
+	}
+	for i in 0 ..< 33 {
+		out[45 + i] = key.key[i]
+	}
 	return out
 }
 
@@ -61,6 +66,7 @@ deserialize :: proc(ctx: ^secp.Context, data: [78]u8) -> (Extended_Key, Error) {
 		return {}, .Invalid_Serialization
 	}
 	key_data: [33]u8
+	defer mem.zero_explicit(raw_data(&key_data), size_of(key_data))
 	copy(key_data[:], payload[45:78])
 	if is_private {
 		if key_data[0] != 0x00 {

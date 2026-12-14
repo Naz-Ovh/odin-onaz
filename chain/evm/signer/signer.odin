@@ -30,6 +30,7 @@ Error :: enum {
 	Secp_Invalid_Public_Key,
 	Secp_Invalid_Tweak,
 	Secp_Invalid_Signature,
+	Secp_High_S,
 	Secp_Invalid_Recovery_Id,
 	Secp_Sign_Failed,
 	Secp_Recover_Failed,

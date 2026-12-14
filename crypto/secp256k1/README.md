@@ -144,7 +144,11 @@ safe: `context_destroy` is idempotent, every other operation reports
 - ECDSA: `sign` (RFC 6979 deterministic, low-S), `verify` (strict:
   high-S signatures are rejected), `sign_recoverable`,
   `recover_compressed` / `recover_uncompressed` / `recover_xy`
-  (`recovery_id >= 4` is `.Invalid_Recovery_Id`).
+  (`recovery_id >= 4` is `.Invalid_Recovery_Id`; a high-S signature is
+  `.High_S` — the explicit `recover_*_allow_high_s` forms accept one
+  for callers that handle malleability themselves). `Secret_Key` is
+  passed by value, so callee frames hold copies of the caller's key
+  that are wiped internally where practical, plus stack reuse.
 - ECDH: `ecdh` (upstream default SHA-256 hash of the compressed point).
 
 All fallible procedures are marked `@(require_results)` and return a

@@ -137,7 +137,10 @@ All fallible/allocating procs are `@(require_results)`. Returned slices,
 strings, and decoded transaction values own their allocations; free them
 with the matching destroy proc or `delete(..., allocator)`. Bech32 decoding
 allocates temporary buffers and wipes decoded secret payloads on all paths;
-keypair error paths leave zeroed keypairs.
+keypair error paths leave zeroed keypairs. Note `Keypair` is passed by
+value in the signing helpers, so callee frames hold copies cleared only
+by their internal wipes plus stack reuse — wipe the caller's copy with
+`keypair_wipe` when done.
 
 ## Files
 

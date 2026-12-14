@@ -67,7 +67,11 @@ Low level:
 All fallible or allocating procs are `@(require_results)`. Every
 intermediate secret (HMAC output, tweak inputs, parent secrets,
 serialized payload copies) is wiped with `mem.zero_explicit` on all
-exit paths; no secret is logged or included in an error.
+exit paths; no secret is logged or included in an error. Note
+`Extended_Key` is passed by value throughout, so callee frames hold
+copies of the caller's key material that only the caller's own
+`key_wipe` discipline (plus stack reuse) clears — keep the number of
+live copies small and wipe each one.
 
 ## Files
 

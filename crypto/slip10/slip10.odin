@@ -160,8 +160,9 @@ derive_child :: proc(key: Key, index: u32) -> (Key, Error) {
 	data: [37]u8
 	defer mem.zero_explicit(raw_data(&data), size_of(data))
 	data[0] = 0x00
-	k := key
-	copy(data[1:33], k.secret[:])
+	for i in 0 ..< 32 {
+		data[1 + i] = key.secret[i]
+	}
 	data[33] = u8(index >> 24)
 	data[34] = u8(index >> 16)
 	data[35] = u8(index >> 8)
@@ -170,6 +171,7 @@ derive_child :: proc(key: Key, index: u32) -> (Key, Error) {
 	i_bytes: [64]u8
 	defer mem.zero_explicit(raw_data(&i_bytes), size_of(i_bytes))
 	chain_code := key.chain_code
+	defer mem.zero_explicit(raw_data(&chain_code), size_of(chain_code))
 	hmac_sha512(chain_code[:], data[:], &i_bytes)
 	out: Key
 	copy(out.secret[:], i_bytes[:32])

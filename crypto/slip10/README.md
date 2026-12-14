@@ -74,7 +74,10 @@ Low level:
 All fallible procs are `@(require_results)`. Every intermediate secret
 (HMAC output, child-derivation data, parent keys between steps) is
 wiped with `mem.zero_explicit` on all exit paths; no secret is logged
-or included in an error.
+or included in an error. Note `Key` is passed by value throughout, so
+callee frames hold copies of the caller's key material that only the
+caller's own `key_wipe` discipline (plus stack reuse) clears — keep
+the number of live copies small and wipe each one.
 
 Shared with `crypto/bip32` by design, reimplemented rather than
 imported (the brief's reuse-nothing-by-copy rule): the path parser and
