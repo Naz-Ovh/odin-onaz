@@ -14,14 +14,10 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 	if ctx.in_frame || ctx.needs_ack {
 		return false, Ui_Error.Frame_Order
 	}
-	// Pointer timestamps also drive the animation clock
-	// (same host monotonic source hosts pass to context_tick).
-	if pd, is_down := ev.(Pointer_Down); is_down && pd.time_ms > 0 {
-		anim_set_clock(ctx, pd.time_ms)
-	}
-	if pu, is_up := ev.(Pointer_Up); is_up && pu.time_ms > 0 {
-		anim_set_clock(ctx, pu.time_ms)
-	}
+	// Pointer time_ms is only used for double-click deltas (never
+	// anim_set_clock): OS input timestamps (Wayland CLOCK_MONOTONIC,
+	// Win32 GetMessageTime, NSEvent timestamp) can drift or use a
+	// different epoch from the host's context_tick clock.
 	handled := false
 	switch e in ev {
 	case Pointer_Move:

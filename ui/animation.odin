@@ -2,9 +2,10 @@
 // onaz:ui (U12). PORTABLE core code: no OS types, no OS clock.
 // The HOST owns time: it calls context_tick with a monotonic
 // millisecond timestamp before dispatching a batch and again
-// before frame_begin (events that carry time_ms - pointer
-// down/up - also advance the clock in dispatch). The core never
-// sleeps, polls or reads a clock itself.
+// before frame_begin. Pointer_Down/Up.time_ms are used solely for
+// double-click deltas and never advance the animation clock, so
+// OS input timestamps from a different clock domain cannot stall
+// transitions. The core never sleeps, polls or reads a clock itself.
 //
 // Host contract (zero idle cost):
 //   - After dispatch and after every frame_end, call

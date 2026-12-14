@@ -222,3 +222,25 @@ test_anim_pool_key_and_node_size :: proc(t: ^testing.T) {
 	e2 := anim_entry_find(&r.ctx, idx, r.ctx.nodes[idx].generation + 1, e.id_hash)
 	testing.expect(t, e2 == nil, "stale generation misses the entry")
 }
+
+@(test)
+test_anim_clock_ignores_pointer_timestamp_drift :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	rig_anim_enable(t, r, false)
+	anim_frame(t, r, 1000, anim_scroll_draw)
+	view := find_id(&r.ctx, "aview")
+	testing.expect(t, view >= 0, "scroll view exists")
+	rect := r.ctx.nodes[view].c_rect
+	cx, cy := center_of(rect)
+	// Simulate an OS pointer event whose clock is 5s ahead of context_tick.
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, time_ms = 6000}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = cx, y = cy, button = 1, time_ms = 6010}))
+	testing.expect_value(t, r.ctx.anim_now_ms, u64(1000))
+	// Scrolling immediately after must ease on the host clock without stalling.
+	_, _ = dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy = 48}))
+	anim_frame(t, r, 1100, anim_scroll_draw)
+	testing.expect(t, r.ctx.nodes[view].scroll_y > 0, "scroll advances immediately on host clock")
+	anim_frame(t, r, 1200, anim_scroll_draw)
+	testing.expect_value(t, r.ctx.nodes[view].scroll_y, i32(48))
+}

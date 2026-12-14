@@ -351,8 +351,10 @@ disables animation and keeps the settled pre-U12 look) and set
 unchanged (1088 bytes): entries are keyed by node-id hash plus
 slab index plus generation. The core reads no clock: the host
 injects monotonic milliseconds with `context_tick(&ctx, now_ms)`
-before dispatching a batch and before `frame_begin` (pointer
-down/up timestamps also advance it). Covered transitions:
+before dispatching a batch and before `frame_begin` (`Pointer_Down`
+and `Pointer_Up` `time_ms` is strictly for double-click intervals
+and never advances the animation clock, so OS input-clock drift
+cannot stall animations or smooth scrolling). Covered transitions:
 hover/press colour fades on buttons, icon buttons, chips,
 select buttons, nav rows and toggles (switch knob slides),
 the focus-ring fade-in, and eased wheel/keyboard/page
