@@ -1,5 +1,7 @@
 /js/lib/
 /js/vendor/
+/crypto/secp256k1/lib/
+/crypto/secp256k1/vendor/
 
 # playground launcher build output
 /onaz-playground

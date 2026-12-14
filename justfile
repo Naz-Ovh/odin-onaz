@@ -95,3 +95,25 @@ check-js-cross:
     odin check js -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
     odin check js -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
     odin check js -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}
+
+# Build the Bitcoin Core libsecp256k1 v0.8.0 static archive for this OS
+# (crypto/secp256k1/README.md). Set ONAZ_SECP256K1_DIR if
+# crypto/secp256k1/vendor/secp256k1-0.8.0 is absent.
+[windows]
+secp256k1-lib:
+    pwsh -NoLogo -NoProfile -File crypto/secp256k1/build_lib.ps1
+
+[linux]
+secp256k1-lib:
+    sh crypto/secp256k1/build_lib.sh
+
+[macos]
+secp256k1-lib:
+    sh crypto/secp256k1/build_lib.sh
+
+# Cross-check crypto/secp256k1 for Windows and macOS (check only; no archive
+# is built for those targets here). Run on any host with Odin.
+check-secp256k1-cross:
+    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}
