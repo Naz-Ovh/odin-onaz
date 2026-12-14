@@ -1,566 +1,635 @@
-// Recursive-descent YAML 1.2 DOM builder (consumes lexer.odin tokens,
-// resolves &anchor / *alias with cycle detection, resolves `<<` merges,
-// and supports multi-document streams).
+// YAML 1.2 event parser state machine [9] for onaz:yaml,
+// ported from cyaml's cyaml_parser.c.
 package yaml
 
 import "base:runtime"
-import "core:strings"
 
-MAX_NESTING :: 128
-
-@(private = "file")
-Parser :: struct {
-	tokens:    []Token,
-	idx:       int,
-	alloc:     runtime.Allocator,
-	anchors:   map[string]^Node,
-	resolving: map[string]bool,
-	depth:     int,
+@(private)
+Parse_State :: enum u8 {
+	Stream_Start = 0,
+	Implicit_Doc_Start,
+	Doc_Start,
+	Doc_Content,
+	Doc_End,
+	Block_Node,
+	Block_Node_Or_Indentless_Seq,
+	Flow_Node,
+	Block_Seq_First_Entry,
+	Block_Seq_Entry,
+	Indentless_Seq_Entry,
+	Block_Map_First_Key,
+	Block_Map_Key,
+	Block_Map_Value,
+	Flow_Seq_First_Entry,
+	Flow_Seq_Entry,
+	Flow_Seq_Entry_Map_Key,
+	Flow_Seq_Entry_Map_Value,
+	Flow_Seq_Entry_Map_End,
+	Flow_Map_First_Key,
+	Flow_Map_Key,
+	Flow_Map_Value,
+	Flow_Map_Empty_Value,
+	End,
 }
 
-// parse parses the first YAML document from src. Caller frees with document_destroy.
-@(require_results)
-parse :: proc(src: string, allocator := context.allocator) -> (Document, Error) {
-	s, serr := parse_stream(src, allocator)
-	if serr.kind != .None {
-		return {}, serr
-	}
-	if len(s.docs) == 0 {
-		stream_destroy(&s)
-		n, merr := alloc_null_node({}, allocator)
-		if merr.kind != .None {
-			return {}, merr
-		}
-		return Document{root = n, allocator = allocator}, {}
-	}
-	doc := s.docs[0]
-	for i in 1 ..< len(s.docs) {
-		document_destroy(&s.docs[i])
-	}
-	delete(s.docs, allocator)
-	return doc, {}
+@(private)
+Event_Kind :: enum u8 {
+	None = 0,
+	Stream_Start,
+	Stream_End,
+	Doc_Start,
+	Doc_End,
+	Alias,
+	Scalar,
+	Seq_Start,
+	Seq_End,
+	Map_Start,
+	Map_End,
 }
 
-// parse_stream parses all YAML documents (`---` / `...`) from src.
-@(require_results)
-parse_stream :: proc(src: string, allocator := context.allocator) -> (Stream, Error) {
-	tokens, lerr := lex_tokens(src, allocator)
-	if lerr.kind != .None {
-		return {}, lerr
+@(private)
+Event :: struct {
+	kind:            Event_Kind,
+	anchor:          Span,
+	tag:             Span,
+	value:           Span,
+	style:           Scalar_Style,
+	chomp:           Chomp,
+	indent:          u8,
+	leading_breaks:  u8,
+	trailing_breaks: u8,
+	scalar_flags:    Scalar_Flags,
+	implicit:        bool,
+	block:           bool,
+	tab_sep:         bool,
+}
+
+@(private)
+Yaml_Parser :: struct {
+	scanner: ^Scanner,
+	state:   Parse_State,
+	states:  [dynamic]Parse_State,
+}
+
+@(private, require_results)
+yaml_parser_init :: proc(scanner: ^Scanner, alloc: runtime.Allocator) -> Yaml_Parser {
+	return Yaml_Parser{
+		scanner = scanner,
+		state   = .Stream_Start,
+		states  = make([dynamic]Parse_State, 0, 16, alloc),
 	}
-	defer free_tokens(tokens, allocator)
+}
 
-	p := Parser{tokens = tokens, idx = 0, alloc = allocator}
-	if p_peek(&p).kind == .Stream_Start {
-		p.idx += 1
+@(private)
+yaml_parser_destroy :: proc(p: ^Yaml_Parser) {
+	delete(p.states)
+}
+
+@(private)
+push_state :: proc(p: ^Yaml_Parser, st: Parse_State) {
+	append(&p.states, st)
+}
+
+@(private, require_results)
+pop_state :: proc(p: ^Yaml_Parser) -> Parse_State {
+	if len(p.states) > 0 {
+		return pop(&p.states)
 	}
+	return .End
+}
 
-	docs := make([dynamic]Document, 0, 2, allocator)
-	ok := false
-	defer if !ok {
-		for i in 0 ..< len(docs) {
-			document_destroy(&docs[i])
-		}
-		delete(docs)
+@(private, require_results)
+parse_stream_start :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil || tok.kind != .Stream_Start {
+		set_synerr(p.scanner, .Expected_Stream_Start)
+		return {}, false
 	}
+	skip_token(p.scanner)
+	p.state = .Implicit_Doc_Start
+	return Event{kind = .Stream_Start}, true
+}
 
-	for p_peek(&p).kind != .Stream_End {
-		if p_peek(&p).kind == .Doc_End {
-			p.idx += 1
-			continue
+@(private, require_results)
+parse_doc_start :: proc(p: ^Yaml_Parser, implicit: bool) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
+	}
+	saw_doc_end := false
+	for tok.kind == .Doc_End {
+		saw_doc_end = true
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		explicit := false
-		if p_peek(&p).kind == .Doc_Start {
-			explicit = true
-			p.idx += 1
+	}
+	if (implicit || saw_doc_end) && tok.kind != .Doc_Start && tok.kind != .Stream_End {
+		p.scanner.flags -= {.Directive_Seen}
+		push_state(p, .Doc_End)
+		p.state = .Block_Node
+		return Event{kind = .Doc_Start, implicit = true}, true
+	}
+	if tok.kind == .Stream_End {
+		if .Directive_Seen in p.scanner.flags {
+			set_synerr(p.scanner, .Directive_Without_Doc)
+			return {}, false
 		}
-		if !explicit && p_peek(&p).kind == .Stream_End {
-			break
-		}
-		p.anchors = make(map[string]^Node, 16, context.temp_allocator)
-		p.resolving = make(map[string]bool, 8, context.temp_allocator)
+		p.state = .End
+		skip_token(p.scanner)
+		return Event{kind = .Stream_End}, true
+	}
+	if tok.kind == .Doc_Start {
+		tab_sep := tok.tab_sep
+		skip_token(p.scanner)
+		p.scanner.flags -= {.Directive_Seen}
+		push_state(p, .Doc_End)
+		p.state = .Doc_Content
+		return Event{kind = .Doc_Start, implicit = false, tab_sep = tab_sep}, true
+	}
+	set_synerr(p.scanner, .Expected_Doc_Start)
+	return {}, false
+}
 
-		root: ^Node
-		rerr: Error
-		if p_peek(&p).kind == .Doc_End || p_peek(&p).kind == .Doc_Start || p_peek(&p).kind == .Stream_End {
-			root, rerr = alloc_null_node(p_peek(&p).mark, allocator)
+@(private, require_results)
+parse_doc_content :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
+	}
+	if tok.kind == .Doc_Start || tok.kind == .Doc_End || tok.kind == .Stream_End {
+		p.state = pop_state(p)
+		return Event{kind = .Scalar, style = .Plain}, true
+	}
+	return parse_node(p, true, false)
+}
+
+@(private, require_results)
+parse_doc_end :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
+	}
+	implicit := true
+	if tok.kind == .Doc_End {
+		skip_token(p.scanner)
+		implicit = false
+		p.state = .Implicit_Doc_Start
+	} else {
+		p.state = .Doc_Start
+	}
+	return Event{kind = .Doc_End, implicit = implicit}, true
+}
+
+@(private, require_results)
+validate_tag_handle :: proc(p: ^Yaml_Parser, tag: Span) -> bool {
+	src := p.scanner.src
+	t := src[tag.off : tag.off + tag.len]
+	if len(t) <= 1 || t[0] != '!' || t[len(t) - 1] == '>' || t[1] == '<' {
+		return true
+	}
+	handle_len := 1
+	if t[1] == '!' {
+		handle_len = 2
+	} else {
+		for i in 1 ..< len(t) {
+			if t[i] == '!' {
+				handle_len = i + 1
+				break
+			}
+		}
+	}
+	if handle_len <= 2 || t[handle_len - 1] != '!' {
+		return true
+	}
+	doc := p.scanner.doc
+	if doc != nil {
+		for i in 0 ..< int(doc.tag_count) {
+			hs := span_slice(doc, doc.tags[i].handle)
+			if hs == t[:handle_len] {
+				return true
+			}
+		}
+	}
+	set_synerr(p.scanner, .Undefined_Tag_Handle)
+	return false
+}
+
+@(private, require_results)
+parse_node_properties :: proc(p: ^Yaml_Parser) -> (anchor, tag: Span, tok: ^Scan_Token, ok: bool) {
+	tok = peek_token(p.scanner)
+	if tok == nil {
+		return {}, {}, nil, false
+	}
+	for tok != nil && (tok.kind == .Anchor || tok.kind == .Tag) {
+		if tok.kind == .Anchor {
+			if anchor.len > 0 {
+				set_synerr(p.scanner, .Multiple_Anchors)
+				return {}, {}, nil, false
+			}
+			anchor = tok.span
 		} else {
-			root, rerr = parse_node(&p)
+			if tag.len > 0 {
+				set_synerr(p.scanner, .Multiple_Tags)
+				return {}, {}, nil, false
+			}
+			tag = tok.span
+			if !validate_tag_handle(p, tag) {
+				return {}, {}, nil, false
+			}
 		}
-		if rerr.kind != .None {
-			return {}, rerr
-		}
-		append(&docs, Document{root = root, allocator = allocator})
-		if p_peek(&p).kind == .Doc_End {
-			p.idx += 1
-		}
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
 	}
-
-	ok = true
-	return Stream{docs = docs[:], allocator = allocator}, {}
+	if tok == nil {
+		return {}, {}, nil, false
+	}
+	return anchor, tag, tok, true
 }
 
-@(private = "file")
-p_peek :: proc(p: ^Parser) -> Token {
-	if p.idx >= len(p.tokens) {
-		return Token{kind = .Stream_End}
+@(private, require_results)
+parse_node :: proc(p: ^Yaml_Parser, block, indentless_seq: bool) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	return p.tokens[p.idx]
-}
-
-@(private = "file", require_results)
-alloc_node :: proc(kind: Node_Kind, m: Mark, alloc: runtime.Allocator) -> (^Node, Error) {
-	n, aerr := new(Node, alloc)
-	if aerr != nil || n == nil {
-		return nil, Error{kind = .Alloc_Failed, mark = m, message = "out of memory"}
-	}
-	n.kind = kind
-	n.mark = m
-	return n, {}
-}
-
-@(private = "file", require_results)
-alloc_null_node :: proc(m: Mark, alloc: runtime.Allocator) -> (^Node, Error) {
-	return alloc_node(.Null, m, alloc)
-}
-
-@(private = "file", require_results)
-parse_node :: proc(p: ^Parser) -> (^Node, Error) {
-	p.depth += 1
-	defer p.depth -= 1
-	if p.depth > MAX_NESTING {
-		return nil, Error{kind = .Nesting_Limit, mark = p_peek(p).mark, message = "YAML nesting depth limit exceeded"}
-	}
-
-	tag := ""
-	anchor := ""
-	start_mark := p_peek(p).mark
-	for {
-		tok := p_peek(p)
-		if tok.kind == .Anchor && len(anchor) == 0 {
-			anchor = tok.text
-			p.idx += 1
-		} else if tok.kind == .Tag && len(tag) == 0 {
-			tag = tok.text
-			p.idx += 1
-		} else {
-			break
-		}
-	}
-
-	tok := p_peek(p)
 	if tok.kind == .Alias {
-		if len(anchor) > 0 || len(tag) > 0 {
-			return nil, Error{kind = .Unexpected_Token, mark = tok.mark, message = "alias cannot have anchor or tag"}
-		}
-		p.idx += 1
-		target, found := p.anchors[tok.text]
-		if !found {
-			return nil, Error{kind = .Unknown_Alias, mark = tok.mark, message = "unknown YAML alias"}
-		}
-		if tok.text in p.resolving {
-			return nil, Error{kind = .Cyclic_Alias, mark = tok.mark, message = "cyclic YAML alias"}
-		}
-		p.resolving[tok.text] = true
-		defer delete_key(&p.resolving, tok.text)
-		return clone_node(target, p.alloc)
+		p.state = pop_state(p)
+		ev := Event{kind = .Alias, anchor = tok.span}
+		skip_token(p.scanner)
+		return ev, true
 	}
 
-	n: ^Node
-	nerr: Error
-	#partial switch tok.kind {
-	case .Block_Seq_Start:
-		n, nerr = parse_block_seq(p, start_mark)
-	case .Block_Map_Start:
-		n, nerr = parse_block_map(p, start_mark)
-	case .Flow_Seq_Start:
-		n, nerr = parse_flow_seq(p, start_mark)
-	case .Flow_Map_Start:
-		n, nerr = parse_flow_map(p, start_mark)
-	case .Scalar:
-		p.idx += 1
-		n, nerr = alloc_node(.Null, tok.mark, p.alloc)
-		if nerr.kind == .None {
-			if rerr := resolve_scalar(tok.text, tok.style, tag, n, p.alloc); rerr.kind != .None {
-				node_destroy(n, p.alloc)
-				return nil, rerr
-			}
+	anchor, tag, ntok, pok := parse_node_properties(p)
+	if !pok {
+		return {}, false
+	}
+	if indentless_seq && ntok.kind == .Block_Entry {
+		p.state = .Indentless_Seq_Entry
+		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, block = true}, true
+	}
+	if block && ntok.kind == .Block_Seq_Start {
+		push_state(p, pop_state(p))
+		p.state = .Block_Seq_First_Entry
+		skip_token(p.scanner)
+		return Event{kind = .Seq_Start, anchor = anchor, tag = tag, block = true}, true
+	}
+	if block && ntok.kind == .Block_Map_Start {
+		push_state(p, pop_state(p))
+		p.state = .Block_Map_First_Key
+		skip_token(p.scanner)
+		return Event{kind = .Map_Start, anchor = anchor, tag = tag, block = true}, true
+	}
+	if ntok.kind == .Flow_Seq_Start {
+		push_state(p, pop_state(p))
+		p.state = .Flow_Seq_First_Entry
+		ev := Event{
+			kind   = .Seq_Start,
+			anchor = anchor,
+			tag    = tag,
+			value  = Span{start_line = ntok.span.start_line, start_col = ntok.span.start_col},
+			block  = false,
 		}
-	case .Block_End, .Block_Entry, .Flow_Seq_End, .Flow_Map_End, .Flow_Entry, .Value, .Key, .Doc_Start, .Doc_End, .Stream_End:
-		n, nerr = alloc_null_node(tok.mark, p.alloc)
-	case:
-		return nil, Error{kind = .Unexpected_Token, mark = tok.mark, message = "unexpected YAML token"}
+		skip_token(p.scanner)
+		return ev, true
 	}
-	if nerr.kind != .None {
-		return nil, nerr
-	}
-
-	if len(tag) > 0 {
-		ct, cerr := strings.clone(tag, p.alloc)
-		if cerr != nil {
-			node_destroy(n, p.alloc)
-			return nil, Error{kind = .Alloc_Failed, mark = start_mark, message = "out of memory"}
+	if ntok.kind == .Flow_Map_Start {
+		push_state(p, pop_state(p))
+		p.state = .Flow_Map_First_Key
+		ev := Event{
+			kind   = .Map_Start,
+			anchor = anchor,
+			tag    = tag,
+			value  = Span{start_line = ntok.span.start_line, start_col = ntok.span.start_col},
+			block  = false,
 		}
-		n.tag = ct
+		skip_token(p.scanner)
+		return ev, true
 	}
-	if len(anchor) > 0 {
-		ca, cerr := strings.clone(anchor, p.alloc)
-		if cerr != nil {
-			node_destroy(n, p.alloc)
-			return nil, Error{kind = .Alloc_Failed, mark = start_mark, message = "out of memory"}
+	if ntok.kind == .Scalar {
+		p.state = pop_state(p)
+		ev := Event{
+			kind            = .Scalar,
+			anchor          = anchor,
+			tag             = tag,
+			value           = ntok.span,
+			style           = ntok.style,
+			chomp           = ntok.chomp,
+			indent          = ntok.indent,
+			leading_breaks  = ntok.leading_breaks,
+			trailing_breaks = ntok.trailing_breaks,
 		}
-		n.anchor = ca
-		p.anchors[anchor] = n
+		skip_token(p.scanner)
+		return ev, true
 	}
-	return n, {}
+	#partial switch ntok.kind {
+	case .Block_End, .Block_Entry, .Flow_Seq_End, .Flow_Map_End, .Flow_Entry, .Doc_End, .Doc_Start, .Stream_End, .Key, .Value:
+		p.state = pop_state(p)
+		return Event{kind = .Scalar, anchor = anchor, tag = tag, style = .Plain}, true
+	}
+	set_synerr(p.scanner, .Expected_Node)
+	return {}, false
 }
 
-@(private = "file", require_results)
-parse_block_seq :: proc(p: ^Parser, m: Mark) -> (^Node, Error) {
-	p.idx += 1
-	items := make([dynamic]^Node, 0, 8, p.alloc)
-	ok := false
-	defer if !ok {
-		for ch in items { node_destroy(ch, p.alloc) }
-		delete(items)
+@(private, require_results)
+parse_block_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	for p_peek(p).kind != .Block_End && p_peek(p).kind != .Stream_End {
-		if p_peek(p).kind != .Block_Entry {
-			return nil, Error{kind = .Unexpected_Token, mark = p_peek(p).mark, message = "expected '-' in block sequence"}
+	if tok.kind == .Block_Entry {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		p.idx += 1
-		ch: ^Node
-		cerr: Error
-		if p_peek(p).kind == .Block_Entry || p_peek(p).kind == .Block_End {
-			ch, cerr = alloc_null_node(p_peek(p).mark, p.alloc)
-		} else {
-			ch, cerr = parse_node(p)
+		if tok.kind != .Block_Entry && tok.kind != .Block_End {
+			push_state(p, .Block_Seq_Entry)
+			return parse_node(p, true, false)
 		}
-		if cerr.kind != .None {
-			return nil, cerr
-		}
-		append(&items, ch)
+		p.state = .Block_Seq_Entry
+		return Event{kind = .Scalar, style = .Plain}, true
 	}
-	if p_peek(p).kind == .Block_End {
-		p.idx += 1
+	if tok.kind == .Block_End {
+		p.state = pop_state(p)
+		skip_token(p.scanner)
+		return Event{kind = .Seq_End}, true
 	}
-	n, nerr := alloc_node(.Sequence, m, p.alloc)
-	if nerr.kind != .None {
-		return nil, nerr
-	}
-	n.seq = items[:]
-	ok = true
-	return n, {}
+	set_synerr(p.scanner, .Expected_Block_Entry)
+	return {}, false
 }
 
-@(private = "file", require_results)
-parse_block_map :: proc(p: ^Parser, m: Mark) -> (^Node, Error) {
-	p.idx += 1
-	pairs := make([dynamic]Map_Entry, 0, 8, p.alloc)
-	ok := false
-	defer if !ok {
-		for pr in pairs {
-			node_destroy(pr.key, p.alloc)
-			node_destroy(pr.value, p.alloc)
-		}
-		delete(pairs)
+@(private, require_results)
+parse_indentless_seq_entry :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	for p_peek(p).kind != .Block_End && p_peek(p).kind != .Stream_End {
-		if p_peek(p).kind != .Key && p_peek(p).kind != .Value {
-			return nil, Error{kind = .Unexpected_Token, mark = p_peek(p).mark, message = "expected mapping key"}
+	if tok.kind == .Block_Entry {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		k: ^Node
-		kerr: Error
-		if p_peek(p).kind == .Key {
-			p.idx += 1
-			if p_peek(p).kind == .Value || p_peek(p).kind == .Block_End {
-				k, kerr = alloc_null_node(p_peek(p).mark, p.alloc)
-			} else {
-				k, kerr = parse_node(p)
-			}
-		} else {
-			k, kerr = alloc_null_node(p_peek(p).mark, p.alloc)
+		if tok.kind != .Block_Entry && tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
+			push_state(p, .Indentless_Seq_Entry)
+			return parse_node(p, true, false)
 		}
-		if kerr.kind != .None {
-			return nil, kerr
-		}
-
-		v: ^Node
-		verr: Error
-		if p_peek(p).kind == .Value {
-			p.idx += 1
-			if p_peek(p).kind == .Key || p_peek(p).kind == .Block_End || p_peek(p).kind == .Doc_Start || p_peek(p).kind == .Doc_End {
-				v, verr = alloc_null_node(p_peek(p).mark, p.alloc)
-			} else {
-				v, verr = parse_node(p)
-			}
-		} else {
-			v, verr = alloc_null_node(p_peek(p).mark, p.alloc)
-		}
-		if verr.kind != .None {
-			node_destroy(k, p.alloc)
-			return nil, verr
-		}
-		append(&pairs, Map_Entry{key = k, value = v})
+		p.state = .Indentless_Seq_Entry
+		return Event{kind = .Scalar, style = .Plain}, true
 	}
-	if p_peek(p).kind == .Block_End {
-		p.idx += 1
-	}
-	merged, merr := resolve_merges(pairs[:], m, p.alloc)
-	if merr.kind != .None {
-		return nil, merr
-	}
-	n, nerr := alloc_node(.Mapping, m, p.alloc)
-	if nerr.kind != .None {
-		return nil, nerr
-	}
-	n.pairs = merged
-	ok = true
-	return n, {}
+	p.state = pop_state(p)
+	return Event{kind = .Seq_End}, true
 }
 
-@(private = "file", require_results)
-parse_flow_seq :: proc(p: ^Parser, m: Mark) -> (^Node, Error) {
-	p.idx += 1
-	items := make([dynamic]^Node, 0, 8, p.alloc)
-	ok := false
-	defer if !ok {
-		for ch in items { node_destroy(ch, p.alloc) }
-		delete(items)
+@(private, require_results)
+parse_block_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	for p_peek(p).kind != .Flow_Seq_End && p_peek(p).kind != .Stream_End {
-		ch, cerr := parse_node(p)
-		if cerr.kind != .None {
-			return nil, cerr
+	if tok.kind == .Key {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		append(&items, ch)
-		if p_peek(p).kind == .Flow_Entry {
-			p.idx += 1
-			continue
+		if tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
+			push_state(p, .Block_Map_Value)
+			return parse_node(p, true, true)
 		}
-		break
+		p.state = .Block_Map_Value
+		return Event{kind = .Scalar, style = .Plain}, true
 	}
-	if p_peek(p).kind != .Flow_Seq_End {
-		return nil, Error{kind = .Unexpected_Token, mark = p_peek(p).mark, message = "expected ']' closing flow sequence"}
+	if tok.kind == .Value {
+		p.state = .Block_Map_Value
+		return Event{kind = .Scalar, style = .Plain}, true
 	}
-	p.idx += 1
-	n, nerr := alloc_node(.Sequence, m, p.alloc)
-	if nerr.kind != .None {
-		return nil, nerr
+	if tok.kind == .Block_End {
+		p.state = pop_state(p)
+		skip_token(p.scanner)
+		return Event{kind = .Map_End}, true
 	}
-	n.seq = items[:]
-	ok = true
-	return n, {}
+	set_synerr(p.scanner, .Expected_Map_Key)
+	return {}, false
 }
 
-@(private = "file", require_results)
-parse_flow_map :: proc(p: ^Parser, m: Mark) -> (^Node, Error) {
-	p.idx += 1
-	pairs := make([dynamic]Map_Entry, 0, 8, p.alloc)
-	ok := false
-	defer if !ok {
-		for pr in pairs {
-			node_destroy(pr.key, p.alloc)
-			node_destroy(pr.value, p.alloc)
-		}
-		delete(pairs)
+@(private, require_results)
+parse_block_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	for p_peek(p).kind != .Flow_Map_End && p_peek(p).kind != .Stream_End {
-		if p_peek(p).kind == .Key {
-			p.idx += 1
+	if tok.kind == .Value {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		k, kerr := parse_node(p)
-		if kerr.kind != .None {
-			return nil, kerr
+		if tok.kind != .Key && tok.kind != .Value && tok.kind != .Block_End {
+			push_state(p, .Block_Map_Key)
+			return parse_node(p, true, true)
 		}
-		v: ^Node
-		verr: Error
-		if p_peek(p).kind == .Value {
-			p.idx += 1
-			if p_peek(p).kind == .Flow_Entry || p_peek(p).kind == .Flow_Map_End {
-				v, verr = alloc_null_node(p_peek(p).mark, p.alloc)
-			} else {
-				v, verr = parse_node(p)
-			}
-		} else {
-			v, verr = alloc_null_node(p_peek(p).mark, p.alloc)
-		}
-		if verr.kind != .None {
-			node_destroy(k, p.alloc)
-			return nil, verr
-		}
-		append(&pairs, Map_Entry{key = k, value = v})
-		if p_peek(p).kind == .Flow_Entry {
-			p.idx += 1
-			continue
-		}
-		break
 	}
-	if p_peek(p).kind != .Flow_Map_End {
-		return nil, Error{kind = .Unexpected_Token, mark = p_peek(p).mark, message = "expected '}' closing flow mapping"}
-	}
-	p.idx += 1
-	merged, merr := resolve_merges(pairs[:], m, p.alloc)
-	if merr.kind != .None {
-		return nil, merr
-	}
-	n, nerr := alloc_node(.Mapping, m, p.alloc)
-	if nerr.kind != .None {
-		return nil, nerr
-	}
-	n.pairs = merged
-	ok = true
-	return n, {}
+	p.state = .Block_Map_Key
+	return Event{kind = .Scalar, style = .Plain}, true
 }
 
-@(private = "file", require_results)
-resolve_merges :: proc(raw: []Map_Entry, m: Mark, alloc: runtime.Allocator) -> ([]Map_Entry, Error) {
-	has_merge := false
-	for pr in raw {
-		if pr.key != nil && pr.key.kind == .String && pr.key.sval == "<<" && pr.key.style == .Plain {
-			has_merge = true
-			break
-		}
+@(private, require_results)
+parse_flow_seq_entry :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	if !has_merge {
-		return raw, {}
+	if first && tok.kind == .Flow_Entry {
+		set_synerr(p.scanner, .Leading_Comma)
+		return {}, false
 	}
-
-	explicit := make([dynamic]Map_Entry, 0, len(raw), alloc)
-	merged := make([dynamic]Map_Entry, 0, len(raw), alloc)
-	seen := make(map[string]bool, len(raw) * 2, context.temp_allocator)
-	ok := false
-	defer if !ok {
-		for pr in merged {
-			node_destroy(pr.key, alloc)
-			node_destroy(pr.value, alloc)
-		}
-		delete(merged)
-		delete(explicit)
-	}
-
-	for pr in raw {
-		if pr.key != nil && pr.key.kind == .String && pr.key.sval == "<<" && pr.key.style == .Plain {
-			continue
-		}
-		append(&explicit, pr)
-		if pr.key != nil && pr.key.kind == .String {
-			seen[pr.key.sval] = true
-		}
-	}
-	for pr in raw {
-		if pr.key == nil || pr.key.kind != .String || pr.key.sval != "<<" || pr.key.style != .Plain {
-			continue
-		}
-		if pr.value != nil && pr.value.kind == .Mapping {
-			if cerr := copy_missing_pairs(pr.value, &seen, &merged, alloc); cerr.kind != .None {
-				return nil, cerr
+	if !first {
+		if tok.kind == .Flow_Entry {
+			skip_token(p.scanner)
+			tok = peek_token(p.scanner)
+			if tok == nil {
+				return {}, false
 			}
-		} else if pr.value != nil && pr.value.kind == .Sequence {
-			for item in pr.value.seq {
-				if item != nil && item.kind == .Mapping {
-					if cerr := copy_missing_pairs(item, &seen, &merged, alloc); cerr.kind != .None {
-						return nil, cerr
-					}
-				} else {
-					return nil, Error{kind = .Unexpected_Token, mark = m, message = "YAML merge '<<' expects mapping or sequence of mappings"}
-				}
+			if tok.kind == .Flow_Entry {
+				set_synerr(p.scanner, .Empty_Flow_Entry)
+				return {}, false
 			}
-		} else {
-			return nil, Error{kind = .Unexpected_Token, mark = m, message = "YAML merge '<<' expects mapping or sequence of mappings"}
+		} else if tok.kind != .Flow_Seq_End {
+			set_synerr(p.scanner, .Expected_Flow_Seq_Sep)
+			return {}, false
 		}
 	}
-	for pr in raw {
-		if pr.key != nil && pr.key.kind == .String && pr.key.sval == "<<" && pr.key.style == .Plain {
-			node_destroy(pr.key, alloc)
-			node_destroy(pr.value, alloc)
-		}
+	if tok.kind == .Key {
+		p.state = .Flow_Seq_Entry_Map_Key
+		skip_token(p.scanner)
+		return Event{kind = .Map_Start, block = false}, true
 	}
-	for ep in explicit {
-		append(&merged, ep)
+	if tok.kind != .Flow_Seq_End {
+		push_state(p, .Flow_Seq_Entry)
+		return parse_node(p, false, false)
 	}
-	delete(explicit)
-	delete(raw, alloc)
-	ok = true
-	return merged[:], {}
+	p.state = pop_state(p)
+	ev := Event{
+		kind  = .Seq_End,
+		value = Span{end_line = tok.span.end_line, end_col = tok.span.end_col},
+	}
+	skip_token(p.scanner)
+	return ev, true
 }
 
-@(private = "file", require_results)
-copy_missing_pairs :: proc(src_map: ^Node, seen: ^map[string]bool, out: ^[dynamic]Map_Entry, alloc: runtime.Allocator) -> Error {
-	for mp in src_map.pairs {
-		if mp.key != nil && mp.key.kind == .String && mp.key.sval in seen^ {
-			continue
-		}
-		ck, kerr := clone_node(mp.key, alloc)
-		if kerr.kind != .None {
-			return kerr
-		}
-		cv, verr := clone_node(mp.value, alloc)
-		if verr.kind != .None {
-			node_destroy(ck, alloc)
-			return verr
-		}
-		if ck.kind == .String {
-			seen^[ck.sval] = true
-		}
-		append(out, Map_Entry{key = ck, value = cv})
+@(private, require_results)
+parse_flow_seq_entry_map_key :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	return {}
+	if tok.kind != .Value && tok.kind != .Flow_Entry && tok.kind != .Flow_Seq_End {
+		push_state(p, .Flow_Seq_Entry_Map_Value)
+		return parse_node(p, false, false)
+	}
+	p.state = .Flow_Seq_Entry_Map_Value
+	return Event{kind = .Scalar, style = .Plain}, true
 }
 
-@(private = "file", require_results)
-clone_node :: proc(src: ^Node, alloc: runtime.Allocator) -> (^Node, Error) {
-	if src == nil {
-		return nil, {}
+@(private, require_results)
+parse_flow_seq_entry_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
 	}
-	n, nerr := alloc_node(src.kind, src.mark, alloc)
-	if nerr.kind != .None {
-		return nil, nerr
-	}
-	ok := false
-	defer if !ok {
-		node_destroy(n, alloc)
-	}
-	n.style = src.style
-	n.bval = src.bval
-	n.ival = src.ival
-	n.fval = src.fval
-	if len(src.tag) > 0 {
-		n.tag, _ = strings.clone(src.tag, alloc)
-	}
-	if len(src.sval) > 0 {
-		n.sval, _ = strings.clone(src.sval, alloc)
-	}
-	if src.kind == .Sequence && len(src.seq) > 0 {
-		seq := make([]^Node, len(src.seq), alloc)
-		for ch, i in src.seq {
-			c, cerr := clone_node(ch, alloc)
-			if cerr.kind != .None {
-				n.seq = seq
-				return nil, cerr
-			}
-			seq[i] = c
+	if tok.kind == .Value {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
 		}
-		n.seq = seq
-	}
-	if src.kind == .Mapping && len(src.pairs) > 0 {
-		pairs := make([]Map_Entry, len(src.pairs), alloc)
-		for pr, i in src.pairs {
-			ck, kerr := clone_node(pr.key, alloc)
-			if kerr.kind != .None {
-				n.pairs = pairs
-				return nil, kerr
-			}
-			pairs[i].key = ck
-			cv, verr := clone_node(pr.value, alloc)
-			if verr.kind != .None {
-				n.pairs = pairs
-				return nil, verr
-			}
-			pairs[i].value = cv
+		if tok.kind != .Flow_Entry && tok.kind != .Flow_Seq_End {
+			push_state(p, .Flow_Seq_Entry_Map_End)
+			return parse_node(p, false, false)
 		}
-		n.pairs = pairs
 	}
-	ok = true
-	return n, {}
+	p.state = .Flow_Seq_Entry_Map_End
+	return Event{kind = .Scalar, style = .Plain}, true
+}
+
+@(private, require_results)
+parse_flow_map_key :: proc(p: ^Yaml_Parser, first: bool) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
+	}
+	if !first {
+		if tok.kind == .Flow_Entry {
+			skip_token(p.scanner)
+			tok = peek_token(p.scanner)
+			if tok == nil {
+				return {}, false
+			}
+		} else if tok.kind != .Flow_Map_End {
+			set_synerr(p.scanner, .Expected_Flow_Map_Sep)
+			return {}, false
+		}
+	}
+	if tok.kind == .Key {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
+		}
+		if tok.kind != .Value && tok.kind != .Flow_Entry && tok.kind != .Flow_Map_End {
+			push_state(p, .Flow_Map_Value)
+			return parse_node(p, false, false)
+		}
+		p.state = .Flow_Map_Value
+		return Event{kind = .Scalar, style = .Plain}, true
+	}
+	if tok.kind != .Flow_Map_End {
+		push_state(p, .Flow_Map_Empty_Value)
+		return parse_node(p, false, false)
+	}
+	p.state = pop_state(p)
+	ev := Event{
+		kind  = .Map_End,
+		value = Span{end_line = tok.span.end_line, end_col = tok.span.end_col},
+	}
+	skip_token(p.scanner)
+	return ev, true
+}
+
+@(private, require_results)
+parse_flow_map_value :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	tok := peek_token(p.scanner)
+	if tok == nil {
+		return {}, false
+	}
+	if tok.kind == .Value {
+		skip_token(p.scanner)
+		tok = peek_token(p.scanner)
+		if tok == nil {
+			return {}, false
+		}
+		if tok.kind != .Flow_Entry && tok.kind != .Flow_Map_End {
+			push_state(p, .Flow_Map_Key)
+			return parse_node(p, false, false)
+		}
+	}
+	p.state = .Flow_Map_Key
+	ev := Event{kind = .Scalar, style = .Plain}
+	if tok.kind == .Flow_Map_End {
+		ev.scalar_flags += {.Explicit_Empty}
+	}
+	return ev, true
+}
+
+@(private, require_results)
+parse_event :: proc(p: ^Yaml_Parser) -> (Event, bool) {
+	switch p.state {
+	case .Stream_Start:
+		return parse_stream_start(p)
+	case .Implicit_Doc_Start:
+		return parse_doc_start(p, true)
+	case .Doc_Start:
+		return parse_doc_start(p, false)
+	case .Doc_Content:
+		return parse_doc_content(p)
+	case .Doc_End:
+		return parse_doc_end(p)
+	case .Block_Node:
+		return parse_node(p, true, false)
+	case .Block_Node_Or_Indentless_Seq:
+		return parse_node(p, true, true)
+	case .Flow_Node:
+		return parse_node(p, false, false)
+	case .Block_Seq_First_Entry, .Block_Seq_Entry:
+		return parse_block_seq_entry(p)
+	case .Indentless_Seq_Entry:
+		return parse_indentless_seq_entry(p)
+	case .Block_Map_First_Key, .Block_Map_Key:
+		return parse_block_map_key(p)
+	case .Block_Map_Value:
+		return parse_block_map_value(p)
+	case .Flow_Seq_First_Entry:
+		return parse_flow_seq_entry(p, true)
+	case .Flow_Seq_Entry:
+		return parse_flow_seq_entry(p, false)
+	case .Flow_Seq_Entry_Map_Key:
+		return parse_flow_seq_entry_map_key(p)
+	case .Flow_Seq_Entry_Map_Value:
+		return parse_flow_seq_entry_map_value(p)
+	case .Flow_Seq_Entry_Map_End:
+		p.state = .Flow_Seq_Entry
+		return Event{kind = .Map_End}, true
+	case .Flow_Map_First_Key:
+		return parse_flow_map_key(p, true)
+	case .Flow_Map_Key:
+		return parse_flow_map_key(p, false)
+	case .Flow_Map_Value, .Flow_Map_Empty_Value:
+		return parse_flow_map_value(p)
+	case .End:
+		return Event{kind = .None}, true
+	}
+	return {}, false
 }
