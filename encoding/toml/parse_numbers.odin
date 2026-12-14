@@ -149,9 +149,11 @@ finish_float_token :: proc(ps: ^Parser_State, tok: string, tok_start: int) -> (f
 		if len(tok) <= len(stack_buf) {
 			dst = stack_buf[:]
 		} else {
-			alloc_err: any
-			heap_buf, _ = make([]u8, len(tok), arena_backing(&ps.doc.arena))
-			_ = alloc_err
+			hb, herr := make([]u8, len(tok), arena_backing(&ps.doc.arena))
+			if herr != nil {
+				return 0, ps_fail(ps, .Err_Alloc, tok_start, "out of memory")
+			}
+			heap_buf = hb
 			dst = heap_buf
 		}
 		w := 0
@@ -176,6 +178,7 @@ make_int_node :: proc(ps: ^Parser_State, iv: i64, start, end: int) -> (^Node, St
 	if !aok {
 		return nil, ps_fail(ps, .Err_Alloc, start, "out of memory")
 	}
+	n.src_off = u32(start)
 	n.i = iv
 	ps.pos = end
 	return n, .Ok
@@ -187,6 +190,7 @@ make_float_node :: proc(ps: ^Parser_State, fv: f64, start, end: int) -> (^Node, 
 	if !aok {
 		return nil, ps_fail(ps, .Err_Alloc, start, "out of memory")
 	}
+	n.src_off = u32(start)
 	n.f = fv
 	ps.pos = end
 	return n, .Ok

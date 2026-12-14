@@ -1,15 +1,33 @@
 // Comprehensive tests for onaz:encoding/toml: unit tests for TOML 1.1 syntax/DOM/emit/
-// builder/edit, plus optional 720-case official toml-test 1.1 corpus runner when
-// /tmp/toml-test-ref/tests/files-toml-1.1.0 is present.
+// builder/edit, plus optional 720-case official toml-test 1.1 corpus runner driven
+// by -define:TOML_TEST_DIR=<toml-test-checkout>.
 package toml
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:log"
 import "core:math"
 import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+
+TOML_TEST_DIR :: #config(TOML_TEST_DIR, "")
+
+@(private)
+corpus_join_rel :: proc(base, rel: string, allocator := context.temp_allocator) -> string {
+	parts := strings.split(rel, "/", context.temp_allocator)
+	segs := make([dynamic]string, 0, len(parts) + 1, context.temp_allocator)
+	append(&segs, base)
+	for part in parts {
+		if len(part) > 0 {
+			append(&segs, part)
+		}
+	}
+	joined, jerr := os.join_path(segs[:], allocator)
+	assert(jerr == nil)
+	return joined
+}
 
 @(test)
 test_toml11_features_and_dom :: proc(t: ^testing.T) {
@@ -308,13 +326,25 @@ verify_valid_corpus_file :: proc(t: ^testing.T, toml_path: string) -> bool {
 
 @(test)
 test_official_toml_test_1_1_corpus :: proc(t: ^testing.T) {
-	manifest_path := "/tmp/toml-test-ref/tests/files-toml-1.1.0"
-	if !os.exists(manifest_path) {
+	if len(TOML_TEST_DIR) == 0 {
+		log.warn("toml-test 1.1 corpus skipped: clone https://github.com/toml-lang/toml-test <dir> and pass -define:TOML_TEST_DIR=<dir> to enable")
 		return
 	}
+	tests_dir, derr := os.join_path({TOML_TEST_DIR, "tests"}, context.allocator)
+	if derr != nil {
+		testing.expectf(t, false, "failed to join TOML_TEST_DIR path %q", TOML_TEST_DIR)
+		return
+	}
+	defer delete(tests_dir)
+	manifest_path, jerr := os.join_path({tests_dir, "files-toml-1.1.0"}, context.allocator)
+	if jerr != nil {
+		testing.expectf(t, false, "failed to join manifest path under %q", tests_dir)
+		return
+	}
+	defer delete(manifest_path)
 	manifest_bytes, merr := os.read_entire_file_from_path(manifest_path, context.allocator)
 	if merr != nil {
-		testing.expectf(t, false, "failed to read manifest %s", manifest_path)
+		testing.expectf(t, false, "TOML_TEST_DIR=%q: failed to read manifest %s (%v)", TOML_TEST_DIR, manifest_path, merr)
 		return
 	}
 	defer delete(manifest_bytes)
@@ -336,7 +366,7 @@ test_official_toml_test_1_1_corpus :: proc(t: ^testing.T) {
 		if len(rel) == 0 || !strings.has_suffix(rel, ".toml") {
 			continue
 		}
-		full_path := fmt.tprintf("/tmp/toml-test-ref/tests/%s", rel)
+		full_path := corpus_join_rel(tests_dir, rel)
 		if strings.has_prefix(rel, "valid/") {
 			valid_count += 1
 			_ = verify_valid_corpus_file(t, full_path)
@@ -356,6 +386,7 @@ test_official_toml_test_1_1_corpus :: proc(t: ^testing.T) {
 		}
 		free_all(context.temp_allocator)
 	}
+	log.infof("toml-test 1.1 corpus verified: valid=%d invalid=%d total=%d", valid_count, invalid_count, valid_count + invalid_count)
 	testing.expect(t, valid_count == 218)
 	testing.expect(t, invalid_count == 502)
 }

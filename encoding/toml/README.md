@@ -165,7 +165,8 @@ defer delete(rendered)
 json_out, _ := toml.emit_json_natural(&built)
 defer delete(json_out)
 
-// Update one value in an existing file without touching comments or layout
+// Update one value in an existing file without touching comments or layout.
+// edit_scalar parses the entire source first and returns parse errors unchanged.
 raw_cfg := "# Network settings\r\n[limits]\r\nthreads = 8\r\n"
 updated, est := toml.edit_scalar(raw_cfg, "limits.threads", "16")
 defer delete(updated)
@@ -173,6 +174,17 @@ if est == .Ok {
 	fmt.println(rendered, json_out, updated)
 }
 ```
+
+## Official Corpus Testing
+
+To run all 720 TOML 1.1.0 cases (218 valid + 502 invalid) from the official `toml-test` repository:
+
+```bash
+git clone https://github.com/toml-lang/toml-test /tmp/toml-test-ref
+odin test encoding/toml -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:TOML_TEST_DIR=/tmp/toml-test-ref
+```
+
+When `TOML_TEST_DIR` is unset (empty), `test_official_toml_test_1_1_corpus` logs a warning and skips; when set to an unreadable directory, the test fails.
 
 ## Files
 
@@ -188,9 +200,13 @@ if est == .Ok {
 | [parser.odin](parser.odin) | Main document parser (`parse`), UTF-8/BOM validation, headers, `[...]`/`{...}`, and diagnostics. |
 | [emit.odin](emit.odin) | Canonical TOML `emit`, `toml-test` tagged `emit_json`, and `emit_json_natural`. |
 | [build.odin](build.odin) | Stack-based `Builder` API for constructing TOML documents procedurally. |
-| [edit.odin](edit.odin) | Format-preserving `edit_scalar` splicing exact value spans. |
+| [edit.odin](edit.odin) | Format-preserving `edit_scalar` validating full source before splicing value spans. |
 | [reflect_common.odin](reflect_common.odin) | Shared reflection field cache, custom hook types, integer/string map helpers, and error-path formatting. |
 | [marshal.odin](marshal.odin) | Direct-to-buffer Go-style `marshal` / `marshal_string` / `marshal_to_builder` (custom hooks, multi-variant unions, int maps). |
-| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file` with exact field-path diagnostics. |
-| [toml_test.odin](toml_test.odin) | Unit tests covering parser, emitter, builder, editor, and `toml-test` 1.1 fixtures. |
+| [unmarshal.odin](unmarshal.odin) | Single-pass struct-cached `unmarshal` / `unmarshal_string` / `unmarshal_file` with exact line/column and field-path diagnostics. |
+| [toml_test.odin](toml_test.odin) | Unit tests covering parser, emitter, builder, editor, and `#config(TOML_TEST_DIR, "")` `toml-test` 1.1 corpus runner. |
 | [marshal_test.odin](marshal_test.odin) | Round-trip, error-handling, and arena benchmark tests for `marshal` / `unmarshal`. |
+| [edit_test.odin](edit_test.odin) | Focused tests for `edit_scalar` (dotted keys, AOT entries, comments, CRLF, multi-line arrays, invalid/duplicate rejection). |
+| [build_test.odin](build_test.odin) | Focused tests for `Builder` value kinds, nested tables/AOTs, round-trip equality, and validation errors. |
+| [limits_test.odin](limits_test.odin) | Focused tests for `max_depth` limits and N-th allocation failure recovery across `parse`, `emit`, and `Builder`. |
+| [marshal_edge_test.odin](marshal_edge_test.odin) | Focused tests for enums, `bit_set`, non-string map keys, pointers, `Maybe`, unions, nested slices, and narrowing overflow line/col. |

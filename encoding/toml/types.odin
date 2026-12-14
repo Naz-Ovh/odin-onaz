@@ -83,6 +83,7 @@ Entry :: struct {
 Node :: struct {
 	kind:       Kind,
 	flags:      Node_Flags,
+	src_off:    u32,
 	str:        string,
 	i:          i64,
 	f:          f64,
@@ -101,6 +102,7 @@ Document :: struct {
 	root:      ^Node,
 	err:       Error,
 	max_depth: u32,
+	src:       string,
 }
 
 CT_BAREKEY :: u8(0x01)

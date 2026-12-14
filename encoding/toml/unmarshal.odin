@@ -12,16 +12,20 @@ import "core:strings"
 
 @(private)
 Unmarshal_Ctx :: struct {
-	opts:  Unmarshal_Options,
-	alloc: runtime.Allocator,
-	cache: Field_Cache,
-	path:  Path_Stack,
+	opts:    Unmarshal_Options,
+	alloc:   runtime.Allocator,
+	doc_src: string,
+	cache:   Field_Cache,
+	path:    Path_Stack,
 }
 
 @(private, require_results)
-make_err :: proc(u: ^Unmarshal_Ctx, kind: Unmarshal_Error_Kind, msg: string, extra_key := "") -> Unmarshal_Error {
+make_err :: proc(u: ^Unmarshal_Ctx, node: ^Node, kind: Unmarshal_Error_Kind, msg: string, extra_key := "") -> Unmarshal_Error {
 	err := Unmarshal_Error{kind = kind, message = msg}
 	if u != nil {
+		if node != nil && len(u.doc_src) > 0 {
+			err.line, err.column = compute_line_col(u.doc_src, int(node.src_off))
+		}
 		format_error_path(&u.path, &err, extra_key)
 	}
 	return err
@@ -56,7 +60,7 @@ resolve_enum_node :: proc(node: ^Node, eti: ^runtime.Type_Info_Enum) -> (i64, Un
 @(private, require_results)
 unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtime.Type_Info_Bit_Set, size: int) -> Unmarshal_Error {
 	if node.kind != .Array {
-		return make_err(u, .Type_Mismatch, "expected TOML array for bit_set")
+		return make_err(u, node, .Type_Mismatch, "expected TOML array for bit_set")
 	}
 	elem_ti := runtime.type_info_base(bti.elem)
 	eti, is_enum := elem_ti.variant.(^runtime.Type_Info_Enum)
@@ -69,7 +73,7 @@ unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtim
 			if ek != .None {
 				path_push_index(&u.path, i)
 				defer path_pop(&u.path)
-				return make_err(u, ek, "invalid enum member in bit_set")
+				return make_err(u, item, ek, "invalid enum member in bit_set")
 			}
 			v = ev
 		} else if item.kind == .Integer {
@@ -77,12 +81,12 @@ unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtim
 		} else {
 			path_push_index(&u.path, i)
 			defer path_pop(&u.path)
-			return make_err(u, .Type_Mismatch, "expected integer or enum string in bit_set")
+			return make_err(u, item, .Type_Mismatch, "expected integer or enum string in bit_set")
 		}
 		if v < bti.lower || v > bti.upper {
 			path_push_index(&u.path, i)
 			defer path_pop(&u.path)
-			return make_err(u, .Integer_Overflow, "bit_set element out of range")
+			return make_err(u, item, .Integer_Overflow, "bit_set element out of range")
 		}
 		bits |= u128(1) << u128(v - bti.lower)
 	}
@@ -99,7 +103,7 @@ unmarshal_bit_set :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, bti: ^runtim
 	case 16:
 		(^u128)(dst.data)^ = bits
 	case:
-		return make_err(u, .Unsupported_Type, "unsupported bit_set backing size")
+		return make_err(u, node, .Unsupported_Type, "unsupported bit_set backing size")
 	}
 	return {}
 }
@@ -125,7 +129,7 @@ find_unknown_table_key :: proc(node: ^Node, fields: []Struct_Field_Meta) -> stri
 @(private, require_results)
 unmarshal_struct :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_Error {
 	if node.kind != .Table {
-		return make_err(u, .Type_Mismatch, "expected TOML table for struct")
+		return make_err(u, node, .Type_Mismatch, "expected TOML table for struct")
 	}
 	fields := field_cache_get(&u.cache, dst.id, "toml")
 	matched := 0
@@ -144,7 +148,9 @@ unmarshal_struct :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_
 		}
 	}
 	if u.opts.disallow_unknown_fields && matched < node.table_len {
-		return make_err(u, .Unknown_Field, "unknown TOML table key", find_unknown_table_key(node, fields))
+		uk := find_unknown_table_key(node, fields)
+		un := table_get(node, uk)
+		return make_err(u, un != nil ? un : node, .Unknown_Field, "unknown TOML table key", uk)
 	}
 	return {}
 }
@@ -152,7 +158,7 @@ unmarshal_struct :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_
 @(private, require_results)
 unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.Type_Info) -> Unmarshal_Error {
 	if node.kind != .Array {
-		return make_err(u, .Type_Mismatch, "expected TOML array")
+		return make_err(u, node, .Type_Mismatch, "expected TOML array")
 	}
 	elem: ^runtime.Type_Info
 	base_ptr: rawptr
@@ -164,7 +170,7 @@ unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtim
 		if count > 0 {
 			buf, aerr := mem.alloc_bytes(count * elem.size, max(elem.align, 1), u.alloc)
 			if aerr != nil {
-				return make_err(u, .Out_Of_Memory, "out of memory allocating slice")
+				return make_err(u, node, .Out_Of_Memory, "out of memory allocating slice")
 			}
 			base_ptr = raw_data(buf)
 		}
@@ -176,7 +182,7 @@ unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtim
 		if count > 0 {
 			buf, aerr := mem.alloc_bytes(count * elem.size, max(elem.align, 1), u.alloc)
 			if aerr != nil {
-				return make_err(u, .Out_Of_Memory, "out of memory allocating dynamic array")
+				return make_err(u, node, .Out_Of_Memory, "out of memory allocating dynamic array")
 			}
 			base_ptr = raw_data(buf)
 		}
@@ -188,11 +194,11 @@ unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtim
 	case ^runtime.Type_Info_Array:
 		elem = v.elem
 		if count > v.count {
-			return make_err(u, .Type_Mismatch, "TOML array exceeds fixed array capacity")
+			return make_err(u, node, .Type_Mismatch, "TOML array exceeds fixed array capacity")
 		}
 		base_ptr = dst.data
 	case:
-		return make_err(u, .Unsupported_Type, "unsupported sequence type")
+		return make_err(u, node, .Unsupported_Type, "unsupported sequence type")
 	}
 
 	for i in 0 ..< count {
@@ -210,6 +216,7 @@ unmarshal_sequence :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtim
 @(private, require_results)
 parse_int_map_key :: proc(
 	u: ^Unmarshal_Ctx,
+	val_node: ^Node,
 	kstr: string,
 	iti: ^runtime.Type_Info_Integer,
 	size: int,
@@ -218,19 +225,19 @@ parse_int_map_key :: proc(
 	if iti.signed {
 		iv, ok := strconv.parse_i64_of_base(kstr, 10)
 		if !ok {
-			return make_err(u, .Type_Mismatch, "invalid signed integer map key", kstr)
+			return make_err(u, val_node, .Type_Mismatch, "invalid signed integer map key", kstr)
 		}
 		if ik := write_int_checked(dst_buf, iti, size, iv, 0, false); ik != .None {
-			return make_err(u, ik, "integer map key out of range", kstr)
+			return make_err(u, val_node, ik, "integer map key out of range", kstr)
 		}
 		return {}
 	}
 	uv, ok := strconv.parse_u64_of_base(kstr, 10)
 	if !ok {
-		return make_err(u, .Type_Mismatch, "invalid unsigned integer map key", kstr)
+		return make_err(u, val_node, .Type_Mismatch, "invalid unsigned integer map key", kstr)
 	}
 	if ik := write_int_checked(dst_buf, iti, size, 0, uv, true); ik != .None {
-		return make_err(u, ik, "unsigned integer map key out of range", kstr)
+		return make_err(u, val_node, ik, "unsigned integer map key out of range", kstr)
 	}
 	return {}
 }
@@ -252,14 +259,14 @@ unmarshal_map_entry :: proc(
 	key_cstr: cstring
 	kptr: rawptr
 	if is_int_key {
-		if kerr := parse_int_map_key(u, key_str, var_int, ksize, &key_storage); kerr.kind != .None {
+		if kerr := parse_int_map_key(u, val_node, key_str, var_int, ksize, &key_storage); kerr.kind != .None {
 			return kerr
 		}
 		kptr = &key_storage
 	} else {
 		kc, cerr := strings.clone(key_str, u.alloc)
 		if cerr != nil {
-			return make_err(u, .Out_Of_Memory, "out of memory cloning map key")
+			return make_err(u, val_node, .Out_Of_Memory, "out of memory cloning map key")
 		}
 		key_clone = kc
 		kptr = &key_clone
@@ -285,7 +292,7 @@ unmarshal_map_entry :: proc(
 		if !is_int_key {
 			delete(key_clone, u.alloc)
 		}
-		return make_err(u, .Out_Of_Memory, "out of memory inserting map entry")
+		return make_err(u, val_node, .Out_Of_Memory, "out of memory inserting map entry")
 	}
 	if tmi.value.size > 0 {
 		mem.copy(vptr, elem_ptr, tmi.value.size)
@@ -296,7 +303,7 @@ unmarshal_map_entry :: proc(
 @(private, require_results)
 unmarshal_map :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, tmi: ^runtime.Type_Info_Map) -> Unmarshal_Error {
 	if node.kind != .Table {
-		return make_err(u, .Type_Mismatch, "expected TOML table for map")
+		return make_err(u, node, .Type_Mismatch, "expected TOML table for map")
 	}
 	kbase := runtime.type_info_base(tmi.key)
 	is_int_key := false
@@ -305,14 +312,14 @@ unmarshal_map :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, tmi: ^runtime.Ty
 	#partial switch kv in kbase.variant {
 	case ^runtime.Type_Info_String:
 		if kv.encoding != .UTF_8 {
-			return make_err(u, .Unsupported_Type, "only UTF-8 string or integer map keys are supported")
+			return make_err(u, node, .Unsupported_Type, "only UTF-8 string or integer map keys are supported")
 		}
 		is_cstr = kv.is_cstring
 	case ^runtime.Type_Info_Integer:
 		is_int_key = true
 		var_int = kv
 	case:
-		return make_err(u, .Unsupported_Type, "only UTF-8 string or integer map keys are supported")
+		return make_err(u, node, .Unsupported_Type, "only UTF-8 string or integer map keys are supported")
 	}
 
 	raw_map := (^mem.Raw_Map)(dst.data)
@@ -324,7 +331,7 @@ unmarshal_map :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, tmi: ^runtime.Ty
 	}
 	cap_need := uintptr((node.table_len * 100 + runtime.MAP_LOAD_FACTOR - 1) / runtime.MAP_LOAD_FACTOR)
 	if rerr := runtime.map_reserve_dynamic(raw_map, tmi.map_info, cap_need); rerr != nil {
-		return make_err(u, .Out_Of_Memory, "out of memory reserving map")
+		return make_err(u, node, .Out_Of_Memory, "out of memory reserving map")
 	}
 
 	val_size := tmi.value.size
@@ -347,7 +354,7 @@ unmarshal_map :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, tmi: ^runtime.Ty
 		if aerr1 != nil || aerr2 != nil {
 			delete(eb, u.cache.alloc)
 			delete(zb, u.cache.alloc)
-			return make_err(u, .Out_Of_Memory, "out of memory allocating map scratch")
+			return make_err(u, node, .Out_Of_Memory, "out of memory allocating map scratch")
 		}
 		heap_elem, heap_zero = eb, zb
 		elem_ptr, zero_ptr = raw_data(heap_elem), raw_data(heap_zero)
@@ -432,7 +439,7 @@ score_union_variant :: proc(u: ^Unmarshal_Ctx, node: ^Node, var_ti: ^runtime.Typ
 @(private, require_results)
 unmarshal_union :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, uv: ^runtime.Type_Info_Union) -> Unmarshal_Error {
 	if len(uv.variants) == 0 {
-		return make_err(u, .Unsupported_Type, "empty union has no variants")
+		return make_err(u, node, .Unsupported_Type, "empty union has no variants")
 	}
 	if len(uv.variants) == 1 && !uv.no_nil {
 		inner := uv.variants[0]
@@ -452,7 +459,7 @@ unmarshal_union :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, uv: ^runtime.T
 		}
 	}
 	if best_ti == nil {
-		return make_err(u, .Type_Mismatch, "no matching union variant for TOML value")
+		return make_err(u, node, .Type_Mismatch, "no matching union variant for TOML value")
 	}
 	if err := unmarshal_node(u, node, any{dst.data, best_ti.id}); err.kind != .None {
 		return err
@@ -466,34 +473,34 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 	#partial switch v in ti.variant {
 	case ^runtime.Type_Info_String:
 		if node.kind != .String {
-			return make_err(u, .Type_Mismatch, "expected TOML string")
+			return make_err(u, node, .Type_Mismatch, "expected TOML string")
 		}
 		if v.is_cstring {
 			cs, cerr := strings.clone_to_cstring(node.str, u.alloc)
 			if cerr != nil {
-				return make_err(u, .Out_Of_Memory, "out of memory cloning cstring")
+				return make_err(u, node, .Out_Of_Memory, "out of memory cloning cstring")
 			}
 			(^cstring)(dst.data)^ = cs
 		} else {
 			s, serr := strings.clone(node.str, u.alloc)
 			if serr != nil {
-				return make_err(u, .Out_Of_Memory, "out of memory cloning string")
+				return make_err(u, node, .Out_Of_Memory, "out of memory cloning string")
 			}
 			(^string)(dst.data)^ = s
 		}
 		return {}
 	case ^runtime.Type_Info_Boolean:
 		if node.kind != .Boolean {
-			return make_err(u, .Type_Mismatch, "expected TOML boolean")
+			return make_err(u, node, .Type_Mismatch, "expected TOML boolean")
 		}
 		(^bool)(dst.data)^ = node.b
 		return {}
 	case ^runtime.Type_Info_Integer:
 		if node.kind != .Integer {
-			return make_err(u, .Type_Mismatch, "expected TOML integer")
+			return make_err(u, node, .Type_Mismatch, "expected TOML integer")
 		}
 		if ik := write_int_checked(dst.data, v, ti.size, node.i, 0, false); ik != .None {
-			return make_err(u, ik, "integer value out of target range")
+			return make_err(u, node, ik, "integer value out of target range")
 		}
 		return {}
 	case ^runtime.Type_Info_Float:
@@ -503,7 +510,7 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 		} else if node.kind == .Integer {
 			fv = f64(node.i)
 		} else {
-			return make_err(u, .Type_Mismatch, "expected TOML float")
+			return make_err(u, node, .Type_Mismatch, "expected TOML float")
 		}
 		switch ti.size {
 		case 2:
@@ -513,36 +520,41 @@ unmarshal_scalar :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any, ti: ^runtime.
 		case 8:
 			(^f64)(dst.data)^ = fv
 		case:
-			return make_err(u, .Unsupported_Type, "unsupported float size")
+			return make_err(u, node, .Unsupported_Type, "unsupported float size")
 		}
 		return {}
 	case ^runtime.Type_Info_Enum:
 		ev, ek := resolve_enum_node(node, v)
 		if ek != .None {
-			return make_err(u, ek, "invalid enum value")
+			return make_err(u, node, ek, "invalid enum value")
 		}
 		bti := runtime.type_info_base(v.base)
 		biti, bok := bti.variant.(^runtime.Type_Info_Integer)
 		if !bok {
-			return make_err(u, .Unsupported_Type, "unsupported enum backing type")
+			return make_err(u, node, .Unsupported_Type, "unsupported enum backing type")
 		}
 		if ik := write_int_checked(dst.data, biti, bti.size, ev, 0, false); ik != .None {
-			return make_err(u, ik, "enum value out of range")
+			return make_err(u, node, ik, "enum value out of range")
 		}
 		return {}
 	}
-	return make_err(u, .Unsupported_Type, "unsupported target type")
+	return make_err(u, node, .Unsupported_Type, "unsupported target type")
 }
 
 @(private, require_results)
 unmarshal_node :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_Error {
 	if node == nil || dst.data == nil {
-		return make_err(u, .Invalid_Target, "nil target")
+		return make_err(u, node, .Invalid_Target, "nil target")
 	}
 	if custom_fn, ok := find_custom_unmarshaler(u, dst.id); ok {
 		err := custom_fn(node, dst, u.alloc)
-		if err.kind != .None && err.path_len == 0 {
-			format_error_path(&u.path, &err)
+		if err.kind != .None {
+			if err.line == 0 && len(u.doc_src) > 0 {
+				err.line, err.column = compute_line_col(u.doc_src, int(node.src_off))
+			}
+			if err.path_len == 0 {
+				format_error_path(&u.path, &err)
+			}
 		}
 		return err
 	}
@@ -553,13 +565,13 @@ unmarshal_node :: proc(u: ^Unmarshal_Ctx, node: ^Node, dst: any) -> Unmarshal_Er
 			(^Datetime)(dst.data)^ = node.dt
 			return {}
 		}
-		return make_err(u, .Type_Mismatch, "expected TOML datetime")
+		return make_err(u, node, .Type_Mismatch, "expected TOML datetime")
 	}
 	#partial switch v in ti.variant {
 	case ^runtime.Type_Info_Pointer:
 		buf, aerr := mem.alloc_bytes(max(v.elem.size, 1), max(v.elem.align, 1), u.alloc)
 		if aerr != nil {
-			return make_err(u, .Out_Of_Memory, "out of memory allocating pointer")
+			return make_err(u, node, .Out_Of_Memory, "out of memory allocating pointer")
 		}
 		p := raw_data(buf)
 		(^rawptr)(dst.data)^ = p
@@ -593,7 +605,7 @@ unmarshal_any :: proc(data: string, dst: any, opts := UNMARSHAL_DEFAULT, allocat
 	if root == nil {
 		return Unmarshal_Error{kind = .Parse_Error, message = "missing TOML document root"}
 	}
-	ctx := Unmarshal_Ctx{opts = opts, alloc = allocator}
+	ctx := Unmarshal_Ctx{opts = opts, alloc = allocator, doc_src = doc.src}
 	field_cache_init(&ctx.cache, allocator)
 	defer field_cache_destroy(&ctx.cache)
 	return unmarshal_node(&ctx, root, dst)

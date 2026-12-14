@@ -200,6 +200,12 @@ edit_value_span :: proc(src: string, pos, end: int) -> (vs, ve: int, verified: b
 				p = np
 				continue
 			}
+			if c == '#' {
+				for p < end && src[p] != '\n' {
+					p += 1
+				}
+				continue
+			}
 			if c == '{' || c == '[' {
 				depth += 1
 			} else if c == '}' || c == ']' {
@@ -284,8 +290,12 @@ edit_probe_replacement :: proc(replacement: string, alloc: runtime.Allocator) ->
 	copy(probe_buf[4:], replacement)
 	probe_buf[4 + len(replacement)] = '\n'
 	doc, st := parse(string(probe_buf), {}, alloc)
+	valid := st == .Ok && table_len(document_root(&doc)) == 1 && table_get(document_root(&doc), "k") != nil
 	document_destroy(&doc)
-	return .Ok if st == .Ok else .Err_Arg
+	if st == .Err_Alloc {
+		return .Err_Alloc
+	}
+	return .Ok if valid else .Err_Arg
 }
 
 // edit_scalar replaces the value bytes of keypath inside TOML src with
@@ -294,6 +304,11 @@ edit_probe_replacement :: proc(replacement: string, alloc: runtime.Allocator) ->
 edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Status) {
 	if len(keypath) == 0 || len(replacement) == 0 {
 		return "", .Err_Arg
+	}
+	src_doc, src_st := parse(src, {}, allocator)
+	document_destroy(&src_doc)
+	if src_st != .Ok {
+		return "", src_st
 	}
 	if pst := edit_probe_replacement(replacement, allocator); pst != .Ok {
 		return "", pst

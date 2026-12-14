@@ -40,13 +40,23 @@ parse_key_path :: proc(
 		}
 		if count == len(stack_buf) {
 			backing := arena_backing(&ps.doc.arena)
-			overflow_out^ = make([dynamic]string, 0, len(stack_buf) * 2, backing)
-			for i in 0 ..< count {
-				append(overflow_out, stack_buf[i])
+			ov, merr := make([dynamic]string, 0, len(stack_buf) * 2, backing)
+			if merr != nil {
+				return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 			}
-			append(overflow_out, seg)
+			overflow_out^ = ov
+			for i in 0 ..< count {
+				if _, aerr := append(overflow_out, stack_buf[i]); aerr != nil {
+					return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
+				}
+			}
+			if _, aerr := append(overflow_out, seg); aerr != nil {
+				return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
+			}
 		} else if count > len(stack_buf) {
-			append(overflow_out, seg)
+			if _, aerr := append(overflow_out, seg); aerr != nil {
+				return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
+			}
 		} else {
 			stack_buf[count] = seg
 		}

@@ -168,6 +168,7 @@ insert_dotted :: proc(ps: ^Parser_State, start_tbl: ^Node, keys: []string, val: 
 			if !aok {
 				return ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 			}
+			sub.src_off = u32(ps.pos)
 			st := dom_table_insert_slot(ps.doc, cur, k, h, sub, slot)
 			if st != .Ok {
 				return ps_fail(ps, st, ps.pos, "out of memory")
@@ -209,6 +210,7 @@ resolve_header :: proc(ps: ^Parser_State, root: ^Node, keys: []string, is_aot: b
 			if !aok {
 				return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 			}
+			sub.src_off = u32(ps.pos)
 			st := dom_table_insert_slot(ps.doc, cur, k, h, sub, slot)
 			if st != .Ok {
 				return nil, ps_fail(ps, st, ps.pos, "out of memory")
@@ -238,6 +240,7 @@ resolve_header :: proc(ps: ^Parser_State, root: ^Node, keys: []string, is_aot: b
 			if !aok {
 				return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 			}
+			tbl.src_off = u32(ps.pos)
 			st := dom_table_insert_slot(ps.doc, cur, lk, lh, tbl, slot)
 			if st != .Ok {
 				return nil, ps_fail(ps, st, ps.pos, "out of memory")
@@ -257,6 +260,7 @@ resolve_header :: proc(ps: ^Parser_State, root: ^Node, keys: []string, is_aot: b
 		if !aok {
 			return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 		}
+		na.src_off = u32(ps.pos)
 		st := dom_table_insert_slot(ps.doc, cur, lk, lh, na, slot)
 		if st != .Ok {
 			return nil, ps_fail(ps, st, ps.pos, "out of memory")
@@ -272,6 +276,7 @@ resolve_header :: proc(ps: ^Parser_State, root: ^Node, keys: []string, is_aot: b
 	if !eok {
 		return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 	}
+	elem.src_off = u32(ps.pos)
 	pst := dom_array_push(ps.doc, arr, elem)
 	if pst != .Ok {
 		return nil, ps_fail(ps, pst, ps.pos, "out of memory")
@@ -287,11 +292,13 @@ parse_array :: proc(ps: ^Parser_State) -> (^Node, Status) {
 	ps.depth += 1
 	defer { ps.depth -= 1 }
 
+	start := ps.pos
 	ps.pos += 1 // '['
 	arr, aok := dom_new_array(ps.doc)
 	if !aok {
 		return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 	}
+	arr.src_off = u32(start)
 	if st := skip_ws_nl_comments(ps); st != .Ok {
 		return nil, st
 	}
@@ -340,11 +347,13 @@ parse_inline_table :: proc(ps: ^Parser_State) -> (^Node, Status) {
 	ps.depth += 1
 	defer { ps.depth -= 1 }
 
+	start := ps.pos
 	ps.pos += 1 // '{'
 	tbl, tok := dom_new_table(ps.doc, {.Inline})
 	if !tok {
 		return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 	}
+	tbl.src_off = u32(start)
 	if st := skip_ws_nl_comments(ps); st != .Ok {
 		return nil, st
 	}
@@ -407,7 +416,8 @@ parse_value :: proc(ps: ^Parser_State) -> (^Node, Status) {
 	if ps.pos >= len(ps.src) {
 		return nil, ps_fail(ps, .Err_Syntax, ps.pos, "expected value")
 	}
-	c := ps.src[ps.pos]
+	start := ps.pos
+	c := ps.src[start]
 	switch c {
 	case '"', '\'':
 		s, st := parse_string(ps, true)
@@ -418,6 +428,7 @@ parse_value :: proc(ps: ^Parser_State) -> (^Node, Status) {
 		if !aok {
 			return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 		}
+		n.src_off = u32(start)
 		n.str = s
 		return n, .Ok
 	case '[':
@@ -431,6 +442,7 @@ parse_value :: proc(ps: ^Parser_State) -> (^Node, Status) {
 				if !aok {
 					return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 				}
+				n.src_off = u32(start)
 				n.b = true
 				ps.pos += 4
 				return n, .Ok
@@ -444,6 +456,7 @@ parse_value :: proc(ps: ^Parser_State) -> (^Node, Status) {
 				if !aok {
 					return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 				}
+				n.src_off = u32(start)
 				n.b = false
 				ps.pos += 5
 				return n, .Ok
@@ -460,6 +473,7 @@ parse_value :: proc(ps: ^Parser_State) -> (^Node, Status) {
 		if !aok {
 			return nil, ps_fail(ps, .Err_Alloc, ps.pos, "out of memory")
 		}
+		n.src_off = u32(start)
 		n.dt = dt
 		return n, .Ok
 	}
@@ -592,6 +606,7 @@ parse :: proc(src: string, opts := Options{}, allocator := context.allocator) ->
 		body = src[3:]
 		bom_shift = 3
 	}
+	doc.src = body
 
 	root, rok := dom_new_table(&doc)
 	if !rok {

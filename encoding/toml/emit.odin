@@ -3,10 +3,39 @@
 package toml
 
 import "base:runtime"
-import "core:fmt"
 import "core:math"
 import "core:strconv"
 import "core:strings"
+
+@(private)
+Emit_Alloc_State :: struct {
+	backing: runtime.Allocator,
+	failed:  bool,
+}
+
+@(private)
+emit_alloc_proc :: proc(
+	allocator_data: rawptr,
+	mode: runtime.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location := #caller_location,
+) -> ([]u8, runtime.Allocator_Error) {
+	st := (^Emit_Alloc_State)(allocator_data)
+	data, err := st.backing.procedure(st.backing.data, mode, size, alignment, old_memory, old_size, location)
+	if err != nil {
+		st.failed = true
+	}
+	return data, err
+}
+
+@(private)
+emit_hex_escape :: proc(b: ^strings.Builder, c: u8) {
+	hex := "0123456789ABCDEF"
+	seq := [6]u8{'\\', 'u', '0', '0', hex[(c >> 4) & 0xF], hex[c & 0xF]}
+	strings.write_bytes(b, seq[:])
+}
 
 @(private)
 put_digits2 :: proc(b: ^strings.Builder, v: u32) {
@@ -148,7 +177,7 @@ emit_basic_bytes :: proc(b: ^strings.Builder, s: string) {
 		case '\r':
 			strings.write_string(b, "\\r")
 		case:
-			fmt.sbprintf(b, "\\u%04X", u32(c))
+			emit_hex_escape(b, c)
 		}
 	}
 	strings.write_byte(b, '"')
@@ -230,35 +259,50 @@ is_section_node :: proc(v: ^Node) -> bool {
 }
 
 @(private)
-emit_section :: proc(b: ^strings.Builder, prefix, key: string, n: ^Node, alloc: runtime.Allocator) {
+emit_section :: proc(b: ^strings.Builder, prefix, key: string, n: ^Node, alloc: runtime.Allocator, failed: ^bool) {
+	if failed^ {
+		return
+	}
 	hb, herr := strings.builder_make(alloc)
-	_ = herr
+	if herr != nil {
+		failed^ = true
+		return
+	}
 	defer strings.builder_destroy(&hb)
 	if len(prefix) > 0 {
 		strings.write_string(&hb, prefix)
 		strings.write_byte(&hb, '.')
 	}
 	emit_key(&hb, key)
+	if failed^ {
+		return
+	}
 	hdr := strings.to_string(hb)
 
 	if n.kind == .Array {
 		for i in 0 ..< n.array_len {
+			if failed^ {
+				return
+			}
 			strings.write_string(b, "[[")
 			strings.write_string(b, hdr)
 			strings.write_string(b, "]]\n")
-			emit_table_children(b, hdr, n.items[i], alloc)
+			emit_table_children(b, hdr, n.items[i], alloc, failed)
 		}
 		return
 	}
 	strings.write_byte(b, '[')
 	strings.write_string(b, hdr)
 	strings.write_string(b, "]\n")
-	emit_table_children(b, hdr, n, alloc)
+	emit_table_children(b, hdr, n, alloc, failed)
 }
 
 @(private)
-emit_table_children :: proc(b: ^strings.Builder, prefix: string, t: ^Node, alloc: runtime.Allocator) {
+emit_table_children :: proc(b: ^strings.Builder, prefix: string, t: ^Node, alloc: runtime.Allocator, failed: ^bool) {
 	for i in 0 ..< t.table_len {
+		if failed^ {
+			return
+		}
 		e := t.entries[i]
 		if !is_section_node(e.value) {
 			emit_key(b, e.key)
@@ -268,9 +312,12 @@ emit_table_children :: proc(b: ^strings.Builder, prefix: string, t: ^Node, alloc
 		}
 	}
 	for i in 0 ..< t.table_len {
+		if failed^ {
+			return
+		}
 		e := t.entries[i]
 		if is_section_node(e.value) {
-			emit_section(b, prefix, e.key, e.value, alloc)
+			emit_section(b, prefix, e.key, e.value, alloc, failed)
 		}
 	}
 }
@@ -281,11 +328,17 @@ emit :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)
 	if doc == nil || doc.root == nil || doc.err.status != .Ok {
 		return "", .Err_Arg
 	}
-	b, berr := strings.builder_make(allocator)
+	alloc_state := Emit_Alloc_State{backing = allocator}
+	tracked := runtime.Allocator{procedure = emit_alloc_proc, data = &alloc_state}
+	b, berr := strings.builder_make(tracked)
 	if berr != nil {
 		return "", .Err_Alloc
 	}
-	emit_table_children(&b, "", doc.root, allocator)
+	emit_table_children(&b, "", doc.root, tracked, &alloc_state.failed)
+	if alloc_state.failed {
+		strings.builder_destroy(&b)
+		return "", .Err_Alloc
+	}
 	return strings.to_string(b), .Ok
 }
 
@@ -326,7 +379,7 @@ emit_json_string :: proc(b: ^strings.Builder, s: string) {
 		case '\r':
 			strings.write_string(b, "\\r")
 		case:
-			fmt.sbprintf(b, "\\u%04X", u32(c))
+			emit_hex_escape(b, c)
 		}
 	}
 	strings.write_byte(b, '"')
@@ -455,11 +508,17 @@ emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, St
 	if doc == nil || doc.root == nil || doc.err.status != .Ok {
 		return "", .Err_Arg
 	}
-	b, berr := strings.builder_make(allocator)
+	alloc_state := Emit_Alloc_State{backing = allocator}
+	tracked := runtime.Allocator{procedure = emit_alloc_proc, data = &alloc_state}
+	b, berr := strings.builder_make(tracked)
 	if berr != nil {
 		return "", .Err_Alloc
 	}
 	emit_json_tagged_value(&b, doc.root)
+	if alloc_state.failed {
+		strings.builder_destroy(&b)
+		return "", .Err_Alloc
+	}
 	return strings.to_string(b), .Ok
 }
 
@@ -470,10 +529,16 @@ emit_json_natural :: proc(doc: ^Document, allocator := context.allocator) -> (st
 	if doc == nil || doc.root == nil || doc.err.status != .Ok {
 		return "", .Err_Arg
 	}
-	b, berr := strings.builder_make(allocator)
+	alloc_state := Emit_Alloc_State{backing = allocator}
+	tracked := runtime.Allocator{procedure = emit_alloc_proc, data = &alloc_state}
+	b, berr := strings.builder_make(tracked)
 	if berr != nil {
 		return "", .Err_Alloc
 	}
 	emit_json_nat_value(&b, doc.root)
+	if alloc_state.failed {
+		strings.builder_destroy(&b)
+		return "", .Err_Alloc
+	}
 	return strings.to_string(b), .Ok
 }
