@@ -8,9 +8,10 @@
 // a11y_uia_property_value, BSTRs client-freed after the
 // raise returns… the UIA runtime copies them during the
 // call, so we VariantClear after).
-package platform
+package a11y
 
 import "base:runtime"
+import plat "onaz:platform"
 import win "core:sys/windows"
 import ui "onaz:ui"
 
@@ -19,7 +20,7 @@ import ui "onaz:ui"
 @(require_results)
 a11y_bridge_attach_windows :: proc "system" (b: ^A11y_Bridge, hwnd: win.HWND) -> rawptr {
 	context = runtime.default_context()
-	if b == nil || !hwnd_is_valid(hwnd) {
+	if b == nil || cast(rawptr)hwnd == nil {
 		return nil
 	}
 	root := a11y_uia_window_root(b, hwnd)
@@ -154,54 +155,45 @@ a11y_uia_raise_property :: proc "system" (b: ^A11y_Bridge, hwnd: win.HWND, id: u
 	a11y_uia_variant_free(&new_var)
 }
 
-// a11y_handle_getobject_bridge is the wndproc entry.
-@(private, require_results)
-a11y_handle_getobject_bridge :: proc "contextless" (bk: ^Windows_Backend, w: ^Windows_Window, w_param: win.WPARAM, l_param: win.LPARAM) -> bool {
-	br := a11y_windows_bridge_of(bk, w)
+// a11y_windows_hook_entry is the plat.A11y_Hook callback
+// the wndproc calls on WM_GETOBJECT. Contextless per the
+// hook contract: it restores the context itself, lazily
+// enables the snapshot, and answers via
+// UiaReturnRawElementProvider.
+a11y_windows_hook_entry :: proc "contextless" (provider: rawptr, hwnd_i, w_param, l_param: i64) -> (bool, i64) {
+	context = runtime.default_context()
+	br := cast(^A11y_Bridge)provider
 	if br == nil || !br.attached {
-		return false
+		return false, 0
 	}
-	res := a11y_handle_getobject(br, w.hwnd, w_param, l_param)
-	a11y_uia_set_last_result(res)
-	return res != 0
+	hwnd := cast(win.HWND)cast(rawptr)uintptr(hwnd_i)
+	if cast(rawptr)hwnd == nil {
+		return false, 0
+	}
+	if err := a11y_bridge_enable(br); err != .None {
+		return false, 0
+	}
+	root := a11y_bridge_attach_windows(br, hwnd)
+	if root == nil {
+		return false, 0
+	}
+	res := UiaReturnRawElementProvider(hwnd, win.WPARAM(w_param), win.LPARAM(l_param), root)
+	return res != 0, i64(res)
 }
 
-// a11y_windows_bridge_of resolves the A11y_Bridge bound to
-// one window slot.
-@(private, require_results)
-a11y_windows_bridge_of :: proc "contextless" (bk: ^Windows_Backend, w: ^Windows_Window) -> ^A11y_Bridge {
-	if bk == nil || w == nil {
-		return nil
-	}
-	return w.a11y
-}
-
-// a11y_windows_attach binds a bridge to one open window.
+// attach_windows binds a bridge to one open window by
+// registering the WM_GETOBJECT hook with the platform
+// backend. The platform sees only the opaque hook
+// (a11y_hook.odin); the HWND arrives per-message through
+// the callback parameters.
 @(require_results)
-a11y_windows_attach :: proc(p: ^Platform, h: Window_Handle, br: ^A11y_Bridge) -> Error {
-	if err := check_window(p, h); err != nil {
-		return err
+attach_windows :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error {
+	context = runtime.default_context()
+	if br == nil || !br.attached {
+		return plat.Platform_Error.Bad_Input
 	}
-	bk, idx, lerr := lookup_window(p, h)
-	if lerr != nil {
-		return lerr
-	}
-	if br == nil {
-		return Platform_Error.Bad_Input
-	}
-	bk.windows[idx].a11y = br
-	return nil
-}
-
-// a11y_uia_last_result returns the LRESULT stashed by the
-// last WM_GETOBJECT answer.
-@(private, require_results)
-a11y_uia_last_result :: proc "contextless" () -> win.LRESULT {
-	return a11y_uia_last
-}
-
-a11y_uia_last: win.LRESULT
-
-a11y_uia_set_last_result :: proc "contextless" (r: win.LRESULT) {
-	a11y_uia_last = r
+	return plat.window_set_a11y_hook(p, h, plat.A11y_Hook{
+		provider = rawptr(br),
+		getobject = a11y_windows_hook_entry,
+	})
 }

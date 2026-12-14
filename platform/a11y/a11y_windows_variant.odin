@@ -13,7 +13,7 @@
 // UIAutomationSimpleProvider). SAFEARRAYs from
 // GetRuntimeId/GetEmbeddedFragmentRoots are the client's
 // to SafeArrayDestroy.
-package platform
+package a11y
 
 import win "core:sys/windows"
 import ui "onaz:ui"
@@ -592,6 +592,8 @@ a11y_uia_role_name_local :: proc "contextless" (role: ui.A11y_Role) -> string {
 	case .Scroll_Area: return "scroll area"
 	case .Image: return "image"
 	case .Separator: return "separator"
+	case .Tree: return "tree"
+	case .Tree_Item: return "tree item"
 	}
 	return "none"
 }
@@ -606,12 +608,12 @@ a11y_uia_class_name :: proc "contextless" (e: ui.A11y_Node) -> string {
 	case .Scroll_Area: return "OnazScrollArea"
 	case .Label: return "OnazLabel"
 	case .Button, .Icon_Button, .Chip, .Nav_Row, .File_Picker: return "OnazButton"
-	case .Select_Button: return "OnazComboBox"
+	case .Select_Button, .Combo_Box: return "OnazComboBox"
 	case .Checkbox: return "OnazCheckBox"
 	case .Toggle, .Toggle_Switch: return "OnazToggle"
 	case .Radio: return "OnazRadioButton"
 	case .Slider: return "OnazSlider"
-	case .Stepper: return "OnazSpinButton"
+	case .Stepper, .Number_Input: return "OnazSpinButton"
 	case .Separator: return "OnazSeparator"
 	case .Spacer: return "OnazSpacer"
 	case .Progress, .Spinner: return "OnazProgressBar"
@@ -622,6 +624,8 @@ a11y_uia_class_name :: proc "contextless" (e: ui.A11y_Node) -> string {
 	case .Menu_Bar: return "OnazMenuBar"
 	case .List: return "OnazList"
 	case .Table: return "OnazTable"
+	case .Tree_View: return "OnazTree"
+	case .Collapsing_Header: return "OnazButton"
 	case .Button_Group, .Container, .Card, .Group_Box, .Grid, .Split_Pane, .Center, .Stack, .Canvas_View, .Settings_Card, .Settings_Row:
 		return "OnazGroup"
 	}

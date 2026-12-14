@@ -10,7 +10,7 @@
 // UIAutomationCore.h in the Windows SDK) in M3 R2:
 // pattern ids 10000.., property ids 30000.., control types
 // 50000.., event ids 20000...
-package platform
+package a11y
 
 import ui "onaz:ui"
 
@@ -212,6 +212,10 @@ a11y_uia_control_type :: proc "contextless" (role: ui.A11y_Role) -> u32 {
 		return UIA_CONTROL_TYPE_IMAGE
 	case .Separator:
 		return UIA_CONTROL_TYPE_SEPARATOR
+	case .Tree:
+		return UIA_CONTROL_TYPE_TREE
+	case .Tree_Item:
+		return 50024 // UIA_TreeItemControlTypeId
 	}
 	return UIA_CONTROL_TYPE_CUSTOM
 }

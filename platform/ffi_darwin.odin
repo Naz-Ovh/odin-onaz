@@ -107,3 +107,51 @@ DARWIN_O_NONBLOCK :: 0x0004
 runloop_default_mode :: proc "contextless" () -> CF.RunLoopMode {
 	return CF.kRunLoopDefaultMode
 }
+
+// --- a11y package exports (M3 R3) ----------------------------
+// The onaz:platform/a11y bridges use these instead of
+// reaching into platform privates. All are thin, documented
+// in their contracts; none knows about ui.
+
+// a11y_msg_send is intrinsics.objc_send re-exported.
+a11y_msg_send :: intrinsics.objc_send
+
+// a11y_nsstring_from_utf8 copies s into a new NSString.
+// allocator storage for the byte buffer only (NSString
+// copies the bytes). Nil on allocation failure.
+@(require_results)
+a11y_nsstring_from_utf8 :: proc(s: string, allocator := context.allocator) -> ^NS.String {
+	return nsstring_from_utf8(s, allocator)
+}
+
+// a11y_nsstring_byte_len is nsstring_byte_len, exported.
+@(require_results)
+a11y_nsstring_byte_len :: proc "contextless" (s: ^NS.String) -> int {
+	return nsstring_byte_len(s)
+}
+
+// a11y_nsstring_to_string copies an NSString's UTF-8 bytes
+// into caller storage (allocator; the caller uses it
+// synchronously). Empty on nil.
+@(require_results)
+a11y_nsstring_to_string :: proc(s: ^NS.String, allocator := context.allocator) -> string {
+	if s == nil {
+		return ""
+	}
+	n := nsstring_byte_len(s)
+	if n <= 0 {
+		return ""
+	}
+	buf := make([]u8, n, allocator)
+	cstr := msg_send(cstring, s, "UTF8String")
+	if cstr == nil {
+		return ""
+	}
+	src_bytes := cast([^]u8)cast(rawptr)cstr
+	src_len := 0
+	for src_len < n && src_bytes[src_len] != 0 {
+		src_len += 1
+	}
+	copy(buf, src_bytes[:src_len])
+	return string(buf)
+}

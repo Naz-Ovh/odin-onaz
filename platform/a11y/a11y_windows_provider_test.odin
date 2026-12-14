@@ -1,5 +1,5 @@
 #+build windows
-package platform
+package a11y
 
 import "base:intrinsics"
 import "core:testing"

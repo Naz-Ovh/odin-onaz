@@ -6,7 +6,7 @@
 // them on every OS (a11y_windows_layout_test.odin has no
 // build tag). The windows-only method files cast at the
 // foreign boundary (win.HRESULT is distinct i32 there).
-package platform
+package a11y
 
 // HRESULT result codes used by the provider.
 UIA_S_OK :: i32(0)

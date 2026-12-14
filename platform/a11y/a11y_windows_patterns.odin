@@ -14,7 +14,7 @@
 // headers (SAFEARRAY**) + major; TableItem header items;
 // Grid GetItem(row,col)+counts; GridItem row/col/spans/
 // containing grid.
-package platform
+package a11y
 
 import "base:runtime"
 import win "core:sys/windows"

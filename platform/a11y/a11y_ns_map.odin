@@ -7,7 +7,7 @@
 // public NSAccessibility* values (NSAccessibility.h);
 // NSAccessibilityFocusedUIElementChangedNotification etc. are
 // posted by the darwin backend.
-package platform
+package a11y
 
 import ui "onaz:ui"
 
@@ -110,6 +110,10 @@ a11y_ns_role :: proc(role: ui.A11y_Role) -> string {
 		return NS_ROLE_IMAGE
 	case .Separator:
 		return NS_ROLE_SEPARATOR
+	case .Tree:
+		return NS_ROLE_LIST
+	case .Tree_Item:
+		return NS_ROLE_ROW
 	}
 	return NS_ROLE_UNKNOWN
 }

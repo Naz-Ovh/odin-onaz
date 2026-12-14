@@ -486,9 +486,10 @@ wnd_proc_dispatch_rest :: proc "contextless" (hwnd: win.HWND, msg: win.UINT, w_p
 		}
 		return 0
 	case win.WM_GETOBJECT:
-		// M3: UI Automation (host glue lives in a11y_windows_host.odin).
-		if a11y_handle_getobject_bridge(b, w, w_param, l_param) {
-			return a11y_uia_last_result()
+		// M3 R3: UI Automation via the per-window hook
+		// (a11y_hook.odin; bridges live in onaz:platform/a11y).
+		if handled, lr := a11y_getobject_dispatch(b, w, i64(cast(uintptr)cast(rawptr)hwnd), i64(w_param), i64(l_param)); handled {
+			return win.LRESULT(lr)
 		}
 		return win.DefWindowProcW(hwnd, msg, w_param, l_param)
 	case win.WM_CAPTURECHANGED:

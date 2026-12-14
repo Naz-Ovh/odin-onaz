@@ -6,7 +6,7 @@
 // point, get focus). Pattern methods are in
 // a11y_windows_patterns.odin. All proc "system" with
 // context restored first.
-package platform
+package a11y
 
 import "base:runtime"
 import win "core:sys/windows"

@@ -680,32 +680,31 @@ Owner test list (M1 - run on a real Mac with
 
 ## Screen-reader bridges (M3)
 
-Three OS bridges expose the `onaz:ui` accessibility snapshot
-(`ui/a11y.odin`) to the platform screen reader, raise events
-from the per-frame change list, and route OS action requests
-to `ui.a11y_invoke`. The portable core
-(`a11y_core.odin`: lazy pools, tree walking, change
-classification) and the pure mapping layers
-(`a11y_uia_map.odin`, `a11y_atspi_map.odin`,
-`a11y_ns_map.odin`, each with headless `*_test.odin` on
-every OS) are shared; OS code lives in
-`a11y_windows.odin` (+ `_patterns`/`_host`),
-`a11y_linux.odin` (+ `_events`/`_handlers`, `#+build linux`)
-and `a11y_darwin.odin`.
+The bridges live in the **`onaz:platform/a11y`** subpackage
+(see `a11y/README.md`): it imports both `onaz:platform` and
+`onaz:ui` and exposes the `onaz:ui` snapshot
+(`ui/a11y.odin`) to each OS screen reader (events from the
+per-frame change list, actions via `ui.a11y_invoke`).
+`onaz:platform` itself never imports `onaz:ui` — it only
+carries the minimal hook (`a11y_hook.odin`: a per-window
+opaque provider + one WM_GETOBJECT callback on Windows,
+an opaque provider slot in the darwin view ivar; Linux
+needs no hook). The portable core (lazy pools, tree
+walking, change classification) and pure mapping layers
+are in `a11y/`; OS code is by suffix as before.
 
 Bridge lifecycle (all backends): the host builds one
-`A11y_Bridge` per window with `a11y_bridge_attach`
+`a11y.Bridge` per window with `a11y.attach`
 (`A11y_Bridge_Config{ctx, nodes/prev/changes/overrides
 optional, x_off/y_off screen offset, scale_permille}`),
-then one of the attach procs (`a11y_windows_attach` +
-WM_GETOBJECT glue on Windows, `a11y_bridge_attach_linux`
-on Linux, view-state `a11y` field on macOS). Per committed
-frame the host calls the backend flush
-(`a11y_bridge_flush_windows` / `a11y_bridge_flush_linux` /
-`a11y_bridge_flush_darwin`), and per wait batch the Linux
-poll (`a11y_bridge_poll_linux`) / macOS poll
-(`a11y_bridge_poll_darwin`). Detach with
-`a11y_bridge_detach` (+ `_linux`).
+then `a11y.attach_windows` (registers the WM_GETOBJECT
+hook), `a11y.attach_linux` (session-bus Status watch), or
+`a11y.attach_darwin` (sets the view's opaque provider +
+installs the accessibility IMPs). Per committed frame the
+host calls the backend flush (`flush_windows` /
+`flush_linux` / `flush_darwin`), and per wait batch the
+Linux poll (`poll_linux`) / macOS poll (`poll_darwin`).
+Detach with `detach` (+ `detach_linux` on Linux).
 
 Zero cost when no screen reader is active: the ui snapshot
 stays off until the OS asks — first `WM_GETOBJECT` (UIA),

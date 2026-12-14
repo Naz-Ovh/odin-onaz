@@ -19,13 +19,14 @@
 // disabled->enabled (macOS has no enable callback, so the
 // host's per-frame poll is the trigger, documented in the
 // README runbook).
-package platform
+package a11y
 
 import "base:intrinsics"
 import "base:runtime"
 
 import NS "core:sys/darwin/Foundation"
 import ObjC "core:sys/darwin/ObjectiveC"
+import plat "onaz:platform"
 import AppKit "vendor:darwin/AppKit"
 import ui "onaz:ui"
 
@@ -98,8 +99,8 @@ a11y_darwin_element_for :: proc(view: AppKit.id, b: ^A11y_Bridge, id: ui.A11y_Id
 	if !ok {
 		return nil
 	}
-	role_ns := nsstring_from_utf8(a11y_ns_role(e.role), context.temp_allocator)
-	label_ns := nsstring_from_utf8(e.name, context.temp_allocator)
+	role_ns := plat.a11y_nsstring_from_utf8(a11y_ns_role(e.role), context.temp_allocator)
+	label_ns := plat.a11y_nsstring_from_utf8(e.name, context.temp_allocator)
 	frame := a11y_darwin_frame(b, e)
 	obj := AppKit.AccessibilityElement_accessibilityElementWithRole(
 		role_ns, frame, label_ns, view)
@@ -182,7 +183,7 @@ a11y_darwin_is_enabled :: proc(view: AppKit.id) -> bool {
 	if view == nil {
 		return false
 	}
-	return bool(msg_send(bool, cast(^AppKit.View)view, "isAccessibilityEnabled"))
+	return bool(plat.a11y_msg_send(bool, cast(^AppKit.View)view, "isAccessibilityEnabled"))
 }
 
 // a11y_bridge_poll_darwin checks the accessibility-enabled
@@ -259,11 +260,11 @@ a11y_darwin_post :: proc(view: AppKit.id, e: ui.A11y_Node, name: string) {
 	// Element-specific posts need the element object; the
 	// host view path (view_darwin) resolves it via the
 	// cache. Kept minimal (cross-checked only, see README).
-	name_ns := nsstring_from_utf8(name, context.temp_allocator)
+	name_ns := plat.a11y_nsstring_from_utf8(name, context.temp_allocator)
 	if name_ns == nil {
 		return
 	}
-	_ = msg_send(bool, cast(^AppKit.Object)intrinsics.objc_find_class("NSAccessibility"), "postNotification:")
+	_ = plat.a11y_msg_send(bool, cast(^AppKit.Object)intrinsics.objc_find_class("NSAccessibility"), "postNotification:")
 }
 
 // a11y_darwin_post_children_changed posts the view-level
@@ -271,9 +272,9 @@ a11y_darwin_post :: proc(view: AppKit.id, e: ui.A11y_Node, name: string) {
 @(private)
 a11y_darwin_post_children_changed :: proc(view: AppKit.id) {
 	context = runtime.default_context()
-	name_ns := nsstring_from_utf8("AXChildrenChanged", context.temp_allocator)
+	name_ns := plat.a11y_nsstring_from_utf8("AXChildrenChanged", context.temp_allocator)
 	_ = name_ns
-	_ = bool(msg_send(bool, cast(^AppKit.View)view, "accessibilityPostNotification:"))
+	_ = bool(plat.a11y_msg_send(bool, cast(^AppKit.View)view, "accessibilityPostNotification:"))
 }
 
 // a11y_darwin_perform_action routes one
@@ -304,14 +305,13 @@ a11y_darwin_perform_action :: proc(b: ^A11y_Bridge, id: ui.A11y_Id, action_name:
 	}
 }
 
-// a11y_darwin_register_a11y_methods installs the NSAccessibility
-// methods on the OnazDarwinView class (called from
-// darwin_register_view_class). The IMPs answer from the
-// per-view bridge via Darwin_View_State (view_darwin.odin
-// carries the bridge pointer in an added field; see
-// a11y_darwin_view_bridge in view_darwin glue notes).
-@(private)
-a11y_darwin_register_a11y_methods :: proc(cls: ObjC.Class) {
+// register_a11y_methods installs the NSAccessibility
+// methods on the OnazDarwinView class. Called by
+// attach_darwin at bridge attach time (the platform class
+// registers before any bridge exists — view_darwin.odin).
+// The IMPs answer from the per-view bridge via the
+// platform's opaque provider slot.
+register_a11y_methods :: proc(cls: ObjC.Class) {
 	context = runtime.default_context()
 	if cls == nil {
 		return
@@ -330,7 +330,7 @@ a11y_darwin_register_a11y_methods :: proc(cls: ObjC.Class) {
 		cast(ObjC.IMP)cast(rawptr)a11y_darwin_value_imp, "@@:")
 	// accessibilityFrame -> CGRect
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("accessibilityFrame"),
-		cast(ObjC.IMP)cast(rawptr)a11y_darwin_frame_imp, RECT_ENCODING)
+		cast(ObjC.IMP)cast(rawptr)a11y_darwin_frame_imp, "{CGRect={CGPoint=dd}{CGSize=dd}}")
 	// accessibilityActions -> NSArray of NSString
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("accessibilityActions"),
 		cast(ObjC.IMP)cast(rawptr)a11y_darwin_actions_imp, "@@:")
@@ -346,7 +346,7 @@ a11y_darwin_register_a11y_methods :: proc(cls: ObjC.Class) {
 
 a11y_darwin_children_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.id {
 	context = runtime.default_context()
-	_, b, ok := a11y_darwin_view_bridge(self)
+	b, ok := a11y_darwin_view_bridge(self)
 	if !ok {
 		return nil
 	}
@@ -357,15 +357,15 @@ a11y_darwin_children_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.
 a11y_darwin_role_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.id {
 	context = runtime.default_context()
 	if e, ok := a11y_darwin_self_entry(self); ok {
-		return cast(AppKit.id)nsstring_from_utf8(a11y_ns_role(e.role), context.temp_allocator)
+		return cast(AppKit.id)plat.a11y_nsstring_from_utf8(a11y_ns_role(e.role), context.temp_allocator)
 	}
-	return cast(AppKit.id)nsstring_from_utf8(NS_ROLE_UNKNOWN, context.temp_allocator)
+	return cast(AppKit.id)plat.a11y_nsstring_from_utf8(NS_ROLE_UNKNOWN, context.temp_allocator)
 }
 
 a11y_darwin_label_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.id {
 	context = runtime.default_context()
 	if e, ok := a11y_darwin_self_entry(self); ok {
-		return cast(AppKit.id)nsstring_from_utf8(e.name, context.temp_allocator)
+		return cast(AppKit.id)plat.a11y_nsstring_from_utf8(e.name, context.temp_allocator)
 	}
 	return nil
 }
@@ -374,14 +374,14 @@ a11y_darwin_value_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.id 
 	context = runtime.default_context()
 	if e, ok := a11y_darwin_self_entry(self); ok {
 		buf: [64]u8
-		return cast(AppKit.id)nsstring_from_utf8(a11y_ns_value_text(e, buf[:]), context.temp_allocator)
+		return cast(AppKit.id)plat.a11y_nsstring_from_utf8(a11y_ns_value_text(e, buf[:]), context.temp_allocator)
 	}
 	return nil
 }
 
 a11y_darwin_frame_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> NS.Rect {
 	context = runtime.default_context()
-	if _, b, ok := a11y_darwin_view_bridge(self); ok {
+	if b, ok := a11y_darwin_view_bridge(self); ok {
 		if e, eok := a11y_darwin_self_entry(self); eok {
 			return a11y_darwin_frame(b, e)
 		}
@@ -397,7 +397,7 @@ a11y_darwin_actions_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.i
 		alloc := context.temp_allocator
 		items := make([dynamic]AppKit.id, alloc)
 		for i in 0..<n {
-			append(&items, cast(AppKit.id)nsstring_from_utf8(names[i], alloc))
+			append(&items, cast(AppKit.id)plat.a11y_nsstring_from_utf8(names[i], alloc))
 		}
 		if len(items) == 0 {
 			return cast(AppKit.id)NS.Array_array()
@@ -409,7 +409,7 @@ a11y_darwin_actions_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL) -> AppKit.i
 
 a11y_darwin_perform_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL, action: AppKit.id) {
 	context = runtime.default_context()
-	_, b, ok := a11y_darwin_view_bridge(self)
+	b, ok := a11y_darwin_view_bridge(self)
 	if !ok {
 		return
 	}
@@ -422,7 +422,7 @@ a11y_darwin_perform_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL, action: App
 
 a11y_darwin_at_point_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL, point: NS.Point) -> AppKit.id {
 	context = runtime.default_context()
-	_, b, ok := a11y_darwin_view_bridge(self)
+	b, ok := a11y_darwin_view_bridge(self)
 	if !ok {
 		return nil
 	}
@@ -453,17 +453,18 @@ a11y_darwin_at_point_imp :: proc "c" (self: AppKit.id, cmd: ObjC.SEL, point: NS.
 	return a11y_darwin_element_for(self, b, best)
 }
 
-// a11y_darwin_view_bridge resolves (state, bridge) for a
-// view instance via its indexed ivar. The bridge pointer
-// lives in Darwin_View_State.a11y (added by the glue in
-// view_darwin.odin; nil when unattached).
+// a11y_darwin_view_bridge resolves the bridge for a view
+// instance via the platform's opaque provider slot
+// (Darwin_View_State.a11y_provider; nil when unattached).
+// The state itself is platform-owned; only the bridge
+// pointer crosses back.
 @(private, require_results)
-a11y_darwin_view_bridge :: proc "contextless" (self: AppKit.id) -> (state: ^Darwin_View_State, b: ^A11y_Bridge, ok: bool) {
-	st := view_state_of(self)
-	if st == nil {
-		return nil, nil, false
+a11y_darwin_view_bridge :: proc "contextless" (self: AppKit.id) -> (b: ^A11y_Bridge, ok: bool) {
+	prov := plat.a11y_provider_of(self)
+	if prov == nil {
+		return nil, false
 	}
-	return st, st.a11y, st.a11y != nil
+	return cast(^A11y_Bridge)prov, true
 }
 
 // a11y_darwin_self_entry returns the snapshot entry the
@@ -474,7 +475,7 @@ a11y_darwin_view_bridge :: proc "contextless" (self: AppKit.id) -> (state: ^Darw
 @(private, require_results)
 a11y_darwin_self_entry :: proc(self: AppKit.id) -> (ui.A11y_Node, bool) {
 	context = runtime.default_context()
-	_, b, ok := a11y_darwin_view_bridge(self)
+	b, ok := a11y_darwin_view_bridge(self)
 	if !ok {
 		return {}, false
 	}
@@ -485,31 +486,34 @@ a11y_darwin_self_entry :: proc(self: AppKit.id) -> (ui.A11y_Node, bool) {
 	return snap[0], true
 }
 
+// attach_darwin binds a bridge to one darwin window:
+// stores the opaque provider in the view's indexed ivar
+// (platform-owned slot) and installs the NSAccessibility
+// IMPs on the view class (once; class_addMethod on an
+// existing selector replaces, so re-attach is safe).
+@(require_results)
+attach_darwin :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error {
+	context = runtime.default_context()
+	if br == nil || !br.attached {
+		return plat.Platform_Error.Bad_Input
+	}
+	if err := plat.window_set_a11y_provider(p, h, rawptr(br)); err != nil {
+		return err
+	}
+	if cls := plat.darwin_view_class_of(p); cls != nil {
+		register_a11y_methods(cls)
+	}
+	return nil
+}
+
 // a11y_darwin_nsstring_to_string copies an NSString's UTF-8
 // bytes into caller storage (temp allocator; the IMP uses
-// it synchronously).
+// it synchronously) via the platform helper.
 @(private, require_results)
 a11y_darwin_nsstring_to_string :: proc(s: AppKit.id) -> string {
 	context = runtime.default_context()
 	if s == nil {
 		return ""
 	}
-	n := nsstring_byte_len(cast(^NS.String)s)
-	if n <= 0 {
-		return ""
-	}
-	buf := make([]u8, n, context.temp_allocator)
-	// NSString UTF8String via objc_send (borrowed, copied).
-	cstr := msg_send(cstring, cast(^NS.String)s, "UTF8String")
-	if cstr == nil {
-		return ""
-	}
-	src_bytes := cast([^]u8)cast(rawptr)cstr
-	src_len := 0
-	for src_len < n && src_bytes[src_len] != 0 {
-		src_len += 1
-	}
-	src := src_bytes[:src_len]
-	copy(buf, src)
-	return string(buf)
+	return plat.a11y_nsstring_to_string(cast(^NS.String)s, context.temp_allocator)
 }

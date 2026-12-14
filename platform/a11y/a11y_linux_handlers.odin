@@ -1,5 +1,5 @@
 #+build linux
-package platform
+package a11y
 
 import "core:strings"
 import ui "onaz:ui"

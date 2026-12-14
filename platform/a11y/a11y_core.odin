@@ -22,9 +22,10 @@
 // pools, and while disabled a11y_build is a single flag test
 // per committed frame. Lazy pools allocate once, on first
 // enable, from the bridge allocator and free at destroy.
-package platform
+package a11y
 
 import "base:runtime"
+import plat "onaz:platform"
 import ui "onaz:ui"
 
 // Default snapshot pool sizes allocated lazily at first
@@ -314,13 +315,13 @@ a11y_bridge_find :: proc "contextless" (b: ^A11y_Bridge, id: ui.A11y_Id) -> (ui.
 // platform Error union (not ui.Error) is returned so the
 // bridge API matches the rest of this package.
 @(require_results)
-a11y_bridge_invoke :: proc(b: ^A11y_Bridge, id: ui.A11y_Id, action: ui.A11y_Action, text_value: string = "", num_value: f32 = 0) -> (bool, Error) {
+a11y_bridge_invoke :: proc(b: ^A11y_Bridge, id: ui.A11y_Id, action: ui.A11y_Action, text_value: string = "", num_value: f32 = 0) -> (bool, plat.Error) {
 	if b == nil || !b.enabled {
-		return false, Platform_Error.Bad_Input
+		return false, plat.Platform_Error.Bad_Input
 	}
 	ok, uerr := ui.a11y_invoke(b.cfg.ctx, id, action, text_value, num_value)
 	if uerr != nil {
-		return ok, Platform_Error.Bad_Handle
+		return ok, plat.Platform_Error.Bad_Handle
 	}
 	return ok, nil
 }

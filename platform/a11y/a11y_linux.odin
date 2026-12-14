@@ -1,5 +1,5 @@
 #+build linux
-package platform
+package a11y
 
 import "base:runtime"
 import "core:os"

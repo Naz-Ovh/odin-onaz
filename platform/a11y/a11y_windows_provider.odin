@@ -6,7 +6,7 @@
 // a11y_windows_variant.odin. Every method is proc "system"
 // (stdcall, no Odin context): it restores
 // runtime.default_context() first, then runs plain Odin.
-package platform
+package a11y
 
 import "base:intrinsics"
 import "base:runtime"

@@ -8,7 +8,7 @@
 // Role/state integers are the public AT-SPI2 values
 // (atspi-types.h; cross-checked against PyGObject's Atspi
 // enums and the live bus on this desktop).
-package platform
+package a11y
 
 import ui "onaz:ui"
 
@@ -46,6 +46,8 @@ ATSPI_ROLE_TABLE_ROW :: 90
 ATSPI_ROLE_COLUMN_HEADER :: 10
 ATSPI_ROLE_SWITCH :: 130
 ATSPI_ROLE_TOGGLE_BUTTON :: 62
+ATSPI_ROLE_TREE :: 65
+ATSPI_ROLE_TREE_ITEM :: 91
 
 // AT-SPI StateType integers (atspi-types.h, enum
 // AtspiStateType). Only the states the snapshot can carry
@@ -136,6 +138,10 @@ a11y_atspi_role :: proc(role: ui.A11y_Role) -> i32 {
 		return ATSPI_ROLE_IMAGE
 	case .Separator:
 		return ATSPI_ROLE_SEPARATOR
+	case .Tree:
+		return ATSPI_ROLE_TREE
+	case .Tree_Item:
+		return ATSPI_ROLE_TREE_ITEM
 	}
 	return ATSPI_ROLE_PANEL
 }

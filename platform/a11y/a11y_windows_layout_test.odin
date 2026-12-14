@@ -1,4 +1,4 @@
-package platform
+package a11y
 
 import "core:testing"
 

@@ -33,7 +33,7 @@ Darwin_View_State :: struct {
 	backend: ^Darwin_Backend,
 	slot:    int,
 	ctx:     runtime.Context,
-	a11y:    ^A11y_Bridge,
+	a11y_provider: rawptr,
 }
 
 // view_state_of extracts the indexed ivar from self.
@@ -43,6 +43,62 @@ view_state_of :: proc "contextless" (self: AppKit.id) -> ^Darwin_View_State {
 		return nil
 	}
 	return cast(^Darwin_View_State)ObjC.object_getIndexedIvars(self)
+}
+
+// a11y_provider_of returns the opaque accessibility
+// provider bound to a view (nil when unattached). The
+// onaz:platform/a11y package casts it to its bridge type.
+@(require_results)
+a11y_provider_of :: proc "contextless" (self: AppKit.id) -> rawptr {
+	st := view_state_of(self)
+	if st == nil {
+		return nil
+	}
+	return st.a11y_provider
+}
+
+// a11y_view_state_of exposes the indexed-ivar state for
+// the a11y package's IMPs (backend+slot+ctx). Public
+// within the platform tree via this proc only.
+@(require_results)
+a11y_view_state_of :: proc "contextless" (self: AppKit.id) -> ^Darwin_View_State {
+	return view_state_of(self)
+}
+
+// window_set_a11y_provider binds the opaque accessibility
+// provider for one darwin window's view (nil clears).
+@(require_results)
+window_set_a11y_provider :: proc(p: ^Platform, h: Window_Handle, provider: rawptr) -> Error {
+	context = runtime.default_context()
+	b, idx, err := lookup_window_darwin(p, h)
+	if err != nil {
+		return err
+	}
+	if b.windows[idx].view != nil {
+		st := view_state_of(cast(AppKit.id)b.windows[idx].view)
+		if st != nil {
+			st.a11y_provider = provider
+		}
+	}
+	return nil
+}
+
+// a11y_view_window exposes (backend, window slot) lookup
+// for the a11y package's IMPs.
+@(require_results)
+a11y_view_window :: proc "contextless" (self: AppKit.id) -> (state: ^Darwin_View_State, w: ^Darwin_Window, ok: bool) {
+	return view_window(self)
+}
+
+// darwin_view_class_of returns the registered content-view
+// class (for the a11y package to install its IMPs on).
+@(require_results)
+darwin_view_class_of :: proc(p: ^Platform) -> ObjC.Class {
+	b := backend_of_darwin(p)
+	if b == nil {
+		return nil
+	}
+	return b.view_class
 }
 
 // view_window gets the state plus its Darwin_Window slot.
@@ -348,7 +404,9 @@ darwin_register_view_class :: proc(name: cstring) -> ObjC.Class {
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("prepareForDragOperation:"), cast(ObjC.IMP)cast(rawptr)prepare_for_drag_imp, "B@:@@")
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("performDragOperation:"), cast(ObjC.IMP)cast(rawptr)perform_drag_imp, "B@:@@")
 	_ = ObjC.class_addMethod(cls, intrinsics.objc_find_selector("draggingUpdated:"), cast(ObjC.IMP)cast(rawptr)dragging_updated_imp, "Q@:@@")
-	a11y_darwin_register_a11y_methods(cls)
+	// NSAccessibility IMPs are installed by onaz:platform/a11y
+	// at bridge attach time (it owns the bridge type); this
+	// class is registered before any bridge exists.
 	darwin_register_ime_methods(cls)
 	if proto := ObjC.objc_getProtocol("NSTextInputClient"); proto != nil {
 		_ = ObjC.class_addProtocol(cls, proto)

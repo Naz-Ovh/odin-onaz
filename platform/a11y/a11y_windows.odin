@@ -28,7 +28,7 @@
 // only entry (a11y_windows_host.odin), and it calls
 // a11y_bridge_enable (lazy pools + one context re-init)
 // before returning the root provider.
-package platform
+package a11y
 
 import "base:intrinsics"
 import win "core:sys/windows"

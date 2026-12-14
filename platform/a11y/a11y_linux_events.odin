@@ -1,5 +1,5 @@
 #+build linux
-package platform
+package a11y
 
 import ui "onaz:ui"
 import dbus "onaz:platform/linux/dbus"
