@@ -122,3 +122,52 @@ test_draw_present_damage_full_rules :: proc(t: ^testing.T) {
 	_, full3 := draw_present_damage(&w, &entry, []Rect{{1, 1, 2, 2}}, out[:])
 	testing.expect(t, full3, "a full-redraw acquire damages the whole surface")
 }
+
+@(test)
+test_idle_frame_without_present_does_not_starve_next_frame :: proc(t: ^testing.T) {
+	b := new(Linux_Backend, context.allocator)
+	defer free(b, context.allocator)
+	backing := make([]u32, 8 * 4 * FRAME_BUFFERS_PER_POOL)
+	defer delete(backing)
+	w := &b.windows[0]
+	w.occupied = true
+	w.handle = Window_Handle(1)
+	w.configured = true
+	w.ever_presented = true
+	w.callback_ready = true
+	w.frame_wanted = true
+	w.current_idx = 0
+	w.pools[0] = pools_test_entry(backing)
+	w.pools[0].id = 1
+	w.pools[0].slot_free[0] = true
+
+	// First Frame delivered while ready; no duplicate queued in the same batch.
+	testing.expect_value(t, synthesize_frames(b), 1)
+	testing.expect(t, !w.frame_wanted, "frame_wanted cleared on queue")
+	w.frame_wanted = true
+	testing.expect_value(t, synthesize_frames(b), 0)
+	_, popped := queue_pop(b)
+	testing.expect(t, popped, "popped first Frame")
+
+	// Idle/cancelled frame (no commit, no wl_surface.frame callback sent):
+	// the next request must still deliver a Frame instead of deadlocking.
+	testing.expect_value(t, synthesize_frames(b), 1)
+	_, popped2 := queue_pop(b)
+	testing.expect(t, popped2, "popped second Frame after idle frame")
+
+	// Mid-draw acquire blocks another Frame until presented or cancelled.
+	w.draw_active = true
+	w.frame_wanted = true
+	testing.expect_value(t, synthesize_frames(b), 0)
+	w.draw_active = false
+
+	// Actual commit (send_frame_and_commit) clears callback_ready until done.
+	w.callback_ready = false
+	w.frame_pending = true
+	testing.expect_value(t, synthesize_frames(b), 0)
+
+	// Compositor wl_callback.done restores callback_ready and unlocks Frame.
+	w.callback_ready = true
+	w.frame_pending = false
+	testing.expect_value(t, synthesize_frames(b), 1)
+}

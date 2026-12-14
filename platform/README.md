@@ -249,7 +249,10 @@ Acquiring blocks only while every pool slot is held, like
   resize and are destroyed only once `pool_reclaimable`.
 - `Frame` is delivered when requested with
   `window_request_frame`, the frame callback has fired and a
-  buffer is free. Completing a configure (resize/scale) also
+  buffer is free (an idle/cancelled `Frame` that does not
+  present leaves callback readiness intact so later requests
+  never deadlock; only a surface commit clears it until the
+  new `wl_surface.frame` callback fires). Completing a configure (resize/scale) also
   asks for one frame so the app redraws at the new size;
   `window_present` itself does not auto-request (that would
   spin the playground loop at vsync rate). `window_present`

@@ -24,7 +24,7 @@ monotonic_ms :: proc() -> (i64, bool) {
 
 @(private, require_results)
 frame_deliverable :: proc(w: ^Linux_Window) -> bool {
-	if !w.occupied || !w.frame_wanted || !w.configured || w.closed || w.size_pending || w.ack_pending || w.scale_pending {
+	if !w.occupied || !w.frame_wanted || !w.configured || w.closed || w.size_pending || w.ack_pending || w.scale_pending || w.draw_active {
 		return false
 	}
 	if !buffer_free(w) {
@@ -37,13 +37,28 @@ frame_deliverable :: proc(w: ^Linux_Window) -> bool {
 }
 
 @(private, require_results)
+queue_has_frame :: proc(b: ^Linux_Backend, handle: Window_Handle) -> bool {
+	for i in 0 ..< b.queue_count {
+		entry := &b.queue[(b.queue_head + i) % QUEUE_CAP]
+		if f, is_frame := entry.ev.(Frame); is_frame && f.window == handle {
+			return true
+		}
+	}
+	return false
+}
+
+// synthesize_frames turns pending frame requests into queued Frame
+// events without clearing callback_ready: only an actual surface
+// commit (send_frame_and_commit) starts a new wl_surface.frame
+// callback, so an idle/cancelled Frame that does not present must
+// leave callback_ready intact or later requests would deadlock.
+@(private, require_results)
 synthesize_frames :: proc(b: ^Linux_Backend) -> int {
 	pushed := 0
 	for i in 0 ..< MAX_WINDOWS {
 		w := &b.windows[i]
-		if frame_deliverable(w) && b.queue_count < QUEUE_CAP {
+		if frame_deliverable(w) && !queue_has_frame(b, w.handle) && b.queue_count < QUEUE_CAP {
 			w.frame_wanted = false
-			w.callback_ready = false
 			_ = queue_push(b, Event(Frame{window = w.handle, time_ms = u64(w.callback_time)}))
 			pushed += 1
 		}
