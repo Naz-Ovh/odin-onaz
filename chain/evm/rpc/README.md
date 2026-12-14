@@ -175,8 +175,8 @@ proc. `Call_Request` and `Log_Filter` borrow caller memory.
 | `json_write.odin` | JSON escaping, request/batch builder, param writers |
 | `json_parse.odin` | Raw JSON envelope scanner, strict QUANTITY/DATA parsing, response/batch parsing |
 | `transport.odin` | Transport union, HTTP pool transport, mock table, custom callback |
-| `ws_transport.odin` | WebSocket transport over `onaz:net/ws`, frame-source adapter, id matching, bounded notification enqueue |
-| `subscription.odin` | Notification parser, bounded queue, subscribe/next/unsubscribe and event decoding |
+| `ws_transport.odin` | Compatibility adapters for generic WebSocket transports and frame sources |
+| `subscription.odin` | Subscription compatibility wrappers and Ethereum event decoding |
 | `client.odin` | Client lifecycle and the typed eth_* call wrappers |
 | `decode.odin`, `decode_results.odin` | JSON-to-type decoding with partial-result cleanup |
 | `live_test.odin` | Optional live test behind `#config(EVM_RPC_URL, "")` |
@@ -216,3 +216,7 @@ and Paradigm's alloy-rs / alloy-rpc-types and `PubSubFrontend`
 is an original Odin implementation written against those public specs; no
 upstream code is copied. WebSocket framing and transport reuse the
 repository's own `onaz:net/ws` package (RFC 6455).
+
+The chain-independent transports, request and batch writers, response envelopes, and WebSocket notification queue live in [`net/jsonrpc`](../../../net/jsonrpc/). Existing `rpc` names remain available through aliases or compatibility wrappers; Ethereum methods, value writers, decoders and subscription event types remain here.
+
+Compatibility limitation: `Ws_State` now aliases the generic state, so its `io` field has type `jsonrpc.Ws_Frame_Source`; direct assignment from `rpc.Ws_Frame_Source` no longer compiles. Use `rpc.ws_transport_init_frames` for the original callback signature.

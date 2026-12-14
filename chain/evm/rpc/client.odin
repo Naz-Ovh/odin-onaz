@@ -3,6 +3,7 @@ package rpc
 import "base:runtime"
 import "core:strings"
 import types "onaz:chain/evm/types"
+import "onaz:net/jsonrpc"
 
 // Client is a JSON-RPC 2.0 client bound to one Transport. The zero value is
 // not initialized; create it with client_init and release resources with
@@ -40,23 +41,7 @@ client_destroy :: proc(c: ^Client) {
 
 // client_next_id returns the next request id and advances the counter.
 client_next_id :: proc(c: ^Client) -> u64 {
-	id := c.next_id
-	if id == 0 {
-		id = 1
-	}
-	c.next_id = id + 1
-	if c.next_id == 0 {
-		c.next_id = 1
-	}
-	return id
-}
-
-@(private, require_results)
-client_response_cap :: proc(c: ^Client) -> u64 {
-	if c.max_response_bytes == 0 {
-		return DEFAULT_MAX_RESPONSE_BYTES
-	}
-	return c.max_response_bytes
+	return jsonrpc.next_id(&c.next_id)
 }
 
 @(private, require_results)
@@ -65,13 +50,8 @@ client_send_bytes :: proc(c: ^Client, request_bytes: []u8, allocator: runtime.Al
 	if terr != nil {
 		return nil, terr
 	}
-	if u64(len(body)) > client_response_cap(c) {
-		if len(body) > 0 {
-			delete(body, allocator)
-		}
-		return nil, Transport_Error.Response_Too_Large
-	}
-	return body, nil
+	checked, err := jsonrpc.check_response_size(body, c.max_response_bytes, allocator)
+	return checked, generic_error(err)
 }
 
 // client_batch_send sends a batch request built with batch_begin/
@@ -99,26 +79,8 @@ client_perform_single :: proc(c: ^Client, id: u64, request_json: string, allocat
 	defer if len(body) > 0 {
 		delete(body, allocator)
 	}
-	resp, perr := parse_response(string(body), allocator)
-	if perr != nil {
-		return "", perr
-	}
-	if rid, ok := resp.id.?; !ok || rid != id {
-		rpc_response_destroy(&resp, allocator)
-		return "", Decode_Error.Invalid_Id
-	}
-	if rerr, ok := resp.error.?; ok {
-		resp.error = nil
-		return "", Error(rerr)
-	}
-	if len(resp.result) == 0 {
-		rpc_response_destroy(&resp, allocator)
-		return "", Decode_Error.Missing_Result
-	}
-	result := resp.result
-	resp.result = ""
-	rpc_response_destroy(&resp, allocator)
-	return result, nil
+	result, perr := jsonrpc.parse_single_result(string(body), id, allocator)
+	return result, generic_error(perr)
 }
 
 // chain_id returns eth_chainId.
