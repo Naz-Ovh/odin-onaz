@@ -1,4 +1,4 @@
-// Core types, chunked node pool, and document/stream lifecycle for onaz:yaml.
+// Core types, chunked node pool, and document/stream lifecycle for onaz:encoding/yaml.
 // Ported from cyaml (MIT License, Copyright (c) 2025 Andrew Sampson) to pure,
 // platform-independent Odin.
 package yaml

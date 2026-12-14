@@ -84,7 +84,8 @@ archive on Linux. Platform support varies by package.
 | BitTorrent | [bittorrent/bencode](bittorrent/bencode/), [bittorrent/tracker](bittorrent/tracker/) and [bittorrent/dht](bittorrent/dht/) handle metadata and peer discovery. |
 | Downloads | [download/detect](download/detect/), [download/detect/youtube](download/detect/youtube/), [download/detect/youtube/jsdecipher](download/detect/youtube/jsdecipher/) and [download/mux](download/mux/) and [download/thumbnail](download/thumbnail/) identify, resolve, package media and cache site thumbnails. |
 | Packaging | [pack](pack/) exposes one unified `Config` (`run_linux`, `run_windows`, `run_bash`, `run_pwsh`) that collects files/folders/icons automatically, over reusable lower-level subpackages: [pack/core](pack/core/) (archives, hashes, compression, manifests), [pack/squashfs](pack/squashfs/) (SquashFS v4.0), [pack/linux](pack/linux/) (`.deb`, `.rpm`, `.pkg.tar.zst`, `.tar.zst`/`.tar.gz`, `.run`, `.AppImage`, `install.sh`), [pack/windows](pack/windows/) (`.msi` + PowerShell 7 `install.ps1`), and [pack/setup_ui](pack/setup_ui/) (customizable setup window). |
-| Utilities | [log](log/), [toml](toml/) (pure-Odin TOML 1.1 parser, DOM, emitter, builder, editor), [yaml](yaml/) (pure-Odin YAML 1.2 Core Schema parser, DOM, emitter), [download/batch](download/batch/), [i18n](i18n/) and [js](js/) provide logging, TOML/YAML configuration, URL expansion, translation and JavaScript execution. |
+| Encoding | [encoding/toml](encoding/toml/) (TOML 1.1 parser, DOM, emitter, builder, editor) and [encoding/yaml](encoding/yaml/) (YAML 1.2 Core Schema parser, DOM, emitter) under [encoding](encoding/). |
+| Utilities | [log](log/), [download/batch](download/batch/), [i18n](i18n/) and [js](js/) provide logging, URL expansion, translation and JavaScript execution. |
 
 ## Development
 

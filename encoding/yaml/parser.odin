@@ -1,4 +1,4 @@
-// YAML 1.2 event parser state machine [9] for onaz:yaml,
+// YAML 1.2 event parser state machine [9] for onaz:encoding/yaml,
 // ported from cyaml's cyaml_parser.c.
 package yaml
 

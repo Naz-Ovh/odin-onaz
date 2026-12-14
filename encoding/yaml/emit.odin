@@ -1,5 +1,5 @@
 // YAML 1.2 document & stream emitter (emit / emit_node / stream_emit)
-// for onaz:yaml, ported from cyaml's cyaml_emitter.c.
+// for onaz:encoding/yaml, ported from cyaml's cyaml_emitter.c.
 package yaml
 
 import "base:runtime"

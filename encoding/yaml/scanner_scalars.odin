@@ -1,4 +1,4 @@
-// Block, quoted, and plain scalar token scanners for onaz:yaml,
+// Block, quoted, and plain scalar token scanners for onaz:encoding/yaml,
 // ported from cyaml's cyaml_parser.c.
 package yaml
 

@@ -1,4 +1,4 @@
-# onaz:toml
+# onaz:encoding/toml
 
 Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, procedural `Builder`, and format-preserving scalar editor, ported from [teptris](https://github.com/leptris/teptris) (Copyright (c) 2026 teptris contributors, MIT License). Cross-platform across Windows, Linux, and macOS with zero C FFI.
 

@@ -1,5 +1,5 @@
 // Compose-style YAML loader for onaz:pack: parses a `.yml`/`.yaml` file
-// via onaz:yaml into a pack.Config ready for run_linux / run_windows /
+// via onaz:encoding/yaml into a pack.Config ready for run_linux / run_windows /
 // run_bash / run_pwsh. Call loaded_config_destroy(&lc) when done.
 package pack
 
@@ -7,7 +7,7 @@ import "base:runtime"
 import vmem "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import yaml "onaz:yaml"
+import yaml "onaz:encoding/yaml"
 
 Loaded_Config :: struct {
 	config:    Config,

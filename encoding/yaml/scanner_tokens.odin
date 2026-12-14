@@ -1,4 +1,4 @@
-// Structural token fetchers and main scanner dispatch loop for onaz:yaml,
+// Structural token fetchers and main scanner dispatch loop for onaz:encoding/yaml,
 // ported from cyaml's cyaml_parser.c.
 package yaml
 

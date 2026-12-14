@@ -1,5 +1,5 @@
 // YAML 1.2 composer [3.2] and public parse / parse_stream entry points
-// for onaz:yaml, ported from cyaml's cyaml_parser.c.
+// for onaz:encoding/yaml, ported from cyaml's cyaml_parser.c.
 package yaml
 
 import "base:runtime"

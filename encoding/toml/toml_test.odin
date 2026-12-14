@@ -1,4 +1,4 @@
-// Comprehensive tests for onaz:toml: unit tests for TOML 1.1 syntax/DOM/emit/
+// Comprehensive tests for onaz:encoding/toml: unit tests for TOML 1.1 syntax/DOM/emit/
 // builder/edit, plus optional 720-case official toml-test 1.1 corpus runner when
 // /tmp/toml-test-ref/tests/files-toml-1.1.0 is present.
 package toml

@@ -1,5 +1,5 @@
 // Scalar style heuristics, quoting rules, and literal/folded block writers
-// for onaz:yaml, ported from cyaml's cyaml_emitter.c.
+// for onaz:encoding/yaml, ported from cyaml's cyaml_emitter.c.
 package yaml
 
 import "base:runtime"

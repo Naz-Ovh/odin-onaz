@@ -27,7 +27,7 @@ defer pack.run_report_destroy(&wrep)
 ```
 
 Three usage tiers (no lock-in):
-1. **Compose-style `.yml`** (`pack.load_yaml_file` / `pack.load_yaml_bytes` backed by `onaz:yaml`).
+1. **Compose-style `.yml`** (`pack.load_yaml_file` / `pack.load_yaml_bytes` backed by `onaz:encoding/yaml`).
 2. **Unified `pack.Config` in code** (`run_linux`, `run_windows`, `run_bash`, `run_pwsh`).
 3. **Individual lower-level builders** (`import "onaz:pack/linux"`, `"onaz:pack/windows"`, `"onaz:pack/squashfs"`, `"onaz:pack/core"`).
 

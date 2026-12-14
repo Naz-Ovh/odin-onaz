@@ -1,4 +1,4 @@
-# onaz:yaml
+# onaz:encoding/yaml
 
 Pure-Odin, dependency-free, 100% platform-independent **YAML 1.2 (Core Schema)**
 parser, event-stream formatter, JSON converter, document builder, and emitter,
