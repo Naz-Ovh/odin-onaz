@@ -4,9 +4,15 @@ Hedera primitive keys, account IDs (with HIP-15 checksums) and
 hand-built `CryptoTransfer` transactions over
 `onaz:encoding/protobuf` — the Hedera equivalent of
 `chain/evm/{types,tx,signer}`. Field numbers come from
-`hashgraph/hedera-protobufs` (Apache-2.0); each message cites its
-`.proto` file in the source. No network access: this package builds,
-signs, parses and verifies transaction bytes.
+`hashgraph/hedera-protobufs` `services/basic_types.proto` at commit
+`8c27786cec93abab974309074feaef9b48a695b7` (Apache-2.0, synced with
+`hiero-consensus-node` v0.62.2); each message cites its `.proto` file
+in the source. `AccountID` is `shardNum=1`, `realmNum=2`, oneof
+`account { accountNum=3, alias=4 }` — a 20-byte EVM address is carried
+in `alias=4`, there is no field 5. The same file defines `ContractID`
+as `shardNum=1`, `realmNum=2`, oneof `contract { contractNum=3,
+evm_address=4 }` (not modeled here). No network access: this package
+builds, signs, parses and verifies transaction bytes.
 
 Import it as `import hedera "onaz:chain/hedera/core"` with
 `-collection:onaz=.` from `packages/onaz`. Dependencies:
@@ -121,7 +127,7 @@ Plus: `account_id_validate`, `account_id_equal`,
 ## Tests
 
 `odin test chain/hedera/core -collection:onaz=. -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`
-(19 tests, 0 leaks) covers:
+(20 tests, 0 leaks) covers:
 
 - HIP-15 vectors: published mainnet and `0xa1ff01` rows, plus
   testnet/previewnet rows computed from the same published

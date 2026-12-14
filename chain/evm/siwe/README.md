@@ -41,7 +41,16 @@ low-level procs.
   enforces `expiration_time` (now >= expiry is `.Expired`) and
   `not_before` (now < not-before is `.Not_Yet_Valid`), and verifies the
   EIP-191 `personal_sign` signature by secp256k1 recovery against the
-  message address. Times are compared at whole-second resolution.
+  message address. Times are compared at whole-second resolution. It is
+  the EOA-only path.
+- `verify_with_client(c, msg_text, signature, now, opts, allocator =
+  context.allocator) -> Error` runs the same parse, option and time
+  checks, then asks `eth_getCode(msg.address)`. If the address has code
+  it verifies the 65-byte `r||s||v` signature through EIP-1271
+  `isValidSignature(bytes32,bytes)` on that contract, accepting only the
+  magic value `0x1626ba7e`; with no code it takes the EOA recovery path
+  unchanged. RPC failures return `.Rpc_Error`, a wrong/short contract
+  return returns `.Invalid_Signature`.
 - `sign(signer, msg, allocator = context.allocator) -> (types.Signature,
   Error)` formats `msg` and signs it through
   `onaz:chain/evm/signer`'s `signer_sign_message`.
@@ -50,8 +59,15 @@ low-level procs.
   bytes from `core:crypto`), satisfying EIP-4361's at-least-8
   alphanumeric requirement.
 
-EIP-1271 contract-wallet verification is **out of scope**. `verify`
-handles EOA signatures only.
+Verification order (shared claims path): 1) strict parse, 2) option
+bindings (`domain`, `nonce`, `scheme`, `chain_id`, `address`), 3) time
+window (`expiration_time`, `not_before`), 4) signature: EOA EIP-191
+recovery, or EIP-1271 when the message address has code. This matches
+the `siwe` reference crate, which validates claims and time before EOA
+recovery and EIP-1271 fallback. ERC-6492 counterfactual wallets are not
+supported (the high-level API takes a fixed `types.Signature` with no
+factory-calldata wrapper); deploy the wallet first or call the
+low-level EIP-1271 proc.
 
 ### Low-level
 
@@ -76,6 +92,13 @@ handles EOA signatures only.
 - `signing_hash(msg_text) -> types.Hash` exposes the EIP-191
   `personal_sign` hash; `recover_address(msg_text, signature) ->
   (types.Address, Error)` recovers the EOA address directly.
+- `verify_eip1271(c, address, hash, signature, allocator =
+  context.allocator) -> Error` is the raw EIP-1271 building block: it
+  ABI-encodes `isValidSignature(bytes32,bytes)` for `hash` and the raw
+  `signature` bytes, calls `eth_call` on `address`, and returns `.None`
+  only on the magic value `0x1626ba7e` (accepting the standard 32-byte
+  ABI word or a 4-byte return).
+- `EIP1271_MAGIC_VALUE` is the 4-byte magic value `0x1626ba7e`.
 - `Verify_Options{domain, nonce, scheme, chain_id, address}`: empty
   domain/nonce/scheme skip that check; `Maybe` fields are checked only
   when present.
@@ -88,9 +111,11 @@ handles EOA signatures only.
 | `validate.odin` | RFC 3986/ABNF validators and strict RFC 3339 date-time parser. |
 | `parse.odin` | Strict EIP-4361 message parser. |
 | `format.odin` | Message validation and byte-exact formatter. |
-| `verify.odin` | EIP-191 recovery verification, `sign`, `generate_nonce`. |
+| `verify.odin` | Shared claim/time checks, EIP-191 recovery verification, `sign`, `generate_nonce`. |
+| `eip1271.odin` | EIP-1271 contract-wallet verification and `verify_with_client`. |
 | `siwe_test.odin` | Spec round-trip, parse errors, verification failure cases, Anvil #0 sign/verify. |
-| `example/main.odin` | Offline high-level sign/verify and low-level parse/format demo. |
+| `eip1271_test.odin` | Mocked-RPC EIP-1271 magic/wrong-return tests and the unchanged EOA path. |
+| `example/main.odin` | Offline high-level sign/verify (EOA and mocked EIP-1271) and low-level demo. |
 
 ## Tests
 
@@ -102,8 +127,10 @@ explicit port variants), optional fields and empty-vs-absent statement,
 parse errors (bad EIP-55 checksum, version, chain id, nonce, URI,
 statement, date-time, resource, trailing data), expired and not-yet-valid
 messages, wrong domain/nonce/scheme/chain/address options, tampered
-signature and tampered message, Anvil account #0 sign -> verify, and
-nonce generation, at zero memory leaks.
+signature and tampered message, Anvil account #0 sign -> verify,
+mocked-RPC EIP-1271 contract signature (magic value ok, wrong return
+error, claim checks before RPC, EOA path with empty code), and nonce
+generation, at zero memory leaks.
 
 ## Credits
 

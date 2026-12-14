@@ -8,16 +8,16 @@ import signer "onaz:chain/evm/signer"
 import types "onaz:chain/evm/types"
 import secp "onaz:crypto/secp256k1"
 
-// verify_signing_hash returns the EIP-191 personal_sign hash of an
-// EIP-4361 message text. Zero allocation.
+// signing_hash returns the EIP-191 personal_sign hash of an EIP-4361
+// message text. Zero allocation.
 @(require_results)
 signing_hash :: proc(msg_text: string) -> types.Hash {
 	return eip712.personal_sign_hash(transmute([]u8)msg_text)
 }
 
 // recover_address recovers the EOA address that produced signature over
-// msg_text using EIP-191 personal_sign recovery. EIP-1271 contract
-// wallets are intentionally out of scope for this package.
+// msg_text using EIP-191 personal_sign recovery. Contract wallets are
+// verified separately through verify_eip1271 / verify_with_client.
 @(require_results)
 recover_address :: proc(msg_text: string, signature: types.Signature) -> (types.Address, Error) {
 	if !types.signature_is_valid(signature) {
@@ -42,25 +42,12 @@ recover_address :: proc(msg_text: string, signature: types.Signature) -> (types.
 	return types.address_from_uncompressed_pubkey(pub64), .None
 }
 
-// verify parses msg_text strictly, checks the expected domain/nonce/
-// scheme/chain/address options, enforces the expiration-time and
-// not-before window against now, and verifies the EIP-191 signature by
-// secp256k1 recovery against the message address. EIP-1271 contract
-// wallet verification is out of scope. EIP-4361 messages are verified
-// as the exact bytes supplied.
-@(require_results)
-verify :: proc(
-	msg_text: string,
-	signature: types.Signature,
-	now: time.Time,
-	opts: Verify_Options,
-	allocator := context.allocator,
-) -> Error {
-	msg, perr := parse(msg_text, allocator)
-	if perr != .None {
-		return perr
-	}
-	defer message_destroy(&msg, allocator)
+// verify_claims checks the relying-party option bindings and the
+// EIP-4361 time window of a parsed message against now. It is shared by
+// verify and verify_with_client so both enforce the same checks in the
+// same order before touching a signature.
+@(private, require_results)
+verify_claims :: proc(msg: Message, now: time.Time, opts: Verify_Options) -> Error {
 	if len(opts.domain) > 0 && opts.domain != msg.domain {
 		return .Domain_Mismatch
 	}
@@ -94,6 +81,31 @@ verify :: proc(
 		if now_unix < nb_unix {
 			return .Not_Yet_Valid
 		}
+	}
+	return .None
+}
+
+// verify parses msg_text strictly, checks the expected domain/nonce/
+// scheme/chain/address options, enforces the expiration-time and
+// not-before window against now, and verifies the EIP-191 signature by
+// secp256k1 recovery against the message address. It is the EOA-only
+// path; use verify_with_client for contract wallets (EIP-1271).
+// EIP-4361 messages are verified as the exact bytes supplied.
+@(require_results)
+verify :: proc(
+	msg_text: string,
+	signature: types.Signature,
+	now: time.Time,
+	opts: Verify_Options,
+	allocator := context.allocator,
+) -> Error {
+	msg, perr := parse(msg_text, allocator)
+	if perr != .None {
+		return perr
+	}
+	defer message_destroy(&msg, allocator)
+	if err := verify_claims(msg, now, opts); err != .None {
+		return err
 	}
 	recovered, rerr := recover_address(msg_text, signature)
 	if rerr != .None {

@@ -44,8 +44,10 @@ duration_encode :: proc(e: ^pb.Encoder, d: Duration) -> Error {
 	return .None
 }
 
-// account_id_encode appends id to e (basic_types.proto AccountID:
-// shardNum=1, realmNum=2, accountNum=3 / alias=4 / evm_address=5).
+// account_id_encode appends id to e (basic_types.proto AccountID at
+// hedera-protobufs commit 8c27786cec93abab974309074feaef9b48a695b7:
+// shardNum=1, realmNum=2, oneof account { accountNum=3, alias=4 }).
+// A 20-byte EVM address is written as alias=4 (there is no field 5).
 @(require_results)
 account_id_encode :: proc(e: ^pb.Encoder, id: Account_Id) -> Error {
 	if err := account_id_validate(id); err != .None {
@@ -59,7 +61,7 @@ account_id_encode :: proc(e: ^pb.Encoder, id: Account_Id) -> Error {
 	}
 	if id.has_evm_address {
 		evm := id.evm_address
-		if err := pb.put_bytes(e, 5, evm[:]); err != .None {
+		if err := pb.put_bytes(e, 4, evm[:]); err != .None {
 			return map_pb_error(err)
 		}
 	} else if len(id.alias) > 0 {
@@ -236,9 +238,12 @@ duration_decode :: proc(d: ^pb.Decoder) -> (Duration, Error) {
 	return dur, .None
 }
 
-// account_id_decode reads an Account_Id from the cursor d. A present
-// alias is copied with allocator (owned by the result); repeated
-// oneof fields are last-one-wins, freeing the replaced alias.
+// account_id_decode reads an Account_Id from the cursor d. The alias
+// field (4) is the AccountID oneof's only non-numeric member: a
+// 20-byte value decodes into the inline EVM address, any other length
+// is copied with allocator (owned by the result). Repeated oneof
+// fields are last-one-wins, freeing the replaced alias. Unknown fields
+// (including the nonexistent field 5) are skipped.
 @(require_results)
 account_id_decode :: proc(d: ^pb.Decoder, allocator := context.allocator) -> (Account_Id, Error) {
 	id: Account_Id
@@ -287,29 +292,21 @@ account_id_decode :: proc(d: ^pb.Decoder, allocator := context.allocator) -> (Ac
 				account_id_destroy(&id, allocator)
 				return {}, map_pb_error(err)
 			}
-			copied, derr := dup_bytes(raw, allocator)
-			if derr != .None {
-				account_id_destroy(&id, allocator)
-				return {}, derr
-			}
-			delete(id.alias, allocator)
-			id.alias = copied
-			id.has_evm_address = false
-			id.evm_address = {}
-		case 5:
-			raw, err := pb.get_bytes(d)
-			if err != .None {
-				account_id_destroy(&id, allocator)
-				return {}, map_pb_error(err)
-			}
-			if len(raw) != 20 {
-				account_id_destroy(&id, allocator)
-				return {}, .Invalid_Account_Id
-			}
 			delete(id.alias, allocator)
 			id.alias = nil
-			copy(id.evm_address[:], raw)
-			id.has_evm_address = true
+			id.has_evm_address = false
+			id.evm_address = {}
+			if len(raw) == 20 {
+				copy(id.evm_address[:], raw)
+				id.has_evm_address = true
+			} else {
+				copied, derr := dup_bytes(raw, allocator)
+				if derr != .None {
+					account_id_destroy(&id, allocator)
+					return {}, derr
+				}
+				id.alias = copied
+			}
 		case:
 			if err := pb.skip(d); err != .None {
 				account_id_destroy(&id, allocator)

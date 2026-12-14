@@ -1,11 +1,16 @@
 // Hedera identifiers: Account_Id, Transaction_Id, Timestamp and
 // Duration, with HIP-15 checksum parsing/formatting.
 //
-// Proto layout (hashgraph/hedera-protobufs):
+// Proto layout from hashgraph/hedera-protobufs services/basic_types.proto
+// at commit 8c27786cec93abab974309074feaef9b48a695b7 (2025-05-16,
+// synced with hiero-consensus-node v0.62.2):
 //   basic_types.proto  AccountID { shardNum=1 int64, realmNum=2 int64,
-//     oneof account { accountNum=3 int64, alias=4 bytes,
-//     evm_address=5 bytes (legacy field; newer protos carry a 20-byte
-//     EVM address in alias=4 instead) } }
+//     oneof account { accountNum=3 int64, alias=4 bytes } }
+//     A 20-byte EVM address is carried in alias (field 4); AccountID has
+//     no field 5.
+//   basic_types.proto  ContractID { shardNum=1 int64, realmNum=2 int64,
+//     oneof contract { contractNum=3 int64, evm_address=4 bytes } }
+//     (ContractID is not modeled in this package.)
 //   basic_types.proto  TransactionID { transactionValidStart=1
 //     Timestamp, accountID=2 AccountID, scheduled=3 bool, nonce=4 int32 }
 //   timestamp.proto    Timestamp { seconds=1 int64, nanos=2 int32 }
@@ -14,7 +19,8 @@
 // Account_Id.alias is a borrowed-or-owned byte view depending on how
 // the value was produced (see the ownership notes on the constructors
 // and on *_from_bytes); Account_Id.evm_address is inline fixed storage
-// so an EVM-address id never references a caller buffer.
+// so an EVM-address id never references a caller buffer. Both the alias
+// and EVM-address forms encode on the wire as alias=4.
 package hedera_core
 
 import "core:mem"

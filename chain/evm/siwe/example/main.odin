@@ -2,11 +2,14 @@ package main
 
 import "core:fmt"
 import "core:time"
+import client "onaz:chain/evm/client"
+import rpc "onaz:chain/evm/rpc"
 import signer "onaz:chain/evm/signer"
 import siwe "onaz:chain/evm/siwe"
 import types "onaz:chain/evm/types"
 
 ANVIL0_KEY :: "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+CONTRACT_ADDRESS :: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"
 
 main :: proc() {
 	addr, aerr := types.address_from_hex("0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266")
@@ -64,4 +67,45 @@ main :: proc() {
 		defer delete(nonce, context.allocator)
 		fmt.println("generated nonce length:", len(nonce))
 	}
+
+	// EIP-1271 contract wallet, offline through a mocked RPC.
+	contract_addr, cerr := types.address_from_hex(CONTRACT_ADDRESS)
+	if cerr != .None {
+		return
+	}
+	contract_msg := msg
+	contract_msg.address = contract_addr
+	contract_text, cferr := siwe.format(contract_msg, context.allocator)
+	if cferr != .None {
+		return
+	}
+	defer delete(contract_text, context.allocator)
+	contract_sig, cserr := siwe.sign(&s, contract_msg, context.allocator)
+	if cserr != .None {
+		return
+	}
+	mock := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+		{
+			method   = "eth_getCode",
+			params   = "",
+			response = `{"jsonrpc":"2.0","id":1,"result":"0x6080604052"}`,
+		},
+		{
+			method   = "eth_call",
+			params   = "",
+			response = `{"jsonrpc":"2.0","id":1,"result":"0x1626ba7e00000000000000000000000000000000000000000000000000000000"}`,
+		},
+	}}
+	c := client.client_init(rpc.client_init(mock))
+	defer client.client_destroy(&c)
+	fmt.println(
+		"verify_with_client (EIP-1271):",
+		siwe.verify_with_client(&c, contract_text, contract_sig, now, opts, context.allocator) == .None,
+	)
+	low_hash := siwe.signing_hash(contract_text)
+	low_sig := types.signature_to_bytes65(contract_sig, legacy_v = true)
+	fmt.println(
+		"verify_eip1271 (low-level):",
+		siwe.verify_eip1271(&c, contract_addr, low_hash, low_sig[:], context.allocator) == .None,
+	)
 }

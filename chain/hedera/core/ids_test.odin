@@ -115,10 +115,19 @@ test_account_id_evm_and_alias_forms :: proc(t: ^testing.T) {
 	testing.expect(t, got == addr)
 	testing.expect(t, !account_id_is_numeric(evm_id))
 
-	// Wire round-trip of the EVM form (field 5) and alias form (4).
+	// Wire form: basic_types.proto AccountID carries an EVM address in
+	// alias=4 (tag 0x22, length 0x14), not a field 5.
 	wire, werr := account_id_to_bytes(evm_id)
 	testing.expect_value(t, werr, .None)
 	defer delete(wire)
+	want_wire: [22]u8
+	want_wire[0] = 0x22
+	want_wire[1] = 0x14
+	for i in 0 ..< 20 {
+		want_wire[2 + i] = u8(i + 1)
+	}
+	testing.expect_value(t, len(wire), len(want_wire))
+	testing.expect(t, string(wire) == string(want_wire[:]))
 	back, berr := account_id_from_bytes(wire)
 	testing.expect_value(t, berr, .None)
 	defer account_id_destroy(&back)

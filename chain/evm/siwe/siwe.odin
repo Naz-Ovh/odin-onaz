@@ -35,6 +35,7 @@ Error :: enum {
 	Crypto_Error,
 	Signer_Error,
 	Random_Failed,
+	Rpc_Error,
 }
 
 // Message is a complete EIP-4361 message. Required fields are plain
