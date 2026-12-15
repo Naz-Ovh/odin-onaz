@@ -18,7 +18,7 @@ High-level (`connect`, send, receive, close):
   `101` and `Sec-WebSocket-Accept` (SHA-1 + base64), and returns a ready
   connection. `wss://` reuses the net/http TLS 1.3/1.2 path.
 - `Connect_Options{subprotocols, headers, max_message_size, connect_timeout,
-  read_timeout, write_timeout, tls_root_store}` — zero values take
+  read_timeout, write_timeout, tls_root_store, permessage_deflate}` — zero values take
   defaults (`DEFAULT_MAX_MESSAGE_SIZE` = 16 MiB, net/http 30 s timeouts;
   a negative timeout disables that socket window). Extra headers are
   validated and may not override handshake-critical headers.
@@ -108,13 +108,16 @@ frame encode/decode round trip with the RFC 6455 masked "Hello" vector.
 ## Files
 
 - `types.odin` — public types, constants, `Error`, `Message`, options.
-- `utf8.odin` — incremental/one-shot UTF-8 validation and close codes.
-- `frame.odin` — frame header codec, frame encoder and `mask_apply`.
-- `handshake.odin` — request writer, accept key, response checker.
+- `utf8.odin` — UTF-8 validation and close codes, delegating to `onaz:net/ws/codec`.
+- `frame.odin` — frame codec wrappers over `onaz:net/ws/codec` (the low-level decoder still rejects RSV1, as before).
+- `handshake.odin` — request writer, accept key, response checker over the codec plus `onaz:net/http/parse`.
+- The codec itself lives in `onaz:net/ws/codec`; the async server and client on `onaz:net/loop` are in `onaz:net/ws/server`.
 - `transport.odin` — URL scheme mapping via net/http, error mapping,
   fixed buffered reader and connection/transport helpers.
-- `connection.odin` — `Conn`, `connect`, send/recv state machine, auto
-  pong, fragmentation, close handshake and `conn_destroy`.
+- `connection.odin` — `Conn`, `connect`, send/recv over the codec feed
+  state machine (auto pong, fragmentation, permessage-deflate when
+  `Connect_Options.permessage_deflate` is set), close handshake and
+  `conn_destroy`.
 - `frame_test.odin`, `handshake_test.odin`, `ws_test.odin` — offline
   unit, RFC vector and loopback server tests.
 - `live_test.odin` — optional `#config(WS_TEST_URL, "")` live smoke test.

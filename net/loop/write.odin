@@ -44,6 +44,21 @@ uncork :: proc(l: ^Loop, s: Socket) -> Error {
 	return uncork_slot(l, s, p)
 }
 
+// queued_bytes returns the backpressure bytes currently held for s:
+// the bounded queue occupancy plus any bytes still in the cork
+// buffer when s is the corked socket. Unknown sockets report 0.
+queued_bytes :: proc(l: ^Loop, s: Socket) -> int {
+	p := lookup(l, s)
+	if p == nil {
+		return 0
+	}
+	n := p.end - p.start
+	if l.corked == s {
+		n += l.cork_len
+	}
+	return n
+}
+
 // write returns bytes accepted, including buffered bytes. On Backpressure
 // retry only data[written:] after on_writable. No borrowed slice is retained.
 @(require_results)

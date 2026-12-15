@@ -75,7 +75,8 @@ creation, the example announces the change and uses `echo_pair` and
   FIN after all accepted output drains. Both halves ending closes the socket.
 - `write` returns bytes accepted by the kernel, queue or cork. On
   `.Backpressure` retry only the suffix starting at the returned count after
-  `on_writable`. A zero max_backpressure selects direct writes and no queue.
+  `on_writable`. `queued_bytes(loop, s)` returns the exact bytes held
+  in s's bounded queue plus any corked bytes for s (0 for unknown sockets). A zero max_backpressure selects direct writes and no queue.
   Nonzero queues are reserved at connection setup, never grown on writes.
   During on_data the first write sends directly; further writes batch in a
   16 KiB cork flushed when the callback returns. Between `cork` and `uncork`

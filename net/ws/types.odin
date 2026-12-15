@@ -1,19 +1,21 @@
 package ws
 
 // Core types and constants for the pure-Odin RFC 6455 WebSocket client.
-// The package owns framing, the opening handshake, client masking and
-// message assembly; TCP, TLS and URL parsing are reused from onaz:net/http
-// (which itself uses onaz:net/dial and onaz:crypto/tls12).
+// Framing, UTF-8 validation and handshake logic live in the shared
+// onaz:net/ws/codec package; this package keeps its public API and
+// adds transport setup through onaz:net/http (onaz:net/dial for TCP
+// and onaz:crypto/tls12 for wss).
 
 import "core:crypto/cert_store"
 import "core:time"
 import "onaz:net/http"
+import wc "onaz:net/ws/codec"
 
 // DEFAULT_MAX_MESSAGE_SIZE caps one reassembled data message when
 // Connect_Options.max_message_size is zero (16 MiB).
 DEFAULT_MAX_MESSAGE_SIZE :: u64(16 * 1024 * 1024)
 
-// MAX_CONTROL_PAYLOAD is the RFC 6455 §5.5 limit for control frames.
+// MAX_CONTROL_PAYLOAD is the RFC 6455 section 5.5 limit for control frames.
 MAX_CONTROL_PAYLOAD :: 125
 
 // READ_BUFFER_SIZE is the fixed per-connection receive buffer.
@@ -44,15 +46,9 @@ Error :: enum {
 	Buffer_Too_Small,
 }
 
-// Opcode is the four-bit WebSocket frame opcode (RFC 6455 §5.2).
-Opcode :: enum u8 {
-	Continuation = 0x0,
-	Text         = 0x1,
-	Binary       = 0x2,
-	Close        = 0x8,
-	Ping         = 0x9,
-	Pong         = 0xa,
-}
+// Opcode is the four-bit WebSocket frame opcode (RFC 6455 section 5.2).
+// It aliases the codec opcode so frame values move between packages.
+Opcode :: wc.Opcode
 
 // Message_Kind is the kind of a complete received message.
 Message_Kind :: enum {
@@ -79,28 +75,23 @@ Header :: http.Header
 // Connect_Options tunes connect. Zero-valued fields take the package or
 // onaz:net/http defaults: max_message_size uses DEFAULT_MAX_MESSAGE_SIZE,
 // and timeout zero values use the net/http defaults (30 s). A negative
-// timeout disables that socket window.
+// timeout disables that socket window. permessage_deflate offers the
+// RFC 7692 extension with no-context-takeover in both directions (the
+// shared-compressor mode); data frames are then compressed when the
+// server accepts the extension.
 Connect_Options :: struct {
-	subprotocols:     []string,
-	headers:          []Header,
-	max_message_size: u64,
-	connect_timeout:  time.Duration,
-	read_timeout:     time.Duration,
-	write_timeout:    time.Duration,
-	tls_root_store:   ^cert_store.Store,
+	subprotocols:      []string,
+	headers:           []Header,
+	max_message_size:  u64,
+	connect_timeout:   time.Duration,
+	read_timeout:      time.Duration,
+	write_timeout:     time.Duration,
+	tls_root_store:    ^cert_store.Store,
+	permessage_deflate: bool,
 }
 
 // CONNECT_DEFAULT is the zero Connect_Options value.
 CONNECT_DEFAULT :: Connect_Options{}
 
 // Frame_Header is one decoded RFC 6455 frame header.
-Frame_Header :: struct {
-	fin:         bool,
-	rsv1:        bool,
-	rsv2:        bool,
-	rsv3:        bool,
-	opcode:      Opcode,
-	masked:      bool,
-	payload_len: u64,
-	mask_key:    [4]u8,
-}
+Frame_Header :: wc.Frame_Header

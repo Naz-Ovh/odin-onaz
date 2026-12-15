@@ -2,7 +2,8 @@ package ws
 
 // High-level WebSocket connection: transport setup through onaz:net/http
 // (which reuses onaz:net/dial for TCP and onaz:crypto/tls12 for wss),
-// opening handshake, masked client frames, fragmented message assembly,
+// opening handshake via onaz:net/ws/codec, masked client frames,
+// fragmented message assembly handled by the codec feed state machine,
 // automatic pong replies and the close handshake.
 
 import "base:runtime"
@@ -10,31 +11,29 @@ import "core:crypto"
 import "core:encoding/base64"
 import "core:strings"
 import "onaz:net/http"
+import wc "onaz:net/ws/codec"
 
 // Conn is one open WebSocket client connection. The zero value is closed.
-// A Conn owns its transport and reusable message assembly buffer; call
-// conn_destroy when done. Do not copy a live Conn.
+// A Conn owns its transport and codec buffers; call conn_destroy when
+// done. Do not copy a live Conn.
 Conn :: struct {
-	transport:        http.Conn,
-	allocator:        runtime.Allocator,
-	open:             bool,
-	close_sent:       bool,
-	close_received:   bool,
+	transport:    http.Conn,
+	allocator:    runtime.Allocator,
+	open:         bool,
+	close_sent:   bool,
+	close_received: bool,
+	codec_ready:  bool,
+	deflate_negotiated: bool,
 	max_message_size: u64,
-	subprotocol:      string,
-	rbuf:             [READ_BUFFER_SIZE]u8,
-	wbuf:             [WRITE_CHUNK_SIZE]u8,
-	ctrl:             [MAX_CONTROL_PAYLOAD]u8,
-	frame_hdr_buf:    [14]u8,
-	rpos:             int,
-	rend:             int,
-	msg_opcode:       Opcode,
-	msg_active:       bool,
-	msg_size:         u64,
-	msg_buf:          [dynamic]u8,
-	utf8:             UTF8_State,
+	subprotocol:  string,
+	rbuf:         [READ_BUFFER_SIZE]u8,
+	wbuf:         [WRITE_CHUNK_SIZE]u8,
+	frame_hdr_buf: [14]u8,
+	rpos:         int,
+	rend:         int,
+	enc_scratch:  []u8,
+	codec:        wc.Codec,
 }
-
 
 perform_handshake :: proc(c: ^Conn, parsed: http.Parsed_Url, opts: Connect_Options) -> Error {
 	nonce: [16]u8
@@ -55,6 +54,23 @@ perform_handshake :: proc(c: ^Conn, parsed: http.Parsed_Url, opts: Connect_Optio
 		return terr
 	}
 	defer delete(target, c.allocator)
+	offer := wc.Permessage_Deflate{
+		server_no_context_takeover = true,
+		client_no_context_takeover = true,
+	}
+	extensions: []u8
+	extensions_owned: string
+	if opts.permessage_deflate {
+		formatted, ferr := wc.deflate_params_format(offer, c.allocator)
+		if ferr != .None {
+			return .Out_Of_Memory
+		}
+		extensions_owned = formatted
+		extensions = transmute([]u8)formatted
+	}
+	defer if len(extensions_owned) > 0 {
+		delete(extensions_owned, c.allocator)
+	}
 	request_builder := strings.builder_make(c.allocator)
 	defer strings.builder_destroy(&request_builder)
 	req := Handshake_Request{
@@ -63,6 +79,7 @@ perform_handshake :: proc(c: ^Conn, parsed: http.Parsed_Url, opts: Connect_Optio
 		key          = key_b64,
 		subprotocols = opts.subprotocols,
 		headers      = opts.headers,
+		extensions   = extensions,
 	}
 	if rerr := handshake_request_write(&request_builder, req); rerr != .None {
 		return rerr
@@ -80,14 +97,31 @@ perform_handshake :: proc(c: ^Conn, parsed: http.Parsed_Url, opts: Connect_Optio
 	if read_err != .None {
 		return read_err
 	}
-	res, check_err := handshake_response_check(response_buf[:n], key_b64)
-	if check_err != .None {
-		return check_err
+	cres, perr := parse_response_head(response_buf[:n], key_b64)
+	if perr != .None {
+		return perr
 	}
-	if res.has_subprotocol {
+	negotiated := false
+	params: wc.Permessage_Deflate
+	if cres.has_extensions {
+		if !opts.permessage_deflate {
+			return .Handshake
+		}
+		resp_params, found, derr := wc.deflate_params_parse(cres.extensions)
+		if derr != .None || !found {
+			return .Handshake
+		}
+		if cerr := wc.deflate_response_check(offer, resp_params); cerr != .None {
+			return .Handshake
+		}
+		negotiated = true
+		params = resp_params
+	}
+	if cres.has_subprotocol {
+		selected := transmute(string)cres.subprotocol
 		offered := false
 		for sp in opts.subprotocols {
-			if sp == res.subprotocol {
+			if sp == selected {
 				offered = true
 				break
 			}
@@ -95,20 +129,38 @@ perform_handshake :: proc(c: ^Conn, parsed: http.Parsed_Url, opts: Connect_Optio
 		if !offered {
 			return .Handshake
 		}
-		clone, cerr := strings.clone(res.subprotocol, c.allocator)
+		clone, cerr := strings.clone(selected, c.allocator)
 		if cerr != nil {
 			return .Out_Of_Memory
 		}
 		c.subprotocol = clone
 	}
+	max_msg := DEFAULT_MAX_MESSAGE_SIZE
+	if opts.max_message_size != 0 {
+		max_msg = opts.max_message_size
+	}
+	if max_msg > u64(max(int)) {
+		max_msg = u64(max(int))
+	}
+	copts := wc.Options{
+		max_message        = int(max_msg),
+		permessage_deflate = negotiated,
+		deflate            = params,
+	}
+	if cerr := wc.codec_init(&c.codec, .Client, copts, c.allocator); cerr != .None {
+		return map_codec_error(cerr)
+	}
+	c.codec_ready = true
+	c.deflate_negotiated = negotiated
 	return .None
 }
 
 // connect opens a WebSocket client connection to a ws:// or wss:// URL,
 // performs the opening handshake, and returns a ready Conn. opts supplies
-// optional subprotocols, extra headers, max_message_size and transport
-// timeouts/trust roots (see Connect_Options). On failure Conn is zero and
-// the error is one of the package's Error values.
+// optional subprotocols, extra headers, max_message_size, the
+// permessage-deflate offer and transport timeouts/trust roots (see
+// Connect_Options). On failure Conn is zero and the error is one of the
+// package's Error values.
 @(require_results)
 connect :: proc(url: string, opts := CONNECT_DEFAULT, allocator := context.allocator) -> (conn: Conn, err: Error) {
 	c: Conn
@@ -133,9 +185,6 @@ connect :: proc(url: string, opts := CONNECT_DEFAULT, allocator := context.alloc
 		conn_destroy(&c)
 		return {}, map_err
 	}
-	// The handshake borrows c only for the duration of the call; the
-	// explicit conversion satisfies the escape checker for http.read_some
-	// whose cross-package body it cannot see.
 	if herr := perform_handshake((^Conn)(rawptr(&c)), parsed, opts); herr != .None {
 		conn_destroy(&c)
 		return {}, herr
@@ -152,11 +201,10 @@ write_frame :: proc(c: ^Conn, opcode: Opcode, payload: []u8, fin: bool) -> Error
 	if c == nil || !c.open {
 		return .Closed
 	}
-	mask_key: [4]u8
-	crypto.rand_bytes(mask_key[:])
-	hlen, herr := encode_frame_header(c.frame_hdr_buf[:], opcode, len(payload), mask_key, fin, true)
+	mask_key := wc.generate_mask_key()
+	hlen, herr := wc.encode_message_header(c.frame_hdr_buf[:], opcode, len(payload), fin, false, mask_key, true)
 	if herr != .None {
-		return herr
+		return map_codec_error(herr)
 	}
 	if werr := transport_write(c, c.frame_hdr_buf[:hlen]); werr != .None {
 		mark_transport_failed(c)
@@ -170,7 +218,7 @@ write_frame :: proc(c: ^Conn, opcode: Opcode, payload: []u8, fin: bool) -> Error
 	for sent < len(payload) {
 		take := min(WRITE_CHUNK_SIZE, len(payload) - sent)
 		copy(c.wbuf[:take], payload[sent:sent + take])
-		mask_apply(c.wbuf[:take], mask_key, offset)
+		wc.mask_apply(c.wbuf[:take], mask_key, offset)
 		if werr := transport_write(c, c.wbuf[:take]); werr != .None {
 			mark_transport_failed(c)
 			return werr
@@ -181,6 +229,33 @@ write_frame :: proc(c: ^Conn, opcode: Opcode, payload: []u8, fin: bool) -> Error
 	return .None
 }
 
+write_message_frame :: proc(c: ^Conn, kind: wc.Message_Kind, data: []u8) -> Error {
+	if !c.codec_ready || !c.deflate_negotiated || len(data) == 0 {
+		opcode := Opcode.Text if kind == .Text else Opcode.Binary
+		return write_frame(c, opcode, data, true)
+	}
+	need := len(data) + len(data) / 8 + 1024
+	for _ in 0 ..< 8 {
+		if len(c.enc_scratch) < need {
+			grown, aerr := make([]u8, need, c.allocator)
+			if aerr != nil {
+				return .Out_Of_Memory
+			}
+			delete(c.enc_scratch, c.allocator)
+			c.enc_scratch = grown
+		}
+		n, cerr := wc.encode_message(&c.codec, c.enc_scratch[:need], kind, data, wc.generate_mask_key(), true)
+		if cerr == .None {
+			return transport_write(c, c.enc_scratch[:n])
+		}
+		if cerr != .Buffer_Too_Small {
+			return map_codec_error(cerr)
+		}
+		need *= 2
+	}
+	return .Buffer_Too_Small
+}
+
 // send_text sends s as one complete masked Text frame. Invalid UTF-8 is
 // rejected with Error.UTF8 before anything is written.
 @(require_results)
@@ -189,10 +264,10 @@ send_text :: proc(c: ^Conn, s: string) -> Error {
 		return .Closed
 	}
 	data := transmute([]u8)s
-	if !utf8_validate(data) {
+	if !wc.utf8_validate(data) {
 		return .UTF8
 	}
-	return write_frame(c, .Text, data, true)
+	return write_message_frame(c, .Text, data)
 }
 
 // send_binary sends b as one complete masked Binary frame.
@@ -201,7 +276,7 @@ send_binary :: proc(c: ^Conn, b: []u8) -> Error {
 	if c == nil || !c.open || c.close_sent {
 		return .Closed
 	}
-	return write_frame(c, .Binary, b, true)
+	return write_message_frame(c, .Binary, b)
 }
 
 // send_ping sends a masked Ping control frame (payload at most 125 bytes).
@@ -225,35 +300,6 @@ selected_subprotocol :: proc(c: ^Conn) -> string {
 	return c.subprotocol
 }
 
-read_frame_header :: proc(c: ^Conn) -> (hdr: Frame_Header, err: Error) {
-	if rerr := read_exact(c, c.frame_hdr_buf[:2]); rerr != .None {
-		return {}, rerr
-	}
-	len7 := c.frame_hdr_buf[1] & 0x7f
-	extra := 0
-	if len7 == 126 {
-		extra = 2
-	} else if len7 == 127 {
-		extra = 8
-	}
-	if (c.frame_hdr_buf[1] & 0x80) != 0 {
-		extra += 4
-	}
-	if extra > 0 {
-		if rerr := read_exact(c, c.frame_hdr_buf[2:2 + extra]); rerr != .None {
-			return {}, rerr
-		}
-	}
-	decoded, _, derr := frame_header_decode(c.frame_hdr_buf[:2 + extra])
-	if derr == .Need_More {
-		return {}, .Protocol
-	}
-	if derr != .None {
-		return {}, derr
-	}
-	return decoded, .None
-}
-
 close_code_for_error :: proc(err: Error) -> u16 {
 	switch err {
 	case .Too_Large:
@@ -267,6 +313,22 @@ close_code_for_error :: proc(err: Error) -> u16 {
 		return 0
 	}
 	return 0
+}
+
+feed_error_to_ws :: proc(err: wc.Error) -> Error {
+	switch err {
+	case .None, .Need_More:
+		return .None
+	case .Too_Large:
+		return .Too_Large
+	case .UTF8:
+		return .UTF8
+	case .Protocol, .Handshake, .Deflate, .Invalid_Argument, .Buffer_Too_Small:
+		return .Protocol
+	case .Out_Of_Memory:
+		return .Out_Of_Memory
+	}
+	return .Protocol
 }
 
 fail_connection :: proc(c: ^Conn, err: Error, code: u16) -> Error {
@@ -284,26 +346,7 @@ fail_connection :: proc(c: ^Conn, err: Error, code: u16) -> Error {
 		http.close(&c.transport)
 	}
 	c.open = false
-	c.msg_active = false
 	return err
-}
-
-parse_close_payload :: proc(payload: []u8) -> (code: u16, reason: []u8, err: Error) {
-	if len(payload) == 0 {
-		return 1005, nil, .None
-	}
-	if len(payload) == 1 {
-		return 0, nil, .Protocol
-	}
-	code = (u16(payload[0]) << 8) | u16(payload[1])
-	if !close_code_valid(code) {
-		return 0, nil, .Protocol
-	}
-	reason = payload[2:]
-	if !utf8_validate(reason) {
-		return 0, nil, .UTF8
-	}
-	return code, reason, .None
 }
 
 send_close_reply :: proc(c: ^Conn, code: u16) -> Error {
@@ -333,200 +376,115 @@ clone_bytes :: proc(data: []u8, allocator: runtime.Allocator) -> (out: []u8, err
 	return cloned, .None
 }
 
-handle_close_frame :: proc(c: ^Conn, hdr: Frame_Header, allocator: runtime.Allocator) -> (Message, Error) {
-	plen := int(hdr.payload_len)
-	if rerr := read_exact(c, c.ctrl[:plen]); rerr != .None {
-		return {}, fail_connection(c, rerr, 0)
+// fill_leftover compacts unread bytes to the front of rbuf and reads
+// more from the transport. EOF and transport errors map as in recv.
+fill_leftover :: proc(c: ^Conn) -> Error {
+	if c.rpos > 0 {
+		remaining := c.rend - c.rpos
+		copy(c.rbuf[:remaining], c.rbuf[c.rpos:c.rend])
+		c.rend = remaining
+		c.rpos = 0
 	}
-	code, reason, perr := parse_close_payload(c.ctrl[:plen])
-	if perr != .None {
-		return {}, fail_connection(c, perr, close_code_for_error(perr))
+	if c.rend >= len(c.rbuf) {
+		return .Buffer_Too_Small
 	}
-	c.close_received = true
-	if !c.close_sent {
-		if werr := send_close_reply(c, code); werr != .None {
-			return {}, fail_connection(c, werr, 0)
-		}
+	n, eof, herr := http.read_some(&c.transport, c.rbuf[c.rend:])
+	if herr != nil {
+		return map_stream_error(herr)
 	}
-	data, cerr := clone_bytes(reason, allocator)
-	if cerr != .None {
-		return {}, fail_connection(c, cerr, 0)
+	if eof || n <= 0 {
+		return .Closed
 	}
-	return Message{kind = .Close, data = data, close_code = code}, .None
-}
-
-check_message_size :: proc(c: ^Conn, payload_len: u64) -> Error {
-	limit := c.max_message_size
-	if limit > u64(max(int)) {
-		limit = u64(max(int))
-	}
-	if payload_len > limit {
-		return .Too_Large
-	}
-	if c.msg_size > limit - payload_len {
-		return .Too_Large
-	}
+	c.rend += n
 	return .None
 }
 
-append_fragment_payload :: proc(c: ^Conn, payload_len: u64, validate_text: bool) -> Error {
-	if serr := check_message_size(c, payload_len); serr != .None {
-		return serr
+transport_dead :: proc(c: ^Conn, err: Error) -> Error {
+	if err == .Closed || err == .Transport || err == .TLS {
+		if c.transport.open {
+			http.close(&c.transport)
+		}
+		c.open = false
 	}
-	old_len := len(c.msg_buf)
-	add := int(payload_len)
-	if rerr := resize(&c.msg_buf, old_len + add); rerr != nil {
-		return .Out_Of_Memory
-	}
-	if rerr := read_exact(c, c.msg_buf[old_len:old_len + add]); rerr != .None {
-		return rerr
-	}
-	if validate_text && !utf8_validate_stream(&c.utf8, c.msg_buf[old_len:old_len + add]) {
-		return .UTF8
-	}
-	c.msg_size += payload_len
-	return .None
-}
-
-recv_data_frame :: proc(c: ^Conn, hdr: Frame_Header, allocator: runtime.Allocator) -> (msg: Message, done: bool, err: Error) {
-	switch hdr.opcode {
-	case .Text, .Binary:
-		if c.msg_active {
-			return {}, false, .Protocol
-		}
-		kind: Message_Kind = .Text if hdr.opcode == .Text else .Binary
-		if hdr.fin {
-			if serr := check_message_size(c, hdr.payload_len); serr != .None {
-				return {}, false, serr
-			}
-			data, aerr := make([]u8, int(hdr.payload_len), allocator)
-			if aerr != nil {
-				return {}, false, .Out_Of_Memory
-			}
-			if rerr := read_exact(c, data); rerr != .None {
-				delete(data, allocator)
-				return {}, false, rerr
-			}
-			if kind == .Text && !utf8_validate(data) {
-				delete(data, allocator)
-				return {}, false, .UTF8
-			}
-			return Message{kind = kind, data = data}, true, .None
-		}
-		c.msg_active = true
-		c.msg_opcode = hdr.opcode
-		c.msg_size = 0
-		c.utf8 = {}
-		clear(&c.msg_buf)
-		if aerr := append_fragment_payload(c, hdr.payload_len, kind == .Text); aerr != .None {
-			return {}, false, aerr
-		}
-		return {}, false, .None
-	case .Continuation:
-		if !c.msg_active {
-			return {}, false, .Protocol
-		}
-		if aerr := append_fragment_payload(c, hdr.payload_len, c.msg_opcode == .Text); aerr != .None {
-			return {}, false, aerr
-		}
-		if !hdr.fin {
-			return {}, false, .None
-		}
-		kind: Message_Kind = .Text if c.msg_opcode == .Text else .Binary
-		if kind == .Text && !utf8_validate_finish(&c.utf8) {
-			return {}, false, .UTF8
-		}
-		data, cerr := clone_bytes(c.msg_buf[:], allocator)
-		if cerr != .None {
-			return {}, false, cerr
-		}
-		clear(&c.msg_buf)
-		c.msg_active = false
-		c.msg_size = 0
-		return Message{kind = kind, data = data}, true, .None
-	case .Close, .Ping, .Pong:
-		return {}, false, .Protocol
-	}
-	return {}, false, .Protocol
+	return err
 }
 
 // recv reads frames until one complete Text, Binary or Close message is
-// assembled. Ping frames are answered automatically with Pong, Pong is
-// ignored, fragmentation is reassembled, text payloads are UTF-8
-// validated, and strict server-frame checks are enforced. The returned
-// Message.data is allocated with allocator and owned by the caller.
+// assembled by the codec. Ping frames are answered automatically with
+// Pong, Pong is ignored, fragmentation is reassembled, text payloads
+// are UTF-8 validated, and strict server-frame checks are enforced by
+// the codec. The returned Message.data is allocated with allocator
+// and owned by the caller.
 @(require_results)
 recv :: proc(c: ^Conn, allocator := context.allocator) -> (msg: Message, err: Error) {
-	if c == nil || !c.open || c.close_received {
+	if c == nil || !c.open || c.close_received || !c.codec_ready {
 		return {}, .Closed
 	}
 	for {
-		hdr, herr := read_frame_header(c)
-		if herr != .None {
-			if herr == .Closed || herr == .Transport || herr == .TLS {
-				if c.transport.open {
-					http.close(&c.transport)
+		if c.rpos >= c.rend {
+			if ferr := fill_leftover(c); ferr != .None {
+				return {}, transport_dead(c, ferr)
+			}
+		}
+		consumed, ev, cerr := wc.feed(&c.codec, c.rbuf[c.rpos:c.rend])
+		c.rpos += consumed
+		if cerr != .None && cerr != .Need_More {
+			mapped := feed_error_to_ws(cerr)
+			return {}, fail_connection(c, mapped, close_code_for_error(mapped))
+		}
+		if ev == nil {
+			if cerr == .Need_More && consumed == 0 {
+				if ferr := fill_leftover(c); ferr != .None {
+					return {}, transport_dead(c, ferr)
 				}
-				c.open = false
-				return {}, herr
 			}
-			return {}, fail_connection(c, herr, close_code_for_error(herr))
+			continue
 		}
-		if hdr.masked {
-			return {}, fail_connection(c, .Protocol, 1002)
-		}
-		switch hdr.opcode {
-		case .Ping:
-			plen := int(hdr.payload_len)
-			if rerr := read_exact(c, c.ctrl[:plen]); rerr != .None {
-				return {}, fail_connection(c, rerr, 0)
+		switch e in ev {
+		case wc.Message:
+			data, clerr := clone_bytes(e.data, allocator)
+			if clerr != .None {
+				return {}, fail_connection(c, clerr, 0)
 			}
-			if werr := write_frame(c, .Pong, c.ctrl[:plen], true); werr != .None {
+			kind: Message_Kind = .Text if e.kind == .Text else .Binary
+			return Message{kind = kind, data = data}, .None
+		case wc.Ping:
+			if werr := write_frame(c, .Pong, e.data, true); werr != .None {
 				return {}, fail_connection(c, werr, 0)
 			}
-		case .Pong:
-			plen := int(hdr.payload_len)
-			if rerr := read_exact(c, c.ctrl[:plen]); rerr != .None {
-				return {}, fail_connection(c, rerr, 0)
+		case wc.Pong:
+		case wc.Close:
+			data, clerr := clone_bytes(e.reason, allocator)
+			if clerr != .None {
+				return {}, fail_connection(c, clerr, 0)
 			}
-		case .Close:
-			return handle_close_frame(c, hdr, allocator)
-		case .Text, .Binary, .Continuation:
-			frame_msg, done, derr := recv_data_frame(c, hdr, allocator)
-			if derr != .None {
-				return {}, fail_connection(c, derr, close_code_for_error(derr))
+			c.close_received = true
+			if !c.close_sent {
+				if werr := send_close_reply(c, e.code); werr != .None {
+					delete(data, allocator)
+					return {}, fail_connection(c, werr, 0)
+				}
 			}
-			if done {
-				return frame_msg, .None
-			}
+			return Message{kind = .Close, data = data, close_code = e.code}, .None
 		}
 	}
 }
 
 build_close_payload :: proc(buf: []u8, code: u16, reason: string) -> (n: int, err: Error) {
-	if len(buf) < MAX_CONTROL_PAYLOAD {
-		return 0, .Buffer_Too_Small
-	}
 	if code == 1005 {
 		if len(reason) > 0 {
 			return 0, .Protocol
 		}
 		return 0, .None
 	}
-	if !close_code_valid(code) {
-		return 0, .Protocol
+	nw, cerr := wc.encode_close_payload(buf, code, transmute([]u8)reason)
+	if cerr != .None {
+		if cerr == .Too_Large {
+			return 0, .Protocol
+		}
+		return 0, map_codec_error(cerr)
 	}
-	if len(reason) > MAX_CONTROL_PAYLOAD - 2 {
-		return 0, .Protocol
-	}
-	reason_bytes := transmute([]u8)reason
-	if !utf8_validate(reason_bytes) {
-		return 0, .UTF8
-	}
-	buf[0] = u8(code >> 8)
-	buf[1] = u8(code)
-	copy(buf[2:2 + len(reason_bytes)], reason_bytes)
-	return 2 + len(reason_bytes), .None
+	return nw, .None
 }
 
 close_transport :: proc(c: ^Conn) {
@@ -593,6 +551,7 @@ conn_destroy :: proc(c: ^Conn) {
 	if len(c.subprotocol) > 0 {
 		delete(c.subprotocol, c.allocator)
 	}
-	delete(c.msg_buf)
+	wc.codec_destroy(&c.codec)
+	delete(c.enc_scratch, c.allocator)
 	c^ = Conn{}
 }
