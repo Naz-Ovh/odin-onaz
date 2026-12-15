@@ -37,15 +37,20 @@ parse_head_step :: proc (
 	line: ^parse.Request_Line,
 	hdrs: ^[]parse.Header,
 ) -> (consumed: int, step: Head_Step) {
+	x := c.extra
+	if x == nil {
+		loop.close(&c.server.lp, c.sock)
+		return len(buf), .Stop
+	}
 	max_head := c.server.options.max_head_bytes
-	if len(c.head_buf) == 0 {
+	if len(x.head_buf) == 0 {
 		n, status := parse.parse_request(buf, line, storage, 0, max_head)
 		switch status {
 		case .Complete:
 			hdrs^ = storage[:line.header_count]
 			return n, .Ready
 		case .Incomplete:
-			if !dyn_append_bytes(&c.head_buf, buf, c.server.allocator) {
+			if !dyn_append_bytes(&x.head_buf, buf, c.server.allocator) {
 				loop.close(&c.server.lp, c.sock)
 				return len(buf), .Stop
 			}
@@ -55,7 +60,7 @@ parse_head_step :: proc (
 			return fail_head(c, status)
 		}
 	}
-	old_len := len(c.head_buf)
+	old_len := len(x.head_buf)
 	remain := max_head - old_len
 	if remain <= 0 {
 		send_error_close(c, 431)
@@ -66,12 +71,12 @@ parse_head_step :: proc (
 		add = remain
 	}
 	if add > 0 {
-		if !dyn_append_bytes(&c.head_buf, buf[:add], c.server.allocator) {
+		if !dyn_append_bytes(&x.head_buf, buf[:add], c.server.allocator) {
 			loop.close(&c.server.lp, c.sock)
 			return 0, .Stop
 		}
 	}
-	n, status := parse.parse_request(c.head_buf[:], line, storage, old_len, max_head)
+	n, status := parse.parse_request(x.head_buf[:], line, storage, old_len, max_head)
 	switch status {
 	case .Complete:
 		new_used := n - old_len
@@ -84,7 +89,7 @@ parse_head_step :: proc (
 		hdrs^ = storage[:line.header_count]
 		return new_used, .Ready
 	case .Incomplete:
-		if len(c.head_buf) >= max_head {
+		if len(x.head_buf) >= max_head {
 			send_error_close(c, 431)
 			return add, .Stop
 		}
@@ -101,66 +106,75 @@ reset_for_next :: proc (c: ^Conn_State) {
 	if c.closed {
 		return
 	}
-	resp_reset(c)
-	c.req = {}
-	c.handler = {}
-	c.input_state = .Head
-	c.body_remaining = 0
-	c.chunk_dec = {}
-	c.body_present = false
-	c.body_complete = false
-	c.body_last_sent = false
-	c.body_bytes = 0
-	clear(&c.head_buf)
+	x := c.extra
+	if x == nil {
+		return
+	}
+	resp_reset_state(&x.resp)
+	x.handler = {}
+	x.input_state = .Head
+	clear(&x.head_buf)
 }
 
 @(private)
 finish_body_state :: proc (c: ^Conn_State) {
-	c.body_complete = true
-	if c.resp.ended {
-		if len(c.resp.pending) > 0 {
-			c.input_state = .Wait_Response
+	x := c.extra
+	if x == nil {
+		return
+	}
+	x.body_complete = true
+	if x.resp.ended {
+		if len(x.resp.pending) > 0 {
+			x.input_state = .Wait_Response
 			return
 		}
-		if c.resp.close_after || c.peer_ended {
-			c.input_state = .Wait_Response
+		if x.resp.close_after || c.peer_ended {
+			x.input_state = .Wait_Response
 			begin_shutdown(c)
 			return
 		}
 		reset_for_next(c)
 		return
 	}
-	c.input_state = .Wait_Response
+	x.input_state = .Wait_Response
 }
 
 @(private)
 deliver_body :: proc (c: ^Conn_State, data: []u8, last: bool) {
-	if c.handler.on_body != nil {
-		c.handler.on_body(c.server, &c.req, data, last)
-		if last {
-			c.body_last_sent = true
+	x := c.extra
+	if x == nil {
+		return
+	}
+	if x.handler.on_body != nil {
+		x.handler.on_body(c.server, &x.req, data, last)
+		if last && c.extra != nil {
+			c.extra.body_last_sent = true
 		}
 	} else if last {
-		c.body_last_sent = true
+		x.body_last_sent = true
 	}
 }
 
 @(private)
 step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Status) {
-	if c.body_remaining == 0 {
-		if !c.body_last_sent {
-			if c.handler.on_body != nil {
-				c.body_last_sent = true
-				c.handler.on_body(c.server, &c.req, nil, true)
+	x := c.extra
+	if x == nil {
+		return pos, .Stop
+	}
+	if x.body_remaining == 0 {
+		if !x.body_last_sent {
+			if x.handler.on_body != nil {
+				x.body_last_sent = true
+				x.handler.on_body(c.server, &x.req, nil, true)
 			} else {
-				c.body_last_sent = true
+				x.body_last_sent = true
 			}
-			if c.closed || c.shutdown_started {
+			if c.closed || c.shutdown_started || c.extra == nil {
 				return pos, .Stop
 			}
 		}
 		finish_body_state(c)
-		if c.closed || c.shutdown_started {
+		if c.closed || c.shutdown_started || c.extra == nil {
 			return pos, .Stop
 		}
 		return pos, .Continue
@@ -170,20 +184,20 @@ step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Sta
 		return pos, .Need_More
 	}
 	p := pos
-	take_u64 := min(c.body_remaining, u64(avail))
+	take_u64 := min(x.body_remaining, u64(avail))
 	take := int(take_u64)
-	last := take_u64 == c.body_remaining
+	last := take_u64 == x.body_remaining
 	data := buf[p:p + take]
 	p += take
-	c.body_remaining -= take_u64
-	c.body_bytes += take_u64
+	x.body_remaining -= take_u64
+	x.body_bytes += take_u64
 	deliver_body(c, data, last)
-	if c.closed || c.shutdown_started {
+	if c.closed || c.shutdown_started || c.extra == nil {
 		return p, .Stop
 	}
 	if last {
 		finish_body_state(c)
-		if c.closed || c.shutdown_started {
+		if c.closed || c.shutdown_started || c.extra == nil {
 			return p, .Stop
 		}
 	}
@@ -192,12 +206,16 @@ step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Sta
 
 @(private)
 step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Status) {
+	x := c.extra
+	if x == nil {
+		return pos, .Stop
+	}
 	if pos >= len(buf) {
 		return pos, .Need_More
 	}
 	p := pos
 	slice := buf[p:]
-	decoded, leftover, status := parse.decode_chunked(&c.chunk_dec, slice)
+	decoded, leftover, status := parse.decode_chunked(&x.chunk_dec, slice)
 	switch status {
 	case .Invalid:
 		reject_request(c, 400)
@@ -207,15 +225,18 @@ step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_St
 		reject_request(c, 400)
 		return p + len(slice), .Stop
 	}
-	if u64(decoded) > c.server.options.max_body_bytes - c.body_bytes {
+	if u64(decoded) > c.server.options.max_body_bytes - x.body_bytes {
 		reject_request(c, 413)
 		return p + len(slice), .Stop
 	}
 	complete := status == .Complete
 	if decoded > 0 || complete {
-		c.body_bytes += u64(decoded)
+		x.body_bytes += u64(decoded)
 		deliver_body(c, slice[:decoded], complete)
-		if c.closed || c.shutdown_started {
+		if c.closed || c.shutdown_started || c.extra == nil {
+			return p + decoded, .Stop
+		}
+		if c.extra != x {
 			return p + decoded, .Stop
 		}
 	}
@@ -228,9 +249,9 @@ step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_St
 			}
 		}
 		p += consumed_input
-		c.body_remaining = 0
+		x.body_remaining = 0
 		finish_body_state(c)
-		if c.closed || c.shutdown_started {
+		if c.closed || c.shutdown_started || c.extra == nil {
 			return p, .Stop
 		}
 		return p, .Continue
@@ -240,7 +261,11 @@ step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_St
 
 @(private)
 send_auto_route_response :: proc (c: ^Conn_State, result: Route_Result, allow: string) -> bool {
-	h := c.req.resp
+	x := c.extra
+	if x == nil {
+		return false
+	}
+	h := x.req.resp
 	switch result {
 	case .Found:
 		return true
@@ -263,6 +288,7 @@ send_auto_route_response :: proc (c: ^Conn_State, result: Route_Result, allow: s
 @(private)
 fill_request :: proc (
 	c: ^Conn_State,
+	x: ^Conn_Extra,
 	line: ^parse.Request_Line,
 	headers: []parse.Header,
 	cl_value: Maybe(u64),
@@ -273,7 +299,7 @@ fill_request :: proc (
 	upgrade: bool,
 ) {
 	path, query := split_target(line.target)
-	c.req = Request{
+	x.req = Request{
 		server = c.server,
 		sock = c.sock,
 		method = line.method,
@@ -290,36 +316,40 @@ fill_request :: proc (
 		is_head = line.method == "HEAD",
 		resp = Response_Handle{server = c.server, sock = c.sock, seq = c.seq},
 	}
-	c.resp.active = true
-	c.resp.is_head = c.req.is_head
-	c.resp.close_after = !keep_alive
-	c.body_remaining = 0
-	c.chunk_dec = {}
-	c.body_present = false
-	c.body_complete = false
-	c.body_last_sent = false
-	c.body_bytes = 0
+	x.resp.active = true
+	x.resp.is_head = x.req.is_head
+	x.resp.close_after = !keep_alive
+	x.body_remaining = 0
+	x.chunk_dec = {}
+	x.body_present = false
+	x.body_complete = false
+	x.body_last_sent = false
+	x.body_bytes = 0
 	if chunked {
-		c.input_state = .Body_Chunked
-		c.body_present = true
+		x.input_state = .Body_Chunked
+		x.body_present = true
 	} else if has_cl {
 		length, _ := cl_value.(u64)
-		c.input_state = .Body_Length
-		c.body_remaining = length
-		c.body_present = true
+		x.input_state = .Body_Length
+		x.body_remaining = length
+		x.body_present = true
 	} else {
-		c.input_state = .Wait_Response
-		c.body_complete = true
-		c.body_last_sent = true
+		x.input_state = .Wait_Response
+		x.body_complete = true
+		x.body_last_sent = true
 	}
 }
 
 @(private)
 start_100_continue :: proc (c: ^Conn_State) -> bool {
-	if !c.req.expect_continue || c.resp.started || c.resp.ended || c.resp.head_sent {
+	x := c.extra
+	if x == nil {
+		return false
+	}
+	if !x.req.expect_continue || x.resp.started || x.resp.ended || x.resp.head_sent {
 		return true
 	}
-	if c.input_state != .Body_Length && c.input_state != .Body_Chunked {
+	if x.input_state != .Body_Length && x.input_state != .Body_Chunked {
 		return true
 	}
 	if !out_emit_str(c, "HTTP/1.1 100 Continue\r\n\r\n") {
@@ -333,13 +363,18 @@ start_100_continue :: proc (c: ^Conn_State) -> bool {
 
 @(private)
 handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers: []parse.Header) -> bool {
+	x := c.extra
+	if x == nil {
+		return false
+	}
 	if c.seq == max(u64) {
 		loop.close(&c.server.lp, c.sock)
 		return false
 	}
 	c.seq += 1
-	cancel_timer(c)
-	resp_reset(c)
+	if c.timer_kind == .Header {
+		cancel_timer(c)
+	}
 	cl_value, cl_ok := parse.parse_content_length(headers)
 	if !cl_ok {
 		send_error_close(c, 400)
@@ -349,7 +384,7 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 	if v, ok := cl_value.(u64); ok {
 		has_cl = true
 		if v > c.server.options.max_body_bytes {
-			fill_request(c, line, headers, cl_value, true, false, true, false, false)
+			fill_request(c, x, line, headers, cl_value, true, false, true, false, false)
 			reject_request(c, 413)
 			return false
 		}
@@ -370,51 +405,60 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 		keep_alive = headers_token(headers, "Connection", "keep-alive")
 	}
 	expect_continue := line.minor_version >= 1 && headers_token(headers, "Expect", "100-continue") && (te_present || has_cl)
-	fill_request(c, line, headers, cl_value, has_cl, te_present && te_chunked, keep_alive, expect_continue, upgrade)
+	fill_request(c, x, line, headers, cl_value, has_cl, te_present && te_chunked, keep_alive, expect_continue, upgrade)
 	if upgrade && c.server.upgrade.on_upgrade != nil {
-		took := c.server.upgrade.on_upgrade(c.server, c.sock, &c.req, c.server.upgrade.user_data)
+		took := c.server.upgrade.on_upgrade(c.server, c.sock, &x.req, c.server.upgrade.user_data)
 		if c.closed || took {
 			if took && !c.closed {
 				c.upgraded = true
 				c.upgrade_user_data = c.server.upgrade.user_data
-				c.req.headers = nil
 				cancel_timer(c)
+				release_extra(c)
 			}
+			return false
+		}
+		if c.extra != x {
 			return false
 		}
 	}
 	if c.server.router != nil {
 		allow_buf: [64]u8
-		h, result, allow := route_match(c.server.router, c.req.method, c.req.path, allow_buf[:])
+		h, result, allow := route_match(c.server.router, x.req.method, x.req.path, allow_buf[:])
 		if result == .Found {
-			c.handler = h
-			c.req.user_data = h.user_data
+			x.handler = h
+			x.req.user_data = h.user_data
 		} else {
-			c.handler = {}
-			c.req.user_data = nil
+			x.handler = {}
+			x.req.user_data = nil
 			ok := send_auto_route_response(c, result, allow)
 			if !ok && !c.closed {
 				loop.close(&c.server.lp, c.sock)
 			}
-			c.req.headers = nil
-			return !c.closed
+			if c.closed || c.extra != x {
+				return false
+			}
+			x.req.headers = nil
+			return true
 		}
 	} else {
-		c.handler = c.server.handler
-		c.req.user_data = c.handler.user_data
+		x.handler = c.server.handler
+		x.req.user_data = x.handler.user_data
 	}
-	if c.handler.on_request == nil {
+	if x.handler.on_request == nil {
 		if !send_auto_route_response(c, .Not_Found, "") && !c.closed {
 			loop.close(&c.server.lp, c.sock)
 		}
-		c.req.headers = nil
-		return !c.closed
+		if c.closed || c.extra != x {
+			return false
+		}
+		x.req.headers = nil
+		return true
 	}
-	c.handler.on_request(c.server, &c.req)
-	if c.closed || c.upgraded {
+	x.handler.on_request(c.server, &x.req)
+	if c.closed || c.upgraded || c.extra != x {
 		return false
 	}
-	c.req.headers = nil
+	x.req.headers = nil
 	if !start_100_continue(c) {
 		return false
 	}
@@ -423,12 +467,16 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 
 @(private)
 process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
+	x := c.extra
+	if x == nil {
+		return 0
+	}
 	pos := 0
 	for {
-		if c.closed || c.upgraded || c.shutdown_started {
+		if c.closed || c.upgraded || c.shutdown_started || c.extra != x {
 			return pos
 		}
-		switch c.input_state {
+		switch x.input_state {
 		case .Head:
 			if pos >= len(buf) {
 				return pos
@@ -445,8 +493,10 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 			case .Ready:
 			}
 			cont := handle_request_head(c, &line, hdrs)
-			clear(&c.head_buf)
-			if !cont || c.closed || c.upgraded || c.shutdown_started {
+			if c.extra == x {
+				clear(&x.head_buf)
+			}
+			if !cont || c.closed || c.upgraded || c.shutdown_started || c.extra != x {
 				return pos
 			}
 		case .Body_Length:
@@ -459,6 +509,9 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			case .Continue:
 			}
+			if c.extra != x {
+				return pos
+			}
 		case .Body_Chunked:
 			new_pos, status := step_body_chunked(c, buf, pos)
 			pos = new_pos
@@ -469,9 +522,12 @@ process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
 				return pos
 			case .Continue:
 			}
+			if c.extra != x {
+				return pos
+			}
 		case .Wait_Response:
-			if c.resp.ended && len(c.resp.pending) == 0 {
-				if c.resp.close_after || c.peer_ended {
+			if x.resp.ended && len(x.resp.pending) == 0 {
+				if x.resp.close_after || c.peer_ended {
 					begin_shutdown(c)
 					return pos
 				}

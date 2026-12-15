@@ -68,6 +68,7 @@ server_init :: proc (s: ^Server, options: Server_Options, allocator := context.a
 	s.handler = opt.handler
 	s.upgrade = opt.upgrade
 	s.conns = make([dynamic]^Conn_State, 0, 32, allocator)
+	s.extras = make([dynamic]^Conn_Extra, 0, 32, allocator)
 	s.ctx = loop.Context{
 		ext_size = size_of(Conn_State),
 		max_backpressure = opt.max_backpressure,
@@ -158,9 +159,11 @@ server_destroy :: proc (s: ^Server) {
 	if s == nil || !s.initialized {
 		return
 	}
-	for c in s.conns {
-		free_conn_buffers(c)
+	for x in s.extras {
+		free_conn_buffers(x)
+		free(x, s.allocator)
 	}
+	delete(s.extras)
 	delete(s.conns)
 	loop.loop_destroy(&s.lp)
 	s^ = {}

@@ -274,19 +274,10 @@ backend_shutdown :: proc(fd: FD) -> Error {
 	return .None
 }
 
-// writev lacks MSG_NOSIGNAL. Block only on this thread and consume a newly
-// generated SIGPIPE before restoring the caller's signal mask.
+// sendmsg gathers the corked prefix and body in one syscall with
+// MSG_NOSIGNAL, without touching the thread signal mask.
 @(private, require_results)
 vector_send :: proc(fd: FD, data, prefix: []u8) -> (int, linux.Errno) {
-	mask, old, pending: linux.Sig_Set
-	mask[0] = 1 << (uint(linux.Signal.SIGPIPE) - 1)
-	if e := linux.rt_sigprocmask(.SIG_BLOCK, &mask, &old); e != .NONE {
-		return 0, e
-	}
-	defer _ = linux.rt_sigprocmask(.SIG_SETMASK, &old, nil)
-	if e := linux.rt_sigpending(&pending); e != .NONE {
-		return 0, e
-	}
 	v := [2]linux.IO_Vec{
 		{base = raw_data(prefix), len = uint(len(prefix))},
 		{base = raw_data(data), len = uint(len(data))},
@@ -295,17 +286,8 @@ vector_send :: proc(fd: FD, data, prefix: []u8) -> (int, linux.Errno) {
 	if len(prefix) == 0 {
 		first = 1
 	}
-	n, err := linux.writev(fd, v[first:])
-	if err == .EPIPE && pending[0] & mask[0] == 0 {
-		zero: linux.Time_Spec
-		for {
-			_, e := linux.rt_sigtimedwait(&mask, nil, &zero)
-			if e != .EINTR {
-				break
-			}
-		}
-	}
-	return n, err
+	msg := linux.Msg_Hdr{iov = v[first:]}
+	return linux.sendmsg(fd, &msg, {.NOSIGNAL})
 }
 
 @(private = "package", require_results)

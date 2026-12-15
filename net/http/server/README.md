@@ -9,7 +9,10 @@ Expect: 100-continue, chunked responses, async handlers, backpressure,
 keep-alive/header timeouts, a small router, an Upgrade handoff and
 `SO_REUSEPORT` multi-core serving are included. Transport is plain HTTP;
 the TLS insertion points are marked in `server_listen` (egress) and
-`conn_data` (ingress), alongside the loop's receive/write hooks.
+`conn_data` (ingress), alongside the loop's receive/write hooks. Persistent
+per-connection state is small; request and response scratch lives in a server
+pool and is returned when a connection becomes idle, so idle keep-alive
+connections retain no request-sized state.
 
 ## Two API tiers
 
@@ -97,9 +100,11 @@ main :: proc() {
 | --- | --- |
 | types.odin | Public options, handler/request/upgrade types, defaults and the Server struct |
 | server.odin | Server lifecycle, listen/run/stop, multi-core serve wrapper |
-| connection.odin | Loop callbacks, connection state list, timers, backpressure flush, close/abort |
+| connection.odin | Small persistent Conn_State, pooled Conn_Extra, loop callbacks, connection list, timers, close/abort |
 | input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
-| response.odin | Corked response writer, Date/Content-Length/chunked framing, pending buffer and backpressure |
+| response.odin | Corked response writer, Content-Length/chunked framing, pending buffer and backpressure |
+| response_head.odin | Response header storage and single-write head/head+body assembly |
+| clock_linux.odin, clock_other.odin | Wall-clock seconds for the cached Date header (vDSO via libc on Linux) |
 | router.odin | Exact and wildcard route table, HEAD fallback, 404/405 Allow |
 | http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |

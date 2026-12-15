@@ -5,7 +5,7 @@ import "core:net"
 // timeout arms a one-shot in 4-second ticks, rounded up. Zero disables.
 @(require_results)
 timeout :: proc(l: ^Loop, s: Socket, seconds: int) -> Error {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil || seconds < 0 || seconds > 1020 {
 		return .Invalid
 	}
@@ -16,7 +16,7 @@ timeout :: proc(l: ^Loop, s: Socket, seconds: int) -> Error {
 // long_timeout arms a one-shot in minute ticks. Zero disables.
 @(require_results)
 long_timeout :: proc(l: ^Loop, s: Socket, minutes: int) -> Error {
-	p := lookup(l, s)
+	p := slot_fast(l, s)
 	if p == nil || minutes < 0 || minutes > 255 {
 		return .Invalid
 	}

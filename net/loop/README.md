@@ -86,12 +86,12 @@ creation, the example announces the change and uses `echo_pair` and
   so idle sockets hold no queue memory and a fill-drain-fill burst does not
   churn allocations. An allocation failure on a partial write returns
   .Allocation and closes the socket, since the bytes cannot be retained.
-  During on_data the first write sends directly; further writes batch in a
-  16 KiB cork flushed when the callback returns. Between `cork` and `uncork`
-  all small writes batch. Only batch what the queue could retain on EAGAIN.
-  Larger writes bypass the cork. A nonfinal flush uses MSG_MORE. A large body
-  can go through writev with a corked prefix. Explicit close discards unsent
-  data.
+  During on_data every write batches in a 16 KiB cork flushed when the
+  callback returns. Between `cork` and `uncork` all small writes batch. Only
+  batch what the queue could retain on EAGAIN. Larger writes bypass the
+  cork. A nonfinal flush uses MSG_MORE. A large body can go through a single
+  gather call with a corked prefix (sendmsg on Linux, writev on Darwin,
+  WSASend on Windows). Explicit close discards unsent data.
 - `timeout` accepts 0–1020 seconds and rounds up to four-second ticks.
   `long_timeout` accepts 0–255 minutes. Both use one-byte countdowns.
   Zero cancels. These are sweep-relative one-shots, so the first tick may

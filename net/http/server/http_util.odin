@@ -189,8 +189,11 @@ reason_for_status :: proc "contextless" (code: int) -> string {
 	return ""
 }
 
+// Bounds proof: callers start pos at 0 and only add lengths checked against
+// the same out slice, so 0 <= pos^ <= len(out). The length check below
+// guarantees pos^+len(data) <= len(out) before the copy.
 @(private)
-put_bytes :: proc "contextless" (out: []u8, pos: ^int, data: string) -> bool {
+put_bytes :: proc "contextless" (out: []u8, pos: ^int, data: string) -> bool #no_bounds_check {
 	if len(data) > len(out) - pos^ {
 		return false
 	}
@@ -199,9 +202,15 @@ put_bytes :: proc "contextless" (out: []u8, pos: ^int, data: string) -> bool {
 	return true
 }
 
+// Bounds proof: a u64 has at most 20 digits, min_digits is checked against
+// the 20-byte scratch, and the same monotonic pos^ invariant as put_bytes
+// holds; n bytes are written only after n <= len(out)-pos^ is checked.
 @(private)
-put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: int) -> bool {
+put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: int) -> bool #no_bounds_check {
 	buf: [20]u8
+	if min_digits > len(buf) {
+		return false
+	}
 	n := 0
 	v := value
 	for {
@@ -226,8 +235,10 @@ put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: in
 	return true
 }
 
+// Bounds proof: value is 0..99, the remaining-length check guarantees two
+// bytes, and pos^ follows the same 0..len(out) invariant.
 @(private)
-put_two :: proc "contextless" (out: []u8, pos: ^int, value: int) -> bool {
+put_two :: proc "contextless" (out: []u8, pos: ^int, value: int) -> bool #no_bounds_check {
 	if value < 0 || value > 99 {
 		return false
 	}
@@ -240,15 +251,25 @@ put_two :: proc "contextless" (out: []u8, pos: ^int, value: int) -> bool {
 	return true
 }
 
+// format_http_date returns the cached IMF-fixdate for srv, reformatting only
+// when the wall-clock second changes. Callers use the view immediately.
 @(private)
-format_http_date :: proc "contextless" (out: []u8) -> string {
-	now := time.now()
+format_http_date :: proc "contextless" (srv: ^Server) -> string {
+	sec := wall_unix_seconds()
+	if sec < 0 {
+		sec = time.time_to_unix(time.now())
+	}
+	if sec == srv.date_sec && srv.date_len > 0 {
+		return string(srv.date_buf[:srv.date_len])
+	}
+	now := time.unix(sec, 0)
 	year, month, day := time.date(now)
-	hour, min, sec := time.clock(now)
+	hour, min, second := time.clock(now)
 	wd := time.weekday(now)
 	weekdays := [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 	months := [13]string{"", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
 		"Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
+	out := srv.date_buf[:]
 	pos := 0
 	ok := put_bytes(out, &pos, weekdays[int(wd)]) &&
 		put_bytes(out, &pos, ", ") &&
@@ -262,11 +283,14 @@ format_http_date :: proc "contextless" (out: []u8) -> string {
 		put_bytes(out, &pos, ":") &&
 		put_two(out, &pos, min) &&
 		put_bytes(out, &pos, ":") &&
-		put_two(out, &pos, sec) &&
+		put_two(out, &pos, second) &&
 		put_bytes(out, &pos, " GMT")
 	if !ok {
+		srv.date_len = 0
 		return ""
 	}
+	srv.date_sec = sec
+	srv.date_len = pos
 	return string(out[:pos])
 }
 
@@ -368,15 +392,14 @@ move_overlap_right :: proc (buf: []u8, dst, src, n: int) -> bool {
 // build_simple_response formats a small fixed response with Date and
 // Content-Length: 0, Connection: close, and an optional Allow header.
 @(private)
-build_simple_response :: proc (out: []u8, code: int, allow := "") -> (string, bool) {
+build_simple_response :: proc (srv: ^Server, out: []u8, code: int, allow := "") -> (string, bool) {
 	pos := 0
 	ok := put_bytes(out, &pos, "HTTP/1.1 ") &&
 		put_uint(out, &pos, u64(code), 0) &&
 		put_bytes(out, &pos, " ") &&
 		put_bytes(out, &pos, reason_for_status(code)) &&
 		put_bytes(out, &pos, "\r\nDate: ")
-	date_buf: [40]u8
-	date := format_http_date(date_buf[:])
+	date := format_http_date(srv)
 	if len(date) == 0 {
 		return "", false
 	}

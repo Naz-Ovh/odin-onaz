@@ -88,6 +88,19 @@ lookup :: proc(l: ^Loop, s: Socket, closed := false) -> ^Slot {
 	return p
 }
 
+// slot_fast reuses the slot cached by dispatch when the socket generation
+// still matches and the slot is live; otherwise it falls back to lookup.
+@(private = "package")
+slot_fast :: #force_inline proc(l: ^Loop, s: Socket) -> ^Slot {
+	if l != nil && l.hot_socket == s {
+		p := l.hot_slot
+		if p != nil && p.gen == u32(u64(s) >> 32) && p.kind != .Free && p.kind != .Closed {
+			return p
+		}
+	}
+	return lookup(l, s)
+}
+
 // socket_ext borrows zeroed 16-byte-aligned inline data through the close callback.
 socket_ext :: proc(l: ^Loop, s: Socket) -> rawptr {
 	p: ^Slot

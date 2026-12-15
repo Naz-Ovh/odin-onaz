@@ -16,45 +16,161 @@ Timer_Kind :: enum u8 {
 	Header,
 }
 
+// Conn_Extra holds per-request parse and response state. Connections acquire
+// one from the server pool when data arrives and return it once idle, so an
+// idle keep-alive connection only occupies the loop slot and Conn_State.
+Conn_Extra :: struct {
+	next_free:      ^Conn_Extra,
+	resp:           Resp_State,
+	req:            Request,
+	handler:        Handler,
+	head_buf:       [dynamic]u8,
+	carry:          [dynamic]u8,
+	body_remaining: u64,
+	body_bytes:     u64,
+	input_state:    Input_State,
+	in_feed:        bool,
+	in_data:        bool,
+	in_cork:        bool,
+	body_present:   bool,
+	body_complete:  bool,
+	body_last_sent: bool,
+	chunk_dec:      parse.Chunked_Decoder,
+}
+
+// Conn_State is the small persistent socket extension. It stays resident for
+// the whole connection; request-sized state lives in Conn_Extra.
 Conn_State :: struct {
-	server:           ^Server,
-	sock:             loop.Socket,
-	list_index:       int,
-	closed:           bool,
-	in_feed:          bool,
-	in_data:          bool,
-	in_cork:          bool,
-	upgraded:         bool,
+	server:            ^Server,
+	sock:              loop.Socket,
+	list_index:        int,
+	extra:             ^Conn_Extra,
 	upgrade_user_data: rawptr,
-	peer_ended:       bool,
-	shutdown_started: bool,
-	shutdown_pending: bool,
-	input_state:      Input_State,
-	head_buf:         [dynamic]u8,
-	carry:            [dynamic]u8,
-	body_remaining:   u64,
-	chunk_dec:        parse.Chunked_Decoder,
-	body_present:     bool,
-	body_complete:    bool,
-	body_last_sent:   bool,
-	body_bytes:       u64,
-	req:              Request,
-	handler:          Handler,
-	seq:              u64,
-	timer_kind:       Timer_Kind,
-	resp:             Resp_State,
+	seq:               u64,
+	timer_kind:        Timer_Kind,
+	closed:            bool,
+	upgraded:          bool,
+	peer_ended:        bool,
+	shutdown_started:  bool,
+	shutdown_pending:  bool,
 }
 
 @(private)
-free_conn_buffers :: proc (c: ^Conn_State) {
-	if c == nil {
+free_conn_buffers :: proc (x: ^Conn_Extra) {
+	if x == nil {
 		return
 	}
-	delete(c.head_buf)
-	c.head_buf = {}
-	delete(c.carry)
-	c.carry = {}
-	resp_release_buffers(c)
+	if x.head_buf != nil {
+		delete(x.head_buf)
+		x.head_buf = {}
+	}
+	if x.carry != nil {
+		delete(x.carry)
+		x.carry = {}
+	}
+	resp_release_buffers(&x.resp)
+}
+
+@(private)
+acquire_extra :: proc (c: ^Conn_State) -> (x: ^Conn_Extra, ok: bool) {
+	if c.extra != nil {
+		return c.extra, true
+	}
+	srv := c.server
+	if srv == nil {
+		return nil, false
+	}
+	if srv.extra_free != nil {
+		x = srv.extra_free
+		srv.extra_free = x.next_free
+		x.next_free = nil
+	} else {
+		x = new(Conn_Extra, srv.allocator)
+		if x == nil {
+			return nil, false
+		}
+		x^ = {}
+		if _, aerr := append(&srv.extras, x); aerr != nil {
+			free(x, srv.allocator)
+			return nil, false
+		}
+	}
+	c.extra = x
+	return x, true
+}
+
+@(private)
+release_extra :: proc (c: ^Conn_State) {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	c.extra = nil
+	extra_reset_idle(x)
+	if c.server != nil {
+		x.next_free = c.server.extra_free
+		c.server.extra_free = x
+	}
+}
+
+@(private)
+extra_reset_idle :: proc (x: ^Conn_Extra) {
+	free_conn_buffers(x)
+	x.input_state = .Head
+	x.body_remaining = 0
+	x.chunk_dec = {}
+	x.body_present = false
+	x.body_complete = false
+	x.body_last_sent = false
+	x.body_bytes = 0
+	x.in_feed = false
+	x.in_data = false
+	x.in_cork = false
+	x.handler = {}
+	resp_reset_state(&x.resp)
+}
+
+// release_idle_extra returns an extra whose reset_for_next already ran: it
+// only drops retained buffer capacity and clears the per-callback flags.
+@(private)
+release_idle_extra :: proc (c: ^Conn_State) {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	c.extra = nil
+	if x.head_buf != nil {
+		delete(x.head_buf)
+		x.head_buf = {}
+	}
+	if x.carry != nil {
+		delete(x.carry)
+		x.carry = {}
+	}
+	x.in_feed = false
+	x.in_data = false
+	x.in_cork = false
+	if c.server != nil {
+		x.next_free = c.server.extra_free
+		c.server.extra_free = x
+	}
+}
+
+@(private)
+maybe_release_extra :: proc (c: ^Conn_State) {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	if c.closed || c.upgraded || c.shutdown_started || c.peer_ended || c.shutdown_pending {
+		return
+	}
+	if x.in_feed || x.in_data || x.in_cork || x.input_state != .Head ||
+	   len(x.head_buf) > 0 || len(x.carry) > 0 || x.resp.active ||
+	   len(x.resp.pending) > 0 || x.resp.ended {
+		return
+	}
+	release_idle_extra(c)
 }
 
 @(private)
@@ -120,11 +236,14 @@ arm_header_timer :: proc (c: ^Conn_State) {
 
 @(private)
 arm_idle_after_input :: proc (c: ^Conn_State) {
-	if c.closed || c.upgraded || c.shutdown_started || c.in_feed {
+	if c.closed || c.upgraded || c.shutdown_started {
 		return
 	}
-	if c.input_state != .Head || len(c.head_buf) > 0 || len(c.carry) > 0 || c.resp.active {
-		return
+	if x := c.extra; x != nil {
+		if x.input_state != .Head || len(x.head_buf) > 0 || len(x.carry) > 0 ||
+		   x.resp.active || len(x.resp.pending) > 0 || x.resp.ended {
+			return
+		}
 	}
 	if c.timer_kind != .Header {
 		arm_timer(c, .Idle, c.server.options.idle_timeout_seconds)
@@ -138,13 +257,11 @@ conn_open :: proc (l: ^loop.Loop, s: loop.Socket) {
 	if srv == nil || ext == nil {
 		return
 	}
+	// loop.adopt zeroed the extension; set only the persistent fields.
 	c := cast(^Conn_State)ext
-	c^ = Conn_State{
-		server = srv,
-		sock = s,
-		list_index = -1,
-		input_state = .Head,
-	}
+	c.server = srv
+	c.sock = s
+	c.list_index = -1
 	if !add_conn(srv, c) {
 		loop.close(l, s)
 		return
@@ -168,10 +285,11 @@ conn_close :: proc (l: ^loop.Loop, s: loop.Socket) {
 		if srv.upgrade.on_close != nil {
 			srv.upgrade.on_close(srv, s, c.upgrade_user_data)
 		}
-	} else if c.resp.active && !c.resp.ended && c.handler.on_aborted != nil {
-		c.handler.on_aborted(srv, &c.req)
+	} else if x := c.extra; x != nil && x.resp.active && !x.resp.ended &&
+	          x.handler.on_aborted != nil {
+		x.handler.on_aborted(srv, &x.req)
 	}
-	free_conn_buffers(c)
+	release_extra(c)
 	remove_conn(srv, c)
 }
 
@@ -180,7 +298,7 @@ begin_shutdown :: proc (c: ^Conn_State) {
 	if c.closed || c.upgraded || c.shutdown_started {
 		return
 	}
-	if len(c.resp.pending) > 0 {
+	if x := c.extra; x != nil && len(x.resp.pending) > 0 {
 		c.shutdown_pending = true
 		return
 	}
@@ -212,16 +330,16 @@ reject_request :: proc (c: ^Conn_State, code: int) {
 		return
 	}
 	cancel_timer(c)
-	if c.resp.active && !c.resp.started && !c.resp.ended {
-		c.resp.close_after = true
-		if response_send(c.req.resp, code, nil) {
+	if x := c.extra; x != nil && x.resp.active && !x.resp.started && !x.resp.ended {
+		x.resp.close_after = true
+		if response_send(x.req.resp, code, nil) {
 			return
 		}
 		if c.closed {
 			return
 		}
 	}
-	if c.resp.active && c.resp.started && !c.resp.ended {
+	if x := c.extra; x != nil && x.resp.active && x.resp.started && !x.resp.ended {
 		loop.close(&c.server.lp, c.sock)
 		return
 	}
@@ -272,12 +390,14 @@ conn_end :: proc (l: ^loop.Loop, s: loop.Socket) {
 		return
 	}
 	cancel_timer(c)
-	if c.resp.active && !c.resp.ended {
-		return
-	}
-	if len(c.resp.pending) > 0 {
-		c.shutdown_pending = true
-		return
+	if x := c.extra; x != nil {
+		if x.resp.active && !x.resp.ended {
+			return
+		}
+		if len(x.resp.pending) > 0 {
+			c.shutdown_pending = true
+			return
+		}
 	}
 	begin_shutdown(c)
 }
@@ -302,40 +422,56 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 	if c.shutdown_started {
 		return
 	}
-	if c.timer_kind == .Idle {
-		cancel_timer(c)
+	was_idle := c.timer_kind == .Idle
+	x, ok := acquire_extra(c)
+	if !ok {
+		loop.close(l, s)
+		return
 	}
-	c.in_data = true
-	defer {
-		c.in_data = false
-	}
+	x.in_data = true
 	// TLS ingress insertion point: plaintext reaches feed_incoming here.
 	feed_incoming(c, data)
+	if c.extra != nil {
+		c.extra.in_data = false
+	}
+	if was_idle && c.timer_kind == .Idle && !c.closed && !c.upgraded {
+		if y := c.extra; y != nil &&
+		   (y.input_state != .Head || len(y.head_buf) > 0 || len(y.carry) > 0 ||
+		    y.resp.active || len(y.resp.pending) > 0 || y.resp.ended) {
+			cancel_timer(c)
+		}
+	}
+	maybe_release_extra(c)
 }
 
 @(private)
 append_carry :: proc (c: ^Conn_State, data: []u8) -> bool {
-	if len(data) > c.server.options.max_carry_bytes - len(c.carry) {
+	x := c.extra
+	if x == nil || len(data) > c.server.options.max_carry_bytes - len(x.carry) {
 		return false
 	}
-	return dyn_append_bytes(&c.carry, data, c.server.allocator)
+	return dyn_append_bytes(&x.carry, data, c.server.allocator)
 }
 
 @(private)
 feed_incoming :: proc (c: ^Conn_State, data: []u8) {
-	if len(c.carry) > 0 {
-		old_carry := len(c.carry)
-		c.in_feed = true
-		used := process_buffer(c, c.carry[:])
-		c.in_feed = false
-		if c.closed || c.upgraded || c.shutdown_started {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	if len(x.carry) > 0 {
+		old_carry := len(x.carry)
+		x.in_feed = true
+		used := process_buffer(c, x.carry[:])
+		x.in_feed = false
+		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
 			return
 		}
 		if used < old_carry {
 			if used > 0 {
 				remaining := old_carry - used
-				copy(c.carry[:remaining], c.carry[used:old_carry])
-				if rerr := resize(&c.carry, remaining); rerr != nil {
+				copy(x.carry[:remaining], x.carry[used:old_carry])
+				if rerr := resize(&x.carry, remaining); rerr != nil {
 					loop.close(&c.server.lp, c.sock)
 					return
 				}
@@ -345,12 +481,12 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 			}
 			return
 		}
-		clear(&c.carry)
+		clear(&x.carry)
 	}
-	c.in_feed = true
+	x.in_feed = true
 	used := process_buffer(c, data)
-	c.in_feed = false
-	if c.closed || c.upgraded || c.shutdown_started {
+	x.in_feed = false
+	if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
 		return
 	}
 	if used < len(data) {
@@ -364,34 +500,43 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 
 @(private)
 resume_input :: proc (c: ^Conn_State) {
-	if c.closed || c.upgraded || c.shutdown_started || c.in_feed {
+	if c.closed || c.upgraded || c.shutdown_started {
 		return
 	}
-	if c.input_state == .Head && len(c.carry) > 0 {
-		old_carry := len(c.carry)
-		c.in_feed = true
-		used := process_buffer(c, c.carry[:])
-		c.in_feed = false
-		if c.closed || c.upgraded || c.shutdown_started {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	if x.in_feed {
+		return
+	}
+	if x.input_state == .Head && len(x.carry) > 0 {
+		old_carry := len(x.carry)
+		x.in_feed = true
+		used := process_buffer(c, x.carry[:])
+		x.in_feed = false
+		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
 			return
 		}
 		if used >= old_carry {
-			clear(&c.carry)
+			clear(&x.carry)
 		} else if used > 0 {
 			remaining := old_carry - used
-			copy(c.carry[:remaining], c.carry[used:old_carry])
-			if rerr := resize(&c.carry, remaining); rerr != nil {
+			copy(x.carry[:remaining], x.carry[used:old_carry])
+			if rerr := resize(&x.carry, remaining); rerr != nil {
 				loop.close(&c.server.lp, c.sock)
 				return
 			}
 		}
 	}
 	arm_idle_after_input(c)
+	maybe_release_extra(c)
 }
 
 @(private)
 flush_pending_output :: proc (c: ^Conn_State) -> (ok: bool, blocked: bool) {
-	if len(c.resp.pending) == 0 {
+	x := c.extra
+	if x == nil || len(x.resp.pending) == 0 {
 		return true, false
 	}
 	did := cork_begin(c)
@@ -400,7 +545,7 @@ flush_pending_output :: proc (c: ^Conn_State) -> (ok: bool, blocked: bool) {
 	if c.closed {
 		return false, false
 	}
-	if err == .Backpressure || len(c.resp.pending) > 0 {
+	if err == .Backpressure || len(x.resp.pending) > 0 {
 		return true, true
 	}
 	if err != .None {
@@ -426,7 +571,11 @@ conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
 		}
 		return
 	}
-	if len(c.resp.pending) > 0 {
+	x := c.extra
+	if x == nil {
+		return
+	}
+	if len(x.resp.pending) > 0 {
 		ok, blocked := flush_pending_output(c)
 		if c.closed || !ok {
 			return
@@ -435,20 +584,20 @@ conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
 			return
 		}
 	}
-	if c.resp.ended {
+	if x.resp.ended {
 		response_after_end(c)
 		return
 	}
-	if c.resp.active {
-		c.in_feed = true
-		if c.handler.on_writable != nil {
-			c.handler.on_writable(srv, &c.req)
+	if x.resp.active {
+		x.in_feed = true
+		if x.handler.on_writable != nil {
+			x.handler.on_writable(srv, &x.req)
 		}
-		c.in_feed = false
+		x.in_feed = false
 		if c.closed {
 			return
 		}
-		if c.resp.ended && len(c.resp.pending) == 0 {
+		if x.resp.ended && len(x.resp.pending) == 0 {
 			response_after_end(c)
 		}
 	}

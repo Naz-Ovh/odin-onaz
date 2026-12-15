@@ -130,14 +130,9 @@ write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error) {
 	}
 	// Future TLS egress transform goes here, before batching ciphertext.
 	if l.corked == s {
-		// The first write under automatic corking sends directly, avoiding a
-		// copy for callbacks that write once. Later writes batch as usual.
-		if l.cork_auto {
-			l.cork_auto = false
-			if p.start == p.end {
-				return send(l, s, p, data, false)
-			}
-		}
+		// Automatic and explicit cork both batch writes so a multi-part
+		// response reaches the kernel in one send when the callback returns.
+		l.cork_auto = false
 		return write_corked(l, s, p, data)
 	}
 	return send(l, s, p, data, false)
