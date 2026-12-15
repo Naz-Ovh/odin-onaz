@@ -9,6 +9,8 @@ package http
 
 import "base:runtime"
 import "core:crypto/cert_store"
+import "core:crypto/tls"
+import "core:net"
 import "core:strings"
 import "core:time"
 import "onaz:net/dial"
@@ -20,7 +22,7 @@ DEFAULT_MAX_BODY_BYTES :: 64 * 1024 * 1024
 // Options tunes the high-level request helpers. Zero fields fall back to the
 // defaults below, so Options{} (the default argument) is the full default set:
 //   - headers: extra request headers, sent in order after Host. A User-Agent
-//     header here wins over user_agent.
+//     header here wins over user_agent. Range is not a header; use range.
 //   - user_agent: empty uses DEFAULT_USER_AGENT ("onaz-http/1").
 //   - timeout: overall connect/read/write socket window; zero uses 30 s,
 //     negative disables the socket windows.
@@ -31,6 +33,10 @@ DEFAULT_MAX_BODY_BYTES :: 64 * 1024 * 1024
 //   - no_decode: false (zero) decodes gzip/deflate; true returns the raw body.
 //   - proxy, pool, cancel, tls_root_store, allow_downgrade work as in
 //     Dial_Options/redirects; pool nil means one connection per call.
+//   - range: when non-nil, sends Range: bytes=start-end (or bytes=start-
+//     when end is nil) and disables content decoding so the ranged bytes
+//     stay exact. A 206 response is a success for get when range was asked
+//     for (all 2xx statuses are success for get).
 //   - cookies, now_unix and basic_auth expose the opt-in cookie jar and Basic
 //     auth helpers across redirect hops.
 Options :: struct {
@@ -40,6 +46,7 @@ Options :: struct {
 	max_redirects:   int,
 	max_body_bytes:  int,
 	no_decode:       bool,
+	range:           Maybe(Byte_Range),
 	proxy:           Proxy_Options,
 	pool:            ^Pool,
 	cancel:          ^dial.Cancel_Token,
@@ -94,6 +101,7 @@ request_settings :: struct {
 	follow_redirects: bool,
 	max_body_bytes:   int,
 	decode:           bool,
+	range:            Maybe(Byte_Range),
 	proxy:            Proxy_Options,
 	pool:             ^Pool,
 	cancel:           ^dial.Cancel_Token,
@@ -112,6 +120,7 @@ resolve_options :: proc(options: Options) -> request_settings {
 		max_redirects = options.max_redirects,
 		max_body_bytes = options.max_body_bytes,
 		decode = !options.no_decode,
+		range = options.range,
 		proxy = options.proxy,
 		pool = options.pool,
 		cancel = options.cancel,
@@ -162,6 +171,7 @@ request_state :: struct {
 	owned_url:        string,
 	current_method:   Method,
 	current_body:     []u8,
+	current_range:    Maybe(Byte_Range),
 	current_headers:  []Header,
 	owned_headers:    []Header,
 	auth_owned:       string,
@@ -250,31 +260,75 @@ apply_redirect :: proc(st: ^request_state, hop: Redirect_Hop, reusable_conn: boo
 	st.hops += 1
 }
 
+// request_can_retry reports whether method is idempotent enough to
+// retry once on a fresh connection after a reused pooled connection
+// fails before any response byte arrives. The body is a retained
+// slice, so it can be replayed byte-for-byte.
+request_can_retry :: proc "contextless" (method: Method, body: []u8) -> bool {
+	_ = body
+	switch method {
+	case .GET, .HEAD, .OPTIONS, .PUT, .DELETE:
+		return true
+	case .POST, .PATCH, .TRACE, .CONNECT:
+		return false
+	}
+	return false
+}
+
+// retryable_transport_error narrows the retry to connection failures,
+// never application/protocol errors such as Bad_Status or Bad_Header.
+retryable_transport_error :: proc "contextless" (err: Error) -> bool {
+	#partial switch e in err {
+	case Http_Error:
+		#partial switch e {
+		case .Closed, .Timed_Out, .Bad_State:
+			return true
+		}
+		return false
+	case net.Network_Error:
+		return true
+	case tls.Error:
+		return true
+	}
+	return false
+}
+
 @(require_results)
 run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 	allocator := st.allocator
+	retried := false
 	for {
 		send_headers, added_cookie, send_herr := hop_send_headers(st.current_headers, st.current_url, st.settings.cookies, st.now_unix, allocator)
 		if send_herr != nil {
 			return {}, send_herr
 		}
-		current_resp, rerr := dial_and_send(
+		current_resp, reused, rerr := dial_and_send(
 			&st.conn,
 			st.current_url,
 			st.current_method,
 			st.current_body,
 			send_headers,
+			st.current_range,
 			st.effective_decode,
 			u64(st.cap_body),
 			st.dial_options,
 			st.settings.pool,
 			allocator,
+			!retried,
 		)
 		if len(added_cookie) > 0 {
 			delete(added_cookie, allocator)
 			delete(send_headers, allocator)
 		}
 		if rerr != nil {
+			if !retried && reused && st.settings.pool != nil && st.conn != nil &&
+			   request_can_retry(st.current_method, st.current_body) &&
+			   retryable_transport_error(rerr) && !st.conn.received_input {
+				retried = true
+				pool_checkin(st.settings.pool, st.conn)
+				st.conn = nil
+				continue
+			}
 			return {}, rerr
 		}
 		if st.settings.cookies != nil {
@@ -295,6 +349,7 @@ run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 			}
 			free_response(current_resp, allocator)
 			apply_redirect(st, hop, reusable_conn, allocator)
+			retried = false
 			continue
 		}
 		final_body, berr := read_final_body(st.conn, current_resp, st.cap_body, st.effective_decode, allocator)
@@ -354,6 +409,7 @@ request :: proc(method: Method, url: string, body: []u8 = nil, options: Options 
 		current_url = url,
 		current_method = method,
 		current_body = body,
+		current_range = settings.range,
 		current_headers = settings.headers,
 		now_unix = now_unix,
 		limit = settings.max_redirects,

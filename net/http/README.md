@@ -58,8 +58,8 @@ fmt.printfln("status=%d headers=%d body=%s final_url=%s",
 	res.status, len(res.headers), res.body, res.final_url)
 ```
 
-Options tune redirects, decoding, body caps, proxy, pooling, trust roots,
-cancellation, cookies and Basic auth. Pass only the fields you need; every
+Options tune redirects, decoding, body caps, ranges, proxy, pooling, trust
+roots, cancellation, cookies and Basic auth. Pass only the fields you need; every
 zero field falls back to its default (see `Options` below):
 
 ```odin
@@ -147,7 +147,7 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
 - `result_destroy(r: ^Result)` — frees the headers block, body and
   `final_url` in one call and resets `r` to zero. Safe on `nil` and on an
   already destroyed result.
-- `Options{headers, user_agent, timeout, max_redirects, max_body_bytes, no_decode, proxy, pool, cancel, tls_root_store, allow_downgrade, cookies, now_unix, basic_auth}`:
+- `Options{headers, user_agent, timeout, max_redirects, max_body_bytes, no_decode, range, proxy, pool, cancel, tls_root_store, allow_downgrade, cookies, now_unix, basic_auth}`:
   zero-value rules:
   - `headers` are extra request headers sent in order after `Host`; a
     `User-Agent` header there wins over `user_agent`.
@@ -161,6 +161,9 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
     `Body_Too_Large` (or `Decoded_Body_Too_Large` unless `no_decode` is set).
   - `no_decode` false (the zero value) decodes gzip/deflate; set it true
     to get the raw encoded body.
+  - `range` (a `Byte_Range`) sends `Range: bytes=start-end` (or
+    `bytes=start-` when `end` is nil) and disables decoding so the
+    returned bytes are exact; a `206` is a success for `get`.
   - `proxy`, `pool`, `cancel`, `tls_root_store` and `allow_downgrade`
     work as in `Dial_Options` and the redirect rules below. `pool = nil`
     means one connection per call; set it to reuse keep-alive connections.
@@ -320,12 +323,16 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   HTTP/1.0 only with `Connection: keep-alive`. Until-close bodies and
   unfinished bodies are never reusable.
 - Pool: checkout prunes idle-expired entries, health-probes the
-  chosen conn with a 5 ms socket window (peer close surfaces as
-  EOF/error; any stray byte counts as desync and discards), and
-  dials outside the mutex. Checkin stores only `reusable` conns
-  (body fully read, keep-alive allowed) under the total/per-origin
-  idle caps. The high-level helpers use the pool when `Options.pool` is
-  set (per-hop checkout/checkin); with `nil` each call dials fresh.
+  chosen conn with a non-blocking raw-socket peek (no waiting; peer
+  close surfaces as 0/error; any stray byte, including a pending TLS
+  close_notify, counts as desync and discards), and dials outside the
+  mutex. Checkin stores only `reusable` conns (body fully read,
+  keep-alive allowed) under the total/per-origin idle caps. If a
+  reused pooled connection fails before any response byte arrives on
+  an idempotent request (GET/HEAD/OPTIONS/PUT/DELETE), the request is
+  retried once on a fresh connection. The high-level helpers use the
+  pool when `Options.pool` is set (per-hop checkout/checkin); with
+  `nil` each call dials fresh.
 - Cookies (opt-in): Set-Cookie parsing covers Domain, Path,
   Expires (all three RFC 6265 date shapes), Max-Age (wins over
   Expires), Secure, HttpOnly, SameSite. Domain must domain-match

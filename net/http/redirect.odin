@@ -151,49 +151,145 @@ plan_redirect_hop :: proc(current_url: string, resp: Response, current_method: M
 	return Redirect_Hop{url = next_url, method = next_method, body = next_body, headers = next_headers, same_origin = same_origin}, nil
 }
 
+// grow_body_buffer doubles buf (starting at 8192, capped at limit)
+// and releases the old block immediately after copying the filled
+// prefix, so growth never keeps two full bodies alive.
+@(require_results)
+grow_body_buffer :: proc(buf: []u8, filled: int, limit: int, allocator: runtime.Allocator) -> ([]u8, Error) {
+	old_cap := len(buf)
+	new_cap := 8192
+	if new_cap > limit {
+		new_cap = limit
+	}
+	if old_cap > 0 {
+		if old_cap > limit / 2 {
+			new_cap = limit
+		} else {
+			new_cap = old_cap * 2
+		}
+	}
+	if new_cap <= old_cap {
+		return nil, Http_Error.Body_Too_Large
+	}
+	next, aerr := make([]u8, new_cap, allocator)
+	if aerr != nil {
+		return nil, aerr
+	}
+	if filled > 0 {
+		copy(next, buf[:filled])
+	}
+	if buf != nil {
+		delete(buf, allocator)
+	}
+	return next, nil
+}
+
+@(require_results)
+read_body_exact_length :: proc(conn: ^Conn, total: u64, allocator: runtime.Allocator) -> ([]u8, Error) {
+	if total > u64(max(int)) {
+		return nil, Http_Error.Body_Too_Large
+	}
+	if total == 0 {
+		return make([]u8, 0, allocator), nil
+	}
+	body, aerr := make([]u8, int(total), allocator)
+	if aerr != nil {
+		return nil, aerr
+	}
+	filled := 0
+	for filled < len(body) {
+		count, done, berr := read_body(conn, body[filled:])
+		if berr != nil {
+			delete(body, allocator)
+			return nil, berr
+		}
+		filled += count
+		if done {
+			if filled < len(body) {
+				delete(body, allocator)
+				return nil, Http_Error.Unexpected_Eof
+			}
+			break
+		}
+		if count == 0 {
+			delete(body, allocator)
+			return nil, Http_Error.Unexpected_Eof
+		}
+	}
+	return body, nil
+}
+
 // read_final_body reads conn's whole body under cap_body bytes.
-// Plain bodies are pre-checked against Content-Length; decoded
-// bodies are bounded by the accumulation cap (and read_body's own
-// decoded cap). The result is owned with allocator.
+// Plain bodies with a known Content-Length are allocated once at
+// their final size and read straight into that buffer. Chunked or
+// unknown-length (and decoded) bodies grow geometrically and shrink
+// once at the end. The result is owned with allocator.
+@(require_results)
 read_final_body :: proc(conn: ^Conn, resp: Response, cap_body: int, effective_decode: bool, allocator: runtime.Allocator) -> ([]u8, Error) {
 	if !effective_decode {
 		if content_length, has_length := resp.content_length.(u64); has_length && content_length > u64(cap_body) {
 			return nil, Http_Error.Body_Too_Large
 		}
 	}
-	dyn_body := make([dynamic]u8, 0, 8192, allocator)
-	buf := make([]u8, 8192, allocator)
-	defer delete(buf, allocator)
+	raw := !(conn.want_decode && conn.decode_kind != .Identity)
+	if raw && conn.framing == .Length && conn.remaining <= u64(cap_body) {
+		return read_body_exact_length(conn, conn.remaining, allocator)
+	}
+	buf: []u8 = nil
+	filled := 0
 	for {
-		count, done, berr := read_body(conn, buf)
+		if filled == len(buf) {
+			if len(buf) >= cap_body {
+				if buf != nil {
+					delete(buf, allocator)
+				}
+				return nil, Http_Error.Body_Too_Large
+			}
+			next, gerr := grow_body_buffer(buf, filled, cap_body, allocator)
+			if gerr != nil {
+				if buf != nil {
+					delete(buf, allocator)
+				}
+				return nil, gerr
+			}
+			buf = next
+		}
+		count, done, berr := read_body(conn, buf[filled:])
 		if berr != nil {
-			delete(dyn_body)
+			if buf != nil {
+				delete(buf, allocator)
+			}
 			return nil, berr
 		}
 		if count > 0 {
-			if count > cap_body - len(dyn_body) {
-				delete(dyn_body)
-				return nil, Http_Error.Body_Too_Large
-			}
-			for i in 0 ..< count {
-				if _, aerr := append(&dyn_body, buf[i]); aerr != nil {
-					delete(dyn_body)
-					return nil, aerr
-				}
-			}
+			filled += count
 		}
 		if done {
 			break
 		}
 		if count == 0 {
-			delete(dyn_body)
+			if buf != nil {
+				delete(buf, allocator)
+			}
 			return nil, Http_Error.Unexpected_Eof
 		}
 	}
-	exact := make([]u8, len(dyn_body), allocator)
-	copy(exact, dyn_body[:])
-	delete(dyn_body)
-	return exact, nil
+	if filled == 0 {
+		if buf != nil {
+			delete(buf, allocator)
+		}
+		return make([]u8, 0, allocator), nil
+	}
+	out, oerr := make([]u8, filled, allocator)
+	if oerr != nil {
+		if buf != nil {
+			delete(buf, allocator)
+		}
+		return nil, oerr
+	}
+	copy(out, buf[:filled])
+	delete(buf, allocator)
+	return out, nil
 }
 
 // hop_send_headers copies headers plus the jar's Cookie header
@@ -259,30 +355,56 @@ initial_auth_headers :: proc(headers: []Header, url: string, creds: Basic_Creden
 
 // dial_and_send dials conn_slot when empty (or checks one out of
 // pool when non-nil), sends send_req and reads the response head.
-dial_and_send :: proc(conn_slot: ^^Conn, url: string, method: Method, body: []u8, headers: []Header, decode: bool, max_decoded: u64, dial_options: Dial_Options, pool: ^Pool, allocator: runtime.Allocator) -> (Response, Error) {
+dial_and_send :: proc(
+	conn_slot: ^^Conn,
+	url: string,
+	method: Method,
+	body: []u8,
+	headers: []Header,
+	range_header: Maybe(Byte_Range),
+	decode: bool,
+	max_decoded: u64,
+	dial_options: Dial_Options,
+	pool: ^Pool,
+	allocator: runtime.Allocator,
+	allow_pool_reuse: bool,
+) -> (resp: Response, reused: bool, err: Error) {
 	conn := conn_slot^
 	if conn == nil && pool != nil {
-		checked, cerr := pool_checkout(pool, url, dial_options, allocator)
+		checked, was_reused, cerr := pool_checkout_ex(pool, url, dial_options, allocator, allow_pool_reuse)
 		if cerr != nil {
-			return {}, cerr
+			return {}, false, cerr
 		}
 		conn = checked
+		reused = was_reused
 		conn_slot^ = checked
 	}
 	if conn == nil {
 		new_conn, merr := new(Conn, allocator)
 		if merr != nil {
-			return {}, merr
+			return {}, false, merr
 		}
 		conn = new_conn
 		conn_slot^ = new_conn
 		if derr := dial_with_options(conn, url, dial_options, allocator); derr != nil {
-			return {}, derr
+			return {}, false, derr
 		}
 	}
-	send_req := Request{method = method, url = url, headers = headers, body = body, decode_content_encoding = decode, max_decoded_bytes = max_decoded}
-	if serr := send(conn, send_req); serr != nil {
-		return {}, serr
+	send_req := Request{
+		method                  = method,
+		url                     = url,
+		headers                 = headers,
+		range                   = range_header,
+		body                    = body,
+		decode_content_encoding = decode,
+		max_decoded_bytes       = max_decoded,
 	}
-	return read_head(conn, allocator)
+	if serr := send(conn, send_req); serr != nil {
+		return {}, reused, serr
+	}
+	response, rerr := read_head(conn, allocator)
+	if rerr != nil {
+		return {}, reused, rerr
+	}
+	return response, reused, nil
 }

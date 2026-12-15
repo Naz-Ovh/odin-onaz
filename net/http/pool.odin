@@ -1,8 +1,6 @@
 package http
 
 import "base:runtime"
-import "core:crypto/tls"
-import "core:net"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -21,10 +19,21 @@ DEFAULT_POOL_MAX_IDLE_TOTAL :: 32
 DEFAULT_POOL_MAX_IDLE_PER_ORIGIN :: 4
 DEFAULT_POOL_IDLE_TIMEOUT :: 90 * time.Second
 
-// POOL_PROBE_TIMEOUT bounds the checkout health probe's socket
-// window: long enough for a loopback peer close to surface,
-// short enough that checkout never blocks on a live peer.
+// POOL_PROBE_TIMEOUT is retained for source compatibility. Checkout
+// no longer waits on a socket timeout; the OS-specific pool_probe
+// files do a non-blocking raw-socket peek instead.
 POOL_PROBE_TIMEOUT :: 5 * time.Millisecond
+
+// pool_probe_result is the checkout health probe verdict: Alive
+// means no bytes are pending and the peer has not closed; Closed
+// means the peer closed or the peek failed; Data means bytes are
+// already queued (protocol desync or a TLS close_notify/frame), so
+// the connection must not be reused.
+pool_probe_result :: enum {
+	Alive,
+	Closed,
+	Data,
+}
 
 // Pool_Options bounds idle storage. Zero/negative caps use the
 // DEFAULT_POOL_* values; idle_timeout 0 uses
@@ -176,76 +185,23 @@ pool_entry_expired :: proc(entry: Pool_Entry, now: time.Time, idle_timeout: time
 	return time.diff(entry.idle_since, now) > idle_timeout
 }
 
-effective_read_timeout :: proc(options: Dial_Options) -> time.Duration {
-	if options.read_timeout == 0 {
-		return READ_TIMEOUT
-	}
-	return options.read_timeout
-}
-
-// pool_conn_alive is the checkout health check. It never blocks
-// beyond POOL_PROBE_TIMEOUT: the socket window is shrunk, one byte
-// is probed, and the window is restored. A peer that closed
-// answers 0/error immediately; a live peer answers with a timeout
-// (no data pending — any actual data is protocol desync and also
-// discards the connection). Only reusable, fully drained
-// connections with no buffered leftovers qualify. TLS connections
-// are probed through their TLS recv, which on the timeout path
-// consumes nothing.
-pool_conn_alive :: proc(conn: ^Conn, restore_timeout: time.Duration) -> bool {
+// pool_conn_alive is the checkout health check. It never waits: a
+// non-blocking raw TCP peek (MSG_PEEK|MSG_DONTWAIT, or poll/WSAPoll
+// with zero timeout) distinguishes a live idle connection (would
+// block, so alive) from a peer close (0/error, so closed) and from
+// queued bytes (protocol desync, or a TLS close_notify/frame, so
+// discard). TLS connections peek their underlying raw socket, so a
+// pending close_notify is any pending byte and discards the
+// connection without decrypting. Only reusable, fully drained
+// connections with no buffered leftovers qualify.
+pool_conn_alive :: proc(conn: ^Conn) -> bool {
 	if conn == nil || !conn.open || conn.broken || conn.eof || !conn.body_done || !conn.reusable {
 		return false
 	}
 	if conn.rpos < conn.rend {
 		return false
 	}
-	if perr := set_read_timeout(conn, POOL_PROBE_TIMEOUT); perr != nil {
-		return false
-	}
-	alive := pool_probe_once(conn)
-	if rerr := set_read_timeout(conn, restore_timeout); rerr != nil {
-		return false
-	}
-	return alive
-}
-
-pool_probe_once :: proc(conn: ^Conn) -> bool {
-	// Probe into the conn's own receive buffer (consumed prefix):
-	// tls.recv may retain the slice, so stack storage is unsafe.
-	at := conn.rend
-	if at >= len(conn.rbuf) {
-		at = 0
-	}
-	probe := conn.rbuf[at:at + 1]
-	switch &s in conn.sock {
-	case tls.Socket:
-		count, terr := tls.recv(&s, probe)
-		if terr != nil {
-			if terr == tls.Protocol_Error.Close_Notify {
-				return false
-			}
-			return recv_timeout_err(terr)
-		}
-		_ = count
-		return false
-	case tls12.Socket:
-		count, terr := tls12.recv(&s, probe)
-		if terr != nil {
-			if terr == tls12.Protocol_Error.Close_Notify {
-				return false
-			}
-			return tls12_error_is_timeout(terr)
-		}
-		_ = count
-		return false
-	case nil:
-	}
-	count, nerr := net.recv_tcp(conn.tcp, probe)
-	if nerr != nil {
-		return nerr == .Timeout || nerr == .Would_Block
-	}
-	_ = count
-	return false
+	return pool_probe_tcp(conn.tcp) == .Alive
 }
 
 free_pool_conn :: proc(conn: ^Conn) {
@@ -266,23 +222,28 @@ free_pool_conn :: proc(conn: ^Conn) {
 // it (close(conn); free(conn, conn.allocator)).
 @(require_results)
 pool_checkout :: proc(pool: ^Pool, url: string, options: Dial_Options, allocator := context.allocator) -> (^Conn, Error) {
-	return pool_checkout_at(pool, url, options, allocator, time.now())
+	conn, _, err := pool_checkout_ex(pool, url, options, allocator, true)
+	return conn, err
 }
 
-pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, allocator: runtime.Allocator, now: time.Time) -> (^Conn, Error) {
+// pool_checkout_ex is the shared checkout. allow_reuse false skips
+// idle lookup and dials a fresh connection (used for the one retry
+// after a stale pooled connection fails before any response byte).
+@(require_results)
+pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, allocator: runtime.Allocator, allow_reuse: bool) -> (conn: ^Conn, reused: bool, err: Error) {
 	if pool == nil {
-		return nil, Http_Error.Bad_State
+		return nil, false, Http_Error.Bad_State
 	}
 	parsed, perr := parse_url(url)
 	if perr != nil {
-		return nil, perr
+		return nil, false, perr
 	}
 	pool_alloc := pool_allocator(pool)
 	_, identity, ierr := pool_identity_of(parsed, options, context.temp_allocator)
 	if ierr != nil {
-		return nil, ierr
+		return nil, false, ierr
 	}
-	restore := effective_read_timeout(options)
+	now := time.now()
 	for {
 		dead := make([dynamic]^Conn, 0, 4, context.temp_allocator)
 		found: Pool_Entry
@@ -290,7 +251,7 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		sync.mutex_lock(&pool.mu)
 		if pool.closed {
 			sync.mutex_unlock(&pool.mu)
-			return nil, Http_Error.Closed
+			return nil, false, Http_Error.Closed
 		}
 		_, _, idle_timeout := pool_caps(pool)
 		i := 0
@@ -305,12 +266,14 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 			}
 			i += 1
 		}
-		for idx := len(pool.entries) - 1; idx >= 0; idx -= 1 {
-			if pool.entries[idx].identity == identity {
-				found = pool.entries[idx]
-				have_found = true
-				unordered_remove(&pool.entries, idx)
-				break
+		if allow_reuse {
+			for idx := len(pool.entries) - 1; idx >= 0; idx -= 1 {
+				if pool.entries[idx].identity == identity {
+					found = pool.entries[idx]
+					have_found = true
+					unordered_remove(&pool.entries, idx)
+					break
+				}
 			}
 		}
 		sync.mutex_unlock(&pool.mu)
@@ -319,20 +282,20 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		}
 		if have_found {
 			delete(found.origin, pool_alloc)
-			if pool_conn_alive(found.conn, restore) {
+			if pool_conn_alive(found.conn) {
 				// The conn takes ownership of a copy of the
 				// identity under its own allocator.
 				identity_owned, cerr := strings.clone(found.identity, found.conn.allocator)
 				delete(found.identity, pool_alloc)
 				if cerr != nil {
 					free_pool_conn(found.conn)
-					return nil, cerr
+					return nil, false, cerr
 				}
 				if len(found.conn.pool_identity) > 0 {
 					delete(found.conn.pool_identity, found.conn.allocator)
 				}
 				found.conn.pool_identity = identity_owned
-				return found.conn, nil
+				return found.conn, true, nil
 			}
 			delete(found.identity, pool_alloc)
 			free_pool_conn(found.conn)
@@ -340,10 +303,20 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		}
 		break
 	}
-	conn, merr := new(Conn, allocator)
+	fresh, derr := pool_dial_new(pool, url, options, identity, allocator)
+	if derr != nil {
+		return nil, false, derr
+	}
+	return fresh, false, nil
+}
+
+@(require_results)
+pool_dial_new :: proc(pool: ^Pool, url: string, options: Dial_Options, identity: string, allocator: runtime.Allocator) -> (conn: ^Conn, err: Error) {
+	new_conn, merr := new(Conn, allocator)
 	if merr != nil {
 		return nil, merr
 	}
+	conn = new_conn
 	dial_options := options
 	if dial_options.tls12_session_cache == nil {
 		dial_options.tls12_session_cache = &pool.tls12_sessions
@@ -352,11 +325,11 @@ pool_checkout_at :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		free(conn, allocator)
 		return nil, derr
 	}
-	identity_owned, ierr2 := strings.clone(identity, allocator)
-	if ierr2 != nil {
+	identity_owned, ierr := strings.clone(identity, allocator)
+	if ierr != nil {
 		close(conn)
 		free(conn, allocator)
-		return nil, ierr2
+		return nil, ierr
 	}
 	conn.pool_identity = identity_owned
 	return conn, nil
@@ -486,11 +459,46 @@ Pool_Request_Options :: struct {
 	basic_auth:     Basic_Credentials,
 }
 
+@(require_results)
+pool_exchange_once :: proc(conn: ^Conn, req: Request, send_headers: []Header, options: Pool_Request_Options, cap_body: int, effective_decode: bool, now_unix: i64, allocator: runtime.Allocator) -> (Response, []u8, Error) {
+	sendeq := Request{
+		method                  = req.method,
+		url                     = req.url,
+		headers                 = send_headers,
+		range                   = req.range,
+		body                    = req.body,
+		decode_content_encoding = req.decode_content_encoding,
+		max_decoded_bytes       = req.max_decoded_bytes,
+	}
+	if serr := send(conn, sendeq); serr != nil {
+		return {}, nil, serr
+	}
+	response, rerr := read_head(conn, allocator)
+	if rerr != nil {
+		return {}, nil, rerr
+	}
+	if options.cookies != nil {
+		if serr := cookie_jar_store_response(options.cookies, response.headers, req.url, now_unix); serr != nil {
+			free_response(response, allocator)
+			return {}, nil, serr
+		}
+	}
+	final_body, berr := read_final_body(conn, response, cap_body, effective_decode, allocator)
+	if berr != nil {
+		free_response(response, allocator)
+		return {}, nil, berr
+	}
+	return response, final_body, nil
+}
+
 // pool_request performs one request through the pool: checkout (or
 // dial), attach Authorization/Cookie per augment rules, store
 // response Set-Cookie headers, read the whole body bounded by
 // max_body_bytes, then check the connection back in (closed when
-// not reusable). Response and body are owned like request results.
+// not reusable). A reused pooled connection that fails before any
+// response byte is retried once on a fresh connection when the
+// request is idempotent. Response and body are owned like request
+// results.
 @(require_results)
 pool_request :: proc(pool: ^Pool, req: Request, options: Pool_Request_Options, allocator := context.allocator) -> (resp: Response, body: []u8, err: Error) {
 	if pool == nil {
@@ -522,41 +530,28 @@ pool_request :: proc(pool: ^Pool, req: Request, options: Pool_Request_Options, a
 			delete(send_headers, allocator)
 		}
 	}
-	conn, cerr := pool_checkout(pool, req.url, options.dial, allocator)
-	if cerr != nil {
-		return {}, nil, cerr
-	}
-	defer pool_checkin(pool, conn)
-	sendeq := Request{
-		method                 = req.method,
-		url                    = req.url,
-		headers                = send_headers,
-		range                  = req.range,
-		body                   = req.body,
-		decode_content_encoding = req.decode_content_encoding,
-		max_decoded_bytes      = req.max_decoded_bytes,
-	}
-	if serr := send(conn, sendeq); serr != nil {
-		return {}, nil, serr
-	}
-	response, rerr := read_head(conn, allocator)
-	if rerr != nil {
-		return {}, nil, rerr
-	}
-	if options.cookies != nil {
-		if serr := cookie_jar_store_response(options.cookies, response.headers, req.url, now_unix); serr != nil {
-			free_response(response, allocator)
-			return {}, nil, serr
-		}
-	}
 	effective_decode := req.decode_content_encoding
 	if _, has_range := req.range.(Byte_Range); has_range {
 		effective_decode = false
 	}
-	final_body, berr := read_final_body(conn, response, cap_body, effective_decode, allocator)
-	if berr != nil {
-		free_response(response, allocator)
-		return {}, nil, berr
+	retried := false
+	for {
+		conn, reused, cerr := pool_checkout_ex(pool, req.url, options.dial, allocator, !retried)
+		if cerr != nil {
+			return {}, nil, cerr
+		}
+		response, final_body, xerr := pool_exchange_once(conn, req, send_headers, options, cap_body, effective_decode, now_unix, allocator)
+		if xerr == nil {
+			pool_checkin(pool, conn)
+			return response, final_body, nil
+		}
+		if !retried && reused && request_can_retry(req.method, req.body) &&
+		   retryable_transport_error(xerr) && !conn.received_input {
+			retried = true
+			pool_checkin(pool, conn)
+			continue
+		}
+		pool_checkin(pool, conn)
+		return {}, nil, xerr
 	}
-	return response, final_body, nil
 }

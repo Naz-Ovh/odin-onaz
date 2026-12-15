@@ -66,6 +66,10 @@ Conn :: struct {
 	// pool_identity is owned (conn.allocator) and set by the
 	// connection pool at checkout; empty for direct dials.
 	pool_identity: string,
+	// received_input is reset by send and set once any response byte
+	// arrives, so a reused pooled connection that failed before a
+	// response byte can be retried safely on a fresh connection.
+	received_input: bool,
 }
 
 wrap_net_error :: proc "contextless" (err: net.Network_Error) -> Error {
@@ -304,6 +308,9 @@ close :: proc(conn: ^Conn) {
 // wrap_tls12_error.
 recv_tls12_into :: proc(conn: ^Conn, sock: ^tls12.Socket, dst: []byte) -> (n: int, eof: bool, err: Error) {
 	count, terr := tls12.recv(sock, dst)
+	if count > 0 {
+		conn.received_input = true
+	}
 	if terr != nil {
 		if terr == tls12.Protocol_Error.Close_Notify {
 			conn.eof = true
@@ -335,6 +342,9 @@ recv_into :: proc(conn: ^Conn, dst: []byte) -> (n: int, eof: bool, err: Error) {
 		return recv_tls12_into(conn, &s, dst)
 	case tls.Socket:
 		count, terr := tls.recv(&s, dst)
+		if count > 0 {
+			conn.received_input = true
+		}
 		if terr != nil {
 			if terr == tls.Protocol_Error.Close_Notify {
 				conn.eof = true
@@ -358,6 +368,9 @@ recv_into :: proc(conn: ^Conn, dst: []byte) -> (n: int, eof: bool, err: Error) {
 	case nil:
 	}
 	count, nerr := net.recv_tcp(conn.tcp, dst)
+	if count > 0 {
+		conn.received_input = true
+	}
 	if nerr != nil {
 		conn.broken = true
 		conn.reusable = false

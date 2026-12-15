@@ -105,6 +105,7 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 	}
 	strings.write_string(&b, "\r\n")
 	head := strings.to_string(b)
+	conn.received_input = false
 	if werr := write_all(conn, transmute([]byte)head); werr != nil {
 		return werr
 	}
@@ -120,5 +121,6 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 	conn.max_decoded = req.max_decoded_bytes
 	conn.decode_kind = .Identity
 	conn.decode_done = false
+	conn.received_input = false
 	return nil
 }

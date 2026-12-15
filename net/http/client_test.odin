@@ -5,6 +5,7 @@ import "core:net"
 import "core:strings"
 import "core:testing"
 import "core:thread"
+import "core:time"
 
 Echo_Server :: struct {
 	listen:    net.TCP_Socket,
@@ -232,8 +233,17 @@ test_redirects_followed_and_disabled :: proc(t: ^testing.T) {
 @(test)
 test_max_body_bytes_enforced :: proc(t: ^testing.T) {
 	allocator := context.allocator
-	response := "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789"
-	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
+	// The body exceeds the 4096-byte helper threshold so the test
+	// server writes the whole response in one send; the client then
+	// rejects it from Content-Length and closes cleanly.
+	big_body := make([]u8, 5000, allocator)
+	for i in 0 ..< len(big_body) {
+		big_body[i] = '0'
+	}
+	resp_b := strings.builder_make(allocator)
+	strings.write_string(&resp_b, "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n")
+	strings.write_bytes(&resp_b, big_body)
+	server, base_url, th := start_pool_server(t, []string{strings.to_string(resp_b)}, 1, false)
 	defer delete(base_url, allocator)
 	url := make_url(t, base_url, "/big")
 	defer delete(url, allocator)
@@ -243,6 +253,8 @@ test_max_body_bytes_enforced :: proc(t: ^testing.T) {
 	testing.expect_value(t, gerr, Error(Http_Error.Body_Too_Large))
 	testing.expect(t, body == nil, "oversized body must not be returned")
 	stop_pool_server(t, server, th)
+	delete(big_body, allocator)
+	strings.builder_destroy(&resp_b)
 }
 
 @(test)
@@ -290,4 +302,139 @@ test_result_destroy_frees_all :: proc(t: ^testing.T) {
 	testing.expect_value(t, res.final_url, "")
 	result_destroy(&res)
 	stop_pool_server(t, server, th)
+}
+
+@(test)
+test_pool_get_10k_no_wait_reuses_one_conn :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 10_000, false)
+	defer delete(base_url, allocator)
+	url := make_url(t, base_url, "/fast")
+	defer delete(url, allocator)
+	pool: Pool
+	init_pool(&pool, {}, allocator)
+	defer pool_close(&pool)
+	opts := Options{pool = &pool}
+	start := time.now()
+	for _ in 0 ..< 10_000 {
+		body, gerr := get(url, opts, allocator)
+		if !testing.expect(t, gerr == nil, "pooled get failed") {
+			break
+		}
+		if !testing.expect_value(t, string(body), "ok") {
+			delete(body, allocator)
+			break
+		}
+		delete(body, allocator)
+	}
+	elapsed := time.since(start)
+	// The old 5 ms probe timeout path waits ~50 s for 10k checkouts;
+	// keep generous headroom for the parallel test runner while still
+	// catching any per-checkout wait.
+	testing.expect(t, elapsed < 5 * time.Second, "10k pooled gets waited too long")
+	accepts, served := pool_server_counts(server)
+	testing.expect_value(t, accepts, 1)
+	testing.expect_value(t, served, 10_000)
+	testing.expect_value(t, pool_idle_count(&pool), 1)
+	pool_close(&pool)
+	stop_pool_server(t, server, th)
+}
+
+@(test)
+test_pool_get_reconnects_after_server_close :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, true)
+	defer delete(base_url, allocator)
+	url := make_url(t, base_url, "/closed")
+	defer delete(url, allocator)
+	pool: Pool
+	init_pool(&pool, {}, allocator)
+	defer pool_close(&pool)
+	opts := Options{pool = &pool}
+	body, gerr := get(url, opts, allocator)
+	if !testing.expect(t, gerr == nil, "first pooled get failed") {
+		pool_close(&pool)
+		stop_pool_server(t, server, th)
+		return
+	}
+	testing.expect_value(t, string(body), "ok")
+	delete(body, allocator)
+	// Let the server's close (FIN) land before the next checkout probes it.
+	time.sleep(30 * time.Millisecond)
+	body2, gerr2 := get(url, opts, allocator)
+	if !testing.expect(t, gerr2 == nil, "second pooled get failed") {
+		pool_close(&pool)
+		stop_pool_server(t, server, th)
+		return
+	}
+	testing.expect_value(t, string(body2), "ok")
+	delete(body2, allocator)
+	accepts, served := pool_server_counts(server)
+	testing.expect_value(t, accepts, 2)
+	testing.expect_value(t, served, 2)
+	pool_close(&pool)
+	stop_pool_server(t, server, th)
+}
+
+@(test)
+test_get_range_passes_through_and_accepts_206 :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	response := "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/20\r\nContent-Length: 5\r\n\r\n56789"
+	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
+	defer delete(base_url, allocator)
+	url := make_url(t, base_url, "/range")
+	defer delete(url, allocator)
+	opts := Options{range = Byte_Range{start = 5, end = 9}}
+	body, gerr := get(url, opts, allocator)
+	if !testing.expect(t, gerr == nil, "ranged get failed") {
+		stop_pool_server(t, server, th)
+		return
+	}
+	testing.expect_value(t, string(body), "56789")
+	delete(body, allocator)
+	captured := pool_captured(server, allocator)
+	defer delete(captured, allocator)
+	stop_pool_server(t, server, th)
+	testing.expect(t, strings.contains(captured, "Range: bytes=5-9\r\n"), "Range header missing")
+}
+
+@(test)
+test_get_chunked_and_known_length_bodies :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	chunked := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n3\r\nefg\r\n0\r\n\r\n"
+	server, base_url, th := start_pool_server(t, []string{chunked}, 1, false)
+	url := make_url(t, base_url, "/chunked")
+	body, gerr := get(url, {}, allocator)
+	testing.expect(t, gerr == nil, "chunked get failed")
+	testing.expect_value(t, string(body), "abcdefg")
+	delete(body, allocator)
+	delete(url, allocator)
+	delete(base_url, allocator)
+	stop_pool_server(t, server, th)
+
+	big_len := 20_000
+	big := make([]u8, big_len, allocator)
+	for i in 0 ..< big_len {
+		big[i] = byte('a' + (i % 26))
+	}
+	resp_b := strings.builder_make(allocator)
+	strings.write_string(&resp_b, "HTTP/1.1 200 OK\r\nContent-Length: ")
+	write_u64_to_builder(&resp_b, u64(big_len))
+	strings.write_string(&resp_b, "\r\n\r\n")
+	strings.write_bytes(&resp_b, big)
+	big_resp := strings.to_string(resp_b)
+	server2, base_url2, th2 := start_pool_server(t, []string{big_resp}, 1, false)
+	url2 := make_url(t, base_url2, "/big")
+	body2, gerr2 := get(url2, {}, allocator)
+	testing.expect(t, gerr2 == nil, "known-length get failed")
+	testing.expect_value(t, len(body2), big_len)
+	if len(body2) == big_len {
+		testing.expect(t, string(body2) == string(big), "known-length body mismatch")
+	}
+	delete(body2, allocator)
+	delete(url2, allocator)
+	delete(base_url2, allocator)
+	stop_pool_server(t, server2, th2)
+	delete(big, allocator)
+	strings.builder_destroy(&resp_b)
 }
