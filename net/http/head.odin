@@ -355,7 +355,7 @@ read_head_once :: proc(conn: ^Conn, allocator: runtime.Allocator) -> (resp: Resp
 	line: parse.Response_Line
 	last_len := 0
 	scratch: [dynamic]byte
-	defer delete(scratch)
+	defer runtime.delete(scratch)
 	use_scratch := false
 	for {
 		if !use_scratch && conn.rpos >= conn.rend {

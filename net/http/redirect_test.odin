@@ -30,6 +30,21 @@ test_redirect_method_body_rules :: proc(t: ^testing.T) {
 	next, drop = redirect_method_body(308, .DELETE)
 	testing.expect_value(t, next, Method.DELETE)
 	testing.expect(t, !drop, "308 must keep body")
+	next, drop = redirect_method_body(301, .QUERY)
+	testing.expect_value(t, next, Method.QUERY)
+	testing.expect(t, !drop, "301 QUERY must keep body")
+	next, drop = redirect_method_body(302, .QUERY)
+	testing.expect_value(t, next, Method.QUERY)
+	testing.expect(t, !drop, "302 QUERY must keep body")
+	next, drop = redirect_method_body(303, .QUERY)
+	testing.expect_value(t, next, Method.GET)
+	testing.expect(t, drop, "303 QUERY must drop body")
+	next, drop = redirect_method_body(307, .QUERY)
+	testing.expect_value(t, next, Method.QUERY)
+	testing.expect(t, !drop, "307 QUERY must keep body")
+	next, drop = redirect_method_body(308, .QUERY)
+	testing.expect_value(t, next, Method.QUERY)
+	testing.expect(t, !drop, "308 QUERY must keep body")
 }
 
 @(test)
@@ -51,14 +66,14 @@ test_redirect_headers_filtering :: proc(t: ^testing.T) {
 	}
 	out, err := redirect_headers(headers, true, true, allocator)
 	testing.expect(t, err == nil, "redirect_headers failed")
-	defer delete(out, allocator)
+	defer runtime.delete(out, allocator)
 	testing.expect_value(t, len(out), 1)
 	if len(out) == 1 {
 		testing.expect_value(t, out[0].name, "X-Keep")
 	}
 	kept, kerr := redirect_headers(headers, false, false, allocator)
 	testing.expect(t, kerr == nil, "redirect_headers keep failed")
-	defer delete(kept, allocator)
+	defer runtime.delete(kept, allocator)
 	testing.expect_value(t, len(kept), 4)
 }
 
@@ -70,9 +85,9 @@ test_redirect_301_post_becomes_get :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_start := make_url(t, base_url, "/start")
-	defer delete(url_start, allocator)
+	defer runtime.delete(url_start, allocator)
 	headers := []Header{{name = "Content-Type", value = "text/plain"}}
 	res, ferr := request(.POST, url_start, transmute([]u8)string("payload"), Options{headers = headers}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
@@ -80,7 +95,7 @@ test_redirect_301_post_becomes_get :: proc(t: ^testing.T) {
 	testing.expect_value(t, int(res.status), 200)
 	expect_result_text(t, &res, "done", allocator)
 	captured := captured_requests(t, server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "POST /start HTTP/1.1\r\n"), "first request not captured")
 	testing.expect(t, strings.contains(captured, "GET /final HTTP/1.1\r\n"), "301 did not become GET")
@@ -96,15 +111,15 @@ test_redirect_303_relative_location :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_a := make_url(t, base_url, "/a/start")
-	defer delete(url_a, allocator)
+	defer runtime.delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "ok", allocator)
 	captured := captured_requests(t, server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "GET /a/next?x=1 HTTP/1.1\r\n"), "relative location not resolved")
 }
@@ -117,15 +132,15 @@ test_redirect_307_keeps_post_body :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_start := make_url(t, base_url, "/start")
-	defer delete(url_start, allocator)
+	defer runtime.delete(url_start, allocator)
 	res, ferr := request(.POST, url_start, transmute([]u8)string("payload"), {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "done", allocator)
 	captured := captured_requests(t, server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "POST /final HTTP/1.1\r\n"), "307 did not keep POST")
 	testing.expect_value(t, count_substring(captured, "payload"), 2)
@@ -139,15 +154,15 @@ test_redirect_308_keeps_put_body :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_start := make_url(t, base_url, "/start")
-	defer delete(url_start, allocator)
+	defer runtime.delete(url_start, allocator)
 	res, ferr := request(.PUT, url_start, transmute([]u8)string("data!"), {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "ok", allocator)
 	captured := captured_requests(t, server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "PUT /final HTTP/1.1\r\n"), "308 did not keep PUT")
 	testing.expect_value(t, count_substring(captured, "data!"), 2)
@@ -162,9 +177,9 @@ test_redirect_hop_limit_errors :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_a := make_url(t, base_url, "/a")
-	defer delete(url_a, allocator)
+	defer runtime.delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, Options{max_redirects = 1}, allocator)
 	testing.expect_value(t, ferr, Error(Http_Error.Too_Many_Redirects))
 	testing.expect_value(t, int(res.status), 0)
@@ -179,9 +194,9 @@ test_redirect_without_location_is_final :: proc(t: ^testing.T) {
 		"HTTP/1.1 302 Found\r\nContent-Length: 4\r\n\r\nstay",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_a := make_url(t, base_url, "/a")
-	defer delete(url_a, allocator)
+	defer runtime.delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
@@ -197,9 +212,9 @@ test_redirect_follow_none_returns_redirect :: proc(t: ^testing.T) {
 		"HTTP/1.1 301 Moved\r\nLocation: /elsewhere\r\nContent-Length: 4\r\n\r\nstay",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_a := make_url(t, base_url, "/a")
-	defer delete(url_a, allocator)
+	defer runtime.delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, Options{max_redirects = -1}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
@@ -215,9 +230,9 @@ test_redirect_body_cap_errors :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url_a := make_url(t, base_url, "/a")
-	defer delete(url_a, allocator)
+	defer runtime.delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, Options{max_body_bytes = 4}, allocator)
 	testing.expect(t, ferr == nil, "streaming request ignores max_body_bytes")
 	testing.expect_value(t, int(res.status), 200)
@@ -235,26 +250,26 @@ test_redirect_body_cap_errors :: proc(t: ^testing.T) {
 test_redirect_cross_origin_strips_authorization :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server2, base2, th2 := start_test_server(t, []string{"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone"})
-	defer delete(base2, allocator)
+	defer runtime.delete(base2, allocator)
 	location, lerr := strings.concatenate([]string{base2, "/final"}, allocator)
 	testing.expect(t, lerr == nil, "location concat failed")
-	defer delete(location, allocator)
+	defer runtime.delete(location, allocator)
 	first, ferr2 := strings.concatenate([]string{"HTTP/1.1 302 Found\r\nLocation: ", location, "\r\nContent-Length: 0\r\n\r\n"}, allocator)
 	testing.expect(t, ferr2 == nil, "redirect head concat failed")
-	defer delete(first, allocator)
+	defer runtime.delete(first, allocator)
 	server1, base1, th1 := start_test_server(t, []string{first})
-	defer delete(base1, allocator)
+	defer runtime.delete(base1, allocator)
 	auth := []Header{{name = "Authorization", value = "Bearer secret"}}
 	url_start := make_url(t, base1, "/start")
-	defer delete(url_start, allocator)
+	defer runtime.delete(url_start, allocator)
 	res, ferr := request(.GET, url_start, nil, Options{headers = auth}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "done", allocator)
 	captured1 := captured_requests(t, server1, allocator)
-	defer delete(captured1, allocator)
+	defer runtime.delete(captured1, allocator)
 	captured2 := captured_requests(t, server2, allocator)
-	defer delete(captured2, allocator)
+	defer runtime.delete(captured2, allocator)
 	stop_test_server(t, server1, th1)
 	stop_test_server(t, server2, th2)
 	testing.expect(t, strings.contains(captured1, "Authorization: Bearer secret"), "first origin missing Authorization")

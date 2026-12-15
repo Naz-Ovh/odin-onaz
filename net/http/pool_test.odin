@@ -176,9 +176,9 @@ stop_pool_server :: proc(t: ^testing.T, server: ^Pool_Server, th: ^thread.Thread
 		thread.destroy(conn_th)
 	}
 	testing.expect(t, !failed, "pool server write failed")
-	delete(server.requests)
+	runtime.delete(server.requests)
 	if threads != nil {
-		delete(threads)
+		runtime.delete(threads)
 	}
 	free(server, server.allocator)
 }
@@ -205,18 +205,18 @@ OK_RESPONSE :: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
 test_pool_reuses_keep_alive :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	for _ in 0 ..< 2 {
 		resp, body, perr := pool_request(&pool, Request{method = .GET, url = url}, {}, allocator)
 		testing.expect(t, perr == nil, "pool_request failed")
 		testing.expect_value(t, string(body), "ok")
 		free_response(resp, allocator)
-		delete(body, allocator)
+		runtime.delete(body, allocator)
 	}
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 1)
@@ -230,24 +230,24 @@ test_pool_reuses_keep_alive :: proc(t: ^testing.T) {
 test_pool_discards_closed :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, true)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	resp, body, perr := pool_request(&pool, Request{method = .GET, url = url}, {}, allocator)
 	testing.expect(t, perr == nil, "first pool_request failed")
 	testing.expect_value(t, string(body), "ok")
 	free_response(resp, allocator)
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	// Let the server side close land before checkout probes it.
 	time.sleep(30 * time.Millisecond)
 	resp2, body2, perr2 := pool_request(&pool, Request{method = .GET, url = url}, {}, allocator)
 	testing.expect(t, perr2 == nil, "second pool_request failed")
 	testing.expect_value(t, string(body2), "ok")
 	free_response(resp2, allocator)
-	delete(body2, allocator)
+	runtime.delete(body2, allocator)
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 2)
 	testing.expect_value(t, served, 2)
@@ -259,22 +259,22 @@ test_pool_discards_closed :: proc(t: ^testing.T) {
 test_pool_idle_timeout :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, Pool_Options{idle_timeout = 40 * time.Millisecond}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	resp, body, perr := pool_request(&pool, Request{method = .GET, url = url}, {}, allocator)
 	testing.expect(t, perr == nil, "pool_request failed")
 	free_response(resp, allocator)
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	time.sleep(90 * time.Millisecond)
 	resp2, body2, perr2 := pool_request(&pool, Request{method = .GET, url = url}, {}, allocator)
 	testing.expect(t, perr2 == nil, "second pool_request failed")
 	testing.expect_value(t, string(body2), "ok")
 	free_response(resp2, allocator)
-	delete(body2, allocator)
+	runtime.delete(body2, allocator)
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 2)
 	testing.expect_value(t, served, 2)
@@ -301,13 +301,13 @@ test_pool_total_cap :: proc(t: ^testing.T) {
 		testing.expect(t, perr == nil, "pool_request failed under cap test")
 		testing.expect_value(t, string(body), "ok")
 		free_response(resp, allocator)
-		delete(body, allocator)
-		delete(url, allocator)
+		runtime.delete(body, allocator)
+		runtime.delete(url, allocator)
 	}
 	testing.expect_value(t, pool_idle_count(&pool), 2)
 	pool_close(&pool)
 	for i in 0 ..< 3 {
-		delete(bases[i], allocator)
+		runtime.delete(bases[i], allocator)
 		stop_pool_server(t, servers[i], ths[i])
 	}
 }
@@ -316,12 +316,12 @@ test_pool_total_cap :: proc(t: ^testing.T) {
 test_pool_per_origin_cap :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, Pool_Options{max_idle_total = 16, max_idle_per_origin = 1}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	// Hold two connections out at once, exchange on both, then
 	// check both in: only one may stay idle for this origin.
 	conn_a, aerr := pool_checkout(&pool, url, {}, allocator)
@@ -331,11 +331,11 @@ test_pool_per_origin_cap :: proc(t: ^testing.T) {
 	resp_a, body_a := exchange(t, conn_a, Request{method = .GET, url = url})
 	testing.expect_value(t, string(body_a[:]), "ok")
 	free_response(resp_a)
-	delete(body_a)
+	runtime.delete(body_a)
 	resp_b, body_b := exchange(t, conn_b, Request{method = .GET, url = url})
 	testing.expect_value(t, string(body_b[:]), "ok")
 	free_response(resp_b)
-	delete(body_b)
+	runtime.delete(body_b)
 	pool_checkin(&pool, conn_a)
 	pool_checkin(&pool, conn_b)
 	testing.expect_value(t, pool_idle_count(&pool), 1)
@@ -369,7 +369,7 @@ concurrent_pool_task :: proc(data: rawptr) {
 
 concurrent_body_owner :: proc(task: ^Concurrent_Task) {
 	if len(task.body) > 0 {
-		delete(task.body, task.allocator)
+		runtime.delete(task.body, task.allocator)
 	}
 }
 
@@ -377,12 +377,12 @@ concurrent_body_owner :: proc(task: ^Concurrent_Task) {
 test_pool_concurrent_checkout :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 4, true)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	tasks: [4]Concurrent_Task
 	threads: [4]^thread.Thread
 	for i in 0 ..< 4 {
@@ -416,7 +416,7 @@ test_pool_request_cookies_and_auth :: proc(t: ^testing.T) {
 		OK_RESPONSE,
 	}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
@@ -424,20 +424,20 @@ test_pool_request_cookies_and_auth :: proc(t: ^testing.T) {
 	init_cookie_jar(&jar, {}, allocator)
 	defer free_cookie_jar(&jar)
 	url := make_url(t, base_url, "/a")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts := Pool_Request_Options{cookies = &jar, basic_auth = Basic_Credentials{username = "user", password = "pass", set = true}}
 	resp, body, perr := pool_request(&pool, Request{method = .GET, url = url}, opts, allocator)
 	testing.expect(t, perr == nil, "first pool_request failed")
 	testing.expect_value(t, string(body), "ok")
 	free_response(resp, allocator)
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	testing.expect_value(t, cookie_jar_count(&jar, 0), 1)
 	resp2, body2, perr2 := pool_request(&pool, Request{method = .GET, url = url}, opts, allocator)
 	testing.expect(t, perr2 == nil, "second pool_request failed")
 	free_response(resp2, allocator)
-	delete(body2, allocator)
+	runtime.delete(body2, allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	testing.expect_value(t, count_substring(captured, "Authorization: Basic dXNlcjpwYXNz"), 2)
 	testing.expect_value(t, count_substring(captured, "Cookie: sid=abc"), 1)
 	pool_close(&pool)

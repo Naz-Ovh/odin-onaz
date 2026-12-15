@@ -218,22 +218,22 @@ fb_make_cert :: proc(srv: ^Fb_Srv) -> bool {
 	if e1 != nil {
 		return false
 	}
-	defer delete(bc, allocator)
+	defer runtime.delete(bc, allocator)
 	ku, e2 := x509.marshal_ext_key_usage({.Digital_Signature, .Key_Cert_Sign}, true, allocator)
 	if e2 != nil {
 		return false
 	}
-	defer delete(ku, allocator)
+	defer runtime.delete(ku, allocator)
 	eku, e3 := x509.marshal_ext_ext_key_usage({.Server_Auth}, false, allocator)
 	if e3 != nil {
 		return false
 	}
-	defer delete(eku, allocator)
+	defer runtime.delete(eku, allocator)
 	san, e4 := x509.marshal_ext_san([]string{srv.san}, nil, false, allocator)
 	if e4 != nil {
 		return false
 	}
-	defer delete(san, allocator)
+	defer runtime.delete(san, allocator)
 	now := time.now()
 	dn := []x509.DN_Attribute{{type = .Common_Name, value = srv.san}}
 	exts := [][]byte{bc, ku, eku, san}
@@ -250,12 +250,12 @@ fb_make_cert :: proc(srv: ^Fb_Srv) -> bool {
 	if e5 != nil {
 		return false
 	}
-	defer delete(tbs, allocator)
+	defer runtime.delete(tbs, allocator)
 	sig, sok := ecdsa.sign_asn1(&srv.priv, .SHA256, tbs, allocator)
 	if !sok {
 		return false
 	}
-	defer delete(sig, allocator)
+	defer runtime.delete(sig, allocator)
 	cert, e6 := x509.marshal_certificate(tbs, .ECDSA_SHA256, sig, allocator)
 	if e6 != nil {
 		return false
@@ -274,7 +274,7 @@ fb_handshake12 :: proc(fd: net.TCP_Socket, srv: ^Fb_Srv) -> (Fb_Conn, bool) {
 		return sc, false
 	}
 	ch_msg: [dynamic]byte
-	defer delete(ch_msg)
+	defer runtime.delete(ch_msg)
 	{
 		made, merr := make([dynamic]byte, 0, len(payload), allocator)
 		if merr != nil {
@@ -325,7 +325,7 @@ fb_send_flight12 :: proc(
 	if merr != nil {
 		return nil, server_random, false
 	}
-	defer delete(sh_body)
+	defer runtime.delete(sh_body)
 	fb_put16d(&sh_body, 0x0303)
 	append(&sh_body, ..server_random[:])
 	append(&sh_body, byte(len(srv.offer_sid)))
@@ -336,7 +336,7 @@ fb_send_flight12 :: proc(
 	if eerr != nil {
 		return nil, server_random, false
 	}
-	defer delete(ext)
+	defer runtime.delete(ext)
 	append(&ext, 0, 23, 0, 0)
 	append(&ext, 0, 16, 0, 11, 0, 9, 8)
 	append(&ext, ..transmute([]byte)string("http/1.1"))
@@ -346,7 +346,7 @@ fb_send_flight12 :: proc(
 	if merr2 != nil {
 		return nil, server_random, false
 	}
-	defer delete(sh_msg)
+	defer runtime.delete(sh_msg)
 	append(&sh_msg, byte(2))
 	fb_put24(&sh_msg, len(sh_body))
 	append(&sh_msg, ..sh_body[:])
@@ -359,7 +359,7 @@ fb_send_flight12 :: proc(
 	if cerr != nil {
 		return nil, server_random, false
 	}
-	defer delete(cert_msg)
+	defer runtime.delete(cert_msg)
 	append(&cert_msg, byte(11))
 	fb_put24(&cert_msg, len(srv.cert_der) + 6)
 	fb_put24(&cert_msg, len(srv.cert_der) + 3)
@@ -396,19 +396,19 @@ fb_send_flight12 :: proc(
 	}
 	ske_msg, serr := make([dynamic]byte, 0, len(sig) + 48, allocator)
 	if serr != nil {
-		delete(sig, allocator)
+		runtime.delete(sig, allocator)
 		ecdh.private_key_clear(priv_ptr)
 		free(priv_ptr, allocator)
 		return nil, server_random, false
 	}
-	defer delete(ske_msg)
+	defer runtime.delete(ske_msg)
 	append(&ske_msg, byte(12))
 	fb_put24(&ske_msg, 36 + 4 + len(sig))
 	append(&ske_msg, ..params[:36])
 	fb_put16d(&ske_msg, 0x0403)
 	fb_put16d(&ske_msg, u16(len(sig)))
 	append(&ske_msg, ..sig)
-	delete(sig, allocator)
+	runtime.delete(sig, allocator)
 	if !fb_send_plain(fd, 22, ske_msg[:]) {
 		ecdh.private_key_clear(priv_ptr)
 		free(priv_ptr, allocator)
@@ -436,7 +436,7 @@ fb_read_flight12 :: proc(
 	if merr != nil {
 		return client_pub, false
 	}
-	defer delete(flight)
+	defer runtime.delete(flight)
 	have_pub := false
 	for {
 		ctyp, cpayload, cok := fb_read_record(fd, wire)
@@ -673,9 +673,9 @@ stop_fb_server :: proc(t: ^testing.T, srv: ^Fb_Srv, store: ^cert_store.Store, th
 	}
 	cert_store.destroy(store)
 	free(store, srv.allocator)
-	delete(srv.cert_der, srv.allocator)
+	runtime.delete(srv.cert_der, srv.allocator)
 	ecdsa.private_key_clear(&srv.priv)
-	delete(srv.requests)
+	runtime.delete(srv.requests)
 	free(srv, srv.allocator)
 }
 
@@ -703,7 +703,7 @@ fb_roundtrip :: proc(t: ^testing.T, url: string) -> Conn {
 	defer free_response(resp)
 	testing.expect_value(t, int(resp.status), 200)
 	buf := make([]byte, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	n, done, berr := read_body(&conn, buf)
 	testing.expect(t, berr == nil, "fb read_body failed")
 	testing.expect(t, done, "fb body not done")
@@ -714,7 +714,7 @@ fb_roundtrip :: proc(t: ^testing.T, url: string) -> Conn {
 @(test)
 test_fallback_tls12_end_to_end :: proc(t: ^testing.T) {
 	srv, store, url, th := start_fb_server(t, "localhost", true, 2)
-	defer delete(url)
+	defer runtime.delete(url)
 	conn := fb_roundtrip(t, url)
 	_, is12 := conn.sock.(tls12.Socket)
 	testing.expect(t, is12, "conn did not fall back to TLS 1.2")
@@ -725,7 +725,7 @@ test_fallback_tls12_end_to_end :: proc(t: ^testing.T) {
 @(test)
 test_fallback_remembers_host :: proc(t: ^testing.T) {
 	srv, store, url, th := start_fb_server(t, "localhost", true, 3)
-	defer delete(url)
+	defer runtime.delete(url)
 	conn1 := fb_roundtrip(t, url)
 	close(&conn1)
 	conn2 := fb_roundtrip(t, url)
@@ -739,7 +739,7 @@ test_fallback_remembers_host :: proc(t: ^testing.T) {
 @(test)
 test_fallback_cert_failure_no_retry :: proc(t: ^testing.T) {
 	srv, store, url, th := start_fb_server(t, "other.test", true, 2)
-	defer delete(url)
+	defer runtime.delete(url)
 	conn: Conn
 	err := dial(&conn, url)
 	testing.expect(t, err != nil, "bad cert must fail dial")

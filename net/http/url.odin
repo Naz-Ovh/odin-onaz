@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:strings"
 
 // Parsed_Url is a URL split without allocation: every string slices into
@@ -258,7 +259,7 @@ resolve_location :: proc(base_url, location: string, allocator := context.alloca
 	if strings.has_prefix(loc, "//") {
 		candidate := strings.concatenate([]string{base.scheme, ":", loc}, allocator)
 		defer if err != nil {
-			delete(candidate, allocator)
+			runtime.delete(candidate, allocator)
 		}
 		if _, verr := parse_url(candidate); verr != nil {
 			return "", verr
@@ -283,9 +284,9 @@ resolve_location :: proc(base_url, location: string, allocator := context.alloca
 	merged := strings.concatenate([]string{base.path[:dir_end + 1], loc_path}, context.temp_allocator)
 	cleaned, derr := remove_dot_segments(merged, allocator)
 	if derr != nil {
-		delete(cleaned, allocator)
+		runtime.delete(cleaned, allocator)
 		return "", derr
 	}
-	defer delete(cleaned, allocator)
+	defer runtime.delete(cleaned, allocator)
 	return build_absolute_url(base.scheme, base.authority, cleaned, loc_query, loc_has_query, allocator)
 }

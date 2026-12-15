@@ -87,7 +87,7 @@ free_cookie_jar :: proc(jar: ^Cookie_Jar) {
 		free_cookie_strings(cookie, allocator)
 	}
 	if jar.cookies != nil {
-		delete(jar.cookies)
+		runtime.delete(jar.cookies)
 	}
 	jar^ = Cookie_Jar{}
 }
@@ -119,16 +119,16 @@ free_cookie :: proc(cookie: Cookie, allocator := context.allocator) {
 
 free_cookie_strings :: proc(cookie: Cookie, allocator: runtime.Allocator) {
 	if len(cookie.name) > 0 {
-		delete(cookie.name, allocator)
+		runtime.delete(cookie.name, allocator)
 	}
 	if len(cookie.value) > 0 {
-		delete(cookie.value, allocator)
+		runtime.delete(cookie.value, allocator)
 	}
 	if len(cookie.domain) > 0 {
-		delete(cookie.domain, allocator)
+		runtime.delete(cookie.domain, allocator)
 	}
 	if len(cookie.path) > 0 {
-		delete(cookie.path, allocator)
+		runtime.delete(cookie.path, allocator)
 	}
 }
 
@@ -319,7 +319,7 @@ parse_set_cookie :: proc(value: string, request_host: string, request_path: stri
 	if herr != nil {
 		return {}, false, herr
 	}
-	defer delete(host, allocator)
+	defer runtime.delete(host, allocator)
 	first_end := strings.index_byte(value, ';')
 	pair := value
 	if first_end >= 0 {
@@ -373,24 +373,24 @@ parse_set_cookie :: proc(value: string, request_host: string, request_path: stri
 				}
 				if is_ip_host(host) {
 					if domain_lower != host {
-						delete(domain_lower, allocator)
+						runtime.delete(domain_lower, allocator)
 						return {}, false, nil
 					}
 				} else if !domain_match(host, domain_lower) {
-					delete(domain_lower, allocator)
+					runtime.delete(domain_lower, allocator)
 					return {}, false, nil
 				}
 				if !strings.contains(domain_lower, ".") && strings.contains(host, ".") {
-					delete(domain_lower, allocator)
+					runtime.delete(domain_lower, allocator)
 					return {}, false, nil
 				}
 				domain_clone, dcerr := strings.clone(domain_lower, allocator)
-				delete(domain_lower, allocator)
+				runtime.delete(domain_lower, allocator)
 				if dcerr != nil {
 					return {}, false, dcerr
 				}
 				if len(parsed.domain) > 0 {
-					delete(parsed.domain, allocator)
+					runtime.delete(parsed.domain, allocator)
 				}
 				parsed.domain = domain_clone
 				parsed.host_only = false
@@ -442,20 +442,20 @@ parse_set_cookie :: proc(value: string, request_host: string, request_path: stri
 	}
 	name_clone, nerr := strings.clone(name, allocator)
 	if nerr != nil {
-		delete(parsed.domain, allocator)
+		runtime.delete(parsed.domain, allocator)
 		return {}, false, nerr
 	}
 	value_clone, verr := strings.clone(cookie_value, allocator)
 	if verr != nil {
-		delete(name_clone, allocator)
-		delete(parsed.domain, allocator)
+		runtime.delete(name_clone, allocator)
+		runtime.delete(parsed.domain, allocator)
 		return {}, false, verr
 	}
 	path_clone, perr := strings.clone(parsed.path, allocator)
 	if perr != nil {
-		delete(name_clone, allocator)
-		delete(value_clone, allocator)
-		delete(parsed.domain, allocator)
+		runtime.delete(name_clone, allocator)
+		runtime.delete(value_clone, allocator)
+		runtime.delete(parsed.domain, allocator)
 		return {}, false, perr
 	}
 	parsed.name = name_clone

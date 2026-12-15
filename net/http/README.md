@@ -3,7 +3,8 @@
 A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
 server refuses 1.3. It has two tiers: a small Go-like high-level API
-(`get`, `post`, `post_json`, `request`) for one-call HTTP work, and the
+(`get`, `post`, `put`, `patch`, `delete`, `query`, `post_form`, `head`,
+`request` and their `_json` variants) for one-call HTTP work, and the
 low-level `Conn`/`dial*`/`send`/`read_head`/`read_body` building blocks
 it is made from for streaming, ranged downloads and custom connection
 handling. An opt-in connection pool, RFC 6265 cookie jar and HTTP Basic
@@ -74,7 +75,7 @@ connection buffer without `io.copy`'s 4 KiB bounce; `body_read_all(&res)`
 returns one owned slice under `max_body_bytes` (one allocation when
 `Content-Length` is known); `body_reader(&res)` returns an `io.Reader`
 whose EOF is `io.Error.EOF`. Streams decode gzip/deflate incrementally.
-Only `body_read_all` and `get`/`post`/`post_json` enforce
+Only `body_read_all` and the one-call helpers enforce
 `max_body_bytes`; streaming is unbounded.
 
 Options tune redirects, decoding, body caps, ranges, proxy, pooling, trust
@@ -147,16 +148,31 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
 
 ### High-level tier
 
-- `get(url, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
-  returns the body for a 2xx response; any other status (including 404)
-  returns `nil` and `Http_Error.Bad_Status`. Free the body with
-  `delete(body, allocator)`.
-- `post(url, content_type, body, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
-  sends `body` with `Content-Type: content_type` (unless the caller put a
-  `Content-Type` header in `options.headers`) and returns the 2xx body,
-  otherwise `Http_Error.Bad_Status`.
-- `post_json(url, json, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
-  `post` with `application/json` and the JSON string as the body.
+| Helper | Method | Body / Content-Type |
+| --- | --- | --- |
+| `get(url, options, allocator)` | GET | none |
+| `post(url, content_type, body, options, allocator)` | POST | `body`; `content_type` unless `options.headers` has Content-Type |
+| `post_json(url, json = "", options, allocator)` | POST | `json` as `application/json` |
+| `put(url, content_type, body, options, allocator)` | PUT | `body`; `content_type` unless `options.headers` has Content-Type |
+| `put_json(url, json = "", options, allocator)` | PUT | `json` as `application/json` |
+| `patch(url, content_type, body, options, allocator)` | PATCH | `body`; `content_type` unless `options.headers` has Content-Type |
+| `patch_json(url, json = "", options, allocator)` | PATCH | `json` as `application/json` |
+| `delete(url, options, allocator)` | DELETE | none |
+| `delete_json(url, json = "", options, allocator)` | DELETE | `json` as `application/json` |
+| `query(url, content_type, body, options, allocator)` | QUERY | `body`; `content_type` unless `options.headers` has Content-Type |
+| `query_json(url, json = "", options, allocator)` | QUERY | `json` as `application/json` |
+| `post_form(url, fields, options, allocator)` | POST | `[]Form_Field{name, value}` as `application/x-www-form-urlencoded` |
+| `head(url, options, allocator) -> (Result, Error)` | HEAD | none; returns any status in `Result` with no body; caller `result_destroy`s |
+
+All one-call helpers return the response body for a 2xx status, otherwise
+`nil` and `Http_Error.Bad_Status`, with the body owned by `allocator`;
+204/empty returns an empty body with no error. `Form_Field{name, value}`
+is one `application/x-www-form-urlencoded` field. A Content-Type already in
+`options.headers` wins over the helper's content type. Every `*_json`
+helper accepts an optional `json: string = ""`: an empty json sends no body
+and no Content-Type (Content-Length: 0 for body-carrying methods), a
+non-empty one sends `application/json`.
+
 - `request(method, url, body := nil, options: Options = {}, allocator := context.allocator) -> (Result, Error)` —
   performs one request following redirects per `options` and returns any
   response status in `Result` once the headers are in; the unread body
@@ -203,10 +219,10 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   - `max_redirects` zero uses 10 (`DEFAULT_MAX_REDIRECTS`); `-1` (or any
     negative value) does not follow redirects.
   - `max_body_bytes` zero (or negative) uses 64 MiB
-    (`DEFAULT_MAX_BODY_BYTES`); `body_read_all` and
-    `get`/`post`/`post_json` fail with `Body_Too_Large` (or
-    `Decoded_Body_Too_Large` while decoding unless `no_decode` is set)
-    when the body exceeds it. Streaming `request` bodies are unbounded.
+    (`DEFAULT_MAX_BODY_BYTES`); `body_read_all` and the one-call helpers
+    fail with `Body_Too_Large` (or `Decoded_Body_Too_Large` while
+    decoding unless `no_decode` is set) when the body exceeds it.
+    Streaming `request` bodies are unbounded.
   - `no_decode` false (the zero value) decodes gzip/deflate; set it true
     to get the raw encoded body.
   - `range` (a `Byte_Range`) sends `Range: bytes=start-end` (or
@@ -232,14 +248,19 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   connection's receive buffer and calls `parse.parse_response`; the
   returned `Response` copies the reason and headers once into one owned
   storage block. `Header` aliases `parse.Header`.
-- `Method` — enum: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE,
-  CONNECT. `method_string(method) -> string`.
+- `Method` — enum: GET, HEAD, POST, PUT, PATCH, DELETE, QUERY, OPTIONS,
+  TRACE, CONNECT. `method_string(method) -> string`. QUERY is safe and
+  idempotent with a body, so the pool retries it once like GET/HEAD/OPTIONS/
+  PUT/DELETE, and 301/302/307/308 redirects keep its method and body (only
+  303 rewrites it to GET). `Content-Length: 0` is sent for empty bodies on
+  body-carrying methods (POST/PUT/PATCH/DELETE/QUERY).
 - `Header{name, value: string}`.
 - `Byte_Range{start: u64, end: Maybe(u64)}` — inclusive end, as in
   `Range: bytes=start-end` (`end == nil` asks for `bytes=start-`).
 - `Request{method, url: string, headers: []Header, range: Maybe(Byte_Range), body: []u8, decode_content_encoding: bool, max_decoded_bytes: u64}` —
   headers are written in the given order after `Host`; `Range`,
-  `Connection: Keep-Alive`, `Content-Length` (when `body != nil`) and
+  `Connection: Keep-Alive`, `Content-Length` (when `body != nil`, or 0 for
+  body-carrying methods) and
   `Accept-Encoding: gzip, deflate` (only when decoding is opted in and
   the caller supplied none) are generated, so supplying `Host`,
   `Content-Length` or `Range` as a header is rejected. Userinfo in
@@ -356,9 +377,10 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   Corrupt streams are `Bad_Content_Encoding` and unknown/stacked
   encodings are `Unsupported_Content_Encoding`. With decoding off bytes
   pass through untouched.
-- Redirects (high-level `request`/`get`/`post`/`post_json`):
+- Redirects (high-level `request` and all one-call helpers):
   301/302/303 rewrite to a bodyless GET (HEAD stays HEAD), 307/308 keep
-  method and body; relative `Location` values resolve via
+  method and body; QUERY also keeps method and body on 301/302 (only 303
+  rewrites it to GET); relative `Location` values resolve via
   `resolve_location`; https-to-http downgrades are refused
   (`Redirect_Downgrade`) unless `allow_downgrade`, targets with userinfo
   are refused, and exceeding the hop limit is `Too_Many_Redirects`.
@@ -378,8 +400,8 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   mutex. Checkin stores only `reusable` conns (body fully read,
   keep-alive allowed) under the total/per-origin idle caps. If a
   reused pooled connection fails before any response byte arrives on
-  an idempotent request (GET/HEAD/OPTIONS/PUT/DELETE), the request is
-  retried once on a fresh connection. The high-level helpers use the
+  an idempotent request (GET/HEAD/OPTIONS/PUT/DELETE/QUERY), the request
+  is retried once on a fresh connection. The high-level helpers use the
   pool when `Options.pool` is set (per-hop checkout/checkin); with
   `nil` each call dials fresh.
 - Cookies (opt-in): Set-Cookie parsing covers Domain, Path,
@@ -408,7 +430,8 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
 ## Files
 
 - `client.odin` — high-level `Options`/`Result`,
-  `get`, `post`, `post_json`, `request`, `result_destroy`.
+  one-call helpers (`get`, `post`, `put`, `patch`, `delete`, `query`,
+  `post_form`, `head` and `_json` variants), `request`, `result_destroy`.
 - `body.odin` — streaming `Body` reader API (`body_next`, `body_read`,
   `body_copy`, `body_read_all`, `body_reader`), connection lifetime and
   bounded destroy drain.
@@ -440,8 +463,10 @@ tunnels (CONNECT and SOCKS5 with auth, domain/IPv4 ATYPs, 407 and
 malformed/oversized reply rejection) and dial cancellation, the TLS 1.2
 host cache under concurrency, and timeouts on TLS-typed connections. The
 high-level tests cover `get` 200 and 404 (`Bad_Status`), `post_json`
-echoing the body and `Content-Type`, `request` returning any status with
-headers and body, the default `User-Agent`, redirect following and
+echoing the body and `Content-Type`, every verb helper (method,
+Content-Type, echoed body, status handling and empty-json defaults),
+QUERY 307/303 redirects, `head` headers with no body, `request` returning
+any status with headers and body, the default `User-Agent`, redirect following and
 `max_redirects = -1`, `max_body_bytes` enforcement, pool reuse across
 calls, and `result_destroy` releasing everything with no leaks. Streaming
 body tests cover a 64 MiB `body_next` transfer with no per-chunk

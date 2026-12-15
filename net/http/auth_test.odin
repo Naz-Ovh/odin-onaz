@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:strings"
 import "core:testing"
 
@@ -8,11 +9,11 @@ test_basic_auth_header_value :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	value, err := basic_auth_header_value(Basic_Credentials{username = "user", password = "pass", set = true}, allocator)
 	testing.expect(t, err == nil, "basic_auth_header_value failed")
-	defer delete(value, allocator)
+	defer runtime.delete(value, allocator)
 	testing.expect_value(t, value, "Basic dXNlcjpwYXNz")
 	empty, err2 := basic_auth_header_value(Basic_Credentials{username = "user", set = true}, allocator)
 	testing.expect(t, err2 == nil, "empty-password header failed")
-	defer delete(empty, allocator)
+	defer runtime.delete(empty, allocator)
 	testing.expect_value(t, empty, "Basic dXNlcjo=")
 }
 
@@ -37,7 +38,7 @@ test_basic_credentials_from_url :: proc(t: ^testing.T) {
 test_basic_auth_from_url_userinfo :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	parsed, perr := parse_url(base_url)
 	testing.expect(t, perr == nil, "base url parse failed")
 	url_b := strings.builder_make(allocator)
@@ -49,13 +50,13 @@ test_basic_auth_from_url_userinfo :: proc(t: ^testing.T) {
 	}
 	strings.write_string(&url_b, "/a")
 	url := strings.to_string(url_b)
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	body, ferr := get(url, {}, allocator)
 	testing.expect(t, ferr == nil, "fetch failed")
 	testing.expect_value(t, string(body), "ok")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	testing.expect(t, strings.contains(captured, "Authorization: Basic dXNlcjpwYXNz"), "userinfo auth not sent")
 	testing.expect(t, !strings.contains(captured, "user:pass@"), "raw userinfo leaked into request")
 	stop_pool_server(t, server, th)
@@ -69,16 +70,16 @@ test_basic_auth_same_origin_redirect_keeps :: proc(t: ^testing.T) {
 		OK_RESPONSE,
 	}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	opts := Options{basic_auth = Basic_Credentials{username = "user", password = "pass", set = true}}
 	url := make_url(t, base_url, "/start")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	res, ferr := request(.GET, url, nil, opts, allocator)
 	testing.expect(t, ferr == nil, "fetch failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "ok", allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	testing.expect_value(t, count_substring(captured, "Authorization: Basic dXNlcjpwYXNz"), 2)
 	stop_pool_server(t, server, th)
 }
@@ -87,28 +88,28 @@ test_basic_auth_same_origin_redirect_keeps :: proc(t: ^testing.T) {
 test_basic_auth_cross_origin_redirect_strips :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server_b, base_b, th_b := start_pool_server(t, []string{OK_RESPONSE}, 1, false)
-	defer delete(base_b, allocator)
+	defer runtime.delete(base_b, allocator)
 	location := make_url(t, base_b, "/final")
-	defer delete(location, allocator)
+	defer runtime.delete(location, allocator)
 	resp_bld := strings.builder_make(allocator)
 	strings.write_string(&resp_bld, "HTTP/1.1 302 Found\r\nLocation: ")
 	strings.write_string(&resp_bld, location)
 	strings.write_string(&resp_bld, "\r\nContent-Length: 0\r\n\r\n")
 	resp_a := strings.to_string(resp_bld)
-	defer delete(resp_a, allocator)
+	defer runtime.delete(resp_a, allocator)
 	server_a, base_a, th_a := start_pool_server(t, []string{resp_a}, 1, false)
-	defer delete(base_a, allocator)
+	defer runtime.delete(base_a, allocator)
 	url := make_url(t, base_a, "/start")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts := Options{basic_auth = Basic_Credentials{username = "user", password = "pass", set = true}}
 	res, ferr := request(.GET, url, nil, opts, allocator)
 	testing.expect(t, ferr == nil, "fetch failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "ok", allocator)
 	captured_a := pool_captured(server_a, allocator)
-	defer delete(captured_a, allocator)
+	defer runtime.delete(captured_a, allocator)
 	captured_b := pool_captured(server_b, allocator)
-	defer delete(captured_b, allocator)
+	defer runtime.delete(captured_b, allocator)
 	testing.expect_value(t, count_substring(captured_a, "Authorization: Basic dXNlcjpwYXNz"), 1)
 	testing.expect_value(t, count_substring(captured_b, "Authorization:"), 0)
 	stop_pool_server(t, server_a, th_a)
@@ -123,7 +124,7 @@ test_redirect_with_pool_and_cookies :: proc(t: ^testing.T) {
 		OK_RESPONSE,
 	}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
@@ -131,14 +132,14 @@ test_redirect_with_pool_and_cookies :: proc(t: ^testing.T) {
 	init_cookie_jar(&jar, {}, allocator)
 	defer free_cookie_jar(&jar)
 	url := make_url(t, base_url, "/start")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts := Options{pool = &pool, cookies = &jar, now_unix = 1000}
 	res, ferr := request(.GET, url, nil, opts, allocator)
 	testing.expect(t, ferr == nil, "fetch failed")
 	defer result_destroy(&res)
 	expect_result_text(t, &res, "ok", allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	testing.expect_value(t, count_substring(captured, "Cookie: hop=1"), 1)
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 1)

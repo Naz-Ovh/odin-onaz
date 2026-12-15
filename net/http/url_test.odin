@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:testing"
 
 @(test)
@@ -78,7 +79,7 @@ test_resolve_location_table :: proc(t: ^testing.T) {
 			continue
 		}
 		testing.expect_value(t, got, entry.want)
-		delete(got)
+		runtime.delete(got)
 	}
 	_, bad_err := resolve_location("https://example.com/a", "ftp://other.com/x")
 	testing.expect(t, bad_err == Http_Error.Unsupported_Scheme, "expected Unsupported_Scheme for ftp location")

@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:testing"
 
 HTTP_LIVE_TESTS :: #config(HTTP_LIVE_TESTS, false)
@@ -20,7 +21,7 @@ test_live_https_example :: proc(t: ^testing.T) {
 	defer free_response(resp)
 	testing.expect_value(t, int(resp.status), 200)
 	buf := make([]byte, 4096, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	for {
 		_, done, berr := read_body(&conn, buf)
 		if berr != nil || done {
@@ -48,7 +49,7 @@ test_live_tls12_fallback :: proc(t: ^testing.T) {
 	defer free_response(resp)
 	testing.expect_value(t, int(resp.status), 200)
 	buf := make([]byte, 4096, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	total := 0
 	for {
 		n, done, berr := read_body(&conn, buf)

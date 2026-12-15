@@ -27,6 +27,7 @@ Method :: enum {
 	PUT,
 	PATCH,
 	DELETE,
+	QUERY,
 	OPTIONS,
 	TRACE,
 	CONNECT,
@@ -46,6 +47,8 @@ method_string :: proc "contextless" (method: Method) -> string {
 		return "PATCH"
 	case .DELETE:
 		return "DELETE"
+	case .QUERY:
+		return "QUERY"
 	case .OPTIONS:
 		return "OPTIONS"
 	case .TRACE:
@@ -169,7 +172,7 @@ Response :: struct {
 // free_response releases the one block read_head allocated for resp.
 free_response :: proc(resp: Response, allocator := context.allocator) {
 	if len(resp.owned_storage) > 0 {
-		delete(resp.owned_storage, allocator)
+		runtime.delete(resp.owned_storage, allocator)
 	}
 }
 

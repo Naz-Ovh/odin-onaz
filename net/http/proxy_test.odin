@@ -300,15 +300,15 @@ stop_proxy_server :: proc(t: ^testing.T, server: ^Proxy_Server, th: ^thread.Thre
 	thread.destroy(th)
 	net.close(server.listen)
 	testing.expect(t, !server.failed, "proxy server thread failed")
-	delete(server.requests)
+	runtime.delete(server.requests)
 	if len(server.domain_seen) > 0 {
-		delete(server.domain_seen, server.allocator)
+		runtime.delete(server.domain_seen, server.allocator)
 	}
 	if len(server.user_seen) > 0 {
-		delete(server.user_seen, server.allocator)
+		runtime.delete(server.user_seen, server.allocator)
 	}
 	if len(server.pass_seen) > 0 {
-		delete(server.pass_seen, server.allocator)
+		runtime.delete(server.pass_seen, server.allocator)
 	}
 	free(server, server.allocator)
 }
@@ -325,7 +325,7 @@ proxy_test_options :: proc(port: int, kind: Proxy_Kind, username: string, passwo
 proxy_exchange_hello :: proc(t: ^testing.T, conn: ^Conn, url: string) {
 	resp, body := exchange(t, conn, Request{method = .GET, url = url})
 	defer free_response(resp)
-	defer delete(body)
+	defer runtime.delete(body)
 	testing.expect_value(t, string(body[:]), "hello")
 }
 

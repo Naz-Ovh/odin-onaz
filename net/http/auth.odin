@@ -20,10 +20,10 @@ Basic_Credentials :: struct {
 // strings) must not be passed here.
 free_basic_credentials :: proc(creds: Basic_Credentials, allocator := context.allocator) {
 	if len(creds.username) > 0 {
-		delete(creds.username, allocator)
+		runtime.delete(creds.username, allocator)
 	}
 	if len(creds.password) > 0 {
-		delete(creds.password, allocator)
+		runtime.delete(creds.password, allocator)
 	}
 }
 
@@ -82,7 +82,7 @@ basic_credentials_from_url :: proc(url: string, allocator := context.allocator) 
 	if parsed.has_password {
 		pw, pwerr := percent_decode_userinfo(parsed.password, allocator)
 		if pwerr != nil {
-			delete(username, allocator)
+			runtime.delete(username, allocator)
 			return {}, pwerr
 		}
 		password = pw
@@ -107,7 +107,7 @@ basic_auth_header_value :: proc(creds: Basic_Credentials, allocator := context.a
 	out_b := strings.builder_make(allocator)
 	strings.write_string(&out_b, "Basic ")
 	strings.write_string(&out_b, encoded)
-	delete(encoded, allocator)
+	runtime.delete(encoded, allocator)
 	return strings.to_string(out_b), nil
 }
 
@@ -164,7 +164,7 @@ augment_request_headers :: proc(headers: []Header, url: string, creds: Basic_Cre
 		value, cerr := cookie_jar_cookie_header(jar, url, now_unix, allocator)
 		if cerr != nil {
 			if len(auth_value) > 0 {
-				delete(auth_value, allocator)
+				runtime.delete(auth_value, allocator)
 			}
 			return nil, "", "", cerr
 		}
@@ -179,10 +179,10 @@ augment_request_headers :: proc(headers: []Header, url: string, creds: Basic_Cre
 	merged, merr := make([]Header, len(headers) + extra, allocator)
 	if merr != nil {
 		if len(auth_value) > 0 {
-			delete(auth_value, allocator)
+			runtime.delete(auth_value, allocator)
 		}
 		if len(cookie_value) > 0 {
-			delete(cookie_value, allocator)
+			runtime.delete(cookie_value, allocator)
 		}
 		return nil, "", "", merr
 	}

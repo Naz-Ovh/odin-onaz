@@ -294,10 +294,10 @@ close :: proc(conn: ^Conn) {
 		}
 	}
 	if len(conn.origin) > 0 {
-		delete(conn.origin, conn.allocator)
+		runtime.delete(conn.origin, conn.allocator)
 	}
 	if len(conn.pool_identity) > 0 {
-		delete(conn.pool_identity, conn.allocator)
+		runtime.delete(conn.pool_identity, conn.allocator)
 	}
 	conn^ = Conn{}
 }

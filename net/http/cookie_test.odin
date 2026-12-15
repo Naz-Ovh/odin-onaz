@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:strings"
 import "core:testing"
 
@@ -126,25 +127,25 @@ test_cookie_matching_table :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar, "sec=3; Secure; Path=/", "https://example.com/", 1000), "secure cookie rejected")
 	// Host-only cookie is not sent to a subdomain.
 	h := cookie_header_for(t, &jar, "http://sub.example.com/a/b", 1000)
-	defer delete(h, allocator)
+	defer runtime.delete(h, allocator)
 	testing.expect(t, strings.contains(h, "dom=2"), "domain cookie missing on subdomain")
 	testing.expect(t, !strings.contains(h, "host=1"), "host-only cookie leaked to subdomain")
 	testing.expect(t, !strings.contains(h, "sec=3"), "secure cookie sent over http")
 	// Exact host, longer path first.
 	h2 := cookie_header_for(t, &jar, "http://example.com/a/b/c", 1000)
-	defer delete(h2, allocator)
+	defer runtime.delete(h2, allocator)
 	testing.expect_value(t, h2, "dom=2; host=1")
 	// Secure cookie over https.
 	h3 := cookie_header_for(t, &jar, "https://example.com/", 1000)
-	defer delete(h3, allocator)
+	defer runtime.delete(h3, allocator)
 	testing.expect(t, strings.contains(h3, "sec=3"), "secure cookie missing over https")
 	// Path prefix boundary: /a/b does not match /abc.
 	h4 := cookie_header_for(t, &jar, "http://www.example.com/abc", 1000)
-	defer delete(h4, allocator)
+	defer runtime.delete(h4, allocator)
 	testing.expect(t, !strings.contains(h4, "dom=2"), "path /a matched /abc")
 	// Foreign host gets nothing.
 	h5 := cookie_header_for(t, &jar, "http://other.com/a", 1000)
-	defer delete(h5, allocator)
+	defer runtime.delete(h5, allocator)
 	testing.expect_value(t, h5, "")
 }
 
@@ -157,7 +158,7 @@ test_cookie_expiry_and_deletion :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar, "a=1; Max-Age=10; Path=/", "http://example.com/", 1000), "live cookie rejected")
 	testing.expect_value(t, cookie_jar_count(&jar, 1005), 1)
 	h := cookie_header_for(t, &jar, "http://example.com/", 1009)
-	defer delete(h, allocator)
+	defer runtime.delete(h, allocator)
 	testing.expect_value(t, h, "a=1")
 	testing.expect_value(t, cookie_jar_count(&jar, 1011), 0)
 	// Max-Age=0 deletes a stored cookie.
@@ -182,7 +183,7 @@ test_cookie_caps :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar, "c3=3; Path=/", "http://example.com/", 1002), "c3 rejected")
 	testing.expect_value(t, cookie_jar_count(&jar, 1003), 2)
 	h := cookie_header_for(t, &jar, "http://example.com/", 1003)
-	defer delete(h, allocator)
+	defer runtime.delete(h, allocator)
 	testing.expect(t, !strings.contains(h, "c1="), "oldest cookie not evicted by per-domain cap")
 	testing.expect(t, strings.contains(h, "c3=3"), "newest cookie missing after eviction")
 	// Total cap across domains.
@@ -194,7 +195,7 @@ test_cookie_caps :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar2, "z=1; Path=/", "http://c.example/", 1002), "z rejected")
 	testing.expect_value(t, cookie_jar_count(&jar2, 1003), 2)
 	h2 := cookie_header_for(t, &jar2, "http://a.example/", 1003)
-	defer delete(h2, allocator)
+	defer runtime.delete(h2, allocator)
 	testing.expect_value(t, h2, "")
 }
 
@@ -209,7 +210,7 @@ test_cookie_replace_keeps_order :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar, "a=9; Path=/", "http://example.com/", 1002), "a replace rejected")
 	testing.expect_value(t, cookie_jar_count(&jar, 1003), 2)
 	h := cookie_header_for(t, &jar, "http://example.com/", 1003)
-	defer delete(h, allocator)
+	defer runtime.delete(h, allocator)
 	testing.expect_value(t, h, "a=9; b=2")
 }
 
@@ -223,7 +224,7 @@ test_cookie_jar_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, store_cookie(t, &jar, "pref=dark; Domain=example.com; Path=/a; Secure; Max-Age=3600; SameSite=Strict", "https://www.example.com/a", 1000), "pref rejected")
 	data, serr := cookie_jar_serialize(&jar, 1000, allocator)
 	testing.expect(t, serr == nil, "serialize failed")
-	defer delete(data, allocator)
+	defer runtime.delete(data, allocator)
 	jar2: Cookie_Jar
 	init_cookie_jar(&jar2, {}, allocator)
 	defer free_cookie_jar(&jar2)
@@ -231,10 +232,10 @@ test_cookie_jar_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, cookie_jar_count(&jar2, 1000), 2)
 	data2, serr2 := cookie_jar_serialize(&jar2, 1000, allocator)
 	testing.expect(t, serr2 == nil, "second serialize failed")
-	defer delete(data2, allocator)
+	defer runtime.delete(data2, allocator)
 	testing.expect_value(t, data2, data)
 	h := cookie_header_for(t, &jar2, "https://www.example.com/a/x", 1000)
-	defer delete(h, allocator)
+	defer runtime.delete(h, allocator)
 	testing.expect(t, strings.contains(h, "pref=dark"), "deserialized domain cookie missing")
 	testing.expect(t, !strings.contains(h, "sid=abc"), "host-only cookie leaked after round trip")
 	// Bad header is an error.

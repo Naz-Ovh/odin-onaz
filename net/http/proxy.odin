@@ -13,6 +13,7 @@ package http
 // Credentials are written only to the proxy socket: errors are
 // bare enum values and nothing here logs.
 
+import "base:runtime"
 import "core:encoding/base64"
 import "core:net"
 import "core:strings"
@@ -338,7 +339,7 @@ proxy_socks5_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, proxy
 // (lengths pre-validated to fit one byte) and checks the reply.
 socks5_authenticate :: proc(sock: net.TCP_Socket, proxy: Proxy_Options, cancel: ^dial.Cancel_Token) -> Error {
 	msg := make([dynamic]byte, 0, context.temp_allocator)
-	defer delete(msg)
+	defer runtime.delete(msg)
 	append(&msg, 1, u8(len(proxy.username)))
 	for i in 0 ..< len(proxy.username) {
 		append(&msg, proxy.username[i])
@@ -372,7 +373,7 @@ aver: [1]byte
 // DNS) and port, big-endian.
 socks5_request :: proc(sock: net.TCP_Socket, host: string, port: int, cancel: ^dial.Cancel_Token) -> Error {
 	msg := make([dynamic]byte, 0, context.temp_allocator)
-	defer delete(msg)
+	defer runtime.delete(msg)
 	append(&msg, 5, 1, 0)
 	if ip4, ok := net.parse_ip4_address(host); ok {
 		append(&msg, 1)

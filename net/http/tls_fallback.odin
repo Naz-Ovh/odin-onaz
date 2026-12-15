@@ -97,7 +97,7 @@ host_needs_tls12 :: proc(host: string, port: int) -> bool {
 	if kerr != nil {
 		return false
 	}
-	defer delete(key, tls12_heap_alloc())
+	defer runtime.delete(key, tls12_heap_alloc())
 	if !tls12_hosts_init {
 		return false
 	}
@@ -120,15 +120,15 @@ remember_tls12_host :: proc(host: string, port: int) {
 		tls12_hosts_init = true
 	}
 	if _, exists := tls12_hosts[key]; exists {
-		delete(key, tls12_heap_alloc())
+		runtime.delete(key, tls12_heap_alloc())
 		return
 	}
 	if len(tls12_hosts) >= TLS12_HOSTS_MAX {
-		delete(key, tls12_heap_alloc())
+		runtime.delete(key, tls12_heap_alloc())
 		return
 	}
 	if _, ierr := map_insert(&tls12_hosts, key, struct{}{}); ierr != nil {
-		delete(key, tls12_heap_alloc())
+		runtime.delete(key, tls12_heap_alloc())
 	}
 }
 
@@ -299,7 +299,7 @@ dial_fail :: proc(conn: ^Conn, tcp: net.TCP_Socket, origin: string, allocator: r
 		net.close(tcp)
 	}
 	if len(origin) > 0 {
-		delete(origin, allocator)
+		runtime.delete(origin, allocator)
 	}
 	conn^ = Conn{}
 	return err

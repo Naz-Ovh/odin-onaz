@@ -13,7 +13,7 @@ expect_result_text :: proc(t: ^testing.T, res: ^Result, want: string, allocator:
 		return
 	}
 	testing.expect_value(t, string(body), want)
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 }
 
 Echo_Server :: struct {
@@ -136,13 +136,13 @@ test_get_200_and_404 :: proc(t: ^testing.T) {
 		"HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found",
 	}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/thing")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	body, gerr := get(url, {}, allocator)
 	testing.expect(t, gerr == nil, "get 200 failed")
 	testing.expect_value(t, string(body), "ok")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	missing, gerr2 := get(url, {}, allocator)
 	testing.expect_value(t, gerr2, Error(Http_Error.Bad_Status))
 	testing.expect(t, missing == nil, "404 must not return a body")
@@ -153,13 +153,13 @@ test_get_200_and_404 :: proc(t: ^testing.T) {
 test_post_json_echo :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_echo_server(t)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/echo")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	json := "{\"a\":1}"
 	body, perr := post_json(url, json, {}, allocator)
 	testing.expect(t, perr == nil, "post_json failed")
-	defer delete(body, allocator)
+	defer runtime.delete(body, allocator)
 	testing.expect_value(t, string(body), "application/json|{\"a\":1}")
 	stop_echo_server(t, server, th)
 }
@@ -169,9 +169,9 @@ test_request_returns_any_status_headers_body :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	response := "HTTP/1.1 418 I'm a Teapot\r\nX-Test: yes\r\nContent-Length: 3\r\n\r\ntea"
 	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/tea")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	res, rerr := request(.GET, url, nil, {}, allocator)
 	testing.expect(t, rerr == nil, "request failed")
 	testing.expect_value(t, int(res.status), 418)
@@ -192,14 +192,14 @@ test_request_returns_any_status_headers_body :: proc(t: ^testing.T) {
 test_default_user_agent_sent :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/ua")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	body, gerr := get(url, {}, allocator)
 	testing.expect(t, gerr == nil, "get failed")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_pool_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "User-Agent: onaz-http/1\r\n"), "default User-Agent missing")
 }
@@ -212,23 +212,23 @@ test_redirects_followed_and_disabled :: proc(t: ^testing.T) {
 		OK_RESPONSE,
 	}
 	server, base_url, th := start_pool_server(t, follow_responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/start")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	body, gerr := get(url, {}, allocator)
 	testing.expect(t, gerr == nil, "redirected get failed")
 	testing.expect_value(t, string(body), "ok")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_pool_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "GET /final HTTP/1.1\r\n"), "redirect target not requested")
 
 	no_follow := []string{"HTTP/1.1 301 Moved\r\nLocation: /elsewhere\r\nContent-Length: 4\r\n\r\nstay"}
 	server2, base_url2, th2 := start_pool_server(t, no_follow, 1, false)
-	defer delete(base_url2, allocator)
+	defer runtime.delete(base_url2, allocator)
 	url2 := make_url(t, base_url2, "/start")
-	defer delete(url2, allocator)
+	defer runtime.delete(url2, allocator)
 	opts: Options
 	opts.max_redirects = -1
 	res, rerr := request(.GET, url2, nil, opts, allocator)
@@ -253,16 +253,16 @@ test_max_body_bytes_enforced :: proc(t: ^testing.T) {
 	strings.write_string(&resp_b, "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n")
 	strings.write_bytes(&resp_b, big_body)
 	server, base_url, th := start_pool_server(t, []string{strings.to_string(resp_b)}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/big")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts: Options
 	opts.max_body_bytes = 4
 	body, gerr := get(url, opts, allocator)
 	testing.expect_value(t, gerr, Error(Http_Error.Body_Too_Large))
 	testing.expect(t, body == nil, "oversized body must not be returned")
 	stop_pool_server(t, server, th)
-	delete(big_body, allocator)
+	runtime.delete(big_body, allocator)
 	strings.builder_destroy(&resp_b)
 }
 
@@ -270,19 +270,19 @@ test_max_body_bytes_enforced :: proc(t: ^testing.T) {
 test_pool_reuse_across_calls :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
 	url := make_url(t, base_url, "/pool")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts: Options
 	opts.pool = &pool
 	for _ in 0 ..< 2 {
 		body, gerr := get(url, opts, allocator)
 		testing.expect(t, gerr == nil, "pooled get failed")
 		testing.expect_value(t, string(body), "ok")
-		delete(body, allocator)
+		runtime.delete(body, allocator)
 	}
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 1)
@@ -297,9 +297,9 @@ test_result_destroy_frees_all :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	response := "HTTP/1.1 201 Created\r\nX-One: 1\r\nContent-Length: 4\r\n\r\nbody"
 	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/result")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	res, rerr := request(.GET, url, nil, {}, allocator)
 	testing.expect(t, rerr == nil, "request failed")
 	testing.expect_value(t, int(res.status), 201)
@@ -317,9 +317,9 @@ test_result_destroy_frees_all :: proc(t: ^testing.T) {
 test_pool_get_10k_no_wait_reuses_one_conn :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 10_000, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/fast")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
@@ -331,10 +331,10 @@ test_pool_get_10k_no_wait_reuses_one_conn :: proc(t: ^testing.T) {
 			break
 		}
 		if !testing.expect_value(t, string(body), "ok") {
-			delete(body, allocator)
+			runtime.delete(body, allocator)
 			break
 		}
-		delete(body, allocator)
+		runtime.delete(body, allocator)
 	}
 	elapsed := time.since(start)
 	// The old 5 ms probe timeout path waits ~50 s for 10k checkouts;
@@ -353,9 +353,9 @@ test_pool_get_10k_no_wait_reuses_one_conn :: proc(t: ^testing.T) {
 test_pool_get_reconnects_after_server_close :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 2, true)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/closed")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	defer pool_close(&pool)
@@ -367,7 +367,7 @@ test_pool_get_reconnects_after_server_close :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect_value(t, string(body), "ok")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	// Let the server's close (FIN) land before the next checkout probes it.
 	time.sleep(30 * time.Millisecond)
 	body2, gerr2 := get(url, opts, allocator)
@@ -377,7 +377,7 @@ test_pool_get_reconnects_after_server_close :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect_value(t, string(body2), "ok")
-	delete(body2, allocator)
+	runtime.delete(body2, allocator)
 	accepts, served := pool_server_counts(server)
 	testing.expect_value(t, accepts, 2)
 	testing.expect_value(t, served, 2)
@@ -390,9 +390,9 @@ test_get_range_passes_through_and_accepts_206 :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	response := "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/20\r\nContent-Length: 5\r\n\r\n56789"
 	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/range")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	opts := Options{range = Byte_Range{start = 5, end = 9}}
 	body, gerr := get(url, opts, allocator)
 	if !testing.expect(t, gerr == nil, "ranged get failed") {
@@ -400,9 +400,9 @@ test_get_range_passes_through_and_accepts_206 :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect_value(t, string(body), "56789")
-	delete(body, allocator)
+	runtime.delete(body, allocator)
 	captured := pool_captured(server, allocator)
-	defer delete(captured, allocator)
+	defer runtime.delete(captured, allocator)
 	stop_pool_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "Range: bytes=5-9\r\n"), "Range header missing")
 }
@@ -416,9 +416,9 @@ test_get_chunked_and_known_length_bodies :: proc(t: ^testing.T) {
 	body, gerr := get(url, {}, allocator)
 	testing.expect(t, gerr == nil, "chunked get failed")
 	testing.expect_value(t, string(body), "abcdefg")
-	delete(body, allocator)
-	delete(url, allocator)
-	delete(base_url, allocator)
+	runtime.delete(body, allocator)
+	runtime.delete(url, allocator)
+	runtime.delete(base_url, allocator)
 	stop_pool_server(t, server, th)
 
 	big_len := 20_000
@@ -440,10 +440,10 @@ test_get_chunked_and_known_length_bodies :: proc(t: ^testing.T) {
 	if len(body2) == big_len {
 		testing.expect(t, string(body2) == string(big), "known-length body mismatch")
 	}
-	delete(body2, allocator)
-	delete(url2, allocator)
-	delete(base_url2, allocator)
+	runtime.delete(body2, allocator)
+	runtime.delete(url2, allocator)
+	runtime.delete(base_url2, allocator)
 	stop_pool_server(t, server2, th2)
-	delete(big, allocator)
+	runtime.delete(big, allocator)
 	strings.builder_destroy(&resp_b)
 }

@@ -1,11 +1,14 @@
 package http
 
-// High-level one-call HTTP API in Odin idiom: get, post, post_json and
-// request. They share Options (redirects, decoding, body caps, proxy, pool,
-// TLS roots, cancellation, cookies and Basic auth) and return owned values
-// with explicit allocators. The low-level Conn/dial*/send/read_head/read_body
-// API in conn.odin and request.odin remains available for callers that want
-// to drive connections and stream bodies themselves.
+// Internal code uses runtime.delete because the public delete helper shadows builtin delete.
+
+// High-level one-call HTTP API in Odin idiom: get, post, put, patch, delete,
+// query and their json/form variants plus head and request. They share Options
+// (redirects, decoding, body caps, proxy, pool, TLS roots, cancellation,
+// cookies and Basic auth) and return owned values with explicit allocators.
+// The low-level Conn/dial*/send/read_head/read_body API in conn.odin and
+// request.odin remains available for callers that want to drive connections
+// and stream bodies themselves.
 
 import "base:runtime"
 import "core:crypto/cert_store"
@@ -87,10 +90,10 @@ result_destroy :: proc(r: ^Result) {
 	allocator := r.allocator
 	body_destroy(&r.body, allocator)
 	if r.owned_storage != nil {
-		delete(r.owned_storage, allocator)
+		runtime.delete(r.owned_storage, allocator)
 	}
 	if len(r.final_url) > 0 {
-		delete(r.final_url, allocator)
+		runtime.delete(r.final_url, allocator)
 	}
 	r^ = {}
 }
@@ -196,13 +199,13 @@ request_state_destroy :: proc(st: ^request_state) {
 		st.conn = nil
 	}
 	if st.owned_headers != nil {
-		delete(st.owned_headers, st.allocator)
+		runtime.delete(st.owned_headers, st.allocator)
 	}
 	if len(st.auth_owned) > 0 {
-		delete(st.auth_owned, st.allocator)
+		runtime.delete(st.auth_owned, st.allocator)
 	}
 	if len(st.owned_url) > 0 {
-		delete(st.owned_url, st.allocator)
+		runtime.delete(st.owned_url, st.allocator)
 	}
 }
 
@@ -245,7 +248,7 @@ apply_redirect :: proc(st: ^request_state, hop: Redirect_Hop, reusable_conn: boo
 		st.conn = nil
 	}
 	if st.owned_headers != nil {
-		delete(st.owned_headers, allocator)
+		runtime.delete(st.owned_headers, allocator)
 		st.owned_headers = nil
 	}
 	st.current_headers = hop.headers
@@ -255,7 +258,7 @@ apply_redirect :: proc(st: ^request_state, hop: Redirect_Hop, reusable_conn: boo
 	st.current_method = hop.method
 	st.current_body = hop.body
 	if len(st.owned_url) > 0 {
-		delete(st.owned_url, allocator)
+		runtime.delete(st.owned_url, allocator)
 	}
 	st.owned_url = hop.url
 	st.current_url = hop.url
@@ -269,7 +272,7 @@ apply_redirect :: proc(st: ^request_state, hop: Redirect_Hop, reusable_conn: boo
 request_can_retry :: proc "contextless" (method: Method, body: []u8) -> bool {
 	_ = body
 	switch method {
-	case .GET, .HEAD, .OPTIONS, .PUT, .DELETE:
+	case .GET, .HEAD, .OPTIONS, .PUT, .DELETE, .QUERY:
 		return true
 	case .POST, .PATCH, .TRACE, .CONNECT:
 		return false
@@ -319,8 +322,8 @@ run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 			!retried,
 		)
 		if len(added_cookie) > 0 {
-			delete(added_cookie, allocator)
-			delete(send_headers, allocator)
+			runtime.delete(added_cookie, allocator)
+			runtime.delete(send_headers, allocator)
 		}
 		if rerr != nil {
 			if !retried && reused && st.settings.pool != nil && st.conn != nil &&
@@ -435,7 +438,7 @@ request :: proc(method: Method, url: string, body: []u8 = nil, options: Options 
 	if len(auth_value_str) > 0 {
 		st.auth_owned = auth_value_str
 		if st.owned_headers != nil {
-			delete(st.owned_headers, allocator)
+			runtime.delete(st.owned_headers, allocator)
 		}
 		st.owned_headers = baked
 		st.current_headers = baked
@@ -470,11 +473,19 @@ get :: proc(url: string, options: Options = {}, allocator := context.allocator) 
 	return take_body(&res)
 }
 
-// post sends body to url with content_type and returns the response body for
-// a 2xx status, otherwise Http_Error.Bad_Status. A Content-Type already in
-// options.headers wins. The returned body is owned with allocator.
+// Form_Field is one application/x-www-form-urlencoded name/value field.
+Form_Field :: struct {
+	name:  string,
+	value: string,
+}
+
+// send_with_body is the shared one-call helper behind post, put, patch,
+// delete, query and their json/form wrappers. A non-empty content_type is
+// merged into options.headers unless the caller already supplied Content-Type;
+// the response goes through request and body_read_all (2xx returns the owned
+// body, any other status is Http_Error.Bad_Status).
 @(require_results)
-post :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+send_with_body :: proc(method: Method, url, content_type: string, body: []u8, options: Options, allocator: runtime.Allocator) -> ([]u8, Error) {
 	opts := options
 	merged: []Header = nil
 	if len(content_type) > 0 && !has_header(options.headers, "Content-Type") {
@@ -488,19 +499,151 @@ post :: proc(url, content_type: string, body: []u8, options: Options = {}, alloc
 		opts.headers = headers
 	}
 	defer if merged != nil {
-		delete(merged, allocator)
+		runtime.delete(merged, allocator)
 	}
-	res, err := request(.POST, url, body, opts, allocator)
+	res, err := request(method, url, body, opts, allocator)
 	if err != nil {
 		return nil, err
 	}
 	return take_body(&res)
 }
 
-// post_json sends json as an application/json POST body and returns the
-// response body for a 2xx status, otherwise Http_Error.Bad_Status. The
-// returned body is owned with allocator.
+// send_json_with_body sends json as application/json when non-empty; an empty
+// json sends no body and no Content-Type (Content-Length: 0 for body methods).
 @(require_results)
-post_json :: proc(url: string, json: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
-	return post(url, "application/json", transmute([]u8)json, options, allocator)
+send_json_with_body :: proc(method: Method, url, json: string, options: Options, allocator: runtime.Allocator) -> ([]u8, Error) {
+	if len(json) == 0 {
+		return send_with_body(method, url, "", nil, options, allocator)
+	}
+	return send_with_body(method, url, "application/json", transmute([]u8)json, options, allocator)
+}
+
+// post sends body to url with content_type and returns the response body for
+// a 2xx status, otherwise Http_Error.Bad_Status. A Content-Type already in
+// options.headers wins. The returned body is owned with allocator.
+@(require_results)
+post :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_with_body(.POST, url, content_type, body, options, allocator)
+}
+
+// post_json sends json as an application/json POST body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. An empty
+// json sends no body and no Content-Type. The returned body is owned with
+// allocator.
+@(require_results)
+post_json :: proc(url: string, json: string = "", options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_json_with_body(.POST, url, json, options, allocator)
+}
+
+// put sends body to url with content_type and returns the response body for
+// a 2xx status, otherwise Http_Error.Bad_Status. A Content-Type already in
+// options.headers wins. The returned body is owned with allocator.
+@(require_results)
+put :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_with_body(.PUT, url, content_type, body, options, allocator)
+}
+
+// put_json sends json as an application/json PUT body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. An empty
+// json sends no body and no Content-Type. The returned body is owned with
+// allocator.
+@(require_results)
+put_json :: proc(url: string, json: string = "", options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_json_with_body(.PUT, url, json, options, allocator)
+}
+
+// patch sends body to url with content_type and returns the response body for
+// a 2xx status, otherwise Http_Error.Bad_Status. A Content-Type already in
+// options.headers wins. The returned body is owned with allocator.
+@(require_results)
+patch :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_with_body(.PATCH, url, content_type, body, options, allocator)
+}
+
+// patch_json sends json as an application/json PATCH body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. An empty
+// json sends no body and no Content-Type. The returned body is owned with
+// allocator.
+@(require_results)
+patch_json :: proc(url: string, json: string = "", options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_json_with_body(.PATCH, url, json, options, allocator)
+}
+
+// delete sends an HTTP DELETE request to url and returns the response body
+// for a 2xx status, otherwise Http_Error.Bad_Status. The returned body is
+// owned with allocator.
+@(require_results)
+delete :: proc(url: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_with_body(.DELETE, url, "", nil, options, allocator)
+}
+
+// delete_json sends json as an application/json DELETE body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. An empty
+// json sends no body and no Content-Type. The returned body is owned with
+// allocator.
+@(require_results)
+delete_json :: proc(url: string, json: string = "", options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_json_with_body(.DELETE, url, json, options, allocator)
+}
+
+// query sends an HTTP QUERY request with body and content_type and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. A
+// Content-Type already in options.headers wins. The returned body is owned
+// with allocator.
+@(require_results)
+query :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_with_body(.QUERY, url, content_type, body, options, allocator)
+}
+
+// query_json sends json as an application/json QUERY body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. An empty
+// json sends no body and no Content-Type. The returned body is owned with
+// allocator.
+@(require_results)
+query_json :: proc(url: string, json: string = "", options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return send_json_with_body(.QUERY, url, json, options, allocator)
+}
+
+form_encode_into :: proc(b: ^strings.Builder, s: string) {
+	hex := "0123456789ABCDEF"
+	for i in 0 ..< len(s) {
+		c := s[i]
+		switch c {
+		case 'A' ..= 'Z', 'a' ..= 'z', '0' ..= '9', '-', '_', '.', '~':
+			strings.write_byte(b, c)
+		case ' ':
+			strings.write_byte(b, '+')
+		case:
+			strings.write_byte(b, '%')
+			strings.write_byte(b, hex[c >> 4])
+			strings.write_byte(b, hex[c & 0x0f])
+		}
+	}
+}
+
+// post_form encodes fields as application/x-www-form-urlencoded (spaces as +,
+// other reserved bytes as %XX) and sends them as a POST body. A Content-Type
+// already in options.headers wins. The returned body is owned with allocator.
+@(require_results)
+post_form :: proc(url: string, fields: []Form_Field, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	b := strings.builder_make(allocator)
+	defer strings.builder_destroy(&b)
+	for field, i in fields {
+		if i > 0 {
+			strings.write_byte(&b, '&')
+		}
+		form_encode_into(&b, field.name)
+		strings.write_byte(&b, '=')
+		form_encode_into(&b, field.value)
+	}
+	encoded := transmute([]u8)strings.to_string(b)
+	return send_with_body(.POST, url, "application/x-www-form-urlencoded", encoded, options, allocator)
+}
+
+// head sends a HEAD request and returns the Result for any status (no
+// Bad_Status error): status, headers and final URL with no body. The caller
+// releases the result with result_destroy.
+@(require_results)
+head :: proc(url: string, options: Options = {}, allocator := context.allocator) -> (Result, Error) {
+	return request(.HEAD, url, nil, options, allocator)
 }

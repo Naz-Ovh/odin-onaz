@@ -145,7 +145,7 @@ stop_test_server :: proc(t: ^testing.T, server: ^Test_Server, th: ^thread.Thread
 	if !expect_failure {
 		testing.expect(t, !server.failed, "test server thread failed")
 	}
-	delete(server.requests)
+	runtime.delete(server.requests)
 	free(server, server.allocator)
 }
 
@@ -160,7 +160,7 @@ exchange :: proc(t: ^testing.T, conn: ^Conn, req: Request) -> (Response, [dynami
 	}
 	body := make([dynamic]byte, 0, context.allocator)
 	buf := make([]byte, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	for {
 		n, done, berr := read_body(conn, buf[:])
 		if !testing.expect(t, berr == nil, "read_body failed") {
@@ -191,28 +191,28 @@ test_content_length_keep_alive :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nworld!",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/a")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	resp_a, body_a := exchange(t, &conn, Request{method = .GET, url = url_a})
 	defer free_response(resp_a)
-	defer delete(body_a)
+	defer runtime.delete(body_a)
 	testing.expect_value(t, int(resp_a.status), 200)
 	testing.expect_value(t, string(body_a[:]), "hello")
 	testing.expect(t, resp_a.keep_alive, "expected keep-alive")
 	testing.expect(t, reusable(&conn), "expected reusable conn")
 	url_b := make_url(t, base_url, "/b")
-	defer delete(url_b)
+	defer runtime.delete(url_b)
 	resp_b, body_b := exchange(t, &conn, Request{method = .GET, url = url_b})
 	defer free_response(resp_b)
-	defer delete(body_b)
+	defer runtime.delete(body_b)
 	testing.expect_value(t, string(body_b[:]), "world!")
 	captured, cap_err := strings.clone(string(server.requests[:]), context.allocator)
 	testing.expect(t, cap_err == nil, "capture clone failed")
-	defer delete(captured)
+	defer runtime.delete(captured)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "GET /a HTTP/1.1\r\n"), "first request not captured")
 	testing.expect(t, strings.contains(captured, "GET /b HTTP/1.1\r\n"), "second request not captured")
@@ -225,23 +225,23 @@ test_chunked_trailers_and_reuse :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/chunked")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	resp_a, body_a := exchange(t, &conn, Request{method = .GET, url = url_a})
 	defer free_response(resp_a)
-	defer delete(body_a)
+	defer runtime.delete(body_a)
 	testing.expect(t, resp_a.chunked, "expected chunked")
 	testing.expect_value(t, string(body_a[:]), "hello world")
 	testing.expect(t, reusable(&conn), "expected reusable after chunked trailers")
 	url_b := make_url(t, base_url, "/again")
-	defer delete(url_b)
+	defer runtime.delete(url_b)
 	resp_b, body_b := exchange(t, &conn, Request{method = .GET, url = url_b})
 	defer free_response(resp_b)
-	defer delete(body_b)
+	defer runtime.delete(body_b)
 	testing.expect_value(t, string(body_b[:]), "ok")
 	stop_test_server(t, server, th)
 }
@@ -250,15 +250,15 @@ test_chunked_trailers_and_reuse :: proc(t: ^testing.T) {
 test_until_close_http10 :: proc(t: ^testing.T) {
 	responses := []string{"HTTP/1.0 200 OK\r\n\r\nabc"}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/stream")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	resp, body := exchange(t, &conn, Request{method = .GET, url = url_a})
 	defer free_response(resp)
-	defer delete(body)
+	defer runtime.delete(body)
 	testing.expect_value(t, string(body[:]), "abc")
 	testing.expect(t, !resp.keep_alive, "HTTP/1.0 without keep-alive must not be keep-alive")
 	testing.expect(t, !reusable(&conn), "until-close conn must not be reusable")
@@ -273,25 +273,25 @@ test_head_and_204_have_no_body :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/head")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	resp_a, body_a := exchange(t, &conn, Request{method = .HEAD, url = url_a})
 	defer free_response(resp_a)
-	defer delete(body_a)
+	defer runtime.delete(body_a)
 	testing.expect_value(t, len(body_a), 0)
 	testing.expect(t, reusable(&conn), "expected reusable after HEAD")
 	resp_b, body_b := exchange(t, &conn, Request{method = .GET, url = url_a})
 	defer free_response(resp_b)
-	defer delete(body_b)
+	defer runtime.delete(body_b)
 	testing.expect_value(t, int(resp_b.status), 204)
 	testing.expect_value(t, len(body_b), 0)
 	resp_c, body_c := exchange(t, &conn, Request{method = .GET, url = url_a})
 	defer free_response(resp_c)
-	defer delete(body_c)
+	defer runtime.delete(body_c)
 	testing.expect_value(t, string(body_c[:]), "ok")
 	stop_test_server(t, server, th)
 }
@@ -302,16 +302,16 @@ test_range_request_and_content_range :: proc(t: ^testing.T) {
 		"HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\nContent-Range: bytes 2-5/10\r\n\r\ncdef",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/file")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	req := Request{method = .GET, url = url_a, range = Byte_Range{start = 2, end = 5}}
 	resp, body := exchange(t, &conn, req)
 	defer free_response(resp)
-	defer delete(body)
+	defer runtime.delete(body)
 	testing.expect_value(t, int(resp.status), 206)
 	testing.expect_value(t, string(body[:]), "cdef")
 	if cr, ok := resp.content_range.(Content_Range); ok {
@@ -323,7 +323,7 @@ test_range_request_and_content_range :: proc(t: ^testing.T) {
 	}
 	captured, cap_err := strings.clone(string(server.requests[:]), context.allocator)
 	testing.expect(t, cap_err == nil, "capture clone failed")
-	defer delete(captured)
+	defer runtime.delete(captured)
 	stop_test_server(t, server, th)
 	testing.expect(t, strings.contains(captured, "Range: bytes=2-5\r\n"), "Range header not captured")
 }
@@ -331,17 +331,17 @@ test_range_request_and_content_range :: proc(t: ^testing.T) {
 @(test)
 test_oversized_head_rejected :: proc(t: ^testing.T) {
 	big := strings.repeat("x", 300000, context.allocator)
-	defer delete(big)
+	defer runtime.delete(big)
 	response, cerr := strings.concatenate([]string{"HTTP/1.1 200 OK\r\nX-Big: ", big, "\r\n\r\n"}, context.allocator)
 	testing.expect(t, cerr == nil, "concat failed")
-	defer delete(response)
+	defer runtime.delete(response)
 	server, base_url, th := start_test_server(t, []string{response})
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/big")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	_, err := read_head(&conn)
 	testing.expect(t, err == Http_Error.Head_Too_Large, "expected Head_Too_Large")
@@ -355,18 +355,18 @@ test_bad_chunk_size_rejected :: proc(t: ^testing.T) {
 		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\n",
 	}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/badchunk")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	resp, rerr := read_head(&conn)
 	testing.expect(t, rerr == nil, "read_head failed")
 	defer free_response(resp)
 	buf := make([]byte, 16, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	_, _, berr := read_body(&conn, buf)
 	testing.expect(t, berr == Http_Error.Bad_Chunk_Size, "expected Bad_Chunk_Size")
 	stop_test_server(t, server, th)
@@ -376,12 +376,12 @@ test_bad_chunk_size_rejected :: proc(t: ^testing.T) {
 test_bad_status_line_rejected :: proc(t: ^testing.T) {
 	responses := []string{"GARBAGE\r\n\r\n"}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/garbage")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	_, err := read_head(&conn)
 	testing.expect(t, err == Http_Error.Bad_Status_Line, "expected Bad_Status_Line")
@@ -399,18 +399,18 @@ test_chunked_trailer_flood_rejected :: proc(t: ^testing.T) {
 	strings.write_string(&b, "\r\n")
 	responses := []string{strings.to_string(b)}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	url_a := make_url(t, base_url, "/trailer-flood")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	resp, rerr := read_head(&conn)
 	testing.expect(t, rerr == nil, "read_head failed")
 	defer free_response(resp)
 	buf := make([]byte, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	err_seen := false
 	for _ in 0 ..< 8 {
 		_, done, berr := read_body(&conn, buf)
@@ -430,20 +430,20 @@ test_chunked_trailer_flood_rejected :: proc(t: ^testing.T) {
 test_read_timeout_maps_to_timed_out :: proc(t: ^testing.T) {
 	responses := []string{"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc"}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	server.stall_after = true
 	conn: Conn
 	defer close(&conn)
 	testing.expect(t, dial(&conn, base_url) == nil, "dial failed")
 	testing.expect(t, set_read_timeout(&conn, 150 * time.Millisecond) == nil, "set_read_timeout failed")
 	url_a := make_url(t, base_url, "/stall")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	resp, rerr := read_head(&conn)
 	testing.expect(t, rerr == nil, "read_head failed")
 	defer free_response(resp)
 	buf := make([]byte, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	started := time.tick_now()
 	berr: Error
 	for _ in 0 ..< 8 {

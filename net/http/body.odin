@@ -70,7 +70,7 @@ body_release :: proc(b: ^Body) {
 		}
 	}
 	if b.chunk != nil {
-		delete(b.chunk, b.allocator)
+		runtime.delete(b.chunk, b.allocator)
 		b.chunk = nil
 	}
 }
@@ -467,19 +467,19 @@ body_read_all_exact :: proc(b: ^Body, alloc: runtime.Allocator, total: int) -> (
 	for filled < total {
 		count, done, rerr := read_body(conn, data[filled:])
 		if rerr != nil {
-			delete(data, alloc)
+			runtime.delete(data, alloc)
 			body_fail(b, rerr)
 			return nil, b.err
 		}
 		filled += count
 		if done && filled < total {
-			delete(data, alloc)
+			runtime.delete(data, alloc)
 			uerr := Error(Http_Error.Unexpected_Eof)
 			body_fail(b, uerr)
 			return nil, b.err
 		}
 		if count == 0 {
-			delete(data, alloc)
+			runtime.delete(data, alloc)
 			uerr := Error(Http_Error.Unexpected_Eof)
 			body_fail(b, uerr)
 			return nil, b.err
@@ -494,7 +494,7 @@ body_read_all_exact :: proc(b: ^Body, alloc: runtime.Allocator, total: int) -> (
 body_read_all_finish :: proc(buf: []u8, filled: int, alloc: runtime.Allocator) -> ([]u8, Error) {
 	if filled == 0 {
 		if buf != nil {
-			delete(buf, alloc)
+			runtime.delete(buf, alloc)
 		}
 		out, oerr := make([]u8, 0, alloc)
 		if oerr != nil {
@@ -505,12 +505,12 @@ body_read_all_finish :: proc(buf: []u8, filled: int, alloc: runtime.Allocator) -
 	out, oerr := make([]u8, filled, alloc)
 	if oerr != nil {
 		if buf != nil {
-			delete(buf, alloc)
+			runtime.delete(buf, alloc)
 		}
 		return nil, oerr
 	}
 	copy(out, buf[:filled])
-	delete(buf, alloc)
+	runtime.delete(buf, alloc)
 	return out, nil
 }
 
@@ -528,7 +528,7 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 				extra, extra_done, probe_err := body_step(b)
 				if probe_err != nil {
 					if buf != nil {
-						delete(buf, alloc)
+						runtime.delete(buf, alloc)
 					}
 					return nil, b.err
 				}
@@ -539,7 +539,7 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 					break
 				}
 				if buf != nil {
-					delete(buf, alloc)
+					runtime.delete(buf, alloc)
 				}
 				cerr := body_cap_error(conn)
 				body_fail(b, cerr)
@@ -548,7 +548,7 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 			next, gerr := grow_body_buffer(buf, filled, max_bytes, alloc)
 			if gerr != nil {
 				if buf != nil {
-					delete(buf, alloc)
+					runtime.delete(buf, alloc)
 				}
 				body_fail(b, gerr)
 				return nil, b.err
@@ -558,7 +558,7 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 		count, done, rerr := read_body(conn, buf[filled:])
 		if rerr != nil {
 			if buf != nil {
-				delete(buf, alloc)
+				runtime.delete(buf, alloc)
 			}
 			body_fail(b, rerr)
 			return nil, b.err
@@ -694,7 +694,7 @@ body_destroy :: proc(b: ^Body, fallback_allocator: runtime.Allocator) {
 		}
 		body_release(b)
 	} else if b.chunk != nil {
-		delete(b.chunk, b.allocator)
+		runtime.delete(b.chunk, b.allocator)
 		b.chunk = nil
 	}
 	b.pending_release = false

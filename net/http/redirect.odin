@@ -21,17 +21,19 @@ is_redirect_status :: proc "contextless" (status: u16) -> bool {
 
 // redirect_method_body maps a redirect status to the next method:
 // 301/302/303 become a bodyless GET, 307/308 keep method and body.
-// HEAD stays HEAD on the rewriting statuses (no body either way).
+// HEAD stays HEAD on the rewriting statuses (no body either way). QUERY
+// keeps its method and body on 301/302/307/308; only 303 rewrites it to GET.
 redirect_method_body :: proc "contextless" (status: u16, method: Method) -> (next: Method, drop_body: bool) {
-	switch status {
-	case 307, 308:
+	if status == 307 || status == 308 {
 		return method, false
-	case:
-		if method == .HEAD {
-			return .HEAD, true
-		}
-		return .GET, true
 	}
+	if method == .QUERY && (status == 301 || status == 302) {
+		return method, false
+	}
+	if method == .HEAD {
+		return .HEAD, true
+	}
+	return .GET, true
 }
 
 // redirect_downgrade_refused reports whether following from_url to
@@ -124,11 +126,11 @@ plan_redirect_hop :: proc(current_url: string, resp: Response, current_method: M
 	}
 	parsed_next, perr := parse_url(next_url)
 	if perr != nil || len(parsed_next.userinfo) > 0 {
-		delete(next_url, allocator)
+		runtime.delete(next_url, allocator)
 		return {}, Http_Error.Bad_Url
 	}
 	if redirect_downgrade_refused(current_url, next_url, allow_downgrade) {
-		delete(next_url, allocator)
+		runtime.delete(next_url, allocator)
 		return {}, Http_Error.Redirect_Downgrade
 	}
 	next_method, drop_body := redirect_method_body(resp.status, current_method)
@@ -145,7 +147,7 @@ plan_redirect_hop :: proc(current_url: string, resp: Response, current_method: M
 	}
 	next_headers, herr := redirect_headers(current_headers, drop_body, strip_auth, allocator)
 	if herr != nil {
-		delete(next_url, allocator)
+		runtime.delete(next_url, allocator)
 		return {}, herr
 	}
 	return Redirect_Hop{url = next_url, method = next_method, body = next_body, headers = next_headers, same_origin = same_origin}, nil
@@ -179,7 +181,7 @@ grow_body_buffer :: proc(buf: []u8, filled: int, limit: int, allocator: runtime.
 		copy(next, buf[:filled])
 	}
 	if buf != nil {
-		delete(buf, allocator)
+		runtime.delete(buf, allocator)
 	}
 	return next, nil
 }
@@ -200,19 +202,19 @@ read_body_exact_length :: proc(conn: ^Conn, total: u64, allocator: runtime.Alloc
 	for filled < len(body) {
 		count, done, berr := read_body(conn, body[filled:])
 		if berr != nil {
-			delete(body, allocator)
+			runtime.delete(body, allocator)
 			return nil, berr
 		}
 		filled += count
 		if done {
 			if filled < len(body) {
-				delete(body, allocator)
+				runtime.delete(body, allocator)
 				return nil, Http_Error.Unexpected_Eof
 			}
 			break
 		}
 		if count == 0 {
-			delete(body, allocator)
+			runtime.delete(body, allocator)
 			return nil, Http_Error.Unexpected_Eof
 		}
 	}
@@ -241,14 +243,14 @@ read_final_body :: proc(conn: ^Conn, resp: Response, cap_body: int, effective_de
 		if filled == len(buf) {
 			if len(buf) >= cap_body {
 				if buf != nil {
-					delete(buf, allocator)
+					runtime.delete(buf, allocator)
 				}
 				return nil, Http_Error.Body_Too_Large
 			}
 			next, gerr := grow_body_buffer(buf, filled, cap_body, allocator)
 			if gerr != nil {
 				if buf != nil {
-					delete(buf, allocator)
+					runtime.delete(buf, allocator)
 				}
 				return nil, gerr
 			}
@@ -257,7 +259,7 @@ read_final_body :: proc(conn: ^Conn, resp: Response, cap_body: int, effective_de
 		count, done, berr := read_body(conn, buf[filled:])
 		if berr != nil {
 			if buf != nil {
-				delete(buf, allocator)
+				runtime.delete(buf, allocator)
 			}
 			return nil, berr
 		}
@@ -269,26 +271,26 @@ read_final_body :: proc(conn: ^Conn, resp: Response, cap_body: int, effective_de
 		}
 		if count == 0 {
 			if buf != nil {
-				delete(buf, allocator)
+				runtime.delete(buf, allocator)
 			}
 			return nil, Http_Error.Unexpected_Eof
 		}
 	}
 	if filled == 0 {
 		if buf != nil {
-			delete(buf, allocator)
+			runtime.delete(buf, allocator)
 		}
 		return make([]u8, 0, allocator), nil
 	}
 	out, oerr := make([]u8, filled, allocator)
 	if oerr != nil {
 		if buf != nil {
-			delete(buf, allocator)
+			runtime.delete(buf, allocator)
 		}
 		return nil, oerr
 	}
 	copy(out, buf[:filled])
-	delete(buf, allocator)
+	runtime.delete(buf, allocator)
 	return out, nil
 }
 
@@ -308,7 +310,7 @@ hop_send_headers :: proc(headers: []Header, url: string, jar: ^Cookie_Jar, now_u
 	}
 	merged, merr := make([]Header, len(headers) + 1, allocator)
 	if merr != nil {
-		delete(value, allocator)
+		runtime.delete(value, allocator)
 		return nil, "", merr
 	}
 	copy(merged, headers)
@@ -345,7 +347,7 @@ initial_auth_headers :: proc(headers: []Header, url: string, creds: Basic_Creden
 	}
 	merged, merr := make([]Header, len(headers) + 1, allocator)
 	if merr != nil {
-		delete(auth_value, allocator)
+		runtime.delete(auth_value, allocator)
 		return nil, "", merr
 	}
 	copy(merged, headers)

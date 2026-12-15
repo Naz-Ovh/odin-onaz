@@ -196,9 +196,9 @@ sum_bytes_plain :: proc(data: []u8) -> u64 {
 test_body_next_streams_large_body :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pattern_server(t, LARGE_TEST_BYTES, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/large")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 
 	track: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&track, allocator)
@@ -253,8 +253,8 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 		testing.expect_value(t, checksum, pattern_sum(READ_TEST_BYTES))
 	}
 	result_destroy(&res1)
-	delete(url1, allocator)
-	delete(base1, allocator)
+	runtime.delete(url1, allocator)
+	runtime.delete(base1, allocator)
 	stop_pattern_server(t, server1, th1)
 
 	// body_copy to a byte-counting writer.
@@ -272,8 +272,8 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 		testing.expect(t, res2.body.err == nil, "body_copy err must be nil")
 	}
 	result_destroy(&res2)
-	delete(url2, allocator)
-	delete(base2, allocator)
+	runtime.delete(url2, allocator)
+	runtime.delete(base2, allocator)
 	stop_pattern_server(t, server2, th2)
 
 	// body_reader consumed by io.copy.
@@ -292,8 +292,8 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 		testing.expect(t, res3.body.err == nil, "body_reader err must be nil")
 	}
 	result_destroy(&res3)
-	delete(url3, allocator)
-	delete(base3, allocator)
+	runtime.delete(url3, allocator)
+	runtime.delete(base3, allocator)
 	stop_pattern_server(t, server3, th3)
 }
 
@@ -315,14 +315,14 @@ test_body_read_all_exact_and_chunked :: proc(t: ^testing.T) {
 			testing.expect_value(t, u64(len(data)), EXACT_TEST_BYTES)
 			testing.expect_value(t, sum_bytes_plain(data), pattern_sum(EXACT_TEST_BYTES))
 			testing.expect_value(t, track.total_allocation_count - before_allocations, i64(1))
-			delete(data, tracked)
+			runtime.delete(data, tracked)
 		}
 		result_destroy(&res1)
 	}
 	testing.expect_value(t, track.current_memory_allocated, i64(0))
 	mem.tracking_allocator_destroy(&track)
-	delete(url1, allocator)
-	delete(base1, allocator)
+	runtime.delete(url1, allocator)
+	runtime.delete(base1, allocator)
 	stop_pattern_server(t, server1, th1)
 
 	server2, base2, th2 := start_pattern_server(t, CHUNKED_TEST_BYTES, true)
@@ -334,12 +334,12 @@ test_body_read_all_exact_and_chunked :: proc(t: ^testing.T) {
 		if berr == nil {
 			testing.expect_value(t, u64(len(data)), CHUNKED_TEST_BYTES)
 			testing.expect_value(t, sum_bytes_plain(data), pattern_sum(CHUNKED_TEST_BYTES))
-			delete(data, allocator)
+			runtime.delete(data, allocator)
 		}
 		result_destroy(&res2)
 	}
-	delete(url2, allocator)
-	delete(base2, allocator)
+	runtime.delete(url2, allocator)
+	runtime.delete(base2, allocator)
 	stop_pattern_server(t, server2, th2)
 }
 
@@ -359,8 +359,8 @@ test_body_truncated_content_length_and_chunked_error :: proc(t: ^testing.T) {
 		testing.expect_value(t, res1.body.err, Error(Http_Error.Unexpected_Eof))
 	}
 	result_destroy(&res1)
-	delete(url1, allocator)
-	delete(base1, allocator)
+	runtime.delete(url1, allocator)
+	runtime.delete(base1, allocator)
 	stop_test_server(t, server1, th1)
 
 	// Truncated chunk data.
@@ -375,8 +375,8 @@ test_body_truncated_content_length_and_chunked_error :: proc(t: ^testing.T) {
 		testing.expect_value(t, res2.body.err, Error(Http_Error.Unexpected_Eof))
 	}
 	result_destroy(&res2)
-	delete(url2, allocator)
-	delete(base2, allocator)
+	runtime.delete(url2, allocator)
+	runtime.delete(base2, allocator)
 	stop_test_server(t, server2, th2)
 
 	// Missing final trailer terminator after the zero-size chunk.
@@ -391,8 +391,8 @@ test_body_truncated_content_length_and_chunked_error :: proc(t: ^testing.T) {
 		testing.expect_value(t, res3.body.err, Error(Http_Error.Unexpected_Eof))
 	}
 	result_destroy(&res3)
-	delete(url3, allocator)
-	delete(base3, allocator)
+	runtime.delete(url3, allocator)
+	runtime.delete(base3, allocator)
 	stop_test_server(t, server3, th3)
 }
 
@@ -400,16 +400,16 @@ test_body_truncated_content_length_and_chunked_error :: proc(t: ^testing.T) {
 test_body_gzip_streams_and_decodes :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	plain := plain_fixture(120_000, allocator)
-	defer delete(plain, allocator)
+	defer runtime.delete(plain, allocator)
 	compressed := make([dynamic]u8, 0, allocator)
-	defer delete(compressed)
+	defer runtime.delete(compressed)
 	testing.expect(t, deflate.compress_gzip(&compressed, plain) == nil, "gzip fixture compress failed")
 	response := encoded_response(t, "gzip", compressed[:], allocator)
-	defer delete(response, allocator)
+	defer runtime.delete(response, allocator)
 	server, base_url, th := start_pool_server(t, []string{response}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/gzip")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	res, rerr := request(.GET, url, nil, {}, allocator)
 	if !testing.expect(t, rerr == nil, "gzip request failed") {
 		result_destroy(&res)
@@ -428,9 +428,9 @@ test_body_gzip_streams_and_decodes :: proc(t: ^testing.T) {
 test_body_pool_reuse_after_full_read :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	server, base_url, th := start_pool_server(t, []string{OK_RESPONSE}, 1, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/full")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	opts := Options{pool = &pool}
@@ -440,7 +440,7 @@ test_body_pool_reuse_after_full_read :: proc(t: ^testing.T) {
 		data, berr := body_read_all(&res)
 		testing.expect(t, berr == nil, "full-read body_read_all failed")
 		testing.expect_value(t, string(data), "ok")
-		delete(data, allocator)
+		runtime.delete(data, allocator)
 		testing.expect_value(t, pool_idle_count(&pool), 1)
 		result_destroy(&res)
 		testing.expect_value(t, pool_idle_count(&pool), 1)
@@ -454,9 +454,9 @@ test_body_pool_reuse_after_destroy_small_leftover :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	responses := []string{OK_RESPONSE, OK_RESPONSE}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/small")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	opts := Options{pool = &pool}
@@ -470,7 +470,7 @@ test_body_pool_reuse_after_destroy_small_leftover :: proc(t: ^testing.T) {
 		data, berr := body_read_all(&res2)
 		testing.expect(t, berr == nil, "small-leftover second body failed")
 		testing.expect_value(t, string(data), "ok")
-		delete(data, allocator)
+		runtime.delete(data, allocator)
 		result_destroy(&res2)
 	}
 	accepts, served := pool_server_counts(server)
@@ -485,7 +485,7 @@ test_body_pool_closes_on_large_leftover_destroy :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	large_len := BODY_DRAIN_MAX + 8 * 1024
 	large_body := make([]u8, large_len, allocator)
-	defer delete(large_body, allocator)
+	defer runtime.delete(large_body, allocator)
 	for i in 0 ..< large_len {
 		large_body[i] = 'x'
 	}
@@ -498,9 +498,9 @@ test_body_pool_closes_on_large_leftover_destroy :: proc(t: ^testing.T) {
 	large_response := strings.to_string(builder)
 	responses := []string{large_response, OK_RESPONSE}
 	server, base_url, th := start_pool_server(t, responses, 2, false)
-	defer delete(base_url, allocator)
+	defer runtime.delete(base_url, allocator)
 	url := make_url(t, base_url, "/large-destroy")
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	pool: Pool
 	init_pool(&pool, {}, allocator)
 	opts := Options{pool = &pool}
@@ -517,7 +517,7 @@ test_body_pool_closes_on_large_leftover_destroy :: proc(t: ^testing.T) {
 		data, berr := body_read_all(&res2)
 		testing.expect(t, berr == nil, "large-leftover second body failed")
 		testing.expect_value(t, string(data), "ok")
-		delete(data, allocator)
+		runtime.delete(data, allocator)
 		result_destroy(&res2)
 	}
 	accepts, served := pool_server_counts(server)

@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:crypto/tls"
 import "core:sync"
 import "core:testing"
@@ -16,7 +17,7 @@ test_set_timeout_on_tls_typed_conn :: proc(t: ^testing.T) {
 	// was TLS-typed is the one the reads then obey.
 	responses := []string{"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc"}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	server.stall_after = true
 	conn: Conn
 	defer close(&conn)
@@ -27,13 +28,13 @@ test_set_timeout_on_tls_typed_conn :: proc(t: ^testing.T) {
 	testing.expect(t, set_timeouts(&conn, 150 * time.Millisecond, 150 * time.Millisecond) == nil, "set_timeouts on TLS12-typed conn failed")
 	conn.sock = nil
 	url_a := make_url(t, base_url, "/stall")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	resp, rerr := read_head(&conn)
 	testing.expect(t, rerr == nil, "read_head failed")
 	defer free_response(resp)
 	buf := make([]u8, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	berr: Error
 	for _ in 0 ..< 8 {
 		_, _, berr = read_body(&conn, buf)
@@ -50,20 +51,20 @@ test_set_timeout_on_tls_typed_conn :: proc(t: ^testing.T) {
 test_dial_with_options_read_timeout :: proc(t: ^testing.T) {
 	responses := []string{"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc"}
 	server, base_url, th := start_test_server(t, responses)
-	defer delete(base_url)
+	defer runtime.delete(base_url)
 	server.stall_after = true
 	conn: Conn
 	defer close(&conn)
 	options := Dial_Options{connect_timeout = 5 * time.Second, read_timeout = 150 * time.Millisecond, write_timeout = 150 * time.Millisecond}
 	testing.expect(t, dial_with_options(&conn, base_url, options) == nil, "dial_with_options failed")
 	url_a := make_url(t, base_url, "/stall")
-	defer delete(url_a)
+	defer runtime.delete(url_a)
 	testing.expect(t, send(&conn, Request{method = .GET, url = url_a}) == nil, "send failed")
 	resp, rerr := read_head(&conn)
 	testing.expect(t, rerr == nil, "read_head failed")
 	defer free_response(resp)
 	buf := make([]u8, 64, context.allocator)
-	defer delete(buf)
+	defer runtime.delete(buf)
 	berr: Error
 	started := time.tick_now()
 	for _ in 0 ..< 8 {
@@ -85,7 +86,7 @@ test_per_connection_tls_root_store :: proc(t: ^testing.T) {
 	// (OS roots), so this dial can only succeed through the
 	// per-connection store handed to dial_with_options.
 	srv, store, url, th := start_fb_server_ex(t, "localhost", true, 2, false)
-	defer delete(url)
+	defer runtime.delete(url)
 	conn: Conn
 	defer close(&conn)
 	derr := dial_with_options(&conn, url, Dial_Options{tls_root_store = store})

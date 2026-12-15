@@ -6,6 +6,19 @@ is_forbidden_request_header :: proc "contextless" (name: string) -> bool {
 	return eq_ignore_case(name, "Host") || eq_ignore_case(name, "Content-Length") || eq_ignore_case(name, "Range")
 }
 
+// method_sends_content_length reports whether an empty request body still
+// emits Content-Length: 0: methods whose semantics expect content (RFC 9110
+// 8.6; Go's net/http does the same for POST/PUT/PATCH). DELETE does not.
+method_sends_content_length :: proc "contextless" (method: Method) -> bool {
+	switch method {
+	case .POST, .PUT, .PATCH, .QUERY:
+		return true
+	case .GET, .HEAD, .DELETE, .OPTIONS, .TRACE, .CONNECT:
+		return false
+	}
+	return false
+}
+
 header_field_valid :: proc "contextless" (header: Header) -> bool {
 	if len(header.name) == 0 {
 		return false
@@ -98,7 +111,7 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 		strings.write_string(&b, "\r\n")
 	}
 	strings.write_string(&b, "Connection: Keep-Alive\r\n")
-	if req.body != nil {
+	if req.body != nil || method_sends_content_length(req.method) {
 		strings.write_string(&b, "Content-Length: ")
 		write_u64_to_builder(&b, u64(len(req.body)))
 		strings.write_string(&b, "\r\n")

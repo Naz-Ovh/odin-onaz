@@ -1,5 +1,6 @@
 package http
 
+import "base:runtime"
 import "core:crypto"
 import "core:crypto/ecdh"
 import "core:crypto/hash"
@@ -110,7 +111,7 @@ fb_resume_flight12 :: proc(
 	if merr != nil {
 		return false
 	}
-	defer delete(sh_body)
+	defer runtime.delete(sh_body)
 	fb_put16d(&sh_body, 0x0303)
 	append(&sh_body, ..server_random[:])
 	append(&sh_body, 32)
@@ -121,7 +122,7 @@ fb_resume_flight12 :: proc(
 	if eerr != nil {
 		return false
 	}
-	defer delete(ext)
+	defer runtime.delete(ext)
 	append(&ext, 0, 23, 0, 0)
 	append(&ext, 0, 16, 0, 11, 0, 9, 8)
 	append(&ext, ..transmute([]byte)string("http/1.1"))
@@ -131,7 +132,7 @@ fb_resume_flight12 :: proc(
 	if merr2 != nil {
 		return false
 	}
-	defer delete(sh_msg)
+	defer runtime.delete(sh_msg)
 	append(&sh_msg, byte(2))
 	fb_put24(&sh_msg, len(sh_body))
 	append(&sh_msg, ..sh_body[:])
@@ -221,7 +222,7 @@ fb_pool_roundtrip :: proc(t: ^testing.T, pool: ^Pool, url: string) -> ^Conn {
 	testing.expect_value(t, int(resp.status), 200)
 	buf, berr := make([]byte, 64)
 	testing.expect(t, berr == nil, "fb pool buf failed")
-	defer delete(buf)
+	defer runtime.delete(buf)
 	n, done, body_err := read_body(conn, buf)
 	testing.expect(t, body_err == nil, "fb pool read_body failed")
 	testing.expect(t, done, "fb pool body not done")
@@ -234,7 +235,7 @@ fb_pool_roundtrip :: proc(t: ^testing.T, pool: ^Pool, url: string) -> ^Conn {
 test_pool_tls12_session_resume :: proc(t: ^testing.T) {
 	allocator := context.allocator
 	srv, store, url, th := start_fb_server(t, "localhost", true, 3)
-	defer delete(url, allocator)
+	defer runtime.delete(url, allocator)
 	srv.resume_mode = true
 	pool: Pool
 	init_pool(&pool, {}, allocator)

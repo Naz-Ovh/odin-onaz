@@ -118,14 +118,14 @@ pool_close :: proc(pool: ^Pool) {
 	for entry in entries {
 		free_pool_conn(entry.conn)
 		if len(entry.origin) > 0 {
-			delete(entry.origin, allocator)
+			runtime.delete(entry.origin, allocator)
 		}
 		if len(entry.identity) > 0 {
-			delete(entry.identity, allocator)
+			runtime.delete(entry.identity, allocator)
 		}
 	}
 	if entries != nil {
-		delete(entries)
+		runtime.delete(entries)
 	}
 	tls12.session_cache_destroy(&pool.tls12_sessions)
 }
@@ -259,8 +259,8 @@ pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 			entry := pool.entries[i]
 			if pool_entry_expired(entry, now, idle_timeout) {
 				append(&dead, entry.conn)
-				delete(entry.origin, pool_alloc)
-				delete(entry.identity, pool_alloc)
+				runtime.delete(entry.origin, pool_alloc)
+				runtime.delete(entry.identity, pool_alloc)
 				unordered_remove(&pool.entries, i)
 				continue
 			}
@@ -281,23 +281,23 @@ pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 			free_pool_conn(stale)
 		}
 		if have_found {
-			delete(found.origin, pool_alloc)
+			runtime.delete(found.origin, pool_alloc)
 			if pool_conn_alive(found.conn) {
 				// The conn takes ownership of a copy of the
 				// identity under its own allocator.
 				identity_owned, cerr := strings.clone(found.identity, found.conn.allocator)
-				delete(found.identity, pool_alloc)
+				runtime.delete(found.identity, pool_alloc)
 				if cerr != nil {
 					free_pool_conn(found.conn)
 					return nil, false, cerr
 				}
 				if len(found.conn.pool_identity) > 0 {
-					delete(found.conn.pool_identity, found.conn.allocator)
+					runtime.delete(found.conn.pool_identity, found.conn.allocator)
 				}
 				found.conn.pool_identity = identity_owned
 				return found.conn, true, nil
 			}
-			delete(found.identity, pool_alloc)
+			runtime.delete(found.identity, pool_alloc)
 			free_pool_conn(found.conn)
 			continue
 		}
@@ -369,7 +369,7 @@ pool_checkin :: proc(pool: ^Pool, conn: ^Conn) {
 		}
 		identity_owned, ierr := strings.clone(conn.pool_identity, pool_alloc)
 		if ierr != nil {
-			delete(origin_owned, pool_alloc)
+			runtime.delete(origin_owned, pool_alloc)
 			free_pool_conn(conn)
 			return
 		}
@@ -407,8 +407,8 @@ pool_checkin_entry :: proc(pool: ^Pool, conn: ^Conn, origin_str: string, identit
 			entry := pool.entries[i]
 			if pool_entry_expired(entry, now, idle_timeout) {
 				append(&dead, entry.conn)
-				delete(entry.origin, pool_alloc)
-				delete(entry.identity, pool_alloc)
+				runtime.delete(entry.origin, pool_alloc)
+				runtime.delete(entry.identity, pool_alloc)
 				unordered_remove(&pool.entries, i)
 				continue
 			}
@@ -431,8 +431,8 @@ pool_checkin_entry :: proc(pool: ^Pool, conn: ^Conn, origin_str: string, identit
 		free_pool_conn(stale)
 	}
 	if !store {
-		delete(origin_str, pool_alloc)
-		delete(identity_str, pool_alloc)
+		runtime.delete(origin_str, pool_alloc)
+		runtime.delete(identity_str, pool_alloc)
 		free_pool_conn(conn)
 	}
 }
@@ -521,13 +521,13 @@ pool_request :: proc(pool: ^Pool, req: Request, options: Pool_Request_Options, a
 	}
 	defer {
 		if len(added_auth) > 0 {
-			delete(added_auth, allocator)
+			runtime.delete(added_auth, allocator)
 		}
 		if len(added_cookie) > 0 {
-			delete(added_cookie, allocator)
+			runtime.delete(added_cookie, allocator)
 		}
 		if len(added_auth) > 0 || len(added_cookie) > 0 {
-			delete(send_headers, allocator)
+			runtime.delete(send_headers, allocator)
 		}
 	}
 	effective_decode := req.decode_content_encoding

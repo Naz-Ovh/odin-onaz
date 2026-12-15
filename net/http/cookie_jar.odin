@@ -500,20 +500,20 @@ cookie_jar_load_line :: proc(jar: ^Cookie_Jar, line: string, allocator: runtime.
 	}
 	value, err2 := unescape_cookie_field(fields[1], allocator)
 	if err2 != nil {
-		delete(name, allocator)
+		runtime.delete(name, allocator)
 		return err2
 	}
 	domain, err3 := unescape_cookie_field(fields[2], allocator)
 	if err3 != nil {
-		delete(name, allocator)
-		delete(value, allocator)
+		runtime.delete(name, allocator)
+		runtime.delete(value, allocator)
 		return err3
 	}
 	path, err4 := unescape_cookie_field(fields[3], allocator)
 	if err4 != nil {
-		delete(name, allocator)
-		delete(value, allocator)
-		delete(domain, allocator)
+		runtime.delete(name, allocator)
+		runtime.delete(value, allocator)
+		runtime.delete(domain, allocator)
 		return err4
 	}
 	flags := fields[5]
