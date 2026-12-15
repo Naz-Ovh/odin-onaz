@@ -164,43 +164,38 @@ Timer_Purpose :: enum {
 	Close,
 }
 
-// Conn is one async WebSocket connection (either role). It is owned
-// by the loop callbacks: allocated on accept/connect, freed when the
-// loop closes the socket. Handlers receive it during calls only.
-// Do not copy or retain it past the handler call.
-Conn :: struct {
-	loop_ptr:    ^loop.Loop,
-	sock:        loop.Socket,
-	server:      ^Server,
-	allocator:   runtime.Allocator,
-	role:        wc.Role,
-	handlers:    Handlers,
-	codec:       wc.Codec,
-	codec_ready: bool,
-	deflate_on:  bool,
-	client_deflate: bool,
-	state:       Conn_State,
-
-	// Tuning copied from the options at creation.
-	bp_limit:           int, // 0 = unlimited (no drop check)
-	close_on_bp:        bool,
-	idle_secs:          int,
-	ping_on_idle:       bool,
-	close_timeout_secs: int,
-	handshake_max:      int,
+// Conn_Ext holds the larger, mostly optional per-connection state:
+// the codec, client handshake state, send/overflow/batch buffers,
+// pub/sub subscriptions and queues, and the client copy of handlers.
+// A server connection frees this extension once its handshake finishes
+// if nothing in it is still live (no deflate, subprotocol, on_open
+// sends/subscriptions or leftover frames), so idle server connections
+// keep only the small Conn core. Every field is zero-valid and lazily
+// allocated through ensure_ext.
+Conn_Ext :: struct {
+	allocator:          runtime.Allocator,
 	max_payload:        int,
+	handshake_max:      int,
+	close_timeout_secs: int,
+	handlers:          Handlers,
+	codec:             wc.Codec,
+	codec_initialized: bool,
+	client_deflate:    bool,
+	frag_send_active:  bool,
+	frag_text:         bool,
+	send_utf8:         wc.UTF8_State,
 
 	// Client-only owned handshake state.
-	client_ctx:   loop.Context,
-	host:         string,
-	path:         string,
-	hs_key_buf:   [24]u8,
-	hs_key_len:   int,
-	hs_key:       string,
-	offer:        wc.Permessage_Deflate,
-	offered_sp:   []string,
-	offered_hdr:  []Header,
-	selected_sp:  string,
+	client_ctx:  loop.Context,
+	host:        string,
+	path:        string,
+	hs_key_buf:  [24]u8,
+	hs_key_len:  int,
+	hs_key:      string,
+	offer:       wc.Permessage_Deflate,
+	offered_sp:  []string,
+	offered_hdr: []Header,
+	selected_sp: string,
 
 	// Handshake receive buffer (bounded by handshake_max).
 	hs_buf: []u8,
@@ -209,8 +204,47 @@ Conn :: struct {
 	// the reusable encode scratch (owned with allocator).
 	pending:       []u8,
 	pending_start: int,
-	enc_scratch:   []u8,
+	// Upper bound on buffered_amount derived from bytes handed to
+	// raw_write since the last exact queued_bytes query; lets the
+	// per-message backpressure check skip socket lookups while below
+	// the limit.
+	write_hint: int,
+	enc_scratch: []u8,
+	// Per-receive-chunk output batch: while batch_active, raw_write
+	// appends encoded bytes here and process_feed flushes them in one
+	// loop write at the end of the chunk (or at the size threshold).
+	send_batch:       []u8,
+	send_batch_len:   int,
+	batch_active:     bool,
+	batch_wrote_loop: bool,
+	// pub_queue is allocated with len == capacity; pub_queue_len is
+	// the number of live entries. Entries hold shared frames owned by
+	// Server.pending_frames, never freed per connection.
 	pub_queue:     []Pending_Publish,
+	pub_queue_len: int,
+
+	subs: []string,
+}
+
+// Conn is one async WebSocket connection (either role). It is owned
+// by the loop callbacks: allocated on accept/connect, freed when the
+// loop closes the socket. Handlers receive it during calls only.
+// Do not copy or retain it past the handler call.
+Conn :: struct {
+	loop_ptr:    ^loop.Loop,
+	sock:        loop.Socket,
+	server:      ^Server,
+	role:        wc.Role,
+	ext:         ^Conn_Ext,
+	codec_ready: bool,
+	deflate_on:  bool,
+	state:       Conn_State,
+
+	// Tuning copied from the options at creation.
+	bp_limit:           int, // 0 = unlimited (no drop check)
+	close_on_bp:        bool,
+	idle_secs:          int,
+	ping_on_idle:       bool,
 
 	cleaned:       bool,
 	dead:          bool,
@@ -218,11 +252,7 @@ Conn :: struct {
 	close_received: bool,
 	notified:      bool,
 	ping_pending:  bool,
-	frag_send_active: bool,
-	frag_text: bool,
-	send_utf8:     wc.UTF8_State,
 	timer_purpose: Timer_Purpose,
-	subs:          []string,
 }
 
 // Topic is one flat pub/sub topic: an owned name plus its current
@@ -240,20 +270,31 @@ Pending_Publish :: struct {
 	data: []u8,
 }
 
+// Pending_Frame is one owned encoded frame shared by every queued
+// subscriber delivery of that publication.
+Pending_Frame :: struct {
+	frame: []u8,
+}
+
 // Server owns one listener, its connections and the pub/sub store.
 // Create it with listen (high level) or server_init (low level),
 // release it with server_destroy before destroying the loop.
 Server :: struct {
-	loop_ptr:      ^loop.Loop,
-	allocator:     runtime.Allocator,
-	opts:          Server_Options,
-	listener:      loop.Socket,
-	conn_ctx:      loop.Context,
-	clients:       []^Conn,
-	topics:        []Topic,
-	pub_dirty:     []^Conn,
-	hub:           ^Loop_Hub,
-	destroyed:     bool,
+	loop_ptr:           ^loop.Loop,
+	allocator:          runtime.Allocator,
+	opts:               Server_Options,
+	listener:           loop.Socket,
+	conn_ctx:           loop.Context,
+	clients:            []^Conn,
+	topics:             []Topic,
+	// pub_dirty and pending_frames are allocated with len == capacity;
+	// their _len fields are the live counts of the current batch.
+	pub_dirty:          []^Conn,
+	pub_dirty_len:      int,
+	pending_frames:     []Pending_Frame,
+	pending_frames_len: int,
+	hub:                ^Loop_Hub,
+	destroyed:          bool,
 }
 
 map_loop_error :: proc(err: loop.Error) -> Error {

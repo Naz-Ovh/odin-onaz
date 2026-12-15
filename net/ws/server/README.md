@@ -43,8 +43,10 @@ High level (one call does the common job):
 - `subscribe(c, topic)` / `unsubscribe(c, topic)` and
   `publish(c, topic, msg)`, `publish_binary`, `server_publish`,
   `server_publish_binary` — flat pub/sub; deliveries are batched
-  and sent from the loop post hook, message copied per subscriber.
-  Each subscriber's backlog is sent as one corked batch per drain.
+  and sent from the loop post hook. Each publication encodes its frame
+  once into a shared buffer and every subscriber queue holds a
+  reference, so fan-out builds the frame once and writes it per
+  subscriber as one corked batch per drain.
 - `server_destroy(srv)` — close listener and connections, restore
   the loop post hook/user_data, free everything. Call before
   `loop_destroy`.
@@ -131,12 +133,24 @@ Message data for whole unfragmented frames slices the loop receive
 buffer (unmasked in place, zero-copy); fragmented/compressed
 messages slice codec-owned assembly storage. Copy to retain.
 
+Writes produced while one received chunk is processed (echo replies,
+pongs, close replies) are accumulated in a per-connection send batch
+and handed to the loop once at the chunk boundary (or at a 16 KiB
+threshold), with large payloads scattered from the receive buffer
+without copying the payload. A server connection's larger optional
+state (codec, handshake/client buffers, send buffers, subscriptions)
+lives in `Conn_Ext` and is released after the handshake when nothing
+in it is live, so idle plain server connections keep only the small
+`Conn` core and allocate the extension and codec lazily on the next
+data or send.
+
 ## Files
 
 - `types.odin` — options, handlers, Conn/Server/Topic types, error mapping.
 - `conn.odin` — shared loop hooks, feed processing, timers, cleanup.
 - `send.odin` — encoding, overflow buffering, send/end API.
-- `server.odin` — listener, upgrade handshake, upgrade_socket, pub/sub.
+- `server.odin` — listener, upgrade handshake, upgrade_socket.
+- `pubsub.odin` — flat topics, shared-frame publish queueing, post-hook drain.
 - `client.odin` — async connect/connect_url, client handshake.
 - `hub.odin` — per-loop post-hook hub and connection reaping.
 - `server_test.odin`, `blocking_test.odin` — loopback tests incl.

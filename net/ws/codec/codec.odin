@@ -124,16 +124,11 @@ feed_header_phase :: proc(c: ^Codec, data: []u8) -> (taken: int) {
 	return taken
 }
 
-// parse_and_validate decodes the accumulated header and applies codec
-// policy: masking by role, RSV1 only for negotiated deflate on a data
-// start frame, fragment ordering, and size caps. On success c.hdr holds
-// the header.
+// validate_header_policy applies codec policy to a decoded header:
+// masking by role, RSV1 only for negotiated deflate on a data start
+// frame, fragment ordering, and size caps.
 @(require_results)
-parse_and_validate :: proc(c: ^Codec) -> Error {
-	hdr, _, err := frame_header_decode(c.hdr_buf[:c.hdr_need])
-	if err != .None {
-		return err
-	}
+validate_header_policy :: proc(c: ^Codec, hdr: Frame_Header) -> Error {
 	if c.role == .Server && !hdr.masked {
 		return .Protocol
 	}
@@ -168,13 +163,27 @@ parse_and_validate :: proc(c: ^Codec) -> Error {
 		compressed_msg = hdr.rsv1
 	}
 	if hdr.opcode == .Text || hdr.opcode == .Binary || hdr.opcode == .Continuation {
+		limit := u64(c.max_message)
 		if compressed_msg {
-			if cur + hdr.payload_len > u64(c.max_message) + COMPRESSED_SLACK {
-				return .Too_Large
-			}
-		} else if cur + hdr.payload_len > u64(c.max_message) {
+			limit += COMPRESSED_SLACK
+		}
+		if cur > limit || hdr.payload_len > limit - cur {
 			return .Too_Large
 		}
+	}
+	return .None
+}
+
+// parse_and_validate decodes the accumulated header and applies codec
+// policy. On success c.hdr holds the header.
+@(require_results)
+parse_and_validate :: proc(c: ^Codec) -> Error {
+	hdr, _, err := frame_header_decode(c.hdr_buf[:c.hdr_need])
+	if err != .None {
+		return err
+	}
+	if perr := validate_header_policy(c, hdr); perr != .None {
+		return perr
 	}
 	c.hdr = hdr
 	return .None
@@ -224,10 +233,11 @@ copy_payload :: proc(c: ^Codec, data: []u8) -> (taken: int, complete: bool, err:
 	return take, c.payload_left == 0, .None
 }
 
-// complete_control builds the event for a control payload in payload
+// control_event builds the event for one control frame payload
 // (zero-copy slice or the control buffer).
-complete_control :: proc(c: ^Codec, payload: []u8) -> (Event, Error) {
-	switch c.hdr.opcode {
+@(require_results)
+control_event :: proc(opcode: Opcode, payload: []u8) -> (Event, Error) {
+	switch opcode {
 	case .Ping:
 		return Ping{data = payload}, .None
 	case .Pong:
@@ -252,6 +262,12 @@ complete_control :: proc(c: ^Codec, payload: []u8) -> (Event, Error) {
 		return nil, .Protocol
 	}
 	return nil, .Protocol
+}
+
+// complete_control builds the event for a control payload assembled in
+// c.ctrl_buf.
+complete_control :: proc(c: ^Codec, payload: []u8) -> (Event, Error) {
+	return control_event(c.hdr.opcode, payload)
 }
 
 // complete_message finishes a data message whose (possibly compressed)
@@ -303,6 +319,77 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 		return 0, nil, .Invalid_Argument
 	}
 	data := data_in
+	// Direct fast path: with no split header pending, decode the header
+	// straight from the receive buffer (no header copy, no second parse)
+	// for whole unmasked-in-place data frames and control frames. Split,
+	// fragmented, compressed and partial frames fall through to the
+	// general state machine below.
+	if c.state == .Header && c.hdr_have == 0 && len(data) >= 2 {
+		// Ultra-fast common case: server reading a whole masked,
+		// unfragmented, uncompressed data frame with a 2- or 4-byte
+		// length header already in the receive buffer. Decode the few
+		// header bytes directly, unmask the payload in place and return
+		// the zero-copy Message without building a header struct. Every
+		// other shape falls through to the general decoder below.
+		if c.role == .Server && !c.frag_active {
+			b0 := data[0]
+			b1 := data[1]
+			op := b0 & 0x0f
+			if (b0 & 0xf0) == 0x80 && (b1 & 0x80) != 0 && (op == 1 || op == 2) {
+				kind := Message_Kind.Text if op == 1 else Message_Kind.Binary
+				len7 := int(b1 & 0x7f)
+				if len7 <= 125 {
+					if len(data) >= 6 + len7 && len7 <= c.max_message {
+						payload := data[6:6 + len7]
+						if len7 > 0 {
+							mask_apply(payload, [4]u8{data[2], data[3], data[4], data[5]}, 0)
+						}
+						if kind == .Text && !utf8_validate(payload) {
+							return 6 + len7, nil, .UTF8
+						}
+						return 6 + len7, Message{kind = kind, data = payload}, .None
+					}
+				} else if len7 == 126 && len(data) >= 4 {
+					plen := (int(data[2]) << 8) | int(data[3])
+					if plen >= 126 && plen <= c.max_message && len(data) >= 8 + plen {
+						payload := data[8:8 + plen]
+						mask_apply(payload, [4]u8{data[4], data[5], data[6], data[7]}, 0)
+						if kind == .Text && !utf8_validate(payload) {
+							return 8 + plen, nil, .UTF8
+						}
+						return 8 + plen, Message{kind = kind, data = payload}, .None
+					}
+				}
+			}
+		}
+		hdr, hlen, herr := frame_header_decode(data)
+		if herr == .None {
+			if perr := validate_header_policy(c, hdr); perr != .None {
+				return hlen, nil, perr
+			}
+			plen := int(hdr.payload_len)
+			is_data := hdr.opcode == .Text || hdr.opcode == .Binary
+			if is_data && hdr.fin && !hdr.rsv1 && !c.frag_active && len(data) >= hlen + plen {
+				payload := data[hlen:hlen + plen]
+				if hdr.masked && plen > 0 {
+					mask_apply(payload, hdr.mask_key, 0)
+				}
+				kind := Message_Kind.Text if hdr.opcode == .Text else Message_Kind.Binary
+				if kind == .Text && !utf8_validate(payload) {
+					return hlen + plen, nil, .UTF8
+				}
+				return hlen + plen, Message{kind = kind, data = payload}, .None
+			}
+			if opcode_is_control(hdr.opcode) && len(data) >= hlen + plen {
+				payload := data[hlen:hlen + plen]
+				if hdr.masked && plen > 0 {
+					mask_apply(payload, hdr.mask_key, 0)
+				}
+				cev, cerr := control_event(hdr.opcode, payload)
+				return hlen + plen, cev, cerr
+			}
+		}
+	}
 	if c.state == .Payload {
 		taken, complete, cerr := copy_payload(c, data)
 		consumed += taken

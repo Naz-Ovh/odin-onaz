@@ -35,20 +35,25 @@ fail_client :: proc(c: ^Conn, code: u16) {
 // client_write_handshake sends the upgrade request at transport
 // open. Runs from the loop on_open hook.
 client_write_handshake :: proc(c: ^Conn) {
-	a := c.allocator
+	a := conn_allocator(c)
+	if c.ext == nil {
+		fail_client(c, 1011)
+		return
+	}
+	e := c.ext
 	nonce: [16]u8
 	crypto.rand_bytes(nonce[:])
-	encoded, berr := base64.encode_into_buf(c.hs_key_buf[:], nonce[:])
+	encoded, berr := base64.encode_into_buf(e.hs_key_buf[:], nonce[:])
 	if berr != nil {
 		fail_client(c, 1011)
 		return
 	}
-	c.hs_key_len = len(encoded)
-	c.hs_key = transmute(string)c.hs_key_buf[:c.hs_key_len]
+	e.hs_key_len = len(encoded)
+	e.hs_key = transmute(string)e.hs_key_buf[:e.hs_key_len]
 	extensions: []u8
 	ext_owned: string
-	if c.client_deflate {
-		formatted, ferr := wc.deflate_params_format(c.offer, a)
+	if e.client_deflate {
+		formatted, ferr := wc.deflate_params_format(e.offer, a)
 		if ferr != .None {
 			fail_client(c, 1011)
 			return
@@ -57,22 +62,22 @@ client_write_handshake :: proc(c: ^Conn) {
 		extensions = transmute([]u8)formatted
 	}
 	defer free_string(ext_owned, a)
-	converted, aerr := make([]wc.Header, len(c.offered_hdr), a)
+	converted, aerr := make([]wc.Header, len(e.offered_hdr), a)
 	if aerr != nil {
 		fail_client(c, 1011)
 		return
 	}
 	defer delete(converted, a)
-	for h, i in c.offered_hdr {
+	for h, i in e.offered_hdr {
 		converted[i] = wc.Header{name = transmute([]u8)h.name, value = transmute([]u8)h.value}
 	}
 	b := strings.builder_make(a)
 	defer strings.builder_destroy(&b)
 	creq := wc.Client_Request{
-		host = c.host,
-		path = c.path,
-		key = c.hs_key,
-		subprotocols = c.offered_sp,
+		host = e.host,
+		path = e.path,
+		key = e.hs_key,
+		subprotocols = e.offered_sp,
 		extensions = extensions,
 		headers = converted,
 	}
@@ -89,11 +94,15 @@ client_write_handshake :: proc(c: ^Conn) {
 // try_client_handshake parses c.hs_buf for the 101 response and, on
 // success, opens the connection and feeds any leftover frame bytes.
 try_client_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
+	if c.ext == nil {
+		return .Buffer_Too_Small
+	}
+	e := c.ext
 	hdrs: [32]hp.Header
 	line: hp.Response_Line
-	consumed, status := hp.parse_response(c.hs_buf, &line, hdrs[:], prev_len, c.handshake_max)
+	consumed, status := hp.parse_response(e.hs_buf, &line, hdrs[:], prev_len, conn_handshake_max(c))
 	if status == .Incomplete {
-		if len(c.hs_buf) > c.handshake_max {
+		if len(e.hs_buf) > conn_handshake_max(c) {
 			fail_client(c, 1002)
 			return .Handshake
 		}
@@ -112,7 +121,7 @@ try_client_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
 	for i in 0 ..< count {
 		converted[i] = wc.Header{name = transmute([]u8)hdrs[i].name, value = transmute([]u8)hdrs[i].value}
 	}
-	cres, verr := wc.client_response_validate(converted[:count], c.hs_key)
+	cres, verr := wc.client_response_validate(converted[:count], e.hs_key)
 	if verr != .None {
 		fail_client(c, 1002)
 		return .Handshake
@@ -120,7 +129,7 @@ try_client_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
 	negotiated := false
 	params: wc.Permessage_Deflate
 	if cres.has_extensions {
-		if !c.client_deflate {
+		if !e.client_deflate {
 			fail_client(c, 1002)
 			return .Handshake
 		}
@@ -129,31 +138,33 @@ try_client_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
 			fail_client(c, 1002)
 			return .Handshake
 		}
-		if cerr := wc.deflate_response_check(c.offer, resp_params); cerr != .None {
+		if cerr := wc.deflate_response_check(e.offer, resp_params); cerr != .None {
 			fail_client(c, 1002)
 			return .Handshake
 		}
 		negotiated = true
 		params = resp_params
 	}
-	copts := wc.Options{max_message = c.max_payload, permessage_deflate = negotiated, deflate = params}
-	if cerr := wc.codec_init(&c.codec, .Client, copts, c.allocator); cerr != .None {
+	copts := wc.Options{max_message = e.max_payload, permessage_deflate = negotiated, deflate = params}
+	if cerr := wc.codec_init(&e.codec, .Client, copts, conn_allocator(c)); cerr != .None {
 		fail_client(c, 1002)
 		return .Handshake
 	}
+	e.codec_initialized = true
 	if cres.has_subprotocol {
-		if cloned, ok := clone_string(transmute(string)cres.subprotocol, c.allocator); ok {
-			c.selected_sp = cloned
+		if cloned, ok := clone_string(transmute(string)cres.subprotocol, conn_allocator(c)); ok {
+			e.selected_sp = cloned
 		}
 	}
 	c.codec_ready = true
 	c.deflate_on = negotiated
 	c.state = .Open
-	leftover := c.hs_buf[consumed:]
-	c.hs_buf = c.hs_buf[:0]
+	leftover := e.hs_buf[consumed:]
+	e.hs_buf = e.hs_buf[:0]
 	arm_idle(c)
-	if c.handlers.on_open != nil {
-		c.handlers.on_open(c.handlers.user_data, c)
+	h := conn_handlers(c)
+	if h.on_open != nil {
+		h.on_open(h.user_data, c)
 	}
 	if c.cleaned {
 		return .Closed
@@ -206,31 +217,38 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 	}
 	c^ = Conn{
 		loop_ptr = l,
-		allocator = allocator,
 		role = .Client,
-		handlers = norm.handlers,
 		state = .Handshake,
 		bp_limit = norm.max_backpressure,
 		close_on_bp = norm.close_on_backpressure_limit,
 		idle_secs = norm.idle_timeout_secs,
 		ping_on_idle = norm.ping_on_idle,
-		close_timeout_secs = norm.close_timeout_secs,
-		handshake_max = norm.handshake_max_bytes,
-		max_payload = norm.max_payload,
-		client_deflate = norm.permessage_deflate,
 	}
+	e, eaerr := new(Conn_Ext, allocator)
+	if eaerr != nil || e == nil {
+		free(c, allocator)
+		return nil, .Out_Of_Memory
+	}
+	e^ = Conn_Ext{}
+	e.allocator = allocator
+	e.max_payload = norm.max_payload
+	e.handshake_max = norm.handshake_max_bytes
+	e.close_timeout_secs = norm.close_timeout_secs
+	c.ext = e
+	e.handlers = norm.handlers
+	e.client_deflate = norm.permessage_deflate
 	if norm.permessage_deflate {
-		c.offer = wc.Permessage_Deflate{server_no_context_takeover = true, client_no_context_takeover = true}
+		e.offer = wc.Permessage_Deflate{server_no_context_takeover = true, client_no_context_takeover = true}
 	}
 	clone_ok := true
 	if cloned, cok := clone_string(host, allocator); cok {
-		c.host = cloned
+		e.host = cloned
 	} else {
 		clone_ok = false
 	}
 	if clone_ok {
 		if cloned, cok := clone_string(path, allocator); cok {
-			c.path = cloned
+			e.path = cloned
 		} else {
 			clone_ok = false
 		}
@@ -240,10 +258,10 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 		if serr != nil {
 			clone_ok = false
 		} else {
-			c.offered_sp = sp
+			e.offered_sp = sp
 			for s, i in norm.subprotocols {
 				if cloned, cok := clone_string(s, allocator); cok {
-					c.offered_sp[i] = cloned
+					e.offered_sp[i] = cloned
 				} else {
 					clone_ok = false
 					break
@@ -256,7 +274,7 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 		if herr != nil {
 			clone_ok = false
 		} else {
-			c.offered_hdr = hdrs
+			e.offered_hdr = hdrs
 			for h, i in norm.headers {
 				nm, nok := clone_string(h.name, allocator)
 				val, vok := clone_string(h.value, allocator)
@@ -266,7 +284,7 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 					clone_ok = false
 					break
 				}
-				c.offered_hdr[i] = Header{name = nm, value = val}
+				e.offered_hdr[i] = Header{name = nm, value = val}
 			}
 		}
 	}
@@ -274,7 +292,7 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 		free_conn(c)
 		return nil, .Out_Of_Memory
 	}
-	c.client_ctx = loop.Context{
+	e.client_ctx = loop.Context{
 		ext_size = size_of(rawptr),
 		max_backpressure = norm.max_backpressure,
 		on_open = hook_open,
@@ -285,7 +303,7 @@ connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opt
 		on_timeout = hook_timeout,
 		on_connect_error = hook_connect_error,
 	}
-	sock, lerr := loop.connect(l, &c.client_ctx, ep)
+	sock, lerr := loop.connect(l, &e.client_ctx, ep)
 	if lerr != .None {
 		free_conn(c)
 		return nil, map_loop_error(lerr)

@@ -146,6 +146,12 @@ server_destroy :: proc(srv: ^Server) {
 	}
 	delete(srv.topics, srv.allocator)
 	delete(srv.pub_dirty, srv.allocator)
+	if srv.pending_frames != nil {
+		for i in 0 ..< srv.pending_frames_len {
+			delete(srv.pending_frames[i].frame, srv.allocator)
+		}
+		delete(srv.pending_frames, srv.allocator)
+	}
 	delete(srv.clients, srv.allocator)
 	if srv.hub != nil {
 		srv.hub.server = nil
@@ -223,7 +229,12 @@ pick_subprotocol :: proc(srv: ^Server, offered: []u8) -> string {
 // may alias c.hs_buf). Returns None on success.
 server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) -> Error {
 	srv := c.server
-	a := c.allocator
+	a := conn_allocator(c)
+	if !ensure_ext(c) {
+		handshake_reject(c)
+		return .Out_Of_Memory
+	}
+	e := c.ext
 	selected := ""
 	if req.has_protocols {
 		selected = pick_subprotocol(srv, req.protocols)
@@ -252,16 +263,27 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) 
 			}
 		}
 	}
-	copts := wc.Options{max_message = srv.opts.max_payload, permessage_deflate = negotiated, deflate = params}
-	if cerr := wc.codec_init(&c.codec, .Server, copts, a); cerr != .None {
-		free_string(ext_owned, a)
-		handshake_reject(c)
-		return .Handshake
+	// A negotiated permessage-deflate connection keeps its codec
+	// initialized (and its extension alive). Plain connections skip
+	// codec_init here and create the codec lazily on their first
+	// received chunk, so an idle plain server connection can release
+	// Conn_Ext right after the handshake.
+	if negotiated {
+		copts := wc.Options{max_message = srv.opts.max_payload, permessage_deflate = true, deflate = params}
+		if cerr := wc.codec_init(&e.codec, .Server, copts, a); cerr != .None {
+			free_string(ext_owned, a)
+			handshake_reject(c)
+			return .Handshake
+		}
+		e.codec_initialized = true
 	}
 	accept_buf: [wc.ACCEPT_KEY_LEN]u8
 	an, aerr := wc.accept_key(transmute(string)req.key, accept_buf[:])
 	if aerr != .None || an != wc.ACCEPT_KEY_LEN {
-		wc.codec_destroy(&c.codec)
+		if e.codec_initialized {
+			wc.codec_destroy(&e.codec)
+			e.codec_initialized = false
+		}
 		free_string(ext_owned, a)
 		handshake_reject(c)
 		return .Handshake
@@ -273,13 +295,16 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) 
 	}
 	ext_bytes := transmute([]u8)ext_owned
 	if werr := wc.server_response_write(&b, transmute(string)accept_buf[:an], selected, ext_bytes); werr != .None {
-		wc.codec_destroy(&c.codec)
+		if e.codec_initialized {
+			wc.codec_destroy(&e.codec)
+			e.codec_initialized = false
+		}
 		handshake_reject(c)
 		return .Handshake
 	}
 	if len(selected) > 0 {
 		if cloned, ok := clone_string(selected, a); ok {
-			c.selected_sp = cloned
+			e.selected_sp = cloned
 		}
 	}
 	c.codec_ready = true
@@ -291,15 +316,19 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) 
 	}
 	c.state = .Open
 	arm_idle(c)
-	if c.handlers.on_open != nil {
-		c.handlers.on_open(c.handlers.user_data, c)
+	h := conn_handlers(c)
+	if h.on_open != nil {
+		h.on_open(h.user_data, c)
 	}
 	if c.cleaned {
 		return .Closed
 	}
-	c.hs_buf = c.hs_buf[:0]
+	e.hs_buf = e.hs_buf[:0]
 	if len(leftover) > 0 {
 		process_feed(c, leftover)
+	}
+	if !c.cleaned {
+		maybe_release_idle_ext(c)
 	}
 	return .None
 }
@@ -307,11 +336,15 @@ server_handshake_core :: proc(c: ^Conn, req: wc.Server_Request, leftover: []u8) 
 // try_server_handshake parses c.hs_buf (prev_len bytes arrived in
 // earlier chunks) and completes the upgrade when the head is whole.
 try_server_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
+	if c.ext == nil {
+		return .Buffer_Too_Small
+	}
+	e := c.ext
 	hdrs: [32]hp.Header
 	line: hp.Request_Line
-	consumed, status := hp.parse_request(c.hs_buf, &line, hdrs[:], prev_len, c.handshake_max)
+	consumed, status := hp.parse_request(e.hs_buf, &line, hdrs[:], prev_len, conn_handshake_max(c))
 	if status == .Incomplete {
-		if len(c.hs_buf) > c.handshake_max {
+		if len(e.hs_buf) > conn_handshake_max(c) {
 			handshake_reject(c)
 			return .Handshake
 		}
@@ -335,7 +368,7 @@ try_server_handshake :: proc(c: ^Conn, prev_len: int) -> Error {
 		handshake_reject(c)
 		return .Handshake
 	}
-	leftover := c.hs_buf[consumed:]
+	leftover := e.hs_buf[consumed:]
 	return server_handshake_core(c, req, leftover)
 }
 
@@ -356,11 +389,15 @@ upgrade_socket :: proc(l: ^loop.Loop, s: loop.Socket, head_bytes: []u8) -> Error
 	if c == nil || c.server == nil || c.state != .Handshake || c.cleaned {
 		return .Invalid
 	}
-	a := c.allocator
-	delete(c.hs_buf, a)
-	c.hs_buf = nil
-	grown, ok := buf_append(c.hs_buf, head_bytes, a)
-	c.hs_buf = grown
+	a := conn_allocator(c)
+	if !ensure_ext(c) {
+		return .Out_Of_Memory
+	}
+	e := c.ext
+	delete(e.hs_buf, a)
+	e.hs_buf = nil
+	grown, ok := buf_append(e.hs_buf, head_bytes, a)
+	e.hs_buf = grown
 	if !ok {
 		return .Out_Of_Memory
 	}
@@ -384,7 +421,7 @@ upgrade_socket_headers :: proc(l: ^loop.Loop, s: loop.Socket, headers: []hp.Head
 	if c == nil || c.server == nil || c.state != .Handshake || c.cleaned {
 		return .Invalid
 	}
-	a := c.allocator
+	a := conn_allocator(c)
 	converted, aerr := make([]wc.Header, len(headers), a)
 	if aerr != nil {
 		return .Out_Of_Memory
@@ -405,246 +442,3 @@ upgrade_socket_headers :: proc(l: ^loop.Loop, s: loop.Socket, headers: []hp.Head
 	return err
 }
 
-// ---------------- pub/sub (flat store) ----------------
-
-topic_index :: proc(srv: ^Server, name: string) -> int {
-	for t, i in srv.topics {
-		if t.name == name {
-			return i
-		}
-	}
-	return -1
-}
-
-ensure_topic :: proc(srv: ^Server, name: string) -> int {
-	idx := topic_index(srv, name)
-	if idx >= 0 {
-		return idx
-	}
-	cloned, ok := clone_string(name, srv.allocator)
-	if !ok {
-		return -1
-	}
-	grown, aerr := make([]Topic, len(srv.topics) + 1, srv.allocator)
-	if aerr != nil {
-		free_string(cloned, srv.allocator)
-		return -1
-	}
-	copy(grown, srv.topics)
-	grown[len(srv.topics)] = Topic{name = cloned}
-	delete(srv.topics, srv.allocator)
-	srv.topics = grown
-	return len(grown) - 1
-}
-
-topic_remove_sub :: proc(srv: ^Server, name: string, c: ^Conn) {
-	idx := topic_index(srv, name)
-	if idx < 0 {
-		return
-	}
-	subs := &srv.topics[idx].subs
-	for i in 0 ..< len(subs^) {
-		if subs^[i] == c {
-			subs^[i] = subs^[len(subs^) - 1]
-			subs^ = subs^[:len(subs^) - 1]
-			break
-		}
-	}
-	if len(subs^) == 0 {
-		free_string(srv.topics[idx].name, srv.allocator)
-		delete(subs^, srv.allocator)
-		last := len(srv.topics) - 1
-		srv.topics[idx] = srv.topics[last]
-		srv.topics = srv.topics[:last]
-	}
-}
-
-// subscribe adds c to topic (idempotent) [high].
-@(require_results)
-subscribe :: proc(c: ^Conn, topic: string) -> Error {
-	if c == nil || c.server == nil || c.cleaned {
-		return .Closed
-	}
-	for existing in c.subs {
-		if existing == topic {
-			return .None
-		}
-	}
-	srv := c.server
-	idx := ensure_topic(srv, topic)
-	if idx < 0 {
-		return .Out_Of_Memory
-	}
-	grown_subs, ok := buf_append_conn(srv.topics[idx].subs, c, srv.allocator)
-	if !ok {
-		return .Out_Of_Memory
-	}
-	srv.topics[idx].subs = grown_subs
-	cloned, cok := clone_string(topic, c.allocator)
-	if !cok {
-		return .Out_Of_Memory
-	}
-	need := len(c.subs) + 1
-	grown_names, aerr := make([]string, need, c.allocator)
-	if aerr != nil {
-		free_string(cloned, c.allocator)
-		return .Out_Of_Memory
-	}
-	copy(grown_names, c.subs)
-	grown_names[len(c.subs)] = cloned
-	delete(c.subs, c.allocator)
-	c.subs = grown_names
-	return .None
-}
-
-// unsubscribe removes c from topic (idempotent) [high].
-@(require_results)
-unsubscribe :: proc(c: ^Conn, topic: string) -> Error {
-	if c == nil || c.server == nil {
-		return .Invalid
-	}
-	found := false
-	for i in 0 ..< len(c.subs) {
-		if c.subs[i] == topic {
-			free_string(c.subs[i], c.allocator)
-			c.subs[i] = c.subs[len(c.subs) - 1]
-			c.subs = c.subs[:len(c.subs) - 1]
-			found = true
-			break
-		}
-	}
-	if found {
-		topic_remove_sub(c.server, topic, c)
-	}
-	return .None
-}
-
-// subscriber_count reports how many connections subscribe to topic.
-subscriber_count :: proc(srv: ^Server, topic: string) -> int {
-	if srv == nil {
-		return 0
-	}
-	idx := topic_index(srv, topic)
-	if idx < 0 {
-		return 0
-	}
-	return len(srv.topics[idx].subs)
-}
-
-// publish_from queues one delivery per subscriber into that
-// subscriber's own queue (registering it dirty on first use).
-// The post-hook drain then sends each subscriber's whole backlog
-// as one corked batch. Returns the queued delivery count.
-publish_from :: proc(srv: ^Server, topic: string, kind: Message_Kind, data: []u8) -> int {
-	idx := topic_index(srv, topic)
-	if idx < 0 {
-		return 0
-	}
-	count := 0
-	for sub in srv.topics[idx].subs {
-		if sub.cleaned || sub.dead {
-			continue
-		}
-		copied, aerr := make([]u8, len(data), srv.allocator)
-		if aerr != nil {
-			continue
-		}
-		copy(copied, data)
-		if len(sub.pub_queue) == 0 {
-			dirty, derr := buf_append_conn(srv.pub_dirty, sub, srv.allocator)
-			if !derr {
-				delete(copied, srv.allocator)
-				continue
-			}
-			srv.pub_dirty = dirty
-		}
-		grown, gerr := make([]Pending_Publish, len(sub.pub_queue) + 1, srv.allocator)
-		if gerr != nil {
-			delete(copied, srv.allocator)
-			continue
-		}
-		copy(grown, sub.pub_queue)
-		grown[len(sub.pub_queue)] = Pending_Publish{kind = kind, data = copied}
-		delete(sub.pub_queue, srv.allocator)
-		sub.pub_queue = grown
-		count += 1
-	}
-	return count
-}
-
-// remove_dirty unregisters c from the dirty-subscriber list.
-remove_dirty :: proc(srv: ^Server, c: ^Conn) {
-	for i in 0 ..< len(srv.pub_dirty) {
-		if srv.pub_dirty[i] == c {
-			srv.pub_dirty[i] = srv.pub_dirty[len(srv.pub_dirty) - 1]
-			srv.pub_dirty = srv.pub_dirty[:len(srv.pub_dirty) - 1]
-			return
-		}
-	}
-}
-
-// publish queues a Text delivery to every subscriber of topic
-// (including c when subscribed), batched to the next loop
-// iteration boundary. Returns the queued delivery count [high].
-publish :: proc(c: ^Conn, topic: string, msg: string) -> int {
-	if c == nil || c.server == nil {
-		return 0
-	}
-	return publish_from(c.server, topic, .Text, transmute([]u8)msg)
-}
-
-// publish_binary is publish for Binary messages [high].
-publish_binary :: proc(c: ^Conn, topic: string, msg: []u8) -> int {
-	if c == nil || c.server == nil {
-		return 0
-	}
-	return publish_from(c.server, topic, .Binary, msg)
-}
-
-// server_publish queues a Text delivery from the server itself.
-server_publish :: proc(srv: ^Server, topic: string, msg: string) -> int {
-	if srv == nil {
-		return 0
-	}
-	return publish_from(srv, topic, .Text, transmute([]u8)msg)
-}
-
-// server_publish_binary queues a Binary delivery from the server.
-server_publish_binary :: proc(srv: ^Server, topic: string, msg: []u8) -> int {
-	if srv == nil {
-		return 0
-	}
-	return publish_from(srv, topic, .Binary, msg)
-}
-
-// drain_pending sends every subscriber's queued publications as
-// one corked batch per subscriber. Runs only from the server post
-// hook, so a burst of publishes inside one iteration is delivered
-// together at its boundary: cork, encode all, one flush (plus any
-// cork-overflow flushes for very large backlogs) per subscriber.
-drain_pending :: proc(srv: ^Server) {
-	dirty := srv.pub_dirty
-	srv.pub_dirty = nil
-	for c in dirty {
-		queue := c.pub_queue
-		c.pub_queue = nil
-		if len(queue) > 0 && !c.cleaned && !c.dead {
-			corked := loop.cork(srv.loop_ptr, c.sock) == .None
-			for job in queue {
-				if !c.cleaned && !c.dead && !c.close_sent && c.state == .Open {
-					_, _ = send_message(c, job.kind, job.data)
-				}
-				delete(job.data, srv.allocator)
-			}
-			if corked && !c.cleaned {
-				_ = loop.uncork(srv.loop_ptr, c.sock)
-			}
-		} else {
-			for job in queue {
-				delete(job.data, srv.allocator)
-			}
-		}
-		delete(queue, srv.allocator)
-	}
-	delete(dirty, srv.allocator)
-}

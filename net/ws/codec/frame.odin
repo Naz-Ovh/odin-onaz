@@ -35,7 +35,7 @@ opcode_is_valid :: proc "contextless" (opcode: Opcode) -> bool {
 // scalar tail. Loads/stores are unaligned, so any data alignment and any
 // offset are correct; on targets without hardware SIMD the compiler
 // emulates the lanes, keeping semantics identical.
-mask_apply :: proc(data: []u8, key: [4]u8, offset: int = 0) {
+mask_apply :: #force_inline proc(data: []u8, key: [4]u8, offset: int = 0) {
 	if len(data) == 0 {
 		return
 	}
@@ -43,17 +43,26 @@ mask_apply :: proc(data: []u8, key: [4]u8, offset: int = 0) {
 	if start < 0 {
 		start += 4
 	}
-	// Rotated repeating mask in memory order; transmute is a value copy.
-	mask_bytes: [16]u8
-	for j in 0 ..< 16 {
-		mask_bytes[j] = key[(start + j) & 3]
+	// Rotate the key into the starting phase, then replicate it with
+	// word-wide values. A u32 transmuted from the 4 bytes and duplicated
+	// into a u64/u128 keeps the same memory byte order on both little-
+	// and big-endian targets, so XORing whole words needs no alignment
+	// or endianness fixups.
+	rotated: [4]u8
+	switch start {
+	case 0:
+		rotated = key
+	case 1:
+		rotated = {key[1], key[2], key[3], key[0]}
+	case 2:
+		rotated = {key[2], key[3], key[0], key[1]}
+	case 3:
+		rotated = {key[3], key[0], key[1], key[2]}
 	}
-	mask_vec := transmute(simd.u8x16)mask_bytes
-	mask_tail: [8]u8
-	for j in 0 ..< 8 {
-		mask_tail[j] = mask_bytes[j]
-	}
-	mask_word := transmute(u64)mask_tail
+	key32 := transmute(u32)rotated
+	mask_word := u64(key32) | (u64(key32) << 32)
+	mask_pair := [2]u64{mask_word, mask_word}
+	mask_vec := transmute(simd.u8x16)mask_pair
 	i := 0
 	// Bounds: i + 32 <= len(data) (resp. 16), so every lane load/store
 	// stays inside the caller-owned slice at any alignment.
@@ -76,8 +85,16 @@ mask_apply :: proc(data: []u8, key: [4]u8, offset: int = 0) {
 		intrinsics.unaligned_store(ptr, word)
 		i += 8
 	}
+	if i + 4 <= len(data) {
+		ptr := (^u32)(&data[i])
+		word := intrinsics.unaligned_load(ptr) ~ key32
+		intrinsics.unaligned_store(ptr, word)
+		i += 4
+	}
+	// i stays a multiple of 4 through the word loops; map it back to
+	// the rotated key phase for the final 1..3 bytes.
 	for i < len(data) {
-		data[i] ~= key[(start + i) & 3]
+		data[i] ~= rotated[i & 3]
 		i += 1
 	}
 }
@@ -99,7 +116,7 @@ generate_mask_key :: proc() -> [4]u8 {
 // is reported in the header, not rejected here. A short buffer returns
 // Need_More without consuming anything.
 @(require_results)
-frame_header_decode :: proc(src: []u8) -> (hdr: Frame_Header, consumed: int, err: Error) {
+frame_header_decode :: #force_inline proc(src: []u8) -> (hdr: Frame_Header, consumed: int, err: Error) {
 	if len(src) < 2 {
 		return {}, 0, .Need_More
 	}
