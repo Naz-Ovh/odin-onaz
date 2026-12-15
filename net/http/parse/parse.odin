@@ -1,5 +1,7 @@
 package parse
 
+import "base:intrinsics"
+
 // Pure, zero-allocation HTTP/1.x head parser (RFC 9112 rules).
 // Every returned string slices into the input buffer and is valid only
 // while that buffer lives. No I/O, no allocator, no globals mutated.
@@ -132,22 +134,64 @@ headers_count :: proc "contextless" (headers: []Header) -> int {
 }
 
 @(private)
-parse_version :: #force_inline proc "contextless" (work: []byte, pos: int) -> (minor: int, next: int, status: Status) {
+VERSION_MAGIC :: u64('H') | (u64('T') << 8) | (u64('T') << 16) | (u64('P') << 24) | (u64('/') << 32) | (u64('1') << 40) | (u64('.') << 48)
+@(private)
+VERSION_MASK :: u64(0x00FF_FFFF_FFFF_FFFF)
+
+@(private)
+GET_SPACE :: u32('G') | (u32('E') << 8) | (u32('T') << 16) | (u32(' ') << 24)
+@(private)
+PUT_SPACE :: u32('P') | (u32('U') << 8) | (u32('T') << 16) | (u32(' ') << 24)
+@(private)
+MASK5 :: u64(0x00_0000_00FF_FFFF_FFFF)
+@(private)
+MASK6 :: u64(0x00_0000_FFFF_FFFF_FFFF)
+@(private)
+MASK7 :: u64(0x00_00FF_FFFF_FFFF_FFFF)
+@(private)
+POST_SPACE :: u64('P') | (u64('O') << 8) | (u64('S') << 16) | (u64('T') << 24) | (u64(' ') << 32)
+@(private)
+HEAD_SPACE :: u64('H') | (u64('E') << 8) | (u64('A') << 16) | (u64('D') << 24) | (u64(' ') << 32)
+@(private)
+PATCH_SPACE :: u64('P') | (u64('A') << 8) | (u64('T') << 16) | (u64('C') << 24) | (u64('H') << 32) | (u64(' ') << 40)
+@(private)
+DELETE_SPACE :: u64('D') | (u64('E') << 8) | (u64('L') << 16) | (u64('E') << 24) | (u64('T') << 32) | (u64('E') << 40) | (u64(' ') << 48)
+@(private)
+OPTIONS_SPACE :: u64('O') | (u64('P') << 8) | (u64('T') << 16) | (u64('I') << 24) | (u64('O') << 32) | (u64('N') << 40) | (u64('S') << 48) | (u64(' ') << 56)
+
+@(private)
+// Bounds: len(work)-pos >= 9 is checked before the 8-byte unaligned load
+// and the direct byte reads; pos is non-negative from the caller.
+parse_version :: #force_inline proc "contextless" (work: []byte, pos: int) -> (minor: int, next: int, status: Status) #no_bounds_check {
 	if len(work) - pos < 9 {
 		return -1, pos, .Incomplete
 	}
-	if work[pos] != 'H' || work[pos + 1] != 'T' || work[pos + 2] != 'T' || work[pos + 3] != 'P' || work[pos + 4] != '/' || work[pos + 5] != '1' || work[pos + 6] != '.' {
-		return -1, pos, .Invalid
+	when ODIN_ENDIAN == .Little {
+		// len(work) - pos >= 9 proves the 8-byte unaligned load is in bounds.
+		word := intrinsics.unaligned_load((^u64)(uintptr(raw_data(work)) + uintptr(pos)))
+		if word & VERSION_MASK != VERSION_MAGIC {
+			return -1, pos, .Invalid
+		}
+		d := byte(word >> 56)
+		if d < '0' || d > '9' {
+			return -1, pos, .Invalid
+		}
+		return int(d - '0'), pos + 8, .Complete
+	} else {
+		if work[pos] != 'H' || work[pos + 1] != 'T' || work[pos + 2] != 'T' || work[pos + 3] != 'P' || work[pos + 4] != '/' || work[pos + 5] != '1' || work[pos + 6] != '.' {
+			return -1, pos, .Invalid
+		}
+		d := work[pos + 7]
+		if d < '0' || d > '9' {
+			return -1, pos, .Invalid
+		}
+		return int(d - '0'), pos + 8, .Complete
 	}
-	d := work[pos + 7]
-	if d < '0' || d > '9' {
-		return -1, pos, .Invalid
-	}
-	return int(d - '0'), pos + 8, .Complete
 }
 
 @(private)
-skip_spaces :: #force_inline proc "contextless" (work: []byte, pos: int) -> (next: int, status: Status) {
+// Bounds: next is checked against len(work) before indexing work[next].
+skip_spaces :: #force_inline proc "contextless" (work: []byte, pos: int) -> (next: int, status: Status) #no_bounds_check {
 	next = pos
 	for {
 		next += 1
@@ -161,7 +205,9 @@ skip_spaces :: #force_inline proc "contextless" (work: []byte, pos: int) -> (nex
 }
 
 @(private)
-parse_headers_at :: proc "contextless" (work: []byte, start: int, headers: []Header) -> (end: int, count: int, status: Status) {
+// Bounds: every work[...] read is guarded by pos/n checks and every
+// headers[count] store by count < len(headers). Returned slices lie in work.
+parse_headers_at :: #force_inline proc "contextless" (work: []byte, start: int, headers: []Header) -> (end: int, count: int, status: Status) #no_bounds_check {
 	pos := start
 	n := len(work)
 	for {
@@ -169,19 +215,19 @@ parse_headers_at :: proc "contextless" (work: []byte, start: int, headers: []Hea
 			return pos, count, .Incomplete
 		}
 		c := work[pos]
-		if c == '\r' {
-			if pos + 1 >= n {
-				return pos, count, .Incomplete
+		if c <= 0x20 {
+			if c == '\r' {
+				if pos + 1 >= n {
+					return pos, count, .Incomplete
+				}
+				if work[pos + 1] != '\n' {
+					return pos, count, .Invalid
+				}
+				return pos + 2, count, .Complete
 			}
-			if work[pos + 1] != '\n' {
-				return pos, count, .Invalid
+			if c == '\n' {
+				return pos + 1, count, .Complete
 			}
-			return pos + 2, count, .Complete
-		}
-		if c == '\n' {
-			return pos + 1, count, .Complete
-		}
-		if c == ' ' || c == '\t' {
 			return pos, count, .Invalid
 		}
 		if count >= len(headers) {
@@ -208,9 +254,6 @@ parse_headers_at :: proc "contextless" (work: []byte, start: int, headers: []Hea
 			return value_end, count, .Incomplete
 		}
 		stop := work[value_end]
-		if stop != '\r' && stop != '\n' {
-			return value_end, count, .Invalid
-		}
 		trimmed_end := value_end
 		for trimmed_end > value_start && (work[trimmed_end - 1] == ' ' || work[trimmed_end - 1] == '\t') {
 			trimmed_end -= 1
@@ -224,8 +267,10 @@ parse_headers_at :: proc "contextless" (work: []byte, start: int, headers: []Hea
 				return line_end, count, .Invalid
 			}
 			line_end += 2
-		} else {
+		} else if stop == '\n' {
 			line_end += 1
+		} else {
+			return value_end, count, .Invalid
 		}
 		headers[count] = Header{
 			name  = as_string(work[name_start:name_end]),
@@ -237,7 +282,8 @@ parse_headers_at :: proc "contextless" (work: []byte, start: int, headers: []Hea
 }
 
 @(private)
-scan_method :: #force_inline proc "contextless" (buf: []byte, start: int) -> int {
+// Bounds: the loop tests i < len(buf) before each token_table lookup.
+scan_method :: #force_inline proc "contextless" (buf: []byte, start: int) -> int #no_bounds_check {
 	i := start
 	for i < len(buf) {
 		if token_table[buf[i]] == 0 {
@@ -248,11 +294,43 @@ scan_method :: #force_inline proc "contextless" (buf: []byte, start: int) -> int
 	return i
 }
 
+@(private)
+// Bounds: the 8-byte load runs only when len(work)-start >= 8; fallback
+// scan_method performs its own bounds check.
+scan_method_fast :: #force_inline proc "contextless" (work: []byte, start: int) -> int #no_bounds_check {
+	when ODIN_ENDIAN == .Little {
+		if len(work) - start >= 8 {
+			w := intrinsics.unaligned_load((^u64)(uintptr(raw_data(work)) + uintptr(start)))
+			if u32(w) == GET_SPACE {
+				return start + 3
+			}
+			if u32(w) == PUT_SPACE {
+				return start + 3
+			}
+			if w & MASK5 == POST_SPACE || w & MASK5 == HEAD_SPACE {
+				return start + 4
+			}
+			if w & MASK6 == PATCH_SPACE {
+				return start + 5
+			}
+			if w & MASK7 == DELETE_SPACE {
+				return start + 6
+			}
+			if w == OPTIONS_SPACE {
+				return start + 7
+			}
+		}
+	}
+	return scan_method(work, start)
+}
+
 // parse_request parses one request head. headers is caller storage: its
 // length is the maximum header count, the leading entries are filled and
 // the first unused entry is zeroed when room remains. Slices into buf.
 // consumed is the head length (request line + headers + blank line).
-parse_request :: proc "contextless" (buf: []byte, out: ^Request_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) {
+// Bounds: out is nil-checked, work is capped to its length, and every
+// work[pos] access below is preceded by a pos >= n check.
+parse_request :: proc "contextless" (buf: []byte, out: ^Request_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) #no_bounds_check {
 	if out == nil {
 		return 0, .Invalid
 	}
@@ -281,7 +359,7 @@ parse_request :: proc "contextless" (buf: []byte, out: ^Request_Line, headers: [
 		return 0, .Incomplete
 	}
 	method_start := pos
-	method_end := scan_method(work, pos)
+	method_end := scan_method_fast(work, pos)
 	if method_end >= n {
 		return 0, .Incomplete
 	}
@@ -335,7 +413,9 @@ parse_request :: proc "contextless" (buf: []byte, out: ^Request_Line, headers: [
 }
 
 @(private)
-parse_response_status_line :: #force_inline proc "contextless" (work: []byte, out: ^Response_Line) -> (pos: int, status: Status) {
+// Bounds: every work[...] read is preceded by a pos/n check; reason slices
+// into work between rstart and rend with rstart <= rend <= n.
+parse_response_status_line :: #force_inline proc "contextless" (work: []byte, out: ^Response_Line) -> (pos: int, status: Status) #no_bounds_check {
 	minor, next, vstatus := parse_version(work, 0)
 	if vstatus != .Complete {
 		return 0, vstatus
@@ -357,57 +437,98 @@ parse_response_status_line :: #force_inline proc "contextless" (work: []byte, ou
 	if len(work) - pos < 4 {
 		return 0, .Incomplete
 	}
-	d0 := work[pos]
-	if d0 < '1' || d0 > '5' {
-		return 0, .Invalid
-	}
-	d1 := work[pos + 1]
-	if d1 < '0' || d1 > '9' {
-		return 0, .Invalid
-	}
-	d2 := work[pos + 2]
-	if d2 < '0' || d2 > '9' {
+	w := intrinsics.unaligned_load((^u32)(uintptr(raw_data(work)) + uintptr(pos)))
+	d0 := byte(w)
+	d1 := byte(w >> 8)
+	d2 := byte(w >> 16)
+	if d0 < '1' || d0 > '5' || d1 < '0' || d1 > '9' || d2 < '0' || d2 > '9' {
 		return 0, .Invalid
 	}
 	out.status = u16(d0 - '0') * 100 + u16(d1 - '0') * 10 + u16(d2 - '0')
 	pos += 3
-	msg_start := pos
-	msg_end := scan_value_stop(work, msg_start)
-	if msg_end >= len(work) {
+	n := len(work)
+	if pos >= n {
 		return 0, .Incomplete
 	}
-	stop := work[msg_end]
-	if stop != '\r' && stop != '\n' {
-		return 0, .Invalid
-	}
-	if msg_end > msg_start && work[msg_start] != ' ' {
-		return 0, .Invalid
-	}
-	rstart := msg_start
-	for rstart < msg_end && (work[rstart] == ' ' || work[rstart] == '\t') {
-		rstart += 1
-	}
-	rend := msg_end
-	for rend > rstart && (work[rend - 1] == ' ' || work[rend - 1] == '\t') {
-		rend -= 1
-	}
-	if stop == '\r' {
-		if msg_end + 1 >= len(work) {
-			return 0, .Incomplete
-		}
-		if work[msg_end + 1] != '\n' {
+	rstart := pos
+	stop: byte
+	if work[pos] == '\r' || work[pos] == '\n' {
+		stop = work[pos]
+	} else {
+		if work[pos] != ' ' {
 			return 0, .Invalid
 		}
+		rstart = pos + 1
+		for rstart < n && (work[rstart] == ' ' || work[rstart] == '\t') {
+			rstart += 1
+		}
+		if rstart >= n {
+			return 0, .Incomplete
+		}
+		msg_end := rstart
+		limit := rstart + 8
+		if limit > n {
+			limit = n
+		}
+		for msg_end < limit {
+			c := work[msg_end]
+			if u32(c) - 0x20 < 0x5F {
+				msg_end += 1
+				continue
+			}
+			if c == 0x09 || c >= 0x80 {
+				msg_end += 1
+				continue
+			}
+			break
+		}
+		if msg_end == limit && msg_end < n {
+			msg_end = scan_value_stop(work, msg_end)
+		}
+		if msg_end >= n {
+			return 0, .Incomplete
+		}
+		stop = work[msg_end]
+		if stop != '\r' && stop != '\n' {
+			return 0, .Invalid
+		}
+		rend := msg_end
+		for rend > rstart && (work[rend - 1] == ' ' || work[rend - 1] == '\t') {
+			rend -= 1
+		}
+		if stop == '\r' {
+			if msg_end + 1 >= n {
+				return 0, .Incomplete
+			}
+			if work[msg_end + 1] != '\n' {
+				return 0, .Invalid
+			}
+			out.reason = as_string(work[rstart:rend])
+			return msg_end + 2, .Complete
+		}
 		out.reason = as_string(work[rstart:rend])
-		return msg_end + 2, .Complete
+		return msg_end + 1, .Complete
 	}
-	out.reason = as_string(work[rstart:rend])
-	return msg_end + 1, .Complete
+	pos = rstart
+	if stop == '\r' {
+		if pos + 1 >= n {
+			return 0, .Incomplete
+		}
+		if work[pos + 1] != '\n' {
+			return 0, .Invalid
+		}
+		out.reason = as_string(work[rstart:rstart])
+		return pos + 2, .Complete
+	}
+	out.reason = as_string(work[rstart:rstart])
+	return pos + 1, .Complete
 }
 
 // parse_response parses one response head. headers is caller storage as
 // in parse_request. Slices into buf; consumed includes the blank line.
-parse_response :: proc "contextless" (buf: []byte, out: ^Response_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) {
+// Bounds: out is nil-checked, work is capped to its length, and the status
+// line/header parsers guard every access; returned strings slice work.
+parse_response :: proc "contextless" (buf: []byte, out: ^Response_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) #no_bounds_check {
 	if out == nil {
 		return 0, .Invalid
 	}
@@ -431,7 +552,9 @@ parse_response :: proc "contextless" (buf: []byte, out: ^Response_Line, headers:
 // parse_headers parses a block of header lines (starting at the first
 // header name) ending with a blank line. headers is caller storage as in
 // parse_request.
-parse_headers :: proc "contextless" (buf: []byte, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) {
+// Bounds: limit_head caps work to len(buf); headers[0] and headers[hcount]
+// are only written when len(headers) > 0 and hcount < len(headers).
+parse_headers :: proc "contextless" (buf: []byte, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status) #no_bounds_check {
 	work, cap := limit_head(buf, max_head)
 	if ok, qs := quick_check(work, len(buf), cap, last_len); !ok {
 		if len(headers) > 0 {

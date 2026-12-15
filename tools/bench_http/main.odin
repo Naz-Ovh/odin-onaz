@@ -119,6 +119,52 @@ CDN_HEAD_ZERO :: "HTTP/1.1 206 Partial Content\r\n" + \
 	"Via: 1.1 varnish\r\n" + \
 	"\r\n"
 
+HEADERS_SMALL :: "Host: example.com\r\n\r\n"
+
+HEADERS_BROWSER :: "Host: www.example.com\r\n" + \
+	"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0\r\n" + \
+	"Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8\r\n" + \
+	"Accept-Language: en-US,en;q=0.5\r\n" + \
+	"Accept-Encoding: gzip, deflate, br, zstd\r\n" + \
+	"DNT: 1\r\n" + \
+	"Connection: keep-alive\r\n" + \
+	"Cookie: session=abc123def456; theme=dark\r\n" + \
+	"Upgrade-Insecure-Requests: 1\r\n" + \
+	"Sec-Fetch-Dest: document\r\n" + \
+	"Sec-Fetch-Mode: navigate\r\n" + \
+	"Sec-Fetch-Site: cross-site\r\n" + \
+	"\r\n"
+
+CHUNKED_SMALL :: "b\r\nhello world\r\n0\r\n\r\n"
+
+build_chunked_payload :: proc(chunk_len, chunk_count: int) -> string {
+	b := strings.builder_make()
+	hex := "0123456789abcdef"
+	for _ in 0 ..< chunk_count {
+		v := chunk_len
+		digits: [16]byte
+		n := 0
+		for {
+			digits[n] = hex[v % 16]
+			n += 1
+			v /= 16
+			if v == 0 {
+				break
+			}
+		}
+		for i := n - 1; i >= 0; i -= 1 {
+			strings.write_byte(&b, digits[i])
+		}
+		strings.write_string(&b, "\r\n")
+		for _ in 0 ..< chunk_len {
+			strings.write_byte(&b, 'A')
+		}
+		strings.write_string(&b, "\r\n")
+	}
+	strings.write_string(&b, "0\r\n\r\n")
+	return strings.to_string(b)
+}
+
 Payload :: struct {
 	name: string,
 	data: string,
@@ -177,6 +223,53 @@ bench_parse_response :: proc(p: Payload) -> (ns_op, mb_s: f64) {
 	return
 }
 
+bench_parse_headers :: proc(p: Payload) -> (ns_op, mb_s: f64) {
+	data := transmute([]byte)p.data
+	headers: [64]parse.Header
+	sink: u64
+	for _ in 0 ..< 1000 {
+		c, _ := parse.parse_headers(data, headers[:])
+		sink += u64(c) + u64(len(headers[0].name))
+	}
+	start := time.tick_now()
+	for _ in 0 ..< p.iters {
+		c, _ := parse.parse_headers(data, headers[:])
+		sink += u64(c) + u64(len(headers[0].name))
+	}
+	elapsed := time.tick_since(start)
+	bench_sink += sink
+	secs := time.duration_seconds(elapsed)
+	ns_op = secs * 1e9 / f64(p.iters)
+	mb_s = (f64(len(data)) * f64(p.iters) / (1024.0 * 1024.0)) / secs if secs > 0 else 0
+	return
+}
+
+bench_decode_chunked :: proc(p: Payload) -> (ns_op, mb_s: f64) {
+	encoded := transmute([]byte)p.data
+	scratch := make([]byte, len(encoded))
+	defer delete(scratch)
+	sink: u64
+	for _ in 0 ..< 1000 {
+		copy(scratch, encoded)
+		dec: parse.Chunked_Decoder
+		d, l, st := parse.decode_chunked(&dec, scratch)
+		sink += u64(d) + u64(l) + u64(st)
+	}
+	start := time.tick_now()
+	for _ in 0 ..< p.iters {
+		copy(scratch, encoded)
+		dec: parse.Chunked_Decoder
+		d, l, st := parse.decode_chunked(&dec, scratch)
+		sink += u64(d) + u64(l) + u64(st)
+	}
+	elapsed := time.tick_since(start)
+	bench_sink += sink
+	secs := time.duration_seconds(elapsed)
+	ns_op = secs * 1e9 / f64(p.iters)
+	mb_s = (f64(len(encoded)) * f64(p.iters) / (1024.0 * 1024.0)) / secs if secs > 0 else 0
+	return
+}
+
 run_parse_benchmarks :: proc() {
 	fmt.println("== parse throughput ==")
 	reqs := []Payload{
@@ -194,6 +287,24 @@ run_parse_benchmarks :: proc() {
 	}
 	for p in resps {
 		ns_op, mb_s := bench_parse_response(p)
+		fmt.printfln("%-18s %7.2f ns/op  %8.1f MB/s  (%d bytes)", p.name, ns_op, mb_s, len(p.data))
+	}
+	headers_cases := []Payload{
+		make_payload("headers/small", HEADERS_SMALL),
+		make_payload("headers/browser", HEADERS_BROWSER),
+	}
+	for p in headers_cases {
+		ns_op, mb_s := bench_parse_headers(p)
+		fmt.printfln("%-18s %7.2f ns/op  %8.1f MB/s  (%d bytes)", p.name, ns_op, mb_s, len(p.data))
+	}
+	chunk_multi := build_chunked_payload(64, 64)
+	defer delete(chunk_multi)
+	chunked_cases := []Payload{
+		make_payload("chunked/small", CHUNKED_SMALL),
+		make_payload("chunked/multi", chunk_multi),
+	}
+	for p in chunked_cases {
+		ns_op, mb_s := bench_decode_chunked(p)
 		fmt.printfln("%-18s %7.2f ns/op  %8.1f MB/s  (%d bytes)", p.name, ns_op, mb_s, len(p.data))
 	}
 }

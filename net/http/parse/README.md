@@ -2,7 +2,7 @@
 
 A pure, zero-copy, zero-allocation HTTP/1.x head parser and in-place
 chunked decoder. No I/O, no allocator, no global state (the only module
-state is a read-only token table). Returned strings slice into the input
+state is the read-only token and hex tables). Returned strings slice into the input
 buffer and live exactly as long as that buffer does.
 
 Import it as `import "onaz:net/http/parse"` with `-collection:onaz=.`.
@@ -61,10 +61,13 @@ Import it as `import "onaz:net/http/parse"` with `-collection:onaz=.`.
   `Too_Large`. A buffer may contain body bytes after a complete head;
   only the head counts toward the limit.
 
-The SIMD scanner uses 16- and 32-byte lanes with range compares (32 only
-on targets with AVX2), and falls back to a 256-entry token table plus an
-8-byte unrolled printable-ASCII check; it builds for every target,
-including `js_wasm32`. Zero-allocation is verified by tests under
+The SIMD scanner uses 16-byte lanes (SSE2/NEON) with a 32-byte AVX2
+path when the compile target has AVX2, plus an overlapping 16-byte tail
+load for short remaining ranges and a scalar fallback (token table)
+when no hardware SIMD is available; it builds for every target,
+including `js_wasm32`. The chunked decoder uses a tight single-loop fast
+path for ordinary chunks and falls back to the incremental state machine
+for extensions, trailers and split boundaries. Zero-allocation is verified by tests under
 `mem.Tracking_Allocator`.
 
 ## Example

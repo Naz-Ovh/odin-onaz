@@ -434,3 +434,314 @@ test_zero_allocations :: proc(t: ^testing.T) {
 	testing.expect_value(t, track.total_allocation_count, i64(0))
 	testing.expect_value(t, track.total_memory_allocated, i64(0))
 }
+
+@(private)
+Fuzz_Rng :: struct {
+	state: u64,
+}
+
+@(private)
+fuzz_next :: proc(rng: ^Fuzz_Rng) -> u64 {
+	x := rng.state
+	x = x ~ (x << 13)
+	x = x ~ (x >> 7)
+	x = x ~ (x << 17)
+	rng.state = x
+	return x
+}
+
+@(private)
+fuzz_expect_req :: proc(t: ^testing.T, al: Request_Line, ac: int, ah: []Header, bl: Request_Line, bc: int, bh: []Header) {
+	testing.expect_value(t, ac, bc)
+	testing.expect_value(t, al.method, bl.method)
+	testing.expect_value(t, al.target, bl.target)
+	testing.expect_value(t, al.minor_version, bl.minor_version)
+	testing.expect_value(t, al.header_count, bl.header_count)
+	n := al.header_count
+	if n > len(ah) { n = len(ah) }
+	if n > len(bh) { n = len(bh) }
+	for i in 0 ..< n {
+		testing.expect_value(t, ah[i].name, bh[i].name)
+		testing.expect_value(t, ah[i].value, bh[i].value)
+	}
+}
+
+@(private)
+fuzz_expect_resp :: proc(t: ^testing.T, al: Response_Line, ac: int, ah: []Header, bl: Response_Line, bc: int, bh: []Header) {
+	testing.expect_value(t, ac, bc)
+	testing.expect_value(t, al.status, bl.status)
+	testing.expect_value(t, al.reason, bl.reason)
+	testing.expect_value(t, al.minor_version, bl.minor_version)
+	testing.expect_value(t, al.header_count, bl.header_count)
+	n := al.header_count
+	if n > len(ah) { n = len(ah) }
+	if n > len(bh) { n = len(bh) }
+	for i in 0 ..< n {
+		testing.expect_value(t, ah[i].name, bh[i].name)
+		testing.expect_value(t, ah[i].value, bh[i].value)
+	}
+}
+
+@(private)
+fuzz_expect_headers :: proc(t: ^testing.T, ac: int, ah: []Header, bc: int, bh: []Header) {
+	testing.expect_value(t, ac, bc)
+	na := headers_count(ah)
+	nb := headers_count(bh)
+	testing.expect_value(t, na, nb)
+	n := na
+	if n > len(ah) { n = len(ah) }
+	if n > len(bh) { n = len(bh) }
+	for i in 0 ..< n {
+		testing.expect_value(t, ah[i].name, bh[i].name)
+		testing.expect_value(t, ah[i].value, bh[i].value)
+	}
+}
+
+@(private)
+fuzz_check_request :: proc(t: ^testing.T, rng: ^Fuzz_Rng, data: []byte) {
+	hr, hi, ht: [16]Header
+	rl, il, tl: Request_Line
+	rc, rs := parse_request(data, &rl, hr[:])
+	if len(data) == 0 {
+		ic, is := parse_request(data, &il, hi[:])
+		testing.expect_value(t, is, rs)
+		testing.expect_value(t, ic, rc)
+		return
+	}
+	prev := 0
+	for {
+		step := 1 + int(fuzz_next(rng) % 9)
+		next := prev + step
+		if next > len(data) { next = len(data) }
+		pref := data[:next]
+		ic, is := parse_request(pref, &il, hi[:], prev)
+		tc, ts := parse_request(pref, &tl, ht[:])
+		if is != .Incomplete || ts == .Complete {
+			if ts == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+			} else if is == .Complete {
+				testing.expect_value(t, ts, Status.Complete)
+			}
+			if ts == .Complete {
+				fuzz_expect_req(t, tl, tc, ht[:], il, ic, hi[:])
+			}
+			if is == .Complete && rs == .Complete {
+				fuzz_expect_req(t, rl, rc, hr[:], il, ic, hi[:])
+			}
+			break
+		}
+		if next == len(data) {
+			if rs == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+				fuzz_expect_req(t, rl, rc, hr[:], il, ic, hi[:])
+			} else if is != .Incomplete {
+				testing.expect_value(t, is, rs)
+			}
+			break
+		}
+		prev = next
+	}
+}
+
+@(private)
+fuzz_check_response :: proc(t: ^testing.T, rng: ^Fuzz_Rng, data: []byte) {
+	hr, hi, ht: [16]Header
+	rl, il, tl: Response_Line
+	rc, rs := parse_response(data, &rl, hr[:])
+	if len(data) == 0 {
+		ic, is := parse_response(data, &il, hi[:])
+		testing.expect_value(t, is, rs)
+		testing.expect_value(t, ic, rc)
+		return
+	}
+	prev := 0
+	for {
+		step := 1 + int(fuzz_next(rng) % 9)
+		next := prev + step
+		if next > len(data) { next = len(data) }
+		pref := data[:next]
+		ic, is := parse_response(pref, &il, hi[:], prev)
+		tc, ts := parse_response(pref, &tl, ht[:])
+		if is != .Incomplete || ts == .Complete {
+			if ts == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+			} else if is == .Complete {
+				testing.expect_value(t, ts, Status.Complete)
+			}
+			if ts == .Complete {
+				fuzz_expect_resp(t, tl, tc, ht[:], il, ic, hi[:])
+			}
+			if is == .Complete && rs == .Complete {
+				fuzz_expect_resp(t, rl, rc, hr[:], il, ic, hi[:])
+			}
+			break
+		}
+		if next == len(data) {
+			if rs == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+				fuzz_expect_resp(t, rl, rc, hr[:], il, ic, hi[:])
+			} else if is != .Incomplete {
+				testing.expect_value(t, is, rs)
+			}
+			break
+		}
+		prev = next
+	}
+}
+
+@(private)
+fuzz_check_headers :: proc(t: ^testing.T, rng: ^Fuzz_Rng, data: []byte) {
+	hr, hi, ht: [16]Header
+	rc, rs := parse_headers(data, hr[:])
+	if len(data) == 0 {
+		ic, is := parse_headers(data, hi[:])
+		testing.expect_value(t, is, rs)
+		testing.expect_value(t, ic, rc)
+		return
+	}
+	prev := 0
+	for {
+		step := 1 + int(fuzz_next(rng) % 9)
+		next := prev + step
+		if next > len(data) { next = len(data) }
+		pref := data[:next]
+		ic, is := parse_headers(pref, hi[:], prev)
+		tc, ts := parse_headers(pref, ht[:])
+		if is != .Incomplete || ts == .Complete {
+			if ts == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+			} else if is == .Complete {
+				testing.expect_value(t, ts, Status.Complete)
+			}
+			if ts == .Complete {
+				fuzz_expect_headers(t, tc, ht[:], ic, hi[:])
+			}
+			if is == .Complete && rs == .Complete {
+				fuzz_expect_headers(t, rc, hr[:], ic, hi[:])
+			}
+			break
+		}
+		if next == len(data) {
+			if rs == .Complete {
+				testing.expect_value(t, is, Status.Complete)
+				fuzz_expect_headers(t, rc, hr[:], ic, hi[:])
+			} else if is != .Incomplete {
+				testing.expect_value(t, is, rs)
+			}
+			break
+		}
+		prev = next
+	}
+}
+
+@(test)
+test_fuzz_parse_incremental_vs_oneshot :: proc(t: ^testing.T) {
+	rng := Fuzz_Rng{state = 0x9E37_79B9_7F4A_7C15}
+	alphabet := "abcXYZ019-: \t\r\n\x00\x7f;/&%._\xff"
+	templates := []struct {
+		kind: int,
+		data: string,
+	}{
+		{0, "GET / HTTP/1.1\r\n\r\n"},
+		{0, "POST /a/b?c=1 HTTP/1.0\r\nHost: example.com\r\nContent-Length: 0\r\n\r\n"},
+		{0, "PATCH /x HTTP/1.1\nX-Digit-1: a\tb \n\n"},
+		{0, "GET /q HTTP/1.1\r\nA: 1\r\nB: two\t\r\nC: 3\r\n\r\n"},
+		{1, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"},
+		{1, "HTTP/1.0 404 Not Found\r\nServer: x\r\n\r\n"},
+		{1, "HTTP/1.1 599 Oops\r\nA: b\r\nC: d\r\n\r\n"},
+		{1, "HTTP/1.1 204 \r\n\r\n"},
+		{2, "Host: example.com\r\n\r\n"},
+		{2, "A: 1\r\nB: two\t\r\nX-1: v\r\n\r\n"},
+		{2, "X: a\tb \t\r\n\r\n"},
+	}
+	buf: [256]byte
+	for _ in 0 ..< 220 {
+		tc := templates[int(fuzz_next(&rng) % u64(len(templates)))]
+		n := len(tc.data)
+		copy(buf[:n], tc.data)
+		if n > 1 && fuzz_next(&rng) % 3 == 0 {
+			n = int(fuzz_next(&rng) % u64(n + 1))
+		}
+		if n > 0 && fuzz_next(&rng) % 4 == 0 {
+			buf[int(fuzz_next(&rng) % u64(n))] = alphabet[int(fuzz_next(&rng) % u64(len(alphabet)))]
+		}
+		data := buf[:n]
+		switch tc.kind {
+		case 0:
+			fuzz_check_request(t, &rng, data)
+		case 1:
+			fuzz_check_response(t, &rng, data)
+		case 2:
+			fuzz_check_headers(t, &rng, data)
+		}
+	}
+	for _ in 0 ..< 450 {
+		n := int(fuzz_next(&rng) % 150)
+		for i in 0 ..< n {
+			buf[i] = alphabet[int(fuzz_next(&rng) % u64(len(alphabet)))]
+		}
+		if n >= 4 && fuzz_next(&rng) % 2 == 0 {
+			p := int(fuzz_next(&rng) % u64(n - 3))
+			buf[p] = '\r'
+			buf[p + 1] = '\n'
+			buf[p + 2] = '\r'
+			buf[p + 3] = '\n'
+		}
+		kind := int(fuzz_next(&rng) % 3)
+		data := buf[:n]
+		switch kind {
+		case 0:
+			fuzz_check_request(t, &rng, data)
+		case 1:
+			fuzz_check_response(t, &rng, data)
+		case 2:
+			fuzz_check_headers(t, &rng, data)
+		}
+	}
+	// Valid heads at every truncation point: truncated prefix is Incomplete,
+	// and the full head with last_len=truncated matches one-shot parsing.
+	for tc in templates {
+		n := len(tc.data)
+		copy(buf[:n], tc.data)
+		full := buf[:n]
+		h1, h2: [16]Header
+		switch tc.kind {
+		case 0:
+			rl: Request_Line
+			rc, rs := parse_request(full, &rl, h1[:])
+			testing.expect_value(t, rs, Status.Complete)
+			for p in 0 ..< n {
+				il: Request_Line
+				_, is := parse_request(full[:p], &il, h2[:])
+				testing.expect_value(t, is, Status.Incomplete)
+				fl: Request_Line
+				fc, fs := parse_request(full, &fl, h2[:], p)
+				testing.expect_value(t, fs, Status.Complete)
+				fuzz_expect_req(t, rl, rc, h1[:], fl, fc, h2[:])
+			}
+		case 1:
+			rl: Response_Line
+			rc, rs := parse_response(full, &rl, h1[:])
+			testing.expect_value(t, rs, Status.Complete)
+			for p in 0 ..< n {
+				il: Response_Line
+				_, is := parse_response(full[:p], &il, h2[:])
+				testing.expect_value(t, is, Status.Incomplete)
+				fl: Response_Line
+				fc, fs := parse_response(full, &fl, h2[:], p)
+				testing.expect_value(t, fs, Status.Complete)
+				fuzz_expect_resp(t, rl, rc, h1[:], fl, fc, h2[:])
+			}
+		case 2:
+			rc, rs := parse_headers(full, h1[:])
+			testing.expect_value(t, rs, Status.Complete)
+			for p in 0 ..< n {
+				_, is := parse_headers(full[:p], h2[:])
+				testing.expect_value(t, is, Status.Incomplete)
+				fc, fs := parse_headers(full, h2[:], p)
+				testing.expect_value(t, fs, Status.Complete)
+				fuzz_expect_headers(t, rc, h1[:], fc, h2[:])
+			}
+		}
+	}
+}
