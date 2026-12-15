@@ -41,9 +41,11 @@ fetch_tracker_body :: proc(url_in: string, allocator := context.allocator) -> ([
 		http.result_destroy(&res)
 		return nil, Tracker_Error{kind = .Tracker, message = message, message_owned = true}
 	}
-	body := res.body
-	res.body = nil
+	body, berr := http.body_read_all(&res)
 	http.result_destroy(&res)
+	if berr != nil {
+		return nil, http_wrap(berr)
+	}
 	return body, Tracker_Error{}
 }
 

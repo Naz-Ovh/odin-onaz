@@ -7,6 +7,15 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
+expect_result_text :: proc(t: ^testing.T, res: ^Result, want: string, allocator: runtime.Allocator) {
+	body, err := body_read_all(res, allocator)
+	if !testing.expect(t, err == nil, "body_read_all failed") {
+		return
+	}
+	testing.expect_value(t, string(body), want)
+	delete(body, allocator)
+}
+
 Echo_Server :: struct {
 	listen:    net.TCP_Socket,
 	allocator: runtime.Allocator,
@@ -166,7 +175,7 @@ test_request_returns_any_status_headers_body :: proc(t: ^testing.T) {
 	res, rerr := request(.GET, url, nil, {}, allocator)
 	testing.expect(t, rerr == nil, "request failed")
 	testing.expect_value(t, int(res.status), 418)
-	testing.expect_value(t, string(res.body), "tea")
+	expect_result_text(t, &res, "tea", allocator)
 	testing.expect_value(t, res.final_url, url)
 	found_header := false
 	for header in res.headers {
@@ -225,7 +234,7 @@ test_redirects_followed_and_disabled :: proc(t: ^testing.T) {
 	res, rerr := request(.GET, url2, nil, opts, allocator)
 	testing.expect(t, rerr == nil, "non-following request failed")
 	testing.expect_value(t, int(res.status), 301)
-	testing.expect_value(t, string(res.body), "stay")
+	expect_result_text(t, &res, "stay", allocator)
 	result_destroy(&res)
 	stop_pool_server(t, server2, th2)
 }
@@ -294,11 +303,11 @@ test_result_destroy_frees_all :: proc(t: ^testing.T) {
 	res, rerr := request(.GET, url, nil, {}, allocator)
 	testing.expect(t, rerr == nil, "request failed")
 	testing.expect_value(t, int(res.status), 201)
-	testing.expect_value(t, string(res.body), "body")
+	expect_result_text(t, &res, "body", allocator)
 	result_destroy(&res)
 	testing.expect_value(t, int(res.status), 0)
 	testing.expect(t, res.headers == nil, "headers not cleared")
-	testing.expect(t, res.body == nil, "body not cleared")
+	testing.expect(t, res.body.conn == nil && res.body.err == nil && res.body.chunk == nil, "body not cleared")
 	testing.expect_value(t, res.final_url, "")
 	result_destroy(&res)
 	stop_pool_server(t, server, th)

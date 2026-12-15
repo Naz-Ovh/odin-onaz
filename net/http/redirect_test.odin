@@ -78,7 +78,7 @@ test_redirect_301_post_becomes_get :: proc(t: ^testing.T) {
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	testing.expect_value(t, int(res.status), 200)
-	testing.expect_value(t, string(res.body), "done")
+	expect_result_text(t, &res, "done", allocator)
 	captured := captured_requests(t, server, allocator)
 	defer delete(captured, allocator)
 	stop_test_server(t, server, th)
@@ -102,7 +102,7 @@ test_redirect_303_relative_location :: proc(t: ^testing.T) {
 	res, ferr := request(.GET, url_a, nil, {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
-	testing.expect_value(t, string(res.body), "ok")
+	expect_result_text(t, &res, "ok", allocator)
 	captured := captured_requests(t, server, allocator)
 	defer delete(captured, allocator)
 	stop_test_server(t, server, th)
@@ -123,7 +123,7 @@ test_redirect_307_keeps_post_body :: proc(t: ^testing.T) {
 	res, ferr := request(.POST, url_start, transmute([]u8)string("payload"), {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
-	testing.expect_value(t, string(res.body), "done")
+	expect_result_text(t, &res, "done", allocator)
 	captured := captured_requests(t, server, allocator)
 	defer delete(captured, allocator)
 	stop_test_server(t, server, th)
@@ -145,7 +145,7 @@ test_redirect_308_keeps_put_body :: proc(t: ^testing.T) {
 	res, ferr := request(.PUT, url_start, transmute([]u8)string("data!"), {}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
-	testing.expect_value(t, string(res.body), "ok")
+	expect_result_text(t, &res, "ok", allocator)
 	captured := captured_requests(t, server, allocator)
 	defer delete(captured, allocator)
 	stop_test_server(t, server, th)
@@ -168,7 +168,7 @@ test_redirect_hop_limit_errors :: proc(t: ^testing.T) {
 	res, ferr := request(.GET, url_a, nil, Options{max_redirects = 1}, allocator)
 	testing.expect_value(t, ferr, Error(Http_Error.Too_Many_Redirects))
 	testing.expect_value(t, int(res.status), 0)
-	testing.expect(t, res.body == nil, "error must not return a body")
+	testing.expect(t, res.body.conn == nil && res.body.err == nil, "error must not return a body")
 	stop_test_server(t, server, th, true)
 }
 
@@ -186,7 +186,7 @@ test_redirect_without_location_is_final :: proc(t: ^testing.T) {
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	testing.expect_value(t, int(res.status), 302)
-	testing.expect_value(t, string(res.body), "stay")
+	expect_result_text(t, &res, "stay", allocator)
 	stop_test_server(t, server, th)
 }
 
@@ -204,7 +204,7 @@ test_redirect_follow_none_returns_redirect :: proc(t: ^testing.T) {
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
 	testing.expect_value(t, int(res.status), 301)
-	testing.expect_value(t, string(res.body), "stay")
+	expect_result_text(t, &res, "stay", allocator)
 	stop_test_server(t, server, th)
 }
 
@@ -219,9 +219,13 @@ test_redirect_body_cap_errors :: proc(t: ^testing.T) {
 	url_a := make_url(t, base_url, "/a")
 	defer delete(url_a, allocator)
 	res, ferr := request(.GET, url_a, nil, Options{max_body_bytes = 4}, allocator)
-	testing.expect_value(t, ferr, Error(Http_Error.Body_Too_Large))
-	testing.expect_value(t, int(res.status), 0)
-	testing.expect(t, res.body == nil, "error must not return a body")
+	testing.expect(t, ferr == nil, "streaming request ignores max_body_bytes")
+	testing.expect_value(t, int(res.status), 200)
+	body, berr := body_read_all(&res, allocator)
+	testing.expect_value(t, berr, Error(Http_Error.Body_Too_Large))
+	testing.expect(t, body == nil, "oversized body must not be returned")
+	testing.expect_value(t, res.body.err, Error(Http_Error.Body_Too_Large))
+	result_destroy(&res)
 	// The client abandons the body at the cap, so the server's
 	// remaining writes can fail with a closed socket.
 	stop_test_server(t, server, th, true)
@@ -246,7 +250,7 @@ test_redirect_cross_origin_strips_authorization :: proc(t: ^testing.T) {
 	res, ferr := request(.GET, url_start, nil, Options{headers = auth}, allocator)
 	testing.expect(t, ferr == nil, "request failed")
 	defer result_destroy(&res)
-	testing.expect_value(t, string(res.body), "done")
+	expect_result_text(t, &res, "done", allocator)
 	captured1 := captured_requests(t, server1, allocator)
 	defer delete(captured1, allocator)
 	captured2 := captured_requests(t, server2, allocator)

@@ -58,14 +58,16 @@ Options :: struct {
 }
 
 // Result is the full response returned by request: any status is returned
-// (no Bad_Status error). headers, reason and content_encoding are borrowed
-// from one owned storage block; body and final_url are separately owned with
-// the allocator passed to request. Release everything with result_destroy;
-// a zero Result is valid and result_destroy accepts nil.
+// (no Bad_Status error). request returns once the headers are in; the body is
+// unread and owned by Result as a streaming Body (see body_next, body_read,
+// body_copy, body_read_all and body_reader). headers, reason and
+// content_encoding are borrowed from one owned storage block; final_url is
+// separately owned with the allocator passed to request. Release everything
+// with result_destroy; a zero Result is valid and result_destroy accepts nil.
 Result :: struct {
 	status:           u16,
 	headers:          []Header,
-	body:             []u8,
+	body:             Body,
 	final_url:        string,
 	reason:           string,
 	content_length:   Maybe(u64),
@@ -74,18 +76,18 @@ Result :: struct {
 	owned_storage:    []u8,
 }
 
-// result_destroy frees the response headers block, body and final_url in one
-// call and resets r to zero. Safe on nil and on an already destroyed Result.
+// result_destroy closes the response body (draining a small leftover of at
+// most BODY_DRAIN_MAX bytes so a pooled connection can be reused, otherwise
+// closing the connection), frees the headers block and final_url, and resets r
+// to zero. Safe on nil and on an already destroyed Result.
 result_destroy :: proc(r: ^Result) {
 	if r == nil {
 		return
 	}
 	allocator := r.allocator
+	body_destroy(&r.body, allocator)
 	if r.owned_storage != nil {
 		delete(r.owned_storage, allocator)
-	}
-	if r.body != nil {
-		delete(r.body, allocator)
 	}
 	if len(r.final_url) > 0 {
 		delete(r.final_url, allocator)
@@ -310,7 +312,7 @@ run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 			send_headers,
 			st.current_range,
 			st.effective_decode,
-			u64(st.cap_body),
+			max(u64),
 			st.dial_options,
 			st.settings.pool,
 			allocator,
@@ -352,25 +354,22 @@ run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 			retried = false
 			continue
 		}
-		final_body, berr := read_final_body(st.conn, current_resp, st.cap_body, st.effective_decode, allocator)
-		if berr != nil {
-			free_response(current_resp, allocator)
-			return {}, berr
-		}
-		if st.settings.pool != nil {
-			pool_checkin(st.settings.pool, st.conn)
-			st.conn = nil
-		}
 		final_url, ferr := strings.clone(st.current_url, allocator)
 		if ferr != nil {
 			free_response(current_resp, allocator)
-			delete(final_body, allocator)
 			return {}, ferr
 		}
+		body := Body{
+			conn = st.conn,
+			pool = st.settings.pool,
+			allocator = allocator,
+			max_body_bytes = st.cap_body,
+		}
+		st.conn = nil
 		return Result{
 			status = current_resp.status,
 			headers = current_resp.headers,
-			body = final_body,
+			body = body,
 			final_url = final_url,
 			reason = current_resp.reason,
 			content_length = current_resp.content_length,
@@ -382,9 +381,11 @@ run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
 }
 
 // request performs one HTTP request with the given method and optional body,
-// following redirects according to options. Any response status is returned
-// in Result with its headers and whole bounded body; release it with
-// result_destroy. On error the returned Result is zero.
+// following redirects according to options. It returns as soon as the final
+// response headers are in; any response status is returned in Result with an
+// unread streaming Body. Consume the body with body_next/body_read/body_copy/
+// body_read_all/body_reader and release the result with result_destroy. On
+// error the returned Result is zero.
 @(require_results)
 request :: proc(method: Method, url: string, body: []u8 = nil, options: Options = {}, allocator := context.allocator) -> (res: Result, err: Error) {
 	if _, perr := parse_url(url); perr != nil {
@@ -448,8 +449,11 @@ take_body :: proc(res: ^Result) -> ([]u8, Error) {
 		result_destroy(res)
 		return nil, Http_Error.Bad_Status
 	}
-	body := res.body
-	res.body = nil
+	body, berr := body_read_all(res)
+	if berr != nil {
+		result_destroy(res)
+		return nil, berr
+	}
 	result_destroy(res)
 	return body, nil
 }

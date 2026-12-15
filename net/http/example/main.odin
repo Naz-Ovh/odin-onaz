@@ -163,13 +163,29 @@ main :: proc() {
 		delete(reply, context.allocator)
 	}
 
-	// Full result: any status, headers, body and final URL in one call.
+	// Full result: any status, headers, streaming body and final URL.
 	res, rerr := http.request(.GET, fmt.tprintf("%s/info", base))
 	if rerr != nil {
 		fmt.eprintln("request failed:", rerr)
 	} else {
-		fmt.printfln("request -> status=%d headers=%d body=%s final_url=%s",
-			res.status, len(res.headers), res.body, res.final_url)
+		body_bytes := 0
+		head: [11]u8
+		head_len := 0
+		for chunk in http.body_next(&res) {
+			body_bytes += len(chunk)
+			for b in chunk {
+				if head_len < len(head) {
+					head[head_len] = b
+					head_len += 1
+				}
+			}
+		}
+		if res.body.err != nil {
+			fmt.eprintln("body failed:", res.body.err)
+		} else {
+			fmt.printfln("request -> status=%d headers=%d body=%s body_bytes=%d final_url=%s",
+				res.status, len(res.headers), string(head[:head_len]), body_bytes, res.final_url)
+		}
 		http.result_destroy(&res)
 	}
 

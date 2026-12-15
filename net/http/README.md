@@ -44,19 +44,38 @@ defer delete(reply, context.allocator)
 ```
 
 `request` returns the full `Result` for any status (no `Bad_Status`
-error): status, headers, body and final URL after redirects. Release it
-with `result_destroy`, which frees the headers block, body and final URL
-in one call.
+error) as soon as the response headers are in: status, headers, an unread
+streaming `Body`, and final URL after redirects. The body owns its
+connection until it reaches EOF or `result_destroy` runs; `result_destroy`
+closes an unfinished body, draining a small leftover of at most
+`BODY_DRAIN_MAX` (64 KiB) so a pooled connection can be reused, otherwise
+closing the connection. Stream it or consume it all:
 
 ```odin
-res, err := http.request(.GET, "https://example.com/")
+res, err := http.request(.GET, "https://example.com/big")
 if err != nil {
 	return err
 }
 defer http.result_destroy(&res)
-fmt.printfln("status=%d headers=%d body=%s final_url=%s",
-	res.status, len(res.headers), res.body, res.final_url)
+
+// Borrowed chunks, valid until the next call:
+for chunk in http.body_next(&res) {
+	use(chunk)
+}
+if res.body.err != nil {
+	return res.body.err // nil at clean EOF
+}
 ```
+
+Other body readers: `body_read(&res, buf)` reads into caller memory and
+returns `Error(io.Error.EOF)` at clean EOF (documented on the proc);
+`body_copy(&res, writer)` copies to an `io.Writer` directly from the
+connection buffer without `io.copy`'s 4 KiB bounce; `body_read_all(&res)`
+returns one owned slice under `max_body_bytes` (one allocation when
+`Content-Length` is known); `body_reader(&res)` returns an `io.Reader`
+whose EOF is `io.Error.EOF`. Streams decode gzip/deflate incrementally.
+Only `body_read_all` and `get`/`post`/`post_json` enforce
+`max_body_bytes`; streaming is unbounded.
 
 Options tune redirects, decoding, body caps, ranges, proxy, pooling, trust
 roots, cancellation, cookies and Basic auth. Pass only the fields you need; every
@@ -140,13 +159,40 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   `post` with `application/json` and the JSON string as the body.
 - `request(method, url, body := nil, options: Options = {}, allocator := context.allocator) -> (Result, Error)` —
   performs one request following redirects per `options` and returns any
-  response status in `Result`; the result is owned with `allocator`.
-- `Result{status: u16, headers: []Header, body: []u8, final_url: string, reason: string, content_length: Maybe(u64), content_encoding: Content_Encoding}` —
+  response status in `Result` once the headers are in; the unread body
+  streams and is owned by `Result` with `allocator`.
+- `Result{status: u16, headers: []Header, body: Body, final_url: string, reason: string, content_length: Maybe(u64), content_encoding: Content_Encoding}` —
   `headers`, `reason` and `content_encoding` borrow one owned storage
-  block; `body` and `final_url` are separately owned.
-- `result_destroy(r: ^Result)` — frees the headers block, body and
-  `final_url` in one call and resets `r` to zero. Safe on `nil` and on an
-  already destroyed result.
+  block; `body` owns the `Conn` and `final_url` is separately owned.
+  `Result{}` is valid.
+- `Body{err: Error}` — streaming response body; `err` is set when
+  `body_next` stops on an error and stays `nil` at clean EOF.
+- `body_next(r: ^Result) -> (chunk: []u8, ok: bool)` — Odin iterator
+  yielding chunks borrowed from the connection buffer (valid until the next
+  call) with no per-chunk allocation.
+- `body_read(r: ^Result, buf: []u8) -> (n: int, err: Error)` — io-style
+  read into caller memory. Clean end of body returns
+  `Error(io.Error.EOF)` and leaves `r.body.err == nil`; other errors are
+  returned and recorded in `r.body.err`. Final bytes may arrive with
+  `err == nil` and the next call then reports EOF.
+- `body_copy(r: ^Result, w: io.Writer) -> (written: i64, err: Error)` —
+  copies the remaining body through `io.Writer` fast path (no 4 KiB
+  bounce buffer); clean EOF returns `nil`.
+- `body_read_all(r: ^Result, allocator := runtime.Allocator{}) -> ([]u8, Error)` —
+  reads the whole remaining body under the request's `max_body_bytes`,
+  owned by `allocator` (default: the Result's allocator). A plain body
+  with known `Content-Length` is allocated once at exact size; chunked,
+  unknown-length and decoded bodies grow and shrink. Over the cap fails
+  with `Body_Too_Large` (or `Decoded_Body_Too_Large` while decoding).
+- `body_reader(r: ^Result) -> io.Reader` — `io.Stream` adapter for
+  `core:io` consumers; clean body EOF maps to `io.Error.EOF`.
+- `BODY_DRAIN_MAX` (64 KiB) — maximum unread body leftover
+  `result_destroy` will drain so a pooled keep-alive connection can be
+  reused; larger leftovers close the connection.
+- `result_destroy(r: ^Result)` — closes the body (returning a finished or
+  small-leftover pooled connection to its pool, otherwise closing it),
+  frees the headers block and `final_url`, and resets `r` to zero. Safe on
+  `nil` and on an already destroyed result.
 - `Options{headers, user_agent, timeout, max_redirects, max_body_bytes, no_decode, range, proxy, pool, cancel, tls_root_store, allow_downgrade, cookies, now_unix, basic_auth}`:
   zero-value rules:
   - `headers` are extra request headers sent in order after `Host`; a
@@ -157,8 +203,10 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   - `max_redirects` zero uses 10 (`DEFAULT_MAX_REDIRECTS`); `-1` (or any
     negative value) does not follow redirects.
   - `max_body_bytes` zero (or negative) uses 64 MiB
-    (`DEFAULT_MAX_BODY_BYTES`); a larger body fails with
-    `Body_Too_Large` (or `Decoded_Body_Too_Large` unless `no_decode` is set).
+    (`DEFAULT_MAX_BODY_BYTES`); `body_read_all` and
+    `get`/`post`/`post_json` fail with `Body_Too_Large` (or
+    `Decoded_Body_Too_Large` while decoding unless `no_decode` is set)
+    when the body exceeds it. Streaming `request` bodies are unbounded.
   - `no_decode` false (the zero value) decodes gzip/deflate; set it true
     to get the raw encoded body.
   - `range` (a `Byte_Range`) sends `Range: bytes=start-end` (or
@@ -266,8 +314,9 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   dot-segments removed, fragment dropped). The caller decides whether to
   follow it.
 - `Error :: union #shared_nil {Http_Error, net.Network_Error, tls.Error,
-  runtime.Allocator_Error}`. `Http_Error` includes `Bad_Status` for the
-  one-liner helpers' non-2xx result.
+  io.Error, runtime.Allocator_Error}`. `Http_Error` includes `Bad_Status`
+  for the one-liner helpers' non-2xx result; `io.Error.EOF` is the
+  `body_read` clean-EOF signal.
 
 ## Behaviour and limits
 
@@ -301,12 +350,12 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
   through a `core:compress/deflate` reader — bounded working memory, no
   whole-body buffering. `deflate` accepts both zlib-wrapped and raw
   DEFLATE (sniffed from the first two bytes). Decoded output is capped
-  by `max_decoded_bytes` (0 = `DEFAULT_MAX_DECODED_BYTES`, 64 MiB; the
-  high level uses `max_body_bytes`; over the cap is
-  `Decoded_Body_Too_Large`); corrupt streams are
-  `Bad_Content_Encoding` and unknown/stacked encodings are
-  `Unsupported_Content_Encoding`. With decoding off bytes pass through
-  untouched.
+  by `max_decoded_bytes` (0 = `DEFAULT_MAX_DECODED_BYTES`, 64 MiB; over
+  the cap is `Decoded_Body_Too_Large`); the high-level streaming body is
+  unbounded and `body_read_all` caps decoded bytes with `max_body_bytes`.
+  Corrupt streams are `Bad_Content_Encoding` and unknown/stacked
+  encodings are `Unsupported_Content_Encoding`. With decoding off bytes
+  pass through untouched.
 - Redirects (high-level `request`/`get`/`post`/`post_json`):
   301/302/303 rewrite to a bodyless GET (HEAD stays HEAD), 307/308 keep
   method and body; relative `Location` values resolve via
@@ -360,8 +409,11 @@ server on 127.0.0.1 and needs no external network. It shows `get`,
 
 - `client.odin` — high-level `Options`/`Result`,
   `get`, `post`, `post_json`, `request`, `result_destroy`.
+- `body.odin` — streaming `Body` reader API (`body_next`, `body_read`,
+  `body_copy`, `body_read_all`, `body_reader`), connection lifetime and
+  bounded destroy drain.
 - `redirect.odin` — redirect hop planning, header filtering, body draining
-  and bounded final body reads used by `request`.
+  and bounded whole-body reads used by `pool_request`.
 - `conn.odin` — `Conn`, `dial*`, `send`, `read_head`, `read_body`, `close`,
   `reusable`, timeouts.
 - `request.odin`, `head.odin`, `url.odin`, `types.odin` — request writing,
@@ -391,7 +443,12 @@ high-level tests cover `get` 200 and 404 (`Bad_Status`), `post_json`
 echoing the body and `Content-Type`, `request` returning any status with
 headers and body, the default `User-Agent`, redirect following and
 `max_redirects = -1`, `max_body_bytes` enforcement, pool reuse across
-calls, and `result_destroy` releasing everything with no leaks. They need
+calls, and `result_destroy` releasing everything with no leaks. Streaming
+body tests cover a 64 MiB `body_next` transfer with no per-chunk
+allocation, `body_copy`/`body_reader`/`body_read`/`body_read_all`,
+truncated Content-Length and chunked errors, streamed gzip decoding, and
+pool reuse or close on fully read, small-leftover and large-leftover
+destroys. They need
 no internet. A live HTTPS test exists only behind
 `-define:HTTP_LIVE_TESTS=true`; run it with `odin test` on this package plus
 that define.

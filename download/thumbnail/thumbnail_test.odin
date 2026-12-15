@@ -83,7 +83,8 @@ thumb_server_thread :: proc(data: rawptr) {
 		return
 	}
 	if len(server.body) > 0 && !write_all(client, server.body) {
-		server.failed = true
+		// A client rejecting an oversized response after the head may close
+		// before the body is fully written; that is an expected abort path.
 	}
 }
 

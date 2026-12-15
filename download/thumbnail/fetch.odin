@@ -69,17 +69,16 @@ fetch_thumbnail :: proc(url: string, allocator: mem.Allocator = context.allocato
 		http_pkg.result_destroy(&res)
 		return nil, .Http_Status
 	}
-	if len(res.body) > MAX_FETCH_BYTES {
+	out, berr := http_pkg.body_read_all(&res)
+	if berr != nil {
 		http_pkg.result_destroy(&res)
+		return nil, map_http_error(berr)
+	}
+	http_pkg.result_destroy(&res)
+	if len(out) > MAX_FETCH_BYTES {
+		delete(out, allocator)
 		return nil, .Too_Large
 	}
-	out, merr := make([]u8, len(res.body), allocator)
-	if merr != nil {
-		http_pkg.result_destroy(&res)
-		return nil, .Out_Of_Memory
-	}
-	copy(out, res.body)
-	http_pkg.result_destroy(&res)
 	return out, .None
 }
 
