@@ -6,10 +6,14 @@ package http
 // connection (and its pool) until the body reaches EOF or result_destroy is
 // called. Callers choose how to consume it:
 //   - body_next: iterator yielding borrowed chunks (valid until the next call)
-//   - body_read: io-style read into caller memory; clean end returns io.Error.EOF
-//   - body_copy: io.Writer fast path using the connection buffer directly
+//   - body_read: io-style read into caller memory; clean end returns Http_Error.Eof
+//   - body_copy: io.Writer fast path using body/connection buffers directly
 //   - body_read_all: bounded whole-body read with one allocation for known lengths
 //   - body_reader: io.Reader/io.Stream adapter for core:io consumers
+//
+// body_next and body_copy lazily allocate one BODY_BUFFER_SIZE read buffer owned
+// by Body and free it when the body is released (on EOF, error or destroy).
+// body_read and body_read_all never allocate that buffer.
 //
 // On a clean end of body the connection returns to the pool immediately (or is
 // closed when no pool is set). result_destroy on an unfinished body drains a
@@ -24,6 +28,10 @@ import "core:io"
 // Larger leftovers close the connection instead.
 BODY_DRAIN_MAX :: 64 * 1024
 
+// BODY_BUFFER_SIZE is the streaming body read buffer allocated lazily on the
+// first body_next/body_copy call and freed when the body is released.
+BODY_BUFFER_SIZE :: 64 * 1024
+
 // Body is the streaming response body held by Result. err is nil at clean EOF
 // and carries the error that stopped body_next, body_read, body_copy or
 // body_read_all otherwise.
@@ -36,7 +44,9 @@ Body :: struct {
 	eof:             bool,
 	failed:          bool,
 	pending_release: bool,
-	chunk:           []u8,
+	// chunk is the lazy BODY_BUFFER_SIZE streaming read/decode buffer used by
+	// body_next and body_copy only; body_read and body_read_all never touch it.
+	chunk: []u8,
 }
 
 body_allocator :: proc(r: ^Result, override := runtime.Allocator{}) -> runtime.Allocator {
@@ -54,7 +64,7 @@ body_allocator :: proc(r: ^Result, override := runtime.Allocator{}) -> runtime.A
 }
 
 // body_release consumes the connection (checkin when pooled, close+free when
-// not) and releases any streaming scratch buffer.
+// not) and releases the streaming body buffer, if allocated.
 body_release :: proc(b: ^Body) {
 	if b == nil {
 		return
@@ -87,8 +97,8 @@ body_fail :: proc(b: ^Body, err: Error) {
 
 error_is_eof :: proc(err: Error) -> bool {
 	#partial switch e in err {
-	case io.Error:
-		return e == .EOF
+	case Http_Error:
+		return e == .Eof
 	}
 	return false
 }
@@ -98,46 +108,64 @@ error_to_io :: proc(err: Error) -> io.Error {
 		return .None
 	}
 	#partial switch e in err {
-	case io.Error:
-		return e
+	case Http_Error:
+		if e == .Eof {
+			return .EOF
+		}
+		if e == .Closed {
+			return .Closed
+		}
 	}
 	return .Unknown
 }
 
-body_borrow_length :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error) {
+// body_writer_error maps a failing io.Writer to Http_Error.Write_Failed: the
+// body was fine, the destination refused the bytes.
+body_writer_error :: proc(err: io.Error) -> Error {
+	_ = err
+	return Http_Error.Write_Failed
+}
+
+body_stream_length :: proc(conn: ^Conn, buf: []u8) -> (chunk: []u8, done: bool, err: Error) {
 	if conn.remaining == 0 {
 		conn.body_done = true
 		return nil, true, nil
 	}
-	if conn.rpos >= conn.rend {
-		conn.rpos = 0
-		conn.rend = 0
-		count, eof, rerr := recv_into(conn, conn.rbuf[:])
-		if rerr != nil {
-			return nil, false, rerr
+	if conn.rpos < conn.rend {
+		take := u64(conn.rend - conn.rpos)
+		if take > conn.remaining {
+			take = conn.remaining
 		}
-		if eof || count == 0 {
-			return nil, false, Http_Error.Unexpected_Eof
+		// take <= rend-rpos fits int and is the exact readable slice length.
+		count := int(take)
+		chunk = conn.rbuf[conn.rpos:conn.rpos + count]
+		conn.rpos += count
+		conn.remaining -= take
+		if conn.remaining == 0 {
+			conn.body_done = true
+			return chunk, true, nil
 		}
-		conn.rend = count
+		return chunk, false, nil
 	}
-	take := u64(conn.rend - conn.rpos)
-	if take > conn.remaining {
-		take = conn.remaining
+	conn.rpos = 0
+	conn.rend = 0
+	want := min(u64(len(buf)), conn.remaining)
+	count, eof, rerr := recv_into(conn, buf[:int(want)])
+	if rerr != nil {
+		return nil, false, rerr
 	}
-	// take <= rend-rpos fits int and is the exact readable slice length.
-	count := int(take)
-	chunk = conn.rbuf[conn.rpos:conn.rpos + count]
-	conn.rpos += count
-	conn.remaining -= take
+	if eof || count == 0 {
+		return nil, false, Http_Error.Unexpected_Eof
+	}
+	conn.remaining -= u64(count)
 	if conn.remaining == 0 {
 		conn.body_done = true
-		return chunk, true, nil
+		return buf[:count], true, nil
 	}
-	return chunk, false, nil
+	return buf[:count], false, nil
 }
 
-body_borrow_until_close :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error) {
+body_stream_until_close :: proc(conn: ^Conn, buf: []u8) -> (chunk: []u8, done: bool, err: Error) {
 	if conn.rpos < conn.rend {
 		chunk = conn.rbuf[conn.rpos:conn.rend]
 		conn.rpos = conn.rend
@@ -145,7 +173,7 @@ body_borrow_until_close :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: E
 	}
 	conn.rpos = 0
 	conn.rend = 0
-	count, eof, rerr := recv_into(conn, conn.rbuf[:])
+	count, eof, rerr := recv_into(conn, buf)
 	if rerr != nil {
 		return nil, false, rerr
 	}
@@ -153,12 +181,10 @@ body_borrow_until_close :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: E
 		conn.body_done = true
 		return nil, true, nil
 	}
-	conn.rend = count
-	chunk = conn.rbuf[:count]
-	return chunk, false, nil
+	return buf[:count], false, nil
 }
 
-body_borrow_chunked :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error) {
+body_stream_chunked :: proc(conn: ^Conn, buf: []u8) -> (chunk: []u8, done: bool, err: Error) {
 	for {
 		switch conn.chunk_state {
 		case .Size:
@@ -178,30 +204,35 @@ body_borrow_chunked :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error
 				conn.chunk_state = .After_Data
 				continue
 			}
-			if conn.rpos >= conn.rend {
-				conn.rpos = 0
-				conn.rend = 0
-				count, eof, rerr := recv_into(conn, conn.rbuf[:])
-				if rerr != nil {
-					return nil, false, rerr
+			if conn.rpos < conn.rend {
+				take := u64(conn.rend - conn.rpos)
+				if take > conn.chunk_left {
+					take = conn.chunk_left
 				}
-				if eof || count == 0 {
-					return nil, false, Http_Error.Unexpected_Eof
+				count := int(take)
+				chunk = conn.rbuf[conn.rpos:conn.rpos + count]
+				conn.rpos += count
+				conn.chunk_left -= take
+				if conn.chunk_left == 0 {
+					conn.chunk_state = .After_Data
 				}
-				conn.rend = count
+				return chunk, false, nil
 			}
-			take := u64(conn.rend - conn.rpos)
-			if take > conn.chunk_left {
-				take = conn.chunk_left
+			conn.rpos = 0
+			conn.rend = 0
+			want := min(u64(len(buf)), conn.chunk_left)
+			count, eof, rerr := recv_into(conn, buf[:int(want)])
+			if rerr != nil {
+				return nil, false, rerr
 			}
-			count := int(take)
-			chunk = conn.rbuf[conn.rpos:conn.rpos + count]
-			conn.rpos += count
-			conn.chunk_left -= take
+			if eof || count == 0 {
+				return nil, false, Http_Error.Unexpected_Eof
+			}
+			conn.chunk_left -= u64(count)
 			if conn.chunk_left == 0 {
 				conn.chunk_state = .After_Data
 			}
-			return chunk, false, nil
+			return buf[:count], false, nil
 		case .After_Data:
 			cerr := consume_chunk_crlf(conn)
 			if cerr != nil {
@@ -224,9 +255,9 @@ body_borrow_chunked :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error
 	}
 }
 
-// body_borrow_raw returns the next raw body slice borrowed from conn's receive
-// buffer without copying. The slice stays valid until the next connection read.
-body_borrow_raw :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error) {
+// body_stream_raw returns the next raw body slice: buffered conn.rbuf bytes
+// are yielded first (borrowed); once empty, reads go straight into buf.
+body_stream_raw :: proc(conn: ^Conn, buf: []u8) -> (chunk: []u8, done: bool, err: Error) {
 	if conn == nil || !conn.open || conn.broken {
 		return nil, false, Http_Error.Closed
 	}
@@ -244,11 +275,11 @@ body_borrow_raw :: proc(conn: ^Conn) -> (chunk: []u8, done: bool, err: Error) {
 	case .None:
 		return nil, false, Http_Error.Bad_State
 	case .Length:
-		return body_borrow_length(conn)
+		return body_stream_length(conn, buf)
 	case .Until_Close:
-		return body_borrow_until_close(conn)
+		return body_stream_until_close(conn, buf)
 	case .Chunked:
-		return body_borrow_chunked(conn)
+		return body_stream_chunked(conn, buf)
 	}
 	return nil, false, Http_Error.Bad_State
 }
@@ -257,7 +288,7 @@ body_ensure_chunk :: proc(b: ^Body) -> Error {
 	if b.chunk != nil {
 		return nil
 	}
-	buf, aerr := make([]u8, RECV_BUFFER_SIZE, b.allocator)
+	buf, aerr := make([]u8, BODY_BUFFER_SIZE, b.allocator)
 	if aerr != nil {
 		return aerr
 	}
@@ -265,9 +296,9 @@ body_ensure_chunk :: proc(b: ^Body) -> Error {
 	return nil
 }
 
-// body_step advances the body once. Raw bodies borrow conn.rbuf directly;
-// decoded bodies decode into a lazy scratch buffer so the decoder's raw input
-// leftovers in conn.rbuf are never overwritten.
+// body_step advances the body once for body_next/body_copy. Raw bodies yield
+// buffered conn.rbuf bytes first and then recv straight into the lazy body
+// buffer; decoded bodies decode into that same body buffer.
 body_step :: proc(b: ^Body) -> (chunk: []u8, done: bool, err: Error) {
 	if b.pending_release {
 		b.pending_release = false
@@ -284,11 +315,11 @@ body_step :: proc(b: ^Body) -> (chunk: []u8, done: bool, err: Error) {
 		return nil, true, nil
 	}
 	conn := b.conn
+	if cerr := body_ensure_chunk(b); cerr != nil {
+		body_fail(b, cerr)
+		return nil, false, b.err
+	}
 	if conn.want_decode && conn.decode_kind != .Identity {
-		if cerr := body_ensure_chunk(b); cerr != nil {
-			body_fail(b, cerr)
-			return nil, false, b.err
-		}
 		for {
 			count, finished, rerr := read_body(conn, b.chunk)
 			if rerr != nil {
@@ -300,21 +331,22 @@ body_step :: proc(b: ^Body) -> (chunk: []u8, done: bool, err: Error) {
 			}
 		}
 	}
-	borrowed, finished, rerr := body_borrow_raw(conn)
+	raw_chunk, finished, rerr := body_stream_raw(conn, b.chunk)
 	if rerr != nil {
 		body_fail(b, rerr)
 		return nil, false, b.err
 	}
-	return borrowed, finished, nil
+	return raw_chunk, finished, nil
 }
 
 // body_next is the Odin iterator over a streaming body:
 //
 //	for chunk in body_next(&res) { ... }
 //
-// Each chunk borrows the connection's receive buffer and is valid only until
-// the next call (or until result_destroy). It yields no chunk at clean EOF or
-// on error; inspect res.body.err after the loop to tell the two apart.
+// Each chunk borrows the connection's receive buffer or the body read buffer
+// and is valid only until the next call (or until result_destroy). It yields
+// no chunk at clean EOF or on error; inspect res.body.err after the loop to
+// tell the two apart.
 body_next :: proc(r: ^Result) -> (chunk: []u8, ok: bool) {
 	if r == nil {
 		return nil, false
@@ -342,13 +374,14 @@ body_next :: proc(r: ^Result) -> (chunk: []u8, ok: bool) {
 	return nil, false
 }
 
-// body_read reads up to len(buf) body bytes into caller memory. A clean end of
-// body is signalled with err == Error(io.Error.EOF) (r.body.err stays nil);
-// any other error is returned and recorded in r.body.err. When the final bytes
-// are returned with n > 0 the error is nil and the next call reports EOF.
+// body_read reads up to len(buf) body bytes into caller memory without
+// allocating the streaming body buffer. A clean end of body is signalled with
+// err == Http_Error.Eof (r.body.err stays nil); any other error is returned
+// and recorded in r.body.err. When the final bytes are returned with n > 0 the
+// error is nil and the next call reports Http_Error.Eof.
 body_read :: proc(r: ^Result, buf: []u8) -> (n: int, err: Error) {
 	if r == nil {
-		return 0, Error(io.Error.EOF)
+		return 0, Http_Error.Eof
 	}
 	b := &r.body
 	if b.pending_release {
@@ -359,11 +392,11 @@ body_read :: proc(r: ^Result, buf: []u8) -> (n: int, err: Error) {
 		return 0, b.err
 	}
 	if b.eof {
-		return 0, Error(io.Error.EOF)
+		return 0, Http_Error.Eof
 	}
 	if b.conn == nil {
 		b.eof = true
-		return 0, Error(io.Error.EOF)
+		return 0, Http_Error.Eof
 	}
 	if len(buf) == 0 {
 		return 0, nil
@@ -384,22 +417,22 @@ body_read :: proc(r: ^Result, buf: []u8) -> (n: int, err: Error) {
 			return count, nil
 		}
 		if done {
-			return 0, Error(io.Error.EOF)
+			return 0, Http_Error.Eof
 		}
 	}
 }
 
-// body_copy writes the remaining body to w. It reads directly from the
-// connection's buffer (or the decode scratch buffer) and writes each chunk
-// once through io.write_full, avoiding io.copy's 4 KiB bounce buffer. Clean
-// EOF returns nil; read and writer errors are returned after the bytes copied
-// so far.
+// body_copy writes the remaining body to w. It reads through the connection
+// and body buffers and writes each chunk once through io.write_full, avoiding
+// io.copy's 4 KiB bounce buffer. Clean EOF returns nil; read errors are
+// returned as body errors, and a failing writer returns Http_Error.Write_Failed
+// after the bytes copied so far.
 body_copy :: proc(r: ^Result, w: io.Writer) -> (written: i64, err: Error) {
 	if r == nil {
 		return 0, nil
 	}
 	if w.procedure == nil {
-		return 0, Error(io.Error.Unsupported)
+		return 0, Http_Error.Bad_State
 	}
 	b := &r.body
 	for {
@@ -411,7 +444,7 @@ body_copy :: proc(r: ^Result, w: io.Writer) -> (written: i64, err: Error) {
 			n, werr := io.write_full(w, chunk)
 			written += i64(n)
 			if werr != nil {
-				return written, werr
+				return written, body_writer_error(werr)
 			}
 		}
 		if done {
@@ -438,7 +471,7 @@ body_reader_stream_proc :: proc(stream_data: rawptr, mode: io.Stream_Mode, p: []
 }
 
 // body_reader returns an io.Reader (io.Stream) over the remaining body so
-// core:io consumers (io.copy, bufio, parsers) can read it. Clean body EOF maps
+// core:io consumers (io.copy, bufio, parsers) can read it. Http_Error.Eof maps
 // to io.Error.EOF.
 body_reader :: proc(r: ^Result) -> io.Reader {
 	return io.Reader{procedure = body_reader_stream_proc, data = r}
@@ -520,30 +553,34 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 	for {
 		if filled == len(buf) {
 			if len(buf) >= max_bytes {
-				// The buffer is full at the cap; probe one more byte to
-				// distinguish a body of exactly max_bytes (clean EOF) from
-				// one that exceeds it.
-				// body_step borrows or decodes without a caller buffer and
-				// returns data, done, or an error (it already failed the body).
-				extra, extra_done, probe_err := body_step(b)
-				if probe_err != nil {
-					if buf != nil {
+				// The buffer is full at the cap. Probe one byte by reusing
+				// the last buffer byte to distinguish a body of exactly
+				// max_bytes (clean EOF) from one that exceeds it, without
+				// allocating a probe or touching the streaming body buffer.
+				last_index := filled - 1
+				last_byte := buf[last_index]
+				for {
+					probe_count, probe_done, probe_err := read_body(conn, buf[last_index:last_index + 1])
+					if probe_err != nil {
 						runtime.delete(buf, alloc)
+						body_fail(b, probe_err)
+						return nil, b.err
 					}
+					if probe_count == 0 {
+						if probe_done {
+							buf[last_index] = last_byte
+							b.eof = true
+							b.pending_release = false
+							body_release(b)
+							return body_read_all_finish(buf, filled, alloc)
+						}
+						continue
+					}
+					runtime.delete(buf, alloc)
+					cerr := body_cap_error(conn)
+					body_fail(b, cerr)
 					return nil, b.err
 				}
-				if len(extra) == 0 && extra_done {
-					b.eof = true
-					b.pending_release = false
-					body_release(b)
-					break
-				}
-				if buf != nil {
-					runtime.delete(buf, alloc)
-				}
-				cerr := body_cap_error(conn)
-				body_fail(b, cerr)
-				return nil, b.err
 			}
 			next, gerr := grow_body_buffer(buf, filled, max_bytes, alloc)
 			if gerr != nil {
@@ -580,9 +617,10 @@ body_read_all_growing :: proc(b: ^Body, conn: ^Conn, alloc: runtime.Allocator, m
 // body_read_all reads the whole remaining body into one owned slice under
 // r.body's max_body_bytes cap (DEFAULT_MAX_BODY_BYTES when unset), returning
 // Body_Too_Large (or Decoded_Body_Too_Large while decoding) over the cap.
-// A plain body with a known Content-Length allocates its exact final size once
-// and reads straight into it; chunked/unknown/decoded bodies grow and shrink.
-// The slice is owned by allocator, defaulting to the Result's allocator.
+// It never allocates the streaming body buffer. A plain body with a known
+// Content-Length allocates its exact final size once and reads straight into
+// it; chunked/unknown/decoded bodies grow and shrink. The slice is owned by
+// allocator, defaulting to the Result's allocator.
 @(require_results)
 body_read_all :: proc(r: ^Result, allocator := runtime.Allocator{}) -> ([]u8, Error) {
 	if r == nil {
@@ -635,7 +673,8 @@ body_read_all :: proc(r: ^Result, allocator := runtime.Allocator{}) -> ([]u8, Er
 }
 
 // body_drain_small tries to finish conn's body within BODY_DRAIN_MAX bytes so
-// result_destroy can return a reusable keep-alive connection to the pool.
+// result_destroy can return a reusable keep-alive connection to the pool. It
+// uses a small stack scratch and never allocates the streaming body buffer.
 body_drain_small :: proc(b: ^Body) -> bool {
 	conn := b.conn
 	if conn == nil {
@@ -651,19 +690,25 @@ body_drain_small :: proc(b: ^Body) -> bool {
 	   conn.framing == .Length && conn.remaining > u64(BODY_DRAIN_MAX) {
 		return false
 	}
+	scratch: [4096]u8
+	scratch_buf := ([^]u8)(rawptr(&scratch[0]))[:len(scratch)]
 	total := 0
 	for {
-		// body_step borrows raw bytes (or decodes into the body's scratch), so
-		// draining needs no buffer; on error it has already failed the body.
-		chunk, done, derr := body_step(b)
+		if conn.body_done {
+			return true
+		}
+		count, done, derr := read_body(conn, scratch_buf)
 		if derr != nil {
 			return false
 		}
-		total += len(chunk)
+		total += count
 		if done {
 			return true
 		}
-		if len(chunk) == 0 || total > BODY_DRAIN_MAX {
+		if count == 0 {
+			return false
+		}
+		if total > BODY_DRAIN_MAX {
 			return false
 		}
 	}

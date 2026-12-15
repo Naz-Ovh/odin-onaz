@@ -10,7 +10,6 @@ package http
 import "base:runtime"
 import "core:crypto/cert_store"
 import "core:crypto/tls"
-import "core:io"
 import "core:net"
 import "core:strings"
 import "core:time"
@@ -221,17 +220,17 @@ Http_Error :: enum {
 	Proxy_Auth_Failed,
 	Proxy_Protocol,
 	Bad_Cookie,
+	Eof,
+	Write_Failed,
 }
 
 // Error is the package error union: its own errors, net errors, tls errors
-// (a TLS 1.2-only server fails here during the handshake), io errors
-// (including io.Error.EOF from body_read and body readers) and allocation
+// (a TLS 1.2-only server fails here during the handshake) and allocation
 // failures.
 Error :: union #shared_nil {
 	Http_Error,
 	net.Network_Error,
 	tls.Error,
-	io.Error,
 	runtime.Allocator_Error,
 }
 

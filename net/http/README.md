@@ -69,14 +69,17 @@ if res.body.err != nil {
 ```
 
 Other body readers: `body_read(&res, buf)` reads into caller memory and
-returns `Error(io.Error.EOF)` at clean EOF (documented on the proc);
+returns `Http_Error.Eof` at clean EOF (documented on the proc);
 `body_copy(&res, writer)` copies to an `io.Writer` directly from the
-connection buffer without `io.copy`'s 4 KiB bounce; `body_read_all(&res)`
-returns one owned slice under `max_body_bytes` (one allocation when
-`Content-Length` is known); `body_reader(&res)` returns an `io.Reader`
-whose EOF is `io.Error.EOF`. Streams decode gzip/deflate incrementally.
-Only `body_read_all` and the one-call helpers enforce
-`max_body_bytes`; streaming is unbounded.
+connection/body buffer without `io.copy`'s 4 KiB bounce (a failing writer
+returns `Http_Error.Write_Failed`); `body_read_all(&res)` returns one owned
+slice under `max_body_bytes` (one allocation when `Content-Length` is
+known); `body_reader(&res)` returns an `io.Reader` whose EOF is
+`io.Error.EOF`. `body_next`/`body_copy` lazily allocate one
+`BODY_BUFFER_SIZE` (64 KiB) body read buffer, freed on EOF/error/destroy;
+`body_read` and `body_read_all` never allocate it. Streams decode
+gzip/deflate incrementally. Only `body_read_all` and the one-call helpers
+enforce `max_body_bytes`; streaming is unbounded.
 
 Options tune redirects, decoding, body caps, ranges, proxy, pooling, trust
 roots, cancellation, cookies and Basic auth. Pass only the fields you need; every
@@ -184,24 +187,30 @@ non-empty one sends `application/json`.
 - `Body{err: Error}` — streaming response body; `err` is set when
   `body_next` stops on an error and stays `nil` at clean EOF.
 - `body_next(r: ^Result) -> (chunk: []u8, ok: bool)` — Odin iterator
-  yielding chunks borrowed from the connection buffer (valid until the next
-  call) with no per-chunk allocation.
+  yielding chunks borrowed from the connection receive buffer or the lazy
+  `BODY_BUFFER_SIZE` body buffer (valid until the next call) with no
+  per-chunk allocation.
 - `body_read(r: ^Result, buf: []u8) -> (n: int, err: Error)` — io-style
-  read into caller memory. Clean end of body returns
-  `Error(io.Error.EOF)` and leaves `r.body.err == nil`; other errors are
-  returned and recorded in `r.body.err`. Final bytes may arrive with
-  `err == nil` and the next call then reports EOF.
+  read into caller memory without allocating the body buffer. Clean end of
+  body returns `Http_Error.Eof` and leaves `r.body.err == nil`; other
+  errors are returned and recorded in `r.body.err`. Final bytes may arrive
+  with `err == nil` and the next call then reports `Http_Error.Eof`.
 - `body_copy(r: ^Result, w: io.Writer) -> (written: i64, err: Error)` —
   copies the remaining body through `io.Writer` fast path (no 4 KiB
-  bounce buffer); clean EOF returns `nil`.
+  bounce buffer); clean EOF returns `nil`, and a failing writer returns
+  `Http_Error.Write_Failed` after the bytes copied so far.
 - `body_read_all(r: ^Result, allocator := runtime.Allocator{}) -> ([]u8, Error)` —
-  reads the whole remaining body under the request's `max_body_bytes`,
-  owned by `allocator` (default: the Result's allocator). A plain body
-  with known `Content-Length` is allocated once at exact size; chunked,
+  reads the whole remaining body under the request's `max_body_bytes`
+  without allocating the streaming body buffer, owned by `allocator`
+  (default: the Result's allocator). A plain body with known
+  `Content-Length` is allocated once at exact size; chunked,
   unknown-length and decoded bodies grow and shrink. Over the cap fails
   with `Body_Too_Large` (or `Decoded_Body_Too_Large` while decoding).
 - `body_reader(r: ^Result) -> io.Reader` — `io.Stream` adapter for
   `core:io` consumers; clean body EOF maps to `io.Error.EOF`.
+- `BODY_BUFFER_SIZE` (64 KiB) — lazy streaming body read/decode buffer
+  allocated on the first `body_next`/`body_copy` call and freed when the
+  body is released.
 - `BODY_DRAIN_MAX` (64 KiB) — maximum unread body leftover
   `result_destroy` will drain so a pooled keep-alive connection can be
   reused; larger leftovers close the connection.
@@ -335,8 +344,8 @@ non-empty one sends `application/json`.
   dot-segments removed, fragment dropped). The caller decides whether to
   follow it.
 - `Error :: union #shared_nil {Http_Error, net.Network_Error, tls.Error,
-  io.Error, runtime.Allocator_Error}`. `Http_Error` includes `Bad_Status`
-  for the one-liner helpers' non-2xx result; `io.Error.EOF` is the
+  runtime.Allocator_Error}`. `Http_Error` includes `Bad_Status` for the
+  one-liner helpers' non-2xx result and `Eof` as the last member, the
   `body_read` clean-EOF signal.
 
 ## Behaviour and limits
@@ -469,11 +478,12 @@ QUERY 307/303 redirects, `head` headers with no body, `request` returning
 any status with headers and body, the default `User-Agent`, redirect following and
 `max_redirects = -1`, `max_body_bytes` enforcement, pool reuse across
 calls, and `result_destroy` releasing everything with no leaks. Streaming
-body tests cover a 64 MiB `body_next` transfer with no per-chunk
-allocation, `body_copy`/`body_reader`/`body_read`/`body_read_all`,
-truncated Content-Length and chunked errors, streamed gzip decoding, and
-pool reuse or close on fully read, small-leftover and large-leftover
-destroys. They need
+body tests cover a 64 MiB `body_next` transfer with one lazy body-buffer
+allocation, Content-Length/chunked (mixed chunk sizes around 64 KiB)/
+until-close bodies, `body_copy`/`body_reader`/`body_read`/`body_read_all`,
+`body_read` and `body_read_all` skipping the streaming buffer, truncated
+Content-Length and chunked errors, streamed gzip decoding, and pool reuse
+or close on fully read, small-leftover and large-leftover destroys. They need
 no internet. A live HTTPS test exists only behind
 `-define:HTTP_LIVE_TESTS=true`; run it with `odin test` on this package plus
 that define.

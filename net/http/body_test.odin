@@ -215,7 +215,9 @@ test_body_next_streams_large_body :: proc(t: ^testing.T) {
 	testing.expect(t, res.body.err == nil, "body err must be nil")
 	testing.expect_value(t, total, LARGE_TEST_BYTES)
 	testing.expect_value(t, checksum, pattern_sum(LARGE_TEST_BYTES))
-	testing.expect_value(t, track.total_allocation_count, before_allocations)
+	// One lazy BODY_BUFFER_SIZE allocation for the whole 64 MiB stream, never
+	// per chunk.
+	testing.expect_value(t, track.total_allocation_count - before_allocations, i64(1))
 	result_destroy(&res)
 	testing.expect_value(t, track.current_memory_allocated, i64(0))
 	stop_pattern_server(t, server, th)
@@ -233,6 +235,7 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 		buf: [4096]u8
 		total: u64
 		checksum: u64
+		last_err: Error = nil
 		for {
 			count, read_err := body_read(&res1, buf[:])
 			total += u64(count)
@@ -242,6 +245,7 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 			if read_err == nil {
 				continue
 			}
+			last_err = read_err
 			if error_is_eof(read_err) {
 				break
 			}
@@ -249,6 +253,7 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 			break
 		}
 		testing.expect(t, res1.body.err == nil, "body_read err must be nil")
+		testing.expect_value(t, last_err, Error(Http_Error.Eof))
 		testing.expect_value(t, total, READ_TEST_BYTES)
 		testing.expect_value(t, checksum, pattern_sum(READ_TEST_BYTES))
 	}
@@ -290,6 +295,10 @@ test_body_read_loop_and_copy_and_reader :: proc(t: ^testing.T) {
 		testing.expect_value(t, writer.total, READ_TEST_BYTES + 17)
 		testing.expect_value(t, writer.checksum, pattern_sum(READ_TEST_BYTES + 17))
 		testing.expect(t, res3.body.err == nil, "body_reader err must be nil")
+		eof_buf: [1]u8
+		eof_n, eof_err := io.read(reader, eof_buf[:])
+		testing.expect_value(t, eof_n, 0)
+		testing.expect_value(t, eof_err, io.Error.EOF)
 	}
 	result_destroy(&res3)
 	runtime.delete(url3, allocator)
