@@ -77,10 +77,12 @@ creation, the example announces the change and uses `echo_pair` and
   `.Backpressure` retry only the suffix starting at the returned count after
   `on_writable`. A zero max_backpressure selects direct writes and no queue.
   Nonzero queues are reserved at connection setup, never grown on writes.
-  A single 16 KiB cork batches small writes during on_data or between `cork`
-  and `uncork`. Only batch what the queue could retain on EAGAIN. Larger
-  writes bypass the cork. A nonfinal flush uses MSG_MORE. A large body can
-  go through writev with a corked prefix. Explicit close discards unsent data.
+  During on_data the first write sends directly; further writes batch in a
+  16 KiB cork flushed when the callback returns. Between `cork` and `uncork`
+  all small writes batch. Only batch what the queue could retain on EAGAIN.
+  Larger writes bypass the cork. A nonfinal flush uses MSG_MORE. A large body
+  can go through writev with a corked prefix. Explicit close discards unsent
+  data.
 - `timeout` accepts 0–1020 seconds and rounds up to four-second ticks.
   `long_timeout` accepts 0–255 minutes. Both use one-byte countdowns.
   Zero cancels. These are sweep-relative one-shots, so the first tick may
@@ -201,13 +203,16 @@ raises the soft nofile limit when needed. For idle memory it measures the
 difference between median-of-five smaps_rollup RSS readings before setup and
 with 10,000 connections held in one process. Both ends are counted. The idle
 contexts use zero extension and queue bytes. Linux amd64 layout is 64 bytes
-per record and 548,240 fixed bytes. With 20,001 slots this is 1,828,304 bytes
-or 91.42 bytes per connected endpoint including the loop and one reserved
+per record and 557,480 fixed bytes. With 20,001 slots this is 1,837,544 bytes
+or 91.88 bytes per connected endpoint including the loop and one reserved
 listener slot. This is reserved storage. Untouched pages may not be resident.
 Use the benchmark output for measured RSS and check its transport label.
-Throughput counts verified round trips of 64 or 4096 bytes with one request
-in flight per client at 1, 100 and 1000 connections. Each result is the median
-of five 20,000-message runs excluding connection setup.
+Throughput counts verified round trips of 64 or 4096 bytes at 1, 100 and 1000
+connections with 1 and 16 requests in flight per client. Each result is the
+median of five 20,000-message runs excluding connection setup. Payload
+verification uses libc.memcmp to match the C reference. `bench_loop idle`
+measures idle memory only, and `bench_loop single <size> <connections>
+<inflight>` prints one timed sample for interleaved comparisons.
 
 On Windows, run the same checks and then the test suite and example (the
 bench tool is Linux-only and is not run there):

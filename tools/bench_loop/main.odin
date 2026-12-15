@@ -1,7 +1,7 @@
 #+build linux
 package main
 
-import "core:bytes"
+import "core:c/libc"
 import "core:fmt"
 import "core:net"
 import "core:os"
@@ -27,7 +27,7 @@ transport :: proc(st: ^State) -> string {
 }
 
 Progress :: struct {
-	offset, rounds: int,
+	offset, sent: int,
 }
 
 @(require_results)
@@ -113,18 +113,23 @@ send :: proc(l: ^io.Loop, s: io.Socket, data: []u8) {
 receive :: proc(l: ^io.Loop, s: io.Socket, data: []u8) {
 	st := cast(^State)l.user_data
 	p := cast(^Progress)io.socket_ext(l, s)
-	if len(data) > len(st.message) - p.offset ||
-	   !bytes.equal(data, st.message[p.offset:p.offset + len(data)]) {
-		st.failed = true
-		return
-	}
-	p.offset += len(data)
-	if p.offset == len(st.message) {
-		p.offset = 0
-		p.rounds += 1
-		st.completed += 1
-		if p.rounds < st.rounds {
-			send(l, s, st.message)
+	at := 0
+	for at < len(data) {
+		take := min(len(data) - at, len(st.message) - p.offset)
+		if libc.memcmp(raw_data(data[at:]), raw_data(st.message[p.offset:]),
+		               uint(take)) != 0 {
+			st.failed = true
+			return
+		}
+		p.offset += take
+		at += take
+		if p.offset == len(st.message) {
+			p.offset = 0
+			st.completed += 1
+			if p.sent < st.rounds {
+				send(l, s, st.message)
+				p.sent += 1
+			}
 		}
 	}
 }
@@ -197,7 +202,7 @@ idle :: proc() -> io.Error {
 }
 
 @(require_results)
-throughput :: proc(count, size: int) -> io.Error {
+throughput :: proc(count, size, inflight, repeats: int) -> io.Error {
 	l: io.Loop
 	if e := io.loop_init(&l, 2 * count + 1, size_of(Progress)); e != .None {
 		return e
@@ -208,16 +213,17 @@ throughput :: proc(count, size: int) -> io.Error {
 		b = u8(i % 251)
 	}
 	st := State{message = payload[:size], rounds = 20000 / count}
-	server := io.Context{on_open = accepted, on_data = send, on_close = failed, max_backpressure = size}
+	queue := size * inflight
+	server := io.Context{on_open = accepted, on_data = send, on_close = failed, max_backpressure = queue}
 	client := io.Context{
 		on_open = opened, on_data = receive, on_close = failed,
-		ext_size = size_of(Progress), max_backpressure = size,
+		ext_size = size_of(Progress), max_backpressure = queue,
 	}
 	if e := establish(&l, &st, count, &server, &client); e != .None {
 		return e
 	}
 	rates: [5]f64
-	for &rate in rates {
+	for i in 0 ..< repeats {
 		st.completed = 0
 		for s in st.clients[:count] {
 			p := cast(^Progress)io.socket_ext(&l, s)
@@ -225,10 +231,17 @@ throughput :: proc(count, size: int) -> io.Error {
 		}
 		start := time.tick_now()
 		for s in st.clients[:count] {
-			send(&l, s, st.message)
+			p := cast(^Progress)io.socket_ext(&l, s)
+			for _ in 0 ..< min(inflight, st.rounds) {
+				send(&l, s, st.message)
+				p.sent += 1
+			}
 		}
+		iterations := 0
 		for st.completed < count * st.rounds {
-			if st.failed || time.tick_diff(start, time.tick_now()) > 60 * time.Second {
+			iterations += 1
+			if st.failed ||
+			   (iterations & 63 == 0 && time.tick_diff(start, time.tick_now()) > 60 * time.Second) {
 				return .System
 			}
 			if e := io.loop_run_once(&l, 1000); e != .None {
@@ -239,12 +252,23 @@ throughput :: proc(count, size: int) -> io.Error {
 		if st.failed || elapsed <= 0 {
 			return .System
 		}
-		rate = f64(st.completed) / elapsed
+		rates[i] = f64(st.completed) / elapsed
 	}
-	slice.sort(rates[:])
-	fmt.printf("%s, %d B, %d connections, %.0f messages/s (median of 5)\n",
-		transport(&st), size, count, rates[2])
+	slice.sort(rates[:repeats])
+	result := rates[repeats / 2]
+	label := "(median of 5)"
+	if repeats == 1 {
+		label = "(single run)"
+	}
+	fmt.printf("%s, %d B, %d connections, inflight %d, %.0f messages/s %s\n",
+		transport(&st), size, count, inflight, result, label)
 	return .None
+}
+
+@(require_results)
+number_arg :: proc(text: string) -> (int, bool) {
+	n, ok := strconv.parse_int(text, 10)
+	return n, ok && n >= 0
 }
 
 main :: proc() {
@@ -252,15 +276,47 @@ main :: proc() {
 		fmt.println("Need RLIMIT_NOFILE >= 20100")
 		os.exit(1)
 	}
+	if len(os.args) > 1 {
+		switch os.args[1] {
+		case "idle":
+			if err := idle(); err != .None {
+				fmt.println("idle benchmark failed", err)
+				os.exit(1)
+			}
+		case "single":
+			if len(os.args) != 5 {
+				fmt.println("usage: bench_loop single <size> <connections> <inflight>")
+				os.exit(1)
+			}
+			size, ok_size := number_arg(os.args[2])
+			count, ok_count := number_arg(os.args[3])
+			inflight, ok_inflight := number_arg(os.args[4])
+			if !ok_size || !ok_count || !ok_inflight || size < 1 || size > 4096 ||
+			   count < 1 || count > 1000 || inflight < 1 || inflight > 64 {
+				fmt.println("invalid single benchmark arguments")
+				os.exit(1)
+			}
+			if err := throughput(count, size, inflight, 1); err != .None {
+				fmt.println("echo benchmark failed", size, count, inflight, err)
+				os.exit(1)
+			}
+		case:
+			fmt.println("usage: bench_loop [idle | single <size> <connections> <inflight>]")
+			os.exit(1)
+		}
+		return
+	}
 	if err := idle(); err != .None {
 		fmt.println("idle benchmark failed", err)
 		os.exit(1)
 	}
-	for size in ([2]int{64, 4096}) {
-		for count in ([3]int{1, 100, 1000}) {
-			if err := throughput(count, size); err != .None {
-				fmt.println("echo benchmark failed", size, count, err)
-				os.exit(1)
+	for inflight in ([2]int{1, 16}) {
+		for size in ([2]int{64, 4096}) {
+			for count in ([3]int{1, 100, 1000}) {
+				if err := throughput(count, size, inflight, 5); err != .None {
+					fmt.println("echo benchmark failed", size, count, inflight, err)
+					os.exit(1)
+				}
 			}
 		}
 	}

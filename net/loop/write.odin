@@ -8,11 +8,12 @@ cork :: proc(l: ^Loop, s: Socket) -> Error {
 		return .Invalid
 	}
 	l.corked = s
+	l.cork_auto = false
 	return .None
 }
 
 @(private, require_results)
-flush :: proc(l: ^Loop, s: Socket, p: ^Slot, more: bool) -> Error {
+flush :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, more: bool) -> Error {
 	data := l.buffers.cork[:l.cork_len]
 	l.cork_len = 0
 	n, err := send(l, s, p, data, more)
@@ -23,6 +24,16 @@ flush :: proc(l: ^Loop, s: Socket, p: ^Slot, more: bool) -> Error {
 	return .None
 }
 
+@(private, require_results)
+uncork_slot :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot) -> Error {
+	l.corked = 0
+	l.cork_auto = false
+	if l.cork_len == 0 {
+		return .None
+	}
+	return flush(l, s, p, false)
+}
+
 // uncork sends the final batch without MSG_MORE. Queued bytes drain on OUT.
 @(require_results)
 uncork :: proc(l: ^Loop, s: Socket) -> Error {
@@ -30,43 +41,64 @@ uncork :: proc(l: ^Loop, s: Socket) -> Error {
 	if p == nil || l.corked != s {
 		return .Invalid
 	}
-	l.corked = 0
-	return flush(l, s, p, false)
+	return uncork_slot(l, s, p)
 }
 
 // write returns bytes accepted, including buffered bytes. On Backpressure
 // retry only data[written:] after on_writable. No borrowed slice is retained.
 @(require_results)
 write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error) {
-	p := lookup(l, s)
+	p: ^Slot
+	if l != nil && l.hot_socket == s {
+		p = l.hot_slot
+		if p == nil || p.gen != u32(u64(s) >> 32) {
+			p = lookup(l, s)
+		}
+	} else {
+		p = lookup(l, s)
+	}
 	if p == nil || p.kind != .Open || p.closing {
 		return 0, .Closed
 	}
 	// Future TLS egress transform goes here, before batching ciphertext.
 	if l.corked == s {
-		// Reserve enough queue room to retain the whole cork on EAGAIN.
-		space := min(len(l.buffers.cork), len(p.queue) - (p.end - p.start))
-		if len(data) <= space - l.cork_len && len(data) < len(l.buffers.cork) {
-			l.cork_len += copy(l.buffers.cork[l.cork_len:], data)
-			return len(data), .None
-		}
-		if l.cork_len > 0 && len(data) >= len(l.buffers.cork) && p.start == p.end {
-			// Scatter/gather a short header and a large body without joining them.
-			prefix := l.buffers.cork[:l.cork_len]
-			l.cork_len = 0
-			return send(l, s, p, data, false, prefix)
-		}
-		if l.cork_len > 0 {
-			if e := flush(l, s, p, true); e != .None {
-				return 0, e
+		// The first write under automatic corking sends directly, avoiding a
+		// copy for callbacks that write once. Later writes batch as usual.
+		if l.cork_auto {
+			l.cork_auto = false
+			if p.start == p.end {
+				return send(l, s, p, data, false)
 			}
+		}
+		return write_corked(l, s, p, data)
+	}
+	return send(l, s, p, data, false)
+}
+
+@(private, require_results)
+write_corked :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8) -> (int, Error) {
+	// Reserve enough queue room to retain the whole cork on EAGAIN.
+	space := min(len(l.buffers.cork), len(p.queue) - (p.end - p.start))
+	if len(data) <= space - l.cork_len && len(data) < len(l.buffers.cork) {
+		l.cork_len += copy(l.buffers.cork[l.cork_len:], data)
+		return len(data), .None
+	}
+	if l.cork_len > 0 && len(data) >= len(l.buffers.cork) && p.start == p.end {
+		// Scatter/gather a short header and a large body without joining them.
+		prefix := l.buffers.cork[:l.cork_len]
+		l.cork_len = 0
+		return send(l, s, p, data, false, prefix)
+	}
+	if l.cork_len > 0 {
+		if e := flush(l, s, p, true); e != .None {
+			return 0, e
 		}
 	}
 	return send(l, s, p, data, false)
 }
 
 @(private, require_results)
-send :: proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
+send :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
 	if len(data) == 0 {
 		return 0, .None
 	}
@@ -87,24 +119,30 @@ send :: proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, more: bool, prefix: []u8
 			return n, .None
 		}
 	}
-	if p.start != 0 && len(data) - n > len(p.queue) - p.end {
+	return send_tail(l, s, p, data, n)
+}
+
+@(private, require_results)
+send_tail :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, n: int) -> (int, Error) {
+	written := n
+	if p.start != 0 && len(data) - written > len(p.queue) - p.end {
 		p.end = copy(p.queue, p.queue[p.start:p.end])
 		p.start = 0
 	}
-	copied := copy(p.queue[p.end:], data[n:])
+	copied := copy(p.queue[p.end:], data[written:])
 	p.end += copied
-	n += copied
+	written += copied
 	if !p.waiting {
 		p.waiting = true
 		if err := backend_watch(l, s, p, false); err != .None {
 			close(l, s)
-			return n - copied, err
+			return written - copied, err
 		}
 	}
-	if n < len(data) {
-		return n, .Backpressure
+	if written < len(data) {
+		return written, .Backpressure
 	}
-	return n, .None
+	return written, .None
 }
 
 // shutdown sends FIN once all accepted bytes have reached the kernel.

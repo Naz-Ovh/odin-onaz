@@ -44,8 +44,10 @@ Loop :: struct {
 	buffers: ^Buffers,
 	stride, capacity, used, active: int,
 	free_head, closed_head: u32,
-	corked: Socket,
+	corked, hot_socket: Socket,
 	cork_len: int,
+	hot_slot: ^Slot,
+	cork_auto: bool,
 	phase: u64,
 	lock: sync.Mutex,
 	jobs: [256]Job,
@@ -186,7 +188,6 @@ loop_run_once :: proc(l: ^Loop, timeout_ms: i32) -> Error {
 		return .Invalid
 	}
 	l.dispatching = true
-	defer l.dispatching = false
 	l.stopped = false
 	if l.pre != nil {
 		l.pre(l, l.user_data)
@@ -198,6 +199,9 @@ loop_run_once :: proc(l: ^Loop, timeout_ms: i32) -> Error {
 	if l.post != nil {
 		l.post(l, l.user_data)
 	}
-	reclaim(l)
+	if l.closed_head != 0 {
+		reclaim(l)
+	}
+	l.dispatching = false
 	return err
 }

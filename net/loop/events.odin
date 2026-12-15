@@ -131,21 +131,28 @@ receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
 			close(l, s)
 		}
 	} else if n > 0 && p.ctx.on_data != nil {
-		auto := cork(l, s) == .None
+		auto := l.corked == 0
+		if auto {
+			l.corked = s
+			l.cork_auto = true
+		}
 		// Future TLS ingress transform goes here, before exposing plaintext.
 		p.ctx.on_data(l, s, buf[:n])
 		if auto && l.corked == s {
-			_ = uncork(l, s)
+			l.corked = 0
+			l.cork_auto = false
+			if l.cork_len > 0 {
+				_ = flush(l, s, p, false)
+			}
 		}
 	}
 }
 
-@(private = "package", require_results)
-dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error {
-	p := lookup(l, s)
-	if p == nil {
-		return .None
-	}
+@(private, require_results)
+dispatch_other :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot,
+                                       readable, writable, fault: bool) -> Error {
+	_ = readable
+	_ = writable
 	switch p.kind {
 	case .Free, .Closed:
 		return .None
@@ -172,14 +179,32 @@ dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error 
 			p.ctx.on_open(l, s)
 		}
 	case .Open:
-		if writable && p.waiting {
-			drain(l, s, p)
+		return .None
+	}
+	return .None
+}
+
+@(private = "package", require_results)
+dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error {
+	p := lookup(l, s)
+	if p == nil {
+		return .None
+	}
+	l.hot_socket = s
+	l.hot_slot = p
+	if p.kind != .Open {
+		return dispatch_other(l, s, p, readable, writable, fault)
+	}
+	if writable && p.waiting {
+		drain(l, s, p)
+		if p.kind != .Open {
+			return .None
 		}
-		if p.kind == .Open && want_read(l, p) && (readable || fault) {
-			receive(l, s, p, fault)
-		} else if p.kind == .Open && fault {
-			close(l, s)
-		}
+	}
+	if want_read(l, p) && (readable || fault) {
+		receive(l, s, p, fault)
+	} else if fault {
+		close(l, s)
 	}
 	return .None
 }

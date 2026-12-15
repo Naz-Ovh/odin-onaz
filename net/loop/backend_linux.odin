@@ -11,7 +11,7 @@ FD :: linux.Fd
 @(private = "package")
 Backend :: struct {
 	epoll, wake, timer: FD,
-	events: [256]linux.EPoll_Event,
+	events: [1024]linux.EPoll_Event,
 }
 
 @(private = "package")
@@ -113,6 +113,21 @@ backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
 	return .None
 }
 
+@(private, require_results)
+backend_callback :: #force_no_inline proc(l: ^Loop, marker: u64) -> Error {
+	b := &l.backend
+	switch marker {
+	case 0:
+		_ = counter(b.wake) or_return
+		run_jobs(l)
+	case 1:
+		ticks := counter(b.timer) or_return
+		sweep(l, ticks)
+	case:
+	}
+	return .None
+}
+
 @(private = "package", require_results)
 backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
 	b := &l.backend
@@ -124,19 +139,17 @@ backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
 		return .System
 	}
 	for event in b.events[:n] {
-		switch event.data.u64 {
-		case 0:
-			_ = counter(b.wake) or_return
-			run_jobs(l)
-		case 1:
-			ticks := counter(b.timer) or_return
-			sweep(l, ticks)
-		case:
-			f := event.events
-			if e := dispatch(l, Socket(event.data.u64), .IN in f || .RDHUP in f,
-			                 .OUT in f, .ERR in f || .HUP in f); e != .None {
+		marker := event.data.u64
+		if marker <= 1 {
+			if e := backend_callback(l, marker); e != .None {
 				return e
 			}
+			continue
+		}
+		f := event.events
+		if e := dispatch(l, Socket(marker), .IN in f || .RDHUP in f,
+		                 .OUT in f, .ERR in f || .HUP in f); e != .None {
+			return e
 		}
 	}
 	return .None
@@ -296,7 +309,7 @@ vector_send :: proc(fd: FD, data, prefix: []u8) -> (int, linux.Errno) {
 }
 
 @(private = "package", require_results)
-backend_send :: proc(p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
+backend_send :: #force_inline proc(p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
 	fd := p.fd
 	for {
 		n: int

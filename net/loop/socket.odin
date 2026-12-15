@@ -87,7 +87,15 @@ lookup :: proc(l: ^Loop, s: Socket, closed := false) -> ^Slot {
 
 // socket_ext borrows zeroed 16-byte-aligned inline data through the close callback.
 socket_ext :: proc(l: ^Loop, s: Socket) -> rawptr {
-	p := lookup(l, s, true)
+	p: ^Slot
+	if l != nil && l.hot_socket == s {
+		p = l.hot_slot
+		if p == nil || p.gen != u32(u64(s) >> 32) || p.kind == .Free {
+			p = lookup(l, s, true)
+		}
+	} else {
+		p = lookup(l, s, true)
+	}
 	if p == nil || p.ctx.ext_size == 0 {
 		return nil
 	}
@@ -142,6 +150,7 @@ retire :: proc(l: ^Loop, s: Socket, p: ^Slot, notify: bool) {
 	l.active -= 1
 	if l.corked == s {
 		l.corked, l.cork_len = 0, 0
+		l.cork_auto = false
 	}
 	if notify && p.ctx.on_close != nil {
 		was := l.dispatching
