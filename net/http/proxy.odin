@@ -59,8 +59,8 @@ proxy_config_valid :: proc(proxy: Proxy_Options) -> bool {
 }
 
 // authority_of formats host:port for CONNECT, bracketing a bare
-// IPv6 literal host.
-authority_of :: proc(host: string, port: int, allocator := context.temp_allocator) -> string {
+// IPv6 literal host. The result is owned with allocator.
+authority_of :: proc(host: string, port: int, allocator := context.allocator) -> string {
 	b := strings.builder_make(allocator)
 	if strings.contains(host, ":") && !strings.has_prefix(host, "[") {
 		strings.write_string(&b, "[")
@@ -72,6 +72,71 @@ authority_of :: proc(host: string, port: int, allocator := context.temp_allocato
 	strings.write_byte(&b, ':')
 	write_u64_to_builder(&b, u64(port))
 	return strings.to_string(b)
+}
+
+proxy_len_add :: proc "contextless" (total: ^u64, amount: int) -> bool {
+	if amount < 0 || u64(amount) > max(u64) - total^ {
+		return false
+	}
+	total^ += u64(amount)
+	return true
+}
+
+proxy_buf_append :: proc(dst: []u8, at: ^int, data: []u8) -> bool {
+	if at^ < 0 || at^ > len(dst) || len(data) > len(dst) - at^ {
+		return false
+	}
+	copy(dst[at^:], data)
+	at^ += len(data)
+	return true
+}
+
+proxy_buf_append_string :: proc(dst: []u8, at: ^int, s: string) -> bool {
+	return proxy_buf_append(dst, at, transmute([]u8)s)
+}
+
+proxy_buf_append_u64 :: proc(dst: []u8, at: ^int, value: u64) -> bool {
+	digits: [20]byte
+	n := 0
+	v := value
+	for {
+		digits[n] = byte('0' + v % 10)
+		n += 1
+		v /= 10
+		if v == 0 {
+			break
+		}
+	}
+	if at^ < 0 || at^ > len(dst) || n > len(dst) - at^ {
+		return false
+	}
+	for i := n - 1; i >= 0; i -= 1 {
+		dst[at^] = digits[i]
+		at^ += 1
+	}
+	return true
+}
+
+authority_length :: proc(host: string, port: int) -> int {
+	n := len(host) + 1 + u64_decimal_digits(u64(port))
+	if strings.contains(host, ":") && !strings.has_prefix(host, "[") {
+		n += 2
+	}
+	return n
+}
+
+proxy_buf_append_authority :: proc(dst: []u8, at: ^int, host: string, port: int) -> bool {
+	brackets := strings.contains(host, ":") && !strings.has_prefix(host, "[")
+	if brackets && !proxy_buf_append_string(dst, at, "[") {
+		return false
+	}
+	if !proxy_buf_append_string(dst, at, host) {
+		return false
+	}
+	if brackets && !proxy_buf_append_string(dst, at, "]") {
+		return false
+	}
+	return proxy_buf_append_string(dst, at, ":") && proxy_buf_append_u64(dst, at, u64(port))
 }
 
 // dial_direct_host races host itself (Happy Eyeballs) under the
@@ -96,7 +161,7 @@ dial_direct_host :: proc(host: string, port: int, connect_timeout: time.Duration
 // options.proxy, with timeouts and cancellation applied. On
 // failure the socket is closed and an Error returned. TLS, when
 // wanted, runs over the returned socket by the caller.
-open_transport :: proc(host: string, port: int, connect_timeout: time.Duration, read_timeout: time.Duration, write_timeout: time.Duration, options: Dial_Options) -> (net.TCP_Socket, Error) {
+open_transport :: proc(host: string, port: int, connect_timeout: time.Duration, read_timeout: time.Duration, write_timeout: time.Duration, options: Dial_Options, allocator := context.allocator) -> (net.TCP_Socket, Error) {
 	proxy := options.proxy
 	if proxy.kind == .None {
 		return dial_direct_host(host, port, connect_timeout, read_timeout, write_timeout, options.cancel)
@@ -112,7 +177,7 @@ open_transport :: proc(host: string, port: int, connect_timeout: time.Duration, 
 	herr: Error
 	switch proxy.kind {
 	case .Http:
-		herr = proxy_connect_tunnel(tcp, host, port, proxy, options.cancel)
+		herr = proxy_connect_tunnel(tcp, host, port, proxy, options.cancel, allocator)
 	case .Socks5:
 		herr = proxy_socks5_tunnel(tcp, host, port, proxy, options.cancel)
 	case .None:
@@ -209,42 +274,123 @@ connect_head_prefix_valid :: proc(head: []byte) -> bool {
 	return true
 }
 
-// proxy_connect_tunnel runs one HTTP CONNECT exchange over sock:
-// the request, then a bounded response head read byte-wise (so no
-// tunneled byte can be over-read past the head). 200 opens the
-// tunnel, 407 is Proxy_Auth_Failed, anything else (garbage status
-// line, oversized or truncated head) is Proxy_Protocol.
-proxy_connect_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, proxy: Proxy_Options, cancel: ^dial.Cancel_Token) -> Error {
-	authority := authority_of(host, port)
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, "CONNECT ")
-	strings.write_string(&b, authority)
-	strings.write_string(&b, " HTTP/1.1\r\nHost: ")
-	strings.write_string(&b, authority)
-	strings.write_string(&b, "\r\n")
-	if len(proxy.username) > 0 || len(proxy.password) > 0 {
-		creds := strings.concatenate([]string{proxy.username, ":", proxy.password}, context.temp_allocator)
-		encoded, berr := base64.encode(transmute([]byte)creds, base64.ENC_TABLE, context.temp_allocator)
-		if berr != nil {
-			return berr
+Proxy_Connect_Head :: struct {
+	has_creds:   bool,
+	raw:         []u8,
+	raw_heap:    []u8,
+	encoded_len: int,
+	head:        []u8,
+	head_heap:   []u8,
+	head_stack:  [1024]u8,
+	raw_stack:   [512]u8,
+}
+
+proxy_connect_head_free :: proc(h: ^Proxy_Connect_Head, allocator: runtime.Allocator) {
+	if h.raw_heap != nil {
+		runtime.delete(h.raw_heap, allocator)
+		h.raw_heap = nil
+	}
+	if h.head_heap != nil {
+		runtime.delete(h.head_heap, allocator)
+		h.head_heap = nil
+	}
+}
+
+proxy_connect_head_prepare :: proc(h: ^Proxy_Connect_Head, host: string, port: int, proxy: Proxy_Options, allocator: runtime.Allocator) -> Error {
+	h.has_creds = len(proxy.username) > 0 || len(proxy.password) > 0
+	auth_prefix := "Proxy-Authorization: Basic "
+	if h.has_creds {
+		if len(proxy.password) > max(int) - 1 - len(proxy.username) {
+			return runtime.Allocator_Error.Out_Of_Memory
 		}
-		strings.write_string(&b, "Proxy-Authorization: Basic ")
-		strings.write_string(&b, encoded)
-		strings.write_string(&b, "\r\n")
+		raw_len := len(proxy.username) + 1 + len(proxy.password)
+		if raw_len <= len(h.raw_stack) {
+			n := copy(h.raw_stack[:], transmute([]u8)proxy.username)
+			h.raw_stack[n] = ':'
+			n += 1
+			n += copy(h.raw_stack[n:], transmute([]u8)proxy.password)
+			h.raw = h.raw_stack[:n]
+		} else {
+			buf, aerr := make([]u8, raw_len, allocator)
+			if aerr != nil {
+				return aerr
+			}
+			h.raw_heap = buf
+			n := copy(buf, transmute([]u8)proxy.username)
+			buf[n] = ':'
+			n += 1
+			copy(buf[n:], transmute([]u8)proxy.password)
+			h.raw = buf
+		}
+		h.encoded_len = base64.encoded_len(h.raw, {})
 	}
-	strings.write_string(&b, "Proxy-Connection: Keep-Alive\r\n\r\n")
-	head := strings.to_string(b)
-	if serr := tcp_send_all(sock, transmute([]byte)head, cancel); serr != nil {
-		return serr
+	authority_len := authority_length(host, port)
+	total_u64: u64 = 0
+	if !proxy_len_add(&total_u64, len("CONNECT ")) || !proxy_len_add(&total_u64, authority_len) ||
+	   !proxy_len_add(&total_u64, len(" HTTP/1.1\r\nHost: ")) || !proxy_len_add(&total_u64, authority_len) ||
+	   !proxy_len_add(&total_u64, len("\r\n")) {
+		return runtime.Allocator_Error.Out_Of_Memory
 	}
+	if h.has_creds {
+		if !proxy_len_add(&total_u64, len(auth_prefix)) || !proxy_len_add(&total_u64, h.encoded_len) || !proxy_len_add(&total_u64, 2) {
+			return runtime.Allocator_Error.Out_Of_Memory
+		}
+	}
+	if !proxy_len_add(&total_u64, len("Proxy-Connection: Keep-Alive\r\n\r\n")) || total_u64 > u64(max(int)) {
+		return runtime.Allocator_Error.Out_Of_Memory
+	}
+	total_len := int(total_u64)
+	if total_len <= len(h.head_stack) {
+		h.head = h.head_stack[:total_len]
+	} else {
+		buf, aerr := make([]u8, total_len, allocator)
+		if aerr != nil {
+			return aerr
+		}
+		h.head_heap = buf
+		h.head = buf
+	}
+	return nil
+}
+
+proxy_connect_head_fill :: proc(h: ^Proxy_Connect_Head, host: string, port: int) -> bool {
+	auth_prefix := "Proxy-Authorization: Basic "
+	at := 0
+	ok := proxy_buf_append_string(h.head, &at, "CONNECT ") && proxy_buf_append_authority(h.head, &at, host, port)
+	ok = ok && proxy_buf_append_string(h.head, &at, " HTTP/1.1\r\nHost: ") && proxy_buf_append_authority(h.head, &at, host, port)
+	ok = ok && proxy_buf_append_string(h.head, &at, "\r\n")
+	if ok && h.has_creds {
+		ok = proxy_buf_append_string(h.head, &at, auth_prefix)
+		if ok {
+			if _, berr := base64.encode_into_buf(h.head[at:at + h.encoded_len], h.raw, base64.ENC_TABLE, {}); berr != nil {
+				return false
+			}
+			at += h.encoded_len
+		}
+		ok = ok && proxy_buf_append_string(h.head, &at, "\r\n")
+	}
+	ok = ok && proxy_buf_append_string(h.head, &at, "Proxy-Connection: Keep-Alive\r\n\r\n")
+	return ok && at == len(h.head)
+}
+
+proxy_connect_send_head :: proc(sock: net.TCP_Socket, host: string, port: int, proxy: Proxy_Options, cancel: ^dial.Cancel_Token, allocator: runtime.Allocator) -> Error {
+	h: Proxy_Connect_Head
+	defer proxy_connect_head_free(&h, allocator)
+	if perr := proxy_connect_head_prepare(&h, host, port, proxy, allocator); perr != nil {
+		return perr
+	}
+	if !proxy_connect_head_fill(&h, host, port) {
+		return Http_Error.Bad_State
+	}
+	return tcp_send_all(sock, h.head, cancel)
+}
+
+proxy_connect_read_reply :: proc(sock: net.TCP_Socket, cancel: ^dial.Cancel_Token) -> Error {
 	buf: [MAX_PROXY_HEAD_BYTES]byte
 	count := 0
 	for {
 		one: [1]byte
 		if rerr := tcp_read_exact(sock, one[:], cancel); rerr != nil {
-			if rerr == Http_Error.Proxy_Protocol || rerr == Http_Error.Timed_Out || rerr == Http_Error.Cancelled {
-				return rerr
-			}
 			return rerr
 		}
 		if count >= MAX_PROXY_HEAD_BYTES {
@@ -276,6 +422,18 @@ proxy_connect_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, prox
 		return Http_Error.Proxy_Auth_Failed
 	}
 	return Http_Error.Proxy_Protocol
+}
+
+// proxy_connect_tunnel runs one HTTP CONNECT exchange over sock:
+// the request, then a bounded response head read byte-wise (so no
+// tunneled byte can be over-read past the head). 200 opens the
+// tunnel, 407 is Proxy_Auth_Failed, anything else (garbage status
+// line, oversized or truncated head) is Proxy_Protocol.
+proxy_connect_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, proxy: Proxy_Options, cancel: ^dial.Cancel_Token, allocator := context.allocator) -> Error {
+	if serr := proxy_connect_send_head(sock, host, port, proxy, cancel, allocator); serr != nil {
+		return serr
+	}
+	return proxy_connect_read_reply(sock, cancel)
 }
 
 // proxy_socks5_tunnel runs the SOCKS5 greeting, optional RFC 1929
@@ -338,17 +496,22 @@ proxy_socks5_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, proxy
 // socks5_authenticate sends the RFC 1929 username/password block
 // (lengths pre-validated to fit one byte) and checks the reply.
 socks5_authenticate :: proc(sock: net.TCP_Socket, proxy: Proxy_Options, cancel: ^dial.Cancel_Token) -> Error {
-	msg := make([dynamic]byte, 0, context.temp_allocator)
-	defer runtime.delete(msg)
-	append(&msg, 1, u8(len(proxy.username)))
-	for i in 0 ..< len(proxy.username) {
-		append(&msg, proxy.username[i])
+	if len(proxy.username) > 255 || len(proxy.password) > 255 {
+		return Http_Error.Bad_Url
 	}
-	append(&msg, u8(len(proxy.password)))
-	for i in 0 ..< len(proxy.password) {
-		append(&msg, proxy.password[i])
-	}
-	if serr := tcp_send_all(sock, msg[:], cancel); serr != nil {
+	msg: [1 + 1 + 255 + 1 + 255]byte
+	n := 0
+	msg[n] = 1
+	n += 1
+	msg[n] = u8(len(proxy.username))
+	n += 1
+	copy(msg[n:], transmute([]u8)proxy.username)
+	n += len(proxy.username)
+	msg[n] = u8(len(proxy.password))
+	n += 1
+	copy(msg[n:], transmute([]u8)proxy.password)
+	n += len(proxy.password)
+	if serr := tcp_send_all(sock, msg[:n], cancel); serr != nil {
 		return serr
 	}
 aver: [1]byte
@@ -372,31 +535,45 @@ aver: [1]byte
 // literal when host parses as one, domain otherwise for remote
 // DNS) and port, big-endian.
 socks5_request :: proc(sock: net.TCP_Socket, host: string, port: int, cancel: ^dial.Cancel_Token) -> Error {
-	msg := make([dynamic]byte, 0, context.temp_allocator)
-	defer runtime.delete(msg)
-	append(&msg, 5, 1, 0)
+	if port < 0 || port > 65535 {
+		return Http_Error.Bad_Url
+	}
+	msg: [3 + 1 + 1 + 255 + 2]byte
+	msg[0] = 5
+	msg[1] = 1
+	msg[2] = 0
+	n := 3
 	if ip4, ok := net.parse_ip4_address(host); ok {
-		append(&msg, 1)
+		msg[n] = 1
+		n += 1
 		for b in ip4 {
-			append(&msg, b)
+			msg[n] = b
+			n += 1
 		}
 	} else if ip6, ok6 := net.parse_ip6_address(host); ok6 {
-		append(&msg, 4)
+		msg[n] = 4
+		n += 1
 		bytes6 := transmute([16]u8)ip6
 		for b in bytes6 {
-			append(&msg, b)
+			msg[n] = b
+			n += 1
 		}
 	} else {
 		if len(host) == 0 || len(host) > 255 {
 			return Http_Error.Bad_Url
 		}
-		append(&msg, 3, u8(len(host)))
-		for i in 0 ..< len(host) {
-			append(&msg, host[i])
-		}
+		msg[n] = 3
+		n += 1
+		msg[n] = u8(len(host))
+		n += 1
+		copy(msg[n:], transmute([]u8)host)
+		n += len(host)
 	}
-	append(&msg, u8(port >> 8), u8(port))
-	return tcp_send_all(sock, msg[:], cancel)
+	msg[n] = u8(port >> 8)
+	n += 1
+	msg[n] = u8(port)
+	n += 1
+	return tcp_send_all(sock, msg[:n], cancel)
 }
 
 // socks5_read_reply reads and validates the success reply header

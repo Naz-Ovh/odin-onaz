@@ -237,7 +237,11 @@ init_decode_state :: proc(conn: ^Conn) -> Error {
 }
 
 drain_raw_body :: proc(conn: ^Conn) -> Error {
-	scratch := make([]u8, 1024, context.temp_allocator)
+	scratch, aerr := make([]u8, 1024, conn.allocator)
+	if aerr != nil {
+		return aerr
+	}
+	defer runtime.delete(scratch, conn.allocator)
 	for {
 		count, done, rerr := read_body_raw(conn, scratch)
 		if rerr != nil {

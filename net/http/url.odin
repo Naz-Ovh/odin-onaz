@@ -281,10 +281,13 @@ resolve_location :: proc(base_url, location: string, allocator := context.alloca
 		loc_has_query = true
 	}
 	dir_end := strings.last_index_byte(base.path, '/')
-	merged := strings.concatenate([]string{base.path[:dir_end + 1], loc_path}, context.temp_allocator)
+	merged, merr := strings.concatenate([]string{base.path[:dir_end + 1], loc_path}, allocator)
+	if merr != nil {
+		return "", merr
+	}
+	defer runtime.delete(merged, allocator)
 	cleaned, derr := remove_dot_segments(merged, allocator)
 	if derr != nil {
-		runtime.delete(cleaned, allocator)
 		return "", derr
 	}
 	defer runtime.delete(cleaned, allocator)

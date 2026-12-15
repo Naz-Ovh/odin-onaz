@@ -95,20 +95,49 @@ basic_credentials_from_url :: proc(url: string, allocator := context.allocator) 
 // result is allocated with allocator.
 @(require_results)
 basic_auth_header_value :: proc(creds: Basic_Credentials, allocator := context.allocator) -> (string, Error) {
-	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, creds.username)
-	strings.write_byte(&b, ':')
-	strings.write_string(&b, creds.password)
-	raw := strings.to_string(b)
-	encoded, berr := base64.encode(transmute([]byte)raw, base64.ENC_TABLE, allocator)
-	if berr != nil {
-		return "", berr
+	prefix := "Basic "
+	stack_raw: [512]byte
+	raw_heap: []byte
+	defer if raw_heap != nil {
+		runtime.delete(raw_heap, allocator)
 	}
-	out_b := strings.builder_make(allocator)
-	strings.write_string(&out_b, "Basic ")
-	strings.write_string(&out_b, encoded)
-	runtime.delete(encoded, allocator)
-	return strings.to_string(out_b), nil
+	raw: []byte
+	if len(creds.username) < len(stack_raw) && len(creds.password) <= len(stack_raw) - 1 - len(creds.username) {
+		n := copy(stack_raw[:], transmute([]byte)creds.username)
+		stack_raw[n] = ':'
+		n += 1
+		n += copy(stack_raw[n:], transmute([]byte)creds.password)
+		raw = stack_raw[:n]
+	} else {
+		if len(creds.password) > max(int) - 1 - len(creds.username) {
+			return "", runtime.Allocator_Error.Out_Of_Memory
+		}
+		total := len(creds.username) + 1 + len(creds.password)
+		heap_raw, aerr := make([]byte, total, allocator)
+		if aerr != nil {
+			return "", aerr
+		}
+		raw_heap = heap_raw
+		n := copy(heap_raw, transmute([]byte)creds.username)
+		heap_raw[n] = ':'
+		n += 1
+		copy(heap_raw[n:], transmute([]byte)creds.password)
+		raw = heap_raw
+	}
+	encoded_len := base64.encoded_len(raw, {})
+	if encoded_len > max(int) - len(prefix) {
+		return "", runtime.Allocator_Error.Out_Of_Memory
+	}
+	out, aerr := make([]byte, len(prefix) + encoded_len, allocator)
+	if aerr != nil {
+		return "", aerr
+	}
+	copy(out, transmute([]byte)prefix)
+	if _, berr := base64.encode_into_buf(out[len(prefix):], raw, base64.ENC_TABLE, {}); berr != nil {
+		runtime.delete(out, allocator)
+		return "", Http_Error.Bad_State
+	}
+	return string(out), nil
 }
 
 // has_header reports whether headers already carry name

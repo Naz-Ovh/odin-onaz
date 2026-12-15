@@ -196,7 +196,7 @@ dial_with_options :: proc(conn: ^Conn, url: string, options: Dial_Options, alloc
 		return perr
 	}
 	port := int(parsed.port)
-	tcp, terr := open_transport(parsed.host, port, connect_timeout, read_timeout, write_timeout, options)
+	tcp, terr := open_transport(parsed.host, port, connect_timeout, read_timeout, write_timeout, options, allocator)
 	if terr != nil {
 		return terr
 	}
@@ -254,7 +254,7 @@ dial_tls :: proc(
 	}
 	net.close(tcp)
 	conn.sock = nil
-	tcp2, terr := open_transport(host, port, timeout, read_timeout, write_timeout, options)
+	tcp2, terr := open_transport(host, port, timeout, read_timeout, write_timeout, options, allocator)
 	if terr != nil {
 		conn.tcp = {}
 		return terr

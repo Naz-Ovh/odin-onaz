@@ -130,25 +130,112 @@ pool_close :: proc(pool: ^Pool) {
 	tls12.session_cache_destroy(&pool.tls12_sessions)
 }
 
+pool_len_add :: proc "contextless" (total: ^u64, amount: int) -> bool {
+	if amount < 0 || u64(amount) > max(u64) - total^ {
+		return false
+	}
+	total^ += u64(amount)
+	return true
+}
+
+write_proxy_identity :: proc(b: ^strings.Builder, proxy: Proxy_Options) {
+	if proxy.kind == .None {
+		return
+	}
+	port := default_proxy_port(proxy.kind, proxy.port)
+	switch proxy.kind {
+	case .Http:
+		strings.write_string(b, "http:")
+	case .Socks5:
+		strings.write_string(b, "socks5:")
+	case .None:
+	}
+	lower_into_builder(b, proxy.host)
+	strings.write_byte(b, ':')
+	write_u64_to_builder(b, u64(port))
+	strings.write_byte(b, '|')
+	strings.write_string(b, proxy.username)
+}
+
 proxy_identity_of :: proc(proxy: Proxy_Options, allocator: runtime.Allocator) -> (string, Error) {
 	if proxy.kind == .None {
 		return "", nil
 	}
-	port := default_proxy_port(proxy.kind, proxy.port)
 	b := strings.builder_make(allocator)
+	write_proxy_identity(&b, proxy)
+	return strings.to_string(b), nil
+}
+
+write_pool_origin :: proc(b: ^strings.Builder, parsed: Parsed_Url) {
+	lower_into_builder(b, parsed.scheme)
+	strings.write_string(b, "://")
+	lower_into_builder(b, parsed.host_header)
+	strings.write_byte(b, ':')
+	write_u64_to_builder(b, parsed.port)
+}
+
+write_pool_identity_from_parsed :: proc(b: ^strings.Builder, parsed: Parsed_Url, options: Dial_Options) {
+	write_pool_origin(b, parsed)
+	strings.write_byte(b, '|')
+	write_proxy_identity(b, options.proxy)
+	strings.write_byte(b, '|')
+	write_u64_to_builder(b, u64(uintptr(cast(rawptr)options.tls_root_store)))
+}
+
+proxy_identity_length :: proc(proxy: Proxy_Options) -> (length: int, ok: bool) {
+	if proxy.kind == .None {
+		return 0, true
+	}
+	total: u64 = 0
 	switch proxy.kind {
 	case .Http:
-		strings.write_string(&b, "http:")
+		if !pool_len_add(&total, len("http:")) {
+			return 0, false
+		}
 	case .Socks5:
-		strings.write_string(&b, "socks5:")
+		if !pool_len_add(&total, len("socks5:")) {
+			return 0, false
+		}
 	case .None:
 	}
-	lower_into_builder(&b, proxy.host)
-	strings.write_byte(&b, ':')
-	write_u64_to_builder(&b, u64(port))
-	strings.write_byte(&b, '|')
-	strings.write_string(&b, proxy.username)
-	return strings.to_string(b), nil
+	if !pool_len_add(&total, len(proxy.host)) || !pool_len_add(&total, 1) {
+		return 0, false
+	}
+	port := default_proxy_port(proxy.kind, proxy.port)
+	if port < 0 || !pool_len_add(&total, u64_decimal_digits(u64(port))) {
+		return 0, false
+	}
+	if !pool_len_add(&total, 1) || !pool_len_add(&total, len(proxy.username)) {
+		return 0, false
+	}
+	if total > u64(max(int)) {
+		return 0, false
+	}
+	return int(total), true
+}
+
+pool_identity_length :: proc(parsed: Parsed_Url, options: Dial_Options) -> (length: int, ok: bool) {
+	total: u64 = 0
+	if !pool_len_add(&total, len(parsed.scheme)) || !pool_len_add(&total, len("://")) {
+		return 0, false
+	}
+	if !pool_len_add(&total, len(parsed.host_header)) || !pool_len_add(&total, 1) {
+		return 0, false
+	}
+	if !pool_len_add(&total, u64_decimal_digits(parsed.port)) {
+		return 0, false
+	}
+	proxy_len, proxy_ok := proxy_identity_length(options.proxy)
+	if !proxy_ok || !pool_len_add(&total, 1) || !pool_len_add(&total, proxy_len) {
+		return 0, false
+	}
+	if !pool_len_add(&total, 1) || !pool_len_add(&total, u64_decimal_digits(u64(uintptr(cast(rawptr)options.tls_root_store)))) {
+		return 0, false
+	}
+	if total > u64(max(int)) {
+		return 0, false
+	}
+	return int(total), true
 }
 
 // pool_identity_of builds the canonical pool key for a parsed URL
@@ -157,23 +244,11 @@ proxy_identity_of :: proc(proxy: Proxy_Options, allocator: runtime.Allocator) ->
 // origin "|" proxy-identity "|" tls-root-store pointer value.
 // Both strings are owned with allocator.
 pool_identity_of :: proc(parsed: Parsed_Url, options: Dial_Options, allocator: runtime.Allocator) -> (origin: string, identity: string, err: Error) {
-	proxy_id, perr := proxy_identity_of(options.proxy, context.temp_allocator)
-	if perr != nil {
-		return "", "", perr
-	}
 	ob := strings.builder_make(allocator)
-	lower_into_builder(&ob, parsed.scheme)
-	strings.write_string(&ob, "://")
-	lower_into_builder(&ob, parsed.host_header)
-	strings.write_byte(&ob, ':')
-	write_u64_to_builder(&ob, parsed.port)
+	write_pool_origin(&ob, parsed)
 	origin = strings.to_string(ob)
 	ib := strings.builder_make(allocator)
-	strings.write_string(&ib, origin)
-	strings.write_byte(&ib, '|')
-	strings.write_string(&ib, proxy_id)
-	strings.write_byte(&ib, '|')
-	write_u64_to_builder(&ib, u64(uintptr(cast(rawptr)options.tls_root_store)))
+	write_pool_identity_from_parsed(&ib, parsed, options)
 	identity = strings.to_string(ib)
 	return origin, identity, nil
 }
@@ -239,13 +314,29 @@ pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		return nil, false, perr
 	}
 	pool_alloc := pool_allocator(pool)
-	_, identity, ierr := pool_identity_of(parsed, options, context.temp_allocator)
-	if ierr != nil {
-		return nil, false, ierr
+	identity_len, identity_len_ok := pool_identity_length(parsed, options)
+	if !identity_len_ok {
+		return nil, false, runtime.Allocator_Error.Out_Of_Memory
+	}
+	identity_heap: string
+	defer if len(identity_heap) > 0 {
+		runtime.delete(identity_heap, allocator)
+	}
+	identity_stack: [512]u8
+	identity: string
+	if identity_len <= len(identity_stack) {
+		ib := strings.builder_from_bytes(identity_stack[:identity_len])
+		write_pool_identity_from_parsed(&ib, parsed, options)
+		identity = strings.to_string(ib)
+	} else {
+		ib := strings.builder_make(allocator)
+		write_pool_identity_from_parsed(&ib, parsed, options)
+		identity = strings.to_string(ib)
+		identity_heap = identity
 	}
 	now := time.now()
 	for {
-		dead := make([dynamic]^Conn, 0, 4, context.temp_allocator)
+		dead := make([dynamic]^Conn, 0, allocator)
 		found: Pool_Entry
 		have_found := false
 		sync.mutex_lock(&pool.mu)
@@ -258,7 +349,9 @@ pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		for i < len(pool.entries) {
 			entry := pool.entries[i]
 			if pool_entry_expired(entry, now, idle_timeout) {
-				append(&dead, entry.conn)
+				if _, aerr := append(&dead, entry.conn); aerr != nil {
+					free_pool_conn(entry.conn)
+				}
 				runtime.delete(entry.origin, pool_alloc)
 				runtime.delete(entry.identity, pool_alloc)
 				unordered_remove(&pool.entries, i)
@@ -279,6 +372,9 @@ pool_checkout_ex :: proc(pool: ^Pool, url: string, options: Dial_Options, alloca
 		sync.mutex_unlock(&pool.mu)
 		for stale in dead {
 			free_pool_conn(stale)
+		}
+		if dead != nil {
+			runtime.delete(dead)
 		}
 		if have_found {
 			runtime.delete(found.origin, pool_alloc)
@@ -398,7 +494,10 @@ pool_checkin :: proc(pool: ^Pool, conn: ^Conn) {
 pool_checkin_entry :: proc(pool: ^Pool, conn: ^Conn, origin_str: string, identity_str: string, pool_alloc: runtime.Allocator) {
 	now := time.now()
 	max_total, max_per_origin, idle_timeout := pool_caps(pool)
-	dead := make([dynamic]^Conn, 0, 4, context.temp_allocator)
+	dead := make([dynamic]^Conn, 0, pool_alloc)
+	defer if dead != nil {
+		runtime.delete(dead)
+	}
 	store := false
 	sync.mutex_lock(&pool.mu)
 	if !pool.closed {
@@ -406,7 +505,9 @@ pool_checkin_entry :: proc(pool: ^Pool, conn: ^Conn, origin_str: string, identit
 		for i < len(pool.entries) {
 			entry := pool.entries[i]
 			if pool_entry_expired(entry, now, idle_timeout) {
-				append(&dead, entry.conn)
+				if _, aerr := append(&dead, entry.conn); aerr != nil {
+					free_pool_conn(entry.conn)
+				}
 				runtime.delete(entry.origin, pool_alloc)
 				runtime.delete(entry.identity, pool_alloc)
 				unordered_remove(&pool.entries, i)

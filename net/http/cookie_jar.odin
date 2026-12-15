@@ -179,18 +179,46 @@ cookie_jar_count :: proc(jar: ^Cookie_Jar, now_unix: i64) -> int {
 	return len(jar.cookies)
 }
 
-cookie_matches_url :: proc(cookie: Cookie, parsed: Parsed_Url, scheme_lower: string, host_lower: string, now_unix: i64) -> bool {
+lower_eq_stored :: proc "contextless" (text, lower_expected: string) -> bool {
+	if len(text) != len(lower_expected) {
+		return false
+	}
+	for i in 0 ..< len(text) {
+		if lower_byte(text[i]) != lower_expected[i] {
+			return false
+		}
+	}
+	return true
+}
+
+domain_match_lower_host :: proc "contextless" (host: string, domain: string) -> bool {
+	if len(host) == len(domain) {
+		return lower_eq_stored(host, domain)
+	}
+	if is_ip_host(host) {
+		return false
+	}
+	if len(host) <= len(domain) + 1 {
+		return false
+	}
+	if host[len(host) - len(domain) - 1] != '.' {
+		return false
+	}
+	return lower_eq_stored(host[len(host) - len(domain):], domain)
+}
+
+cookie_matches_url :: proc(cookie: Cookie, parsed: Parsed_Url, now_unix: i64) -> bool {
 	if cookie_expired(cookie, now_unix) {
 		return false
 	}
-	if cookie.secure && scheme_lower != "https" {
+	if cookie.secure && !eq_ignore_case(parsed.scheme, "https") {
 		return false
 	}
 	if cookie.host_only {
-		if host_lower != cookie.domain {
+		if !lower_eq_stored(parsed.host, cookie.domain) {
 			return false
 		}
-	} else if !domain_match(host_lower, cookie.domain) {
+	} else if !domain_match_lower_host(parsed.host, cookie.domain) {
 		return false
 	}
 	request_path := parsed.path
@@ -215,17 +243,12 @@ cookie_jar_cookie_header :: proc(jar: ^Cookie_Jar, request_url: string, now_unix
 		return "", perr
 	}
 	cookie_jar_purge_expired(jar, now_unix)
-	scheme_lower, serr := lower_clone(parsed.scheme, context.temp_allocator)
-	if serr != nil {
-		return "", serr
+	indexes := make([dynamic]int, 0, allocator)
+	defer if indexes != nil {
+		runtime.delete(indexes)
 	}
-	host_lower, herr := lower_clone(parsed.host, context.temp_allocator)
-	if herr != nil {
-		return "", herr
-	}
-	indexes := make([dynamic]int, 0, 8, context.temp_allocator)
 	for i in 0 ..< len(jar.cookies) {
-		if cookie_matches_url(jar.cookies[i], parsed, scheme_lower, host_lower, now_unix) {
+		if cookie_matches_url(jar.cookies[i], parsed, now_unix) {
 			if _, aerr := append(&indexes, i); aerr != nil {
 				return "", aerr
 			}

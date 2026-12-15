@@ -231,7 +231,7 @@ redirect_step :: proc(st: ^request_state, resp: Response, allocator: runtime.All
 		if content_length, has_length := resp.content_length.(u64); has_length && content_length > u64(REDIRECT_DRAIN_MAX) {
 			drain_len_ok = false
 		}
-		if drain_len_ok && drain_redirect_body(st.conn, REDIRECT_DRAIN_MAX) && reusable(st.conn) {
+		if drain_len_ok && drain_redirect_body(st.conn, REDIRECT_DRAIN_MAX, allocator) && reusable(st.conn) {
 			reusable_conn = true
 		}
 	}

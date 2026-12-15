@@ -87,8 +87,12 @@ redirect_headers :: proc(headers: []Header, drop_body: bool, strip_auth: bool, a
 	return out, nil
 }
 
-drain_redirect_body :: proc(conn: ^Conn, cap_bytes: int) -> bool {
-	scratch := make([]u8, 8192, context.temp_allocator)
+drain_redirect_body :: proc(conn: ^Conn, cap_bytes: int, allocator: runtime.Allocator) -> bool {
+	scratch, aerr := make([]u8, 8192, allocator)
+	if aerr != nil {
+		return false
+	}
+	defer runtime.delete(scratch, allocator)
 	total := 0
 	for {
 		count, done, rerr := read_body(conn, scratch)
