@@ -3,7 +3,8 @@
 A single-owner TCP readiness loop. The caller supplies the thread. Each thread
 can own one initialized Loop at a time. Linux uses epoll, eventfd and timerfd.
 Windows uses AFD_POLL over an IOCP port (see the Windows backend section).
-Darwin returns `.Unsupported` from initialization.
+Darwin uses kqueue with EVFILT_USER and EVFILT_TIMER (see the macOS backend
+section).
 
 ## High-level echo
 
@@ -175,6 +176,49 @@ undocumented; third-party Winsock layers that break `SIO_BASE_HANDLE` (some
 LSPs, and Wine) can prevent this backend from initialising, in which case
 `loop_init` returns `.System`.
 
+## macOS backend
+
+`backend_darwin.odin` owns one `kqueue()` per Loop and waits on batches of
+1024 `kevent` results. Each socket registers `EVFILT_READ` and
+`EVFILT_WRITE` by descriptor; the per-socket `FD` record carries the current
+read/write interest so a change sends only `EV_ADD` or `EV_DELETE` for the
+filter that changed. Read interest covers listeners and open sockets that
+still want input. Write interest is added while a socket is connecting, is a
+fresh pair endpoint, or is waiting on queued output, and removed once
+`drain` empties the queue or `on_open` transitions the socket. Every event
+carries the `Socket` generation handle in `udata`, never a slot address, so
+newer generations ignore stale events.
+
+Wakeups use a persistent `EVFILT_USER` with `EV_CLEAR`; `loop_wakeup`
+submits `NOTE_TRIGGER` and coalesces concurrent wakeups in the kernel. The
+4 s sweep is a periodic `EVFILT_TIMER` whose returned expiration count is
+passed to `sweep` as ticks, matching the timerfd count on Linux. An
+`EVFILT_READ` event sets readable; `EV_EOF` on read is the peer FIN and
+drives `receive` to zero and `on_end` (like `EPOLLRDHUP`). `EV_EOF` on
+write marks a fault, so queued output drains or closes (like `EPOLLHUP`).
+Connection completion is a write event; the core then checks `SO_ERROR`
+before `on_open` or `on_connect_error`.
+
+Sockets are nonblocking via `fcntl` `F_SETFL` `O_NONBLOCK` with
+`FD_CLOEXEC`, and set `SO_NOSIGPIPE` because Darwin has no
+`MSG_NOSIGNAL`. TCP sockets also set `TCP_NODELAY`; listeners set
+`SO_REUSEADDR` and, when requested, `SO_REUSEPORT`. `accept` runs until
+`EAGAIN` (Darwin has no `accept4`), and every accepted descriptor gets the
+same nonblocking, close-on-exec, `SO_NOSIGPIPE` and `TCP_NODELAY` options.
+`connect` uses a nonblocking connect with `EINPROGRESS` treated as pending
+completion, and `shutdown` sends `SHUT_WR`. `socket_pair` uses
+`socketpair(AF_UNIX, SOCK_STREAM)` on the loop.
+
+Darwin has no `MSG_MORE`. A nonfinal cork flush sets `TCP_NOPUSH` on the
+socket and leaves it set while the following body is appended; the final
+send clears `TCP_NOPUSH` after the send so the kernel pushes the banked
+cork and body together. `FD.nopush` tracks the option per socket, and
+`shutdown` clears it defensively before sending FIN. Large bodies and local
+pair output use `writev` with a corked prefix just like Linux. This backend
+is Darwin-only: `_darwin.odin` files are pinned by Odin's filename
+convention, so a FreeBSD build would need renamed backend files and the
+FreeBSD `SO_NOSIGPIPE` value.
+
 | File | Purpose |
 | --- | --- |
 | loop.odin | Ownership, hooks, deferred jobs and lifecycle |
@@ -185,9 +229,12 @@ LSPs, and Wine) can prevent this backend from initialising, in which case
 | backend_windows.odin | IOCP port, AFD_POLL groups, rearm/cancel, `GetQueuedCompletionStatusEx` wait and 4 s sweep |
 | backend_windows_socket.odin | Winsock TCP sockets, accept/recv/send/shutdown and the TCP loopback pair |
 | ffi_windows.odin | `NtCancelIoFileEx` binding, `Afd_Info` layout and boundary helpers |
-| backend_darwin.odin, unsupported.odin | Darwin platform types and shared unsupported operations |
+| backend_darwin.odin | kqueue filters, per-socket interest changes, EVFILT_USER wakeup, EVFILT_TIMER sweep and batched wait |
+| backend_darwin_socket.odin | Darwin TCP/AF_UNIX sockets, accept/recv/send/shutdown and TCP_NOPUSH corking |
+| ffi_darwin.odin | Darwin socket option constants and integer setsockopt helper |
+| unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
-| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, integration_windows_test.odin | Lifecycle, wakeup and TCP integration tests (Linux and Windows) |
+| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin | Lifecycle, wakeup and TCP integration tests (Linux, Windows and macOS) |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |
 
 ## Verification
@@ -246,6 +293,32 @@ and the first send to a just-closed TCP peer may be accepted locally before
 the RST arrives, so that test retries until the write is refused or the poll
 closes the socket. An IPv6 loopback echo test skips with a warning when the
 host has no IPv6 loopback.
+
+On macOS, raise the descriptor limit first because the 1000-client test
+needs at least 2007 descriptors, then run the Darwin checks and tests:
+
+```sh
+ulimit -n 4096
+odin check net/loop -collection:onaz=. -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check net/loop -collection:onaz=. -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check net/loop/example -collection:onaz=. -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check net/loop/example -collection:onaz=. -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:darwin_arm64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:darwin_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin test net/loop -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:LOOP_REQUIRE_TCP=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin run net/loop/example -collection:onaz=.
+```
+
+The macOS tests mirror the Linux integration suite over TCP and AF_UNIX
+fallback: 1000-client echo, slow reader with a capped `SO_SNDBUF` and
+half-close, close in callback with slot reuse, a real 4 s timer sweep plus
+coalesced minute ticks, defer and wakeup from another thread, connect refusal,
+capacity, pair shutdown, broken-pipe signal suppression, IPv6 loopback echo
+and repeated init/destroy. A loopback refusal may be reported synchronously
+as `.System` instead of through `SO_ERROR`. The shared `loop_test.odin`
+still has its lifecycle tests in a `when ODIN_OS == .Linux || ODIN_OS == .Windows`
+branch that expects `.Unsupported` elsewhere, so those two cases report
+failures on macOS until that guard is extended to include `.Darwin`.
 
 Design references are [uSockets](https://github.com/uNetworking/uSockets)
 and [uWebSockets](https://github.com/uNetworking/uWebSockets), both Apache-2.0.

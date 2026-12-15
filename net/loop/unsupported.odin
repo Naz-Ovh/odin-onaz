@@ -1,4 +1,6 @@
-#+build darwin
+#+build !linux
+#+build !windows
+#+build !darwin
 package loop
 
 import "core:net"

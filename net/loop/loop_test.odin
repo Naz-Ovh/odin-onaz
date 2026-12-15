@@ -14,7 +14,7 @@ test_uninitialized :: proc(t: ^testing.T) {
 test_wakeup_and_hooks :: proc(t: ^testing.T) {
 	l: Loop
 	err := loop_init(&l)
-	when ODIN_OS == .Linux || ODIN_OS == .Windows {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
 		testing.expect_value(t, err, .None)
 		if err != .None {
 			return
@@ -37,7 +37,7 @@ test_wakeup_and_hooks :: proc(t: ^testing.T) {
 test_queued_bytes :: proc(t: ^testing.T) {
 	l: Loop
 	err := loop_init(&l, 4, 0)
-	when ODIN_OS == .Linux || ODIN_OS == .Windows {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
 		testing.expect_value(t, err, .None)
 		if err != .None {
 			return
@@ -161,7 +161,7 @@ lazy_drain :: proc(l: ^Loop, s: Socket, st: ^Lazy_State) -> bool {
 test_lazy_queue_refill_after_idle :: proc(t: ^testing.T) {
 	l: Loop
 	err := loop_init(&l, 4, 0)
-	when ODIN_OS == .Linux || ODIN_OS == .Windows {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
 		testing.expect_value(t, err, .None)
 		if err != .None {
 			return
