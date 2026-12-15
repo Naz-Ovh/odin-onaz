@@ -77,7 +77,14 @@ creation, the example announces the change and uses `echo_pair` and
   `.Backpressure` retry only the suffix starting at the returned count after
   `on_writable`. `queued_bytes(loop, s)` returns the exact bytes held
   in s's bounded queue plus any corked bytes for s (0 for unknown sockets). A zero max_backpressure selects direct writes and no queue.
-  Nonzero queues are reserved at connection setup, never grown on writes.
+  Nonzero queues are lazy: connecting and writing without a partial send
+  allocates nothing, the first partial write allocates with the loop
+  allocator (1024 bytes, then doubling) up to max_backpressure, and that cap
+  is still enforced exactly. A drained queue is kept for reuse until the
+  next timeout sweep (the 4-second tick), which frees any queue still empty,
+  so idle sockets hold no queue memory and a fill-drain-fill burst does not
+  churn allocations. An allocation failure on a partial write returns
+  .Allocation and closes the socket, since the bytes cannot be retained.
   During on_data the first write sends directly; further writes batch in a
   16 KiB cork flushed when the callback returns. Between `cork` and `uncork`
   all small writes batch. Only batch what the queue could retain on EAGAIN.
@@ -89,7 +96,8 @@ creation, the example announces the change and uses `echo_pair` and
   Zero cancels. These are sweep-relative one-shots, so the first tick may
   be partial. Rearm in `on_timeout` or `on_long_timeout` as needed.
 - `storage_bytes` reports the native record, aligned stride, and total loop
-  storage including slots, queues, receive and cork buffers. The stride is
+  storage including slots, live queue allocations (none for idle sockets),
+  receive and cork buffers. The stride is
   the aligned header plus the aligned extension reservation. Include spare
   slots when budgeting. Allocator bookkeeping and kernel buffers are separate.
 
@@ -190,6 +198,8 @@ both directions, callback closure of self and peer, stale events, refusal,
 capacity, a real timerfd tick, simulated coalesced minute ticks and cross-thread
 defer and wakeup. The 1000-client test needs at least 2007 available descriptors.
 There are also tests for broken-pipe signal handling and failed shutdown cleanup.
+The lazy-queue test fills a queue to its cap, drains it byte-exactly, checks
+that the next sweep frees the allocation, then fills and drains again.
 
 The tests, example and benchmark try TCP first. Only an EPERM or EACCES from
 creating an Internet socket selects the labelled AF_UNIX path. The public

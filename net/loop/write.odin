@@ -1,5 +1,58 @@
 package loop
 
+import "core:mem"
+
+// Lazy backpressure queue: a socket's queue is nil until a write is only
+// partly sent to the kernel. It then grows geometrically (doubling, with a
+// 1024-byte first allocation) up to Context.max_backpressure, which stays the
+// hard cap for the .Backpressure error. Once drained, the allocation is kept
+// for reuse until the next timeout sweep frees it (see sweep in events.odin),
+// so a fill-drain-fill burst allocates once instead of on every cycle, while
+// a socket that stays idle gives the memory back within one sweep interval.
+// Writes that complete directly never allocate.
+
+// queue_reserve ensures room for need bytes in total (queued plus new),
+// allocating or growing the queue with the loop allocator. Occupied bytes
+// move to offset zero. need must not exceed max_backpressure. Returns false
+// on allocation failure; the old queue is left untouched in that case.
+@(private, require_results)
+queue_reserve :: #force_no_inline proc(l: ^Loop, p: ^Slot, need: int) -> bool {
+	limit := p.ctx.max_backpressure
+	if need <= len(p.queue) {
+		return true
+	}
+	if need > limit {
+		return false
+	}
+	size := 1024
+	if len(p.queue) > 0 {
+		if len(p.queue) <= max(int) / 2 {
+			size = 2 * len(p.queue)
+		} else {
+			size = limit
+		}
+	}
+	if size < need {
+		size = need
+	}
+	if size > limit {
+		size = limit
+	}
+	data, err := mem.alloc_bytes_non_zeroed(size, 16, l.allocator)
+	if err != nil {
+		return false
+	}
+	occupied := p.end - p.start
+	copy(data, p.queue[p.start:p.end])
+	if p.queue != nil {
+		delete(p.queue, l.allocator)
+	}
+	p.queue = data
+	p.start = 0
+	p.end = occupied
+	return true
+}
+
 // cork starts batching small writes to one socket. Pair with uncork.
 @(require_results)
 cork :: proc(l: ^Loop, s: Socket) -> Error {
@@ -92,8 +145,10 @@ write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error) {
 
 @(private, require_results)
 write_corked :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8) -> (int, Error) {
-	// Reserve enough queue room to retain the whole cork on EAGAIN.
-	space := min(len(l.buffers.cork), len(p.queue) - (p.end - p.start))
+	// Reserve enough queue room to retain the whole cork on EAGAIN. The
+	// limit is Context.max_backpressure, not the current allocation: the
+	// queue grows lazily when the cork is flushed into a refusing kernel.
+	space := min(len(l.buffers.cork), p.ctx.max_backpressure - (p.end - p.start))
 	if len(data) <= space - l.cork_len && len(data) < len(l.buffers.cork) {
 		l.cork_len += copy(l.buffers.cork[l.cork_len:], data)
 		return len(data), .None
@@ -126,7 +181,13 @@ send :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, more: bool
 		}
 		// Cork acceptance already reserved space for any unsent prefix.
 		if sent < len(prefix) {
-			p.end = copy(p.queue, prefix[sent:])
+			remain := prefix[sent:]
+			if !queue_reserve(l, p, len(remain)) {
+				close(l, s)
+				return 0, .Allocation
+			}
+			p.start = 0
+			p.end = copy(p.queue, remain)
 		} else {
 			n = sent - len(prefix)
 		}
@@ -140,9 +201,21 @@ send :: #force_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, more: bool
 @(private, require_results)
 send_tail :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8, n: int) -> (int, Error) {
 	written := n
-	if p.start != 0 && len(data) - written > len(p.queue) - p.end {
-		p.end = copy(p.queue, p.queue[p.start:p.end])
-		p.start = 0
+	occupied := p.end - p.start
+	remaining := len(data) - written
+	want := 0
+	if p.ctx.max_backpressure > occupied {
+		want = min(remaining, p.ctx.max_backpressure - occupied)
+	}
+	if want > len(p.queue) - p.end {
+		if p.start != 0 && want <= len(p.queue) - occupied {
+			// Fits once the queued bytes move to the front; no allocation.
+			p.end = copy(p.queue, p.queue[p.start:p.end])
+			p.start = 0
+		} else if !queue_reserve(l, p, occupied + want) {
+			close(l, s)
+			return written, .Allocation
+		}
 	}
 	copied := copy(p.queue[p.end:], data[written:])
 	p.end += copied
@@ -202,6 +275,8 @@ drain :: proc(l: ^Loop, s: Socket, p: ^Slot) {
 			return
 		}
 		p.start, p.end = 0, 0
+		// Keep the allocation for a fast refill; sweep frees it if the
+		// socket is still empty at the next timeout sweep.
 	}
 	p.waiting = false
 	if backend_watch(l, s, p, false) != .None {

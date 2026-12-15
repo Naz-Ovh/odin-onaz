@@ -45,6 +45,14 @@ sweep :: proc(l: ^Loop, ticks: u64) {
 		if long && p.kind != .Closed && p.long == 0 && p.ctx.on_long_timeout != nil {
 			p.ctx.on_long_timeout(l, s)
 		}
+		// Reclaim a drained queue held for reuse: a socket still empty at a
+		// sweep gives its allocation back, so idle sockets hold none. A
+		// callback above that refilled the queue keeps it. Closed and free
+		// slots are released by reclaim after dispatch instead.
+		if p.kind != .Closed && p.kind != .Free && p.start == p.end && p.queue != nil {
+			delete(p.queue, l.allocator)
+			p.queue = nil
+		}
 	}
 }
 
@@ -111,7 +119,8 @@ receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
 	buf := l.buffers.receive[32:len(l.buffers.receive) - 32]
 	if p.ctx == &l.echo_server_ctx {
 		// A whole echo must fit even if the kernel accepts zero bytes.
-		buf = buf[:len(p.queue)]
+		// The queue limit is the cap, not the lazy allocation length.
+		buf = buf[:min(p.ctx.max_backpressure, len(buf))]
 	}
 	n, err := backend_recv(p.fd, buf)
 	if err != .None || (n < 0 && fault) {

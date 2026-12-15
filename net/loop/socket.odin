@@ -8,7 +8,10 @@ Socket :: distinct u64
 Socket_Hook :: proc(l: ^Loop, s: Socket)
 
 // Keep immutable and alive through close. A zero queue limit enables direct
-// writes only. The callback data slice is mutable and expires upon return.
+// writes only; otherwise the queue is allocated lazily on the first partial
+// write, grown geometrically to the limit, and released at the next timeout
+// sweep after it drains (see write.odin and events.sweep). The callback data
+// slice is mutable and expires upon return.
 Context :: struct {
 	ext_size, max_backpressure: int,
 	on_open, on_writable, on_close, on_end: Socket_Hook,
@@ -109,15 +112,8 @@ adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind) -> (Socket, Error) {
 		backend_close(fd)
 		return 0, .Capacity
 	}
-	buf: []u8
-	if kind != .Listener && ctx.max_backpressure > 0 {
-		data, err := mem.alloc_bytes_non_zeroed(ctx.max_backpressure, 16, l.allocator)
-		if err != nil {
-			backend_close(fd)
-			return 0, .Allocation
-		}
-		buf = data
-	}
+	// The backpressure queue stays nil (no allocation) until a write is
+	// only partly sent; see queue_reserve in write.odin.
 	i := l.free_head
 	if i == 0 {
 		l.used += 1
@@ -125,7 +121,7 @@ adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind) -> (Socket, Error) {
 	}
 	p := slot(l, i)
 	l.free_head = p.next
-	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, queue = buf, local = kind == .Paired}
+	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, local = kind == .Paired}
 	s := Socket(u64(p.gen) << 32 | u64(i))
 	if ctx.ext_size > 0 {
 		mem.zero(socket_ext(l, s), ctx.ext_size)
@@ -187,8 +183,10 @@ reclaim :: proc(l: ^Loop) {
 }
 
 // storage_bytes reports the native struct, aligned stride and total bytes
-// reserved by the loop including fixed buffers, unused slots and live queues.
-// It excludes allocator metadata, caller contexts and kernel TCP state.
+// reserved by the loop including fixed buffers, unused slots and live queue
+// allocations. Idle sockets that never had a partial write contribute no
+// queue bytes. It excludes allocator metadata, caller contexts and kernel
+// TCP state.
 @(require_results)
 storage_bytes :: proc(l: ^Loop) -> (header, stride: int, total: u64) {
 	if l == nil || owner != l {
