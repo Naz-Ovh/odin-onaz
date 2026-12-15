@@ -5,9 +5,11 @@
 /text/unicode_norm/ucd/
 /tools/ensip15_gen/data/
 
-# playground launcher build output
+# playground and demo launcher build output
 /onaz-playground
 /onaz-playground.exe
+/onaz-setup-demo
+/onaz-setup-demo.exe
 /.playground-build/
 
 # odin test binaries and worker scratch

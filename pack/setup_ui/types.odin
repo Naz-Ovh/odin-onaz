@@ -2,6 +2,7 @@
 package pack_setup_ui
 
 import ui "onaz:ui"
+import theme "onaz:ui/theme"
 
 MAX_PARTS :: 8
 MAX_DIR_BYTES :: 260
@@ -67,25 +68,51 @@ Wizard_Staged :: struct {
 	dir_changed:      bool,
 	dir_buf:          [MAX_DIR_BYTES]u8,
 	dir_len:          int,
+	minimize_clicked: bool,
+	close_clicked:    bool,
 	action:           Wizard_Action,
 }
 
+@(private)
+Step_Art_Bind :: struct {
+	state:    ^Wizard_State,
+	step_idx: i32,
+	cbs:      ui.Canvas_Cbs,
+}
+
+@(private)
+Wizard_Art_State :: struct {
+	th:         ^theme.Theme,
+	scale:      i32,
+	logo:       ui.Image_View,
+	tb_mark_cb: ui.Canvas_Cbs,
+	hero_cb:    ui.Canvas_Cbs,
+	prog_cb:    ui.Canvas_Cbs,
+	badge_cb:   ui.Canvas_Cbs,
+	steps:      [4]Step_Art_Bind,
+}
+
 Wizard_State :: struct {
-	page:             Page,
-	already_installed: bool,
-	mode_uninstall:   bool,
-	scope:            Scope,
-	parts:            [MAX_PARTS]Part_Option,
-	part_count:       int,
-	install_dir_buf:  [MAX_DIR_BYTES]u8,
-	install_dir_len:  int,
-	desktop_shortcut: bool,
-	launch_after:     bool,
-	progress:         f32,
-	status_text:      string,
-	error_title:      string,
-	error_detail:     string,
-	staged:           Wizard_Staged,
+	page:               Page,
+	already_installed:  bool,
+	mode_uninstall:     bool,
+	scope:              Scope,
+	parts:              [MAX_PARTS]Part_Option,
+	part_count:         int,
+	install_dir_buf:    [MAX_DIR_BYTES]u8,
+	install_dir_len:    int,
+	desktop_shortcut:   bool,
+	launch_after:       bool,
+	progress:           f32,
+	status_text:        string,
+	error_title:        string,
+	error_detail:       string,
+	staged:             Wizard_Staged,
+	custom_titlebar:    bool,
+	visited_options:    bool,
+	anim_phase:         f32,
+	minimize_requested: bool,
+	art:                Wizard_Art_State,
 }
 
 // wizard_state_init initializes state with sensible installer defaults.
@@ -165,6 +192,9 @@ wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action {
 	}
 	if state.staged.has_page_change {
 		state.page = state.staged.next_page
+		if state.staged.next_page == .Options {
+			state.visited_options = true
+		}
 	}
 	state.scope = state.staged.scope
 	for i in 0 ..< state.part_count {
@@ -181,7 +211,11 @@ wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action {
 		}
 		state.install_dir_len = n
 	}
+	state.minimize_requested = state.staged.minimize_clicked
 	act := state.staged.action
+	if state.staged.close_clicked {
+		act = .Cancel
+	}
 	state.staged = {}
 	return act
 }

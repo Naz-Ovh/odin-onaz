@@ -103,13 +103,14 @@ Text_Field_Opts :: struct {
 Container_Opts :: struct {
 	a11y_name: string,
 	a11y_description: string,
-	gap:     i32,
-	pad:     i32,
-	min_width: i32, // logical pixels including padding, zero for content width
-	hidden:  bool,
-	grow:    i32,
-	align:   Align,
-	style:   Style,
+	gap:         i32,
+	pad:         i32,
+	min_width:   i32, // logical pixels including padding, zero for content width
+	hidden:      bool,
+	grow:        i32,
+	align:       Align,
+	style:       Style,
+	transparent: bool,
 }
 
 Scroll_Opts :: struct {
@@ -476,6 +477,10 @@ push_container :: proc(ctx: ^Context, idx: i32) -> Error {
 
 set_container :: proc(ctx: ^Context, n: ^Node, opts: Container_Opts) {
 	set_node_style(ctx, n, opts.style)
+	if opts.transparent != n.c_ghost {
+		n.prop_changed = true
+	}
+	n.s_ghost = opts.transparent
 	n.s_gap = opts.gap
 	n.s_pad = opts.pad
 	n.s_min_width = max(0, opts.min_width)

@@ -21,6 +21,7 @@ set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-CommandWithArgs"]
 
 exe_suffix := if os() == "windows" { ".exe" } else { "" }
 bin := "onaz-playground" + exe_suffix
+demo_bin := "onaz-setup-demo" + exe_suffix
 vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List recipes
@@ -51,6 +52,26 @@ playground *args: build-playground
 # Build the playground executable into packages/onaz/
 build-playground:
     odin build playground -collection:onaz=. -thread-count:6 -out:{{ bin }}
+
+# Build and run the reusable pack/setup_ui demo (--dark, --installed, --fail)
+[linux]
+[positional-arguments]
+setup-demo *args: build-setup-demo
+    ./{{ demo_bin }} "$@"
+
+[macos]
+[positional-arguments]
+setup-demo *args: build-setup-demo
+    ./{{ demo_bin }} "$@"
+
+[windows]
+[positional-arguments]
+setup-demo *args: build-setup-demo
+    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; ./{{ demo_bin }} @pgArgs
+
+# Build the reusable pack/setup_ui demo executable into packages/onaz/
+build-setup-demo:
+    odin build tools/setup_demo -collection:onaz=. -thread-count:6 -out:{{ demo_bin }}
 
 # Type-check every package in the collection (host OS only)
 check:

@@ -30,6 +30,9 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 		if n.c_gap_x & LABEL_WRAP_ON != 0 {
 			return paint_label_wrap(ctx, n)
 		}
+		if n.c_gap_x & LABEL_ELLIPSIS != 0 || Align(n.c_gap_y) == .Center || Align(n.c_gap_y) == .End {
+			return paint_label_single(ctx, n)
+		}
 		return paint_text_node(ctx, n, n.c_text, false, label_color(ctx, n))
 	case .Button:
 		return paint_button(ctx, n)

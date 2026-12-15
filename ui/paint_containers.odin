@@ -87,10 +87,11 @@ paint_card :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	style := committed_style(ctx, n, true)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	pad := cpad_px(ctx, n)
-	base := n.c_rect.y + pad + max(0, style.size_px * 4 / 5)
+	px := c_pad_x_px(ctx, n)
+	py := c_pad_y_px(ctx, n)
+	base := n.c_rect.y + py + max(0, style.size_px * 4 / 5)
 	_ = line_h
-	return draw_text(ctx, n.c_rect.x + pad, base, n.c_text, style, ctx.theme.text, max(0, n.c_rect.w - 2 * pad))
+	return draw_text(ctx, n.c_rect.x + px, base, n.c_text, style, ctx.theme.text, max(0, n.c_rect.w - 2 * px))
 }
 
 // paint_group_box draws a crisp 1px border and the title label
@@ -106,9 +107,10 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	style := committed_style(ctx, n, false)
-	pad := cpad_px(ctx, n)
-	base := rect.y + pad + max(0, style.size_px * 4 / 5)
-	return draw_text(ctx, rect.x + pad, base, n.c_text, style, ctx.theme.muted, max(0, rect.w - 2 * pad))
+	px := c_pad_x_px(ctx, n)
+	py := c_pad_y_px(ctx, n)
+	base := rect.y + py + max(0, style.size_px * 4 / 5)
+	return draw_text(ctx, rect.x + px, base, n.c_text, style, ctx.theme.muted, max(0, rect.w - 2 * px))
 }
 
 // paint_tabs draws segment hover fills, optional per-item

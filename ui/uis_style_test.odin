@@ -318,3 +318,81 @@ test_uis_settings_nohint_title_centred_120 :: proc(t: ^testing.T) {
 	testing.expect(t, settings_centre_diff(r, "row1", "tg1") <= 3, "no-hint title glyphs centre on the toggle at 120%")
 	testing.expect(t, settings_centre_diff(r, "row2", "tg2") <= 3, "second no-hint title centres on its toggle at 120%")
 }
+
+@(test)
+test_container_pad_x_and_pad_y_independent :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {gap = 8, pad = 4})
+		_ = container(&r.ctx, "bar1", {horizontal = true, pad = 12, style = {has_height = true, height = 56, has_pad_x = true, pad_x = 20}})
+		_, _ = button(&r.ctx, "b1", "Go", {align = .Center, style = {has_height = true, height = 32}})
+		_ = end(&r.ctx)
+		_ = container(&r.ctx, "bar2", {horizontal = true, pad = 12, style = {has_height = true, height = 44, has_pad_x = true, pad_x = 20, has_pad_y = true, pad_y = 6}})
+		_, _ = button(&r.ctx, "b2", "Go2", {align = .Start, style = {has_height = true, height = 28}})
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	bar1 := r.ctx.nodes[find_id(&r.ctx, "bar1")].c_rect
+	b1 := r.ctx.nodes[find_id(&r.ctx, "b1")].c_rect
+	testing.expect_value(t, b1.x - bar1.x, i32(20))
+	testing.expect_value(t, b1.h, i32(32))
+
+	bar2 := r.ctx.nodes[find_id(&r.ctx, "bar2")].c_rect
+	b2 := r.ctx.nodes[find_id(&r.ctx, "b2")].c_rect
+	testing.expect_value(t, b2.x - bar2.x, i32(20))
+	testing.expect_value(t, b2.y - bar2.y, i32(6))
+}
+
+@(test)
+test_single_line_label_ellipsis_and_align :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(r: ^Rig) {
+		_ = column(&r.ctx, "root", {gap = 6, pad = 8})
+		_ = container(&r.ctx, "narrow", {horizontal = true, pad = 0, align = .Start, style = {has_width = true, width = 90}})
+		_ = label(&r.ctx, "path", "/home/user/very/long/install/directory/name", {ellipsis = true, max_lines = 1, style = {has_pad_x = true, pad_x = 0}})
+		_ = end(&r.ctx)
+		_ = label(&r.ctx, "right", "OK", {text_align = .End, style = {has_pad_x = true, pad_x = 0}})
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	p := r.ctx.nodes[find_id(&r.ctx, "path")]
+	testing.expect(t, p.min_w < p.pref_w, "single-line ellipsis label shrinks below unwrapped pref_w")
+	testing.expect(t, p.c_rect.w <= 90, "single-line ellipsis label fits narrow box")
+	testing.expect(t, count_px(r, p.c_rect, r.theme.text) > 0, "ellipsis label paints ink")
+
+	rl := r.ctx.nodes[find_id(&r.ctx, "right")].c_rect
+	left_half := canvas.Rect{rl.x, rl.y, rl.w / 2, rl.h}
+	right_half := canvas.Rect{rl.x + rl.w / 2, rl.y, rl.w - rl.w / 2, rl.h}
+	testing.expect_value(t, count_px(r, left_half, r.theme.text), 0)
+	testing.expect(t, count_px(r, right_half, r.theme.text) > 0, "text_align = .End places single-line label on right")
+}
+
+@(test)
+test_column_row_transparent_option :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	tint_bg := canvas.Color(0xff_d0_e4_f0)
+	draw :: proc(r: ^Rig) {
+		_ = container(&r.ctx, "tint", {horizontal = false, gap = 6, pad = 8, grow = 1, bg = canvas.Color(0xff_d0_e4_f0)})
+		_ = row(&r.ctx, "tr_row", {pad = 4, transparent = true})
+		_ = spacer(&r.ctx, "sp1", {size = 24})
+		_ = end(&r.ctx)
+		_ = column(&r.ctx, "tr_col", {pad = 4, transparent = true})
+		_ = spacer(&r.ctx, "sp2", {size = 24})
+		_ = end(&r.ctx)
+		_ = row(&r.ctx, "opaque_row", {pad = 4})
+		_ = spacer(&r.ctx, "sp3", {size = 24})
+		_ = end(&r.ctx)
+		_ = end(&r.ctx)
+	}
+	rig_frame(t, r, draw)
+	tr_row := r.ctx.nodes[find_id(&r.ctx, "tr_row")].c_rect
+	tr_col := r.ctx.nodes[find_id(&r.ctx, "tr_col")].c_rect
+	op_row := r.ctx.nodes[find_id(&r.ctx, "opaque_row")].c_rect
+	testing.expect_value(t, px_at(r, tr_row.x + 2, tr_row.y + 2), u32(tint_bg))
+	testing.expect_value(t, px_at(r, tr_col.x + 2, tr_col.y + 2), u32(tint_bg))
+	testing.expect_value(t, px_at(r, op_row.x + 2, op_row.y + 2), u32(r.theme.surface))
+}

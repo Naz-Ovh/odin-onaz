@@ -265,6 +265,39 @@ max_w :: proc(v: i32) -> i32 {
 	return max(0, v)
 }
 
+paint_label_single :: proc(ctx: ^Context, n: ^Node) -> Error {
+	style := committed_style(ctx, n, false)
+	pad := cpad_px(ctx, n)
+	inner_w := max(0, n.c_rect.w - 2 * pad)
+	if inner_w <= 0 || len(n.c_text) == 0 {
+		return nil
+	}
+	color := label_color(ctx, n)
+	align := Align(n.c_gap_y)
+	base := baseline_for(ctx, n.c_rect, style)
+	tw := wrap_measure(ctx, n.c_text, style)
+	if n.c_gap_x & LABEL_ELLIPSIS != 0 && tw > inner_w {
+		buf: [2]Para_Line
+		opts := Para_Opts{max_w = inner_w, max_lines = 1, align = align, ellipsis = true}
+		count := para_layout(ctx, n.c_text, style, opts, buf[:])
+		if count > 0 {
+			l := buf[0]
+			x := n.c_rect.x + pad + l.x
+			seg := n.c_text[l.start:l.end]
+			err := draw_text(ctx, x, base, seg, style, color, max_w(inner_w - l.x))
+			if l.ellipsized {
+				e2 := draw_text(ctx, x + l.width, base, "…", style, color, max_w(inner_w - l.x - l.width))
+				if err == nil {
+					err = e2
+				}
+			}
+			return err
+		}
+	}
+	x := n.c_rect.x + pad + para_align_x(align, inner_w, tw)
+	return draw_text(ctx, x, base, n.c_text, style, color, inner_w)
+}
+
 paint_text_node :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, color: canvas.Color) -> Error {
 	style := committed_style(ctx, n, bold)
 	pad := cpad_px(ctx, n)

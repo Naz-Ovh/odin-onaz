@@ -218,7 +218,8 @@ titled_header_h :: proc(ctx: ^Context, n: ^Node, bold: bool) -> i32 {
 // measure_titled measures a card/group_box as a column with an
 // optional title header above the children.
 measure_titled :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	gap_v := gap_px(ctx, n)
 	header := titled_header_h(ctx, n, n.kind == .Card)
 	title_w: i32 = 0
@@ -262,12 +263,13 @@ measure_titled :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 	}
 	pref_w = max(pref_w, title_w)
 	min_w = max(min_w, title_w)
-	two_pad := sat_add(pad, pad)
+	two_pad_x := sat_add(pad_x, pad_x)
+	two_pad_y := sat_add(pad_y, pad_y)
 	width_floor := scale_px(ctx, n.s_min_width)
-	n.min_w = max(width_floor, sat_add(min_w, two_pad))
-	n.pref_w = max(width_floor, sat_add(pref_w, two_pad))
-	n.min_h = max(0, sat_add(min_h, two_pad))
-	n.pref_h = max(0, sat_add(pref_h, two_pad))
+	n.min_w = max(width_floor, sat_add(min_w, two_pad_x))
+	n.pref_w = max(width_floor, sat_add(pref_w, two_pad_x))
+	n.min_h = max(0, sat_add(min_h, two_pad_y))
+	n.pref_h = max(0, sat_add(pref_h, two_pad_y))
 	_ = idx
 	return nil
 }
@@ -276,9 +278,10 @@ measure_titled :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 // top (when present), children stacked below in the rest.
 arrange_titled :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
 	n := &ctx.nodes[idx]
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	gap_v := gap_px(ctx, n)
-	content := inset_rect(rect, pad)
+	content := inset_rect_xy(rect, pad_x, pad_y)
 	child_clip := rect_inter(clip, rect)
 	header := titled_header_h(ctx, n, n.kind == .Card)
 	body := content
@@ -329,7 +332,8 @@ arrange_titled :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 // measure_grid measures equal-width columns: column width is the
 // widest child preference, row heights are per-row maxima.
 measure_grid :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	gap_x := grid_gap_x_px(ctx, n)
 	gap_y := grid_gap_y_px(ctx, n)
 	cols := grid_cols_of(n.s_cols)
@@ -372,16 +376,17 @@ measure_grid :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 		pref_h_total = sat_add(pref_h_total, row_pref)
 		min_h_total = sat_add(min_h_total, row_min)
 	}
-	two_pad := sat_add(pad, pad)
+	two_pad_x := sat_add(pad_x, pad_x)
+	two_pad_y := sat_add(pad_y, pad_y)
 	gaps_x := sat_i32(i64(gap_x) * i64(cols - 1))
 	gaps_y: i32 = 0
 	if rows > 1 {
 		gaps_y = sat_i32(i64(gap_y) * i64(rows - 1))
 	}
-	n.pref_w = max(0, sat_add(sat_add(sat_i32(i64(col_pref) * i64(cols)), gaps_x), two_pad))
-	n.min_w = max(0, sat_add(sat_add(sat_i32(i64(col_min) * i64(cols)), gaps_x), two_pad))
-	n.pref_h = max(0, sat_add(sat_add(pref_h_total, gaps_y), two_pad))
-	n.min_h = max(0, sat_add(sat_add(min_h_total, gaps_y), two_pad))
+	n.pref_w = max(0, sat_add(sat_add(sat_i32(i64(col_pref) * i64(cols)), gaps_x), two_pad_x))
+	n.min_w = max(0, sat_add(sat_add(sat_i32(i64(col_min) * i64(cols)), gaps_x), two_pad_x))
+	n.pref_h = max(0, sat_add(sat_add(pref_h_total, gaps_y), two_pad_y))
+	n.min_h = max(0, sat_add(sat_add(min_h_total, gaps_y), two_pad_y))
 	_ = idx
 	return nil
 }
@@ -390,11 +395,12 @@ measure_grid :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 // columns; each cell uses the child's align within the cell.
 arrange_grid :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
 	n := &ctx.nodes[idx]
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	gap_x := grid_gap_x_px(ctx, n)
 	gap_y := grid_gap_y_px(ctx, n)
 	cols := grid_cols_of(n.s_cols)
-	content := inset_rect(rect, pad)
+	content := inset_rect_xy(rect, pad_x, pad_y)
 	child_clip := rect_inter(clip, rect)
 	avail_w := max(0, sat_i32(i64(content.w) - i64(gap_x) * i64(cols - 1)))
 	base_w: i32 = 0

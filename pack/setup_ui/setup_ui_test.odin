@@ -1,4 +1,5 @@
-// Offscreen headless tests for all 5 pages and actions of onaz:pack/setup_ui.
+// Offscreen headless tests for all 5 pages, custom titlebar chrome,
+// drag region, dark mode, and maintenance flows of onaz:pack/setup_ui.
 package pack_setup_ui
 
 import "core:testing"
@@ -45,14 +46,18 @@ Headless_Rig :: struct {
 }
 
 @(private = "file")
-rig_init :: proc(r: ^Headless_Rig, t: ^testing.T) {
+rig_init :: proc(r: ^Headless_Rig, t: ^testing.T, dark := false) {
 	r.ft.char_w = 7
-	theme.init(&r.th)
-	r.nodes = make([]ui.Node, 256)
-	r.sa = make([]u8, 16384)
-	r.sb = make([]u8, 16384)
-	r.dmg = make([]canvas.Rect, 32)
-	r.pixels = make([]u32, 560 * 440)
+	if dark {
+		theme.init_dark(&r.th)
+	} else {
+		theme.init(&r.th)
+	}
+	r.nodes = make([]ui.Node, 512)
+	r.sa = make([]u8, 32768)
+	r.sb = make([]u8, 32768)
+	r.dmg = make([]canvas.Rect, 64)
+	r.pixels = make([]u32, 680 * 460)
 	ucfg := ui.Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
 		damage = r.dmg, theme = &r.th,
@@ -73,13 +78,14 @@ rig_free :: proc(r: ^Headless_Rig) {
 
 @(private = "file")
 run_frame :: proc(t: ^testing.T, r: ^Headless_Rig, cfg: Wizard_Config, state: ^Wizard_State) -> Wizard_Action {
-	c := canvas.canvas_make(r.pixels, 560, 440, 560)
-	ferr := ui.frame_begin(&r.ctx, c, 560, 440, 1000)
+	c := canvas.canvas_make(r.pixels, 680, 460, 680)
+	ferr := ui.frame_begin(&r.ctx, c, 680, 460, 1000)
 	testing.expect(t, ferr == nil, "frame_begin")
 	_, berr := wizard_build(&r.ctx, cfg, state)
 	testing.expect(t, berr == nil, "wizard_build")
 	committed, eerr := ui.frame_end(&r.ctx)
 	testing.expect(t, committed && eerr == nil, "frame_end")
+	stamp_window_chrome(&r.ctx, &c, &r.th, state.custom_titlebar)
 	_ = ui.context_present_ack(&r.ctx, true)
 	return wizard_commit(state)
 }
@@ -99,6 +105,14 @@ click_id :: proc(t: ^testing.T, r: ^Headless_Rig, id: string) {
 		}
 	}
 	testing.expect(t, false, "click target id not found")
+}
+
+@(private = "file", require_results)
+rects_overlap :: proc(a, b: canvas.Rect) -> bool {
+	if a.w <= 0 || a.h <= 0 || b.w <= 0 || b.h <= 0 {
+		return false
+	}
+	return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
 }
 
 @(test)
@@ -126,12 +140,17 @@ test_setup_ui_all_pages_and_actions :: proc(t: ^testing.T) {
 	testing.expect(t, wizard_add_part(&state, {id = "cli", title = "CLI tool", size_bytes = 512 * 1024, selected = true}), "add part 2")
 	testing.expect_value(t, wizard_selected_bytes(&state), u64(2 * 1024 * 1024 + 512 * 1024))
 
-	// Welcome -> Customize -> Options.
+	// Welcome -> check button heights and transition Customize -> Options.
 	_ = run_frame(t, &r, cfg, &state)
+	for id in ([3]string{"btn_customize", "btn_cancel", "btn_install"}) {
+		br, ok := find_node_rect(&r.ctx, id)
+		testing.expect(t, ok && br.h >= 30, "footer buttons must not be squished")
+	}
 	click_id(t, &r, "btn_customize")
 	act := run_frame(t, &r, cfg, &state)
 	testing.expect_value(t, act, Wizard_Action.None)
 	testing.expect_value(t, state.page, Page.Options)
+	testing.expect(t, state.visited_options, "visited_options recorded")
 
 	// Toggle CLI off and switch to Machine scope, then click Install.
 	_ = run_frame(t, &r, cfg, &state)
@@ -150,6 +169,7 @@ test_setup_ui_all_pages_and_actions :: proc(t: ^testing.T) {
 	// Progress page + Cancel click.
 	state.page = .Progress
 	state.progress = 0.65
+	state.anim_phase = 0.4
 	state.status_text = "Writing files..."
 	_ = run_frame(t, &r, cfg, &state)
 	click_id(t, &r, "btn_prog_cancel")
@@ -174,4 +194,55 @@ test_setup_ui_all_pages_and_actions :: proc(t: ^testing.T) {
 	click_id(t, &r, "btn_err_close")
 	act = run_frame(t, &r, cfg, &state)
 	testing.expect_value(t, act, Wizard_Action.Finish)
+}
+
+@(test)
+test_setup_ui_custom_titlebar_and_drag :: proc(t: ^testing.T) {
+	r: Headless_Rig
+	rig_init(&r, t, true)
+	defer rig_free(&r)
+
+	cfg := Wizard_Config{
+		app_name = "Sample App",
+		version = "2.1.0",
+		subtitle = "Desktop Installer",
+		allow_scope = true,
+		allow_folder = true,
+	}
+	state: Wizard_State
+	wizard_state_init(&state, "/opt/sample", true)
+	state.custom_titlebar = true
+	_ = wizard_add_part(&state, {id = "app", title = "Application", size_bytes = 1024 * 1024, required = true, selected = true})
+
+	_ = run_frame(t, &r, cfg, &state)
+	drag := titlebar_drag_rect(&r.ctx, 680, 1000)
+	testing.expect(t, drag.w >= 400 && drag.h >= 32, "titlebar drag rect spans header")
+
+	r_tb, ok_tb := find_node_rect(&r.ctx, "setup_titlebar")
+	r_ft, ok_ft := find_node_rect(&r.ctx, "setup_footer")
+	testing.expect(t, ok_tb && r_tb.h >= 38 && r_tb.w >= 660, "titlebar spans full width and height")
+	testing.expect(t, ok_ft && r_ft.h >= 56 && r_ft.w >= 440, "footer spans right pane width and height")
+
+	r_min, ok_min := find_node_rect(&r.ctx, "win_min")
+	r_cls, ok_cls := find_node_rect(&r.ctx, "win_close")
+	testing.expect(t, ok_min && ok_cls, "caption buttons present")
+	testing.expect(t, r_min.h >= 24 && r_cls.h >= 24, "caption buttons not squished")
+	testing.expect(t, !rects_overlap(drag, r_min), "drag_rect must not overlap win_min")
+	testing.expect(t, !rects_overlap(drag, r_cls), "drag_rect must not overlap win_close")
+
+	for id in ([3]string{"btn_uninstall", "btn_cancel", "btn_repair"}) {
+		br, ok := find_node_rect(&r.ctx, id)
+		testing.expect(t, ok && br.h >= 30, "maintenance footer buttons not squished")
+	}
+
+	r_side, ok_side := find_node_rect(&r.ctx, "setup_sidebar")
+	testing.expect(t, ok_side && r_side.w >= 200 && r_side.h >= 380, "sidebar spans left column")
+
+	click_id(t, &r, "win_min")
+	_ = run_frame(t, &r, cfg, &state)
+	testing.expect(t, state.minimize_requested, "win_min triggers minimize_requested")
+
+	click_id(t, &r, "win_close")
+	act := run_frame(t, &r, cfg, &state)
+	testing.expect_value(t, act, Wizard_Action.Cancel)
 }

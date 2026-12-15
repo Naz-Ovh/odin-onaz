@@ -92,7 +92,14 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 // adjust pass from the arranged width; 0 = unwrapped hint).
 measure_label_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.s_gap_x & LABEL_WRAP_ON == 0 {
-		return leaf_sizes(ctx, n, n.s_text, false, true)
+		if err := leaf_sizes(ctx, n, n.s_text, false, true); err != nil {
+			return err
+		}
+		if n.s_gap_x & LABEL_ELLIPSIS != 0 {
+			pad := pad_px(ctx, n)
+			n.min_w = min(n.min_w, sat_add(scale_px(ctx, 24), sat_add(pad, pad)))
+		}
+		return nil
 	}
 	style := staged_style(ctx, n, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
@@ -216,7 +223,7 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 // overrides apply after it. Zero Style changes nothing.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	if n.s_style.has_pad_x {
+	if n.s_style.has_pad_x && !is_box_container_kind(n.kind) {
 		n.s_pad = max(0, n.s_style.pad_x)
 	}
 	err := measure_node_inner(ctx, idx)
@@ -338,7 +345,8 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 }
 
 measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	gap_v := gap_px(ctx, n)
 	is_row := n.kind == .Row || (n.kind == .Container && !n.s_vertical) || (n.kind == .Button_Group && !n.s_vertical)
 	if n.kind == .Button_Group {
@@ -381,12 +389,13 @@ measure_container :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 			pref_h = sat_add(pref_h, gaps)
 		}
 	}
-	two_pad := sat_add(pad, pad)
+	two_pad_x := sat_add(pad_x, pad_x)
+	two_pad_y := sat_add(pad_y, pad_y)
 	width_floor := scale_px(ctx, n.s_min_width)
-	n.min_w = max(width_floor, sat_add(min_w, two_pad))
-	n.pref_w = max(width_floor, sat_add(pref_w, two_pad))
-	n.min_h = max(0, sat_add(min_h, two_pad))
-	n.pref_h = max(0, sat_add(pref_h, two_pad))
+	n.min_w = max(width_floor, sat_add(min_w, two_pad_x))
+	n.pref_w = max(width_floor, sat_add(pref_w, two_pad_x))
+	n.min_h = max(0, sat_add(min_h, two_pad_y))
+	n.pref_h = max(0, sat_add(pref_h, two_pad_y))
 	_ = idx
 	return nil
 }
@@ -433,12 +442,16 @@ layout :: proc(ctx: ^Context) -> Error {
 	return nil
 }
 
-inset_rect :: proc(r: canvas.Rect, pad: i32) -> canvas.Rect {
-	x := sat_i32(i64(r.x) + i64(pad))
-	y := sat_i32(i64(r.y) + i64(pad))
-	w := max(0, sat_i32(i64(r.w) - 2 * i64(pad)))
-	h := max(0, sat_i32(i64(r.h) - 2 * i64(pad)))
+inset_rect_xy :: proc(r: canvas.Rect, pad_x, pad_y: i32) -> canvas.Rect {
+	x := sat_i32(i64(r.x) + i64(pad_x))
+	y := sat_i32(i64(r.y) + i64(pad_y))
+	w := max(0, sat_i32(i64(r.w) - 2 * i64(pad_x)))
+	h := max(0, sat_i32(i64(r.h) - 2 * i64(pad_y)))
 	return {x, y, w, h}
+}
+
+inset_rect :: proc(r: canvas.Rect, pad: i32) -> canvas.Rect {
+	return inset_rect_xy(r, pad, pad)
 }
 
 // arrange_children assigns staged rects to idx's children (recursing).
@@ -547,15 +560,16 @@ axis_sizes_staged :: proc(ctx: ^Context, idx: i32, horizontal: bool, content_mai
 // descendants, so later siblings keep their staged sizes.
 arrange_linear :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect, horizontal: bool) {
 	n := &ctx.nodes[idx]
-	pad_v: i32 = 0
+	pad_x, pad_y: i32 = 0, 0
 	if idx != 0 {
-		pad_v = pad_px(ctx, n)
+		pad_x = style_pad_x_px(ctx, n)
+		pad_y = style_pad_y_px(ctx, n)
 	}
 	gap_v := gap_px(ctx, n)
 	if n.kind == .Button_Group {
 		gap_v = -max(1, scale_px(ctx, 1)) // collapse adjacent 1px borders into one seam
 	}
-	content := inset_rect(rect, pad_v)
+	content := inset_rect_xy(rect, pad_x, pad_y)
 	child_clip := rect_inter(clip, rect)
 	content_main := content.w if horizontal else content.h
 	_ = axis_sizes_staged(ctx, idx, horizontal, content_main, gap_v)

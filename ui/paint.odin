@@ -432,7 +432,9 @@ widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 		return ctx.theme.surface
 	case .Toggle_Switch, .Settings_Row, .Stepper, .Search_Field, .Combo_Box, .Tree_View, .Collapsing_Header:
 		return canvas.Color(0) // paint their own rounded fill
-	case .Checkbox, .Text_Field, .Text_Area, .Column, .Row, .Scroll_Area, .List, .Table, .File_Picker, .Number_Input:
+	case .Column, .Row:
+		return canvas.Color(0) if n.c_ghost else ctx.theme.surface
+	case .Checkbox, .Text_Field, .Text_Area, .Scroll_Area, .List, .Table, .File_Picker, .Number_Input:
 		return ctx.theme.surface
 	}
 	return ctx.theme.bg

@@ -73,7 +73,8 @@ stack :: proc(ctx: ^Context, id: string, opts: Stack_Opts = {}) -> Error {
 // measure_center_stack sizes center/stack at the largest visible
 // child (both axes) plus padding on both sides.
 measure_center_stack :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
-	pad := pad_px(ctx, n)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
 	min_w: i32 = 0
 	min_h: i32 = 0
 	pref_w: i32 = 0
@@ -91,11 +92,12 @@ measure_center_stack :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 		pref_w = max(pref_w, ch.pref_w)
 		pref_h = max(pref_h, ch.pref_h)
 	}
-	two_pad := sat_add(pad, pad)
-	n.min_w = max(0, sat_add(min_w, two_pad))
-	n.min_h = max(0, sat_add(min_h, two_pad))
-	n.pref_w = max(0, sat_add(pref_w, two_pad))
-	n.pref_h = max(0, sat_add(pref_h, two_pad))
+	two_pad_x := sat_add(pad_x, pad_x)
+	two_pad_y := sat_add(pad_y, pad_y)
+	n.min_w = max(0, sat_add(min_w, two_pad_x))
+	n.min_h = max(0, sat_add(min_h, two_pad_y))
+	n.pref_w = max(0, sat_add(pref_w, two_pad_x))
+	n.pref_h = max(0, sat_add(pref_h, two_pad_y))
 	_ = idx
 	return nil
 }
@@ -104,8 +106,9 @@ measure_center_stack :: proc(ctx: ^Context, n: ^Node, idx: i32) -> Error {
 // size (clamped to the content rect) on both axes.
 arrange_center :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
 	n := &ctx.nodes[idx]
-	pad := pad_px(ctx, n)
-	content := inset_rect(rect, pad)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
+	content := inset_rect_xy(rect, pad_x, pad_y)
 	child_clip := rect_inter(clip, rect)
 	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
 		ch := &ctx.nodes[c]
@@ -129,8 +132,9 @@ arrange_center :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.
 // content rect, layered in call order (last paints on top).
 arrange_stack :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, clip: canvas.Rect) {
 	n := &ctx.nodes[idx]
-	pad := pad_px(ctx, n)
-	content := inset_rect(rect, pad)
+	pad_x := style_pad_x_px(ctx, n)
+	pad_y := style_pad_y_px(ctx, n)
+	content := inset_rect_xy(rect, pad_x, pad_y)
 	child_clip := rect_inter(clip, rect)
 	for c := n.s_first; c >= 0; c = ctx.nodes[c].s_next {
 		ch := &ctx.nodes[c]

@@ -576,11 +576,12 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Layouts over `MAX_PARA_LINES` (256) lines stream for caret/hit
   mapping. The playground bridge wires the procs to
   `onaz:gfx/text` paragraph layout (bidi + hit testing).
-- `label` wrap: `Label_Opts{wrap, max_lines, ellipsis,
-  text_align}`. Height follows the wrapped line count at the
-  arranged width (layout iterates measure/arrange with the width
-  as a hint); width preference stays unwrapped, minimum is the
-  longest word.
+- `label` wrap & single-line text: `Label_Opts{wrap, max_lines, ellipsis,
+  text_align}`. With `wrap = true`, height follows the wrapped line count at
+  the arranged width (layout iterates measure/arrange with the width as a hint);
+  width preference stays unwrapped, minimum is the longest word. Single-line
+  labels (`wrap = false`) also honor `ellipsis = true` and `text_align`
+  (`.Start`, `.Center`, `.End`) within the arranged width.
 - `text_area` soft wrap: `Text_Area_Opts.wrap`. Up/Down move over
   visual lines with a pixel goal column, Home/End stop at visual
   line bounds, clicks/drags hit-test through the wrapped layout,
@@ -610,9 +611,12 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 
 - `Style` (style.odin) per-widget override on label/button/
   checkbox/progress/text_field/toggle/radio/icon_button/card/
-  container opts: pad_x/pad_y, fixed width/height, radius, bg,
-  border, ink, font_size (logical px), font_weight (100-900),
-  italic. Zero Style is the shipped look byte-for-byte; unset
+  container opts: `pad_x`/`pad_y` independently control horizontal and vertical
+  padding on both leaves and box containers (`Column`, `Row`, `Container`, `Card`,
+  `Group_Box`, `Settings_Card`, `Grid`, `Center`, `Stack`), fixed `width`/`height`,
+  `radius`, `bg`, `border`, `ink`, `font_size` (logical px), `font_weight` (100-900),
+  `italic`. `Container_Opts.transparent = true` lets `column` and `row` inherit
+  the parent background instead of painting `theme.surface`. Zero Style is the shipped look byte-for-byte; unset
   sizes use their has_* flags, unset colours are alpha 0.
   A fixed `width`/`height` sets both preferred and minimum
   on that axis; for `icon_button`/`select_button` it also

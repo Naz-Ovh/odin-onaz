@@ -37,15 +37,25 @@ Style :: struct {
 	italic:     bool,
 }
 
-// set_node_style stages one widget's override. The pad_x value
-// also lands in s_pad (the field leaf measure and the committed
-// paint inset already read), so padding needs no second path.
+// is_box_container_kind reports whether kind is a layout container
+// whose horizontal/vertical padding are resolved independently.
+is_box_container_kind :: proc(kind: Kind) -> bool {
+	#partial switch kind {
+	case .Column, .Row, .Container, .Card, .Group_Box, .Settings_Card, .Grid, .Center, .Stack, .Button_Group:
+		return true
+	}
+	return false
+}
+
+// set_node_style stages one widget's override. For leaf widgets,
+// pad_x also lands in s_pad so horizontal measure and paint agree;
+// box containers keep s_pad untouched so pad_x/pad_y stay independent.
 set_node_style :: proc(ctx: ^Context, n: ^Node, style: Style) {
 	if style != n.c_style {
 		n.prop_changed = true
 	}
 	n.s_style = style
-	if style.has_pad_x {
+	if style.has_pad_x && !is_box_container_kind(n.kind) {
 		n.s_pad = max(0, style.pad_x)
 	}
 }
@@ -146,4 +156,32 @@ style_vpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 		return scale_px(ctx, max(0, n.s_style.pad_y))
 	}
 	return pad_px(ctx, n)
+}
+
+style_pad_x_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.s_style.has_pad_x {
+		return scale_px(ctx, max(0, n.s_style.pad_x))
+	}
+	return pad_px(ctx, n)
+}
+
+style_pad_y_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.s_style.has_pad_y {
+		return scale_px(ctx, max(0, n.s_style.pad_y))
+	}
+	return pad_px(ctx, n)
+}
+
+c_pad_x_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.c_style.has_pad_x {
+		return scale_px(ctx, max(0, n.c_style.pad_x))
+	}
+	return cpad_px(ctx, n)
+}
+
+c_pad_y_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
+	if n.c_style.has_pad_y {
+		return scale_px(ctx, max(0, n.c_style.pad_y))
+	}
+	return cpad_px(ctx, n)
 }
