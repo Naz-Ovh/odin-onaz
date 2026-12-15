@@ -12,6 +12,7 @@ import "core:net"
 import "core:strings"
 import "core:time"
 import "onaz:net/dial"
+import "onaz:net/http/parse"
 import "onaz:crypto/tls12"
 
 // Method is an HTTP request method. Unknown methods are not representable;
@@ -52,12 +53,9 @@ method_string :: proc "contextless" (method: Method) -> string {
 	return "GET"
 }
 
-// Header is one HTTP field. Values are trimmed of surrounding whitespace
-// when parsed; writers emit them verbatim.
-Header :: struct {
-	name:  string,
-	value: string,
-}
+// Header is one HTTP field (the shared parser header type). Parsed values
+// are trimmed of surrounding OWS; writers emit them verbatim.
+Header :: parse.Header
 
 // Byte_Range is an inclusive HTTP byte range: `Range: bytes=start-end`, or
 // `bytes=start-` when end is nil.
@@ -148,8 +146,11 @@ Content_Range :: struct {
 	total: Maybe(u64),
 }
 
-// Response is one parsed response head. Its strings and slice are allocated
-// with the allocator given to read_head and freed with free_response.
+// Response is one parsed response head. read_head copies the reason and
+// every header name/value plus the header array into one owned block
+// (allocator); the slices point into that block and stay valid until
+// free_response, independent of Conn reuse. A caller-built Response with
+// owned_storage nil is not freed by free_response.
 Response :: struct {
 	status:           u16,
 	reason:           string,
@@ -159,32 +160,20 @@ Response :: struct {
 	keep_alive:       bool,
 	content_range:    Maybe(Content_Range),
 	content_encoding: Content_Encoding,
+	owned_storage:    []byte,
 }
 
-// free_response releases everything read_head allocated for resp.
+// free_response releases the one block read_head allocated for resp.
 free_response :: proc(resp: Response, allocator := context.allocator) {
-	for header in resp.headers {
-		if len(header.name) > 0 {
-			delete(header.name, allocator)
-		}
-		if len(header.value) > 0 {
-			delete(header.value, allocator)
-		}
-	}
-	if len(resp.headers) > 0 {
-		delete(resp.headers, allocator)
-	}
-	if len(resp.reason) > 0 {
-		delete(resp.reason, allocator)
+	if len(resp.owned_storage) > 0 {
+		delete(resp.owned_storage, allocator)
 	}
 }
 
 // header_value returns the first value for name (case-insensitive), or nil.
 header_value :: proc(resp: Response, name: string) -> Maybe(string) {
-	for header in resp.headers {
-		if eq_ignore_case(header.name, name) {
-			return header.value
-		}
+	if value, ok := parse.header_get(resp.headers, name); ok {
+		return value
 	}
 	return nil
 }

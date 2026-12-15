@@ -1,183 +1,18 @@
 package http
 
+import "core:mem"
 import "base:runtime"
 import "core:strings"
+import "onaz:net/http/parse"
 
-MAX_HEAD_BYTES :: 256 * 1024
-MAX_HEADERS :: 128
+MAX_HEAD_BYTES :: parse.MAX_HEAD_BYTES
+MAX_HEADERS :: parse.MAX_HEADERS
 
-read_raw_head :: proc(conn: ^Conn, raw: ^[dynamic]byte, allocator: runtime.Allocator) -> Error {
-	line_len := 0
-	prev: byte = 0
-	started := false
-	for {
-		b, eof, err := read_byte(conn)
-		if err != nil {
-			return err
-		}
-		if eof {
-			if len(raw^) == 0 {
-				return Http_Error.Closed
-			}
-			return Http_Error.Unexpected_Eof
-		}
-		append(raw, b)
-		if len(raw^) > MAX_HEAD_BYTES {
-			return Http_Error.Head_Too_Large
-		}
-		if b == '\n' {
-			empty_line := line_len == 0 || (line_len == 1 && prev == '\r')
-			if empty_line {
-				if !started {
-					clear(&raw^)
-					line_len = 0
-					prev = 0
-					continue
-				}
-				return nil
-			}
-			started = true
-			line_len = 0
-			prev = 0
-			continue
-		}
-		line_len += 1
-		prev = b
-	}
-}
-
-next_line :: proc(raw: []byte, pos: ^int) -> (line: string, has: bool) {
-	if pos^ >= len(raw) {
-		return "", false
-	}
-	start := pos^
-	rel := strings.index_byte(string(raw[start:]), '\n')
-	line_end := len(raw)
-	if rel >= 0 {
-		line_end = start + rel
-		pos^ = line_end + 1
-	} else {
-		pos^ = len(raw)
-	}
-	line_bytes := raw[start:line_end]
-	if len(line_bytes) > 0 && line_bytes[len(line_bytes) - 1] == '\r' {
-		line_bytes = line_bytes[:len(line_bytes) - 1]
-	}
-	return string(line_bytes), true
-}
-
-skip_ows_at :: proc "contextless" (s: string, i: int) -> int {
-	j := i
-	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-		j += 1
-	}
-	return j
-}
-
-parse_status_line :: proc(line: string) -> (status: u16, reason: string, http10: bool, ok: bool) {
-	i := skip_ows_at(line, 0)
-	j := i
-	for j < len(line) && line[j] != ' ' && line[j] != '\t' {
-		j += 1
-	}
-	version := line[i:j]
-	if !has_prefix_ignore_case(version, "HTTP/") {
-		return 0, "", false, false
-	}
-	http10 = eq_ignore_case(version, "HTTP/1.0")
-	i = skip_ows_at(line, j)
-	code_start := i
-	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
-		i += 1
-	}
-	code, code_ok := parse_u64_decimal(line[code_start:i])
-	if !code_ok || code < 100 || code > 999 {
-		return 0, "", false, false
-	}
-	status = u16(code)
-	reason_start := skip_ows_at(line, i)
-	reason = trim_ows(line[reason_start:])
-	return status, reason, http10, true
-}
-
-destroy_dynamic_headers :: proc(headers: [dynamic]Header, allocator: runtime.Allocator) {
-	for header in headers {
-		if len(header.name) > 0 {
-			delete(header.name, allocator)
-		}
-		if len(header.value) > 0 {
-			delete(header.value, allocator)
-		}
-	}
-	delete(headers)
-}
-
-parse_header_lines :: proc(raw: []byte, pos: ^int, allocator: runtime.Allocator) -> (headers: [dynamic]Header, err: Error) {
-	headers = make([dynamic]Header, 0, allocator)
-	defer if err != nil {
-		destroy_dynamic_headers(headers, allocator)
-	}
-	count := 0
-	for {
-		line, has := next_line(raw, pos)
-		if !has || len(line) == 0 {
-			break
-		}
-		if line[0] == ' ' || line[0] == '\t' {
-			count += 1
-			if count > MAX_HEADERS {
-				err = Http_Error.Too_Many_Headers
-				return headers, err
-			}
-			if len(headers) == 0 {
-				err = Http_Error.Bad_Header
-				return headers, err
-			}
-			idx := len(headers) - 1
-			merged, merr := strings.concatenate([]string{headers[idx].value, " ", trim_ows(line)}, allocator)
-			if merr != nil {
-				err = merr
-				return headers, err
-			}
-			if len(headers[idx].value) > 0 {
-				delete(headers[idx].value, allocator)
-			}
-			headers[idx].value = merged
-			continue
-		}
-		count += 1
-		if count > MAX_HEADERS {
-			err = Http_Error.Too_Many_Headers
-			return headers, err
-		}
-		colon := strings.index_byte(line, ':')
-		if colon < 0 {
-			err = Http_Error.Bad_Header
-			return headers, err
-		}
-		name := trim_ows(line[:colon])
-		value := trim_ows(line[colon + 1:])
-		candidate := Header{name = name, value = value}
-		if len(name) == 0 || !header_field_valid(candidate) {
-			err = Http_Error.Bad_Header
-			return headers, err
-		}
-		name_clone, nerr := strings.clone(name, allocator)
-		if nerr != nil {
-			err = nerr
-			return headers, err
-		}
-		value_clone, verr := strings.clone(value, allocator)
-		if verr != nil {
-			if len(name_clone) > 0 {
-				delete(name_clone, allocator)
-			}
-			err = verr
-			return headers, err
-		}
-		append(&headers, Header{name = name_clone, value = value_clone})
-	}
-	return headers, nil
+@(private)
+head_string :: #force_inline proc "contextless" (bytes: []byte) -> string {
+	// Views into the response's owned block; transmute is the zero-copy
+	// slice-to-string view.
+	return transmute(string)bytes
 }
 
 value_has_token :: proc "contextless" (value, token: string) -> bool {
@@ -258,20 +93,7 @@ headers_have_token :: proc(headers: []Header, name, token: string) -> bool {
 }
 
 derive_content_length :: proc(headers: []Header) -> (length: Maybe(u64), ok: bool) {
-	for header in headers {
-		if !eq_ignore_case(header.name, "Content-Length") {
-			continue
-		}
-		value, parsed := parse_u64_decimal(trim_ows(header.value))
-		if !parsed {
-			return nil, false
-		}
-		if existing, has := length.(u64); has && existing != value {
-			return nil, false
-		}
-		length = value
-	}
-	return length, true
+	return parse.parse_content_length(headers)
 }
 
 parse_content_range_value :: proc(value: string) -> (range: Content_Range, ok: bool) {
@@ -349,66 +171,235 @@ set_framing :: proc(conn: ^Conn, resp: Response) {
 	}
 }
 
-read_head_once :: proc(conn: ^Conn, allocator: runtime.Allocator) -> (resp: Response, err: Error) {
-	raw := make([dynamic]byte, 0, allocator)
-	defer delete(raw)
-	raw_err := read_raw_head(conn, &raw, allocator)
-	if raw_err != nil {
-		return {}, raw_err
+@(private)
+copy_into_block :: proc(block: []byte, offset: ^int, text: string) -> string {
+	n := len(text)
+	if n == 0 {
+		return ""
 	}
-	pos := 0
-	status_line, has_line := next_line(raw[:], &pos)
-	if !has_line {
-		return {}, Http_Error.Unexpected_Eof
-	}
-	status, reason, http10, status_ok := parse_status_line(status_line)
-	if !status_ok {
-		return {}, Http_Error.Bad_Status_Line
-	}
-	headers, herr := parse_header_lines(raw[:], &pos, allocator)
-	if herr != nil {
-		return {}, herr
-	}
-	declared, length_ok := derive_content_length(headers[:])
+	dst := block[offset^:offset^ + n]
+	copy(dst, transmute([]byte)text)
+	offset^ += n
+	return head_string(dst)
+}
+
+@(private)
+build_response :: proc(line: parse.Response_Line, parsed: []Header, count: int, allocator: runtime.Allocator) -> (resp: Response, err: Error) {
+	headers := parsed[:count]
+	declared, length_ok := parse.parse_content_length(headers)
 	if !length_ok {
-		destroy_dynamic_headers(headers, allocator)
 		return {}, Http_Error.Bad_Content_Length
 	}
-	chunked := headers_have_token(headers[:], "Transfer-Encoding", "chunked")
-	connection_close := headers_have_token(headers[:], "Connection", "close")
-	connection_keepalive := headers_have_token(headers[:], "Connection", "keep-alive")
-	keep_alive := !connection_close && (!http10 || connection_keepalive)
-	content_range: Maybe(Content_Range)
-	for header in headers {
-		if eq_ignore_case(header.name, "Content-Range") {
-			parsed_range, range_ok := parse_content_range_value(header.value)
-			if !range_ok {
-				destroy_dynamic_headers(headers, allocator)
-				return {}, Http_Error.Bad_Content_Range
+	var_content_range: Maybe(Content_Range)
+	if value, has := parse.header_get(headers, "Content-Range"); has {
+		parsed_range, range_ok := parse_content_range_value(value)
+		if !range_ok {
+			return {}, Http_Error.Bad_Content_Range
+		}
+		var_content_range = parsed_range
+	}
+	connection_close := headers_have_token(headers, "Connection", "close")
+	connection_keepalive := headers_have_token(headers, "Connection", "keep-alive")
+	keep_alive := !connection_close && (line.minor_version != 0 || connection_keepalive)
+	resp.status = line.status
+	resp.content_length = declared
+	resp.chunked = headers_have_token(headers, "Transfer-Encoding", "chunked")
+	resp.keep_alive = keep_alive
+	resp.content_range = var_content_range
+	resp.content_encoding = content_encoding_of(headers)
+	if count == 0 && len(line.reason) == 0 {
+		return resp, nil
+	}
+	total := len(line.reason)
+	for i in 0 ..< count {
+		total += len(headers[i].name) + len(headers[i].value)
+	}
+	header_bytes := count * size_of(Header)
+	block, aerr := mem.alloc_bytes(header_bytes + total, align_of(Header), allocator)
+	if aerr != nil {
+		return {}, aerr
+	}
+	resp.owned_storage = block
+	// block is aligned to align_of(Header) and holds at least header_bytes;
+	// the header array lives at the start and strings in the tail.
+	header_ptr := cast([^]Header)raw_data(block)
+	out_headers := header_ptr[:count]
+	offset := header_bytes
+	resp.reason = copy_into_block(block, &offset, line.reason)
+	for i in 0 ..< count {
+		name := copy_into_block(block, &offset, headers[i].name)
+		value := copy_into_block(block, &offset, headers[i].value)
+		out_headers[i] = Header{name = name, value = value}
+	}
+	resp.headers = out_headers
+	return resp, nil
+}
+
+@(private)
+map_parse_error :: proc(line: parse.Response_Line, status: parse.Status) -> Error {
+	switch status {
+	case .Complete:
+		return nil
+	case .Incomplete:
+		return Http_Error.Unexpected_Eof
+	case .Invalid:
+		if line.status == 0 {
+			return Http_Error.Bad_Status_Line
+		}
+		return Http_Error.Bad_Header
+	case .Too_Many_Headers:
+		return Http_Error.Too_Many_Headers
+	case .Too_Large:
+		return Http_Error.Head_Too_Large
+	}
+	return Http_Error.Bad_Header
+}
+
+@(private)
+read_head_into_buffer :: proc(conn: ^Conn, last_len: ^int) -> Error {
+	// Fill the connection's own receive buffer; returns nil when bytes are
+	// available, Closed/Unexpected_Eof on eof and any transport error.
+	if conn.rpos < conn.rend {
+		return nil
+	}
+	conn.rpos = 0
+	conn.rend = 0
+	n, eof, rerr := recv_into(conn, conn.rbuf[:])
+	if rerr != nil {
+		return rerr
+	}
+	if eof {
+		return Http_Error.Closed
+	}
+	conn.rend = n
+	last_len^ = 0
+	return nil
+}
+
+@(private)
+grow_head_buffer :: proc(conn: ^Conn, scratch: ^[dynamic]byte, use_scratch: ^bool) -> Error {
+	if !use_scratch^ {
+		raw := conn.rbuf[conn.rpos:conn.rend]
+		if len(raw) < len(conn.rbuf) {
+			if conn.rpos > 0 {
+				copy(conn.rbuf[:len(raw)], conn.rbuf[conn.rpos:conn.rend])
+				conn.rpos = 0
+				conn.rend = len(raw)
 			}
-			content_range = parsed_range
-			break
+			n, eof, rerr := recv_into(conn, conn.rbuf[conn.rend:])
+			if rerr != nil {
+				return rerr
+			}
+			if eof {
+				return Http_Error.Unexpected_Eof
+			}
+			conn.rend += n
+			return nil
+		}
+		use_scratch^ = true
+		clear(scratch)
+		if aerr := append_scratch(scratch, raw); aerr != nil {
+			return aerr
+		}
+		conn.rpos = 0
+		conn.rend = 0
+	}
+	old_len := len(scratch^)
+	want := min(len(conn.rbuf), MAX_HEAD_BYTES - old_len)
+	if want <= 0 {
+		return Http_Error.Head_Too_Large
+	}
+	if rerr := resize(scratch, old_len + want); rerr != nil {
+		return rerr
+	}
+	n, eof, rerr := recv_into(conn, scratch^[old_len:old_len + want])
+	if rerr != nil {
+		_ = resize(scratch, old_len)
+		return rerr
+	}
+	if eof {
+		return Http_Error.Unexpected_Eof
+	}
+	if terr := resize(scratch, old_len + n); terr != nil {
+		return terr
+	}
+	return nil
+}
+
+@(private)
+append_scratch :: proc(scratch: ^[dynamic]byte, data: []byte) -> runtime.Allocator_Error {
+	old := len(scratch^)
+	if rerr := resize(scratch, old + len(data)); rerr != nil {
+		return rerr
+	}
+	copy(scratch^[old:], data)
+	return nil
+}
+
+@(private)
+flush_scratch_leftover :: proc(conn: ^Conn, scratch: []byte, consumed: int) -> bool {
+	left := scratch[consumed:]
+	if len(left) > len(conn.rbuf) {
+		return false
+	}
+	if len(left) > 0 {
+		copy(conn.rbuf[:len(left)], left)
+	}
+	conn.rpos = 0
+	conn.rend = len(left)
+	return true
+}
+
+read_head_once :: proc(conn: ^Conn, allocator: runtime.Allocator) -> (resp: Response, err: Error) {
+	parsed_headers: [MAX_HEADERS]Header
+	line: parse.Response_Line
+	last_len := 0
+	scratch: [dynamic]byte
+	defer delete(scratch)
+	use_scratch := false
+	for {
+		if !use_scratch && conn.rpos >= conn.rend {
+			if rerr := read_head_into_buffer(conn, &last_len); rerr != nil {
+				return {}, rerr
+			}
+		}
+		raw: []byte
+		if use_scratch {
+			raw = scratch[:]
+		} else {
+			raw = conn.rbuf[conn.rpos:conn.rend]
+		}
+		consumed, st := parse.parse_response(raw, &line, parsed_headers[:], last_len, MAX_HEAD_BYTES)
+		if st == .Complete {
+			if use_scratch {
+				if !flush_scratch_leftover(conn, scratch[:], consumed) {
+					return {}, Http_Error.Head_Too_Large
+				}
+			} else {
+				conn.rpos += consumed
+			}
+			return build_response(line, parsed_headers[:], line.header_count, allocator)
+		}
+		if st != .Incomplete {
+			return {}, map_parse_error(line, st)
+		}
+		last_len = len(raw)
+		if len(raw) >= MAX_HEAD_BYTES {
+			return {}, Http_Error.Head_Too_Large
+		}
+		if !use_scratch && len(raw) == 0 {
+			return {}, Http_Error.Closed
+		}
+		if gerr := grow_head_buffer(conn, &scratch, &use_scratch); gerr != nil {
+			return {}, gerr
 		}
 	}
-	reason_clone, rerr := strings.clone(reason, allocator)
-	if rerr != nil {
-		destroy_dynamic_headers(headers, allocator)
-		return {}, rerr
-	}
-	resp.status = status
-	resp.reason = reason_clone
-	resp.headers = headers[:len(headers)]
-	resp.content_length = declared
-	resp.chunked = chunked
-	resp.keep_alive = keep_alive
-	resp.content_range = content_range
-	resp.content_encoding = content_encoding_of(headers[:])
-	return resp, nil
 }
 
 // read_head parses one response head (skipping 1xx interims except 101)
 // and sets up body framing from the request method given to send. The
-// Response is allocated with allocator; free it with free_response.
+// Response owns one storage block allocated with allocator; free it with
+// free_response.
 @(require_results)
 read_head :: proc(conn: ^Conn, allocator := context.allocator) -> (resp: Response, err: Error) {
 	if conn == nil || !conn.open || conn.broken {

@@ -18,6 +18,7 @@ import "core:net"
 import "core:strings"
 import "core:time"
 import "onaz:net/dial"
+import "onaz:net/http/parse"
 
 // MAX_PROXY_HEAD_BYTES caps one CONNECT response head.
 MAX_PROXY_HEAD_BYTES :: 16 * 1024
@@ -261,22 +262,16 @@ proxy_connect_tunnel :: proc(sock: net.TCP_Socket, host: string, port: int, prox
 		}
 	}
 	text := string(buf[:count])
-	nl := strings.index_byte(text, '\n')
-	if nl < 0 {
+	reply_headers: [32]Header
+	reply_line: parse.Response_Line
+	_, pst := parse.parse_response(transmute([]byte)text, &reply_line, reply_headers[:], 0, MAX_PROXY_HEAD_BYTES)
+	if pst != .Complete {
 		return Http_Error.Proxy_Protocol
 	}
-	line := text[:nl]
-	if len(line) > 0 && line[len(line) - 1] == '\r' {
-		line = line[:len(line) - 1]
-	}
-	status, _, _, ok := parse_status_line(line)
-	if !ok {
-		return Http_Error.Proxy_Protocol
-	}
-	if status == 200 {
+	if reply_line.status == 200 {
 		return nil
 	}
-	if status == 407 {
+	if reply_line.status == 407 {
 		return Http_Error.Proxy_Auth_Failed
 	}
 	return Http_Error.Proxy_Protocol

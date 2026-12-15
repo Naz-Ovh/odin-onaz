@@ -17,7 +17,25 @@ as `Http_Error.Timed_Out` on plain and TLS connections alike.
 
 Import it as `import "onaz:net/http"` with `-collection:onaz=<repo>/packages`.
 
+## Two API tiers
+
+- **Low-level parser: `onaz:net/http/parse`** (see `parse/README.md`).
+  Pure, zero-copy, zero-allocation HTTP/1.x head parsing and in-place
+  chunked decoding with no I/O. Use it when you already own the buffer and
+  want only the grammar. Its example is `net/http/parse/example/main.odin`.
+- **Connection client: `onaz:net/http`** (this package). One caller-owned
+  `Conn` per thread: dial, send, read a head, stream a body into your fixed
+  buffer, reuse over keep-alive. `read_head` buffers socket reads in the
+  connection's receive buffer and calls `parse.parse_response`; the
+  returned `Response` copies the reason and headers once into one owned
+  storage block. `Header` aliases `parse.Header`.
+
 ## Example
+
+The runnable example in `net/http/example/main.odin` uses a local loopback
+server on 127.0.0.1 and needs no external network:
+
+    odin run net/http/example -collection:onaz=.
 
 ```odin
 import "onaz:net/http"
@@ -69,9 +87,10 @@ same origin.
   content_length: Maybe(u64), chunked, keep_alive: bool,
   content_range: Maybe(Content_Range), content_encoding: Content_Encoding}` —
   `content_encoding` is the single encoding token (`Identity`, `Gzip`,
-  `Deflate` or `Unsupported` for unknown/stacked encodings). Allocated
-  by `read_head` with
-  your allocator, freed by `free_response(resp, allocator)`.
+  `Deflate` or `Unsupported` for unknown/stacked encodings). `read_head`
+  copies the reason and all header names/values plus the header array
+  into one owned block allocated with your allocator; slices point into
+  that block and remain valid until `free_response(resp, allocator)`.
   `header_value(resp, name)` / `header(resp, name)` look up values
   case-insensitively.
 - `Content_Range{start, end, total: Maybe(u64)}` — nil span for
@@ -213,11 +232,14 @@ same origin.
   is baked into the base headers, so the existing cross-origin
   stripping removes it on origin change and it is never
   regenerated for a new origin. Digest/NTLM are out of scope.
-- Untrusted input is bounded: response head capped at 256 KiB and 128
-  headers, chunk-size lines at 8 KiB, and `Content-Length` /
-  `Content-Range` / chunk sizes parsed with checked arithmetic. Malformed
-  bytes produce an `Error`, never a panic. After any error the connection
-  is unusable; close it.
+- Response heads are read with buffered `recv` into the connection buffer
+  and parsed by `onaz:net/http/parse` (strict RFC 9112 tokens/CTLs,
+  obsolete line folding rejected, CRLF or bare LF accepted, OWS trimmed,
+  `last_len` incomplete-tail quick check). Untrusted input is bounded:
+  response head capped at 256 KiB and 128 headers, chunk-size lines at 8
+  KiB, and `Content-Length` / `Content-Range` / chunk sizes parsed with
+  checked arithmetic. Malformed bytes produce an `Error`, never a panic.
+  After any error the connection is unusable; close it.
 
 ## Tests
 

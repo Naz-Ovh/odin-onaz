@@ -2,6 +2,7 @@ package http
 
 import "core:strings"
 import "core:testing"
+import "onaz:net/http/parse"
 
 @(test)
 test_parse_u64_checked :: proc(t: ^testing.T) {
@@ -64,21 +65,24 @@ test_parse_content_range_values :: proc(t: ^testing.T) {
 
 @(test)
 test_parse_status_line_values :: proc(t: ^testing.T) {
-	status, reason, http10, ok := parse_status_line("HTTP/1.1 206 Partial Content")
-	testing.expect(t, ok, "status line failed")
-	testing.expect_value(t, int(status), 206)
-	testing.expect_value(t, reason, "Partial Content")
-	testing.expect(t, !http10, "unexpected http10")
-	status, reason, http10, ok = parse_status_line("HTTP/1.0 404")
-	testing.expect(t, ok && http10, "1.0 line failed")
-	testing.expect_value(t, int(status), 404)
-	testing.expect_value(t, reason, "")
-	_, _, _, ok = parse_status_line("GARBAGE")
-	testing.expect(t, !ok, "garbage must fail")
-	_, _, _, ok = parse_status_line("HTTP/1.1 abc Nope")
-	testing.expect(t, !ok, "alpha status must fail")
-	_, _, _, ok = parse_status_line("HTTP/1.1 99 Short")
-	testing.expect(t, !ok, "two-digit status must fail")
+	line: parse.Response_Line
+	headers: [4]Header
+	_, st := parse.parse_response(transmute([]byte)string("HTTP/1.1 206 Partial Content\r\n\r\n"), &line, headers[:])
+	testing.expect_value(t, st, parse.Status.Complete)
+	testing.expect_value(t, int(line.status), 206)
+	testing.expect_value(t, line.reason, "Partial Content")
+	testing.expect(t, line.minor_version == 1, "unexpected version")
+	_, st = parse.parse_response(transmute([]byte)string("HTTP/1.0 404\r\n\r\n"), &line, headers[:])
+	testing.expect_value(t, st, parse.Status.Complete)
+	testing.expect_value(t, int(line.status), 404)
+	testing.expect_value(t, line.reason, "")
+	testing.expect(t, line.minor_version == 0, "expected 1.0")
+	_, st = parse.parse_response(transmute([]byte)string("GARBAGE\r\n\r\n"), &line, headers[:])
+	testing.expect(t, st == parse.Status.Invalid, "garbage must fail")
+	_, st = parse.parse_response(transmute([]byte)string("HTTP/1.1 abc Nope\r\n\r\n"), &line, headers[:])
+	testing.expect(t, st == parse.Status.Invalid, "alpha status must fail")
+	_, st = parse.parse_response(transmute([]byte)string("HTTP/1.1 99 Short\r\n\r\n"), &line, headers[:])
+	testing.expect(t, st == parse.Status.Invalid, "two-digit status must fail")
 }
 
 @(test)
@@ -104,16 +108,30 @@ test_derive_content_length_duplicates :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_header_obs_folds_count_toward_cap :: proc(t: ^testing.T) {
+test_header_obs_folds_rejected :: proc(t: ^testing.T) {
 	b := strings.builder_make(context.allocator)
 	defer strings.builder_destroy(&b)
 	strings.write_string(&b, "X-Test: a")
-	for _ in 0 ..< 200 {
+	for _ in 0 ..< 2 {
 		strings.write_string(&b, "\r\n folded")
 	}
 	strings.write_string(&b, "\r\n\r\n")
 	raw := transmute([]byte)strings.to_string(b)
-	pos := 0
-	_, err := parse_header_lines(raw, &pos, context.allocator)
-	testing.expect(t, err == Http_Error.Too_Many_Headers, "obs-fold flood must hit the header cap")
+	hdrs: [4]Header
+	_, st := parse.parse_headers(raw, hdrs[:])
+	testing.expect(t, st == parse.Status.Invalid, "obs-fold must be rejected")
+}
+
+@(test)
+test_parse_header_cap :: proc(t: ^testing.T) {
+	b := strings.builder_make(context.allocator)
+	defer strings.builder_destroy(&b)
+	for _ in 0 ..< 10 {
+		strings.write_string(&b, "X-A: b\r\n")
+	}
+	strings.write_string(&b, "\r\n")
+	raw := transmute([]byte)strings.to_string(b)
+	hdrs: [4]Header
+	_, st := parse.parse_headers(raw, hdrs[:])
+	testing.expect(t, st == parse.Status.Too_Many_Headers, "header cap must trip")
 }
