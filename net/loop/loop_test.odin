@@ -14,7 +14,7 @@ test_uninitialized :: proc(t: ^testing.T) {
 test_wakeup_and_hooks :: proc(t: ^testing.T) {
 	l: Loop
 	err := loop_init(&l)
-	when ODIN_OS == .Linux {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows {
 		testing.expect_value(t, err, .None)
 		if err != .None {
 			return

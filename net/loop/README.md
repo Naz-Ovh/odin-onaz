@@ -2,7 +2,8 @@
 
 A single-owner TCP readiness loop. The caller supplies the thread. Each thread
 can own one initialized Loop at a time. Linux uses epoll, eventfd and timerfd.
-Windows and Darwin return `.Unsupported` from initialization.
+Windows uses AFD_POLL over an IOCP port (see the Windows backend section).
+Darwin returns `.Unsupported` from initialization.
 
 ## High-level echo
 
@@ -93,15 +94,75 @@ creation, the example announces the change and uses `echo_pair` and
 
 The compile-time backend owns descriptor types, setup, batched readiness,
 interest changes, wakeup, timer delivery and socket syscalls. The core owns
-generation checks, callbacks, writes, deadlines and reclamation. A future
-Windows AFD_POLL backend can translate completion batches to the same
-`dispatch`, `run_jobs` and `sweep` calls. Pass a handle with every event.
-Never retain a record address in a kernel event.
+generation checks, callbacks, writes, deadlines and reclamation. The Windows
+AFD_POLL backend translates completion batches to the same `dispatch`,
+`run_jobs` and `sweep` calls, but passes a stable per-index poll request
+(never a Slot address) as the completion context. Pass a handle with every
+event. Never retain a record address in a kernel event.
 
 The two TLS insertion points are marked in `receive` and `write`. A future
 per-socket transform can decrypt before on_data and encrypt before corking
 and sending, keeping handshake and retry state in the socket extension.
 The current transport is plaintext.
+
+## Windows backend
+
+`backend_windows.odin` owns a private IOCP port per Loop. Each AFD helper
+handle is opened with `NtCreateFile` on `\Device\Afd\Onaz` (`SYNCHRONIZE`,
+read/write sharing) and associated with that port with
+`FILE_SKIP_SET_EVENT_ON_HANDLE` only: completions are never skipped, so a
+poll that finishes synchronously still arrives as a packet. `ffi_windows.odin`
+holds the one binding `core:sys/windows` lacks (`NtCancelIoFileEx` from
+ntdll), the `Afd_Info` layout (one `AFD_POLL_HANDLE_INFO`, asserted at compile
+time) and the Winsock boundary helpers; everything else uses
+`core:sys/windows`.
+
+Poll requests live in stable per-slot-index records, grouped 32 to one AFD
+handle to bound cancellation scans, as in wepoll. The record address is the
+`NtDeviceIoControlFile` completion context, never a Slot pointer, so slot
+reuse cannot alias driver-owned memory: the record tracks the live and the
+issued `Socket` generation separately. Each submission registers the base
+socket from `SIO_BASE_HANDLE` with interest bits `AFD_RECEIVE`,
+`AFD_DISCONNECT` and `AFD_ACCEPT` for reads, `AFD_SEND` when writable or
+connecting, and `AFD_LOCAL_CLOSE | AFD_ABORT | AFD_CONNECT_FAIL` always;
+timeout is `INT64_MAX` (indefinite) in the poll itself. After every
+completion the interest is recomputed and rearmed, giving epoll-like level
+semantics against the shared receive buffer, cork and queues. If interests
+grow (or the generation changed) while a poll is issued, the poll is cancelled
+with `NtCancelIoFileEx(afd, iosb)` and rearmed when the cancelled packet
+arrives; interest changes made during dispatch of that same poll are deferred
+to that rearm. A completed-but-undequeued request is not cancelled.
+
+Waits use `GetQueuedCompletionStatusEx` with a timeout of the minimum of the
+caller timeout and the time to the next 4 s sweep boundary, so the sweep
+fires from the wait itself with no timer object; whole periods elapsed during
+long callbacks are caught up, preserving the remainder. Cross-thread wakeups
+post a nil-overlapped packet with `PostQueuedCompletionStatus`, coalesced
+under a mutex. Destruction closes every socket, then drains the port until
+no poll request is in flight before freeing the groups, AFD handles, port and
+the `WSAStartup` reference.
+
+Sockets are `WSASocketW` with `WSA_FLAG_OVERLAPPED`, set nonblocking with
+`ioctlsocket` `FIONBIO` and `TCP_NODELAY`. Listeners always take
+`SO_EXCLUSIVEADDRUSE`: there is no `SO_REUSEPORT` on Windows, a
+`reuse_port` request is accepted for portability and has no effect, and
+`SO_REUSEADDR` is not used because it would let another process hijack the
+bind. Accept readiness runs the plain `accept` loop until
+`WSAEWOULDBLOCK` (no `AcceptEx`); `connect` treats `WSAEWOULDBLOCK`,
+`WSAEINPROGRESS` and `WSAEALREADY` as pending completion, and the core checks
+`SO_ERROR` before `on_open`. `recv` maps `WSAEWOULDBLOCK` to "would block"
+and `WSASend` gathers cork prefix plus body in one call.
+
+Windows has no `MSG_MORE`: a nonfinal cork flush is that one send, with no
+more-data hint to the stack, so small flushed batches may go out as their own
+segment immediately. Corking still batches writes in the loop; it just cannot
+ask TCP to hold a segment open. `socket_pair` on Windows is a private TCP
+loopback pair on an ephemeral port (a bounded `WSAPoll` during setup only,
+peer identity verified with `getsockname`/`getpeername`), so pair shutdown
+works normally. `AFD_POLL`, `NtCancelIoFileEx` and `\Device\Afd` are
+undocumented; third-party Winsock layers that break `SIO_BASE_HANDLE` (some
+LSPs, and Wine) can prevent this backend from initialising, in which case
+`loop_init` returns `.System`.
 
 | File | Purpose |
 | --- | --- |
@@ -110,9 +171,12 @@ The current transport is plaintext.
 | events.odin | Listen, connect, callbacks and deadline sweep |
 | write.odin | Bounded queue, cork, draining and shutdown |
 | backend_linux.odin | epoll, eventfd, timerfd and nonblocking TCP |
-| backend_windows.odin, backend_darwin.odin, unsupported.odin | Platform types and shared unsupported operations |
+| backend_windows.odin | IOCP port, AFD_POLL groups, rearm/cancel, `GetQueuedCompletionStatusEx` wait and 4 s sweep |
+| backend_windows_socket.odin | Winsock TCP sockets, accept/recv/send/shutdown and the TCP loopback pair |
+| ffi_windows.odin | `NtCancelIoFileEx` binding, `Afd_Info` layout and boundary helpers |
+| backend_darwin.odin, unsupported.odin | Darwin platform types and shared unsupported operations |
 | echo.odin, example/main.odin | Echo helpers and a local example |
-| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin | Lifecycle, wakeup and TCP integration tests |
+| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, integration_windows_test.odin | Lifecycle, wakeup and TCP integration tests (Linux and Windows) |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |
 
 ## Verification
@@ -145,7 +209,35 @@ Throughput counts verified round trips of 64 or 4096 bytes with one request
 in flight per client at 1, 100 and 1000 connections. Each result is the median
 of five 20,000-message runs excluding connection setup.
 
+On Windows, run the same checks and then the test suite and example (the
+bench tool is Linux-only and is not run there):
+
+```
+odin check net/loop -collection:onaz=. -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check net/loop/example -collection:onaz=. -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin check tools/bench_loop -collection:onaz=. -no-entry-point -target:windows_amd64 -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors
+odin test net/loop -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin run net/loop/example -collection:onaz=.
+```
+
+The Windows tests mirror the Linux integration tests over TCP: 1000-client
+echo, slow reader with a capped `SO_SNDBUF` and half-close, close in callback
+with slot reuse, a real 4 s sweep tick plus coalesced minute ticks, defer and
+wakeup from another thread, connect refusal, capacity, pair shutdown and a
+write to a closed peer. Two Windows adaptations: a refused loopback connect
+may be reported synchronously as `.System` instead of through `SO_ERROR`,
+and the first send to a just-closed TCP peer may be accepted locally before
+the RST arrives, so that test retries until the write is refused or the poll
+closes the socket. An IPv6 loopback echo test skips with a warning when the
+host has no IPv6 loopback.
+
 Design references are [uSockets](https://github.com/uNetworking/uSockets)
 and [uWebSockets](https://github.com/uNetworking/uWebSockets), both Apache-2.0.
-The loop, shared buffers, sweep and cork follow their design ideas. The Odin
-implementation uses independent storage, generation validation and queue limits.
+The loop, shared buffers, sweep and cork follow their design ideas. The
+Windows backend follows the AFD_POLL technique of [mio](https://github.com/tokio-rs/mio)
+(MIT) and [wepoll](https://github.com/piscisaureus/wepoll) (BSD 2-Clause):
+`IOCTL_AFD_POLL` on a `\Device\Afd\Onaz` helper handle associated with an IOCP
+port, one poll request per socket grouped 32 per AFD handle, re-arm after
+every completion and `NtCancelIoFileEx` cancellation when interests grow. The
+Odin implementation uses independent storage, generation validation and queue
+limits.
