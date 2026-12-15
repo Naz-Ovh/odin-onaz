@@ -1,0 +1,149 @@
+# onaz:net/http/server
+
+An HTTP/1.1 server built on `onaz:net/loop` and the zero-copy head parser
+`onaz:net/http/parse`. One `Server` owns one loop and runs on the thread
+that initialized it. Requests are parsed in place in the loop's shared
+receive buffer; only a split head is copied into a bounded per-connection
+buffer. Keep-alive, pipelining, Content-Length and chunked request bodies,
+Expect: 100-continue, chunked responses, async handlers, backpressure,
+keep-alive/header timeouts, a small router, an Upgrade handoff and
+`SO_REUSEPORT` multi-core serving are included. Transport is plain HTTP;
+the TLS insertion points are marked in `server_listen` (egress) and
+`conn_data` (ingress), alongside the loop's receive/write hooks.
+
+## Two API tiers
+
+- **High-level:** `serve(endpoint, options)` initializes, listens, runs and
+  destroys a server in one call. `Router` registers method + exact path and
+  trailing `/prefix/*` wildcard routes, with built-in 404 and 405 (plus
+  `Allow`) responses. Handlers answer with `response_send` or
+  `response_end_with_body`; `Host`-independent status/body handling includes
+  automatic `Date` and `Content-Length`, and HEAD suppresses the body.
+- **Low-level building blocks:** `server_init`, `server_listen`,
+  `server_local_port`, `server_run`, `server_stop`, `server_loop`,
+  `server_connection_count`, `server_destroy`. A `Handler` has
+  `on_request`, `on_body(data, last)`, `on_writable` and `on_aborted`;
+  `response_status`, `response_header`, `response_write` (chunked when no
+  length is known), `response_end`, `response_end_with_body` give direct
+  control of the corked writer and backpressure. `route_match` exposes the
+  router lookup. `Upgrade_Hooks` takes over the loop socket and parsed
+  request when an `Upgrade:` request arrives.
+
+### Types and builders
+
+- `Server_Options` — `capacity`, `max_backpressure`, `max_head_bytes`,
+  `max_body_bytes`, `max_carry_bytes`, `max_pending_bytes`,
+  `idle_timeout_seconds`, `header_timeout_seconds`, `reuse_port`,
+  `handler`, `router`, `upgrade`. Zero values use the `DEFAULT_*`
+  constants; a negative timeout disables that timer. Timeouts use the
+  loop's 4-second sweep ticks (seconds round up).
+- `Handler{user_data, on_request, on_body, on_writable, on_aborted}`.
+- `Request{server, sock, method, target, path, query, minor_version,
+  headers, content_length, chunked, keep_alive, expect_continue, upgrade,
+  is_head, user_data, resp}`. The string/header views are zero-copy and
+  valid only until the callback that received them returns; `headers` is
+  cleared after `on_request`. Scalars and `resp` stay valid while the
+  request is active.
+- `Response_Handle` — writer token valid on the loop thread until
+  `response_end` or the abort/close callback. For async replies copy the
+  handle and schedule work on the loop with `loop_defer(server_loop(srv), ...)`.
+- `Response_Error :: enum {None, Invalid, Closed, Backpressure, Out_Of_Memory}`.
+- `response_write` returns the bytes accepted. On `.Backpressure`, wait
+  for `on_writable` and retry `data[written:]`; large streamed responses
+  are bounded by `max_pending_bytes` plus the loop's backpressure queue.
+- `Router` / `Route` / `Route_Result`, `router_init`, `router_destroy`,
+  `router_add(r, method, pattern, handler)`, `route_match`. Exact path
+  matches win over `/prefix/*` wildcards; a HEAD request falls back to a
+  GET route; wrong method returns 405 with `Allow`.
+- `Upgrade_Hooks{user_data, on_upgrade, on_data, on_writable, on_end,
+  on_close}`. If `on_upgrade` returns true, the HTTP parser stops and later
+  socket events go to the hooks.
+- Limits: a head over `max_head_bytes` returns 431 and closes; invalid or
+  too many headers return 400; a Content-Length or chunked body over
+  `max_body_bytes` returns 413. A body is delivered in pieces through
+  `on_body(data, last)`; an empty framed body produces one `(empty, true)`.
+  `Expect: 100-continue` is answered after `on_request` unless the handler
+  already started a response.
+
+## Example
+
+`example/main.odin` starts four loop threads on the same endpoint with
+`SO_REUSEPORT`, serves one route through `response_send` and the same body
+through the low-level writer, and fetches both with `onaz:net/http`. It
+needs no external network or files:
+
+    odin run net/http/server/example -collection:onaz=.
+
+```odin
+import "core:net"
+import server "onaz:net/http/server"
+
+hello :: proc(srv: ^server.Server, req: ^server.Request) {
+	_ = server.response_send(req.resp, 200, transmute([]u8)string("hello"))
+}
+
+main :: proc() {
+	router: server.Router
+	defer server.router_destroy(&router)
+	_ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+	ep := server.Endpoint{address = net.IP4_Loopback, port = 8080}
+	_ = server.serve(ep, server.Server_Options{router = &router, reuse_port = true})
+}
+```
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| types.odin | Public options, handler/request/upgrade types, defaults and the Server struct |
+| server.odin | Server lifecycle, listen/run/stop, multi-core serve wrapper |
+| connection.odin | Loop callbacks, connection state list, timers, backpressure flush, close/abort |
+| input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
+| response.odin | Corked response writer, Date/Content-Length/chunked framing, pending buffer and backpressure |
+| router.odin | Exact and wildcard route table, HEAD fallback, 404/405 Allow |
+| http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
+| example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |
+| server_test.odin, features_test.odin, timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
+| ../../tools/bench_http_server/main.odin | Keep-alive throughput and idle RSS benchmark |
+
+## Tests
+
+Linux loopback tests (real TCP) cover:
+
+- GET, HEAD and POST with Content-Length and chunked bodies, chunked response;
+- pipelined requests in one read, including a request after a chunked body;
+- keep-alive reuse and Connection: close;
+- a request head split byte by byte;
+- oversized head (431), oversized Content-Length and chunked body (413);
+- slowloris header timeout (408) and idle keep-alive timeout;
+- Expect: 100-continue;
+- delayed async response through `loop_defer`;
+- client disconnect mid-response (`on_aborted`);
+- router exact/wildcard, 404/405 Allow, HEAD fallback;
+- large fixed-length and chunked streamed responses with `on_writable` resume;
+- Upgrade hook handoff and subsequent data forwarding;
+- 1,000 concurrent connections;
+- custom allocator tracking with zero leaks.
+
+    odin test net/http/server -collection:onaz=. -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+
+## Benchmark
+
+    odin run tools/bench_http_server -collection:onaz=. -o:speed
+
+It runs a "hello" GET with keep-alive at 1, 100 and 1,000 connections, with
+pipeline depth 1 and 16, using client sockets on `onaz:net/loop`. It also
+reports RSS per idle keep-alive connection; both server and client endpoints
+live in the benchmark process. The loop eagerly reserves `max_backpressure`
+queue bytes per accepted connection, so `max_backpressure` directly affects
+idle memory (a lazy per-connection queue in `net/loop` would lower it further
+without changing this package).
+
+## References
+
+Design ideas follow uWebSockets (`HttpContext`, `HttpResponse`,
+`HttpParser`) and uSockets, both Apache-2.0: parsing in the shared receive
+buffer, a small bounded fallback buffer for split heads, a per-loop cork
+buffer, bounded backpressure, async response handles, 4-second timeout
+granularity and `SO_REUSEPORT`. This is an independent Odin implementation
+on `onaz:net/loop` and `onaz:net/http/parse`.

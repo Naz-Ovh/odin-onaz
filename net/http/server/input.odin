@@ -1,0 +1,484 @@
+package server
+
+import "onaz:net/http/parse"
+import "onaz:net/loop"
+
+@(private)
+Head_Step :: enum {
+	Ready,
+	Need_More,
+	Stop,
+}
+
+@(private)
+Step_Status :: enum {
+	Continue,
+	Need_More,
+	Stop,
+}
+
+@(private)
+fail_head :: proc (c: ^Conn_State, status: parse.Status) -> (int, Head_Step) {
+	switch status {
+	case .Too_Large:
+		send_error_close(c, 431)
+	case .Invalid, .Too_Many_Headers:
+		send_error_close(c, 400)
+	case .Complete, .Incomplete:
+	}
+	return 0, .Stop
+}
+
+@(private)
+parse_head_step :: proc (
+	c: ^Conn_State,
+	buf: []u8,
+	storage: []parse.Header,
+	line: ^parse.Request_Line,
+	hdrs: ^[]parse.Header,
+) -> (consumed: int, step: Head_Step) {
+	max_head := c.server.options.max_head_bytes
+	if len(c.head_buf) == 0 {
+		n, status := parse.parse_request(buf, line, storage, 0, max_head)
+		switch status {
+		case .Complete:
+			hdrs^ = storage[:line.header_count]
+			return n, .Ready
+		case .Incomplete:
+			if !dyn_append_bytes(&c.head_buf, buf, c.server.allocator) {
+				loop.close(&c.server.lp, c.sock)
+				return len(buf), .Stop
+			}
+			arm_header_timer(c)
+			return len(buf), .Need_More
+		case .Too_Large, .Invalid, .Too_Many_Headers:
+			return fail_head(c, status)
+		}
+	}
+	old_len := len(c.head_buf)
+	remain := max_head - old_len
+	if remain <= 0 {
+		send_error_close(c, 431)
+		return 0, .Stop
+	}
+	add := len(buf)
+	if add > remain {
+		add = remain
+	}
+	if add > 0 {
+		if !dyn_append_bytes(&c.head_buf, buf[:add], c.server.allocator) {
+			loop.close(&c.server.lp, c.sock)
+			return 0, .Stop
+		}
+	}
+	n, status := parse.parse_request(c.head_buf[:], line, storage, old_len, max_head)
+	switch status {
+	case .Complete:
+		new_used := n - old_len
+		if new_used < 0 {
+			new_used = 0
+		}
+		if new_used > add {
+			new_used = add
+		}
+		hdrs^ = storage[:line.header_count]
+		return new_used, .Ready
+	case .Incomplete:
+		if len(c.head_buf) >= max_head {
+			send_error_close(c, 431)
+			return add, .Stop
+		}
+		arm_header_timer(c)
+		return add, .Need_More
+	case .Too_Large, .Invalid, .Too_Many_Headers:
+		return fail_head(c, status)
+	}
+	return 0, .Stop
+}
+
+@(private)
+reset_for_next :: proc (c: ^Conn_State) {
+	if c.closed {
+		return
+	}
+	resp_reset(c)
+	c.req = {}
+	c.handler = {}
+	c.input_state = .Head
+	c.body_remaining = 0
+	c.chunk_dec = {}
+	c.body_present = false
+	c.body_complete = false
+	c.body_last_sent = false
+	c.body_bytes = 0
+	clear(&c.head_buf)
+}
+
+@(private)
+finish_body_state :: proc (c: ^Conn_State) {
+	c.body_complete = true
+	if c.resp.ended {
+		if len(c.resp.pending) > 0 {
+			c.input_state = .Wait_Response
+			return
+		}
+		if c.resp.close_after || c.peer_ended {
+			c.input_state = .Wait_Response
+			begin_shutdown(c)
+			return
+		}
+		reset_for_next(c)
+		return
+	}
+	c.input_state = .Wait_Response
+}
+
+@(private)
+deliver_body :: proc (c: ^Conn_State, data: []u8, last: bool) {
+	if c.handler.on_body != nil {
+		c.handler.on_body(c.server, &c.req, data, last)
+		if last {
+			c.body_last_sent = true
+		}
+	} else if last {
+		c.body_last_sent = true
+	}
+}
+
+@(private)
+step_body_length :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Status) {
+	if c.body_remaining == 0 {
+		if !c.body_last_sent {
+			if c.handler.on_body != nil {
+				c.body_last_sent = true
+				c.handler.on_body(c.server, &c.req, nil, true)
+			} else {
+				c.body_last_sent = true
+			}
+			if c.closed || c.shutdown_started {
+				return pos, .Stop
+			}
+		}
+		finish_body_state(c)
+		if c.closed || c.shutdown_started {
+			return pos, .Stop
+		}
+		return pos, .Continue
+	}
+	avail := len(buf) - pos
+	if avail <= 0 {
+		return pos, .Need_More
+	}
+	p := pos
+	take_u64 := min(c.body_remaining, u64(avail))
+	take := int(take_u64)
+	last := take_u64 == c.body_remaining
+	data := buf[p:p + take]
+	p += take
+	c.body_remaining -= take_u64
+	c.body_bytes += take_u64
+	deliver_body(c, data, last)
+	if c.closed || c.shutdown_started {
+		return p, .Stop
+	}
+	if last {
+		finish_body_state(c)
+		if c.closed || c.shutdown_started {
+			return p, .Stop
+		}
+	}
+	return p, .Continue
+}
+
+@(private)
+step_body_chunked :: proc (c: ^Conn_State, buf: []u8, pos: int) -> (int, Step_Status) {
+	if pos >= len(buf) {
+		return pos, .Need_More
+	}
+	p := pos
+	slice := buf[p:]
+	decoded, leftover, status := parse.decode_chunked(&c.chunk_dec, slice)
+	switch status {
+	case .Invalid:
+		reject_request(c, 400)
+		return p + len(slice), .Stop
+	case .Complete, .Incomplete:
+	case .Too_Many_Headers, .Too_Large:
+		reject_request(c, 400)
+		return p + len(slice), .Stop
+	}
+	if u64(decoded) > c.server.options.max_body_bytes - c.body_bytes {
+		reject_request(c, 413)
+		return p + len(slice), .Stop
+	}
+	complete := status == .Complete
+	if decoded > 0 || complete {
+		c.body_bytes += u64(decoded)
+		deliver_body(c, slice[:decoded], complete)
+		if c.closed || c.shutdown_started {
+			return p + decoded, .Stop
+		}
+	}
+	if complete {
+		consumed_input := len(slice) - leftover
+		if leftover > 0 {
+			if !move_overlap_right(slice, consumed_input, decoded, leftover) {
+				loop.close(&c.server.lp, c.sock)
+				return p + consumed_input, .Stop
+			}
+		}
+		p += consumed_input
+		c.body_remaining = 0
+		finish_body_state(c)
+		if c.closed || c.shutdown_started {
+			return p, .Stop
+		}
+		return p, .Continue
+	}
+	return p + len(slice), .Need_More
+}
+
+@(private)
+send_auto_route_response :: proc (c: ^Conn_State, result: Route_Result, allow: string) -> bool {
+	h := c.req.resp
+	switch result {
+	case .Found:
+		return true
+	case .Method_Not_Allowed:
+		if !response_status(h, 405) {
+			return false
+		}
+		if len(allow) > 0 && !response_header(h, "Allow", allow) {
+			return false
+		}
+		body := transmute([]u8)string("Method Not Allowed\n")
+		return response_end_with_body(h, body)
+	case .Not_Found:
+		body := transmute([]u8)string("Not Found\n")
+		return response_send(h, 404, body)
+	}
+	return false
+}
+
+@(private)
+fill_request :: proc (
+	c: ^Conn_State,
+	line: ^parse.Request_Line,
+	headers: []parse.Header,
+	cl_value: Maybe(u64),
+	has_cl: bool,
+	chunked: bool,
+	keep_alive: bool,
+	expect_continue: bool,
+	upgrade: bool,
+) {
+	path, query := split_target(line.target)
+	c.req = Request{
+		server = c.server,
+		sock = c.sock,
+		method = line.method,
+		target = line.target,
+		path = path,
+		query = query,
+		minor_version = line.minor_version,
+		headers = headers,
+		content_length = cl_value,
+		chunked = chunked,
+		keep_alive = keep_alive,
+		expect_continue = expect_continue,
+		upgrade = upgrade,
+		is_head = line.method == "HEAD",
+		resp = Response_Handle{server = c.server, sock = c.sock, seq = c.seq},
+	}
+	c.resp.active = true
+	c.resp.is_head = c.req.is_head
+	c.resp.close_after = !keep_alive
+	c.body_remaining = 0
+	c.chunk_dec = {}
+	c.body_present = false
+	c.body_complete = false
+	c.body_last_sent = false
+	c.body_bytes = 0
+	if chunked {
+		c.input_state = .Body_Chunked
+		c.body_present = true
+	} else if has_cl {
+		length, _ := cl_value.(u64)
+		c.input_state = .Body_Length
+		c.body_remaining = length
+		c.body_present = true
+	} else {
+		c.input_state = .Wait_Response
+		c.body_complete = true
+		c.body_last_sent = true
+	}
+}
+
+@(private)
+start_100_continue :: proc (c: ^Conn_State) -> bool {
+	if !c.req.expect_continue || c.resp.started || c.resp.ended || c.resp.head_sent {
+		return true
+	}
+	if c.input_state != .Body_Length && c.input_state != .Body_Chunked {
+		return true
+	}
+	if !out_emit_str(c, "HTTP/1.1 100 Continue\r\n\r\n") {
+		if !c.closed {
+			loop.close(&c.server.lp, c.sock)
+		}
+		return false
+	}
+	return true
+}
+
+@(private)
+handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers: []parse.Header) -> bool {
+	if c.seq == max(u64) {
+		loop.close(&c.server.lp, c.sock)
+		return false
+	}
+	c.seq += 1
+	cancel_timer(c)
+	resp_reset(c)
+	cl_value, cl_ok := parse.parse_content_length(headers)
+	if !cl_ok {
+		send_error_close(c, 400)
+		return false
+	}
+	has_cl := false
+	if v, ok := cl_value.(u64); ok {
+		has_cl = true
+		if v > c.server.options.max_body_bytes {
+			fill_request(c, line, headers, cl_value, true, false, true, false, false)
+			reject_request(c, 413)
+			return false
+		}
+	}
+	te_present, te_chunked, te_ok := transfer_encoding(headers)
+	if te_present {
+		if has_cl || !te_ok {
+			send_error_close(c, 400)
+			return false
+		}
+	}
+	upgrade_value, upgrade_ok := parse.header_get(headers, "Upgrade")
+	upgrade := upgrade_ok && len(upgrade_value) > 0
+	keep_alive := line.minor_version >= 1
+	if headers_token(headers, "Connection", "close") {
+		keep_alive = false
+	} else if line.minor_version == 0 {
+		keep_alive = headers_token(headers, "Connection", "keep-alive")
+	}
+	expect_continue := line.minor_version >= 1 && headers_token(headers, "Expect", "100-continue") && (te_present || has_cl)
+	fill_request(c, line, headers, cl_value, has_cl, te_present && te_chunked, keep_alive, expect_continue, upgrade)
+	if upgrade && c.server.upgrade.on_upgrade != nil {
+		took := c.server.upgrade.on_upgrade(c.server, c.sock, &c.req, c.server.upgrade.user_data)
+		if c.closed || took {
+			if took && !c.closed {
+				c.upgraded = true
+				c.upgrade_user_data = c.server.upgrade.user_data
+				c.req.headers = nil
+				cancel_timer(c)
+			}
+			return false
+		}
+	}
+	if c.server.router != nil {
+		allow_buf: [64]u8
+		h, result, allow := route_match(c.server.router, c.req.method, c.req.path, allow_buf[:])
+		if result == .Found {
+			c.handler = h
+			c.req.user_data = h.user_data
+		} else {
+			c.handler = {}
+			c.req.user_data = nil
+			ok := send_auto_route_response(c, result, allow)
+			if !ok && !c.closed {
+				loop.close(&c.server.lp, c.sock)
+			}
+			c.req.headers = nil
+			return !c.closed
+		}
+	} else {
+		c.handler = c.server.handler
+		c.req.user_data = c.handler.user_data
+	}
+	if c.handler.on_request == nil {
+		if !send_auto_route_response(c, .Not_Found, "") && !c.closed {
+			loop.close(&c.server.lp, c.sock)
+		}
+		c.req.headers = nil
+		return !c.closed
+	}
+	c.handler.on_request(c.server, &c.req)
+	if c.closed || c.upgraded {
+		return false
+	}
+	c.req.headers = nil
+	if !start_100_continue(c) {
+		return false
+	}
+	return !c.closed && !c.shutdown_started
+}
+
+@(private)
+process_buffer :: proc (c: ^Conn_State, buf: []u8) -> int {
+	pos := 0
+	for {
+		if c.closed || c.upgraded || c.shutdown_started {
+			return pos
+		}
+		switch c.input_state {
+		case .Head:
+			if pos >= len(buf) {
+				return pos
+			}
+			line: parse.Request_Line
+			hdrs: []parse.Header
+			consumed, step := parse_head_step(c, buf[pos:], c.server.headers_scratch[:], &line, &hdrs)
+			pos += consumed
+			switch step {
+			case .Need_More:
+				return pos
+			case .Stop:
+				return pos
+			case .Ready:
+			}
+			cont := handle_request_head(c, &line, hdrs)
+			clear(&c.head_buf)
+			if !cont || c.closed || c.upgraded || c.shutdown_started {
+				return pos
+			}
+		case .Body_Length:
+			new_pos, status := step_body_length(c, buf, pos)
+			pos = new_pos
+			switch status {
+			case .Need_More:
+				return pos
+			case .Stop:
+				return pos
+			case .Continue:
+			}
+		case .Body_Chunked:
+			new_pos, status := step_body_chunked(c, buf, pos)
+			pos = new_pos
+			switch status {
+			case .Need_More:
+				return pos
+			case .Stop:
+				return pos
+			case .Continue:
+			}
+		case .Wait_Response:
+			if c.resp.ended && len(c.resp.pending) == 0 {
+				if c.resp.close_after || c.peer_ended {
+					begin_shutdown(c)
+					return pos
+				}
+				reset_for_next(c)
+				continue
+			}
+			return pos
+		}
+	}
+}
