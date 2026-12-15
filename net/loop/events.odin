@@ -1,0 +1,185 @@
+package loop
+
+import "core:net"
+
+// timeout arms a one-shot in 4-second ticks, rounded up. Zero disables.
+@(require_results)
+timeout :: proc(l: ^Loop, s: Socket, seconds: int) -> Error {
+	p := lookup(l, s)
+	if p == nil || seconds < 0 || seconds > 1020 {
+		return .Invalid
+	}
+	p.short = u8((seconds + 3) / 4)
+	return .None
+}
+
+// long_timeout arms a one-shot in minute ticks. Zero disables.
+@(require_results)
+long_timeout :: proc(l: ^Loop, s: Socket, minutes: int) -> Error {
+	p := lookup(l, s)
+	if p == nil || minutes < 0 || minutes > 255 {
+		return .Invalid
+	}
+	p.long = u8(minutes)
+	return .None
+}
+
+@(private = "package")
+sweep :: proc(l: ^Loop, ticks: u64) {
+	minutes := ticks / 15 + (l.phase + ticks % 15) / 15
+	l.phase = (l.phase + ticks % 15) % 15
+	limit := l.used
+	for i in 1 ..= limit {
+		p := slot(l, u32(i))
+		if p.kind == .Free || p.kind == .Closed {
+			continue
+		}
+		s := Socket(u64(p.gen) << 32 | u64(i))
+		short := p.short > 0 && ticks >= u64(p.short)
+		long := p.long > 0 && minutes >= u64(p.long)
+		p.short -= u8(min(ticks, u64(p.short)))
+		p.long -= u8(min(minutes, u64(p.long)))
+		if short && p.ctx.on_timeout != nil {
+			p.ctx.on_timeout(l, s)
+		}
+		if long && p.kind != .Closed && p.long == 0 && p.ctx.on_long_timeout != nil {
+			p.ctx.on_long_timeout(l, s)
+		}
+	}
+}
+
+// listen opens a nonblocking listener. Port zero requests an ephemeral port.
+@(require_results)
+listen :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, reuse_port := false) -> (Socket, Error) {
+	return start(l, ctx, ep, true, reuse_port)
+}
+
+// connect starts a connection to a resolved endpoint. Completion is asynchronous.
+@(require_results)
+connect :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint) -> (Socket, Error) {
+	return start(l, ctx, ep, false, false)
+}
+
+@(private, require_results)
+start :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, listening, reuse: bool) -> (s: Socket, err: Error) {
+	if !valid_context(l, ctx) || ep.port < 0 || ep.port > 65535 ||
+	   (!listening && ep.port == 0) {
+		return 0, .Invalid
+	}
+	fd := backend_tcp(ep, listening, reuse) or_return
+	kind := Kind.Connecting
+	if listening {
+		kind = .Listener
+	}
+	return adopt(l, ctx, fd, kind)
+}
+
+// local_port reads the assigned local port, including after listen on port zero.
+@(require_results)
+local_port :: proc(l: ^Loop, s: Socket) -> (int, Error) {
+	p := lookup(l, s)
+	if p == nil {
+		return 0, .Closed
+	}
+	return backend_port(p.fd)
+}
+
+@(private, require_results)
+accept_ready :: proc(l: ^Loop, listener: ^Slot) -> Error {
+	for listener.kind == .Listener {
+		fd, accepted := backend_accept(listener.fd) or_return
+		if !accepted {
+			break
+		}
+		ctx := listener.ctx
+		s := adopt(l, ctx, fd, .Open) or_return
+		if ctx.on_open != nil {
+			ctx.on_open(l, s)
+		}
+	}
+	return .None
+}
+
+@(private = "package")
+want_read :: proc(l: ^Loop, p: ^Slot) -> bool {
+	return !p.ended && p.kind != .Connecting && p.kind != .Paired &&
+	       !(p.ctx == &l.echo_server_ctx && p.waiting)
+}
+
+@(private)
+receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
+	buf := l.buffers.receive[32:len(l.buffers.receive) - 32]
+	if p.ctx == &l.echo_server_ctx {
+		// A whole echo must fit even if the kernel accepts zero bytes.
+		buf = buf[:len(p.queue)]
+	}
+	n, err := backend_recv(p.fd, buf)
+	if err != .None || (n < 0 && fault) {
+		close(l, s)
+	} else if n == 0 {
+		p.ended = true
+		if backend_watch(l, s, p, false) != .None {
+			close(l, s)
+			return
+		}
+		if p.ctx.on_end != nil {
+			p.ctx.on_end(l, s)
+		} else if !p.closing {
+			_ = shutdown(l, s)
+		}
+		if p.shut {
+			close(l, s)
+		}
+	} else if n > 0 && p.ctx.on_data != nil {
+		auto := cork(l, s) == .None
+		// Future TLS ingress transform goes here, before exposing plaintext.
+		p.ctx.on_data(l, s, buf[:n])
+		if auto && l.corked == s {
+			_ = uncork(l, s)
+		}
+	}
+}
+
+@(private = "package", require_results)
+dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error {
+	p := lookup(l, s)
+	if p == nil {
+		return .None
+	}
+	switch p.kind {
+	case .Free, .Closed:
+		return .None
+	case .Listener:
+		if fault {
+			close(l, s)
+			return .System
+		}
+		return accept_ready(l, p)
+	case .Connecting, .Paired:
+		if p.kind == .Connecting && !backend_connected(p.fd) {
+			if p.ctx.on_connect_error != nil {
+				p.ctx.on_connect_error(l, s)
+			}
+			close(l, s)
+			return .None
+		}
+		p.kind = .Open
+		if backend_watch(l, s, p, false) != .None {
+			close(l, s)
+			return .System
+		}
+		if p.ctx.on_open != nil {
+			p.ctx.on_open(l, s)
+		}
+	case .Open:
+		if writable && p.waiting {
+			drain(l, s, p)
+		}
+		if p.kind == .Open && want_read(l, p) && (readable || fault) {
+			receive(l, s, p, fault)
+		} else if p.kind == .Open && fault {
+			close(l, s)
+		}
+	}
+	return .None
+}

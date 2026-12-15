@@ -1,0 +1,325 @@
+#+build linux
+package loop
+
+import "core:mem"
+import "core:net"
+import "core:sys/linux"
+
+@(private = "package")
+FD :: linux.Fd
+
+@(private = "package")
+Backend :: struct {
+	epoll, wake, timer: FD,
+	events: [256]linux.EPoll_Event,
+}
+
+@(private = "package")
+backend_close :: proc(fd: FD) {
+	_ = linux.close(fd)
+}
+
+@(private = "package", require_results)
+backend_init :: proc(b: ^Backend) -> (result: Error) {
+	ep, e := linux.epoll_create1({.FDCLOEXEC})
+	if e != .NONE {
+		return .System
+	}
+	defer if result != .None {
+		backend_close(ep)
+	}
+	wake, w := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
+	if w != .NONE {
+		return .System
+	}
+	defer if result != .None {
+		backend_close(wake)
+	}
+	timer, t := linux.timerfd_create(.MONOTONIC, {.CLOEXEC, .NONBLOCK})
+	if t != .NONE {
+		return .System
+	}
+	defer if result != .None {
+		backend_close(timer)
+	}
+	spec := linux.ITimer_Spec{interval = {time_sec = 4}, value = {time_sec = 4}}
+	event := linux.EPoll_Event{events = {.IN}}
+	if linux.timerfd_settime(timer, {}, &spec, nil) != .NONE ||
+	   linux.epoll_ctl(ep, .ADD, wake, &event) != .NONE {
+		return .System
+	}
+	event.data.u64 = 1
+	if linux.epoll_ctl(ep, .ADD, timer, &event) != .NONE {
+		return .System
+	}
+	b.epoll, b.wake, b.timer = ep, wake, timer
+	return .None
+}
+
+@(private = "package")
+backend_destroy :: proc(b: ^Backend) {
+	backend_close(b.wake)
+	backend_close(b.timer)
+	backend_close(b.epoll)
+}
+
+@(private = "package", require_results)
+backend_wakeup :: proc(b: ^Backend) -> Error {
+	value: u64 = 1
+	for {
+		_, err := linux.write(b.wake, mem.ptr_to_bytes(&value))
+		if err == .EINTR {
+			continue
+		}
+		if err != .NONE && err != .EAGAIN {
+			return .System
+		}
+		return .None
+	}
+}
+
+@(private, require_results)
+counter :: proc(fd: FD) -> (u64, Error) {
+	value: u64
+	for {
+		_, err := linux.read(fd, mem.ptr_to_bytes(&value))
+		if err == .EINTR {
+			continue
+		}
+		if err != .NONE && err != .EAGAIN {
+			return 0, .System
+		}
+		return value, .None
+	}
+}
+
+@(private = "package", require_results)
+backend_watch :: proc(l: ^Loop, s: Socket, p: ^Slot, add: bool) -> Error {
+	event: linux.EPoll_Event
+	event.data.u64 = u64(s)
+	if want_read(l, p) {
+		event.events += {.IN, .RDHUP}
+	}
+	if p.waiting || p.kind == .Connecting || p.kind == .Paired {
+		event.events += {.OUT}
+	}
+	op := linux.EPoll_Ctl_Opcode.MOD
+	if add {
+		op = .ADD
+	}
+	if linux.epoll_ctl(l.backend.epoll, op, p.fd, &event) != .NONE {
+		return .System
+	}
+	return .None
+}
+
+@(private = "package", require_results)
+backend_wait :: proc(l: ^Loop, timeout: i32) -> Error {
+	b := &l.backend
+	n, err := linux.epoll_wait(b.epoll, &b.events[0], len(b.events), timeout)
+	if err == .EINTR {
+		return .None
+	}
+	if err != .NONE {
+		return .System
+	}
+	for event in b.events[:n] {
+		switch event.data.u64 {
+		case 0:
+			_ = counter(b.wake) or_return
+			run_jobs(l)
+		case 1:
+			ticks := counter(b.timer) or_return
+			sweep(l, ticks)
+		case:
+			f := event.events
+			if e := dispatch(l, Socket(event.data.u64), .IN in f || .RDHUP in f,
+			                 .OUT in f, .ERR in f || .HUP in f); e != .None {
+				return e
+			}
+		}
+	}
+	return .None
+}
+
+@(private = "package", require_results)
+backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: Error) {
+	addr: linux.Sock_Addr_Any
+	switch ip in ep.address {
+	case net.IP4_Address:
+		addr.ipv4 = {sin_family = .INET, sin_port = u16be(ep.port), sin_addr = ([4]u8)(ip)}
+	case net.IP6_Address:
+		addr.ipv6.sin6_family = .INET6
+		addr.ipv6.sin6_port = u16be(ep.port)
+		// Both arrays are 16 network-order bytes. Copy by value, without aliasing.
+		addr.ipv6.sin6_addr = transmute([16]u8)ip
+	case:
+		return 0, .Invalid
+	}
+	sock, e := linux.socket(addr.family, .STREAM, {.NONBLOCK, .CLOEXEC}, .TCP)
+	if e == .EPERM || e == .EACCES {
+		return 0, .Permission_Denied
+	}
+	if e != .NONE {
+		return 0, .System
+	}
+	defer if err != .None {
+		backend_close(sock)
+	}
+	one: i32 = 1
+	if linux.setsockopt(sock, linux.SOL_TCP, .NODELAY, &one) != .NONE {
+		return 0, .System
+	}
+	if listening {
+		if linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEADDR, &one) != .NONE ||
+		   (reuse && linux.setsockopt(sock, linux.SOL_SOCKET, .REUSEPORT, &one) != .NONE) ||
+		   linux.bind(sock, &addr) != .NONE || linux.listen(sock, 4096) != .NONE {
+			return 0, .System
+		}
+	} else {
+		result := linux.connect(sock, &addr)
+		if result != .NONE && result != .EINPROGRESS && result != .EINTR {
+			return 0, .System
+		}
+	}
+	return sock, .None
+}
+
+@(private = "package", require_results)
+backend_pair :: proc() -> (pair: [2]FD, err: Error) {
+	// socketpair takes the descriptor flags in the same word as SOCK_STREAM.
+	kind := int(linux.Socket_Type.STREAM) |
+	        (1 << uint(linux.Socket_FD_Flags_Bits.NONBLOCK)) |
+	        (1 << uint(linux.Socket_FD_Flags_Bits.CLOEXEC))
+	if linux.socketpair(.UNIX, linux.Socket_Type(kind), .UNSPECIFIED, &pair) != .NONE {
+		return {}, .System
+	}
+	return pair, .None
+}
+
+@(private = "package", require_results)
+backend_port :: proc(fd: FD) -> (int, Error) {
+	addr: linux.Sock_Addr_Any
+	if linux.getsockname(fd, &addr) != .NONE {
+		return 0, .System
+	}
+	return int(addr.port), .None
+}
+
+@(private = "package", require_results)
+backend_connected :: proc(fd: FD) -> bool {
+	value: i32
+	n, err := linux.getsockopt_base(fd, int(linux.SOL_SOCKET), .ERROR, &value)
+	return err == .NONE && n == size_of(value) && value == 0
+}
+
+@(private = "package", require_results)
+backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
+	addr: linux.Sock_Addr_Any
+	for {
+		// core:sys/linux.accept uses SYS_accept4. NODELAY is inherited.
+		client, err := linux.accept(fd, &addr, {.NONBLOCK, .CLOEXEC})
+		#partial switch err {
+		case .NONE:
+			return client, true, .None
+		case .EINTR, .ECONNABORTED, .EPROTO:
+			continue
+		case .EAGAIN:
+			return 0, false, .None
+		case:
+			return 0, false, .System
+		}
+	}
+}
+
+@(private = "package", require_results)
+backend_recv :: proc(fd: FD, data: []u8) -> (int, Error) {
+	for {
+		n, err := linux.recv(fd, data, {})
+		#partial switch err {
+		case .EINTR:
+			continue
+		case .EAGAIN:
+			return -1, .None
+		case .NONE:
+			return n, .None
+		case:
+			return 0, .System
+		}
+	}
+}
+
+@(private = "package", require_results)
+backend_shutdown :: proc(fd: FD) -> Error {
+	err := linux.shutdown(fd, .WR)
+	if err == .EPERM || err == .EACCES {
+		return .Permission_Denied
+	}
+	if err != .NONE {
+		return .System
+	}
+	return .None
+}
+
+// writev lacks MSG_NOSIGNAL. Block only on this thread and consume a newly
+// generated SIGPIPE before restoring the caller's signal mask.
+@(private, require_results)
+vector_send :: proc(fd: FD, data, prefix: []u8) -> (int, linux.Errno) {
+	mask, old, pending: linux.Sig_Set
+	mask[0] = 1 << (uint(linux.Signal.SIGPIPE) - 1)
+	if e := linux.rt_sigprocmask(.SIG_BLOCK, &mask, &old); e != .NONE {
+		return 0, e
+	}
+	defer _ = linux.rt_sigprocmask(.SIG_SETMASK, &old, nil)
+	if e := linux.rt_sigpending(&pending); e != .NONE {
+		return 0, e
+	}
+	v := [2]linux.IO_Vec{
+		{base = raw_data(prefix), len = uint(len(prefix))},
+		{base = raw_data(data), len = uint(len(data))},
+	}
+	first := 0
+	if len(prefix) == 0 {
+		first = 1
+	}
+	n, err := linux.writev(fd, v[first:])
+	if err == .EPIPE && pending[0] & mask[0] == 0 {
+		zero: linux.Time_Spec
+		for {
+			_, e := linux.rt_sigtimedwait(&mask, nil, &zero)
+			if e != .EINTR {
+				break
+			}
+		}
+	}
+	return n, err
+}
+
+@(private = "package", require_results)
+backend_send :: proc(p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
+	fd := p.fd
+	for {
+		n: int
+		err: linux.Errno
+		if p.local {
+			// Stream pairs have no TCP cork or segmentation.
+			n, err = vector_send(fd, data, prefix)
+		} else if more {
+			n, err = linux.send(fd, data, {.MORE, .NOSIGNAL})
+		} else if len(data) >= 16384 || len(prefix) != 0 {
+			n, err = vector_send(fd, data, prefix)
+		} else {
+			n, err = linux.send(fd, data, {.NOSIGNAL})
+		}
+		#partial switch err {
+		case .EINTR:
+			continue
+		case .EAGAIN:
+			return 0, .None
+		case .NONE:
+			return n, .None
+		case:
+			return 0, .System
+		}
+	}
+}
