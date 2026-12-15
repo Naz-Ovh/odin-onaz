@@ -7,7 +7,7 @@ import "core:time"
 import "onaz:net/dial"
 import "onaz:crypto/tls12"
 
-RECV_BUFFER_SIZE :: 64 * 1024
+RECV_BUFFER_SIZE :: 8192
 MAX_CHUNK_LINE_BYTES :: 8192
 
 // Socket timeouts, matching the Rust engine: a connect attempt and a
