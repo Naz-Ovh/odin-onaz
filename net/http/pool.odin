@@ -490,8 +490,7 @@ Pool_Request_Options :: struct {
 // dial), attach Authorization/Cookie per augment rules, store
 // response Set-Cookie headers, read the whole body bounded by
 // max_body_bytes, then check the connection back in (closed when
-// not reusable). Response and body are owned like
-// fetch_with_redirects results.
+// not reusable). Response and body are owned like request results.
 @(require_results)
 pool_request :: proc(pool: ^Pool, req: Request, options: Pool_Request_Options, allocator := context.allocator) -> (resp: Response, body: []u8, err: Error) {
 	if pool == nil {

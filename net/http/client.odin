@@ -1,0 +1,446 @@
+package http
+
+// High-level one-call HTTP API in Odin idiom: get, post, post_json and
+// request. They share Options (redirects, decoding, body caps, proxy, pool,
+// TLS roots, cancellation, cookies and Basic auth) and return owned values
+// with explicit allocators. The low-level Conn/dial*/send/read_head/read_body
+// API in conn.odin and request.odin remains available for callers that want
+// to drive connections and stream bodies themselves.
+
+import "base:runtime"
+import "core:crypto/cert_store"
+import "core:strings"
+import "core:time"
+import "onaz:net/dial"
+
+DEFAULT_USER_AGENT :: "onaz-http/1"
+DEFAULT_TIMEOUT :: 30 * time.Second
+DEFAULT_MAX_BODY_BYTES :: 64 * 1024 * 1024
+
+// Options tunes the high-level request helpers. Zero fields fall back to the
+// defaults below, so Options{} (the default argument) is the full default set:
+//   - headers: extra request headers, sent in order after Host. A User-Agent
+//     header here wins over user_agent.
+//   - user_agent: empty uses DEFAULT_USER_AGENT ("onaz-http/1").
+//   - timeout: overall connect/read/write socket window; zero uses 30 s,
+//     negative disables the socket windows.
+//   - max_redirects: zero uses 10; -1 (or any negative value) follows none.
+//   - max_body_bytes: zero (or negative) uses 64 MiB; a larger response body
+//     (or decoded body unless no_decode is set) fails with Body_Too_Large or
+//     Decoded_Body_Too_Large.
+//   - no_decode: false (zero) decodes gzip/deflate; true returns the raw body.
+//   - proxy, pool, cancel, tls_root_store, allow_downgrade work as in
+//     Dial_Options/redirects; pool nil means one connection per call.
+//   - cookies, now_unix and basic_auth expose the opt-in cookie jar and Basic
+//     auth helpers across redirect hops.
+Options :: struct {
+	headers:         []Header,
+	user_agent:      string,
+	timeout:         time.Duration,
+	max_redirects:   int,
+	max_body_bytes:  int,
+	no_decode:       bool,
+	proxy:           Proxy_Options,
+	pool:            ^Pool,
+	cancel:          ^dial.Cancel_Token,
+	tls_root_store:  ^cert_store.Store,
+	allow_downgrade: bool,
+	cookies:         ^Cookie_Jar,
+	now_unix:        i64,
+	basic_auth:      Basic_Credentials,
+}
+
+// Result is the full response returned by request: any status is returned
+// (no Bad_Status error). headers, reason and content_encoding are borrowed
+// from one owned storage block; body and final_url are separately owned with
+// the allocator passed to request. Release everything with result_destroy;
+// a zero Result is valid and result_destroy accepts nil.
+Result :: struct {
+	status:           u16,
+	headers:          []Header,
+	body:             []u8,
+	final_url:        string,
+	reason:           string,
+	content_length:   Maybe(u64),
+	content_encoding: Content_Encoding,
+	allocator:        runtime.Allocator,
+	owned_storage:    []u8,
+}
+
+// result_destroy frees the response headers block, body and final_url in one
+// call and resets r to zero. Safe on nil and on an already destroyed Result.
+result_destroy :: proc(r: ^Result) {
+	if r == nil {
+		return
+	}
+	allocator := r.allocator
+	if r.owned_storage != nil {
+		delete(r.owned_storage, allocator)
+	}
+	if r.body != nil {
+		delete(r.body, allocator)
+	}
+	if len(r.final_url) > 0 {
+		delete(r.final_url, allocator)
+	}
+	r^ = {}
+}
+
+request_settings :: struct {
+	headers:          []Header,
+	user_agent:       string,
+	timeout:          time.Duration,
+	max_redirects:    int,
+	follow_redirects: bool,
+	max_body_bytes:   int,
+	decode:           bool,
+	proxy:            Proxy_Options,
+	pool:             ^Pool,
+	cancel:           ^dial.Cancel_Token,
+	tls_root_store:   ^cert_store.Store,
+	allow_downgrade:  bool,
+	cookies:          ^Cookie_Jar,
+	now_unix:         i64,
+	basic_auth:       Basic_Credentials,
+}
+
+resolve_options :: proc(options: Options) -> request_settings {
+	s := request_settings{
+		headers = options.headers,
+		user_agent = options.user_agent,
+		timeout = options.timeout,
+		max_redirects = options.max_redirects,
+		max_body_bytes = options.max_body_bytes,
+		decode = !options.no_decode,
+		proxy = options.proxy,
+		pool = options.pool,
+		cancel = options.cancel,
+		tls_root_store = options.tls_root_store,
+		allow_downgrade = options.allow_downgrade,
+		cookies = options.cookies,
+		now_unix = options.now_unix,
+		basic_auth = options.basic_auth,
+	}
+	if len(s.user_agent) == 0 {
+		s.user_agent = DEFAULT_USER_AGENT
+	}
+	if s.timeout == 0 {
+		s.timeout = DEFAULT_TIMEOUT
+	}
+	if s.max_redirects == 0 {
+		s.max_redirects = DEFAULT_MAX_REDIRECTS
+	}
+	s.follow_redirects = s.max_redirects > 0
+	if s.max_redirects < 0 {
+		s.max_redirects = 0
+	}
+	if s.max_body_bytes <= 0 {
+		s.max_body_bytes = DEFAULT_MAX_BODY_BYTES
+	}
+	return s
+}
+
+@(require_results)
+with_user_agent :: proc(headers: []Header, user_agent: string, allocator: runtime.Allocator) -> (out: []Header, owned: bool, err: Error) {
+	if has_header(headers, "User-Agent") {
+		return headers, false, nil
+	}
+	merged, merr := make([]Header, len(headers) + 1, allocator)
+	if merr != nil {
+		return nil, false, merr
+	}
+	copy(merged, headers)
+	merged[len(headers)] = Header{name = "User-Agent", value = user_agent}
+	return merged, true, nil
+}
+
+request_state :: struct {
+	settings:         request_settings,
+	dial_options:     Dial_Options,
+	allocator:        runtime.Allocator,
+	current_url:      string,
+	owned_url:        string,
+	current_method:   Method,
+	current_body:     []u8,
+	current_headers:  []Header,
+	owned_headers:    []Header,
+	auth_owned:       string,
+	conn:             ^Conn,
+	now_unix:         i64,
+	limit:            int,
+	cap_body:         int,
+	effective_decode: bool,
+	hops:             int,
+}
+
+request_state_destroy :: proc(st: ^request_state) {
+	if st.conn != nil {
+		if st.settings.pool != nil {
+			pool_checkin(st.settings.pool, st.conn)
+		} else {
+			close(st.conn)
+			free(st.conn, st.allocator)
+		}
+		st.conn = nil
+	}
+	if st.owned_headers != nil {
+		delete(st.owned_headers, st.allocator)
+	}
+	if len(st.auth_owned) > 0 {
+		delete(st.auth_owned, st.allocator)
+	}
+	if len(st.owned_url) > 0 {
+		delete(st.owned_url, st.allocator)
+	}
+}
+
+@(require_results)
+redirect_step :: proc(st: ^request_state, resp: Response, allocator: runtime.Allocator) -> (hop: Redirect_Hop, reusable_conn: bool, err: Error) {
+	if st.hops >= st.limit {
+		return {}, false, Http_Error.Too_Many_Redirects
+	}
+	planned, herr := plan_redirect_hop(
+		st.current_url,
+		resp,
+		st.current_method,
+		st.current_body,
+		st.current_headers,
+		st.settings.allow_downgrade,
+		allocator,
+	)
+	if herr != nil {
+		return {}, false, herr
+	}
+	if planned.same_origin {
+		drain_len_ok := true
+		if content_length, has_length := resp.content_length.(u64); has_length && content_length > u64(REDIRECT_DRAIN_MAX) {
+			drain_len_ok = false
+		}
+		if drain_len_ok && drain_redirect_body(st.conn, REDIRECT_DRAIN_MAX) && reusable(st.conn) {
+			reusable_conn = true
+		}
+	}
+	return planned, reusable_conn, nil
+}
+
+apply_redirect :: proc(st: ^request_state, hop: Redirect_Hop, reusable_conn: bool, allocator: runtime.Allocator) {
+	if st.settings.pool != nil {
+		pool_checkin(st.settings.pool, st.conn)
+		st.conn = nil
+	} else if !reusable_conn {
+		close(st.conn)
+		free(st.conn, allocator)
+		st.conn = nil
+	}
+	if st.owned_headers != nil {
+		delete(st.owned_headers, allocator)
+		st.owned_headers = nil
+	}
+	st.current_headers = hop.headers
+	if len(hop.headers) > 0 {
+		st.owned_headers = hop.headers
+	}
+	st.current_method = hop.method
+	st.current_body = hop.body
+	if len(st.owned_url) > 0 {
+		delete(st.owned_url, allocator)
+	}
+	st.owned_url = hop.url
+	st.current_url = hop.url
+	st.hops += 1
+}
+
+@(require_results)
+run_request :: proc(st: ^request_state) -> (res: Result, err: Error) {
+	allocator := st.allocator
+	for {
+		send_headers, added_cookie, send_herr := hop_send_headers(st.current_headers, st.current_url, st.settings.cookies, st.now_unix, allocator)
+		if send_herr != nil {
+			return {}, send_herr
+		}
+		current_resp, rerr := dial_and_send(
+			&st.conn,
+			st.current_url,
+			st.current_method,
+			st.current_body,
+			send_headers,
+			st.effective_decode,
+			u64(st.cap_body),
+			st.dial_options,
+			st.settings.pool,
+			allocator,
+		)
+		if len(added_cookie) > 0 {
+			delete(added_cookie, allocator)
+			delete(send_headers, allocator)
+		}
+		if rerr != nil {
+			return {}, rerr
+		}
+		if st.settings.cookies != nil {
+			if serr := cookie_jar_store_response(st.settings.cookies, current_resp.headers, st.current_url, st.now_unix); serr != nil {
+				free_response(current_resp, allocator)
+				return {}, serr
+			}
+		}
+		location := ""
+		if is_redirect_status(current_resp.status) {
+			location = header(current_resp, "Location")
+		}
+		if st.settings.follow_redirects && is_redirect_status(current_resp.status) && len(trim_ows(location)) > 0 {
+			hop, reusable_conn, herr := redirect_step(st, current_resp, allocator)
+			if herr != nil {
+				free_response(current_resp, allocator)
+				return {}, herr
+			}
+			free_response(current_resp, allocator)
+			apply_redirect(st, hop, reusable_conn, allocator)
+			continue
+		}
+		final_body, berr := read_final_body(st.conn, current_resp, st.cap_body, st.effective_decode, allocator)
+		if berr != nil {
+			free_response(current_resp, allocator)
+			return {}, berr
+		}
+		if st.settings.pool != nil {
+			pool_checkin(st.settings.pool, st.conn)
+			st.conn = nil
+		}
+		final_url, ferr := strings.clone(st.current_url, allocator)
+		if ferr != nil {
+			free_response(current_resp, allocator)
+			delete(final_body, allocator)
+			return {}, ferr
+		}
+		return Result{
+			status = current_resp.status,
+			headers = current_resp.headers,
+			body = final_body,
+			final_url = final_url,
+			reason = current_resp.reason,
+			content_length = current_resp.content_length,
+			content_encoding = current_resp.content_encoding,
+			allocator = allocator,
+			owned_storage = current_resp.owned_storage,
+		}, nil
+	}
+}
+
+// request performs one HTTP request with the given method and optional body,
+// following redirects according to options. Any response status is returned
+// in Result with its headers and whole bounded body; release it with
+// result_destroy. On error the returned Result is zero.
+@(require_results)
+request :: proc(method: Method, url: string, body: []u8 = nil, options: Options = {}, allocator := context.allocator) -> (res: Result, err: Error) {
+	if _, perr := parse_url(url); perr != nil {
+		return {}, perr
+	}
+	settings := resolve_options(options)
+	now_unix := settings.now_unix
+	if now_unix == 0 {
+		now_unix = time.time_to_unix(time.now())
+	}
+	st := request_state{
+		settings = settings,
+		dial_options = Dial_Options{
+			connect_timeout = settings.timeout,
+			read_timeout = settings.timeout,
+			write_timeout = settings.timeout,
+			tls_root_store = settings.tls_root_store,
+			proxy = settings.proxy,
+			cancel = settings.cancel,
+		},
+		allocator = allocator,
+		current_url = url,
+		current_method = method,
+		current_body = body,
+		current_headers = settings.headers,
+		now_unix = now_unix,
+		limit = settings.max_redirects,
+		cap_body = settings.max_body_bytes,
+		effective_decode = settings.decode,
+	}
+	defer request_state_destroy(&st)
+	ua_headers, ua_owned, ua_err := with_user_agent(st.current_headers, settings.user_agent, allocator)
+	if ua_err != nil {
+		return {}, ua_err
+	}
+	if ua_owned {
+		st.owned_headers = ua_headers
+		st.current_headers = ua_headers
+	}
+	// Bake the first origin's Authorization header into the base headers so
+	// the usual cross-origin stripping governs it.
+	baked, auth_value_str, aerr := initial_auth_headers(st.current_headers, st.current_url, settings.basic_auth, allocator)
+	if aerr != nil {
+		return {}, aerr
+	}
+	if len(auth_value_str) > 0 {
+		st.auth_owned = auth_value_str
+		if st.owned_headers != nil {
+			delete(st.owned_headers, allocator)
+		}
+		st.owned_headers = baked
+		st.current_headers = baked
+	}
+	return run_request(&st)
+}
+
+@(require_results)
+take_body :: proc(res: ^Result) -> ([]u8, Error) {
+	if res.status < 200 || res.status >= 300 {
+		result_destroy(res)
+		return nil, Http_Error.Bad_Status
+	}
+	body := res.body
+	res.body = nil
+	result_destroy(res)
+	return body, nil
+}
+
+// get fetches url and returns the response body for a 2xx status. Any other
+// status (including 404) is Http_Error.Bad_Status and returns nil. The body
+// is owned with allocator; release it with delete(body, allocator).
+@(require_results)
+get :: proc(url: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	res, err := request(.GET, url, nil, options, allocator)
+	if err != nil {
+		return nil, err
+	}
+	return take_body(&res)
+}
+
+// post sends body to url with content_type and returns the response body for
+// a 2xx status, otherwise Http_Error.Bad_Status. A Content-Type already in
+// options.headers wins. The returned body is owned with allocator.
+@(require_results)
+post :: proc(url, content_type: string, body: []u8, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	opts := options
+	merged: []Header = nil
+	if len(content_type) > 0 && !has_header(options.headers, "Content-Type") {
+		headers, merr := make([]Header, len(options.headers) + 1, allocator)
+		if merr != nil {
+			return nil, merr
+		}
+		copy(headers, options.headers)
+		headers[len(options.headers)] = Header{name = "Content-Type", value = content_type}
+		merged = headers
+		opts.headers = headers
+	}
+	defer if merged != nil {
+		delete(merged, allocator)
+	}
+	res, err := request(.POST, url, body, opts, allocator)
+	if err != nil {
+		return nil, err
+	}
+	return take_body(&res)
+}
+
+// post_json sends json as an application/json POST body and returns the
+// response body for a 2xx status, otherwise Http_Error.Bad_Status. The
+// returned body is owned with allocator.
+@(require_results)
+post_json :: proc(url: string, json: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) {
+	return post(url, "application/json", transmute([]u8)json, options, allocator)
+}

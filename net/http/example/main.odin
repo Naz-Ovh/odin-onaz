@@ -1,46 +1,119 @@
 package main
 
-// Standalone example for onaz:net/http that needs no external network:
-// a loopback server thread answers one request on 127.0.0.1.
+// Standalone example for onaz:net/http that needs no external network: a
+// loopback thread serves canned responses on 127.0.0.1 for the high-level
+// get/post_json/request calls and then the same request through the low-level
+// Conn/dial/send/read_head/read_body building blocks.
 // Run from the collection root:
 //   odin run net/http/example -collection:onaz=.
 
 import "core:fmt"
 import "core:net"
+import "core:strings"
+import "core:sync"
 import "core:thread"
 import "onaz:net/http"
 
 RESPONSE :: "HTTP/1.1 200 OK\r\n" + \
 	"Content-Type: text/plain\r\n" + \
 	"Content-Length: 11\r\n" + \
-	"Connection: keep-alive\r\n" + \
+	"Connection: close\r\n" + \
 	"\r\n" + \
 	"hello world"
 
 Server :: struct {
 	listen: net.TCP_Socket,
+	mu:     sync.Mutex,
+	stop:   bool,
 	failed: bool,
 }
 
-server_thread :: proc(data: rawptr) {
-	server := (^Server)(data)
-	client, _, aerr := net.accept_tcp(server.listen)
-	if aerr != nil {
-		server.failed = true
-		return
+request_content_length :: proc(head: string) -> int {
+	start := 0
+	for start <= len(head) {
+		rel := strings.index(head[start:], "\r\n")
+		line_end := len(head)
+		if rel >= 0 {
+			line_end = start + rel
+		}
+		line := head[start:line_end]
+		if strings.has_prefix(line, "Content-Length:") {
+			value := 0
+			text := strings.trim_space(line[15:])
+			for i in 0 ..< len(text) {
+				if text[i] < '0' || text[i] > '9' {
+					return 0
+				}
+				value = value * 10 + int(text[i] - '0')
+				if value > 65536 {
+					return 0
+				}
+			}
+			return value
+		}
+		if rel < 0 {
+			break
+		}
+		start = line_end + 2
 	}
-	defer net.close(client)
-	request: [1024]byte
-	_, _ = net.recv_tcp(client, request[:])
+	return 0
+}
+
+serve_client :: proc(server: ^Server, client: net.TCP_Socket) {
+	buf: [4096]byte
+	have := 0
+	need := 0
+	for {
+		n, rerr := net.recv_tcp(client, buf[have:])
+		if rerr != nil || n <= 0 {
+			return
+		}
+		have += n
+		if head_end := strings.index(string(buf[:have]), "\r\n\r\n"); head_end >= 0 {
+			need = head_end + 4 + request_content_length(string(buf[:head_end]))
+			break
+		}
+		if have >= len(buf) {
+			return
+		}
+	}
+	for have < need {
+		n, rerr := net.recv_tcp(client, buf[have:need])
+		if rerr != nil || n <= 0 {
+			return
+		}
+		have += n
+	}
 	payload := transmute([]byte)string(RESPONSE)
 	sent := 0
 	for sent < len(payload) {
 		n, serr := net.send_tcp(client, payload[sent:])
 		if serr != nil || n <= 0 {
+			sync.mutex_lock(&server.mu)
 			server.failed = true
+			sync.mutex_unlock(&server.mu)
 			return
 		}
 		sent += n
+	}
+}
+
+server_thread :: proc(data: rawptr) {
+	server := (^Server)(data)
+	for {
+		client, _, aerr := net.accept_tcp(server.listen)
+		if aerr != nil {
+			return
+		}
+		sync.mutex_lock(&server.mu)
+		stopped := server.stop
+		sync.mutex_unlock(&server.mu)
+		if stopped {
+			net.close(client)
+			return
+		}
+		serve_client(server, client)
+		net.close(client)
 	}
 }
 
@@ -59,33 +132,69 @@ main :: proc() {
 	}
 	th := thread.create_and_start_with_data(rawptr(&server), server_thread)
 	defer {
+		sync.mutex_lock(&server.mu)
+		server.stop = true
+		sync.mutex_unlock(&server.mu)
+		dummy, derr := net.dial_tcp_from_endpoint(net.Endpoint{address = net.IP4_Address{127, 0, 0, 1}, port = ep.port})
+		if derr == nil {
+			net.close(dummy)
+		}
 		thread.join(th)
 		thread.destroy(th)
 		net.close(server.listen)
 	}
-	url := fmt.tprintf("http://127.0.0.1:%d/hello", ep.port)
+	base := fmt.tprintf("http://127.0.0.1:%d", ep.port)
+
+	// High-level one-liner: body for a 2xx, owned with the allocator.
+	body, gerr := http.get(fmt.tprintf("%s/hello", base))
+	if gerr != nil {
+		fmt.eprintln("get failed:", gerr)
+	} else {
+		fmt.printfln("get -> %s", body)
+		delete(body, context.allocator)
+	}
+
+	// High-level JSON POST.
+	reply, perr := http.post_json(fmt.tprintf("%s/echo", base), "{\"hello\":\"world\"}")
+	if perr != nil {
+		fmt.eprintln("post_json failed:", perr)
+	} else {
+		fmt.printfln("post_json -> status body bytes=%d", len(reply))
+		delete(reply, context.allocator)
+	}
+
+	// Full result: any status, headers, body and final URL in one call.
+	res, rerr := http.request(.GET, fmt.tprintf("%s/info", base))
+	if rerr != nil {
+		fmt.eprintln("request failed:", rerr)
+	} else {
+		fmt.printfln("request -> status=%d headers=%d body=%s final_url=%s",
+			res.status, len(res.headers), res.body, res.final_url)
+		http.result_destroy(&res)
+	}
+
+	// Same request through the low-level connection tier.
+	low_url := fmt.tprintf("%s/low", base)
 	conn: http.Conn
-	defer http.close(&conn)
-	if derr := http.dial(&conn, url); derr != nil {
+	if derr := http.dial(&conn, low_url, context.allocator); derr != nil {
 		fmt.eprintln("dial failed:", derr)
 		return
 	}
-	if serr := http.send(&conn, http.Request{method = .GET, url = url}); serr != nil {
+	defer http.close(&conn)
+	if serr := http.send(&conn, http.Request{method = .GET, url = low_url}); serr != nil {
 		fmt.eprintln("send failed:", serr)
 		return
 	}
-	resp, herr := http.read_head(&conn)
+	low_resp, herr := http.read_head(&conn, context.allocator)
 	if herr != nil {
 		fmt.eprintln("read_head failed:", herr)
 		return
 	}
-	defer http.free_response(resp)
-	fmt.printfln("status=%d reason=%q content_length=%v headers=%d",
-		resp.status, resp.reason, resp.content_length, len(resp.headers))
-	buf: [64]u8
+	defer http.free_response(low_resp, context.allocator)
+	low_body: [64]byte
 	total := 0
 	for {
-		n, done, berr := http.read_body(&conn, buf[:])
+		n, done, berr := http.read_body(&conn, low_body[:])
 		if berr != nil {
 			fmt.eprintln("read_body failed:", berr)
 			return
@@ -95,5 +204,5 @@ main :: proc() {
 			break
 		}
 	}
-	fmt.printfln("body bytes received: %d", total)
+	fmt.printfln("low-level -> status=%d headers=%d body_bytes=%d", low_resp.status, len(low_resp.headers), total)
 }

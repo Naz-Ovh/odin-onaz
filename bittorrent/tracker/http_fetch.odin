@@ -17,29 +17,33 @@ TRACKER_FETCH_TIMEOUT :: 15 * time.Second
 
 // fetch_tracker_body owns url_in and frees it on every path (the
 // http_announce/http_scrape callers rely on that), following at
-// most MAX_TRACKER_REDIRECTS redirects through
-// http.fetch_with_redirects, with the 1 MiB reply cap enforced
-// there. The returned body is owned with allocator.
+// most MAX_TRACKER_REDIRECTS redirects through http.request, with
+// the 1 MiB reply cap enforced there. The returned body is owned
+// with allocator.
 fetch_tracker_body :: proc(url_in: string, allocator := context.allocator) -> ([]u8, Tracker_Error) {
 	defer delete(url_in, allocator)
-	resp, body, ferr := http.fetch_with_redirects(
-		http.Request{method = .GET, url = url_in},
-		http.Redirect_Options{
+	res, ferr := http.request(
+		.GET,
+		url_in,
+		nil,
+		http.Options{
 			max_redirects = MAX_TRACKER_REDIRECTS,
 			max_body_bytes = MAX_BODY,
-			read_timeout = TRACKER_FETCH_TIMEOUT,
+			timeout = TRACKER_FETCH_TIMEOUT,
 		},
 		allocator,
 	)
 	if ferr != nil {
 		return nil, http_wrap(ferr)
 	}
-	defer http.free_response(resp, allocator)
-	if resp.status < 200 || resp.status >= 300 {
-		message := status_message(resp.status, allocator)
-		delete(body, allocator)
+	if res.status < 200 || res.status >= 300 {
+		message := status_message(res.status, allocator)
+		http.result_destroy(&res)
 		return nil, Tracker_Error{kind = .Tracker, message = message, message_owned = true}
 	}
+	body := res.body
+	res.body = nil
+	http.result_destroy(&res)
 	return body, Tracker_Error{}
 }
 

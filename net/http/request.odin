@@ -60,8 +60,8 @@ send :: proc(conn: ^Conn, req: Request) -> Error {
 			caller_accept_encoding = true
 		}
 	}
-	// Decoding is opt-in and never combined with a Range request: a
-	// ranged download must stay byte-exact.
+	// Decoding is opt-in at this tier and never combined with a Range
+	// request: a ranged download must stay byte-exact.
 	want_decode := req.decode_content_encoding && !has_range
 	b := strings.builder_make(context.temp_allocator)
 	defer strings.builder_destroy(&b)

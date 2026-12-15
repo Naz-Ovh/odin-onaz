@@ -29,6 +29,8 @@ map_http_error :: proc(err: http_pkg.Error) -> Error {
 			return .Too_Large
 		case .Bad_Url, .Unsupported_Scheme:
 			return .Bad_Url
+		case .Bad_Status:
+			return .Http_Status
 		case .None:
 			return .None
 		case:
@@ -58,29 +60,26 @@ fetch_thumbnail :: proc(url: string, allocator: mem.Allocator = context.allocato
 	if len(url) == 0 {
 		return nil, .Bad_Url
 	}
-	req := http_pkg.Request{method = .GET, url = url}
-	opts := http_pkg.Redirect_Options{
-		max_body_bytes = MAX_FETCH_BYTES,
-		decode_content_encoding = true,
-		max_decoded_bytes = MAX_FETCH_BYTES,
-	}
-	resp, body, ferr := http_pkg.fetch_with_redirects(req, opts, allocator)
+	opts := http_pkg.Options{max_body_bytes = MAX_FETCH_BYTES}
+	res, ferr := http_pkg.request(.GET, url, nil, opts, allocator)
 	if ferr != nil {
 		return nil, map_http_error(ferr)
 	}
-	defer http_pkg.free_response(resp, allocator)
-	defer delete(body, allocator)
-	if resp.status < 200 || resp.status >= 300 {
+	if res.status < 200 || res.status >= 300 {
+		http_pkg.result_destroy(&res)
 		return nil, .Http_Status
 	}
-	if len(body) > MAX_FETCH_BYTES {
+	if len(res.body) > MAX_FETCH_BYTES {
+		http_pkg.result_destroy(&res)
 		return nil, .Too_Large
 	}
-	out, merr := make([]u8, len(body), allocator)
+	out, merr := make([]u8, len(res.body), allocator)
 	if merr != nil {
+		http_pkg.result_destroy(&res)
 		return nil, .Out_Of_Memory
 	}
-	copy(out, body)
+	copy(out, res.body)
+	http_pkg.result_destroy(&res)
 	return out, .None
 }
 

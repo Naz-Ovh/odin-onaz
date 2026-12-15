@@ -2,40 +2,88 @@
 
 A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
-server refuses 1.3. One `Conn` carries a TCP or TLS connection and is reused
-for keep-alive requests. Bodies stream into a caller buffer. An opt-in
-connection pool, an RFC 6265 cookie jar and HTTP Basic auth helpers sit
-on top; cookies and auth attach only when the caller supplies a
-jar/credentials. Proxies are opt-in per dial (see below). Content-Encoding decoding (gzip/deflate)
-is opt-in per request and off by default, and redirects are followed only
-through the explicit `fetch_with_redirects` helper. Calls
-block, within socket timeouts: dial applies a 30 s connect window
-(`CONNECT_TIMEOUT`, or `dial_with_timeout` for an explicit one) and
-30 s read/write windows (`READ_TIMEOUT`/`WRITE_TIMEOUT`, retunable
-with `set_timeouts`/`set_read_timeout`); an expired window surfaces
-as `Http_Error.Timed_Out` on plain and TLS connections alike.
+server refuses 1.3. It has two tiers: a small Go-like high-level API
+(`get`, `post`, `post_json`, `request`) for one-call HTTP work, and the
+low-level `Conn`/`dial*`/`send`/`read_head`/`read_body` building blocks
+it is made from for streaming, ranged downloads and custom connection
+handling. An opt-in connection pool, RFC 6265 cookie jar and HTTP Basic
+auth helpers sit on top of the low-level connection; proxies are opt-in
+per dial. Calls block within socket timeouts: the high-level default is
+30 s for connect, read and write; the low-level `dial` applies
+`CONNECT_TIMEOUT` / `READ_TIMEOUT` / `WRITE_TIMEOUT` (30 s) and can be
+retuned with `set_timeouts` / `set_read_timeout`. An expired window
+surfaces as `Http_Error.Timed_Out` on plain and TLS connections alike.
 
 Import it as `import "onaz:net/http"` with `-collection:onaz=<repo>/packages`.
 
-## Two API tiers
+## Quick start
 
-- **Low-level parser: `onaz:net/http/parse`** (see `parse/README.md`).
-  Pure, zero-copy, zero-allocation HTTP/1.x head parsing and in-place
-  chunked decoding with no I/O. Use it when you already own the buffer and
-  want only the grammar. Its example is `net/http/parse/example/main.odin`.
-- **Connection client: `onaz:net/http`** (this package). One caller-owned
-  `Conn` per thread: dial, send, read a head, stream a body into your fixed
-  buffer, reuse over keep-alive. `read_head` buffers socket reads in the
-  connection's receive buffer and calls `parse.parse_response`; the
-  returned `Response` copies the reason and headers once into one owned
-  storage block. `Header` aliases `parse.Header`.
+The fast path: `get` returns the body for a 2xx response, otherwise
+`Http_Error.Bad_Status`. The body is owned with the allocator you passed.
 
-## Example
+```odin
+import "onaz:net/http"
 
-The runnable example in `net/http/example/main.odin` uses a local loopback
-server on 127.0.0.1 and needs no external network:
+body, err := http.get("https://example.com/")
+if err != nil {
+	return err
+}
+defer delete(body, context.allocator)
+// use body
+```
 
-    odin run net/http/example -collection:onaz=.
+`post_json` sends a JSON string as `application/json` and returns the
+response body; `post` takes a caller-chosen `Content-Type`.
+
+```odin
+reply, err := http.post_json("https://example.com/api", "{\"hello\":\"world\"}")
+if err != nil {
+	return err
+}
+defer delete(reply, context.allocator)
+```
+
+`request` returns the full `Result` for any status (no `Bad_Status`
+error): status, headers, body and final URL after redirects. Release it
+with `result_destroy`, which frees the headers block, body and final URL
+in one call.
+
+```odin
+res, err := http.request(.GET, "https://example.com/")
+if err != nil {
+	return err
+}
+defer http.result_destroy(&res)
+fmt.printfln("status=%d headers=%d body=%s final_url=%s",
+	res.status, len(res.headers), res.body, res.final_url)
+```
+
+Options tune redirects, decoding, body caps, proxy, pooling, trust roots,
+cancellation, cookies and Basic auth. Pass only the fields you need; every
+zero field falls back to its default (see `Options` below):
+
+```odin
+pool: http.Pool
+http.init_pool(&pool, {}, context.allocator)
+defer http.pool_close(&pool)
+
+opts: http.Options
+opts.pool = &pool
+opts.user_agent = "my-app/1.0"
+opts.max_redirects = 3
+opts.max_body_bytes = 4 * 1024 * 1024
+opts.headers = []http.Header{{name = "Accept", value = "text/plain"}}
+body, err := http.get("https://example.com/", opts)
+
+// or inline, one field:
+body2, err2 := http.get("https://example.com/", {timeout = 5 * time.Second})
+```
+
+### Low-level tier
+
+When you already own buffers, need ranges/streaming or want to drive
+keep-alive yourself, use the same connection primitives the high-level
+layer is built from:
 
 ```odin
 import "onaz:net/http"
@@ -53,10 +101,9 @@ if err != nil {
 	return err
 }
 defer http.free_response(resp)
-buf := make([]byte, 32768)
-defer delete(buf)
+buf: [32768]byte
 for {
-	n, done, berr := http.read_body(&conn, buf)
+	n, done, berr := http.read_body(&conn, buf[:])
 	copy_to_destination(buf[:n])
 	if berr != nil || done {
 		return berr
@@ -68,8 +115,72 @@ After `dial`, a `Conn` must never be copied (it owns a `tls.Socket`).
 `http.reusable(&conn)` tells whether it can carry the next request to the
 same origin.
 
+## Example
+
+The runnable example in `net/http/example/main.odin` uses a local loopback
+server on 127.0.0.1 and needs no external network. It shows `get`,
+`post_json`, `request`, and then the same request through the low-level
+`Conn` tier:
+
+    odin run net/http/example -collection:onaz=.
+
 ## API
 
+### High-level tier
+
+- `get(url, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
+  returns the body for a 2xx response; any other status (including 404)
+  returns `nil` and `Http_Error.Bad_Status`. Free the body with
+  `delete(body, allocator)`.
+- `post(url, content_type, body, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
+  sends `body` with `Content-Type: content_type` (unless the caller put a
+  `Content-Type` header in `options.headers`) and returns the 2xx body,
+  otherwise `Http_Error.Bad_Status`.
+- `post_json(url, json, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)` —
+  `post` with `application/json` and the JSON string as the body.
+- `request(method, url, body := nil, options: Options = {}, allocator := context.allocator) -> (Result, Error)` —
+  performs one request following redirects per `options` and returns any
+  response status in `Result`; the result is owned with `allocator`.
+- `Result{status: u16, headers: []Header, body: []u8, final_url: string, reason: string, content_length: Maybe(u64), content_encoding: Content_Encoding}` —
+  `headers`, `reason` and `content_encoding` borrow one owned storage
+  block; `body` and `final_url` are separately owned.
+- `result_destroy(r: ^Result)` — frees the headers block, body and
+  `final_url` in one call and resets `r` to zero. Safe on `nil` and on an
+  already destroyed result.
+- `Options{headers, user_agent, timeout, max_redirects, max_body_bytes, no_decode, proxy, pool, cancel, tls_root_store, allow_downgrade, cookies, now_unix, basic_auth}`:
+  zero-value rules:
+  - `headers` are extra request headers sent in order after `Host`; a
+    `User-Agent` header there wins over `user_agent`.
+  - `user_agent` empty uses `DEFAULT_USER_AGENT` (`"onaz-http/1"`).
+  - `timeout` zero uses 30 s (`DEFAULT_TIMEOUT`) for connect, read and
+    write windows; a negative value disables those socket windows.
+  - `max_redirects` zero uses 10 (`DEFAULT_MAX_REDIRECTS`); `-1` (or any
+    negative value) does not follow redirects.
+  - `max_body_bytes` zero (or negative) uses 64 MiB
+    (`DEFAULT_MAX_BODY_BYTES`); a larger body fails with
+    `Body_Too_Large` (or `Decoded_Body_Too_Large` unless `no_decode` is set).
+  - `no_decode` false (the zero value) decodes gzip/deflate; set it true
+    to get the raw encoded body.
+  - `proxy`, `pool`, `cancel`, `tls_root_store` and `allow_downgrade`
+    work as in `Dial_Options` and the redirect rules below. `pool = nil`
+    means one connection per call; set it to reuse keep-alive connections.
+  - `cookies`, `now_unix` and `basic_auth` expose the opt-in cookie jar
+    and Basic auth helpers across redirect hops.
+- `DEFAULT_USER_AGENT`, `DEFAULT_TIMEOUT`, `DEFAULT_MAX_BODY_BYTES`,
+  `DEFAULT_MAX_REDIRECTS` — the default constants.
+
+### Low-level tier
+
+- **Low-level parser: `onaz:net/http/parse`** (see `parse/README.md`).
+  Pure, zero-copy, zero-allocation HTTP/1.x head parsing and in-place
+  chunked decoding with no I/O. Use it when you already own the buffer and
+  want only the grammar. Its example is `net/http/parse/example/main.odin`.
+- **Connection client: `onaz:net/http`** (this package). One caller-owned
+  `Conn` per thread: dial, send, read a head, stream a body into your fixed
+  buffer, reuse over keep-alive. `read_head` buffers socket reads in the
+  connection's receive buffer and calls `parse.parse_response`; the
+  returned `Response` copies the reason and headers once into one owned
+  storage block. `Header` aliases `parse.Header`.
 - `Method` — enum: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, TRACE,
   CONNECT. `method_string(method) -> string`.
 - `Header{name, value: string}`.
@@ -114,14 +225,6 @@ same origin.
   slice into the input). `Parsed_Url` exposes `userinfo`, `username`,
   `password` and `has_password` so the caller can build an `Authorization`
   header; the package never sends userinfo.
-- `fetch_with_redirects(req, Redirect_Options, allocator) -> (Response, []u8, Error)` —
-  one-shot request that follows 301/302/303/307/308 redirects and
-  returns the final head plus the whole body (bounded, see below).
-  `Redirect_Options{max_redirects, allow_downgrade, max_body_bytes,
-  connect_timeout, read_timeout, write_timeout, tls_root_store,
-  decode_content_encoding, max_decoded_bytes, proxy, cancel}`: `max_redirects` 0 means
-  10 (`DEFAULT_MAX_REDIRECTS`), negative follows none;
-  `max_body_bytes` 0 means 16 MiB (`DEFAULT_MAX_REDIRECT_BODY_BYTES`).
 - `Pool` — bounded thread-safe idle-connection pool keyed by
   (scheme, host, port, proxy identity, TLS root store identity).
   `init_pool(&pool, Pool_Options{max_idle_total, max_idle_per_origin,
@@ -160,7 +263,8 @@ same origin.
   dot-segments removed, fragment dropped). The caller decides whether to
   follow it.
 - `Error :: union #shared_nil {Http_Error, net.Network_Error, tls.Error,
-  runtime.Allocator_Error}`.
+  runtime.Allocator_Error}`. `Http_Error` includes `Bad_Status` for the
+  one-liner helpers' non-2xx result.
 
 ## Behaviour and limits
 
@@ -187,27 +291,31 @@ same origin.
 - Bodies: `Content-Length`, chunked (extensions and trailers handled,
   sizes may split across packets) and read-until-close. `HEAD` and
   204/304 responses have no body. 1xx interims (except 101) are skipped.
-- Content-Encoding (opt-in): with `decode_content_encoding`, `send`
-  advertises `Accept-Encoding: gzip, deflate` (unless the caller
-  supplied one) and `read_body` streams decoded bytes through a
-  `core:compress/deflate` reader — bounded working memory, no
+- Content-Encoding: the high-level `request`/`get`/`post`/`post_json`
+  decode gzip/deflate by default (turn off with `Options.no_decode`) and advertise `Accept-Encoding: gzip, deflate`
+  unless the caller supplied one. At the low level decoding is opt-in via
+  `Request.decode_content_encoding`. `read_body` streams decoded bytes
+  through a `core:compress/deflate` reader — bounded working memory, no
   whole-body buffering. `deflate` accepts both zlib-wrapped and raw
   DEFLATE (sniffed from the first two bytes). Decoded output is capped
-  by `max_decoded_bytes` (0 = `DEFAULT_MAX_DECODED_BYTES`, 64 MiB;
-  over the cap is `Decoded_Body_Too_Large`); corrupt streams are
+  by `max_decoded_bytes` (0 = `DEFAULT_MAX_DECODED_BYTES`, 64 MiB; the
+  high level uses `max_body_bytes`; over the cap is
+  `Decoded_Body_Too_Large`); corrupt streams are
   `Bad_Content_Encoding` and unknown/stacked encodings are
-  `Unsupported_Content_Encoding`. With decoding off (the default)
-  bytes pass through untouched.
-- Redirects (`fetch_with_redirects` only): 301/302/303 rewrite to a
-  bodyless GET (HEAD stays HEAD), 307/308 keep method and body;
-  relative `Location` values resolve via `resolve_location`;
-  https-to-http downgrades are refused (`Redirect_Downgrade`) unless
-  `allow_downgrade`, targets with userinfo are refused, and exceeding
-  the hop limit is `Too_Many_Redirects`. `Authorization` is stripped
-  on cross-origin hops and entity headers when the body is dropped.
-  A drained same-origin response reuses its connection; otherwise
-  each hop dials fresh. A redirect without `Location` is returned
-  as the final response.
+  `Unsupported_Content_Encoding`. With decoding off bytes pass through
+  untouched.
+- Redirects (high-level `request`/`get`/`post`/`post_json`):
+  301/302/303 rewrite to a bodyless GET (HEAD stays HEAD), 307/308 keep
+  method and body; relative `Location` values resolve via
+  `resolve_location`; https-to-http downgrades are refused
+  (`Redirect_Downgrade`) unless `allow_downgrade`, targets with userinfo
+  are refused, and exceeding the hop limit is `Too_Many_Redirects`.
+  `Authorization` is stripped on cross-origin hops and entity headers
+  when the body is dropped. A drained same-origin response reuses its
+  connection; otherwise each hop dials fresh. A redirect without
+  `Location` is returned as the final response. `Options.user_agent` /
+  the default `User-Agent: onaz-http/1` is sent on the first request and
+  carried across redirect hops when not already in `headers`.
 - Keep-alive: HTTP/1.1 unless the response says `Connection: close`;
   HTTP/1.0 only with `Connection: keep-alive`. Until-close bodies and
   unfinished bodies are never reusable.
@@ -216,8 +324,8 @@ same origin.
   EOF/error; any stray byte counts as desync and discards), and
   dials outside the mutex. Checkin stores only `reusable` conns
   (body fully read, keep-alive allowed) under the total/per-origin
-  idle caps. `fetch_with_redirects` uses the pool when
-  `Redirect_Options.pool` is set (per-hop checkout/checkin).
+  idle caps. The high-level helpers use the pool when `Options.pool` is
+  set (per-hop checkout/checkin); with `nil` each call dials fresh.
 - Cookies (opt-in): Set-Cookie parsing covers Domain, Path,
   Expires (all three RFC 6265 date shapes), Max-Age (wins over
   Expires), Secure, HttpOnly, SameSite. Domain must domain-match
@@ -241,17 +349,42 @@ same origin.
   checked arithmetic. Malformed bytes produce an `Error`, never a panic.
   After any error the connection is unusable; close it.
 
+## Files
+
+- `client.odin` — high-level `Options`/`Result`,
+  `get`, `post`, `post_json`, `request`, `result_destroy`.
+- `redirect.odin` — redirect hop planning, header filtering, body draining
+  and bounded final body reads used by `request`.
+- `conn.odin` — `Conn`, `dial*`, `send`, `read_head`, `read_body`, `close`,
+  `reusable`, timeouts.
+- `request.odin`, `head.odin`, `url.odin`, `types.odin` — request writing,
+  head parsing, URL splitting, shared types and errors.
+- `decode.odin` — streaming gzip/deflate decoding over `core:compress`.
+- `pool.odin` — `Pool`, checkout/checkin, `pool_request`.
+- `cookie.odin`, `cookie_date.odin`, `cookie_jar.odin` — RFC 6265 cookies.
+- `auth.odin`, `proxy.odin`, `tls_fallback.odin` — Basic auth, proxies,
+  TLS 1.2 fallback.
+- `parse/` — pure zero-copy HTTP/1.x parser package.
+- `server/` — HTTP/1.1 server on `onaz:net/loop`.
+- `example/main.odin` — loopback example for the high-level and low-level
+  tiers.
+
 ## Tests
 
 Loopback tests (a thread serving canned responses) cover keep-alive reuse,
 chunked bodies split across writes, until-close, HEAD/204, ranges,
 oversized heads and malformed input, gzip/deflate (zlib and raw) decoding
-with encoding off by default, cap and corruption errors, every redirect
-status rule plus hop limit, downgrade refusal, cross-origin Authorization
-stripping and body caps, per-connection TLS roots, proxy tunnels (CONNECT and SOCKS5 with
-auth, domain/IPv4 ATYPs, 407 and malformed/oversized reply
-rejection) and dial cancellation, the TLS 1.2 host
-cache under concurrency, and timeouts on TLS-typed connections. They
-need no internet. A live HTTPS
-test exists only behind `-define:HTTP_LIVE_TESTS=true`; run it with
-`odin test` on this package plus that define.
+with encoding off by default at the low level, cap and corruption errors,
+every redirect status rule plus hop limit, downgrade refusal, cross-origin
+Authorization stripping and body caps, per-connection TLS roots, proxy
+tunnels (CONNECT and SOCKS5 with auth, domain/IPv4 ATYPs, 407 and
+malformed/oversized reply rejection) and dial cancellation, the TLS 1.2
+host cache under concurrency, and timeouts on TLS-typed connections. The
+high-level tests cover `get` 200 and 404 (`Bad_Status`), `post_json`
+echoing the body and `Content-Type`, `request` returning any status with
+headers and body, the default `User-Agent`, redirect following and
+`max_redirects = -1`, `max_body_bytes` enforcement, pool reuse across
+calls, and `result_destroy` releasing everything with no leaks. They need
+no internet. A live HTTPS test exists only behind
+`-define:HTTP_LIVE_TESTS=true`; run it with `odin test` on this package plus
+that define.

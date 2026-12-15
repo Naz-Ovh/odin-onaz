@@ -1,49 +1,14 @@
 package http
 
-// Redirect following for one-shot requests. fetch_with_redirects
-// dials (or reuses, when the previous response drained cleanly on
-// the same origin) a fresh connection per origin hop, follows
-// 301/302/303/307/308 responses that carry a Location, and returns
-// the final response head together with its whole body, bounded by
-// Redirect_Options.max_body_bytes. The caller owns both results
-// (free_response for the head, delete for the body on the same
-// allocator); on error both are released and zero returns.
+// Internal redirect machinery for the high-level request layer: hop planning,
+// header filtering, body draining and final bounded body reads. The public
+// entry point is request in client.odin.
 
 import "base:runtime"
-import "core:crypto/cert_store"
-import "core:time"
-import "onaz:net/dial"
 
 DEFAULT_MAX_REDIRECTS :: 10
 DEFAULT_MAX_REDIRECT_BODY_BYTES :: 16 * 1024 * 1024
 REDIRECT_DRAIN_MAX :: 1024 * 1024
-
-Redirect_Options :: struct {
-	max_redirects:           int,
-	allow_downgrade:         bool,
-	max_body_bytes:          int,
-	connect_timeout:         time.Duration,
-	read_timeout:            time.Duration,
-	write_timeout:           time.Duration,
-	tls_root_store:          ^cert_store.Store,
-	decode_content_encoding: bool,
-	max_decoded_bytes:       u64,
-	proxy:                   Proxy_Options,
-	cancel:                  ^dial.Cancel_Token,
-	// pool, when non-nil, supplies connections per hop via
-	// pool_checkout/pool_checkin instead of fresh dials.
-	pool:                    ^Pool,
-	// cookies, when non-nil, receives every hop's Set-Cookie
-	// headers and supplies each hop's Cookie header (matched
-	// against that hop's URL at now_unix; 0 means current time).
-	cookies:                 ^Cookie_Jar,
-	now_unix:                i64,
-	// basic_auth supplies explicit Basic credentials for the
-	// first origin; when set is false, the initial URL's userinfo
-	// is used instead. The generated Authorization header rides
-	// the normal cross-origin stripping rules below.
-	basic_auth:              Basic_Credentials,
-}
 
 is_redirect_status :: proc "contextless" (status: u16) -> bool {
 	switch status {
@@ -175,9 +140,7 @@ plan_redirect_hop :: proc(current_url: string, resp: Response, current_method: M
 	strip_auth := true
 	parsed_current, cerr := parse_url(current_url)
 	if cerr == nil {
-		current_origin, _ := origin_of(parsed_current, context.temp_allocator)
-		next_origin, _ := origin_of(parsed_next, context.temp_allocator)
-		same_origin = current_origin == next_origin
+		same_origin = parsed_current.scheme == parsed_next.scheme && parsed_current.host_header == parsed_next.host_header && parsed_current.port == parsed_next.port
 		strip_auth = !same_origin
 	}
 	next_headers, herr := redirect_headers(current_headers, drop_body, strip_auth, allocator)
@@ -231,22 +194,6 @@ read_final_body :: proc(conn: ^Conn, resp: Response, cap_body: int, effective_de
 	copy(exact, dyn_body[:])
 	delete(dyn_body)
 	return exact, nil
-}
-
-redirect_bounds :: proc(options: Redirect_Options) -> (limit: int, follow: bool, cap_body: int) {
-	limit = options.max_redirects
-	follow = true
-	if limit == 0 {
-		limit = DEFAULT_MAX_REDIRECTS
-	} else if limit < 0 {
-		follow = false
-		limit = 0
-	}
-	cap_body = options.max_body_bytes
-	if cap_body <= 0 {
-		cap_body = DEFAULT_MAX_REDIRECT_BODY_BYTES
-	}
-	return limit, follow, cap_body
 }
 
 // hop_send_headers copies headers plus the jar's Cookie header
@@ -338,160 +285,4 @@ dial_and_send :: proc(conn_slot: ^^Conn, url: string, method: Method, body: []u8
 		return {}, serr
 	}
 	return read_head(conn, allocator)
-}
-
-// fetch_with_redirects performs req, following redirects per
-// options. Options semantics: max_redirects 0 means
-// DEFAULT_MAX_REDIRECTS, a negative value follows none (the
-// redirect response itself is the final result); max_body_bytes 0
-// (or negative) means DEFAULT_MAX_REDIRECT_BODY_BYTES. A redirect
-// target with userinfo is refused (Bad_Url), an https-to-http
-// downgrade is refused (Redirect_Downgrade) unless allow_downgrade,
-// and a redirect response without Location is returned as final.
-// Authorization is stripped when a hop changes origin, and entity
-// headers are stripped when a hop drops the body.
-@(require_results)
-fetch_with_redirects :: proc(req: Request, options: Redirect_Options, allocator := context.allocator) -> (resp: Response, body: []u8, err: Error) {
-	if _, perr := parse_url(req.url); perr != nil {
-		return {}, nil, perr
-	}
-	limit, follow, cap_body := redirect_bounds(options)
-	effective_decode := options.decode_content_encoding || req.decode_content_encoding
-	effective_max_decoded := options.max_decoded_bytes
-	if effective_max_decoded == 0 {
-		effective_max_decoded = req.max_decoded_bytes
-	}
-	dial_options := Dial_Options{
-		connect_timeout = options.connect_timeout,
-		read_timeout = options.read_timeout,
-		write_timeout = options.write_timeout,
-		tls_root_store = options.tls_root_store,
-		proxy = options.proxy,
-		cancel = options.cancel,
-	}
-	current_url := req.url
-	owned_url: string = ""
-	defer if len(owned_url) > 0 {
-		delete(owned_url, allocator)
-	}
-	current_method := req.method
-	current_body := req.body
-	current_headers := req.headers
-	owned_headers: []Header = nil
-	defer if owned_headers != nil {
-		delete(owned_headers, allocator)
-	}
-	conn: ^Conn = nil
-	defer {
-		if conn != nil {
-			if options.pool != nil {
-				pool_checkin(options.pool, conn)
-			} else {
-				close(conn)
-				free(conn, allocator)
-			}
-		}
-	}
-	now_unix := options.now_unix
-	if now_unix == 0 {
-		now_unix = time.time_to_unix(time.now())
-	}
-	// Bake the first origin's Authorization header into the base
-	// headers so the usual cross-origin stripping governs it.
-	{
-		baked, auth_value_str, aerr := initial_auth_headers(current_headers, current_url, options.basic_auth, allocator)
-		if aerr != nil {
-			return {}, nil, aerr
-		}
-		if len(auth_value_str) > 0 {
-			defer delete(auth_value_str, allocator)
-			if owned_headers != nil {
-				delete(owned_headers, allocator)
-			}
-			owned_headers = baked
-			current_headers = baked
-		}
-	}
-	hops := 0
-	for {
-		send_headers, added_cookie, send_herr := hop_send_headers(current_headers, current_url, options.cookies, now_unix, allocator)
-		if send_herr != nil {
-			return {}, nil, send_herr
-		}
-		current_resp, rerr := dial_and_send(&conn, current_url, current_method, current_body, send_headers, effective_decode, effective_max_decoded, dial_options, options.pool, allocator)
-		if len(added_cookie) > 0 {
-			delete(added_cookie, allocator)
-			delete(send_headers, allocator)
-		}
-		if rerr != nil {
-			return {}, nil, rerr
-		}
-		if options.cookies != nil {
-			if serr := cookie_jar_store_response(options.cookies, current_resp.headers, current_url, now_unix); serr != nil {
-				free_response(current_resp, allocator)
-				return {}, nil, serr
-			}
-		}
-		location := ""
-		if is_redirect_status(current_resp.status) {
-			location = header(current_resp, "Location")
-		}
-		if follow && is_redirect_status(current_resp.status) && len(trim_ows(location)) > 0 {
-			if hops >= limit {
-				free_response(current_resp, allocator)
-				return {}, nil, Http_Error.Too_Many_Redirects
-			}
-			hop, herr := plan_redirect_hop(current_url, current_resp, current_method, current_body, current_headers, options.allow_downgrade, allocator)
-			if herr != nil {
-				free_response(current_resp, allocator)
-				return {}, nil, herr
-			}
-			reusable_conn := false
-			if hop.same_origin {
-				drain_len_ok := true
-				if content_length, has_length := current_resp.content_length.(u64); has_length && content_length > u64(REDIRECT_DRAIN_MAX) {
-					drain_len_ok = false
-				}
-				if drain_len_ok && drain_redirect_body(conn, REDIRECT_DRAIN_MAX) && reusable(conn) {
-					reusable_conn = true
-				}
-			}
-			free_response(current_resp, allocator)
-			if options.pool != nil {
-				pool_checkin(options.pool, conn)
-				conn = nil
-			} else if !reusable_conn {
-				close(conn)
-				free(conn, allocator)
-				conn = nil
-			}
-			if owned_headers != nil {
-				delete(owned_headers, allocator)
-				owned_headers = nil
-			}
-			current_headers = hop.headers
-			if len(hop.headers) > 0 {
-				owned_headers = hop.headers
-			}
-			current_method = hop.method
-			current_body = hop.body
-			if len(owned_url) > 0 {
-				delete(owned_url, allocator)
-			}
-			owned_url = hop.url
-			current_url = hop.url
-			hops += 1
-			continue
-		}
-		final_body, berr := read_final_body(conn, current_resp, cap_body, effective_decode, allocator)
-		if berr != nil {
-			free_response(current_resp, allocator)
-			return {}, nil, berr
-		}
-		if options.pool != nil {
-			pool_checkin(options.pool, conn)
-			conn = nil
-		}
-		return current_resp, final_body, nil
-	}
 }

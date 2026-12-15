@@ -1,9 +1,11 @@
 package http
 
-// A reusable HTTP/1.1 client package: one TCP or TLS 1.3 connection that
-// sends requests, reads response heads and streams bodies. Content-Encoding
-// decoding is opt-in per request and redirect following is an explicit
-// helper (fetch_with_redirects); cookies and proxies stay with the caller.
+// A reusable HTTP/1.1 client package in two tiers: the high-level
+// get/post/post_json/request helpers with redirects, decoding, a default
+// User-Agent and bounded bodies, and the low-level Conn/dial/send/read_head/
+// read_body building blocks they are made from. Proxies, cookies, Basic auth
+// and the connection pool are opt-in through Options (or the low-level
+// building blocks).
 
 import "base:runtime"
 import "core:crypto/cert_store"
@@ -208,6 +210,7 @@ Http_Error :: enum {
 	Bad_Content_Encoding,
 	Decoded_Body_Too_Large,
 	Body_Too_Large,
+	Bad_Status,
 	Too_Many_Redirects,
 	Redirect_Downgrade,
 	Cancelled,
