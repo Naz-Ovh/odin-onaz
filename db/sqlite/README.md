@@ -1,10 +1,14 @@
 # onaz:db/sqlite — pure-Odin SQLite foundation
 
-Phases 1 and 2 of the pure-Odin SQLite port. Phase 1 is the sans-I/O storage
+Phases 1, 2 and 3 of the pure-Odin SQLite port. Phase 1 is the sans-I/O storage
 stack: VFS boundary, SQLite 3 file-format codecs, fixed-capacity read pager,
 and a read-only B-tree cursor for table and index pages. Phase 2 adds the
 zero-allocation SQL tokenizer, flat index-addressed AST and recursive-descent
-parser. Writing, the query planner/VDBE and execution are later phases.
+parser. Phase 3 adds the schema catalog, VDBE bytecode virtual machine, SQL
+`SELECT` query compiler, and prepared statement execution API (`DB`, `Stmt`,
+`prepare`/`bind_*`/`step`/`column_*`/`reset`/`finalize`, and `query_all`).
+Write paths (WAL/rollback journal, B-tree mutations, DML execution) are later
+phases.
 
 ## Architecture
 
@@ -87,5 +91,6 @@ VFS union { ^Memory_VFS, ^File_VFS }
 | Corrupt/fuzz robustness | pass 2026-12-17 | not run | not run | targeted corrupt files, 64 byte mutations, 32 random buffers, zero panics |
 | Phase 2 SQL parser tests | pass 2026-12-17 | not run | not run | tokenizer, all expressions/statements, precedence, depth guard, 4000 deterministic malformed/mutated/truncated fuzz inputs, zero panics/leaks |
 | Live schema DDL parse: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | parses every `sqlite_schema` CREATE TABLE/INDEX/VIEW SQL via Phase 1 `read_schema`, incl. CTE/compound view and `sqlite_sequence` |
+| Phase 3 VDBE + SELECT differential interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | 33/33 `db/sqlite` tests pass (`ODIN_TEST_FAIL_ON_BAD_MEMORY=true`): expressions, WHERE, LIKE/GLOB, JOIN, GROUP BY/HAVING, aggregates, ORDER BY, LIMIT/OFFSET, bound params, `query_all` |
 | Target check `odin check` | pass 2026-12-17 | not run | not run | vet flags + `-warnings-as-errors` |
 | Cross-target `odin check` | n/a | pass (type-check) 2026-12-17 | pass (type-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |

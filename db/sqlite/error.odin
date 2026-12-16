@@ -21,4 +21,12 @@ Error :: enum {
 	Unexpected_Token,
 	Unterminated_Literal,
 	Nesting_Too_Deep,
+	No_Such_Table,
+	No_Such_Column,
+	Type_Mismatch,
+	Constraint_Violation,
+	Unsupported_Query,
+	Parameter_Out_Of_Range,
+	Division_By_Zero,
+	Read_Only,
 }
