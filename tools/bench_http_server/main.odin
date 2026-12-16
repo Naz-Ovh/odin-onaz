@@ -365,6 +365,9 @@ main :: proc () {
 		fmt.eprintln("server run failed:", bs.err)
 		failed = true
 	}
+	if !run_scaling(&router) {
+		failed = true
+	}
 	if failed {
 		os.exit(1)
 	}
