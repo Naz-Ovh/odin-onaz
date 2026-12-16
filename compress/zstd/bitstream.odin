@@ -99,7 +99,7 @@ bbr_init :: proc(data: []u8) -> (b: Backward_Bits, ok: bool) {
 
 // bbr_read_bits consumes n bits from the end of the stream.
 @(require_results)
-bbr_read_bits :: proc(b: ^Backward_Bits, n: int) -> u64 {
+bbr_read_bits :: #force_inline proc(b: ^Backward_Bits, n: int) -> u64 {
 	if n <= 0 {
 		return 0
 	}
@@ -121,9 +121,37 @@ bbr_read_bits :: proc(b: ^Backward_Bits, n: int) -> u64 {
 	return val << uint(-start)
 }
 
+// bbr_read_fast consumes n (1..32) bits from a backward stream positioned at
+// bit_pos^. The #no_bounds_check fast path needs start >= 0 and
+// byte_idx + 8 <= len(data), so the unaligned u64 load reads only in-bounds
+// bytes; all other cases use the checked read_le_bits_at helper.
+@(require_results)
+bbr_read_fast :: #force_inline proc(data: []u8, bit_pos: ^int, n: int) -> u64 #no_bounds_check {
+	if n <= 0 {
+		return 0
+	}
+	old := bit_pos^
+	start := old - n
+	bit_pos^ = start
+	if start >= 0 {
+		byte_idx := start >> 3
+		if byte_idx + 8 <= len(data) {
+			val := intrinsics.unaligned_load((^u64)(raw_data(data[byte_idx:])))
+			mask := (u64(1) << uint(n)) - 1
+			return (val >> uint(start & 7)) & mask
+		}
+		return read_le_bits_at(data, start, n)
+	}
+	if old <= 0 {
+		return 0
+	}
+	val := read_le_bits_at(data, 0, old)
+	return val << uint(-start)
+}
+
 // read_le_bits_at extracts n bits at bit offset start, little-endian.
 @(require_results)
-read_le_bits_at :: proc(data: []u8, start, n: int) -> u64 {
+read_le_bits_at :: #force_inline proc(data: []u8, start, n: int) -> u64 {
 	if n <= 0 {
 		return 0
 	}

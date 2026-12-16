@@ -259,6 +259,31 @@ copy_history_into :: proc(
 	return .None
 }
 
+copy_match_direct :: #force_inline proc(
+	out: ^Output_Target,
+	local_start, off, total: int,
+) -> Error {
+	src_local := local_start - off
+	if src_local < 0 {
+		return .Corrupt_Sequences
+	}
+	if off >= total {
+		copy(out.data[local_start:local_start + total], out.data[src_local:src_local + total])
+	} else {
+		copy(out.data[local_start:local_start + off], out.data[src_local:src_local + off])
+		written := off
+		for written < total {
+			chunk := min(written, total - written)
+			copy(
+				out.data[local_start + written:local_start + written + chunk],
+				out.data[local_start:local_start + chunk],
+			)
+			written += chunk
+		}
+	}
+	return .None
+}
+
 @(require_results)
 out_copy_match :: proc(out: ^Output_Target, offset, match_len: u64) -> Error {
 	if offset == 0 {
@@ -295,6 +320,17 @@ out_copy_match :: proc(out: ^Output_Target, offset, match_len: u64) -> Error {
 	if offset < match_len {
 		first_len = offset
 	}
+
+	if out.mode == .Direct && offset <= old_pos {
+		// Fast path: Direct mode base_pos is 0, so source and destination
+		// indices are plain frame offsets and no ring or dictionary is used.
+		if cerr := copy_match_direct(out, local_start, int(offset), total); cerr != .None {
+			return cerr
+		}
+		out.frame_pos = old_pos + match_len
+		return .None
+	}
+
 	dest := out.data[local_start:local_start + total]
 	dest_pos := int(0)
 	first_left := int(first_len)
@@ -343,6 +379,43 @@ out_copy_match :: proc(out: ^Output_Target, offset, match_len: u64) -> Error {
 	}
 	out.frame_pos = old_pos + match_len
 	return .None
+}
+
+@(require_results)
+parse_compressed_literal_header :: proc(
+	block: []u8,
+	b0: u8,
+	size_format: int,
+) -> (regen: int, comp: int, hdr: int, four_streams: bool, err: Error) {
+	four_streams = true
+	switch size_format {
+	case 0, 1:
+		if len(block) < 3 {
+			return 0, 0, 0, false, .Corrupt_Literals
+		}
+		h := u32(b0) | u32(block[1]) << 8 | u32(block[2]) << 16
+		regen = int((h >> 4) & 0x3ff)
+		comp = int((h >> 14) & 0x3ff)
+		hdr = 3
+		four_streams = size_format == 1
+	case 2:
+		if len(block) < 4 {
+			return 0, 0, 0, false, .Corrupt_Literals
+		}
+		h := u32(b0) | u32(block[1]) << 8 | u32(block[2]) << 16 | u32(block[3]) << 24
+		regen = int((h >> 4) & 0x3fff)
+		comp = int((h >> 18) & 0x3fff)
+		hdr = 4
+	case 3:
+		if len(block) < 5 {
+			return 0, 0, 0, false, .Corrupt_Literals
+		}
+		h := u64(b0) | u64(block[1]) << 8 | u64(block[2]) << 16 | u64(block[3]) << 24 | u64(block[4]) << 32
+		regen = int((h >> 4) & 0x3ffff)
+		comp = int((h >> 22) & 0x3ffff)
+		hdr = 5
+	}
+	return regen, comp, hdr, four_streams, .None
 }
 
 @(require_results)
@@ -400,36 +473,13 @@ decode_literals :: proc(
 		return buf[:regen], hdr + 1, .None
 	}
 
-	regen := 0
-	comp := 0
-	hdr := 0
-	four_streams := true
-	switch size_format {
-	case 0, 1:
-		if len(block) < 3 {
-			return nil, 0, .Corrupt_Literals
-		}
-		h := u32(b0) | u32(block[1]) << 8 | u32(block[2]) << 16
-		regen = int((h >> 4) & 0x3ff)
-		comp = int((h >> 14) & 0x3ff)
-		hdr = 3
-		four_streams = size_format == 1
-	case 2:
-		if len(block) < 4 {
-			return nil, 0, .Corrupt_Literals
-		}
-		h := u32(b0) | u32(block[1]) << 8 | u32(block[2]) << 16 | u32(block[3]) << 24
-		regen = int((h >> 4) & 0x3fff)
-		comp = int((h >> 18) & 0x3fff)
-		hdr = 4
-	case 3:
-		if len(block) < 5 {
-			return nil, 0, .Corrupt_Literals
-		}
-		h := u64(b0) | u64(block[1]) << 8 | u64(block[2]) << 16 | u64(block[3]) << 24 | u64(block[4]) << 32
-		regen = int((h >> 4) & 0x3ffff)
-		comp = int((h >> 22) & 0x3ffff)
-		hdr = 5
+	regen, comp, hdr, four_streams, perr := parse_compressed_literal_header(
+		block,
+		b0,
+		size_format,
+	)
+	if perr != .None {
+		return nil, 0, perr
 	}
 	if regen < 0 || regen > MAX_LITERAL_SIZE || u64(regen) > block_max {
 		return nil, 0, .Corrupt_Literals
@@ -529,9 +579,11 @@ execute_sequence :: proc(
 	match_len: u64,
 	rep: ^[3]u64,
 ) -> Error {
-	werr := out_write_literals(out, literals, lit_pos, lit_len)
-	if werr != .None {
-		return werr
+	if lit_len > 0 {
+		werr := out_write_literals(out, literals, lit_pos, lit_len)
+		if werr != .None {
+			return werr
+		}
 	}
 	offset: u64
 	if offset_value > 3 {
@@ -571,6 +623,66 @@ execute_sequence :: proc(
 	return out_copy_match(out, offset, match_len)
 }
 
+// decode_sequence_header parses the sequence count, modes and FSE tables.
+@(require_results)
+decode_sequence_header :: proc(
+	d: ^Decoder,
+	seq_src: []u8,
+) -> (num_sequences: int, pos: int, err: Error) {
+	if len(seq_src) < 1 {
+		return 0, 0, .Corrupt_Sequences
+	}
+	b0 := seq_src[0]
+	if b0 < 128 {
+		num_sequences = int(b0)
+		pos = 1
+	} else if b0 < 255 {
+		if len(seq_src) < 2 {
+			return 0, 0, .Corrupt_Sequences
+		}
+		num_sequences = (int(b0) - 128) << 8 | int(seq_src[1])
+		pos = 2
+	} else {
+		if len(seq_src) < 3 {
+			return 0, 0, .Corrupt_Sequences
+		}
+		num_sequences = int(seq_src[1]) + (int(seq_src[2]) << 8) + 0x7f00
+		pos = 3
+	}
+	if num_sequences == 0 {
+		if pos != len(seq_src) {
+			return 0, 0, .Corrupt_Sequences
+		}
+		return 0, pos, .None
+	}
+	if pos >= len(seq_src) {
+		return 0, 0, .Corrupt_Sequences
+	}
+	modes := seq_src[pos]
+	pos += 1
+	if (modes & 3) != 0 {
+		return 0, 0, .Corrupt_Sequences
+	}
+	ll_mode := int((modes >> 6) & 3)
+	of_mode := int((modes >> 4) & 3)
+	ml_mode := int((modes >> 2) & 3)
+	if terr := decode_sequence_table(d, .Literals_Length, ll_mode, seq_src, &pos, &d.ll, &d.ll_valid); terr != .None {
+		return 0, 0, terr
+	}
+	if terr := decode_sequence_table(d, .Offset, of_mode, seq_src, &pos, &d.of, &d.of_valid); terr != .None {
+		return 0, 0, terr
+	}
+	if terr := decode_sequence_table(d, .Match_Length, ml_mode, seq_src, &pos, &d.ml, &d.ml_valid); terr != .None {
+		return 0, 0, terr
+	}
+	return num_sequences, pos, .None
+}
+
+// decode_sequences decodes one block's sequence section.
+// #no_bounds_check safety: every seq_src read is preceded by an explicit length
+// guard; table states from fse_init_state/fse_build_table stay below each
+// table's 512-entry size (accuracy_log <= 9); ll/ml/of codes are checked
+// against ll_base/ml_base before indexing the parallel extra/base arrays.
 @(require_results)
 decode_sequences :: proc(
 	d: ^Decoder,
@@ -578,59 +690,15 @@ decode_sequences :: proc(
 	literals: []u8,
 	out: ^Output_Target,
 	rep: ^[3]u64,
-) -> Error {
-	if len(seq_src) < 1 {
-		return .Corrupt_Sequences
+) -> Error #no_bounds_check {
+	num_sequences, pos, herr := decode_sequence_header(d, seq_src)
+	if herr != .None {
+		return herr
 	}
-	b0 := seq_src[0]
-	num_sequences := 0
-	pos := 0
-	if b0 < 128 {
-		num_sequences = int(b0)
-		pos = 1
-	} else if b0 < 255 {
-		if len(seq_src) < 2 {
-			return .Corrupt_Sequences
-		}
-		num_sequences = (int(b0) - 128) << 8 | int(seq_src[1])
-		pos = 2
-	} else {
-		if len(seq_src) < 3 {
-			return .Corrupt_Sequences
-		}
-		num_sequences = int(seq_src[1]) + (int(seq_src[2]) << 8) + 0x7f00
-		pos = 3
-	}
-
 	if num_sequences == 0 {
-		if pos != len(seq_src) {
-			return .Corrupt_Sequences
-		}
 		lit_pos := 0
 		return out_write_literals(out, literals, &lit_pos, u64(len(literals)))
 	}
-	if pos >= len(seq_src) {
-		return .Corrupt_Sequences
-	}
-	modes := seq_src[pos]
-	pos += 1
-	if (modes & 3) != 0 {
-		return .Corrupt_Sequences
-	}
-
-	ll_mode := int((modes >> 6) & 3)
-	of_mode := int((modes >> 4) & 3)
-	ml_mode := int((modes >> 2) & 3)
-	if err := decode_sequence_table(d, .Literals_Length, ll_mode, seq_src, &pos, &d.ll, &d.ll_valid); err != .None {
-		return err
-	}
-	if err := decode_sequence_table(d, .Offset, of_mode, seq_src, &pos, &d.of, &d.of_valid); err != .None {
-		return err
-	}
-	if err := decode_sequence_table(d, .Match_Length, ml_mode, seq_src, &pos, &d.ml, &d.ml_valid); err != .None {
-		return err
-	}
-
 	if pos >= len(seq_src) {
 		return .Corrupt_Sequences
 	}
@@ -639,9 +707,10 @@ decode_sequences :: proc(
 	if !ok {
 		return .Corrupt_Sequences
 	}
-	ll_state := fse_init_state(&d.ll, &br)
-	of_state := fse_init_state(&d.of, &br)
-	ml_state := fse_init_state(&d.ml, &br)
+	bit_pos := br.bit_pos
+	ll_state := u16(bbr_read_fast(bitstream, &bit_pos, int(d.ll.accuracy_log)))
+	of_state := u16(bbr_read_fast(bitstream, &bit_pos, int(d.of.accuracy_log)))
+	ml_state := u16(bbr_read_fast(bitstream, &bit_pos, int(d.ml.accuracy_log)))
 
 	lit_pos := 0
 	for i in 0..<num_sequences {
@@ -655,21 +724,27 @@ decode_sequences :: proc(
 			return .Corrupt_Sequences
 		}
 
-		offset_value := (u64(1) << uint(of_code)) + bbr_read_bits(&br, of_code)
-		match_len := u64(ml_base[ml_code]) + bbr_read_bits(&br, int(ml_extra[ml_code]))
-		lit_len := u64(ll_base[ll_code]) + bbr_read_bits(&br, int(ll_extra[ll_code]))
+		offset_value := (u64(1) << uint(of_code)) +
+			bbr_read_fast(bitstream, &bit_pos, of_code)
+		match_len := u64(ml_base[ml_code]) +
+			bbr_read_fast(bitstream, &bit_pos, int(ml_extra[ml_code]))
+		lit_len := u64(ll_base[ll_code]) +
+			bbr_read_fast(bitstream, &bit_pos, int(ll_extra[ll_code]))
 
 		serr := execute_sequence(out, literals, &lit_pos, lit_len, offset_value, match_len, rep)
 		if serr != .None {
 			return serr
 		}
 		if i != num_sequences - 1 {
-			ll_state = ll_entry.baseline + u16(bbr_read_bits(&br, int(ll_entry.nb_bits)))
-			ml_state = ml_entry.baseline + u16(bbr_read_bits(&br, int(ml_entry.nb_bits)))
-			of_state = of_entry.baseline + u16(bbr_read_bits(&br, int(of_entry.nb_bits)))
+			ll_state = ll_entry.baseline +
+				u16(bbr_read_fast(bitstream, &bit_pos, int(ll_entry.nb_bits)))
+			ml_state = ml_entry.baseline +
+				u16(bbr_read_fast(bitstream, &bit_pos, int(ml_entry.nb_bits)))
+			of_state = of_entry.baseline +
+				u16(bbr_read_fast(bitstream, &bit_pos, int(of_entry.nb_bits)))
 		}
 	}
-	if br.bit_pos != 0 {
+	if bit_pos != 0 {
 		return .Corrupt_Sequences
 	}
 	if lit_pos > len(literals) {

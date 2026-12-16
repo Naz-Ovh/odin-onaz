@@ -4,10 +4,11 @@ HUF_MAX_BITS       :: 11
 HUF_MAX_SYMBOLS    :: 256
 HUF_MAX_TABLE_SIZE :: 1 << uint(HUF_MAX_BITS)
 
+// Each entry packs the decoded symbol in the low byte and its bit length in
+// the high byte, so one u16 load yields both fields.
 HUF_Table :: struct {
 	max_bits: u8,
-	symbols:  [HUF_MAX_TABLE_SIZE]u8,
-	num_bits: [HUF_MAX_TABLE_SIZE]u8,
+	entries:  [HUF_MAX_TABLE_SIZE]u16,
 }
 
 // huf_build_from_weights builds a canonical decoding table from transmitted weights.
@@ -99,8 +100,7 @@ huf_build_from_weights :: proc(out: ^HUF_Table, weights: []u8) -> Error {
 			return .Corrupt_Huffman
 		}
 		for j in code..<code + length {
-			out.symbols[j] = u8(i)
-			out.num_bits[j] = u8(b)
+			out.entries[j] = u16(i) | u16(b) << 8
 		}
 		rank_idx[b] += length
 	}
@@ -163,9 +163,35 @@ huf_read_table :: proc(out: ^HUF_Table, src: []u8) -> (consumed: int, err: Error
 	return 1 + header, .None
 }
 
-// huf_decode_stream decodes one backward Huffman bitstream into dst.
+// huf_decode_step decodes one symbol and advances state and bit_pos.
+// #no_bounds_check safety: caller keeps state masked below 1<<max_bits with
+// max_bits <= HUF_MAX_BITS, so entries[state] is inside the 2048-entry table.
 @(require_results)
-huf_decode_stream :: proc(table: ^HUF_Table, src: []u8, dst: []u8) -> Error {
+huf_decode_step :: #force_inline proc(
+	entries: ^[HUF_MAX_TABLE_SIZE]u16,
+	data: []u8,
+	bit_pos: ^int,
+	state: ^u32,
+	mask: u32,
+	max_bits: int,
+) -> (u8, bool) #no_bounds_check {
+	entry := entries[state^]
+	sym := u8(entry & 0xff)
+	nb := int(entry >> 8)
+	if nb <= 0 || nb > max_bits {
+		return 0, false
+	}
+	rest := u32(bbr_read_fast(data, bit_pos, nb))
+	state^ = ((state^ << uint(nb)) + rest) & mask
+	return sym, true
+}
+
+// huf_decode_stream decodes one backward Huffman bitstream into dst.
+// #no_bounds_check safety: state is always masked below 1<<max_bits with
+// max_bits <= HUF_MAX_BITS, so table.entries[state] stays within the table;
+// dst[i] is covered by the range loop; bbr_read_fast proves its load bounds.
+@(require_results)
+huf_decode_stream :: proc(table: ^HUF_Table, src: []u8, dst: []u8) -> Error #no_bounds_check {
 	max_bits := int(table.max_bits)
 	if max_bits <= 0 || max_bits > HUF_MAX_BITS {
 		return .Corrupt_Huffman
@@ -175,18 +201,91 @@ huf_decode_stream :: proc(table: ^HUF_Table, src: []u8, dst: []u8) -> Error {
 		return .Corrupt_Huffman
 	}
 	mask := (u32(1) << uint(max_bits)) - 1
-	state := u32(bbr_read_bits(&br, max_bits))
+	bit_pos := br.bit_pos
+	state := u32(bbr_read_fast(src, &bit_pos, max_bits))
 	for i in 0..<len(dst) {
-		sym := table.symbols[state]
-		nb := int(table.num_bits[state])
-		if nb <= 0 || nb > max_bits {
+		sym, step_ok := huf_decode_step(&table.entries, src, &bit_pos, &state, mask, max_bits)
+		if !step_ok {
 			return .Corrupt_Huffman
 		}
 		dst[i] = sym
-		rest := u32(bbr_read_bits(&br, nb))
-		state = ((state << uint(nb)) + rest) & mask
 	}
-	if br.bit_pos != -max_bits {
+	if bit_pos != -max_bits {
+		return .Corrupt_Huffman
+	}
+	return .None
+}
+
+// huf_decode_four_fast decodes four equal-ish streams in lockstep for ILP.
+// #no_bounds_check safety: every dst index is bounded by its loop range and
+// every table lookup goes through huf_decode_step's masked-state invariant.
+@(require_results)
+huf_decode_four_fast :: proc(
+	table: ^HUF_Table,
+	s0, s1, s2, s3: []u8,
+	d0, d1, d2, d3: []u8,
+) -> Error #no_bounds_check {
+	max_bits := int(table.max_bits)
+	if max_bits <= 0 || max_bits > HUF_MAX_BITS {
+		return .Corrupt_Huffman
+	}
+	br0, ok0 := bbr_init(s0)
+	br1, ok1 := bbr_init(s1)
+	br2, ok2 := bbr_init(s2)
+	br3, ok3 := bbr_init(s3)
+	if !ok0 || !ok1 || !ok2 || !ok3 {
+		return .Corrupt_Huffman
+	}
+	mask := (u32(1) << uint(max_bits)) - 1
+	p0, p1, p2, p3 := br0.bit_pos, br1.bit_pos, br2.bit_pos, br3.bit_pos
+	st0 := u32(bbr_read_fast(s0, &p0, max_bits))
+	st1 := u32(bbr_read_fast(s1, &p1, max_bits))
+	st2 := u32(bbr_read_fast(s2, &p2, max_bits))
+	st3 := u32(bbr_read_fast(s3, &p3, max_bits))
+	entries := &table.entries
+	m := min(min(len(d0), len(d1)), min(len(d2), len(d3)))
+	for i in 0..<m {
+		v0, k0 := huf_decode_step(entries, s0, &p0, &st0, mask, max_bits)
+		v1, k1 := huf_decode_step(entries, s1, &p1, &st1, mask, max_bits)
+		v2, k2 := huf_decode_step(entries, s2, &p2, &st2, mask, max_bits)
+		v3, k3 := huf_decode_step(entries, s3, &p3, &st3, mask, max_bits)
+		if !k0 || !k1 || !k2 || !k3 {
+			return .Corrupt_Huffman
+		}
+		d0[i] = v0
+		d1[i] = v1
+		d2[i] = v2
+		d3[i] = v3
+	}
+	for i in m..<len(d0) {
+		v, k := huf_decode_step(entries, s0, &p0, &st0, mask, max_bits)
+		if !k {
+			return .Corrupt_Huffman
+		}
+		d0[i] = v
+	}
+	for i in m..<len(d1) {
+		v, k := huf_decode_step(entries, s1, &p1, &st1, mask, max_bits)
+		if !k {
+			return .Corrupt_Huffman
+		}
+		d1[i] = v
+	}
+	for i in m..<len(d2) {
+		v, k := huf_decode_step(entries, s2, &p2, &st2, mask, max_bits)
+		if !k {
+			return .Corrupt_Huffman
+		}
+		d2[i] = v
+	}
+	for i in m..<len(d3) {
+		v, k := huf_decode_step(entries, s3, &p3, &st3, mask, max_bits)
+		if !k {
+			return .Corrupt_Huffman
+		}
+		d3[i] = v
+	}
+	if p0 != -max_bits || p1 != -max_bits || p2 != -max_bits || p3 != -max_bits {
 		return .Corrupt_Huffman
 	}
 	return .None
@@ -223,11 +322,29 @@ huf_decode_section :: proc(table: ^HUF_Table, src: []u8, dst: []u8, four_streams
 		if size < 0 || size > len(src) - pos {
 			return .Corrupt_Huffman
 		}
-		err := huf_decode_stream(table, src[pos:pos + size], dst[offsets[i]:offsets[i] + lengths[i]])
+		pos += size
+	}
+	slices: [4][]u8
+	out_slices: [4][]u8
+	pos = 6
+	for i in 0..<4 {
+		size := csizes[i]
+		slices[i] = src[pos:pos + size]
+		out_slices[i] = dst[offsets[i]:offsets[i] + lengths[i]]
+		pos += size
+	}
+	if lengths[0] > 0 && lengths[1] > 0 && lengths[2] > 0 && lengths[3] > 0 {
+		return huf_decode_four_fast(
+			table,
+			slices[0], slices[1], slices[2], slices[3],
+			out_slices[0], out_slices[1], out_slices[2], out_slices[3],
+		)
+	}
+	for i in 0..<4 {
+		err := huf_decode_stream(table, slices[i], out_slices[i])
 		if err != .None {
 			return err
 		}
-		pos += size
 	}
 	return .None
 }
