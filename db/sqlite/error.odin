@@ -17,4 +17,8 @@ Error :: enum {
 	Not_Found,
 	Invalid_Argument,
 	Out_Of_Memory,
+	Syntax_Error,
+	Unexpected_Token,
+	Unterminated_Literal,
+	Nesting_Too_Deep,
 }

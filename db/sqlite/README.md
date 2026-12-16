@@ -1,9 +1,10 @@
-# onaz:db/sqlite — pure-Odin SQLite reader foundation
+# onaz:db/sqlite — pure-Odin SQLite foundation
 
-Phase 1 of the pure-Odin SQLite port. This is the sans-I/O storage stack:
-VFS boundary, SQLite 3 file-format codecs, fixed-capacity read pager, and a
-read-only B-tree cursor for table and index pages. Writing, the SQL engine and
-transactions are later phases.
+Phases 1 and 2 of the pure-Odin SQLite port. Phase 1 is the sans-I/O storage
+stack: VFS boundary, SQLite 3 file-format codecs, fixed-capacity read pager,
+and a read-only B-tree cursor for table and index pages. Phase 2 adds the
+zero-allocation SQL tokenizer, flat index-addressed AST and recursive-descent
+parser. Writing, the query planner/VDBE and execution are later phases.
 
 ## Architecture
 
@@ -36,6 +37,18 @@ VFS union { ^Memory_VFS, ^File_VFS }
   `reader_open_file`, `reader_close`, `reader_header`,
   `reader_table_cursor`), plus the high-tier `read_schema` and
   `schema_entries_destroy`. The high tier calls only public low-tier procs.
+- `sql_lexer.odin` / `sql_keywords.odin`: zero-allocation SQLite tokenizer.
+  Tokens borrow slices of the input SQL; handles comments, quoted identifiers,
+  strings, blobs, numbers, parameters, operators and all SQLite keywords.
+- `sql_ast.odin`: flat AST using `Expr_Id` / `Stmt_Id` handles into
+  `AST`'s contiguous dynamic pools, with `ast_init`, `ast_reset` and
+  `ast_destroy`. Stores SELECT/DML/DDL/transaction PRAGMA/EXPLAIN statements.
+- `sql_parser.odin`, `sql_parser_expr.odin`,
+  `sql_parser_expr_primary.odin`, `sql_parser_stmt.odin`,
+  `sql_parser_dml.odin`, `sql_parser_ddl.odin`,
+  `sql_parser_ddl_objects.odin`: `parse_sql` with semicolon-separated
+  statements, Pratt expression precedence, `MAX_PARSE_DEPTH` = 128 and
+  `Parse_Error` positions.
 
 ## Current scope and contracts
 
@@ -57,6 +70,13 @@ VFS union { ^Memory_VFS, ^File_VFS }
   `.Overflow_Cycle`, truncated chains return a corruption error.
 - Library code never uses `context.temp_allocator`; all allocations take an
   explicit allocator and are paired with destroy procs.
+- Phase 2 parser handles semicolon-separated SELECT (WITH, joins, grouping,
+  ordering, LIMIT/OFFSET, compounds), INSERT (OR conflict, VALUES, SELECT,
+  ON CONFLICT, RETURNING), UPDATE, DELETE, CREATE TABLE/INDEX/VIEW, DROP,
+  transactions, PRAGMA and EXPLAIN. Triggers and DDL beyond that list remain
+  for a later phase. The returned statement id slice borrows `AST` and stays
+  valid until the next parse, `ast_reset` or `ast_destroy`. A parse error
+  clears the AST and returns `Parse_Error` with no allocations left behind.
 
 ## Verification
 
@@ -65,5 +85,7 @@ VFS union { ^Memory_VFS, ^File_VFS }
 | Unit tests | pass 2026-12-17 | not run | not run | varint, header, serial types, record decode |
 | Live interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | tables, index, multi-level B-tree, >12 KiB overflow, page sizes 1024/4096/65536, all serial types, `read_schema` |
 | Corrupt/fuzz robustness | pass 2026-12-17 | not run | not run | targeted corrupt files, 64 byte mutations, 32 random buffers, zero panics |
+| Phase 2 SQL parser tests | pass 2026-12-17 | not run | not run | tokenizer, all expressions/statements, precedence, depth guard, 4000 deterministic malformed/mutated/truncated fuzz inputs, zero panics/leaks |
+| Live schema DDL parse: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | parses every `sqlite_schema` CREATE TABLE/INDEX/VIEW SQL via Phase 1 `read_schema`, incl. CTE/compound view and `sqlite_sequence` |
 | Target check `odin check` | pass 2026-12-17 | not run | not run | vet flags + `-warnings-as-errors` |
 | Cross-target `odin check` | n/a | pass (type-check) 2026-12-17 | pass (type-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |
