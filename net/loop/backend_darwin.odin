@@ -12,6 +12,7 @@ FD :: struct {
 	fd:           posix.FD,
 	read, write:  bool,
 	nopush:       bool,
+	unix:         bool,
 }
 
 @(private = "package")

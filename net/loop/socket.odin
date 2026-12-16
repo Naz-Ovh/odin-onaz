@@ -120,7 +120,7 @@ socket_ext :: proc(l: ^Loop, s: Socket) -> rawptr {
 }
 
 @(private = "package", require_results)
-adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind) -> (Socket, Error) {
+adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind, is_local := false) -> (Socket, Error) {
 	if l.free_head == 0 && l.used == l.capacity {
 		backend_close(fd)
 		return 0, .Capacity
@@ -134,7 +134,7 @@ adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind) -> (Socket, Error) {
 	}
 	p := slot(l, i)
 	l.free_head = p.next
-	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, local = kind == .Paired}
+	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, local = kind == .Paired || is_local}
 	s := Socket(u64(p.gen) << 32 | u64(i))
 	if ctx.ext_size > 0 {
 		mem.zero(socket_ext(l, s), ctx.ext_size)

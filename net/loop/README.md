@@ -58,6 +58,13 @@ creation, the example announces the change and uses `echo_pair` and
   with a resolved IPv4 or IPv6 `net.Endpoint`. Setup errors return directly.
   Completion checks SO_ERROR before `on_open` or `on_connect_error`.
   Accepted connections inherit TCP_NODELAY from the listener.
+  `listen_unix` and `connect_unix` take a filesystem `AF_UNIX` `SOCK_STREAM`
+  path. Empty paths, embedded NUL bytes and paths that do not fit in
+  `sockaddr_un.sun_path` with a NUL terminator return `.Invalid`. Callers
+  unlink a stale socket file before listening and after closing, as with
+  POSIX Unix sockets. Unix sockets skip TCP options and use the local write
+  path; on Windows and unsupported platforms these calls return
+  `.Unsupported`.
 - `socket_pair` creates two connected AF_UNIX stream sockets on the same
   loop. Both get asynchronous `on_open` callbacks and use the same epoll
   dispatch, receive buffer, bounded queue, deadlines and close handling.
@@ -152,7 +159,8 @@ long callbacks are caught up, preserving the remainder. Cross-thread wakeups
 post a nil-overlapped packet with `PostQueuedCompletionStatus`, coalesced
 under a mutex. Destruction closes every socket, then drains the port until
 no poll request is in flight before freeing the groups, AFD handles, port and
-the `WSAStartup` reference.
+the `WSAStartup` reference. Windows has no Unix socket backend here:
+`listen_unix` and `connect_unix` return `.Unsupported`.
 
 Sockets are `WSASocketW` with `WSA_FLAG_OVERLAPPED`, set nonblocking with
 `ioctlsocket` `FIONBIO` and `TCP_NODELAY`. Listeners always take
@@ -206,7 +214,9 @@ Sockets are nonblocking via `fcntl` `F_SETFL` `O_NONBLOCK` with
 `EAGAIN` (Darwin has no `accept4`), and every accepted descriptor gets the
 same nonblocking, close-on-exec, `SO_NOSIGPIPE` and `TCP_NODELAY` options.
 `connect` uses a nonblocking connect with `EINPROGRESS` treated as pending
-completion, and `shutdown` sends `SHUT_WR`. `socket_pair` uses
+completion, and `shutdown` sends `SHUT_WR`. `backend_unix` binds or connects
+filesystem `AF_UNIX` stream paths; listeners marked Unix skip `TCP_NODELAY`
+both on setup and on accepted descriptors. `socket_pair` uses
 `socketpair(AF_UNIX, SOCK_STREAM)` on the loop.
 
 Darwin has no `MSG_MORE`. A nonfinal cork flush sets `TCP_NOPUSH` on the
@@ -225,7 +235,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
 | events.odin | Listen, connect, callbacks and deadline sweep |
 | write.odin | Bounded queue, cork, draining and shutdown |
-| backend_linux.odin | epoll, eventfd, timerfd and nonblocking TCP |
+| backend_linux.odin | epoll, eventfd, timerfd, nonblocking TCP and AF_UNIX |
 | backend_windows.odin | IOCP port, AFD_POLL groups, rearm/cancel, `GetQueuedCompletionStatusEx` wait and 4 s sweep |
 | backend_windows_socket.odin | Winsock TCP sockets, accept/recv/send/shutdown and the TCP loopback pair |
 | ffi_windows.odin | `NtCancelIoFileEx` binding, `Afd_Info` layout and boundary helpers |
@@ -234,7 +244,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | ffi_darwin.odin | Darwin socket option constants and integer setsockopt helper |
 | unsupported.odin | Shared unsupported operations for platforms without a backend |
 | echo.odin, example/main.odin | Echo helpers and a local example |
-| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin | Lifecycle, wakeup and TCP integration tests (Linux, Windows and macOS) |
+| loop_test.odin, wakeup_linux_test.odin, integration_linux_test.odin, unix_linux_test.odin, integration_windows_test.odin, integration_darwin_test.odin | Lifecycle, wakeup, Unix socket and TCP integration tests (Linux, Windows and macOS) |
 | ../../tools/bench_loop/main.odin | Throughput and idle memory benchmark |
 
 ## Verification
@@ -243,7 +253,8 @@ Run `odin test net/loop -collection:onaz=. -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=
 Linux tests exercise 1000 clients in a loop, bounded partial writes, FIN in
 both directions, callback closure of self and peer, stale events, refusal,
 capacity, a real timerfd tick, simulated coalesced minute ticks and cross-thread
-defer and wakeup. The 1000-client test needs at least 2007 available descriptors.
+defer and wakeup. Unix socket tests cover listen, accept, echo, multiple
+clients, invalid and too-long paths, and close cleanup. The 1000-client test needs at least 2007 available descriptors.
 There are also tests for broken-pipe signal handling and failed shutdown cleanup.
 The lazy-queue test fills a queue to its cap, drains it byte-exactly, checks
 that the next sweep frees the allocation, then fills and drains again.

@@ -92,6 +92,42 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 }
 
 @(private = "package", require_results)
+backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
+	addr: posix.sockaddr_un
+	if !valid_unix_path(path, len(addr.sun_path)) {
+		return {}, .Invalid
+	}
+	sock := posix.socket(.UNIX, .STREAM, .IP)
+	if sock < 0 {
+		e := posix.errno()
+		if e == .EPERM || e == .EACCES {
+			return {}, .Permission_Denied
+		}
+		return {}, .System
+	}
+	defer if err != .None {
+		posix.close(sock)
+	}
+	configure_socket(sock) or_return
+	addr.sun_len = c.uchar(size_of(posix.sockaddr_un))
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	addr_len := posix.socklen_t(size_of(posix.sockaddr_un))
+	if listening {
+		if posix.bind(sock, cast(^posix.sockaddr)&addr, addr_len) != .OK ||
+		   posix.listen(sock, 4096) != .OK {
+			return {}, .System
+		}
+	} else if posix.connect(sock, cast(^posix.sockaddr)&addr, addr_len) != .OK {
+		e := posix.errno()
+		if e != .EINPROGRESS && e != .EINTR && e != .EWOULDBLOCK {
+			return {}, .System
+		}
+	}
+	return FD{fd = sock, unix = true}, .None
+}
+
+@(private = "package", require_results)
 backend_pair :: proc() -> (pair: [2]FD, err: Error) {
 	raw: [2]posix.FD
 	if posix.socketpair(.UNIX, .STREAM, .IP, &raw) != .OK {
@@ -104,7 +140,7 @@ backend_pair :: proc() -> (pair: [2]FD, err: Error) {
 	for fd in raw {
 		configure_socket(fd) or_return
 	}
-	return [2]FD{{fd = raw[0]}, {fd = raw[1]}}, .None
+	return [2]FD{{fd = raw[0], unix = true}, {fd = raw[1], unix = true}}, .None
 }
 
 @(private = "package", require_results)
@@ -144,11 +180,13 @@ backend_accept :: proc(fd: FD) -> (FD, bool, Error) {
 				posix.close(client)
 				return {}, false, e
 			}
-			if e := setsockopt_int(client, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1); e != .None {
-				posix.close(client)
-				return {}, false, e
+			if !fd.unix {
+				if e := setsockopt_int(client, posix.IPPROTO_TCP, c.int(posix.TCP_NODELAY), 1); e != .None {
+					posix.close(client)
+					return {}, false, e
+				}
 			}
-			return FD{fd = client}, true, .None
+			return FD{fd = client, unix = fd.unix}, true, .None
 		}
 		#partial switch posix.errno() {
 		case .EINTR, .ECONNABORTED, .EPROTO:

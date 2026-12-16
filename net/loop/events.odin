@@ -68,6 +68,19 @@ connect :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint) -> (Socket, Error) {
 	return start(l, ctx, ep, false, false)
 }
 
+// listen_unix opens a nonblocking filesystem AF_UNIX stream listener at path.
+// Callers unlink a stale socket file before listening and after closing.
+@(require_results)
+listen_unix :: proc(l: ^Loop, ctx: ^Context, path: string) -> (Socket, Error) {
+	return start_unix(l, ctx, path, true)
+}
+
+// connect_unix starts a nonblocking filesystem AF_UNIX stream connection to path.
+@(require_results)
+connect_unix :: proc(l: ^Loop, ctx: ^Context, path: string) -> (Socket, Error) {
+	return start_unix(l, ctx, path, false)
+}
+
 @(private, require_results)
 start :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, listening, reuse: bool) -> (s: Socket, err: Error) {
 	if !valid_context(l, ctx) || ep.port < 0 || ep.port > 65535 ||
@@ -80,6 +93,33 @@ start :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, listening, reuse: bool)
 		kind = .Listener
 	}
 	return adopt(l, ctx, fd, kind)
+}
+
+@(private, require_results)
+start_unix :: proc(l: ^Loop, ctx: ^Context, path: string, listening: bool) -> (s: Socket, err: Error) {
+	if !valid_context(l, ctx) {
+		return 0, .Invalid
+	}
+	fd := backend_unix(path, listening) or_return
+	kind := Kind.Connecting
+	if listening {
+		kind = .Listener
+	}
+	return adopt(l, ctx, fd, kind, true)
+}
+
+// valid_unix_path rejects empty, embedded-NUL and over-capacity filesystem paths.
+@(private = "package", require_results)
+valid_unix_path :: proc(path: string, capacity: int) -> bool {
+	if len(path) == 0 || len(path) >= capacity {
+		return false
+	}
+	for i in 0 ..< len(path) {
+		if path[i] == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // local_port reads the assigned local port, including after listen on port zero.
@@ -100,7 +140,7 @@ accept_ready :: proc(l: ^Loop, listener: ^Slot) -> Error {
 			break
 		}
 		ctx := listener.ctx
-		s := adopt(l, ctx, fd, .Open) or_return
+		s := adopt(l, ctx, fd, .Open, listener.local) or_return
 		if ctx.on_open != nil {
 			ctx.on_open(l, s)
 		}

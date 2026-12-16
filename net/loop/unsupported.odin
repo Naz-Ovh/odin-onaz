@@ -42,6 +42,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (FD, Error) {
 }
 
 @(private = "package", require_results)
+backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
+	_ = path
+	_ = listening
+	return {}, .Unsupported
+}
+
+@(private = "package", require_results)
 backend_port :: proc(fd: FD) -> (int, Error) {
 	return 0, .Unsupported
 }

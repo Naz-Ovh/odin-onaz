@@ -199,6 +199,37 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 }
 
 @(private = "package", require_results)
+backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
+	addr: linux.Sock_Addr_Un
+	if !valid_unix_path(path, len(addr.sun_path)) {
+		return 0, .Invalid
+	}
+	sock, e := linux.socket(.UNIX, .STREAM, {.NONBLOCK, .CLOEXEC}, .UNSPECIFIED)
+	if e == .EPERM || e == .EACCES {
+		return 0, .Permission_Denied
+	}
+	if e != .NONE {
+		return 0, .System
+	}
+	defer if err != .None {
+		backend_close(sock)
+	}
+	addr.sun_family = .UNIX
+	copy(addr.sun_path[:], path)
+	if listening {
+		if linux.bind(sock, &addr) != .NONE || linux.listen(sock, 4096) != .NONE {
+			return 0, .System
+		}
+	} else {
+		result := linux.connect(sock, &addr)
+		if result != .NONE && result != .EINPROGRESS && result != .EINTR {
+			return 0, .System
+		}
+	}
+	return sock, .None
+}
+
+@(private = "package", require_results)
 backend_pair :: proc() -> (pair: [2]FD, err: Error) {
 	// socketpair takes the descriptor flags in the same word as SOCK_STREAM.
 	kind := int(linux.Socket_Type.STREAM) |

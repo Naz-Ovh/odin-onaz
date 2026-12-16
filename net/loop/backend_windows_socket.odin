@@ -73,6 +73,13 @@ backend_tcp :: proc(ep: net.Endpoint, listening, reuse: bool) -> (fd: FD, err: E
 }
 
 @(require_results)
+backend_unix :: proc(path: string, listening: bool) -> (fd: FD, err: Error) {
+	_ = path
+	_ = listening
+	return {}, .Unsupported
+}
+
+@(require_results)
 backend_port :: proc(fd: FD) -> (int, Error) {
 	addr: Win_Address
 	n: i32 = size_of(addr)
