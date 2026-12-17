@@ -9,7 +9,7 @@
 // selection; the lookups that walk it (get_in_chain, and get /
 // get_plural which resolve internally for one-off callers) never
 // re-parse a locale tag.
-package i18n
+package onaz_i18n
 
 // MAX_FALLBACK_CHAIN bounds a Lang_Chain. Real tags have at most a
 // handful of subtags; 16 leaves generous room for whole catalogs.

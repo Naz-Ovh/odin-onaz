@@ -7,7 +7,7 @@ texts, language metadata, locale tags, CLDR plural forms and
 `{name}` placeholders against them. No language, key or text is
 built in, and no particular locale is assumed to exist.
 
-    import i18n `onaz:i18n`
+    import i18n `onaz:i18n` // package name onaz_i18n
 
     // blob holds every code, native name and text packed together;
     // the span tables slice it. text_offsets/lens are language-major

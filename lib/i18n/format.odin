@@ -10,7 +10,7 @@
 // returned with ok = false; callers that need the full text
 // retry with a larger buffer. Placeholder names are
 // [A-Za-z0-9_]+; anything else inside braces stays literal.
-package i18n
+package onaz_i18n
 
 // Placeholder is one named substitution value for format_into.
 Placeholder :: struct {

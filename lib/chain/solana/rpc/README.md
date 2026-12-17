@@ -8,7 +8,8 @@ and this package only sends serialized transaction bytes. Transports are the
 generic tagged union from `net/jsonrpc` (HTTP, WebSocket, offline mock table
 or custom callback), so there are no vtables or global state.
 
-Import it as `import "onaz:chain/solana/rpc"` with `-collection:onaz=.`.
+Import it as `import rpc "onaz:chain/solana/rpc"` with `-collection:onaz=lib`
+(package name `sol_rpc`).
 Cluster constants `MAINNET_BETA_URL`, `DEVNET_URL` and `TESTNET_URL` are
 provided; any custom URL can be passed to `http_transport_init` or
 `ws_transport_init`.

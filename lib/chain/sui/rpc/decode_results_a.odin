@@ -1,4 +1,4 @@
-package rpc
+package sui_rpc
 
 import "base:runtime"
 import json "core:encoding/json"

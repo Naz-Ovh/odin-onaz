@@ -1,6 +1,6 @@
 // Fallback chains: pt-BR -> pt -> en resolved once at language
 // selection, get walking the chain, and degenerate catalogs.
-package i18n
+package onaz_i18n
 
 import "core:testing"
 

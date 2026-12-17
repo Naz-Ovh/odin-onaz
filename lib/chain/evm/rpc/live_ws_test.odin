@@ -1,4 +1,4 @@
-package rpc
+package evm_rpc
 
 import "core:testing"
 import "core:time"

@@ -6,7 +6,7 @@
 // lookup is bounded by the caller's tables and returns "" (or the
 // configured default language) for anything out of range, short or
 // overflowing. All lookups are allocation-free slices of the blob.
-package i18n
+package onaz_i18n
 
 import "core:os"
 

@@ -1,4 +1,4 @@
-package rpc
+package evm_rpc
 
 import types "onaz:chain/evm/types"
 import "onaz:net/jsonrpc"

@@ -1,4 +1,4 @@
-package rpc
+package sol_rpc
 
 import "core:strings"
 import "core:testing"

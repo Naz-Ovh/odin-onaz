@@ -1,6 +1,6 @@
 // {name} placeholder formatting: substitution, escapes,
 // missing names, malformed braces and buffer limits.
-package i18n
+package onaz_i18n
 
 import "core:testing"
 

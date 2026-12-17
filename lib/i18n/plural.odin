@@ -10,7 +10,7 @@
 // integer rule; an unknown code follows the CLDR root rule
 // (other for everything). Signs are ignored: the magnitude
 // decides, as in ICU. Allocation-free.
-package i18n
+package onaz_i18n
 
 // Plural_Category is a CLDR plural category. Other is first so a
 // zero Plural_Category is the universal fallback form, matching

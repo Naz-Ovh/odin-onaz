@@ -1,4 +1,4 @@
-package rpc
+package sui_rpc
 
 import sui "onaz:chain/sui/core"
 

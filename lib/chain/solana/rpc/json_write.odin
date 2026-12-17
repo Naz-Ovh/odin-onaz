@@ -1,4 +1,4 @@
-package rpc
+package sol_rpc
 
 import "core:encoding/base64"
 import "core:strings"

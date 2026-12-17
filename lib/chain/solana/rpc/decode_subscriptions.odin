@@ -1,4 +1,4 @@
-package rpc
+package sol_rpc
 
 import json "core:encoding/json"
 

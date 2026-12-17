@@ -1,7 +1,7 @@
 // Miniature non-FDM catalog: two invented languages ('aa', 'bb')
 // and two keys, packed in the same blob+span layout the generator
 // emits for real catalogs. Nothing here depends on any app's texts.
-package i18n
+package onaz_i18n
 
 import "core:testing"
 

@@ -9,7 +9,8 @@ or a custom callback (WASM fetch or an EIP-1193 bridge). The WebSocket
 transport also provides `eth_subscribe` pub/sub with a bounded notification
 queue and no hidden threads: the caller drives every read.
 
-Import it as `import "onaz:chain/evm/rpc"` with `-collection:onaz=.`.
+Import it as `import rpc "onaz:chain/evm/rpc"` with `-collection:onaz=lib`
+(package name `evm_rpc`).
 
 ## Example
 

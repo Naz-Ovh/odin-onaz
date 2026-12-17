@@ -8,7 +8,8 @@ execution of signed BCS transactions, gas coin selection, a one-call
 shapes follow the Sui JSON-RPC OpenRPC specification and `@mysten/sui`'s
 `SuiClient`.
 
-Import it as `import rpc "onaz:chain/sui/rpc"` with `-collection:onaz=.`.
+Import it as `import rpc "onaz:chain/sui/rpc"` with `-collection:onaz=lib`
+(package name `sui_rpc`).
 Transports are a tagged union with no vtables and no global state: HTTP for a
 live node, an offline mock table, or a custom callback. It never logs or
 formats secrets; the local keypair copy inside `pay_sui_and_execute` is wiped

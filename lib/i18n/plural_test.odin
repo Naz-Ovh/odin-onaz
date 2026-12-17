@@ -2,7 +2,7 @@
 // 22,101 per language), code-form handling, and get_plural over
 // the optional plural tables. Expectations are the CLDR 48
 // cardinal integer rules (supplemental/plurals.xml).
-package i18n
+package onaz_i18n
 
 import "core:strings"
 import "core:testing"

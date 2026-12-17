@@ -1,4 +1,4 @@
-package rpc
+package sui_rpc
 
 import "core:strings"
 import "core:testing"
