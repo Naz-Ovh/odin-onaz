@@ -2,6 +2,7 @@ package ono
 
 import "core:encoding/json"
 import "core:strconv"
+import pb "onaz:encoding/protobuf"
 import "onaz:net/http/parse"
 
 @(private)
@@ -261,6 +262,20 @@ bind_json :: proc(c: ^Ctx($S), $T: typeid) -> (T, Res) {
 	uerr := json.unmarshal(c.body, &value, json.DEFAULT_SPECIFICATION, c.arena)
 	if uerr != nil {
 		return value, Http_Error{status = 400, message = "invalid json"}
+	}
+	return value, nil
+}
+
+// bind_proto unmarshals the request body into T as protobuf3 using the request arena.
+// An empty body is valid and yields a zero-initialized T.
+bind_proto :: proc(c: ^Ctx($S), $T: typeid) -> (T, Res) {
+	value: T
+	if c == nil {
+		return value, Http_Error{status = 400, message = "invalid protobuf"}
+	}
+	uerr := pb.unmarshal(c.body, &value, c.arena)
+	if uerr != .None {
+		return value, Http_Error{status = 400, message = "invalid protobuf"}
 	}
 	return value, nil
 }

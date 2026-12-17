@@ -3,7 +3,10 @@ package ono
 import "core:encoding/json"
 import "core:strconv"
 import "core:strings"
+import pb "onaz:encoding/protobuf"
 import server "onaz:net/http/server"
+
+PROTO_CONTENT_TYPE :: "application/x-protobuf"
 
 @(private)
 eq_ci_ascii :: proc(a, b: string) -> bool {
@@ -155,6 +158,23 @@ json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
 
 json_raw :: proc(status: u16, raw: string) -> Res {
 	return Body{status = status, content_type = "application/json", data = transmute([]u8)raw}
+}
+
+// proto marshals value as a protobuf3 message into the request arena.
+proto :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
+	if c == nil {
+		return Http_Error{status = 500, message = "protobuf encode error"}
+	}
+	data, perr := pb.marshal(value, c.arena)
+	if perr != .None {
+		return Http_Error{status = 500, message = "protobuf encode error"}
+	}
+	return Body{status = status, content_type = PROTO_CONTENT_TYPE, data = data}
+}
+
+// proto_raw returns pre-encoded protobuf wire bytes without copying.
+proto_raw :: proc(status: u16, raw: []u8) -> Res {
+	return Body{status = status, content_type = PROTO_CONTENT_TYPE, data = raw}
 }
 
 text :: proc(status: u16, s: string) -> Res {

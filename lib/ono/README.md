@@ -142,10 +142,15 @@ context pointer.
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
-  `redirect`, `err`, `streamed`.
+  `redirect`, `err`, `streamed`, `proto`, `proto_raw`.
 - Fallible extractors return `(value, Res)`: `param`, `param_i64`,
-  `param_u64`, `query_req`, `query_i64`, `bind_json`, plus
-  `guard(ok, status, msg)`. Use them with `or_return`.
+  `param_u64`, `query_req`, `query_i64`, `bind_json`, `bind_proto`,
+  plus `guard(ok, status, msg)`. Use them with `or_return`.
+- Protobuf: `proto(c, status, value)` marshals a `pb`-tagged Odin value
+  with `onaz:encoding/protobuf` and sets
+  `Content-Type: application/x-protobuf`. `proto_raw(status, raw)` returns
+  pre-encoded wire bytes zero-copy. `bind_proto(c, T)` decodes the request
+  body into `T`; a zero-byte body is accepted as a proto3 all-default message.
 - Optional getters: `query`, `query_or`, `req_header`, `cookie`,
   `body`, `path`, `method`. Unescaped query values are zero-allocation views.
 - Headers and cookies: `header` (sets/replaces), `set_cookie`.
@@ -163,6 +168,21 @@ stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 	_, _ = ono.write_str(c, "stream")
 	_ = ono.end(c)
 	return ono.streamed()
+}
+
+Proto_Req :: struct {
+	name: string `pb:"1"`,
+}
+
+proto_echo :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	req := ono.bind_proto(c, Proto_Req) or_return
+	return ono.proto(c, 200, req)
+}
+
+proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	_ = c
+	wire := []u8{0x08, 0x01}
+	return ono.proto_raw(200, wire)
 }
 ```
 
@@ -185,12 +205,13 @@ stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
 | `router.odin` | Flat segment trie, static/param/wildcard precedence, 404/405 Allow, zero-alloc match. |
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
-| `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON binding. |
+| `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena and pending pool, server callback bridge, start/stop/listen. |
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
+| `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 
