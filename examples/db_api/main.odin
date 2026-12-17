@@ -8,6 +8,7 @@ import "core:strconv"
 import "core:sync"
 import "core:thread"
 import "core:time"
+import loop "onaz:net/loop"
 import server "onaz:net/http/server"
 
 CLI_Options :: struct {
@@ -25,27 +26,30 @@ CLI_Options :: struct {
 }
 
 Server_Worker :: struct {
-	srv:   server.Server,
-	opts:  server.Server_Options,
-	ep:    net.Endpoint,
-	ready: int,
-	err:   string,
-	lerr:  bool,
+	srv:      server.Server,
+	opts:     server.Server_Options,
+	ep:       net.Endpoint,
+	ready:    int,
+	loop_err: loop.Error,
+	lerr:     bool,
 }
 
 Server_Group :: struct {
-	port:    int,
-	router:  server.Router,
-	workers: []Server_Worker,
-	threads: []^thread.Thread,
+	port:     int,
+	router:   server.Router,
+	workers:  []Server_Worker,
+	threads:  []^thread.Thread,
+	last_err: loop.Error,
 }
 
 @(private)
 server_worker_main :: proc(data: rawptr) {
 	w := (^Server_Worker)(data)
-	if w.lerr = server.server_init(&w.srv, w.opts, context.allocator) != .None; !w.lerr {
-		w.lerr = server.server_listen(&w.srv, w.ep, len(w.err) == 0 && w.opts.reuse_port) != .None
+	w.loop_err = server.server_init(&w.srv, w.opts, context.allocator)
+	if w.loop_err == .None {
+		w.loop_err = server.server_listen(&w.srv, w.ep, w.opts.reuse_port)
 	}
+	w.lerr = w.loop_err != .None
 	sync.atomic_store(&w.ready, 1)
 	if !w.lerr {
 		_ = server.server_run(&w.srv)
@@ -87,7 +91,9 @@ start_api_server :: proc(sg: ^Server_Group, app: ^App_State, port, loops_n: int,
 			time.sleep(time.Millisecond)
 		}
 		if sg.workers[i].lerr {
+			err := sg.workers[i].loop_err
 			stop_api_server(sg, allocator)
+			sg.last_err = err
 			return false
 		}
 	}
@@ -231,7 +237,7 @@ main :: proc() {
 	port := 0 if (opts.stress && opts.port == 8080) else opts.port
 	sg: Server_Group
 	if !start_api_server(&sg, &app, port, opts.loops, context.allocator) {
-		fmt.eprintln("failed to start http server")
+		fmt.eprintfln("failed to start http server on 127.0.0.1:%d (%v) -- port may be in use; try --port 8081", port, sg.last_err)
 		os.exit(1)
 	}
 	defer stop_api_server(&sg, context.allocator)
@@ -254,7 +260,7 @@ main :: proc() {
 		fmt.printfln("  %-8s enabled=%-5v mode=%s", s.slug, s.enabled, s.mode)
 	}
 	fmt.printfln("compat check: %s", compat_json)
-	fmt.println("try: curl http://127.0.0.1:8080/api/compat")
+	fmt.printfln("try: curl http://127.0.0.1:%d/api/compat", sg.port)
 	for {
 		time.sleep(time.Second)
 	}
