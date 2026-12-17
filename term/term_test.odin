@@ -1,6 +1,8 @@
 // Recorded-stream tests for term parser, cell screen and diff renderer.
 package term
 
+import "core:fmt"
+import "core:os"
 import "core:testing"
 
 @(private)
@@ -493,7 +495,7 @@ test_parser_truncated_and_fuzz :: proc(t: ^testing.T) {
 		return x
 	}
 	specials := []u8{0x1b, '[', ']', 'O', ';', ':', '<', '>', '~', 'M', 'm', 'u', '2', '0', '1', 0x07, '\\'}
-	for _ in 0 ..< 4000 {
+	for _ in 0 ..< 100_000 {
 		length := int(next_rand(&seed) % 28)
 		buf: [32]u8
 		for i in 0 ..< length {
@@ -518,4 +520,105 @@ test_parser_truncated_and_fuzz :: proc(t: ^testing.T) {
 			chunk = chunk[n:]
 		}
 	}
+}
+
+@(private)
+find_fuzz_corpus_dir :: proc() -> (string, bool) {
+	for cand in ([2]string{"term/testdata/fuzz", "testdata/fuzz"}) {
+		fi, err := os.stat(cand, context.allocator)
+		if err == nil {
+			ok := fi.type == .Directory
+			os.file_info_delete(fi, context.allocator)
+			if ok {
+				return cand, true
+			}
+		}
+	}
+	return "", false
+}
+
+@(private)
+fuzz_feed_whole :: proc(t: ^testing.T, data: []u8) {
+	p: Parser
+	parser_init(&p)
+	rest := data
+	guard := 0
+	for len(rest) > 0 && guard < len(data) * 4 + 64 {
+		guard += 1
+		_, n, ok := parser_next(&p, rest)
+		if n < 0 || n > len(rest) {
+			testing.expectf(t, false, "invalid consumed %d for chunk %d", n, len(rest))
+			return
+		}
+		if ok && n == 0 {
+			testing.expectf(t, false, "ok event consumed zero bytes")
+			return
+		}
+		if n == 0 {
+			return
+		}
+		rest = rest[n:]
+	}
+}
+
+@(private)
+fuzz_feed_bytes :: proc(t: ^testing.T, data: []u8) {
+	p: Parser
+	parser_init(&p)
+	for _, i in data {
+		chunk := data[i:i + 1]
+		guard := 0
+		for len(chunk) > 0 && guard < 4 {
+			guard += 1
+			_, n, ok := parser_next(&p, chunk)
+			if n < 0 || n > len(chunk) {
+				testing.expectf(t, false, "invalid byte consumed %d", n)
+				return
+			}
+			if ok && n == 0 {
+				testing.expectf(t, false, "ok event consumed zero bytes on byte %d", i)
+				return
+			}
+			if n == 0 {
+				break
+			}
+			chunk = chunk[n:]
+		}
+	}
+}
+
+@(test)
+test_parser_fuzz_corpus :: proc(t: ^testing.T) {
+	dir, found := find_fuzz_corpus_dir()
+	if !found {
+		testing.expect(t, false, "fuzz corpus directory not found")
+		return
+	}
+	infos, derr := os.read_all_directory_by_path(dir, context.allocator)
+	if derr != nil {
+		testing.expectf(t, false, "read fuzz dir: %v", derr)
+		return
+	}
+	defer os.file_info_slice_delete(infos, context.allocator)
+	seen := 0
+	total := 0
+	for fi in infos {
+		if fi.type != .Regular {
+			continue
+		}
+		path := fmt.aprintf("%s/%s", dir, fi.name)
+		data, rerr := os.read_entire_file(path, context.allocator)
+		delete(path)
+		if rerr != nil {
+			testing.expectf(t, false, "read seed %s: %v", fi.name, rerr)
+			continue
+		}
+		seen += 1
+		total += len(data)
+		fuzz_feed_whole(t, data)
+		fuzz_feed_bytes(t, data)
+		delete(data)
+	}
+	testing.expectf(t, seen >= 20 && seen <= 30, "unexpected fuzz corpus count %d", seen)
+	testing.expectf(t, total < 32 * 1024, "fuzz corpus too large: %d bytes", total)
 }
