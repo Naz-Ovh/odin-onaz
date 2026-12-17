@@ -280,7 +280,7 @@ packages:
       import "onaz:term"
       
       s: term.Screen
-      if err := term.screen_init(&s, 80, 24); err != .None { return }
+      if err := term.screen_init(&s, 80, 24); err != nil { return }
       defer term.screen_destroy(&s)
       out: [4096]u8
       n, rerr := term.render_diff(&s, out[:])
@@ -375,9 +375,9 @@ packages:
       import "onaz:bittorrent/bencode"
       
       v, err := bencode.decode(data)
-      if err == .None { defer bencode.value_destroy(v) }
+      if err == nil { defer bencode.value_destroy(v) }
       meta, merr := bencode.parse_torrent(torrent_bytes)
-      if merr == .None { defer bencode.metainfo_destroy(&meta) }
+      if merr == nil { defer bencode.metainfo_destroy(&meta) }
   - import: "onaz:bittorrent/tracker"
     name: "tracker"
     path: "lib/bittorrent/tracker"
@@ -419,7 +419,7 @@ packages:
       import "onaz:bittorrent/tracker"
       
       m, err := tracker.tracker_manager_init(tiers, 1)
-      if err != .None { return }
+      if err != nil { return }
       defer tracker.tracker_manager_shutdown(&m)
       action := tracker.tracker_manager_next_action(&m, now_secs)
       _ = action
@@ -651,7 +651,7 @@ packages:
       import "onaz:download/thumbnail"
       
       url, err := thumbnail.derive_thumbnail_url(page_url)
-      if err == .None {
+      if err == nil {
           defer delete(url)
           serr := thumbnail.fetch_and_store(cache_dir, download_id, url)
           _ = serr
@@ -698,7 +698,7 @@ packages:
       
       b := batch.Batch{address = "http://site/img*.jpg", range = batch.Numbers{from = 1, to = 10, width = 3}}
       list, err := batch.items(b, context.allocator)
-      if err == .None { defer batch.destroy_items(list, context.allocator) }
+      if err == nil { defer batch.destroy_items(list, context.allocator) }
   - import: "onaz:task"
     name: "task"
     path: "lib/task"
@@ -762,7 +762,7 @@ packages:
           wake = my_wake_proc, wake_ctx = &state,
       }
       pool, err := task.pool_make(config)
-      if err == .None {
+      if err == nil {
           defer task.destroy(pool)
           id, serr := task.submit(pool, my_job, &ctx)
           _ = task.pump(pool)
@@ -809,7 +809,7 @@ packages:
       import "onaz:text/unicode_norm"
       
       normalized, err := unicode_norm.nfc(input, context.allocator)
-      if err == .None {
+      if err == nil {
           defer delete(normalized)
       }
       _ = normalized
@@ -901,10 +901,10 @@ packages:
       import "onaz:js"
       
       eng, err := js.engine_create(js.config_default())
-      if err != .None { return }
+      if err != nil { return }
       defer js.engine_destroy(eng)
       out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
-      if eerr == .None { defer delete(out) }
+      if eerr == nil { defer delete(out) }
   - import: "onaz:log"
     name: "applog"
     path: "lib/log"

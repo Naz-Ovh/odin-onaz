@@ -53,7 +53,7 @@ import io "onaz:net/loop"
 
 serve :: proc() -> (err: io.Error) {
   l: io.Loop
-  if e := io.loop_init(&l); e != .None {
+  if e := io.loop_init(&l); e != nil {
     return e
   }
   defer io.loop_destroy(&l)
@@ -72,9 +72,9 @@ serve :: proc() -> (err: io.Error) {
 
 // c is a db.Conn opened through one of the four drivers.
 err := db.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
-if err == .None {
+if err == nil {
   rows, qerr := db.query_all(c, "SELECT id FROM t")
-  if qerr == .None {
+  if qerr == nil {
     defer db.rows_destroy(rows)
   }
 }
@@ -88,7 +88,7 @@ if err == .None {
 
 tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
 defer yaml.tree_destroy(&tree)
-if err.code != .None {
+if err.code != nil {
   // err.line, err.col, err.offset, err.code, err.msg
 }
 text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)

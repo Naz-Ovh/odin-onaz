@@ -34,19 +34,19 @@ blocks:
         main :: proc() {
           // Tier 1: load a compose-style pack.yml file.
           lc, lerr := pack.load_yaml_file("pack.yml")
-          if lerr != .None {
+          if lerr != nil {
             return
           }
           defer pack.loaded_config_destroy(&lc)
 
           lrep, lerr2 := pack.run_linux(&lc.config)
-          if lerr2 != .None {
+          if lerr2 != nil {
             return
           }
           defer pack.run_report_destroy(&lrep)
 
           wrep, werr := pack.run_windows(&lc.config)
-          if werr != .None {
+          if werr != nil {
             return
           }
           defer pack.run_report_destroy(&wrep)

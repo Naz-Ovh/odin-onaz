@@ -86,8 +86,8 @@ main :: proc() {
   c := canvas.canvas_make(pixels[:], 8, 8, 8)
   dirty: [4]canvas.Rect
   d: canvas.Damage
-  assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
-  assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+  assert(canvas.damage_init(&d, dirty[:], 8, 8) == nil)
+  assert(canvas.damage_add(&d, {2, 2, 4, 4}) == nil)
   for r in canvas.damage_rects(&d) {
     canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
   }
@@ -244,14 +244,14 @@ _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
 Pair explicit allocations with cleanup (odin)
   DO:
   tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
-if err.code != .None {
+if err.code != nil {
   return
 }
 defer yaml.tree_destroy(&tree)
 
   DON'T:
   tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
-if err.code != .None {
+if err.code != nil {
   return
 }
 // Leaving the tree undestroyed leaks its flat node array.
@@ -342,8 +342,8 @@ main :: proc() {
   c := canvas.canvas_make(pixels[:], 8, 8, 8)
   dirty: [4]canvas.Rect
   d: canvas.Damage
-  assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
-  assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+  assert(canvas.damage_init(&d, dirty[:], 8, 8) == nil)
+  assert(canvas.damage_add(&d, {2, 2, 4, 4}) == nil)
   for r in canvas.damage_rects(&d) {
     canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
   }
@@ -680,7 +680,7 @@ import io "onaz:net/loop"
 
 serve :: proc() -> (err: io.Error) {
   l: io.Loop
-  if e := io.loop_init(&l); e != .None {
+  if e := io.loop_init(&l); e != nil {
     return e
   }
   defer io.loop_destroy(&l)
@@ -779,10 +779,10 @@ load_items :: proc(c: db.Conn, allocator := context.allocator) -> ([]Item_Row, d
     opts,
     allocator,
   )
-  if err != .None {
+  if err != nil {
     return nil, err
   }
-  return rows, .None
+  return rows, nil
 }
 
 // Free with db.free_owned_structs(Item_Row, rows, allocator) when done.
@@ -850,13 +850,13 @@ Parse returns a Tree that borrows the source; scalar views from key_text, val_te
 import yaml "onaz:encoding/yaml"
 
 tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
-if err.code != .None {
+if err.code != nil {
   return
 }
 defer yaml.tree_destroy(&tree)
 
 edited, eerr := yaml.edit_scalar(src, "server.port", "443", allocator)
-if eerr.code == .None {
+if eerr.code == nil {
   // edited is owned by allocator; only the target scalar bytes changed.
   defer delete(edited, allocator)
 }
@@ -934,7 +934,7 @@ import "onaz:crypto/vault"
 
 // secret is [32]u8; password is borrowed.
 encoded, err := vault.keystore_encrypt(secret, password)
-if err != .None {
+if err != nil {
   return err
 }
 defer delete(encoded)
@@ -1019,19 +1019,19 @@ import "onaz:pack"
 main :: proc() {
   // Tier 1: load a compose-style pack.yml file.
   lc, lerr := pack.load_yaml_file("pack.yml")
-  if lerr != .None {
+  if lerr != nil {
     return
   }
   defer pack.loaded_config_destroy(&lc)
 
   lrep, lerr2 := pack.run_linux(&lc.config)
-  if lerr2 != .None {
+  if lerr2 != nil {
     return
   }
   defer pack.run_report_destroy(&lrep)
 
   wrep, werr := pack.run_windows(&lc.config)
-  if werr != .None {
+  if werr != nil {
     return
   }
   defer pack.run_report_destroy(&wrep)
@@ -1606,8 +1606,8 @@ main :: proc() {
     c := canvas.canvas_make(pixels[:], 8, 8, 8)
     dirty: [4]canvas.Rect
     d: canvas.Damage
-    assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
-    assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+    assert(canvas.damage_init(&d, dirty[:], 8, 8) == nil)
+    assert(canvas.damage_add(&d, {2, 2, 4, 4}) == nil)
     for r in canvas.damage_rects(&d) {
         canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
     }
@@ -1636,7 +1636,7 @@ Depends: onaz:gfx/canvas
 import gfx_image "onaz:gfx/image"
 
 thumb, derr := gfx_image.decode_thumbnail(jpeg_bytes, 96, 64, .Cover)
-if derr == .None {
+if derr == nil {
     defer gfx_image.image_free(&thumb)
 }
 
@@ -1918,7 +1918,7 @@ import "onaz:net/dial"
 sock, err := dial.dial_host("example.com", 443, dial.Dial_Options{
     overall_timeout = 5 * time.Second,
 })
-if err == .None {
+if err == nil {
     defer net.close(sock)
 }
 
@@ -1945,7 +1945,7 @@ Platforms: linux, windows, darwin
 import "onaz:net/dns"
 
 addrs, err := dns.resolve("example.com", context.allocator)
-if err == .None {
+if err == nil {
     defer delete(addrs)
 }
 
@@ -1974,7 +1974,7 @@ Depends: onaz:crypto/tls12, onaz:net/dial, onaz:net/http/parse
 import "onaz:net/http"
 
 body, err := http.post_json("https://example.test/api", "{\"ping\":true}")
-if err == .None {
+if err == nil {
     defer delete(body)
 }
 
@@ -2061,11 +2061,11 @@ Depends: onaz:net/http, onaz:net/http/parse, onaz:net/ws/codec
 import "onaz:net/ws"
 
 conn, err := ws.connect("wss://example.test/socket")
-if err != .None { return }
+if err != nil { return }
 defer ws.conn_destroy(&conn)
-if err = ws.send_text(&conn, "hello"); err == .None {
+if err = ws.send_text(&conn, "hello"); err == nil {
     msg, rerr := ws.recv(&conn)
-    if rerr == .None { defer delete(msg.data) }
+    if rerr == nil { defer delete(msg.data) }
 }
 
 
@@ -2090,7 +2090,7 @@ Platforms: linux, windows, darwin
 import wc "onaz:net/ws/codec"
 
 c: wc.Codec
-if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != .None { return }
+if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != nil { return }
 defer wc.codec_destroy(&c)
 frame: [256]u8
 n, ferr := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
@@ -2127,7 +2127,7 @@ l: loop.Loop
 if err := loop.loop_init(&l); err != nil { return }
 defer loop.destroy(&l)
 srv, serr := wss.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080})
-if serr != .None { return }
+if serr != nil { return }
 defer wss.server_destroy(srv)
 
 
@@ -2157,7 +2157,7 @@ import "onaz:net/jsonrpc"
 c := jsonrpc.client_init(transport)
 defer jsonrpc.client_destroy(&c)
 raw, err := jsonrpc.call(&c, "eth_chainId", "[]")
-if err == .None { defer delete(raw) }
+if err == nil { defer delete(raw) }
 
 
 ### ssh
@@ -2245,7 +2245,7 @@ Depends: onaz:net/http
 import "onaz:net/portmap"
 
 gws, err := portmap.discover_gateways()
-if err == .None {
+if err == nil {
     _ = gws
     // open a UDP or UPnP client, then map_both and track renewal
 }
@@ -2282,9 +2282,9 @@ import "onaz:db"
 
 // c is a db.Conn opened through one of the four drivers.
 err := db.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
-if err == .None {
+if err == nil {
     rows, qerr := db.query_all(c, "SELECT id FROM t")
-    if qerr == .None {
+    if qerr == nil {
         defer db.rows_destroy(rows)
     }
 }
@@ -2315,9 +2315,9 @@ Platforms: linux, windows, darwin
 import sqlite "onaz:db/sqlite"
 
 db: sqlite.DB
-if err := sqlite.db_open_memory_rw(&db); err != .None { return }
+if err := sqlite.db_open_memory_rw(&db); err != nil { return }
 defer sqlite.db_close(&db)
-if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != nil { return }
 _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
 
 
@@ -2347,10 +2347,10 @@ Depends: onaz:crypto/tls, onaz:net/loop
 import pg "onaz:db/postgres"
 
 c: pg.Conn
-if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != .None { return }
+if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != nil { return }
 defer pg.close(&c)
 rows, err := pg.query_all(&c, "SELECT 1")
-if err == .None { defer pg.result_destroy(&rows) }
+if err == nil { defer pg.result_destroy(&rows) }
 
 
 ### mysql
@@ -2379,9 +2379,9 @@ Depends: onaz:compress/zstd, onaz:crypto/tls, onaz:net/loop
 import mysql "onaz:db/mysql"
 
 conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{user = "root"})
-if err != .None { return }
+if err != nil { return }
 defer mysql.close(conn)
-if err = mysql.exec(conn, "SELECT 1"); err != .None { return }
+if err = mysql.exec(conn, "SELECT 1"); err != nil { return }
 
 
 ### turso
@@ -2409,9 +2409,9 @@ Platforms: linux, windows, darwin
 import turso "onaz:db/turso"
 
 c, err := turso.open_file("app.db")
-if err != .None { return }
+if err != nil { return }
 defer turso.close(c)
-if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != .None { return }
+if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != nil { return }
 
 
 ## Cryptography
@@ -2443,7 +2443,7 @@ import tls "onaz:crypto/tls"
 
 client: tls.Client
 cfg := tls.Client_Config{server_name = "example.com"}
-if err := tls.client_init(&client, cfg); err != .None { return }
+if err := tls.client_init(&client, cfg); err != nil { return }
 defer tls.client_reset(&client)
 send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
 n, err := tls.client_start_handshake(&client, send_buf[:])
@@ -2506,10 +2506,10 @@ Platforms: linux, windows, darwin
 import secp "onaz:crypto/secp256k1"
 
 ctx, err := secp.context_create(true)
-if err != .None { return }
+if err != nil { return }
 defer secp.context_destroy(&ctx)
 seckey, gerr := secp.secret_key_generate(&ctx)
-if gerr == .None {
+if gerr == nil {
     // derive public key, sign or verify hashes
     _ = seckey
 }
@@ -2539,9 +2539,9 @@ import "core:mem"
 import "onaz:crypto/bip39"
 
 mnemonic, err := bip39.generate(.W12, context.allocator)
-if err != .None { return }
+if err != nil { return }
 seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
-if seed_err == .None {
+if seed_err == nil {
     defer mem.zero_explicit(&seed, size_of(seed))
 }
 
@@ -2708,7 +2708,7 @@ import "onaz:crypto/vault"
 
 // Use KEYSTORE_DEFAULT for actual keys; erase secret and plaintext after use.
 encoded, err := vault.keystore_encrypt(secret, password)
-if err == .None {
+if err == nil {
     defer delete(encoded)
 }
 
@@ -2744,7 +2744,7 @@ import yaml "onaz:encoding/yaml"
 
 tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
 defer yaml.tree_destroy(&tree)
-if err.code != .None {
+if err.code != nil {
     // err.line, err.col, err.offset, err.code, err.msg
 }
 text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
@@ -2778,7 +2778,7 @@ Depends: onaz:encoding/codec
 import toml "onaz:encoding/toml"
 
 doc, status := toml.parse(cfg_src, toml.Options{}, allocator)
-if status != .None { return }
+if status != nil { return }
 defer toml.document_destroy(&doc)
 root := toml.document_root(&doc)
 mirrors := toml.table_get(root, "mirrors")
@@ -2840,7 +2840,7 @@ Depends: onaz:encoding/codec
 import pb "onaz:encoding/protobuf"
 
 e: pb.Encoder
-if err := pb.encoder_init(&e); err != pb.Error.None { return }
+if err := pb.encoder_init(&e); err != nil { return }
 defer pb.encoder_destroy(&e)
 _ = pb.put_tag(&e, 1, .Varint)
 _ = pb.put_varint(&e, 42)
@@ -2873,7 +2873,7 @@ Platforms: linux, windows, darwin
 import "onaz:encoding/rlp"
 
 e: rlp.Encoder
-if err := rlp.encoder_init(&e, 128); err != .None { return }
+if err := rlp.encoder_init(&e, 128); err != nil { return }
 defer rlp.encoder_destroy(&e)
 mark := rlp.list_begin(&e)
 _ = rlp.encode_string(&e, "cat")
@@ -2881,7 +2881,7 @@ _ = rlp.encode_string(&e, "dog")
 rlp.list_end(&e, mark)
 d := rlp.decoder_init(rlp.encoder_bytes(&e))
 child, err := rlp.decode_list(&d)
-if err == .None {
+if err == nil {
     cat, _ := rlp.decode_string(&child)
     _ = cat
 }
@@ -2911,7 +2911,7 @@ import "onaz:encoding/base58"
 encoded := base58.encode(transmute([]u8)string("hello world"))
 defer delete(encoded)
 decoded, err := base58.decode(encoded)
-if err == .None { defer delete(decoded) }
+if err == nil { defer delete(decoded) }
 
 
 ### bcs
@@ -2950,7 +2950,7 @@ data, err := bcs.marshal(v)
 defer delete(data)
 var got: Value
 uerr := bcs.unmarshal(data, &got)
-if uerr == .None { defer delete(got.memo) }
+if uerr == nil { defer delete(got.memo) }
 
 
 ### zstd
@@ -2978,12 +2978,12 @@ Platforms: linux, windows, darwin
 import "onaz:compress/zstd"
 
 data, err := zstd.decompress(compressed, context.allocator)
-if err != zstd.Error.None {
+if err != nil {
     // handle error
 }
 defer delete(data, context.allocator)
 packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
-if cerr == zstd.Error.None { defer delete(packed) }
+if cerr == nil { defer delete(packed) }
 
 
 ## Blockchain and Wallets
@@ -3092,7 +3092,7 @@ import abi "onaz:chain/evm/abi"
 
 selector := abi.function_selector("transfer(address,uint256)")
 typ, err := abi.parse_type("uint256")
-if err == .None {
+if err == nil {
     // build values and encode_call / decode_call
     _ = typ
 }
@@ -3125,7 +3125,7 @@ import "onaz:chain/evm/eip712"
 import types "onaz:chain/evm/types"
 
 td, err := eip712.parse_typed_data_json(payload)
-if err == .None {
+if err == nil {
     defer eip712.typed_data_destroy(&td)
     hash, herr := eip712.typed_data_signing_hash(td)
     _ = hash; _ = herr
@@ -3159,7 +3159,7 @@ Depends: onaz:chain/evm/eip712, onaz:chain/evm/tx, onaz:chain/evm/types, onaz:cr
 import signer "onaz:chain/evm/signer"
 
 hd, err := signer.from_mnemonic(phrase, "")
-if err == .None {
+if err == nil {
     s: signer.Signer = hd
     defer signer.signer_destroy(&s)
     signature, sign_err := signer.signer_sign_message(&s, message)
@@ -3193,7 +3193,7 @@ Depends: onaz:chain/evm/abi, onaz:chain/evm/client, onaz:chain/evm/rpc, onaz:cha
 import ens "onaz:chain/evm/ens"
 
 addr, err := ens.resolve_address(&c, "vitalik.eth")
-if err == .None {
+if err == nil {
     // use resolved EVM address
 }
 node, nerr := ens.namehash("vitalik.eth")
@@ -3228,7 +3228,7 @@ import rpc "onaz:chain/evm/rpc"
 c := rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com"))
 defer rpc.client_destroy(&c)
 cid, err := rpc.chain_id(&c)
-if err == .None {
+if err == nil {
     // use chain id
     _ = cid
 }
@@ -3558,13 +3558,13 @@ Depends: onaz:chain/evm/eip712, onaz:chain/evm/signer, onaz:chain/evm/tx, onaz:c
 import wallet "onaz:chain/wallet"
 
 w, phrase, create_err := wallet.wallet_create("password", .W12, context.allocator)
-if create_err != .None { return }
+if create_err != nil { return }
 defer wallet.wallet_destroy(&w)
 handle, add_err := wallet.account_add(&w, .Evm, 0, "main")
-if add_err == .None {
+if add_err == nil {
     address, _ := wallet.account_address(&w, handle)
     sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string("hello"))
-    if sign_err == .None {
+    if sign_err == nil {
         wallet.message_signature_destroy(&sig)
     }
     _ = wallet.wallet_save(&w, "wallet.owal")
@@ -3776,7 +3776,7 @@ Platforms: linux, windows, darwin
 import "onaz:term"
 
 s: term.Screen
-if err := term.screen_init(&s, 80, 24); err != .None { return }
+if err := term.screen_init(&s, 80, 24); err != nil { return }
 defer term.screen_destroy(&s)
 out: [4096]u8
 n, rerr := term.render_diff(&s, out[:])
@@ -3843,9 +3843,9 @@ Platforms: linux, windows, darwin
 import "onaz:bittorrent/bencode"
 
 v, err := bencode.decode(data)
-if err == .None { defer bencode.value_destroy(v) }
+if err == nil { defer bencode.value_destroy(v) }
 meta, merr := bencode.parse_torrent(torrent_bytes)
-if merr == .None { defer bencode.metainfo_destroy(&meta) }
+if merr == nil { defer bencode.metainfo_destroy(&meta) }
 
 
 ### tracker
@@ -3874,7 +3874,7 @@ Depends: onaz:bittorrent/bencode, onaz:net/http
 import "onaz:bittorrent/tracker"
 
 m, err := tracker.tracker_manager_init(tiers, 1)
-if err != .None { return }
+if err != nil { return }
 defer tracker.tracker_manager_shutdown(&m)
 action := tracker.tracker_manager_next_action(&m, now_secs)
 _ = action
@@ -4052,7 +4052,7 @@ Depends: onaz:gfx/image, onaz:net/http
 import "onaz:download/thumbnail"
 
 url, err := thumbnail.derive_thumbnail_url(page_url)
-if err == .None {
+if err == nil {
     defer delete(url)
     serr := thumbnail.fetch_and_store(cache_dir, download_id, url)
     _ = serr
@@ -4084,7 +4084,7 @@ import "onaz:download/batch"
 
 b := batch.Batch{address = "http://site/img*.jpg", range = batch.Numbers{from = 1, to = 10, width = 3}}
 list, err := batch.items(b, context.allocator)
-if err == .None { defer batch.destroy_items(list, context.allocator) }
+if err == nil { defer batch.destroy_items(list, context.allocator) }
 
 
 ### task
@@ -4121,7 +4121,7 @@ config := task.Config{
     wake = my_wake_proc, wake_ctx = &state,
 }
 pool, err := task.pool_make(config)
-if err == .None {
+if err == nil {
     defer task.destroy(pool)
     id, serr := task.submit(pool, my_job, &ctx)
     _ = task.pump(pool)
@@ -4153,7 +4153,7 @@ Platforms: linux, windows, darwin
 import "onaz:text/unicode_norm"
 
 normalized, err := unicode_norm.nfc(input, context.allocator)
-if err == .None {
+if err == nil {
     defer delete(normalized)
 }
 _ = normalized
@@ -4213,10 +4213,10 @@ Platforms: linux, windows, darwin
 import "onaz:js"
 
 eng, err := js.engine_create(js.config_default())
-if err != .None { return }
+if err != nil { return }
 defer js.engine_destroy(eng)
 out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
-if eerr == .None { defer delete(out) }
+if eerr == nil { defer delete(out) }
 
 
 ### applog

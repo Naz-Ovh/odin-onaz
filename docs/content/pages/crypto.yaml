@@ -41,7 +41,7 @@ blocks:
 
         // secret is [32]u8; password is borrowed.
         encoded, err := vault.keystore_encrypt(secret, password)
-        if err != .None {
+        if err != nil {
           return err
         }
         defer delete(encoded)

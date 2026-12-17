@@ -143,7 +143,7 @@ packages:
       
       selector := abi.function_selector("transfer(address,uint256)")
       typ, err := abi.parse_type("uint256")
-      if err == .None {
+      if err == nil {
           // build values and encode_call / decode_call
           _ = typ
       }
@@ -187,7 +187,7 @@ packages:
       import types "onaz:chain/evm/types"
       
       td, err := eip712.parse_typed_data_json(payload)
-      if err == .None {
+      if err == nil {
           defer eip712.typed_data_destroy(&td)
           hash, herr := eip712.typed_data_signing_hash(td)
           _ = hash; _ = herr
@@ -234,7 +234,7 @@ packages:
       import signer "onaz:chain/evm/signer"
       
       hd, err := signer.from_mnemonic(phrase, "")
-      if err == .None {
+      if err == nil {
           s: signer.Signer = hd
           defer signer.signer_destroy(&s)
           signature, sign_err := signer.signer_sign_message(&s, message)
@@ -279,7 +279,7 @@ packages:
       import ens "onaz:chain/evm/ens"
       
       addr, err := ens.resolve_address(&c, "vitalik.eth")
-      if err == .None {
+      if err == nil {
           // use resolved EVM address
       }
       node, nerr := ens.namehash("vitalik.eth")
@@ -327,7 +327,7 @@ packages:
       c := rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com"))
       defer rpc.client_destroy(&c)
       cid, err := rpc.chain_id(&c)
-      if err == .None {
+      if err == nil {
           // use chain id
           _ = cid
       }
@@ -770,13 +770,13 @@ packages:
       import wallet "onaz:chain/wallet"
       
       w, phrase, create_err := wallet.wallet_create("password", .W12, context.allocator)
-      if create_err != .None { return }
+      if create_err != nil { return }
       defer wallet.wallet_destroy(&w)
       handle, add_err := wallet.account_add(&w, .Evm, 0, "main")
-      if add_err == .None {
+      if add_err == nil {
           address, _ := wallet.account_address(&w, handle)
           sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string("hello"))
-          if sign_err == .None {
+          if sign_err == nil {
               wallet.message_signature_destroy(&sig)
           }
           _ = wallet.wallet_save(&w, "wallet.owal")

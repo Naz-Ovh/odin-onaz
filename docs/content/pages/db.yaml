@@ -64,10 +64,10 @@ blocks:
             opts,
             allocator,
           )
-          if err != .None {
+          if err != nil {
             return nil, err
           }
-          return rows, .None
+          return rows, nil
         }
 
         // Free with db.free_owned_structs(Item_Row, rows, allocator) when done.

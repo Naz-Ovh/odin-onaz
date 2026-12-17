@@ -54,7 +54,7 @@ blocks:
 
         serve :: proc() -> (err: io.Error) {
           l: io.Loop
-          if e := io.loop_init(&l); e != .None {
+          if e := io.loop_init(&l); e != nil {
             return e
           }
           defer io.loop_destroy(&l)

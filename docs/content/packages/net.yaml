@@ -72,7 +72,7 @@ packages:
       sock, err := dial.dial_host("example.com", 443, dial.Dial_Options{
           overall_timeout = 5 * time.Second,
       })
-      if err == .None {
+      if err == nil {
           defer net.close(sock)
       }
   - import: "onaz:net/dns"
@@ -111,7 +111,7 @@ packages:
       import "onaz:net/dns"
       
       addrs, err := dns.resolve("example.com", context.allocator)
-      if err == .None {
+      if err == nil {
           defer delete(addrs)
       }
   - import: "onaz:net/http"
@@ -150,7 +150,7 @@ packages:
       import "onaz:net/http"
       
       body, err := http.post_json("https://example.test/api", "{\"ping\":true}")
-      if err == .None {
+      if err == nil {
           defer delete(body)
       }
   - import: "onaz:net/http/parse"
@@ -269,11 +269,11 @@ packages:
       import "onaz:net/ws"
       
       conn, err := ws.connect("wss://example.test/socket")
-      if err != .None { return }
+      if err != nil { return }
       defer ws.conn_destroy(&conn)
-      if err = ws.send_text(&conn, "hello"); err == .None {
+      if err = ws.send_text(&conn, "hello"); err == nil {
           msg, rerr := ws.recv(&conn)
-          if rerr == .None { defer delete(msg.data) }
+          if rerr == nil { defer delete(msg.data) }
       }
   - import: "onaz:net/ws/codec"
     name: "ws_codec"
@@ -308,7 +308,7 @@ packages:
       import wc "onaz:net/ws/codec"
       
       c: wc.Codec
-      if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != .None { return }
+      if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != nil { return }
       defer wc.codec_destroy(&c)
       frame: [256]u8
       n, ferr := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
@@ -357,7 +357,7 @@ packages:
       if err := loop.loop_init(&l); err != nil { return }
       defer loop.destroy(&l)
       srv, serr := wss.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080})
-      if serr != .None { return }
+      if serr != nil { return }
       defer wss.server_destroy(srv)
   - import: "onaz:net/jsonrpc"
     name: "jsonrpc"
@@ -397,7 +397,7 @@ packages:
       c := jsonrpc.client_init(transport)
       defer jsonrpc.client_destroy(&c)
       raw, err := jsonrpc.call(&c, "eth_chainId", "[]")
-      if err == .None { defer delete(raw) }
+      if err == nil { defer delete(raw) }
   - import: "onaz:net/ssh"
     name: "ssh"
     path: "lib/net/ssh"
@@ -525,7 +525,7 @@ packages:
       import "onaz:net/portmap"
       
       gws, err := portmap.discover_gateways()
-      if err == .None {
+      if err == nil {
           _ = gws
           // open a UDP or UPnP client, then map_both and track renewal
       }

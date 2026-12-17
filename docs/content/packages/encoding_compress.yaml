@@ -45,7 +45,7 @@ packages:
       
       tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
       defer yaml.tree_destroy(&tree)
-      if err.code != .None {
+      if err.code != nil {
           // err.line, err.col, err.offset, err.code, err.msg
       }
       text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
@@ -93,7 +93,7 @@ packages:
       import toml "onaz:encoding/toml"
       
       doc, status := toml.parse(cfg_src, toml.Options{}, allocator)
-      if status != .None { return }
+      if status != nil { return }
       defer toml.document_destroy(&doc)
       root := toml.document_root(&doc)
       mirrors := toml.table_get(root, "mirrors")
@@ -183,7 +183,7 @@ packages:
       import pb "onaz:encoding/protobuf"
       
       e: pb.Encoder
-      if err := pb.encoder_init(&e); err != pb.Error.None { return }
+      if err := pb.encoder_init(&e); err != nil { return }
       defer pb.encoder_destroy(&e)
       _ = pb.put_tag(&e, 1, .Varint)
       _ = pb.put_varint(&e, 42)
@@ -238,7 +238,7 @@ packages:
       import "onaz:encoding/rlp"
       
       e: rlp.Encoder
-      if err := rlp.encoder_init(&e, 128); err != .None { return }
+      if err := rlp.encoder_init(&e, 128); err != nil { return }
       defer rlp.encoder_destroy(&e)
       mark := rlp.list_begin(&e)
       _ = rlp.encode_string(&e, "cat")
@@ -246,7 +246,7 @@ packages:
       rlp.list_end(&e, mark)
       d := rlp.decoder_init(rlp.encoder_bytes(&e))
       child, err := rlp.decode_list(&d)
-      if err == .None {
+      if err == nil {
           cat, _ := rlp.decode_string(&child)
           _ = cat
       }
@@ -288,7 +288,7 @@ packages:
       encoded := base58.encode(transmute([]u8)string("hello world"))
       defer delete(encoded)
       decoded, err := base58.decode(encoded)
-      if err == .None { defer delete(decoded) }
+      if err == nil { defer delete(decoded) }
   - import: "onaz:encoding/bcs"
     name: "bcs"
     path: "lib/encoding/bcs"
@@ -345,7 +345,7 @@ packages:
       defer delete(data)
       var got: Value
       uerr := bcs.unmarshal(data, &got)
-      if uerr == .None { defer delete(got.memo) }
+      if uerr == nil { defer delete(got.memo) }
   - import: "onaz:compress/zstd"
     name: "zstd"
     path: "lib/compress/zstd"
@@ -391,9 +391,9 @@ packages:
       import "onaz:compress/zstd"
       
       data, err := zstd.decompress(compressed, context.allocator)
-      if err != zstd.Error.None {
+      if err != nil {
           // handle error
       }
       defer delete(data, context.allocator)
       packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
-      if cerr == zstd.Error.None { defer delete(packed) }
+      if cerr == nil { defer delete(packed) }

@@ -180,13 +180,13 @@ blocks:
         lang: odin
         do: |
           tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
-          if err.code != .None {
+          if err.code != nil {
             return
           }
           defer yaml.tree_destroy(&tree)
         dont: |
           tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
-          if err.code != .None {
+          if err.code != nil {
             return
           }
           // Leaving the tree undestroyed leaks its flat node array.

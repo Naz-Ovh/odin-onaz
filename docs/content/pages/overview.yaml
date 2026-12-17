@@ -121,8 +121,8 @@ blocks:
           c := canvas.canvas_make(pixels[:], 8, 8, 8)
           dirty: [4]canvas.Rect
           d: canvas.Damage
-          assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
-          assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+          assert(canvas.damage_init(&d, dirty[:], 8, 8) == nil)
+          assert(canvas.damage_add(&d, {2, 2, 4, 4}) == nil)
           for r in canvas.damage_rects(&d) {
             canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
           }

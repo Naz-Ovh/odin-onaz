@@ -42,13 +42,13 @@ blocks:
         import yaml "onaz:encoding/yaml"
 
         tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
-        if err.code != .None {
+        if err.code != nil {
           return
         }
         defer yaml.tree_destroy(&tree)
 
         edited, eerr := yaml.edit_scalar(src, "server.port", "443", allocator)
-        if eerr.code == .None {
+        if eerr.code == nil {
           // edited is owned by allocator; only the target scalar bytes changed.
           defer delete(edited, allocator)
         }

@@ -45,7 +45,7 @@ packages:
       
       client: tls.Client
       cfg := tls.Client_Config{server_name = "example.com"}
-      if err := tls.client_init(&client, cfg); err != .None { return }
+      if err := tls.client_init(&client, cfg); err != nil { return }
       defer tls.client_reset(&client)
       send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
       n, err := tls.client_start_handshake(&client, send_buf[:])
@@ -136,10 +136,10 @@ packages:
       import secp "onaz:crypto/secp256k1"
       
       ctx, err := secp.context_create(true)
-      if err != .None { return }
+      if err != nil { return }
       defer secp.context_destroy(&ctx)
       seckey, gerr := secp.secret_key_generate(&ctx)
-      if gerr == .None {
+      if gerr == nil {
           // derive public key, sign or verify hashes
           _ = seckey
       }
@@ -177,9 +177,9 @@ packages:
       import "onaz:crypto/bip39"
       
       mnemonic, err := bip39.generate(.W12, context.allocator)
-      if err != .None { return }
+      if err != nil { return }
       seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
-      if seed_err == .None {
+      if seed_err == nil {
           defer mem.zero_explicit(&seed, size_of(seed))
       }
   - import: "onaz:crypto/bip32"
@@ -398,6 +398,6 @@ packages:
       
       // Use KEYSTORE_DEFAULT for actual keys; erase secret and plaintext after use.
       encoded, err := vault.keystore_encrypt(secret, password)
-      if err == .None {
+      if err == nil {
           defer delete(encoded)
       }
