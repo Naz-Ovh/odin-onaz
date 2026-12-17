@@ -15,8 +15,9 @@ stream.
 | `server.odin` | Sans-I/O `Server` request parser and reply writers (`server_write_*`). |
 | `fs_server.odin`, `fs_path.odin`, `fs_ext.odin` | Optional portable `core:os` file-backed server adapter with positional `read_at`/`write_at`, generational handle table and optional sandbox root. |
 | `driver_ssh.odin` | Blocking SSH subsystem driver: `SSH_Session` client pump over `onaz:net/ssh` channel with reusable buffers, `limits@openssh.com` discovery and `ssh_serve_fs` server loop. |
+| `driver_loop.odin` | Async `onaz:net/loop` driver: `Async_Client` client pump and `Async_Server_Bridge` server pump driven by `ssh.Async_Session` channel callbacks. |
 | `transfer.odin` | High-tier pipelined `upload_file`, `download_file` with resume, `upload_dir_recursive` and `download_dir_recursive`, built only on the public low tier. |
-| `sftp_test.odin`, `sftp_fs_test.odin`, `driver_ssh_test.odin` | In-memory round trips, fs server operations, fuzzing, and loopback TCP SFTP-over-SSH upload/download/resume/recursive tests. |
+| `sftp_test.odin`, `sftp_fs_test.odin`, `driver_ssh_test.odin`, `driver_loop_test.odin` | In-memory round trips, fs server operations, fuzzing and corpus replay, loopback TCP SFTP-over-SSH blocking and async `net/loop` upload/download/resume/recursive tests. |
 
 Protocol cores (`wire.odin`, `client.odin`, `server.odin`) import no
 `core:net`, no `foreign` bindings and no OS packages. They can hand off
@@ -77,6 +78,35 @@ Supported extensions: `posix-rename`, `statvfs`, `fstatvfs`,
 - Pipelined callers write requests with `write_*` into `s.send_buf`,
   call `session_flush_send`, and drain replies with `session_pump_once`.
   The driver is synchronous over one channel and connection.
+
+
+## Async net/loop driver
+
+`driver_loop.odin` runs SFTP directly inside `ssh.Async_Session`
+channel callbacks on a caller-owned `onaz:net/loop`. It performs no
+blocking I/O, takes no locks and allocates only at init time; the normal
+packet path allocates nothing.
+
+- `Async_Client` owns `Client`, reusable receive/send buffers and a
+  bounded byte queue allocated at `async_client_init`. The caller opens a
+  session channel, calls `async_client_attach_channel`, and lets
+  `async_client_on_channel_event` see `Open_Confirm`, `Data`,
+  `Window_Adjust`, `EOF` and `Close` events. `Open_Confirm` records the
+  remote channel id; `async_client_send_init` sends the `subsystem` request
+  and `SSH_FXP_INIT`. Low-tier `write_*` calls write one packet into
+  `send_buf`; `async_client_flush(a, written)` appends it to the queue and
+  sends only what the SSH channel window allows. Queued bytes drain on later
+  `Window_Adjust` events. `on_ready` fires after `SSH_FXP_VERSION`,
+  `on_reply` receives each `Reply_Event` (slices borrow the receive buffer
+  until the next event), and `on_error`/`on_close` report failure or close.
+- `Async_Server_Bridge` owns a `Server` and borrows an `FS_Server` plus a
+  session channel. `async_server_bridge_init` allocates its reusable buffers;
+  `async_server_bridge_on_channel_event` consumes `Data` and `Window_Adjust`
+  events, calls `server_feed` and `fs_server_handle`, and queues replies behind
+  the same window-aware send path.
+- `driver_loop_test.odin` drives real `ssh.Async_Server` and
+  `ssh.Async_Session` on one loop and runs 64-deep pipelined upload and
+  download with zero per-packet allocations and clean tracked-memory teardown.
 
 ## High-tier transfers
 
@@ -142,13 +172,45 @@ handlers) to stay within the package line cap. The adapter is optional;
 applications can implement their own storage handlers against the
 `Server_Request` / `server_write_*` API.
 
+
+## Benchmarks
+
+Measured 2026-12-17 on Linux x86_64, Intel Core i3-10100 @ 3.60 GHz,
+Odin `dev-2026-12-nightly:709b1cf`, `-o:speed`, via:
+
+```sh
+odin run tools/bench_sftp -collection:onaz=. -o:speed
+```
+
+The loopback peer uses `ssh.Async_Server`, `ssh.Async_Session` and
+`Async_Client` on one `net/loop`, with 64 requests in flight, 32 KiB SFTP
+blocks and a 2 MiB SSH channel window. `VmHWM` is read from
+`/proc/self/status` after resetting the high-water mark before each workload;
+client, server, file server and the 8 MiB source buffer live in the same
+process. Raw core rows encode 16,384 `Data` replies and decode 16,384
+`Write` requests (32 KiB payload each, 512 MiB counted bytes).
+
+| Workload | Bytes | Wall ms | MB/s | CPU ms | VmHWM KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Large upload 8 MiB (64 deep) | 8,388,608 | 25.14 | 333.72 | 25.14 | 12764 |
+| Large download 8 MiB (64 deep) | 8,388,608 | 28.43 | 295.10 | 28.43 | 12860 |
+| Small upload 500x4 KiB (64 deep) | 2,048,000 | 22.82 | 89.73 | 22.83 | 12892 |
+| Small download 500x4 KiB (64 deep) | 2,048,000 | 22.90 | 89.42 | 22.90 | 12900 |
+| Raw encode Data 32 KiB | 536,870,912 | 12.23 | 43896.76 | 12.23 | 12900 |
+| Raw decode Write 32 KiB | 536,870,912 | 0.54 | 989766.11 | 0.54 | 12936 |
+
+The benchmark creates a temporary directory and removes it with `defer` on
+every exit path. OpenSSH `sftp` comparison is still not run because
+`/usr/lib/openssh/sftp-server` is not installed on this host.
+
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check` (vet flags) | pass 2026-12-17 | pass 2026-12-17 | pass 2026-12-17 | host check plus `-target:windows_amd64` and `-target:darwin_arm64` checks |
-| Unit tests | pass 2026-12-17 | not run | not run | 7 tests: init/extensions/scheduler, 64-deep pipelined upload+download, fs server v3+extensions, corrupt packets/fuzz, loopback TCP SFTP-over-SSH 512 KiB upload+download, resume download, nested recursive upload+download |
+| Unit tests | pass 2026-12-17 | not run | not run | 9 tests: init/extensions/scheduler, 64-deep pipelined upload+download, fs server v3+extensions, corrupt packets/fuzz, loopback TCP SFTP-over-SSH 512 KiB upload+download, resume download, nested recursive upload+download, async net/loop pipeline, fuzz corpus replay |
 | SFTP-over-SSH loopback | pass 2026-12-17 | not run | not run | real `onaz:net/ssh` server thread + `ssh_serve_fs` + `SSH_Session`; byte-for-byte checks, resume offset, nested tree, clean shutdown with memory tracking |
-| Fuzz: packet parser | pass 2026-12-17 | n/a | n/a | deterministic in-test loop: 2000 raw + 1500 framed random inputs to both client and server parsers, zero panics |
+| Async net/loop SFTP loopback | pass 2026-12-17 | not run | not run | `ssh.Async_Server` + `Async_Session` + `Async_Client` + `Async_Server_Bridge`; 64-deep upload+download, zero per-packet allocations tracked, clean memory teardown |
+| Fuzz: packet parser | pass 2026-12-17 | n/a | n/a | deterministic 100,000-packet campaign (50,000 raw + 50,000 framed) to both client and server parsers, zero panics/hangs/leaks; 23 seeds in `testdata/fuzz` (498 B) replayed in unit tests |
 | Interop: OpenSSH `sftp-server` | not run | not run | not run | `/usr/lib/openssh/sftp-server` is not installed on this host |
-| Benchmark vs OpenSSH sftp | not run | not run | not run | not yet measured |
+| Benchmark vs OpenSSH sftp | not run | not run | not run | OpenSSH `sftp-server` not installed; own loopback benchmark measured 2026-12-17 (see Benchmarks) |

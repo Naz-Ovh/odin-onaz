@@ -435,7 +435,7 @@ test_corrupt_packets_and_fuzz :: proc(t: ^testing.T) {
 	// Fuzz both parsers with random unframed and framed payloads.
 	state: u32 = 0x12345678
 	fuzz: [256]byte
-	for _ in 0 ..< 2000 {
+	for _ in 0 ..< 50000 {
 		n := int(next_rand(&state) % 200)
 		for j in 0 ..< n {
 			fuzz[j] = u8(next_rand(&state) >> 11)
@@ -443,7 +443,7 @@ test_corrupt_packets_and_fuzz :: proc(t: ^testing.T) {
 		_, _, _ = client_feed(&link.client, fuzz[:n])
 		_, _, _, _, _ = server_feed(&link.server, fuzz[:n], scratch[:])
 	}
-	for _ in 0 ..< 1500 {
+	for _ in 0 ..< 50000 {
 		n := int(next_rand(&state) % 120) + 1
 		put_u32_be(fuzz[:], 0, u32(n))
 		for j in 0 ..< n {
@@ -453,4 +453,70 @@ test_corrupt_packets_and_fuzz :: proc(t: ^testing.T) {
 		_, _, _, _, _ = server_feed(&link.server, fuzz[:4 + n], scratch[:])
 	}
 	testing.expect(t, true, "fuzz loop completed without panic")
+}
+
+@(private)
+find_fuzz_corpus_dir :: proc() -> (string, bool) {
+	for cand in ([2]string{"net/sftp/testdata/fuzz", "testdata/fuzz"}) {
+		fi, err := os.stat(cand, context.allocator)
+		if err == nil {
+			ok := fi.type == .Directory
+			os.file_info_delete(fi, context.allocator)
+			if ok {
+				return cand, true
+			}
+		}
+	}
+	return "", false
+}
+
+@(test)
+test_fuzz_corpus_regression :: proc(t: ^testing.T) {
+	dir, found := find_fuzz_corpus_dir()
+	if !found {
+		testing.expect(t, false, "fuzz corpus directory not found")
+		return
+	}
+	infos, derr := os.read_all_directory_by_path(dir, context.allocator)
+	if derr != nil {
+		testing.expectf(t, false, "read fuzz dir: %v", derr)
+		return
+	}
+	defer os.file_info_slice_delete(infos, context.allocator)
+	link: Test_Link
+	if !test_link_init(&link, t) {
+		return
+	}
+	defer test_link_destroy(&link)
+	scratch: [2048]byte
+	seen := 0
+	total: i64 = 0
+	for fi in infos {
+		if fi.type != .Regular {
+			continue
+		}
+		data, rerr := os.read_entire_file(fi.fullpath, context.allocator)
+		if rerr != nil {
+			testing.expectf(t, false, "read seed %s: %v", fi.name, rerr)
+			continue
+		}
+		seen += 1
+		total += i64(len(data))
+		_, _, _ = client_feed(&link.client, data)
+		_, _, _, _, _ = server_feed(&link.server, data, scratch[:])
+		fresh_client: Client
+		if client_init(&fresh_client, Client_Config{}, context.allocator) == .None {
+			init_buf: [64]byte
+			_, _ = client_write_init(&fresh_client, init_buf[:])
+			_, _, _ = client_feed(&fresh_client, data)
+			client_destroy(&fresh_client)
+		}
+		fresh_server: Server
+		if server_init(&fresh_server) == .None {
+			_, _, _, _, _ = server_feed(&fresh_server, data, scratch[:])
+		}
+		delete(data, context.allocator)
+	}
+	testing.expectf(t, seen >= 20 && seen <= 30, "unexpected fuzz corpus count %d", seen)
+	testing.expectf(t, total > 0 && total < 32 * 1024, "fuzz corpus size %d", total)
 }
