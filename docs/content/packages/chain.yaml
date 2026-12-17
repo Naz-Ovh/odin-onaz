@@ -1,0 +1,785 @@
+id: "chain"
+title: "Blockchain and Wallets"
+description: "EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients and SIWE, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core."
+packages:
+  - import: "onaz:chain/evm/types"
+    name: "types"
+    path: "lib/chain/evm/types"
+    brief: "Zero-dependency stack-allocated EVM primitives for U256, I256, addresses, hashes, signatures, Keccak-256, and units."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    highlights:
+      - "U256/I256 arithmetic, conversions, formatting, and Ethereum unit parsing and formatting."
+      - "Keccak-256, EIP-55 checksummed addresses, hashes, and EIP-2 low-S signature helpers."
+      - "Fixed-size stack values with no heap allocation on arithmetic primitives."
+    api:
+      - name: "keccak256"
+        sig: "keccak256 :: proc(data: []u8) -> Hash"
+        brief: "Computes Ethereum Keccak-256 over one byte slice."
+      - name: "keccak256_multi"
+        sig: "keccak256_multi :: proc(parts: ..[]u8) -> Hash"
+        brief: "Hashes multiple slices in sequence without joining."
+      - name: "u256_from_u64"
+        sig: "u256_from_u64 :: proc(v: u64) -> U256"
+        brief: "Constructs a U256 from a u64."
+      - name: "parse_units"
+        sig: "parse_units :: proc(s: string, decimals: u8) -> (U256, Error)"
+        brief: "Parses a decimal amount at a given unit scale."
+      - name: "format_units"
+        sig: "format_units :: proc(v: U256, decimals: u8, allocator := context.allocator) -> string"
+        brief: "Formats a U256 at a given unit scale."
+      - name: "address_from_uncompressed_pubkey"
+        sig: "address_from_uncompressed_pubkey :: proc(pub64: [64]u8) -> Address"
+        brief: "Derives an address from a 64-byte uncompressed public key."
+      - name: "address_to_checksum"
+        sig: "address_to_checksum :: proc(addr: Address, allocator := context.allocator) -> string"
+        brief: "Formats an address with the EIP-55 checksum."
+    example: |
+      import types "onaz:chain/evm/types"
+      
+      one_ether, err := types.parse_units("1.0", u8(types.Unit.Ether))
+      addr := types.address_from_uncompressed_pubkey(pub64)
+      cs := types.address_to_checksum(addr)
+      defer delete(cs)
+      _ = one_ether; _ = err
+  - import: "onaz:chain/evm/tx"
+    name: "tx"
+    path: "lib/chain/evm/tx"
+    brief: "Ethereum transaction envelopes, EIP-2718 encoding, signing hashes, secp256k1 signing, and sender recovery."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/types", "onaz:crypto/secp256k1", "onaz:encoding/rlp"]
+    highlights:
+      - "Legacy, EIP-2930, EIP-1559, and EIP-7702 transaction types with strict EIP-2718 encode and decode."
+      - "Signing preimages, transaction hashes, local secp256k1 signing, and EIP-2-enforced sender recovery."
+      - "EIP-7702 authorization hashing and signing plus owned buffer destruction helpers."
+    api:
+      - name: "tx_encode_unsigned"
+        sig: "tx_encode_unsigned :: proc(t: Tx, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes the exact unsigned signing preimage."
+      - name: "tx_signing_hash"
+        sig: "tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Computes keccak256 of the unsigned signing preimage."
+      - name: "signed_tx_encode"
+        sig: "signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes a signed transaction to raw EIP-2718 bytes."
+      - name: "signed_tx_decode"
+        sig: "signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error)"
+        brief: "Decodes a raw signed transaction by envelope type."
+      - name: "tx_sign"
+        sig: "tx_sign :: proc(ctx: ^secp256k1.Context, t: Tx, seckey: secp256k1.Secret_Key, allocator := context.allocator) -> (Signed_Tx, Error)"
+        brief: "Signs a transaction with a local secp256k1 secret key."
+      - name: "signed_tx_recover_sender"
+        sig: "signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, allocator := context.allocator, enforce_low_s := true) -> (types.Address, Error)"
+        brief: "Recovers the sender address from a signed transaction."
+      - name: "signed_tx_destroy"
+        sig: "signed_tx_destroy :: proc(stx: ^Signed_Tx, allocator := context.allocator)"
+        brief: "Releases owned slices in a decoded signed transaction."
+    example: |
+      import tx "onaz:chain/evm/tx"
+      import types "onaz:chain/evm/types"
+      import secp256k1 "onaz:crypto/secp256k1"
+      
+      ctx, _ := secp256k1.context_create()
+      defer secp256k1.context_destroy(&ctx)
+      t := tx.Eip1559_Tx{
+          chain_id = 1,
+          nonce = 0,
+          max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),
+          max_fee_per_gas = types.u256_from_u64(20_000_000_000),
+          gas_limit = 21000,
+          to = recip,
+          value = types.u256_from_u64(1_000_000_000_000_000_000),
+      }
+      signed, _ := tx.tx_sign(&ctx, t, seckey)
+      raw, _ := tx.signed_tx_encode(signed)
+      defer delete(raw)
+      sender, _ := tx.signed_tx_recover_sender(&ctx, signed)
+      decoded, _ := tx.signed_tx_decode(raw)
+      defer tx.signed_tx_destroy(&decoded)
+      _ = sender
+  - import: "onaz:chain/evm/abi"
+    name: "abi"
+    path: "lib/chain/evm/abi"
+    brief: "Pure-Odin Solidity ABI type parsing, encoding, strict decoding, events, reverts, and JSON ABI."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/types"]
+    highlights:
+      - "ABI type parsing and canonicalisation, head/tail encoding, strict decoding, and abi.encodePacked."
+      - "Function selectors, event topics, indexed event log decoding, and Error/Panic/custom revert decoding."
+      - "Standard solc and Foundry JSON ABI parsing with tuple and array component support."
+    api:
+      - name: "parse_type"
+        sig: "parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error)"
+        brief: "Parses a Solidity ABI type signature including arrays and tuples."
+      - name: "function_selector"
+        sig: "function_selector :: proc(signature: string) -> [4]u8"
+        brief: "Computes the first four bytes of keccak256 of a function signature."
+      - name: "encode_params"
+        sig: "encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "ABI-encodes a tuple of parameter values."
+      - name: "encode_call"
+        sig: "encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes calldata with the 4-byte selector and parameters."
+      - name: "decode_call"
+        sig: "decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
+        brief: "Strictly decodes calldata and verifies its selector."
+      - name: "decode_event_log"
+        sig: "decode_event_log :: proc(ev: Abi_Event, topics: []types.Hash, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
+        brief: "Decodes indexed and data fields of an event log."
+      - name: "decode_revert"
+        sig: "decode_revert :: proc(data: []u8, allocator := context.allocator) -> (Decoded_Revert, Error)"
+        brief: "Decodes empty, Error(string), Panic(uint256), and custom reverts."
+      - name: "parse_json_abi"
+        sig: "parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Contract_Abi, Error)"
+        brief: "Parses a standard Solidity JSON ABI."
+    example: |
+      import abi "onaz:chain/evm/abi"
+      
+      selector := abi.function_selector("transfer(address,uint256)")
+      typ, err := abi.parse_type("uint256")
+      if err == .None {
+          // build values and encode_call / decode_call
+          _ = typ
+      }
+      _ = selector
+  - import: "onaz:chain/evm/eip712"
+    name: "eip712"
+    path: "lib/chain/evm/eip712"
+    brief: "Pure-Odin EIP-191 and EIP-712 hashing with typed-data JSON parsing."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/types"]
+    highlights:
+      - "personal_sign and validator-data EIP-191 hashes with no heap allocation."
+      - "EIP-712 encodeType, typeHash, hashStruct, domainSeparator, and signing hash over typed values."
+      - "MetaMask eth_signTypedData_v4 JSON parsing and transitive dependency discovery."
+    api:
+      - name: "personal_sign_hash"
+        sig: "personal_sign_hash :: proc(message: []u8) -> types.Hash"
+        brief: "Computes the EIP-191 personal_sign hash."
+      - name: "eip191_validator_hash"
+        sig: "eip191_validator_hash :: proc(validator: types.Address, data: []u8) -> types.Hash"
+        brief: "Computes the EIP-191 validator-data hash."
+      - name: "hash_struct"
+        sig: "hash_struct :: proc(defs: []Struct_Def, primary_type: string, data: Val_Struct, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Computes the EIP-712 struct hash."
+      - name: "domain_separator"
+        sig: "domain_separator :: proc(domain: Domain, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Computes the EIP-712 domain separator for set fields."
+      - name: "parse_typed_data_json"
+        sig: "parse_typed_data_json :: proc(json_bytes: []u8, allocator := context.allocator) -> (Typed_Data, Error)"
+        brief: "Parses an eth_signTypedData_v4 JSON payload."
+      - name: "typed_data_signing_hash"
+        sig: "typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Computes the EIP-712 signing hash from parsed typed data."
+      - name: "typed_data_destroy"
+        sig: "typed_data_destroy :: proc(td: ^Typed_Data, allocator := context.allocator)"
+        brief: "Frees a parsed Typed_Data tree."
+    example: |
+      import "onaz:chain/evm/eip712"
+      import types "onaz:chain/evm/types"
+      
+      td, err := eip712.parse_typed_data_json(payload)
+      if err == .None {
+          defer eip712.typed_data_destroy(&td)
+          hash, herr := eip712.typed_data_signing_hash(td)
+          _ = hash; _ = herr
+      }
+      signed := eip712.personal_sign_hash(transmute([]u8)string("hello"))
+  - import: "onaz:chain/evm/signer"
+    name: "signer"
+    path: "lib/chain/evm/signer"
+    brief: "Local, HD-derived, and external EVM signers behind one tagged union."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/eip712", "onaz:chain/evm/tx", "onaz:chain/evm/types", "onaz:crypto/bip32", "onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/vault"]
+    highlights:
+      - "Constructors from secret bytes, hex, keystore JSON, random, mnemonic, or HD account index."
+      - "One dispatch surface for address lookup and signing EIP-191 messages, EIP-712 typed data, transactions, and authorizations."
+      - "External signer callbacks receive complete payloads; signer storage is wiped on destroy."
+    api:
+      - name: "from_secret"
+        sig: "from_secret :: proc(secret: [32]u8) -> (Local_Signer, Error)"
+        brief: "Creates a local signer from a 32-byte secret key."
+      - name: "from_hex"
+        sig: "from_hex :: proc(hex: string) -> (Local_Signer, Error)"
+        brief: "Creates a local signer from a hex secret key."
+      - name: "from_mnemonic"
+        sig: "from_mnemonic :: proc(phrase, passphrase: string, index: u32 = 0) -> (Hd_Signer, Error)"
+        brief: "Creates an HD signer from an ASCII BIP-39 mnemonic."
+      - name: "hd_account"
+        sig: "hd_account :: proc(s: ^Hd_Signer, index: u32) -> (Local_Signer, Error)"
+        brief: "Derives a separately owned account signer at m/44'/60'/0'/0/index."
+      - name: "signer_sign_message"
+        sig: "signer_sign_message :: proc(s: ^Signer, msg: []u8) -> (types.Signature, Error)"
+        brief: "Signs an EIP-191 personal message."
+      - name: "signer_sign_tx"
+        sig: "signer_sign_tx :: proc(s: ^Signer, transaction: tx.Tx, allocator := context.allocator) -> (tx.Signed_Tx, Error)"
+        brief: "Signs an EVM transaction through the signer union."
+      - name: "signer_address"
+        sig: "signer_address :: proc(s: ^Signer) -> types.Address"
+        brief: "Returns the signer's Ethereum address."
+      - name: "signer_destroy"
+        sig: "signer_destroy :: proc(s: ^Signer)"
+        brief: "Wipes secret storage and releases the signer."
+    example: |
+      import signer "onaz:chain/evm/signer"
+      
+      hd, err := signer.from_mnemonic(phrase, "")
+      if err == .None {
+          s: signer.Signer = hd
+          defer signer.signer_destroy(&s)
+          signature, sign_err := signer.signer_sign_message(&s, message)
+          // Check sign_err before using signature.
+          _ = signature; _ = sign_err
+      }
+  - import: "onaz:chain/evm/ens"
+    name: "ens"
+    path: "lib/chain/evm/ens"
+    brief: "ENSIP-15 normalization, namehash, DNS encoding, calldata, and forward/reverse resolution."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/evm/abi", "onaz:chain/evm/client", "onaz:chain/evm/rpc", "onaz:chain/evm/types", "onaz:text/unicode_norm"]
+    highlights:
+      - "Full ENSIP-15 name normalization with emoji, confusables, whole-script checks, and NFC."
+      - "EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding, and Universal Resolver calldata builders and decoders."
+      - "High-level resolve_address, reverse lookup_address, text records, and contenthash decode over the EVM client."
+    api:
+      - name: "normalize"
+        sig: "normalize :: proc(name: string, allocator := context.allocator) -> (string, Error)"
+        brief: "Normalizes an ENS name according to ENSIP-15."
+      - name: "beautify"
+        sig: "beautify :: proc(name: string, allocator := context.allocator) -> (string, Error)"
+        brief: "Normalizes and applies confusable beautification."
+      - name: "namehash"
+        sig: "namehash :: proc(name: string) -> (types.Hash, Error)"
+        brief: "Computes the EIP-137 namehash of a name."
+      - name: "labelhash"
+        sig: "labelhash :: proc(label: string) -> (types.Hash, Error)"
+        brief: "Computes the EIP-137 labelhash."
+      - name: "dns_encode"
+        sig: "dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes a name in ENSIP-10 DNS wire format."
+      - name: "resolve_address"
+        sig: "resolve_address :: proc(c: ^client.Client, name: string, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.Address, Error)"
+        brief: "Resolves a forward address through the Universal Resolver."
+      - name: "lookup_address"
+        sig: "lookup_address :: proc(c: ^client.Client, addr: types.Address, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (string, Error)"
+        brief: "Performs reverse resolution for an address."
+    example: |
+      import ens "onaz:chain/evm/ens"
+      
+      addr, err := ens.resolve_address(&c, "vitalik.eth")
+      if err == .None {
+          // use resolved EVM address
+      }
+      node, nerr := ens.namehash("vitalik.eth")
+      _ = node; _ = nerr; _ = addr
+  - import: "onaz:chain/evm/rpc"
+    name: "evm_rpc"
+    path: "lib/chain/evm/rpc"
+    brief: "Ethereum JSON-RPC 2.0 client and transport layer typed with EVM primitives."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/evm/types", "onaz:net/jsonrpc"]
+    highlights:
+      - "HTTP, WebSocket, mock, and custom transports behind a tagged union with no vtables."
+      - "Typed methods for chain ID, balances, blocks, calls, gas, receipts, logs, fees, and raw transaction sends."
+      - "Strict QUANTITY/DATA parsing, request builders, response envelopes, and WebSocket subscription support."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+        brief: "Creates a client over a transport."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees client and transport state."
+      - name: "chain_id"
+        sig: "chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)"
+        brief: "Fetches eth_chainId."
+      - name: "get_balance"
+        sig: "get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error)"
+        brief: "Fetches an account balance at a block tag."
+      - name: "call"
+        sig: "call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Performs eth_call and returns owned return bytes."
+      - name: "send_raw_transaction"
+        sig: "send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Broadcasts a signed raw transaction and returns its hash."
+      - name: "get_transaction_receipt"
+        sig: "get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Receipt), Error)"
+        brief: "Fetches a transaction receipt if mined."
+      - name: "ws_transport_init"
+        sig: "ws_transport_init :: proc(url: string, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport"
+        brief: "Creates a WebSocket transport for subscriptions."
+    example: |
+      import rpc "onaz:chain/evm/rpc"
+      
+      c := rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com"))
+      defer rpc.client_destroy(&c)
+      cid, err := rpc.chain_id(&c)
+      if err == .None {
+          // use chain id
+          _ = cid
+      }
+  - import: "onaz:chain/evm/client"
+    name: "client"
+    path: "lib/chain/evm/client"
+    brief: "High-level EVM client composing RPC, ABI, transactions, EIP-712, signer, and standard token helpers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/evm/abi", "onaz:chain/evm/eip712", "onaz:chain/evm/rpc", "onaz:chain/evm/signer", "onaz:chain/evm/tx", "onaz:chain/evm/types"]
+    highlights:
+      - "Fills, signs, sends, and waits for transactions with cached chain id and nonce handling."
+      - "Contract calls with ABI encoding, decoding, and revert decoding plus ERC-20, ERC-721, ERC-1155, and Multicall3 helpers."
+      - "EIP-1193 wallet request bridge with opt-in eth_sign controls and calldata builders."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(rpc_client: rpc.Client, sign_signer: Maybe(signer.Signer) = nil, allocator := context.allocator) -> Client"
+        brief: "Creates a high-level client from RPC transport and optional signer."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees client state and owned caches."
+      - name: "fill_tx"
+        sig: "fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (tx.Tx, Error)"
+        brief: "Fills chain id, nonce, gas, fees, and other absent transaction fields."
+      - name: "send_tx"
+        sig: "send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (types.Hash, Error)"
+        brief: "Fills, signs, and broadcasts a transaction."
+      - name: "erc20_balance_of"
+        sig: "erc20_balance_of :: proc(c: ^Client, token: types.Address, owner: types.Address, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.U256, Error)"
+        brief: "Reads an ERC-20 balance."
+      - name: "erc20_transfer_calldata"
+        sig: "erc20_transfer_calldata :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Builds ERC-20 transfer calldata."
+      - name: "call_contract"
+        sig: "call_contract :: proc{call_contract_function, call_contract_selector}"
+        brief: "Calls a contract function and returns decoded values or raw bytes."
+    example: |
+      import "onaz:chain/evm/client"
+      import rpc "onaz:chain/evm/rpc"
+      import signer "onaz:chain/evm/signer"
+      import types "onaz:chain/evm/types"
+      
+      local, _ := signer.from_hex("ac0974...ff80")
+      s: signer.Signer = local
+      c := client.client_init(rpc.client_init(mock_transport), s)
+      defer client.client_destroy(&c)
+      bal, err := client.erc20_balance_of(&c, token, owner)
+      _ = bal; _ = err
+  - import: "onaz:chain/evm/siwe"
+    name: "siwe"
+    path: "lib/chain/evm/siwe"
+    brief: "EIP-4361 Sign-In with Ethereum message parsing, formatting, signing, and verification."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/evm/abi", "onaz:chain/evm/client", "onaz:chain/evm/eip712", "onaz:chain/evm/rpc", "onaz:chain/evm/signer", "onaz:chain/evm/types", "onaz:crypto/secp256k1"]
+    highlights:
+      - "Strict EIP-4361 ABNF parser and byte-exact formatter for every SIWE field."
+      - "EIP-191 EOA verification, EIP-1271 contract signatures, and ERC-6492 counterfactual wallet verification."
+      - "Domain, nonce, scheme, chain ID, and time validation with signing through the EVM signer."
+    api:
+      - name: "parse"
+        sig: "parse :: proc(text: string, allocator := context.allocator) -> (Message, Error)"
+        brief: "Parses a SIWE message into a Message struct."
+      - name: "format"
+        sig: "format :: proc(msg: Message, allocator := context.allocator) -> (string, Error)"
+        brief: "Formats a Message byte-exactly as a SIWE string."
+      - name: "message_destroy"
+        sig: "message_destroy :: proc(msg: ^Message, allocator := context.allocator)"
+        brief: "Frees owned strings in a parsed Message."
+      - name: "sign"
+        sig: "sign :: proc(s: ^signer.Signer, msg: Message, allocator := context.allocator) -> (types.Signature, Error)"
+        brief: "Signs a SIWE message with an EVM signer."
+      - name: "verify"
+        sig: "verify :: proc(msg_text: string, signature: types.Signature, now: time.Time, opts: Verify_Options, allocator := context.allocator) -> Error"
+        brief: "Verifies a SIWE message signature and claims."
+      - name: "signing_hash"
+        sig: "signing_hash :: proc(msg_text: string) -> types.Hash"
+        brief: "Returns the EIP-191 hash signed by SIWE."
+      - name: "generate_nonce"
+        sig: "generate_nonce :: proc(allocator := context.allocator) -> (string, Error)"
+        brief: "Generates a random SIWE nonce."
+    example: |
+      import "core:time"
+      import siwe "onaz:chain/evm/siwe"
+      
+      msg, err := siwe.parse(text, context.allocator)
+      defer siwe.message_destroy(&msg, context.allocator)
+      formatted, ferr := siwe.format(msg, context.allocator)
+      sig, serr := siwe.sign(&signer, msg, context.allocator)
+      verr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{
+          domain = "example.com", nonce = "32891756",
+      }, context.allocator)
+      _ = formatted; _ = err; _ = ferr; _ = serr; _ = verr
+  - import: "onaz:chain/solana/core"
+    name: "solana_core"
+    path: "lib/chain/solana/core"
+    brief: "Pure-Odin Solana keys, base58 types, messages, transactions, PDAs, and program helpers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:crypto/bip39", "onaz:crypto/slip10", "onaz:encoding/base58"]
+    highlights:
+      - "Pubkey, Signature, and Hash Base58 codecs, Ed25519 keypairs from seeds, SLIP-10 accounts, BIP-39 mnemonics, and CLI JSON."
+      - "Legacy and v0 message compilation and serialization, signed transactions, and strict compact-u16 and verification."
+      - "System, ComputeBudget, Memo, SPL TransferChecked, and associated-token-address helpers, plus PDA derivation."
+    api:
+      - name: "keypair_from_mnemonic"
+        sig: "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)"
+        brief: "Derives a Solana keypair from a BIP-39 mnemonic."
+      - name: "keypair_from_slip10"
+        sig: "keypair_from_slip10 :: proc(seed: []u8, account: u32 = 0) -> (Keypair, Error)"
+        brief: "Derives a Solana keypair through SLIP-0010."
+      - name: "pubkey_from_base58"
+        sig: "pubkey_from_base58 :: proc(s: string) -> (Pubkey, Error)"
+        brief: "Decodes a Base58 public key."
+      - name: "system_transfer"
+        sig: "system_transfer :: proc(from, to: Pubkey, lamports: u64, allocator := context.allocator) -> (Instruction, Error)"
+        brief: "Builds a System program transfer instruction."
+      - name: "transaction_new"
+        sig: "transaction_new :: proc(instructions: []Instruction, payer: Pubkey, recent_blockhash: Hash, allocator := context.allocator) -> (Transaction, Error)"
+        brief: "Compiles a legacy transaction from instructions and a payer."
+      - name: "transaction_sign"
+        sig: "transaction_sign :: proc(tx: ^Transaction, keypairs: []Keypair, allocator := context.allocator) -> Error"
+        brief: "Signs a transaction with the supplied keypairs."
+      - name: "find_program_address"
+        sig: "find_program_address :: proc(seeds: []string, program_id: Pubkey) -> (Pubkey, u8, Error)"
+        brief: "Derives a program-associated address and bump seed."
+    example: |
+      import core "onaz:chain/solana/core"
+      
+      kp, _ := core.keypair_from_mnemonic(
+          "test test test test test test test test test test test junk", "", 0,
+      )
+      defer core.keypair_destroy(&kp)
+      ix, _ := core.system_transfer(kp.pubkey, recipient, 1_000_000)
+      defer core.instruction_destroy(&ix)
+      instructions := [1]core.Instruction{ix}
+      tx, _ := core.transaction_new(instructions[:], kp.pubkey, blockhash)
+      defer core.transaction_destroy(&tx)
+      keypairs := [1]core.Keypair{kp}
+      _ = core.transaction_sign(&tx, keypairs[:])
+      raw, _ := core.transaction_serialize(tx)
+      defer delete(raw)
+  - import: "onaz:chain/solana/rpc"
+    name: "sol_rpc"
+    path: "lib/chain/solana/rpc"
+    brief: "Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/solana/core", "onaz:encoding/base58", "onaz:net/jsonrpc"]
+    highlights:
+      - "High-level typed read calls, transaction sends, simulation, prioritization fees, and token account queries."
+      - "Confirmation polling with commitment and timeout and WebSocket subscription support through net/jsonrpc."
+      - "Re-exported HTTP, WebSocket, mock, and custom transports plus strict value parsers and request builders."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+        brief: "Creates a Solana RPC client over a transport."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees client and transport state."
+      - name: "get_balance"
+        sig: "get_balance :: proc(c: ^Client, pubkey: core.Pubkey, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Balance_Result, Error)"
+        brief: "Fetches a lamport balance."
+      - name: "get_latest_blockhash"
+        sig: "get_latest_blockhash :: proc(c: ^Client, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Latest_Blockhash_Result, Error)"
+        brief: "Fetches the latest blockhash and last valid block height."
+      - name: "confirm_transaction"
+        sig: "confirm_transaction :: proc(c: ^Client, sig: core.Signature, commitment := DEFAULT_COMMITMENT, timeout := CONFIRM_TIMEOUT_DEFAULT, poll := CONFIRM_POLL_DEFAULT, allocator := context.allocator) -> Error"
+        brief: "Polls until a transaction reaches a commitment or times out."
+      - name: "send_transaction"
+        sig: "send_transaction :: proc{send_transaction_tx, send_transaction_bytes}"
+        brief: "Sends a signed transaction and returns its signature."
+    example: |
+      import rpc "onaz:chain/solana/rpc"
+      
+      c := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))
+      defer rpc.client_destroy(&c)
+      bh, err := rpc.get_latest_blockhash(&c)
+      if err != nil {
+          return
+      }
+      // build and sign a core.Transaction with bh.value.blockhash, then send it.
+      _ = bh
+  - import: "onaz:chain/sui/core"
+    name: "sui_core"
+    path: "lib/chain/sui/core"
+    brief: "Pure-Odin Sui keypairs, Bech32 private keys, addresses, intent signing, and BCS TransactionData."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:crypto/bip39", "onaz:crypto/slip10", "onaz:encoding/base58", "onaz:encoding/bcs"]
+    highlights:
+      - "Ed25519 keypairs from seed, mnemonic, or suiprivkey Bech32 and 0x-hex address formatting."
+      - "Sui intent message digests for TransactionData and PersonalMessage with base64 serialized signatures."
+      - "BCS TransactionData V1 codec, pay_sui builder, transaction digest, and signature verification."
+    api:
+      - name: "keypair_from_mnemonic"
+        sig: "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)"
+        brief: "Derives a Sui Ed25519 keypair from a BIP-39 mnemonic."
+      - name: "keypair_address"
+        sig: "keypair_address :: proc(kp: Keypair) -> Address"
+        brief: "Derives the Sui address for a keypair."
+      - name: "address_from_hex"
+        sig: "address_from_hex :: proc(s: string) -> (Address, Error)"
+        brief: "Parses a 0x-hex Sui address."
+      - name: "address_to_hex"
+        sig: "address_to_hex :: proc(addr: Address, allocator := context.allocator) -> string"
+        brief: "Formats an address as 0x plus 64 lowercase hex digits."
+      - name: "pay_sui"
+        sig: "pay_sui :: proc(sender: Address, recipient: Address, amount: u64, gas_coins: []Object_Ref, gas_price: u64, gas_budget: u64, allocator := context.allocator) -> (Transaction_Data, Error)"
+        brief: "Builds a pay_sui TransactionData V1."
+      - name: "transaction_bytes"
+        sig: "transaction_bytes :: proc(tx: Transaction_Data, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes TransactionData to BCS bytes."
+      - name: "transaction_digest"
+        sig: "transaction_digest :: proc(tx: Transaction_Data, allocator := context.allocator) -> (string, Error)"
+        brief: "Computes the Base58 transaction digest."
+      - name: "sign_transaction"
+        sig: "sign_transaction :: proc(kp: Keypair, tx_bytes: []u8, allocator := context.allocator) -> (string, Error)"
+        brief: "Signs transaction bytes and returns a base64 serialized signature."
+      - name: "intent_digest"
+        sig: "intent_digest :: proc(scope: Intent_Scope, payload: []u8) -> [32]u8"
+        brief: "Computes a Sui intent digest over BCS payload bytes."
+    example: |
+      import sui "onaz:chain/sui/core"
+      
+      kp, err := sui.keypair_from_mnemonic(mnemonic, "")
+      defer sui.keypair_wipe(&kp)
+      addr := sui.keypair_address(kp)
+      addr_text := sui.address_to_hex(addr)
+      defer delete(addr_text)
+      tx, tx_err := sui.pay_sui(addr, recipient, 1_000, gas_coins, 1_000, 1_000_000)
+      defer sui.transaction_data_destroy(&tx)
+      tx_bytes, bytes_err := sui.transaction_bytes(tx)
+      defer delete(tx_bytes)
+      sig, sig_err := sui.sign_transaction(kp, tx_bytes)
+      defer delete(sig)
+      _ = err; _ = tx_err; _ = bytes_err; _ = sig_err
+  - import: "onaz:chain/sui/rpc"
+    name: "sui_rpc"
+    path: "lib/chain/sui/rpc"
+    brief: "Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/sui/core", "onaz:encoding/base58", "onaz:net/jsonrpc"]
+    highlights:
+      - "Typed balance, coin, object, transaction, event, and dry-run/execute calls with owned result types."
+      - "One-call pay_sui_and_execute performs gas price lookup, coin selection, pay_sui, dry run, sign, and execute."
+      - "HTTP, mock, and custom transports, strict parsers, request builders, and result decoders."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+        brief: "Creates a Sui RPC client over a transport."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees client and transport state."
+      - name: "get_balance"
+        sig: "get_balance :: proc(c: ^Client, owner: sui.Address, coin_type := DEFAULT_COIN_TYPE, allocator := context.allocator) -> (Balance, Error)"
+        brief: "Fetches a coin balance for an address."
+      - name: "get_all_balances"
+        sig: "get_all_balances :: proc(c: ^Client, owner: sui.Address, allocator := context.allocator) -> ([]Balance, Error)"
+        brief: "Fetches every coin balance for an address."
+      - name: "get_object"
+        sig: "get_object :: proc(c: ^Client, id: sui.Address, options := Object_Data_Options{}, allocator := context.allocator) -> (Object_Response, Error)"
+        brief: "Fetches an object with requested data options."
+      - name: "pay_sui_and_execute"
+        sig: "pay_sui_and_execute :: proc(c: ^Client, keypair: sui.Keypair, recipient: sui.Address, amount: u64, gas_budget := DEFAULT_GAS_BUDGET, allocator := context.allocator) -> (Transaction_Block_Result, Error)"
+        brief: "Runs the full pay_sui dry-run, sign, and execute flow."
+      - name: "balance_destroy"
+        sig: "balance_destroy :: proc(b: ^Balance, allocator := context.allocator)"
+        brief: "Frees an owned Balance."
+      - name: "transaction_block_result_destroy"
+        sig: "transaction_block_result_destroy :: proc(r: ^Transaction_Block_Result, allocator := context.allocator)"
+        brief: "Frees an execution result."
+    example: |
+      import rpc "onaz:chain/sui/rpc"
+      import sui "onaz:chain/sui/core"
+      
+      c := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))
+      defer rpc.client_destroy(&c)
+      owner, _ := sui.address_from_hex("0xa2d14fad...")
+      bal, err := rpc.get_balance(&c, owner)
+      if err != nil {
+          rpc.error_destroy(&err)
+          return
+      }
+      defer rpc.balance_destroy(&bal)
+  - import: "onaz:chain/hedera/core"
+    name: "hedera_core"
+    path: "lib/chain/hedera/core"
+    brief: "Hedera keys, account IDs with HIP-15 checksums, hand-built CryptoTransfer transactions, and signing."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/slip10", "onaz:encoding/protobuf"]
+    highlights:
+      - "Ed25519 and ECDSA keys from seeds, DER, or Hedera mnemonic derivation paths, with signing and verification."
+      - "HIP-15 account ID parsing and formatting with checksums and EVM address conversions."
+      - "Protobuf-encoded TransactionBody and CryptoTransfer builders, signed transactions, SHA-384 hashes, and verification."
+    api:
+      - name: "transfer_hbar"
+        sig: "transfer_hbar :: proc(from, to: Account_Id, tinybars: i64, node: Account_Id, valid_start: Timestamp, fee: u64, memo: string, allocator := context.allocator) -> (Transaction_Body, Error)"
+        brief: "Builds a balanced two-entry HBAR CryptoTransfer body."
+      - name: "body_to_bytes"
+        sig: "body_to_bytes :: proc(body: Transaction_Body, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Serializes a TransactionBody to protobuf bytes."
+      - name: "sign_body"
+        sig: "sign_body :: proc(body_bytes: []u8, keys: []Key, allocator := context.allocator) -> (Signed_Transaction, Error)"
+        brief: "Builds the signature map and SignedTransaction for body bytes."
+      - name: "transaction_to_bytes"
+        sig: "transaction_to_bytes :: proc(stx: Signed_Transaction, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Serializes the outer signed Transaction wrapper."
+      - name: "transaction_hash"
+        sig: "transaction_hash :: proc(bytes: []u8) -> Transaction_Hash"
+        brief: "Computes the SHA-384 transaction hash."
+      - name: "transaction_verify"
+        sig: "transaction_verify :: proc(data: []u8, allocator := context.allocator) -> bool"
+        brief: "Parses and verifies a serialized Hedera transaction."
+      - name: "key_from_mnemonic"
+        sig: "key_from_mnemonic :: proc(mnemonic, passphrase: string, index: u32) -> (Key, Error)"
+        brief: "Derives a Hedera Ed25519 key from a mnemonic."
+      - name: "account_id_parse"
+        sig: "account_id_parse :: proc(s: string, ledger_id: Ledger_Id) -> (Account_Id, Error)"
+        brief: "Parses an account ID with HIP-15 checksum validation."
+    example: |
+      import hedera "onaz:chain/hedera/core"
+      
+      body, _ := hedera.transfer_hbar(
+          hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678}, 1000,
+          hedera.Account_Id{num = 3}, hedera.Timestamp{seconds = 1700000000},
+          100000, "hi")
+      defer hedera.transaction_body_destroy(&body)
+      body_bytes, _ := hedera.body_to_bytes(body)
+      defer delete(body_bytes)
+      key := hedera.key_from_ed25519_seed(seed32)
+      defer hedera.key_wipe(&key)
+      stx, _ := hedera.sign_body(body_bytes, []hedera.Key{key})
+      defer hedera.signed_transaction_destroy(&stx)
+      raw, _ := hedera.transaction_to_bytes(stx)
+      defer delete(raw)
+      hash := hedera.transaction_hash(raw)
+      ok := hedera.transaction_verify(raw, context.allocator)
+      _ = hash; _ = ok
+  - import: "onaz:chain/hedera/mirror"
+    name: "mirror"
+    path: "lib/chain/hedera/mirror"
+    brief: "Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:chain/hedera/core", "onaz:net/http"]
+    highlights:
+      - "High-level endpoints for account info, balances, tokens, transactions, exchange rates, fees, network nodes, and contract call simulation."
+      - "Bounded link-following paginators for paged endpoints with explicit max_pages limits."
+      - "HTTP, mock, and custom transports, strict JSON decoders, URL query builders, and owned result destructors."
+    api:
+      - name: "http_client_init"
+        sig: "http_client_init :: proc(base_url: string, allocator := context.allocator) -> Client"
+        brief: "Creates a live mirror client for a base URL."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees client state."
+      - name: "account_info"
+        sig: "account_info :: proc(c: ^Client, account_ref: string, allocator := context.allocator) -> (Account_Info, Error)"
+        brief: "Fetches account balance, key, memo, EVM address, and metadata."
+      - name: "account_balance"
+        sig: "account_balance :: proc(c: ^Client, account_ref: string, allocator := context.allocator) -> (Balance, Error)"
+        brief: "Fetches one account balance entry."
+      - name: "transactions"
+        sig: "transactions :: proc(c: ^Client, filter: Transaction_Filter, allocator := context.allocator) -> ([]Transaction, Error)"
+        brief: "Fetches the first page of transactions matching a filter."
+      - name: "transactions_all"
+        sig: "transactions_all :: proc(c: ^Client, filter: Transaction_Filter, max_pages: int, allocator := context.allocator) -> ([]Transaction, Error)"
+        brief: "Follows links up to max_pages and returns all matching transactions."
+      - name: "exchange_rate"
+        sig: "exchange_rate :: proc(c: ^Client, allocator := context.allocator) -> (Exchange_Rate_Set, Error)"
+        brief: "Fetches the current HBAR exchange rate set."
+      - name: "account_info_destroy"
+        sig: "account_info_destroy :: proc(a: ^Account_Info, allocator := context.allocator)"
+        brief: "Frees owned Account_Info fields."
+    example: |
+      import mirror "onaz:chain/hedera/mirror"
+      
+      c := mirror.http_client_init(mirror.TESTNET_BASE_URL)
+      defer mirror.client_destroy(&c)
+      info, err := mirror.account_info(&c, "0.0.2")
+      if err != nil {
+          return
+      }
+      defer mirror.account_info_destroy(&info)
+  - import: "onaz:chain/wallet"
+    name: "wallet"
+    path: "lib/chain/wallet"
+    brief: "Multi-chain wallet core with locked state, account derivation, signing, and crash-safe encrypted wallet files."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/eip712", "onaz:chain/evm/signer", "onaz:chain/evm/tx", "onaz:chain/evm/types", "onaz:chain/hedera/core", "onaz:chain/solana/core", "onaz:chain/sui/core", "onaz:crypto/bip32", "onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/slip10", "onaz:crypto/vault"]
+    highlights:
+      - "One wallet for EVM, Solana, Sui, Hedera Ed25519, and Hedera ECDSA with per-chain derivation paths and address formats."
+      - "BIP-39 mnemonic or single-key import, password unlock/lock/change, add/remove accounts, and optional Hedera account mappings."
+      - "Message and transaction signing dispatch plus crash-safe OWAL files combining authenticated metadata and an Argon2id vault blob; file helpers excluded from js/wasm."
+    api:
+      - name: "wallet_create"
+        sig: "wallet_create :: proc(password: string, word_count: bip39.Word_Count, allocator := context.allocator, params := DEFAULT_KDF) -> (w: Wallet, mnemonic: string, err: Error)"
+        brief: "Creates a fresh wallet and returns its one-time BIP-39 mnemonic."
+      - name: "wallet_import_mnemonic"
+        sig: "wallet_import_mnemonic :: proc(phrase: string, passphrase: string, password: string, allocator := context.allocator, params := DEFAULT_KDF) -> (Wallet, Error)"
+        brief: "Imports a wallet from an existing BIP-39 mnemonic."
+      - name: "wallet_unlock"
+        sig: "wallet_unlock :: proc(w: ^Wallet, password: string) -> Error"
+        brief: "Unlocks the encrypted seed with the password."
+      - name: "wallet_lock"
+        sig: "wallet_lock :: proc(w: ^Wallet)"
+        brief: "Locks the wallet and wipes unlocked secret material."
+      - name: "account_add"
+        sig: "account_add :: proc(w: ^Wallet, chain: Chain, index: u32, label: string) -> (handle: Account_Handle, err: Error)"
+        brief: "Adds an account for a chain and derivation index."
+      - name: "account_address"
+        sig: "account_address :: proc(w: ^Wallet, account: Account_Handle) -> (string, Error)"
+        brief: "Returns the formatted native address of an account."
+      - name: "sign_message"
+        sig: "sign_message :: proc(w: ^Wallet, account: Account_Handle, msg: []u8, allocator := context.allocator) -> (Message_Signature, Error)"
+        brief: "Signs a message with the selected chain account."
+      - name: "sign_transaction"
+        sig: "sign_transaction :: proc(w: ^Wallet, account: Account_Handle, payload: Tx_Payload, allocator := context.allocator) -> (Signed_Transaction, Error)"
+        brief: "Signs a chain-specific transaction payload."
+      - name: "wallet_save"
+        sig: "wallet_save :: proc(w: ^Wallet, path: string) -> Error"
+        brief: "Writes the encrypted wallet file crash-safely."
+      - name: "wallet_load"
+        sig: "wallet_load :: proc(path: string, allocator := context.allocator) -> (Wallet, Error)"
+        brief: "Loads an encrypted wallet file."
+    example: |
+      import wallet "onaz:chain/wallet"
+      
+      w, phrase, create_err := wallet.wallet_create("password", .W12, context.allocator)
+      if create_err != .None { return }
+      defer wallet.wallet_destroy(&w)
+      handle, add_err := wallet.account_add(&w, .Evm, 0, "main")
+      if add_err == .None {
+          address, _ := wallet.account_address(&w, handle)
+          sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string("hello"))
+          if sign_err == .None {
+              wallet.message_signature_destroy(&sig)
+          }
+          _ = wallet.wallet_save(&w, "wallet.owal")
+          _ = address
+      }
+      _ = phrase

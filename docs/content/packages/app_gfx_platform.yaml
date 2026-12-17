@@ -1,0 +1,450 @@
+id: "app_gfx_platform"
+title: "Application, Graphics, and Platform"
+description: "Opt-in application loop, software canvas and image/text rendering, and native window, input, accessibility, and desktop protocol layers."
+packages:
+  - import: "onaz:app"
+    name: "app"
+    path: "lib/app"
+    brief: "Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Ready-made run loop or custom step loop with zero idle CPU when no animation or deadline is armed."
+      - "Single monotonic millisecond clock domain shared by event stamps and UI animations."
+      - "Portable platform-to-UI key, button, modifier, cursor, and event translation with no OS APIs."
+    api:
+      - name: "run"
+        sig: "run :: proc(r: ^Runner) -> bool"
+        brief: "Runs the complete managed multi-window loop until exit."
+      - name: "step"
+        sig: "step :: proc(r: ^Runner, timeout_override: i32 = -2) -> bool"
+        brief: "Advances one loop iteration with waiting, event translation, and presentation."
+      - name: "now_ms"
+        sig: "now_ms :: proc() -> u64"
+        brief: "Returns the single monotonic millisecond timestamp."
+      - name: "translate_event"
+        sig: "translate_event :: proc(ev: plat.Event, stamp_ms: u64) -> (ui_ev: ui.Event, ok: bool)"
+        brief: "Translates one platform event into a stamped UI event."
+      - name: "next_wait_ms"
+        sig: "next_wait_ms :: proc(ctxs: []^ui.Context, extra_deadline_ms: u64 = 0, has_extra := false) -> i32"
+        brief: "Computes the next wake delay, or -1 to block indefinitely."
+      - name: "frame_acquire"
+        sig: "frame_acquire :: proc(ft: ^Frame_Target, p: ^plat.Platform, handle: plat.Window_Handle, phys_w, phys_h, scale_permille: i32) -> (lease: Frame_Lease, ok: bool)"
+        brief: "Acquires a draw-in-place or fallback frame target lease."
+    example: |
+      import "onaz:app"
+      import plat "onaz:platform"
+      
+      // Standalone clock and event translation building blocks:
+      stamp := app.now_ms()
+      for raw_ev in events {
+          if ui_ev, ok := app.translate_event(raw_ev, stamp); ok {
+              // dispatch ui_ev to the active UI context
+              _ = ui_ev
+          }
+      }
+  - import: "onaz:gfx/canvas"
+    name: "canvas"
+    path: "lib/gfx/canvas"
+    brief: "Premultiplied-ARGB software canvas with shapes, paths, strokes, gradients, blending, and damage tracking."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "ui"
+    highlights:
+      - "Clipped rects, rounded corners, antialiased shapes and strokes, path fills, gradients, and blend modes."
+      - "Zero-allocation blitting and scaled blits with sampling modes and corner masks."
+      - "Bounded damage accumulation for partial redraws over caller-owned pixel buffers."
+    api:
+      - name: "canvas_make"
+        sig: "canvas_make :: proc(pixels: []u32, width, height, stride: i32) -> Canvas"
+        brief: "Wraps a caller pixel buffer in a canvas with a full-canvas clip."
+      - name: "fill_rect"
+        sig: "fill_rect :: proc(c: ^Canvas, r: Rect, color: Color)"
+        brief: "Fills a rectangle clipped to the canvas and clip bounds."
+      - name: "fill_rounded_rect"
+        sig: "fill_rounded_rect :: proc(c: ^Canvas, r: Rect, radius: i32, color: Color)"
+        brief: "Fills a uniform-radius rounded rectangle."
+      - name: "stroke_line"
+        sig: "stroke_line :: proc(c: ^Canvas, x0, y0, x1, y1, width: f32, color: Color)"
+        brief: "Draws an antialiased line segment."
+      - name: "blit_scaled"
+        sig: "blit_scaled :: proc(c: ^Canvas, dst: Rect, src_pixels: []u32, src_w, src_h, src_stride: i32, src_rect: Rect, mode: Sample_Mode = .Bilinear)"
+        brief: "Copies a source rect into a destination rect with bilinear or nearest sampling."
+      - name: "damage_init"
+        sig: "damage_init :: proc(d: ^Damage, storage: []Rect, width, height: i32) -> Damage_Error"
+        brief: "Initializes bounded damage storage for a canvas size."
+      - name: "damage_add"
+        sig: "damage_add :: proc(d: ^Damage, r: Rect) -> Damage_Error"
+        brief: "Records a changed rectangle in the damage tracker."
+      - name: "damage_rects"
+        sig: "damage_rects :: proc(d: ^Damage) -> []Rect"
+        brief: "Returns the accumulated damage rectangles."
+    example: |
+      package main
+      
+      import "onaz:gfx/canvas"
+      
+      main :: proc() {
+          pixels: [64]u32
+          c := canvas.canvas_make(pixels[:], 8, 8, 8)
+          dirty: [4]canvas.Rect
+          d: canvas.Damage
+          assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
+          assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+          for r in canvas.damage_rects(&d) {
+              canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
+          }
+      }
+  - import: "onaz:gfx/image"
+    name: "gfx_image"
+    path: "lib/gfx/image"
+    brief: "Decodes PNG and JPEG bytes into canvas pixels and builds area-average thumbnails."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas"]
+    guide: "ui"
+    highlights:
+      - "Pure Odin PNG/JPEG sniffing and decoding with dimension limits checked before decode."
+      - "Area-average Fit or Cover thumbnails and one-call decode_thumbnail."
+      - "Outputs packed premultiplied ARGB pixels directly usable by onaz:gfx/canvas."
+    api:
+      - name: "decode"
+        sig: "decode :: proc(data: []u8, allocator: mem.Allocator = context.allocator, options: Decode_Options = {}) -> (Canvas_Image, Decode_Error)"
+        brief: "Sniffs and decodes PNG or JPEG bytes into a premultiplied canvas image."
+      - name: "decode_thumbnail"
+        sig: "decode_thumbnail :: proc(data: []u8, dst_w, dst_h: i32, mode: Thumbnail_Mode = .Fit, allocator: mem.Allocator = context.allocator, options: Decode_Options = {}) -> (Canvas_Image, Decode_Error)"
+        brief: "Decodes an image and immediately scales it to the requested thumbnail size."
+      - name: "thumbnail"
+        sig: "thumbnail :: proc(src: Canvas_Image, dst_w, dst_h: i32, mode: Thumbnail_Mode = .Fit, allocator: mem.Allocator = context.allocator) -> (Canvas_Image, Decode_Error)"
+        brief: "Creates an area-average Fit or Cover thumbnail from a decoded image."
+      - name: "image_free"
+        sig: "image_free :: proc(img: ^Canvas_Image, allocator: mem.Allocator = context.allocator)"
+        brief: "Frees a decoded canvas image pixel buffer."
+    example: |
+      import gfx_image "onaz:gfx/image"
+      
+      thumb, derr := gfx_image.decode_thumbnail(jpeg_bytes, 96, 64, .Cover)
+      if derr == .None {
+          defer gfx_image.image_free(&thumb)
+      }
+  - import: "onaz:gfx/text"
+    name: "text"
+    path: "lib/gfx/text"
+    brief: "Text run grouping, bidi resolution, paragraph layout, shaping, hit testing, and rasterization."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas"]
+    guide: "ui"
+    highlights:
+      - "Portable UAX #9 bidi, script itemization, cluster/run construction, paragraph layout, and hit testing."
+      - "Shaping and rasterization backends over fontconfig/FreeType/HarfBuzz on Linux, DirectWrite on Windows, and CoreText on macOS."
+      - "Caller-registered file or memory fonts and styled spans with per-run size, weight, italic, color, family, and alignment."
+    api:
+      - name: "load"
+        sig: "load :: proc(e: ^Engine, allocator := context.allocator) -> Error"
+        brief: "Loads the platform shaping and font backend into a zero-value engine."
+      - name: "measure"
+        sig: "measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error)"
+        brief: "Measures the pixel width of a single-line text run."
+      - name: "draw"
+        sig: "draw :: proc(e: ^Engine, c: ^canvas.Canvas, x, baseline: i32, text: string, color: canvas.Color, max_width: i32) -> (width: i32, err: Error)"
+        brief: "Shapes and rasterizes one line of text onto a canvas."
+      - name: "layout_paragraph"
+        sig: "layout_paragraph :: proc(e: ^Engine, text: string, opts: Paragraph_Opts, allocator := context.allocator) -> (out: Paragraph_Layout, err: Error)"
+        brief: "Shapes and lays out a paragraph with wrapping, alignment, and line limits."
+      - name: "layout_paragraph_styled"
+        sig: "layout_paragraph_styled :: proc(e: ^Engine, text: string, spans: []Styled_Span, opts: Paragraph_Opts, allocator := context.allocator) -> (out: Paragraph_Layout, err: Error)"
+        brief: "Lays out a paragraph with per-span styles."
+      - name: "caret_position"
+        sig: "caret_position :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, offset: int, affinity: Caret_Affinity) -> (Caret_Position, Text_Error)"
+        brief: "Computes the caret geometry for a byte offset."
+      - name: "offset_for_point"
+        sig: "offset_for_point :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, x, y: i32) -> (int, Text_Error)"
+        brief: "Maps a point to a text byte offset."
+      - name: "register_font_file"
+        sig: "register_font_file :: proc(e: ^Engine, family, path: string, weight: i16 = 0, italic: bool = false, face_index: i32 = 0) -> (Font_Id, Error)"
+        brief: "Registers a caller font file under a family name."
+    example: |
+      import "onaz:gfx/canvas"
+      import "onaz:gfx/text"
+      
+      e: text.Engine
+      if err := text.load(&e); err != nil { return }
+      defer text.unload(&e)
+      width, merr := text.measure(&e, "Hello")
+      if merr == nil {
+          _, _ = text.draw(&e, &surface, 10, 24, "Hello", canvas.rgba(0, 0, 0, 255), width)
+      }
+  - import: "onaz:platform"
+    name: "platform"
+    path: "lib/platform"
+    brief: "Portable window, event, clipboard, and frame-buffer ownership layer with native Linux, Windows, and macOS backends."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:platform/linux/wayland", "onaz:platform/linux/xkb"]
+    guide: "ui"
+    highlights:
+      - "Multi-window platform contract with generational window handles, physical/logical sizing, input, IME, clipboard, file drop, and external waits."
+      - "Frame_Buffers ownership state machine for acquire, submit, cancel, release, pool retirement, and reclaim."
+      - "Compile-time selected backends: Linux Wayland, Win32, and AppKit, with no global state."
+    api:
+      - name: "platform_init"
+        sig: "platform_init :: proc(allocator := context.allocator) -> (^Platform, Error)"
+        brief: "Initializes an independent platform instance."
+      - name: "platform_destroy"
+        sig: "platform_destroy :: proc(p: ^Platform)"
+        brief: "Destroys a platform instance and all its windows."
+      - name: "window_open"
+        sig: "window_open :: proc(p: ^Platform, title: string, logical_w, logical_h: i32, opts: Window_Options = {}, allocator := context.allocator) -> (Window_Handle, Error)"
+        brief: "Opens a window and returns its generational handle."
+      - name: "window_present"
+        sig: "window_present :: proc(p: ^Platform, h: Window_Handle, buf: Pixel_Buffer, damage: []Rect) -> Error"
+        brief: "Copies a caller premultiplied buffer into a window buffer and presents damage."
+      - name: "wait_events"
+        sig: "wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error)"
+        brief: "Blocks for platform events, or polls with timeout 0."
+      - name: "wake"
+        sig: "wake :: proc(p: ^Platform) -> Error"
+        brief: "Wakes a waiting event loop from any thread."
+      - name: "init"
+        sig: "init :: proc(m: ^Frame_Buffers, storage: []Buffer_Slot, buffers_per_pool: int) -> Frame_Error"
+        brief: "Binds caller storage to the frame-buffer ownership manager."
+      - name: "acquire"
+        sig: "acquire :: proc(m: ^Frame_Buffers) -> (Buffer_Handle, Frame_Error)"
+        brief: "Acquires the single drawing slot with a fresh generation token."
+    example: |
+      import plat "onaz:platform"
+      
+      p, err := plat.platform_init()
+      if err != nil { return }
+      defer plat.platform_destroy(p)
+      h, werr := plat.window_open(p, "Hello", 800, 600)
+      if werr != nil { return }
+      defer plat.window_close(p, h)
+      events, _ := plat.wait_events(p, -1)
+      _ = events
+  - import: "onaz:platform/a11y"
+    name: "a11y"
+    path: "lib/platform/a11y"
+    brief: "Bridges UI accessibility snapshots to Windows UI Automation, Linux AT-SPI2, and macOS NSAccessibility."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:platform", "onaz:platform/linux/dbus", "onaz:ui"]
+    guide: "ui"
+    highlights:
+      - "Lazy snapshot pools allocate only after the OS screen reader asks."
+      - "Maps UI roles, states, actions, values, text, and selection to platform accessibility protocols."
+      - "Zero cost when accessibility is not enabled; opt-in live AT-SPI tests."
+    api:
+      - name: "a11y_bridge_attach"
+        sig: "a11y_bridge_attach :: proc(b: ^A11y_Bridge, cfg: A11y_Bridge_Config) -> A11y_Error"
+        brief: "Binds a bridge to the UI context without enabling snapshot work."
+      - name: "a11y_bridge_detach"
+        sig: "a11y_bridge_detach :: proc(b: ^A11y_Bridge)"
+        brief: "Frees lazy pools and clears the bridge binding."
+      - name: "a11y_bridge_flush"
+        sig: "a11y_bridge_flush :: proc(b: ^A11y_Bridge) -> ui.A11y_Changes"
+        brief: "Walks the UI snapshot and classifies changes to publish."
+      - name: "attach_windows"
+        sig: "attach_windows :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error"
+        brief: "Installs the Windows UI Automation provider and window hook."
+      - name: "attach_darwin"
+        sig: "attach_darwin :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error"
+        brief: "Installs macOS NSAccessibility support on the platform view."
+      - name: "a11y_bridge_attach_linux"
+        sig: "a11y_bridge_attach_linux :: proc(b: ^A11y_Bridge) -> (fd: i32, err: A11y_Error)"
+        brief: "Opens the session accessibility bus and watches enabled status."
+    example: |
+      import a11y "onaz:platform/a11y"
+      
+      br: a11y.A11y_Bridge
+      a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx})
+      defer a11y.a11y_bridge_detach(&br)
+      // Linux: a11y.a11y_bridge_attach_linux(&br); per frame: a11y.a11y_bridge_flush(&br)
+  - import: "onaz:platform/filedialog"
+    name: "filedialog"
+    path: "lib/platform/filedialog"
+    brief: "Native folder, open-file, and save-as dialogs behind one async handle and result pair."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:platform", "onaz:platform/linux/dbus"]
+    guide: "ui"
+    highlights:
+      - "One Request/Result API over xdg-desktop-portal on Linux, IFileDialog on Windows, and NSOpenPanel/NSSavePanel on macOS."
+      - "Optional Platform binding wakes the normal event loop via external waits or wake calls without polling."
+      - "Owned path results, cancellable picks, and detailed OS error mapping."
+    api:
+      - name: "dialogs_init"
+        sig: "dialogs_init :: proc(d: ^Dialogs, p: ^plat.Platform, allocator := context.allocator) -> Error"
+        brief: "Initializes dialog state and optionally binds a platform for wakeups."
+      - name: "dialogs_start"
+        sig: "dialogs_start :: proc(d: ^Dialogs, req: Request, allocator := context.allocator) -> (Handle, Error)"
+        brief: "Starts an asynchronous folder, open-file, or save dialog request."
+      - name: "dialogs_poll"
+        sig: "dialogs_poll :: proc(d: ^Dialogs) -> int"
+        brief: "Counts completed dialog handles ready to take."
+      - name: "dialogs_take"
+        sig: "dialogs_take :: proc(d: ^Dialogs, h: Handle) -> (Result, bool)"
+        brief: "Takes the owned result for a completed dialog handle."
+      - name: "dialogs_wait"
+        sig: "dialogs_wait :: proc(d: ^Dialogs, h: Handle, timeout_ms: i32) -> (Result, bool)"
+        brief: "Blocks or polls until a dialog handle completes."
+      - name: "dialogs_cancel"
+        sig: "dialogs_cancel :: proc(d: ^Dialogs, h: Handle) -> bool"
+        brief: "Asks the OS to close an in-flight dialog."
+      - name: "result_destroy"
+        sig: "result_destroy :: proc(r: ^Result)"
+        brief: "Frees paths and error text owned by a result."
+    example: |
+      import fd "onaz:platform/filedialog"
+      
+      d: fd.Dialogs
+      fd.dialogs_init(&d, p)
+      defer fd.dialogs_destroy(&d)
+      h, err := fd.dialogs_start(&d, {
+          kind = .Open_Folder, title = "Downloads folder", start_folder = "/home/u/Downloads",
+      })
+      if err != nil { return }
+      res, ok := fd.dialogs_wait(&d, h, -1)
+      defer fd.result_destroy(&res)
+      if ok && res.status == .Picked {
+          // res.paths[0] is an owned filesystem path
+      }
+  - import: "onaz:platform/linux/wayland"
+    name: "wayland"
+    path: "lib/platform/linux/wayland"
+    brief: "Pure-Odin Wayland client wire protocol and Linux socket connection without libwayland."
+    platforms: [linux]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "ui"
+    highlights:
+      - "Bounds-checked message builder, event reader, and protocol opcodes for core and extension interfaces."
+      - "Socket connection, registry bind helpers, and event queue with error values."
+      - "Portable wire codec still compiles on non-Linux where connection operations report No_Display."
+    api:
+      - name: "connect"
+        sig: "connect :: proc(c: ^Connection, allocator := context.allocator) -> (err: Error)"
+        brief: "Connects to WAYLAND_DISPLAY using XDG_RUNTIME_DIR."
+      - name: "close"
+        sig: "close :: proc(c: ^Connection)"
+        brief: "Closes the Wayland connection."
+      - name: "read_events"
+        sig: "read_events :: proc(c: ^Connection) -> (received: int, err: Error)"
+        brief: "Reads messages from the socket into the event queue."
+      - name: "next_event"
+        sig: "next_event :: proc(c: ^Connection) -> (ev: Event, ok: bool, err: Error)"
+        brief: "Pops one decoded event from the connection queue."
+      - name: "get_registry"
+        sig: "get_registry :: proc(c: ^Connection) -> (registry: u32, err: Error)"
+        brief: "Requests the wl_registry global object."
+      - name: "bind"
+        sig: "bind :: proc(c: ^Connection, registry: u32, name: u32, interface: string, version: u32) -> (id: u32, err: Error)"
+        brief: "Binds a global object from the registry."
+    example: |
+      import "onaz:platform/linux/wayland"
+      
+      conn: wayland.Connection
+      if err := wayland.connect(&conn); err != nil {
+          return
+      }
+      defer wayland.close(&conn)
+      registry := wayland.get_registry(&conn) or_return
+      _ = registry
+  - import: "onaz:platform/linux/dbus"
+    name: "dbus"
+    path: "lib/platform/linux/dbus"
+    brief: "Pure-Odin D-Bus wire codec, session/system bus connection, and client/server layer without libdbus."
+    platforms: [linux]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "ui"
+    highlights:
+      - "Little-endian D-Bus wire writer/reader with variants, arrays, dicts, structs, and owned value trees."
+      - "AUTH EXTERNAL and Hello connection flow, serial-matched calls and replies, signals, match rules, and name requests."
+      - "Server object registration with Properties, Introspectable, and pending dispatch; portable stub on non-Linux."
+    api:
+      - name: "connect"
+        sig: "connect :: proc(c: ^Connection, allocator := context.allocator) -> Error"
+        brief: "Connects to the session bus and performs AUTH and Hello."
+      - name: "close"
+        sig: "close :: proc(c: ^Connection)"
+        brief: "Closes the bus connection."
+      - name: "send_signal"
+        sig: "send_signal :: proc(c: ^Connection, dest, path, iface, member, sig: string, body: []u8, timeout_ms: i32) -> Error"
+        brief: "Sends a D-Bus signal message."
+      - name: "wait_reply"
+        sig: "wait_reply :: proc(c: ^Connection, serial: u32, timeout_ms: i32) -> (Reply, Error)"
+        brief: "Waits for and decodes the reply matching a serial."
+      - name: "add_match"
+        sig: "add_match :: proc(c: ^Connection, rule: string, timeout_ms: i32) -> Error"
+        brief: "Adds a bus match rule."
+      - name: "register_object"
+        sig: "register_object :: proc(c: ^Connection, path, iface: string, handler: Object_Handler, user: rawptr, methods: []Method_Sig = nil) -> Error"
+        brief: "Registers a server object and method handler on a bus path."
+      - name: "dispatch_pending"
+        sig: "dispatch_pending :: proc(c: ^Connection) -> int"
+        brief: "Routes queued calls and signals to registered handlers."
+    example: |
+      import "onaz:platform/linux/dbus"
+      
+      conn: dbus.Connection
+      if err := dbus.connect(&conn); err != nil { return }
+      defer dbus.close(&conn)
+      _ = dbus.dispatch_pending(&conn)
+  - import: "onaz:platform/linux/xkb"
+    name: "xkb"
+    path: "lib/platform/linux/xkb"
+    brief: "Lazy libxkbcommon wrapper for keymap, key translation, modifiers, layouts, and compose sequences."
+    platforms: [linux]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "ui"
+    highlights:
+      - "Loads libxkbcommon lazily through core:dynlib with no link-time dependency."
+      - "Keymap from Wayland fd or layout names, keysym and UTF-8 text per keycode, modifiers, locks, and layout groups."
+      - "Dead-key compose support with best-effort locale table installation."
+    api:
+      - name: "load"
+        sig: "load :: proc(k: ^Keyboard) -> Error"
+        brief: "Loads the xkbcommon library and initializes the keyboard state."
+      - name: "unload"
+        sig: "unload :: proc(k: ^Keyboard)"
+        brief: "Releases the xkbcommon library and keymap state."
+      - name: "set_keymap_fd"
+        sig: "set_keymap_fd :: proc(k: ^Keyboard, fd: linux.Fd, size: u32) -> Error"
+        brief: "Installs a keymap passed as a shared memory file descriptor."
+      - name: "set_keymap_names"
+        sig: "set_keymap_names :: proc(k: ^Keyboard, layout: cstring) -> Error"
+        brief: "Installs a default keymap from one or more layout names."
+      - name: "key"
+        sig: "key :: proc(k: ^Keyboard, wl_keycode: u32, buf: []byte) -> (sym: u32, text: string)"
+        brief: "Translates a Wayland keycode to a keysym and UTF-8 text."
+      - name: "update_mods"
+        sig: "update_mods :: proc(k: ^Keyboard, depressed, latched, locked, group: u32)"
+        brief: "Updates modifier masks and active layout group from Wayland events."
+      - name: "compose_feed"
+        sig: "compose_feed :: proc(k: ^Keyboard, sym: u32, buf: []byte) -> (status: Compose_Status, out_sym: u32, text: string)"
+        brief: "Feeds a keysym through the compose state machine."
+    example: |
+      import "onaz:platform/linux/xkb"
+      
+      kb: xkb.Keyboard
+      if err := xkb.load(&kb); err != nil { return }
+      defer xkb.unload(&kb)
+      text_buf: [32]u8
+      sym, text := xkb.key(&kb, keycode, text_buf[:])
+      _ = sym; _ = text

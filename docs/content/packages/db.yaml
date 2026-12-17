@@ -1,0 +1,241 @@
+id: "db"
+title: "Databases"
+description: "Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning."
+packages:
+  - import: "onaz:db"
+    name: "db"
+    path: "lib/db"
+    brief: "Thin shared SQL layer dispatching over PostgreSQL, MySQL, SQLite, and Turso drivers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:db/mysql", "onaz:db/postgres", "onaz:db/sqlite", "onaz:db/turso"]
+    guide: "db"
+    highlights:
+      - "Tagged-union Conn, Stmt, Row, Rows, and Struct_Plan with one switch per real-work call and zero vtables."
+      - "Portable ? placeholders translated once for PostgreSQL, dialect quoting helpers, and typed low-tier bindings."
+      - "Transactions with savepoints, strict Struct_Plan scanning, Maybe fields, and db struct tags across every driver."
+    api:
+      - name: "exec"
+        sig: "exec :: proc(c: Conn, sql: string, allocator := context.allocator) -> Error"
+        brief: "Executes a SQL statement without parameters."
+      - name: "exec_params"
+        sig: "exec_params :: proc(c: Conn, sql: string, params: ..Param) -> (Exec_Result, Error)"
+        brief: "Executes a parameterized SQL statement and returns affected rows."
+      - name: "query_all"
+        sig: "query_all :: proc(c: Conn, sql: string, allocator := context.allocator) -> (rows: Rows, err: Error)"
+        brief: "Runs a query and returns owned rows across the tagged driver."
+      - name: "rows_destroy"
+        sig: "rows_destroy :: proc(rows: Rows, allocator := context.allocator)"
+        brief: "Frees rows returned by query_all."
+      - name: "prepare"
+        sig: "prepare :: proc(c: Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
+        brief: "Prepares a statement or validates and caches SQL for one-shot drivers."
+      - name: "tx_begin"
+        sig: "tx_begin :: proc(c: Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
+        brief: "Starts a transaction with optional isolation and read-only settings."
+      - name: "tx_commit"
+        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+        brief: "Commits an active transaction."
+      - name: "query_all_struct"
+        sig: "query_all_struct :: proc($T: typeid, c: Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+        brief: "Queries rows and scans them into a slice of structs."
+    example: |
+      import "onaz:db"
+      
+      // c is a db.Conn opened through one of the four drivers.
+      err := db.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+      if err == .None {
+          rows, qerr := db.query_all(c, "SELECT id FROM t")
+          if qerr == .None {
+              defer db.rows_destroy(rows)
+          }
+      }
+  - import: "onaz:db/sqlite"
+    name: "sqlite"
+    path: "lib/db/sqlite"
+    brief: "Pure-Odin SQLite port with a sans-I/O storage stack, SQL compiler, VDBE, writable pager, and high-tier API."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "db"
+    highlights:
+      - "Read/write memory and file VFS, crash-safe rollback-journal pager, B-tree tables and secondary indexes, and WAL-free schema catalog."
+      - "Zero-allocation SQL tokenizer, flat AST parser, VDBE virtual machine, query compiler, and prepared statements."
+      - "High-tier exec, transactions with nested savepoints, bound parameters, strict struct scanning, and O(log N) rowid/index seeks."
+    api:
+      - name: "db_open_memory_rw"
+        sig: "db_open_memory_rw :: proc(db: ^DB, allocator := context.allocator) -> Error"
+        brief: "Opens a brand-new writable in-memory SQLite database."
+      - name: "db_open_file_rw"
+        sig: "db_open_file_rw :: proc(db: ^DB, path: string, allocator := context.allocator) -> Error"
+        brief: "Opens an existing database file or creates a new one."
+      - name: "db_close"
+        sig: "db_close :: proc(db: ^DB) -> Error"
+        brief: "Closes the database and releases its resources."
+      - name: "exec"
+        sig: "exec :: proc(db: ^DB, sql: string, allocator := context.allocator) -> Error"
+        brief: "Executes SQL DDL or DML against the database."
+      - name: "exec_params"
+        sig: "exec_params :: proc(db: ^DB, sql: string, params: ..Param) -> Error"
+        brief: "Executes a parameterized statement with real bound parameters."
+      - name: "prepare"
+        sig: "prepare :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (s: Prepared_Stmt, err: Error)"
+        brief: "Compiles a SQL statement into a prepared statement."
+      - name: "step"
+        sig: "step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error)"
+        brief: "Advances a prepared statement to the next row or completion."
+      - name: "query_all"
+        sig: "query_all :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
+        brief: "Runs a SELECT and returns every row with owned values."
+      - name: "query_all_struct"
+        sig: "query_all_struct :: proc($T: typeid, db: ^DB, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+        brief: "Runs a parameterized SELECT and scans every row into structs."
+    example: |
+      import sqlite "onaz:db/sqlite"
+      
+      db: sqlite.DB
+      if err := sqlite.db_open_memory_rw(&db); err != .None { return }
+      defer sqlite.db_close(&db)
+      if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+      _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
+  - import: "onaz:db/postgres"
+    name: "postgres"
+    path: "lib/db/postgres"
+    brief: "Pure-Odin sans-I/O PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, pooling, and scanning."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:crypto/tls", "onaz:net/loop"]
+    guide: "db"
+    highlights:
+      - "Protocol 3.2 startup negotiation, SCRAM-SHA-256/-PLUS, MD5, cleartext auth, SSL/TLS, and binary/text codecs."
+      - "Blocking core:net driver plus async net/loop driver and lock-free per-loop connection pool policy."
+      - "Extended-query helpers, transactions with isolation options, savepoints, zero-reflection struct scanning, and sanitizers."
+    api:
+      - name: "connect"
+        sig: "connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> Error"
+        brief: "Opens and authenticates a blocking PostgreSQL connection."
+      - name: "close"
+        sig: "close :: proc(c: ^Conn) -> Error"
+        brief: "Sends Terminate and releases connection resources."
+      - name: "exec"
+        sig: "exec :: proc(c: ^Conn, sql: string) -> Error"
+        brief: "Executes a simple SQL command."
+      - name: "query_all"
+        sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (result: Result, err: Error)"
+        brief: "Runs a simple query and returns owned rows and column metadata."
+      - name: "exec_params"
+        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> (res: Command_Result, err: Error)"
+        brief: "Runs a binary extended-query command with bound parameters."
+      - name: "query_all_struct"
+        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+        brief: "Runs a parameterized query and scans rows into structs."
+      - name: "tx_begin"
+        sig: "tx_begin :: proc(c: ^Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
+        brief: "Starts a blocking transaction with isolation and read-only options."
+      - name: "tx_commit"
+        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+        brief: "Commits the blocking transaction."
+    example: |
+      import pg "onaz:db/postgres"
+      
+      c: pg.Conn
+      if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != .None { return }
+      defer pg.close(&c)
+      rows, err := pg.query_all(&c, "SELECT 1")
+      if err == .None { defer pg.result_destroy(&rows) }
+  - import: "onaz:db/mysql"
+    name: "mysql"
+    path: "lib/db/mysql"
+    brief: "Pure-Odin MySQL and MariaDB wire client with blocking and loop drivers, TLS, compression, transactions, and scanning."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:compress/zstd", "onaz:crypto/tls", "onaz:net/loop"]
+    guide: "db"
+    highlights:
+      - "Handshake v10, mysql_native_password, caching_sha2_password, MariaDB ed25519 auth, TLS, and zlib/zstd compressed framing."
+      - "Low-tier sans-I/O Core, blocking high-tier connect/exec/query_all, and async Async_Conn with pooling on the loop."
+      - "Binary prepared parameters, transactions with isolation/read-only modes, savepoints, strict struct scanning, and sanitizers."
+    api:
+      - name: "connect"
+        sig: "connect :: proc(host: string, port: int, cfg: Client_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+        brief: "Opens and authenticates a blocking MySQL/MariaDB connection."
+      - name: "close"
+        sig: "close :: proc(conn: ^Conn)"
+        brief: "Closes the connection and frees its buffers."
+      - name: "exec"
+        sig: "exec :: proc(conn: ^Conn, sql: string) -> Error"
+        brief: "Executes a SQL command."
+      - name: "query_all"
+        sig: "query_all :: proc(conn: ^Conn, sql: string, allocator := context.allocator) -> (res: Query_Result, err: Error)"
+        brief: "Runs a query and returns result rows and columns."
+      - name: "exec_params"
+        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Query_Param) -> (OK_Packet, Error)"
+        brief: "Executes a binary prepared statement with parameters."
+      - name: "query_all_struct"
+        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Query_Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+        brief: "Runs a parameterized query and scans rows into structs."
+      - name: "tx_begin"
+        sig: "tx_begin :: proc(tx: ^Tx, conn: ^Conn, opts := Tx_Options{}) -> Error"
+        brief: "Starts a transaction with isolation and read-only options."
+      - name: "tx_commit"
+        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+        brief: "Commits the transaction."
+    example: |
+      import mysql "onaz:db/mysql"
+      
+      conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{user = "root"})
+      if err != .None { return }
+      defer mysql.close(conn)
+      if err = mysql.exec(conn, "SELECT 1"); err != .None { return }
+  - import: "onaz:db/turso"
+    name: "turso"
+    path: "lib/db/turso"
+    brief: "Pure-Odin Turso SQLite-compatible engine with WAL, pager, B-trees, query execution, and struct scanning."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "db"
+    highlights:
+      - "Separate SQLite-compatible engine with WAL scanning/append/checkpoint, memory and file IO, and write pager."
+      - "B-tree reads and writes, SQL lexer/parser/AST, query planner, statement VM, and prepared statements."
+      - "High-tier open, exec, parameterized queries, nested savepoints, sanitizers, and strict struct scanning."
+    api:
+      - name: "open_memory"
+        sig: "open_memory :: proc(main_data: []u8, wal_data: []u8 = nil, deferred := false, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+        brief: "Opens a connection over borrowed database bytes and optional WAL bytes."
+      - name: "open_file"
+        sig: "open_file :: proc(path: string, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+        brief: "Opens a database file."
+      - name: "close"
+        sig: "close :: proc(c: ^Conn)"
+        brief: "Closes the connection and releases its resources."
+      - name: "exec"
+        sig: "exec :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> Error"
+        brief: "Executes SQL DDL or DML."
+      - name: "exec_params"
+        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> Error"
+        brief: "Executes a parameterized statement."
+      - name: "prepare"
+        sig: "prepare :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
+        brief: "Compiles SQL into a prepared statement."
+      - name: "step"
+        sig: "step :: proc(s: ^Stmt) -> (Step_Result, Error)"
+        brief: "Advances a prepared statement."
+      - name: "query_all"
+        sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
+        brief: "Runs a SELECT and returns owned rows."
+      - name: "query_all_struct"
+        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+        brief: "Runs a parameterized SELECT and scans into structs."
+    example: |
+      import turso "onaz:db/turso"
+      
+      c, err := turso.open_file("app.db")
+      if err != .None { return }
+      defer turso.close(c)
+      if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != .None { return }

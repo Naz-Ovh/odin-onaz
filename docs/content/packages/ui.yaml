@@ -1,0 +1,311 @@
+id: "ui"
+title: "User Interface"
+description: "Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels."
+packages:
+  - import: "onaz:ui"
+    name: "ui"
+    path: "lib/ui"
+    brief: "Portable immediate-style widget core over a retained tree with caller-owned storage and staged frames."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Staged and committed frames with rollback and one hit-test, focus, and layout pass."
+      - "Zero OS code, foreign imports, or heap allocation: all storage is caller-owned."
+      - "Keyboard, mouse, IME, clipboard, accessibility, animation, undo, virtualization, and a broad widget set."
+    api:
+      - name: "context_init"
+        sig: "context_init :: proc(ctx: ^Context, cfg: Config) -> Error"
+        brief: "Binds caller storage, theme, text interface, and damage storage to a context."
+      - name: "frame_begin"
+        sig: "frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, viewport_h: i32, scale_permille: i32) -> Error"
+        brief: "Starts a build and paint pass into the supplied canvas surface."
+      - name: "frame_end"
+        sig: "frame_end :: proc(ctx: ^Context) -> (bool, Error)"
+        brief: "Commits the staged frame and reports whether it committed."
+      - name: "column"
+        sig: "column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error"
+        brief: "Opens a vertical layout container."
+      - name: "button"
+        sig: "button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (bool, Error)"
+        brief: "Draws a button and reports whether it was activated in this frame."
+      - name: "end"
+        sig: "end :: proc(ctx: ^Context) -> Error"
+        brief: "Closes the current container opened by column or row."
+    example: |
+      package main
+      
+      import "onaz:gfx/canvas"
+      import ui "onaz:ui"
+      import theme "onaz:ui/theme"
+      
+      main :: proc() {
+          th: theme.Theme
+          theme.init(&th)
+          nodes: [256]ui.Node
+          strings_a: [8192]u8
+          strings_b: [8192]u8
+          damage: [16]canvas.Rect
+          pixels: [800 * 600]u32
+      
+          ctx: ui.Context
+          cfg := ui.Config{
+              nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+              damage = damage[:], theme = &th, text = my_text_iface,
+          }
+          if err := ui.context_init(&ctx, cfg); err != nil { return }
+          surface := canvas.canvas_make(pixels[:], 800, 600, 800)
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+          _ = ui.column(&ctx, "root", {gap = 8, pad = 8})
+          clicked, _ := ui.button(&ctx, "go", "Go")
+          _ = ui.end(&ctx)
+          committed, _ := ui.frame_end(&ctx)
+          _ = clicked && committed
+      }
+  - import: "onaz:ui/theme"
+    name: "theme"
+    path: "lib/ui/theme"
+    brief: "Portable colour and metric tokens for the headless UI core with built-in light and dark defaults."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:gfx/canvas"]
+    guide: "ui"
+    highlights:
+      - "Precision Compact light and dark defaults covering surfaces, accents, borders, typography, and spacing."
+      - "WCAG contrast helpers and set_accent derive readable ink and accent variants."
+      - "Optional token accessors fall back to older themes so prior Theme values stay valid."
+    api:
+      - name: "init"
+        sig: "init :: proc(t: ^Theme)"
+        brief: "Fills the theme with built-in light Precision Compact defaults."
+      - name: "init_dark"
+        sig: "init_dark :: proc(t: ^Theme)"
+        brief: "Fills the theme with the matching dark colour defaults."
+      - name: "valid"
+        sig: "valid :: proc(t: ^Theme) -> bool"
+        brief: "Validates colour and metric bounds, accepting unset optional tokens."
+      - name: "set_accent"
+        sig: "set_accent :: proc(t: ^Theme, accent: canvas.Color)"
+        brief: "Sets the accent and derives focus, hover, selection, and accent ink tokens."
+    example: |
+      import theme "onaz:ui/theme"
+      
+      th: theme.Theme
+      theme.init(&th)
+      // th.accent = ... // host overrides on top
+  - import: "onaz:ui/overlay"
+    name: "overlay"
+    path: "lib/ui/overlay"
+    brief: "Portable in-window menus, selects, popovers, and modal popups for UI hosts."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Dropdowns, selects, rich context menus with submenus, checkable items, shortcuts, and icons."
+      - "Anchored info popovers and centred modal popups with keyboard and pointer navigation."
+      - "Zero allocation and borrowing string config; modal input never clicks through."
+    api:
+      - name: "open"
+        sig: "open :: proc(s: ^State, cfg: Config)"
+        brief: "Opens the overlay with the supplied kind, anchor, and item or info configuration."
+      - name: "close"
+        sig: "close :: proc(s: ^State)"
+        brief: "Dismisses the overlay silently."
+      - name: "input"
+        sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+        brief: "Consumes overlay events and reports accepted, closed, and chosen values."
+      - name: "draw"
+        sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the open overlay and stores its hit geometry."
+      - name: "select_dropdown_open"
+        sig: "select_dropdown_open :: proc(s: ^Select_Dropdown, anchor: canvas.Rect, items: []string, selected: int, menu_items: []Menu_Item = nil)"
+        brief: "Opens a reusable select dropdown bound to an anchor rect."
+    example: |
+      import "onaz:ui/overlay"
+      
+      ov: overlay.State
+      ov_cfg := overlay.Config{
+          kind = .Select, anchor = trigger_rect,
+          items = choices[:], selected = my_selected,
+      }
+      overlay.open(&ov, ov_cfg)
+      res := overlay.input(&ov, ev)
+      if res.accepted { my_selected = res.index }
+      _ = overlay.draw(&ov, canvas, ov_cfg, text, th)
+  - import: "onaz:ui/tooltip"
+    name: "tooltip"
+    path: "lib/ui/tooltip"
+    brief: "Portable hover and focus tooltips with timer-driven visibility and edge-aware placement."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Arm, tick, hide, and next_deadline_ms state machine avoids polling."
+      - "Placement prefers the requested side, flips at edges, and clamps inside an 8px margin."
+      - "Word-wraps via the caller text interface with no allocation or OS code."
+    api:
+      - name: "arm"
+        sig: "arm :: proc(s: ^State, anchor: canvas.Rect, text: string, now_ms: u64, delay_ms: u32 = 0)"
+        brief: "Starts or maintains hover timing for an anchor and text."
+      - name: "tick"
+        sig: "tick :: proc(s: ^State, now_ms: u64) -> (visible_changed: bool)"
+        brief: "Promotes the tooltip to visible once the delay has elapsed."
+      - name: "hide"
+        sig: "hide :: proc(s: ^State) -> (visible_changed: bool)"
+        brief: "Dismisses the tooltip immediately and disarms it."
+      - name: "next_deadline_ms"
+        sig: "next_deadline_ms :: proc(s: ^State) -> (deadline_ms: u64, armed: bool)"
+        brief: "Reports the one-shot deadline for an armed but hidden tooltip."
+      - name: "draw"
+        sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the visible tooltip and stores its bounds."
+    example: |
+      import "onaz:ui/tooltip"
+      
+      tooltip.arm(&tip, trigger_rect, "Download again", now_ms)
+      if tooltip.tick(&tip, now_ms) {
+          // just became visible: invalidate the window
+      }
+      tooltip.draw(&tip, canvas, tooltip.Config{
+          text = "Download again", anchor = trigger_rect, side = .Top,
+      }, text_iface, th)
+  - import: "onaz:ui/toast"
+    name: "toast"
+    path: "lib/ui/toast"
+    brief: "Portable transient notification bubbles with action and dismiss buttons."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Fixed inline message and action buffers make stack-formatted strings safe without allocation."
+      - "Six-toast stack with configurable corners, durations, expiry ticks, and deadline reporting."
+      - "Pointer input only consumes clicks on visible toast action or dismiss buttons."
+    api:
+      - name: "push"
+        sig: "push :: proc(s: ^State, kind: Kind, message: string, now_ms: u64, duration_ms: u32 = 0, action: string = \"\") -> u32"
+        brief: "Pushes a toast and returns its unique nonzero id."
+      - name: "dismiss"
+        sig: "dismiss :: proc(s: ^State, id: u32) -> bool"
+        brief: "Removes the toast with the given id."
+      - name: "tick"
+        sig: "tick :: proc(s: ^State, now_ms: u64) -> (changed: bool)"
+        brief: "Expires toasts whose duration has elapsed."
+      - name: "input"
+        sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+        brief: "Consumes pointer events hitting toast action or dismiss buttons."
+      - name: "draw"
+        sig: "draw :: proc(s: ^State, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the active toast stack and stores hit rectangles."
+    example: |
+      import "onaz:ui/toast"
+      
+      id := toast.push(&toasts, .Success, "Download complete", now_ms, 0, "Open")
+      if toast.tick(&toasts, now_ms) {
+          // expired: invalidate the window
+      }
+      res := toast.input(&toasts, ev)
+      if res.handled { _ = id }
+      toast.draw(&toasts, canvas, text_iface, th)
+  - import: "onaz:ui/dialog"
+    name: "dialog"
+    path: "lib/ui/dialog"
+    brief: "Portable centred dialog frames with title bar, optional modal backdrop, and footer buttons."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "Caller-filled content rect supports layout-then-paint or paint-after-frame workflows."
+      - "Modal backdrop consumption, Escape and backdrop dismissal, keyboard focus cycling, and optional context binding."
+      - "Zero allocation and flat Precision Compact painting."
+    api:
+      - name: "open"
+        sig: "open :: proc(s: ^State, cfg: Config)"
+        brief: "Opens the dialog and resets its state."
+      - name: "close"
+        sig: "close :: proc(s: ^State)"
+        brief: "Dismisses the dialog silently."
+      - name: "input"
+        sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+        brief: "Consumes dialog input and reports close actions and pressed buttons."
+      - name: "layout"
+        sig: "layout :: proc(s: ^State, canvas_w, canvas_h: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
+        brief: "Computes the centred panel and content rect without painting."
+      - name: "draw_frame"
+        sig: "draw_frame :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
+        brief: "Paints the dialog frame around and returns the content rect."
+      - name: "bind_context"
+        sig: "bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle)"
+        brief: "Ties modal focus trapping to a UI context subtree."
+    example: |
+      import "onaz:ui/dialog"
+      
+      dlg_cfg := dialog.Config{
+          title = "Settings", modal = true, dismiss_on_backdrop = true,
+          show_close = true, primary_label = "OK", secondary_label = "Cancel",
+      }
+      dialog.open(&dlg, dlg_cfg)
+      res := dialog.input(&dlg, ev)
+      if res.handled {
+          // consumed: skip base dispatch
+      }
+      content, ok := dialog.draw_frame(&dlg, canvas, dlg_cfg, text, th)
+      if ok {
+          // draw inner widgets inside content
+      }
+  - import: "onaz:ui/color_picker"
+    name: "color_picker"
+    path: "lib/ui/color_picker"
+    brief: "Portable HSV color picker with hue wheel, SV triangle, alpha bar, readouts, and presets."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+    guide: "ui"
+    highlights:
+      - "ImGui-style hue wheel and rotating saturation-value triangle with antialiased rims."
+      - "Optional alpha pill, current-color chip, hex and RGBA readouts, and preset swatches."
+      - "Inline or floating popover mode with drag capture and keyboard/pointer input."
+    api:
+      - name: "init"
+        sig: "init :: proc(s: ^State, initial: canvas.Color)"
+        brief: "Initializes picker state from an initial premultiplied colour."
+      - name: "input"
+        sig: "input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result"
+        brief: "Processes pointer and keyboard input, reporting changes and handling."
+      - name: "draw"
+        sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the picker inside its configured bounds."
+      - name: "color"
+        sig: "color :: proc(s: ^State) -> canvas.Color"
+        brief: "Returns the current premultiplied colour."
+      - name: "hsva_to_color"
+        sig: "hsva_to_color :: proc(c: HSVA) -> canvas.Color"
+        brief: "Converts HSVA values to premultiplied ARGB canvas colour."
+      - name: "format_hex"
+        sig: "format_hex :: proc(c: canvas.Color, show_alpha: bool, buf: []u8) -> string"
+        brief: "Writes a #RRGGBB or #RRGGBBAA readout into the caller buffer."
+      - name: "open_popover"
+        sig: "open_popover :: proc(s: ^State)"
+        brief: "Opens the picker as a floating popover."
+    example: |
+      import "onaz:ui/color_picker"
+      
+      picker_cfg := color_picker.Config{
+          bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
+          show_alpha = true, show_swatches = true,
+      }
+      color_picker.init(&picker, initial)
+      res := color_picker.input(&picker, ev, picker_cfg)
+      if res.changed { chosen = color_picker.color(&picker) }
+      color_picker.draw(&picker, canvas, picker_cfg, text, th)

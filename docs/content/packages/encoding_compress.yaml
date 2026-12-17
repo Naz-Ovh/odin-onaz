@@ -1,0 +1,399 @@
+id: "encoding_compress"
+title: "Encoding and Compression"
+description: "YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard."
+packages:
+  - import: "onaz:encoding/yaml"
+    name: "yaml"
+    path: "lib/encoding/yaml"
+    brief: "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, and marshal/unmarshal."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/codec"]
+    guide: "encoding"
+    highlights:
+      - "Strict YAML 1.2 Core Schema scalar resolution with duplicate-key rejection and anchor/alias support."
+      - "Flat node IDs with on-demand value access, canonical or style-preserving emitter, events, and JSON conversion."
+      - "Reflection marshal/unmarshal and format-preserving scalar editing; file helpers excluded from js/wasm."
+    api:
+      - name: "parse"
+        sig: "parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Tree, Error)"
+        brief: "Parses a whole YAML stream into a borrowed-source flat tree."
+      - name: "tree_destroy"
+        sig: "tree_destroy :: proc(t: ^Tree)"
+        brief: "Frees tree nodes, documents, tags, and filtered scalar storage."
+      - name: "doc_count"
+        sig: "doc_count :: proc(t: ^Tree) -> int"
+        brief: "Returns the number of documents in the stream."
+      - name: "doc_root"
+        sig: "doc_root :: proc(t: ^Tree, i: int) -> Node_Id"
+        brief: "Returns the root node id of document i."
+      - name: "scalar_kind"
+        sig: "scalar_kind :: proc(t: ^Tree, id: Node_Id) -> Scalar_Kind"
+        brief: "Resolves a scalar node under the Core Schema on demand."
+      - name: "emit"
+        sig: "emit :: proc(t: ^Tree, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, bool)"
+        brief: "Emits a tree as canonical or style-preserving YAML text."
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
+        brief: "Serializes a Go-style Odin value to YAML bytes."
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Decodes YAML bytes directly into a typed Odin value."
+    example: |
+      import yaml "onaz:encoding/yaml"
+      
+      tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
+      defer yaml.tree_destroy(&tree)
+      if err.code != .None {
+          // err.line, err.col, err.offset, err.code, err.msg
+      }
+      text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
+      defer delete(text)
+      _ = ok
+  - import: "onaz:encoding/toml"
+    name: "toml"
+    path: "lib/encoding/toml"
+    brief: "Pure-Odin TOML 1.1 parser, arena-backed DOM, emitters, Builder, and format-preserving scalar editor."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/codec"]
+    guide: "encoding"
+    highlights:
+      - "TOML 1.1 parsing including dotted keys, arrays of tables, inline tables, datetimes, and multi-line strings."
+      - "Arena-backed Document DOM with table_get lookup plus canonical TOML and JSON emitters."
+      - "Reflection marshal/unmarshal with struct tags, map support, custom hooks, and a procedural Builder; file helpers excluded from js/wasm."
+    api:
+      - name: "parse"
+        sig: "parse :: proc(src: string, opts := Options{}, allocator := context.allocator) -> (Document, Status)"
+        brief: "Parses TOML text into an arena-backed Document."
+      - name: "document_root"
+        sig: "document_root :: proc(doc: ^Document) -> ^Node"
+        brief: "Returns the root table node of a parsed document."
+      - name: "table_get"
+        sig: "table_get :: proc(node: ^Node, key: string) -> ^Node"
+        brief: "Looks up a child key in a table node."
+      - name: "emit"
+        sig: "emit :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+        brief: "Emits a document as canonical TOML text."
+      - name: "emit_json"
+        sig: "emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+        brief: "Emits a document as JSON text."
+      - name: "document_destroy"
+        sig: "document_destroy :: proc(doc: ^Document)"
+        brief: "Frees a parsed document and its arena storage."
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
+        brief: "Serializes an Odin value to TOML bytes."
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Decodes TOML bytes directly into a typed Odin value."
+    example: |
+      import toml "onaz:encoding/toml"
+      
+      doc, status := toml.parse(cfg_src, toml.Options{}, allocator)
+      if status != .None { return }
+      defer toml.document_destroy(&doc)
+      root := toml.document_root(&doc)
+      mirrors := toml.table_get(root, "mirrors")
+      _ = mirrors
+  - import: "onaz:encoding/codec"
+    name: "codec"
+    path: "lib/encoding/codec"
+    brief: "Shared reflection, struct-tag, nullable, numeric, map-entry, hook, and error-path helpers for format codecs."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "encoding"
+    highlights:
+      - "Reflection field caches, struct tag parsing, and nullable pointer/union/Maybe unwrapping."
+      - "Checked numeric narrowing, map-entry collection with key sorting, and bit-set reads."
+      - "Error paths and shared Unmarshal_Error kinds used by TOML and YAML."
+    api:
+      - name: "field_cache_init"
+        sig: "field_cache_init :: proc(fc: ^Field_Cache, alloc: runtime.Allocator)"
+        brief: "Initializes a reflection field metadata cache."
+      - name: "field_cache_destroy"
+        sig: "field_cache_destroy :: proc(fc: ^Field_Cache)"
+        brief: "Frees cached struct metadata."
+      - name: "parse_field_tag"
+        sig: "parse_field_tag :: proc(raw_tag, key, default_name: string) -> (name: string, skip, omit_empty: bool)"
+        brief: "Parses a struct tag such as toml or yaml into name, skip, and omit-empty flags."
+      - name: "unwrap_nullable"
+        sig: "unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool)"
+        brief: "Dereferences pointers and active union or Maybe variants."
+      - name: "read_any_int"
+        sig: "read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) -> (ival: i64, uval: u64, is_signed: bool, ok: bool)"
+        brief: "Reads signed or unsigned integer values losslessly for narrowing."
+      - name: "collect_map_entries"
+        sig: "collect_map_entries :: proc(raw_map: ^mem.Raw_Map, tmi: ^runtime.Type_Info_Map, sort_keys: bool, out: ^[dynamic]Map_KV) -> Map_Error"
+        brief: "Extracts typed map entries for deterministic encoding."
+    example: |
+      import "onaz:encoding/codec"
+      
+      fc: codec.Field_Cache
+      codec.field_cache_init(&fc, context.allocator)
+      defer codec.field_cache_destroy(&fc)
+      name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+      _, _, _ = name, skip, omit
+  - import: "onaz:encoding/protobuf"
+    name: "protobuf"
+    path: "lib/encoding/protobuf"
+    brief: "Pure-Odin Protocol Buffers proto3 wire-format codec with low-level and reflection tiers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/codec"]
+    guide: "encoding"
+    highlights:
+      - "Low-tier Encoder/Decoder for tags, varints, fixed widths, lengths, packed fields, sub-decoders, and strict validation."
+      - "High-tier reflection marshal/unmarshal from Odin structs with pb struct tags and proto3 default omission."
+      - "33-bit field number bounds, strict UTF-8 checks, overflow detection, and bounded recursion depth."
+    api:
+      - name: "encoder_init"
+        sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+        brief: "Initializes a wire-format encoder buffer."
+      - name: "put_tag"
+        sig: "put_tag :: proc(e: ^Encoder, field: u32, wire: Wire_Type) -> Error"
+        brief: "Writes and validates a field tag."
+      - name: "put_varint"
+        sig: "put_varint :: proc(e: ^Encoder, v: u64) -> Error"
+        brief: "Writes a bare unsigned varint."
+      - name: "decoder_init"
+        sig: "decoder_init :: proc(data: []u8) -> Decoder"
+        brief: "Initializes a decoder over wire bytes."
+      - name: "next_field"
+        sig: "next_field :: proc(d: ^Decoder) -> (field: u32, wire: Wire_Type, ok: bool, err: Error)"
+        brief: "Reads the next tag and leaves the decoder ready for its value."
+      - name: "get_uint64"
+        sig: "get_uint64 :: proc(d: ^Decoder) -> (u64, Error)"
+        brief: "Reads the current field as a uint64 varint."
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes a tagged Odin struct to protobuf bytes."
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []u8, target: any, allocator := context.allocator) -> Error"
+        brief: "Decodes protobuf bytes into a target struct."
+      - name: "validate"
+        sig: "validate :: proc(data: []u8) -> Error"
+        brief: "Validates every tag, wire type, length, and varint in a message."
+    example: |
+      import pb "onaz:encoding/protobuf"
+      
+      e: pb.Encoder
+      if err := pb.encoder_init(&e); err != pb.Error.None { return }
+      defer pb.encoder_destroy(&e)
+      _ = pb.put_tag(&e, 1, .Varint)
+      _ = pb.put_varint(&e, 42)
+  - import: "onaz:encoding/rlp"
+    name: "rlp"
+    path: "lib/encoding/rlp"
+    brief: "Fast zero-dependency Ethereum RLP encoder and strict canonical decoder."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "encoding"
+    highlights:
+      - "Byte, string, bool, integer, and nested-list encoding over a reusable dynamic buffer."
+      - "Strict canonical decoding with bounded depth, short/long form validation, and zero-copy payload views."
+      - "One-shot helpers and whole-payload validate; independent of EVM types."
+    api:
+      - name: "encoder_init"
+        sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+        brief: "Initializes an RLP encoder buffer."
+      - name: "encoder_destroy"
+        sig: "encoder_destroy :: proc(e: ^Encoder)"
+        brief: "Frees an encoder buffer."
+      - name: "encoder_bytes"
+        sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
+        brief: "Returns the encoded bytes borrowed from the encoder."
+      - name: "list_begin"
+        sig: "list_begin :: proc(e: ^Encoder) -> int"
+        brief: "Marks the start of a list payload and returns its position."
+      - name: "list_end"
+        sig: "list_end :: proc(e: ^Encoder, mark: int) -> Error"
+        brief: "Closes a list opened at mark and writes its canonical prefix."
+      - name: "encode_bytes"
+        sig: "encode_bytes :: proc(e: ^Encoder, data: []u8) -> Error"
+        brief: "Encodes a byte string."
+      - name: "decoder_init"
+        sig: "decoder_init :: proc(data: []u8) -> Decoder"
+        brief: "Initializes a borrowed-cursor decoder."
+      - name: "decode_header"
+        sig: "decode_header :: proc(d: ^Decoder) -> (Header, Error)"
+        brief: "Reads and validates one canonical RLP prefix."
+      - name: "decode_bytes"
+        sig: "decode_bytes :: proc(d: ^Decoder) -> ([]u8, Error)"
+        brief: "Decodes a byte string as a zero-copy view."
+      - name: "decode_list"
+        sig: "decode_list :: proc(d: ^Decoder) -> (Decoder, Error)"
+        brief: "Returns a bounded child decoder over a list payload."
+      - name: "validate"
+        sig: "validate :: proc(data: []u8) -> Error"
+        brief: "Validates a whole RLP payload as exactly one canonical item."
+    example: |
+      import "onaz:encoding/rlp"
+      
+      e: rlp.Encoder
+      if err := rlp.encoder_init(&e, 128); err != .None { return }
+      defer rlp.encoder_destroy(&e)
+      mark := rlp.list_begin(&e)
+      _ = rlp.encode_string(&e, "cat")
+      _ = rlp.encode_string(&e, "dog")
+      rlp.list_end(&e, mark)
+      d := rlp.decoder_init(rlp.encoder_bytes(&e))
+      child, err := rlp.decode_list(&d)
+      if err == .None {
+          cat, _ := rlp.decode_string(&child)
+          _ = cat
+      }
+  - import: "onaz:encoding/base58"
+    name: "base58"
+    path: "lib/encoding/base58"
+    brief: "Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "encoding"
+    highlights:
+      - "Exact leading-zero handling and 32-bit limb conversion for Bitcoin alphabet encoding."
+      - "Base58Check with double-SHA256 checksum verification."
+      - "Allocating and caller-buffer *_into helpers plus safe maximum length calculators."
+    api:
+      - name: "encode"
+        sig: "encode :: proc(data: []u8, allocator := context.allocator) -> string"
+        brief: "Encodes bytes to Base58, returning an owned string."
+      - name: "decode"
+        sig: "decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Decodes Base58 text into owned bytes."
+      - name: "check_encode"
+        sig: "check_encode :: proc(payload: []u8, allocator := context.allocator) -> string"
+        brief: "Appends the 4-byte double-SHA256 checksum and Base58-encodes the payload."
+      - name: "check_decode"
+        sig: "check_decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Decodes Base58Check and verifies its checksum."
+      - name: "encode_into"
+        sig: "encode_into :: proc(dst: []u8, data: []u8) -> (n: int, err: Error)"
+        brief: "Encodes bytes into a caller buffer."
+      - name: "decode_into"
+        sig: "decode_into :: proc(dst: []u8, s: string) -> (n: int, err: Error)"
+        brief: "Decodes Base58 into a caller buffer."
+    example: |
+      import "onaz:encoding/base58"
+      
+      encoded := base58.encode(transmute([]u8)string("hello world"))
+      defer delete(encoded)
+      decoded, err := base58.decode(encoded)
+      if err == .None { defer delete(decoded) }
+  - import: "onaz:encoding/bcs"
+    name: "bcs"
+    path: "lib/encoding/bcs"
+    brief: "Pure-Odin Binary Canonical Serialization codec for Sui and Aptos."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "encoding"
+    highlights:
+      - "Reflection marshal/unmarshal for structs, enums, tuples, options, sequences, strings, and ULEB128 lengths."
+      - "Low-level Encoder/Decoder with strict boolean, option, ULEB128, UTF-8, and sequence limits."
+      - "Depth and length caps plus canonical trailing-byte rejection."
+    api:
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Serializes an Odin value to canonical BCS bytes."
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []u8, ptr: ^$T, allocator := context.allocator) -> Error"
+        brief: "Decodes canonical BCS bytes into a typed Odin value."
+      - name: "encoder_init"
+        sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+        brief: "Initializes a low-level BCS encoder."
+      - name: "encoder_bytes"
+        sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
+        brief: "Returns encoded bytes borrowed from the encoder."
+      - name: "put_u64"
+        sig: "put_u64 :: proc(e: ^Encoder, v: u64) -> Error"
+        brief: "Writes a little-endian u64."
+      - name: "put_string"
+        sig: "put_string :: proc(e: ^Encoder, s: string) -> Error"
+        brief: "Writes a UTF-8 validated, ULEB128 length-prefixed string."
+      - name: "decoder_init"
+        sig: "decoder_init :: proc(data: []u8) -> Decoder"
+        brief: "Initializes a BCS decoder over bytes."
+      - name: "get_u64"
+        sig: "get_u64 :: proc(d: ^Decoder) -> (u64, Error)"
+        brief: "Reads a little-endian u64."
+      - name: "get_string"
+        sig: "get_string :: proc(d: ^Decoder) -> (string, Error)"
+        brief: "Reads a length-prefixed UTF-8 string."
+    example: |
+      import "onaz:encoding/bcs"
+      
+      Value :: struct {
+          urgent: bool,
+          amount: u64,
+          memo:   string,
+          parent: Maybe(u64),
+      }
+      
+      v := Value{true, 0x1234, "sui", u64(7)}
+      data, err := bcs.marshal(v)
+      defer delete(data)
+      var got: Value
+      uerr := bcs.unmarshal(data, &got)
+      if uerr == .None { defer delete(got.memo) }
+  - import: "onaz:compress/zstd"
+    name: "zstd"
+    path: "lib/compress/zstd"
+    brief: "Pure-Odin Zstandard RFC 8878 decoder and encoder with streaming and dictionary support."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "encoding"
+    highlights:
+      - "Decodes raw, RLE, compressed, skippable, and concatenated frames plus raw and formatted dictionaries."
+      - "Encoder emits valid RFC 8878 frames with levels 1 to 22, content checksum option, and streaming API."
+      - "Zero foreign imports and bounded table/output checks; decoder tables live inline in fixed arrays."
+    api:
+      - name: "decompress"
+        sig: "decompress :: proc(src: []u8, allocator := context.allocator, max_window_size := DEFAULT_MAX_WINDOW_SIZE) -> ([]u8, Error)"
+        brief: "Decodes Zstandard frames into one owned byte slice."
+      - name: "compress"
+        sig: "compress :: proc(src: []u8, level := DEFAULT_LEVEL, checksum := false, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Compresses bytes into a Zstandard frame."
+      - name: "compress_bound"
+        sig: "compress_bound :: proc(src_len: int) -> int"
+        brief: "Returns a safe upper bound for compressed output size."
+      - name: "decoder_init"
+        sig: "decoder_init :: proc(d: ^Decoder, cfg := Decoder_Config{}, allocator := context.allocator)"
+        brief: "Initializes a reusable low-level decoder."
+      - name: "decoder_destroy"
+        sig: "decoder_destroy :: proc(d: ^Decoder)"
+        brief: "Frees a decoder's owned state."
+      - name: "decompress_into"
+        sig: "decompress_into :: proc(d: ^Decoder, dst, src: []u8) -> (written: int, err: Error)"
+        brief: "Decodes frames into a caller-owned destination buffer."
+      - name: "encoder_init"
+        sig: "encoder_init :: proc(e: ^Encoder, cfg := Encoder_Config{}, allocator := context.allocator) -> Error"
+        brief: "Initializes a reusable low-level encoder."
+      - name: "compress_into"
+        sig: "compress_into :: proc(e: ^Encoder, dst, src: []u8) -> (written: int, err: Error)"
+        brief: "Compresses bytes into a caller-owned destination buffer."
+      - name: "frame_content_size"
+        sig: "frame_content_size :: proc(src: []u8) -> (size: u64, known: bool, err: Error)"
+        brief: "Reads the Frame_Content_Size from the first frame header."
+    example: |
+      import "onaz:compress/zstd"
+      
+      data, err := zstd.decompress(compressed, context.allocator)
+      if err != zstd.Error.None {
+          // handle error
+      }
+      defer delete(data, context.allocator)
+      packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
+      if cerr == zstd.Error.None { defer delete(packed) }

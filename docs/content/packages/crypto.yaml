@@ -1,0 +1,403 @@
+id: "crypto"
+title: "Cryptography"
+description: "Pure-Odin TLS clients, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults."
+packages:
+  - import: "onaz:crypto/tls"
+    name: "onaz_tls"
+    path: "lib/crypto/tls"
+    brief: "Pure-Odin, sans-I/O TLS 1.3 client core over core:crypto."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "crypto"
+    highlights:
+      - "TLS 1.3 handshake, key schedule, record framing, AEAD, certificate verification, ALPN, and channel binding."
+      - "Sans-I/O client_feed state machine with no sockets, threads, or OS handles."
+      - "Package name onaz_tls avoids collision with stdlib core:crypto/tls; includes RFC vectors and optional OpenSSL interop."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(c: ^Client, cfg: Client_Config) -> Error"
+        brief: "Initializes a TLS 1.3 client context with SNI, ALPN, and trust options."
+      - name: "client_reset"
+        sig: "client_reset :: proc(c: ^Client)"
+        brief: "Zeroes all key material and resets the client state."
+      - name: "client_start_handshake"
+        sig: "client_start_handshake :: proc(c: ^Client, out: []u8) -> (written: int, err: Error)"
+        brief: "Writes the initial ClientHello record into the send buffer."
+      - name: "client_feed"
+        sig: "client_feed :: proc(c: ^Client, recv_buf: []u8, send_buf: []u8) -> (consumed: int, send_written: int, event: Event, err: Error)"
+        brief: "Consumes received records, advances the handshake, and emits events or outgoing bytes."
+      - name: "client_encrypt"
+        sig: "client_encrypt :: proc(c: ^Client, dst: []u8, plaintext: []u8) -> (written: int, err: Error)"
+        brief: "Encrypts one ApplicationData record."
+      - name: "client_close_notify"
+        sig: "client_close_notify :: proc(c: ^Client, dst: []u8) -> (written: int, err: Error)"
+        brief: "Writes an encrypted close_notify alert."
+      - name: "client_state"
+        sig: "client_state :: proc(c: ^Client) -> State"
+        brief: "Returns the current TLS connection state."
+      - name: "client_channel_binding_exporter"
+        sig: "client_channel_binding_exporter :: proc(c: ^Client, dst: []u8) -> Error"
+        brief: "Derives an RFC 9266 channel binding exporter."
+    example: |
+      import tls "onaz:crypto/tls"
+      
+      client: tls.Client
+      cfg := tls.Client_Config{server_name = "example.com"}
+      if err := tls.client_init(&client, cfg); err != .None { return }
+      defer tls.client_reset(&client)
+      send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+      n, err := tls.client_start_handshake(&client, send_buf[:])
+      _ = n; _ = err
+  - import: "onaz:crypto/tls12"
+    name: "tls12"
+    path: "lib/crypto/tls12"
+    brief: "Pure-Odin TLS 1.2 client for servers that refuse TLS 1.3, with optional session resumption cache."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "crypto"
+    highlights:
+      - "Blocking handshake and send/recv/close over an already-connected TCP socket via core:crypto."
+      - "Client-side session resumption with a bounded thread-safe Session_Cache that wipes evicted secrets."
+      - "Mirrors the core:crypto/tls socket shape so callers can try TLS 1.3 then fall back to 1.2."
+    api:
+      - name: "client_handshake"
+        sig: "client_handshake :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, store: ^cert_store.Store = nil, allocator: runtime.Allocator = context.allocator) -> Error"
+        brief: "Performs a TLS 1.2 handshake over a connected blocking TCP socket."
+      - name: "client_handshake_with_cache"
+        sig: "client_handshake_with_cache :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, port: int, store: ^cert_store.Store = nil, cache: ^Session_Cache = nil, allocator: runtime.Allocator = context.allocator) -> Error"
+        brief: "Performs a handshake with client-side session resumption."
+      - name: "send"
+        sig: "send :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
+        brief: "Encrypts and sends application data."
+      - name: "recv"
+        sig: "recv :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
+        brief: "Receives and decrypts application data."
+      - name: "close"
+        sig: "close :: proc(socket: ^Socket)"
+        brief: "Sends close_notify, closes the TCP socket, and wipes secrets."
+      - name: "session_cache_destroy"
+        sig: "session_cache_destroy :: proc(cache: ^Session_Cache)"
+        brief: "Wipes and frees a session resumption cache."
+    example: |
+      import "onaz:crypto/tls12"
+      import "core:net"
+      
+      sock: tls12.Socket
+      if err := tls12.client_handshake(&sock, tcp, "example.com", nil, allocator); err != nil {
+          net.close(tcp)
+          return
+      }
+      defer tls12.close(&sock)
+      n, err := tls12.send(&sock, request_bytes)
+      _ = n; _ = err
+  - import: "onaz:crypto/secp256k1"
+    name: "secp256k1"
+    path: "lib/crypto/secp256k1"
+    brief: "Odin binding over Bitcoin Core libsecp256k1 v0.8.0 for ECDSA, recovery, BIP-32 tweaks, and ECDH."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "crypto"
+    highlights:
+      - "Deterministic RFC 6979 ECDSA signing with strict low-S verification and recoverable signatures."
+      - "Secret/public key handling, BIP-32 secret and public tweaks, and ECDH over SHA-256 of the compressed point."
+      - "Native Linux, Windows, macOS archives plus a js_wasm32 relocatable object built by the provided scripts."
+    api:
+      - name: "context_create"
+        sig: "context_create :: proc(randomize: bool = true) -> (Context, Error)"
+        brief: "Creates a signing context, optionally randomized from core:crypto rand bytes."
+      - name: "context_destroy"
+        sig: "context_destroy :: proc(ctx: ^Context)"
+        brief: "Releases a secp256k1 context idempotently."
+      - name: "secret_key_generate"
+        sig: "secret_key_generate :: proc(ctx: ^Context) -> (Secret_Key, Error)"
+        brief: "Generates a valid secret key."
+      - name: "sign"
+        sig: "sign :: proc(ctx: ^Context, msg_hash: [32]u8, seckey: Secret_Key) -> (Signature, Error)"
+        brief: "Produces a deterministic low-S ECDSA signature."
+      - name: "verify"
+        sig: "verify :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Signature, pub: []u8) -> bool"
+        brief: "Verifies an ECDSA signature while rejecting high-S values."
+      - name: "secret_key_tweak_add"
+        sig: "secret_key_tweak_add :: proc(ctx: ^Context, seckey: Secret_Key, tweak: [32]u8) -> (Secret_Key, Error)"
+        brief: "Adds a BIP-32 tweak to a secret key."
+      - name: "public_key_tweak_add"
+        sig: "public_key_tweak_add :: proc(ctx: ^Context, pub: Public_Key_Compressed, tweak: [32]u8) -> (Public_Key_Compressed, Error)"
+        brief: "Adds a BIP-32 tweak to a compressed public key."
+      - name: "ecdh"
+        sig: "ecdh :: proc(ctx: ^Context, pub: []u8, seckey: Secret_Key) -> ([32]u8, Error)"
+        brief: "Computes the ECDH shared secret hash."
+    example: |
+      import secp "onaz:crypto/secp256k1"
+      
+      ctx, err := secp.context_create(true)
+      if err != .None { return }
+      defer secp.context_destroy(&ctx)
+      seckey, gerr := secp.secret_key_generate(&ctx)
+      if gerr == .None {
+          // derive public key, sign or verify hashes
+          _ = seckey
+      }
+  - import: "onaz:crypto/bip39"
+    name: "bip39"
+    path: "lib/crypto/bip39"
+    brief: "Pure-Odin BIP-39 English mnemonics and PBKDF2 seed derivation with Unicode NFKD normalization."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:text/unicode_norm"]
+    guide: "crypto"
+    highlights:
+      - "Generates 12, 15, 18, 21, or 24-word English mnemonics from core:crypto randomness."
+      - "NFKD normalization, exact single-space validation, entropy round-trips, and embedded official 2048-word list."
+      - "Wipes intermediate secrets and never embeds secret values in errors."
+    api:
+      - name: "generate"
+        sig: "generate :: proc(count: Word_Count, allocator := context.allocator) -> (string, Error)"
+        brief: "Generates a mnemonic with the requested word count."
+      - name: "validate"
+        sig: "validate :: proc(mnemonic: string) -> Error"
+        brief: "Validates word count, list membership, spacing, and checksum."
+      - name: "to_seed"
+        sig: "to_seed :: proc(mnemonic, passphrase: string, allocator := context.allocator) -> (Seed, Error)"
+        brief: "Derives the 64-byte BIP-39 seed with PBKDF2-HMAC-SHA512."
+      - name: "entropy_to_mnemonic"
+        sig: "entropy_to_mnemonic :: proc(entropy: []u8, allocator := context.allocator) -> (string, Error)"
+        brief: "Encodes entropy bytes as a BIP-39 mnemonic."
+      - name: "mnemonic_to_entropy"
+        sig: "mnemonic_to_entropy :: proc(mnemonic: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Decodes and validates a mnemonic back to entropy bytes."
+    example: |
+      import "core:mem"
+      import "onaz:crypto/bip39"
+      
+      mnemonic, err := bip39.generate(.W12, context.allocator)
+      if err != .None { return }
+      seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
+      if seed_err == .None {
+          defer mem.zero_explicit(&seed, size_of(seed))
+      }
+  - import: "onaz:crypto/bip32"
+    name: "bip32"
+    path: "lib/crypto/bip32"
+    brief: "BIP-32 hierarchical deterministic keys with BIP-44 paths and Base58Check xprv/xpub serialization."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:crypto/ripemd160", "onaz:crypto/secp256k1", "onaz:encoding/base58"]
+    guide: "crypto"
+    highlights:
+      - "Master keys from seeds, CKD child derivation, and BIP-44 path parsing including hardened and non-hardened steps."
+      - "EVM account key helper, public key neutering, fingerprints, and 78-byte extended key serialization."
+      - "String serialization and non-allocating buffer formatting with key_wipe for secret disposal."
+    api:
+      - name: "master_from_seed"
+        sig: "master_from_seed :: proc(ctx: ^secp.Context, seed: []u8) -> (Extended_Key, Error)"
+        brief: "Derives the BIP-32 master extended key from a seed."
+      - name: "derive_child"
+        sig: "derive_child :: proc(ctx: ^secp.Context, key: Extended_Key, index: u32) -> (Extended_Key, Error)"
+        brief: "Performs one CKD step on an extended key."
+      - name: "derive_path"
+        sig: "derive_path :: proc(ctx: ^secp.Context, key: Extended_Key, path: string) -> (Extended_Key, Error)"
+        brief: "Derives a key along a path such as m/44'/60'/0'/0/0."
+      - name: "evm_account_key"
+        sig: "evm_account_key :: proc(ctx: ^secp.Context, seed: []u8, index: u32) -> ([32]u8, Error)"
+        brief: "Derives the Ethereum account secret key at a standard BIP-44 index."
+      - name: "to_string"
+        sig: "to_string :: proc(key: Extended_Key, allocator := context.allocator) -> string"
+        brief: "Serializes an extended key to an xprv or xpub Base58Check string."
+      - name: "serialize"
+        sig: "serialize :: proc(key: Extended_Key) -> [78]u8"
+        brief: "Serializes an extended key to its 78-byte payload."
+      - name: "deserialize"
+        sig: "deserialize :: proc(ctx: ^secp.Context, data: [78]u8) -> (Extended_Key, Error)"
+        brief: "Parses a 78-byte extended key payload."
+    example: |
+      import secp "onaz:crypto/secp256k1"
+      import bip32 "onaz:crypto/bip32"
+      
+      ctx, _ := secp.context_create(false)
+      defer secp.context_destroy(&ctx)
+      master, err := bip32.master_from_seed(&ctx, seed)
+      account, aerr := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
+      xpub := bip32.to_string(account)
+      _ = err; _ = aerr; _ = xpub
+  - import: "onaz:crypto/slip10"
+    name: "slip10"
+    path: "lib/crypto/slip10"
+    brief: "SLIP-0010 Ed25519 hierarchical deterministic key derivation for Solana and Sui accounts."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:crypto/ripemd160"]
+    guide: "crypto"
+    highlights:
+      - "HMAC-SHA-512 Ed25519 master keys, hardened child derivation, and path parsing matching BIP-32 rules."
+      - "Solana and Sui account helpers, 32-byte and 33-byte SLIP-0010 public keys, and fingerprints."
+      - "Key wiping and tests against SLIP-0010 vectors and pinned Solana/Sui mnemonic accounts."
+    api:
+      - name: "master_from_seed"
+        sig: "master_from_seed :: proc(seed: []u8) -> (Key, Error)"
+        brief: "Derives the SLIP-0010 Ed25519 master key from a seed."
+      - name: "derive_child"
+        sig: "derive_child :: proc(key: Key, index: u32) -> (Key, Error)"
+        brief: "Performs one hardened CKD step."
+      - name: "derive_path"
+        sig: "derive_path :: proc(seed: []u8, path: string) -> (Key, Error)"
+        brief: "Derives a key from seed along a hardened path."
+      - name: "solana_account"
+        sig: "solana_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
+        brief: "Derives the Solana account secret and public key."
+      - name: "sui_account"
+        sig: "sui_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
+        brief: "Derives the Sui account secret and public key."
+    example: |
+      import slip10 "onaz:crypto/slip10"
+      
+      master, err := slip10.master_from_seed(seed)
+      account, aerr := slip10.derive_path(seed, "m/44'/501'/0'/0'")
+      secret, pub, serr := slip10.solana_account(seed, 0)
+      _ = master; _ = account; _ = secret; _ = pub
+      _ = err; _ = aerr; _ = serr
+  - import: "onaz:crypto/ripemd160"
+    name: "ripemd160"
+    path: "lib/crypto/ripemd160"
+    brief: "Pure-Odin RIPEMD-160 and HASH160 hash implementation with streaming context."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "crypto"
+    highlights:
+      - "One-shot hash and hash160 plus incremental init/update/final context."
+      - "Implemented from the published pseudocode with no C bindings."
+      - "Fixed 20-byte Digest and 64-byte block size."
+    api:
+      - name: "hash"
+        sig: "hash :: proc(data: []u8) -> Digest"
+        brief: "Computes one-shot RIPEMD-160."
+      - name: "hash160"
+        sig: "hash160 :: proc(data: []u8) -> Digest"
+        brief: "Computes RIPEMD-160(SHA-256(data))."
+      - name: "init"
+        sig: "init :: proc(ctx: ^Context)"
+        brief: "Initializes an incremental RIPEMD-160 context."
+      - name: "update"
+        sig: "update :: proc(ctx: ^Context, data: []u8)"
+        brief: "Feeds bytes into an incremental context."
+      - name: "final"
+        sig: "final :: proc(ctx: ^Context, out: ^Digest)"
+        brief: "Writes the final digest."
+    example: |
+      import ripemd160 "onaz:crypto/ripemd160"
+      
+      digest := ripemd160.hash(data)
+      fp_hash := ripemd160.hash160(pubkey)
+      _ = digest; _ = fp_hash
+  - import: "onaz:crypto/blowfish"
+    name: "blowfish"
+    path: "lib/crypto/blowfish"
+    brief: "Pure-Odin Blowfish and Eksblowfish cipher for bcrypt_pbkdf."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "crypto"
+    highlights:
+      - "Standard Blowfish key schedule and 8-byte block encrypt/decrypt."
+      - "Salted Eksblowfish expansion used by OpenSSH bcrypt_pbkdf."
+      - "No OS dependencies or C bindings; zero-init Cipher is valid."
+    api:
+      - name: "init"
+        sig: "init :: proc(c: ^Cipher, key: []u8) -> Error"
+        brief: "Loads the pi tables and expands the supplied key."
+      - name: "init_salted"
+        sig: "init_salted :: proc(c: ^Cipher, key, salt: []u8) -> Error"
+        brief: "Initializes with key and salt for Eksblowfish."
+      - name: "expand_key"
+        sig: "expand_key :: proc(c: ^Cipher, key, salt: []u8)"
+        brief: "Runs one Eksblowfish expansion step."
+      - name: "encrypt_block"
+        sig: "encrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
+        brief: "Encrypts one big-endian 8-byte block."
+      - name: "decrypt_block"
+        sig: "decrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
+        brief: "Decrypts one big-endian 8-byte block."
+    example: |
+      import "onaz:crypto/blowfish"
+      
+      cipher: blowfish.Cipher
+      key := []u8{'s', 'e', 'c', 'r', 'e', 't'}
+      err := blowfish.init(&cipher, key)
+      _ = err
+  - import: "onaz:crypto/bcrypt_pbkdf"
+    name: "bcrypt_pbkdf"
+    path: "lib/crypto/bcrypt_pbkdf"
+    brief: "Pure-Odin OpenSSH bcrypt_pbkdf key derivation built on Blowfish."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:crypto/blowfish"]
+    guide: "crypto"
+    highlights:
+      - "OpenSSH striped output layout and XOR accumulation across rounds."
+      - "Zero-allocation derive_into path plus allocating derive helper."
+      - "Compatible with OpenSSH private-key decryption and bounded to OpenSSH limits."
+    api:
+      - name: "derive_into"
+        sig: "derive_into :: proc(out, passphrase, salt: []u8, rounds: u32) -> Error"
+        brief: "Derives a key into caller storage without allocation."
+      - name: "derive"
+        sig: "derive :: proc(passphrase, salt: []u8, rounds: u32, key_len: int, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Allocates and returns a derived key."
+    example: |
+      import "onaz:crypto/bcrypt_pbkdf"
+      
+      key: [32]u8
+      err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, rounds)
+      _ = err
+  - import: "onaz:crypto/vault"
+    name: "vault"
+    path: "lib/crypto/vault"
+    brief: "Encrypted key storage with Web3 Keystore v3 JSON and Argon2id + XChaCha20-Poly1305 binary vaults."
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:chain/evm/types", "onaz:crypto/secp256k1"]
+    guide: "crypto"
+    highlights:
+      - "Web3 Secret Storage v3 keystore encrypt/decrypt with scrypt or PBKDF2 and authenticated MAC verification."
+      - "Binary ONZV vault seal/open with Argon2id and XChaCha20-Poly1305, explicit cost parameters, and header AAD."
+      - "Crash-safe private save_file with fsync and atomic rename; file helpers compile out on js/wasm."
+    api:
+      - name: "keystore_encrypt"
+        sig: "keystore_encrypt :: proc(secret: [32]u8, password: string, opts := KEYSTORE_DEFAULT, allocator := context.allocator) -> (string, Error)"
+        brief: "Encrypts a secret into a Web3 v3 JSON keystore."
+      - name: "keystore_decrypt"
+        sig: "keystore_decrypt :: proc(input, password: string, allocator := context.allocator) -> (result: [32]u8, err: Error)"
+        brief: "Authenticates and decrypts a Web3 v3 JSON keystore."
+      - name: "seal"
+        sig: "seal :: proc(secret: []u8, password: string, params: Params, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Seals a secret into the binary Argon2id vault format."
+      - name: "open"
+        sig: "open :: proc(blob: []u8, password: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Authenticates and opens a binary vault blob."
+      - name: "save_file"
+        sig: "save_file :: proc(path: string, blob: []u8) -> Error"
+        brief: "Atomically writes a private vault file with sync and rename."
+      - name: "load_file"
+        sig: "load_file :: proc(path: string, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Reads a vault blob from disk."
+    example: |
+      import "onaz:crypto/vault"
+      
+      // Use KEYSTORE_DEFAULT for actual keys; erase secret and plaintext after use.
+      encoded, err := vault.keystore_encrypt(secret, password)
+      if err == .None {
+          defer delete(encoded)
+      }

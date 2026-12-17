@@ -1,0 +1,531 @@
+id: "net"
+title: "Networking"
+description: "Event-loop, DNS, HTTP, WebSocket, JSON-RPC, SSH, SFTP, and router port-mapping packages with sans-I/O protocol cores and native drivers."
+packages:
+  - import: "onaz:net/loop"
+    name: "loop"
+    path: "lib/net/loop"
+    brief: "Single-owner TCP readiness loop with Linux epoll, Windows IOCP/AFD, and macOS kqueue backends."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "net"
+    highlights:
+      - "Flat socket table with listener, connect, write, timeout, job, and wakeup operations."
+      - "Blocks in the native OS wait with zero polling and coalesces cross-thread wakeups."
+      - "Contexts hold immutable per-socket callbacks over a shared receive buffer."
+    api:
+      - name: "loop_init"
+        sig: "loop_init :: proc(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := context.allocator) -> Error"
+        brief: "Reserves the loop socket table and internal buffers."
+      - name: "loop_run"
+        sig: "loop_run :: proc(l: ^Loop) -> Error"
+        brief: "Runs the loop until loop_stop, blocking in the OS wait."
+      - name: "loop_wakeup"
+        sig: "loop_wakeup :: proc(l: ^Loop) -> Error"
+        brief: "Wakes a running loop from another thread."
+      - name: "loop_defer"
+        sig: "loop_defer :: proc(l: ^Loop, run: Hook, data: rawptr = nil) -> Error"
+        brief: "Queues a callback to run on the loop thread."
+      - name: "listen"
+        sig: "listen :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, reuse_port := false) -> (Socket, Error)"
+        brief: "Starts listening on an endpoint with the supplied context."
+      - name: "connect"
+        sig: "connect :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint) -> (Socket, Error)"
+        brief: "Starts a non-blocking connect with the supplied context."
+      - name: "loop_stop"
+        sig: "loop_stop :: proc(l: ^Loop)"
+        brief: "Requests the loop to stop after the current iteration."
+    example: |
+      import loop "onaz:net/loop"
+      
+      l: loop.Loop
+      if err := loop.loop_init(&l); err != nil { return }
+      defer loop.loop_destroy(&l)
+  - import: "onaz:net/dial"
+    name: "dial"
+    path: "lib/net/dial"
+    brief: "Timed non-blocking TCP connect with per-attempt and overall deadlines plus cancellation."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "net"
+    highlights:
+      - "Non-blocking connect polled with platform wait primitives instead of blocking in connect(2)."
+      - "dial_host resolves and staggers attempts across candidate addresses with a cancellation token."
+      - "Works without OS-specific APIs through core:net plus platform wait helpers."
+    api:
+      - name: "dial_tcp_timed"
+        sig: "dial_tcp_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration) -> (socket: net.TCP_Socket, err: Dial_Error)"
+        brief: "Connects to one endpoint within a timeout."
+      - name: "dial_host"
+        sig: "dial_host :: proc(host: string, port: int, options: Dial_Options, allocator := context.allocator) -> (socket: net.TCP_Socket, err: Dial_Error)"
+        brief: "Resolves a host and tries its addresses under the supplied dial options."
+      - name: "dial_endpoints"
+        sig: "dial_endpoints :: proc(endpoints: []net.Endpoint, options: Dial_Options) -> (socket: net.TCP_Socket, err: Dial_Error)"
+        brief: "Tries pre-resolved endpoints with staggering and an optional cancel token."
+    example: |
+      import "onaz:net/dial"
+      
+      sock, err := dial.dial_host("example.com", 443, dial.Dial_Options{
+          overall_timeout = 5 * time.Second,
+      })
+      if err == .None {
+          defer net.close(sock)
+      }
+  - import: "onaz:net/dns"
+    name: "dns"
+    path: "lib/net/dns"
+    brief: "Sans-I/O DNS resolver state machine plus a blocking resolver and resolver configuration."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "net"
+    highlights:
+      - "Event-loop friendly query state machine that emits encoded sends and consumes replies or timeouts."
+      - "System resolver config parsing for resolv.conf, hosts, and platform default nameservers."
+      - "Happy Eyeballs address ordering and request/response matching without allocation in the state machine."
+    api:
+      - name: "resolve"
+        sig: "resolve :: proc(host: string, allocator := context.allocator) -> ([]net.Address, Error)"
+        brief: "Blocking resolver using the host resolver configuration."
+      - name: "load_config"
+        sig: "load_config :: proc(allocator := context.allocator) -> (cfg: Config, err: Error)"
+        brief: "Loads the platform resolver configuration."
+      - name: "parse_resolv_conf"
+        sig: "parse_resolv_conf :: proc(text: string, allocator := context.allocator) -> (cfg: Config, err: Error)"
+        brief: "Parses resolv.conf text into a resolver Config."
+      - name: "query_begin"
+        sig: "query_begin :: proc(q: ^Query, name: string, family_mask: Family_Mask, conf: ^Config) -> Query"
+        brief: "Initializes a query state machine for a name and address family mask."
+      - name: "query_next_send"
+        sig: "query_next_send :: proc(q: ^Query) -> (server: net.Endpoint, packet: []u8, transport: Transport, deadline: time.Tick)"
+        brief: "Returns the next outgoing DNS packet and its deadline."
+      - name: "query_on_reply"
+        sig: "query_on_reply :: proc(q: ^Query, bytes: []u8) -> (Status, Answer)"
+        brief: "Consumes a DNS reply and advances the query state."
+    example: |
+      import "onaz:net/dns"
+      
+      addrs, err := dns.resolve("example.com", context.allocator)
+      if err == .None {
+          defer delete(addrs)
+      }
+  - import: "onaz:net/http"
+    name: "http"
+    path: "lib/net/http"
+    brief: "Reusable HTTP/1.1 client with high-level helpers, streaming bodies, pools, cookies, proxies, and TLS 1.3/1.2."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:crypto/tls12", "onaz:net/dial", "onaz:net/http/parse"]
+    guide: "net"
+    highlights:
+      - "One-call get, post, put, patch, delete, and JSON helpers plus a full streaming request API."
+      - "TLS 1.3 first with automatic TLS 1.2 fallback, optional proxies, redirects, ranges, gzip/deflate decoding, cookies, and connection pooling."
+      - "Streaming body reader with bounded buffers and a low-level Conn tier."
+    api:
+      - name: "get"
+        sig: "get :: proc(url: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Performs a GET request and returns the owned response body for 2xx responses."
+      - name: "post_json"
+        sig: "post_json :: proc(url: string, json: string = \"\", options: Options = {}, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "POSTs a JSON string as application/json and returns the owned response body."
+      - name: "request"
+        sig: "request :: proc(method: Method, url: string, body: []u8 = nil, options: Options = {}, allocator := context.allocator) -> (res: Result, err: Error)"
+        brief: "Performs an HTTP request and returns status, headers, and a streaming body."
+      - name: "body_read_all"
+        sig: "body_read_all :: proc(r: ^Result, allocator := runtime.Allocator{}) -> ([]u8, Error)"
+        brief: "Reads the entire streaming body into one owned byte slice."
+      - name: "result_destroy"
+        sig: "result_destroy :: proc(r: ^Result)"
+        brief: "Closes the response body and frees owned result fields."
+      - name: "parse_url"
+        sig: "parse_url :: proc(url: string) -> (parsed: Parsed_Url, err: Error)"
+        brief: "Splits a URL into borrowed scheme, host, port, path, query, and fragment slices."
+    example: |
+      import "onaz:net/http"
+      
+      body, err := http.post_json("https://example.test/api", "{\"ping\":true}")
+      if err == .None {
+          defer delete(body)
+      }
+  - import: "onaz:net/http/parse"
+    name: "parse"
+    path: "lib/net/http/parse"
+    brief: "Pure zero-copy, zero-allocation HTTP/1.x head parser and in-place chunked decoder."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "net"
+    highlights:
+      - "Strict RFC 9112 request, response, and header parsing directly over the caller buffer."
+      - "Incremental chunked body decoding with resume context and no allocation or I/O."
+      - "Header lookup and Content-Length validation helpers; malformed input returns precise status values."
+    api:
+      - name: "parse_request"
+        sig: "parse_request :: proc \"contextless\" (buf: []byte, out: ^Request_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+        brief: "Parses an HTTP/1.x request head from a byte buffer."
+      - name: "parse_response"
+        sig: "parse_response :: proc \"contextless\" (buf: []byte, out: ^Response_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+        brief: "Parses an HTTP/1.x response head from a byte buffer."
+      - name: "parse_headers"
+        sig: "parse_headers :: proc \"contextless\" (buf: []byte, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+        brief: "Parses HTTP header lines only."
+      - name: "header_get"
+        sig: "header_get :: proc \"contextless\" (headers: []Header, name: string) -> (value: string, ok: bool)"
+        brief: "Returns the first case-insensitive header value match."
+      - name: "decode_chunked"
+        sig: "decode_chunked :: proc \"contextless\" (dec: ^Chunked_Decoder, buf: []byte) -> (decoded: int, leftover: int, status: Status)"
+        brief: "Decodes chunked transfer data in place incrementally."
+    example: |
+      import parse "onaz:net/http/parse"
+      
+      line: parse.Response_Line
+      headers: [32]parse.Header
+      consumed, status := parse.parse_response(raw[:], &line, headers[:])
+      if status == .Complete {
+          ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
+          _ = ct; _ = ok; _ = consumed
+      }
+  - import: "onaz:net/http/server"
+    name: "server"
+    path: "lib/net/http/server"
+    brief: "HTTP/1.1 server on the readiness loop with streaming bodies, routing, and upgrades."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http/parse", "onaz:net/loop"]
+    guide: "net"
+    highlights:
+      - "High-level serve or low-level server_init, server_listen, and loop integration."
+      - "In-place request parsing with keep-alive, pipelining, 100-continue, chunked bodies, and backpressure."
+      - "Router exact and wildcard matching, streaming responses, timeouts, and WebSocket upgrade handoff hooks."
+    api:
+      - name: "serve"
+        sig: "serve :: proc(ep: net.Endpoint, options: Server_Options, allocator := context.allocator) -> loop.Error"
+        brief: "Initializes, listens, and runs an HTTP server on the current thread."
+      - name: "server_init"
+        sig: "server_init :: proc(s: ^Server, options: Server_Options, allocator := context.allocator) -> loop.Error"
+        brief: "Initializes a server around a new loop."
+      - name: "server_listen"
+        sig: "server_listen :: proc(s: ^Server, ep: net.Endpoint, reuse_port := false) -> loop.Error"
+        brief: "Starts listening on an endpoint."
+      - name: "router_init"
+        sig: "router_init :: proc(r: ^Router, allocator := context.allocator)"
+        brief: "Initializes a request router."
+      - name: "router_add"
+        sig: "router_add :: proc(r: ^Router, method: string, pattern: string, handler: Handler) -> bool"
+        brief: "Adds an exact or wildcard route for an HTTP method."
+      - name: "response_write"
+        sig: "response_write :: proc(h: Response_Handle, data: []u8) -> (written: int, err: Response_Error)"
+        brief: "Writes response bytes through a response handle."
+      - name: "server_destroy"
+        sig: "server_destroy :: proc(s: ^Server)"
+        brief: "Closes the listener and connections and frees server state."
+    example: |
+      import server "onaz:net/http/server"
+      
+      // Register handlers on server.Server_Options.Handler callbacks and run:
+      err := server.serve(net.Endpoint{address = net.IP4_Loopback, port = 8080}, opts)
+      _ = err
+  - import: "onaz:net/ws"
+    name: "ws"
+    path: "lib/net/ws"
+    brief: "Pure-Odin RFC 6455 WebSocket client for ws:// and wss:// URLs with blocking send and receive."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http", "onaz:net/http/parse", "onaz:net/ws/codec"]
+    guide: "net"
+    highlights:
+      - "Owns the HTTP upgrade handshake, client masking, frame codec, UTF-8 validation, Pong replies, and close handshake."
+      - "Text, binary, ping, close, and subprotocol support over onaz:net/http transport setup."
+      - "Reuses the shared RFC 6455 codec with the async client and server."
+    api:
+      - name: "connect"
+        sig: "connect :: proc(url: string, opts := CONNECT_DEFAULT, allocator := context.allocator) -> (conn: Conn, err: Error)"
+        brief: "Connects and completes the WebSocket opening handshake."
+      - name: "send_text"
+        sig: "send_text :: proc(c: ^Conn, s: string) -> Error"
+        brief: "Sends one masked Text frame."
+      - name: "send_binary"
+        sig: "send_binary :: proc(c: ^Conn, b: []u8) -> Error"
+        brief: "Sends one masked Binary frame."
+      - name: "recv"
+        sig: "recv :: proc(c: ^Conn, allocator := context.allocator) -> (msg: Message, err: Error)"
+        brief: "Receives the next reassembled Text, Binary, or Close message."
+      - name: "close"
+        sig: "close :: proc(c: ^Conn, code: u16 = 1000, reason: string = \"\") -> Error"
+        brief: "Sends a masked Close frame and updates connection state."
+      - name: "conn_destroy"
+        sig: "conn_destroy :: proc(c: ^Conn)"
+        brief: "Closes the transport if needed and frees connection buffers."
+    example: |
+      import "onaz:net/ws"
+      
+      conn, err := ws.connect("wss://example.test/socket")
+      if err != .None { return }
+      defer ws.conn_destroy(&conn)
+      if err = ws.send_text(&conn, "hello"); err == .None {
+          msg, rerr := ws.recv(&conn)
+          if rerr == .None { defer delete(msg.data) }
+      }
+  - import: "onaz:net/ws/codec"
+    name: "ws_codec"
+    path: "lib/net/ws/codec"
+    brief: "Pure RFC 6455 and RFC 7692 WebSocket codec with no I/O for clients and servers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: []
+    guide: "net"
+    highlights:
+      - "Incremental frame feed state machine with masking, fragmentation, control interleaving, and UTF-8 validation."
+      - "Permessage-deflate negotiation, compression, and decompression over core:compress/deflate."
+      - "Handshake header writers and validators over parsed HTTP header slices."
+    api:
+      - name: "codec_init"
+        sig: "codec_init :: proc(c: ^Codec, role: Role, opts := OPTS_DEFAULT, allocator := context.allocator) -> Error"
+        brief: "Initializes a codec for a client or server role."
+      - name: "feed"
+        sig: "feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)"
+        brief: "Feeds bytes and returns the next decoded codec event."
+      - name: "encode_message"
+        sig: "encode_message :: proc(c: ^Codec, dst: []u8, kind: Message_Kind, data: []u8, mask_key: [4]u8, compress := false) -> (n: int, err: Error)"
+        brief: "Encodes one complete Text, Binary, or control message frame."
+      - name: "encode_close"
+        sig: "encode_close :: proc(dst: []u8, code: u16, reason: []u8, masked: bool = false, mask_key: [4]u8 = {}) -> (n: int, err: Error)"
+        brief: "Encodes a Close frame with status code and reason."
+      - name: "compress_permessage"
+        sig: "compress_permessage :: proc(data: []u8, allocator := context.allocator) -> (out: []u8, err: Error)"
+        brief: "Compresses a message payload using permessage-deflate."
+    example: |
+      import wc "onaz:net/ws/codec"
+      
+      c: wc.Codec
+      if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != .None { return }
+      defer wc.codec_destroy(&c)
+      frame: [256]u8
+      n, ferr := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
+      _, _ = n, ferr
+  - import: "onaz:net/ws/server"
+    name: "ws_server"
+    path: "lib/net/ws/server"
+    brief: "Async WebSocket server and client on the readiness loop with pub/sub and backpressure."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http/parse", "onaz:net/loop", "onaz:net/ws/codec"]
+    guide: "net"
+    highlights:
+      - "Shared connection core for server and client roles with in-place unmasking and fragmented sends."
+      - "Flat topic pub/sub with shared-frame publish queueing and per-connection backpressure caps."
+      - "Idle and close timeouts, handshake limits, permessage-deflate options, and clean loop hook restoration."
+    api:
+      - name: "listen"
+        sig: "listen :: proc(l: ^loop.Loop, ep: net.Endpoint, opts := SERVER_DEFAULT, allocator := context.allocator) -> (^Server, Error)"
+        brief: "Creates and starts an async WebSocket server on a loop."
+      - name: "connect_url"
+        sig: "connect_url :: proc(l: ^loop.Loop, url: string, ep: net.Endpoint, opts := CLIENT_DEFAULT, allocator := context.allocator) -> (^Conn, Error)"
+        brief: "Starts an async WebSocket client from a ws(s) URL and resolved endpoint."
+      - name: "send_text"
+        sig: "send_text :: proc(c: ^Conn, s: string) -> (Send_Result, Error)"
+        brief: "Sends one complete Text frame with backpressure handling."
+      - name: "end"
+        sig: "end :: proc(c: ^Conn, code: u16 = 1000, reason: string = \"\") -> Error"
+        brief: "Starts the WebSocket close handshake."
+      - name: "subscribe"
+        sig: "subscribe :: proc(c: ^Conn, topic: string) -> Error"
+        brief: "Subscribes a connection to a pub/sub topic."
+      - name: "publish"
+        sig: "publish :: proc(c: ^Conn, topic: string, msg: string) -> int"
+        brief: "Publishes a message to all connections subscribed to a topic."
+      - name: "server_destroy"
+        sig: "server_destroy :: proc(srv: ^Server)"
+        brief: "Closes the listener and all connections and restores loop hooks."
+    example: |
+      import "core:net"
+      import loop "onaz:net/loop"
+      import wss "onaz:net/ws/server"
+      
+      l: loop.Loop
+      if err := loop.loop_init(&l); err != nil { return }
+      defer loop.destroy(&l)
+      srv, serr := wss.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080})
+      if serr != .None { return }
+      defer wss.server_destroy(srv)
+  - import: "onaz:net/jsonrpc"
+    name: "jsonrpc"
+    path: "lib/net/jsonrpc"
+    brief: "Chain-independent JSON-RPC 2.0 request building, response parsing, transports, and subscriptions."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http", "onaz:net/ws"]
+    guide: "net"
+    highlights:
+      - "Request and response helpers with owned JSON bodies and strict error decoding."
+      - "HTTP, WebSocket, mock, and custom transports behind one tagged union."
+      - "Subscription queue and notification parsing shared by the chain RPC packages."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+        brief: "Creates a JSON-RPC client that takes ownership of a transport."
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees the client and its owned transport state."
+      - name: "call"
+        sig: "call :: proc(c: ^Client, method, params_json_raw: string, allocator := context.allocator) -> (string, Error)"
+        brief: "Sends a request and returns the owned raw JSON result."
+      - name: "parse_response"
+        sig: "parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error)"
+        brief: "Parses a JSON-RPC response envelope into result or error fields."
+      - name: "subscribe"
+        sig: "subscribe :: proc(c: ^Client, method, params_json_raw: string, allocator := context.allocator) -> (string, Error)"
+        brief: "Sends a subscription request and returns the subscription id."
+      - name: "unsubscribe"
+        sig: "unsubscribe :: proc(c: ^Client, method, sub_id: string, allocator := context.allocator) -> Error"
+        brief: "Sends the unsubscribe request for a subscription id."
+    example: |
+      import "onaz:net/jsonrpc"
+      
+      c := jsonrpc.client_init(transport)
+      defer jsonrpc.client_destroy(&c)
+      raw, err := jsonrpc.call(&c, "eth_chainId", "[]")
+      if err == .None { defer delete(raw) }
+  - import: "onaz:net/ssh"
+    name: "ssh"
+    path: "lib/net/ssh"
+    brief: "Pure-Odin SSH with a sans-I/O transport, keys, auth, channels, agent codec, and blocking/async drivers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:crypto/bcrypt_pbkdf", "onaz:net/loop"]
+    guide: "net"
+    highlights:
+      - "Protocol core with no sockets, threads, clocks, or foreign calls; blocking and loop drivers add transport."
+      - "OpenSSH public/private key parsing, host-key checking, password, public-key, and keyboard-interactive auth."
+      - "Session, direct-tcpip, exec/shell/pty requests, global forwarding helpers, and ssh-agent request codecs."
+    api:
+      - name: "transport_init"
+        sig: "transport_init :: proc(t: ^Transport, cfg: Transport_Config) -> Error"
+        brief: "Validates configuration and resets the SSH transport state."
+      - name: "transport_feed"
+        sig: "transport_feed :: proc(t: ^Transport, recv_buf: []u8, send_buf: []u8) -> (consumed, send_written: int, ev: Event, err: Error)"
+        brief: "Consumes encrypted bytes, advances key exchange, and emits transport events."
+      - name: "parse_openssh_public_key"
+        sig: "parse_openssh_public_key :: proc(line: string, allocator := context.allocator) -> (Public_Key, Error)"
+        brief: "Parses an authorized_keys or known_hosts public key line."
+      - name: "parse_openssh_private_key"
+        sig: "parse_openssh_private_key :: proc(pem_data: []u8, passphrase: []u8 = nil, allocator := context.allocator) -> (Private_Key, Error)"
+        brief: "Parses an OpenSSH private key with optional passphrase decryption."
+      - name: "dial_tcp"
+        sig: "dial_tcp :: proc(ep: net.Endpoint, cfg: Transport_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+        brief: "Connects a blocking SSH client over TCP."
+      - name: "run"
+        sig: "run :: proc(ep: net.Endpoint, user: string, auth: Client_Auth, verify_host_key: proc(key_blob: []u8, user_data: rawptr) -> bool, cmd: string, allocator := context.allocator, insecure_skip_host_key_check := false, verify_user_data: rawptr = nil) -> (res: Run_Result, err: Error)"
+        brief: "High-level blocking SSH command execution and session helper."
+      - name: "async_connect_tcp"
+        sig: "async_connect_tcp :: proc(s: ^Async_Session, l: ^nloop.Loop, ep: net.Endpoint, transport_cfg: Transport_Config, chan_cfg: Channel_Config, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
+        brief: "Starts an async SSH client session on a readiness loop."
+    example: |
+      import "onaz:net/ssh"
+      
+      // Blocking driver: authenticate and run a command on an endpoint.
+      res, err := ssh.run(ep, "user", auth, verify_host_key, "uname -a")
+      _ = res; _ = err
+  - import: "onaz:net/sftp"
+    name: "sftp"
+    path: "lib/net/sftp"
+    brief: "Sans-I/O SFTP version 3 client and server engine with SSH and loop drivers and high-tier transfers."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/ssh"]
+    guide: "net"
+    highlights:
+      - "Portable packet codec and O(1) slot pipeline request matching with zero heap allocation per request or feed."
+      - "Blocking and async drivers over SSH channels plus a portable file-server adapter with optional sandbox root."
+      - "Pipelined upload/download file and recursive directory transfers with progress statistics."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(c: ^Client, config := Client_Config{}, allocator := context.allocator) -> Error"
+        brief: "Initializes an SFTP client state machine and pipeline."
+      - name: "client_feed"
+        sig: "client_feed :: proc(c: ^Client, recv_buf: []byte) -> (consumed: int, ev: Reply_Event, err: Error)"
+        brief: "Consumes one server packet and returns the matching reply event."
+      - name: "write_open"
+        sig: "write_open :: proc(c: ^Client, send_buf: []byte, path: string, flags: Open_Flags, attrs: Attrs, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+        brief: "Writes an SSHFXP_OPEN request into the caller send buffer."
+      - name: "write_read"
+        sig: "write_read :: proc(c: ^Client, send_buf: []byte, handle: []byte, offset: u64, length: u32, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+        brief: "Writes an SSHFXP_READ request for a handle range."
+      - name: "upload_file"
+        sig: "upload_file :: proc(s: ^SSH_Session, local_path, remote_path: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+        brief: "Pipelined upload of a local file over an SSH SFTP session."
+      - name: "download_file"
+        sig: "download_file :: proc(s: ^SSH_Session, remote_path, local_path: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+        brief: "Pipelined download of a remote file over an SSH SFTP session."
+      - name: "fs_server_init"
+        sig: "fs_server_init :: proc(fs: ^FS_Server, config := FS_Server_Config{}, allocator := context.allocator) -> Error"
+        brief: "Configures a portable SFTP file-server adapter."
+      - name: "ssh_serve_fs"
+        sig: "ssh_serve_fs :: proc(conn: ^ssh.Conn, ch: ssh.Channel_Handle, fs: ^FS_Server, allocator := context.allocator) -> Error"
+        brief: "Serves an SFTP filesystem over an SSH channel."
+    example: |
+      import "onaz:net/sftp"
+      
+      // Client state machine packets, or high-tier transfers over an SSH SFTP session:
+      stats, err := sftp.upload_file(&session, "local.bin", "/remote.bin")
+      _ = stats; _ = err
+  - import: "onaz:net/portmap"
+    name: "portmap"
+    path: "lib/net/portmap"
+    brief: "Router port mapping with PCP, NAT-PMP, and UPnP IGD clients and lease renewal scheduling."
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http"]
+    guide: "net"
+    highlights:
+      - "Gateway discovery on Linux via /proc routes, Windows via GetIpForwardTable2, and macOS via sysctl route dump."
+      - "PCP, NAT-PMP, and UPnP IGDv1/IGDv2 map, delete, and query operations over UDP and onaz:net/http."
+      - "Pure-state renewal scheduler with exponential backoff, lease tracking, and failure recording."
+    api:
+      - name: "discover_gateways"
+        sig: "discover_gateways :: proc(allocator := context.temp_allocator) -> (Gateway_Info, Portmap_Error)"
+        brief: "Discovers IPv4 and IPv6 default gateways."
+      - name: "udp_client_open"
+        sig: "udp_client_open :: proc(router: net.Endpoint, method: Method, local_ip: net.IP4_Address = {}, allocator := context.allocator) -> (Udp_Client, Portmap_Error)"
+        brief: "Opens a PCP or NAT-PMP UDP port-mapping client."
+      - name: "upnp_discover"
+        sig: "upnp_discover :: proc(gateway: net.IP4_Address, allocator := context.allocator) -> (Upnp_Client, Portmap_Error)"
+        brief: "Discovers a UPnP IGD gateway description and control endpoint."
+      - name: "map_both"
+        sig: "map_both :: proc(mapper: Mapper, config: Config) -> (Mapping, Portmap_Error)"
+        brief: "Creates TCP and UDP mappings for a port through a Mapper."
+      - name: "close_mapping"
+        sig: "close_mapping :: proc(mapper: Mapper, mapping: Mapping, internal_port: u16) -> Portmap_Error"
+        brief: "Deletes an existing port mapping."
+      - name: "renewal_init"
+        sig: "renewal_init :: proc(sched: ^Renewal_Scheduler, allocator := context.allocator, seed: u64 = 0)"
+        brief: "Initializes a port-mapping lease renewal scheduler."
+      - name: "renewal_track"
+        sig: "renewal_track :: proc(sched: ^Renewal_Scheduler, id: u64, transport: Transport, internal_port: u16, external: net.Endpoint, lease_seconds: u32, now: time.Time) -> Portmap_Error"
+        brief: "Tracks a mapping lease for scheduled renewal."
+      - name: "renewal_poll"
+        sig: "renewal_poll :: proc(sched: ^Renewal_Scheduler, now: time.Time, out_events: []Renewal_Event) -> (int, Portmap_Error)"
+        brief: "Queues due renewal events into the caller output slice."
+    example: |
+      import "onaz:net/portmap"
+      
+      gws, err := portmap.discover_gateways()
+      if err == .None {
+          _ = gws
+          // open a UDP or UPnP client, then map_both and track renewal
+      }
