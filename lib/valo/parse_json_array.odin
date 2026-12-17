@@ -43,7 +43,7 @@ array_elem_str :: proc(
 	slot: rawptr,
 	steps: []Str_Array_Step,
 ) -> Pipe_Error {
-	raw, escaped, perr := ctx_read_string_value(ctx, c, "")
+	raw, escaped, perr := ctx_read_string_value(ctx, c, nil)
 	if perr.code != .None {
 		return perr
 	}
@@ -77,7 +77,7 @@ array_elem_int :: proc(
 	slot: rawptr,
 	steps: []Int_Array_Step,
 ) -> Pipe_Error {
-	val, perr := read_i64_value(ctx, c, "")
+	val, perr := read_i64_value(ctx, c, nil)
 	if perr.code != .None {
 		return perr
 	}
@@ -108,7 +108,7 @@ array_elem_uint :: proc(
 	slot: rawptr,
 	steps: []Uint_Array_Step,
 ) -> Pipe_Error {
-	val, perr := read_u64_value(ctx, c, "")
+	val, perr := read_u64_value(ctx, c, nil)
 	if perr.code != .None {
 		return perr
 	}
@@ -139,7 +139,7 @@ array_elem_float :: proc(
 	slot: rawptr,
 	steps: []Float_Array_Step,
 ) -> Pipe_Error {
-	val, perr := read_f64_value(ctx, c, "")
+	val, perr := read_f64_value(ctx, c, nil)
 	if perr.code != .None {
 		return perr
 	}
@@ -169,7 +169,7 @@ array_elem_bool :: proc(
 	slot: rawptr,
 	steps: []Bool_Array_Step,
 ) -> Pipe_Error {
-	val, perr := read_bool_value(ctx, c, "")
+	val, perr := read_bool_value(ctx, c, nil)
 	if perr.code != .None {
 		return perr
 	}
@@ -397,12 +397,12 @@ parse_primitive_array_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	kind, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	kind, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
 	if kind != .Array {
-		return wrong_type_and_skip(ctx, c, link, type_msg)
+		return wrong_type_and_skip(ctx, c, link, field_type_msg(f))
 	}
 	if !ctx.alloc_mode && f.target != nil && kind_is_slice_or_dyn(f.kind) {
 		if push_pipe(ctx, link, Pipe_Error{code = .Out_Of_Memory}) {

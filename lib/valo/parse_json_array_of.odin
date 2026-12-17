@@ -35,12 +35,12 @@ parse_array_of_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	kind, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	kind, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
 	if kind != .Array {
-		return wrong_type_and_skip(ctx, c, link, type_msg)
+		return wrong_type_and_skip(ctx, c, link, field_type_msg(f))
 	}
 	if !ctx.alloc_mode {
 		if push_pipe(ctx, link, Pipe_Error{code = .Out_Of_Memory}) {
@@ -51,7 +51,7 @@ parse_array_of_field :: proc(
 		}
 		return false
 	}
-	spec, ok := f.spec.(Array_Of_Spec)
+	spec, ok := &f.spec.(Array_Of_Spec)
 	if !ok {
 		return false
 	}

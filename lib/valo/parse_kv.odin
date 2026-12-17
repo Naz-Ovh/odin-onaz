@@ -28,7 +28,7 @@ kv_parse_string_field :: proc(
 	value: string,
 	link: ^Path_Link,
 ) -> bool {
-	spec, ok := f.spec.(Str_Spec)
+	spec, ok := &f.spec.(Str_Spec)
 	if !ok {
 		return false
 	}
@@ -53,7 +53,7 @@ kv_parse_int_field :: proc(
 	value: string,
 	link: ^Path_Link,
 ) -> bool {
-	spec, ok := f.spec.(Int_Spec)
+	spec, ok := &f.spec.(Int_Spec)
 	if !ok {
 		return false
 	}
@@ -82,7 +82,7 @@ kv_parse_uint_field :: proc(
 	value: string,
 	link: ^Path_Link,
 ) -> bool {
-	spec, ok := f.spec.(Uint_Spec)
+	spec, ok := &f.spec.(Uint_Spec)
 	if !ok {
 		return false
 	}
@@ -111,7 +111,7 @@ kv_parse_float_field :: proc(
 	value: string,
 	link: ^Path_Link,
 ) -> bool {
-	spec, ok := f.spec.(Float_Spec)
+	spec, ok := &f.spec.(Float_Spec)
 	if !ok {
 		return false
 	}
@@ -143,7 +143,7 @@ kv_parse_bool_field :: proc(
 	value: string,
 	link: ^Path_Link,
 ) -> bool {
-	spec, ok := f.spec.(Bool_Spec)
+	spec, ok := &f.spec.(Bool_Spec)
 	if !ok {
 		return false
 	}

@@ -9,17 +9,18 @@ import "core:os"
 import "core:sync"
 import "core:thread"
 
-// Default thresholds for automatic single-core vs parallel dispatch.
-DEFAULT_PARALLEL_MIN_ITEMS :: 256
-DEFAULT_PARALLEL_MIN_BYTES :: 65536
-DEFAULT_MIN_SHARD_ITEMS :: 64
+// Default thresholds for automatic single-core vs parallel dispatch, calibrated
+// from tools/bench_valo release sweep (-o:speed -lto:thin).
+DEFAULT_PARALLEL_MIN_ITEMS :: 128
+DEFAULT_PARALLEL_MIN_BYTES :: 4096
+DEFAULT_MIN_SHARD_ITEMS :: 32
 
 @(private)
 MAX_POOL_WORKERS :: 64
 
 // Pool_Config sizes a batch pool. Zero fields use defaults:
-// workers = processor cores clamped to 1..64, min_items = 256,
-// min_bytes = 65536 and min_shard_items = 64 (at least 1).
+// workers = processor cores clamped to 1..64, min_items = 128,
+// min_bytes = 4096 and min_shard_items = 32 (at least 1).
 Pool_Config :: struct {
 	workers:         int,
 	min_items:       int,

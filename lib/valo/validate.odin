@@ -134,7 +134,7 @@ validate_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Opt
 	case .Slice_F32, .Slice_F64, .Dyn_F32, .Dyn_F64, .Fixed_F32, .Fixed_F64:
 		return validate_float_array(sink, f, link, opts)
 	case .Object:
-		spec, ok := f.spec.(Object_Spec)
+		spec, ok := &f.spec.(Object_Spec)
 		if !ok {
 			return false
 		}
@@ -178,7 +178,7 @@ validate_string_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, op
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Str_Spec)
+	spec, ok := &f.spec.(Str_Spec)
 	if !ok {
 		return false
 	}
@@ -190,7 +190,7 @@ validate_bool_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Bool_Spec)
+	spec, ok := &f.spec.(Bool_Spec)
 	if !ok {
 		return false
 	}
@@ -206,7 +206,7 @@ validate_signed_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, op
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Int_Spec)
+	spec, ok := &f.spec.(Int_Spec)
 	if !ok {
 		return false
 	}
@@ -227,7 +227,7 @@ validate_unsigned_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, 
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Uint_Spec)
+	spec, ok := &f.spec.(Uint_Spec)
 	if !ok {
 		return false
 	}
@@ -248,7 +248,7 @@ validate_float_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opt
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Float_Spec)
+	spec, ok := &f.spec.(Float_Spec)
 	if !ok {
 		return false
 	}
@@ -302,7 +302,7 @@ validate_array_of_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, 
 	if f.target == nil {
 		return false
 	}
-	spec, ok := f.spec.(Array_Of_Spec)
+	spec, ok := &f.spec.(Array_Of_Spec)
 	if !ok {
 		return false
 	}
@@ -316,7 +316,7 @@ validate_array_of_field :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, 
 		switch s in steps[i] {
 		case Array_Action:
 			if s == .Unique {
-				if array_of_has_duplicate(f.target, &spec, n) {
+				if array_of_has_duplicate(f.target, spec, n) {
 					err.code = .Duplicate_Item
 				}
 			} else {

@@ -268,6 +268,16 @@ presence_array_of_steps :: proc(steps: []Array_Step) -> (is_required, is_nullabl
 	return
 }
 
+// field_type_msg returns the custom wrong-type message for f, if any.
+@(private, require_results)
+field_type_msg :: proc(f: ^Field) -> string {
+	if f == nil {
+		return ""
+	}
+	_, _, _, type_msg := field_presence(f)
+	return type_msg
+}
+
 // field_presence extracts required, nullable and message metadata from a field spec.
 @(private, require_results)
 field_presence :: proc(f: ^Field) -> (is_required: bool, is_nullable: bool, req_msg: string, type_msg: string) {

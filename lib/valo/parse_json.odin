@@ -46,24 +46,23 @@ field_precheck :: proc(
 	c: ^njson.Cursor,
 	link: ^Path_Link,
 	f: ^Field,
-) -> (kind: njson.Kind, type_msg: string, proceed: bool, stop: bool) {
-	_, nullable, _, tmsg := field_presence(f)
-	type_msg = tmsg
+) -> (kind: njson.Kind, proceed: bool, stop: bool) {
 	k, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
-		return .Null, type_msg, false, push_syntax(ctx, link)
+		return .Null, false, push_syntax(ctx, link)
 	}
 	if k == .Null {
 		if nerr := njson.cursor_read_null(c); nerr.code != .None {
-			return .Null, type_msg, false, push_syntax(ctx, link)
+			return .Null, false, push_syntax(ctx, link)
 		}
+		_, nullable, _, _ := field_presence(f)
 		if nullable {
-			return .Null, type_msg, false, false
+			return .Null, false, false
 		}
 		stop = push_pipe(ctx, link, Pipe_Error{code = .Null_Not_Allowed})
-		return .Null, type_msg, false, stop
+		return .Null, false, stop
 	}
-	return k, type_msg, true, false
+	return k, true, false
 }
 
 @(private, require_results)
@@ -73,16 +72,16 @@ parse_string_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	_, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	_, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
-	spec, ok := f.spec.(Str_Spec)
+	spec, ok := &f.spec.(Str_Spec)
 	if !ok {
 		return false
 	}
 	steps := spec.steps.data[:spec.steps.len]
-	raw, escaped, perr := ctx_read_string_value(ctx, c, type_msg)
+	raw, escaped, perr := ctx_read_string_value(ctx, c, f)
 	if perr.code != .None {
 		return handle_field_error(ctx, link, perr)
 	}
@@ -103,15 +102,15 @@ parse_bool_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	_, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	_, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
-	spec, ok := f.spec.(Bool_Spec)
+	spec, ok := &f.spec.(Bool_Spec)
 	if !ok {
 		return false
 	}
-	val, perr := read_bool_value(ctx, c, type_msg)
+	val, perr := read_bool_value(ctx, c, f)
 	if perr.code != .None {
 		return handle_field_error(ctx, link, perr)
 	}
@@ -132,15 +131,15 @@ parse_i64_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	_, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	_, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
-	spec, ok := f.spec.(Int_Spec)
+	spec, ok := &f.spec.(Int_Spec)
 	if !ok {
 		return false
 	}
-	val, perr := read_i64_value(ctx, c, type_msg)
+	val, perr := read_i64_value(ctx, c, f)
 	if perr.code != .None {
 		return handle_field_error(ctx, link, perr)
 	}
@@ -166,15 +165,15 @@ parse_u64_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	_, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	_, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
-	spec, ok := f.spec.(Uint_Spec)
+	spec, ok := &f.spec.(Uint_Spec)
 	if !ok {
 		return false
 	}
-	val, perr := read_u64_value(ctx, c, type_msg)
+	val, perr := read_u64_value(ctx, c, f)
 	if perr.code != .None {
 		return handle_field_error(ctx, link, perr)
 	}
@@ -200,15 +199,15 @@ parse_f64_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	_, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	_, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
-	spec, ok := f.spec.(Float_Spec)
+	spec, ok := &f.spec.(Float_Spec)
 	if !ok {
 		return false
 	}
-	val, perr := read_f64_value(ctx, c, type_msg)
+	val, perr := read_f64_value(ctx, c, f)
 	if perr.code != .None {
 		return handle_field_error(ctx, link, perr)
 	}
@@ -234,14 +233,14 @@ parse_object_field :: proc(
 	f: ^Field,
 	link: ^Path_Link,
 ) -> bool {
-	kind, type_msg, proceed, stop := field_precheck(ctx, c, link, f)
+	kind, proceed, stop := field_precheck(ctx, c, link, f)
 	if !proceed {
 		return stop
 	}
 	if kind != .Object {
-		return wrong_type_and_skip(ctx, c, link, type_msg)
+		return wrong_type_and_skip(ctx, c, link, field_type_msg(f))
 	}
-	spec, ok := f.spec.(Object_Spec)
+	spec, ok := &f.spec.(Object_Spec)
 	if !ok {
 		return false
 	}

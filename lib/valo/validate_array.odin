@@ -316,7 +316,7 @@ validate_each_bool :: proc(sink: ^Issue_Sink, each: Each_Bool, data: rawptr, bas
 
 @(private)
 validate_str_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Options) -> bool {
-	spec, ok := f.spec.(Str_Array_Spec)
+	spec, ok := &f.spec.(Str_Array_Spec)
 	if !ok {
 		return false
 	}
@@ -360,7 +360,7 @@ validate_str_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts:
 
 @(private)
 validate_int_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Options) -> bool {
-	spec, ok := f.spec.(Int_Array_Spec)
+	spec, ok := &f.spec.(Int_Array_Spec)
 	if !ok {
 		return false
 	}
@@ -404,7 +404,7 @@ validate_int_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts:
 
 @(private)
 validate_uint_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Options) -> bool {
-	spec, ok := f.spec.(Uint_Array_Spec)
+	spec, ok := &f.spec.(Uint_Array_Spec)
 	if !ok {
 		return false
 	}
@@ -448,7 +448,7 @@ validate_uint_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts
 
 @(private)
 validate_float_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Options) -> bool {
-	spec, ok := f.spec.(Float_Array_Spec)
+	spec, ok := &f.spec.(Float_Array_Spec)
 	if !ok {
 		return false
 	}
@@ -492,7 +492,7 @@ validate_float_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opt
 
 @(private)
 validate_bool_array :: proc(sink: ^Issue_Sink, f: ^Field, link: ^Path_Link, opts: Options) -> bool {
-	spec, ok := f.spec.(Bool_Array_Spec)
+	spec, ok := &f.spec.(Bool_Array_Spec)
 	if !ok {
 		return false
 	}

@@ -120,14 +120,14 @@ ctx_next_field :: proc(
 ctx_read_string_value :: proc(
 	ctx: ^Parse_Ctx,
 	c: ^njson.Cursor,
-	type_msg: string,
+	field: ^Field,
 ) -> (s: string, escaped: bool, perr: Pipe_Error) {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
 		return "", false, Pipe_Error{code = .Syntax}
 	}
 	if kind != .String {
-		perr = Pipe_Error{code = .Wrong_Type, message = type_msg}
+		perr = Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 		if .Fail_Fast not_in ctx.opts.flags {
 			if serr := njson.cursor_skip(c); serr.code != .None {
 				return "", false, Pipe_Error{code = .Syntax}

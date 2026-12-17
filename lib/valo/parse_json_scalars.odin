@@ -210,7 +210,7 @@ parse_dec_f64_str :: proc(s: string, type_msg: string) -> (f64, Pipe_Error) {
 read_i64_value :: proc(
 	ctx: ^Parse_Ctx,
 	c: ^njson.Cursor,
-	type_msg: string,
+	field: ^Field,
 ) -> (i64, Pipe_Error) {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
@@ -222,28 +222,28 @@ read_i64_value :: proc(
 		if nerr.code == .None {
 			return val, {}
 		}
-		return 0, number_int_error(ctx, c, start, type_msg)
+		return 0, number_int_error(ctx, c, start, field_type_msg(field))
 	}
 	if kind == .String && .Coerce in ctx.opts.flags {
-		raw, _, serr := ctx_read_string_value(ctx, c, type_msg)
+		raw, _, serr := ctx_read_string_value(ctx, c, field)
 		if serr.code != .None {
 			return 0, serr
 		}
-		return parse_dec_i64_str(raw, type_msg)
+		return parse_dec_i64_str(raw, field_type_msg(field))
 	}
 	if .Fail_Fast not_in ctx.opts.flags {
 		if serr := njson.cursor_skip(c); serr.code != .None {
 			return 0, Pipe_Error{code = .Syntax}
 		}
 	}
-	return 0, Pipe_Error{code = .Wrong_Type, message = type_msg}
+	return 0, Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 }
 
 @(private, require_results)
 read_u64_value :: proc(
 	ctx: ^Parse_Ctx,
 	c: ^njson.Cursor,
-	type_msg: string,
+	field: ^Field,
 ) -> (u64, Pipe_Error) {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
@@ -255,28 +255,28 @@ read_u64_value :: proc(
 		if nerr.code == .None {
 			return val, {}
 		}
-		return 0, number_int_error(ctx, c, start, type_msg)
+		return 0, number_int_error(ctx, c, start, field_type_msg(field))
 	}
 	if kind == .String && .Coerce in ctx.opts.flags {
-		raw, _, serr := ctx_read_string_value(ctx, c, type_msg)
+		raw, _, serr := ctx_read_string_value(ctx, c, field)
 		if serr.code != .None {
 			return 0, serr
 		}
-		return parse_dec_u64_str(raw, type_msg)
+		return parse_dec_u64_str(raw, field_type_msg(field))
 	}
 	if .Fail_Fast not_in ctx.opts.flags {
 		if serr := njson.cursor_skip(c); serr.code != .None {
 			return 0, Pipe_Error{code = .Syntax}
 		}
 	}
-	return 0, Pipe_Error{code = .Wrong_Type, message = type_msg}
+	return 0, Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 }
 
 @(private, require_results)
 read_f64_value :: proc(
 	ctx: ^Parse_Ctx,
 	c: ^njson.Cursor,
-	type_msg: string,
+	field: ^Field,
 ) -> (f64, Pipe_Error) {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
@@ -291,25 +291,25 @@ read_f64_value :: proc(
 		return 0, number_float_error(ctx, c, start)
 	}
 	if kind == .String && .Coerce in ctx.opts.flags {
-		raw, _, serr := ctx_read_string_value(ctx, c, type_msg)
+		raw, _, serr := ctx_read_string_value(ctx, c, field)
 		if serr.code != .None {
 			return 0, serr
 		}
-		return parse_dec_f64_str(raw, type_msg)
+		return parse_dec_f64_str(raw, field_type_msg(field))
 	}
 	if .Fail_Fast not_in ctx.opts.flags {
 		if serr := njson.cursor_skip(c); serr.code != .None {
 			return 0, Pipe_Error{code = .Syntax}
 		}
 	}
-	return 0, Pipe_Error{code = .Wrong_Type, message = type_msg}
+	return 0, Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 }
 
 @(private, require_results)
 read_bool_value :: proc(
 	ctx: ^Parse_Ctx,
 	c: ^njson.Cursor,
-	type_msg: string,
+	field: ^Field,
 ) -> (bool, Pipe_Error) {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
@@ -323,7 +323,7 @@ read_bool_value :: proc(
 		return val, {}
 	}
 	if kind == .String && .Coerce in ctx.opts.flags {
-		raw, _, serr := ctx_read_string_value(ctx, c, type_msg)
+		raw, _, serr := ctx_read_string_value(ctx, c, field)
 		if serr.code != .None {
 			return false, serr
 		}
@@ -333,12 +333,12 @@ read_bool_value :: proc(
 		if raw == "false" {
 			return false, {}
 		}
-		return false, Pipe_Error{code = .Wrong_Type, message = type_msg}
+		return false, Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 	}
 	if .Fail_Fast not_in ctx.opts.flags {
 		if serr := njson.cursor_skip(c); serr.code != .None {
 			return false, Pipe_Error{code = .Syntax}
 		}
 	}
-	return false, Pipe_Error{code = .Wrong_Type, message = type_msg}
+	return false, Pipe_Error{code = .Wrong_Type, message = field_type_msg(field)}
 }
