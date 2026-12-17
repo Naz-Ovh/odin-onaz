@@ -1,8 +1,8 @@
 package ono
 
-import "core:encoding/json"
 import "core:strconv"
 import "core:strings"
+import njson "onaz:encoding/njson"
 import pb "onaz:encoding/protobuf"
 import server "onaz:net/http/server"
 
@@ -149,8 +149,8 @@ set_cookie :: proc(c: ^Ctx($S), ck: Cookie) -> bool {
 }
 
 json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res {
-	data, merr := json.marshal(value, {}, c.arena)
-	if merr != nil {
+	data, merr := njson.marshal(value, njson.MARSHAL_DEFAULT, c.arena)
+	if merr != .None {
 		return Http_Error{status = 500, message = "json encode error"}
 	}
 	return Body{status = status, content_type = "application/json", data = data}

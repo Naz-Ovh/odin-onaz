@@ -142,7 +142,9 @@ context pointer.
 ## Responses, extractors and streaming
 
 - Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
-  `redirect`, `err`, `streamed`, `proto`, `proto_raw`.
+  `redirect`, `err`, `streamed`, `proto`, `proto_raw`. `json` and
+  `bind_json` marshal/unmarshal through `onaz:encoding/njson` into the
+  request arena; `json_raw` remains zero-copy.
 - Fallible extractors return `(value, Res)`: `param`, `param_i64`,
   `param_u64`, `query_req`, `query_i64`, `bind_json`, `bind_proto`,
   plus `guard(ok, status, msg)`. Use them with `or_return`.
@@ -156,8 +158,58 @@ context pointer.
 - Headers and cookies: `header` (sets/replaces), `set_cookie`.
 - Streaming: `stream_begin(c, status, content_type)`, `write`, `write_str`,
   `end`, then return `streamed()`.
+- Files: `send_file(c, path, opts)` streams a regular file zero-copy through
+  `server.response_send_file`, forwarding request headers for Range/206,
+  If-Range, If-None-Match/304 and ETag, and returning `streamed()` or a clean
+  403/404. `static_dir(&app, prefix, root_dir, opts)` registers a wildcard
+  route that resolves URLs with `server.resolve_safe_path` and serves them
+  through `send_file`; traversal attempts return 403 and missing files 404.
 - Fallbacks: `on_error(&app, proc(c, err) -> Res)` and
   `on_not_found(&app, proc(c) -> Res)`.
+
+### Batteries
+
+Opt-in helpers in `batteries.odin` compose with the other packages:
+
+```odin
+// JWT middleware: validates Authorization: Bearer <token> with zero-alloc
+// jwt.verify_into and stores claims on c.jwt_claims, c.jwt_header,
+// c.jwt_payload and c.jwt_verified.
+jwt_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	cfg := ono.Jwt_Config{
+		algorithm = .HS256,
+		key = ono_key,
+		verify_options = jwt.DEFAULT_VERIFY_OPTIONS,
+	}
+	return ono.jwt_auth_middleware(c, cfg)
+}
+
+// Rate limiting: builds a generic Rate_Limit_Config(State) around a
+// ratelimit.Keyed_Limiter and returns 429 with Retry-After and
+// X-RateLimit-Remaining headers when denied.
+rate_mw :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	cfg := ono.Rate_Limit_Config(App_State){
+		limiter = c.app.limiter,
+		key_fn = client_key,
+		now_ns_fn = monotonic_now,
+	}
+	return ono.ratelimit_middleware(c, cfg)
+}
+```
+
+- `jwt_auth_middleware(c, cfg)` returns 401 Unauthorized on missing, malformed,
+  expired or tampered tokens and sets `WWW-Authenticate`.
+- `ratelimit_middleware(c, cfg)` sets `X-RateLimit-Remaining` on every
+  response and `Retry-After` on 429 (seconds, rounded up). `Keyed_Limiter` is
+  not internally locked; shard it per worker or guard it when sharing across
+  loops.
+- `multipart_form(c, limits)` parses `multipart/form-data` zero-copy into the
+  request arena using the request `Content-Type` boundary; destroy the
+  returned `multipart.Form` with `multipart.form_destroy`.
+- `sse_begin(c)`, `sse_send(c, ev)` and `sse_comment(c, text)` start a
+  `text/event-stream; charset=utf-8` response with `Cache-Control: no-cache`
+  and encode frames with `onaz:net/sse`; finish with `end(c)` and return
+  `streamed()`.
 
 ```odin
 stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
@@ -209,11 +261,14 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
 | `server.odin` | Per-loop worker, arena and pending pool, server callback bridge, start/stop/listen. |
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
+| `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
+| `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `proto_test.odin` | Real TCP loopback protobuf binding, response encoding, empty/invalid body and Zstd raw tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
 | `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
+| `batteries_test.odin` | Loopback tests for send_file/static_dir, JWT, rate limit, multipart, SSE, njson and zero-leak tracking. |
 
 ## Verification
 

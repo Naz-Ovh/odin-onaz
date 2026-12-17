@@ -23,6 +23,7 @@ app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator 
 	router_init(&a.router, allocator)
 	a.routes = make([dynamic]Route_Record(State), 0, 8, allocator)
 	a.groups = make([dynamic]Group_Record(State), 0, 4, allocator)
+	a.static_mounts = make([dynamic]Static_Mount, 0, 2, allocator)
 	a.global_mws = make([dynamic]proc(c: ^Ctx(State)) -> Res, 0, 4, allocator)
 	return a
 }
@@ -55,6 +56,15 @@ app_destroy :: proc(a: ^App($State)) {
 		}
 	}
 	delete(a.groups)
+	for &mount in a.static_mounts {
+		if len(mount.prefix) > 0 {
+			delete(mount.prefix, alloc)
+		}
+		if len(mount.root_dir) > 0 {
+			delete(mount.root_dir, alloc)
+		}
+	}
+	delete(a.static_mounts)
 	delete(a.global_mws)
 	if a.not_found_chain != nil {
 		delete(a.not_found_chain, alloc)

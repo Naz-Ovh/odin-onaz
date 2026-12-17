@@ -3,6 +3,7 @@ package ono
 import "base:runtime"
 import "core:mem"
 import "core:thread"
+import jwt "onaz:crypto/jwt"
 import server "onaz:net/http/server"
 import "onaz:net/http/parse"
 
@@ -72,6 +73,13 @@ Zstd_Config :: struct {
 	level:     int,
 }
 
+// Static_Mount records one static_dir() prefix, root and send-file options.
+Static_Mount :: struct {
+	prefix:   string,
+	root_dir: string,
+	opts:     server.Send_File_Options,
+}
+
 // App_Options configures the embedded HTTP server and built-in middlewares.
 // Zero values select the package defaults.
 App_Options :: struct {
@@ -110,6 +118,14 @@ Ctx :: struct($State: typeid) {
 	_stream_open:  bool,
 	_timing_buf:   [32]u8,
 	_max_age_buf:  [24]u8,
+	_rate_rem_buf: [24]u8,
+	_rate_rty_buf: [24]u8,
+	_jwt_buf:      [1024]u8,
+	_sse_buf:      [dynamic]u8,
+	jwt_claims:    jwt.Claims,
+	jwt_header:    jwt.Header,
+	jwt_payload:   []u8,
+	jwt_verified:  bool,
 }
 
 Route_Record :: struct($State: typeid) {
@@ -135,6 +151,7 @@ App :: struct($State: typeid) {
 	router:                     Router,
 	routes:                     [dynamic]Route_Record(State),
 	groups:                     [dynamic]Group_Record(State),
+	static_mounts:              [dynamic]Static_Mount,
 	global_mws:                 [dynamic]proc(c: ^Ctx(State)) -> Res,
 	error_handler:              proc(c: ^Ctx(State), err: Http_Error) -> Res,
 	not_found_handler:          proc(c: ^Ctx(State)) -> Res,
