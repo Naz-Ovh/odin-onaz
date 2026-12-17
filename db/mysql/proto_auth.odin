@@ -255,6 +255,9 @@ build_handshake_response :: proc(
 			buf_put_lenenc_str(out, transmute([]u8)attr.value)
 		}
 	}
+	if caps & CLIENT_ZSTD_COMPRESSION_ALGORITHM != 0 {
+		buf_put_u8(out, zstd_wire_level(cfg.zstd_compression_level))
+	}
 	return .None
 }
 
@@ -271,7 +274,7 @@ build_ssl_request :: proc(caps: u32, out: ^[dynamic]u8) {
 
 @(private)
 handshake_response_bound :: proc(c: ^Core) -> int {
-	n := 64 + len(c.cfg.user) + len(c.cfg.database) + len(c.cfg.password) + 64
+	n := 64 + len(c.cfg.user) + len(c.cfg.database) + len(c.cfg.password) + 65
 	for attr in c.cfg.connect_attrs {
 		n += 2 * (len(attr.key) + len(attr.value)) + 18
 	}
@@ -300,7 +303,9 @@ select_client_capabilities :: proc(c: ^Core, server_caps: u32) -> (caps: u32, er
 	if len(c.cfg.connect_attrs) > 0 && server_caps & CLIENT_CONNECT_ATTRS != 0 {
 		caps |= CLIENT_CONNECT_ATTRS
 	}
-	if c.cfg.compress_zlib && server_caps & CLIENT_COMPRESS != 0 {
+	if c.cfg.compress_zstd && server_caps & CLIENT_ZSTD_COMPRESSION_ALGORITHM != 0 {
+		caps |= CLIENT_ZSTD_COMPRESSION_ALGORITHM
+	} else if c.cfg.compress_zlib && server_caps & CLIENT_COMPRESS != 0 {
 		caps |= CLIENT_COMPRESS
 	}
 	if c.cfg.allow_load_data_local && server_caps & CLIENT_LOCAL_FILES != 0 {
@@ -398,12 +403,7 @@ handle_greeting :: proc(c: ^Core, payload: []u8, send_buf: []u8) -> (written: in
 	}
 	store_greeting(c, &g, caps)
 	c.sequence_id = next_seq
-	if caps & CLIENT_COMPRESS != 0 {
-		c.compression_mode = .Zlib
-		c.compression_active = true
-		c.compress_out_seq = 0
-		c.compress_in_seq = 0
-	}
+	core_activate_compression(c)
 	c.state = .Wait_Auth
 	return sw, Event{kind = .Need_Flush}, .None
 }

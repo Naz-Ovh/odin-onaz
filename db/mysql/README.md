@@ -8,7 +8,8 @@ core is sans-I/O; the only OS code is the thin blocking driver over
 
 | File | Responsibility |
 | --- | --- |
-| `packet.odin` | Error enum, 4-byte classic packet header, 0xFFFFFF split-packet reassembly, length-encoded integers/strings, NUL strings, 7-byte zlib compressed framing. |
+| `packet.odin` | Error enum, 4-byte classic packet header, 0xFFFFFF split-packet reassembly, length-encoded integers/strings, NUL strings, 7-byte zlib/zstd compressed framing. |
+| `compress_zstd.odin` | Zstandard compressed framing dispatch, lazy bounded reusable `zstd.Encoder`/`zstd.Decoder` ownership and compression negotiation helpers. |
 | `auth.odin` | `mysql_native_password`, `caching_sha2_password` fast/full auth (cleartext over TLS or RSA-OAEP), MariaDB `client_ed25519` signing, RSA public-key PEM/SPKI parsing. |
 | `codec.odin` | Column definitions, text rows, binary rows with the 2-bit-offset NULL bitmap, temporal types, binary parameter encoding, `Value`/`Param` types. |
 | `proto.odin` | `Client_Config`, `Event`, `Core` state machine, `core_init`/`core_reset`/`core_destroy`, `core_feed` event pump, TLS handshake integration, inline 32-column metadata before spill. |
@@ -113,12 +114,30 @@ core is sans-I/O; the only OS code is the thin blocking driver over
   the TLS handshake completes. `Client_Config.tls_config` configures SNI and
   certificate verification; the blocking driver fills the SNI server name from
   the connect host when it is empty.
-- Compression: Phase 1 supports zlib framing through `Compression_Mode { None, Zlib }`
-  using `core:compress/deflate`; `Compression_Mode` is structured so a later
-  `.Zstd` value can be added. Compressed frames are 7-byte headers
-  (3-byte compressed length, 1-byte sequence, 3-byte uncompressed length), and
-  uncompressible payloads fall back to an uncompressed body with uncompressed
-  length 0.
+- Compression: supports zlib through `core:compress/deflate` and Zstandard
+  through `onaz:compress/zstd` via `Compression_Mode { None, Zlib, Zstd }`.
+  Set `Client_Config.compress_zstd` (optional `zstd_compression_level`, default
+  3, clamped to 1..4) to negotiate `CLIENT_ZSTD_COMPRESSION_ALGORITHM`;
+  when both `compress_zstd` and `compress_zlib` are set, zstd is preferred if
+  the server advertises it, otherwise the client falls back to zlib. The
+  1-byte zstd level follows the connection attributes in
+  `HandshakeResponse41`. Compressed frames use the same 7-byte header
+  (3-byte compressed length, 1-byte sequence, 3-byte uncompressed length).
+  Payloads under 50 bytes or compressed output that is not smaller are sent
+  raw with uncompressed length 0. The zstd encoder/decoder are allocated
+  lazily only when zstd is negotiated, reused across packets, destroyed in
+  `core_destroy`/`core_reset` (zero idle cost when unused), and the decoder
+  bounds the frame window with `max_window_size`.
+
+## Compression
+
+- Classic MySQL compressed framing wraps classic packets in 7-byte frames.
+  The compressed sequence id is a single shared counter reset to 0 at the
+  start of each command and incremented for every compressed frame in either
+  direction.
+- `.Zlib` uses the reusable `core:compress/deflate` deflater.
+- `.Zstd` uses a reusable lazy `onaz:compress/zstd` encoder/decoder with an
+  8 MiB decompression window bound.
 
 ## Pool
 
@@ -159,7 +178,7 @@ Measured 2026-12-17 on Linux x86-64 with `odin build -o:speed` over
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests | pass 2026-12-17 | not run | not run | 25 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep, sanitizer, `Struct_Plan` scanner/validation/owned scans, transactions/savepoints/`with_transaction`, binary `exec_params`/`query_*_struct` |
+| Unit tests | pass 2026-12-17 | not run | not run | 30 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, zstd negotiation/level/fallback/frames/corrupt/mock-server query, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep, sanitizer, `Struct_Plan` scanner/validation/owned scans, transactions/savepoints/`with_transaction`, binary `exec_params`/`query_*_struct` |
 | `odin check` (Linux) | pass 2026-12-17 | n/a | n/a | `-no-entry-point` with full vet flags |
 | Cross-check | n/a | pass 2026-12-17 | pass 2026-12-17 | `odin check -target:windows_amd64` and `-target:darwin_arm64` |
 | Interop: MySQL/MariaDB | not run | not run | not run | No live server tests in Phase 1 |

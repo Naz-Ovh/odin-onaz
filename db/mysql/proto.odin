@@ -1,6 +1,7 @@
 package mysql
 
 import "core:compress/deflate"
+import zstd "onaz:compress/zstd"
 import tls "onaz:crypto/tls"
 
 // Connect_Attr is one client connection attribute sent in the handshake response.
@@ -17,6 +18,8 @@ Client_Config :: struct {
 	use_tls:             bool,
 	allow_cleartext_auth: bool,
 	compress_zlib:       bool,
+	compress_zstd:       bool,
+	zstd_compression_level: u8,
 	multi_statements:    bool,
 	multi_results:       bool,
 	allow_load_data_local: bool,
@@ -131,8 +134,7 @@ Core :: struct {
 	scramble_len:           int,
 	compression_mode:       Compression_Mode,
 	compression_active:     bool,
-	compress_out_seq:       u8,
-	compress_in_seq:        u8,
+	compress_seq:           u8,
 	tls_started:            bool,
 	tls_handshake_done:     bool,
 	tls_active:             bool,
@@ -156,6 +158,8 @@ Core :: struct {
 	wire_stage:             [dynamic]u8,
 	cmd_buf:                [dynamic]u8,
 	deflater:               ^deflate.Deflate,
+	zstd_encoder:           ^zstd.Encoder,
+	zstd_decoder:           ^zstd.Decoder,
 }
 
 Greeting_Info :: struct {
@@ -204,6 +208,7 @@ core_destroy :: proc(c: ^Core) {
 		free(c.deflater)
 		c.deflater = nil
 	}
+	core_zstd_destroy(c)
 	delete(c.columns_spill)
 	delete(c.values_spill)
 	delete(c.in_buf)
@@ -286,6 +291,239 @@ map_tls_error :: proc(e: tls.Error) -> Error {
 	return .Protocol_Error
 }
 
+Core_Read :: struct {
+	payload:      []u8,
+	pending_step: int,
+	consumed_net: int,
+	send_written: int,
+	ev:           Event,
+	err:          Error,
+	early:        bool,
+}
+
+core_read_tls_layered :: proc(
+	c: ^Core,
+	recv_buf: []u8,
+	send_buf: []u8,
+	off: ^int,
+	r: ^Core_Read,
+) -> (stop: bool) {
+	tc, tw, tev, terr := tls.client_feed(&c.tls_client, recv_buf, send_buf)
+	if terr == .Need_More_Data {
+		off^ += tc
+		return true
+	}
+	if terr != .None {
+		c.state = .Failed
+		r.early = true
+		r.consumed_net = off^ + tc
+		r.send_written = tw
+		r.err = map_tls_error(terr)
+		return true
+	}
+	if tw > 0 {
+		r.early = true
+		r.consumed_net = off^ + tc
+		r.send_written = tw
+		r.ev = Event{kind = .Need_Flush}
+		return true
+	}
+	off^ += tc
+	if tev.kind == .Need_Flush {
+		r.early = true
+		r.consumed_net = off^
+		r.ev = Event{kind = .Need_Flush}
+		return true
+	}
+	if tev.kind == .Alert || tev.kind == .Close_Notify || tev.kind == .Handshake_Complete {
+		c.state = .Failed
+		r.early = true
+		r.consumed_net = off^
+		r.err = .Protocol_Error
+		return true
+	}
+	if tev.kind == .Application_Data {
+		append(&c.in_buf, ..tev.data)
+		p2, c2, _, e2 := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
+		if e2 == .None {
+			r.payload = p2
+			r.pending_step = c2
+			r.consumed_net = off^
+			return true
+		}
+		if e2 != .Need_More_Data {
+			c.state = .Failed
+			r.early = true
+			r.consumed_net = off^
+			r.err = e2
+			return true
+		}
+	}
+	return false
+}
+
+core_read_compression_step :: proc(
+	c: ^Core,
+	recv_buf: []u8,
+	off: ^int,
+	r: ^Core_Read,
+) -> (stop: bool) {
+	if c.compression_mode == .Zstd && c.zstd_decoder == nil {
+		if zerr := core_ensure_zstd_decoder(c); zerr != .None {
+			c.state = .Failed
+			r.early = true
+			r.consumed_net = off^
+			r.err = zerr
+			return true
+		}
+	}
+	fc, fseq, ferr := compressed_frame_read(recv_buf, &c.in_buf, &c.comp_scratch,
+		c.compression_mode, c.zstd_decoder)
+	if ferr == .Need_More_Data {
+		return true
+	}
+	if ferr != .None {
+		c.state = .Failed
+		r.early = true
+		r.consumed_net = off^
+		r.err = ferr
+		return true
+	}
+	if fseq != c.compress_seq {
+		c.state = .Failed
+		r.early = true
+		r.consumed_net = off^
+		r.err = .Sequence_Mismatch
+		return true
+	}
+	c.compress_seq += 1
+	off^ += fc
+	p2, c2, _, e2 := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
+	if e2 == .None {
+		r.payload = p2
+		r.pending_step = c2
+		r.consumed_net = off^
+		return true
+	}
+	if e2 != .Need_More_Data {
+		c.state = .Failed
+		r.early = true
+		r.consumed_net = off^
+		r.err = e2
+		return true
+	}
+	return false
+}
+
+core_read_layered :: proc(c: ^Core, recv_buf: []u8, send_buf: []u8) -> (r: Core_Read) {
+	p, c_in, _, perr := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
+	if perr == .None {
+		r.payload = p
+		r.pending_step = c_in
+		return
+	}
+	if perr != .Need_More_Data {
+		c.state = .Failed
+		r.early = true
+		r.err = perr
+		return
+	}
+	off := 0
+	for r.payload == nil {
+		if off >= len(recv_buf) {
+			break
+		}
+		if c.tls_active {
+			if core_read_tls_layered(c, recv_buf[off:], send_buf, &off, &r) {
+				break
+			}
+			continue
+		}
+		if core_read_compression_step(c, recv_buf[off:], &off, &r) {
+			break
+		}
+	}
+	if r.payload == nil && !r.early {
+		r.early = true
+		r.consumed_net = off
+		r.err = .Need_More_Data
+	}
+	return
+}
+
+core_read_payload :: proc(c: ^Core, recv_buf: []u8, send_buf: []u8) -> (r: Core_Read) {
+	if c.tls_active || c.compression_active {
+		return core_read_layered(c, recv_buf, send_buf)
+	}
+	p, cdir, _, perr := packet_read(recv_buf, c.sequence_id, &c.msg_buf)
+	if perr != .None {
+		r.early = true
+		r.err = perr
+		return
+	}
+	r.payload = p
+	r.consumed_net = cdir
+	return
+}
+
+core_tls_handshake_feed :: proc(
+	c: ^Core,
+	recv_buf: []u8,
+	send_buf: []u8,
+) -> (
+	consumed: int,
+	send_written: int,
+	ev: Event,
+	err: Error,
+) {
+	need := handshake_response_bound(c) + 1024
+	if len(send_buf) < need {
+		return 0, 0, {}, .Output_Too_Small
+	}
+	tc, tw, tev, terr := tls.client_feed(&c.tls_client, recv_buf, send_buf)
+	if terr == .Need_More_Data {
+		return tc, tw, Event{}, .Need_More_Data
+	}
+	if terr != .None {
+		c.state = .Failed
+		return tc, tw, Event{}, map_tls_error(terr)
+	}
+	switch tev.kind {
+	case .Need_Flush:
+		return tc, tw, Event{kind = .Need_Flush}, .None
+	case .Handshake_Complete:
+		c.tls_handshake_done = true
+		c.tls_active = true
+		auth_buf: [512]u8 = ---
+		alen, aerr := compute_auth_response(c.auth_plugin_kind, c.cfg.password,
+			c.scramble[:c.scramble_len], c.cfg.allow_cleartext_auth, true, auth_buf[:])
+		if aerr != .None {
+			c.state = .Failed
+			return tc, tw, Event{}, aerr
+		}
+		berr := build_handshake_response(c.cfg, c.capabilities, core_auth_plugin(c),
+			auth_buf[:alen], &c.cmd_buf)
+		if berr != .None {
+			c.state = .Failed
+			return tc, tw, Event{}, berr
+		}
+		resp_w, resp_next, rerr := core_emit_packet(c, send_buf[tw:], c.cmd_buf[:], c.sequence_id)
+		if rerr != .None {
+			return tc, tw, Event{}, rerr
+		}
+		c.sequence_id = resp_next
+		core_activate_compression(c)
+		c.state = .Wait_Auth
+		return tc, tw + resp_w, Event{kind = .Need_Flush}, .None
+	case .Application_Data, .Alert, .Close_Notify:
+		c.state = .Failed
+		return tc, tw, Event{}, .Protocol_Error
+	case .None:
+		return tc, tw, Event{}, .Need_More_Data
+	}
+	return tc, tw, Event{}, .Protocol_Error
+}
+
 // core_feed consumes one server packet from recv_buf and produces one event.
 @(require_results)
 core_feed :: proc(
@@ -316,151 +554,14 @@ core_feed :: proc(
 		}
 	}
 	if c.tls_started && !c.tls_handshake_done {
-		need := handshake_response_bound(c) + 1024
-		if len(send_buf) < need {
-			return 0, 0, {}, .Output_Too_Small
-		}
-		tc, tw, tev, terr := tls.client_feed(&c.tls_client, recv_buf, send_buf)
-		if terr == .Need_More_Data {
-			return tc, tw, Event{}, .Need_More_Data
-		}
-		if terr != .None {
-			c.state = .Failed
-			return tc, tw, Event{}, map_tls_error(terr)
-		}
-		switch tev.kind {
-		case .Need_Flush:
-			return tc, tw, Event{kind = .Need_Flush}, .None
-		case .Handshake_Complete:
-			c.tls_handshake_done = true
-			c.tls_active = true
-			auth_buf: [512]u8 = ---
-			alen, aerr := compute_auth_response(c.auth_plugin_kind, c.cfg.password,
-				c.scramble[:c.scramble_len], c.cfg.allow_cleartext_auth, true, auth_buf[:])
-			if aerr != .None {
-				c.state = .Failed
-				return tc, tw, Event{}, aerr
-			}
-			berr := build_handshake_response(c.cfg, c.capabilities, core_auth_plugin(c),
-				auth_buf[:alen], &c.cmd_buf)
-			if berr != .None {
-				c.state = .Failed
-				return tc, tw, Event{}, berr
-			}
-			resp_w, resp_next, rerr := core_emit_packet(c, send_buf[tw:], c.cmd_buf[:], c.sequence_id)
-			if rerr != .None {
-				return tc, tw, Event{}, rerr
-			}
-			c.sequence_id = resp_next
-			if c.capabilities & CLIENT_COMPRESS != 0 {
-				c.compression_mode = .Zlib
-				c.compression_active = true
-				c.compress_out_seq = 0
-				c.compress_in_seq = 0
-			}
-			c.state = .Wait_Auth
-			return tc, tw + resp_w, Event{kind = .Need_Flush}, .None
-		case .Application_Data, .Alert, .Close_Notify:
-			c.state = .Failed
-			return tc, tw, Event{}, .Protocol_Error
-		case .None:
-			return tc, tw, Event{}, .Need_More_Data
-		}
+		return core_tls_handshake_feed(c, recv_buf, send_buf)
 	}
 	layered := c.tls_active || c.compression_active
-	payload: []u8 = nil
-	pending_step := 0
-	consumed_net := 0
-	if layered {
-		p, c_in, _, perr := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
-		if perr == .None {
-			payload = p
-			pending_step = c_in
-		} else if perr != .Need_More_Data {
-			c.state = .Failed
-			return 0, 0, Event{}, perr
-		} else {
-			off := 0
-			for payload == nil {
-				if off >= len(recv_buf) {
-					break
-				}
-				if c.tls_active {
-					tc, tw, tev, terr := tls.client_feed(&c.tls_client, recv_buf[off:], send_buf)
-					if terr == .Need_More_Data {
-						off += tc
-						break
-					}
-					if terr != .None {
-						c.state = .Failed
-						return off + tc, tw, Event{}, map_tls_error(terr)
-					}
-					if tw > 0 {
-						return off + tc, tw, Event{kind = .Need_Flush}, .None
-					}
-					off += tc
-					if tev.kind == .Need_Flush {
-						return off, tw, Event{kind = .Need_Flush}, .None
-					}
-					if tev.kind == .Alert || tev.kind == .Close_Notify || tev.kind == .Handshake_Complete {
-						c.state = .Failed
-						return off, tw, Event{}, .Protocol_Error
-					}
-					if tev.kind == .Application_Data {
-						append(&c.in_buf, ..tev.data)
-						p2, c2, _, e2 := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
-						if e2 == .None {
-							payload = p2
-							pending_step = c2
-							consumed_net = off
-							break
-						}
-						if e2 != .Need_More_Data {
-							c.state = .Failed
-							return off, 0, Event{}, e2
-						}
-					}
-					continue
-				}
-				fc, fseq, ferr := compressed_frame_read(recv_buf[off:], &c.in_buf, &c.comp_scratch,
-					c.compression_mode)
-				if ferr == .Need_More_Data {
-					break
-				}
-				if ferr != .None {
-					c.state = .Failed
-					return off, 0, Event{}, ferr
-				}
-				if fseq != c.compress_in_seq {
-					c.state = .Failed
-					return off, 0, Event{}, .Sequence_Mismatch
-				}
-				c.compress_in_seq += 1
-				off += fc
-				p2, c2, _, e2 := packet_read(c.in_buf[:], c.sequence_id, &c.msg_buf)
-				if e2 == .None {
-					payload = p2
-					pending_step = c2
-					consumed_net = off
-					break
-				}
-				if e2 != .Need_More_Data {
-					c.state = .Failed
-					return off, 0, Event{}, e2
-				}
-			}
-			if payload == nil {
-				return off, 0, Event{}, .Need_More_Data
-			}
-		}
-	} else {
-		p, cdir, _, perr := packet_read(recv_buf, c.sequence_id, &c.msg_buf)
-		if perr != .None {
-			return 0, 0, Event{}, perr
-		}
-		payload = p
-		consumed_net = cdir
+	read := core_read_payload(c, recv_buf, send_buf)
+	if read.early {
+		return read.consumed_net, read.send_written, read.ev, read.err
 	}
+	payload := read.payload
 	written := 0
 	switch c.state {
 	case .Wait_Greeting:
@@ -485,12 +586,12 @@ core_feed :: proc(
 	}
 	if layered {
 		if err != .Output_Too_Small {
-			c.in_pos += pending_step
+			c.in_pos += read.pending_step
 		}
-		return consumed_net, written, ev, err
+		return read.consumed_net, written, ev, err
 	}
 	if err == .Output_Too_Small {
 		return 0, written, ev, err
 	}
-	return consumed_net, written, ev, err
+	return read.consumed_net, written, ev, err
 }

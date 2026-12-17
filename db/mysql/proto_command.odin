@@ -1,6 +1,5 @@
 package mysql
 
-import "core:compress/deflate"
 import tls "onaz:crypto/tls"
 
 @(private)
@@ -61,17 +60,14 @@ core_emit_packet :: proc(
 		}
 		return w, next, .None
 	}
-	if c.compression_mode == .Zlib && c.deflater == nil {
-		c.deflater = new(deflate.Deflate)
-		if c.deflater == nil {
-			return 0, start_seq, .Out_Of_Memory
-		}
+	if zerr := core_ensure_compression_encoder(c); zerr != .None {
+		return 0, start_seq, zerr
 	}
 	bound := 0
 	rem := plain_len
 	for {
 		chunk := min(rem, MAX_PACKET_PAYLOAD)
-		bound += compressed_frame_bound(chunk)
+		bound += compressed_frame_bound(chunk, c.compression_mode)
 		rem -= chunk
 		if chunk < MAX_PACKET_PAYLOAD {
 			break
@@ -83,11 +79,11 @@ core_emit_packet :: proc(
 	resize(&c.wire_stage, bound)
 	pos := 0
 	off := 0
-	comp_seq := c.compress_out_seq
+	comp_seq := c.compress_seq
 	for {
 		chunk := min(plain_len - off, MAX_PACKET_PAYLOAD)
 		fw, ferr := compressed_frame_write(c.wire_stage[pos:], c.out_stage[off:off + chunk],
-			comp_seq, c.compression_mode, c.deflater)
+			comp_seq, c.compression_mode, c.deflater, c.zstd_encoder)
 		if ferr != .None {
 			return 0, start_seq, ferr
 		}
@@ -103,14 +99,14 @@ core_emit_packet :: proc(
 			return 0, start_seq, .Output_Too_Small
 		}
 		copy(dst[:pos], c.wire_stage[:pos])
-		c.compress_out_seq = comp_seq
+		c.compress_seq = comp_seq
 		return pos, next, .None
 	}
 	w, terr := encrypt_tls_bytes(c, dst, c.wire_stage[:pos])
 	if terr != .None {
 		return 0, start_seq, terr
 	}
-	c.compress_out_seq = comp_seq
+	c.compress_seq = comp_seq
 	return w, next, .None
 }
 
@@ -131,15 +127,14 @@ core_emit_command :: proc(
 	if c.state != .Ready {
 		return 0, .Invalid_State
 	}
-	old_comp := c.compress_out_seq
-	c.compress_out_seq = 0
+	old_comp := c.compress_seq
+	c.compress_seq = 0
 	w, next_seq, e := core_emit_packet(c, send_buf, payload, 0)
 	if e != .None {
-		c.compress_out_seq = old_comp
+		c.compress_seq = old_comp
 		return 0, e
 	}
 	c.sequence_id = next_seq
-	c.compress_in_seq = 0
 	c.state = next_state
 	c.result_mode = mode
 	return w, .None

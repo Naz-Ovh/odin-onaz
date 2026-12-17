@@ -1,6 +1,7 @@
 package mysql
 
 import "core:compress/deflate"
+import zstd "onaz:compress/zstd"
 
 // Error is the result of a sans-I/O MySQL operation.
 Error :: enum {
@@ -38,6 +39,7 @@ Error :: enum {
 Compression_Mode :: enum u8 {
 	None,
 	Zlib,
+	Zstd,
 }
 
 MAX_PACKET_PAYLOAD :: int(0xFFFFFF)
@@ -545,11 +547,23 @@ encode_compressed_header :: proc(dst: []u8, comp_len, uncomp_len: int, seq: u8) 
 
 // compressed_frame_bound returns the destination size needed by compressed_frame_write.
 @(require_results)
-compressed_frame_bound :: proc(payload_len: int) -> int {
+compressed_frame_bound :: proc(payload_len: int, mode := Compression_Mode.Zlib) -> int {
 	if payload_len < 0 {
 		return 0
 	}
-	return COMPRESSED_HEADER_SIZE + deflate.compress_zlib_bound(payload_len)
+	switch mode {
+	case .None:
+		return COMPRESSED_HEADER_SIZE + payload_len
+	case .Zlib:
+		return COMPRESSED_HEADER_SIZE + deflate.compress_zlib_bound(payload_len)
+	case .Zstd:
+		bound := zstd.compress_bound(payload_len)
+		if bound <= 0 {
+			return 0
+		}
+		return COMPRESSED_HEADER_SIZE + bound
+	}
+	return 0
 }
 
 // compressed_frame_write writes one compressed protocol frame and falls back to raw when compression grows data.
@@ -560,6 +574,7 @@ compressed_frame_write :: proc(
 	seq: u8,
 	mode: Compression_Mode,
 	deflater: ^deflate.Deflate,
+	zstd_encoder: ^zstd.Encoder = nil,
 ) -> (
 	written: int,
 	err: Error,
@@ -567,7 +582,8 @@ compressed_frame_write :: proc(
 	if len(payload) > MAX_PACKET_PAYLOAD {
 		return 0, .Invalid_Argument
 	}
-	if mode == .None {
+	switch mode {
+	case .None:
 		need := COMPRESSED_HEADER_SIZE + len(payload)
 		if len(dst) < need {
 			return 0, .Output_Too_Small
@@ -577,9 +593,9 @@ compressed_frame_write :: proc(
 		}
 		copy(dst[COMPRESSED_HEADER_SIZE:need], payload)
 		return need, .None
-	}
-	if mode != .Zlib {
-		return 0, .Invalid_Argument
+	case .Zstd:
+		return zstd_frame_write(dst, payload, seq, zstd_encoder)
+	case .Zlib:
 	}
 	if deflater == nil {
 		return 0, .Invalid_Argument
@@ -617,6 +633,7 @@ compressed_frame_read :: proc(
 	out: ^[dynamic]u8,
 	scratch: ^[dynamic]u8,
 	mode: Compression_Mode,
+	zstd_decoder: ^zstd.Decoder = nil,
 ) -> (
 	consumed: int,
 	seq: u8,
@@ -638,8 +655,13 @@ compressed_frame_read :: proc(
 		append(out, ..body)
 		return need, h.seq, .None
 	}
-	if mode != .Zlib {
-		return 0, h.seq, .Protocol_Error
+	switch mode {
+	case .None:
+		return need, h.seq, .Protocol_Error
+	case .Zlib:
+	case .Zstd:
+		zerr := zstd_frame_body_read(body, h.uncompressed_length, out, scratch, zstd_decoder)
+		return need, h.seq, zerr
 	}
 	clear(scratch)
 	derr := deflate.decompress_zlib_from_bytes(scratch, body, h.uncompressed_length)
