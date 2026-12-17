@@ -1,0 +1,3 @@
+|1|not-base64|badhash ssh-ed25519 AAAA
+@revoked,,,*bad[ example.com ssh-ed25519 AAAA
+example.com,*.example.net,!bad..host |not-valid

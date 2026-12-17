@@ -253,36 +253,54 @@ pump multiple channels concurrently.
 ## Benchmarks
 
 Measured 2026-12-17 on Linux x86_64, Intel Core i3-10100 @ 3.60 GHz, Odin
-`dev-2026-12-nightly:709b1cf`, `-o:speed`. Core packet throughput uses a
-32 KiB payload per SSH packet, 2,048 encrypt iterations and 1,024 pre-encrypted
-decrypt packets; MB/s counts payload bytes and includes SSH padding (random
-padding bytes for encrypt) and authentication tags. The in-memory KEX average
-is from 200 full client/server exchanges with default algorithms (negotiated
-`mlkem768x25519-sha256`, Ed25519 host key), from `transport_start` through both
-sides' `KEX_Complete`.
+`dev-2026-12-nightly:709b1cf`, release build (`-o:speed`) via
+`odin build tools/bench_ssh -collection:onaz=. -o:speed -out:/tmp/bench_ssh`.
+Transport packet throughput uses 16 KiB payloads, 4,096 encrypt iterations
+and 1,792 pre-encrypted decrypt packets per cipher; MB/s counts payload bytes
+and includes SSH padding (random padding bytes for encrypt) and authentication
+tags. The in-memory handshake table averages 200 full client/server exchanges
+(plus 10 warmup) with each named KEX and the default Ed25519 host key, from
+`transport_start` through both sides' `KEX_Complete`.
 
-| Core operation | Encrypt MB/s | Decrypt MB/s |
-| --- | --- | --- |
-| `chacha20-poly1305@openssh.com` | 1019.7 | 961.9 |
-| `aes256-gcm@openssh.com` | 2464.6 | 2471.8 |
-| `aes256-ctr` + `hmac-sha2-256-etm@openssh.com` | 232.6 | 228.8 |
+| Transport cipher (16 KiB packets) | Enc CPU ms | Enc MB/s | Dec CPU ms | Dec MB/s | VmHWM KiB |
+| --- | --- | --- | --- | --- | --- |
+| `aes256-gcm@openssh.com` | 28.06 | 2391.8 | 12.21 | 2407.5 | 11172 |
+| `chacha20-poly1305@openssh.com` | 72.27 | 928.6 | 29.92 | 982.0 | 11164 |
+| `aes256-ctr` + `hmac-sha2-256-etm@openssh.com` | 290.43 | 231.1 | 127.05 | 231.1 | 11308 |
 
-| In-memory handshake | Time |
-| --- | --- |
-| Full KEX (`mlkem768x25519-sha256`) | 0.552 ms |
+| In-memory full handshake | Wall ms/hs | CPU ms/hs | Iterations | VmHWM KiB |
+| --- | --- | --- | --- | --- |
+| `mlkem768x25519-sha256` | 0.533 | 0.533 | 200 | 3384 |
+| `curve25519-sha256` | 0.327 | 0.327 | 200 | 3404 |
+| `ecdh-sha2-nistp256` | 0.790 | 0.790 | 200 | 3468 |
 
-Reference (OpenSSH/libssh) comparison and 1-loop vs N-loop driver throughput
-are not run yet.
+The async driver scaling row starts 1 or 4 `onaz:net/loop` server threads,
+each with its own `Async_Server` bound to the same loopback endpoint with
+`SO_REUSEPORT` (session pool 64). Four client loops concurrently open real
+SSH connections doing KEX, password auth, session open, one 16 KiB encrypted
+echo round-trip, and teardown for 2.001 s. Payload MB/s counts the 16 KiB
+echoed payload once. Zero client or server errors occurred.
+
+| Server loops | Client loops | Connections | Handshakes/s | Payload MB/s | Errors | Wall s | VmHWM KiB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 4 | 5317 | 2657.3 | 43.5 | 0 | 2.001 | 10200 |
+| 4 | 4 | 7198 | 3597.7 | 58.9 | 0 | 2.001 | 24012 |
+
+Overall process peak RSS (`VmHWM`): 24,012 KiB (23.45 MiB). On non-Linux
+platforms the benchmark skips the `/proc/self/status` reading cleanly and
+reports n/a.
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 22 tests: wire, keys, known_hosts, handshake matrix, strict KEX, re-key, Phase 2 auth/channels/flow control/forwarding/agent/blocking-driver loopback, Phase 3 async loop TCP/Unix/SO_REUSEPORT echo + window refill with leak tracking, corrupt-input fuzz, live ssh-keygen |
+| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 24 tests: wire, keys, known_hosts, handshake matrix, strict KEX, re-key, Phase 2 auth/channels/flow control/forwarding/agent/blocking-driver loopback, Phase 3 async loop TCP/Unix/SO_REUSEPORT echo + window refill with leak tracking, corrupt-input fuzz, fuzz corpus replay, fuzz campaign, live ssh-keygen |
 | Built-in OpenSSH key vectors | pass 2026-12-17 | n/a | n/a | ssh-keygen keys: ed25519/ecdsa/rsa, none + AES-CTR/AES-GCM/ChaCha20-Poly1305; fingerprints match |
 | Live ssh-keygen encrypted key test | pass 2026-12-17 | not run | not run | skips cleanly if `ssh-keygen` is absent; temp files removed with `defer` |
 | Interop: OpenSSH 10.5p1 client (loopback) | pass 2026-12-17 | not run | not run | Phase 1 manual loopback server: mlkem/curve25519/ecdh-p256, all ciphers, both ETM MACs, all host keys; Phase 2 live sshd/OpenSSH client interop not yet run |
-| Fuzz: packet/key/auth/channel/agent parser | short randomized run 2026-12-17 | n/a | n/a | corrupt wire/KEXINIT/known_hosts/private key, random transport input, corrupt auth replies, server auth requests and channel/agent frames; no crashes; long campaign/corpus not run |
-| Core cipher/KEX benchmarks (`-o:speed`) | done 2026-12-17 | not run | not run | chacha20-poly1305 1020/962 MB/s enc/dec, aes256-gcm 2465/2472 MB/s, aes256-ctr+hmac-sha2-256-etm 233/229 MB/s; mlkem768x25519 KEX 0.552 ms (see Benchmarks) |
-| Benchmark vs reference | not run | not run | not run | OpenSSH/libssh comparison and 1 vs N loop driver throughput not run yet |
-| `check-cross` (`odin check -target:windows_amd64`, `darwin_arm64`) | pass 2026-12-17 | pass | pass | vet flags from task; blocking driver uses portable `core:net` |
+| Fuzz: packet/key/auth/channel/agent parser | short randomized run 2026-12-17 | n/a | n/a | corrupt wire/KEXINIT/known_hosts/private key, random transport input, corrupt auth replies, server auth requests and channel/agent frames; no crashes |
+| Fuzz corpus + 100,000-iteration campaign | pass 2026-12-17 | n/a | n/a | 30 seeds in `testdata/fuzz/*.seed` (malformed banners, packet lengths/padding, strict-KEX ignore, KEXINIT/reply, userauth, channel open/data/request/window, agent frames, PROTOCOL.key envelope, known_hosts) replayed cleanly; deterministic `ONAZ_FUZZ_SSH_ITERS=100000` campaign passed in 1.03 s with zero crashes/leaks |
+| Core cipher/KEX benchmarks (`-o:speed`) | done 2026-12-17 | not run | not run | `tools/bench_ssh`: aes256-gcm 2392/2408 MB/s enc/dec, chacha20-poly1305 929/982 MB/s, aes256-ctr+hmac-sha2-256-etm 231/231 MB/s; KEX 0.533/0.327/0.790 ms for mlkem768x25519/curve25519/ecdh-p256 (see Benchmarks) |
+| Loop scaling benchmarks (`-o:speed`) | done 2026-12-17 | not run | not run | `SO_REUSEPORT` server: 1 loop 2657.3 handshakes/s / 43.5 MB/s vs 4 loops 3597.7 handshakes/s / 58.9 MB/s, 0 errors, overall VmHWM 24,012 KiB |
+| Benchmark vs reference | not run | not run | not run | OpenSSH/libssh comparison not run yet; 1-loop vs N-loop SSH server scaling covered by `tools/bench_ssh` |
+| `check-cross` (`odin check -target:windows_amd64`, `darwin_arm64`) | pass 2026-12-17 | pass | pass | vet flags from task; blocking driver uses portable `core:net` and benchmark CPU/RSS helpers guard OS-specific code |
