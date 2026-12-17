@@ -124,16 +124,50 @@ with `context.allocator` on the cold handshake path.
   message dispatch.
 - `handshake_messages.odin` — Certificate, CertificateVerify, Finished,
   CertificateRequest and post-handshake messages.
-- `tls_test.odin`, `tls_loopback_test.odin` — RFC 8448 vectors, padding,
-  overflow, corrupt-record fuzz and in-memory responder tests.
+- `tls_test.odin`, `tls_loopback_test.odin` — RFC 8448 vectors,
+  padding, overflow, in-memory responder tests and fuzz-corpus replay.
+- `openssl_interop_test.odin` — opt-in (`ONAZ_LIVE_TLS_INTEROP=1`)
+  loopback `openssl s_server` interop test with a temporary self-signed cert.
+- `testdata/fuzz/` — 24 compact deterministic regression seeds (723 bytes).
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check crypto/tls` (vet flags) | pass 2026-12-17 | pass 2026-12-17 (cross-check) | pass 2026-12-17 (cross-check) | `-target:windows_amd64`, `-target:darwin_arm64` |
-| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | RFC 8448 key schedule and record vectors; padding, overflow, fuzz |
+| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | RFC 8448 key schedule and record vectors; padding, overflow, loopback and fuzz-corpus regression |
 | Loopback responder handshake | pass 2026-12-17 | not run | not run | X25519, HRR/P-256, ALPN, KeyUpdate, exporter, close_notify |
-| Interop: OpenSSL 4.0.3 `openssl s_server` | pass 2026-12-17 | not run | not run | manual ad-hoc driver, not an automated test: AES-128/256, ChaCha20, X25519, P-256 HRR, Ed25519, ECDSA P-256/P-384, RSA-PSS, ALPN |
-| Benchmark vs reference | not run | not run | not run | low tier is caller-buffer sans-I/O; no benchmark yet |
-| Fuzz: corrupt records | 300 iterations in unit test, 0 panics | n/a | n/a | long-running fuzz not run |
+| Interop: OpenSSL 4.0.3 `openssl s_server` | pass 2026-12-17 | not run | not run | automated opt-in test `ONAZ_LIVE_TLS_INTEROP=1`: AES-128-GCM, AES-256-GCM, ChaCha20-Poly1305, X25519, P-256 HRR, ALPN, `tls-exporter`, HTTP app data over loopback with temp self-signed cert in `/tmp`; self-skips when unset |
+| Fuzz: record and handshake parsers | pass 2026-12-17 | n/a | n/a | 100,000 deterministic mutated/truncated/crafted inputs during campaign plus 24-seed regression corpus in `testdata/fuzz` (723 B total) replayed by `test_fuzz_corpus_regression`; zero panics, hangs or leaks |
+| `odin check tools/bench_tls` (vet flags) | pass 2026-12-17 | pass 2026-12-17 (cross-check) | pass 2026-12-17 (cross-check) | program checked without `-no-entry-point`; `-target:windows_amd64`, `-target:darwin_arm64` |
+| Benchmark (`tools/bench_tls -o:speed`) | measured 2026-12-17 | not run | not run | 16 KiB in-place AEAD records and full in-memory X25519 / P-256 HRR handshakes; Intel i3-10100, Odin dev-2026-12-nightly; see Benchmarks |
+| Benchmark vs C reference | not run | not run | not run | low tier is caller-buffer sans-I/O; no TLS C reference benchmark yet |
+
+## Benchmarks
+
+Measured 2026-12-17 on Linux 7.3.0, Intel Core i3-10100 @ 3.60 GHz, Odin
+`dev-2026-12-nightly:709b1cf`, built with `-o:speed`. Reproduce with
+`odin run tools/bench_tls -collection:onaz=. -o:speed`.
+
+AEAD rows encrypt 8192 records of 16384-byte plaintext via `client_encrypt`
+and decrypt 512-record batches through `client_feed` for 7 measured passes
+after one warmup pass (56 MiB measured per suite). Handshake rows run 200
+iterations after 10 warmups against an in-memory Ed25519 responder with
+TLS_AES_128_GCM_SHA256 (P-256 requires HelloRetryRequest because the client
+offers X25519 first). CPU is process CPU from `CLOCK_PROCESS_CPUTIME_ID`;
+handshake latency is average wall milliseconds per full handshake. Peak RSS is
+VmHWM of the benchmark process (the ~8 MiB decrypt batch buffer dominates).
+Numbers vary with host load.
+
+| Suite | Enc CPU ms | Enc MB/s | Dec CPU ms | Dec MB/s | VmHWM KiB |
+| --- | --- | --- | --- | --- | --- |
+| TLS_AES_128_GCM_SHA256 | 45.04 | 2980.0 | 21.01 | 2796.3 | 11240 |
+| TLS_AES_256_GCM_SHA384 | 54.05 | 2483.3 | 24.51 | 2397.1 | 11244 |
+| TLS_CHACHA20_POLY1305_SHA256 | 131.84 | 1018.0 | 56.60 | 1037.7 | 11244 |
+
+| Handshake mode | Wall ms/handshake | CPU ms/handshake | Iterations | VmHWM KiB |
+| --- | --- | --- | --- | --- |
+| X25519 | 0.421 | 0.421 | 200 | 11244 |
+| P-256 HRR | 0.899 | 0.899 | 200 | 11244 |
+
+Overall peak RSS (VmHWM): 11244 KiB (10.98 MiB).

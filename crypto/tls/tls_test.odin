@@ -4,6 +4,8 @@ import "core:crypto/aead"
 import "core:crypto/ed25519"
 import "core:crypto/hash"
 import "core:encoding/hex"
+import "core:fmt"
+import "core:os"
 import "core:testing"
 
 ed_cert_hex :: "3082011b3081cea003020102021468bb04cd87fa6eb0642a95614935b0016f29109c300506032b657030143112301006035504030c096c6f63616c686f7374301e170d3236313231363139323233325a170d3336313231333139323233325a30143112301006035504030c096c6f63616c686f7374302a300506032b6570032100c118e408787677feb775481b6271e2e5d6b1d58d5b0f6ad5bb052ed04e888482a3323030301d0603551d0e04160414221816aef98e2b1988573b3caa3bf2a71a5dccdd300f0603551d130101ff040530030101ff300506032b657003410096d5def12a1dfceacb4775d21033909b72e1a464ff11df043cbd3ffa6e7375c30a60f54533f9a87c993d4b917ca8bb9d14834dee62141761a03ee6ca4810c80f"
@@ -385,3 +387,118 @@ test_padding_overflow_and_fuzz :: proc(t: ^testing.T) {
 		_, _, _, _ = client_feed(&cy, fuzz_buf[:flen], send_buf[:])
 	}
 }
+
+@(private)
+find_fuzz_corpus_dir :: proc() -> (string, bool) {
+	for cand in ([2]string{"crypto/tls/testdata/fuzz", "testdata/fuzz"}) {
+		fi, err := os.stat(cand, context.allocator)
+		if err == nil {
+			ok := fi.type == .Directory
+			os.file_info_delete(fi, context.allocator)
+			if ok {
+				return cand, true
+			}
+		}
+	}
+	return "", false
+}
+
+@(private)
+fuzz_replay_plain :: proc(data: []u8) {
+	cfg := Client_Config{server_name = "localhost", insecure_skip_verify = true}
+	send_buf: [1024]u8 = {}
+	c: Client
+	if client_init(&c, cfg) != .None {
+		return
+	}
+	hello: [1024]u8 = {}
+	if _, err := client_start_handshake(&c, hello[:]); err != .None {
+		return
+	}
+	c.session_id = {}
+	_, _, _, _ = client_feed(&c, data, send_buf[:])
+
+	c2: Client
+	if client_init(&c2, cfg) != .None {
+		return
+	}
+	if _, err := client_start_handshake(&c2, hello[:]); err != .None {
+		return
+	}
+	c2.session_id = {}
+	wire: [1100]u8 = {}
+	wn, werr := record_write_plain(wire[:], content_handshake, TLS12_VERSION, data)
+	if werr == .None {
+		_, _, _, _ = client_feed(&c2, wire[:wn], send_buf[:])
+	}
+}
+
+@(private)
+fuzz_replay_encrypted :: proc(data: []u8) {
+	cfg := Client_Config{server_name = "localhost", insecure_skip_verify = true}
+	key: [16]u8 = {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11}
+	iv: [12]u8 = {0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22}
+	send_buf: [1024]u8 = {}
+	for connected in ([2]bool{false, true}) {
+		c: Client
+		if client_init(&c, cfg) != .None {
+			continue
+		}
+		hello: [1024]u8 = {}
+		if _, err := client_start_handshake(&c, hello[:]); err != .None {
+			continue
+		}
+		c.state = connected ? .Connected : .Wait_Encrypted_Extensions
+		c.hash_algo = .SHA256
+		c.aead_algo = .AES_GCM_128
+		c.hash_len = 32
+		c.key_len = 16
+		c.rx_keys_valid = true
+		aead.init(&c.rx_aead, .AES_GCM_128, key[:])
+		c.rx_iv = iv
+		c.rx_seq = 0
+		_, _, _, _ = client_feed(&c, data, send_buf[:])
+		copy_buf: [1024]u8 = {}
+		if len(data) <= len(copy_buf) {
+			copy(copy_buf[:len(data)], data)
+			_, _, _ = record_decrypt_record(&c, copy_buf[:len(data)])
+		}
+	}
+}
+
+@(test)
+test_fuzz_corpus_regression :: proc(t: ^testing.T) {
+	dir, found := find_fuzz_corpus_dir()
+	if !found {
+		testing.expect(t, false, "fuzz corpus directory not found")
+		return
+	}
+	infos, derr := os.read_all_directory_by_path(dir, context.allocator)
+	if derr != nil {
+		testing.expectf(t, false, "read fuzz dir: %v", derr)
+		return
+	}
+	defer os.file_info_slice_delete(infos, context.allocator)
+	seen := 0
+	total := 0
+	for fi in infos {
+		if fi.type != .Regular {
+			continue
+		}
+		path := fmt.aprintf("%s/%s", dir, fi.name)
+		data, rerr := os.read_entire_file(path, context.allocator)
+		delete(path)
+		if rerr != nil {
+			testing.expectf(t, false, "read seed %s: %v", fi.name, rerr)
+			continue
+		}
+		seen += 1
+		total += len(data)
+		fuzz_replay_plain(data)
+		fuzz_replay_encrypted(data)
+		delete(data)
+	}
+	testing.expectf(t, seen >= 20 && seen <= 25, "unexpected fuzz corpus count %d", seen)
+	testing.expectf(t, total < 32 * 1024, "fuzz corpus too large: %d bytes", total)
+}
+
