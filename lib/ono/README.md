@@ -102,6 +102,36 @@ in a regular middleware proc. When scoping CORS to a group instead of global
 `ono.use`, add `ono.options(&g, "/*path", ...)` so preflight requests enter the
 group's middleware chain.
 
+### Modular routes
+
+`ono.route(&app, prefix, setup)` wraps `group()` so routes and scoped
+middleware live in their own procedure. `ono.use(r, mw)` inside setup adds
+middleware only to that group view; it never touches root routes or sibling
+groups. Registration order is respected: routes registered before a scoped
+`ono.use` call get no extra chain entries for that middleware.
+
+```odin
+user_routes :: proc(r: ^ono.App(App_State)) {
+	ono.use(r, mw_auth) // scoped to /api/user only
+	ono.get(r, "/:id", echo_id)
+	ono.post(r, "/create", body_handler)
+}
+
+cfg_routes :: proc(r: ^ono.App(App_State), cfg: Cfg) -> int {
+	ono.use(r, mw_log)
+	ono.get(r, "/show", show_cfg)
+	return cfg.code
+}
+
+ono.route(&app, "/api/user", user_routes)
+code := ono.route(&app, "/cfg", cfg_routes, Cfg{code = 3}) // extra parameter
+n := ono.route(&app, "/ret", setup_returning_int)           // return forwarding
+```
+
+`route` accepts a setup with or without one extra data parameter, and forwards
+its return value when the setup returns one. Calling `route` with a nil app or
+setup is a safe no-op.
+
 Because Odin has no generic type aliases, `Handler_Proc` / `Group` cannot be
 written as polymorphic type aliases. `group()` returns an `App(State)` view
 carrying `_root`, `prefix` and `_group_id`; `ono.get(&g, ...)` works on the
@@ -162,6 +192,7 @@ stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
 | `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
+| `route_test.odin` | Modular `route()` groups, scoped `use()` isolation, registration order and nested/params/return tests. |
 
 ## Verification
 

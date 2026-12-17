@@ -66,10 +66,22 @@ app_destroy :: proc(a: ^App($State)) {
 	a^ = {}
 }
 
-// use appends global middleware applied to every route and fallback.
+// use appends global middleware on root apps or group-scoped middleware on group views.
 use :: proc(a: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res) {
 	root := app_root(a)
 	if root == nil {
+		return
+	}
+	if a._root != nil && a._group_id >= 0 {
+		if a._group_id < len(root.groups) {
+			record := &root.groups[a._group_id]
+			for mw in mws {
+				if mw != nil {
+					append(&record.mws, mw)
+				}
+			}
+			root.compiled = false
+		}
 		return
 	}
 	for mw in mws {
@@ -156,17 +168,51 @@ group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> Ap
 
 // group_use appends middleware to a group for routes compiled after the call.
 group_use :: proc(g: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res) {
-	root := app_root(g)
-	if root == nil || g._group_id < 0 || g._group_id >= len(root.groups) {
+	use(g, ..mws)
+}
+
+// route_void creates a route group view and invokes setup with it.
+route_void :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S))) {
+	if a == nil || setup == nil {
 		return
 	}
-	record := &root.groups[g._group_id]
-	for mw in mws {
-		if mw != nil {
-			append(&record.mws, mw)
-		}
+	r := group(a, prefix)
+	setup(&r)
+}
+
+// route_arg creates a route group view and invokes setup with it and data.
+route_arg :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data: $D), data: D) {
+	if a == nil || setup == nil {
+		return
 	}
-	root.compiled = false
+	r := group(a, prefix)
+	setup(&r, data)
+}
+
+// route_ret creates a route group view and returns setup's result.
+route_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S)) -> $R) -> R {
+	if a == nil || setup == nil {
+		return {}
+	}
+	r := group(a, prefix)
+	return setup(&r)
+}
+
+// route_arg_ret creates a route group view and passes data and setup's result through.
+route_arg_ret :: proc(a: ^App($S), prefix: string, setup: proc(r: ^App(S), data: $D) -> $R, data: D) -> R {
+	if a == nil || setup == nil {
+		return {}
+	}
+	r := group(a, prefix)
+	return setup(&r, data)
+}
+
+// route is a modular route group wrapper around group().
+route :: proc{
+	route_void,
+	route_arg,
+	route_ret,
+	route_arg_ret,
 }
 
 @(private)
@@ -228,9 +274,14 @@ route_register :: proc (
 	if !added {
 		return
 	}
+	group_mw_count := 0
+	if group_id >= 0 && group_id < len(root.groups) {
+		group_mw_count = len(root.groups[group_id].mws)
+	}
 	record := Route_Record(S){
 		handler = handler,
 		group_id = group_id,
+		group_mw_count = group_mw_count,
 		mws = make([dynamic]proc(c: ^Ctx(S)) -> Res, 0, max(len(mws), 1), root.allocator),
 		chain = nil,
 	}
@@ -277,11 +328,12 @@ compile_chain :: proc(
 	group_id: int,
 	route: ^Route_Record(S),
 ) {
-	total := len(root.global_mws) + len(route.mws) + 1
 	group_ok := group_id >= 0 && group_id < len(root.groups)
+	group_count := 0
 	if group_ok {
-		total += len(root.groups[group_id].mws)
+		group_count = clamp(route.group_mw_count, 0, len(root.groups[group_id].mws))
 	}
+	total := len(root.global_mws) + group_count + len(route.mws) + 1
 	chain := make([]proc(c: ^Ctx(S)) -> Res, total, root.allocator)
 	pos := 0
 	for mw in root.global_mws {
@@ -289,7 +341,7 @@ compile_chain :: proc(
 		pos += 1
 	}
 	if group_ok {
-		for mw in root.groups[group_id].mws {
+		for mw in root.groups[group_id].mws[:group_count] {
 			chain[pos] = mw
 			pos += 1
 		}

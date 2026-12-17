@@ -113,10 +113,11 @@ Ctx :: struct($State: typeid) {
 }
 
 Route_Record :: struct($State: typeid) {
-	handler:  proc(c: ^Ctx(State)) -> Res,
-	group_id: int,
-	mws:      [dynamic]proc(c: ^Ctx(State)) -> Res,
-	chain:    []proc(c: ^Ctx(State)) -> Res,
+	handler:        proc(c: ^Ctx(State)) -> Res,
+	group_id:       int,
+	group_mw_count: int,
+	mws:            [dynamic]proc(c: ^Ctx(State)) -> Res,
+	chain:          []proc(c: ^Ctx(State)) -> Res,
 }
 
 Group_Record :: struct($State: typeid) {
