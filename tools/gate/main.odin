@@ -174,7 +174,7 @@ is_skipped_dir :: proc(abs_root: string, fullpath: string) -> bool {
 			break
 		}
 	}
-	if name == ".git" {
+	if name == ".git" || name == "node_modules" || name == ".svelte-kit" {
 		return true
 	}
 	return name == "build" && parent == abs_root
