@@ -1,5 +1,5 @@
 // Cursor-driven sequence and map unmarshaling for JSON without DOM nodes.
-package onaz_json
+package njson
 import "base:runtime"
 import "core:mem"
 import "core:strconv"

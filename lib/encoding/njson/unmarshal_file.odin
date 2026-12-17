@@ -2,7 +2,7 @@
 #+build !js
 // File-based JSON unmarshaling. Excluded on js/wasm and freestanding targets,
 // where core:os file reads are unavailable.
-package onaz_json
+package njson
 
 import "core:os"
 

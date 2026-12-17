@@ -1,5 +1,5 @@
 // Single-pass flat-DOM JSON parser: WASM-safe pure Odin, RFC 8259 + optional extensions.
-package onaz_json
+package njson
 
 import "base:intrinsics"
 import "base:runtime"

@@ -3,7 +3,7 @@
 // significant bits of 10^e for e in [-343, 324], stored as {hi, lo}.
 // EISEL_POW5_TABLE is ported from sonic-number (Rust dec2flt table, MIT/Apache-2.0):
 // rounded 128-bit normalized 5^e for q in [-342, 308], stored as {hi, lo}.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "core:simd"
 

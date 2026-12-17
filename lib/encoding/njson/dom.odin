@@ -1,5 +1,5 @@
 // Flat DOM typed getters and pre-order tape iterators over Document.
-package onaz_json
+package njson
 
 // node_valid reports whether id addresses a real node (sentinel 0 is invalid).
 @(require_results)

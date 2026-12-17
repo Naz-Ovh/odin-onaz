@@ -9,7 +9,7 @@ import "core:fmt"
 import vmem "core:mem/virtual"
 import "core:strings"
 import "core:time"
-import onaz_json "onaz:encoding/json"
+import njson "onaz:encoding/njson"
 import toml "onaz:encoding/toml"
 import yaml "onaz:encoding/yaml"
 
@@ -195,7 +195,7 @@ bench_json :: proc(src: []u8, sample: Bench_Config, iters: int) {
 }
 
 @(private)
-bench_onaz_json :: proc(src: []u8, sample: Bench_Config, iters: int) {
+bench_njson :: proc(src: []u8, sample: Bench_Config, iters: int) {
 	arena: vmem.Arena
 	_ = vmem.arena_init_growing(&arena, 4 * 1024 * 1024)
 	defer vmem.arena_destroy(&arena)
@@ -203,50 +203,50 @@ bench_onaz_json :: proc(src: []u8, sample: Bench_Config, iters: int) {
 
 	// Warmup
 	{
-		doc, perr := onaz_json.parse_bytes(src, onaz_json.OPTS_DEFAULT, alloc)
+		doc, perr := njson.parse_bytes(src, njson.OPTS_DEFAULT, alloc)
 		assert(perr.code == .None)
-		out, eerr := onaz_json.emit_bytes(&doc, onaz_json.EMIT_DEFAULT, alloc)
+		out, eerr := njson.emit_bytes(&doc, njson.EMIT_DEFAULT, alloc)
 		assert(eerr == .None && len(out) > 0)
 		vmem.arena_free_all(&arena)
 	}
 
 	t0 := time.tick_now()
 	for _ in 0 ..< iters {
-		doc, perr := onaz_json.parse_bytes(src, onaz_json.OPTS_DEFAULT, alloc)
+		doc, perr := njson.parse_bytes(src, njson.OPTS_DEFAULT, alloc)
 		assert(perr.code == .None)
 		_ = doc
 		vmem.arena_free_all(&arena)
 	}
-	report_bench("onaz_json.parse (DOM)", len(src), iters, time.tick_since(t0))
+	report_bench("njson.parse (DOM)", len(src), iters, time.tick_since(t0))
 
-	doc, derr := onaz_json.parse_bytes(src, onaz_json.OPTS_DEFAULT, context.allocator)
+	doc, derr := njson.parse_bytes(src, njson.OPTS_DEFAULT, context.allocator)
 	assert(derr.code == .None)
-	defer onaz_json.document_destroy(&doc)
+	defer njson.document_destroy(&doc)
 
 	te := time.tick_now()
 	for _ in 0 ..< iters {
-		out, eerr := onaz_json.emit_bytes(&doc, onaz_json.EMIT_DEFAULT, alloc)
+		out, eerr := njson.emit_bytes(&doc, njson.EMIT_DEFAULT, alloc)
 		assert(eerr == .None && len(out) > 0)
 		vmem.arena_free_all(&arena)
 	}
-	report_bench("onaz_json.emit (DOM)", len(src), iters, time.tick_since(te))
+	report_bench("njson.emit (DOM)", len(src), iters, time.tick_since(te))
 
 	t1 := time.tick_now()
 	for _ in 0 ..< iters {
 		dst: Bench_Config
-		uerr := onaz_json.unmarshal(src, &dst, onaz_json.UNMARSHAL_DEFAULT, alloc)
+		uerr := njson.unmarshal(src, &dst, njson.UNMARSHAL_DEFAULT, alloc)
 		assert(uerr.kind == .None)
 		vmem.arena_free_all(&arena)
 	}
-	report_bench("onaz_json.unmarshal (arena)", len(src), iters, time.tick_since(t1))
+	report_bench("njson.unmarshal (arena)", len(src), iters, time.tick_since(t1))
 
 	t2 := time.tick_now()
 	for _ in 0 ..< iters {
-		enc, merr := onaz_json.marshal(sample, onaz_json.MARSHAL_DEFAULT, alloc)
+		enc, merr := njson.marshal(sample, njson.MARSHAL_DEFAULT, alloc)
 		assert(merr == .None && len(enc) > 0)
 		vmem.arena_free_all(&arena)
 	}
-	report_bench("onaz_json.marshal (arena)", len(src), iters, time.tick_since(t2))
+	report_bench("njson.marshal (arena)", len(src), iters, time.tick_since(t2))
 }
 
 main :: proc() {
@@ -267,5 +267,5 @@ main :: proc() {
 	bench_toml(toml_src, sample, iters)
 	bench_yaml(yaml_src, sample, iters)
 	bench_json(json_src, sample, iters)
-	bench_onaz_json(json_src, sample, iters)
+	bench_njson(json_src, sample, iters)
 }

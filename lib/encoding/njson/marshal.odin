@@ -1,7 +1,7 @@
 // Direct-to-buffer typed JSON marshaling from Odin values without building an
 // intermediate DOM, with custom hooks, struct tags, maps, unions, and pretty
 // printing.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "base:runtime"
 import "core:reflect"

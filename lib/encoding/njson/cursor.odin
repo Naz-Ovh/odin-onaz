@@ -2,7 +2,7 @@
 // Inspired by sonic-rs LazyValue and simdjson On-Demand: callers navigate the
 // document directly, reading scalars and iterating containers without building
 // a DOM. Strictly RFC 8259 compliant and backed by scan.odin/numbers.odin.
-package onaz_json
+package njson
 
 import "base:intrinsics"
 import "base:runtime"

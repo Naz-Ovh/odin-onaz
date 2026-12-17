@@ -1,6 +1,6 @@
-# onaz:encoding/json
+# onaz:encoding/njson
 
-Pure-Odin, dependency-free, WASM-safe RFC 8259 JSON engine (`package onaz_json`).
+Pure-Odin, dependency-free, WASM-safe RFC 8259 JSON engine (`package njson`).
 It combines `yyjson`'s 16-byte pre-order flat DOM tape and Schubfach/Eisel-Lemire number
 routines with `sonic-rs`-style portable `core:simd` scanning and zero-DOM direct struct
 marshaling/unmarshaling via `onaz:encoding/codec`.
@@ -29,7 +29,7 @@ marshaling/unmarshaling via `onaz:encoding/codec`.
 ## Quick Start
 
 ```odin
-import onaz_json "onaz:encoding/json"
+import njson "onaz:encoding/njson"
 
 Config :: struct {
 	host: string `json:"host"`,
@@ -38,18 +38,18 @@ Config :: struct {
 
 // Direct-to-struct unmarshal (zero DOM allocation)
 cfg: Config
-if uerr := onaz_json.unmarshal_string(`{"host":"localhost","port":8080}`, &cfg); uerr.kind != .None {
-	// inspect onaz_json.unmarshal_error_path(&uerr)
+if uerr := njson.unmarshal_string(`{"host":"localhost","port":8080}`, &cfg); uerr.kind != .None {
+	// inspect njson.unmarshal_error_path(&uerr)
 }
 
 // Direct-to-buffer marshal
-out, merr := onaz_json.marshal_string(cfg)
+out, merr := njson.marshal_string(cfg)
 
 // Flat 16-byte DOM
-doc, perr := onaz_json.parse(`{"ok":true,"n":42}`)
-defer onaz_json.document_destroy(&doc)
-if v, ok := onaz_json.object_get(&doc, doc.root, "n"); ok {
-	n, _ := onaz_json.node_as_i64(&doc, v)
+doc, perr := njson.parse(`{"ok":true,"n":42}`)
+defer njson.document_destroy(&doc)
+if v, ok := njson.object_get(&doc, doc.root, "n"); ok {
+	n, _ := njson.node_as_i64(&doc, v)
 	_ = n
 }
 ```

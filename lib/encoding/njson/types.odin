@@ -1,6 +1,6 @@
 // Core types, 16-byte pre-order flat DOM layout, error definitions, and
-// marshal/unmarshal option contracts for onaz:encoding/json.
-package onaz_json
+// marshal/unmarshal option contracts for onaz:encoding/njson.
+package njson
 
 import "base:runtime"
 import "core:strings"

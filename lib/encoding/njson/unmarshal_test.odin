@@ -1,5 +1,5 @@
 // Unit and edge-case tests for direct-from-Cursor JSON struct unmarshaling.
-package onaz_json
+package njson
 
 import "base:runtime"
 import "core:fmt"

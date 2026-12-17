@@ -1,5 +1,5 @@
 // Tests for the DOM JSON emitter, escape writer, and indent helper.
-package onaz_json
+package njson
 
 import "core:strings"
 import "core:testing"

@@ -1,4 +1,4 @@
-package onaz_json
+package njson
 
 import "core:testing"
 

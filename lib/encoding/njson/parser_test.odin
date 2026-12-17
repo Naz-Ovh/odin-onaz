@@ -1,6 +1,6 @@
 // Tests for the flat-DOM JSON parser, DOM getters, iterators, error paths,
 // leak freedom, and the on-disk JSONTestSuite parsing corpus.
-package onaz_json
+package njson
 
 import "core:mem"
 import "core:os"

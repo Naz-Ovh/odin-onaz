@@ -1,5 +1,5 @@
 // Ultra-fast JSON DOM emitter and low-level string/indent writers for compact and pretty modes.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "base:runtime"
 import "core:simd"

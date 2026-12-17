@@ -1,5 +1,5 @@
 // Portable low-level JSON scanning: whitespace, SIMD strings, UTF-8, escapes, skip.
-package onaz_json
+package njson
 
 import "base:intrinsics"
 import "core:simd"

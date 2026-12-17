@@ -1,5 +1,5 @@
 // Direct-from-Cursor JSON struct unmarshaling with zero DOM allocation.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "base:runtime"
 import "core:mem"

@@ -1,5 +1,5 @@
 // Scalar, enum, bit_set, and union decoding from Cursor for JSON unmarshaling.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "base:runtime"
 import "core:mem"

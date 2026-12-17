@@ -1,5 +1,5 @@
 // Fast strict RFC 8259 number parsing (Eisel-Lemire) and formatting (Schubfach), WASM-safe.
-package onaz_json
+package njson
 import "base:intrinsics"
 import "core:math/bits"
 import "core:strconv"

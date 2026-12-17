@@ -1,5 +1,5 @@
 // Comprehensive tests for the direct-to-buffer JSON struct marshaler.
-package onaz_json
+package njson
 
 import "core:fmt"
 import "core:strings"
