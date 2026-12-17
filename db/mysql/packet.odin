@@ -20,6 +20,18 @@ Error :: enum {
 	IO_Error,
 	Invalid_Argument,
 	Out_Of_Memory,
+	Null_Into_Non_Null,
+	Integer_Overflow,
+	Type_Mismatch,
+	Invalid_UTF8,
+	Missing_Column,
+	Unknown_Column,
+	Invalid_Identifier,
+	Null_Byte_In_SQL,
+	Tx_Not_Active,
+	Tx_Already_Active,
+	No_Rows,
+	Too_Many_Rows,
 }
 
 // Compression_Mode selects the wire compression algorithm.

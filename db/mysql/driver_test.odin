@@ -152,8 +152,11 @@ test_blocking_driver_connect_exec_query_all_close :: proc(t: ^testing.T) {
 	if worker == nil {
 		return
 	}
+	worker_joined := false
 	defer {
-		thread.join(worker)
+		if !worker_joined {
+			thread.join(worker)
+		}
 		thread.destroy(worker)
 	}
 	cfg := Client_Config{user = "u", password = "p"}
@@ -174,6 +177,8 @@ test_blocking_driver_connect_exec_query_all_close :: proc(t: ^testing.T) {
 	testing.expect_value(t, conn.last_err.code, u16(0))
 	query_result_destroy(&res)
 	close(conn)
+	thread.join(worker)
+	worker_joined = true
 	testing.expect_value(t, st.err, Error.None)
 	testing.expect(t, st.got_insert && st.got_select && st.got_quit, "server exchanges")
 }

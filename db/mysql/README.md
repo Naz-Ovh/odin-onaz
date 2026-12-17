@@ -20,6 +20,10 @@ core is sans-I/O; the only OS code is the thin blocking driver over
 | `driver_loop.odin` | Async `Async_Conn` over `onaz:net/loop` for TCP and Unix sockets, plus optional TLS through `Client_Config`. |
 | `driver_loop_io.odin` | Async transport buffers (8 KiB read, 2 KiB write, grow and shrink), pending writes and loop error mapping. |
 | `driver_loop_pool.odin` | Per-loop `Async_Pool` binding `Pool` policy to `Async_Conn` slots with `COM_RESET_CONNECTION` on release. |
+| `sanitize.odin` | Zero-allocation `quote_ident_into`/`quote_literal_into` plus allocating `quote_ident`/`quote_literal` safety helpers. |
+| `tx.odin` | `Tx` transactions with isolation levels, read-only mode, savepoints and `with_transaction`. |
+| `scan.odin` | Zero-overhead `Struct_Plan` field-offset/tag scanner (borrowed low tier, owned high tier, strict NULL/overflow/type/UTF-8/column validation). |
+| `query_params.odin` | Binary `COM_STMT_PREPARE`/`EXECUTE`/`CLOSE` helpers: `exec_params`, `query_all_struct`, `query_one_struct`, `Query_Param`. |
 
 ## API tiers
 
@@ -44,6 +48,44 @@ core is sans-I/O; the only OS code is the thin blocking driver over
   Each connection reuses an 8 KiB receive buffer and a 2 KiB send buffer
   that grow for large packets and shrink back after use. `async_conn_close`
   sends `COM_QUIT` best effort; `async_conn_destroy` releases all memory.
+
+## Transactions, parameterized queries, sanitization and scanning
+
+- **Transactions:** `tx_begin(&tx, conn, Tx_Options{isolation, read_only})`
+  issues `SET TRANSACTION ISOLATION LEVEL ...` when requested and
+  `START TRANSACTION [READ ONLY]`; `tx_commit`, `tx_rollback`,
+  `tx_savepoint`, `tx_release` and `tx_rollback_to` manage the transaction
+  (savepoint names are validated through `quote_ident_into`).
+  `with_transaction(conn, user_data, fn, opts)` commits on success and
+  rolls back on callback error.
+- **Binary parameterized queries:** `exec_params(conn, sql, ..Query_Param)`
+  and the struct scanners use `COM_STMT_PREPARE` -> `COM_STMT_EXECUTE` ->
+  `COM_STMT_CLOSE`; `Query_Param` values are sent in MySQL's binary
+  protocol and never interpolated into SQL text. `nil` encodes SQL `NULL`.
+  `query_all_struct` and `query_one_struct` return owned structs
+  (`No_Rows`/`Too_Many_Rows` for the single-row variant); free them with
+  `struct_value_destroy`/`struct_values_destroy` or an arena.
+- **Sanitization:** `quote_ident_into` wraps identifiers in backticks and
+  doubles embedded backticks (rejects empty identifiers and NUL bytes).
+  `quote_literal_into` wraps strings in single quotes, doubles `'` (safe
+  in both default mode and `NO_BACKSLASH_ESCAPES`) and escapes
+  backslash/CR/LF/Ctrl-Z with backslash sequences for default-mode exactness;
+  under `NO_BACKSLASH_ESCAPES` those sequences stay injection-safe literal
+  backslash+char, so use binary parameters for exact data in that mode.
+  Both reject embedded NUL bytes. The allocating wrappers `quote_ident` and
+  `quote_literal` take an allocator.
+- **Zero-overhead struct scanning:** `struct_plan_build($T, cols, opts)`
+  resolves `db:"name"` / `db:"-"` tags, field byte offsets and
+  `Maybe(V)` payload/tag offsets once per result set via
+  `type_info_of(T)`. Per row, `scan_binary_row_borrowed` and
+  `scan_text_row_borrowed` do zero heap allocation and borrow
+  strings/`[]u8` until the next row; `*_owned` copies them with the
+  caller's allocator. Strict validation rejects NULL into non-`Maybe`
+  (`Null_Into_Non_Null`), integer narrowing overflow
+  (`Integer_Overflow`), incompatible types (`Type_Mismatch`), invalid
+  UTF-8 when `Scan_Options.validate_utf8` is set (`Invalid_UTF8`), and
+  unknown/missing columns when `Scan_Options.strict_columns` is set
+  (`Unknown_Column`/`Missing_Column`).
 
 ## Protocol notes
 
@@ -110,12 +152,14 @@ Measured 2026-12-17 on Linux x86-64 with `odin build -o:speed` over
 | `decode_binary_row` (8 columns, NULL bitmap, fixed + string) | 58.4 |
 | `core_feed` complete text-row packet (header + decode) | 43.4 |
 | `Pool` checkout or return (65.9 ns per checkout+return pair) | 67.6 |
+| `scan_binary_row_borrowed` (8 columns, strict validation, Maybe/string/[]u8) | 27.0 |
+| Manual raw field decode of the same 8 decoded `Value`s (unchecked baseline) | 3.4 |
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests | pass 2026-12-17 | not run | not run | 19 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep |
+| Unit tests | pass 2026-12-17 | not run | not run | 25 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep, sanitizer, `Struct_Plan` scanner/validation/owned scans, transactions/savepoints/`with_transaction`, binary `exec_params`/`query_*_struct` |
 | `odin check` (Linux) | pass 2026-12-17 | n/a | n/a | `-no-entry-point` with full vet flags |
 | Cross-check | n/a | pass 2026-12-17 | pass 2026-12-17 | `odin check -target:windows_amd64` and `-target:darwin_arm64` |
 | Interop: MySQL/MariaDB | not run | not run | not run | No live server tests in Phase 1 |
