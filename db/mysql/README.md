@@ -17,6 +17,9 @@ core is sans-I/O; the only OS code is the thin blocking driver over
 | `proto_command.odin` | Output framing through optional TLS and compression, command writers (`COM_QUERY`, `COM_STMT_*`, `COM_RESET_CONNECTION`, `COM_PING`, `COM_QUIT`) and local-infile writers. |
 | `pool.odin` | Fixed-array, lock-free per-loop pool with LIFO idle stack, FIFO waiters, generational `Pool_Handle`, PgBouncer defaults and 25% lifetime jitter. |
 | `driver_blocking.odin` | Low-tier `conn_*` API and high-tier `connect`/`close`/`exec`/`query_all` over `Core` + `core:net`. |
+| `driver_loop.odin` | Async `Async_Conn` over `onaz:net/loop` for TCP and Unix sockets, plus optional TLS through `Client_Config`. |
+| `driver_loop_io.odin` | Async transport buffers (8 KiB read, 2 KiB write, grow and shrink), pending writes and loop error mapping. |
+| `driver_loop_pool.odin` | Per-loop `Async_Pool` binding `Pool` policy to `Async_Conn` slots with `COM_RESET_CONNECTION` on release. |
 
 ## API tiers
 
@@ -29,6 +32,18 @@ core is sans-I/O; the only OS code is the thin blocking driver over
 - **High tier:** `connect`, `close`, `exec`, and `query_all` allocate a
   `Conn`/`Query_Result` with the caller's allocator. `query_result_destroy`
   frees a result.
+- **Async tier:** `Async_Conn` runs on a caller-owned `onaz:net/loop`
+  with zero locks and no internal threads. `async_conn_init` takes a
+  `Client_Config` (so TLS is enabled by `use_tls`/`tls_config`) and
+  `Async_Conn_Callbacks`; `async_conn_connect_tcp` and
+  `async_conn_connect_unix` start a nonblocking connection. Commands
+  `async_conn_query`, `async_conn_ping`, `async_conn_reset_connection`,
+  `async_conn_stmt_prepare`, `async_conn_stmt_execute` and
+  `async_conn_send_raw` send without blocking; results arrive through
+  `on_event` and slices borrow driver buffers until the next feed.
+  Each connection reuses an 8 KiB receive buffer and a 2 KiB send buffer
+  that grow for large packets and shrink back after use. `async_conn_close`
+  sends `COM_QUIT` best effort; `async_conn_destroy` releases all memory.
 
 ## Protocol notes
 
@@ -75,11 +90,32 @@ drives the command, then calls `pool_reset_done`). Idle reaping records closed
 connection ids through `pool_take_closed`; stale generational handles return
 `Pool_Invalid_Handle`.
 
+`Async_Pool` wraps one `Pool`, one `nloop.Loop` and a fixed slot array of
+`Async_Conn` for that loop's thread, with no locks. `async_pool_acquire`
+hands out idle slots LIFO, starts a connect for a new slot, or queues a
+FIFO waiter; `async_pool_release` sends `COM_RESET_CONNECTION` before
+returning the slot and waking the oldest waiter; `async_pool_sweep` reaps
+expired idle slots and times out waiters; `async_pool_destroy` closes
+every slot and frees pool memory.
+
+## Benchmarks
+
+Measured 2026-12-17 on Linux x86-64 with `odin build -o:speed` over
+1,000,000 iterations per core case and 1,000,000 pooled operations
+(20 slots, LIFO checkout + reset mark + return):
+
+| Case | ns/op |
+| --- | --- |
+| `decode_text_row` (5 columns, 4 strings + integer) | 34.4 |
+| `decode_binary_row` (8 columns, NULL bitmap, fixed + string) | 58.4 |
+| `core_feed` complete text-row packet (header + decode) | 43.4 |
+| `Pool` checkout or return (65.9 ns per checkout+return pair) | 67.6 |
+
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests | pass 2026-12-17 | not run | not run | 14 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, pool, corrupt fuzz, blocking-driver loopback |
+| Unit tests | pass 2026-12-17 | not run | not run | 19 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep |
 | `odin check` (Linux) | pass 2026-12-17 | n/a | n/a | `-no-entry-point` with full vet flags |
 | Cross-check | n/a | pass 2026-12-17 | pass 2026-12-17 | `odin check -target:windows_amd64` and `-target:darwin_arm64` |
 | Interop: MySQL/MariaDB | not run | not run | not run | No live server tests in Phase 1 |
