@@ -161,26 +161,27 @@ every slot and frees pool memory.
 
 ## Benchmarks
 
-Measured 2026-12-17 on Linux x86-64 with `odin build -o:speed` over
-1,000,000 iterations per core case and 1,000,000 pooled operations
-(20 slots, LIFO checkout + reset mark + return):
+Repeatable tool: `odin run tools/bench_db_wire -collection:onaz=. -o:speed`
+(process CPU time, ns/op, rows/s and peak VmHWM KiB). Measured 2026-12-17
+on Linux x86_64 (`odin` dev-2026-12, `-o:speed`, single thread):
 
-| Case | ns/op |
-| --- | --- |
-| `decode_text_row` (5 columns, 4 strings + integer) | 34.4 |
-| `decode_binary_row` (8 columns, NULL bitmap, fixed + string) | 58.4 |
-| `core_feed` complete text-row packet (header + decode) | 43.4 |
-| `Pool` checkout or return (65.9 ns per checkout+return pair) | 67.6 |
-| `scan_binary_row_borrowed` (8 columns, strict validation, Maybe/string/[]u8) | 27.0 |
-| Manual raw field decode of the same 8 decoded `Value`s (unchecked baseline) | 3.4 |
+| Operation | CPU ms | ns/op | Rows/s | VmHWM KiB |
+| --- | --- | --- | --- | --- |
+| `core_feed` text row (5 cols) | 84.2 | 84.17 | 11,798,804 | 3,152 |
+| `core_feed` binary row (5 cols) | 143.8 | 143.83 | 6,687,986 | 3,152 |
+| zstd frame round-trip (1 KiB payload, level 3) | 2,471.5 | 49,430.60 | 20,156 frames/s | 4,008 |
+| `Pool` checkout + return, LIFO idle, `max_size = 20` | 128.5 | 128.46 | 7,784,459 | 3,220 |
+| `scan_binary_row_borrowed` strict (5 cols, `validate_utf8`) | 32.0 | 31.99 | 31,257,851 | 3,220 |
+| Manual strict decode of the same 5 `Value` fields | 15.5 | 15.53 | 64,385,265 | 3,220 |
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests | pass 2026-12-17 | not run | not run | 30 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, zstd negotiation/level/fallback/frames/corrupt/mock-server query, pool, corrupt fuzz, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep, sanitizer, `Struct_Plan` scanner/validation/owned scans, transactions/savepoints/`with_transaction`, binary `exec_params`/`query_*_struct` |
+| Unit tests | pass 2026-12-17 | not run | not run | 31 tests: handshake/attrs, native/caching_sha2/ed25519, text/binary rows, prepared statements, multi-results, LOAD DATA LOCAL, zlib, zstd negotiation/level/fallback/frames/corrupt/mock-server query, pool, blocking-driver loopback, async loop TCP/Unix/prepared, Async_Pool LIFO/waiter/reset/timeout/sweep, sanitizer, `Struct_Plan` scanner/validation/owned scans, transactions/savepoints/`with_transaction`, binary `exec_params`/`query_*_struct`, T33 persistent fuzz corpus/100k campaign; zero leaks |
 | `odin check` (Linux) | pass 2026-12-17 | n/a | n/a | `-no-entry-point` with full vet flags |
 | Cross-check | n/a | pass 2026-12-17 | pass 2026-12-17 | `odin check -target:windows_amd64` and `-target:darwin_arm64` |
 | Interop: MySQL/MariaDB | not run | not run | not run | No live server tests in Phase 1 |
-| Benchmark vs trilogy/mariadb-connector-c | not run | not run | not run | Phase 1 not benchmarked yet |
-| Fuzz: packet/row/compressed parser | pass 2026-12-17 | n/a | n/a | In-test deterministic corrupt-packet loop (600 iterations); no panics |
+| Benchmark vs trilogy/mariadb-connector-c | not run | not run | not run | Repeatable microbenchmarks are in Benchmarks via `tools/bench_db_wire`; C reference not run |
+| Fuzz: packet/compressed/row 100k campaign | pass 2026-12-17 | n/a | n/a | 100,000 deterministic mutated-corpus packets across `core_feed`, row and compressed parsers; 0 panics/hangs/leaks |
+| Fuzz: persistent regression corpus | pass 2026-12-17 | n/a | n/a | 24 seeds, 2,366 bytes in `db/mysql/testdata/fuzz`, replayed in `fuzz_test.odin` |

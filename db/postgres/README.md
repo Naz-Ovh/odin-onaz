@@ -201,24 +201,26 @@ clean teardown under a `mem.Tracking_Allocator`.
 
 ## Benchmarks
 
-Measured 2026-12-17 on Linux x86_64 (`odin` dev-2026-12, `-o:speed`),
-single-threaded in `/tmp` (script removed after measurement):
+Repeatable tool: `odin run tools/bench_db_wire -collection:onaz=. -o:speed`
+(process CPU time, ns/op, rows/s and peak VmHWM KiB). Measured 2026-12-17
+on Linux x86_64 (`odin` dev-2026-12, `-o:speed`, single thread):
 
-| Operation | Cost |
-| --- | --- |
-| `core_feed` DataRow, 2 fields, fully buffered | 53–61 ns/op |
-| `core_feed` simple-query response (CommandComplete + Ready) | 91–93 ns/op |
-| `core_feed` 100-query pipeline (per query) | 95–97 ns/op |
-| `Pool` checkout + return, LIFO idle, `max_size = 20` | 6.1–6.7 ns/op |
-| `scan_row_borrowed` vs manual strict decode (i64 + 64 KiB UTF-8 text row, `validate_utf8 = true`) | 24,619 vs 24,695 ns/row (-0.31%, within 1%) |
+| Operation | CPU ms | ns/op | Rows/s | VmHWM KiB |
+| --- | --- | --- | --- | --- |
+| `core_feed` DataRow, 3 fields (binary int8 + text + bool) | 82.9 | 82.94 | 10,903,230 | 3,124 |
+| `core_feed` 100-query pipeline (per query) | 121.6 | 121.65 | 8,111,530 queries/s | 3,128 |
+| `Pool` checkout + return, LIFO idle, `max_size = 20` | 10.4 | 10.37 | 96,340,395 | 3,136 |
+| `scan_row_borrowed` strict (5 cols, 256 B UTF-8, `validate_utf8`) | 186.9 | 186.95 | 5,127,096 | 3,136 |
+| Manual strict decode of the same row | 155.6 | 155.60 | 5,716,736 | 3,136 |
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check db/postgres` (vet flags) | pass 2026-12-17 | pass (cross-check) 2026-12-17 | pass (cross-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |
-| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 22 tests: 13 core/pool/blocking + 4 async `net/loop` + 5 T23 sanitization/scan/strict-validation/loopback mock tx-parameterized-query tests, zero leaks |
+| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 24 tests: 13 core/pool/blocking + 4 async `net/loop` + 5 T23 sanitization/scan/strict-validation/loopback mock tx-parameterized-query tests + 2 T33 fuzz corpus/100k campaign, zero leaks |
 | Async `net/loop` driver | pass 2026-12-17 | cross-check builds | cross-check builds | loopback mock PG 18+ 3.2 server on same loop; TLS path uses `onaz:crypto/tls`, not exercised in this mock; no live PG in env |
-| Corrupt backend fuzz | 500 mutations in unit test, 0 panics | n/a | n/a | long-running fuzz not run |
+| Fuzz: backend parser 100k campaign | pass 2026-12-17 | n/a | n/a | 100,000 deterministic mutated-corpus packets, 0 panics/hangs/leaks |
+| Fuzz: persistent regression corpus | pass 2026-12-17 | n/a | n/a | 21 seeds, 2,024 bytes in `db/postgres/testdata/fuzz`, replayed in `fuzz_corpus_test.odin` |
 | Live interop: PostgreSQL 18+ / pgbouncer | not run | not run | not run | no server in this environment |
-| Core decode & pool microbenchmarks | done 2026-12-17 | not run | not run | see Benchmarks; vs libpq/pg.zig not run |
+| `tools/bench_db_wire` microbenchmarks | done 2026-12-17 | not run | not run | see Benchmarks; vs libpq/pg.zig not run |
