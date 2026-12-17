@@ -72,13 +72,35 @@ ono.group_use(&g, mw_log)
 ono.get(&g, "/users/:id", echo_id)
 ```
 
-Built-in middlewares:
+Built-in middlewares (ship with zero-config defaults, configurable via `App_Options` or `*_with`):
 
 | Middleware | Effect |
 | --- | --- |
-| `cors` / `cors_middleware` | CORS headers on every response; OPTIONS preflight returns 204. |
+| `cors` / `cors_middleware` / `cors_with` | CORS headers using `App_Options.cors` (`*` default) or an explicit `Cors_Config`; OPTIONS preflight returns 204. |
 | `timing` / `timing_middleware` | Adds `X-Response-Time-Us` in microseconds. |
-| `zstd` / `zstd_middleware` | Compresses `Body` responses >= `ZSTD_MIN_BYTES` when `Accept-Encoding` accepts `zstd`, sets `Content-Encoding: zstd` and `Vary: Accept-Encoding`. |
+| `zstd` / `zstd_middleware` / `zstd_with` | Compresses `Body` responses using `App_Options.zstd` (`ZSTD_MIN_BYTES` / `DEFAULT_LEVEL` defaults) or an explicit `Zstd_Config`, sets `Content-Encoding: zstd` and merges `Vary: Accept-Encoding`. |
+
+```odin
+origins := [2]string{"https://app.example", "https://admin.example"}
+app := ono.app_init(App_State, App_State{}, ono.App_Options{
+	cors = ono.Cors_Config{
+		allow_origins = origins[:],
+		allow_credentials = true,
+		expose_headers = "X-Request-Id",
+		max_age = 600,
+	},
+	zstd = ono.Zstd_Config{
+		min_bytes = 128,
+		level = 1,
+	},
+})
+ono.use(&app, ono.cors, ono.zstd)
+```
+
+For per-group overrides, wrap `ono.cors_with(c, cfg)` or `ono.zstd_with(c, cfg)`
+in a regular middleware proc. When scoping CORS to a group instead of global
+`ono.use`, add `ono.options(&g, "/*path", ...)` so preflight requests enter the
+group's middleware chain.
 
 Because Odin has no generic type aliases, `Handler_Proc` / `Group` cannot be
 written as polymorphic type aliases. `group()` returns an `App(State)` view
@@ -139,6 +161,7 @@ stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
 | `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
 | `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
+| `middleware_test.odin` | Default and configurable CORS, Zstd options, per-group overrides and `Vary` merging tests. |
 
 ## Verification
 

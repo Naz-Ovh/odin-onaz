@@ -51,6 +51,57 @@ header :: proc(c: ^Ctx($S), name, value: string) -> bool {
 }
 
 @(private)
+header_list_contains :: proc(list, token: string) -> bool {
+	i := 0
+	for i < len(list) {
+		j := i
+		for j < len(list) && list[j] != ',' {
+			j += 1
+		}
+		part := list[i:j]
+		start := 0
+		for start < len(part) && (part[start] == ' ' || part[start] == '\t') {
+			start += 1
+		}
+		end := len(part)
+		for end > start && (part[end - 1] == ' ' || part[end - 1] == '\t') {
+			end -= 1
+		}
+		part = part[start:end]
+		if part == "*" || eq_ci_ascii(part, token) {
+			return true
+		}
+		if j >= len(list) {
+			break
+		}
+		i = j + 1
+	}
+	return false
+}
+
+@(private)
+append_vary :: proc(c: ^Ctx($S), token: string) {
+	if c == nil || len(token) == 0 {
+		return
+	}
+	for i in 0 ..< c.resp_hdr_len {
+		if eq_ci_ascii(c.resp_headers[i].name, "Vary") {
+			existing := c.resp_headers[i].value
+			if header_list_contains(existing, token) {
+				return
+			}
+			b := strings.builder_make(c.arena)
+			strings.write_string(&b, existing)
+			strings.write_string(&b, ", ")
+			strings.write_string(&b, token)
+			c.resp_headers[i].value = strings.to_string(b)
+			return
+		}
+	}
+	_ = append_resp_header(c, "Vary", token)
+}
+
+@(private)
 append_digits :: proc(b: ^strings.Builder, value: int) {
 	buf: [32]u8
 	text := strconv.write_int(buf[:], i64(value), 10)

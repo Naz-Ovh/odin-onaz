@@ -54,8 +54,26 @@ Cookie :: struct {
 MAX_PARAMS :: 8
 MAX_RESP_HEADERS :: 16
 
-// App_Options configures the embedded HTTP server. Zero values select the
-// server package defaults.
+// Cors_Config configures CORS middleware. Zero value allows all origins ("*")
+// with default methods, headers, and 24h preflight Max-Age.
+Cors_Config :: struct {
+	allow_origins:     []string,
+	allow_methods:     string,
+	allow_headers:     string,
+	expose_headers:    string,
+	allow_credentials: bool,
+	max_age:           int,
+}
+
+// Zstd_Config configures Zstd response compression. Zero value uses
+// ZSTD_MIN_BYTES and compress.DEFAULT_LEVEL.
+Zstd_Config :: struct {
+	min_bytes: int,
+	level:     int,
+}
+
+// App_Options configures the embedded HTTP server and built-in middlewares.
+// Zero values select the package defaults.
 App_Options :: struct {
 	capacity:               int,
 	max_backpressure:       int,
@@ -64,6 +82,8 @@ App_Options :: struct {
 	max_pending_bytes:      int,
 	idle_timeout_seconds:   int,
 	header_timeout_seconds: int,
+	cors:                   Cors_Config,
+	zstd:                   Zstd_Config,
 }
 
 // Ctx is allocated on the stack once per dispatched request. Its arena is the
@@ -89,6 +109,7 @@ Ctx :: struct($State: typeid) {
 	_allow:        string,
 	_stream_open:  bool,
 	_timing_buf:   [32]u8,
+	_max_age_buf:  [24]u8,
 }
 
 Route_Record :: struct($State: typeid) {
