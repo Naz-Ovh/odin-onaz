@@ -46,6 +46,7 @@ WASM_PKGS :: [?]string{
 	"encoding/protobuf",
 	"encoding/yaml",
 	"encoding/toml",
+	"encoding/json",
 	"encoding/codec",
 	"crypto/bip39",
 	"crypto/ripemd160",

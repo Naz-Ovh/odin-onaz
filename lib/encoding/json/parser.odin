@@ -340,13 +340,6 @@ parse_string_fast_node :: #force_inline proc(
 	nodes[node_len] = node
 	return node_len + 1, next_after, .None, 0
 }
-@(private, rodata)
-POW10_F64 := [16]f64{
-	1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7,
-	1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
-}
-
-// swar_digits_8 decodes eight ASCII digits as a big-endian u64 (caller ensures i+8 <= len).
 // try_parse_number_fast handles <=19-digit ints and <=19-digit decimals without rescanning (pos < len).
 @(private, require_results)
 try_parse_number_fast :: #force_inline proc "contextless" (src: []u8, pos: int) -> (node: Node, next_pos: int, ok: bool) #no_bounds_check {
@@ -413,8 +406,8 @@ try_parse_number_fast :: #force_inline proc "contextless" (src: []u8, pos: int) 
 		if i < n && !is_value_delim(src[i]) { return {}, 0, false }
 		digits += i - tail_start
 		frac := i - frac_start
-		if digits <= 15 && frac <= 15 {
-			f := f64(mag) / POW10_F64[frac]
+		if digits <= 15 && frac <= 22 {
+			f := f64(mag) / F64_POW10_TABLE[frac]
 			if neg { f = -f }
 			return Node{tag = node_make_tag(.Float), payload = transmute(u64)f}, i, true
 		}
