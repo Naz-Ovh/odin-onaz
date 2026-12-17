@@ -56,6 +56,7 @@ Encoder :: struct {
 	enc_ml: [53 * 64]u16,
 	ll_code_tab: [64]u8,
 	ml_code_tab: [128]u8,
+	huf_prev: Huf_Tree_State,
 
 	stream_active:      bool,
 	stream_end_called:  bool,
@@ -250,6 +251,7 @@ encoder_reset :: proc(e: ^Encoder) {
 	e.literals_len = 0
 	e.seqs_len = 0
 	e.rep = {1, 4, 8}
+	e.huf_prev = {}
 }
 
 encoder_clear_tables :: proc(e: ^Encoder) {
@@ -318,14 +320,14 @@ write_frame_header :: proc(
 	return total, .None
 }
 
-store_u32le :: proc(dst: []u8, off: int, v: u32) {
+store_u32le :: #force_inline proc(dst: []u8, off: int, v: u32) {
 	dst[off] = u8(v)
 	dst[off + 1] = u8(v >> 8)
 	dst[off + 2] = u8(v >> 16)
 	dst[off + 3] = u8(v >> 24)
 }
 
-store_u64le :: proc(dst: []u8, off: int, v: u64) {
+store_u64le :: #force_inline proc(dst: []u8, off: int, v: u64) {
 	store_u32le(dst, off, u32(v))
 	store_u32le(dst, off + 4, u32(v >> 32))
 }

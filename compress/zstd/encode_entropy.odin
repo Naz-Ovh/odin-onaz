@@ -12,7 +12,7 @@ bw_init :: proc(buf: []u8) -> Bit_Writer {
 	return Bit_Writer{buf = buf, ok = true}
 }
 
-bw_put :: proc(w: ^Bit_Writer, value: u64, nbits: int) {
+bw_put :: #force_inline proc(w: ^Bit_Writer, value: u64, nbits: int) {
 	if nbits <= 0 || !w.ok {
 		return
 	}
@@ -272,251 +272,316 @@ write_raw_literal_header :: proc(dst: []u8, regen: int, lit_type: u8) -> int {
 	return 3
 }
 
-Huf_Node :: struct {
-	weight: u64,
-	left:   int,
-	right:  int,
-	sym:    int,
+
+FSE_Chunk :: struct {
+	value: u32,
+	nbits: u8,
 }
 
-huf_heap_push :: proc(heap: []int, heap_len: ^int, nodes: []Huf_Node, idx: int) {
-	pos := heap_len^
-	heap_len^ += 1
-	for pos > 0 {
-		parent := (pos - 1) >> 1
-		if nodes[heap[parent]].weight <= nodes[idx].weight {
-			break
-		}
-		heap[pos] = heap[parent]
-		pos = parent
+WEIGHT_SYMBOLS :: HUF_MAX_BITS + 1
+WEIGHT_ACCURACY_LOG :: 6
+WEIGHT_TABLE_SIZE :: 1 << uint(WEIGHT_ACCURACY_LOG)
+
+Weight_Bit_Writer :: struct {
+	buf:     []u8,
+	bit_pos: int,
+	ok:      bool,
+}
+
+wbits_init :: proc(buf: []u8) -> Weight_Bit_Writer {
+	for i in 0..<len(buf) {
+		buf[i] = 0
 	}
-	heap[pos] = idx
+	return Weight_Bit_Writer{buf = buf, ok = true}
+}
+
+wbits_put :: proc(w: ^Weight_Bit_Writer, value: u32, nbits: int) {
+	if nbits <= 0 || !w.ok {
+		return
+	}
+	if nbits > 32 {
+		w.ok = false
+		return
+	}
+	for i in 0..<nbits {
+		if w.bit_pos >= len(w.buf) * 8 {
+			w.ok = false
+			return
+		}
+		if ((value >> uint(i)) & 1) != 0 {
+			w.buf[w.bit_pos >> 3] |= u8(1) << uint(w.bit_pos & 7)
+		}
+		w.bit_pos += 1
+	}
+}
+
+wbits_finish :: proc(w: ^Weight_Bit_Writer) -> (int, bool) {
+	if !w.ok {
+		return 0, false
+	}
+	return (w.bit_pos + 7) >> 3, true
 }
 
 @(require_results)
-huf_heap_pop :: proc(heap: []int, heap_len: ^int, nodes: []Huf_Node) -> int {
-	top := heap[0]
-	new_len := heap_len^ - 1
-	heap_len^ = new_len
-	if new_len > 0 {
-		moved := heap[new_len]
-		pos := 0
-		for {
-			child := pos * 2 + 1
-			if child >= new_len {
-				break
-			}
-			if child + 1 < new_len &&
-				nodes[heap[child + 1]].weight < nodes[heap[child]].weight {
-				child += 1
-			}
-			if nodes[moved].weight <= nodes[heap[child]].weight {
-				break
-			}
-			heap[pos] = heap[child]
-			pos = child
-		}
-		heap[pos] = moved
-	}
-	return top
-}
-
-@(require_results)
-huf_assign_lengths :: proc(
-	nodes: []Huf_Node,
-	root: int,
+fse_write_ncount :: proc(
+	out: []u8,
+	norm: []i16,
 	max_symbol: int,
-	lengths: []u8,
+	accuracy_log: int,
 ) -> (int, bool) {
-	for sym in 0..=max_symbol {
-		lengths[sym] = 0
+	if accuracy_log < 5 || accuracy_log > 6 || max_symbol < 0 || max_symbol >= FSE_MAX_SYMBOLS {
+		return 0, false
 	}
-	stack_node: [260]int
-	stack_depth: [260]int
-	sp := 1
-	stack_node[0] = root
-	stack_depth[0] = 0
-	max_depth := 0
-	for sp > 0 {
-		sp -= 1
-		node := stack_node[sp]
-		depth := stack_depth[sp]
-		if nodes[node].sym >= 0 {
-			if depth < 1 {
-				return 0, false
-			}
-			lengths[nodes[node].sym] = u8(depth)
-			if depth > max_depth {
-				max_depth = depth
-			}
+	w := wbits_init(out)
+	wbits_put(&w, u32(accuracy_log - 5), 4)
+	remaining := 1 << uint(accuracy_log)
+	s := 0
+	for remaining > 0 {
+		if s > max_symbol || s >= len(norm) {
+			return 0, false
+		}
+		p := int(norm[s])
+		if p < -1 {
+			return 0, false
+		}
+		v := p + 1
+		bits := high_bit_u32(u32(remaining + 1)) + 1
+		threshold := (1 << uint(bits)) - 1 - (remaining + 1)
+		lower_mask := (1 << uint(bits - 1)) - 1
+		if v < threshold {
+			wbits_put(&w, u32(v), bits - 1)
+		} else if v <= lower_mask {
+			wbits_put(&w, u32(v), bits)
 		} else {
-			if sp + 2 > len(stack_node) {
-				return 0, false
+			wbits_put(&w, u32(v + threshold), bits)
+		}
+		if p < 0 {
+			remaining -= 1
+		} else {
+			remaining -= p
+		}
+		if remaining < 0 || !w.ok {
+			return 0, false
+		}
+		if p == 0 {
+			z := 0
+			if remaining > 0 {
+				idx := s + 1
+				for idx <= max_symbol && norm[idx] == 0 {
+					z += 1
+					idx += 1
+				}
 			}
-			stack_node[sp] = nodes[node].left
-			stack_depth[sp] = depth + 1
-			sp += 1
-			stack_node[sp] = nodes[node].right
-			stack_depth[sp] = depth + 1
-			sp += 1
+			rem := z
+			for rem >= 3 {
+				wbits_put(&w, 3, 2)
+				rem -= 3
+			}
+			wbits_put(&w, u32(rem), 2)
+			s += 1 + z
+		} else {
+			s += 1
+		}
+		if !w.ok {
+			return 0, false
 		}
 	}
-	return max_depth, true
+	return wbits_finish(&w)
 }
 
 @(require_results)
-huf_build_lengths :: proc(
-	freq: []u32,
-	max_symbol: int,
-	max_bits: int,
-	lengths: []u8,
-) -> (int, bool) {
-	weights: [129]u64
-	for sym in 0..=max_symbol {
-		weights[sym] = u64(freq[sym])
+build_weight_distribution :: proc(
+	weights: []u8,
+) -> (norm: [WEIGHT_SYMBOLS]i16, max_symbol: int, ok: bool) {
+	if len(weights) == 0 {
+		return norm, 0, false
 	}
-	nodes: [260]Huf_Node
-	heap: [260]int
-	for _ in 0..<64 {
-		node_count := 0
-		heap_len := 0
-		for sym in 0..=max_symbol {
-			w := weights[sym]
-			if w == 0 {
-				continue
-			}
-			nodes[node_count] = Huf_Node{weight = w, left = -1, right = -1, sym = sym}
-			huf_heap_push(heap[:], &heap_len, nodes[:], node_count)
-			node_count += 1
+	freq: [WEIGHT_SYMBOLS]int
+	for w in weights {
+		if int(w) >= WEIGHT_SYMBOLS {
+			return norm, 0, false
 		}
-		if node_count < 2 {
-			return 0, false
-		}
-		for heap_len > 1 {
-			a := huf_heap_pop(heap[:], &heap_len, nodes[:])
-			b := huf_heap_pop(heap[:], &heap_len, nodes[:])
-			nodes[node_count] = Huf_Node{
-				weight = nodes[a].weight + nodes[b].weight,
-				left   = a,
-				right  = b,
-				sym    = -1,
-			}
-			huf_heap_push(heap[:], &heap_len, nodes[:], node_count)
-			node_count += 1
-		}
-		max_depth, ok := huf_assign_lengths(nodes[:], heap[0], max_symbol, lengths)
-		if !ok {
-			return 0, false
-		}
-		if max_depth <= max_bits {
-			return max_depth, true
-		}
-		changed := false
-		for sym in 0..=max_symbol {
-			w := weights[sym]
-			if w > 1 {
-				nw := w >> 1
-				if nw < 1 {
-					nw = 1
-				}
-				if nw != w {
-					changed = true
-				}
-				weights[sym] = nw
+		freq[w] += 1
+	}
+	used := 0
+	first_used := -1
+	max_w := 0
+	for s in 0..<WEIGHT_SYMBOLS {
+		if freq[s] > 0 {
+			used += 1
+			max_w = s
+			if first_used < 0 {
+				first_used = s
 			}
 		}
-		if !changed {
-			return 0, false
+	}
+	if used == 0 {
+		return norm, 0, false
+	}
+	if used == 1 {
+		if first_used <= 0 {
+			return norm, 0, false
+		}
+		norm[first_used] = WEIGHT_TABLE_SIZE - 1
+		norm[0] = 1
+		return norm, first_used, true
+	}
+	table_size := int(WEIGHT_TABLE_SIZE)
+	rem := table_size - used
+	total := len(weights)
+	allocated := 0
+	best_s := first_used
+	best_freq := freq[first_used]
+	for s in 0..<WEIGHT_SYMBOLS {
+		if freq[s] <= 0 {
+			continue
+		}
+		add := (freq[s] * rem) / total
+		norm[s] = i16(1 + add)
+		allocated += add
+		if freq[s] > best_freq {
+			best_freq = freq[s]
+			best_s = s
+		}
+	}
+	norm[best_s] += i16(rem - allocated)
+	return norm, max_w, true
+}
+
+@(require_results)
+fse_build_weight_encode_table :: proc(table: ^FSE_Table, enc: []u16) -> bool {
+	size := 1 << uint(table.accuracy_log)
+	if size <= 0 || size > WEIGHT_TABLE_SIZE || len(enc) < WEIGHT_SYMBOLS * int(WEIGHT_TABLE_SIZE) {
+		return false
+	}
+	for i in 0..<len(enc) {
+		enc[i] = 0xffff
+	}
+	for i in 0..<size {
+		ent := table.entries[i]
+		sym := int(ent.symbol)
+		if sym < 0 || sym >= WEIGHT_SYMBOLS {
+			return false
+		}
+		span := 1 << uint(ent.nb_bits)
+		base := int(ent.baseline)
+		for k in 0..<span {
+			target := base + k
+			if target < 0 || target >= size {
+				return false
+			}
+			idx := sym * int(WEIGHT_TABLE_SIZE) + target
+			if enc[idx] != 0xffff {
+				return false
+			}
+			enc[idx] = u16(i)
+		}
+	}
+	return true
+}
+
+@(require_results)
+find_weight_state :: proc(table: ^FSE_Table, symbol: u8, need_nb: bool) -> (u16, bool) {
+	size := 1 << uint(table.accuracy_log)
+	for i in 0..<size {
+		ent := table.entries[i]
+		if ent.symbol == symbol && (!need_nb || ent.nb_bits > 0) {
+			return u16(i), true
 		}
 	}
 	return 0, false
 }
 
 @(require_results)
-huf_build_codes :: proc(lengths: []u8, max_bits: int, codes: []u32) -> bool {
-	if max_bits < 1 || max_bits > HUF_MAX_BITS {
+build_weight_chain :: proc(
+	weights: []u8,
+	start, count: int,
+	dummy: bool,
+	table: ^FSE_Table,
+	enc: []u16,
+	states: []u16,
+) -> bool {
+	if count <= 0 {
 		return false
 	}
-	rank_count: [HUF_MAX_BITS + 1]int
-	for sym in 0..<256 {
-		b := int(lengths[sym])
-		if b > 0 {
-			rank_count[b] += 1
+	size := int(WEIGHT_TABLE_SIZE)
+	last := count - 1
+	sym := weights[start + 2 * last]
+	if int(sym) >= WEIGHT_SYMBOLS {
+		return false
+	}
+	st, ok := find_weight_state(table, sym, dummy)
+	if !ok {
+		return false
+	}
+	states[last] = st
+	for idx := last - 1; idx >= 0; idx -= 1 {
+		s := int(weights[start + 2 * idx])
+		if s < 0 || s >= WEIGHT_SYMBOLS {
+			return false
 		}
-	}
-	if rank_count[max_bits] < 2 || (rank_count[max_bits] & 1) != 0 {
-		return false
-	}
-	rank_idx: [HUF_MAX_BITS + 1]int
-	rank_idx[max_bits] = 0
-	for b := max_bits; b >= 1; b -= 1 {
-		rank_idx[b - 1] = rank_idx[b] + rank_count[b] * (1 << uint(max_bits - b))
-	}
-	if rank_idx[0] != 1 << uint(max_bits) {
-		return false
-	}
-	for sym in 0..<256 {
-		b := int(lengths[sym])
-		if b == 0 {
-			continue
+		target := int(states[idx + 1])
+		prev := enc[s * size + target]
+		if prev == 0xffff {
+			return false
 		}
-		codes[sym] = u32(rank_idx[b] >> uint(max_bits - b))
-		rank_idx[b] += 1 << uint(max_bits - b)
+		states[idx] = prev
 	}
 	return true
 }
 
 @(require_results)
-huf_write_tree :: proc(
-	subset: []u8,
-	lengths: []u8,
-	max_symbol: int,
-	max_bits: int,
-) -> (int, bool) {
-	num_weights := max_symbol
-	tree_bytes := 1 + (num_weights + 1) / 2
-	if tree_bytes > len(subset) {
-		return 0, false
-	}
-	subset[0] = u8(127 + num_weights)
-	for i in 1..<tree_bytes {
-		subset[i] = 0
-	}
-	for i in 0..<num_weights {
-		w: u8 = 0
-		b := int(lengths[i])
-		if b > 0 {
-			w = u8(max_bits + 1 - b)
-		}
-		if (i & 1) == 0 {
-			subset[1 + i / 2] |= w << 4
-		} else {
-			subset[1 + i / 2] |= w
-		}
-	}
-	return tree_bytes, true
-}
-
-@(require_results)
-huf_encode_stream :: proc(
-	lits: []u8,
-	codes: []u32,
-	lengths: []u8,
+encode_weight_stream :: proc(
 	dst: []u8,
+	weights: []u8,
+	table: ^FSE_Table,
+	enc: []u16,
 ) -> (int, bool) {
-	if len(lits) == 0 || len(dst) == 0 {
+	n := len(weights)
+	if n < 2 {
 		return 0, false
+	}
+	acc_log := int(table.accuracy_log)
+	ma := (n + 1) / 2
+	mb := n / 2
+	a_states: [130]u16
+	b_states: [130]u16
+	dummy_a := (n & 1) == 0
+	if !build_weight_chain(weights, 0, ma, dummy_a, table, enc, a_states[:ma]) ||
+		!build_weight_chain(weights, 1, mb, !dummy_a, table, enc, b_states[:mb]) {
+		return 0, false
+	}
+	chunks: [520]FSE_Chunk
+	chunk_n := 0
+	chunks[chunk_n] = FSE_Chunk{value = u32(a_states[0]), nbits = u8(acc_log)}
+	chunk_n += 1
+	chunks[chunk_n] = FSE_Chunk{value = u32(b_states[0]), nbits = u8(acc_log)}
+	chunk_n += 1
+	for k in 0..<ma {
+		if k + 1 < ma {
+			st := a_states[k]
+			ent := table.entries[st]
+			val := int(a_states[k + 1]) - int(ent.baseline)
+			if val < 0 || ent.nb_bits >= 32 {
+				return 0, false
+			}
+			chunks[chunk_n] = FSE_Chunk{value = u32(val), nbits = ent.nb_bits}
+			chunk_n += 1
+		}
+		if k + 1 < mb {
+			st := b_states[k]
+			ent := table.entries[st]
+			val := int(b_states[k + 1]) - int(ent.baseline)
+			if val < 0 || ent.nb_bits >= 32 {
+				return 0, false
+			}
+			chunks[chunk_n] = FSE_Chunk{value = u32(val), nbits = ent.nb_bits}
+			chunk_n += 1
+		}
 	}
 	w := bw_init(dst)
-	i := len(lits)
-	for i > 0 {
-		i -= 1
-		sym := lits[i]
-		nb := int(lengths[sym])
-		if nb <= 0 {
-			return 0, false
-		}
-		bw_put(&w, u64(codes[sym]), nb)
+	for i := chunk_n - 1; i >= 0; i -= 1 {
+		bw_put(&w, u64(chunks[i].value), int(chunks[i].nbits))
 		if !w.ok {
 			return 0, false
 		}
@@ -525,177 +590,44 @@ huf_encode_stream :: proc(
 }
 
 @(require_results)
-huf_emit_single :: proc(
-	dst: []u8,
+write_weight_fse_section :: proc(
 	subset: []u8,
-	tree_bytes: int,
-	lits: []u8,
-	codes: []u32,
-	lengths: []u8,
-	raw_size: int,
+	weights: []u8,
 ) -> (int, bool) {
-	stream_len, sok := huf_encode_stream(lits, codes, lengths, subset[tree_bytes:])
+	if len(weights) < 2 || len(subset) < 2 {
+		return 0, false
+	}
+	norm, max_symbol, nok := build_weight_distribution(weights)
+	if !nok {
+		return 0, false
+	}
+	table: FSE_Table
+	if fse_build_table(&table, norm[:max_symbol + 1], WEIGHT_ACCURACY_LOG) != .None {
+		return 0, false
+	}
+	enc: [WEIGHT_SYMBOLS * WEIGHT_TABLE_SIZE]u16
+	if !fse_build_weight_encode_table(&table, enc[:]) {
+		return 0, false
+	}
+	desc: [32]u8
+	desc_len, dok := fse_write_ncount(desc[:], norm[:max_symbol + 1], max_symbol, WEIGHT_ACCURACY_LOG)
+	if !dok || desc_len <= 0 || 1 + desc_len >= len(subset) {
+		return 0, false
+	}
+	copy(subset[1:1 + desc_len], desc[:desc_len])
+	stream_len, sok := encode_weight_stream(
+		subset[1 + desc_len:],
+		weights,
+		&table,
+		enc[:],
+	)
 	if !sok {
 		return 0, false
 	}
-	comp := tree_bytes + stream_len
-	if comp > 1023 {
+	section_len := desc_len + stream_len
+	if section_len >= 128 || 1 + section_len > len(subset) {
 		return 0, false
 	}
-	total := 3 + comp
-	if total >= raw_size {
-		return 0, false
-	}
-	for i in 0..<comp {
-		dst[3 + i] = dst[5 + i]
-	}
-	hval := u64(comp) << 14 | u64(len(lits)) << 4 | u64(2)
-	dst[0] = u8(hval)
-	dst[1] = u8(hval >> 8)
-	dst[2] = u8(hval >> 16)
-	return total, true
-}
-
-@(require_results)
-huf_emit_four :: proc(
-	dst: []u8,
-	subset: []u8,
-	tree_bytes: int,
-	lits: []u8,
-	codes: []u32,
-	lengths: []u8,
-	raw_size: int,
-) -> (int, bool) {
-	n := len(lits)
-	seg := (n + 3) / 4
-	if seg * 3 >= n || tree_bytes + 6 >= len(subset) {
-		return 0, false
-	}
-	sizes: [4]int
-	pos := tree_bytes + 6
-	for s in 0..<4 {
-		start := s * seg
-		length := seg
-		if s == 3 {
-			length = n - seg * 3
-		}
-		if start + length > n || pos >= len(subset) {
-			return 0, false
-		}
-		stream_len, sok := huf_encode_stream(
-			lits[start:start + length],
-			codes,
-			lengths,
-			subset[pos:],
-		)
-		if !sok || stream_len > 0xffff {
-			return 0, false
-		}
-		sizes[s] = stream_len
-		pos += stream_len
-	}
-	comp := pos
-	if comp > 0x3ffff {
-		return 0, false
-	}
-	for s in 0..<3 {
-		subset[tree_bytes + s * 2] = u8(sizes[s])
-		subset[tree_bytes + s * 2 + 1] = u8(sizes[s] >> 8)
-	}
-	sf: u8 = 2
-	hdr_len := 4
-	if n > 0x3fff || comp > 0x3fff {
-		sf = 3
-		hdr_len = 5
-	}
-	total := hdr_len + comp
-	if total >= raw_size {
-		return 0, false
-	}
-	for i in 0..<comp {
-		dst[hdr_len + i] = dst[5 + i]
-	}
-	hval: u64
-	if sf == 2 {
-		hval = u64(comp) << 18 | u64(n) << 4 | u64(sf) << 2 | u64(2)
-	} else {
-		hval = u64(comp) << 22 | u64(n) << 4 | u64(sf) << 2 | u64(2)
-	}
-	for i in 0..<hdr_len {
-		dst[i] = u8(hval >> uint(i * 8))
-	}
-	return total, true
-}
-
-@(require_results)
-encode_huffman_section :: proc(
-	lits: []u8,
-	freq: []u32,
-	max_symbol: int,
-	dst: []u8,
-	raw_size: int,
-) -> (int, bool) {
-	n := len(lits)
-	if n < 8 || max_symbol < 1 || max_symbol > 128 || raw_size <= 5 {
-		return 0, false
-	}
-	lengths: [256]u8
-	max_bits, ok := huf_build_lengths(freq, max_symbol, HUF_MAX_BITS, lengths[:])
-	if !ok || max_bits < 1 || max_bits > HUF_MAX_BITS {
-		return 0, false
-	}
-	codes: [256]u32
-	if !huf_build_codes(lengths[:], max_bits, codes[:]) {
-		return 0, false
-	}
-	subset := dst[5:raw_size]
-	tree_bytes, tok := huf_write_tree(subset, lengths[:], max_symbol, max_bits)
-	if !tok {
-		return 0, false
-	}
-	if n <= 1023 {
-		return huf_emit_single(dst, subset, tree_bytes, lits, codes[:], lengths[:], raw_size)
-	}
-	return huf_emit_four(dst, subset, tree_bytes, lits, codes[:], lengths[:], raw_size)
-}
-
-@(require_results)
-encode_literals :: proc(e: ^Encoder, dst: []u8) -> (int, bool) {
-	lits := e.literals[:e.literals_len]
-	n := len(lits)
-	if n == 0 {
-		dst[0] = 0
-		return 1, true
-	}
-	same := true
-	first := lits[0]
-	for i in 1..<n {
-		if lits[i] != first {
-			same = false
-			break
-		}
-	}
-	if same && n >= 2 {
-		hdr_len := write_raw_literal_header(dst, n, 1)
-		dst[hdr_len] = first
-		return hdr_len + 1, true
-	}
-	raw_size := raw_literal_header_len(n) + n
-	freq: [256]u32
-	max_sym := 0
-	for b in lits {
-		freq[b] += 1
-		if int(b) > max_sym {
-			max_sym = int(b)
-		}
-	}
-	if max_sym <= 128 {
-		huf_size, hok := encode_huffman_section(lits, freq[:], max_sym, dst, raw_size)
-		if hok {
-			return huf_size, true
-		}
-	}
-	hdr_len := write_raw_literal_header(dst, n, 0)
-	copy(dst[hdr_len:hdr_len + n], lits)
-	return hdr_len + n, true
+	subset[0] = u8(section_len)
+	return 1 + section_len, true
 }

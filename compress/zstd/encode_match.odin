@@ -3,7 +3,7 @@ package zstd
 import "base:intrinsics"
 
 @(require_results)
-load_u32_buf :: #force_inline proc(buf: []u8, idx: int) -> u32 {
+load_u32_buf :: #force_inline proc(buf: []u8, idx: int) -> u32 #no_bounds_check {
 	// Callers guarantee 0 <= idx and idx + 4 <= len(buf); the unaligned load
 	// reads exactly those four in-bounds bytes.
 	when ODIN_ENDIAN == .Little {
@@ -13,7 +13,7 @@ load_u32_buf :: #force_inline proc(buf: []u8, idx: int) -> u32 {
 }
 
 @(require_results)
-load_u64_buf :: #force_inline proc(buf: []u8, idx: int) -> u64 {
+load_u64_buf :: #force_inline proc(buf: []u8, idx: int) -> u64 #no_bounds_check {
 	// Callers guarantee 0 <= idx and idx + 8 <= len(buf); the unaligned load
 	// reads exactly those eight in-bounds bytes.
 	when ODIN_ENDIAN == .Little {
@@ -112,9 +112,9 @@ match_level_shift :: proc(level: int) -> uint {
 	case 2:
 		return 7
 	case 3:
-		return 8
+		return 6
 	case 4:
-		return 10
+		return 6
 	}
 	return 8
 }
@@ -124,6 +124,7 @@ try_hash_match :: #force_inline proc(
 	buf_base: u64,
 	abs_ip: u64,
 	ip, end_idx: int,
+	ip_u32: u32,
 	cand_abs: u64,
 	window_u: u64,
 	best_len: int,
@@ -137,7 +138,7 @@ try_hash_match :: #force_inline proc(
 		return best_len, best_off
 	}
 	cand_idx := int(cand_abs - buf_base)
-	if load_u32_buf(buf, cand_idx) != load_u32_buf(buf, ip) {
+	if load_u32_buf(buf, cand_idx) != ip_u32 {
 		return best_len, best_off
 	}
 	mlen := 4 + extend_match(buf, ip + 4, cand_idx + 4, end_idx)
@@ -148,7 +149,7 @@ try_hash_match :: #force_inline proc(
 }
 
 @(require_results)
-find_best_match :: proc(
+find_best_match :: #force_inline proc(
 	e: ^Encoder,
 	buf: []u8,
 	buf_base: u64,
@@ -161,6 +162,7 @@ find_best_match :: proc(
 	window_u := u64(e.window_size)
 	best_len := 0
 	best_off := u32(0)
+	ip_u32 := load_u32_buf(buf, ip)
 	for r in 0..<3 {
 		off := e.rep[r]
 		if off == 0 || u64(off) > window_u || u64(off) > abs_ip {
@@ -171,7 +173,7 @@ find_best_match :: proc(
 			continue
 		}
 		cand_idx := int(cand_abs - buf_base)
-		if load_u32_buf(buf, cand_idx) != load_u32_buf(buf, ip) {
+		if load_u32_buf(buf, cand_idx) != ip_u32 {
 			continue
 		}
 		mlen := 4 + extend_match(buf, ip + 4, cand_idx + 4, end_idx)
@@ -181,11 +183,11 @@ find_best_match :: proc(
 		}
 	}
 	best_len, best_off = try_hash_match(
-		buf, buf_base, abs_ip, ip, end_idx, cand8_abs, window_u, best_len, best_off,
+		buf, buf_base, abs_ip, ip, end_idx, ip_u32, cand8_abs, window_u, best_len, best_off,
 	)
 	if cand4_abs != cand8_abs {
 		best_len, best_off = try_hash_match(
-			buf, buf_base, abs_ip, ip, end_idx, cand4_abs, window_u, best_len, best_off,
+			buf, buf_base, abs_ip, ip, end_idx, ip_u32, cand4_abs, window_u, best_len, best_off,
 		)
 	}
 	return best_len, best_off
@@ -229,6 +231,27 @@ match_block :: proc(
 		best_len, best_off := find_best_match(
 			e, buf, buf_base, ip, abs_ip, end_idx, cand4_abs, cand8_abs,
 		)
+		if e.level >= 4 && best_len >= 4 && best_len <= 8 && ip + 5 <= end_idx {
+			nh4 := hash4_at(buf, ip + 1)
+			next_c4 := u64(0)
+			if e.hash4[nh4] != 0 {
+				next_c4 = e.hash4[nh4] - 1
+			}
+			next_c8 := u64(0)
+			if e.dfast && ip + 9 <= end_idx {
+				nh8 := hash8_at(buf, ip + 1)
+				if e.hash8[nh8] != 0 {
+					next_c8 = e.hash8[nh8] - 1
+				}
+			}
+			nlen, _ := find_best_match(
+				e, buf, buf_base, ip + 1, abs_ip + 1, end_idx, next_c4, next_c8,
+			)
+			if nlen > best_len + 1 {
+				ip += 1
+				continue
+			}
+		}
 		if best_len >= 4 {
 			lit_len := ip - anchor
 			if lit_len > 0 {
@@ -311,11 +334,13 @@ encode_block :: proc(
 	e.literals_len = 0
 	e.seqs_len = 0
 	saved_rep := e.rep
+	saved_huf := e.huf_prev
 	match_block(e, buf, buf_base, block_start, block_end)
 
 	lit_written, lit_ok := encode_literals(e, e.out_buf[3:])
 	if !lit_ok || lit_written >= n {
 		e.rep = saved_rep
+		e.huf_prev = saved_huf
 		return emit_raw_block(e.out_buf, raw, is_last), .None
 	}
 	seq_written, seq_ok := encode_sequences(
@@ -326,6 +351,7 @@ encode_block :: proc(
 	)
 	if !seq_ok || lit_written + seq_written >= n {
 		e.rep = saved_rep
+		e.huf_prev = saved_huf
 		return emit_raw_block(e.out_buf, raw, is_last), .None
 	}
 	body := lit_written + seq_written

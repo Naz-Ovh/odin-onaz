@@ -539,3 +539,108 @@ test_encoder_zero_init_and_config :: proc(t: ^testing.T) {
 		expect_bytes(t, cli_out, wide, "window_log cli")
 	}
 }
+
+make_full_alphabet_input :: proc(size: int, seed: u32) -> []u8 {
+	data := make([]u8, size, context.allocator)
+	hot := [8]u8{0xFF, 0xFE, 0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0}
+	rng := seed * 2654435761 + 17
+	for i in 0..<size {
+		if i < 256 {
+			data[i] = u8(i)
+			continue
+		}
+		rng = rng * 1664525 + 1013904223
+		pick := (rng >> 24) & 0xff
+		if pick < 40 {
+			data[i] = u8(rng >> 8)
+		} else {
+			data[i] = hot[(rng >> 16) & 7]
+		}
+	}
+	return data
+}
+
+@(test)
+test_encoder_full_alphabet_huffman :: proc(t: ^testing.T) {
+	sizes := [2]int{6000, 300 * 1024}
+	for size in sizes {
+		data := make_full_alphabet_input(size, u32(size))
+		defer delete(data)
+		for level in 1..=4 {
+			comp, cerr := compress(data, level, true, context.allocator)
+			if cerr != .None {
+				testing.expectf(t, false, "full alphabet level %d compress: %v", level, cerr)
+				continue
+			}
+			if len(comp) >= len(data) {
+				testing.expectf(
+					t,
+					false,
+					"full alphabet level %d did not compress: %d >= %d",
+					level,
+					len(comp),
+					len(data),
+				)
+			}
+			out, derr := decompress(comp, context.allocator)
+			if derr != .None {
+				testing.expectf(t, false, "full alphabet level %d odin decode: %v", level, derr)
+				delete(comp)
+				continue
+			}
+			expect_bytes(t, out, data, "full alphabet odin")
+			delete(out)
+			cli_out, ok := zstd_decompress_cli(comp)
+			delete(comp)
+			if !ok {
+				testing.expectf(t, false, "full alphabet level %d zstd cli decode failed", level)
+				continue
+			}
+			expect_bytes(t, cli_out, data, "full alphabet cli")
+			delete(cli_out)
+		}
+	}
+}
+
+@(test)
+test_encoder_repeat_huffman_tree :: proc(t: ^testing.T) {
+	src := make_full_alphabet_input(4096, 77)
+	defer delete(src)
+	e: Encoder
+	if ierr := encoder_init(&e, Encoder_Config{level = 3}, context.allocator); ierr != .None {
+		testing.expectf(t, false, "repeat tree init: %v", ierr)
+		return
+	}
+	defer encoder_destroy(&e)
+	dst1 := make([]u8, 8192, context.allocator)
+	defer delete(dst1)
+	dst2 := make([]u8, 8192, context.allocator)
+	defer delete(dst2)
+	copy(e.literals[:len(src)], src)
+	e.literals_len = len(src)
+	n1, ok1 := encode_literals(&e, dst1)
+	if !ok1 || n1 <= 0 {
+		testing.expect(t, false, "first literal encoding failed")
+		return
+	}
+	if (dst1[0] & 3) != 2 {
+		testing.expectf(t, false, "first literal type %d, want new Huffman tree", dst1[0] & 3)
+	}
+	// Same histogram in a different order must reuse the previous Huffman tree.
+	// Rotate the source by one position to keep the exact histogram.
+	first := src[0]
+	copy(e.literals[:len(src) - 1], src[1:])
+	e.literals[len(src) - 1] = first
+	e.literals_len = len(src)
+	n2, ok2 := encode_literals(&e, dst2)
+	if !ok2 || n2 <= 0 {
+		testing.expect(t, false, "second literal encoding failed")
+		return
+	}
+	if (dst2[0] & 3) != 3 {
+		testing.expectf(t, false, "second literal type %d, want treeless reuse", dst2[0] & 3)
+	}
+	if n2 >= n1 {
+		testing.expectf(t, false, "repeat tree size %d not smaller than %d", n2, n1)
+	}
+}

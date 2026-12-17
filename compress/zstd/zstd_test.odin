@@ -745,3 +745,56 @@ test_fuzz_malformed_inputs :: proc(t: ^testing.T) {
 		delete(mut)
 	}
 }
+
+find_fuzz_corpus_dir :: proc() -> (string, bool) {
+	for cand in ([2]string{"compress/zstd/testdata/fuzz", "testdata/fuzz"}) {
+		fi, err := os.stat(cand, context.allocator)
+		if err == nil {
+			ok := fi.type == .Directory
+			os.file_info_delete(fi, context.allocator)
+			if ok { return cand, true }
+		}
+	}
+	return "", false
+}
+
+@(test)
+test_fuzz_corpus_regression :: proc(t: ^testing.T) {
+	dir, found := find_fuzz_corpus_dir()
+	if !found { testing.expect(t, false, "fuzz corpus directory not found"); return }
+	infos, derr := os.read_all_directory_by_path(dir, context.allocator)
+	if derr != nil { testing.expectf(t, false, "read fuzz dir: %v", derr); return }
+	defer os.file_info_slice_delete(infos, context.allocator)
+	seen := 0
+	d: Decoder
+	decoder_init(&d, Decoder_Config{max_window_size = 256 * 1024}, context.allocator)
+	defer decoder_destroy(&d)
+	small := make([]u8, 4096, context.allocator); defer delete(small)
+	sbuf := make([]u8, 1024, context.allocator); defer delete(sbuf)
+	for fi in infos {
+		if fi.type != .Regular { continue }
+		path := fmt.aprintf("%s/%s", dir, fi.name)
+		data, rerr := os.read_entire_file(path, context.allocator)
+		delete(path)
+		if rerr != nil { testing.expectf(t, false, "read seed %s: %v", fi.name, rerr); continue }
+		seen += 1
+		_, _, _ = frame_content_size(data)
+		if out, oerr := decompress(data, context.allocator); oerr == .None && out != nil { delete(out, context.allocator) }
+		decoder_reset(&d)
+		_, _ = decompress_into(&d, small, data)
+		decoder_reset(&d)
+		in_pos := 0
+		for _ in 0..<20000 {
+			src: []u8
+			if in_pos < len(data) {
+				src = data[in_pos:in_pos + min(7, len(data) - in_pos)]
+			}
+			rd, wr, finished, serr := decompress_stream(&d, sbuf, src)
+			if serr != .None { break }
+			in_pos += rd
+			if finished || (rd == 0 && wr == 0 && in_pos >= len(data)) { break }
+		}
+		delete(data)
+	}
+	testing.expectf(t, seen >= 15 && seen <= 30, "unexpected fuzz corpus count %d", seen)
+}

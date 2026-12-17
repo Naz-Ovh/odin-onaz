@@ -129,8 +129,9 @@ helper built only on the public low-tier API.
 | `stream.odin` | Incremental input/output state machine and reusable stage/window buffers. |
 | `encode.odin` | Encoder types/config, frame header, checksum, low/high APIs, streaming and bound calculation. |
 | `encode_match.odin` | Fast single-hash and dfast dual-hash match finders, repeat-offset tracking and block emission (RLE/Raw/Compressed). |
-| `encode_entropy.odin` | Backward bit writer, predefined-FSE sequence encoding, Huffman literal coding and Raw/RLE literal fallback. |
-| `encode_test.odin` | Encoder unit tests, live `zstd` CLI round trips, streaming/error tests and zero-allocation reuse checks. |
+| `encode_entropy.odin` | Backward bit writer, predefined-FSE sequence encoding, FSE-compressed Huffman weight encoding and Raw/RLE literal header helpers. |
+| `encode_huf.odin` | Huffman length/code construction, direct and FSE weight trees, treeless repeat-tree reuse and 1/4-stream literal emission. |
+| `encode_test.odin` | Encoder unit tests, live `zstd` CLI round trips, full-alphabet/repeat-tree tests, streaming/error tests and zero-allocation reuse checks. |
 
 Implementation notes:
 
@@ -158,15 +159,20 @@ Implementation notes:
 - Levels 1-2 use the single 4-byte hash `fast` matcher; levels 3-4 use the dual
   4/8-byte hash `dfast` matcher. Both check the three repeat offsets first and
   track repeat offsets `1, 4, 8` accurately including the `literal_length == 0`
-  shift rule. Level 4 differs from level 3 only in its miss skip step, so
-  match-dense inputs can produce identical output at both levels.
+  shift rule. Level 1 and levels 3-4 use the tuned skip shift 6 (level 2 uses 7).
+  Level 4 adds a one-position lazy check for short matches (length 4..8), which
+  improves ratio slightly at a small speed cost; match-dense inputs can still
+  produce identical output at levels 3 and 4.
 - Blocks with all identical bytes become RLE blocks. Compressed blocks are
   used only when they beat the raw block size; otherwise the encoder emits a
   Raw block and restores the repeat-offset state so later blocks stay in sync.
-  Literal sections use Raw, RLE or Huffman; Huffman tree descriptions use
-  direct weights, which covers literal byte values `0..128`. Sections whose
-  largest byte is above 128 fall back to Raw/RLE literals. Sequence encoding
-  uses the predefined LL/OF/ML FSE tables.
+  Literal sections use Raw, RLE or Huffman over the full `0..255` byte
+  alphabet. Huffman tree descriptions use direct 4-bit weights up to symbol
+  128 and FSE-compressed weights (accuracy log 6) above that, per RFC 8878
+  section 4.2.1.2. A block may reuse the previous Huffman tree (literals block
+  type 3) when that is no larger than sending a new tree, and the previous
+  tree persists across blocks within a frame. Sequence encoding uses the
+  predefined LL/OF/ML FSE tables.
 - Once `encoder_init` returns, `compress_into` and streaming calls allocate
   nothing; all hash tables, history, literal/sequence scratch and emit buffers
   are owned by `Encoder` and reused across calls. The high-tier `compress`
@@ -187,9 +193,9 @@ Implementation notes:
   destination is too short. `decompress_stream` instead buffers a decoded
   block in its stage buffer and reports partial writes, so small chunks do
   not fail the stream.
-- Encoder Huffman tree descriptions are direct-weight only (max symbol 128).
-  Dictionary encoding and FSE-compressed Huffman weights are not implemented;
-  the decoder accepts them.
+- Dictionary encoding is not implemented (the decoder accepts formatted and
+  raw dictionaries). FSE-compressed Huffman weights and treeless repeat
+  Huffman trees are emitted and covered by CLI interop tests.
 - Encoder window_log is clamped to 17..23 (128 KiB..8 MiB) because emitted
   blocks are fixed at up to 128 KiB.
 
@@ -197,33 +203,40 @@ Implementation notes:
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests | pass 2026-12-17 | not run | not run | `odin test compress/zstd` with vet flags and `ODIN_TEST_FAIL_ON_BAD_MEMORY=true` (12 tests; decoder unit/fuzz/dict/stream + encoder input matrix, checksum, streaming chunks, partial writes, config clamping, zero-init and zero-allocation reuse) |
-| Interop: zstd CLI 1.5.7 | pass 2026-12-17 | not run | not run | Decoder: `/usr/bin/zstd` levels 1/3/9/19, checksum and `--no-check`, multi-frame, skippable, raw/RLE, repetitive, incompressible, >256 KiB, streaming chunks 1/7/64/4096, formatted and raw dictionaries. Encoder: Odin levels 1..4, checksum on/off, empty/1-byte/RLE/text/JSON/code/binary/ASCII/≥512 KiB/>1 MiB, streaming chunks 1/7/64/4096, both directions verified with `zstd -d`; also a 297-case varied/random/streaming probe and 4 MiB corpus round-trip |
-| Fuzz: decoder inputs | pass 2026-12-17 | n/a | n/a | deterministic malformed mutations, random garbage, truncations; 240 iterations per test run, no crashes or leaks |
-| check-cross | pass 2026-12-17 | pass | pass | `odin check` with vet flags; cross-checks build `windows_amd64` and `darwin_arm64` |
-| Benchmark vs zstd CLI | measured 2026-12-17 | not run | not run | 4 MiB varied corpus, Intel i3-10100, Odin dev-2026-12-nightly, zstd 1.5.7; decoder ≥500 MB/s; see Benchmarks |
+| Unit tests | pass 2026-12-17 | not run | not run | `odin test compress/zstd` with vet flags and `ODIN_TEST_FAIL_ON_BAD_MEMORY=true` (15 tests; decoder unit/fuzz/dict/stream/corpus + encoder input matrix, full 0..255 Huffman interop, repeat-tree reuse, checksum, streaming chunks, partial writes, config clamping, zero-init and zero-allocation reuse) |
+| Interop: zstd CLI 1.5.7 | pass 2026-12-17 | not run | not run | Decoder: `/usr/bin/zstd` levels 1/3/9/19, checksum and `--no-check`, multi-frame, skippable, raw/RLE, repetitive, incompressible, >256 KiB, streaming chunks 1/7/64/4096, formatted and raw dictionaries, full-alphabet FSE-weight frames. Encoder: Odin levels 1..4, checksum on/off, empty/1-byte/RLE/text/JSON/code/binary/ASCII/full 0..255 alphabet/repeat-tree/multi-block/≥512 KiB/>1 MiB, streaming chunks 1/7/64/4096, both directions verified with `zstd -d` |
+| Fuzz: decoder inputs | pass 2026-12-17 | n/a | n/a | 120,000 deterministic mutated/truncated/crafted frames during campaign plus 27-file regression corpus in `testdata/fuzz` (6.2 KiB total, every file <= 4 KiB) loaded by `test_fuzz_corpus_regression`; zero crashes, hangs or leaks |
+| check-cross | pass 2026-12-17 | pass | pass | `odin check` with vet flags on `compress/zstd` and `tools/bench_zstd` for `windows_amd64` and `darwin_arm64` |
+| Benchmark vs zstd CLI | measured 2026-12-17 | not run | not run | 4 MiB varied synthetic corpus, Intel i3-10100, Odin dev-2026-12-nightly, zstd 1.5.7; see Benchmarks |
 
 ## Benchmarks
 
 Measured 2026-12-17 on Linux, Intel Core i3-10100 @ 3.60 GHz, Odin
-`dev-2026-12-nightly` with `-o:speed`, and zstd CLI 1.5.7. The corpus is a
-deterministic 4 MiB mixed input (1 MiB each of synthetic text, JSON records,
-source-code records and mixed runs/binary), compressed with checksum enabled at
-levels 1, 3 and 4. Odin numbers are medians of 5x10 in-memory low-tier calls
-(reused `Encoder`/`Decoder`); zstd CLI numbers are medians of 7 runs including
-process startup and file read, with stdout sent to `/dev/null` (`-T1`).
-Numbers vary with host load.
+`dev-2026-12-nightly` with `-o:speed`, and zstd CLI 1.5.7. Run
+`odin run tools/bench_zstd -collection:onaz=. -o:speed` to reproduce the
+comparison table: a deterministic 4 MiB mixed corpus (1 MiB each of synthetic
+text, JSON records, source-code records and mixed binary) with checksum
+enabled at levels 1, 3 and 4. Odin numbers are medians of 20 in-memory
+low-tier calls after one warm-up (reused `Encoder`/`Decoder`); CPU time is
+process/child CPU from `CLOCK_PROCESS_CPUTIME_ID`/`getrusage`; MB/s is
+wall-clock throughput. Peak RSS is VmHWM of the Odin benchmark process
+(corpus, output buffers and codec state) and GNU `time %M` for the zstd CLI
+process (process startup and file I/O included). Numbers vary with host load.
 
-| Level | Odin ratio | zstd ratio | Odin encode | zstd encode | Odin decode | zstd decode |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 0.1545 | 0.1064 | 331 MB/s | 379 MB/s | 833 MB/s | 845 MB/s |
-| 3 | 0.1422 | 0.1055 | 297 MB/s | 292 MB/s | 884 MB/s | 817 MB/s |
-| 4 | 0.1422 | 0.1055 | 317 MB/s | 272 MB/s | 916 MB/s | 813 MB/s |
+| Level | Tool | Encode CPU ms | Encode MB/s | Decode CPU ms | Decode MB/s | Ratio | Peak RSS MB |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | onaz | 246.23 | 340.5 | 103.57 | 810.0 | 0.2485 | 11.7 |
+| 1 | zstd CLI | 11.15 | 444.7 | 3.93 | 1132.9 | 0.2218 | 9.6 |
+| 3 | onaz | 286.09 | 293.2 | 96.64 | 868.0 | 0.2424 | 14.6 |
+| 3 | zstd CLI | 14.05 | 317.0 | 4.42 | 976.5 | 0.2206 | 10.4 |
+| 4 | onaz | 288.79 | 290.4 | 101.87 | 823.4 | 0.2420 | 14.6 |
+| 4 | zstd CLI | 15.45 | 287.0 | 4.58 | 921.0 | 0.2206 | 11.9 |
 
-The decoder is faster than the previous in-memory synthetic 4 MiB text
-benchmark (~330 MB/s): the same corpus now decodes at ~590-615 MB/s
-(`zstd -d` ratio 0.144). On the varied corpus above, decode throughput is
-above 800 MB/s at all three levels, exceeding the zstd CLI wall-clock number
-even before accounting for CLI process overhead. The encoder emits ~10-45%
-larger frames than zstd CLI at these levels (a known trade-off of the simple
-fast/dfast match finders and direct-weight Huffman tree limit).
+The full 0..255 Huffman coder with FSE-compressed weights and repeat-tree reuse
+narrows the compressed-size gap to ~9-12% above zstd CLI on this mixed corpus
+(the remaining gap is mainly the fixed predefined LL/OF/ML sequence tables and
+the simple hash-chain-free match finder). Decode stays above ~800 MB/s. Level
+1 encode is around 340 MB/s; levels 3-4 are ~290 MB/s on this host (run-to-run
+variance a few percent), near the ~300 MB/s target. Peak RSS is ~2-4 MiB above
+the zstd CLI process here; the Odin benchmark process holds the 4 MiB corpus
+and output buffers in memory, while the encoder state itself is about 2-2.6 MiB.
