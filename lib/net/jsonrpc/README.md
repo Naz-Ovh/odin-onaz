@@ -1,7 +1,9 @@
 # onaz:net/jsonrpc
 
 Chain-independent JSON-RPC 2.0 request building, response parsing, transport
-and subscription handling. Import `onaz:net/jsonrpc` with
+and subscription handling. Envelope parsing and request writing run on
+`onaz:encoding/njson` (zero-DOM `Cursor` scanning and SIMD string escaping).
+Import `onaz:net/jsonrpc` with
 `-collection:onaz=.`. `chain/evm/rpc` provides Ethereum-specific methods,
 value writers and decoders while preserving its original API.
 
@@ -60,8 +62,8 @@ responses belong to the allocator supplied to the operation.
 | File | Purpose |
 | --- | --- |
 | `client.odin` | Client, calls, response limit and batch ID validation |
-| `json_write.odin` | JSON request and batch writers |
-| `json_parse.odin`, `types.odin` | Envelope scanner, parsing and errors |
+| `json_write.odin` | JSON request and batch writers with SIMD string escaping |
+| `json_parse.odin`, `types.odin` | njson-backed envelope scanning, parsing and errors |
 | `transport.odin`, `ws_transport.odin` | HTTP, mock, custom and WebSocket transports |
 | `subscription.odin` | Notification parsing, bounded queue and subscription calls |
 | `*_test.odin` | Builders, envelopes, calls, batches, cap and subscriptions |

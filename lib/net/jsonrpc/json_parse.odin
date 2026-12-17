@@ -1,9 +1,9 @@
 package jsonrpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strconv"
 import "core:strings"
+import njson "onaz:encoding/njson"
 
 @(require_results)
 clone_string_alloc :: proc(s: string, allocator: runtime.Allocator) -> (string, Decode_Error) {
@@ -19,31 +19,42 @@ clone_string_alloc :: proc(s: string, allocator: runtime.Allocator) -> (string, 
 
 @(require_results)
 decode_json_string_value :: proc(raw_quoted: string, allocator: runtime.Allocator) -> (string, Decode_Error) {
-	v, jerr := json.parse_string(raw_quoted, json.DEFAULT_SPECIFICATION, true, allocator)
-	if jerr != nil {
+	c := njson.cursor_init_string(raw_quoted)
+	kind, kerr := njson.cursor_peek_kind(&c)
+	if kerr.code != .None {
 		return "", .Invalid_Json
 	}
-	s, ok := json_as_string_value(v)
-	if !ok {
-		json.destroy_value(v, allocator)
+	if kind != .String {
+		if !validate_whole_json(raw_quoted) {
+			return "", .Invalid_Json
+		}
 		return "", .Wrong_Type
 	}
-	// For a JSON string, destroy_value would free s; hand ownership over.
+	s, serr := njson.cursor_read_string_alloc(&c, allocator, true)
+	if serr.code != .None {
+		if serr.code == .No_Mem {
+			return "", .Allocation_Failed
+		}
+		return "", .Invalid_Json
+	}
+	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
+		delete(s, allocator)
+		return "", .Invalid_Json
+	}
 	return s, .None
 }
 
+// json_as_string_value extracts the string payload from any JSON string union.
 @(require_results)
-json_as_string_value :: proc(v: json.Value) -> (string, bool) {
-	switch val in v {
-	case json.String:
-		return string(val), true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return "", false
+json_as_string_value :: proc(v: $T) -> (string, bool) {
+	#partial switch val in v {
+	case string:
+		return val, true
 	}
 	return "", false
 }
 
-// --- Minimal strict JSON scanner for raw envelope extraction ---
+// --- On-demand raw envelope scanner backed by onaz:encoding/njson ---
 
 Json_Span :: struct {
 	start: int,
@@ -51,97 +62,40 @@ Json_Span :: struct {
 }
 
 skip_ws :: proc(s: string, i: int) -> int {
-	j := i
-	for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
-		j += 1
-	}
-	return j
+	c := njson.cursor_init_string(s)
+	c.pos = i
+	njson.cursor_skip_ws(&c)
+	return c.pos
 }
 
 @(require_results)
 scan_string :: proc(s: string, start: int) -> (int, bool) {
-	if start >= len(s) || s[start] != '"' {
+	if start < 0 || start >= len(s) || s[start] != '"' {
 		return 0, false
 	}
-	i := start + 1
-	for i < len(s) {
-		c := s[i]
-		if c == '"' {
-			return i + 1, true
-		}
-		if c < 0x20 {
-			return 0, false
-		}
-		if c == '\\' {
-			i += 1
-			if i >= len(s) {
-				return 0, false
-			}
-			switch s[i] {
-			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
-				i += 1
-			case 'u':
-				if i + 4 >= len(s) {
-					return 0, false
-				}
-				for k in 1 ..= 4 {
-					hex_digit := s[i + k]
-					if !(hex_digit >= '0' && hex_digit <= '9') && !(hex_digit >= 'a' && hex_digit <= 'f') && !(hex_digit >= 'A' && hex_digit <= 'F') {
-						return 0, false
-					}
-				}
-				i += 5
-			case:
-				return 0, false
-			}
-		} else {
-			i += 1
-		}
+	c := njson.cursor_init_string(s)
+	c.pos = start
+	if err := njson.cursor_skip(&c); err.code != .None {
+		return 0, false
 	}
-	return 0, false
+	return c.pos, true
 }
 
 @(require_results)
 scan_number :: proc(s: string, start: int) -> (int, bool) {
-	i := start
-	if i < len(s) && s[i] == '-' {
-		i += 1
-	}
-	if i >= len(s) {
+	if start < 0 || start >= len(s) {
 		return 0, false
 	}
-	if s[i] == '0' {
-		i += 1
-	} else if s[i] >= '1' && s[i] <= '9' {
-		i += 1
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i += 1
-		}
-	} else {
+	ch := s[start]
+	if ch != '-' && (ch < '0' || ch > '9') {
 		return 0, false
 	}
-	if i < len(s) && s[i] == '.' {
-		i += 1
-		if i >= len(s) || s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i += 1
-		}
+	c := njson.cursor_init_string(s)
+	c.pos = start
+	if err := njson.cursor_skip(&c); err.code != .None {
+		return 0, false
 	}
-	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
-		i += 1
-		if i < len(s) && (s[i] == '+' || s[i] == '-') {
-			i += 1
-		}
-		if i >= len(s) || s[i] < '0' || s[i] > '9' {
-			return 0, false
-		}
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i += 1
-		}
-	}
-	return i, true
+	return c.pos, true
 }
 
 @(require_results)
@@ -149,156 +103,53 @@ scan_value :: proc(s: string, start: int, depth: int) -> (int, bool) {
 	if depth > 64 {
 		return 0, false
 	}
-	i := skip_ws(s, start)
-	if i >= len(s) {
+	c := njson.cursor_init_string(s, u32(65 - depth))
+	c.pos = start
+	if err := njson.cursor_skip(&c); err.code != .None {
 		return 0, false
 	}
-	switch s[i] {
-	case '"':
-		return scan_string(s, i)
-	case '{':
-		i += 1
-		i = skip_ws(s, i)
-		if i < len(s) && s[i] == '}' {
-			return i + 1, true
-		}
-		for {
-			i = skip_ws(s, i)
-			key_end, kok := scan_string(s, i)
-			if !kok {
-				return 0, false
-			}
-			i = skip_ws(s, key_end)
-			if i >= len(s) || s[i] != ':' {
-				return 0, false
-			}
-			val_end, vok := scan_value(s, i + 1, depth + 1)
-			if !vok {
-				return 0, false
-			}
-			i = skip_ws(s, val_end)
-			if i >= len(s) {
-				return 0, false
-			}
-			if s[i] == ',' {
-				i += 1
-				continue
-			}
-			if s[i] == '}' {
-				return i + 1, true
-			}
-			return 0, false
-		}
-	case '[':
-		i += 1
-		i = skip_ws(s, i)
-		if i < len(s) && s[i] == ']' {
-			return i + 1, true
-		}
-		for {
-			val_end, vok := scan_value(s, i, depth + 1)
-			if !vok {
-				return 0, false
-			}
-			i = skip_ws(s, val_end)
-			if i >= len(s) {
-				return 0, false
-			}
-			if s[i] == ',' {
-				i += 1
-				i = skip_ws(s, i)
-				continue
-			}
-			if s[i] == ']' {
-				return i + 1, true
-			}
-			return 0, false
-		}
-	case 't':
-		if i + 4 <= len(s) && s[i:i + 4] == "true" {
-			return i + 4, true
-		}
-		return 0, false
-	case 'f':
-		if i + 5 <= len(s) && s[i:i + 5] == "false" {
-			return i + 5, true
-		}
-		return 0, false
-	case 'n':
-		if i + 4 <= len(s) && s[i:i + 4] == "null" {
-			return i + 4, true
-		}
-		return 0, false
-	case:
-		return scan_number(s, i)
-	}
+	return c.pos, true
 }
 
-// find_field_span finds a top-level member of the object starting at
-// obj_start and returns its raw value span. Keys are matched literally
-// (the package only looks up fixed ASCII member names).
+// find_field_span finds the first top-level member of the object starting at
+// obj_start and returns its raw value span.
 @(require_results)
 find_field_span :: proc(data: string, obj_start: int, key: string) -> (Json_Span, bool) {
-	i := skip_ws(data, obj_start)
-	if i >= len(data) || data[i] != '{' {
+	c := njson.cursor_init_string(data)
+	c.pos = obj_start
+	if err := njson.cursor_enter_object(&c); err.code != .None {
 		return {}, false
 	}
-	i += 1
+	key_scratch: [dynamic]u8
+	key_scratch.allocator = context.allocator
+	defer delete(key_scratch)
+	first := true
 	for {
-		i = skip_ws(data, i)
-		if i >= len(data) {
+		k, has_more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+		if ferr.code != .None {
 			return {}, false
 		}
-		if data[i] == '}' {
+		if !has_more {
 			return {}, false
 		}
-		if data[i] != '"' {
+		njson.cursor_skip_ws(&c)
+		val_start := c.pos
+		if serr := njson.cursor_skip(&c); serr.code != .None {
 			return {}, false
 		}
-		key_end, kok := scan_string(data, i)
-		if !kok {
-			return {}, false
+		if k == key {
+			return Json_Span{start = val_start, end = c.pos}, true
 		}
-		key_raw := data[i + 1:key_end - 1]
-		matches := key_raw == key
-		i = skip_ws(data, key_end)
-		if i >= len(data) || data[i] != ':' {
-			return {}, false
-		}
-		val_start := skip_ws(data, i + 1)
-		val_end, vok := scan_value(data, val_start, 0)
-		if !vok {
-			return {}, false
-		}
-		if matches {
-			return Json_Span{start = val_start, end = val_end}, true
-		}
-		i = skip_ws(data, val_end)
-		if i >= len(data) {
-			return {}, false
-		}
-		if data[i] == ',' {
-			i += 1
-			continue
-		}
-		if data[i] == '}' {
-			return {}, false
-		}
-		return {}, false
 	}
 }
 
 @(require_results)
 validate_whole_json :: proc(data: string) -> bool {
-	start := skip_ws(data, 0)
-	if start >= len(data) {
+	c := njson.cursor_init_string(data)
+	if err := njson.cursor_skip(&c); err.code != .None {
 		return false
 	}
-	end, ok := scan_value(data, start, 0)
-	if !ok {
-		return false
-	}
-	return skip_ws(data, end) == len(data)
+	return njson.cursor_finish_trailing(&c).code == .None
 }
 
 @(require_results)
@@ -336,7 +187,51 @@ parse_error_object :: proc(data: string, span: Json_Span, allocator: runtime.All
 	if span.start >= span.end || data[span.start] != '{' {
 		return {}, .Invalid_Envelope
 	}
-	code_span, has_code := find_field_span(data, span.start, "code")
+	c := njson.cursor_init_string(data)
+	c.pos = span.start
+	if err := njson.cursor_enter_object(&c); err.code != .None {
+		return {}, .Invalid_Envelope
+	}
+	key_scratch: [dynamic]u8
+	key_scratch.allocator = allocator
+	defer delete(key_scratch)
+	first := true
+	code_span: Json_Span
+	msg_span: Json_Span
+	data_span: Json_Span
+	has_code, has_msg, has_data: bool
+	for {
+		k, has_more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+		if ferr.code != .None {
+			return {}, .Invalid_Envelope
+		}
+		if !has_more {
+			break
+		}
+		njson.cursor_skip_ws(&c)
+		val_start := c.pos
+		if serr := njson.cursor_skip(&c); serr.code != .None {
+			return {}, .Invalid_Envelope
+		}
+		val_span := Json_Span{start = val_start, end = c.pos}
+		switch k {
+		case "code":
+			if !has_code {
+				code_span = val_span
+				has_code = true
+			}
+		case "message":
+			if !has_msg {
+				msg_span = val_span
+				has_msg = true
+			}
+		case "data":
+			if !has_data {
+				data_span = val_span
+				has_data = true
+			}
+		}
+	}
 	if !has_code {
 		return {}, .Invalid_Envelope
 	}
@@ -344,7 +239,6 @@ parse_error_object :: proc(data: string, span: Json_Span, allocator: runtime.All
 	if !cok {
 		return {}, .Invalid_Envelope
 	}
-	msg_span, has_msg := find_field_span(data, span.start, "message")
 	if !has_msg || data[msg_span.start] != '"' {
 		return {}, .Invalid_Envelope
 	}
@@ -353,7 +247,7 @@ parse_error_object :: proc(data: string, span: Json_Span, allocator: runtime.All
 		return {}, merr
 	}
 	out := Rpc_Error{code = code, message = message}
-	if data_span, has_data := find_field_span(data, span.start, "data"); has_data {
+	if has_data {
 		raw := data[data_span.start:data_span.end]
 		if raw == "null" {
 			// no data
@@ -380,33 +274,103 @@ parse_error_object :: proc(data: string, span: Json_Span, allocator: runtime.All
 	return out, .None
 }
 
+@(private)
+Response_Spans :: struct {
+	ver_span: Json_Span,
+	id_span:  Json_Span,
+	err_span: Json_Span,
+	res_span: Json_Span,
+	has_ver:  bool,
+	has_id:   bool,
+	has_err:  bool,
+	has_res:  bool,
+}
+
+@(private, require_results)
+scan_response_spans :: proc(data: string, allocator: runtime.Allocator) -> (spans: Response_Spans, derr: Decode_Error) {
+	c := njson.cursor_init_string(data)
+	njson.cursor_skip_ws(&c)
+	if c.pos >= len(data) {
+		return {}, .Invalid_Json
+	}
+	if data[c.pos] != '{' {
+		if !validate_whole_json(data) {
+			return {}, .Invalid_Json
+		}
+		return {}, .Invalid_Envelope
+	}
+	if err := njson.cursor_enter_object(&c); err.code != .None {
+		return {}, .Invalid_Json
+	}
+	key_scratch: [dynamic]u8
+	key_scratch.allocator = allocator
+	defer delete(key_scratch)
+	first := true
+	for {
+		k, has_more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+		if ferr.code != .None {
+			return {}, .Invalid_Json
+		}
+		if !has_more {
+			break
+		}
+		njson.cursor_skip_ws(&c)
+		val_start := c.pos
+		if serr := njson.cursor_skip(&c); serr.code != .None {
+			return {}, .Invalid_Json
+		}
+		val_span := Json_Span{start = val_start, end = c.pos}
+		switch k {
+		case "jsonrpc":
+			if !spans.has_ver {
+				spans.ver_span = val_span
+				spans.has_ver = true
+			}
+		case "id":
+			if !spans.has_id {
+				spans.id_span = val_span
+				spans.has_id = true
+			}
+		case "error":
+			if !spans.has_err {
+				spans.err_span = val_span
+				spans.has_err = true
+			}
+		case "result":
+			if !spans.has_res {
+				spans.res_span = val_span
+				spans.has_res = true
+			}
+		}
+	}
+	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
+		return {}, .Invalid_Json
+	}
+	return spans, .None
+}
+
 // parse_response parses one JSON-RPC 2.0 response envelope. The returned
 // Rpc_Response owns its result or error strings; release it with
 // rpc_response_destroy. A JSON-RPC error object is a successful parse with
 // response.error set, not a returned Error.
 @(require_results)
 parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error) {
-	if !validate_whole_json(data) {
-		return {}, Decode_Error.Invalid_Json
+	spans, serr := scan_response_spans(data, allocator)
+	if serr != .None {
+		return {}, serr
 	}
-	start := skip_ws(data, 0)
-	if data[start] != '{' {
+	if !spans.has_ver || data[spans.ver_span.start] != '"' {
 		return {}, Decode_Error.Invalid_Envelope
 	}
-	ver_span, has_ver := find_field_span(data, start, "jsonrpc")
-	if !has_ver || data[ver_span.start] != '"' {
-		return {}, Decode_Error.Invalid_Envelope
-	}
-	if data[ver_span.start:ver_span.end] != "\"2.0\"" {
+	if data[spans.ver_span.start:spans.ver_span.end] != "\"2.0\"" {
 		return {}, Decode_Error.Invalid_Envelope
 	}
 
 	resp: Rpc_Response
-	id_span, has_id := find_field_span(data, start, "id")
-	if !has_id {
+	if !spans.has_id {
 		return {}, Decode_Error.Invalid_Envelope
 	}
-	id_raw := data[id_span.start:id_span.end]
+	id_raw := data[spans.id_span.start:spans.id_span.end]
 	if id_raw != "null" {
 		id, id_ok := parse_u64_raw(id_raw)
 		if !id_ok {
@@ -415,27 +379,25 @@ parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Res
 		resp.id = id
 	}
 
-	err_span, has_err := find_field_span(data, start, "error")
 	has_error_obj := false
-	if has_err && data[err_span.start:err_span.end] != "null" {
+	if spans.has_err && data[spans.err_span.start:spans.err_span.end] != "null" {
 		has_error_obj = true
 	}
-	res_span, has_res := find_field_span(data, start, "result")
-	if has_error_obj && has_res {
+	if has_error_obj && spans.has_res {
 		return {}, Decode_Error.Invalid_Envelope
 	}
 	if has_error_obj {
-		rerr, perr := parse_error_object(data, err_span, allocator)
+		rerr, perr := parse_error_object(data, spans.err_span, allocator)
 		if perr != .None {
 			return {}, perr
 		}
 		resp.error = rerr
 		return resp, nil
 	}
-	if !has_res {
+	if !spans.has_res {
 		return {}, Decode_Error.Invalid_Envelope
 	}
-	raw := data[res_span.start:res_span.end]
+	raw := data[spans.res_span.start:spans.res_span.end]
 	cloned, cerr := clone_string_alloc(raw, allocator)
 	if cerr != .None {
 		return {}, cerr
@@ -452,25 +414,34 @@ parse_batch_responses :: proc(data: string, allocator := context.allocator) -> (
 	if !validate_whole_json(data) {
 		return nil, Decode_Error.Invalid_Json
 	}
-	i := skip_ws(data, 0)
-	if data[i] != '[' {
+	c := njson.cursor_init_string(data)
+	njson.cursor_skip_ws(&c)
+	if c.pos >= len(data) || data[c.pos] != '[' {
 		return nil, Decode_Error.Invalid_Envelope
 	}
-	i = skip_ws(data, i + 1)
-	if i < len(data) && data[i] == ']' {
+	if err := njson.cursor_enter_array(&c); err.code != .None {
+		return nil, Decode_Error.Invalid_Json
+	}
+	first := true
+	has_more, eerr := njson.cursor_next_elem(&c, &first)
+	if eerr.code != .None {
+		return nil, Decode_Error.Invalid_Json
+	}
+	if !has_more {
 		return nil, nil
 	}
 	out := make([dynamic]Rpc_Response, 0, 4, allocator)
 	for {
-		val_end, vok := scan_value(data, i, 0)
-		if !vok {
+		njson.cursor_skip_ws(&c)
+		val_start := c.pos
+		if serr := njson.cursor_skip(&c); serr.code != .None {
 			for idx in 0 ..< len(out) {
 				rpc_response_destroy(&out[idx], allocator)
 			}
 			delete(out)
 			return nil, Decode_Error.Invalid_Json
 		}
-		resp, perr := parse_response(data[i:val_end], allocator)
+		resp, perr := parse_response(data[val_start:c.pos], allocator)
 		if perr != nil {
 			for idx in 0 ..< len(out) {
 				rpc_response_destroy(&out[idx], allocator)
@@ -486,19 +457,17 @@ parse_batch_responses :: proc(data: string, allocator := context.allocator) -> (
 			delete(out)
 			return nil, Decode_Error.Allocation_Failed
 		}
-		i = skip_ws(data, val_end)
-		if i < len(data) && data[i] == ',' {
-			i = skip_ws(data, i + 1)
-			continue
+		has_more, eerr = njson.cursor_next_elem(&c, &first)
+		if eerr.code != .None {
+			for idx in 0 ..< len(out) {
+				rpc_response_destroy(&out[idx], allocator)
+			}
+			delete(out)
+			return nil, Decode_Error.Invalid_Json
 		}
-		if i < len(data) && data[i] == ']' {
+		if !has_more {
 			break
 		}
-		for idx in 0 ..< len(out) {
-			rpc_response_destroy(&out[idx], allocator)
-		}
-		delete(out)
-		return nil, Decode_Error.Invalid_Json
 	}
 	return out[:], nil
 }
