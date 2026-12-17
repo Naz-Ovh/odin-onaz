@@ -136,7 +136,7 @@ _ = ok`
 	<section class="hero">
 		<div class="container hero-grid">
 			<div class="hero-copy">
-				<h1 class="hero-title">Fast, low-RAM Odin packages with no hidden machinery.</h1>
+				<h1 class="hero-title">Lightning-fast, low-resource Odin library with no hidden machinery.</h1>
 				<p class="hero-lead">
 					Onaz is a collection of {totalPackages} independent packages for UI, networking, databases, encoding,
 					cryptography, and packaging. Caller-owned memory, sans-I/O cores, and staged frames keep every byte
