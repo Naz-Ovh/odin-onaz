@@ -20,6 +20,16 @@ Error :: enum {
 	Wrong_Passphrase,
 	Invalid_Argument,
 	Out_Of_Memory,
+	Auth_Failed,
+	Auth_Partial,
+	Channel_Open_Failed,
+	Channel_Closed,
+	Channel_Full,
+	Window_Exceeded,
+	Agent_Error,
+	IO_Error,
+	Host_Key_Rejected,
+	Channel_Request_Failed,
 }
 
 // Role selects the client or server side of the transport.
@@ -42,6 +52,31 @@ SSH_MSG_KEXDH_INIT :: u8(30)
 SSH_MSG_KEXDH_REPLY :: u8(31)
 SSH_MSG_KEX_ECDH_INIT :: u8(30)
 SSH_MSG_KEX_ECDH_REPLY :: u8(31)
+
+// SSH authentication message numbers (RFC 4252, RFC 4256).
+SSH_MSG_USERAUTH_REQUEST :: u8(50)
+SSH_MSG_USERAUTH_FAILURE :: u8(51)
+SSH_MSG_USERAUTH_SUCCESS :: u8(52)
+SSH_MSG_USERAUTH_BANNER :: u8(53)
+SSH_MSG_USERAUTH_PK_OK :: u8(60)
+SSH_MSG_USERAUTH_INFO_REQUEST :: u8(60)
+SSH_MSG_USERAUTH_INFO_RESPONSE :: u8(61)
+
+// SSH connection protocol message numbers (RFC 4254).
+SSH_MSG_GLOBAL_REQUEST :: u8(80)
+SSH_MSG_REQUEST_SUCCESS :: u8(81)
+SSH_MSG_REQUEST_FAILURE :: u8(82)
+SSH_MSG_CHANNEL_OPEN :: u8(90)
+SSH_MSG_CHANNEL_OPEN_CONFIRMATION :: u8(91)
+SSH_MSG_CHANNEL_OPEN_FAILURE :: u8(92)
+SSH_MSG_CHANNEL_WINDOW_ADJUST :: u8(93)
+SSH_MSG_CHANNEL_DATA :: u8(94)
+SSH_MSG_CHANNEL_EXTENDED_DATA :: u8(95)
+SSH_MSG_CHANNEL_EOF :: u8(96)
+SSH_MSG_CHANNEL_CLOSE :: u8(97)
+SSH_MSG_CHANNEL_REQUEST :: u8(98)
+SSH_MSG_CHANNEL_SUCCESS :: u8(99)
+SSH_MSG_CHANNEL_FAILURE :: u8(100)
 
 // DISCONNECT reason codes (RFC 4253 section 11.1).
 SSH_DISCONNECT_HOST_NOT_ALLOWED_TO_CONNECT :: u32(1)

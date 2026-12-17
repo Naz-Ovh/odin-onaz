@@ -1,9 +1,11 @@
-# onaz:net/ssh — Phase 1: transport and keys
+# onaz:net/ssh — transport, keys, auth, channels, agent and blocking driver
 
-Pure-Odin, OS-agnostic, sans-I/O SSH transport core and OpenSSH key-file
-support. There is no socket, thread, clock or foreign call in the package.
-Bytes go in through `transport_feed`, bytes come out into caller-owned
-buffers, and events borrow from the receive buffer.
+Pure-Odin SSH implementation. The protocol core (transport, keys, userauth,
+channels, forwarding requests and ssh-agent codec) is OS-agnostic and
+sans-I/O: no socket, thread, clock or foreign call lives there. Bytes go in
+through `transport_feed`, bytes come out into caller-owned buffers, and
+events borrow from the receive buffer. A thin blocking driver on `core:net`
+lives in `driver_blocking.odin` and is the only file that imports `core:net`.
 
 ## Transport API
 
@@ -99,23 +101,108 @@ OpenSSH.
   decode it or pass it to `base64.decode`).
 - Library files: `wire.odin`, `keys.odin`, `keys_private.odin`,
   `known_hosts.odin`, `cipher.odin`, `kex.odin`, `kex_algo.odin`,
-  `transport.odin`, `transport_kex.odin`.
+  `transport.odin`, `transport_kex.odin`, `auth.odin`,
+  `auth_server.odin`, `channel.odin`, `channel_request.odin`,
+  `channel_events.odin`, `agent.odin`, `driver_blocking.odin`.
 
-## Phase 1 limits
+## Auth API (Phase 2)
 
-Authentication, connection channels, forwarding, agent protocol, certificates
-and PEM/PKCS#8 non-OpenSSH key files are later phases. P-521 is left out
+All request writers frame packets through `transport_write_packet` into the
+caller's `send_buf` and allocate nothing:
+`auth_request_service`, `auth_try_none`, `auth_try_password`,
+`auth_try_pubkey_query`, `auth_try_pubkey_sign`,
+`auth_try_keyboard_interactive` and `auth_reply_kbd_interactive`.
+`auth_parse_reply(msg_type, payload, &reply)` parses server replies into a
+borrowed `Auth_Reply` (success, failure with method list, publickey PK_OK,
+keyboard-interactive prompts and banners). `Auth_Method` and `Auth_State`
+name the methods and states.
+
+Server userauth is `Server_Auth` driven by `server_auth_init(sa, callbacks)`
+and `server_auth_handle_packet(sa, t, msg_type, payload, send_buf)`.
+`Server_Auth_Callbacks` holds `check_password`, `check_pubkey`,
+`kbd_interactive` and the explicit `allow_none` opt-in. The package never
+spawns a shell or performs OS authentication itself; every decision comes
+from those callbacks. Server handlers verify the signed userauth prefix
+against the transport session id before accepting a public key.
+
+## Channels, requests and forwarding API (Phase 2)
+
+`Channel_Manager` owns a fixed caller-sized table of generational handles
+(`Channel_Handle`, `Channel_Config{max_channels, initial_window,
+max_packet_size}`; defaults: 16 slots, 24576-byte window, 32768-byte max
+packet). `channel_manager_init` allocates the table and one reusable scratch
+buffer once; `channel_manager_destroy` releases it. No packet path allocates.
+Channel events carry borrowed slices valid until the next
+`channel_handle_packet` call.
+
+- Open: `channel_open_session`, `channel_open_direct_tcpip`,
+  `channel_open_direct_streamlocal`, plus server replies
+  `channel_accept_open` and `channel_reject_open`.
+- Data and flow control: `channel_send_data`, `channel_send_ext_data`,
+  `channel_send_window_adjust`, `channel_send_eof`, `channel_send_close`.
+  Outgoing data is checked strictly against the remote window and maximum
+  packet size before sending; incoming data is bounded by our local window;
+  window-adjust additions reject `u32` wraparound.
+- Requests: `channel_send_exec`, `channel_send_shell`, `channel_send_pty`,
+  `channel_send_env`, `channel_send_subsystem`, `channel_send_signal`,
+  `channel_send_eow`, `channel_send_exit_status`, and
+  `channel_reply_request` for server success/failure replies.
+- Incoming packets: `channel_handle_packet(m, msg_type, payload)` returns one
+  `Channel_Event` (`Open_Request`, `Open_Confirm`, `Open_Failure`, `Data`,
+  `Extended_Data`, `Window_Adjust`, `EOF`, `Close`, `Request`,
+  `Request_Success`, `Request_Failure`).
+- Global forwarding helpers: `global_request_tcpip_forward` and
+  `global_request_cancel_tcpip_forward`.
+- Inspection: `channel_get_info` returns a channel's state and window/limit
+  snapshot.
+
+## Agent API (Phase 2)
+
+Sans-I/O OpenSSH ssh-agent client wire codec (length-prefixed messages):
+`agent_write_request_identities`, `agent_parse_identities_answer`,
+`agent_write_sign_request` and `agent_parse_sign_response`. Parsed
+identities and signatures borrow the input message; RSA SHA-2 sign flags are
+`SSH_AGENT_RSA_SHA2_256` and `SSH_AGENT_RSA_SHA2_512`.
+
+## Blocking driver API (Phase 2, `core:net`)
+
+`Conn` wraps one blocking TCP socket, a `Transport` and a
+`Channel_Manager`.
+
+- Low tier: `dial_tcp(ep, cfg, allocator)` and
+  `accept_tcp(listener, cfg, allocator)` complete transport key exchange;
+  `conn_close` releases socket, buffers and tables. Auth and session steps:
+  `conn_authenticate_none`, `conn_authenticate_pubkey`,
+  `conn_authenticate_password`, `conn_open_session`, `conn_exec`,
+  `conn_write_channel` (chunked by remote limits) and `conn_read_channel`
+  (returns data, stderr, EOF, close, request replies and exit status in a
+  `Channel_Read_Result`; oversized chunks are buffered).
+- High tier: `run(ep, user, auth, verify_host_key, cmd, allocator,
+  insecure_skip_host_key_check, verify_user_data)` dials, authenticates with
+  `Client_Auth`, runs `cmd` on one session channel and returns
+  `Run_Result{stdout, stderr, exit_status, has_exit_status}`. A nil
+  `verify_host_key` is rejected with `Host_Key_Rejected` unless the explicit
+  `insecure_skip_host_key_check = true` opt-in is passed. Output slices are
+  owned by the caller (`allocator`).
+
+## Limits
+
+Host-based authentication, OpenSSH certificates, PEM/PKCS#8 non-OpenSSH key
+files, agent forwarding/socket plumbing, X11 and `tun@openssh.com` forwarding
+are not implemented. Forwarding helpers speak the protocol opens and global
+requests; callers own the actual listener/socket data pumps. P-521 is left out
 because `core:crypto` has no P-521 curve. Non-ETM HMAC modes and zlib
-compression are left out of this phase.
+compression are left out too. The blocking driver is synchronous and does not
+pump multiple channels concurrently.
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 11 tests: wire, keys, known_hosts, full handshake matrix, strict KEX, re-key, corrupt-input fuzz, live ssh-keygen |
+| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 19 tests: wire, keys, known_hosts, handshake matrix, strict KEX, re-key, Phase 2 auth/channels/flow control/forwarding/agent/blocking-driver loopback, corrupt-input fuzz, live ssh-keygen |
 | Built-in OpenSSH key vectors | pass 2026-12-17 | n/a | n/a | ssh-keygen keys: ed25519/ecdsa/rsa, none + AES-CTR/AES-GCM/ChaCha20-Poly1305; fingerprints match |
 | Live ssh-keygen encrypted key test | pass 2026-12-17 | not run | not run | skips cleanly if `ssh-keygen` is absent; temp files removed with `defer` |
-| Interop: OpenSSH 10.5p1 client (loopback) | pass 2026-12-17 | not run | not run | manual loopback server over `core:net` (outside package): mlkem/curve25519/ecdh-p256, all ciphers, both ETM MACs, all host keys; no automated live sshd test yet |
-| Fuzz: packet/key parser | short randomized run 2026-12-17 | n/a | n/a | corrupt wire/KEXINIT/known_hosts/private key mutations and random transport input; no crashes; long campaign/corpus not run |
-| Benchmark vs reference | not run | not run | not run | Phase 1 has no benchmark yet |
-| `check-cross` (`odin check -target:windows_amd64`, `darwin_arm64`) | pass 2026-12-17 | pass | pass | vet flags from task |
+| Interop: OpenSSH 10.5p1 client (loopback) | pass 2026-12-17 | not run | not run | Phase 1 manual loopback server: mlkem/curve25519/ecdh-p256, all ciphers, both ETM MACs, all host keys; Phase 2 live sshd/OpenSSH client interop not yet run |
+| Fuzz: packet/key/auth/channel/agent parser | short randomized run 2026-12-17 | n/a | n/a | corrupt wire/KEXINIT/known_hosts/private key, random transport input, corrupt auth replies, server auth requests and channel/agent frames; no crashes; long campaign/corpus not run |
+| Benchmark vs reference | not run | not run | not run | No benchmark yet |
+| `check-cross` (`odin check -target:windows_amd64`, `darwin_arm64`) | pass 2026-12-17 | pass | pass | vet flags from task; blocking driver uses portable `core:net` |
