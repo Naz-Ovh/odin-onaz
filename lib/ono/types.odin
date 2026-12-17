@@ -1,0 +1,146 @@
+package ono
+
+import "base:runtime"
+import "core:mem"
+import "core:thread"
+import server "onaz:net/http/server"
+import "onaz:net/http/parse"
+
+Empty :: struct {}
+
+Http_Error :: struct {
+	status:  u16,
+	message: string,
+}
+
+Body :: struct {
+	status:       u16,
+	content_type: string,
+	data:         []u8,
+	location:     string,
+}
+
+Streamed :: struct {}
+
+// Res is the single return type for handlers and middleware. A nil Res means
+// success/no error, which allows native Odin or_return with fallible helpers.
+Res :: union {
+	Body,
+	Streamed,
+	Http_Error,
+}
+
+Param :: struct {
+	key:   string,
+	value: string,
+}
+
+Header_Pair :: struct {
+	name:  string,
+	value: string,
+}
+
+Cookie :: struct {
+	name:      string,
+	value:     string,
+	path:      string,
+	domain:    string,
+	max_age:   int,
+	http_only: bool,
+	secure:    bool,
+	same_site: string,
+}
+
+MAX_PARAMS :: 8
+MAX_RESP_HEADERS :: 16
+
+// App_Options configures the embedded HTTP server. Zero values select the
+// server package defaults.
+App_Options :: struct {
+	capacity:               int,
+	max_backpressure:       int,
+	max_head_bytes:         int,
+	max_body_bytes:         u64,
+	max_pending_bytes:      int,
+	idle_timeout_seconds:   int,
+	header_timeout_seconds: int,
+}
+
+// Ctx is allocated on the stack once per dispatched request. Its arena is the
+// owning loop's reusable arena and is reset after the response is flushed.
+Ctx :: struct($State: typeid) {
+	app:           ^State,
+	arena:         runtime.Allocator,
+	method:        string,
+	path:          string,
+	query:         string,
+	body:          []u8,
+	req_headers:   []parse.Header,
+	params:        [MAX_PARAMS]Param,
+	param_count:   int,
+	resp_headers:  [MAX_RESP_HEADERS]Header_Pair,
+	resp_hdr_len:  int,
+	raw_resp:      server.Response_Handle,
+	raw_server:    ^server.Server,
+	stream_active: bool,
+	_root:         ^App(State),
+	_chain:        []proc(c: ^Ctx(State)) -> Res,
+	_cursor:       int,
+	_allow:        string,
+	_stream_open:  bool,
+	_timing_buf:   [32]u8,
+}
+
+Route_Record :: struct($State: typeid) {
+	handler:  proc(c: ^Ctx(State)) -> Res,
+	group_id: int,
+	mws:      [dynamic]proc(c: ^Ctx(State)) -> Res,
+	chain:    []proc(c: ^Ctx(State)) -> Res,
+}
+
+Group_Record :: struct($State: typeid) {
+	prefix: string,
+	mws:    [dynamic]proc(c: ^Ctx(State)) -> Res,
+}
+
+// App owns routes, middleware and the typed user state. group() returns an
+// App view whose _root field points at the owning App; Odin does not support
+// generic type aliases, so the group view shares the App type.
+App :: struct($State: typeid) {
+	allocator:                  mem.Allocator,
+	options:                    App_Options,
+	state:                      State,
+	router:                     Router,
+	routes:                     [dynamic]Route_Record(State),
+	groups:                     [dynamic]Group_Record(State),
+	global_mws:                 [dynamic]proc(c: ^Ctx(State)) -> Res,
+	error_handler:              proc(c: ^Ctx(State), err: Http_Error) -> Res,
+	not_found_handler:          proc(c: ^Ctx(State)) -> Res,
+	not_found_chain:            []proc(c: ^Ctx(State)) -> Res,
+	method_not_allowed_chain:   []proc(c: ^Ctx(State)) -> Res,
+	compiled:                   bool,
+	_root:                      ^App(State),
+	prefix:                     string,
+	_group_id:                  int,
+}
+
+// Group documents the route-group shape. Odin has no generic type aliases, so
+// group() returns an App(State) view whose _root and prefix fields carry this
+// information; route functions accept that view through ^App(State).
+Group :: struct($State: typeid) {
+	app:       ^App(State),
+	prefix:    string,
+	_group_id: int,
+}
+
+// Running_Server owns the worker threads and loop-local resources created by
+// start(). stop() joins every thread and releases them.
+Running_Server :: struct($State: typeid) {
+	app:        ^App(State),
+	workers:    []Loop_Worker(State),
+	threads:    []^thread.Thread,
+	port:       int,
+	loop_count: int,
+	allocator:  mem.Allocator,
+	started:    bool,
+}

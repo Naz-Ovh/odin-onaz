@@ -1,0 +1,150 @@
+# onaz:ono
+
+Hono-inspired, low-overhead web framework over `onaz:net/http/server`
+and `onaz:compress/zstd`. Handlers and middleware share one signature:
+`proc(c: ^ono.Ctx(State)) -> ono.Res`. A nil `Res` means success, so
+fallible extractors work with Odin's native `or_return`. The router is a
+read-only segment trie with static > `:param` > `*wildcard` precedence and
+zero allocations during match. Each loop owns a reusable `vmem.Arena`
+and a pooled `Pending_Req` slot; plaintext and `json_raw` bodyless
+requests take no per-request heap allocation.
+
+## Quick start
+
+```odin
+package main
+
+import "onaz:ono"
+
+App_State :: struct {
+	name: string,
+}
+
+hello :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	return ono.text(200, c.app.name)
+}
+
+echo_id :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	id := ono.param_i64(c, "id") or_return
+	q := ono.query_i64(c, "q") or_return
+	ono.guard(id > 0, 400, "id must be positive") or_return
+	return ono.json(c, 200, struct{ id: i64, q: i64 }{id, q})
+}
+
+body_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	v := ono.bind_json(c, struct{ name: string }) or_return
+	return ono.text(200, v.name)
+}
+
+main :: proc() {
+	app := ono.app_init(App_State, App_State{name = "onaz"})
+	defer ono.app_destroy(&app)
+
+	ono.get(&app, "/hello", hello)
+	ono.get(&app, "/items/:id", echo_id)
+	ono.post(&app, "/items", body_handler)
+
+	rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+	if err != .None {
+		return
+	}
+	defer ono.stop(&rs)
+	// rs.port exposes the bound port, including ephemeral port 0.
+}
+```
+
+## Routes, groups and middleware
+
+```odin
+mw_log :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	_ = ono.header(c, "X-Before", "1")
+	r := ono.next(c)
+	_ = ono.header(c, "X-Before", "2") // replaces after inner handlers
+	return r
+}
+
+app := ono.app_init(App_State, App_State{})
+defer ono.app_destroy(&app)
+
+ono.use(&app, ono.cors, ono.timing, ono.zstd)
+g := ono.group(&app, "/api", mw_log)
+ono.group_use(&g, mw_log)
+ono.get(&g, "/users/:id", echo_id)
+```
+
+Built-in middlewares:
+
+| Middleware | Effect |
+| --- | --- |
+| `cors` / `cors_middleware` | CORS headers on every response; OPTIONS preflight returns 204. |
+| `timing` / `timing_middleware` | Adds `X-Response-Time-Us` in microseconds. |
+| `zstd` / `zstd_middleware` | Compresses `Body` responses >= `ZSTD_MIN_BYTES` when `Accept-Encoding` accepts `zstd`, sets `Content-Encoding: zstd` and `Vary: Accept-Encoding`. |
+
+Because Odin has no generic type aliases, `Handler_Proc` / `Group` cannot be
+written as polymorphic type aliases. `group()` returns an `App(State)` view
+carrying `_root`, `prefix` and `_group_id`; `ono.get(&g, ...)` works on the
+same route registration procs. Route functions take the typed proc signature
+directly, and `Body` carries an extra `location` field so `redirect` needs no
+context pointer.
+
+## Responses, extractors and streaming
+
+- Builders: `json`, `json_raw`, `text`, `html`, `bytes`, `empty`,
+  `redirect`, `err`, `streamed`.
+- Fallible extractors return `(value, Res)`: `param`, `param_i64`,
+  `param_u64`, `query_req`, `query_i64`, `bind_json`, plus
+  `guard(ok, status, msg)`. Use them with `or_return`.
+- Optional getters: `query`, `query_or`, `req_header`, `cookie`,
+  `body`, `path`, `method`. Unescaped query values are zero-allocation views.
+- Headers and cookies: `header` (sets/replaces), `set_cookie`.
+- Streaming: `stream_begin(c, status, content_type)`, `write`, `write_str`,
+  `end`, then return `streamed()`.
+- Fallbacks: `on_error(&app, proc(c, err) -> Res)` and
+  `on_not_found(&app, proc(c) -> Res)`.
+
+```odin
+stream_resp :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+	if !ono.stream_begin(c, 200, "text/plain") {
+		return ono.err(500, "cannot begin stream")
+	}
+	_, _ = ono.write_str(c, "hello ")
+	_, _ = ono.write_str(c, "stream")
+	_ = ono.end(c)
+	return ono.streamed()
+}
+```
+
+## Lifecycle and limits
+
+- `start(&app, host, port, loops)` returns `Running_Server(State)` after all
+  loops are ready; `port == 0` binds an ephemeral port exposed as `rs.port`.
+  On Linux multiple loops share the endpoint with `SO_REUSEPORT`; on other
+  targets loops clamp to 1 and reuse_port is disabled.
+- `stop(&rs)` signals every loop, joins worker threads, and releases loop
+  arenas, pooled pending requests, servers and slices.
+- `listen` is the blocking convenience wrapper.
+- Router supports up to `MAX_PARAMS` (8) params per route, strict trailing
+  slashes, HEAD-to-GET fallback, and 405 with `Allow`.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `types.odin` | Public contract types, `Ctx`, `App`, `Running_Server`, `Group` and options. |
+| `router.odin` | Flat segment trie, static/param/wildcard precedence, 404/405 Allow, zero-alloc match. |
+| `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
+| `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON binding. |
+| `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
+| `server.odin` | Per-loop worker, arena and pending pool, server callback bridge, start/stop/listen. |
+| `middleware.odin` | CORS, timing and Zstd compression middlewares. |
+| `router_test.odin` | Router precedence, bounds, 404/405 and zero-alloc match tests. |
+| `ono_test.odin` | Real TCP loopback end-to-end tests, middleware, streaming, multi-loop and leak tests. |
+
+## Verification
+
+| Command | Result |
+| --- | --- |
+| `odin check lib/ono -no-entry-point $FLAGS` | Pass |
+| `odin check lib/ono -no-entry-point -target:windows_amd64 $FLAGS` | Pass |
+| `odin check lib/ono -no-entry-point -target:darwin_arm64 $FLAGS` | Pass |
+| `timeout 60 odin test lib/ono $FLAGS -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true` | Pass |
