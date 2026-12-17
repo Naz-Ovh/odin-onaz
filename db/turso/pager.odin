@@ -6,25 +6,38 @@ import "base:runtime"
 // Number of fixed page slots in the pager cache.
 PAGE_CACHE_SLOTS :: 32
 
-// Read-only pager over an IO driver and optional WAL index.
+// Dirty page buffer owned by a writable transaction.
+Dirty_Page :: struct {
+	pgno: u32,
+	data: []u8,
+}
+
+// Pager over an IO driver and optional WAL index with a fixed page cache.
 Pager :: struct {
-	io:             IO,
-	header:         Header,
-	page_size:      u32,
-	usable_size:    u32,
-	wal_index:      ^WAL_Index,
-	cache_data:     []u8,
-	cache_pages:    []u32,
-	cache_valid:    []bool,
-	cache_slots:    int,
-	cache_next:     int,
-	main_page_count: u32,
-	page_count:     u32,
-	pending:        Completion,
-	pending_active: bool,
-	pending_page:   u32,
-	pending_slot:   int,
-	allocator:      runtime.Allocator,
+	io:                  IO,
+	header:              Header,
+	page_size:           u32,
+	usable_size:         u32,
+	wal_index:           ^WAL_Index,
+	cache_data:          []u8,
+	cache_pages:         []u32,
+	cache_valid:         []bool,
+	cache_slots:         int,
+	cache_next:          int,
+	main_page_count:     u32,
+	page_count:          u32,
+	total_pages:         u32,
+	pending:             Completion,
+	pending_active:      bool,
+	pending_page:        u32,
+	pending_slot:        int,
+	allocator:           runtime.Allocator,
+	writable:            bool,
+	dirty_pages:         [dynamic]Dirty_Page,
+	txn_active:          bool,
+	txn_original_pages:  u32,
+	txn_header:          Header,
+	owner:               ^Conn,
 }
 
 // Initializes p over io, header and optional wal_index; pager_destroy frees cache.
@@ -99,6 +112,7 @@ pager_init :: proc(
 		page_count = wal_index.db_size
 	}
 	p.page_count = page_count
+	p.total_pages = page_count
 	return .None
 }
 
@@ -107,6 +121,7 @@ pager_destroy :: proc(p: ^Pager) {
 	if p == nil {
 		return
 	}
+	pager_release_write_state(p)
 	if p.cache_data != nil {
 		delete(p.cache_data, p.allocator)
 	}
@@ -164,6 +179,11 @@ pager_read_page :: proc(p: ^Pager, page_no: u32) -> (page: []u8, err: Error) {
 	}
 	if page_no == 0 || page_no > p.page_count {
 		return nil, .Page_Out_Of_Range
+	}
+	for i in 0 ..< len(p.dirty_pages) {
+		if p.dirty_pages[i].pgno == page_no {
+			return p.dirty_pages[i].data, .None
+		}
 	}
 	if slot := _cache_find(p, page_no); slot >= 0 {
 		start := slot * int(p.page_size)

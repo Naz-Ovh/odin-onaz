@@ -12,14 +12,22 @@ Conn_Kind :: enum {
 
 // Public database connection; close releases it and all owned storage.
 Conn :: struct {
-	allocator: runtime.Allocator,
-	kind:      Conn_Kind,
-	pager:     Pager,
-	mem_io:    Memory_IO,
-	file_io:   File_IO,
-	io:        IO,
-	wal_index: WAL_Index,
-	is_open:   bool,
+	allocator:     runtime.Allocator,
+	kind:          Conn_Kind,
+	pager:         Pager,
+	mem_io:        Memory_IO,
+	file_io:       File_IO,
+	io:            IO,
+	wal_index:     WAL_Index,
+	is_open:       bool,
+	owns_conn:     bool,
+	writable:      bool,
+	explicit_txn:  bool,
+	catalog:       Catalog,
+	wal_writer:    WAL_Writer,
+	last_rowid:    i64,
+	last_changes:  i64,
+	completion:    Completion,
 }
 
 // Opens an in-memory connection over borrowed database and optional WAL bytes.
@@ -41,6 +49,7 @@ open_memory :: proc(
 	c^ = Conn{
 		allocator = allocator,
 		kind      = .Memory,
+		owns_conn = true,
 	}
 	if merr := memory_io_init(&c.mem_io, main_data, wal_data, deferred); merr != .None {
 		free(c, allocator)
@@ -65,6 +74,7 @@ open_memory :: proc(
 		free(c, allocator)
 		return nil, perr
 	}
+	c.pager.owner = c
 	c.is_open = true
 	return c, .None
 }
@@ -111,6 +121,7 @@ open_file :: proc(path: string, allocator := context.allocator) -> (conn: ^Conn,
 	c^ = Conn{
 		allocator = allocator,
 		kind      = .File,
+		owns_conn = true,
 	}
 	wal_file, wal_index, wal_err := _open_wal_file(path, allocator)
 	if wal_err != .None {
@@ -144,6 +155,7 @@ open_file :: proc(path: string, allocator := context.allocator) -> (conn: ^Conn,
 		free(c, allocator)
 		return nil, perr
 	}
+	c.pager.owner = c
 	c.is_open = true
 	return c, .None
 }
@@ -182,14 +194,25 @@ close :: proc(c: ^Conn) {
 		return
 	}
 	if c.is_open {
+		catalog_destroy(&c.catalog)
+		wal_writer_destroy(&c.wal_writer)
 		pager_destroy(&c.pager)
 		wal_index_destroy(&c.wal_index)
+		if c.kind == .Memory {
+			memory_io_destroy(&c.mem_io)
+		}
 		if c.kind == .File {
 			file_io_close(&c.file_io)
 		}
 		c.is_open = false
 	}
-	free(c, c.allocator)
+	owns := c.owns_conn
+	alloc := c.allocator
+	if owns {
+		free(c, alloc)
+	} else {
+		c^ = {}
+	}
 }
 
 // Returns the parsed main database header, or a zero header for nil.
@@ -224,14 +247,6 @@ index_cursor :: proc(c: ^Conn, cursor: ^BTree_Cursor, root_page: u32) -> Error {
 		return .Invalid_Argument
 	}
 	return cursor_init(cursor, &c.pager, root_page, .Index)
-}
-
-// Phase 1 SQL execution stub; SQL execution arrives in a later phase.
-@(require_results)
-exec :: proc(c: ^Conn, sql: string) -> Error {
-	_ = c
-	_ = sql
-	return .Invalid_Argument
 }
 
 Schema_Row :: struct {
