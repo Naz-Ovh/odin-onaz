@@ -457,7 +457,7 @@ test_corrupt_packets_and_fuzz :: proc(t: ^testing.T) {
 
 @(private)
 find_fuzz_corpus_dir :: proc() -> (string, bool) {
-	for cand in ([2]string{"net/sftp/testdata/fuzz", "testdata/fuzz"}) {
+	for cand in ([3]string{"lib/net/sftp/testdata/fuzz", "net/sftp/testdata/fuzz", "testdata/fuzz"}) {
 		fi, err := os.stat(cand, context.allocator)
 		if err == nil {
 			ok := fi.type == .Directory

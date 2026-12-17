@@ -403,7 +403,7 @@ check_unicode_versions :: proc(spec_unicode: string, nf_unicode: string) {
 main :: proc() {
 	args := os.args[1:]
 	src_dir := "tools/ensip15_gen/data"
-	out_path := "chain/evm/ens/ensip15_tables_generated.odin"
+	out_path := "lib/chain/evm/ens/ensip15_tables_generated.odin"
 	do_download := false
 	for i := 0; i < len(args); i += 1 {
 		switch args[i] {

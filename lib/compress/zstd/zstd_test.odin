@@ -747,7 +747,7 @@ test_fuzz_malformed_inputs :: proc(t: ^testing.T) {
 }
 
 find_fuzz_corpus_dir :: proc() -> (string, bool) {
-	for cand in ([2]string{"compress/zstd/testdata/fuzz", "testdata/fuzz"}) {
+	for cand in ([3]string{"lib/compress/zstd/testdata/fuzz", "compress/zstd/testdata/fuzz", "testdata/fuzz"}) {
 		fi, err := os.stat(cand, context.allocator)
 		if err == nil {
 			ok := fi.type == .Directory

@@ -2,7 +2,7 @@ package main
 
 import "core:strings"
 import "core:testing"
-import "onaz:playground/inspector"
+import "inspector"
 
 @(test)
 test_parse_no_args_defaults_button :: proc(t: ^testing.T) {

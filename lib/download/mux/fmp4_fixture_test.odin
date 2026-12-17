@@ -10,7 +10,7 @@ import "core:testing"
 // suffix in fmp4_test.odin.
 
 test_fixture_bytes :: proc(t: ^testing.T, name: string, allocator := context.allocator) -> [dynamic]byte {
-	candidate_dirs := [3]string{"testdata/", "download/mux/testdata/", "packages/onaz/download/mux/testdata/"}
+	candidate_dirs := [4]string{"testdata/", "lib/download/mux/testdata/", "download/mux/testdata/", "packages/onaz/lib/download/mux/testdata/"}
 	for dir_prefix in candidate_dirs {
 		path, perr := strings.concatenate({dir_prefix, name}, allocator)
 		testing.expect(t, perr == nil, "fixture path alloc failed")

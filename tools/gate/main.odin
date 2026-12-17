@@ -22,7 +22,7 @@ import "core:strings"
 
 VET :: "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 SKIP_ENV :: "ONAZ_SKIP_COMPOSITOR_SMOKE"
-SKIP_PKG :: "platform"
+SKIP_PKG :: "lib/platform"
 WASM_TARGET :: "js_wasm32"
 
 // Pure, WASM-safe packages checked with -target:js_wasm32 and no test
@@ -289,6 +289,18 @@ child_env :: proc(pkg: Pkg, skip_smoke: bool) -> []string {
 // no flag to skip *_test.odin files, so every discovered test file is
 // deleted through the compiler's -overlay JSON (no shell, no copy tree).
 // Tests import core:testing -> core:os, which panics on js/wasm.
+collection_root :: proc(root: string) -> string {
+	if root == "." || root == "./" {
+		return "lib"
+	}
+	trimmed := strings.trim_right(root, "/\\")
+	p, err := filepath.join({trimmed, "lib"}, context.temp_allocator)
+	if err != nil {
+		return "lib"
+	}
+	return p
+}
+
 run_wasm :: proc(root: string, pkgs: []Pkg, allocator := context.allocator) -> int {
 	overlay_path, ok := write_test_overlay(pkgs, allocator)
 	if !ok {
@@ -300,9 +312,10 @@ run_wasm :: proc(root: string, pkgs: []Pkg, allocator := context.allocator) -> i
 		}
 		delete(overlay_path, allocator)
 	}
+	col_root := collection_root(root)
 	failures := 0
 	for pkg_dir in WASM_PKGS {
-		pkg_path, join_err := filepath.join({root, pkg_dir}, context.temp_allocator)
+		pkg_path, join_err := filepath.join({col_root, pkg_dir}, context.temp_allocator)
 		if join_err != nil {
 			fmt.eprintf("gate: join path %s: %v\n", pkg_dir, join_err)
 			failures += 1
@@ -372,7 +385,7 @@ wasm_args :: proc(root: string, pkg_path: string, overlay_path: string, allocato
 	args: [dynamic]string
 	args.allocator = allocator
 	defer delete(args)
-	append(&args, "odin", "check", pkg_path, fmt.tprintf("-collection:onaz=%s", root))
+	append(&args, "odin", "check", pkg_path, fmt.tprintf("-collection:onaz=%s", collection_root(root)))
 	append(&args, "-no-entry-point", fmt.tprintf("-target:%s", WASM_TARGET))
 	append(&args, fmt.tprintf("-overlay:%s", overlay_path))
 	for flag in strings.fields(VET) {
@@ -431,7 +444,7 @@ gate_args :: proc(root: string, pkg: Pkg, testing_mode: bool, target: string, al
 	args.allocator = allocator
 	defer delete(args)
 	verb := testing_mode ? "test" : "check"
-	append(&args, "odin", verb, pkg.dir, fmt.tprintf("-collection:onaz=%s", root))
+	append(&args, "odin", verb, pkg.dir, fmt.tprintf("-collection:onaz=%s", collection_root(root)))
 	if !testing_mode && !pkg.is_main {
 		append(&args, "-no-entry-point")
 	}

@@ -5,8 +5,8 @@
 // commands. The inspector owns the component names.
 package main
 
-import "onaz:playground/host"
-import "onaz:playground/inspector"
+import "host"
+import "inspector"
 
 // DEFAULT_COMPONENT is shown when no component argument is given.
 DEFAULT_COMPONENT :: "button"

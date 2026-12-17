@@ -524,7 +524,7 @@ test_parser_truncated_and_fuzz :: proc(t: ^testing.T) {
 
 @(private)
 find_fuzz_corpus_dir :: proc() -> (string, bool) {
-	for cand in ([2]string{"term/testdata/fuzz", "testdata/fuzz"}) {
+	for cand in ([3]string{"lib/term/testdata/fuzz", "term/testdata/fuzz", "testdata/fuzz"}) {
 		fi, err := os.stat(cand, context.allocator)
 		if err == nil {
 			ok := fi.type == .Directory

@@ -15,7 +15,7 @@ Fuzz_Seed :: struct {
 
 @(private)
 fuzz_find_corpus_dir :: proc() -> (string, bool) {
-	for cand in ([2]string{"db/mysql/testdata/fuzz", "testdata/fuzz"}) {
+	for cand in ([3]string{"lib/db/mysql/testdata/fuzz", "db/mysql/testdata/fuzz", "testdata/fuzz"}) {
 		fi, err := os.stat(cand, context.allocator)
 		if err == nil {
 			ok := fi.type == .Directory

@@ -390,7 +390,7 @@ test_padding_overflow_and_fuzz :: proc(t: ^testing.T) {
 
 @(private)
 find_fuzz_corpus_dir :: proc() -> (string, bool) {
-	for cand in ([2]string{"crypto/tls/testdata/fuzz", "testdata/fuzz"}) {
+	for cand in ([3]string{"lib/crypto/tls/testdata/fuzz", "crypto/tls/testdata/fuzz", "testdata/fuzz"}) {
 		fi, err := os.stat(cand, context.allocator)
 		if err == nil {
 			ok := fi.type == .Directory

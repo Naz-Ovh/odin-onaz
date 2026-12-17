@@ -1,7 +1,7 @@
 # Onaz playground launcher (packages/onaz/playground).
 # Run from packages/onaz:  just playground [component]
 # and:  just playground --snapshot /tmp/shot.ppm button
-# Only -collection:onaz=. is used; nothing from the FDM root.
+# Only -collection:onaz=lib is used; nothing from the FDM root.
 #
 # just check / just test / just check-cross scope: every package in
 # this collection, discovered at run time by tools/gate (any dir
@@ -51,7 +51,7 @@ playground *args: build-playground
 
 # Build the playground executable into packages/onaz/
 build-playground:
-    odin build playground -collection:onaz=. -thread-count:6 -out:{{ bin }}
+    odin build playground -collection:onaz=lib -thread-count:6 -out:{{ bin }}
 
 # Build and run the reusable pack/setup_ui demo (--dark, --installed, --fail)
 [linux]
@@ -71,79 +71,79 @@ setup-demo *args: build-setup-demo
 
 # Build the reusable pack/setup_ui demo executable into packages/onaz/
 build-setup-demo:
-    odin build tools/setup_demo -collection:onaz=. -thread-count:6 -out:{{ demo_bin }}
+    odin build tools/setup_demo -collection:onaz=lib -thread-count:6 -out:{{ demo_bin }}
 
 # Type-check every package in the collection (host OS only)
 check:
-    odin run tools/gate -collection:onaz=. -- check
+    odin run tools/gate -collection:onaz=lib -- check
 
 # Type-check every package for Windows and macOS (arm64)
 check-cross:
-    odin run tools/gate -collection:onaz=. -- check-cross
+    odin run tools/gate -collection:onaz=lib -- check-cross
 
 # Type-check the WASM-safe pure packages for js_wasm32 (test files excluded)
 check-wasm:
-    odin run tools/gate -collection:onaz=. -- check-wasm
+    odin run tools/gate -collection:onaz=lib -- check-wasm
 
 # Run every package's tests (only packages with *_test.odin).
 # ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
 # live-compositor smoke tests (README.md).
 test:
-    odin run tools/gate -collection:onaz=. -- test
+    odin run tools/gate -collection:onaz=lib -- test
 
-# Build the QuickJS-ng static archive for this OS (js/README.md).
+# Build the QuickJS-ng static archive for this OS (lib/js/README.md).
 # On Windows this runs build_lib.ps1 (cl or clang-cl + /MD /O2);
 # on Linux/macOS it runs build_lib.sh (cc). Set ONAZ_QUICKJS_NG_DIR to the
 # pinned quickjs-ng 0.17.0 checkout if vendor/quickjs-ng-0.17.0 is absent.
 [windows]
 js-lib:
-    pwsh -NoLogo -NoProfile -File js/build_lib.ps1
+    pwsh -NoLogo -NoProfile -File lib/js/build_lib.ps1
 
 [linux]
 js-lib:
-    sh js/build_lib.sh
+    sh lib/js/build_lib.sh
 
 [macos]
 js-lib:
-    sh js/build_lib.sh
+    sh lib/js/build_lib.sh
 
 # Windows-only: build libonaz_qjs.lib here, then `just check` + the js tests.
 [windows]
 js-windows:
-    pwsh -NoLogo -NoProfile -File js/build_lib.ps1
-    odin check js -collection:onaz=. -no-entry-point {{ vet }}
-    odin test js -collection:onaz=. {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+    pwsh -NoLogo -NoProfile -File lib/js/build_lib.ps1
+    odin check lib/js -collection:onaz=lib -no-entry-point {{ vet }}
+    odin test lib/js -collection:onaz=lib {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
 # Cross-check the js package for Windows and macOS (check only; no archive
 # is built for those targets here). Run on any host with Odin.
 check-js-cross:
-    odin check js -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
-    odin check js -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
-    odin check js -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check lib/js -collection:onaz=lib -no-entry-point -target:darwin_amd64 {{ vet }}
 
 # Build the Bitcoin Core libsecp256k1 v0.8.0 static archive for this OS
-# (crypto/secp256k1/README.md). Set ONAZ_SECP256K1_DIR if
-# crypto/secp256k1/vendor/secp256k1-0.8.0 is absent.
+# (lib/crypto/secp256k1/README.md). Set ONAZ_SECP256K1_DIR if
+# lib/crypto/secp256k1/vendor/secp256k1-0.8.0 is absent.
 [windows]
 secp256k1-lib:
-    pwsh -NoLogo -NoProfile -File crypto/secp256k1/build_lib.ps1
+    pwsh -NoLogo -NoProfile -File lib/crypto/secp256k1/build_lib.ps1
 
 [linux]
 secp256k1-lib:
-    sh crypto/secp256k1/build_lib.sh
+    sh lib/crypto/secp256k1/build_lib.sh
 
 [macos]
 secp256k1-lib:
-    sh crypto/secp256k1/build_lib.sh
+    sh lib/crypto/secp256k1/build_lib.sh
 
 # Cross-check crypto/secp256k1 for Windows and macOS (check only; no archive
 # is built for those targets here). Run on any host with Odin.
 check-secp256k1-cross:
-    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:windows_amd64 {{ vet }}
-    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_arm64 {{ vet }}
-    odin check crypto/secp256k1 -collection:onaz=. -no-entry-point -target:darwin_amd64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:windows_amd64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:darwin_arm64 {{ vet }}
+    odin check lib/crypto/secp256k1 -collection:onaz=lib -no-entry-point -target:darwin_amd64 {{ vet }}
 
 # Build the libsecp256k1 wasm32 object for js_wasm32 (clang + wasm-ld;
-# crypto/secp256k1/README.md). POSIX shell only: build_lib.ps1 has no wasm mode.
+# lib/crypto/secp256k1/README.md). POSIX shell only: build_lib.ps1 has no wasm mode.
 secp256k1-wasm-lib:
-    sh crypto/secp256k1/build_lib.sh wasm
+    sh lib/crypto/secp256k1/build_lib.sh wasm

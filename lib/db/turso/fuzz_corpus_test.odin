@@ -65,7 +65,10 @@ _fuzz_sort_seeds :: proc(seeds: []Fuzz_Seed) {
 
 @(private, require_results)
 _fuzz_load_seeds :: proc(allocator: runtime.Allocator) -> (seeds: []Fuzz_Seed, ok: bool) {
-	dir := "db/turso/testdata/fuzz"
+	dir := "lib/db/turso/testdata/fuzz"
+	if !os.exists(dir) {
+		dir = "db/turso/testdata/fuzz"
+	}
 	if !os.exists(dir) {
 		dir = "testdata/fuzz"
 	}

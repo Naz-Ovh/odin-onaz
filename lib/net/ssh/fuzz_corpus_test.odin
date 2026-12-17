@@ -77,7 +77,7 @@ fuzz_auth_callbacks :: proc() -> Server_Auth_Callbacks {
 }
 
 fuzz_find_corpus_dir :: proc() -> (dir: string, ok: bool) {
-	candidates := [2]string{"net/ssh/testdata/fuzz", "testdata/fuzz"}
+	candidates := [3]string{"lib/net/ssh/testdata/fuzz", "net/ssh/testdata/fuzz", "testdata/fuzz"}
 	for cand in candidates {
 		if os.exists(cand) {
 			return cand, true

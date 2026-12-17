@@ -12,7 +12,7 @@
 package main
 
 import "onaz:gfx/canvas"
-import inspector "onaz:playground/inspector"
+import inspector "inspector"
 import ui "onaz:ui"
 
 // SNAPSHOT_A11Y_DUMP is the tree dump buffer size for --a11y; the

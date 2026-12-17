@@ -387,8 +387,8 @@ read_ucd_file :: proc(ucd_dir, name: string, allocator := context.allocator) -> 
 
 main :: proc() {
 	args := os.args[1:]
-	ucd_dir := "text/unicode_norm/ucd"
-	out_path := "text/unicode_norm/tables_generated.odin"
+	ucd_dir := "lib/text/unicode_norm/ucd"
+	out_path := "lib/text/unicode_norm/tables_generated.odin"
 	do_download := false
 	for i := 0; i < len(args); i += 1 {
 		switch args[i] {

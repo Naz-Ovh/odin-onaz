@@ -17,8 +17,8 @@ package main
 
 import "core:fmt"
 import "core:os"
-import host "onaz:playground/host"
-import inspector "onaz:playground/inspector"
+import host "host"
+import inspector "inspector"
 import ui "onaz:ui"
 
 // Window title and size for the interactive playground.

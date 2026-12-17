@@ -17,7 +17,7 @@ import "core:fmt"
 import "core:os"
 import "core:testing"
 import "onaz:gfx/canvas"
-import inspector "onaz:playground/inspector"
+import inspector "inspector"
 import ui "onaz:ui"
 
 // SNAP_TEST_CHAR_W is the fake glyph advance (same scheme as the ui
