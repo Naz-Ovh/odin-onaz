@@ -49,6 +49,7 @@ WASM_PKGS :: [?]string{
 	"encoding/dotenv",
 	"encoding/njson",
 	"encoding/codec",
+	"valo",
 	"net/http/multipart",
 	"clio",
 	"cron",
