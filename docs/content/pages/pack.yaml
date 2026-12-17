@@ -1,0 +1,129 @@
+key: pack
+title: "Packaging"
+brief: "One-config cross-platform packaging with pack.yml, pack.Config and low-level Linux and Windows builders."
+aliases:
+  - packaging
+  - installer
+see:
+  - overview
+  - ui
+blocks:
+  - h2: "onaz:pack"
+  - p: >-
+      Batteries-included, single-config cross-platform packager for Odin
+      applications. Describe the app, files/folders, icons, Linux/Windows
+      options and online install scripts in one pack.Config value, then run
+      run_linux(&cfg), run_windows(&cfg), run_bash(&cfg) or run_pwsh(&cfg). The
+      packager reads binaries, walks folders, computes deterministic build IDs,
+      builds archives/installers and updates JSON release manifests
+      automatically.
+  - h2: "Three usage tiers"
+  - bullets:
+      - "Compose-style .yml: pack.load_yaml_file or pack.load_yaml_bytes backed by onaz:encoding/yaml, destroyed with pack.loaded_config_destroy."
+      - "Unified pack.Config in Odin code: run_linux, run_windows, run_bash and run_pwsh, with reports released by pack.run_report_destroy."
+      - "Low-level builders: import onaz:pack/linux, onaz:pack/windows, onaz:pack/squashfs or onaz:pack/core directly."
+  - h2: "Quick example"
+  - code:
+      lang: odin
+      title: "pack_example.odin"
+      code: |
+        package main
+
+        import "onaz:pack"
+
+        main :: proc() {
+          // Tier 1: load a compose-style pack.yml file.
+          lc, lerr := pack.load_yaml_file("pack.yml")
+          if lerr != .None {
+            return
+          }
+          defer pack.loaded_config_destroy(&lc)
+
+          lrep, lerr2 := pack.run_linux(&lc.config)
+          if lerr2 != .None {
+            return
+          }
+          defer pack.run_report_destroy(&lrep)
+
+          wrep, werr := pack.run_windows(&lc.config)
+          if werr != .None {
+            return
+          }
+          defer pack.run_report_destroy(&wrep)
+        }
+  - p: >-
+      Tier 2 constructs pack.Config directly in Odin and calls the same runners.
+      Tier 3 calls individual builders for one output format or subpackage.
+  - h2: "Subpackages"
+  - table:
+      headers:
+        - "Package"
+        - "Purpose"
+      rows:
+        - - "onaz:pack"
+          - "Unified Config, YAML compose loader, file/folder/icon collector, run_linux, run_windows, run_bash and run_pwsh."
+        - - "onaz:pack/core"
+          - "SHA-256/SHA-1/MD5 hashes, 9-hex build_id, POSIX tar/ar/cpio, compression, ELF glibc detection, /usr tree builder and JSON manifests."
+        - - "onaz:pack/squashfs"
+          - "Pure-Odin SquashFS v4.0 writer using zlib through core:compress/deflate."
+        - - "onaz:pack/linux"
+          - "Direct Linux builders: .deb, .rpm, Arch .pkg.tar.zst, .tar.zst/.tar.gz, .run, .AppImage and install.sh."
+        - - "onaz:pack/windows"
+          - "Direct Windows .msi builder (MS-CFB v3, MS-CAB v1.3 MSZIP, MSI tables, dialogs, optional MsiEmbeddedUI), PowerShell 7 install.ps1 and windows-manifest.json."
+        - - "onaz:pack/setup_ui"
+          - "Customizable two-column graphical installer window (680x460) and embeddable wizard built purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app."
+  - h2: "Platform output matrix"
+  - table:
+      headers:
+        - "Platform"
+        - "Output"
+        - "Builder"
+        - "Tool dependencies / notes"
+      rows:
+        - - "Linux"
+          - ".deb for Debian/Ubuntu"
+          - "pack/linux"
+          - "None; pure Odin ar + tar + gzip (dpkg -i, apt install ./pkg.deb)."
+        - - "Linux"
+          - ".rpm for Fedora/RHEL/openSUSE"
+          - "pack/linux"
+          - "None; pure Odin v4 RPM + CPIO newc + gzip (dnf/zypper/rpm)."
+        - - "Linux"
+          - "Arch/CachyOS .pkg.tar.zst"
+          - "pack/linux"
+          - "System zstd only (pacman -U)."
+        - - "Linux"
+          - "Portable .tar.zst or .tar.gz"
+          - "pack/linux"
+          - "zstd for .tar.zst; none for .tar.gz."
+        - - "Linux"
+          - "Self-extracting .run"
+          - "pack/linux"
+          - "None at build; runtime needs gzip + tar. Can bundle custom setup exe or built-in POSIX installer."
+        - - "Linux"
+          - ".AppImage"
+          - "pack/linux + pack/squashfs"
+          - "None; caller supplies a type-2 runtime binary, SquashFS v4 is pure Odin."
+        - - "Linux"
+          - "install.sh online installer"
+          - "pack/linux"
+          - "None; configurable download URL, distro auto-detect, SHA-256 verify, --uninstall."
+        - - "Windows"
+          - ".msi plus optional windows-manifest.json"
+          - "pack/windows"
+          - "None; pure Odin MS-CFB v3 + MSZIP CAB + MSI tables, deterministic on Linux, Windows and macOS; no WiX, MSI SDK or COM."
+        - - "Windows"
+          - "install.ps1 online installer"
+          - "pack/windows"
+          - "PowerShell 7; configurable download URL, SHA-256 verification, uninstall."
+        - - "Cross-platform"
+          - "Graphical setup window or embeddable wizard"
+          - "pack/setup_ui"
+          - "Built on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app; zero OS APIs. Try just setup-demo [--dark|--installed|--fail]."
+  - p: >-
+      Every package builder also updates <out_dir>/<manifest_file>
+      (linux-manifest.json by default) atomically with file name, SHA-256, size,
+      version, architecture and detected ELF glibc floor. Setup window usage is
+      either preset run_window with Wizard_Config/State/Setup_Callbacks or a
+      custom host calling wizard_build inside the UI frame loop and wizard_commit
+      after frame_end commits.

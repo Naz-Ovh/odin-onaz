@@ -1,0 +1,180 @@
+key: quickstart
+title: "Quickstart"
+brief: "Clone or add Onaz to an Odin project, run the playground, and run the repository gates."
+aliases:
+  - install
+  - setup
+see:
+  - overview
+  - paradigm
+  - benchmarks
+blocks:
+  - h2: "1. Clone or add Onaz"
+  - p: >-
+      Onaz is a directory of packages under `lib/`. Use it in place or copy it
+      into another project, keeping the directory structure so sibling
+      `onaz:` imports resolve.
+  - code:
+      lang: sh
+      title: "Clone the repository"
+      code: |
+        git clone https://github.com/Naz-Ovh/odin-onaz.git
+        cd odin-onaz
+  - p: >-
+      To use it from another project, keep the checkout somewhere stable and
+      point the Odin collection at its `lib/` directory.
+  - h2: "2. Build with -collection:onaz=/path/to/odin-onaz/lib"
+  - p: >-
+      All library packages live under `lib/`, so external projects pass
+      `-collection:onaz=<path>/lib`. From this repository itself the
+      collection root is `lib`: `-collection:onaz=lib`.
+  - code:
+      lang: odin
+      title: "main.odin"
+      code: |
+        package main
+
+        import "onaz:gfx/canvas"
+
+        main :: proc() {
+          pixels: [64]u32
+          c := canvas.canvas_make(pixels[:], 8, 8, 8)
+          dirty: [4]canvas.Rect
+          d: canvas.Damage
+          assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
+          assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+          for r in canvas.damage_rects(&d) {
+            canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
+          }
+          assert(pixels[0] == 0 && pixels[18] != 0)
+        }
+  - code:
+      lang: sh
+      title: "Run from the project directory"
+      code: |
+        odin run . -collection:onaz=/path/to/odin-onaz/lib
+  - p: >-
+      From the Onaz repository root, a single package's test can be run with
+      `odin test lib/gfx/canvas -collection:onaz=lib`. Only applications
+      using `lib/js/` need to prepare its native archive on Linux; platform
+      support varies by package.
+  - h2: "3. Run the native Wayland playground"
+  - p: >-
+      On a Linux Wayland desktop, from the repository root, `just playground`
+      builds and opens the native inspector using the same widgets as an
+      application. The window host is separate from the library; applications
+      using `onaz:ui` do not import the inspector.
+  - code:
+      lang: sh
+      title: "Open a component in the playground"
+      code: |
+        just playground
+        just playground button
+        just playground text-field
+        just playground color-picker
+        just playground --list
+  - p: >-
+      Change properties, try Tab and Space, switch between light and dark, and
+      reset the example. The playground is owned by this repository; it is not
+      part of the `onaz:ui` library API.
+  - h2: "4. Run the gates: just check, just test, just check-cross, just check-wasm"
+  - p: >-
+      Gate discovery is automatic through `tools/gate`: every directory
+      holding `.odin` files is checked, tests run only where
+      `*_test.odin` exists, and programs are checked without
+      `-no-entry-point` while libraries use it. The same recipes run on Linux,
+      macOS and Windows (PowerShell 7.4+).
+  - bullets:
+      - "just check: type-check every package for the host OS with the strict vet flags."
+      - "just test: run every package test with the strict vet flags and ODIN_TEST_FAIL_ON_BAD_MEMORY=true."
+      - "just check-cross: type-check every package for windows_amd64 and darwin_arm64."
+      - "just check-wasm: type-check the named WASM-safe pure packages for js_wasm32 with -no-entry-point, excluding test files and native-only file helpers."
+  - code:
+      lang: sh
+      title: "Run the repository gates"
+      code: |
+        just check
+        just test
+        just check-cross
+        just check-wasm
+  - p: >-
+      The platform live-compositor smoke tests self-skip when
+      `WAYLAND_DISPLAY` is unset. On a machine with a display but no focused
+      desktop, skip them explicitly without weakening the tests.
+  - code:
+      lang: sh
+      title: "Skip live-compositor smoke tests on Linux/macOS"
+      code: |
+        ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test
+  - h2: "Platform commands"
+  - tabs:
+      - label: "Linux"
+        blocks:
+          - p: >-
+              Shell (bash/zsh), with `just` and Odin available. The native
+              Wayland playground targets a Linux Wayland desktop.
+          - code:
+              lang: sh
+              title: "Linux commands"
+              code: |
+                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                cd odin-onaz
+
+                odin run . -collection:onaz=lib
+                odin run . -collection:onaz="$HOME/odin-onaz/lib"
+
+                just playground
+                just check
+                just test
+                just check-cross
+                just check-wasm
+                ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test
+      - label: "Windows"
+        blocks:
+          - p: >-
+              PowerShell 7.4+ is required for the `justfile` recipes because it
+              uses `-CommandWithArgs` so positional arguments reach recipes.
+          - code:
+              lang: powershell
+              title: "Windows commands"
+              code: |
+                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                Set-Location odin-onaz
+
+                odin run . -collection:onaz=lib
+                odin run . -collection:onaz="C:\src\odin-onaz\lib"
+
+                just playground
+                just check
+                just test
+                just check-cross
+                just check-wasm
+                $env:ONAZ_SKIP_COMPOSITOR_SMOKE = "1"; just test
+      - label: "macOS"
+        blocks:
+          - p: >-
+              Shell (bash/zsh). The playground recipe exists for macOS hosts, but
+              the primary native UI target is Linux Wayland; package support
+              varies by package.
+          - code:
+              lang: sh
+              title: "macOS commands"
+              code: |
+                git clone https://github.com/Naz-Ovh/odin-onaz.git
+                cd odin-onaz
+
+                odin run . -collection:onaz=lib
+                odin run . -collection:onaz="$HOME/odin-onaz/lib"
+
+                just playground
+                just check
+                just test
+                just check-cross
+                just check-wasm
+                ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test
+  - callout:
+      kind: info
+      title: "Live network tests are opt-in"
+      body: >-
+        Some packages include live tests behind explicit defines or environment
+        flags. The default gate runs offline unit tests and loopback tests.

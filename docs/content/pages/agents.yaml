@@ -1,0 +1,160 @@
+key: agents
+title: "AI and Agents"
+brief: "Use Onaz with AI agents: the onaz CLI, llms.txt, mandatory Odin rules and common pitfalls."
+aliases:
+  - llm
+  - ai
+  - cli
+see:
+  - paradigm
+  - overview
+  - quickstart
+  - ui
+blocks:
+  - h2: "Working with Onaz and coding agents"
+  - p: >-
+      Humans and agents reach Onaz through the repository itself: AGENTS.md,
+      the package READMEs, the canonical YAML documentation catalog, llms.txt
+      and the onaz CLI. The paradigm page is the shared contract. A model that
+      does not know it falls back on habits from Dear ImGui or retained
+      toolkits; the code looks plausible but breaks Onaz contracts, for example
+      applying side effects as soon as button returns true instead of after a
+      committed frame.
+  - h2: "The onaz CLI"
+  - p: >-
+      The onaz CLI reads the canonical catalog in docs/content through
+      tools/docs_ir (loader, validator, terminal renderers and llms.txt
+      emitters). Use it to inspect pages and packages without opening the
+      source tree.
+  - table:
+      headers:
+        - "Command"
+        - "What it does"
+      rows:
+        - - "onaz docs"
+          - "Renders the documentation home: site name and tagline, sections with page titles, keys and briefs, and package groups with package entries."
+        - - "onaz docs details <key>"
+          - "Renders one page as a terminal manual: title, brief, key, slug, folder, doc path, URL, aliases, see links and all blocks, headings, code, callouts, tabs, steps, tables, file trees, cards, accordions, do/don't pairs and package group references. Accepts page keys or aliases."
+        - - "onaz docs pkg <name>"
+          - "Renders one package by import path, path or name (case-insensitive): group, status, platforms, WASM-safety flag, depends, guide, highlights, API summary and example."
+        - - "onaz docs search <q>"
+          - "Case-insensitive search across page title, key, slug, brief and aliases, and package name, import path, path, brief and highlights."
+        - - "llms.txt"
+          - "Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs."
+        - - "llms-full.txt"
+          - "Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference."
+  - code:
+      lang: sh
+      title: "Look up Onaz from the command line"
+      code: |
+        onaz docs
+        onaz docs details paradigm
+        onaz docs details ui
+        onaz docs details architecture
+        onaz docs pkg encoding/yaml
+        onaz docs pkg onaz:net/ws
+        onaz docs search websocket
+  - p: >-
+      Page keys are overview, paradigm, quickstart, ui, net, db, encoding,
+      crypto, pack, benchmarks and agents; aliases such as index, architecture,
+      rules, install, setup, widgets, theme, http, ws, loop, ssh, sql, sqlite,
+      postgres, mysql, turso, yaml, toml, protobuf, zstd, vault, tls, secp256k1,
+      packaging, installer, perf, performance, llm, ai and cli resolve through
+      find_page.
+  - callout:
+      kind: tip
+      title: "Catalog contract"
+      body: >-
+        docs/content/index.yaml defines site metadata, three sections and the
+        ordered package_groups list. docs/content/pages/<key>.yaml defines each
+        page. The loader and validator enforce unique keys, slugs and aliases,
+        valid see and card cross-links, table column counts, do_dont required
+        fields and package group references. The catalog uses YAML 1.2 Core
+        Schema (strict parser defaults): use spaces, no tabs, no duplicate keys
+        and quote ambiguous scalars.
+  - h2: "Mandatory Odin rules summary"
+  - p: >-
+      From AGENTS.md; read .agents/docs/ODIN_RULES.md and
+      .agents/docs/ODIN_PATTERNS.md for detail. Correctness, bounds integrity and
+      cross-platform behaviour outrank performance.
+  - bullets:
+      - "Data before speed: never lose or corrupt data; persistent state is crash-safe (write, flush, rename); untrusted sizes/offsets/ranges use checked arithmetic and explicit bounds checks; never silently truncating cast; never discard an error in network, parser, storage or filesystem code."
+      - "Core/backend isolation: core packages (protocols, parsers, codecs, database engines, UI model) are OS-agnostic with no foreign imports, no OS APIs and no _linux.odin/_windows.odin files. Portable core:os, core:time, core:mem and core:net are allowed. OS code lives only in one backend package per OS; the core never imports or calls a backend."
+      - "Sans-I/O by default, except where truly not needed. Select backends at compile time with file suffixes or #+build tags, never procedure-pointer tables; cross the boundary with big pieces of work (one event batch, one buffer, one present per frame)."
+      - "Zero idle cost and RAM ceiling: block on OS events (epoll on Linux, IOCP/message loop on Windows), never poll or sleep-loop; allocate work state on demand and release when done with vmem.arena_destroy; measure resident memory instead of estimating it."
+      - "Native per-OS features: Windows uses Win32/IOCP/its own TLS and fonts where they serve; Linux is Wayland only, never X11; never add GTK, Qt, SDL, Electron or WebView, and never bundle one OS's libraries onto another."
+      - "No distro assumptions: on Linux load only libraries every desktop distro ships, lazily with core:dynlib; never rely on distro packages, paths or package managers."
+      - "Explicit allocators and arenas: group lifetimes with core:mem/virtual arenas; library packages never use context.temp_allocator; allocating procs accept allocator := context.allocator and pair resources with an immediate defer; reuse fixed I/O buffers with no heap allocation per packet; enable mem.Tracking_Allocator under when ODIN_DEBUG."
+      - "Modern 2026 Odin only: target odin dev-2026-12+; use new core:os (explicit allocator, returns os.Error; never core:os/old or (data, bool)); use #+build, #+private and #+vet, never //+; ban do and using statements and params (using on struct fields only)."
+      - "Data-oriented flat layouts: flat contiguous storage ([]T, [dynamic]T, #soa, core:container/small_array, ring buffers) and generational index handles; no raw pointers into resized arrays or linked lists; use tagged unions or enums with exhaustive switch, not OOP or vtables."
+      - "Explicit errors and valid zero-init: T{} is a valid initial state; return named (value, Error) or (value, bool) and propagate with or_return, or_else, or_break, or_continue; mark fallible or allocating procs @(require_results); no hidden control flow or allocations."
+      - "Concurrency: threads only where measured to help; prefer bounded queues and short-held locks; never hold a lock across blocking I/O; atomics carry a comment stating ordering and why it is correct and must pass -vet-atomic-access."
+      - "Bounds and raw memory: #no_bounds_check, transmute, raw [^]T and pointer arithmetic only on a measured hot path, each with a comment proving bounds, alignment, lifetime and aliasing; validate length, alignment and endianness before reinterpreting bytes."
+      - "Style: Ada_Case types; snake_case procs, vars, fields and packages; SCREAMING_SNAKE_CASE constants; hard tabs; trailing commas on multiline literals; no unnecessary semicolons; keep switches exhaustive (#partial switch only when intentional). Files split by responsibility with a 300-550 line sweet spot and 800-line hard cap (100 per proc); tests live in sibling *_test.odin files."
+      - "Vet and test gate: every change passes just check (odin check with -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors) and just test (odin test with the same flags plus -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true). Release builds use -o:speed -lto:thin -min-link-libs. Never delete tests or weaken asserts, and never claim an unrun check passed."
+      - "Strict C FFI: isolate foreign bindings in dedicated backend files, convert cstring and [^]T to Odin string and []T at the boundary, prefer proc contextless callbacks."
+      - "Verify local stdlib and stay flat: never guess core: or vendor: signatures; check /usr/local/Odin/core/ and /usr/local/Odin/vendor/. Keep packages flat and single-purpose and build only what the plan specifies."
+  - h2: "Common pitfalls"
+  - accordions:
+      - title: "Applying UI side effects inside the build"
+        blocks:
+          - p: >-
+              Widget returns are provisional. Stage effects in application state
+              and apply them only after ui.frame_end returns committed; otherwise
+              a rolled-back frame leaves application state ahead of the retained
+              tree.
+          - code:
+              lang: odin
+              title: "Wrong"
+              code: |
+                clicked, _ := ui.button(&ctx, "save", "Save")
+                if clicked {
+                  apply_save(&app)
+                }
+                _ = ui.frame_end(&ctx)
+      - title: "Using context.temp_allocator in a library package"
+        blocks:
+          - p: >-
+              Library packages never use context.temp_allocator. Accept
+              allocator := context.allocator, pair ownership with an immediate
+              defer, and let applications reset temp storage per event batch or
+              frame.
+      - title: "Ignoring ownership and secret cleanup"
+        blocks:
+          - p: >-
+              Owned results are freed with the same allocator that produced
+              them. Trees/documents use their destroy procs; vault and key
+              material use mem.zero_explicit on every exit path. Wiping only on
+              success is a bug.
+      - title: "Polling or sleeping instead of blocking on OS events"
+        blocks:
+          - p: >-
+              Zero idle cost means blocking on epoll/AFD_POLL/kqueue or the
+              platform message loop. For the UI, context_next_frame_at returning
+              (0, false) means arm no timer. Workers belong in onaz:task, not
+              hidden threads inside a package.
+      - title: "Putting OS code or another UI stack in a core package"
+        blocks:
+          - p: >-
+              No foreign imports or OS APIs in core packages, no X11, no GTK,
+              Qt, SDL, Electron or WebView, and no distro assumptions. OS code
+              belongs in one backend per OS selected by #+build or file suffix.
+      - title: "Using retired Odin patterns"
+        blocks:
+          - p: >-
+              Do not use core:os/old or (data, bool) file reads, //+ comments, do
+              statements or using statements/params. Target odin dev-2026-12+
+              with new core:os returning os.Error and #+build/#+private/#+vet.
+      - title: "Adding silent dependencies or guessing stdlib signatures"
+        blocks:
+          - p: >-
+              Ask before adding a dependency; prefer modern toolchain and latest
+              dependency. Verify core: and vendor: signatures against
+              /usr/local/Odin/core/ and /usr/local/Odin/vendor/ instead of
+              guessing.
+      - title: "Claiming an unrun gate passed"
+        blocks:
+          - p: >-
+              Run just check and just test for your target (plus check-cross and
+              check-wasm when relevant). Report the exact command and result; a
+              partial or skipped check is not a pass.

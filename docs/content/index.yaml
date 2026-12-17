@@ -1,0 +1,39 @@
+site:
+  name: Onaz
+  tagline: Performance and low-RAM Odin library collection.
+  base_url: https://odin-onaz.com
+  docs_base_path: /docs
+  repo_url: https://github.com/Naz-Ovh/odin-onaz
+  license: zlib
+sections:
+  - id: start
+    title: Start Here
+    pages:
+      - overview
+      - paradigm
+      - quickstart
+  - id: guides
+    folder: guides
+    title: Core Guides
+    pages:
+      - ui
+      - net
+      - db
+      - encoding
+      - crypto
+      - pack
+  - id: reference
+    folder: reference
+    title: Reference
+    pages:
+      - benchmarks
+      - agents
+package_groups:
+  - ui
+  - app_gfx_platform
+  - net
+  - db
+  - crypto
+  - encoding_compress
+  - chain
+  - utilities

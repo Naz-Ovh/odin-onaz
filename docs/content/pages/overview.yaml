@@ -1,0 +1,146 @@
+key: overview
+slug: index
+title: "Overview"
+brief: "What Onaz is, the design pillars, and where to start reading."
+aliases:
+  - index
+see:
+  - paradigm
+  - quickstart
+  - ui
+  - net
+  - db
+  - encoding
+  - crypto
+  - pack
+  - benchmarks
+  - agents
+blocks:
+  - h2: "What Onaz is"
+  - p: >-
+      Onaz is a performance and low-RAM Odin library collection. Its packages
+      live under `lib/` and are imported through the `onaz:` collection,
+      so an application chooses only the packages it uses. It is not a framework:
+      it owns no event loop and no threads, and it allocates nothing behind the
+      caller's back.
+  - p: >-
+      The collection spans a headless immediate-style UI core and native
+      backends, sans-I/O networking and database protocol cores with thin
+      drivers, configuration and binary codecs, pure-Odin compression and
+      cryptography, and a cross-platform packager.
+  - callout:
+      kind: tip
+      title: "Start with the paradigm"
+      body: >-
+        Read the paradigm page before writing host or protocol code. It states
+        the contracts that make Onaz code correct: caller-owned storage, the
+        UI frame lifecycle, and sans-I/O cores.
+  - h2: "Design pillars"
+  - bullets:
+      - "Caller-owned memory: storage is passed in slabs, buffers or arenas; library packages never use context.temp_allocator."
+      - "Sans-I/O by default: protocol, parser and codec cores own no sockets, threads or clocks; thin drivers connect them to onaz:net/loop or core:net."
+      - "Immediate-style calls over a retained tree: each build mutates the retained UI tree, and one layout, hit-test and paint pass runs per frame."
+      - "Explicit frame handshakes: dispatch, frame_begin, build, frame_end, present and context_present_ack; build returns are provisional until commit."
+      - "Zero idle cost: block on OS events, allocate work state on demand, and release it when done."
+      - "Data-oriented layout: flat arrays, tagged unions and enums over OOP or vtables, with compile-time platform boundaries."
+      - "Native per-OS features: Win32 and IOCP on Windows; Wayland only on Linux; no GTK, Qt, SDL, Electron or WebView."
+      - "Measured gates: just check, just test, just check-cross and just check-wasm cover every package."
+  - h2: "Quick navigation"
+  - cards:
+      - key: paradigm
+        title: "Paradigm"
+        description: "The ownership, frame, I/O and zero-idle-cost rules every Onaz package follows."
+      - key: quickstart
+        title: "Quickstart"
+        description: "Add Onaz to a project, run the playground, and run the repository gates."
+      - key: ui
+        title: "UI guide"
+        description: "onaz:ui, Precision Compact theme tokens, overlays and the frame contract."
+      - key: net
+        title: "Network guide"
+        description: "Sans-I/O protocol cores and drivers for loop, HTTP, WebSocket, SSH and more."
+      - key: db
+        title: "Database guide"
+        description: "The shared onaz:db tagged-union layer and the SQLite, PostgreSQL, MySQL and Turso drivers."
+      - key: encoding
+        title: "Encoding guide"
+        description: "YAML 1.2, TOML 1.1, protobuf, RLP, Base58, BCS and Zstandard."
+      - key: crypto
+        title: "Crypto guide"
+        description: "Vault storage, sans-I/O TLS, secp256k1 and BIP key derivation."
+      - key: pack
+        title: "Packaging guide"
+        description: "One packaging API for pack.yml, pack.Config and low-level Linux and Windows builders."
+      - key: benchmarks
+        title: "Benchmarks"
+        description: "Dated measured results for HTTP, loops, WebSocket, databases and encoders."
+      - key: agents
+        title: "AI and agents"
+        description: "Use the onaz CLI, llms.txt and the mandatory Odin rules with coding agents."
+  - h2: "Repository layout"
+  - file_tree:
+      - name: "lib/"
+        children:
+          - name: "ui/ and ui/theme, ui/overlay, ui/dialog, ui/toast, ui/tooltip, ui/color_picker"
+          - name: "app/ and platform/ (Windows, Linux Wayland, desktop protocols)"
+          - name: "gfx/canvas, gfx/image, gfx/text"
+          - name: "net/loop, net/http, net/ws, net/ssh, net/sftp, net/jsonrpc, net/dns, net/dial"
+          - name: "db/ and db/sqlite, db/postgres, db/mysql, db/turso"
+          - name: "encoding/ (yaml, toml, protobuf, rlp, base58, bcs) and compress/zstd"
+          - name: "crypto/ (vault, tls, tls12, secp256k1, bip32, bip39, slip10, ripemd160, blowfish, bcrypt_pbkdf)"
+          - name: "chain/, pack/, task/, term/, text/, log/, i18n/, js/"
+      - name: "docs/"
+        children:
+          - name: "benchmarks.md"
+          - name: "port-plan.md"
+          - name: "let-ai-learn.md"
+          - name: "content/ (canonical YAML documentation catalog)"
+      - name: "tools/"
+        children:
+          - name: "gate/ (just check, just test, just check-cross, just check-wasm)"
+          - name: "docs_ir/ (catalog loader, validator, CLI renderers and llms.txt emitters)"
+          - name: "bench_* harnesses"
+      - name: "playground/"
+      - name: "justfile"
+      - name: "README.md and AGENTS.md"
+  - h2: "Minimal build with -collection:onaz=lib"
+  - p: >-
+      All library packages live under `lib/`, so an external project passes
+      `-collection:onaz=<path>/lib`. Inside this repository the collection root
+      is `lib`: `-collection:onaz=lib`.
+  - code:
+      lang: odin
+      title: "main.odin"
+      code: |
+        package main
+
+        import "onaz:gfx/canvas"
+
+        main :: proc() {
+          pixels: [64]u32
+          c := canvas.canvas_make(pixels[:], 8, 8, 8)
+          dirty: [4]canvas.Rect
+          d: canvas.Damage
+          assert(canvas.damage_init(&d, dirty[:], 8, 8) == .None)
+          assert(canvas.damage_add(&d, {2, 2, 4, 4}) == .None)
+          for r in canvas.damage_rects(&d) {
+            canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
+          }
+          assert(pixels[0] == 0 && pixels[18] != 0)
+        }
+  - code:
+      lang: sh
+      title: "Run from the project directory"
+      code: |
+        odin run . -collection:onaz=/path/to/odin-onaz/lib
+  - p: >-
+      From the Onaz repository root, a single package can be tested with
+      `odin test lib/gfx/canvas -collection:onaz=lib`; the full gate is
+      `just check` and `just test`. Live network tests require explicit opt-in.
+  - callout:
+      kind: info
+      title: "Platform support varies by package"
+      body: >-
+        Platform support is documented per package in lib/.../README.md. Linux
+        UI hosts use Wayland only; Windows uses Win32 APIs; only applications
+        using js need its native archive prepared on Linux.

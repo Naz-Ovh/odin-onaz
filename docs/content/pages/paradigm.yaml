@@ -1,0 +1,270 @@
+key: paradigm
+title: "Paradigm"
+brief: "Onaz's identity, ownership model, UI frame contract, sans-I/O split and do/don't rules."
+aliases:
+  - architecture
+  - rules
+see:
+  - overview
+  - quickstart
+  - ui
+  - net
+  - db
+  - agents
+blocks:
+  - h2: "Identity: a library collection, not a framework"
+  - p: >-
+      Onaz extends Odin with independent, lightweight packages. An application
+      imports the packages it needs and keeps ownership of its event loop,
+      memory and presentation. It owns no event loop and no threads, and it
+      allocates nothing behind the caller's back.
+  - p: >-
+      Each package has one responsibility. Core packages (protocols, parsers,
+      codecs, database engines and the UI model) are OS-agnostic and contain no
+      foreign imports and no OS API calls. OS code lives only in one backend
+      package per OS, selected at compile time. The application drives the
+      host and the core; the core never imports or calls a backend.
+  - h2: "Core ideas and why they exist"
+  - h3: "Caller-owned memory"
+  - p: >-
+      The caller supplies the storage a package uses: node and string slabs for
+      the UI, fixed packet buffers for protocol cores, or virtual-memory arenas
+      for grouped lifetimes. Library packages never use
+      `context.temp_allocator`; only applications may, with `free_all` per
+      event batch or frame.
+  - bullets:
+      - "Allocating procs accept allocator := context.allocator and pair resources with an immediate defer."
+      - "I/O buffers are fixed and reused; no heap allocation per received packet."
+      - "Make T{} a valid initial state; support zero-init contexts and handles."
+      - "Enable mem.Tracking_Allocator under when ODIN_DEBUG during development."
+      - "Wipe secrets with mem.zero_explicit after use; packages clear their own temporary key material."
+  - h3: "The host owns the loop and presentation"
+  - p: >-
+      Onaz packages do not start threads or block on hidden I/O. A blocking
+      driver blocks only inside the caller's own proc call, and async drivers
+      run on a caller-owned onaz:net/loop. For the UI the host dispatches
+      platform events, asks onaz:ui to build a frame, presents the caller's
+      pixels and acknowledges presentation.
+  - code:
+      lang: text
+      title: "Ownership and call direction"
+      code: |
+        app  <->  host  <->  onaz:ui  <->  onaz:gfx/canvas
+                         ^                |
+                         |                v
+                    caller-owned       caller-owned
+                    storage/theme      pixel surface
+        platform backends feed host events; ui never calls a backend.
+  - h3: "Sans-I/O cores plus thin drivers"
+  - p: >-
+      Every protocol package has a sans-I/O core and thin drivers: an async
+      driver on onaz:net/loop and a blocking driver on core:net. Bytes go into
+      the core through a feed proc; bytes come out into caller-owned buffers;
+      events borrow from the receive buffer. Core:nbio is unused.
+  - p: >-
+      One core serves both drivers, can be tested without a network, and
+      matches the core/backend isolation rule. The extra call layer is not a
+      measurable cost: bench_http measures the HTTP parser at 129.8 ns against
+      2,510.5 ns for a full loopback read, so the parser is 5.2% of a socket
+      read and one driver-to-core call is about 0.04% of that read.
+  - bullets:
+      - "Cross the core/driver boundary once per buffer, never per byte."
+      - "Make no copies and no allocation per event; events borrow the receive buffer until the next feed."
+      - "Benchmark each core alone and through each driver."
+      - "The existing TLS packages own their socket; a sans-I/O TLS core is crypto/tls (TLS 1.3)."
+  - h3: "Immediate-style calls over a retained tree"
+  - p: >-
+      Widget procs such as ui.button, ui.column and ui.label are called during
+      each build, but they mutate a retained tree owned by the ui.Context. The
+      core performs one hit-test, focus pass, layout pass and paint into a
+      caller-supplied canvas.Canvas. There are no widget objects with vtables
+      and no hidden heap for the tree.
+  - p: >-
+      Widget procs return provisional results. ui.button reports clicked on the
+      frame a pending activation is consumed; ui.toggle returns changed only on
+      that frame; ui.slider, ui.tabs and ui.split_pane return pending values
+      that win over the passed value until a commit consumes them. Adopt these
+      results after a committed frame_end.
+  - h3: "Frame lifecycle: dispatch, begin, build, end, present, ack"
+  - bullets:
+      - "dispatch: host events are dispatched against the last committed rects before frame_begin; input never touches a half-built frame."
+      - "frame_begin: bind the surface, device size and permille scale, then build with widget calls."
+      - "frame_end: returns (committed, err); on success it commits the tree and paints damage rects; on failure it rolls back and leaves the previous tree, rects, damage and strings untouched."
+      - "present: the host presents the surface; frame_end itself never presents."
+      - "ack: call context_present_ack after presenting (true) or cancelling the buffer (false) before the next dispatch or frame_begin."
+  - p: >-
+      A rolled-back frame leaves previous state intact, and pending activations
+      or edits fire once on the next committed frame from the application's
+      point of view. When the host switches to a fresh or cleared buffer (new
+      surface, resize realloc, first frame), call context_damage_all before
+      frame_begin so the whole surface is repainted. context_theme_changed does
+      the same after theme mutations.
+  - h3: "Damage-driven repaint"
+  - p: >-
+      onaz:gfx/canvas tracks dirty rectangles with canvas.Damage. The UI adds
+      damage only where the frame changed and paints only those rects. Passing
+      false to context_present_ack retains all unpresented damage; a true ack
+      after a paint error retains only the failed rects. context_damage_rects
+      exposes the painted damage for partial host presents.
+  - h3: "Zero idle cost"
+  - p: >-
+      Work state is allocated on demand and released when done, and idle loops
+      block on OS events rather than polling or sleeping. Linux net/loop uses
+      epoll, eventfd and timerfd; Windows uses AFD_POLL over an IOCP port;
+      Darwin uses kqueue with EVFILT_USER and EVFILT_TIMER. After dispatch and
+      frame_end, context_next_frame_at returns (0, false) when idle, meaning the
+      host should block with no timer armed; animations wake only while active.
+  - h3: "Scale in permille"
+  - p: >-
+      Layout and metrics are expressed in logical pixels and converted to device
+      pixels at the frame scale in permille (1000 = 1x). frame_begin takes the
+      scale; scale_px rounds halves up with a minimum of 1 device pixel, and
+      scale_of / scale_at expose the same conversion to overlay painters.
+  - h3: "Theme tokens"
+  - p: >-
+      Theme values are caller-owned tokens in onaz:ui/theme: colours (bg,
+      surface, text, muted, accent, accent_text, border, hover, pressed, focus,
+      selection, track, thumb, disabled and optional extended tokens) and i32
+      logical size fields (font_size, pad, gap, radius, focus_ring_w,
+      scrollbar_w). No widget hard-codes a colour or size. theme.init and
+      theme.init_dark fill Precision Compact defaults, theme.valid validates a
+      theme, and theme.set_accent derives accent_text for contrast.
+  - h2: "Rules as do/don't pairs"
+  - do_dont:
+      - title: "Stage side effects until the frame commits"
+        lang: odin
+        do: |
+          clicked, _ := ui.button(&ctx, "save", "Save")
+          if clicked {
+            pending_save = true
+          }
+          committed, _ := ui.frame_end(&ctx)
+          if committed {
+            apply_pending(&app)
+          }
+        dont: |
+          clicked, _ := ui.button(&ctx, "save", "Save")
+          if clicked {
+            apply_pending(&app)
+          }
+          _ = ui.frame_end(&ctx)
+        note: "Build returns are provisional; a rolled-back frame must not apply side effects."
+      - title: "Bind caller-owned storage to the UI context"
+        lang: odin
+        do: |
+          th: theme.Theme
+          theme.init(&th)
+          nodes: [256]ui.Node
+          strings_a: [8192]u8
+          strings_b: [8192]u8
+          damage: [16]canvas.Rect
+          cfg := ui.Config{
+            nodes = nodes[:],
+            strings_a = strings_a[:],
+            strings_b = strings_b[:],
+            damage = damage[:],
+            theme = &th,
+            text = text_iface,
+          }
+          ctx: ui.Context
+          if err := ui.context_init(&ctx, cfg); err != nil {
+            return
+          }
+        dont: |
+          // There is no hidden allocator or implicit OS event loop.
+          // Storage, theme and text interface are caller-owned by design.
+          ctx: ui.Context
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+        note: "The context has no valid zero configuration; pass slabs, theme and a text interface."
+      - title: "Pair explicit allocations with cleanup"
+        lang: odin
+        do: |
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
+          if err.code != .None {
+            return
+          }
+          defer yaml.tree_destroy(&tree)
+        dont: |
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
+          if err.code != .None {
+            return
+          }
+          // Leaving the tree undestroyed leaks its flat node array.
+          _ = yaml.doc_root(&tree, 0)
+        note: "Owned results are freed with the same allocator, paired immediately with defer."
+      - title: "Keep OS code in backend files"
+        lang: odin
+        do: |
+          // Core: parse bytes; no foreign imports, no OS packages.
+          consumed, written, ev, err := transport_feed(t, recv_buf, send_buf)
+        dont: |
+          // Core: do not open sockets or call OS APIs directly.
+          // A thin driver on core:net or onaz:net/loop owns the socket.
+          sock := open_raw_socket(...)
+        note: "Compile-time backends select OS code; the core never imports or calls a backend."
+  - h2: "Common mistakes"
+  - accordions:
+      - title: "Applying an effect as soon as a widget returns true"
+        blocks:
+          - p: >-
+              This breaks rollback: if frame_end fails, the previous tree is
+              retained while the application already mutated its state. Stage
+              the side effect and apply it only when frame_end returns committed.
+      - title: "Forgetting present acknowledgement"
+        blocks:
+          - p: >-
+              After frame_end arms the acknowledgement gate, call
+              context_present_ack(true) after presenting or (false) after
+              discarding the buffer, before the next dispatch or frame_begin.
+              Discarding retains all unpresented damage.
+      - title: "Repainting incrementally into a fresh buffer"
+        blocks:
+          - p: >-
+              Damage-driven paint assumes the presented buffer still holds the
+              previous frame's pixels. After a new surface, resize realloc,
+              first frame or theme change, call context_damage_all before
+              frame_begin.
+      - title: "Assuming Onaz owns an event loop or polls when idle"
+        blocks:
+          - p: >-
+              The host owns the loop. Block on OS events; when
+              context_next_frame_at returns (0, false), arm no timer. Never
+              add poll or sleep loops.
+  - h2: "Coming from other libraries"
+  - table:
+      headers:
+        - "Approach"
+        - "Typical model"
+        - "How Onaz differs"
+      rows:
+        - - "Dear ImGui"
+          - "Immediate-mode calls usually feed an internal draw list, with state and rendering conventions supplied by the library or its backends."
+          - "Onaz calls also build from scratch each frame, but the result is a retained tree with staged/committed frames, caller-owned slabs, a headless core and damage-only paint into a caller canvas. Side effects wait for commit."
+        - - "Retained GUI toolkits"
+          - "The toolkit owns the widget tree, object model, event loop and often the windowing stack."
+          - "Onaz retains the tree internally but the caller owns storage, the loop, theme and surface. Widget calls are immediate-style, layout/hit-test/focus run once per frame, and there are no vtables or hidden threads."
+        - - "Odin standard library"
+          - "Provides general building blocks and platform primitives such as core:net, core:encoding/json and core:crypto."
+          - "Onaz adds collection packages over those primitives: sans-I/O protocol cores with async and blocking drivers, pure-Odin encoders and crypto, a headless UI core, and native per-OS backends selected at compile time."
+  - h2: "Glossary"
+  - table:
+      headers:
+        - "Term"
+        - "Meaning"
+      rows:
+        - - "Node"
+          - "One retained UI entry stored in the caller-owned nodes slab, addressed by a generational handle during a frame."
+        - - "Frame"
+          - "One begin-to-end build of the UI tree, ending in a commit or rollback."
+        - - "Commit"
+          - "The successful outcome of frame_end that swaps staged storage and publishes the new tree and painted rects."
+        - - "Damage"
+          - "A set of device-pixel rectangles that changed and must be repainted or presented."
+        - - "Host"
+          - "The application-side code that owns the event loop, dispatch, surface presentation and acknowledgement."
+        - - "Overlay"
+          - "A floating control painted by onaz:ui/overlay over a committed base frame, such as menus, selects, popovers and popups."
+        - - "Scale in permille"
+          - "The frame scale where 1000 means 1x, used to convert logical pixels to device pixels."
+        - - "Token"
+          - "A caller-owned colour or metric field in onaz:ui/theme that widgets read instead of hard-coding values."

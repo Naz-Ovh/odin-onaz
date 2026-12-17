@@ -1,0 +1,131 @@
+key: db
+title: "Databases"
+brief: "The shared onaz:db tagged-union SQL layer and the SQLite, PostgreSQL, MySQL and Turso drivers."
+aliases:
+  - sql
+  - sqlite
+  - postgres
+  - mysql
+  - turso
+see:
+  - encoding
+  - benchmarks
+blocks:
+  - h2: "Unified layer: onaz:db"
+  - p: >-
+      onaz:db puts one small, explicit API over four database drivers:
+      onaz:db/postgres, onaz:db/mysql, onaz:db/sqlite and onaz:db/turso.
+      Imports are one-way: db imports the drivers, no driver imports db, and no
+      driver file needs to change. Applications that use one engine can still
+      call its driver directly for engine-specific features such as PostgreSQL
+      COPY, pipelining, LISTEN/NOTIFY and pool control.
+  - bullets:
+      - "Tagged unions, zero vtables: Conn is union { ^postgres.Conn, ^mysql.Conn, ^sqlite.DB, ^turso.Conn }; Stmt and Row are manual tagged unions and Rows/Struct_Plan carry native variants. No procedure-pointer table or virtual dispatch exists."
+      - "One switch per real-work call: exec, exec_params, prepare, step, bind_params, tx_*, with_transaction, query_all, query_all_struct, query_one_struct and scan_* each dispatch on their tagged driver once."
+      - "Borrowed rows: low-tier Row views read column text/blob slices straight from native statement buffers for the current row; bytes copy only when the caller asks for *_owned."
+      - "Placeholder translation once: PostgreSQL SQL with portable ? rewrites to $1, $2, ... once at prepare time (or once per one-shot call because the blocking driver has no persistent statement handle). MySQL, SQLite and Turso receive SQL unchanged."
+      - "No temp allocator: library code uses explicit allocators and defer frees; context.temp_allocator never appears."
+  - h2: "Strict struct scanning and transactions"
+  - p: >-
+      Struct scanning pre-resolves tags and field offsets once per result set
+      into a Struct_Plan(T) with no reflection or string lookup per row. Fields
+      use db:"name", db:"-" to skip, and Maybe(T) for optional columns.
+      Strict validation rejects NULL into non-Maybe fields
+      (Null_Into_Non_Null), narrowing overflow (Integer_Overflow), storage-class
+      mismatch (Type_Mismatch), invalid UTF-8 when validate_utf8 is set, and
+      unknown/missing columns when strict_columns is set.
+  - p: >-
+      Transactions span the tagged layer: tx_begin, tx_commit, tx_rollback,
+      tx_savepoint, tx_release, tx_rollback_to and with_transaction (commits on
+      nil, rolls back on error). SQLite and Turso ignore isolation/read-only
+      options because those engines expose plain BEGIN semantics. Parameters
+      always travel through each driver's binary/wire binding path
+      (Param :: union { i16, i32, i64, f32, f64, bool, string, []u8 }, nil for
+      NULL) and identifiers/literals have dialect-aware sanitizers.
+  - code:
+      lang: odin
+      title: "items.odin"
+      code: |
+        import "onaz:db"
+
+        Item_Row :: struct {
+          id:   i64           `db:"id"`,
+          name: string        `db:"name"`,
+          note: Maybe(string) `db:"note"`,
+        }
+
+        load_items :: proc(c: db.Conn, allocator := context.allocator) -> ([]Item_Row, db.Error) {
+          opts := db.Scan_Options{strict_columns = true, validate_utf8 = true}
+          rows, err := db.query_all_struct(
+            Item_Row,
+            c,
+            "SELECT id, name, note FROM items WHERE id > ?",
+            []db.Param{db.Param(i64(0))},
+            opts,
+            allocator,
+          )
+          if err != .None {
+            return nil, err
+          }
+          return rows, .None
+        }
+
+        // Free with db.free_owned_structs(Item_Row, rows, allocator) when done.
+  - p: >-
+      The cross-driver benchmarks in tools/bench_db show every hot-path SQLite
+      and Turso workload within the <= 1.00% overhead budget, with placeholder
+      translation paid once at prepare time. Other benchmark details are recorded in the benchmarks page.
+  - h2: "Direct engine drivers"
+  - h3: "onaz:db/sqlite"
+  - p: >-
+      Pure-Odin SQLite foundation spanning phases 1 through 6. Phase 1 is the
+      sans-I/O storage stack: VFS boundary, SQLite file-format codecs,
+      fixed-capacity read pager and B-tree cursors. Phase 2 adds a
+      zero-allocation tokenizer, flat AST and parser; phase 3 adds schema
+      catalog, VDBE bytecode VM, SELECT compiler and prepared statement
+      execution. Later phases add writable VFS, crash-safe rollback-journal pager
+      (journal sync before database writes), writable B-trees with splits and
+      overflow, DDL/DML, transactions, savepoints, O(log N) rowid seeks,
+      secondary index DDL/maintenance/seeks, sanitizers, bound parameters and
+      Struct_Plan scanning.
+  - bullets:
+      - "VFS is a tagged union over Memory_VFS and File_VFS: no procedure-pointer tables and no foreign code."
+      - "Commit protocol writes a SQLite-format rollback journal, syncs it, writes dirty pages, syncs the database, then removes the journal."
+      - "Not yet implemented: WAL commit mode, partial/expression/DESC indexes, triggers, views, ON CONFLICT upserts, INSERT ... SELECT, RETURNING, and column constraint enforcement beyond rowid and explicit secondary-index conflicts."
+  - h3: "onaz:db/postgres"
+  - p: >-
+      Pure-Odin PostgreSQL client for PostgreSQL 18 and newer. The protocol core
+      is OS-agnostic and sans-I/O; thin blocking (core:net) and async
+      (onaz:net/loop) drivers add sockets and TLS (onaz:crypto/tls TLS 1.3).
+      It requests protocol 3.2 and accepts a 3.0 downgrade; version 3.1 is
+      reserved and older servers (< 180000) are refused. Auth covers
+      SCRAM-SHA-256, SCRAM-SHA-256-PLUS, MD5 and cleartext. Queries cover
+      simple, extended, pipelining, COPY in/out, LISTEN/NOTIFY, notices, server
+      errors and cancel requests.
+  - bullets:
+      - "Borrowed slices in core Event are valid only until the next core_feed call."
+      - "A per-loop lock-free Pool uses fixed arrays, LIFO idle reuse, FIFO waiters, generational handles, PgBouncer-style policies and lifetime jitter; checkout/return takes no OS call, lock or allocation."
+      - "Async_Conn and Async_Pool run over onaz:net/loop with TCP and Unix sockets, optional TLS, DISCARD ALL reset on release and caller-supplied now_ms."
+  - h3: "onaz:db/mysql"
+  - p: >-
+      Pure-Odin OS-agnostic MySQL and MariaDB wire-protocol client with a
+      sans-I/O core and thin blocking (core:net) and async (onaz:net/loop)
+      drivers. It implements mysql_native_password, caching_sha2_password
+      fast/full auth, MariaDB client_ed25519, text and binary result sets,
+      multiple result sets, optional LOAD DATA LOCAL (disabled by default),
+      TLS through onaz:crypto/tls, and zlib or onaz:compress/zstd wire
+      compression. Binary parameters use COM_STMT_PREPARE/EXECUTE/CLOSE;
+      sanitizers, transactions/savepoints, Struct_Plan scanning and a fixed-array
+      per-loop Pool are included.
+  - h3: "onaz:db/turso"
+  - p: >-
+      Pure-Odin port of the Turso SQLite-compatible database engine, completely
+      separate from onaz:db/sqlite (it never imports it and shares no code). It
+      provides a completion-driven sans-I/O I/O boundary, SQLite-compatible
+      file and record codecs, a WAL reader/writer/checkpoint, a WAL-aware pager
+      with fixed page cache, read-only table/index cursors, standalone
+      tokenizer/AST/parser, execution VM, prepared statements, writable
+      B-trees, transactions and nested savepoints, sanitizers, bound parameters
+      and Struct_Plan scanning. Phase 3 is in progress; sqlite3-compatible files
+      interoperate with SQLite 3.53.4.
+  - package_group: db

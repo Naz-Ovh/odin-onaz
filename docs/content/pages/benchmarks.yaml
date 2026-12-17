@@ -1,0 +1,247 @@
+key: benchmarks
+title: "Benchmarks"
+brief: "Measured results from the dated tools/bench_* runs, machine caveats and how to rerun."
+aliases:
+  - perf
+  - performance
+see:
+  - net
+  - db
+  - encoding
+  - quickstart
+blocks:
+  - h2: "How to run"
+  - p: >-
+      Build each tool with -o:speed, then run the binary. All library packages
+      live under lib/, so the collection root is -collection:onaz=lib (older
+      notes that say -collection:onaz=. refer to the pre-lib layout).
+  - code:
+      lang: sh
+      title: "Build and run a benchmark tool"
+      code: |
+        odin build tools/<tool> -collection:onaz=lib -o:speed -out:/tmp/<tool>
+        /tmp/<tool>
+  - table:
+      headers:
+        - "Tool"
+        - "What it measures"
+      rows:
+        - - "bench_loop"
+          - "net/loop: RAM per idle connection, echo messages/s over TCP loopback"
+        - - "bench_http"
+          - "net/http/parse alone (no I/O), then net/http read_head through a loopback socket"
+        - - "bench_http_server"
+          - "net/http/server on net/loop: requests/s with keep-alive and pipelining, RAM per idle connection, SO_REUSEPORT scaling"
+        - - "bench_ws"
+          - "net/ws/codec alone (no I/O): frame parse, unmask, permessage-deflate"
+        - - "bench_ws_server"
+          - "net/ws/server on net/loop: echo, pub/sub fan-out, RAM per idle connection"
+        - - "bench_encoding"
+          - "encoding/toml, encoding/yaml and core:encoding/json on the same 1,000-entry document"
+  - h2: "Measured results"
+  - h3: "Protocol split: bench_http"
+  - p: >-
+      bench_http measures the same HTTP response head two ways: the parser
+      alone (sans-I/O, bytes already in memory) and the full read through a
+      loopback socket.
+  - table:
+      headers:
+        - "Measurement"
+        - "Result"
+      rows:
+        - - "Parser alone, response/browser (367 bytes)"
+          - "129.83 ns/op, 2695.9 MB/s"
+        - - "Full read through loopback socket, head/browser"
+          - "2510.5 ns/response, 5021.08 us total for 2000 responses"
+        - - "Parser share of full read"
+          - "5.2%"
+        - - "Allocations per head read (browser / cdn20)"
+          - "1 / 1"
+        - - "Parse request/small"
+          - "20.68 ns/op, 1706.2 MB/s"
+        - - "Parse request/browser"
+          - "157.79 ns/op, 3221.4 MB/s"
+        - - "Parse response/cdn20"
+          - "269.96 ns/op, 2607.1 MB/s"
+  - h3: "Loop memory and throughput: bench_loop"
+  - table:
+      headers:
+        - "Measurement"
+        - "Result"
+      rows:
+        - - "Idle connections (10,000)"
+          - "RSS 2,396,160 -> 3,678,208 B; 128.20 B/pair; 64.10 B/endpoint"
+        - - "Slot and stride"
+          - "slot 64 B, stride 64 B"
+        - - "Loop total including bookkeeping"
+          - "1,837,544 B; 91.88 B/endpoint including loop"
+        - - "TCP loopback echo, 64 B, 1 connection, inflight 16"
+          - "2,794,950 messages/s (median of 5)"
+        - - "TCP loopback echo, 4096 B, 1 connection, inflight 16"
+          - "514,076 messages/s (median of 5)"
+        - - "TCP loopback echo, 64 B, 100 connections, inflight 1"
+          - "195,541 messages/s (median of 5)"
+  - h3: "HTTP server scaling: bench_http_server"
+  - p: >-
+      The 2026-12-17 scaling run measures keep-alive TCP loopback traffic with
+      SO_REUSEPORT loops. Four loops deliver 5.78M requests/s at pipeline 16,
+      a 2.45x speedup over one loop.
+  - table:
+      headers:
+        - "Loops"
+        - "Client threads"
+        - "Conns"
+        - "Pipeline"
+        - "Requests/s"
+        - "Speedup"
+        - "VmRSS KiB"
+      rows:
+        - - "1"
+          - "1"
+          - "100"
+          - "1"
+          - "274121"
+          - "1.00x"
+          - "4976"
+        - - "1"
+          - "1"
+          - "100"
+          - "16"
+          - "2360023"
+          - "1.00x"
+          - "4976"
+        - - "2"
+          - "2"
+          - "100"
+          - "1"
+          - "401184"
+          - "1.46x"
+          - "6112"
+        - - "2"
+          - "2"
+          - "100"
+          - "16"
+          - "3751973"
+          - "1.59x"
+          - "6112"
+        - - "4"
+          - "4"
+          - "100"
+          - "1"
+          - "584556"
+          - "2.13x"
+          - "8384"
+        - - "4"
+          - "4"
+          - "100"
+          - "16"
+          - "5788482"
+          - "2.45x"
+          - "8524"
+        - - "8"
+          - "8"
+          - "100"
+          - "1"
+          - "547165"
+          - "2.00x"
+          - "10000"
+        - - "8"
+          - "8"
+          - "100"
+          - "16"
+          - "5335427"
+          - "2.26x"
+          - "13280"
+  - p: >-
+      The earlier 2026-12-16 run also reported idle keep-alive RSS of 3514368 ->
+      3715072 B for 1000 connections, 200.70 B/conn for server and client
+      endpoints in one process, and 2,552,428 requests/s for 100 connections at
+      pipeline 16 on one loop.
+  - h3: "WebSocket codec: bench_ws"
+  - table:
+      headers:
+        - "Measurement"
+        - "Result"
+      rows:
+        - - "parse+unmask, 64 B messages"
+          - "7.149 GB/s (payload touched)"
+        - - "parse+unmask, 4 KiB messages"
+          - "28.506 GB/s (payload touched)"
+        - - "parse+unmask, 1 MiB messages"
+          - "12.561 GB/s (payload touched)"
+        - - "permessage-deflate round trip, 64 B"
+          - "206,444 round trips/s"
+        - - "permessage-deflate round trip, 4096 B"
+          - "93,500 round trips/s"
+        - - "permessage-deflate round trip, 1 MiB"
+          - "606 round trips/s"
+        - - "Parse header only, 64 B"
+          - "106,383,997 frames/s"
+  - h3: "WebSocket server: bench_ws_server"
+  - table:
+      headers:
+        - "Measurement"
+        - "Result"
+      rows:
+        - - "Idle RSS, 1000 connections"
+          - "before 16,433,152 B, during 16,461,824 B; delta 28,672 B; 28 B/conn"
+        - - "Pub/sub fan-out"
+          - "1000 subscribers, 1024 rounds, burst 64, 1,024,000 deliveries in 157 ms"
+        - - "Pub/sub publish rate"
+          - "6491 publishes/s"
+        - - "Pub/sub delivery rate"
+          - "6,491,252 deliveries/s"
+        - - "Echo, 64 B, 100 connections"
+          - "166,045 msgs/s"
+  - h3: "Encoders: bench_encoding"
+  - table:
+      headers:
+        - "Operation"
+        - "Throughput"
+        - "Time per op"
+        - "Input size"
+      rows:
+        - - "yaml.parse (DOM)"
+          - "268.62 MB/s"
+          - "0.491 ms/op"
+          - "135 KB, 100 iters"
+        - - "yaml.unmarshal (arena)"
+          - "183.36 MB/s"
+          - "0.720 ms/op"
+          - "135 KB, 100 iters"
+        - - "yaml.marshal (arena)"
+          - "268.00 MB/s"
+          - "0.492 ms/op"
+          - "135 KB, 100 iters"
+        - - "toml.parse (DOM)"
+          - "230.79 MB/s"
+          - "0.559 ms/op"
+          - "132 KB, 100 iters"
+        - - "toml.unmarshal (arena)"
+          - "141.74 MB/s"
+          - "0.911 ms/op"
+          - "132 KB, 100 iters"
+        - - "toml.marshal (arena)"
+          - "240.83 MB/s"
+          - "0.536 ms/op"
+          - "132 KB, 100 iters"
+        - - "json.unmarshal (arena)"
+          - "79.61 MB/s"
+          - "1.502 ms/op"
+          - "122 KB, 100 iters"
+        - - "json.marshal (arena)"
+          - "53.71 MB/s"
+          - "2.226 ms/op"
+          - "122 KB, 100 iters"
+  - h2: "Machine caveats"
+  - bullets:
+      - "Baseline run dated 2026-12-16: commit 58bfa30, clean apart from docs; Odin dev-2026-12-nightly:709b1cf built with -o:speed."
+      - "Machine: Intel Core i3-10100 (4 cores, 8 threads, 3.6 GHz), 22 GiB RAM, Linux 7.3.0."
+      - "The machine was not idle (desktop session open, load average 1.4, 15 GiB RAM in use). Each tool ran once, and the tools take medians where they say so; treat small differences as noise."
+      - "The SO_REUSEPORT scaling table was recorded separately on 2026-12-17; the benchmark document rule is to add each new run as a new dated section at the top and never edit an old run."
+  - callout:
+      kind: info
+      title: "Read numbers as dated measurements"
+      body: >-
+        These are single-machine runs, not guarantees. Rerun the tools on your
+        own hardware with -o:speed before making optimization decisions.
