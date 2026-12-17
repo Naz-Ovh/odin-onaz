@@ -2,27 +2,36 @@
 // portable core:os file.
 package sqlite
 
+import "base:runtime"
 import "core:os"
 
-// Memory_VFS reads pages from a caller-owned byte slice. It makes no OS calls
-// and performs no allocations.
+// Memory_VFS reads pages from a caller-owned byte slice, or owns a growable
+// byte buffer when opened writable.
 Memory_VFS :: struct {
-	data: []u8,
+	data:      []u8,
+	owned:     [dynamic]u8,
+	writable:  bool,
+	allocator: runtime.Allocator,
 }
 
-// memory_vfs_init binds vfs to data. The slice must outlive every user.
+// memory_vfs_init binds vfs to read-only caller data. The slice must outlive
+// every user.
 memory_vfs_init :: proc(vfs: ^Memory_VFS, data: []u8) -> Error {
 	if vfs == nil {
 		return .Invalid_Argument
 	}
+	vfs^ = {}
 	vfs.data = data
 	return .None
 }
 
-// File_VFS reads pages from one read-only portable core:os file.
+// File_VFS reads or writes one portable core:os file.
 File_VFS :: struct {
-	file: ^os.File,
-	size: i64,
+	file:      ^os.File,
+	size:      i64,
+	path:      string,
+	allocator: runtime.Allocator,
+	writable:  bool,
 }
 
 // file_vfs_open opens path read-only and records its size.
@@ -52,13 +61,15 @@ file_vfs_close :: proc(vfs: ^File_VFS) -> Error {
 	if vfs == nil {
 		return .Invalid_Argument
 	}
+	if len(vfs.path) > 0 && raw_data(vfs.path) != nil {
+		delete(vfs.path, vfs.allocator)
+	}
 	if vfs.file == nil {
-		vfs.size = 0
+		vfs^ = {}
 		return .None
 	}
 	cerr := os.close(vfs.file)
-	vfs.file = nil
-	vfs.size = 0
+	vfs^ = {}
 	if cerr != nil {
 		return .IO_Error
 	}

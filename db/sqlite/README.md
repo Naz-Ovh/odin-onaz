@@ -1,14 +1,17 @@
 # onaz:db/sqlite — pure-Odin SQLite foundation
 
-Phases 1, 2 and 3 of the pure-Odin SQLite port. Phase 1 is the sans-I/O storage
-stack: VFS boundary, SQLite 3 file-format codecs, fixed-capacity read pager,
-and a read-only B-tree cursor for table and index pages. Phase 2 adds the
-zero-allocation SQL tokenizer, flat index-addressed AST and recursive-descent
-parser. Phase 3 adds the schema catalog, VDBE bytecode virtual machine, SQL
-`SELECT` query compiler, and prepared statement execution API (`DB`, `Stmt`,
-`prepare`/`bind_*`/`step`/`column_*`/`reset`/`finalize`, and `query_all`).
-Write paths (WAL/rollback journal, B-tree mutations, DML execution) are later
-phases.
+Phases 1 through 4 of the pure-Odin SQLite port. Phase 1 is the sans-I/O
+storage stack: VFS boundary, SQLite 3 file-format codecs, fixed-capacity read
+pager, and a read-only B-tree cursor for table and index pages. Phase 2 adds
+the zero-allocation SQL tokenizer, flat index-addressed AST and recursive-
+descent parser. Phase 3 adds the schema catalog, VDBE bytecode virtual
+machine, SQL `SELECT` query compiler, and prepared statement execution API
+(`DB`, `Stmt`, `prepare`/`bind_*`/`step`/`column_*`/`reset`/`finalize`,
+and `query_all`). Phase 4 adds the writable VFS, crash-safe rollback-journal
+pager, writable table B-trees with page splits and freelist, SQL DDL/DML
+execution (`CREATE TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`,
+`BEGIN`/`COMMIT`/`ROLLBACK`), and high-tier `exec`/`with_transaction` helpers.
+WAL and write-side indexes are later phases.
 
 ## Architecture
 
@@ -23,6 +26,24 @@ VFS union { ^Memory_VFS, ^File_VFS }
 ```
 
 - `error.odin`: shared `Error` enum.
+- `format_write.odin`: 1–9 byte varint encoder, minimal-width signed integer
+  serial types, IEEE-754 `f64`, NULL/TEXT/BLOB record encoder, and 100-byte
+  SQLite database header serializer.
+- `vfs_write.odin`: writable memory growth, `file_vfs_open_rw`, positional
+  writes, truncate, sync, sibling `<path>-journal` file and hot-journal
+  recovery.
+- `pager_write.odin`: dirty-page snapshots, freelist allocation/free, rollback
+  journal commit protocol (journal sync before DB writes), rollback and
+  brand-new database formatting.
+- `btree_write_page.odin`, `btree_write.odin`, `btree_write_delete.odin`:
+  table leaf/interior cell codecs, page repacking/defragmentation, overflow
+  page chains, leaf/interior/root splits, rowid insertion/deletion/update,
+  ancestor key repair, empty-leaf removal and tree page freeing.
+- `db_write.odin`: `db_open_memory_rw`, `db_open_file_rw`, `db_memory_bytes`
+  and catalog refresh after DDL/rollback.
+- `exec_write.odin`, `ddl_write.odin`, `dml_write_compile.odin`,
+  `dml_write.odin`: write prepare dispatch, transaction statements, DDL/DML
+  execution, `exec`, `last_insert_rowid`, `changes` and `with_transaction`.
 - `vfs.odin`: `Memory_VFS` over caller-owned bytes (no OS calls, no
   allocations) and portable `File_VFS` over `core:os`. The tagged union
   selects the backend; no procedure-pointer tables or `foreign` code.
@@ -82,6 +103,37 @@ VFS union { ^Memory_VFS, ^File_VFS }
   valid until the next parse, `ast_reset` or `ast_destroy`. A parse error
   clears the AST and returns `Parse_Error` with no allocations left behind.
 
+## Phase 4 write path
+
+- `db_open_memory_rw(db, allocator)` creates a new writable in-memory SQLite 3
+  database. `db_open_file_rw(db, path, allocator)` opens an existing database
+  or creates a new one, recovering a hot sibling journal first.
+- Writable transactions snapshot original pages before mutation. Commit writes
+  a SQLite-format rollback journal (magic `d9 d5 05 f9 20 a1 63 d7`, header
+  padded to a 512-byte sector), syncs it, writes dirty pages, syncs the
+  database, then removes the journal. Rollback discards all dirty pages and
+  restores the original header, database size and cached schema.
+- Table B-trees keep the root page number stable on splits; page 1 preserves
+  header bytes `0..100` and can itself split into an interior root. Insertion
+  auto-assigns `max(rowid)+1` when no explicit rowid/`INTEGER PRIMARY KEY` is
+  supplied. `INTEGER PRIMARY KEY` columns are stored as NULL in the record
+  and read back from the rowid. Large payloads use overflow chains.
+- `prepare`/`step` support `CREATE TABLE [IF NOT EXISTS]`,
+  `DROP TABLE [IF EXISTS]`, `INSERT [OR IGNORE | OR REPLACE] INTO ... VALUES`
+  (multi-row, named column lists, `?` and named parameters), `UPDATE ... SET
+  ... [WHERE ...]`, `DELETE FROM ... [WHERE ...]`, and
+  `BEGIN`/`COMMIT`/`ROLLBACK`. `exec` runs semicolon-separated scripts;
+  `with_transaction(db, user_data, fn)` commits on `.None` and rolls back on
+  error.
+- Commit updates `change_counter`, `db_size_pages`, `version_valid_for`,
+  `schema_cookie` and `sqlite_version`; page sizes of existing databases are
+  preserved. `PRAGMA integrity_check` on files written by this package
+  returns `ok` in SQLite 3.53.4.
+- Not yet implemented: WAL commit mode, write-side `CREATE INDEX`, triggers,
+  views, `ON CONFLICT` upserts, `INSERT ... SELECT`, `RETURNING`, savepoints,
+  and column constraint enforcement (NOT NULL/CHECK/UNIQUE) beyond rowid/
+  primary-key conflicts.
+
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
@@ -91,6 +143,8 @@ VFS union { ^Memory_VFS, ^File_VFS }
 | Corrupt/fuzz robustness | pass 2026-12-17 | not run | not run | targeted corrupt files, 64 byte mutations, 32 random buffers, zero panics |
 | Phase 2 SQL parser tests | pass 2026-12-17 | not run | not run | tokenizer, all expressions/statements, precedence, depth guard, 4000 deterministic malformed/mutated/truncated fuzz inputs, zero panics/leaks |
 | Live schema DDL parse: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | parses every `sqlite_schema` CREATE TABLE/INDEX/VIEW SQL via Phase 1 `read_schema`, incl. CTE/compound view and `sqlite_sequence` |
-| Phase 3 VDBE + SELECT differential interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | 33/33 `db/sqlite` tests pass (`ODIN_TEST_FAIL_ON_BAD_MEMORY=true`): expressions, WHERE, LIKE/GLOB, JOIN, GROUP BY/HAVING, aggregates, ORDER BY, LIMIT/OFFSET, bound params, `query_all` |
+| Phase 3 VDBE + SELECT differential interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | expressions, WHERE, LIKE/GLOB, JOIN, GROUP BY/HAVING, aggregates, ORDER BY, LIMIT/OFFSET, bound params, `query_all` |
+| Phase 4 write tests | pass 2026-12-17 | not run | not run | 44/44 `db/sqlite` tests pass (`ODIN_TEST_FAIL_ON_BAD_MEMORY=true`): CREATE/DROP/INSERT/UPDATE/DELETE, BEGIN/COMMIT/ROLLBACK, prepared write bind/reset, `exec`, `with_transaction`, 1500-row multi-level B-tree, page-1 schema splits, >12 KiB overflow, freelist reuse, hot-journal recovery |
+| Live write interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | new Odin files and Odin-mutated SQLite files: `PRAGMA integrity_check` = `ok`, exact row parity, page sizes 1024 and 4096 |
 | Target check `odin check` | pass 2026-12-17 | not run | not run | vet flags + `-warnings-as-errors` |
 | Cross-target `odin check` | n/a | pass (type-check) 2026-12-17 | pass (type-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |

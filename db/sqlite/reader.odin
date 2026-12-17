@@ -76,6 +76,7 @@ reader_close :: proc(r: ^Reader) -> Error {
 	}
 	pager_destroy(&r.pager)
 	cerr := file_vfs_close(&r.file)
+	memory_vfs_destroy(&r.memory)
 	r^ = {}
 	return cerr
 }

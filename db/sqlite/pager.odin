@@ -14,16 +14,25 @@ Page_Slot :: struct {
 }
 
 // Pager caches decoded pages and guards every page number against the file.
+// In writable mode it also owns uncommitted dirty pages and the rollback
+// journal state.
 Pager :: struct {
-	vfs:         VFS,
-	header:      Header,
-	page_size:   u32,
-	usable_size: u32,
-	total_pages: u32,
-	slots:       []Page_Slot,
-	cache:       []u8,
-	allocator:   runtime.Allocator,
-	clock:       u64,
+	vfs:                 VFS,
+	header:              Header,
+	page_size:           u32,
+	usable_size:         u32,
+	total_pages:         u32,
+	slots:               []Page_Slot,
+	cache:               []u8,
+	allocator:           runtime.Allocator,
+	clock:               u64,
+	writable:            bool,
+	dirty_pages:         [dynamic]Dirty_Page,
+	txn_active:          bool,
+	txn_original_pages:  u32,
+	txn_header:          Header,
+	journal:             Journal_Handle,
+	journal_open:        bool,
 }
 
 // pager_init reads and validates the header, then allocates the fixed cache.
@@ -103,6 +112,7 @@ pager_destroy :: proc(p: ^Pager) {
 	if p == nil {
 		return
 	}
+	pager_release_write_state(p)
 	if raw_data(p.slots) != nil {
 		delete(p.slots, p.allocator)
 	}
@@ -133,6 +143,14 @@ pager_get_page :: proc(p: ^Pager, pgno: u32) -> ([]u8, Error) {
 	}
 	if len(p.slots) == 0 {
 		return nil, .Cache_Full
+	}
+	if p.writable {
+		for i in 0 ..< len(p.dirty_pages) {
+			if p.dirty_pages[i].pgno == pgno {
+				p.clock += 1
+				return p.dirty_pages[i].data, .None
+			}
+		}
 	}
 	for i in 0 ..< len(p.slots) {
 		if p.slots[i].valid && p.slots[i].pgno == pgno {

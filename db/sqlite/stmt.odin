@@ -4,11 +4,15 @@ package sqlite
 import "base:runtime"
 import "core:strings"
 
-// DB wraps a read-only Reader and its loaded schema Catalog.
+// DB wraps a Reader, its loaded schema Catalog and write-transaction state.
 DB :: struct {
-	reader:    Reader,
-	catalog:   Catalog,
-	allocator: runtime.Allocator,
+	reader:       Reader,
+	catalog:      Catalog,
+	allocator:    runtime.Allocator,
+	writable:     bool,
+	explicit_txn: bool,
+	last_rowid:   i64,
+	last_changes: i64,
 }
 
 // db_open_memory opens a database backed by caller-owned bytes.
@@ -85,14 +89,16 @@ db_close :: proc(db: ^DB) -> Error {
 	return cerr
 }
 
-// Prepared_Stmt is one prepared read-only SELECT statement.
+// Prepared_Stmt is one prepared SELECT or write statement.
 Prepared_Stmt :: struct {
-	db:        ^DB,
-	allocator: runtime.Allocator,
-	sql:       string,
-	ast:       AST,
-	program:   Program,
-	vm:        VDBE,
+	db:            ^DB,
+	allocator:     runtime.Allocator,
+	sql:           string,
+	ast:           AST,
+	program:       Program,
+	vm:            VDBE,
+	write_stmt_id: Stmt_Id,
+	is_write:      bool,
 }
 
 @(private)
@@ -224,8 +230,29 @@ prepare :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (s: Pre
 		return s, .Syntax_Error
 	}
 	if stmt.kind != .Select {
-		stmt_finalize(&s)
-		return s, .Read_Only
+		if !db.writable {
+			stmt_finalize(&s)
+			return s, .Read_Only
+		}
+		if !write_kind_supported(stmt.kind) {
+			stmt_finalize(&s)
+			return s, .Unsupported_Query
+		}
+		if perr_init := program_init(&s.program, allocator); perr_init != .None {
+			stmt_finalize(&s)
+			return s, perr_init
+		}
+		s.is_write = true
+		s.write_stmt_id = stmts[0]
+		if wprep := compile_write_prepare(&s, db, stmts[0]); wprep != .None {
+			stmt_finalize(&s)
+			return s, wprep
+		}
+		if verr := vm_allocate(&s); verr != .None {
+			stmt_finalize(&s)
+			return s, verr
+		}
+		return s, .None
 	}
 	sel_val: Select_Stmt
 	#partial switch value in stmt.data {
@@ -446,6 +473,9 @@ bind_parameter_index :: proc(s: ^Prepared_Stmt, name: string) -> int {
 step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error) {
 	if s == nil || s.db == nil || s.allocator.procedure == nil {
 		return .Done, .Invalid_Argument
+	}
+	if s.is_write {
+		return stmt_write_step(s)
 	}
 	vm := &s.vm
 	if vm.done {
