@@ -347,21 +347,7 @@ POW10_F64 := [16]f64{
 }
 
 // swar_digits_8 decodes eight ASCII digits as a big-endian u64 (caller ensures i+8 <= len).
-@(private, require_results)
-swar_digits_8 :: #force_inline proc "contextless" (src: []u8, i: int) -> (u64, bool) #no_bounds_check {
-	v := u64(intrinsics.unaligned_load((^u64le)(&src[i])))
-	if (((v + 0x4646_4646_4646_4646) | (v - 0x3030_3030_3030_3030)) & 0x8080_8080_8080_8080) != 0 {
-		return 0, false
-	}
-	MASK :: 0x0000_00ff_0000_00ff
-	MUL1 :: 0x000f_4240_0000_0064
-	MUL2 :: 0x0000_2710_0000_0001
-	d := v - 0x3030_3030_3030_3030
-	d = d*10 + d>>8
-	return u64(u32(((d & MASK)*MUL1 + ((d >> 16) & MASK)*MUL2) >> 32)), true
-}
-
-// try_parse_number_fast handles <=19-digit ints and simple <=15-digit decimals (pos < len).
+// try_parse_number_fast handles <=19-digit ints and <=19-digit decimals without rescanning (pos < len).
 @(private, require_results)
 try_parse_number_fast :: #force_inline proc "contextless" (src: []u8, pos: int) -> (node: Node, next_pos: int, ok: bool) #no_bounds_check {
 	n := len(src)
@@ -380,37 +366,61 @@ try_parse_number_fast :: #force_inline proc "contextless" (src: []u8, pos: int) 
 		i += 1
 		if i < n && is_digit(src[i]) { return {}, 0, false }
 	} else {
+		mag = u64(c - '0')
+		i += 1
+		digits = 1
+		for digits < 4 && i < n && is_digit(src[i]) {
+			mag = mag*10 + u64(src[i] - '0')
+			i += 1
+			digits += 1
+		}
+		if digits == 4 {
+			for i + 8 <= n && digits + 8 <= 19 && is_digit(src[i + 7]) {
+				chunk, ok8 := swar_read_8(src, i)
+				if !ok8 { break }
+				mag = mag*100_000_000 + chunk
+				i += 8
+				digits += 8
+			}
+			start_i := i
+			lim := min(n, i + 19 - digits)
+			for i < lim && is_digit(src[i]) {
+				mag = mag*10 + u64(src[i] - '0')
+				i += 1
+			}
+			digits += i - start_i
+			if i == lim && i < n && is_digit(src[i]) { return {}, 0, false }
+		}
+	}
+	if i < n && src[i] == '.' {
+		i += 1
+		if i >= n || !is_digit(src[i]) { return {}, 0, false }
+		frac_start := i
 		for i + 8 <= n && digits + 8 <= 19 && is_digit(src[i + 7]) {
-			chunk, ok8 := swar_digits_8(src, i)
+			chunk, ok8 := swar_read_8(src, i)
 			if !ok8 { break }
 			mag = mag*100_000_000 + chunk
 			i += 8
 			digits += 8
 		}
-		start_i := i
+		tail_start := i
 		lim := min(n, i + 19 - digits)
 		for i < lim && is_digit(src[i]) {
 			mag = mag*10 + u64(src[i] - '0')
 			i += 1
 		}
-		digits += i - start_i
-		if i == lim && i < n && is_digit(src[i]) { return {}, 0, false }
-	}
-	if i < n && src[i] == '.' {
-		i += 1
-		if i >= n || !is_digit(src[i]) { return {}, 0, false }
-		frac := 0
-		for i < n && is_digit(src[i]) {
-			if digits >= 15 || frac >= 15 { return {}, 0, false }
-			mag = mag*10 + u64(src[i] - '0')
-			digits += 1
-			frac += 1
-			i += 1
-		}
+		if i < n && is_digit(src[i]) { return {}, 0, false }
 		if i < n && !is_value_delim(src[i]) { return {}, 0, false }
-		f := f64(mag) / POW10_F64[frac]
-		if neg { f = -f }
-		return Node{tag = node_make_tag(.Float), payload = transmute(u64)f}, i, true
+		digits += i - tail_start
+		frac := i - frac_start
+		if digits <= 15 && frac <= 15 {
+			f := f64(mag) / POW10_F64[frac]
+			if neg { f = -f }
+			return Node{tag = node_make_tag(.Float), payload = transmute(u64)f}, i, true
+		}
+		bits_out := eisel_lemire(-frac, mag)
+		if neg { bits_out |= u64(1) << 63 }
+		return Node{tag = node_make_tag(.Float), payload = bits_out}, i, true
 	}
 	if i < n && !is_value_delim(src[i]) { return {}, 0, false }
 	if neg {

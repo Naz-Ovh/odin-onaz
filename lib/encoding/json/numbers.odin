@@ -154,7 +154,7 @@ pow10_sig :: #force_inline proc "contextless" (exp: int) -> (hi, lo: u64) {
 	return entry[0], entry[1]
 }
 @(private, require_results)
-eisel_lemire :: proc(q: int, w_in: u64) -> u64 {
+eisel_lemire :: #force_inline proc "contextless" (q: int, w_in: u64) -> u64 {
 	if w_in == 0 || q < -342 { return 0 }
 	if q > 308 { return 0x7ff0_0000_0000_0000 }
 	lz := bits.count_leading_zeros(w_in)
