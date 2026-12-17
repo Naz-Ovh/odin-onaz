@@ -32,7 +32,7 @@ hex_table := [256]u8{
 
 @(private, require_results)
 is_digit :: #force_inline proc "contextless" (c: u8) -> bool {
-	return c >= '0' && c <= '9'
+	return c - '0' <= 9
 }
 
 @(private, require_results)
