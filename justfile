@@ -22,6 +22,7 @@ set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-CommandWithArgs"]
 exe_suffix := if os() == "windows" { ".exe" } else { "" }
 bin := "onaz-playground" + exe_suffix
 demo_bin := "onaz-setup-demo" + exe_suffix
+onaz_bin := "onaz" + exe_suffix
 vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List recipes
@@ -72,6 +73,44 @@ setup-demo *args: build-setup-demo
 # Build the reusable pack/setup_ui demo executable into packages/onaz/
 build-setup-demo:
     odin build tools/setup_demo -collection:onaz=lib -thread-count:6 -out:{{ demo_bin }}
+
+# Build and run the onaz documentation CLI
+[linux]
+[positional-arguments]
+onaz *args: build-onaz
+    ./{{ onaz_bin }} "$@"
+
+[macos]
+[positional-arguments]
+onaz *args: build-onaz
+    ./{{ onaz_bin }} "$@"
+
+[windows]
+[positional-arguments]
+onaz *args: build-onaz
+    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; ./{{ onaz_bin }} @pgArgs
+
+# Build the onaz CLI binary into the repo root
+build-onaz:
+    odin build tools/onaz -collection:onaz=lib -thread-count:6 -out:{{ onaz_bin }}
+
+# Validate the canonical YAML documentation catalog
+docs-validate: build-onaz
+    ./{{ onaz_bin }} docs validate
+
+# Regenerate embedded docs, rebuild the CLI, and export website/LLM data
+docs-gen: build-onaz
+    ./{{ onaz_bin }} docs codegen
+    just build-onaz
+    ./{{ onaz_bin }} docs export
+
+# Run the documentation website dev server
+docs-dev:
+    cd docs/website && bun run dev
+
+# Regenerate docs data and build the documentation website
+docs-build: docs-gen
+    cd docs/website && bun run build
 
 # Type-check every package in the collection (host OS only)
 check:
