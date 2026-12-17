@@ -1,0 +1,17 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: onaz
+      POSTGRES_PASSWORD: onaz_dev_password
+      POSTGRES_DB: onaz
+    ports:
+      - "5432:5432"
+
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: onaz_dev_password
+      MYSQL_DATABASE: onaz
+    ports:
+      - "3306:3306"
