@@ -1,12 +1,13 @@
 # onaz:db/postgres — sans-I/O PostgreSQL 18+ client (Phase 1)
 
 Pure-Odin PostgreSQL frontend/backend protocol client. The protocol core is
-OS-agnostic and sans-I/O; a thin blocking driver adds sockets and TLS.
+OS-agnostic and sans-I/O; thin blocking (`core:net`) and async
+(`onaz:net/loop`) drivers add sockets and TLS.
 
 ## Architecture
 
 ```
-application / blocking driver (driver_blocking.odin)
+blocking driver (driver_blocking.odin) / async driver (driver_loop.odin)
         │  plaintext bytes
         ▼
 Core (proto.odin, proto_parse.odin, messages.odin)
@@ -35,6 +36,18 @@ Scram_Client (scram.odin)   Codec (codec.odin)   Pool (pool.odin)
   driver with 8 KiB read / 2 KiB write buffers that grow for large messages
   and shrink back. The core files import no `core:net`, `core:os` or
   `foreign`.
+- `driver_loop.odin`, `driver_loop_io.odin`: async `Async_Conn` driver over
+  `onaz:net/loop` + optional `onaz:crypto/tls` (TLS 1.3), with TCP and Unix
+  socket connect, zero locks and zero threads inside the package. Reuses
+  8 KiB read / 2 KiB write / 4 KiB TLS input buffers that grow for large
+  messages and shrink back after oversized frames; queued writes use direct
+  loop writes plus a lazily allocated pending buffer on backpressure.
+- `driver_loop_pool.odin`: per-loop `Async_Pool`, a lock-free fixed-slot
+  pool wrapping `Pool` policy state and an array of `Async_Conn` slots.
+  Supports LIFO idle reuse, FIFO waiter wake-up, connect and wait-timeout
+  error routing, caller- or loop-driven sweep, and asynchronous
+  `DISCARD ALL` reset on release before a slot returns to the idle stack.
+  All time is supplied by the caller as `now_ms: i64`.
 
 ## Protocol and server-version rules
 
@@ -95,12 +108,64 @@ pure policy state. Per-loop pools divide `max_size` across loops, so a
 memory, released with `result_destroy`. `close` sends Terminate, TLS
 close_notify and frees buffers and Core spills.
 
+
+## Async `net/loop` driver
+
+`Async_Conn` owns a `Core` and an optional `tls.Client` and drives them
+over one caller-owned `loop.Loop` socket. The caller keeps `Async_Conn` at
+a stable address and initializes it with `async_conn_init(c, loop, cfg,
+tls_cfg, callbacks, allocator)`. `tls_cfg` is `nil` for plain TCP/Unix or a
+`Maybe(tls.Client_Config)`: when present the driver sends `SSLRequest`, waits
+for `S`, runs the TLS 1.3 handshake, derives `tls-exporter` channel binding
+when requested, and then runs startup auth (including SCRAM-SHA-256 and
+SCRAM-SHA-256-PLUS).
+
+`async_conn_connect_tcp(ep)` and `async_conn_connect_unix(path)` start a
+nonblocking connection; completion, data and close arrive through
+`Async_Conn_Callbacks`. `on_event` borrows an `Event` valid only for the
+callback duration. `async_conn_query(sql)` sends one simple Query;
+`async_conn_send_raw(wire_bytes)` sends arbitrary pipelined frontend
+messages built with `write_parse`/`write_bind`/`write_execute`/`write_sync`.
+`async_conn_close` sends Terminate and TLS `close_notify` best effort and
+closes the socket; `async_conn_destroy` releases buffers, TLS keys and Core
+spills. The package creates no threads and takes no locks in the async path.
+
+`Async_Pool` binds `Pool` slots to `Async_Conn` instances for one loop:
+`async_pool_init(p, loop, cfg, allocator)`, then `async_pool_acquire` with an
+`Async_Pool_Callback` (or queues a FIFO waiter when full), and
+`async_pool_release` to send `DISCARD ALL` and return the slot on `Ready`.
+`async_pool_sweep(now_ms)` evicts expired idle connections and times out
+waiters; callers can drive it from the loop timer or externally.
+
+## Async driver tests
+
+`driver_loop_test.odin` and `driver_loop_mock_test.odin` run an in-process
+mock PostgreSQL 18+ protocol 3.2 server on the same `loop.Loop` (loopback
+TCP and Unix sockets, with `defer`ed `/tmp` socket cleanup). They cover
+startup negotiation, SCRAM-SHA-256 proof verification on the mock server,
+simple queries, a 100-query pipelined batch through `async_conn_send_raw`,
+and `Async_Pool` LIFO reuse, FIFO waiter wake-up after `DISCARD ALL`, and
+clean teardown under a `mem.Tracking_Allocator`.
+
+## Benchmarks
+
+Measured 2026-12-17 on Linux x86_64 (`odin` dev-2026-12, `-o:speed`),
+single-threaded in `/tmp` (script removed after measurement):
+
+| Operation | Cost |
+| --- | --- |
+| `core_feed` DataRow, 2 fields, fully buffered | 53–61 ns/op |
+| `core_feed` simple-query response (CommandComplete + Ready) | 91–93 ns/op |
+| `core_feed` 100-query pipeline (per query) | 95–97 ns/op |
+| `Pool` checkout + return, LIFO idle, `max_size = 20` | 6.1–6.7 ns/op |
+
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check db/postgres` (vet flags) | pass 2026-12-17 | pass (cross-check) 2026-12-17 | pass (cross-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |
-| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 13 tests: 3.2/3.0 startup, PG 17 reject, RFC 7677 SCRAM and PLUS vector, 100-query pipeline, codecs, COPY/NOTIFY/error, pool policies, corrupt fuzz |
+| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 17 tests: 13 core/pool/blocking + 4 async `net/loop` loopback TCP/Unix, SCRAM-SHA-256, 100-query pipeline, `Async_Pool` LIFO/waiter/`DISCARD ALL`, zero leaks |
+| Async `net/loop` driver | pass 2026-12-17 | cross-check builds | cross-check builds | loopback mock PG 18+ 3.2 server on same loop; TLS path uses `onaz:crypto/tls`, not exercised in this mock; no live PG in env |
 | Corrupt backend fuzz | 500 mutations in unit test, 0 panics | n/a | n/a | long-running fuzz not run |
 | Live interop: PostgreSQL 18+ / pgbouncer | not run | not run | not run | no server in this environment |
-| Benchmark vs libpq/pg.zig | not run | not run | not run | Phase 1 |
+| Core decode & pool microbenchmarks | done 2026-12-17 | not run | not run | see Benchmarks; vs libpq/pg.zig not run |
