@@ -15,3 +15,7 @@
 # odin test binaries and worker scratch
 *.bin
 /build/
+
+
+/.agents/skills
+/.claude/skills

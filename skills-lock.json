@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "better-plan": {
+      "computedHash": "a319a02a7c9ddab78d0aa5cbd45d7fa92f1ffcd83863b0417e853b637aab2fc9",
+      "source": "skills.naz.ovh",
+      "sourceType": "well-known",
+      "sourceUrl": "https://skills.naz.ovh",
+      "wellKnownDigest": "sha256:c917cc806fa3c1ef154cccad12b1ffb9609ead96373a1ab9c15aa0ca446d68a4"
+    },
+    "git-commit": {
+      "computedHash": "9ac1ca3525841b3353eb55b84a7eae534b1d023e16c997377383bf84a917a77e",
+      "source": "skills.naz.ovh",
+      "sourceType": "well-known",
+      "sourceUrl": "https://skills.naz.ovh",
+      "wellKnownDigest": "sha256:b2acef5128a0dbf8e8269c7dc2743e24b8e13d1d46707c3a9828e37a6ee943c9"
+    },
+    "orchestrator": {
+      "computedHash": "09e6f670fa3066e8071675278bbd954189b86ec6fd919c436e253a05d649aa7e",
+      "source": "skills.naz.ovh",
+      "sourceType": "well-known",
+      "sourceUrl": "https://skills.naz.ovh",
+      "wellKnownDigest": "sha256:ab096f333f276c454ecb0f39e6cc48d91dbbd3523f390e12699fad41ed234d9d"
+    },
+    "orchestrator-with-handover": {
+      "computedHash": "3373b871028dad1a0c91d6f3affaaae1b8ad7f99601424642043bcb39beb80b7",
+      "source": "skills.naz.ovh",
+      "sourceType": "well-known",
+      "sourceUrl": "https://skills.naz.ovh",
+      "wellKnownDigest": "sha256:45fc6a0c056b8a55e8b850297aefbaed3aac413d5eaeed517d047b4dcc9e9807"
+    }
+  },
+  "version": 2
+}
