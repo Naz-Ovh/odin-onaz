@@ -36,6 +36,24 @@ Scram_Client (scram.odin)   Codec (codec.odin)   Pool (pool.odin)
   driver with 8 KiB read / 2 KiB write buffers that grow for large messages
   and shrink back. The core files import no `core:net`, `core:os` or
   `foreign`.
+- `sanitize.odin`: zero-allocation `quote_ident_into` / `quote_literal_into`
+  (standard `"` and `'` doubling, empty identifier and NUL-byte rejection),
+  allocating `quote_ident` / `quote_literal` wrappers, and the `Param` union
+  with direct binary extended-query Parse/Bind wire encoders.
+- `tx.odin`: blocking `Tx` handles (`tx_begin`, `tx_commit`, `tx_rollback`),
+  isolation/read-only/deferrable options, identifier-quoted savepoints
+  (`tx_savepoint`, `tx_release`, `tx_rollback_to`) and `with_transaction`.
+- `scan.odin`: `Struct_Plan($T)` pre-resolves struct fields, `` `db:"col"` ``
+  tags, `db:"-"` skips, `Maybe(T)` tag offsets and field byte offsets once
+  per result set. `scan_row_borrowed` is zero-allocation with borrowed
+  strings/slices; `scan_row_owned` copies them with an explicit allocator.
+  Strict validation covers NULL into non-`Maybe`, integer narrowing/sign
+  overflow, type mismatch, UTF-8, unknown and missing columns.
+- `query_params.odin`: blocking extended-query helpers `exec_params`,
+  `query_all_struct` and `query_one_struct` using Parse/Bind/Describe/Execute/
+  Sync so parameter values never enter SQL text. `Command_Result` carries the
+  command tag (borrowed from the connection send buffer until the next call)
+  and parsed affected-row count.
 - `driver_loop.odin`, `driver_loop_io.odin`: async `Async_Conn` driver over
   `onaz:net/loop` + optional `onaz:crypto/tls` (TLS 1.3), with TCP and Unix
   socket connect, zero locks and zero threads inside the package. Reuses
@@ -108,6 +126,40 @@ pure policy state. Per-loop pools divide `max_size` across loops, so a
 memory, released with `result_destroy`. `close` sends Terminate, TLS
 close_notify and frees buffers and Core spills.
 
+### Transactions, parameterized queries and sanitization
+
+```odin
+tx, err := tx_begin(&conn, Tx_Options{isolation = .Serializable, read_only = true})
+// tx_savepoint / tx_release / tx_rollback_to validate names with quote_ident_into.
+// with_transaction(conn, opts, user_data, fn) commits on .None and rolls back on error.
+
+res, err := exec_params(&conn, "INSERT INTO t VALUES ($1, $2)", Param("a'"), Param(nil))
+rows, err := query_all_struct(Row, &conn, "SELECT id, name FROM t WHERE id = $1",
+    []Param{Param(i64(7))}, Scan_Options{strict_columns = true, validate_utf8 = true})
+```
+
+`Param` is `union { i16, i32, i64, f32, f64, bool, string, []u8 }`; its zero
+value (`nil`) binds SQL NULL. Values are encoded as binary Bind parameters
+with matching Parse OIDs (`i16` -> int2, `i32` -> int4, `i64` -> int8,
+`f32` -> float4, `f64` -> float8, `bool` -> bool, `string` -> text,
+`[]u8` -> bytea). SQL text is never built from values.
+
+For dynamic DDL where parameters cannot apply, `quote_ident_into` and
+`quote_literal_into` write directly into caller buffers, double embedded
+quotes, reject empty identifiers with `.Invalid_Identifier` and reject
+embedded `\x00` with `.Null_Byte_In_SQL`; `quote_ident` and `quote_literal`
+return allocator-owned strings.
+
+`struct_plan_build(T, cols, opts, allocator)` stores up to 32 pre-resolved
+`Field_Binding` entries inline plus an optional spill slice; scan paths use
+only flat field offsets and a kind tag, with no reflection or string lookup
+per row. `Scan_Options.strict_columns` rejects unknown result columns
+(`.Unknown_Column`) and missing required non-`Maybe` fields (`.Missing_Column`).
+Scan errors include `.Null_Into_Non_Null`, `.Integer_Overflow`, `.Type_Mismatch`,
+`.Invalid_UTF8`, `.No_Rows` and `.Too_Many_Rows`. `query_all_struct` returns a
+slice whose `string`/`[]u8` fields are allocator-owned copies; free them with
+the same allocator (`delete` on each non-empty field, then the slice).
+
 
 ## Async `net/loop` driver
 
@@ -158,13 +210,14 @@ single-threaded in `/tmp` (script removed after measurement):
 | `core_feed` simple-query response (CommandComplete + Ready) | 91–93 ns/op |
 | `core_feed` 100-query pipeline (per query) | 95–97 ns/op |
 | `Pool` checkout + return, LIFO idle, `max_size = 20` | 6.1–6.7 ns/op |
+| `scan_row_borrowed` vs manual strict decode (i64 + 64 KiB UTF-8 text row, `validate_utf8 = true`) | 24,619 vs 24,695 ns/row (-0.31%, within 1%) |
 
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
 | `odin check db/postgres` (vet flags) | pass 2026-12-17 | pass (cross-check) 2026-12-17 | pass (cross-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |
-| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 17 tests: 13 core/pool/blocking + 4 async `net/loop` loopback TCP/Unix, SCRAM-SHA-256, 100-query pipeline, `Async_Pool` LIFO/waiter/`DISCARD ALL`, zero leaks |
+| Unit tests (`odin test`, bad-memory define) | pass 2026-12-17 | not run | not run | 22 tests: 13 core/pool/blocking + 4 async `net/loop` + 5 T23 sanitization/scan/strict-validation/loopback mock tx-parameterized-query tests, zero leaks |
 | Async `net/loop` driver | pass 2026-12-17 | cross-check builds | cross-check builds | loopback mock PG 18+ 3.2 server on same loop; TLS path uses `onaz:crypto/tls`, not exercised in this mock; no live PG in env |
 | Corrupt backend fuzz | 500 mutations in unit test, 0 panics | n/a | n/a | long-running fuzz not run |
 | Live interop: PostgreSQL 18+ / pgbouncer | not run | not run | not run | no server in this environment |
