@@ -4,6 +4,22 @@ package loop
 import "core:c"
 import "core:sys/posix"
 
+foreign import onaz_libsystem "system:System"
+
+// Darwin sendfile transfers file bytes to a socket in the kernel.
+@(default_calling_convention = "c")
+foreign onaz_libsystem {
+	@(link_name = "sendfile")
+	darwin_sendfile :: proc(
+		from_fd: posix.FD,
+		to_fd: posix.FD,
+		offset: ^posix.off_t,
+		len: ^posix.off_t,
+		hdtr: rawptr,
+		flags: c.int,
+	) -> c.int ---
+}
+
 // Darwin socket options and TCP corking options missing from core:sys/posix.
 // Values are from <sys/socket.h> and <netinet/tcp.h> on Darwin.
 @(private = "package")

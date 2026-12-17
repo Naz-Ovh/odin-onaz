@@ -4,6 +4,7 @@
 package loop
 
 import "core:net"
+import "core:os"
 
 @(private = "package", require_results)
 backend_pair :: proc() -> ([2]FD, Error) {
@@ -76,4 +77,22 @@ backend_shutdown :: proc(fd: FD) -> Error {
 @(private = "package", require_results)
 backend_send :: proc(p: ^Slot, data: []u8, more: bool, prefix: []u8 = nil) -> (int, Error) {
 	return 0, .Unsupported
+}
+
+@(private = "package", require_results)
+backend_sendfile :: proc(l: ^Loop, s: Socket, p: ^Slot, file: ^os.File, offset: ^i64, count: int) -> (int, Error) {
+	_ = l
+	_ = s
+	_ = p
+	_ = file
+	_ = offset
+	_ = count
+	return 0, .Unsupported
+}
+
+@(private = "package", require_results)
+backend_set_tcp_cork :: proc(p: ^Slot, enabled: bool) -> Error {
+	_ = p
+	_ = enabled
+	return .None
 }

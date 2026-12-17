@@ -30,12 +30,14 @@ Resp_State :: struct {
 	chunked:               bool,
 	close_after:           bool,
 	is_head:               bool,
+	send_file:             File_Stream,
 	reason_buf:            [64]u8,
 	headers_inline:        [HEADER_INLINE]u8,
 }
 
 @(private)
 resp_release_buffers :: proc (r: ^Resp_State) {
+	release_file_stream(&r.send_file)
 	if r.headers_dyn != nil {
 		delete(r.headers_dyn)
 		r.headers_dyn = {}

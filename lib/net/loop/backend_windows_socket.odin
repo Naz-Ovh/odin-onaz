@@ -2,7 +2,9 @@
 #+private package
 package loop
 
+import "core:io"
 import "core:net"
+import "core:os"
 import win "core:sys/windows"
 
 @(require_results)
@@ -157,6 +159,51 @@ backend_shutdown :: proc(fd: FD) -> Error {
 		}
 		return .System
 	}
+	return .None
+}
+
+// Windows has no portable sendfile path here. A fixed stack buffer copies
+// file bytes through the loop writer with zero heap allocation and constant
+// memory, preserving backpressure and partial-offset semantics.
+@(require_results)
+backend_sendfile :: proc(l: ^Loop, s: Socket, p: ^Slot, file: ^os.File, offset: ^i64, count: int) -> (int, Error) {
+	_ = p
+	if l == nil || file == nil || offset == nil || offset^ < 0 || count <= 0 {
+		return 0, .Invalid
+	}
+	buf: [64 * 1024]u8 = ---
+	take := min(count, len(buf))
+	n, rerr := os.read_at(file, buf[:take], offset^)
+	if n <= 0 {
+		if rerr == nil || rerr == io.Error.EOF {
+			return 0, .None
+		}
+		return 0, .System
+	}
+	if rerr != nil && rerr != io.Error.EOF {
+		return 0, .System
+	}
+	written, werr := write(l, s, buf[:n])
+	if written < 0 {
+		written = 0
+	}
+	if written > n {
+		written = n
+	}
+	offset^ += i64(written)
+	if werr == .Backpressure {
+		return written, .Backpressure
+	}
+	if werr != .None {
+		return written, werr
+	}
+	return written, .None
+}
+
+@(require_results)
+backend_set_tcp_cork :: proc(p: ^Slot, enabled: bool) -> Error {
+	_ = p
+	_ = enabled
 	return .None
 }
 

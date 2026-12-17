@@ -3,6 +3,7 @@ package loop
 
 import "core:c"
 import "core:net"
+import "core:os"
 import "core:sys/posix"
 
 // Darwin has no accept4 or SOCK_NONBLOCK/SOCK_CLOEXEC flags. Set both on every
@@ -331,4 +332,50 @@ backend_shutdown :: proc(fd: FD) -> Error {
 @(private = "package")
 backend_close :: proc(fd: FD) {
 	posix.close(fd.fd)
+}
+
+@(private = "package", require_results)
+backend_sendfile :: proc(l: ^Loop, s: Socket, p: ^Slot, file: ^os.File, offset: ^i64, count: int) -> (int, Error) {
+	_ = l
+	_ = s
+	fd := os.fd(file)
+	if fd == ~uintptr(0) {
+		return 0, .Invalid
+	}
+	off := posix.off_t(offset^)
+	length := posix.off_t(count)
+	for {
+		rc := darwin_sendfile(posix.FD(fd), p.fd.fd, &off, &length, nil, 0)
+		sent := int(length)
+		if sent < 0 {
+			sent = 0
+		}
+		if sent > count {
+			sent = count
+		}
+		if rc < 0 {
+			#partial switch posix.errno() {
+			case .EINTR:
+				continue
+			case .EAGAIN:
+				offset^ += i64(sent)
+				return sent, .Backpressure
+			case:
+				return sent, .System
+			}
+		}
+		offset^ += i64(sent)
+		return sent, .None
+	}
+}
+
+@(private = "package", require_results)
+backend_set_tcp_cork :: proc(p: ^Slot, enabled: bool) -> Error {
+	value: i32
+	if enabled {
+		value = 1
+	}
+	// Do not touch fd.nopush: the loop's MSG_MORE emulation clears that
+	// option on the next nonfinal send. The explicit file stream owns it.
+	return setsockopt_int(p.fd.fd, posix.IPPROTO_TCP, TCP_NOPUSH, value)
 }

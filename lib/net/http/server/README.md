@@ -54,6 +54,17 @@ connections retain no request-sized state.
 - `response_write` returns the bytes accepted. On `.Backpressure`, wait
   for `on_writable` and retry `data[written:]`; large streamed responses
   are bounded by `max_pending_bytes` plus the loop's backpressure queue.
+- `response_send_file(resp, path, req_headers, opts)` streams a regular file
+  with kernel zero-copy `sendfile` and `TCP_CORK`/`TCP_NOPUSH` (constant
+  memory per download, automatic resume on `on_writable`, clean keep-alive
+  and file close on abort). `Send_File_Options` controls `content_type`,
+  `max_chunk_bytes` (default 1 MiB), `enable_range`, `enable_etag`,
+  `cache_control` and `content_disposition`. It handles `ETag` +
+  `If-None-Match` (`304`), single byte ranges (`206`/`416`) with `If-Range`,
+  HEAD, and auto-detects `Content-Type`. `mime_type_for_path(path)` returns
+  the extension mapping; `resolve_safe_path(root_dir, url_path, allocator)`
+  percent-decodes and rejects traversal, NUL bytes and backslashes, returning
+  an allocator-owned path.
 - `Router` / `Route` / `Route_Result`, `router_init`, `router_destroy`,
   `router_add(r, method, pattern, handler)`, `route_match`. Exact path
   matches win over `/prefix/*` wildcards; a HEAD request falls back to a
@@ -104,11 +115,14 @@ main :: proc() {
 | input.odin | In-place request head/body state machine, pipelining, chunked decoding, 100-continue, routing dispatch |
 | response.odin | Corked response writer, Content-Length/chunked framing, pending buffer and backpressure |
 | response_head.odin | Response header storage and single-write head/head+body assembly |
+| send_file.odin | Zero-copy `response_send_file` streaming, File_Stream state, cork and resume |
+| send_file_path.odin | MIME detection, safe path resolution, ETag/range parsing and formatting |
 | clock_linux.odin, clock_other.odin | Wall-clock seconds for the cached Date header (vDSO via libc on Linux) |
 | router.odin | Exact and wildcard route table, HEAD fallback, 404/405 Allow |
 | http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |
 | server_test.odin, features_test.odin, timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
+| send_file_test.odin | sendfile streaming, ranges, ETag/If-Range, path safety and abort fd tests |
 | ../../tools/bench_http_server/main.odin | Keep-alive throughput and idle RSS benchmark |
 
 ## Tests
@@ -126,6 +140,9 @@ Linux loopback tests (real TCP) cover:
 - client disconnect mid-response (`on_aborted`);
 - router exact/wildcard, 404/405 Allow, HEAD fallback;
 - large fixed-length and chunked streamed responses with `on_writable` resume;
+- `response_send_file`: multi-megabyte 200 streaming with SHA-256 and byte
+  match, keep-alive reuse, HEAD, 304 ETag, 206 byte ranges, If-Range, 416,
+  traversal-safe path resolution, early-abort fd cleanup and zero leaks;
 - Upgrade hook handoff and subsequent data forwarding;
 - 1,000 concurrent connections;
 - custom allocator tracking with zero leaks.

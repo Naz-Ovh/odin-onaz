@@ -99,6 +99,13 @@ creation, the example announces the change and uses `echo_pair` and
   cork. A nonfinal flush uses MSG_MORE. A large body can go through a single
   gather call with a corked prefix (sendmsg on Linux, writev on Darwin,
   WSASend on Windows). Explicit close discards unsent data.
+- `sendfile(loop, socket, file, offset, count)` transfers regular file bytes
+  to a socket with kernel zero-copy on Linux (`sendfile`) and macOS
+  (`sendfile` with `TCP_NOPUSH`), and a constant 64 KiB stack-buffered path
+  on Windows. It flushes queued/corked output first, advances `offset`, and
+  returns `.Backpressure` after arming writable interest. `set_tcp_cork`
+  toggles Linux `TCP_CORK` / macOS `TCP_NOPUSH` and is a no-op on Unix
+  sockets, Windows and unsupported backends.
 - `timeout` accepts 0–1020 seconds and rounds up to four-second ticks.
   `long_timeout` accepts 0–255 minutes. Both use one-byte countdowns.
   Zero cancels. These are sweep-relative one-shots, so the first tick may
@@ -235,6 +242,7 @@ FreeBSD `SO_NOSIGPIPE` value.
 | socket.odin | Contexts, slot storage, handles, close and memory accounting |
 | events.odin | Listen, connect, callbacks and deadline sweep |
 | write.odin | Bounded queue, cork, draining and shutdown |
+| sendfile.odin | Zero-copy file-to-socket streaming and TCP cork API |
 | backend_linux.odin | epoll, eventfd, timerfd, nonblocking TCP and AF_UNIX |
 | backend_windows.odin | IOCP port, AFD_POLL groups, rearm/cancel, `GetQueuedCompletionStatusEx` wait and 4 s sweep |
 | backend_windows_socket.odin | Winsock TCP sockets, accept/recv/send/shutdown and the TCP loopback pair |

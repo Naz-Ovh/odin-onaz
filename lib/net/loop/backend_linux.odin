@@ -3,6 +3,7 @@ package loop
 
 import "core:mem"
 import "core:net"
+import "core:os"
 import "core:sys/linux"
 
 @(private = "package")
@@ -348,4 +349,42 @@ backend_send :: #force_inline proc(p: ^Slot, data: []u8, more: bool, prefix: []u
 			return 0, .System
 		}
 	}
+}
+
+@(private = "package", require_results)
+backend_sendfile :: proc(l: ^Loop, s: Socket, p: ^Slot, file: ^os.File, offset: ^i64, count: int) -> (int, Error) {
+	_ = l
+	_ = s
+	fd := os.fd(file)
+	if fd == ~uintptr(0) {
+		return 0, .Invalid
+	}
+	for {
+		n, errno := linux.sendfile(p.fd, linux.Fd(fd), offset, uint(count))
+		#partial switch errno {
+		case .EINTR:
+			continue
+		case .NONE:
+			if n < 0 {
+				return 0, .System
+			}
+			return n, .None
+		case .EAGAIN:
+			return 0, .Backpressure
+		case:
+			return 0, .System
+		}
+	}
+}
+
+@(private = "package", require_results)
+backend_set_tcp_cork :: proc(p: ^Slot, enabled: bool) -> Error {
+	value: i32
+	if enabled {
+		value = 1
+	}
+	if linux.setsockopt(p.fd, linux.SOL_TCP, .CORK, &value) != .NONE {
+		return .System
+	}
+	return .None
 }

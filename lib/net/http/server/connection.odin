@@ -584,6 +584,20 @@ conn_writable :: proc (l: ^loop.Loop, s: loop.Socket) {
 			return
 		}
 	}
+	if x.resp.send_file.file != nil {
+		ok, done := resume_send_file(c)
+		if c.closed {
+			return
+		}
+		if !ok {
+			loop.close(&c.server.lp, c.sock)
+			return
+		}
+		if !done {
+			return
+		}
+		return
+	}
 	if x.resp.ended {
 		response_after_end(c)
 		return
