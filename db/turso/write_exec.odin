@@ -213,24 +213,36 @@ _rowid_exists :: proc(c: ^Conn, table: ^Table_Def, rowid: i64) -> (bool, Error) 
 }
 
 @(private = "package", require_results)
-_lookup_insert_table :: proc(stmt: ^Stmt, ins: Insert_Stmt) -> (^Table_Def, []int, Error) {
+_lookup_insert_table :: proc(
+	stmt: ^Stmt,
+	ins: Insert_Stmt,
+	scratch: []int,
+) -> (^Table_Def, []int, bool, Error) {
 	table, ok := catalog_lookup(&stmt.c.catalog, ins.table)
 	if !ok {
-		return nil, nil, .No_Such_Table
+		return nil, nil, false, .No_Such_Table
 	}
 	if table.without_rowid {
-		return nil, nil, .Unsupported_Query
+		return nil, nil, false, .Unsupported_Query
 	}
 	width := len(table.columns)
+	col_map: []int
+	owned := false
 	if ins.col_count > 0 {
 		width = ins.col_count
 	}
 	if width <= 0 {
-		return nil, nil, .Syntax_Error
+		return nil, nil, false, .Syntax_Error
 	}
-	col_map, cm_err := make([]int, width, stmt.allocator)
-	if cm_err != nil {
-		return nil, nil, .Out_Of_Memory
+	if width <= len(scratch) {
+		col_map = scratch[:width]
+	} else {
+		fresh, cm_err := make([]int, width, stmt.allocator)
+		if cm_err != nil {
+			return nil, nil, false, .Out_Of_Memory
+		}
+		col_map = fresh
+		owned = true
 	}
 	if ins.col_count == 0 {
 		for i in 0 ..< width { col_map[i] = i }
@@ -239,13 +251,15 @@ _lookup_insert_table :: proc(stmt: ^Stmt, ins: Insert_Stmt) -> (^Table_Def, []in
 			name := stmt.ast.names[ins.col_start + i]
 			idx, found := _find_table_column(table, name)
 			if !found {
-				delete(col_map, stmt.allocator)
-				return nil, nil, .No_Such_Column
+				if owned {
+					delete(col_map, stmt.allocator)
+				}
+				return nil, nil, false, .No_Such_Column
 			}
 			col_map[i] = idx
 		}
 	}
-	return table, col_map, .None
+	return table, col_map, owned, .None
 }
 
 @(private = "package", require_results)
@@ -258,9 +272,20 @@ _apply_insert_row :: proc(
 ) -> Error {
 	c := stmt.c
 	p := &c.pager
-	fields, ferr := make([]Value, len(table.columns), stmt.allocator)
-	if ferr != nil { return .Out_Of_Memory }
-	defer delete(fields, stmt.allocator)
+	fields_buf: [32]Value
+	fields_heap := false
+	fields: []Value
+	if len(table.columns) <= len(fields_buf) {
+		fields = fields_buf[:len(table.columns)]
+	} else {
+		fresh, ferr := make([]Value, len(table.columns), stmt.allocator)
+		if ferr != nil { return .Out_Of_Memory }
+		fields = fresh
+		fields_heap = true
+	}
+	defer if fields_heap {
+		delete(fields, stmt.allocator)
+	}
 	ipk_idx := int(table.rowid_alias)
 	has_explicit := false
 	explicit_rowid: i64 = 0
@@ -311,9 +336,12 @@ execute_insert :: proc(stmt: ^Stmt, ins: Insert_Stmt) -> Error {
 		ins.upsert_count > 0 || ins.returning_count > 0 {
 		return .Unsupported_Query
 	}
-	table, col_map, terr := _lookup_insert_table(stmt, ins)
+	col_map_buf: [32]int
+	table, col_map, col_map_heap, terr := _lookup_insert_table(stmt, ins, col_map_buf[:])
 	if terr != .None { return terr }
-	defer delete(col_map, stmt.allocator)
+	defer if col_map_heap {
+		delete(col_map, stmt.allocator)
+	}
 	if ins.default_values {
 		empty: [0]Mem
 		return _apply_insert_row(stmt, table, col_map[:0], empty[:], ins.conflict)
@@ -331,15 +359,28 @@ execute_insert :: proc(stmt: ^Stmt, ins: Insert_Stmt) -> Error {
 			return .Type_Mismatch
 		}
 		ids := ast_expr_ids(&stmt.ast, rv.start, rv.count)
-		mems := make([]Mem, rv.count, stmt.allocator)
-		if mems == nil { return .Out_Of_Memory }
-		defer delete(mems, stmt.allocator)
+		mems_buf: [32]Mem
+		mems: []Mem
+		mems_heap := false
+		if rv.count <= len(mems_buf) {
+			mems = mems_buf[:rv.count]
+		} else {
+			fresh, merr := make([]Mem, rv.count, stmt.allocator)
+			if merr != nil { return .Out_Of_Memory }
+			mems = fresh
+			mems_heap = true
+		}
 		for j in 0 ..< rv.count {
 			m, merr := eval_expr(&ctx, ids[j])
-			if merr != .None { return merr }
+			if merr != .None {
+				if mems_heap { delete(mems, stmt.allocator) }
+				return merr
+			}
 			mems[j] = m
 		}
-		if aerr := _apply_insert_row(stmt, table, col_map, mems, ins.conflict); aerr != .None {
+		aerr := _apply_insert_row(stmt, table, col_map, mems, ins.conflict)
+		if mems_heap { delete(mems, stmt.allocator) }
+		if aerr != .None {
 			return aerr
 		}
 	}

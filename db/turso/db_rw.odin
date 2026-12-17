@@ -240,6 +240,7 @@ tx_commit :: proc(c: ^Conn) -> Error {
 	}
 	err := pager_commit(&c.pager)
 	c.explicit_txn = false
+	_conn_savepoints_clear(c)
 	if err != .None {
 		_ = pager_rollback(&c.pager)
 		wal_rollback_txn(c)
@@ -260,6 +261,7 @@ tx_rollback :: proc(c: ^Conn) -> Error {
 	_ = pager_rollback(&c.pager)
 	wal_rollback_txn(c)
 	c.explicit_txn = false
+	_conn_savepoints_clear(c)
 	return refresh_catalog(c)
 }
 

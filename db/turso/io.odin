@@ -38,6 +38,7 @@ Error :: enum {
 	Read_Only,
 	Unsupported_Query,
 	Parameter_Out_Of_Range,
+	No_Such_Savepoint,
 }
 
 // Kind of operation carried by a completion.

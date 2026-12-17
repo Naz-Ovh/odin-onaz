@@ -48,6 +48,7 @@ pager_release_write_state :: proc(p: ^Pager) {
 	if p == nil || !p.writable {
 		return
 	}
+	pager_savepoints_destroy(p)
 	pager_free_dirty(p)
 	if p.dirty_pages != nil {
 		delete(p.dirty_pages)
@@ -130,6 +131,7 @@ pager_begin :: proc(p: ^Pager) -> Error {
 	if p.txn_active {
 		return .None
 	}
+	pager_savepoints_destroy(p)
 	pager_free_dirty(p)
 	p.txn_header = p.header
 	p.txn_original_pages = p.total_pages
@@ -147,6 +149,7 @@ pager_commit :: proc(p: ^Pager) -> Error {
 		return .None
 	}
 	if len(p.dirty_pages) == 0 {
+		pager_savepoints_destroy(p)
 		pager_free_dirty(p)
 		p.header = p.txn_header
 		p.total_pages = p.txn_original_pages
@@ -182,6 +185,7 @@ pager_commit :: proc(p: ^Pager) -> Error {
 			return werr
 		}
 	}
+	pager_savepoints_destroy(p)
 	pager_free_dirty(p)
 	p.txn_active = false
 	p.page_count = p.total_pages
@@ -199,6 +203,7 @@ pager_rollback :: proc(p: ^Pager) -> Error {
 	if !p.txn_active {
 		return .None
 	}
+	pager_savepoints_destroy(p)
 	pager_free_dirty(p)
 	p.header = p.txn_header
 	p.total_pages = p.txn_original_pages

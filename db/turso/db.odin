@@ -23,6 +23,7 @@ Conn :: struct {
 	owns_conn:     bool,
 	writable:      bool,
 	explicit_txn:  bool,
+	savepoints:    [dynamic]Conn_Savepoint,
 	catalog:       Catalog,
 	wal_writer:    WAL_Writer,
 	last_rowid:    i64,
@@ -194,6 +195,7 @@ close :: proc(c: ^Conn) {
 		return
 	}
 	if c.is_open {
+		_conn_savepoints_clear(c)
 		catalog_destroy(&c.catalog)
 		wal_writer_destroy(&c.wal_writer)
 		pager_destroy(&c.pager)

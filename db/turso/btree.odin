@@ -434,6 +434,13 @@ cursor_payload_size :: proc(c: ^BTree_Cursor) -> (u64, Error) {
 	if c == nil || !c.valid {
 		return 0, .Not_Found
 	}
+	if c.pager == nil {
+		return 0, .Invalid_Argument
+	}
+	capacity := u64(c.pager.page_count) * u64(c.pager.usable_size)
+	if c.payload_size > capacity {
+		return 0, .Corrupt_Record
+	}
 	return c.payload_size, .None
 }
 

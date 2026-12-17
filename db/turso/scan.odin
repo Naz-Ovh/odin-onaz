@@ -488,16 +488,24 @@ _scan_stmt :: proc(
 	}
 	bindings := _plan_bindings(plan)
 	base := cast(uintptr)dst
+	if len(bindings) == 0 {
+		return .None
+	}
+	if s.current_row < 0 || s.current_row >= len(s.result_rows) {
+		return .Missing_Column
+	}
+	row_values := s.result_rows[s.current_row].values
+	validate := plan.validate_utf8
 	written := 0
 	for &b in bindings {
-		m, ok := _column_mem(s, b.col_index)
-		if b.col_index < 0 || !ok {
+		ci := b.col_index
+		if ci < 0 || ci >= len(row_values) {
 			if owned {
 				_cleanup_owned(base, bindings[:written], allocator)
 			}
 			return .Missing_Column
 		}
-		if err := _scan_field(&b, m, base, plan.validate_utf8, owned, allocator); err != .None {
+		if err := _scan_field(&b, row_values[ci], base, validate, owned, allocator); err != .None {
 			if owned {
 				_cleanup_owned(base, bindings[:written], allocator)
 			}
@@ -509,7 +517,7 @@ _scan_stmt :: proc(
 }
 
 @(private)
-_scan_field :: proc(
+_scan_field :: #force_inline proc(
 	b: ^Field_Binding,
 	m: Mem,
 	base: uintptr,
@@ -538,7 +546,7 @@ _scan_field :: proc(
 }
 
 @(private)
-_scan_value :: proc(
+_scan_value :: #force_inline proc(
 	kind: Field_Kind,
 	m: Mem,
 	ptr: uintptr,
@@ -585,7 +593,7 @@ _scan_value :: proc(
 }
 
 @(private)
-_scan_signed :: proc(kind: Field_Kind, v: i64, ptr: uintptr) -> Error {
+_scan_signed :: #force_inline proc(kind: Field_Kind, v: i64, ptr: uintptr) -> Error {
 	#partial switch kind {
 	case .I8:
 		if v < i64(min(i8)) || v > i64(max(i8)) {
@@ -609,7 +617,7 @@ _scan_signed :: proc(kind: Field_Kind, v: i64, ptr: uintptr) -> Error {
 }
 
 @(private)
-_scan_unsigned :: proc(kind: Field_Kind, v: u64, ptr: uintptr) -> Error {
+_scan_unsigned :: #force_inline proc(kind: Field_Kind, v: u64, ptr: uintptr) -> Error {
 	#partial switch kind {
 	case .U8:
 		if v > u64(max(u8)) {
@@ -633,7 +641,7 @@ _scan_unsigned :: proc(kind: Field_Kind, v: u64, ptr: uintptr) -> Error {
 }
 
 @(private)
-_scan_float :: proc(kind: Field_Kind, v: f64, ptr: uintptr) -> Error {
+_scan_float :: #force_inline proc(kind: Field_Kind, v: f64, ptr: uintptr) -> Error {
 	if kind == .F32 {
 		lim := f64(max(f32))
 		if v > lim || v < -lim {
@@ -647,7 +655,7 @@ _scan_float :: proc(kind: Field_Kind, v: f64, ptr: uintptr) -> Error {
 }
 
 @(private)
-_scan_string :: proc(
+_scan_string :: #force_inline proc(
 	m: Mem,
 	ptr: uintptr,
 	validate_utf8: bool,
@@ -679,7 +687,7 @@ _scan_string :: proc(
 }
 
 @(private)
-_scan_bytes :: proc(
+_scan_bytes :: #force_inline proc(
 	m: Mem,
 	ptr: uintptr,
 	owned: bool,

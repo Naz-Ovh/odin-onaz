@@ -568,7 +568,14 @@ execute_select :: proc(
 		return nil, serr
 	}
 	defer query_scope_destroy(&scope)
-	sources, lerr := _load_source_data(c, ast, sel, &scope, allocator)
+	lookup := _select_point_lookup(stmt, ast, sel, &scope)
+	sources: []Source_Data
+	lerr: Error = .None
+	if lookup.active {
+		sources, lerr = _load_point_sources(c, sel, &scope, lookup, allocator)
+	} else {
+		sources, lerr = _load_source_data(c, ast, sel, &scope, allocator)
+	}
 	if lerr != .None {
 		return nil, lerr
 	}

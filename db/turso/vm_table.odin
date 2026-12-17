@@ -130,6 +130,100 @@ load_table_rows :: proc(
 	return out[:], .None
 }
 
+// table_seek_rowid seeks one rowid in O(log N) and materializes that row.
+@(require_results)
+table_seek_rowid :: proc(
+	c: ^Conn,
+	table: ^Table_Def,
+	rowid: i64,
+	allocator: runtime.Allocator,
+) -> (row: Table_Row, found: bool, err: Error) {
+	if c == nil || table == nil {
+		return {}, false, .Invalid_Argument
+	}
+	cursor: BTree_Cursor
+	if cerr := table_cursor(c, &cursor, table.root_page); cerr != .None {
+		return {}, false, cerr
+	}
+	serr := cursor_seek_rowid(&cursor, rowid)
+	if serr == .Not_Found {
+		return {}, false, .None
+	}
+	if serr != .None {
+		return {}, false, serr
+	}
+	rid, rerr := cursor_rowid(&cursor)
+	if rerr != .None {
+		return {}, false, rerr
+	}
+	psize, perr := cursor_payload_size(&cursor)
+	if perr != .None {
+		return {}, false, perr
+	}
+	if psize > u64(max(int)) {
+		return {}, false, .Corrupt_Record
+	}
+	need := int(psize)
+	scratch: []u8 = nil
+	if need > 0 {
+		fresh, aerr := make([]u8, need, allocator)
+		if aerr != nil {
+			return {}, false, .Out_Of_Memory
+		}
+		scratch = fresh
+	}
+	defer if scratch != nil {
+		delete(scratch, allocator)
+	}
+	payload_view, plerr := cursor_payload(&cursor, scratch)
+	if plerr != .None {
+		return {}, false, plerr
+	}
+	row_payload: []u8 = nil
+	if len(payload_view) > 0 {
+		fresh_payload, paerr := make([]u8, len(payload_view), allocator)
+		if paerr != nil {
+			return {}, false, .Out_Of_Memory
+		}
+		copy(fresh_payload, payload_view)
+		row_payload = fresh_payload
+	}
+	mems, merr := make([]Mem, len(table.columns) + 1, allocator)
+	if merr != nil {
+		if row_payload != nil { delete(row_payload, allocator) }
+		return {}, false, .Out_Of_Memory
+	}
+	if len(table.columns) > 0 {
+		vals, verr := make([]Value, len(table.columns), allocator)
+		if verr != nil {
+			delete(mems, allocator)
+			if row_payload != nil { delete(row_payload, allocator) }
+			return {}, false, .Out_Of_Memory
+		}
+		count, rerr2 := record_parse(row_payload, vals)
+		if rerr2 != .None {
+			delete(vals, allocator)
+			delete(mems, allocator)
+			if row_payload != nil { delete(row_payload, allocator) }
+			return {}, false, rerr2
+		}
+		for i in 0 ..< len(table.columns) {
+			if i < count {
+				mems[i] = mem_from_value(vals[i])
+			} else {
+				mems[i] = mem_null()
+			}
+		}
+		delete(vals, allocator)
+	}
+	ipk := int(table.rowid_alias)
+	if ipk >= 0 && ipk < len(table.columns) && mems[ipk].kind == .Null {
+		mems[ipk] = mem_int(rid)
+	}
+	mems[len(table.columns)] = mem_int(rid)
+	return Table_Row{rowid = rid, mems = mems, payload = row_payload}, true, .None
+}
+
 // scope_add_table appends one table source's columns and hidden rowid to scope.
 _scope_add_table :: proc(
 	scope: ^Query_Scope,

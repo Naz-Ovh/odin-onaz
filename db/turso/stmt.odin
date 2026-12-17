@@ -20,6 +20,7 @@ Stmt :: struct {
 	is_select:      bool,
 	bindings:       []Mem,
 	binding_owned:  []bool,
+	binding_caps:   []int,
 	param_names:    [dynamic]string,
 	param_slots:    []int,
 	result_names:   []string,
@@ -81,6 +82,9 @@ _release_binding_slot :: proc(s: ^Stmt, slot: int) {
 			delete(s.bindings[slot].bytes, s.allocator)
 		}
 		s.binding_owned[slot] = false
+	}
+	if slot < len(s.binding_caps) {
+		s.binding_caps[slot] = 0
 	}
 	s.bindings[slot] = Mem{}
 }
@@ -169,8 +173,15 @@ _prepare_param_slots :: proc(s: ^Stmt) -> Error {
 			delete(binds, s.allocator)
 			return .Out_Of_Memory
 		}
+		caps, caperr := make([]int, max_idx, s.allocator)
+		if caperr != nil {
+			delete(owned, s.allocator)
+			delete(binds, s.allocator)
+			return .Out_Of_Memory
+		}
 		s.bindings = binds
 		s.binding_owned = owned
+		s.binding_caps = caps
 	}
 	return .None
 }
@@ -249,8 +260,8 @@ prepare :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (s: St
 			stmt_finalize(&s)
 			return s, .Read_Only
 		}
-	case .Begin, .Commit, .Rollback:
-	case .Select, .Create_Index, .Create_View, .Savepoint, .Release, .Pragma, .Explain:
+	case .Begin, .Commit, .Rollback, .Savepoint, .Release:
+	case .Select, .Create_Index, .Create_View, .Pragma, .Explain:
 		stmt_finalize(&s)
 		return s, .Unsupported_Query
 	}
@@ -268,6 +279,7 @@ stmt_finalize :: proc(s: ^Stmt) {
 		_release_bindings(s)
 		if s.bindings != nil { delete(s.bindings, allocator) }
 		if s.binding_owned != nil { delete(s.binding_owned, allocator) }
+		if s.binding_caps != nil { delete(s.binding_caps, allocator) }
 		if s.param_names != nil { delete(s.param_names) }
 		if s.param_slots != nil { delete(s.param_slots, allocator) }
 		for name in s.result_names {
@@ -351,16 +363,30 @@ bind_f64 :: proc(s: ^Stmt, index: int, value: f64) -> Error {
 _bind_bytes_kind :: proc(s: ^Stmt, index: int, value: []u8, kind: Mem_Kind) -> Error {
 	slot, err := _bind_slot(s, index)
 	if err != .None { return err }
-	copied: []u8 = nil
-	if len(value) > 0 {
-		data, aerr := make([]u8, len(value), s.allocator)
-		if aerr != nil { return .Out_Of_Memory }
-		copy(data, value)
-		copied = data
+	if len(value) == 0 {
+		_release_binding_slot(s, slot)
+		s.bindings[slot] = Mem{kind = kind}
+		return .None
 	}
+	old_owned := slot < len(s.binding_owned) && s.binding_owned[slot]
+	old_bytes := s.bindings[slot].bytes
+	old_cap := s.binding_caps[slot] if slot < len(s.binding_caps) else 0
+	if old_owned && old_bytes != nil && old_cap >= len(value) {
+		dst := old_bytes[:len(value)]
+		copy(dst, value)
+		s.bindings[slot] = Mem{kind = kind, bytes = dst}
+		s.binding_owned[slot] = true
+		return .None
+	}
+	data, aerr := make([]u8, len(value), s.allocator)
+	if aerr != nil { return .Out_Of_Memory }
+	copy(data, value)
 	_release_binding_slot(s, slot)
-	s.bindings[slot] = Mem{kind = kind, bytes = copied}
-	s.binding_owned[slot] = len(copied) > 0
+	s.bindings[slot] = Mem{kind = kind, bytes = data}
+	s.binding_owned[slot] = true
+	if slot < len(s.binding_caps) {
+		s.binding_caps[slot] = len(value)
+	}
 	return .None
 }
 
@@ -504,12 +530,36 @@ _step_write_stmt :: proc(s: ^Stmt) -> Error {
 	case .Commit:
 		return tx_commit(s.c)
 	case .Rollback:
+		#partial switch value in ast_stmt_ptr.data {
+		case Rollback_Stmt:
+			if len(value.savepoint) > 0 {
+				return tx_rollback_to(s.c, value.savepoint)
+			}
+		}
 		return tx_rollback(s.c)
+	case .Savepoint:
+		#partial switch value in ast_stmt_ptr.data {
+		case Savepoint_Stmt:
+			if len(value.name) == 0 {
+				return .Syntax_Error
+			}
+			return tx_savepoint(s.c, value.name)
+		}
+		return .Syntax_Error
+	case .Release:
+		#partial switch value in ast_stmt_ptr.data {
+		case Release_Stmt:
+			if len(value.name) == 0 {
+				return .Syntax_Error
+			}
+			return tx_release(s.c, value.name)
+		}
+		return .Syntax_Error
 	case .Select:
 		return .Invalid_Argument
 	case .Insert, .Update, .Delete, .Create_Table, .Drop:
 		return _execute_write_core(s, ast_stmt_ptr)
-	case .Create_Index, .Create_View, .Savepoint, .Release, .Pragma, .Explain:
+	case .Create_Index, .Create_View, .Pragma, .Explain:
 		return .Unsupported_Query
 	}
 	return .Unsupported_Query
@@ -611,7 +661,7 @@ column_name :: proc(s: ^Stmt, index: int) -> string {
 }
 
 @(private = "package", require_results)
-_column_mem :: proc(s: ^Stmt, index: int) -> (Mem, bool) {
+_column_mem :: #force_inline proc(s: ^Stmt, index: int) -> (Mem, bool) {
 	if s == nil || s.current_row < 0 || s.current_row >= len(s.result_rows) || index < 0 {
 		return Mem{}, false
 	}

@@ -37,6 +37,7 @@ Pager :: struct {
 	txn_active:          bool,
 	txn_original_pages:  u32,
 	txn_header:          Header,
+	savepoints:          [dynamic]Pager_Savepoint,
 	owner:               ^Conn,
 }
 
