@@ -8,10 +8,9 @@ import "base:runtime"
 write_kind_supported :: proc(kind: Stmt_Kind) -> bool {
 	switch kind {
 	case .Insert, .Update, .Delete, .Create_Table, .Drop,
-		.Begin, .Commit, .Rollback:
+		.Begin, .Commit, .Rollback, .Savepoint, .Release:
 		return true
-	case .Select, .Create_Index, .Create_View, .Savepoint, .Release,
-		.Pragma, .Explain:
+	case .Select, .Create_Index, .Create_View, .Pragma, .Explain:
 		return false
 	}
 	return false
@@ -40,10 +39,11 @@ compile_write_prepare :: proc(s: ^Prepared_Stmt, db: ^DB, stmt_id: Stmt_Id) -> E
 		return compile_update_program(s, db, value)
 	case Delete_Stmt:
 		return compile_delete_program(s, db, value)
-	case Create_Table_Stmt, Drop_Stmt, Begin_Stmt, Commit_Stmt, Rollback_Stmt:
+	case Create_Table_Stmt, Drop_Stmt, Begin_Stmt, Commit_Stmt, Rollback_Stmt,
+		Savepoint_Stmt, Release_Stmt:
 		return .None
-	case Select_Stmt, Create_Index_Stmt, Create_View_Stmt, Savepoint_Stmt,
-		Release_Stmt, Pragma_Stmt, Explain_Stmt:
+	case Select_Stmt, Create_Index_Stmt, Create_View_Stmt, Pragma_Stmt,
+		Explain_Stmt:
 		return .Unsupported_Query
 	}
 	return .Unsupported_Query
@@ -54,36 +54,45 @@ execute_txn_stmt :: proc(db: ^DB, stmt: ^Stmt) -> Error {
 	switch value in stmt.data {
 	case Begin_Stmt:
 		if db.explicit_txn {
-			return .Invalid_Argument
+			return .Tx_Already_Active
 		}
 		if err := pager_begin(&db.reader.pager); err != .None {
 			return err
 		}
 		db.explicit_txn = true
+		db.txn_from_begin = true
 		return .None
 	case Commit_Stmt:
 		if !db.explicit_txn {
-			return .Invalid_Argument
+			return .Tx_Not_Active
 		}
-		if err := pager_commit(&db.reader.pager); err != .None {
-			return err
-		}
+		err := pager_commit(&db.reader.pager)
 		db.explicit_txn = false
+		db.txn_from_begin = false
 		db.reader.header = pager_header(&db.reader.pager)
-		return .None
+		return err
 	case Rollback_Stmt:
-		if !db.explicit_txn {
-			return .Invalid_Argument
+		if value.savepoint != "" {
+			return sql_rollback_to(db, value.savepoint)
 		}
-		if err := pager_rollback(&db.reader.pager); err != .None {
+		if !db.explicit_txn {
+			return .Tx_Not_Active
+		}
+		err := pager_rollback(&db.reader.pager)
+		db.explicit_txn = false
+		db.txn_from_begin = false
+		db.reader.header = pager_header(&db.reader.pager)
+		if err != .None {
 			return err
 		}
-		db.explicit_txn = false
-		db.reader.header = pager_header(&db.reader.pager)
 		return db_refresh_catalog(db)
+	case Savepoint_Stmt:
+		return sql_savepoint(db, value.name)
+	case Release_Stmt:
+		return sql_release(db, value.name)
 	case Insert_Stmt, Update_Stmt, Delete_Stmt, Create_Table_Stmt,
 		Drop_Stmt, Select_Stmt, Create_Index_Stmt, Create_View_Stmt,
-		Savepoint_Stmt, Release_Stmt, Pragma_Stmt, Explain_Stmt:
+		Pragma_Stmt, Explain_Stmt:
 		return .Invalid_Argument
 	}
 	return .Invalid_Argument
@@ -125,7 +134,8 @@ stmt_write_step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error) {
 		return write_finish_error(s, .Invalid_Argument)
 	}
 	kind := stmt.kind
-	if kind == .Begin || kind == .Commit || kind == .Rollback {
+	if kind == .Begin || kind == .Commit || kind == .Rollback ||
+		kind == .Savepoint || kind == .Release {
 		err := execute_txn_stmt(db, stmt)
 		return write_finish_error(s, err)
 	}
@@ -256,7 +266,7 @@ with_transaction :: proc(
 		return .Read_Only
 	}
 	if db.explicit_txn {
-		return .Invalid_Argument
+		return .Tx_Already_Active
 	}
 	if berr := exec(db, "BEGIN", db.allocator); berr != .None {
 		return berr

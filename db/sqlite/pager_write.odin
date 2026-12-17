@@ -56,7 +56,11 @@ pager_free_dirty :: proc(p: ^Pager) {
 
 // pager_release_write_state frees dirty pages and closes any open journal.
 pager_release_write_state :: proc(p: ^Pager) {
-	if p == nil || !p.writable {
+	if p == nil {
+		return
+	}
+	pager_savepoints_release_all(p)
+	if !p.writable {
 		return
 	}
 	if p.journal_open {
@@ -140,6 +144,7 @@ pager_begin :: proc(p: ^Pager) -> Error {
 	if p.txn_active {
 		return .None
 	}
+	pager_savepoints_reset(p)
 	p.txn_header = p.header
 	p.txn_original_pages = p.total_pages
 	p.txn_active = true
@@ -213,6 +218,7 @@ pager_abort_commit :: proc(p: ^Pager) -> Error {
 	p.header = p.txn_header
 	p.total_pages = p.txn_original_pages
 	p.txn_active = false
+	pager_savepoints_reset(p)
 	pager_invalidate_cache(p)
 	return result
 }
@@ -231,6 +237,7 @@ pager_commit :: proc(p: ^Pager) -> Error {
 		p.header = p.txn_header
 		p.total_pages = p.txn_original_pages
 		p.txn_active = false
+		pager_savepoints_reset(p)
 		return .None
 	}
 	h := p.header
@@ -268,6 +275,7 @@ pager_commit :: proc(p: ^Pager) -> Error {
 	}
 	pager_free_dirty(p)
 	p.txn_active = false
+	pager_savepoints_reset(p)
 	pager_invalidate_cache(p)
 	return .None
 }
@@ -290,6 +298,7 @@ pager_rollback :: proc(p: ^Pager) -> Error {
 	p.header = p.txn_header
 	p.total_pages = p.txn_original_pages
 	p.txn_active = false
+	pager_savepoints_reset(p)
 	pager_invalidate_cache(p)
 	return .None
 }

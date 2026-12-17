@@ -9,9 +9,10 @@ DB :: struct {
 	reader:       Reader,
 	catalog:      Catalog,
 	allocator:    runtime.Allocator,
-	writable:     bool,
-	explicit_txn: bool,
-	last_rowid:   i64,
+	writable:       bool,
+	explicit_txn:   bool,
+	txn_from_begin: bool,
+	last_rowid:     i64,
 	last_changes: i64,
 }
 

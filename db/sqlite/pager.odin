@@ -33,6 +33,7 @@ Pager :: struct {
 	txn_header:          Header,
 	journal:             Journal_Handle,
 	journal_open:        bool,
+	savepoints:          [dynamic]Savepoint_State,
 }
 
 // pager_init reads and validates the header, then allocates the fixed cache.
