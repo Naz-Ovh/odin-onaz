@@ -275,6 +275,18 @@ compile_leaf :: proc(ctx: ^Compile_Ctx, skip_label: i32) -> Error {
 @(private, require_results)
 compile_scan_level :: proc(ctx: ^Compile_Ctx, level: int) -> Error {
 	plan := &ctx.from[level]
+	if level == 0 && len(ctx.from) == 1 && !plan.is_left {
+		if rp, ok, rerr := analyze_rowid_seek(ctx); rerr != .None {
+			return rerr
+		} else if ok {
+			return compile_rowid_seek_scan(ctx, plan, rp)
+		}
+		if ip, iok, ierr := analyze_index_seek(ctx); ierr != .None {
+			return ierr
+		} else if iok {
+			return compile_index_seek_scan(ctx, plan, ip)
+		}
+	}
 	row_lbl := new_label(ctx)
 	next_lbl := new_label(ctx)
 	empty_lbl := new_label(ctx)
@@ -578,6 +590,9 @@ emit_query_body :: proc(ctx: ^Compile_Ctx, sel: ^Select_Stmt, is_agg: bool) -> E
 	define_label(ctx, ctx.end_label)
 	for i in 0 ..< len(ctx.from) {
 		emit(ctx, Instruction{op = .Close, p1 = ctx.from[i].cursor})
+	}
+	if ctx.extra_cursor >= 0 {
+		emit(ctx, Instruction{op = .Close, p1 = ctx.extra_cursor})
 	}
 	emit(ctx, Instruction{op = .Halt})
 	_ = sel

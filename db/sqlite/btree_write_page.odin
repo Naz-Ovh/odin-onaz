@@ -34,7 +34,7 @@ btree_page_header_offset :: proc(pgno: u32) -> int {
 
 @(private = "package", require_results)
 btree_page_header_size :: proc(page_type: u8) -> int {
-	return 12 if page_type == PAGE_TYPE_TABLE_INTERIOR else 8
+	return 12 if page_type == PAGE_TYPE_TABLE_INTERIOR || page_type == PAGE_TYPE_INDEX_INTERIOR else 8
 }
 
 @(private = "package", require_results)

@@ -33,7 +33,7 @@ db_open_memory_rw :: proc(db: ^DB, allocator := context.allocator) -> Error {
 	db.reader.allocator = allocator
 	db.reader.vfs = &db.reader.memory
 	if perr := pager_create_new(
-		&db.reader.pager, db.reader.vfs, 4096, DEFAULT_CACHE_PAGES, allocator); perr != .None {
+		&db.reader.pager, db.reader.vfs, 4096, MEMORY_DEFAULT_CACHE_PAGES, allocator); perr != .None {
 		memory_vfs_destroy(&db.reader.memory)
 		db^ = {}
 		return perr

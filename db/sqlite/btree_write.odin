@@ -458,6 +458,87 @@ btree_insert_rec :: proc(
 	return res, .Corrupt_Page
 }
 
+@(private, require_results)
+btree_try_append_rightmost :: proc(
+	p: ^Pager,
+	root_page: u32,
+	rowid: i64,
+	new_cell: []u8,
+) -> (handled: bool, err: Error) {
+	pgno := root_page
+	for depth := 0; depth < MAX_BTREE_DEPTH; depth += 1 {
+		page, perr := pager_get_page(p, pgno)
+		if perr != .None {
+			return false, perr
+		}
+		info, ierr := parse_btree_page(page, p.usable_size, pgno)
+		if ierr != .None {
+			return false, ierr
+		}
+		if info.page_type == PAGE_TYPE_TABLE_INTERIOR {
+			if info.rightmost_child == 0 || info.rightmost_child > p.total_pages {
+				return false, .Corrupt_Page
+			}
+			pgno = info.rightmost_child
+			continue
+		}
+		if info.page_type != PAGE_TYPE_TABLE_LEAF {
+			return false, .Corrupt_Page
+		}
+		wpage, werr := pager_get_write_page(p, pgno)
+		if werr != .None {
+			return false, werr
+		}
+		usable := int(p.usable_size)
+		winfo, wierr := parse_btree_page(wpage, p.usable_size, pgno)
+		if wierr != .None {
+			return false, wierr
+		}
+		if winfo.page_type != PAGE_TYPE_TABLE_LEAF {
+			return false, .Corrupt_Page
+		}
+		n := winfo.cell_count
+		if n > 0 {
+			last, lerr := table_leaf_rowid(wpage, winfo, n - 1, usable)
+			if lerr != .None {
+				return false, lerr
+			}
+			if last == rowid {
+				return false, .Constraint_Violation
+			}
+			if last > rowid {
+				return false, .None
+			}
+		}
+		off := btree_page_header_offset(pgno)
+		if off + 8 > usable {
+			return false, .Corrupt_Page
+		}
+		first_free := be16(wpage[off + 1:off + 3])
+		if first_free != 0 || winfo.fragmented_free != 0 {
+			return false, .None
+		}
+		arr_end := off + 8 + (n + 1) * 2
+		if arr_end > usable || len(new_cell) > usable {
+			return false, .None
+		}
+		base := usable
+		if n > 0 {
+			base = winfo.cell_content_start
+		}
+		new_start := base - len(new_cell)
+		if new_start < arr_end || new_start < 0 {
+			return false, .None
+		}
+		copy(wpage[new_start:new_start + len(new_cell)], new_cell)
+		store_be16(wpage, off + 8 + n * 2, u16(new_start))
+		store_be16(wpage, off + 3, u16(n + 1))
+		store_be16(wpage, off + 5, u16(new_start))
+		return true, .None
+	}
+	return false, .Corrupt_Database
+}
+
 // btree_insert_cell inserts a record payload under rowid, assigning max+1 when
 // has_rowid is false. Root splits keep the root page number stable.
 @(require_results)
@@ -493,6 +574,11 @@ btree_insert_cell :: proc(
 		return 0, cerr
 	}
 	defer delete(cell, allocator)
+	if handled, aerr := btree_try_append_rightmost(p, root_page, used_rowid, cell); aerr != .None {
+		return 0, aerr
+	} else if handled {
+		return used_rowid, .None
+	}
 	res, ierr := btree_insert_rec(
 		p, root_page, root_page, true, used_rowid, cell, allocator)
 	if ierr != .None {

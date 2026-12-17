@@ -37,6 +37,8 @@ pager_invalidate_cache :: proc(p: ^Pager) {
 		p.slots[i].pgno = 0
 		p.slots[i].last_used = 0
 	}
+	p.last_slot = -1
+	p.last_dirty = -1
 }
 
 @(private)
@@ -52,6 +54,7 @@ pager_free_dirty :: proc(p: ^Pager) {
 		d^ = {}
 	}
 	clear(&p.dirty_pages)
+	p.last_dirty = -1
 }
 
 // pager_release_write_state frees dirty pages and closes any open journal.
@@ -100,8 +103,13 @@ pager_get_write_page :: proc(p: ^Pager, pgno: u32) -> ([]u8, Error) {
 			return nil, err
 		}
 	}
+	if p.last_dirty >= 0 && p.last_dirty < len(p.dirty_pages) &&
+		p.dirty_pages[p.last_dirty].pgno == pgno {
+		return p.dirty_pages[p.last_dirty].data, .None
+	}
 	for i in 0 ..< len(p.dirty_pages) {
 		if p.dirty_pages[i].pgno == pgno {
+			p.last_dirty = i
 			return p.dirty_pages[i].data, .None
 		}
 	}
@@ -132,6 +140,7 @@ pager_get_write_page :: proc(p: ^Pager, pgno: u32) -> ([]u8, Error) {
 		delete(data, p.allocator)
 		return nil, .Out_Of_Memory
 	}
+	p.last_dirty = len(p.dirty_pages) - 1
 	return data, .None
 }
 

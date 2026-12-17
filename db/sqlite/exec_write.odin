@@ -7,10 +7,10 @@ import "base:runtime"
 @(require_results)
 write_kind_supported :: proc(kind: Stmt_Kind) -> bool {
 	switch kind {
-	case .Insert, .Update, .Delete, .Create_Table, .Drop,
+	case .Insert, .Update, .Delete, .Create_Table, .Create_Index, .Drop,
 		.Begin, .Commit, .Rollback, .Savepoint, .Release:
 		return true
-	case .Select, .Create_Index, .Create_View, .Pragma, .Explain:
+	case .Select, .Create_View, .Pragma, .Explain:
 		return false
 	}
 	return false
@@ -39,11 +39,10 @@ compile_write_prepare :: proc(s: ^Prepared_Stmt, db: ^DB, stmt_id: Stmt_Id) -> E
 		return compile_update_program(s, db, value)
 	case Delete_Stmt:
 		return compile_delete_program(s, db, value)
-	case Create_Table_Stmt, Drop_Stmt, Begin_Stmt, Commit_Stmt, Rollback_Stmt,
-		Savepoint_Stmt, Release_Stmt:
+	case Create_Table_Stmt, Create_Index_Stmt, Drop_Stmt, Begin_Stmt,
+		Commit_Stmt, Rollback_Stmt, Savepoint_Stmt, Release_Stmt:
 		return .None
-	case Select_Stmt, Create_Index_Stmt, Create_View_Stmt, Pragma_Stmt,
-		Explain_Stmt:
+	case Select_Stmt, Create_View_Stmt, Pragma_Stmt, Explain_Stmt:
 		return .Unsupported_Query
 	}
 	return .Unsupported_Query
@@ -145,13 +144,24 @@ stmt_write_step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error) {
 		}
 	}
 	db.last_changes = 0
+	s.write_alloc = s.allocator
+	switch kind {
+	case .Insert, .Update, .Delete, .Create_Table, .Create_Index, .Drop:
+		if aerr := arena_ensure(&s.write_scratch, s.allocator); aerr != .None {
+			return write_finish_error(s, aerr)
+		}
+		arena_free_all(&s.write_scratch)
+		s.write_alloc = s.write_scratch.alloc
+	case .Select, .Create_View, .Begin, .Commit, .Rollback,
+		.Savepoint, .Release, .Pragma, .Explain:
+	}
 	err: Error = .None
 	switch kind {
 	case .Insert, .Update, .Delete:
 		err = execute_dml_statement(s, stmt)
-	case .Create_Table, .Drop:
+	case .Create_Table, .Create_Index, .Drop:
 		err = execute_ddl_statement(s, stmt)
-	case .Select, .Create_Index, .Create_View, .Begin, .Commit, .Rollback,
+	case .Select, .Create_View, .Begin, .Commit, .Rollback,
 		.Savepoint, .Release, .Pragma, .Explain:
 		err = .Unsupported_Query
 	}

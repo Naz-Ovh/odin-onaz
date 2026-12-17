@@ -5,6 +5,7 @@ package sqlite
 import "base:runtime"
 
 DEFAULT_CACHE_PAGES :: 16
+MEMORY_DEFAULT_CACHE_PAGES :: 256
 
 Page_Slot :: struct {
 	pgno:      u32,
@@ -34,6 +35,8 @@ Pager :: struct {
 	journal:             Journal_Handle,
 	journal_open:        bool,
 	savepoints:          [dynamic]Savepoint_State,
+	last_slot:           int,
+	last_dirty:          int,
 }
 
 // pager_init reads and validates the header, then allocates the fixed cache.
@@ -105,6 +108,8 @@ pager_init :: proc(p: ^Pager, vfs: VFS, max_cached_pages: int, allocator := cont
 	p.cache = cache
 	p.allocator = allocator
 	p.clock = 0
+	p.last_slot = -1
+	p.last_dirty = -1
 	return .None
 }
 
@@ -146,17 +151,32 @@ pager_get_page :: proc(p: ^Pager, pgno: u32) -> ([]u8, Error) {
 		return nil, .Cache_Full
 	}
 	if p.writable {
+		if p.last_dirty >= 0 && p.last_dirty < len(p.dirty_pages) &&
+			p.dirty_pages[p.last_dirty].pgno == pgno {
+			p.clock += 1
+			return p.dirty_pages[p.last_dirty].data, .None
+		}
 		for i in 0 ..< len(p.dirty_pages) {
 			if p.dirty_pages[i].pgno == pgno {
 				p.clock += 1
+				p.last_dirty = i
 				return p.dirty_pages[i].data, .None
 			}
+		}
+	}
+	if p.last_slot >= 0 && p.last_slot < len(p.slots) {
+		s := &p.slots[p.last_slot]
+		if s.valid && s.pgno == pgno {
+			p.clock += 1
+			s.last_used = p.clock
+			return s.data, .None
 		}
 	}
 	for i in 0 ..< len(p.slots) {
 		if p.slots[i].valid && p.slots[i].pgno == pgno {
 			p.clock += 1
 			p.slots[i].last_used = p.clock
+			p.last_slot = i
 			return p.slots[i].data, .None
 		}
 	}
@@ -190,5 +210,6 @@ pager_get_page :: proc(p: ^Pager, pgno: u32) -> ([]u8, Error) {
 	p.slots[victim].pgno = pgno
 	p.slots[victim].valid = true
 	p.slots[victim].last_used = p.clock
+	p.last_slot = victim
 	return dst, .None
 }

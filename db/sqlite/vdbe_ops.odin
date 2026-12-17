@@ -291,6 +291,15 @@ exec_control :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error
 }
 
 @(private, require_results)
+exec_arith_operands :: proc(vm: ^VDBE, instr: Instruction) -> (left, right: Mem, ok: bool) {
+	if instr.p2 < 0 || int(instr.p2) >= len(vm.regs) ||
+		instr.p3 < 0 || int(instr.p3) >= len(vm.regs) {
+		return Mem{}, Mem{}, false
+	}
+	return vm.regs[int(instr.p2)], vm.regs[int(instr.p3)], true
+}
+
+@(private, require_results)
 exec_arith :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error {
 	#partial switch instr.op {
 	case .Null:
@@ -350,27 +359,33 @@ exec_arith :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error {
 		}
 		vm.regs[int(instr.p1)] = vm.bindings[idx]
 	case .Add, .Sub, .Mul, .Div, .Mod, .Concat, .Bit_And, .Bit_Or, .Shift_Left, .Shift_Right:
-		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) ||
-			instr.p2 < 0 || int(instr.p2) >= len(vm.regs) ||
-			instr.p3 < 0 || int(instr.p3) >= len(vm.regs) {
+		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) {
 			return .Invalid_Argument
 		}
-		result, err := arith_binary(vm, instr.op, vm.regs[int(instr.p2)], vm.regs[int(instr.p3)])
+		left, right, ok := exec_arith_operands(vm, instr)
+		if !ok {
+			return .Invalid_Argument
+		}
+		result, err := arith_binary(vm, instr.op, left, right)
 		if err != .None {
 			return err
 		}
 		vm.regs[int(instr.p1)] = result
-	case .Neg, .Not, .Bit_Not:
-		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) ||
-			instr.p2 < 0 || int(instr.p2) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
-		vm.regs[int(instr.p1)] = unary_value(instr.op, vm.regs[int(instr.p2)])
-	case .Cast:
-		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) ||
-			instr.p2 < 0 || int(instr.p2) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
+	case .Neg, .Not, .Bit_Not, .Cast:
+		return exec_arith_unary(vm, instr)
+	case .Count, .Make_Record:
+		return exec_arith_counter(vm, instr)
+	}
+	return .None
+}
+
+@(private, require_results)
+exec_arith_unary :: proc(vm: ^VDBE, instr: Instruction) -> Error {
+	if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) ||
+		instr.p2 < 0 || int(instr.p2) >= len(vm.regs) {
+		return .Invalid_Argument
+	}
+	if instr.op == .Cast {
 		type_name, ok := instr.p4.(string)
 		if !ok {
 			return .Invalid_Argument
@@ -380,21 +395,26 @@ exec_arith :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error {
 			return err
 		}
 		vm.regs[int(instr.p1)] = result
-	case .Count:
-		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
-		reg := &vm.regs[int(instr.p1)]
-		if reg.kind == .Int {
-			reg.i += 1
-		} else {
-			reg^ = Mem{kind = .Int, i = 1}
-		}
-	case .Make_Record:
-		if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
+		return .None
+	}
+	vm.regs[int(instr.p1)] = unary_value(instr.op, vm.regs[int(instr.p2)])
+	return .None
+}
+
+@(private, require_results)
+exec_arith_counter :: proc(vm: ^VDBE, instr: Instruction) -> Error {
+	if instr.p1 < 0 || int(instr.p1) >= len(vm.regs) {
+		return .Invalid_Argument
+	}
+	if instr.op == .Make_Record {
 		vm.regs[int(instr.p1)] = Mem{}
+		return .None
+	}
+	reg := &vm.regs[int(instr.p1)]
+	if reg.kind == .Int {
+		reg.i += 1
+	} else {
+		reg^ = Mem{kind = .Int, i = 1}
 	}
 	return .None
 }
@@ -475,165 +495,6 @@ exec_compare :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error
 }
 
 @(private, require_results)
-ensure_cursor_decoded :: proc(vm: ^VDBE, cs: ^Cursor_State) -> Error {
-	if cs.decoded {
-		return .None
-	}
-	payload, perr := cursor_payload(&cs.cursor)
-	if perr != .None {
-		return perr
-	}
-	count, rerr := record_parse(payload, cs.values[:cs.col_count])
-	if rerr != .None {
-		return rerr
-	}
-	for i in count ..< cs.col_count {
-		cs.values[i] = nil
-	}
-	cs.decoded = true
-	return .None
-}
-
-@(private, require_results)
-exec_cursor :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error {
-	#partial switch instr.op {
-	case .Open_Read:
-		slot := int(instr.p1)
-		if slot < 0 || slot >= len(vm.cursors) || instr.p2 <= 0 {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if cs.open {
-			cursor_destroy(&cs.cursor)
-			cs.open = false
-		}
-		if err := cursor_init(&cs.cursor, vm.pager, u32(instr.p2), vm.allocator); err != .None {
-			return err
-		}
-		cs.open = true
-		cs.decoded = false
-		cs.col_count = int(instr.p5)
-		if cs.values.allocator.procedure == nil {
-			cs.values.allocator = vm.allocator
-		}
-		if len(cs.values) < cs.col_count {
-			if rerr := resize(&cs.values, cs.col_count); rerr != nil {
-				return .Out_Of_Memory
-			}
-		}
-	case .Close:
-		slot := int(instr.p1)
-		if slot < 0 || slot >= len(vm.cursors) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if cs.open {
-			cursor_destroy(&cs.cursor)
-			cs.open = false
-		}
-		cs.decoded = false
-	case .Rewind:
-		slot := int(instr.p1)
-		if slot < 0 || slot >= len(vm.cursors) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if !cs.open {
-			return .Invalid_Argument
-		}
-		cs.decoded = false
-		err := cursor_first(&cs.cursor)
-		if err == .Not_Found {
-			return jump_to(st, vm, instr.p2)
-		}
-		if err != .None {
-			return err
-		}
-	case .Next:
-		slot := int(instr.p1)
-		if slot < 0 || slot >= len(vm.cursors) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if !cs.open {
-			return .Invalid_Argument
-		}
-		cs.decoded = false
-		err := cursor_next(&cs.cursor)
-		if err == .None {
-			return jump_to(st, vm, instr.p2)
-		}
-		if err != .Not_Found {
-			return err
-		}
-	case .Seek_Rowid:
-		slot := int(instr.p1)
-		if slot < 0 || slot >= len(vm.cursors) {
-			return .Invalid_Argument
-		}
-		if instr.p3 < 0 || int(instr.p3) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if !cs.open {
-			return .Invalid_Argument
-		}
-		target := mem_to_i64(vm.regs[int(instr.p3)])
-		cs.decoded = false
-		err := cursor_seek_rowid(&cs.cursor, target)
-		if err == .Not_Found {
-			return jump_to(st, vm, instr.p2)
-		}
-		if err != .None {
-			return err
-		}
-		found, rerr := cursor_rowid(&cs.cursor)
-		if rerr != .None {
-			return rerr
-		}
-		if found != target {
-			return jump_to(st, vm, instr.p2)
-		}
-	case .Rowid:
-		slot := int(instr.p2)
-		if slot < 0 || slot >= len(vm.cursors) ||
-			instr.p1 < 0 || int(instr.p1) >= len(vm.regs) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if !cs.open {
-			return .Invalid_Argument
-		}
-		rowid, rerr := cursor_rowid(&cs.cursor)
-		if rerr != .None {
-			return rerr
-		}
-		vm.regs[int(instr.p1)] = Mem{kind = .Int, i = rowid}
-	case .Column:
-		slot := int(instr.p2)
-		dest := int(instr.p1)
-		col := int(instr.p3)
-		if slot < 0 || slot >= len(vm.cursors) ||
-			dest < 0 || dest >= len(vm.regs) {
-			return .Invalid_Argument
-		}
-		cs := &vm.cursors[slot]
-		if !cs.open || col < 0 || col >= cs.col_count {
-			return .Invalid_Argument
-		}
-		if err := ensure_cursor_decoded(vm, cs); err != .None {
-			return err
-		}
-		value := mem_from_value(cs.values[col])
-		if instr.p5 == u16(Affinity.Real) && value.kind == .Int {
-			value = Mem{kind = .Real, r = f64(value.i)}
-		}
-		vm.regs[dest] = value
-	}
-	return .None
-}
-
-@(private, require_results)
 exec_flow :: proc(st: ^Prepared_Stmt, vm: ^VDBE, instr: Instruction) -> Error {
 	#partial switch instr.op {
 	case .If, .If_Not:
@@ -703,7 +564,7 @@ execute_instruction :: proc(st: ^Prepared_Stmt, instr: Instruction) -> Error {
 	case .Eq, .Ne, .Lt, .Le, .Gt, .Ge, .Is_Null, .Not_Null,
 		.And, .Or, .Like, .Glob:
 		return exec_compare(st, vm, instr)
-	case .Open_Read, .Close, .Rewind, .Next, .Seek_Rowid, .Rowid, .Column:
+	case .Open_Read, .Close, .Rewind, .Next, .Seek_Rowid, .Seek_Index, .Rowid, .Column:
 		return exec_cursor(st, vm, instr)
 	case .If, .If_Not, .Result_Row:
 		return exec_flow(st, vm, instr)

@@ -13,8 +13,9 @@ execution (`CREATE TABLE`, `DROP TABLE`, `INSERT`, `UPDATE`, `DELETE`,
 `BEGIN`/`COMMIT`/`ROLLBACK`), and high-tier `exec`/`with_transaction` helpers.
 Phase 5 adds SQL identifier/literal sanitization, Go-style bound parameters,
 zero-reflection pre-compiled struct scanning with strict validation, nested
-savepoints and a first `-o:speed` benchmark. WAL and write-side indexes are
-later phases.
+savepoints and a first `-o:speed` benchmark. Phase 6 (T29) adds O(log N) rowid
+seeks, secondary index DDL/maintenance/index seeks and write/scan hot-path
+optimizations. WAL remains a later phase.
 
 ## Architecture
 
@@ -47,6 +48,13 @@ VFS union { ^Memory_VFS, ^File_VFS }
 - `exec_write.odin`, `ddl_write.odin`, `dml_write_compile.odin`,
   `dml_write.odin`: write prepare dispatch, transaction statements, DDL/DML
   execution, `exec`, `last_insert_rowid`, `changes` and `with_transaction`.
+- `compile_seek.odin`: rowid constraint planner (`=`, ranges, `BETWEEN`,
+  `IN`) and secondary-index equality seek planning.
+- `index_btree.odin`, `index_seek.odin`, `index_write.odin`: index cell
+  codecs, key comparison, prefix seek, recursive split insertion, unique
+  checks, rebuild and tree freeing for index pages `0x0a`/`0x02`.
+- `vdbe_cursor_ops.odin`: cursor opcode handlers for open/close, navigation,
+  `Seek_Rowid`, `Seek_Index` and direct payload-to-`Mem` column decoding.
 - `sanitize.odin`: zero-allocation `quote_ident_into`/`quote_literal_into`
   and allocating `quote_ident`/`quote_literal`, plus the bound `Param` union.
 - `scan.odin`: pre-compiled `Struct_Plan` and borrowed/owned row scanners.
@@ -142,10 +150,15 @@ VFS union { ^Memory_VFS, ^File_VFS }
 - `prepare`/`step` support `SAVEPOINT`, `RELEASE [SAVEPOINT]` and
   `ROLLBACK TO [SAVEPOINT]`, including nested savepoints and implicit
   transactions started by a top-level `SAVEPOINT`.
-- Not yet implemented: WAL commit mode, write-side `CREATE INDEX`, triggers,
-  views, `ON CONFLICT` upserts, `INSERT ... SELECT`, `RETURNING`, and column
-  constraint enforcement (NOT NULL/CHECK/UNIQUE) beyond rowid/primary-key
-  conflicts.
+- `prepare`/`step` support `CREATE [UNIQUE] INDEX [IF NOT EXISTS]` and
+  `DROP INDEX [IF EXISTS]` for plain column lists, including SQLite index
+  B-tree `0x0a`/`0x02` pages and `sqlite_schema` entries. Secondary indexes
+  are maintained on `INSERT`, `UPDATE` and `DELETE`, and equality lookups on
+  an indexed first column compile to `Seek_Index` plus table rowid seeks.
+- Not yet implemented: WAL commit mode, partial/expression/`DESC` indexes,
+  triggers, views, `ON CONFLICT` upserts, `INSERT ... SELECT`, `RETURNING`,
+  and column constraint enforcement (NOT NULL/CHECK/UNIQUE) beyond rowid and
+  explicit secondary-index conflicts.
 
 ## Phase 5 safer APIs, scanning and savepoints
 
@@ -182,27 +195,52 @@ VFS union { ^Memory_VFS, ^File_VFS }
   implicit savepoint transaction; `ROLLBACK TO` keeps the named savepoint and
   refreshes the catalog.
 
+## Phase 6 optimizer and secondary indexes (T29)
+
+- `compile_seek.odin` recognizes `WHERE rowid` / `INTEGER PRIMARY KEY`
+  constraints on single-table queries and emits `Seek_Rowid` for equality,
+  ranges (`>=`, `>`, `<=`, `<`), `BETWEEN` and `IN (...)` instead of a
+  full table scan. Range scans seek to the lower bound and stop at the upper
+  bound; `IN` de-duplicates list elements at runtime. Equality emits no
+  `Rewind` or `Next` scan.
+- Index equality queries compile to `Seek_Index` on the index cursor followed
+  by exact table `Seek_Rowid`, with `Next` advancing the index prefix while
+  keys match.
+- Writable prepared statements reuse a per-statement virtual-memory scratch
+  arena across `stmt_reset` + `step`, and bound text/blob slots reuse their
+  backing buffers instead of reallocating per row. Prepared `INSERT VALUES`
+  reads the compiled expression VM output directly without intermediate row
+  captures.
+- Table appends take a rightmost-leaf in-place fast path that writes the new
+  cell without cloning or repacking existing cells.
+- Cursor `Column` decodes index/table record payloads directly into `Mem`
+  slots without an intermediate `Value` conversion.
+- In-memory databases default to a 256-page pager cache; the LRU lookup also
+  remembers the last slot and last dirty page to avoid linear re-scans.
+
 ## Benchmarks
 
-Measured 2026-12-17 on Intel Core i3-10100 @ 3.60 GHz, Linux x86_64,
+Re-measured 2026-12-17 on Intel Core i3-10100 @ 3.60 GHz, Linux x86_64,
 Odin `dev-2026-12-nightly:709b1cf`, `-o:speed`, in-memory databases,
-10,000 rows, best of 5 select/point-lookup runs, one insert run.
-Official C SQLite 3.53.4 was called from a C program linked to
-`libsqlite3.so.0` with prepared statements and bound parameters.
+10,000 rows, best of 5 runs per workload. Both the Odin and C harnesses read
+all four columns and fold a checksum so column access is not elided. Official
+C SQLite 3.53.4 was run through the C API linked to `libsqlite3.so.0`;
+`python3 sqlite3` reports the same 3.53.4 version for interop checks.
 
-| Workload | Pure-Odin `db/sqlite` | C SQLite 3.53.4 | Gap |
-| --- | ---: | ---: | ---: |
-| 10,000-row insert (prepared, one txn) | 128.35 ms | 5.32 ms | 24.1x slower |
-| 10,000-row select-all | 4.08 ms scan / 3.98 ms manual | 1.15 ms | 3.5x slower |
-| 10,000 point lookups (`WHERE id = ?`) | 11.48 s | 4.13 ms | ~2780x slower |
+| Workload | Before (Phase 5) | After (T29) | C SQLite 3.53.4 | After gap |
+| --- | ---: | ---: | ---: | ---: |
+| 10,000-row insert (prepared, one txn) | 128.35 ms | 6.73 ms | 4.04 ms | 1.7x slower |
+| 10,000-row select-all (manual) | 3.98 ms | 1.64 ms | 1.23 ms | 1.3x slower |
+| 10,000-row struct scan | 4.08 ms | 1.69 ms | 1.35 ms | 1.3x slower |
+| 10,000 point lookups (`WHERE id = ?`) | 11.48 s | 7.36 ms | 4.55 ms | 1.6x slower |
 
-- `scan_stmt_borrowed` vs manual `column_i64`/`column_text`/`column_f64`
-  reading on the same 10,000-row select: 4.081 ms vs 3.980 ms, about
-  +10.1 ns/row (+2.5%) including filling the typed struct.
-- The point lookup gap is a known engine limitation: equality lookup currently
-  scans the table B-tree instead of doing a rowid seek, so 10,000 lookups read
-  roughly 100M rows. Closing insert/select/point-lookup gaps is remaining
-  Phase 5+ performance work.
+- The old point-lookup path scanned the whole table for every equality; T29
+  emits `Seek_Rowid` and drops the workload from 11.48 s to 7.36 ms.
+- Insert speedups come from reusing the write scratch arena and bound text
+  buffer across `stmt_reset`, reading compiled `INSERT VALUES` output directly,
+  and appending to the rightmost leaf in place.
+- `scan_stmt_borrowed` remains within about 0.05 ms of manual column reading on
+  the same 10,000-row select while also filling the typed struct.
 
 ## Verification
 
@@ -216,7 +254,8 @@ Official C SQLite 3.53.4 was called from a C program linked to
 | Phase 3 VDBE + SELECT differential interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | expressions, WHERE, LIKE/GLOB, JOIN, GROUP BY/HAVING, aggregates, ORDER BY, LIMIT/OFFSET, bound params, `query_all` |
 | Phase 4 write tests | pass 2026-12-17 | not run | not run | CREATE/DROP/INSERT/UPDATE/DELETE, BEGIN/COMMIT/ROLLBACK, prepared write bind/reset, `exec`, `with_transaction`, 1500-row multi-level B-tree, page-1 schema splits, >12 KiB overflow, freelist reuse, hot-journal recovery |
 | Phase 5 sanitizer/scan/savepoint tests | pass 2026-12-17 | not run | not run | 49/49 `db/sqlite` tests pass (`ODIN_TEST_FAIL_ON_BAD_MEMORY=true`): quoting/NUL rejection, bound params, borrowed/owned struct scan, Maybe/tag/strict column validation, overflow/type/UTF-8 checks, nested SQL and helper savepoints, catalog rollback |
-| Benchmark vs C SQLite 3.53.4 | done 2026-12-17 | not run | not run | see Benchmarks; scan_stmt_borrowed +10.1 ns/row vs manual, 10k insert/select/point-lookup recorded |
+| Phase 6 optimizer/index tests (T29) | pass 2026-12-17 | not run | not run | 52/52 `db/sqlite` tests pass: `Seek_Rowid` emission for `=`/ranges/`BETWEEN`/`IN` with no `Rewind` on equality, `Seek_Index` emission, 700-row split index + unique/update/delete/rebuild, 10k-row prepared-insert reuse with zero leaks and bounded allocations, `PRAGMA integrity_check` = `ok` in SQLite 3.53.4 |
+| Benchmark vs C SQLite 3.53.4 | done 2026-12-17 | not run | not run | see Benchmarks; T29 before/after 10k insert/select/struct/point-lookup recorded against C SQLite 3.53.4 |
 | Live write interop: SQLite 3.53.4 | pass 2026-12-17 | not run | not run | new Odin files and Odin-mutated SQLite files: `PRAGMA integrity_check` = `ok`, exact row parity, page sizes 1024 and 4096 |
 | Target check `odin check` | pass 2026-12-17 | not run | not run | vet flags + `-warnings-as-errors` |
 | Cross-target `odin check` | n/a | pass (type-check) 2026-12-17 | pass (type-check) 2026-12-17 | `-target:windows_amd64`, `-target:darwin_arm64` |

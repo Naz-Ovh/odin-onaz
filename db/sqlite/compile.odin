@@ -222,6 +222,7 @@ Compile_Ctx :: struct {
 	input_sort_spec:  i32,
 	leaf_mode:        Leaf_Mode,
 	end_label:        i32,
+	extra_cursor:     i32,
 }
 
 @(private, require_results)
@@ -234,6 +235,7 @@ compile_ctx_init :: proc(ctx: ^Compile_Ctx, prog: ^Program, ast: ^AST, db: ^DB) 
 	ctx.group_key_start = 0
 	ctx.agg_arg_start = 0
 	ctx.agg_result_start = 0
+	ctx.extra_cursor = -1
 	labels, e1 := make([dynamic]i32, 0, 64, ctx.allocator)
 	fixups, e2 := make([dynamic]Fixup, 0, 64, ctx.allocator)
 	from, e3 := make([dynamic]From_Plan, 0, 4, ctx.allocator)

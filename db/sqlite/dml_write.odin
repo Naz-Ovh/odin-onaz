@@ -55,6 +55,7 @@ run_select_all :: proc(
 	allocator: runtime.Allocator,
 ) -> ([dynamic][]Mem, Error) {
 	rows: [dynamic][]Mem
+	rows.allocator = allocator
 	vm := &s.vm
 	if !vm.started {
 		vm.pc = 0
@@ -161,6 +162,161 @@ rowid_exists :: proc(
 }
 
 @(private, require_results)
+insert_build_fields :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	col_map: []int,
+	mems: []Mem,
+	fields: []Value,
+	alloc: runtime.Allocator,
+) -> (has_explicit: bool, explicit_rowid: i64, err: Error) {
+	ipk_idx := int(table.rowid_alias)
+	for j in 0 ..< len(mems) {
+		col_idx := col_map[j]
+		if col_idx == ipk_idx {
+			if mems[j].kind != .Null {
+				has_explicit = true
+				explicit_rowid = mem_to_i64(mems[j])
+			}
+			fields[col_idx] = nil
+			continue
+		}
+		adj, aerr := apply_column_affinity(&s.vm, mems[j], table.columns[col_idx].affinity)
+		if aerr != .None {
+			return false, 0, aerr
+		}
+		fields[col_idx] = value_from_mem(adj)
+	}
+	if ipk_idx >= 0 {
+		fields[ipk_idx] = nil
+	}
+	return has_explicit, explicit_rowid, .None
+}
+
+@(private, require_results)
+insert_choose_rowid :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	has_explicit: bool,
+	explicit_rowid: i64,
+	conflict: Conflict_Action,
+	alloc: runtime.Allocator,
+) -> (used_rowid: i64, skip: bool, err: Error) {
+	db := s.db
+	p := &db.reader.pager
+	if has_explicit {
+		used_rowid = explicit_rowid
+		if conflict == .Replace {
+			exists, xerr := rowid_exists(s, table, explicit_rowid)
+			if xerr != .None {
+				return 0, false, xerr
+			}
+			if exists {
+				if derr := btree_delete_rowid(
+					p, table.root_page, explicit_rowid, alloc); derr != .None {
+					return 0, false, derr
+				}
+				if rerr := index_rebuild_table_indexes(db, table, alloc); rerr != .None {
+					return 0, false, rerr
+				}
+			}
+		}
+		return used_rowid, false, .None
+	}
+	max_rid, found, merr := btree_max_rowid(p, table.root_page)
+	if merr != .None {
+		return 0, false, merr
+	}
+	if found {
+		if max_rid == max(i64) {
+			return 0, false, .Constraint_Violation
+		}
+		return max_rid + 1, false, .None
+	}
+	return 1, false, .None
+}
+
+@(private, require_results)
+insert_check_unique :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	fields: []Value,
+	used_rowid: i64,
+	conflict: Conflict_Action,
+	alloc: runtime.Allocator,
+) -> (skip: bool, err: Error) {
+	db := s.db
+	p := &db.reader.pager
+	for i in 0 ..< len(db.catalog.indexes) {
+		ix := &db.catalog.indexes[i]
+		if !catalog_eq_fold(ix.table, table.name) || !ix.unique {
+			continue
+		}
+		kvals, kerr := make([]Value, len(ix.columns) + 1, alloc)
+		if kerr != nil {
+			return false, .Out_Of_Memory
+		}
+		index_fill_key_values(table, ix, fields, used_rowid, kvals)
+		if index_values_have_null(kvals[:len(ix.columns)]) {
+			delete(kvals, alloc)
+			continue
+		}
+		found, conflict_rid, ferr := index_find_prefix(
+			p, ix, kvals[:len(ix.columns)], 0, false, alloc)
+		delete(kvals, alloc)
+		if ferr != .None {
+			return false, ferr
+		}
+		if !found {
+			continue
+		}
+		if conflict == .Ignore {
+			return true, .None
+		}
+		if conflict != .Replace {
+			return false, .Constraint_Violation
+		}
+		if derr := btree_delete_rowid(
+			p, table.root_page, conflict_rid, alloc); derr != .None {
+			return false, derr
+		}
+		if rerr := index_rebuild_table_indexes(db, table, alloc); rerr != .None {
+			return false, rerr
+		}
+	}
+	return false, .None
+}
+
+@(private, require_results)
+insert_add_indexes :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	fields: []Value,
+	used_rowid: i64,
+	alloc: runtime.Allocator,
+) -> Error {
+	db := s.db
+	p := &db.reader.pager
+	for i in 0 ..< len(db.catalog.indexes) {
+		ix := &db.catalog.indexes[i]
+		if !catalog_eq_fold(ix.table, table.name) {
+			continue
+		}
+		kvals, kerr := make([]Value, len(ix.columns) + 1, alloc)
+		if kerr != nil {
+			return .Out_Of_Memory
+		}
+		index_fill_key_values(table, ix, fields, used_rowid, kvals)
+		ierr := index_insert_key_values(p, ix, kvals, alloc)
+		delete(kvals, alloc)
+		if ierr != .None {
+			return ierr
+		}
+	}
+	return .None
+}
+
+@(private, require_results)
 apply_insert_row :: proc(
 	s: ^Prepared_Stmt,
 	table: ^Table_Def,
@@ -170,67 +326,66 @@ apply_insert_row :: proc(
 ) -> Error {
 	db := s.db
 	p := &db.reader.pager
-	fields, ferr := make([]Value, len(table.columns), s.allocator)
+	alloc := stmt_temp_alloc(s)
+	fields, ferr := make([]Value, len(table.columns), alloc)
 	if ferr != nil {
 		return .Out_Of_Memory
 	}
-	defer delete(fields, s.allocator)
-	ipk_idx := int(table.rowid_alias)
-	has_explicit_rowid := false
-	explicit_rowid: i64 = 0
-	for j in 0 ..< len(mems) {
-		col_idx := col_map[j]
-		if col_idx == ipk_idx {
-			if mems[j].kind != .Null {
-				has_explicit_rowid = true
-				explicit_rowid = mem_to_i64(mems[j])
-			}
-			fields[col_idx] = nil
-			continue
-		}
-		adj, aerr := apply_column_affinity(&s.vm, mems[j], table.columns[col_idx].affinity)
-		if aerr != .None {
-			return aerr
-		}
-		fields[col_idx] = value_from_mem(adj)
+	defer delete(fields, alloc)
+	has_explicit, explicit_rowid, berr := insert_build_fields(
+		s, table, col_map, mems, fields, alloc)
+	if berr != .None {
+		return berr
 	}
-	if ipk_idx >= 0 {
-		fields[ipk_idx] = nil
+	used_rowid, skip, rerr := insert_choose_rowid(
+		s, table, has_explicit, explicit_rowid, conflict, alloc)
+	if rerr != .None || skip {
+		return rerr
 	}
-	if has_explicit_rowid {
-		exists, xerr := rowid_exists(s, table, explicit_rowid)
-		if xerr != .None {
-			return xerr
-		}
-		if exists {
-			if conflict == .Ignore {
-				return .None
-			}
-			if conflict != .Replace {
-				return .Constraint_Violation
-			}
-			if derr := btree_delete_rowid(
-				p, table.root_page, explicit_rowid, s.allocator); derr != .None {
-				return derr
-			}
-		}
+	skip_unique, uerr := insert_check_unique(
+		s, table, fields, used_rowid, conflict, alloc)
+	if uerr != .None || skip_unique {
+		return uerr
 	}
-	payload, perr := record_encode(fields, s.allocator)
+	payload, perr := record_encode(fields, alloc)
 	if perr != .None {
 		return perr
 	}
-	defer delete(payload, s.allocator)
-	used_rowid, ierr := btree_insert_cell(
-		p, table.root_page, payload, explicit_rowid, has_explicit_rowid, s.allocator)
-	if ierr != .None {
+	defer delete(payload, alloc)
+	if _, ierr := btree_insert_cell(
+		p, table.root_page, payload, used_rowid, true, alloc); ierr != .None {
 		if ierr == .Constraint_Violation && conflict == .Ignore {
 			return .None
 		}
 		return ierr
 	}
+	if xerr := insert_add_indexes(s, table, fields, used_rowid, alloc); xerr != .None {
+		return xerr
+	}
 	db.last_rowid = used_rowid
 	db.last_changes += 1
 	return .None
+}
+
+@(private, require_results)
+insert_values_output :: proc(s: ^Prepared_Stmt) -> ([]Mem, Error) {
+	vm := &s.vm
+	if !vm.started {
+		vm.pc = 0
+		vm.started = true
+		vm.done = false
+		vm.failed = false
+		vm.yielded = false
+		vm.fail_err = .None
+	}
+	res, err := vm_execute_step(s)
+	if err != .None {
+		return nil, err
+	}
+	if res != .Row {
+		return nil, .Corrupt_Record
+	}
+	return vm.output, .None
 }
 
 @(private, require_results)
@@ -246,6 +401,9 @@ execute_insert_stmt :: proc(s: ^Prepared_Stmt, ins: Insert_Stmt) -> Error {
 	if table.without_rowid {
 		return .Unsupported_Query
 	}
+	if !table_indexes_supported(&s.db.catalog, table.name) {
+		return .Unsupported_Query
+	}
 	width := len(table.columns)
 	if ins.col_count > 0 {
 		width = ins.col_count
@@ -253,11 +411,12 @@ execute_insert_stmt :: proc(s: ^Prepared_Stmt, ins: Insert_Stmt) -> Error {
 	if width <= 0 {
 		return .Syntax_Error
 	}
-	col_map, merr := make([]int, width, s.allocator)
+	alloc := stmt_temp_alloc(s)
+	col_map, merr := make([]int, width, alloc)
 	if merr != nil {
 		return .Out_Of_Memory
 	}
-	defer delete(col_map, s.allocator)
+	defer delete(col_map, alloc)
 	if ins.col_count == 0 {
 		for i in 0 ..< width {
 			col_map[i] = i
@@ -276,15 +435,10 @@ execute_insert_stmt :: proc(s: ^Prepared_Stmt, ins: Insert_Stmt) -> Error {
 		empty: [0]Mem
 		return apply_insert_row(s, table, col_map[:0], empty[:], ins.conflict)
 	}
-	rows, rerr := run_select_all(s, s.allocator)
+	out, rerr := insert_values_output(s)
 	if rerr != .None {
 		return rerr
 	}
-	defer free_selected_rows(&rows, s.allocator)
-	if len(rows) == 0 {
-		return .Corrupt_Record
-	}
-	out := rows[0]
 	if len(out) != ins.row_count * width {
 		return .Invalid_Argument
 	}
@@ -299,6 +453,84 @@ execute_insert_stmt :: proc(s: ^Prepared_Stmt, ins: Insert_Stmt) -> Error {
 }
 
 @(private, require_results)
+update_check_unique :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	new_fields: []Value,
+	old_rowid: i64,
+	new_rowid: i64,
+	alloc: runtime.Allocator,
+) -> Error {
+	p := &s.db.reader.pager
+	for i in 0 ..< len(s.db.catalog.indexes) {
+		ix := &s.db.catalog.indexes[i]
+		if !catalog_eq_fold(ix.table, table.name) || !ix.unique {
+			continue
+		}
+		kvals, kerr := make([]Value, len(ix.columns) + 1, alloc)
+		if kerr != nil {
+			return .Out_Of_Memory
+		}
+		index_fill_key_values(table, ix, new_fields, new_rowid, kvals)
+		if index_values_have_null(kvals[:len(ix.columns)]) {
+			delete(kvals, alloc)
+			continue
+		}
+		found, _, ferr := index_find_prefix(
+			p, ix, kvals[:len(ix.columns)], old_rowid, true, alloc)
+		delete(kvals, alloc)
+		if ferr != .None {
+			return ferr
+		}
+		if found {
+			return .Constraint_Violation
+		}
+	}
+	return .None
+}
+
+@(private, require_results)
+update_write_row :: proc(
+	s: ^Prepared_Stmt,
+	table: ^Table_Def,
+	old_rowid: i64,
+	new_rowid: i64,
+	new_payload: []u8,
+	alloc: runtime.Allocator,
+) -> Error {
+	p := &s.db.reader.pager
+	if new_rowid == old_rowid {
+		uerr := btree_update_rowid(p, table.root_page, old_rowid, new_payload, alloc)
+		delete(new_payload, alloc)
+		if uerr != .None {
+			return uerr
+		}
+		return index_rebuild_table_indexes(s.db, table, alloc)
+	}
+	exists, xerr := rowid_exists(s, table, new_rowid)
+	if xerr != .None {
+		delete(new_payload, alloc)
+		return xerr
+	}
+	if exists {
+		delete(new_payload, alloc)
+		return .Constraint_Violation
+	}
+	derr := btree_delete_rowid(p, table.root_page, old_rowid, alloc)
+	if derr != .None {
+		delete(new_payload, alloc)
+		return derr
+	}
+	_, ierr := btree_insert_cell(
+		p, table.root_page, new_payload, new_rowid, true, alloc)
+	delete(new_payload, alloc)
+	if ierr != .None {
+		return ierr
+	}
+	return index_rebuild_table_indexes(s.db, table, alloc)
+}
+
+@(private, require_results)
 apply_update_row :: proc(
 	s: ^Prepared_Stmt,
 	table: ^Table_Def,
@@ -309,7 +541,6 @@ apply_update_row :: proc(
 	old_vals: []Value,
 	new_fields: []Value,
 ) -> (changed: bool, err: Error) {
-	p := &s.db.reader.pager
 	if len(r) != 1 + upd.assign_count {
 		return false, .Invalid_Argument
 	}
@@ -358,38 +589,17 @@ apply_update_row :: proc(
 		}
 		new_fields[col_idx] = value_from_mem(adj)
 	}
-	new_payload, eer := record_encode(new_fields[:], s.allocator)
+	alloc := stmt_temp_alloc(s)
+	if uerr := update_check_unique(s, table, new_fields[:], old_rowid, new_rowid, alloc); uerr != .None {
+		return false, uerr
+	}
+	new_payload, eer := record_encode(new_fields[:], alloc)
 	if eer != .None {
 		return false, eer
 	}
-	if new_rowid == old_rowid {
-		uerr := btree_update_rowid(
-			p, table.root_page, old_rowid, new_payload, s.allocator)
-		delete(new_payload, s.allocator)
-		if uerr != .None {
-			return false, uerr
-		}
-		return true, .None
-	}
-	exists, xerr := rowid_exists(s, table, new_rowid)
-	if xerr != .None {
-		delete(new_payload, s.allocator)
-		return false, xerr
-	}
-	if exists {
-		delete(new_payload, s.allocator)
-		return false, .Constraint_Violation
-	}
-	derr := btree_delete_rowid(p, table.root_page, old_rowid, s.allocator)
-	if derr != .None {
-		delete(new_payload, s.allocator)
-		return false, derr
-	}
-	_, ierr := btree_insert_cell(
-		p, table.root_page, new_payload, new_rowid, true, s.allocator)
-	delete(new_payload, s.allocator)
-	if ierr != .None {
-		return false, ierr
+	if werr := update_write_row(
+		s, table, old_rowid, new_rowid, new_payload, alloc); werr != .None {
+		return false, werr
 	}
 	return true, .None
 }
@@ -405,11 +615,15 @@ execute_update_stmt :: proc(s: ^Prepared_Stmt, upd: Update_Stmt) -> Error {
 	if table.without_rowid {
 		return .Unsupported_Query
 	}
-	assign_idx, aerr := make([]int, upd.assign_count, s.allocator)
+	if !table_indexes_supported(&db.catalog, table.name) {
+		return .Unsupported_Query
+	}
+	alloc := stmt_temp_alloc(s)
+	assign_idx, aerr := make([]int, upd.assign_count, alloc)
 	if aerr != nil {
 		return .Out_Of_Memory
 	}
-	defer delete(assign_idx, s.allocator)
+	defer delete(assign_idx, alloc)
 	for i in 0 ..< upd.assign_count {
 		asn := s.ast.assignments[upd.assign_start + i]
 		idx, found := find_table_column(table, asn.column)
@@ -418,23 +632,23 @@ execute_update_stmt :: proc(s: ^Prepared_Stmt, upd: Update_Stmt) -> Error {
 		}
 		assign_idx[i] = idx
 	}
-	rows, rerr := run_select_all(s, s.allocator)
+	rows, rerr := run_select_all(s, alloc)
 	if rerr != .None {
 		return rerr
 	}
-	defer free_selected_rows(&rows, s.allocator)
-	old_vals, oerr := make([]Value, len(table.columns), s.allocator)
+	defer free_selected_rows(&rows, alloc)
+	old_vals, oerr := make([]Value, len(table.columns), alloc)
 	if oerr != nil {
 		return .Out_Of_Memory
 	}
-	defer delete(old_vals, s.allocator)
-	new_fields, nferr := make([]Value, len(table.columns), s.allocator)
+	defer delete(old_vals, alloc)
+	new_fields, nferr := make([]Value, len(table.columns), alloc)
 	if nferr != nil {
 		return .Out_Of_Memory
 	}
-	defer delete(new_fields, s.allocator)
+	defer delete(new_fields, alloc)
 	cursor: BTree_Cursor
-	if cerr := cursor_init(&cursor, p, table.root_page, s.allocator); cerr != .None {
+	if cerr := cursor_init(&cursor, p, table.root_page, alloc); cerr != .None {
 		return cerr
 	}
 	defer cursor_destroy(&cursor)
@@ -462,12 +676,16 @@ execute_delete_stmt :: proc(s: ^Prepared_Stmt, del: Delete_Stmt) -> Error {
 	if table.without_rowid {
 		return .Unsupported_Query
 	}
-	rows, rerr := run_select_all(s, s.allocator)
+	if !table_indexes_supported(&db.catalog, table.name) {
+		return .Unsupported_Query
+	}
+	alloc := stmt_temp_alloc(s)
+	rows, rerr := run_select_all(s, alloc)
 	if rerr != .None {
 		return rerr
 	}
-	defer free_selected_rows(&rows, s.allocator)
-	rowids, rwerr := make([dynamic]i64, 0, len(rows), s.allocator)
+	defer free_selected_rows(&rows, alloc)
+	rowids, rwerr := make([dynamic]i64, 0, len(rows), alloc)
 	if rwerr != nil {
 		return .Out_Of_Memory
 	}
@@ -480,8 +698,9 @@ execute_delete_stmt :: proc(s: ^Prepared_Stmt, del: Delete_Stmt) -> Error {
 			return .Out_Of_Memory
 		}
 	}
+	deleted := false
 	for rid in rowids {
-		derr := btree_delete_rowid(p, table.root_page, rid, s.allocator)
+		derr := btree_delete_rowid(p, table.root_page, rid, alloc)
 		if derr == .Not_Found {
 			continue
 		}
@@ -489,6 +708,12 @@ execute_delete_stmt :: proc(s: ^Prepared_Stmt, del: Delete_Stmt) -> Error {
 			return derr
 		}
 		db.last_changes += 1
+		deleted = true
+	}
+	if deleted {
+		if irerr := index_rebuild_table_indexes(db, table, alloc); irerr != .None {
+			return irerr
+		}
 	}
 	return .None
 }

@@ -14,6 +14,7 @@ Opcode :: enum u8 {
 	Rewind,
 	Next,
 	Seek_Rowid,
+	Seek_Index,
 	Rowid,
 	Column,
 	Null,
@@ -175,6 +176,7 @@ Cursor_State :: struct {
 	decoded:   bool,
 	col_count: int,
 	values:    [dynamic]Value,
+	mems:      [dynamic]Mem,
 }
 
 // Arena_State lazily owns a reusable virtual-memory arena.
@@ -194,6 +196,7 @@ VDBE :: struct {
 	sorters:        []Sorter,
 	aggs:           []Agg_State,
 	bindings:       []Mem,
+	binding_bufs:   [][]u8,
 	binding_owned:  []bool,
 	pc:             int,
 	started:        bool,

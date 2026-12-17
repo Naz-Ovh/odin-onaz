@@ -21,7 +21,7 @@ DB :: struct {
 db_open_memory :: proc(
 	db: ^DB,
 	data: []u8,
-	max_cached_pages := DEFAULT_CACHE_PAGES,
+	max_cached_pages := MEMORY_DEFAULT_CACHE_PAGES,
 	allocator := context.allocator,
 ) -> Error {
 	if db == nil {
@@ -94,12 +94,22 @@ db_close :: proc(db: ^DB) -> Error {
 Prepared_Stmt :: struct {
 	db:            ^DB,
 	allocator:     runtime.Allocator,
+	write_alloc:   runtime.Allocator,
 	sql:           string,
 	ast:           AST,
 	program:       Program,
 	vm:            VDBE,
+	write_scratch: Arena_State,
 	write_stmt_id: Stmt_Id,
 	is_write:      bool,
+}
+
+@(private, require_results)
+stmt_temp_alloc :: proc(s: ^Prepared_Stmt) -> runtime.Allocator {
+	if s.write_alloc.procedure != nil {
+		return s.write_alloc
+	}
+	return s.allocator
 }
 
 @(private)
@@ -114,13 +124,15 @@ stmt_free_sql :: proc(s: ^Prepared_Stmt) {
 vm_release_bindings :: proc(s: ^Prepared_Stmt) {
 	vm := &s.vm
 	for i in 0 ..< len(vm.binding_owned) {
-		if vm.binding_owned[i] && raw_data(vm.bindings[i].bytes) != nil {
-			delete(vm.bindings[i].bytes, s.allocator)
+		if i >= len(vm.bindings) {
+			break
+		}
+		if i < len(vm.binding_bufs) && raw_data(vm.binding_bufs[i]) != nil {
+			delete(vm.binding_bufs[i], s.allocator)
+			vm.binding_bufs[i] = nil
 		}
 		vm.binding_owned[i] = false
-		if i < len(vm.bindings) {
-			vm.bindings[i] = Mem{}
-		}
+		vm.bindings[i] = Mem{}
 	}
 }
 
@@ -137,6 +149,9 @@ vm_destroy :: proc(s: ^Prepared_Stmt) {
 		if raw_data(cs.values) != nil {
 			delete(cs.values)
 		}
+		if raw_data(cs.mems) != nil {
+			delete(cs.mems)
+		}
 	}
 	arena_destroy_state(&vm.scratch)
 	arena_destroy_state(&vm.exec)
@@ -146,6 +161,7 @@ vm_destroy :: proc(s: ^Prepared_Stmt) {
 	if raw_data(vm.sorters) != nil { delete(vm.sorters, allocator) }
 	if raw_data(vm.aggs) != nil { delete(vm.aggs, allocator) }
 	if raw_data(vm.bindings) != nil { delete(vm.bindings, allocator) }
+	if raw_data(vm.binding_bufs) != nil { delete(vm.binding_bufs, allocator) }
 	if raw_data(vm.binding_owned) != nil { delete(vm.binding_owned, allocator) }
 	vm^ = {}
 }
@@ -172,8 +188,9 @@ vm_allocate :: proc(s: ^Prepared_Stmt) -> Error {
 	aggs, e5 := make([]Agg_State, prog.agg_count, s.allocator)
 	bindings, e6 := make([]Mem, param_count, s.allocator)
 	owned, e7 := make([]bool, param_count, s.allocator)
+	bufs, e8 := make([][]u8, param_count, s.allocator)
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil ||
-		e6 != nil || e7 != nil {
+		e6 != nil || e7 != nil || e8 != nil {
 		if e1 == nil { delete(regs, s.allocator) }
 		if e2 == nil { delete(output, s.allocator) }
 		if e3 == nil { delete(cursors, s.allocator) }
@@ -181,6 +198,7 @@ vm_allocate :: proc(s: ^Prepared_Stmt) -> Error {
 		if e5 == nil { delete(aggs, s.allocator) }
 		if e6 == nil { delete(bindings, s.allocator) }
 		if e7 == nil { delete(owned, s.allocator) }
+		if e8 == nil { delete(bufs, s.allocator) }
 		vm^ = {}
 		return .Out_Of_Memory
 	}
@@ -190,6 +208,7 @@ vm_allocate :: proc(s: ^Prepared_Stmt) -> Error {
 	vm.sorters = sorters
 	vm.aggs = aggs
 	vm.bindings = bindings
+	vm.binding_bufs = bufs
 	vm.binding_owned = owned
 	return .None
 }
@@ -286,6 +305,7 @@ stmt_finalize :: proc(s: ^Prepared_Stmt) {
 	if s.allocator.procedure != nil {
 		vm_release_bindings(s)
 		vm_destroy(s)
+		arena_destroy_state(&s.write_scratch)
 		program_destroy(&s.program)
 		ast_destroy(&s.ast)
 		stmt_free_sql(s)
@@ -354,10 +374,7 @@ binding_release_slot :: proc(s: ^Prepared_Stmt, slot: int) {
 	if slot < 0 || slot >= len(vm.bindings) {
 		return
 	}
-	if slot < len(vm.binding_owned) && vm.binding_owned[slot] {
-		if raw_data(vm.bindings[slot].bytes) != nil {
-			delete(vm.bindings[slot].bytes, s.allocator)
-		}
+	if slot < len(vm.binding_owned) {
 		vm.binding_owned[slot] = false
 	}
 	vm.bindings[slot] = Mem{}
@@ -404,18 +421,27 @@ bind_bytes_kind :: proc(s: ^Prepared_Stmt, index: int, value: []u8, kind: Mem_Ki
 	if err != .None {
 		return err
 	}
-	copied: []u8 = nil
-	if len(value) > 0 {
-		data, aerr := make([]u8, len(value), s.allocator)
+	vm := &s.vm
+	if len(value) == 0 {
+		binding_release_slot(s, slot)
+		return .None
+	}
+	buf := vm.binding_bufs[slot]
+	if len(buf) < len(value) {
+		grown, aerr := make([]u8, len(value), s.allocator)
 		if aerr != nil {
 			return .Out_Of_Memory
 		}
-		copy(data, value)
-		copied = data
+		if raw_data(buf) != nil {
+			delete(buf, s.allocator)
+		}
+		buf = grown
+		vm.binding_bufs[slot] = buf
 	}
+	copy(buf[:len(value)], value)
 	binding_release_slot(s, slot)
-	s.vm.bindings[slot] = Mem{kind = kind, bytes = copied}
-	s.vm.binding_owned[slot] = len(copied) > 0
+	vm.bindings[slot] = Mem{kind = kind, bytes = buf[:len(value)]}
+	vm.binding_owned[slot] = true
 	return .None
 }
 
