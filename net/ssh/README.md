@@ -103,7 +103,8 @@ OpenSSH.
   `known_hosts.odin`, `cipher.odin`, `kex.odin`, `kex_algo.odin`,
   `transport.odin`, `transport_kex.odin`, `auth.odin`,
   `auth_server.odin`, `channel.odin`, `channel_request.odin`,
-  `channel_events.odin`, `agent.odin`, `driver_blocking.odin`.
+  `channel_events.odin`, `agent.odin`, `driver_blocking.odin`,
+  `driver_loop.odin`, `driver_loop_send.odin`, `driver_loop_server.odin`.
 
 ## Auth API (Phase 2)
 
@@ -185,6 +186,60 @@ identities and signatures borrow the input message; RSA SHA-2 sign flags are
   `insecure_skip_host_key_check = true` opt-in is passed. Output slices are
   owned by the caller (`allocator`).
 
+## Async driver API (Phase 3, `onaz:net/loop`)
+
+The async driver runs entirely on a caller-owned `onaz:net/loop` loop. It
+creates no threads inside `net/ssh`, takes no locks and shares no mutable
+state between loops. Each `Async_Session` owns one reusable receive buffer and
+one reusable send buffer sized from the negotiated maximum packet size, plus
+one `Transport` and one `Channel_Manager`; the normal packet path allocates
+nothing. Callbacks run on the loop owner thread.
+
+```odin
+cbs := ssh.Async_Callbacks{
+	on_kex_complete  = proc(s: ^ssh.Async_Session, ud: rawptr) {},
+	on_authenticated = proc(s: ^ssh.Async_Session, user: string, ud: rawptr) {},
+	on_channel_event = proc(s: ^ssh.Async_Session, ev: ssh.Channel_Event, ud: rawptr) {},
+	on_disconnect    = proc(s: ^ssh.Async_Session, code: u32, ud: rawptr) {},
+	on_error         = proc(s: ^ssh.Async_Session, err: ssh.Error, ud: rawptr) {},
+	on_close         = proc(s: ^ssh.Async_Session, ud: rawptr) {},
+	user_data        = ctx,
+}
+```
+
+- Client: `async_connect_tcp(s, l, ep, transport_cfg, chan_cfg, cbs, allocator)`
+  and `async_connect_unix(s, l, path, transport_cfg, chan_cfg, cbs, allocator)`.
+  `Async_Session_State` tracks lifecycle; `kex_done`, `authenticated` and the
+  last requested auth user are available on the session.
+- Server: `async_server_init(srv, l, host_key, auth_cbs, chan_cfg, session_cbs,
+  max_sessions, allocator)` preallocates a fixed session pool (including
+  buffers and channel tables) at init. `async_server_listen_tcp(srv, ep,
+  reuse_port)` and `async_server_listen_unix(srv, path)` bind the listener;
+  `async_server_local_port` reports the bound TCP port; `async_server_close`
+  closes the listener and active sessions; `async_server_destroy` releases the
+  pool. Buffers are reused across accepted connections on the owner thread,
+  and excess connections are closed when the pool is full.
+- Non-blocking send helpers (`driver_loop_send.odin`):
+  `async_session_send_packet`, `async_session_auth_password`,
+  `async_session_auth_pubkey`, `async_session_open_session`,
+  `async_session_send_channel_data`, `async_session_send_channel_ext_data`,
+  `async_session_send_channel_eof`, `async_session_send_channel_close`,
+  `async_session_send_channel_exit_status`, `async_session_send_exec`,
+  `async_session_reply_request`, `async_session_accept_channel`,
+  `async_session_close` and `async_session_destroy`.
+- Driver channel handling: incoming `Data`/`Extended_Data` events trigger an
+  automatic window adjust after the event is delivered, so multi-packet
+  streams refill the local receive window without application bookkeeping.
+  On server sessions, incoming channel opens are accepted and channel requests
+  with `want_reply` are answered success before `on_channel_event`; incoming
+  channel closes are acknowledged automatically. Applications can still use
+  the lower-level helpers for custom rejection/replies.
+- Multi-core serving: start one `onaz:net/loop` and one `Async_Server` per
+  thread, all calling `async_server_listen_tcp(..., reuse_port = true)` on the
+  same endpoint. `SO_REUSEPORT` hashes new connections to listeners; it spreads
+  connections by count, not load. Long-lived SSH sessions can therefore make
+  one loop busier than the others; there is deliberately no rebalancer.
+
 ## Limits
 
 Host-based authentication, OpenSSH certificates, PEM/PKCS#8 non-OpenSSH key
@@ -195,14 +250,39 @@ because `core:crypto` has no P-521 curve. Non-ETM HMAC modes and zlib
 compression are left out too. The blocking driver is synchronous and does not
 pump multiple channels concurrently.
 
+## Benchmarks
+
+Measured 2026-12-17 on Linux x86_64, Intel Core i3-10100 @ 3.60 GHz, Odin
+`dev-2026-12-nightly:709b1cf`, `-o:speed`. Core packet throughput uses a
+32 KiB payload per SSH packet, 2,048 encrypt iterations and 1,024 pre-encrypted
+decrypt packets; MB/s counts payload bytes and includes SSH padding (random
+padding bytes for encrypt) and authentication tags. The in-memory KEX average
+is from 200 full client/server exchanges with default algorithms (negotiated
+`mlkem768x25519-sha256`, Ed25519 host key), from `transport_start` through both
+sides' `KEX_Complete`.
+
+| Core operation | Encrypt MB/s | Decrypt MB/s |
+| --- | --- | --- |
+| `chacha20-poly1305@openssh.com` | 1019.7 | 961.9 |
+| `aes256-gcm@openssh.com` | 2464.6 | 2471.8 |
+| `aes256-ctr` + `hmac-sha2-256-etm@openssh.com` | 232.6 | 228.8 |
+
+| In-memory handshake | Time |
+| --- | --- |
+| Full KEX (`mlkem768x25519-sha256`) | 0.552 ms |
+
+Reference (OpenSSH/libssh) comparison and 1-loop vs N-loop driver throughput
+are not run yet.
+
 ## Verification
 
 | Check | Linux | Windows | macOS | Notes |
 | --- | --- | --- | --- | --- |
-| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 19 tests: wire, keys, known_hosts, handshake matrix, strict KEX, re-key, Phase 2 auth/channels/flow control/forwarding/agent/blocking-driver loopback, corrupt-input fuzz, live ssh-keygen |
+| Unit tests (`odin test net/ssh ...`) | pass 2026-12-17 | not run | not run | 22 tests: wire, keys, known_hosts, handshake matrix, strict KEX, re-key, Phase 2 auth/channels/flow control/forwarding/agent/blocking-driver loopback, Phase 3 async loop TCP/Unix/SO_REUSEPORT echo + window refill with leak tracking, corrupt-input fuzz, live ssh-keygen |
 | Built-in OpenSSH key vectors | pass 2026-12-17 | n/a | n/a | ssh-keygen keys: ed25519/ecdsa/rsa, none + AES-CTR/AES-GCM/ChaCha20-Poly1305; fingerprints match |
 | Live ssh-keygen encrypted key test | pass 2026-12-17 | not run | not run | skips cleanly if `ssh-keygen` is absent; temp files removed with `defer` |
 | Interop: OpenSSH 10.5p1 client (loopback) | pass 2026-12-17 | not run | not run | Phase 1 manual loopback server: mlkem/curve25519/ecdh-p256, all ciphers, both ETM MACs, all host keys; Phase 2 live sshd/OpenSSH client interop not yet run |
 | Fuzz: packet/key/auth/channel/agent parser | short randomized run 2026-12-17 | n/a | n/a | corrupt wire/KEXINIT/known_hosts/private key, random transport input, corrupt auth replies, server auth requests and channel/agent frames; no crashes; long campaign/corpus not run |
-| Benchmark vs reference | not run | not run | not run | No benchmark yet |
+| Core cipher/KEX benchmarks (`-o:speed`) | done 2026-12-17 | not run | not run | chacha20-poly1305 1020/962 MB/s enc/dec, aes256-gcm 2465/2472 MB/s, aes256-ctr+hmac-sha2-256-etm 233/229 MB/s; mlkem768x25519 KEX 0.552 ms (see Benchmarks) |
+| Benchmark vs reference | not run | not run | not run | OpenSSH/libssh comparison and 1 vs N loop driver throughput not run yet |
 | `check-cross` (`odin check -target:windows_amd64`, `darwin_arm64`) | pass 2026-12-17 | pass | pass | vet flags from task; blocking driver uses portable `core:net` |
