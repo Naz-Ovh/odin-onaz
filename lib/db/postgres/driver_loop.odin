@@ -4,7 +4,7 @@ package postgres
 import "core:mem"
 import "core:net"
 import nloop "onaz:net/loop"
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 @(private)
 ASYNC_RECV_BASE :: 8 * 1024

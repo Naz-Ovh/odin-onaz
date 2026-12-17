@@ -1,4 +1,4 @@
-package tls
+package onaz_tls
 
 import "core:bytes"
 import "core:crypto/ecdh"

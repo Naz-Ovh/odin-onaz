@@ -3,7 +3,7 @@ package postgres
 
 import "core:mem"
 import nloop "onaz:net/loop"
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 // --- TLS input ---
 

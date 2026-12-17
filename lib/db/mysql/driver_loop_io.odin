@@ -3,7 +3,7 @@ package mysql
 
 import "core:mem"
 import nloop "onaz:net/loop"
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 // --- buffers and allocation ---
 

@@ -11,7 +11,7 @@ import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:time"
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 PLAINTEXT_RECORD :: 16384
 RECORD_HEADER :: 5

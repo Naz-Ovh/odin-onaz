@@ -4,7 +4,7 @@ package postgres
 import "core:mem"
 import "core:net"
 import nloop "onaz:net/loop"
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 // Async_Pool_Acquire_Proc receives a checked-out connection; the caller releases it later.
 Async_Pool_Acquire_Proc :: proc(p: ^Async_Pool, handle: Pool_Handle, conn: ^Async_Conn, user_data: rawptr)

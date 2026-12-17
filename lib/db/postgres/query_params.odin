@@ -1,7 +1,7 @@
 // Blocking extended-query parameterized helpers and struct scans.
 package postgres
 
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 import "core:mem"
 import "core:strconv"
 

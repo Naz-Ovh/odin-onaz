@@ -1,5 +1,5 @@
 #+build linux
-package tls
+package onaz_tls
 
 import "core:bytes"
 import "core:encoding/hex"

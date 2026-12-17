@@ -1,7 +1,7 @@
 // Thin blocking driver over Core, core:net and onaz:crypto/tls.
 package postgres
 
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 import "core:mem"
 import "core:net"
 

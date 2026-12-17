@@ -1,4 +1,4 @@
-package tls
+package onaz_tls
 
 import "core:crypto/aead"
 import "core:crypto/ed25519"

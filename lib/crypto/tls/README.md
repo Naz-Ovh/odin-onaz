@@ -1,14 +1,16 @@
 # onaz:crypto/tls
 
 A pure-Odin, OS-agnostic, sans-I/O TLS 1.3 client core built on
-`core:crypto`. It owns no sockets, threads or OS handles. Callers feed it
-received bytes and flush the bytes it writes. This fits both blocking
-drivers and `onaz:net/loop` async drivers.
+`core:crypto` (package name `onaz_tls` so callers can also import
+stdlib `core:crypto/tls` in the same binary without colliding). It owns
+no sockets, threads or OS handles. Callers feed it received bytes and
+flush the bytes it writes. This fits both blocking drivers and
+`onaz:net/loop` async drivers.
 
 ## Usage
 
 ```odin
-import "onaz:crypto/tls"
+import tls "onaz:crypto/tls"
 
 protocols := [2]string{"h2", "http/1.1"}
 client: tls.Client
