@@ -1,0 +1,206 @@
+key: net-ssh-sftp
+slug: net/ssh-sftp
+title: "SSH, SFTP & Portmap"
+brief: "Pure-Odin sans-I/O SSH transport, keys, auth, channels and async server; pipelined SFTP v3 client and server; PCP, NAT-PMP and UPnP port mapping with lease renewal."
+see:
+  - net
+  - net-loop
+  - net-rpc-mcp-smtp
+  - contract
+blocks:
+  - h2: "onaz:net/ssh: protocol core and drivers"
+  - p: >-
+      onaz:net/ssh is a pure-Odin SSH implementation. The transport, keys,
+      userauth, channels, forwarding requests and ssh-agent codec are
+      OS-agnostic and sans-I/O: no socket, thread, clock or foreign call lives
+      in the core. transport_init, transport_start, transport_feed and
+      transport_write_packet drive the protocol with caller-owned buffers;
+      events borrow recv_buf until the next feed. A thin blocking driver on
+      core:net and an async driver on onaz:net/loop add sockets.
+  - bullets:
+      - "Transport_Config{role, ident, host_key, verify_host_key, max_packet_size, user_data, kex_algorithms, host_key_algorithms, ciphers, macs}; defaults are ident SSH-2.0-OnazSSH_1.0 and 35000-byte packets."
+      - "transport_start writes the version banner and initial KEXINIT; transport_feed returns events Need_Flush, KEX_Complete, Packet or Disconnect and consumes packets through in-place decryption; transport_rekey starts a new exchange."
+      - "KEX: mlkem768x25519-sha256 hybrid post-quantum, curve25519-sha256 and ecdh-sha2-nistp256, with strict KEX and ext-info markers. Host/user keys: ssh-ed25519, ecdsa-sha2-nistp256/p384 and rsa-sha2-256/512."
+      - "Ciphers: chacha20-poly1305@openssh.com, aes256-gcm@openssh.com, aes128-gcm@openssh.com, aes256-ctr and aes128-ctr; MACs are the encrypt-then-MAC hmac-sha2-512/256@openssh.com pair; compression is none only."
+      - "Keys: parse_openssh_public_key, parse_openssh_private_key (none, AES-CTR, AES-GCM and ChaCha20-Poly1305 PROTOCOL.key with bcrypt_pbkdf), public_key_from_blob/serialize, sign/verify, fingerprint_sha256 and parse_known_hosts_line with hashed hostnames and markers."
+      - "Auth: client request writers auth_request_service, auth_try_none, auth_try_password, auth_try_pubkey_query, auth_try_pubkey_sign, auth_try_keyboard_interactive and auth_reply_kbd_interactive; auth_parse_reply decodes server replies. Server_Auth runs server userauth through Server_Auth_Callbacks (check_password, check_pubkey, kbd_interactive, allow_none) without doing OS authentication itself."
+      - "Channels: Channel_Manager with generational Channel_Handle, default 16 channels, 24576-byte window and 32768-byte packet limit. channel_open_session/direct_tcpip/direct_streamlocal, channel_send_data/ext_data/window_adjust/eof/close, channel_send_exec/shell/pty/env/subsystem/signal/eow/exit_status and channel_handle_packet cover events and strict window flow control."
+      - "Global requests: global_request_tcpip_forward and global_request_cancel_tcpip_forward. Agent codec: agent_write_request_identities, agent_write_sign_request, agent_parse_identities_answer and agent_parse_sign_response with RSA SHA-2 flag constants."
+  - code:
+      lang: odin
+      title: "Blocking high-level command execution"
+      code: |
+        import "core:net"
+        import "onaz:net/ssh"
+
+        Host_Check :: struct {
+          expected: []u8,
+        }
+
+        verify_host :: proc(key_blob: []u8, user_data: rawptr) -> bool {
+          check := cast(^Host_Check)user_data
+          return bytes.equal(key_blob, check.expected)
+        }
+
+        run_uptime :: proc(ep: net.Endpoint, priv: ^ssh.Private_Key, check: ^Host_Check) -> (ssh.Run_Result, ssh.Error) {
+          auth := ssh.Client_Auth{
+            kind = .Public_Key,
+            private_key = priv,
+            algorithm = ssh.SIG_ALG_ED25519,
+          }
+          return ssh.run(ep, "deploy", auth, verify_host, "uptime", context.allocator,
+            false, rawptr(check))
+        }
+  - code:
+      lang: odin
+      title: "Sans-I/O transport loop skeleton"
+      code: |
+        import "onaz:net/ssh"
+
+        pump :: proc(t: ^ssh.Transport, recv, send: []u8) -> ssh.Error {
+          n, werr := ssh.transport_start(t, send)
+          if werr != .None { return werr }
+          flush_wire(send[:n])
+          for {
+            consumed, written, ev, err := ssh.transport_feed(t, recv, send)
+            if written > 0 { flush_wire(send[:written]) }
+            if err == .Need_More_Data {
+              refill(recv[consumed:])
+              continue
+            }
+            if err != .None { return err }
+            switch ev.kind {
+            case .Need_Flush:
+              flush_wire(send[:written])
+            case .KEX_Complete:
+            case .Packet:
+              // ev.msg_type and ev.payload borrow recv until the next feed
+              _ = ev.payload
+            case .Disconnect:
+              return .Protocol_Error
+            case .None:
+            }
+          }
+        }
+  - h2: "SSH blocking and async drivers"
+  - p: >-
+      The blocking driver exposes Conn: dial_tcp and accept_tcp complete key
+      exchange; conn_authenticate_none/password/pubkey authenticate;
+      conn_open_session, conn_exec, conn_write_channel and conn_read_channel
+      drive one synchronous channel with flow-control chunking and buffered
+      oversized chunks. run is the high-level helper: it dials,
+      authenticates with Client_Auth, runs one command and returns
+      Run_Result{stdout, stderr, exit_status, has_exit_status}. A nil
+      verify_host_key is rejected unless insecure_skip_host_key_check is
+      explicitly true.
+  - p: >-
+      The async driver runs entirely on a caller-owned onaz:net/loop, creates
+      no threads and takes no locks. Async_Session owns reusable receive and
+      send buffers sized from the negotiated packet size, one Transport and
+      one Channel_Manager. async_connect_tcp and async_connect_unix start a
+      client; callbacks report on_kex_complete, on_authenticated,
+      on_channel_event, on_disconnect, on_error and on_close. Sends use
+      async_session_send_packet, async_session_auth_password,
+      async_session_auth_pubkey, async_session_open_session,
+      async_session_send_channel_data/exec/eof/close and related helpers.
+  - bullets:
+      - "Async server: async_server_init(srv, l, host_key, auth_cbs, chan_cfg, session_cbs, max_sessions, allocator) preallocates a fixed session pool with buffers and channel tables; async_server_listen_tcp/unix bind it and async_server_local_port reads the bound port."
+      - "Incoming channel Data/Extended_Data events trigger automatic window adjusts after delivery; server sessions accept opens and answer want_reply requests automatically before on_channel_event."
+      - "Multi-core serving starts one loop and one Async_Server per thread, all listening with reuse_port = true on the same endpoint; SO_REUSEPORT hashes connections by count."
+      - "Limits: no host-based auth, OpenSSH certificates, non-OpenSSH PEM keys, agent forwarding, X11 or tun forwarding; P-521 and non-ETM HMAC modes are omitted."
+  - h2: "onaz:net/sftp: SFTP version 3 client and server"
+  - p: >-
+      onaz:net/sftp is a sans-I/O SFTP version 3 client and server protocol
+      engine. The core turns SSH channel payload bytes into SFTP packets and
+      back without owning sockets, threads, clocks or files, so the same code
+      runs over a blocking SSH channel driver, an async onaz:net/loop driver
+      or a recorded stream. It supports pipelined requests, all v3 request
+      writers, @openssh.com extensions, an optional portable core:os
+      file-backed server adapter with sandbox root and pipelined transfers.
+  - bullets:
+      - "Pipelining: Client owns a preallocated Request_Slot table sized by pipeline_depth (default 64) and a free-index stack. Request IDs encode (generation << 16) | slot_index so matching is O(1) with no scan or hash and zero heap allocation per writer or feed call."
+      - "Client low tier: client_init, client_write_init, client_feed -> Reply_Event, write_open/close/read/write/stat/opendir/readdir/remove/mkdir/rmdir/realpath/rename/readlink/symlink plus extension writers and Transfer_Scheduler. MAX_PACKET_SIZE is 256 KiB and DEFAULT_BLOCK_SIZE is 32 KiB."
+      - "Server low tier: server_init, server_feed returns Server_Request borrowing recv_buf, and server_write_status/handle/data/attrs/name_single/names_begin-entry-end/extended_reply/limits build replies directly into send_buf."
+      - "Extensions: posix-rename, statvfs, fstatvfs, hardlink, fsync, lsetstat, limits, expand-path, copy-data, home-directory and users-groups-by-id."
+      - "Blocking SSH subsystem driver: SSH_Session via ssh_session_open/session_close with session_open_file, opendir, close_handle, stat, lstat, mkdir, rmdir, remove, rename, readdir-Name_Iter and realpath; session_send_bytes, session_flush_send and session_pump_once expose the raw pipeline."
+      - "Async driver: Async_Client with async_client_init, async_client_attach_channel, async_client_send_init, async_client_send_subsystem, async_client_flush and channel-event callbacks; Async_Server_Bridge bridges a Server and FS_Server on an ssh.Async_Session. The normal packet path allocates nothing."
+      - "File server: fs_server_init with optional root_dir sandbox, generational (slot, generation) handles, positional read_at/write_at, path normalization rejecting traversal and Permission_Denied escapes, and ssh_serve_fs(conn, ch, fs) serving a channel."
+      - "Transfers: upload_file, download_file (with resume = true requiring remote size >= local size and reporting resumed_offset), upload_dir_recursive and download_dir_recursive return Transfer_Stats; Transfer_Options sets block_size, max_in_flight and resume."
+  - code:
+      lang: odin
+      title: "Pipelined upload and recursive download"
+      code: |
+        import "onaz:net/sftp"
+
+        push_tree :: proc(s: ^sftp.SSH_Session, local_dir, remote_dir: string) -> (sftp.Transfer_Stats, sftp.Error) {
+          stats, err := sftp.upload_dir_recursive(s, local_dir, remote_dir, sftp.Transfer_Options{
+            block_size = 32 * 1024,
+            max_in_flight = 64,
+          })
+          if err != .None { return stats, err }
+          return stats, .None
+        }
+
+        resume_pull :: proc(s: ^sftp.SSH_Session, remote, local: string) -> (sftp.Transfer_Stats, sftp.Error) {
+          return sftp.download_file(s, remote, local, sftp.Transfer_Options{resume = true})
+        }
+  - code:
+      lang: odin
+      title: "File-backed SFTP server over an SSH channel"
+      code: |
+        import "onaz:net/sftp"
+
+        fs: sftp.FS_Server
+        sftp.fs_server_init(&fs, sftp.FS_Server_Config{
+          root_dir = "/srv/sftp",
+          max_open_handles = 256,
+        }) or_return
+        defer sftp.fs_server_destroy(&fs)
+        // conn and channel handle come from an accepted onaz:net/ssh connection
+        return sftp.ssh_serve_fs(conn, channel, &fs)
+  - h2: "onaz:net/portmap: PCP, NAT-PMP and UPnP IGD"
+  - p: >-
+      onaz:net/portmap maps router ports through PCP (RFC 6887), NAT-PMP (RFC
+      6886) and UPnP IGD (SSDP discovery plus SOAP control) over core:net UDP
+      and onaz:net/http. It includes OS default-gateway discovery, IPv6 PCP
+      and IGDv2 AddAnyPortMapping support, and a pure lease-renewal
+      scheduler. Routers are discovered from the OS routing table, never from
+      a subprocess: /proc route tables on Linux, GetIpForwardTable2 on
+      Windows and sysctl CTL_NET/PF_ROUTE on macOS.
+  - bullets:
+      - "discover_gateways(allocator) -> (Gateway_Info, Portmap_Error) returns the lowest-metric default IPv4 and IPv6 gateways with metric fields and has_* flags; discover_gateway_ipv4 returns only IPv4."
+      - "UDP clients: udp_client_open(router, method, local_ip, allocator) and udp_client_open_ipv6 bind a UDP socket; udp_client_address performs NAT-PMP external address discovery; udp_client_map creates or deletes a mapping with three attempts and doubling waits (PCP starts at 3 s with jitter, NAT-PMP at 250 ms)."
+      - "UPnP client: upnp_discover(gateway, allocator), upnp_client_refresh_address, upnp_client_map, upnp_client_get_specific_mapping and upnp_client_destroy. IGDv2 uses AddAnyPortMapping so external port 0 lets the router choose, and GetSpecificPortMappingEntry verifies an existing mapping."
+      - "Mapper is a union over PCP/NAT-PMP/UPnP clients; map_both creates TCP and UDP mappings with rollback on partial failure and close_mapping tears them down. Method preference is Pcp, Nat_Pmp, Upnp; requested lease bounds are 60..86400 seconds and zero lifetime deletes."
+      - "Renewal scheduler is pure: renewal_init, renewal_track, renewal_poll, renewal_record_success, renewal_record_failure, renewal_next_deadline, renewal_entry, renewal_is_lost, renewal_remove and renewal_destroy. It never reads a clock or sleeps; callers pass time.Time values and drain Renew_Due/Lost/External_Changed events."
+      - "Renewal happens at half the granted lease with +/-10% jitter; failures retry with 1 s doubling backoff capped at 60 s; an unrenewed expired lease reports Lost once and external address changes queue External_Changed."
+      - "Portmap_Error{kind, message, message_owned, code, has_code, http_error, net_error}: kinds are None, Invalid, Malformed, Timeout, Router, Http, Network and Out_Of_Memory; free owned router or HTTP messages with portmap_error_destroy."
+  - code:
+      lang: odin
+      title: "Discover gateway, map TCP and UDP, and schedule renewal"
+      code: |
+        import "core:net"
+        import "core:time"
+        import "onaz:net/portmap"
+
+        map_game_port :: proc(port: u16) -> (portmap.Mapping, portmap.Portmap_Error) {
+          gws, gerr := portmap.discover_gateways()
+          if gerr.kind != .None { return {}, gerr }
+
+          client, cerr := portmap.udp_client_open(
+            net.Endpoint{address = gws.ipv4, port = portmap.ROUTER_UDP_PORT}, .Pcp)
+          if cerr.kind != .None { return {}, cerr }
+          defer portmap.udp_client_destroy(&client)
+
+          mapper: portmap.Mapper = &client
+          mapping, merr := portmap.map_both(mapper,
+            portmap.Config{port = port, lifetime = portmap.DEFAULT_REQUEST_LEASE})
+          if merr.kind != .None { return {}, merr }
+          return mapping, {}
+        }
+
+        attach_renewal :: proc(sched: ^portmap.Renewal_Scheduler, mapping: portmap.Mapping, now: time.Time) -> portmap.Portmap_Error {
+          return portmap.renewal_track(sched, 1, .Tcp, 25565,
+            net.Endpoint{address = mapping.tcp.address, port = mapping.tcp.port},
+            mapping.tcp_lifetime, now)
+        }

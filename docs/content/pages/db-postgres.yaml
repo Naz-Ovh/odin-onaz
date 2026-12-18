@@ -1,0 +1,230 @@
+key: db-postgres
+slug: db/postgres
+title: "PostgreSQL"
+brief: "Pure-Odin PostgreSQL 18+ wire client: protocol 3.0/3.2 negotiation, SCRAM-SHA-256 auth, extended queries and COPY, transactions, lock-free pool, async net/loop driver and strict struct scanning."
+see:
+  - db
+  - db-shared
+  - db-redis
+  - benchmarks
+blocks:
+  - h2: "Sans-I/O core, blocking and async drivers"
+  - p: >-
+      onaz:db/postgres is a pure-Odin PostgreSQL frontend/backend protocol
+      client. The protocol core is OS-agnostic and sans-I/O: Core consumes
+      plaintext bytes through core_feed and writes frontend messages into a
+      caller send buffer, emitting borrowed Events. Thin blocking (core:net)
+      and async (onaz:net/loop) drivers add sockets and TLS through
+      onaz:crypto/tls (TLS 1.3). Event slices (column names, row fields,
+      command tags, copy data, error text) are valid only until the next
+      core_feed call.
+  - bullets:
+      - "Startup negotiation requests protocol 3.2 and accepts a 3.0 downgrade through NegotiateProtocolVersion. Version 3.1 is reserved and rejected with Unsupported_Protocol; servers with server_version_num below 180000 are refused with Unsupported_Server_Version."
+      - "BackendKeyData and write_cancel_request use a 4-byte cancel key in protocol 3.0 and a 4..256-byte variable length key in protocol 3.2."
+      - "SSL_Mode is Disable, Prefer, Require or Direct (ALPN postgresql). Prefer/Require send SSLRequest and accept S/N; Require fails if the server refuses; TLS 1.3 uses onaz:crypto/tls."
+      - "Auth supports SCRAM-SHA-256, SCRAM-SHA-256-PLUS with caller-supplied channel binding type and bytes, MD5 and cleartext. The blocking driver derives tls-exporter bytes; core accepts tls-server-end-point data directly. SASLprep is not applied."
+      - "Protocol coverage includes simple query, extended Parse/Bind/Describe/Execute/Sync/Flush/Close, pipelining, COPY in/out, LISTEN/NOTIFY, notices, server errors and cancel requests."
+  - h2: "Blocking driver: connect, query and struct scan"
+  - p: >-
+      connect(c, cfg, allocator) opens a TCP connection, negotiates TLS per
+      cfg.ssl_mode and completes startup. Conn_Config carries host, port (0
+      means 5432), user, password, database, application_name, ssl_mode,
+      server_name, insecure_skip_verify, disable_channel_binding and
+      client_nonce. The driver reuses an 8 KiB receive buffer and 2 KiB send
+      buffer that grow for large messages and shrink back. close sends
+      Terminate and frees buffers and Core spills.
+  - bullets:
+      - "exec(c, sql) runs a simple command and discards rows; query_all(c, sql, allocator) returns Result{rows, tag} owned by the caller, released with result_destroy."
+      - "exec_params(c, sql, params...) runs Parse/Bind/Describe/Execute/Sync and returns Command_Result{tag, rows_affected}; tag borrows the send buffer until the next call."
+      - "Param is union { i16, i32, i64, f32, f64, bool, string, []u8 }; its zero value (nil) binds SQL NULL. Parameters are encoded as binary Bind values with matching Parse OIDs, never interpolated into SQL text."
+      - "query_all_struct and query_one_struct accept []Param, Scan_Options and allocator; returned structs own copied string and byte fields, freed by deleting each field and then the slice or by using an arena."
+      - "quote_ident_into and quote_literal_into write into caller buffers, reject empty identifiers and embedded NUL, and double quotes; quote_ident and quote_literal allocate wrappers."
+  - code:
+      lang: odin
+      title: "Blocking connect, parameterized insert and strict scan"
+      code: |
+        import pg "onaz:db/postgres"
+
+        Account :: struct {
+          id:   i64           `db:"id"`,
+          name: string        `db:"name"`,
+          note: Maybe(string) `db:"note"`,
+        }
+
+        load_accounts :: proc(allocator := context.allocator, out: ^[]Account) -> pg.Error {
+          c: pg.Conn
+          pg.connect(&c, pg.Conn_Config{
+            host = "127.0.0.1", port = 5432, user = "app", password = env_password(),
+            database = "app", ssl_mode = .Prefer,
+          }, allocator) or_return
+          defer pg.close(&c)
+
+          pg.exec(&c, "CREATE TABLE IF NOT EXISTS accounts (id BIGSERIAL PRIMARY KEY, name TEXT, note TEXT)") or_return
+          _, err := pg.exec_params(&c,
+            "INSERT INTO accounts (name, note) VALUES ($1, $2)",
+            pg.Param("ada"), pg.Param(nil))
+          if err != .None { return err }
+
+          rows, qerr := pg.query_all_struct(Account, &c,
+            "SELECT id, name, note FROM accounts WHERE id > $1",
+            []pg.Param{pg.Param(i64(0))},
+            pg.Scan_Options{strict_columns = true, validate_utf8 = true},
+            allocator)
+          if qerr != .None { return qerr }
+          out^ = rows
+          return .None
+        }
+  - h2: "Transactions, savepoints and sanitization"
+  - p: >-
+      tx_begin(c, Tx_Options{isolation, read_only, deferrable}) rejects a
+      connection already in a transaction and sends BEGIN with the requested
+      isolation level, READ ONLY and DEFERRABLE clauses. tx_commit and
+      tx_rollback mark the handle inactive; tx_savepoint, tx_release and
+      tx_rollback_to identifier-quote the savepoint name through
+      quote_ident_into. with_transaction(c, opts, user_data, fn) commits on
+      .None and rolls back on callback error.
+  - bullets:
+      - "Isolation_Level: Default, Read_Uncommitted, Read_Committed, Repeatable_Read and Serializable."
+      - "A connection tracks protocol transaction status; tx_begin fails with Tx_Already_Active while one is open."
+      - "Savepoint names are never concatenated raw: quote_ident_into rejects empty names and NUL bytes and escapes embedded quotes."
+      - "For dynamic DDL where parameters cannot apply, quote identifiers and literals explicitly; bind data values through Param instead."
+  - code:
+      lang: odin
+      title: "Serializable transaction with a savepoint"
+      code: |
+        import pg "onaz:db/postgres"
+
+        move_funds :: proc(c: ^pg.Conn, from, to: i64, cents: i64) -> pg.Error {
+          tx, err := pg.tx_begin(c, pg.Tx_Options{isolation = .Serializable, read_only = false})
+          if err != .None { return err }
+          defer if tx.active { _ = pg.tx_rollback(&tx) }
+
+          _, err = pg.exec_params(c,
+            "UPDATE accounts SET cents = cents - $1 WHERE id = $2",
+            pg.Param(cents), pg.Param(from))
+          if err != .None { return err }
+          if err = pg.tx_savepoint(&tx, "credit"); err != .None { return err }
+          _, err = pg.exec_params(c,
+            "UPDATE accounts SET cents = cents + $1 WHERE id = $2",
+            pg.Param(cents), pg.Param(to))
+          if err != .None {
+            _ = pg.tx_rollback_to(&tx, "credit")
+            return err
+          }
+          return pg.tx_commit(&tx)
+        }
+  - h2: "Struct_Plan scanning"
+  - p: >-
+      Struct_Plan(T) pre-resolves struct fields, db:"col" tags, db:"-" skips,
+      Maybe(T) tag offsets and field byte offsets once per result set, with
+      up to 32 Field_Binding entries inline plus an optional spill slice.
+      Scanning uses flat field offsets and a kind tag with no reflection or
+      string lookup per row. scan_row_borrowed is zero-allocation with
+      borrowed strings and slices; scan_row_owned copies them with an explicit
+      allocator. query_all_struct and query_one_struct build the plan and run
+      the tight scan loop.
+  - bullets:
+      - "Strict validation: strict_columns rejects Unknown_Column and Missing_Column; a NULL into a non-Maybe field returns Null_Into_Non_Null; narrowing and sign overflow return Integer_Overflow; incompatible storage classes return Type_Mismatch; invalid UTF-8 with validate_utf8 returns Invalid_UTF8."
+      - "query_one_struct distinguishes No_Rows and Too_Many_Rows; db tags and Maybe fields behave identically across drivers."
+      - "Ownership: struct string and []u8 fields returned by owned queries are copies allocated with the query allocator and must be freed with that same allocator."
+      - "The low-tier Data_Row field iterator and codec decoders/encoders cover bool, integers, floats, UUID, text, bytea and timestamps in binary and text formats."
+  - h2: "Lock-free per-loop Pool"
+  - p: >-
+      Pool is pure policy state for one loop: a fixed array of 64 slots and
+      64 waiters with generational Pool_Handle and Pool_Waiter tokens.
+      Checkout and return take no OS call, lock or allocation; all time is
+      passed as now_ms: i64. Idle slots are reused LIFO, waiters wake FIFO,
+      and PgBouncer-style policy fields control sizing, reserve slots, idle
+      timeout, max lifetime, lifetime jitter and waiter timeouts.
+  - table:
+      headers:
+        - "Pool_Config field"
+        - "Default"
+        - "Meaning"
+      rows:
+        - - "max_size / min_size"
+          - "20 / 0"
+          - "Ordinary slot limit and idle floor kept by sweeps."
+        - - "reserve_size / reserve_timeout_ms"
+          - "0 / 5000"
+          - "Extra slots opened after a waiter waits past the reserve timeout."
+        - - "check_delay_ms"
+          - "30000"
+          - "Mark need_check when an idle slot has been idle at least this long."
+        - - "max_lifetime_ms / idle_timeout_ms"
+          - "3600000 / 600000"
+          - "Maximum connection lifetime and idle eviction timeout."
+        - - "wait_timeout_ms / connect_timeout_ms"
+          - "120000 / 15000"
+          - "FIFO waiter timeout and driver connect timeout setting."
+        - - "lifetime_jitter_pct / jitter_seed"
+          - "25 / fixed constant"
+          - "Deterministic-seedable random lifetime extension up to +25%."
+  - bullets:
+      - "pool_init, pool_acquire, pool_attach, pool_release, pool_discard, pool_sweep, pool_stats and pool_destroy cover one loop. pool_sweep returns borrowed eviction records that the driver closes before the next sweep."
+      - "Per-loop pools divide max_size across loops: four loops with max_size 20 allow up to 80 total connections."
+      - "Session reset is a driver responsibility: the Async_Pool sends DISCARD ALL on release before returning a slot to the idle stack."
+  - code:
+      lang: odin
+      title: "Checkout and return pool policy"
+      code: |
+        import pg "onaz:db/postgres"
+
+        pool: pg.Pool
+        pg.pool_init(&pool, pg.Pool_Config{max_size = 16, min_size = 2}) or_return
+        defer {
+          for ev in pg.pool_destroy(&pool) {
+            close_connection(cast(^pg.Conn)ev.connection)
+          }
+        }
+
+        res, err := pg.pool_acquire(&pool, now_ms)
+        if err != .None { return err }
+        // res.action is Acquired, Connect or Wait; res.handle is the pool handle
+        _ = res
+  - h2: "Async onaz:net/loop driver and Async_Pool"
+  - p: >-
+      Async_Conn owns a Core and optional tls.Client and drives them over one
+      caller-owned loop socket with no locks and no internal threads. Keep
+      Async_Conn at a stable address. async_conn_init takes the loop,
+      Core_Config, an optional Maybe(tls.Client_Config), callbacks and an
+      allocator; async_conn_connect_tcp and async_conn_connect_unix start a
+      nonblocking connection. When TLS is present the driver sends SSLRequest,
+      waits for S, runs the handshake, derives tls-exporter channel binding
+      when requested and then runs startup auth.
+  - bullets:
+      - "Async_Conn_Callbacks receives connection events: on_event borrows an Event only for callback duration; error and close callbacks report terminal states."
+      - "Commands: async_conn_query sends one simple Query; async_conn_send_raw sends arbitrary pipelined frontend messages built with write_parse, write_bind, write_execute and write_sync."
+      - "Buffers are 8 KiB read, 2 KiB write and 4 KiB TLS input, growing for large messages and shrinking after oversized frames; backpressure uses a lazily allocated pending buffer."
+      - "Async_Pool binds Pool slots to Async_Conn instances on one loop. async_pool_init, async_pool_acquire with Async_Pool_Callback, async_pool_release (sends DISCARD ALL before returning a slot), async_pool_sweep(now_ms) and async_pool_destroy cover async pooling."
+      - "Callers drive async_pool_sweep from the loop timer or externally; all time is caller-supplied now_ms."
+  - code:
+      lang: odin
+      title: "Start an async PostgreSQL connection"
+      code: |
+        import nloop "onaz:net/loop"
+        import net "core:net"
+        import pg "onaz:db/postgres"
+
+        callbacks := pg.Async_Conn_Callbacks{
+          on_ready  = proc(c: ^pg.Async_Conn, ud: rawptr) {},
+          on_event  = proc(c: ^pg.Async_Conn, ev: pg.Event, ud: rawptr) {},
+          on_error  = proc(c: ^pg.Async_Conn, err: pg.Error, ud: rawptr) {},
+          on_close  = proc(c: ^pg.Async_Conn, ud: rawptr) {},
+          user_data = app,
+        }
+
+        start_pg :: proc(l: ^nloop.Loop, ep: net.Endpoint, dbc: ^pg.Async_Conn) -> pg.Error {
+          cfg := pg.Core_Config{
+            user = "app", database = "app", password = env_password(),
+          }
+          pg.async_conn_init(dbc, l, cfg, nil, callbacks) or_return
+          return pg.async_conn_connect_tcp(dbc, ep)
+        }
+  - callout:
+      kind: info
+      title: "Native handle for advanced PostgreSQL features"
+      body: >-
+        COPY, pipelining, LISTEN/NOTIFY, notices and explicit pool control are
+        available on the native onaz:db/postgres connection. The shared onaz:db
+        layer covers portable exec, query, transactions and struct scanning.

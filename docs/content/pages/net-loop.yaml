@@ -1,0 +1,239 @@
+key: net-loop
+slug: net/loop
+title: "Event Loop, Dial & DNS"
+brief: "Single-owner readiness loop on epoll, IOCP/AFD or kqueue, timed Happy Eyeballs connect, and the sans-I/O DNS resolver."
+see:
+  - net
+  - net-http
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:net/loop: single-owner readiness loop"
+  - p: >-
+      onaz:net/loop is a TCP readiness loop with one owner thread. Each
+      thread owns one initialized Loop at a time, and the caller supplies the
+      thread. Linux uses epoll with eventfd and timerfd; Windows uses AFD_POLL
+      over a private IOCP port; macOS uses kqueue with EVFILT_USER and
+      EVFILT_TIMER. The backend owns descriptors, readiness, wakeup and
+      syscalls; the core owns generation checks, callbacks, writes, deadlines
+      and reclamation.
+  - p: >-
+      loop_init(&l, capacity = 4096, max_ext_size = 64, allocator) reserves a
+      flat socket table at a stable address. Each socket is a generational
+      Socket handle (one-based index plus generation), and socket_ext borrows
+      zeroed inline extension storage aligned to 16 bytes. Registered
+      Context callbacks must stay immutable and alive through close. Idle
+      storage is 64.10 B per endpoint over 10,000 connections and 91.88 B
+      including the loop.
+  - table:
+      headers:
+        - "Proc"
+        - "Signature and role"
+      rows:
+        - - "loop_init"
+          - "loop_init(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := context.allocator) -> Error reserves the slot table and reusable buffers."
+        - - "loop_run"
+          - "loop_run(l: ^Loop) -> Error blocks in the native wait until loop_stop or no live sockets and deferred jobs remain."
+        - - "loop_run_once"
+          - "loop_run_once(l: ^Loop, timeout_ms: i32) -> Error runs one iteration; -1 waits indefinitely and non-negative values bound the wait."
+        - - "listen / connect"
+          - "listen(l, ctx, ep, reuse_port := false) and connect(l, ctx, ep) start nonblocking listeners and connections on a resolved endpoint."
+        - - "listen_unix / connect_unix"
+          - "Take an AF_UNIX stream path; stale socket files are the caller's responsibility and Windows returns .Unsupported."
+        - - "loop_wakeup / loop_defer"
+          - "Thread-safe cross-thread entry points; wakeups coalesce and defer runs FIFO jobs on the owner thread (queue bound 256)."
+        - - "write / cork / uncork"
+          - "write returns accepted bytes; .Backpressure means retry the suffix after on_writable; cork batches small writes in a 16 KiB buffer during callbacks."
+        - - "timeout / long_timeout"
+          - "One-shot timers in 4-second ticks (0..1020 s) or minutes (0..255 min); zero cancels and callbacks receive on_timeout or on_long_timeout."
+        - - "sendfile / set_tcp_cork"
+          - "sendfile flushes queued output then transfers file bytes zero-copy on Linux and macOS, with a 64 KiB buffered path on Windows."
+  - bullets:
+      - "Loop.pre, Loop.post and Loop.user_data hook each iteration; loop_run blocks with zero polling and zero idle queue memory."
+      - "Context.max_backpressure = 0 selects direct writes; a nonzero cap allocates lazily on the first partial write, grows geometrically, and is released at the next sweep once drained."
+      - "on_data receives a mutable borrow of the loop's 512 KiB receive buffer with 32 bytes of padding on both sides; copy before returning."
+      - "on_end means peer FIN; the application may still write a response, and local shutdown sends FIN after accepted output drains."
+      - "Accepted sockets inherit TCP_NODELAY; reuse_port sets SO_REUSEPORT on Linux/macOS and is accepted without effect on Windows."
+      - "storage_bytes(l) returns header, stride and total loop storage for budgeting; kernel buffers and allocator bookkeeping are separate."
+  - code:
+      lang: odin
+      title: "Echo listener with explicit Context hooks"
+      code: |
+        import "core:net"
+        import loop "onaz:net/loop"
+
+        echo_open :: proc(l: ^loop.Loop, s: loop.Socket) {}
+
+        echo_data :: proc(l: ^loop.Loop, s: loop.Socket, data: []u8) {
+          n, err := loop.write(l, s, data)
+          if err != .None || n != len(data) {
+            loop.close(l, s)
+          }
+        }
+
+        serve_echo :: proc(port: int) -> loop.Error {
+          l: loop.Loop
+          loop.loop_init(&l) or_return
+          defer loop.loop_destroy(&l)
+
+          ctx := loop.Context{
+            max_backpressure = 32 * 1024,
+            on_open  = echo_open,
+            on_data  = echo_data,
+          }
+          ep := net.Endpoint{address = net.IP4_Loopback, port = port}
+          listener, lerr := loop.listen(&l, &ctx, ep, true)
+          if lerr != .None { return lerr }
+          defer loop.close(&l, listener)
+          return loop.loop_run(&l)
+        }
+  - h2: "Buffers, backpressure and timers"
+  - p: >-
+      Writes are non-blocking. loop.write returns the number of bytes accepted
+      by the kernel, the queue or the cork. When it returns .Backpressure, keep
+      the unwritten suffix and resume from on_writable. queued_bytes(l, s)
+      reports the exact buffered bytes held in s's queue plus corked bytes.
+      Explicit close discards unsent data. A 16 KiB cork batches writes made
+      during on_data and flushes when the callback returns; between cork and
+      uncork all small writes batch. Only batch what the queue could retain on
+      EAGAIN; larger writes bypass the cork.
+  - p: >-
+      sendfile(l, s, file, offset, count) transfers regular file bytes to a
+      socket synchronously from the loop's perspective. It flushes queued and
+      corked output first, advances offset by bytes accepted, and returns
+      .Backpressure after arming writable interest. Linux uses sendfile(2),
+      macOS uses sendfile with TCP_NOPUSH, and Windows falls back to a constant
+      64 KiB stack-buffered path. set_tcp_cork toggles TCP_CORK or TCP_NOPUSH
+      and is a no-op on Unix sockets and unsupported backends.
+  - code:
+      lang: odin
+      title: "Stream a response with backpressure and sendfile"
+      code: |
+        Sender :: struct {
+          head:   []u8,
+          sent:   int,
+          file:   ^os.File,
+          offset: i64,
+          remain: i64,
+        }
+
+        sender_open :: proc(l: ^loop.Loop, s: loop.Socket) {
+          x := cast(^Sender)loop.socket_ext(l, s)
+          x.sent = 0
+          _ = loop.timeout(l, s, 30)
+        }
+
+        sender_writable :: proc(l: ^loop.Loop, s: loop.Socket) {
+          x := cast(^Sender)loop.socket_ext(l, s)
+          if x.sent < len(x.head) {
+            n, err := loop.write(l, s, x.head[x.sent:])
+            x.sent += n
+            if err == .Backpressure { return }
+            if err != .None { loop.close(l, s); return }
+          }
+          for x.remain > 0 {
+            n, err := loop.sendfile(l, s, x.file, &x.offset, int(x.remain))
+            x.remain -= i64(n)
+            if err == .Backpressure { return }
+            if err != .None { loop.close(l, s); return }
+          }
+          _ = loop.shutdown(l, s)
+        }
+  - p: >-
+      timeouts are sweep-relative one-shots: timeout accepts 0..1020 seconds
+      rounded up to four-second ticks and long_timeout accepts 0..255 minutes.
+      The first tick may be partial, so rearm in on_timeout or
+      on_long_timeout when a rolling deadline is needed. Zero cancels.
+  - callout:
+      kind: warn
+      title: "Cross-thread rules"
+      body: >-
+        Only loop_wakeup and loop_defer may be called from another thread.
+        Keep each Context immutable and alive through close, never copy a Loop,
+        and call loop_destroy only on the owner thread after producers stop.
+  - h2: "onaz:net/dial: timed Happy Eyeballs connect"
+  - p: >-
+      core:net's dial_tcp blocks in connect(2) with no window, so a peer that
+      drops SYNs can hold a caller for minutes. onaz:net/dial performs a
+      non-blocking connect waited out to a deadline (poll on Linux/macOS,
+      select on Windows, then the SO_ERROR verdict) and returns a blocking-mode
+      socket with TCP_NODELAY set.
+  - bullets:
+      - "dial_tcp_timed(endpoint, timeout) connects to one endpoint and returns .Timed_Out when the attempt exceeds timeout."
+      - "dial_host(host, port, options, allocator) resolves A and AAAA through core:net, interleaves IPv6-first per RFC 8305 (at most MAX_RACE_ENDPOINTS = 32), and races attempts."
+      - "dial_endpoints(endpoints, options) races a caller-ordered endpoint list; invalid endpoints are skipped and none valid returns .Invalid."
+      - "Dial_Options{overall_timeout, attempt_timeout, stagger, cancel}: zero attempt_timeout falls back to a positive overall_timeout, then 30 s; overall_timeout <= 0 has no overall deadline; negative stagger races sequentially."
+      - "Cancel_Token is a one-way atomic flag; zero is valid, cancel_token_cancel is thread-safe, and a dial with a token aborts promptly with .Cancelled."
+      - "The first successful attempt wins and the remaining sockets are closed; each attempt has its own deadline under the overall deadline."
+  - code:
+      lang: odin
+      title: "Happy Eyeballs dial with cancellation"
+      code: |
+        import "core:net"
+        import "core:time"
+        import "onaz:net/dial"
+
+        open_https :: proc(host: string, cancel: ^dial.Cancel_Token) -> (net.TCP_Socket, dial.Dial_Error) {
+          return dial.dial_host(host, 443, dial.Dial_Options{
+            overall_timeout = 5 * time.Second,
+            attempt_timeout = 2 * time.Second,
+            stagger         = 250 * time.Millisecond,
+            cancel          = cancel,
+          })
+        }
+  - h2: "onaz:net/dns: sans-I/O resolver and wire codec"
+  - p: >-
+      onaz:net/dns keeps an allocation-free query state machine apart from a
+      small blocking resolver. The state machine does no I/O: query_begin
+      initializes a query with a name, Family_Mask and Config;
+      query_next_send returns the next server endpoint, packet, transport and
+      deadline; query_on_reply consumes a reply and advances the query; and
+      query_on_timeout expires awaiting sends at the deadline. A and AAAA
+      queries run in parallel, search/ndots candidates follow resolv.conf
+      rules, failures fail over across servers and a truncated reply falls
+      back to TCP with RFC 1035 two-byte framing.
+  - p: >-
+      The wire codec implements RFC 1035, RFC 3596 AAAA and RFC 6891 EDNS0
+      with compression-pointer loop and bounds checks, CNAME chains, TTLs,
+      rcodes and the TC flag. Queries advertise a 1232-byte UDP payload size
+      and get random transaction IDs from core:crypto. Configuration reads
+      resolv.conf and hosts on Linux/macOS, and GetAdaptersAddresses plus the
+      hosts file on Windows; the portable parse_resolv_conf and parse_hosts
+      helpers test the same rules on every OS.
+  - bullets:
+      - "resolve(host, allocator) returns addresses interleaved IPv6-first for Happy Eyeballs; IP literals and hosts entries short-circuit the network."
+      - "resolve_with_config uses a caller-supplied Config; load_config and load_hosts load system state; config_destroy and hosts_destroy free owned slices."
+      - "Status is Pending, Answered, NotFound or Failed; Answer records and min_ttl borrow Query storage until the query is reused."
+      - "Parsed_Message uses fixed capacities (32 records, 4096-byte name store) and never calls getaddrinfo or touches a socket."
+  - code:
+      lang: odin
+      title: "Resolve then race with onaz:net/dial"
+      code: |
+        import "core:net"
+        import "core:time"
+        import "onaz:net/dial"
+        import "onaz:net/dns"
+
+        addrs, derr := dns.resolve("example.com")
+        if derr != .None { return }
+        defer delete(addrs)
+
+        endpoints: [dynamic]net.Endpoint
+        defer delete(endpoints)
+        for addr in addrs {
+          append(&endpoints, net.Endpoint{address = addr, port = 443})
+        }
+        sock, serr := dial.dial_endpoints(endpoints[:], dial.Dial_Options{
+          overall_timeout = 4 * time.Second,
+        })
+        if serr == .None {
+          defer net.close(sock)
+        }
+  - callout:
+      kind: info
+      title: "Choosing DNS tiers"
+      body: >-
+        Use resolve for a simple blocking call off the hot loop thread. Use
+        query_begin/query_next_send/query_on_reply when an onaz:net/loop
+        driver owns the UDP and TCP sockets and must avoid blocking and
+        per-query allocations.

@@ -1,0 +1,202 @@
+key: db-mysql
+slug: db/mysql
+title: "MySQL"
+brief: "Pure-Odin MySQL and MariaDB wire client with native/caching_sha2/ed25519 auth, TLS, zlib and Zstandard compression, prepared statements, pool, async net/loop driver and strict struct scanning."
+see:
+  - db
+  - db-shared
+  - db-postgres
+  - benchmarks
+blocks:
+  - h2: "Sans-I/O protocol core and driver tiers"
+  - p: >-
+      onaz:db/mysql is a pure-Odin OS-agnostic MySQL and MariaDB
+      wire-protocol client. The protocol core is sans-I/O; the only OS code
+      lives in thin blocking (core:net) and async (onaz:net/loop) drivers.
+      Four tiers share one Core: a low tier where the caller owns Core and its
+      receive/send buffers, a blocking high tier (connect, close, exec,
+      query_all), an async tier (Async_Conn on a caller-owned loop) and query
+      helpers for binary prepared statements, transactions and struct
+      scanning.
+  - bullets:
+      - "Packet layer: 4-byte classic packet header with 0xFFFFFF split-packet reassembly, length-encoded integers and strings, NUL strings, and 7-byte compressed framing with 3-byte compressed and uncompressed lengths plus a shared compression sequence id."
+      - "Low tier: core_init, core_reset, core_destroy and core_feed pump the state machine; core_feed consumes at most one logical server packet per call and returns one Event. Borrowed Value.bytes, Event.row and Column_Def strings stay valid only until the next core_feed."
+      - "Events include Need_Flush, Need_TLS, Ready, OK, ERR, EOF, Column_Def, Text_Row, Binary_Row, Prepare_OK, Result_Set_End; multi-result sets and optional LOAD DATA LOCAL (disabled by default) are tracked explicitly."
+      - "Command writers write into the caller send buffer and return Output_Too_Small without changing state: write_query, write_stmt_prepare/execute/close/reset, write_reset_connection, write_ping, write_quit and local-infile writers."
+      - "High tier: connect(host, port, cfg, allocator) returns ^Conn; close; exec; query_all returns Query_Result released with query_result_destroy."
+  - h2: "Handshake, authentication and TLS"
+  - p: >-
+      The client parses handshake v10, negotiates capabilities, optionally
+      sends connection attributes and optionally selects a database with
+      CLIENT_CONNECT_WITH_DB. It does not request CLIENT_DEPRECATE_EOF, so
+      metadata and row terminators parse EOF packets while OK terminators are
+      also accepted. Client_Config carries user, password, database, use_tls,
+      allow_cleartext_auth, compress_zlib, compress_zstd,
+      zstd_compression_level, multi_statements, multi_results,
+      allow_load_data_local, connect_attrs and tls_config.
+  - table:
+      headers:
+        - "Auth plugin"
+        - "Verification path"
+      rows:
+        - - "mysql_native_password"
+          - "SHA1(password) XOR SHA1(scramble || SHA1(SHA1(password)))."
+        - - "caching_sha2_password"
+          - "SHA256(password) XOR SHA256(SHA256(SHA256(password)) || scramble); fast-auth 0x03 waits for OK; full-auth 0x04 uses clear text over TLS or with allow_cleartext_auth, otherwise requests the server RSA key and sends RSA-OAEP (SHA-1) encrypted password XOR scramble."
+        - - "MariaDB client_ed25519"
+          - "SHA512(password) clamps the first 32 bytes as the Ed25519 scalar and uses the second 32 bytes as the prefix for a standard 64-byte signature over the server nonce."
+  - bullets:
+      - "TLS uses onaz:crypto/tls (TLS 1.3 client): the handshake emits SSLRequest, upgrades the socket, then sends the encrypted handshake response. The blocking driver fills SNI from the connect host when empty."
+      - "LOAD DATA LOCAL is disabled by default: a server 0xFB request returns Local_Infile_Disabled and fails the connection without emitting file bytes. Enabling allow_load_data_local exposes Event.local_infile for the low-tier stream writers."
+      - "Sanitizers quote_ident_into and quote_literal_into wrap identifiers in backticks and escape literals with backslash sequences safe in default mode and injection-safe under NO_BACKSLASH_ESCAPES; binary parameters are safer for exact data."
+  - h2: "Zstandard and zlib wire compression"
+  - p: >-
+      Compression is classic MySQL compressed framing wrapping classic packets
+      in 7-byte frames. Compression_Mode is None, Zlib or Zstd. Client_Config
+      sets compress_zlib or compress_zstd; when both are set, zstd is preferred
+      when the server advertises CLIENT_ZSTD_COMPRESSION_ALGORITHM and zlib is
+      the fallback. zstd_compression_level defaults to 3 and is clamped to
+      1..4; the 1-byte level follows the connection attributes in
+      HandshakeResponse41.
+  - bullets:
+      - "Zlib uses the reusable core:compress/deflate deflater; Zstd uses a lazily allocated reusable onaz:compress/zstd encoder and decoder, destroyed by core_reset/core_destroy so unused connections pay zero idle cost."
+      - "The zstd decoder bounds the frame window with max_window_size (ZSTD_MAX_WINDOW_SIZE = 8 MiB); invalid windows fail the frame instead of allocating unbounded memory."
+      - "Payloads under ZSTD_COMPRESS_THRESHOLD (50 bytes), or whose compressed size is not smaller, are sent raw with uncompressed length 0."
+      - "The compressed sequence id resets to 0 at the start of each command and increments for every compressed frame in either direction."
+  - h2: "Binary prepared statements, transactions and scanning"
+  - p: >-
+      Query_Param is union { i16, i32, i64, u64, f32, f64, bool, string, []u8 }
+      with nil encoding SQL NULL. exec_params(conn, sql, params...) sends
+      COM_STMT_PREPARE, COM_STMT_EXECUTE and COM_STMT_CLOSE; values are sent in
+      MySQL's binary protocol and never interpolated into SQL text.
+      query_all_struct and query_one_struct take []Query_Param, Scan_Options
+      and an allocator and return owned structs. Free owned fields with
+      struct_value_destroy or struct_values_destroy, or use an arena.
+  - bullets:
+      - "Transactions: tx_begin(&tx, conn, Tx_Options{isolation, read_only}) issues SET TRANSACTION ISOLATION LEVEL when requested and START TRANSACTION [READ ONLY]; tx_commit, tx_rollback, tx_savepoint, tx_release and tx_rollback_to manage it. with_transaction(conn, user_data, fn, opts) commits on success and rolls back on error."
+      - "Isolation levels: Default, Read_Uncommitted, Read_Committed, Repeatable_Read and Serializable; savepoint names are quoted through quote_ident_into."
+      - "Struct scanning resolves db:\"name\" and db:\"-\" tags, field offsets and Maybe(V) tags once per result set via type_info_of(T). Borrowed scans allocate nothing per row; owned scans copy strings and bytes."
+      - "Strict validation rejects Null_Into_Non_Null, Integer_Overflow, Type_Mismatch, invalid UTF-8 with validate_utf8, and Unknown_Column or Missing_Column with strict_columns. Scan_Options defaults are permissive for columns and no UTF-8 validation."
+      - "Temporal types decode into Temporal values; text and binary rows both use Value and Column_Def metadata, with 32 columns stored inline before spilling."
+  - code:
+      lang: odin
+      title: "Blocking connect, prepared query and struct scan"
+      code: |
+        import mysql "onaz:db/mysql"
+
+        User :: struct {
+          id:    i64    `db:"id"`,
+          name:  string `db:"name"`,
+          email: string `db:"email"`,
+        }
+
+        load_users :: proc(allocator := context.allocator, out: ^[]User) -> mysql.Error {
+          conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{
+            user = "app",
+            password = env_password(),
+            database = "app",
+            use_tls = true,
+            compress_zstd = true,
+            zstd_compression_level = 3,
+          }, allocator)
+          if err != .None { return err }
+          defer mysql.close(conn)
+
+          if err = mysql.exec(conn, "CREATE TABLE IF NOT EXISTS users (id BIGINT PRIMARY KEY AUTO_INCREMENT, name TEXT, email TEXT)"); err != .None {
+            return err
+          }
+          _, err = mysql.exec_params(conn,
+            "INSERT INTO users (name, email) VALUES (?, ?)",
+            mysql.Query_Param("ada"), mysql.Query_Param("ada@example.com"))
+          if err != .None { return err }
+
+          rows, qerr := mysql.query_all_struct(User, conn,
+            "SELECT id, name, email FROM users WHERE id > ?",
+            []mysql.Query_Param{mysql.Query_Param(i64(0))},
+            mysql.Scan_Options{strict_columns = true, validate_utf8 = true},
+            allocator)
+          if qerr != .None { return qerr }
+          out^ = rows
+          return .None
+        }
+  - h2: "Transactions with savepoints"
+  - p: >-
+      Tx tracks one active transaction bound to a Conn. A nil or inactive
+      handle returns Tx_Not_Active; a second begin on an active Tx returns
+      Tx_Already_Active. Savepoints validate and quote names before sending
+      SAVEPOINT, RELEASE SAVEPOINT or ROLLBACK TO SAVEPOINT.
+  - code:
+      lang: odin
+      title: "Read-only transaction"
+      code: |
+        import mysql "onaz:db/mysql"
+
+        Tx_State :: struct {
+          conn: ^mysql.Conn,
+          ok:   bool,
+        }
+
+        run_ro :: proc(tx: ^mysql.Tx, ud: rawptr) -> mysql.Error {
+          st := cast(^Tx_State)ud
+          rows, err := mysql.query_all_struct(User, st.conn,
+            "SELECT id, name, email FROM users WHERE id = ?",
+            []mysql.Query_Param{mysql.Query_Param(i64(7))})
+          if err != .None { return err }
+          defer mysql.struct_values_destroy(User, rows)
+          st.ok = len(rows) == 1
+          return .None
+        }
+
+        with_ro :: proc(conn: ^mysql.Conn, st: ^Tx_State) -> mysql.Error {
+          return mysql.with_transaction(conn, st, run_ro, mysql.Tx_Options{
+            isolation = .Repeatable_Read,
+            read_only = true,
+          })
+        }
+  - h2: "Pool and async net/loop driver"
+  - p: >-
+      Pool is a fixed array of 128 slots for one loop/thread. Checkout and
+      return perform no allocation. Defaults follow PgBouncer: max size 20,
+      check delay 30 s, lifetime 3600 s, idle timeout 600 s, min size 0,
+      reserve 0, reserve timeout 5 s, query wait timeout 120 s, connect timeout
+      15 s, and deterministic-seedable lifetime jitter up to 25%. Returned
+      slots require COM_RESET_CONNECTION before reuse: the caller observes
+      Pool_Action.Reset, drives the command and calls pool_reset_done. Idle
+      reaping records closed connection ids through pool_take_closed; stale
+      generational handles return Pool_Invalid_Handle.
+  - bullets:
+      - "Pool handles are generational Pool_Handle values; pool_validate, pool_checkout, pool_waiter_poll, pool_return, pool_reset_done, pool_discard, pool_reap, pool_stats, pool_take_closed and pool_record_closed expose the policy."
+      - "Async_Conn runs on a caller-owned onaz:net/loop with zero locks and no internal threads. async_conn_init takes Client_Config and Async_Conn_Callbacks; async_conn_connect_tcp and async_conn_connect_unix start a connection."
+      - "Async commands: async_conn_query, async_conn_ping, async_conn_reset_connection, async_conn_stmt_prepare, async_conn_stmt_execute and async_conn_send_raw send without blocking; results arrive through callbacks and slices borrow driver buffers until the next feed."
+      - "Async buffers reuse 8 KiB read and 2 KiB send buffers with growth and shrink; pending writes handle backpressure. async_conn_close sends COM_QUIT best effort and async_conn_destroy releases memory."
+      - "Async_Pool configures pool policy, Client_Config startup values and endpoint or unix_path; async_pool_acquire hands out slots, starts connects or queues FIFO waiters, async_pool_release sends COM_RESET_CONNECTION before waking a waiter, async_pool_sweep reaps expired slots and times out waiters."
+  - code:
+      lang: odin
+      title: "Async MySQL connection on a loop"
+      code: |
+        import "core:net"
+        import nloop "onaz:net/loop"
+        import mysql "onaz:db/mysql"
+
+        mysqld_cbs := mysql.Async_Conn_Callbacks{
+          on_ready = proc(c: ^mysql.Async_Conn, ud: rawptr) {},
+          on_event = proc(c: ^mysql.Async_Conn, ev: mysql.Event, ud: rawptr) {},
+          on_error = proc(c: ^mysql.Async_Conn, err: mysql.Error, ud: rawptr) {},
+          on_close = proc(c: ^mysql.Async_Conn, ud: rawptr) {},
+        }
+
+        connect_async :: proc(l: ^nloop.Loop, c: ^mysql.Async_Conn, ep: net.Endpoint) -> mysql.Error {
+          cfg := mysql.Client_Config{user = "app", password = env_password(), database = "app", use_tls = true}
+          mysql.async_conn_init(c, l, cfg, mysqld_cbs) or_return
+          mysql.async_conn_connect_tcp(c, ep) or_return
+          return mysql.async_conn_query(c, "SELECT 1")
+        }
+  - callout:
+      kind: info
+      title: "Sanitizer caveats"
+      body: >-
+        quote_literal is safe against injection in both default mode and
+        NO_BACKSLASH_ESCAPES, but backslash sequences become literal backslash
+        plus character under NO_BACKSLASH_ESCAPES. Use binary parameters for
+        exact user data and use sanitizers only for dynamic identifiers or
+        trusted literal fragments.

@@ -1,0 +1,206 @@
+key: db-shared
+slug: db/shared
+title: "Shared SQL Layer (onaz:db)"
+brief: "Tagged-union value, row and transaction abstractions over SQLite, Turso, PostgreSQL and MySQL, with placeholder translation, sanitizers and strict Struct_Plan scanning."
+see:
+  - db
+  - db-sqlite-turso
+  - db-postgres
+  - db-mysql
+  - benchmarks
+blocks:
+  - h2: "One API, four drivers, zero vtables"
+  - p: >-
+      onaz:db puts one small, explicit API over four committed database
+      drivers: onaz:db/sqlite, onaz:db/turso, onaz:db/postgres and
+      onaz:db/mysql. Imports are one-way: db imports the drivers, no driver
+      imports db. Conn is a tagged union of driver pointers; Stmt and Row are
+      manual tagged unions with a Driver tag plus native handle; Rows and
+      Struct_Plan carry native variants. Every real-work call performs one
+      switch on the tag and dispatches directly, with no procedure-pointer
+      table or virtual call.
+  - table:
+      headers:
+        - "Type"
+        - "Shape and ownership"
+      rows:
+        - - "Driver"
+          - "Postgres = 1, Turso = 64, SQLite = 128, MySQL = 192."
+        - - "Conn"
+          - "union { ^postgres.Conn, ^mysql.Conn, ^sqlite.DB, ^turso.Conn }. Applications construct it from the native open handle; drivers never depend on db."
+        - - "Param"
+          - "union { i16, i32, i64, f32, f64, bool, string, []u8 } with nil meaning SQL NULL. Values travel through each driver's binary or wire binding path."
+        - - "Exec_Result"
+          - "rows_affected, last_insert_id and tag reported by exec_params."
+        - - "Stmt / Row"
+          - "Stmt{driver, handle} caches SQL and bound parameters; row_of(stmt) resolves a borrowed Row view whose text/blob slices point into native storage for the current row."
+        - - "Rows"
+          - "union of ^postgres.Result, ^mysql.Query_Result, []sqlite.Row_Owned and []turso.Row_Owned; free with rows_destroy."
+        - - "Tx"
+          - "Active transaction over one Conn with a tagged native state; tx_begin, tx_commit, tx_rollback and savepoints operate through it."
+  - bullets:
+      - "Common calls: exec, exec_params, ping, close, changes, last_insert_rowid, query_all, rows_count, rows_destroy, prepare, bind_params, step, reset, finalize."
+      - "Row accessors: row_column_count, row_column_name, row_column_type, row_is_null, row_i64, row_f64, row_text, row_blob read the current row without boxing values."
+      - "Every driver error maps into one Error enum that keeps the original error name; error_from_postgres/mysql/sqlite/turso perform the one-way mapping."
+      - "Borrowed text and blob slices remain valid only until the next step or reset; copy or use the *_owned scan when data must outlive the row."
+  - h2: "Placeholders, parameters and dialect quoting"
+  - p: >-
+      Portable SQL uses ? placeholders. PostgreSQL SQL is rewritten to $1, $2,
+      ... once at prepare time for onaz:db/prepare or once per one-shot
+      exec_params / query_all_struct call because the blocking PostgreSQL
+      driver has no persistent server-side statement handle. The scanner skips
+      single-quoted strings, double-quoted identifiers, backtick identifiers,
+      -- line comments and nested /* ... */ block comments, so question marks
+      in literals or comments are never rewritten. MySQL, SQLite and Turso
+      receive SQL unchanged with no rewrite or allocation.
+  - bullets:
+      - "translate_placeholders_qmark_to_dollar and translate_placeholders_dollar_to_qmark have allocating and _into buffer variants for mixed SQL."
+      - "quote_ident_into(driver, dst, ident), quote_literal_into(driver, dst, text), quote_ident and quote_literal delegate to each dialect: double quotes for PostgreSQL/SQLite/Turso, backticks for MySQL, with each engine's escaping and NUL/empty checks."
+      - "Placeholders and sanitizers are separate tools: bind every value through Param and restrict quoting helpers to identifiers or trusted literal fragments."
+      - "No library code uses context.temp_allocator; allocator defaults are explicit parameters and owned results carry their allocator."
+  - code:
+      lang: odin
+      title: "Parameterized insert, query and sanitizer use"
+      code: |
+        import "onaz:db"
+
+        insert_item :: proc(c: db.Conn, name: string, payload: []u8) -> (db.Exec_Result, db.Error) {
+          return db.exec_params(c,
+            "INSERT INTO items (name, body) VALUES (?, ?)",
+            db.Param(name), db.Param(payload))
+        }
+
+        select_like :: proc(c: db.Conn, prefix: string, allocator := context.allocator) -> (db.Rows, db.Error) {
+          return db.query_all(c, "SELECT id, name FROM items", allocator)
+          // Use bound values for data; quote_ident is only for dynamic identifiers.
+        }
+  - h2: "Transactions and savepoints"
+  - p: >-
+      Transactions span the tagged layer. tx_begin(c, opts) starts a
+      transaction and returns a Tx handle; tx_commit, tx_rollback,
+      tx_savepoint, tx_release and tx_rollback_to manage it.
+      with_transaction(c, user_data, fn, opts) begins a transaction, invokes
+      fn, commits on .None and rolls back on any error. Tx_Options carries
+      isolation (Default, Read_Uncommitted, Read_Committed, Repeatable_Read,
+      Serializable), read_only and deferrable. PostgreSQL and MySQL honor the
+      options; SQLite and Turso ignore them because those engines expose plain
+      BEGIN semantics. Savepoint names are driver-validated and quoted.
+  - code:
+      lang: odin
+      title: "Atomic transfer through with_transaction"
+      code: |
+        import "onaz:db"
+
+        Transfer :: struct {
+          from: i64,
+          to:   i64,
+          cents: i64,
+        }
+
+        apply_transfer :: proc(tx: ^db.Tx, ud: rawptr) -> db.Error {
+          t := cast(^Transfer)ud
+          _, err := db.exec_params(tx.conn,
+            "UPDATE accounts SET cents = cents - ? WHERE id = ?",
+            db.Param(t.cents), db.Param(t.from))
+          if err != .None { return err }
+          _, err = db.exec_params(tx.conn,
+            "UPDATE accounts SET cents = cents + ? WHERE id = ?",
+            db.Param(t.cents), db.Param(t.to))
+          return err
+        }
+
+        transfer :: proc(c: db.Conn, t: Transfer) -> db.Error {
+          return db.with_transaction(c, &t, apply_transfer, db.Tx_Options{
+            isolation = .Serializable,
+          })
+        }
+  - h2: "Struct_Plan scanning and strict validation"
+  - p: >-
+      Struct scanning pre-resolves db tags and field offsets once per result
+      set into a Struct_Plan(T) with no reflection or string lookup per row.
+      Fields use db:"name" for an explicit column name, db:"-" to skip, and
+      Maybe(T) for optional columns. Struct_Plan carries a native SQLite,
+      Turso, PostgreSQL or MySQL plan; struct_plan_build, scan_stmt_borrowed
+      and scan_stmt_owned expose the low tier, while query_all_struct and
+      query_one_struct cover the common batch paths. SQLite and Turso support
+      per-row low-tier scans; PostgreSQL and MySQL expose one-shot batch
+      queries with the same plan validation.
+  - table:
+      headers:
+        - "Validation or option"
+        - "Behavior"
+      rows:
+        - - "strict_columns"
+          - "Rejects result columns with no matching field (Unknown_Column) and non-Maybe fields missing from the result (Missing_Column)."
+        - - "validate_utf8"
+          - "Rejects invalid UTF-8 in text fields with Invalid_UTF8."
+        - - "Null_Into_Non_Null"
+          - "NULL into a non-Maybe field fails; Maybe(T) accepts NULL as nil."
+        - - "Integer_Overflow"
+          - "Checked narrowing and sign/range conversion fails instead of truncating; also covers f32 range."
+        - - "Type_Mismatch"
+          - "Incompatible storage class fails explicitly; No_Rows and Too_Many_Rows distinguish query_one_struct cardinality."
+  - bullets:
+      - "scan_stmt_borrowed borrows string and byte slices from the native statement until the row advances; scan_stmt_owned copies them with the chosen allocator."
+      - "query_all_struct returns a slice whose string and byte fields are allocator-owned; free them with free_owned_struct for one value, free_owned_structs for a slice, or an arena."
+      - "query_one_struct returns (value, Error) and fails with .No_Rows or .Too_Many_Rows rather than guessing."
+      - "db.prepare on PostgreSQL/MySQL validates, translates and caches SQL once; low-tier per-row cursors are fully native on SQLite and Turso."
+  - code:
+      lang: odin
+      title: "Struct_Plan scanning and strict column checks"
+      code: |
+        import "onaz:db"
+
+        Item_Row :: struct {
+          id:   i64           `db:"id"`,
+          name: string        `db:"name"`,
+          note: Maybe(string) `db:"note"`,
+        }
+
+        load_items :: proc(c: db.Conn, allocator := context.allocator) -> ([]Item_Row, db.Error) {
+          rows, err := db.query_all_struct(
+            Item_Row,
+            c,
+            "SELECT id, name, note FROM items WHERE id > ?",
+            []db.Param{db.Param(i64(0))},
+            db.Scan_Options{strict_columns = true, validate_utf8 = true},
+            allocator,
+          )
+          if err != .None { return nil, err }
+          return rows, .None
+        }
+
+        release_items :: proc(rows: []Item_Row, allocator := context.allocator) {
+          db.free_owned_structs(Item_Row, rows, allocator)
+        }
+  - do_dont:
+      - title: "Bind values instead of formatting SQL"
+        lang: odin
+        do: |
+          res, err := db.exec_params(c,
+            "INSERT INTO items (name) VALUES (?)", db.Param(user_name))
+          _ = res
+          _ = err
+        dont: |
+          query := fmt.aprintf("INSERT INTO items (name) VALUES ('%s')", user_name)
+          defer delete(query)
+          _ = db.exec(c, query)
+        note: "Param values are bound through each driver's binary protocol and never enter SQL text."
+      - title: "Free owned struct fields with the rows slice"
+        lang: odin
+        do: |
+          rows, err := db.query_all_struct(Item_Row, c, "SELECT id, name FROM items")
+          if err != .None { return }
+          defer db.free_owned_structs(Item_Row, rows)
+        dont: |
+          rows, _ := db.query_all_struct(Item_Row, c, "SELECT id, name FROM items")
+          _ = len(rows) // owned string fields leak
+        note: "The same allocator that produced owned fields must release them."
+  - callout:
+      kind: warn
+      title: "Blocking driver statement scope"
+      body: >-
+        db.prepare on the blocking PostgreSQL and MySQL drivers caches
+        translated SQL and parameters, not a server-side prepared statement
+        handle. Use the native driver directly for pipelining, COPY,
+        LISTEN/NOTIFY or prepared-statement lifecycle control.

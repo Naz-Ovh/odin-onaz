@@ -1,0 +1,252 @@
+key: db-sqlite-turso
+slug: db/sqlite-turso
+title: "SQLite & Turso"
+brief: "Pure-Odin SQLite with B-tree/VDBE and crash-safe rollback journal, plus the separate SQLite-compatible Turso engine with completion IO and WAL writes."
+see:
+  - db
+  - db-shared
+  - build-db-cli
+  - benchmarks
+blocks:
+  - h2: "Two separate embedded engines"
+  - p: >-
+      onaz:db/sqlite and onaz:db/turso are independent pure-Odin engines. They
+      never import each other and share no code. SQLite uses a rollback
+      journal, a fixed LRU read pager, a VDBE bytecode machine and a
+      disk-backed table/index B-tree. Turso follows the Turso design with a
+      completion-driven sans-I/O IO boundary, WAL-first writes and a
+      SQLite-compatible pager. Both interoperate with SQLite 3.53.4 files and
+      both expose bound parameters, transactions, nested savepoints, strict
+      Struct_Plan scanning and sanitizers.
+  - h2: "onaz:db/sqlite: storage, VDBE and write path"
+  - p: >-
+      The SQLite stack keeps the storage boundary explicit. VFS is a tagged
+      union over Memory_VFS and File_VFS with no procedure-pointer tables and
+      no foreign code. SQLite file-format codecs parse and write the 100-byte
+      header, 1..9-byte varints, serial record encoding, table and index pages
+      and local/overflow payload rules. A fixed-capacity LRU pager validates
+      page sizes (512..65536, encoded page size 1 means 65536) and returns
+      borrowed pages. B-tree cursors walk table and index pages with
+      overflow-chain cycle and hop guards; Phase 6 adds O(log N) rowid seeks
+      for =, ranges, BETWEEN and IN plus secondary-index equality seeks.
+  - p: >-
+      The SQL front end is a zero-allocation tokenizer over borrowed SQL
+      slices, a flat handle-indexed AST (Expr_Id/Stmt_Id into contiguous
+      pools), a Pratt expression parser with MAX_PARSE_DEPTH = 128, a schema
+      catalog, a SELECT compiler and a VDBE bytecode VM. Prepared statements
+      reuse a write scratch arena and bound buffers across reset/step.
+      Writable operations cover CREATE/DROP TABLE, CREATE/DROP INDEX,
+      INSERT OR IGNORE/REPLACE, UPDATE, DELETE, transactions and nested
+      savepoints.
+  - bullets:
+      - "VFS: memory_vfs_init_rw and memory_vfs_init_rw_bytes create allocator-owned in-memory databases; file_vfs_open_rw opens existing or new files; vfs_journal_open/append/sync/close implement the SQLite-format rollback journal."
+      - "Crash-safe commit protocol: journal magic d9 d5 05 f9 20 a1 63 d7 with a 512-byte sector header, sync the journal before writing dirty database pages, sync the database, then remove the journal. Opening a file recovers a hot sibling journal first."
+      - "Transactions: tx_begin/tx_commit/tx_rollback reject nested or inactive state with .Tx_Already_Active or .Tx_Not_Active; tx_savepoint, tx_release and tx_rollback_to snapshot dirty pages locally for nested savepoints."
+      - "Parameters: Param is the shared union across drivers; bind_null, bind_i64, bind_f64, bind_text, bind_blob and named/positional parameters never interpolate values. quote_ident_into and quote_literal_into reject empty identifiers and NUL bytes."
+      - "Scanning: Struct_Plan stores up to 32 bindings inline plus spill; scan_stmt_borrowed allocates nothing per row, scan_stmt_owned copies; strict options reject Null_Into_Non_Null, Integer_Overflow, Type_Mismatch, Invalid_UTF8, Unknown_Column and Missing_Column."
+      - "Not yet implemented: WAL commit mode, partial/expression/DESC indexes, triggers, views, ON CONFLICT upserts, INSERT ... SELECT, RETURNING and column constraint enforcement beyond rowid and explicit secondary-index conflicts."
+  - code:
+      lang: odin
+      title: "SQLite in-memory write, savepoint and strict scan"
+      code: |
+        import sqlite "onaz:db/sqlite"
+
+        Note :: struct {
+          id:   i64    `db:"id"`,
+          name: string `db:"name"`,
+          body: string `db:"body"`,
+        }
+
+        run_notes :: proc() -> sqlite.Error {
+          db: sqlite.DB
+          sqlite.db_open_memory_rw(&db) or_return
+          defer _ = sqlite.db_close(&db)
+
+          sqlite.exec(&db, "CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT, body TEXT)") or_return
+          sqlite.exec_params(&db, "INSERT INTO notes (name, body) VALUES (?, ?)", "ada", "hello") or_return
+
+          sqlite.tx_begin(&db) or_return
+          sqlite.tx_savepoint(&db, "draft") or_return
+          sqlite.exec_params(&db, "INSERT INTO notes (name, body) VALUES (?, ?)", "temp", "later") or_return
+          sqlite.tx_rollback_to(&db, "draft") or_return
+          sqlite.tx_release(&db, "draft") or_return
+          sqlite.tx_commit(&db) or_return
+
+          rows, err := sqlite.query_all_struct(
+            Note,
+            &db,
+            "SELECT id, name, body FROM notes ORDER BY id",
+            nil,
+            sqlite.Scan_Options{strict_columns = true, validate_utf8 = true},
+          )
+          if err != .None { return err }
+          defer {
+            for &row in rows {
+              delete(row.name)
+              delete(row.body)
+            }
+            delete(rows)
+          }
+          _ = rows
+          return .None
+        }
+  - h2: "onaz:db/turso: WAL and completion IO"
+  - p: >-
+      Turso's engine is built around a completion-driven IO boundary. A
+      Completion{op, file_id, offset, buf, state, err, bytes_done} describes
+      one Read, Write or Sync for FILE_MAIN or FILE_WAL; io_submit submits it
+      and io_step advances completions. IO is a tagged union over Memory_IO
+      (borrowed or owned slices, with a fixed 64-entry pending queue when
+      deferred is true) and File_IO over core:os handles. The SQLite-format
+      codecs and B-tree readers sit above that boundary.
+  - p: >-
+      Turso's WAL path scans existing frames with checksum and salt-chain
+      validation, applies only atomically committed frames to a WAL index,
+      writes new checksummed frames, publishes commits atomically, and
+      checkpoints committed WAL frames into main storage before syncing and
+      resetting the WAL. The pager keeps a fixed page cache and dirty overlay
+      with nested savepoint snapshots. The high tier offers open_memory,
+      open_file, open_memory_rw, open_file_rw, close, exec, exec_params,
+      query_all, query_all_struct, query_one_struct, wal_frame_count,
+      wal_checkpoint, table_cursor, index_cursor, read_schema and
+      rows_destroy.
+  - bullets:
+      - "Standalone parser and VM: tokenizer, flat AST, recursive-descent parser, step VM, expression/aggregate/join evaluation, rowid point lookups and a writable table B-tree with splits, overflow and freelist."
+      - "WAL writer: wal_scan builds a WAL_Index; wal_append_frame appends checksummed salt-chained frames and publishes commits atomically; wal_checkpoint flushes committed frames, syncs and resets the WAL."
+      - "Savepoints: tx_savepoint starts an implicit transaction when none is active; tx_rollback_to restores pager dirty pages, header, page count and catalog while keeping the named savepoint; tx_release commits an outermost implicit transaction."
+      - "Compatibility: SQLite 3.53.4 opens Odin-written .db and -wal files with PRAGMA integrity_check = ok, and Odin reads existing standard and WAL files in both directions."
+      - "Planned or incomplete: rollback journal, MVCC concurrent writes, OS event-driven completion backends, encryption, CDC, vector search, virtual tables, FTS, JSON, window functions, CTEs, views, triggers, pragmas and full SQLite compatibility."
+  - h2: "Step by step: a WAL session on Turso"
+  - steps:
+      - title: "Open a writable file or memory connection"
+        blocks:
+          - p: >-
+              open_file_rw opens the main file and its live -wal sibling when
+              present, validates the header page size against any WAL header,
+              and builds the WAL index before loading the catalog. Use
+              open_memory_rw for an allocator-owned in-memory WAL store. Pair
+              every open with defer turso.close(c); the connection owns the
+              pager, WAL writer, catalog and savepoint list.
+          - code:
+              lang: odin
+              title: "Open and close"
+              code: |
+                import turso "onaz:db/turso"
+
+                db, err := turso.open_file_rw("app.db")
+                if err != .None { return }
+                defer turso.close(db)
+      - title: "Create schema and bind parameters"
+        blocks:
+          - p: >-
+              exec runs a SQL script such as CREATE TABLE. exec_params binds
+              each ? or :name parameter through the Param union; values never
+              enter SQL text. Prepared insert reuse keeps bound buffers alive
+              across stmt_reset and step.
+          - code:
+              lang: odin
+              title: "DDL and parameterized insert"
+              code: |
+                turso.exec(db, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)") or_return
+                turso.exec_params(db, "INSERT INTO items (name) VALUES (?)", "ada") or_return
+      - title: "Do transactional work and nested savepoints"
+        blocks:
+          - p: >-
+              tx_begin opens a WAL transaction; tx_commit publishes the WAL
+              commit frame atomically and advances the page count and change
+              counter. tx_savepoint, tx_release and tx_rollback_to snapshot
+              dirty pages so a failed branch can be discarded without
+              truncating the WAL.
+          - code:
+              lang: odin
+              title: "Transaction with savepoint"
+              code: |
+                turso.tx_begin(db) or_return
+                turso.tx_savepoint(db, "import") or_return
+                turso.exec_params(db, "INSERT INTO items (name) VALUES (?)", "grace") or_return
+                if bad_row {
+                  turso.tx_rollback_to(db, "import") or_return
+                }
+                turso.tx_release(db, "import") or_return
+                turso.tx_commit(db) or_return
+      - title: "Checkpoint and shut down cleanly"
+        blocks:
+          - p: >-
+              wal_checkpoint copies committed WAL frames into the main file,
+              syncs main storage and resets the WAL. close releases the WAL
+              writer, WAL index, pager cache, catalog, savepoints and file
+              handles. If a connection is dropped before checkpoint, the next
+              open replays committed WAL frames and ignores trailing
+              uncommitted frames.
+          - code:
+              lang: odin
+              title: "Checkpoint before exit"
+              code: |
+                turso.wal_checkpoint(db) or_return
+                turso.close(db)
+  - h2: "Collapsible reference"
+  - accordions:
+      - title: "SQLite vs Turso: choosing and constraints"
+        blocks:
+          - bullets:
+              - "Pick onaz:db/sqlite for rollback-journal files, a VDBE-centered engine, secondary-index seeks and the broadest tested SQLite-compatible write surface."
+              - "Pick onaz:db/turso for WAL-first storage, WAL interop checks, checkpoint testing and the completion-oriented IO boundary."
+              - "Neither engine currently provides a full SQLite feature set: check the missing-feature lists before relying on triggers, views, upserts, RETURNING or expression indexes."
+          - table:
+              headers:
+                - "Concern"
+                - "SQLite"
+                - "Turso"
+              rows:
+                - - "Write journal"
+                  - "Rollback journal with 512-byte sector header and hot-journal recovery"
+                  - "WAL-first frames with salt chain, checksums, commit index and checkpoint"
+                - - "IO model"
+                  - "Memory/File VFS union; synchronous borrowed pager reads"
+                  - "Completion records over Memory_IO/File_IO; io_submit/io_step"
+                - - "Query engine"
+                  - "VDBE bytecode VM compiled from flat AST"
+                  - "Standalone parser, VM and direct write/output paths"
+                - - "Interop"
+                  - "SQLite 3.53.4 integrity_check = ok on written files"
+                  - "SQLite 3.53.4 interop for standard and -wal files"
+                - - "Default wrapper"
+                  - "onaz:db Conn/SQLite driver"
+                  - "onaz:db Conn/Turso driver"
+      - title: "Turso completion IO surface"
+        blocks:
+          - p: >-
+              A completion is a plain value with an operation, target file id,
+              offset, byte buffer, lifecycle state (Pending, Done, Failed),
+              error and bytes_done. memory_io_init borrows slices and completes
+              immediately unless deferred is true, in which case completions
+              sit in a fixed 64-entry pending queue until io_step. file_io_init
+              wraps caller-owned main and WAL file handles and records their
+              sizes; file_io_close closes them.
+          - code:
+              lang: odin
+              title: "Drive memory IO completions"
+              code: |
+                io: turso.Memory_IO
+                _ = turso.memory_io_init(&io, main_bytes, wal_bytes)
+                defer turso.memory_io_destroy(&io)
+                comp := turso.Completion{
+                  op = .Read, file_id = turso.FILE_MAIN,
+                  offset = 0, buf = dst[:32],
+                }
+                turso.io_submit(&io, &comp) or_return
+                done, step_err := turso.io_step(&io)
+                _, _ = done, step_err
+      - title: "Savepoint and rollback behavior"
+        blocks:
+          - bullets:
+              - "tx_savepoint pushes a snapshot; if no explicit transaction is active it starts one."
+              - "tx_rollback_to restores dirty pages, header, page count and catalog to the named savepoint, discards newer savepoints, and keeps the named savepoint active."
+              - "tx_release removes the named savepoint and newer ones while keeping their changes; releasing an outermost implicit savepoint commits that transaction."
+              - "Savepoint names are case-insensitive, resolved from the newest savepoint down, and missing names return .No_Such_Savepoint."
+      - title: "Ownership and cleanup checklist"
+        blocks:
+          - bullets:
+              - "Free struct scan rows with the same allocator that allocated their string and byte fields; delete each field then delete the slice, or use an arena."
+              - "Call db_close / close on every exit path before freeing the allocator arena or database slices."
+              - "For file databases, keep one writer per file; both engines are single-connection embedded engines without MVCC."

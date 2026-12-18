@@ -1,0 +1,352 @@
+key: net-http
+slug: net/http
+title: "HTTP Client, Server & Multipart"
+brief: "High-level and streaming HTTP/1.1 client, zero-copy parser, async loop server with Range/ETag/sendfile, and the SIMD RFC 7578 multipart parser and writer."
+see:
+  - net
+  - net-loop
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:net/http: two client tiers"
+  - p: >-
+      onaz:net/http is a reusable HTTP/1.1 client over core:net. A Go-like
+      high-level tier (get, post, put, patch, delete, query, post_form, head,
+      request and the *_json variants) covers one-call work, and a low-level
+      Conn/dial/send/read_head/read_body tier exposes the same connection
+      primitives for streaming, ranges, keep-alive reuse and custom
+      connections. HTTPS tries TLS 1.3 from core:crypto/tls first and retries
+      once with onaz:crypto/tls12 on a version refusal only; certificate
+      failures never retry.
+  - p: >-
+      Options tunes every high-level call: extra headers, user_agent, timeout
+      (30 s default for connect/read/write, negative disables), max_redirects
+      (10 default, negative follows none), max_body_bytes (64 MiB default),
+      no_decode, range, proxy, pool, cancel, tls_root_store, allow_downgrade,
+      cookies, now_unix and basic_auth. Zero fields take the documented
+      defaults, so Options{} is the full default set.
+  - table:
+      headers:
+        - "Helper"
+        - "Method and body"
+      rows:
+        - - "get(url, options, allocator)"
+          - "GET; returns the owned body for 2xx or Http_Error.Bad_Status."
+        - - "post / put / patch / query"
+          - "Take content_type and body; query sends the QUERY method."
+        - - "post_json / put_json / patch_json / delete_json / query_json"
+          - "Send a raw JSON string as application/json; empty json sends no body or Content-Type."
+        - - "post_form(url, fields, options, allocator)"
+          - "POST application/x-www-form-urlencoded from []Form_Field{name, value}."
+        - - "head(url, options, allocator)"
+          - "Returns any status in Result with no body; caller calls result_destroy."
+        - - "request(method, url, body, options, allocator)"
+          - "Returns status, headers, final_url and an unread streaming Body as soon as headers arrive."
+  - bullets:
+      - "Result{status, headers, body, final_url, reason, content_length, content_encoding, allocator, owned_storage} owns the response; result_destroy drains up to BODY_DRAIN_MAX (64 KiB) for pool reuse, closes larger leftovers and frees every owned field."
+      - "body_next yields borrowed chunks with no per-chunk allocation; body_read reads into caller memory and signals clean EOF as Http_Error.Eof; body_copy uses an io.Writer fast path; body_reader adapts to core:io; body_read_all enforces max_body_bytes."
+      - "Gzip and deflate decode incrementally through a bounded core:compress/deflate reader; deflate accepts zlib-wrapped or raw streams; unknown or stacked encodings return Unsupported_Content_Encoding."
+      - "Redirects rewrite 301/302/303 to bodyless GET (HEAD stays HEAD), keep method/body on 307/308 and on 301/302 for QUERY, strip Authorization across origins, refuse https to http downgrades unless allow_downgrade, and resolve relative Location values."
+      - "Pool is a bounded thread-safe idle connection pool keyed by scheme, host, port, proxy and TLS root identity; checkout health-probes with a non-blocking socket peek and retries an idempotent request once if a reused socket fails before any response byte."
+      - "Cookie_Jar implements RFC 6265 parsing, expiry, SameSite serialization and caller-supplied now_unix; Basic_Credentials and basic_auth_header_value cover HTTP Basic auth without ever sending URL userinfo."
+  - code:
+      lang: odin
+      title: "High-level GET and streaming request"
+      code: |
+        import "onaz:net/http"
+
+        fetch_and_stream :: proc(url: string) -> http.Error {
+          pool: http.Pool
+          http.init_pool(&pool, {}, context.allocator)
+          defer http.pool_close(&pool)
+
+          opts := http.Options{pool = &pool, timeout = 5 * time.Second}
+          body, err := http.get(url, opts)
+          if err != nil { return err }
+          defer delete(body, context.allocator)
+
+          res, rerr := http.request(.GET, url, nil, opts)
+          if rerr != nil { return rerr }
+          defer http.result_destroy(&res)
+          for chunk in http.body_next(&res) {
+            // chunk borrows connection or body storage until the next call
+            use_chunk(chunk)
+          }
+          return res.body.err
+        }
+  - h2: "Streaming uploads: request_stream, put_file and post_file"
+  - p: >-
+      Streaming uploads transfer bytes from a core:io Reader into a fixed
+      64 KiB stack buffer and write straight to the connection with constant
+      memory. request_stream(method, url, reader, content_length, opts,
+      allocator) emits Content-Length when content_length >= 0 and fails with
+      Http_Error.Unexpected_Eof if the reader ends early; a negative length
+      emits Transfer-Encoding: chunked and finishes with the zero chunk.
+      Redirects are not followed. Stream_Options bundles options (the normal
+      http.Options), content_type, progress and progress_data.
+  - bullets:
+      - "Upload_Progress_Proc receives (user_data, bytes_sent, total_bytes) after each written chunk; total_bytes is the declared Content-Length or -1 for chunked."
+      - "file_request_stream opens path, reads its size and streams it; put_file and post_file are the .PUT and .POST conveniences."
+      - "put_file and post_file return a streaming Result exactly like request; call result_destroy when finished with the response."
+      - "Redirects are not followed for streamed uploads; the caller decides how to replay a reader."
+  - code:
+      lang: odin
+      title: "Upload a file with progress"
+      code: |
+        import "onaz:net/http"
+
+        report_progress :: proc(ud: rawptr, sent: u64, total: i64) {
+          log := cast(^Upload_Log)ud
+          log.sent = sent
+          log.total = total
+        }
+
+        upload :: proc(url, path: string) -> http.Error {
+          log: Upload_Log
+          res, err := http.put_file(url, path, http.Stream_Options{
+            content_type = "application/octet-stream",
+            progress = report_progress,
+            progress_data = &log,
+          })
+          if err != nil { return err }
+          defer http.result_destroy(&res)
+          return nil
+        }
+  - h2: "Low-level Conn tier"
+  - p: >-
+      When the caller owns buffers or drives keep-alive directly, use Conn:
+      dial or dial_with_options parse the URL, dial with Happy Eyeballs, apply
+      timeouts and negotiate TLS; send builds and writes the request head and
+      body; read_head parses the response into an owned Response block;
+      read_body streams framed bytes into caller storage; reusable reports
+      whether the connection can carry the next request to the same origin.
+  - bullets:
+      - "Request{method, url, headers, range, body, decode_content_encoding, max_decoded_bytes}: Host, Content-Length, Range and Connection are generated and must not be supplied as headers."
+      - "Byte_Range{start, end: Maybe(u64)} is inclusive; a nil end asks for bytes=start-; range disables content decoding so bytes stay exact."
+      - "Response includes status, reason, headers, content_length, chunked, keep_alive, content_range and content_encoding; free_response releases the single owned block."
+      - "set_timeouts and set_read_timeout retune a live socket; a zero or negative window disables that timeout. dial options also support HTTP CONNECT/SOCKS5 proxies and cancellation."
+      - "A dialed Conn owns a TLS socket and must never be copied; call close when done."
+  - code:
+      lang: odin
+      title: "Manual keep-alive request"
+      code: |
+        import "onaz:net/http"
+
+        fetch_once :: proc(url: string) -> (http.Response, []u8, http.Error) {
+          conn: http.Conn
+          defer http.close(&conn)
+          if err := http.dial(&conn, url); err != nil { return {}, nil, err }
+          if err := http.send(&conn, http.Request{method = .GET, url = url}); err != nil {
+            return {}, nil, err
+          }
+          resp, herr := http.read_head(&conn)
+          if herr != nil { return {}, nil, herr }
+          defer http.free_response(resp)
+
+          body: [dynamic]u8
+          buf: [32768]byte
+          for {
+            n, done, berr := http.read_body(&conn, buf[:])
+            if n > 0 {
+              append(&body, ..buf[:n])
+            }
+            if berr != nil { delete(body); return {}, nil, berr }
+            if done { break }
+          }
+          return resp, body[:], nil
+        }
+  - h2: "onaz:net/http/parse: zero-copy grammar core"
+  - p: >-
+      onaz:net/http/parse is pure, zero-copy and zero-allocation HTTP/1.x
+      head parsing plus in-place chunked decoding with no I/O. Returned
+      strings slice the caller's buffer and live as long as that buffer. It
+      enforces RFC 9112 rules: token header names, no whitespace before the
+      colon, no CTL/DEL in values except HTAB, no obsolete line folding,
+      CRLF or bare LF endings, strict Content-Length agreement and bounded
+      head size. The SIMD scanner uses 16-byte lanes with a 32-byte AVX2 path
+      when available and a scalar fallback everywhere else.
+  - table:
+      headers:
+        - "API"
+        - "Contract"
+      rows:
+        - - "parse_request / parse_response"
+          - "Parse a request or status line plus headers into Request_Line or Response_Line and a caller Header slice; last_len runs a fast completeness check on appended bytes."
+        - - "parse_headers"
+          - "Parses only the header block; headers_count finds the filled entries using the zeroed sentinel."
+        - - "header_get / parse_content_length"
+          - "Case-insensitive first-match lookup; Content-Length validation rejects conflicts, garbage and overflow."
+        - - "decode_chunked"
+          - "Compacts decoded bytes into buf[:decoded], resumes split chunk sizes/extensions/trailers across calls, and uses picohttpparser's overhead-abuse guard."
+        - - "Status"
+          - "Complete, Incomplete, Invalid, Too_Many_Headers or Too_Large; MAX_HEAD_BYTES is 256 KiB and MAX_HEADERS is 128."
+  - code:
+      lang: odin
+      title: "Parse a response head and decode a chunked body in place"
+      code: |
+        import parse "onaz:net/http/parse"
+
+        split_response :: proc(raw: []u8) {
+          line: parse.Response_Line
+          headers: [32]parse.Header
+          consumed, st := parse.parse_response(raw, &line, headers[:])
+          if st != .Complete { return }
+          length, ok := parse.parse_content_length(headers[:line.header_count])
+          _, _ = length, ok
+
+          dec: parse.Chunked_Decoder
+          body := raw[consumed:]
+          for {
+            decoded, leftover, dst := parse.decode_chunked(&dec, body)
+            _ = leftover
+            use_body(body[:decoded])
+            if dst == .Complete { break }
+            if dst != .Incomplete { return }
+          }
+        }
+  - h2: "onaz:net/http/server: async loop server"
+  - p: >-
+      onaz:net/http/server runs HTTP/1.1 on onaz:net/loop over the same
+      zero-copy parser. Requests parse in place in the loop receive buffer;
+      only a split head copies into a bounded per-connection buffer. It
+      supports keep-alive, pipelining, Content-Length and chunked bodies,
+      Expect: 100-continue, chunked responses, async handlers, backpressure,
+      idle and header timeouts, a small router, Upgrade handoff and
+      SO_REUSEPORT multi-core serving. One Server owns one loop and runs on
+      its owner thread; handlers reply through Response_Handle, which stays
+      valid on the loop thread until response_end or abort.
+  - bullets:
+      - "serve(ep, options, allocator) is the one-call init/listen/run/destroy wrapper; low-level server_init, server_listen, server_local_port, server_run, server_stop, server_destroy and server_loop cover embedding."
+      - "Handler{user_data, on_request, on_body, on_writable, on_aborted}: Request string views are zero-copy and valid only until the callback returns; headers are cleared after on_request."
+      - "Response handlers: response_status, response_header, response_write (chunked until length is known), response_end, response_end_with_body, response_send and response_send_file. On .Backpressure wait for on_writable and retry data[written:]."
+      - "Router exact routes win over /prefix/* wildcards; HEAD falls back to GET; wrong methods return 405 with Allow; unknown paths return 404."
+      - "Limits: an oversized head returns 431 and closes, bad headers or too many headers return 400, a body over max_body_bytes returns 413. Zero options use DEFAULT_CAPACITY 4096, 32 KiB backpressure, 16 KiB head, 16 MiB body, 30 s idle and 10 s header timeouts."
+      - "Upgrade_Hooks takes over the loop socket and parsed request when on_upgrade returns true; the HTTP parser stops and later events go to the upgrade hooks."
+  - code:
+      lang: odin
+      title: "Router serve on one loop"
+      code: |
+        import "core:net"
+        import server "onaz:net/http/server"
+
+        hello :: proc(srv: ^server.Server, req: ^server.Request) {
+          _ = server.response_send(req.resp, 200, transmute([]u8)string("hello"))
+        }
+
+        main :: proc() {
+          router: server.Router
+          defer server.router_destroy(&router)
+          _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+          ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
+          _ = server.serve(ep, server.Server_Options{router = &router, reuse_port = true})
+        }
+  - h2: "response_send_file: Range, 206, 416, ETag and 304"
+  - p: >-
+      response_send_file(h, path, req_headers, opts) streams a regular file
+      with kernel zero-copy sendfile and TCP_CORK/TCP_NOPUSH, constant memory
+      per download, automatic resume on on_writable, clean keep-alive and file
+      close on abort. It formats a weak ETag from size and mtime, answers
+      If-None-Match with 304, parses single byte ranges for 206 or 416 with
+      If-Range validation, handles HEAD and detects Content-Type from the
+      path. Send_File_Options controls content_type, max_chunk_bytes (1 MiB
+      default), enable_range, enable_etag, cache_control and
+      content_disposition.
+  - bullets:
+      - "Conditional GET: matching If-None-Match or a weak ETag equal returns 304 with no body; If-Range mismatch ignores the range and returns the full 200."
+      - "Range forms: bytes=start-end, bytes=start- and bytes=-suffix; multiple ranges are ignored as non-satisfiable and malformed ranges return 416 with Content-Range: bytes */total."
+      - "mime_type_for_path maps extensions to Content-Type; resolve_safe_path percent-decodes a URL path, rejects NUL, backslashes and traversal, and returns an allocator-owned absolute path under root_dir."
+      - "A HEAD response sends the headers and Content-Length but never file bytes; keep-alive resumes safely on the next request."
+  - code:
+      lang: odin
+      title: "Serve a directory file with conditional range support"
+      code: |
+        import "onaz:net/http/server"
+
+        download :: proc(srv: ^server.Server, req: ^server.Request) {
+          root := "/srv/public"
+          path, ok := server.resolve_safe_path(root, req.path, context.allocator)
+          if !ok {
+            _ = server.response_send(req.resp, 404, nil)
+            return
+          }
+          defer delete(path, context.allocator)
+          _ = server.response_send_file(req.resp, path, req.headers, {
+            cache_control = "public, max-age=3600",
+          })
+        }
+  - callout:
+      kind: warn
+      title: "Request views are borrowed"
+      body: >-
+        Request.method, target, path, query, headers and header values alias
+        the loop receive buffer or split-head buffer until the callback
+        returns. Copy what an async handler needs before deferring work with
+        loop_defer; keep the Response_Handle itself by value.
+  - h2: "onaz:net/http/multipart: SIMD RFC 7578 parser and writer"
+  - p: >-
+      onaz:net/http/multipart is a sans-I/O RFC 7578 / RFC 2046
+      multipart/form-data package: an incremental pull Parser, a one-shot DOM
+      Form parser and a Writer, building for native and js_wasm32 targets.
+      Payload bytes are never copied into parser storage; Part_Data slices
+      the caller input and only a trailing overlap of at most
+      len(boundary) + 6 bytes is staged when a boundary splits across chunks.
+      Body scanning uses 32-byte and 16-byte portable core:simd LF anchors
+      with a scalar fallback, filtering candidates by the following -- before
+      verifying the full delimiter.
+  - bullets:
+      - "Parser: parser_init(p, boundary, limits, allocator), parser_step(p, input, eof) -> (Event, consumed, Error), parser_reset(p, boundary), parser_destroy. Event kinds are Need_More, Part_Start, Part_Data, Part_End and Done."
+      - "Part_Meta carries name, filename, content_type and headers; Content-Disposition quoted escapes and RFC 5987 filename* values are decoded, with filename* taking precedence. Parser meta strings borrow scratch until the next Part_Start."
+      - "DOM: parse_all(body, boundary, limits, allocator) -> (Form, Error), form_value(f, name), form_file(f, name), form_destroy. Part bodies borrow body; decoded metadata is owned and freed by form_destroy."
+      - "Writer: writer_init(w, buf, boundary), writer_write_field, writer_write_file, writer_write_part, writer_close (idempotent), writer_content_type. Names, filenames and header values reject CR/LF/NUL injection; field names and filenames escape quotes and backslashes."
+      - "parse_content_type_boundary(content_type) extracts quoted or unquoted boundaries case-insensitively; Limits defaults are 1024 parts, 16 KiB header block, 64 headers per part and 64 MiB per part (negative disables the part cap)."
+  - code:
+      lang: odin
+      title: "Streaming parser and writer round trip"
+      code: |
+        import "onaz:net/http/multipart"
+
+        read_parts :: proc(body: []u8, boundary: string) -> multipart.Error {
+          p: multipart.Parser
+          multipart.parser_init(&p, boundary) or_return
+          defer multipart.parser_destroy(&p)
+
+          input := body
+          done := false
+          for len(input) > 0 && !done {
+            ev, consumed, err := multipart.parser_step(&p, input)
+            if err != .None { return err }
+            input = input[consumed:]
+            switch ev.kind {
+            case .Part_Start:
+              _ = ev.meta.filename
+            case .Part_Data:
+              use_part_bytes(ev.data)
+            case .Part_End, .Need_More:
+            case .Done:
+              done = true
+            }
+          }
+          for !done {
+            ev, _, err := multipart.parser_step(&p, nil, true)
+            if err != .None { return err }
+            if ev.kind == .Done { done = true }
+          }
+          return .None
+        }
+
+        encode_form :: proc(buf: ^[dynamic]u8) -> multipart.Error {
+          w: multipart.Writer
+          multipart.writer_init(&w, buf, "onaz-boundary") or_return
+          multipart.writer_write_field(&w, "name", transmute([]u8)string("ada")) or_return
+          multipart.writer_write_file(&w, "upload", "note.txt", "text/plain",
+            transmute([]u8)string("hello")) or_return
+          return multipart.writer_close(&w)
+        }
+  - callout:
+      kind: tip
+      title: "Pick the right multipart tier"
+      body: >-
+        Use parser_step when body chunks arrive from a socket or stream and
+        memory must stay bounded. Use parse_all for a complete buffered body in
+        tests or trusted small forms. Use Writer with http.post or a streaming
+        request when building outgoing multipart bodies.

@@ -1,0 +1,248 @@
+key: net-ws-sse
+slug: net/ws-sse
+title: "WebSockets & Server-Sent Events"
+brief: "RFC 6455 WebSocket client, shared RFC 7692 codec, async permessage-deflate pub/sub server, and WHATWG Server-Sent Events parser, encoder and client."
+see:
+  - net
+  - net-http
+  - net-rpc-mcp-smtp
+  - contract
+blocks:
+  - h2: "onaz:net/ws: blocking RFC 6455 client"
+  - p: >-
+      onaz:net/ws is a pure-Odin WebSocket client for ws:// and wss:// URLs.
+      It owns the HTTP opening handshake, frame codec, client masking,
+      message reassembly, UTF-8 validation across fragment boundaries,
+      automatic Pong replies and the close handshake. Transport setup and
+      URL parsing come from onaz:net/http, including Happy Eyeballs TCP and
+      the TLS 1.3/1.2 path. The blocking Conn is the high-level tier; frame
+      encoders, header decoders, handshake writers/checkers and UTF-8 state
+      are exported as low-level helpers.
+  - bullets:
+      - "connect(url, opts, allocator) parses the scheme, dials, sends a random 16-byte Sec-WebSocket-Key, verifies 101 and Sec-WebSocket-Accept (SHA-1 plus base64) and returns a ready Conn."
+      - "Connect_Options{subprotocols, headers, max_message_size, connect_timeout, read_timeout, write_timeout, tls_root_store, permessage_deflate}; zero values use 16 MiB messages and net/http 30 s timeouts."
+      - "send_text validates UTF-8 before writing; send_binary writes masked Binary; send_ping sends an optional payload; recv reassembles complete Text, Binary or Close messages."
+      - "recv allocates Message.data with the supplied allocator; the caller deletes it. A Close message keeps the reason in data and the status code in close_code (1005 when the peer sent no status)."
+      - "close(code = 1000, reason = \"\") sends a masked Close frame, answers Pings while waiting for the peer Close reply, and closes the transport; conn_destroy frees all connection buffers."
+      - "Low-level helpers: frame_encode, frame_header_decode, encode_frame_header, mask_apply, accept_key, handshake_request_write, handshake_response_check, utf8_validate_stream and close_code_valid."
+  - code:
+      lang: odin
+      title: "WebSocket client with subprotocol and deflate"
+      code: |
+        import "onaz:net/ws"
+
+        chat :: proc(url: string) -> ws.Error {
+          conn, err := ws.connect(url, ws.Connect_Options{
+            subprotocols = []string{"chat.v1"},
+            permessage_deflate = true,
+          })
+          if err != .None { return err }
+          defer ws.conn_destroy(&conn)
+
+          if werr := ws.send_text(&conn, "hello"); werr != .None { return werr }
+          msg, rerr := ws.recv(&conn, context.allocator)
+          if rerr != .None { return rerr }
+          defer delete(msg.data, context.allocator)
+
+          switch msg.kind {
+          case .Text:
+            handle_text(string(msg.data))
+          case .Binary:
+            handle_binary(msg.data)
+          case .Close:
+            _ = msg.close_code
+          }
+          return ws.close(&conn, 1000, "bye")
+        }
+  - h2: "onaz:net/ws/codec: shared RFC 6455 and RFC 7692 core"
+  - p: >-
+      onaz:net/ws/codec is the pure codec used by the blocking client, the
+      async client and the async server. Bytes go in through feed and decoded
+      events come out; the codec owns no transport and performs no I/O.
+      Role decides the masking rule: Server rejects unmasked frames and
+      Client rejects masked frames. Complete unfragmented messages slice the
+      caller's feed buffer zero-copy; fragmented, partial or compressed
+      messages assemble in codec-owned storage and are valid only until the
+      next feed that reuses it.
+  - bullets:
+      - "codec_init(c, role, opts, allocator) configures max_message (default 16 MiB), permessage_deflate and the agreed Permessage_Deflate parameters; codec_destroy releases storage."
+      - "feed(c, data_in) -> (consumed, ev, err) returns one frame or reassembled message event, nil while more input is needed, or .Need_More when split across chunks."
+      - "Event is a union of Message{kind, data}, Ping{data}, Pong{data} and Close{code, reason}; validation rejects reserved bits, bad opcodes, invalid lengths, fragmented control frames and oversized control payloads."
+      - "Permessage-deflate covers negotiation parsing/formatting, server negotiation against Deflate_Caps, client response checks, stream inflate/deflate with bounded memory and compress_permessage/decompress_permessage helpers."
+      - "encode_message writes one complete Text or Binary frame with optional compression and masking; encode_frame_ex exposes fin/rsv1/mask; encode_close writes a Close frame with status code and reason."
+      - "Handshake helpers write and validate HTTP upgrade requests/responses, compute accept_key, and check tokens, reserved headers and key length; UTF-8 helpers validate streams across fragment boundaries."
+  - code:
+      lang: odin
+      title: "Server-role codec feeding split frames"
+      code: |
+        import wc "onaz:net/ws/codec"
+
+        c: wc.Codec
+        wc.codec_init(&c, .Server, wc.Options{
+          max_message = 4 * 1024 * 1024,
+          permessage_deflate = true,
+        }) or_return
+
+        for chunk in input_chunks {
+          rest := chunk
+          for len(rest) > 0 {
+            used, ev, err := wc.feed(&c, rest)
+            if err != .None && err != .Need_More { return err }
+            rest = rest[used:]
+            switch e in ev {
+            case wc.Message:
+              // Copy if retained past the next feed.
+              _ = e.data
+            case wc.Ping:
+              _ = e.data
+            case wc.Pong:
+              _ = e.data
+            case wc.Close:
+              _ = e.code
+            }
+          }
+        }
+  - h2: "onaz:net/ws/server: async server, client and pub/sub"
+  - p: >-
+      onaz:net/ws/server provides both roles on onaz:net/loop around the
+      shared codec. Whole unfragmented frames arrive zero-copy after in-place
+      unmasking in the loop receive buffer; fragmented or compressed frames
+      spill into bounded per-connection storage. Writes produced while
+      processing one chunk are batched and handed to the loop at the chunk
+      boundary, with large payloads scattered without copying. Options cover
+      max_payload, backpressure (drop or close), idle timeout with optional
+      ping, close timeout, handshake size, subprotocols, permessage-deflate
+      with shared or dedicated compressors and handshake upgrade hooks.
+  - bullets:
+      - "listen(l, ep, opts, allocator) -> (^Server, Error) starts a server; connect and connect_url start async clients on a resolved endpoint (wss is unsupported by the async client)."
+      - "Handlers{user_data, on_open, on_message, on_close, on_pong, on_drain}: message slices are valid only for the call; copy to retain. on_close fires once with the peer code, 1002/1007/1009/1013 on failure, or 1006 on transport loss."
+      - "Backpressure: max_backpressure 0 means 64 KiB, -1 unbounded, positive caps buffered bytes. A send above the cap returns Send_Result.Dropped or closes with 1013 when close_on_backpressure_limit is set; on_drain fires when overflow empties."
+      - "Pub/sub: subscribe, unsubscribe, publish, publish_binary, server_publish and server_publish_binary use flat topics. Each publish encodes the frame once into a shared buffer and queues references; deliveries drain in a loop post hook as one corked batch per subscriber."
+      - "Upgrade: upgrade_context adopts a socket from a hosting HTTP server, upgrade_socket and upgrade_socket_headers consume head bytes or parsed headers, and server_destroy restores the loop post hook and frees everything."
+      - "One Server per loop installs a Loop_Hub; initialize the loop with max_ext_size at least 8 (for example size_of(rawptr))."
+  - code:
+      lang: odin
+      title: "Echo server with pub/sub handlers"
+      code: |
+        import "core:net"
+        import loop "onaz:net/loop"
+        import wsx "onaz:net/ws/server"
+
+        on_open :: proc(ud: rawptr, c: ^wsx.Conn) {
+          _ = wsx.subscribe(c, "news")
+        }
+
+        on_message :: proc(ud: rawptr, c: ^wsx.Conn, kind: wsx.Message_Kind, data: []u8) {
+          if kind == .Text && string(data) == "join" {
+            _ = wsx.subscribe(c, "news")
+            return
+          }
+          if kind == .Text {
+            _ = wsx.publish(c, "news", string(data))
+          }
+        }
+
+        on_close :: proc(ud: rawptr, c: ^wsx.Conn, code: u16, reason: []u8) {}
+
+        main :: proc() {
+          l: loop.Loop
+          if err := loop.loop_init(&l); err != .None { return }
+          defer loop.loop_destroy(&l)
+
+          srv, err := wsx.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080}, {
+            permessage_deflate = true,
+            handlers = wsx.Handlers{
+              on_open = on_open,
+              on_message = on_message,
+              on_close = on_close,
+            },
+          })
+          if err != .None { return }
+          defer wsx.server_destroy(srv)
+          _ = loop.loop_run(&l)
+        }
+  - callout:
+      kind: info
+      title: "Blocking vs async WebSocket client"
+      body: >-
+        Use onaz:net/ws for a simple blocking client over ws:// or wss://.
+        Use onaz:net/ws/server's async client when the connection must share
+        an onaz:net/loop with other sockets and pub/sub fan-out; it takes a
+        caller-resolved endpoint and does not support wss yet.
+  - h2: "onaz:net/sse: WHATWG event-stream parser, encoder and client"
+  - p: >-
+      onaz:net/sse implements Server-Sent Events as a sans-I/O incremental
+      parser, a sans-I/O encoder and a thin blocking streaming client over
+      onaz:net/http. The parser follows WHATWG HTML Living Standard section
+      9.2.6: one leading UTF-8 BOM is stripped across chunk boundaries; line
+      endings are CRLF, LF and bare CR; comments are ignored; data lines
+      accumulate with newlines; a blank line dispatches only when data was
+      seen; id values with NUL are ignored and valid IDs persist across
+      events; retry accepts only bounded ASCII digits.
+  - bullets:
+      - "Parser: parser_init, parser_feed, parser_next, parser_finish, parser_reset, parser_destroy, parser_last_event_id and parser_retry_ms. Feed chunk then drain parser_next; errors are fatal after queued events drain."
+      - "Limits{max_line_bytes, max_event_bytes} default to 256 KiB and 4 MiB; exceeding either returns Line_Too_Long or Event_Too_Large."
+      - "Encoder: write_event appends event, id, retry and one data line per data line plus trailing blank line; write_comment and write_retry append keep-alives and reconnect times; CR/LF/NUL injection and negative retry are rejected."
+      - "Client: connect(url, opts, allocator) injects Accept: text/event-stream, Cache-Control: no-cache and optional Last-Event-ID without duplicating caller headers, validates 2xx and text/event-stream, then exposes stream_next, stream_last_event_id, stream_retry_ms and stream_close."
+      - "Client_Options{method, body, http_options, limits, last_event_id, accept_any_content_type}: method defaults to GET, POST is supported for streaming APIs, and stream_next returns (false, .Eof) at clean end of stream."
+      - "event_clone deep-copies an Event for retention; event_destroy frees it. Parser and Stream events borrow internal buffers until the next call."
+  - code:
+      lang: odin
+      title: "Parse an event stream and consume it over HTTP"
+      code: |
+        import "onaz:net/sse"
+
+        parse_events :: proc(body_chunks: [][]u8) -> sse.Error {
+          p: sse.Parser
+          sse.parser_init(&p, sse.Limits{max_line_bytes = 64 * 1024})
+          defer sse.parser_destroy(&p)
+
+          for chunk in body_chunks {
+            if err := sse.parser_feed(&p, chunk); err != .None { return err }
+            for {
+              ev: sse.Event
+              ok, err := sse.parser_next(&p, &ev)
+              if !ok {
+                if err != .None { return err }
+                break
+              }
+              dispatch_event(ev)
+            }
+          }
+          return sse.parser_finish(&p)
+        }
+
+        consume_url :: proc(url, last_id: string) -> sse.Error {
+          s, err := sse.connect(url, sse.Client_Options{last_event_id = last_id})
+          if err != .None { return err }
+          defer sse.stream_close(&s)
+          for {
+            ev: sse.Event
+            ok, nerr := sse.stream_next(&s, &ev)
+            if !ok {
+              if nerr == .Eof { break }
+              return nerr
+            }
+            _ = sse.stream_last_event_id(&s)
+            dispatch_event(ev)
+          }
+          return .None
+        }
+  - code:
+      lang: odin
+      title: "Encode SSE messages for a response"
+      code: |
+        import "onaz:net/sse"
+
+        encode_update :: proc(buf: ^[dynamic]u8) -> sse.Error {
+          sse.write_event(buf, sse.Event{
+            event = "price",
+            data = "line one\nline two",
+            id = "42",
+            has_id = true,
+            retry_ms = 3000,
+            has_retry = true,
+          }) or_return
+          sse.write_comment(buf, "keep-alive") or_return
+          return sse.write_retry(buf, 1500)
+        }

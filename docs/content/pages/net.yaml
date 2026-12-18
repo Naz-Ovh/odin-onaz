@@ -1,151 +1,97 @@
 key: net
+slug: net
 title: "Networking"
-brief: "Sans-I/O protocol cores and thin drivers: loop, HTTP, WebSocket, SSH, SFTP and supporting packages."
+brief: "Sans-I/O protocol cores and thin drivers: loop, dial, DNS, HTTP, WebSocket, SSE, JSON-RPC, MCP, SMTP, SSH, SFTP and port mapping."
 aliases:
   - http
   - ws
   - loop
   - ssh
 see:
-  - paradigm
-  - crypto
+  - contract
   - benchmarks
+  - net-loop
+  - net-http
+  - net-ws-sse
+  - net-rpc-mcp-smtp
+  - net-ssh-sftp
 blocks:
-  - h2: "Sans-I/O protocol architecture"
+  - h2: "One protocol core, two drivers"
   - p: >-
-      Every Onaz protocol package has a sans-I/O core and thin drivers: an
-      async driver on onaz:net/loop and a blocking driver on core:net.
-      core:nbio stays unused. Bytes enter the core through a feed proc, output
-      goes into caller-owned buffers, and events borrow from the receive
-      buffer until the next feed.
+      Every Onaz network protocol package is split into an OS-agnostic
+      sans-I/O core and a thin driver. The core imports no core:net, core:os
+      or foreign bindings: bytes enter through a feed proc, output is written
+      into caller-owned buffers, and events borrow the receive buffer until
+      the next feed. A blocking driver on core:net and an async driver on
+      onaz:net/loop add sockets, TLS and timers without duplicating protocol
+      logic.
   - p: >-
-      One core serves both drivers, tests without a network, and matches the
-      core/backend isolation rule: core files import no core:net, core:os or
-      foreign bindings. The extra call layer is not a measurable cost. In
-      bench_http, parser-only response/browser is 129.8 ns while the full
-      loopback read is 2,510.5 ns, so the parser is 5.2% of the read; one
+      The split keeps protocol tests offline and makes the same core run in
+      clients, servers, mock tests and recorded byte streams. In the HTTP
+      benchmark the parser-only response path is 129.8 ns while the full
+      loopback read is 2,510.5 ns, so the parser is 5.2% of the read and the
       driver-to-core call is about 0.04% of a socket read.
   - bullets:
       - "Cross the core/driver boundary once per buffer, never per byte."
-      - "Make no copies and no allocation per event; copy only when the callback must keep bytes beyond its borrow."
-      - "Benchmark each core alone and through each driver."
-      - "Existing TLS packages own a socket; a sans-I/O TLS core is onaz:crypto/tls (TLS 1.3), with onaz:crypto/tls12 as the socket-shaped TLS 1.2 client."
-  - h2: "onaz:net/loop"
-  - p: >-
-      A single-owner TCP readiness loop; the caller supplies the thread, and
-      each thread owns one initialized Loop at a time. Linux uses epoll, eventfd
-      and timerfd; Windows uses AFD_POLL over an IOCP port; Darwin uses kqueue
-      with EVFILT_USER and EVFILT_TIMER. loop_init reserves a flat table
-      (defaults 4096 slots, 64 extension bytes); each socket carries a
-      loop-local generational index and optional inline extension storage.
-  - bullets:
-      - "The backend owns descriptors, readiness, wakeup, timers and syscalls; the core owns generation checks, callbacks, writes, deadlines and reclamation."
-      - "loop_wakeup and loop_defer are the only cross-thread entry points; wakeups coalesce and the bounded defer queue holds 256 FIFO jobs."
-      - "on_data receives a mutable borrow of the loop's 512 KiB buffer with 32 bytes of padding on both sides; write batches in a 16 KiB cork during the callback."
-      - "listen supports reuse_port; accepted connections inherit TCP_NODELAY. listen_unix and connect_unix handle AF_UNIX stream paths on supported platforms."
-      - "Idle sockets hold no queue memory; storage_bytes reports native record, aligned stride and total loop storage for budgeting."
-      - "Idle RAM is 64.10 B/endpoint measured over 10,000 connections (64 B slot, 64 B stride; 91.88 B/endpoint including the loop)."
+      - "Make no copies and no allocations per event; copy only when bytes must outlive the callback borrow."
+      - "The loop driver is single-owner and lock-free on its thread; cross-thread entry is limited to loop_wakeup and loop_defer."
+      - "TLS 1.3 comes from onaz:crypto/tls; socket-shaped TLS 1.2 fallback uses onaz:crypto/tls12."
+  - h2: "Guides"
+  - cards:
+      - key: "net-loop"
+        title: "Event Loop, Dial & DNS"
+        description: "onaz:net/loop (epoll, IOCP/AFD, kqueue), zero idle cost, sendfile, onaz:net/dial and the onaz:net/dns state machine."
+      - key: "net-http"
+        title: "HTTP Client, Server & Multipart"
+        description: "High-level and streaming HTTP, zero-copy parse, async server with Range/ETag/sendfile, and the SIMD multipart parser and writer."
+      - key: "net-ws-sse"
+        title: "WebSockets & Server-Sent Events"
+        description: "RFC 6455 client, shared RFC 7692 codec, async pub/sub server, and the WHATWG SSE parser, encoder and streaming client."
+      - key: "net-rpc-mcp-smtp"
+        title: "JSON-RPC, MCP & SMTP"
+        description: "JSON-RPC 2.0 transports and subscriptions, MCP 2025-03-26 client and server, and the SMTP mailer, MIME builder and loop server."
+      - key: "net-ssh-sftp"
+        title: "SSH, SFTP & Portmap"
+        description: "Sans-I/O SSH transport/KEX/channels/agent and async server, pipelined SFTP v3, and PCP/NAT-PMP/UPnP mapping with lease renewal."
+  - h2: "Package map"
+  - table:
+      headers:
+        - "Area"
+        - "Packages"
+        - "Core contract"
+      rows:
+        - - "Loop and dial"
+          - "onaz:net/loop, onaz:net/dial, onaz:net/dns"
+          - "Native readiness loop with 4-second timers; Happy Eyeballs connect with deadlines; allocation-free DNS query state machine."
+        - - "HTTP"
+          - "onaz:net/http, onaz:net/http/parse, onaz:net/http/server, onaz:net/http/multipart"
+          - "HTTP/1.1 client with TLS 1.3/1.2, streaming uploads and pools; zero-copy parser; loop server; RFC 7578 form parser and writer."
+        - - "Realtime"
+          - "onaz:net/ws, onaz:net/ws/codec, onaz:net/ws/server, onaz:net/sse"
+          - "RFC 6455/RFC 7692 WebSocket roles and pub/sub; WHATWG event-stream parser, encoder and HTTP stream."
+        - - "RPC and mail"
+          - "onaz:net/jsonrpc, onaz:net/mcp, onaz:net/smtp"
+          - "JSON-RPC 2.0 envelopes, subscriptions and transports; MCP tools/resources/prompts over stdio or Streamable HTTP; SMTP client, MIME and loop server."
+        - - "Secure shell and NAT"
+          - "onaz:net/ssh, onaz:net/sftp, onaz:net/portmap"
+          - "SSH transport, keys, auth, channels and async server; SFTP v3 pipeline over SSH; PCP, NAT-PMP and UPnP IGD mapping."
   - code:
       lang: odin
-      title: "loop.odin"
-      code: |
-        import "core:net"
-        import io "onaz:net/loop"
-
-        serve :: proc() -> (err: io.Error) {
-          l: io.Loop
-          if e := io.loop_init(&l); e != nil {
-            return e
-          }
-          defer io.loop_destroy(&l)
-          ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
-          _ = io.echo_server(&l, ep) or_return
-          return io.loop_run(&l)
-        }
-  - h2: "onaz:net/http"
-  - p: >-
-      A reusable HTTP/1.1 client with a Go-like high-level tier (get, post,
-      put, patch, delete, query, post_form, head, request and their _json
-      variants) and low-level Conn/dial/send/read_head/read_body building blocks
-      for streaming, ranges and custom connections. TLS 1.3 comes from
-      core:crypto/tls, with a TLS 1.2 fallback on onaz:crypto/tls12 when the
-      server refuses 1.3. Options cover redirects, decoding, body caps, ranges,
-      proxy, a connection pool, trust roots, cancellation, cookies and Basic
-      auth.
-  - p: >-
-      The high-throughput server lives in onaz:net/http/server on
-      onaz:net/loop, built on the zero-copy parser onaz:net/http/parse.
-      Requests parse in place in the loop's shared receive buffer; only a split
-      head copies into a bounded per-connection buffer. It supports keep-alive,
-      pipelining, Content-Length and chunked bodies, Expect: 100-continue,
-      chunked responses, async handlers, backpressure, timeouts, a router,
-      Upgrade handoff and SO_REUSEPORT multi-core serving. High-level
-      serve(endpoint, options) and low-level server_init/server_listen/
-      server_run cover both styles.
-  - code:
-      lang: odin
-      title: "http.odin"
+      title: "Smallest complete network program"
       code: |
         import "onaz:net/http"
 
-        body, err := http.get("https://example.com/")
-        if err != nil {
-          return err
+        get_title :: proc() -> (string, http.Error) {
+          body, err := http.get("https://example.com/")
+          if err != nil { return "", err }
+          defer delete(body, context.allocator)
+          return string(body), nil
         }
-        defer delete(body, context.allocator)
-        // use body
-  - h2: "onaz:net/ws and onaz:net/ws/server"
-  - p: >-
-      onaz:net/ws is a pure-Odin RFC 6455 WebSocket client for ws:// and
-      wss:// URLs. It owns the opening handshake, frame codec, client masking,
-      message reassembly, UTF-8 validation, automatic Pong handling and close
-      handshake, and reuses onaz:net/http for transport. High-level connect,
-      send_text, send_binary, send_ping, recv and close sit over low-level
-      frame/header/mask/handshake/UTF-8 building blocks; the shared codec lives
-      in onaz:net/ws/codec.
-  - p: >-
-      onaz:net/ws/server provides the async WebSocket server and client on
-      onaz:net/loop, built on the same codec with RFC 7692
-      permessage-deflate, in-place unmasking, zero-copy whole-frame delivery,
-      auto pong, close/idle timeouts, backpressure, and flat pub/sub batched
-      through the loop post hook. listen, connect, send_text/send_binary,
-      subscribe/unsubscribe, publish and server_publish are provided.
-  - h2: "onaz:net/ssh and onaz:net/sftp"
-  - p: >-
-      onaz:net/ssh is a pure-Odin SSH implementation. Its transport, keys,
-      userauth, channels, forwarding requests and ssh-agent codec are
-      OS-agnostic and sans-I/O; a blocking driver on core:net and an async
-      onaz:net/loop driver add sockets. transport_init/transport_start/
-      transport_feed/transport_write_packet drive the protocol, with KEX
-      mlkem768x25519-sha256, curve25519-sha256 and ecdh-sha2-nistp256,
-      OpenSSH key parsing, strict KEX, chacha20-poly1305 and AES-GCM/CTR suites,
-      and password/pubkey/keyboard-interactive auth.
-  - p: >-
-      onaz:net/sftp is a sans-I/O SFTP v3 client and server protocol engine. Its
-      core turns SSH channel payload bytes into SFTP packets and back with no
-      sockets, threads, clocks or files; it runs over a blocking channel driver,
-      an async onaz:net/loop driver or a recorded stream. It supports pipelined
-      requests, an optional portable core:os file-backed server adapter with
-      sandbox root, extensions such as limits@openssh.com and pipelined
-      upload/download helpers.
-  - h2: "onaz:net/jsonrpc, onaz:net/dns and onaz:net/dial"
-  - p: >-
-      onaz:net/jsonrpc is chain-independent JSON-RPC 2.0 request building,
-      response parsing, transport and subscription handling. client_init takes
-      an HTTP, WebSocket, mock or custom transport; call/call_batch return raw
-      JSON results; subscribe/unsubscribe/notification_next handle bounded
-      notification queues. chain/evm/rpc builds Ethereum-specific methods on it.
-  - p: >-
-      onaz:net/dns is a DNS resolver core that does no I/O plus a small blocking
-      resolver. The allocation-free state machine drives A/AAAA queries,
-      search/ndots, failover and TCP fallback through query_next_send,
-      query_on_reply and query_on_timeout; the wire codec implements RFC
-      1035/3596/6891 with compression loop/bounds checks. resolve(host) returns
-      addresses ordered for Happy Eyeballs.
-  - p: >-
-      onaz:net/dial provides a timed TCP connect with per-attempt and overall
-      deadlines, Happy-Eyeballs racing of resolved endpoints (RFC 8305),
-      cross-thread cancellation tokens, and compile-time per-OS connect
-      primitives. dial_tcp_timed targets one endpoint; dial_host resolves and
-      races; dial_endpoints races a caller-ordered list.
+  - callout:
+      kind: tip
+      title: "Start with the deep guide"
+      body: >-
+        Each package catalog entry lists the stable API, while the nested
+        Networking pages show buffer ownership, backpressure, error mapping
+        and driver lifecycle in detail.
   - package_group: net

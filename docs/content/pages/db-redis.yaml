@@ -1,0 +1,197 @@
+key: db-redis
+slug: db/redis
+title: "Redis"
+brief: "Sans-I/O SIMD RESP2/RESP3 parser and encoder with blocking core:net and async net/loop drivers, pipelining, pub/sub, transactions and lock-free fixed-slot pool."
+see:
+  - db
+  - db-postgres
+  - net-loop
+  - benchmarks
+blocks:
+  - h2: "Sans-I/O RESP2/RESP3 core"
+  - p: >-
+      onaz:db/redis is a pure-Odin Redis and Valkey client with one sans-I/O
+      RESP2/RESP3 protocol core serving a blocking core:net driver and an
+      async onaz:net/loop driver. The core files import no core:net, core:os
+      or OS API. resp.odin parses into a flat Node tape with a portable
+      core:simd line scanner and scalar fallback; encode.odin appends RESP
+      multibulk commands into caller reusable buffers; types.odin defines the
+      value model, limits and owned replies; pool.odin is a fixed-array pool
+      policy.
+  - bullets:
+      - "Value_Kind covers RESP2 and RESP3: Nil, Simple_String, Simple_Error, Integer, Bulk_String, Bulk_Error, Verbatim_String, Boolean, Double, Big_Number, Array, Map, Set, Push and Attribute."
+      - "Node{kind, str_val, int_val, float_val, bool_val, child_start, child_count} is one flat tape entry; Reply{nodes, root} borrows the tape, aggregate children are contiguous ranges, and nested frames parse incrementally returning .Need_More on partial input."
+      - "Limits{max_depth, max_nodes, max_bulk_len, max_agg_len} defaults to 128 depth, 1,000,000 nodes, 512 MiB bulk and 1,000,000 aggregate children; Limits{} selects DEFAULT_LIMITS."
+      - "Owned_Reply owns a copied node tape and wire bytes; reply_clone copies a borrowed Reply, reply_destroy frees one, replies_destroy frees a slice. Typed accessors reply_root, reply_len, reply_child, reply_string, reply_integer and reply_status_error map wrong types and nil to explicit errors."
+      - "encode_cmd_bytes appends allocation-free RESP multibulk commands into a dynamic buffer using a 2-digit length table; existing content is kept so commands can be pipelined before one write."
+  - code:
+      lang: odin
+      title: "Parse a RESP reply and destroy the owned copy"
+      code: |
+        import redis "onaz:db/redis"
+
+        read_value :: proc(wire: []u8) -> (string, redis.Error) {
+          nodes: [dynamic]redis.Node
+          defer delete(nodes)
+          reply, consumed, err := redis.resp_parse(wire, &nodes)
+          _ = consumed
+          if err != .None { return "", err }
+          value, verr := redis.reply_string(reply)
+          return value, verr
+        }
+
+        clone_and_free :: proc(reply: redis.Reply, wire: []u8, allocator := context.allocator) -> redis.Error {
+          owned, err := redis.reply_clone(reply, wire, allocator)
+          if err != .None { return err }
+          defer redis.reply_destroy(&owned)
+          return .None
+        }
+  - h2: "Blocking connector: Connect_Options and typed commands"
+  - p: >-
+      Connect_Options configures blocking and async connections: host, port
+      (0 uses REDIS_DEFAULT_PORT = 6379), username, password, db, resp3,
+      use_tls and timeout_ms. connect(&c, opts, allocator) opens a TCP or TLS
+      1.3 connection, authenticates when credentials are set, sends HELLO 3
+      when resp3 is requested and selects the database when db is nonzero.
+      Conn reuses 16 KiB read and 4 KiB write buffers that grow and shrink
+      back. close sends cleanup, closes the socket and frees buffers.
+  - bullets:
+      - "Generic commands: do_cmd(c, args...) returns an owned reply; pipeline_begin, pipeline_cmd, pipeline_exec and pipeline(c, cmds, allocator) batch commands and return one Owned_Reply per command."
+      - "Strings and keys: ping, auth, hello(version = 3), select_db, get, set, set_ex, del, exists, incr, decr, expire, ttl, mget, mset."
+      - "Collections: hget, hset, hgetall, lpush, rpush, lpop, rpop, lrange, sadd, smembers, zadd, zrange."
+      - "Pub/sub and streams: publish returns the subscriber count; subscribe waits for the subscribe confirmation; xadd and xread wrap stream commands."
+      - "Transactions: multi, exec and discard wrap MULTI/EXEC/DISCARD; exec returns the owned array reply."
+      - "TLS 1.3 is available on the blocking driver; the async driver currently rejects use_tls with .Invalid_Argument. timeout_ms is stored on the connection but sockets are not currently armed with OS timeouts."
+  - code:
+      lang: odin
+      title: "Connect, set a key, pipeline and read"
+      code: |
+        import redis "onaz:db/redis"
+
+        cache_demo :: proc() -> redis.Error {
+          c: redis.Conn
+          redis.connect(&c, redis.Connect_Options{
+            host = "127.0.0.1", port = 6379, resp3 = true,
+          }) or_return
+          defer _ = redis.close(&c)
+
+          redis.set(&c, "greeting", "hello") or_return
+          reply, gerr := redis.get(&c, "greeting")
+          if gerr != .None { return gerr }
+          defer redis.reply_destroy(&reply)
+          text, _ := redis.reply_string(reply.reply)
+          _ = text
+
+          replies, perr := redis.pipeline(&c, [][]string{
+            {"INCR", "visits"},
+            {"EXPIRE", "visits", "60"},
+          })
+          if perr != .None { return perr }
+          defer redis.replies_destroy(replies)
+          return .None
+        }
+  - h2: "Async net/loop driver"
+  - p: >-
+      Async_Conn drives the same RESP parser and encoder over one
+      onaz:net/loop socket. async_connect(c, l, opts, cbs, allocator) resolves
+      the endpoint and runs startup. Commands are queued with
+      async_send_cmd(c, args...) and replies arrive on
+      Async_Callbacks.on_reply as an Owned_Reply that the callback must release
+      with reply_destroy. Lifecycle callbacks report connect, error and close;
+      Async_State is Uninitialized, Connecting, Startup, Ready, Closed or
+      Failed. The async driver reuses 16 KiB read and 4 KiB send buffers with
+      a 64 KiB backpressure ceiling. async_close closes the socket once;
+      async_destroy frees buffers.
+  - bullets:
+      - "Async_Callbacks{on_connect, on_reply, on_error, on_close, user_data}; callbacks run on the loop owner thread with no internal threads or locks."
+      - "The async driver does not enable TLS in this milestone: async_connect returns .Invalid_Argument when use_tls is true."
+      - "All Owned_Reply values contain copies of reply bytes and tape nodes; borrowed Reply slices from resp_parse remain invalid after the next parse."
+  - code:
+      lang: odin
+      title: "Queue async commands and consume replies"
+      code: |
+        import nloop "onaz:net/loop"
+        import redis "onaz:db/redis"
+
+        on_reply :: proc(c: ^redis.Async_Conn, reply: redis.Owned_Reply, ud: rawptr) {
+          text, err := redis.reply_string(reply.reply)
+          if err == .None { handle_reply(text) }
+          redis.reply_destroy(&reply)
+        }
+
+        start_redis :: proc(l: ^nloop.Loop, c: ^redis.Async_Conn) -> redis.Error {
+          cbs := redis.Async_Callbacks{on_reply = on_reply, user_data = app}
+          redis.async_connect(c, l, redis.Connect_Options{host = "127.0.0.1", port = 6379}, cbs) or_return
+          return redis.async_send_cmd(c, "GET", "greeting")
+        }
+  - h2: "Pub/sub, pipelining and transactions"
+  - p: >-
+      Pipelining writes several encoded commands before reading replies;
+      blocking pipeline_begin/pipeline_cmd/pipeline_exec or one-shot pipeline
+      return replies in command order. Pub/sub uses the ordinary command path:
+      subscribe sends SUBSCRIBE and consumes the confirmation; publish sends
+      PUBLISH and returns the delivered subscriber count; the connection then
+      reads pushed messages as RESP Push/Array frames. Transactions use multi,
+      exec and discard around queued commands.
+  - bullets:
+      - "Pipelines do not wait per command: encode_cmd_bytes keeps existing bytes, so commands accumulate in one send buffer and pipeline_exec reads exactly one reply per command."
+      - "RESP3 push frames use Value_Kind.Push and attributes use Value_Kind.Attribute; clients that enable resp3 receive out-of-band pushes interleaved with command replies."
+      - "Blocking subscribe returns the first confirmation as an Owned_Reply; drain subsequent messages with do_cmd or the connection reader."
+  - code:
+      lang: odin
+      title: "Publish, MULTI/EXEC and pipelined batching"
+      code: |
+        import redis "onaz:db/redis"
+
+        update_counter :: proc(c: ^redis.Conn, channel: string) -> redis.Error {
+          redis.multi(c) or_return
+          redis.incr(c, "events") or_return
+          reply, err := redis.exec(c)
+          if err != .None { return err }
+          defer redis.reply_destroy(&reply)
+
+          count, perr := redis.publish(c, channel, "tick")
+          _ = count
+          return perr
+        }
+  - h2: "Lock-free fixed-slot connection pool"
+  - p: >-
+      Pool is pure per-loop policy state: fixed arrays of 64 slots and 64
+      waiters, LIFO idle reuse, FIFO waiters, generational Pool_Handle tokens
+      and lifetime jitter. All time is passed as now_ms: i64; checkout and
+      return take no OS call, lock or allocation. Pool_Config mirrors the
+      PgBouncer-style defaults used across Onaz: max_size 20, min_size 0,
+      reserve_size 0, reserve_timeout_ms 5000, check_delay_ms 30000,
+      max_lifetime_ms 3600000, idle_timeout_ms 600000, wait_timeout_ms
+      120000, connect_timeout_ms 15000, lifetime_jitter_pct 25.
+  - bullets:
+      - "pool_init validates configuration; pool_acquire returns Pool_Acquire_Result{action, handle, waiter, connection, need_check} with action Acquired, Connect or Wait."
+      - "pool_attach binds a connection to a handle; pool_release returns it for idle reuse or eviction; pool_discard removes a broken connection; pool_sweep evicts expired idle slots and times out waiters."
+      - "pool_destroy returns []Pool_Eviction records so the owning driver can close evicted connections; pool_stats reports total/idle/checked_out/connecting/waiting counts."
+      - "Drivers are responsible for reconnect and protocol startup when pool_acquire returns Connect; the pool itself never calls the network."
+  - code:
+      lang: odin
+      title: "Acquire and release a pooled slot"
+      code: |
+        import redis "onaz:db/redis"
+
+        use_pool :: proc(pool: ^redis.Pool, now_ms: i64) -> redis.Error {
+          res, err := redis.pool_acquire(pool, now_ms)
+          if err != .None { return err }
+          #partial switch res.action {
+          case .Acquired:
+            defer { _, _ = redis.pool_release(pool, res.handle, now_ms) }
+          case .Connect, .Wait:
+            return .Need_More
+          }
+          return .None
+        }
+  - callout:
+      kind: warn
+      title: "Reply lifetime and ownership"
+      body: >-
+        resp_parse returns a Reply whose Node.str_val slices borrow the input
+        wire buffer until that buffer is reused or freed. Copy with
+        reply_clone or use Owned_Reply when retaining data. Async callbacks
+        receive Owned_Reply by value and must call reply_destroy before
+        returning.

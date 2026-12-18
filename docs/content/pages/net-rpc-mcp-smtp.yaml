@@ -1,0 +1,247 @@
+key: net-rpc-mcp-smtp
+slug: net/rpc-mcp-smtp
+title: "JSON-RPC, MCP & SMTP"
+brief: "JSON-RPC 2.0 envelopes, transports and subscriptions, Model Context Protocol 2025-03-26 client and server, and SMTP mailer, MIME builder and loop server."
+see:
+  - net
+  - net-http
+  - net-ssh-sftp
+  - contract
+blocks:
+  - h2: "onaz:net/jsonrpc: JSON-RPC 2.0 without a chain"
+  - p: >-
+      onaz:net/jsonrpc provides chain-independent JSON-RPC 2.0 request
+      building, response parsing, transports and subscriptions. Envelope
+      parsing and request writing run on onaz:encoding/njson's zero-DOM
+      Cursor scanning and SIMD string escaping. The client takes ownership of
+      one Transport and is synchronous; release it with client_destroy and
+      release any error carrying RPC data with error_destroy.
+  - bullets:
+      - "Transports are a union: Http_Transport (keep-alive pooled POSTs to one URL), Ws_Transport (WebSocket frames with a bounded notification queue), Mock_Transport (offline method/params response table) and Custom_Transport (caller callback)."
+      - "call(c, method, params_json_raw, allocator) requires a raw JSON array of params and returns owned raw JSON result text; call_batch validates unique numeric request IDs and returns parsed responses matched by batch_response_find."
+      - "parse_response and parse_batch_responses return Rpc_Response{id: Maybe(u64), result, error}; Rpc_Error{code, message, data} owns its strings until rpc_response_destroy."
+      - "Low-level writers build JSON in a strings.Builder: request_begin, param_raw/param_null/param_bool/param_string/param_int/param_uint/param_array_begin/param_object_begin and their _end forms, request_end, batch_begin and batch_end."
+      - "Subscriptions: subscribe returns an owned canonical subscription ID (quoted string or unsigned integer), unsubscribe sends the chain's unsubscribe method, and notification_next waits on a bounded Subscription_Queue (default capacity 64). Notification parsing expects params.subscription and params.result."
+      - "Transport.notification_method can restrict accepted notification methods; the default response cap is DEFAULT_MAX_RESPONSE_BYTES = 4 MiB and oversized bodies return Transport_Error.Response_Too_Large."
+  - code:
+      lang: odin
+      title: "Mock call and HTTP transport batch"
+      code: |
+        import "core:strings"
+        import "onaz:net/jsonrpc"
+
+        call_mock :: proc() {
+          entries := []jsonrpc.Mock_Entry{
+            {method = "ping", response = `{"jsonrpc":"2.0","id":0,"result":"pong"}`},
+          }
+          c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries})
+          defer jsonrpc.client_destroy(&c)
+          result, err := jsonrpc.call(&c, "ping", "[]")
+          if err == nil {
+            defer delete(result)
+            // result is `"pong"`
+          } else {
+            jsonrpc.error_destroy(&err)
+          }
+        }
+
+        batch_two :: proc(url: string, allocator := context.allocator) -> ([]jsonrpc.Rpc_Response, jsonrpc.Error) {
+          c := jsonrpc.client_init(jsonrpc.http_transport_init(url, allocator), allocator)
+          defer jsonrpc.client_destroy(&c)
+          b := strings.builder_make(allocator)
+          defer strings.builder_destroy(&b)
+          jsonrpc.batch_begin(&b)
+          jsonrpc.request_begin(&b, 1, "eth_chainId")
+          jsonrpc.param_array_begin(&b)
+          jsonrpc.param_array_end(&b)
+          jsonrpc.request_end(&b)
+          jsonrpc.request_begin(&b, 2, "eth_blockNumber")
+          jsonrpc.param_array_begin(&b)
+          jsonrpc.param_array_end(&b)
+          jsonrpc.request_end(&b)
+          jsonrpc.batch_end(&b)
+          return jsonrpc.call_batch(&c, transmute([]u8)strings.to_string(b), allocator)
+        }
+  - callout:
+      kind: info
+      title: "Raw JSON results"
+      body: >-
+        call returns the exact JSON result text, not a decoded value. Decode
+        it with onaz:encoding/njson or a chain-specific helper and free it
+        with the same allocator. Errors may own Rpc_Error.message and data;
+        call error_destroy on any non-nil Error returned from call or batch
+        parsing.
+  - h2: "onaz:net/mcp: Model Context Protocol 2025-03-26"
+  - p: >-
+      onaz:net/mcp implements the MCP 2025-03-26 protocol revision as a
+      sans-I/O JSON-RPC 2.0 capability core parsed with njson Cursor
+      scanning, newline-delimited stdio framing, a registry-based server
+      core and a blocking Streamable HTTP client over onaz:net/http and
+      onaz:net/sse. server_handle_line is transport-independent: the same
+      dispatch runs over stdio, an HTTP POST handler or in-memory tests.
+  - bullets:
+      - "Server is a valid zero-init registry of Tool_Def, Resource_Def and Prompt_Def entries; server_init selects an allocator and server_destroy releases slices and scratch storage."
+      - "server_add_tool validates names, handlers, duplicate names and compact JSON object input schemas (empty defaults to {\"type\":\"object\"}); server_add_resource rejects duplicate URIs; server_add_prompt rejects duplicate names and empty argument names."
+      - "Dispatch covers initialize, ping, notifications/initialized, tools/list, tools/call, resources/list, resources/read, prompts/list and prompts/get; errors use JSON-RPC codes -32700, -32600, -32601, -32602 and -32603."
+      - "Handlers write one raw JSON result value into an out: ^[dynamic]u8. Helpers write_tool_text_result, write_resource_text_result and write_prompt_text_result write the common text result shapes; handlers return .None or an Error to produce an error reply."
+      - "server_handle_line(srv, req_json, out) -> (has_reply, Error) appends one compact single-line JSON reply without a newline; notifications such as notifications/initialized and notifications/progress return (false, .None)."
+      - "Stdio_Framer splits strictly on '\n' across arbitrary chunks with a 4 MiB default line cap; write_framed_line appends one line plus '\n' and rejects embedded CR or LF."
+      - "Http_Client gives Streamable HTTP calls: http_client_init/destroy, http_call_raw, http_notify, http_initialize, http_list_tools, http_call_tool, http_list_resources, http_read_resource, http_list_prompts, http_get_prompt and http_ping."
+      - "The HTTP client sends POST with Accept: application/json, text/event-stream and Content-Type: application/json, tracks Mcp-Session-Id automatically, accepts JSON or SSE responses, ignores SSE progress notifications before the matching reply, and records rpc_error_code/rpc_error_message plus last_http_status."
+  - code:
+      lang: odin
+      title: "MCP server tool and Streamable HTTP client"
+      code: |
+        import "onaz:net/mcp"
+
+        echo_tool :: proc(ud: rawptr, args_json: []u8, out: ^[dynamic]u8) -> mcp.Error {
+          _ = ud
+          _ = args_json
+          return mcp.write_tool_text_result(out, "echo:ok", false)
+        }
+
+        serve_line :: proc(srv: ^mcp.Server, line: []u8) -> ([]u8, mcp.Error) {
+          out: [dynamic]u8
+          has_reply, err := mcp.server_handle_line(srv, line, &out)
+          if !has_reply { delete(out); return nil, err }
+          return out[:], err
+        }
+
+        use_http :: proc(url: string) -> (string, mcp.Error) {
+          c, cerr := mcp.http_client_init(url, mcp.Http_Client_Options{client_name = "example"})
+          if cerr != .None { return "", cerr }
+          defer mcp.http_client_destroy(&c)
+          init_json, ierr := mcp.http_initialize(&c)
+          if ierr != .None { return "", ierr }
+          delete(init_json)
+          return mcp.http_call_tool(&c, "echo", `{"text":"hi"}`)
+        }
+  - code:
+      lang: odin
+      title: "Register the tool and dispatch one stdio line"
+      code: |
+        srv: mcp.Server
+        mcp.server_init(&srv)
+        defer mcp.server_destroy(&srv)
+        _ = mcp.server_add_tool(&srv, mcp.Tool_Def{
+          name = "echo",
+          description = "echo tool",
+          input_schema_json = `{"type":"object","properties":{"text":{"type":"string"}}}`,
+          handler = echo_tool,
+        })
+        request := transmute([]u8)string(
+          `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}`,
+        )
+        out: [dynamic]u8
+        defer delete(out)
+        has_reply, err := mcp.server_handle_line(&srv, request, &out)
+        if has_reply && err == .None {
+          // string(out[:]) is one compact JSON-RPC result line
+        }
+  - h2: "onaz:net/smtp: mailer, MIME builder and sans-I/O server"
+  - p: >-
+      onaz:net/smtp is a pure-Odin SMTP package with four layers: a blocking
+      mailer client, an RFC 5322 MIME builder, a zero-copy sans-I/O protocol
+      core and a thin onaz:net/loop server driver. The core files import no
+      networking or OS packages.
+  - bullets:
+      - "Mailer: send_mail(cfg, msg, allocator) opens one connection, authenticates, sends one message and quits; Client adds client_connect, client_send, client_noop, client_rset, client_quit and client_close for a batch over one connection."
+      - "Config{host, port: u16, username, password, helo_domain, tls_mode, timeout_ms, allow_insecure_auth}: Tls_Mode is StartTLS (default port 587), Implicit_TLS (465) or None (25); zero port picks the default and zero timeout_ms uses 30 s."
+      - "The mailer speaks EHLO with HELO fallback, STARTTLS, PIPELINING, SIZE and AUTH PLAIN/LOGIN. Credentials are never sent over plaintext unless allow_insecure_auth is true; otherwise connect fails closed with .Tls_Required."
+      - "Message{from, to, cc, bcc, reply_to, subject, text_body, html_body, headers, attachments}: build_mime(msg, dst, boundary) writes From, To, Cc, Reply-To (Bcc is envelope-only), Subject, Date, Message-ID, custom headers, text, HTML, multipart/alternative and multipart/mixed Base64 attachments wrapped at 76 columns."
+      - "Non-ASCII subjects and filenames use RFC 2047 UTF-8 B encoded-words; body line endings normalize to CRLF; CR or LF in any address, subject, header, filename, content type, inline cid or boundary returns .Header_Injection."
+      - "Protocol core: parse_command, parse_reply_line and parse_reply parse borrowed slices; dot_stuff and Dot_Unstuffer/dot_unstuff_feed handle SMTP DATA transparency and termination across chunk boundaries with optional output caps."
+      - "Server_Session is the sans-I/O server state machine with server_session_init, server_session_feed and server_session_destroy. It handles EHLO/HELO, AUTH PLAIN/LOGIN challenges, MAIL FROM with SIZE, RCPT TO limits, DATA dot-unstuffing and size limits, RSET, NOOP, VRFY, QUIT and pipelining; callbacks are on_auth, on_mail_from, on_rcpt_to and on_message."
+      - "Loop server: server_init, server_listen, server_run, server_stop, server_local_port, server_destroy and server_start; server_loop exposes the loop. Responses resume on on_writable with backpressure, and one session lives per connection. The loop driver has no TLS transport yet, so STARTTLS settings shut the connection down after flushing the 220 response."
+  - code:
+      lang: odin
+      title: "Send a multipart email with an attachment"
+      code: |
+        import smtp "onaz:net/smtp"
+
+        send_report :: proc(pdf: []u8) -> smtp.Error {
+          msg := smtp.Message{
+            from      = "reports@example.com",
+            to        = []string{"ada@example.com"},
+            subject   = "Nightly report",
+            text_body = "See attached report.",
+            attachments = []smtp.Attachment{
+              {filename = "report.pdf", content_type = "application/pdf", data = pdf},
+            },
+          }
+          return smtp.send_mail(smtp.Config{
+            host       = "smtp.example.com",
+            port       = 587,
+            username   = "reports@example.com",
+            password   = app.smtp_password,
+            helo_domain = "client.example.com",
+            tls_mode   = .StartTLS,
+          }, msg)
+        }
+  - code:
+      lang: odin
+      title: "Loop SMTP server with callbacks"
+      code: |
+        import "core:net"
+        import loop "onaz:net/loop"
+        import smtp "onaz:net/smtp"
+
+        on_auth :: proc(ud: rawptr, user, pass: string) -> bool {
+          return user == "sender" && pass == "secret"
+        }
+        on_sender :: proc(ud: rawptr, from: string, size: u64, has_size: bool) -> bool {
+          return true
+        }
+        on_rcpt :: proc(ud: rawptr, to: string) -> bool {
+          return true
+        }
+        on_message :: proc(ud: rawptr, from: string, rcpts: []string, data: []u8) -> bool {
+          enqueue_mail(from, rcpts, data)
+          return true
+        }
+
+        run_smtp :: proc(port: int) -> loop.Error {
+          s: smtp.Server
+          cbs := smtp.Server_Callbacks{
+            on_auth = on_auth, on_mail_from = on_sender,
+            on_rcpt_to = on_rcpt, on_message = on_message,
+          }
+          err := smtp.server_start(&s, smtp.Server_Options{enable_starttls = true}, cbs,
+            net.Endpoint{address = net.IP4_Loopback, port = port})
+          if err != .None { return err }
+          defer smtp.server_destroy(&s)
+          return smtp.server_run(&s)
+        }
+  - do_dont:
+      - title: "Keep CR/LF out of headers and addresses"
+        lang: odin
+        do: |
+          msg := smtp.Message{
+            from = "sender@example.com",
+            to = []string{"to@example.com"},
+            subject = clean_subject(subject_line),
+          }
+          err := smtp.send_mail(cfg, msg)
+        dont: |
+          msg := smtp.Message{
+            from = "sender@example.com",
+            to = []string{"to@example.com"},
+            subject = raw_header_value, // CR/LF injects headers
+          }
+          _ = smtp.send_mail(cfg, msg)
+        note: "build_mime and validate_mime reject CR/LF injection with .Header_Injection."
+      - title: "Do not send credentials over plaintext"
+        lang: odin
+        do: |
+          cfg := smtp.Config{
+            host = "smtp.example.com", username = user, password = pass,
+            tls_mode = .StartTLS,
+          }
+          err := smtp.send_mail(cfg, msg)
+        dont: |
+          cfg := smtp.Config{
+            host = "smtp.example.com", username = user, password = pass,
+            tls_mode = .None,
+          }
+          _ = smtp.send_mail(cfg, msg)
+        note: "Plaintext AUTH fails closed with .Tls_Required unless allow_insecure_auth is true."
