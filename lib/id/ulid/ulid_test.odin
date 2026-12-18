@@ -359,3 +359,143 @@ test_os_helpers :: proc(t: ^testing.T) {
 		prev = cur
 	}
 }
+
+@(test)
+test_simd_scalar_equivalence :: proc(t: ^testing.T) {
+	a_buf, b_buf: [ENCODED_LEN]u8
+	base := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+	text: [ENCODED_LEN]u8
+	// Every byte value in every encoded byte position, both encoders and parsers.
+	for v in 0 ..< 256 {
+		for pos in 0 ..< len(Ulid) {
+			u := Ulid{
+				0x9a, 0x0f, 0x7c, 0x11, 0x88, 0x22, 0xd3, 0x44,
+				0xee, 0x55, 0x01, 0x66, 0xab, 0x77, 0xcd, 0x80,
+			}
+			u[pos] = u8(v)
+			s1, e1 := encode_into(u, a_buf[:])
+			s2, e2 := encode_scalar(u, b_buf[:])
+			testing.expect_value(t, e1, e2)
+			testing.expect_value(t, s1, s2)
+			p1, pe1 := parse(s1)
+			p2, pe2 := parse_with_lut(s1, &TOLERANT_LUT)
+			testing.expect_value(t, pe1, pe2)
+			expect_ulid(t, p1, p2)
+			ps1, pse1 := parse_strict(s1)
+			ps2, pse2 := parse_with_lut(s1, &STRICT_LUT)
+			testing.expect_value(t, pse1, pse2)
+			expect_ulid(t, ps1, ps2)
+		}
+	}
+	// Every single-byte mutation at every character position, SIMD vs LUT.
+	for v in 0 ..< 256 {
+		for pos in 0 ..< ENCODED_LEN {
+			copy(text[:], base)
+			text[pos] = u8(v)
+			s := string(text[:])
+			g1, e1 := parse(s)
+			g2, e2 := parse_with_lut(s, &TOLERANT_LUT)
+			testing.expect_value(t, e1, e2)
+			expect_ulid(t, g1, g2)
+			gs1, se1 := parse_strict(s)
+			gs2, se2 := parse_with_lut(s, &STRICT_LUT)
+			testing.expect_value(t, se1, se2)
+			expect_ulid(t, gs1, gs2)
+		}
+	}
+}
+
+@(test)
+test_gen_next_carry_boundaries :: proc(t: ^testing.T) {
+	cases := [][10]u8{
+		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff},
+		{0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff},
+		{0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff},
+		{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe},
+	}
+	for ent in cases {
+		g: Generator
+		first, e0 := gen_next(&g, 42, ent)
+		testing.expect_value(t, e0, Error.None)
+		next, e1 := gen_next(&g, 42, [10]u8{})
+		testing.expect_value(t, e1, Error.None)
+		want := ent
+		i := len(want) - 1
+		for i >= 0 && want[i] == 0xff {
+			want[i] = 0
+			i -= 1
+		}
+		if i >= 0 {
+			want[i] += 1
+		}
+		testing.expect_value(t, entropy(next), want)
+		testing.expect_value(t, timestamp_ms(next), u64(42))
+		testing.expect(t, compare(first, next) < 0)
+	}
+	// Max timestamp accepts fresh MAX once, then same-ms overflow preserves state.
+	g: Generator
+	all_ff := [10]u8{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	first, e0 := gen_next(&g, MAX_TIMESTAMP_MS, all_ff)
+	testing.expect_value(t, e0, Error.None)
+	expect_ulid(t, first, MAX)
+	saved := g.last
+	_, oe := gen_next(&g, MAX_TIMESTAMP_MS, [10]u8{})
+	testing.expect_value(t, oe, Error.Overflow)
+	expect_ulid(t, g.last, saved)
+	_, oe2 := gen_next(&g, MAX_TIMESTAMP_MS - 1, [10]u8{})
+	testing.expect_value(t, oe2, Error.Overflow)
+	expect_ulid(t, g.last, saved)
+}
+
+@(test)
+test_rng_pool :: proc(t: ^testing.T) {
+	p: Rng_Pool // zero value must refill and work
+	for _ in 0 ..< 500 {
+		u, err := pool_new(&p)
+		testing.expect_value(t, err, Error.None)
+		testing.expect(t, timestamp_ms(u) > 1_577_836_800_000)
+		testing.expect(t, !is_nil(u))
+	}
+	p2: Rng_Pool
+	g: Generator
+	prev: Ulid
+	for i in 0 ..< 500 {
+		cur, err := pool_gen_new(&p2, &g)
+		testing.expect_value(t, err, Error.None)
+		testing.expect(t, timestamp_ms(cur) > 1_577_836_800_000)
+		if i > 0 {
+			testing.expect(t, compare(prev, cur) < 0)
+		}
+		prev = cur
+	}
+}
+
+@(test)
+test_rng_pool_zero_alloc :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	old := context.allocator
+	context.allocator = mem.tracking_allocator(&track)
+
+	p: Rng_Pool
+	g: Generator
+	sum: u64
+	errs := 0
+	for _ in 0 ..< 500 { // 10,000 entropy bytes: crosses two 4096-byte refills.
+		u, e0 := pool_new(&p)
+		if e0 != .None { errs += 1 }
+		sum += u64(u[0]) + u64(u[15])
+		gu, e1 := pool_gen_new(&p, &g)
+		if e1 != .None { errs += 1 }
+		sum += u64(gu[15])
+	}
+	context.allocator = old
+
+	testing.expect_value(t, errs, 0)
+	testing.expect(t, sum != 0)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
+	testing.expect_value(t, track.total_allocation_count, i64(0))
+}

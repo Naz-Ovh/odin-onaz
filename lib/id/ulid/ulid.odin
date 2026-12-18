@@ -1,6 +1,8 @@
 // Pure-Odin ULID core: 48-bit Unix ms timestamp plus 80-bit entropy.
 package ulid
 
+import "base:intrinsics"
+
 // Ulid is a 128-bit Universally Unique Lexicographically Sortable Identifier.
 Ulid :: [16]u8
 
@@ -21,6 +23,9 @@ MAX_TIMESTAMP_MS :: (u64(1) << 48) - 1
 
 // ALPHABET is the Crockford Base32 alphabet used for ULID text.
 ALPHABET :: "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+// ENTROPY_MASK selects the low 80 bits (entropy) of a 128-bit ULID value.
+ENTROPY_MASK :: (u128(1) << 80) - 1
 
 // Error is the result code of every fallible operation. None is zero.
 Error :: enum u8 {
@@ -45,17 +50,11 @@ from_parts :: proc(unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Error) {
 	if unix_ms > MAX_TIMESTAMP_MS {
 		return Ulid{}, .Clock_Overflow
 	}
-	u: Ulid
-	u[0] = u8(unix_ms >> 40)
-	u[1] = u8(unix_ms >> 32)
-	u[2] = u8(unix_ms >> 24)
-	u[3] = u8(unix_ms >> 16)
-	u[4] = u8(unix_ms >> 8)
-	u[5] = u8(unix_ms)
+	v := u128(unix_ms) << 80
 	for i in 0 ..< len(rand_bytes) {
-		u[6 + i] = rand_bytes[i]
+		v |= u128(rand_bytes[i]) << uint(72 - 8 * i)
 	}
-	return u, .None
+	return transmute(Ulid)u128be(v), .None
 }
 
 // from_bytes reinterprets 16 raw bytes as a ULID.
@@ -73,12 +72,7 @@ to_bytes :: proc(u: Ulid) -> [16]u8 {
 // timestamp_ms returns the 48-bit big-endian Unix millisecond timestamp.
 @(require_results)
 timestamp_ms :: proc(u: Ulid) -> u64 {
-	return u64(u[0]) << 40 |
-		u64(u[1]) << 32 |
-		u64(u[2]) << 24 |
-		u64(u[3]) << 16 |
-		u64(u[4]) << 8 |
-		u64(u[5])
+	return u64(u128(transmute(u128be)u) >> 80)
 }
 
 // entropy returns the 80-bit big-endian randomness as 10 bytes.
@@ -105,32 +99,27 @@ is_max :: proc(u: Ulid) -> bool {
 
 // compare orders two ULIDs lexicographically by their big-endian bytes.
 @(require_results)
-compare :: proc(a, b: Ulid) -> int {
-	for i in 0 ..< len(Ulid) {
-		if a[i] < b[i] {
-			return -1
-		}
-		if a[i] > b[i] {
-			return 1
-		}
+compare :: #force_inline proc(a, b: Ulid) -> int {
+	av := u128(transmute(u128be)a)
+	bv := u128(transmute(u128be)b)
+	if av < bv {
+		return -1
+	}
+	if av > bv {
+		return 1
 	}
 	return 0
 }
 
-@(private, require_results)
-entropy_is_max :: proc(u: Ulid) -> bool {
-	for i in 6 ..< len(Ulid) {
-		if u[i] != 0xff {
-			return false
-		}
-	}
-	return true
-}
-
 // gen_next returns the next monotonic ULID for unix_ms.
 @(require_results)
-gen_next :: proc(g: ^Generator, unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Error) {
-	if !g.has_last || unix_ms > timestamp_ms(g.last) {
+gen_next :: #force_inline proc(g: ^Generator, unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Error) {
+	// Bounds: g points to a live Generator; last is 16 bytes at offset 0.
+	// Unaligned loads/stores need no alignment and access only g.last.
+	gp := uintptr(g)
+	lo_raw := intrinsics.unaligned_load((^u64)(gp))
+	blo := intrinsics.byte_swap(lo_raw)
+	if !g.has_last || unix_ms > (blo >> 16) {
 		next, err := from_parts(unix_ms, rand_bytes)
 		if err != .None {
 			return Ulid{}, err
@@ -139,17 +128,32 @@ gen_next :: proc(g: ^Generator, unix_ms: u64, rand_bytes: [10]u8) -> (Ulid, Erro
 		g.has_last = true
 		return next, .None
 	}
-	if entropy_is_max(g.last) {
-		return Ulid{}, .Overflow
+	// Fast path: increment the last entropy byte in the raw little-endian word.
+	hi_raw := intrinsics.unaligned_load((^u64)(gp + 8))
+	if hi_raw >> 56 != 0xff {
+		new_hi := hi_raw + (u64(1) << 56)
+		intrinsics.unaligned_store((^u64)(gp + 8), new_hi)
+		next: Ulid
+		nbase := uintptr(&next[0])
+		intrinsics.unaligned_store((^u64)(nbase), lo_raw)
+		intrinsics.unaligned_store((^u64)(nbase + 8), new_hi)
+		return next, .None
 	}
-	next := g.last
-	for i := len(next) - 1; i >= 6; i -= 1 {
-		if next[i] != 0xff {
-			next[i] += 1
-			break
+	bhi := intrinsics.byte_swap(hi_raw)
+	next_bhi := bhi + 1
+	next_blo := blo
+	if next_bhi == 0 {
+		// Carry out of the low 64 entropy bits; max entropy overflows.
+		if blo & 0xffff == 0xffff {
+			return Ulid{}, .Overflow
 		}
-		next[i] = 0
+		next_blo = blo + 1
+		intrinsics.unaligned_store((^u64)(gp), intrinsics.byte_swap(next_blo))
 	}
-	g.last = next
-	return next, .None
-}
+	new_hi := intrinsics.byte_swap(next_bhi)
+	intrinsics.unaligned_store((^u64)(gp + 8), new_hi)
+	next: Ulid
+	nbase := uintptr(&next[0])
+	intrinsics.unaligned_store((^u64)(nbase), intrinsics.byte_swap(next_blo))
+	intrinsics.unaligned_store((^u64)(nbase + 8), new_hi)
+	return next, .None}

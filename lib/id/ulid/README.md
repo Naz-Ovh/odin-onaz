@@ -39,6 +39,12 @@ Encoding uses the Crockford Base32 `ALPHABET`, so `NIL` encodes as
 (`.Invalid_Length`), unknown characters (`.Invalid_Character`), and a
 first value above `7` (`.Overflow`).
 
+On hardware-SIMD targets (`simd.HAS_HARDWARE_SIMD`), encoding and parsing
+use portable `core:simd` nibble-table and bit-pack fast paths; a scalar LUT
+fallback remains for other targets. `compare`, `timestamp_ms`, `from_parts`,
+and `gen_next` use `u128be` register arithmetic, with a single-byte
+increment fast path in `gen_next`.
+
 - `parse` accepts uppercase, lowercase, and `I`/`i`/`L`/`l` as `1`,
   `O`/`o` as `0`.
 - `parse_strict` accepts only exact uppercase `ALPHABET` characters.
@@ -52,10 +58,14 @@ in big-endian order. If all entropy bytes are `0xff`, it returns
 `.Overflow` without mutating `g.last`. `new` and `gen_new` in `os.odin`
 supply the CSPRNG bytes and current Unix milliseconds.
 
+For high-throughput callers, `Rng_Pool` buffers 4096 CSPRNG bytes and
+refills on demand. Its zero value is valid. `pool_new(&pool)` and
+`pool_gen_new(&pool, &g)` amortize system entropy calls without allocating.
+
 ## Tests
 
 Tests live in `ulid_test.odin` (`#+build !freestanding`, `#+build !js`)
 and cover layout, spec vectors, strict and tolerant Crockford parsing,
 monotonic carry and overflow, clock rollback, lexicographic ordering, OS
-helpers, and a `mem.Tracking_Allocator` zero-allocation proof for all hot
-paths.
+helpers, exhaustive SIMD-vs-scalar byte/character equivalence, `Rng_Pool`,
+and a `mem.Tracking_Allocator` zero-allocation proof for all hot paths.
