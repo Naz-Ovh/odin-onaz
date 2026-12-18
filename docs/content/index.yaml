@@ -33,11 +33,70 @@ sections:
           - ui-data
           - ui-overlays
           - ui-a11y
-      - net
-      - db
-      - encoding
-      - crypto
-      - pack
+      - key: gfx
+        children:
+          - gfx-app
+          - gfx-canvas
+          - gfx-image
+          - gfx-text
+          - gfx-platform
+      - key: web
+        children:
+          - web-ono
+          - web-valo
+          - web-ratelimit
+      - key: net
+        children:
+          - net-loop
+          - net-http
+          - net-ws-sse
+          - net-rpc-mcp-smtp
+          - net-ssh-sftp
+      - key: db
+        children:
+          - db-shared
+          - db-sqlite-turso
+          - db-postgres
+          - db-mysql
+          - db-redis
+      - key: encoding
+        children:
+          - enc-njson
+          - enc-toml-yaml
+          - enc-dotenv
+          - enc-binary
+          - enc-zstd
+      - key: crypto
+        children:
+          - crypto-tls
+          - crypto-auth
+          - crypto-vault
+          - crypto-hd
+      - key: chain
+        children:
+          - chain-evm
+          - chain-solana
+          - chain-sui
+          - chain-hedera
+          - chain-wallet
+      - key: sdk
+        children:
+          - sdk-ai
+          - sdk-cloud-dev
+          - sdk-messaging
+      - key: cli-text
+        children:
+          - cli-clio
+          - cli-term
+          - text-markdown
+          - text-glob
+          - text-unicode
+      - key: pack
+        children:
+          - pack-app
+          - util-cron-task
+          - util-bt-dl
+          - util-misc
   - id: reference
     folder: reference
     title: Reference
@@ -47,9 +106,12 @@ sections:
 package_groups:
   - ui
   - app_gfx_platform
+  - web_validation
   - net
   - db
-  - crypto
   - encoding_compress
+  - crypto
   - chain
+  - sdks
+  - cli_text
   - utilities
