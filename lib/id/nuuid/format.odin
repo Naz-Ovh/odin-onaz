@@ -104,17 +104,58 @@ format_canonical_table :: proc(u: Uuid, dst: []u8, pairs: ^[256][2]u8) -> (strin
 	if len(dst) < CANONICAL_LEN {
 		return "", .Buffer_Too_Small
 	}
-	pos := 0
-	for i in 0 ..< len(Uuid) {
-		if i == 4 || i == 6 || i == 8 || i == 10 {
-			dst[pos] = '-'
-			pos += 1
-		}
-		p := pairs[u[i]]
-		dst[pos] = p[0]
-		dst[pos + 1] = p[1]
-		pos += 2
-	}
+	p0 := pairs[u[0]]
+	dst[0] = p0[0]
+	dst[1] = p0[1]
+	p1 := pairs[u[1]]
+	dst[2] = p1[0]
+	dst[3] = p1[1]
+	p2 := pairs[u[2]]
+	dst[4] = p2[0]
+	dst[5] = p2[1]
+	p3 := pairs[u[3]]
+	dst[6] = p3[0]
+	dst[7] = p3[1]
+	dst[8] = '-'
+	p4 := pairs[u[4]]
+	dst[9] = p4[0]
+	dst[10] = p4[1]
+	p5 := pairs[u[5]]
+	dst[11] = p5[0]
+	dst[12] = p5[1]
+	dst[13] = '-'
+	p6 := pairs[u[6]]
+	dst[14] = p6[0]
+	dst[15] = p6[1]
+	p7 := pairs[u[7]]
+	dst[16] = p7[0]
+	dst[17] = p7[1]
+	dst[18] = '-'
+	p8 := pairs[u[8]]
+	dst[19] = p8[0]
+	dst[20] = p8[1]
+	p9 := pairs[u[9]]
+	dst[21] = p9[0]
+	dst[22] = p9[1]
+	dst[23] = '-'
+	p10 := pairs[u[10]]
+	dst[24] = p10[0]
+	dst[25] = p10[1]
+	p11 := pairs[u[11]]
+	dst[26] = p11[0]
+	dst[27] = p11[1]
+	p12 := pairs[u[12]]
+	dst[28] = p12[0]
+	dst[29] = p12[1]
+	p13 := pairs[u[13]]
+	dst[30] = p13[0]
+	dst[31] = p13[1]
+	p14 := pairs[u[14]]
+	dst[32] = p14[0]
+	dst[33] = p14[1]
+	p15 := pairs[u[15]]
+	dst[34] = p15[0]
+	dst[35] = p15[1]
 	return string(dst[:CANONICAL_LEN]), .None
 }
 
@@ -213,25 +254,85 @@ has_prefix_ignore_case :: proc(s, prefix: string) -> bool {
 
 @(private, require_results)
 parse_canonical_body :: proc(s: string) -> (Uuid, Error) {
+	if s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
+		return Uuid{}, .Invalid_Syntax
+	}
 	out: Uuid
-	src := 0
-	for i in 0 ..< len(Uuid) {
-		if i == 4 || i == 6 || i == 8 || i == 10 {
-			if s[src] != '-' {
+	bad: u8 = 0
+	h0 := HEX_NIBBLE[s[0]]
+	l0 := HEX_NIBBLE[s[1]]
+	bad |= h0 | l0
+	out[0] = (h0 << 4) | l0
+	h1 := HEX_NIBBLE[s[2]]
+	l1 := HEX_NIBBLE[s[3]]
+	bad |= h1 | l1
+	out[1] = (h1 << 4) | l1
+	h2 := HEX_NIBBLE[s[4]]
+	l2 := HEX_NIBBLE[s[5]]
+	bad |= h2 | l2
+	out[2] = (h2 << 4) | l2
+	h3 := HEX_NIBBLE[s[6]]
+	l3 := HEX_NIBBLE[s[7]]
+	bad |= h3 | l3
+	out[3] = (h3 << 4) | l3
+	h4 := HEX_NIBBLE[s[9]]
+	l4 := HEX_NIBBLE[s[10]]
+	bad |= h4 | l4
+	out[4] = (h4 << 4) | l4
+	h5 := HEX_NIBBLE[s[11]]
+	l5 := HEX_NIBBLE[s[12]]
+	bad |= h5 | l5
+	out[5] = (h5 << 4) | l5
+	h6 := HEX_NIBBLE[s[14]]
+	l6 := HEX_NIBBLE[s[15]]
+	bad |= h6 | l6
+	out[6] = (h6 << 4) | l6
+	h7 := HEX_NIBBLE[s[16]]
+	l7 := HEX_NIBBLE[s[17]]
+	bad |= h7 | l7
+	out[7] = (h7 << 4) | l7
+	h8 := HEX_NIBBLE[s[19]]
+	l8 := HEX_NIBBLE[s[20]]
+	bad |= h8 | l8
+	out[8] = (h8 << 4) | l8
+	h9 := HEX_NIBBLE[s[21]]
+	l9 := HEX_NIBBLE[s[22]]
+	bad |= h9 | l9
+	out[9] = (h9 << 4) | l9
+	h10 := HEX_NIBBLE[s[24]]
+	l10 := HEX_NIBBLE[s[25]]
+	bad |= h10 | l10
+	out[10] = (h10 << 4) | l10
+	h11 := HEX_NIBBLE[s[26]]
+	l11 := HEX_NIBBLE[s[27]]
+	bad |= h11 | l11
+	out[11] = (h11 << 4) | l11
+	h12 := HEX_NIBBLE[s[28]]
+	l12 := HEX_NIBBLE[s[29]]
+	bad |= h12 | l12
+	out[12] = (h12 << 4) | l12
+	h13 := HEX_NIBBLE[s[30]]
+	l13 := HEX_NIBBLE[s[31]]
+	bad |= h13 | l13
+	out[13] = (h13 << 4) | l13
+	h14 := HEX_NIBBLE[s[32]]
+	l14 := HEX_NIBBLE[s[33]]
+	bad |= h14 | l14
+	out[14] = (h14 << 4) | l14
+	h15 := HEX_NIBBLE[s[34]]
+	l15 := HEX_NIBBLE[s[35]]
+	bad |= h15 | l15
+	out[15] = (h15 << 4) | l15
+	if (bad & 0xf0) != 0 {
+		for i in 0 ..< CANONICAL_LEN {
+			if i == 8 || i == 13 || i == 18 || i == 23 {
+				continue
+			}
+			if s[i] == '-' {
 				return Uuid{}, .Invalid_Syntax
 			}
-			src += 1
 		}
-		hi := HEX_NIBBLE[s[src]]
-		lo := HEX_NIBBLE[s[src + 1]]
-		if hi == 0xff || lo == 0xff {
-			if s[src] == '-' || s[src + 1] == '-' {
-				return Uuid{}, .Invalid_Syntax
-			}
-			return Uuid{}, .Invalid_Hex
-		}
-		out[i] = (hi << 4) | lo
-		src += 2
+		return Uuid{}, .Invalid_Hex
 	}
 	return out, .None
 }
@@ -248,16 +349,20 @@ parse_canonical :: proc(s: string) -> (Uuid, Error) {
 @(private, require_results)
 parse_compact_body :: proc(s: string) -> (Uuid, Error) {
 	out: Uuid
+	bad: u8 = 0
 	for i in 0 ..< len(Uuid) {
 		hi := HEX_NIBBLE[s[i * 2]]
 		lo := HEX_NIBBLE[s[i * 2 + 1]]
-		if hi == 0xff || lo == 0xff {
-			if s[i * 2] == '-' || s[i * 2 + 1] == '-' {
+		bad |= hi | lo
+		out[i] = (hi << 4) | lo
+	}
+	if (bad & 0xf0) != 0 {
+		for i in 0 ..< COMPACT_LEN {
+			if s[i] == '-' {
 				return Uuid{}, .Invalid_Syntax
 			}
-			return Uuid{}, .Invalid_Hex
 		}
-		out[i] = (hi << 4) | lo
+		return Uuid{}, .Invalid_Hex
 	}
 	return out, .None
 }
