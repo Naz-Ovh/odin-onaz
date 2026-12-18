@@ -4,6 +4,11 @@ Pure-Odin, WASM-safe RFC 9562 / 4122 UUID package. Core construction,
 inspection, parsing and formatting run on the stack with zero heap allocations;
 only `to_string` allocates through the caller-supplied allocator.
 
+Formatting and parsing use portable `core:simd` fast paths (branchless hex
+conversion, hyphen shuffles, and vector validation) on hardware-SIMD targets,
+with table/scalar fallbacks for WASM and non-SIMD builds. `compare`,
+`timestamp_ms` and v7 composition use `u128be`/`u64be` register ops.
+
 ## Usage
 
 ```odin
@@ -44,7 +49,9 @@ parsed, perr := nuuid.parse(text)
 - **OS helpers (`os.odin`):** `new_v4`, `new_v7` and `v7_gen_new` use
   `core:crypto.rand_bytes` and `core:time.now()`; this file is excluded from
   `js` and `freestanding` builds. `core:time.now()` and CSPRNG access live
-  only there, keeping the rest of the package WASM-safe.
+  only there, keeping the rest of the package WASM-safe. `Rng_Pool` (zero-init
+  valid) buffers 4 KiB of CSPRNG bytes for amortized bulk generation through
+  `pool_new_v4`, `pool_new_v7` and `pool_v7_gen_new` with no heap allocation.
 
 ## Tests
 

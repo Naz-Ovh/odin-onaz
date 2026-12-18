@@ -1,7 +1,6 @@
 #+build !freestanding
 #+build !js
 package nuuid
-
 import "core:mem"
 import "core:testing"
 
@@ -44,7 +43,6 @@ test_v5_rfc_vectors :: proc(t: ^testing.T) {
 	testing.expect(t, version(got) == 5 && variant(got) == .RFC4122)
 	expect_uuid(t, v5(NS_DNS, transmute([]u8)string("www.widgets.com")), widgets_want)
 	expect_uuid(t, v5(NS_DNS, nil), empty_want)
-
 	ns_cases := []struct {
 		ns:   Uuid,
 		text: string,
@@ -76,7 +74,6 @@ test_v4_v8_and_v7_layout :: proc(t: ^testing.T) {
 	u8o := v8(ones)
 	testing.expect(t, version(u8z) == 8 && variant(u8z) == .RFC4122 && u8z[6] == 0x80 && u8z[8] == 0x80)
 	testing.expect(t, u8o[6] == 0x8f && u8o[8] == 0xbf)
-
 	ms := u64(0x123456789abc)
 	entropy := [10]u8{0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde}
 	u, err := v7_from_bytes(ms, entropy)
@@ -86,7 +83,6 @@ test_v4_v8_and_v7_layout :: proc(t: ^testing.T) {
 	testing.expect(t, u[9] == 0x12 && u[15] == 0xde)
 	got_ms, ok := timestamp_ms(u)
 	testing.expect(t, ok && got_ms == ms)
-
 	max_ms := (u64(1) << 48) - 1
 	u_max, e_max := v7_from_bytes(max_ms, entropy)
 	got_max, ok_max := timestamp_ms(u_max)
@@ -118,7 +114,6 @@ test_v7_generator_monotonicity :: proc(t: ^testing.T) {
 	testing.expect_value(t, ms1, u64(1000))
 	testing.expect_value(t, u16(u1[6] & 0x0f) << 8 | u16(u1[7]), u16(0xbce))
 	testing.expect(t, compare(u0, u1) < 0)
-
 	u2, e2 := v7_gen_next(&g, 500, r)
 	testing.expect_value(t, e2, Error.None)
 	ms2, _ := timestamp_ms(u2)
@@ -129,7 +124,6 @@ test_v7_generator_monotonicity :: proc(t: ^testing.T) {
 	ms3, _ := timestamp_ms(u3)
 	testing.expect_value(t, ms3, u64(2000))
 	testing.expect(t, compare(u2, u3) < 0)
-
 	g2: V7_Generator
 	z := [10]u8{}
 	za, za_err := v7_gen_next(&g2, 100, z)
@@ -139,7 +133,6 @@ test_v7_generator_monotonicity :: proc(t: ^testing.T) {
 	testing.expect_value(t, zb_err, Error.None)
 	testing.expect_value(t, u16(zb[6] & 0x0f) << 8 | u16(zb[7]), u16(1))
 	testing.expect(t, compare(za, zb) < 0)
-
 	roll: V7_Generator
 	top := [10]u8{0xff, 0xfe, 0, 0, 0, 0, 0, 0, 0, 0}
 	r0, re0 := v7_gen_next(&roll, 100, top)
@@ -152,7 +145,6 @@ test_v7_generator_monotonicity :: proc(t: ^testing.T) {
 	r2ms, _ := timestamp_ms(r2)
 	testing.expect_value(t, r2ms, u64(101))
 	testing.expect(t, compare(r1, r2) < 0)
-
 	limit: V7_Generator
 	max_ms := (u64(1) << 48) - 1
 	_, le_a := v7_gen_next(&limit, max_ms, top)
@@ -167,7 +159,6 @@ test_v7_generator_monotonicity :: proc(t: ^testing.T) {
 	_, fe := v7_gen_next(&fresh, max_ms + 1, z)
 	testing.expect_value(t, fe, Error.Clock_Overflow)
 	testing.expect(t, !fresh.has_last)
-
 	long: V7_Generator
 	prev: Uuid
 	for i in 0 ..< 5000 {
@@ -234,7 +225,6 @@ test_format_forms_and_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, er == .None && urn == "urn:uuid:2ed6657d-e927-568b-95e1-2665a8aea6a2")
 	braced, eb := format_braced_into(u, buf[:])
 	testing.expect(t, eb == .None && braced == "{2ed6657d-e927-568b-95e1-2665a8aea6a2}")
-
 	small: [8]u8
 	_, e1 := format_into(u, small[:])
 	_, e2 := format_upper_into(u, small[:])
@@ -243,7 +233,6 @@ test_format_forms_and_bounds :: proc(t: ^testing.T) {
 	_, e5 := format_braced_into(u, small[:])
 	testing.expect(t, e1 == .Buffer_Too_Small && e2 == .Buffer_Too_Small &&
 		e3 == .Buffer_Too_Small && e4 == .Buffer_Too_Small && e5 == .Buffer_Too_Small)
-
 	exact_c: [CANONICAL_LEN]u8
 	exact_k: [COMPACT_LEN]u8
 	exact_u: [URN_LEN]u8
@@ -255,7 +244,6 @@ test_format_forms_and_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, f1 == .None && f2 == .None && f3 == .None && f4 == .None)
 	testing.expect(t, len(fc) == CANONICAL_LEN && len(fk) == COMPACT_LEN &&
 		len(fu) == URN_LEN && len(fb) == BRACED_LEN)
-
 	nil_str, en := format_into(NIL, buf[:])
 	testing.expect_value(t, en, Error.None)
 	testing.expect_value(t, nil_str, "00000000-0000-0000-0000-000000000000")
@@ -398,7 +386,6 @@ test_zero_allocation :: proc(t: ^testing.T) {
 	defer mem.tracking_allocator_destroy(&track)
 	old := context.allocator
 	context.allocator = mem.tracking_allocator(&track)
-
 	entropy := [16]u8{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
 	r10 := [10]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
 	u4 := v4_from_bytes(entropy)
@@ -436,7 +423,6 @@ test_zero_allocation :: proc(t: ^testing.T) {
 	cmp := compare(u4, u_v8)
 	nil_ok := is_nil(NIL) && is_max(MAX)
 	context.allocator = old
-
 	errs_ok := e7 == .None && gen_err == .None && ec == .None && eu == .None &&
 		ek == .None && er == .None && eb == .None && e1 == .None && e2 == .None &&
 		e3 == .None && e4 == .None && e5 == .None
@@ -450,9 +436,19 @@ test_zero_allocation :: proc(t: ^testing.T) {
 	testing.expect_value(t, cmp, -1)
 	testing.expect(t, nil_ok)
 	testing.expect(t, gen_sum != 0)
+	pool: Rng_Pool
+	pool_sum: u64
+	pool_ok := true
+	for _ in 0 ..< 512 {
+		q4 := pool_new_v4(&pool)
+		q7, qe7 := pool_new_v7(&pool)
+		qg, qge := pool_v7_gen_new(&pool, &g)
+		pool_sum += u64(q4[0]) + u64(q7[0]) + u64(qg[0])
+		pool_ok = pool_ok && qe7 == .None && qge == .None
+	}
+	testing.expect(t, pool_ok && pool_sum != 0)
 	testing.expect(t, len(track.allocation_map) == 0 && len(track.bad_free_array) == 0 &&
 		track.total_allocation_count == 0)
-
 	context.allocator = mem.tracking_allocator(&track)
 	owned, oe := to_string(u5)
 	context.allocator = old
@@ -487,5 +483,68 @@ test_os_helpers :: proc(t: ^testing.T) {
 			testing.expect(t, compare(prev, cur) < 0)
 		}
 		prev = cur
+	}
+	pool: Rng_Pool
+	for _ in 0 ..< 600 {
+		u := pool_new_v4(&pool)
+		testing.expect(t, version(u) == 4 && variant(u) == .RFC4122)
+	}
+	for _ in 0 ..< 128 {
+		u, perr := pool_new_v7(&pool)
+		testing.expect(t, perr == .None && version(u) == 7 && variant(u) == .RFC4122)
+	}
+	gp: V7_Generator
+	prevp: Uuid
+	for i in 0 ..< 256 {
+		cur, gerr := pool_v7_gen_new(&pool, &gp)
+		testing.expect(t, gerr == .None && version(cur) == 7 && variant(cur) == .RFC4122)
+		if i > 0 {
+			testing.expect(t, compare(prevp, cur) < 0)
+		}
+		prevp = cur
+	}
+}
+
+@(private)
+check_parse_mutations :: proc(t: ^testing.T, valid: string, scalar: proc(s: string) -> (Uuid, Error)) {
+	buf: [CANONICAL_LEN]u8
+	for i in 0 ..< len(valid) {
+		for v in 0 ..< 256 {
+			copy(buf[:len(valid)], transmute([]u8)valid)
+			buf[i] = u8(v)
+			s := string(buf[:len(valid)])
+			a, ae := parse(s)
+			b, be := scalar(s)
+			testing.expect(t, ae == be && a == b)
+		}
+	}
+}
+
+@(test)
+test_simd_scalar_equivalence :: proc(t: ^testing.T) {
+	check_parse_mutations(t, "2ed6657d-e927-568b-95e1-2665a8aea6a2", parse_canonical_scalar)
+	check_parse_mutations(t, "2ed6657de927568b95e12665a8aea6a2", parse_compact_scalar)
+	for value in 0 ..< 256 {
+		for pos in 0 ..< 16 {
+			u: Uuid
+			for k in 0 ..< 16 {
+				u[k] = u8((value * 17 + k * 37 + pos * 11) & 0xff)
+			}
+			u[pos] = u8(value)
+			cl, cs, cu, ct: [CANONICAL_LEN]u8
+			kl, ks: [COMPACT_LEN]u8
+			a, ae := format_into(u, cl[:])
+			b, be := format_canonical_table(u, cs[:], &HEX_PAIRS_LOWER)
+			c, ce := format_upper_into(u, cu[:])
+			d, de := format_canonical_table(u, ct[:], &HEX_PAIRS_UPPER)
+			e, ee := format_compact_into(u, kl[:])
+			f, fe := format_compact_scalar(u, ks[:])
+			testing.expect(t, ae == be && a == b && ce == de && c == d && ee == fe && e == f)
+			p1, pe1 := parse_canonical(a)
+			p2, pe2 := parse_canonical_scalar(a)
+			p3, pe3 := parse(e)
+			p4, pe4 := parse_compact_scalar(e)
+			testing.expect(t, pe1 == pe2 && p1 == p2 && p1 == u && pe3 == pe4 && p3 == p4 && p3 == u)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 // Pure-Odin RFC 9562 UUID core: v4, v5, monotonic v7, v8, and inspectors.
 package nuuid
 
+import "base:intrinsics"
 import "core:crypto/hash"
 
 // Uuid is a 16-byte RFC 9562 UUID. The zero value is Nil.
@@ -116,25 +117,19 @@ timestamp_ms :: proc(u: Uuid) -> (u64, bool) {
 	if version(u) != 7 {
 		return 0, false
 	}
-	ms := u64(u[0]) << 40 |
-		u64(u[1]) << 32 |
-		u64(u[2]) << 24 |
-		u64(u[3]) << 16 |
-		u64(u[4]) << 8 |
-		u64(u[5])
-	return ms, true
+	return u64(transmute(u128be)u >> 80), true
 }
 
 // compare orders two UUIDs lexicographically by their big-endian bytes.
 @(require_results)
 compare :: proc(a, b: Uuid) -> int {
-	for i in 0 ..< len(Uuid) {
-		if a[i] < b[i] {
-			return -1
-		}
-		if a[i] > b[i] {
-			return 1
-		}
+	ai := transmute(u128be)a
+	bi := transmute(u128be)b
+	if ai < bi {
+		return -1
+	}
+	if ai > bi {
+		return 1
 	}
 	return 0
 }
@@ -168,20 +163,13 @@ v5 :: proc(ns: Uuid, name: []u8) -> Uuid {
 
 @(private, require_results)
 compose_v7 :: proc(unix_ms: u64, seq: u16, rand_bytes: [10]u8) -> Uuid {
-	u: Uuid
-	u[0] = u8(unix_ms >> 40)
-	u[1] = u8(unix_ms >> 32)
-	u[2] = u8(unix_ms >> 24)
-	u[3] = u8(unix_ms >> 16)
-	u[4] = u8(unix_ms >> 8)
-	u[5] = u8(unix_ms)
-	u[6] = 0x70 | u8((seq >> 8) & 0x0f)
-	u[7] = u8(seq & 0xff)
-	u[8] = 0x80 | (rand_bytes[2] & 0x3f)
-	for i in 0 ..< 7 {
-		u[9 + i] = rand_bytes[3 + i]
-	}
-	return u
+	// Load rand_bytes[2:10] as big-endian from a local copy; the 8-byte
+	// unaligned window fits its 10 bytes and is used immediately.
+	rb := rand_bytes
+	tail_raw := u64(intrinsics.unaligned_load((^u64be)(&rb[2])))
+	tail := (tail_raw & 0x3fff_ffff_ffff_ffff) | 0x8000_0000_0000_0000
+	head := (unix_ms << 16) | u64(0x7000 | (seq & 0x0fff))
+	return transmute(Uuid)u128be((u128(head) << 64) | u128(tail))
 }
 
 // v7_from_bytes builds a v7 UUID from Unix milliseconds and ten entropy bytes.
