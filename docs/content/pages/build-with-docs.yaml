@@ -11,16 +11,21 @@ see:
 blocks:
   - h2: "Learn by shipping a small tool"
   - p: >-
-      Each recipe on these pages is a complete `main.odin` you can copy into an
-      empty directory and run with `-collection:onaz=<path>/lib`. There is no
-      scaffold and no framework: an application imports only the packages it
-      needs and keeps ownership of its event loop, memory and presentation.
+      Each recipe teaches its program as a numbered step-by-step walkthrough:
+      every step has a short explanation of what it does and why, plus only the
+      focused code slice for that concern. When you are ready to run it, expand
+      the collapsible **Complete runnable main.odin** section at the bottom of
+      the page, copy the full self-contained file into an empty directory, and
+      run it with `-collection:onaz=<path>/lib`. There is no scaffold and no
+      framework: an application imports only the packages it needs and keeps
+      ownership of its event loop, memory and presentation.
   - code:
       lang: sh
       title: "Run any recipe from its own directory"
       code: |
         mkdir recipe && cd recipe
-        # save main.odin from the page, then:
+        # expand "Complete runnable main.odin (click to expand)" at the bottom
+        # of a recipe, save it as main.odin, then:
         odin run . -collection:onaz=/path/to/odin-onaz/lib
   - p: >-
       Every package import path, struct field and Onaz procedure call in the
@@ -28,6 +33,7 @@ blocks:
       with Odin `dev-2026-12+`. Application hooks such as presenting a surface
       or applying saved state stand in for your own host code.
   - bullets:
+      - "Each recipe walks one concern at a time and finishes with the collapsible complete `main.odin`."
       - "Each recipe is self-contained and prints or serves a real result."
       - "Buffers, allocator lifetimes and cleanup are visible in the code."
       - "The same rules on the contract page apply to Onaz packages and to the examples."

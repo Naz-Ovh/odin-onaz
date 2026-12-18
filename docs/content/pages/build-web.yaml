@@ -5,154 +5,214 @@ brief: "A complete onaz:ono HTTP server with zero-alloc valo validation, 422 JSO
 see:
   - build-with-docs
   - net
+  - encoding
   - contract
 blocks:
   - h2: "A small API with validation built into the hot path"
   - p: >-
-      This recipe parses a JSON user payload straight into a validated struct
-      with `onaz:valo.parse_json_into`, returns structured 422 errors in
-      collect-all and `.Fail_Fast` modes, extracts a typed `:id` route
-      parameter, rate-limits clients with `onaz:ratelimit` through ono's
-      middleware wrapper, and shuts the server down cleanly.
-  - code:
-      lang: odin
-      title: "main.odin"
-      code: |
-        package main
+      This recipe builds an HTTP server that parses a JSON user payload straight
+      into a validated struct with `onaz:valo.parse_json_into`, returns
+      structured 422 errors in collect-all and `.Fail_Fast` modes, extracts a
+      typed `:id` route parameter, rate-limits clients with `onaz:ratelimit`
+      through ono's middleware wrapper, and shuts the server down cleanly. Each
+      step below shows only the code for that concern, and the complete
+      `main.odin` is collapsed at the bottom when you want to copy and run it.
+      After finishing you will know how ono handlers, validation, middleware and
+      the worker lifecycle fit together; see the `net` guide for the deeper
+      server contract.
+  - h2: "Step-by-step walkthrough"
+  - steps:
+      - title: "1. Define the App State, Payload & Error Shapes"
+        blocks:
+          - p: >-
+              Ono handlers receive `^ono.Ctx(State)`, so the application state is
+              generic per app. Here `State` holds the keyed limiter and the short
+              mutex that guards it. `User` carries `json:"..."` tags that guide
+              `valo` validation; `Found_User` and `Error_Body` define the
+              successful and 422 response shapes. `Error_Body` uses the same
+              array-of-issues layout for both validation modes, with
+              `overflowed` reporting when the fixed issue buffer filled up.
+          - code:
+              lang: odin
+              title: "State and request/response types"
+              code: |
+                package main
 
-        import "core:fmt"
-        import "core:sync"
-        import "onaz:ono"
-        import "onaz:ratelimit"
-        import "onaz:valo"
+                import "core:fmt"
+                import "core:sync"
+                import "onaz:ono"
+                import "onaz:ratelimit"
+                import "onaz:valo"
 
-        State :: struct {
-          limiter_lock: sync.Mutex,
-          limiter:      ratelimit.Keyed_Limiter,
-        }
+                State :: struct {
+                  limiter_lock: sync.Mutex,
+                  limiter:      ratelimit.Keyed_Limiter,
+                }
 
-        User :: struct {
-          name:  string `json:"name"`,
-          email: string `json:"email"`,
-          age:   i32    `json:"age"`,
-        }
+                User :: struct {
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                  age:   i32    `json:"age"`,
+                }
 
-        Found_User :: struct {
-          id: i64  `json:"id"`,
-          ok: bool `json:"ok"`,
-        }
+                Found_User :: struct {
+                  id: i64  `json:"id"`,
+                  ok: bool `json:"ok"`,
+                }
 
-        Issue_Out :: struct {
-          path:    string    `json:"path"`,
-          code:    valo.Code `json:"code"`,
-          message: string    `json:"message"`,
-        }
+                Issue_Out :: struct {
+                  path:    string    `json:"path"`,
+                  code:    valo.Code `json:"code"`,
+                  message: string    `json:"message"`,
+                }
 
-        Error_Body :: struct {
-          ok:         bool        `json:"ok"`,
-          errors:     []Issue_Out `json:"errors"`,
-          overflowed: bool        `json:"overflowed"`,
-        }
+                Error_Body :: struct {
+                  ok:         bool        `json:"ok"`,
+                  errors:     []Issue_Out `json:"errors"`,
+                  overflowed: bool        `json:"overflowed"`,
+                }
+      - title: "2. Validate JSON Straight Into a Struct with valo"
+        blocks:
+          - p: >-
+              `valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], opts)`
+              parses the borrowed request bytes in one pass over njson's
+              `Cursor` and writes straight into `User`. The `fields` table uses
+              compile-time-generic `valo.field` bindings with stack step specs,
+              so there is no reflection, no DOM and no heap allocation. `.Trim`
+              transforms the `name` string, `.Email` validates the address and
+              `valo.range(0, 120)` checks the age. The caller owns the fixed
+              `issues` and `scratch` buffers; paths and trimmed values borrow
+              them or the request body for this handler call.
+          - code:
+              lang: odin
+              title: "Validation handler plus collect-all and Fail_Fast modes"
+              code: |
+                create_user_with :: proc(c: ^ono.Ctx(State), opts: valo.Options) -> ono.Res {
+                  user: User
+                  fields := [3]valo.Field{
+                    valo.field("name", &user.name, .Required, .Trim, valo.min(3), valo.max(64)),
+                    valo.field("email", &user.email, .Required, .Email),
+                    valo.field("age", &user.age, .Required, valo.range(0, 120)),
+                  }
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+                  report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], opts)
+                  if !report.ok {
+                    out: [8]Issue_Out
+                    n := min(len(report.issues), len(out))
+                    for issue, i in report.issues[:n] {
+                      out[i] = Issue_Out{
+                        path = issue.path,
+                        code = issue.code,
+                        message = issue.message,
+                      }
+                    }
+                    return ono.json(c, 422, Error_Body{ok = false, errors = out[:n], overflowed = report.overflowed})
+                  }
+                  return ono.json(c, 201, user)
+                }
 
-        client_key :: proc(c: ^ono.Ctx(State)) -> string {
-          key := ono.req_header(c, "X-Client")
-          if len(key) == 0 {
-            return "anonymous"
-          }
-          return key
-        }
+                create_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  return create_user_with(c, valo.Options{})
+                }
 
-        rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
-          sync.mutex_lock(&c.app.limiter_lock)
-          defer sync.mutex_unlock(&c.app.limiter_lock)
-          cfg := ono.Rate_Limit_Config(State){
-            limiter = &c.app.limiter,
-            key_fn = client_key,
-          }
-          return ono.ratelimit_middleware(c, cfg)
-        }
+                create_user_fast :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  return create_user_with(c, valo.Options{flags = {.Fail_Fast}})
+                }
+          - bullets:
+              - "No flags collects every issue: good for forms and developer feedback."
+              - "`valo.Options{flags = {.Fail_Fast}}` stops at the first issue, which is cheaper on hostile or hot traffic and returns the same `Error_Body`."
+              - "`issue.code` is a `valo.Code` enum marshaled by name, `issue.path` names the failing field and `issue.message` carries the built-in or custom message."
+      - title: "3. Extract Typed Route Params and Short-Circuit Guards"
+        blocks:
+          - p: >-
+              `ono.param_i64(c, "id")` returns `(i64, ono.Res)`. On failure the
+              second value is a ready-made error response and `or_return` exits
+              the handler immediately; on success `or_return` unwraps the value.
+              `ono.guard(id > 0, 400, "id must be positive")` uses the same
+              pattern for extra checks. `ono.json` marshals through njson into the
+              request arena and sets `Content-Type: application/json`.
+          - code:
+              lang: odin
+              title: "Typed parameter handler"
+              code: |
+                get_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  id := ono.param_i64(c, "id") or_return
+                  ono.guard(id > 0, 400, "id must be positive") or_return
+                  return ono.json(c, 200, Found_User{id = id, ok = true})
+                }
+      - title: "4. Rate Limit Requests with a Reusable Middleware"
+        blocks:
+          - p: >-
+              `rate_mw` builds `ono.Rate_Limit_Config(State)` with the shared
+              limiter and `client_key` (the `X-Client` header, or `"anonymous"`).
+              `ono.ratelimit_middleware` sets `X-RateLimit-Remaining` on every
+              response and returns `429 Too Many Requests` with `Retry-After`
+              when denied. `ratelimit.keyed_init` allocates the bounded keyed
+              table once; every hot call allocates nothing. `Keyed_Limiter` is
+              not internally locked, and this server runs two loops, so the
+              recipe guards it with a short-held `sync.Mutex` (never across
+              I/O). For many loops, shard one limiter per worker instead.
+          - code:
+              lang: odin
+              title: "Client key and middleware"
+              code: |
+                client_key :: proc(c: ^ono.Ctx(State)) -> string {
+                  key := ono.req_header(c, "X-Client")
+                  if len(key) == 0 {
+                    return "anonymous"
+                  }
+                  return key
+                }
 
-        get_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
-          id := ono.param_i64(c, "id") or_return
-          ono.guard(id > 0, 400, "id must be positive") or_return
-          return ono.json(c, 200, Found_User{id = id, ok = true})
-        }
+                rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  sync.mutex_lock(&c.app.limiter_lock)
+                  defer sync.mutex_unlock(&c.app.limiter_lock)
+                  cfg := ono.Rate_Limit_Config(State){
+                    limiter = &c.app.limiter,
+                    key_fn = client_key,
+                  }
+                  return ono.ratelimit_middleware(c, cfg)
+                }
+      - title: "5. Start the Server, Bind Routes & Shut Down Gracefully"
+        blocks:
+          - p: >-
+              `ono.app_init` creates the app and `defer ono.app_destroy` releases
+              it. Initialize the limiter with `ratelimit.rate_per_second(10, 20)`
+              and pair it with `defer ratelimit.keyed_destroy`. `ono.use` registers
+              timing middleware, and `ono.get`/`ono.post` attach handlers plus
+              `rate_mw` to the typed routes. `ono.listen` is the foreground
+              wrapper: it starts every loop, blocks while workers run, then calls
+              `ono.stop`. Defers run in reverse order, so the app and limiter are
+              destroyed after the server stops.
+          - code:
+              lang: odin
+              title: "App setup, routes and listen"
+              code: |
+                main :: proc() {
+                  app := ono.app_init(State, State{})
+                  defer ono.app_destroy(&app)
 
-        create_user_with :: proc(c: ^ono.Ctx(State), opts: valo.Options) -> ono.Res {
-          user: User
-          fields := [3]valo.Field{
-            valo.field("name", &user.name, .Required, .Trim, valo.min(3), valo.max(64)),
-            valo.field("email", &user.email, .Required, .Email),
-            valo.field("age", &user.age, .Required, valo.range(0, 120)),
-          }
-          issues: [8]valo.Issue
-          scratch: [512]u8
-          report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], opts)
-          if !report.ok {
-            out: [8]Issue_Out
-            n := min(len(report.issues), len(out))
-            for issue, i in report.issues[:n] {
-              out[i] = Issue_Out{
-                path = issue.path,
-                code = issue.code,
-                message = issue.message,
-              }
-            }
-            return ono.json(c, 422, Error_Body{ok = false, errors = out[:n], overflowed = report.overflowed})
-          }
-          return ono.json(c, 201, user)
-        }
+                  rate, ok := ratelimit.rate_per_second(10, 20)
+                  if !ok {
+                    fmt.eprintln("invalid rate")
+                    return
+                  }
+                  if !ratelimit.keyed_init(&app.state.limiter, rate, 4096) {
+                    fmt.eprintln("limiter init failed")
+                    return
+                  }
+                  defer ratelimit.keyed_destroy(&app.state.limiter)
 
-        create_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
-          return create_user_with(c, valo.Options{})
-        }
+                  ono.use(&app, ono.timing)
+                  ono.get(&app, "/users/:id", get_user, rate_mw)
+                  ono.post(&app, "/users", create_user, rate_mw)
+                  ono.post(&app, "/users/fast", create_user_fast, rate_mw)
 
-        create_user_fast :: proc(c: ^ono.Ctx(State)) -> ono.Res {
-          return create_user_with(c, valo.Options{flags = {.Fail_Fast}})
-        }
-
-        main :: proc() {
-          app := ono.app_init(State, State{})
-          defer ono.app_destroy(&app)
-
-          rate, ok := ratelimit.rate_per_second(10, 20)
-          if !ok {
-            fmt.eprintln("invalid rate")
-            return
-          }
-          if !ratelimit.keyed_init(&app.state.limiter, rate, 4096) {
-            fmt.eprintln("limiter init failed")
-            return
-          }
-          defer ratelimit.keyed_destroy(&app.state.limiter)
-
-          ono.use(&app, ono.timing)
-          ono.get(&app, "/users/:id", get_user, rate_mw)
-          ono.post(&app, "/users", create_user, rate_mw)
-          ono.post(&app, "/users/fast", create_user_fast, rate_mw)
-
-          if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
-            fmt.eprintfln("ono listen failed: %v", err)
-          }
-        }
-  - code:
-      lang: sh
-      title: "Build, run and try the routes"
-      code: |
-        odin build . -collection:onaz=/path/to/odin-onaz/lib -out:api
-        ./api
-        # in another terminal:
-        curl -i http://127.0.0.1:8080/users/7 -H 'X-Client: demo'
-        curl -i -X POST http://127.0.0.1:8080/users \
-          -H 'X-Client: demo' -H 'Content-Type: application/json' \
-          -d '{"name":" Ada ","email":"ada@example.com","age":30}'
-        curl -i -X POST http://127.0.0.1:8080/users \
-          -H 'X-Client: demo' -H 'Content-Type: application/json' \
-          -d '{"name":"x","email":"bad","age":999}'
-  - p: >-
-      The valid POST returns `201 Created` with the trimmed name; the invalid
-      POST returns `422` with three issues for `name`, `email` and `age`. The
-      same bad payload sent to `/users/fast` returns only the first issue.
+                  if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+                    fmt.eprintfln("ono listen failed: %v", err)
+                  }
+                }
   - h2: "Graceful shutdown"
   - p: >-
       `ono.listen` is the foreground wrapper: it starts every loop, blocks
@@ -173,69 +233,6 @@ blocks:
         // Wait for your host's shutdown trigger here.
         // ono.stop signals every loop, joins each worker thread, releases
         // per-loop arenas and pooled pending requests, and is idempotent-safe.
-  - h2: "Step by step: why each piece is there"
-  - steps:
-      - title: "Zero-allocation validation streams into your struct"
-        blocks:
-          - p: >-
-              `valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], opts)`
-              parses the borrowed request bytes in one pass over njson's
-              `Cursor` and writes straight into `User`. The `fields` table uses
-              compile-time-generic `valo.field` bindings with stack step specs,
-              so there is no reflection, no DOM and no heap allocation. The
-              caller owns the fixed `issues` and `scratch` buffers; paths and
-              trimmed values borrow them or the request body for this handler
-              call.
-          - p: >-
-              `.Trim` transforms the `name` string, `.Email` validates the
-              address and `valo.range(0, 120)` checks the age. The bound strings
-              are valid for the request lifetime; copy them with the request
-              arena if you need to retain them beyond the response.
-      - title: "Collect-all and .Fail_Fast share one 422 shape"
-        blocks:
-          - p: >-
-              No flags means collect every issue: good for forms and developer
-              feedback. `valo.Options{flags = {.Fail_Fast}}` stops at the first
-              issue, which is cheaper on hostile or hot traffic and returns the
-              same `Error_Body`. `issue.code` is a `valo.Code` enum marshaled by
-              name, `issue.path` names the failing field and `issue.message`
-              carries the built-in or custom message. `report.overflowed` tells
-              the caller the fixed issue buffer filled up.
-      - title: "Typed route params and guards short-circuit with or_return"
-        blocks:
-          - p: >-
-              `ono.param_i64(c, "id")` returns `(i64, ono.Res)`. On failure the
-              second value is a ready-made error response and `or_return`
-              exits the handler immediately; on success `or_return` unwraps the
-              value. `ono.guard(id > 0, 400, "id must be positive")` uses the
-              same pattern for extra checks. `ono.json` marshals through njson
-              into the request arena and sets `Content-Type: application/json`.
-      - title: "Rate limiting is a reusable ono middleware"
-        blocks:
-          - p: >-
-              `rate_mw` builds `ono.Rate_Limit_Config(State)` with the shared
-              limiter and `client_key` (the `X-Client` header, or
-              `"anonymous"`). `ono.ratelimit_middleware` sets
-              `X-RateLimit-Remaining` on every response and returns `429 Too
-              Many Requests` with `Retry-After` when denied.
-          - p: >-
-              `ratelimit.keyed_init` allocates the bounded keyed table once;
-              every hot call allocates nothing. `Keyed_Limiter` is not
-              internally locked, and this server runs two loops, so the recipe
-              guards it with a short-held `sync.Mutex` (never across I/O). For
-              many loops, shard one limiter per worker instead. Timestamps come
-              from ono's default clock when `now_ns_fn` is nil; set a monotonic
-              source if your host needs one.
-      - title: "Graceful shutdown stops every loop and frees arenas"
-        blocks:
-          - p: >-
-              `ono.start` returns a `Running_Server` after every worker is
-              ready; `rs.port` exposes the bound port, including an ephemeral
-              port when you pass `0`. `ono.stop` signals every loop, joins all
-              worker threads and releases per-loop arenas and pooled state.
-              `ono.listen` wraps that lifecycle for a foreground process. The
-              app, limiter and deferred handlers are destroyed after the server
-              stops because defers run in reverse order.
   - h2: "Validation and error discipline"
   - do_dont:
       - title: "Validate into a struct instead of decoding a tree first"
@@ -272,3 +269,149 @@ blocks:
         targets `loops` clamps to 1 and reuse-port is disabled. Every loop owns
         a reusable arena, so handler allocations are reset after each request
         and steady-state bodyless/plaintext paths stay allocation-free.
+  - accordions:
+      - title: "Complete runnable main.odin (click to expand)"
+        blocks:
+          - code:
+              lang: odin
+              title: "main.odin"
+              code: |
+                package main
+
+                import "core:fmt"
+                import "core:sync"
+                import "onaz:ono"
+                import "onaz:ratelimit"
+                import "onaz:valo"
+
+                State :: struct {
+                  limiter_lock: sync.Mutex,
+                  limiter:      ratelimit.Keyed_Limiter,
+                }
+
+                User :: struct {
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                  age:   i32    `json:"age"`,
+                }
+
+                Found_User :: struct {
+                  id: i64  `json:"id"`,
+                  ok: bool `json:"ok"`,
+                }
+
+                Issue_Out :: struct {
+                  path:    string    `json:"path"`,
+                  code:    valo.Code `json:"code"`,
+                  message: string    `json:"message"`,
+                }
+
+                Error_Body :: struct {
+                  ok:         bool        `json:"ok"`,
+                  errors:     []Issue_Out `json:"errors"`,
+                  overflowed: bool        `json:"overflowed"`,
+                }
+
+                client_key :: proc(c: ^ono.Ctx(State)) -> string {
+                  key := ono.req_header(c, "X-Client")
+                  if len(key) == 0 {
+                    return "anonymous"
+                  }
+                  return key
+                }
+
+                rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  sync.mutex_lock(&c.app.limiter_lock)
+                  defer sync.mutex_unlock(&c.app.limiter_lock)
+                  cfg := ono.Rate_Limit_Config(State){
+                    limiter = &c.app.limiter,
+                    key_fn = client_key,
+                  }
+                  return ono.ratelimit_middleware(c, cfg)
+                }
+
+                get_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  id := ono.param_i64(c, "id") or_return
+                  ono.guard(id > 0, 400, "id must be positive") or_return
+                  return ono.json(c, 200, Found_User{id = id, ok = true})
+                }
+
+                create_user_with :: proc(c: ^ono.Ctx(State), opts: valo.Options) -> ono.Res {
+                  user: User
+                  fields := [3]valo.Field{
+                    valo.field("name", &user.name, .Required, .Trim, valo.min(3), valo.max(64)),
+                    valo.field("email", &user.email, .Required, .Email),
+                    valo.field("age", &user.age, .Required, valo.range(0, 120)),
+                  }
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+                  report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], opts)
+                  if !report.ok {
+                    out: [8]Issue_Out
+                    n := min(len(report.issues), len(out))
+                    for issue, i in report.issues[:n] {
+                      out[i] = Issue_Out{
+                        path = issue.path,
+                        code = issue.code,
+                        message = issue.message,
+                      }
+                    }
+                    return ono.json(c, 422, Error_Body{ok = false, errors = out[:n], overflowed = report.overflowed})
+                  }
+                  return ono.json(c, 201, user)
+                }
+
+                create_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  return create_user_with(c, valo.Options{})
+                }
+
+                create_user_fast :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  return create_user_with(c, valo.Options{flags = {.Fail_Fast}})
+                }
+
+                main :: proc() {
+                  app := ono.app_init(State, State{})
+                  defer ono.app_destroy(&app)
+
+                  rate, ok := ratelimit.rate_per_second(10, 20)
+                  if !ok {
+                    fmt.eprintln("invalid rate")
+                    return
+                  }
+                  if !ratelimit.keyed_init(&app.state.limiter, rate, 4096) {
+                    fmt.eprintln("limiter init failed")
+                    return
+                  }
+                  defer ratelimit.keyed_destroy(&app.state.limiter)
+
+                  ono.use(&app, ono.timing)
+                  ono.get(&app, "/users/:id", get_user, rate_mw)
+                  ono.post(&app, "/users", create_user, rate_mw)
+                  ono.post(&app, "/users/fast", create_user_fast, rate_mw)
+
+                  if err := ono.listen(&app, "127.0.0.1", 8080, loops = 2); err != .None {
+                    fmt.eprintfln("ono listen failed: %v", err)
+                  }
+                }
+          - code:
+              lang: sh
+              title: "Build, run and try the routes"
+              code: |
+                odin run . -collection:onaz=/path/to/odin-onaz/lib
+                # in another terminal:
+                curl -i http://127.0.0.1:8080/users/7 -H 'X-Client: demo'
+                curl -i -X POST http://127.0.0.1:8080/users \
+                  -H 'X-Client: demo' -H 'Content-Type: application/json' \
+                  -d '{"name":" Ada ","email":"ada@example.com","age":30}'
+                curl -i -X POST http://127.0.0.1:8080/users \
+                  -H 'X-Client: demo' -H 'Content-Type: application/json' \
+                  -d '{"name":"x","email":"bad","age":999}'
+                # the same bad payload once against /users/fast returns one issue:
+                curl -i -X POST http://127.0.0.1:8080/users/fast \
+                  -H 'X-Client: demo' -H 'Content-Type: application/json' \
+                  -d '{"name":"x","email":"bad","age":999}'
+          - p: >-
+              The valid POST returns `201 Created` with the trimmed name; the
+              invalid POST returns `422` with three issues for `name`, `email`
+              and `age`. The same bad payload sent to `/users/fast` returns only
+              the first issue.
