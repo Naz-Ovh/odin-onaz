@@ -12,11 +12,13 @@ import nuuid "onaz:id/nuuid"
 import ulid "onaz:id/ulid"
 
 ITERS :: 1_000_000
+POOL_ITERS :: 200_000
 WARMUP :: 1_000
 
+// Packs three output bytes with a one-cycle add dependency into the sink.
 @(private)
-sink_mix :: proc(sink: u64, v: u8) -> u64 {
-	return (sink * 1099511628211) ~ u64(v)
+sink_pack :: #force_inline proc(a, b, c: u8) -> u64 {
+	return u64(a) | (u64(b) << 8) | (u64(c) << 16)
 }
 
 @(private)
@@ -78,7 +80,19 @@ bench_nuuid_format :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		s, err := nuuid.format_into(pool_raw[i & 63], buf[:])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, s[0]), s[17]), s[35])
+		sink += sink_pack(s[0], s[17], s[35])
+	}
+	return sink
+}
+
+@(private)
+bench_nuuid_format_compact :: proc(iters: int) -> u64 {
+	buf: [32]u8
+	sink: u64
+	for i in 0 ..< iters {
+		s, err := nuuid.format_compact_into(pool_raw[i & 63], buf[:])
+		assert(err == .None)
+		sink += sink_pack(s[0], s[15], s[31])
 	}
 	return sink
 }
@@ -89,7 +103,7 @@ bench_uuid_format :: proc(iters: int) -> u64 {
 	sink: u64
 	for i in 0 ..< iters {
 		s := uuid.to_string_buffer(uuid.Identifier(pool_raw[i & 63]), buf[:])
-		sink = sink_mix(sink_mix(sink_mix(sink, s[0]), s[17]), s[35])
+		sink += sink_pack(s[0], s[17], s[35])
 	}
 	return sink
 }
@@ -100,7 +114,7 @@ bench_nuuid_parse_canonical :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		u, err := nuuid.parse_canonical(pool_uuid_text[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -111,7 +125,7 @@ bench_nuuid_parse :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		u, err := nuuid.parse(pool_uuid_text[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -122,7 +136,7 @@ bench_uuid_read :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		u, err := uuid.read(pool_uuid_text[i & 63])
 		assert(err == nil)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -132,7 +146,7 @@ bench_nuuid_v4 :: proc(iters: int) -> u64 {
 	sink: u64
 	for i in 0 ..< iters {
 		u := nuuid.v4_from_bytes(pool_raw[i & 63])
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[8]), u[15])
+		sink += sink_pack(u[0], u[8], u[15])
 	}
 	return sink
 }
@@ -145,7 +159,7 @@ bench_nuuid_v7 :: proc(iters: int) -> u64 {
 		ms := u64(1_700_000_000_000) + u64(i & 63)
 		u, err := nuuid.v7_gen_next(&g, ms, pool_ent10[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[8]), u[15])
+		sink += sink_pack(u[0], u[8], u[15])
 	}
 	return sink
 }
@@ -156,7 +170,7 @@ bench_nuuid_v5 :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		name := pool_raw[i & 63][:]
 		u := nuuid.v5(nuuid.NS_DNS, name)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[8]), u[15])
+		sink += sink_pack(u[0], u[8], u[15])
 	}
 	return sink
 }
@@ -168,7 +182,7 @@ bench_ulid_encode :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		s, err := ulid.encode_into(ulid.Ulid(pool_raw[i & 63]), buf[:])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, s[0]), s[13]), s[25])
+		sink += sink_pack(s[0], s[13], s[25])
 	}
 	return sink
 }
@@ -179,7 +193,7 @@ bench_ulid_parse :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		u, err := ulid.parse(pool_ulid_text[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -190,7 +204,7 @@ bench_ulid_parse_strict :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		u, err := ulid.parse_strict(pool_ulid_text[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -203,7 +217,7 @@ bench_ulid_gen_next :: proc(iters: int) -> u64 {
 		ms := u64(1_700_000_000_000) + u64(i & 63)
 		u, err := ulid.gen_next(&g, ms, pool_ent10[i & 63])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, u[0]), u[7]), u[15])
+		sink += sink_pack(u[0], u[7], u[15])
 	}
 	return sink
 }
@@ -215,7 +229,7 @@ bench_nanoid_default :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		s, err := nanoid.from_entropy_into(dst[:], pool_entropy[i & 63][:21])
 		assert(err == .None)
-		sink = sink_mix(sink_mix(sink_mix(sink, s[0]), s[10]), s[20])
+		sink += sink_pack(s[0], s[10], s[20])
 	}
 	return sink
 }
@@ -229,7 +243,7 @@ bench_nanoid_custom :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		s, consumed, err := nanoid.from_entropy_custom_into(dst[:], alpha, pool_entropy[i & 63][:])
 		assert(err == .None && consumed > 0)
-		sink = sink_mix(sink_mix(sink_mix(sink, s[0]), s[18]), s[35])
+		sink += sink_pack(s[0], s[18], s[35])
 	}
 	return sink
 }
@@ -240,7 +254,55 @@ bench_nanoid_valid :: proc(iters: int) -> u64 {
 	for i in 0 ..< iters {
 		text := pool_nano_text[i & 63]
 		ok := nanoid.is_valid_default(text)
-		sink = sink_mix(sink_mix(sink, u8(int(ok))), u8(i))
+		sink += sink_pack(u8(int(ok)), u8(i), 0)
+	}
+	return sink
+}
+
+@(private)
+bench_nuuid_pool_v4 :: proc(iters: int) -> u64 {
+	p: nuuid.Rng_Pool
+	sink: u64
+	for _ in 0 ..< iters {
+		u := nuuid.pool_new_v4(&p)
+		sink += sink_pack(u[0], u[8], u[15])
+	}
+	return sink
+}
+
+@(private)
+bench_nuuid_pool_v7_gen :: proc(iters: int) -> u64 {
+	p: nuuid.Rng_Pool
+	g: nuuid.V7_Generator
+	sink: u64
+	for _ in 0 ..< iters {
+		u, err := nuuid.pool_v7_gen_new(&p, &g)
+		assert(err == .None)
+		sink += sink_pack(u[0], u[8], u[15])
+	}
+	return sink
+}
+
+@(private)
+bench_ulid_pool_gen :: proc(iters: int) -> u64 {
+	p: ulid.Rng_Pool
+	g: ulid.Generator
+	sink: u64
+	for _ in 0 ..< iters {
+		u, err := ulid.pool_gen_new(&p, &g)
+		assert(err == .None)
+		sink += sink_pack(u[0], u[7], u[15])
+	}
+	return sink
+}
+
+@(private)
+bench_nanoid_pool_fixed :: proc(iters: int) -> u64 {
+	p: nanoid.Rng_Pool
+	sink: u64
+	for _ in 0 ..< iters {
+		u := nanoid.pool_new_fixed(&p)
+		sink += sink_pack(u[0], u[10], u[20])
 	}
 	return sink
 }
@@ -250,6 +312,7 @@ main :: proc() {
 	fmt.printfln("=== ID CPU Benchmark (%d iters, -o:speed) ===", ITERS)
 	fmt.printfln("%-36s %9s %10s", "Benchmark", "ns/op", "Mops/s")
 	run_bench("nuuid.format_into", ITERS, bench_nuuid_format)
+	run_bench("nuuid.format_compact_into", ITERS, bench_nuuid_format_compact)
 	run_bench("core:uuid.to_string_buffer", ITERS, bench_uuid_format)
 	run_bench("nuuid.parse_canonical", ITERS, bench_nuuid_parse_canonical)
 	run_bench("nuuid.parse", ITERS, bench_nuuid_parse)
@@ -264,4 +327,8 @@ main :: proc() {
 	run_bench("nanoid.from_entropy_into (21)", ITERS, bench_nanoid_default)
 	run_bench("nanoid.from_entropy_custom (36)", ITERS, bench_nanoid_custom)
 	run_bench("nanoid.is_valid_default", ITERS, bench_nanoid_valid)
+	run_bench("nuuid.pool_new_v4", POOL_ITERS, bench_nuuid_pool_v4)
+	run_bench("nuuid.pool_v7_gen_new", POOL_ITERS, bench_nuuid_pool_v7_gen)
+	run_bench("ulid.pool_gen_new", POOL_ITERS, bench_ulid_pool_gen)
+	run_bench("nanoid.pool_new_fixed", POOL_ITERS, bench_nanoid_pool_fixed)
 }
