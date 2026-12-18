@@ -1,0 +1,226 @@
+key: build-njson
+slug: build-with-docs/njson
+title: "Build a Zero-Alloc JSON Pipeline (njson)"
+brief: "Use all three onaz:encoding/njson modes: lazy cursor streaming, the 16-byte flat DOM and direct struct marshal."
+see:
+  - build-with-docs
+  - contract
+  - encoding
+blocks:
+  - h2: "Three ways to read JSON without waste"
+  - p: >-
+      `onaz:encoding/njson` is a pure-Odin RFC 8259 engine with one borrowed byte
+      slice at its center. It gives you a lazy `Cursor` with no DOM, a flat
+      16-byte pre-order `Document`, and direct struct `unmarshal`/`marshal`.
+      This recipe exercises all three in one runnable program.
+  - code:
+      lang: odin
+      title: "main.odin"
+      code: |
+        package main
+
+        import "core:fmt"
+        import njson "onaz:encoding/njson"
+
+        cursor_demo :: proc(src: string) {
+          c := njson.cursor_init_string(src)
+          key_scratch: [dynamic]u8
+          defer delete(key_scratch)
+          val_scratch: [dynamic]u8
+          defer delete(val_scratch)
+
+          event_buf: [32]u8
+          event_len: int
+          id: i64
+          tag_count: int
+
+          if err := njson.cursor_enter_object(&c); err.code != .None {
+            fmt.eprintfln("cursor: %s", err.msg)
+            return
+          }
+          first := true
+          for {
+            key, has_more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+            if ferr.code != .None {
+              fmt.eprintfln("cursor: %s", ferr.msg)
+              return
+            }
+            if !has_more {
+              break
+            }
+            switch key {
+            case "event":
+              s, _, serr := njson.cursor_read_string(&c, &val_scratch)
+              if serr.code != .None {
+                fmt.eprintfln("cursor: %s", serr.msg)
+                return
+              }
+              n := min(len(s), len(event_buf))
+              copy(event_buf[:], s[:n])
+              event_len = n
+            case "id":
+              v, ierr := njson.cursor_read_i64(&c)
+              if ierr.code != .None {
+                fmt.eprintfln("cursor: %s", ierr.msg)
+                return
+              }
+              id = v
+            case "tags":
+              if aerr := njson.cursor_enter_array(&c); aerr.code != .None {
+                fmt.eprintfln("cursor: %s", aerr.msg)
+                return
+              }
+              elem_first := true
+              for {
+                more, eerr := njson.cursor_next_elem(&c, &elem_first)
+                if eerr.code != .None {
+                  fmt.eprintfln("cursor: %s", eerr.msg)
+                  return
+                }
+                if !more {
+                  break
+                }
+                tag, _, terr := njson.cursor_read_string(&c, &val_scratch)
+                if terr.code != .None {
+                  fmt.eprintfln("cursor: %s", terr.msg)
+                  return
+                }
+                if len(tag) > 0 {
+                  tag_count += 1
+                }
+              }
+            case:
+              if serr := njson.cursor_skip(&c); serr.code != .None {
+                fmt.eprintfln("cursor: %s", serr.msg)
+                return
+              }
+            }
+          }
+          fmt.printfln("cursor: event=%s id=%d tags=%d", string(event_buf[:event_len]), id, tag_count)
+        }
+
+        dom_demo :: proc(src: string) {
+          doc, perr := njson.parse(src)
+          if perr.code != .None {
+            fmt.eprintfln("dom: line %d col %d: %s", perr.line, perr.col, perr.msg)
+            return
+          }
+          defer njson.document_destroy(&doc)
+
+          if v, found := njson.object_get(&doc, doc.root, "id"); found {
+            if id, ok := njson.node_as_i64(&doc, v); ok {
+              fmt.printfln("dom: id=%d", id)
+            }
+          }
+          it := njson.object_iter(&doc, doc.root)
+          for {
+            key, val_id, ok := njson.object_iter_next(&it)
+            if !ok {
+              break
+            }
+            if text, sok := njson.node_as_string(&doc, val_id); sok {
+              fmt.printfln("dom: %s=%s", key, text)
+            }
+          }
+        }
+
+        Service_Config :: struct {
+          host:  string `json:"host"`,
+          port:  u16    `json:"port"`,
+          debug: bool   `json:"debug"`,
+        }
+
+        struct_demo :: proc(src: string) {
+          cfg: Service_Config
+          if uerr := njson.unmarshal_string(src, &cfg); uerr.kind != .None {
+            fmt.eprintfln("unmarshal: %s at %d:%d: %s",
+              njson.unmarshal_error_path(&uerr), uerr.line, uerr.column, uerr.message)
+            return
+          }
+          defer delete(cfg.host)
+
+          out, merr := njson.marshal_string(cfg)
+          if merr != .None {
+            fmt.eprintfln("marshal failed: %v", merr)
+            return
+          }
+          defer delete(out)
+          fmt.printfln("struct: %s", out)
+        }
+
+        main :: proc() {
+          cursor_demo(`{"event":"deploy","id":42,"nested":{"skip":true},"tags":["a","b"]}`)
+          dom_demo(`{"id":42,"name":"ada","ok":true}`)
+          struct_demo(`{"host":"localhost","port":8080,"debug":true}`)
+        }
+  - code:
+      lang: sh
+      title: "Build and run"
+      code: |
+        odin run . -collection:onaz=/path/to/odin-onaz/lib
+  - p: >-
+      The output is three lines from three independent engines over the same
+      borrowed bytes: a cursor summary, DOM lookups and a re-marshaled struct.
+  - h2: "Step by step: why each mode exists"
+  - steps:
+      - title: "Cursor streaming: borrow bytes and read only what you need"
+        blocks:
+          - p: >-
+              `njson.cursor_init_string` wraps the source slice with zero
+              allocations. `cursor_enter_object` and `cursor_next_field` walk
+              fields lazily; unknown fields are discarded with `cursor_skip`
+              without ever decoding them. Use it for large payloads, single-use
+              filters and anything where building a tree is wasted work.
+          - bullets:
+              - "Unescaped strings borrow directly from `src`. Escaped strings decode into a caller scratch buffer that is cleared on the next string read; copy what you must keep."
+              - "Keys use `key_scratch`, values use a separate `val_scratch`; both are only touched when an escape is present."
+              - "Every cursor proc returns `Error` with byte offset and line/column context; check `.code != .None`."
+      - title: "16-byte flat DOM: random access without per-node heap traffic"
+        blocks:
+          - p: >-
+              `njson.parse` fills one contiguous `[]Node` tape where every node
+              is 16 bytes and containers store the next sibling id instead of
+              pointers. Four nodes fit per 64-byte cache line and there is no
+              per-container allocation.
+          - bullets:
+              - "`doc.root` is the root id; `object_get` and `object_iter`/`object_iter_next` walk pairs, while `node_as_i64`, `node_as_bool` and `node_as_string` are typed getters."
+              - "Unescaped strings borrow `doc.src`; escaped strings live in `doc.unescaped`. Keep the source alive until `document_destroy`."
+              - "Always `defer njson.document_destroy(&doc)` after a successful parse."
+      - title: "Direct struct unmarshal and marshal: fixed schemas without a DOM"
+        blocks:
+          - p: >-
+              `njson.unmarshal_string` decodes straight from a `Cursor` into the
+              struct fields using `json:"name"` tags, skipped fields with
+              `json:"-"`, `omitempty`, and cached ordered field plans. No DOM is
+              built between the bytes and your values.
+          - bullets:
+              - "`unmarshal_string` allocates owned fields such as `string` with the supplied allocator; free them (`delete(cfg.host)` here) or pass an arena."
+              - "Failures return `Unmarshal_Error` with `kind`, line, column, message and a field path from `unmarshal_error_path`."
+              - "`marshal_string` writes compact JSON into one owned buffer; free the result. Use `marshal_to_buffer` when you already own a reusable `[dynamic]u8`."
+  - h2: "Which mode should I pick?"
+  - table:
+      headers:
+        - "Mode"
+        - "Allocation profile"
+        - "Pick it when"
+        - "Core API"
+      rows:
+        - - "On-demand Cursor"
+          - "Zero heap allocations; borrowed views and optional escape scratch"
+          - "The document is large or single-use, you need a few fields, or you can skip most subtrees."
+          - "`cursor_init_string`, `cursor_enter_object`, `cursor_next_field`, `cursor_read_i64`, `cursor_read_string`, `cursor_skip`"
+        - - "16-byte flat DOM"
+          - "One node tape plus an unescape buffer; no per-container allocations"
+          - "You need repeated random lookups, traversal, or the whole structure while keepings nodes compact and relocatable."
+          - "`parse`, `object_get`, `object_iter`, `node_as_*`, `document_destroy`"
+        - - "Direct struct bind"
+          - "Direct decode/encode into a typed Odin value; owned fields use your allocator"
+          - "You have a stable schema, API request/response models, or config structs and want no intermediate tree."
+          - "`unmarshal_string`, `unmarshal`, `marshal_string`, `marshal_to_buffer`, `unmarshal_error_path`"
+  - callout:
+      kind: info
+      title: "Targets and tags"
+      body: >-
+        The parser, cursor, DOM and struct marshal paths are pure and WASM-safe
+        (`just check-wasm`). The file helper `unmarshal_file` is excluded on
+        `js` and `freestanding` targets because it needs OS file I/O.

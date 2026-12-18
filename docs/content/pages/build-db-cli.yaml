@@ -1,0 +1,202 @@
+key: build-db-cli
+slug: build-with-docs/db-cli
+title: "Build a CLI Tool with SQLite & Dotenv"
+brief: "A complete onaz:clio CLI with .env fallback via onaz:encoding/dotenv and persistent rows in onaz:db/sqlite."
+see:
+  - build-with-docs
+  - db
+  - contract
+blocks:
+  - h2: "A note-taking CLI with zero hidden allocations"
+  - p: >-
+      This recipe defines three declarative flags with `onaz:clio`, reads
+      defaults from an optional `.env` file through `onaz:encoding/dotenv`, and
+      stores rows in an onaz SQLite file with `onaz:db/sqlite`. It creates the
+      table if needed, inserts through bound parameters, scans typed structs
+      back with strict validation and frees every owned slice.
+  - code:
+      lang: odin
+      title: "main.odin"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "core:os"
+        import clio "onaz:clio"
+        import "onaz:db/sqlite"
+        import dotenv "onaz:encoding/dotenv"
+
+        Cli :: struct {
+          db_path: string `clio:"long=db,env=APP_DB,default=notes.db,help=SQLite database path"`,
+          name:    string `clio:"long=name,env=APP_NAME,default=world,help=Name to store"`,
+          text:    string `clio:"long=text,env=APP_TEXT,default=hello from onaz,help=Message text"`,
+        }
+
+        Note_Row :: struct {
+          id:   i64    `db:"id"`,
+          name: string `db:"name"`,
+          body: string `db:"body"`,
+        }
+
+        dotenv_lookup :: proc(user_data: rawptr, key: string) -> (string, bool) {
+          doc := cast(^dotenv.Document)user_data
+          return dotenv.get(doc, key)
+        }
+
+        main :: proc() {
+          doc, derr := dotenv.parse_files([]string{".env"}, dotenv.DEFAULT_OPTIONS, true, false)
+          if derr.kind != .None {
+            fmt.eprintfln("dotenv: line %d:%d: %s", derr.line, derr.column, derr.message)
+            os.exit(1)
+          }
+          defer dotenv.document_destroy(&doc)
+
+          cfg: Cli
+          if perr := clio.bind_args(os.args[1:], &cfg, dotenv_lookup, rawptr(&doc)); perr.kind != .None {
+            fmt.eprintfln("cli: %s", perr.message)
+            os.exit(1)
+          }
+
+          db: sqlite.DB
+          if err := sqlite.db_open_file_rw(&db, cfg.db_path); err != .None {
+            fmt.eprintfln("sqlite: open %s: %v", cfg.db_path, err)
+            os.exit(1)
+          }
+          defer _ = sqlite.db_close(&db)
+
+          if err := sqlite.exec(&db, "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, name TEXT, body TEXT)"); err != .None {
+            fmt.eprintfln("sqlite: create table: %v", err)
+            os.exit(1)
+          }
+          if err := sqlite.exec_params(&db, "INSERT INTO notes (name, body) VALUES (?, ?)", cfg.name, cfg.text); err != .None {
+            fmt.eprintfln("sqlite: insert: %v", err)
+            os.exit(1)
+          }
+
+          rows, qerr := sqlite.query_all_struct(
+            Note_Row,
+            &db,
+            "SELECT id, name, body FROM notes ORDER BY id",
+            nil,
+            sqlite.Scan_Options{strict_columns = true, validate_utf8 = true},
+          )
+          if qerr != .None {
+            fmt.eprintfln("sqlite: query: %v", qerr)
+            os.exit(1)
+          }
+          defer {
+            for &row in rows {
+              delete(row.name)
+              delete(row.body)
+            }
+            delete(rows)
+          }
+          for row in rows {
+            fmt.printfln("%d %s: %s", row.id, row.name, row.body)
+          }
+        }
+  - code:
+      lang: sh
+      title: "Build and exercise the CLI"
+      code: |
+        odin build . -collection:onaz=/path/to/odin-onaz/lib -out:notes
+        ./notes --db notes.db --name ada --text "first note"
+        printf 'APP_NAME=from-dotenv\nAPP_TEXT=loaded from dotenv\n' > .env
+        ./notes --db notes.db
+  - p: >-
+      The first command inserts a row from explicit flags. The second run loads
+      `APP_NAME` and `APP_TEXT` through the dotenv lookup, prints both rows and
+      frees the database, rows and document before exit.
+  - h2: "Step by step: why each piece is there"
+  - steps:
+      - title: "Declare flags and resolve environment values"
+        blocks:
+          - p: >-
+              `Cli` fields carry `clio` struct tags for long names, environment
+              variable names, defaults and help text. `clio.bind_args` parses
+              zero-allocation and resolves each value in order: explicit
+              argument, then the `Env_Lookup_Proc` callback, then the required
+              check, then `default_value`. Use `clio.parse_command` with a
+              `clio.Command` table when you want generated help and shell
+              completions.
+          - p: >-
+              `dotenv_lookup` matches clio's `(user_data, key) -> (value, ok)`
+              callback signature and calls `dotenv.get` on a parsed
+              `dotenv.Document`. `dotenv.parse_files` with `ignore_missing = true`
+              treats a missing `.env` as an empty document, while syntax errors
+              keep line and column positions. Bound strings borrow argv or the
+              document, so both outlive `cfg` and are freed with
+              `dotenv.document_destroy` at the end of `main`.
+      - title: "Open or create the SQLite file and close it on every return"
+        blocks:
+          - p: >-
+              `sqlite.db_open_file_rw` opens an existing database or creates a
+              fresh one, recovering a hot sibling journal first. The database
+              owns an explicit allocator; pair it immediately with
+              `defer sqlite.db_close(&db)` so the catalog, page cache and file
+              handle are released. Writes use the crash-safe rollback-journal
+              commit protocol: journal sync before database pages, database sync
+              before removing the journal.
+      - title: "Run DDL, insert with bound parameters and scan typed rows"
+        blocks:
+          - p: >-
+              `sqlite.exec` runs DDL scripts such as `CREATE TABLE IF NOT EXISTS`.
+              `sqlite.exec_params` binds each `?` placeholder from its `Param`
+              union; values such as `cfg.name` never enter SQL text, so quoting
+              mistakes and injection are impossible by construction.
+          - p: >-
+              `sqlite.query_all_struct` builds a `Struct_Plan` once from the
+              `db:"id"`, `db:"name"` and `db:"body"` tags, then scans rows into
+              `Note_Row` without reflection per row. Strict options reject
+              unknown or missing columns and invalid UTF-8; owned string fields
+              are copied with the chosen allocator, so the deferred loop frees
+              each field and the rows slice before `db_close`. Use
+              `sqlite.query_one_struct` when exactly one row is required; it
+              returns `.No_Rows` or `.Too_Many_Rows` instead of guessing.
+      - title: "Check the cleanup order"
+        blocks:
+          - p: >-
+              Defers run last-in, first-out. The `.env` document is destroyed
+              at the end of `main`; the database closes before that; the row
+              strings and slice are freed before the database closes. Every
+              fallible call is checked and reports its error to stderr before
+              `os.exit(1)`.
+  - h2: "Bound parameters and cleanup rules"
+  - do_dont:
+      - title: "Bind values instead of pasting them into SQL"
+        lang: odin
+        do: |
+          err := sqlite.exec_params(&db,
+            "INSERT INTO notes (name, body) VALUES (?, ?)",
+            cfg.name, cfg.text)
+        dont: |
+          query := fmt.aprintf("INSERT INTO notes VALUES ('%s')", cfg.name)
+          defer delete(query)
+          _ = sqlite.exec(&db, query)
+        note: "Params stay data. exec_params prepares, binds and steps for you."
+      - title: "Free owned struct fields with the rows slice"
+        lang: odin
+        do: |
+          rows, err := sqlite.query_all_struct(Note_Row, &db, select_sql)
+          if err != .None { return }
+          defer {
+            for &row in rows {
+              delete(row.name)
+              delete(row.body)
+            }
+            delete(rows)
+          }
+        dont: |
+          rows, _ := sqlite.query_all_struct(Note_Row, &db, select_sql)
+          // Owned fields and the rows slice leak when only the DB closes.
+          _ = len(rows)
+        note: "The allocator that produced owned fields must free them; pair the cleanup with the query."
+  - callout:
+      kind: info
+      title: "SQLite scope in this recipe"
+      body: >-
+        onaz:db/sqlite supports in-memory and file-backed writable databases,
+        transactions, savepoints, secondary indexes, bound parameters and
+        strict struct scanning. WAL commit mode, triggers, views and some DDL
+        forms are still future phases; check the database guide before designing
+        around them.

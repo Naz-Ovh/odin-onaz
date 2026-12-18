@@ -11,7 +11,14 @@ sections:
     pages:
       - overview
       - paradigm
+      - contract
       - quickstart
+      - key: build-with-docs
+        children:
+          - build-ui
+          - build-web
+          - build-njson
+          - build-db-cli
   - id: guides
     folder: guides
     title: Core Guides

@@ -1,0 +1,73 @@
+key: build-with-docs
+title: "Build With Docs"
+brief: "Four minimal, runnable recipes that build real things by reading the Onaz docs and using real package APIs."
+see:
+  - contract
+  - quickstart
+  - build-ui
+  - build-web
+  - build-njson
+  - build-db-cli
+blocks:
+  - h2: "Learn by shipping a small tool"
+  - p: >-
+      Each recipe on these pages is a complete `main.odin` you can copy into an
+      empty directory and run with `-collection:onaz=<path>/lib`. There is no
+      scaffold and no framework: an application imports only the packages it
+      needs and keeps ownership of its event loop, memory and presentation.
+  - code:
+      lang: sh
+      title: "Run any recipe from its own directory"
+      code: |
+        mkdir recipe && cd recipe
+        # save main.odin from the page, then:
+        odin run . -collection:onaz=/path/to/odin-onaz/lib
+  - p: >-
+      Every package import path, struct field and Onaz procedure call in the
+      complete recipes was checked against the real `lib/` sources and compiled
+      with Odin `dev-2026-12+`. Application hooks such as presenting a surface
+      or applying saved state stand in for your own host code.
+  - bullets:
+      - "Each recipe is self-contained and prints or serves a real result."
+      - "Buffers, allocator lifetimes and cleanup are visible in the code."
+      - "The same rules on the contract page apply to Onaz packages and to the examples."
+  - callout:
+      kind: tip
+      title: "Read the contract next"
+      body: >-
+        The contract page states the engineering and AI-authoring rules behind
+        these snippets: caller-owned storage, staged UI side effects, sans-I/O
+        cores, explicit errors and the repository verification gate.
+  - h2: "Choose a recipe"
+  - cards:
+      - key: build-ui
+        title: "Desktop UI panel"
+        description: "A complete onaz:ui panel with caller-owned storage, staged side effects and a toast on commit."
+      - key: build-web
+        title: "Validated REST API"
+        description: "An onaz:ono HTTP server with zero-alloc valo validation, 422 JSON errors, typed params, rate limiting and shutdown."
+      - key: build-njson
+        title: "Zero-alloc JSON pipeline"
+        description: "All three onaz:encoding/njson modes: cursor streaming, 16-byte flat DOM and direct struct marshal."
+      - key: build-db-cli
+        title: "SQLite and dotenv CLI"
+        description: "An onaz:clio flag tool with onaz:encoding/dotenv env fallback and onaz:db/sqlite persistence."
+  - h2: "What you will practice"
+  - table:
+      headers:
+        - "Recipe"
+        - "Packages"
+        - "Skill you take away"
+      rows:
+        - - "Desktop UI panel"
+          - "`onaz:ui`, `onaz:ui/theme`, `onaz:ui/toast`, `onaz:gfx/canvas`"
+          - "Frame lifecycle, caller-owned storage, staged side effects and presentation acknowledgement."
+        - - "Validated REST API"
+          - "`onaz:ono`, `onaz:valo`, `onaz:ratelimit`"
+          - "Zero-allocation request validation, typed route params, JSON error bodies and rate-limit middleware."
+        - - "Zero-alloc JSON pipeline"
+          - "`onaz:encoding/njson`"
+          - "Choosing between cursor streaming, flat DOM queries and direct struct binding."
+        - - "SQLite and dotenv CLI"
+          - "`onaz:clio`, `onaz:encoding/dotenv`, `onaz:db/sqlite`"
+          - "Declarative flags, .env lookup, bound parameters, strict struct scanning and cleanup."

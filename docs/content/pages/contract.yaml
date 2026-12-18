@@ -1,0 +1,298 @@
+key: contract
+title: "Contract Onaz Follows"
+brief: "The engineering and AI-authoring contract enforced when Onaz is built, checked, reviewed and extended."
+aliases:
+  - engineering-contract
+  - authoring-contract
+see:
+  - paradigm
+  - quickstart
+  - agents
+  - benchmarks
+blocks:
+  - h2: "Why this page exists"
+  - p: >-
+      Onaz is a performance and low-RAM Odin library collection, so its packages
+      share one contract enforced by review, vet flags and the test gates. The
+      paradigm page explains the architecture; this page states the exact
+      engineering and AI-authoring rules every change must obey.
+  - p: >-
+      Correctness, bounds integrity and cross-platform behaviour outrank
+      performance. Speed rules apply to measured network, disk, parser and
+      scheduling hot paths, not to cold setup, UI or error paths.
+  - callout:
+      kind: tip
+      title: "The one-sentence rule"
+      body: >-
+        Never lose or corrupt data, never allocate behind the caller's back,
+        never call OS APIs from a core package, and never claim a gate passed
+        without running it.
+  - table:
+      headers:
+        - "Area"
+        - "Non-negotiable rule"
+      rows:
+        - - "Data before speed"
+          - "Crash-safe persistent writes, checked arithmetic and bounds on untrusted input, zero silently discarded errors."
+        - - "Core and backends"
+          - "Core packages stay OS-agnostic and sans-I/O; OS code lives in one compile-time backend per OS."
+        - - "Memory"
+          - "Caller-owned arenas and buffers, explicit allocator parameters, zero `context.temp_allocator` in libraries."
+        - - "Idle cost"
+          - "Block on OS events, never poll or sleep-loop; measure resident memory, never estimate it."
+        - - "Language and layout"
+          - "Modern 2026 Odin, flat data-oriented storage, tagged unions, valid zero-init, explicit errors."
+        - - "Proof and gate"
+          - "Comments prove every raw or atomic operation; every change passes the repository vet and test gate."
+  - h2: "Data before speed"
+  - p: >-
+      Data integrity is not negotiable. A package may not trade a lost write, a
+      silent truncation or a swallowed error for a faster path.
+  - bullets:
+      - "Persistent state is written crash-safe: write the new data, flush it, then rename into place."
+      - "SQLite writes use the rollback-journal protocol: journal sync before database pages, database sync before removing the journal."
+      - "Untrusted sizes, offsets and ranges use checked arithmetic and explicit bounds checks; never use a silent truncating cast."
+      - "Never discard an error in network, parser, storage or filesystem code."
+      - "Errors are returned as named values, collected or propagated; they are not printed and ignored."
+  - callout:
+      kind: warn
+      title: "An ignored error is a data bug"
+      body: >-
+        If a fallible call's error cannot be handled at the call site, return it,
+        collect it, or fail the frame or request. Only a documented,
+        intentionally unobservable path may discard one.
+  - h2: "Core, backend isolation and sans-I/O"
+  - p: >-
+      Core packages cover protocols, parsers, codecs, database engines and the
+      UI model. They are OS-agnostic: no `foreign` imports, no OS APIs and no
+      `_linux.odin` or `_windows.odin` files. OS code lives only in one backend
+      package per OS. Backends import and drive the core; the core never
+      imports or calls a backend.
+  - bullets:
+      - "Odin's portable stdlib (`core:os`, `core:time`, `core:mem`, `core:net`) is allowed in cores; OS-specific bindings are not."
+      - "Sans-I/O is the default. Bytes enter a core through a feed proc, leave into caller-owned buffers, and events borrow the receive buffer until the next feed."
+      - "Cross the core/driver boundary once per buffer or event batch, never per byte."
+      - "Make no copies and no allocation per event."
+      - "Pure layers are WASM-safe by construction; `just check-wasm` type-checks the named WASM-safe packages for `js_wasm32`."
+      - "Benchmark each protocol core alone and again through each driver."
+  - do_dont:
+      - title: "Keep OS code in backend files"
+        lang: odin
+        do: |
+          // Core: parse bytes from caller buffers; no foreign, no OS packages.
+          consumed, written, ev, err := transport_feed(t, recv_buf, send_buf)
+        dont: |
+          // Core: never open sockets or call OS APIs directly.
+          sock := open_raw_socket(host, port)
+        note: "The core defines the rules; compile-time backends own the OS boundary."
+  - h2: "Zero-cost platform boundary and native features"
+  - p: >-
+      Select the backend at compile time with file suffixes or `#+build` tags,
+      never through procedure-pointer tables or vtables. Cross the boundary
+      with big pieces of work: one batch of socket events, one buffer of file
+      data, or one present per frame.
+  - table:
+      headers:
+        - "Platform"
+        - "Native contract"
+      rows:
+        - - "Linux"
+          - "Wayland only: zero X11 code or bindings. Block on `epoll`, `eventfd` and `timerfd`. Load only libraries every desktop distro ships, lazily with `core:dynlib`; never rely on distro packages, paths or package managers."
+        - - "Windows"
+          - "Use built-in Win32 APIs and IOCP or the message loop; use native TLS and fonts where they serve."
+        - - "macOS"
+          - "Use kqueue with `EVFILT_USER` and `EVFILT_TIMER` where the package targets Darwin."
+        - - "All targets"
+          - "Never add GTK, Qt, SDL, Electron or WebView. Never bundle one OS's libraries onto another."
+  - do_dont:
+      - title: "Select backends at compile time"
+        lang: odin
+        do: |
+          // backend_linux.odin: #+build linux
+          // backend_windows.odin: #+build windows
+          // Core calls the selected backend package directly.
+        dont: |
+          // Never build a runtime table of platform function pointers
+          // or dispatch OS APIs through a vtable.
+          backends: []Platform_Backend = { linux_backend, windows_backend }
+        note: "Compile-time selection keeps platform calls direct and dead code out of other targets."
+  - h2: "Zero idle cost and RAM ceiling"
+  - p: >-
+      Idle loops block on OS events. Linux uses `epoll` with `eventfd` and
+      `timerfd`; Windows uses `AFD_POLL` over an IOCP port or its message loop;
+      Darwin uses `kqueue`. Never poll or sleep-loop.
+  - bullets:
+      - "Work state is allocated on demand and released when done; arena lifetimes end with `vmem.arena_destroy`."
+      - "Every change that adds resident memory is measured, never estimated."
+      - "In UI hosts, `context_next_frame_at` returning `(0, false)` means idle: block with no timer armed. Animations wake only while active."
+      - "Threads exist only where measurement shows they help, such as connections, disk or hashing; packages do not hide threads."
+  - do_dont:
+      - title: "Block on events instead of polling"
+        lang: odin
+        do: |
+          // Host waits on epoll/IOCP/kqueue with no timer when idle:
+          at_ms, active := ui.context_next_frame_at(&ctx)
+          _ = at_ms
+          _ = active // (0, false) means arm no timer and block.
+        dont: |
+          // Never burn CPU with a sleep or poll loop.
+          for !quit {
+            time.sleep(16 * time.Millisecond)
+            build_and_draw()
+          }
+        note: "Event-blocked waits give zero idle CPU and let animations wake only when needed."
+  - h2: "Explicit allocators, arenas and ownership"
+  - p: >-
+      The caller owns memory. Group lifetimes with `core:mem/virtual` arenas.
+      Library packages never use `context.temp_allocator`; only applications
+      may, with `free_all` per event batch or frame.
+  - bullets:
+      - "Allocating procs accept `allocator := context.allocator` and pair resources with an immediate `defer`."
+      - "Owned results are freed with the same allocator that produced them; documents and trees use their destroy procs."
+      - "I/O buffers are fixed and reused; no heap allocation per received packet."
+      - "Enable `mem.Tracking_Allocator` under `when ODIN_DEBUG` and in tests to prove zero leaks and zero hot-path allocations."
+      - "Wipe secrets and temporary key material with `mem.zero_explicit` on every exit path."
+  - do_dont:
+      - title: "Pair explicit allocations with cleanup"
+        lang: odin
+        do: |
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, alloc)
+          if err.code != .None {
+            return
+          }
+          defer yaml.tree_destroy(&tree)
+        dont: |
+          // Library code must not hide storage in the context temp allocator.
+          // Applications may use temp storage only with per-batch/frame free_all.
+          data := make([]u8, size, context.temp_allocator)
+        note: "Explicit allocators make ownership local, auditable and leak-checkable."
+  - h2: "Modern 2026 Odin and flat data layouts"
+  - p: >-
+      Target `odin dev-2026-12+`. Use the new `core:os` with explicit
+      allocators returning `os.Error`; never use `core:os/old` or
+      `(data, bool)` file reads. Use `#+build`, `#+private` and `#+vet` tags,
+      never `//+`. Ban `do` statements and `using` statements or params;
+      `using` on struct fields is the only allowed form.
+  - bullets:
+      - "Use flat contiguous storage: `[]T`, `[dynamic]T`, `#soa`, `core:container/small_array` and ring buffers. Address connections, statements and records with generational index handles."
+      - "Never keep raw pointers into resized arrays or linked lists. Use a tagged `union` or `enum` with `switch`, not OOP or vtables."
+      - "Zero reflection by default: compile-time polymorphism and tagged unions carry hot paths; reflection stays opt-in and explicit."
+      - "Make `T{}` a valid initial state. Return named `(value, Error)` or `(value, bool)` and propagate with `or_return`, `or_else`, `or_break` or `or_continue`."
+      - "Mark fallible or allocating procs `@(require_results)`; keep control flow and allocations visible."
+      - "Keep `switch` exhaustive on enums and unions; `#partial switch` is only for intentional partial handling."
+      - "Style: `Ada_Case` types; `snake_case` procs, vars, fields and packages; `SCREAMING_SNAKE_CASE` constants; hard tabs; trailing commas on multiline literals; no unnecessary semicolons."
+  - h2: "Concurrency, raw memory and C FFI proofs"
+  - p: >-
+      Threads and unsafe primitives are tools for measured hot paths, not
+      shortcuts. Every exception to safe typed Odin carries an inline proof.
+  - bullets:
+      - "Use threads only where measurement shows work beyond single-core; prefer bounded queues and short-held locks."
+      - "Never hold a lock across blocking I/O."
+      - "Every atomic access needs a comment stating its ordering and why that ordering is correct, and must pass `-vet-atomic-access`."
+      - "`#no_bounds_check`, `transmute`, raw `[^]T` and pointer arithmetic are allowed only on a measured hot path, each with a comment proving bounds, alignment, lifetime and aliasing."
+      - "Validate length, alignment and endianness before reinterpreting bytes."
+      - "Isolate `foreign` bindings in dedicated backend files, convert `cstring` and `[^]T` to Odin `string` and `[]T` at the boundary, and prefer `proc \"contextless\"` callbacks."
+  - do_dont:
+      - title: "Prove every raw or atomic operation"
+        lang: odin
+        do: |
+          // Proof: idx < len(src) by the loop above; src is []u8 so the
+          // load is byte-aligned; src lives for this call and nothing
+          // else writes it. #no_bounds_check is measured-hot-path only.
+          fast_byte :: proc(src: []u8, idx: int) -> u8 #no_bounds_check {
+            return src[idx]
+          }
+          // Ordering: Seq_Cst publishes the initialized slot before ready.
+          sync.atomic_store(&slot.ready, u32(1))
+        dont: |
+          // Never add unsafe code or atomics without the proof comment.
+          fast_byte :: proc(src: []u8, idx: int) -> u8 #no_bounds_check {
+            return src[idx]
+          }
+          sync.atomic_store(&slot.ready, u32(1))
+        note: "Raw operations require bounds, alignment, lifetime and aliasing proofs; atomics require an ordering argument."
+  - h2: "Size caps and the mandatory verification gate"
+  - p: >-
+      Split files by responsibility. The sweet spot is 300-550 lines, the hard
+      cap is 800 lines per file and 100 lines per procedure. Tests live in
+      sibling `*_test.odin` files. One-line comments are preferred for simple
+      items; in-code docs stay within five lines and detailed design or feature
+      notes live in `docs/code/*.md` or `docs/feature/*.md`.
+  - table:
+      headers:
+        - "Gate"
+        - "Scope"
+        - "What it enforces"
+      rows:
+        - - "`just check`"
+          - "Every package on the host OS"
+          - "`odin check` with strict vet flags: `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`. Programs are checked normally; libraries use `-no-entry-point`."
+        - - "`just test`"
+          - "Every package with `*_test.odin`"
+          - "`odin test` with the same vet flags plus `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`."
+        - - "`just check-cross`"
+          - "Every package for `windows_amd64` and `darwin_arm64`"
+          - "Catches OS-boundary and target-specific type breakage before review."
+        - - "`just check-wasm`"
+          - "Named WASM-safe pure packages for `js_wasm32`"
+          - "Uses `-no-entry-point`, excludes test files and native-only file helpers, and proves the pure layers stay WASM-safe."
+        - - "Release build"
+          - "Shipped binaries"
+          - "Uses `-o:speed -lto:thin -min-link-libs`; performance claims come from release builds."
+  - bullets:
+      - "Never delete tests or weaken assertions. Fix the cause and rerun the gate."
+      - "Never claim an unrun check passed; report the exact command and result."
+      - "Live network tests are opt-in. Compositor smoke tests self-skip when `WAYLAND_DISPLAY` is unset; skip them explicitly during development only with `ONAZ_SKIP_COMPOSITOR_SMOKE=1`."
+      - "Benchmarks are dated measurements on named hardware and compiler versions, not guarantees."
+  - do_dont:
+      - title: "Fix the cause, never weaken the gate"
+        lang: odin
+        do: |
+          // Fix the overflow or ownership bug the test caught,
+          // then rerun: just check && just test
+        dont: |
+          // Never relax an assertion or skip a failing test
+          // to make the gate green.
+          testing.expect(t, true, "disabled failing check")
+        note: "A weakened test hides the regression and breaks the contract."
+  - h2: "How AI agents build Onaz under this contract"
+  - p: >-
+      Agents follow `AGENTS.md`, `.agents/docs/ODIN_RULES.md` and
+      `.agents/docs/ODIN_PATTERNS.md`, read the package README and surrounding
+      code before editing, and keep changes strictly inside the requested task.
+  - bullets:
+      - "Verify local stdlib signatures against `/usr/local/Odin/core/` and `/usr/local/Odin/vendor/` instead of guessing."
+      - "Never delete tests or weaken assertions."
+      - "Never silently refactor beyond the task, hide a vulnerability or backdated assumption, or add a dependency without asking."
+      - "Benchmark before optimizing and after; measure resident memory when a change adds any."
+      - "When code and brief disagree, follow the code and report the difference instead of inventing behavior."
+      - "Keep project decisions in the repository's `.agents/memory`; do not write decisions to user-global assistant memory."
+      - "Review every change against this contract before commit: ownership and cleanup, platform boundary, raw proofs, comments and docs match code, and all required gates passed on the target."
+  - callout:
+      kind: info
+      title: "Usage and clarifications"
+      body: >-
+        For a quick walkthrough of the frame model and ownership diagram, read
+        the paradigm page. For the build commands and gate workflow, read the
+        quickstart page. For package-level agent guidance and pitfalls, read
+        the AI and agents page.
+  - h2: "Pre-commit checklist"
+  - table:
+      headers:
+        - "Check"
+        - "Pass condition"
+      rows:
+        - - "Data paths"
+          - "Crash-safe writes, checked arithmetic, every error returned or collected."
+        - - "Core boundary"
+          - "No foreign or OS code in cores; backends selected by build tags or suffixes."
+        - - "Memory"
+          - "Explicit allocator parameters, immediate defers, no temp allocator in libraries, arenas destroyed."
+        - - "Layout and language"
+          - "Flat arrays and handles, valid `T{}`, `@(require_results)`, `or_return`, exhaustive switches, new `core:os`."
+        - - "Proofs"
+          - "Atomic ordering comments and raw-memory bounds, alignment, lifetime and aliasing comments present."
+        - - "Files and tests"
+          - "Files within 300-550 sweet spot (800 hard cap), procs within 100 lines, sibling tests kept and strengthened."
+        - - "Gates"
+          - "`just check`, `just test`, plus `just check-cross` and `just check-wasm` when applicable, all actually run and passing."
