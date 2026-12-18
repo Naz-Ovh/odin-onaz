@@ -19,11 +19,12 @@ ok := nanoid.is_valid_default(id)
 ok = nanoid.is_valid_custom(id, alpha)
 ```
 
-- Default alphabet is the 64-char URL-safe set (`_-0-9a-zA-Z`) with fast
-  `b & 63` mapping and a 256-byte validator LUT.
+- Default alphabet is the 64-char URL-safe set (`_-0-9a-zA-Z`) with SIMD
+  16-byte mapping/validation fast paths when `core:simd` has hardware SIMD,
+  and scalar fallbacks otherwise.
 - `alphabet_init` accepts `2..256` unique-or-repeated byte characters,
   precomputes a bitmask and a power-of-two flag. Power-of-two alphabets use
-  direct masking; others use unbiased rejection sampling.
+  direct masking; others use unbiased, branchless rejection sampling.
 - `from_entropy_custom_into` returns the exact number of entropy bytes
   `consumed`; on partial entropy it returns the written prefix and
   `.Insufficient_Entropy`.
@@ -41,11 +42,19 @@ fixed := nanoid.new_fixed()                // [21]u8 on the stack
 buf: [128]u8
 id, err := nanoid.generate_into(buf[:])    // zero allocations
 id, err := nanoid.generate_custom_into(buf[:], alpha)
+
+// Caller-owned CSPRNG pool: zero-init valid, refills 4096 bytes at a time.
+pool: nanoid.Rng_Pool
+id, err = nanoid.pool_new(&pool)
+id, err = nanoid.pool_generate_into(&pool, buf[:])
+id, err = nanoid.pool_generate_custom_into(&pool, buf[:], alpha)
+fixed = nanoid.pool_new_fixed(&pool)
 ```
 
 `new*` allocate exactly `size` bytes with the given allocator and reject
 `size <= 0` with `.Invalid_Length`. Long IDs are generated in stack-buffer
-chunks, so `generate_into` and `generate_custom_into` never allocate.
+chunks, so `generate_into`, `generate_custom_into`, and the `pool_*` helpers
+never allocate.
 
 ## Tests
 

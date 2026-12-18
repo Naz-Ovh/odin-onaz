@@ -2,7 +2,9 @@
 #+build !js
 package nanoid
 
+import "base:intrinsics"
 import "core:mem"
+import "core:simd"
 import "core:testing"
 
 @(test)
@@ -291,4 +293,257 @@ test_zero_alloc :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(track.allocation_map), 0)
 	testing.expect_value(t, len(track.bad_free_array), 0)
 	testing.expect_value(t, track.total_allocation_count, i64(0))
+}
+
+@(test)
+test_simd_default_helpers_exhaustive :: proc(t: ^testing.T) {
+	raw_arr: [16]u8
+	out: [16]u8
+	alphabet := DEFAULT_ALPHABET
+	for step in 0 ..< 16 {
+		base := step * 16
+		for k in 0 ..< 16 {
+			raw_arr[k] = u8(base + k)
+		}
+		v := intrinsics.unaligned_load((^simd.u8x16)(&raw_arr[0]))
+		intrinsics.unaligned_store((^simd.u8x16)(&out[0]), map_default16(v))
+		for k in 0 ..< 16 {
+			b := u8(base + k)
+			want := alphabet[int(b & 63)]
+			testing.expect_value(t, out[k], want)
+		}
+		mapped_bits := transmute(u16)intrinsics.simd_extract_msbs(valid_default16(v))
+		want_bits: u16
+		for k in 0 ..< 16 {
+			if DEFAULT_LUT[u8(base + k)] {
+				want_bits |= u16(1) << uint(k)
+			}
+		}
+		testing.expect_value(t, mapped_bits, want_bits)
+	}
+}
+
+@(test)
+test_is_valid_default_lengths_and_positions :: proc(t: ^testing.T) {
+	alphabet := DEFAULT_ALPHABET
+	buf: [65]u8
+	for i in 0 ..< len(buf) {
+		buf[i] = alphabet[i % len(alphabet)]
+	}
+	lengths := [?]int{4, 15, 16, 21, 32, 65}
+	for n in lengths {
+		testing.expectf(t, is_valid_default(string(buf[:n])), "valid len %d", n)
+		positions := [?]int{0, n / 2, n - 1}
+		for pos in positions {
+			saved := buf[pos]
+			buf[pos] = '!'
+			testing.expectf(
+				t,
+				!is_valid_default(string(buf[:n])),
+				"invalid len %d pos %d",
+				n,
+				pos,
+			)
+			buf[pos] = saved
+		}
+	}
+}
+
+@(test)
+test_rng_pool :: proc(t: ^testing.T) {
+	p: Rng_Pool
+	testing.expect_value(t, p.pos, 0)
+	fixed := pool_new_fixed(&p)
+	testing.expect(t, is_valid_default(string(fixed[:])))
+	testing.expect_value(t, p.pos, len(p.buf) - DEFAULT_LEN)
+
+	buf: [300]u8
+	ps, perr := pool_generate_into(&p, buf[:])
+	testing.expect_value(t, perr, Error.None)
+	testing.expect_value(t, len(ps), len(buf))
+	testing.expect(t, is_valid_default(ps))
+
+	long_buf: [5000]u8
+	ls, lerr := pool_generate_into(&p, long_buf[:])
+	testing.expect_value(t, lerr, Error.None)
+	testing.expect_value(t, len(ls), len(long_buf))
+	testing.expect(t, is_valid_default(ls))
+
+	alpha, aerr := alphabet_init("0123456789abcdefghijklmnopqrstuvwxyz")
+	testing.expect_value(t, aerr, Error.None)
+	cp: Rng_Pool
+	cbuf: [300]u8
+	cs, cerr := pool_generate_custom_into(&cp, cbuf[:], alpha)
+	testing.expect_value(t, cerr, Error.None)
+	testing.expect_value(t, len(cs), len(cbuf))
+	testing.expect(t, is_valid_custom(cs, alpha))
+	for _ in 0 ..< 100 {
+		small: [60]u8
+		chunk, cchunk := pool_generate_custom_into(&cp, small[:], alpha)
+		testing.expect_value(t, cchunk, Error.None)
+		testing.expect(t, is_valid_custom(chunk, alpha))
+	}
+
+	allocated, nerr := pool_new(&p)
+	testing.expect_value(t, nerr, Error.None)
+	testing.expect_value(t, len(allocated), DEFAULT_LEN)
+	testing.expect(t, is_valid_default(allocated))
+	delete(allocated)
+
+	_, e_len := pool_generate_into(&p, nil)
+	testing.expect_value(t, e_len, Error.Invalid_Length)
+	_, e_c_len := pool_generate_custom_into(&cp, nil, alpha)
+	testing.expect_value(t, e_c_len, Error.Invalid_Length)
+	_, e_alpha := pool_generate_custom_into(&cp, cbuf[:], {})
+	testing.expect_value(t, e_alpha, Error.Invalid_Alphabet)
+}
+
+@(test)
+test_pool_zero_alloc :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	old := context.allocator
+	context.allocator = mem.tracking_allocator(&track)
+
+	p: Rng_Pool
+	cp: Rng_Pool
+	alpha, aerr := alphabet_init("0123456789abcdefghijklmnopqrstuvwxyz")
+	buf: [300]u8
+	cbuf: [300]u8
+	s1, e1 := pool_generate_into(&p, buf[:])
+	s2, e2 := pool_generate_custom_into(&cp, cbuf[:], alpha)
+	fixed := pool_new_fixed(&p)
+	ok1 := is_valid_default(s1)
+	ok2 := is_valid_custom(s2, alpha)
+	ok3 := is_valid_default(string(fixed[:]))
+
+	context.allocator = old
+	testing.expect_value(t, aerr, Error.None)
+	testing.expect_value(t, e1, Error.None)
+	testing.expect_value(t, e2, Error.None)
+	testing.expect(t, ok1 && ok2 && ok3)
+	testing.expect_value(t, len(track.allocation_map), 0)
+	testing.expect_value(t, len(track.bad_free_array), 0)
+	testing.expect_value(t, track.total_allocation_count, i64(0))
+}
+
+@(private)
+custom_reference :: proc(dst: []u8, alpha: Alphabet, entropy: []u8) -> (int, int) {
+	i := 0
+	j := 0
+	for i < len(dst) && j < len(entropy) {
+		idx := u16(entropy[j] & alpha.mask)
+		j += 1
+		if idx < alpha.len {
+			dst[i] = alpha.chars[int(idx)]
+			i += 1
+		}
+	}
+	return i, j
+}
+
+@(test)
+test_custom_rejection_simd_matches_reference :: proc(t: ^testing.T) {
+	alphas := [?]string{
+		"abc",
+		"abcdefg",
+		"0123456789abcde",
+		"0123456789abcdefghijklmnop",
+		"0123456789abcdefghijklmnopqrstuvwxyz",
+		"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL",
+		"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!",
+	}
+	targets := [?]int{1, 7, 16, 21, 36, 47, 48}
+	ent_lens := [?]int{0, 1, 7, 15, 16, 17, 31, 48, 63, 64, 65, 100, 128}
+	dst: [48]u8
+	ref: [48]u8
+	entropy: [128]u8
+	for astr in alphas {
+		alpha, aerr := alphabet_init(astr)
+		testing.expect_value(t, aerr, Error.None)
+		for target in targets {
+			for ent_len in ent_lens {
+				for k in 0 ..< ent_len {
+					entropy[k] = u8((k * 37 + ent_len * 11 + target * 5 + 1) & 0xff)
+				}
+				s, consumed, err := from_entropy_custom_into(
+					dst[:target],
+					alpha,
+					entropy[:ent_len],
+				)
+				ri, rj := custom_reference(ref[:target], alpha, entropy[:ent_len])
+				if ri == target {
+					testing.expectf(t, err == .None, "a %d target %d ent %d", len(astr), target, ent_len)
+				} else {
+					testing.expectf(t, err == .Insufficient_Entropy, "a %d target %d ent %d", len(astr), target, ent_len)
+				}
+				testing.expect_value(t, consumed, rj)
+				testing.expect_value(t, len(s), ri)
+				for k in 0 ..< ri {
+					if dst[k] != ref[k] {
+						testing.expectf(t, false, "a %d target %d ent %d k %d: %v != %v", len(astr), target, ent_len, k, dst[k], ref[k])
+						break
+					}
+				}
+			}
+		}
+	}
+
+	alpha_buf: [100]u8
+	for k in 0 ..< 100 {
+		alpha_buf[k] = u8(33 + k)
+	}
+	big, berr := alphabet_init(string(alpha_buf[:]))
+	testing.expect_value(t, berr, Error.None)
+	for k in 0 ..< 128 {
+		entropy[k] = u8((k * 29 + 7) & 0xff)
+	}
+	s, consumed, err := from_entropy_custom_into(dst[:40], big, entropy[:128])
+	ri, rj := custom_reference(ref[:40], big, entropy[:128])
+	testing.expect_value(t, err, Error.None)
+	testing.expect_value(t, consumed, rj)
+	testing.expect_value(t, len(s), ri)
+	for k in 0 ..< ri {
+		testing.expect_value(t, dst[k], ref[k])
+	}
+}
+
+@(test)
+test_rng_pool_zero_init_refill :: proc(t: ^testing.T) {
+	p: Rng_Pool
+	first_buf: [DEFAULT_LEN]u8
+	first, ferr := pool_generate_into(&p, first_buf[:])
+	testing.expect_value(t, ferr, Error.None)
+	all_underscore := true
+	for b in first_buf {
+		if b != '_' {
+			all_underscore = false
+		}
+	}
+	testing.expect(t, !all_underscore)
+	testing.expect(t, is_valid_default(first))
+	testing.expect_value(t, p.pos, len(p.buf) - DEFAULT_LEN)
+
+	alpha, aerr := alphabet_init("0123456789abcdefghijklmnopqrstuvwxyz")
+	testing.expect_value(t, aerr, Error.None)
+	cp: Rng_Pool
+	cbuf: [36]u8
+	cid, cerr := pool_generate_custom_into(&cp, cbuf[:], alpha)
+	testing.expect_value(t, cerr, Error.None)
+	all_zero := true
+	for b in cbuf {
+		if b != '0' {
+			all_zero = false
+		}
+	}
+	testing.expect(t, !all_zero)
+	testing.expect(t, is_valid_custom(cid, alpha))
+
+	drain: [4096]u8
+	_, derr := pool_generate_into(&p, drain[:])
+	testing.expect_value(t, derr, Error.None)
+	second := pool_new_fixed(&p)
+	testing.expect(t, string(first_buf[:]) != string(second[:]))
+	testing.expect(t, is_valid_default(string(second[:])))
 }
