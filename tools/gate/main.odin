@@ -71,6 +71,9 @@ WASM_PKGS :: [?]string{
 	"crypto/vault",
 	"chain/hedera/core",
 	"chain/wallet",
+	"id/nuuid",
+	"id/ulid",
+	"id/nanoid",
 }
 
 Pkg :: struct {
