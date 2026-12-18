@@ -9,8 +9,10 @@ import vmem "core:mem/virtual"
 @(private)
 Codegen :: struct {
 	out:           strings.Builder,
+	decls:         strings.Builder,
 	scratch_arena: vmem.Arena,
 	scratch_alloc: runtime.Allocator,
+	init_stmts:    [dynamic]string,
 	next_id:       int,
 }
 
@@ -56,16 +58,33 @@ odin_quote :: proc(g: ^Codegen, text: string) -> string {
 }
 
 @(private)
+array_elem_uses_init :: proc(elem_type: string) -> bool {
+	switch elem_type {
+	case "string", "[]string", "bool", "int", "i64", "u64", "f32", "f64", "u8", "u32":
+		return false
+	}
+	return true
+}
+
+@(private)
 slice_of_exprs :: proc(g: ^Codegen, elem_type: string, exprs: []string) -> string {
 	if len(exprs) == 0 {
 		return "nil"
 	}
 	name := fresh_name(g, "_docs_ir_arr")
-	fmt.sbprintf(&g.out, "@(private)\n%s := [?]%s{{\n", name, elem_type)
-	for expr in exprs {
-		fmt.sbprintf(&g.out, "\t%s,\n", expr)
+	if array_elem_uses_init(elem_type) {
+		fmt.sbprintf(&g.decls, "@(private)\n%s: [%d]%s\n\n", name, len(exprs), elem_type)
+		for expr, idx in exprs {
+			stmt := fmt.aprintf("%s[%d] = %s", name, idx, expr, allocator = g.scratch_alloc)
+			append(&g.init_stmts, stmt)
+		}
+		return fmt.aprintf("%s[:]", name, allocator = g.scratch_alloc)
 	}
-	strings.write_string(&g.out, "}\n\n")
+	fmt.sbprintf(&g.decls, "@(private)\n%s := [?]%s{{\n", name, elem_type)
+	for expr in exprs {
+		fmt.sbprintf(&g.decls, "\t%s,\n", expr)
+	}
+	strings.write_string(&g.decls, "}\n\n")
 	return fmt.aprintf("%s[:]", name, allocator = g.scratch_alloc)
 }
 
@@ -374,6 +393,14 @@ emit_api_items :: proc(g: ^Codegen, items: []Api_Item) -> string {
 		write_odin_string(&b, item.sig)
 		strings.write_string(&b, ", brief = ")
 		write_odin_string(&b, item.brief)
+		if len(item.details) > 0 {
+			strings.write_string(&b, ", details = ")
+			write_odin_string(&b, item.details)
+		}
+		if len(item.example) > 0 {
+			strings.write_string(&b, ", example = ")
+			write_odin_string(&b, item.example)
+		}
 		strings.write_byte(&b, '}')
 		append(&exprs, strings.to_string(b))
 	}
@@ -396,6 +423,10 @@ emit_package_spec :: proc(g: ^Codegen, pkg: ^Package_Spec) -> string {
 	write_odin_string(&b, pkg.path)
 	strings.write_string(&b, ", brief = ")
 	write_odin_string(&b, pkg.brief)
+	if len(pkg.details) > 0 {
+		strings.write_string(&b, ", details = ")
+		write_odin_string(&b, pkg.details)
+	}
 	strings.write_string(&b, ", status = ")
 	write_odin_string(&b, pkg.status)
 	strings.write_string(&b, ", guide = ")
@@ -443,10 +474,26 @@ emit_package_group :: proc(g: ^Codegen, group: ^Package_Group) -> string {
 }
 
 @(private)
+emit_page_slice :: proc(g: ^Codegen, pages: []Page) -> string {
+	if len(pages) == 0 {
+		return "nil"
+	}
+	exprs := make([dynamic]string, 0, len(pages), g.scratch_alloc)
+	for pi in 0 ..< len(pages) {
+		append(&exprs, emit_page(g, &pages[pi]))
+	}
+	return slice_of_exprs(g, "docs_ir.Page", exprs[:])
+}
+
+@(private)
 emit_page :: proc(g: ^Codegen, page: ^Page) -> string {
 	aliases := emit_string_slice(g, page.aliases)
 	see := emit_string_slice(g, page.see)
 	blocks := emit_blocks(g, page.blocks)
+	children := ""
+	if len(page.children) > 0 {
+		children = emit_page_slice(g, page.children)
+	}
 	b: strings.Builder
 	strings.builder_init(&b, g.scratch_alloc)
 	strings.write_string(&b, "docs_ir.Page{key = ")
@@ -459,6 +506,10 @@ emit_page :: proc(g: ^Codegen, page: ^Page) -> string {
 	write_odin_string(&b, page.title)
 	strings.write_string(&b, ", brief = ")
 	write_odin_string(&b, page.brief)
+	if len(page.parent) > 0 {
+		strings.write_string(&b, ", parent = ")
+		write_odin_string(&b, page.parent)
+	}
 	if len(page.aliases) > 0 {
 		fmt.sbprintf(&b, ", aliases = %s", aliases)
 	}
@@ -468,18 +519,16 @@ emit_page :: proc(g: ^Codegen, page: ^Page) -> string {
 	if len(page.blocks) > 0 {
 		fmt.sbprintf(&b, ", blocks = %s", blocks)
 	}
+	if len(page.children) > 0 {
+		fmt.sbprintf(&b, ", children = %s", children)
+	}
 	strings.write_byte(&b, '}')
 	return strings.to_string(b)
 }
 
 @(private)
 emit_section :: proc(g: ^Codegen, section: ^Section) -> string {
-	exprs := make([dynamic]string, 0, len(section.pages), g.scratch_alloc)
-	for pi in 0 ..< len(section.pages) {
-		page := &section.pages[pi]
-		append(&exprs, emit_page(g, page))
-	}
-	pages := slice_of_exprs(g, "docs_ir.Page", exprs[:])
+	pages := emit_page_slice(g, section.pages)
 	b: strings.Builder
 	strings.builder_init(&b, g.scratch_alloc)
 	strings.write_string(&b, "docs_ir.Section{id = ")
@@ -515,6 +564,37 @@ emit_site_expr :: proc(g: ^Codegen, site: ^Site_Config) -> string {
 	return strings.to_string(b)
 }
 
+@(private)
+render_init_procs :: proc(g: ^Codegen) {
+	if len(g.init_stmts) == 0 {
+		return
+	}
+	chunk_size :: 48
+	if len(g.init_stmts) <= chunk_size {
+		strings.write_string(&g.out, "@(init)\n@(private)\n_docs_ir_init :: proc \"contextless\"() {\n")
+		for stmt in g.init_stmts {
+			fmt.sbprintf(&g.out, "\t%s\n", stmt)
+		}
+		strings.write_string(&g.out, "}\n\n")
+		return
+	}
+	chunk_count := (len(g.init_stmts) + chunk_size - 1) / chunk_size
+	for ci in 0 ..< chunk_count {
+		start := ci * chunk_size
+		end := min(start + chunk_size, len(g.init_stmts))
+		fmt.sbprintf(&g.out, "@(private)\n_docs_ir_init_%d :: proc \"contextless\"() {{\n", ci)
+		for si in start ..< end {
+			fmt.sbprintf(&g.out, "\t%s\n", g.init_stmts[si])
+		}
+		strings.write_string(&g.out, "}\n\n")
+	}
+	strings.write_string(&g.out, "@(init)\n@(private)\n_docs_ir_init :: proc \"contextless\"() {\n")
+	for ci in 0 ..< chunk_count {
+		fmt.sbprintf(&g.out, "\t_docs_ir_init_%d()\n", ci)
+	}
+	strings.write_string(&g.out, "}\n\n")
+}
+
 // render_odin_embedded emits static backing arrays plus a Catalog variable.
 render_odin_embedded :: proc(
 	cat: ^Catalog,
@@ -529,6 +609,8 @@ render_odin_embedded :: proc(
 	}
 	defer vmem.arena_destroy(&g.scratch_arena)
 	g.scratch_alloc = vmem.arena_allocator(&g.scratch_arena)
+	strings.builder_init(&g.decls, g.scratch_alloc)
+	g.init_stmts = make([dynamic]string, 0, 32, g.scratch_alloc)
 	fmt.sbprintf(&g.out, "package %s\n\nimport docs_ir \"../docs_ir\"\n\n", pkg_name)
 	if cat == nil {
 		fmt.sbprintf(&g.out, "%s := docs_ir.Catalog{{}}\n", var_name)
@@ -547,6 +629,8 @@ render_odin_embedded :: proc(
 		append(&group_exprs, emit_package_group(&g, group))
 	}
 	groups_expr := slice_of_exprs(&g, "docs_ir.Package_Group", group_exprs[:])
+	strings.write_string(&g.out, strings.to_string(g.decls))
+	render_init_procs(&g)
 	strings.write_string(&g.out, var_name)
 	strings.write_string(&g.out, " := docs_ir.Catalog{\n\tsite = ")
 	strings.write_string(&g.out, site_expr)

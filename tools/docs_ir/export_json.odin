@@ -3,8 +3,6 @@ package docs_ir
 
 import "base:runtime"
 import "core:fmt"
-import "core:os"
-import "core:path/filepath"
 import "core:strings"
 
 @(private)
@@ -380,6 +378,7 @@ json_write_page :: proc(
 	cat: ^Catalog,
 	page: ^Page,
 	allocator: runtime.Allocator,
+	depth := 0,
 ) {
 	doc := page_doc_path(&cat.site, page, allocator)
 	url := page_url(&cat.site, page, allocator)
@@ -389,6 +388,8 @@ json_write_page :: proc(
 	json_write_string(b, page.slug)
 	strings.write_string(b, ",\"folder\":")
 	json_write_string(b, page.folder)
+	strings.write_string(b, ",\"parent\":")
+	json_write_string(b, page.parent)
 	strings.write_string(b, ",\"doc_path\":")
 	json_write_string(b, doc)
 	strings.write_string(b, ",\"url\":")
@@ -406,6 +407,15 @@ json_write_page :: proc(
 	json_write_toc_blocks(b, page.blocks, allocator, &first, 0)
 	strings.write_string(b, "],\"blocks\":[")
 	json_write_blocks(b, cat, page.blocks, allocator, 0)
+	strings.write_string(b, "],\"children\":[")
+	if depth < 64 {
+		for cidx in 0 ..< len(page.children) {
+			if cidx > 0 {
+				strings.write_byte(b, ',')
+			}
+			json_write_page(b, cat, &page.children[cidx], allocator, depth + 1)
+		}
+	}
 	strings.write_string(b, "]}")
 	delete(doc, allocator)
 	delete(url, allocator)
@@ -441,6 +451,10 @@ json_write_api_items :: proc(b: ^strings.Builder, api: []Api_Item) {
 		json_write_string(b, item.sig)
 		strings.write_string(b, ",\"brief\":")
 		json_write_string(b, item.brief)
+		strings.write_string(b, ",\"details\":")
+		json_write_string(b, item.details)
+		strings.write_string(b, ",\"example\":")
+		json_write_string(b, item.example)
 		strings.write_byte(b, '}')
 	}
 	strings.write_byte(b, ']')
@@ -456,6 +470,8 @@ json_write_package :: proc(b: ^strings.Builder, pkg: ^Package_Spec) {
 	json_write_string(b, pkg.path)
 	strings.write_string(b, ",\"brief\":")
 	json_write_string(b, pkg.brief)
+	strings.write_string(b, ",\"details\":")
+	json_write_string(b, pkg.details)
 	strings.write_string(b, ",\"status\":")
 	json_write_string(b, pkg.status)
 	strings.write_string(b, ",\"guide\":")
@@ -525,21 +541,40 @@ json_write_search_entry :: proc(
 }
 
 @(private)
+json_write_search_pages :: proc(
+	b: ^strings.Builder,
+	cat: ^Catalog,
+	pages: []Page,
+	section_id: string,
+	first: ^bool,
+	allocator: runtime.Allocator,
+	depth := 0,
+) {
+	if depth > 64 {
+		return
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		if !first^ {
+			strings.write_byte(b, ',')
+		}
+		first^ = false
+		doc := page_doc_path(&cat.site, page, allocator)
+		json_write_search_entry(b, "page", page.key, page.title, page.brief, doc, section_id, page.aliases)
+		delete(doc, allocator)
+		if len(page.children) > 0 {
+			json_write_search_pages(b, cat, page.children, section_id, first, allocator, depth + 1)
+		}
+	}
+}
+
+@(private)
 json_write_search :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runtime.Allocator) {
 	strings.write_byte(b, '[')
 	first := true
 	for si in 0 ..< len(cat.sections) {
 		section := &cat.sections[si]
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			if !first {
-				strings.write_byte(b, ',')
-			}
-			first = false
-			doc := page_doc_path(&cat.site, page, allocator)
-			json_write_search_entry(b, "page", page.key, page.title, page.brief, doc, section.id, page.aliases)
-			delete(doc, allocator)
-		}
+		json_write_search_pages(b, cat, section.pages, section.id, &first, allocator)
 	}
 	for gi in 0 ..< len(cat.package_groups) {
 		group := &cat.package_groups[gi]
@@ -553,119 +588,4 @@ json_write_search :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runtime
 		}
 	}
 	strings.write_byte(b, ']')
-}
-
-// render_site_json serializes the full catalog for the static website.
-render_site_json :: proc(cat: ^Catalog, allocator := context.allocator) -> string {
-	b: strings.Builder
-	strings.builder_init(&b, allocator)
-	if cat == nil {
-		strings.write_string(&b, "{\"site\":{},\"sections\":[],\"package_groups\":[],\"search\":[]}\n")
-		return strings.to_string(b)
-	}
-	strings.write_string(&b, "{\"site\":")
-	json_write_site(&b, &cat.site)
-	strings.write_string(&b, ",\"sections\":[")
-	for section, idx in cat.sections {
-		if idx > 0 {
-			strings.write_byte(&b, ',')
-		}
-		strings.write_string(&b, "{\"id\":")
-		json_write_string(&b, section.id)
-		strings.write_string(&b, ",\"folder\":")
-		json_write_string(&b, section.folder)
-		strings.write_string(&b, ",\"title\":")
-		json_write_string(&b, section.title)
-		strings.write_string(&b, ",\"pages\":[")
-		for pidx in 0 ..< len(section.pages) {
-			if pidx > 0 {
-				strings.write_byte(&b, ',')
-			}
-			page := &section.pages[pidx]
-			json_write_page(&b, cat, page, allocator)
-		}
-		strings.write_string(&b, "]}")
-	}
-	strings.write_string(&b, "],\"package_groups\":")
-	json_write_package_groups(&b, cat.package_groups)
-	strings.write_string(&b, ",\"search\":")
-	json_write_search(&b, cat, allocator)
-	strings.write_string(&b, "}\n")
-	return strings.to_string(b)
-}
-
-@(private)
-write_text_atomic :: proc(path: string, content: string, allocator: runtime.Allocator) -> Load_Error {
-	if len(path) == 0 {
-		return make_load_error("", 0, 0, "output path is empty", allocator)
-	}
-	dir := os.dir(path)
-	if len(dir) > 0 && dir != "." && !os.exists(dir) {
-		if derr := os.make_directory_all(dir); derr != nil {
-			return make_load_error(path, 0, 0, "cannot create parent directory", allocator)
-		}
-	}
-	tmp_path := fmt.aprintf("%s.tmp", path, allocator = allocator)
-	defer delete(tmp_path, allocator)
-	if werr := os.write_entire_file(tmp_path, content); werr != nil {
-		_ = os.remove(tmp_path)
-		return make_load_error(path, 0, 0, "cannot write output file", allocator)
-	}
-	if rerr := os.rename(tmp_path, path); rerr != nil {
-		_ = os.remove(tmp_path)
-		return make_load_error(path, 0, 0, "cannot replace output file", allocator)
-	}
-	return {}
-}
-
-@(private)
-export_llms_bundle :: proc(cat: ^Catalog, dir: string, allocator: runtime.Allocator) -> Load_Error {
-	llms_path, jerr := filepath.join({dir, "llms.txt"}, allocator)
-	if jerr != nil {
-		return make_load_error(dir, 0, 0, "cannot build llms.txt path", allocator)
-	}
-	defer delete(llms_path, allocator)
-	llms_text := render_llms_txt(cat, allocator)
-	defer delete(llms_text, allocator)
-	if err := write_text_atomic(llms_path, llms_text, allocator); len(err.message) > 0 {
-		return err
-	}
-	full_path, ferr := filepath.join({dir, "llms-full.txt"}, allocator)
-	if ferr != nil {
-		return make_load_error(dir, 0, 0, "cannot build llms-full.txt path", allocator)
-	}
-	defer delete(full_path, allocator)
-	full_text := render_llms_full_txt(cat, allocator)
-	defer delete(full_text, allocator)
-	return write_text_atomic(full_path, full_text, allocator)
-}
-
-// export_site writes the JSON bundle and optional llms.txt directories atomically.
-@(require_results)
-export_site :: proc(
-	cat: ^Catalog,
-	json_out_path: string,
-	llms_dir := "",
-	root_llms_dir := "",
-	allocator := context.allocator,
-) -> Load_Error {
-	if cat == nil {
-		return make_load_error(json_out_path, 0, 0, "catalog is nil", allocator)
-	}
-	json_text := render_site_json(cat, allocator)
-	defer delete(json_text, allocator)
-	if err := write_text_atomic(json_out_path, json_text, allocator); len(err.message) > 0 {
-		return err
-	}
-	if len(llms_dir) > 0 {
-		if err := export_llms_bundle(cat, llms_dir, allocator); len(err.message) > 0 {
-			return err
-		}
-	}
-	if len(root_llms_dir) > 0 {
-		if err := export_llms_bundle(cat, root_llms_dir, allocator); len(err.message) > 0 {
-			return err
-		}
-	}
-	return {}
 }

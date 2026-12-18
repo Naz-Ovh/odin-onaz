@@ -16,11 +16,17 @@ Decode_Ctx :: struct {
 	err_alloc: runtime.Allocator,
 }
 
+Page_Entry :: struct {
+	key:      string,
+	file:     string,
+	children: []Page_Entry,
+}
+
 Section_Draft :: struct {
-	id:        string,
-	folder:    string,
-	title:     string,
-	page_keys: []string,
+	id:     string,
+	folder: string,
+	title:  string,
+	pages:  []Page_Entry,
 }
 
 Index_Data :: struct {
@@ -257,6 +263,53 @@ decode_site_config :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> (Site_Config, 
 }
 
 @(private)
+decode_page_entries :: proc(c: ^Decode_Ctx, node: yaml.Node_Id, depth: int) -> ([]Page_Entry, Load_Error) {
+	if depth > 64 {
+		return nil, ctx_error(c, node, "page nesting is too deep")
+	}
+	seq, serr := as_seq_node(c, node, "expected 'pages' sequence")
+	if len(serr.message) > 0 {
+		return nil, serr
+	}
+	out: [dynamic]Page_Entry
+	out.allocator = c.alloc
+	for ch := yaml.first_child(c.t, seq); ch != yaml.NO_NODE; ch = yaml.next_sibling(c.t, ch) {
+		item := resolve_node(c.t, ch)
+		if item == yaml.NO_NODE {
+			return nil, ctx_error(c, item, "expected page string or mapping")
+		}
+		kind := yaml.node_kind(c.t, item)
+		switch kind {
+		case .Scalar:
+			append(&out, Page_Entry{key = clone_arena_string(yaml.val_text(c.t, item), c.alloc)})
+		case .Null:
+			append(&out, Page_Entry{})
+		case .Map:
+			entry: Page_Entry
+			err: Load_Error
+			entry.key, err = map_string(c, item, "key")
+			if len(err.message) > 0 {
+				return nil, err
+			}
+			entry.file, err = map_string(c, item, "file")
+			if len(err.message) > 0 {
+				return nil, err
+			}
+			if children_node := map_val_id(c, item, "children"); children_node != yaml.NO_NODE {
+				entry.children, err = decode_page_entries(c, children_node, depth + 1)
+				if len(err.message) > 0 {
+					return nil, err
+				}
+			}
+			append(&out, entry)
+		case .Seq, .Alias:
+			return nil, ctx_error(c, item, "expected page string or mapping")
+		}
+	}
+	return out[:], {}
+}
+
+@(private)
 decode_section_drafts :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> ([]Section_Draft, Load_Error) {
 	node := map_val_id(c, root, "sections")
 	if node == yaml.NO_NODE {
@@ -288,9 +341,11 @@ decode_section_drafts :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> ([]Section_
 		if len(err.message) > 0 {
 			return nil, err
 		}
-		draft.page_keys, err = map_string_seq(c, sec_map, "pages")
-		if len(err.message) > 0 {
-			return nil, err
+		if pages_node := map_val_id(c, sec_map, "pages"); pages_node != yaml.NO_NODE {
+			draft.pages, err = decode_page_entries(c, pages_node, 0)
+			if len(err.message) > 0 {
+				return nil, err
+			}
 		}
 		append(&out, draft)
 	}
@@ -350,6 +405,13 @@ decode_page_fields :: proc(c: ^Decode_Ctx, root: yaml.Node_Id, page: ^Page) -> L
 	if len(err.message) > 0 {
 		return err
 	}
+	folder, ferr := map_string(c, root, "folder")
+	if len(ferr.message) > 0 {
+		return ferr
+	}
+	if len(folder) > 0 {
+		page.folder = folder
+	}
 	page.brief, err = map_string(c, root, "brief")
 	if len(err.message) > 0 {
 		return err
@@ -376,11 +438,19 @@ decode_page_fields :: proc(c: ^Decode_Ctx, root: yaml.Node_Id, page: ^Page) -> L
 load_page_file :: proc(
 	content_dir: string,
 	key: string,
+	file_override: string,
 	folder: string,
 	alloc: runtime.Allocator,
 	err_alloc: runtime.Allocator,
 ) -> (Page, Load_Error) {
-	filename := fmt.aprintf("%s.yaml", key, allocator = alloc)
+	base := key
+	if len(file_override) > 0 {
+		base = file_override
+	}
+	filename := base
+	if !strings.has_suffix(base, ".yaml") {
+		filename = fmt.aprintf("%s.yaml", base, allocator = alloc)
+	}
 	path, jerr := filepath.join({content_dir, "pages", filename}, alloc)
 	if jerr != nil {
 		return {}, make_load_error(content_dir, 0, 0, "cannot build page path", err_alloc)
@@ -409,176 +479,35 @@ load_page_file :: proc(
 }
 
 @(private)
-decode_api_items :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> ([]Api_Item, Load_Error) {
-	seq, serr := as_seq_node(c, node, "expected 'api' sequence")
-	if len(serr.message) > 0 {
-		return nil, serr
-	}
-	out: [dynamic]Api_Item
-	out.allocator = c.alloc
-	for ch := yaml.first_child(c.t, seq); ch != yaml.NO_NODE; ch = yaml.next_sibling(c.t, ch) {
-		item := resolve_node(c.t, ch)
-		api_map, merr := as_map_node(c, item, "expected api item mapping")
-		if len(merr.message) > 0 {
-			return nil, merr
-		}
-		entry: Api_Item
-		err: Load_Error
-		entry.name, err = map_string(c, api_map, "name")
-		if len(err.message) > 0 {
-			return nil, err
-		}
-		entry.sig, err = map_string(c, api_map, "sig")
-		if len(err.message) > 0 {
-			return nil, err
-		}
-		entry.brief, err = map_string(c, api_map, "brief")
-		if len(err.message) > 0 {
-			return nil, err
-		}
-		append(&out, entry)
-	}
-	return out[:], {}
-}
-
-@(private)
-decode_package_spec :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id) -> (Package_Spec, Load_Error) {
-	pkg: Package_Spec
-	err: Load_Error
-	pkg.import_path, err = map_string(c, map_id, "import")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.name, err = map_string(c, map_id, "name")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.path, err = map_string(c, map_id, "path")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.brief, err = map_string(c, map_id, "brief")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.status, err = map_string(c, map_id, "status")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	if len(pkg.status) == 0 {
-		pkg.status = clone_arena_string("stable", c.alloc)
-	}
-	pkg.guide, err = map_string(c, map_id, "guide")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.example, err = map_string(c, map_id, "example")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.platforms, err = map_string_seq(c, map_id, "platforms")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.wasm_safe, err = map_bool(c, map_id, "wasm_safe")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.depends, err = map_string_seq(c, map_id, "depends")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	pkg.highlights, err = map_string_seq(c, map_id, "highlights")
-	if len(err.message) > 0 {
-		return pkg, err
-	}
-	if api_node := map_val_id(c, map_id, "api"); api_node != yaml.NO_NODE {
-		pkg.api, err = decode_api_items(c, api_node)
-		if len(err.message) > 0 {
-			return pkg, err
-		}
-	}
-	return pkg, {}
-}
-
-@(private)
-decode_package_group :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> (Package_Group, Load_Error) {
-	group: Package_Group
-	err: Load_Error
-	group.id, err = map_string(c, root, "id")
-	if len(err.message) > 0 {
-		return group, err
-	}
-	group.title, err = map_string(c, root, "title")
-	if len(err.message) > 0 {
-		return group, err
-	}
-	group.description, err = map_string(c, root, "description")
-	if len(err.message) > 0 {
-		return group, err
-	}
-	pkgs_node := map_val_id(c, root, "packages")
-	if pkgs_node == yaml.NO_NODE {
-		return group, {}
-	}
-	seq, serr := as_seq_node(c, pkgs_node, "expected 'packages' sequence")
-	if len(serr.message) > 0 {
-		return group, serr
-	}
-	out: [dynamic]Package_Spec
-	out.allocator = c.alloc
-	for ch := yaml.first_child(c.t, seq); ch != yaml.NO_NODE; ch = yaml.next_sibling(c.t, ch) {
-		item := resolve_node(c.t, ch)
-		pkg_map, merr := as_map_node(c, item, "expected package mapping")
-		if len(merr.message) > 0 {
-			return group, merr
-		}
-		pkg, perr := decode_package_spec(c, pkg_map)
-		if len(perr.message) > 0 {
-			return group, perr
-		}
-		append(&out, pkg)
-	}
-	group.packages = out[:]
-	return group, {}
-}
-
-@(private)
-load_package_group_file :: proc(
+load_page_tree :: proc(
 	content_dir: string,
-	group_id: string,
+	entries: []Page_Entry,
+	folder: string,
+	parent_key: string,
 	alloc: runtime.Allocator,
 	err_alloc: runtime.Allocator,
-) -> (Package_Group, Load_Error) {
-	filename := fmt.aprintf("%s.yaml", group_id, allocator = alloc)
-	path, jerr := filepath.join({content_dir, "packages", filename}, alloc)
-	if jerr != nil {
-		return {}, make_load_error(content_dir, 0, 0, "cannot build package group path", err_alloc)
+	depth := 0,
+) -> ([]Page, Load_Error) {
+	if depth > 64 {
+		return nil, make_load_error(content_dir, 0, 0, "page nesting is too deep", err_alloc)
 	}
-	data, tree, perr := parse_yaml_file(path, err_alloc)
-	if len(perr.message) > 0 {
-		return {}, perr
+	pages := make([]Page, len(entries), alloc)
+	for entry, idx in entries {
+		page, perr := load_page_file(content_dir, entry.key, entry.file, folder, alloc, err_alloc)
+		if len(perr.message) > 0 {
+			return nil, perr
+		}
+		page.parent = parent_key
+		if len(entry.children) > 0 {
+			children, cerr := load_page_tree(content_dir, entry.children, folder, page.key, alloc, err_alloc, depth + 1)
+			if len(cerr.message) > 0 {
+				return nil, cerr
+			}
+			page.children = children
+		}
+		pages[idx] = page
 	}
-	defer delete(data, context.allocator)
-	defer yaml.tree_destroy(&tree)
-	c := Decode_Ctx{
-		t         = &tree,
-		file      = path,
-		alloc     = alloc,
-		err_alloc = err_alloc,
-	}
-	root, rerr := root_map_node(&c)
-	if len(rerr.message) > 0 {
-		return {}, rerr
-	}
-	group, gerr := decode_package_group(&c, root)
-	if len(gerr.message) > 0 {
-		return group, gerr
-	}
-	if len(group.id) == 0 {
-		group.id = group_id
-	}
-	return group, {}
+	return pages, {}
 }
 
 @(private)
@@ -595,13 +524,9 @@ load_catalog_into :: proc(lc: ^Loaded_Catalog, content_dir: string, err_alloc: r
 	cat := Catalog{site = idx.site}
 	sections := make([]Section, len(idx.sections), alloc)
 	for draft, si in idx.sections {
-		pages := make([]Page, len(draft.page_keys), alloc)
-		for key, pi in draft.page_keys {
-			page, perr := load_page_file(content_dir, key, draft.folder, alloc, err_alloc)
-			if len(perr.message) > 0 {
-				return perr
-			}
-			pages[pi] = page
+		pages, perr := load_page_tree(content_dir, draft.pages, draft.folder, "", alloc, err_alloc)
+		if len(perr.message) > 0 {
+			return perr
 		}
 		sections[si] = Section{
 			id     = draft.id,

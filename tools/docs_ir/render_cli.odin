@@ -189,8 +189,31 @@ write_cli_blocks :: proc(b: ^strings.Builder, blocks: []Block, indent: int, dept
 }
 
 @(private)
-write_page_cli :: proc(b: ^strings.Builder, site: ^Site_Config, page: ^Page, allocator: runtime.Allocator) {
-	fmt.sbprintf(b, "# %s\n\n", page.title)
+write_cli_child_listing :: proc(b: ^strings.Builder, pages: []Page, indent: int, depth: int) {
+	if depth > 64 {
+		return
+	}
+	for page in pages {
+		write_indent(b, indent)
+		fmt.sbprintf(b, "- %s [%s]: %s\n", page.title, page.key, page.brief)
+		if len(page.children) > 0 {
+			write_cli_child_listing(b, page.children, indent + 1, depth + 1)
+		}
+	}
+}
+
+@(private)
+write_page_cli :: proc(
+	b: ^strings.Builder,
+	site: ^Site_Config,
+	page: ^Page,
+	allocator: runtime.Allocator,
+	heading_level := 1,
+) {
+	for _ in 0 ..< heading_level {
+		strings.write_byte(b, '#')
+	}
+	fmt.sbprintf(b, " %s\n\n", page.title)
 	if len(page.brief) > 0 {
 		strings.write_string(b, page.brief)
 		strings.write_string(b, "\n\n")
@@ -200,6 +223,9 @@ write_page_cli :: proc(b: ^strings.Builder, site: ^Site_Config, page: ^Page, all
 	fmt.sbprintf(b, "- Key: %s\n- Slug: %s\n", page.key, page.slug)
 	if len(page.folder) > 0 {
 		fmt.sbprintf(b, "- Folder: %s\n", page.folder)
+	}
+	if len(page.parent) > 0 {
+		fmt.sbprintf(b, "- Parent: %s\n", page.parent)
 	}
 	fmt.sbprintf(b, "- Doc: %s\n- URL: %s\n", doc, url)
 	if len(page.aliases) > 0 {
@@ -215,7 +241,26 @@ write_page_cli :: proc(b: ^strings.Builder, site: ^Site_Config, page: ^Page, all
 	strings.write_byte(b, '\n')
 	delete(doc, allocator)
 	delete(url, allocator)
+	if len(page.children) > 0 {
+		strings.write_string(b, "- Children:\n")
+		write_cli_child_listing(b, page.children, 1, 0)
+		strings.write_byte(b, '\n')
+	}
 	write_cli_blocks(b, page.blocks, 0)
+}
+
+@(private)
+write_index_pages :: proc(b: ^strings.Builder, pages: []Page, indent: int, depth: int) {
+	if depth > 64 {
+		return
+	}
+	for page in pages {
+		write_indent(b, indent)
+		fmt.sbprintf(b, "- %s [%s]: %s\n", page.title, page.key, page.brief)
+		if len(page.children) > 0 {
+			write_index_pages(b, page.children, indent + 1, depth + 1)
+		}
+	}
 }
 
 // render_index renders the documentation home index.
@@ -232,9 +277,7 @@ render_index :: proc(cat: ^Catalog, allocator := context.allocator) -> string {
 	strings.write_string(&b, "## Documentation\n\n")
 	for section in cat.sections {
 		fmt.sbprintf(&b, "### %s (%s)\n", section.title, section.id)
-		for page in section.pages {
-			fmt.sbprintf(&b, "- %s [%s]: %s\n", page.title, page.key, page.brief)
-		}
+		write_index_pages(&b, section.pages, 0, 0)
 		strings.write_byte(&b, '\n')
 	}
 	strings.write_string(&b, "## Package Groups\n\n")
@@ -307,6 +350,9 @@ render_package_detail :: proc(cat: ^Catalog, pkg: ^Package_Spec, group: ^Package
 	if len(pkg.brief) > 0 {
 		fmt.sbprintf(&b, "%s\n\n", pkg.brief)
 	}
+	if len(pkg.details) > 0 {
+		fmt.sbprintf(&b, "%s\n\n", pkg.details)
+	}
 	fmt.sbprintf(&b, "- Import: %s\n- Path: %s\n- Status: %s\n", pkg.import_path, pkg.path, pkg.status)
 	if group != nil {
 		fmt.sbprintf(&b, "- Group: %s (%s)\n", group.title, group.id)
@@ -337,6 +383,17 @@ render_package_detail :: proc(cat: ^Catalog, pkg: ^Package_Spec, group: ^Package
 		strings.write_string(&b, "## API\n\n")
 		for item in pkg.api {
 			fmt.sbprintf(&b, "- %s%s - %s\n", item.name, item.sig, item.brief)
+			if len(item.details) > 0 {
+				fmt.sbprintf(&b, "  %s\n", item.details)
+			}
+			if len(item.example) > 0 {
+				strings.write_string(&b, "  ```odin\n")
+				strings.write_string(&b, item.example)
+				if item.example[len(item.example) - 1] != '\n' {
+					strings.write_byte(&b, '\n')
+				}
+				strings.write_string(&b, "  ```\n")
+			}
 		}
 		strings.write_byte(&b, '\n')
 	}
@@ -388,6 +445,33 @@ package_matches_query :: proc(pkg: ^Package_Spec, query_low: string, allocator: 
 	return false
 }
 
+@(private)
+write_search_pages :: proc(
+	b: ^strings.Builder,
+	cat: ^Catalog,
+	pages: []Page,
+	query_low: string,
+	matches: ^int,
+	allocator: runtime.Allocator,
+	depth: int,
+) {
+	if depth > 64 {
+		return
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		if page_matches_query(page, query_low, allocator) {
+			matches^ += 1
+			doc := page_doc_path(&cat.site, page, allocator)
+			fmt.sbprintf(b, "page %s: %s [%s] - %s\n", page.key, page.title, doc, page.brief)
+			delete(doc, allocator)
+		}
+		if len(page.children) > 0 {
+			write_search_pages(b, cat, page.children, query_low, matches, allocator, depth + 1)
+		}
+	}
+}
+
 // render_search renders case-insensitive page and package search results.
 render_search :: proc(cat: ^Catalog, query: string, allocator := context.allocator) -> string {
 	b: strings.Builder
@@ -404,16 +488,7 @@ render_search :: proc(cat: ^Catalog, query: string, allocator := context.allocat
 	matches := 0
 	for si in 0 ..< len(cat.sections) {
 		section := &cat.sections[si]
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			if !page_matches_query(page, query_low, allocator) {
-				continue
-			}
-			matches += 1
-			doc := page_doc_path(&cat.site, page, allocator)
-			fmt.sbprintf(&b, "page %s: %s [%s] - %s\n", page.key, page.title, doc, page.brief)
-			delete(doc, allocator)
-		}
+		write_search_pages(&b, cat, section.pages, query_low, &matches, allocator, 0)
 	}
 	for gi in 0 ..< len(cat.package_groups) {
 		group := &cat.package_groups[gi]
@@ -433,6 +508,30 @@ render_search :: proc(cat: ^Catalog, query: string, allocator := context.allocat
 }
 
 @(private)
+write_llms_page_links :: proc(
+	b: ^strings.Builder,
+	cat: ^Catalog,
+	pages: []Page,
+	indent: int,
+	allocator: runtime.Allocator,
+	depth: int,
+) {
+	if depth > 64 {
+		return
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		write_indent(b, indent)
+		url := page_url(&cat.site, page, allocator)
+		fmt.sbprintf(b, "- [%s](%s): %s\n", page.title, url, page.brief)
+		delete(url, allocator)
+		if len(page.children) > 0 {
+			write_llms_page_links(b, cat, page.children, indent + 1, allocator, depth + 1)
+		}
+	}
+}
+
+@(private)
 write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runtime.Allocator) {
 	fmt.sbprintf(b, "# %s\n\n", cat.site.name)
 	if len(cat.site.tagline) > 0 {
@@ -447,12 +546,7 @@ write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runti
 	strings.write_string(b, "\n## Docs\n\n")
 	for si in 0 ..< len(cat.sections) {
 		section := &cat.sections[si]
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			url := page_url(&cat.site, page, allocator)
-			fmt.sbprintf(b, "- [%s](%s): %s\n", page.title, url, page.brief)
-			delete(url, allocator)
-		}
+		write_llms_page_links(b, cat, section.pages, 0, allocator, 0)
 	}
 	strings.write_string(b, "\n## Packages\n\n")
 	for group in cat.package_groups {
@@ -483,6 +577,9 @@ write_llms_package :: proc(b: ^strings.Builder, pkg: ^Package_Spec) {
 	fmt.sbprintf(b, "### %s\n\n", pkg.name)
 	fmt.sbprintf(b, "Import: `%s` | Path: `%s` | Status: %s\n\n", pkg.import_path, pkg.path, pkg.status)
 	fmt.sbprintf(b, "%s\n\n", pkg.brief)
+	if len(pkg.details) > 0 {
+		fmt.sbprintf(b, "%s\n\n", pkg.details)
+	}
 	if len(pkg.platforms) > 0 {
 		strings.write_string(b, "Platforms: ")
 		write_joined(b, pkg.platforms, ", ")
@@ -502,12 +599,44 @@ write_llms_package :: proc(b: ^strings.Builder, pkg: ^Package_Spec) {
 	if len(pkg.api) > 0 {
 		for item in pkg.api {
 			fmt.sbprintf(b, "- %s%s - %s\n", item.name, item.sig, item.brief)
+			if len(item.details) > 0 {
+				fmt.sbprintf(b, "  %s\n", item.details)
+			}
+			if len(item.example) > 0 {
+				strings.write_string(b, "  ```odin\n")
+				strings.write_string(b, item.example)
+				if item.example[len(item.example) - 1] != '\n' {
+					strings.write_byte(b, '\n')
+				}
+				strings.write_string(b, "  ```\n")
+			}
 		}
 		strings.write_byte(b, '\n')
 	}
 	if len(pkg.example) > 0 {
 		strings.write_string(b, pkg.example)
 		strings.write_string(b, "\n\n")
+	}
+}
+
+@(private)
+write_llms_full_pages :: proc(
+	b: ^strings.Builder,
+	cat: ^Catalog,
+	pages: []Page,
+	depth: int,
+	allocator: runtime.Allocator,
+) {
+	if depth > 64 {
+		return
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		write_page_cli(b, &cat.site, page, allocator, depth + 1)
+		strings.write_string(b, "\n---\n\n")
+		if len(page.children) > 0 {
+			write_llms_full_pages(b, cat, page.children, depth + 1, allocator)
+		}
 	}
 }
 
@@ -519,11 +648,7 @@ write_llms_full_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runt
 	}
 	for section in cat.sections {
 		fmt.sbprintf(b, "# %s\n\n", section.title)
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			write_page_cli(b, &cat.site, page, allocator)
-			strings.write_string(b, "\n---\n\n")
-		}
+		write_llms_full_pages(b, cat, section.pages, 0, allocator)
 	}
 	strings.write_string(b, "# Package Reference\n\n")
 	for group in cat.package_groups {

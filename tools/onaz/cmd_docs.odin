@@ -431,6 +431,20 @@ cmd_read_llms :: proc(args: []string, full: bool) -> int {
 	return 0
 }
 
+@(private)
+count_page_tree :: proc(pages: []docs_ir.Page, depth := 0) -> int {
+	if depth > 64 {
+		return 0
+	}
+	count := len(pages)
+	for page in pages {
+		if len(page.children) > 0 {
+			count += count_page_tree(page.children, depth + 1)
+		}
+	}
+	return count
+}
+
 @(require_results)
 cmd_validate :: proc(args: []string) -> int {
 	opts, ok := parse_admin_args(args, .Validate)
@@ -444,7 +458,7 @@ cmd_validate :: proc(args: []string) -> int {
 	defer docs_ir.loaded_catalog_destroy(&lc)
 	pages := 0
 	for section in lc.catalog.sections {
-		pages += len(section.pages)
+		pages += count_page_tree(section.pages)
 	}
 	pkgs := 0
 	for group in lc.catalog.package_groups {

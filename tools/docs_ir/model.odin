@@ -21,14 +21,16 @@ Section :: struct {
 }
 
 Page :: struct {
-	key:     string,
-	slug:    string,
-	folder:  string,
-	title:   string,
-	brief:   string,
-	aliases: []string,
-	see:     []string,
-	blocks:  []Block,
+	key:      string,
+	slug:     string,
+	folder:   string,
+	title:    string,
+	brief:    string,
+	parent:   string,
+	aliases:  []string,
+	see:      []string,
+	blocks:   []Block,
+	children: []Page,
 }
 
 Callout_Kind :: enum {
@@ -146,9 +148,11 @@ Block :: union {
 }
 
 Api_Item :: struct {
-	name:  string,
-	sig:   string,
-	brief: string,
+	name:    string,
+	sig:     string,
+	brief:   string,
+	details: string,
+	example: string,
 }
 
 Package_Spec :: struct {
@@ -156,6 +160,7 @@ Package_Spec :: struct {
 	name:        string,
 	path:        string,
 	brief:       string,
+	details:     string,
 	status:      string,
 	guide:       string,
 	example:     string,
@@ -322,29 +327,57 @@ page_url :: proc(site: ^Site_Config, page: ^Page, allocator := context.allocator
 	return strings.to_string(b)
 }
 
-// find_page resolves a page key or alias to its catalog page.
+@(private)
+find_page_key_in :: proc(pages: []Page, key: string, depth := 0) -> (^Page, bool) {
+	if depth > 64 {
+		return nil, false
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		if page.key == key {
+			return page, true
+		}
+		if found, ok := find_page_key_in(page.children, key, depth + 1); ok {
+			return found, true
+		}
+	}
+	return nil, false
+}
+
+@(private)
+find_page_alias_in :: proc(pages: []Page, alias: string, depth := 0) -> (^Page, bool) {
+	if depth > 64 {
+		return nil, false
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		for candidate in page.aliases {
+			if candidate == alias {
+				return page, true
+			}
+		}
+		if found, ok := find_page_alias_in(page.children, alias, depth + 1); ok {
+			return found, true
+		}
+	}
+	return nil, false
+}
+
+// find_page resolves a page key or alias to its catalog page recursively.
 find_page :: proc(cat: ^Catalog, key_or_alias: string) -> (^Page, bool) {
 	if cat == nil || len(key_or_alias) == 0 {
 		return nil, false
 	}
 	for si in 0 ..< len(cat.sections) {
-		section := &cat.sections[si]
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			if page.key == key_or_alias {
-				return page, true
-			}
+		sweep := &cat.sections[si]
+		if found, ok := find_page_key_in(sweep.pages, key_or_alias); ok {
+			return found, true
 		}
 	}
 	for si in 0 ..< len(cat.sections) {
-		section := &cat.sections[si]
-		for pi in 0 ..< len(section.pages) {
-			page := &section.pages[pi]
-			for alias in page.aliases {
-				if alias == key_or_alias {
-					return page, true
-				}
-			}
+		sweep := &cat.sections[si]
+		if found, ok := find_page_alias_in(sweep.pages, key_or_alias); ok {
+			return found, true
 		}
 	}
 	return nil, false

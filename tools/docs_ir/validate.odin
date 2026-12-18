@@ -42,62 +42,88 @@ validate_site :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocator: runtim
 }
 
 @(private)
+collect_pages :: proc(pages: []Page, out: ^[dynamic]^Page, depth := 0) {
+	if depth > 64 {
+		return
+	}
+	for pi in 0 ..< len(pages) {
+		page := &pages[pi]
+		append(out, page)
+		if len(page.children) > 0 {
+			collect_pages(page.children, out, depth + 1)
+		}
+	}
+}
+
+@(private)
+collect_catalog_pages :: proc(cat: ^Catalog, allocator: runtime.Allocator) -> []^Page {
+	out: [dynamic]^Page
+	out.allocator = allocator
+	for si in 0 ..< len(cat.sections) {
+		section := &cat.sections[si]
+		collect_pages(section.pages, &out)
+	}
+	return out[:]
+}
+
+@(private)
 validate_page_identity :: proc(
-	cat: ^Catalog,
+	pages: []^Page,
 	issues: ^[dynamic]string,
 	allocator: runtime.Allocator,
 ) -> (keys: [dynamic]string, slugs: [dynamic]string, aliases: [dynamic]string) {
 	keys.allocator = allocator
 	slugs.allocator = allocator
 	aliases.allocator = allocator
-	for section in cat.sections {
-		for page in section.pages {
-			if len(page.key) == 0 {
-				add_issuef(issues, allocator, "page.key is required")
-			} else if list_contains_string(keys[:], page.key) {
-				add_issuef(issues, allocator, "duplicate page key %q", page.key)
-			} else {
-				append(&keys, page.key)
-			}
-			if len(page.slug) == 0 {
-				add_issuef(issues, allocator, "page %q has empty slug", page.key)
-			} else if list_contains_string(slugs[:], page.slug) {
-				add_issuef(issues, allocator, "duplicate page slug %q", page.slug)
-			} else {
-				append(&slugs, page.slug)
-			}
-			if len(page.title) == 0 {
-				add_issuef(issues, allocator, "page %q is missing title", page.key)
-			}
-			if len(page.brief) == 0 {
-				add_issuef(issues, allocator, "page %q is missing brief", page.key)
-			}
+	for page in pages {
+		if len(page.key) == 0 {
+			add_issuef(issues, allocator, "page.key is required")
+		} else if list_contains_string(keys[:], page.key) {
+			add_issuef(issues, allocator, "duplicate page key %q", page.key)
+		} else {
+			append(&keys, page.key)
+		}
+		if len(page.slug) == 0 {
+			add_issuef(issues, allocator, "page %q has empty slug", page.key)
+		} else if list_contains_string(slugs[:], page.slug) {
+			add_issuef(issues, allocator, "duplicate page slug %q", page.slug)
+		} else {
+			append(&slugs, page.slug)
+		}
+		if len(page.title) == 0 {
+			add_issuef(issues, allocator, "page %q is missing title", page.key)
+		}
+		if len(page.brief) == 0 {
+			add_issuef(issues, allocator, "page %q is missing brief", page.key)
 		}
 	}
-	for section in cat.sections {
-		for page in section.pages {
-			for alias in page.aliases {
-				if len(alias) == 0 {
-					add_issuef(issues, allocator, "page %q has empty alias", page.key)
-					continue
-				}
-				if list_contains_string(aliases[:], alias) {
-					add_issuef(issues, allocator, "duplicate page alias %q", alias)
-					continue
-				}
-				if list_contains_string(keys[:], alias) {
-					add_issuef(issues, allocator, "page alias %q collides with page key", alias)
-					continue
-				}
-				append(&aliases, alias)
+	for page in pages {
+		for alias in page.aliases {
+			if len(alias) == 0 {
+				add_issuef(issues, allocator, "page %q has empty alias", page.key)
+				continue
 			}
+			if list_contains_string(aliases[:], alias) {
+				add_issuef(issues, allocator, "duplicate page alias %q", alias)
+				continue
+			}
+			if list_contains_string(keys[:], alias) {
+				add_issuef(issues, allocator, "page alias %q collides with page key", alias)
+				continue
+			}
+			append(&aliases, alias)
 		}
 	}
 	return keys, slugs, aliases
 }
 
 @(private)
-validate_section_links :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocator: runtime.Allocator) {
+validate_section_links :: proc(
+	cat: ^Catalog,
+	pages: []^Page,
+	issues: ^[dynamic]string,
+	allocator: runtime.Allocator,
+) {
 	for section in cat.sections {
 		if len(section.id) == 0 {
 			add_issuef(issues, allocator, "section.id is required")
@@ -105,11 +131,11 @@ validate_section_links :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocato
 		if len(section.title) == 0 {
 			add_issuef(issues, allocator, "section.title is required")
 		}
-		for page in section.pages {
-			for target in page.see {
-				if _, ok := find_page(cat, target); !ok {
-					add_issuef(issues, allocator, "page %q has broken see reference %q", page.key, target)
-				}
+	}
+	for page in pages {
+		for target in page.see {
+			if _, ok := find_page(cat, target); !ok {
+				add_issuef(issues, allocator, "page %q has broken see reference %q", page.key, target)
 			}
 		}
 	}
@@ -315,11 +341,9 @@ validate_cards_block :: proc(
 }
 
 @(private)
-validate_page_blocks :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocator: runtime.Allocator) {
-	for section in cat.sections {
-		for page in section.pages {
-			validate_blocks(cat, issues, allocator, page.key, page.blocks, 0)
-		}
+validate_page_blocks :: proc(cat: ^Catalog, pages: []^Page, issues: ^[dynamic]string, allocator: runtime.Allocator) {
+	for page in pages {
+		validate_blocks(cat, issues, allocator, page.key, page.blocks, 0)
 	}
 }
 
@@ -417,12 +441,14 @@ validate_catalog :: proc(cat: ^Catalog, allocator := context.allocator) -> ([]st
 		return issues[:], false
 	}
 	validate_site(cat, &issues, allocator)
-	keys, slugs, aliases := validate_page_identity(cat, &issues, allocator)
+	all_pages := collect_catalog_pages(cat, allocator)
+	defer delete(all_pages)
+	keys, slugs, aliases := validate_page_identity(all_pages, &issues, allocator)
 	defer delete(keys)
 	defer delete(slugs)
 	defer delete(aliases)
-	validate_section_links(cat, &issues, allocator)
-	validate_page_blocks(cat, &issues, allocator)
+	validate_section_links(cat, all_pages, &issues, allocator)
+	validate_page_blocks(cat, all_pages, &issues, allocator)
 	validate_package_groups(cat, &issues, allocator)
 	return issues[:], len(issues) == 0
 }
