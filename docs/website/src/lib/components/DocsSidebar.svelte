@@ -1,27 +1,18 @@
 <script lang="ts">
-	import { sections, pageHref } from '$lib/docs';
+	import { sections } from '$lib/docs';
 	import Icon from './Icon.svelte';
+	import SidebarNode from './SidebarNode.svelte';
 
 	let { activeKey, onnavigate }: { activeKey: string; onnavigate?: () => void } = $props();
 </script>
 
 <nav class="docs-sidebar sidebar-nav" aria-label="Documentation">
-	{#each sections as section}
+	{#each sections as section (section.id)}
 		<div>
 			<div class="sidebar-section-title">{section.title}</div>
 			<ul class="sidebar-list">
-				{#each section.pages as page}
-					<li>
-						<a
-							class="sidebar-link"
-							class:active={page.key === activeKey}
-							href={pageHref(page)}
-							aria-current={page.key === activeKey ? 'page' : undefined}
-							onclick={() => onnavigate?.()}
-						>
-							{page.title}
-						</a>
-					</li>
+				{#each section.pages as page (page.key)}
+					<SidebarNode {page} {activeKey} {onnavigate} />
 				{/each}
 			</ul>
 		</div>

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Page } from '$lib/docs';
-	import { getPageByKey, getPrevNextPages, pageHref } from '$lib/docs';
+	import { getPageAncestors, getPageByKey, getPrevNextPages, pageHref } from '$lib/docs';
 	import BlockRenderer from './BlockRenderer.svelte';
 	import CopyButton from './CopyButton.svelte';
 	import DocsSidebar from './DocsSidebar.svelte';
@@ -11,6 +11,8 @@
 	let sidebarOpen = $state(false);
 
 	const prevNext = $derived(getPrevNextPages(page));
+	const ancestors = $derived([...getPageAncestors(page)].reverse());
+	const childPages = $derived(page.children ?? []);
 	const seePages = $derived(
 		page.see
 			.map((key) => getPageByKey(key))
@@ -43,6 +45,21 @@
 
 			<article>
 				<header class="doc-header">
+					{#if page.parent && ancestors.length}
+						<nav class="doc-breadcrumb" aria-label="Breadcrumb">
+							<ol>
+								{#each ancestors as ancestor (ancestor.key)}
+									<li>
+										<a href={pageHref(ancestor)}>{ancestor.title}</a>
+										<span class="doc-breadcrumb-sep" aria-hidden="true">/</span>
+									</li>
+								{/each}
+								<li>
+									<span class="doc-breadcrumb-current" aria-current="page">{page.title}</span>
+								</li>
+							</ol>
+						</nav>
+					{/if}
 					<h1 class="doc-title">{page.title}</h1>
 					<p class="doc-brief">{page.brief}</p>
 				</header>
@@ -52,6 +69,25 @@
 						<BlockRenderer {block} />
 					{/each}
 				</div>
+
+				{#if childPages.length}
+					<section class="doc-children" aria-labelledby="doc-children-title">
+						<h2 class="doc-children-title" id="doc-children-title">In this section</h2>
+						<div class="doc-cards">
+							{#each childPages as child (child.key)}
+								<a class="doc-card" href={pageHref(child)}>
+									<span>
+										<span class="doc-card-title">{child.title}</span>
+										<span class="doc-card-desc">{child.brief}</span>
+									</span>
+									<span class="doc-card-arrow">
+										<Icon name="arrow-right" size={15} strokeWidth={1.6} />
+									</span>
+								</a>
+							{/each}
+						</div>
+					</section>
+				{/if}
 
 				<div class="doc-cli">
 					<span class="doc-cli-label">CLI</span>

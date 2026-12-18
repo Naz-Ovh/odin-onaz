@@ -41,6 +41,8 @@
 				return 'Windows';
 			case 'darwin':
 				return 'macOS';
+			case 'wasm':
+				return 'WASM';
 			default:
 				return value;
 		}

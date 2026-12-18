@@ -9,6 +9,7 @@
 		pkgUrl
 	} from '$lib/docs';
 	import type { Page } from '$lib/docs';
+	import { renderInline } from '$lib/inline';
 	import CodeBlock from '$lib/components/CodeBlock.svelte';
 	import CopyButton from '$lib/components/CopyButton.svelte';
 	import Icon from '$lib/components/Icon.svelte';
@@ -26,6 +27,7 @@
 			? pkg.depends.map((dep) => ({ dep, target: getPackageByImport(dep) }))
 			: []
 	);
+	const pkgParagraphs = $derived(pkg ? splitParagraphs(pkg.details) : []);
 
 	function platformLabel(value: string): string {
 		switch (value) {
@@ -35,9 +37,18 @@
 				return 'Windows';
 			case 'darwin':
 				return 'macOS';
+			case 'wasm':
+				return 'WASM';
 			default:
 				return value;
 		}
+	}
+
+	function splitParagraphs(text: string | undefined): string[] {
+		return (text ?? '')
+			.split(/\n\s*\n+/)
+			.map((part) => part.trim())
+			.filter(Boolean);
 	}
 </script>
 
@@ -133,6 +144,14 @@
 				</div>
 			</div>
 
+			{#if pkgParagraphs.length}
+				<div class="pkg-details">
+					{#each pkgParagraphs as paragraph}
+						<p>{@html renderInline(paragraph)}</p>
+					{/each}
+				</div>
+			{/if}
+
 			{#if pkg.highlights.length}
 				<section class="pkg-section">
 					<h2>Highlights</h2>
@@ -147,25 +166,30 @@
 			{#if pkg.api.length}
 				<section class="pkg-section">
 					<h2>API signatures</h2>
-					<div class="api-table-wrap">
-						<table class="api-table">
-							<thead>
-								<tr>
-									<th scope="col">Name</th>
-									<th scope="col">Signature</th>
-									<th scope="col">Summary</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each pkg.api as entry}
-									<tr>
-										<td><code class="api-name">{entry.name}</code></td>
-										<td><code class="api-sig">{entry.sig}</code></td>
-										<td>{entry.brief}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+					<div class="api-list">
+						{#each pkg.api as entry}
+							{@const detailParagraphs = splitParagraphs(entry.details)}
+							{@const exampleCode = (entry.example ?? '').trim() ? entry.example : ''}
+							<article class="api-item" class:rich={detailParagraphs.length > 0 || exampleCode !== ''}>
+								<div class="api-item-head">
+									<code class="api-name">{entry.name}</code>
+									<code class="api-sig">{entry.sig}</code>
+								</div>
+								<p class="api-brief">{entry.brief}</p>
+								{#if detailParagraphs.length}
+									<div class="api-details">
+										{#each detailParagraphs as paragraph}
+											<p>{@html renderInline(paragraph)}</p>
+										{/each}
+									</div>
+								{/if}
+								{#if exampleCode}
+									<div class="api-example">
+										<CodeBlock lang="odin" title={entry.name} code={entry.example} />
+									</div>
+								{/if}
+							</article>
+						{/each}
 					</div>
 				</section>
 			{/if}

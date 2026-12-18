@@ -1,7 +1,7 @@
-import { pages } from '$lib/docs';
+import { allPages } from '$lib/docs';
 
 export function entries() {
-	return pages.map((page) => ({ slug: page.doc_path.replace(/^\/docs\/?/, '') }));
+	return allPages.map((page) => ({ slug: page.doc_path.replace(/^\/docs\/?/, '') }));
 }
 
 export function load({ params }: { params: { slug: string } }) {

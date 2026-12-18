@@ -139,17 +139,22 @@ export type Block =
 	| DoDontBlockData
 	| PackageGroupBlockData;
 
-export interface PackageApi {
+export interface ApiItem {
 	name: string;
 	sig: string;
 	brief: string;
+	details: string;
+	example: string;
 }
+
+export type PackageApi = ApiItem;
 
 export interface PackageSpec {
 	import_path: string;
 	name: string;
 	path: string;
 	brief: string;
+	details: string;
 	status: string;
 	guide: string;
 	example: string;
@@ -157,7 +162,7 @@ export interface PackageSpec {
 	wasm_safe: boolean;
 	depends: string[];
 	highlights: string[];
-	api: PackageApi[];
+	api: ApiItem[];
 }
 
 export interface PackageGroup {
@@ -171,6 +176,7 @@ export interface Page {
 	key: string;
 	slug: string;
 	folder: string;
+	parent: string;
 	doc_path: string;
 	url: string;
 	title: string;
@@ -179,6 +185,7 @@ export interface Page {
 	see: string[];
 	toc: TocEntry[];
 	blocks: Block[];
+	children: Page[];
 }
 
 export interface Section {
@@ -213,6 +220,17 @@ export const packageGroups: PackageGroup[] = data.package_groups;
 export const searchEntries: SearchEntry[] = data.search;
 export const docsBasePath: string = data.site.docs_base_path.replace(/\/$/, '') || '/docs';
 export const pages: Page[] = data.sections.flatMap((section) => section.pages);
+
+function flattenPageTree(list: Page[], out: Page[]): Page[] {
+	for (const page of list) {
+		out.push(page);
+		const children = page.children ?? [];
+		if (children.length) flattenPageTree(children, out);
+	}
+	return out;
+}
+
+export const allPages: Page[] = data.sections.flatMap((section) => flattenPageTree(section.pages, []));
 export const packages: PackageSpec[] = data.package_groups.flatMap((group) => group.packages);
 export const totalPackages: number = packages.length;
 
@@ -234,7 +252,13 @@ export function pkgUrl(value: PackageSpec | string): string {
 }
 
 const pageByKey = new Map<string, Page>();
-for (const page of pages) pageByKey.set(page.key, page);
+const pageByAlias = new Map<string, Page>();
+for (const page of allPages) {
+	pageByKey.set(page.key, page);
+	for (const alias of page.aliases ?? []) {
+		if (!pageByAlias.has(alias)) pageByAlias.set(alias, page);
+	}
+}
 
 const packageByRel = new Map<string, PackageSpec>();
 const packageByImport = new Map<string, PackageSpec>();
@@ -249,22 +273,30 @@ for (const group of packageGroups) {
 }
 
 export function getPageByKey(key: string): Page | undefined {
-	return pageByKey.get(key);
+	return pageByKey.get(key) ?? pageByAlias.get(key);
+}
+
+function trimRoute(value: string): string {
+	return value.replace(/^\/+|\/+$/g, '').replace(/\/+/g, '/');
 }
 
 export function getPageBySlug(slug: string): Page | undefined {
-	const clean = slug.replace(/^\/+|\/+$/g, '').replace(/^docs(?:\/|$)/, '');
-	if (!clean || clean === 'index') return pageByKey.get('overview');
+	const clean = trimRoute(slug).replace(/^docs(?:\/|$)/, '');
+	if (!clean || clean === 'index') return getPageByKey('overview');
 	const normalized = clean.replace(/^index\//, '');
-	for (const page of pages) {
-		const route = page.folder ? `${page.folder}/${page.slug}` : page.slug;
-		const docRoute = page.doc_path.replace(/^\/docs\/?/, '');
+	for (const page of allPages) {
+		const folder = trimRoute(page.folder ?? '');
+		const slugPart = trimRoute(page.slug || page.key);
+		const route = [folder, slugPart].filter(Boolean).join('/');
+		const docRoute = trimRoute(page.doc_path.replace(/^\/docs\/?/, ''));
+		if (route === clean || docRoute === clean) return page;
+	}
+	for (const page of allPages) {
+		const slugPart = trimRoute(page.slug || page.key);
 		if (
-			route === clean ||
-			docRoute === clean ||
-			page.slug === normalized ||
+			slugPart === normalized ||
 			page.key === normalized ||
-			page.aliases.includes(normalized)
+			(page.aliases ?? []).includes(normalized)
 		) {
 			return page;
 		}
@@ -272,16 +304,35 @@ export function getPageBySlug(slug: string): Page | undefined {
 	return undefined;
 }
 
+export function getPageAncestors(page: Page): Page[] {
+	const ancestors: Page[] = [];
+	const seen = new Set<string>([page.key]);
+	let parentKey = page.parent;
+	while (parentKey && !seen.has(parentKey)) {
+		seen.add(parentKey);
+		const parent = getPageByKey(parentKey);
+		if (!parent) break;
+		ancestors.push(parent);
+		parentKey = parent.parent;
+	}
+	return ancestors;
+}
+
+export function pageHasDescendant(page: Page, activeKey: string): boolean {
+	if (activeKey && page.key === activeKey) return true;
+	return (page.children ?? []).some((child) => pageHasDescendant(child, activeKey));
+}
+
 export function getPrevNextPages(input: Page | string): { prev: Page | null; next: Page | null } {
 	const key =
 		typeof input === 'string'
 			? (getPageByKey(input)?.key ?? getPageBySlug(input)?.key)
 			: input.key;
-	const index = pages.findIndex((page) => page.key === key);
+	const index = allPages.findIndex((page) => page.key === key);
 	if (index === -1) return { prev: null, next: null };
 	return {
-		prev: index > 0 ? pages[index - 1] : null,
-		next: index < pages.length - 1 ? pages[index + 1] : null,
+		prev: index > 0 ? allPages[index - 1] : null,
+		next: index < allPages.length - 1 ? allPages[index + 1] : null,
 	};
 }
 

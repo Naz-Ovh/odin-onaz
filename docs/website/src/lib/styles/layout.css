@@ -1090,6 +1090,26 @@
 	line-height: 1.55;
 }
 
+.pkg-details {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	max-width: 78ch;
+	margin-top: 24px;
+	color: var(--text);
+	font-size: 14.5px;
+	line-height: 1.62;
+}
+
+.pkg-details code {
+	padding: 1px 4px;
+	background: var(--surface-2);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	font-size: 0.86em;
+	overflow-wrap: anywhere;
+}
+
 .pkg-meta {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
