@@ -15,11 +15,11 @@
       "wellKnownDigest": "sha256:b2acef5128a0dbf8e8269c7dc2743e24b8e13d1d46707c3a9828e37a6ee943c9"
     },
     "orchestrator": {
-      "computedHash": "09e6f670fa3066e8071675278bbd954189b86ec6fd919c436e253a05d649aa7e",
+      "computedHash": "b12973dfd69c82fcda00d0ddbb99ab928ff6f36d7577539f08726cfb263080e4",
       "source": "skills.naz.ovh",
       "sourceType": "well-known",
       "sourceUrl": "https://skills.naz.ovh",
-      "wellKnownDigest": "sha256:ab096f333f276c454ecb0f39e6cc48d91dbbd3523f390e12699fad41ed234d9d"
+      "wellKnownDigest": "sha256:23c7b814c900d2e89eafcec3d122effcce688d1a81eacce0b1e693adfc15ad45"
     },
     "orchestrator-with-handover": {
       "computedHash": "3373b871028dad1a0c91d6f3affaaae1b8ad7f99601424642043bcb39beb80b7",
