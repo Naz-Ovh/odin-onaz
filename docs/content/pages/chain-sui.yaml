@@ -1,0 +1,154 @@
+key: chain-sui
+slug: chain/sui
+title: "Sui"
+brief: "Sui Ed25519 keys, Bech32 private keys, addresses, intent signing and BCS TransactionData V1, plus a legacy JSON-RPC client and pay_sui_and_execute flow."
+see:
+  - chain
+  - chain-wallet
+  - crypto-hd
+  - crypto-vault
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:chain/sui/core"
+  - p: >-
+      Pure-Odin Sui primitives over onaz:encoding/bcs, onaz:encoding/base58,
+      onaz:crypto/bip39, onaz:crypto/slip10, core:crypto/ed25519,
+      core:crypto/blake2b and core:encoding/base64. No OS APIs, network, files
+      or foreign code. Address is a distinct [32]u8 rendered as 0x plus 64
+      lowercase hex digits (short inputs left-padded) and derived as
+      BLAKE2b-256(0x00 flag || Ed25519 public key). Bech32 suiprivkey1...
+      payloads carry 0x00 || 32-byte seed. Sui intent messages are
+      [scope, version=0, app_id=0] || BCS bytes; the digest is
+      BLAKE2b-256(intent message), signed with Ed25519. Scope 0 is
+      TransactionData and scope 3 is PersonalMessage wrapped as BCS
+      vector<u8>. Serialized signatures are base64 of flag || sig || pubkey
+      (97 bytes).
+  - bullets:
+      - "Keys: keypair_from_mnemonic(mnemonic, passphrase, account = 0) derives m/44'/784'/account'/0'/0'; keypair_from_seed, keypair_from_suiprivkey, keypair_to_suiprivkey, keypair_address, keypair_wipe."
+      - "Addresses: address_from_hex (optional 0x, 1..64 hex digits left-padded), address_to_hex / address_to_hex_buf (full 0x + 64 lowercase), address_from_pubkey."
+      - "Signing: sign_transaction (scope 0), sign_personal_message (scope 3), verify_transaction_signature, verify_personal_message_signature; low-level intent_digest(scope, payload), transaction_message_digest, personal_message_digest, sign_digest, serialized_signature_bytes/encode/decode and verify_digest."
+      - "Transactions: pay_sui builds a one-recipient SUI payment with SplitCoins and TransferObjects; transaction_bytes encodes TransactionData V1 as BCS; transaction_digest_bytes and transaction_digest compute Base58(BLAKE2b-256(\"TransactionData::\" || BCS))."
+      - "Low-level types: Address, Object_Digest, Object_Ref, Object_Arg, Call_Arg, Type_Input, Argument, Programmable_Move_Call, all seven Command variants (MoveCall, TransferObjects, SplitCoins, MergeCoins, Publish, MakeMoveVec, Upgrade), Programmable_Transaction, Transaction_Kind, Gas_Data, Transaction_Expiration, Transaction_Data."
+      - "BCS codecs cover every type plus transaction_data_from_bytes(data, allocator) (strict, rejects trailing bytes); matching destroy helpers release decoded/builder values (transaction_data_destroy, programmable_transaction_destroy, command_destroy, ...)."
+  - code:
+      lang: odin
+      title: "Derive a Sui keypair, build pay_sui, sign and verify"
+      code: |
+        import sui "onaz:chain/sui/core"
+
+        kp, err := sui.keypair_from_mnemonic(mnemonic, "")
+        if err != .None { return }
+        defer sui.keypair_wipe(&kp)
+        addr := sui.keypair_address(kp)
+        addr_text := sui.address_to_hex(addr)
+        defer delete(addr_text)
+
+        tx, tx_err := sui.pay_sui(addr, recipient, 1_000, gas_coins, 1_000, 1_000_000)
+        if tx_err != .None { return }
+        defer sui.transaction_data_destroy(&tx)
+        tx_bytes, bytes_err := sui.transaction_bytes(tx)
+        if bytes_err != .None { return }
+        defer delete(tx_bytes)
+        digest, digest_err := sui.transaction_digest(tx)
+        if digest_err == .None { defer delete(digest) }
+        sig, sig_err := sui.sign_transaction(kp, tx_bytes)
+        if sig_err != .None { return }
+        defer delete(sig)
+        ok, verify_err := sui.verify_transaction_signature(kp.public_key, tx_bytes, sig)
+        _ = ok; _ = verify_err
+  - h2: "onaz:chain/sui/rpc"
+  - p: >-
+      Legacy Sui JSON-RPC 2.0 client layered on onaz:net/jsonrpc and
+      onaz:chain/sui/core: typed reads, dry run and execution of signed BCS
+      transactions, gas coin selection, the one-call pay_sui_and_execute flow
+      and transaction waiting. Method names and JSON shapes follow the Sui
+      JSON-RPC OpenRPC specification and @mysten/sui's SuiClient. Transports
+      are a tagged union (HTTP for a live node, offline mock table or custom
+      callback) with no vtables or global state. It never logs or formats
+      secrets; the local keypair copy inside pay_sui_and_execute is wiped on
+      every exit path. Network constants MAINNET_RPC_URL, TESTNET_RPC_URL,
+      DEVNET_RPC_URL and LOCALNET_RPC_URL are provided; DEFAULT_COIN_TYPE is
+      0x2::sui::SUI, DEFAULT_GAS_BUDGET is 50,000,000 MIST and
+      GAS_COIN_PAGE_LIMIT is 50.
+  - bullets:
+      - "Client: client_init(transport, allocator) -> Client, client_destroy, client_next_id, client_batch_send."
+      - "Balances and coins: get_balance(c, owner, coin_type = DEFAULT_COIN_TYPE) -> Balance with strict u128 fields, get_all_balances, get_coins(c, owner, coin_type, cursor, limit) -> Coin_Page."
+      - "Objects and chain info: get_object (missing object reported in Object_Response.error, not RPC error), multi_get_objects, get_reference_gas_price, get_latest_checkpoint_sequence_number, get_chain_identifier."
+      - "Transactions: dry_run_transaction_block, execute_transaction_block, get_transaction_block, query_events (Event_Filter variants), wait_for_transaction(c, digest, timeout = 60s, poll = 1s) retries only not-found and returns Operation_Error.Wait_Timeout on expiry."
+      - "Payment flow: select_gas_coins(c, owner, budget) pages SUI coins until covered (Insufficient_Balance if exhausted); pay_sui_and_execute(c, keypair, recipient, amount, gas_budget = DEFAULT_GAS_BUDGET) runs reference gas price, coin selection, pay_sui, BCS encode, dry run, sign and execute, returning Operation_Error.Dry_Run_Failed on dry-run failure."
+      - "Low-level: transports, request builders on strings.Builder, strict parsers parse_u64_string/parse_u128_string/parse_i128_string/parse_address/parse_object_digest/parse_base64_bytes, decode_result_* decoders and result destroy procs."
+      - "Result types include Balance, Coin, Coin_Page, Object_Response, Transaction_Block_Result, Dry_Run_Result, Transaction_Effects, Event_Page; release with balance_destroy, balances_destroy, coin_page_destroy, object_response_destroy, object_responses_destroy, dry_run_result_destroy, transaction_block_result_destroy, event_page_destroy and the rest of the matching destroy helpers."
+  - code:
+      lang: odin
+      title: "Balance read and one-call pay_sui_and_execute"
+      code: |
+        import rpc "onaz:chain/sui/rpc"
+        import sui "onaz:chain/sui/core"
+
+        c := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))
+        defer rpc.client_destroy(&c)
+        owner, perr := sui.address_from_hex("0xa2d14fad...")
+        if perr != .None { return }
+        bal, berr := rpc.get_balance(&c, owner)
+        if berr != nil {
+          rpc.error_destroy(&berr)
+          return
+        }
+        defer rpc.balance_destroy(&bal)
+
+        result, rerr := rpc.pay_sui_and_execute(&c, keypair, recipient, 1_000_000)
+        if rerr != nil {
+          rpc.error_destroy(&rerr)
+          return
+        }
+        defer rpc.transaction_block_result_destroy(&result)
+  - h2: "Sui intent and serialization details"
+  - table:
+      headers:
+        - "Concept"
+        - "Rule"
+      rows:
+        - - "Transaction intent"
+          - "Scope 0, version 0, app_id 0, then BCS TransactionData bytes; signed digest is BLAKE2b-256 of the intent message."
+        - - "Personal message"
+          - "Scope 3; message bytes wrapped as BCS vector<u8> before the intent digest."
+        - - "Serialized signature"
+          - "Base64 of 0x00 (Ed25519 flag) || 64-byte signature || 32-byte public key (97 bytes)."
+        - - "Transaction digest"
+          - "Base58 of BLAKE2b-256(\"TransactionData::\" || BCS TransactionData)."
+        - - "Object digest BCS"
+          - "Serde bytes form: length 0x20 prefix plus 32 bytes; MakeMoveVec has enum tag 5 because Publish occupies tag 4."
+        - - "Derivation"
+          - "BIP-39 mnemonic -> SLIP-0010 m/44'/784'/account'/0'/0' -> Ed25519 keypair."
+  - h2: "Sui traps"
+  - do_dont:
+      - title: "Wipe keypairs after use"
+        lang: odin
+        do: |
+          kp, err := sui.keypair_from_mnemonic(mnemonic, "")
+          if err == .None {
+            defer sui.keypair_wipe(&kp)
+          }
+        dont: |
+          kp, _ := sui.keypair_from_mnemonic(mnemonic, "")
+          // keypair secret remains live on early return
+        note: "Keypair constructors return caller-owned secret state; wipe with keypair_wipe on every path. pay_sui_and_execute wipes its local copy itself."
+      - title: "Destroy decoded TransactionData and RPC results"
+        lang: odin
+        do: |
+          tx, err := sui.transaction_data_from_bytes(bytes, context.allocator)
+          if err == .None {
+            defer sui.transaction_data_destroy(&tx)
+          }
+        dont: |
+          result, _ := rpc.get_transaction_block(&c, digest)
+          // missing transaction_block_result_destroy leaks owned fields
+        note: "Decoded transactions and every RPC result own slices/strings; pair with their destroy procs."
+      - title: "Pass matching coin types and owners"
+        lang: odin
+        do: |
+          coins, err := rpc.get_coins(&c, owner, rpc.DEFAULT_COIN_TYPE, "", 0)
+        dont: |
+          // Reuse a mainnet zero address on testnet and expect balances
+        note: "get_balance and get_coins default to DEFAULT_COIN_TYPE (0x2::sui::SUI); select_gas_coins pages with GAS_COIN_PAGE_LIMIT until the budget is covered or returns Insufficient_Balance."

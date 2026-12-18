@@ -1,0 +1,163 @@
+key: crypto-vault
+slug: crypto/vault
+title: "Vault & Key Derivation"
+brief: "Encrypted key storage with Web3 Keystore v3 and ONZV Argon2id + XChaCha20-Poly1305 blobs, crash-safe files, bcrypt_pbkdf and Blowfish."
+see:
+  - crypto
+  - crypto-hd
+  - crypto-auth
+  - chain-wallet
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:crypto/vault: encrypted key storage"
+  - p: >-
+      onaz:crypto/vault provides Web3 Secret Storage v3 JSON keystores and an
+      Onaz binary vault format using Argon2id and XChaCha20-Poly1305. Passwords
+      and input secrets are borrowed; callers must erase their own password,
+      secret and returned plaintext buffers with mem.zero_explicit. Returned
+      allocated strings and byte slices belong to the caller. The package
+      clears its temporary derived keys, scrypt working memory and cipher
+      contexts. Odin value arguments can involve copies, so minimize your own
+      copies of key material.
+  - p: >-
+      Native-only API save_file, load_file and MAX_BLOB_FILE_BYTES are built
+      with #+build !js; all in-memory APIs build for js/wasm. save_file writes a
+      private temporary file in the destination directory, flushes and syncs it,
+      and renames it over the destination (Linux and macOS also sync the
+      directory; Windows uses Odin's MoveFileExW replacement). A directory-sync
+      failure after rename returns Io_Error even though replacement may already
+      have happened.
+  - table:
+      headers:
+        - "Area"
+        - "Contract"
+      rows:
+        - - "Web3 keystore"
+          - "keystore_encrypt(secret: [32]u8, password: string, opts = KEYSTORE_DEFAULT, allocator = context.allocator) -> (string, Error)"
+        - - "Keystore defaults"
+          - "KEYSTORE_DEFAULT uses scrypt N=262144, r=8, p=1; KEYSTORE_LIGHT is exclusively for tests and examples. Keystore_Options{n, r, p}."
+        - - "Keystore decrypt"
+          - "keystore_decrypt(input, password, allocator) -> (result: [32]u8, err: Error) authenticates before decrypting; wrong passwords and altered ciphertext return Invalid_Mac. The optional address field is unauthenticated metadata ignored during decryption; encryption emits the correct lowercase address."
+        - - "Binary blob"
+          - "seal(secret, password, params, allocator) -> ([]u8, Error) generates fresh salt and nonce; open(blob, password, allocator) -> ([]u8, Error) authenticates then decrypts."
+        - - "Header v1"
+          - "ONZV magic, version 1, three little-endian u32 Argon2id parameters (KiB, passes, lanes), 16-byte salt, AEAD id 1 and 24-byte nonce; the entire 58-byte header is AAD, followed by ciphertext and a 16-byte tag."
+        - - "Cost limits"
+          - "scrypt ROMix capped at 256 MiB and work at N*r*p <= 2^26; PBKDF2 keystore iterations capped at 10 million and salt at 1024 bytes; Argon2id constants MAX_ARGON_MEMORY_KIB 256*1024, MAX_ARGON_PASSES 10, MAX_ARGON_PARALLELISM 16."
+        - - "Native files"
+          - "save_file(path, blob) -> Error writes atomically with fsync/rename; load_file(path, allocator) -> ([]u8, Error) reads the blob; both excluded on js/wasm."
+        - - "Low-level API"
+          - "keystore_parse, keystore_mac, scrypt, pbkdf2_sha256, header_encode, header_parse and derive_key."
+  - code:
+      lang: odin
+      title: "Keystore v3 encrypt/decrypt with explicit wiping"
+      code: |
+        import "core:mem"
+        import "onaz:crypto/vault"
+
+        // secret is [32]u8; password is borrowed.
+        encoded, err := vault.keystore_encrypt(secret, password)
+        if err != .None { return }
+        defer delete(encoded)
+        defer mem.zero_explicit(&secret, size_of(secret))
+
+        recovered, derr := vault.keystore_decrypt(encoded, password)
+        if derr == .None {
+          defer mem.zero_explicit(&recovered, size_of(recovered))
+        }
+  - code:
+      lang: odin
+      title: "Binary ONZV blob and crash-safe file helpers"
+      code: |
+        import "core:mem"
+        import "onaz:crypto/vault"
+
+        params := vault.Params{memory_kib = 65536, passes = 3, parallelism = 4}
+        blob, berr := vault.seal(secret[:], password, params)
+        if berr != .None { return }
+        defer delete(blob)
+
+        if serr := vault.save_file("keys.onzv", blob); serr != .None { return }
+        loaded, lerr := vault.load_file("keys.onzv")
+        if lerr != .None { return }
+        defer delete(loaded)
+        plaintext, oerr := vault.open(loaded, password)
+        if oerr == .None {
+          defer mem.zero_explicit(raw_data(plaintext), len(plaintext))
+          defer delete(plaintext)
+        }
+  - callout:
+      kind: warn
+      title: "Secrets are the caller's job too"
+      body: >-
+        Wipe secrets and derived plaintext with mem.zero_explicit on every exit
+        path, including error paths. Never log or print passwords, keystore
+        secrets or plaintext; treat value copies of keys as live secrets.
+  - h2: "onaz:crypto/bcrypt_pbkdf: OpenSSH key derivation"
+  - p: >-
+      Pure-Odin OpenSSH bcrypt_pbkdf built on onaz:crypto/blowfish and
+      core:crypto/sha2. It implements the striped output layout and XOR
+      accumulation across rounds used by OpenSSH private keys, with zero
+      allocation in the low tier. Input validation matches OpenSSH: non-empty
+      passphrase and salt, rounds >= 1, output length 1..MAX_KEY_LEN (1024).
+      Temporary SHA-512 digests, accumulators and Eksblowfish state are wiped
+      with crypto.zero_explicit before return.
+  - bullets:
+      - "derive_into(out, passphrase, salt, rounds) -> Error writes into caller storage with no allocation."
+      - "derive(passphrase, salt, rounds, key_len, allocator = context.allocator) -> ([]u8, Error) allocates output; free with delete(key, allocator)."
+      - "Error: None, Empty_Passphrase, Empty_Salt, Invalid_Rounds, Invalid_Output_Length."
+  - code:
+      lang: odin
+      title: "Derive an OpenSSH key into a fixed buffer"
+      code: |
+        import "core:mem"
+        import "onaz:crypto/bcrypt_pbkdf"
+
+        key: [48]u8
+        if err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, 16); err == .None {
+          defer mem.zero_explicit(&key, size_of(key))
+        }
+  - h2: "onaz:crypto/blowfish: Blowfish and Eksblowfish"
+  - p: >-
+      Pure-Odin Blowfish (Schneier) and Eksblowfish (Provos-Mazieres) with no OS
+      dependencies and no C bindings. It exists because core:crypto has no
+      Blowfish and bcrypt_pbkdf needs Eksblowfish for OpenSSH derivation. A
+      zero-init Cipher is valid; init/init_salted load the pi tables and run
+      the key schedule, and reset wipes state with crypto.zero_explicit.
+      Blocks are big-endian 8-byte buffers; encrypt_block and decrypt_block
+      support dst == src. init accepts key sizes 1..72 bytes; init_salted
+      accepts any non-empty salt length (bcrypt_pbkdf supplies 64-byte SHA-512
+      digests).
+  - bullets:
+      - "Constants: BLOCK_SIZE 8, MIN_KEY_SIZE 1, MAX_KEY_SIZE 72; Error: None, Invalid_Key_Size, Invalid_Salt_Size, Buffer_Too_Small."
+      - "init(c, key) -> Error; init_salted(c, key, salt) -> Error; expand_key(c, key, salt) runs one Eksblowfish expansion step; encrypt_block/decrypt_block(c, dst, src); reset(c)."
+      - "encrypt_u32_pair/decrypt_u32_pair expose the 32-bit Feistel step for higher-level construction."
+  - code:
+      lang: odin
+      title: "Encrypt and decrypt one block in place"
+      code: |
+        import "onaz:crypto/blowfish"
+
+        cipher: blowfish.Cipher
+        defer blowfish.reset(&cipher)
+        key := []u8{'s', 'e', 'c', 'r', 'e', 't'}
+        if err := blowfish.init(&cipher, key); err == .None {
+          block: [8]u8
+          blowfish.encrypt_block(&cipher, block[:], block[:])
+          blowfish.decrypt_block(&cipher, block[:], block[:])
+        }
+  - h2: "Choosing a KDF"
+  - table:
+      headers:
+        - "Use case"
+        - "Recommended package"
+      rows:
+        - - "Ethereum JSON keystore export/import"
+          - "vault.keystore_encrypt/keystore_decrypt with KEYSTORE_DEFAULT; test fixtures may use KEYSTORE_LIGHT."
+        - - "New encrypted app vault"
+          - "vault.seal/open with explicit Argon2id Params, optional vault.save_file/load_file."
+        - - "OpenSSH private-key passphrase decryption"
+          - "bcrypt_pbkdf.derive_into, with blowfish exposed only for low-level cipher work."
+        - - "Wallet file format"
+          - "onaz:chain/wallet composes vault blobs with authenticated metadata; see chain-wallet."

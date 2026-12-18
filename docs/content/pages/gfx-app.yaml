@@ -1,0 +1,191 @@
+key: gfx-app
+slug: gfx/app
+title: "App Runner & Clock"
+brief: "onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target."
+see:
+  - gfx
+  - gfx-canvas
+  - gfx-platform
+  - ui
+  - ui-frame
+  - paradigm
+blocks:
+  - h2: "What onaz:app is"
+  - p: >-
+      onaz:app is an opt-in layer over onaz:platform and onaz:ui with no private
+      coupling. Applications can call run(&r) for a complete multi-window loop,
+      drive step(&r) from their own loop, or skip Runner and use the standalone
+      clock, translation and frame_* helpers. The package imports no OS APIs and
+      has no foreign imports.
+  - bullets:
+      - "Runner owns one onaz:platform instance (or borrows a caller Platform) plus a dynamic list of managed Window records."
+      - "Each Window owns caller-owned UI slabs (nodes, equal strings_a/strings_b halves, damage rects, anims), a ui.Context, physical/logical size and scale, and a Frame_Target."
+      - "Zero idle CPU comes from next_wait_ms returning -1 when no animation or caller deadline is armed; the platform wait blocks in the OS until an event."
+      - "One monotonic millisecond clock domain (now_ms) stamps pointer events and advances ui.context_tick, so OS input clocks cannot drift against animation deadlines."
+  - h2: "Runner lifecycle"
+  - table:
+      headers:
+        - "Call"
+        - "Contract"
+      rows:
+        - - "runner_init(&r, cfg, allocator)"
+          - "Runner_Config{platform, theme, text, cb}. theme is required. A nil platform makes the runner own one from platform_init."
+        - - "open_window(&r, spec)"
+          - "Allocates slabs from Window_Spec capacities, inits ui.Context and the platform window, waits for the first Configure/Scale_Changed, and requests a frame."
+        - - "step(&r, timeout_override = -2)"
+          - "One wait_events + dispatch/draw + close cycle. -2 uses the idle-safe deadline; >= 0 caps the wait for a custom outer loop."
+        - - "run(&r)"
+          - "Loops step until quit, a fatal error or no windows remain; frees context.temp_allocator after each step. Returns false on fatal failure."
+        - - "close_window(&r, w) / runner_destroy(&r)"
+          - "Closes the OS handle, releases slabs and fallback buffers; destroy closes every remaining window and any owned Platform."
+  - p: >-
+      Callbacks is a plain struct of optional hooks: build emits the widget
+      tree (a nil build emits an empty root column), post_commit runs after
+      ui.frame_end commits and before present, on_input runs before
+      ui.dispatch and may consume an event, drag_rect returns a custom-titlebar
+      drag rect, on_external receives External_Ready tokens, on_close_request
+      answers OS close requests, and on_after_batch runs once per event batch.
+  - code:
+      lang: odin
+      title: "Runner with one managed window"
+      code: |
+        import "onaz:app"
+        import "onaz:gfx/canvas"
+        import ui "onaz:ui"
+        import theme "onaz:ui/theme"
+
+        App :: struct {
+          ctx:            ^ui.Context,
+          clicks:         int,
+          pending_clicks: int,
+        }
+
+        app_build :: proc(r: ^app.Runner, win: ^app.Window) -> ui.Error {
+          a := cast(^App)win.user
+          _ = ui.column(&win.ctx, "root", {gap = 8, pad = 12})
+          clicked, err := ui.button(&win.ctx, "go", "Go", {kind = .Primary})
+          _ = ui.end(&win.ctx)
+          if clicked { a.pending_clicks += 1 }
+          return err
+        }
+
+        main :: proc() {
+          th: theme.Theme
+          theme.init(&th)
+          app_state: App
+          r: app.Runner
+          cfg := app.Runner_Config{
+            theme = &th,
+            text = my_text_iface,
+            cb = {build = app_build},
+          }
+          if !app.runner_init(&r, cfg, context.allocator) { return }
+          defer app.runner_destroy(&r)
+          win := app.open_window(&r, {title = "Demo", width = 800, height = 600, user = &app_state})
+          if win == nil { return }
+          app_state.ctx = &win.ctx
+          _ = app.run(&r)
+        }
+  - h2: "Clock and idle-safe waiting"
+  - bullets:
+      - "now_ms() -> u64 returns the single monotonic millisecond timestamp shared by UI ticks and translated pointer events."
+      - "wake_delay_ms(at_ms, current_ms) -> i32 converts an absolute deadline to a wait timeout, clamping to i32 and returning 0 when already due."
+      - "next_wait_ms(ctxs, extra_deadline_ms = 0, has_extra = false) -> i32 computes the earliest wake across UI contexts plus an optional caller deadline, or -1 to block indefinitely."
+      - "anim_wake_needed(ctx, current_ms) -> bool reports an in-flight animation due within ANIM_IMMEDIATE_MS (16 ms)."
+  - h2: "Platform-to-UI event translation"
+  - p: >-
+      translate_event(ev: plat.Event, stamp_ms: u64) -> (ui_ev: ui.Event, ok: bool)
+      converts one single-value platform event into a UI event. Pointer button
+      timestamps use stamp_ms (the caller's monotonic clock), pointer
+      coordinates stay in physical device pixels, bare modifier keys do not
+      translate (UI reads them through Key.mods), and multi-event cases stay
+      with the host: Pointer_Leave becomes Pointer_Move + Cancel, File_Drop
+      becomes one ui.File_Drop per path, and Configure/Frame/Close_Request/
+      External_Ready/Wake are host events.
+  - table:
+      headers:
+        - "Platform event"
+        - "UI event"
+      rows:
+        - - "Pointer_Enter, Pointer_Move"
+          - "ui.Pointer_Move with translate_held button mask"
+        - - "Pointer_Button"
+          - "ui.Pointer_Down / ui.Pointer_Up with button 1/2/3, serial, stamp_ms and modifiers"
+        - - "Pointer_Wheel"
+          - "ui.Pointer_Wheel with dx/dy and modifiers"
+        - - "Key"
+          - "ui.Key with mapped Key_Code, pressed state and modifier flags"
+        - - "Text_Input"
+          - "ui.Text_Input with UTF-8 bytes (empty text returns ok=false)"
+        - - "Focus_Changed"
+          - "ui.Window_Focus{gained}"
+  - p: >-
+      Lower-level helpers are public for custom hosts: translate_key,
+      translate_button, translate_held, translate_mods and translate_cursor.
+  - h2: "Frame_Target: draw-in-place with copy fallback"
+  - p: >-
+      Frame_Target owns a per-window STALE_MAX stale-rect scratch buffer and a
+      lazily allocated copy-path fallback buffer. frame_acquire first asks
+      platform.window_acquire_draw for the compositor buffer; when that fails
+      it allocates or reuses the fallback buffer at physical size. A lease is
+      then either presented with frame_present_and_ack or cancelled with
+      frame_abort.
+  - bullets:
+      - "frame_target_init(&ft, allocator) binds storage; frame_target_destroy frees the fallback buffer."
+      - "frame_acquire(ft, p, handle, phys_w, phys_h, scale_permille) -> (Frame_Lease, bool) returns a canvas surface plus use_draw, full_redraw and stale count."
+      - "frame_prepare_damage(ft, ctx, lease) -> bool expands UI paint damage with buffer-age stale rects or marks the whole surface dirty for a full redraw."
+      - "frame_present_and_ack(ft, p, handle, ctx, lease) -> (presented, ok) presents only ui damage, acks ui with the result, and cancels an idle acquire when ui painted nothing."
+      - "frame_abort(p, handle, lease) cancels a draw-in-place lease without presenting."
+  - code:
+      lang: odin
+      title: "Custom step loop with the standalone frame helpers"
+      code: |
+        lease, ok := app.frame_acquire(&target, p, handle, phys_w, phys_h, scale)
+        if !ok { return false }
+        if err := ui.frame_begin(&ctx, lease.surface, logical_w, logical_h, lease.scale); err != nil {
+          app.frame_abort(p, handle, lease)
+          return false
+        }
+        if !app.frame_prepare_damage(&target, &ctx, lease) {
+          app.frame_abort(p, handle, lease)
+          return false
+        }
+        _ = ui.column(&ctx, "root", {grow = 1})
+        clicked, _ := ui.button(&ctx, "save", "Save")
+        _ = ui.end(&ctx)
+        committed, _ := ui.frame_end(&ctx)
+        if !committed {
+          app.frame_abort(p, handle, lease)
+          return false
+        }
+        if committed && clicked { apply_save() }
+        presented, ok := app.frame_present_and_ack(&target, p, handle, &ctx, lease)
+        _ = presented
+        return ok
+  - h2: "Host tips and traps"
+  - bullets:
+      - "Apply widget results only after ui.frame_end reports committed; Runner's post_commit is the right place for overlays, caption glyphs and pending state."
+      - "On Custom titlebars, return the physical-pixel drag rect from Callbacks.drag_rect; the runner forwards it to window_set_drag_region each frame."
+      - "Configure/Scale_Changed update both physical and logical sizes and the permille scale; request a frame again for the new surface size."
+      - "Pointer_Leave is synthesized as Pointer_Move(-100,-100) followed by ui.Cancel so hover and grabs clear without a fake leave event variant."
+  - do_dont:
+      - title: "Let Runner own the wait when using run"
+        lang: odin
+        do: |
+          for !r.quit && !r.fatal && len(r.windows) > 0 {
+            if !app.step(&r) { break }
+          }
+        dont: |
+          for {
+            _ = app.step(&r, 0) // spins when idle
+          }
+        note: "The default step timeout is -2 (idle-safe); 0 polls and defeats zero idle CPU."
+      - title: "Apply post-commit work after frame_end"
+        lang: odin
+        do: |
+          committed, _ := ui.frame_end(&ctx)
+          if committed && save_clicked { apply_save() }
+        dont: |
+          save_clicked, _ := ui.button(&ctx, "save", "Save")
+          if save_clicked { apply_save() } // before frame_end
+        note: "A rolled-back frame must not advance application state ahead of the retained tree."

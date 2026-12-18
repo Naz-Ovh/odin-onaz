@@ -1,0 +1,128 @@
+key: chain-hedera
+slug: chain/hedera
+title: "Hedera"
+brief: "HIP-15 account IDs, Ed25519/ECDSA keys, hand-built protobuf CryptoTransfer transactions and hashing, plus the read-only Mirror Node REST client."
+see:
+  - chain
+  - chain-wallet
+  - crypto-hd
+  - crypto-vault
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:chain/hedera/core"
+  - p: >-
+      Hedera primitive keys, account IDs with HIP-15 checksums and hand-built
+      CryptoTransfer transactions over onaz:encoding/protobuf. Field numbers
+      follow hashgraph/hedera-protobufs services/basic_types.proto synced with
+      hiero-consensus-node: AccountID is shardNum=1, realmNum=2, oneof account
+      {accountNum=3, alias=4}; a 20-byte EVM address is carried in alias=4 (no
+      field 5). No network access: this package builds, signs, hashes, parses
+      and verifies transaction bytes. Keys support Ed25519 and ECDSA secp256k1,
+      DER, hex, and Hedera mnemonic derivation paths. Protobuf types expose
+      encode/from_bytes/to_bytes triples and owning *_destroy procs. Secret key
+      values are plain copies; wipe every copy with key_wipe or
+      mem.zero_explicit, and callee procs wipe internal copies on every path.
+  - bullets:
+      - "Whole-job calls: transfer_hbar(from, to, tinybars, node, valid_start, fee, memo, allocator) builds a balanced two-entry HBAR transfer body (120s valid duration); body_to_bytes; sign_body(body_bytes, keys, allocator); transaction_to_bytes; transaction_hash (SHA-384, 48 bytes); transaction_inspect and transaction_verify(data, allocator) -> bool."
+      - "Keys: key_from_ed25519_seed, key_from_mnemonic (Ed25519 m/44'/3030'/0'/0'/i'), ed25519_key_from_mnemonic/ecdsa_key_from_mnemonic, key_from_der/public_key_from_der, key_to_der/public_key_to_der, key_to_hex, key_sign, key_verify, key_public_key and key_wipe."
+      - "Account IDs: account_id_parse(s, ledger_id) with HIP-15 checksum validation, account_id_format, account_id_format_with_checksum, account_id_checksum, account_id_validate/equal/is_numeric, account_id_from_evm_address and account_id_evm_address (long-zero synthesis). Ledger IDs are bytes-in-string: MAINNET_LEDGER_ID \"\\x00\", TESTNET_LEDGER_ID \"\\x01\", PREVIEWNET_LEDGER_ID \"\\x02\"."
+      - "Transactions: Timestamp/Transaction_Id/Account_Amount/Transfer_List/Crypto_Transfer_Body/Transaction_Body/Signature_Map/Signed_Transaction/Transaction types and codecs; sign_body uses full raw public keys as pubKeyPrefix and rejects duplicate keys; transaction_verify and transaction_inspect parse and verify serialized transactions."
+      - "ECDSA procs create and destroy a libsecp256k1 context per call, sign deterministically (RFC 6979, low-S normalized), and verify pre-hashed keccak256 messages; signature_pair_verify and signed_transaction_verify cover signature maps."
+  - code:
+      lang: odin
+      title: "Build, sign, hash and verify an HBAR transfer"
+      code: |
+        import hedera "onaz:chain/hedera/core"
+
+        body, berr := hedera.transfer_hbar(
+          hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678}, 1000,
+          hedera.Account_Id{num = 3}, hedera.Timestamp{seconds = 1700000000},
+          100000, "hi",
+        )
+        if berr != .None { return }
+        defer hedera.transaction_body_destroy(&body)
+        body_bytes, byerr := hedera.body_to_bytes(body)
+        if byerr != .None { return }
+        defer delete(body_bytes)
+
+        key := hedera.key_from_ed25519_seed(seed32)
+        defer hedera.key_wipe(&key)
+        stx, serr := hedera.sign_body(body_bytes, []hedera.Key{key})
+        if serr != .None { return }
+        defer hedera.signed_transaction_destroy(&stx)
+        raw, terr := hedera.transaction_to_bytes(stx)
+        if terr != .None { return }
+        defer delete(raw)
+        hash := hedera.transaction_hash(raw)
+        ok := hedera.transaction_verify(raw, context.allocator)
+        _ = hash; _ = ok
+  - callout:
+      kind: warn
+      title: "Ownership and secret copies"
+      body: >-
+        transfer_hbar, *_from_bytes and transaction_inspect own their slices and
+        strings; free them once with the matching *_destroy proc and the same
+        allocator. Hand-built literals and source values borrow their fields:
+        encode them directly, never destroy them. Wipe every Key copy with
+        key_wipe; Key values passed by value leave copies in callee frames.
+  - h2: "onaz:chain/hedera/mirror"
+  - p: >-
+      Read-only Hedera Mirror Node REST API client (/api/v1/...) over onaz:net/http,
+      using core types Account_Id, Transaction_Id, Timestamp and public keys.
+      Field names follow the hiero-mirror-node OpenAPI spec. Transport split
+      mirrors evm/rpc: a tagged Transport union (HTTP over keep-alive pool,
+      offline mock table, custom callback) with no vtables or global state, so
+      the same client runs live or in tests with no network. The client never
+      handles secrets; keys appear only as public keys decoded from responses.
+  - bullets:
+      - "Client: http_client_init(base_url, allocator) -> Client for MAINNET_BASE_URL, TESTNET_BASE_URL, PREVIEWNET_BASE_URL or custom base; client_destroy; Client.max_response_bytes caps responses (default DEFAULT_MAX_RESPONSE_BYTES 4 MiB)."
+      - "Accounts: account_info(c, id_or_alias_or_evm) -> Account_Info (balance, tokens, public key, memo, evm_address, auto-renew period, timestamps, nonce); account_balance(c, ref) -> Balance; token_balances and token_balances_all(c, ref, max_pages)."
+      - "Transactions: transactions and transactions_all(c, filter, max_pages) with Transaction_Filter{account_id, transaction_type, result, type/balance filter, timestamp gte/lte range, limit 1..100, order}; transaction_by_id(c, tid)."
+      - "Network: exchange_rate, network_fees, network_nodes and network_nodes_all(c, max_pages)."
+      - "Contract simulation: contract_call(c, to: [20]u8, data: []u8, from = nil, estimate = false) -> []u8 decodes the result bytes from POST /contracts/call; contract_call_body builds the POST JSON."
+      - "Paging follows links.next through Paginator with explicit max_pages bounds (0 uses DEFAULT_MAX_PAGES 10; over the bound returns Decode_Error.Too_Many_Pages); single-page forms are token_balances_page, transactions_page and network_nodes_page."
+      - "Low-level: transports and transport_send; URL/query builders and path helpers; strict timestamp_parse/format, transaction_id_parse/format, parse_entity_id, parse_evm_address, decode_hex_bytes; decode_* response decoders with strict i64 tinybar parsing (floats rejected); error_destroy releases Mirror_Error messages."
+  - code:
+      lang: odin
+      title: "Read account info and paged transactions"
+      code: |
+        import mirror "onaz:chain/hedera/mirror"
+
+        c := mirror.http_client_init(mirror.TESTNET_BASE_URL)
+        defer mirror.client_destroy(&c)
+        info, ierr := mirror.account_info(&c, "0.0.2")
+        if ierr != nil { return }
+        defer mirror.account_info_destroy(&info)
+
+        txs, terr := mirror.transactions_all(&c, mirror.Transaction_Filter{limit = 25}, 4)
+        if terr == nil {
+          defer mirror.transactions_destroy(&txs)
+        }
+  - h2: "Hedera errors and traps"
+  - bullets:
+      - "Mirror Error is a union of Transport_Error, Mirror_Error and Decode_Error. Mirror_Error carries HTTP status plus owned _status.messages entries; error_destroy is safe on every error value."
+      - "Returned structs own their strings/slices: release with the matching destroy proc and same allocator. Filters, account refs, mock entries and custom-transport callbacks borrow caller memory."
+      - "Single-page vs paged: transactions and token_balances return the first page; use transactions_all/token_balances_all for bounded link-following."
+      - "Timestamp parsing pads fractional digits to nanoseconds; transaction ids accept an optional HIP-15 checksum segment shape."
+  - do_dont:
+      - title: "Release Mirror results and errors"
+        lang: odin
+        do: |
+          info, err := mirror.account_info(&c, "0.0.2")
+          if err == nil {
+            defer mirror.account_info_destroy(&info)
+          } else {
+            mirror.error_destroy(&err)
+          }
+        dont: |
+          info, _ := mirror.account_info(&c, "0.0.2")
+          // missing destroy leaks balance/token strings and slices
+        note: "Every result owning strings/slices has a matching *_destroy helper; error_destroy releases Mirror_Error messages."
+      - title: "Bound paged mirror calls"
+        lang: odin
+        do: |
+          txs, err := mirror.transactions_all(&c, mirror.Transaction_Filter{limit = 100}, 4)
+        dont: |
+          // Follow links.next with no upper bound
+        note: "Every *_all call takes max_pages (0 uses DEFAULT_MAX_PAGES) and returns Too_Many_Pages rather than looping forever."

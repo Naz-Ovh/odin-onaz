@@ -1,0 +1,174 @@
+key: gfx-image
+slug: gfx/image
+title: "Images & Codecs (PNG/JPEG/WebP/ICO)"
+brief: "onaz:gfx/image PNG/JPEG decode and thumbnails, pure-Odin WASM-safe WebP lossless/lossy decode and lossless encode, and ICO/CUR DIB+PNG."
+see:
+  - gfx
+  - gfx-canvas
+  - gfx-text
+  - benchmarks
+  - paradigm
+blocks:
+  - h2: "Image formats and their output contracts"
+  - p: >-
+      The image packages share one shape: caller-supplied bytes in, caller-owned
+      decoded pixels out, explicit dimension ceilings before allocation, and an
+      error enum/zero value on every path. They differ in pixel layout, which
+      the table makes explicit.
+  - table:
+      headers:
+        - "Package"
+        - "Input"
+        - "Decoded layout"
+        - "Encode"
+      rows:
+        - - "onaz:gfx/image"
+          - "PNG and JPEG bytes (sniffed by magic)"
+          - "Canvas_Image: packed premultiplied ARGB32, stride == width"
+          - "No; Fit/Cover area-average thumbnails"
+        - - "onaz:nimage/webp"
+          - "RIFF/WebP still images: VP8L lossless, VP8 lossy, VP8X+ALPH metadata"
+          - "Image: row-major packed RGBA8, stride = width * 4"
+          - "Lossless VP8L RGBA8 encoder"
+        - - "onaz:nimage/ico"
+          - "ICO/CUR directories with DIB 1/4/8/24/32-bit entries and embedded PNG"
+          - "Image: row-major top-down packed RGBA8 plus cursor hotspots"
+          - "ICO/CUR encoder with Auto/BMP/PNG payload selection"
+  - h2: "onaz:gfx/image: PNG and JPEG"
+  - p: >-
+      gfx_image (package name gfx_image to avoid core:image) sniffs the format,
+      reads declared dimensions from PNG IHDR or the first JPEG SOF segment,
+      rejects over-limit or malformed headers before decoding, then returns
+      packed premultiplied ARGB pixels directly usable by onaz:gfx/canvas.
+      Grayscale, palette and tRNS PNGs expand to RGBA; 16-bit samples narrow by
+      high byte; CMYK/YCCK JPEG is rejected as Unsupported_Image. Allocating
+      procs are @(require_results) and pair with image_free on success.
+  - code:
+      lang: odin
+      title: "Decode a JPEG thumbnail for a list tile"
+      code: |
+        import gfx_image "onaz:gfx/image"
+
+        thumb, derr := gfx_image.decode_thumbnail(jpeg_bytes, 96, 64, .Cover)
+        if derr != .None { return }
+        defer gfx_image.image_free(&thumb)
+        // thumb.pixels is premultiplied ARGB, stride == thumb.width.
+        _ = thumb
+  - bullets:
+      - "decode(data, allocator = context.allocator, options = {}) -> (Canvas_Image, Decode_Error); Decode_Options{max_width, max_height} zero axis uses 4096."
+      - "thumbnail(src, dst_w, dst_h, mode = .Fit, allocator = context.allocator) -> (Canvas_Image, Decode_Error) uses exact area-averaging in premultiplied space; Fit preserves aspect inside the request, Cover crops centrally to exactly dst_w x dst_h."
+      - "decode_thumbnail(data, dst_w, dst_h, mode = .Fit, allocator, options) decodes and scales in one call, freeing the full-size intermediate."
+      - "image_free(img, allocator) releases and zeroes the pixel buffer; snapshot/sniff_format(data) -> Format{Unknown, PNG, JPEG}."
+      - "Errors: Empty_Input, Unsupported_Format, Dimensions_Too_Large, Invalid_Dimensions, Decode_Failed, Unsupported_Image, Invalid_Destination, Out_Of_Memory."
+  - h2: "onaz:nimage/webp"
+  - p: >-
+      Pure-Odin, WASM-safe WebP still decoder and lossless encoder with no OS
+      calls or foreign imports. probe is zero-allocation and borrows metadata
+      slices (ICCP, EXIF, XMP) from the input; decode_rgba returns an owned
+      RGBA8 image, and decode_rgba_into writes directly into caller storage.
+      Decode supports VP8L lossless, VP8 keyframes, VP8X + ALPH, metadata
+      chunks and rejects animated playback (has_animation detected, decode
+      returns Unsupported_Feature). The encoder emits a standard RIFF/WebP VP8L
+      file with optional subtract-green, predictor and LZ77 transforms.
+  - code:
+      lang: odin
+      title: "Probe, decode, encode and destroy"
+      code: |
+        import "onaz:nimage/webp"
+
+        info, perr := webp.probe(data) // zero allocations; metadata slices borrow data
+        if perr != .None { return }
+        if info.has_animation { return } // still-image decoder
+
+        img, derr := webp.decode_rgba(data, webp.Decode_Options{max_width = 8192})
+        if derr != .None { return }
+        defer webp.image_destroy(&img)
+        // img.pixels is row-major RGBA8, img.stride == img.width * 4.
+
+        encoded, eerr := webp.encode_lossless_rgba(
+          img.pixels, img.width, img.height,
+          webp.DEFAULT_ENCODE_OPTIONS, context.allocator,
+        )
+        if eerr == .None { defer delete(encoded, context.allocator) }
+  - bullets:
+      - "probe(data) -> (Info, Error): Info{width, height, kind, has_alpha, has_animation}; Kind is Unknown/Lossy/Lossless/Extended."
+      - "decode_rgba(data, opts = Decode_Options{}, allocator = context.allocator) -> (Image, Error); Image{pixels, width, height, stride, has_alpha, allocator}."
+      - "decode_rgba_into(dst, data, opts = Decode_Options{}) -> (Info, Error) requires dst to hold width*height*4 bytes or returns Buffer_Too_Small."
+      - "encode_lossless_rgba(pixels, width, height, opts = DEFAULT_ENCODE_OPTIONS, allocator = context.allocator) -> ([]u8, Error) takes packed RGBA8 input and returns an owned WebP byte slice."
+      - "image_destroy(&img) releases pixels and zeroes the struct; defaults cap dimensions at 16384x16384 (lossy VP8 cap 16383), with checked u64 pixel byte math."
+      - "Errors: Empty_Input, Invalid_Riff, Unsupported_Format, Invalid_Dimensions, Dimensions_Too_Large, Corrupt_Bitstream, Unsupported_Feature, Out_Of_Memory, Buffer_Too_Small."
+  - callout:
+      kind: warn
+      title: "Two RGBA/ARGB conventions"
+      body: >-
+        onaz:nimage/webp returns straight RGBA8 bytes; onaz:gfx/canvas and
+        onaz:gfx/image use premultiplied ARGB32. Convert deliberately between
+        layers, and remember webp.decode_rgba_into takes no allocator argument
+        while decode_rgba does.
+  - h2: "onaz:nimage/ico: ICO and CUR"
+  - p: >-
+      Pure-Odin, WASM-safe Windows ICO and CUR container codec in package ico.
+      probe validates the ICONDIR header and directory with zero heap
+      allocations and fills up to len(out_entries) descriptors; list_entries
+      allocates one flat slice. decode_best chooses the smallest entry at least
+      target_size wide/tall (preferring higher bpp on ties, or the largest when
+      all are smaller) and decodes it with checked offsets and row strides.
+      DIB entries support BITMAPINFOHEADER and BITMAPCOREHEADER, 1/4/8/24/32-bit
+      pixels and AND masks; embedded PNG entries are sniffed by signature and
+      decoded with core:image/png.
+  - code:
+      lang: odin
+      title: "Decode the best icon size and encode a cursor"
+      code: |
+        import ico "onaz:nimage/ico"
+
+        entries: [16]ico.Entry_Info
+        kind, total, perr := ico.probe(data, entries[:])
+        if perr != .None { return }
+        _ = kind; _ = total
+
+        img, derr := ico.decode_best(data, 32)
+        if derr != .None { return }
+        defer ico.image_destroy(&img)
+
+        encoded, eerr := ico.encode(.Cursor, []ico.Encode_Entry{{
+          pixels = img.pixels, width = img.width, height = img.height,
+          hotspot_x = img.hotspot_x, hotspot_y = img.hotspot_y, format = .Auto,
+        }})
+        if eerr == .None { defer delete(encoded) }
+  - bullets:
+      - "probe(data, out_entries) -> (kind: Kind, total_entries: int, err: Error); Kind is Icon or Cursor; width/height byte 0 maps to 256."
+      - "list_entries(data, allocator = context.allocator) -> (Kind, []Entry_Info, Error); select_best_index(entries, target_size) -> int."
+      - "decode_entry(entry, max_dim = 1024, allocator = context.allocator) -> (Image, Error); decode_best(data, target_size = 256, max_dim = 1024, allocator) -> (Image, Error)."
+      - "encode(kind, entries, allocator = context.allocator) -> ([]u8, Error) with Encode_Format Auto (BMP at <=48px, PNG from 64px), Bmp (32-bit BGRA + AND mask) or Png."
+      - "image_destroy(&img) frees pixels; errors include Empty_Input, Invalid_Header, Invalid_Directory, Out_Of_Bounds, Unsupported_Format, Invalid_Dimensions, Dimensions_Too_Large, Corrupt_Payload, Too_Many_Entries, Out_Of_Memory."
+  - h2: "Decoder ownership and limits"
+  - do_dont:
+      - title: "Free decoded images on every success path"
+        lang: odin
+        do: |
+          img, err := webp.decode_rgba(data)
+          if err == .None {
+            defer webp.image_destroy(&img)
+          }
+        dont: |
+          img, _ := webp.decode_rgba(data)
+          // early returns leak img.pixels
+        note: "Decoded pixel buffers are allocator-owned; image_destroy is the paired release for webp and ico, image_free for gfx_image."
+      - title: "Set ceilings before decoding untrusted input"
+        lang: odin
+        do: |
+          img, err := webp.decode_rgba(data, webp.Decode_Options{max_width = 4096, max_height = 4096})
+        dont: |
+          img, err := webp.decode_rgba(data) // default 16384 ceiling for every caller
+        note: "Dimension ceilings are checked before pixel allocation and turn decompression bombs into Dimensions_Too_Large."
+      - title: "Respect the codec's pixel layout"
+        lang: odin
+        do: |
+          thumb, _ := gfx_image.decode_thumbnail(jpeg_bytes, 64, 64, .Cover)
+          defer gfx_image.image_free(&thumb)
+          // Canvas draws premultiplied ARGB directly.
+        dont: |
+          img, _ := webp.decode_rgba(webp_bytes) // raw RGBA8
+          canvas.fill_rect(&c, {0, 0, 1, 1}, canvas.Color(img.pixels[0]))
+        note: "webp and ico return straight RGBA8 bytes; canvas expects premultiplied ARGB32 words."

@@ -1,0 +1,212 @@
+key: crypto-hd
+slug: crypto/hd
+title: "HD Keys & Curves"
+brief: "BIP-39 mnemonics, BIP-32 and SLIP-0010 hierarchical keys, secp256k1 ECDSA/recovery/ECDH, and RIPEMD-160/HASH160."
+see:
+  - crypto
+  - crypto-vault
+  - chain-wallet
+  - chain-evm
+  - chain-solana
+  - chain-sui
+  - chain-hedera
+blocks:
+  - h2: "onaz:crypto/bip39: mnemonics and seeds"
+  - p: >-
+      Pure-Odin BIP-39 English mnemonics and seeds, portable and WASM-safe
+      with NFKD normalization, an allocation-free ASCII fast path and the
+      official 2048-word English list embedded at compile time. generate and
+      entropy_to_mnemonic produce 12/15/18/21/24-word single-space-separated
+      mnemonics; validate checks word count, list membership, spacing and the
+      SHA-256 checksum; to_seed normalizes mnemonic and passphrase to NFKD and
+      derives the 64-byte seed with PBKDF2-HMAC-SHA512 over 2048 rounds with
+      salt "mnemonic" + passphrase. The caller owns returned mnemonic/entropy
+      memory and MUST wipe Seed with mem.zero_explicit.
+  - bullets:
+      - "generate(count: Word_Count, allocator = context.allocator) -> (string, Error); Word_Count is W12/W15/W18/W21/W24."
+      - "validate(mnemonic) -> Error; entropy_to_mnemonic(entropy, allocator) -> (string, Error); mnemonic_to_entropy(mnemonic, allocator) -> ([]u8, Error) for 16/20/24/28/32-byte entropy."
+      - "to_seed(mnemonic, passphrase, allocator = context.allocator) -> (Seed, Error) and seed_from_normalized derive 64-byte Seed; invalid UTF-8 is Invalid_UTF8, bad words/checksum have their own errors."
+      - "Word lookup is binary search over fixed offsets; secret values are never printed or embedded in error messages; intermediate entropy, checksums, normalized copies and PBKDF2 state are wiped."
+  - code:
+      lang: odin
+      title: "Generate a mnemonic and derive its seed"
+      code: |
+        import "core:mem"
+        import "onaz:crypto/bip39"
+
+        mnemonic, err := bip39.generate(.W12, context.allocator)
+        if err != .None { return }
+        defer delete(mnemonic)
+        seed, serr := bip39.to_seed(mnemonic, "TREZOR")
+        if serr != .None { return }
+        defer mem.zero_explicit(&seed, size_of(seed))
+        // Use seed[:] with bip32.master_from_seed or slip10 derivation.
+  - h2: "onaz:crypto/bip32: secp256k1 extended keys"
+  - p: >-
+      BIP-32 hierarchical deterministic keys over onaz:crypto/secp256k1 and
+      core:crypto/hmac SHA-512. Extended keys serialize to the 78-byte payload
+      and Base58Check xprv/xpub strings through onaz:encoding/base58; fingerprints
+      are HASH160 through onaz:crypto/ripemd160. A secp256k1 Context is passed
+      explicitly to every proc that needs curve operations. Paths like
+      m/44'/60'/0'/0/0 accept ', h and H as hardened markers; sequences of
+      depth 255 cannot derive deeper. All fallible or allocating procs are
+      @(require_results); intermediate secrets are wiped with mem.zero_explicit
+      on all paths. Extended_Key is passed by value, so limit live copies and
+      wipe each with key_wipe.
+  - bullets:
+      - "master_from_seed(ctx, seed) -> (Extended_Key, Error) uses HMAC key \"Bitcoin seed\"; seed must be 16..64 bytes."
+      - "derive_child(ctx, key, index) -> (Extended_Key, Error); derive_path(ctx, key, path) -> (Extended_Key, Error); parse_path(path, out) -> (n, Error)."
+      - "evm_account_key(ctx, seed, index) -> ([32]u8, Error) derives m/44'/60'/0'/0/index; caller wipes the returned secret."
+      - "serialize(key) -> [78]u8; deserialize(ctx, data) -> (Extended_Key, Error) rejects invalid serializations; to_string(key, allocator) -> string allocates xprv/xpub; from_string(ctx, s) -> (Extended_Key, Error); to_string_buf(dst, key) -> (n, Error)."
+      - "neuter(ctx, key), public_key_of(ctx, key), secret_of(key), fingerprint(ctx, key), fingerprint_of_pubkey(pubkey), key_wipe(&key)."
+  - code:
+      lang: odin
+      title: "Derive an Ethereum account key and xpub"
+      code: |
+        import "core:mem"
+        import secp "onaz:crypto/secp256k1"
+        import bip32 "onaz:crypto/bip32"
+
+        ctx, cerr := secp.context_create(false)
+        if cerr != .None { return }
+        defer secp.context_destroy(&ctx)
+        master, merr := bip32.master_from_seed(&ctx, seed[:])
+        if merr != .None { return }
+        defer bip32.key_wipe(&master)
+        account, aerr := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
+        if aerr != .None { return }
+        defer bip32.key_wipe(&account)
+        xpub := bip32.to_string(account)
+        defer delete(xpub)
+        secret, kerr := bip32.evm_account_key(&ctx, seed[:], 0)
+        if kerr == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+  - h2: "onaz:crypto/slip10: Ed25519 hardened keys"
+  - p: >-
+      SLIP-0010 Ed25519 derivation over HMAC-SHA-512 from core:crypto/hmac and
+      Ed25519 public key derivation. It takes the same 16..64-byte seed as
+      bip39 and mirrors bip32 API naming, but Ed25519 derivation is
+      hardened-only: a non-hardened index is Not_Hardened. Raw public keys are
+      32 bytes and public_key_slip10 prefixes 0x00 for the 33-byte form.
+      Fingerprints are HASH160 of the 33-byte form. Solana and Sui account
+      helpers return caller-owned secret and public keys; wipe the secret.
+  - bullets:
+      - "master_from_seed(seed) -> (Key, Error) uses HMAC key \"ed25519 seed\"; derive_child(key, index) -> (Key, Error) accepts hardened indices only."
+      - "derive_path(seed, path) -> (Key, Error) and derive_from_key(key, indices) handle hardened paths such as m/44'/501'/0'/0'."
+      - "solana_account(seed, account) -> ([32]u8, [32]u8, Error) derives m/44'/501'/account'/0'; sui_account derives m/44'/784'/account'/0'/0'; account_key returns secret and public for an explicit index list."
+      - "public_key(key) -> [32]u8, public_key_slip10(key) -> [33]u8, fingerprint(key), fingerprint_of_pubkey([33]u8), is_hardened(index), key_wipe(&key)."
+  - code:
+      lang: odin
+      title: "Solana and Sui account keys from a BIP-39 seed"
+      code: |
+        import "core:mem"
+        import slip10 "onaz:crypto/slip10"
+
+        secret, pub, serr := slip10.solana_account(seed[:], 0)
+        if serr == .None {
+          defer mem.zero_explicit(&secret, size_of(secret))
+          _ = pub
+        }
+        sui_secret, sui_pub, uerr := slip10.sui_account(seed[:], 0)
+        if uerr == .None {
+          defer mem.zero_explicit(&sui_secret, size_of(sui_secret))
+          _ = sui_pub
+        }
+  - h2: "onaz:crypto/secp256k1: curve operations"
+  - p: >-
+      Odin binding over Bitcoin Core's libsecp256k1 v0.8.0: secret/public key
+      handling, BIP-32 tweak addition, RFC 6979 deterministic ECDSA signing
+      with strict low-S verification, recoverable signatures for Ethereum-style
+      public key recovery, and ECDH. Recovery and ECDH modules are compiled in;
+      Schnorr, MuSig and other upstream modules are not. Native Linux, Windows,
+      macOS and js_wasm32 are supported. The C archive
+      (libonaz_secp256k1.a on POSIX, .lib on Windows) and wasm32 object are
+      generated, not shipped: build once per copy with just secp256k1-lib (or
+      sh lib/crypto/secp256k1/build_lib.sh on POSIX, pwsh
+      lib/crypto/secp256k1/build_lib.ps1 on Windows) and just
+      secp256k1-wasm-lib / build_lib.sh wasm for wasm. If the pinned vendor
+      directory is absent, set ONAZ_SECP256K1_DIR.
+  - bullets:
+      - "Lifecycle: context_create(randomize = true) -> (Context, Error), context_destroy, context_randomize, context_valid; zero Context is invalid and destroy is idempotent."
+      - "Keys: secret_key_verify, secret_key_generate, secret_key_zero, public_key_create_compressed/uncompressed/xy, public_key_compress/decompress/verify."
+      - "Signing: sign(ctx, msg_hash, seckey) -> (Signature, Error) deterministic low-S; verify(ctx, msg_hash, sig, pub) -> bool rejects high-S; sign_recoverable and recover_compressed/uncompressed/xy recover public keys (allow_high_s variants opt out of low-S rejection)."
+      - "Tweaks: secret_key_tweak_add(ctx, seckey, tweak) and public_key_tweak_add(ctx, pub, tweak) for BIP-32; ecdh(ctx, pub, seckey) -> ([32]u8, Error) returns SHA-256 of the compressed shared point."
+      - "Error names cover Unsupported_Platform, Context_Invalid, Invalid_Secret_Key/Public_Key/Signature, High_S, Invalid_Recovery_Id, Sign_Failed, Recover_Failed and Ecdh_Failed."
+  - code:
+      lang: odin
+      title: "Generate, sign, verify and recover a signature"
+      code: |
+        import secp "onaz:crypto/secp256k1"
+
+        ctx, cerr := secp.context_create(true)
+        if cerr != .None { return }
+        defer secp.context_destroy(&ctx)
+        seckey, gerr := secp.secret_key_generate(&ctx)
+        if gerr != .None { return }
+        defer secp.secret_key_zero(&seckey)
+        pub, perr := secp.public_key_create_compressed(&ctx, seckey)
+        if perr != .None { return }
+        sig, serr := secp.sign(&ctx, msg_hash32, seckey)
+        if serr != .None { return }
+        ok := secp.verify(&ctx, msg_hash32, sig, pub[:])
+        rsig, rerr := secp.sign_recoverable(&ctx, msg_hash32, seckey)
+        if rerr == .None {
+          recovered, verr := secp.recover_compressed(&ctx, msg_hash32, rsig)
+          _ = recovered; _ = verr
+        }
+        _ = ok
+  - h2: "onaz:crypto/ripemd160: RIPEMD-160 and HASH160"
+  - p: >-
+      Pure-Odin RIPEMD-160 implemented from the designers' published
+      pseudocode because core:crypto has no RIPEMD-160, plus HASH160
+      (RIPEMD-160(SHA-256(data))), shared by bip32 and slip10. One-shot hash
+      and hash160 coexist with an incremental Context shaped like
+      core:crypto/hash contexts: init, update, final; chunks may split anywhere
+      including mid-block. Digest is [20]u8 with DIGEST_SIZE 20 and BLOCK_SIZE
+      64. All procs are infallible and @(require_results) where returning a
+      value. It has no C bindings and is WASM-safe.
+  - code:
+      lang: odin
+      title: "HASH160 and streaming RIPEMD-160"
+      code: |
+        import ripemd160 "onaz:crypto/ripemd160"
+
+        digest := ripemd160.hash(data)
+        fp_hash := ripemd160.hash160(pubkey)
+        ctx: ripemd160.Context
+        ripemd160.init(&ctx)
+        ripemd160.update(&ctx, chunk1)
+        ripemd160.update(&ctx, chunk2)
+        out: ripemd160.Digest
+        ripemd160.final(&ctx, &out)
+        _ = digest; _ = fp_hash
+  - h2: "Key derivation and curve traps"
+  - do_dont:
+      - title: "Wipe derived seeds and secrets"
+        lang: odin
+        do: |
+          seed, err := bip39.to_seed(mnemonic, "")
+          if err == .None {
+            defer mem.zero_explicit(&seed, size_of(seed))
+          }
+        dont: |
+          seed, _ := bip39.to_seed(mnemonic, "")
+          // seed stays on stack/heap until overwritten
+        note: "Seed, account secrets and Extended_Key copies are secret material; wipe every path with mem.zero_explicit or key_wipe."
+      - title: "Keep secp256k1 context alive"
+        lang: odin
+        do: |
+          ctx, err := secp.context_create(true)
+          if err == .None {
+            defer secp.context_destroy(&ctx)
+            _ = secp.secret_key_generate(&ctx)
+          }
+        dont: |
+          key := secp.secret_key_generate(&ctx) // invalid zero Context
+        note: "A zero Context is invalid and safe; context_destroy is idempotent, so only operate after successful context_create."
+      - title: "Use hardened SLIP-10 paths"
+        lang: odin
+        do: |
+          account, err := slip10.derive_path(seed, "m/44'/501'/0'/0'")
+        dont: |
+          account, err := slip10.derive_path(seed, "m/44'/501'/0'/0") // non-hardened rejected
+        note: "Ed25519 SLIP-0010 supports hardened-only derivation; non-hardened indexes return Not_Hardened."

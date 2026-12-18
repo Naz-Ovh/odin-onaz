@@ -1,0 +1,223 @@
+key: gfx-text
+slug: gfx/text
+title: "Text Shaping & Runs"
+brief: "Cluster runs, portable UAX #9 BiDi and script itemization, paragraph layout, styled spans, font registration and fallback, shaping backends and hit testing."
+see:
+  - gfx
+  - gfx-canvas
+  - gfx-platform
+  - ui
+  - ui-frame
+  - benchmarks
+blocks:
+  - h2: "Architecture: portable core plus OS backends"
+  - p: >-
+      onaz:gfx/text separates portable text logic from native shaping. Run
+      grouping, bidi resolution, script itemization, line breaking, paragraph
+      layout, styled-span layout and hit testing are pure Odin over flat data
+      and compile on every target. Shaping and rasterization live in
+      compile-time selected backend files: HarfBuzz + FreeType + fontconfig on
+      Linux (loaded lazily through core:dynlib with no link-time libraries),
+      DirectWrite on Windows, CoreText on macOS, and an Unsupported stub
+      elsewhere. The zero Engine is valid and unloaded; missing libraries,
+      symbols or fonts surface as Text_Error values inside Error.
+  - bullets:
+      - "Linux libraries are resolved lazily (libfontconfig, libfreetype, libharfbuzz); a hidden window that never draws text loads nothing."
+      - "Shaping uses caller-owned or engine-cached flat arrays; paragraph shaping scratch uses context.temp_allocator, so hosts free the temp allocator per frame."
+      - "Glyph cache is bounded at GLYPH_CACHE_MAX (4096) and one-line shaping has a 128-entry LRU; paragraph shaping caches shaped clusters/advances in a 4-entry LRU."
+      - "Fonts may come from registered files, caller-owned memory bytes, or the system fallback chain; registered families take priority for matching runes."
+  - h2: "Engine lifecycle and one-line text"
+  - table:
+      headers:
+        - "Proc"
+        - "Behavior"
+      rows:
+        - - "load(e, allocator)"
+          - "Loads the backend and fallback fonts into a zero-value Engine."
+        - - "load_bold(e, allocator)"
+          - "Loads a bold-preferring default face (weight 700 on Linux/Windows)."
+        - - "set_pixel_size(e, px)"
+          - "Sets the device-pixel size used for subsequent shaping and metrics."
+        - - "metrics(e)"
+          - "Returns (ascent, descent, line_height) in device pixels."
+        - - "measure(e, text)"
+          - "Returns the pixel width of a single-line run."
+        - - "draw(e, c, x, baseline, text, color, max_width)"
+          - "Shapes and rasterizes one line onto a canvas with ellipsis truncation at cluster boundaries."
+        - - "unload(e)"
+          - "Releases fonts, caches and backend libraries."
+  - code:
+      lang: odin
+      title: "Load, measure and draw a single line"
+      code: |
+        import "onaz:gfx/canvas"
+        import "onaz:gfx/text"
+
+        e: text.Engine
+        if err := text.load(&e); err != nil { return }
+        defer text.unload(&e)
+
+        _ = text.set_pixel_size(&e, 16)
+        width, merr := text.measure(&e, "Hello, world")
+        if merr != nil { return }
+        _, derr := text.draw(&e, &surface, 12, 28, "Hello, world",
+          canvas.rgba(240, 244, 248, 255), width)
+        _ = derr
+  - h2: "Cluster runs and portable bidi"
+  - p: >-
+      A backend resolves text into Cluster values: indivisible units carrying
+      UTF-8 byte offsets, script id, bidi level and font id. build_runs groups
+      consecutive clusters sharing script, bidi level and font into logical
+      Run slices without allocation. It validates that clusters tile the text
+      exactly once and rejects malformed UTF-8. Use a nil or short out as the
+      counting idiom: Buffer_Too_Small returns the required run count and
+      leaves out untouched.
+  - p: >-
+      The portable UAX #9 resolver covers P1-P3 paragraph splitting, explicit
+      isolates/embeddings, weak/neutral rules, bracket pairs N0/BD16 with
+      canonical U+2329/U+232A equivalence, and implicit levels I1-I2: use
+      resolve_bidi_into for caller-owned per-rune levels or bidi_levels for the
+      allocating convenience, and bidi_visual_order for L2 reordering.
+      mirrored_rune returns the mirrored bracket rune for odd-level runs, and
+      script_of/script_tag classify the supported script whitelist.
+  - code:
+      lang: odin
+      title: "Count-then-build runs and resolve paragraph levels"
+      code: |
+        import "core:unicode/utf8"
+        import "onaz:gfx/text"
+
+        needed, err := text.build_runs(clusters, line, nil)
+        if err != text.Text_Error.Buffer_Too_Small { return }
+        runs := make([]text.Run, needed)
+        defer delete(runs)
+        _, _ = text.build_runs(clusters, line, runs)
+
+        rune_count := utf8.rune_count_in_string(line)
+        levels := make([]u8, rune_count)
+        defer delete(levels)
+        count, berr := text.resolve_bidi_into(line, .Auto, levels, nil)
+        _ = count; _ = berr
+  - h2: "Paragraph layout, wrapping, alignment and ellipsis"
+  - p: >-
+      Paragraph_Opts{max_width, max_lines, align, line_height, ellipsis,
+      direction} controls layout: max_width 0 is unlimited, max_lines 0 is
+      unlimited, line_height 0 uses font metrics, and align is logical (Start
+      means the paragraph start edge, which is right in an RTL paragraph).
+      layout_paragraph returns a Paragraph_Layout owning copies of clusters and
+      advances for hit testing; layout_into is the portable caller-owned core.
+      Lines carry byte ranges, widths, baseline positions, alignment x and
+      per-line height/ascent; Positioned_Run entries are clipped to their line
+      and reordered into visual order per line.
+  - code:
+      lang: odin
+      title: "Wrap a paragraph and draw it"
+      code: |
+        import "onaz:gfx/canvas"
+        import "onaz:gfx/text"
+
+        opts := text.Paragraph_Opts{
+          max_width = 320, max_lines = 4, align = .Start,
+          ellipsis = true, direction = .Auto,
+        }
+        layout, err := text.layout_paragraph(&e, body_text, opts)
+        if err != nil { return }
+        defer text.delete_paragraph_layout(&layout)
+        _ = text.draw_paragraph_styled(&e, &surface, body_text, layout, 16, 16)
+  - p: >-
+      The line breaker is a checked-in UAX 14 subset covering spaces,
+      CJK/Indic/Hangul word boundaries, regional indicators and emoji clusters,
+      with emergency breaks between clusters when a word exceeds max_width. A
+      trailing hard newline keeps a final empty line. No ellipsis run is
+      emitted; an ellipsized line reports ellipsized and callers draw U+2026
+      at x + width - ellipsis_w.
+  - h2: "Styled spans and font fallback"
+  - p: >-
+      Text_Style{family, size_px, weight, italic, color} applies to
+      Styled_Span{start, end, style} byte ranges. Spans must be sorted,
+      non-overlapping, in bounds and valid (weight 0 or 100-900, non-negative
+      size, family free of fontconfig separators); gaps use the default style.
+      layout_paragraph_styled shapes each span at its size/weight/italic and
+      lays out with per-line maxima; each Positioned_Run carries its resolved
+      style, and draw_paragraph_styled paints the styled runs (zero color draws
+      black).
+  - bullets:
+      - "register_font_file(e, family, path, weight = 0, italic = false, face_index = 0) registers a file face; the path is copied and the Font_Id stays valid until unload."
+      - "register_font_memory(e, family, data, weight = 0, italic = false, face_index = 0) registers caller-owned font bytes without copying them; data must outlive the registration and not mutate."
+      - "Weight 0 auto-detects the face style; an empty family takes the face's own family name when available. Windows memory registration needs IDWriteFactory5."
+      - "Fallback resolves per rune through fontconfig (Linux), IDWriteFontFallback (Windows) or CoreText cascade (macOS), caching covering faces; color emoji faces win when available."
+  - code:
+      lang: odin
+      title: "Register a family and mix weights in one paragraph"
+      code: |
+        _, rerr := text.register_font_file(&e, "Brand", "/path/files/Brand-Regular.ttf", 400)
+        if rerr != nil { return }
+        _, berr := text.register_font_file(&e, "Brand", "/path/files/Brand-Bold.ttf", 700)
+        if berr != nil { return }
+
+        spans := []text.Styled_Span{
+          {start = 0, end = 5, style = {family = "Brand", weight = 700, size_px = 18}},
+          {start = 5, end = len(body), style = {size_px = 14}},
+        }
+        layout, lerr := text.layout_paragraph_styled(&e, body, spans, opts)
+        if lerr != nil { return }
+        defer text.delete_paragraph_layout(&layout)
+        _ = text.draw_paragraph_styled(&e, &surface, body, layout, 12, 12)
+  - h2: "Hit testing and carets"
+  - bullets:
+      - "caret_position(layout, clusters, advances, offset, affinity) -> (Caret_Position, Text_Error); the *_in_layout variants use the stored clusters/advances."
+      - "Caret_Affinity Downstream (zero) sticks to the following cluster's leading edge; Upstream sticks to the preceding cluster's trailing edge at bidi run/line boundaries."
+      - "offset_for_point(layout, clusters, advances, x, y) -> (int, Text_Error) maps a point to the nearest cluster boundary on its line; RTL lines map visually right-to-left."
+      - "selection_rects(..., start, end, out) -> (count, Text_Error) returns one rectangle per (line, run) segment; reversed ranges swap and offsets clamp."
+      - "logical_next_cluster_offset/prev and visual_next_offset/prev move by one cluster, crossing lines at the ends."
+  - h2: "Backend notes"
+  - table:
+      headers:
+        - "Platform"
+        - "Backend"
+        - "Notes"
+      rows:
+        - - "Linux"
+          - "fontconfig + FreeType + HarfBuzz"
+          - "Lazy dynlib loading; variable font wght axis applies requested weight; registered memory fonts use FT_New_Memory_Face; compose/IME handled by platform layer."
+        - - "Windows"
+          - "DirectWrite"
+          - "Lazy factory on first text use; IDWriteFontFallback + HasCharacter scan; glyphs rasterize via OUTLINE rendering; memory fonts need IDWriteFactory5."
+        - - "macOS"
+          - "CoreText"
+          - "Lazy system faces; CTFontCreateForString cascade fallback; CTFontDrawGlyphs into CGBitmapContext; process-global font file registration."
+        - - "Other"
+          - "Stub"
+          - "load returns Text_Error.Unsupported; portable run/bidi/layout code still works with caller-supplied clusters and advances."
+  - h2: "Rendering traps"
+  - do_dont:
+      - title: "Free paragraph layouts"
+        lang: odin
+        do: |
+          layout, err := text.layout_paragraph(&e, text, opts)
+          if err == nil {
+            defer text.delete_paragraph_layout(&layout)
+          }
+        dont: |
+          layout, _ := text.layout_paragraph(&e, text, opts)
+          // early returns leak layout.lines, runs, clusters and advances
+        note: "Paragraph_Layout owns its line, run, cluster, advance and style slices; delete_paragraph_layout is required."
+      - title: "Keep registered memory font bytes alive"
+        lang: odin
+        do: |
+          font_bytes := load_ttf()
+          _, _ = text.register_font_memory(&e, "Brand", font_bytes[:])
+          defer text.unload(&e) // unload before freeing font_bytes
+        dont: |
+          _, _ = text.register_font_memory(&e, "Brand", scratch_ttf[:])
+          delete(scratch_ttf) // engine still points at these bytes
+        note: "register_font_memory does not copy; mutate or free only after unload."
+      - title: "Recognize the logical vs visual order"
+        lang: odin
+        do: |
+          for run in layout.runs {
+            // Positioned_Run order is visual per line; byte spans stay logical.
+          }
+        dont: |
+          // Assume layout.runs is in logical byte order for hit testing
+        note: "Use hit.odin helpers or compare run.run.start/end; visual order comes from L2 reordering."

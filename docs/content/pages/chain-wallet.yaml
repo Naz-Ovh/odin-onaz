@@ -1,0 +1,189 @@
+key: chain-wallet
+slug: chain/wallet
+title: "Multi-Chain Wallet"
+brief: "One locked/unlocked wallet for EVM, Solana, Sui and Hedera with BIP-39/SLIP-0010 derivation, signing dispatch and crash-safe encrypted OWAL files."
+see:
+  - chain
+  - chain-evm
+  - chain-solana
+  - chain-sui
+  - chain-hedera
+  - crypto-hd
+  - crypto-vault
+  - contract
+blocks:
+  - h2: "Wallet model"
+  - p: >-
+      onaz:chain/wallet is the multi-chain wallet core for Onaz: it holds
+      locked/unlocked state, account metadata, derivation, signing and the
+      encrypted wallet file. It has no network access; RPC clients stay in the
+      chain packages. It composes crypto/{bip39,bip32,slip10,vault} and
+      chain/{evm/{types,tx,eip712,signer},solana/core,sui/core,hedera/core}. A
+      wallet is either seed-backed (BIP-39 mnemonic) or a single imported
+      32-byte key. The seed/key exists in memory only while unlocked and is
+      wiped with mem.zero_explicit on lock and destroy. Created/imported wallets
+      are returned unlocked.
+  - table:
+      headers:
+        - "Chain"
+        - "Derivation path"
+        - "Native address format"
+      rows:
+        - - "Evm"
+          - "m/44'/60'/0'/0/i (secp256k1)"
+          - "EIP-55 checksummed 0x hex"
+        - - "Solana"
+          - "m/44'/501'/i'/0' (Ed25519, all hardened)"
+          - "Base58 pubkey"
+        - - "Sui"
+          - "m/44'/784'/i'/0'/0' (Ed25519, all hardened)"
+          - "0x + 64 lowercase hex"
+        - - "Hedera_Ed25519"
+          - "m/44'/3030'/0'/0'/i' (Ed25519, all hardened)"
+          - "Raw public key lowercase hex (64 chars), or mapped Hedera account id"
+        - - "Hedera_Ecdsa"
+          - "m/44'/60'/0'/0/i (secp256k1)"
+          - "Compressed public key lowercase hex (66 chars), or mapped Hedera account id"
+  - p: >-
+      i must fit the non-hardened range (<= 0x7FFF_FFFF). account_address returns
+      a borrowed wallet-owned string; when hedera_id_set mapped a Hedera account
+      id, it returns that id instead of the raw key.
+  - h2: "Lifecycle and accounts"
+  - bullets:
+      - "wallet_create(password, word_count, allocator, params = DEFAULT_KDF) -> (Wallet, mnemonic, Error) generates a fresh BIP-39 phrase (show once, wipe caller copy) and returns an unlocked wallet with no accounts."
+      - "wallet_import_mnemonic(phrase, passphrase, password, allocator, params = DEFAULT_KDF) -> (Wallet, Error); wallet_import_key(chain, secret, password, allocator, params = DEFAULT_KDF) -> (Wallet, Error) creates a single-key account (index 0, label IMPORTED_LABEL)."
+      - "wallet_unlock(w, password), wallet_lock(w), wallet_change_password(w, old_password, new_password), wallet_destroy(w), wallet_unlocked(w), wallet_has_chain(w, chain)."
+      - "account_add(w, chain, index, label) -> (Account_Handle, Error) requires an unlocked seed-backed wallet and rejects duplicate (chain, index) pairs; account_list(w) -> []Account is borrowed and works while locked; account_remove(w, handle) shifts later handles; account_address(w, handle) returns a borrowed string."
+      - "hedera_id_set(w, handle, account_id) / hedera_id_get(w, handle) manage optional Hedera account-id mappings; they require an unlocked wallet to refresh the metadata MAC."
+      - "ALL fallible/allocating procs are @(require_results). DEFAULT_KDF uses Argon2id 64 MiB, 3 passes, 1 lane; LIGHT_KDF (32 KiB, 1 pass) is exclusively for tests and examples."
+  - code:
+      lang: odin
+      title: "Create a wallet, add an EVM account, sign and save"
+      code: |
+        import "core:mem"
+        import wallet "onaz:chain/wallet"
+
+        w, phrase, cerr := wallet.wallet_create("password", .W12, context.allocator)
+        if cerr != .None { return }
+        defer wallet.wallet_destroy(&w)
+        // Show phrase once for backup; wipe the caller's copy afterwards.
+        mem.zero_explicit(raw_data(phrase), len(phrase))
+        delete(phrase)
+
+        handle, aerr := wallet.account_add(&w, .Evm, 0, "main")
+        if aerr == .None {
+          address, _ := wallet.account_address(&w, handle)
+          sig, serr := wallet.sign_message(&w, handle, transmute([]u8)string("hello"))
+          if serr == .None {
+            wallet.message_signature_destroy(&sig)
+          }
+          save_err := wallet.wallet_save(&w, "wallet.owal")
+          _ = address; _ = save_err
+        }
+  - h2: "Signing dispatch"
+  - p: >-
+      sign_message and sign_transaction dispatch on the account's chain and
+      wipe each derived account secret immediately after use; the unlocked seed
+      is the only long-lived secret. Try sign_transaction with the wrong chain
+      payload and it returns Payload_Mismatch.
+  - table:
+      headers:
+        - "Chain"
+        - "Message rule"
+        - "Transaction payload"
+      rows:
+        - - "Evm"
+          - "EIP-191 personal_sign, low-S recoverable"
+          - "evm_tx.Tx -> RLP-encoded signed transaction bytes"
+        - - "Solana"
+          - "Raw Ed25519 over msg"
+          - "solana.Transaction -> wire-format signed transaction; solana.Versioned_Message -> 64-byte signature"
+        - - "Sui"
+          - "Personal-message intent (scope 3, BCS vector<u8>), base64 serialized signature"
+          - "Sui_Transaction_Data bytes -> base64 serialized signature"
+        - - "Hedera_Ed25519 / Hedera_Ecdsa"
+          - "Raw Ed25519 or keccak256-prehashed ECDSA"
+          - "Hedera_Body bytes -> outer signed Transaction bytes"
+  - bullets:
+      - "sign_message(w, handle, msg, allocator) -> (Message_Signature, Error): Message_Signature union of types.Signature, solana.Signature, string (Sui) or hedera.Signature."
+      - "sign_transaction(w, handle, payload: Tx_Payload, allocator) -> (Signed_Transaction, Error): Tx_Payload union of evm_tx.Tx, solana.Transaction, solana.Versioned_Message, Sui_Transaction_Data and Hedera_Body."
+      - "Destroy results with message_signature_destroy and signed_transaction_destroy (Sui base64 signatures and byte slices need cleanup)."
+      - "Low-level building blocks: derive_secret(seed, chain, index), public_key_of(chain, secret), address_of(chain, secret, allocator), address_from_public(chain, pub, allocator), and per-chain sign_message_* / sign_transaction_* helpers."
+  - h2: "OWAL file format and crash-safe storage"
+  - p: >-
+      wallet_save and wallet_load are native-only (#+build !js and
+      !freestanding); all in-memory APIs build for js/wasm. One versioned file
+      is written crash-safely through vault.save_file. Metadata (account list,
+      labels, addresses, Hedera mappings) is stored in the header, not
+      encrypted, so account_list works without the password even on a locked
+      loaded wallet. Metadata is readable by anyone holding the file; only
+      secrets are confidential. Integrity is two-layered: a trailing SHA-256
+      detects byte flips and truncation at load time without the password, and
+      a secret-keyed HMAC verified on unlock rejects a malicious rewrite that
+      also recomputes the unkeyed checksum. Until unlock, metadata is not
+      authenticated: unlock before showing a receive address or signing, and
+      label locked-state addresses as unverified.
+  - table:
+      headers:
+        - "Offset / field"
+        - "Contents"
+      rows:
+        - - "magic + version + flags"
+          - "OWAL (4), version 1 (1), flags 0 (1)."
+        - - "metadata_len + metadata"
+          - "Little-endian u32 length followed by account metadata and Hedera account-id mappings (plaintext)."
+        - - "metadata MAC"
+          - "32-byte HMAC-SHA256(wallet secret, prefix || metadata || vault blob), verified on unlock and refreshed on metadata changes."
+        - - "secret blob"
+          - "crypto/vault binary ONZV blob (Argon2id + XChaCha20-Poly1305) containing the seed or imported key."
+        - - "file checksum"
+          - "32-byte SHA-256 of every preceding byte, checked at load time without the password."
+  - code:
+      lang: odin
+      title: "Reload, unlock, change password and verify lock state"
+      code: |
+        import wallet "onaz:chain/wallet"
+
+        loaded, lerr := wallet.wallet_load("wallet.owal", context.allocator)
+        if lerr != .None { return }
+        defer wallet.wallet_destroy(&loaded)
+        if !wallet.wallet_unlocked(&loaded) {
+          // account_list is readable, but addresses are unverified until unlock.
+          if uerr := wallet.wallet_unlock(&loaded, "password"); uerr != .None { return }
+        }
+        if pw_err := wallet.wallet_change_password(&loaded, "password", "new-password"); pw_err != .None { return }
+        if save_err := wallet.wallet_save(&loaded, "wallet.owal"); save_err != .None { return }
+        wallet.wallet_lock(&loaded)
+  - h2: "Wallet traps"
+  - do_dont:
+      - title: "Wipe the one-time mnemonic copy"
+        lang: odin
+        do: |
+          w, phrase, err := wallet.wallet_create(password, .W12, context.allocator)
+          if err == .None {
+            mem.zero_explicit(raw_data(phrase), len(phrase))
+            delete(phrase)
+          }
+        dont: |
+          w, phrase, err := wallet.wallet_create(password, .W12, context.allocator)
+          // Let phrase fall out of scope un-wiped
+        note: "wallet_create returns the only backup copy of the mnemonic; wipe it after showing/displaying to the user."
+      - title: "Unlock before exposing addresses"
+        lang: odin
+        do: |
+          _ = wallet.wallet_unlock(&w, password)
+          addr, err := wallet.account_address(&w, handle)
+          _ = addr; _ = err
+        dont: |
+          loaded, _ := wallet.wallet_load(path, context.allocator)
+          addr, _ := wallet.account_address(&loaded, handle) // metadata not yet MAC-verified
+        note: "Metadata is unauthenticated until unlock; a file writer could swap displayed addresses on a locked wallet."
+      - title: "Save and load only on native builds"
+        lang: odin
+        do: |
+          when ODIN_OS != .JS {
+            if err := wallet.wallet_save(&w, "wallet.owal"); err != .None { return }
+          }
+        dont: |
+          // Call wallet_save unconditionally in a js/wasm shared core
+        note: "wallet_save/wallet_load are excluded on js/wasm and freestanding; all in-memory wallet APIs remain available there."

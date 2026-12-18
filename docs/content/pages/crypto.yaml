@@ -1,130 +1,81 @@
 key: crypto
-title: "Cryptography"
-brief: "Vault storage, sans-I/O TLS, secp256k1 bindings and pure-Odin key derivation and hashes."
+slug: crypto
+title: "Cryptography & Auth"
+brief: "TLS 1.2 and 1.3 clients, JWT/JWKS, TOTP, OAuth 2.0 + PKCE, encrypted vaults and KDFs, HD keys, secp256k1 and hashes."
 aliases:
   - vault
   - tls
   - secp256k1
 see:
-  - net
-  - encoding
+  - crypto-tls
+  - crypto-auth
+  - crypto-vault
+  - crypto-hd
+  - chain
+  - chain-wallet
+  - contract
   - benchmarks
 blocks:
-  - h2: "onaz:crypto/vault"
+  - h2: "Cryptography & Auth map"
   - p: >-
-      Encrypted key storage: Web3 Secret Storage v3 JSON and an Onaz binary
-      vault using Argon2id and XChaCha20-Poly1305. Passwords and input secrets
-      are borrowed. Callers must erase their own password, secret and returned
-      plaintext buffers with mem.zero_explicit; returned allocated strings and
-      byte slices belong to the caller. The package clears its temporary derived
-      keys, scrypt working memory and cipher contexts.
-  - bullets:
-      - "keystore_encrypt(secret, password, opts = KEYSTORE_DEFAULT, allocator) creates a v3 JSON keystore. KEYSTORE_DEFAULT uses scrypt N=262144, r=8, p=1; KEYSTORE_LIGHT is exclusively for tests and examples."
-      - "keystore_decrypt authenticates before decrypting; wrong passwords and altered ciphertext return Invalid_Mac. The optional address field is unauthenticated metadata ignored during decryption; encryption emits the correct lowercase address."
-      - "seal and open implement the Onaz binary format with explicit Argon2id costs; seal generates salt and nonce. Header v1 is ONZV, version 1, three little-endian u32 Argon2id parameters (KiB, passes, lanes), a 16-byte salt, AEAD id 1 and a 24-byte nonce; the entire header is AAD, followed by ciphertext and a 16-byte tag."
-      - "scrypt ROMix is capped at 256 MiB and work at N*r*p <= 2^26; PBKDF2 keystore iterations are capped at 10 million and salt at 1024 bytes."
-      - "Low-level API: keystore_parse, keystore_mac, scrypt, pbkdf2_sha256, header_encode, header_parse and derive_key."
-  - p: >-
-      Native-only API save_file, load_file and MAX_BLOB_FILE_BYTES are built with
-      #+build !js; all in-memory APIs build for js/wasm. save_file writes a private
-      temporary file in the destination directory, flushes and syncs it, and
-      renames it over the destination (on Linux and macOS it also syncs the
-      directory; Windows uses Odin's MoveFileExW replacement). A directory-sync
-      failure after rename returns Io_Error even though replacement may already
-      have happened.
-  - code:
-      lang: odin
-      title: "vault.odin"
-      code: |
-        import "core:mem"
-        import "onaz:crypto/vault"
-
-        // secret is [32]u8; password is borrowed.
-        encoded, err := vault.keystore_encrypt(secret, password)
-        if err != nil {
-          return err
-        }
-        defer delete(encoded)
-        mem.zero_explicit(&secret, size_of(secret))
-  - h2: "onaz:crypto/tls"
-  - p: >-
-      A pure-Odin, OS-agnostic, sans-I/O TLS 1.3 client core built on
-      core:crypto. Its package name is onaz_tls specifically so callers can
-      also import stdlib core:crypto/tls in the same binary without colliding.
-      It owns no sockets, threads or OS handles: callers feed received bytes
-      and flush the bytes it writes, which fits both blocking drivers and
-      onaz:net/loop async drivers.
-  - bullets:
-      - "Client API: client_init, client_start_handshake, client_feed, client_encrypt, client_close_notify, client_reset, client_state, client_negotiated_cipher, client_negotiated_alpn and client_channel_binding_exporter (RFC 9266 tls-exporter)."
-      - "Client_Config carries server_name (SNI and hostname verification), alpn, insecure_skip_verify (false by default), optional verify_cert and verify_user_data. Without a custom verifier, core:crypto/x509 verifies the leaf chain against system roots through core:crypto/cert_store, including hostname, validity window and server-auth EKU."
-      - "Supported suites: TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256. Key exchange uses X25519 and secp256r1 including HelloRetryRequest with cookie; CertificateVerify accepts Ed25519, ECDSA P-256/P-384 and RSA-PSS."
-      - "client_feed returns (consumed, written, Event, Error); event data borrows recv_buf until the next feed call. Need_More_Data is normal while awaiting bytes. Every record written into send_buf must be flushed."
-      - "The handshake hot path uses caller-owned buffers with no heap allocation; certificate parsing and verification may allocate with context.allocator on the cold path. client_reset zeroes all keys and secrets."
-  - h2: "onaz:crypto/tls12"
-  - p: >-
-      A TLS 1.2 client in pure Odin on core:crypto for servers that do not speak
-      TLS 1.3. It mirrors the core:crypto/tls socket shape: client_handshake
-      runs over an already-connected blocking TCP socket, then send, recv and
-      close handle application data and wipe key material. Certificate
-      verification (chain, hostname, validity dates) is always on; store == nil
-      uses operating system roots.
-  - bullets:
-      - "ECDHE-ECDSA and ECDHE-RSA with AES-128-GCM-SHA256, AES-256-GCM-SHA384 and ChaCha20-Poly1305-SHA256; groups X25519 and P-256; extended master secret (RFC 7627) when accepted; ALPN http/1.1."
-      - "Session resumption is available through client_handshake_with_cache with a caller-owned Session_Cache bounded at 128 entries (oldest-used eviction, lowercased host + port keys, ticket lifetime honoured). Secrets and tickets are zeroed on eviction, replacement, expiry and destroy."
-      - "No CBC, RC4, RSA key exchange, compression or client certificates (an empty Certificate is sent when asked); secure renegotiation is refused; alarm lengths from the wire are checked before use."
-  - h2: "onaz:crypto/secp256k1"
-  - p: >-
-      Odin binding over Bitcoin Core's libsecp256k1 v0.8.0: secret/public key
-      handling, BIP-32 tweak addition, RFC 6979 deterministic ECDSA signing with
-      strict low-S verification, recoverable signatures for Ethereum-style
-      public key recovery, and ECDH. Recovery and ECDH modules are compiled in;
-      Schnorr, MuSig and other upstream modules are not. Native Linux, Windows,
-      macOS and js_wasm32 are supported.
-  - p: >-
-      The C archive (libonaz_secp256k1.a on POSIX, .lib on Windows) and wasm32
-      object are generated, not shipped. Build once per copy with
-      just secp256k1-lib (or sh lib/crypto/secp256k1/build_lib.sh on POSIX,
-      pwsh lib/crypto/secp256k1/build_lib.ps1 on Windows); build the wasm object
-      with just secp256k1-wasm-lib or sh lib/crypto/secp256k1/build_lib.sh wasm.
-      If the pinned vendor directory is absent, set ONAZ_SECP256K1_DIR.
-  - h2: "Key derivation and hashes"
-  - h3: "onaz:crypto/bip32, bip39 and slip10"
-  - p: >-
-      bip32 derives BIP-32/BIP-44 hierarchical deterministic keys over
-      secp256k1 and core:crypto/hmac SHA-512. Extended keys serialize to the
-      78-byte payload and Base58Check xprv/xpub through onaz:encoding/base58, and
-      fingerprints use HASH160 through onaz:crypto/ripemd160. master_from_seed,
-      derive_path("m/44'/60'/0'/0/0"), evm_account_key, to_string and from_string
-      are provided; intermediate secrets are wiped with mem.zero_explicit.
-  - p: >-
-      bip39 generates and validates 12/15/18/21/24-word English mnemonics from
-      caller entropy or random entropy via generate, normalises mnemonic and passphrase to
-      Unicode NFKD (with an allocation-free ASCII fast path and
-      onaz:text/unicode_norm.nfkd), checks SHA-256 checksum and wordlist, and
-      derives the 64-byte seed with PBKDF2-HMAC-SHA512 over 2048 rounds. It is
-      portable and WASM-safe. The caller must wipe Seed with mem.zero_explicit.
-  - p: >-
-      slip10 derives SLIP-0010 Ed25519 keys (hardened-only) with the same API
-      shape as bip32 for Solana, Sui and Hedera accounts. solana_account and
-      sui_account return the caller-owned secret and public key; raw public keys
-      are 32 bytes and public_key_slip10 prefixes 0x00 for the 33-byte form.
-      Fingerprints are HASH160 through onaz:crypto/ripemd160.
-  - h3: "onaz:crypto/ripemd160, blowfish and bcrypt_pbkdf"
-  - p: >-
-      ripemd160 is a pure-Odin RIPEMD-160 with streaming Context (init, update,
-      final) and HASH160 (SHA-256 then RIPEMD-160, hash160), shared by bip32 and
-      slip10. blowfish is pure-Odin Blowfish and Eksblowfish (init, init_salted,
-      expand_key, encrypt_block, decrypt_block, reset wipes state) with key sizes
-      1..72; it exists because core:crypto has no Blowfish. bcrypt_pbkdf
-      implements OpenSSH bcrypt_pbkdf on top of blowfish and core:crypto/sha2,
-      with zero-allocation derive_into and allocating derive (MAX_KEY_LEN 1024),
-      wiping temporary SHA-512 digests and Eksblowfish state; onaz:net/ssh uses
-      it for OpenSSH private keys.
+      Pure-Odin cryptography, authentication and key-management packages grouped
+      by job. TLS clients run over caller-owned transports; JWT, TOTP and
+      OAuth 2.0 form the application authentication layer; vault and KDFs
+      protect secrets at rest; HD derivation and curve primitives feed the
+      blockchain and wallet packages. Every package states its allocator and
+      secret-wiping rules explicitly.
+  - cards:
+      - key: crypto-tls
+        title: "TLS 1.2 & 1.3"
+        description: "onaz:crypto/tls sans-I/O TLS 1.3 client core and onaz:crypto/tls12 blocking TLS 1.2 client with session resumption."
+      - key: crypto-auth
+        title: "JWT, TOTP & OAuth 2.0"
+        description: "12-algorithm JWT sign/verify and JWKS, RFC 4226/6238 HOTP/TOTP with otpauth URIs, and PKCE S256 plus the OAuth token client."
+      - key: crypto-vault
+        title: "Vault & Key Derivation"
+        description: "Web3 Keystore v3, Argon2id + XChaCha20-Poly1305 ONZV blobs, crash-safe files, bcrypt_pbkdf and Blowfish."
+      - key: crypto-hd
+        title: "HD Keys & Curves"
+        description: "BIP-39 mnemonics, BIP-32 and SLIP-0010 derivation, secp256k1 ECDSA/recovery/ECDH and RIPEMD-160/HASH160."
+  - h2: "At a glance"
+  - table:
+      headers:
+        - "Package"
+        - "WASM-safe"
+        - "Allocation and ownership"
+      rows:
+        - - "onaz:crypto/jwt"
+          - "Yes"
+          - "sign_into/verify_into are zero-allocation into caller buffers; sign_claims/verify return owned values destroyed with delete or verified_token_destroy."
+        - - "onaz:crypto/totp"
+          - "Yes"
+          - "Code generation, verification and Base32 helpers run on the stack; URI parse/format allocate and pair with uri_destroy/delete."
+        - - "onaz:crypto/oauth2"
+          - "No (HTTP driver)"
+          - "Sans-I/O protocol core plus net/http driver; owned Token/Callback/Device/Error results have destroy procs."
+        - - "onaz:crypto/vault"
+          - "Yes (in-memory)"
+          - "Keystore seal/open and files allocate owned strings/bytes; callers wipe secrets and plaintext with mem.zero_explicit."
+        - - "onaz:crypto/tls"
+          - "No"
+          - "Sans-I/O Client with caller-owned send/recv buffers; certificate verification may allocate on the cold path; client_reset wipes keys."
+        - - "onaz:crypto/tls12"
+          - "No"
+          - "Blocking socket client; close wipes secrets; Session_Cache is caller-owned and wipes evicted tickets."
+        - - "onaz:crypto/bip39, bip32, slip10"
+          - "Yes"
+          - "Explicit allocators for mnemonics/strings; caller wipes Seed, account secrets and extended keys."
+        - - "onaz:crypto/secp256k1"
+          - "Yes (wasm archive)"
+          - "Odin binding over libsecp256k1 v0.8.0; Context lifecycle explicit; secret keys are plain byte arrays."
+        - - "onaz:crypto/ripemd160, blowfish, bcrypt_pbkdf"
+          - "Yes (ripemd160)"
+          - "Pure-Odin hashes/ciphers; bcrypt_pbkdf derive_into is zero-allocation and derive allocates."
   - callout:
       kind: warn
-      title: "Secret hygiene is the caller's job too"
+      title: "Secret hygiene"
       body: >-
         Wipe secrets and derived plaintext with mem.zero_explicit on every exit
-        path, including error paths, and avoid unnecessary value copies of
-        key material. Native file helpers are not available on js/wasm builds.
+        path, including error paths, and avoid unnecessary value copies of key
+        material. Each child page lists the package-specific wiping contract.
   - package_group: crypto

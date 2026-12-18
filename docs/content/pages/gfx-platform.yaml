@@ -1,0 +1,233 @@
+key: gfx-platform
+slug: gfx/platform
+title: "Native Platform & File Dialogs"
+brief: "Portable window/event contract, frame-buffer ownership, native async file dialogs, accessibility bridges, and Linux Wayland/DBus/XKB backends."
+see:
+  - gfx
+  - gfx-app
+  - gfx-text
+  - ui
+  - ui-frame
+  - ui-a11y
+blocks:
+  - h2: "onaz:platform: one portable window contract"
+  - p: >-
+      onaz:platform is the OS-agnostic window, event, clipboard and frame-buffer
+      contract with compile-time-selected native backends: Wayland on Linux,
+      Win32 on Windows, AppKit on macOS, plus a validation stub elsewhere. It
+      has no hidden global state: one Platform owns its backend and open
+      windows, and every proc takes p: ^Platform first. A Window_Handle is a
+      generational distinct u32 (generation high 16 bits, slot+1 low 16 bits);
+      stale handles are rejected instead of aliasing a reused window.
+  - table:
+      headers:
+        - "Area"
+        - "Contract"
+      rows:
+        - - "Lifecycle"
+          - "platform_init(allocator) -> (^Platform, Error); platform_destroy(p). Linux opens its Wayland connection, epoll, timerfd, eventfd and xkb state lazily on first window_open or external_wait_register."
+        - - "Windows"
+          - "window_open(p, title, logical_w, logical_h, opts = {}, allocator) -> (Window_Handle, Error); window_close, window_info, Configure/Scale_Changed/Frame/Close_Request events; popups use Popup_Options and a normal handle."
+        - - "Present"
+          - "window_present(p, h, Pixel_Buffer, damage) copies a caller-owned premultiplied ARGB buffer; window_acquire_draw/window_present_draw/window_cancel_draw draw in place into the compositor buffer with buffer-age stale rects."
+        - - "Input"
+          - "Typed pointer, button, wheel, key, text, IME preedit/commit, focus, close, drop and clipboard events; physical pixels everywhere except logical size fields with scale_permille (1000 = 1x)."
+        - - "Waiting"
+          - "wait_events(p, timeout_ms) blocks in the OS wait (-1 forever, 0 poll) and returns a batch valid until the next call; wake(p) is thread-safe and coalescing."
+        - - "External waits"
+          - "external_wait_register(p, External_Handle, token) -> (External_Wait_Id, Error) joins an app fd/HANDLE to the one wait; readiness arrives as External_Ready{id, token}; external_wait_unregister removes it."
+        - - "Frame_Buffers"
+          - "Portable ownership state machine for frame-buffer slots: init, pool_begin, acquire, submit, cancel, release, retire_pool, pool_reclaimable, pool_reclaim, buffer_handle."
+  - code:
+      lang: odin
+      title: "Minimal platform host loop"
+      code: |
+        import plat "onaz:platform"
+
+        p, err := plat.platform_init()
+        if err != nil { return }
+        defer plat.platform_destroy(p)
+
+        h, werr := plat.window_open(p, "Demo", 800, 600, {titlebar = .Custom, resizable = true})
+        if werr != nil { return }
+        defer plat.window_close(p, h)
+
+        events, eerr := plat.wait_events(p, -1) // -1 blocks until an event; 0 polls
+        if eerr != nil { return }
+        for ev in events {
+          #partial switch e in ev {
+          case plat.Close_Request:
+            if e.window == h { return }
+          }
+        }
+  - h2: "Frame_Buffers ownership state machine"
+  - p: >-
+      Frame_Buffers tracks who may use one surface's buffers without touching OS
+      types or allocating: a slot moves Free -> Drawing (acquire) -> Held
+      (submit) -> Free (release), or Drawing -> Free/Reclaimable via cancel.
+      Retiring a pool stops acquiring from it; pool_reclaimable is true only
+      when every slot in the retired pool is Free; pool_reclaim recycles the
+      chunk after the backend destroys its OS objects. No reset exists:
+      re-initializing a live manager would revalidate outstanding handles.
+  - bullets:
+      - "Every acquire stamps a fresh token; stale handles fail with Stale_Handle and change nothing; duplicate release is a Not_Held no-op."
+      - "Backends capture the handle into queued release events at ingest; never re-resolve buffer_handle later after slot reuse."
+      - "Exhaustion splits: Storage_Exhausted is retryable after pool reclamation; Id_Exhausted is terminal teardown."
+  - h2: "Linux Wayland, D-Bus and XKB backends"
+  - p: >-
+      The Linux platform backend imports onaz:platform/linux/wayland and
+      onaz:platform/linux/xkb; those packages import nothing back. The wayland
+      package is a pure-Odin client wire protocol and socket connection without
+      libwayland; dbus is a pure-Odin D-Bus wire codec, bus connection and
+      client/server layer without libdbus; xkb wraps libxkbcommon lazily with
+      core:dynlib. All three still compile on non-Linux where connection
+      operations report Unsupported or No_Display.
+  - table:
+      headers:
+        - "Package"
+        - "Highlights"
+        - "Representative API"
+      rows:
+        - - "onaz:platform/linux/wayland"
+          - "Bounds-checked message builder and event reader, little-endian wire primitives, protocol opcodes, socket connect using WAYLAND_DISPLAY/XDG_RUNTIME_DIR, registry bind helpers and event queue."
+          - "connect, close, read_events, next_event, get_registry, bind, sync, message_begin/put_string/decode_header, Message, Event, Wayland_Error."
+        - - "onaz:platform/linux/dbus"
+          - "Little-endian wire writer/reader with alignment and variants/arrays/dicts/structs, AUTH EXTERNAL + Hello connection flow, serial-matched calls/replies, signals, match rules, name requests, server object registry with Properties/Introspectable."
+          - "connect, connect_to, connect_system, close, send_signal, wait_reply, call_method, add_match, register_object, register_property, dispatch_pending."
+        - - "onaz:platform/linux/xkb"
+          - "Lazy libxkbcommon wrapper, keymap from Wayland fd or layout names, keysym and UTF-8 text per keycode, modifiers/locks/layout groups, dead-key compose with locale table support."
+          - "load, unload, set_keymap_fd, set_keymap_names, key, update_mods, modifiers, compose_feed, num_layouts, set_layout_group."
+  - code:
+      lang: odin
+      title: "Pure-Odin Wayland connection and D-Bus bus call"
+      code: |
+        import "onaz:platform/linux/wayland"
+        import "onaz:platform/linux/dbus"
+
+        conn: wayland.Connection
+        if err := wayland.connect(&conn); err != nil { return }
+        defer wayland.close(&conn)
+        registry := wayland.get_registry(&conn) or_return
+        _ = registry
+
+        bus: dbus.Connection
+        if err := dbus.connect(&bus); err != nil { return }
+        defer dbus.close(&bus)
+        _ = dbus.add_match(&bus, "type='signal',interface='org.freedesktop.portal.Request'", 1000)
+  - h2: "onaz:platform/filedialog: native async pickers"
+  - p: >-
+      filedialog exposes folder, open-file and save-as dialogs behind one
+      Request/Result API over xdg-desktop-portal on Linux, IFileOpenDialog/
+      IFileSaveDialog on Windows, and NSOpenPanel/NSSavePanel on macOS. A
+      Handle starts a dialog; Pending is the zero Result state, Picked returns
+      owned paths, Cancelled is a status (never an error), and Failed carries
+      owned error_text. Results and error text use the Dialogs allocator and
+      are released with result_destroy. dialogs_init may bind a Platform so the
+      result wakes the normal wait loop: on Linux the portal socket arrives as
+      External_Ready with token EXTERNAL_TOKEN; Windows completion calls wake and
+      arrives as Wake; macOS runs the modal panel synchronously from
+      dialogs_start and reports the handle already complete.
+  - code:
+      lang: odin
+      title: "Start a folder picker and take the owned result"
+      code: |
+        import plat "onaz:platform"
+        import fd "onaz:platform/filedialog"
+
+        d: fd.Dialogs
+        if err := fd.dialogs_init(&d, p, context.allocator); err != nil { return }
+        defer fd.dialogs_destroy(&d)
+
+        h, serr := fd.dialogs_start(&d, {
+          kind = .Open_Folder,
+          title = "Choose a downloads folder",
+          start_folder = "/home/user/Downloads",
+          window = plat.Window_Handle(0), // correlation only; see parenting
+        })
+        if serr != nil { return }
+
+        // Event loop: poll on wake, or use dialogs_wait for a blocking host.
+        _ = fd.dialogs_poll(&d)
+        res, ok := fd.dialogs_take(&d, h)
+        defer fd.result_destroy(&res)
+        if ok && res.status == .Picked {
+          // res.paths holds owned filesystem paths
+        }
+  - bullets:
+      - "Request fields: kind Open_File/Open_Folder/Save_File, title, filters (Filter{label, extensions} accepting zip/.zip/*.zip/*), allow_multiple, start_folder, suggested_name, window, parent_native, parent_portal."
+      - "API: dialogs_init, dialogs_destroy, dialogs_start, dialogs_poll -> int, dialogs_take, dialogs_status, dialogs_cancel, dialogs_wait(d, h, timeout_ms), result_destroy."
+      - "MAX_PENDING bounds concurrent dialogs; cancel asks the OS to close an in-flight dialog; Dialog_Error covers Unsupported, Bad_Input, Os_Failed, Limit_Reached, Bus_Failed."
+      - "Parenting: Window_Handle is opaque, so native parenting uses Request.parent_native (HWND/NSWindow*) or parent_portal (xdg portal parent handle); empty means unparented."
+  - callout:
+      kind: warn
+      title: "Destroy only after dialogs settle"
+      body: >-
+        dialogs_destroy abandons pending dialogs: Linux closes the portal
+        request best-effort, but a Windows worker still running may complete
+        into freed memory. Wait for completion or cancel before destroying.
+  - h2: "onaz:platform/a11y: screen-reader bridges"
+  - p: >-
+      The optional a11y subpackage bridges the onaz:ui accessibility snapshot to
+      Windows UI Automation, Linux AT-SPI2 and macOS NSAccessibility. It imports
+      both onaz:platform and onaz:ui; onaz:platform itself never imports onaz:ui
+      and only carries the minimal per-window hook. Cost is zero until a screen
+      reader asks: the bridge attaches without enabling snapshot work, then
+      lazily allocates default pools (A11Y_NODES_DEFAULT 512,
+      A11Y_CHANGES_DEFAULT 512, A11Y_OVERRIDES_DEFAULT 128, about 96 KiB) and
+      re-initializes the ui context with a11y_enabled=true on first OS ask
+      (WM_GETOBJECT for UIA, org.a11y.Status IsEnabled for AT-SPI,
+      isAccessibilityEnabled on macOS). Enabling resets the tree and the first
+      frame reports every node Added.
+  - code:
+      lang: odin
+      title: "Attach a bridge and flush per frame"
+      code: |
+        import a11y "onaz:platform/a11y"
+        import ui "onaz:ui"
+
+        br: a11y.A11y_Bridge
+        if err := a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx}); err != .None { return }
+        defer a11y.a11y_bridge_detach(&br)
+
+        // Per committed frame, after ui.frame_end:
+        _ = a11y.a11y_bridge_flush(&br)
+        // Platform-specific event publishing: a11y_bridge_flush_windows,
+        // a11y_bridge_flush_linux or a11y_bridge_flush_darwin.
+  - bullets:
+      - "Portable core: a11y_bridge_attach/detach/enable/disable/enabled, a11y_bridge_snapshot/find/invoke/flush/moved and snapshot-tree helpers over ui.A11y_Node."
+      - "Windows: attach_windows registers the WM_GETOBJECT hook and UIA provider (Simple/Fragment/Root plus pattern interfaces); a11y_bridge_flush_windows raises property/structure events."
+      - "Linux: a11y_bridge_attach_linux -> (fd, err) opens the session accessibility bus and Status watch; register the returned fd with external_wait_register, call a11y_bridge_poll_linux per batch and a11y_bridge_flush_linux per committed frame; detach with a11y_bridge_detach_linux."
+      - "macOS: attach_darwin installs NSAccessibility IMPs on the platform view subclass; poll with a11y_bridge_poll_darwin and flush with a11y_bridge_flush_darwin."
+  - h2: "Platform limits and ownership rules"
+  - do_dont:
+      - title: "Keep returned event storage until the next wait"
+        lang: odin
+        do: |
+          events, err := plat.wait_events(p, timeout)
+          if err != nil { return }
+          for ev in events { handle_event(p, ev) }
+        dont: |
+          first, _ := plat.wait_events(p, 0)
+          second, _ := plat.wait_events(p, 0)
+          use(first) // first strings/batch storage was reset by second call
+        note: "Event slice, texts and paths live in per-platform scratch reset at the next wait_events call."
+      - title: "Present the current configured physical size"
+        lang: odin
+        do: |
+          // Use Configure's physical_w/physical_h and stride == width.
+          buf := plat.Pixel_Buffer{pixels = pixels[:], width = ph_w, height = ph_h, stride = ph_w}
+          _ = plat.window_present(p, h, buf, nil)
+        dont: |
+          old := plat.Pixel_Buffer{pixels = old_buf[:], width = old_w, height = old_h, stride = old_w}
+          _ = plat.window_present(p, h, old, nil)
+        note: "A size mismatch is Bad_Buffer; present before first Configure is Not_Configured."
+      - title: "Destroy dialogs after every pick settles"
+        lang: odin
+        do: |
+          res, ok := fd.dialogs_wait(&d, h, -1)
+          defer fd.dialogs_destroy(&d)
+          defer fd.result_destroy(&res) // LIFO: result released before dialogs
+        dont: |
+          h, _ := fd.dialogs_start(&d, req)
+          fd.dialogs_destroy(&d) // pending Windows worker may complete into freed memory
+        note: "Dialogs.destroy abandons pending handles; finish or cancel them first."

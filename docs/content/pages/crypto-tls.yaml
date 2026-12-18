@@ -1,0 +1,150 @@
+key: crypto-tls
+slug: crypto/tls
+title: "TLS 1.2 & 1.3"
+brief: "Sans-I/O TLS 1.3 client core with X25519/P-256, AEAD suites, certificate verification, ALPN and channel binding, plus blocking TLS 1.2 with resumption."
+see:
+  - crypto
+  - crypto-auth
+  - crypto-vault
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:crypto/tls: sans-I/O TLS 1.3 client"
+  - p: >-
+      Pure-Odin, OS-agnostic TLS 1.3 client core built on core:crypto. Its
+      package name is onaz_tls specifically so callers can import stdlib
+      core:crypto/tls in the same binary without colliding; alias the import if
+      you prefer a short qualifier. The core owns no sockets, threads or OS
+      handles. Callers feed received bytes and flush the bytes it writes, which
+      suits blocking drivers and onaz:net/loop async drivers alike.
+  - bullets:
+      - "Supported suites: TLS_AES_128_GCM_SHA256, TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256."
+      - "Key exchange uses X25519 and secp256r1 including HelloRetryRequest with cookie; CertificateVerify accepts Ed25519, ECDSA P-256/P-384 and RSA-PSS."
+      - "Client_Config carries server_name (SNI and hostname verification), alpn, insecure_skip_verify (false by default), and optional verify_cert/verify_user_data."
+      - "Without a custom verifier, core:crypto/x509 verifies the leaf chain against system roots through core:crypto/cert_store, including hostname, validity window and server-auth EKU."
+      - "The handshake hot path uses caller-owned buffers with no heap allocation; certificate parsing and verification may allocate with context.allocator on the cold path. client_reset zeroes all keys and secrets."
+  - h2: "State machine and buffers"
+  - p: >-
+      client_init installs Client_Config into a Client (zero value valid for
+      later init); client_start_handshake writes the ClientHello record into a
+      caller buffer; client_feed consumes a prefix of recv_buf, advances the
+      handshake or decrypts application data, and writes any outgoing record
+      into send_buf. compact recv_buf by copying recv_buf[consumed:] to the
+      front after every feed. Event.data borrows recv_buf until the next
+      client_feed call.
+  - table:
+      headers:
+        - "Call"
+        - "Result"
+      rows:
+        - - "client_init(c: ^Client, cfg: Client_Config) -> Error"
+          - "Validates config and initializes state and buffers; no allocation on the hot path."
+        - - "client_start_handshake(c, out) -> (written, Error)"
+          - "Writes ClientHello (retryable when out is too small)."
+        - - "client_feed(c, recv_buf, send_buf) -> (consumed, send_written, Event, Error)"
+          - "Pumps records, in-place decrypts AEAD payloads, advances handshake and alerts; Need_More_Data is normal while awaiting bytes. Every record written into send_buf must be flushed."
+        - - "client_encrypt(c, dst, plaintext) -> (written, Error)"
+          - "Encrypts one ApplicationData record; plaintext above 16384 bytes is Record_Overflow."
+        - - "client_close_notify(c, dst) -> (written, Error)"
+          - "Writes an encrypted close_notify alert."
+        - - "client_state(c) -> State"
+          - "Reports handshake/connection state through Connected, Closing, Closed, Failed."
+        - - "client_negotiated_cipher / client_negotiated_alpn"
+          - "Inspect the negotiated suite enum and borrowed ALPN string."
+        - - "client_channel_binding_exporter(c, dst) -> Error"
+          - "Derives an RFC 9266 tls-exporter channel binding value."
+        - - "client_reset(c)"
+          - "Zeroes all key material and resets the client."
+  - code:
+      lang: odin
+      title: "Handshake and application record over a caller transport"
+      code: |
+        import tls "onaz:crypto/tls"
+
+        protocols := [2]string{"h2", "http/1.1"}
+        client: tls.Client
+        cfg := tls.Client_Config{server_name = "example.com", alpn = protocols[:]}
+        if err := tls.client_init(&client, cfg); err != .None { return }
+        defer tls.client_reset(&client)
+
+        send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+        n, herr := tls.client_start_handshake(&client, send_buf[:])
+        if herr != .None { return }
+        write_all(transport, send_buf[:n])
+
+        recv_buf: [32768]u8
+        recv_len := 0
+        for tls.client_state(&client) != .Connected {
+          rn, rerr := recv_some(transport, recv_buf[recv_len:])
+          if rerr != nil { return }
+          recv_len += rn
+          consumed, written, event, ferr := tls.client_feed(&client, recv_buf[:recv_len], send_buf[:])
+          if consumed > 0 {
+            copy(recv_buf[:recv_len - consumed], recv_buf[consumed:recv_len])
+            recv_len -= consumed
+          }
+          if written > 0 { write_all(transport, send_buf[:written]) }
+          if ferr != .Need_More_Data && ferr != .None { return }
+          if event.kind == .Handshake_Complete { break }
+        }
+
+        m, merr := tls.client_encrypt(&client, send_buf[:], request_bytes)
+        if merr == .None { write_all(transport, send_buf[:m]) }
+  - callout:
+      kind: info
+      title: "Feeding and flushing"
+      body: >-
+        A partial record returns consumed == 0 and Need_More_Data. send_buf
+        should be at least 512 bytes (MAX_CIPHERTEXT_RECORD is safe for every
+        reply); Output_Too_Small is returned before consuming input when a reply
+        does not fit. Need_Flush signals a handshake reply is ready, and
+        Handshake_Complete carries the client Finished flight. Fatal errors
+        return Alert with a best-effort alert recorded in send_buf.
+  - h2: "onaz:crypto/tls12: blocking TLS 1.2 fallback"
+  - p: >-
+      A pure-Odin TLS 1.2 client for servers that do not speak TLS 1.3. It
+      mirrors the core:crypto/tls socket shape: client_handshake runs over an
+      already-connected blocking TCP socket, then send, recv and close handle
+      application data and wipe key material. Certificate verification (chain,
+      hostname, validity dates) is always on; store == nil uses operating system
+      roots, and a non-nil store trusts only its roots. On handshake failure the
+      TCP socket is not closed; the caller closes it or calls close and zeroes
+      the Socket. A zero Socket is valid and a successfully handshaked Socket
+      must never be copied.
+  - bullets:
+      - "Suites: ECDHE-ECDSA and ECDHE-RSA with AES-128-GCM-SHA256, AES-256-GCM-SHA384 and ChaCha20-Poly1305-SHA256; groups X25519 and P-256; extended master secret (RFC 7627) when accepted; ALPN http/1.1."
+      - "Session resumption through client_handshake_with_cache with a caller-owned Session_Cache bounded at SESSION_CACHE_MAX_ENTRIES (128): oldest-used eviction, lowercased host + port keys, ticket lifetime honoured; secrets and tickets zeroed on eviction, replacement, expiry and destroy."
+      - "No CBC, RC4, RSA key exchange, compression or client certificates (an empty Certificate is sent when asked); secure renegotiation is refused; wire alarm lengths are checked before use."
+      - "Socket exposes cipher_suite (negotiated Cipher_Suite) and negotiated_alpn (owned string freed by close); close sends close_notify, closes TCP, wipes keys and is idempotent."
+      - "Errors form a shared-nil union of allocator, TCP send/recv, General_Error and Protocol_Error; recv returns Protocol_Error.Close_Notify with n == 0 after the peer's close."
+  - code:
+      lang: odin
+      title: "TLS 1.2 handshake with an optional shared session cache"
+      code: |
+        import "core:net"
+        import "onaz:crypto/tls12"
+        import "core:crypto/cert_store"
+
+        // tcp is an already-connected, blocking core:net TCP socket.
+        cache: tls12.Session_Cache
+        defer tls12.session_cache_destroy(&cache)
+        sock: tls12.Socket
+        if err := tls12.client_handshake_with_cache(&sock, tcp, "example.com", 443, nil, &cache); err != nil {
+          net.close(tcp)
+          return
+        }
+        defer tls12.close(&sock)
+        n, serr := tls12.send(&sock, request_bytes)
+        if serr != nil { return }
+        _ = n
+        buf: [4096]byte
+        rn, rerr := tls12.recv(&sock, buf[:])
+        _ = rn; _ = rerr
+  - callout:
+      kind: warn
+      title: "Do not copy a live TLS 1.2 Socket"
+      body: >-
+        After a successful handshake a Socket owns key material and MUST NOT be
+        copied; treat it as move-only and call close exactly once so secrets are
+        wiped and the ALPN string released. A nil Session_Cache in
+        client_handshake_with_cache is exactly client_handshake.

@@ -1,0 +1,211 @@
+key: crypto-auth
+slug: crypto/auth
+title: "JWT, TOTP & OAuth 2.0"
+brief: "Zero-allocation JWT/JWKS over 12 algorithms, RFC 4226/6238 HOTP/TOTP with otpauth URIs, and OAuth 2.0 PKCE S256 with a form-POST token client."
+see:
+  - crypto
+  - crypto-vault
+  - crypto-tls
+  - chain-wallet
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:crypto/jwt: JWT, JWS and JWKS"
+  - p: >-
+      Pure-Odin, WASM-safe JWT (RFC 7519), JWS (RFC 7515) and JWKS (RFC 7517)
+      signing and verification built on core:crypto and the zero-DOM
+      onaz:encoding/njson Cursor. The verify hot path performs no heap
+      allocations: header and signature decode into fixed stack buffers and
+      claims are read directly from the decoded payload. Supported algorithms
+      are the 12 JOSE algorithms in Algorithm: HS256/HS384/HS512 (Hmac_Key),
+      EdDSA (Ed25519 private/public pointers), ES256/ES384 (ECDSA P-256/P-384
+      pointers), RS256/RS384/RS512 (RSA PKCS#1 v1.5 pointers) and PS256/PS384/
+      PS512 (RSA-PSS pointers). Wrap stdlib key structs by pointer, for example
+      Key(Ed25519_Public{key = &pub}); verify accepts either private or public
+      variants where both exist.
+  - bullets:
+      - "sign_into(dst, alg, key, payload_json, kid = \"\") -> (n, Error) writes a compact JWS with zero heap allocations; sign_payload(alg, key, payload_json, kid, allocator) -> (string, Error) allocates an owned token."
+      - "sign_claims(alg, key, claims, kid, allocator) serializes registered Claims (iss, sub, aud, jti, exp, nbf, iat with has_* presence flags) and signs them."
+      - "verify_into(token, expected_alg, key, payload_buf, opts) -> (Header, Claims, payload_json, Error) returns views into payload_buf; header/claims strings are escaped views and payload_json borrows the buffer. Keep the buffer alive while using them."
+      - "verify(token, expected_alg, key, opts, allocator) -> (Verified_Token, Error) owns cloned strings and payload_json; release with verified_token_destroy. verify_unmarshal decodes the payload into a custom struct via njson.unmarshal."
+      - "Verify_Options controls exp/nbf validation, leeway_sec, require_exp and expected issuer/audience/subject; DEFAULT_VERIFY_OPTIONS validates exp and nbf whenever present and now_unix == 0 uses the wall clock."
+      - "Security model: alg none is always rejected; callers must pass expected_alg and key families are checked against it to stop algorithm confusion; MAC tags compare in constant time; base64url rejects padding, invalid characters and non-canonical trailing bits; signature verification runs before payload decode or claim parsing."
+  - code:
+      lang: odin
+      title: "Sign, verify with zero allocations, and parse JWKS"
+      code: |
+        import jwt "onaz:crypto/jwt"
+        import "core:mem"
+
+        secret := transmute([]u8)string("my-hmac-secret-key-0123456789abcdef")
+        key := jwt.Key(jwt.hmac_key_prepare(secret))
+        tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
+          iss = "issuer", sub = "user-1", exp = 2000000000, has_exp = true,
+        }, "kid-1")
+        if err != .None { return }
+        defer delete(tok)
+
+        opts := jwt.DEFAULT_VERIFY_OPTIONS
+        opts.now_unix = 1700000000
+        opts.issuer = "issuer"
+        vt, verr := jwt.verify(tok, .HS256, key, opts)
+        if verr != .None { return }
+        defer jwt.verified_token_destroy(&vt)
+
+        tok_buf: [512]u8
+        n, serr := jwt.sign_into(tok_buf[:], .HS256, key, transmute([]u8)`{"sub":"user-1"}`, "kid-1")
+        if serr != .None { return }
+        payload_buf: [512]u8
+        hdr, claims, payload_json, ierr := jwt.verify_into(string(tok_buf[:n]), .HS256, key, payload_buf[:], opts)
+        _ = hdr; _ = claims; _ = payload_json; _ = ierr
+        mem.zero_explicit(&payload_buf, size_of(payload_buf))
+
+        jwks, perr := jwt.jwks_parse(jwks_json)
+        if perr == .None {
+          defer jwt.jwks_destroy(&jwks)
+          if jwk, found := jwt.jwks_find_kid(&jwks, "kid-1"); found {
+            vkey, alg, kerr := jwt.jwk_to_verify_key(jwk)
+            _ = vkey; _ = alg; _ = kerr
+          }
+        }
+  - p: >-
+      JWKS parsing supports oct, OKP (Ed25519), EC (P-256 and P-384) and RSA
+      keys with strict base64url members; alg selects the returned algorithm
+      when present, otherwise it is inferred from key type/curve. Parsed keys
+      borrow storage owned by Jwks and must not outlive jwks_destroy. The
+      package always rejects alg none and mismatched header algorithms with
+      Algorithm_Mismatch.
+  - h2: "onaz:crypto/totp: HOTP, TOTP and otpauth://"
+  - p: >-
+      Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verification,
+      Base32 secret helpers and otpauth:// URI support. It imports only
+      core:crypto, core:mem and base:runtime, so it is WASM-safe with no OS or
+      network dependency. Generation and verification write into caller
+      buffers and allocate nothing on the stack path. DEFAULT_OPTIONS is SHA1,
+      6 digits and a 30-second period; zero digits/period in Options normalize
+      to 6 and 30, and accepted digit counts are 6 through 8. Empty secrets
+      return Invalid_Secret, negative unix times return Invalid_Period, and a
+      well-formed mismatch returns (0, false, None).
+  - bullets:
+      - "totp_code(buf, secret, unix_time, opts = DEFAULT_OPTIONS) -> (string, Error); hotp_code(buf, secret, counter, algorithm = .SHA1, digits = 6) -> (string, Error); totp_number/hotp_number return the truncated u32, and format_code pads into a buffer."
+      - "verify_totp(secret, code, unix_time, opts = DEFAULT_OPTIONS, skew = 1) -> (matched_step: i64, ok: bool, Error) checks the full -skew..=+skew window without early exit and returns the matched time counter (unix_time / period), not a timestamp."
+      - "verify_hotp(secret, code, counter, algorithm = .SHA1, digits = 6, lookahead = 0) -> (matched_counter, ok, Error) checks counter..=counter+lookahead without early exit."
+      - "decode_base32_secret(b32, dst) -> (n, Error) accepts upper/lower RFC 4648 Base32, spaces, hyphens and optional correct '=' padding; encode_base32_secret(secret, dst) -> (string, Error) emits uppercase unpadded Base32."
+      - "parse_uri(uri, allocator) -> (Otp_Auth_Uri, Error) decodes label issuer/account, query issuer, secret, algorithm (SHA1/SHA256/SHA512), digits, period or counter; release with uri_destroy. format_uri(u, allocator) -> (string, Error) emits a canonical URI and percent-encodes values."
+  - code:
+      lang: odin
+      title: "Generate, verify and provision a TOTP secret"
+      code: |
+        import "onaz:crypto/totp"
+
+        secret_buf: [20]u8
+        n, derr := totp.decode_base32_secret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret_buf[:])
+        if derr != .None { return }
+        secret := secret_buf[:n]
+
+        code_buf: [8]u8
+        code, cerr := totp.totp_code(code_buf[:], secret, 59, totp.Options{
+          algorithm = .SHA1, digits = 8, period = 30,
+        })
+        if cerr != .None { return }
+        matched, ok, verr := totp.verify_totp(secret, code, 59, totp.Options{
+          algorithm = .SHA1, digits = 8, period = 30,
+        }, 1)
+        _ = matched; _ = ok; _ = verr
+
+        uri, uerr := totp.parse_uri("otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQ&issuer=Example")
+        if uerr == .None {
+          defer totp.uri_destroy(&uri)
+          text, ferr := totp.format_uri(uri)
+          if ferr == .None { defer delete(text) }
+        }
+  - callout:
+      kind: warn
+      title: "Secret disposal"
+      body: >-
+        decode_base32_secret writes secret bytes into the caller's buffer;
+        uri_destroy zeroes the parsed secret before freeing it. Wipe your own
+        secret buffers with mem.zero_explicit after use, and never log codes or
+        secrets. verify_* returns Invalid_Code for wrong-length or non-digit
+        input, distinct from a valid-length mismatch.
+  - h2: "onaz:crypto/oauth2: PKCE S256 and token client"
+  - p: >-
+      OAuth 2.0 authorization code (RFC 6749), PKCE S256 (RFC 7636), device
+      authorization (RFC 8628) and token revocation (RFC 7009). The protocol
+      core is pure sans-I/O Odin; client.odin is a thin driver over
+      onaz:net/http that sends form-encoded POSTs with
+      Content-Type application/x-www-form-urlencoded. Auth_Style selects
+      client_secret_basic (Authorization header, body omits client
+      credentials), client_secret_post (credentials in body) or None (public
+      client_id in body). Non-2xx responses carrying an OAuth error return
+      Error.OAuth_Error with a populated OAuth_Error_Info; other non-2xx
+      responses return Bad_Status. PKCE and state generation use core:crypto
+      randomness; state comparison is constant time; tokens/secrets are never
+      logged or embedded in errors.
+  - bullets:
+      - "Pkce is stack-resident: pkce_generate() -> (Pkce, Error) returns a 43-character verifier and S256 challenge; pkce_challenge_s256(verifier, dst) fills caller-owned [43]u8 and matches RFC 7636 Appendix B."
+      - "generate_state(dst) fills a caller buffer with unbiased URL-safe random characters."
+      - "build_auth_url(cfg, state, pkce = nil, extra_params = nil, allocator) -> (string, Error) builds the authorization URL with strict RFC 3986 percent encoding."
+      - "parse_callback(query_or_url, expected_state, allocator) -> (Callback_Result, Error) accepts a redirect URL or query, percent-decodes parameters and checks state in constant time; OAuth_Error returns a populated result, release with callback_destroy."
+      - "exchange_code(cfg, code, pkce = nil, http_opts = {}, now_unix = 0, allocator) -> (Token, OAuth_Error_Info, Error); refresh_token, client_credentials, device_authorize, poll_device_token and revoke_token complete the HTTP driver."
+      - "parse_token_response(body, now_unix = 0, allocator) parses JSON via njson.Cursor and falls back to form-encoded bodies for legacy providers; Token exposes access_token, token_type, refresh_token, scope, id_token, expires_in and expires_at_unix."
+      - "token_is_expired(t, now_unix, leeway_sec = 30) -> bool; token_destroy, error_info_destroy, device_code_destroy and callback_destroy free owned fields; device_code_destroy releases RFC 8628 response fields."
+  - code:
+      lang: odin
+      title: "PKCE authorization-code flow"
+      code: |
+        import "onaz:crypto/oauth2"
+
+        cfg := oauth2.Config{
+          client_id = "client-id",
+          client_secret = "client-secret",
+          auth_url = "https://idp.example/authorize",
+          token_url = "https://idp.example/token",
+          redirect_url = "https://app.example/callback",
+          scopes = []string{"openid", "profile"},
+          auth_style = .Client_Secret_Basic,
+        }
+        pkce, perr := oauth2.pkce_generate()
+        if perr != .None { return }
+        state_buf: [32]u8
+        state, serr := oauth2.generate_state(state_buf[:])
+        if serr != .None { return }
+        auth_url, uerr := oauth2.build_auth_url(cfg, state, &pkce)
+        if uerr != .None { return }
+        // Redirect the user to auth_url; on redirect:
+        cb, cerr := oauth2.parse_callback(callback_url, state)
+        if cerr != .None { return }
+        defer oauth2.callback_destroy(&cb)
+
+        tok, info, terr := oauth2.exchange_code(cfg, cb.code, &pkce)
+        if terr != .None { return }
+        defer oauth2.token_destroy(&tok)
+        defer oauth2.error_info_destroy(&info)
+        expired := oauth2.token_is_expired(&tok, now_unix())
+        _ = auth_url; _ = expired
+  - h2: "Wire protocol recipes"
+  - table:
+      headers:
+        - "Flow"
+        - "Calls"
+      rows:
+        - - "Authorization code + PKCE"
+          - "pkce_generate -> generate_state -> build_auth_url -> parse_callback -> exchange_code -> token_destroy"
+        - - "Refresh"
+          - "refresh_token(cfg, refresh_tok, ...) or build_refresh_body for a custom transport"
+        - - "Client credentials"
+          - "client_credentials(cfg, ...) or build_client_credentials_body"
+        - - "Device code"
+          - "device_authorize -> show user_code/verification_uri -> poll_device_token until Token or terminal error"
+        - - "Revocation"
+          - "revoke_token(cfg, token, token_type_hint, ...)"
+        - - "Custom HTTP / sans-I/O"
+          - "build_auth_url, parse_callback, build_exchange_body/build_refresh_body/..., parse_token_response/parse_device_response"
+  - callout:
+      kind: tip
+      title: "Choose the right host"
+      body: >-
+        Callers that already have their own HTTP stack should use the sans-I/O
+        protocol builders and parsers; callers that want a ready driver can use
+        the client_* helpers over onaz:net/http. Both share the same Config and
+        owned Token/Error result types.

@@ -1,0 +1,141 @@
+key: chain-solana
+slug: chain/solana
+title: "Solana"
+brief: "Solana keys, Base58 types, PDAs, legacy and v0 messages, transactions and program helpers, plus JSON-RPC reads, sends, confirmation and subscriptions."
+see:
+  - chain
+  - chain-wallet
+  - crypto-hd
+  - crypto-vault
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:chain/solana/core"
+  - p: >-
+      Pure-Odin Solana primitives covering the equivalents of types, tx and
+      signer: Pubkey, Signature and Hash Base58 codecs, Ed25519 keypairs from
+      seeds, SLIP-0010 accounts, BIP-39 mnemonics and Solana CLI id.json arrays,
+      raw message signing, program-derived addresses, strict compact-u16,
+      legacy and v0 message compilation/serialization, signed transactions with
+      verification, and System, ComputeBudget, Memo, SPL Token TransferChecked
+      and associated-token-address helpers. All code is pure Odin over core:
+      and onaz: packages with no foreign or OS APIs.
+  - bullets:
+      - "Primitive types: distinct fixed arrays Pubkey, Signature, Hash; Keypair, Instruction, Account_Meta, Message, Message_V0, Versioned_Message, Transaction and Address_Lookup_Table."
+      - "Keys: keypair_from_seed, keypair_from_slip10/keypair_from_solana_account (m/44'/501'/account'/0'), keypair_from_mnemonic, keypair_from_cli_json/keypair_from_json, keypair_from_bytes, keypair_public, keypair_to_bytes, keypair_destroy, sign_message, signature_verify."
+      - "Transactions: transaction_new (legacy), transaction_new_v0 (lookup tables), transaction_sign, transaction_serialize, transaction_deserialize, transaction_verify, transaction_destroy. Message compilation orders fee payer, writable signers, readonly signers, writable non-signers, readonly non-signers, sorted by Pubkey within each group; duplicates merge flags."
+      - "Program helpers return an owned Instruction freed with instruction_destroy: system_transfer, system_create_account, system_advance_nonce_account, set_compute_unit_limit, set_compute_unit_price, memo, spl_token_transfer_checked, get_associated_token_address and get_associated_token_address_with_program_id."
+      - "Low-level codecs: pubkey_from_base58/to_base58/buf variants, signature_* and hash_* Base58 helpers, shortvec_encoded_len/encode_into/encode/decode (strict canonical compact-u16), pubkey_is_on_curve, create_program_address and find_program_address (bump search 255..1), message_compile/_v0, serialize/deserialize/validate/destroy."
+  - code:
+      lang: odin
+      title: "Derive a keypair, build, sign and serialize a transfer"
+      code: |
+        import core "onaz:chain/solana/core"
+
+        kp, err := core.keypair_from_mnemonic(
+          "test test test test test test test test test test test junk", "", 0,
+        )
+        if err != .None { return }
+        defer core.keypair_destroy(&kp)
+
+        ix, ierr := core.system_transfer(kp.pubkey, recipient, 1_000_000)
+        if ierr != .None { return }
+        defer core.instruction_destroy(&ix)
+        instructions := [1]core.Instruction{ix}
+        tx, terr := core.transaction_new(instructions[:], kp.pubkey, blockhash)
+        if terr != .None { return }
+        defer core.transaction_destroy(&tx)
+
+        keypairs := [1]core.Keypair{kp} // borrowed by transaction_sign
+        if serr := core.transaction_sign(&tx, keypairs[:]); serr != .None { return }
+        raw, rerr := core.transaction_serialize(tx)
+        if rerr != .None { return }
+        defer delete(raw)
+        decoded, derr := core.transaction_deserialize(raw)
+        if derr == .None {
+          defer core.transaction_destroy(&decoded)
+          _ = core.transaction_verify(decoded)
+        }
+  - callout:
+      kind: warn
+      title: "Secret wiping and borrowed keypairs"
+      body: >-
+        keypair_destroy zeroes the keypair with mem.zero_explicit; keypair
+        constructors wipe intermediate secret copies on every path.
+        transaction_sign borrows its keypairs slice, so keep keypairs alive
+        through signing and avoid double-destroying copies. Every returned
+        message/transaction/instruction/byte slice is caller-owned and must be
+        released with the matching destroy proc or delete(result, allocator).
+  - h2: "onaz:chain/solana/rpc"
+  - p: >-
+      Solana JSON-RPC 2.0 client layered on onaz:net/jsonrpc for transports,
+      envelopes and WebSocket subscriptions and on onaz:chain/solana/core for
+      types. It never handles secrets: signing stays in core and this package
+      only sends serialized transaction bytes. Transports are the generic
+      tagged union (HTTP, WebSocket, offline mock table or custom callback)
+      with no vtables or global state; cluster constants MAINNET_BETA_URL,
+      DEVNET_URL and TESTNET_URL are provided plus any custom URL.
+  - bullets:
+      - "Client: client_init(transport, allocator) -> Client; client_destroy(c); client_next_id; client_call_raw; client_batch_send."
+      - "Commitment Processed/Confirmed/Finalized with DEFAULT_COMMITMENT. Reads: get_balance, get_account_info, get_multiple_accounts, get_latest_blockhash, get_fee_for_message, get_minimum_balance_for_rent_exemption, get_signature_statuses, get_transaction, get_slot, get_block_height, get_recent_prioritization_fees."
+      - "SPL token helpers: get_token_accounts_by_owner (Token_Account_Filter{mint} or {program_id}, jsonParsed decoding) and get_token_account_balance."
+      - "Sending: request_airdrop, simulate_transaction returning Simulate_Transaction_Result, send_transaction(tx_or_bytes, options) -> core.Signature with Send_Transaction_Options; send_transaction is a proc group over transaction and byte forms."
+      - "Confirmation: confirm_transaction(c, signature, commitment, timeout, poll) polls getSignatureStatuses until the commitment is reached or returns Confirm_Error.Timeout / Transaction_Failed; send_and_confirm combines send and confirmation on the calling thread."
+      - "Subscriptions require Ws_Transport: account_subscribe, signature_subscribe, logs_subscribe, slot_subscribe; account_next/signature_next/logs_next/slot_next decode updates; unsubscribe and subscription_destroy release handles; updates own err/log strings freed by matching *_update_destroy helpers."
+      - "Low-level: re-exported transports and transport_send/parse_response; request builders on strings.Builder; Solana param writers (param_pubkey, param_commitment, param_send_transaction_config, ...); strict parse_pubkey/parse_signature/parse_hash/parse_commitment/parse_base64_bytes; decode_result_* decoders; notification parsers and bounded Subscription_Queue."
+  - code:
+      lang: odin
+      title: "Fetch a blockhash and send a signed transaction"
+      code: |
+        import rpc "onaz:chain/solana/rpc"
+
+        c := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))
+        defer rpc.client_destroy(&c)
+        bh, err := rpc.get_latest_blockhash(&c)
+        if err != nil { return }
+        // Build and sign a core.Transaction with bh.value.blockhash, then:
+        sig, serr := rpc.send_transaction(&c, tx, rpc.Send_Transaction_Options{skip_preflight = true})
+        if serr != nil { return }
+        _ = sig
+  - code:
+      lang: odin
+      title: "WebSocket account subscription (caller-driven reads)"
+      code: |
+        import rpc "onaz:chain/solana/rpc"
+
+        c := rpc.client_init(rpc.ws_transport_init("wss://api.devnet.solana.com"))
+        defer rpc.client_destroy(&c)
+        sub, err := rpc.account_subscribe(&c, pubkey, .Confirmed)
+        if err != nil { return }
+        defer rpc.subscription_destroy(&sub)
+        update, uerr := rpc.account_next(&c, &sub)
+        if uerr == nil {
+          defer rpc.account_update_destroy(&update)
+        }
+  - h2: "Errors and ownership"
+  - bullets:
+      - "RPC Error is a union of Transport_Error, Rpc_Error, Decode_Error and Confirm_Error; Rpc_Error message/data are owned and released with error_destroy(&err, allocator)."
+      - "Result structs own slices/strings and pair with account_info_destroy, multiple_accounts_result_destroy, signature_statuses_result_destroy, transaction_info_destroy, token_accounts_result_destroy, token_account_balance_result_destroy, simulate_transaction_result_destroy, prioritization_fees_destroy or delete for raw JSON."
+      - "Request option structs and filters borrow caller memory; keep them alive until the call returns."
+  - h2: "Solana traps"
+  - do_dont:
+      - title: "Release keypairs and instructions"
+        lang: odin
+        do: |
+          kp, err := core.keypair_from_seed(seed32)
+          if err == .None {
+            defer core.keypair_destroy(&kp)
+          }
+        dont: |
+          kp, _ := core.keypair_from_seed(seed32)
+          // early returns leave secret key material in the keypair
+        note: "keypair_destroy wipes secret bytes; instruction_destroy and transaction_destroy free owned slices."
+      - title: "Use the commitment-aware confirmation call"
+        lang: odin
+        do: |
+          if err := rpc.confirm_transaction(&c, sig, .Confirmed, rpc.CONFIRM_TIMEOUT_DEFAULT, rpc.CONFIRM_POLL_DEFAULT); err != nil {
+            return
+          }
+        dont: |
+          // Poll get_signature_statuses manually in a tight loop with no timeout
+        note: "confirm_transaction polls with the provided timeout/poll values and reports Timeout or Transaction_Failed."

@@ -1,16 +1,27 @@
 id: "crypto"
-title: "Cryptography"
-description: "Pure-Odin TLS clients, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults."
+title: "Cryptography & Auth"
+description: "Pure-Odin TLS clients, JWT/JWKS, TOTP, OAuth 2.0 + PKCE, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults."
 packages:
   - import: "onaz:crypto/tls"
     name: "onaz_tls"
     path: "lib/crypto/tls"
     brief: "Pure-Odin, sans-I/O TLS 1.3 client core over core:crypto."
+    details: >-
+      Pure-Odin, OS-agnostic, sans-I/O TLS 1.3 client core built on core:crypto
+      with package name onaz_tls so stdlib core:crypto/tls can coexist. It owns
+      no sockets, threads or OS handles: callers feed received bytes (compacting
+      recv_buf after consumed) and flush the bytes written to send_buf. Supports
+      AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 suites; X25519 and P-256
+      key exchange including HelloRetryRequest cookies; Ed25519, ECDSA and
+      RSA-PSS CertificateVerify; SNI/ALPN and x509 chain/hostname/validity/EKU
+      verification via core:crypto/cert_store unless a custom verifier is
+      supplied. Handshake hot path is caller-buffered; verification may allocate
+      on the cold path; client_reset zeroes all keys and secrets.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
-    guide: "crypto"
+    guide: "crypto-tls"
     highlights:
       - "TLS 1.3 handshake, key schedule, record framing, AEAD, certificate verification, ALPN, and channel binding."
       - "Sans-I/O client_feed state machine with no sockets, threads, or OS handles."
@@ -19,33 +30,101 @@ packages:
       - name: "client_init"
         sig: "client_init :: proc(c: ^Client, cfg: Client_Config) -> Error"
         brief: "Initializes a TLS 1.3 client context with SNI, ALPN, and trust options."
+        details: >-
+          Validates server_name (SNI/hostname verification), ALPN protocol
+          strings and optional custom verifier. insecure_skip_verify defaults
+          false. A nil verify_cert uses system roots through cert_store; invalid
+          config returns Error values before any network use.
+        example: |
+          client: tls.Client
+          cfg := tls.Client_Config{server_name = "example.com"}
+          if err := tls.client_init(&client, cfg); err != .None { return }
       - name: "client_reset"
         sig: "client_reset :: proc(c: ^Client)"
         brief: "Zeroes all key material and resets the client state."
+        details: >-
+          Wipes transcript, handshake/application traffic secrets, exporter
+          master and AEAD contexts, then resets state to Init. Call on teardown
+          or before reusing the Client struct.
+        example: |
+          defer tls.client_reset(&client)
       - name: "client_start_handshake"
         sig: "client_start_handshake :: proc(c: ^Client, out: []u8) -> (written: int, err: Error)"
         brief: "Writes the initial ClientHello record into the send buffer."
+        details: >-
+          Emits the ClientHello byte record; retryable with a larger out when
+          Output_Too_Small is returned. Every returned byte must be written to
+          the transport before feeding replies.
+        example: |
+          send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+          n, err := tls.client_start_handshake(&client, send_buf[:])
+          if err == .None { write_all(transport, send_buf[:n]) }
       - name: "client_feed"
         sig: "client_feed :: proc(c: ^Client, recv_buf: []u8, send_buf: []u8) -> (consumed: int, send_written: int, event: Event, err: Error)"
         brief: "Consumes received records, advances the handshake, and emits events or outgoing bytes."
+        details: >-
+          consumed is the prefix of recv_buf processed; compact it out before
+          the next receive. Event.data borrows recv_buf until the next feed.
+          Need_More_Data is normal for partial records; every byte in
+          send_buf[:send_written] must be flushed. Events include Need_Flush,
+          Handshake_Complete, Application_Data, Alert and Close_Notify. send_buf
+          should be at least 512 bytes; Output_Too_Small is returned before
+          consuming input.
+        example: |
+          consumed, written, event, ferr := tls.client_feed(&client, recv_buf[:recv_len], send_buf[:])
+          if consumed > 0 {
+            copy(recv_buf[:recv_len - consumed], recv_buf[consumed:recv_len])
+            recv_len -= consumed
+          }
+          if written > 0 { write_all(transport, send_buf[:written]) }
+          _ = event; _ = ferr
       - name: "client_encrypt"
         sig: "client_encrypt :: proc(c: ^Client, dst: []u8, plaintext: []u8) -> (written: int, err: Error)"
         brief: "Encrypts one ApplicationData record."
+        details: >-
+          Produces one TLS 1.3 ApplicationData record into dst and returns bytes
+          written. Plaintext longer than 16384 bytes returns Record_Overflow;
+          dst must fit ciphertext + record overhead (MAX_CIPHERTEXT_RECORD).
+        example: |
+          n, err := tls.client_encrypt(&client, send_buf[:], request_bytes)
+          if err == .None { write_all(transport, send_buf[:n]) }
       - name: "client_close_notify"
         sig: "client_close_notify :: proc(c: ^Client, dst: []u8) -> (written: int, err: Error)"
         brief: "Writes an encrypted close_notify alert."
+        details: >-
+          Emits the close_notify alert record and moves toward Closing; flush
+          the returned bytes to the peer before closing the transport.
+        example: |
+          n, err := tls.client_close_notify(&client, send_buf[:])
+          _ = n; _ = err
       - name: "client_state"
         sig: "client_state :: proc(c: ^Client) -> State"
         brief: "Returns the current TLS connection state."
+        details: >-
+          State progresses through handshake states to Connected, then Closing,
+          Closed or Failed. Connected means records can be encrypted and
+          Application_Data fed.
+        example: |
+          for tls.client_state(&client) != .Connected {
+            // feed records
+          }
       - name: "client_channel_binding_exporter"
         sig: "client_channel_binding_exporter :: proc(c: ^Client, dst: []u8) -> Error"
         brief: "Derives an RFC 9266 channel binding exporter."
+        details: >-
+          Writes the tls-exporter channel binding value into dst for the
+          negotiated connection; requires a completed handshake and sufficient
+          destination length.
+        example: |
+          binding: [32]u8
+          err := tls.client_channel_binding_exporter(&client, binding[:])
+          _ = err
     example: |
       import tls "onaz:crypto/tls"
       
       client: tls.Client
       cfg := tls.Client_Config{server_name = "example.com"}
-      if err := tls.client_init(&client, cfg); err != nil { return }
+      if err := tls.client_init(&client, cfg); err != .None { return }
       defer tls.client_reset(&client)
       send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
       n, err := tls.client_start_handshake(&client, send_buf[:])
@@ -54,11 +133,25 @@ packages:
     name: "tls12"
     path: "lib/crypto/tls12"
     brief: "Pure-Odin TLS 1.2 client for servers that refuse TLS 1.3, with optional session resumption cache."
+    details: >-
+      Pure-Odin TLS 1.2 client over core:crypto mirroring the core:crypto/tls
+      socket shape: client_handshake runs over an already-connected blocking TCP
+      socket, then send/recv/close handle application data and wipe keys.
+      Supports ECDHE-ECDSA and ECDHE-RSA with AES-128-GCM, AES-256-GCM and
+      ChaCha20-Poly1305, groups X25519 and P-256, extended master secret when
+      accepted and ALPN http/1.1; no CBC, RC4, RSA key exchange, compression or
+      client certificates, and secure renegotiation is refused. Certificate
+      verification (chain, hostname, validity) is always on; store nil uses OS
+      roots. Optional thread-safe Session_Cache (128 entries) supports ticket
+      and session-ID resumption and wipes evicted/expired secrets. On handshake
+      error TCP is not closed (caller closes or calls close and zeroes Socket);
+      a successfully handshaked Socket must not be copied and close is
+      idempotent.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
-    guide: "crypto"
+    guide: "crypto-tls"
     highlights:
       - "Blocking handshake and send/recv/close over an already-connected TCP socket via core:crypto."
       - "Client-side session resumption with a bounded thread-safe Session_Cache that wipes evicted secrets."
@@ -67,21 +160,74 @@ packages:
       - name: "client_handshake"
         sig: "client_handshake :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, store: ^cert_store.Store = nil, allocator: runtime.Allocator = context.allocator) -> Error"
         brief: "Performs a TLS 1.2 handshake over a connected blocking TCP socket."
+        details: >-
+          Sends ClientHello, validates server flight and verifies the
+          certificate chain/hostname/validity (store nil = OS roots), negotiates
+          suite/group/EMS/ALPN and completes Finished. host_name drives SNI
+          (omitted for IP literals) and hostname verification. On error TCP is
+          still open and owned by the caller.
+        example: |
+          sock: tls12.Socket
+          if err := tls12.client_handshake(&sock, tcp, "example.com", nil, allocator); err != nil {
+            net.close(tcp)
+            return
+          }
+          defer tls12.close(&sock)
       - name: "client_handshake_with_cache"
         sig: "client_handshake_with_cache :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, port: int, store: ^cert_store.Store = nil, cache: ^Session_Cache = nil, allocator: runtime.Allocator = context.allocator) -> Error"
         brief: "Performs a handshake with client-side session resumption."
+        details: >-
+          Same handshake as client_handshake with an optional caller-owned
+          Session_Cache keyed by lowercased host + port. Offers a cached
+          ticket/session ID, stores NewSessionTicket/session ID from full
+          handshakes, honours ticket lifetime, and falls back to a full
+          handshake when the server declines; nil cache behaves exactly like
+          client_handshake. A failed resumed Finished is an error and drops the
+          entry, never a silent fallback.
+        example: |
+          cache: tls12.Session_Cache
+          defer tls12.session_cache_destroy(&cache)
+          sock: tls12.Socket
+          err := tls12.client_handshake_with_cache(&sock, tcp, "example.com", 443, nil, &cache)
       - name: "send"
         sig: "send :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
         brief: "Encrypts and sends application data."
+        details: >-
+          Splits plaintext into at most 16384-byte records, encrypts with the
+          negotiated AEAD and writes all records to the blocking TCP socket.
+          Returns bytes sent or a TCP/General/Protocol error.
+        example: |
+          n, err := tls12.send(&sock, request_bytes)
+          _ = n; _ = err
       - name: "recv"
         sig: "recv :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
         brief: "Receives and decrypts application data."
+        details: >-
+          Reads and decrypts records into buf, buffering leftovers internally
+          for the next call. Returns n == 0 with Protocol_Error.Close_Notify
+          after the peer's close_notify; wire record lengths and MACs are
+          checked before use.
+        example: |
+          buf: [4096]byte
+          rn, rerr := tls12.recv(&sock, buf[:])
+          _ = rn; _ = rerr
       - name: "close"
         sig: "close :: proc(socket: ^Socket)"
         brief: "Sends close_notify, closes the TCP socket, and wipes secrets."
+        details: >-
+          Idempotent teardown: sends close_notify, closes the TCP socket, wipes
+          key material and frees negotiated_alpn. Call exactly once after a
+          successful handshake.
+        example: |
+          tls12.close(&sock)
       - name: "session_cache_destroy"
         sig: "session_cache_destroy :: proc(cache: ^Session_Cache)"
         brief: "Wipes and frees a session resumption cache."
+        details: >-
+          Zeroes every stored master secret and ticket before freeing entry
+          storage; nil-safe. Call on the cache's owning teardown path.
+        example: |
+          tls12.session_cache_destroy(&cache)
     example: |
       import "onaz:crypto/tls12"
       import "core:net"
@@ -94,15 +240,521 @@ packages:
       defer tls12.close(&sock)
       n, err := tls12.send(&sock, request_bytes)
       _ = n; _ = err
-  - import: "onaz:crypto/secp256k1"
-    name: "secp256k1"
-    path: "lib/crypto/secp256k1"
-    brief: "Odin binding over Bitcoin Core libsecp256k1 v0.8.0 for ECDSA, recovery, BIP-32 tweaks, and ECDH."
+  - import: "onaz:crypto/jwt"
+    name: "jwt"
+    path: "lib/crypto/jwt"
+    brief: "Pure-Odin, WASM-safe JWT/JWS signing and verification over 12 algorithms plus JWKS parsing and key conversion."
+    details: >-
+      Pure-Odin, WASM-safe JWT (RFC 7519), JWS (RFC 7515) and JWKS (RFC 7517)
+      built on core:crypto and the zero-DOM onaz:encoding/njson Cursor. Twelve
+      algorithms cover HS256/384/512 (Hmac_Key), EdDSA (Ed25519 pointers),
+      ES256/384 (ECDSA P-256/P-384 pointers), RS256/384/512 (RSA PKCS#1 v1.5
+      pointers) and PS256/384/512 (RSA-PSS pointers). The verify hot path is
+      zero-allocation: header and signature decode into fixed stack buffers and
+      claims are read directly from the decoded payload; sign_into writes a
+      compact JWS into caller storage. alg none is always rejected, callers must
+      pass expected_alg, key families are checked against the algorithm to stop
+      confusion attacks, MACs compare in constant time, strict base64url rejects
+      padding/non-canonical bits, and signature verification runs before payload
+      decode or claim validation. JWKS supports oct, OKP, EC and RSA.
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/njson"]
+    guide: "crypto-auth"
+    highlights:
+      - "12 JWS algorithms: HS256/384/512, EdDSA, ES256/384, RS256/384/512 and PS256/384/512."
+      - "Zero-allocation sign_into/verify_into paths with caller buffers and optional owned convenience APIs."
+      - "Constant-time MAC checks, algorithm/key-family binding, alg none rejection and strict base64url."
+      - "RFC 7517 JWKS parsing with kid lookup and verify-key conversion for oct/OKP/EC/RSA."
+    api:
+      - name: "sign_into"
+        sig: "sign_into :: proc(dst: []u8, alg: Algorithm, key: Key, payload_json: []u8, kid := \"\") -> (n: int, err: Error)"
+        brief: "Writes a compact JWS directly into dst with zero heap allocations."
+        details: >-
+          Serializes the protected header (alg, typ JWT, optional kid) and
+          signs payload_json with the selected algorithm and key variant.
+          Returns bytes written or Buffer_Too_Small/Invalid_Key/Out_Of_Memory.
+          Header JSON uses a fixed stack buffer; signature scratch is stack
+          allocated and wiped.
+        example: |
+          buf: [512]u8
+          n, err := jwt.sign_into(buf[:], .HS256, key, transmute([]u8)`{"sub":"user-1"}`, "kid-1")
+          if err == .None { _ = string(buf[:n]) }
+      - name: "sign_payload"
+        sig: "sign_payload :: proc(alg: Algorithm, key: Key, payload_json: []u8, kid := \"\", allocator := context.allocator) -> (string, Error)"
+        brief: "Signs an arbitrary JSON payload and returns an owned token string."
+        details: >-
+          Convenience wrapper that allocates the complete compact JWS with
+          allocator. The caller frees the returned string with delete(token,
+          allocator). Validates algorithm/key compatibility before signing.
+        example: |
+          tok, err := jwt.sign_payload(.HS256, key, payload_bytes, "", context.allocator)
+          if err == .None { defer delete(tok) }
+      - name: "sign_claims"
+        sig: "sign_claims :: proc(alg: Algorithm, key: Key, claims: Claims, kid := \"\", allocator := context.allocator) -> (string, Error)"
+        brief: "Serializes registered claims to JSON and returns an owned signed token."
+        details: >-
+          Claims{iss, sub, aud, jti, exp, nbf, iat} plus has_exp/has_nbf/has_iat
+          presence flags are serialized to JSON and signed. Empty strings and
+          absent numeric claims are omitted. Caller deletes the returned string.
+        example: |
+          tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
+            iss = "issuer", sub = "user-1", exp = 2000000000, has_exp = true,
+          }, "kid-1")
+          if err == .None { defer delete(tok) }
+      - name: "verify_into"
+        sig: "verify_into :: proc(token: string, expected_alg: Algorithm, key: Key, payload_buf: []u8, opts := DEFAULT_VERIFY_OPTIONS) -> (header: Header, claims: Claims, payload_json: []u8, err: Error)"
+        brief: "Verifies a token with zero heap allocations into caller buffers."
+        details: >-
+          expected_alg must match the header alg (Algorithm_Mismatch otherwise)
+          and key family must match. payload_buf receives the decoded payload
+          with slack for escaped claim strings; returned header/claims strings
+          and payload_json are views into payload_buf, so keep it alive while
+          using them. Validates exp/nbf/iss/aud/sub according to Verify_Options.
+          Header over 512 bytes returns Buffer_Too_Small.
+        example: |
+          payload_buf: [512]u8
+          hdr, claims, payload_json, err := jwt.verify_into(token, .HS256, key, payload_buf[:], opts)
+          _ = hdr; _ = claims; _ = payload_json; _ = err
+      - name: "verify"
+        sig: "verify :: proc(token: string, expected_alg: Algorithm, key: Key, opts := DEFAULT_VERIFY_OPTIONS, allocator := context.allocator) -> (vt: Verified_Token, err: Error)"
+        brief: "Verifies a token and returns an owned Verified_Token."
+        details: >-
+          Allocating convenience over the zero-allocation core. On success
+          Verified_Token owns cloned header/claims strings and payload_json;
+          release with verified_token_destroy. default options validate exp/nbf
+          when present; now_unix == 0 uses the current clock.
+        example: |
+          vt, err := jwt.verify(token, .HS256, key, opts)
+          if err == .None {
+            defer jwt.verified_token_destroy(&vt)
+            _ = vt.claims.sub
+          }
+      - name: "verify_unmarshal"
+        sig: "verify_unmarshal :: proc(token: string, expected_alg: Algorithm, key: Key, dst: ^$T, opts := DEFAULT_VERIFY_OPTIONS, allocator := context.allocator) -> (header: Header, err: Error)"
+        brief: "Verifies a token and decodes its payload into a custom struct."
+        details: >-
+          Verifies as verify, then uses njson.unmarshal on the payload into dst
+          (strings use allocator). Returns Header with owned typ/kid strings
+          (delete with allocator) and maps decode failures to Invalid_Payload.
+        example: |
+          My_Claims :: struct {
+            sub: string `json:"sub"`,
+            exp: i64    `json:"exp"`,
+          }
+          claims: My_Claims
+          hdr, err := jwt.verify_unmarshal(token, .HS256, key, &claims, opts)
+          _ = hdr; _ = err
+      - name: "jwks_parse"
+        sig: "jwks_parse :: proc(json_bytes: []u8, allocator := context.allocator) -> (Jwks, Error)"
+        brief: "Parses an RFC 7517 JWKS document and owns all embedded keys."
+        details: >-
+          Parses keys[] objects with strict base64url decode for oct/OKP/EC/RSA
+          members and recognizes kid, alg, kty, crv and key parameters. All
+          strings and key objects are allocated from allocator; release with
+          jwks_destroy. Missing keys or malformed members return typed errors.
+        example: |
+          jwks, err := jwt.jwks_parse(json_bytes)
+          if err == .None { defer jwt.jwks_destroy(&jwks) }
+      - name: "jwks_find_kid"
+        sig: "jwks_find_kid :: proc(jwks: ^Jwks, kid: string) -> (jwk: Jwk, found: bool)"
+        brief: "Returns the first parsed JWK with a matching key id."
+        details: >-
+          Linear scan over jwks.keys; the returned Jwk borrows storage owned by
+          the Jwks and is valid until jwks_destroy. found is false on nil Jwks
+          or no match.
+        example: |
+          jwk, found := jwt.jwks_find_kid(&jwks, "kid-1")
+          if found { _ = jwk }
+      - name: "jwk_to_verify_key"
+        sig: "jwk_to_verify_key :: proc(jwk: Jwk) -> (key: Key, alg: Algorithm, err: Error)"
+        brief: "Converts a parsed JWK into a verify Key and algorithm."
+        details: >-
+          Produces Hmac_Key for oct, Ed25519_Public for OKP, Ecdsa_Public for EC
+          and Rsa_Public for RSA; alg uses the JWK alg when present and rejects a
+          mismatched algorithm/key type, otherwise infers it from key type/curve.
+          The returned key borrows storage owned by the parent Jwks.
+        example: |
+          key, alg, err := jwt.jwk_to_verify_key(jwk)
+          if err == .None {
+            _, _, _, _ = jwt.verify_into(token, alg, key, payload_buf[:], opts)
+          }
+    example: |
+      import jwt "onaz:crypto/jwt"
+      
+      secret := transmute([]u8)string("my-hmac-secret-key-0123456789abcdef")
+      key := jwt.Key(jwt.hmac_key_prepare(secret))
+      tok, err := jwt.sign_claims(.HS256, key, jwt.Claims{
+          iss = "issuer", sub = "user-1", exp = 2000000000, has_exp = true,
+      }, "kid-1")
+      if err == .None { defer delete(tok) }
+      opts := jwt.DEFAULT_VERIFY_OPTIONS
+      opts.now_unix = 1700000000
+      vt, verr := jwt.verify(tok, .HS256, key, opts)
+      if verr == .None { defer jwt.verified_token_destroy(&vt) }
+  - import: "onaz:crypto/totp"
+    name: "totp"
+    path: "lib/crypto/totp"
+    brief: "Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verification, Base32 helpers and otpauth:// URIs."
+    details: >-
+      Pure-Odin RFC 4226 HOTP and RFC 6238 TOTP with constant-time verification,
+      Base32 secret helpers and otpauth:// URI parsing/formatting. Imports only
+      core:crypto, core:mem and base:runtime, so it is WASM-safe with no OS or
+      network dependency. Code generation, verification, formatting and Base32
+      encode/decode run on the stack with zero heap allocations, writing into
+      caller buffers. DEFAULT_OPTIONS is SHA1, 6 digits and 30-second period;
+      zero digits/period normalize to 6/30 and accepted digits are 6..8.
+      verify_* evaluate the full skew/lookahead window without early exit and
+      compare with crypto.compare_constant_time. parse_uri allocates owned
+      issuer/account/secret fields; uri_destroy zeroes and frees the secret.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "crypto"
+    guide: "crypto-auth"
+    highlights:
+      - "Stack-only HOTP/TOTP generation and constant-time verification."
+      - "Tolerant RFC 4648 Base32 secret decode and unpadded uppercase encode."
+      - "otpauth:// URI parse/format with label issuer/account, query issuer agreement, algorithm, digits, period and counter."
+    api:
+      - name: "totp_code"
+        sig: "totp_code :: proc(buf: []u8, secret: []u8, unix_time: i64, opts := DEFAULT_OPTIONS) -> (string, Error)"
+        brief: "Generates a zero-padded TOTP code into buf with zero heap allocations."
+        details: >-
+          Computes the time step unix_time / period, HMACs the big-endian step
+          counter with the selected SHA1/SHA256/SHA512, applies RFC 4226
+          dynamic truncation and formats opts.digits digits into buf. Empty
+          secret is Invalid_Secret; negative unix_time is Invalid_Period; short
+          buf is Buffer_Too_Small.
+        example: |
+          code_buf: [8]u8
+          code, err := totp.totp_code(code_buf[:], secret, 59, totp.Options{
+            algorithm = .SHA1, digits = 8, period = 30,
+          })
+          _ = code; _ = err
+      - name: "hotp_code"
+        sig: "hotp_code :: proc(buf: []u8, secret: []u8, counter: u64, algorithm := Algorithm.SHA1, digits: u8 = 6) -> (string, Error)"
+        brief: "Generates an HOTP code for an explicit counter into buf."
+        details: >-
+          RFC 4226 dynamic truncation for the given counter and algorithm,
+          written zero-padded to digits (6..8) into caller buf. Empty secret or
+          invalid digits return their Error values; no heap allocation.
+        example: |
+          code_buf: [6]u8
+          code, err := totp.hotp_code(code_buf[:], secret, 0, .SHA1, 6)
+          _ = code; _ = err
+      - name: "verify_totp"
+        sig: "verify_totp :: proc(secret: []u8, code: string, unix_time: i64, opts := DEFAULT_OPTIONS, skew: u64 = 1) -> (matched_step: i64, ok: bool, err: Error)"
+        brief: "Verifies a TOTP code across the full skew window without early exit."
+        details: >-
+          Evaluates every step from current-skew through current+skew with
+          constant-time comparisons and returns the matched time counter
+          (unix_time / period), not a timestamp. Wrong-length/non-digit code is
+          Invalid_Code; a well-formed mismatch returns (0, false, None).
+        example: |
+          matched, ok, err := totp.verify_totp(secret, code, 59, totp.Options{
+            algorithm = .SHA1, digits = 8, period = 30,
+          }, 1)
+          _ = matched; _ = ok; _ = err
+      - name: "verify_hotp"
+        sig: "verify_hotp :: proc(secret: []u8, code: string, counter: u64, algorithm := Algorithm.SHA1, digits: u8 = 6, lookahead: u64 = 0) -> (matched_counter: u64, ok: bool, err: Error)"
+        brief: "Verifies an HOTP code across counter..=counter+lookahead without early exit."
+        details: >-
+          Compares the code against each counter in the lookahead window in
+          constant time and returns the first matched counter. Overflow-safe
+          candidate stepping; invalid code shape returns Invalid_Code.
+        example: |
+          matched, ok, err := totp.verify_hotp(secret, code, 0, .SHA1, 6, 10)
+          _ = matched; _ = ok; _ = err
+      - name: "decode_base32_secret"
+        sig: "decode_base32_secret :: proc(b32: string, dst: []u8) -> (n: int, err: Error)"
+        brief: "Decodes a tolerant RFC 4648 Base32 secret into dst with no heap allocation."
+        details: >-
+          Accepts uppercase/lowercase letters, digits 2-7, spaces, hyphens and
+          optional correct '=' padding; rejects unknown characters, misplaced
+          padding and malformed lengths as Invalid_Secret. dst too small returns
+          Buffer_Too_Small; secret bytes are written only on success.
+        example: |
+          secret_buf: [32]u8
+          n, err := totp.decode_base32_secret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret_buf[:])
+          _ = n; _ = err
+      - name: "encode_base32_secret"
+        sig: "encode_base32_secret :: proc(secret: []u8, dst: []u8) -> (string, Error)"
+        brief: "Encodes a secret as unpadded uppercase RFC 4648 Base32."
+        details: >-
+          Writes the encoded secret into dst and returns a string view of dst.
+          Returns Buffer_Too_Small when dst cannot hold the encoded length.
+        example: |
+          b32_buf: [64]u8
+          text, err := totp.encode_base32_secret(secret, b32_buf[:])
+          _ = text; _ = err
+      - name: "parse_uri"
+        sig: "parse_uri :: proc(uri: string, allocator := context.allocator) -> (Otp_Auth_Uri, Error)"
+        brief: "Parses an otpauth:// URI into an owned Otp_Auth_Uri."
+        details: >-
+          Parses totp/hotp scheme, percent-encoded label issuer/account,
+          query issuer (must agree with label issuer when both exist), secret
+          Base32, algorithm (SHA1/SHA256/SHA512), digits, period and counter
+          (HOTP requires counter). issuer/account/secret are allocated from
+          allocator; release with uri_destroy. Fragment is ignored; invalid
+          cases return Invalid_Uri/Invalid_Secret/error.
+        example: |
+          uri, err := totp.parse_uri("otpauth://totp/Example:alice?secret=GEZDGNBVGY3TQOJQ&issuer=Example")
+          if err == .None { defer totp.uri_destroy(&uri) }
+      - name: "uri_destroy"
+        sig: "uri_destroy :: proc(u: ^Otp_Auth_Uri, allocator := context.allocator)"
+        brief: "Frees owned fields of a parsed URI and wipes the secret."
+        details: >-
+          Nil-safe. Zeroes secret bytes with mem.zero_explicit before freeing
+          issuer/account/secret through allocator and resets the struct.
+        example: |
+          totp.uri_destroy(&uri)
+      - name: "format_uri"
+        sig: "format_uri :: proc(u: Otp_Auth_Uri, allocator := context.allocator) -> (string, Error)"
+        brief: "Allocates the canonical otpauth URI for u."
+        details: >-
+          Validates non-empty secret, digits 6..8, non-zero TOTP period and
+          valid algorithm; percent-encodes issuer/account/query values and
+          emits uppercase unpadded Base32 secret. Caller deletes the returned
+          string with allocator.
+        example: |
+          text, err := totp.format_uri(uri)
+          if err == .None { defer delete(text) }
+    example: |
+      import "onaz:crypto/totp"
+      
+      secret := transmute([]u8)string("12345678901234567890")
+      code_buf: [8]u8
+      code, err := totp.totp_code(code_buf[:], secret, 59, totp.Options{digits = 8})
+      _ = code; _ = err
+      matched, ok, verr := totp.verify_totp(secret, code, 59, totp.Options{digits = 8}, 1)
+      _ = matched; _ = ok; _ = verr
+  - import: "onaz:crypto/oauth2"
+    name: "oauth2"
+    path: "lib/crypto/oauth2"
+    brief: "Pure-Odin OAuth 2.0 authorization code, PKCE S256, device flow and token revocation with a thin net/http client driver."
+    details: >-
+      OAuth 2.0 authorization code (RFC 6749), PKCE S256 (RFC 7636), device
+      authorization (RFC 8628) and token revocation (RFC 7009). The protocol
+      core is pure sans-I/O Odin (percent encoding, authorization URL, constant-
+      time state callback parsing, form body builders, JSON njson.Cursor and
+      form-urlencoded response parsing); client.odin drives requests through
+      onaz:net/http as form-encoded POSTs. Auth_Style selects
+      client_secret_basic (Authorization header, body omits credentials),
+      client_secret_post (credentials in body) or None (public client_id in
+      body). OAuth error responses with non-2xx status return Error.OAuth_Error
+      with populated OAuth_Error_Info; other non-2xx return Bad_Status. PKCE and
+      state use core:crypto randomness, state compare is constant time, and
+      tokens/secrets are never logged or embedded in errors. Owned Token,
+      Callback_Result, Device_Code and OAuth_Error_Info pair with destroy procs.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http", "onaz:encoding/njson"]
+    guide: "crypto-auth"
+    highlights:
+      - "Stack Pkce with 43-character verifier and S256 challenge plus URL-safe random state."
+      - "Sans-I/O auth URL and callback builders with strict RFC 3986 percent encoding."
+      - "HTTP driver for exchange_code, refresh_token, client_credentials, device_authorize, poll_device_token and revoke_token."
+      - "Token response parser accepts JSON and legacy form-urlencoded bodies."
+    api:
+      - name: "pkce_generate"
+        sig: "pkce_generate :: proc() -> (Pkce, Error)"
+        brief: "Generates a stack-resident PKCE verifier and S256 challenge pair."
+        details: >-
+          Fills a fresh 43-character URL-safe verifier from core:crypto random
+          bytes and computes its unpadded base64url SHA-256 challenge. Pkce
+          stores fixed arrays; no allocation or cleanup.
+        example: |
+          pkce, err := oauth2.pkce_generate()
+          if err != .None { return }
+      - name: "pkce_challenge_s256"
+        sig: "pkce_challenge_s256 :: proc(verifier: string, dst: ^[43]u8) -> (string, Error)"
+        brief: "Computes the RFC 7636 S256 challenge for verifier into dst."
+        details: >-
+          Validates verifier length 43..128 and allowed characters, hashes with
+          SHA-256 and base64url (no padding) encodes 43 chars into dst. Matches
+          RFC 7636 Appendix B; wipes digest scratch.
+        example: |
+          ch: [43]u8
+          text, err := oauth2.pkce_challenge_s256(verifier, &ch)
+          _ = text; _ = err
+      - name: "generate_state"
+        sig: "generate_state :: proc(dst: []u8) -> (string, Error)"
+        brief: "Fills a caller buffer with unbiased URL-safe random characters."
+        details: >-
+          Uses masking over a 64-character alphabet so each byte maps uniformly.
+          Empty dst returns Invalid_Argument; returns a string view of dst.
+        example: |
+          state_buf: [32]u8
+          state, err := oauth2.generate_state(state_buf[:])
+          _ = state; _ = err
+      - name: "build_auth_url"
+        sig: "build_auth_url :: proc(cfg: Config, state: string, pkce: ^Pkce = nil, extra_params: []Param = nil, allocator := context.allocator) -> (string, Error)"
+        brief: "Builds the authorization endpoint URL with optional PKCE and extras."
+        details: >-
+          Requires auth_url, client_id and redirect_url. Emits response_type=code,
+          client_id, redirect_uri, optional state and scopes joined by spaces; if
+          pkce is non-nil adds code_challenge and code_challenge_method=S256;
+          appends extra Param name/value pairs. Strict RFC 3986 percent encoding.
+          Caller deletes returned string with allocator.
+        example: |
+          url, err := oauth2.build_auth_url(cfg, state, &pkce)
+          if err == .None { defer delete(url) }
+      - name: "parse_callback"
+        sig: "parse_callback :: proc(query_or_url: string, expected_state: string, allocator := context.allocator) -> (Callback_Result, Error)"
+        brief: "Parses a redirect URL or query and verifies state in constant time."
+        details: >-
+          Extracts code/state/error fields from a query string or URL, percent
+          decodes values with allocator, compares state in constant time and
+          returns State_Mismatch on mismatch. An OAuth error query returns
+          Error.OAuth_Error with a populated Callback_Result; missing code
+          returns Invalid_Response. Release with callback_destroy.
+        example: |
+          cb, err := oauth2.parse_callback(callback_url, state)
+          if err == .None { defer oauth2.callback_destroy(&cb) }
+      - name: "exchange_code"
+        sig: "exchange_code :: proc(cfg: Config, code: string, pkce: ^Pkce = nil, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
+        brief: "Exchanges an authorization code for tokens over onaz:net/http."
+        details: >-
+          Sends a form-encoded POST to cfg.token_url with grant_type
+          authorization_code, code, redirect_uri and optional PKCE verifier,
+          applies Auth_Style client authentication, parses JSON/form token
+          responses, and returns an owned Token plus OAuth error info. now_unix
+          0 uses wall clock for expires_at_unix. Destroy results with
+          token_destroy and error_info_destroy.
+        example: |
+          tok, info, err := oauth2.exchange_code(cfg, cb.code, &pkce)
+          if err == .None {
+            defer oauth2.token_destroy(&tok)
+            defer oauth2.error_info_destroy(&info)
+          }
+      - name: "refresh_token"
+        sig: "refresh_token :: proc(cfg: Config, refresh_tok: string, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
+        brief: "Exchanges a refresh token for a fresh token response."
+        details: >-
+          POSTs grant_type refresh_token with refresh_token and client auth to
+          token_url, parsing JSON/form responses and OAuth errors. Returns owned
+          Token and OAuth_Error_Info; release both.
+        example: |
+          tok, info, err := oauth2.refresh_token(cfg, old_token.refresh_token)
+          _ = tok; _ = info; _ = err
+      - name: "client_credentials"
+        sig: "client_credentials :: proc(cfg: Config, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
+        brief: "Requests a token through the client_credentials grant."
+        details: >-
+          POSTs grant_type client_credentials plus joined scopes and configured
+          client auth; parses token JSON/form and OAuth errors identically.
+        example: |
+          tok, info, err := oauth2.client_credentials(cfg)
+          _ = tok; _ = info; _ = err
+      - name: "device_authorize"
+        sig: "device_authorize :: proc(cfg: Config, http_opts := http.Options{}, allocator := context.allocator) -> (Device_Code, OAuth_Error_Info, Error)"
+        brief: "Starts RFC 8628 device authorization and returns user/device codes."
+        details: >-
+          Sends a form POST to cfg.device_auth_url with client_id and scope;
+          parses device_code, user_code, verification_uri(_complete),
+          expires_in and interval. Allocated strings owned by Device_Code;
+          release with device_code_destroy.
+        example: |
+          dev, info, err := oauth2.device_authorize(cfg)
+          if err == .None { defer oauth2.device_code_destroy(&dev) }
+      - name: "poll_device_token"
+        sig: "poll_device_token :: proc(cfg: Config, device_code: string, http_opts := http.Options{}, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
+        brief: "Polls the token endpoint for a completed device authorization."
+        details: >-
+          POSTs grant_type urn:ietf:params:oauth:grant-type:device_code with
+          device_code to token_url; returns a Token on success or OAuth error
+          (authorization_pending/slow_down/expired/denied) in OAuth_Error_Info.
+        example: |
+          tok, info, err := oauth2.poll_device_token(cfg, dev.device_code)
+          _ = tok; _ = info; _ = err
+      - name: "revoke_token"
+        sig: "revoke_token :: proc(cfg: Config, token: string, token_type_hint := \"\", http_opts := http.Options{}, allocator := context.allocator) -> (OAuth_Error_Info, Error)"
+        brief: "Requests token revocation through the revocation endpoint."
+        details: >-
+          Requires cfg.revoke_url; posts token and optional token_type_hint with
+          client auth and parses OAuth error responses. Release non-empty error
+          info with error_info_destroy.
+        example: |
+          info, err := oauth2.revoke_token(cfg, tok.access_token, "access_token")
+          oauth2.error_info_destroy(&info)
+          _ = err
+      - name: "parse_token_response"
+        sig: "parse_token_response :: proc(body: []u8, now_unix: i64 = 0, allocator := context.allocator) -> (Token, OAuth_Error_Info, Error)"
+        brief: "Parses a JSON or form-urlencoded OAuth token response."
+        details: >-
+          Zero-DOM njson.Cursor parses JSON first, falling back to
+          application/x-www-form-urlencoded for legacy providers; maps OAuth
+          error fields into OAuth_Error_Info and returns Error.OAuth_Error when
+          present. Computes expires_at_unix from expires_in and now_unix.
+          Release results with token_destroy/error_info_destroy.
+        example: |
+          tok, info, err := oauth2.parse_token_response(body, now_unix())
+          _ = tok; _ = info; _ = err
+      - name: "token_is_expired"
+        sig: "token_is_expired :: proc(t: ^Token, now_unix: i64, leeway_sec: i64 = 30) -> bool"
+        brief: "Reports whether a known token expiry is within leeway_sec of now."
+        details: >-
+          Returns true for nil tokens; tokens with unknown expiry
+          (expires_at_unix <= 0) return false. Otherwise true when
+          expires_at_unix <= now_unix + leeway_sec.
+        example: |
+          if oauth2.token_is_expired(&tok, now_unix()) {
+            // refresh token
+          }
+      - name: "token_destroy"
+        sig: "token_destroy :: proc(t: ^Token)"
+        brief: "Frees every owned field in a Token and zeroes it."
+        details: >-
+          Frees access_token, token_type, refresh_token, scope and id_token
+          through the token's allocator; nil-safe and idempotent on zeroed value.
+          Companion error_info_destroy, device_code_destroy and callback_destroy
+          free their owned strings similarly.
+        example: |
+          oauth2.token_destroy(&tok)
+    example: |
+      import "onaz:crypto/oauth2"
+      
+      cfg := oauth2.Config{
+          client_id = "client-id", client_secret = "client-secret",
+          auth_url = "https://idp.example/authorize", token_url = "https://idp.example/token",
+          redirect_url = "https://app.example/callback", scopes = []string{"openid", "profile"},
+          auth_style = .Client_Secret_Basic,
+      }
+      pkce, perr := oauth2.pkce_generate()
+      state_buf: [32]u8
+      state, serr := oauth2.generate_state(state_buf[:])
+      url, uerr := oauth2.build_auth_url(cfg, state, &pkce)
+      cb, cerr := oauth2.parse_callback(callback_url, state)
+      tok, info, terr := oauth2.exchange_code(cfg, cb.code, &pkce)
+      defer oauth2.token_destroy(&tok)
+      defer oauth2.error_info_destroy(&info)
+      _ = perr; _ = serr; _ = uerr; _ = url; _ = cerr; _ = terr
+  - import: "onaz:crypto/secp256k1"
+    name: "secp256k1"
+    path: "lib/crypto/secp256k1"
+    brief: "Odin binding over Bitcoin Core libsecp256k1 v0.8.0 for ECDSA, recovery, BIP-32 tweaks, and ECDH."
+    details: >-
+      Odin binding over Bitcoin Core's libsecp256k1 v0.8.0 with recovery and
+      ECDH modules compiled in (Schnorr/MuSig and other modules are not):
+      secret/public key handling, BIP-32 secret/public tweak addition, RFC 6979
+      deterministic low-S ECDSA signing with strict low-S verification,
+      recoverable signatures for Ethereum-style recovery, and ECDH over SHA-256
+      of the compressed shared point. C FFI is isolated in per-target ffi_*
+      files with flat byte buffers and silent no-op illegal-input callbacks; the
+      archive (libonaz_secp256k1.a/.lib) and wasm32 object are generated, not
+      shipped, built with just secp256k1-lib / secp256k1-wasm-lib or the build
+      scripts (ONAZ_SECP256K1_DIR overrides the pinned vendor tree). Native
+      Linux/Windows/macOS and js_wasm32 are supported; other targets use the
+      stub and report Unsupported_Platform. Context zero value is invalid and
+      idempotent to destroy.
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "crypto-hd"
     highlights:
       - "Deterministic RFC 6979 ECDSA signing with strict low-S verification and recoverable signatures."
       - "Secret/public key handling, BIP-32 secret and public tweaks, and ECDH over SHA-256 of the compressed point."
@@ -111,27 +763,83 @@ packages:
       - name: "context_create"
         sig: "context_create :: proc(randomize: bool = true) -> (Context, Error)"
         brief: "Creates a signing context, optionally randomized from core:crypto rand bytes."
+        details: >-
+          Calls libsecp256k1 context creation through the shim; when randomize is
+          true generates 32 random bytes and calls context_randomize, zeroing the
+          seed. Returns Unsupported_Platform when SECP256K1_SUPPORTED is false;
+          destroy created contexts with context_destroy.
+        example: |
+          ctx, err := secp.context_create(true)
+          if err != .None { return }
+          defer secp.context_destroy(&ctx)
       - name: "context_destroy"
         sig: "context_destroy :: proc(ctx: ^Context)"
         brief: "Releases a secp256k1 context idempotently."
+        details: >-
+          Nil-safe; destroys handle and sets it nil. Operations on a zero/invalid
+          Context report Context_Invalid or false rather than crashing.
+        example: |
+          secp.context_destroy(&ctx)
       - name: "secret_key_generate"
         sig: "secret_key_generate :: proc(ctx: ^Context) -> (Secret_Key, Error)"
         brief: "Generates a valid secret key."
+        details: >-
+          Draws random bytes with core:crypto.rand_bytes up to
+          GENERATE_ATTEMPTS (128) times until secret_key_verify succeeds; returns
+          Random_Failed on exhaustion and wipes rejected key bytes. Caller should
+          wipe with secret_key_zero.
+        example: |
+          seckey, err := secp.secret_key_generate(&ctx)
+          if err == .None { defer secp.secret_key_zero(&seckey) }
       - name: "sign"
         sig: "sign :: proc(ctx: ^Context, msg_hash: [32]u8, seckey: Secret_Key) -> (Signature, Error)"
         brief: "Produces a deterministic low-S ECDSA signature."
+        details: >-
+          RFC 6979 deterministic ECDSA over the 32-byte message hash using the
+          shim's opaque nonce function; normalizes to low-S and returns invalid
+          errors for zero/invalid secret keys. Signature is compact r||s [64]u8.
+        example: |
+          sig, err := secp.sign(&ctx, msg_hash, seckey)
+          if err == .None { _ = secp.verify(&ctx, msg_hash, sig, pub[:]) }
       - name: "verify"
         sig: "verify :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Signature, pub: []u8) -> bool"
         brief: "Verifies an ECDSA signature while rejecting high-S values."
+        details: >-
+          Accepts compressed (33-byte) or uncompressed (65-byte) public key
+          bytes and rejects invalid keys/signatures and high-S signatures.
+          Returns false on any failure; never crashes on malformed inputs.
+        example: |
+          ok := secp.verify(&ctx, msg_hash, sig, pub[:])
+          _ = ok
       - name: "secret_key_tweak_add"
         sig: "secret_key_tweak_add :: proc(ctx: ^Context, seckey: Secret_Key, tweak: [32]u8) -> (Secret_Key, Error)"
         brief: "Adds a BIP-32 tweak to a secret key."
+        details: >-
+          Computes (seckey + tweak) mod n with libsecp256k1 tweak validation;
+          invalid tweaks/keys return Invalid_Tweak/Invalid_Secret_Key without
+          writing partial output. Caller wipes result.
+        example: |
+          child, err := secp.secret_key_tweak_add(&ctx, parent, tweak)
+          if err == .None { defer secp.secret_key_zero(&child) }
       - name: "public_key_tweak_add"
         sig: "public_key_tweak_add :: proc(ctx: ^Context, pub: Public_Key_Compressed, tweak: [32]u8) -> (Public_Key_Compressed, Error)"
         brief: "Adds a BIP-32 tweak to a compressed public key."
+        details: >-
+          Computes pub + tweak*G for BIP-32 public derivation; returns Invalid_Tweak
+          or Invalid_Public_Key on failure without partial writes.
+        example: |
+          child_pub, err := secp.public_key_tweak_add(&ctx, pub, tweak)
+          _ = child_pub; _ = err
       - name: "ecdh"
         sig: "ecdh :: proc(ctx: ^Context, pub: []u8, seckey: Secret_Key) -> ([32]u8, Error)"
         brief: "Computes the ECDH shared secret hash."
+        details: >-
+          Accepts compressed/uncompressed peer public key bytes, performs ECDH
+          and hashes the compressed shared point with SHA-256. Returns
+          Ecdh_Failed/Invalid_Public_Key on failure; wipe the shared secret.
+        example: |
+          shared, err := secp.ecdh(&ctx, peer_pub, seckey)
+          if err == .None { defer mem.zero_explicit(&shared, size_of(shared)) }
     example: |
       import secp "onaz:crypto/secp256k1"
       
@@ -139,7 +847,7 @@ packages:
       if err != nil { return }
       defer secp.context_destroy(&ctx)
       seckey, gerr := secp.secret_key_generate(&ctx)
-      if gerr == nil {
+      if gerr == .None {
           // derive public key, sign or verify hashes
           _ = seckey
       }
@@ -147,11 +855,21 @@ packages:
     name: "bip39"
     path: "lib/crypto/bip39"
     brief: "Pure-Odin BIP-39 English mnemonics and PBKDF2 seed derivation with Unicode NFKD normalization."
+    details: >-
+      Pure-Odin BIP-39 English mnemonics and seeds, portable and WASM-safe with
+      NFKD normalization, an allocation-free ASCII fast path and the official
+      2048-word English list embedded at compile time. Generates 12/15/18/21/24
+      word mnemonics from core:crypto randomness or caller entropy, validates
+      word count/spacing/membership/SHA-256 checksum, converts back to entropy,
+      and derives the 64-byte seed with PBKDF2-HMAC-SHA512 over 2048 rounds
+      (salt "mnemonic" + passphrase). Wipes internal intermediate secrets and
+      never prints secret values in errors. Caller owns returned mnemonic/entropy
+      and must wipe Seed with mem.zero_explicit.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:text/unicode_norm"]
-    guide: "crypto"
+    guide: "crypto-hd"
     highlights:
       - "Generates 12, 15, 18, 21, or 24-word English mnemonics from core:crypto randomness."
       - "NFKD normalization, exact single-space validation, entropy round-trips, and embedded official 2048-word list."
@@ -160,18 +878,55 @@ packages:
       - name: "generate"
         sig: "generate :: proc(count: Word_Count, allocator := context.allocator) -> (string, Error)"
         brief: "Generates a mnemonic with the requested word count."
+        details: >-
+          Word_Count W12/W15/W18/W21/W24 selects 128/160/192/224/256-bit entropy
+          from core:crypto.rand_bytes, appends SHA-256 checksum bits and maps
+          11-bit indices to English words. Caller owns and should wipe/delete the
+          returned string; Random_Failed on runtimes without crypto rand bytes.
+        example: |
+          mnemonic, err := bip39.generate(.W12, context.allocator)
+          if err == .None { defer delete(mnemonic) }
       - name: "validate"
         sig: "validate :: proc(mnemonic: string) -> Error"
         brief: "Validates word count, list membership, spacing, and checksum."
+        details: >-
+          Normalizes NFKD (ASCII fast path), checks exact single-space
+          separators, word count, English wordlist membership and SHA-256
+          checksum. Returns Error values including Invalid_UTF8, Unknown_Word,
+          Invalid_Checksum and Invalid_Whitespace.
+        example: |
+          if err := bip39.validate(mnemonic); err != .None { return }
       - name: "to_seed"
         sig: "to_seed :: proc(mnemonic, passphrase: string, allocator := context.allocator) -> (Seed, Error)"
         brief: "Derives the 64-byte BIP-39 seed with PBKDF2-HMAC-SHA512."
+        details: >-
+          NFKD-normalizes mnemonic and passphrase, validates the mnemonic then
+          runs 2048 PBKDF2-HMAC-SHA512 rounds with salt "mnemonic"+passphrase.
+          Seed is [64]u8 returned by value; caller wipes with mem.zero_explicit.
+          Allocation is only used for non-ASCII normalization copies.
+        example: |
+          seed, err := bip39.to_seed(mnemonic, "TREZOR")
+          if err == .None { defer mem.zero_explicit(&seed, size_of(seed)) }
       - name: "entropy_to_mnemonic"
         sig: "entropy_to_mnemonic :: proc(entropy: []u8, allocator := context.allocator) -> (string, Error)"
         brief: "Encodes entropy bytes as a BIP-39 mnemonic."
+        details: >-
+          Requires 16/20/24/28/32 entropy bytes; any other length returns
+          Invalid_Entropy_Length. Appends checksum bits and allocates the
+          single-space-separated English mnemonic (caller owns).
+        example: |
+          phrase, err := bip39.entropy_to_mnemonic(entropy)
+          if err == .None { defer delete(phrase) }
       - name: "mnemonic_to_entropy"
         sig: "mnemonic_to_entropy :: proc(mnemonic: string, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Decodes and validates a mnemonic back to entropy bytes."
+        details: >-
+          Normalizes, validates and decodes indices to 16/20/24/28/32 bytes
+          allocated with allocator; caller wipes/deletes. Fails with
+          Invalid_Checksum/Unknown_Word/etc. on malformed mnemonics.
+        example: |
+          entropy, err := bip39.mnemonic_to_entropy(phrase)
+          if err == .None { defer delete(entropy) }
     example: |
       import "core:mem"
       import "onaz:crypto/bip39"
@@ -179,18 +934,28 @@ packages:
       mnemonic, err := bip39.generate(.W12, context.allocator)
       if err != nil { return }
       seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
-      if seed_err == nil {
+      if seed_err == .None {
           defer mem.zero_explicit(&seed, size_of(seed))
       }
   - import: "onaz:crypto/bip32"
     name: "bip32"
     path: "lib/crypto/bip32"
     brief: "BIP-32 hierarchical deterministic keys with BIP-44 paths and Base58Check xprv/xpub serialization."
+    details: >-
+      BIP-32 hierarchical deterministic keys over onaz:crypto/secp256k1 and
+      core:crypto/hmac SHA-512. Master key from seed uses HMAC key "Bitcoin
+      seed"; child derivation supports hardened and non-hardened CKD;
+      path parsing/derivation handles m/44'/60'/0'/0/0 with ', h and H hardened
+      markers; serialization emits 78-byte payloads and Base58Check xprv/xpub via
+      onaz:encoding/base58; fingerprints use HASH160 via onaz:crypto/ripemd160.
+      Extended_Key is passed by value, so keep live copies few and wipe each with
+      key_wipe; intermediate secrets are zeroed on all exit paths. All fallible
+      or allocating procs are @(require_results).
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:crypto/ripemd160", "onaz:crypto/secp256k1", "onaz:encoding/base58"]
-    guide: "crypto"
+    guide: "crypto-hd"
     highlights:
       - "Master keys from seeds, CKD child derivation, and BIP-44 path parsing including hardened and non-hardened steps."
       - "EVM account key helper, public key neutering, fingerprints, and 78-byte extended key serialization."
@@ -199,24 +964,79 @@ packages:
       - name: "master_from_seed"
         sig: "master_from_seed :: proc(ctx: ^secp.Context, seed: []u8) -> (Extended_Key, Error)"
         brief: "Derives the BIP-32 master extended key from a seed."
+        details: >-
+          Seed must be 16..64 bytes else Invalid_Seed_Length. HMAC-SHA512 with
+          key "Bitcoin seed" produces key and chain code; invalid scalar/point
+          returns Invalid_Key. Wipes HMAC output; returned key should be wiped
+          with key_wipe after use.
+        example: |
+          master, err := bip32.master_from_seed(&ctx, seed)
+          if err == .None { defer bip32.key_wipe(&master) }
       - name: "derive_child"
         sig: "derive_child :: proc(ctx: ^secp.Context, key: Extended_Key, index: u32) -> (Extended_Key, Error)"
         brief: "Performs one CKD step on an extended key."
+        details: >-
+          Hardened indexes derive from the private key; non-hardened derive from
+          the compressed public key and fail Hardened_From_Public when the parent
+          is public. Depth 255 returns Depth_Overflow; invalid child scalar/point
+          returns Invalid_Key; intermediate secrets are wiped.
+        example: |
+          child, err := bip32.derive_child(&ctx, master, 0x8000002c)
+          if err == .None { defer bip32.key_wipe(&child) }
       - name: "derive_path"
         sig: "derive_path :: proc(ctx: ^secp.Context, key: Extended_Key, path: string) -> (Extended_Key, Error)"
         brief: "Derives a key along a path such as m/44'/60'/0'/0/0."
+        details: >-
+          Parses m/... segments with ' / h / H hardened suffixes, checking
+          overflow and hardened-from-public rules, and applies derive_child
+          sequentially. parse_path can be used separately for index arrays; each
+          intermediate key is wiped as it is replaced.
+        example: |
+          account, err := bip32.derive_path(&ctx, master, "m/44'/60'/0'/0/0")
+          if err == .None { defer bip32.key_wipe(&account) }
       - name: "evm_account_key"
         sig: "evm_account_key :: proc(ctx: ^secp.Context, seed: []u8, index: u32) -> ([32]u8, Error)"
         brief: "Derives the Ethereum account secret key at a standard BIP-44 index."
+        details: >-
+          Computes the secret at m/44'/60'/0'/0/index for the given seed. The
+          caller owns the returned [32]u8 and should wipe it with
+          mem.zero_explicit; intermediate keys are wiped.
+        example: |
+          secret, err := bip32.evm_account_key(&ctx, seed, 0)
+          if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
       - name: "to_string"
         sig: "to_string :: proc(key: Extended_Key, allocator := context.allocator) -> string"
         brief: "Serializes an extended key to an xprv or xpub Base58Check string."
+        details: >-
+          Mainnet version bytes (VERSION_PRIVATE/VERSION_PUBLIC) plus 78-byte
+          payload are Base58Check encoded; returns "" on allocation failure.
+          Caller deletes returned string with allocator. Use to_string_buf for
+          non-allocating formatting and from_string to parse.
+        example: |
+          xpub := bip32.to_string(account)
+          if len(xpub) > 0 { defer delete(xpub) }
       - name: "serialize"
         sig: "serialize :: proc(key: Extended_Key) -> [78]u8"
         brief: "Serializes an extended key to its 78-byte payload."
+        details: >-
+          Emits version, depth, parent fingerprint, child number (hardened bit
+          included), chain code and key data in BIP-32 layout; fixed [78]u8
+          result. Pair with deserialize(ctx, data) to validate/parse.
+        example: |
+          payload := bip32.serialize(account)
+          parsed, err := bip32.deserialize(&ctx, payload)
+          _ = parsed; _ = err
       - name: "deserialize"
         sig: "deserialize :: proc(ctx: ^secp.Context, data: [78]u8) -> (Extended_Key, Error)"
         brief: "Parses a 78-byte extended key payload."
+        details: >-
+          Rejects invalid version/key combinations, zero-depth
+          inconsistencies, zero/n private keys, invalid public points and
+          bad checksums as Invalid_Serialization/Invalid_Key. Does not allocate
+          and validates curve data via ctx.
+        example: |
+          key, err := bip32.deserialize(&ctx, raw78)
+          _ = key; _ = err
     example: |
       import secp "onaz:crypto/secp256k1"
       import bip32 "onaz:crypto/bip32"
@@ -231,11 +1051,22 @@ packages:
     name: "slip10"
     path: "lib/crypto/slip10"
     brief: "SLIP-0010 Ed25519 hierarchical deterministic key derivation for Solana and Sui accounts."
+    details: >-
+      SLIP-0010 Ed25519 hierarchical deterministic keys over HMAC-SHA-512 from
+      core:crypto/hmac and core:crypto/ed25519. Takes the same 16..64-byte seed
+      as bip39 and mirrors bip32 API naming, but Ed25519 derivation is
+      hardened-only (non-hardened index returns Not_Hardened). Public keys are
+      32-byte Ed25519 keys; public_key_slip10 prefixes 0x00 for the 33-byte form;
+      fingerprints are HASH160 via onaz:crypto/ripemd160. Solana account helper
+      returns the secret and public key at m/44'/501'/account'/0'; sui_account
+      at m/44'/784'/account'/0'/0'. Caller owns and wipes returned secrets.
+      Intermediate secrets are zeroed on all paths and fallible procs are
+      @(require_results).
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:crypto/ripemd160"]
-    guide: "crypto"
+    guide: "crypto-hd"
     highlights:
       - "HMAC-SHA-512 Ed25519 master keys, hardened child derivation, and path parsing matching BIP-32 rules."
       - "Solana and Sui account helpers, 32-byte and 33-byte SLIP-0010 public keys, and fingerprints."
@@ -244,35 +1075,81 @@ packages:
       - name: "master_from_seed"
         sig: "master_from_seed :: proc(seed: []u8) -> (Key, Error)"
         brief: "Derives the SLIP-0010 Ed25519 master key from a seed."
+        details: >-
+          Seed length must be 16..64 bytes; HMAC-SHA512 with key "ed25519 seed"
+          produces key and chain code. HMAC output is wiped and the returned Key
+          should be wiped with key_wipe.
+        example: |
+          master, err := slip10.master_from_seed(seed)
+          if err == .None { defer slip10.key_wipe(&master) }
       - name: "derive_child"
         sig: "derive_child :: proc(key: Key, index: u32) -> (Key, Error)"
         brief: "Performs one hardened CKD step."
+        details: >-
+          Ed25519 derivation accepts hardened indexes only; non-hardened returns
+          Not_Hardened, depth 255 returns Depth_Overflow, and invalid derived
+          material returns Invalid_Index/Crypto_Failed. Wipes intermediate
+          secrets.
+        example: |
+          child, err := slip10.derive_child(master, 0x8000002c)
+          _ = child; _ = err
       - name: "derive_path"
         sig: "derive_path :: proc(seed: []u8, path: string) -> (Key, Error)"
         brief: "Derives a key from seed along a hardened path."
+        details: >-
+          Parses and applies all path components as hardened (accepts ', h, H
+          suffixes; rejects non-hardened and malformed segments). Returns the
+          derived Key; caller wipes.
+        example: |
+          account, err := slip10.derive_path(seed, "m/44'/501'/0'/0'")
+          if err == .None { defer slip10.key_wipe(&account) }
       - name: "solana_account"
         sig: "solana_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
         brief: "Derives the Solana account secret and public key."
+        details: >-
+          Derives m/44'/501'/account'/0' and returns (secret, raw pubkey). Caller
+          must wipe secret with mem.zero_explicit; intermediate keys are wiped.
+        example: |
+          secret, pub, err := slip10.solana_account(seed, 0)
+          if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+          _ = pub
       - name: "sui_account"
         sig: "sui_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
         brief: "Derives the Sui account secret and public key."
+        details: >-
+          Derives m/44'/784'/account'/0'/0' and returns (secret, raw pubkey).
+          Caller wipes secret; intermediate keys and HMAC outputs are wiped.
+        example: |
+          secret, pub, err := slip10.sui_account(seed, 0)
+          if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+          _ = pub
     example: |
+      import "core:mem"
       import slip10 "onaz:crypto/slip10"
       
       master, err := slip10.master_from_seed(seed)
       account, aerr := slip10.derive_path(seed, "m/44'/501'/0'/0'")
       secret, pub, serr := slip10.solana_account(seed, 0)
-      _ = master; _ = account; _ = secret; _ = pub
-      _ = err; _ = aerr; _ = serr
+      if serr == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      _ = master; _ = account; _ = pub; _ = err; _ = aerr
   - import: "onaz:crypto/ripemd160"
     name: "ripemd160"
     path: "lib/crypto/ripemd160"
     brief: "Pure-Odin RIPEMD-160 and HASH160 hash implementation with streaming context."
+    details: >-
+      Pure-Odin RIPEMD-160 implemented from the designers' published pseudocode
+      because Odin's core:crypto has no RIPEMD-160, plus HASH160
+      (RIPEMD-160(SHA-256(data))), shared by bip32 and slip10. One-shot hash and
+      hash160 coexist with an incremental Context shaped like core:crypto/hash
+      contexts (init, update, final); chunks may split anywhere including
+      mid-block. Digest is [20]u8 with DIGEST_SIZE 20 and BLOCK_SIZE 64. No C
+      bindings; all procs are infallible and @(require_results) where returning
+      a value.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "crypto"
+    guide: "crypto-hd"
     highlights:
       - "One-shot hash and hash160 plus incremental init/update/final context."
       - "Implemented from the published pseudocode with no C bindings."
@@ -281,18 +1158,46 @@ packages:
       - name: "hash"
         sig: "hash :: proc(data: []u8) -> Digest"
         brief: "Computes one-shot RIPEMD-160."
+        details: >-
+          Returns the 20-byte Digest for data. Infallible and allocation-free.
+        example: |
+          digest := ripemd160.hash(data)
       - name: "hash160"
         sig: "hash160 :: proc(data: []u8) -> Digest"
         brief: "Computes RIPEMD-160(SHA-256(data))."
+        details: >-
+          SHA-256 hashes data first with core:crypto/sha2 then the 32-byte
+          result is RIPEMD-160 hashed; used for Bitcoin/EVM fingerprints in
+          bip32 and slip10.
+        example: |
+          fp := ripemd160.hash160(pubkey)
       - name: "init"
         sig: "init :: proc(ctx: ^Context)"
         brief: "Initializes an incremental RIPEMD-160 context."
+        details: >-
+          Sets the initial state, clears buffered bytes and resets counters.
+          Zero Context is not valid until init; re-init starts a new message.
+        example: |
+          ctx: ripemd160.Context
+          ripemd160.init(&ctx)
       - name: "update"
         sig: "update :: proc(ctx: ^Context, data: []u8)"
         brief: "Feeds bytes into an incremental context."
+        details: >-
+          Processes full 64-byte blocks and buffers the remainder; chunks may
+          split a message anywhere, including mid-block.
+        example: |
+          ripemd160.update(&ctx, chunk1)
+          ripemd160.update(&ctx, chunk2)
       - name: "final"
         sig: "final :: proc(ctx: ^Context, out: ^Digest)"
         brief: "Writes the final digest."
+        details: >-
+          Applies padding and length encoding, writes [20]u8 into out and marks
+          the context finalized; call init before hashing another message.
+        example: |
+          out: ripemd160.Digest
+          ripemd160.final(&ctx, &out)
     example: |
       import ripemd160 "onaz:crypto/ripemd160"
       
@@ -303,11 +1208,20 @@ packages:
     name: "blowfish"
     path: "lib/crypto/blowfish"
     brief: "Pure-Odin Blowfish and Eksblowfish cipher for bcrypt_pbkdf."
+    details: >-
+      Pure-Odin Blowfish (Schneier) and Eksblowfish (Provos-Mazieres) with no
+      OS dependencies and no C bindings. It exists because core:crypto has no
+      Blowfish and bcrypt_pbkdf needs Eksblowfish for OpenSSH derivation.
+      Zero-init Cipher is valid; init/init_salted load the pi tables and run
+      the schedules, reset wipes sensitive state with crypto.zero_explicit.
+      Blocks are big-endian 8-byte buffers and encrypt_block/decrypt_block
+      support dst == src. init key sizes are 1..72 bytes; init_salted accepts
+      any non-empty salt (bcrypt_pbkdf supplies 64-byte SHA-512 digests).
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
-    guide: "crypto"
+    guide: "crypto-vault"
     highlights:
       - "Standard Blowfish key schedule and 8-byte block encrypt/decrypt."
       - "Salted Eksblowfish expansion used by OpenSSH bcrypt_pbkdf."
@@ -316,18 +1230,50 @@ packages:
       - name: "init"
         sig: "init :: proc(c: ^Cipher, key: []u8) -> Error"
         brief: "Loads the pi tables and expands the supplied key."
+        details: >-
+          Validates key length 1..72 (Invalid_Key_Size outside range), loads
+          standard pi tables and runs the Blowfish key schedule. Pair with reset
+          on teardown to wipe sensitive state.
+        example: |
+          cipher: blowfish.Cipher
+          defer blowfish.reset(&cipher)
+          err := blowfish.init(&cipher, key)
+          _ = err
       - name: "init_salted"
         sig: "init_salted :: proc(c: ^Cipher, key, salt: []u8) -> Error"
         brief: "Initializes with key and salt for Eksblowfish."
+        details: >-
+          Rejects empty salt (Invalid_Salt_Size) and invalid key length, loads
+          pi tables and runs the first salted Eksblowfish expansion. Used by
+          bcrypt_pbkdf with 64-byte SHA-512 digests as key/salt.
+        example: |
+          _ = blowfish.init_salted(&cipher, key, salt)
       - name: "expand_key"
         sig: "expand_key :: proc(c: ^Cipher, key, salt: []u8)"
         brief: "Runs one Eksblowfish expansion step."
+        details: >-
+          Performs one Eksblowfish expand step with key and salt; empty salt
+          acts as an unsalted expansion. Caller manages the schedule after
+          init_salted.
+        example: |
+          blowfish.expand_key(&cipher, key, salt)
       - name: "encrypt_block"
         sig: "encrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
         brief: "Encrypts one big-endian 8-byte block."
+        details: >-
+          Processes exactly one 8-byte block from src into dst; supports
+          dst == src in-place. Caller supplies buffers of at least 8 bytes.
+        example: |
+          block: [8]u8
+          blowfish.encrypt_block(&cipher, block[:], block[:])
       - name: "decrypt_block"
         sig: "decrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
         brief: "Decrypts one big-endian 8-byte block."
+        details: >-
+          Inverse of encrypt_block for one 8-byte block; supports dst == src.
+          Use reset when finished to wipe P/S tables with crypto.zero_explicit.
+        example: |
+          blowfish.decrypt_block(&cipher, block[:], block[:])
     example: |
       import "onaz:crypto/blowfish"
       
@@ -335,15 +1281,25 @@ packages:
       key := []u8{'s', 'e', 'c', 'r', 'e', 't'}
       err := blowfish.init(&cipher, key)
       _ = err
+      defer blowfish.reset(&cipher)
   - import: "onaz:crypto/bcrypt_pbkdf"
     name: "bcrypt_pbkdf"
     path: "lib/crypto/bcrypt_pbkdf"
     brief: "Pure-Odin OpenSSH bcrypt_pbkdf key derivation built on Blowfish."
+    details: >-
+      Pure-Odin OpenSSH bcrypt_pbkdf built on onaz:crypto/blowfish and
+      core:crypto/sha2. Implements the striped output layout and XOR
+      accumulation across rounds used by OpenSSH private keys with zero
+      allocation in the low tier derive_into and an allocating derive helper.
+      Input validation matches OpenSSH: non-empty passphrase and salt, rounds
+      >= 1, output length 1..MAX_KEY_LEN (1024). Temporary SHA-512 digests,
+      accumulators and Eksblowfish state are wiped with crypto.zero_explicit
+      before return.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:crypto/blowfish"]
-    guide: "crypto"
+    guide: "crypto-vault"
     highlights:
       - "OpenSSH striped output layout and XOR accumulation across rounds."
       - "Zero-allocation derive_into path plus allocating derive helper."
@@ -352,9 +1308,25 @@ packages:
       - name: "derive_into"
         sig: "derive_into :: proc(out, passphrase, salt: []u8, rounds: u32) -> Error"
         brief: "Derives a key into caller storage without allocation."
+        details: >-
+          Validates non-empty passphrase/salt, rounds >= 1 and output length
+          1..MAX_KEY_LEN (1024); runs striped bcrypt_pbkdf into out and wipes
+          temporary digests and cipher state. Returns Error values None,
+          Empty_Passphrase, Empty_Salt, Invalid_Rounds or Invalid_Output_Length.
+        example: |
+          key: [32]u8
+          err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, rounds)
+          _ = err
       - name: "derive"
         sig: "derive :: proc(passphrase, salt: []u8, rounds: u32, key_len: int, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Allocates and returns a derived key."
+        details: >-
+          Allocates key_len bytes with allocator and calls derive_into; caller
+          frees with delete(key, allocator). Same validation and wiping as
+          derive_into.
+        example: |
+          key, err := bcrypt_pbkdf.derive(passphrase, salt, rounds, 48)
+          if err == .None { defer delete(key) }
     example: |
       import "onaz:crypto/bcrypt_pbkdf"
       
@@ -365,11 +1337,25 @@ packages:
     name: "vault"
     path: "lib/crypto/vault"
     brief: "Encrypted key storage with Web3 Keystore v3 JSON and Argon2id + XChaCha20-Poly1305 binary vaults."
+    details: >-
+      Encrypted key storage with Web3 Secret Storage v3 JSON and an Onaz binary
+      vault using Argon2id and XChaCha20-Poly1305. Passwords and input secrets
+      are borrowed; callers must erase password, secret and returned plaintext
+      buffers with mem.zero_explicit. Returned allocated strings/bytes belong to
+      the caller; the package clears temporary derived keys, scrypt working
+      memory and cipher contexts. KEYSTORE_DEFAULT uses scrypt N=262144,r=8,p=1;
+      KEYSTORE_LIGHT is for tests/examples only. seal/open use explicit Argon2id
+      Params; header v1 (ONZV, version, three u32 params, salt, AEAD id 1,
+      nonce) is authenticated as AAD. Native-only save_file/load_file write a
+      private temp file, fsync and atomic rename (Linux/macOS also sync the
+      directory; directory-sync failure after rename returns Io_Error).
+      Low-level API: keystore_parse, keystore_mac, scrypt, pbkdf2_sha256,
+      header_encode, header_parse and derive_key.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:chain/evm/types", "onaz:crypto/secp256k1"]
-    guide: "crypto"
+    guide: "crypto-vault"
     highlights:
       - "Web3 Secret Storage v3 keystore encrypt/decrypt with scrypt or PBKDF2 and authenticated MAC verification."
       - "Binary ONZV vault seal/open with Argon2id and XChaCha20-Poly1305, explicit cost parameters, and header AAD."
@@ -378,21 +1364,74 @@ packages:
       - name: "keystore_encrypt"
         sig: "keystore_encrypt :: proc(secret: [32]u8, password: string, opts := KEYSTORE_DEFAULT, allocator := context.allocator) -> (string, Error)"
         brief: "Encrypts a secret into a Web3 v3 JSON keystore."
+        details: >-
+          Derives the Ethereum address through secp256k1, generates salt/IV/UUID,
+          derives scrypt key, encrypts secret with AES-CTR and emits JSON with
+          the v3 MAC. KEYSTORE_DEFAULT is production scrypt; KEYSTORE_LIGHT is
+          test-only. Returned JSON string is caller-owned; wipe the input secret
+          yourself.
+        example: |
+          encoded, err := vault.keystore_encrypt(secret, password)
+          if err == .None { defer delete(encoded) }
       - name: "keystore_decrypt"
         sig: "keystore_decrypt :: proc(input, password: string, allocator := context.allocator) -> (result: [32]u8, err: Error)"
         brief: "Authenticates and decrypts a Web3 v3 JSON keystore."
+        details: >-
+          Parses JSON, derives scrypt/PBKDF2 key, recomputes v3 MAC over
+          derived_key[16:32] || ciphertext and compares in constant time; wrong
+          password or altered ciphertext returns Invalid_Mac. The optional
+          address field is unauthenticated metadata ignored during decryption.
+          Caller wipes returned secret.
+        example: |
+          secret, err := vault.keystore_decrypt(encoded, password)
+          if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
       - name: "seal"
         sig: "seal :: proc(secret: []u8, password: string, params: Params, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Seals a secret into the binary Argon2id vault format."
+        details: >-
+          Validates Argon2id Params (memory_kib, passes, parallelism within
+          MAX_* limits), generates fresh 16-byte salt and 24-byte nonce,
+          derives a 32-byte key and XChaCha20-Poly1305 seals secret with the
+          encoded 58-byte header as AAD. Returns caller-owned blob; wipe
+          plaintext and delete blob with allocator.
+        example: |
+          blob, err := vault.seal(secret, password, vault.Params{memory_kib = 65536, passes = 3, parallelism = 1})
+          if err == .None { defer delete(blob) }
       - name: "open"
         sig: "open :: proc(blob: []u8, password: string, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Authenticates and opens a binary vault blob."
+        details: >-
+          Parses and validates the ONZV header, derives the Argon2id key from
+          password and header params, and XChaCha20-Poly1305 opens with header
+          AAD. Authentication failure returns Invalid_Mac and wipes/zeroes any
+          plaintext allocation; caller owns and must wipe/delete plaintext.
+        example: |
+          plain, err := vault.open(blob, password)
+          if err == .None {
+            defer mem.zero_explicit(raw_data(plain), len(plain))
+            defer delete(plain)
+          }
       - name: "save_file"
         sig: "save_file :: proc(path: string, blob: []u8) -> Error"
         brief: "Atomically writes a private vault file with sync and rename."
+        details: >-
+          Native-only (#+build !js): creates a private temporary file in the
+          destination directory, writes/flushes/fsyncs it and renames over path
+          (Linux/macOS also fsync directory; Windows uses MoveFileExW
+          replacement). A directory-sync failure after rename returns Io_Error
+          even though replacement may have happened.
+        example: |
+          if err := vault.save_file("keys.onzv", blob); err != .None { return }
       - name: "load_file"
         sig: "load_file :: proc(path: string, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Reads a vault blob from disk."
+        details: >-
+          Native-only (#+build !js): reads the file into caller-owned bytes with
+          allocator, bounding size by MAX_BLOB_FILE_BYTES and mapping I/O
+          failures to Error. Caller deletes buffer and wipes if plaintext.
+        example: |
+          blob, err := vault.load_file("keys.onzv")
+          if err == .None { defer delete(blob) }
     example: |
       import "onaz:crypto/vault"
       

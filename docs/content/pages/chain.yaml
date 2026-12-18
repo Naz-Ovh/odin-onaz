@@ -1,0 +1,69 @@
+key: chain
+slug: chain
+title: "Blockchain"
+brief: "EVM types, transactions, ABI, EIP-712, ENS, SIWE, RPC, signers and clients; Solana, Sui and Hedera packages; and a multi-chain encrypted wallet."
+aliases:
+  - evm
+  - solana
+  - sui
+  - hedera
+  - wallet
+see:
+  - chain-evm
+  - chain-solana
+  - chain-sui
+  - chain-hedera
+  - chain-wallet
+  - crypto
+  - crypto-hd
+  - crypto-vault
+  - contract
+  - benchmarks
+blocks:
+  - h2: "Blockchain packages"
+  - p: >-
+      Onaz organizes blockchain support per chain family under onaz:chain/*.
+      The EVM stack is the largest: stack-allocated primitives, transaction
+      envelopes, ABI codec, EIP-191/EIP-712, ENS, SIWE, RPC, signers and a
+      high-level client. Solana, Sui and Hedera each split into a pure-Odin
+      core and a network RPC/mirror package. onaz:chain/wallet composes all of
+      them behind one locked/unlocked wallet state and crash-safe OWAL file.
+  - cards:
+      - key: chain-evm
+        title: "EVM Stack"
+        description: "types, tx, abi, eip712, ens, siwe, rpc, signer and client: transactions, calldata, typed data, resolution, signing and EIP-1193."
+      - key: chain-solana
+        title: "Solana"
+        description: "chain/solana/core keys, PDAs, messages and transactions plus chain/solana/rpc balances, sends, confirmation and subscriptions."
+      - key: chain-sui
+        title: "Sui"
+        description: "chain/sui/core Ed25519 keys, intent signing and BCS TransactionData plus chain/sui/rpc balances, objects, pay_sui_and_execute and waits."
+      - key: chain-hedera
+        title: "Hedera"
+        description: "chain/hedera/core HIP-15 account IDs, Ed25519/ECDSA keys and CryptoTransfer protobuf plus chain/hedera/mirror REST client."
+      - key: chain-wallet
+        title: "Multi-Chain Wallet"
+        description: "One wallet for EVM, Solana, Sui and Hedera with BIP-39/SLIP-0010 derivation, signing dispatch and encrypted OWAL files."
+  - h2: "Dependency map"
+  - table:
+      headers:
+        - "Layer"
+        - "Packages"
+      rows:
+        - - "Shared encoding and crypto"
+          - "onaz:encoding/rlp, onaz:encoding/base58, onaz:encoding/bcs, onaz:encoding/protobuf; onaz:crypto/secp256k1, bip39, bip32, slip10, vault, ripemd160."
+        - - "Pure chain core"
+          - "evm/types, evm/tx, evm/abi, evm/eip712, evm/ens, evm/signer, solana/core, sui/core, hedera/core, wallet."
+        - - "Network clients"
+          - "evm/rpc, evm/client, evm/siwe, solana/rpc, sui/rpc, hedera/mirror. None of these hold secrets except the wallet/signer boundary."
+        - - "Persistence"
+          - "native-only wallet_save/wallet_load and evm signer keystore in-memory helpers; file APIs excluded on js/wasm."
+  - callout:
+      kind: info
+      title: "Start with the chain page that matches the job"
+      body: >-
+        Use chain-evm for EVM calldata/transactions/signing, chain-solana,
+        chain-sui or chain-hedera for those chains, and chain-wallet for
+        multi-chain account management and encrypted storage. The full package
+        API catalog is below.
+  - package_group: chain

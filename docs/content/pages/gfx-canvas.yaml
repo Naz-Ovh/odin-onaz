@@ -1,0 +1,165 @@
+key: gfx-canvas
+slug: gfx/canvas
+title: "2D Canvas & Damage"
+brief: "Premultiplied-ARGB software canvas: pixels, shapes, paths, strokes, gradients, blend modes, clipping, transforms, tiles and bounded damage rects."
+see:
+  - gfx
+  - gfx-image
+  - gfx-text
+  - ui
+  - ui-frame
+  - benchmarks
+blocks:
+  - h2: "Canvas and pixel storage"
+  - p: >-
+      onaz:gfx/canvas is an OS-agnostic software rasterizer. The caller owns the
+      packed pixel buffer; canvas_make wraps it with width, height and stride
+      (in pixels) and starts with a full-canvas clip. The canvas never allocates
+      pixel storage. The zero Canvas is not usable until canvas_make succeeds.
+  - p: >-
+      Colors are premultiplied ARGB u32 values: Alpha<<24 | Red<<16 | Green<<8 |
+      Blue, with each color channel already multiplied by alpha. rgba(r, g, b,
+      a) builds that value. Every draw intersects the rect clip, optional
+      coverage mask and canvas bounds, so painting cannot write outside the
+      buffer.
+  - code:
+      lang: odin
+      title: "Wrap a caller buffer and paint"
+      code: |
+        import "onaz:gfx/canvas"
+
+        pixels: [320 * 200]u32
+        c := canvas.canvas_make(pixels[:], 320, 200, 320)
+        canvas.clear(&c, canvas.rgba(16, 20, 24, 255))
+        canvas.set_clip(&c, {8, 8, 304, 184})
+        canvas.fill_rounded_rect(&c, {16, 16, 160, 48}, 6, canvas.rgba(47, 129, 247, 255))
+        canvas.stroke_line(&c, 16, 80, 280, 80, 1.5, canvas.rgba(255, 255, 255, 128))
+        canvas.reset_clip(&c)
+  - h2: "Shapes, corners and strokes"
+  - table:
+      headers:
+        - "Area"
+        - "Key procs"
+      rows:
+        - - "Rects and corners"
+          - "fill_rect, fill_rounded_rect, fill_rounded_rect_corners with Corner_Radii{tl, tr, br, bl} and corners_all/left/right/top/bottom constructors; oversized radii scale down per CSS rules."
+        - - "Basic shapes"
+          - "stroke_line, stroke_polyline, stroke_circle, fill_circle, fill_triangle, stroke_rounded_rect and stroke_rounded_rect_corners; antialiased SDF coverage on candidate bands."
+        - - "Rect helpers"
+          - "clear, set_clip, reset_clip, intersect; Rect is half-open [x,x+w) by [y,y+h) and non-positive w/h is empty."
+        - - "Blitting"
+          - "blend_mask, blend_bitmap, fit_size, scale_image, scale_bitmap, blit_scaled and blit_scaled_rounded with Sample_Mode Bilinear or Nearest."
+  - code:
+      lang: odin
+      title: "Rounded clipped image blit"
+      code: |
+        canvas.blit_scaled_rounded(
+          &c, {x, y, thumb.width, thumb.height}, canvas.corners_all(6),
+          thumb.pixels, thumb.width, thumb.height, thumb.width,
+          {0, 0, thumb.width, thumb.height}, .Nearest,
+        )
+  - h2: "Paths, paints and transforms"
+  - p: >-
+      Path_Builder accumulates Move_To, Line_To, Quad_To, Cubic_To and Close
+      segments in user space; path_rect, path_arc_to and path_circle add
+      convenient contours. Fill_Rule selects Nonzero or Even_Odd. Fills use
+      spare scanline cells from canvas_set_raster_scratch or a fixed 1024-cell
+      stack buffer, so normal fills allocate nothing.
+  - bullets:
+      - "Fills: fill_path, fill_path_rule, fill_path_builder, fill_path_paint, fill_path_rule_paint and fill_path_builder_paint."
+      - "Strokes: Stroke_Style{width, join, cap, miter_limit, dash, dash_offset}, stroke_style_make, stroke_path_paint and stroke_path_builder_paint; joins are Miter/Round/Bevel and caps Butt/Square/Round."
+      - "Paints: Paint with Paint_Kind Solid/Linear/Radial via paint_solid, paint_linear, paint_radial and paint_radial_focal; Gradient_Stop lists are borrowed and Spread_Mode is Pad/Repeat/Reflect."
+      - "Transforms: Affine{a,b,c,d,e,f}, transform_translate/scale/rotate/skew/multiply/invert/apply and canvas_push_transform/canvas_pop_transform (depth 32). clear, clips and blits are device-space; paths and transforms are user-space."
+  - code:
+      lang: odin
+      title: "Gradient-filled path builder"
+      code: |
+        b: canvas.Path_Builder
+        if !canvas.path_builder_init(&b) { return }
+        defer canvas.path_builder_free(&b)
+        _ = canvas.path_circle(&b, {80, 60}, 36)
+        stops := []canvas.Gradient_Stop{
+          {offset = 0, color = canvas.rgba(255, 255, 255, 255)},
+          {offset = 1, color = canvas.rgba(47, 129, 247, 255)},
+        }
+        paint := canvas.paint_linear(44, 24, 116, 96, stops, .Pad)
+        canvas.fill_path_builder_paint(&c, &b, paint, .Nonzero)
+  - h2: "Blend modes, global alpha, layers and mask clipping"
+  - bullets:
+      - "Blend_Mode: Source_Over, Source, Clear, Multiply, Screen, Overlay, Darken, Lighten, Plus, Difference, Destination_In, Destination_Out; set with canvas_set_blend_mode."
+      - "canvas_set_global_alpha multiplies source coverage (255 default) and canvas_reset_global_alpha restores it."
+      - "canvas_save_layer(c, layer_pixels, alpha) redirects drawing into caller-owned pixels; canvas_restore_layer composites the layer back with saved blend state (depth 8)."
+      - "Clip stack depth is 32: canvas_push_clip_rect intersects the rect clip; canvas_push_clip_mask pushes a caller-filled canvas-sized coverage mask; canvas_clip_path and canvas_clip_path_builder rasterize a path mask; canvas_pop_clip restores."
+      - "canvas_set_clip_mask installs a base mask at setup and canvas_clip_reset clears mask, stack and rect; pushed mask buffers are written in place and must stay valid until popped."
+  - h2: "Damage tracking"
+  - p: >-
+      Damage is a caller-owned bounded accumulator for partial redraw. Stored
+      rects are clipped inside the surface, pairwise pixel-disjoint, merged on
+      overlap or exact touching unions, and collapse conservatively to one
+      full-surface rect when capacity is exceeded. Errors are Damage_Error{
+      None, Bad_Input, Not_Initialized }; re-init while live is Bad_Input.
+  - table:
+      headers:
+        - "Proc"
+        - "Meaning"
+      rows:
+        - - "damage_init(d, storage, width, height)"
+          - "Binds caller Rect storage and surface dimensions; errors on bad input."
+        - - "damage_add(d, r)"
+          - "Clips, merges and accumulates one changed rect; at capacity reports full surface without dropping damage."
+        - - "damage_rects(d)"
+          - "Live disjoint rects to repaint; valid until the next mutation."
+        - - "damage_reset(d)"
+          - "Clears the accumulator for the next frame."
+        - - "damage_is_empty(d), damage_full(d)"
+          - "State queries; full means repaint everything."
+        - - "canvas_set_damage(c, d)"
+          - "Attaches a Damage sink so path fills and strokes report painted bounds."
+  - code:
+      lang: odin
+      title: "Paint only damage rects"
+      code: |
+        dirty: [64]canvas.Rect
+        d: canvas.Damage
+        if err := canvas.damage_init(&d, dirty[:], 800, 600); err != .None { return }
+        defer canvas.damage_reset(&d)
+        canvas.damage_add(&d, {10, 10, 120, 32})
+        canvas.damage_add(&d, {60, 20, 120, 32})
+        for r in canvas.damage_rects(&d) {
+          canvas.set_clip(&c, r)
+          paint_scene(&c)
+        }
+        canvas.reset_clip(&c)
+  - h2: "Tiles for parallel rendering"
+  - p: >-
+      canvas_split_tiles(&c, tile_w, tile_h, storage) and
+      canvas_split_row_bands(&c, band_height, storage) partition one canvas
+      into disjoint Tile{canvas, rect} sub-canvases sharing the parent pixel
+      buffer. Each tile snapshots the parent clip, transform, blend mode and
+      global alpha and receives disjoint raster scratch and clip-mask storage
+      in Tile_Storage. The package does not spawn threads; the caller supplies
+      the parallelism, for example through onaz:task.parallel_for. Drawing
+      must not touch the parent while tiles are in use, and splitting refuses
+      while a layer is open.
+  - h2: "Canvas traps"
+  - do_dont:
+      - title: "Keep buffers in premultiplied ARGB"
+        lang: odin
+        do: |
+          color := canvas.rgba(200, 100, 50, 128) // premultiplied internally
+          canvas.fill_rect(&c, {0, 0, 10, 10}, color)
+        dont: |
+          raw := canvas.Color(0xFFC86432) // unrelated channel/alpha convention
+          canvas.fill_rect(&c, {0, 0, 10, 10}, raw)
+        note: "rgba premultiplies the channels; do not hand-pack unpremultiplied bytes into Color."
+      - title: "Configure tiles before splitting"
+        lang: odin
+        do: |
+          canvas.canvas_set_global_alpha(&c, 180)
+          n := canvas.canvas_split_tiles(&c, 128, 128, storage)
+          render_tiles(tiles[:n])
+        dont: |
+          n := canvas.canvas_split_tiles(&c, 128, 128, storage)
+          canvas.canvas_set_global_alpha(&c, 180) // parent changed mid-flight
+          render_tiles(tiles[:n])
+        note: "Tiles snapshot canvas state at split time and the parent must stay untouched while tiles are live."

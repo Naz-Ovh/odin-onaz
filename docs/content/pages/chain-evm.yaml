@@ -1,0 +1,285 @@
+key: chain-evm
+slug: chain/evm
+title: "EVM Stack"
+brief: "EVM primitives, transactions, ABI, EIP-712, ENS, SIWE, JSON-RPC, signers and the high-level client."
+see:
+  - chain
+  - chain-wallet
+  - crypto-hd
+  - crypto-vault
+  - crypto-auth
+  - contract
+  - benchmarks
+blocks:
+  - h2: "Layers of the EVM stack"
+  - p: >-
+      The EVM packages compose upward without private coupling: types and
+      encoding feed transactions and ABI; eip712 hashes structured data;
+      signer wraps local, HD and external keys; rpc moves JSON-RPC;
+      ens and siwe are protocol helpers; client ties the stack together and
+      adds token/Multicall3 and EIP-1193 wallet flows.
+  - table:
+      headers:
+        - "Package"
+        - "Role"
+      rows:
+        - - "onaz:chain/evm/types"
+          - "Stack-allocated U256/I256, Address (EIP-55), Hash, Bloom, Signature (EIP-155/EIP-2), Keccak-256 and unit parsing/formatting."
+        - - "onaz:chain/evm/tx"
+          - "Legacy/EIP-155, EIP-2930, EIP-1559 and EIP-7702 envelopes; EIP-2718 encode/decode; signing hashes, local signing and sender recovery."
+        - - "onaz:chain/evm/abi"
+          - "Solidity ABI type parser, encode/decode, encodePacked, selectors/topics, event logs, reverts and JSON ABI parsing."
+        - - "onaz:chain/evm/eip712"
+          - "EIP-191 personal_sign/validator hashes, EIP-712 encodeType/hashStruct/domainSeparator/signing hash and eth_signTypedData_v4 JSON."
+        - - "onaz:chain/evm/signer"
+          - "Tagged union for local, HD/mnemonic and external signers; message, typed-data, transaction and authorization signing."
+        - - "onaz:chain/evm/rpc"
+          - "JSON-RPC 2.0 client over HTTP, WebSocket, mock or custom transports with strict QUANTITY/DATA parsing and subscriptions."
+        - - "onaz:chain/evm/client"
+          - "High-level fill/sign/send/wait, contract calls with revert decoding, ERC-20/721/1155 and Multicall3 helpers, EIP-1193 router."
+        - - "onaz:chain/evm/ens"
+          - "ENSIP-15 normalization, namehash/labelhash, DNS wire encoding, resolver calldata and Universal Resolver lookups."
+        - - "onaz:chain/evm/siwe"
+          - "EIP-4361 Sign-In with Ethereum parse/format/sign/verify, EIP-1271 and ERC-6492 verification."
+  - h2: "Primitives and transactions"
+  - p: >-
+      evm/types is dependency-free except core: and WASM-safe. Every *_buf proc
+      writes into caller storage; allocating wrappers clone once with the given
+      allocator. U256 and I256 are fixed-size limb values with checked/wrapping
+      arithmetic, JSON-RPC QUANTITY hex rules, decimal formatting and
+      parse_units/format_units for Wei through Ether and arbitrary ERC-20
+      decimals. keccak256 uses original Keccak padding (0x01), not NIST SHA-3.
+      Addresses validate EIP-55 mixed-case checksums; Signature supports low-S
+      normalization and 65-byte/EIP-155 conversions.
+  - p: >-
+      evm/tx covers Legacy (pre-EIP-155 and EIP-155), EIP-2930 (0x01),
+      EIP-1559 (0x02) and EIP-7702 (0x04) envelopes. tx_encode_unsigned is the
+      exact signing preimage, tx_signing_hash is keccak256 of it,
+      signed_tx_encode emits raw EIP-2718 bytes, and signed_tx_decode dispatches
+      on the first byte with strict canonical RLP and field validation. tx_sign
+      borrows the source Tx slices; signed_tx_decode owns its slices and must
+      be destroyed with signed_tx_destroy. signed_tx_recover_sender enforces
+      EIP-2 low-S by default.
+  - code:
+      lang: odin
+      title: "Build, sign, recover and decode an EIP-1559 transaction"
+      code: |
+        import tx "onaz:chain/evm/tx"
+        import types "onaz:chain/evm/types"
+        import secp256k1 "onaz:crypto/secp256k1"
+
+        ctx, cerr := secp256k1.context_create()
+        if cerr != .None { return }
+        defer secp256k1.context_destroy(&ctx)
+
+        t := tx.Eip1559_Tx{
+          chain_id = 1,
+          nonce = 0,
+          max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),
+          max_fee_per_gas = types.u256_from_u64(20_000_000_000),
+          gas_limit = 21000,
+          to = recipient,
+          value = types.u256_from_u64(1_000_000_000_000_000_000),
+        }
+        signed, serr := tx.tx_sign(&ctx, t, seckey)
+        if serr != .None { return }
+        raw, eerr := tx.signed_tx_encode(signed)
+        if eerr != .None { return }
+        defer delete(raw)
+        sender, rerr := tx.signed_tx_recover_sender(&ctx, signed)
+        if rerr != .None { return }
+        decoded, derr := tx.signed_tx_decode(raw)
+        if derr != .None { return }
+        defer tx.signed_tx_destroy(&decoded)
+        _ = sender
+  - bullets:
+      - "Tx_Type values are Legacy=0x00, Eip_2930=0x01, Eip_1559=0x02 and Eip_7702=0x04; Tx is the union over the four Tx structs."
+      - "Signed_Tx owns its slices when decoded; tx_sign borrows caller slices, so encode before mutating or destroying the source Tx."
+      - "Authorization helpers: authorization_signing_hash, authorization_sign, authorization_recover_authority (all low-S enforced) for EIP-7702."
+      - "Every allocating/fallible proc is @(require_results); release returned []u8 with delete(result, allocator)."
+  - h2: "Solidity ABI"
+  - p: >-
+      evm/abi parses canonical Solidity type signatures (aliases uint/int,
+      nested arrays and tuples, MAX_DEPTH), encodes parameter tuples and calls
+      with exact head/tail offsets, implements abi.encodePacked, computes
+      function selectors and event topics, strictly decodes calldata/events and
+      reverts, and parses standard solc/Foundry JSON ABI. Decoding validates
+      offsets, alignment, lengths, padding and integer bit ranges before
+      allocation. Values and parsed trees own memory and pair with values_destroy
+      / decoded_revert_destroy / contract_abi_destroy; type_destroy frees nested
+      type allocations.
+  - code:
+      lang: odin
+      title: "Encode transfer calldata and decode a revert"
+      code: |
+        import abi "onaz:chain/evm/abi"
+        import types "onaz:chain/evm/types"
+
+        selector := abi.function_selector("transfer(address,uint256)")
+        addr_ty, at_err := abi.parse_type("address")
+        if at_err != .None { return }
+        defer abi.type_destroy(&addr_ty)
+        amt_ty, mt_err := abi.parse_type("uint256")
+        if mt_err != .None { return }
+        defer abi.type_destroy(&amt_ty)
+
+        types_arr := []abi.Abi_Type{addr_ty, amt_ty}
+        values := []abi.Abi_Value{
+          abi.Val_Address{value = recipient},
+          abi.Val_Uint{value = types.u256_from_u64(1_000)},
+        }
+        calldata, cerr := abi.encode_call("transfer(address,uint256)", types_arr, values)
+        if cerr != .None { return }
+        defer delete(calldata)
+        _ = selector
+
+        decoded, derr := abi.decode_call(selector, types_arr, calldata)
+        if derr == .None { defer abi.values_destroy(decoded) }
+  - callout:
+      kind: info
+      title: "Borrowed encode inputs"
+      body: >-
+        Hand-built Abi_Value trees and strings are borrowed only for the encode
+        call. Destroy procs assume allocator-owned memory: never pass string or
+        bytes literals or stack-backed slices to destroy helpers.
+  - h2: "EIP-191 and EIP-712"
+  - p: >-
+      eip712 provides zero-allocation personal_sign and validator-data EIP-191
+      hashes, full EIP-712 encodeType/typeHash/hashStruct/domainSeparator and
+      signing hash, and a MetaMask eth_signTypedData_v4 JSON parser. Dependency
+      discovery walks arrays transitively, deduplicates and sorts struct names
+      in ASCII byte order; the domain uses the EIP712Domain definition from the
+      payload and only set fields in canonical order. JSON accepts integers,
+      decimal strings and 0x hex for uint/int fields; fractional numbers,
+      missing fields, bad fixed lengths/bit widths and depth over 32 are typed
+      errors. parse_typed_data_json owns its tree and pairs with
+      typed_data_destroy.
+  - code:
+      lang: odin
+      title: "Hash personal messages and typed data"
+      code: |
+        import "onaz:chain/evm/eip712"
+
+        signed := eip712.personal_sign_hash(transmute([]u8)string("hello"))
+        _ = signed
+
+        td, err := eip712.parse_typed_data_json(payload)
+        if err != .None { return }
+        defer eip712.typed_data_destroy(&td)
+        hash, herr := eip712.typed_data_signing_hash(td)
+        if herr != .None { return }
+        _ = hash
+  - h2: "ENS resolution"
+  - p: >-
+      evm/ens implements ENSIP-15 normalization (emoji longest-match, mapped
+      and ignored code points, NFC, whole-script/confusable checks, combining
+      mark rules), EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding,
+      resolver/Universal Resolver calldata builders and decoders, and
+      high-level resolve_address, lookup_address and get_text over the EVM
+      client. High-level calls accept an overridable Universal Resolver
+      address; reverse lookup forward-verifies the primary name and returns
+      Forward_Mismatch on disagreement. normalize imposes no length limit, while
+      namehash/labelhash/dns_encode reject labels over MAX_LABEL_LEN (255).
+  - code:
+      lang: odin
+      title: "Resolve a primary name and text record"
+      code: |
+        import ens "onaz:chain/evm/ens"
+
+        addr, err := ens.resolve_address(&c, "vitalik.eth")
+        if err != .None { return }
+        name, nerr := ens.lookup_address(&c, addr)
+        if nerr == .None { defer delete(name) }
+        node, herr := ens.namehash("vitalik.eth")
+        _ = node; _ = herr
+  - h2: "Sign-In with Ethereum (SIWE)"
+  - p: >-
+      evm/siwe implements EIP-4361. parse is a strict ABNF parser checked with
+      EIP-55 addresses, URI/date-time/nonce validation and owned fields; format
+      validates and emits byte-exact text without a trailing newline;
+      message_destroy releases owned strings and resources. sign goes through
+      the EVM signer; verify checks domain/nonce/scheme/chain_id/address
+      bindings, expiration/not-before windows and EIP-191 signature recovery.
+      verify_with_client adds ERC-6492 deployless validation when the magic
+      suffix is present, else EIP-1271 for addresses with code, else EOA
+      recovery; verify_with_client_signature wraps a parsed Signature as
+      65-byte r||s||v. generate_nonce returns a fresh 32-character lowercase
+      hexadecimal nonce.
+  - code:
+      lang: odin
+      title: "Parse, sign and verify a SIWE message"
+      code: |
+        import "core:time"
+        import siwe "onaz:chain/evm/siwe"
+
+        msg, err := siwe.parse(text, context.allocator)
+        if err != .None { return }
+        defer siwe.message_destroy(&msg, context.allocator)
+        formatted, ferr := siwe.format(msg, context.allocator)
+        if ferr != .None { return }
+        defer delete(formatted)
+        sig, serr := siwe.sign(&s, msg, context.allocator)
+        if serr != .None { return }
+        verr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{
+          domain = "example.com", nonce = "32891756",
+        }, context.allocator)
+        _ = verr
+  - h2: "RPC, signers and the high-level client"
+  - bullets:
+      - "evm/rpc Client wraps a Transport union of Http_Transport, Mock_Transport, Custom_Transport and Ws_Transport. Transport is tagged with no vtables or global state; HTTP/WS/mock/custom transports re-export client_init(transport, allocator), client_destroy, transport_send and strict parsers. WebSocket supports subscribe_new_heads, subscribe_logs, subscribe_pending_txs, subscription_next and unsubscribe with a bounded queue and no hidden thread."
+      - "evm/rpc typed calls include chain_id, block_number, get_balance, get_transaction_count, gas_price, max_priority_fee_per_gas, fee_history, estimate_gas, call, send_raw_transaction, get_transaction_receipt (Maybe), get_logs, get_code, get_storage_at and batch sends. It never handles secrets; it only sends signed raw bytes. Release errors with error_destroy when they carry owned RPC error text."
+      - "evm/signer exposes Local_Signer, Hd_Signer, External_Signer and the Signer union. from_secret/from_hex/from_keystore/random/from_mnemonic construct owned signers; from_mnemonic uses m/44'/60'/0'/0/i; signer_sign_hash/message/typed_data/tx/authorization dispatch; signer_address reads the address; signer_destroy wipes union storage. External callbacks may block and receive complete payloads; signers are move-only and destroyed once."
+      - "evm/client composes rpc, abi, tx, eip712, signer and types: fill_tx fills absent chain id/nonce/fees/gas, send_tx signs and broadcasts, wait_for_receipt polls, call_contract encodes/decodes with revert decoding, ERC-20/721/1155 helpers cover common reads/transfers, multicall3_aggregate3 batches calls. EIP-1193 wallet_handle_request handles chain id/accounts/personal_sign/eth_signTypedData_v4/eth_sendTransaction and passes through other methods; an approval hook is required before signing, and eth_sign/switch chain are opt-in via Client flags."
+  - code:
+      lang: odin
+      title: "High-level client with a local signer"
+      code: |
+        import "onaz:chain/evm/client"
+        import rpc "onaz:chain/evm/rpc"
+        import signer "onaz:chain/evm/signer"
+        import types "onaz:chain/evm/types"
+
+        local, err := signer.from_hex("ac0974...ff80")
+        if err != .None { return }
+        s: signer.Signer = local
+        c := client.client_init(rpc.client_init(mock_transport), s)
+        defer client.client_destroy(&c)
+
+        bal, berr := client.erc20_balance_of(&c, token, owner)
+        if berr == nil {
+          hash, herr := client.erc20_transfer(&c, token, recipient, types.u256_from_u64(1000))
+          _ = hash; _ = herr
+        }
+        _ = bal
+  - h2: "EVM ownership and signing traps"
+  - do_dont:
+      - title: "Destroy decoded and parsed trees"
+        lang: odin
+        do: |
+          decoded, err := abi.decode_call(selector, types_arr, calldata)
+          if err == .None {
+            defer abi.values_destroy(decoded)
+          }
+        dont: |
+          decoded, _ := abi.decode_call(selector, types_arr, calldata)
+          // error/early returns leak nested values
+        note: "Decoded ABI values, reverts, JSON ABI trees and Typed_Data own allocations; use their destroy procs."
+      - title: "Keep signer inputs alive and wipe secrets"
+        lang: odin
+        do: |
+          goals: [1]signer.Signer = signer.Signer(local)
+          defer signer.signer_destroy(&goals[0])
+        dont: |
+          var s = signer.Signer(local)
+          signer.local_destroy(&local) // double-owned context
+        note: "Signers own secret state and context handles: move them into the Signer union once and destroy every constructed signer exactly once."
+      - title: "Sign before encoding; respect borrowed tx slices"
+        lang: odin
+        do: |
+          signed, _ := tx.tx_sign(&ctx, t, seckey)
+          raw, _ := tx.signed_tx_encode(signed)
+          defer delete(raw)
+        dont: |
+          signed, _ := tx.tx_sign(&ctx, t, seckey)
+          tx.signed_tx_destroy(&signed) // tx_sign borrowed t's slices
+        note: "tx_sign borrows the source transaction; only decoded Signed_Tx values own slices."

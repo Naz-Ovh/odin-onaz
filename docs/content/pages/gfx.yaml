@@ -1,0 +1,52 @@
+key: gfx
+slug: gfx
+title: "Graphics & Platform"
+brief: "Application runner, 2D canvas and damage, PNG/JPEG/WebP/ICO images, text shaping, native platform windows, file dialogs and accessibility."
+see:
+  - gfx-app
+  - gfx-canvas
+  - gfx-image
+  - gfx-text
+  - gfx-platform
+  - ui
+  - ui-frame
+  - paradigm
+blocks:
+  - h2: "Graphics & Platform stack"
+  - p: >-
+      This section covers the graphics and native-host layers that sit under
+      onaz:ui: an optional application runner, a caller-owned software canvas,
+      image codecs, portable text shaping and layout, and the portable platform
+      contract with native window, file-dialog and screen-reader backends.
+      Every layer is explicit about ownership: pixel buffers, damage storage,
+      window handles, dialog results and font registrations belong to the host.
+  - cards:
+      - key: gfx-app
+        title: "App Runner & Clock"
+        description: "onaz:app multi-window run/step loop, monotonic clock, event translation and draw-in-place Frame_Target lifecycles."
+      - key: gfx-canvas
+        title: "2D Canvas & Damage"
+        description: "Premultiplied-ARGB software canvas, shapes, paths, strokes, gradients, clipping, transforms and bounded damage rects."
+      - key: gfx-image
+        title: "Images & Codecs"
+        description: "onaz:gfx/image PNG/JPEG decode and thumbnails plus pure-Odin WebP and ICO/CUR codecs."
+      - key: gfx-text
+        title: "Text Shaping & Runs"
+        description: "Cluster runs, UAX #9 BiDi, script itemization, paragraph layout, styled spans, font fallback and hit testing."
+      - key: gfx-platform
+        title: "Native Platform & File Dialogs"
+        description: "Window/event contract, native file dialogs, accessibility bridges and Linux Wayland, D-Bus and XKB backends."
+  - h2: "Layering and what to import"
+  - bullets:
+      - "onaz:app depends on onaz:platform, onaz:ui, onaz:ui/theme and onaz:gfx/canvas; use it for a ready-made multi-window host or cherry-pick its clock, translation and frame helpers."
+      - "onaz:gfx/canvas, onaz:gfx/image, onaz:nimage/webp and onaz:nimage/ico are pure pixel code with no OS backend; they build for Linux, Windows, macOS and js/wasm."
+      - "onaz:gfx/text shapes and rasterizes through platform text libraries loaded at runtime; portable run, bidi and paragraph layout code compiles on every target, while backends are selected by OS suffix."
+      - "onaz:platform defines portable window handles, events, frame-buffer ownership, popups, clipboard, drag-and-drop, external waits and draw-in-place presentation; Linux uses pure-Odin Wayland/DBus and lazy libxkbcommon."
+  - callout:
+      kind: info
+      title: "Where the packages live"
+      body: >-
+        The complete package-by-package API catalog for this group appears at
+        the bottom of this page. The child pages add the flows, invariants and
+        pitfalls that do not fit in a signature list.
+  - package_group: app_gfx_platform
