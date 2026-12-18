@@ -103,6 +103,7 @@ YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, Protobuf wire format, E
 - **base58** (`onaz:encoding/base58`): Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants.
 - **bcs** (`onaz:encoding/bcs`): Pure-Odin Binary Canonical Serialization codec for Sui and Aptos.
 - **zstd** (`onaz:compress/zstd`): Pure-Odin Zstandard RFC 8878 decoder and encoder with streaming and dictionary support.
+- **valo** (`onaz:valo`): Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation.
 
 ### Blockchain and Wallets (`chain`)
 

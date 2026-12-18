@@ -397,3 +397,70 @@ packages:
       defer delete(data, context.allocator)
       packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
       if cerr == nil { defer delete(packed) }
+  - import: "onaz:valo"
+    name: "valo"
+    path: "lib/valo"
+    brief: "Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation."
+    platforms: [linux, windows, darwin, wasm]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/njson"]
+    guide: "encoding"
+    highlights:
+      - "Zero reflection and zero struct tags: compile-time v.field proc groups bind all integer widths (i8..i64, u8..u64, int, uint), floats (f32/f64), bool, string, slices, dynamic/fixed arrays, nested objects, and struct arrays (array_of)."
+      - "Valibot-style left-to-right pipes with Odin implicit enum selectors (.Required, .Trim, .Lower, .Email, .Positive, .Finite, .Unique), inline step storage on the stack, per-step/global custom messages, and .Fail_Fast or collect-all modes."
+      - "Three-layer performance design: Layer 0 contextless primitives, Layer 1 zero-alloc sans-I/O *_into streaming engine over njson.Cursor, and Layer 2 OS-thread v.Pool batch driver with benchmark-calibrated single-core auto-switch."
+    api:
+      - name: "field"
+        sig: "field :: proc { field_str, field_bool, field_int, field_uint, field_float, field_slice_*, field_dyn_*, field_fixed_* }"
+        brief: "Binds a key name and target pointer to an inline Valibot-style pipe checked at compile time."
+      - name: "object"
+        sig: "object :: proc(name: string, children: []Field, steps: ..Object_Step) -> Field"
+        brief: "Declares a nested object schema with child fields and object-level rules."
+      - name: "array_of"
+        sig: "array_of :: proc { array_of_slice, array_of_dyn }"
+        brief: "Binds a struct slice or dynamic array using a per-item field binding procedure."
+      - name: "parse_json_into"
+        sig: "parse_json_into :: proc(src: []u8, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
+        brief: "Parses, transforms, and validates JSON in a single streaming pass with zero heap allocations."
+      - name: "parse_json"
+        sig: "parse_json :: proc(src: []u8, fields: []Field, opts: Options = {}, allocator := context.allocator) -> Report"
+        brief: "Parses, transforms, and validates JSON in one pass with allocator-owned issues and slices."
+      - name: "validate_json_into"
+        sig: "validate_json_into :: proc(src: []u8, rules: []Rule, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
+        brief: "Validates raw JSON against targetless pure-data rules with zero heap allocations."
+      - name: "validate_into"
+        sig: "validate_into :: proc(fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
+        brief: "Validates already-populated bound structs in memory with zero heap allocations."
+      - name: "parse_kv_into"
+        sig: "parse_kv_into :: proc(pairs: []Pair, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
+        brief: "Parses and validates key-value pairs (query, form, headers) with zero heap allocations."
+      - name: "pool_init"
+        sig: "pool_init :: proc(p: ^Pool, cfg: Pool_Config = {}, allocator := context.allocator) -> bool"
+        brief: "Initializes a reusable native OS-thread pool for threshold-gated multicore batches."
+      - name: "parse_ndjson_batch"
+        sig: "parse_ndjson_batch :: proc(pool: ^Pool, src: []u8, out: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> (int, Batch_Report)"
+        brief: "Parses and validates NDJSON records across single-core or OS-thread shards based on batch size."
+      - name: "validate_batch"
+        sig: "validate_batch :: proc(pool: ^Pool, items: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> Batch_Report"
+        brief: "Validates a slice of structs with automatic single-core fallback below pool thresholds."
+      - name: "report_destroy"
+        sig: "report_destroy :: proc(r: ^Report)"
+        brief: "Frees allocator-owned issues and strings stored in a Report."
+    example: |
+      import v "onaz:valo"
+
+      User :: struct {
+          email: string,
+          age:   i32,
+      }
+
+      u: User
+      rules := [?]v.Field{
+          v.field("email", &u.email, .Required, .Trim, .Lower, .Email, v.max(254)),
+          v.field("age",   &u.age,   .Required, v.range(18, 120, "must be 18..120")),
+      }
+      issues: [8]v.Issue
+      scratch: [256]u8
+      r := v.parse_json_string_into(`{"email":" Ada@Example.com ","age":30}`, rules[:], issues[:], scratch[:])
+      _ = r

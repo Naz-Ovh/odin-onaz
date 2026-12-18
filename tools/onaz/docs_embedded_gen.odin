@@ -3174,7 +3174,43 @@ _docs_ir_arr_384 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_385 := [?]docs_ir.Package_Spec{
+_docs_ir_arr_385 := [?]string{
+	"linux",
+	"windows",
+	"darwin",
+	"wasm",
+}
+
+@(private)
+_docs_ir_arr_386 := [?]string{
+	"onaz:encoding/njson",
+}
+
+@(private)
+_docs_ir_arr_387 := [?]string{
+	"Zero reflection and zero struct tags: compile-time v.field proc groups bind all integer widths (i8..i64, u8..u64, int, uint), floats (f32/f64), bool, string, slices, dynamic/fixed arrays, nested objects, and struct arrays (array_of).",
+	"Valibot-style left-to-right pipes with Odin implicit enum selectors (.Required, .Trim, .Lower, .Email, .Positive, .Finite, .Unique), inline step storage on the stack, per-step/global custom messages, and .Fail_Fast or collect-all modes.",
+	"Three-layer performance design: Layer 0 contextless primitives, Layer 1 zero-alloc sans-I/O *_into streaming engine over njson.Cursor, and Layer 2 OS-thread v.Pool batch driver with benchmark-calibrated single-core auto-switch.",
+}
+
+@(private)
+_docs_ir_arr_388 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "field", sig = "field :: proc { field_str, field_bool, field_int, field_uint, field_float, field_slice_*, field_dyn_*, field_fixed_* }", brief = "Binds a key name and target pointer to an inline Valibot-style pipe checked at compile time."},
+	docs_ir.Api_Item{name = "object", sig = "object :: proc(name: string, children: []Field, steps: ..Object_Step) -> Field", brief = "Declares a nested object schema with child fields and object-level rules."},
+	docs_ir.Api_Item{name = "array_of", sig = "array_of :: proc { array_of_slice, array_of_dyn }", brief = "Binds a struct slice or dynamic array using a per-item field binding procedure."},
+	docs_ir.Api_Item{name = "parse_json_into", sig = "parse_json_into :: proc(src: []u8, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report", brief = "Parses, transforms, and validates JSON in a single streaming pass with zero heap allocations."},
+	docs_ir.Api_Item{name = "parse_json", sig = "parse_json :: proc(src: []u8, fields: []Field, opts: Options = {}, allocator := context.allocator) -> Report", brief = "Parses, transforms, and validates JSON in one pass with allocator-owned issues and slices."},
+	docs_ir.Api_Item{name = "validate_json_into", sig = "validate_json_into :: proc(src: []u8, rules: []Rule, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report", brief = "Validates raw JSON against targetless pure-data rules with zero heap allocations."},
+	docs_ir.Api_Item{name = "validate_into", sig = "validate_into :: proc(fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report", brief = "Validates already-populated bound structs in memory with zero heap allocations."},
+	docs_ir.Api_Item{name = "parse_kv_into", sig = "parse_kv_into :: proc(pairs: []Pair, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report", brief = "Parses and validates key-value pairs (query, form, headers) with zero heap allocations."},
+	docs_ir.Api_Item{name = "pool_init", sig = "pool_init :: proc(p: ^Pool, cfg: Pool_Config = {}, allocator := context.allocator) -> bool", brief = "Initializes a reusable native OS-thread pool for threshold-gated multicore batches."},
+	docs_ir.Api_Item{name = "parse_ndjson_batch", sig = "parse_ndjson_batch :: proc(pool: ^Pool, src: []u8, out: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> (int, Batch_Report)", brief = "Parses and validates NDJSON records across single-core or OS-thread shards based on batch size."},
+	docs_ir.Api_Item{name = "validate_batch", sig = "validate_batch :: proc(pool: ^Pool, items: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> Batch_Report", brief = "Validates a slice of structs with automatic single-core fallback below pool thresholds."},
+	docs_ir.Api_Item{name = "report_destroy", sig = "report_destroy :: proc(r: ^Report)", brief = "Frees allocator-owned issues and strings stored in a Report."},
+}
+
+@(private)
+_docs_ir_arr_389 := [?]docs_ir.Package_Spec{
 	docs_ir.Package_Spec{import_path = "onaz:encoding/yaml", name = "yaml", path = "lib/encoding/yaml", brief = "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, and marshal/unmarshal.", status = "stable", guide = "encoding", example = "import yaml \"onaz:encoding/yaml\"\n\ntree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)\ndefer yaml.tree_destroy(&tree)\nif err.code != nil {\n    // err.line, err.col, err.offset, err.code, err.msg\n}\ntext, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)\ndefer delete(text)\n_ = ok\n", wasm_safe = true, platforms = _docs_ir_arr_358[:], depends = _docs_ir_arr_359[:], highlights = _docs_ir_arr_360[:], api = _docs_ir_arr_361[:]},
 	docs_ir.Package_Spec{import_path = "onaz:encoding/toml", name = "toml", path = "lib/encoding/toml", brief = "Pure-Odin TOML 1.1 parser, arena-backed DOM, emitters, Builder, and format-preserving scalar editor.", status = "stable", guide = "encoding", example = "import toml \"onaz:encoding/toml\"\n\ndoc, status := toml.parse(cfg_src, toml.Options{}, allocator)\nif status != nil { return }\ndefer toml.document_destroy(&doc)\nroot := toml.document_root(&doc)\nmirrors := toml.table_get(root, \"mirrors\")\n_ = mirrors\n", wasm_safe = true, platforms = _docs_ir_arr_362[:], depends = _docs_ir_arr_363[:], highlights = _docs_ir_arr_364[:], api = _docs_ir_arr_365[:]},
 	docs_ir.Package_Spec{import_path = "onaz:encoding/codec", name = "codec", path = "lib/encoding/codec", brief = "Shared reflection, struct-tag, nullable, numeric, map-entry, hook, and error-path helpers for format codecs.", status = "stable", guide = "encoding", example = "import \"onaz:encoding/codec\"\n\nfc: codec.Field_Cache\ncodec.field_cache_init(&fc, context.allocator)\ndefer codec.field_cache_destroy(&fc)\nname, skip, omit := codec.parse_field_tag(`toml:\"host,omitempty\"`, \"toml\", \"host\")\n_, _, _ = name, skip, omit\n", wasm_safe = true, platforms = _docs_ir_arr_366[:], highlights = _docs_ir_arr_367[:], api = _docs_ir_arr_368[:]},
@@ -3183,24 +3219,25 @@ _docs_ir_arr_385 := [?]docs_ir.Package_Spec{
 	docs_ir.Package_Spec{import_path = "onaz:encoding/base58", name = "base58", path = "lib/encoding/base58", brief = "Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants.", status = "stable", guide = "encoding", example = "import \"onaz:encoding/base58\"\n\nencoded := base58.encode(transmute([]u8)string(\"hello world\"))\ndefer delete(encoded)\ndecoded, err := base58.decode(encoded)\nif err == nil { defer delete(decoded) }\n", wasm_safe = true, platforms = _docs_ir_arr_376[:], highlights = _docs_ir_arr_377[:], api = _docs_ir_arr_378[:]},
 	docs_ir.Package_Spec{import_path = "onaz:encoding/bcs", name = "bcs", path = "lib/encoding/bcs", brief = "Pure-Odin Binary Canonical Serialization codec for Sui and Aptos.", status = "stable", guide = "encoding", example = "import \"onaz:encoding/bcs\"\n\nValue :: struct {\n    urgent: bool,\n    amount: u64,\n    memo:   string,\n    parent: Maybe(u64),\n}\n\nv := Value{true, 0x1234, \"sui\", u64(7)}\ndata, err := bcs.marshal(v)\ndefer delete(data)\nvar got: Value\nuerr := bcs.unmarshal(data, &got)\nif uerr == nil { defer delete(got.memo) }\n", wasm_safe = true, platforms = _docs_ir_arr_379[:], highlights = _docs_ir_arr_380[:], api = _docs_ir_arr_381[:]},
 	docs_ir.Package_Spec{import_path = "onaz:compress/zstd", name = "zstd", path = "lib/compress/zstd", brief = "Pure-Odin Zstandard RFC 8878 decoder and encoder with streaming and dictionary support.", status = "stable", guide = "encoding", example = "import \"onaz:compress/zstd\"\n\ndata, err := zstd.decompress(compressed, context.allocator)\nif err != nil {\n    // handle error\n}\ndefer delete(data, context.allocator)\npacked, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)\nif cerr == nil { defer delete(packed) }\n", wasm_safe = false, platforms = _docs_ir_arr_382[:], highlights = _docs_ir_arr_383[:], api = _docs_ir_arr_384[:]},
+	docs_ir.Package_Spec{import_path = "onaz:valo", name = "valo", path = "lib/valo", brief = "Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation.", status = "stable", guide = "encoding", example = "import v \"onaz:valo\"\n\nUser :: struct {\n    email: string,\n    age:   i32,\n}\n\nu: User\nrules := [?]v.Field{\n    v.field(\"email\", &u.email, .Required, .Trim, .Lower, .Email, v.max(254)),\n    v.field(\"age\",   &u.age,   .Required, v.range(18, 120, \"must be 18..120\")),\n}\nissues: [8]v.Issue\nscratch: [256]u8\nr := v.parse_json_string_into(`{\"email\":\" Ada@Example.com \",\"age\":30}`, rules[:], issues[:], scratch[:])\n_ = r\n", wasm_safe = true, platforms = _docs_ir_arr_385[:], depends = _docs_ir_arr_386[:], highlights = _docs_ir_arr_387[:], api = _docs_ir_arr_388[:]},
 }
 
 @(private)
-_docs_ir_arr_386 := [?]string{
+_docs_ir_arr_390 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_387 := [?]string{
+_docs_ir_arr_391 := [?]string{
 	"U256/I256 arithmetic, conversions, formatting, and Ethereum unit parsing and formatting.",
 	"Keccak-256, EIP-55 checksummed addresses, hashes, and EIP-2 low-S signature helpers.",
 	"Fixed-size stack values with no heap allocation on arithmetic primitives.",
 }
 
 @(private)
-_docs_ir_arr_388 := [?]docs_ir.Api_Item{
+_docs_ir_arr_392 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "keccak256", sig = "keccak256 :: proc(data: []u8) -> Hash", brief = "Computes Ethereum Keccak-256 over one byte slice."},
 	docs_ir.Api_Item{name = "keccak256_multi", sig = "keccak256_multi :: proc(parts: ..[]u8) -> Hash", brief = "Hashes multiple slices in sequence without joining."},
 	docs_ir.Api_Item{name = "u256_from_u64", sig = "u256_from_u64 :: proc(v: u64) -> U256", brief = "Constructs a U256 from a u64."},
@@ -3208,38 +3245,6 @@ _docs_ir_arr_388 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "format_units", sig = "format_units :: proc(v: U256, decimals: u8, allocator := context.allocator) -> string", brief = "Formats a U256 at a given unit scale."},
 	docs_ir.Api_Item{name = "address_from_uncompressed_pubkey", sig = "address_from_uncompressed_pubkey :: proc(pub64: [64]u8) -> Address", brief = "Derives an address from a 64-byte uncompressed public key."},
 	docs_ir.Api_Item{name = "address_to_checksum", sig = "address_to_checksum :: proc(addr: Address, allocator := context.allocator) -> string", brief = "Formats an address with the EIP-55 checksum."},
-}
-
-@(private)
-_docs_ir_arr_389 := [?]string{
-	"linux",
-	"windows",
-	"darwin",
-}
-
-@(private)
-_docs_ir_arr_390 := [?]string{
-	"onaz:chain/evm/types",
-	"onaz:crypto/secp256k1",
-	"onaz:encoding/rlp",
-}
-
-@(private)
-_docs_ir_arr_391 := [?]string{
-	"Legacy, EIP-2930, EIP-1559, and EIP-7702 transaction types with strict EIP-2718 encode and decode.",
-	"Signing preimages, transaction hashes, local secp256k1 signing, and EIP-2-enforced sender recovery.",
-	"EIP-7702 authorization hashing and signing plus owned buffer destruction helpers.",
-}
-
-@(private)
-_docs_ir_arr_392 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "tx_encode_unsigned", sig = "tx_encode_unsigned :: proc(t: Tx, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes the exact unsigned signing preimage."},
-	docs_ir.Api_Item{name = "tx_signing_hash", sig = "tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes keccak256 of the unsigned signing preimage."},
-	docs_ir.Api_Item{name = "signed_tx_encode", sig = "signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes a signed transaction to raw EIP-2718 bytes."},
-	docs_ir.Api_Item{name = "signed_tx_decode", sig = "signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error)", brief = "Decodes a raw signed transaction by envelope type."},
-	docs_ir.Api_Item{name = "tx_sign", sig = "tx_sign :: proc(ctx: ^secp256k1.Context, t: Tx, seckey: secp256k1.Secret_Key, allocator := context.allocator) -> (Signed_Tx, Error)", brief = "Signs a transaction with a local secp256k1 secret key."},
-	docs_ir.Api_Item{name = "signed_tx_recover_sender", sig = "signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, allocator := context.allocator, enforce_low_s := true) -> (types.Address, Error)", brief = "Recovers the sender address from a signed transaction."},
-	docs_ir.Api_Item{name = "signed_tx_destroy", sig = "signed_tx_destroy :: proc(stx: ^Signed_Tx, allocator := context.allocator)", brief = "Releases owned slices in a decoded signed transaction."},
 }
 
 @(private)
@@ -3252,25 +3257,26 @@ _docs_ir_arr_393 := [?]string{
 @(private)
 _docs_ir_arr_394 := [?]string{
 	"onaz:chain/evm/types",
+	"onaz:crypto/secp256k1",
+	"onaz:encoding/rlp",
 }
 
 @(private)
 _docs_ir_arr_395 := [?]string{
-	"ABI type parsing and canonicalisation, head/tail encoding, strict decoding, and abi.encodePacked.",
-	"Function selectors, event topics, indexed event log decoding, and Error/Panic/custom revert decoding.",
-	"Standard solc and Foundry JSON ABI parsing with tuple and array component support.",
+	"Legacy, EIP-2930, EIP-1559, and EIP-7702 transaction types with strict EIP-2718 encode and decode.",
+	"Signing preimages, transaction hashes, local secp256k1 signing, and EIP-2-enforced sender recovery.",
+	"EIP-7702 authorization hashing and signing plus owned buffer destruction helpers.",
 }
 
 @(private)
 _docs_ir_arr_396 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "parse_type", sig = "parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error)", brief = "Parses a Solidity ABI type signature including arrays and tuples."},
-	docs_ir.Api_Item{name = "function_selector", sig = "function_selector :: proc(signature: string) -> [4]u8", brief = "Computes the first four bytes of keccak256 of a function signature."},
-	docs_ir.Api_Item{name = "encode_params", sig = "encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)", brief = "ABI-encodes a tuple of parameter values."},
-	docs_ir.Api_Item{name = "encode_call", sig = "encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes calldata with the 4-byte selector and parameters."},
-	docs_ir.Api_Item{name = "decode_call", sig = "decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)", brief = "Strictly decodes calldata and verifies its selector."},
-	docs_ir.Api_Item{name = "decode_event_log", sig = "decode_event_log :: proc(ev: Abi_Event, topics: []types.Hash, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)", brief = "Decodes indexed and data fields of an event log."},
-	docs_ir.Api_Item{name = "decode_revert", sig = "decode_revert :: proc(data: []u8, allocator := context.allocator) -> (Decoded_Revert, Error)", brief = "Decodes empty, Error(string), Panic(uint256), and custom reverts."},
-	docs_ir.Api_Item{name = "parse_json_abi", sig = "parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Contract_Abi, Error)", brief = "Parses a standard Solidity JSON ABI."},
+	docs_ir.Api_Item{name = "tx_encode_unsigned", sig = "tx_encode_unsigned :: proc(t: Tx, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes the exact unsigned signing preimage."},
+	docs_ir.Api_Item{name = "tx_signing_hash", sig = "tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes keccak256 of the unsigned signing preimage."},
+	docs_ir.Api_Item{name = "signed_tx_encode", sig = "signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes a signed transaction to raw EIP-2718 bytes."},
+	docs_ir.Api_Item{name = "signed_tx_decode", sig = "signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error)", brief = "Decodes a raw signed transaction by envelope type."},
+	docs_ir.Api_Item{name = "tx_sign", sig = "tx_sign :: proc(ctx: ^secp256k1.Context, t: Tx, seckey: secp256k1.Secret_Key, allocator := context.allocator) -> (Signed_Tx, Error)", brief = "Signs a transaction with a local secp256k1 secret key."},
+	docs_ir.Api_Item{name = "signed_tx_recover_sender", sig = "signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, allocator := context.allocator, enforce_low_s := true) -> (types.Address, Error)", brief = "Recovers the sender address from a signed transaction."},
+	docs_ir.Api_Item{name = "signed_tx_destroy", sig = "signed_tx_destroy :: proc(stx: ^Signed_Tx, allocator := context.allocator)", brief = "Releases owned slices in a decoded signed transaction."},
 }
 
 @(private)
@@ -3287,20 +3293,21 @@ _docs_ir_arr_398 := [?]string{
 
 @(private)
 _docs_ir_arr_399 := [?]string{
-	"personal_sign and validator-data EIP-191 hashes with no heap allocation.",
-	"EIP-712 encodeType, typeHash, hashStruct, domainSeparator, and signing hash over typed values.",
-	"MetaMask eth_signTypedData_v4 JSON parsing and transitive dependency discovery.",
+	"ABI type parsing and canonicalisation, head/tail encoding, strict decoding, and abi.encodePacked.",
+	"Function selectors, event topics, indexed event log decoding, and Error/Panic/custom revert decoding.",
+	"Standard solc and Foundry JSON ABI parsing with tuple and array component support.",
 }
 
 @(private)
 _docs_ir_arr_400 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "personal_sign_hash", sig = "personal_sign_hash :: proc(message: []u8) -> types.Hash", brief = "Computes the EIP-191 personal_sign hash."},
-	docs_ir.Api_Item{name = "eip191_validator_hash", sig = "eip191_validator_hash :: proc(validator: types.Address, data: []u8) -> types.Hash", brief = "Computes the EIP-191 validator-data hash."},
-	docs_ir.Api_Item{name = "hash_struct", sig = "hash_struct :: proc(defs: []Struct_Def, primary_type: string, data: Val_Struct, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 struct hash."},
-	docs_ir.Api_Item{name = "domain_separator", sig = "domain_separator :: proc(domain: Domain, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 domain separator for set fields."},
-	docs_ir.Api_Item{name = "parse_typed_data_json", sig = "parse_typed_data_json :: proc(json_bytes: []u8, allocator := context.allocator) -> (Typed_Data, Error)", brief = "Parses an eth_signTypedData_v4 JSON payload."},
-	docs_ir.Api_Item{name = "typed_data_signing_hash", sig = "typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 signing hash from parsed typed data."},
-	docs_ir.Api_Item{name = "typed_data_destroy", sig = "typed_data_destroy :: proc(td: ^Typed_Data, allocator := context.allocator)", brief = "Frees a parsed Typed_Data tree."},
+	docs_ir.Api_Item{name = "parse_type", sig = "parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error)", brief = "Parses a Solidity ABI type signature including arrays and tuples."},
+	docs_ir.Api_Item{name = "function_selector", sig = "function_selector :: proc(signature: string) -> [4]u8", brief = "Computes the first four bytes of keccak256 of a function signature."},
+	docs_ir.Api_Item{name = "encode_params", sig = "encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)", brief = "ABI-encodes a tuple of parameter values."},
+	docs_ir.Api_Item{name = "encode_call", sig = "encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes calldata with the 4-byte selector and parameters."},
+	docs_ir.Api_Item{name = "decode_call", sig = "decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)", brief = "Strictly decodes calldata and verifies its selector."},
+	docs_ir.Api_Item{name = "decode_event_log", sig = "decode_event_log :: proc(ev: Abi_Event, topics: []types.Hash, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)", brief = "Decodes indexed and data fields of an event log."},
+	docs_ir.Api_Item{name = "decode_revert", sig = "decode_revert :: proc(data: []u8, allocator := context.allocator) -> (Decoded_Revert, Error)", brief = "Decodes empty, Error(string), Panic(uint256), and custom reverts."},
+	docs_ir.Api_Item{name = "parse_json_abi", sig = "parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Contract_Abi, Error)", brief = "Parses a standard Solidity JSON ABI."},
 }
 
 @(private)
@@ -3312,32 +3319,25 @@ _docs_ir_arr_401 := [?]string{
 
 @(private)
 _docs_ir_arr_402 := [?]string{
-	"onaz:chain/evm/eip712",
-	"onaz:chain/evm/tx",
 	"onaz:chain/evm/types",
-	"onaz:crypto/bip32",
-	"onaz:crypto/bip39",
-	"onaz:crypto/secp256k1",
-	"onaz:crypto/vault",
 }
 
 @(private)
 _docs_ir_arr_403 := [?]string{
-	"Constructors from secret bytes, hex, keystore JSON, random, mnemonic, or HD account index.",
-	"One dispatch surface for address lookup and signing EIP-191 messages, EIP-712 typed data, transactions, and authorizations.",
-	"External signer callbacks receive complete payloads; signer storage is wiped on destroy.",
+	"personal_sign and validator-data EIP-191 hashes with no heap allocation.",
+	"EIP-712 encodeType, typeHash, hashStruct, domainSeparator, and signing hash over typed values.",
+	"MetaMask eth_signTypedData_v4 JSON parsing and transitive dependency discovery.",
 }
 
 @(private)
 _docs_ir_arr_404 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "from_secret", sig = "from_secret :: proc(secret: [32]u8) -> (Local_Signer, Error)", brief = "Creates a local signer from a 32-byte secret key."},
-	docs_ir.Api_Item{name = "from_hex", sig = "from_hex :: proc(hex: string) -> (Local_Signer, Error)", brief = "Creates a local signer from a hex secret key."},
-	docs_ir.Api_Item{name = "from_mnemonic", sig = "from_mnemonic :: proc(phrase, passphrase: string, index: u32 = 0) -> (Hd_Signer, Error)", brief = "Creates an HD signer from an ASCII BIP-39 mnemonic."},
-	docs_ir.Api_Item{name = "hd_account", sig = "hd_account :: proc(s: ^Hd_Signer, index: u32) -> (Local_Signer, Error)", brief = "Derives a separately owned account signer at m/44'/60'/0'/0/index."},
-	docs_ir.Api_Item{name = "signer_sign_message", sig = "signer_sign_message :: proc(s: ^Signer, msg: []u8) -> (types.Signature, Error)", brief = "Signs an EIP-191 personal message."},
-	docs_ir.Api_Item{name = "signer_sign_tx", sig = "signer_sign_tx :: proc(s: ^Signer, transaction: tx.Tx, allocator := context.allocator) -> (tx.Signed_Tx, Error)", brief = "Signs an EVM transaction through the signer union."},
-	docs_ir.Api_Item{name = "signer_address", sig = "signer_address :: proc(s: ^Signer) -> types.Address", brief = "Returns the signer's Ethereum address."},
-	docs_ir.Api_Item{name = "signer_destroy", sig = "signer_destroy :: proc(s: ^Signer)", brief = "Wipes secret storage and releases the signer."},
+	docs_ir.Api_Item{name = "personal_sign_hash", sig = "personal_sign_hash :: proc(message: []u8) -> types.Hash", brief = "Computes the EIP-191 personal_sign hash."},
+	docs_ir.Api_Item{name = "eip191_validator_hash", sig = "eip191_validator_hash :: proc(validator: types.Address, data: []u8) -> types.Hash", brief = "Computes the EIP-191 validator-data hash."},
+	docs_ir.Api_Item{name = "hash_struct", sig = "hash_struct :: proc(defs: []Struct_Def, primary_type: string, data: Val_Struct, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 struct hash."},
+	docs_ir.Api_Item{name = "domain_separator", sig = "domain_separator :: proc(domain: Domain, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 domain separator for set fields."},
+	docs_ir.Api_Item{name = "parse_typed_data_json", sig = "parse_typed_data_json :: proc(json_bytes: []u8, allocator := context.allocator) -> (Typed_Data, Error)", brief = "Parses an eth_signTypedData_v4 JSON payload."},
+	docs_ir.Api_Item{name = "typed_data_signing_hash", sig = "typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error)", brief = "Computes the EIP-712 signing hash from parsed typed data."},
+	docs_ir.Api_Item{name = "typed_data_destroy", sig = "typed_data_destroy :: proc(td: ^Typed_Data, allocator := context.allocator)", brief = "Frees a parsed Typed_Data tree."},
 }
 
 @(private)
@@ -3349,29 +3349,32 @@ _docs_ir_arr_405 := [?]string{
 
 @(private)
 _docs_ir_arr_406 := [?]string{
-	"onaz:chain/evm/abi",
-	"onaz:chain/evm/client",
-	"onaz:chain/evm/rpc",
+	"onaz:chain/evm/eip712",
+	"onaz:chain/evm/tx",
 	"onaz:chain/evm/types",
-	"onaz:text/unicode_norm",
+	"onaz:crypto/bip32",
+	"onaz:crypto/bip39",
+	"onaz:crypto/secp256k1",
+	"onaz:crypto/vault",
 }
 
 @(private)
 _docs_ir_arr_407 := [?]string{
-	"Full ENSIP-15 name normalization with emoji, confusables, whole-script checks, and NFC.",
-	"EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding, and Universal Resolver calldata builders and decoders.",
-	"High-level resolve_address, reverse lookup_address, text records, and contenthash decode over the EVM client.",
+	"Constructors from secret bytes, hex, keystore JSON, random, mnemonic, or HD account index.",
+	"One dispatch surface for address lookup and signing EIP-191 messages, EIP-712 typed data, transactions, and authorizations.",
+	"External signer callbacks receive complete payloads; signer storage is wiped on destroy.",
 }
 
 @(private)
 _docs_ir_arr_408 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "normalize", sig = "normalize :: proc(name: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes an ENS name according to ENSIP-15."},
-	docs_ir.Api_Item{name = "beautify", sig = "beautify :: proc(name: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes and applies confusable beautification."},
-	docs_ir.Api_Item{name = "namehash", sig = "namehash :: proc(name: string) -> (types.Hash, Error)", brief = "Computes the EIP-137 namehash of a name."},
-	docs_ir.Api_Item{name = "labelhash", sig = "labelhash :: proc(label: string) -> (types.Hash, Error)", brief = "Computes the EIP-137 labelhash."},
-	docs_ir.Api_Item{name = "dns_encode", sig = "dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes a name in ENSIP-10 DNS wire format."},
-	docs_ir.Api_Item{name = "resolve_address", sig = "resolve_address :: proc(c: ^client.Client, name: string, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.Address, Error)", brief = "Resolves a forward address through the Universal Resolver."},
-	docs_ir.Api_Item{name = "lookup_address", sig = "lookup_address :: proc(c: ^client.Client, addr: types.Address, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (string, Error)", brief = "Performs reverse resolution for an address."},
+	docs_ir.Api_Item{name = "from_secret", sig = "from_secret :: proc(secret: [32]u8) -> (Local_Signer, Error)", brief = "Creates a local signer from a 32-byte secret key."},
+	docs_ir.Api_Item{name = "from_hex", sig = "from_hex :: proc(hex: string) -> (Local_Signer, Error)", brief = "Creates a local signer from a hex secret key."},
+	docs_ir.Api_Item{name = "from_mnemonic", sig = "from_mnemonic :: proc(phrase, passphrase: string, index: u32 = 0) -> (Hd_Signer, Error)", brief = "Creates an HD signer from an ASCII BIP-39 mnemonic."},
+	docs_ir.Api_Item{name = "hd_account", sig = "hd_account :: proc(s: ^Hd_Signer, index: u32) -> (Local_Signer, Error)", brief = "Derives a separately owned account signer at m/44'/60'/0'/0/index."},
+	docs_ir.Api_Item{name = "signer_sign_message", sig = "signer_sign_message :: proc(s: ^Signer, msg: []u8) -> (types.Signature, Error)", brief = "Signs an EIP-191 personal message."},
+	docs_ir.Api_Item{name = "signer_sign_tx", sig = "signer_sign_tx :: proc(s: ^Signer, transaction: tx.Tx, allocator := context.allocator) -> (tx.Signed_Tx, Error)", brief = "Signs an EVM transaction through the signer union."},
+	docs_ir.Api_Item{name = "signer_address", sig = "signer_address :: proc(s: ^Signer) -> types.Address", brief = "Returns the signer's Ethereum address."},
+	docs_ir.Api_Item{name = "signer_destroy", sig = "signer_destroy :: proc(s: ^Signer)", brief = "Wipes secret storage and releases the signer."},
 }
 
 @(private)
@@ -3383,27 +3386,29 @@ _docs_ir_arr_409 := [?]string{
 
 @(private)
 _docs_ir_arr_410 := [?]string{
+	"onaz:chain/evm/abi",
+	"onaz:chain/evm/client",
+	"onaz:chain/evm/rpc",
 	"onaz:chain/evm/types",
-	"onaz:net/jsonrpc",
+	"onaz:text/unicode_norm",
 }
 
 @(private)
 _docs_ir_arr_411 := [?]string{
-	"HTTP, WebSocket, mock, and custom transports behind a tagged union with no vtables.",
-	"Typed methods for chain ID, balances, blocks, calls, gas, receipts, logs, fees, and raw transaction sends.",
-	"Strict QUANTITY/DATA parsing, request builders, response envelopes, and WebSocket subscription support.",
+	"Full ENSIP-15 name normalization with emoji, confusables, whole-script checks, and NFC.",
+	"EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding, and Universal Resolver calldata builders and decoders.",
+	"High-level resolve_address, reverse lookup_address, text records, and contenthash decode over the EVM client.",
 }
 
 @(private)
 _docs_ir_arr_412 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client", brief = "Creates a client over a transport."},
-	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client and transport state."},
-	docs_ir.Api_Item{name = "chain_id", sig = "chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)", brief = "Fetches eth_chainId."},
-	docs_ir.Api_Item{name = "get_balance", sig = "get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error)", brief = "Fetches an account balance at a block tag."},
-	docs_ir.Api_Item{name = "call", sig = "call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error)", brief = "Performs eth_call and returns owned return bytes."},
-	docs_ir.Api_Item{name = "send_raw_transaction", sig = "send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allocator) -> (types.Hash, Error)", brief = "Broadcasts a signed raw transaction and returns its hash."},
-	docs_ir.Api_Item{name = "get_transaction_receipt", sig = "get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Receipt), Error)", brief = "Fetches a transaction receipt if mined."},
-	docs_ir.Api_Item{name = "ws_transport_init", sig = "ws_transport_init :: proc(url: string, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport", brief = "Creates a WebSocket transport for subscriptions."},
+	docs_ir.Api_Item{name = "normalize", sig = "normalize :: proc(name: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes an ENS name according to ENSIP-15."},
+	docs_ir.Api_Item{name = "beautify", sig = "beautify :: proc(name: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes and applies confusable beautification."},
+	docs_ir.Api_Item{name = "namehash", sig = "namehash :: proc(name: string) -> (types.Hash, Error)", brief = "Computes the EIP-137 namehash of a name."},
+	docs_ir.Api_Item{name = "labelhash", sig = "labelhash :: proc(label: string) -> (types.Hash, Error)", brief = "Computes the EIP-137 labelhash."},
+	docs_ir.Api_Item{name = "dns_encode", sig = "dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes a name in ENSIP-10 DNS wire format."},
+	docs_ir.Api_Item{name = "resolve_address", sig = "resolve_address :: proc(c: ^client.Client, name: string, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.Address, Error)", brief = "Resolves a forward address through the Universal Resolver."},
+	docs_ir.Api_Item{name = "lookup_address", sig = "lookup_address :: proc(c: ^client.Client, addr: types.Address, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (string, Error)", brief = "Performs reverse resolution for an address."},
 }
 
 @(private)
@@ -3415,30 +3420,27 @@ _docs_ir_arr_413 := [?]string{
 
 @(private)
 _docs_ir_arr_414 := [?]string{
-	"onaz:chain/evm/abi",
-	"onaz:chain/evm/eip712",
-	"onaz:chain/evm/rpc",
-	"onaz:chain/evm/signer",
-	"onaz:chain/evm/tx",
 	"onaz:chain/evm/types",
+	"onaz:net/jsonrpc",
 }
 
 @(private)
 _docs_ir_arr_415 := [?]string{
-	"Fills, signs, sends, and waits for transactions with cached chain id and nonce handling.",
-	"Contract calls with ABI encoding, decoding, and revert decoding plus ERC-20, ERC-721, ERC-1155, and Multicall3 helpers.",
-	"EIP-1193 wallet request bridge with opt-in eth_sign controls and calldata builders.",
+	"HTTP, WebSocket, mock, and custom transports behind a tagged union with no vtables.",
+	"Typed methods for chain ID, balances, blocks, calls, gas, receipts, logs, fees, and raw transaction sends.",
+	"Strict QUANTITY/DATA parsing, request builders, response envelopes, and WebSocket subscription support.",
 }
 
 @(private)
 _docs_ir_arr_416 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(rpc_client: rpc.Client, sign_signer: Maybe(signer.Signer) = nil, allocator := context.allocator) -> Client", brief = "Creates a high-level client from RPC transport and optional signer."},
-	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client state and owned caches."},
-	docs_ir.Api_Item{name = "fill_tx", sig = "fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (tx.Tx, Error)", brief = "Fills chain id, nonce, gas, fees, and other absent transaction fields."},
-	docs_ir.Api_Item{name = "send_tx", sig = "send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (types.Hash, Error)", brief = "Fills, signs, and broadcasts a transaction."},
-	docs_ir.Api_Item{name = "erc20_balance_of", sig = "erc20_balance_of :: proc(c: ^Client, token: types.Address, owner: types.Address, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.U256, Error)", brief = "Reads an ERC-20 balance."},
-	docs_ir.Api_Item{name = "erc20_transfer_calldata", sig = "erc20_transfer_calldata :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, Error)", brief = "Builds ERC-20 transfer calldata."},
-	docs_ir.Api_Item{name = "call_contract", sig = "call_contract :: proc{call_contract_function, call_contract_selector}", brief = "Calls a contract function and returns decoded values or raw bytes."},
+	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client", brief = "Creates a client over a transport."},
+	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client and transport state."},
+	docs_ir.Api_Item{name = "chain_id", sig = "chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)", brief = "Fetches eth_chainId."},
+	docs_ir.Api_Item{name = "get_balance", sig = "get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error)", brief = "Fetches an account balance at a block tag."},
+	docs_ir.Api_Item{name = "call", sig = "call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error)", brief = "Performs eth_call and returns owned return bytes."},
+	docs_ir.Api_Item{name = "send_raw_transaction", sig = "send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allocator) -> (types.Hash, Error)", brief = "Broadcasts a signed raw transaction and returns its hash."},
+	docs_ir.Api_Item{name = "get_transaction_receipt", sig = "get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Receipt), Error)", brief = "Fetches a transaction receipt if mined."},
+	docs_ir.Api_Item{name = "ws_transport_init", sig = "ws_transport_init :: proc(url: string, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport", brief = "Creates a WebSocket transport for subscriptions."},
 }
 
 @(private)
@@ -3451,30 +3453,29 @@ _docs_ir_arr_417 := [?]string{
 @(private)
 _docs_ir_arr_418 := [?]string{
 	"onaz:chain/evm/abi",
-	"onaz:chain/evm/client",
 	"onaz:chain/evm/eip712",
 	"onaz:chain/evm/rpc",
 	"onaz:chain/evm/signer",
+	"onaz:chain/evm/tx",
 	"onaz:chain/evm/types",
-	"onaz:crypto/secp256k1",
 }
 
 @(private)
 _docs_ir_arr_419 := [?]string{
-	"Strict EIP-4361 ABNF parser and byte-exact formatter for every SIWE field.",
-	"EIP-191 EOA verification, EIP-1271 contract signatures, and ERC-6492 counterfactual wallet verification.",
-	"Domain, nonce, scheme, chain ID, and time validation with signing through the EVM signer.",
+	"Fills, signs, sends, and waits for transactions with cached chain id and nonce handling.",
+	"Contract calls with ABI encoding, decoding, and revert decoding plus ERC-20, ERC-721, ERC-1155, and Multicall3 helpers.",
+	"EIP-1193 wallet request bridge with opt-in eth_sign controls and calldata builders.",
 }
 
 @(private)
 _docs_ir_arr_420 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "parse", sig = "parse :: proc(text: string, allocator := context.allocator) -> (Message, Error)", brief = "Parses a SIWE message into a Message struct."},
-	docs_ir.Api_Item{name = "format", sig = "format :: proc(msg: Message, allocator := context.allocator) -> (string, Error)", brief = "Formats a Message byte-exactly as a SIWE string."},
-	docs_ir.Api_Item{name = "message_destroy", sig = "message_destroy :: proc(msg: ^Message, allocator := context.allocator)", brief = "Frees owned strings in a parsed Message."},
-	docs_ir.Api_Item{name = "sign", sig = "sign :: proc(s: ^signer.Signer, msg: Message, allocator := context.allocator) -> (types.Signature, Error)", brief = "Signs a SIWE message with an EVM signer."},
-	docs_ir.Api_Item{name = "verify", sig = "verify :: proc(msg_text: string, signature: types.Signature, now: time.Time, opts: Verify_Options, allocator := context.allocator) -> Error", brief = "Verifies a SIWE message signature and claims."},
-	docs_ir.Api_Item{name = "signing_hash", sig = "signing_hash :: proc(msg_text: string) -> types.Hash", brief = "Returns the EIP-191 hash signed by SIWE."},
-	docs_ir.Api_Item{name = "generate_nonce", sig = "generate_nonce :: proc(allocator := context.allocator) -> (string, Error)", brief = "Generates a random SIWE nonce."},
+	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(rpc_client: rpc.Client, sign_signer: Maybe(signer.Signer) = nil, allocator := context.allocator) -> Client", brief = "Creates a high-level client from RPC transport and optional signer."},
+	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client state and owned caches."},
+	docs_ir.Api_Item{name = "fill_tx", sig = "fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (tx.Tx, Error)", brief = "Fills chain id, nonce, gas, fees, and other absent transaction fields."},
+	docs_ir.Api_Item{name = "send_tx", sig = "send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (types.Hash, Error)", brief = "Fills, signs, and broadcasts a transaction."},
+	docs_ir.Api_Item{name = "erc20_balance_of", sig = "erc20_balance_of :: proc(c: ^Client, token: types.Address, owner: types.Address, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.U256, Error)", brief = "Reads an ERC-20 balance."},
+	docs_ir.Api_Item{name = "erc20_transfer_calldata", sig = "erc20_transfer_calldata :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, Error)", brief = "Builds ERC-20 transfer calldata."},
+	docs_ir.Api_Item{name = "call_contract", sig = "call_contract :: proc{call_contract_function, call_contract_selector}", brief = "Calls a contract function and returns decoded values or raw bytes."},
 }
 
 @(private)
@@ -3486,27 +3487,31 @@ _docs_ir_arr_421 := [?]string{
 
 @(private)
 _docs_ir_arr_422 := [?]string{
-	"onaz:crypto/bip39",
-	"onaz:crypto/slip10",
-	"onaz:encoding/base58",
+	"onaz:chain/evm/abi",
+	"onaz:chain/evm/client",
+	"onaz:chain/evm/eip712",
+	"onaz:chain/evm/rpc",
+	"onaz:chain/evm/signer",
+	"onaz:chain/evm/types",
+	"onaz:crypto/secp256k1",
 }
 
 @(private)
 _docs_ir_arr_423 := [?]string{
-	"Pubkey, Signature, and Hash Base58 codecs, Ed25519 keypairs from seeds, SLIP-10 accounts, BIP-39 mnemonics, and CLI JSON.",
-	"Legacy and v0 message compilation and serialization, signed transactions, and strict compact-u16 and verification.",
-	"System, ComputeBudget, Memo, SPL TransferChecked, and associated-token-address helpers, plus PDA derivation.",
+	"Strict EIP-4361 ABNF parser and byte-exact formatter for every SIWE field.",
+	"EIP-191 EOA verification, EIP-1271 contract signatures, and ERC-6492 counterfactual wallet verification.",
+	"Domain, nonce, scheme, chain ID, and time validation with signing through the EVM signer.",
 }
 
 @(private)
 _docs_ir_arr_424 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "keypair_from_mnemonic", sig = "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)", brief = "Derives a Solana keypair from a BIP-39 mnemonic."},
-	docs_ir.Api_Item{name = "keypair_from_slip10", sig = "keypair_from_slip10 :: proc(seed: []u8, account: u32 = 0) -> (Keypair, Error)", brief = "Derives a Solana keypair through SLIP-0010."},
-	docs_ir.Api_Item{name = "pubkey_from_base58", sig = "pubkey_from_base58 :: proc(s: string) -> (Pubkey, Error)", brief = "Decodes a Base58 public key."},
-	docs_ir.Api_Item{name = "system_transfer", sig = "system_transfer :: proc(from, to: Pubkey, lamports: u64, allocator := context.allocator) -> (Instruction, Error)", brief = "Builds a System program transfer instruction."},
-	docs_ir.Api_Item{name = "transaction_new", sig = "transaction_new :: proc(instructions: []Instruction, payer: Pubkey, recent_blockhash: Hash, allocator := context.allocator) -> (Transaction, Error)", brief = "Compiles a legacy transaction from instructions and a payer."},
-	docs_ir.Api_Item{name = "transaction_sign", sig = "transaction_sign :: proc(tx: ^Transaction, keypairs: []Keypair, allocator := context.allocator) -> Error", brief = "Signs a transaction with the supplied keypairs."},
-	docs_ir.Api_Item{name = "find_program_address", sig = "find_program_address :: proc(seeds: []string, program_id: Pubkey) -> (Pubkey, u8, Error)", brief = "Derives a program-associated address and bump seed."},
+	docs_ir.Api_Item{name = "parse", sig = "parse :: proc(text: string, allocator := context.allocator) -> (Message, Error)", brief = "Parses a SIWE message into a Message struct."},
+	docs_ir.Api_Item{name = "format", sig = "format :: proc(msg: Message, allocator := context.allocator) -> (string, Error)", brief = "Formats a Message byte-exactly as a SIWE string."},
+	docs_ir.Api_Item{name = "message_destroy", sig = "message_destroy :: proc(msg: ^Message, allocator := context.allocator)", brief = "Frees owned strings in a parsed Message."},
+	docs_ir.Api_Item{name = "sign", sig = "sign :: proc(s: ^signer.Signer, msg: Message, allocator := context.allocator) -> (types.Signature, Error)", brief = "Signs a SIWE message with an EVM signer."},
+	docs_ir.Api_Item{name = "verify", sig = "verify :: proc(msg_text: string, signature: types.Signature, now: time.Time, opts: Verify_Options, allocator := context.allocator) -> Error", brief = "Verifies a SIWE message signature and claims."},
+	docs_ir.Api_Item{name = "signing_hash", sig = "signing_hash :: proc(msg_text: string) -> types.Hash", brief = "Returns the EIP-191 hash signed by SIWE."},
+	docs_ir.Api_Item{name = "generate_nonce", sig = "generate_nonce :: proc(allocator := context.allocator) -> (string, Error)", brief = "Generates a random SIWE nonce."},
 }
 
 @(private)
@@ -3518,26 +3523,27 @@ _docs_ir_arr_425 := [?]string{
 
 @(private)
 _docs_ir_arr_426 := [?]string{
-	"onaz:chain/solana/core",
+	"onaz:crypto/bip39",
+	"onaz:crypto/slip10",
 	"onaz:encoding/base58",
-	"onaz:net/jsonrpc",
 }
 
 @(private)
 _docs_ir_arr_427 := [?]string{
-	"High-level typed read calls, transaction sends, simulation, prioritization fees, and token account queries.",
-	"Confirmation polling with commitment and timeout and WebSocket subscription support through net/jsonrpc.",
-	"Re-exported HTTP, WebSocket, mock, and custom transports plus strict value parsers and request builders.",
+	"Pubkey, Signature, and Hash Base58 codecs, Ed25519 keypairs from seeds, SLIP-10 accounts, BIP-39 mnemonics, and CLI JSON.",
+	"Legacy and v0 message compilation and serialization, signed transactions, and strict compact-u16 and verification.",
+	"System, ComputeBudget, Memo, SPL TransferChecked, and associated-token-address helpers, plus PDA derivation.",
 }
 
 @(private)
 _docs_ir_arr_428 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client", brief = "Creates a Solana RPC client over a transport."},
-	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client and transport state."},
-	docs_ir.Api_Item{name = "get_balance", sig = "get_balance :: proc(c: ^Client, pubkey: core.Pubkey, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Balance_Result, Error)", brief = "Fetches a lamport balance."},
-	docs_ir.Api_Item{name = "get_latest_blockhash", sig = "get_latest_blockhash :: proc(c: ^Client, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Latest_Blockhash_Result, Error)", brief = "Fetches the latest blockhash and last valid block height."},
-	docs_ir.Api_Item{name = "confirm_transaction", sig = "confirm_transaction :: proc(c: ^Client, sig: core.Signature, commitment := DEFAULT_COMMITMENT, timeout := CONFIRM_TIMEOUT_DEFAULT, poll := CONFIRM_POLL_DEFAULT, allocator := context.allocator) -> Error", brief = "Polls until a transaction reaches a commitment or times out."},
-	docs_ir.Api_Item{name = "send_transaction", sig = "send_transaction :: proc{send_transaction_tx, send_transaction_bytes}", brief = "Sends a signed transaction and returns its signature."},
+	docs_ir.Api_Item{name = "keypair_from_mnemonic", sig = "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)", brief = "Derives a Solana keypair from a BIP-39 mnemonic."},
+	docs_ir.Api_Item{name = "keypair_from_slip10", sig = "keypair_from_slip10 :: proc(seed: []u8, account: u32 = 0) -> (Keypair, Error)", brief = "Derives a Solana keypair through SLIP-0010."},
+	docs_ir.Api_Item{name = "pubkey_from_base58", sig = "pubkey_from_base58 :: proc(s: string) -> (Pubkey, Error)", brief = "Decodes a Base58 public key."},
+	docs_ir.Api_Item{name = "system_transfer", sig = "system_transfer :: proc(from, to: Pubkey, lamports: u64, allocator := context.allocator) -> (Instruction, Error)", brief = "Builds a System program transfer instruction."},
+	docs_ir.Api_Item{name = "transaction_new", sig = "transaction_new :: proc(instructions: []Instruction, payer: Pubkey, recent_blockhash: Hash, allocator := context.allocator) -> (Transaction, Error)", brief = "Compiles a legacy transaction from instructions and a payer."},
+	docs_ir.Api_Item{name = "transaction_sign", sig = "transaction_sign :: proc(tx: ^Transaction, keypairs: []Keypair, allocator := context.allocator) -> Error", brief = "Signs a transaction with the supplied keypairs."},
+	docs_ir.Api_Item{name = "find_program_address", sig = "find_program_address :: proc(seeds: []string, program_id: Pubkey) -> (Pubkey, u8, Error)", brief = "Derives a program-associated address and bump seed."},
 }
 
 @(private)
@@ -3549,6 +3555,37 @@ _docs_ir_arr_429 := [?]string{
 
 @(private)
 _docs_ir_arr_430 := [?]string{
+	"onaz:chain/solana/core",
+	"onaz:encoding/base58",
+	"onaz:net/jsonrpc",
+}
+
+@(private)
+_docs_ir_arr_431 := [?]string{
+	"High-level typed read calls, transaction sends, simulation, prioritization fees, and token account queries.",
+	"Confirmation polling with commitment and timeout and WebSocket subscription support through net/jsonrpc.",
+	"Re-exported HTTP, WebSocket, mock, and custom transports plus strict value parsers and request builders.",
+}
+
+@(private)
+_docs_ir_arr_432 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client", brief = "Creates a Solana RPC client over a transport."},
+	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client and transport state."},
+	docs_ir.Api_Item{name = "get_balance", sig = "get_balance :: proc(c: ^Client, pubkey: core.Pubkey, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Balance_Result, Error)", brief = "Fetches a lamport balance."},
+	docs_ir.Api_Item{name = "get_latest_blockhash", sig = "get_latest_blockhash :: proc(c: ^Client, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Latest_Blockhash_Result, Error)", brief = "Fetches the latest blockhash and last valid block height."},
+	docs_ir.Api_Item{name = "confirm_transaction", sig = "confirm_transaction :: proc(c: ^Client, sig: core.Signature, commitment := DEFAULT_COMMITMENT, timeout := CONFIRM_TIMEOUT_DEFAULT, poll := CONFIRM_POLL_DEFAULT, allocator := context.allocator) -> Error", brief = "Polls until a transaction reaches a commitment or times out."},
+	docs_ir.Api_Item{name = "send_transaction", sig = "send_transaction :: proc{send_transaction_tx, send_transaction_bytes}", brief = "Sends a signed transaction and returns its signature."},
+}
+
+@(private)
+_docs_ir_arr_433 := [?]string{
+	"linux",
+	"windows",
+	"darwin",
+}
+
+@(private)
+_docs_ir_arr_434 := [?]string{
 	"onaz:crypto/bip39",
 	"onaz:crypto/slip10",
 	"onaz:encoding/base58",
@@ -3556,14 +3593,14 @@ _docs_ir_arr_430 := [?]string{
 }
 
 @(private)
-_docs_ir_arr_431 := [?]string{
+_docs_ir_arr_435 := [?]string{
 	"Ed25519 keypairs from seed, mnemonic, or suiprivkey Bech32 and 0x-hex address formatting.",
 	"Sui intent message digests for TransactionData and PersonalMessage with base64 serialized signatures.",
 	"BCS TransactionData V1 codec, pay_sui builder, transaction digest, and signature verification.",
 }
 
 @(private)
-_docs_ir_arr_432 := [?]docs_ir.Api_Item{
+_docs_ir_arr_436 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "keypair_from_mnemonic", sig = "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)", brief = "Derives a Sui Ed25519 keypair from a BIP-39 mnemonic."},
 	docs_ir.Api_Item{name = "keypair_address", sig = "keypair_address :: proc(kp: Keypair) -> Address", brief = "Derives the Sui address for a keypair."},
 	docs_ir.Api_Item{name = "address_from_hex", sig = "address_from_hex :: proc(s: string) -> (Address, Error)", brief = "Parses a 0x-hex Sui address."},
@@ -3576,28 +3613,28 @@ _docs_ir_arr_432 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_433 := [?]string{
+_docs_ir_arr_437 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_434 := [?]string{
+_docs_ir_arr_438 := [?]string{
 	"onaz:chain/sui/core",
 	"onaz:encoding/base58",
 	"onaz:net/jsonrpc",
 }
 
 @(private)
-_docs_ir_arr_435 := [?]string{
+_docs_ir_arr_439 := [?]string{
 	"Typed balance, coin, object, transaction, event, and dry-run/execute calls with owned result types.",
 	"One-call pay_sui_and_execute performs gas price lookup, coin selection, pay_sui, dry run, sign, and execute.",
 	"HTTP, mock, and custom transports, strict parsers, request builders, and result decoders.",
 }
 
 @(private)
-_docs_ir_arr_436 := [?]docs_ir.Api_Item{
+_docs_ir_arr_440 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "client_init", sig = "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client", brief = "Creates a Sui RPC client over a transport."},
 	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client and transport state."},
 	docs_ir.Api_Item{name = "get_balance", sig = "get_balance :: proc(c: ^Client, owner: sui.Address, coin_type := DEFAULT_COIN_TYPE, allocator := context.allocator) -> (Balance, Error)", brief = "Fetches a coin balance for an address."},
@@ -3609,14 +3646,14 @@ _docs_ir_arr_436 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_437 := [?]string{
+_docs_ir_arr_441 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_438 := [?]string{
+_docs_ir_arr_442 := [?]string{
 	"onaz:crypto/bip39",
 	"onaz:crypto/secp256k1",
 	"onaz:crypto/slip10",
@@ -3624,14 +3661,14 @@ _docs_ir_arr_438 := [?]string{
 }
 
 @(private)
-_docs_ir_arr_439 := [?]string{
+_docs_ir_arr_443 := [?]string{
 	"Ed25519 and ECDSA keys from seeds, DER, or Hedera mnemonic derivation paths, with signing and verification.",
 	"HIP-15 account ID parsing and formatting with checksums and EVM address conversions.",
 	"Protobuf-encoded TransactionBody and CryptoTransfer builders, signed transactions, SHA-384 hashes, and verification.",
 }
 
 @(private)
-_docs_ir_arr_440 := [?]docs_ir.Api_Item{
+_docs_ir_arr_444 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "transfer_hbar", sig = "transfer_hbar :: proc(from, to: Account_Id, tinybars: i64, node: Account_Id, valid_start: Timestamp, fee: u64, memo: string, allocator := context.allocator) -> (Transaction_Body, Error)", brief = "Builds a balanced two-entry HBAR CryptoTransfer body."},
 	docs_ir.Api_Item{name = "body_to_bytes", sig = "body_to_bytes :: proc(body: Transaction_Body, allocator := context.allocator) -> ([]u8, Error)", brief = "Serializes a TransactionBody to protobuf bytes."},
 	docs_ir.Api_Item{name = "sign_body", sig = "sign_body :: proc(body_bytes: []u8, keys: []Key, allocator := context.allocator) -> (Signed_Transaction, Error)", brief = "Builds the signature map and SignedTransaction for body bytes."},
@@ -3643,27 +3680,27 @@ _docs_ir_arr_440 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_441 := [?]string{
+_docs_ir_arr_445 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_442 := [?]string{
+_docs_ir_arr_446 := [?]string{
 	"onaz:chain/hedera/core",
 	"onaz:net/http",
 }
 
 @(private)
-_docs_ir_arr_443 := [?]string{
+_docs_ir_arr_447 := [?]string{
 	"High-level endpoints for account info, balances, tokens, transactions, exchange rates, fees, network nodes, and contract call simulation.",
 	"Bounded link-following paginators for paged endpoints with explicit max_pages limits.",
 	"HTTP, mock, and custom transports, strict JSON decoders, URL query builders, and owned result destructors.",
 }
 
 @(private)
-_docs_ir_arr_444 := [?]docs_ir.Api_Item{
+_docs_ir_arr_448 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "http_client_init", sig = "http_client_init :: proc(base_url: string, allocator := context.allocator) -> Client", brief = "Creates a live mirror client for a base URL."},
 	docs_ir.Api_Item{name = "client_destroy", sig = "client_destroy :: proc(c: ^Client)", brief = "Frees client state."},
 	docs_ir.Api_Item{name = "account_info", sig = "account_info :: proc(c: ^Client, account_ref: string, allocator := context.allocator) -> (Account_Info, Error)", brief = "Fetches account balance, key, memo, EVM address, and metadata."},
@@ -3675,14 +3712,14 @@ _docs_ir_arr_444 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_445 := [?]string{
+_docs_ir_arr_449 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_446 := [?]string{
+_docs_ir_arr_450 := [?]string{
 	"onaz:chain/evm/eip712",
 	"onaz:chain/evm/signer",
 	"onaz:chain/evm/tx",
@@ -3698,14 +3735,14 @@ _docs_ir_arr_446 := [?]string{
 }
 
 @(private)
-_docs_ir_arr_447 := [?]string{
+_docs_ir_arr_451 := [?]string{
 	"One wallet for EVM, Solana, Sui, Hedera Ed25519, and Hedera ECDSA with per-chain derivation paths and address formats.",
 	"BIP-39 mnemonic or single-key import, password unlock/lock/change, add/remove accounts, and optional Hedera account mappings.",
 	"Message and transaction signing dispatch plus crash-safe OWAL files combining authenticated metadata and an Argon2id vault blob; file helpers excluded from js/wasm.",
 }
 
 @(private)
-_docs_ir_arr_448 := [?]docs_ir.Api_Item{
+_docs_ir_arr_452 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "wallet_create", sig = "wallet_create :: proc(password: string, word_count: bip39.Word_Count, allocator := context.allocator, params := DEFAULT_KDF) -> (w: Wallet, mnemonic: string, err: Error)", brief = "Creates a fresh wallet and returns its one-time BIP-39 mnemonic."},
 	docs_ir.Api_Item{name = "wallet_import_mnemonic", sig = "wallet_import_mnemonic :: proc(phrase: string, passphrase: string, password: string, allocator := context.allocator, params := DEFAULT_KDF) -> (Wallet, Error)", brief = "Imports a wallet from an existing BIP-39 mnemonic."},
 	docs_ir.Api_Item{name = "wallet_unlock", sig = "wallet_unlock :: proc(w: ^Wallet, password: string) -> Error", brief = "Unlocks the encrypted seed with the password."},
@@ -3719,57 +3756,23 @@ _docs_ir_arr_448 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_449 := [?]docs_ir.Package_Spec{
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/types", name = "types", path = "lib/chain/evm/types", brief = "Zero-dependency stack-allocated EVM primitives for U256, I256, addresses, hashes, signatures, Keccak-256, and units.", status = "stable", guide = "", example = "import types \"onaz:chain/evm/types\"\n\none_ether, err := types.parse_units(\"1.0\", u8(types.Unit.Ether))\naddr := types.address_from_uncompressed_pubkey(pub64)\ncs := types.address_to_checksum(addr)\ndefer delete(cs)\n_ = one_ether; _ = err\n", wasm_safe = true, platforms = _docs_ir_arr_386[:], highlights = _docs_ir_arr_387[:], api = _docs_ir_arr_388[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/tx", name = "tx", path = "lib/chain/evm/tx", brief = "Ethereum transaction envelopes, EIP-2718 encoding, signing hashes, secp256k1 signing, and sender recovery.", status = "stable", guide = "", example = "import tx \"onaz:chain/evm/tx\"\nimport types \"onaz:chain/evm/types\"\nimport secp256k1 \"onaz:crypto/secp256k1\"\n\nctx, _ := secp256k1.context_create()\ndefer secp256k1.context_destroy(&ctx)\nt := tx.Eip1559_Tx{\n    chain_id = 1,\n    nonce = 0,\n    max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),\n    max_fee_per_gas = types.u256_from_u64(20_000_000_000),\n    gas_limit = 21000,\n    to = recip,\n    value = types.u256_from_u64(1_000_000_000_000_000_000),\n}\nsigned, _ := tx.tx_sign(&ctx, t, seckey)\nraw, _ := tx.signed_tx_encode(signed)\ndefer delete(raw)\nsender, _ := tx.signed_tx_recover_sender(&ctx, signed)\ndecoded, _ := tx.signed_tx_decode(raw)\ndefer tx.signed_tx_destroy(&decoded)\n_ = sender\n", wasm_safe = true, platforms = _docs_ir_arr_389[:], depends = _docs_ir_arr_390[:], highlights = _docs_ir_arr_391[:], api = _docs_ir_arr_392[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/abi", name = "abi", path = "lib/chain/evm/abi", brief = "Pure-Odin Solidity ABI type parsing, encoding, strict decoding, events, reverts, and JSON ABI.", status = "stable", guide = "", example = "import abi \"onaz:chain/evm/abi\"\n\nselector := abi.function_selector(\"transfer(address,uint256)\")\ntyp, err := abi.parse_type(\"uint256\")\nif err == nil {\n    // build values and encode_call / decode_call\n    _ = typ\n}\n_ = selector\n", wasm_safe = true, platforms = _docs_ir_arr_393[:], depends = _docs_ir_arr_394[:], highlights = _docs_ir_arr_395[:], api = _docs_ir_arr_396[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/eip712", name = "eip712", path = "lib/chain/evm/eip712", brief = "Pure-Odin EIP-191 and EIP-712 hashing with typed-data JSON parsing.", status = "stable", guide = "", example = "import \"onaz:chain/evm/eip712\"\nimport types \"onaz:chain/evm/types\"\n\ntd, err := eip712.parse_typed_data_json(payload)\nif err == nil {\n    defer eip712.typed_data_destroy(&td)\n    hash, herr := eip712.typed_data_signing_hash(td)\n    _ = hash; _ = herr\n}\nsigned := eip712.personal_sign_hash(transmute([]u8)string(\"hello\"))\n", wasm_safe = true, platforms = _docs_ir_arr_397[:], depends = _docs_ir_arr_398[:], highlights = _docs_ir_arr_399[:], api = _docs_ir_arr_400[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/signer", name = "signer", path = "lib/chain/evm/signer", brief = "Local, HD-derived, and external EVM signers behind one tagged union.", status = "stable", guide = "", example = "import signer \"onaz:chain/evm/signer\"\n\nhd, err := signer.from_mnemonic(phrase, \"\")\nif err == nil {\n    s: signer.Signer = hd\n    defer signer.signer_destroy(&s)\n    signature, sign_err := signer.signer_sign_message(&s, message)\n    // Check sign_err before using signature.\n    _ = signature; _ = sign_err\n}\n", wasm_safe = true, platforms = _docs_ir_arr_401[:], depends = _docs_ir_arr_402[:], highlights = _docs_ir_arr_403[:], api = _docs_ir_arr_404[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/ens", name = "ens", path = "lib/chain/evm/ens", brief = "ENSIP-15 normalization, namehash, DNS encoding, calldata, and forward/reverse resolution.", status = "stable", guide = "", example = "import ens \"onaz:chain/evm/ens\"\n\naddr, err := ens.resolve_address(&c, \"vitalik.eth\")\nif err == nil {\n    // use resolved EVM address\n}\nnode, nerr := ens.namehash(\"vitalik.eth\")\n_ = node; _ = nerr; _ = addr\n", wasm_safe = false, platforms = _docs_ir_arr_405[:], depends = _docs_ir_arr_406[:], highlights = _docs_ir_arr_407[:], api = _docs_ir_arr_408[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/rpc", name = "evm_rpc", path = "lib/chain/evm/rpc", brief = "Ethereum JSON-RPC 2.0 client and transport layer typed with EVM primitives.", status = "stable", guide = "", example = "import rpc \"onaz:chain/evm/rpc\"\n\nc := rpc.client_init(rpc.http_transport_init(\"https://eth.llamarpc.com\"))\ndefer rpc.client_destroy(&c)\ncid, err := rpc.chain_id(&c)\nif err == nil {\n    // use chain id\n    _ = cid\n}\n", wasm_safe = false, platforms = _docs_ir_arr_409[:], depends = _docs_ir_arr_410[:], highlights = _docs_ir_arr_411[:], api = _docs_ir_arr_412[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/client", name = "client", path = "lib/chain/evm/client", brief = "High-level EVM client composing RPC, ABI, transactions, EIP-712, signer, and standard token helpers.", status = "stable", guide = "", example = "import \"onaz:chain/evm/client\"\nimport rpc \"onaz:chain/evm/rpc\"\nimport signer \"onaz:chain/evm/signer\"\nimport types \"onaz:chain/evm/types\"\n\nlocal, _ := signer.from_hex(\"ac0974...ff80\")\ns: signer.Signer = local\nc := client.client_init(rpc.client_init(mock_transport), s)\ndefer client.client_destroy(&c)\nbal, err := client.erc20_balance_of(&c, token, owner)\n_ = bal; _ = err\n", wasm_safe = false, platforms = _docs_ir_arr_413[:], depends = _docs_ir_arr_414[:], highlights = _docs_ir_arr_415[:], api = _docs_ir_arr_416[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/evm/siwe", name = "siwe", path = "lib/chain/evm/siwe", brief = "EIP-4361 Sign-In with Ethereum message parsing, formatting, signing, and verification.", status = "stable", guide = "", example = "import \"core:time\"\nimport siwe \"onaz:chain/evm/siwe\"\n\nmsg, err := siwe.parse(text, context.allocator)\ndefer siwe.message_destroy(&msg, context.allocator)\nformatted, ferr := siwe.format(msg, context.allocator)\nsig, serr := siwe.sign(&signer, msg, context.allocator)\nverr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{\n    domain = \"example.com\", nonce = \"32891756\",\n}, context.allocator)\n_ = formatted; _ = err; _ = ferr; _ = serr; _ = verr\n", wasm_safe = false, platforms = _docs_ir_arr_417[:], depends = _docs_ir_arr_418[:], highlights = _docs_ir_arr_419[:], api = _docs_ir_arr_420[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/solana/core", name = "solana_core", path = "lib/chain/solana/core", brief = "Pure-Odin Solana keys, base58 types, messages, transactions, PDAs, and program helpers.", status = "stable", guide = "", example = "import core \"onaz:chain/solana/core\"\n\nkp, _ := core.keypair_from_mnemonic(\n    \"test test test test test test test test test test test junk\", \"\", 0,\n)\ndefer core.keypair_destroy(&kp)\nix, _ := core.system_transfer(kp.pubkey, recipient, 1_000_000)\ndefer core.instruction_destroy(&ix)\ninstructions := [1]core.Instruction{ix}\ntx, _ := core.transaction_new(instructions[:], kp.pubkey, blockhash)\ndefer core.transaction_destroy(&tx)\nkeypairs := [1]core.Keypair{kp}\n_ = core.transaction_sign(&tx, keypairs[:])\nraw, _ := core.transaction_serialize(tx)\ndefer delete(raw)\n", wasm_safe = true, platforms = _docs_ir_arr_421[:], depends = _docs_ir_arr_422[:], highlights = _docs_ir_arr_423[:], api = _docs_ir_arr_424[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/solana/rpc", name = "sol_rpc", path = "lib/chain/solana/rpc", brief = "Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions.", status = "stable", guide = "", example = "import rpc \"onaz:chain/solana/rpc\"\n\nc := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))\ndefer rpc.client_destroy(&c)\nbh, err := rpc.get_latest_blockhash(&c)\nif err != nil {\n    return\n}\n// build and sign a core.Transaction with bh.value.blockhash, then send it.\n_ = bh\n", wasm_safe = false, platforms = _docs_ir_arr_425[:], depends = _docs_ir_arr_426[:], highlights = _docs_ir_arr_427[:], api = _docs_ir_arr_428[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/sui/core", name = "sui_core", path = "lib/chain/sui/core", brief = "Pure-Odin Sui keypairs, Bech32 private keys, addresses, intent signing, and BCS TransactionData.", status = "stable", guide = "", example = "import sui \"onaz:chain/sui/core\"\n\nkp, err := sui.keypair_from_mnemonic(mnemonic, \"\")\ndefer sui.keypair_wipe(&kp)\naddr := sui.keypair_address(kp)\naddr_text := sui.address_to_hex(addr)\ndefer delete(addr_text)\ntx, tx_err := sui.pay_sui(addr, recipient, 1_000, gas_coins, 1_000, 1_000_000)\ndefer sui.transaction_data_destroy(&tx)\ntx_bytes, bytes_err := sui.transaction_bytes(tx)\ndefer delete(tx_bytes)\nsig, sig_err := sui.sign_transaction(kp, tx_bytes)\ndefer delete(sig)\n_ = err; _ = tx_err; _ = bytes_err; _ = sig_err\n", wasm_safe = true, platforms = _docs_ir_arr_429[:], depends = _docs_ir_arr_430[:], highlights = _docs_ir_arr_431[:], api = _docs_ir_arr_432[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/sui/rpc", name = "sui_rpc", path = "lib/chain/sui/rpc", brief = "Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow.", status = "stable", guide = "", example = "import rpc \"onaz:chain/sui/rpc\"\nimport sui \"onaz:chain/sui/core\"\n\nc := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))\ndefer rpc.client_destroy(&c)\nowner, _ := sui.address_from_hex(\"0xa2d14fad...\")\nbal, err := rpc.get_balance(&c, owner)\nif err != nil {\n    rpc.error_destroy(&err)\n    return\n}\ndefer rpc.balance_destroy(&bal)\n", wasm_safe = false, platforms = _docs_ir_arr_433[:], depends = _docs_ir_arr_434[:], highlights = _docs_ir_arr_435[:], api = _docs_ir_arr_436[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/hedera/core", name = "hedera_core", path = "lib/chain/hedera/core", brief = "Hedera keys, account IDs with HIP-15 checksums, hand-built CryptoTransfer transactions, and signing.", status = "stable", guide = "", example = "import hedera \"onaz:chain/hedera/core\"\n\nbody, _ := hedera.transfer_hbar(\n    hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678}, 1000,\n    hedera.Account_Id{num = 3}, hedera.Timestamp{seconds = 1700000000},\n    100000, \"hi\")\ndefer hedera.transaction_body_destroy(&body)\nbody_bytes, _ := hedera.body_to_bytes(body)\ndefer delete(body_bytes)\nkey := hedera.key_from_ed25519_seed(seed32)\ndefer hedera.key_wipe(&key)\nstx, _ := hedera.sign_body(body_bytes, []hedera.Key{key})\ndefer hedera.signed_transaction_destroy(&stx)\nraw, _ := hedera.transaction_to_bytes(stx)\ndefer delete(raw)\nhash := hedera.transaction_hash(raw)\nok := hedera.transaction_verify(raw, context.allocator)\n_ = hash; _ = ok\n", wasm_safe = true, platforms = _docs_ir_arr_437[:], depends = _docs_ir_arr_438[:], highlights = _docs_ir_arr_439[:], api = _docs_ir_arr_440[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/hedera/mirror", name = "mirror", path = "lib/chain/hedera/mirror", brief = "Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls.", status = "stable", guide = "", example = "import mirror \"onaz:chain/hedera/mirror\"\n\nc := mirror.http_client_init(mirror.TESTNET_BASE_URL)\ndefer mirror.client_destroy(&c)\ninfo, err := mirror.account_info(&c, \"0.0.2\")\nif err != nil {\n    return\n}\ndefer mirror.account_info_destroy(&info)\n", wasm_safe = false, platforms = _docs_ir_arr_441[:], depends = _docs_ir_arr_442[:], highlights = _docs_ir_arr_443[:], api = _docs_ir_arr_444[:]},
-	docs_ir.Package_Spec{import_path = "onaz:chain/wallet", name = "wallet", path = "lib/chain/wallet", brief = "Multi-chain wallet core with locked state, account derivation, signing, and crash-safe encrypted wallet files.", status = "stable", guide = "", example = "import wallet \"onaz:chain/wallet\"\n\nw, phrase, create_err := wallet.wallet_create(\"password\", .W12, context.allocator)\nif create_err != nil { return }\ndefer wallet.wallet_destroy(&w)\nhandle, add_err := wallet.account_add(&w, .Evm, 0, \"main\")\nif add_err == nil {\n    address, _ := wallet.account_address(&w, handle)\n    sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string(\"hello\"))\n    if sign_err == nil {\n        wallet.message_signature_destroy(&sig)\n    }\n    _ = wallet.wallet_save(&w, \"wallet.owal\")\n    _ = address\n}\n_ = phrase\n", wasm_safe = true, platforms = _docs_ir_arr_445[:], depends = _docs_ir_arr_446[:], highlights = _docs_ir_arr_447[:], api = _docs_ir_arr_448[:]},
-}
-
-@(private)
-_docs_ir_arr_450 := [?]string{
-	"linux",
-	"windows",
-	"darwin",
-}
-
-@(private)
-_docs_ir_arr_451 := [?]string{
-	"onaz:encoding/yaml",
-	"onaz:pack/core",
-	"onaz:pack/linux",
-	"onaz:pack/windows",
-}
-
-@(private)
-_docs_ir_arr_452 := [?]string{
-	"One Config struct drives file, folder, and icon collection plus Linux and Windows packaging.",
-	"Compose-style pack.yml loading backed by onaz:encoding/yaml and deterministic build IDs.",
-	"run_linux, run_windows, run_bash, and run_pwsh update release manifests and report artifacts.",
-}
-
-@(private)
-_docs_ir_arr_453 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "load_yaml_file", sig = "load_yaml_file :: proc(path: string, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)", brief = "Loads a compose-style pack.yml file into a Config."},
-	docs_ir.Api_Item{name = "load_yaml_bytes", sig = "load_yaml_bytes :: proc(data: []u8, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)", brief = "Parses pack configuration YAML bytes."},
-	docs_ir.Api_Item{name = "run_linux", sig = "run_linux :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)", brief = "Builds configured Linux packages and artifacts."},
-	docs_ir.Api_Item{name = "run_windows", sig = "run_windows :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)", brief = "Builds configured Windows MSI and installer artifacts."},
-	docs_ir.Api_Item{name = "run_bash", sig = "run_bash :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)", brief = "Generates an online Bash install script."},
-	docs_ir.Api_Item{name = "run_pwsh", sig = "run_pwsh :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)", brief = "Generates a PowerShell 7 online install script."},
-	docs_ir.Api_Item{name = "loaded_config_destroy", sig = "loaded_config_destroy :: proc(lc: ^Loaded_Config)", brief = "Frees a loaded configuration and owned strings."},
-	docs_ir.Api_Item{name = "run_report_destroy", sig = "run_report_destroy :: proc(r: ^Run_Report, allocator := context.allocator)", brief = "Frees artifacts listed in a run report."},
+_docs_ir_arr_453 := [?]docs_ir.Package_Spec{
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/types", name = "types", path = "lib/chain/evm/types", brief = "Zero-dependency stack-allocated EVM primitives for U256, I256, addresses, hashes, signatures, Keccak-256, and units.", status = "stable", guide = "", example = "import types \"onaz:chain/evm/types\"\n\none_ether, err := types.parse_units(\"1.0\", u8(types.Unit.Ether))\naddr := types.address_from_uncompressed_pubkey(pub64)\ncs := types.address_to_checksum(addr)\ndefer delete(cs)\n_ = one_ether; _ = err\n", wasm_safe = true, platforms = _docs_ir_arr_390[:], highlights = _docs_ir_arr_391[:], api = _docs_ir_arr_392[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/tx", name = "tx", path = "lib/chain/evm/tx", brief = "Ethereum transaction envelopes, EIP-2718 encoding, signing hashes, secp256k1 signing, and sender recovery.", status = "stable", guide = "", example = "import tx \"onaz:chain/evm/tx\"\nimport types \"onaz:chain/evm/types\"\nimport secp256k1 \"onaz:crypto/secp256k1\"\n\nctx, _ := secp256k1.context_create()\ndefer secp256k1.context_destroy(&ctx)\nt := tx.Eip1559_Tx{\n    chain_id = 1,\n    nonce = 0,\n    max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),\n    max_fee_per_gas = types.u256_from_u64(20_000_000_000),\n    gas_limit = 21000,\n    to = recip,\n    value = types.u256_from_u64(1_000_000_000_000_000_000),\n}\nsigned, _ := tx.tx_sign(&ctx, t, seckey)\nraw, _ := tx.signed_tx_encode(signed)\ndefer delete(raw)\nsender, _ := tx.signed_tx_recover_sender(&ctx, signed)\ndecoded, _ := tx.signed_tx_decode(raw)\ndefer tx.signed_tx_destroy(&decoded)\n_ = sender\n", wasm_safe = true, platforms = _docs_ir_arr_393[:], depends = _docs_ir_arr_394[:], highlights = _docs_ir_arr_395[:], api = _docs_ir_arr_396[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/abi", name = "abi", path = "lib/chain/evm/abi", brief = "Pure-Odin Solidity ABI type parsing, encoding, strict decoding, events, reverts, and JSON ABI.", status = "stable", guide = "", example = "import abi \"onaz:chain/evm/abi\"\n\nselector := abi.function_selector(\"transfer(address,uint256)\")\ntyp, err := abi.parse_type(\"uint256\")\nif err == nil {\n    // build values and encode_call / decode_call\n    _ = typ\n}\n_ = selector\n", wasm_safe = true, platforms = _docs_ir_arr_397[:], depends = _docs_ir_arr_398[:], highlights = _docs_ir_arr_399[:], api = _docs_ir_arr_400[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/eip712", name = "eip712", path = "lib/chain/evm/eip712", brief = "Pure-Odin EIP-191 and EIP-712 hashing with typed-data JSON parsing.", status = "stable", guide = "", example = "import \"onaz:chain/evm/eip712\"\nimport types \"onaz:chain/evm/types\"\n\ntd, err := eip712.parse_typed_data_json(payload)\nif err == nil {\n    defer eip712.typed_data_destroy(&td)\n    hash, herr := eip712.typed_data_signing_hash(td)\n    _ = hash; _ = herr\n}\nsigned := eip712.personal_sign_hash(transmute([]u8)string(\"hello\"))\n", wasm_safe = true, platforms = _docs_ir_arr_401[:], depends = _docs_ir_arr_402[:], highlights = _docs_ir_arr_403[:], api = _docs_ir_arr_404[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/signer", name = "signer", path = "lib/chain/evm/signer", brief = "Local, HD-derived, and external EVM signers behind one tagged union.", status = "stable", guide = "", example = "import signer \"onaz:chain/evm/signer\"\n\nhd, err := signer.from_mnemonic(phrase, \"\")\nif err == nil {\n    s: signer.Signer = hd\n    defer signer.signer_destroy(&s)\n    signature, sign_err := signer.signer_sign_message(&s, message)\n    // Check sign_err before using signature.\n    _ = signature; _ = sign_err\n}\n", wasm_safe = true, platforms = _docs_ir_arr_405[:], depends = _docs_ir_arr_406[:], highlights = _docs_ir_arr_407[:], api = _docs_ir_arr_408[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/ens", name = "ens", path = "lib/chain/evm/ens", brief = "ENSIP-15 normalization, namehash, DNS encoding, calldata, and forward/reverse resolution.", status = "stable", guide = "", example = "import ens \"onaz:chain/evm/ens\"\n\naddr, err := ens.resolve_address(&c, \"vitalik.eth\")\nif err == nil {\n    // use resolved EVM address\n}\nnode, nerr := ens.namehash(\"vitalik.eth\")\n_ = node; _ = nerr; _ = addr\n", wasm_safe = false, platforms = _docs_ir_arr_409[:], depends = _docs_ir_arr_410[:], highlights = _docs_ir_arr_411[:], api = _docs_ir_arr_412[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/rpc", name = "evm_rpc", path = "lib/chain/evm/rpc", brief = "Ethereum JSON-RPC 2.0 client and transport layer typed with EVM primitives.", status = "stable", guide = "", example = "import rpc \"onaz:chain/evm/rpc\"\n\nc := rpc.client_init(rpc.http_transport_init(\"https://eth.llamarpc.com\"))\ndefer rpc.client_destroy(&c)\ncid, err := rpc.chain_id(&c)\nif err == nil {\n    // use chain id\n    _ = cid\n}\n", wasm_safe = false, platforms = _docs_ir_arr_413[:], depends = _docs_ir_arr_414[:], highlights = _docs_ir_arr_415[:], api = _docs_ir_arr_416[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/client", name = "client", path = "lib/chain/evm/client", brief = "High-level EVM client composing RPC, ABI, transactions, EIP-712, signer, and standard token helpers.", status = "stable", guide = "", example = "import \"onaz:chain/evm/client\"\nimport rpc \"onaz:chain/evm/rpc\"\nimport signer \"onaz:chain/evm/signer\"\nimport types \"onaz:chain/evm/types\"\n\nlocal, _ := signer.from_hex(\"ac0974...ff80\")\ns: signer.Signer = local\nc := client.client_init(rpc.client_init(mock_transport), s)\ndefer client.client_destroy(&c)\nbal, err := client.erc20_balance_of(&c, token, owner)\n_ = bal; _ = err\n", wasm_safe = false, platforms = _docs_ir_arr_417[:], depends = _docs_ir_arr_418[:], highlights = _docs_ir_arr_419[:], api = _docs_ir_arr_420[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/evm/siwe", name = "siwe", path = "lib/chain/evm/siwe", brief = "EIP-4361 Sign-In with Ethereum message parsing, formatting, signing, and verification.", status = "stable", guide = "", example = "import \"core:time\"\nimport siwe \"onaz:chain/evm/siwe\"\n\nmsg, err := siwe.parse(text, context.allocator)\ndefer siwe.message_destroy(&msg, context.allocator)\nformatted, ferr := siwe.format(msg, context.allocator)\nsig, serr := siwe.sign(&signer, msg, context.allocator)\nverr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{\n    domain = \"example.com\", nonce = \"32891756\",\n}, context.allocator)\n_ = formatted; _ = err; _ = ferr; _ = serr; _ = verr\n", wasm_safe = false, platforms = _docs_ir_arr_421[:], depends = _docs_ir_arr_422[:], highlights = _docs_ir_arr_423[:], api = _docs_ir_arr_424[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/solana/core", name = "solana_core", path = "lib/chain/solana/core", brief = "Pure-Odin Solana keys, base58 types, messages, transactions, PDAs, and program helpers.", status = "stable", guide = "", example = "import core \"onaz:chain/solana/core\"\n\nkp, _ := core.keypair_from_mnemonic(\n    \"test test test test test test test test test test test junk\", \"\", 0,\n)\ndefer core.keypair_destroy(&kp)\nix, _ := core.system_transfer(kp.pubkey, recipient, 1_000_000)\ndefer core.instruction_destroy(&ix)\ninstructions := [1]core.Instruction{ix}\ntx, _ := core.transaction_new(instructions[:], kp.pubkey, blockhash)\ndefer core.transaction_destroy(&tx)\nkeypairs := [1]core.Keypair{kp}\n_ = core.transaction_sign(&tx, keypairs[:])\nraw, _ := core.transaction_serialize(tx)\ndefer delete(raw)\n", wasm_safe = true, platforms = _docs_ir_arr_425[:], depends = _docs_ir_arr_426[:], highlights = _docs_ir_arr_427[:], api = _docs_ir_arr_428[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/solana/rpc", name = "sol_rpc", path = "lib/chain/solana/rpc", brief = "Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions.", status = "stable", guide = "", example = "import rpc \"onaz:chain/solana/rpc\"\n\nc := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))\ndefer rpc.client_destroy(&c)\nbh, err := rpc.get_latest_blockhash(&c)\nif err != nil {\n    return\n}\n// build and sign a core.Transaction with bh.value.blockhash, then send it.\n_ = bh\n", wasm_safe = false, platforms = _docs_ir_arr_429[:], depends = _docs_ir_arr_430[:], highlights = _docs_ir_arr_431[:], api = _docs_ir_arr_432[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/sui/core", name = "sui_core", path = "lib/chain/sui/core", brief = "Pure-Odin Sui keypairs, Bech32 private keys, addresses, intent signing, and BCS TransactionData.", status = "stable", guide = "", example = "import sui \"onaz:chain/sui/core\"\n\nkp, err := sui.keypair_from_mnemonic(mnemonic, \"\")\ndefer sui.keypair_wipe(&kp)\naddr := sui.keypair_address(kp)\naddr_text := sui.address_to_hex(addr)\ndefer delete(addr_text)\ntx, tx_err := sui.pay_sui(addr, recipient, 1_000, gas_coins, 1_000, 1_000_000)\ndefer sui.transaction_data_destroy(&tx)\ntx_bytes, bytes_err := sui.transaction_bytes(tx)\ndefer delete(tx_bytes)\nsig, sig_err := sui.sign_transaction(kp, tx_bytes)\ndefer delete(sig)\n_ = err; _ = tx_err; _ = bytes_err; _ = sig_err\n", wasm_safe = true, platforms = _docs_ir_arr_433[:], depends = _docs_ir_arr_434[:], highlights = _docs_ir_arr_435[:], api = _docs_ir_arr_436[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/sui/rpc", name = "sui_rpc", path = "lib/chain/sui/rpc", brief = "Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow.", status = "stable", guide = "", example = "import rpc \"onaz:chain/sui/rpc\"\nimport sui \"onaz:chain/sui/core\"\n\nc := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))\ndefer rpc.client_destroy(&c)\nowner, _ := sui.address_from_hex(\"0xa2d14fad...\")\nbal, err := rpc.get_balance(&c, owner)\nif err != nil {\n    rpc.error_destroy(&err)\n    return\n}\ndefer rpc.balance_destroy(&bal)\n", wasm_safe = false, platforms = _docs_ir_arr_437[:], depends = _docs_ir_arr_438[:], highlights = _docs_ir_arr_439[:], api = _docs_ir_arr_440[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/hedera/core", name = "hedera_core", path = "lib/chain/hedera/core", brief = "Hedera keys, account IDs with HIP-15 checksums, hand-built CryptoTransfer transactions, and signing.", status = "stable", guide = "", example = "import hedera \"onaz:chain/hedera/core\"\n\nbody, _ := hedera.transfer_hbar(\n    hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678}, 1000,\n    hedera.Account_Id{num = 3}, hedera.Timestamp{seconds = 1700000000},\n    100000, \"hi\")\ndefer hedera.transaction_body_destroy(&body)\nbody_bytes, _ := hedera.body_to_bytes(body)\ndefer delete(body_bytes)\nkey := hedera.key_from_ed25519_seed(seed32)\ndefer hedera.key_wipe(&key)\nstx, _ := hedera.sign_body(body_bytes, []hedera.Key{key})\ndefer hedera.signed_transaction_destroy(&stx)\nraw, _ := hedera.transaction_to_bytes(stx)\ndefer delete(raw)\nhash := hedera.transaction_hash(raw)\nok := hedera.transaction_verify(raw, context.allocator)\n_ = hash; _ = ok\n", wasm_safe = true, platforms = _docs_ir_arr_441[:], depends = _docs_ir_arr_442[:], highlights = _docs_ir_arr_443[:], api = _docs_ir_arr_444[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/hedera/mirror", name = "mirror", path = "lib/chain/hedera/mirror", brief = "Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls.", status = "stable", guide = "", example = "import mirror \"onaz:chain/hedera/mirror\"\n\nc := mirror.http_client_init(mirror.TESTNET_BASE_URL)\ndefer mirror.client_destroy(&c)\ninfo, err := mirror.account_info(&c, \"0.0.2\")\nif err != nil {\n    return\n}\ndefer mirror.account_info_destroy(&info)\n", wasm_safe = false, platforms = _docs_ir_arr_445[:], depends = _docs_ir_arr_446[:], highlights = _docs_ir_arr_447[:], api = _docs_ir_arr_448[:]},
+	docs_ir.Package_Spec{import_path = "onaz:chain/wallet", name = "wallet", path = "lib/chain/wallet", brief = "Multi-chain wallet core with locked state, account derivation, signing, and crash-safe encrypted wallet files.", status = "stable", guide = "", example = "import wallet \"onaz:chain/wallet\"\n\nw, phrase, create_err := wallet.wallet_create(\"password\", .W12, context.allocator)\nif create_err != nil { return }\ndefer wallet.wallet_destroy(&w)\nhandle, add_err := wallet.account_add(&w, .Evm, 0, \"main\")\nif add_err == nil {\n    address, _ := wallet.account_address(&w, handle)\n    sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string(\"hello\"))\n    if sign_err == nil {\n        wallet.message_signature_destroy(&sig)\n    }\n    _ = wallet.wallet_save(&w, \"wallet.owal\")\n    _ = address\n}\n_ = phrase\n", wasm_safe = true, platforms = _docs_ir_arr_449[:], depends = _docs_ir_arr_450[:], highlights = _docs_ir_arr_451[:], api = _docs_ir_arr_452[:]},
 }
 
 @(private)
@@ -3781,13 +3784,47 @@ _docs_ir_arr_454 := [?]string{
 
 @(private)
 _docs_ir_arr_455 := [?]string{
+	"onaz:encoding/yaml",
+	"onaz:pack/core",
+	"onaz:pack/linux",
+	"onaz:pack/windows",
+}
+
+@(private)
+_docs_ir_arr_456 := [?]string{
+	"One Config struct drives file, folder, and icon collection plus Linux and Windows packaging.",
+	"Compose-style pack.yml loading backed by onaz:encoding/yaml and deterministic build IDs.",
+	"run_linux, run_windows, run_bash, and run_pwsh update release manifests and report artifacts.",
+}
+
+@(private)
+_docs_ir_arr_457 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "load_yaml_file", sig = "load_yaml_file :: proc(path: string, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)", brief = "Loads a compose-style pack.yml file into a Config."},
+	docs_ir.Api_Item{name = "load_yaml_bytes", sig = "load_yaml_bytes :: proc(data: []u8, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)", brief = "Parses pack configuration YAML bytes."},
+	docs_ir.Api_Item{name = "run_linux", sig = "run_linux :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)", brief = "Builds configured Linux packages and artifacts."},
+	docs_ir.Api_Item{name = "run_windows", sig = "run_windows :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)", brief = "Builds configured Windows MSI and installer artifacts."},
+	docs_ir.Api_Item{name = "run_bash", sig = "run_bash :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)", brief = "Generates an online Bash install script."},
+	docs_ir.Api_Item{name = "run_pwsh", sig = "run_pwsh :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)", brief = "Generates a PowerShell 7 online install script."},
+	docs_ir.Api_Item{name = "loaded_config_destroy", sig = "loaded_config_destroy :: proc(lc: ^Loaded_Config)", brief = "Frees a loaded configuration and owned strings."},
+	docs_ir.Api_Item{name = "run_report_destroy", sig = "run_report_destroy :: proc(r: ^Run_Report, allocator := context.allocator)", brief = "Frees artifacts listed in a run report."},
+}
+
+@(private)
+_docs_ir_arr_458 := [?]string{
+	"linux",
+	"windows",
+	"darwin",
+}
+
+@(private)
+_docs_ir_arr_459 := [?]string{
 	"Deterministic SHA-256, SHA-1, MD5, and 9-hex build_id computation.",
 	"POSIX ustar tar, ar, and SVR4 newc cpio archive writers plus gzip, zlib, raw DEFLATE, and zstd wrappers.",
 	"ELF GLIBC minimum version scanner, /usr layout builder, atomic file writer, and JSON manifest upsert.",
 }
 
 @(private)
-_docs_ir_arr_456 := [?]docs_ir.Api_Item{
+_docs_ir_arr_460 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "sha256_bytes", sig = "sha256_bytes :: proc(data: []u8) -> [32]u8", brief = "Computes SHA-256 of bytes."},
 	docs_ir.Api_Item{name = "sha256_hex", sig = "sha256_hex :: proc(data: []u8, allocator := context.allocator) -> (string, Error)", brief = "Computes a lowercase hex SHA-256 string."},
 	docs_ir.Api_Item{name = "compute_build_id", sig = "compute_build_id :: proc(version: string, files: []File_Entry, extra_blobs: [][]u8 = nil, allocator := context.allocator) -> (string, Error)", brief = "Computes a deterministic 9-hex build id for version and payload."},
@@ -3800,30 +3837,6 @@ _docs_ir_arr_456 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_457 := [?]string{
-	"linux",
-	"windows",
-	"darwin",
-}
-
-@(private)
-_docs_ir_arr_458 := [?]string{
-	"onaz:pack/core",
-}
-
-@(private)
-_docs_ir_arr_459 := [?]string{
-	"Writes little-endian SquashFS v4 images with automatic ancestor directory synthesis.",
-	"128 KiB data blocks, 8 KiB metadata blocks, symlinks, executable bits, and 4 KiB trailing padding.",
-	"Uses core:compress/deflate with no mksquashfs tool dependency and cross-compiles cleanly.",
-}
-
-@(private)
-_docs_ir_arr_460 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "build", sig = "build :: proc(entries: []pack.Tree_Entry, mtime: u64 = pack.DEFAULT_MTIME, allocator := context.allocator) -> (res: []u8, err: pack.Error)", brief = "Builds a SquashFS v4.0 image from tree entries."},
-}
-
-@(private)
 _docs_ir_arr_461 := [?]string{
 	"linux",
 	"windows",
@@ -3833,26 +3846,18 @@ _docs_ir_arr_461 := [?]string{
 @(private)
 _docs_ir_arr_462 := [?]string{
 	"onaz:pack/core",
-	"onaz:pack/squashfs",
 }
 
 @(private)
 _docs_ir_arr_463 := [?]string{
-	"Pure-Odin .deb, .rpm, Arch .pkg.tar.zst, .tar.zst/.tar.gz, .run, and .AppImage writers.",
-	"Every builder atomically updates linux-manifest.json with hashes, size, version, arch, and glibc floor.",
-	"Configurable online install.sh with distro detection, SHA-256 verification, and uninstall support.",
+	"Writes little-endian SquashFS v4 images with automatic ancestor directory synthesis.",
+	"128 KiB data blocks, 8 KiB metadata blocks, symlinks, executable bits, and 4 KiB trailing padding.",
+	"Uses core:compress/deflate with no mksquashfs tool dependency and cross-compiles cleanly.",
 }
 
 @(private)
 _docs_ir_arr_464 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "build_deb", sig = "build_deb :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a Debian/Ubuntu .deb package."},
-	docs_ir.Api_Item{name = "build_rpm", sig = "build_rpm :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an RPM v4 package."},
-	docs_ir.Api_Item{name = "build_pacman", sig = "build_pacman :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an Arch/CachyOS .pkg.tar.zst package."},
-	docs_ir.Api_Item{name = "build_tarball", sig = "build_tarball :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, comp: Tarball_Compression, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a .tar.zst or .tar.gz archive."},
-	docs_ir.Api_Item{name = "build_run", sig = "build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a self-extracting .run installer."},
-	docs_ir.Api_Item{name = "build_appimage", sig = "build_appimage :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an .AppImage from a caller runtime and SquashFS image."},
-	docs_ir.Api_Item{name = "render_install_script", sig = "render_install_script :: proc(sopts: Script_Options, allocator := context.allocator) -> (string, pack.Error)", brief = "Renders an online install.sh script."},
-	docs_ir.Api_Item{name = "write_install_script", sig = "write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := \"install.sh\", allocator := context.allocator) -> (string, pack.Error)", brief = "Writes an install.sh script to disk."},
+	docs_ir.Api_Item{name = "build", sig = "build :: proc(entries: []pack.Tree_Entry, mtime: u64 = pack.DEFAULT_MTIME, allocator := context.allocator) -> (res: []u8, err: pack.Error)", brief = "Builds a SquashFS v4.0 image from tree entries."},
 }
 
 @(private)
@@ -3865,20 +3870,26 @@ _docs_ir_arr_465 := [?]string{
 @(private)
 _docs_ir_arr_466 := [?]string{
 	"onaz:pack/core",
+	"onaz:pack/squashfs",
 }
 
 @(private)
 _docs_ir_arr_467 := [?]string{
-	"Pure-Odin MS-CFB v3 container, MS-CAB v1.3 MSZIP cabinet, MSI tables, summary information, and custom actions.",
-	"Built-in dialogs plus optional MsiEmbeddedUI DLL embedding, shortcuts, registry, and PATH entries.",
-	"Deterministic installers built on Linux, Windows, and macOS hosts with no WiX or COM dependencies.",
+	"Pure-Odin .deb, .rpm, Arch .pkg.tar.zst, .tar.zst/.tar.gz, .run, and .AppImage writers.",
+	"Every builder atomically updates linux-manifest.json with hashes, size, version, arch, and glibc floor.",
+	"Configurable online install.sh with distro detection, SHA-256 verification, and uninstall support.",
 }
 
 @(private)
 _docs_ir_arr_468 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "build_msi", sig = "build_msi :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: Windows_Options, out_dir: string, allocator := context.allocator) -> (res: pack.Build_Result, err: pack.Error)", brief = "Builds a Windows Installer .msi package and updates the manifest."},
-	docs_ir.Api_Item{name = "render_pwsh_script", sig = "render_pwsh_script :: proc(opts: Pwsh_Script_Options, allocator := context.allocator) -> (string, pack.Error)", brief = "Renders a PowerShell 7 online installer script."},
-	docs_ir.Api_Item{name = "write_pwsh_script", sig = "write_pwsh_script :: proc(opts: Pwsh_Script_Options, out_dir: string, file_name := \"install.ps1\", allocator := context.allocator) -> (string, pack.Error)", brief = "Writes a PowerShell 7 installer script to disk."},
+	docs_ir.Api_Item{name = "build_deb", sig = "build_deb :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a Debian/Ubuntu .deb package."},
+	docs_ir.Api_Item{name = "build_rpm", sig = "build_rpm :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an RPM v4 package."},
+	docs_ir.Api_Item{name = "build_pacman", sig = "build_pacman :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an Arch/CachyOS .pkg.tar.zst package."},
+	docs_ir.Api_Item{name = "build_tarball", sig = "build_tarball :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, comp: Tarball_Compression, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a .tar.zst or .tar.gz archive."},
+	docs_ir.Api_Item{name = "build_run", sig = "build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds a self-extracting .run installer."},
+	docs_ir.Api_Item{name = "build_appimage", sig = "build_appimage :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)", brief = "Builds an .AppImage from a caller runtime and SquashFS image."},
+	docs_ir.Api_Item{name = "render_install_script", sig = "render_install_script :: proc(sopts: Script_Options, allocator := context.allocator) -> (string, pack.Error)", brief = "Renders an online install.sh script."},
+	docs_ir.Api_Item{name = "write_install_script", sig = "write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := \"install.sh\", allocator := context.allocator) -> (string, pack.Error)", brief = "Writes an install.sh script to disk."},
 }
 
 @(private)
@@ -3890,29 +3901,21 @@ _docs_ir_arr_469 := [?]string{
 
 @(private)
 _docs_ir_arr_470 := [?]string{
-	"onaz:app",
-	"onaz:gfx/canvas",
-	"onaz:platform",
-	"onaz:ui",
-	"onaz:ui/theme",
+	"onaz:pack/core",
 }
 
 @(private)
 _docs_ir_arr_471 := [?]string{
-	"680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes.",
-	"Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop.",
-	"Zero OS APIs and zero idle CPU through onaz:app runner integration; cross-compiles to Linux, Windows, and macOS.",
+	"Pure-Odin MS-CFB v3 container, MS-CAB v1.3 MSZIP cabinet, MSI tables, summary information, and custom actions.",
+	"Built-in dialogs plus optional MsiEmbeddedUI DLL embedding, shortcuts, registry, and PATH entries.",
+	"Deterministic installers built on Linux, Windows, and macOS hosts with no WiX or COM dependencies.",
 }
 
 @(private)
 _docs_ir_arr_472 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "wizard_state_init", sig = "wizard_state_init :: proc(state: ^Wizard_State, install_dir := \"\", already_installed := false)", brief = "Initializes wizard state with an install directory and preset."},
-	docs_ir.Api_Item{name = "wizard_add_part", sig = "wizard_add_part :: proc(state: ^Wizard_State, opt: Part_Option) -> bool", brief = "Adds an optional install part to the wizard."},
-	docs_ir.Api_Item{name = "wizard_build", sig = "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> (Wizard_Action, ui.Error)", brief = "Builds the wizard widgets inside a UI frame."},
-	docs_ir.Api_Item{name = "wizard_commit", sig = "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action", brief = "Commits staged edits and navigation after frame_end."},
-	docs_ir.Api_Item{name = "run_window", sig = "run_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool", brief = "Launches a ready-made themed installer window."},
-	docs_ir.Api_Item{name = "titlebar_drag_rect", sig = "titlebar_drag_rect :: proc(ctx: ^ui.Context, phys_w, scale_permille: i32) -> canvas.Rect", brief = "Returns the draggable custom titlebar rectangle."},
-	docs_ir.Api_Item{name = "stamp_window_chrome", sig = "stamp_window_chrome :: proc(ctx: ^ui.Context, surface: ^canvas.Canvas, th: ^theme.Theme, custom_titlebar: bool)", brief = "Paints caption buttons and window chrome overlays."},
+	docs_ir.Api_Item{name = "build_msi", sig = "build_msi :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: Windows_Options, out_dir: string, allocator := context.allocator) -> (res: pack.Build_Result, err: pack.Error)", brief = "Builds a Windows Installer .msi package and updates the manifest."},
+	docs_ir.Api_Item{name = "render_pwsh_script", sig = "render_pwsh_script :: proc(opts: Pwsh_Script_Options, allocator := context.allocator) -> (string, pack.Error)", brief = "Renders a PowerShell 7 online installer script."},
+	docs_ir.Api_Item{name = "write_pwsh_script", sig = "write_pwsh_script :: proc(opts: Pwsh_Script_Options, out_dir: string, file_name := \"install.ps1\", allocator := context.allocator) -> (string, pack.Error)", brief = "Writes a PowerShell 7 installer script to disk."},
 }
 
 @(private)
@@ -3924,13 +3927,47 @@ _docs_ir_arr_473 := [?]string{
 
 @(private)
 _docs_ir_arr_474 := [?]string{
+	"onaz:app",
+	"onaz:gfx/canvas",
+	"onaz:platform",
+	"onaz:ui",
+	"onaz:ui/theme",
+}
+
+@(private)
+_docs_ir_arr_475 := [?]string{
+	"680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes.",
+	"Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop.",
+	"Zero OS APIs and zero idle CPU through onaz:app runner integration; cross-compiles to Linux, Windows, and macOS.",
+}
+
+@(private)
+_docs_ir_arr_476 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "wizard_state_init", sig = "wizard_state_init :: proc(state: ^Wizard_State, install_dir := \"\", already_installed := false)", brief = "Initializes wizard state with an install directory and preset."},
+	docs_ir.Api_Item{name = "wizard_add_part", sig = "wizard_add_part :: proc(state: ^Wizard_State, opt: Part_Option) -> bool", brief = "Adds an optional install part to the wizard."},
+	docs_ir.Api_Item{name = "wizard_build", sig = "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> (Wizard_Action, ui.Error)", brief = "Builds the wizard widgets inside a UI frame."},
+	docs_ir.Api_Item{name = "wizard_commit", sig = "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action", brief = "Commits staged edits and navigation after frame_end."},
+	docs_ir.Api_Item{name = "run_window", sig = "run_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool", brief = "Launches a ready-made themed installer window."},
+	docs_ir.Api_Item{name = "titlebar_drag_rect", sig = "titlebar_drag_rect :: proc(ctx: ^ui.Context, phys_w, scale_permille: i32) -> canvas.Rect", brief = "Returns the draggable custom titlebar rectangle."},
+	docs_ir.Api_Item{name = "stamp_window_chrome", sig = "stamp_window_chrome :: proc(ctx: ^ui.Context, surface: ^canvas.Canvas, th: ^theme.Theme, custom_titlebar: bool)", brief = "Paints caption buttons and window chrome overlays."},
+}
+
+@(private)
+_docs_ir_arr_477 := [?]string{
+	"linux",
+	"windows",
+	"darwin",
+}
+
+@(private)
+_docs_ir_arr_478 := [?]string{
 	"Inline-cell double-buffered screen with grapheme-aware cells and minimal SGR style deltas.",
 	"Zero-allocation sans-I/O input parser for keys, kitty keyboard, SGR mouse, bracketed paste, and resize events.",
 	"Linux TTY driver with raw mode, guaranteed restore, signal hooks, and non-Linux Unsupported stubs.",
 }
 
 @(private)
-_docs_ir_arr_475 := [?]docs_ir.Api_Item{
+_docs_ir_arr_479 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "screen_init", sig = "screen_init :: proc(s: ^Screen, width, height: int, allocator := context.allocator) -> Error", brief = "Allocates front and back screen buffers for a grid size."},
 	docs_ir.Api_Item{name = "screen_clear", sig = "screen_clear :: proc(s: ^Screen) -> Error", brief = "Blanks the back screen buffer."},
 	docs_ir.Api_Item{name = "render_diff", sig = "render_diff :: proc(s: ^Screen, out: []u8, opts := Render_Options{}) -> (written: int, err: Error)", brief = "Writes only changed cells and style deltas as ANSI output."},
@@ -3942,26 +3979,26 @@ _docs_ir_arr_475 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_476 := [?]string{
+_docs_ir_arr_480 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_477 := [?]string{
+_docs_ir_arr_481 := [?]string{
 	"onaz:term",
 }
 
 @(private)
-_docs_ir_arr_478 := [?]string{
+_docs_ir_arr_482 := [?]string{
 	"Constraint-based horizontal and vertical layout split with Length, Min, Max, Percentage, Ratio, and Fill.",
 	"Block, Paragraph, List, Table, Tabs, Gauge, Line_Gauge, Sparkline, Bar_Chart, and Scrollbar renderers.",
 	"Inline text, confirm, single-select, and multi-select prompt state machines with no terminal I/O.",
 }
 
 @(private)
-_docs_ir_arr_479 := [?]docs_ir.Api_Item{
+_docs_ir_arr_483 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "layout_split", sig = "layout_split :: proc(area: Rect, dir: Direction, constraints: []Constraint, out: []Rect, spacing := 0) -> (count: int, ok: bool)", brief = "Splits a rectangle by layout constraints."},
 	docs_ir.Api_Item{name = "block_render", sig = "block_render :: proc(s: ^term.Screen, area: Rect, blk: Block) -> (inner: Rect)", brief = "Draws a bordered block and returns its inner rectangle."},
 	docs_ir.Api_Item{name = "paragraph_render", sig = "paragraph_render :: proc(s: ^term.Screen, area: Rect, p: Paragraph)", brief = "Renders wrapped and aligned paragraph text."},
@@ -3973,21 +4010,21 @@ _docs_ir_arr_479 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_480 := [?]string{
+_docs_ir_arr_484 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_481 := [?]string{
+_docs_ir_arr_485 := [?]string{
 	"Strict BEP 3 decoder and canonical encoder with duplicate-key rejection and depth cap.",
 	"BEP 52 v2 and hybrid metainfo parsing/creation with piece-layer validation and info hashes computed over exact bytes.",
 	"magnet urn:btih hex/base32 and urn:btmh parsing, formatting, and owned-value cleanup.",
 }
 
 @(private)
-_docs_ir_arr_482 := [?]docs_ir.Api_Item{
+_docs_ir_arr_486 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "decode", sig = "decode :: proc(data: []u8, allocator := context.allocator) -> (Value, Error)", brief = "Decodes a complete strict bencoded value."},
 	docs_ir.Api_Item{name = "encode", sig = "encode :: proc(v: Value, allocator := context.allocator) -> ([]u8, Error)", brief = "Encodes a value as canonical bencode with sorted dict keys."},
 	docs_ir.Api_Item{name = "parse_torrent", sig = "parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, Metainfo_Error)", brief = "Parses .torrent metainfo bytes into owned Metainfo."},
@@ -3996,38 +4033,6 @@ _docs_ir_arr_482 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "value_destroy", sig = "value_destroy :: proc(v: Value, allocator := context.allocator)", brief = "Frees a decoded bencode Value."},
 	docs_ir.Api_Item{name = "metainfo_destroy", sig = "metainfo_destroy :: proc(m: ^Metainfo, allocator := context.allocator)", brief = "Frees parsed torrent metadata."},
 	docs_ir.Api_Item{name = "magnet_destroy", sig = "magnet_destroy :: proc(m: ^Magnet, allocator := context.allocator)", brief = "Frees parsed magnet link fields."},
-}
-
-@(private)
-_docs_ir_arr_483 := [?]string{
-	"linux",
-	"windows",
-	"darwin",
-}
-
-@(private)
-_docs_ir_arr_484 := [?]string{
-	"onaz:bittorrent/bencode",
-	"onaz:net/http",
-}
-
-@(private)
-_docs_ir_arr_485 := [?]string{
-	"HTTP(S) announce and scrape over onaz:net/http plus UDP announce and scrape with a reusable Udp_Client.",
-	"Compact and dictionary peer parsing, scrape counts, and multi-info-hash scrape helpers.",
-	"BEP 12 tiered tracker manager state machine with failure backoff and completed/shutdown events.",
-}
-
-@(private)
-_docs_ir_arr_486 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "tracker_http_announce", sig = "tracker_http_announce :: proc(base_url: string, req: Announce_Request, key: u32, tracker_id: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Performs an HTTP(S) tracker announce."},
-	docs_ir.Api_Item{name = "tracker_udp_announce", sig = "tracker_udp_announce :: proc(base_url: string, req: Announce_Request, key: u32, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Performs a UDP tracker announce."},
-	docs_ir.Api_Item{name = "parse_announce_response", sig = "parse_announce_response :: proc(data: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Parses a bencoded HTTP tracker announce response."},
-	docs_ir.Api_Item{name = "tracker_manager_init", sig = "tracker_manager_init :: proc(tiers: [][]string, seed: u64, allocator := context.allocator) -> (Tracker_Manager, Tracker_Error)", brief = "Initializes a tiered tracker manager from tracker URL tiers."},
-	docs_ir.Api_Item{name = "tracker_manager_next_action", sig = "tracker_manager_next_action :: proc(m: ^Tracker_Manager, now_secs: u64) -> Tracker_Manager_Action", brief = "Returns the next tracker action due at now_secs."},
-	docs_ir.Api_Item{name = "tracker_manager_on_success", sig = "tracker_manager_on_success :: proc(m: ^Tracker_Manager, resp: Announce_Response, now_secs: u64)", brief = "Records a successful announce and schedules the next interval."},
-	docs_ir.Api_Item{name = "tracker_manager_on_failure", sig = "tracker_manager_on_failure :: proc(m: ^Tracker_Manager, now_secs: u64)", brief = "Records a failure and applies tier backoff."},
-	docs_ir.Api_Item{name = "tracker_manager_shutdown", sig = "tracker_manager_shutdown :: proc(m: ^Tracker_Manager)", brief = "Queues Stopped for every contacted tracker."},
 }
 
 @(private)
@@ -4040,25 +4045,26 @@ _docs_ir_arr_487 := [?]string{
 @(private)
 _docs_ir_arr_488 := [?]string{
 	"onaz:bittorrent/bencode",
+	"onaz:net/http",
 }
 
 @(private)
 _docs_ir_arr_489 := [?]string{
-	"Bencoded KRPC query/response/error codec with compact nodes and peer lists for IPv4 and IPv6.",
-	"XOR routing tables with k-buckets, rotating-secret token manager, bounded peer and item stores, and iterative lookups.",
-	"BEP-42 node ID generation, BEP-44 get/put/sample_infohashes drivers, persistence, and rate limiting.",
+	"HTTP(S) announce and scrape over onaz:net/http plus UDP announce and scrape with a reusable Udp_Client.",
+	"Compact and dictionary peer parsing, scrape counts, and multi-info-hash scrape helpers.",
+	"BEP 12 tiered tracker manager state machine with failure backoff and completed/shutdown events.",
 }
 
 @(private)
 _docs_ir_arr_490 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "node_init", sig = "node_init :: proc(node: ^Node, id: Node_Id, bind: Address, query_timeout: time.Duration, allocator := context.allocator) -> (bound: Address, ok: bool)", brief = "Initializes a DHT node and binds its IPv4 UDP socket."},
-	docs_ir.Api_Item{name = "node_close", sig = "node_close :: proc(node: ^Node)", brief = "Closes sockets and frees node state."},
-	docs_ir.Api_Item{name = "node_bootstrap", sig = "node_bootstrap :: proc(node: ^Node, options: Bootstrap_Options) -> (good: int, ok: bool)", brief = "Runs bootstrap resolution and initial routing-table fill."},
-	docs_ir.Api_Item{name = "node_handle_packet", sig = "node_handle_packet :: proc(node: ^Node, packet: []u8, from: Address) -> bool", brief = "Feeds one received KRPC packet to the node."},
-	docs_ir.Api_Item{name = "node_serve_once", sig = "node_serve_once :: proc(node: ^Node) -> bool", brief = "Handles one polling step for query traffic."},
-	docs_ir.Api_Item{name = "node_get_peers", sig = "node_get_peers :: proc(node: ^Node, hash: Node_Id, seeds: []Contact, timeout: time.Duration, out_peers: ^[]Address, allocator := context.allocator) -> bool", brief = "Runs an iterative get_peers lookup and returns discovered peers."},
-	docs_ir.Api_Item{name = "node_announce", sig = "node_announce :: proc(node: ^Node, hash: Node_Id, port: u16, seeds: []Contact, timeout: time.Duration) -> (acknowledged: int, ok: bool)", brief = "Announces a torrent port to the closest DHT nodes."},
-	docs_ir.Api_Item{name = "node_find_closest", sig = "node_find_closest :: proc(node: ^Node, target: Node_Id, seeds: []Contact, timeout: time.Duration) -> bool", brief = "Runs an iterative find_node lookup for a target id."},
+	docs_ir.Api_Item{name = "tracker_http_announce", sig = "tracker_http_announce :: proc(base_url: string, req: Announce_Request, key: u32, tracker_id: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Performs an HTTP(S) tracker announce."},
+	docs_ir.Api_Item{name = "tracker_udp_announce", sig = "tracker_udp_announce :: proc(base_url: string, req: Announce_Request, key: u32, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Performs a UDP tracker announce."},
+	docs_ir.Api_Item{name = "parse_announce_response", sig = "parse_announce_response :: proc(data: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)", brief = "Parses a bencoded HTTP tracker announce response."},
+	docs_ir.Api_Item{name = "tracker_manager_init", sig = "tracker_manager_init :: proc(tiers: [][]string, seed: u64, allocator := context.allocator) -> (Tracker_Manager, Tracker_Error)", brief = "Initializes a tiered tracker manager from tracker URL tiers."},
+	docs_ir.Api_Item{name = "tracker_manager_next_action", sig = "tracker_manager_next_action :: proc(m: ^Tracker_Manager, now_secs: u64) -> Tracker_Manager_Action", brief = "Returns the next tracker action due at now_secs."},
+	docs_ir.Api_Item{name = "tracker_manager_on_success", sig = "tracker_manager_on_success :: proc(m: ^Tracker_Manager, resp: Announce_Response, now_secs: u64)", brief = "Records a successful announce and schedules the next interval."},
+	docs_ir.Api_Item{name = "tracker_manager_on_failure", sig = "tracker_manager_on_failure :: proc(m: ^Tracker_Manager, now_secs: u64)", brief = "Records a failure and applies tier backoff."},
+	docs_ir.Api_Item{name = "tracker_manager_shutdown", sig = "tracker_manager_shutdown :: proc(m: ^Tracker_Manager)", brief = "Queues Stopped for every contacted tracker."},
 }
 
 @(private)
@@ -4070,44 +4076,49 @@ _docs_ir_arr_491 := [?]string{
 
 @(private)
 _docs_ir_arr_492 := [?]string{
-	"HLS master/media playlist and DASH MPD parsing with segment templates, timelines, byte ranges, and encryption metadata.",
-	"Media URL sniffing, panel gating, segment patterns, and sorted deduplicated video menu builders.",
-	"Facebook, Instagram, TikTok, and X/Twitter page-data handlers with unified site dispatch.",
+	"onaz:bittorrent/bencode",
 }
 
 @(private)
-_docs_ir_arr_493 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "parse_hls_playlist", sig = "parse_hls_playlist :: proc(base, text: string, allocator := context.allocator) -> (playlist: Playlist, err: Error)", brief = "Parses an HLS master or media playlist."},
-	docs_ir.Api_Item{name = "parse_mpd", sig = "parse_mpd :: proc(manifest, text: string, allocator := context.allocator) -> (mpd: Mpd, err: Error)", brief = "Parses a DASH MPD manifest."},
-	docs_ir.Api_Item{name = "detect_page_menus", sig = "detect_page_menus :: proc(page_url: string, scripts: []string, target_id: string, target_code: string, allocator := context.allocator) -> [dynamic]Video_Menu", brief = "Detects all video menus for a page from its script payloads."},
-	docs_ir.Api_Item{name = "detect_page_scripts", sig = "detect_page_scripts :: proc(page_url: string, scripts: []string, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)", brief = "Detects the first video menu for a page."},
-	docs_ir.Api_Item{name = "detect_media_body", sig = "detect_media_body :: proc(url: string, body: string, config: ^Panel_Config, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)", brief = "Turns an HLS or DASH body into a video menu."},
+_docs_ir_arr_493 := [?]string{
+	"Bencoded KRPC query/response/error codec with compact nodes and peer lists for IPv4 and IPv6.",
+	"XOR routing tables with k-buckets, rotating-secret token manager, bounded peer and item stores, and iterative lookups.",
+	"BEP-42 node ID generation, BEP-44 get/put/sample_infohashes drivers, persistence, and rate limiting.",
 }
 
 @(private)
-_docs_ir_arr_494 := [?]string{
+_docs_ir_arr_494 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "node_init", sig = "node_init :: proc(node: ^Node, id: Node_Id, bind: Address, query_timeout: time.Duration, allocator := context.allocator) -> (bound: Address, ok: bool)", brief = "Initializes a DHT node and binds its IPv4 UDP socket."},
+	docs_ir.Api_Item{name = "node_close", sig = "node_close :: proc(node: ^Node)", brief = "Closes sockets and frees node state."},
+	docs_ir.Api_Item{name = "node_bootstrap", sig = "node_bootstrap :: proc(node: ^Node, options: Bootstrap_Options) -> (good: int, ok: bool)", brief = "Runs bootstrap resolution and initial routing-table fill."},
+	docs_ir.Api_Item{name = "node_handle_packet", sig = "node_handle_packet :: proc(node: ^Node, packet: []u8, from: Address) -> bool", brief = "Feeds one received KRPC packet to the node."},
+	docs_ir.Api_Item{name = "node_serve_once", sig = "node_serve_once :: proc(node: ^Node) -> bool", brief = "Handles one polling step for query traffic."},
+	docs_ir.Api_Item{name = "node_get_peers", sig = "node_get_peers :: proc(node: ^Node, hash: Node_Id, seeds: []Contact, timeout: time.Duration, out_peers: ^[]Address, allocator := context.allocator) -> bool", brief = "Runs an iterative get_peers lookup and returns discovered peers."},
+	docs_ir.Api_Item{name = "node_announce", sig = "node_announce :: proc(node: ^Node, hash: Node_Id, port: u16, seeds: []Contact, timeout: time.Duration) -> (acknowledged: int, ok: bool)", brief = "Announces a torrent port to the closest DHT nodes."},
+	docs_ir.Api_Item{name = "node_find_closest", sig = "node_find_closest :: proc(node: ^Node, target: Node_Id, seeds: []Contact, timeout: time.Duration) -> bool", brief = "Runs an iterative find_node lookup for a target id."},
+}
+
+@(private)
+_docs_ir_arr_495 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_495 := [?]string{
-	"onaz:net/http",
-}
-
-@(private)
 _docs_ir_arr_496 := [?]string{
-	"Watch-page and player-response extraction, InnerTube client chain, itag table, and menu building.",
-	"Streams, captions, Google Drive playback answers, and progress merging per itag.",
-	"Hook-based JS challenge solver keeps QuickJS out of the parent package.",
+	"HLS master/media playlist and DASH MPD parsing with segment templates, timelines, byte ranges, and encryption metadata.",
+	"Media URL sniffing, panel gating, segment patterns, and sorted deduplicated video menu builders.",
+	"Facebook, Instagram, TikTok, and X/Twitter page-data handlers with unified site dispatch.",
 }
 
 @(private)
 _docs_ir_arr_497 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "video_id_from_url", sig = "video_id_from_url :: proc(url: string) -> (string, bool)", brief = "Extracts the YouTube video ID from a URL."},
-	docs_ir.Api_Item{name = "resolve_video", sig = "resolve_video :: proc(page: Page_Data, options: Resolve_Options, allocator: runtime.Allocator) -> (Yt_Video, Youtube_Error)", brief = "Resolves page data through watch page and InnerTube steps."},
-	docs_ir.Api_Item{name = "solve_batch", sig = "solve_batch :: proc(solver: Solver_Context, player_js: string, tasks: []Solver_Task, allocator: runtime.Allocator) -> ([]Solver_Result, Youtube_Error)", brief = "Evaluates player challenge scripts through the supplied Js_Eval_Hook."},
+	docs_ir.Api_Item{name = "parse_hls_playlist", sig = "parse_hls_playlist :: proc(base, text: string, allocator := context.allocator) -> (playlist: Playlist, err: Error)", brief = "Parses an HLS master or media playlist."},
+	docs_ir.Api_Item{name = "parse_mpd", sig = "parse_mpd :: proc(manifest, text: string, allocator := context.allocator) -> (mpd: Mpd, err: Error)", brief = "Parses a DASH MPD manifest."},
+	docs_ir.Api_Item{name = "detect_page_menus", sig = "detect_page_menus :: proc(page_url: string, scripts: []string, target_id: string, target_code: string, allocator := context.allocator) -> [dynamic]Video_Menu", brief = "Detects all video menus for a page from its script payloads."},
+	docs_ir.Api_Item{name = "detect_page_scripts", sig = "detect_page_scripts :: proc(page_url: string, scripts: []string, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)", brief = "Detects the first video menu for a page."},
+	docs_ir.Api_Item{name = "detect_media_body", sig = "detect_media_body :: proc(url: string, body: string, config: ^Panel_Config, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)", brief = "Turns an HLS or DASH body into a video menu."},
 }
 
 @(private)
@@ -4119,23 +4130,21 @@ _docs_ir_arr_498 := [?]string{
 
 @(private)
 _docs_ir_arr_499 := [?]string{
-	"onaz:download/detect/youtube",
-	"onaz:js",
+	"onaz:net/http",
 }
 
 @(private)
 _docs_ir_arr_500 := [?]string{
-	"Wraps one QuickJS engine as a reusable Solver with memory and timeout limits re-applied per eval.",
-	"Returns the evaluation result string allocated with the caller allocator and frees partial results on error.",
-	"Separate subpackage so applications without QuickJS never link it; solver_create returns false without an archive.",
+	"Watch-page and player-response extraction, InnerTube client chain, itag table, and menu building.",
+	"Streams, captions, Google Drive playback answers, and progress merging per itag.",
+	"Hook-based JS challenge solver keeps QuickJS out of the parent package.",
 }
 
 @(private)
 _docs_ir_arr_501 := [?]docs_ir.Api_Item{
-	docs_ir.Api_Item{name = "solver_create", sig = "solver_create :: proc(config: js.Config = {}, allocator := context.allocator) -> (solver: ^Solver, ok: bool)", brief = "Creates a solver owning one configured QuickJS engine."},
-	docs_ir.Api_Item{name = "solver_destroy", sig = "solver_destroy :: proc(solver: ^Solver)", brief = "Destroys the solver and its engine."},
-	docs_ir.Api_Item{name = "make_context", sig = "make_context :: proc(solver: ^Solver) -> youtube.Solver_Context", brief = "Wraps a solver as a youtube.Solver_Context."},
-	docs_ir.Api_Item{name = "js_eval_hook", sig = "js_eval_hook :: proc(ctx: rawptr, script: string, allocator: runtime.Allocator) -> (result: string, ok: bool)", brief = "Evaluates one patched-player script with js.engine_eval_string."},
+	docs_ir.Api_Item{name = "video_id_from_url", sig = "video_id_from_url :: proc(url: string) -> (string, bool)", brief = "Extracts the YouTube video ID from a URL."},
+	docs_ir.Api_Item{name = "resolve_video", sig = "resolve_video :: proc(page: Page_Data, options: Resolve_Options, allocator: runtime.Allocator) -> (Yt_Video, Youtube_Error)", brief = "Resolves page data through watch page and InnerTube steps."},
+	docs_ir.Api_Item{name = "solve_batch", sig = "solve_batch :: proc(solver: Solver_Context, player_js: string, tasks: []Solver_Task, allocator: runtime.Allocator) -> ([]Solver_Result, Youtube_Error)", brief = "Evaluates player challenge scripts through the supplied Js_Eval_Hook."},
 }
 
 @(private)
@@ -4147,13 +4156,41 @@ _docs_ir_arr_502 := [?]string{
 
 @(private)
 _docs_ir_arr_503 := [?]string{
+	"onaz:download/detect/youtube",
+	"onaz:js",
+}
+
+@(private)
+_docs_ir_arr_504 := [?]string{
+	"Wraps one QuickJS engine as a reusable Solver with memory and timeout limits re-applied per eval.",
+	"Returns the evaluation result string allocated with the caller allocator and frees partial results on error.",
+	"Separate subpackage so applications without QuickJS never link it; solver_create returns false without an archive.",
+}
+
+@(private)
+_docs_ir_arr_505 := [?]docs_ir.Api_Item{
+	docs_ir.Api_Item{name = "solver_create", sig = "solver_create :: proc(config: js.Config = {}, allocator := context.allocator) -> (solver: ^Solver, ok: bool)", brief = "Creates a solver owning one configured QuickJS engine."},
+	docs_ir.Api_Item{name = "solver_destroy", sig = "solver_destroy :: proc(solver: ^Solver)", brief = "Destroys the solver and its engine."},
+	docs_ir.Api_Item{name = "make_context", sig = "make_context :: proc(solver: ^Solver) -> youtube.Solver_Context", brief = "Wraps a solver as a youtube.Solver_Context."},
+	docs_ir.Api_Item{name = "js_eval_hook", sig = "js_eval_hook :: proc(ctx: rawptr, script: string, allocator: runtime.Allocator) -> (result: string, ok: bool)", brief = "Evaluates one patched-player script with js.engine_eval_string."},
+}
+
+@(private)
+_docs_ir_arr_506 := [?]string{
+	"linux",
+	"windows",
+	"darwin",
+}
+
+@(private)
+_docs_ir_arr_507 := [?]string{
 	"Bounds-checked MP4, TS, and Matroska readers and writers with in-place boxes, EBML, and PCM/ADTS/H.264 helpers.",
 	"Concatenated multi-part input reader, container probe, paced writer, progress sink, and resumable checkpoints.",
 	"Remuxes video plus optional audio and subtitles into MP4, TS, or MKV with substream conversion and warnings.",
 }
 
 @(private)
-_docs_ir_arr_504 := [?]docs_ir.Api_Item{
+_docs_ir_arr_508 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "input_file", sig = "input_file :: proc(path: string, allocator := context.allocator) -> (input: Input, err: Error)", brief = "Opens one or a concatenated sequence of input files."},
 	docs_ir.Api_Item{name = "input_free", sig = "input_free :: proc(input: Input, allocator := context.allocator)", brief = "Frees input resources."},
 	docs_ir.Api_Item{name = "probe_input", sig = "probe_input :: proc(input: Input, allocator := context.allocator) -> (format: Format, err: Error)", brief = "Sniffs the container format of an input."},
@@ -4165,27 +4202,27 @@ _docs_ir_arr_504 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_505 := [?]string{
+_docs_ir_arr_509 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_506 := [?]string{
+_docs_ir_arr_510 := [?]string{
 	"onaz:gfx/image",
 	"onaz:net/http",
 }
 
 @(private)
-_docs_ir_arr_507 := [?]string{
+_docs_ir_arr_511 := [?]string{
 	"Derives stable thumbnail URLs from YouTube and other page URLs.",
 	"Size-capped HTTP fetch and 96x64 Cover decode/cache with atomic cache writes.",
 	"Compact cached pixel format encode/decode and read-only cache lookup.",
 }
 
 @(private)
-_docs_ir_arr_508 := [?]docs_ir.Api_Item{
+_docs_ir_arr_512 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "derive_thumbnail_url", sig = "derive_thumbnail_url :: proc(page_url: string, allocator: mem.Allocator = context.allocator) -> (string, Error)", brief = "Derives a thumbnail URL from a page URL."},
 	docs_ir.Api_Item{name = "fetch_and_store", sig = "fetch_and_store :: proc(cache_dir: string, download_id: u64, url: string, allocator: mem.Allocator = context.allocator) -> Error", brief = "Fetches a thumbnail once and stores it atomically in the cache."},
 	docs_ir.Api_Item{name = "load_thumbnail", sig = "load_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, bool, Error)", brief = "Loads and decodes a cached thumbnail."},
@@ -4195,21 +4232,21 @@ _docs_ir_arr_508 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_509 := [?]string{
+_docs_ir_arr_513 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_510 := [?]string{
+_docs_ir_arr_514 := [?]string{
 	"Normalizes addresses, extracts file name patterns, and validates wildcard ranges like IDM's Batch Download dialog.",
 	"Expands numbered 001-style or letter a-z ranges into owned item addresses with count limits.",
 	"Allocation-free check path and first/second/last preview lines without expanding huge ranges.",
 }
 
 @(private)
-_docs_ir_arr_511 := [?]docs_ir.Api_Item{
+_docs_ir_arr_515 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "normalize", sig = "normalize :: proc(address: string, allocator := context.allocator) -> (string, Batch_Error)", brief = "Trims an address and prepends http:// when needed."},
 	docs_ir.Api_Item{name = "name_pattern", sig = "name_pattern :: proc(name: string, allocator := context.allocator) -> (string, Batch_Error)", brief = "Derives the file-name pattern from a batch address."},
 	docs_ir.Api_Item{name = "batch_url", sig = "batch_url :: proc(b: Batch, allocator := context.allocator) -> (string, Batch_Error)", brief = "Returns the normalized address used for downloading."},
@@ -4221,21 +4258,21 @@ _docs_ir_arr_511 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_512 := [?]string{
+_docs_ir_arr_516 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_513 := [?]string{
+_docs_ir_arr_517 := [?]string{
 	"Caller-storage pool with inline pump or N worker threads, per-job result and progress rings, and no post-init allocation.",
 	"Priorities, backpressure policies, cooperative cancellation, and one coalesced wake per batch.",
 	"parallel_for helper fans work chunks across workers while preserving result ordering.",
 }
 
 @(private)
-_docs_ir_arr_514 := [?]docs_ir.Api_Item{
+_docs_ir_arr_518 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "pool_make", sig = "pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Pool, err: Error)", brief = "Allocates and initializes a task pool."},
 	docs_ir.Api_Item{name = "pool_storage_size", sig = "pool_storage_size :: proc(config: Config) -> (bytes: int, err: Error)", brief = "Computes caller storage size for pool_init_into."},
 	docs_ir.Api_Item{name = "pool_init_into", sig = "pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error", brief = "Initializes a pool over caller-owned storage."},
@@ -4253,21 +4290,21 @@ _docs_ir_arr_514 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_515 := [?]string{
+_docs_ir_arr_519 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_516 := [?]string{
+_docs_ir_arr_520 := [?]string{
 	"Embedded two-level decomposition, combining-class, and composition tables generated from Unicode 17.0.0.",
 	"All four UAX #15 normalization forms with Hangul algorithmic handling and quick-check fast paths.",
 	"Streaming Normalizer over a caller strings.Builder plus low-level rune decomposition and composition helpers.",
 }
 
 @(private)
-_docs_ir_arr_517 := [?]docs_ir.Api_Item{
+_docs_ir_arr_521 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "nfd", sig = "nfd :: proc(s: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes text to NFD."},
 	docs_ir.Api_Item{name = "nfc", sig = "nfc :: proc(s: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes text to NFC."},
 	docs_ir.Api_Item{name = "nfkd", sig = "nfkd :: proc(s: string, allocator := context.allocator) -> (string, Error)", brief = "Normalizes text to NFKD compatibility decomposition."},
@@ -4279,21 +4316,21 @@ _docs_ir_arr_517 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_518 := [?]string{
+_docs_ir_arr_522 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_519 := [?]string{
+_docs_ir_arr_523 := [?]string{
 	"Allocation-free lookups over caller-generated blob and offset/length tables with bounds-safe fallbacks.",
 	"Locale tag matching, fallback chains, and OS language detection.",
 	"CLDR integer plural categories, optional plural tables, and allocation-free {name} placeholder formatting.",
 }
 
 @(private)
-_docs_ir_arr_520 := [?]docs_ir.Api_Item{
+_docs_ir_arr_524 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "get", sig = "get :: proc(catalog: Catalog, lang: int, key: int) -> string", brief = "Resolves a text following the language fallback chain."},
 	docs_ir.Api_Item{name = "get_plural", sig = "get_plural :: proc(catalog: Catalog, lang: int, key: int, n: i64) -> string", brief = "Selects the plural form for an integer count."},
 	docs_ir.Api_Item{name = "resolve_chain", sig = "resolve_chain :: proc(catalog: Catalog, tag: string) -> (Lang_Chain, bool)", brief = "Resolves a reusable fallback chain for a locale tag."},
@@ -4305,21 +4342,21 @@ _docs_ir_arr_520 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_521 := [?]string{
+_docs_ir_arr_525 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_522 := [?]string{
+_docs_ir_arr_526 := [?]string{
 	"One runtime and global context per Engine with no std/os modules, files, network, or timers.",
 	"Heap, stack, wall-clock timeout, and cancellation limits with typed Value handles and property access.",
 	"Host callbacks with structured return helpers; native archives built per OS, with clean Unsupported stubs elsewhere.",
 }
 
 @(private)
-_docs_ir_arr_523 := [?]docs_ir.Api_Item{
+_docs_ir_arr_527 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "engine_create", sig = "engine_create :: proc(config: Config = {}, allocator := context.allocator) -> (^Engine, Js_Error)", brief = "Creates a sandboxed QuickJS engine with the supplied limits."},
 	docs_ir.Api_Item{name = "engine_destroy", sig = "engine_destroy :: proc(eng: ^Engine)", brief = "Destroys an engine and frees its runtime and tables."},
 	docs_ir.Api_Item{name = "engine_eval_string", sig = "engine_eval_string :: proc(eng: ^Engine, source: string, allocator := context.allocator) -> (string, Js_Error)", brief = "Evaluates JavaScript source and returns an owned result string."},
@@ -4332,21 +4369,21 @@ _docs_ir_arr_523 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_524 := [?]string{
+_docs_ir_arr_528 := [?]string{
 	"linux",
 	"windows",
 	"darwin",
 }
 
 @(private)
-_docs_ir_arr_525 := [?]string{
+_docs_ir_arr_529 := [?]string{
 	"One append-only log file per process in <data dir>/logs with size rotation, backups, start/exit lines, and no per-line allocation.",
 	"Text or JSON lines, custom file/stderr outputs with independent formats, and fields attached to direct log calls.",
 	"Validated file names, process labels, env switches, and redact_url for safe URL logging.",
 }
 
 @(private)
-_docs_ir_arr_526 := [?]docs_ir.Api_Item{
+_docs_ir_arr_530 := [?]docs_ir.Api_Item{
 	docs_ir.Api_Item{name = "install", sig = "install :: proc(data_dir: string, process_label: string, mirror_stderr: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)", brief = "Installs the legacy app logger and optional stderr mirror."},
 	docs_ir.Api_Item{name = "install_with_options", sig = "install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)", brief = "Installs a logger with custom file name, label, level, format, and outputs."},
 	docs_ir.Api_Item{name = "write_start", sig = "write_start :: proc(state: ^Data)", brief = "Writes a process start line."},
@@ -4360,45 +4397,45 @@ _docs_ir_arr_526 := [?]docs_ir.Api_Item{
 }
 
 @(private)
-_docs_ir_arr_527 := [?]docs_ir.Package_Spec{
-	docs_ir.Package_Spec{import_path = "onaz:pack", name = "pack", path = "lib/pack", brief = "Single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact runners.", status = "stable", guide = "pack", example = "import \"onaz:pack\"\n\nlc, _ := pack.load_yaml_file(\"pack.yml\")\ndefer pack.loaded_config_destroy(&lc)\nlrep, _ := pack.run_linux(&lc.config)\ndefer pack.run_report_destroy(&lrep)\nwrep, _ := pack.run_windows(&lc.config)\ndefer pack.run_report_destroy(&wrep)\n", wasm_safe = false, platforms = _docs_ir_arr_450[:], depends = _docs_ir_arr_451[:], highlights = _docs_ir_arr_452[:], api = _docs_ir_arr_453[:]},
-	docs_ir.Package_Spec{import_path = "onaz:pack/core", name = "pack_core", path = "lib/pack/core", brief = "Low-level packaging primitives: hashes, build IDs, tar/ar/cpio writers, compression, glibc scanning, and manifests.", status = "stable", guide = "pack", example = "import core \"onaz:pack/core\"\n\ndigest := core.sha256_bytes(data)\nhex, err := core.sha256_hex(data)\ndefer delete(hex)\n_ = digest; _ = err\n", wasm_safe = false, platforms = _docs_ir_arr_454[:], highlights = _docs_ir_arr_455[:], api = _docs_ir_arr_456[:]},
-	docs_ir.Package_Spec{import_path = "onaz:pack/squashfs", name = "pack_squashfs", path = "lib/pack/squashfs", brief = "Pure-Odin SquashFS v4.0 image writer using zlib compression.", status = "stable", guide = "pack", example = "import squashfs \"onaz:pack/squashfs\"\nimport pack \"onaz:pack/core\"\n\nimg, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)\nif err == nil { defer delete(img) }\n", wasm_safe = false, platforms = _docs_ir_arr_457[:], depends = _docs_ir_arr_458[:], highlights = _docs_ir_arr_459[:], api = _docs_ir_arr_460[:]},
-	docs_ir.Package_Spec{import_path = "onaz:pack/linux", name = "pack_linux", path = "lib/pack/linux", brief = "App-agnostic Linux package and installer builders for deb, rpm, pacman, tarballs, run, AppImage, and install scripts.", status = "stable", guide = "pack", example = "import \"onaz:pack/linux\"\n\nres, err := linux.build_deb(info, files, opts, out_dir)\nif err == nil {\n    // res.path is the produced artifact\n    _ = res\n}\n", wasm_safe = false, platforms = _docs_ir_arr_461[:], depends = _docs_ir_arr_462[:], highlights = _docs_ir_arr_463[:], api = _docs_ir_arr_464[:]},
-	docs_ir.Package_Spec{import_path = "onaz:pack/windows", name = "pack_windows", path = "lib/pack/windows", brief = "Pure-Odin Windows Installer (.msi) builder plus PowerShell 7 install script generation.", status = "stable", guide = "pack", example = "import \"onaz:pack/windows\"\n\nres, err := windows.build_msi(info, files, opts, out_dir)\nif err == nil {\n    // res.path is the produced .msi\n    _ = res\n}\n", wasm_safe = false, platforms = _docs_ir_arr_465[:], depends = _docs_ir_arr_466[:], highlights = _docs_ir_arr_467[:], api = _docs_ir_arr_468[:]},
-	docs_ir.Package_Spec{import_path = "onaz:pack/setup_ui", name = "pack_setup_ui", path = "lib/pack/setup_ui", brief = "Customizable two-column graphical installer wizard built on the Onaz UI stack.", status = "stable", guide = "pack", example = "import setup \"onaz:pack/setup_ui\"\n\nstate: setup.Wizard_State\nsetup.wizard_state_init(&state, install_dir)\nok := setup.run_window(cfg, &state, callbacks, &th, text_iface)\n_ = ok\n", wasm_safe = false, platforms = _docs_ir_arr_469[:], depends = _docs_ir_arr_470[:], highlights = _docs_ir_arr_471[:], api = _docs_ir_arr_472[:]},
-	docs_ir.Package_Spec{import_path = "onaz:term", name = "term", path = "lib/term", brief = "Terminal core with double-buffered grapheme screen, diff renderer, sans-I/O input parser, and Linux TTY driver.", status = "stable", guide = "", example = "import \"onaz:term\"\n\ns: term.Screen\nif err := term.screen_init(&s, 80, 24); err != nil { return }\ndefer term.screen_destroy(&s)\nout: [4096]u8\nn, rerr := term.render_diff(&s, out[:])\n_ = n; _ = rerr\n", wasm_safe = false, platforms = _docs_ir_arr_473[:], highlights = _docs_ir_arr_474[:], api = _docs_ir_arr_475[:]},
-	docs_ir.Package_Spec{import_path = "onaz:term/widget", name = "widget", path = "lib/term/widget", brief = "Sans-I/O terminal widgets, layout constraints, and line prompts over both terminal screen buffers.", status = "stable", guide = "", example = "import \"onaz:term\"\nimport widget \"onaz:term/widget\"\n\ns: term.Screen\n_ = term.screen_init(&s, 80, 24)\ndefer term.screen_destroy(&s)\narea := widget.Rect{w = 80, h = 24}\ninner := widget.block_render(&s, area, widget.Block{title = \"Status\"})\ncols: [2]widget.Rect\n_, _ = widget.layout_split(inner, .Horizontal, []widget.Constraint{widget.Fill{}, widget.Length(12)}, cols[:])\nwidget.paragraph_render(&s, cols[0], widget.Paragraph{text = \"Ready\"})\n", wasm_safe = false, platforms = _docs_ir_arr_476[:], depends = _docs_ir_arr_477[:], highlights = _docs_ir_arr_478[:], api = _docs_ir_arr_479[:]},
-	docs_ir.Package_Spec{import_path = "onaz:bittorrent/bencode", name = "bencode", path = "lib/bittorrent/bencode", brief = "Strict bencode, .torrent metainfo parsing, hybrid v2 construction, and magnet links.", status = "stable", guide = "", example = "import \"onaz:bittorrent/bencode\"\n\nv, err := bencode.decode(data)\nif err == nil { defer bencode.value_destroy(v) }\nmeta, merr := bencode.parse_torrent(torrent_bytes)\nif merr == nil { defer bencode.metainfo_destroy(&meta) }\n", wasm_safe = false, platforms = _docs_ir_arr_480[:], highlights = _docs_ir_arr_481[:], api = _docs_ir_arr_482[:]},
-	docs_ir.Package_Spec{import_path = "onaz:bittorrent/tracker", name = "tracker", path = "lib/bittorrent/tracker", brief = "HTTP(S) and UDP tracker announce/scrape with a tiered pure-state tracker manager.", status = "stable", guide = "", example = "import \"onaz:bittorrent/tracker\"\n\nm, err := tracker.tracker_manager_init(tiers, 1)\nif err != nil { return }\ndefer tracker.tracker_manager_shutdown(&m)\naction := tracker.tracker_manager_next_action(&m, now_secs)\n_ = action\n", wasm_safe = false, platforms = _docs_ir_arr_483[:], depends = _docs_ir_arr_484[:], highlights = _docs_ir_arr_485[:], api = _docs_ir_arr_486[:]},
-	docs_ir.Package_Spec{import_path = "onaz:bittorrent/dht", name = "dht", path = "lib/bittorrent/dht", brief = "BEP-5 and BEP-32 IPv6 Kademlia DHT with KRPC codec, routing tables, tokens, and BEP-44 item storage.", status = "stable", guide = "", example = "import \"onaz:bittorrent/dht\"\n\nnode: dht.Node\nbound, ok := dht.node_init(&node, id, dht.loopback_address(6881), 5 * time.Second)\nif !ok { return }\ndefer dht.node_close(&node)\n_ = bound\n", wasm_safe = false, platforms = _docs_ir_arr_487[:], depends = _docs_ir_arr_488[:], highlights = _docs_ir_arr_489[:], api = _docs_ir_arr_490[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/detect", name = "detect", path = "lib/download/detect", brief = "Pure-Odin HLS/DASH manifest parsers and site media detection and menu builders.", status = "stable", guide = "", example = "import \"onaz:download/detect\"\n\nplaylist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)\nif err == nil {\n    defer detect.playlist_destroy(playlist)\n}\n_ = playlist\n", wasm_safe = false, platforms = _docs_ir_arr_491[:], highlights = _docs_ir_arr_492[:], api = _docs_ir_arr_493[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/detect/youtube", name = "youtube", path = "lib/download/detect/youtube", brief = "YouTube URL parsing, Innertube resolution, itag tables, captions, and JS challenge solver scripts.", status = "stable", guide = "", example = "import \"onaz:download/detect/youtube\"\n\nid, ok := youtube.video_id_from_url(page_url)\nif ok {\n    // fetch Page_Data with onaz:net/http, then call youtube.resolve_video\n    _ = id\n}\n", wasm_safe = false, platforms = _docs_ir_arr_494[:], depends = _docs_ir_arr_495[:], highlights = _docs_ir_arr_496[:], api = _docs_ir_arr_497[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/detect/youtube/jsdecipher", name = "jsdecipher", path = "lib/download/detect/youtube/jsdecipher", brief = "Ready-made onaz:js-backed Js_Eval_Hook for the YouTube challenge solver.", status = "stable", guide = "", example = "import jsdecipher \"onaz:download/detect/youtube/jsdecipher\"\n\nsolver, ok := jsdecipher.solver_create()\nif ok {\n    defer jsdecipher.solver_destroy(solver)\n    options.solver = jsdecipher.make_context(solver)\n}\n", wasm_safe = false, platforms = _docs_ir_arr_498[:], depends = _docs_ir_arr_499[:], highlights = _docs_ir_arr_500[:], api = _docs_ir_arr_501[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/mux", name = "mux", path = "lib/download/mux", brief = "Streaming MP4, TS, and Matroska demux/remux foundation with concatenated inputs, subtitles, and progress.", status = "stable", guide = "", example = "import \"onaz:download/mux\"\n\ninput, err := mux.input_file(\"video.mp4\")\nif err != nil { return }\ndefer mux.input_free(input)\nformat, perr := mux.probe_input(input)\nif perr != nil { return }\nreader, rerr := mux.concat_reader_open(input)\nif rerr != nil { return }\ndefer mux.concat_reader_close(&reader)\n_ = format\n", wasm_safe = false, platforms = _docs_ir_arr_502[:], highlights = _docs_ir_arr_503[:], api = _docs_ir_arr_504[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/thumbnail", name = "thumbnail", path = "lib/download/thumbnail", brief = "Fetches, decodes, shrinks, and caches site thumbnails for downloads.", status = "stable", guide = "", example = "import \"onaz:download/thumbnail\"\n\nurl, err := thumbnail.derive_thumbnail_url(page_url)\nif err == nil {\n    defer delete(url)\n    serr := thumbnail.fetch_and_store(cache_dir, download_id, url)\n    _ = serr\n}\n", wasm_safe = false, platforms = _docs_ir_arr_505[:], depends = _docs_ir_arr_506[:], highlights = _docs_ir_arr_507[:], api = _docs_ir_arr_508[:]},
-	docs_ir.Package_Spec{import_path = "onaz:download/batch", name = "batch", path = "lib/download/batch", brief = "Pure-Odin batch download URL expansion with numeric or letter wildcards and previews.", status = "stable", guide = "", example = "import \"onaz:download/batch\"\n\nb := batch.Batch{address = \"http://site/img*.jpg\", range = batch.Numbers{from = 1, to = 10, width = 3}}\nlist, err := batch.items(b, context.allocator)\nif err == nil { defer batch.destroy_items(list, context.allocator) }\n", wasm_safe = false, platforms = _docs_ir_arr_509[:], highlights = _docs_ir_arr_510[:], api = _docs_ir_arr_511[:]},
-	docs_ir.Package_Spec{import_path = "onaz:task", name = "task", path = "lib/task", brief = "Bounded inline or threaded task pool with ordered results, coalesced progress, cancellation, and wake callbacks.", status = "stable", guide = "", example = "import task \"onaz:task\"\n\nconfig := task.Config{\n    workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,\n    wake = my_wake_proc, wake_ctx = &state,\n}\npool, err := task.pool_make(config)\nif err == nil {\n    defer task.destroy(pool)\n    id, serr := task.submit(pool, my_job, &ctx)\n    _ = task.pump(pool)\n    _ = id; _ = serr\n}\n", wasm_safe = false, platforms = _docs_ir_arr_512[:], highlights = _docs_ir_arr_513[:], api = _docs_ir_arr_514[:]},
-	docs_ir.Package_Spec{import_path = "onaz:text/unicode_norm", name = "unicode_norm", path = "lib/text/unicode_norm", brief = "Pure-Odin Unicode 17.0.0 normalization with NFD, NFC, NFKD, and NFKC forms.", status = "stable", guide = "", example = "import \"onaz:text/unicode_norm\"\n\nnormalized, err := unicode_norm.nfc(input, context.allocator)\nif err == nil {\n    defer delete(normalized)\n}\n_ = normalized\n", wasm_safe = true, platforms = _docs_ir_arr_515[:], highlights = _docs_ir_arr_516[:], api = _docs_ir_arr_517[:]},
-	docs_ir.Package_Spec{import_path = "onaz:i18n", name = "onaz_i18n", path = "lib/i18n", brief = "Build-time i18n runtime for packed string catalogs with fallback chains, CLDR plurals, and placeholders.", status = "stable", guide = "", example = "import i18n \"onaz:i18n\"\n\ntext := i18n.get(catalog, lang, key)\nbuf: [128]u8\nline, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{{\"size\", \"1.2 MB\"}})\n_ = text; _ = line; _ = ok\n", wasm_safe = false, platforms = _docs_ir_arr_518[:], highlights = _docs_ir_arr_519[:], api = _docs_ir_arr_520[:]},
-	docs_ir.Package_Spec{import_path = "onaz:js", name = "js", path = "lib/js", brief = "Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks.", status = "stable", guide = "", example = "import \"onaz:js\"\n\neng, err := js.engine_create(js.config_default())\nif err != nil { return }\ndefer js.engine_destroy(eng)\nout, eerr := js.engine_eval_string(eng, \"1 + 2\", context.allocator)\nif eerr == nil { defer delete(out) }\n", wasm_safe = false, platforms = _docs_ir_arr_521[:], highlights = _docs_ir_arr_522[:], api = _docs_ir_arr_523[:]},
-	docs_ir.Package_Spec{import_path = "onaz:log", name = "applog", path = "lib/log", brief = "Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction.", status = "stable", guide = "", example = "import applog \"onaz:log\"\nimport \"core:log\"\n\nlogger, state, ok := applog.install(data_dir, \"worker\", mirror_stderr, context.allocator)\nif ok {\n    context.logger = logger\n    applog.write_start(state)\n    defer applog.destroy(state)\n}\nlog.infof(\"download started id=%d file=%s\", id, name)\napplog.info_fields(state, \"download done\", {\n    applog.field_str(\"file\", \"a b.bin\"),\n    applog.field_u64(\"id\", 7),\n})\n", wasm_safe = false, platforms = _docs_ir_arr_524[:], highlights = _docs_ir_arr_525[:], api = _docs_ir_arr_526[:]},
+_docs_ir_arr_531 := [?]docs_ir.Package_Spec{
+	docs_ir.Package_Spec{import_path = "onaz:pack", name = "pack", path = "lib/pack", brief = "Single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact runners.", status = "stable", guide = "pack", example = "import \"onaz:pack\"\n\nlc, _ := pack.load_yaml_file(\"pack.yml\")\ndefer pack.loaded_config_destroy(&lc)\nlrep, _ := pack.run_linux(&lc.config)\ndefer pack.run_report_destroy(&lrep)\nwrep, _ := pack.run_windows(&lc.config)\ndefer pack.run_report_destroy(&wrep)\n", wasm_safe = false, platforms = _docs_ir_arr_454[:], depends = _docs_ir_arr_455[:], highlights = _docs_ir_arr_456[:], api = _docs_ir_arr_457[:]},
+	docs_ir.Package_Spec{import_path = "onaz:pack/core", name = "pack_core", path = "lib/pack/core", brief = "Low-level packaging primitives: hashes, build IDs, tar/ar/cpio writers, compression, glibc scanning, and manifests.", status = "stable", guide = "pack", example = "import core \"onaz:pack/core\"\n\ndigest := core.sha256_bytes(data)\nhex, err := core.sha256_hex(data)\ndefer delete(hex)\n_ = digest; _ = err\n", wasm_safe = false, platforms = _docs_ir_arr_458[:], highlights = _docs_ir_arr_459[:], api = _docs_ir_arr_460[:]},
+	docs_ir.Package_Spec{import_path = "onaz:pack/squashfs", name = "pack_squashfs", path = "lib/pack/squashfs", brief = "Pure-Odin SquashFS v4.0 image writer using zlib compression.", status = "stable", guide = "pack", example = "import squashfs \"onaz:pack/squashfs\"\nimport pack \"onaz:pack/core\"\n\nimg, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)\nif err == nil { defer delete(img) }\n", wasm_safe = false, platforms = _docs_ir_arr_461[:], depends = _docs_ir_arr_462[:], highlights = _docs_ir_arr_463[:], api = _docs_ir_arr_464[:]},
+	docs_ir.Package_Spec{import_path = "onaz:pack/linux", name = "pack_linux", path = "lib/pack/linux", brief = "App-agnostic Linux package and installer builders for deb, rpm, pacman, tarballs, run, AppImage, and install scripts.", status = "stable", guide = "pack", example = "import \"onaz:pack/linux\"\n\nres, err := linux.build_deb(info, files, opts, out_dir)\nif err == nil {\n    // res.path is the produced artifact\n    _ = res\n}\n", wasm_safe = false, platforms = _docs_ir_arr_465[:], depends = _docs_ir_arr_466[:], highlights = _docs_ir_arr_467[:], api = _docs_ir_arr_468[:]},
+	docs_ir.Package_Spec{import_path = "onaz:pack/windows", name = "pack_windows", path = "lib/pack/windows", brief = "Pure-Odin Windows Installer (.msi) builder plus PowerShell 7 install script generation.", status = "stable", guide = "pack", example = "import \"onaz:pack/windows\"\n\nres, err := windows.build_msi(info, files, opts, out_dir)\nif err == nil {\n    // res.path is the produced .msi\n    _ = res\n}\n", wasm_safe = false, platforms = _docs_ir_arr_469[:], depends = _docs_ir_arr_470[:], highlights = _docs_ir_arr_471[:], api = _docs_ir_arr_472[:]},
+	docs_ir.Package_Spec{import_path = "onaz:pack/setup_ui", name = "pack_setup_ui", path = "lib/pack/setup_ui", brief = "Customizable two-column graphical installer wizard built on the Onaz UI stack.", status = "stable", guide = "pack", example = "import setup \"onaz:pack/setup_ui\"\n\nstate: setup.Wizard_State\nsetup.wizard_state_init(&state, install_dir)\nok := setup.run_window(cfg, &state, callbacks, &th, text_iface)\n_ = ok\n", wasm_safe = false, platforms = _docs_ir_arr_473[:], depends = _docs_ir_arr_474[:], highlights = _docs_ir_arr_475[:], api = _docs_ir_arr_476[:]},
+	docs_ir.Package_Spec{import_path = "onaz:term", name = "term", path = "lib/term", brief = "Terminal core with double-buffered grapheme screen, diff renderer, sans-I/O input parser, and Linux TTY driver.", status = "stable", guide = "", example = "import \"onaz:term\"\n\ns: term.Screen\nif err := term.screen_init(&s, 80, 24); err != nil { return }\ndefer term.screen_destroy(&s)\nout: [4096]u8\nn, rerr := term.render_diff(&s, out[:])\n_ = n; _ = rerr\n", wasm_safe = false, platforms = _docs_ir_arr_477[:], highlights = _docs_ir_arr_478[:], api = _docs_ir_arr_479[:]},
+	docs_ir.Package_Spec{import_path = "onaz:term/widget", name = "widget", path = "lib/term/widget", brief = "Sans-I/O terminal widgets, layout constraints, and line prompts over both terminal screen buffers.", status = "stable", guide = "", example = "import \"onaz:term\"\nimport widget \"onaz:term/widget\"\n\ns: term.Screen\n_ = term.screen_init(&s, 80, 24)\ndefer term.screen_destroy(&s)\narea := widget.Rect{w = 80, h = 24}\ninner := widget.block_render(&s, area, widget.Block{title = \"Status\"})\ncols: [2]widget.Rect\n_, _ = widget.layout_split(inner, .Horizontal, []widget.Constraint{widget.Fill{}, widget.Length(12)}, cols[:])\nwidget.paragraph_render(&s, cols[0], widget.Paragraph{text = \"Ready\"})\n", wasm_safe = false, platforms = _docs_ir_arr_480[:], depends = _docs_ir_arr_481[:], highlights = _docs_ir_arr_482[:], api = _docs_ir_arr_483[:]},
+	docs_ir.Package_Spec{import_path = "onaz:bittorrent/bencode", name = "bencode", path = "lib/bittorrent/bencode", brief = "Strict bencode, .torrent metainfo parsing, hybrid v2 construction, and magnet links.", status = "stable", guide = "", example = "import \"onaz:bittorrent/bencode\"\n\nv, err := bencode.decode(data)\nif err == nil { defer bencode.value_destroy(v) }\nmeta, merr := bencode.parse_torrent(torrent_bytes)\nif merr == nil { defer bencode.metainfo_destroy(&meta) }\n", wasm_safe = false, platforms = _docs_ir_arr_484[:], highlights = _docs_ir_arr_485[:], api = _docs_ir_arr_486[:]},
+	docs_ir.Package_Spec{import_path = "onaz:bittorrent/tracker", name = "tracker", path = "lib/bittorrent/tracker", brief = "HTTP(S) and UDP tracker announce/scrape with a tiered pure-state tracker manager.", status = "stable", guide = "", example = "import \"onaz:bittorrent/tracker\"\n\nm, err := tracker.tracker_manager_init(tiers, 1)\nif err != nil { return }\ndefer tracker.tracker_manager_shutdown(&m)\naction := tracker.tracker_manager_next_action(&m, now_secs)\n_ = action\n", wasm_safe = false, platforms = _docs_ir_arr_487[:], depends = _docs_ir_arr_488[:], highlights = _docs_ir_arr_489[:], api = _docs_ir_arr_490[:]},
+	docs_ir.Package_Spec{import_path = "onaz:bittorrent/dht", name = "dht", path = "lib/bittorrent/dht", brief = "BEP-5 and BEP-32 IPv6 Kademlia DHT with KRPC codec, routing tables, tokens, and BEP-44 item storage.", status = "stable", guide = "", example = "import \"onaz:bittorrent/dht\"\n\nnode: dht.Node\nbound, ok := dht.node_init(&node, id, dht.loopback_address(6881), 5 * time.Second)\nif !ok { return }\ndefer dht.node_close(&node)\n_ = bound\n", wasm_safe = false, platforms = _docs_ir_arr_491[:], depends = _docs_ir_arr_492[:], highlights = _docs_ir_arr_493[:], api = _docs_ir_arr_494[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/detect", name = "detect", path = "lib/download/detect", brief = "Pure-Odin HLS/DASH manifest parsers and site media detection and menu builders.", status = "stable", guide = "", example = "import \"onaz:download/detect\"\n\nplaylist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)\nif err == nil {\n    defer detect.playlist_destroy(playlist)\n}\n_ = playlist\n", wasm_safe = false, platforms = _docs_ir_arr_495[:], highlights = _docs_ir_arr_496[:], api = _docs_ir_arr_497[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/detect/youtube", name = "youtube", path = "lib/download/detect/youtube", brief = "YouTube URL parsing, Innertube resolution, itag tables, captions, and JS challenge solver scripts.", status = "stable", guide = "", example = "import \"onaz:download/detect/youtube\"\n\nid, ok := youtube.video_id_from_url(page_url)\nif ok {\n    // fetch Page_Data with onaz:net/http, then call youtube.resolve_video\n    _ = id\n}\n", wasm_safe = false, platforms = _docs_ir_arr_498[:], depends = _docs_ir_arr_499[:], highlights = _docs_ir_arr_500[:], api = _docs_ir_arr_501[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/detect/youtube/jsdecipher", name = "jsdecipher", path = "lib/download/detect/youtube/jsdecipher", brief = "Ready-made onaz:js-backed Js_Eval_Hook for the YouTube challenge solver.", status = "stable", guide = "", example = "import jsdecipher \"onaz:download/detect/youtube/jsdecipher\"\n\nsolver, ok := jsdecipher.solver_create()\nif ok {\n    defer jsdecipher.solver_destroy(solver)\n    options.solver = jsdecipher.make_context(solver)\n}\n", wasm_safe = false, platforms = _docs_ir_arr_502[:], depends = _docs_ir_arr_503[:], highlights = _docs_ir_arr_504[:], api = _docs_ir_arr_505[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/mux", name = "mux", path = "lib/download/mux", brief = "Streaming MP4, TS, and Matroska demux/remux foundation with concatenated inputs, subtitles, and progress.", status = "stable", guide = "", example = "import \"onaz:download/mux\"\n\ninput, err := mux.input_file(\"video.mp4\")\nif err != nil { return }\ndefer mux.input_free(input)\nformat, perr := mux.probe_input(input)\nif perr != nil { return }\nreader, rerr := mux.concat_reader_open(input)\nif rerr != nil { return }\ndefer mux.concat_reader_close(&reader)\n_ = format\n", wasm_safe = false, platforms = _docs_ir_arr_506[:], highlights = _docs_ir_arr_507[:], api = _docs_ir_arr_508[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/thumbnail", name = "thumbnail", path = "lib/download/thumbnail", brief = "Fetches, decodes, shrinks, and caches site thumbnails for downloads.", status = "stable", guide = "", example = "import \"onaz:download/thumbnail\"\n\nurl, err := thumbnail.derive_thumbnail_url(page_url)\nif err == nil {\n    defer delete(url)\n    serr := thumbnail.fetch_and_store(cache_dir, download_id, url)\n    _ = serr\n}\n", wasm_safe = false, platforms = _docs_ir_arr_509[:], depends = _docs_ir_arr_510[:], highlights = _docs_ir_arr_511[:], api = _docs_ir_arr_512[:]},
+	docs_ir.Package_Spec{import_path = "onaz:download/batch", name = "batch", path = "lib/download/batch", brief = "Pure-Odin batch download URL expansion with numeric or letter wildcards and previews.", status = "stable", guide = "", example = "import \"onaz:download/batch\"\n\nb := batch.Batch{address = \"http://site/img*.jpg\", range = batch.Numbers{from = 1, to = 10, width = 3}}\nlist, err := batch.items(b, context.allocator)\nif err == nil { defer batch.destroy_items(list, context.allocator) }\n", wasm_safe = false, platforms = _docs_ir_arr_513[:], highlights = _docs_ir_arr_514[:], api = _docs_ir_arr_515[:]},
+	docs_ir.Package_Spec{import_path = "onaz:task", name = "task", path = "lib/task", brief = "Bounded inline or threaded task pool with ordered results, coalesced progress, cancellation, and wake callbacks.", status = "stable", guide = "", example = "import task \"onaz:task\"\n\nconfig := task.Config{\n    workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,\n    wake = my_wake_proc, wake_ctx = &state,\n}\npool, err := task.pool_make(config)\nif err == nil {\n    defer task.destroy(pool)\n    id, serr := task.submit(pool, my_job, &ctx)\n    _ = task.pump(pool)\n    _ = id; _ = serr\n}\n", wasm_safe = false, platforms = _docs_ir_arr_516[:], highlights = _docs_ir_arr_517[:], api = _docs_ir_arr_518[:]},
+	docs_ir.Package_Spec{import_path = "onaz:text/unicode_norm", name = "unicode_norm", path = "lib/text/unicode_norm", brief = "Pure-Odin Unicode 17.0.0 normalization with NFD, NFC, NFKD, and NFKC forms.", status = "stable", guide = "", example = "import \"onaz:text/unicode_norm\"\n\nnormalized, err := unicode_norm.nfc(input, context.allocator)\nif err == nil {\n    defer delete(normalized)\n}\n_ = normalized\n", wasm_safe = true, platforms = _docs_ir_arr_519[:], highlights = _docs_ir_arr_520[:], api = _docs_ir_arr_521[:]},
+	docs_ir.Package_Spec{import_path = "onaz:i18n", name = "onaz_i18n", path = "lib/i18n", brief = "Build-time i18n runtime for packed string catalogs with fallback chains, CLDR plurals, and placeholders.", status = "stable", guide = "", example = "import i18n \"onaz:i18n\"\n\ntext := i18n.get(catalog, lang, key)\nbuf: [128]u8\nline, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{{\"size\", \"1.2 MB\"}})\n_ = text; _ = line; _ = ok\n", wasm_safe = false, platforms = _docs_ir_arr_522[:], highlights = _docs_ir_arr_523[:], api = _docs_ir_arr_524[:]},
+	docs_ir.Package_Spec{import_path = "onaz:js", name = "js", path = "lib/js", brief = "Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks.", status = "stable", guide = "", example = "import \"onaz:js\"\n\neng, err := js.engine_create(js.config_default())\nif err != nil { return }\ndefer js.engine_destroy(eng)\nout, eerr := js.engine_eval_string(eng, \"1 + 2\", context.allocator)\nif eerr == nil { defer delete(out) }\n", wasm_safe = false, platforms = _docs_ir_arr_525[:], highlights = _docs_ir_arr_526[:], api = _docs_ir_arr_527[:]},
+	docs_ir.Package_Spec{import_path = "onaz:log", name = "applog", path = "lib/log", brief = "Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction.", status = "stable", guide = "", example = "import applog \"onaz:log\"\nimport \"core:log\"\n\nlogger, state, ok := applog.install(data_dir, \"worker\", mirror_stderr, context.allocator)\nif ok {\n    context.logger = logger\n    applog.write_start(state)\n    defer applog.destroy(state)\n}\nlog.infof(\"download started id=%d file=%s\", id, name)\napplog.info_fields(state, \"download done\", {\n    applog.field_str(\"file\", \"a b.bin\"),\n    applog.field_u64(\"id\", 7),\n})\n", wasm_safe = false, platforms = _docs_ir_arr_528[:], highlights = _docs_ir_arr_529[:], api = _docs_ir_arr_530[:]},
 }
 
 @(private)
-_docs_ir_arr_528 := [?]docs_ir.Package_Group{
+_docs_ir_arr_532 := [?]docs_ir.Package_Group{
 	docs_ir.Package_Group{id = "ui", title = "User Interface", description = "Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels.", packages = _docs_ir_arr_217[:]},
 	docs_ir.Package_Group{id = "app_gfx_platform", title = "Application, Graphics, and Platform", description = "Opt-in application loop, software canvas and image/text rendering, and native window, input, accessibility, and desktop protocol layers.", packages = _docs_ir_arr_254[:]},
 	docs_ir.Package_Group{id = "net", title = "Networking", description = "Event-loop, DNS, HTTP, WebSocket, JSON-RPC, SSH, SFTP, and router port-mapping packages with sans-I/O protocol cores and native drivers.", packages = _docs_ir_arr_302[:]},
 	docs_ir.Package_Group{id = "db", title = "Databases", description = "Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning.", packages = _docs_ir_arr_321[:]},
 	docs_ir.Package_Group{id = "crypto", title = "Cryptography", description = "Pure-Odin TLS clients, secp256k1 bindings, BIP-39/32 and SLIP-0010 key derivation, hashes, password KDFs, and encrypted key vaults.", packages = _docs_ir_arr_357[:]},
-	docs_ir.Package_Group{id = "encoding_compress", title = "Encoding and Compression", description = "YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard.", packages = _docs_ir_arr_385[:]},
-	docs_ir.Package_Group{id = "chain", title = "Blockchain and Wallets", description = "EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients and SIWE, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core.", packages = _docs_ir_arr_449[:]},
-	docs_ir.Package_Group{id = "utilities", title = "Utilities, Packaging, and Media Tools", description = "Cross-platform packaging and SquashFS builders, terminal core and widgets, BitTorrent metadata and discovery, download detectors and muxing, task pool, Unicode normalization, i18n, JavaScript, and logging.", packages = _docs_ir_arr_527[:]},
+	docs_ir.Package_Group{id = "encoding_compress", title = "Encoding and Compression", description = "YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard.", packages = _docs_ir_arr_389[:]},
+	docs_ir.Package_Group{id = "chain", title = "Blockchain and Wallets", description = "EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients and SIWE, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core.", packages = _docs_ir_arr_453[:]},
+	docs_ir.Package_Group{id = "utilities", title = "Utilities, Packaging, and Media Tools", description = "Cross-platform packaging and SquashFS builders, terminal core and widgets, BitTorrent metadata and discovery, download detectors and muxing, task pool, Unicode normalization, i18n, JavaScript, and logging.", packages = _docs_ir_arr_531[:]},
 }
 
 EMBEDDED_CATALOG := docs_ir.Catalog{
 	site = docs_ir.Site_Config{name = "Onaz", tagline = "Performance and low-RAM Odin library collection.", base_url = "https://odin-onaz.com", docs_base_path = "/docs", repo_url = "https://github.com/Naz-Ovh/odin-onaz", license = "zlib"},
 	sections = _docs_ir_arr_188[:],
-	package_groups = _docs_ir_arr_528[:],
+	package_groups = _docs_ir_arr_532[:],
 }

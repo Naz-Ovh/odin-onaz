@@ -2986,6 +2986,51 @@ packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
 if cerr == nil { defer delete(packed) }
 
 
+### valo
+
+Import: `onaz:valo` | Path: `lib/valo` | Status: stable
+
+Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation.
+
+Platforms: linux, windows, darwin, wasm
+
+Depends: onaz:encoding/njson
+
+- Zero reflection and zero struct tags: compile-time v.field proc groups bind all integer widths (i8..i64, u8..u64, int, uint), floats (f32/f64), bool, string, slices, dynamic/fixed arrays, nested objects, and struct arrays (array_of).
+- Valibot-style left-to-right pipes with Odin implicit enum selectors (.Required, .Trim, .Lower, .Email, .Positive, .Finite, .Unique), inline step storage on the stack, per-step/global custom messages, and .Fail_Fast or collect-all modes.
+- Three-layer performance design: Layer 0 contextless primitives, Layer 1 zero-alloc sans-I/O *_into streaming engine over njson.Cursor, and Layer 2 OS-thread v.Pool batch driver with benchmark-calibrated single-core auto-switch.
+
+- fieldfield :: proc { field_str, field_bool, field_int, field_uint, field_float, field_slice_*, field_dyn_*, field_fixed_* } - Binds a key name and target pointer to an inline Valibot-style pipe checked at compile time.
+- objectobject :: proc(name: string, children: []Field, steps: ..Object_Step) -> Field - Declares a nested object schema with child fields and object-level rules.
+- array_ofarray_of :: proc { array_of_slice, array_of_dyn } - Binds a struct slice or dynamic array using a per-item field binding procedure.
+- parse_json_intoparse_json_into :: proc(src: []u8, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report - Parses, transforms, and validates JSON in a single streaming pass with zero heap allocations.
+- parse_jsonparse_json :: proc(src: []u8, fields: []Field, opts: Options = {}, allocator := context.allocator) -> Report - Parses, transforms, and validates JSON in one pass with allocator-owned issues and slices.
+- validate_json_intovalidate_json_into :: proc(src: []u8, rules: []Rule, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report - Validates raw JSON against targetless pure-data rules with zero heap allocations.
+- validate_intovalidate_into :: proc(fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report - Validates already-populated bound structs in memory with zero heap allocations.
+- parse_kv_intoparse_kv_into :: proc(pairs: []Pair, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report - Parses and validates key-value pairs (query, form, headers) with zero heap allocations.
+- pool_initpool_init :: proc(p: ^Pool, cfg: Pool_Config = {}, allocator := context.allocator) -> bool - Initializes a reusable native OS-thread pool for threshold-gated multicore batches.
+- parse_ndjson_batchparse_ndjson_batch :: proc(pool: ^Pool, src: []u8, out: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> (int, Batch_Report) - Parses and validates NDJSON records across single-core or OS-thread shards based on batch size.
+- validate_batchvalidate_batch :: proc(pool: ^Pool, items: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> Batch_Report - Validates a slice of structs with automatic single-core fallback below pool thresholds.
+- report_destroyreport_destroy :: proc(r: ^Report) - Frees allocator-owned issues and strings stored in a Report.
+
+import v "onaz:valo"
+
+User :: struct {
+    email: string,
+    age:   i32,
+}
+
+u: User
+rules := [?]v.Field{
+    v.field("email", &u.email, .Required, .Trim, .Lower, .Email, v.max(254)),
+    v.field("age",   &u.age,   .Required, v.range(18, 120, "must be 18..120")),
+}
+issues: [8]v.Issue
+scratch: [256]u8
+r := v.parse_json_string_into(`{"email":" Ada@Example.com ","age":30}`, rules[:], issues[:], scratch[:])
+_ = r
+
+
 ## Blockchain and Wallets
 
 EVM primitives, transactions, ABI, EIP-712, signing, ENS, RPC, clients and SIWE, plus Solana, Sui, Hedera, and a multi-chain encrypted wallet core.

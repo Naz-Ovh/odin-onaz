@@ -220,3 +220,35 @@ loops client_threads conns pipeline requests/s speedup VmRSS_kB VmHWM_kB
     8              8   100        1     547165   2.00x    10000    10000
     8              8   100       16    5335427   2.26x    13280    13280
 ```
+
+### `bench_valo` — Single-core & OS-thread Multicore (2026-12-18, `-o:speed -lto:thin`, 4c/8t i3-10100)
+
+```
+Layer 0 primitives (2,000,000 iters):
+trim                      3.25 ns/op   307.25 Mops/s   2637.13 MB/s
+to_lower_into             5.65 ns/op   176.90 Mops/s   1349.63 MB/s
+is_date_iso               7.67 ns/op   130.31 Mops/s   1242.69 MB/s
+is_ipv4                  11.54 ns/op    86.63 Mops/s    908.81 MB/s
+is_semver                14.00 ns/op    71.42 Mops/s    749.22 MB/s
+is_rfc3339               15.11 ns/op    66.16 Mops/s   1451.18 MB/s
+is_uuid                  21.82 ns/op    45.84 Mops/s   1573.69 MB/s
+is_email                 30.30 ns/op    33.01 Mops/s    472.15 MB/s
+is_url                   33.22 ns/op    30.11 Mops/s    775.21 MB/s
+
+Single-object JSON (161 B, 9 fields) & zero-alloc engines:
+validate_into (0-alloc)          179.07 ns/op    5.58 Mops/s
+parse_kv_into (0-alloc)          421.01 ns/op    2.38 Mops/s
+validate_json_into (.Fail_Fast)  127.44 ns/op    7.85 Mops/s   927.90 MB/s
+validate_json_into (0-alloc)    1295.22 ns/op    0.77 Mops/s   118.54 MB/s
+parse_json_into (0-alloc)       1358.16 ns/op    0.74 Mops/s   113.05 MB/s
+njson.unmarshal (baseline)      1254.87 ns/op    0.80 Mops/s   122.36 MB/s
+
+Multicore auto-switch scaling (workers=8, min_items=128, min_bytes=4096, min_shard_items=32):
+items  validate_batch      parse_ndjson_batch   parse_json_array_batch
+   64   413.1 ns (1.00x)     729.7 ns (0.99x)     815.0 ns (1.01x)  [1 shard, single-core]
+  128   276.7 ns (1.38x)     442.4 ns (1.59x)     505.6 ns (1.58x)  [4 shards, crossover]
+  256   172.3 ns (2.14x)     265.7 ns (2.56x)     352.9 ns (2.31x)  [8 shards]
+ 1024   122.8 ns (2.87x)     196.8 ns (3.41x)     276.1 ns (2.79x)  [8 shards]
+16384   111.5 ns (3.20x)     170.0 ns (4.14x)     249.4 ns (3.03x)  [8 shards]
+65536    95.4 ns (3.70x)     171.6 ns (3.88x)     273.9 ns (2.75x)  [8 shards]
+```
