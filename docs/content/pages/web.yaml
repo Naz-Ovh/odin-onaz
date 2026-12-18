@@ -1,0 +1,102 @@
+key: web
+slug: web
+title: "Web & Validation"
+brief: "HTTP serving, request validation and rate limiting with onaz:ono, onaz:valo and onaz:ratelimit."
+see:
+  - web-ono
+  - web-valo
+  - web-ratelimit
+  - build-web
+  - contract
+  - benchmarks
+blocks:
+  - h2: "A small HTTP stack built on one arena per request"
+  - p: >-
+      The web stack has three focused packages that compose without a runtime or
+      hidden event loop. `onaz:ono` is the embedded HTTP server and trie router
+      with per-request arenas, typed `Ctx(State)` handlers and an onion
+      middleware chain. `onaz:valo` validates JSON and key-value input straight
+      into Odin structs in a single pass, with zero reflection and no heap
+      traffic on the Layer 1 paths. `onaz:ratelimit` supplies integer-nanosecond
+      GCRA and token-bucket limiters, including a lock-free shared limiter and a
+      bounded keyed table.
+  - bullets:
+      - "`onaz:ono` owns the sockets, request parsing and worker loops; handlers return a union `Res` (Body, Streamed or Http_Error) and `or_return` short-circuits on the first error response."
+      - "`onaz:valo` binds fields with the compile-time `v.field` proc group and runs Valibot-style steps left to right; Layer 1 parsers (`parse_json_into`, `parse_kv_into`, `validate_into`) write into caller buffers with zero heap allocations."
+      - "`onaz:ratelimit` never reads a clock: callers pass monotonic nanoseconds to `gcra_allow`, `atomic_gcra_allow`, `bucket_allow` or `keyed_allow` and map the returned `Decision` to rate-limit headers."
+      - "Every package is portable core code: no foreign imports, no OS-specific files outside native file helpers, and explicit allocators throughout."
+  - h2: "Package map"
+  - table:
+      headers:
+        - "Guide"
+        - "What it covers"
+      rows:
+        - - "Ono Web Framework (`web-ono`)"
+          - "App(State)/Ctx(State)/Res, trie routing with params and wildcards, route groups, built-in middleware, extractors, static files, streaming and SSE."
+        - - "Valo Validation & Parsing (`web-valo`)"
+          - "Zero-reflection field bindings, enum-in-union pipes, custom messages, single-pass JSON/KV/lookup parsing, options flags, Layer 0 primitives and the OS-thread Pool."
+        - - "Rate Limiting (`web-ratelimit`)"
+          - "GCRA, lock-free Atomic_Gcra, lazy-refill Token_Bucket, bounded Keyed_Limiter and wiring a limiter into onaz:ono middleware."
+  - h2: "Smallest validated endpoint"
+  - code:
+      lang: odin
+      title: "web.odin"
+      code: |
+        package main
+
+        import "core:fmt"
+        import "onaz:ono"
+        import "onaz:valo"
+
+        App_State :: struct {
+          requests: int,
+        }
+
+        User_In :: struct {
+          name:  string `json:"name"`,
+          email: string `json:"email"`,
+        }
+
+        Issue_Out :: struct {
+          path:    string `json:"path"`,
+          message: string `json:"message"`,
+        }
+
+        create_user :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          c.app.requests += 1
+          user: User_In
+          fields := [2]valo.Field{
+            valo.field("name", &user.name, .Required, .Trim, valo.min(2), valo.max(64)),
+            valo.field("email", &user.email, .Required, .Trim, .Lower, .Email),
+          }
+          issues: [8]valo.Issue
+          scratch: [256]u8
+          report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:])
+          if !report.ok {
+            out: [8]Issue_Out
+            n := min(len(report.issues), len(out))
+            for issue, i in report.issues[:n] {
+              out[i] = Issue_Out{path = issue.path, message = issue.message}
+            }
+            return ono.json(c, 422, out[:n])
+          }
+          return ono.json(c, 201, user)
+        }
+
+        main :: proc() {
+          app := ono.app_init(App_State, App_State{})
+          defer ono.app_destroy(&app)
+          ono.use(&app, ono.timing, ono.cors)
+          ono.post(&app, "/users", create_user)
+          if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+            fmt.eprintfln("ono listen failed: %v", err)
+          }
+        }
+  - callout:
+      kind: tip
+      title: "Build the complete API"
+      body: >-
+        The build-web recipe walks through a runnable REST API with Valo
+        validation, 422 responses in collect-all and .Fail_Fast modes, typed
+        route params, rate limiting across worker loops and graceful shutdown.
+  - package_group: web_validation

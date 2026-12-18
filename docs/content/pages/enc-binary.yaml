@@ -1,0 +1,410 @@
+key: enc-binary
+slug: encoding/binary
+title: "Binary Wire Formats"
+brief: "Protobuf proto3, Ethereum RLP, Sui/Aptos BCS, Bitcoin Base58/Base58Check and the shared encoding/codec reflection helpers."
+see:
+  - encoding
+  - enc-njson
+  - enc-toml-yaml
+  - contract
+blocks:
+  - h2: "Shared foundation: onaz:encoding/codec"
+  - p: >-
+      `onaz:encoding/codec` is an internal-facing shared toolkit imported by the
+      format codecs (TOML, YAML, njson, protobuf) rather than a serialization
+      format itself. It centralises reflection field caches and struct-tag
+      parsing, nullable unwrapping, checked integer narrowing, map-entry
+      collection, custom-hook lookup, bit-set reads and the compact unmarshal
+      error with an inline field path. All helpers are pure, portable and WASM
+      safe.
+  - table:
+      headers:
+        - "Export"
+        - "Purpose"
+      rows:
+        - - "`Field_Cache`, `field_cache_init/destroy/get`"
+          - "Memoizes resolved `Struct_Field_Meta{name, hash, offset, ti, omit_empty}` per typeid and tag key (`toml`, `yaml`, `json`)."
+        - - "`parse_field_tag`"
+          - "Parses `name,omitempty` and `-` from a struct tag value, returning `(name, skip, omit_empty)`."
+        - - "`unwrap_nullable`, `is_empty_any`"
+          - "Dereferences pointers and active union/`Maybe(T)` variants; reports nullability and zero-value emptiness."
+        - - "`read_any_int`, `write_int_checked`"
+          - "Reads signed/unsigned integers losslessly and narrows into target widths, returning `.Integer_Overflow` instead of truncating."
+        - - "`collect_map_entries`, `map_kv_key_str`"
+          - "Extracts typed map key/value pairs (`Map_KV`) with optional deterministic key sorting; `Map_Error` reports invalid keys."
+        - - "`read_bit_set_bits`, `sequence_raw_view`"
+          - "Reads bit-set bits as `u128` and views slices/dynamic/fixed arrays uniformly for codecs."
+        - - "`find_hook_index`, `Path_Stack`, `Unmarshal_Error`"
+          - "First matching non-nil custom hook lookup, zero-allocation path tracking (`path_push_key`, `path_push_index`, `path_pop`, `format_error_path`), and the shared error payload."
+  - bullets:
+      - "`Unmarshal_Error{kind, line, column, message, path_buf[128], path_len}` is shared by TOML, YAML and njson; `codec.unmarshal_error_path(&err)` returns the formatted path such as `mirrors[1].weight`."
+      - "`MAX_ERROR_PATH` is 64 path segments; paths are formatted into the fixed 128-byte inline buffer with no heap allocation."
+      - "`Unmarshal_Error_Kind` values: `None`, `Parse_Error`, `Io_Error`, `Invalid_Target`, `Type_Mismatch`, `Integer_Overflow`, `Unknown_Field`, `Unsupported_Type`, `Out_Of_Memory`."
+      - "Format packages keep their own strongly typed hook callback signatures; `find_hook_index` only locates `{id, fn}` entries by typeid."
+  - code:
+      lang: odin
+      title: "Field cache, tag parsing and nullable unwrapping"
+      code: |
+        import "onaz:encoding/codec"
+
+        fc: codec.Field_Cache
+        codec.field_cache_init(&fc, context.allocator)
+        defer codec.field_cache_destroy(&fc)
+
+        fields := codec.field_cache_get(&fc, typeid_of(My_Config), "toml")
+        name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+        inner, is_null := codec.unwrap_nullable(any{v})
+        _ = fields; _ = name; _ = skip; _ = omit; _ = inner; _ = is_null
+  - h2: "onaz:encoding/protobuf"
+  - p: >-
+      `onaz:encoding/protobuf` is a proto3 wire-format codec with no `.proto`
+      compiler. The low-level tier is an `Encoder` over a single `[dynamic]u8`
+      and a zero-copy `Decoder` cursor over borrowed bytes. The high-level tier
+      reflects Odin structs carrying `pb:"n"` tags. Both enforce
+      `MAX_FIELD_NUMBER` (2^29 - 1), reject field 0, reject the deprecated group
+      wire types and wire types 6/7, reject overlong varints (more than 10 bytes
+      or a 10th byte above 0x01), strict UTF-8 for strings, length overflow and
+      nesting beyond `MAX_DEPTH` (100). On encode, field numbers 19000..19999
+      are rejected as `.proto`-reserved; on the wire they decode like ordinary
+      fields.
+  - p: >-
+      Varints are canonical on write. The decoder accepts padded varints up to
+      ten bytes by default for interoperability; set `Decoder.strict_varint =
+      true` to require minimal encodings. `zigzag32_encode/decode` and
+      `zigzag64_encode/decode` implement sint mapping. Helper procs `varint_len`,
+      `tag_value`, `tag_len`, `len_len`, `valid_utf8` and `is_reserved_field`
+      expose the wire math.
+  - table:
+      headers:
+        - "Wire_Type"
+        - "Value and use"
+      rows:
+        - - "`Varint`"
+          - "0: unsigned varints, bools, enums, int32/int64 (two's complement, negative values sign-extend to 10 bytes), sint32/64 via zigzag."
+        - - "`I64`"
+          - "1: fixed64, sfixed64 and double (8-byte little-endian)."
+        - - "`Len`"
+          - "2: length-prefixed strings, bytes, nested messages and packed repeated scalars."
+        - - "`I32`"
+          - "5: fixed32, sfixed32 and float (4-byte little-endian)."
+        - - "`Sgroup`, `Egroup`"
+          - "3 and 4: deprecated group markers, rejected on encode and decode."
+  - h3: "Low-level Encoder and Decoder"
+  - p: >-
+      Initialize the encoder with `encoder_init(&e, cap_hint := 0, allocator)`,
+      release it with `encoder_destroy(&e)`, clear with `encoder_reset(&e)` and
+      read the borrowed view with `encoder_bytes(&e)`. `put_varint` writes a bare
+      varint; tagged `put_*` procs write a field tag plus value; `begin_len_field`
+      / `end_len_field`, `message_begin` / `message_end` and `packed_begin` /
+      `packed_end` reserve a one-byte length slot and backfill it in place, only
+      shifting when the length needs more bytes. Decoding uses `next_field` to
+      read a tag and leave the cursor at the value, matching `get_*` readers or
+      `skip` for unknown fields. Every failure leaves the cursor position
+      unchanged, and `sub_decoder` returns a bounded child decoder for nested
+      messages. `validate(data)` checks a whole message without building values.
+  - code:
+      lang: odin
+      title: "Encoding and decoding protobuf by hand"
+      code: |
+        import pb "onaz:encoding/protobuf"
+
+        low_level_demo :: proc() {
+          e: pb.Encoder
+          if pb.encoder_init(&e, 64) != .None { return }
+          defer pb.encoder_destroy(&e)
+
+          _ = pb.put_uint64(&e, 1, 150)
+          _ = pb.put_string(&e, 2, "testing")
+          _ = pb.put_packed_uint32(&e, 4, []u32{3, 270, 86942})
+
+          inner_mark, _ := pb.message_begin(&e, 5)
+          _ = pb.put_int64(&e, 1, 9)
+          _ = pb.put_string(&e, 2, "nested")
+          _ = pb.message_end(&e, inner_mark)
+
+          wire := pb.encoder_bytes(&e)
+          d := pb.decoder_init(wire)
+          for !pb.decoder_is_empty(&d) {
+            field, _, ok, nerr := pb.next_field(&d)
+            if nerr != .None || !ok { break }
+            switch field {
+            case 1:
+              v, _ := pb.get_uint64(&d)
+              _ = v
+            case 2:
+              s, _ := pb.get_string(&d)
+              _ = s // borrowed view into wire
+            case 5:
+              sub, _ := pb.sub_decoder(&d)
+              for !pb.decoder_is_empty(&sub) {
+                _, _, _, _ = pb.next_field(&sub)
+                _ = pb.skip(&sub)
+              }
+            case:
+              _ = pb.skip(&d)
+            }
+          }
+        }
+  - h3: "Reflection tier: marshal and unmarshal"
+  - p: >-
+      Only fields carrying a `pb:"n[,option...]"` tag participate; untagged fields
+      and `pb:"-"` are skipped. Options after the field number are `sint`,
+      `fixed`, `fixed32`, `fixed64`, `sfixed`, `sfixed32`, `sfixed64`, `packed`,
+      `unpacked`, `float`, `double`, `int` and `uint`. Field numbers must be
+      unique and legal; marshal writes fields in field-number order. Scalar fields
+      follow proto3 implicit presence (zero values are omitted) unless wrapped in
+      `Maybe(T)` or a pointer, which gives explicit presence and encodes even a
+      zero value when present. Nested struct messages always encode even when
+      empty; repeated numeric fields encode unpacked unless tagged `packed`, and
+      the decoder accepts both packed and unpacked forms regardless of the tag.
+  - p: >-
+      `marshal(v: any, allocator := context.allocator) -> ([]u8, Error)` encodes
+      a struct (or pointer to one) into freshly allocated bytes;
+      `marshal_into(e, v)` appends into an existing `Encoder`. `unmarshal(data:
+      []u8, target: any, allocator)` takes a pointer to the destination struct,
+      skips unknown fields, merges embedded messages on repeated occurrences, and
+      allocates owned strings, bytes, slices and presence wrappers with the
+      allocator. On error the target may be partially filled; free fields that
+      were set. The caller owns decoded strings/slices and frees them field by
+      field.
+  - code:
+      lang: odin
+      title: "Struct marshal and unmarshal"
+      code: |
+        import pb "onaz:encoding/protobuf"
+
+        Inner :: struct {
+          code: i64    `pb:"1"`,
+          note: string `pb:"2"`,
+        }
+
+        Request :: struct {
+          big:   i64   `pb:"1"`,
+          name:  string `pb:"2"`,
+          delta: i64   `pb:"3,sint"`,
+          nums:  []i32 `pb:"4,packed"`,
+          inner: Inner `pb:"5"`,
+          note:  string `pb:"6"`,
+          flag:  Maybe(bool) `pb:"7"`,
+        }
+
+        round_trip :: proc() -> pb.Error {
+          req := Request{
+            big = 123,
+            name = "payload",
+            delta = -42,
+            nums = []i32{-7, 0, 12345},
+            inner = Inner{code = 9, note = "nested"},
+            flag = true,
+          }
+          wire, merr := pb.marshal(req)
+          if merr != .None { return merr }
+          defer delete(wire)
+
+          if verr := pb.validate(wire); verr != .None { return verr }
+
+          got: Request
+          uerr := pb.unmarshal(wire, &got)
+          if uerr != .None { return uerr }
+          defer {
+            delete(got.name)
+            delete(got.nums)
+            delete(got.inner.note)
+            delete(got.note)
+          }
+          return .None
+        }
+  - h2: "onaz:encoding/rlp"
+  - p: >-
+      `onaz:encoding/rlp` implements Ethereum Recursive Length Prefix encoding and
+      strict canonical decoding following the Yellow Paper Appendix B and
+      alloy-rlp edge cases. Strings and bytes use a single byte (`0x00..0x7f`) for
+      a one-byte payload below 0x80, a short length prefix (`0x80 + len`) for
+      payloads under 56 bytes, or a long prefix (`0xb7 + len_of_len`) otherwise;
+      lists use the same scheme with `0xc0`. Integers are minimal big-endian
+      payloads and integer zero encodes as `0x80`, never `0x00`. The decoder is
+      zero-copy and never allocates, caps nested lists at `MAX_DEPTH` (64), and
+      rejects trailing bytes, non-canonical single-byte or size forms,
+      non-canonical integer leading zeros, length overflow, unexpected list/string
+      types and depth overflow.
+  - table:
+      headers:
+        - "API"
+        - "Behaviour"
+      rows:
+        - - "`encoder_init/reset/destroy/bytes`"
+          - "Reusable dynamic buffer; `encoder_bytes` returns a borrowed view invalidated by later encoding or destroy."
+        - - "`encode_bytes/string/bool/u8/u16/u32/u64/u128/u256_limbs`"
+          - "Appends one canonical item; integers are big-endian minimal; `u256_limbs` is `[4]u64` little-endian limbs."
+        - - "`list_begin` / `list_end`"
+          - "Reserves a one-byte list header slot and closes the matching mark last-in-first-out, shifting once if a long header is needed."
+        - - "`encode_list_header`, `encode_raw`"
+          - "Zero-move path when payload length is precomputed; appends already-encoded items."
+        - - "`encode_bytes_alloc`, `encode_u64_alloc`, `encode_list_items_alloc`"
+          - "One-shot helpers returning newly allocated bytes owned by the caller."
+        - - "`decoder_init/remaining/is_empty`"
+          - "Non-owning cursor with `depth`; `decode_header` returns `Header{is_list, payload_len}` after canonical checks."
+        - - "`decode_bytes/string/bool/u8..u256_limbs/fixed`"
+          - "Zero-copy views or typed values; errors leave the cursor unchanged."
+        - - "`decode_list`, `decode_raw_item`, `validate`"
+          - "`decode_list` returns a bounded child decoder; `validate` requires exactly one canonical item with no trailing bytes."
+  - code:
+      lang: odin
+      title: "RLP list encoding and zero-copy decoding"
+      code: |
+        import rlp "onaz:encoding/rlp"
+
+        rlp_demo :: proc() {
+          e: rlp.Encoder
+          if rlp.encoder_init(&e, 128, context.allocator) != .None { return }
+          defer rlp.encoder_destroy(&e)
+
+          mark := rlp.list_begin(&e)
+          _ = rlp.encode_string(&e, "cat")
+          _ = rlp.encode_u64(&e, 42)
+          _ = rlp.list_end(&e, mark)
+
+          wire := rlp.encoder_bytes(&e)
+          if rlp.validate(wire) != .None { return }
+
+          d := rlp.decoder_init(wire)
+          child, derr := rlp.decode_list(&d)
+          if derr != .None { return }
+          cat, _ := rlp.decode_string(&child)
+          num, _ := rlp.decode_u64(&child)
+          _ = cat; _ = num
+        }
+  - h2: "onaz:encoding/bcs"
+  - p: >-
+      `onaz:encoding/bcs` implements Binary Canonical Serialization for Sui and
+      Aptos following `diem/bcs` and the Rust `bcs` crate. Fixed-width integers
+      are little-endian; booleans are one byte (`0x00`/`0x01`); option tags are
+      one byte (`0x00` absent, `0x01` present); sequence lengths and enum variant
+      indices are canonical ULEB128 u32 values; variable-length sequences, byte
+      vectors and UTF-8 strings are length-prefixed; fixed arrays are
+      concatenated without a prefix. `MAX_DEPTH` is 500 container levels (structs
+      and enums), `MAX_SEQUENCE_LENGTH` is `(1 << 31) - 1`, and `U256` is
+      `[4]u64` in little-endian limb order (32 little-endian bytes on the wire).
+  - p: >-
+      High-level `marshal(v: any, allocator) -> ([]u8, Error)` and
+      `unmarshal(data: []u8, ptr: ^$T, allocator) -> Error` encode structs in
+      declaration order, flatten `using` fields, and support slices, dynamic
+      arrays, fixed arrays, `Maybe(T)` as an Option, multi-variant Odin unions as
+      enums (variant index is declaration order), strings, C-style enums
+      (underlying integer) and signed/unsigned integers through 128 bits. Pointers,
+      maps, floats, runes and cstrings return `.Unsupported_Type`. The decoder
+      requires exact input consumption (`.Trailing_Bytes` otherwise), rejects
+      non-canonical ULEB128, invalid booleans/option tags/UTF-8, overflow and
+      depth excess. `unmarshal` zeroes the destination first, logs every
+      allocation, and on any error frees all partial allocations and zeroes the
+      target; on success the caller owns decoded strings/slices.
+  - h3: "Low-level Encoder and Decoder"
+  - p: >-
+      `Encoder` and `Decoder` expose explicit operations for hand-built
+      transactions: `put_bool`, `put_u8..put_u256`, `put_i8..put_i128`,
+      `put_uleb128`, `put_seq_len`, `put_variant`, `put_option_tag`, `put_raw`,
+      `put_bytes`, `put_string`, plus `encoder_init/reset/destroy/bytes`; decoding
+      mirrors them with `get_*`, `get_uleb128`, `get_seq_len`, `get_variant`,
+      `get_option_tag`, `get_raw`, `get_fixed`, `decoder_enter_container`,
+      `decoder_leave_container`, `remaining`, `remaining_len` and `finish`
+      (trailing-byte check). All decoder errors leave the cursor unchanged.
+  - code:
+      lang: odin
+      title: "High-level and low-level BCS"
+      code: |
+        import bcs "onaz:encoding/bcs"
+
+        Value :: struct {
+          urgent: bool,
+          amount: u64,
+          memo:   string,
+          parent: Maybe(u64),
+        }
+
+        bcs_demo :: proc() {
+          v := Value{urgent = true, amount = 0x1234, memo = "sui", parent = u64(7)}
+          data, err := bcs.marshal(v)
+          if err != .None { return }
+          defer delete(data)
+
+          var: Value
+          uerr := bcs.unmarshal(data, &var)
+          if uerr != .None { return }
+          defer delete(var.memo)
+
+          e: bcs.Encoder
+          if bcs.encoder_init(&e, 32) != .None { return }
+          defer bcs.encoder_destroy(&e)
+          _ = bcs.put_u64(&e, 42)
+          _ = bcs.put_string(&e, "sui")
+          _ = bcs.put_seq_len(&e, 2)
+
+          d := bcs.decoder_init(bcs.encoder_bytes(&e))
+          id, _ := bcs.get_u64(&d)
+          label, _ := bcs.get_string(&d)
+          _ = id; _ = label
+        }
+  - h2: "onaz:encoding/base58"
+  - p: >-
+      `onaz:encoding/base58` implements the Bitcoin-alphabet Base58 and
+      Base58Check codecs used for Bitcoin addresses and BIP-32 extended keys.
+      `ALPHABET` is `123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`.
+      Leading zero bytes map to leading `1` characters exactly and vice versa.
+      Encoding converts little-endian `u32` limbs five Base58 digits at a time
+      (`CHUNK_BASE = 58^5`); decoding processes five-character chunks. Base58Check
+      appends the first 4 bytes of `SHA256(SHA256(payload))`, verifies it in
+      constant-time xor comparison and strips it on decode.
+  - bullets:
+      - "Allocating helpers: `encode(data: []u8, allocator) -> string`, `decode(s: string, allocator) -> ([]u8, Error)`, `check_encode(payload, allocator) -> string`, `check_decode(s, allocator) -> ([]u8, Error)`; free results with `delete(..., allocator)`."
+      - "Caller-buffer forms: `encode_into(dst, data) -> (n, Error)`, `decode_into(dst, s) -> (n, Error)`, `check_encode_into(dst, payload) -> (n, Error)`, `check_decode_into(dst, s) -> (n, Error)`; they return `.Buffer_Too_Small` without modifying destination when capacity is insufficient."
+      - "Length bounds: `encoded_len_max(data_len)` and `decoded_len_max(s_len)` are safe upper bounds for sizing buffers."
+      - "`Error`: `None`, `Invalid_Character` (including `0`, `O`, `I`, `l`), `Buffer_Too_Small`, `Invalid_Checksum`, `Invalid_Length`, `Alloc_Failed`. Empty input encodes/decodes to empty without error."
+      - "The `*_into` forms allocate only temporary scratch from `context.temp_allocator` and wipe it before returning; they make no persistent allocation."
+  - code:
+      lang: odin
+      title: "Base58 and Base58Check round-trips"
+      code: |
+        import "core:fmt"
+        import "onaz:encoding/base58"
+
+        demo :: proc(payload: []u8) {
+          encoded := base58.encode(payload)
+          defer delete(encoded)
+          decoded, derr := base58.decode(encoded)
+          if derr == .None { defer delete(decoded) }
+
+          checked := base58.check_encode(payload)
+          defer delete(checked)
+          back, cerr := base58.check_decode(checked)
+          if cerr == .None {
+            defer delete(back)
+            fmt.printfln("payload matches: %v", string(back) == string(payload))
+          }
+
+          // Caller-buffer path for hot paths.
+          dst: [128]u8
+          n, nerr := base58.encode_into(dst[:], payload)
+          if nerr == .None {
+            raw_out: [128]u8
+            _ = base58.decode_into(raw_out[:], string(dst[:n]))
+          }
+        }
+  - h2: "Format selection guide"
+  - table:
+      headers:
+        - "Format"
+        - "Strength"
+        - "Watch out for"
+      rows:
+        - - "`protobuf`"
+          - "Schema-evolution-friendly tagged wire format; low and reflection tiers"
+          - "No `.proto` compiler; groups and reserved encode numbers rejected; caller frees decoded fields."
+        - - "`rlp`"
+          - "Canonical Ethereum encoding with zero-copy decoding"
+          - "Strict canonical rules; max depth 64; no reflection struct tier."
+        - - "`bcs`"
+          - "Deterministic Sui/Aptos canonical bytes with Option and enum tags"
+          - "No maps, floats or pointers; variant order is part of the wire contract; failed unmarshal rolls back allocations."
+        - - "`base58`"
+          - "Human-facing binary encoding and checksummed addresses"
+          - "Case-sensitive alphabet; Base58Check needs 4 checksum bytes; into-forms use temp scratch."

@@ -1,0 +1,240 @@
+key: enc-zstd
+slug: encoding/zstd
+title: "Zstandard Compression"
+brief: "Pure-Odin RFC 8878 decoder and encoder with reusable state, streaming APIs, dictionaries, frame inspection and zero-alloc *_into paths."
+see:
+  - encoding
+  - enc-binary
+  - contract
+  - benchmarks
+blocks:
+  - h2: "Pure-Odin RFC 8878 engine"
+  - p: >-
+      `onaz:compress/zstd` is a pure-Odin Zstandard (RFC 8878) decoder and
+      encoder with no foreign imports, no OS-specific files and no dependencies
+      outside Odin's `core:` packages. Decoding handles raw, RLE and compressed
+      blocks, single and concatenated frames, skippable frames, content checksums
+      and both raw and formatted dictionaries. Encoding supports levels 1 through
+      4 (fast and double-fast/dFast strategies), optional content checksums and a
+      configurable window log. Dictionary training is out of scope.
+  - p: >-
+      All fallible entry points return `Error`, whose zero value is `.None`.
+      Values cover `Truncated`, `Bad_Magic`, `Unsupported_Version`,
+      `Corrupt_Frame`, `Corrupt_Block`, `Corrupt_Literals`, `Corrupt_Huffman`,
+      `Corrupt_FSE`, `Corrupt_Sequences`, `Window_Too_Large`,
+      `Checksum_Mismatch`, `Output_Too_Small`, `Dictionary_Mismatch`,
+      `Invalid_Dictionary`, `Invalid_Argument` and `Out_Of_Memory`. The decoder
+      owns its tables and buffers as slices on a caller-supplied allocator; the
+      encoder keeps reusable match-finder tables, history, literals and sequence
+      scratch arrays so steady-state compression does not allocate per call.
+  - bullets:
+      - "`DEFAULT_MAX_WINDOW_SIZE` is 8 MiB; frames whose declared window exceeds `Decoder_Config.max_window_size` fail with `.Window_Too_Large`."
+      - "The `Encoder` zero value is valid: `compress_into` and `compress_stream_begin` lazily initialise default settings and `context.allocator`. Use `encoder_init` to pin level, checksum, window log and allocator."
+      - "`Encoder_Config{level, checksum, window_log}` normalises `level` 0 to `DEFAULT_LEVEL` (3) and clamps to `MIN_LEVEL..MAX_LEVEL` (1..4); `window_log` 0 selects `DEFAULT_WINDOW_LOG` (20 = 1 MiB) and clamps to 17..23 (128 KiB..8 MiB)."
+      - "`Decoder_Config{max_window_size}` defaults to `DEFAULT_MAX_WINDOW_SIZE` (8 MiB); `decoder_init` zeroes the decoder and resets repeat offsets to `{1, 4, 8}`."
+  - h2: "High-level convenience API"
+  - p: >-
+      The allocating tier wraps reusable state around the low-level API.
+      `decompress(src: []u8, allocator := context.allocator, max_window_size :=
+      DEFAULT_MAX_WINDOW_SIZE) -> ([]u8, Error)` decodes one or more frames into
+      an owned buffer, growing from a 64 KiB (or frame-content-size hint) guess on
+      `.Output_Too_Small`. `decompress_with_dict(src, dict, allocator,
+      max_window_size)` installs a raw or formatted dictionary first.
+      `compress(src: []u8, level := DEFAULT_LEVEL, checksum := false, allocator :=
+      context.allocator) -> ([]u8, Error)` allocates `compress_bound(len(src))`
+      bytes, encodes one frame and returns the written prefix.
+  - bullets:
+      - "`compress_bound(src_len) -> int` is a safe upper bound for a one-shot compressed frame; use it to size caller buffers for `compress_into`."
+      - "`frame_content_size(src: []u8) -> (size: u64, known: bool, err: Error)` reads the Frame_Content_Size from a full frame (including its 4-byte magic); skippable frames return `(0, false, .None)`."
+      - "`parse_frame_header(src: []u8) -> (Frame_Header, Error)` expects the slice to start at the frame descriptor byte after the 4-byte magic (`0xFD2FB528`) and returns `Frame_Header{single_segment, checksum, dict_id, has_fcs, fcs, window_size, header_len}`."
+      - "Allocating results are owned by the caller; free them with `delete(result, allocator)`."
+  - code:
+      lang: odin
+      title: "Compress and decompress with convenience procs"
+      code: |
+        import zstd "onaz:compress/zstd"
+
+        round_trip :: proc(text: []u8) {
+          packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL, true, context.allocator)
+          if cerr != .None { return }
+          defer delete(packed, context.allocator)
+
+          if size, known, ferr := zstd.frame_content_size(packed); ferr == .None && known {
+            _ = size // advertised content size matches len(text)
+          }
+
+          plain, derr := zstd.decompress(packed, context.allocator)
+          if derr != .None { return }
+          defer delete(plain, context.allocator)
+          _ = plain
+        }
+  - h2: "Reusable decoder and zero-alloc decompress_into"
+  - p: >-
+      `decoder_init(&d, cfg := Decoder_Config{}, allocator := context.allocator)`
+      prepares a reusable decoder; pair it with `defer decoder_destroy(&d)`
+      which frees tables, dictionary content, window and staging buffers and
+      zeroes the struct. `decompress_into(&d, dst, src) -> (written, Error)`
+      decodes all frames in `src` (including skippable and concatenated frames)
+      into caller-owned `dst` and returns `.Output_Too_Small` when `dst` is too
+      small. If that happens, call `decoder_reset(&d)` before retrying with a
+      larger buffer; the high-level `decompress` does this automatically.
+  - p: >-
+      `decoder_reset(&d)` keeps `cfg`, the allocator, allocated buffers and an
+      installed dictionary, clearing only per-frame/per-stream state, repeat
+      offsets, validity flags and ring state. `decoder_set_dict(&d, dict)`
+      installs a raw dictionary (the bytes themselves) or a formatted dictionary
+      starting with the 4-byte magic `0xEC30A437` and its Huffman/FSE tables,
+      repeat offsets and content; `clear_dictionary` removes it. Frames carrying a
+      formatted dictionary id must match the installed formatted dictionary
+      (`Dictionary_Mismatch` otherwise). `decompress_with_dict` is the one-shot
+      wrapper.
+  - code:
+      lang: odin
+      title: "Reusable decoder buffer and dictionary"
+      code: |
+        import zstd "onaz:compress/zstd"
+
+        decode_many :: proc(frames: []u8, dst: []u8, dict: []u8) {
+          d: zstd.Decoder
+          zstd.decoder_init(&d, zstd.Decoder_Config{max_window_size = 4 * 1024 * 1024}, context.allocator)
+          defer zstd.decoder_destroy(&d)
+
+          if len(dict) > 0 {
+            if err := zstd.decoder_set_dict(&d, dict); err != .None { return }
+          }
+
+          n, err := zstd.decompress_into(&d, dst, frames)
+          if err == .Output_Too_Small {
+            zstd.decoder_reset(&d)
+            // retry with a larger destination buffer
+            return
+          }
+          _ = n
+
+          zstd.decoder_reset(&d) // keep buffers/dictionary for the next call
+        }
+  - h2: "Streaming decode and encode"
+  - p: >-
+      `decompress_stream(&d, dst, src) -> (read, written: int, done: bool, err:
+      Error)` is a resumable chunked decoder. Feed compressed bytes through `src`
+      and scratch output through `dst`; it returns how many input bytes were
+      consumed, how many output bytes were written, and `done = true` when the
+      supplied frames are finished and no buffered input remains. Call it again
+      with more input and a fresh output slice until all input is consumed and
+      `done` is true; when output space is exhausted it retains staged state and
+      returns `written` progress with `done = false`. `decoder_reset` returns a
+      decoder to the initial need-magic phase.
+  - p: >-
+      `compress_stream_begin(&e, dst, content_size := 0, has_content_size :=
+      false) -> (written, Error)` writes the frame header and enters streaming
+      mode. `compress_stream_write(&e, dst, src) -> (read, written, Error)` copies
+      input into the 128 KiB (`MAX_BLOCK_SIZE`) history window, emitting complete
+      blocks as it fills; `read` reports how many source bytes were accepted.
+      `compress_stream_end(&e, dst) -> (written, Error)` flushes remaining history
+      as the final block plus optional checksum. When a pending encoded block
+      does not fit in `dst`, the call returns `.Output_Too_Small` while retaining
+      pending bytes and stream state; retry with the same or a larger destination
+      slice (an empty `src` slices drains pending output). If
+      `has_content_size` is true, the decoder metadata must equal the total bytes
+      written or `end`/`write` returns `.Invalid_Argument`.
+  - code:
+      lang: odin
+      title: "Chunked encode and decode loops"
+      code: |
+        import zstd "onaz:compress/zstd"
+
+        stream_demo :: proc(data: []u8) {
+          e: zstd.Encoder
+          if zstd.encoder_init(&e, zstd.Encoder_Config{level = 3, checksum = true}, context.allocator) != .None {
+            return
+          }
+          defer zstd.encoder_destroy(&e)
+
+          dst := make([]u8, zstd.compress_bound(len(data)) + 128, context.allocator)
+          defer delete(dst, context.allocator)
+
+          total, berr := zstd.compress_stream_begin(&e, dst, u64(len(data)), true)
+          if berr != .None { return }
+          for pos := 0; pos < len(data); {
+            end := min(pos + 4096, len(data))
+            rd, wr, werr := zstd.compress_stream_write(&e, dst[total:], data[pos:end])
+            if werr == .Output_Too_Small {
+              return // retry with a larger destination slice
+            }
+            if werr != .None { return }
+            pos += rd
+            total += wr
+          }
+          ew, eerr := zstd.compress_stream_end(&e, dst[total:])
+          if eerr != .None { return }
+          total += ew
+
+          // Streaming decode: feed compressed input and drain output chunks.
+          d: zstd.Decoder
+          zstd.decoder_init(&d, zstd.Decoder_Config{}, context.allocator)
+          defer zstd.decoder_destroy(&d)
+          in_pos, out_pos := 0, 0
+          out := make([]u8, len(data) + 64, context.allocator)
+          defer delete(out, context.allocator)
+          for {
+            src_chunk: []u8
+            if in_pos < total {
+              src_chunk = dst[in_pos:min(in_pos + 4096, total)]
+            }
+            rd, wr, done, derr := zstd.decompress_stream(&d, out[out_pos:], src_chunk)
+            if derr != .None { return }
+            in_pos += rd
+            out_pos += wr
+            if done && in_pos >= total { break }
+            if rd == 0 && wr == 0 && in_pos >= total { break }
+          }
+        }
+  - h2: "Low-level one-shot memory reuse"
+  - p: >-
+      `compress_into(&e, dst, src) -> (written, Error)` resets the encoder,
+      clears hash tables and encodes the entire source as one frame with the
+      frame content size, checksum option and configured window log. It allocates
+      nothing when the encoder is already initialized and `dst` is large enough
+      (`>= compress_bound(len(src))`); a short destination returns
+      `.Output_Too_Small` after shape checks. `encoder_reset` keeps the tables and
+      buffers but clears streaming state, history positions and repeat offsets
+      for reuse. Encoder levels 1-2 use the 4-byte hash matcher while levels 3-4
+      enable the 8-byte dFast matcher and additional tables.
+  - code:
+      lang: odin
+      title: "Reusing one Encoder with no per-call heap allocation"
+      code: |
+        import zstd "onaz:compress/zstd"
+
+        zstd_max_out :: 256 * 1024
+
+        Loop_Compressor :: struct {
+          enc: zstd.Encoder,
+          dst: [zstd_max_out]u8,
+        }
+
+        init_compressor :: proc(c: ^Loop_Compressor) -> zstd.Error {
+          return zstd.encoder_init(&c.enc, zstd.Encoder_Config{
+            level = 3,
+            window_log = 20,
+          }, context.allocator)
+        }
+
+        compress_one :: proc(c: ^Loop_Compressor, src: []u8) -> (int, zstd.Error) {
+          return zstd.compress_into(&c.enc, c.dst[:], src)
+        }
+  - h2: "Compatibility and target notes"
+  - bullets:
+      - "Decodes standard zstd frames including raw/RLE/compressed blocks, entropy-coded literals and sequences, repeat offsets, optional content checksum and extra frame header fields."
+      - "Concatenated frames and skippable frames are accepted by both one-shot and streaming decoders; a skippable frame's declared payload length is skipped and bounds-checked."
+      - "Malformed prefixes, truncated input, invalid Huffman/FSE tables, sequence count or offset errors, block-size violations, window cap violations and checksum mismatches return specific `Error` values."
+      - "The package has no OS code or foreign imports; it is a pure core-only implementation."
+  - callout:
+      kind: warn
+      title: "Output_Too_Small is resumable state, not corruption"
+      body: >-
+        In streaming compression, `.Output_Too_Small` means the encoder is
+        holding a pending block; drain it by calling `compress_stream_write` with
+        an empty source slice and more destination space before continuing. In
+        one-shot `decompress_into`, reset the decoder before retrying with a
+        larger output buffer so frame state does not overlap.

@@ -1,0 +1,430 @@
+key: enc-njson
+slug: encoding/njson
+title: "JSON (onaz:encoding/njson)"
+brief: "Pure-Odin RFC 8259 JSON with a SIMD scanner, zero-allocation Cursor, 16-byte flat DOM and direct struct marshal/unmarshal."
+see:
+  - encoding
+  - build-njson
+  - enc-binary
+  - contract
+blocks:
+  - h2: "Engine overview and error model"
+  - p: >-
+      `onaz:encoding/njson` is a pure-Odin RFC 8259 JSON package with no external
+      dependencies, no intermediate reflection on the streaming paths, and three
+      distinct read/write modes: an on-demand `Cursor` over borrowed bytes, a
+      16-byte-per-node flat `Document`, and direct struct `marshal`/`unmarshal`.
+      All pointer-sensitive data borrows the caller's input: keep the source
+      alive while a `Document`, `Cursor`, or zero-alloc string view is in use.
+  - p: >-
+      Every fallible parse or cursor operation returns an `Error{code, offset,
+      line, col, msg}` where `code` is an `Error_Code` (`None`, `No_Mem`,
+      `Syntax`, `Eof`, `Escape`, `Utf8`, `Number`, `Depth`, `Trailing`, `Limit`,
+      `Type_Mismatch`, `Io`), `offset` is the byte offset, and line/column are
+      1-based. `parse(src: string, opts := OPTS_DEFAULT, allocator :=
+      context.allocator) -> (Document, Error)` and `parse_bytes(src: []u8, ...)`
+      build the DOM; `OPTS_DEFAULT` caps depth at `DEFAULT_MAX_DEPTH` (512) and
+      can be extended with `allow_trailing_comma` or `allow_comments`. On error
+      the parser frees partial storage and returns an empty document.
+  - bullets:
+      - "`document_destroy(&doc)` frees the node tape and the `unescaped` byte buffer; the borrowed source is never freed."
+      - "Malformed input fails on truncation, invalid literals/numbers, bad escapes or surrogates, invalid UTF-8, depth overflow, size limits and trailing data."
+      - "`parse_bytes` accepts mutable bytes and borrows them through a transient string view; `parse` wraps a string source."
+      - "`unmarshal_file` is built only on native targets (`#+build !js` and `#+build !freestanding`) because it reads files with `core:os`."
+  - h2: "SIMD scanner and zero-copy strings"
+  - p: >-
+      The scanner in `scan.odin` is the shared low-level engine beneath the
+      parser and cursor. Whitespace skipping uses `core:simd` `u8x16` masks when
+      `simd.HAS_HARDWARE_SIMD` is available (with a scalar tail and fallback)
+      to jump over runs of spaces, tabs, CR and LF in 16-byte steps. String
+      scanning uses 16- and 32-byte SIMD blocks to find control bytes, quotes
+      and backslashes, validating UTF-8 in bulk and keeping clean strings as
+      zero-copy slices of `src`. Strings with escapes are decoded into
+      tree/cursor scratch storage with strict validation of escape forms,
+      surrogate pairs and UTF-8.
+  - bullets:
+      - "`skip_ws` and `scan_string_fast` are private primitives; their behaviour is exposed through Cursor and Document."
+      - "Unescaped strings in the DOM have `NODE_FLAG_ESCAPED` clear and point directly into `doc.src`; escaped strings have the flag set and point into `doc.unescaped`."
+      - "Cursor string reads borrow clean strings from the input slice and write escaped strings into caller-provided k/v scratch buffers, which are cleared on the next escaped read."
+      - "Optional JSON extensions (`allow_comments`, `allow_trailing_comma`) take a separate parse path and keep strict RFC 8259 as the default."
+  - h2: "On-Demand Cursor: zero-allocation reads"
+  - p: >-
+      `Cursor` is a small cursor over borrowed bytes:
+      `Cursor{src: []u8, pos: int, depth: u32, max_depth: u32}`. Create it with
+      `cursor_init(src, max_depth := DEFAULT_MAX_DEPTH)` or
+      `cursor_init_string(src, max_depth := DEFAULT_MAX_DEPTH)`. Navigation and
+      scalar reads never build a tree and allocate nothing unless you ask for
+      an owned string. `cursor_peek_kind` inspects the next value kind (`Null`,
+      `Bool`, `Int`, `Uint`, `Float`, `String`, `Array`, `Object`; numbers report
+      `.Float` from the peek). For containers, call `cursor_enter_array`/
+      `cursor_enter_object`, then iterate with `cursor_next_elem(&c, &first)` or
+      `cursor_next_field(&c, &first, &key_scratch)`. `first` starts true and is
+      updated by each call. Values you do not need are skipped structurally with
+      `cursor_skip`. Finish top-level input with `cursor_finish_trailing`.
+  - table:
+      headers:
+        - "Cursor proc"
+        - "Signature / behaviour"
+      rows:
+        - - "`cursor_peek_kind`"
+          - "`(Kind, Error)`: skips whitespace and classifies the next token without consuming it."
+        - - "`cursor_read_null`, `cursor_read_bool`"
+          - "`Error` or `(bool, Error)`; literal matching uses unaligned 4-byte loads on the fast path."
+        - - "`cursor_read_number`, `read_i64`, `read_u64`, `read_f64`"
+          - "Parses a validated JSON number; integer readers reject fractional/exponent forms, and `u64` rejects negatives."
+        - - "`cursor_read_string`"
+          - "`(s: string, escaped: bool, err: Error)` using a caller `^[dynamic]u8` scratch buffer; clean strings borrow `src`."
+        - - "`cursor_read_string_alloc`"
+          - "Allocator-owned string variant with `copy_unescaped := false`; pass true to copy a borrowed clean string too."
+        - - "`cursor_enter_array` / `cursor_next_elem`"
+          - "Enter `[` then loop; `next_elem` returns `(has_more, Error)` and leaves the cursor at the element."
+        - - "`cursor_enter_object` / `cursor_next_field`"
+          - "Enter `{` then loop; `next_field` returns `(key, has_more, Error)`, writing unescaped keys into `key_scratch` when needed."
+        - - "`cursor_skip`, `cursor_read_raw`"
+          - "`skip` validates and discards one value; `read_raw` returns the exact raw byte view of the next value."
+        - - "`cursor_find_field` / `cursor_finish_object`"
+          - "Scans an active object for a key (leaving the cursor at its value), and skips the rest of the object after reading that value."
+        - - "`cursor_finish_trailing`, `cursor_eof`"
+          - "`finish_trailing` errors with `.Trailing` if non-whitespace remains; `eof` reports whether input is exhausted."
+  - code:
+      lang: odin
+      title: "Streaming an object and skipping unknown fields"
+      code: |
+        import njson "onaz:encoding/njson"
+
+        read_event :: proc(src: string) {
+          c := njson.cursor_init_string(src)
+          key_scratch: [dynamic]u8
+          defer delete(key_scratch)
+          val_scratch: [dynamic]u8
+          defer delete(val_scratch)
+
+          if err := njson.cursor_enter_object(&c); err.code != .None { return }
+          first := true
+          for {
+            key, more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+            if ferr.code != .None { return }
+            if !more { break }
+            switch key {
+            case "event":
+              s, _, serr := njson.cursor_read_string(&c, &val_scratch)
+              if serr.code != .None { return }
+              _ = s // borrowed this iteration; copy if retained
+            case "id":
+              id, ierr := njson.cursor_read_i64(&c)
+              if ierr.code != .None { return }
+              _ = id
+            case:
+              if serr := njson.cursor_skip(&c); serr.code != .None { return }
+            }
+          }
+          _ = njson.cursor_finish_trailing(&c)
+        }
+  - h2: "16-byte flat DOM"
+  - p: >-
+      `Document` stores a pre-order tape of `Node` entries in one flat
+      `[dynamic]Node` slice plus `unescaped: [dynamic]u8`, `src`, `root` and the
+      allocator. Each `Node` is exactly 16 bytes (`#assert(size_of(Node) ==
+      16)`): a `tag: u64` packing kind (bits 0..7), flags (bits 8..15) and a
+      u32 length (bits 32..63, string bytes or container element/pair count),
+      and a `payload: u64`. Scalars store their value inline; strings store a
+      byte offset into `doc.src` or `doc.unescaped`; arrays and objects store the
+      `Node_Id` immediately after their subtree, so skipping a subtree is one
+      load. `Node_Id` is a distinct `u32` index with `NO_NODE = 0` as the
+      invalid sentinel; `doc.root` is `Node_Id(1)` for non-empty tapes.
+  - bullets:
+      - "Typed getters: `node_valid`, `node_kind`, `node_len`, `node_as_bool`, `node_as_i64`, `node_as_u64`, `node_as_f64`, `node_as_string`, `node_next_id`; invalid ids return zero values and `false` instead of panicking."
+      - "Containers: `array_iter`/`array_iter_next`, `array_at`, `object_iter`/`object_iter_next`, `object_get`; object lookup is a linear pre-order scan that compares key lengths first."
+      - "Emit helpers: `emit(doc, opts := EMIT_DEFAULT, allocator)` returns `(string, Marshal_Error)`, `emit_bytes` returns `[]u8`, `emit_to_buffer` appends to a reusable `[dynamic]u8`; `Emit_Opts{indent, escape_html}` selects compact/pretty output and HTML-safe escaping."
+      - "`emit_compact`/`emit_to_buffer` use a fast compact writer and fall back to the frame-stack walker for indentation, HTML escaping and deep nesting."
+  - code:
+      lang: odin
+      title: "Parsing, walking and re-emitting a Document"
+      code: |
+        import "core:fmt"
+        import njson "onaz:encoding/njson"
+
+        walk_doc :: proc(src: string) {
+          doc, err := njson.parse(src)
+          if err.code != .None {
+            fmt.eprintfln("json line %d col %d: %s", err.line, err.col, err.msg)
+            return
+          }
+          defer njson.document_destroy(&doc)
+
+          if id, ok := njson.object_get(&doc, doc.root, "id"); ok {
+            if v, iok := njson.node_as_i64(&doc, id); iok {
+              fmt.printfln("id=%d", v)
+            }
+          }
+          text, eerr := njson.emit(&doc, njson.Emit_Opts{indent = 2})
+          if eerr == .None {
+            defer delete(text)
+            fmt.print(text)
+          }
+        }
+  - h2: "Direct struct marshal and unmarshal"
+  - p: >-
+      The struct tier skips intermediate nodes entirely. `unmarshal(data: []u8,
+      ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) ->
+      Unmarshal_Error` and `unmarshal_string` read straight from a `Cursor` into
+      `ptr`; `unmarshal_any` accepts an `any` target. Field metadata is cached in
+      a `codec.Field_Cache` and per-type field plans are built once per call,
+      using `json:"name"`, `json:"name,omitempty"`, `json:"-"` tags; embedded
+      `using` structs are flattened. Unknown fields are skipped by default or
+      rejected with `.Unknown_Field` when `Unmarshal_Options.disallow_unknown_fields`
+      is set. Owned strings, slices and maps are allocated with the supplied
+      allocator; free those fields (or use an arena) when done.
+  - p: >-
+      `marshal(v: any, opts := MARSHAL_DEFAULT, allocator :=
+      context.allocator) -> ([]u8, Marshal_Error)` and `marshal_string` write
+      directly to a buffer; `marshal_to_buffer(dst: ^[dynamic]u8, v, opts)`
+      appends to a reusable buffer with no extra copy. `Marshal_Options` controls
+      enum names (`use_enum_names` defaults true), map key sorting
+      (`sort_maps_by_key`), global zero-value omission (`omit_empty_all`), pretty
+      indentation (`indent`), HTML escaping (`escape_html`) and custom type hooks
+      (`custom_marshalers`). Unmarshal has matching `custom_unmarshalers`; both
+      hook lists use `{id = typeid_of(T), fn = ...}` entries.
+  - bullets:
+      - "Struct tags on marshal/unmarshal support `json:\"name\"`, `json:\"name,omitempty\"` and `json:\"-\"`; `omit_empty_all` omits zero fields even without `omitempty`."
+      - "Maps are emitted in iteration order unless `sort_maps_by_key` is set; enums default to names, and bit sets marshal as arrays of member names/values."
+      - "`Maybe(T)` and pointers marshal as `null` when absent and unwrap when present; unions use their runtime variant."
+      - "`Unmarshal_Error` is `codec.Unmarshal_Error` with `kind`, `line`, `column`, `message` and an inline path; `unmarshal_error_path(&err)` formats paths such as `entries[1].port`."
+      - "Levels of tag/width validation are strict: integer overflow, fractional numbers into integer fields, invalid enum names and type mismatches produce typed errors."
+  - code:
+      lang: odin
+      title: "Struct round-trip with tags, hooks and errors"
+      code: |
+        import "core:fmt"
+        import "core:strings"
+        import njson "onaz:encoding/njson"
+
+        Hex_Color :: distinct u32
+
+        marshal_color :: proc(b: ^strings.Builder, v: any, opts: ^njson.Marshal_Options) -> njson.Marshal_Error {
+          _ = opts
+          val := (^Hex_Color)(v.data)^
+          fmt.sbprintf(b, `"0x%04x"`, u32(val))
+          return .None
+        }
+
+        Config :: struct {
+          host:  string `json:"host"`,
+          port:  u16    `json:"port"`,
+          debug: bool   `json:"debug,omitempty"`,
+          secret: string `json:"-"`,
+          color: Hex_Color `json:"color"`,
+        }
+
+        round_trip :: proc(src: string) {
+          cfg: Config
+          uerr := njson.unmarshal_string(src, &cfg)
+          if uerr.kind != .None {
+            _ = njson.unmarshal_error_path(&uerr)
+            return
+          }
+          defer delete(cfg.host)
+
+          hooks := [1]njson.Custom_Marshal_Entry{
+            {id = typeid_of(Hex_Color), fn = marshal_color},
+          }
+          opts := njson.MARSHAL_DEFAULT
+          opts.sort_maps_by_key = true
+          opts.custom_marshalers = hooks[:]
+          out, merr := njson.marshal_string(cfg, opts)
+          if merr == .None { defer delete(out) }
+        }
+  - h2: "Step-by-step JSON pipeline"
+  - steps:
+      - title: "1. Stream the large payload with a Cursor"
+        blocks:
+          - p: >-
+              Use `cursor_init_string` and walk only the fields you need.
+              Unknown subtrees are discarded with `cursor_skip` without decoding.
+              Unescaped strings are zero-copy; escaped strings and unescaped keys
+              use caller `[dynamic]u8` scratch buffers that are reused across
+              reads.
+          - code:
+              lang: odin
+              title: "Cursor pass"
+              code: |
+                summarize :: proc(src: string) -> (int, i64) {
+                  c := njson.cursor_init_string(src)
+                  key_scratch: [dynamic]u8
+                  defer delete(key_scratch)
+                  val_scratch: [dynamic]u8
+                  defer delete(val_scratch)
+
+                  count := 0
+                  id: i64 = 0
+                  if err := njson.cursor_enter_object(&c); err.code != .None { return 0, 0 }
+                  first := true
+                  for {
+                    key, more, ferr := njson.cursor_next_field(&c, &first, &key_scratch)
+                    if ferr.code != .None { return 0, 0 }
+                    if !more { break }
+                    if key == "id" {
+                      v, ierr := njson.cursor_read_i64(&c)
+                      if ierr.code != .None { return 0, 0 }
+                      id = v
+                    } else {
+                      if serr := njson.cursor_skip(&c); serr.code != .None { return 0, 0 }
+                    }
+                    count += 1
+                  }
+                  return count, id
+                }
+      - title: "2. Query a random-access tree with the flat DOM"
+        blocks:
+          - p: >-
+              Call `parse` once when you need repeated lookups or traversal. The
+              node tape is one contiguous allocation of 16-byte nodes and
+              containers reference the id after their subtree, so iteration is
+              cache-friendly. Always pair with `document_destroy` and keep the
+              source string alive.
+          - code:
+              lang: odin
+              title: "DOM access"
+              code: |
+                use_dom :: proc(src: string) {
+                  doc, err := njson.parse(src)
+                  if err.code != .None { return }
+                  defer njson.document_destroy(&doc)
+
+                  if v, ok := njson.object_get(&doc, doc.root, "id"); ok {
+                    if id, iok := njson.node_as_i64(&doc, v); iok {
+                      _ = id
+                    }
+                  }
+                  it := njson.object_iter(&doc, doc.root)
+                  for {
+                    key, val_id, ok := njson.object_iter_next(&it)
+                    if !ok { break }
+                    if s, sok := njson.node_as_string(&doc, val_id); sok {
+                      _ = key
+                      _ = s
+                    }
+                  }
+                }
+      - title: "3. Decode and encode a typed struct directly"
+        blocks:
+          - p: >-
+              For stable schemas, skip both cursor and DOM and stream straight
+              into your struct. Tag fields with `json:"..."`, handle errors with
+              `unmarshal_error_path`, and free or arena-manage allocated fields.
+              `marshal_to_buffer` appends to a reusable dynamic array when you
+              want to avoid a fresh allocation per response.
+          - code:
+              lang: odin
+              title: "Struct round-trip"
+              code: |
+                Service :: struct {
+                  host:  string `json:"host"`,
+                  port:  u16    `json:"port"`,
+                  debug: bool   `json:"debug,omitempty"`,
+                }
+
+                decode_encode :: proc(src: []u8) {
+                  cfg: Service
+                  uerr := njson.unmarshal(src, &cfg)
+                  if uerr.kind != .None {
+                    _ = njson.unmarshal_error_path(&uerr)
+                    return
+                  }
+                  defer delete(cfg.host)
+
+                  buf: [dynamic]u8
+                  defer delete(buf)
+                  if merr := njson.marshal_to_buffer(&buf, cfg, njson.MARSHAL_DEFAULT); merr != .None {
+                    return
+                  }
+                }
+  - accordions:
+      - title: "Complete runnable main.odin (click to expand)"
+        blocks:
+          - code:
+              lang: odin
+              title: "main.odin"
+              code: |
+                package main
+
+                import "core:fmt"
+                import njson "onaz:encoding/njson"
+
+                Service :: struct {
+                  host:  string `json:"host"`,
+                  port:  u16    `json:"port"`,
+                  debug: bool   `json:"debug,omitempty"`,
+                }
+
+                main :: proc() {
+                  src := `{"host":"localhost","port":8080,"debug":true}`
+
+                  // 1. Cursor
+                  c := njson.cursor_init_string(src)
+                  key_scratch: [dynamic]u8
+                  defer delete(key_scratch)
+                  val_scratch: [dynamic]u8
+                  defer delete(val_scratch)
+                  if enter := njson.cursor_enter_object(&c); enter.code == .None {
+                    first := true
+                    for {
+                      key, more, err := njson.cursor_next_field(&c, &first, &key_scratch)
+                      if err.code != .None || !more { break }
+                      if key == "host" {
+                        host, _, _ := njson.cursor_read_string(&c, &val_scratch)
+                        fmt.printfln("cursor host=%s", host)
+                      } else {
+                        _ = njson.cursor_skip(&c)
+                      }
+                    }
+                  }
+
+                  // 2. DOM
+                  doc, derr := njson.parse(src)
+                  if derr.code == .None {
+                    defer njson.document_destroy(&doc)
+                    if id, ok := njson.object_get(&doc, doc.root, "port"); ok {
+                      if port, pok := njson.node_as_u64(&doc, id); pok {
+                        fmt.printfln("dom port=%d", port)
+                      }
+                    }
+                  }
+
+                  // 3. Struct round trip
+                  cfg: Service
+                  if njson.unmarshal_string(src, &cfg).kind == .None {
+                    defer delete(cfg.host)
+                    out, merr := njson.marshal_string(cfg)
+                    if merr == .None {
+                      defer delete(out)
+                      fmt.printfln("struct: %s", out)
+                    }
+                  }
+                }
+      - title: "Error and limit reference"
+        blocks:
+          - table:
+              headers:
+                - "Option / error"
+                - "Meaning"
+              rows:
+                - - "`Parse_Opts.max_depth`"
+                  - "Nesting cap; 0 uses `DEFAULT_MAX_DEPTH` (512); exceeding yields `.Depth`."
+                - - "`Parse_Opts.max_size`"
+                  - "Optional input byte cap; exceeding yields `.Limit`."
+                - - "`Parse_Opts.allow_comments`, `allow_trailing_comma`"
+                  - "Opt-in extensions; default is strict RFC 8259."
+                - - "`Unmarshal_Options.disallow_unknown_fields`"
+                  - "Rejects unknown keys with `.Unknown_Field` and reports their path."
+                - - "`Unmarshal_Options.max_depth`"
+                  - "Nesting cap for direct struct decoding; 0 uses default."
+                - - "`Marshal_Options.indent`, `escape_html`"
+                  - "Pretty-print with N spaces and escape `<`, `>`, `&` in strings."
+      - title: "Target and allocation rules"
+        blocks:
+          - bullets:
+              - "Cursor reads allocate nothing; escaped strings need scratch or `cursor_read_string_alloc`."
+              - "DOM parse allocates one node tape and an unescape buffer; `document_destroy` frees both, and values borrow `doc.src`."
+              - "Struct unmarshal allocates owned strings/slices/maps with the supplied allocator; free them or pass an arena."
+              - "The file helpers (`unmarshal_file`) are excluded on js/wasm; all in-memory APIs are WASM-safe."

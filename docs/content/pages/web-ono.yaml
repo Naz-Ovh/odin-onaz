@@ -1,0 +1,617 @@
+key: web-ono
+slug: web/ono
+title: "Ono Web Framework"
+brief: "App(State), Ctx(State) and Res handlers, trie routing, middleware, extractors, static files, streaming and SSE in onaz:ono."
+see:
+  - web
+  - web-valo
+  - web-ratelimit
+  - build-web
+  - contract
+blocks:
+  - h2: "App(State), Ctx(State) and Res"
+  - p: >-
+      `onaz:ono` is a pure-Odin HTTP framework built over `onaz:net/http/server`
+      and `onaz:net/loop`. Application state is a generic type parameter:
+      `ono.App(State)` stores `state: State` by value and owns the flat-segment
+      route trie, route records, groups, static mounts, global middleware and
+      fallback chains. Every worker loop owns one growing `vmem.Arena`; a
+      per-request `ono.Ctx(State)` is created on the worker stack, its `arena`
+      allocator is passed to handlers, and the arena is freed when the response
+      is flushed. Steady-state request handling therefore allocates nothing from
+      the heap on simple paths.
+  - p: >-
+      Initialise with `app_init($State, state, opts := App_Options{}, allocator :=
+      context.allocator) -> App(State)` and pair it with `defer app_destroy(&app)`.
+      The generic inference means `ono.app_init(State, State{})` works without
+      spelling the typeid. Handlers and middleware share one signature:
+      `proc(c: ^ono.Ctx(State)) -> ono.Res`. `Res` is the tagged union
+      `union { Body, Streamed, Http_Error }`; the nil value means success/no error,
+      which makes helpers such as `param_i64` and `bind_json` compose with
+      native `or_return`.
+  - bullets:
+      - "Handler result: `Body{status, content_type, data, location}`, `Streamed{}` for an already-written stream, or `Http_Error{status, message}` for the error path."
+      - "`on_error(&app, fn)` installs a custom error handler; without one, `Http_Error` is flushed as `text/plain` with the status and message, defaulting status 0 to 500 and an empty message to Error."
+      - "`on_not_found(&app, fn)` overrides the default 404 response; unmatched methods return 405 with an `Allow` header built from the methods registered on that path."
+      - "`App_Options` tunes server limits (`capacity`, `max_backpressure`, `max_head_bytes`, `max_body_bytes`, `max_pending_bytes`, `idle_timeout_seconds`, `header_timeout_seconds`) and carries the default `Cors_Config` and `Zstd_Config`."
+      - "`Ctx` exposes request fields (`app`, `arena`, `method`, `path`, `query`, `body`, `req_headers`, `params`, `param_count`) plus response state (`resp_headers`, streaming state and JWT claims after `jwt_auth_middleware`)."
+  - code:
+      lang: odin
+      title: "Typed state and an or_return handler"
+      code: |
+        import "onaz:ono"
+
+        App_State :: struct {
+          hits: int,
+        }
+
+        Item_Out :: struct {
+          id: i64 `json:"id"`,
+        }
+
+        get_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          c.app.hits += 1
+          id := ono.param_i64(c, "id") or_return
+          if id <= 0 {
+            return ono.err(400, "id must be positive")
+          }
+          return ono.json(c, 200, Item_Out{id = id})
+        }
+
+        main :: proc() {
+          app := ono.app_init(App_State, App_State{})
+          defer ono.app_destroy(&app)
+          ono.get(&app, "/items/:id", get_item)
+          _ = ono.listen(&app, "127.0.0.1", 8080)
+        }
+  - h2: "Trie router, params, wildcards and groups"
+  - p: >-
+      The router is a flat segment trie compiled read-only when the server starts.
+      Static segments are sorted once; lookup tries static children first, then a
+      `:param` child, then a trailing `*wildcard` child, and never allocates.
+      `:name` captures one non-empty path segment; `*name` (or bare `*`) captures
+      the remaining path and is allowed only as the last segment. At most
+      `MAX_PARAMS` (8) parameters are collected per match. A `HEAD` request falls
+      back to a matching `GET` route when no explicit `HEAD` route exists.
+  - p: >-
+      Register routes with `get`, `post`, `put`, `patch`, `del`, `head` and
+      `options`. Each takes a pattern, a handler and zero or more route-scoped
+      middleware procs. `group(&app, prefix, mws...)` returns an `App(State)` view
+      whose `_root` points at the owning app; nested groups join prefixes and
+      inherit parent middleware. `group_use` (or `use` on the group view) appends
+      middleware for routes compiled after the call. The `route` proc group wraps
+      a group and invokes a setup proc, with overloads that pass data and/or
+      return a result, which keeps modules decoupled.
+  - bullets:
+      - "`route` overloads: `route(a, prefix, setup)`, `route(a, prefix, setup, data)`, `route(a, prefix, setup) -> R` and `route(a, prefix, setup, data) -> R`."
+      - "Middleware compile order per route is global middleware, then group middleware, then route middleware, then the handler."
+      - "`start(&app, host, port, loops := 0)` binds and starts worker loops, returning `(Running_Server(State), loop.Error)`; `stop(&rs)` signals every loop, joins threads and frees per-loop state."
+      - "`listen(&app, host, port, loops := 0)` is the foreground wrapper around `start`/`stop`; port 0 requests an ephemeral port and `rs.port` reports the bound one."
+      - "`loops > 1` enables reuse-port on Linux; other targets clamp to one loop. Each loop has its own arena and pending-request pool."
+  - code:
+      lang: odin
+      title: "Groups, route modules and nested prefixes"
+      code: |
+        Route_Data :: struct {
+          prefix: string,
+        }
+
+        users_mod :: proc(r: ^ono.App(App_State)) {
+          ono.use(r, require_user)
+          ono.get(r, "/:id", get_item)
+          ono.route(r, "/admin", admin_mod)
+        }
+
+        main :: proc() {
+          app := ono.app_init(App_State, App_State{})
+          defer ono.app_destroy(&app)
+
+          api := ono.group(&app, "/api/v1", ono.timing)
+          ono.route(&api, "/users", users_mod)
+          ono.post(&api, "/users", create_user)
+
+          data := Route_Data{prefix = "/v2"}
+          _ = ono.route(&app, "/legacy", legacy_mod, data)
+
+          rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+          if err != .None { return }
+          defer ono.stop(&rs)
+        }
+  - h2: "Middleware chain and built-in middleware"
+  - p: >-
+      Middleware is an onion. Calling `ono.next(c)` runs the remainder of the
+      chain and returns its `Res`; returning before `next` short-circuits the
+      request. Headers written before `next` are visible to later middleware;
+      headers written after `next` can overwrite or add to a response produced
+      downstream, as `timing` does with `X-Response-Time-Us`. The per-route chain
+      is flattened into one contiguous slice at compile time so dispatch is a
+      slice walk with no allocation.
+  - h3: "cors"
+  - p: >-
+      `ono.cors` (alias `cors_middleware`) applies `App_Options.cors` and answers
+      `OPTIONS` preflight requests with 204. `ono.cors_with(c, cfg)` takes an
+      explicit `Cors_Config{allow_origins, allow_methods, allow_headers,
+      expose_headers, allow_credentials, max_age}`. An empty config allows `*`,
+      default methods `GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS`, default
+      headers `Content-Type, Authorization` and `Access-Control-Max-Age: 86400`.
+      With credentials enabled, wildcard or empty origin lists reflect the
+      request `Origin` and add `Vary: Origin`; an explicit allow-list emits
+      `Vary: Origin` even on rejection. A negative `max_age` suppresses the
+      Max-Age header.
+  - h3: "timing and zstd"
+  - p: >-
+      `ono.timing` measures the remainder of the chain with `time.tick_now` and
+      sets `X-Response-Time-Us` in microseconds. `ono.zstd` compresses `Body`
+      responses according to `App_Options.zstd` (`Zstd_Config{min_bytes, level}`);
+      `ono.zstd_with(c, cfg)` takes an explicit config. Compression runs only
+      when the response is a `Body` of at least `min_bytes` (default
+      `ZSTD_MIN_BYTES` 256), status is not 204/304, no upstream
+      `Content-Encoding` exists, the client `Accept-Encoding` advertises `zstd`
+      with a non-zero quality, and the compressed bytes are smaller than the
+      original. It sets `Content-Encoding: zstd` and appends `Vary:
+      Accept-Encoding`.
+  - h3: "ratelimit middleware"
+  - p: >-
+      `ono.ratelimit_middleware(c, cfg)` takes `Rate_Limit_Config(State){limiter:
+      ^ratelimit.Keyed_Limiter, key_fn: proc(c: ^Ctx(State)) -> string, now_ns_fn:
+      proc() -> i64}`. It always sets `X-RateLimit-Remaining`; on denial it
+      returns `Http_Error{status = 429, message = "Too Many Requests"}` with
+      `Retry-After` in whole seconds (rounded up, minimum 1). `now_ns_fn` defaults
+      to `time.time_to_unix_nano(time.now())`; pass a monotonic source when you
+      need immunity to wall-clock changes. `Keyed_Limiter` is not internally
+      locked, so guard it or shard per worker when running multiple loops.
+  - h3: "batteries"
+  - p: >-
+      Ono also ships `jwt_auth_middleware` (config `Jwt_Config` with algorithm,
+      key, verify options, header name and scheme), `multipart_form` (parses
+      bound multipart bodies into a `multipart.Form`), and SSE helpers covered
+      below. These live in the same package and respect the request arena.
+  - code:
+      lang: odin
+      title: "Composing global, group and route middleware"
+      code: |
+        app := ono.app_init(App_State, App_State{}, ono.App_Options{
+          cors = ono.Cors_Config{
+            allow_origins = []string{"https://app.example"},
+            allow_credentials = true,
+            max_age = 600,
+          },
+          zstd = ono.Zstd_Config{min_bytes = 512, level = 3},
+        })
+        defer ono.app_destroy(&app)
+
+        ono.use(&app, ono.cors, ono.timing, ono.zstd)
+
+        pub := ono.group(&app, "/public")
+        ono.get(&pub, "/:id", get_item)
+        ono.get(&pub, "/limited", get_item, rate_mw)
+  - h2: "Extractors and request reads"
+  - p: >-
+      Extractors return either a value or a `(value, Res)` pair, so `or_return`
+      turns a bad request into an immediate HTTP error without boilerplate.
+      Route parameters and query values are percent-decoded; route parameters
+      keep `+` literal (`plus_as_space = false`), while query values decode `+`
+      to space. Missing `query` returns `""`; `query_req` fails with 400.
+  - table:
+      headers:
+        - "Proc"
+        - "Signature and behaviour"
+      rows:
+        - - "`param`, `param_i64`, `param_u64`"
+          - "`param(c, name) -> (string, Res)`, `param_i64(c, name) -> (i64, Res)`, `param_u64(c, name) -> (u64, Res)`; 400 on missing, bad encoding or bad integer."
+        - - "`query`, `query_req`, `query_i64`, `query_or`"
+          - "`query(c, name) -> string`, `query_req(c, name) -> (string, Res)`, `query_i64(c, name) -> (i64, Res)`, `query_or(c, name, fallback) -> i64`."
+        - - "`req_header`, `cookie`"
+          - "Case-insensitive header lookup and simple request-cookie lookup; both return an empty string when absent."
+        - - "`bind_json(c, $T) -> (T, Res)`"
+          - "Unmarshals the body with `onaz:encoding/njson` into `T` using the request arena; empty body and invalid JSON return 400."
+        - - "`bind_proto(c, $T) -> (T, Res)`"
+          - "Unmarshals a protobuf3 body into `T`; an empty body is valid and yields the zero value; malformed input returns 400."
+        - - "`body`, `path`, `method`, `url_decode`"
+          - "Borrowed request views and percent decoding (`url_decode(c, s, plus_as_space := true)`)."
+        - - "`guard(ok, status, msg) -> Res`"
+          - "Returns nil when `ok` is true, otherwise an `Http_Error`; use with `or_return`."
+  - p: >-
+      Strings allocated through `c.arena` or borrowed from the request are valid
+      for the handler call and are released when the loop frees the arena after
+      flushing the response. Copy anything that must outlive the request (for
+      example, store into application state) with an explicit allocator.
+  - code:
+      lang: odin
+      title: "Extractor handler with guarded input"
+      code: |
+        update_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          id := ono.param_i64(c, "id") or_return
+          scale := ono.query_i64(c, "scale") or_return
+          dry := ono.query_or(c, "dry", 0) != 0
+          ono.guard(id > 0 && scale > 0, 400, "id and scale must be positive") or_return
+          body := ono.bind_json(c, Item_In) or_return
+          return ono.json(c, 200, Item_Out{id = id, scale = scale, name = body.name, dry = dry})
+        }
+  - h2: "Responses, headers, cookies and streaming"
+  - p: >-
+      Response constructors return `Res` directly: `json(c, status, value)` marshals
+      through `njson` into the request arena and sets `Content-Type:
+      application/json`; `json_raw(status, raw)` avoids re-encoding; `proto` and
+      `proto_raw` expose the protobuf content type; `text`, `html`, `bytes`,
+      `empty`, `redirect(status, location)`, `err(status, msg)` and `streamed()`
+      cover the common cases. `header(c, name, value) -> bool` sets or replaces a
+      response header (up to `MAX_RESP_HEADERS` 16); `set_cookie(c, Cookie)`
+      formats a `Set-Cookie` header with path, domain, max-age, HttpOnly, Secure
+      and SameSite fields.
+  - p: >-
+      A `nil` Res flushes as 204 No Content unless a stream was opened. For
+      explicit streams call `stream_begin(c, status, content_type := "")`, then
+      `write(c, data)`/`write_str(c, s)`, and finish with `end(c)` before
+      returning `streamed()`. `stream_begin` returns false if a stream is already
+      active; `write` reports `server.Response_Error` and refuses when no stream
+      is open.
+  - code:
+      lang: odin
+      title: "Response helpers, cookies and a manual stream"
+      code: |
+        login :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          _ = ono.header(c, "X-Request-Id", "req-42")
+          _ = ono.set_cookie(c, ono.Cookie{
+            name = "sid", value = "abc", path = "/", max_age = 3600,
+            http_only = true, secure = true, same_site = "Lax",
+          })
+          return ono.redirect(303, "/dashboard")
+        }
+
+        stream_text :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          if !ono.stream_begin(c, 200, "text/plain; charset=utf-8") {
+            return ono.err(500, "stream busy")
+          }
+          _ = ono.write_str(c, "hello ")
+          _ = ono.write_str(c, "stream")
+          _ = ono.end(c)
+          return ono.streamed()
+        }
+  - h2: "Static files: send_file and static_dir"
+  - p: >-
+      `send_file(c, path, opts := server.DEFAULT_SEND_FILE_OPTIONS)` serves one
+      regular file through the server's zero-copy sendfile path. It checks the
+      path with `os.stat`, rejects NUL bytes and non-regular files with 403 and
+      missing files with 404, and returns `streamed()` on success. The sendfile
+      layer honours `Range`/`If-Range` (206 and 416), `If-None-Match` (304 with
+      `ETag`), HEAD and keep-alive resume. Options control `content_type`,
+      `max_chunk_bytes` (default 1 MiB), `enable_range`, `enable_etag`,
+      `cache_control` and `content_disposition`.
+  - p: >-
+      `static_dir(&app, prefix, root_dir, opts := server.DEFAULT_SEND_FILE_OPTIONS)
+      -> bool` mounts a GET wildcard route for a directory. The prefix must start
+      with `/` and contain no NUL, `:` or `*`; trailing slashes are trimmed
+      (except root). Requests resolve through `server.resolve_safe_path`, so
+      `..` and encoded traversal attempts return 403, missing files return 404,
+      and the longest matching mount wins. `static_dir` returns false on invalid
+      arguments or allocation failure.
+  - code:
+      lang: odin
+      title: "Mounted static assets and a direct file response"
+      code: |
+        opts := server.Send_File_Options{
+          cache_control = "public, max-age=3600",
+          enable_range = true,
+          enable_etag = true,
+        }
+        _ = ono.static_dir(&app, "/assets", "./public", opts)
+        ono.get(&app, "/download/:name", download_handler)
+
+        download_handler :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          name := ono.param(c, "name") or_return
+          // Build a resolved path under ./exports before calling send_file.
+          path := join_export_path(c, name)
+          return ono.send_file(c, path)
+        }
+  - h2: "Server-Sent Events (SSE)"
+  - p: >-
+      SSE is built on the same stream machinery. `sse_begin(c)` sets
+      `Content-Type: text/event-stream; charset=utf-8` and `Cache-Control:
+      no-cache`, then starts a 200 stream. `sse_send(c, ev)` encodes an
+      `onaz:net/sse.Event{event, data, id, has_id, retry_ms, has_retry}` into the
+      context's reusable SSE buffer and writes it; `sse_comment(c, text)` writes
+      a keep-alive comment line. The handler must end the stream with `ono.end(c)`
+      and return `ono.streamed()`. The companion `onaz:net/sse` client can connect
+      to the same endpoint and parse events with `stream_next`.
+  - code:
+      lang: odin
+      title: "SSE handler"
+      code: |
+        import "onaz:net/sse"
+
+        events :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+          if !ono.sse_begin(c) {
+            return ono.err(500, "sse begin failed")
+          }
+          _ = ono.sse_comment(c, "keep-alive")
+          _ = ono.sse_send(c, sse.Event{event = "greet", data = "hello", id = "1", has_id = true})
+          _ = ono.sse_send(c, sse.Event{event = "done", data = "bye"})
+          _ = ono.end(c)
+          return ono.streamed()
+        }
+  - h2: "Step-by-step mini server walkthrough"
+  - steps:
+      - title: "1. Define application state and request shapes"
+        blocks:
+          - p: >-
+              Keep shared state on `App_State`. The server stores one `State`
+              value for all loops, so anything mutable across loops needs an
+              atomic or a short-held mutex. Here `limiter` is guarded by a mutex
+              and the payload structs use JSON tags for njson and valo.
+          - code:
+              lang: odin
+              title: "State, payloads and rate-limit key"
+              code: |
+                package main
+
+                import "core:fmt"
+                import "core:sync"
+                import "core:time"
+                import "onaz:ono"
+                import "onaz:ratelimit"
+                import "onaz:valo"
+
+                State :: struct {
+                  limiter_lock: sync.Mutex,
+                  limiter:      ratelimit.Keyed_Limiter,
+                }
+
+                Create_In :: struct {
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                }
+
+                Created_Out :: struct {
+                  id:    i64    `json:"id"`,
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                }
+
+                Issue_Out :: struct {
+                  path:    string `json:"path"`,
+                  code:    valo.Code `json:"code"`,
+                  message: string `json:"message"`,
+                }
+
+                boot_tick: time.Tick
+
+                mono_now_ns :: proc() -> i64 {
+                  return time.duration_nanoseconds(time.tick_since(boot_tick))
+                }
+
+                client_key :: proc(c: ^ono.Ctx(State)) -> string {
+                  key := ono.req_header(c, "X-Client")
+                  if len(key) == 0 { return "anonymous" }
+                  return key
+                }
+      - title: "2. Register handlers, groups and middleware"
+        blocks:
+          - p: >-
+              The API group owns `/api` middleware; `timing` runs globally. The
+              create handler parses and validates in one pass with
+              `valo.parse_json_into` and shapes a 422 response from the fixed
+              issue buffer. The GET handler uses `param_i64` with `or_return`.
+              The rate-limit middleware wraps the shared `Keyed_Limiter` call in
+              a mutex and uses a monotonic clock callback.
+          - code:
+              lang: odin
+              title: "Handlers and middleware wiring"
+              code: |
+                create_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  input: Create_In
+                  fields := [2]valo.Field{
+                    valo.field("name", &input.name, .Required, .Trim, valo.min(2), valo.max(64)),
+                    valo.field("email", &input.email, .Required, .Trim, .Lower, .Email),
+                  }
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+                  report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], valo.Options{})
+                  if !report.ok {
+                    out: [8]Issue_Out
+                    n := min(len(report.issues), len(out))
+                    for issue, i in report.issues[:n] {
+                      out[i] = Issue_Out{path = issue.path, code = issue.code, message = issue.message}
+                    }
+                    return ono.json(c, 422, out[:n])
+                  }
+                  return ono.json(c, 201, Created_Out{id = 7, name = input.name, email = input.email})
+                }
+
+                get_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  id := ono.param_i64(c, "id") or_return
+                  ono.guard(id > 0, 400, "id must be positive") or_return
+                  return ono.json(c, 200, Created_Out{id = id, name = "Ada", email = "ada@example.com"})
+                }
+
+                rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  sync.mutex_lock(&c.app.limiter_lock)
+                  defer sync.mutex_unlock(&c.app.limiter_lock)
+                  cfg := ono.Rate_Limit_Config(State){
+                    limiter = &c.app.limiter,
+                    key_fn = client_key,
+                    now_ns_fn = mono_now_ns,
+                  }
+                  return ono.ratelimit_middleware(c, cfg)
+                }
+      - title: "3. Start, serve static files and shut down"
+        blocks:
+          - p: >-
+              Initialize the keyed limiter once before `ono.start`. Use
+              `ono.app_init` plus `defer ono.app_destroy`, mount static files with
+              `static_dir`, and use `start`/`stop` when the host owns shutdown.
+              Defers run in reverse order, so the limiter is destroyed before the
+              app.
+          - code:
+              lang: odin
+              title: "main with start/stop"
+              code: |
+                main :: proc() {
+                  boot_tick = time.tick_now()
+                  app := ono.app_init(State, State{})
+                  defer ono.app_destroy(&app)
+
+                  rate, ok := ratelimit.rate_per_second(20, 40)
+                  if !ok { return }
+                  if !ratelimit.keyed_init(&app.state.limiter, rate, 1024) { return }
+                  defer ratelimit.keyed_destroy(&app.state.limiter)
+
+                  ono.use(&app, ono.timing, ono.cors, ono.zstd)
+                  api := ono.group(&app, "/api", rate_mw)
+                  ono.post(&api, "/users", create_user)
+                  ono.get(&api, "/users/:id", get_user)
+                  ono.get(&app, "/events", events)
+                  _ = ono.static_dir(&app, "/assets", "./public")
+
+                  rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+                  if err != .None {
+                    fmt.eprintfln("ono start failed: %v", err)
+                    return
+                  }
+                  defer ono.stop(&rs)
+                  fmt.printfln("listening on %d", rs.port)
+                }
+  - accordions:
+      - title: "Complete runnable mini server (click to expand)"
+        blocks:
+          - code:
+              lang: odin
+              title: "main.odin"
+              code: |
+                package main
+
+                import "core:fmt"
+                import "core:sync"
+                import "core:time"
+                import "onaz:ono"
+                import "onaz:ratelimit"
+                import "onaz:valo"
+                import "onaz:net/sse"
+
+                State :: struct {
+                  limiter_lock: sync.Mutex,
+                  limiter:      ratelimit.Keyed_Limiter,
+                }
+
+                Create_In :: struct {
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                }
+
+                Created_Out :: struct {
+                  id:    i64    `json:"id"`,
+                  name:  string `json:"name"`,
+                  email: string `json:"email"`,
+                }
+
+                Issue_Out :: struct {
+                  path:    string    `json:"path"`,
+                  code:    valo.Code `json:"code"`,
+                  message: string    `json:"message"`,
+                }
+
+                boot_tick: time.Tick
+
+                mono_now_ns :: proc() -> i64 {
+                  return time.duration_nanoseconds(time.tick_since(boot_tick))
+                }
+
+                client_key :: proc(c: ^ono.Ctx(State)) -> string {
+                  key := ono.req_header(c, "X-Client")
+                  if len(key) == 0 { return "anonymous" }
+                  return key
+                }
+
+                create_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  input: Create_In
+                  fields := [2]valo.Field{
+                    valo.field("name", &input.name, .Required, .Trim, valo.min(2), valo.max(64)),
+                    valo.field("email", &input.email, .Required, .Trim, .Lower, .Email),
+                  }
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+                  report := valo.parse_json_into(ono.body(c), fields[:], issues[:], scratch[:], valo.Options{})
+                  if !report.ok {
+                    out: [8]Issue_Out
+                    n := min(len(report.issues), len(out))
+                    for issue, i in report.issues[:n] {
+                      out[i] = Issue_Out{path = issue.path, code = issue.code, message = issue.message}
+                    }
+                    return ono.json(c, 422, out[:n])
+                  }
+                  return ono.json(c, 201, Created_Out{id = 7, name = input.name, email = input.email})
+                }
+
+                get_user :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  id := ono.param_i64(c, "id") or_return
+                  ono.guard(id > 0, 400, "id must be positive") or_return
+                  return ono.json(c, 200, Created_Out{id = id, name = "Ada", email = "ada@example.com"})
+                }
+
+                rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  sync.mutex_lock(&c.app.limiter_lock)
+                  defer sync.mutex_unlock(&c.app.limiter_lock)
+                  cfg := ono.Rate_Limit_Config(State){
+                    limiter = &c.app.limiter,
+                    key_fn = client_key,
+                    now_ns_fn = mono_now_ns,
+                  }
+                  return ono.ratelimit_middleware(c, cfg)
+                }
+
+                events :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+                  if !ono.sse_begin(c) {
+                    return ono.err(500, "sse begin failed")
+                  }
+                  _ = ono.sse_comment(c, "keep-alive")
+                  _ = ono.sse_send(c, sse.Event{event = "greet", data = "hello", id = "1", has_id = true})
+                  _ = ono.sse_send(c, sse.Event{event = "done", data = "bye"})
+                  _ = ono.end(c)
+                  return ono.streamed()
+                }
+
+                main :: proc() {
+                  boot_tick = time.tick_now()
+                  app := ono.app_init(State, State{})
+                  defer ono.app_destroy(&app)
+
+                  rate, ok := ratelimit.rate_per_second(20, 40)
+                  if !ok { return }
+                  if !ratelimit.keyed_init(&app.state.limiter, rate, 1024) { return }
+                  defer ratelimit.keyed_destroy(&app.state.limiter)
+
+                  ono.use(&app, ono.timing, ono.cors, ono.zstd)
+                  api := ono.group(&app, "/api", rate_mw)
+                  ono.post(&api, "/users", create_user)
+                  ono.get(&api, "/users/:id", get_user)
+                  ono.get(&app, "/events", events)
+                  _ = ono.static_dir(&app, "/assets", "./public")
+
+                  rs, err := ono.start(&app, "127.0.0.1", 8080, loops = 2)
+                  if err != .None {
+                    fmt.eprintfln("ono start failed: %v", err)
+                    return
+                  }
+                  defer ono.stop(&rs)
+                  fmt.printfln("listening on %d", rs.port)
+                }
+      - title: "Build and exercise the routes"
+        blocks:
+          - code:
+              lang: sh
+              title: "curl checks"
+              code: |
+                odin run . -collection:onaz=/path/to/odin-onaz/lib
+                curl -i -X POST http://127.0.0.1:8080/api/users \
+                  -H 'X-Client: demo' -H 'Content-Type: application/json' \
+                  -d '{"name":" Ada ","email":"Ada@Example.com"}'
+                curl -i http://127.0.0.1:8080/api/users/7 -H 'X-Client: demo'
+                curl -N http://127.0.0.1:8080/events
+      - title: "Operational notes and common traps"
+        blocks:
+          - bullets:
+              - "Run `app_compile` implicitly via `start`/`listen`; registering routes after startup is not supported because the chain and trie are frozen for read-only matching."
+              - "`Ctx` values are stack-local to one request; never retain a pointer to `c` or borrow request strings past the handler unless copied with your own allocator."
+              - "The arena is freed after the response is flushed, so streaming handlers must write or copy all data before returning."
+              - "A middleware that forgets `return ono.next(c)` produces a 204 response; a middleware that returns a non-nil Res before `next` short-circuits downstream handlers."
+              - "`Keyed_Limiter` is not thread-safe. With `loops = 2` on Linux, guard it with a mutex or shard per loop; never hold the lock across blocking I/O."

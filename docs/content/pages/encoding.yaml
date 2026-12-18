@@ -1,133 +1,59 @@
 key: encoding
-title: "Encoding and Compression"
-brief: "YAML 1.2, TOML 1.1, protobuf, RLP, Base58, BCS and pure-Odin Zstandard, plus WASM safety."
+slug: encoding
+title: "Encoding & Compression"
+brief: "Pure-Odin JSON, TOML, YAML, dotenv, protobuf, RLP, BCS, Base58 and Zstandard with explicit allocators and WASM-safe cores."
 aliases:
   - yaml
   - toml
   - protobuf
   - zstd
 see:
-  - db
-  - crypto
+  - enc-njson
+  - enc-toml-yaml
+  - enc-dotenv
+  - enc-binary
+  - enc-zstd
+  - build-njson
+  - contract
   - benchmarks
 blocks:
-  - h2: "onaz:encoding/yaml"
+  - h2: "Portable codecs, borrowed input, explicit ownership"
   - p: >-
-      Pure-Odin, dependency-free YAML 1.2 Core Schema parser, flat DOM tree,
-      on-demand value access, YAML emitter (canonical or style-preserving),
-      canonical event-stream formatter and JSON converter. It follows
-      rapidyaml's design: one flat node array linked by indices, zero-copy scalar
-      views, line-at-a-time scanning and filtering only when a scalar needs
-      unescaping or folding. The hot plain-scalar path uses core:simd for bulk
-      byte scanning.
-  - p: >-
-      Parse returns a Tree that borrows the source; scalar views from key_text,
-      val_text, tag_text and anchor_text point into the source or tree-owned
-      filtered storage, so keep both alive while reading. Node_Id is a distinct
-      u32 index with NO_NODE = 0; values resolve on demand via scalar_kind, as_bool,
-      as_int, as_uint, as_float and is_null. Output helpers include events (exact
-      yaml-test-suite test.event format), to_json and emit with Canonical or
-      Preserve style.
+      The encoding and compression packages are pure Odin implementations over
+      borrowed slices with explicit allocators. Parsers keep zero-copy views into
+      the source, allocating codecs return owned results that pair with a destroy
+      proc, and library code never touches `context.temp_allocator`. The shared
+      `onaz:encoding/codec` package holds reflection field caches, struct-tag
+      parsing, nullable unwrapping, map-entry collection and the inline field-path
+      error type used by TOML and YAML.
   - bullets:
-      - "YAML 1.2 Core Schema: bools are only true/True/TRUE and false/False/FALSE; nulls are null/Null/NULL/~ and empty plain values; integers are decimal, 0o octal or 0x hex; floats cover 1., .5, exponents, .inf and .nan. yes, no, on and off remain strings."
-      - "Explicit tags win (!!str 123 is a string; !!int abc fails with .Tag); %TAG handles and verbatim !<tag:yaml.org,2002:...> tags are resolved."
-      - "Duplicate keys fail with .Dup_Key unless allow_dup_keys is set. Tabs used as indentation, undefined aliases, empty anchors/aliases, NUL/C0 controls, invalid escapes/surrogates, non-1 %YAML major versions and nesting/alias/size limits are rejected."
-      - "Parse_Opts defaults: allow_dup_keys false, max_depth 1000, max_alias_nodes 1_000_000, max_size 0 (no limit). Error carries code, line, col, offset and msg."
-      - "Marshal and unmarshal are Go-style with yaml:\"name\", yaml:\"name,omitempty\" and yaml:\"-\" tags; strings that would read back as another type are quoted and multi-line strings use literal blocks."
-      - "edit_scalar(src, keypath, replacement, allocator) replaces one scalar value while preserving comments, indentation, quoting elsewhere, anchors, tags, flow layout, CRLF endings and other bytes."
-  - code:
-      lang: odin
-      title: "yaml_example.odin"
-      code: |
-        import yaml "onaz:encoding/yaml"
-
-        tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
-        if err.code != nil {
-          return
-        }
-        defer yaml.tree_destroy(&tree)
-
-        edited, eerr := yaml.edit_scalar(src, "server.port", "443", allocator)
-        if eerr.code == nil {
-          // edited is owned by allocator; only the target scalar bytes changed.
-          defer delete(edited, allocator)
-        }
-  - h2: "onaz:encoding/toml"
-  - p: >-
-      Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON
-      emitters, procedural Builder and format-preserving scalar editor, with
-      zero C FFI across Windows, Linux and macOS. High-level toml.unmarshal_string
-      and toml.marshal_string decode and encode structs with toml:"name",
-      toml:",omitempty" and toml:"-" tags, including Maybe(T), slices of
-      tables, string-keyed and integer-keyed maps. Pass an arena to unmarshal so
-      decoded strings, slices and maps free in one call.
-  - bullets:
-      - "Low-level parse/document_destroy returns a DOM with zero-copy table keys, dotted-path seek, multiline inline tables and TOML 1.1 optional-seconds datetimes such as 07:32."
-      - "Unmarshal_Error reports kind, line, column, message and error path; format-preserving editing is available through the package's scalar editor."
-  - h2: "onaz:encoding/protobuf"
-  - p: >-
-      Pure-Odin Protocol Buffers proto3 wire-format codec with no .proto
-      compiler. The low-level tier has an Encoder over [dynamic]u8 and a
-      zero-copy Decoder cursor over borrowed bytes, with strict errors for
-      truncated input, overlong varints, invalid field numbers or wire types,
-      length overflow, nesting over 100 via sub_decoder, invalid UTF-8 and type
-      mismatches. The high-level tier maps Odin structs with pb:"n" tags
-      through protobuf.marshal and protobuf.unmarshal, including sint zigzag and
-      packed repeated fields. It follows the protobuf encoding specification
-      with Wire_Type Varint, I64, Len and I32; deprecated groups and wire types
-      6/7 are rejected.
-  - h2: "onaz:encoding/rlp and onaz:encoding/base58"
-  - p: >-
-      onaz:encoding/rlp is a pure-Odin Ethereum Recursive Length Prefix encoder
-      and strict canonical decoder following the Yellow Paper Appendix B and
-      alloy-rlp edge cases. Integer zero encodes as 0x80, never 0x00. Decoding
-      is zero-copy and never allocates; MAX_DEPTH is 64; errors cover trailing
-      bytes, non-canonical forms, overflow and depth. Its Encoder owns one
-      [dynamic]u8 and supports nested list marks closed last-in-first-out.
-  - p: >-
-      onaz:encoding/base58 is a pure-Odin Bitcoin-alphabet Base58 and
-      Base58Check codec (the encoding behind Bitcoin addresses and BIP-32
-      extended keys). Leading zero bytes map to leading 1s exactly. It works on
-      little-endian u32 limbs five Base58 digits at a time, with allocating
-      encode/decode/check_encode/check_decode and caller-buffer *_into forms,
-      length-bound helpers and Error values for invalid character, invalid
-      checksum and short buffers.
-  - h2: "onaz:encoding/bcs"
-  - p: >-
-      Pure-Odin Binary Canonical Serialization for Sui and Aptos following
-      diem/bcs. Fixed-width integers are little-endian; booleans and option tags
-      are one byte; sequence lengths and enum variant indices are canonical
-      ULEB128 u32 values; variable sequences and strings are length-prefixed.
-      High-level marshal/unmarshal encode Odin structs, slices, fixed arrays,
-      Maybe(T), unions, strings, enums and integers with strict trailing-byte,
-      non-canonical ULEB128, invalid boolean/option/UTF-8, overflow and depth
-      checks. Low-level Encoder/Decoder gives explicit put_*/get_* ops; container
-      depth caps at 500.
-  - h2: "onaz:compress/zstd"
-  - p: >-
-      Pure-Odin Zstandard (RFC 8878) decoder and encoder with no foreign
-      imports, no OS-specific files and no dependency outside Odin's core: packages. Decoding supports raw and formatted dictionaries, skippable
-      frames and single or concatenated frames; encoding supports levels 1-4
-      (fast and dfast strategies). Dictionary training is out of scope.
-  - bullets:
-      - "High tier: zstd.decompress, decompress_with_dict, compress and compress_bound allocate or evaluate output with the supplied allocator."
-      - "Low tier: reusable zstd.Decoder and zstd.Encoder; decompress_into writes into caller buffers, decoder_reset keeps configuration and buffers, and compress_into reuses one encoder with no per-call heap allocation."
-      - "Streaming: decompress_stream consumes and writes chunks until done; compress_stream_begin/write/end emits 128 KiB blocks and reports Output_Too_Small while retaining pending state."
-      - "Encoder_Config sets level (0 selects DEFAULT_LEVEL 3), checksum and window_log (0 selects 20 = 1 MiB; values clamp to 17..23)."
-  - h2: "WASM safety and #+build !js"
-  - p: >-
-      Pure packages are type-checked for js_wasm32 by just check-wasm, which
-      checks the named WASM-safe packages with -no-entry-point, strict vet flags
-      and test files excluded through the compiler's -overlay (tests import
-      core:testing, which pulls core:os). File helpers such as
-      yaml.unmarshal_file and toml.unmarshal_file are native-only and excluded
-      from js builds with #+build !js; all in-memory APIs remain available on
-      native targets and WASM.
+      - "`onaz:encoding/njson` is an RFC 8259 JSON engine with a SIMD scanner, a zero-allocation on-demand Cursor, a 16-byte flat pre-order DOM and direct struct marshal/unmarshal."
+      - "`onaz:encoding/toml` and `onaz:encoding/yaml` provide full documents, emitters, format-preserving scalar editors and Go-style marshal/unmarshal with custom hooks."
+      - "`onaz:encoding/dotenv` is a sans-I/O .env parser/expander/emitter with an optional OS file and environment loader."
+      - "`onaz:encoding/protobuf`, `rlp`, `bcs` and `base58` cover binary wire formats with low-level encoder/decoder pairings plus reflection tiers where applicable."
+      - "`onaz:compress/zstd` is a pure-Odin RFC 8878 decoder and encoder with reusable streaming state, dictionary decoding and zero-alloc `*_into` paths."
+      - "All in-memory APIs are WASM-safe (`just check-wasm`); file helpers marked `#+build !js` are native-only."
+  - h2: "Package guides"
+  - table:
+      headers:
+        - "Guide"
+        - "What it covers"
+      rows:
+        - - "JSON (`enc-njson`)"
+          - "SIMD scanner, zero-allocation Cursor, 16-byte flat DOM, direct struct marshal/unmarshal, errors and options."
+        - - "TOML & YAML (`enc-toml-yaml`)"
+          - "TOML 1.1 DOM, emitter, Builder, scalar editor and marshal/unmarshal; YAML 1.2 Core Schema, DOM, emitter, events, JSON conversion, editor and marshal/unmarshal."
+        - - "Dotenv (`enc-dotenv`)"
+          - "Sans-I/O .env grammar, quoting/escapes, variable expansion forms, fallbacks, emitter and OS loader."
+        - - "Binary Wire Formats (`enc-binary`)"
+          - "Protobuf proto3 wire codec and reflection tier, Ethereum RLP, Sui/Aptos BCS, Bitcoin Base58/Base58Check and the shared encoding/codec helpers."
+        - - "Zstandard Compression (`enc-zstd`)"
+          - "RFC 8878 decoder and encoder, reusable state, streaming APIs, dictionaries, frame inspection and error handling."
   - callout:
-      kind: info
-      title: "No hidden allocator or temp storage"
+      kind: tip
+      title: "Build a zero-allocation JSON pipeline"
       body: >-
-        Allocating codecs accept an explicit allocator and return owned
-        results to the caller; parsing trees and documents pair with their
-        destroy procs. Library packages never use context.temp_allocator.
+        The build-njson recipe uses all three `onaz:encoding/njson` modes side by
+        side - lazy cursor streaming, the 16-byte flat DOM and direct struct
+        marshal/unmarshal - in one runnable program.
   - package_group: encoding_compress

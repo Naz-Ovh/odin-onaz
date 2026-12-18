@@ -1,0 +1,605 @@
+key: web-valo
+slug: web/valo
+title: "Valo Validation & Parsing"
+brief: "Zero-reflection field pipes, single-pass JSON/KV/lookup parsing, custom messages, Layer 0 primitives and OS-thread batch validation in onaz:valo."
+see:
+  - web
+  - web-ono
+  - web-ratelimit
+  - build-web
+  - enc-njson
+blocks:
+  - h2: "Design: zero reflection, three layers"
+  - p: >-
+      `onaz:valo` validates and parses input into Odin values without struct tags
+      or `core:reflect`. Everything is built from three layers: Layer 0 is a set
+      of `contextless` zero-allocation format checks, transforms and narrowing
+      helpers; Layer 1 is the sans-I/O, zero-allocation engine over `njson.Cursor`
+      and caller-owned issue and scratch buffers; Layer 2 adds allocator-backed
+      convenience procs and an optional OS-thread worker pool for large batches.
+      The package does not read clocks, open sockets or allocate on the hot
+      Layer 1 path.
+  - bullets:
+      - "`v.Field` carries a `name`, `target` pointer, `kind: Target_Kind`, optional `fixed_len` and an inline union `spec` holding up to `MAX_INLINE_STEPS` (12) steps on the stack."
+      - "Bound fields use the compile-time `v.field` proc group; targetless schemas use `v.str`, `v.bool_rule`, `v.i32_rule`, `v.array_str`, `v.object` and friends, with `v.Rule` as an alias of `v.Field`."
+      - "Layer 1 parsers return `Report{ok, issues, overflowed}` and never call the heap; Layer 2 parsers return allocator-owned issues and strings released with `v.report_destroy`."
+      - "The package is WASM-safe for the pure layers (`just check-wasm`); `parallel.odin` and `parallel_batch.odin` are built with `#+build !js` and `#+build !freestanding`."
+  - h2: "Binding targets with the v.field proc group"
+  - p: >-
+      `v.field` is an overloaded proc group resolved at compile time by the
+      target pointer type. It covers `string`, `bool`, signed integers of every
+      width (`i8`, `i16`, `i32`, `i64`, `int`), unsigned integers (`u8`, `u16`,
+      `u32`, `u64`, `uint`), floats (`f32`, `f64`), slices `[]T`, dynamic arrays
+      `[dynamic]T` and fixed arrays `[N]T` for those scalar element types. The
+      bound pointer is stored as a `rawptr`; the step spec is chosen by the
+      overload, so invalid step kinds fail to compile.
+  - p: >-
+      Nested objects are declared with `v.object(name, children, object_steps...)`:
+      the returned `Field` is an object container and the child fields bind
+      directly to fields inside your nested struct. Struct arrays use
+      `v.array_of(name, &slice_or_dyn, bind_proc, array_steps...)`, where
+      `bind_proc :: proc(item: ^T, buf: []Field) -> []Field` fills up to
+      `MAX_BOUND_FIELDS` (32) child fields for each element. Pure-data rules have
+      a nil `target`: `parse_json_into` with `[]Rule` validates input without
+      writing any destination struct.
+  - table:
+      headers:
+        - "Bound constructor / step"
+        - "Target and element steps"
+      rows:
+        - - "`field_scalar` via `v.field`"
+          - "Scalars use `Str_Step`, `Int_Step`, `Uint_Step`, `Float_Step` or `Bool_Step`."
+        - - "`v.field` on `[]T`, `[dynamic]T`, `[N]T`"
+          - "Array specs use `Str_Array_Step`, `Int_Array_Step`, `Uint_Array_Step`, `Float_Array_Step` or `Bool_Array_Step`; element checks go in `v.each_str(...)`, `v.each_int(...)`, `v.each_uint(...)`, `v.each_float(...)`, `v.each_bool(...)`."
+        - - "`v.object(name, children, steps...)`"
+          - "Object steps: `.Required`, `.Optional`, `.Nullable`, `.Strict`; children bind nested fields (which may include further objects and `array_of`)."
+        - - "`v.array_of(name, target, bind, steps...)`"
+          - "Struct array steps: `.Required`, `.Optional`, `.Nullable`, `.Non_Empty`, `.Unique`, plus length min/max/range/exact_len."
+        - - "Pure-data `v.str` / `v.i32_rule` / `v.array_str` / `v.object`"
+          - "`Rule` targets are nil; use with `validate_json_into`, `validate_json`, `validate_kv_into` and friends."
+  - code:
+      lang: odin
+      title: "Binding scalar, array, nested object and struct-array fields"
+      code: |
+        import v "onaz:valo"
+
+        Item :: struct {
+          name:  string,
+          qty:   i32,
+          price: f64,
+        }
+
+        Address :: struct {
+          street: string,
+          zip:    string,
+        }
+
+        Order :: struct {
+          id:      u64,
+          tags:    []string,
+          address: Address,
+          items:   []Item,
+        }
+
+        bind_item :: proc(item: ^Item, buf: []v.Field) -> []v.Field {
+          buf[0] = v.field("name", &item.name, .Required, .Trim, v.min(2))
+          buf[1] = v.field("qty", &item.qty, .Required, .Positive)
+          buf[2] = v.field("price", &item.price, .Required, .Finite, .Non_Negative)
+          return buf[:3]
+        }
+
+        example_fields :: proc(o: ^Order) {
+          addr_fields: [2]v.Field
+          addr_fields[0] = v.field("street", &o.address.street, .Required, .Trim)
+          addr_fields[1] = v.field("zip", &o.address.zip, .Required, .Digits, v.exact_len(5))
+          fields := [4]v.Field{
+            v.field("id", &o.id, .Required),
+            v.field("tags", &o.tags, .Required, .Unique, v.each_str(.Trim, .Lower, v.min(2))),
+            v.object("address", addr_fields[:], .Required),
+            v.array_of("items", &o.items, bind_item, .Required),
+          }
+          _ = fields
+        }
+  - h2: "Valibot-style enum-in-union pipes"
+  - p: >-
+      A field's `spec` is a closed union over typed step unions: `Str_Step`,
+      `Int_Step`, `Uint_Step`, `Float_Step`, `Bool_Step`, `Str_Array_Step` and
+      their siblings. Each step union mixes an action enum (for example
+      `Str_Action{a: Required, Optional, Nullable, Trim, Lower, Upper, Non_Empty,
+      Email, Url, Uuid, Ipv4, Ipv6, Date_Iso, Rfc3339, Slug, Semver, Hex, Digits,
+      Alpha, Alnum}`) with parameterized step structs such as `Min_I64`,
+      `Range_F64`, `One_Of`, `Default_Str`, `Check_Str`, message markers and
+      `Each_Str`. Because the enum is stored inside the union, Odin's implicit
+      enum selector lets you write `.Required`, `.Trim`, `.Lower`, `.Email`,
+      `.Finite` and `.Positive` directly in the variadic step list. The steps run
+      strictly left to right and stop at the first failure for that field.
+  - bullets:
+      - "String constants: `.Required`, `.Optional`, `.Nullable`, `.Trim`, `.Lower`, `.Upper`, `.Non_Empty`, `.Email`, `.Url`, `.Uuid`, `.Ipv4`, `.Ipv6`, `.Date_Iso`, `.Rfc3339`, `.Slug`, `.Semver`, `.Hex`, `.Digits`, `.Alpha`, `.Alnum`."
+      - "Numeric and bool constants: `.Positive`, `.Non_Negative`, `.Negative` for ints/floats; `.Finite` for floats; `.Must_Be_True` and `.Must_Be_False` for bools; `.Non_Empty` and `.Unique` for arrays; `.Strict` for objects."
+      - "Parameterized builders: `v.min`, `v.max`, `v.min_i`, `v.max_i`, `v.min_f`, `v.max_f`, `v.min_u64`, `v.max_u64`, `v.range`, `v.gt`, `v.lt`, `v.multiple_of`, `v.exact_len`, `v.prefix`, `v.suffix`, `v.contains`, `v.one_of`, `v.check` and `v.each_*`."
+      - "Transforms and defaults: `.Trim` slices whitespace without copying; `.Lower` and `.Upper` may write into scratch bytes; `v.default(...)` supplies a value when a JSON key or KV pair is absent."
+      - "Presence is opt-in: a field is required when its pipe contains `.Required` or a `Required_Msg` shortcut such as `v.required()`; otherwise a missing key is skipped and the target is untouched. `.Nullable` accepts JSON `null`; without it, `null` yields `.Null_Not_Allowed`."
+  - code:
+      lang: odin
+      title: "Pipes, transforms, defaults and element pipes"
+      code: |
+        Signup :: struct {
+          email: string,
+          age:   i32,
+          score: f64,
+          tags:  []string,
+          code:  [4]u8,
+        }
+
+        s: Signup
+        fields := [?]v.Field{
+          v.field("email", &s.email, .Required, .Trim, .Lower, .Email, v.max(254)),
+          v.field("age", &s.age, .Required, v.range(18, 120)), // inclusive
+          v.field("score", &s.score, v.default(0.5), .Finite, v.range(0.0, 1.0)),
+          v.field("tags", &s.tags, .Required, .Unique, v.each_str(.Trim, .Lower, v.min(2))),
+          v.field("code", &s.code, .Required, v.exact_len(4), v.each_uint(.Positive)),
+        }
+  - h2: "Custom error messages"
+  - p: >-
+      Error messages have four layers of precedence. A step builder that takes a
+      trailing message (`v.min(3, "...")`, `v.range(18, 120, "...")`,
+      `v.one_of(choices, "...")`, `v.check(fn, "...")`, `v.prefix(...)`,
+      `v.suffix(...)`, `v.contains(...)`) attaches that message to the step.
+      Shortcut builders `v.required("...")`, `v.email("...")`, `v.url("...")`
+      and `v.uuid("...")` emit the action together with a `Required_Msg`,
+      `Email_Msg`, `Url_Msg` or `Uuid_Msg` marker. `v.msg("...")` overrides the
+      message of the step immediately before it; `v.type_msg("...")` overrides
+      `.Wrong_Type` for the whole field. Finally `Options.format_msg` (with
+      `Options.user_data`) is called for any issue that still has no message,
+      and `v.default_message(code)` gives the built-in English text.
+  - p: >-
+      A `format_msg` callback must return a string that remains valid while the
+      `Report` is alive (a literal or a buffer owned through `user_data`), because
+      the Report borrows that message. Per-step messages similarly must outlive
+      the Report; prefer literals or caller-owned buffers.
+  - code:
+      lang: odin
+      title: "Per-step, per-pipe, per-type and global messages"
+      code: |
+        format_issue :: proc(issue: v.Issue, user_data: rawptr) -> string {
+          _ = user_data
+          switch issue.code {
+          case .Required: return "is missing"
+          case .Invalid_Email: return "looks like a bad email"
+          case: return v.default_message(issue.code)
+          }
+        }
+
+        Rules :: struct {
+          name:  string,
+          email: string,
+          age:   i32,
+        }
+
+        validate_rules :: proc(r: ^Rules) -> v.Report {
+          fields := [?]v.Field{
+            v.field("name", &r.name, .Required, v.min(3, "name is too short"), v.msg("name rejected")),
+            v.field("email", &r.email, v.required("email required"), .Email, v.email("invalid address"), v.type_msg("email must be text")),
+            v.field("age", &r.age, v.required(), v.range(18, 120, "must be 18..120")),
+          }
+          opts := v.Options{format_msg = format_issue}
+          return v.validate(fields[:], opts)
+        }
+  - h2: "Single-pass parsing: JSON, rules, KV and lookup"
+  - p: >-
+      Layer 1 streams directly over `onaz:encoding/njson.Cursor` (no DOM) or
+      key-value pairs, writing into bound fields as it goes. The zero-allocation
+      APIs take a caller-owned `issues_buf: []Issue` and optional `scratch: []u8`;
+      transformed strings, escaped JSON strings and formatted issue paths are
+      written into `scratch`, so size it for the payload and copy what you need
+      before reusing the buffer. When `issues_buf` overflows, `Report.overflowed`
+      is set and validation continues unless `.Fail_Fast` is active. The
+      allocator-backed variants (`parse_json`, `validate_json`, `parse_kv`,
+      `validate_kv`, `parse_lookup`) copy owned paths, issues and transformed
+      strings with the supplied allocator; free the Report with
+      `v.report_destroy`.
+  - table:
+      headers:
+        - "Entry point"
+        - "Input and allocation"
+      rows:
+        - - "`parse_json_into` / `parse_json_string_into`"
+          - "`src: []u8` or `string`, `fields: []Field`, `issues_buf`, `scratch`, `opts`; writes into bound targets with zero heap allocation."
+        - - "`parse_json` / `parse_json_string`"
+          - "Same but allocates a Report with owned issues, formatted paths and transformed/escaped strings."
+        - - "`validate_json_into` / `validate_json`"
+          - "Pure-data `rules: []Rule` against a JSON object; no destination struct."
+        - - "`validate_into` / `validate`"
+          - "Validates already-populated bound fields in memory (including transforms such as `.Trim` and `.Lower`)."
+        - - "`parse_kv_into` / `parse_kv`"
+          - "`pairs: []Pair{key, value}` from query strings, forms or headers; repeated keys feed slice/dynamic/fixed arrays in order."
+        - - "`validate_kv_into` / `validate_kv`"
+          - "Pure-data rules over key-value pairs."
+        - - "`parse_lookup_into` / `parse_lookup`"
+          - "Calls `Lookup_Proc :: proc(user_data: rawptr, key: string) -> (value: string, ok: bool)` for each field name (for example environment variables)."
+  - bullets:
+      - "KV scalar parsing accepts `true`/`1` and `false`/`0` for bools, decimal signed/unsigned integers with checked width narrowing, JSON-style decimal floats, and returns `.Out_Of_Range` for width overflow."
+      - "JSON number width is checked against the bound target (`i8`..`i64`, `u8`..`u64`, `f32`/`f64`); overflow becomes `.Out_Of_Range` and the target is left unchanged."
+      - "Unescaped JSON strings borrow the request slice in zero-alloc mode; escaped strings or `.Trim`/`.Lower`/`.Upper` outputs live in `scratch` (or allocator-owned storage in `parse_json`)."
+      - "Issue paths are dotted and indexed: `address.zip`, `items[1].price`, `tags[2]`."
+      - "`Report` also carries `owned_issues`, `owned_strings` and `allocator`; use `report_destroy(&r)` even when validation succeeds to release any allocated paths."
+  - code:
+      lang: odin
+      title: "Zero-allocation JSON and KV parsing"
+      code: |
+        User :: struct {
+          email: string,
+          age:   i32,
+          tags:  []string,
+        }
+
+        handle_user :: proc(src: []u8) -> bool {
+          u: User
+          fields := [3]v.Field{
+            v.field("email", &u.email, .Required, .Trim, .Lower, .Email),
+            v.field("age", &u.age, .Required, v.range(0, 120)),
+            v.field("tags", &u.tags, .Required, .Unique, v.each_str(.Trim, v.min(1))),
+          }
+          issues: [8]v.Issue
+          scratch: [512]u8
+          r := v.parse_json_into(src, fields[:], issues[:], scratch[:])
+          // r.issues and transformed strings borrow issues/scratch; handle
+          // them before this proc returns and copy anything you must keep.
+          return r.ok
+        }
+
+        handle_query :: proc(pairs: []v.Pair) -> bool {
+          page: i32
+          limit: i32
+          fields := [2]v.Field{
+            v.field("page", &page, v.default_i64(1), .Positive),
+            v.field("limit", &limit, v.default_i64(20), v.range(1, 100)),
+          }
+          issues: [4]v.Issue
+          scratch: [64]u8
+          r := v.parse_kv_into(pairs, fields[:], issues[:], scratch[:])
+          return r.ok
+        }
+  - h2: "Flags: .Fail_Fast, .Strict, .Coerce and .Rune_Len"
+  - p: >-
+      `Options.flags` is a `bit_set[Option_Flag]` with four flags. The default
+      (no flags) collects every issue across fields. `.Fail_Fast` stops the parse
+      or validation at the first issue; with malformed hot traffic it avoids
+      scanning the rest of the payload. `.Strict` makes object and key-value
+      parsing reject any key not present in the schema with code
+      `.Unknown_Field`; `.Strict` on a nested `v.object` enforces strictness for
+      that object even when the global flag is off. `.Coerce` lets JSON string
+      tokens be parsed as scalars: decimal integer strings for integer targets,
+      JSON-number strings for float targets, and exact `"true"`/`"false"` for
+      bool targets. `.Rune_Len` makes string length steps count UTF-8 codepoints
+      instead of bytes.
+  - code:
+      lang: odin
+      title: "Flag combinations"
+      code: |
+        opts := v.Options{flags = {.Fail_Fast, .Strict, .Coerce}}
+        r := v.parse_json_string_into(`{"age":"30"}`, fields[:], issues[:], scratch[:], opts)
+
+        // Validation options compose the same way:
+        r = v.validate(fields[:], v.Options{flags = {.Rune_Len}})
+  - h2: "Layer 0 primitives"
+  - p: >-
+      Layer 0 procs are `contextless`, allocation-free and usable directly in
+      custom step predicates or request code. Format checks validate non-empty
+      inputs (except `trim`, `rune_len` and the `narrow_*` family). String
+      transforms borrow the input when no change is needed; otherwise they write
+      into the supplied buffer and report `ok = false` if it is too small.
+  - table:
+      headers:
+        - "Category"
+        - "Exports"
+      rows:
+        - - "Format validators"
+          - "`is_hex`, `is_digits`, `is_alpha`, `is_alnum`, `is_uuid`, `is_date_iso`, `is_rfc3339`, `is_slug`, `is_semver`, `is_ipv4`, `is_ipv6`, `is_email`, `is_url`."
+        - - "Text helpers"
+          - "`trim(s) -> string`, `rune_len(s) -> int`, `to_lower_into(s, buf) -> (out, ok)`, `to_upper_into(s, buf) -> (out, ok)`."
+        - - "Checked narrowing"
+          - "`narrow_i8/i16/i32/int(v: i64) -> (T, bool)`, `narrow_u8/u16/u32/uint(v: u64) -> (T, bool)`, `narrow_f32(v: f64) -> (f32, bool)` (rejects non-finite and overflow)."
+        - - "Default messages"
+          - "`default_message(code) -> string` gives the built-in English message for a `Code`."
+  - code:
+      lang: odin
+      title: "Using Layer 0 directly"
+      code: |
+        is_slug_ok := v.is_slug("hello-world")
+        ready, ok := v.trim("  value \t")
+        buf: [16]u8
+        lower, lok := v.to_lower_into("MiXeD", buf[:])
+        count := v.rune_len("héllo")
+        tiny, fit := v.narrow_u8(u64(300)) // fit == false
+        _ = is_slug_ok; _ = ready; _ = ok; _ = lower; _ = lok; _ = count; _ = tiny; _ = fit
+  - h2: "Reports, issue codes and cross-field checks"
+  - p: >-
+      `Issue` carries `path`, `code: Code`, `message` and numeric limit fields
+      (`limit_i64`, `limit_hi_i64`, `limit_u64`, `limit_hi_u64`, `limit_f64`,
+      `limit_hi_f64`) populated by range and length steps. The `Code` enum covers
+      presence, type, range, length, choices, format validation, array rules,
+      unknown fields, syntax, scratch and allocation failures, plus `.Custom`.
+      `check_issue(&r, path, cond, code, message, opts)` appends a synthetic
+      issue to an allocator-backed Report for cross-field rules such as password
+      confirmation; it also honours `format_msg` when `message` is empty.
+  - code:
+      lang: odin
+      title: "Cross-field check and issue reporting"
+      code: |
+        Password_Form :: struct {
+          password: string,
+          confirm:  string,
+        }
+
+        check_form :: proc(f: ^Password_Form) -> v.Report {
+          fields := [2]v.Field{
+            v.field("password", &f.password, .Required, v.min(8)),
+            v.field("confirm", &f.confirm, .Required),
+          }
+          r := v.validate(fields[:])
+          if !r.ok { return r }
+          v.check_issue(&r, "confirm", f.password == f.confirm, .Custom, "passwords do not match")
+          return r
+        }
+  - h2: "OS-thread pool and batch scaling"
+  - p: >-
+      Layer 2 batch procs live in `onaz:valo` on native targets only. `v.Pool`
+      is a reusable OS-thread worker pool: `pool_init(&pool, Pool_Config{},
+      allocator) -> bool` starts `worker_count - 1` background threads and the
+      calling thread executes shard 0. Zero config fields use defaults:
+      `workers` is the processor core count clamped to 1..64, `min_items = 128`,
+      `min_bytes = 4096` and `min_shard_items = 32` (`DEFAULT_PARALLEL_MIN_ITEMS`,
+      `DEFAULT_PARALLEL_MIN_BYTES`, `DEFAULT_MIN_SHARD_ITEMS`). The pool is most
+      useful when inputs cross the calibrated thresholds: `validate_batch` stays
+      single-core below `min_items` (and `parse_ndjson_batch` /
+      `parse_json_array_batch` below both item and byte thresholds), bypassing
+      the dispatch mutex entirely. At 128 items and above, shards scale across
+      workers and issues are merged in ascending `item_index` order so results
+      are deterministic and match the single-core report.
+  - bullets:
+      - "Keep `Pool` at a fixed address from `pool_init` to `pool_destroy`: worker threads point into its fields. Do not copy or move it by value; nil-safe `pool_destroy` joins threads and frees state."
+      - "Concurrent batch calls on one Pool serialize through `dispatch_mutex`; below-threshold calls never take that lock."
+      - "`validate_batch(pool, items, bind, opts, allocator) -> Batch_Report` validates bound structs; pass a nil pool for single-core operation."
+      - "`parse_ndjson_batch(pool, src, out, bind, opts, allocator) -> (parsed_count, report)` splits on newlines, trims trailing CR, skips blank lines and parses into `out`; records beyond `len(out)` are counted in `total_items` and reported as one `.Out_Of_Range` issue at `item_index = len(out)`."
+      - "`parse_json_array_batch` parses one root JSON array into records with the same shard and overflow rules."
+      - "`validate_batch_mt(items, bind, workers := 0, opts, allocator)` is the pool-less convenience: it stays single-core below `DEFAULT_PARALLEL_MIN_ITEMS` or `workers == 1`, otherwise creates and destroys a temporary pool."
+      - "`Batch_Report{ok, total_items, failed_items, used_parallel, shards, issues}` holds `Batch_Issue{item_index, issue}` entries; free it with `batch_report_destroy`. In `.Fail_Fast` parallel mode each active shard can contribute at most one issue, so a batch may report up to `shards` issues."
+  - code:
+      lang: odin
+      title: "Reusable pool over NDJSON records"
+      code: |
+        import "core:strings"
+        import v "onaz:valo"
+
+        Row :: struct {
+          id:   i64,
+          name: string,
+          qty:  i32,
+        }
+
+        bind_row :: proc(item: ^Row, buf: []v.Field) -> []v.Field {
+          buf[0] = v.field("id", &item.id, .Required, .Positive)
+          buf[1] = v.field("name", &item.name, .Required, .Non_Empty)
+          buf[2] = v.field("qty", &item.qty, .Required, v.min(0))
+          return buf[:3]
+        }
+
+        run_batch :: proc(src: []u8) {
+          pool: v.Pool
+          if !v.pool_init(&pool, v.Pool_Config{workers = 4}) { return }
+          defer v.pool_destroy(&pool)
+
+          out: [2000]Row
+          parsed, report := v.parse_ndjson_batch(&pool, src, out[:], bind_row)
+          defer v.batch_report_destroy(&report)
+          _ = parsed
+        }
+  - h2: "Step-by-step validation walkthrough"
+  - steps:
+      - title: "1. Declare the struct and bind fields"
+        blocks:
+          - p: >-
+              Fields are ordinary Odin struct fields with compile-time targets.
+              Steps are stored inline (up to 12 per spec), so keep each pipe
+              focused and compose nested objects as child `[]Field` slices.
+          - code:
+              lang: odin
+              title: "Type and schema"
+              code: |
+                package main
+
+                import "core:fmt"
+                import "onaz:valo"
+
+                Signup :: struct {
+                  name:  string,
+                  email: string,
+                  age:   i32,
+                  tags:  []string,
+                }
+
+                signup_fields :: proc(u: ^Signup, tags_buf: []valo.Field) []valo.Field {
+                  tags_buf[0] = valo.field("name", &u.name, .Required, .Trim, valo.min(3), valo.max(64))
+                  tags_buf[1] = valo.field("email", &u.email, .Required, .Trim, .Lower, .Email)
+                  tags_buf[2] = valo.field("age", &u.age, .Required, valo.range(18, 120))
+                  tags_buf[3] = valo.field("tags", &u.tags, .Required, .Unique, valo.each_str(.Trim, valo.min(2)))
+                  return tags_buf[:4]
+                }
+      - title: "2. Parse JSON into the struct with fixed buffers"
+        blocks:
+          - p: >-
+              `parse_json_into` borrows the input slice and writes field values in
+              one pass. The `issues` array receives failures; `scratch` receives
+              escaped strings, transformed strings and built paths. Check
+              `report.ok`, then inspect `report.overflowed` and each issue.
+          - code:
+              lang: odin
+              title: "Zero-allocation parse"
+              code: |
+                parse_signup :: proc(src: []u8) -> (Signup, bool) {
+                  u: Signup
+                  fields_buf: [4]valo.Field
+                  fields := signup_fields(&u, fields_buf[:])
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+                  r := valo.parse_json_into(src, fields, issues[:], scratch[:])
+                  if !r.ok {
+                    for issue in r.issues {
+                      fmt.eprintfln("%s: %v: %s", issue.path, issue.code, issue.message)
+                    }
+                    return u, false
+                  }
+                  return u, true
+                }
+      - title: "3. Tune flags and messages"
+        blocks:
+          - p: >-
+              Use `.Fail_Fast` for hot traffic, `.Strict` when unknown keys are a
+              protocol error, and `.Coerce` when an upstream sends numeric or
+              boolean strings. Add a global formatter for consistent client-facing
+              wording.
+          - code:
+              lang: odin
+              title: "Options in one place"
+              code: |
+                fmt_msg :: proc(issue: valo.Issue, user_data: rawptr) -> string {
+                  _ = user_data
+                  switch issue.code {
+                  case .Required: return "is required"
+                  case .Invalid_Email: return "must be an email address"
+                  case: return valo.default_message(issue.code)
+                  }
+                }
+
+                opts := valo.Options{
+                  flags = {.Strict, .Coerce},
+                  format_msg = fmt_msg,
+                }
+                r := valo.parse_json_string_into(src, fields, issues[:], scratch[:], opts)
+      - title: "4. Validate form pairs and in-memory structs"
+        blocks:
+          - p: >-
+              Query and form data use `parse_kv_into` over `[]valo.Pair`;
+              already-populated structs use `validate_into`, which also applies
+              transforms. Both share the same zero-alloc buffers and issue
+              shapes, so one error serializer works for every input source.
+          - code:
+              lang: odin
+              title: "KV pairs and in-memory validation"
+              code: |
+                pairs := [2]valo.Pair{
+                  {key = "page", value = "2"},
+                  {key = "limit", value = "50"},
+                }
+                page, limit: i32
+                kv_fields := [2]valo.Field{
+                  valo.field("page", &page, valo.default_i64(1), .Positive),
+                  valo.field("limit", &limit, valo.default_i64(20), valo.range(1, 100)),
+                }
+                kv_issues: [4]valo.Issue
+                kv_scratch: [64]u8
+                kv_report := valo.parse_kv_into(pairs[:], kv_fields[:], kv_issues[:], kv_scratch[:])
+                _ = kv_report
+
+                var2: Signup
+                fields2 := signup_fields(&var2, fields_buf[:])
+                in_memory := valo.validate_into(fields2, issues[:], scratch[:])
+                _ = in_memory
+      - title: "5. Scale NDJSON or JSON-array batches with v.Pool"
+        blocks:
+          - p: >-
+              For large batches, keep one Pool alive for the process and call
+              batch procs repeatedly. The pool picks single-core below thresholds
+              and parallel shards above them, reports the choice in
+              `used_parallel` and `shards`, and produces the same issue ordering
+              as single-core validation.
+          - code:
+              lang: odin
+              title: "Batch driver"
+              code: |
+                pool: valo.Pool
+                if !valo.pool_init(&pool, valo.Pool_Config{workers = 4}) {
+                  return
+                }
+                defer valo.pool_destroy(&pool)
+
+                rows: [1024]Row
+                parsed, report := valo.parse_ndjson_batch(&pool, src, rows[:], bind_row)
+                defer valo.batch_report_destroy(&report)
+                fmt.printfln("parsed=%d parallel=%t shards=%d failed=%d",
+                  parsed, report.used_parallel, report.shards, report.failed_items)
+  - accordions:
+      - title: "Complete runnable examples (click to expand)"
+        blocks:
+          - code:
+              lang: odin
+              title: "main.odin"
+              code: |
+                package main
+
+                import "core:fmt"
+                import "onaz:valo"
+
+                Signup :: struct {
+                  name:  string,
+                  email: string,
+                  age:   i32,
+                  tags:  []string,
+                }
+
+                signup_fields :: proc(u: ^Signup, buf: []valo.Field) []valo.Field {
+                  buf[0] = valo.field("name", &u.name, .Required, .Trim, valo.min(3), valo.max(64))
+                  buf[1] = valo.field("email", &u.email, .Required, .Trim, .Lower, .Email)
+                  buf[2] = valo.field("age", &u.age, .Required, valo.range(18, 120))
+                  buf[3] = valo.field("tags", &u.tags, .Required, .Unique, valo.each_str(.Trim, valo.min(2)))
+                  return buf[:4]
+                }
+
+                fmt_msg :: proc(issue: valo.Issue, user_data: rawptr) -> string {
+                  _ = user_data
+                  switch issue.code {
+                  case .Required: return "is required"
+                  case .Invalid_Email: return "must be an email address"
+                  case: return valo.default_message(issue.code)
+                  }
+                }
+
+                main :: proc() {
+                  user: Signup
+                  fields_buf: [4]valo.Field
+                  fields := signup_fields(&user, fields_buf[:])
+                  issues: [8]valo.Issue
+                  scratch: [512]u8
+
+                  src := transmute([]u8)string(`{"name":"  Ada  ","email":"ADA@Example.com","age":30,"tags":[" Odin ","love"]}`)
+                  r := valo.parse_json_into(src, fields, issues[:], scratch[:], valo.Options{
+                    flags = {.Strict},
+                    format_msg = fmt_msg,
+                  })
+                  if !r.ok {
+                    for issue in r.issues {
+                      fmt.eprintfln("%s: %s", issue.path, issue.message)
+                    }
+                    return
+                  }
+                  fmt.printfln("ok: %s <%s> %d", user.name, user.email, user.age)
+                }
+      - title: "Why zero-alloc variants borrow scratch"
+        blocks:
+          - p: >-
+              In `parse_json_into` and `parse_kv_into`, unescaped strings without
+              transforms point directly into the input bytes. Escaped JSON strings
+              and transformed strings (`.Trim`, `.Lower`, `.Upper`) are decoded or
+              copied into the caller's `scratch` buffer; issue paths are also
+              formatted into `scratch`. If an allocation from scratch fails, the
+              issue reports `.Scratch_Too_Small` and `Report.overflowed` may be set.
+              Pass an adequately sized scratch slice and copy stored strings into
+              fixed application storage before returning from the request.
+      - title: "Performance notes"
+        blocks:
+          - bullets:
+              - "Layer 0 checks are contextless and branch-light; use them directly when a predicate or version check only needs a boolean."
+              - "Layer 1 `parse_json_into` and `validate_json_into` run on the caller thread with zero heap allocations; `.Fail_Fast` avoids scanning trailing input after a scalar failure where safe."
+              - "For per-request work on `onaz:ono`, allocate `issues` and `scratch` as stack arrays in the handler; `ono.Ctx.arena` handles any transformed strings you choose to retain."
+              - "Use `v.Pool` for batches crossing 128 items or 4 KiB; below those thresholds single-core is faster and avoids dispatching."

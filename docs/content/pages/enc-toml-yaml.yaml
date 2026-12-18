@@ -1,0 +1,389 @@
+key: enc-toml-yaml
+slug: encoding/toml-yaml
+title: "TOML & YAML"
+brief: "TOML 1.1 and YAML 1.2 Core Schema parsers, flat DOMs, emitters, format-preserving editors and Go-style marshal/unmarshal."
+see:
+  - encoding
+  - enc-binary
+  - contract
+  - benchmarks
+blocks:
+  - h2: "onaz:encoding/toml"
+  - p: >-
+      `onaz:encoding/toml` is a pure-Odin TOML 1.1 parser and arena-backed
+      document model with canonical TOML and JSON emitters, a procedural
+      `Builder`, a format-preserving scalar editor, and reflection-based
+      `marshal`/`unmarshal`. There is no C FFI, no `context.temp_allocator` in
+      the library, and the parsed document's nodes, tables and decoded strings
+      live in one bump `Arena` so `document_destroy` frees them in a single pass
+      while simple string/key views borrow the caller's source.
+  - h3: "Parsing and DOM navigation"
+  - p: >-
+      `parse(src: string, opts := Options{}, allocator := context.allocator) ->
+      (Document, Status)` parses TOML text into a `Document{arena, root, err,
+      max_depth, src}`. `Status` distinguishes `Ok`, `Err_Alloc`, `Err_Syntax`,
+      `Err_Semantic`, `Err_Encoding`, `Err_Depth`, `Err_Arg` and `Err_State`;
+      on failure `document_error(&doc)` returns `Error{status, line, column,
+      message, start_offset, end_offset}` with 1-based positions. `Options`
+      carries `max_depth`. `document_root(&doc)` returns the root table node only
+      when parsing succeeded, and `document_destroy(&doc)` releases the arena.
+  - p: >-
+      The syntax surface follows TOML 1.1: bare/quoted/dotted keys, standard and
+      multiline basic/literal strings with TOML 1.1 escapes (`\e`, `\x`,
+      `\u`, `\U`), line-ending backslash trimming, hex/octal/binary and
+      underscore-separated integers, `inf`/`nan` floats, multiline inline tables
+      with comments, arrays of tables and optional-seconds local/offset
+      datetimes such as `07:32` and `1979-05-27 07:32-05:00`. The Document borrows
+      the input `src`: keys and single-line unescaped strings are zero-copy views
+      into it, while escaped or multiline strings decode into arena storage; keep
+      the source alive until `document_destroy`.
+  - p: >-
+      `Node` records its `Kind` (`String`, `Integer`, `Float`, `Boolean`,
+      `Datetime_Offset`, `Datetime_Local`, `Date_Local`, `Time_Local`, `Array`,
+      `Table`) and value payload. Tables keep insertion-ordered `entries` plus an
+      open-addressed hash index for `table_get`; dotted lookup is `seek(table,
+      "server.tls.cert")`. Typed accessors are `table_get`, `table_at`,
+      `table_len`, `array_at`, `array_len`, `as_string`, `as_int`, `as_float`,
+      `as_bool` and `as_datetime` (which returns `Datetime`, its `Kind`, and
+      `ok`).
+  - bullets:
+      - "`table_get(node, key) -> ^Node`, `seek(table, dotted_path) -> ^Node`, `table_at(node, index) -> (key, val, ok)` for insertion-order traversal."
+      - "`array_at(node, index) -> ^Node`, `array_len(node) -> int`; arrays of tables are ordinary `.Array` nodes whose items are `.Table` nodes."
+      - "`Datetime{year, month, day, hour, minute, second, nanosecond, offset_seconds}` preserves local vs offset types through `Kind`."
+      - "`document_error` and `status_string(status)` provide human-readable diagnostics; encoding errors report line/column."
+  - code:
+      lang: odin
+      title: "Parsing and navigating a TOML document"
+      code: |
+        import toml "onaz:encoding/toml"
+
+        load_config :: proc(src: string) {
+          doc, st := toml.parse(src)
+          defer toml.document_destroy(&doc)
+          if st != .Ok {
+            err := toml.document_error(&doc)
+            // err.line, err.column, err.message
+            return
+          }
+
+          root := toml.document_root(&doc)
+          if n := toml.seek(root, "server.tls"); n != nil {
+            if cert, ok := toml.as_string(toml.table_get(n, "cert")); ok {
+              _ = cert
+            }
+          }
+          items := toml.table_get(root, "items")
+          if items != nil && toml.array_len(items) > 0 {
+            first := toml.table_get(toml.array_at(items, 0), "name")
+            if name, ok := toml.as_string(first); ok { _ = name }
+          }
+        }
+  - h3: "Emitters, Builder and scalar editor"
+  - p: >-
+      `emit(doc, allocator) -> (string, Status)` writes canonical TOML with
+      sections ordered after scalar keys. `emit_json(doc, allocator)` emits the
+      toml-test tagged JSON dialect (typed and exact for datetime/non-finite
+      values), while `emit_json_natural(doc, allocator)` writes host-shaped JSON
+      with non-finite floats as `null` and datetimes as RFC 3339 strings. All
+      three return owned strings allocated with the supplied allocator.
+  - p: >-
+      `Builder` constructs a `Document` procedurally on an arena with a bounded
+      stack (`BUILDER_MAX_DEPTH` equals `DEFAULT_MAX_DEPTH`). `builder_init(&b,
+      allocator)` starts the root table; `builder_put_string/int/float/bool/
+      datetime` attaches scalar keys; `builder_open_table(key)` and
+      `builder_open_array(key)` push containers; `builder_open_inline_array(key)`
+      forces an inline array; `builder_close(&b)` pops; `builder_finish(&b)
+      -> (Document, Status)` transfers ownership and leaves the builder empty.
+      Tables opened inside an ordinary array automatically promote that array to
+      an array of tables (`[[section]]`), while `builder_open_inline_array`
+      keeps inline syntax. `builder_destroy(&b)` frees any unfinished document.
+  - p: >-
+      `edit_scalar(src, keypath, replacement, allocator := context.allocator) ->
+      (string, Status)` replaces one scalar value while preserving surrounding
+      comments, key ordering, quoting elsewhere, inline arrays and CRLF endings.
+      `keypath` is dotted (for example `net.port` and `net.hosts`); the
+      replacement is probed for valid TOML and the edited document is re-parsed
+      before returning. The returned string is owned by the caller and must be
+      freed with `delete(out, allocator)`. Invalid paths return `.Err_State`,
+      invalid replacements or syntax return `.Err_Syntax` or `.Err_Arg`.
+  - code:
+      lang: odin
+      title: "Builder and format-preserving edit"
+      code: |
+        import toml "onaz:encoding/toml"
+
+        build_doc :: proc() {
+          b: toml.Builder
+          if toml.builder_init(&b) != .Ok { return }
+          defer toml.builder_destroy(&b)
+
+          _ = toml.builder_put_string(&b, "title", "Onaz")
+          _ = toml.builder_open_array(&b, "servers")
+          _ = toml.builder_open_table(&b, "")
+          _ = toml.builder_put_int(&b, "port", 8080)
+          _ = toml.builder_put_bool(&b, "tls", true)
+          _ = toml.builder_close(&b) // table
+          _ = toml.builder_close(&b) // array
+
+          doc, st := toml.builder_finish(&b)
+          if st != .Ok { return }
+          defer toml.document_destroy(&doc)
+          text, ok := toml.emit(&doc)
+          if ok == .Ok { defer delete(text) }
+        }
+
+        edit_port :: proc(src: string) {
+          edited, st := toml.edit_scalar(src, "net.port", "443")
+          if st == .Ok {
+            defer delete(edited)
+            // only target value bytes changed; comments and CRLF retained
+          }
+        }
+  - h3: "Struct marshal and unmarshal"
+  - p: >-
+      `marshal(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) ->
+      ([]byte, Marshal_Error)` and `marshal_string` serialize structs, embedded
+      `using` structs, maps, slices, fixed arrays, bit sets, enums, `Maybe(T)`,
+      pointers and `Datetime` into TOML. Field tags use `toml:"name"`,
+      `toml:"name,omitempty"` and `toml:"-"`. `Marshal_Options` enables enum
+      names by default (`use_enum_names = true`), optional deterministic map
+      sorting (`sort_maps_by_key`), global zero omission (`omit_empty_all`) and
+      custom per-type hooks (`custom_marshalers`). Slices of tables marshal as
+      `[[section]]` arrays of tables; maps become tables (string keys) or
+      inline tables when required.
+  - p: >-
+      `unmarshal(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator :=
+      context.allocator) -> Unmarshal_Error`, `unmarshal_string` and the native
+      `unmarshal_file` decode into typed Odin values with exact paths.
+      `Unmarshal_Options{disallow_unknown_fields, max_depth,
+      custom_unmarshalers}`; passing an arena allocator makes every decoded
+      string, slice and map free in one call. Errors are `codec.Unmarshal_Error`
+      values with `kind`, `line`, `column`, `message` and an inline path from
+      `unmarshal_error_path(&err)` (for example `mirrors[1].weight`). Custom hooks
+      use `Custom_Marshaler :: proc(b: ^strings.Builder, v: any, opts:
+      ^Marshal_Options) -> Marshal_Error` and `Custom_Unmarshaler :: proc(node:
+      ^Node, dst: any, alloc: runtime.Allocator) -> Unmarshal_Error`.
+  - bullets:
+      - "`marshal` returns `([]byte, Marshal_Error)`; `marshal_string` returns `(string, Marshal_Error)`. Errors include `Unsupported_Type`, `Root_Must_Be_Table`, `Invalid_Key`, `Out_Of_Memory`."
+      - "`unmarshal` accepts `[]byte`; `unmarshal_string` accepts `string`; both delegate to the same path with the chosen allocator."
+      - "`Maybe(T)` and pointer fields distinguish absent values from zero values; integer width narrowing reports `Integer_Overflow` instead of truncating."
+      - "Decoded owned strings/slices/maps belong to the caller (or the arena); release them with `delete(..., allocator)` or destroy the arena."
+  - code:
+      lang: odin
+      title: "TOML struct round-trip"
+      code: |
+        import toml "onaz:encoding/toml"
+
+        Mirror :: struct {
+          url:    string `toml:"url"`,
+          weight: u16    `toml:"weight"`,
+          tls:    Maybe(bool) `toml:"tls"`,
+        }
+
+        Config :: struct {
+          name:    string   `toml:"name"`,
+          omitted: string   `toml:"omitted,omitempty"`,
+          secret:  string   `toml:"-"`,
+          mirrors: []Mirror `toml:"mirrors"`,
+        }
+
+        round_trip :: proc() {
+          cfg := Config{
+            name = "app",
+            mirrors = []Mirror{{url = "https://a.example", weight = 10, tls = true}},
+          }
+          raw, merr := toml.marshal(cfg)
+          if merr != .None { return }
+          defer delete(raw)
+
+          decoded: Config
+          uerr := toml.unmarshal(raw, &decoded)
+          if uerr.kind != .None {
+            _ = toml.unmarshal_error_path(&uerr)
+            return
+          }
+          // free decoded.name, decoded.mirrors[i].url, decoded.mirrors ...
+        }
+  - h2: "onaz:encoding/yaml"
+  - p: >-
+      `onaz:encoding/yaml` is a pure-Odin YAML 1.2 parser with a rapidyaml-style
+      flat tree, a Core Schema scalar resolver, canonical and style-preserving
+      emitters, a test-suite event formatter, JSON conversion, format-preserving
+      scalar editing and Go-style marshal/unmarshal. One flat `[dynamic]Node`
+      array stores the whole stream linked by `Node_Id`; clean scalar views point
+      directly into the source or into tree-owned filtered storage, with a SIMD
+      path for plain scalars.
+  - h3: "Parsing, Core Schema and tree navigation"
+  - p: >-
+      `parse(src: string, opts := OPTS_DEFAULT, allocator := context.allocator)
+      -> (Tree, Error)` parses an entire YAML stream. `OPTS_DEFAULT` sets
+      `allow_dup_keys = false`, `max_depth = 1000`, `max_alias_nodes =
+      1_000_000` and `max_size = 0` (unlimited). `Error{code, line, col, offset,
+      msg}` reports syntax and semantic failures; `Error_Code` includes `Syntax`,
+      `Eof`, `Indent`, `Escape`, `Anchor`, `Alias`, `Tag`, `Dup_Key`, `Io`,
+      `Limit` and `No_Mem`. `Tree` borrows the source: keep the source alive
+      until `tree_destroy(&tree)`.
+  - bullets:
+      - "Structure: `doc_count(&tree)`, `doc_root(&tree, i)`, `node_kind`, `node_ok`, `first_child`, `next_sibling`, `child_count`, `key_text`, `val_text`, `tag_text`, `anchor_text`, `alias_target`, `node_pos`, `find_key`."
+      - "Scalar resolution: `scalar_kind(t, id)` returns `Null`, `Bool`, `Int`, `Float` or `String`; typed readers are `as_bool`, `as_int`, `as_uint`, `as_float` and `is_null`, each reporting `ok` instead of panicking."
+      - "YAML 1.2 Core Schema: booleans are only true/True/TRUE and false/False/FALSE; nulls are empty, ~, null, Null, NULL; yes/no/on/off remain strings; integers are decimal, 0x hex or 0o octal; floats cover 1., .5, exponents, .inf and .nan. Case-mismatched forms such as .iNf stay strings."
+      - "Explicit tags win (`!!str 123` is a string, `!!int abc` fails with `.Tag`); `%TAG` handles and verbatim `!<tag:yaml.org,2002:...>` tags resolve. Anchors and aliases resolve with an alias expansion budget."
+      - "Duplicate keys fail with `.Dup_Key` comparing resolved Core Schema keys unless `allow_dup_keys` is set; tabs used as indentation, invalid escapes/surrogates, NUL/C0 controls, non-1 `%YAML` major versions and nesting/size limits are rejected."
+  - code:
+      lang: odin
+      title: "Parsing and querying YAML"
+      code: |
+        import yaml "onaz:encoding/yaml"
+
+        read_server :: proc(src: string) {
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT)
+          if err.code != .None {
+            // err.line, err.col, err.offset, err.msg
+            return
+          }
+          defer yaml.tree_destroy(&tree)
+
+          root := yaml.doc_root(&tree, 0)
+          server := yaml.find_key(&tree, root, "server")
+          port := yaml.find_key(&tree, server, "port")
+          if n, ok := yaml.as_uint(&tree, port); ok {
+            _ = n
+          }
+          if yaml.scalar_kind(&tree, port) == .Int {
+            // resolved under the Core Schema
+          }
+        }
+  - h3: "Emit, event streams, JSON and scalar editing"
+  - p: >-
+      `emit(t, opts := EMIT_DEFAULT, allocator)` returns `(string, bool)`.
+      `Emit_Opts{indent: u8 = 2, style: Emit_Style}` selects `indent` and
+      `style`; `.Canonical` emits suite-reference canonical YAML while
+      `.Preserve` follows the original scalar style and collection layout where
+      valid. `events(t, allocator)` emits the exact yaml-test-suite event stream
+      format (`+STR`, `+DOC`, `+MAP`, `=VAL ...`, `-MAP`, ...), and `to_json(t,
+      allocator)` converts a single document root to JSON, or multiple documents
+      to a JSON array; `to_json_doc` selects one document.
+  - p: >-
+      `edit_scalar(src, keypath, replacement, allocator := context.allocator) ->
+      (string, Error)` replaces one scalar value at a dotted/indexed keypath
+      (for example `server.port`, `servers.1.port`, or a quoted key path)
+      preserving surrounding comments, indentation, quotes elsewhere, anchors,
+      tags, flow layout, CRLF endings and all other bytes. The replacement is
+      validated by reparsing and structural comparison; structure-breaking
+      edits (turning a scalar into a block collection, or introducing a mapping
+      key through a newline) fail with `.Syntax`. The returned string is owned by
+      the caller.
+  - code:
+      lang: odin
+      title: "Emit, convert to JSON and edit one scalar"
+      code: |
+        import "core:strings"
+        import yaml "onaz:encoding/yaml"
+
+        transform :: proc(src: string, allocator := context.allocator) {
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
+          if err.code != .None { return }
+          defer yaml.tree_destroy(&tree)
+
+          canonical, cok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
+          if cok { defer delete(canonical, allocator) }
+
+          preserved, pok := yaml.emit(&tree, yaml.Emit_Opts{
+            indent = 2,
+            style = .Preserve,
+          }, allocator)
+          if pok { defer delete(preserved, allocator) }
+
+          js, jok := yaml.to_json(&tree, allocator)
+          if jok { defer delete(js, allocator) }
+
+          ev, eok := yaml.events(&tree, allocator)
+          if eok { defer delete(ev, allocator) }
+
+          edited, eerr := yaml.edit_scalar(src, "server.port", "443", allocator)
+          if eerr.code == .None { defer delete(edited, allocator) }
+        }
+  - h3: "Struct marshal and unmarshal"
+  - p: >-
+      `marshal(v: any, opts := MARSHAL_DEFAULT, allocator :=
+      context.allocator) -> ([]byte, Marshal_Error)` and `marshal_string` use
+      Go-style `yaml:"name"`, `yaml:"name,omitempty"` and `yaml:"-"` tags.
+      `Marshal_Options{use_enum_names = true, sort_maps_by_key, omit_empty_all,
+      indent = 2, custom_marshalers}` controls naming, ordering, omission and
+      indentation (clamped to 1..9). Strings that would read back as another Core
+      Schema type are quoted, and multi-line strings use literal blocks where
+      safe. `unmarshal(data: []byte, ptr, opts := UNMARSHAL_DEFAULT, allocator)`
+      and `unmarshal_string` decode the first document root into the target;
+      `unmarshal_file` is native-only (`#+build !js`). `Unmarshal_Options`
+      provides `disallow_unknown_fields`, `max_depth`, `max_alias_nodes` and
+      `custom_unmarshalers`; custom callbacks are `Custom_Marshaler :: proc(b:
+      ^strings.Builder, v: any, opts: ^Marshal_Options) -> Marshal_Error` and
+      `Custom_Unmarshaler :: proc(tree: ^Tree, node: Node_Id, dst: any, alloc:
+      runtime.Allocator) -> Unmarshal_Error`.
+  - bullets:
+      - "`Marshal_Error` is `None`, `Unsupported_Type`, `Invalid_Key` or `Out_Of_Memory`; `Unmarshal_Error` is `codec.Unmarshal_Error` with `kind`, line/col, message and path via `unmarshal_error_path`."
+      - "Decoded strings, slices and maps are allocated with the supplied allocator; pass an arena to free them together, or free owned fields individually."
+      - "Optional fields use `omitempty` or `omit_empty_all`; `Maybe(T)` and pointers distinguish absent/null from zero values on decode."
+      - "In-memory YAML APIs are WASM-safe; file helpers are native-only."
+  - code:
+      lang: odin
+      title: "YAML struct round-trip with tags"
+      code: |
+        import yaml "onaz:encoding/yaml"
+
+        Server :: struct {
+          port:   u16  `yaml:"port"`,
+          debug:  bool `yaml:"debug,omitempty"`,
+          secret: string `yaml:"-"`,
+          note:   string `yaml:"note"`,
+        }
+
+        transport :: proc(src: []byte) {
+          decoded: Server
+          if uerr := yaml.unmarshal(src, &decoded); uerr.kind != .None {
+            _ = yaml.unmarshal_error_path(&uerr)
+            return
+          }
+          defer {
+            delete(decoded.note)
+            delete(decoded.secret)
+          }
+
+          opts := yaml.MARSHAL_DEFAULT
+          opts.sort_maps_by_key = true
+          out, merr := yaml.marshal_string(decoded, opts)
+          if merr == .None { defer delete(out) }
+        }
+  - h2: "Lifetime and allocator rules"
+  - do_dont:
+      - title: "Always destroy parsed trees and documents"
+        lang: odin
+        do: |
+          doc, st := toml.parse(src)
+          if st != .Ok { return }
+          defer toml.document_destroy(&doc)
+          tree, err := yaml.parse(src)
+          if err.code != .None { return }
+          defer yaml.tree_destroy(&tree)
+        dont: |
+          doc, _ := toml.parse(src) // arena leaks nodes, strings and tables
+          tree, _ := yaml.parse(src) // flat nodes and filter chunks leak
+        note: "Both DOMs own arena/filter storage; source strings remain borrowed and must outlive the tree/document."
+      - title: "Free edited and emitted strings with the matching allocator"
+        lang: odin
+        do: |
+          edited, err := toml.edit_scalar(src, "net.port", "443", arena)
+          if err == .Ok { defer delete(edited, arena) }
+        dont: |
+          edited, _ := toml.edit_scalar(src, "net.port", "443", arena)
+          // forgetting delete leaks the owned output; freeing with the wrong
+          // allocator corrupts tracking allocators and arenas
+        note: "Every allocating emit/edit/marshal result is owned by the caller and must be paired with delete(..., allocator)."
+  - callout:
+      kind: info
+      title: "Shared union error and path stack"
+      body: >-
+        Both packages import `onaz:encoding/codec` for reflection field caches,
+        tag parsing, nullable unwrapping and the inline `Unmarshal_Error` with
+        `Path_Stack`. `unmarshal_error_path(&err)` formats nested paths such as
+        `mirrors[1].weight` without heap allocation.

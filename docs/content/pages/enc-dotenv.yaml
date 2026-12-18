@@ -1,0 +1,262 @@
+key: enc-dotenv
+slug: encoding/dotenv
+title: "Dotenv"
+brief: "Sans-I/O .env parsing, quoting and escapes, variable expansion, canonical emitter, and native file/environment loading."
+see:
+  - encoding
+  - enc-toml-yaml
+  - contract
+blocks:
+  - h2: "Sans-I/O core and ownership"
+  - p: >-
+      `onaz:encoding/dotenv` splits the classic `.env` workflow into a pure
+      in-memory core and a thin native OS layer. The core parses text into a
+      `Document` with insertion-ordered `Entry{key, value, line}` records and a
+      `map[string]int` lookup index; it owns every parsed key and expanded value
+      with the supplied allocator and frees them in `document_destroy(&doc)`.
+      Lookup helpers (`get`, `get_or`, `entries`) return borrowed views into that
+      document, so keep the document alive while reading.
+  - p: >-
+      `parse_string(src: string, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc
+      = nil, fallback_data: rawptr = nil, allocator := context.allocator) ->
+      (Document, Parse_Error)` and `parse_bytes` parse a complete source into a
+      fresh document. `parse_into(doc: ^Document, src, opts, fallback,
+      fallback_data) -> Parse_Error` layers another source onto an existing
+      document; later assignments replace earlier values while preserving
+      insertion order. Even on a parse error the returned `Parse_Error` carries
+      1-based `line` and `column`, an optional `key`, and a diagnostic `message`;
+      `error.kind` is an `Error_Kind` value.
+  - bullets:
+      - "`DEFAULT_OPTIONS`: `expand = true`, `allow_export = true`, `reject_duplicates = false`, `max_bytes = 1 MiB`, `max_entries = 4096`, `max_expand_depth = 32`."
+      - "`Error_Kind`: `None`, `Io_Error`, `Alloc_Error`, `Too_Large`, `Too_Many_Entries`, `Duplicate_Key`, `Invalid_Key`, `Missing_Equals`, `Invalid_Value`, `Unterminated_Quote`, `Invalid_Escape`, `Invalid_Unicode_Escape`, `Invalid_Expansion`, `Unterminated_Expansion`, `Missing_Variable`, `Expansion_Depth`, `Expansion_Cycle`, `Export_Not_Allowed`."
+      - "`Lookup_Proc :: proc(user_data: rawptr, key: string) -> (value: string, ok: bool)` resolves variables not defined in the document."
+      - "Limits are enforced before unwinding: oversized input returns `.Too_Large`, exceeding `max_entries` returns `.Too_Many_Entries`, and duplicate keys fail only when `reject_duplicates` is set."
+      - "On a Parse_Error the failing key is cloned into the document (`err.key` points at document-owned storage); destroy the document to release it."
+  - h2: ".env grammar and quoting"
+  - p: >-
+      Each assignment is `KEY=VALUE` optionally prefixed by `export` followed by
+      horizontal whitespace. Keys start with an ASCII letter or underscore and
+      continue with letters, digits or underscore; a UTF-8 BOM at the start of
+      the file is skipped. Blank lines and `#` comment lines are ignored, and an
+      optional `export` can be disabled (`allow_export = false` yields
+      `.Export_Not_Allowed`). The parser accepts CRLF, LF and CR line endings and
+      normalizes line breaks inside multiline quoted values to LF.
+  - bullets:
+      - "Unquoted values trim surrounding horizontal whitespace; an inline `#` starts a comment only when preceded by whitespace (`HAS_HASH=https://x#y` keeps `#y`)."
+      - "Single-quoted (`'...'`) and backtick (`` `...` ``) values are raw: no escape decoding and no variable expansion, but multi-line content is allowed and CRLF is normalized to LF."
+      - "Double-quoted values (`\"...\"`) decode escapes `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\$`, `\\b`, `\\f`, `\\v`, `\\uXXXX` including valid surrogate pairs, and perform variable expansion when enabled."
+      - "After a closing quote only horizontal whitespace and an optional comment may follow; extra text returns `.Invalid_Value`. EOF inside a quote returns `.Unterminated_Quote`."
+      - "Empty values are valid (`EMPTY=` and `EMPTY= # comment` both yield an empty string); an empty or malformed key returns `.Invalid_Key`; a key without `=` returns `.Missing_Equals`."
+      - "Duplicates are allowed by default and the last definition wins for lookups; earlier entries that already expanded a variable keep their earlier expansion. With `reject_duplicates = true`, any repeated key returns `.Duplicate_Key`."
+  - code:
+      lang: odin
+      title: "Parsing styles and reading typed values"
+      code: |
+        import "core:fmt"
+        import dotenv "onaz:encoding/dotenv"
+
+        src := `
+        # service configuration
+        export APP_HOST = api.example.com
+        APP_PORT=8080
+        SINGLE=' raw $HOME \n '
+        DOUBLE="line1\nline2\t\$LITERAL"
+        EMPTY=
+        URL=https://x#fragment
+        `
+
+        parse_cfg :: proc(src: string) {
+          doc, err := dotenv.parse_string(src)
+          defer dotenv.document_destroy(&doc)
+          if err.kind != .None {
+            fmt.eprintfln("dotenv %d:%d %s", err.line, err.column, err.message)
+            return
+          }
+          host, _ := dotenv.get(&doc, "APP_HOST")
+          port, perr := dotenv.get_int(&doc, "APP_PORT")
+          enabled, berr := dotenv.get_bool(&doc, "ENABLED")
+          _ = host; _ = port; _ = perr; _ = enabled; _ = berr
+        }
+  - h2: "Variable expansion and fallbacks"
+  - p: >-
+      Expansion is enabled by default for unquoted and double-quoted values.
+      `$NAME` and `${NAME}` insert a previously defined value; `$` followed by
+      anything other than `{` or a valid key start is literal (`$1`, `$(cmd)`).
+      Braced forms support POSIX-style operators: `${NAME:-default}` uses the
+      word when the variable is unset or empty; `${NAME-default}` only when
+      unset; `${NAME:+alt}` emits the word when set and non-empty;
+      `${NAME+alt}` emits it when set; `${NAME:?msg}` and `${NAME?msg}` return
+      `.Missing_Variable` with the failing key when the requirement is not met.
+      Default and alternative words can themselves contain nested expansions up
+      to `max_expand_depth`.
+  - p: >-
+      Resolution order for a referenced variable is: the current staged or
+      committed document value, then the optional fallback lookup, then the last
+      raw occurrence in the source (expanded recursively with memoization), and
+      otherwise missing. Self-references resolve before the same key is
+      committed when a fallback or previous value exists; pure cycles return
+      `.Expansion_Cycle`, and exceeding the depth limit returns
+      `.Expansion_Depth`. With `expand = false` unquoted and double-quoted `$`
+      sequences stay literal, while double-quote escapes are still decoded.
+  - code:
+      lang: odin
+      title: "Expansion forms and custom fallback lookup"
+      code: |
+        import dotenv "onaz:encoding/dotenv"
+
+        Fallback_Entry :: struct {
+          key:   string,
+          value: string,
+        }
+
+        env_lookup :: proc(user_data: rawptr, key: string) -> (string, bool) {
+          entries := cast(^[]Fallback_Entry)user_data
+          for e in entries^ {
+            if e.key == key { return e.value, true }
+          }
+          return "", false
+        }
+
+        expand_demo :: proc() {
+          fallback := []Fallback_Entry{{key = "HOME", value = "/home/ada"}}
+          src := "PATH=$HOME/bin\nMODE=${MODE:-dev}\nEMPTY_COLON=${NONE:-fallback}\nREQ=${HOME:?must exist}\n"
+          doc, err := dotenv.parse_string(src, dotenv.DEFAULT_OPTIONS, env_lookup, rawptr(&fallback))
+          defer dotenv.document_destroy(&doc)
+          if err.kind == .None {
+            path, _ := dotenv.get(&doc, "PATH") // /home/ada/bin
+            mode, _ := dotenv.get(&doc, "MODE") // dev
+            _ = path; _ = mode
+          }
+
+          no_expand := dotenv.DEFAULT_OPTIONS
+          no_expand.expand = false
+          literal, lerr := dotenv.parse_string("X=$HOME\n", no_expand)
+          defer dotenv.document_destroy(&literal)
+          _ = lerr
+        }
+  - h2: "Typed getters and entry iteration"
+  - p: >-
+      `get(doc, key) -> (string, bool)` returns the expanded value;
+      `get_or(doc, key, fallback)` returns a default when absent; `has` checks
+      existence; `entries(doc) -> []Entry` exposes insertion order with source
+      line numbers. Typed getters trim surrounding whitespace and return
+      `Value_Error` (`None`, `Missing`, `Invalid`, `Overflow`): `get_int` (base-10
+      `int`), `get_u64` (base-10 unsigned 64), `get_f64`, and `get_bool`
+      (case-insensitive `true`/`false`/`yes`/`no`/`on`/`off` plus `1`/`0`).
+  - code:
+      lang: odin
+      title: "Iterating entries and typed lookups"
+      code: |
+        import "core:fmt"
+        import dotenv "onaz:encoding/dotenv"
+
+        dump_doc :: proc(doc: ^dotenv.Document) {
+          for e in dotenv.entries(doc) {
+            fmt.printfln("line %d: %s=%s", e.line, e.key, e.value)
+          }
+          if timeout, err := dotenv.get_f64(doc, "TIMEOUT"); err == .None {
+            _ = timeout
+          }
+          if verbose, err := dotenv.get_bool(doc, "VERBOSE"); err == .None {
+            _ = verbose
+          }
+          if missing, err := dotenv.get_int(doc, "NOPE"); err == .Missing {
+            _ = missing
+          }
+        }
+  - h2: "Canonical emitter: encode"
+  - p: >-
+      `encode(doc: ^Document, allocator := context.allocator) -> (out: string,
+      err: runtime.Allocator_Error)` writes entries in insertion order as
+      `KEY=value\n`. Values containing control bytes, spaces, DEL, `$`, `#`,
+      quotes, backticks or backslashes are double-quoted and escaped with
+      `\\`, `\"`, `\$`, `\n`, `\r`, `\t`, `\b`, `\f`, `\v` and `\u00XX` for
+      other control bytes; everything else is emitted unquoted. The output
+      round-trips through `parse_string`, including `$` escaping so expanded
+      values are not re-expanded. A nil or empty document yields an empty string;
+      the returned string is owned by the caller.
+  - code:
+      lang: odin
+      title: "Encode a document back to .env text"
+      code: |
+        import dotenv "onaz:encoding/dotenv"
+
+        rewrite_env :: proc(doc: ^dotenv.Document, allocator := context.allocator) {
+          out, aerr := dotenv.encode(doc, allocator)
+          if aerr == nil {
+            defer delete(out, allocator)
+            // out is canonical .env text that parses back identically
+          }
+        }
+  - h2: "OS file and environment loader (native only)"
+  - p: >-
+      The file and process-environment helpers live in `os.odin` behind
+      `#+build !freestanding` and `#+build !js`; the in-memory parser, emitter
+      and document API remain available on js/wasm. `parse_file(path, opts :=
+      DEFAULT_OPTIONS, use_process_env := true, allocator)` reads a file and,
+      when enabled, installs a temporary process-environment fallback while
+      expanding. `parse_files(paths, opts, ignore_missing := false,
+      use_process_env := true, allocator)` layers several files in order, skipping
+      missing files only when `ignore_missing` is true and the error is
+      `Not_Exist`.
+  - bullets:
+      - "`parse_file` / `parse_files` errors use `Parse_Error`: `.Io_Error` for read failures (line 1, column 1), or the exact syntax/expansion error from the core."
+      - "Process-environment values are cloned by the fallback context and freed after the parse; returned document strings remain valid until `document_destroy`."
+      - "`apply_to_env(doc, override := false) -> (applied: int, os.Error)` writes entries with `os.set_env`; by default existing environment variables are left untouched."
+      - "`load_file(path, opts := DEFAULT_OPTIONS, override := false, allocator) -> (applied: int, Load_Error)` combines `parse_file` (with process-env fallback) and `apply_to_env`; `Load_Error` maps to `Io_Error`, `Syntax_Error`, `Env_Error` or `Alloc_Error`."
+  - code:
+      lang: odin
+      title: "Loading layered .env files into the process environment"
+      code: |
+        import "core:fmt"
+        import "core:os"
+        import dotenv "onaz:encoding/dotenv"
+
+        main :: proc() {
+          doc, err := dotenv.parse_files(
+            []string{".env", ".env.local"},
+            dotenv.DEFAULT_OPTIONS,
+            ignore_missing = true,
+            use_process_env = true,
+          )
+          defer dotenv.document_destroy(&doc)
+          if err.kind != .None {
+            fmt.eprintfln("dotenv: %d:%d %s", err.line, err.column, err.message)
+            os.exit(1)
+          }
+
+          applied, lerr := dotenv.load_file(".env", dotenv.DEFAULT_OPTIONS, override = false)
+          if lerr != .None {
+            fmt.eprintfln("load failed: %v", lerr)
+            return
+          }
+          fmt.printfln("applied %d values", applied)
+        }
+  - h2: "Error and option reference"
+  - table:
+      headers:
+        - "Situation"
+        - "Result"
+      rows:
+        - - "Duplicate key, `reject_duplicates = true`"
+          - "`Parse_Error{kind = .Duplicate_Key}`, line/column of the repeated key."
+        - - "Missing `${VAR}` / `${VAR:?msg}` variable"
+          - "`Parse_Error{kind = .Missing_Variable, key = \"VAR\"}`."
+        - - "`A=$B`, `B=$A` cycle or self-reference with no prior value"
+          - "`Parse_Error{kind = .Expansion_Cycle}`."
+        - - "Nested expansion beyond `max_expand_depth`"
+          - "`Parse_Error{kind = .Expansion_Depth}`."
+        - - "`export KEY=1` with `allow_export = false`"
+          - "`Parse_Error{kind = .Export_Not_Allowed}`."
+        - - "Invalid double-quote escape or `\\uXXXX` code point"
+          - "`Parse_Error{kind = .Invalid_Escape}` or `.Invalid_Unicode_Escape`."
+        - - "Input over `max_bytes` or entries over `max_entries`"
+          - "`Parse_Error{kind = .Too_Large}` or `.Too_Many_Entries`."
+  - callout:
+      kind: info
+      title: "Lifetimes"
+      body: >-
+        `parse_*` allocates a Document that owns all keys and expanded values;
+        always `defer document_destroy(&doc)` after parsing, even on error.
+        Values returned by `get` borrow the Document and invalidate when it is
+        destroyed or `parse_into` mutates the same key.

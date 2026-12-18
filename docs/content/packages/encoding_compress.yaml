@@ -1,252 +1,1016 @@
 id: "encoding_compress"
 title: "Encoding and Compression"
-description: "YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard."
+description: "JSON, YAML 1.2 and TOML 1.1 codecs, shared reflection helpers, dotenv, Protobuf wire format, Ethereum RLP, Base58, BCS, and pure-Odin Zstandard."
 packages:
-  - import: "onaz:encoding/yaml"
-    name: "yaml"
-    path: "lib/encoding/yaml"
-    brief: "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, and marshal/unmarshal."
+  - import: "onaz:encoding/njson"
+    name: "njson"
+    path: "lib/encoding/njson"
+    brief: "Pure-Odin RFC 8259 JSON with a SIMD scanner, zero-allocation Cursor, 16-byte flat DOM, and direct struct marshal/unmarshal."
+    details: >-
+      Pure-Odin JSON engine over borrowed slices with no external dependencies.
+      Three modes share one scanner: an on-demand Cursor that reads values with
+      zero heap allocation (escaped strings use caller scratch), a flat pre-order
+      Document of 16-byte Nodes with zero-copy string views, and direct struct
+      marshal/unmarshal that streams from Cursor with cached field plans and
+      json:"name,omitempty" tags. Clean strings borrow the source; escaped
+      strings live in the document unescape buffer or cursor scratch. Errors
+      carry code, byte offset, line, column and message; parser options cap
+      depth (default 512) and optionally enable comments and trailing commas.
+      The parser, cursor, DOM and struct paths are WASM-safe; unmarshal_file is
+      native-only.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:encoding/codec"]
-    guide: "encoding"
+    guide: "enc-njson"
     highlights:
-      - "Strict YAML 1.2 Core Schema scalar resolution with duplicate-key rejection and anchor/alias support."
-      - "Flat node IDs with on-demand value access, canonical or style-preserving emitter, events, and JSON conversion."
-      - "Reflection marshal/unmarshal and format-preserving scalar editing; file helpers excluded from js/wasm."
+      - "SIMD whitespace/string scanning with scalar fallback and bulk UTF-8 validation."
+      - "Cursor streaming: zero allocations, borrowed clean strings, caller scratch for escapes and skips."
+      - "16-byte flat pre-order DOM with typed getters, iterators and object_get/array_at."
+      - "Direct struct marshal/unmarshal with tags, custom hooks, omit_empty_all, enum names and formatted error paths."
+    api:
+      - name: "parse"
+        sig: "parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Document, Error)"
+        brief: "Parses an RFC 8259 JSON string into a borrowed-source flat Document."
+        details: >-
+          Rejects invalid literals, numbers, escapes, UTF-8, depth and trailing
+          data. Parse_Opts defaults max_depth 512; allow_comments and
+          allow_trailing_comma are opt-in extensions. On failure partial storage
+          is freed and an empty Document returned. Pair success with
+          document_destroy and keep src alive.
+        example: |
+          doc, err := njson.parse(src)
+          if err.code != .None { return }
+          defer njson.document_destroy(&doc)
+      - name: "parse_bytes"
+        sig: "parse_bytes :: proc(src: []u8, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Document, Error)"
+        brief: "Parses a mutable byte slice into a Document that borrows its bytes."
+      - name: "document_destroy"
+        sig: "document_destroy :: proc(doc: ^Document)"
+        brief: "Frees the node tape and unescaped-string buffer; the source is borrowed."
+      - name: "cursor_init"
+        sig: "cursor_init :: proc(src: []u8, max_depth: u32 = DEFAULT_MAX_DEPTH) -> Cursor"
+        brief: "Creates a zero-allocation on-demand Cursor over borrowed JSON bytes."
+        details: >-
+          cursor_init_string wraps a string source. Navigation uses
+          cursor_peek_kind, read_null/bool/number/i64/u64/f64/string/read_string_alloc,
+          enter_array/next_elem, enter_object/next_field, skip, read_raw,
+          find_field/finish_object and finish_trailing. Numbers peek as .Float;
+          escaped strings decode into the caller dynamic-array scratch.
+        example: |
+          c := njson.cursor_init_string(`{"id":7,"skip":[1,2]}`)
+          _ = njson.cursor_enter_object(&c)
+          key_scratch: [dynamic]u8
+          defer delete(key_scratch)
+          first := true
+          for {
+            key, more, err := njson.cursor_next_field(&c, &first, &key_scratch)
+            if err.code != .None || !more { break }
+            if key == "id" {
+              id, _ := njson.cursor_read_i64(&c)
+              _ = id
+            } else {
+              _ = njson.cursor_skip(&c)
+            }
+          }
+      - name: "cursor_init_string"
+        sig: "cursor_init_string :: proc(src: string, max_depth: u32 = DEFAULT_MAX_DEPTH) -> Cursor"
+        brief: "String-source wrapper around cursor_init."
+      - name: "cursor_read_string"
+        sig: "cursor_read_string :: proc(c: ^Cursor, scratch: ^[dynamic]u8) -> (s: string, escaped: bool, err: Error)"
+        brief: "Reads a JSON string, borrowing clean strings and decoding escapes into scratch."
+        example: |
+          val_scratch: [dynamic]u8
+          defer delete(val_scratch)
+          s, escaped, serr := njson.cursor_read_string(&c, &val_scratch)
+          _ = s; _ = escaped; _ = serr
+      - name: "cursor_skip"
+        sig: "cursor_skip :: proc(c: ^Cursor) -> Error"
+        brief: "Validates and discards the next JSON value without building it."
+      - name: "cursor_finish_trailing"
+        sig: "cursor_finish_trailing :: proc(c: ^Cursor) -> Error"
+        brief: "Errors with .Trailing when non-whitespace data follows the value."
+      - name: "object_get"
+        sig: "object_get :: proc(doc: ^Document, obj_id: Node_Id, key: string) -> (Node_Id, bool)"
+        brief: "Looks up a key in an object node and returns its value node id."
+        details: >-
+          Linear pre-order scan comparing key lengths first; returns
+          (NO_NODE, false) when absent or invalid. array_at returns indexed
+          elements; object_iter/object_iter_next and array_iter/array_iter_next
+          traverse pre-order tapes.
+        example: |
+          if id, ok := njson.object_get(&doc, doc.root, "port"); ok {
+            if port, pok := njson.node_as_u64(&doc, id); pok { _ = port }
+          }
+      - name: "node_as_i64"
+        sig: "node_as_i64 :: proc(doc: ^Document, id: Node_Id) -> (i64, bool)"
+        brief: "Extracts an Int payload; node_as_bool/u64/f64/string provide typed getters."
+        example: |
+          v, ok := njson.node_as_string(&doc, node_id)
+          _ = v; _ = ok
+      - name: "emit"
+        sig: "emit :: proc(doc: ^Document, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+        brief: "Serializes a Document as compact or indented JSON."
+        details: >-
+          Emit_Opts{indent, escape_html} controls pretty printing and escaping of
+          <, > and &. emit_bytes returns owned bytes; emit_to_buffer appends to a
+          reusable [dynamic]u8. The compact writer is the fast path with a
+          frame-stack fallback for indentation, HTML escaping and deep nesting.
+        example: |
+          text, err := njson.emit(&doc, njson.Emit_Opts{indent = 2})
+          if err == .None { defer delete(text) }
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]u8, Marshal_Error)"
+        brief: "Serializes an Odin value directly to owned JSON bytes without a DOM."
+        details: >-
+          Supports structs with json tags, embedded using fields, maps, slices,
+          arrays, Maybe/pointers, unions, enums (names by default), bit sets,
+          custom marshal hooks and pretty/HTML options. marshal_string returns a
+          string; marshal_to_buffer appends to a reusable dynamic byte array.
+          Marshal_Options fields: use_enum_names, sort_maps_by_key,
+          omit_empty_all, indent, escape_html, custom_marshalers.
+        example: |
+          opts := njson.MARSHAL_DEFAULT
+          opts.sort_maps_by_key = true
+          opts.indent = 2
+          out, err := njson.marshal(cfg, opts)
+          if err == .None { defer delete(out) }
+      - name: "marshal_to_buffer"
+        sig: "marshal_to_buffer :: proc(dst: ^[dynamic]u8, v: any, opts := MARSHAL_DEFAULT) -> Marshal_Error"
+        brief: "Appends the JSON encoding of v into an existing dynamic byte buffer."
+        example: |
+          buf: [dynamic]u8
+          defer delete(buf)
+          _ = njson.marshal_to_buffer(&buf, cfg)
+      - name: "marshal_string"
+        sig: "marshal_string :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+        brief: "Serializes v into an owned JSON string."
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []u8, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Decodes JSON bytes directly into a typed Odin value."
+        details: >-
+          Streams from Cursor into ptr with cached field plans; unknown fields
+          are skipped unless Unmarshal_Options.disallow_unknown_fields is set.
+          Owned strings, slices and maps use the allocator and must be freed by
+          the caller (or use an arena). unmarshal_string accepts a string;
+          unmarshal_any accepts any target; unmarshal_file is native-only.
+          Unmarshal_Error carries kind, line, column, message and an inline path
+          formatted by unmarshal_error_path.
+        example: |
+          cfg: Config
+          err := njson.unmarshal_string(src, &cfg)
+          if err.kind != .None {
+            path := njson.unmarshal_error_path(&err)
+            _ = path
+            return
+          }
+          defer delete(cfg.host)
+      - name: "unmarshal_string"
+        sig: "unmarshal_string :: proc(src: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Decodes a UTF-8 JSON string directly into a typed Odin value."
+      - name: "unmarshal_file"
+        sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Reads a JSON file with core:os and decodes it; native targets only."
+      - name: "unmarshal_error_path"
+        sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+        brief: "Returns the formatted field path such as entries[1].port."
+    example: |
+      import njson "onaz:encoding/njson"
+
+      Service :: struct {
+          host:  string `json:"host"`,
+          port:  u16    `json:"port"`,
+          debug: bool   `json:"debug,omitempty"`,
+      }
+
+      src := `{"host":"localhost","port":8080,"debug":true}`
+      doc, perr := njson.parse(src)
+      if perr.code == .None {
+          defer njson.document_destroy(&doc)
+          if id, ok := njson.object_get(&doc, doc.root, "port"); ok {
+              port, _ := njson.node_as_u64(&doc, id)
+              _ = port
+          }
+      }
+
+      cfg: Service
+      if njson.unmarshal_string(src, &cfg).kind == .None {
+          defer delete(cfg.host)
+          out, merr := njson.marshal_string(cfg)
+          if merr == .None { defer delete(out) }
+      }
+  - import: "onaz:encoding/yaml"
+    name: "yaml"
+    path: "lib/encoding/yaml"
+    brief: "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, editor, and marshal/unmarshal."
+    details: >-
+      Pure-Odin YAML 1.2 parser built on one flat Node array linked by Node_Id
+      indices, with zero-copy scalar views, source filtering only for escapes or
+      folding, and a SIMD fast path for plain scalars. Core Schema resolution
+      treats only true/True/TRUE and false/False/FALSE as bools, null as
+      empty/~/null/Null/NULL, yes/no/on/off as strings, supports decimal, 0x and
+      0o integers plus .inf/.nan floats, and honours explicit !! tags and %TAG
+      handles. Duplicate keys, bad indentation/tabs, undefined aliases,
+      invalid escapes/surrogates, C0 controls, non-1 %YAML majors and limits
+      are rejected with positioned Error values. Emission supports canonical and
+      style-preserving modes; events produces test-suite event streams; to_json
+      converts documents; edit_scalar preserves surrounding bytes; and marshal/
+      unmarshal use Go-style yaml tags, quoting and literal blocks. File helpers
+      are native-only; all in-memory APIs are WASM-safe.
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: ["onaz:encoding/codec"]
+    guide: "enc-toml-yaml"
+    highlights:
+      - "Strict YAML 1.2 Core Schema scalar resolution, explicit tags, anchors/aliases and duplicate-key rejection."
+      - "Flat node IDs with on-demand typed access, canonical or style-preserving emit, event streams and JSON conversion."
+      - "Format-preserving edit_scalar validated by reparsing and structural comparison."
+      - "Reflection marshal/unmarshal with tags, custom hooks, literal multi-line strings and inline error paths; file helpers excluded on js."
     api:
       - name: "parse"
         sig: "parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Tree, Error)"
-        brief: "Parses a whole YAML stream into a borrowed-source flat tree."
+        brief: "Parses a whole YAML stream into a borrowed-source flat Tree."
+        details: >-
+          OPTS_DEFAULT: allow_dup_keys false, max_depth 1000, max_alias_nodes
+          1_000_000, max_size 0. Error carries code, 1-based line/col, offset
+          and msg. Keep src alive until tree_destroy; scalar views point into
+          src or tree-owned filtered storage.
+        example: |
+          tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
+          if err.code != .None { return }
+          defer yaml.tree_destroy(&tree)
       - name: "tree_destroy"
         sig: "tree_destroy :: proc(t: ^Tree)"
-        brief: "Frees tree nodes, documents, tags, and filtered scalar storage."
+        brief: "Frees tree nodes, documents, tags, filter chunks and complex keys."
       - name: "doc_count"
         sig: "doc_count :: proc(t: ^Tree) -> int"
         brief: "Returns the number of documents in the stream."
       - name: "doc_root"
         sig: "doc_root :: proc(t: ^Tree, i: int) -> Node_Id"
-        brief: "Returns the root node id of document i."
+        brief: "Returns the root node id of document i, or NO_NODE."
+      - name: "node_kind"
+        sig: "node_kind :: proc(t: ^Tree, id: Node_Id) -> Node_Kind"
+        brief: "Returns Null, Scalar, Seq, Map or Alias for a node."
+      - name: "find_key"
+        sig: "find_key :: proc(t: ^Tree, map_id: Node_Id, key: string) -> Node_Id"
+        brief: "Finds a child value node by mapping key."
+        details: >-
+          key_text, val_text, tag_text, anchor_text, alias_target, node_pos,
+          first_child, next_sibling and child_count expose navigation metadata.
+          find_key compares key_text and returns NO_NODE when absent.
+        example: |
+          root := yaml.doc_root(&tree, 0)
+          port := yaml.find_key(&tree, yaml.find_key(&tree, root, "server"), "port")
+          if n, ok := yaml.as_uint(&tree, port); ok { _ = n }
       - name: "scalar_kind"
         sig: "scalar_kind :: proc(t: ^Tree, id: Node_Id) -> Scalar_Kind"
         brief: "Resolves a scalar node under the Core Schema on demand."
+        example: |
+          kind := yaml.scalar_kind(&tree, id) // .Null, .Bool, .Int, .Float, .String
+          _ = kind
+      - name: "as_int"
+        sig: "as_int :: proc(t: ^Tree, id: Node_Id) -> (i64, bool)"
+        brief: "Reads a Core Schema integer; as_bool/as_uint/as_float/is_null are siblings."
+        example: |
+          if v, ok := yaml.as_int(&tree, id); ok { _ = v }
       - name: "emit"
         sig: "emit :: proc(t: ^Tree, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, bool)"
         brief: "Emits a tree as canonical or style-preserving YAML text."
+        details: >-
+          Emit_Opts{indent: u8 = 2, style: Emit_Style} with .Canonical
+          (suite-reference) or .Preserve (original scalar/collection style where
+          valid). Returns owned string and ok.
+        example: |
+          out, ok := yaml.emit(&tree, yaml.Emit_Opts{indent = 2, style = .Preserve})
+          if ok { defer delete(out) }
+      - name: "events"
+        sig: "events :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
+        brief: "Formats the tree as the YAML test-suite event stream."
+        details: >-
+          Emits +STR/+DOC/+MAP/+SEQ, =VAL with style and escaped values, =ALI
+          and closing events compatible with yaml-test-suite test.event files.
+          to_json converts one document root to JSON or multiple roots to a JSON
+          array; to_json_doc selects one document.
+        example: |
+          ev, ok := yaml.events(&tree)
+          if ok { defer delete(ev) }
+      - name: "to_json"
+        sig: "to_json :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
+        brief: "Converts a YAML tree to compact JSON."
+        example: |
+          js, ok := yaml.to_json(&tree)
+          if ok { defer delete(js) }
+      - name: "edit_scalar"
+        sig: "edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Error)"
+        brief: "Replaces one scalar at keypath while preserving comments, layout and CRLF."
+        details: >-
+          Keypaths are dotted with numeric sequence indices (servers.1.port).
+          Replacement is validated by reparsing and structural comparison;
+          structure-breaking edits fail with .Syntax. Product is owned by
+          allocator.
+        example: |
+          edited, err := yaml.edit_scalar(src, "server.port", "443", allocator)
+          if err.code == .None { defer delete(edited, allocator) }
       - name: "marshal"
         sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
-        brief: "Serializes a Go-style Odin value to YAML bytes."
+        brief: "Serializes an Odin value to YAML bytes with yaml struct tags."
+        details: >-
+          Marshal_Options{use_enum_names = true, sort_maps_by_key,
+          omit_empty_all, indent = 2 (clamped 1..9), custom_marshalers}. Tags
+          use yaml:"name", yaml:"name,omitempty" and yaml:"-". Strings that
+          resolve as another Core Schema type are quoted; multi-line strings use
+          literal blocks where safe. marshal_string returns a string.
+        example: |
+          opts := yaml.MARSHAL_DEFAULT
+          opts.sort_maps_by_key = true
+          out, err := yaml.marshal_string(cfg, opts)
+          if err == .None { defer delete(out) }
       - name: "unmarshal"
         sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
-        brief: "Decodes YAML bytes directly into a typed Odin value."
+        brief: "Decodes YAML bytes into a typed Odin value."
+        details: >-
+          Uses Unmarshal_Options{disallow_unknown_fields, max_depth,
+          max_alias_nodes, custom_unmarshalers}. Allocated strings/slices/maps
+          belong to the caller or arena. Unmarshal_Error is codec.Unmarshal_Error
+          with path formatted by unmarshal_error_path. unmarshal_string accepts
+          a string; unmarshal_file is native-only.
+        example: |
+          var: Config
+          err := yaml.unmarshal(src, &var)
+          if err.kind != .None { return }
+          defer delete(var.name)
+      - name: "unmarshal_string"
+        sig: "unmarshal_string :: proc(data: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "String-source wrapper around unmarshal."
+      - name: "unmarshal_file"
+        sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Reads and decodes a YAML file with core:os; native targets only."
+      - name: "unmarshal_error_path"
+        sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+        brief: "Formats the failing field path such as mirrors[1].weight."
     example: |
       import yaml "onaz:encoding/yaml"
-      
-      tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
-      defer yaml.tree_destroy(&tree)
-      if err.code != nil {
-          // err.line, err.col, err.offset, err.code, err.msg
+
+      Server :: struct {
+          port:  u16    `yaml:"port"`,
+          debug: bool   `yaml:"debug,omitempty"`,
+          note:  string `yaml:"note"`,
       }
-      text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT, allocator)
-      defer delete(text)
-      _ = ok
+
+      tree, err := yaml.parse(src)
+      if err.code == .None {
+          defer yaml.tree_destroy(&tree)
+          text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT)
+          if ok { defer delete(text) }
+      }
+
+      var: Server
+      if yaml.unmarshal(src, &var).kind == .None {
+          defer delete(var.note)
+          raw, merr := yaml.marshal(var)
+          if merr == .None { defer delete(raw) }
+      }
   - import: "onaz:encoding/toml"
     name: "toml"
     path: "lib/encoding/toml"
-    brief: "Pure-Odin TOML 1.1 parser, arena-backed DOM, emitters, Builder, and format-preserving scalar editor."
+    brief: "Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, Builder, format-preserving scalar editor, and marshal/unmarshal."
+    details: >-
+      Pure-Odin TOML 1.1 parser with one arena-backed Document owning the root
+      table, node slices and decoded or built strings; parsed keys and simple
+      strings are zero-copy views into the borrowed source. Supports dotted keys, arrays of
+      tables, multiline inline tables with comments, quoted/multiline strings
+      with TOML 1.1 escapes, radix integers, inf/nan, and optional-seconds
+      datetimes. DOM lookup is insertion-ordered with a hash index for table_get
+      and dotted seek; typed as_* accessors never panic on kind mismatch.
+      Emitters produce canonical TOML, toml-test tagged JSON, or natural JSON.
+      Builder constructs a Document on a bounded stack; edit_scalar replaces one
+      value preserving comments, ordering and CRLF; marshal/unmarshal map tagged
+      structs, maps, slices, Maybe, pointers, enums, bit sets and Datetime with
+      inline error paths. No C FFI; file helpers are native-only.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:encoding/codec"]
-    guide: "encoding"
+    guide: "enc-toml-yaml"
     highlights:
-      - "TOML 1.1 parsing including dotted keys, arrays of tables, inline tables, datetimes, and multi-line strings."
-      - "Arena-backed Document DOM with table_get lookup plus canonical TOML and JSON emitters."
-      - "Reflection marshal/unmarshal with struct tags, map support, custom hooks, and a procedural Builder; file helpers excluded from js/wasm."
+      - "TOML 1.1 syntax including dotted keys, arrays of tables, multiline inline tables, escapes and optional-seconds datetimes."
+      - "Arena-backed Document DOM with table_get, seek, table_at, array_at and typed as_* accessors."
+      - "Canonical TOML and JSON emitters, procedural Builder with automatic array-of-tables promotion, and format-preserving edit_scalar."
+      - "Go-style reflection marshal/unmarshal with toml tags, custom hooks, maps, Maybe and Datetime; file helpers excluded on js."
     api:
       - name: "parse"
         sig: "parse :: proc(src: string, opts := Options{}, allocator := context.allocator) -> (Document, Status)"
         brief: "Parses TOML text into an arena-backed Document."
+        details: >-
+          Status is Ok, Err_Alloc, Err_Syntax, Err_Semantic, Err_Encoding,
+          Err_Depth, Err_Arg or Err_State. Options carries max_depth. On failure
+          document_error returns line/column/message and byte offsets; still
+          call document_destroy because the arena may hold partial storage.
+        example: |
+          doc, st := toml.parse(src)
+          defer toml.document_destroy(&doc)
+          if st != .Ok {
+            err := toml.document_error(&doc)
+            _ = err.line
+            return
+          }
       - name: "document_root"
         sig: "document_root :: proc(doc: ^Document) -> ^Node"
-        brief: "Returns the root table node of a parsed document."
+        brief: "Returns the root table node when parsing succeeded, else nil."
       - name: "table_get"
         sig: "table_get :: proc(node: ^Node, key: string) -> ^Node"
-        brief: "Looks up a child key in a table node."
-      - name: "emit"
-        sig: "emit :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
-        brief: "Emits a document as canonical TOML text."
-      - name: "emit_json"
-        sig: "emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
-        brief: "Emits a document as JSON text."
+        brief: "Looks up a child key in a table node using the hash index."
+        details: >-
+          seek walks dotted paths (server.tls.cert); table_at returns insertion-
+          ordered (key, val, ok); table_len counts entries; array_len/array_at
+          navigate arrays. Typed accessors: as_string, as_int, as_float,
+          as_bool, as_datetime (returns Datetime, Kind, ok).
+        example: |
+          root := toml.document_root(&doc)
+          if n := toml.seek(root, "server.tls.cert"); n != nil {
+            if cert, ok := toml.as_string(n); ok { _ = cert }
+          }
+      - name: "seek"
+        sig: "seek :: proc(table: ^Node, dotted_path: string) -> ^Node"
+        brief: "Walks a dot-separated key path through nested tables."
+      - name: "as_datetime"
+        sig: "as_datetime :: proc(node: ^Node) -> (Datetime, Kind, bool)"
+        brief: "Reads a datetime node with its kind (offset/local/date/time)."
       - name: "document_destroy"
         sig: "document_destroy :: proc(doc: ^Document)"
-        brief: "Frees a parsed document and its arena storage."
+        brief: "Releases the Document arena and all nodes, keys and strings in one call."
+      - name: "document_error"
+        sig: "document_error :: proc(doc: ^Document) -> Error"
+        brief: "Returns positioned parse diagnostics from a failed Document."
+      - name: "emit"
+        sig: "emit :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+        brief: "Emits a Document as canonical TOML text."
+        details: >-
+          emit_json emits the toml-test tagged JSON dialect; emit_json_natural
+          emits host-shaped JSON with non-finite floats as null and datetimes as
+          RFC 3339 strings. Returned strings are caller-owned.
+        example: |
+          text, st := toml.emit(&doc)
+          if st == .Ok { defer delete(text) }
+      - name: "emit_json"
+        sig: "emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+        brief: "Emits the toml-test tagged JSON dialect."
+      - name: "emit_json_natural"
+        sig: "emit_json_natural :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+        brief: "Emits plain host-shaped JSON from the TOML Document."
+      - name: "edit_scalar"
+        sig: "edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Status)"
+        brief: "Replaces one scalar at keypath while preserving comments, ordering and CRLF."
+        details: >-
+          Replacement is probed as valid TOML and the edited document is reparsed
+          before returning. Returns .Err_State for missing paths, .Err_Arg or
+          .Err_Syntax for invalid replacements. Output is owned by allocator.
+        example: |
+          edited, st := toml.edit_scalar(src, "net.port", "443", allocator)
+          if st == .Ok { defer delete(edited, allocator) }
+      - name: "builder_init"
+        sig: "builder_init :: proc(b: ^Builder, allocator := context.allocator) -> Status"
+        brief: "Starts a procedural BOM-free TOML Document with an empty root table."
+        details: >-
+          builder_put_string/int/float/bool/datetime add scalar keys;
+          builder_open_table/open_array push containers; builder_open_inline_array
+          forces an inline array; builder_close pops; builder_finish transfers
+          the Document and resets the builder; builder_destroy frees unfinished
+          state. Tables inside an ordinary array promote it to [[section]].
+        example: |
+          b: toml.Builder
+          if toml.builder_init(&b) == .Ok {
+            defer toml.builder_destroy(&b)
+            _ = toml.builder_put_string(&b, "title", "Onaz")
+            _ = toml.builder_open_array(&b, "servers")
+            _ = toml.builder_open_table(&b, "")
+            _ = toml.builder_put_int(&b, "port", 8080)
+            _ = toml.builder_close(&b)
+            _ = toml.builder_close(&b)
+            doc, st := toml.builder_finish(&b)
+            if st == .Ok { defer toml.document_destroy(&doc) }
+          }
+      - name: "builder_finish"
+        sig: "builder_finish :: proc(b: ^Builder) -> (Document, Status)"
+        brief: "Transfers ownership of a completed Builder Document to the caller."
       - name: "marshal"
         sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
         brief: "Serializes an Odin value to TOML bytes."
+        details: >-
+          Uses toml:"name", toml:"name,omitempty" and toml:"-" tags. Supports
+          embedded using structs, slices of tables as [[section]], maps, Maybe,
+          pointers, enums (names by default), bit sets and Datetime.
+          Marshal_Options: use_enum_names, sort_maps_by_key, omit_empty_all,
+          custom_marshalers. Root must be a table. marshal_string returns string.
+        example: |
+          raw, err := toml.marshal(cfg)
+          if err == .None { defer delete(raw) }
+      - name: "marshal_string"
+        sig: "marshal_string :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+        brief: "Serializes an Odin value to a TOML string."
       - name: "unmarshal"
         sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
-        brief: "Decodes TOML bytes directly into a typed Odin value."
+        brief: "Decodes TOML bytes into a typed Odin value."
+        details: >-
+          Unmarshal_Options{disallow_unknown_fields, max_depth,
+          custom_unmarshalers}. Unmarshal_Error is codec.Unmarshal_Error with
+          inline path via unmarshal_error_path (for example mirrors[1].weight)
+          and line/column. Pass an arena to free decoded strings/slices/maps in
+          one call; unmarshal_string takes a string; unmarshal_file is
+          native-only.
+        example: |
+          var: Config
+          err := toml.unmarshal(raw, &var)
+          if err.kind != .None {
+            _ = toml.unmarshal_error_path(&err)
+            return
+          }
+      - name: "unmarshal_string"
+        sig: "unmarshal_string :: proc(data: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "String-source wrapper around unmarshal."
+      - name: "unmarshal_file"
+        sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+        brief: "Reads and decodes a TOML file with core:os; native targets only."
+      - name: "unmarshal_error_path"
+        sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+        brief: "Formats the failing field path such as mirrors[1].weight."
     example: |
       import toml "onaz:encoding/toml"
-      
-      doc, status := toml.parse(cfg_src, toml.Options{}, allocator)
-      if status != nil { return }
+
+      doc, st := toml.parse(src)
       defer toml.document_destroy(&doc)
-      root := toml.document_root(&doc)
-      mirrors := toml.table_get(root, "mirrors")
-      _ = mirrors
-  - import: "onaz:encoding/codec"
-    name: "codec"
-    path: "lib/encoding/codec"
-    brief: "Shared reflection, struct-tag, nullable, numeric, map-entry, hook, and error-path helpers for format codecs."
+      if st == .Ok {
+          root := toml.document_root(&doc)
+          port := toml.table_get(root, "port")
+          if p, ok := toml.as_int(port); ok { _ = p }
+          out, est := toml.emit(&doc)
+          if est == .Ok { defer delete(out) }
+      }
+  - import: "onaz:encoding/dotenv"
+    name: "dotenv"
+    path: "lib/encoding/dotenv"
+    brief: "Sans-I/O .env parser, variable expander, canonical emitter, and native file/environment loader."
+    details: >-
+      Sans-I/O .env parser and expander that owns parsed keys and expanded
+      values in a Document with insertion-ordered entries and a map index.
+      Supports optional export prefixes, comments, unquoted, single-quoted,
+      backtick and double-quoted styles, multi-line values,
+      escapes including \\uXXXX surrogate pairs, and POSIX-style variable
+      expansion with :-/-/:+/+/:?/ operators, nested defaults, cycle/depth
+      detection and optional fallback lookup callbacks. Typed getters convert to
+      int, u64, f64 and bool. encode emits canonical .env text that round-trips.
+      The native OS layer adds parse_file/parse_files with process-environment
+      fallback, apply_to_env and load_file; in-memory APIs are WASM-safe.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "encoding"
+    guide: "enc-dotenv"
     highlights:
-      - "Reflection field caches, struct tag parsing, and nullable pointer/union/Maybe unwrapping."
-      - "Checked numeric narrowing, map-entry collection with key sorting, and bit-set reads."
-      - "Error paths and shared Unmarshal_Error kinds used by TOML and YAML."
+      - "Sans-I/O parse_string/parse_bytes/parse_into with positioned Parse_Error and limit options."
+      - "Variable expansion with default/alt/require operators, nested expansions, fallback Lookup_Proc, cycle and depth detection."
+      - "Canonical encode with quoting and escapes that round-trips through parsing; typed get_int/get_u64/get_f64/get_bool."
+      - "Native parse_file/parse_files/apply_to_env/load_file with process-env fallback and ignore_missing layering."
+    api:
+      - name: "parse_string"
+        sig: "parse_string :: proc(src: string, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil, allocator := context.allocator) -> (Document, Parse_Error)"
+        brief: "Parses a UTF-8 .env string into a newly allocated Document."
+        details: >-
+          DEFAULT_OPTIONS enables expand and allow_export, allows duplicates,
+          and caps input at 1 MiB, entries at 4096 and expansion depth at 32.
+          fallback resolves variables absent from the document via Lookup_Proc.
+          Parse_Error carries kind, 1-based line/column, key and message. Always
+          call document_destroy on the returned Document, even on error.
+        example: |
+          doc, err := dotenv.parse_string("A=1\nB=$A\n")
+          defer dotenv.document_destroy(&doc)
+          if err.kind == .None {
+            b, _ := dotenv.get(&doc, "B") // 1
+            _ = b
+          }
+      - name: "parse_bytes"
+        sig: "parse_bytes :: proc(data: []u8, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil, allocator := context.allocator) -> (Document, Parse_Error)"
+        brief: "Parses a UTF-8 .env byte slice into a Document."
+      - name: "parse_into"
+        sig: "parse_into :: proc(doc: ^Document, src: string, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil) -> Parse_Error"
+        brief: "Layers src onto an existing Document; later keys replace earlier values."
+      - name: "parse_file"
+        sig: "parse_file :: proc(path: string, opts := DEFAULT_OPTIONS, use_process_env := true, allocator := context.allocator) -> (Document, Parse_Error)"
+        brief: "Reads and parses one .env file, optionally expanding from the process environment; native only."
+        example: |
+          doc, err := dotenv.parse_file(".env", dotenv.DEFAULT_OPTIONS, true)
+          defer dotenv.document_destroy(&doc)
+          _ = err
+      - name: "parse_files"
+        sig: "parse_files :: proc(paths: []string, opts := DEFAULT_OPTIONS, ignore_missing := false, use_process_env := true, allocator := context.allocator) -> (Document, Parse_Error)"
+        brief: "Layers several .env files in order and optionally skips missing ones."
+        details: >-
+          Missing files are skipped only when ignore_missing is true and the read
+          error is Not_Exist. Later files overwrite earlier values while
+          preserving insertion order.
+        example: |
+          doc, err := dotenv.parse_files([]string{".env", ".env.local"}, dotenv.DEFAULT_OPTIONS, true)
+          defer dotenv.document_destroy(&doc)
+      - name: "load_file"
+        sig: "load_file :: proc(path: string, opts := DEFAULT_OPTIONS, override := false, allocator := context.allocator) -> (int, Load_Error)"
+        brief: "Parses path and applies its entries to the process environment."
+        details: >-
+          Combines parse_file with process-env fallback and apply_to_env. Without
+          override, existing environment variables are left untouched. Load_Error
+          is None, Io_Error, Syntax_Error, Env_Error or Alloc_Error.
+        example: |
+          applied, err := dotenv.load_file(".env", dotenv.DEFAULT_OPTIONS, override = false)
+          _ = applied; _ = err
+      - name: "apply_to_env"
+        sig: "apply_to_env :: proc(doc: ^Document, override := false) -> (int, os.Error)"
+        brief: "Writes document entries into the process environment with os.set_env."
+      - name: "encode"
+        sig: "encode :: proc(doc: ^Document, allocator := context.allocator) -> (string, runtime.Allocator_Error)"
+        brief: "Emits a canonical .env document that round-trips through parse_string."
+        details: >-
+          Writes entry.key=value newline lines in insertion order, double-quoting
+          and escaping values containing control bytes, spaces, DEL, $, #,
+          quotes, backticks or backslashes. Nil/empty document returns empty
+          string. Output owned by allocator.
+        example: |
+          out, aerr := dotenv.encode(&doc, allocator)
+          if aerr == nil { defer delete(out, allocator) }
+      - name: "get"
+        sig: "get :: proc(doc: ^Document, key: string) -> (string, bool)"
+        brief: "Returns the expanded value for key; get_or/has/entries are siblings."
+        details: >-
+          Typed getters trim whitespace and return Value_Error (None, Missing,
+          Invalid, Overflow): get_int, get_u64, get_f64, get_bool. get_bool
+          accepts true/false/1/0/yes/no/on/off case-insensitively.
+        example: |
+          port, perr := dotenv.get_int(&doc, "PORT")
+          debug, berr := dotenv.get_bool(&doc, "DEBUG")
+          _ = port; _ = perr; _ = debug; _ = berr
+      - name: "document_destroy"
+        sig: "document_destroy :: proc(doc: ^Document)"
+        brief: "Frees every string, entry slice, index map and error key owned by doc."
+    example: |
+      import dotenv "onaz:encoding/dotenv"
+
+      doc, err := dotenv.parse_string("HOST=localhost\nPORT=8080\nURL=http://$HOST:$PORT\n")
+      defer dotenv.document_destroy(&doc)
+      if err.kind == .None {
+          host, _ := dotenv.get(&doc, "HOST")
+          port, _ := dotenv.get_int(&doc, "PORT")
+          url, _ := dotenv.get(&doc, "URL")
+          _ = host; _ = port; _ = url
+      }
+  - import: "onaz:encoding/codec"
+    name: "codec"
+    path: "lib/encoding/codec"
+    brief: "Shared reflection, struct-tag, nullable, numeric narrowing, map-entry, hook, and error-path helpers for format codecs."
+    details: >-
+      Shared support toolkit for onaz format codecs rather than a standalone
+      wire format. Provides per-operation reflection Field_Caches with struct
+      tag parsing, nullable pointer/union/Maybe unwrapping and emptiness tests,
+      lossless integer reading and checked narrowing to target widths, uniform
+      slice/array/dynamic views, map-entry collection with optional key sorting,
+      bit-set reads, custom hook lookup and a zero-allocation inline Path_Stack
+      plus Unmarshal_Error with a 128-byte path buffer. All helpers are pure,
+      portable and WASM-safe.
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "enc-binary"
+    highlights:
+      - "Reflection field caches, struct-tag parsing, and nullable pointer/union/Maybe unwrapping."
+      - "Checked numeric narrowing, map-entry collection with key sorting, bit-set reads, and hook lookup."
+      - "Zero-allocation error paths and shared Unmarshal_Error kinds used by TOML, YAML and njson."
     api:
       - name: "field_cache_init"
         sig: "field_cache_init :: proc(fc: ^Field_Cache, alloc: runtime.Allocator)"
-        brief: "Initializes a reflection field metadata cache."
+        brief: "Initializes a reflection field metadata cache using alloc."
+        details: >-
+          pair with field_cache_destroy. field_cache_get(fc, tid, tag_key)
+          resolves Struct_Field_Meta entries once per typeid and tag key
+          (toml, yaml, json), flattening using fields.
+        example: |
+          fc: codec.Field_Cache
+          codec.field_cache_init(&fc, context.allocator)
+          defer codec.field_cache_destroy(&fc)
+          fields := codec.field_cache_get(&fc, typeid_of(Config), "toml")
+          _ = fields
       - name: "field_cache_destroy"
         sig: "field_cache_destroy :: proc(fc: ^Field_Cache)"
-        brief: "Frees cached struct metadata."
+        brief: "Frees cached struct metadata arrays and the cache map."
+      - name: "field_cache_get"
+        sig: "field_cache_get :: proc(fc: ^Field_Cache, tid: typeid, tag_key: string) -> []Struct_Field_Meta"
+        brief: "Returns cached field metadata for a typeid and tag key."
       - name: "parse_field_tag"
         sig: "parse_field_tag :: proc(raw_tag, key, default_name: string) -> (name: string, skip, omit_empty: bool)"
         brief: "Parses a struct tag such as toml or yaml into name, skip, and omit-empty flags."
+        example: |
+          name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+          _ = name; _ = skip; _ = omit
       - name: "unwrap_nullable"
         sig: "unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool)"
         brief: "Dereferences pointers and active union or Maybe variants."
+      - name: "is_empty_any"
+        sig: "is_empty_any :: proc(v: any) -> bool"
+        brief: "Reports whether a value is a zero value for its type."
       - name: "read_any_int"
         sig: "read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) -> (ival: i64, uval: u64, is_signed: bool, ok: bool)"
         brief: "Reads signed or unsigned integer values losslessly for narrowing."
+      - name: "write_int_checked"
+        sig: "write_int_checked :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int, val: i64, uval: u64, is_unsigned: bool) -> Unmarshal_Error_Kind"
+        brief: "Narrows and stores an integer, reporting Integer_Overflow instead of truncating."
       - name: "collect_map_entries"
         sig: "collect_map_entries :: proc(raw_map: ^mem.Raw_Map, tmi: ^runtime.Type_Info_Map, sort_keys: bool, out: ^[dynamic]Map_KV) -> Map_Error"
         brief: "Extracts typed map entries for deterministic encoding."
+      - name: "find_hook_index"
+        sig: "find_hook_index :: proc(entries: []$Entry, id: typeid) -> (index: int, found: bool)"
+        brief: "Locates the first non-nil custom hook entry matching a typeid."
+      - name: "unmarshal_error_path"
+        sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+        brief: "Formats the inline field path of a shared Unmarshal_Error."
+        example: |
+          err := codec.Unmarshal_Error{kind = .Unknown_Field, message = "extra"}
+          _ = codec.unmarshal_error_path(&err)
     example: |
       import "onaz:encoding/codec"
-      
+
       fc: codec.Field_Cache
       codec.field_cache_init(&fc, context.allocator)
       defer codec.field_cache_destroy(&fc)
       name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
-      _, _, _ = name, skip, omit
+      _ = name; _ = skip; _ = omit
   - import: "onaz:encoding/protobuf"
     name: "protobuf"
     path: "lib/encoding/protobuf"
     brief: "Pure-Odin Protocol Buffers proto3 wire-format codec with low-level and reflection tiers."
+    details: >-
+      Pure-Odin proto3 wire-format codec with no .proto compiler. The low-level
+      tier has an Encoder over [dynamic]u8 and a zero-copy Decoder cursor over
+      borrowed bytes, with strict errors for truncated input, overlong varints,
+      invalid field numbers or wire types, length overflow, nesting over 100 via
+      sub_decoder, invalid UTF-8 and type mismatches. Varints are canonical on
+      write; the decoder accepts padded varints up to 10 bytes unless
+      strict_varint is set. Groups and wire types 6/7 are rejected; reserved
+      field numbers 19000..19999 are rejected on encode but accepted on decode.
+      The high-level tier maps Odin structs with pb:"n,options" tags through
+      marshal/marshal_into/unmarshal, sorted by field number, with proto3 default
+      omission, explicit Maybe/pointer presence, nested messages, sint zigzag
+      and packed/unpacked repeated fields. No foreign imports; WASM-safe.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:encoding/codec"]
-    guide: "encoding"
+    guide: "enc-binary"
     highlights:
-      - "Low-tier Encoder/Decoder for tags, varints, fixed widths, lengths, packed fields, sub-decoders, and strict validation."
-      - "High-tier reflection marshal/unmarshal from Odin structs with pb struct tags and proto3 default omission."
-      - "33-bit field number bounds, strict UTF-8 checks, overflow detection, and bounded recursion depth."
+      - "Low-tier Encoder/Decoder for tags, varints, fixed widths, lengths, packed fields, sub-decoders and strict validation."
+      - "High-tier reflection marshal/unmarshal from Odin structs with pb tags, proto3 default omission and presence wrappers."
+      - "33-bit field number bounds, strict UTF-8 checks, overflow detection and bounded recursion depth (100)."
     api:
       - name: "encoder_init"
         sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
-        brief: "Initializes a wire-format encoder buffer."
+        brief: "Initializes a wire-format encoder buffer with optional capacity hint."
+        details: >-
+          Releases any existing buffer first; pair with encoder_destroy.
+          encoder_reset keeps capacity and allocator; encoder_bytes returns a
+          borrowed view invalidated by later encoding or destroy.
+        example: |
+          e: pb.Encoder
+          if pb.encoder_init(&e, 64) != .None { return }
+          defer pb.encoder_destroy(&e)
       - name: "put_tag"
         sig: "put_tag :: proc(e: ^Encoder, field: u32, wire: Wire_Type) -> Error"
-        brief: "Writes and validates a field tag."
+        brief: "Writes and validates a field tag for an allowed wire type."
       - name: "put_varint"
         sig: "put_varint :: proc(e: ^Encoder, v: u64) -> Error"
-        brief: "Writes a bare unsigned varint."
+        brief: "Writes a bare minimal unsigned varint with no tag."
+      - name: "put_uint64"
+        sig: "put_uint64 :: proc(e: ^Encoder, field: u32, v: u64) -> Error"
+        brief: "Writes a tagged uint64 varint field; tagged put_* procs mirror all scalar kinds."
+        example: |
+          _ = pb.put_uint64(&e, 1, 150) // 08 96 01
+          _ = pb.put_string(&e, 2, "testing")
+          _ = pb.put_packed_uint32(&e, 4, []u32{3, 270, 86942})
+      - name: "put_string"
+        sig: "put_string :: proc(e: ^Encoder, field: u32, s: string) -> Error"
+        brief: "Writes a UTF-8 validated, length-delimited string field."
+      - name: "message_begin"
+        sig: "message_begin :: proc(e: ^Encoder, field: u32) -> (int, Error)"
+        brief: "Reserves a nested-message length slot; message_end backfills it."
+        example: |
+          mark, _ := pb.message_begin(&e, 5)
+          _ = pb.put_int64(&e, 1, 9)
+          _ = pb.message_end(&e, mark)
+      - name: "put_packed_uint32"
+        sig: "put_packed_uint32 :: proc(e: ^Encoder, field: u32, values: []u32) -> Error"
+        brief: "Writes a packed repeated uint32 field."
       - name: "decoder_init"
         sig: "decoder_init :: proc(data: []u8) -> Decoder"
-        brief: "Initializes a decoder over wire bytes."
+        brief: "Returns a zero-copy Decoder cursor over borrowed wire bytes."
+        details: >-
+          next_field reads a tag and leaves the cursor at the value; matching
+          get_* procs consume it, skip skips unknown fields, and sub_decoder
+          bounds nested message decoding at MAX_DEPTH 100. Failures leave cursor
+          position unchanged.
+        example: |
+          d := pb.decoder_init(wire)
+          for !pb.decoder_is_empty(&d) {
+            field, _, ok, err := pb.next_field(&d)
+            if err != .None || !ok { break }
+            if field == 1 {
+              v, _ := pb.get_uint64(&d)
+              _ = v
+            } else {
+              _ = pb.skip(&d)
+            }
+          }
       - name: "next_field"
         sig: "next_field :: proc(d: ^Decoder) -> (field: u32, wire: Wire_Type, ok: bool, err: Error)"
-        brief: "Reads the next tag and leaves the decoder ready for its value."
+        brief: "Reads the next tag and leaves the cursor ready for its value."
       - name: "get_uint64"
         sig: "get_uint64 :: proc(d: ^Decoder) -> (u64, Error)"
-        brief: "Reads the current field as a uint64 varint."
-      - name: "marshal"
-        sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
-        brief: "Encodes a tagged Odin struct to protobuf bytes."
-      - name: "unmarshal"
-        sig: "unmarshal :: proc(data: []u8, target: any, allocator := context.allocator) -> Error"
-        brief: "Decodes protobuf bytes into a target struct."
+        brief: "Reads the current field as uint64; get_int64/sint/bool/fixed/bytes/string are siblings."
+        example: |
+          v, err := pb.get_uint64(&d)
+          _ = v; _ = err
+      - name: "sub_decoder"
+        sig: "sub_decoder :: proc(d: ^Decoder) -> (Decoder, Error)"
+        brief: "Returns a bounded child decoder over the current length-delimited field."
+      - name: "skip"
+        sig: "skip :: proc(d: ^Decoder) -> Error"
+        brief: "Skips the current field value according to its wire type."
       - name: "validate"
         sig: "validate :: proc(data: []u8) -> Error"
-        brief: "Validates every tag, wire type, length, and varint in a message."
+        brief: "Validates every tag, wire type, length and varint in a message."
+      - name: "marshal"
+        sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes a pb-tagged Odin struct to owned protobuf bytes."
+        details: >-
+          Fields with pb:"n[,sint|fixed|packed|...]" are written in field-number
+          order; untagged and pb:"-" fields are skipped. Zero scalars are omitted
+          unless wrapped in Maybe(T) or a pointer; nested messages always encode.
+          Repeated numeric fields encode unpacked unless tagged packed.
+          marshal_into appends into an existing Encoder.
+        example: |
+          wire, err := pb.marshal(Request{
+            big = 123,
+            name = "payload",
+            delta = -42,
+            nums = []i32{-7, 0, 12345},
+            inner = Inner{code = 9, note = "nested"},
+          })
+          if err == .None { defer delete(wire) }
+      - name: "unmarshal"
+        sig: "unmarshal :: proc(data: []u8, target: any, allocator := context.allocator) -> Error"
+        brief: "Decodes protobuf bytes into a pointer to a tagged Odin struct."
+        details: >-
+          Unknown fields are skipped. Repeated numeric fields accept packed and
+          unpacked forms. Owned strings, bytes, slices and presence wrappers use
+          the allocator; the caller frees them field by field. On error the
+          target may be partially filled.
+        example: |
+          got: Request
+          err := pb.unmarshal(wire, &got)
+          if err == .None {
+            defer delete(got.name)
+            defer delete(got.nums)
+          }
     example: |
       import pb "onaz:encoding/protobuf"
-      
-      e: pb.Encoder
-      if err := pb.encoder_init(&e); err != nil { return }
-      defer pb.encoder_destroy(&e)
-      _ = pb.put_tag(&e, 1, .Varint)
-      _ = pb.put_varint(&e, 42)
+
+      Inner :: struct {
+          code: i64    `pb:"1"`,
+          note: string `pb:"2"`,
+      }
+
+      Request :: struct {
+          big:   i64   `pb:"1"`,
+          name:  string `pb:"2"`,
+          delta: i64   `pb:"3,sint"`,
+          nums:  []i32 `pb:"4,packed"`,
+          inner: Inner `pb:"5"`,
+      }
+
+      wire, err := pb.marshal(Request{big = 1, name = "x", delta = -2, nums = []i32{1, 2}})
+      if err == .None {
+          defer delete(wire)
+          var: Request
+          if pb.unmarshal(wire, &var) == .None {
+              defer delete(var.name)
+              defer delete(var.nums)
+              defer delete(var.inner.note)
+          }
+      }
   - import: "onaz:encoding/rlp"
     name: "rlp"
     path: "lib/encoding/rlp"
     brief: "Fast zero-dependency Ethereum RLP encoder and strict canonical decoder."
+    details: >-
+      Pure-Odin Ethereum Recursive Length Prefix encoder and strict canonical
+      decoder following the Yellow Paper Appendix B and alloy-rlp edge cases.
+      Strings use single-byte form below 0x80, short prefix under 56 payload
+      bytes, and long prefix otherwise; lists use the same scheme with 0xc0.
+      Integers are minimal big-endian and zero encodes as 0x80, never 0x00.
+      Decoding is zero-copy, never allocates, and caps nested lists at depth 64;
+      errors cover trailing bytes, non-canonical single-byte/size/int forms,
+      overflow, unexpected type and depth. Encoder owns one dynamic buffer and
+      supports nested list marks closed last-in-first-out; one-shot alloc helpers
+      and whole-payload validate are provided. WASM-safe.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "encoding"
+    guide: "enc-binary"
     highlights:
-      - "Byte, string, bool, integer, and nested-list encoding over a reusable dynamic buffer."
-      - "Strict canonical decoding with bounded depth, short/long form validation, and zero-copy payload views."
-      - "One-shot helpers and whole-payload validate; independent of EVM types."
+      - "Byte, string, bool, integer (u8..u256 limbs) and nested-list encoding over a reusable dynamic buffer."
+      - "Strict canonical decoding with bounded depth (64), short/long form validation and zero-copy payload views."
+      - "One-shot helpers, list marks, zero-move list header encoding and whole-payload validate; independent of EVM types."
     api:
       - name: "encoder_init"
         sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
         brief: "Initializes an RLP encoder buffer."
       - name: "encoder_destroy"
         sig: "encoder_destroy :: proc(e: ^Encoder)"
-        brief: "Frees an encoder buffer."
+        brief: "Frees an encoder buffer and zeroes the encoder."
       - name: "encoder_bytes"
         sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
         brief: "Returns the encoded bytes borrowed from the encoder."
+      - name: "encode_bytes"
+        sig: "encode_bytes :: proc(e: ^Encoder, data: []u8) -> Error"
+        brief: "Encodes a byte string; encode_string/encode_u64/encode_bool and signed/wide integer variants are siblings."
+        example: |
+          e: rlp.Encoder
+          if rlp.encoder_init(&e, 128) != .None { return }
+          defer rlp.encoder_destroy(&e)
+          mark := rlp.list_begin(&e)
+          _ = rlp.encode_string(&e, "cat")
+          _ = rlp.encode_u64(&e, 42)
+          _ = rlp.list_end(&e, mark)
       - name: "list_begin"
         sig: "list_begin :: proc(e: ^Encoder) -> int"
-        brief: "Marks the start of a list payload and returns its position."
+        brief: "Reserves a one-byte list header slot and returns its mark."
+        details: >-
+          list_end closes the matching mark last-in-first-out, filling the
+          reserved byte when the payload is under 56 bytes or shifting once for
+          a long header. encode_list_header is the zero-move path when payload
+          length is precomputed; encode_raw appends already-encoded items.
+        example: |
+          mark := rlp.list_begin(&e)
+          _ = rlp.encode_string(&e, "a")
+          _ = rlp.encode_string(&e, "b")
+          _ = rlp.list_end(&e, mark)
       - name: "list_end"
         sig: "list_end :: proc(e: ^Encoder, mark: int) -> Error"
         brief: "Closes a list opened at mark and writes its canonical prefix."
-      - name: "encode_bytes"
-        sig: "encode_bytes :: proc(e: ^Encoder, data: []u8) -> Error"
-        brief: "Encodes a byte string."
+      - name: "encode_bytes_alloc"
+        sig: "encode_bytes_alloc :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "One-shot allocator-owned encoding of a byte string; encode_u64_alloc/encode_list_items_alloc are siblings."
+        example: |
+          wire, err := rlp.encode_bytes_alloc(data)
+          if err == .None { defer delete(wire) }
       - name: "decoder_init"
         sig: "decoder_init :: proc(data: []u8) -> Decoder"
-        brief: "Initializes a borrowed-cursor decoder."
+        brief: "Initializes a borrowed-cursor decoder over RLP bytes."
+        example: |
+          d := rlp.decoder_init(wire)
+          child, err := rlp.decode_list(&d)
+          if err == .None {
+            cat, _ := rlp.decode_string(&child)
+            _ = cat
+          }
       - name: "decode_header"
         sig: "decode_header :: proc(d: ^Decoder) -> (Header, Error)"
         brief: "Reads and validates one canonical RLP prefix."
       - name: "decode_bytes"
         sig: "decode_bytes :: proc(d: ^Decoder) -> ([]u8, Error)"
-        brief: "Decodes a byte string as a zero-copy view."
+        brief: "Decodes a byte string as a zero-copy view; decode_string/decode_u64/decode_bool decode typed values."
+      - name: "decode_string"
+        sig: "decode_string :: proc(d: ^Decoder) -> (string, Error)"
+        brief: "Decodes a canonical RLP string as a borrowed view."
+      - name: "decode_u64"
+        sig: "decode_u64 :: proc(d: ^Decoder) -> (u64, Error)"
+        brief: "Decodes a minimal big-endian unsigned integer."
       - name: "decode_list"
         sig: "decode_list :: proc(d: ^Decoder) -> (Decoder, Error)"
-        brief: "Returns a bounded child decoder over a list payload."
+        brief: "Returns a bounded child decoder over a list payload, incrementing depth."
       - name: "validate"
         sig: "validate :: proc(data: []u8) -> Error"
-        brief: "Validates a whole RLP payload as exactly one canonical item."
+        brief: "Validates a whole RLP payload as exactly one canonical item with no trailing bytes."
     example: |
-      import "onaz:encoding/rlp"
-      
+      import rlp "onaz:encoding/rlp"
+
       e: rlp.Encoder
-      if err := rlp.encoder_init(&e, 128); err != nil { return }
+      if rlp.encoder_init(&e, 128) != .None { return }
       defer rlp.encoder_destroy(&e)
       mark := rlp.list_begin(&e)
       _ = rlp.encode_string(&e, "cat")
       _ = rlp.encode_string(&e, "dog")
-      rlp.list_end(&e, mark)
-      d := rlp.decoder_init(rlp.encoder_bytes(&e))
+      _ = rlp.list_end(&e, mark)
+      wire := rlp.encoder_bytes(&e)
+      d := rlp.decoder_init(wire)
       child, err := rlp.decode_list(&d)
-      if err == nil {
+      if err == .None {
           cat, _ := rlp.decode_string(&child)
           _ = cat
       }
@@ -254,213 +1018,370 @@ packages:
     name: "base58"
     path: "lib/encoding/base58"
     brief: "Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants."
+    details: >-
+      Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec used by Bitcoin
+      addresses and BIP-32 extended keys. Leading zero bytes map to leading 1s
+      exactly and vice versa. Encoding works on little-endian u32 limbs five
+      Base58 digits at a time; decoding multiplies limbs by 58^5 chunks.
+      Base58Check appends the first 4 bytes of double-SHA256(payload), verifies
+      with constant-time xor and strips it on decode. Provides allocating
+      encode/decode/check_encode/check_decode and caller-buffer *_into forms,
+      length-bound helpers and typed Error values. *_into uses wiped
+      context.temp_allocator scratch with no persistent allocation. WASM-safe.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "encoding"
+    guide: "enc-binary"
     highlights:
-      - "Exact leading-zero handling and 32-bit limb conversion for Bitcoin alphabet encoding."
-      - "Base58Check with double-SHA256 checksum verification."
-      - "Allocating and caller-buffer *_into helpers plus safe maximum length calculators."
+      - "Exact leading-zero handling and 32-bit limb conversion for the Bitcoin alphabet."
+      - "Base58Check with double-SHA256 checksum verification and constant-time comparison."
+      - "Allocating and caller-buffer *_into helpers plus encoded_len_max/decoded_len_max calculators."
     api:
       - name: "encode"
         sig: "encode :: proc(data: []u8, allocator := context.allocator) -> string"
         brief: "Encodes bytes to Base58, returning an owned string."
+        example: |
+          encoded := base58.encode(data)
+          defer delete(encoded)
       - name: "decode"
         sig: "decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Decodes Base58 text into owned bytes."
+        example: |
+          decoded, err := base58.decode(encoded)
+          if err == .None { defer delete(decoded) }
       - name: "check_encode"
         sig: "check_encode :: proc(payload: []u8, allocator := context.allocator) -> string"
         brief: "Appends the 4-byte double-SHA256 checksum and Base58-encodes the payload."
+        example: |
+          checked := base58.check_encode(payload)
+          defer delete(checked)
       - name: "check_decode"
         sig: "check_decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Decodes Base58Check and verifies its checksum."
       - name: "encode_into"
         sig: "encode_into :: proc(dst: []u8, data: []u8) -> (n: int, err: Error)"
-        brief: "Encodes bytes into a caller buffer."
+        brief: "Encodes bytes into a caller buffer, failing with Buffer_Too_Small if short."
+        details: >-
+          decode_into, check_encode_into and check_decode_into are the other
+          buffer forms. They validate characters, checksum and capacity before
+          modifying dst. encoded_len_max/decoded_len_max give safe sizing bounds.
+        example: |
+          out: [128]u8
+          n, err := base58.encode_into(out[:], data)
+          if err == .None { _ = string(out[:n]) }
       - name: "decode_into"
         sig: "decode_into :: proc(dst: []u8, s: string) -> (n: int, err: Error)"
-        brief: "Decodes Base58 into a caller buffer."
+        brief: "Decodes Base58 into a caller buffer, failing with Buffer_Too_Small if short."
+      - name: "encoded_len_max"
+        sig: "encoded_len_max :: proc(data_len: int) -> int"
+        brief: "Returns a safe upper bound on encoded character length for data_len bytes."
+        example: |
+          buf := make([]u8, base58.encoded_len_max(len(data)), allocator)
+          defer delete(buf, allocator)
     example: |
       import "onaz:encoding/base58"
-      
+
       encoded := base58.encode(transmute([]u8)string("hello world"))
       defer delete(encoded)
       decoded, err := base58.decode(encoded)
-      if err == nil { defer delete(decoded) }
+      if err == .None { defer delete(decoded) }
+
+      checked := base58.check_encode(transmute([]u8)string("payload"))
+      defer delete(checked)
+      back, cerr := base58.check_decode(checked)
+      if cerr == .None { defer delete(back) }
   - import: "onaz:encoding/bcs"
     name: "bcs"
     path: "lib/encoding/bcs"
     brief: "Pure-Odin Binary Canonical Serialization codec for Sui and Aptos."
+    details: >-
+      Pure-Odin Binary Canonical Serialization following diem/bcs and the Rust
+      bcs crate. Fixed-width integers are little-endian; booleans and option
+      tags are one byte; sequence lengths and enum variant indices are canonical
+      ULEB128 u32 values; variable sequences, byte vectors and strings are
+      length-prefixed; fixed arrays concatenate with no prefix. High-level
+      marshal/unmarshal handle structs in declaration order, embedded using
+      fields, slices, dynamic/fixed arrays, Maybe(T) as Option, unions as enums
+      (variant index declaration order), strings, C-style enums and integers
+      through 128 bits; pointers, maps, floats, runes and cstrings are rejected.
+      Low-level Encoder/Decoder give explicit put_*/get_* ops. Decoder enforces
+      trailing-byte, canonical ULEB128, invalid bool/option/UTF-8, overflow and
+      depth (500) checks; unmarshal rolls back every partial allocation on error.
+      WASM-safe.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: []
-    guide: "encoding"
+    guide: "enc-binary"
     highlights:
-      - "Reflection marshal/unmarshal for structs, enums, tuples, options, sequences, strings, and ULEB128 lengths."
-      - "Low-level Encoder/Decoder with strict boolean, option, ULEB128, UTF-8, and sequence limits."
-      - "Depth and length caps plus canonical trailing-byte rejection."
+      - "Reflection marshal/unmarshal for structs, enums/unions, options, sequences, strings, fixed arrays and U256 limb arrays."
+      - "Low-level Encoder/Decoder with strict boolean, option, ULEB128, UTF-8 and sequence/depth limits."
+      - "Failed unmarshal frees partial allocations and zeroes the destination; MAX_DEPTH 500 and MAX_SEQUENCE_LENGTH (1<<31)-1."
     api:
       - name: "marshal"
         sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Serializes an Odin value to canonical BCS bytes."
+        details: >-
+          Structs encode fields in declaration order; slices/dynamic arrays and
+          strings are ULEB128 length-prefixed; fixed arrays have no prefix;
+          Maybe(T) uses a 0/1 option tag; unions write ULEB128 variant index then
+          payload; C-style enums encode their underlying integer. Rejects
+          pointers, maps, floats, runes and cstrings with Unsupported_Type.
+        example: |
+          data, err := bcs.marshal(Value{urgent = true, amount = 0x1234, memo = "sui"})
+          if err == .None { defer delete(data) }
       - name: "unmarshal"
         sig: "unmarshal :: proc(data: []u8, ptr: ^$T, allocator := context.allocator) -> Error"
         brief: "Decodes canonical BCS bytes into a typed Odin value."
+        details: >-
+          Zeroes the destination first, logs allocations and on any error frees
+          all partial allocations and zeroes ptr. Requires exact input consumption
+          (Trailing_Bytes otherwise). On success the caller owns decoded strings
+          and slices and frees them with delete(value, allocator).
+        example: |
+          var: Value
+          err := bcs.unmarshal(data, &var)
+          if err == .None { defer delete(var.memo) }
       - name: "encoder_init"
         sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
         brief: "Initializes a low-level BCS encoder."
+      - name: "encoder_destroy"
+        sig: "encoder_destroy :: proc(e: ^Encoder)"
+        brief: "Frees a low-level BCS encoder buffer."
       - name: "encoder_bytes"
         sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
         brief: "Returns encoded bytes borrowed from the encoder."
       - name: "put_u64"
         sig: "put_u64 :: proc(e: ^Encoder, v: u64) -> Error"
-        brief: "Writes a little-endian u64."
+        brief: "Writes a little-endian u64; put_u8..u256 and put_i8..i128 are siblings."
+        example: |
+          e: bcs.Encoder
+          if bcs.encoder_init(&e, 32) != .None { return }
+          defer bcs.encoder_destroy(&e)
+          _ = bcs.put_u64(&e, 42)
+          _ = bcs.put_string(&e, "sui")
+      - name: "put_uleb128"
+        sig: "put_uleb128 :: proc(e: ^Encoder, v: u32) -> Error"
+        brief: "Writes a canonical ULEB128 u32; put_variant and put_seq_len validate ranges."
       - name: "put_string"
         sig: "put_string :: proc(e: ^Encoder, s: string) -> Error"
         brief: "Writes a UTF-8 validated, ULEB128 length-prefixed string."
+      - name: "put_option_tag"
+        sig: "put_option_tag :: proc(e: ^Encoder, present: bool) -> Error"
+        brief: "Writes the one-byte BCS Option tag (0x00 absent, 0x01 present)."
       - name: "decoder_init"
         sig: "decoder_init :: proc(data: []u8) -> Decoder"
-        brief: "Initializes a BCS decoder over bytes."
+        brief: "Initializes a BCS decoder over borrowed bytes."
+        example: |
+          d := bcs.decoder_init(bcs.encoder_bytes(&e))
+          id, _ := bcs.get_u64(&d)
+          label, _ := bcs.get_string(&d)
+          _ = id; _ = label
       - name: "get_u64"
         sig: "get_u64 :: proc(d: ^Decoder) -> (u64, Error)"
-        brief: "Reads a little-endian u64."
+        brief: "Reads a little-endian u64; get_u8..u256 and get_i8..i128 are siblings."
       - name: "get_string"
         sig: "get_string :: proc(d: ^Decoder) -> (string, Error)"
-        brief: "Reads a length-prefixed UTF-8 string."
+        brief: "Reads a length-prefixed UTF-8 string as a borrowed view."
+      - name: "get_uleb128"
+        sig: "get_uleb128 :: proc(d: ^Decoder) -> (u32, Error)"
+        brief: "Reads a canonical ULEB128 u32; non-canonical or overflowing forms error."
+        example: |
+          v, err := bcs.get_uleb128(&d)
+          _ = v; _ = err
+      - name: "finish"
+        sig: "finish :: proc(d: ^Decoder) -> Error"
+        brief: "Requires the decoder to be fully consumed (Trailing_Bytes otherwise)."
     example: |
       import "onaz:encoding/bcs"
-      
+
       Value :: struct {
           urgent: bool,
           amount: u64,
           memo:   string,
           parent: Maybe(u64),
       }
-      
+
       v := Value{true, 0x1234, "sui", u64(7)}
       data, err := bcs.marshal(v)
-      defer delete(data)
-      var got: Value
-      uerr := bcs.unmarshal(data, &got)
-      if uerr == nil { defer delete(got.memo) }
+      if err == .None {
+          defer delete(data)
+          var: Value
+          if bcs.unmarshal(data, &var) == .None {
+              defer delete(var.memo)
+          }
+      }
   - import: "onaz:compress/zstd"
     name: "zstd"
     path: "lib/compress/zstd"
-    brief: "Pure-Odin Zstandard RFC 8878 decoder and encoder with streaming and dictionary support."
+    brief: "Pure-Odin Zstandard RFC 8878 decoder and encoder with reusable state, streaming APIs, dictionaries and frame inspection."
+    details: >-
+      Pure-Odin Zstandard (RFC 8878) decoder and encoder with no foreign imports,
+      no OS-specific files and no dependency outside core: packages. Decoding
+      supports raw, RLE and compressed blocks, single and concatenated frames,
+      skippable frames, content checksums, raw and formatted dictionaries, and a
+      configurable max window size (default 8 MiB). Encoding supports levels 1-4
+      (fast and dFast strategies), optional content checksums and window logs
+      17..23. Reusable Decoder and Encoder structs own tables and buffers so
+      decoder_reset/encoder_reset keep storage across calls; decompress_into and
+      compress_into write to caller buffers with no per-call heap allocation.
+      Streaming decompress_stream and compress_stream_begin/write/end handle
+      chunked input/output with resumable Output_Too_Small state, and
+      compress_stream emits 128 KiB blocks. Dictionary training is out of scope,
+      and the package has no OS code or foreign imports.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
-    guide: "encoding"
+    guide: "enc-zstd"
     highlights:
-      - "Decodes raw, RLE, compressed, skippable, and concatenated frames plus raw and formatted dictionaries."
-      - "Encoder emits valid RFC 8878 frames with levels 1 to 22, content checksum option, and streaming API."
-      - "Zero foreign imports and bounded table/output checks; decoder tables live inline in fixed arrays."
+      - "Decodes raw, RLE, compressed, skippable and concatenated frames plus raw and formatted dictionaries."
+      - "Encoder emits valid RFC 8878 frames with levels 1..4, optional checksum, window_log config and streaming API."
+      - "Reusable decoder/encoder state with zero-alloc *_into paths and frame_content_size/parse_frame_header inspection."
     api:
       - name: "decompress"
         sig: "decompress :: proc(src: []u8, allocator := context.allocator, max_window_size := DEFAULT_MAX_WINDOW_SIZE) -> ([]u8, Error)"
         brief: "Decodes Zstandard frames into one owned byte slice."
+        example: |
+          data, err := zstd.decompress(compressed, context.allocator)
+          if err == .None { defer delete(data, context.allocator) }
+      - name: "decompress_with_dict"
+        sig: "decompress_with_dict :: proc(src, dict: []u8, allocator := context.allocator, max_window_size := DEFAULT_MAX_WINDOW_SIZE) -> ([]u8, Error)"
+        brief: "Decodes frames using a raw or formatted dictionary."
       - name: "compress"
         sig: "compress :: proc(src: []u8, level := DEFAULT_LEVEL, checksum := false, allocator := context.allocator) -> ([]u8, Error)"
-        brief: "Compresses bytes into a Zstandard frame."
+        brief: "Compresses bytes into a Zstandard frame with levels 1..4."
+        details: >-
+          level 0 selects DEFAULT_LEVEL (3); values clamp to 1..4. Allocates
+          compress_bound(len(src)) bytes, encodes and returns the written prefix.
+        example: |
+          packed, err := zstd.compress(text, 3, true, context.allocator)
+          if err == .None { defer delete(packed, context.allocator) }
       - name: "compress_bound"
         sig: "compress_bound :: proc(src_len: int) -> int"
         brief: "Returns a safe upper bound for compressed output size."
+      - name: "frame_content_size"
+        sig: "frame_content_size :: proc(src: []u8) -> (size: u64, known: bool, err: Error)"
+        brief: "Reads Frame_Content_Size from a full frame header including magic."
+        details: >-
+          Takes the frame bytes including the 4-byte magic 0xFD2FB528; skippable
+          frames return known=false without error. parse_frame_header expects the
+          slice starting at the descriptor byte after the magic and returns full
+          Frame_Header metadata.
+        example: |
+          if size, known, err := zstd.frame_content_size(packed); err == .None && known {
+            _ = size
+          }
+      - name: "parse_frame_header"
+        sig: "parse_frame_header :: proc(src: []u8) -> (Frame_Header, Error)"
+        brief: "Parses frame descriptor fields from bytes after the 4-byte magic."
       - name: "decoder_init"
         sig: "decoder_init :: proc(d: ^Decoder, cfg := Decoder_Config{}, allocator := context.allocator)"
         brief: "Initializes a reusable low-level decoder."
+        details: >-
+          Decoder_Config.max_window_size defaults to DEFAULT_MAX_WINDOW_SIZE
+          (8 MiB). decoder_destroy frees buffers/dictionary and zeroes the decoder;
+          decoder_reset keeps config, buffers and dictionary while clearing frame
+          and stream state.
+        example: |
+          d: zstd.Decoder
+          zstd.decoder_init(&d, zstd.Decoder_Config{max_window_size = 4 * 1024 * 1024}, context.allocator)
+          defer zstd.decoder_destroy(&d)
       - name: "decoder_destroy"
         sig: "decoder_destroy :: proc(d: ^Decoder)"
-        brief: "Frees a decoder's owned state."
+        brief: "Frees a decoder's owned tables, buffers and dictionary."
+      - name: "decoder_reset"
+        sig: "decoder_reset :: proc(d: ^Decoder)"
+        brief: "Resets per-frame state while keeping configuration, buffers and dictionary."
       - name: "decompress_into"
         sig: "decompress_into :: proc(d: ^Decoder, dst, src: []u8) -> (written: int, err: Error)"
-        brief: "Decodes frames into a caller-owned destination buffer."
+        brief: "Decodes all frames in src into a caller-owned destination buffer."
+        details: >-
+          Returns Output_Too_Small when dst cannot hold the output; call
+          decoder_reset before retrying with a larger buffer. Supports
+          concatenated and skippable frames.
+        example: |
+          out := make([]u8, expected_size, allocator)
+          defer delete(out, allocator)
+          n, err := zstd.decompress_into(&d, out, compressed)
+          _ = n; _ = err
+      - name: "decompress_stream"
+        sig: "decompress_stream :: proc(d: ^Decoder, dst, src: []u8) -> (read, written: int, done: bool, err: Error)"
+        brief: "Resumable chunked decoder consuming compressed input and producing output chunks."
+        details: >-
+          Returns input bytes consumed, output bytes written, and done when all
+          supplied frames complete and buffered input is drained. Retains staged
+          state when dst fills; feed more src/dst chunks until done and all input
+          consumed.
+        example: |
+          rd, wr, done, err := zstd.decompress_stream(&d, out_chunk, in_chunk)
+          _ = rd; _ = wr; _ = done; _ = err
+      - name: "decoder_set_dict"
+        sig: "decoder_set_dict :: proc(d: ^Decoder, dict: []u8) -> Error"
+        brief: "Installs a raw or formatted dictionary for later frames; clear_dictionary removes it."
+        example: |
+          if err := zstd.decoder_set_dict(&d, dict); err != .None { return }
       - name: "encoder_init"
         sig: "encoder_init :: proc(e: ^Encoder, cfg := Encoder_Config{}, allocator := context.allocator) -> Error"
-        brief: "Initializes a reusable low-level encoder."
+        brief: "Initializes a reusable low-level encoder with level, checksum and window_log."
+        details: >-
+          Encoder_Config: level 0 -> DEFAULT_LEVEL 3 clamped 1..4; window_log 0
+          -> DEFAULT_WINDOW_LOG 20 (1 MiB) clamped 17..23; checksum enables the
+          32-bit xxHash64 content checksum. Zero Encoder is valid and lazily
+          initializes defaults on first compress.
+        example: |
+          e: zstd.Encoder
+          if zstd.encoder_init(&e, zstd.Encoder_Config{level = 3, checksum = true}, context.allocator) != .None { return }
+          defer zstd.encoder_destroy(&e)
+      - name: "encoder_destroy"
+        sig: "encoder_destroy :: proc(e: ^Encoder)"
+        brief: "Frees reusable encoder tables and buffers."
+      - name: "encoder_reset"
+        sig: "encoder_reset :: proc(e: ^Encoder)"
+        brief: "Clears encoder streaming/history state while keeping tables and buffers."
       - name: "compress_into"
         sig: "compress_into :: proc(e: ^Encoder, dst, src: []u8) -> (written: int, err: Error)"
         brief: "Compresses bytes into a caller-owned destination buffer."
-      - name: "frame_content_size"
-        sig: "frame_content_size :: proc(src: []u8) -> (size: u64, known: bool, err: Error)"
-        brief: "Reads the Frame_Content_Size from the first frame header."
+        details: >-
+          Resets and clears tables, writes a frame with content size, checksum
+          option and configured window; returns Output_Too_Small if dst is short.
+          No heap allocation when the encoder is initialized and dst is large
+          enough.
+        example: |
+          dst := make([]u8, zstd.compress_bound(len(src)), allocator)
+          defer delete(dst, allocator)
+          n, err := zstd.compress_into(&e, dst, src)
+          _ = n; _ = err
+      - name: "compress_stream_begin"
+        sig: "compress_stream_begin :: proc(e: ^Encoder, dst: []u8, content_size: u64 = 0, has_content_size := false) -> (written: int, err: Error)"
+        brief: "Starts a streamed frame and writes its header."
+        details: >-
+          Follow with compress_stream_write chunks and compress_stream_end.
+          compress_stream_write returns (read, written, err) and emits 128 KiB
+          blocks; compress_stream_end flushes the final block and optional
+          checksum. Output_Too_Small retains pending bytes/state; retry with more
+          dst (empty src drains pending). When has_content_size is true, total
+          input must equal content_size.
+        example: |
+          total, err := zstd.compress_stream_begin(&e, dst, u64(len(src)), true)
+          if err != .None { return }
+          rd, wr, werr := zstd.compress_stream_write(&e, dst[total:], src)
+          _ = rd; _ = wr; _ = werr
+          endw, eerr := zstd.compress_stream_end(&e, dst[total:])
+          _ = endw; _ = eerr
+      - name: "compress_stream_write"
+        sig: "compress_stream_write :: proc(e: ^Encoder, dst, src: []u8) -> (read, written: int, err: Error)"
+        brief: "Feeds input into the streamed encoder and drains encoded blocks."
+      - name: "compress_stream_end"
+        sig: "compress_stream_end :: proc(e: ^Encoder, dst: []u8) -> (written: int, err: Error)"
+        brief: "Finalizes the streamed frame, flushing the final block and checksum."
     example: |
-      import "onaz:compress/zstd"
-      
-      data, err := zstd.decompress(compressed, context.allocator)
-      if err != nil {
-          // handle error
-      }
-      defer delete(data, context.allocator)
-      packed, cerr := zstd.compress(text, zstd.DEFAULT_LEVEL)
-      if cerr == nil { defer delete(packed) }
-  - import: "onaz:valo"
-    name: "valo"
-    path: "lib/valo"
-    brief: "Zero-reflection Valibot-style pipe validation, single-pass streaming JSON/KV parsing, and OS-thread multicore batch validation."
-    platforms: [linux, windows, darwin, wasm]
-    wasm_safe: true
-    status: "stable"
-    depends: ["onaz:encoding/njson"]
-    guide: "encoding"
-    highlights:
-      - "Zero reflection and zero struct tags: compile-time v.field proc groups bind all integer widths (i8..i64, u8..u64, int, uint), floats (f32/f64), bool, string, slices, dynamic/fixed arrays, nested objects, and struct arrays (array_of)."
-      - "Valibot-style left-to-right pipes with Odin implicit enum selectors (.Required, .Trim, .Lower, .Email, .Positive, .Finite, .Unique), inline step storage on the stack, per-step/global custom messages, and .Fail_Fast or collect-all modes."
-      - "Three-layer performance design: Layer 0 contextless primitives, Layer 1 zero-alloc sans-I/O *_into streaming engine over njson.Cursor, and Layer 2 OS-thread v.Pool batch driver with benchmark-calibrated single-core auto-switch."
-    api:
-      - name: "field"
-        sig: "field :: proc { field_str, field_bool, field_int, field_uint, field_float, field_slice_*, field_dyn_*, field_fixed_* }"
-        brief: "Binds a key name and target pointer to an inline Valibot-style pipe checked at compile time."
-      - name: "object"
-        sig: "object :: proc(name: string, children: []Field, steps: ..Object_Step) -> Field"
-        brief: "Declares a nested object schema with child fields and object-level rules."
-      - name: "array_of"
-        sig: "array_of :: proc { array_of_slice, array_of_dyn }"
-        brief: "Binds a struct slice or dynamic array using a per-item field binding procedure."
-      - name: "parse_json_into"
-        sig: "parse_json_into :: proc(src: []u8, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
-        brief: "Parses, transforms, and validates JSON in a single streaming pass with zero heap allocations."
-      - name: "parse_json"
-        sig: "parse_json :: proc(src: []u8, fields: []Field, opts: Options = {}, allocator := context.allocator) -> Report"
-        brief: "Parses, transforms, and validates JSON in one pass with allocator-owned issues and slices."
-      - name: "validate_json_into"
-        sig: "validate_json_into :: proc(src: []u8, rules: []Rule, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
-        brief: "Validates raw JSON against targetless pure-data rules with zero heap allocations."
-      - name: "validate_into"
-        sig: "validate_into :: proc(fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
-        brief: "Validates already-populated bound structs in memory with zero heap allocations."
-      - name: "parse_kv_into"
-        sig: "parse_kv_into :: proc(pairs: []Pair, fields: []Field, issues_buf: []Issue, scratch: []u8 = nil, opts: Options = {}) -> Report"
-        brief: "Parses and validates key-value pairs (query, form, headers) with zero heap allocations."
-      - name: "pool_init"
-        sig: "pool_init :: proc(p: ^Pool, cfg: Pool_Config = {}, allocator := context.allocator) -> bool"
-        brief: "Initializes a reusable native OS-thread pool for threshold-gated multicore batches."
-      - name: "parse_ndjson_batch"
-        sig: "parse_ndjson_batch :: proc(pool: ^Pool, src: []u8, out: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> (int, Batch_Report)"
-        brief: "Parses and validates NDJSON records across single-core or OS-thread shards based on batch size."
-      - name: "validate_batch"
-        sig: "validate_batch :: proc(pool: ^Pool, items: []$T, bind: proc(item: ^T, buf: []Field) -> []Field, opts: Options = {}, allocator := context.allocator) -> Batch_Report"
-        brief: "Validates a slice of structs with automatic single-core fallback below pool thresholds."
-      - name: "report_destroy"
-        sig: "report_destroy :: proc(r: ^Report)"
-        brief: "Frees allocator-owned issues and strings stored in a Report."
-    example: |
-      import v "onaz:valo"
+      import zstd "onaz:compress/zstd"
 
-      User :: struct {
-          email: string,
-          age:   i32,
+      packed, err := zstd.compress(text, zstd.DEFAULT_LEVEL, false, context.allocator)
+      if err == .None {
+          defer delete(packed, context.allocator)
+          data, derr := zstd.decompress(packed, context.allocator)
+          if derr == .None { defer delete(data, context.allocator) }
       }
-
-      u: User
-      rules := [?]v.Field{
-          v.field("email", &u.email, .Required, .Trim, .Lower, .Email, v.max(254)),
-          v.field("age",   &u.age,   .Required, v.range(18, 120, "must be 18..120")),
-      }
-      issues: [8]v.Issue
-      scratch: [256]u8
-      r := v.parse_json_string_into(`{"email":" Ada@Example.com ","age":30}`, rules[:], issues[:], scratch[:])
-      _ = r

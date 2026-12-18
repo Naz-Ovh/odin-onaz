@@ -1,0 +1,271 @@
+key: web-ratelimit
+slug: web/ratelimit
+title: "Rate Limiting"
+brief: "Integer-nanosecond GCRA, lock-free Atomic_Gcra, lazy-refill Token_Bucket, bounded Keyed_Limiter and onaz:ono middleware wiring."
+see:
+  - web
+  - web-ono
+  - web-valo
+  - build-web
+  - contract
+blocks:
+  - h2: "Rate, Decision and the clock contract"
+  - p: >-
+      `onaz:ratelimit` is a pure-Odin, allocation-conscious rate-limiting package
+      built on integer nanosecond arithmetic. No limiter reads a clock: every
+      call takes `now_ns: i64` from the caller. Use a monotonic source such as
+      `time.tick_since` over a captured boot tick (or the `now_ns_fn` field of
+      `ono.Rate_Limit_Config`) so wall-clock jumps never corrupt state. The
+      `Rate` value stores `emission_interval_ns` (time per unit cell) and
+      `burst_offset_ns` (allowed burst window = burst count times emission
+      interval).
+  - p: >-
+      Three constructors build a validated `Rate`: `rate_per_period(count,
+      period_ns, burst := 0) -> (Rate, bool)`, `rate_per_second(rps, burst := 0)`
+      and `rate_per_minute(rpm, burst := 0)`. They reject zero counts, non-positive
+      periods, `count > period_ns`, and arithmetic overflow that would exceed
+      `i64` bounds. Capacity is `burst_offset_ns / emission_interval_ns + 1`, so a
+      `rate_per_second(1, 2)` limiter admits three cells at once (the steady cell
+      plus two burst cells). An invalid or zero `Rate` causes every limiter call
+      to deny and return a zero `Decision`.
+  - p: >-
+      Every limiter returns a `Decision{allowed, remaining, retry_after_ns,
+      reset_after_ns}`. These fields map directly to HTTP rate-limit headers:
+      `remaining` to `X-RateLimit-Remaining`, `retry_after_ns` to `Retry-After`
+      after rounding up to whole seconds, and `reset_after_ns` for a reset
+      header. `allowed` false with `retry_after_ns = 0` means the request weight
+      exceeds the limiter's total capacity and will never fit immediately.
+  - code:
+      lang: odin
+      title: "Building a Rate and reading a Decision"
+      code: |
+        import "core:time"
+        import "onaz:ratelimit"
+
+        rate, ok := ratelimit.rate_per_second(10, 20) // 10 req/s, burst 20
+        if !ok { return }
+
+        lim := ratelimit.gcra_init(rate)
+        dec := ratelimit.gcra_allow(&lim, 0)
+        if !dec.allowed {
+          retry_sec := (dec.retry_after_ns + 999_999_999) / 1_000_000_000
+          _ = retry_sec
+        }
+        if dec.allowed {
+          // remaining and reset_after_ns describe the applied decision
+        }
+  - h2: "Gcra: single-threaded GCRA"
+  - p: >-
+      `Gcra` is the 24-byte single-threaded Generic Cell Rate Algorithm limiter:
+      `{rate: Rate, tat_ns: i64}` with no atomics and no heap. `tat_ns` is the
+      theoretical arrival time of the next cell. A fresh limiter is created with
+      `gcra_init(rate)`; `gcra_allow(lim, now_ns)` admits one cell,
+      `gcra_allow_n(lim, n, now_ns)` admits weighted `n` cells, `gcra_peek(lim,
+      now_ns)` evaluates without mutating, and `gcra_reset(lim)` clears `tat_ns`
+      back to a full burst. The algorithm handles backwards clock readings
+      safely by keeping the existing `tat_ns`, uses saturating arithmetic near
+      `max(i64)`, and treats `n == 0` as a non-mutating peek that reports
+      `allowed = true` with the current availability. Rejecting a weighted
+      request larger than capacity sets `retry_after_ns = 0`.
+  - bullets:
+      - "A zero `Gcra` (no `gcra_init`) has an invalid rate and denies everything."
+      - "`gcra_allow_n` mutates state only when the decision is allowed."
+      - "`gcra_peek` is useful for dry-runs, `/status` endpoints and metrics without consuming quota."
+      - "The unit-cell fast path stays in i64; weighted requests use i128 intermediates to avoid overflow."
+  - code:
+      lang: odin
+      title: "Burst, peek and weighted admission"
+      code: |
+        rate, _ := ratelimit.rate_per_second(2, 3) // capacity 4
+        lim := ratelimit.gcra_init(rate)
+
+        p := ratelimit.gcra_peek(&lim, 0)       // allowed, remaining 3
+        two := ratelimit.gcra_allow_n(&lim, 2, 0)
+        one := ratelimit.gcra_allow(&lim, 0)
+        denied := ratelimit.gcra_allow(&lim, 0)
+        _ = p; _ = two; _ = one; _ = denied
+  - h2: "Atomic_Gcra: lock-free shared limiter"
+  - p: >-
+      `Atomic_Gcra` has the same shape and 24-byte footprint as `Gcra`, but
+      `atomic_gcra_allow` and `atomic_gcra_allow_n` update the single `tat_ns`
+      word with a compare-exchange loop, so multiple `onaz:ono` worker loops (or
+      other threads) can share one limiter without a mutex. The CAS is retried
+      from the observed value until it succeeds or the decision denies, giving
+      every admitted cell a place on the same monotonic schedule. Atomic
+      operations use relaxed ordering: `tat_ns` is the only shared word, no
+      other memory is published through it, and losing CAS retries re-read the
+      word. `atomic_gcra_peek` is a non-mutating snapshot; `atomic_gcra_reset`
+      must only run when no concurrent `allow` calls are in flight.
+  - bullets:
+      - "`atomic_gcra_init(rate)` creates a fresh lock-free limiter; zero-initialised values are invalid and deny."
+      - "`atomic_gcra_allow_n(lim, n, now_ns)` supports weighted admission with the same capacity and retry semantics as `Gcra`."
+      - "Under contention, losing threads spin on the CAS; there is no blocking, allocation or lock ownership."
+      - "Use one `Atomic_Gcra` for a single global bucket or per-tenant shards keyed by hash; use `Keyed_Limiter` when you need a bounded table of independent keys."
+  - code:
+      lang: odin
+      title: "Lock-free limiter shared across worker loops"
+      code: |
+        App_State :: struct {
+          limiter: ratelimit.Atomic_Gcra,
+        }
+
+        rate, ok := ratelimit.rate_per_second(100, 200)
+        if !ok { return }
+        state := App_State{limiter = ratelimit.atomic_gcra_init(rate)}
+        dec := ratelimit.atomic_gcra_allow(&state.limiter, now_ns)
+        _ = dec
+  - h2: "Token_Bucket: lazy-refill bucket"
+  - p: >-
+      `Token_Bucket` stores balance in token-nanoseconds:
+      `{rate: Rate, tokens_ns: i64, last_ns: i64}`. One token is
+      `emission_interval_ns` units and one elapsed nanosecond refills one unit.
+      `bucket_init(rate)` starts full at capacity (`emission_interval_ns +
+      burst_offset_ns`), `bucket_reset` refills to capacity, `bucket_available`
+      lazily refills and reports whole tokens, and `bucket_allow`/`bucket_allow_n`
+      refill lazily and spend tokens. Backwards clock observations are ignored so
+      the high-water mark never rewinds, and overflow is clamped. A zero or
+      invalid bucket denies all requests.
+  - p: >-
+      GCRA and Token_Bucket expose the same `Rate` and `Decision` contract, so
+      they are interchangeable in application code. GCRA stores one theoretical
+      arrival timestamp; Token_Bucket stores a mutable token balance. Both are
+      24 bytes, allocation-free and have no locking.
+  - code:
+      lang: odin
+      title: "Refill and spend tokens"
+      code: |
+        rate, _ := ratelimit.rate_per_second(1, 2) // capacity 3 tokens
+        bucket := ratelimit.bucket_init(rate)
+        avail := ratelimit.bucket_available(&bucket, 0) // 3
+        spent := ratelimit.bucket_allow_n(&bucket, 3, 0)
+        early := ratelimit.bucket_allow(&bucket, 500_000_000) // denied
+        refilled := ratelimit.bucket_allow(&bucket, 1_000_000_000)
+        _ = avail; _ = spent; _ = early; _ = refilled
+  - h2: "Keyed_Limiter: bounded per-key state"
+  - p: >-
+      `Keyed_Limiter` is a bounded-memory open-addressed table of independent
+      GCRA schedules. `keyed_init(&kl, rate, capacity, allocator :=
+      context.allocator) -> bool` allocates one power-of-two table of `Slot{hash,
+      tat_ns, used}` (capacity rounds up to the next power of two) and zeroes it.
+      It rejects nil pointers, invalid rates, non-positive capacity, an already
+      initialised limiter and overflow. Hot calls (`keyed_allow`,
+      `keyed_allow_n`) never allocate; `keyed_destroy` frees the table. Each slot
+      stores a 64-bit FNV-1a fingerprint and `tat_ns`, not the key bytes, so memory
+      stays strictly bounded regardless of distinct key count.
+  - p: >-
+      Lookup uses linear probing with backward-shift deletion. When the table is
+      full and a new key arrives, the limiter evicts an expired slot (`tat_ns <=
+      now_ns`) if one exists, otherwise the oldest `tat_ns`, then inserts the new
+      key. `keyed_active_count(&kl)` reports occupied slots. The limiter is
+      deliberately not internally locked: guard it with a short-held mutex or
+      shard it per worker if multiple threads share it.
+  - code:
+      lang: odin
+      title: "Bounded per-key limiter with external locking"
+      code: |
+        import "core:sync"
+        import "onaz:ratelimit"
+
+        Limiter_Box :: struct {
+          mu: sync.Mutex,
+          kl: ratelimit.Keyed_Limiter,
+        }
+
+        init_limiters :: proc(box: ^Limiter_Box) -> bool {
+          rate, ok := ratelimit.rate_per_minute(120, 30)
+          if !ok { return false }
+          return ratelimit.keyed_init(&box.kl, rate, 4096)
+        }
+
+        allow_key :: proc(box: ^Limiter_Box, key: string, now_ns: i64) -> ratelimit.Decision {
+          sync.mutex_lock(&box.mu)
+          defer sync.mutex_unlock(&box.mu)
+          return ratelimit.keyed_allow(&box.kl, key, now_ns)
+        }
+  - h2: "Wiring a limiter into onaz:ono"
+  - p: >-
+      `ono.ratelimit_middleware(c, cfg)` takes
+      `ono.Rate_Limit_Config(State){limiter: ^ratelimit.Keyed_Limiter, key_fn:
+      proc(c: ^ono.Ctx(State)) -> string, now_ns_fn: proc() -> i64}`. It derives the
+      key, calls `ratelimit.keyed_allow`, always sets `X-RateLimit-Remaining`, and
+      when denied sets `Retry-After` to `ceil(retry_after_ns / 1e9)` seconds
+      (minimum 1) and returns `Http_Error{status = 429, message = "Too Many
+      Requests"}`. `now_ns_fn` defaults to `time.time_to_unix_nano(time.now())`;
+      supply a monotonic callback for accurate behaviour across clock changes. A
+      nil limiter is treated as server unavailable (500).
+  - p: >-
+      Because `Keyed_Limiter` is not thread-safe and `onaz:ono` runs multiple
+      worker loops on Linux when `loops > 1`, wrap the limiter call in a short
+      mutex or shard limiters. Never hold the lock across blocking I/O. For a
+      single global limit, `Atomic_Gcra` needs no lock at all; implement the
+      middleware with `ratelimit.atomic_gcra_allow(c.app.limiter, monotonic_ns())`
+      and map its `Decision` to the same headers.
+  - code:
+      lang: odin
+      title: "Ono middleware with shared Keyed_Limiter"
+      code: |
+        import "core:sync"
+        import "core:time"
+        import "onaz:ono"
+        import "onaz/ratelimit"
+
+        State :: struct {
+          limiter_lock: sync.Mutex,
+          limiter:      ratelimit.Keyed_Limiter,
+        }
+
+        boot_tick: time.Tick
+
+        mono_now_ns :: proc() -> i64 {
+          return time.duration_nanoseconds(time.tick_since(boot_tick))
+        }
+
+        client_key :: proc(c: ^ono.Ctx(State)) -> string {
+          key := ono.req_header(c, "X-Client")
+          if len(key) == 0 { return "anonymous" }
+          return key
+        }
+
+        rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+          sync.mutex_lock(&c.app.limiter_lock)
+          defer sync.mutex_unlock(&c.app.limiter_lock)
+          cfg := ono.Rate_Limit_Config(State){
+            limiter = &c.app.limiter,
+            key_fn = client_key,
+            now_ns_fn = mono_now_ns,
+          }
+          return ono.ratelimit_middleware(c, cfg)
+        }
+
+        main :: proc() {
+          boot_tick = time.tick_now()
+          app := ono.app_init(State, State{})
+          defer ono.app_destroy(&app)
+
+          rate, ok := ratelimit.rate_per_second(20, 40)
+          if !ok { return }
+          if !ratelimit.keyed_init(&app.state.limiter, rate, 4096) { return }
+          defer ratelimit.keyed_destroy(&app.state.limiter)
+
+          ono.get(&app, "/items/:id", get_item, rate_mw)
+          _ = ono.listen(&app, "127.0.0.1", 8080, loops = 2)
+        }
+  - h2: "Choosing a limiter"
+  - table:
+      headers:
+        - "Limiter"
+        - "State and thread safety"
+        - "Pick it when"
+      rows:
+        - - "`Gcra`"
+          - "24 bytes, single-threaded, no heap, no atomics"
+          - "One request loop or a limiter owned by one goroutine/thread; dry-run peeks and weighted admission."
+        - - "`Atomic_Gcra`"
+          - "24 bytes, lock-free CAS on one word"
+          - "A single global or sharded threshold shared by multiple worker loops without a mutex."
+        - - "`Token_Bucket`"
+          - "24 bytes, single-threaded, lazy integer refill"
+          - "You prefer classic token balance semantics or need `bucket_available` snapshots."
+        - - "`Keyed_Limiter`"
+          - "One bounded slot table allocation, not internally locked"
+          - "Per-client, per-key or per-tenant limits with bounded memory; guard externally or shard."
