@@ -1,0 +1,190 @@
+key: ui-layout
+slug: ui/layout
+title: "Layout & Containers"
+brief: "column, row, container, card, grid, scroll areas, tabs, split panes, collapsing headers and settings/nav rows."
+see:
+  - ui
+  - ui-frame
+  - ui-buttons
+  - ui-inputs
+  - ui-theme
+blocks:
+  - h2: "Linear layout: column and row"
+  - p: >-
+      column(ctx, id, opts := Container_Opts{}) and row(ctx, id, opts :=
+      Container_Opts{}) open vertical and horizontal containers; close every
+      container with ui.end(ctx). Children lay out in call order with
+      opts.gap and opts.pad in logical pixels; negative values mean theme
+      defaults (theme.gap and theme.pad). Zero sizes wrap content. grow shares
+      leftover main-axis space, align controls cross-axis placement
+      (Stretch/Start/Center/End), min_width reserves logical pixels including
+      padding, and hidden removes a child from layout.
+  - code:
+      lang: odin
+      title: "Container_Opts fields"
+      code: |
+        Container_Opts :: struct {
+          a11y_name:        string,
+          a11y_description: string,
+          gap:              i32, // < 0 = theme.gap
+          pad:              i32, // < 0 = theme.pad
+          min_width:        i32, // logical px including padding
+          hidden:           bool,
+          grow:             i32,
+          align:            Align,
+          style:            Style,
+          transparent:      bool, // inherit parent background instead of surface fill
+        }
+  - p: >-
+      row and column paint theme.surface behind their content by default; set
+      transparent = true to inherit the parent background. Shared leaf options
+      such as a11y_name, style, grow, align and hidden appear across the widget
+      family; on containers Style pad_x/pad_y and fixed sizes override theme
+      metrics without changing the layout contract.
+  - h2: "Styled boxes: container, card, group_box"
+  - bullets:
+      - "container(ctx, id, opts := Container_Box_Opts{}) -> Error: general box with horizontal, gap, pad, min_width, bg, bordered, rounding, corners, style, hidden, grow and align. bg alpha 0 is transparent unless bordered is set."
+      - "card(ctx, id, opts := Card_Opts{}) -> Error: bordered theme.surface card with an optional bold title header drawn above the children. Close with end."
+      - "group_box(ctx, id, title, opts := Group_Box_Opts{}) -> Error: labelled bordered fieldset with a muted title; supports gap, pad, min_width, hidden, grow and align."
+  - h2: "Grid, center and stack"
+  - bullets:
+      - "grid(ctx, id, opts := Grid_Opts{}) -> Error: lays visible children row-major into equal-width columns; cols <= 0 means 2, gap_x/gap_y default to theme.gap, and each row is as tall as its tallest child."
+      - "center(ctx, id, opts := Center_Opts{}) -> Error: centers each visible child at its preferred size inside the padded rect on both axes; pad < 0 clamps to 0."
+      - "stack(ctx, id, opts := Stack_Opts{}) -> Error: layers all visible children over the same padded rect; later children paint on top and win hit-testing, while hidden or disabled top layers fall through."
+  - h2: "Scrolling and collapsible sections"
+  - p: >-
+      scroll_area(ctx, id, opts := Scroll_Opts{}) opens a clipped viewport closed
+      with end. Wheel and the slim scrollbar scroll vertically, Shift+wheel and
+      wheel dx scroll horizontally, and a horizontal lane appears when content
+      overflows the full width. The vertical scrollbar reserves its lane inside
+      the viewport width whenever content overflows vertically. Viewports have a
+      small minimum size rather than overflowing children.
+  - p: >-
+      collapsing_header(ctx, id, title, expanded, opts :=
+      Collapsing_Header_Opts{}) -> (expanded_now: bool, toggled: bool, err:
+      Error) is a container closed with end. Its header row (chevron plus title)
+      toggles the body by click or Enter/Space. While collapsed, the body
+      measures, arranges and paints as nothing without the caller branching.
+      expanded_now is provisional and toggled reports the activation frame;
+      adopt expanded_now after a committed frame_end.
+  - h2: "Tabs and split panes"
+  - p: >-
+      tabs(ctx, id, labels, active, opts := Tabs_Opts{}) -> (new_active: int,
+      changed: bool, err: Error) renders a tab strip; pending click or keyboard
+      selections win over the passed active index until a commit consumes them.
+      Left/Right wrap and Home/End jump while focused. opts.icons takes per-item
+      Icon_Ref entries parallel to labels, and opts.tab_style selects Default or
+      an Underline_Bottom/Underline_Top chrome.
+  - p: >-
+      split_pane(ctx, id, ratio, opts := Split_Pane_Opts{}) -> (new_ratio: f32,
+      changed: bool, err: Error) arranges its first two visible children around
+      a 6px draggable divider. ratio clamps to [0.05, 0.95] and is further
+      clamped by min_first/min_second logical pixels; arrow keys nudge by 0.05
+      when focused. opts.vertical splits top/bottom instead of left/right. Like
+      tabs, adopt the pending new_ratio after commit.
+  - h2: "Settings cards, rows and navigation"
+  - bullets:
+      - "settings_card(ctx, id, opts := Settings_Card_Opts{}) -> Error: bordered rounded card that arranges settings rows vertically. pad below zero means theme.pad; pad = 0 gives the sheet look where rows carry their own padding."
+      - "settings_row(ctx, id, title, hint, opts := Settings_Row_Opts{}) -> Error: label/hint text block on the left and trailing children right-aligned (toggle_switch, select_button, stepper). An empty or whitespace-only hint omits the second line so the title centres against the control."
+      - "nav_row(ctx, id, label, icon: canvas.Icon, selected: bool, opts := Nav_Row_Opts{}) -> (clicked: bool, err: Error): sidebar entry with icon, label and optional trailing count (count, show_count); set has_icon = true for the icon slot, and style the selected state with accent_weak. clicked follows the provisional button rule."
+  - h2: "Nested dashboard layout"
+  - code:
+      lang: odin
+      title: "layout_panel.odin"
+      code: |
+        _ = ui.column(&ctx, "root", {gap = 8, pad = 12, transparent = true})
+
+        // Toolbar row: left text, flex spacer, two actions.
+        _ = ui.row(&ctx, "toolbar", {gap = 6})
+        _ = ui.label(&ctx, "toolbar_title", "Files")
+        _ = ui.spacer(&ctx, "toolbar_gap", {grow = 1})
+        _ = ui.button(&ctx, "refresh", "Refresh")
+        _ = ui.button(&ctx, "apply", "Apply", {kind = .Primary})
+        _ = ui.end(&ctx) // toolbar
+
+        // Two-column body with a scrollable sidebar card and split content.
+        _ = ui.split_pane(&ctx, "body", app.ratio, {min_first = 160, min_second = 280, grow = 1})
+        _ = ui.scroll_area(&ctx, "sidebar", {grow = 1})
+        _ = ui.card(&ctx, "filters", {title = "Filters", gap = 6, pad = 8})
+        _, _ = ui.toggle_switch(&ctx, "online", "Online only", app.online_only)
+        _ = ui.end(&ctx) // filters card
+        _ = ui.end(&ctx) // scroll_area
+        _ = ui.end(&ctx) // split first child
+
+        _ = ui.column(&ctx, "content", {gap = 8, grow = 1})
+        _ = ui.grid(&ctx, "tiles", {cols = 2, gap_x = 8, gap_y = 8})
+        _ = ui.card(&ctx, "tile_a", {title = "Alpha"})
+        _ = ui.label(&ctx, "alpha_body", "Last changed today")
+        _ = ui.end(&ctx)
+        _ = ui.card(&ctx, "tile_b", {title = "Beta"})
+        _ = ui.label(&ctx, "beta_body", "Archived")
+        _ = ui.end(&ctx)
+        _ = ui.end(&ctx) // grid
+        _ = ui.end(&ctx) // content (split second child)
+        _ = ui.end(&ctx) // split_pane
+        _ = ui.end(&ctx) // root
+  - h2: "Tabs, collapsing headers and settings"
+  - code:
+      lang: odin
+      title: "sections.odin"
+      code: |
+        active, tab_changed, _ := ui.tabs(&ctx, "prefs_tabs", []string{"General", "Advanced"}, app.tab)
+        if tab_changed {
+          pending_tab = active // adopt after frame_end commits
+        }
+
+        expanded, toggled, _ := ui.collapsing_header(&ctx, "advanced", "Advanced", app.advanced)
+        if toggled {
+          pending_advanced = expanded // provisional value
+        }
+        _ = ui.container(&ctx, "advanced_box", {bg = th.surface_2, bordered = true, pad = 8})
+        _ = ui.label(&ctx, "advanced_hint", "Tuning options")
+        _ = ui.end(&ctx) // advanced_box
+        _ = ui.end(&ctx) // collapsing_header
+
+        _ = ui.settings_card(&ctx, "general_card", {pad = 0})
+        _ = ui.settings_row(&ctx, "row_sync", "Sync automatically", "Runs in the background")
+        sync_changed, _ := ui.toggle_switch(&ctx, "sync", "", app.sync)
+        if sync_changed { pending_sync = !app.sync }
+        _ = ui.end(&ctx) // settings_row
+        _ = ui.settings_row(&ctx, "row_profile", "Profile", "")
+        profile_clicked, _ := ui.select_button(&ctx, "profile_select", app.profile_label())
+        if profile_clicked { open_profile_menu(&app) }
+        _ = ui.end(&ctx) // settings_row
+        _ = ui.end(&ctx) // settings_card
+        _ = ui.end(&ctx) // root
+  - h2: "Layout traps: do and don't"
+  - do_dont:
+      - title: "Close every container with end"
+        lang: odin
+        do: |
+          _ = ui.card(&ctx, "settings", {title = "Settings"})
+          _ = ui.label(&ctx, "hint", "Changes apply immediately")
+          _ = ui.end(&ctx) // card
+        dont: |
+          _ = ui.card(&ctx, "settings", {title = "Settings"})
+          _ = ui.label(&ctx, "hint", "Changes apply immediately")
+          // missing end: frame_end sees stack_len != 1 and rolls back
+        note: "An unclosed container latches Frame_Order and rolls the frame back."
+      - title: "Adopt tabs and split ratios after commit"
+        lang: odin
+        do: |
+          ratio, split_changed, _ := ui.split_pane(&ctx, "split", app.ratio, {min_first = 120})
+          _ = ui.column(&ctx, "left", {grow = 1}); _ = ui.end(&ctx)
+          _ = ui.column(&ctx, "right", {grow = 1}); _ = ui.end(&ctx)
+          _ = ui.end(&ctx)
+          committed, _ := ui.frame_end(&ctx)
+          if committed && split_changed { app.ratio = ratio }
+        dont: |
+          ratio, split_changed, _ := ui.split_pane(&ctx, "split", app.ratio)
+          if split_changed { app.ratio = ratio } // before frame_end
+          _ = ui.end(&ctx); _ = ui.end(&ctx); _ = ui.end(&ctx)
+          _ = ui.frame_end(&ctx)
+        note: "Pending ratio/tab values win over passed values until a commit consumes them; adopt only when committed."
+      - title: "Use negative gap/pad for theme defaults"
+        lang: odin
+        do: |
+          _ = ui.column(&ctx, "root", {}) // gap -1 and pad -1 resolve to theme.gap/theme.pad
+        dont: |
+          _ = ui.column(&ctx, "root", {gap = 0, pad = 0}) // flushes spacing intentionally
+        note: "Zero gap/pad is a deliberate tight layout; negative values inherit theme tokens."

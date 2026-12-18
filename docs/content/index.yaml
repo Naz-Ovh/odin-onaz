@@ -23,7 +23,16 @@ sections:
     folder: guides
     title: Core Guides
     pages:
-      - ui
+      - key: ui
+        children:
+          - ui-frame
+          - ui-theme
+          - ui-layout
+          - ui-buttons
+          - ui-inputs
+          - ui-data
+          - ui-overlays
+          - ui-a11y
       - net
       - db
       - encoding

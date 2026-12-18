@@ -1,0 +1,170 @@
+key: ui-theme
+slug: ui/theme
+title: "Theme & Tokens"
+brief: "Precision Compact light and dark defaults, validation, accent contrast helpers, token overrides and custom brand themes."
+see:
+  - ui
+  - ui-frame
+  - ui-buttons
+  - ui-inputs
+  - build-ui
+blocks:
+  - h2: "One geometry, two palettes: onaz:ui/theme"
+  - p: >-
+      Theme tokens live in the sibling package onaz:ui/theme. The caller owns the
+      theme.Theme value; widgets never hard-code colours or sizes. theme.init
+      and theme.init_dark fill the same Precision Compact geometry with light or
+      dark colours, and every field remains overridable after init. The theme is
+      bound to a ui.Context through Config.theme and must outlive the context.
+  - table:
+      headers:
+        - "Metric"
+        - "Default"
+        - "Valid range"
+      rows:
+        - - "font_size"
+          - "13 logical px"
+          - "8..128"
+        - - "pad, gap"
+          - "8, 6 logical px"
+          - "0..128"
+        - - "radius"
+          - "2 logical px (near-square controls)"
+          - "0..64"
+        - - "focus_ring_w"
+          - "2 logical px"
+          - "1..16"
+        - - "scrollbar_w"
+          - "12 logical px (hit lane; visible rail is half)"
+          - "1..64"
+  - bullets:
+      - "Light defaults: bg #f6f7f6, surface #ffffff, text #26303a, muted #5a646c, accent #087b47, accent_text #ffffff, border #cdd3d9, focus #087b47."
+      - "Dark defaults: bg #1f2329, surface #262c34, text #e8edf2, muted #9aa6b2, accent #49d68b, accent_text #06281a, border #4a545f, focus #49d68b."
+      - "State fills and neutrals: hover, pressed, selection, track, thumb and disabled complete the base set; border_bottom supplies the darker 1px bottom edge."
+      - "The geometry is flat Precision Compact: no bevel, raised, inner-line, 3D or shadow painting. Borders are crisp 1px strokes with a darker bottom tone."
+  - h2: "Init, validation and safe zero values"
+  - p: >-
+      theme.init(&th) fills the light defaults and theme.init_dark(&th) fills the
+      dark colours with identical metrics; both overwrite any previous value and
+      treat nil as a no-op. theme.valid(&th) checks that the theme is non-nil,
+      every colour is a visible premultiplied canvas.Color (alpha > 0, no channel
+      above alpha), metrics are in bounds, and any set optional token is valid.
+      The zero Theme is invalid, so a context whose theme fails validation
+      rejects frame_begin with Bad_Theme.
+  - bullets:
+      - "Optional tokens use zero as unset: init fills them, hand-built themes may leave them zero and accessors fall back to shipped tokens."
+      - "ui.context_init validates the theme once; frame_begin revalidates so a broken mutation fails cleanly before layout."
+  - code:
+      lang: odin
+      title: "Light, dark and validation"
+      code: |
+        th: theme.Theme
+        theme.init(&th)
+        if !theme.valid(&th) { return }
+
+        // Later, switch the same theme value to dark:
+        theme.init_dark(&th)
+        if !theme.valid(&th) { return }
+  - h2: "Accent derivation and WCAG contrast"
+  - p: >-
+      theme.set_accent(&th, accent) installs a runtime accent such as the value
+      chosen in an app accent picker. It sets accent and focus, and for an opaque
+      accent also derives accent_hover, accent_ink, accent_stroke, accent_weak,
+      accent_sel, selection and accent_text through theme.on_accent_ink. A
+      translucent accent updates only accent and focus, leaving derived tokens
+      untouched. A zero colour or nil theme is a no-op.
+  - bullets:
+      - "theme.on_accent_ink(accent) returns opaque white or black, whichever contrasts more; the better choice always reaches WCAG AA 4.5:1 on any opaque accent."
+      - "theme.contrast_ratio(a, b) returns the WCAG ratio (1..21) with alpha handled by unpremultiplying."
+      - "Widgets paint primary buttons with theme.accent_text when it meets 4.5:1 against the fill and otherwise pick the best-contrast candidate."
+  - code:
+      lang: odin
+      title: "Runtime accent and contrast check"
+      code: |
+        theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+        ink := theme.on_accent_ink(th.accent)
+        if theme.contrast_ratio(ink, th.accent) < 4.5 {
+          // impossible for an opaque accent, but a useful assertion in host themes
+        }
+        if err := ui.context_theme_changed(&ctx); err != nil { return }
+  - h2: "Extended tokens and fallback accessors"
+  - p: >-
+      Precision Compact appends optional tokens at the end of Theme so
+      pre-existing named and positional literals keep their meaning. Zero means
+      unset; tokens.odin exposes accessors that resolve to the closest shipped
+      token so a hand-built theme still paints sanely.
+  - table:
+      headers:
+        - "Token group"
+        - "Fields and fallback accessors"
+      rows:
+        - - "Border and disabled tones"
+          - "border_bottom, disabled_bg; control_outline_of falls back to border_bottom, then border."
+        - - "Danger tones"
+          - "danger_bg, danger_text, danger_border; danger_of falls back to danger_text; warning_of to muted; success_of to accent."
+        - - "Refresh surfaces"
+          - "surface_2, chrome, raised, faint resolved by surface_2_of, chrome_of, raised_of, faint_of."
+        - - "Accent tones"
+          - "accent_hover, accent_ink, accent_stroke, accent_weak, accent_sel resolved by matching accent_*_of accessors; set_accent fills them."
+        - - "Structural lines"
+          - "line_strong, grid_line resolved by line_strong_of and grid_line_of (fall back to border)."
+        - - "File tiles"
+          - "tile_folder, tile_video, tile_music, tile_document, tile_program, tile_archive, tile_general with Tile_Kind and tile_color(t, kind)."
+        - - "Radius and type scale"
+          - "radius_s, radius_m, radius_l, window_radius and type_title, type_row, type_muted, type_upper with matching *_of accessors falling back to radius and font_size."
+  - h2: "Custom dark and brand theme"
+  - p: >-
+      Override fields after init_dark or init, validate, then tell the context.
+      context_theme_changed bumps the internal theme generation (invalidating
+      theme-keyed measure caches) and marks the whole surface dirty so the next
+      committed frame repaints with the new tokens.
+  - code:
+      lang: odin
+      title: "brand_theme.odin"
+      code: |
+        import "onaz:gfx/canvas"
+        import ui "onaz:ui"
+        import theme "onaz:ui/theme"
+
+        make_brand_dark :: proc(th: ^theme.Theme) -> bool {
+          theme.init_dark(th)
+          th.bg = canvas.Color(0xff101418)
+          th.surface = canvas.Color(0xff161c22)
+          th.surface_2 = canvas.Color(0xff1b232b)
+          th.border = canvas.Color(0xff303a44)
+          th.border_bottom = canvas.Color(0xff232c35)
+          th.text = canvas.Color(0xffe9eef3)
+          th.muted = canvas.Color(0xff93a0ad)
+          th.radius = 4
+          th.radius_m = 6
+          theme.set_accent(th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+          return theme.valid(th)
+        }
+
+        apply_theme :: proc(ctx: ^ui.Context, th: ^theme.Theme) -> ui.Error {
+          if !make_brand_dark(th) {
+            return ui.Ui_Error.Bad_Theme
+          }
+          return ui.context_theme_changed(ctx)
+        }
+  - h2: "Overrides: do and don't"
+  - do_dont:
+      - title: "Notify the context after mutating tokens"
+        lang: odin
+        do: |
+          th.accent = canvas.Color(0xff2f81f7)
+          theme.set_accent(&th, th.accent)
+          _ = ui.context_theme_changed(&ctx)
+        dont: |
+          th.accent = canvas.Color(0xff2f81f7)
+          // no context_theme_changed: stale surface and cached measurements
+        note: "context_theme_changed bumps theme_gen and damages the full surface so theme-keyed caches and pixels refresh."
+      - title: "Use set_accent for derived ink"
+        lang: odin
+        do: |
+          theme.set_accent(&th, canvas.rgba(0x08, 0x7b, 0x47, 0xff))
+          _ = th.accent_text // derived via contrast
+        dont: |
+          th.accent = canvas.rgba(0x08, 0x7b, 0x47, 0xff)
+          th.accent_text = canvas.Color(0xffffffff) // may fail contrast on bright accents
+        note: "set_accent derives accent_text, hover, focus, selection and tints from one opaque accent."

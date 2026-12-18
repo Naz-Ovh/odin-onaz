@@ -1,0 +1,273 @@
+key: ui-data
+slug: ui/data
+title: "Data Views & Media"
+brief: "Virtualized list and table, tree views, images, app-drawn canvases, progress, spinners, separators and spacers."
+see:
+  - ui
+  - ui-frame
+  - ui-layout
+  - ui-a11y
+  - ui-overlays
+blocks:
+  - h2: "Virtualized list and table"
+  - p: >-
+      list and table each stage a single retained node regardless of dataset
+      size. Paint computes the visible row range from scroll_y and invokes the
+      row callback only for those rows with a stack buffer, so a 10,000-row
+      model queries about a screenful per frame with zero steady-state heap
+      allocation. Row callbacks and borrowed data (user, columns slice, row
+      model) must stay valid until frame_end paints.
+  - table:
+      headers:
+        - "Proc"
+        - "Signature and result"
+      rows:
+        - - "list"
+          - "list(ctx, id, row_count, selected, user, get_row: List_Row_Fn, opts := List_Opts{}) -> (List_Result, Error). List_Row_Fn is proc(user: rawptr, row: int, buf: []u8) -> string."
+        - - "table"
+          - "table(ctx, id, columns: []Table_Column, row_count, selected, user, get_cell: Table_Cell_Fn, opts := Table_Opts{}) -> (Table_Result, Error). Table_Cell_Fn is proc(user: rawptr, row, col: int, buf: []u8) -> string."
+        - - "table_rich"
+          - "table_rich(ctx, id, columns, row_count, selected, user, get_rich: Table_Rich_Cell_Fn, opts := Table_Opts{}) -> (Table_Result, Error). Same as table with Table_Opts.rich_cell set; cells return Table_Cell values."
+  - p: >-
+      List_Opts and Table_Opts accept row_height logical px (<= 0 defaults to
+      24; table header is 26), disabled, hidden, name, grow, align, style,
+      sel_marker_w and an optional Selection_Iface for multi-select. Table_Column
+      fields are title, width, min_width (<= 0 means 48), align (Left/Center/
+      Right), sortable, stretch and grow. Table_Opts adds sort_col, sort_desc and
+      flat; selection style comes from style.bg/ink/border plus sel_marker_w.
+  - bullets:
+      - "List_Result{selected, changed, sel_changed, activated, button, clicks}: selected is -1 when no row is selected; changed fires on the committed frame a selection lands; activated fires once per committed Enter/Space."
+      - "Table_Result{selected, changed, sel_changed, sort_col, sort_desc, sort_changed, col_resized, new_col_width, button, clicks, cell_clicked_row, cell_clicked_col, cell_part, check_state}: adopt selection, sort and resize after commit."
+      - "Wheel and the slim scrollbar in a 12px hit lane scroll; Up/Down/Home/End move selection and auto-scroll; Shift+wheel and wheel dx scroll horizontally when content overflows."
+      - "Ctrl+click toggles and Shift+click selects ranges through Selection_Iface; Bitset_Sel with bitset_sel_init and bitset_sel_iface is a ready-made caller-owned bitset (10k rows need 1250 bytes)."
+      - "Rich cells (Table_Cell) support Text, Icon_Text, Tile, Two_Line, Progress and Check kinds with optional leading chevrons; only visible rows are queried and body cell clicks report cell_clicked_row/col and cell_part."
+  - code:
+      lang: odin
+      title: "Virtualized list and table over a large model"
+      code: |
+        Row :: struct {
+          name:   string,
+          size:   string,
+          active: bool,
+        }
+
+        Model :: struct {
+          rows: []Row,
+        }
+
+        get_row :: proc(user: rawptr, row: int, buf: []u8) -> string {
+          m := cast(^Model)user
+          _ = buf
+          if row < 0 || row >= len(m.rows) { return "" }
+          return m.rows[row].name
+        }
+
+        get_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
+          m := cast(^Model)user
+          _ = buf
+          if row < 0 || row >= len(m.rows) { return "" }
+          r := m.rows[row]
+          switch col {
+          case 0: return r.name
+          case 1: return r.size
+          case 2: return "yes" if r.active else "no"
+          }
+          return ""
+        }
+
+        // Caller-owned storage initialized once when the model loads; keep valid through paint.
+        selection_bits: [1250]u8
+        selection: ui.Bitset_Sel
+        ui.bitset_sel_init(&selection, selection_bits[:], len(model.rows))
+
+        columns := []ui.Table_Column{
+          {title = "Name", width = 240, sortable = true},
+          {title = "Size", width = 96, align = .Right},
+          {title = "Active", stretch = true, min_width = 80},
+        }
+
+        list_res, _ := ui.list(&ctx, "sidebar_list", len(model.rows), app.list_sel, &model, get_row, {
+          row_height = 24,
+          grow = 1,
+        })
+
+        table_res, _ := ui.table(&ctx, "file_table", columns, len(model.rows), -1, &model, get_cell, {
+          row_height = 24,
+          selection = ui.bitset_sel_iface(&selection),
+          sort_col = app.sort_col,
+          sort_desc = app.sort_desc,
+          grow = 1,
+          flat = true,
+        })
+
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if list_res.changed { app.list_sel = list_res.selected }
+          if table_res.changed && table_res.selected >= 0 {
+            app.table_sel = table_res.selected
+          }
+          if table_res.sort_changed {
+            app.sort_col = table_res.sort_col
+            app.sort_desc = table_res.sort_desc
+          }
+          if table_res.col_resized >= 0 {
+            app.set_column_width(table_res.col_resized, table_res.new_col_width)
+          }
+        }
+  - h2: "Tree view"
+  - p: >-
+      tree_view(ctx, id, row_count, selected, user, get_row: Tree_Row_Fn, opts
+      := Tree_Opts{}) -> (Tree_Result, Error) virtualizes a flat visible-row
+      model. The caller owns the hierarchy: flatten only visible (expanded)
+      rows, and return Tree_Row{label, level, has_children, expanded, checkable,
+      check} from the callback. Because Node stays fixed size, the callback
+      rides a caller-owned side pool: Config.tree_cbs must be a non-empty
+      []ui.Tree_Entry (or rows paint blank).
+  - bullets:
+      - "Indent and a chevron are derived from level/has_children/expanded; opts.checks = true shows a tri-state box on every row; opts.row_height, style and sel_marker_w match list."
+      - "Left/Right collapse/expand, Up/Down/Home/End/Page navigate, Enter/Space activate. Tree_Result reports selected/changed, activated/activated_row, toggle_row with toggle_to, and check_row with check_state; the caller owns expansion and check state and adopts reports after commit."
+  - code:
+      lang: odin
+      title: "tree_view binding"
+      code: |
+        Flat_Node :: struct {
+          label:     string,
+          level:     i32,
+          children:  bool,
+          expanded:  bool,
+        }
+
+        get_tree_row :: proc(user: rawptr, row: int, buf: []u8) -> ui.Tree_Row {
+          nodes := cast(^[]Flat_Node)user
+          _ = buf
+          if row < 0 || row >= len(nodes^) { return {} }
+          n := nodes^[row]
+          return ui.Tree_Row{
+            label = n.label,
+            level = n.level,
+            has_children = n.children,
+            expanded = n.expanded,
+          }
+        }
+
+        // Config binds caller storage once: tree_cbs: [8]ui.Tree_Entry
+        tree_res, _ := ui.tree_view(&ctx, "folder_tree", len(flat_rows), app.tree_sel, &flat_rows, get_tree_row, {
+          row_height = 24,
+          checks = true,
+          grow = 1,
+        })
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if tree_res.changed { app.tree_sel = tree_res.selected }
+          if tree_res.toggle_row >= 0 {
+            app.set_expanded(tree_res.toggle_row, tree_res.toggle_to)
+          }
+          if tree_res.check_row >= 0 {
+            app.set_checked(tree_res.check_row, tree_res.check_state)
+          }
+        }
+  - h2: "Images and app-drawn canvases"
+  - p: >-
+      image(ctx, id, img: Image_View, opts := Image_Opts{}) -> Error paints a
+      caller-owned premultiplied ARGB32 buffer borrowed until frame_end paints.
+      Image_View{pixels, width, height, stride} uses stride 0 to mean width. An
+      invalid view paints a muted placeholder whenever sized and never panics.
+      Image_Fit selects Contain (zero value), Cover, Fill or None; sample selects
+      Bilinear or Nearest; rounding/corners follow buttons except Full uses
+      min(w, h)/2 (so a square avatar is circular); bordered adds a 1px theme
+      border; alt supplies the accessible name. Mutating pixels in place behind
+      an unchanged view requires context_damage_all.
+  - p: >-
+      canvas_view(ctx, id, opts := Canvas_View_Opts{}) -> Error hosts an
+      app-drawn surface inside the tree. opts.user points at a caller-owned
+      Canvas_Cbs{draw, event, user} that must outlive the staged frame. Draw
+      receives the host canvas clipped to damage intersect node clip, the node's
+      device-pixel rect and intersected damage; events arrive node-relative when
+      hovered, captured or focused (opts.focusable opts into keyboard/text
+      events). Call canvas_view_damage(ctx, handle, rel_rect) to request partial
+      redraws; calls made inside draw are queued for the next frame_begin.
+  - code:
+      lang: odin
+      title: "canvas_view callbacks"
+      code: |
+        // Package-level callbacks matching Canvas_Draw_Fn and Canvas_Event_Fn.
+        Spark_Draw :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect, damage: []canvas.Rect) {
+          _ = user
+          _ = damage
+          canvas.fill_rect(c, rect, canvas.rgba(20, 40, 60, 255))
+        }
+
+        Spark_Event :: proc(user: rawptr, ctx: ^ui.Context, h: ui.Node_Handle, ev: ui.Canvas_Event) {
+          _ = user
+          if ev.kind == .Pointer_Down {
+            _ = ui.canvas_view_damage(ctx, h, {0, 0, 64, 32})
+          }
+        }
+  - code:
+      lang: odin
+      title: "image and canvas_view usage"
+      code: |
+        // image: borrowed pixels; keep the slice alive until frame_end paints.
+        avatar := ui.Image_View{pixels = app.avatar_pixels, width = 64, height = 64}
+        _ = ui.image(&ctx, "avatar", avatar, {
+          width = 48,
+          height = 48,
+          rounding = .Full,
+          alt = "Profile photo",
+          bordered = true,
+        })
+
+        // canvas_view: user points at a caller-owned Canvas_Cbs bundle.
+        spark_cbs := ui.Canvas_Cbs{draw = Spark_Draw, event = Spark_Event}
+        _ = ui.canvas_view(&ctx, "sparkline", {
+          user = rawptr(&spark_cbs),
+          width = 240,
+          height = 96,
+          focusable = true,
+        })
+  - h2: "Progress, spinners, separators and spacers"
+  - bullets:
+      - "progress(ctx, id, frac: f32, opts := Progress_Opts{}) -> Error: thin 4px bar by default (opts.thickness overrides logical px); frac clamps to 0..1; indeterminate = true with phase (wrapped to [0, 1)) animates a sliding accent segment."
+      - "spinner(ctx, id, phase: f32, opts := Spinner_Opts{}) -> Error: Loading_Kind Spinner (zero), Dots or Pulse; size <= 0 means 16 logical px; color 0 uses theme.accent; optional label paints to the right. The host supplies phase each frame."
+      - "separator(ctx, id, opts := Separator_Opts{}) -> Error: crisp 1px horizontal or vertical line; opts.style.border overrides the tone."
+      - "spacer(ctx, id, opts := Spacer_Opts{}) -> Error: reserves size logical px on the main axis or grows with grow for flex gaps. separator and spacer are non-focusable and non-interactive."
+  - code:
+      lang: odin
+      title: "progress and spinner"
+      code: |
+        if app.loading {
+          _ = ui.spinner(&ctx, "busy", app.spin_phase, {kind = .Dots, label = "Loading", size = 16})
+          _ = ui.progress(&ctx, "upload", -1, {indeterminate = true, phase = app.spin_phase, grow = 1})
+        } else {
+          _ = ui.progress(&ctx, "upload", app.upload_frac, {thickness = 6, grow = 1})
+        }
+        _ = ui.separator(&ctx, "divider", {vertical = false})
+  - h2: "Data view traps: do and don't"
+  - do_dont:
+      - title: "Keep borrowed row data alive through frame_end"
+        lang: odin
+        do: |
+          // model and columns are caller storage that outlives frame_end paint.
+          res, _ := ui.table(&ctx, "files", columns, len(model.rows), app.selected, &model, get_cell)
+          committed, _ := ui.frame_end(&ctx)
+          if committed && res.changed { app.selected = res.selected }
+        dont: |
+          columns := make_columns_on_heap() // local temporary, freed before paint
+          _, _ = ui.table(&ctx, "files", columns, len(model.rows), 0, &model, get_cell)
+          delete(columns)
+          _ = ui.frame_end(&ctx)
+        note: "Columns, user data and callbacks are borrowed until frame_end paints; callbacks run only for visible rows."
+      - title: "Adopt table sort and resize after commit"
+        lang: odin
+        do: |
+          res, _ := ui.table(&ctx, "files", columns, len(model.rows), app.sel, &model, get_cell, {sort_col = app.sort_col, sort_desc = app.sort_desc})
+          committed, _ := ui.frame_end(&ctx)
+          if committed {
+            if res.sort_changed { app.sort_col = res.sort_col; app.sort_desc = res.sort_desc }
+            if res.col_resized >= 0 { app.set_column_width(res.col_resized, res.new_col_width) }
+          }
+        dont: |
+          res, _ := ui.table(&ctx, "files", columns, len(model.rows), app.sel, &model, get_cell, {sort_col = app.sort_col})
+          if res.sort_changed { app.sort_col = res.sort_col } // before frame_end
+          _ = ui.frame_end(&ctx)
+        note: "Sort, selection and divider resize results are pending values until a commit consumes them."

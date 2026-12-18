@@ -1,0 +1,332 @@
+key: ui-inputs
+slug: ui/inputs
+title: "Inputs & Forms"
+brief: "Text, numeric and choice controls with explicit caller buffers, staged edits and commit-time state adoption."
+see:
+  - ui
+  - ui-frame
+  - ui-buttons
+  - ui-overlays
+  - ui-a11y
+blocks:
+  - h2: "The input contract: caller-owned state"
+  - p: >-
+      onaz:ui never owns form state. Every input takes the current value from
+      the caller and returns a staged result; dispatch parks pending edits,
+      toggles, selections and steps on committed nodes, and the next build
+      reports them provisionally." No hidden allocation happens: text buffers
+      are copied into the context's ping-pong string halves, and anything the
+      app should keep must be copied into app-owned fixed buffers before the
+      next frame_begin.
+  - bullets:
+      - "Returned strings (Text_Result.value, Search_Result.value, text_area out, Number_Result.text and Combo_Result.text) are staged views valid this frame only; copy on commit."
+      - "Adopt changed values, selections and edited buffers only when frame_end reports committed."
+      - "Config.clipboard enables Ctrl+C/X/V for text_field and text_area; Config.undo_snaps enables Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y undo."
+  - h2: "Text inputs: text_field, search_field, text_area"
+  - table:
+      headers:
+        - "Proc"
+        - "Signature and result"
+      rows:
+        - - "text_field"
+          - "text_field(ctx, id, value, opts := Text_Field_Opts{}) -> (Text_Result{value, changed}, Error). Single-line editor with placeholder, password masking, read_only, invalid, required and optional leading icon_ref."
+        - - "search_field"
+          - "search_field(ctx, id, value, opts := Search_Field_Opts{}) -> (Search_Result{value, changed, cleared}, Error). Text editing plus a trailing hint chip while empty (opts.hint) and a clear button while non-empty; a clear release reports cleared=true."
+        - - "text_area"
+          - "text_area(ctx, id, value, opts := Text_Area_Opts{}) -> (out: string, changed: bool, err: Error). Multi-line editor; opts.rows defaults to 4, opts.wrap enables soft wrapping, and vertical scrolling follows the caret."
+  - bullets:
+      - "Keyboard editing covers caret movement, Shift selection, Ctrl+word motion, Ctrl+A, clipboard chords and undo. Password fields preserve the real UTF-8 buffer while masking paint, caret and selection with '*'."
+      - "read_only fields stay focusable, selectable and copyable but block edits, paste, cut and delete; invalid paints the danger border; required reports the Required accessibility state."
+  - code:
+      lang: odin
+      title: "Explicit caller buffers for text_field, search_field and text_area"
+      code: |
+        App :: struct {
+          name_buf:    [64]u8,
+          name_len:    int,
+          query_buf:   [64]u8,
+          query_len:   int,
+          note_buf:    [512]u8,
+          note_len:    int,
+        }
+
+        app_text :: proc(buf: []u8, n: int) -> string {
+          return string(buf[:n])
+        }
+
+        // Build phase (inside frame_begin .. frame_end).
+        name_res, _ := ui.text_field(&ctx, "name", app_text(app.name_buf[:], app.name_len), {
+          placeholder = "Project name",
+          required = true,
+        })
+        query_res, _ := ui.search_field(&ctx, "search", app_text(app.query_buf[:], app.query_len), {
+          placeholder = "Filter files",
+          hint = "Ctrl K",
+        })
+        note_out, note_changed, _ := ui.text_area(&ctx, "notes", app_text(app.note_buf[:], app.note_len), {
+          rows = 4,
+          wrap = true,
+          placeholder = "Notes",
+        })
+
+        // Stage copies in fixed storage; widget views die at next frame_begin.
+        pending_name_buf: [64]u8
+        pending_name_len: int
+        pending_name_set: bool
+        pending_query_buf: [64]u8
+        pending_query_len: int
+        pending_query_set: bool
+        pending_note_buf: [512]u8
+        pending_note_len: int
+        pending_note_set: bool
+
+        if name_res.changed {
+          pending_name_len = copy(pending_name_buf[:], name_res.value)
+          pending_name_set = true
+        }
+        if query_res.changed {
+          pending_query_len = copy(pending_query_buf[:], query_res.value)
+          pending_query_set = true
+        }
+        if note_changed {
+          pending_note_len = copy(pending_note_buf[:], note_out)
+          pending_note_set = true
+        }
+
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if pending_name_set {
+            app.name_len = copy(app.name_buf[:], pending_name_buf[:pending_name_len])
+          }
+          if pending_query_set {
+            app.query_len = copy(app.query_buf[:], pending_query_buf[:pending_query_len])
+          }
+          if pending_note_set {
+            app.note_len = copy(app.note_buf[:], pending_note_buf[:pending_note_len])
+          }
+        }
+  - h2: "Numbers and sliders"
+  - p: >-
+      number_input(ctx, id, value, opts := Number_Input_Opts{}) ->
+      (Number_Result, Error) is a single-line numeric field with range and step
+      sanitisation. Typing accepts numeric characters only; Enter, arrow keys and
+      the wheel commit a clamped, stepped value. Number_Result{value, text,
+      changed, valid, invalid} reports changed only on a commit gesture whose
+      parsed value differs from the passed value; unparseable or out-of-range
+      text sets valid=false and invalid=true (danger border).
+  - p: >-
+      slider(ctx, id, value, opts := Slider_Opts{}) -> (new_val: f32, changed:
+      bool, err: Error) returns the clamped and quantised value, except a pending
+      drag or keyboard value wins over passed value until a commit consumes it.
+      The zero Slider_Opts means 0..1; min_val/max_val/step define the range.
+  - p: >-
+      stepper(ctx, id, value, opts := Stepper_Opts{}) -> (new_value: i32,
+      changed: bool, err: Error) renders a minus/value/plus pill with pointer
+      zones and Left/Right/Up/Down/Home/End keys; pending values mirror tabs and
+      remain provisional until commit.
+  - code:
+      lang: odin
+      title: "number_input, slider and stepper binding"
+      code: |
+        width_res, _ := ui.number_input(&ctx, "width", app.width, {
+          min_val = 16,
+          max_val = 4096,
+          step = 1,
+          invalid = app.width_touched && !app.width_valid,
+        })
+        if width_res.changed {
+          pending_width = width_res.value
+          width_dirty = true
+        }
+
+        volume, vol_changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100, step = 1})
+        if vol_changed {
+          pending_volume = volume
+          volume_dirty = true
+        }
+
+        count, count_changed, _ := ui.stepper(&ctx, "count", app.count, {min_val = 1, max_val = 64, step = 1})
+        if count_changed {
+          pending_count = count
+          count_dirty = true
+        }
+
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if width_dirty { app.width = pending_width; width_dirty = false }
+          if volume_dirty { app.volume = pending_volume; volume_dirty = false }
+          if count_dirty { app.count = pending_count; count_dirty = false }
+        }
+  - h2: "Checkboxes, toggles and radios"
+  - bullets:
+      - "checkbox(ctx, id, text, value, opts := Checkbox_Opts{}) -> (bool, Error) returns the provisional post-activation value (toggled on the activation frame), not a changed flag; opts.indeterminate paints the mixed dash."
+      - "toggle(ctx, id, label, on, opts := Toggle_Opts{}) -> (changed: bool, err: Error) returns changed=true only on the activation frame and paints the flipped pill side; flip app state after commit."
+      - "toggle_switch(ctx, id, label, on, opts := Toggle_Switch_Opts{}) -> (changed: bool, err: Error) is the bare 37x21 pill switch with optional trailing label; same toggle rule."
+      - "radio(ctx, id, label, selected, opts := Radio_Opts{}) -> (selected_now: bool, err: Error) returns true when already selected on idle frames and on the activation frame that selects it; adopt with if selected_now { app.mode = this_mode } after commit (re-clicking a selected radio is idempotent)."
+  - code:
+      lang: odin
+      title: "Choice controls with commit adoption"
+      code: |
+        notify_now, _ := ui.checkbox(&ctx, "notify", "Notify when done", app.notify)
+        auto_changed, _ := ui.toggle_switch(&ctx, "autosave", "Save automatically", app.autosave)
+        compact_changed, _ := ui.toggle(&ctx, "compact", "Compact rows", app.compact)
+        light_now, _ := ui.radio(&ctx, "mode_light", "Light", app.mode == .Light)
+        dark_now, _ := ui.radio(&ctx, "mode_dark", "Dark", app.mode == .Dark)
+
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if notify_now != app.notify { app.notify = notify_now }
+          if auto_changed { app.autosave = !app.autosave }
+          if compact_changed { app.compact = !app.compact }
+          if light_now { app.mode = .Light }
+          if dark_now { app.mode = .Dark }
+        }
+  - h2: "Select button and combo box"
+  - p: >-
+      select_button(ctx, id, value, opts := Select_Button_Opts{}) -> (clicked:
+      bool, err: Error) draws the current value with a chevron and reports a
+      click; the host owns the list half. Onaz:ui/overlay provides
+      Select_Dropdown: set dropdown.shortcut_ctx = &ctx before opening for frame
+      scale, anchor with overlay.select_anchor(&ctx, id), open with
+      select_dropdown_open, forward events to select_dropdown_input, and draw
+      after the base UI with select_dropdown_draw.
+  - p: >-
+      combo_box(ctx, id, value, item_count, user, get_item, opts :=
+      Combo_Box_Opts{}) -> (Combo_Result, Error) is an editable field with a
+      filtered suggestion panel. Combo_Item_Fn is proc(user: rawptr, row: int,
+      buf: []u8) -> string; it may fill the stack buffer or return borrowed
+      stable strings. Filtering is case-insensitive substring match; Down/Up
+      move, Enter accepts the highlighted item (accepted_index >= 0) or free
+      text (accepted_index = -1), Escape closes. Combo_Result{text, changed,
+      selected, accepted, accepted_index, open} reports the staged text view.
+  - code:
+      lang: odin
+      title: "select_button with overlay and combo_box"
+      code: |
+        // --- select_button + overlay.Select_Dropdown ---
+        dropdown.shortcut_ctx = &ctx
+        theme_clicked, _ := ui.select_button(&ctx, "theme_select", app.theme_labels[app.theme_index])
+        if theme_clicked {
+          if anchor, ok := overlay.select_anchor(&ctx, "theme_select"); ok {
+            overlay.select_dropdown_open(&dropdown, anchor, app.theme_labels[:], app.theme_index)
+          }
+        }
+        // Event phase, while open (before base dispatch):
+        if overlay.select_dropdown_is_open(&dropdown) {
+          choice := overlay.select_dropdown_input(&dropdown, ev)
+          if choice.changed {
+            pending_theme_index = choice.chosen
+            theme_dirty = true
+          }
+        }
+        // Paint phase, after the base frame paints:
+        if overlay.select_dropdown_is_open(&dropdown) {
+          _ = overlay.select_dropdown_draw(&dropdown, surface, iface, th)
+        }
+
+        // --- combo_box with a borrowed item array ---
+        Env_List :: struct { items: []string }
+
+        env_item :: proc(user: rawptr, row: int, buf: []u8) -> string {
+          list := cast(^Env_List)user
+          _ = buf
+          if row < 0 || row >= len(list.items) { return "" }
+          return list.items[row]
+        }
+
+        env_list := Env_List{items = []string{"development", "staging", "production"}}
+        combo, _ := ui.combo_box(&ctx, "environment", app_text(app.env_buf[:], app.env_len), len(env_list.items), &env_list, env_item, {
+          placeholder = "Environment",
+          max_visible = 6,
+        })
+        if combo.changed {
+          pending_env_len = copy(pending_env_buf[:], combo.text)
+          env_dirty = true
+        }
+        // After commit: apply env_dirty to app.env_buf/env_len, drop env_dirty.
+  - h2: "File picker and drag-and-drop"
+  - p: >-
+      file_picker(ctx, id, selected_path, opts := File_Picker_Opts{}) ->
+      (File_Picker_Result, Error) is a drop zone with a Browse button and a
+      clear strip when a path is set. Dispatch Drop_Hover/Drop_Leave/File_Drop
+      events through ui.dispatch; the next build reports File_Picker_Result{
+      browse_clicked, cleared, dropped, dropped_path, button, clicks }. Options
+      cover placeholder, accept (appended as a hint), browse_label, folder,
+      disabled, hidden, name, grow and align. dropped_path is a staged view:
+      copy it into fixed app storage before the next frame.
+  - code:
+      lang: odin
+      title: "file_picker binding"
+      code: |
+        fp, _ := ui.file_picker(&ctx, "import_file", app_import_path(app), {
+          placeholder = "Drop a file or browse",
+          accept = ".png,.jpg",
+          browse_label = "Choose file",
+        })
+        if fp.browse_clicked {
+          open_host_file_dialog(&app)
+        }
+        if fp.cleared {
+          pending_clear_path = true
+        }
+        if fp.dropped {
+          pending_path_len = copy(pending_path_buf[:], fp.dropped_path)
+          pending_path_set = true
+        }
+
+        committed, _ := ui.frame_end(&ctx)
+        if committed {
+          if pending_clear_path {
+            app.import_len = 0
+            pending_clear_path = false
+          }
+          if pending_path_set {
+            app.import_len = copy(app.import_buf[:], pending_path_buf[:pending_path_len])
+            pending_path_set = false
+          }
+        }
+  - h2: "Input traps: do and don't"
+  - do_dont:
+      - title: "Copy staged strings before the next frame"
+        lang: odin
+        do: |
+          res, _ := ui.text_field(&ctx, "name", app_name(app))
+          if res.changed {
+            pending_name_len = copy(pending_name_buf[:], res.value)
+            pending_name_set = true
+          }
+          committed, _ := ui.frame_end(&ctx)
+          if committed && pending_name_set { app_set_name(app, pending_name_buf[:pending_name_len]) }
+        dont: |
+          res, _ := ui.text_field(&ctx, "name", app_name(app))
+          if res.changed {
+            app.name_str = res.value // aliases a context string half
+          }
+          _ = ui.frame_end(&ctx)
+        note: "Returned strings view the ping-pong halves and are overwritten by the next frame's staging."
+      - title: "Treat checkbox as a value, toggle as a changed flag"
+        lang: odin
+        do: |
+          checked, _ := ui.checkbox(&ctx, "agree", "I agree", app.agree)
+          flipped, _ := ui.toggle(&ctx, "airplane", "Airplane mode", app.airplane)
+          committed, _ := ui.frame_end(&ctx)
+          if committed {
+            app.agree = checked
+            if flipped { app.airplane = !app.airplane }
+          }
+        dont: |
+          changed, _ := ui.checkbox(&ctx, "agree", "I agree", app.agree)
+          if changed { app.agree = !app.agree } // checked is already the new value
+        note: "checkbox returns the provisional new boolean; toggle and toggle_switch return changed only on the activation frame."
+      - title: "Adopt slider, stepper and pending values after commit"
+        lang: odin
+        do: |
+          v, changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100})
+          if changed { pending_volume = v; volume_dirty = true }
+          committed, _ := ui.frame_end(&ctx)
+          if committed && volume_dirty { app.volume = pending_volume; volume_dirty = false }
+        dont: |
+          v, changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100})
+          if changed { app.volume = v } // before frame_end
+          _ = ui.frame_end(&ctx)
+        note: "Pending slider/stepper values win over the passed value until a commit consumes them; adopt after committed."

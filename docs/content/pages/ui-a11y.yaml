@@ -1,0 +1,265 @@
+key: ui-a11y
+slug: ui/a11y
+title: "Accessibility, Focus & IME"
+brief: "A11y snapshots and diffs, accessibility actions, keyboard focus and modal traps, IME composition and the platform bridge."
+see:
+  - ui
+  - ui-frame
+  - ui-inputs
+  - ui-overlays
+  - paradigm
+blocks:
+  - h2: "Opt-in accessibility snapshot"
+  - p: >-
+      Accessibility is off by default and costs nothing while disabled. Enable
+      it by binding caller pools in Config: set a11y_enabled = true and provide
+      non-empty a11y_nodes and a11y_prev slices (a11y_changes and
+      a11y_overrides may be empty; pools are never grown). context_init rejects
+      an enabled snapshot without the two required pools.
+  - p: >-
+      After every committed frame, between commit and paint, the core rebuilds
+      a preorder snapshot of the retained tree. Each A11y_Node carries:
+      id/parent/child_count linkage (children follow their parent in preorder and
+      subtrees are contiguous), kind, sub_index (-1 for real nodes, >= 0 for
+      synthetic items), role, widget_id, name, description, value_text or
+      value_num with min_val/max_val/step_val, has_value_text/has_value_num,
+      indeterminate, states bit set, actions bit set, device-pixel bounds and
+      the node handle (zero for synthetic items).
+  - bullets:
+      - "A11y_Id packs slab index and generation, so an id is stable exactly while its widget lives and never collides with a reused slot. Synthetic item ids set the high bit."
+      - "A11y_Role vocabulary: None, Window, Group, Button, Checkbox, Switch, Radio, Text_Field, Text_Area, Label, Link, List, List_Item, Table, Row, Cell, Column_Header, Tab_List, Tab, Menu, Menu_Item, Slider, Spin_Button, Progress_Bar, Combo_Box, Dialog, Tooltip, Scroll_Area, Image, Separator, Tree, Tree_Item. a11y_role_name returns the bridge spelling."
+      - "A11y_State bits: Focused, Focusable, Disabled, Checked, Mixed, Selected, Expanded, Pressed, Read_Only, Required, Invalid, Modal, Hidden, Indeterminate."
+      - "A11y_Action bits: Press, Toggle, Focus, Set_Value, Expand, Scroll_Into_View."
+      - "Composite widgets emit synthetic child entries for tabs/segmented segments, menu bar titles and table column headers. Visible virtualized list/table rows and cells and tree items are materialized too, with row identity in value_num and selection carried on the parent while a row is selected."
+  - p: >-
+      Names resolve from opts.name, then the widget label, then kind fallbacks
+      (placeholder for fields, tooltip text for icon buttons, alt for images,
+      title for cards), then the widget id for focusable kinds. Every widget
+      opts struct accepts a11y_name and a11y_description; text kinds accept
+      required. These overrides stage and commit like other properties, so a
+      rolled-back frame keeps the previous override. Password fields never
+      expose a text value.
+  - code:
+      lang: odin
+      title: "Enable the snapshot and read entries"
+      code: |
+        a11y_nodes: [512]ui.A11y_Node
+        a11y_prev: [512]ui.A11y_Node
+        a11y_changes: [512]ui.A11y_Change
+        a11y_overrides: [128]ui.A11y_Override
+
+        cfg := ui.Config{
+          nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+          damage = damage[:], theme = &th, text = iface,
+          a11y_enabled = true,
+          a11y_nodes = a11y_nodes[:], a11y_prev = a11y_prev[:],
+          a11y_changes = a11y_changes[:], a11y_overrides = a11y_overrides[:],
+        }
+        if err := ui.context_init(&ctx, cfg); err != nil { return }
+
+        // After frame_end committed and before the next frame_begin:
+        for node in ui.a11y_snapshot(&ctx) {
+          // node strings borrow the committed half: consume before next frame_begin
+          _ = node.role
+        }
+        if node, ok := ui.a11y_find(&ctx, some_id); ok {
+          _ = node
+        }
+  - h2: "Per-frame change list"
+  - p: >-
+      a11y_change_list(ctx) -> A11y_Changes returns the diff between the
+      previous and current snapshots: entries holds Added and Changed ids in new
+      preorder followed by Removed ids in previous preorder, plus focus_changed,
+      prev_focus, focus and overflow. A11y_Change{kind, id, parent} classifies
+      each entry with A11y_Change_Kind Added/Removed/Changed. If a pool is too
+      small the snapshot truncates and overflow is set instead of failing.
+      Snapshot strings are valid until the next frame_begin, and change entries
+      until the next committed frame.
+  - code:
+      lang: odin
+      title: "Raise events from the frame diff"
+      code: |
+        ch := ui.a11y_change_list(&ctx)
+        if ch.overflow {
+          // pools were too small: raise a full tree-changed event or grow storage
+        }
+        for entry in ch.entries {
+          switch entry.kind {
+          case .Added:
+            raise_structure_changed(entry.parent, entry.id)
+          case .Changed:
+            raise_property_changed(entry.id)
+          case .Removed:
+            raise_structure_changed(entry.parent, entry.id)
+          }
+        }
+        if ch.focus_changed {
+          raise_focus_changed(ch.prev_focus, ch.focus)
+        }
+  - h2: "Accessibility actions with a11y_invoke"
+  - p: >-
+      a11y_invoke(ctx, id, action, text_value = "", num_value = 0) -> (ok: bool,
+      err: Error) dispatches an accessibility action between frames (never while
+      a build is open). It routes through the same pending slots as pointer and
+      keyboard dispatch, so the next committed build reports the result
+      provisionally exactly once, and a rolled-back frame keeps it pending.
+      Focus and Scroll_Into_View act immediately; Press/Toggle stage pending
+      activations; Set_Value stages numeric values for slider/stepper/split/
+      list/table/tree/tabs/segmented/number input or feeds text_value through the
+      real edit path (replace-all for text field/area/search; insertion for combo
+      box). Expand toggles menu bar items, collapsing headers, combo boxes and
+      tree nodes. Unavailable actions return (false, nil); stale or unknown ids
+      return (false, Bad_Handle).
+  - code:
+      lang: odin
+      title: "Invoke an action"
+      code: |
+        // Between dispatch and frame_begin:
+        if ok, err := ui.a11y_invoke(&ctx, button_id, .Press); err != nil {
+          // Bad_Handle for a stale id; ok=false, err=nil means not available
+        }
+        if ok, _ := ui.a11y_invoke(&ctx, slider_id, .Set_Value, "", 75); ok {
+          // pending slider value lands on the next committed build
+        }
+        if ok, _ := ui.a11y_invoke(&ctx, field_id, .Set_Value, "new text"); ok {
+          // replaces the field buffer through the edit path
+        }
+        if ok, _ := ui.a11y_invoke(&ctx, node_id, .Focus); ok {
+          // focus moves at once
+        }
+  - h2: "Keyboard focus and modal traps"
+  - p: >-
+      Focus is part of the retained tree. Tab and Shift+Tab are handled by
+      ui.dispatch, moving through focusable committed nodes in preorder and
+      wrapping. Focusable kinds include buttons, icon buttons, check boxes,
+      toggles, radio buttons, sliders, text fields, search fields, text areas,
+      number inputs, combo boxes, steppers, tabs, segmented controls, split
+      panes, scroll areas, lists, tables, tree views, file pickers, menu bars,
+      collapsing headers, canvas views with focusable = true, chips, select
+      buttons, nav rows and toggle switches. Disabled or hidden nodes and zero
+      rects are skipped; revealing focus scrolls ancestor scroll areas.
+  - bullets:
+      - "Keyboard and accessibility focus paint the focus outline; pointer focus paints it only on text inputs (:focus-visible behaviour). Focus loss clears text selection and cancels an active IME composition."
+      - "push_modal(ctx, root) saves the current focus and traps Tab/Shift+Tab plus pointer focus inside root's subtree (root from ui.handle_of_id), moving focus to the subtree's first focusable. pop_modal restores saved focus; nesting is capped by MODAL_MAX (8)."
+      - "modal_depth reports active traps and focused_handle returns the currently focused Node_Handle. onaz:ui/dialog bind_context uses push_modal so a modal dialog keeps Tab inside its content subtree."
+      - "Window_Focus gained=false clears hover, capture and focus. Pointer focus moves focus too, but keeps the ring off non-text widgets."
+  - code:
+      lang: odin
+      title: "Manual modal focus trap"
+      code: |
+        root := ui.handle_of_id(&ctx, "drawer")
+        if ui.push_modal(&ctx, root) {
+          defer _ = ui.pop_modal(&ctx)
+          // While trapped, Tab cycles only inside root; pointer focus outside
+          // redirects back into the subtree.
+          _ = ui.focused_handle(&ctx)
+          _ = ui.modal_depth(&ctx)
+        }
+  - h2: "IME composition"
+  - p: >-
+      Typing-method composition is handled by the focused text node. Three
+      events join ui.Event and mirror the platform contract:
+      Ime_Preedit{bytes, cursor_begin, cursor_end}, Ime_Commit{bytes} and
+      Ime_Cancel{}. An empty preedit or -1/-1 cursors cancels composition.
+      Eligible nodes are Text_Field, Text_Area, Number_Input and Combo_Box when
+      focused, enabled and not read_only. IME_CAP bounds the preedit buffer at
+      512 bytes, trimmed on a UTF-8 rune boundary.
+  - bullets:
+      - "A preedit never mutates the committed buffer: paint renders prefix plus underlined preedit plus suffix with an IME caret/selection inside it."
+      - "Commit inserts text at the captured range (or the live selection when no composition is active) and ends composition; an empty commit only cancels. Cancel, Escape and plain typing also drop the composition."
+      - "ime_caret_rect(ctx) -> (canvas.Rect, bool) reports the focused caret rect in physical surface pixels for window_set_ime_area; false when no eligible text node is focused. ime_text, ime_range, ime_disp_caret, ime_disp_sel, ime_compose_text_area and ime_paint_underline expose composition state and painting helpers."
+  - code:
+      lang: odin
+      title: "Forward platform IME events and anchor the candidate window"
+      code: |
+        // Translate and dispatch platform events before frame_begin.
+        if pre, ok := plat_ev.(plat.Ime_Preedit); ok {
+          _, _ = ui.dispatch(&ctx, ui.Event(ui.Ime_Preedit{
+            bytes = transmute([]u8)pre.text,
+            cursor_begin = pre.cursor_begin,
+            cursor_end = pre.cursor_end,
+          }))
+        }
+        if com, ok := plat_ev.(plat.Ime_Commit); ok {
+          _, _ = ui.dispatch(&ctx, ui.Event(ui.Ime_Commit{
+            bytes = transmute([]u8)com.text,
+          }))
+        }
+
+        // After a committed frame, feed the caret rect to the platform:
+        if rect, ok := ui.ime_caret_rect(&ctx); ok {
+          _ = plat.window_set_ime_area(p, win, rect)
+          _ = plat.window_set_text_input(p, win, true)
+        } else {
+          _ = plat.window_set_text_input(p, win, false)
+        }
+  - h2: "onaz:platform/a11y: screen-reader bridges"
+  - p: >-
+      The platform bridge package wraps a ui.Context snapshot for Windows UI
+      Automation, Linux AT-SPI2 and macOS NSAccessibility. a11y_bridge_attach(b,
+      A11y_Bridge_Config{ctx, nodes, prev, changes, overrides, x_off, y_off,
+      scale_permille, allocator}) binds the bridge without enabling snapshot
+      work. a11y_bridge_detach frees any lazy pools and clears the binding.
+      When no pools are bound, a11y_bridge_enable allocates defaults once on the
+      first OS ask (512 nodes, 512 changes, 128 overrides, about 96 KiB) and
+      re-inits the context with a11y_enabled; a11y_bridge_disable turns the
+      snapshot back off while keeping pools. a11y_bridge_enabled reports state.
+  - bullets:
+      - "Queries: a11y_bridge_snapshot(b) -> []ui.A11y_Node, a11y_bridge_find(b, id) -> (ui.A11y_Node, bool), a11y_bridge_invoke(b, id, action, text_value, num_value) -> (bool, plat.Error), a11y_bridge_flush(b) -> ui.A11y_Changes, a11y_bridge_moved(b)."
+      - "Linux: a11y_bridge_attach_linux(b) -> (fd: i32, err: A11y_Error), a11y_bridge_poll_linux(b) per event batch, a11y_bridge_flush_linux(b) per committed frame, a11y_bridge_detach_linux(b). Register the returned session fd with the host wait set."
+      - "Windows: attach_windows(p, h, &br) installs the UIA provider and WM_GETOBJECT hook; a11y_bridge_flush_windows(&br, hwnd) raises events per committed frame. macOS: attach_darwin(p, h, &br), a11y_bridge_poll_darwin(view, &br) and a11y_bridge_flush_darwin(view, &br)."
+      - "Core tree walks are exported too: a11y_children, a11y_child_at, a11y_child_index, a11y_sibling, a11y_node_abs_bounds, a11y_classify_change, a11y_focus_pair and a11y_is_enabled_state."
+      - "Overlay and dialog panels supply their own a11y_snapshot/a11y_invoke in reserved id namespaces (tags 1 and 2); merge those entries with the base snapshot in the bridge."
+  - code:
+      lang: odin
+      title: "Bridge setup"
+      code: |
+        import a11y "onaz:platform/a11y"
+
+        br: a11y.A11y_Bridge
+        if aerr := a11y.a11y_bridge_attach(&br, {ctx = &ctx}); aerr != .None {
+          return
+        }
+        defer a11y.a11y_bridge_detach(&br)
+
+        // Linux: open the accessibility bus and drive it with the host wait set.
+        // fd, lerr := a11y.a11y_bridge_attach_linux(&br)
+        // a11y.a11y_bridge_poll_linux(&br)
+        // a11y.a11y_bridge_flush_linux(&br)
+
+        // Shared bridge queries and actions:
+        snap := a11y.a11y_bridge_snapshot(&br)
+        _ = snap
+        if node, ok := a11y.a11y_bridge_find(&br, node_id); ok {
+          _ = node
+        }
+        if ok, perr := a11y.a11y_bridge_invoke(&br, node_id, .Press); perr != nil {
+          // stale id or bridge failure
+        }
+  - h2: "Accessibility traps: do and don't"
+  - do_dont:
+      - title: "Consume snapshot strings before the next frame"
+        lang: odin
+        do: |
+          for node in ui.a11y_snapshot(&ctx) {
+            bridge_copy_name(node.id, node.name) // copy or emit now
+          }
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+        dont: |
+          snap := ui.a11y_snapshot(&ctx)
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+          for node in snap {
+            bridge_copy_name(node.id, node.name) // stale strings after staging
+          }
+        note: "Snapshot strings borrow the committed string half and are overwritten when the next frame stages."
+      - title: "Invoke actions between frames"
+        lang: odin
+        do: |
+          ok, err := ui.a11y_invoke(&ctx, id, .Press)
+          _ = ok; _ = err
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+        dont: |
+          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+          _, _ = ui.a11y_invoke(&ctx, id, .Press) // Frame_Order inside a build
+          _ = ui.frame_end(&ctx)
+        note: "a11y_invoke stages pending slots like dispatch and must run outside frame_begin..frame_end."

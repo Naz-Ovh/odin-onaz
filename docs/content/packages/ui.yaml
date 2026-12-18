@@ -6,6 +6,15 @@ packages:
     name: "ui"
     path: "lib/ui"
     brief: "Portable immediate-style widget core over a retained tree with caller-owned storage and staged frames."
+    details: >-
+      Headless retained-tree core with an immediate-style widget API. The caller
+      binds nodes, equal-length strings_a/strings_b ping-pong halves, damage
+      rects, a theme.Theme and a host Text_Iface through Config; the core never
+      grows or frees storage, imports OS code or allocates in steady state.
+      Events dispatch against last committed rects before frame_begin, widget
+      returns are provisional and staged side effects apply only after frame_end
+      reports committed, and frame_end paints damage and arms an acknowledgement
+      gate that the host settles with context_present_ack after presenting.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
@@ -19,28 +28,411 @@ packages:
       - name: "context_init"
         sig: "context_init :: proc(ctx: ^Context, cfg: Config) -> Error"
         brief: "Binds caller storage, theme, text interface, and damage storage to a context."
+        details: >-
+          Validates non-empty nodes, non-empty damage rects, equal-length strings_a
+          and strings_b, a theme passing theme.valid and a Text_Iface with non-nil
+          measure/draw/metrics. When a11y_enabled is set, a11y_nodes and a11y_prev
+          must be non-empty. On failure the context stays uninitialised.
+        example: |
+          ctx: ui.Context
+          cfg := ui.Config{
+              nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+              damage = damage[:], theme = &th, text = my_text_iface,
+          }
+          if err := ui.context_init(&ctx, cfg); err != nil { return }
+      - name: "context_reset"
+        sig: "context_reset :: proc(ctx: ^Context)"
+        brief: "Clears the tree and interaction state, rewinding storage for reuse."
+        details: >-
+          Keeps the bound nodes, string halves, damage rects, theme, Text_Iface,
+          clipboard and side pools; invalidates every outstanding handle.
+        example: |
+          ui.context_reset(&ctx) // reuse the same storage for a new view
       - name: "frame_begin"
         sig: "frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, viewport_h: i32, scale_permille: i32) -> Error"
         brief: "Starts a build and paint pass into the supplied canvas surface."
+        details: >-
+          viewport_w/viewport_h are logical pixels scaled by scale_permille
+          (1000 = 1x) to fit the surface. Returns Frame_Order while a frame is open
+          or a painted frame awaits acknowledgement, Bad_Scale for a non-positive
+          scale, Bad_Theme for an invalid theme and Bad_Input for an unusable surface.
+        example: |
+          if err := ui.frame_begin(&ctx, surface, 800, 600, 1000); err != nil { return }
       - name: "frame_end"
         sig: "frame_end :: proc(ctx: ^Context) -> (bool, Error)"
         brief: "Commits the staged frame and reports whether it committed."
+        details: >-
+          Runs layout, commits the tree, rebuilds accessibility data and animations,
+          then paints damage rects and arms the acknowledgement gate. It never
+          presents. committed=false rolls the frame back and leaves the previous
+          tree, rects, damage and committed strings untouched; committed=true
+          consumes pending actions even when paint returned an error, so the host
+          must present or cancel and call context_present_ack.
+        example: |
+          committed, err := ui.frame_end(&ctx)
+          if !committed && err != nil { return }
+          if ui.context_needs_ack(&ctx) {
+              present(surface)
+              _ = ui.context_present_ack(&ctx, true)
+          }
+      - name: "context_damage_all"
+        sig: "context_damage_all :: proc(ctx: ^Context) -> Error"
+        brief: "Marks the whole surface dirty for the next paint."
+        details: >-
+          Call before frame_begin when switching to a fresh or cleared pixel buffer,
+          resizing a reallocated surface, or after mutating image pixels behind an
+          unchanged Image_View.
+        example: |
+          if buffer_was_cleared { _ = ui.context_damage_all(&ctx) }
+      - name: "context_damage_rects"
+        sig: "context_damage_rects :: proc(ctx: ^Context) -> []canvas.Rect"
+        brief: "Returns the painted damage rects awaiting acknowledgement."
+        details: >-
+          Rects are clipped and pairwise disjoint; the slice is valid until the next
+          context_present_ack, dispatch or frame_begin.
+        example: |
+          for r in ui.context_damage_rects(&ctx) {
+              host_present_rect(r)
+          }
+      - name: "context_theme_changed"
+        sig: "context_theme_changed :: proc(ctx: ^Context) -> Error"
+        brief: "Bumps the theme generation and damages the whole surface after token edits."
+        example: |
+          th.bg = canvas.Color(0xff101418)
+          _ = ui.context_theme_changed(&ctx)
+      - name: "context_needs_ack"
+        sig: "context_needs_ack :: proc(ctx: ^Context) -> bool"
+        brief: "Reports whether a painted frame awaits context_present_ack."
+      - name: "context_present_ack"
+        sig: "context_present_ack :: proc(ctx: ^Context, presented: bool) -> Error"
+        brief: "Settles a painted frame after presenting or discarding its buffer."
+        details: >-
+          presented=true clears painted damage except rects whose paint failed;
+          presented=false retains all unpresented damage. Returns Frame_Order if no
+          painted frame awaits ack. Must run before the next dispatch or frame_begin.
+        example: |
+          if ui.context_needs_ack(&ctx) {
+              present(surface)
+              _ = ui.context_present_ack(&ctx, true)
+          }
+      - name: "context_tick"
+        sig: "context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool"
+        brief: "Injects the host monotonic clock and advances transitions and scroll flights."
+        details: >-
+          Call before dispatching a batch and before frame_begin. Returns whether
+          another frame is needed; a regressed timestamp is ignored.
+        example: |
+          _ = ui.context_tick(&ctx, now_ms) // returns true while animations need frames
+      - name: "context_next_frame_at"
+        sig: "context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool)"
+        brief: "Reports the next animation wake time or idle (0, false) with no timer armed."
+        details: >-
+          Safe after dispatch or frame_end. When active is false the host should
+          block on OS events with no timer armed.
+        example: |
+          if at_ms, active := ui.context_next_frame_at(&ctx); active {
+              arm_one_shot_timer(at_ms - now_ms)
+          }
+      - name: "dispatch"
+        sig: "dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error)"
+        brief: "Applies one event against committed state and reports whether the core consumed it."
+        details: >-
+          Runs before frame_begin; returns Frame_Order inside a build or before
+          present ack. Pending clicks, edits, selections and values stage on
+          committed nodes and land on the next committed build.
+        example: |
+          handled, err := ui.dispatch(&ctx, ui.Event(ui.Pointer_Down{x = 40, y = 20, button = 1}))
+          if err != nil { return }
+          _ = handled
       - name: "column"
         sig: "column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error"
         brief: "Opens a vertical layout container."
+        details: >-
+          Close with ui.end. Negative gap/pad resolve to theme.gap/theme.pad;
+          transparent = true inherits the parent background.
+        example: |
+          _ = ui.column(&ctx, "root", {gap = 8, pad = 12})
+          _ = ui.label(&ctx, "hello", "Hello")
+          _ = ui.end(&ctx)
+      - name: "row"
+        sig: "row :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error"
+        brief: "Opens a horizontal layout container."
+        example: |
+          _ = ui.row(&ctx, "toolbar", {gap = 6})
+          _, _ = ui.button(&ctx, "save", "Save", {kind = .Primary})
+          _ = ui.end(&ctx)
       - name: "button"
         sig: "button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (bool, Error)"
         brief: "Draws a button and reports whether it was activated in this frame."
+        details: >-
+          clicked is provisional (release inside or Space/Enter while focused) and
+          clears only at a successful commit. Button_Opts supports kind
+          Default/Primary/Danger/Ghost, rounding Default/Full/Custom, disabled,
+          loading with loading_kind/loading_label/loading_phase, leading icon or
+          icon_ref and Style overrides. Use button_ex for button/clicks or
+          activation_of for other widgets.
+        example: |
+          clicked, _ := ui.button(&ctx, "go", "Go", {kind = .Primary})
+          committed, _ := ui.frame_end(&ctx)
+          if committed && clicked { apply_go() }
+      - name: "button_ex"
+        sig: "button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (Button_Result, Error)"
+        brief: "Draws a button and reports clicked plus the pointer button and click count."
+        example: |
+          res, _ := ui.button_ex(&ctx, "file", "File")
+          if res.clicked && res.button == 3 { open_context_menu() }
+      - name: "text_field"
+        sig: "text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_Opts{}) -> (Text_Result, Error)"
+        brief: "Single-line text editor with caller state and staged edits."
+        details: >-
+          Text_Result{value, changed}: value views the staging string half and is
+          valid this frame; copy to caller storage before the next frame_begin.
+          Options include placeholder, password, read_only, invalid, required and
+          leading icon_ref. Clipboard chords use Config.clipboard and undo uses
+          Config.undo_snaps.
+        example: |
+          res, _ := ui.text_field(&ctx, "name", app_name(app), {placeholder = "Name"})
+          if res.changed { pending_name_len = copy(pending_name_buf[:], res.value); pending_name_set = true }
+      - name: "checkbox"
+        sig: "checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := Checkbox_Opts{}) -> (bool, Error)"
+        brief: "Draws a checkbox and returns the provisional post-activation value."
+        details: >-
+          Returns the new boolean (toggled on the activation frame), not a changed
+          flag. opts.indeterminate paints the mixed dash.
+        example: |
+          checked, _ := ui.checkbox(&ctx, "agree", "I agree", app.agree)
+          committed, _ := ui.frame_end(&ctx)
+          if committed { app.agree = checked }
+      - name: "toggle"
+        sig: "toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_Opts = {}) -> (changed: bool, err: Error)"
+        brief: "Draws a labelled toggle and reports changed only on its activation frame."
+        details: >-
+          The staged pill paints the flipped side on the activation frame; flip
+          your own state after commit.
+        example: |
+          changed, _ := ui.toggle(&ctx, "notify", "Notify", app.notify)
+          committed, _ := ui.frame_end(&ctx)
+          if committed && changed { app.notify = !app.notify }
+      - name: "slider"
+        sig: "slider :: proc(ctx: ^Context, id: string, value: f32, opts: Slider_Opts = {}) -> (new_val: f32, changed: bool, err: Error)"
+        brief: "Draws a slider and returns the clamped, quantised effective value."
+        details: >-
+          The zero opts means 0..1; min_val/max_val/step define the range. A pending
+          drag or keyboard value wins over the passed value until a commit consumes
+          it, and changed reports whether that pending value differs from the
+          normalised passed value. Adopt after commit.
+        example: |
+          val, changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100, step = 1})
+          if changed { pending_volume = val; volume_dirty = true }
+      - name: "tabs"
+        sig: "tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tabs_Opts = {}) -> (new_active: int, changed: bool, err: Error)"
+        brief: "Draws a tab strip with pending selection semantics and optional per-item icons."
+        details: >-
+          A pending click or keyboard selection wins over active until a commit
+          consumes it. Tabs_Opts.tab_style selects Default or Underline_Bottom/
+          Underline_Top chrome; Tabs_Opts.icons takes parallel Icon_Ref entries.
+        example: |
+          active, changed, _ := ui.tabs(&ctx, "tabs", []string{"Files", "Settings"}, app.tab)
+          if changed { pending_tab = active }
+      - name: "split_pane"
+        sig: "split_pane :: proc(ctx: ^Context, id: string, ratio: f32, opts: Split_Pane_Opts = {}) -> (new_ratio: f32, changed: bool, err: Error)"
+        brief: "Arranges the first two visible children around a draggable divider."
+        details: >-
+          ratio clamps to [0.05, 0.95] and to min_first/min_second; vertical splits
+          top/bottom. Pending ratios win until a commit consumes them.
+        example: |
+          ratio, changed, _ := ui.split_pane(&ctx, "split", app.ratio, {min_first = 160, min_second = 240})
+          _ = ui.column(&ctx, "left", {grow = 1}); _ = ui.end(&ctx)
+          _ = ui.column(&ctx, "right", {grow = 1}); _ = ui.end(&ctx)
+          _ = ui.end(&ctx)
+          committed, _ := ui.frame_end(&ctx)
+          if committed && changed { app.ratio = ratio }
+      - name: "collapsing_header"
+        sig: "collapsing_header :: proc(ctx: ^Context, id: string, title: string, expanded: bool, opts: Collapsing_Header_Opts = {}) -> (bool, bool, Error)"
+        brief: "Opens a collapsible section container closed with end; returns (expanded_now, toggled)."
+        details: >-
+          expanded_now is provisional on the activation frame; toggled reports that
+          frame. While collapsed the body measures, arranges and paints as nothing.
+        example: |
+          now, toggled, _ := ui.collapsing_header(&ctx, "adv", "Advanced", app.advanced)
+          _ = ui.label(&ctx, "hint", "Details")
+          _ = ui.end(&ctx)
+          if toggled { pending_advanced = now }
+      - name: "menu_bar"
+        sig: "menu_bar :: proc(ctx: ^Context, id: string, titles: []string, opts: Menu_Bar_Opts = {}) -> (open_idx: int, changed: bool, err: Error)"
+        brief: "Draws a menu bar and reports the open title index (-1 closed) and open/close/move changes."
+        details: >-
+          The core owns only the bar; host code paints dropdowns with onaz:ui/overlay
+          anchored via menu_bar_item_rect and calls menu_bar_close when the overlay
+          dismisses. Alt/F10 focuses, arrows navigate, Down/Enter/Space open and
+          Up/Escape close.
+        example: |
+          open_idx, changed, _ := ui.menu_bar(&ctx, "menu", []string{"File", "Edit"})
+          if changed && open_idx >= 0 {
+              if r, ok := ui.menu_bar_item_rect(&ctx, ui.handle_of_id(&ctx, "menu"), open_idx); ok {
+                  _ = r // anchor overlay.Config below this rect
+              }
+          }
+      - name: "list"
+        sig: "list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: List_Row_Fn, opts: List_Opts = {}) -> (res: List_Result, err: Error)"
+        brief: "Virtualized scrolling list that queries only visible rows with a stack buffer."
+        details: >-
+          Borrowed user/callback must stay valid until frame_end paints.
+          List_Result reports selected/changed/sel_changed/activated/button/clicks;
+          negative selected means no selection. List_Opts.selection supports
+          multi-select through Selection_Iface or Bitset_Sel.
+        example: |
+          res, _ := ui.list(&ctx, "files", len(model.rows), app.sel, &model, get_row, {grow = 1})
+          committed, _ := ui.frame_end(&ctx)
+          if committed && res.changed { app.sel = res.selected }
+      - name: "table"
+        sig: "table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int, selected: int, user: rawptr, get_cell: Table_Cell_Fn, opts: Table_Opts = {}) -> (res: Table_Result, err: Error)"
+        brief: "Virtualized sortable, resizable table with borrowed columns and cell callbacks."
+        details: >-
+          Only visible rows are queried. Table_Result reports selection, sort and
+          divider resize pendings plus body cell clicks; adopt after commit.
+          Table_Opts.flat removes the outer border and uses surface headers/tiles;
+          table_rich stages structured cells.
+        example: |
+          columns := []ui.Table_Column{{title = "Name", width = 240, sortable = true}, {title = "Size", width = 96, align = .Right}}
+          res, _ := ui.table(&ctx, "files", columns, len(rows), app.sel, &model, get_cell, {grow = 1})
+          committed, _ := ui.frame_end(&ctx)
+          if committed {
+              if res.changed { app.sel = res.selected }
+              if res.sort_changed { app.sort_col = res.sort_col; app.sort_desc = res.sort_desc }
+          }
+      - name: "tree_view"
+        sig: "tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: Tree_Row_Fn, opts: Tree_Opts = {}) -> (Tree_Result, Error)"
+        brief: "Virtualized tree rows over a caller-flattened visible-row model."
+        details: >-
+          Requires Config.tree_cbs caller storage for the row callback. The caller
+          owns expansion and check state; Tree_Result reports toggle_row/toggle_to
+          and check_row/check_state for one committed frame.
+        example: |
+          res, _ := ui.tree_view(&ctx, "tree", len(flat), app.sel, &flat, get_tree_row, {checks = true})
+          committed, _ := ui.frame_end(&ctx)
+          if committed && res.toggle_row >= 0 { app.set_expanded(res.toggle_row, res.toggle_to) }
+      - name: "image"
+        sig: "image :: proc(ctx: ^Context, id: string, img: Image_View, opts: Image_Opts = {}) -> Error"
+        brief: "Draws a borrowed premultiplied ARGB32 bitmap with fit, sampling, rounding and alt text."
+        details: >-
+          Pixels stay borrowed until frame_end paints; invalid views paint a muted
+          placeholder and never panic. Mutating pixels in place behind an unchanged
+          view requires context_damage_all.
+        example: |
+          _ = ui.image(&ctx, "avatar", {pixels = av[:], width = 64, height = 64}, {width = 48, height = 48, rounding = .Full, alt = "Avatar"})
+      - name: "canvas_view"
+        sig: "canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> Error"
+        brief: "Hosts an app-drawn surface inside the tree with draw and event callbacks."
+        details: >-
+          opts.user points at caller-owned Canvas_Cbs{draw, event, user}. Draw gets
+          the host canvas clipped to damage intersect node clip, device rect and
+          intersecting damage; events arrive node-relative. canvas_view_damage
+          requests partial redraws and queues requests made inside draw.
+        example: |
+          cbs := ui.Canvas_Cbs{draw = my_draw, event = my_event}
+          _ = ui.canvas_view(&ctx, "surface", {user = rawptr(&cbs), width = 240, height = 120, focusable = true})
+      - name: "number_input"
+        sig: "number_input :: proc(ctx: ^Context, id: string, value: f32, opts: Number_Input_Opts = {}) -> (Number_Result, Error)"
+        brief: "Single-line numeric field with range/step sanitisation and danger-border feedback."
+        details: >-
+          Number_Result{value, text, changed, valid, invalid}: changed fires only on
+          a commit gesture (Enter, arrows, wheel); unparseable or out-of-range text
+          reports valid=false and paints the danger border. Adopt value after commit.
+        example: |
+          res, _ := ui.number_input(&ctx, "width", app.width, {min_val = 16, max_val = 4096, step = 1})
+          if res.changed { pending_width = res.value; width_dirty = true }
+      - name: "combo_box"
+        sig: "combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts: Combo_Box_Opts = {}) -> (Combo_Result, Error)"
+        brief: "Editable field with case-insensitive filtered suggestions in a popup layer."
+        details: >-
+          Combo_Item_Fn is proc(user, row, buf) -> string. Typing opens the list,
+          Down/Up move, Enter accepts the highlighted suggestion or free text, and
+          Escape closes. Combo_Result reports text/changed/selected/accepted/
+          accepted_index/open; text is a staged view valid this frame.
+        example: |
+          res, _ := ui.combo_box(&ctx, "env", app_env(app), len(envs), &envs, get_env, {placeholder = "Environment"})
+          if res.changed { pending_env_len = copy(pending_env_buf[:], res.text); env_dirty = true }
+      - name: "file_picker"
+        sig: "file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File_Picker_Opts = {}) -> (res: File_Picker_Result, err: Error)"
+        brief: "Drop zone with Browse and clear strips plus drag-and-drop results."
+        details: >-
+          File_Picker_Result reports browse_clicked, cleared, dropped,
+          dropped_path, button and clicks. dropped_path is a staged view; copy it
+          into fixed app storage before the next frame. Drop events arrive through
+          dispatch (Drop_Hover, Drop_Leave, File_Drop).
+        example: |
+          res, _ := ui.file_picker(&ctx, "import", app_path(app), {accept = ".png,.jpg"})
+          if res.dropped { pending_path_len = copy(pending_path_buf[:], res.dropped_path); pending_path_set = true }
+      - name: "a11y_snapshot"
+        sig: "a11y_snapshot :: proc(ctx: ^Context) -> []A11y_Node"
+        brief: "Returns the latest committed preorder accessibility snapshot."
+        details: >-
+          Returns nil unless Config.a11y_enabled is set with caller pools. Strings
+          borrow the committed half until the next frame_begin; pool overflow
+          truncates and sets A11y_Changes.overflow.
+        example: |
+          for node in ui.a11y_snapshot(&ctx) {
+              _ = node.name // copy or emit before next frame_begin
+          }
+      - name: "a11y_change_list"
+        sig: "a11y_change_list :: proc(ctx: ^Context) -> A11y_Changes"
+        brief: "Returns the latest committed frame's added/changed/removed diff and focus movement."
+        example: |
+          ch := ui.a11y_change_list(&ctx)
+          for entry in ch.entries {
+              _ = entry.kind
+          }
+      - name: "a11y_invoke"
+        sig: "a11y_invoke :: proc(ctx: ^Context, id: A11y_Id, action: A11y_Action, text_value: string = \"\", num_value: f32 = 0) -> (bool, Error)"
+        brief: "Dispatches an accessibility action on a snapshot id between frames."
+        details: >-
+          Stages the same pending slots as real input for Press/Toggle/Set_Value/
+          Expand; Focus and Scroll_Into_View act immediately. Returns (false, nil)
+          when unavailable, (false, Bad_Handle) for stale ids, and Frame_Order
+          inside a build. Pending results land on the next committed build.
+        example: |
+          if ok, err := ui.a11y_invoke(&ctx, node_id, .Press); err != nil {
+              // Bad_Handle or bridge error
+          }
+      - name: "push_modal"
+        sig: "push_modal :: proc(ctx: ^Context, root: Node_Handle) -> bool"
+        brief: "Traps Tab/Shift+Tab and pointer focus inside a subtree, saving current focus."
+        details: >-
+          Nesting is capped at MODAL_MAX (8). pop_modal restores saved focus, and
+          modal_depth/focused_handle report state. Onaz:ui/dialog bind_context uses
+          this for modal dialogs.
+        example: |
+          if ui.push_modal(&ctx, ui.handle_of_id(&ctx, "drawer")) {
+              defer _ = ui.pop_modal(&ctx)
+          }
+      - name: "ime_caret_rect"
+        sig: "ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool)"
+        brief: "Returns the focused text caret rect in physical surface pixels for the host IME candidate window."
+        example: |
+          if rect, ok := ui.ime_caret_rect(&ctx); ok {
+              _ = plat.window_set_ime_area(p, window, rect)
+          }
       - name: "end"
         sig: "end :: proc(ctx: ^Context) -> Error"
         brief: "Closes the current container opened by column or row."
+        details: >-
+          Works for every container widget that pushes onto the build stack
+          (card, group_box, grid, scroll_area, tabs children, split_pane,
+          collapsing_header, settings_card, settings_row, button_group, center,
+          stack). An unclosed container fails frame_end with Frame_Order and rolls
+          the frame back.
+        example: |
+          _ = ui.column(&ctx, "root", {pad = 8})
+          _ = ui.label(&ctx, "hello", "Hello")
+          _ = ui.end(&ctx)
     example: |
       package main
-      
+
       import "onaz:gfx/canvas"
       import ui "onaz:ui"
       import theme "onaz:ui/theme"
-      
+
       main :: proc() {
           th: theme.Theme
           theme.init(&th)
@@ -49,7 +441,7 @@ packages:
           strings_b: [8192]u8
           damage: [16]canvas.Rect
           pixels: [800 * 600]u32
-      
+
           ctx: ui.Context
           cfg := ui.Config{
               nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
@@ -57,22 +449,38 @@ packages:
           }
           if err := ui.context_init(&ctx, cfg); err != nil { return }
           surface := canvas.canvas_make(pixels[:], 800, 600, 800)
+
           _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
           _ = ui.column(&ctx, "root", {gap = 8, pad = 8})
           clicked, _ := ui.button(&ctx, "go", "Go")
           _ = ui.end(&ctx)
           committed, _ := ui.frame_end(&ctx)
-          _ = clicked && committed
+          if committed && clicked {
+              // Stage and apply side effects only after commit.
+          }
+          if ui.context_needs_ack(&ctx) {
+              present(surface)
+              _ = ui.context_present_ack(&ctx, true)
+          }
       }
   - import: "onaz:ui/theme"
     name: "theme"
     path: "lib/ui/theme"
     brief: "Portable colour and metric tokens for the headless UI core with built-in light and dark defaults."
+    details: >-
+      Caller-owned Precision Compact Theme with shared light/dark geometry: 13px
+      text, nominal 24px controls, 8px pad, 6px gap, near-square radius 2, crisp
+      1px borders with a darker bottom tone and no bevel, shadow or 3D paint.
+      init and init_dark fill defaults, every field stays overridable, and
+      appended optional tokens use zero as unset with accessors falling back to
+      shipped tokens. valid enforces colour premultiplication and metric bounds;
+      set_accent derives contrast-safe ink and tint tokens; on_accent_ink and
+      contrast_ratio expose WCAG helpers.
     platforms: [linux, windows, darwin]
     wasm_safe: true
     status: "stable"
     depends: ["onaz:gfx/canvas"]
-    guide: "ui"
+    guide: "ui-theme"
     highlights:
       - "Precision Compact light and dark defaults covering surfaces, accents, borders, typography, and spacing."
       - "WCAG contrast helpers and set_accent derive readable ink and accent variants."
@@ -81,30 +489,97 @@ packages:
       - name: "init"
         sig: "init :: proc(t: ^Theme)"
         brief: "Fills the theme with built-in light Precision Compact defaults."
+        details: >-
+          Overwrites any previous value; nil is a no-op. Sets font_size 13, pad 8,
+          gap 6, radius 2, focus_ring_w 2, scrollbar_w 12 and all light colours and
+          appended tokens.
+        example: |
+          th: theme.Theme
+          theme.init(&th)
       - name: "init_dark"
         sig: "init_dark :: proc(t: ^Theme)"
         brief: "Fills the theme with the matching dark colour defaults."
+        details: >-
+          Keeps the exact light geometry and replaces colours with the dark
+          Precision Compact palette (deep surfaces, bright green accent). nil is a
+          no-op.
+        example: |
+          theme.init_dark(&th) // after init/overrides or on a fresh Theme
       - name: "valid"
         sig: "valid :: proc(t: ^Theme) -> bool"
         brief: "Validates colour and metric bounds, accepting unset optional tokens."
+        details: >-
+          Requires non-nil, every base colour visible and premultiplied (alpha > 0,
+          no channel above alpha), font_size 8..128, pad/gap 0..128, radius 0..64,
+          focus_ring_w 1..16 and scrollbar_w 1..64. Set optional tokens must also be
+          valid; zero optionals are accepted.
       - name: "set_accent"
         sig: "set_accent :: proc(t: ^Theme, accent: canvas.Color)"
         brief: "Sets the accent and derives focus, hover, selection, and accent ink tokens."
+        details: >-
+          For an opaque accent also derives accent_hover, accent_ink, accent_stroke,
+          accent_weak, accent_sel, selection and accent_text via on_accent_ink. A
+          translucent accent updates only accent and focus. Zero accent or nil theme
+          is a no-op.
+        example: |
+          theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+          _ = ui.context_theme_changed(&ctx)
+      - name: "contrast_ratio"
+        sig: "contrast_ratio :: proc(a, b: canvas.Color) -> f32"
+        brief: "Returns the WCAG contrast ratio (1..21) between two premultiplied colours."
+        example: |
+          ok := theme.contrast_ratio(th.accent_text, th.accent) >= 4.5
+      - name: "on_accent_ink"
+        sig: "on_accent_ink :: proc(accent: canvas.Color) -> canvas.Color"
+        brief: "Picks opaque white or black, whichever contrasts more against an accent fill."
+        details: >-
+          The better choice always reaches about 4.58:1 on any opaque accent.
+        example: |
+          ink := theme.on_accent_ink(canvas.rgba(0x08, 0x7b, 0x47, 0xff))
+      - name: "control_outline_of"
+        sig: "control_outline_of :: proc(t: ^Theme) -> canvas.Color"
+        brief: "Resolves the identifying stroke token, falling back to border_bottom then border."
+        example: |
+          outline := theme.control_outline_of(&th)
+      - name: "danger_of"
+        sig: "danger_of :: proc(t: ^Theme) -> canvas.Color"
+        brief: "Resolves the danger ink token, falling back to danger_text."
+      - name: "surface_2_of"
+        sig: "surface_2_of :: proc(t: ^Theme) -> canvas.Color"
+        brief: "Resolves the secondary surface token, falling back to surface."
+      - name: "tile_color"
+        sig: "tile_color :: proc(t: ^Theme, kind: Tile_Kind) -> canvas.Color"
+        brief: "Returns the per-file-type tile colour for Tile_Kind Folder..General with fallbacks."
     example: |
+      import "onaz:gfx/canvas"
+      import "onaz:ui"
       import theme "onaz:ui/theme"
-      
+
       th: theme.Theme
       theme.init(&th)
       // th.accent = ... // host overrides on top
+      theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+      if theme.valid(&th) {
+          _ = ui.context_theme_changed(&ctx)
+      }
   - import: "onaz:ui/overlay"
     name: "overlay"
     path: "lib/ui/overlay"
     brief: "Portable in-window menus, selects, popovers, and modal popups for UI hosts."
+    details: >-
+      Portable in-window overlay controls painted over the committed base frame:
+      action menus, context menus, single-choice selects, anchored info popovers
+      and centred modal popups. Config borrows strings; Menu_Item supports
+      shortcuts, separators, disabled/danger rows, icons, checkable/radio items
+      and nested submenus. While open, input consumes every event (no
+      click-through) and draw recomputes hit geometry; Select_Dropdown wraps the
+      select list half of ui.select_button. Accessibility snapshot/invoke entries
+      use reserved id tag 1. Zero allocation and no OS code.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
-    guide: "ui"
+    guide: "ui-overlays"
     highlights:
       - "Dropdowns, selects, rich context menus with submenus, checkable items, shortcuts, and icons."
       - "Anchored info popovers and centred modal popups with keyboard and pointer navigation."
@@ -113,39 +588,132 @@ packages:
       - name: "open"
         sig: "open :: proc(s: ^State, cfg: Config)"
         brief: "Opens the overlay with the supplied kind, anchor, and item or info configuration."
+        details: >-
+          Resets retained state for reuse. Config holds borrowed strings (keep
+          valid until the next draw): kind Dropdown/Select/Context_Menu/Popover/
+          Popup; anchor; items or menu_items; selected; title/body/confirm;
+          shortcut_ctx/shortcut_buf/scale for shortcuts and frame scaling.
+        example: |
+          ov_cfg := overlay.Config{
+              kind = .Select, anchor = trigger_rect,
+              items = choices[:], selected = my_selected,
+          }
+          overlay.open(&ov, ov_cfg)
       - name: "close"
         sig: "close :: proc(s: ^State)"
         brief: "Dismisses the overlay silently."
+        details: >-
+          Nil-safe; unlike a cancelled input result, close produces no Result and
+          stores no selection change.
+      - name: "is_open"
+        sig: "is_open :: proc(s: ^State) -> bool"
+        brief: "Reports whether the overlay is open."
+      - name: "bounds"
+        sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+        brief: "Returns the last drawn panel rect, or zero when closed or undrawn."
       - name: "input"
         sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
         brief: "Consumes overlay events and reports accepted, closed, and chosen values."
+        details: >-
+          While open every event is consumed so nothing clicks through. Result{
+          closed, accepted, index, button, clicks, path, path_len, checked}: closed
+          fires once; accepted marks confirm/activate; index is the activated item
+          (-1 for Popover/Popup or dismissals); path holds the root-to-leaf submenu
+          chain; checked is the post-toggle state for checkable/radio rows.
+        example: |
+          res := overlay.input(&ov, ev)
+          if res.closed && res.accepted { my_selected = res.index }
+      - name: "input_tick"
+        sig: "input_tick :: proc(s: ^State, now_ms: u64)"
+        brief: "Advances submenu hover timing against the host monotonic clock."
+        details: >-
+          Hover opens or switches a submenu after SUBMENU_DELAY_MS (250ms); without
+          input_tick there is no hover-open, while keyboard and clicks still work.
+        example: |
+          overlay.input_tick(&ov, now_ms)
       - name: "draw"
         sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
         brief: "Paints the open overlay and stores its hit geometry."
+        details: >-
+          Paints over the committed base frame: repaint base UI first each frame
+          while open, then call draw last. Anchored panels flip/clamp with an 8px
+          edge margin; long menus scroll; Popup paints a modal backdrop. Returns
+          false when closed or when text/canvas are unusable.
+        example: |
+          _ = overlay.draw(&ov, surface, ov_cfg, my_text_iface, th)
       - name: "select_dropdown_open"
         sig: "select_dropdown_open :: proc(s: ^Select_Dropdown, anchor: canvas.Rect, items: []string, selected: int, menu_items: []Menu_Item = nil)"
         brief: "Opens a reusable select dropdown bound to an anchor rect."
+        details: >-
+          The list half of ui.select_button. Set s.shortcut_ctx before opening to
+          inherit frame scale. menu_items, when non-empty, drives rows instead of
+          items. Borrowed slices must stay valid until close.
+        example: |
+          dropdown.shortcut_ctx = &ctx
+          if anchor, ok := overlay.select_anchor(&ctx, "theme_button"); ok {
+              overlay.select_dropdown_open(&dropdown, anchor, choices[:], my_selected)
+          }
+      - name: "select_anchor"
+        sig: "select_anchor :: proc(ctx: ^ui.Context, id: string) -> (canvas.Rect, bool)"
+        brief: "Resolves a committed widget rect by id for anchoring a select list."
+        example: |
+          rect, ok := overlay.select_anchor(&ctx, "theme_button")
+      - name: "select_dropdown_input"
+        sig: "select_dropdown_input :: proc(s: ^Select_Dropdown, ev: ui.Event) -> Select_Choice"
+        brief: "Forwards one event to the select list and returns the choice bundle."
+        details: >-
+          Select_Choice{chosen, changed, closed, accepted}: chosen is the picked
+          index (-1 unless accepted), changed is true when the pick differs from the
+          open-time selection, and closed/accepted mirror Result.
+        example: |
+          choice := overlay.select_dropdown_input(&dropdown, ev)
+          if choice.changed { pending_theme = choice.chosen }
+      - name: "select_dropdown_draw"
+        sig: "select_dropdown_draw :: proc(s: ^Select_Dropdown, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the open select list over the base UI."
+        example: |
+          if overlay.select_dropdown_is_open(&dropdown) {
+              _ = overlay.select_dropdown_draw(&dropdown, surface, my_text_iface, th)
+          }
+      - name: "a11y_snapshot"
+        sig: "a11y_snapshot :: proc(s: ^State, cfg: Config, out: []ui.A11y_Node) -> int"
+        brief: "Writes the open overlay panel and visible rows/actions into out."
+        details: >-
+          Entries use reserved id tag 1 for merging with the base snapshot;
+          strings borrow cfg/menu_items storage. Returns 0 when closed or undrawn.
+      - name: "a11y_invoke"
+        sig: "a11y_invoke :: proc(s: ^State, cfg: Config, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
+        brief: "Synthesizes the matching click for an accessibility action and returns input's Result."
     example: |
       import "onaz:ui/overlay"
-      
+
       ov: overlay.State
       ov_cfg := overlay.Config{
           kind = .Select, anchor = trigger_rect,
           items = choices[:], selected = my_selected,
       }
       overlay.open(&ov, ov_cfg)
+      // Event phase before base dispatch:
       res := overlay.input(&ov, ev)
-      if res.accepted { my_selected = res.index }
-      _ = overlay.draw(&ov, canvas, ov_cfg, text, th)
+      if res.closed && res.accepted { my_selected = res.index }
+      // Paint phase after the base frame:
+      _ = overlay.draw(&ov, surface, ov_cfg, text, th)
   - import: "onaz:ui/tooltip"
     name: "tooltip"
     path: "lib/ui/tooltip"
     brief: "Portable hover and focus tooltips with timer-driven visibility and edge-aware placement."
+    details: >-
+      Host-timed hover/focus tooltip state machine with no polling: arm starts or
+      maintains timing, tick promotes once the delay elapses, hide disarms, and
+      next_deadline_ms lets the host arm a one-shot timer. draw word-wraps text
+      through the caller's Text_Iface into a flat Precision Compact panel,
+      preferring the requested side, flipping at canvas edges and clamping to an
+      8px margin. Borrowed strings/anchors, zero allocation, no OS code.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
-    guide: "ui"
+    guide: "ui-overlays"
     highlights:
       - "Arm, tick, hide, and next_deadline_ms state machine avoids polling."
       - "Placement prefers the requested side, flips at edges, and clamps inside an 8px margin."
@@ -154,37 +722,86 @@ packages:
       - name: "arm"
         sig: "arm :: proc(s: ^State, anchor: canvas.Rect, text: string, now_ms: u64, delay_ms: u32 = 0)"
         brief: "Starts or maintains hover timing for an anchor and text."
+        details: >-
+          Re-arming the same anchor+text keeps the original start so it is safe to
+          call every frame while hovered/focused; a changed anchor or text resets
+          the timer and hides immediately. Empty text disarms; delay_ms 0 uses
+          DEFAULT_DELAY_MS (250).
+        example: |
+          tooltip.arm(&tip, trigger_rect, "Download again", now_ms)
       - name: "tick"
         sig: "tick :: proc(s: ^State, now_ms: u64) -> (visible_changed: bool)"
         brief: "Promotes the tooltip to visible once the delay has elapsed."
+        details: >-
+          Reports true exactly once on the promoting call; a clock regression never
+          promotes.
+        example: |
+          if tooltip.tick(&tip, now_ms) {
+              app.request_redraw()
+          }
       - name: "hide"
         sig: "hide :: proc(s: ^State) -> (visible_changed: bool)"
         brief: "Dismisses the tooltip immediately and disarms it."
+        details: >-
+          Reports true only when a visible tip was hidden.
+      - name: "is_visible"
+        sig: "is_visible :: proc(s: ^State) -> bool"
+        brief: "Reports whether the tooltip is currently showing."
       - name: "next_deadline_ms"
         sig: "next_deadline_ms :: proc(s: ^State) -> (deadline_ms: u64, armed: bool)"
         brief: "Reports the one-shot deadline for an armed but hidden tooltip."
+        details: >-
+          armed is false once visible or disarmed; the deadline saturates at max(u64)
+          instead of wrapping.
+        example: |
+          if deadline, armed := tooltip.next_deadline_ms(&tip); armed {
+              arm_one_shot_timer(deadline - now_ms)
+          }
+      - name: "bounds"
+        sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+        brief: "Returns the last drawn panel rect, or zero when hidden or undrawn."
       - name: "draw"
         sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
         brief: "Paints the visible tooltip and stores its bounds."
+        details: >-
+          Config{text, anchor, side, delay_ms, max_width}: side Auto/Top/Bottom/
+          Left/Right; text/anchor are borrowed until the next arm/draw; max_width
+          <= 0 caps at DEFAULT_MAX_WIDTH (260); text wraps greedily up to MAX_LINES
+          (6). Returns false when hidden, text is empty or inputs are unusable.
+        example: |
+          _ = tooltip.draw(&tip, surface, tooltip.Config{
+              text = "Download again", anchor = trigger_rect, side = .Top,
+          }, text_iface, th)
     example: |
       import "onaz:ui/tooltip"
-      
+
       tooltip.arm(&tip, trigger_rect, "Download again", now_ms)
       if tooltip.tick(&tip, now_ms) {
           // just became visible: invalidate the window
       }
-      tooltip.draw(&tip, canvas, tooltip.Config{
+      if deadline, armed := tooltip.next_deadline_ms(&tip); armed {
+          arm_one_shot_timer(deadline - now_ms)
+      }
+      tooltip.draw(&tip, surface, tooltip.Config{
           text = "Download again", anchor = trigger_rect, side = .Top,
       }, text_iface, th)
   - import: "onaz:ui/toast"
     name: "toast"
     path: "lib/ui/toast"
     brief: "Portable transient notification bubbles with action and dismiss buttons."
+    details: >-
+      Zero-allocation transient notification stack: up to MAX_TOASTS (6) cards at
+      a caller-chosen Corner, default lifetime DEFAULT_DURATION_MS (3500ms), and
+      fixed inline message/action buffers copied on push so stack-formatted
+      strings are safe. The host owns the clock via push/tick and one-shot
+      next_deadline_ms timers; input consumes only hits on visible action or
+      dismiss buttons; draw paints the stack last after the base frame with
+      semantic-tinted flat cards.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
-    guide: "ui"
+    guide: "ui-overlays"
     highlights:
       - "Fixed inline message and action buffers make stack-formatted strings safe without allocation."
       - "Six-toast stack with configurable corners, durations, expiry ticks, and deadline reporting."
@@ -193,37 +810,107 @@ packages:
       - name: "push"
         sig: "push :: proc(s: ^State, kind: Kind, message: string, now_ms: u64, duration_ms: u32 = 0, action: string = \"\") -> u32"
         brief: "Pushes a toast and returns its unique nonzero id."
+        details: >-
+          Copies message/action into fixed inline buffers (MAX_MESSAGE 128,
+          MAX_ACTION 32 bytes, truncated on a UTF-8 boundary) so transient strings
+          are safe. duration_ms 0 uses DEFAULT_DURATION_MS (3500); pushing past
+          MAX_TOASTS evicts the oldest. Kind is Info/Success/Warning/Error.
+        example: |
+          id := toast.push(&toasts, .Success, "Download complete", now_ms, 0, "Open")
       - name: "dismiss"
         sig: "dismiss :: proc(s: ^State, id: u32) -> bool"
         brief: "Removes the toast with the given id."
+        example: |
+          if toast.dismiss(&toasts, id) {
+              app.request_redraw()
+          }
+      - name: "clear"
+        sig: "clear :: proc(s: ^State)"
+        brief: "Removes every toast from the stack."
+      - name: "count"
+        sig: "count :: proc(s: ^State) -> int"
+        brief: "Returns the number of live toasts."
+      - name: "item_at"
+        sig: "item_at :: proc(s: ^State, idx: int) -> (Item, bool)"
+        brief: "Returns a snapshot of the live toast at idx, oldest first."
+        details: >-
+          Item strings view the slot buffers and stay valid only until the next
+          stack mutation.
       - name: "tick"
         sig: "tick :: proc(s: ^State, now_ms: u64) -> (changed: bool)"
         brief: "Expires toasts whose duration has elapsed."
+        details: >-
+          A regressed clock never expires anything. Returns changed when a toast
+          was removed.
+        example: |
+          if toast.tick(&toasts, now_ms) {
+              app.request_redraw()
+          }
+      - name: "next_deadline_ms"
+        sig: "next_deadline_ms :: proc(s: ^State) -> (deadline_ms: u64, armed: bool)"
+        brief: "Reports the earliest expiry deadline for zero-polling host timers."
+        example: |
+          if deadline, armed := toast.next_deadline_ms(&toasts); armed {
+              arm_one_shot_timer(deadline - now_ms)
+          }
       - name: "input"
         sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
         brief: "Consumes pointer events hitting toast action or dismiss buttons."
+        details: >-
+          Result{handled, dismissed_id, action_id}: consuming an action or dismiss
+          press removes that toast and reports its id. Clicks outside buttons,
+          keys and the wheel are never handled and never block the base UI.
+        example: |
+          res := toast.input(&toasts, ev)
+          if res.action_id != 0 { open_saved_item(res.action_id) }
+      - name: "cursor_kind"
+        sig: "cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind"
+        brief: "Reports Pointer over a toast button at the last tracked pointer, else Default."
       - name: "draw"
         sig: "draw :: proc(s: ^State, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) -> bool"
         brief: "Paints the active toast stack and stores hit rectangles."
+        details: >-
+          Stacks oldest-first away from s.corner with an 8px gap and 12px edge
+          margin, storing action/dismiss hit rects for input. Returns false when
+          empty or when text/canvas are unusable. Paint after the committed base
+          frame and before present.
+        example: |
+          if toast.count(&toasts) > 0 {
+              _ = toast.draw(&toasts, surface, text_iface, th)
+          }
     example: |
       import "onaz:ui/toast"
-      
+
       id := toast.push(&toasts, .Success, "Download complete", now_ms, 0, "Open")
       if toast.tick(&toasts, now_ms) {
           // expired: invalidate the window
       }
+      if deadline, armed := toast.next_deadline_ms(&toasts); armed {
+          arm_one_shot_timer(deadline - now_ms)
+      }
       res := toast.input(&toasts, ev)
       if res.handled { _ = id }
-      toast.draw(&toasts, canvas, text_iface, th)
+      if toast.count(&toasts) > 0 {
+          toast.draw(&toasts, surface, text_iface, th)
+      }
   - import: "onaz:ui/dialog"
     name: "dialog"
     path: "lib/ui/dialog"
     brief: "Portable centred dialog frames with title bar, optional modal backdrop, and footer buttons."
+    details: >-
+      Centred Precision Compact dialog frames around a caller-filled content
+      rect: title bar with optional close button, optional modal backdrop wash,
+      optional primary/secondary footer and danger primary styling. layout and
+      draw_frame return the content rect; content painted before draw_frame stays
+      visible because fills avoid that rect. Modal input consumes events outside
+      content and traps focus inside a bound ui.Context subtree via bind_context
+      (ui.push_modal). Zero allocation; borrowed Config strings; a11y entries use
+      reserved id tag 2.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
-    guide: "ui"
+    guide: "ui-overlays"
     highlights:
       - "Caller-filled content rect supports layout-then-paint or paint-after-frame workflows."
       - "Modal backdrop consumption, Escape and backdrop dismissal, keyboard focus cycling, and optional context binding."
@@ -232,34 +919,99 @@ packages:
       - name: "open"
         sig: "open :: proc(s: ^State, cfg: Config)"
         brief: "Opens the dialog and resets its state."
+        details: >-
+          Config defaults width/height <= 0 to 420x260, clamped to canvas minus an
+          8px margin. Keyboard focus starts on the primary button, else secondary,
+          else close. A bound modal dialog pushes its focus trap here.
+        example: |
+          dlg_cfg := dialog.Config{
+              title = "Settings", modal = true, dismiss_on_backdrop = true,
+              show_close = true, primary_label = "OK", secondary_label = "Cancel",
+          }
+          dialog.open(&dlg, dlg_cfg)
       - name: "close"
         sig: "close :: proc(s: ^State)"
         brief: "Dismisses the dialog silently."
+        details: >-
+          Pops an active focus trap and restores pre-dialog focus; nil-safe.
+      - name: "is_open"
+        sig: "is_open :: proc(s: ^State) -> bool"
+        brief: "Reports whether the dialog is open."
+      - name: "bounds"
+        sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+        brief: "Returns the panel rect from the last layout/draw_frame, or zero when closed/undrawn."
+      - name: "content_rect"
+        sig: "content_rect :: proc(s: ^State) -> canvas.Rect"
+        brief: "Returns the caller-filled content rect from the last layout/draw_frame."
       - name: "input"
         sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
         brief: "Consumes dialog input and reports close actions and pressed buttons."
+        details: >-
+          Result{handled, closed, action, button, clicks}; Action is None/Primary/
+          Secondary/Close/Escape/Backdrop. Modal dialogs consume pointer/wheel
+          outside content while events inside content return handled=false for
+          inner widgets; modeless dialogs consume only the panel. Tab cycles
+          footer/close buttons and Enter/Space activate.
+        example: |
+          res := dialog.input(&dlg, ev)
+          if res.handled {
+              // consumed: skip base dispatch
+          }
+          if res.closed && res.action == .Primary {
+              pending_save = true
+          }
       - name: "layout"
         sig: "layout :: proc(s: ^State, canvas_w, canvas_h: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
         brief: "Computes the centred panel and content rect without painting."
+        details: >-
+          Tolerates a nil text interface using theme-font fallback metrics; stores
+          geometry for input hit-testing so the layout -> paint content ->
+          draw_frame pattern works.
+        example: |
+          content, ok := dialog.layout(&dlg, 800, 600, dlg_cfg, my_text_iface, th)
       - name: "draw_frame"
         sig: "draw_frame :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
         brief: "Paints the dialog frame around and returns the content rect."
+        details: >-
+          Paints backdrop wash (modal), flat panel, title, close button, header/
+          footer rules and footer buttons around the content rect; requires a text
+          interface and usable canvas. Returns false when closed.
+        example: |
+          content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, my_text_iface, th)
+          if ok {
+              // draw inner widgets inside content
+          }
       - name: "bind_context"
         sig: "bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle)"
         brief: "Ties modal focus trapping to a UI context subtree."
+        details: >-
+          root is typically ui.handle_of_id of the container holding the dialog
+          content widgets. Binding survives open; a stale root simply never pushes
+          a trap, while footer focus still works.
+        example: |
+          dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "dlg_content"))
+      - name: "a11y_snapshot"
+        sig: "a11y_snapshot :: proc(s: ^State, out: []ui.A11y_Node) -> int"
+        brief: "Writes dialog panel and button entries into out in reserved id tag 2."
+      - name: "a11y_invoke"
+        sig: "a11y_invoke :: proc(s: ^State, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
+        brief: "Synthesizes a click for an accessibility action on a dialog button and returns input's Result."
     example: |
       import "onaz:ui/dialog"
-      
+
       dlg_cfg := dialog.Config{
           title = "Settings", modal = true, dismiss_on_backdrop = true,
           show_close = true, primary_label = "OK", secondary_label = "Cancel",
       }
+      dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "dlg_content"))
       dialog.open(&dlg, dlg_cfg)
+      // Event phase before base dispatch:
       res := dialog.input(&dlg, ev)
       if res.handled {
           // consumed: skip base dispatch
       }
-      content, ok := dialog.draw_frame(&dlg, canvas, dlg_cfg, text, th)
+      // Paint phase after the base frame:
+      content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, text, th)
       if ok {
           // draw inner widgets inside content
       }
@@ -267,11 +1019,19 @@ packages:
     name: "color_picker"
     path: "lib/ui/color_picker"
     brief: "Portable HSV color picker with hue wheel, SV triangle, alpha bar, readouts, and presets."
+    details: >-
+      Portable ImGui-style HSV color picker with a hue wheel ring enclosing a
+      rotating saturation/value triangle, optional slim alpha pill, current-color
+      chip, hex/RGBA readouts and preset swatches (built-in 16-color palette or
+      caller presets capped at MAX_PRESETS 32). Supports inline bounds or a
+      floating ~276x320 popover anchored below a trigger that flips above at the
+      canvas edge and closes on Escape/outside click. Input captures drags until
+      Pointer_Up; all colors are premultiplied canvas.Color; zero allocation.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
-    guide: "ui"
+    guide: "ui-overlays"
     highlights:
       - "ImGui-style hue wheel and rotating saturation-value triangle with antialiased rims."
       - "Optional alpha pill, current-color chip, hex and RGBA readouts, and preset swatches."
@@ -280,32 +1040,106 @@ packages:
       - name: "init"
         sig: "init :: proc(s: ^State, initial: canvas.Color)"
         brief: "Initializes picker state from an initial premultiplied colour."
-      - name: "input"
-        sig: "input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result"
-        brief: "Processes pointer and keyboard input, reporting changes and handling."
-      - name: "draw"
-        sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
-        brief: "Paints the picker inside its configured bounds."
+        details: >-
+          Sets HSVA and original, clears drag/focus/interaction state and closes any
+          open popover. The zero State is valid and behaves as transparent black.
+        example: |
+          color_picker.init(&picker, initial)
       - name: "color"
         sig: "color :: proc(s: ^State) -> canvas.Color"
         brief: "Returns the current premultiplied colour."
+      - name: "set_color"
+        sig: "set_color :: proc(s: ^State, c: canvas.Color)"
+        brief: "Sets the current color, preserving hue for grey/white/black picks."
       - name: "hsva_to_color"
         sig: "hsva_to_color :: proc(c: HSVA) -> canvas.Color"
         brief: "Converts HSVA values to premultiplied ARGB canvas colour."
+        details: >-
+          HSVA h wraps to [0, 360); s, v and a clamp to [0, 1].
+        example: |
+          c := color_picker.hsva_to_color({h = 210, s = 0.8, v = 0.9, a = 1})
+      - name: "color_to_hsva"
+        sig: "color_to_hsva :: proc(c: canvas.Color) -> HSVA"
+        brief: "Un-premultiplies a canvas colour into HSVA."
       - name: "format_hex"
         sig: "format_hex :: proc(c: canvas.Color, show_alpha: bool, buf: []u8) -> string"
         brief: "Writes a #RRGGBB or #RRGGBBAA readout into the caller buffer."
+        details: >-
+          Zero allocation; returns "" when buf is too small.
+        example: |
+          hex_buf: [16]u8
+          hex := color_picker.format_hex(color_picker.color(&picker), true, hex_buf[:])
+      - name: "input"
+        sig: "input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result"
+        brief: "Processes pointer and keyboard input, reporting changes and handling."
+        details: >-
+          Result{changed, handled}: drags on the hue ring, SV triangle or alpha pill
+          capture until Pointer_Up; preset swatches activate on Pointer_Down; arrow
+          keys nudge S/V while focused. Forward events before base dispatch. Config{
+          bounds, show_alpha, show_swatches, presets, disabled}.
+        example: |
+          res := color_picker.input(&picker, ev, picker_cfg)
+          if res.changed { chosen = color_picker.color(&picker) }
+      - name: "draw"
+        sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the picker inside its configured bounds."
+        details: >-
+          Lays out with 16px inner padding, stores geometry for hit-testing and
+          returns false when no wheel fits or text/canvas are unusable.
+        example: |
+          _ = color_picker.draw(&picker, surface, picker_cfg, text_iface, th)
+      - name: "cursor_kind"
+        sig: "cursor_kind :: proc(s: ^State, cfg: Config) -> ui.Cursor_Kind"
+        brief: "Reports Pointer over the wheel, triangle, alpha pill, chip or presets, and during drags."
       - name: "open_popover"
         sig: "open_popover :: proc(s: ^State)"
         brief: "Opens the picker as a floating popover."
+        details: >-
+          Does not move the color; the panel rect is computed by the next
+          draw_popover. Nil-safe and idempotent.
+      - name: "close_popover"
+        sig: "close_popover :: proc(s: ^State)"
+        brief: "Closes the floating popover and clears its drawn rect."
+      - name: "is_popover_open"
+        sig: "is_popover_open :: proc(s: ^State) -> bool"
+        brief: "Reports whether the floating popover is open."
+      - name: "popover_bounds"
+        sig: "popover_bounds :: proc(s: ^State) -> canvas.Rect"
+        brief: "Returns the popover panel rect from the last draw_popover, or zero when closed/undrawn."
+      - name: "draw_popover"
+        sig: "draw_popover :: proc(s: ^State, c: canvas.Canvas, anchor: canvas.Rect, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+        brief: "Paints the panel anchored below anchor, flipping above at the bottom edge and clamping with a 12px margin."
+        example: |
+          if color_picker.is_popover_open(&picker) {
+              _ = color_picker.draw_popover(&picker, surface, trigger_rect, picker_cfg, text_iface, th)
+          }
+      - name: "input_popover"
+        sig: "input_popover :: proc(s: ^State, ev: ui.Event, cfg: Config) -> (res: Result, closed: bool)"
+        brief: "Routes one event to the open popover; Escape or an outside Pointer_Down closes it."
+        details: >-
+          Active drags continue across the panel edge until Pointer_Up. closed is
+          true once on the closing event; a closed or nil state is a no-op.
+        example: |
+          res, closed := color_picker.input_popover(&picker, ev, picker_cfg)
+          if closed { /* dismissed */ }
     example: |
       import "onaz:ui/color_picker"
-      
+
       picker_cfg := color_picker.Config{
           bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
           show_alpha = true, show_swatches = true,
       }
       color_picker.init(&picker, initial)
+      // Event phase before base dispatch:
       res := color_picker.input(&picker, ev, picker_cfg)
       if res.changed { chosen = color_picker.color(&picker) }
+      // Paint phase:
       color_picker.draw(&picker, canvas, picker_cfg, text, th)
+
+      // Floating popover variant:
+      if color_picker.is_popover_open(&picker) {
+          res2, closed := color_picker.input_popover(&picker, ev, picker_cfg)
+          _ = res2
+          _ = closed
+          color_picker.draw_popover(&picker, canvas, trigger_rect, picker_cfg, text, th)
+      }

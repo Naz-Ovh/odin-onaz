@@ -1,59 +1,60 @@
 key: ui
 title: "UI"
-brief: "The headless onaz:ui core, Precision Compact theme tokens, overlays and the frame contract."
+brief: "The headless onaz:ui retained core, Precision Compact theme, widget families, overlays and accessibility."
 aliases:
   - widgets
   - theme
 see:
+  - ui-frame
+  - ui-theme
+  - ui-layout
+  - ui-buttons
+  - ui-inputs
+  - ui-data
+  - ui-overlays
+  - ui-a11y
+  - build-ui
   - paradigm
-  - net
-  - benchmarks
 blocks:
   - h2: "Headless retained core: onaz:ui"
   - p: >-
-      onaz:ui is a portable immediate-style widget core over a retained tree:
-      caller-owned storage, staged/committed frames with rollback, one
-      hit-test, focus and layout pass, and painting into a caller-supplied
-      onaz:gfx/canvas.Canvas. The core has no OS code, no windows, no task pool
-      and no hidden allocation.
-  - p: >-
-      Theme tokens come from the sibling subpackage onaz:ui/theme (caller-owned
-      theme.Theme, theme.init, theme.init_dark, theme.valid). Floating panels
-      come from onaz:ui/overlay. Widgets include layout containers (column,
-      row, button_group, scroll_area, container, card, group_box, grid, tabs,
-      split_pane, center, stack) and controls (label, button, icon_button,
-      checkbox, toggle, toggle_switch, radio, slider, stepper, segmented, chip,
-      select_button, progress, separator, spacer, text_field, search_field,
-      number_input, text_area, combo_box, list, table, tree_view,
-      collapsing_header, image, spinner, file_picker, menu_bar, canvas_view,
-      settings_card, settings_row, nav_row).
+      onaz:ui is a portable immediate-style widget core over a retained tree. You
+      call widget procs during a build; they mutate caller-owned nodes, one
+      hit-test, focus and layout pass runs at commit, and painting writes into a
+      caller-supplied onaz:gfx/canvas.Canvas. The core has no OS code, no
+      windows, no task pool and no hidden allocation.
   - bullets:
-      - "Text is supplied by the host through ui.Text_Iface in device pixels; the core scales theme.font_size first."
-      - "Storage is fixed at init: nodes slab, equal-length strings_a/strings_b ping-pong halves, damage rects and optional measure/paragraph caches."
-      - "Steady-state layout uses no heap allocation; nothing is freed by the core, and context_reset rewinds storage for reuse."
-      - "Optional caller-owned animations use a fixed side pool, Config.anims and context_tick; nil storage keeps the settled look."
-      - "Accessibility is opt-in with a preorder A11y_Node snapshot, frame diffs and a11y_invoke actions; the zero value costs nothing."
-      - "Overlays live in sibling subpackages and are painted by the host over the committed base frame."
-  - h2: "Precision Compact theme: onaz:ui/theme"
+      - "Caller owns everything: node slab, equal-length strings_a/strings_b ping-pong halves, damage rects, theme, Text_Iface and optional side pools for animations, shortcuts, undo, measure caches, tree callbacks and accessibility."
+      - "Frames are staged then committed: build results are provisional and side effects belong after frame_end reports committed. A rolled-back frame leaves the previous tree untouched."
+      - "Events dispatch against last committed rects before frame_begin; frame_end paints damage rects and arms an acknowledgement gate, never presenting for the host."
+      - "Theme tokens come from onaz:ui/theme; floating controls come from the five sibling subpackages onaz:ui/overlay, dialog, toast, tooltip and color_picker."
+      - "Steady-state layout allocates nothing; context_reset rewinds storage for reuse without freeing it."
+  - h2: "Guide map"
   - p: >-
-      One shared desktop style serves light and dark with identical geometry.
-      The built-in defaults are flat near-square controls (theme.radius 2),
-      13px text, nominal 24px control height for single-line controls, default
-      gap 6, 8px horizontal inset, and crisp continuous 1px borders with a
-      slightly darker bottom tone. There is no bevel, raised, inner-line, 3D or
-      shadow painting.
-  - p: >-
-      The accent is deep emerald #087B47 with white ink in light and bright
-      green #49D68B with dark ink in dark. theme.init fills light defaults and
-      theme.init_dark fills the same metrics with dark colours; nil is a no-op.
-      theme.valid checks every colour is a visible premultiplied canvas.Color
-      and metrics are in bounds (font_size 8..128, pad/gap 0..128, radius 0..64,
-      focus_ring_w 1..16, scrollbar_w 1..64). The zero Theme is invalid.
-  - bullets:
-      - "All tokens stay overridable after init/init_dark: bg, surface, text, muted, accent, accent_text, border, hover, pressed, focus, selection, track, thumb, disabled, plus optional extended tokens such as border_bottom, disabled_bg, danger_bg/danger_text/danger_border and UIS refresh tokens."
-      - "theme.set_accent derives accent_text through theme.on_accent_ink (white or black, whichever contrasts more); theme.contrast_ratio exposes the WCAG ratio."
-      - "No widget hard-codes a colour or size; unset optional tokens fall back to border/surface/text."
-  - h2: "Full frame contract example"
+      The eight child pages in this section go deep on each area. The website
+      renders them as the "In this section" cards; use this page as the map.
+  - table:
+      headers:
+        - "Child page"
+        - "What it covers"
+      rows:
+        - - "Frame Loop & Retained Tree (ui-frame)"
+          - "Context and Config storage, dispatch before frame_begin, provisional results, frame_end, damage rects, present ack and timers."
+        - - "Theme & Tokens (ui-theme)"
+          - "Precision Compact light and dark defaults, valid, set_accent, contrast helpers, token overrides and custom brand themes."
+        - - "Layout & Containers (ui-layout)"
+          - "column, row, container, card, group_box, grid, center, stack, scroll_area, tabs, split_pane, collapsing_header, settings_card/row and nav_row."
+        - - "Buttons & Menus (ui-buttons)"
+          - "button kinds and rounding, icon_button, button_group, segmented, chip and menu_bar with overlay anchoring."
+        - - "Inputs & Forms (ui-inputs)"
+          - "text_field, search_field, text_area, number_input, select_button, combo_box, checkbox, toggle/toggle_switch, radio, slider, stepper and file_picker."
+        - - "Data Views & Media (ui-data)"
+          - "Virtualized list and table, tree_view, image, canvas_view, progress, spinner, separator and spacer."
+        - - "Overlays, Dialogs & Feedback (ui-overlays)"
+          - "onaz:ui/overlay, dialog, toast, tooltip and color_picker end-to-end flows."
+        - - "Accessibility, Focus & IME (ui-a11y)"
+          - "A11y_Node snapshots, change lists, a11y_invoke, keyboard focus and modal traps, IME composition and the platform a11y bridge."
+  - h2: "Smallest complete frame"
   - code:
       lang: odin
       title: "frame.odin"
@@ -70,145 +71,38 @@ blocks:
           nodes: [256]ui.Node
           strings_a: [8192]u8
           strings_b: [8192]u8
-          damage: [16]canvas.Rect
+          damage: [32]canvas.Rect
           pixels: [800 * 600]u32
 
           ctx: ui.Context
           cfg := ui.Config{
-            nodes = nodes[:],
-            strings_a = strings_a[:],
-            strings_b = strings_b[:],
-            damage = damage[:],
-            theme = &th,
-            text = my_text_iface,
+            nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+            damage = damage[:], theme = &th, text = my_text_iface,
           }
-          if err := ui.context_init(&ctx, cfg); err != nil {
-            return
-          }
+          if err := ui.context_init(&ctx, cfg); err != nil { return }
           surface := canvas.canvas_make(pixels[:], 800, 600, 800)
 
-          // Per host event batch: dispatch first, then build+paint, then
-          // present (host), then acknowledge. See the frame lifecycle below.
+          // 1. Dispatch host events first (see ui-frame). 2. Build and end.
           _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-          _ = ui.column(&ctx, "root", {gap = 8, pad = 8})
-          clicked, _ := ui.button(&ctx, "go", "Go")
-          if clicked {
-            // Provisional only: stage side effects in app state and apply
-            // them only when frame_end reports committed.
-            pending_go = true
-          }
+          _ = ui.column(&ctx, "root", {gap = 8, pad = 12})
+          clicked, _ := ui.button(&ctx, "go", "Go", {kind = .Primary})
           _ = ui.end(&ctx)
+
+          // 3. Apply provisional results only after a committed frame.
           committed, _ := ui.frame_end(&ctx)
-          if committed && pending_go {
-            apply_go()
-            pending_go = false
-          }
-          if ui.context_needs_ack(&ctx) {
-            present(surface) // host/platform submit of the back buffer
-            _ = ui.context_present_ack(&ctx, true)
-          }
-        }
-  - h2: "Frame lifecycle and damage"
-  - bullets:
-      - "dispatch host events (pointer/key/text/wheel/IME) against the last committed rects before frame_begin."
-      - "frame_begin -> widget calls -> frame_end returns (committed, err). Build returns are provisional; a rolled-back frame leaves previous tree, rects, damage and committed strings untouched."
-      - "frame_end paints damage rects into the surface and arms an acknowledgement gate; it never presents."
-      - "context_present_ack(true) after presenting releases the gate; context_present_ack(false) retains all unpresented damage; true after a paint error retains only failed rects."
-      - "When switching to a fresh/cleared buffer (new surface, resize realloc, first frame), call context_damage_all before frame_begin; context_theme_changed does the same after theme mutations."
-      - "context_next_frame_at returns (at_ms, active); (0, false) means idle with no timer armed."
-      - "frame_begin accepts the scale in permille (1000 = 1x); scale_px converts logical pixels to device pixels rounding halves up with minimum 1."
-  - h2: "UI subpackages"
-  - h3: "onaz:ui/overlay"
-  - p: >-
-      Portable in-window overlay controls for hosts: action menus, context
-      menus, single-choice selects, anchored info popovers and centred modal
-      popups. Kind is Dropdown, Select, Context_Menu, Popover or Popup. A
-      Config value carries anchor, items, menu_items, selected, title, body
-      and confirm; the host paints the overlay over the committed base frame,
-      anchors it with node_rect/menu_bar_item_rect, and merges its a11y
-      snapshot and a11y_invoke calls with the base context.
-  - h3: "onaz:ui/dialog"
-  - p: >-
-      Arbitrary-content dialog frames: a centred panel with optional title bar
-      and close button, optional modal backdrop wash, and optional
-      primary/secondary footer around a caller-filled content rect. Defaults are
-      420x260 when width/height are <= 0, clamped to the canvas minus an 8px
-      margin. dialog.open/close/is_open, dialog.input, dialog.layout,
-      dialog.draw_frame; bind_context ties a modal dialog to a ui.Context
-      subtree through ui.push_modal so Tab/Shift+Tab stay inside it.
-  - h3: "onaz:ui/toast"
-  - p: >-
-      Transient notification bubbles with Kind Info/Success/Warning/Error and
-      Corner Bottom_Right/Bottom_Left/Top_Right/Top_Left. MAX_TOASTS is 6,
-      DEFAULT_DURATION_MS is 3500, and message/action text is copied into fixed
-      inline slot buffers (no allocation). The host owns the clock: toast.push,
-      toast.tick, toast.next_deadline_ms for one-shot timers, toast.input and
-      toast.draw.
-  - h3: "onaz:ui/tooltip"
-  - p: >-
-      Hover/focus tooltips with Side Auto/Top/Bottom/Left/Right. tooltip.arm
-      starts or maintains timing (default delay 250ms), tooltip.tick promotes
-      once, tooltip.hide dismisses, and tooltip.next_deadline_ms lets the host
-      arm a one-shot timer. draw places the panel on the requested side, flips
-      at canvas edges and clamps to an 8px margin; text wraps through the
-      caller's Text_Iface.
-  - h3: "onaz:ui/color_picker"
-  - p: >-
-      HSV color picker with a hue wheel enclosing a rotating saturation/value
-      triangle, optional vertical alpha pill, footer chip, hex/RGBA readouts and
-      optional preset swatches. It supports inline bounds or a floating popover
-      over a preview button with color_picker.input/draw and
-      input_popover/draw_popover. Painting composites in premultiplied space.
-  - h2: "Staged side effects: do and don't"
-  - do_dont:
-      - title: "Apply button actions after a committed frame"
-        lang: odin
-        do: |
-          clicked, _ := ui.button(&ctx, "delete", "Delete")
-          if clicked {
-            pending_delete = true
-          }
-          committed, _ := ui.frame_end(&ctx)
-          if committed && pending_delete {
-            remove_selected(&app)
-            pending_delete = false
-          }
-        dont: |
-          clicked, _ := ui.button(&ctx, "delete", "Delete")
-          if clicked {
-            remove_selected(&app) // side effect runs before frame_end
-          }
-          _ = ui.frame_end(&ctx)
-        note: "If frame_end rolls back, the tree still shows the old state while the app already changed."
-      - title: "Adopt slider and tab results after commit"
-        lang: odin
-        do: |
-          new_val, changed := ui.slider(&ctx, "vol", app.volume, {min_val = 0, max_val = 100})
-          if changed {
-            pending_volume = new_val
-          }
-          committed, _ := ui.frame_end(&ctx)
-          if committed && changed {
-            app.volume = pending_volume
-          }
-        dont: |
-          new_val, changed := ui.slider(&ctx, "vol", app.volume, {min_val = 0, max_val = 100})
-          if changed {
-            app.volume = new_val // adopts a provisional pending drag value
-          }
-          _ = ui.frame_end(&ctx)
-        note: "slider, tabs and split_pane return pending values that win over the passed value until a commit consumes them."
-      - title: "Present the surface and acknowledge"
-        lang: odin
-        do: |
-          committed, _ := ui.frame_end(&ctx)
-          _ = committed
+          if committed && clicked { apply_go() }
+
+          // 4. Present the surface, then acknowledge it.
           if ui.context_needs_ack(&ctx) {
             present(surface)
             _ = ui.context_present_ack(&ctx, true)
           }
-        dont: |
-          _ = ui.frame_end(&ctx)
-          present(surface) // no acknowledgement; gate stays armed
-        note: "frame_end never presents. Call context_present_ack(true) only after the host has submitted the buffer, or false when discarding it."
+        }
+  - callout:
+      kind: tip
+      title: "Build a complete panel"
+      body: >-
+        The build-ui recipe walks through a runnable Project panel with caller
+        storage, staged side effects and a toast on commit. Start there, then use
+        the child pages for the full widget and subsystem reference.
   - package_group: ui
