@@ -1,0 +1,108 @@
+key: text-unicode
+slug: cli-text/unicode
+title: "Unicode Normalization"
+brief: "Pure-Odin Unicode 17.0 NFC, NFD, NFKC and NFKD with one-call APIs, a streaming Normalizer and low-level decomposition helpers."
+see:
+  - cli-text
+  - text-glob
+  - text-markdown
+  - contract
+blocks:
+  - h2: "onaz:text/unicode_norm"
+  - p: >-
+      Pure-Odin Unicode normalization implementing the four UAX #15 forms: NFD,
+      NFC, NFKD and NFKC. Tables are generated from the Unicode 17.0.0
+      Character Database and embedded as compact two-level 256-entry page
+      tables; Hangul syllables and Jamo composition are computed
+      algorithmically, never stored. Only core: imports are used, so the
+      package is portable and WASM-safe with no C bindings or network access.
+  - bullets:
+      - "UNICODE_VERSION is \"17.0.0\". Tables cover canonical and compatibility decomposition mappings, canonical combining class, primary composition pairs and NFC/NFD/NFKC/NFKD quick-check properties; identical pages are shared with no giant switch."
+      - "Error enum: None, Out_Of_Memory, Invalid_UTF8, Invalid_State. Invalid UTF-8 input yields .Invalid_UTF8 on normalizing calls; is_valid_utf8(s) checks validity without allocating."
+      - "ASCII fast paths skip table lookups; is_nfkd(s) uses quick-check flags plus canonical-ordering checks and returns immediately for ASCII."
+  - h2: "High-level forms"
+  - p: >-
+      nfd, nfc, nfkd and nfkc each take (s: string, allocator :=
+      context.allocator) -> (string, Error). The returned string is allocated
+      with the given allocator and released with delete(result, allocator).
+      is_nfkd(s) -> bool quickly reports whether a string is already NFKD
+      normalized without allocating.
+  - code:
+      lang: odin
+      title: "normalize.odin"
+      code: |
+        import "onaz:text/unicode_norm"
+
+        input := "Caf\u00E9"
+        if !unicode_norm.is_nfkd(input) {
+          decomposed, err := unicode_norm.nfkd(input, context.allocator)
+          if err == .None {
+            defer delete(decomposed, context.allocator)
+            // decomposed is "Cafe\u0301"
+          }
+        }
+
+        nfc_text, nerr := unicode_norm.nfc(input, context.allocator)
+        if nerr == .None {
+          defer delete(nfc_text, context.allocator)
+          // NFC keeps precomposed "Caf\u00E9"
+        }
+  - h2: "Streaming Normalizer"
+  - p: >-
+      Normalizer streams input chunks over a caller-owned strings.Builder. Each
+      input rune is decomposed into a pending combining cluster, combining
+      marks are kept in canonical order, and pending content is flushed when
+      the next starter arrives or at finish; composing forms compose at flush
+      time and Hangul Jamo chains compose across starter boundaries.
+  - bullets:
+      - "normalizer_init(&n, &builder, form, allocator := context.allocator) -> Error initializes form .NFD/.NFC/.NFKD/.NFKC and discards previous pending state. normalizer_destroy releases pending state and is safe on zero values."
+      - "normalizer_write_string(&n, s) -> Error and normalizer_write_rune(&n, r) -> Error feed chunks. Chunks must be complete UTF-8; a chunk split inside a UTF-8 sequence fails with .Invalid_UTF8. Clusters may span chunks."
+      - "normalizer_finish(&n) -> Error flushes the pending sequence. Calling finish repeatedly is safe; writes after finish start a new sequence. Writing before init returns .Invalid_State."
+  - code:
+      lang: odin
+      title: "streaming.odin"
+      code: |
+        import "core:strings"
+        import "onaz:text/unicode_norm"
+
+        out: strings.Builder
+        strings.builder_init(&out, context.allocator)
+        defer strings.builder_destroy(&out)
+
+        norm: unicode_norm.Normalizer
+        if err := unicode_norm.normalizer_init(&norm, &out, .NFKC); err != .None {
+          return
+        }
+        defer unicode_norm.normalizer_destroy(&norm)
+
+        _ = unicode_norm.normalizer_write_string(&norm, "Caf\u00E9 ")
+        _ = unicode_norm.normalizer_write_string(&norm, "\uFB01")
+        _ = unicode_norm.normalizer_finish(&norm)
+        // strings.to_string(out)
+  - h2: "Low-level building blocks"
+  - p: >-
+      decompose_rune(r, compat, buf) writes the full recursive decomposition of
+      one rune into buf and returns the rune count. Use a buffer of at least
+      MAX_DECOMPOSITION_RUNES (18) runes; a shorter buffer truncates. compat =
+      true selects NFKD/NFKC compatibility mappings; Hangul syllables decompose
+      algorithmically. combining_class(r) returns the canonical combining class
+      (0 for starters, unassigned and out-of-range values). compose_pair(a, b)
+      returns the primary composite of a starter and a following character
+      (including Hangul L+V and LV+T) or (0, false) when the pair does not
+      compose; canonical composition exclusions are already applied to the
+      generated pair table.
+  - code:
+      lang: odin
+      title: "low_level.odin"
+      code: |
+        import "onaz:text/unicode_norm"
+
+        buf: [unicode_norm.MAX_DECOMPOSITION_RUNES]rune
+        n := unicode_norm.decompose_rune('\u00E9', true, buf[:])
+        composed, ok := unicode_norm.compose_pair('e', '\u0301')
+        ccc := unicode_norm.combining_class('\u0301')
+        _ = n; _ = composed; _ = ok; _ = ccc
+  - bullets:
+      - "Form enum: NFD, NFC, NFKD, NFKC. Constants include UNICODE_VERSION, MAX_DECOMPOSITION_RUNES, PAGE_SIZE, PAGE_COUNT, HANGUL_* constants and quick-check flags QC_NFD_NO, QC_NFKD_NO, QC_NFC_N, QC_NFC_M, QC_NFKC_N, QC_NFKC_M."
+      - "Tables are regenerated from pinned Unicode 17.0.0 UCD files with tools/unicode_norm_gen; tables_generated.odin is generated and must not be hand edited."
+      - "Tests cover a 200-row embedded NormalizationTest.txt subset, the full official file when configured, Hangul/Jamo and compatibility cases, streaming chunk boundaries and idempotence."

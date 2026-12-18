@@ -1,0 +1,1107 @@
+id: "sdks"
+title: "SDKs"
+description: "Pure-Odin SDKs for OpenAI-compatible and Anthropic/Gemini AI providers, S3 and GitHub, and Telegram and Discord messengers over onaz:net/http, SSE and WebSocket."
+packages:
+  - import: "onaz:sdk/openai"
+    name: "openai"
+    path: "lib/sdk/openai"
+    brief: "OpenAI-compatible Chat Completions, Responses, embeddings, models, files and SSE streaming SDK."
+    details: >-
+      Lean OpenAI-compatible client over onaz:net/http, onaz:net/sse and
+      onaz:encoding/njson. Config.base_url selects OpenAI, OpenRouter, Groq,
+      DeepSeek, Ollama, vLLM, xAI, Together or local servers; an empty api_key
+      omits Authorization for local endpoints. Request bodies serialize through
+      njson scalar writers and responses/SSE chunks decode through njson.Cursor
+      without a DOM. Supports tools, structured response_format, reasoning
+      fields, include_usage streaming, embeddings, model listing, multipart file
+      upload and a raw do_request escape hatch. Owned responses and chunks carry
+      their allocator and destroy helpers; API keys never appear in errors.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/http/multipart", "onaz:net/sse"]
+    guide: "sdk-ai"
+    highlights:
+      - "Chat Completions and Responses APIs, sync and SSE streaming with zero-DOM decoding."
+      - "Tool calling, json_schema structured output, reasoning content and usage reporting."
+      - "Embeddings, models, multipart file uploads and raw do_request escape hatch."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc (c: ^Client, cfg: Config, allocator := context.allocator) -> Error"
+        brief: "Initializes a client and clones config strings and headers."
+        details: >-
+          Defaults empty base_url to DEFAULT_BASE_URL and trims trailing
+          slashes. Clones api_key, base_url, organization, project and header
+          lists with allocator; an empty api_key is accepted. Zero Client is
+          valid for default usage; call client_destroy when done.
+        example: |
+          client: openai.Client
+          err := openai.client_init(&client, openai.Config{
+            api_key = api_key,
+            // base_url = "http://127.0.0.1:11434/v1",
+          })
+      - name: "client_destroy"
+        sig: "client_destroy :: proc (c: ^Client)"
+        brief: "Frees client-owned config strings and headers."
+        example: |
+          defer openai.client_destroy(&client)
+      - name: "chat_completions"
+        sig: "chat_completions :: proc (c: ^Client, req: ^Chat_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Chat_Response, err: Error)"
+        brief: "Performs a synchronous POST /chat/completions request."
+        details: >-
+          Encodes req (model and messages required), posts it and decodes the
+          first choice into an owned Chat_Response with content,
+          reasoning_content, refusal, tool_calls, finish_reason and usage.
+          Release with chat_response_destroy. Non-2xx fills api_error when non-nil.
+        example: |
+          req := openai.Chat_Request{
+            model = "gpt-4o-mini",
+            messages = []openai.Message{{role = "user", content = "Hello"}},
+          }
+          resp, err := openai.chat_completions(&client, &req)
+          if err == .None { defer openai.chat_response_destroy(&resp) }
+      - name: "chat_completions_stream"
+        sig: "chat_completions_stream :: proc (c: ^Client, req: ^Chat_Request, allocator := context.allocator) -> (stream: Chat_Stream, err: Error)"
+        brief: "Opens a streaming POST /chat/completions SSE connection."
+        details: >-
+          Forces stream = true on a local copy of req and validates the SSE
+          response head. Release with chat_stream_close.
+        example: |
+          stream, err := openai.chat_completions_stream(&client, &req)
+          if err == .None { defer openai.chat_stream_close(&stream) }
+      - name: "chat_stream_next"
+        sig: "chat_stream_next :: proc (s: ^Chat_Stream) -> (chunk: Chat_Chunk, err: Error)"
+        brief: "Returns the next decoded chat delta; .Eof marks [DONE] or clean end."
+        details: >-
+          Each non-Eof chunk owns its strings and tool_calls; release with
+          chat_chunk_destroy. Content, reasoning_content, refusal and tool-call
+          deltas arrive as they are streamed.
+        example: |
+          for {
+            chunk, cerr := openai.chat_stream_next(&stream)
+            if cerr == .Eof || cerr != .None { break }
+            // chunk.content, chunk.tool_calls
+            openai.chat_chunk_destroy(&chunk)
+          }
+      - name: "chat_stream_close"
+        sig: "chat_stream_close :: proc (s: ^Chat_Stream)"
+        brief: "Closes the SSE stream and parser idempotently."
+        example: |
+          defer openai.chat_stream_close(&stream)
+      - name: "responses_create"
+        sig: "responses_create :: proc (c: ^Client, req: ^Responses_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Responses_Response, err: Error)"
+        brief: "Performs a synchronous POST /responses request."
+        details: >-
+          Responses_Request carries model, input, instructions,
+          previous_response_id, max_output_tokens, temperature and stream.
+          Response owns output_text, tool_calls and usage; release with
+          responses_response_destroy.
+        example: |
+          resp, err := openai.responses_create(&client, &openai.Responses_Request{
+            model = "gpt-4o-mini", input = "Summarize this.", instructions = "Be concise.",
+          })
+          if err == .None { defer openai.responses_response_destroy(&resp) }
+      - name: "responses_stream"
+        sig: "responses_stream :: proc (c: ^Client, req: ^Responses_Request, allocator := context.allocator) -> (stream: Responses_Stream, err: Error)"
+        brief: "Opens a streaming POST /responses SSE connection."
+        details: >-
+          Drive with responses_stream_next and release with
+          responses_stream_close. Completed, failed and incomplete response
+          events mark the stream done after being returned.
+        example: |
+          stream, err := openai.responses_stream(&client, &openai.Responses_Request{
+            model = "gpt-4o-mini", input = "Hello",
+          })
+          if err == .None { defer openai.responses_stream_close(&stream) }
+      - name: "embeddings_create"
+        sig: "embeddings_create :: proc (c: ^Client, req: ^Embedding_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Embedding_Response, err: Error)"
+        brief: "Creates embeddings through POST /embeddings."
+        details: >-
+          Embedding_Request.input sends one string and inputs sends a batch
+          array (batch wins when both are set). Release with
+          embedding_response_destroy.
+        example: |
+          resp, err := openai.embeddings_create(&client, &openai.Embedding_Request{
+            model = "text-embedding-3-small", input = "hello",
+          })
+          if err == .None { defer openai.embedding_response_destroy(&resp) }
+      - name: "models_list"
+        sig: "models_list :: proc (c: ^Client, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Models_Response, err: Error)"
+        brief: "Lists provider models from GET /models."
+        example: |
+          models, err := openai.models_list(&client)
+          if err == .None { defer openai.models_response_destroy(&models) }
+      - name: "files_upload"
+        sig: "files_upload :: proc (c: ^Client, filename: string, purpose: string, data: []u8, content_type := \"application/octet-stream\", api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (file: File_Object, err: Error)"
+        brief: "Uploads file bytes as multipart/form-data to POST /files."
+        details: >-
+          Builds a multipart body with the purpose field plus a file part from
+          borrowed data bytes (not a path). Release the result with
+          file_object_destroy.
+        example: |
+          file, err := openai.files_upload(&client, "input.jsonl", "batch", data)
+          if err == .None { defer openai.file_object_destroy(&file) }
+      - name: "encode_chat_request"
+        sig: "encode_chat_request :: proc (req: ^Chat_Request, allocator := context.allocator) -> (body: []u8, err: Error)"
+        brief: "Sans-I/O encoder for a Chat Completions request body."
+        details: >-
+          Validates model, messages, roles and raw JSON fields and writes
+          directly into an owned buffer with njson. Free the returned bytes with
+          the same allocator.
+        example: |
+          body, err := openai.encode_chat_request(&req, context.allocator)
+          if err == .None { defer delete(body, context.allocator) }
+      - name: "parse_chat_response"
+        sig: "parse_chat_response :: proc (body: []u8, allocator := context.allocator) -> (resp: Chat_Response, err: Error)"
+        brief: "Parses a synchronous Chat Completions JSON body without a client."
+        example: |
+          resp, err := openai.parse_chat_response(body)
+          if err == .None { defer openai.chat_response_destroy(&resp) }
+      - name: "parse_chat_chunk"
+        sig: "parse_chat_chunk :: proc (data: []u8, allocator := context.allocator) -> (chunk: Chat_Chunk, err: Error)"
+        brief: "Decodes one SSE data payload into a Chat_Chunk."
+        details: >-
+          data is the JSON after the "data: " prefix (no [DONE] marker).
+          Malformed JSON or trailing garbage returns .Invalid_Json.
+        example: |
+          chunk, err := openai.parse_chat_chunk(transmute([]u8)string(`{"id":"1","choices":[]}`))
+          _ = chunk; _ = err
+      - name: "do_request"
+        sig: "do_request :: proc (c: ^Client, method: http.Method, path: string, body: []u8, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, api_err: Api_Error_Info, err: Error)"
+        brief: "Raw authenticated request escape hatch relative to base_url."
+        details: >-
+          Returns an owned 2xx body; non-2xx returns .Api_Error with api_err
+          populated. Absolute http(s) paths are accepted. Delete resp_body with
+          allocator and destroy api_err.
+        example: |
+          body, status, api_err, err := openai.do_request(&client, .POST, "/provider/specific", payload)
+          _ = body; _ = status; _ = api_err; _ = err
+  - import: "onaz:sdk/anthropic"
+    name: "anthropic"
+    path: "lib/sdk/anthropic"
+    brief: "Anthropic Messages API SDK with typed SSE streaming, tool use, prompt caching and token counting."
+    details: >-
+      Pure-Odin Anthropic Messages API client over onaz:net/http, onaz:net/sse
+      and onaz:encoding/njson. Supports synchronous POST /v1/messages, typed SSE
+      streaming, tool use, prompt caching with cache_control, thinking blocks,
+      token counting, model listing and a raw do_request escape hatch.
+      client_init requires a non-empty api_key, defaults base_url to
+      https://api.anthropic.com and api_version to 2023-06-01, and owns cloned
+      config strings while extra_headers and http_options stay borrowed.
+      API keys never appear in errors; Api_Error_Info captures status, type,
+      message, request-id and retry-after.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/sse"]
+    guide: "sdk-ai"
+    highlights:
+      - "Messages API with Content_Block text, tool_use, tool_result, thinking and redacted_thinking."
+      - "Prompt caching via Cache_Control/CACHE_EPHEMERAL on system, text, tool blocks and Tool_Def."
+      - "Typed SSE Stream_Event decoding, token counting, model listing and raw do_request."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(client: ^Client, config: Config, allocator := context.allocator) -> Error"
+        brief: "Configures a client; requires a non-empty API key."
+        details: >-
+          Copies api_key, base_url, api_version and beta into client-owned
+          storage; empty base_url and api_version select package defaults.
+          Returns .Invalid_Argument when api_key is empty.
+        example: |
+          client: anthropic.Client
+          err := anthropic.client_init(&client, anthropic.Config{api_key = api_key})
+          if err == .None { defer anthropic.client_destroy(&client) }
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(client: ^Client)"
+        brief: "Frees strings cloned by client_init."
+        example: |
+          defer anthropic.client_destroy(&client)
+      - name: "messages_create"
+        sig: "messages_create :: proc(client: ^Client, req: ^Message_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Message_Response, err: Error)"
+        brief: "Performs a synchronous POST /v1/messages request."
+        details: >-
+          Requires model, max_tokens and messages. Message.content is a plain
+          string or blocks[] when non-empty; system_blocks enables cache_control
+          on system prompts. Response owns content blocks and token usage;
+          release with message_response_destroy.
+        example: |
+          resp, err := anthropic.messages_create(&client, &anthropic.Message_Request{
+            model = "claude-sonnet-4-20250514", max_tokens = 256,
+            messages = []anthropic.Message{{role = "user", content = "Hello"}},
+          })
+          if err == .None { defer anthropic.message_response_destroy(&resp) }
+      - name: "messages_stream"
+        sig: "messages_stream :: proc(client: ^Client, req: ^Message_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (stream: Message_Stream, err: Error)"
+        brief: "Opens a streaming POST /v1/messages SSE connection."
+        details: >-
+          Sets stream = true, validates text/event-stream and returns after the
+          head. Parse non-2xx bodies into error_info before closing. Always call
+          stream_close on success, error and EOF paths.
+        example: |
+          stream, err := anthropic.messages_stream(&client, &req)
+          if err == .None { defer anthropic.stream_close(&stream) }
+      - name: "stream_next"
+        sig: "stream_next :: proc(s: ^Message_Stream, out: ^Stream_Event) -> (ok: bool, err: Error)"
+        brief: "Returns the next typed Anthropic SSE event."
+        details: >-
+          Fills out with one owned Stream_Event covering message_start,
+          content_block_start/delta/stop, message_delta, message_stop, ping,
+          error and unknown. Clean end is (false, .Eof), closed is
+          (false, .Closed). Destroy each returned event with stream_event_destroy.
+        example: |
+          for {
+            ev: anthropic.Stream_Event
+            ok, err := anthropic.stream_next(&stream, &ev)
+            if !ok { break }
+            // switch ev.kind
+            anthropic.stream_event_destroy(&ev)
+          }
+      - name: "stream_close"
+        sig: "stream_close :: proc(s: ^Message_Stream)"
+        brief: "Destroys the SSE response and parser idempotently."
+        example: |
+          defer anthropic.stream_close(&stream)
+      - name: "stream_event_destroy"
+        sig: "stream_event_destroy :: proc(ev: ^Stream_Event)"
+        brief: "Releases strings, blocks and nested message owned by an event."
+        example: |
+          anthropic.stream_event_destroy(&ev)
+      - name: "messages_count_tokens"
+        sig: "messages_count_tokens :: proc(client: ^Client, req: ^Message_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (input_tokens: i64, err: Error)"
+        brief: "Counts request tokens through POST /v1/messages/count_tokens."
+        details: >-
+          Serializes the request without max_tokens and returns the input token
+          count.
+        example: |
+          tokens, err := anthropic.messages_count_tokens(&client, &req)
+          _ = tokens; _ = err
+      - name: "list_models"
+        sig: "list_models :: proc(client: ^Client, params := List_Models_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Models_Response, err: Error)"
+        brief: "Lists models from GET /v1/models with optional pagination."
+        details: >-
+          List_Models_Params carries limit, after_id and before_id. Release the
+          result with models_response_destroy.
+        example: |
+          models, err := anthropic.list_models(&client, anthropic.List_Models_Params{limit = 20})
+          if err == .None { defer anthropic.models_response_destroy(&models) }
+      - name: "do_request"
+        sig: "do_request :: proc(client: ^Client, method: http.Method, path: string, body: []u8 = nil, extra_headers: []http.Header = nil, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Raw_Response, Error)"
+        brief: "Raw request relative to base_url returning owned headers and body."
+        details: >-
+          Absolute http(s):// paths are accepted. Release the result with
+          raw_response_destroy.
+        example: |
+          raw, err := anthropic.do_request(&client, .GET, "/v1/models")
+          if err == .None { defer anthropic.raw_response_destroy(&raw) }
+      - name: "encode_message_request"
+        sig: "encode_message_request :: proc(req: ^Message_Request, allocator := context.allocator) -> (body: []u8, err: Error)"
+        brief: "Sans-I/O request encoder for the Messages API."
+        details: >-
+          Rejects nil request, empty model/messages, non-positive max_tokens,
+          empty roles, malformed JSON tool schemas/input and missing required
+          message content with .Invalid_Argument. Free body with allocator.
+        example: |
+          body, err := anthropic.encode_message_request(&req, context.allocator)
+          if err == .None { defer delete(body, context.allocator) }
+      - name: "parse_message_response"
+        sig: "parse_message_response :: proc(body: []u8, allocator := context.allocator) -> (resp: Message_Response, err: Error)"
+        brief: "Decodes a synchronous Messages API response body."
+        example: |
+          resp, err := anthropic.parse_message_response(body)
+          if err == .None { defer anthropic.message_response_destroy(&resp) }
+      - name: "parse_stream_event"
+        sig: "parse_stream_event :: proc(data: []u8, allocator := context.allocator) -> (ev: Stream_Event, err: Error)"
+        brief: "Decodes one Anthropic SSE data JSON payload into a Stream_Event."
+        example: |
+          ev, err := anthropic.parse_stream_event(data)
+          if err == .None { defer anthropic.stream_event_destroy(&ev) }
+  - import: "onaz:sdk/gemini"
+    name: "gemini"
+    path: "lib/sdk/gemini"
+    brief: "Google Gemini REST SDK with generateContent, SSE streaming, embeddings, tools, structured JSON and model listing."
+    details: >-
+      Pure-Odin Google Gemini REST SDK over onaz:net/http, onaz:net/sse and
+      onaz:encoding/njson. Supports generateContent, SSE streaming with
+      streamGenerateContent?alt=sse, embedContent, model listing, system
+      instructions, function declarations and tool config, structured JSON
+      output, multimodal inline base64 parts and a raw do_request escape hatch.
+      The API key travels only in x-goog-api-key, never a URL query or error
+      message. Strings are cloned by client_init; extra_headers and
+      http_options are borrowed. All allocating results own their strings and
+      expose destroy helpers.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/sse"]
+    guide: "sdk-ai"
+    highlights:
+      - "generateContent and streamGenerateContent SSE with njson zero-DOM encoding and cursor decoding."
+      - "Function declarations, tool config, system instructions and response_schema structured JSON."
+      - "Multimodal inline data parts, embedContent, paged listModels and raw do_request."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(client: ^Client, config: Config, allocator := context.allocator) -> Error"
+        brief: "Configures a Gemini client and copies strings."
+        details: >-
+          Requires a non-empty api_key and defaults base_url to
+          DEFAULT_BASE_URL, trimming trailing slashes. extra_headers and
+          http_options stay borrowed for the client lifetime.
+        example: |
+          client: gemini.Client
+          err := gemini.client_init(&client, gemini.Config{api_key = api_key})
+          if err == .None { defer gemini.client_destroy(&client) }
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(client: ^Client)"
+        brief: "Frees owned api key and base URL bytes."
+        example: |
+          defer gemini.client_destroy(&client)
+      - name: "generate_content"
+        sig: "generate_content :: proc(c: ^Client, model: string, req: Generate_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Generate_Response, Error)"
+        brief: "Posts /models/<model>:generateContent and decodes candidates."
+        details: >-
+          Accepts model or models/<name>. Parts support text, inline_data,
+          function_call and function_response; raw JSON strings pass through
+          and invalid JSON returns .Invalid_Json. Release the response with
+          generate_response_destroy.
+        example: |
+          resp, err := gemini.generate_content(&client, "gemini-2.0-flash", gemini.Generate_Request{
+            contents = []gemini.Content{{role = "user", parts = []gemini.Part{{text = "Hello"}}}},
+          })
+          if err == .None { defer gemini.generate_response_destroy(&resp) }
+      - name: "stream_generate_content"
+        sig: "stream_generate_content :: proc(c: ^Client, model: string, req: Generate_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Generate_Stream, Error)"
+        brief: "Opens an SSE stream for streamGenerateContent?alt=sse."
+        details: >-
+          Returns after the response head. Release with stream_close on every
+          success and error path; it is idempotent.
+        example: |
+          stream, err := gemini.stream_generate_content(&client, "gemini-2.0-flash", req)
+          if err == .None { defer gemini.stream_close(&stream) }
+      - name: "stream_next"
+        sig: "stream_next :: proc(s: ^Generate_Stream) -> (Generate_Response, Error)"
+        brief: "Yields each decoded SSE response chunk; .Eof ends cleanly."
+        details: >-
+          Each returned response is owned and released with
+          generate_response_destroy.
+        example: |
+          for {
+            chunk, err := gemini.stream_next(&stream)
+            if err == .Eof || err != .None { break }
+            gemini.generate_response_destroy(&chunk)
+          }
+      - name: "stream_close"
+        sig: "stream_close :: proc(s: ^Generate_Stream)"
+        brief: "Closes the SSE response and parser idempotently."
+        example: |
+          defer gemini.stream_close(&stream)
+      - name: "embed_content"
+        sig: "embed_content :: proc(c: ^Client, model: string, req: Embed_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Embed_Response, Error)"
+        brief: "Posts /models/<model>:embedContent and returns embedding values."
+        details: >-
+          Embed_Request carries content, optional model, task_type, title and
+          output_dimensionality. Release with embed_response_destroy.
+        example: |
+          emb, err := gemini.embed_content(&client, "text-embedding-004", gemini.Embed_Request{
+            content = gemini.Content{role = "user", parts = []gemini.Part{{text = "hello"}}},
+          })
+          if err == .None { defer gemini.embed_response_destroy(&emb) }
+      - name: "list_models"
+        sig: "list_models :: proc(c: ^Client, page_size := 0, page_token := \"\", error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (List_Models_Response, Error)"
+        brief: "Lists models from /models with optional URL-encoded paging."
+        example: |
+          models, err := gemini.list_models(&client, 20, "")
+          if err == .None { defer gemini.list_models_response_destroy(&models) }
+      - name: "do_request"
+        sig: "do_request :: proc(c: ^Client, method: http.Method, path: string, query := \"\", body: []u8 = nil, extra_headers: []http.Header = nil, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Raw_Response, Error)"
+        brief: "Raw authenticated request to base_url + path + query."
+        details: >-
+          Returns any 2xx status with copied headers and owned body; non-2xx
+          becomes .Api_Error. Release with raw_response_destroy.
+        example: |
+          raw, err := gemini.do_request(&client, .GET, "/models", "pageSize=5")
+          if err == .None { defer gemini.raw_response_destroy(&raw) }
+      - name: "encode_generate_request"
+        sig: "encode_generate_request :: proc(req: Generate_Request, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Sans-I/O Generate_Request encoder using njson writers."
+        example: |
+          body, err := gemini.encode_generate_request(req)
+          if err == .None { defer delete(body, context.allocator) }
+      - name: "parse_generate_response"
+        sig: "parse_generate_response :: proc(body: []u8, allocator := context.allocator) -> (resp: Generate_Response, err: Error)"
+        brief: "Sans-I/O cursor decoder for GenerateContent responses."
+        example: |
+          resp, err := gemini.parse_generate_response(body)
+          if err == .None { defer gemini.generate_response_destroy(&resp) }
+      - name: "generate_response_destroy"
+        sig: "generate_response_destroy :: proc(resp: ^Generate_Response)"
+        brief: "Frees candidates, parts and metadata strings in a response."
+        example: |
+          gemini.generate_response_destroy(&resp)
+  - import: "onaz:sdk/github"
+    name: "github"
+    path: "lib/sdk/github"
+    brief: "GitHub REST v3 and GraphQL SDK with Link pagination, rate limits, App JWTs, installation tokens and webhook verification."
+    details: >-
+      Lean pure-Odin GitHub REST v3 and GraphQL SDK built on onaz:net/http,
+      onaz:encoding/njson and onaz:crypto/jwt. Covers users, repositories,
+      issues, pull requests, releases and asset uploads, Actions workflow runs,
+      GraphQL, RFC 8288 Link pagination, rate-limit tracking, GitHub App RS256
+      JWTs and installation tokens, constant-time webhook HMAC-SHA256
+      verification and a raw request escape hatch. Config defaults empty
+      endpoints and versions; an empty token omits Authorization for public
+      calls. Every decoded model owns strings with the caller allocator and
+      exposes destroy helpers; tokens never appear in error values.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:crypto/jwt", "onaz:encoding/njson", "onaz:net/http"]
+    guide: "sdk-cloud-dev"
+    highlights:
+      - "Typed REST endpoints for repos, issues, PRs, releases, asset uploads and Actions workflow runs."
+      - "Zero-DOM JSON decoding, RFC 8288 Link pagination and rate-limit header tracking."
+      - "RS256 App JWTs, installation tokens, GraphQL queries and constant-time webhook signature checks."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) -> Error"
+        brief: "Initializes a GitHub client with default endpoints and headers."
+        details: >-
+          Empty base_url/upload_url/api_version/user_agent use defaults;
+          http_options passes through to onaz:net/http and extra headers merge
+          after standard headers. Config strings stay caller-borrowed.
+        example: |
+          client: github.Client
+          err := github.client_init(&client, github.Config{token = token})
+          if err == .None { defer github.client_destroy(&client) }
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees cached rate-limit state and resets the client."
+        example: |
+          defer github.client_destroy(&client)
+      - name: "get_repo"
+        sig: "get_repo :: proc(c: ^Client, owner, repo: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Repo, err: Error)"
+        brief: "Fetches GET /repos/{owner}/{repo}."
+        example: |
+          repo, err := github.get_repo(&client, "octo", "demo")
+          if err == .None { defer github.repo_destroy(&repo) }
+      - name: "get_authenticated_user"
+        sig: "get_authenticated_user :: proc(c: ^Client, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: User, err: Error)"
+        brief: "Fetches GET /user for the configured token."
+        example: |
+          user, err := github.get_authenticated_user(&client)
+          if err == .None { defer github.user_destroy(&user) }
+      - name: "list_repo_issues"
+        sig: "list_repo_issues :: proc(c: ^Client, owner, repo: string, params := List_Issues_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Issue, err: Error)"
+        brief: "Lists repo issues with state/sort/direction/per_page/page params."
+        details: >-
+          Release the returned slice with issues_destroy(issues, allocator).
+        example: |
+          issues, err := github.list_repo_issues(&client, "octo", "demo", github.List_Issues_Params{state = "open"})
+          if err == .None { defer github.issues_destroy(issues) }
+      - name: "create_issue"
+        sig: "create_issue :: proc(c: ^Client, owner, repo: string, params: Create_Issue_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Issue, err: Error)"
+        brief: "Posts a new issue to /repos/{owner}/{repo}/issues."
+        details: >-
+          Create_Issue_Params carries title, body, labels, assignees and
+          milestone; the request body is built directly, no reflection.
+        example: |
+          issue, err := github.create_issue(&client, "octo", "demo", github.Create_Issue_Params{
+            title = "Bug", body = "Details",
+          })
+          if err == .None { defer github.issue_destroy(&issue) }
+      - name: "list_pull_requests"
+        sig: "list_pull_requests :: proc(c: ^Client, owner, repo: string, params := List_Pull_Requests_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Pull_Request, err: Error)"
+        brief: "Lists pull requests with state/head/base/sort/direction and paging."
+        example: |
+          prs, err := github.list_pull_requests(&client, "octo", "demo", github.List_Pull_Requests_Params{state = "open"})
+          if err == .None { defer github.pull_requests_destroy(prs) }
+      - name: "get_latest_release"
+        sig: "get_latest_release :: proc(c: ^Client, owner, repo: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
+        brief: "Fetches the latest published release."
+        example: |
+          rel, err := github.get_latest_release(&client, "octo", "demo")
+          if err == .None { defer github.release_destroy(&rel) }
+      - name: "create_release"
+        sig: "create_release :: proc(c: ^Client, owner, repo: string, params: Create_Release_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
+        brief: "Creates a release from tag_name and optional metadata."
+        example: |
+          rel, err := github.create_release(&client, "octo", "demo", github.Create_Release_Params{
+            tag_name = "v1.0.0", name = "1.0.0",
+          })
+          if err == .None { defer github.release_destroy(&rel) }
+      - name: "upload_release_asset"
+        sig: "upload_release_asset :: proc(c: ^Client, owner, repo: string, release_id: i64, asset_name: string, data: []u8, content_type := \"application/octet-stream\", error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release_Asset, err: Error)"
+        brief: "Uploads a release asset to config.upload_url."
+        details: >-
+          asset_name is percent-encoded in the name query parameter and data is
+          uploaded with content_type.
+        example: |
+          asset, err := github.upload_release_asset(&client, "octo", "demo", rel.id, "app.zip", zip_bytes, "application/zip")
+          if err == .None { defer github.release_asset_destroy(&asset) }
+      - name: "list_workflow_runs"
+        sig: "list_workflow_runs :: proc(c: ^Client, owner, repo: string, params := List_Workflow_Runs_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (total_count: int, runs: []Workflow_Run, err: Error)"
+        brief: "Lists Actions workflow runs with total count."
+        details: >-
+          Release runs with workflow_runs_destroy(runs, allocator).
+        example: |
+          total, runs, err := github.list_workflow_runs(&client, "octo", "demo", github.List_Workflow_Runs_Params{branch = "main"})
+          if err == .None { defer github.workflow_runs_destroy(runs) }
+          _ = total
+      - name: "request_raw"
+        sig: "request_raw :: proc(c: ^Client, method: http.Method, path_or_url: string, body: []u8 = nil, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, links: Page_Links, rate: Rate_Limit, api_err: Api_Error_Info, err: Error)"
+        brief: "Raw GitHub request returning body, Link pagination, rate limits and API error."
+        details: >-
+          path_or_url may be relative or absolute. On success body is owned by
+          allocator, api_err is zero, and links strings are cloned. Free body
+          with delete, links with page_links_destroy and api_err with
+          api_error_destroy.
+        example: |
+          body, status, links, rate, api_err, err := github.request_raw(&client, .GET, "/repos/octo/demo/issues")
+          defer github.page_links_destroy(&links, context.allocator)
+          defer github.api_error_destroy(&api_err)
+          if body != nil { defer delete(body, context.allocator) }
+          _ = status; _ = rate; _ = err
+      - name: "graphql_query"
+        sig: "graphql_query :: proc(c: ^Client, query: string, variables_json := \"\", allocator := context.allocator) -> (data_json: []u8, errors_json: []u8, api_err: Api_Error_Info, err: Error)"
+        brief: "Posts a GraphQL query to /graphql and returns raw data and errors JSON."
+        details: >-
+          GraphQL-level errors come back through errors_json, not err. Non-2xx
+          HTTP responses become .Api_Error with api_err populated.
+        example: |
+          data, errs, api_err, err := github.graphql_query(&client, "query { viewer { login } }")
+          defer github.api_error_destroy(&api_err)
+          if data != nil { defer delete(data, context.allocator) }
+          if errs != nil { defer delete(errs, context.allocator) }
+          _ = err
+      - name: "sign_app_jwt"
+        sig: "sign_app_jwt :: proc(app_id: string, rsa_key: jwt.Rsa_Private, now_unix: i64, allocator := context.allocator) -> (string, Error)"
+        brief: "Mints a short-lived RS256 GitHub App JWT."
+        details: >-
+          Claims are iss=app_id, iat=now-60, exp=now+600; now_unix 0 uses the
+          current clock.
+        example: |
+          tok, err := github.sign_app_jwt("12345", jwt.Rsa_Private{key = &private_key}, 0)
+          if err == .None { defer delete(tok, context.allocator) }
+      - name: "create_installation_token"
+        sig: "create_installation_token :: proc(c: ^Client, app_jwt: string, installation_id: i64, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Installation_Token, err: Error)"
+        brief: "Exchanges an App JWT for an installation access token."
+        example: |
+          inst, err := github.create_installation_token(&client, tok, 42)
+          if err == .None { defer github.installation_token_destroy(&inst) }
+      - name: "verify_webhook_signature"
+        sig: "verify_webhook_signature :: proc(secret: []u8, payload: []u8, sig_header: string) -> bool"
+        brief: "Constant-time, zero-allocation check of X-Hub-Signature-256."
+        details: >-
+          Expects sig_header of the form sha256=<64 hex digits>, computes
+          HMAC-SHA256(secret, payload) and compares with
+          crypto.compare_constant_time. Rejects wrong prefixes, lengths, hex and
+          any mutation.
+        example: |
+          ok := github.verify_webhook_signature(transmute([]u8)secret, payload, sig_header)
+      - name: "parse_link_header"
+        sig: "parse_link_header :: proc(header_value: string) -> Page_Links"
+        brief: "Zero-allocation parser for RFC 8288 Link rel targets."
+        details: >-
+          Returned strings borrow header_value; clone them if they outlive it.
+        example: |
+          links := github.parse_link_header(header)
+          _ = links.next
+      - name: "parse_rate_limit_headers"
+        sig: "parse_rate_limit_headers :: proc(headers: []http.Header) -> Rate_Limit"
+        brief: "Extracts GitHub rate-limit headers into a Rate_Limit value."
+        example: |
+          rate := github.parse_rate_limit_headers(resp_headers)
+          _ = rate.remaining
+  - import: "onaz:sdk/s3"
+    name: "s3"
+    path: "lib/sdk/s3"
+    brief: "S3-compatible object storage SDK with zero-allocation AWS SigV4, CRUD, listing, multipart upload and presigning."
+    details: >-
+      Pure-Odin S3-compatible object storage SDK for AWS S3, Cloudflare R2,
+      Backblaze B2, MinIO and DigitalOcean Spaces. Combines a zero-allocation
+      stack-buffer AWS SigV4 signer with a thin onaz:net/http client. Config
+      holds endpoint, region, bucket, credentials, force_path_style and
+      http_options; default requests use virtual-host style and
+      force_path_style selects host/bucket/key. The streaming XML parser has no
+      DOM and rejects malformed input with .Invalid_Xml. All allocating results
+      own strings/slices and expose object_meta_destroy, list_result_destroy,
+      raw_response_destroy and s3_error_destroy.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:net/http"]
+    guide: "sdk-cloud-dev"
+    highlights:
+      - "Zero-allocation AWS SigV4 sign_request_into and presign_url with strict URI encoding and sorted headers/query."
+      - "CRUD, ListObjectsV2 pagination, multipart upload and presigned GET/PUT for AWS S3, R2, B2, MinIO and Spaces."
+      - "Streaming XML parser and typed S3_Error_Info with request id and status."
+    api:
+      - name: "put_object"
+        sig: "put_object :: proc(cfg: ^Config, key: string, data: []u8, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+        brief: "Uploads bytes to an object key with signed PUT."
+        example: |
+          err := s3.put_object(&cfg, "hello.txt", transmute([]u8)string("hello"))
+      - name: "get_object"
+        sig: "get_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (body: []u8, err: Error)"
+        brief: "Downloads an object body owned by allocator."
+        details: >-
+          Free body with delete(body, allocator) after a successful call.
+        example: |
+          body, err := s3.get_object(&cfg, "hello.txt")
+          if err == .None { defer delete(body, context.allocator) }
+      - name: "head_object"
+        sig: "head_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (meta: Object_Meta, err: Error)"
+        brief: "Fetches object metadata with HEAD."
+        details: >-
+          Object_Meta carries content_length, etag, content_type and
+          last_modified. Release owned strings with object_meta_destroy.
+        example: |
+          meta, err := s3.head_object(&cfg, "hello.txt")
+          if err == .None { defer s3.object_meta_destroy(&meta) }
+      - name: "delete_object"
+        sig: "delete_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+        brief: "Deletes an object key."
+        example: |
+          err := s3.delete_object(&cfg, "hello.txt")
+      - name: "list_objects_v2"
+        sig: "list_objects_v2 :: proc(cfg: ^Config, params: List_Params = {}, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (result: List_Result, err: Error)"
+        brief: "Lists objects with ListObjectsV2 filters and paging."
+        details: >-
+          List_Params carries prefix, delimiter, continuation_token,
+          start_after and max_keys. Release List_Result with
+          list_result_destroy.
+        example: |
+          listing, err := s3.list_objects_v2(&cfg, s3.List_Params{prefix = "docs/"})
+          if err == .None { defer s3.list_result_destroy(&listing) }
+      - name: "create_multipart_upload"
+        sig: "create_multipart_upload :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (upload_id: string, err: Error)"
+        brief: "Starts a multipart upload and returns its owned upload id."
+        example: |
+          upload_id, err := s3.create_multipart_upload(&cfg, "big.bin")
+          if err == .None { defer delete(upload_id, context.allocator) }
+      - name: "upload_part"
+        sig: "upload_part :: proc(cfg: ^Config, key: string, upload_id: string, part_number: int, data: []u8, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (etag: string, err: Error)"
+        brief: "Uploads one part (1..10000) and returns its owned ETag."
+        example: |
+          etag, err := s3.upload_part(&cfg, key, upload_id, 1, part_bytes)
+          if err == .None { defer delete(etag, context.allocator) }
+      - name: "complete_multipart_upload"
+        sig: "complete_multipart_upload :: proc(cfg: ^Config, key: string, upload_id: string, parts: []Completed_Part, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (etag: string, err: Error)"
+        brief: "Completes a multipart upload from uploaded part numbers and ETags."
+        example: |
+          parts := []s3.Completed_Part{{part_number = 1, etag = etag}}
+          out_etag, err := s3.complete_multipart_upload(&cfg, key, upload_id, parts)
+          if err == .None { defer delete(out_etag, context.allocator) }
+      - name: "abort_multipart_upload"
+        sig: "abort_multipart_upload :: proc(cfg: ^Config, key: string, upload_id: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+        brief: "Aborts an in-progress multipart upload."
+        example: |
+          err := s3.abort_multipart_upload(&cfg, key, upload_id)
+      - name: "presign_get"
+        sig: "presign_get :: proc(cfg: ^Config, key: string, expires_seconds := 3600, now_unix: i64 = 0, allocator := context.allocator) -> (string, Error)"
+        brief: "Builds a presigned GET URL owned by allocator."
+        details: >-
+          now_unix 0 uses the current time; expires_seconds is bounded to
+          1..604800 seconds.
+        example: |
+          url, err := s3.presign_get(&cfg, "hello.txt", 900)
+          if err == .None { defer delete(url, context.allocator) }
+      - name: "presign_put"
+        sig: "presign_put :: proc(cfg: ^Config, key: string, expires_seconds := 3600, now_unix: i64 = 0, allocator := context.allocator) -> (string, Error)"
+        brief: "Builds a presigned PUT URL owned by allocator."
+        example: |
+          url, err := s3.presign_put(&cfg, "upload.txt", 900)
+          if err == .None { defer delete(url, context.allocator) }
+      - name: "request_raw"
+        sig: "request_raw :: proc(cfg: ^Config, method: http.Method, path: string, query: []Query_Param = nil, headers: []http.Header = nil, body: []u8 = nil, allocator := context.allocator) -> (Raw_Response, Error)"
+        brief: "Raw signed request against path with optional query, headers and body."
+        details: >-
+          Returns any HTTP status with copied headers and owned body; release
+          with raw_response_destroy.
+        example: |
+          res, err := s3.request_raw(&cfg, .GET, "/bucket", []s3.Query_Param{{name = "location", value = ""}})
+          if err == .None { defer s3.raw_response_destroy(&res) }
+      - name: "derive_signing_key"
+        sig: "derive_signing_key :: proc(secret_key, yyyymmdd, region, service: string) -> [32]u8"
+        brief: "Derives the daily SigV4 signing key with four HMAC-SHA256 rounds."
+        details: >-
+          Zero allocation; cache the result per day/region/credential and pass
+          it to repeated sign_request_into or presign_url calls. The secret is
+          zeroed by callers via crypto.zero_explicit when no longer needed.
+        example: |
+          key := s3.derive_signing_key(secret_key, "20130524", "us-east-1", "s3")
+          defer crypto.zero_explicit(&key, size_of(key))
+      - name: "sign_request_into"
+        sig: "sign_request_into :: proc(dst: []u8, req: Sign_Request, signing_key: [32]u8) -> (int, Error)"
+        brief: "Writes the Authorization header value into dst with zero allocations."
+        details: >-
+          Formats canonical request, string-to-sign and Authorization directly
+          into stack buffers. Returns .Buffer_Too_Small when dst is too short.
+          Caller zeroes signing_key.
+        example: |
+          auth_buf: [512]u8
+          n, err := s3.sign_request_into(auth_buf[:], s3.Sign_Request{
+            method = "GET", host = "examplebucket.s3.amazonaws.com",
+            path = "/test.txt", payload_hash = s3.EMPTY_SHA256,
+            access_key = access_key, region = "us-east-1", service = "s3",
+            amz_date = "20130524T000000Z",
+          }, key)
+          _ = n; _ = err
+      - name: "presign_url"
+        sig: "presign_url :: proc(dst: []u8, scheme: string, req: Presign_Request, signing_key: [32]u8) -> (int, Error)"
+        brief: "Builds a full presigned URL into caller memory with zero allocations."
+        details: >-
+          Includes X-Amz-Algorithm, X-Amz-Credential, X-Amz-Date,
+          X-Amz-Expires, X-Amz-SignedHeaders, optional X-Amz-Security-Token and
+          X-Amz-Signature.
+        example: |
+          url_buf: [s3.MAX_URL_BYTES]u8
+          n, err := s3.presign_url(url_buf[:], "https", s3.Presign_Request{
+            method = "GET", host = host, path = "/key", access_key = access_key,
+            region = "us-east-1", service = "s3", amz_date = "20130524T000000Z",
+            expires_seconds = 3600,
+          }, key)
+          _ = n; _ = err
+  - import: "onaz:sdk/telegram"
+    name: "telegram"
+    path: "lib/sdk/telegram"
+    brief: "Telegram Bot API SDK with messages, inline keyboards, multipart uploads, polling, webhooks and callback answers."
+    details: >-
+      Lean pure-Odin Telegram Bot API SDK over onaz:net/http,
+      onaz:net/http/multipart and onaz:encoding/njson. Covers core messaging,
+      inline keyboards, multipart photo/document uploads, getUpdates long
+      polling, webhook update parsing with constant-time secret verification,
+      callback query answering and a raw call_method escape hatch. Config
+      clones token and base_url; http_options stays borrowed. Owned results
+      carry nested chat/user strings and have matching destroy helpers;
+      Api_Error_Info carries error_code, description, retry_after and
+      http_status.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/http/multipart"]
+    guide: "sdk-messaging"
+    highlights:
+      - "sendMessage/edit/delete, photos/documents via multipart, callbacks and inline keyboards."
+      - "getUpdates long polling plus webhook parsing with constant-time secret verification."
+      - "Owned Update/Message/User types with destroy helpers and Api_Error_Info retry hints."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) -> Error"
+        brief: "Clones token and base_url and validates the token."
+        details: >-
+          Requires a non-empty token without '/'. Empty base_url uses
+          DEFAULT_BASE_URL (https://api.telegram.org) with trailing slashes
+          trimmed.
+        example: |
+          client: telegram.Client
+          err := telegram.client_init(&client, telegram.Config{token = bot_token})
+          if err == .None { defer telegram.client_destroy(&client) }
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees cloned token/base_url and resets the client."
+        example: |
+          defer telegram.client_destroy(&client)
+      - name: "get_me"
+        sig: "get_me :: proc(c: ^Client, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (User, Error)"
+        brief: "Returns the bot account for the configured token."
+        example: |
+          me, err := telegram.get_me(&client)
+          if err == .None { defer telegram.user_destroy(&me) }
+      - name: "send_message"
+        sig: "send_message :: proc(c: ^Client, chat_id: i64, text: string, reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Sends a text message with optional inline keyboard."
+        details: >-
+          Inline_Keyboard_Markup{rows: [][]Inline_Keyboard_Button} serializes
+          text, url, callback_data, switch_inline_query and
+          switch_inline_query_current_chat with empty fields omitted.
+        example: |
+          msg, err := telegram.send_message(&client, chat_id, "Hello", telegram.Inline_Keyboard_Markup{
+            rows = [][]telegram.Inline_Keyboard_Button{{{text = "OK", callback_data = "ok"}}},
+          })
+          if err == .None { defer telegram.message_destroy(&msg) }
+      - name: "edit_message_text"
+        sig: "edit_message_text :: proc(c: ^Client, chat_id, message_id: i64, text: string, reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Edits message text and optionally replaces its inline keyboard."
+        example: |
+          msg, err := telegram.edit_message_text(&client, chat_id, message_id, "Updated")
+          if err == .None { defer telegram.message_destroy(&msg) }
+      - name: "delete_message"
+        sig: "delete_message :: proc(c: ^Client, chat_id, message_id: i64, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+        brief: "Deletes one message by chat and message id."
+        example: |
+          ok, err := telegram.delete_message(&client, chat_id, message_id)
+          _ = ok; _ = err
+      - name: "send_photo"
+        sig: "send_photo :: proc(c: ^Client, chat_id: i64, filename: string, data: []u8, caption := \"\", reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Uploads image bytes as multipart field photo."
+        example: |
+          msg, err := telegram.send_photo(&client, chat_id, "shot.png", png_bytes, "caption")
+          if err == .None { defer telegram.message_destroy(&msg) }
+      - name: "send_document"
+        sig: "send_document :: proc(c: ^Client, chat_id: i64, filename: string, data: []u8, caption := \"\", reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Uploads file bytes as multipart field document."
+        example: |
+          msg, err := telegram.send_document(&client, chat_id, "log.txt", data, "log")
+          if err == .None { defer telegram.message_destroy(&msg) }
+      - name: "answer_callback_query"
+        sig: "answer_callback_query :: proc(c: ^Client, callback_query_id: string, text := \"\", show_alert := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+        brief: "Answers a callback query id with optional toast or alert."
+        example: |
+          ok, err := telegram.answer_callback_query(&client, query_id, "Done", false)
+          _ = ok; _ = err
+      - name: "get_updates"
+        sig: "get_updates :: proc(c: ^Client, offset: i64 = 0, timeout_sec := 0, limit := 0, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> ([]Update, Error)"
+        brief: "Long-polls pending updates since offset."
+        details: >-
+          Returns owned Updates; release with updates_destroy. Update has
+          has_message/has_edited_message/has_callback_query flags guarding
+          nested payloads.
+        example: |
+          updates, err := telegram.get_updates(&client, offset, 25, 100)
+          if err == .None { defer telegram.updates_destroy(updates) }
+      - name: "set_webhook"
+        sig: "set_webhook :: proc(c: ^Client, url: string, secret_token := \"\", drop_pending_updates := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+        brief: "Registers a webhook URL and optional secret token."
+        example: |
+          ok, err := telegram.set_webhook(&client, "https://bot.example/hook", secret, false)
+          _ = ok; _ = err
+      - name: "delete_webhook"
+        sig: "delete_webhook :: proc(c: ^Client, drop_pending_updates := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+        brief: "Removes the webhook, optionally dropping pending updates."
+        example: |
+          ok, err := telegram.delete_webhook(&client, true)
+          _ = ok; _ = err
+      - name: "call_method"
+        sig: "call_method :: proc(c: ^Client, method_name: string, json_body: []u8, allocator := context.allocator) -> (result_json: []u8, api_err: Api_Error_Info, err: Error)"
+        brief: "Raw Bot API method call returning cloned result JSON and error envelope."
+        details: >-
+          On .Api_Error api_err holds the parsed Telegram error. Free
+          result_json with allocator and api_err with api_error_destroy.
+        example: |
+          result, api_err, err := telegram.call_method(&client, "getChat", body)
+          defer telegram.api_error_destroy(&api_err)
+          if err == .None { defer delete(result, context.allocator) }
+      - name: "parse_update"
+        sig: "parse_update :: proc(data: []u8, allocator := context.allocator) -> (update: Update, err: Error)"
+        brief: "Decodes one Update JSON object into owned strings."
+        details: >-
+          Release with update_destroy. Uses zero-DOM njson cursor reads.
+        example: |
+          upd, err := telegram.parse_update(body)
+          if err == .None { defer telegram.update_destroy(&upd) }
+      - name: "parse_updates_response"
+        sig: "parse_updates_response :: proc(data: []u8, allocator := context.allocator) -> (updates: []Update, api_err: Api_Error_Info, err: Error)"
+        brief: "Decodes a full {ok, result, error_code, description, parameters} envelope."
+        details: >-
+          Handles Telegram error payloads including parameters.retry_after.
+          Release updates with updates_destroy and api_err with api_error_destroy.
+        example: |
+          updates, api_err, err := telegram.parse_updates_response(body)
+          defer telegram.api_error_destroy(&api_err)
+          if err == .None { defer telegram.updates_destroy(updates) }
+      - name: "verify_webhook_secret"
+        sig: "verify_webhook_secret :: proc(expected, header_value: string) -> bool"
+        brief: "Constant-time comparison of X-Telegram-Bot-Api-Secret-Token."
+        details: >-
+          Zero allocations; an empty expected secret never matches.
+        example: |
+          ok := telegram.verify_webhook_secret(secret, header_token)
+      - name: "encode_inline_keyboard"
+        sig: "encode_inline_keyboard :: proc(markup: Inline_Keyboard_Markup, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Serializes reply_markup JSON for an inline keyboard."
+        example: |
+          json, err := telegram.encode_inline_keyboard(markup, context.allocator)
+          if err == .None { defer delete(json, context.allocator) }
+  - import: "onaz:sdk/discord"
+    name: "discord"
+    path: "lib/sdk/discord"
+    brief: "Discord v10 REST SDK with embeds, files, slash commands, webhooks, Ed25519 interactions and Gateway codec/driver."
+    details: >-
+      Lean pure-Odin Discord v10 SDK over onaz:net/http, onaz:net/ws,
+      onaz:net/http/multipart, onaz:encoding/njson and core:crypto/ed25519.
+      Covers REST bot calls (messages, embeds, files, channels, global slash
+      commands), webhook execution, zero-allocation Ed25519 interaction
+      verification, rate-limit header extraction and a sans-I/O Gateway v10
+      codec with a thin WebSocket driver. Config clones bot_token, base_url and
+      user_agent; an empty token is allowed for webhook-only clients. Every
+      response decodes rate-limit metadata; HTTP 429 returns .Rate_Limited.
+      Decoded values own strings and expose destroy helpers; tokens never
+      appear in error messages.
+    platforms: [linux, windows, darwin]
+    wasm_safe: false
+    status: "stable"
+    depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/http/multipart", "onaz:net/ws"]
+    guide: "sdk-messaging"
+    highlights:
+      - "REST messages, embeds, multipart files, channels, slash commands and webhooks with rate-limit tracking."
+      - "Zero-allocation Ed25519 verification of interaction signatures over timestamp || body."
+      - "Sans-I/O Gateway v10 codec (identify/heartbeat/resume/parse) plus WebSocket driver."
+    api:
+      - name: "client_init"
+        sig: "client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) -> Error"
+        brief: "Clones token/base/user-agent and defaults the API URL."
+        details: >-
+          Empty base_url uses DEFAULT_API_URL (https://discord.com/api/v10)
+          and trailing slashes are trimmed. Empty bot_token is allowed for
+          webhook-only clients; http_options is borrowed.
+        example: |
+          client: discord.Client
+          err := discord.client_init(&client, discord.Config{bot_token = bot_token})
+          if err == .None { defer discord.client_destroy(&client) }
+      - name: "client_destroy"
+        sig: "client_destroy :: proc(c: ^Client)"
+        brief: "Frees cloned config strings and cached rate-limit snapshot."
+        example: |
+          defer discord.client_destroy(&client)
+      - name: "send_message"
+        sig: "send_message :: proc(c: ^Client, channel_id: string, params: Message_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Posts a JSON message to a channel."
+        details: >-
+          Message_Params carries content, embeds, tts, webhook username,
+          avatar_url, thread_name and flags; strings and embeds are borrowed
+          for the call. Release the result with message_destroy.
+        example: |
+          msg, err := discord.send_message(&client, channel_id, discord.Message_Params{
+            content = "Hello!", embeds = []discord.Embed{{title = "Status", description = "All green"}},
+          })
+          if err == .None { defer discord.message_destroy(&msg) }
+      - name: "send_message_with_files"
+        sig: "send_message_with_files :: proc(c: ^Client, channel_id: string, params: Message_Params, files: []File_Attachment, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Uploads payload_json plus files[0], files[1]... as multipart."
+        details: >-
+          Each File_Attachment carries filename, optional content_type and
+          borrowed data bytes.
+        example: |
+          files := []discord.File_Attachment{{filename = "a.txt", data = bytes}}
+          msg, err := discord.send_message_with_files(&client, channel_id, params, files)
+          if err == .None { defer discord.message_destroy(&msg) }
+      - name: "edit_message"
+        sig: "edit_message :: proc(c: ^Client, channel_id: string, message_id: string, params: Message_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Patches one channel message."
+        example: |
+          msg, err := discord.edit_message(&client, channel_id, message_id, discord.Message_Params{content = "Updated"})
+          if err == .None { defer discord.message_destroy(&msg) }
+      - name: "delete_message"
+        sig: "delete_message :: proc(c: ^Client, channel_id: string, message_id: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> Error"
+        brief: "Deletes one channel message (204)."
+        example: |
+          err := discord.delete_message(&client, channel_id, message_id)
+      - name: "get_channel"
+        sig: "get_channel :: proc(c: ^Client, channel_id: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Channel, Error)"
+        brief: "Fetches one channel object by ID."
+        example: |
+          ch, err := discord.get_channel(&client, channel_id)
+          if err == .None { defer discord.channel_destroy(&ch) }
+      - name: "register_global_command"
+        sig: "register_global_command :: proc(c: ^Client, application_id: string, command: Slash_Command, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Slash_Command, Error)"
+        brief: "Creates a global application slash command."
+        details: >-
+          Slash_Command.options_json is copied verbatim as a JSON array.
+          Release the result with slash_command_destroy.
+        example: |
+          cmd, err := discord.register_global_command(&client, app_id, discord.Slash_Command{
+            name = "ping", description = "Reply with pong",
+          })
+          if err == .None { defer discord.slash_command_destroy(&cmd) }
+      - name: "execute_webhook"
+        sig: "execute_webhook :: proc(c: ^Client, webhook_url: string, params: Message_Params, wait := false, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+        brief: "Posts to a full webhook URL without bot authorization."
+        details: >-
+          wait = true appends ?wait=true so Discord returns the created
+          Message. Absolute or relative webhook URLs are accepted; no bot token
+          is added.
+        example: |
+          msg, err := discord.execute_webhook(&client, webhook_url, discord.Message_Params{content = "Ping"}, true)
+          if err == .None { defer discord.message_destroy(&msg) }
+      - name: "request_raw"
+        sig: "request_raw :: proc(c: ^Client, method: http.Method, path_or_url: string, body: []u8 = nil, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, rate: Rate_Limit, api_err: Api_Error_Info, err: Error)"
+        brief: "Raw REST request returning body, status, rate limit and API error."
+        details: >-
+          Relative paths join base_url; absolute URLs pass through. Free body
+          and call rate_limit_destroy and api_error_destroy.
+        example: |
+          body, status, rate, api_err, err := discord.request_raw(&client, .GET, "/guilds/123")
+          defer discord.rate_limit_destroy(&rate)
+          defer discord.api_error_destroy(&api_err)
+          if body != nil { defer delete(body, context.allocator) }
+          _ = status; _ = err
+      - name: "encode_message_params"
+        sig: "encode_message_params :: proc(params: Message_Params, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Serializes Message_Params and embeds into compact JSON bytes."
+        example: |
+          payload, err := discord.encode_message_params(params)
+          if err == .None { defer delete(payload, context.allocator) }
+      - name: "parse_rate_limit_headers"
+        sig: "parse_rate_limit_headers :: proc(headers: []http.Header, allocator := context.allocator) -> (Rate_Limit, Error)"
+        brief: "Extracts Discord rate-limit headers into an owned Rate_Limit."
+        example: |
+          rate, err := discord.parse_rate_limit_headers(headers)
+          defer discord.rate_limit_destroy(&rate)
+          _ = err
+      - name: "verify_interaction_signature"
+        sig: "verify_interaction_signature :: proc(public_key_hex: string, signature_hex: string, timestamp: string, body: []u8) -> bool"
+        brief: "Verifies X-Signature-Ed25519 over timestamp || body."
+        details: >-
+          Hex decoding and Ed25519 verification are strict; exact lengths are
+          required and malformed input returns false. Normal interactions
+          assemble the signed message on a 4096-byte stack buffer with zero
+          allocations; oversized bodies use one scratch allocation.
+        example: |
+          ok := discord.verify_interaction_signature(pub_hex, sig_hex, timestamp, body)
+      - name: "gateway_connect"
+        sig: "gateway_connect :: proc(url: string, options := ws.CONNECT_DEFAULT, allocator := context.allocator) -> (Gateway_Client, Error)"
+        brief: "Opens a WebSocket connection for a Gateway URL."
+        example: |
+          gw, err := discord.gateway_connect("wss://gateway.discord.gg/?v=10&encoding=json")
+          if err == .None { defer discord.gateway_close(&gw) }
+      - name: "gateway_next_frame"
+        sig: "gateway_next_frame :: proc(g: ^Gateway_Client, allocator := context.allocator) -> (Gateway_Frame, Error)"
+        brief: "Receives and decodes the next Gateway frame, tracking sequence."
+        details: >-
+          Release each frame with gateway_frame_destroy. Dispatch updates the
+          client sequence for heartbeats and Resume.
+        example: |
+          frame, err := discord.gateway_next_frame(&gw)
+          if err == .None {
+            // frame.opcode, frame.event, frame.data
+            discord.gateway_frame_destroy(&frame)
+          }
+      - name: "gateway_send_heartbeat"
+        sig: "gateway_send_heartbeat :: proc(g: ^Gateway_Client, allocator := context.allocator) -> Error"
+        brief: "Sends an op 1 Heartbeat carrying the last dispatch sequence."
+        example: |
+          err := discord.gateway_send_heartbeat(&gw)
+      - name: "gateway_close"
+        sig: "gateway_close :: proc(g: ^Gateway_Client) -> Error"
+        brief: "Sends a normal Close frame and releases connection buffers."
+        example: |
+          defer discord.gateway_close(&gw)
+      - name: "gateway_encode_identify"
+        sig: "gateway_encode_identify :: proc(token: string, intents: u64, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes an op 2 Identify payload."
+        example: |
+          payload, err := discord.gateway_encode_identify(bot_token, intents)
+          if err == .None { defer delete(payload, context.allocator) }
+      - name: "gateway_encode_heartbeat"
+        sig: "gateway_encode_heartbeat :: proc(sequence: Maybe(i64), allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes an op 1 Heartbeat payload; nil sequence encodes null."
+        example: |
+          payload, err := discord.gateway_encode_heartbeat(nil)
+          if err == .None { defer delete(payload, context.allocator) }
+      - name: "gateway_encode_resume"
+        sig: "gateway_encode_resume :: proc(token: string, session_id: string, sequence: i64, allocator := context.allocator) -> ([]u8, Error)"
+        brief: "Encodes an op 6 Resume payload."
+        example: |
+          payload, err := discord.gateway_encode_resume(bot_token, session_id, seq)
+          if err == .None { defer delete(payload, context.allocator) }
+      - name: "gateway_parse_frame"
+        sig: "gateway_parse_frame :: proc(data: []u8, allocator := context.allocator) -> (Gateway_Frame, Error)"
+        brief: "Decodes one Gateway v10 JSON frame without building a DOM."
+        details: >-
+          Handles opcodes Dispatch, Heartbeat, Identify, Presence Update, Voice
+          State Update, Resume, Reconnect, Request Guild Members, Invalid
+          Session, Hello and Heartbeat Ack. Returned frame owns event and raw
+          data bytes; release with gateway_frame_destroy.
+        example: |
+          frame, err := discord.gateway_parse_frame(json_bytes)
+          if err == .None { defer discord.gateway_frame_destroy(&frame) }

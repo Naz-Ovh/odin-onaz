@@ -1,0 +1,108 @@
+key: text-markdown
+slug: cli-text/markdown
+title: "Markdown Parser & Renderers"
+brief: "Pure-Odin CommonMark and GFM pull parser emitting zero-copy events, with safe HTML and styled ANSI renderers."
+see:
+  - cli-text
+  - cli-term
+  - text-glob
+  - contract
+blocks:
+  - h2: "onaz:text/markdown"
+  - p: >-
+      Pure-Odin CommonMark plus GFM pull parser and HTML/ANSI renderers. The
+      parser emits a flat []Event stream with zero-copy slices into the source
+      document; plain prose is scanned with portable core:simd scanners (with
+      scalar fallbacks). No C bindings, no OS imports and no
+      context.temp_allocator, so the package is portable and WASM-safe.
+  - bullets:
+      - "Blocks: ATX and Setext headings, paragraphs, blockquotes with lazy continuation, thematic breaks, fenced backtick/tilde code, indented code and nested ordered/unordered lists (tight and loose)."
+      - "GFM: pipe tables with alignment, task lists (- [x]), strikethrough (~~text~~) and bare autolinks (www., http(s)://, email)."
+      - "Inline: emphasis and strong via a flat delimiter stack, code spans, inline and reference links (full, collapsed, shortcut), images, backslash escapes, HTML entities, angle autolinks and hard/soft breaks."
+      - "Safety: raw HTML is stripped unless allow_raw_html is set. In safe mode javascript:, vbscript:, data: and file: URLs render as empty links. max_nesting caps container nesting and returns .Limit_Exceeded instead of recursing deeply."
+  - h2: "Options and event stream"
+  - p: >-
+      Options toggles gfm_tables, gfm_strikethrough, gfm_task_lists,
+      gfm_autolinks, allow_raw_html and max_nesting. DEFAULT_OPTIONS enables all
+      GFM extensions, disables raw HTML and sets max_nesting = 64.
+      parse_events(src, opts := DEFAULT_OPTIONS, allocator := context.allocator)
+      returns a compact event slice; events_destroy(events, allocator) releases
+      the event block and every decoded string in one call. Text, Code, Html,
+      url and title fields borrow src whenever no unescaping was needed;
+      decoded strings are owned by the event block.
+  - bullets:
+      - "Event{kind, tag, text, url, title, level, ordered, start_num, checked, align}. Event_Kind is Start, End, Text, Code, Html, Soft_Break, Hard_Break, Rule or Task_Marker."
+      - "Tag_Kind covers Document, Paragraph, Heading, Block_Quote, Code_Block, List, List_Item, Table, Table_Head, Table_Row, Table_Cell, Emphasis, Strong, Strikethrough, Link and Image."
+      - "Align is None, Left, Center or Right. Error enum: None, Limit_Exceeded, Out_Of_Memory."
+      - "Link reference definitions are collected before inline expansion; plain blocks bypass tokenization and to_html streams inline output straight from the block pass without materializing inline events."
+  - code:
+      lang: odin
+      title: "events.odin"
+      code: |
+        import md "onaz:text/markdown"
+
+        events, err := md.parse_events(src)
+        if err != .None { return }
+        defer md.events_destroy(events)
+
+        for ev in events {
+          #partial switch ev.kind {
+          case .Start:
+            switch ev.tag {
+            case .Heading:
+              // ev.level is 1..6
+            case .Link:
+              // ev.url is borrowed from src or owned by the event block
+            case:
+            }
+          case .Text:
+            // ev.text
+          case .Task_Marker:
+            // ev.checked
+          case .Rule, .Soft_Break, .Hard_Break, .Code, .Html, .End:
+          }
+        }
+  - h2: "HTML and ANSI renderers"
+  - p: >-
+      to_html(src, opts, allocator) returns a newly allocated HTML string.
+      to_html_into(dst, src, opts, allocator) appends to a caller-owned
+      [dynamic]u8. The renderer uses SIMD-assisted escaping and safe URL
+      filtering, and requires valid UTF-8 input for URL-safety decisions.
+      to_ansi(src, width := 80, opts, allocator) returns a styled terminal
+      string with colors, bold/italic, wrapping, bullets, task markers, dim
+      code and box-drawn tables; to_ansi_into(dst, src, width, opts, allocator)
+      appends to an existing buffer. Both allocating forms are owned by the
+      caller and freed with the same allocator.
+  - code:
+      lang: odin
+      title: "render.odin"
+      code: |
+        import "core:fmt"
+        import md "onaz:text/markdown"
+
+        html, herr := md.to_html("# Title\n\n- [x] done\n\n| a | b |\n|---|---|\n| 1 | 2 |\n")
+        if herr == .None {
+          defer delete(html, context.allocator)
+          fmt.println(html)
+        }
+
+        ansi, aerr := md.to_ansi("**bold** and `code`\n", 80)
+        if aerr == .None {
+          defer delete(ansi, context.allocator)
+          // write ansi to a term.Screen or stdout
+        }
+
+        // Streaming into an existing byte buffer:
+        buf: [dynamic]u8
+        buf.allocator = context.allocator
+        defer delete(buf)
+        if err := md.to_html_into(&buf, src, md.DEFAULT_OPTIONS); err == .None {
+          out := string(buf[:])
+          _ = out
+        }
+  - h2: "Safe defaults and limits"
+  - bullets:
+      - "Keep allow_raw_html = false for untrusted input: HTML blocks and inline tags are stripped and unsafe URL schemes become empty links."
+      - "Nesting deeper than max_nesting returns .Limit_Exceeded before stack recursion can run away; tune it for trusted generated docs."
+      - "Call events_destroy exactly once per parse_events result, passing the same allocator used for parsing; decoded strings inside events are not separately freed."
+      - "to_html and to_ansi return empty strings on empty input with .None; to_html_into and to_ansi_into report allocation failures as .Out_Of_Memory."

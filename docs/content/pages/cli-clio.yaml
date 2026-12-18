@@ -1,0 +1,190 @@
+key: cli-clio
+slug: cli-text/clio
+title: "CLI Parser (onaz:clio)"
+brief: "Zero-allocation lexer, declarative command tree, struct-tag binding, environment fallback, aligned help and shell completions."
+see:
+  - cli-text
+  - cli-term
+  - text-glob
+  - contract
+blocks:
+  - h2: "Design"
+  - p: >-
+      onaz:clio is a pure-Odin, zero-allocation command-line parser with a
+      lexopt-class tokenizer, static command tables, struct-tag binding,
+      environment fallback and deterministic help and completions. The core
+      files never import core:os and build on js_wasm32 and freestanding
+      targets; the optional os.odin adapter is guarded by !freestanding and !js
+      so process-environment lookup stays opt-in.
+  - bullets:
+      - "Lexer: lexer_init(args) walks argv excluding the program name and yields borrowed Token{kind, text, value, has_value} values; Token_Kind is Short, Long, Value or End."
+      - "Short clusters -abc yield Short a, b, c; attached values work as -ofile, -o=file or -o file via lexer_take_value. Long values work as --port=8080 or --port 8080."
+      - "--no-flag is yielded as a Long token and resolved as a negated boolean; '-', negative numbers like -1 or -3.14, and everything after -- become Value tokens. lexer_take_value never allocates and the lexer owns no argv memory."
+  - code:
+      lang: odin
+      title: "lexer.odin"
+      code: |
+        import clio "onaz:clio"
+
+        l := clio.lexer_init(os.args[1:]) // caller excludes argv[0]
+        for {
+          tok, ok := clio.lexer_next(&l)
+          if !ok { break }
+          #partial switch tok.kind {
+          case .Short:
+            // tok.text is the short flag character
+            if tok.text == "o" {
+              value, has := clio.lexer_take_value(&l)
+              _ = value
+              _ = has
+            }
+          case .Long:
+            // tok.text is the name without leading --, tok.value when has_value
+          case .Value:
+            // positional or everything after --
+          case .End:
+          }
+        }
+  - h2: "Declarative command tree"
+  - p: >-
+      Command holds flat slices: flags, positionals and subcommands, plus name,
+      version, about, aliases, subcommand_required and hidden. Flag supports
+      name, short, kind (Bool, Int, Uint, Float, String, Count), help,
+      value_name, default_value, env, choices, aliases, required, global,
+      multiple and hidden. Positional supports name, kind, help, value_name,
+      default_value, choices, required, multiple and hidden.
+  - bullets:
+      - "parse_command(cmd, args, env_fn, env_data, allocator) returns an allocator-backed Match_Result; call match_destroy(&res) when done. parse_command_into(cmd, args, slots, pos_buf, env_fn, env_data) writes into caller storage with zero allocations."
+      - "Repeated string flags keep up to four values inline in Match_Value for zero-allocation parsing; parse_command can grow past four, while parse_command_into returns .Out_Of_Memory when inline capacity is exceeded."
+      - "Global flags on ancestors are accepted at any nested subcommand; non-global parent flags are rejected after descending. The first positional token selects a subcommand when one matches; with no positionals declared an unknown token returns .Unknown_Subcommand."
+      - "Bool flags accept --no-name; inline values on bool/count flags return .Too_Many_Values. Choice values are validated and typos within bounded Damerau-Levenshtein distance 2 fill Parse_Error.suggestion."
+      - "-h/--help and -V/--version with a version in the chain return .Help_Requested or .Version_Requested with Match_Result.command pointing at the active command."
+  - code:
+      lang: odin
+      title: "command_tree.odin"
+      code: |
+        import clio "onaz:clio"
+
+        serve_cmd := clio.Command{
+          name = "serve",
+          about = "Run the local server",
+          flags = []clio.Flag{
+            {name = "host", short = 'H', kind = .String, default_value = "127.0.0.1", value_name = "ADDR", help = "Bind address"},
+            {name = "port", short = 'p', kind = .Int, default_value = "8080", value_name = "PORT", help = "Listen port"},
+            {name = "verbose", short = 'v', kind = .Count, global = true, help = "Increase verbosity"},
+          },
+          positionals = []clio.Positional{
+            {name = "config", kind = .String, required = false, help = "Optional config file"},
+          },
+        }
+        cmd := clio.Command{
+          name = "myapp",
+          version = "1.0.0",
+          about = "Demo CLI",
+          flags = []clio.Flag{
+            {name = "color", kind = .String, choices = []string{"auto", "always", "never"}, default_value = "auto"},
+          },
+          subcommands = []clio.Command{serve_cmd},
+          subcommand_required = true,
+        }
+
+        res, err := clio.parse_command(&cmd, os.args[1:])
+        defer clio.match_destroy(&res)
+        if err.kind != .None {
+          // err.kind: Help_Requested, Version_Requested, Unknown_Flag, ...
+          // err.suggestion: closest candidate for typos
+          return
+        }
+        port, _ := clio.match_int(&res, "port")
+        verbose := clio.match_count(&res, "verbose")
+        sub, has_sub := clio.match_subcommand(&res)
+        _ = port; _ = verbose; _ = sub; _ = has_sub
+
+        // Zero-allocation form:
+        slots: [32]clio.Match_Value
+        pos_buf: [32]string
+        fast, ferr := clio.parse_command_into(&cmd, os.args[1:], slots[:], pos_buf[:])
+        _ = fast; _ = ferr
+  - p: >-
+      Match helpers: match_string, match_int, match_uint, match_float,
+      match_bool, match_count, match_strings, match_positional,
+      match_positionals and match_subcommand. match_positional resolves by
+      declared name and falls back to its default_value.
+  - h2: "Environment fallback"
+  - p: >-
+      Resolution order for each flag is explicit argument, then env through
+      Env_Lookup_Proc(user_data: rawptr, key: string) -> (value: string, ok:
+      bool), then required check, then default_value. The callback matches
+      onaz:encoding/dotenv's lookup signature, so any adapter works without
+      pulling core:os into clio. The optional os.odin adapter owns looked-up
+      values.
+  - code:
+      lang: odin
+      title: "env_adapter.odin"
+      code: |
+        env_ctx: clio.Os_Env_Context
+        clio.os_env_context_init(&env_ctx, context.allocator)
+        defer clio.os_env_context_destroy(&env_ctx)
+
+        res, err := clio.parse_command(
+          &cmd, os.args[1:], clio.os_env_lookup, rawptr(&env_ctx),
+        )
+        defer clio.match_destroy(&res)
+        _ = err
+  - h2: "Struct-tag binding"
+  - p: >-
+      bind_args(args, dst, env_fn, env_data) reflects one struct, builds a
+      command from its clio tags and parses argv in place with no heap
+      allocation, bounded by BIND_MAX_FLAGS 32, BIND_MAX_POS 16,
+      BIND_MAX_SLOTS 48 and BIND_MAX_ARGS 128. parse_struct is an alias.
+      Supported field types are bool, signed and unsigned integer widths with
+      range checks, f32/f64, string and enums (choices come from enum names).
+  - bullets:
+      - "Tags are comma-separated tokens: short=, long=, name=, env=, default=, help=, value=, pos, required, optional, global, multiple, hidden and count. Fields without a clio tag or tagged clio:\"-\" are left untouched."
+      - "Positional fields bind in declaration order and are required unless tagged optional or given a default. String fields borrow from args or the env callback and stay valid while those stay alive."
+      - "Parse_Error carries kind, name, value, suggestion and message; Err_Kind includes Help_Requested, Version_Requested, Unknown_Flag, Unknown_Subcommand, Missing_Value, Missing_Required, Invalid_Value, Unexpected_Positional, Invalid_Choice, Too_Many_Values and Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "bind_args.odin"
+      code: |
+        import clio "onaz:clio"
+
+        Mode :: enum { Fast, Safe }
+
+        Cfg :: struct {
+          port:    int    `clio:"short=p,long=port,env=PORT,default=8080,help=Listen port,required"`,
+          verbose: bool   `clio:"short=v,long=verbose,help=Verbose"`,
+          output:  string `clio:"short=o,long=output,value=FILE"`,
+          mode:    Mode   `clio:"long=mode,default=Fast"`,
+          input:   string `clio:"pos,help=Input file"`,
+        }
+
+        cfg: Cfg
+        if err := clio.bind_args(args, &cfg); err.kind != .None {
+          // report err.message / err.suggestion
+          return
+        }
+        // cfg is fully populated; string fields borrow args/env storage.
+  - h2: "Help and shell completions"
+  - p: >-
+      write_help(sb, cmd, path := nil) renders deterministic aligned help with
+      usage, options, arguments and commands sections, skipping hidden entries
+      and showing defaults, env names, choices and automatic help/version
+      entries. write_completions(sb, cmd, shell) emits a script for the Shell
+      enum value: Bash, Zsh, Fish or PowerShell. Neither generator keeps global
+      mutable state.
+  - code:
+      lang: odin
+      title: "help_and_completions.odin"
+      code: |
+        import "core:strings"
+        import clio "onaz:clio"
+
+        sb := strings.builder_make()
+        defer strings.builder_destroy(&sb)
+
+        clio.write_help(&sb, &cmd)
+        // clio.write_help(&sb, &serve_cmd, []string{"myapp", "serve"})
+        clio.write_completions(&sb, &cmd, .Bash)
+        script := strings.to_string(sb)
+        _ = script

@@ -1,16 +1,24 @@
 id: "utilities"
 title: "Utilities, Packaging, and Media Tools"
-description: "Cross-platform packaging and SquashFS builders, terminal core and widgets, BitTorrent metadata and discovery, download detectors and muxing, task pool, Unicode normalization, i18n, JavaScript, and logging."
+description: "Cross-platform packaging and SquashFS builders, cron scheduling and bounded task pools, BitTorrent metadata and discovery, download detection and muxing, i18n, JavaScript, and logging."
 packages:
   - import: "onaz:pack"
     name: "pack"
     path: "lib/pack"
     brief: "Single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact runners."
+    details: >-
+      Batteries-included, single-config cross-platform packager for Odin
+      applications. One pack.Config describes app identity, icons, binaries,
+      files/folders, Linux/Windows options and online install scripts; runners
+      run_linux, run_windows, run_bash and run_pwsh collect payloads, compute
+      deterministic build IDs, build archives/installers and atomically update
+      release manifests. Compose-style pack.yml loading is backed by
+      onaz:encoding/yaml; low-level subpackages can be used independently.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:encoding/yaml", "onaz:pack/core", "onaz:pack/linux", "onaz:pack/windows"]
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "One Config struct drives file, folder, and icon collection plus Linux and Windows packaging."
       - "Compose-style pack.yml loading backed by onaz:encoding/yaml and deterministic build IDs."
@@ -19,30 +27,67 @@ packages:
       - name: "load_yaml_file"
         sig: "load_yaml_file :: proc(path: string, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)"
         brief: "Loads a compose-style pack.yml file into a Config."
+        details: >-
+          Parses the YAML with onaz:encoding/yaml into owned strings. Release
+          with loaded_config_destroy.
+        example: |
+          lc, err := pack.load_yaml_file("pack.yml")
+          if err == .None { defer pack.loaded_config_destroy(&lc) }
       - name: "load_yaml_bytes"
         sig: "load_yaml_bytes :: proc(data: []u8, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)"
         brief: "Parses pack configuration YAML bytes."
+        example: |
+          lc, err := pack.load_yaml_bytes(data)
+          if err == .None { defer pack.loaded_config_destroy(&lc) }
       - name: "run_linux"
         sig: "run_linux :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
         brief: "Builds configured Linux packages and artifacts."
+        details: >-
+          Collects binaries/files/dirs/icons, resolves defaults and formats
+          (DEFAULT_LINUX_FORMATS when linux.formats is empty), builds each
+          artifact and records then in Run_Report. Release with
+          run_report_destroy.
+        example: |
+          report, err := pack.run_linux(&cfg)
+          if err == .None { defer pack.run_report_destroy(&report) }
       - name: "run_windows"
         sig: "run_windows :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
         brief: "Builds configured Windows MSI and installer artifacts."
+        details: >-
+          Produces the .msi plus windows-manifest.json and optional install.ps1
+          when configured. Release with run_report_destroy.
+        example: |
+          report, err := pack.run_windows(&cfg)
+          if err == .None { defer pack.run_report_destroy(&report) }
       - name: "run_bash"
         sig: "run_bash :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
         brief: "Generates an online Bash install script."
+        details: >-
+          The returned path is owned by allocator.
+        example: |
+          path, err := pack.run_bash(&cfg)
+          if err == .None { defer delete(path, context.allocator) }
       - name: "run_pwsh"
         sig: "run_pwsh :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
         brief: "Generates a PowerShell 7 online install script."
+        details: >-
+          The returned path is owned by allocator.
+        example: |
+          path, err := pack.run_pwsh(&cfg)
+          if err == .None { defer delete(path, context.allocator) }
       - name: "loaded_config_destroy"
         sig: "loaded_config_destroy :: proc(lc: ^Loaded_Config)"
         brief: "Frees a loaded configuration and owned strings."
+        example: |
+          pack.loaded_config_destroy(&lc)
       - name: "run_report_destroy"
         sig: "run_report_destroy :: proc(r: ^Run_Report, allocator := context.allocator)"
         brief: "Frees artifacts listed in a run report."
+        example: |
+          pack.run_report_destroy(&report)
     example: |
       import "onaz:pack"
-      
+
       lc, _ := pack.load_yaml_file("pack.yml")
       defer pack.loaded_config_destroy(&lc)
       lrep, _ := pack.run_linux(&lc.config)
@@ -53,11 +98,18 @@ packages:
     name: "pack_core"
     path: "lib/pack/core"
     brief: "Low-level packaging primitives: hashes, build IDs, tar/ar/cpio writers, compression, glibc scanning, and manifests."
+    details: >-
+      App-agnostic packaging foundation shared by pack and its target
+      subpackages. Provides App_Info/File_Entry/Tree_Entry/Linux_Options/
+      Build_Result types, deterministic hashes and 9-hex build IDs, POSIX
+      ustar tar, ar and SVR4 newc CPIO writers, gzip/zlib/raw DEFLATE plus a
+      deterministic zstd wrapper, ELF GLIBC floor scanning, /usr tree building,
+      atomic writes and JSON manifest upserts.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "Deterministic SHA-256, SHA-1, MD5, and 9-hex build_id computation."
       - "POSIX ustar tar, ar, and SVR4 newc cpio archive writers plus gzip, zlib, raw DEFLATE, and zstd wrappers."
@@ -66,33 +118,64 @@ packages:
       - name: "sha256_bytes"
         sig: "sha256_bytes :: proc(data: []u8) -> [32]u8"
         brief: "Computes SHA-256 of bytes."
+        example: |
+          digest := core.sha256_bytes(data)
       - name: "sha256_hex"
         sig: "sha256_hex :: proc(data: []u8, allocator := context.allocator) -> (string, Error)"
         brief: "Computes a lowercase hex SHA-256 string."
+        example: |
+          hex, err := core.sha256_hex(data)
+          if err == .None { defer delete(hex, context.allocator) }
       - name: "compute_build_id"
         sig: "compute_build_id :: proc(version: string, files: []File_Entry, extra_blobs: [][]u8 = nil, allocator := context.allocator) -> (string, Error)"
         brief: "Computes a deterministic 9-hex build id for version and payload."
+        details: >-
+          Hashes version, file paths and contents plus optional extra blobs;
+          the result is owned by allocator.
+        example: |
+          id, err := core.compute_build_id("1.2.0", files)
+          if err == .None { defer delete(id, context.allocator) }
       - name: "tar_write"
         sig: "tar_write :: proc(entries: []Tar_Entry, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Writes a deterministic POSIX ustar tar archive."
+        example: |
+          tar, err := core.tar_write(entries)
+          if err == .None { defer delete(tar, context.allocator) }
       - name: "ar_write"
         sig: "ar_write :: proc(members: []Ar_Member, mtime: u64, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Writes a deterministic ar archive."
+        example: |
+          ar, err := core.ar_write(members, mtime)
+          if err == .None { defer delete(ar, context.allocator) }
       - name: "cpio_newc_write"
         sig: "cpio_newc_write :: proc(entries: []Cpio_Entry, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Writes an SVR4 newc cpio archive."
+        example: |
+          cpio, err := core.cpio_newc_write(entries)
+          if err == .None { defer delete(cpio, context.allocator) }
       - name: "gzip_compress"
         sig: "gzip_compress :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Compresses bytes as gzip."
+        example: |
+          gz, err := core.gzip_compress(data)
+          if err == .None { defer delete(gz, context.allocator) }
       - name: "build_linux_tree"
         sig: "build_linux_tree :: proc(info: App_Info, files: []File_Entry, opts: Linux_Options, allocator := context.allocator) -> ([]Tree_Entry, Error)"
         brief: "Builds the /usr tree layout entries for a Linux package."
+        details: >-
+          Adds bin links, desktop entry, icons and payload under effective lib
+          and bin directories; free the result with tree_destroy.
+        example: |
+          tree, err := core.build_linux_tree(info, files, opts)
+          if err == .None { defer core.tree_destroy(tree, context.allocator) }
       - name: "write_file_atomic"
         sig: "write_file_atomic :: proc(path: string, data: []u8, executable := false) -> Error"
         brief: "Writes a file atomically with optional executable permission."
+        example: |
+          err := core.write_file_atomic("dist/install.sh", script_bytes, true)
     example: |
       import core "onaz:pack/core"
-      
+
       digest := core.sha256_bytes(data)
       hex, err := core.sha256_hex(data)
       defer delete(hex)
@@ -101,11 +184,17 @@ packages:
     name: "pack_squashfs"
     path: "lib/pack/squashfs"
     brief: "Pure-Odin SquashFS v4.0 image writer using zlib compression."
+    details: >-
+      Pure-Odin SquashFS v4.0 writer using core:compress/deflate zlib with no
+      mksquashfs dependency. Writes little-endian images from []core.Tree_Entry
+      with automatic ancestor directory synthesis, 128 KiB data blocks, 8 KiB
+      metadata blocks, symlinks, executable bits and 4 KiB trailing padding;
+      cross-compiles cleanly to Linux, Windows and macOS.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:pack/core"]
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "Writes little-endian SquashFS v4 images with automatic ancestor directory synthesis."
       - "128 KiB data blocks, 8 KiB metadata blocks, symlinks, executable bits, and 4 KiB trailing padding."
@@ -114,21 +203,33 @@ packages:
       - name: "build"
         sig: "build :: proc(entries: []pack.Tree_Entry, mtime: u64 = pack.DEFAULT_MTIME, allocator := context.allocator) -> (res: []u8, err: pack.Error)"
         brief: "Builds a SquashFS v4.0 image from tree entries."
+        details: >-
+          Returns an owned image buffer; free with delete(res, allocator).
+        example: |
+          img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
+          if err == .None { defer delete(img, context.allocator) }
     example: |
       import squashfs "onaz:pack/squashfs"
       import pack "onaz:pack/core"
-      
+
       img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
-      if err == nil { defer delete(img) }
+      if err == .None { defer delete(img, context.allocator) }
   - import: "onaz:pack/linux"
     name: "pack_linux"
     path: "lib/pack/linux"
     brief: "App-agnostic Linux package and installer builders for deb, rpm, pacman, tarballs, run, AppImage, and install scripts."
+    details: >-
+      Reusable, app-agnostic Linux package and installer builders over
+      pack/core and squashfs. Pure-Odin .deb, .rpm, Arch .pkg.tar.zst,
+      .tar.zst/.tar.gz, .run and .AppImage writers plus render_install_script/
+      write_install_script for online install.sh. Every package builder
+      atomically updates <out_dir>/<manifest_file> with file name, SHA-256,
+      size, version, arch, and detected ELF glibc floor.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:pack/core", "onaz:pack/squashfs"]
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "Pure-Odin .deb, .rpm, Arch .pkg.tar.zst, .tar.zst/.tar.gz, .run, and .AppImage writers."
       - "Every builder atomically updates linux-manifest.json with hashes, size, version, arch, and glibc floor."
@@ -137,44 +238,86 @@ packages:
       - name: "build_deb"
         sig: "build_deb :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds a Debian/Ubuntu .deb package."
+        details: >-
+          Pure Odin ar + tar + gzip; release the standalone result with
+          pack.build_result_destroy.
+        example: |
+          res, err := linux.build_deb(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "build_rpm"
         sig: "build_rpm :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds an RPM v4 package."
+        example: |
+          res, err := linux.build_rpm(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "build_pacman"
         sig: "build_pacman :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds an Arch/CachyOS .pkg.tar.zst package."
+        details: >-
+          Requires the system zstd tool; returns .Tool_Missing when absent.
+        example: |
+          res, err := linux.build_pacman(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "build_tarball"
         sig: "build_tarball :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, comp: Tarball_Compression, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds a .tar.zst or .tar.gz archive."
+        details: >-
+          Tarball_Compression is .Zstd or .Gzip; the archive has a top-level
+          <id>-<version>-<arch>/ directory.
+        example: |
+          res, err := linux.build_tarball(info, files, opts, .Gzip, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "build_run"
         sig: "build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds a self-extracting .run installer."
+        example: |
+          res, err := linux.build_run(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "build_appimage"
         sig: "build_appimage :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
         brief: "Builds an .AppImage from a caller runtime and SquashFS image."
+        details: >-
+          Requires opts.appimage_runtime bytes (type-2 runtime). Builds the
+          AppDir, pure-Odin SquashFS image, AppRun and desktop/icon entries.
+        example: |
+          res, err := linux.build_appimage(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "render_install_script"
         sig: "render_install_script :: proc(sopts: Script_Options, allocator := context.allocator) -> (string, pack.Error)"
         brief: "Renders an online install.sh script."
+        example: |
+          text, err := linux.render_install_script(script_opts, context.allocator)
+          if err == .None { defer delete(text, context.allocator) }
       - name: "write_install_script"
         sig: "write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := \"install.sh\", allocator := context.allocator) -> (string, pack.Error)"
-        brief: "Writes an install.sh script to disk."
+        brief: "Writes an install.sh script to disk with 0755 permissions."
+        example: |
+          path, err := linux.write_install_script(script_opts, "dist")
+          if err == .None { defer delete(path, context.allocator) }
     example: |
       import "onaz:pack/linux"
-      
+
       res, err := linux.build_deb(info, files, opts, out_dir)
-      if err == nil {
-          // res.path is the produced artifact
-          _ = res
+      if err == .None {
+          defer delete(res.path, context.allocator)
       }
   - import: "onaz:pack/windows"
     name: "pack_windows"
     path: "lib/pack/windows"
     brief: "Pure-Odin Windows Installer (.msi) builder plus PowerShell 7 install script generation."
+    details: >-
+      App-agnostic, pure-Odin Windows Installer builder using MS-CFB v3, MS-CAB
+      v1.3 MSZIP, MSI tables, summary information and dialogs with optional
+      MsiEmbeddedUI embedding. Deterministic builds on Linux, Windows and macOS
+      with no WiX, MSI SDK or COM dependencies. Also renders PowerShell 7
+      install.ps1 online installers that read windows-manifest.json, verify
+      SHA-256 and call msiexec for user/machine/quiet/passive/custom dir or
+      uninstall.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:pack/core"]
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "Pure-Odin MS-CFB v3 container, MS-CAB v1.3 MSZIP cabinet, MSI tables, summary information, and custom actions."
       - "Built-in dialogs plus optional MsiEmbeddedUI DLL embedding, shortcuts, registry, and PATH entries."
@@ -183,29 +326,48 @@ packages:
       - name: "build_msi"
         sig: "build_msi :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: Windows_Options, out_dir: string, allocator := context.allocator) -> (res: pack.Build_Result, err: pack.Error)"
         brief: "Builds a Windows Installer .msi package and updates the manifest."
+        details: >-
+          Requires a non-empty braced opts.upgrade_code and at least one file.
+          Release the standalone result with pack.build_result_destroy.
+        example: |
+          res, err := windows.build_msi(info, files, opts, "dist")
+          if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
       - name: "render_pwsh_script"
         sig: "render_pwsh_script :: proc(opts: Pwsh_Script_Options, allocator := context.allocator) -> (string, pack.Error)"
         brief: "Renders a PowerShell 7 online installer script."
+        example: |
+          text, err := windows.render_pwsh_script(pwsh_opts, context.allocator)
+          if err == .None { defer delete(text, context.allocator) }
       - name: "write_pwsh_script"
         sig: "write_pwsh_script :: proc(opts: Pwsh_Script_Options, out_dir: string, file_name := \"install.ps1\", allocator := context.allocator) -> (string, pack.Error)"
         brief: "Writes a PowerShell 7 installer script to disk."
+        example: |
+          path, err := windows.write_pwsh_script(pwsh_opts, "dist")
+          if err == .None { defer delete(path, context.allocator) }
     example: |
       import "onaz:pack/windows"
-      
+
       res, err := windows.build_msi(info, files, opts, out_dir)
-      if err == nil {
-          // res.path is the produced .msi
-          _ = res
+      if err == .None {
+          defer delete(res.path, context.allocator)
       }
   - import: "onaz:pack/setup_ui"
     name: "pack_setup_ui"
     path: "lib/pack/setup_ui"
     brief: "Customizable two-column graphical installer wizard built on the Onaz UI stack."
+    details: >-
+      Customizable 680x460 two-column graphical installer wizard built purely
+      on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app with zero OS APIs
+      and clean cross-compilation. Custom draggable titlebar, branding/step
+      sidebar, animated gradient progress bar and light/dark themes. Two modes:
+      preset run_window or embeddable wizard_build/wizard_commit inside a
+      custom UI frame loop with optional titlebar_drag_rect and
+      stamp_window_chrome.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:app", "onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
-    guide: "pack"
+    guide: "pack-app"
     highlights:
       - "680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes."
       - "Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop."
@@ -214,134 +376,76 @@ packages:
       - name: "wizard_state_init"
         sig: "wizard_state_init :: proc(state: ^Wizard_State, install_dir := \"\", already_installed := false)"
         brief: "Initializes wizard state with an install directory and preset."
+        example: |
+          state: setup.Wizard_State
+          setup.wizard_state_init(&state, install_dir)
       - name: "wizard_add_part"
         sig: "wizard_add_part :: proc(state: ^Wizard_State, opt: Part_Option) -> bool"
         brief: "Adds an optional install part to the wizard."
+        details: >-
+          Up to MAX_PARTS (8) parts; returns false when full. Part_Option
+          carries id, title, description, size_bytes, required and selected.
+        example: |
+          ok := setup.wizard_add_part(&state, setup.Part_Option{
+            id = "core", title = "Core", size_bytes = 12_000_000, required = true, selected = true,
+          })
       - name: "wizard_build"
         sig: "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> (Wizard_Action, ui.Error)"
         brief: "Builds the wizard widgets inside a UI frame."
+        details: >-
+          Returns the action staged for this build; call wizard_commit after
+          frame_end commits.
+        example: |
+          action, err := setup.wizard_build(&ctx, wizard_cfg, &state)
+          _ = action; _ = err
       - name: "wizard_commit"
         sig: "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action"
         brief: "Commits staged edits and navigation after frame_end."
+        example: |
+          committed_action := setup.wizard_commit(&state)
       - name: "run_window"
         sig: "run_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool"
         brief: "Launches a ready-made themed installer window."
+        details: >-
+          Opens the 680x460 Onaz window and loops through onaz:app with zero
+          idle CPU unless the page is Progress. Setup_Callbacks supplies
+          on_action and on_tick hooks. Returns false on init failure.
+        example: |
+          ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
+          _ = ok
       - name: "titlebar_drag_rect"
         sig: "titlebar_drag_rect :: proc(ctx: ^ui.Context, phys_w, scale_permille: i32) -> canvas.Rect"
         brief: "Returns the draggable custom titlebar rectangle."
+        example: |
+          rect := setup.titlebar_drag_rect(&ctx, win.phys_w, win.scale_permille)
       - name: "stamp_window_chrome"
         sig: "stamp_window_chrome :: proc(ctx: ^ui.Context, surface: ^canvas.Canvas, th: ^theme.Theme, custom_titlebar: bool)"
         brief: "Paints caption buttons and window chrome overlays."
+        example: |
+          setup.stamp_window_chrome(&ctx, surface, &th, true)
     example: |
       import setup "onaz:pack/setup_ui"
-      
+
       state: setup.Wizard_State
       setup.wizard_state_init(&state, install_dir)
       ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
       _ = ok
-  - import: "onaz:term"
-    name: "term"
-    path: "lib/term"
-    brief: "Terminal core with double-buffered grapheme screen, diff renderer, sans-I/O input parser, and Linux TTY driver."
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: []
-    highlights:
-      - "Inline-cell double-buffered screen with grapheme-aware cells and minimal SGR style deltas."
-      - "Zero-allocation sans-I/O input parser for keys, kitty keyboard, SGR mouse, bracketed paste, and resize events."
-      - "Linux TTY driver with raw mode, guaranteed restore, signal hooks, and non-Linux Unsupported stubs."
-    api:
-      - name: "screen_init"
-        sig: "screen_init :: proc(s: ^Screen, width, height: int, allocator := context.allocator) -> Error"
-        brief: "Allocates front and back screen buffers for a grid size."
-      - name: "screen_clear"
-        sig: "screen_clear :: proc(s: ^Screen) -> Error"
-        brief: "Blanks the back screen buffer."
-      - name: "render_diff"
-        sig: "render_diff :: proc(s: ^Screen, out: []u8, opts := Render_Options{}) -> (written: int, err: Error)"
-        brief: "Writes only changed cells and style deltas as ANSI output."
-      - name: "screen_destroy"
-        sig: "screen_destroy :: proc(s: ^Screen)"
-        brief: "Frees screen buffers."
-      - name: "parser_next"
-        sig: "parser_next :: proc(p: ^Parser, input: []u8) -> (ev: Event, consumed: int, ok: bool)"
-        brief: "Parses one terminal input event from a byte buffer."
-      - name: "tty_enter_raw"
-        sig: "tty_enter_raw :: proc(t: ^TTY) -> Error"
-        brief: "Saves termios and enters raw mode on the Linux TTY."
-      - name: "tty_leave_raw"
-        sig: "tty_leave_raw :: proc(t: ^TTY) -> Error"
-        brief: "Restores the saved terminal mode."
-      - name: "tty_size"
-        sig: "tty_size :: proc(t: ^TTY) -> (width, height: int, err: Error)"
-        brief: "Queries the terminal grid size."
-    example: |
-      import "onaz:term"
-      
-      s: term.Screen
-      if err := term.screen_init(&s, 80, 24); err != nil { return }
-      defer term.screen_destroy(&s)
-      out: [4096]u8
-      n, rerr := term.render_diff(&s, out[:])
-      _ = n; _ = rerr
-  - import: "onaz:term/widget"
-    name: "widget"
-    path: "lib/term/widget"
-    brief: "Sans-I/O terminal widgets, layout constraints, and line prompts over both terminal screen buffers."
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: ["onaz:term"]
-    highlights:
-      - "Constraint-based horizontal and vertical layout split with Length, Min, Max, Percentage, Ratio, and Fill."
-      - "Block, Paragraph, List, Table, Tabs, Gauge, Line_Gauge, Sparkline, Bar_Chart, and Scrollbar renderers."
-      - "Inline text, confirm, single-select, and multi-select prompt state machines with no terminal I/O."
-    api:
-      - name: "layout_split"
-        sig: "layout_split :: proc(area: Rect, dir: Direction, constraints: []Constraint, out: []Rect, spacing := 0) -> (count: int, ok: bool)"
-        brief: "Splits a rectangle by layout constraints."
-      - name: "block_render"
-        sig: "block_render :: proc(s: ^term.Screen, area: Rect, blk: Block) -> (inner: Rect)"
-        brief: "Draws a bordered block and returns its inner rectangle."
-      - name: "paragraph_render"
-        sig: "paragraph_render :: proc(s: ^term.Screen, area: Rect, p: Paragraph)"
-        brief: "Renders wrapped and aligned paragraph text."
-      - name: "list_render"
-        sig: "list_render :: proc(s: ^term.Screen, area: Rect, list: List, state: ^List_State)"
-        brief: "Renders a selectable list with scroll offset."
-      - name: "table_render"
-        sig: "table_render :: proc(s: ^term.Screen, area: Rect, t: Table, state: ^Table_State)"
-        brief: "Renders a selectable table with headers and columns."
-      - name: "tabs_render"
-        sig: "tabs_render :: proc(s: ^term.Screen, area: Rect, tabs: Tabs)"
-        brief: "Renders a tab bar."
-      - name: "gauge_render"
-        sig: "gauge_render :: proc(s: ^term.Screen, area: Rect, g: Gauge)"
-        brief: "Renders a proportional gauge."
-      - name: "text_prompt_init"
-        sig: "text_prompt_init :: proc(p: ^Text_Prompt, prompt := \"\", password := false, validator: proc(value: string) -> bool = nil)"
-        brief: "Initializes an inline text prompt state machine."
-    example: |
-      import "onaz:term"
-      import widget "onaz:term/widget"
-      
-      s: term.Screen
-      _ = term.screen_init(&s, 80, 24)
-      defer term.screen_destroy(&s)
-      area := widget.Rect{w = 80, h = 24}
-      inner := widget.block_render(&s, area, widget.Block{title = "Status"})
-      cols: [2]widget.Rect
-      _, _ = widget.layout_split(inner, .Horizontal, []widget.Constraint{widget.Fill{}, widget.Length(12)}, cols[:])
-      widget.paragraph_render(&s, cols[0], widget.Paragraph{text = "Ready"})
   - import: "onaz:bittorrent/bencode"
     name: "bencode"
     path: "lib/bittorrent/bencode"
     brief: "Strict bencode, .torrent metainfo parsing, hybrid v2 construction, and magnet links."
+    details: >-
+      Strict BEP 3 decoder and canonical encoder with duplicate-key rejection
+      and depth cap, BEP 52 v2 and hybrid metainfo parsing/creation with
+      piece-layer validation, and magnet urn:btih/urn:btmh parsing and
+      formatting. Info hashes are computed over exact raw info bytes rather
+      than re-encodings; every decoded value owns its allocated strings and
+      destroys through matching helpers.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-bt-dl"
     highlights:
       - "Strict BEP 3 decoder and canonical encoder with duplicate-key rejection and depth cap."
       - "BEP 52 v2 and hybrid metainfo parsing/creation with piece-layer validation and info hashes computed over exact bytes."
@@ -350,42 +454,74 @@ packages:
       - name: "decode"
         sig: "decode :: proc(data: []u8, allocator := context.allocator) -> (Value, Error)"
         brief: "Decodes a complete strict bencoded value."
+        example: |
+          v, err := bencode.decode(data)
+          if err.kind == .None { defer bencode.value_destroy(v) }
       - name: "encode"
         sig: "encode :: proc(v: Value, allocator := context.allocator) -> ([]u8, Error)"
         brief: "Encodes a value as canonical bencode with sorted dict keys."
+        example: |
+          out, err := bencode.encode(v)
+          if err.kind == .None { defer delete(out, context.allocator) }
       - name: "parse_torrent"
         sig: "parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, Metainfo_Error)"
         brief: "Parses .torrent metainfo bytes into owned Metainfo."
+        example: |
+          meta, err := bencode.parse_torrent(torrent_bytes)
+          if err.kind == .None { defer bencode.metainfo_destroy(&meta) }
       - name: "parse_magnet"
         sig: "parse_magnet :: proc(uri: string, allocator := context.allocator) -> (Magnet, Magnet_Error)"
         brief: "Parses a magnet URI into a Magnet."
+        example: |
+          m, err := bencode.parse_magnet(uri)
+          if err == .None { defer bencode.magnet_destroy(&m) }
       - name: "create_torrent"
         sig: "create_torrent :: proc(opts: Create_Torrent_Options, files: []Create_File, contents: [][]u8, allocator := context.allocator) -> ([]u8, Create_Error)"
         brief: "Creates a v1, v2, or hybrid .torrent in canonical bencode."
+        details: >-
+          One-shot in-memory builder; for streaming input use
+          create_torrent_builder_init/feed/finish/destroy.
+        example: |
+          torrent, err := bencode.create_torrent(opts, files, contents)
+          if err.kind == .None { defer delete(torrent, context.allocator) }
       - name: "value_destroy"
         sig: "value_destroy :: proc(v: Value, allocator := context.allocator)"
         brief: "Frees a decoded bencode Value."
+        example: |
+          bencode.value_destroy(v)
       - name: "metainfo_destroy"
         sig: "metainfo_destroy :: proc(m: ^Metainfo, allocator := context.allocator)"
         brief: "Frees parsed torrent metadata."
+        example: |
+          bencode.metainfo_destroy(&meta)
       - name: "magnet_destroy"
         sig: "magnet_destroy :: proc(m: ^Magnet, allocator := context.allocator)"
         brief: "Frees parsed magnet link fields."
+        example: |
+          bencode.magnet_destroy(&m)
     example: |
       import "onaz:bittorrent/bencode"
-      
+
       v, err := bencode.decode(data)
-      if err == nil { defer bencode.value_destroy(v) }
+      if err.kind == .None { defer bencode.value_destroy(v) }
       meta, merr := bencode.parse_torrent(torrent_bytes)
-      if merr == nil { defer bencode.metainfo_destroy(&meta) }
+      if merr.kind == .None { defer bencode.metainfo_destroy(&meta) }
   - import: "onaz:bittorrent/tracker"
     name: "tracker"
     path: "lib/bittorrent/tracker"
     brief: "HTTP(S) and UDP tracker announce/scrape with a tiered pure-state tracker manager."
+    details: >-
+      HTTP(S) (BEP 3/23/48) and UDP (BEP 15) announce/scrape over onaz:net/http
+      and core:net sockets, with compact and dictionary peer parsing, scrape
+      counts, multi-info-hash scrape helpers and a pure-state BEP 12 tiered
+      tracker manager. The manager performs no I/O or sleeping: the caller
+      supplies monotonic seconds, performs announces and reports success or
+      failure back to schedule intervals and bounded exponential backoff.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:bittorrent/bencode", "onaz:net/http"]
+    guide: "util-bt-dl"
     highlights:
       - "HTTP(S) announce and scrape over onaz:net/http plus UDP announce and scrape with a reusable Udp_Client."
       - "Compact and dictionary peer parsing, scrape counts, and multi-info-hash scrape helpers."
@@ -394,43 +530,77 @@ packages:
       - name: "tracker_http_announce"
         sig: "tracker_http_announce :: proc(base_url: string, req: Announce_Request, key: u32, tracker_id: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
         brief: "Performs an HTTP(S) tracker announce."
+        example: |
+          resp, err := tracker.tracker_http_announce(url, req, key, nil)
+          if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
       - name: "tracker_udp_announce"
         sig: "tracker_udp_announce :: proc(base_url: string, req: Announce_Request, key: u32, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
         brief: "Performs a UDP tracker announce."
+        example: |
+          resp, err := tracker.tracker_udp_announce(url, req, key)
+          if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
       - name: "parse_announce_response"
         sig: "parse_announce_response :: proc(data: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
         brief: "Parses a bencoded HTTP tracker announce response."
+        example: |
+          resp, err := tracker.parse_announce_response(body)
+          if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
       - name: "tracker_manager_init"
         sig: "tracker_manager_init :: proc(tiers: [][]string, seed: u64, allocator := context.allocator) -> (Tracker_Manager, Tracker_Error)"
         brief: "Initializes a tiered tracker manager from tracker URL tiers."
+        details: >-
+          Cleans URLs (trimmed http/https/udp only, deduplicated, max 200
+          trackers), shuffles tiers once with seed. Release with
+          tracker_manager_destroy.
+        example: |
+          m, err := tracker.tracker_manager_init(tiers, 1)
+          if err.kind == .None { defer tracker.tracker_manager_destroy(&m) }
       - name: "tracker_manager_next_action"
         sig: "tracker_manager_next_action :: proc(m: ^Tracker_Manager, now_secs: u64) -> Tracker_Manager_Action"
         brief: "Returns the next tracker action due at now_secs."
+        example: |
+          action := tracker.tracker_manager_next_action(&m, now_secs)
+          if action.kind != .None { _ = action.url }
       - name: "tracker_manager_on_success"
         sig: "tracker_manager_on_success :: proc(m: ^Tracker_Manager, resp: Announce_Response, now_secs: u64)"
         brief: "Records a successful announce and schedules the next interval."
+        example: |
+          tracker.tracker_manager_on_success(&m, resp, now_secs)
       - name: "tracker_manager_on_failure"
         sig: "tracker_manager_on_failure :: proc(m: ^Tracker_Manager, now_secs: u64)"
         brief: "Records a failure and applies tier backoff."
+        example: |
+          tracker.tracker_manager_on_failure(&m, now_secs)
       - name: "tracker_manager_shutdown"
         sig: "tracker_manager_shutdown :: proc(m: ^Tracker_Manager)"
         brief: "Queues Stopped for every contacted tracker."
+        example: |
+          tracker.tracker_manager_shutdown(&m)
     example: |
       import "onaz:bittorrent/tracker"
-      
+
       m, err := tracker.tracker_manager_init(tiers, 1)
-      if err != nil { return }
-      defer tracker.tracker_manager_shutdown(&m)
+      if err.kind != .None { return }
+      defer tracker.tracker_manager_destroy(&m)
       action := tracker.tracker_manager_next_action(&m, now_secs)
       _ = action
   - import: "onaz:bittorrent/dht"
     name: "dht"
     path: "lib/bittorrent/dht"
     brief: "BEP-5 and BEP-32 IPv6 Kademlia DHT with KRPC codec, routing tables, tokens, and BEP-44 item storage."
+    details: >-
+      BitTorrent Kademlia DHT in pure Odin: KRPC bencoded codec, XOR-distance
+      k-bucket routing tables per address family, rotating HMAC tokens,
+      bounded peer stores and synchronous iterative get_peers/announce
+      drivers over core:net UDP sockets. Dual-stack via
+      node_init_with_options, plus BEP-42 node-ID security, BEP-44
+      immutable/mutable item storage, BEP-51 sample_infohashes, bootstrap,
+      versioned persistence and optional token-bucket rate limiting.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:bittorrent/bencode"]
+    guide: "util-bt-dl"
     highlights:
       - "Bencoded KRPC query/response/error codec with compact nodes and peer lists for IPv4 and IPv6."
       - "XOR routing tables with k-buckets, rotating-secret token manager, bounded peer and item stores, and iterative lookups."
@@ -439,30 +609,56 @@ packages:
       - name: "node_init"
         sig: "node_init :: proc(node: ^Node, id: Node_Id, bind: Address, query_timeout: time.Duration, allocator := context.allocator) -> (bound: Address, ok: bool)"
         brief: "Initializes a DHT node and binds its IPv4 UDP socket."
+        details: >-
+          port 0 picks an ephemeral port; query_timeout <= 0 means 3s. Use
+          node_init_with_options for dual-stack or rate limits.
+        example: |
+          node: dht.Node
+          bound, ok := dht.node_init(&node, id, dht.loopback_address(0), 3 * time.Second)
+          if ok { defer dht.node_close(&node) }
       - name: "node_close"
         sig: "node_close :: proc(node: ^Node)"
         brief: "Closes sockets and frees node state."
+        example: |
+          dht.node_close(&node)
       - name: "node_bootstrap"
         sig: "node_bootstrap :: proc(node: ^Node, options: Bootstrap_Options) -> (good: int, ok: bool)"
         brief: "Runs bootstrap resolution and initial routing-table fill."
+        example: |
+          good, ok := dht.node_bootstrap(&node, dht.Bootstrap_Options{min_good = 8})
+          _ = good; _ = ok
       - name: "node_handle_packet"
         sig: "node_handle_packet :: proc(node: ^Node, packet: []u8, from: Address) -> bool"
         brief: "Feeds one received KRPC packet to the node."
+        example: |
+          handled := dht.node_handle_packet(&node, packet, from)
       - name: "node_serve_once"
         sig: "node_serve_once :: proc(node: ^Node) -> bool"
         brief: "Handles one polling step for query traffic."
+        example: |
+          handled := dht.node_serve_once(&node)
       - name: "node_get_peers"
         sig: "node_get_peers :: proc(node: ^Node, hash: Node_Id, seeds: []Contact, timeout: time.Duration, out_peers: ^[]Address, allocator := context.allocator) -> bool"
         brief: "Runs an iterative get_peers lookup and returns discovered peers."
+        example: |
+          peers: []dht.Address
+          ok := dht.node_get_peers(&node, hash, seeds, 30 * time.Second, &peers)
+          if ok { defer delete(peers, node.allocator) }
       - name: "node_announce"
         sig: "node_announce :: proc(node: ^Node, hash: Node_Id, port: u16, seeds: []Contact, timeout: time.Duration) -> (acknowledged: int, ok: bool)"
         brief: "Announces a torrent port to the closest DHT nodes."
+        example: |
+          ack, ok := dht.node_announce(&node, hash, 6881, seeds, 30 * time.Second)
+          _ = ack; _ = ok
       - name: "node_find_closest"
         sig: "node_find_closest :: proc(node: ^Node, target: Node_Id, seeds: []Contact, timeout: time.Duration) -> bool"
         brief: "Runs an iterative find_node lookup for a target id."
+        example: |
+          ok := dht.node_find_closest(&node, target, seeds, 30 * time.Second)
     example: |
+      import "core:time"
       import "onaz:bittorrent/dht"
-      
+
       node: dht.Node
       bound, ok := dht.node_init(&node, id, dht.loopback_address(6881), 5 * time.Second)
       if !ok { return }
@@ -472,10 +668,19 @@ packages:
     name: "detect"
     path: "lib/download/detect"
     brief: "Pure-Odin HLS/DASH manifest parsers and site media detection and menu builders."
+    details: >-
+      Pure-Odin media manifest parsers and video detection/menu builders: HLS
+      master/media playlists (variants, renditions, segments, byte ranges,
+      AES-128 keys, fMP4 maps), DASH MPD (Period/AdaptationSet/Representation,
+      BaseURL chains, SegmentTemplate/List/Base, sidx), URL sniffing and panel
+      gating, segment patterns, sorted deduplicated Video_Menu builders and
+      page-data handlers for Facebook, Instagram, TikTok and X/Twitter. No
+      network I/O; callers fetch bodies and own displayed choices.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-bt-dl"
     highlights:
       - "HLS master/media playlist and DASH MPD parsing with segment templates, timelines, byte ranges, and encryption metadata."
       - "Media URL sniffing, panel gating, segment patterns, and sorted deduplicated video menu builders."
@@ -484,21 +689,46 @@ packages:
       - name: "parse_hls_playlist"
         sig: "parse_hls_playlist :: proc(base, text: string, allocator := context.allocator) -> (playlist: Playlist, err: Error)"
         brief: "Parses an HLS master or media playlist."
+        details: >-
+          Playlist is a Master_Playlist or Media_Playlist; release with
+          playlist_destroy. Segment counts are capped at MAX_SEGMENTS and
+          arithmetic on untrusted values is checked or saturating.
+        example: |
+          playlist, err := detect.parse_hls_playlist(base_url, text)
+          if err == nil { defer detect.playlist_destroy(playlist) }
       - name: "parse_mpd"
         sig: "parse_mpd :: proc(manifest, text: string, allocator := context.allocator) -> (mpd: Mpd, err: Error)"
         brief: "Parses a DASH MPD manifest."
+        example: |
+          mpd, err := detect.parse_mpd(manifest_url, text)
+          if err == nil { defer detect.mpd_destroy(mpd) }
       - name: "detect_page_menus"
         sig: "detect_page_menus :: proc(page_url: string, scripts: []string, target_id: string, target_code: string, allocator := context.allocator) -> [dynamic]Video_Menu"
         brief: "Detects all video menus for a page from its script payloads."
+        details: >-
+          Dispatches by host (Instagram, TikTok, X, else Facebook). Destroy
+          each menu with video_menu_destroy and delete the dynamic array.
+        example: |
+          menus := detect.detect_page_menus(page_url, scripts, target_id, target_code)
+          defer {
+            for m in menus { detect.video_menu_destroy(m) }
+            delete(menus)
+          }
       - name: "detect_page_scripts"
         sig: "detect_page_scripts :: proc(page_url: string, scripts: []string, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)"
         brief: "Detects the first video menu for a page."
+        example: |
+          menu, ok, err := detect.detect_page_scripts(page_url, scripts)
+          if err == nil && ok { defer detect.video_menu_destroy(menu) }
       - name: "detect_media_body"
         sig: "detect_media_body :: proc(url: string, body: string, config: ^Panel_Config, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)"
         brief: "Turns an HLS or DASH body into a video menu."
+        example: |
+          menu, ok, err := detect.detect_media_body(url, body, &panel_cfg)
+          if err == nil && ok { defer detect.video_menu_destroy(menu) }
     example: |
       import "onaz:download/detect"
-      
+
       playlist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)
       if err == nil {
           defer detect.playlist_destroy(playlist)
@@ -508,10 +738,16 @@ packages:
     name: "youtube"
     path: "lib/download/detect/youtube"
     brief: "YouTube URL parsing, Innertube resolution, itag tables, captions, and JS challenge solver scripts."
+    details: >-
+      YouTube URL parsing, watch-page and player-response extraction, Innertube
+      client chain resolution, itag tables, captions, Google Drive playback
+      answers and stream menu building. Challenge scripts are evaluated through
+      a supplied Js_Eval_Hook so QuickJS stays out of the parent package.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:net/http"]
+    guide: "util-bt-dl"
     highlights:
       - "Watch-page and player-response extraction, InnerTube client chain, itag table, and menu building."
       - "Streams, captions, Google Drive playback answers, and progress merging per itag."
@@ -520,15 +756,23 @@ packages:
       - name: "video_id_from_url"
         sig: "video_id_from_url :: proc(url: string) -> (string, bool)"
         brief: "Extracts the YouTube video ID from a URL."
+        example: |
+          id, ok := youtube.video_id_from_url(page_url)
       - name: "resolve_video"
         sig: "resolve_video :: proc(page: Page_Data, options: Resolve_Options, allocator: runtime.Allocator) -> (Yt_Video, Youtube_Error)"
         brief: "Resolves page data through watch page and InnerTube steps."
+        example: |
+          video, err := youtube.resolve_video(page, options, allocator)
+          _ = video; _ = err
       - name: "solve_batch"
         sig: "solve_batch :: proc(solver: Solver_Context, player_js: string, tasks: []Solver_Task, allocator: runtime.Allocator) -> ([]Solver_Result, Youtube_Error)"
         brief: "Evaluates player challenge scripts through the supplied Js_Eval_Hook."
+        example: |
+          results, err := youtube.solve_batch(solver, player_js, tasks, allocator)
+          _ = results; _ = err
     example: |
       import "onaz:download/detect/youtube"
-      
+
       id, ok := youtube.video_id_from_url(page_url)
       if ok {
           // fetch Page_Data with onaz:net/http, then call youtube.resolve_video
@@ -538,10 +782,16 @@ packages:
     name: "jsdecipher"
     path: "lib/download/detect/youtube/jsdecipher"
     brief: "Ready-made onaz:js-backed Js_Eval_Hook for the YouTube challenge solver."
+    details: >-
+      Separate subpackage wrapping one QuickJS engine as a reusable Solver for
+      the YouTube challenge solver, re-applying memory and timeout limits per
+      eval. Applications that do not solve player scripts never link QuickJS;
+      solver_create returns false without a built archive.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:download/detect/youtube", "onaz:js"]
+    guide: "util-bt-dl"
     highlights:
       - "Wraps one QuickJS engine as a reusable Solver with memory and timeout limits re-applied per eval."
       - "Returns the evaluation result string allocated with the caller allocator and frees partial results on error."
@@ -550,18 +800,28 @@ packages:
       - name: "solver_create"
         sig: "solver_create :: proc(config: js.Config = {}, allocator := context.allocator) -> (solver: ^Solver, ok: bool)"
         brief: "Creates a solver owning one configured QuickJS engine."
+        example: |
+          solver, ok := jsdecipher.solver_create()
+          if ok { defer jsdecipher.solver_destroy(solver) }
       - name: "solver_destroy"
         sig: "solver_destroy :: proc(solver: ^Solver)"
         brief: "Destroys the solver and its engine."
+        example: |
+          jsdecipher.solver_destroy(solver)
       - name: "make_context"
         sig: "make_context :: proc(solver: ^Solver) -> youtube.Solver_Context"
         brief: "Wraps a solver as a youtube.Solver_Context."
+        example: |
+          options.solver = jsdecipher.make_context(solver)
       - name: "js_eval_hook"
         sig: "js_eval_hook :: proc(ctx: rawptr, script: string, allocator: runtime.Allocator) -> (result: string, ok: bool)"
         brief: "Evaluates one patched-player script with js.engine_eval_string."
+        example: |
+          result, ok := jsdecipher.js_eval_hook(rawptr(solver), script, allocator)
+          _ = result; _ = ok
     example: |
       import jsdecipher "onaz:download/detect/youtube/jsdecipher"
-      
+
       solver, ok := jsdecipher.solver_create()
       if ok {
           defer jsdecipher.solver_destroy(solver)
@@ -571,10 +831,19 @@ packages:
     name: "mux"
     path: "lib/download/mux"
     brief: "Streaming MP4, TS, and Matroska demux/remux foundation with concatenated inputs, subtitles, and progress."
+    details: >-
+      Streaming MP4, TS and Matroska demux/remux foundation. Readers take
+      bounded caller buffers and check every length, offset and size; no whole
+      input file is loaded. Supports concatenated multi-part inputs, container
+      probing, paced writes, progress with cancel, resumable TS checkpoints,
+      MP4/fMP4 indexing and writing, Matroska readers/writers, subtitle tracks
+      and in-place fragment patching. Top-level muxers remove partial output on
+      failure and return a Report plus Mux_Warnings.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-bt-dl"
     highlights:
       - "Bounds-checked MP4, TS, and Matroska readers and writers with in-place boxes, EBML, and PCM/ADTS/H.264 helpers."
       - "Concatenated multi-part input reader, container probe, paced writer, progress sink, and resumable checkpoints."
@@ -582,31 +851,68 @@ packages:
     api:
       - name: "input_file"
         sig: "input_file :: proc(path: string, allocator := context.allocator) -> (input: Input, err: Error)"
-        brief: "Opens one or a concatenated sequence of input files."
+        brief: "Opens one file input or a concatenated sequence of inputs."
+        details: >-
+          Use input_concat for multiple parts; release with input_free.
+        example: |
+          input, err := mux.input_file("video.mp4")
+          if err == nil { defer mux.input_free(input) }
       - name: "input_free"
         sig: "input_free :: proc(input: Input, allocator := context.allocator)"
         brief: "Frees input resources."
+        example: |
+          mux.input_free(input)
       - name: "probe_input"
         sig: "probe_input :: proc(input: Input, allocator := context.allocator) -> (format: Format, err: Error)"
         brief: "Sniffs the container format of an input."
+        example: |
+          format, err := mux.probe_input(input)
       - name: "concat_reader_open"
         sig: "concat_reader_open :: proc(input: Input, allocator := context.allocator) -> (reader: Concat_Reader, err: Error)"
         brief: "Opens a sequential reader over concatenated input parts."
+        example: |
+          reader, err := mux.concat_reader_open(input)
+          if err == nil { defer mux.concat_reader_close(&reader) }
       - name: "concat_reader_close"
         sig: "concat_reader_close :: proc(reader: ^Concat_Reader)"
         brief: "Closes a concatenated input reader."
+        example: |
+          mux.concat_reader_close(&reader)
       - name: "mux_mkv"
         sig: "mux_mkv :: proc(video: Input, audio: Maybe(Input), out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
         brief: "Remuxes video and optional audio to Matroska."
+        details: >-
+          Copies frames and removes partial output on error; release report
+          with free_report.
+        example: |
+          report, warnings, err := mux.mux_mkv(video, audio, "out.mkv", nil)
+          if err == nil { defer mux.free_report(report, context.allocator) }
+          _ = warnings
       - name: "mux_mkv_with"
         sig: "mux_mkv_with :: proc(video: Input, audio: Maybe(Input), subtitles: []Subtitle_Track, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
         brief: "Remuxes video, optional audio, and subtitle tracks to Matroska."
+        example: |
+          report, warnings, err := mux.mux_mkv_with(video, audio, subs, "out.mkv", nil)
+          _ = report; _ = warnings; _ = err
       - name: "mux_ts"
         sig: "mux_ts :: proc(video: Input, audio: Input, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
         brief: "Remuxes video and audio to MPEG-TS."
+        example: |
+          report, warnings, err := mux.mux_ts(video, audio, "out.ts", nil)
+          _ = report; _ = warnings; _ = err
+      - name: "mux_mp4"
+        sig: "mux_mp4 :: proc(video: Input, audio: Maybe(Input), out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
+        brief: "Remuxes video and optional audio to MP4."
+        details: >-
+          Uses Mp4_Options defaults; mux_mp4_with accepts faststart and
+          interleave layout options.
+        example: |
+          report, warnings, err := mux.mux_mp4(video, audio, "out.mp4", nil)
+          if err == nil { defer mux.free_report(report, context.allocator) }
+          _ = warnings
     example: |
       import "onaz:download/mux"
-      
+
       input, err := mux.input_file("video.mp4")
       if err != nil { return }
       defer mux.input_free(input)
@@ -620,10 +926,18 @@ packages:
     name: "thumbnail"
     path: "lib/download/thumbnail"
     brief: "Fetches, decodes, shrinks, and caches site thumbnails for downloads."
+    details: >-
+      Site-thumbnail data path: derive a stable thumbnail URL from a page URL,
+      fetch once size-capped with onaz:net/http, decode and shrink to a 96x64
+      Cover tile via onaz:gfx/image, and cache decoded pixels as raw
+      premultiplied ARGB (fixed 24,592-byte file with magic FDMTMB01) using
+      crash-safe write/fsync/rename so the UI never decodes JPEG/PNG at paint
+      time.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: ["onaz:gfx/image", "onaz:net/http"]
+    guide: "util-bt-dl"
     highlights:
       - "Derives stable thumbnail URLs from YouTube and other page URLs."
       - "Size-capped HTTP fetch and 96x64 Cover decode/cache with atomic cache writes."
@@ -632,38 +946,75 @@ packages:
       - name: "derive_thumbnail_url"
         sig: "derive_thumbnail_url :: proc(page_url: string, allocator: mem.Allocator = context.allocator) -> (string, Error)"
         brief: "Derives a thumbnail URL from a page URL."
+        details: >-
+          YouTube watch/shorts/embed/live/youtu.be URLs map to hqdefault;
+          unsupported sites return "" with .None.
+        example: |
+          url, err := thumbnail.derive_thumbnail_url(page_url)
+          if err == .None && len(url) > 0 { defer delete(url, context.allocator) }
       - name: "fetch_and_store"
         sig: "fetch_and_store :: proc(cache_dir: string, download_id: u64, url: string, allocator: mem.Allocator = context.allocator) -> Error"
         brief: "Fetches a thumbnail once and stores it atomically in the cache."
+        details: >-
+          Blocking network call; run on a worker thread, never the UI thread.
+          Existing cache files are a no-op; body capped at MAX_FETCH_BYTES.
+        example: |
+          err := thumbnail.fetch_and_store(cache_dir, id, url)
       - name: "load_thumbnail"
         sig: "load_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, bool, Error)"
         brief: "Loads and decodes a cached thumbnail."
+        details: >-
+          Missing cache returns ({}, false, .None); corrupt cache returns
+          .Corrupt_Cache. Free found images with gfx_image.image_free.
+        example: |
+          img, found, err := thumbnail.load_thumbnail(cache_dir, id)
+          if found { defer gfx_image.image_free(&img, context.allocator) }
+          _ = err
       - name: "delete_thumbnail"
         sig: "delete_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> Error"
-        brief: "Deletes a cached thumbnail file."
+        brief: "Deletes a cached thumbnail file; missing is ok."
+        example: |
+          err := thumbnail.delete_thumbnail(cache_dir, id)
       - name: "encode_image"
         sig: "encode_image :: proc(img: gfx_image.Canvas_Image, allocator: mem.Allocator = context.allocator) -> ([]u8, Error)"
         brief: "Encodes a canvas image into the compact cache format."
+        example: |
+          data, err := thumbnail.encode_image(img)
+          if err == .None { defer delete(data, context.allocator) }
       - name: "decode_cached"
         sig: "decode_cached :: proc(data: []u8, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, Error)"
         brief: "Decodes cached image bytes."
+        example: |
+          img, err := thumbnail.decode_cached(data)
+          if err == .None { defer gfx_image.image_free(&img, context.allocator) }
     example: |
+      import gfx_image "onaz:gfx/image"
       import "onaz:download/thumbnail"
-      
+
       url, err := thumbnail.derive_thumbnail_url(page_url)
-      if err == nil {
-          defer delete(url)
-          serr := thumbnail.fetch_and_store(cache_dir, download_id, url)
-          _ = serr
+      if err == .None && len(url) > 0 {
+          defer delete(url, context.allocator)
+          err2 := thumbnail.fetch_and_store(cache_dir, download_id, url)
+          _ = err2
       }
+      img, found, lerr := thumbnail.load_thumbnail(cache_dir, download_id)
+      if found { defer gfx_image.image_free(&img, context.allocator) }
+      _ = lerr
   - import: "onaz:download/batch"
     name: "batch"
     path: "lib/download/batch"
     brief: "Pure-Odin batch download URL expansion with numeric or letter wildcards and previews."
+    details: >-
+      Pure-Odin batch download URL expansion modeled on IDM's Batch Download
+      dialog: normalizes addresses, derives file-name patterns, validates
+      numeric or letter wildcard ranges without allocation, and expands or
+      previews wildcard runs with allocation limits (MAX_ADDRESS 0x27fe,
+      MAX_SPAN 1001).
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-bt-dl"
     highlights:
       - "Normalizes addresses, extracts file name patterns, and validates wildcard ranges like IDM's Batch Download dialog."
       - "Expands numbered 001-style or letter a-z ranges into owned item addresses with count limits."
@@ -672,41 +1023,152 @@ packages:
       - name: "normalize"
         sig: "normalize :: proc(address: string, allocator := context.allocator) -> (string, Batch_Error)"
         brief: "Trims an address and prepends http:// when needed."
+        example: |
+          addr, err := batch.normalize("www.site.com/a*.jpg")
+          if err == .None { defer delete(addr, context.allocator) }
       - name: "name_pattern"
         sig: "name_pattern :: proc(name: string, allocator := context.allocator) -> (string, Batch_Error)"
         brief: "Derives the file-name pattern from a batch address."
+        example: |
+          pat, err := batch.name_pattern("archive.tar.gz")
+          if err == .None { defer delete(pat, context.allocator) }
       - name: "batch_url"
         sig: "batch_url :: proc(b: Batch, allocator := context.allocator) -> (string, Batch_Error)"
         brief: "Returns the normalized address used for downloading."
+        example: |
+          url, err := batch.batch_url(b)
+          if err == .None { defer delete(url, context.allocator) }
       - name: "check"
         sig: "check :: proc(b: Batch) -> Batch_Error"
         brief: "Validates address, wildcard, and range count without allocation."
+        example: |
+          if err := batch.check(b); err != .None { return }
       - name: "items"
         sig: "items :: proc(b: Batch, allocator := context.allocator) -> ([]Item, Batch_Error)"
         brief: "Expands every wildcard replacement into owned items."
+        details: >-
+          Each Item owns token and url strings; free with destroy_items.
+        example: |
+          list, err := batch.items(b, context.allocator)
+          if err == .None { defer batch.destroy_items(list, context.allocator) }
       - name: "destroy_items"
         sig: "destroy_items :: proc(list: []Item, allocator := context.allocator)"
         brief: "Frees items and their strings."
+        example: |
+          batch.destroy_items(list, context.allocator)
       - name: "preview"
         sig: "preview :: proc(b: Batch, allocator := context.allocator) -> (Preview, Batch_Error)"
         brief: "Builds first, second, and last preview addresses."
+        example: |
+          prev, err := batch.preview(b, context.allocator)
+          if err == .None { defer batch.destroy_preview(prev, context.allocator) }
       - name: "destroy_preview"
         sig: "destroy_preview :: proc(p: Preview, allocator := context.allocator)"
         brief: "Frees preview strings."
+        example: |
+          batch.destroy_preview(prev)
     example: |
       import "onaz:download/batch"
-      
+
       b := batch.Batch{address = "http://site/img*.jpg", range = batch.Numbers{from = 1, to = 10, width = 3}}
       list, err := batch.items(b, context.allocator)
-      if err == nil { defer batch.destroy_items(list, context.allocator) }
+      if err == .None { defer batch.destroy_items(list, context.allocator) }
+  - import: "onaz:cron"
+    name: "cron"
+    path: "lib/cron"
+    brief: "Zero-allocation cron expression parser and bitmask scheduler with 5/6-field syntax and macros."
+    details: >-
+      Pure-Odin, WASM-safe, zero-allocation cron parser and scheduler. A parsed
+      Schedule is a small value of integer bitmasks (u64/u32/u16/u8) plus DOM/
+      DOW star flags; parsing, matching and searching never allocate and never
+      call an OS time API. Supports 5-field expressions, 6-field expressions
+      with seconds, ranges, lists, steps, names JAN-DEC/SUN-SAT, macros and
+      Vixie DOM/DOW matching. Searches run in UTC over years 1..9999 and stop
+      after one 400-year Gregorian cycle with .No_Match.
+    platforms: [linux, windows, darwin]
+    wasm_safe: true
+    status: "stable"
+    depends: []
+    guide: "util-cron-task"
+    highlights:
+      - "32-byte bitmask Schedule with zero-allocation parsing and matching."
+      - "5-field and 6-field syntax, names, steps, ranges, lists and @macros."
+      - "UTC next_after, prev_before, next_n searches with Gregorian cycle bound and Vixie DOM/DOW semantics."
+    api:
+      - name: "parse"
+        sig: "parse :: proc(expr: string) -> (Schedule, Error)"
+        brief: "Parses a 5-field cron expression or @macro."
+        details: >-
+          Field order is minute hour day-of-month month day-of-week. Errors come
+          from Error (Empty, Invalid_Field_Count, Invalid_Number, Out_Of_Range,
+          Invalid_Range, Invalid_Step, Invalid_Macro, No_Match); malformed
+          input never panics. The zero Schedule is valid and matches nothing.
+        example: |
+          s, err := cron.parse("*/15 9-17 * * MON-FRI")
+          _ = s; _ = err
+      - name: "parse_with_seconds"
+        sig: "parse_with_seconds :: proc(expr: string) -> (Schedule, Error)"
+        brief: "Parses a 6-field sec min hour dom month dow expression or @macro."
+        example: |
+          s, err := cron.parse_with_seconds("*/5 * * * * *")
+          _ = s; _ = err
+      - name: "matches"
+        sig: "matches :: proc(s: Schedule, unix_sec: i64) -> bool"
+        brief: "Reports whether unix_sec matches the schedule."
+        details: >-
+          Vixie cron DOM/DOW semantics: when both fields are restricted, a day
+          matches if either matches; when either is * (or begins with *), both
+          conditions are ANDed.
+        example: |
+          if cron.matches(s, unix_sec) { /* due */ }
+      - name: "next_after"
+        sig: "next_after :: proc(s: Schedule, unix_sec: i64) -> (i64, Error)"
+        brief: "Returns the first scheduled instant strictly after unix_sec."
+        example: |
+          next, err := cron.next_after(s, unix_sec)
+          _ = next; _ = err
+      - name: "prev_before"
+        sig: "prev_before :: proc(s: Schedule, unix_sec: i64) -> (i64, Error)"
+        brief: "Returns the last scheduled instant strictly before unix_sec."
+        example: |
+          prev, err := cron.prev_before(s, unix_sec)
+          _ = prev; _ = err
+      - name: "next_n"
+        sig: "next_n :: proc(s: Schedule, unix_sec: i64, out: []i64) -> (count: int, err: Error)"
+        brief: "Writes up to len(out) consecutive runs strictly after unix_sec."
+        example: |
+          buf: [8]i64
+          n, err := cron.next_n(s, unix_sec, buf[:])
+          _ = n; _ = err
+    example: |
+      import "onaz:cron"
+
+      s, err := cron.parse("*/15 9-17 * * MON-FRI")
+      if err != .None { return }
+      if cron.matches(s, unix_sec) {
+          // due
+      }
+      next, nerr := cron.next_after(s, unix_sec)
+      _ = next; _ = nerr
   - import: "onaz:task"
     name: "task"
     path: "lib/task"
     brief: "Bounded inline or threaded task pool with ordered results, coalesced progress, cancellation, and wake callbacks."
+    details: >-
+      Bounded, UI-independent task pool with two executors behind one contract:
+      workers = 0 runs inline via pump, workers > 0 runs on N core:thread
+      workers and -1 selects cores-1 (min 1). Caller-storage or allocated
+      layout with per-job result/progress rings, priorities with aging,
+      fail-fast or condition-variable Block backpressure, cooperative
+      cancellation, signal-only wake callbacks and parallel_for. Nothing
+      allocates after init; results are copied into a fixed arena and ordering
+      is guaranteed per job. Threaded configs return .Unsupported on inline-only
+      targets.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-cron-task"
     highlights:
       - "Caller-storage pool with inline pump or N worker threads, per-job result and progress rings, and no post-init allocation."
       - "Priorities, backpressure policies, cooperative cancellation, and one coalesced wake per batch."
@@ -715,112 +1177,178 @@ packages:
       - name: "pool_make"
         sig: "pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Pool, err: Error)"
         brief: "Allocates and initializes a task pool."
+        details: >-
+          Config sizes submit_capacity and result_capacity, sets max_result_bytes,
+          workers and optional wake/wake_ctx and init_context. With workers > 0
+          the allocator must be thread-safe (core:thread handles are created).
+        example: |
+          pool, err := task.pool_make(task.Config{
+            workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,
+          })
+          if err == .None { defer task.destroy(pool) }
       - name: "pool_storage_size"
         sig: "pool_storage_size :: proc(config: Config) -> (bytes: int, err: Error)"
         brief: "Computes caller storage size for pool_init_into."
+        details: >-
+          Includes aligned layout, job-slot table and worker thread-handle
+          table; checked arithmetic.
+        example: |
+          size, err := task.pool_storage_size(config)
+          _ = size; _ = err
       - name: "pool_init_into"
         sig: "pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error"
         brief: "Initializes a pool over caller-owned storage."
+        details: >-
+          storage must be aligned to the layout's widest section; misalignment
+          is rejected with .Bad_Size before any cast.
+        example: |
+          err := task.pool_init_into(&pool, storage, config)
       - name: "submit"
         sig: "submit :: proc(pool: ^Pool, job: Job_Proc, user_data: rawptr) -> (id: Job_Id, err: Error)"
         brief: "Submits a normal-priority job without blocking."
+        details: >-
+          Equivalent to submit_with with zero Submit_Options (Normal priority,
+          Fail_Fast). Returns .Queue_Full or .Shutting_Down instead of growing.
+        example: |
+          id, err := task.submit(pool, my_job, &job_data)
       - name: "submit_with"
         sig: "submit_with :: proc(pool: ^Pool, job: Job_Proc, user_data: rawptr, options: Submit_Options = Submit_Options{}) -> (id: Job_Id, err: Error)"
         brief: "Submits a job with priority or backpressure options."
+        details: >-
+          Submit_Options{priority: Priority Low/Normal/High, policy:
+          Submit_Policy Fail_Fast/Block, timeout: time.Duration}. Aging gives a
+          waiting job one level per PRIORITY_AGING_DEQUEUES (4) dequeues. Block
+          waits on a cond var until space, shutdown or deadline; timeout 0 waits
+          until space or shutdown.
+        example: |
+          id, err := task.submit_with(pool, my_job, &job_data, task.Submit_Options{
+            priority = .High,
+          })
       - name: "cancel"
         sig: "cancel :: proc(pool: ^Pool, id: Job_Id) -> bool"
         brief: "Cancels a queued job or signals a running job."
+        details: >-
+          Queued jobs reserve a .Cancelled terminal; running jobs observe
+          cancelled(ctx) cooperatively.
+        example: |
+          cancelled := task.cancel(pool, id)
+      - name: "cancelled"
+        sig: "cancelled :: proc(ctx: ^Job_Ctx) -> bool"
+        brief: "Reports whether the running job was asked to cancel."
+        example: |
+          if task.cancelled(ctx) { return }
       - name: "pump"
         sig: "pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int"
         brief: "Runs queued jobs on the calling thread for inline pools."
+        details: >-
+          Snapshot-bounded: jobs submitted during a pump wait for the next call.
+          On a threaded pool it is a no-op returning 0.
+        example: |
+          ran := task.pump(pool, 4)
       - name: "publish_result"
         sig: "publish_result :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool"
         brief: "Publishes an owned result from inside a job."
+        details: >-
+          Copies size bytes into a free result ring record. Returns false when
+          cancelled/finished, oversize, nil with size, or the ring is full;
+          accepted records are never evicted.
+        example: |
+          msg := "done"
+          ok := task.publish_result(ctx, raw_data(msg), len(msg))
       - name: "publish_progress"
         sig: "publish_progress :: proc(ctx: ^Job_Ctx, permille: u32) -> bool"
         brief: "Publishes coalesced job progress in permille."
+        example: |
+          _ = task.publish_progress(ctx, 500)
+      - name: "fail_job"
+        sig: "fail_job :: proc(ctx: ^Job_Ctx) -> bool"
+        brief: "Marks the current job as an expected failure (.Failed terminal)."
+        details: >-
+          Later publishes are rejected and other jobs/workers are unaffected.
+        example: |
+          if !task.publish_result(ctx, data_ptr, len(data)) { task.fail_job(ctx) }
+      - name: "job_failed"
+        sig: "job_failed :: proc(ctx: ^Job_Ctx) -> bool"
+        brief: "Reports whether fail_job marked the current job failed."
+        example: |
+          if task.job_failed(ctx) { return }
       - name: "next_result"
         sig: "next_result :: proc(pool: ^Pool) -> (Result, bool)"
-        brief: "Drains the next result or progress record."
+        brief: "Drains the next result or progress record in per-job order."
+        details: >-
+          Result kinds are Result, Progress, Finished, Cancelled and Failed;
+          released with release_result. Terminal records free the job slot once
+          released.
+        example: |
+          rec, ok := task.next_result(pool)
+          if ok { task.release_result(pool, rec) }
       - name: "release_result"
         sig: "release_result :: proc(pool: ^Pool, rec: Result)"
         brief: "Releases a result record back to the pool."
+        example: |
+          task.release_result(pool, rec)
       - name: "shutdown"
         sig: "shutdown :: proc(pool: ^Pool)"
         brief: "Stops accepting new submissions while draining existing work."
+        example: |
+          task.shutdown(pool)
       - name: "destroy"
         sig: "destroy :: proc(pool: ^Pool)"
         brief: "Joins workers and frees pool resources."
+        details: >-
+          Owner-thread only; never call from a job, wake callback, or with a
+          borrowed Result outstanding.
+        example: |
+          task.destroy(pool)
       - name: "parallel_for"
         sig: "parallel_for :: proc(pool: ^Pool, count: int, work: Parallel_For_Proc, data: rawptr) -> Error"
         brief: "Runs indexed work chunks in parallel through the pool."
+        details: >-
+          Calls work(start, end, data) over balanced chunks covering [0, count)
+          exactly once (chunk count up to PARALLEL_FOR_MAX_CHUNKS 64), waits on
+          a mutex+cond latch, and allocates nothing. Chunk Finished terminals
+          remain queued for the consumer to drain. Calling from inside a job
+          returns .Invalid_Config.
+        example: |
+          Work :: struct { values: []int }
+          work := proc(start, end: int, data: rawptr) {
+            w := cast(^Work)data
+            for i in start..<end { w.values[i] = i }
+          }
+          err := task.parallel_for(pool, len(values), work, &state)
     example: |
       import task "onaz:task"
-      
+
       config := task.Config{
           workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,
           wake = my_wake_proc, wake_ctx = &state,
       }
       pool, err := task.pool_make(config)
-      if err == nil {
+      if err == .None {
           defer task.destroy(pool)
           id, serr := task.submit(pool, my_job, &ctx)
           _ = task.pump(pool)
           _ = id; _ = serr
       }
-  - import: "onaz:text/unicode_norm"
-    name: "unicode_norm"
-    path: "lib/text/unicode_norm"
-    brief: "Pure-Odin Unicode 17.0.0 normalization with NFD, NFC, NFKD, and NFKC forms."
-    platforms: [linux, windows, darwin]
-    wasm_safe: true
-    status: "stable"
-    depends: []
-    highlights:
-      - "Embedded two-level decomposition, combining-class, and composition tables generated from Unicode 17.0.0."
-      - "All four UAX #15 normalization forms with Hangul algorithmic handling and quick-check fast paths."
-      - "Streaming Normalizer over a caller strings.Builder plus low-level rune decomposition and composition helpers."
-    api:
-      - name: "nfd"
-        sig: "nfd :: proc(s: string, allocator := context.allocator) -> (string, Error)"
-        brief: "Normalizes text to NFD."
-      - name: "nfc"
-        sig: "nfc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
-        brief: "Normalizes text to NFC."
-      - name: "nfkd"
-        sig: "nfkd :: proc(s: string, allocator := context.allocator) -> (string, Error)"
-        brief: "Normalizes text to NFKD compatibility decomposition."
-      - name: "nfkc"
-        sig: "nfkc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
-        brief: "Normalizes text to NFKC compatibility composition."
-      - name: "is_nfkd"
-        sig: "is_nfkd :: proc(s: string) -> bool"
-        brief: "Quick-checks whether text is already NFKD."
-      - name: "normalizer_init"
-        sig: "normalizer_init :: proc(n: ^Normalizer, out: ^strings.Builder, form: Form, allocator := context.allocator) -> Error"
-        brief: "Initializes a streaming normalizer writing to a builder."
-      - name: "normalizer_write_string"
-        sig: "normalizer_write_string :: proc(n: ^Normalizer, s: string) -> Error"
-        brief: "Feeds a string chunk into the streaming normalizer."
-      - name: "normalizer_finish"
-        sig: "normalizer_finish :: proc(n: ^Normalizer) -> Error"
-        brief: "Flushes remaining pending runes and finishes normalization."
-    example: |
-      import "onaz:text/unicode_norm"
-      
-      normalized, err := unicode_norm.nfc(input, context.allocator)
-      if err == nil {
-          defer delete(normalized)
-      }
-      _ = normalized
   - import: "onaz:i18n"
     name: "onaz_i18n"
     path: "lib/i18n"
     brief: "Build-time i18n runtime for packed string catalogs with fallback chains, CLDR plurals, and placeholders."
+    details: >-
+      Reusable build-time i18n runtime. The caller supplies packed catalog
+      tables (one flat blob plus offset/length tables, usually generated at
+      build time) and the package resolves texts, language metadata, locale
+      tags, CLDR integer plurals and {name} placeholders against them with no
+      built-in languages and zero allocation on lookups. Out-of-range indices,
+      short tables and overflowing spans fail safe to "" or the fallback index.
+      Fallback chains resolve once to a fixed Lang_Chain; plural tables are
+      optional; placeholder expansion writes into a caller buffer and reports
+      overflow with ok=false.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-misc"
     highlights:
       - "Allocation-free lookups over caller-generated blob and offset/length tables with bounds-safe fallbacks."
       - "Locale tag matching, fallback chains, and OS language detection."
@@ -829,30 +1357,100 @@ packages:
       - name: "get"
         sig: "get :: proc(catalog: Catalog, lang: int, key: int) -> string"
         brief: "Resolves a text following the language fallback chain."
+        details: >-
+          Resolves the chain from lang's catalog code on every call; callers
+          doing many lookups resolve once with resolve_chain/chain_for_lang and
+          use get_in_chain. Returned strings borrow the blob.
+        example: |
+          text := i18n.get(catalog, lang, key)
+      - name: "get_in_chain"
+        sig: "get_in_chain :: proc(catalog: Catalog, chain: Lang_Chain, key: int) -> string"
+        brief: "Returns the first non-empty text of key along a resolved chain."
+        example: |
+          chain, _ := i18n.resolve_chain(catalog, "pt-BR")
+          text := i18n.get_in_chain(catalog, chain, key)
       - name: "get_plural"
         sig: "get_plural :: proc(catalog: Catalog, lang: int, key: int, n: i64) -> string"
         brief: "Selects the plural form for an integer count."
+        details: >-
+          Walks the fallback chain judging each entry by its own language's
+          CLDR rules: exact category form wins, then that entry's other form,
+          then plain chain text. Nil plural tables behave like get.
+        example: |
+          text := i18n.get_plural(catalog, lang, key, count)
       - name: "resolve_chain"
         sig: "resolve_chain :: proc(catalog: Catalog, tag: string) -> (Lang_Chain, bool)"
         brief: "Resolves a reusable fallback chain for a locale tag."
+        details: >-
+          Tries exact code then stripped prefixes (pt-BR -> pt) then catalog
+          default, deduplicated up to MAX_FALLBACK_CHAIN 16. The bool reports
+          whether the tag itself matched a shipped language.
+        example: |
+          chain, matched := i18n.resolve_chain(catalog, "pt-BR")
+      - name: "chain_for_lang"
+        sig: "chain_for_lang :: proc(catalog: Catalog, lang: int) -> Lang_Chain"
+        brief: "Resolves a fallback chain from an already selected language index."
+        example: |
+          chain := i18n.chain_for_lang(catalog, lang)
       - name: "lang_from_code"
         sig: "lang_from_code :: proc(catalog: Catalog, tag: string) -> (int, bool)"
         brief: "Finds a language index by exact or primary subtag match."
+        details: >-
+          Case-insensitive with '-' == '_'; abbreviations and suffixes are
+          handled safely.
+        example: |
+          lang, ok := i18n.lang_from_code(catalog, "pt-BR")
       - name: "lang_info"
         sig: "lang_info :: proc(catalog: Catalog, lang: int) -> Lang_Info"
         brief: "Returns code, native name, and RTL metadata for a language."
+        example: |
+          info := i18n.lang_info(catalog, lang)
+          _ = info.code; _ = info.rtl
+      - name: "detect_os_lang"
+        sig: "detect_os_lang :: proc(catalog: Catalog) -> int"
+        brief: "Detects a catalog language from LC_ALL, LC_MESSAGES or LANG."
+        details: >-
+          Falls back to the catalog default when no environment tag matches.
+        example: |
+          lang := i18n.detect_os_lang(catalog)
       - name: "plural_category_for_code"
         sig: "plural_category_for_code :: proc(code: string, n: i64) -> Plural_Category"
         brief: "Computes the CLDR plural category for an integer count and code."
+        details: >-
+          Implements CLDR cardinal integer rules for shipped language groups
+          plus bn; unknown codes follow the CLDR root rule (other).
+        example: |
+          cat := i18n.plural_category_for_code("ar", 2)
+      - name: "plural_category"
+        sig: "plural_category :: proc(catalog: Catalog, lang: int, n: i64) -> Plural_Category"
+        brief: "Computes the plural category using a catalog language's code."
+        example: |
+          cat := i18n.plural_category(catalog, lang, count)
       - name: "format_into"
         sig: "format_into :: proc(dst: []u8, template: string, params: []Placeholder) -> (string, bool)"
         brief: "Expands {name} placeholders into a caller buffer."
+        details: >-
+          Zero allocation; result borrows dst. {{ and }} escape braces; unknown
+          or malformed placeholders stay literal. On overflow returns the buffer
+          prefix with ok=false.
+        example: |
+          buf: [128]u8
+          line, ok := i18n.format_into(buf[:], "{size}/s", []i18n.Placeholder{{"size", "1.2 MB"}})
+          _ = line; _ = ok
       - name: "format_catalog_into"
         sig: "format_catalog_into :: proc(dst: []u8, catalog: Catalog, lang: int, key: int, params: []Placeholder) -> (string, bool)"
         brief: "Resolves a catalog text and formats placeholders in one call."
+        example: |
+          buf: [128]u8
+          line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, params)
+      - name: "format_in_chain_into"
+        sig: "format_in_chain_into :: proc(dst: []u8, catalog: Catalog, chain: Lang_Chain, key: int, params: []Placeholder) -> (string, bool)"
+        brief: "Formats the chain text of key into dst for a resolved chain."
+        example: |
+          line, ok := i18n.format_in_chain_into(buf[:], catalog, chain, key, params)
     example: |
       import i18n "onaz:i18n"
-      
+
       text := i18n.get(catalog, lang, key)
       buf: [128]u8
       line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{{"size", "1.2 MB"}})
@@ -861,58 +1459,180 @@ packages:
     name: "js"
     path: "lib/js"
     brief: "Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks."
+    details: >-
+      Sandboxed QuickJS-ng 0.17.0 wrapper: one runtime and global context per
+      Engine, ECMAScript globals only (no std/os modules, files, network or
+      timers), with heap/stack/wall-clock limits, cancellation, typed Value
+      handles, bytecode compilation, GC/memory stats and host callbacks whose
+      registrant context is restored. Returned strings/bytes are caller-owned;
+      last-error message/stack stay with the engine until the next run or
+      destroy. The native archive is generated per OS (build_lib.sh / .ps1);
+      unsupported targets provide clean stubs and engine_create returns
+      .Unsupported.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-misc"
     highlights:
       - "One runtime and global context per Engine with no std/os modules, files, network, or timers."
       - "Heap, stack, wall-clock timeout, and cancellation limits with typed Value handles and property access."
       - "Host callbacks with structured return helpers; native archives built per OS, with clean Unsupported stubs elsewhere."
     api:
+      - name: "config_default"
+        sig: "config_default :: proc() -> Config"
+        brief: "Returns default limits: 128 MiB heap, 512 KiB stack, 2 s timeout."
+        example: |
+          cfg := js.config_default()
       - name: "engine_create"
         sig: "engine_create :: proc(config: Config = {}, allocator := context.allocator) -> (^Engine, Js_Error)"
         brief: "Creates a sandboxed QuickJS engine with the supplied limits."
+        details: >-
+          Zero Config fields take defaults. Returns .Unsupported where no
+          libonaz_qjs archive is built and .Init when QuickJS cannot create its
+          runtime/context. A negative timeout_ms disables the wall-clock limit.
+        example: |
+          eng, err := js.engine_create(js.config_default())
+          if err == .None { defer js.engine_destroy(eng) }
       - name: "engine_destroy"
         sig: "engine_destroy :: proc(eng: ^Engine)"
         brief: "Destroys an engine and frees its runtime and tables."
+        details: >-
+          Frees host callback registrations and the Value table; QuickJS asserts
+          if any refcount leaked.
+        example: |
+          js.engine_destroy(eng)
       - name: "engine_eval_string"
         sig: "engine_eval_string :: proc(eng: ^Engine, source: string, allocator := context.allocator) -> (string, Js_Error)"
         brief: "Evaluates JavaScript source and returns an owned result string."
+        details: >-
+          On .Exception the message and stack are in
+          engine_last_error_message/engine_last_error_stack. Free returned
+          strings with allocator.
+        example: |
+          out, err := js.engine_eval_string(eng, "1 + 2", context.allocator)
+          if err == .None { defer delete(out, context.allocator) }
+      - name: "engine_eval"
+        sig: "engine_eval :: proc(eng: ^Engine, source: []u8, allocator := context.allocator) -> (string, Js_Error)"
+        brief: "Byte-slice evaluation variant of engine_eval_string."
+        example: |
+          out, err := js.engine_eval(eng, source_bytes)
+          _ = out; _ = err
       - name: "engine_call"
         sig: "engine_call :: proc(eng: ^Engine, name: string, args: []string, allocator := context.allocator) -> (string, Js_Error)"
         brief: "Calls a global JavaScript function with string arguments."
+        example: |
+          out, err := js.engine_call(eng, "add", []string{"1", "2"})
       - name: "engine_set_global_string"
         sig: "engine_set_global_string :: proc(eng: ^Engine, name: string, value: string) -> Js_Error"
         brief: "Sets a global string property."
+        example: |
+          _ = js.engine_set_global_string(eng, "player", player_js)
       - name: "engine_set_global_function"
         sig: "engine_set_global_function :: proc(eng: ^Engine, name: string, fn: Host_Proc, user: rawptr = nil, length: int = 0) -> Js_Error"
         brief: "Registers an Odin host function callable from JavaScript."
+        details: >-
+          Host_Proc is proc \"odin\" (eng: ^Engine, args: []Value, user: rawptr)
+          -> Host_Result. Build results with return_undefined/null/bool/number/
+          string/value/throw/throw_type. The registrant context is restored for
+          each call. return_string borrows bytes until dispatch copies them.
+        example: |
+          host :: proc(eng: ^js.Engine, args: []js.Value, user: rawptr) -> js.Host_Result {
+            return js.return_number(42)
+          }
+          _ = js.engine_set_global_function(eng, "answer", host)
       - name: "engine_set_timeout_ms"
         sig: "engine_set_timeout_ms :: proc(eng: ^Engine, timeout_ms: i64)"
         brief: "Sets the wall-clock evaluation timeout."
+        example: |
+          js.engine_set_timeout_ms(eng, 1000)
       - name: "engine_set_memory_limit"
         sig: "engine_set_memory_limit :: proc(eng: ^Engine, bytes: uint)"
         brief: "Sets the heap memory limit."
+        example: |
+          js.engine_set_memory_limit(eng, 32 << 20)
+      - name: "engine_cancel_handle"
+        sig: "engine_cancel_handle :: proc(eng: ^Engine) -> Cancel_Handle"
+        brief: "Returns a copyable handle that cancels the run in progress."
+        details: >-
+          A cancel stops the next run at its first poll; each cancel stops
+          exactly one run.
+        example: |
+          h := js.engine_cancel_handle(eng)
+          // from another thread: js.engine_cancel(h)
+      - name: "engine_cancel"
+        sig: "engine_cancel :: proc(handle: Cancel_Handle)"
+        brief: "Requests cancellation through a Cancel_Handle."
+        example: |
+          js.engine_cancel(h)
+      - name: "engine_compile"
+        sig: "engine_compile :: proc(eng: ^Engine, source: string, strip: bool, allocator := context.allocator) -> ([]u8, Js_Error)"
+        brief: "Compiles source to bytecode owned by allocator."
+        example: |
+          bc, err := js.engine_compile(eng, source, true)
+          if err == .None { defer delete(bc, context.allocator) }
+      - name: "engine_eval_bytecode"
+        sig: "engine_eval_bytecode :: proc(eng: ^Engine, bytecode: []u8, allocator := context.allocator) -> (string, Js_Error)"
+        brief: "Evaluates previously compiled bytecode."
+        example: |
+          out, err := js.engine_eval_bytecode(eng, bc)
+          _ = out; _ = err
       - name: "engine_last_error_message"
         sig: "engine_last_error_message :: proc(eng: ^Engine) -> string"
         brief: "Returns the last exception message owned by the engine."
+        details: >-
+          Valid until the next run or engine_destroy; do not free.
+        example: |
+          msg := js.engine_last_error_message(eng)
+      - name: "engine_eval_value"
+        sig: "engine_eval_value :: proc(eng: ^Engine, source: string) -> (Value, Js_Error)"
+        brief: "Evaluates source and returns its completion value as a typed Value."
+        example: |
+          v, err := js.engine_eval_value(eng, "({name: 'demo'})")
+          if err == .None { defer js.value_free(v) }
+      - name: "value_get_prop"
+        sig: "value_get_prop :: proc(v: Value, prop: string) -> (Value, Js_Error)"
+        brief: "Reads a property into a new owned Value handle."
+        example: |
+          name_v, err := js.value_get_prop(v, "name")
+          if err == .None { defer js.value_free(name_v) }
+      - name: "value_as_string"
+        sig: "value_as_string :: proc(v: Value, allocator := context.allocator) -> (string, Js_Error)"
+        brief: "Strictly reads a string Value without coercion."
+        example: |
+          s, err := js.value_as_string(name_v, context.allocator)
+          if err == .None { defer delete(s, context.allocator) }
+      - name: "value_free"
+        sig: "value_free :: proc(v: Value)"
+        brief: "Releases one Value handle reference."
+        example: |
+          js.value_free(v)
     example: |
       import "onaz:js"
-      
+
       eng, err := js.engine_create(js.config_default())
-      if err != nil { return }
+      if err != .None { return }
       defer js.engine_destroy(eng)
       out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
-      if eerr == nil { defer delete(out) }
+      if eerr == .None { defer delete(out, context.allocator) }
   - import: "onaz:log"
     name: "applog"
     path: "lib/log"
     brief: "Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction."
+    details: >-
+      Central rotating application log file at <data dir>/logs/<file_name>,
+      appended one whole line per write (open/append/close), rotating past 2 MiB
+      with configurable backups, plus start/exit lines and URL redaction. The
+      package is app-neutral with defaults app.log/label app and explicit
+      Options for file_name, process_label, env_var debug switch, level, Text
+      or Json_Lines format, multiple independent outputs and size/backups.
+      Fielded calls attach zero-allocation key=value or JSON fields. Import as
+      applog to avoid colliding with core:log.
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
     depends: []
+    guide: "util-misc"
     highlights:
       - "One append-only log file per process in <data dir>/logs with size rotation, backups, start/exit lines, and no per-line allocation."
       - "Text or JSON lines, custom file/stderr outputs with independent formats, and fields attached to direct log calls."
@@ -921,37 +1641,126 @@ packages:
       - name: "install"
         sig: "install :: proc(data_dir: string, process_label: string, mirror_stderr: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)"
         brief: "Installs the legacy app logger and optional stderr mirror."
+        details: >-
+          Uses default file app.log, label app when empty, level Info and no
+          environment read. Assign the returned logger to context.logger at the
+          top level of a proc body so the mutation reaches later calls.
+        example: |
+          logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
+          if ok {
+            context.logger = logger
+            defer applog.destroy(state)
+          }
       - name: "install_with_options"
         sig: "install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)"
         brief: "Installs a logger with custom file name, label, level, format, and outputs."
+        details: >-
+          Options{file_name, process_label, env_var, lowest_level,
+          has_lowest_level, format, outputs, max_backups, max_bytes}. Level
+          precedence: explicit lowest_level, else env_var == "debug" gives
+          Debug, else Info. Invalid names/labels/env vars/backups/bytes fail
+          before allocating. outputs clone at install and each carries its own
+          format; max_backups is 1..99 and max_bytes overrides 2 MiB.
+        example: |
+          logger, state, ok := applog.install_with_options(data_dir, false, applog.Options{
+            file_name = "myapp.log", process_label = "worker", env_var = "MYAPP_LOG",
+            format = .Text,
+            outputs = []applog.Output{applog.output_file(.Text), applog.output_stderr(.Json_Lines)},
+          }, context.allocator)
+          _ = logger; _ = state; _ = ok
       - name: "write_start"
         sig: "write_start :: proc(state: ^Data)"
         brief: "Writes a process start line."
+        example: |
+          applog.write_start(state)
       - name: "write_exit"
         sig: "write_exit :: proc(state: ^Data, code: int)"
         brief: "Writes a process exit line with the exit code."
+        example: |
+          applog.write_exit(state, 0)
       - name: "destroy"
         sig: "destroy :: proc(state: ^Data)"
         brief: "Closes outputs and frees logger state."
+        example: |
+          applog.destroy(state)
+      - name: "write_fields"
+        sig: "write_fields :: proc(state: ^Data, level: log.Level, text: string, fields: []Field, location := #caller_location)"
+        brief: "Logs a line with structured fields at the given level."
+        details: >-
+          Honours the installed lowest level; component derives from location.
+          Rendering is zero-allocation into a fixed line buffer. Text appends
+          key=value pairs with quoting; JSON adds members.
+        example: |
+          applog.write_fields(state, .Info, "done", {applog.field_u64("id", 7)})
       - name: "info_fields"
         sig: "info_fields :: proc(state: ^Data, text: string, fields: []Field, location := #caller_location)"
         brief: "Logs an INFO line with structured fields."
+        example: |
+          applog.info_fields(state, "download done", {
+            applog.field_str("file", "a b.bin"), applog.field_u64("id", 7),
+          })
+      - name: "warn_fields"
+        sig: "warn_fields :: proc(state: ^Data, text: string, fields: []Field, location := #caller_location)"
+        brief: "Logs a WARNING line with structured fields."
+        example: |
+          applog.warn_fields(state, "retrying", {applog.field_str("error", err_text)})
       - name: "field_str"
         sig: "field_str :: proc(key: string, value: string) -> Field"
         brief: "Builds a string structured field."
+        example: |
+          f := applog.field_str("file", "a b.bin")
+      - name: "field_i64"
+        sig: "field_i64 :: proc(key: string, value: i64) -> Field"
+        brief: "Builds a signed integer field."
+        example: |
+          f := applog.field_i64("delta", -3)
+      - name: "field_u64"
+        sig: "field_u64 :: proc(key: string, value: u64) -> Field"
+        brief: "Builds an unsigned integer field."
+        example: |
+          f := applog.field_u64("size", 42)
+      - name: "field_f64"
+        sig: "field_f64 :: proc(key: string, value: f64) -> Field"
+        brief: "Builds a float field; non-finite values become null in JSON."
+        example: |
+          f := applog.field_f64("ratio", 1.5)
+      - name: "field_bool"
+        sig: "field_bool :: proc(key: string, value: bool) -> Field"
+        brief: "Builds a boolean field."
+        example: |
+          f := applog.field_bool("ok", true)
       - name: "output_file"
         sig: "output_file :: proc(format: Line_Format) -> Output"
         brief: "Returns a file output descriptor with the given line format."
+        example: |
+          out := applog.output_file(.Text)
       - name: "output_stderr"
         sig: "output_stderr :: proc(format: Line_Format) -> Output"
         brief: "Returns a stderr output descriptor with the given line format."
+        example: |
+          out := applog.output_stderr(.Json_Lines)
       - name: "redact_url"
         sig: "redact_url :: proc(url: string, buf: []byte) -> string"
-        brief: "Returns scheme, host, and path only, dropping query and fragment."
+        brief: "Returns scheme, host, and path only, dropping userinfo, query and fragment."
+        details: >-
+          Output borrows buf and is truncated to len(buf). Never log cookies,
+          auth headers or POST bodies.
+        example: |
+          buf: [256]byte
+          safe := applog.redact_url("https://u:p@example.com/a?token=x", buf[:])
+      - name: "valid_file_name"
+        sig: "valid_file_name :: proc(name: string) -> bool"
+        brief: "Checks a safe single filename component for the log file."
+        details: >-
+          Rejects empty, dot/dot-dot, traversal, NUL/controls, separators,
+          Windows-reserved characters/device stems and trailing dot/space; max
+          253 bytes valid UTF-8.
+        example: |
+          if !applog.valid_file_name("myapp.log") { return }
     example: |
       import applog "onaz:log"
       import "core:log"
-      
+
       logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
       if ok {
           context.logger = logger

@@ -1,0 +1,181 @@
+key: sdk-cloud-dev
+slug: sdk/cloud-dev
+title: "Cloud & Dev (S3, GitHub)"
+brief: "S3-compatible object storage with a zero-allocation AWS SigV4 signer and a lean GitHub REST/GraphQL/App/webhook SDK."
+see:
+  - sdk
+  - sdk-ai
+  - sdk-messaging
+  - contract
+blocks:
+  - h2: "onaz:sdk/s3"
+  - p: >-
+      Pure-Odin S3-compatible object storage SDK for AWS S3, Cloudflare R2,
+      Backblaze B2, MinIO and DigitalOcean Spaces, combining a zero-allocation
+      stack-buffer AWS SigV4 signer with a thin onaz:net/http client. Config
+      holds endpoint, region, bucket, credentials{access_key, secret_key,
+      session_token}, force_path_style and http_options. The default uses
+      virtual-host requests (bucket.host/key); set force_path_style = true for
+      MinIO or custom endpoints (host/bucket/key). Endpoints with a non-root
+      path are rejected. Custom headers in http_options are signed and sent.
+  - bullets:
+      - "Operations: get_object, put_object, head_object, delete_object, list_objects_v2(params), create_multipart_upload, upload_part, complete_multipart_upload, abort_multipart_upload, presign_get, presign_put and request_raw."
+      - "All allocating results are owned by the caller: get_object returns []u8 body, head_object returns Object_Meta, list_objects_v2 returns List_Result, and multipart calls return owned upload_id/etag strings. Release metadata with object_meta_destroy/list_result_destroy and raw responses with raw_response_destroy."
+      - "On non-2xx responses with an S3 XML error body operations return .S3_Error and can fill S3_Error_Info{code, message, request_id, status}. Without an XML body the result is .Bad_Status. Error also covers Invalid_Argument, Buffer_Too_Small, Http_Error, Invalid_Xml and Out_Of_Memory."
+      - "The signer exports derive_signing_key(secret_key, yyyymmdd, region, service), sign_request_into(dst, Sign_Request, signing_key), presign_url(dst, scheme, Presign_Request, signing_key), EMPTY_SHA256 and UNSIGNED_PAYLOAD. Both sign_request_into and presign_url allocate zero bytes and use strict AWS URI encoding, sorted query parameters and sorted lowercase headers."
+      - "list_objects_v2 params cover prefix, delimiter, continuation_token, start_after and max_keys; XML parsing is a streaming tag scanner without a DOM and rejects malformed or truncated documents with .Invalid_Xml."
+  - code:
+      lang: odin
+      title: "s3_crud_and_multipart.odin"
+      code: |
+        import "onaz:sdk/s3"
+
+        cfg := s3.Config{
+          endpoint = "https://s3.us-east-1.amazonaws.com", // or R2/MinIO endpoint
+          region = "us-east-1",
+          bucket = "my-bucket",
+          credentials = s3.Credentials{access_key = access_key, secret_key = secret_key},
+          // force_path_style = true, // MinIO or custom endpoint
+        }
+        err: s3.Error = s3.put_object(&cfg, "hello.txt", transmute([]u8)string("hello"))
+        if err != .None { return }
+
+        api_err: s3.S3_Error_Info
+        defer s3.s3_error_destroy(&api_err)
+        body, gerr := s3.get_object(&cfg, "hello.txt", &api_err)
+        if gerr == .None {
+          defer delete(body, context.allocator)
+        }
+
+        meta, herr := s3.head_object(&cfg, "hello.txt")
+        if herr == .None {
+          defer s3.object_meta_destroy(&meta)
+          // meta.content_length, meta.etag, meta.content_type, meta.last_modified
+        }
+
+        listing, lerr := s3.list_objects_v2(&cfg, s3.List_Params{prefix = "docs/", max_keys = 100})
+        if lerr == .None {
+          defer s3.list_result_destroy(&listing)
+          for obj in listing.objects { _ = obj.key; _ = obj.size }
+        }
+  - code:
+      lang: odin
+      title: "s3_sigv4_presign.odin"
+      code: |
+        signing_key := s3.derive_signing_key(secret_key, "20130524", "us-east-1", "s3")
+        auth_buf: [512]u8
+        n, aerr := s3.sign_request_into(auth_buf[:], s3.Sign_Request{
+          method = "GET",
+          host = "examplebucket.s3.amazonaws.com",
+          path = "/test.txt",
+          headers = []s3.Sign_Header{
+            {name = "Range", value = "bytes=0-9"},
+            {name = "x-amz-content-sha256", value = s3.EMPTY_SHA256},
+            {name = "x-amz-date", value = "20130524T000000Z"},
+          },
+          payload_hash = s3.EMPTY_SHA256,
+          access_key = access_key,
+          region = "us-east-1",
+          service = "s3",
+          amz_date = "20130524T000000Z",
+        }, signing_key)
+        if aerr == .None {
+          // Authorization value is string(auth_buf[:n])
+          _ = n
+        }
+
+        url, perr := s3.presign_get(&cfg, "hello.txt", 3600)
+        if perr == .None { defer delete(url, context.allocator) }
+  - h2: "onaz:sdk/github"
+  - p: >-
+      Lean pure-Odin GitHub REST v3 and GraphQL SDK built on onaz:net/http,
+      onaz:encoding/njson and onaz:crypto/jwt. It covers users, repositories,
+      issues, pull requests, releases and asset uploads, Actions workflow runs,
+      GraphQL, RFC 8288 Link pagination, rate-limit tracking, GitHub App RS256
+      JWTs and installation tokens, constant-time HMAC-SHA256 webhook
+      verification, and a raw request escape hatch.
+  - bullets:
+      - "Config{token, base_url, upload_url, user_agent, api_version, http_options}. Empty fields default to https://api.github.com, https://uploads.github.com, 2022-11-28 and onaz-github-sdk/1. An empty token omits Authorization for unauthenticated public calls."
+      - "Typed REST calls: get_authenticated_user, get_repo, list_repo_issues, create_issue, list_pull_requests, get_latest_release, list_releases, create_release, upload_release_asset and list_workflow_runs. Every call takes optional error_info: ^Api_Error_Info and allocator, and releases results through matching *_destroy helpers (issue_destroy, repo_destroy, releases_destroy, workflow_runs_destroy, ...)."
+      - "request_raw(method, path_or_url, body, content_type, allocator) returns owned body, status, cloned Page_Links, Rate_Limit, Api_Error_Info and Error; page_links_destroy and api_error_destroy free owned metadata. The parsed rate is also kept in client.last_rate_limit."
+      - "graphql_query(client, query, variables_json, allocator) posts to /graphql and returns owned data_json and errors_json slices plus Api_Error_Info; GraphQL-level errors arrive through errors_json, not err."
+      - "sign_app_jwt(app_id, rsa_key: jwt.Rsa_Private, now_unix, allocator) mints an RS256 JWT (iss=app_id, iat=now-60, exp=now+600); create_installation_token(client, app_jwt, installation_id, error_info, allocator) exchanges it for an Installation_Token."
+      - "verify_webhook_signature(secret: []u8, payload: []u8, sig_header: string) checks X-Hub-Signature-256 (sha256=<64 hex>) with HMAC-SHA256 and constant-time comparison, zero allocations, rejecting malformed lengths, prefixes and hex."
+      - "Error enum: None, Invalid_Argument, Http_Error, Api_Error, Invalid_Json, Invalid_Signature, Out_Of_Memory. Low-level decoders (decode_user, decode_repo, decode_issue, decode_api_error, decode_graphql_response, ...) are public for callers owning a response body."
+  - code:
+      lang: odin
+      title: "github_rest_graphql_webhook.odin"
+      code: |
+        import github "onaz:sdk/github"
+        import "onaz:crypto/jwt"
+
+        client: github.Client
+        if err := github.client_init(&client, github.Config{token = token}); err != .None {
+          return
+        }
+        defer github.client_destroy(&client)
+
+        api_err: github.Api_Error_Info
+        defer github.api_error_destroy(&api_err)
+        repo, err := github.get_repo(&client, "octo", "demo", &api_err)
+        if err != .None {
+          // err == .Api_Error: api_err.status, api_err.message, api_err.rate_limit
+          return
+        }
+        defer github.repo_destroy(&repo)
+
+        issues, ierr := github.list_repo_issues(&client, "octo", "demo", github.List_Issues_Params{
+          state = "open", per_page = 20,
+        })
+        if ierr == .None { defer github.issues_destroy(issues) }
+
+        created, cerr := github.create_issue(&client, "octo", "demo", github.Create_Issue_Params{
+          title = "Bug report", body = "Details", labels = []string{"bug"},
+        })
+        if cerr == .None { defer github.issue_destroy(&created) }
+
+        data_json, errors_json, gql_err, gerr := github.graphql_query(
+          &client,
+          `query($owner: String!) { repository(owner: $owner, name: "demo") { name } }`,
+          `{"owner":"octo"}`,
+        )
+        _ = gql_err
+        if gerr == .None {
+          if data_json != nil { defer delete(data_json, context.allocator) }
+          if errors_json != nil { defer delete(errors_json, context.allocator) }
+        }
+
+        // Webhook route:
+        ok := github.verify_webhook_signature(
+          transmute([]u8)webhook_secret,
+          payload,
+          signature_header,
+        )
+        _ = ok
+
+        // GitHub App:
+        tok, jerr := github.sign_app_jwt("12345", jwt.Rsa_Private{key = &private_key}, 0)
+        if jerr == .None {
+          defer delete(tok, context.allocator)
+          install, terr := github.create_installation_token(&client, tok, 42)
+          _ = terr
+          if terr == .None { defer github.installation_token_destroy(&install) }
+        }
+  - code:
+      lang: odin
+      title: "github_raw_and_pagination.odin"
+      code: |
+        body, status, links, rate, raw_err, rerr := github.request_raw(
+          &client, .GET, "/repos/octo/demo/issues?state=all",
+        )
+        defer github.page_links_destroy(&links, context.allocator)
+        defer github.api_error_destroy(&raw_err)
+        if body != nil { defer delete(body, context.allocator) }
+        // status, links.next, rate.remaining, rate.reset_unix
+        _ = status
+        _ = rate
+        _ = rerr
+
+        // Zero-allocation parser for a header you already have:
+        parsed_links := github.parse_link_header(`<https://api.github.com/x?page=2>; rel="next"`)
+        _ = parsed_links.next

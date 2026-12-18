@@ -1,0 +1,288 @@
+key: util-bt-dl
+slug: pack/bittorrent-download
+title: "BitTorrent & Downloads"
+brief: "Bencode, torrent metainfo, HTTP/UDP trackers and Kademlia DHT, plus media detection, HLS/DASH/YouTube menus, muxing, thumbnails and batch URL expansion."
+see:
+  - pack
+  - pack-app
+  - contract
+blocks:
+  - h2: "onaz:bittorrent/bencode"
+  - p: >-
+      Strict bencode (BEP 3) plus .torrent metainfo and magnet links in pure
+      Odin. Decoded values own their bytes; dict/list values keep the raw
+      encoded span so info hashes are always computed over the exact bytes from
+      the file, never a re-encoding. Supports v1, BEP 52 v2 and hybrid
+      metainfo, piece-layer validation, hybrid alignment checks, magnet
+      urn:btih hex/base32 and urn:btmh parsing.
+  - bullets:
+      - "decode(data, allocator) -> (Value, Error) rejects duplicate dict keys, bad integer/length syntax and depth over 64; encode(v, allocator) writes canonical bencode with sorted keys; encode_into appends to a caller buffer; value_destroy frees a decoded Value."
+      - "parse_torrent(data, allocator) -> (Metainfo, Metainfo_Error) validates v1/v2/hybrid metadata and computes hashes over exact bytes; parse_info_bytes and parse_info_bytes_v2 accept an info dict fetched via magnet with a 20-byte SHA-1 or 32-byte SHA-256 expectation."
+      - "Metainfo carries info_hash, info_hash_v2/has_v2, meta_version, hybrid, piece_hashes, files, tracker tiers and web seeds; metainfo_piece_count, metainfo_piece_size and metainfo_file_path derive values. Release with metainfo_destroy."
+      - "parse_magnet(uri, allocator) -> (Magnet, Magnet_Error), magnet_to_uri and magnet_destroy handle both v1 and v2 hashes; hybrid magnets round-trip both xt values."
+      - "create_torrent(opts, files, contents, allocator) one-shot or create_torrent_builder_init/feed/finish/destroy streaming builder output canonical v1, v2 or hybrid bencode (BEP 47 padding in hybrid), with tiers, web seeds, private flag, comment and creation date."
+  - code:
+      lang: odin
+      title: "bencode_torrent.odin"
+      code: |
+        import "onaz:bittorrent/bencode"
+
+        value, err := bencode.decode(data)
+        if err.kind == .None {
+          defer bencode.value_destroy(value)
+        }
+
+        meta, merr := bencode.parse_torrent(torrent_bytes)
+        if merr.kind == .None {
+          defer bencode.metainfo_destroy(&meta)
+          pieces := bencode.metainfo_piece_count(&meta)
+          _ = pieces
+        }
+
+        magnet, gerr := bencode.parse_magnet("magnet:?xt=urn:btih:...&dn=example")
+        if gerr == .None {
+          defer bencode.magnet_destroy(&magnet)
+        }
+
+        // Creating a torrent in memory:
+        // torrent_bytes, cerr := bencode.create_torrent(opts, files, contents)
+  - h2: "onaz:bittorrent/tracker"
+  - p: >-
+      Tracker announce and scrape for HTTP(S) (BEP 3/23/48) and UDP (BEP 15),
+      plus a pure-state-machine tracker manager implementing BEP 12 tiers. Live
+      I/O uses onaz:net/http and core:net UDP sockets while wire codecs and
+      reply parsing are offline-testable.
+  - bullets:
+      - "HTTP(S): tracker_http_announce(base_url, req, key, tracker_id, allocator) -> (Announce_Response, Tracker_Error) and tracker_http_scrape; redirects (max 5), 1 MiB cap and DNS-named peer resolution live in the transport wrapper."
+      - "UDP: tracker_udp_announce and tracker_udp_scrape plus reusable Udp_Client with connection-id cache and doubling retries; udp_client_open, udp_client_connect, udp_client_destroy."
+      - "Parsing: parse_announce_response decodes compact and dictionary peers, peers6 and tracker id; scrape responses carry seeders/completed/leechers. Release responses with announce_response_destroy and errors with tracker_error_destroy."
+      - "Tracker_Manager: tracker_manager_init(tiers, seed, allocator) shuffles tiers once; tracker_manager_next_action(&m, now_secs) returns the next due action (Started, Completed, Stopped or periodic); on_success reschedules at max(interval, min interval), on_failure applies bounded exponential backoff, mark_completed queues urgent Completed, shutdown queues Stopped for contacted trackers."
+      - "The manager does no I/O, threading or sleeping: the caller drives it with monotonic seconds and calls tracker_manager_next_due for timers. tracker_manager_destroy frees owned tracker state."
+  - code:
+      lang: odin
+      title: "tracker_loop.odin"
+      code: |
+        import "onaz:bittorrent/tracker"
+
+        m, err := tracker.tracker_manager_init(tiers, seed)
+        if err.kind != .None { return }
+        defer tracker.tracker_manager_destroy(&m)
+
+        req := tracker.Announce_Request{ /* info_hash, peer_id, port, uploaded, downloaded, left, event */ }
+        action := tracker.tracker_manager_next_action(&m, now_secs)
+        if action.kind != .None {
+          resp, aerr := tracker.tracker_http_announce(action.url, req, tracker_key, action.tracker_id)
+          if aerr.kind == .None {
+            tracker.tracker_manager_on_success(&m, resp, now_secs)
+            tracker.announce_response_destroy(&resp)
+          } else {
+            tracker.tracker_manager_on_failure(&m, now_secs)
+            tracker.tracker_error_destroy(&aerr)
+          }
+        }
+        if due, armed := tracker.tracker_manager_next_due(&m); armed {
+          _ = due
+        }
+  - h2: "onaz:bittorrent/dht"
+  - p: >-
+      BEP-5 (and BEP-32 IPv6) BitTorrent Kademlia DHT in pure Odin: KRPC
+      bencoded wire codec over onaz:bittorrent/bencode, 20-byte XOR-distance
+      routing tables with k-buckets (K = 8) per address family, rotating-secret
+      tokens, bounded peer stores, synchronous iterative get_peers and
+      announce_peer drivers over core:net UDP sockets, BEP-42 node-ID security,
+      BEP-44 item storage, BEP-51 sample_infohashes, bootstrap, persistence and
+      rate limiting.
+  - bullets:
+      - "node_init(&node, id, bind, query_timeout, allocator) -> (bound, ok) binds IPv4 UDP; node_init_with_options supports dual-stack bind4/bind6, enable_ipv6, resolver, query_timeout and Rate_Config. node_close, loopback_address and loopback_address6 manage lifetime and addresses."
+      - "node_handle_packet(&node, packet, from) validates one KRPC packet; node_serve_once handles one polling step; node_ping, node_find_closest, node_get_peers(&node, hash, seeds, timeout, &out_peers, allocator) and node_announce return peers or acknowledge counts. IPv6 variants mirror them with a 6 suffix."
+      - "node_bootstrap(&node, Bootstrap_Options{min_good, ...}) resolves router endpoints and fills routing tables; node_capture_state, state_encode, state_decode and node_restore_state produce versioned bencode snapshots for crash-safe persistence."
+      - "BEP 44: node_put_immutable, node_put_mutable, node_get_item and node_sample_infohashes; item_destroy frees Stored_Item. Tokens are 40-byte HMAC-SHA256 values rotating every 300 s and valid for 600 s."
+      - "BEP 42 helpers bep42_generate4/6, bep42_validate4/6 and node_observe_external_ip; rate limiting is off unless Rate_Config sets per-second outgoing/incoming limits. Query answering covers ping, find_node, get_peers, announce_peer and BEP-44/51 extensions with error codes 203/204/205/206/207/301/302."
+  - code:
+      lang: odin
+      title: "dht_node.odin"
+      code: |
+        import "core:time"
+        import dht "onaz:bittorrent/dht"
+
+        node: dht.Node
+        bound, ok := dht.node_init(&node, my_id, dht.loopback_address(0), 3 * time.Second)
+        if !ok { return }
+        defer dht.node_close(&node)
+        _ = bound
+
+        _ = dht.node_ping(&node, seed_contact, 3 * time.Second)
+        ack, aok := dht.node_announce(&node, info_hash, 6881, seeds, 30 * time.Second)
+        peers: []dht.Address
+        pok := dht.node_get_peers(&node, info_hash, seeds, 30 * time.Second, &peers)
+        if pok { defer delete(peers, node.allocator) }
+        _ = ack; _ = aok
+
+        // Dual-stack options:
+        opts := dht.Node_Options{
+          bind4 = dht.loopback_address(0), bind6 = dht.loopback_address6(0),
+          enable_ipv6 = true, query_timeout = 3 * time.Second,
+        }
+        _, _, oks := dht.node_init_with_options(&node, my_id, opts)
+        _ = oks
+  - h2: "onaz:download/detect"
+  - p: >-
+      Pure-Odin media manifest parsers and video detection/menu building: HLS
+      (playlist variants, renditions, segments, byte ranges, AES-128 key/IV,
+      fMP4 map) and DASH MPD parsing (Period, AdaptationSet, Representation,
+      BaseURL chains, SegmentTemplate/List/Base, sidx), media URL sniffing,
+      panel gating, segment patterns, sorted deduplicated Video_Menu builders
+      and page-data handlers for Facebook, Instagram, TikTok and X/Twitter. No
+      network I/O; callers fetch bodies and own displayed choices.
+  - bullets:
+      - "parse_hls_playlist(base, text, allocator) -> (Playlist, Error) returns a Master_Playlist or Media_Playlist with helpers hls_choices, best_variant_index, audio_rendition_index, media_duration, media_container_ext, media_is_protected, media_is_fmp4, iv_for and master_subtitles."
+      - "parse_mpd(manifest, text, allocator) -> (Mpd, Error) with dash_choices, entry_url, parse_entry_url, sidx_segments, parse_duration_iso, fill_template, mpd_representation, mpd_default_audio, mpd_best, mpd_track_ids, rep_container_ext, rep_menu_ext and rep_is_av1."
+      - "detect_page_menus(page_url, scripts, target_id, target_code, allocator) -> [dynamic]Video_Menu returns all menus for a page; detect_page_scripts returns the first; detect_media_body(url, body, config: ^Panel_Config, allocator) turns an HLS/DASH body into a Video_Menu."
+      - "Sniffing/gating: is_media_url, is_hls_url, is_dash_url, is_subtitle_url, is_manifest_url, media_kind_of_url, is_chunk_url, Panel_Config with panel_shows/panel_big_enough/panel_excluded/host_matches, segment_patterns and build_hls_menu/build_dash_menu/make_direct_option."
+      - "Every allocating type has a matching destroy proc (playlist_destroy, mpd_destroy, video_menu_destroy, ...) taking the allocator used to build it. Segment counts are capped at MAX_SEGMENTS and arithmetic on untrusted values is checked or saturating."
+  - code:
+      lang: odin
+      title: "detect_media.odin"
+      code: |
+        import "onaz:download/detect"
+
+        playlist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)
+        if err == nil {
+          defer detect.playlist_destroy(playlist)
+          // build_hls_menu(playlist, ...) produces a Video_Menu
+        }
+
+        menu, ok, merr := detect.detect_media_body(url, body_text, &panel_cfg, context.allocator)
+        if merr == nil && ok {
+          defer detect.video_menu_destroy(menu)
+        }
+
+        menus := detect.detect_page_menus(page_url, scripts, target_id, target_code, context.allocator)
+        defer {
+          for m in menus { detect.video_menu_destroy(m) }
+          delete(menus)
+        }
+  - h3: "YouTube companions"
+  - p: >-
+      onaz:download/detect/youtube parses video IDs, watch-page and
+      player-response data, InnerTube clients, itag tables and captions, and
+      resolves streams through watch page plus InnerTube steps. Challenge
+      scripts are solved through a hook: solve_batch evaluates tasks through a
+      supplied Js_Eval_Hook while keeping QuickJS out of the parent package.
+      onaz:download/detect/youtube/jsdecipher is a separate subpackage that
+      wraps onaz:js as a reusable Solver: solver_create, solver_destroy,
+      make_context and js_eval_hook. Applications that never solve player
+      scripts never link QuickJS.
+  - code:
+      lang: odin
+      title: "youtube_resolve.odin"
+      code: |
+        import "onaz:download/detect/youtube"
+        import jsdecipher "onaz:download/detect/youtube/jsdecipher"
+
+        id, ok := youtube.video_id_from_url(page_url)
+        _ = id; _ = ok
+        // Fetch Page_Data with onaz:net/http, then:
+        // video, yerr := youtube.resolve_video(page, options, context.allocator)
+
+        solver, sok := jsdecipher.solver_create()
+        if sok {
+          defer jsdecipher.solver_destroy(solver)
+          options.solver = jsdecipher.make_context(solver)
+        }
+  - h2: "onaz:download/mux"
+  - p: >-
+      Streaming MP4, TS and Matroska demux/remux foundation. No whole input
+      file is loaded: readers take bounded caller buffers and every length,
+      offset and size read from a file is checked arithmetic. Supports
+      concatenated multi-part inputs, container probing, paced writes, progress
+      with cancel, resumable TS checkpoints, MP4/fMP4 indexing and writing,
+      Matroska readers/writers, subtitle tracks (SRT/VTT/MKV/MP4) and in-place
+      fragment patching.
+  - bullets:
+      - "Inputs: input_file(path, allocator), input_concat(paths, allocator), input_free, input_len, input_is_empty, input_name. probe_input(input, allocator) -> (Format, Error) sniffs MP4, MPEG-TS, ADTS or Matroska; concat_reader_open/close/read/read_exact/seek walk parts sequentially."
+      - "Top-level muxers: mux_mkv(video, audio: Maybe(Input), out_path, progress, allocator), mux_mkv_with adds []Subtitle_Track, mux_mp4 and mux_mp4_with(video, audio, out_path, options: Mp4_Options{faststart, interleave}, progress, allocator), and mux_ts(video, audio: Input, out_path, progress, allocator). They return (Report, Mux_Warnings, Error) and remove partial output on failure."
+      - "Report{size, tracks: [dynamic]Track_Report}, released with free_report. Progress_Sink with Progress_Callback proc(ctx, Progress{done, total}) -> bool reports every REPORT_STEP (1 MiB) and aborts with Mux_Error.Cancelled when the callback returns false."
+      - "Error is a union #shared_nil of Mux_Error, os.Error and runtime.Allocator_Error; Mux_Error.None is nil. Mux_Warnings counts warning codes and helpers warnings_add/count/any/total aggregate them."
+      - "Support types: Subtitle_Track{language, name, default, cues} with subtitle_track_make/free_subtitle_track/free_subtitle_tracks; Mp4_Options; paced writer, fMP4 plan/patch and TS checkpoint helpers."
+  - code:
+      lang: odin
+      title: "mux_files.odin"
+      code: |
+        import "onaz:download/mux"
+
+        video, verr := mux.input_file("video.mp4")
+        if verr != nil { return }
+        defer mux.input_free(video)
+        audio, aerr := mux.input_file("audio.m4a")
+        if aerr != nil { return }
+        defer mux.input_free(audio)
+
+        report, warnings, merr := mux.mux_mp4(video, audio, "out.mp4", nil)
+        if merr != nil {
+          // partial output already removed
+          return
+        }
+        defer mux.free_report(report, context.allocator)
+        _ = warnings; _ = report
+  - h2: "onaz:download/thumbnail"
+  - p: >-
+      Site-thumbnail data path for video downloads: derive a stable thumbnail
+      URL from a page URL, fetch it once size-capped with onaz:net/http, decode
+      and shrink to the 96x64 Cover tile through onaz:gfx/image, and cache the
+      decoded pixels as raw premultiplied ARGB so the UI never decodes
+      JPEG/PNG at paint time. Cache file is fixed size 16 + 96*64*4 = 24,592
+      bytes with magic FDMTMB01 and atomic temp-write/sync/rename storage.
+  - bullets:
+      - "derive_thumbnail_url(page_url, allocator) maps YouTube watch/shorts/embed/live/youtu.be URLs to the hqdefault poster; other sites return \"\" with .None."
+      - "fetch_and_store(cache_dir, download_id, url, allocator) is a no-op if cached; otherwise fetches with redirects capped at MAX_FETCH_BYTES 1 MiB, decodes and stores crash-safe. store_thumbnail_bytes is the decode+store half for other sources."
+      - "load_thumbnail(cache_dir, download_id, allocator) -> (Canvas_Image, bool, Error) returns ({}, false, .None) when missing and .Corrupt_Cache for damaged files; delete_thumbnail removes a cache file; thumbnail_cached stats without reading; cache_path builds <cache_dir>/<id>.fdmthumb."
+      - "encode_image and decode_cached implement the cache format (validates magic, dimensions, exact length and premultiply invariant). Error enum includes Bad_Url, Http, Http_Status, Too_Large, Decode_Failed, Unsupported_Format, Dimensions_Too_Large, Invalid_Dimensions, Corrupt_Cache, Not_Found, Io, Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "thumbnail_cache.odin"
+      code: |
+        import gfx_image "onaz:gfx/image"
+        import "onaz:download/thumbnail"
+
+        url, err := thumbnail.derive_thumbnail_url(page_url, context.allocator)
+        if err == .None && len(url) > 0 {
+          defer delete(url, context.allocator)
+          // Background thread (blocking, never on the UI thread):
+          _ = thumbnail.fetch_and_store(cache_dir, download_id, url, context.allocator)
+        }
+
+        img, found, lerr := thumbnail.load_thumbnail(cache_dir, download_id, context.allocator)
+        if found {
+          defer gfx_image.image_free(&img, context.allocator)
+        }
+        _ = lerr
+  - h2: "onaz:download/batch"
+  - p: >-
+      Pure-Odin batch download URL expansion with numeric or letter wildcards,
+      ported from IDM's Batch Download dialog. It normalizes addresses, derives
+      file-name patterns, validates ranges without allocation and expands or
+      previews wildcard runs with allocation limits.
+  - bullets:
+      - "Batch{address: string, range: Range} where Range is Numbers{from, to, width} or Letters{from, to}; the zero range behaves as a single number 0. MAX_ADDRESS is 0x27fe characters and MAX_SPAN is 1001."
+      - "normalize trims and prepends http:// when needed; name_pattern inserts * before the first dot when absent; batch_url returns the normalized address; check validates address, wildcard and range without allocation."
+      - "items(b, allocator) -> ([]Item, Batch_Error) expands each * into owned token/url items; destroy_items frees the slice and strings. preview(b, allocator) builds first/second/last addresses; destroy_preview frees them."
+      - "Batch_Error enum: None, Invalid_Url, No_Asterisk, Too_Many, Invalid_Range, Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "batch_expand.odin"
+      code: |
+        import "onaz:download/batch"
+
+        b := batch.Batch{
+          address = "http://site/img*.jpg",
+          range = batch.Range(batch.Numbers{from = 1, to = 10, width = 3}),
+        }
+        if err := batch.check(b); err != .None { return }
+        items, ierr := batch.items(b, context.allocator)
+        if ierr == .None {
+          defer batch.destroy_items(items, context.allocator)
+          // items[i].token, items[i].url
+        }
+        prev, perr := batch.preview(b, context.allocator)
+        if perr == .None { defer batch.destroy_preview(prev, context.allocator) }

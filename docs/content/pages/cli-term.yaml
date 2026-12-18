@@ -1,0 +1,219 @@
+key: cli-term
+slug: cli-text/term
+title: "Terminal UI & Widgets"
+brief: "onaz:term double-buffered grapheme screen, diff renderer, sans-I/O input parser and Linux TTY, plus constraint layout, widgets and prompts."
+see:
+  - cli-text
+  - cli-clio
+  - text-markdown
+  - contract
+blocks:
+  - h2: "onaz:term: core"
+  - p: >-
+      Pure-Odin terminal core with an inline-cell double-buffered screen, a
+      grapheme-aware diff renderer, a zero-allocation sans-I/O input parser and
+      a Linux TTY driver with guaranteed restore. Core files (cell, screen,
+      render, parser, parser_decode) are OS-agnostic with no foreign imports or
+      OS APIs; only tty_linux.odin and tty_other.odin touch the platform.
+  - bullets:
+      - "Cell stores one grapheme inline in [32]u8 with text_len, width and Style; a width-2 glyph has a trailing continuation cell with width == 0 and len == 0. CELL_TEXT_CAP is 32."
+      - "Style{fg, bg, flags} carries foreground/background Color (Default, Index or RGB) and a Style_Flags bit_set of Bold, Dim, Italic, Underline, Blink, Reverse, Hidden and Strikethrough."
+      - "screen_init(&s, width, height, allocator) allocates front/back once; screen_resize reallocates only on dimension change; screen_clear blanks the back buffer; screen_invalidate forces the next render to repaint every cell; screen_destroy frees both."
+      - "screen_set_cell writes one grapheme or prepared Cell at (x, y) and repairs overwritten wide-glyph partners. screen_print_str segments UTF-8 graphemes, measures cluster width, wraps and clips. text_width and grapheme_width measure display cells."
+      - "Error enum: None, Not_A_TTY, Invalid_Size, Output_Too_Small, IO_Error, Invalid_Argument, Unsupported, Out_Of_Memory."
+  - h2: "Diff renderer"
+  - p: >-
+      Render_Options{sync_output, cursor_visible, cursor_x, cursor_y} configures
+      one frame. render_diff(&s, out, opts) -> (written, err) emits only
+      changed cells and minimal SGR style deltas, tracks the terminal cursor and
+      style across frames so an unchanged frame writes zero bytes, wraps
+      non-empty frames in mode 2026 synchronized-output markers when
+      sync_output is true, and skips continuation cells while redrawing whole
+      width-2 glyphs. If out is too small it returns .Output_Too_Small with
+      written == 0 and leaves front, back and commit state untouched. After a
+      successful commit it swaps back into front so both buffers start
+      synchronized.
+  - code:
+      lang: odin
+      title: "screen_and_render.odin"
+      code: |
+        import "onaz:term"
+
+        s: term.Screen
+        if err := term.screen_init(&s, 80, 24); err != .None { return }
+        defer term.screen_destroy(&s)
+
+        _ = term.screen_clear(&s)
+        _ = term.screen_print_str(&s, 1, 1, "Hello, terminal", term.Style{
+          fg = term.Color{kind = .Index, r = 2},
+          flags = {.Bold},
+        })
+        out: [8192]u8
+        n, rerr := term.render_diff(&s, out[:], term.Render_Options{
+          sync_output = true,
+          cursor_visible = false,
+        })
+        if rerr == .None && n > 0 {
+          // write out[:n] to the terminal
+        }
+  - h2: "Input parser"
+  - p: >-
+      Parser is incremental and allocates nothing. parser_init(&p) resets it and
+      parser_next(&p, input) -> (ev, consumed, ok) returns one Event at a time.
+      An incomplete trailing sequence is retained inside Parser and reported as
+      ok == false, consumed == len(input); feed the next chunk into the same
+      parser. Complete sequences report bytes consumed from input.
+  - bullets:
+      - "Handles UTF-8 runes including split chunks, C0 controls, arrows, Home/End/PageUp/PageDown/Insert/Delete, F1-F12, CSI/SS3 modifiers, kitty keyboard CSI u (codepoint, alternate keys, modifier bits, press/repeat/release), SGR mouse CSI < b ; x ; y M/m with zero-based coordinates and buttons, and bracketed paste; OSC/DCS/charset sequences are skipped."
+      - "Event is a union of Key_Event{code, r, mods, release, repeat}, Mouse_Event{x, y, button, mods, kind}, Paste_Event{data} and Resize_Event{width, height}."
+      - "Bracketed paste borrows a slice of the feed buffer when the whole paste is present; a paste split across calls is buffered up to PASTE_BUFFER_CAP (4096) bytes and truncated at the cap."
+      - "Mouse buttons: 0 left, 1 middle, 2 right, 3 none/move; wheel events use Scroll_Up/Scroll_Down. Parser internal sequence cap is PARSER_SEQ_CAP 64."
+  - code:
+      lang: odin
+      title: "input_loop.odin"
+      code: |
+        import "onaz:term"
+
+        p: term.Parser
+        term.parser_init(&p)
+        buf: [256]u8
+        for {
+          n, rerr := term.tty_read_nonblock(&tty, buf[:])
+          if rerr != .None { break }
+          if n == 0 { continue }
+          input := buf[:n]
+          for len(input) > 0 {
+            ev, consumed, ok := term.parser_next(&p, input)
+            if consumed > 0 { input = input[consumed:] }
+            if !ok { break }
+            #partial switch e in ev {
+            case term.Key_Event:
+              if e.code == .Char && e.r == 'q' { return }
+            case term.Mouse_Event:
+              _ = e.x; _ = e.y
+            case term.Paste_Event:
+              _ = e.data
+            case term.Resize_Event:
+              _ = term.screen_resize(&s, e.width, e.height)
+            }
+          }
+        }
+  - h2: "Linux TTY driver"
+  - p: >-
+      tty_open(&tty, in_fd := 0, out_fd := 1) verifies isatty and saves the
+      original termios; tty_enter_raw clears canonical mode, echo, signals,
+      input translations and output post-processing, enables 8-bit chars and
+      O_NONBLOCK; tty_leave_raw restores both. tty_enable_alt_screen,
+      tty_enable_mouse, tty_enable_bracketed_paste and tty_enable_kitty_keyboard
+      emit the mode switches, and tty_restore_all attempts every disable
+      sequence, shows the cursor and leaves raw mode unconditionally.
+  - bullets:
+      - "tty_size uses TIOCGWINSZ; tty_read_nonblock returns (0, .None) when no data is ready; tty_write_all handles short writes and EINTR; tty_close restores and clears the handle."
+      - "tty_install_signal_hooks / tty_uninstall_signal_hooks install and restore SIGWINCH, SIGINT and SIGTERM handlers that only set atomic flags; tty_take_signal_flags atomically reads and clears them."
+      - "On non-Linux targets tty_other.odin provides the same symbols as .Unsupported stubs so windows_amd64 and darwin_arm64 cross-check cleanly."
+  - code:
+      lang: odin
+      title: "tty_session.odin"
+      code: |
+        import "onaz:term"
+
+        tty: term.TTY
+        if err := term.tty_open(&tty); err != .None { return }
+        defer term.tty_close(&tty)
+        if err := term.tty_enter_raw(&tty); err != .None { return }
+        defer term.tty_leave_raw(&tty)
+
+        _ = term.tty_enable_alt_screen(&tty, true)
+        _ = term.tty_enable_mouse(&tty, true)
+        _ = term.tty_enable_bracketed_paste(&tty, true)
+        defer term.tty_restore_all(&tty)
+
+        w, h, serr := term.tty_size(&tty)
+        if serr == .None { _ = term.screen_resize(&s, w, h) }
+  - h2: "onaz:term/widget: layout and widgets"
+  - p: >-
+      Sans-I/O widgets over onaz:term draw into a caller-owned term.Screen,
+      clip strictly to the target Rect and screen bounds, and make zero heap
+      allocations. Dutch layout follows Ratatui's constraint model while
+      prompts follow Inquire's state-machine style.
+  - bullets:
+      - "Rect{x, y, w, h} with rect_empty, rect_contains, rect_inner, rect_shrink and rect_intersect. Direction is Horizontal or Vertical."
+      - "Constraint is a union of Length, Min, Max, Percentage, Ratio{num, den} and Fill weights. layout_split(area, dir, constraints, out, spacing := 0) -> (count, ok) fills caller-owned out: Min/Max bounds take priority, then fixed-style sizes, and leftover space is shared proportionally by Min (weight 1) and Fill(weight). Negative sizes clamp to zero; invalid Ratio or undersized out returns ok == false without writing."
+      - "Block{borders, title, padding, style, border_style}: borders None/Plain/Rounded/Double/Thick, Padding with padding_all(n); block_render draws borders/title/padding and returns the inner Rect."
+      - "Widgets: Paragraph{text, alignment, wrap, scroll, style, block}; List + List_State{selected, offset}; Table + Table_State{selected, offset} with up to TABLE_MAX_COLUMNS 64 stack columns; Tabs; Gauge and Line_Gauge; Sparkline; Bar_Chart; Scrollbar. Optional blocks use Maybe(Block)."
+  - code:
+      lang: odin
+      title: "dashboard.odin"
+      code: |
+        import "onaz:term"
+        import widget "onaz:term/widget"
+
+        s: term.Screen
+        _ = term.screen_init(&s, 80, 24)
+        defer term.screen_destroy(&s)
+
+        rows: [2]widget.Rect
+        widget.layout_split(
+          widget.Rect{0, 0, 80, 24},
+          .Vertical,
+          []widget.Constraint{
+            widget.Constraint(widget.Length(3)),
+            widget.Constraint(widget.Min(0)),
+          },
+          rows[:],
+          1,
+        )
+        widget.paragraph_render(&s, rows[0], widget.Paragraph{
+          text = "Ready",
+          block = widget.Block{
+            borders = .Rounded,
+            title = "Status",
+            padding = widget.padding_all(1),
+          },
+        })
+
+        cols: [2]widget.Rect
+        _, _ = widget.layout_split(rows[1], .Horizontal, []widget.Constraint{
+          widget.Constraint(widget.Fill(2)),
+          widget.Constraint(widget.Fill(1)),
+        }, cols[:])
+        list_state: widget.List_State
+        widget.list_render(&s, cols[0], widget.List{
+          items = []string{"one", "two", "three"},
+          highlight_symbol = "> ",
+        }, &list_state)
+        widget.gauge_render(&s, cols[1], widget.Gauge{ratio = 0.42, label = "42%"})
+  - h2: "Prompts"
+  - p: >-
+      Prompts are pure state machines: feed term.Event values to
+      *_handle_event(p, ev) -> Prompt_Status and paint with *_render(s, area, p).
+      Prompt_Status is Active, Submitted or Cancelled. No prompt performs I/O.
+  - bullets:
+      - "Text_Prompt: inline TEXT_PROMPT_CAP 256-byte UTF-8 buffer, prompt, password masking, validator proc(value: string) -> bool, cursor movement, Backspace/Delete, rune input, paste, Enter submit, Esc cancel; render sets the screen cursor. Helpers: text_prompt_init, text_prompt_value, text_prompt_handle_event, text_prompt_render."
+      - "Confirm_Prompt: yes_label/no_label defaults, y/n submit, Enter submit, Esc cancel, arrows/Tab/Space toggle. Confirm helpers mirror text prompt."
+      - "Select_Prompt: options, selected index, inline case-insensitive substring filter up to SELECT_FILTER_CAP 128, Up/Down skip non-matching options, Enter submits a match, Esc cancels."
+      - "Multi_Select_Prompt: options, caller-owned []bool selected slice, cursor; Space toggles, Up/Down moves, Enter submits, Esc cancels."
+  - code:
+      lang: odin
+      title: "prompt.odin"
+      code: |
+        import "onaz:term"
+        import widget "onaz:term/widget"
+
+        prompt: widget.Text_Prompt
+        widget.text_prompt_init(&prompt, "Name: ", false, proc(value: string) -> bool {
+          return len(value) > 0
+        })
+        widget.text_prompt_render(&s, widget.Rect{y = 10, w = 60, h = 1}, &prompt)
+        for {
+          ev, consumed, ok := term.parser_next(&p, input)
+          if consumed > 0 { input = input[consumed:] }
+          if !ok { break }
+          status := widget.text_prompt_handle_event(&prompt, ev)
+          if status == .Submitted {
+            name := widget.text_prompt_value(&prompt)
+            _ = name
+            break
+          }
+          if status == .Cancelled { break }
+        }

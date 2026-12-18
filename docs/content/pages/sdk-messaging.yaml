@@ -1,0 +1,180 @@
+key: sdk-messaging
+slug: sdk/messaging
+title: "Messaging (Telegram, Discord)"
+brief: "Telegram Bot API client with keyboards, multipart uploads and polling/webhook helpers, plus Discord REST, Ed25519 interactions and Gateway v10."
+see:
+  - sdk
+  - sdk-ai
+  - sdk-cloud-dev
+  - contract
+blocks:
+  - h2: "onaz:sdk/telegram"
+  - p: >-
+      Lean pure-Odin Telegram Bot API SDK over onaz:net/http,
+      onaz:net/http/multipart and onaz:encoding/njson. It covers core
+      messaging, inline keyboards, multipart photo/document uploads, getUpdates
+      long polling, webhook update parsing with constant-time secret
+      verification, callback query answering and a raw call_method escape
+      hatch. Config{token, base_url, http_options} clones token and base_url;
+      base_url defaults to https://api.telegram.org and a token must be valid
+      (non-empty, no slash).
+  - bullets:
+      - "Endpoints: get_me, send_message, edit_message_text, delete_message, send_photo, send_document, answer_callback_query, get_updates, set_webhook, delete_webhook and call_method. Each takes an optional api_error: ^Api_Error_Info and allocator."
+      - "send_message takes Inline_Keyboard_Markup{rows: [][]Inline_Keyboard_Button}; buttons support text, url, callback_data, switch_inline_query and switch_inline_query_current_chat, with empty fields omitted."
+      - "send_photo and send_document build multipart/form-data bodies with chat_id, optional caption, optional reply_markup and a photo/document file part. Result Message/User values own nested strings and are freed with message_destroy/user_destroy/chat_destroy."
+      - "get_updates returns owned []Update slices released with updates_destroy. Update has update_id plus has_message/has_edited_message/has_callback_query flags guarding message, edited_message and callback_query payloads."
+      - "parse_update(data, allocator) decodes one Update object; parse_updates_response(data, allocator) decodes the {ok, result, error_code, description, parameters.retry_after} envelope; verify_webhook_secret(expected, header_value) compares X-Telegram-Bot-Api-Secret-Token in constant time with zero allocations and never matches an empty expected secret."
+      - "Api_Error_Info carries error_code, description, retry_after and http_status; call api_error_destroy when non-nil. Error enum: None, Invalid_Argument, Http_Error, Api_Error, Invalid_Json, Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "telegram_bot_loop.odin"
+      code: |
+        import "onaz:sdk/telegram"
+
+        client: telegram.Client
+        if err := telegram.client_init(&client, telegram.Config{token = bot_token}); err != .None {
+          return
+        }
+        defer telegram.client_destroy(&client)
+
+        markup := telegram.Inline_Keyboard_Markup{
+          rows = [][]telegram.Inline_Keyboard_Button{{
+            {text = "Approve", callback_data = "ok"},
+            {text = "Docs", url = "https://example.com"},
+          }},
+        }
+        msg, err := telegram.send_message(&client, chat_id, "Hello", markup)
+        if err == .None {
+          defer telegram.message_destroy(&msg)
+        }
+
+        // Long polling:
+        offset: i64 = 0
+        for {
+          updates, uerr := telegram.get_updates(&client, offset, 25, 100)
+          if uerr != .None { break }
+          for &u in updates {
+            if u.has_message {
+              offset = max(offset, u.update_id + 1)
+              // u.message.chat.id, u.message.text
+            }
+            if u.has_callback_query {
+              _ = telegram.answer_callback_query(&client, u.callback_query.id, "Done", false)
+            }
+          }
+          telegram.updates_destroy(updates)
+        }
+
+        // Upload from memory:
+        // photo, perr := telegram.send_photo(&client, chat_id, "shot.png", png_bytes, "caption")
+        // document, derr := telegram.send_document(&client, chat_id, "log.txt", data, "log")
+  - code:
+      lang: odin
+      title: "telegram_webhook.odin"
+      code: |
+        // In the HTTP webhook handler:
+        if !telegram.verify_webhook_secret(webhook_secret, header_secret_token) {
+          // reject request
+          return
+        }
+        update, err := telegram.parse_update(body_bytes)
+        if err != .None { return }
+        defer telegram.update_destroy(&update)
+
+        // Or parse a full getUpdates response without a client:
+        updates, api_err, perr := telegram.parse_updates_response(response_bytes)
+        defer telegram.api_error_destroy(&api_err)
+        if perr == .None { defer telegram.updates_destroy(updates) }
+
+        // Register webhook:
+        // ok, _ := telegram.set_webhook(&client, "https://bot.example/hook", webhook_secret, true)
+  - h2: "onaz:sdk/discord"
+  - p: >-
+      Lean pure-Odin Discord v10 SDK over onaz:net/http, onaz:net/ws,
+      onaz:net/http/multipart, onaz:encoding/njson and core:crypto/ed25519. It
+      covers REST bot calls (messages, embeds, file attachments, channels,
+      global slash commands), webhook execution, zero-allocation Ed25519
+      interaction verification, rate-limit header extraction, and a sans-I/O
+      Gateway v10 codec with a thin WebSocket driver. Config{bot_token,
+      base_url, user_agent, http_options}; bot_token may be empty for
+      webhook-only clients.
+  - bullets:
+      - "REST: send_message, send_message_with_files (payload_json plus files[0]...), edit_message, delete_message, get_channel, register_global_command, execute_webhook(client, webhook_url, params, wait) and request_raw. Message_Params carries content, embeds, tts, webhook username/avatar_url/thread_name and flags; decoded results own strings and release via message_destroy/channel_destroy/slash_command_destroy."
+      - "Embeds serialize title, description, url, color, fields, footer, image, thumbnail, author, timestamp. encode_message_params(params, allocator) returns owned compact JSON bytes usable elsewhere."
+      - "Every response parses X-RateLimit-Limit/Remaining/Reset-After/Bucket/Global and Retry-After into Rate_Limit. The last snapshot is client.last_rate_limit; HTTP 429 returns .Rate_Limited and non-2xx otherwise .Api_Error with Api_Error_Info{status, code, message, rate_limit}."
+      - "verify_interaction_signature(public_key_hex, signature_hex, timestamp, body) checks X-Signature-Ed25519 over timestamp || body using the 32-byte application public key. Hex and Ed25519 verification are strict; normal interactions assemble the signed message on a stack buffer with zero allocations."
+      - "Gateway v10 sans-I/O helpers: gateway_encode_identify(token, intents), gateway_encode_heartbeat(sequence: Maybe(i64)), gateway_encode_resume(token, session_id, sequence) and gateway_parse_frame(data) -> Gateway_Frame{opcode, sequence, has_sequence, event, data, heartbeat_interval_ms, invalid_session_resumable}. Destroy frames with gateway_frame_destroy."
+      - "Thin WebSocket driver: gateway_connect(url, options), gateway_next_frame(&gw), gateway_send_heartbeat(&gw) using the last dispatch sequence, and gateway_close(&gw). Errors map ws failures to .Ws_Error / .Closed / .Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "discord_rest_interactions.odin"
+      code: |
+        import "onaz:sdk/discord"
+
+        client: discord.Client
+        if err := discord.client_init(&client, discord.Config{bot_token = bot_token}); err != .None {
+          return
+        }
+        defer discord.client_destroy(&client)
+
+        msg, err := discord.send_message(&client, channel_id, discord.Message_Params{
+          content = "Hello!",
+          embeds = []discord.Embed{{
+            title = "Status",
+            description = "All green",
+            color = 0x00FF00,
+          }},
+        })
+        if err == .None { defer discord.message_destroy(&msg) }
+
+        files := []discord.File_Attachment{{
+          filename = "report.txt", content_type = "text/plain", data = file_bytes,
+        }}
+        // uploaded, uerr := discord.send_message_with_files(&client, channel_id, params, files)
+
+        // Webhook execution without bot auth:
+        hook_msg, herr := discord.execute_webhook(
+          &client,
+          "https://discord.com/api/webhooks/ID/TOKEN",
+          discord.Message_Params{content = "Webhook ping"},
+          true, // wait=true returns the created Message
+        )
+        if herr == .None { defer discord.message_destroy(&hook_msg) }
+
+        // Interaction endpoint:
+        valid := discord.verify_interaction_signature(
+          application_public_key_hex,
+          header_signature_hex,
+          header_timestamp,
+          raw_body,
+        )
+        _ = valid
+  - code:
+      lang: odin
+      title: "discord_gateway.odin"
+      code: |
+        gw, gerr := discord.gateway_connect("wss://gateway.discord.gg/?v=10&encoding=json")
+        if gerr != .None { return }
+        defer discord.gateway_close(&gw)
+
+        hello, ferr := discord.gateway_next_frame(&gw)
+        if ferr == .None {
+          // hello.heartbeat_interval_ms: arm heartbeat timer
+          discord.gateway_frame_destroy(&hello)
+        }
+
+        identify, ierr := discord.gateway_encode_identify(bot_token, intents)
+        if ierr == .None {
+          // send identify text over the ws connection; heartbeat uses:
+          // discord.gateway_send_heartbeat(&gw)
+          delete(identify, context.allocator)
+        }
+
+        for {
+          frame, rerr := discord.gateway_next_frame(&gw)
+          if rerr != .None { break }
+          if frame.opcode == .Dispatch {
+            // frame.event, frame.data, frame.sequence
+          }
+          discord.gateway_frame_destroy(&frame)
+        }

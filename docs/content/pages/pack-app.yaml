@@ -1,0 +1,310 @@
+key: pack-app
+slug: pack/packager
+title: "App Packager (onaz:pack)"
+brief: "Unified single-config application packager with compose YAML loading, Linux and Windows artifact runners, and low-level builders."
+see:
+  - pack
+  - contract
+  - util-cron-task
+  - util-misc
+blocks:
+  - h2: "Three usage tiers"
+  - p: >-
+      onaz:pack is a batteries-included, single-config cross-platform packager
+      for Odin applications. Describe the app, binaries, files/folders, icons,
+      Linux/Windows options and online install scripts in one pack.Config
+      value, then call run_linux(&cfg), run_windows(&cfg), run_bash(&cfg) or
+      run_pwsh(&cfg). The packager reads assets, walks folders, computes
+      deterministic build IDs, builds archives/installers and atomically
+      updates JSON release manifests.
+  - bullets:
+      - "Tier 1: compose-style pack.yml through load_yaml_file(path) or load_yaml_bytes(data) backed by onaz:encoding/yaml; release with loaded_config_destroy(&lc)."
+      - "Tier 2: construct pack.Config directly in Odin and call run_linux, run_windows, run_bash and run_pwsh; release the Run_Report with run_report_destroy(&report)."
+      - "Tier 3: import onaz:pack/core, onaz:pack/squashfs, onaz:pack/linux, onaz:pack/windows or onaz:pack/setup_ui for individual builders and UI."
+  - h2: "Unified Config"
+  - p: >-
+      Config carries app identity (name, id, version, version_file, release,
+      summary, description, author, maintainer, license, homepage, section,
+      group, generic_name, categories, keywords, wm_class), output settings
+      (out_dir, mtime, verbose), icons, additional_files, additional_dirs,
+      nested Linux_Config, Windows_Config and Script_Config blocks. Linux_Format
+      selects Deb, Rpm, Pacman, Tar, Run, AppImage or Bash_Script; an empty
+      linux.formats uses DEFAULT_LINUX_FORMATS. The runner resolves versions
+      from version_file when set, loads inline bytes or disk paths, and forces
+      deterministic mtimes.
+  - bullets:
+      - "Source_File describes binaries, payload files or symlinks with rel_path, src_path, inline data, part, executable and symlink_target. Source_Dir recursively collects files under src_dir into dest_prefix with optional required_marker and part tagging."
+      - "Linux_Config options include out_dir, arch, formats, bin_dir, binaries, extra_files, extra_dirs, lib_dir, bin_link_dir, bin_links, desktop_exec/override, deb_depends, rpm_requires, pacman_depends, quit_command, post_install_cmd, setup_exe_path/name, appimage_runtime_path, manifest_file, file_prefix and keep_existing."
+      - "Windows_Config mirrors payload selection plus upgrade_code (required braced GUID), folder_short, own_reg_key, file_prefix, cabinet_name, app_exe_rel, features, registry_entries, path_feature, create_shortcuts, setup_ui_dll_path/filename, extra_properties, test_mode, keep_existing and emit_pwsh_script."
+      - "Script_Config holds Bash_Script_Config and Pwsh_Script_Config with out_dir, file_name, download_base_url, version_url_template, manifest_file and shell-specific quit_command/post_install_cmd or upgrade_code."
+  - code:
+      lang: odin
+      title: "pack_config.odin"
+      code: |
+        import "onaz:pack"
+
+        cfg := pack.Config{
+          name = "My App",
+          id = "my-app",
+          version = "1.2.0",
+          release = 1,
+          summary = "A small cross-platform app",
+          license = "zlib",
+          out_dir = "dist",
+          icons = pack.Icon_Files{svg_path = "assets/icon.svg", png_path = "assets/icon.png", ico_path = "assets/icon.ico"},
+          linux = pack.Linux_Config{
+            formats = []pack.Linux_Format{.Deb, .Rpm, .Tar, .Bash_Script},
+            bin_dir = "build/linux",
+            binaries = []pack.Source_File{{rel_path = "my-app", src_path = "build/linux/my-app", executable = true}},
+            extra_dirs = []pack.Source_Dir{{src_dir = "assets", dest_prefix = "share/my-app"}},
+            deb_depends = []string{"libc6"},
+          },
+          windows = pack.Windows_Config{
+            bin_dir = "build/windows",
+            upgrade_code = "{00000000-0000-0000-0000-000000000000}", // use a real GUID
+            binaries = []pack.Source_File{{rel_path = "my-app.exe", src_path = "build/windows/my-app.exe"}},
+            create_shortcuts = true,
+            emit_pwsh_script = true,
+          },
+          script = pack.Script_Config{
+            bash = pack.Bash_Script_Config{download_base_url = "https://example.com/dl", file_name = "install.sh"},
+            pwsh = pack.Pwsh_Script_Config{download_base_url = "https://example.com/dl", file_name = "install.ps1"},
+          },
+        }
+        report, err := pack.run_linux(&cfg)
+        if err != .None { return }
+        defer pack.run_report_destroy(&report)
+        // report.artifacts[i].label / .result.path / .result.sha256
+  - h2: "Runners and reports"
+  - bullets:
+      - "run_linux(cfg, allocator := context.allocator) -> (Run_Report, Error) collects payloads/icons and builds every configured Linux package. run_windows builds the configured .msi plus windows-manifest.json and optional install.ps1."
+      - "run_bash(cfg, allocator) -> (path, Error) and run_pwsh(cfg, allocator) -> (path, Error) generate the online install scripts from Script_Config."
+      - "Run_Report{artifacts: []Artifact_Output, script_path: string}; Artifact_Output{label, result: Build_Result}. Build_Result owns path, file_name, version, build_id, sha256, size and written; run_report_destroy frees everything."
+      - "Error is pack/core.Error: None, Bad_Input, Alloc_Failed, Io_Failed, Compress_Failed, Tool_Missing, Format_Overflow, No_Glibc_Symbol."
+      - "YAML loading: load_yaml_file(path, allocator) and load_yaml_bytes(data, allocator) return Loaded_Config{config, owned...}; loaded_config_destroy frees owned strings and nodes."
+  - code:
+      lang: odin
+      title: "yaml_tier.odin"
+      code: |
+        import "onaz:pack"
+
+        lc, lerr := pack.load_yaml_file("pack.yml")
+        if lerr != .None { return }
+        defer pack.loaded_config_destroy(&lc)
+
+        lrep, err := pack.run_linux(&lc.config)
+        if err != .None { return }
+        defer pack.run_report_destroy(&lrep)
+
+        // Standalone script generation:
+        // script_path, serr := pack.run_bash(&lc.config)
+        // if serr == .None { defer delete(script_path, context.allocator) }
+  - h2: "onaz:pack/core"
+  - p: >-
+      Low-level reusable primitives shared by pack and its target subpackages:
+      App_Info, File_Entry, Tree_Entry, Bin_Link, Linux_Options, Build_Result
+      and Error; deterministic SHA-256/SHA-1/MD5 helpers and 9-hex build_id;
+      POSIX ustar tar, ar and SVR4 newc CPIO writers; gzip/zlib/raw DEFLATE
+      compression plus a deterministic zstd wrapper; ELF GLIBC minimum version
+      scanning; /usr layout building; atomic file writes and JSON manifest
+      upserts.
+  - bullets:
+      - "Hashes and identity: sha256_bytes, sha1_bytes, md5_bytes, encode_hex, sha256_hex, sha1_hex, md5_hex, compute_build_id(version, files, extra_blobs, allocator)."
+      - "Archives and compression: tar_write([]Tar_Entry), ar_write([]Ar_Member, mtime), cpio_newc_write([]Cpio_Entry), gzip_compress, zlib_compress, raw_deflate_compress, zstd_available, zstd_compress. zstd uses the system zstd tool and reports Tool_Missing when absent."
+      - "Linux layout: detect_glibc_floor/glibc_floor_or_empty scan ELF symbols; effective_lib_dir/effective_bin_dir, render_desktop_entry, build_linux_tree(info, files, opts) produce Tree_Entry values; write_file_atomic writes with optional executable bit; tree_destroy and build_result_destroy free owned data."
+      - "Manifests: Artifact_Meta, Part_Stats, collect_part_stats, manifest_upsert(dir, manifest_file, version, glibc, arch, artifact_key, meta, parts), load_matching_manifest and render_manifest_json keep release manifests updated atomically."
+  - code:
+      lang: odin
+      title: "pack_core.odin"
+      code: |
+        import core "onaz:pack/core"
+
+        digest := core.sha256_bytes(data)
+        hex, herr := core.sha256_hex(data)
+        if herr == .None { defer delete(hex, context.allocator) }
+        build_id, berr := core.compute_build_id("1.2.0", files, nil)
+        if berr == .None { defer delete(build_id, context.allocator) }
+        _ = digest
+  - h2: "onaz:pack/squashfs"
+  - p: >-
+      Pure-Odin SquashFS v4.0 writer using zlib compression through
+      core:compress/deflate, with no mksquashfs dependency and clean
+      cross-compilation. build(entries: []core.Tree_Entry, mtime :=
+      core.DEFAULT_MTIME, allocator := context.allocator) -> ([]u8,
+      core.Error) writes little-endian images with automatic ancestor directory
+      synthesis, 128 KiB data blocks, 8 KiB metadata blocks, symlinks,
+      executable bits and 4 KiB trailing padding.
+  - code:
+      lang: odin
+      title: "squashfs_image.odin"
+      code: |
+        import pack_core "onaz:pack/core"
+        import "onaz:pack/squashfs"
+
+        image, err := squashfs.build(tree_entries, pack_core.DEFAULT_MTIME, context.allocator)
+        if err == .None { defer delete(image, context.allocator) }
+  - h2: "onaz:pack/linux"
+  - p: >-
+      App-agnostic Linux package and installer builders accepting any
+      pack.App_Info, []pack.File_Entry and pack.Linux_Options with no hardcoded
+      app names or URLs. Every package builder atomically updates
+      <out_dir>/<manifest_file> (linux-manifest.json by default) with file name,
+      SHA-256, size, version, architecture and detected ELF glibc floor.
+  - table:
+      headers:
+        - "Builder"
+        - "Output"
+        - "Tool dependencies"
+      rows:
+        - - "build_deb"
+          - "Debian/Ubuntu .deb"
+          - "None (pure Odin ar + tar + gzip)"
+        - - "build_rpm"
+          - "RPM v4 for Fedora/RHEL/openSUSE"
+          - "None (pure Odin RPM + CPIO newc + gzip)"
+        - - "build_pacman"
+          - "Arch/CachyOS .pkg.tar.zst"
+          - "System zstd"
+        - - "build_tarball(comp Tarball_Compression)"
+          - "Portable .tar.zst or .tar.gz"
+          - "zstd for Zstd; none for Gzip"
+        - - "build_run"
+          - "Self-extracting .run installer"
+          - "None at build; runtime gzip + tar"
+        - - "build_appimage"
+          - ".AppImage from caller type-2 runtime plus SquashFS"
+          - "None (opts.appimage_runtime required)"
+        - - "render_install_script / write_install_script"
+          - "Online install.sh with distro detect, SHA-256 verify and --uninstall"
+          - "None"
+  - code:
+      lang: odin
+      title: "linux_builders.odin"
+      code: |
+        import core "onaz:pack/core"
+        import "onaz:pack/linux"
+
+        info := core.App_Info{name = "My App", id = "my-app", version = "1.2.0", release = 1}
+        files := []core.File_Entry{{
+          rel_path = "bin/my-app", data = binary_bytes, executable = true,
+        }}
+        opts := core.Linux_Options{arch = "x86_64", manifest_file = "linux-manifest.json"}
+
+        deb, derr := linux.build_deb(info, files, opts, "dist")
+        if derr == .None { defer core.build_result_destroy(&deb, context.allocator) }
+
+        tarball, terr := linux.build_tarball(info, files, opts, .Gzip, "dist")
+        if terr == .None { defer core.build_result_destroy(&tarball, context.allocator) }
+
+        script := linux.Script_Options{
+          app_name = info.name, pkg_id = info.id,
+          default_base_url = "https://example.com/dl",
+        }
+        text, serr := linux.render_install_script(script)
+        if serr == .None { defer delete(text, context.allocator) }
+  - h2: "onaz:pack/windows"
+  - p: >-
+      Pure-Odin, app-agnostic Windows Installer (.msi) builder over pack/core:
+      MS-CFB v3 container, MS-CAB v1.3 MSZIP cabinet, MSI database
+      streams/catalogs/string pool, standard installation actions, built-in UI
+      dialogs and optional MsiEmbeddedUI DLL embedding. No WiX, MSI SDK or COM
+      dependencies; builds deterministic installers on Linux, Windows and macOS.
+  - bullets:
+      - "build_msi(info, files, opts: Windows_Options, out_dir, allocator) writes <prefix>-<ver>-<build_id>-x64.msi and updates windows-manifest.json. opts.upgrade_code is required and must be a braced GUID."
+      - "Windows_Options carries Feature_Spec, Registry_Entry, Property_KV, shortcuts, PATH feature, quit/uninstall/silent args, firewall rule, done-page text, embedded_ui_dll/filename/messages, test_mode, mtime and keep_existing."
+      - "render_pwsh_script(opts: Pwsh_Script_Options) and write_pwsh_script(opts, out_dir, file_name := \"install.ps1\") generate a PowerShell 7 online installer reading windows-manifest.json, verifying SHA-256 and invoking msiexec (user, machine, quiet, passive, custom dir, uninstall)."
+  - code:
+      lang: odin
+      title: "windows_msi.odin"
+      code: |
+        import core "onaz:pack/core"
+        import "onaz:pack/windows"
+
+        wopts := windows.Windows_Options{
+          upgrade_code = "{83E1A2D6-0000-0000-0000-000000000000}",
+          file_prefix = "my-app",
+          create_shortcuts = true,
+          done_steps_heading = "Installation complete",
+        }
+        msi, merr := windows.build_msi(info, files, wopts, "dist")
+        if merr == .None { defer core.build_result_destroy(&msi, context.allocator) }
+
+        pscript := windows.Pwsh_Script_Options{
+          app_name = "My App", pkg_id = "my-app",
+          upgrade_code = wopts.upgrade_code,
+          default_base_url = "https://example.com/dl",
+        }
+        pwsh_text, perr := windows.render_pwsh_script(pscript)
+        if perr == .None { defer delete(pwsh_text, context.allocator) }
+  - h2: "onaz:pack/setup_ui"
+  - p: >-
+      Customizable two-column graphical installer wizard (680x460) built
+      purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app, with zero
+      OS APIs and cross-compilation to Linux, Windows and macOS. Uses custom
+      window chrome with a draggable titlebar, branding/step-tracker sidebar,
+      animated progress bar and light/dark theme support.
+  - bullets:
+      - "Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:app."
+      - "Custom host: wizard_build(ctx, cfg, state) -> (Wizard_Action, ui.Error) inside a UI frame; call wizard_commit(state) after ui.frame_end commits. titlebar_drag_rect and stamp_window_chrome handle custom titlebar overlays."
+      - "State helpers: wizard_state_init(state, install_dir := \"\", already_installed := false), wizard_add_part(state, Part_Option) -> bool, wizard_set_dir, wizard_dir_string, wizard_selected_bytes. Wizard_Action covers Start_Install/Repair/Uninstall, Cancel, Browse_Folder, Open_Done_Folder, Finish and Launch_And_Finish."
+      - "Setup_Callbacks{user, on_action(user, act, state) -> bool, on_tick(user, state) -> bool}. Try the repository demo with just setup-demo [--dark|--installed|--fail]."
+  - code:
+      lang: odin
+      title: "setup_window.odin"
+      code: |
+        import setup "onaz:pack/setup_ui"
+
+        state: setup.Wizard_State
+        setup.wizard_state_init(&state, "C:/Program Files/My App", false)
+        _ = setup.wizard_add_part(&state, setup.Part_Option{
+          id = "core", title = "Core files", size_bytes = 12_000_000,
+          required = true, selected = true,
+        })
+        cb := setup.Setup_Callbacks{
+          on_action = proc(user: rawptr, act: setup.Wizard_Action, s: ^setup.Wizard_State) -> bool {
+            if act == .Start_Install {
+              s.page = .Progress
+            }
+            return true
+          },
+          on_tick = proc(user: rawptr, s: ^setup.Wizard_State) -> bool {
+            // advance s.progress and switch to .Done when finished
+            return true
+          },
+        }
+        ok := setup.run_window(setup.Wizard_Config{
+          app_name = "My App", version = "1.2.0", subtitle = "Installer",
+          allow_scope = true, allow_folder = true, allow_desktop_shortcut = true,
+        }, &state, cb, &th, text_iface)
+        _ = ok
+  - h2: "Packaging pitfalls"
+  - do_dont:
+      - title: "Destroy what the packager returns"
+        lang: odin
+        do: |
+          rep, err := pack.run_linux(&cfg)
+          if err == .None {
+            defer pack.run_report_destroy(&rep)
+          }
+        dont: |
+          rep, _ := pack.run_linux(&cfg)
+          // leaks artifact paths, hashes and build ids
+          _ = rep
+        note: "Run_Report and Build_Result own allocated strings; loaded YAML configs own strings too."
+      - title: "Supply a real Windows upgrade code"
+        lang: odin
+        do: |
+          opts := windows.Windows_Options{upgrade_code = "{83E1A2D6-1A2B-4C3D-9E8F-001122334455}"}
+        dont: |
+          opts := windows.Windows_Options{} // build_msi returns .Bad_Input
+        note: "build_msi validates the GUID, identity fields and file list before building."
+      - title: "Use explicit formats when you want one artifact"
+        lang: odin
+        do: |
+          cfg.linux.formats = []pack.Linux_Format{.Deb}
+          rep, err := pack.run_linux(&cfg)
+        dont: |
+          // empty formats builds every DEFAULT_LINUX_FORMATS entry
+          cfg.linux.formats = nil
+          rep, err := pack.run_linux(&cfg)
+        note: "An empty linux.formats selects Deb, Rpm, Pacman, Tar, Run, AppImage and Bash_Script; some entries need zstd or an AppImage runtime."

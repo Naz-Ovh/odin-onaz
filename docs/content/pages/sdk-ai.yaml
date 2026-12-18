@@ -1,0 +1,269 @@
+key: sdk-ai
+slug: sdk/ai
+title: "AI Providers (OpenAI, Anthropic, Gemini)"
+brief: "Chat Completions and Responses, Anthropic Messages with tools and prompt caching, Gemini generateContent and embeddings, plus typed SSE streaming."
+see:
+  - sdk
+  - sdk-cloud-dev
+  - sdk-messaging
+  - contract
+blocks:
+  - h2: "onaz:sdk/openai"
+  - p: >-
+      Lean OpenAI-compatible SDK targeting OpenAI out of the box and working
+      with OpenRouter, Groq, DeepSeek, Ollama, vLLM, xAI and Together by
+      changing Config.base_url. An empty api_key omits Authorization for local
+      servers. Requests serialize with njson writers; synchronous responses and
+      SSE chunks decode directly with njson.Cursor. Supports Chat Completions,
+      the Responses API, embeddings, model listing, multipart file upload and a
+      raw do_request escape hatch.
+  - bullets:
+      - "Config{api_key, base_url, organization, project, extra_headers, http_options}. Empty base_url selects DEFAULT_BASE_URL; trailing slashes are trimmed; extra headers are cloned and a caller header with the same name wins."
+      - "Chat_Request carries messages, tools (Tool_Def.parameters is raw JSON schema), tool_choice, parallel_tool_calls, response_format (text, json_object or json_schema), sampling knobs, stop, seed, stream and include_usage."
+      - "Chat returns are owned Chat_Response/Chat_Chunk values with content, reasoning_content, refusal, tool_calls, finish_reason and usage; release with chat_response_destroy/chat_chunk_destroy. Stream handles close with chat_stream_close."
+      - "Responses_Request{model, input, instructions, previous_response_id, max_output_tokens, temperature, stream} drives responses_create and responses_stream; release with responses_response_destroy/responses_chunk_destroy."
+      - "Error enum: None, Invalid_Argument, Http_Error, Sse_Error, Api_Error, Invalid_Json, Closed, Eof, Out_Of_Memory. Pass api_error: ^Api_Error_Info to capture status, message, type, param, code and retry_after_sec."
+  - code:
+      lang: odin
+      title: "openai_chat_and_tools.odin"
+      code: |
+        import "onaz:sdk/openai"
+
+        client: openai.Client
+        if err := openai.client_init(&client, openai.Config{
+          api_key = api_key, // empty is valid for local Ollama/vLLM
+          // base_url = "http://127.0.0.1:11434/v1",
+        }); err != .None {
+          return
+        }
+        defer openai.client_destroy(&client)
+
+        req := openai.Chat_Request{
+          model = "gpt-4o-mini",
+          messages = []openai.Message{{role = "user", content = "Weather in Oslo?"}},
+          tools = []openai.Tool_Def{{
+            name = "get_weather",
+            description = "Current weather for a city",
+            parameters = `{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`,
+          }},
+          tool_choice = "auto",
+        }
+        api_err: openai.Api_Error_Info
+        defer openai.api_error_destroy(&api_err)
+        resp, err := openai.chat_completions(&client, &req, &api_err)
+        if err != .None {
+          // err == .Api_Error: inspect api_err.message / api_err.status
+          return
+        }
+        defer openai.chat_response_destroy(&resp)
+        // resp.content, resp.tool_calls[i].name/arguments, resp.usage
+  - code:
+      lang: odin
+      title: "openai_streaming_and_responses.odin"
+      code: |
+        stream, err := openai.chat_completions_stream(&client, &req)
+        if err != .None { return }
+        defer openai.chat_stream_close(&stream)
+
+        for {
+          chunk, cerr := openai.chat_stream_next(&stream)
+          if cerr == .Eof { break }
+          if cerr != .None { break }
+          // consume chunk.content, chunk.reasoning_content, chunk.tool_calls
+          openai.chat_chunk_destroy(&chunk)
+        }
+
+        rreq := openai.Responses_Request{
+          model = "gpt-4o-mini",
+          input = "Summarize the contract in one sentence.",
+          instructions = "Be concise.",
+        }
+        rresp, rerr := openai.responses_create(&client, &rreq)
+        if rerr == .None {
+          defer openai.responses_response_destroy(&rresp)
+          // rresp.output_text, rresp.tool_calls
+        }
+
+        // Structured output:
+        strict_req := openai.Chat_Request{
+          model = "gpt-4o-mini",
+          messages = []openai.Message{{role = "user", content = "Extract fields"}},
+          response_format = openai.Response_Format{
+            type = "json_schema",
+            name = "item",
+            schema = `{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}`,
+            strict = true,
+          },
+        }
+        _ = strict_req
+  - p: >-
+      Sans-I/O helpers encode_chat_request, parse_chat_response and
+      parse_chat_chunk work without a client for tests, fixtures and custom
+      transports. embeddings_create handles single or batch inputs and
+      files_upload sends multipart/form-data.
+  - h2: "onaz:sdk/anthropic"
+  - p: >-
+      Pure-Odin Anthropic Messages API SDK over onaz:net/http, onaz:net/sse
+      and onaz:encoding/njson. It supports synchronous POST /v1/messages, typed
+      SSE streaming, tool use, prompt caching with cache_control, extended
+      thinking blocks, token counting, model listing and a raw do_request
+      escape hatch. client_init requires a non-empty api_key and defaults
+      base_url to https://api.anthropic.com and api_version to 2023-06-01.
+  - bullets:
+      - "Message_Request{model, max_tokens, system or system_blocks, messages, tools, tool_choice, temperature, top_p, top_k, stop_sequences, stream, thinking}. A Message can carry a plain content string or non-empty blocks."
+      - "Content_Block supports text, tool_use (raw JSON input_json), tool_result (string content or nested content_blocks), thinking and redacted_thinking. Attach Cache_Control{type = \"ephemeral\"} or CACHE_EPHEMERAL to text/tool/system blocks or Tool_Def for prompt caching."
+      - "messages_create returns an owned Message_Response with content blocks, stop_reason and usage (input, output, cache_creation_input_tokens, cache_read_input_tokens); release with message_response_destroy."
+      - "messages_stream yields Stream_Event values with kind (Message_Start, Content_Block_Start/Delta/Stop, Message_Delta, Message_Stop, Ping, Error, Unknown) and delta_type text_delta/input_json_delta/thinking_delta/signature_delta; call stream_event_destroy per event."
+      - "messages_count_tokens posts /v1/messages/count_tokens; list_models supports limit/after_id/before_id pagination; do_request returns Raw_Response (status, copied headers, owned body)."
+  - code:
+      lang: odin
+      title: "anthropic_messages.doc.odin"
+      code: |
+        import "onaz:sdk/anthropic"
+
+        client: anthropic.Client
+        if err := anthropic.client_init(&client, anthropic.Config{
+          api_key = api_key,
+        }); err != .None {
+          return
+        }
+        defer anthropic.client_destroy(&client)
+
+        req := anthropic.Message_Request{
+          model = "claude-sonnet-4-20250514",
+          max_tokens = 512,
+          system_blocks = []anthropic.Content_Block{{
+            type = "text",
+            text = "You are a careful assistant.",
+            cache_control = anthropic.CACHE_EPHEMERAL,
+          }},
+          messages = []anthropic.Message{{role = "user", content = "Hello!"}},
+          tools = []anthropic.Tool_Def{{
+            name = "lookup",
+            description = "Look up an item",
+            input_schema = `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`,
+          }},
+          tool_choice = anthropic.Tool_Choice{type = "auto"},
+        }
+        api_err: anthropic.Api_Error_Info
+        defer anthropic.api_error_destroy(&api_err)
+        resp, err := anthropic.messages_create(&client, &req, &api_err)
+        if err != .None { return }
+        defer anthropic.message_response_destroy(&resp)
+        for block in resp.content {
+          // block.type == "text" / "tool_use"
+          _ = block.text
+          _ = block.input_json
+        }
+  - code:
+      lang: odin
+      title: "anthropic_stream_and_tokens.odin"
+      code: |
+        stream, err := anthropic.messages_stream(&client, &req)
+        if err != .None { return }
+        defer anthropic.stream_close(&stream)
+
+        for {
+          ev: anthropic.Stream_Event
+          ok, nerr := anthropic.stream_next(&stream, &ev)
+          if !ok {
+            if nerr == .Eof { break }
+            break
+          }
+          switch ev.kind {
+          case .Content_Block_Delta:
+            switch ev.delta_type {
+            case "text_delta":       use_text(ev.text)
+            case "input_json_delta": use_json(ev.partial_json)
+            case "thinking_delta":   use_think(ev.thinking)
+            }
+          case .Message_Start: use_message(ev.message)
+          case .Message_Delta: use_usage(ev.usage)
+          case .Error:         use_error(ev.api_error)
+          case .Content_Block_Start, .Content_Block_Stop, .Message_Stop, .Ping, .Unknown:
+          }
+          anthropic.stream_event_destroy(&ev)
+        }
+
+        tokens, terr := anthropic.messages_count_tokens(&client, &req)
+        _ = tokens
+        _ = terr
+  - h2: "onaz:sdk/gemini"
+  - p: >-
+      Pure-Odin Google Gemini REST SDK over onaz:net/http, onaz:net/sse and
+      onaz:encoding/njson. It covers generateContent, SSE streaming with
+      streamGenerateContent?alt=sse, embedContent, model listing, system
+      instructions, function declarations and tool config, structured JSON
+      output, multimodal inline base64 parts and a raw do_request. The API key
+      travels only in x-goog-api-key, never in the URL or error messages.
+  - bullets:
+      - "Generate_Request{contents, system_instruction, tools, tool_config, generation_config}. Content holds role plus []Part; Part supports text, inline_data{mime_type, data}, function_call{name, args} and function_response{name, response} where raw JSON strings pass through."
+      - "Generation_Config optional numbers/booleans use Maybe(T) so zero values can be sent; supports temperature, top_p, top_k, candidate_count, max_output_tokens, stop_sequences, response_mime_type, response_schema, penalties, seed and response_logprobs."
+      - "generate_content(client, model, req, error_info, allocator) accepts model or models/<name>; stream_generate_content returns Generate_Stream with stream_next(&stream) yielding one owned Generate_Response per SSE event and stream_close on every exit."
+      - "embed_content(client, model, req) posts /models/<model>:embedContent with Embed_Request{model, content, task_type, title, output_dimensionality} and returns Embed_Response.values []f64; release with embed_response_destroy."
+      - "list_models(client, page_size, page_token) pages /models. Error is None, Invalid_Argument, Http_Error, Sse_Error, Api_Error, Invalid_Json, Closed, Eof, Out_Of_Memory."
+  - code:
+      lang: odin
+      title: "gemini_generate_and_stream.odin"
+      code: |
+        import "onaz:sdk/gemini"
+
+        client: gemini.Client
+        if err := gemini.client_init(&client, gemini.Config{api_key = api_key}); err != .None {
+          return
+        }
+        defer gemini.client_destroy(&client)
+
+        req := gemini.Generate_Request{
+          contents = []gemini.Content{{
+            role = "user",
+            parts = []gemini.Part{
+              {text = "Describe this image as JSON."},
+              {inline_data = gemini.Inline_Data{mime_type = "image/png", data = base64_png}},
+            },
+          }},
+          generation_config = gemini.Generation_Config{
+            response_mime_type = "application/json",
+            response_schema = `{"type":"object","properties":{"caption":{"type":"string"}},"required":["caption"]}`,
+          },
+        }
+        resp, err := gemini.generate_content(&client, "gemini-2.0-flash", req)
+        if err != .None { return }
+        defer gemini.generate_response_destroy(&resp)
+        for cand in resp.candidates {
+          for part in cand.content.parts { _ = part.text }
+        }
+
+        stream, serr := gemini.stream_generate_content(&client, "gemini-2.0-flash", req)
+        if serr != .None { return }
+        defer gemini.stream_close(&stream)
+        for {
+          chunk, cerr := gemini.stream_next(&stream)
+          if cerr == .Eof { break }
+          if cerr != .None { break }
+          // consume chunk.candidates parts
+          gemini.generate_response_destroy(&chunk)
+        }
+  - code:
+      lang: odin
+      title: "gemini_embed_and_offline_codecs.odin"
+      code: |
+        emb, err := gemini.embed_content(&client, "text-embedding-004", gemini.Embed_Request{
+          content = gemini.Content{
+            role = "user",
+            parts = []gemini.Part{{text = "hello world"}},
+          },
+          task_type = "RETRIEVAL_DOCUMENT",
+        })
+        if err == .None {
+          defer gemini.embed_response_destroy(&emb)
+          // emb.values
+        }
+
+        // Sans-I/O helpers for tests and custom transports:
+        body, eerr := gemini.encode_generate_request(req)
+        _ = body
+        _ = eerr
+        parsed, perr := gemini.parse_generate_response(body)
+        _ = parsed
+        _ = perr

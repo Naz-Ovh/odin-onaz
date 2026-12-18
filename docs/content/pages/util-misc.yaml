@@ -1,0 +1,172 @@
+key: util-misc
+slug: pack/misc
+title: "i18n, Logging & QuickJS"
+brief: "Build-time i18n catalogs with fallback chains, CLDR plurals and placeholders, rotating structured application logs, and a sandboxed QuickJS-ng engine."
+see:
+  - pack
+  - pack-app
+  - contract
+blocks:
+  - h2: "onaz:i18n"
+  - p: >-
+      Reusable build-time i18n runtime for any Odin application. The caller
+      supplies catalog tables (one flat string blob plus offset/length tables,
+      usually generated at build time) and the package resolves texts, language
+      metadata, locale tags, CLDR plural forms and {name} placeholders against
+      them. No language, key or text is built in and no locale is assumed.
+      All lookups are allocation-free slices of the blob; returned strings
+      borrow the catalog and must never be freed.
+  - bullets:
+      - "Catalog{blob, language_count, key_count, default_language, lang_code_offsets/lens, lang_native_offsets/lens, lang_rtl, text_offsets/lens, plural_text_offsets/lens}. Table spans are language-major; out-of-range indices, short tables and overflowing spans fail safe to \"\" or the fallback index."
+      - "get(catalog, lang, key) walks the fallback chain (pt-BR -> pt -> default), resolving it on every call. Agents with many lookups resolve once with resolve_chain(catalog, tag) -> (Lang_Chain, bool) or chain_for_lang(catalog, lang), then call get_in_chain(catalog, chain, key)."
+      - "lang_from_code(catalog, tag) matches exact or primary subtag; lang_info returns Lang_Info{code, native_name, rtl}; detect_os_lang inspects LC_ALL, LC_MESSAGES and LANG; tag helpers include find_code, trim_tag_suffix, primary_subtag, has_subtag and code_equal."
+      - "Plurals: Plural_Category is Other, Zero, One, Two, Few, Many (Other is zero and fallback). plural_category_for_code(code, n) and plural_category(catalog, lang, n) compute CLDR cardinal rules for integer counts; get_plural(catalog, lang, key, n) picks the category form of each chain entry by its own language rules, then that entry's other form, then plain chain text. Nil plural tables behave like get."
+      - "Placeholders: format_into(dst, template, params: []Placeholder) -> (string, bool), format_catalog_into(dst, catalog, lang, key, params) and format_in_chain_into. {{ and }} escape literal braces; unknown or malformed placeholders stay literal; overflow returns the written prefix with ok = false."
+  - code:
+      lang: odin
+      title: "i18n_runtime.odin"
+      code: |
+        import i18n "onaz:i18n"
+
+        catalog := i18n.Catalog{
+          blob = blob, // generated packed strings
+          language_count = 2,
+          key_count = 2,
+          default_language = 0,
+          lang_code_offsets = code_offsets[:], lang_code_lens = code_lens[:],
+          lang_native_offsets = native_offsets[:], lang_native_lens = native_lens[:],
+          lang_rtl = rtl_flags[:],
+          text_offsets = text_offsets[:], text_lens = text_lens[:],
+          // optional plural tables: one entry per language*key*category
+          plural_text_offsets = plural_offsets[:], plural_text_lens = plural_lens[:],
+        }
+        chain, _ := i18n.resolve_chain(catalog, "pt-BR")
+        text := i18n.get_in_chain(catalog, chain, key)
+        many := i18n.get_plural(catalog, lang, key, 5)
+
+        buf: [128]u8
+        line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{
+          {"size", "1.2 MB"},
+        })
+        _ = text; _ = many; _ = line; _ = ok
+  - h2: "onaz:log"
+  - p: >-
+      Central log file for every process at <data dir>/logs/<file_name>, appended
+      one whole line per write (open/append/close per line), rotating to
+      <file_name>.1 past 2 MiB, with start/exit lines and URL redaction. Import
+      it as applog because Odin forbids a second package named log next to
+      core:log. The package is app-neutral: defaults are app.log and label app,
+      and callers choose names through Options. OS-agnostic over core:os,
+      core:log, core:time, core:sync and utf8.
+  - bullets:
+      - "install(data_dir, process_label, mirror_stderr, allocator) -> (logger, state, ok) is the short form. install_with_options(data_dir, mirror_stderr, options, allocator) accepts Options{file_name, process_label, env_var, lowest_level, has_lowest_level, format, outputs, max_backups, max_bytes}. Assign the logger to context.logger at the top level of a proc body so the context mutation reaches later calls."
+      - "Level precedence: explicit lowest_level wins; otherwise env_var read as exactly debug gives Debug; otherwise Info. file_name must be one safe filename component (valid_file_name), process_label at most 128 bytes without controls/brackets/separators, and env_var printable ASCII without '=' or whitespace."
+      - "Formats: .Text (default key=value fields) or .Json_Lines (one JSON object per line with ts, level, process, pid, component, message, then fields). outputs replaces destinations; each output carries its own format through output_file(format) or output_stderr(format), cloned at install. max_backups is 1..99 (0 selects 1); max_bytes overrides the 2 MiB cap."
+      - "Fields: write_fields(state, level, text, fields) and wrappers debug_fields/info_fields/warn_fields/error_fields; builders field_str, field_i64, field_u64, field_f64, field_bool. Fielded calls name the state explicitly because core:log has no field channel; rendering is zero-allocation into a fixed line buffer and honours the installed level."
+      - "Lifecycle: write_start(state) and write_exit(state, code) emit process markers, log_path reports the active file, and destroy(state) closes outputs and frees state. redact_url(url, buf) keeps scheme://host/path only, stripping userinfo, query and fragment; never log cookies, auth headers or POST data."
+      - "Validation helpers valid_file_name, valid_process_label and valid_env_var_name are public. Invalid names, labels, env vars, backup counts or byte caps fail install with ok = false before allocating. Defaults: MAX_BYTES 2*1024*1024, LINE_MAX 4096, DEFAULT_BACKUPS 1, MAX_BACKUPS 99."
+  - code:
+      lang: odin
+      title: "applog_install.odin"
+      code: |
+        import applog "onaz:log"
+        import "core:log"
+
+        logger, state, ok := applog.install_with_options(data_dir, mirror_stderr, applog.Options{
+          file_name = "myapp.log",
+          process_label = "worker",
+          env_var = "MYAPP_LOG", // "debug" enables Debug when set
+          format = .Text,
+          outputs = []applog.Output{
+            applog.output_file(.Text),
+            applog.output_stderr(.Json_Lines),
+          },
+          max_backups = 3,
+          max_bytes = 1 << 20,
+        }, context.allocator)
+        if !ok { return }
+
+        context.logger = logger
+        applog.write_start(state)
+        defer applog.destroy(state)
+
+        log.infof("download started id=%d", 42)
+        applog.info_fields(state, "download done", {
+          applog.field_str("file", "a b.bin"),
+          applog.field_u64("id", 7),
+        })
+        applog.warn_fields(state, "retrying", {
+          applog.field_str("error", err_text),
+        })
+
+        url_buf: [256]byte
+        safe := applog.redact_url("https://user:pass@example.com/a?token=secret#frag", url_buf[:])
+        _ = safe // "https://example.com/a"
+  - h2: "onaz:js"
+  - p: >-
+      Sandboxed QuickJS-ng 0.17.0 engine for Odin: one runtime and one global
+      context per Engine, ECMAScript globals only (no std/os modules, files,
+      network or timers), with heap, stack and wall-clock limits, cancellation,
+      typed Value handles, bytecode and host callbacks. Import as onaz:js. The
+      native archive (lib/libonaz_qjs.a or .lib) is generated, not shipped:
+      build it with just js-lib (Linux/macOS via lib/js/build_lib.sh, Windows
+      via lib/js/build_lib.ps1). Targets without a binding use ffi_stub.odin,
+      where QJS_SUPPORTED is false and engine_create returns .Unsupported.
+  - bullets:
+      - "Lifecycle: config_default() returns Config{memory_limit, max_stack_size, timeout_ms}; engine_create(config := {}, allocator) -> (^Engine, Js_Error) and engine_destroy(eng). Defaults are DEFAULT_MEMORY_LIMIT 128 MiB, DEFAULT_MAX_STACK 512 KiB and DEFAULT_TIMEOUT_MS 2000; a negative timeout_ms disables the wall-clock limit."
+      - "Execution: engine_eval_string(eng, source, allocator) -> (string, Js_Error), engine_eval for []u8, engine_call(eng, name, args: []string, allocator), engine_compile(eng, source, strip, allocator) -> ([]u8, Js_Error) and engine_eval_bytecode(eng, bytecode, allocator). Returned strings/bytes are caller-owned; last-error message and stack belong to the engine until the next run or destroy."
+      - "Limits and cancellation: engine_set_timeout_ms, engine_set_memory_limit, engine_cancel_handle(eng) -> Cancel_Handle and engine_cancel(handle). A cancel stops the next run at its first poll; each cancel stops exactly one run. engine_gc and engine_memory_usage expose GC and Memory_Usage statistics; engine_run_jobs runs queued promise jobs."
+      - "Globals and typed values: engine_set_global_string, engine_set_global_value, engine_eval_value and value constructors/value_free/value_kind/value_to_*/value_as_*, value_get_prop/value_set_prop, value_get_index/value_set_index and value_length. A Value is an opaque handle; the zero value reads as undefined. Destroy the engine frees the table, and JS_FreeRuntime asserts no leaked refcounts."
+      - "Host callbacks: engine_set_global_function(eng, name, fn: Host_Proc, user := nil, length := 0). Host_Proc is proc \"odin\" (eng: ^Engine, args: []Value, user: rawptr) -> Host_Result; build results with return_undefined, return_null, return_bool, return_number, return_string, return_value, return_throw and return_throw_type. The registrant's context is restored for every call."
+      - "Exceptions return .Exception with engine_last_error_message/engine_last_error_stack filled; other Js_Error values include None, Init, Timeout, Cancelled, Out_Of_Memory, Not_A_Function, Invalid_Name, Invalid_Argument, Allocation_Failed and Unsupported."
+  - code:
+      lang: odin
+      title: "quickjs_sandbox.odin"
+      code: |
+        import "onaz:js"
+
+        eng, err := js.engine_create(js.Config{
+          memory_limit = 32 << 20,
+          timeout_ms = 1000,
+        })
+        if err != .None { return }
+        defer js.engine_destroy(eng)
+
+        _ = js.engine_set_global_string(eng, "player", player_js)
+        out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
+        if eerr == .None {
+          defer delete(out, context.allocator)
+        } else if eerr == .Exception {
+          msg := js.engine_last_error_message(eng)
+          _ = msg
+        }
+
+        host :: proc(eng: ^js.Engine, args: []js.Value, user: rawptr) -> js.Host_Result {
+          if len(args) == 0 {
+            return js.return_throw_type("expected an argument")
+          }
+          // return_string borrows bytes until the dispatch copies them,
+          // so return static or engine-lived storage, never a freed temp.
+          return js.return_number(42)
+        }
+        _ = js.engine_set_global_function(eng, "echo", host)
+
+        handle := js.engine_cancel_handle(eng)
+        _ = handle
+        // From another thread: js.engine_cancel(handle)
+  - code:
+      lang: odin
+      title: "quickjs_typed_values.odin"
+      code: |
+        import "onaz:js"
+
+        v, verr := js.engine_eval_value(eng, "({name: 'demo', count: 3})")
+        if verr == .None {
+          defer js.value_free(v)
+          name_v, gerr := js.value_get_prop(v, "name")
+          if gerr == .None {
+            defer js.value_free(name_v)
+            name, serr := js.value_as_string(name_v, context.allocator)
+            if serr == .None { defer delete(name, context.allocator) }
+          }
+        }

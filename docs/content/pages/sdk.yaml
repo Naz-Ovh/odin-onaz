@@ -1,0 +1,54 @@
+key: sdk
+slug: sdk
+title: "SDKs"
+brief: "Pure-Odin SDKs for AI providers, cloud and developer APIs, and messaging platforms over onaz:net/http and onaz:encoding/njson."
+aliases:
+  - sdks
+see:
+  - contract
+  - sdk-ai
+  - sdk-cloud-dev
+  - sdk-messaging
+blocks:
+  - h2: "SDK collection"
+  - p: >-
+      The seven onaz:sdks live under onaz:sdk/* and share one design: typed
+      request and response structs, an explicit Config, owning destructors for
+      every decoded value, and transport delegated to onaz:net/http, SSE and
+      WebSocket. Request bodies are written directly with njson scalar writers
+      and responses decode through njson.Cursor without building a JSON DOM.
+      Library code never uses context.temp_allocator and never leaks tokens or
+      API keys into error values.
+  - table:
+      headers:
+        - "Child page"
+        - "Packages and focus"
+      rows:
+        - - "AI Providers (sdk-ai)"
+          - "onaz:sdk/openai, onaz:sdk/anthropic and onaz:sdk/gemini: chat, messages, responses, embeddings, tools, structured output and SSE streaming."
+        - - "Cloud & Dev (sdk-cloud-dev)"
+          - "onaz:sdk/s3 with zero-allocation AWS SigV4 and S3-compatible CRUD/multipart/presigning, and onaz:sdk/github with REST, GraphQL, App JWTs and webhooks."
+        - - "Messaging (sdk-messaging)"
+          - "onaz:sdk/telegram Bot API polling/webhooks/multipart and onaz:sdk/discord REST, embeds, Ed25519 interactions and Gateway v10."
+  - h2: "Shared conventions"
+  - bullets:
+      - "Every client has client_init(client, config, allocator := context.allocator) and client_destroy(client). Strings that the client owns are cloned during init; extra headers and http_options stay borrowed for the client lifetime unless noted."
+      - "Every fallible call is marked @(require_results) and returns a package Error enum with .None as success. Non-2xx responses become .Api_Error (or .S3_Error) and can fill an optional api_error out-parameter carrying status, message and retry hints."
+      - "Every decoded value owns its strings and slices through the allocator supplied at the call site and exposes a matching *_destroy proc. Destroy helpers are safe on zero values and repeated calls."
+      - "Streaming APIs return a stream handle after the response head is validated, yield one owned decoded item per next call, signal .Eof on clean end, and close idempotently."
+      - "Raw escape hatches (do_request, call_method, request_raw) let applications call provider-specific endpoints while keeping the shared auth, header and error pipeline."
+  - code:
+      lang: odin
+      title: "one_import.odin"
+      code: |
+        package main
+
+        import "onaz:sdk/openai"
+        import "onaz:sdk/github"
+        import "onaz:sdk/telegram"
+
+        // They are independent packages: import only the SDKs the app links.
+        _ :: openai.Client{}
+        _ :: github.Client{}
+        _ :: telegram.Client{}
+  - package_group: sdks

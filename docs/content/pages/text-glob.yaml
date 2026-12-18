@@ -1,0 +1,113 @@
+key: text-glob
+slug: cli-text/glob
+title: "Glob & Gitignore"
+brief: "Linear-time glob matching with ** segments, multi-pattern Glob_Set indexes, and a .gitignore rule engine that never allocates while matching."
+see:
+  - cli-text
+  - cli-clio
+  - text-markdown
+  - contract
+blocks:
+  - h2: "onaz:text/glob"
+  - p: >-
+      Pure-Odin, WASM-safe, linear-time glob matching, a multi-pattern Glob_Set
+      and a .gitignore rule engine. Matching never allocates: match,
+      pattern_match, set_match_any, set_match_indices and gitignore_is_ignored
+      perform no heap allocation. The matcher uses an iterative two-pointer
+      algorithm with saved restart indices for * and **, so patterns such as
+      a*a*a*a*a*a*a*a*a*a*b stay strictly O(m * n) instead of backtracking
+      exponentially.
+  - h2: "Syntax and options"
+  - bullets:
+      - "* matches any bytes except /; ** as a whole path segment matches zero or more path segments. A trailing /** requires at least one segment after the prefix; **/ matches zero or more leading segments and /**/ matches zero or more middle segments."
+      - "? matches one non-separator byte; [abc], [a-z], [!a-z] and [^a-z] match character classes; backslash escapes the following byte and a trailing unescaped backslash is invalid."
+      - "{a,b,c} tries alternatives with nesting bounded by MAX_BRACE_DEPTH 8; exceeding the bound returns .Too_Many_Braces. With allow_braces = false braces are literal bytes."
+      - "Options{case_insensitive, normalize_separators, allow_braces}; DEFAULT_OPTIONS sets allow_braces = true. case_insensitive folds ASCII letters; normalize_separators treats backslash in the matched path as / while pattern backslash remains an escape."
+      - "Error enum: None, Invalid_Pattern, Unclosed_Bracket, Unclosed_Brace, Too_Many_Braces, Out_Of_Memory."
+  - h2: "Single pattern and compiled patterns"
+  - p: >-
+      match(pattern, path, opts := DEFAULT_OPTIONS) -> (matched, err) validates
+      and matches a single pattern without allocating. validate(pattern, opts)
+      checks the pattern alone. compile(pattern, opts, allocator) clones the
+      pattern and classifies it as Exact, Extension, Prefix, Contains or
+      General, extracting literal prefix/suffix pre-filters for General
+      patterns. pattern_destroy frees the compiled pattern.
+  - code:
+      lang: odin
+      title: "match.odin"
+      code: |
+        import "onaz:text/glob"
+
+        matched, err := glob.match("src/**/*.odin", "src/pkg/main.odin")
+        if err != .None {
+          // Invalid_Pattern, Unclosed_Bracket, Unclosed_Brace, Too_Many_Braces
+          return
+        }
+        if matched {
+          // handle match
+        }
+
+        p, cerr := glob.compile("**/*.odin")
+        if cerr == .None {
+          defer glob.pattern_destroy(&p)
+          if glob.pattern_match(&p, "lib/text/glob/glob_test.odin") {
+            // fast classified match
+          }
+        }
+  - h2: "Multi-pattern Glob_Set"
+  - p: >-
+      Glob_Set stores compiled rules contiguously. Exact literals and extension
+      suffixes are indexed with small open-addressed hash tables so
+      set_match_any skips unrelated rules in constant time; remaining prefix,
+      contains and general rules are pre-filtered and matched in order.
+      set_add returns the new rule index. set_match_indices writes up to
+      len(out) matching rule indices in ascending order and returns the count
+      written.
+  - code:
+      lang: odin
+      title: "glob_set.odin"
+      code: |
+        import "onaz:text/glob"
+
+        s: glob.Glob_Set
+        glob.set_init(&s)
+        defer glob.set_destroy(&s)
+
+        idx1, e1 := glob.set_add(&s, "*.odin")
+        idx2, e2 := glob.set_add(&s, "src/**/*.c")
+        _ = idx1; _ = idx2; _ = e2
+
+        if glob.set_match_any(&s, "src/main.odin") {
+          // at least one rule matched
+        }
+        out: [16]int
+        n := glob.set_match_indices(&s, "src/main.odin", out[:])
+        if n > 0 {
+          first_index := out[0]
+          _ = first_index
+        }
+        _ = e1
+  - h2: "Gitignore rules"
+  - p: >-
+      gitignore_parse(src, allocator) parses a .gitignore source into owned
+      rules; gitignore_destroy frees them. gitignore_is_ignored(&gi, rel_path,
+      is_dir := false) reports whether a relative path is ignored by the rules.
+      The zero Gitignore value is valid and ignores nothing.
+  - bullets:
+      - "Blank lines and # comments are skipped; \\# matches a literal #. Trailing unescaped spaces are trimmed and \\  keeps a space."
+      - "Leading ! negates a rule and the last matching rule wins. A trailing / makes a rule directory-only and also matches ancestor directories of a path."
+      - "A leading or middle / anchors a rule to the base directory; rules without a slash match a basename at any depth. **/, /**, and /**/ use the same linear matcher."
+      - "Rules match affected ancestor directories, so ignoring a directory ignores paths beneath it unless a later negated rule matches them."
+      - "Gitignore patterns compile with allow_braces = false, case-sensitive and separator-normalized matching, mirroring Git's fnmatch behavior."
+  - code:
+      lang: odin
+      title: "gitignore.odin"
+      code: |
+        import "onaz:text/glob"
+
+        gi, err := glob.gitignore_parse("build/\n*.log\n!important.log\n")
+        if err != .None { return }
+        defer glob.gitignore_destroy(&gi)
+
+        _ = glob.gitignore_is_ignored(&gi, "build/out.txt", false) // true
+        _ = glob.gitignore_is_ignored(&gi, "important.log", false) // false

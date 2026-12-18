@@ -1,0 +1,43 @@
+key: cli-text
+slug: cli-text
+title: "CLI, Terminal & Text"
+brief: "Zero-allocation argument parsing, terminal UI core and widgets, Markdown, glob/gitignore matching, and Unicode normalization."
+aliases:
+  - terminal
+  - text
+see:
+  - contract
+  - cli-clio
+  - cli-term
+  - text-markdown
+  - text-glob
+  - text-unicode
+blocks:
+  - h2: "CLI, terminal and text packages"
+  - p: >-
+      This group covers command-line parsing and the text-facing building
+      blocks for terminal and tooling applications. All six packages are pure
+      Odin over core: packages; clio, text/markdown, text/glob and
+      text/unicode_norm are individually checked on js_wasm32, and the
+      terminal core keeps OS calls isolated to its Linux TTY driver with
+      portable stubs elsewhere.
+  - table:
+      headers:
+        - "Child page"
+        - "Packages and focus"
+      rows:
+        - - "CLI Parser (cli-clio)"
+          - "onaz:clio: zero-allocation lexer, declarative command tree, struct-tag binding, env fallback, aligned help and Bash/Zsh/Fish/PowerShell completions."
+        - - "Terminal UI & Widgets (cli-term)"
+          - "onaz:term: double-buffered grapheme screen, diff renderer, sans-I/O input parser and Linux TTY; onaz:term/widget: constraint layout, widgets and prompts."
+        - - "Markdown Parser & Renderers (text-markdown)"
+          - "onaz:text/markdown: SIMD zero-copy CommonMark/GFM pull parser with HTML and ANSI renderers."
+        - - "Glob & Gitignore (text-glob)"
+          - "onaz:text/glob: linear-time ** matching, compiled patterns, Glob_Set multi-pattern sets and a .gitignore engine."
+        - - "Unicode Normalization (text-unicode)"
+          - "onaz:text/unicode_norm: Unicode 17.0 NFC, NFD, NFKC and NFKD with a streaming normalizer."
+  - bullets:
+      - "No library package uses context.temp_allocator; allocating APIs take an explicit allocator and pair resources with destroy calls."
+      - "Matching, parsing, layout and prompt state machines allocate nothing on hot paths; fixed inline buffers keep cells, values and filters bounded."
+      - "Sans-I/O cores: terminal widgets and prompts consume term.Event values, and the Markdown parser emits an event stream that renderers or custom consumers drive."
+  - package_group: cli_text
