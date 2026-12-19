@@ -270,6 +270,44 @@ complete_control :: proc(c: ^Codec, payload: []u8) -> (Event, Error) {
 	return control_event(c.hdr.opcode, payload)
 }
 
+// complete_compressed_message stages compressed bytes, inflates into frag,
+// verifies text, and returns the completed Message event.
+@(private, require_results)
+complete_compressed_message :: proc(c: ^Codec, compressed: []u8) -> (Event, Error) {
+	if err := prepare_inflate_input(c, compressed); err != .None {
+		return nil, err
+	}
+	compressed_len := len(compressed)
+	clear(&c.frag)
+	if rerr := reserve(&c.frag, compressed_len); rerr != nil {
+		return nil, .Out_Of_Memory
+	}
+	if err := inflate_prepared(c, &c.frag); err != .None {
+		return nil, err
+	}
+	if c.frag_kind == .Text && !utf8_validate(c.frag[:]) {
+		c.frag_active = false
+		return nil, .UTF8
+	}
+	c.frag_active = false
+	return Message{kind = c.frag_kind, data = c.frag[:]}, .None
+}
+
+// complete_whole_compressed handles a whole compressed data frame already
+// present in the caller buffer: unmask payload in place, arm assembly state,
+// and complete the message through the shared compressed path.
+@(private, require_results)
+complete_whole_compressed :: proc(c: ^Codec, hdr: Frame_Header, payload: []u8) -> (Event, Error) {
+	if hdr.masked {
+		mask_apply(payload, hdr.mask_key, 0)
+	}
+	c.frag_active = true
+	c.frag_kind = .Text if hdr.opcode == .Text else .Binary
+	c.frag_compressed = true
+	c.utf8 = {}
+	return complete_compressed_message(c, payload)
+}
+
 // complete_message finishes a data message whose (possibly compressed)
 // bytes are fully assembled in c.frag: decompress if needed, verify
 // text, and produce the Message event. Non-final frames return a nil
@@ -279,18 +317,9 @@ complete_message :: proc(c: ^Codec) -> (Event, Error) {
 		return nil, .Need_More
 	}
 	if c.frag_compressed {
-		// Stage the compressed bytes into inf_in (prepare copies), so
-		// frag can be cleared and reused as the decompressed output.
-		prepare_inflate_input(c, c.frag[:])
-		clear(&c.frag)
-		if err := inflate_prepared(c, &c.frag); err != .None {
-			return nil, err
-		}
-		if c.frag_kind == .Text && !utf8_validate(c.frag[:]) {
-			c.frag_active = false
-			return nil, .UTF8
-		}
-	} else if c.frag_kind == .Text {
+		return complete_compressed_message(c, c.frag[:])
+	}
+	if c.frag_kind == .Text {
 		if !utf8_validate_finish(&c.utf8) {
 			c.frag_active = false
 			return nil, .UTF8
@@ -368,8 +397,9 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 				return hlen, nil, perr
 			}
 			plen := int(hdr.payload_len)
+			fits := plen <= len(data) - hlen
 			is_data := hdr.opcode == .Text || hdr.opcode == .Binary
-			if is_data && hdr.fin && !hdr.rsv1 && !c.frag_active && len(data) >= hlen + plen {
+			if is_data && hdr.fin && !hdr.rsv1 && !c.frag_active && fits {
 				payload := data[hlen:hlen + plen]
 				if hdr.masked && plen > 0 {
 					mask_apply(payload, hdr.mask_key, 0)
@@ -380,7 +410,12 @@ feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)
 				}
 				return hlen + plen, Message{kind = kind, data = payload}, .None
 			}
-			if opcode_is_control(hdr.opcode) && len(data) >= hlen + plen {
+			if is_data && hdr.fin && hdr.rsv1 && !c.frag_active && plen > 0 && fits {
+				cev, cerr := complete_whole_compressed(c, hdr, data[hlen:hlen + plen])
+				reset_header(c)
+				return hlen + plen, cev, cerr
+			}
+			if opcode_is_control(hdr.opcode) && fits {
 				payload := data[hlen:hlen + plen]
 				if hdr.masked && plen > 0 {
 					mask_apply(payload, hdr.mask_key, 0)

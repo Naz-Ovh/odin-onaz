@@ -417,7 +417,11 @@ sink_stream_proc :: proc(stream_data: rawptr, mode: io.Stream_Mode, p: []byte, o
 		if s.out == nil {
 			return 0, .Unsupported
 		}
-		append(s.out, ..p)
+		if _, aerr := append(s.out, ..p); aerr != nil {
+			// Mark allocator failure for compress_payload; io.Error has no OOM.
+			s.out = nil
+			return 0, .Unknown
+		}
 		return i64(len(p)), nil
 	case .Query:
 		return io.query_utility({.Write, .Query})
@@ -431,14 +435,10 @@ dyn_with :: proc(allocator: runtime.Allocator) -> [dynamic]u8 {
 	return d
 }
 
+@(private)
+INFLATE_TAIL :: [9]u8{0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff}
+
 ensure_inflate_buffers :: proc(c: ^Codec) -> Error {
-	if c.inf_backing == nil {
-		b, berr := make([]u8, 65536, c.allocator)
-		if berr != nil {
-			return .Out_Of_Memory
-		}
-		c.inf_backing = b
-	}
 	if c.rdr_window == nil {
 		// 32 KiB history plus a 128 KiB decode chunk plus slack.
 		w, werr := make([]u8, 32768 + 131072 + 1024, c.allocator)
@@ -460,24 +460,37 @@ ensure_inflate_buffers :: proc(c: ^Codec) -> Error {
 // prepare_inflate_input stages compressed bytes plus the restored
 // sync-flush tail and an empty final stored block for inflate_prepared.
 prepare_inflate_input :: proc(c: ^Codec, compressed: []u8) -> Error {
+	if len(compressed) > max(int) - len(INFLATE_TAIL) {
+		return .Too_Large
+	}
+	total := len(compressed) + len(INFLATE_TAIL)
 	clear(&c.inf_in)
-	append(&c.inf_in, ..compressed)
-	append(&c.inf_in, 0x00, 0x00, 0xff, 0xff, 0x01, 0x00, 0x00, 0xff, 0xff)
+	if rerr := reserve(&c.inf_in, total); rerr != nil {
+		clear(&c.inf_in)
+		return .Out_Of_Memory
+	}
+	if _, aerr := append(&c.inf_in, ..compressed); aerr != nil {
+		clear(&c.inf_in)
+		return .Out_Of_Memory
+	}
+	tail := INFLATE_TAIL
+	if _, aerr := append(&c.inf_in, ..tail[:]); aerr != nil {
+		clear(&c.inf_in)
+		return .Out_Of_Memory
+	}
 	return .None
 }
 
-// inflate_prepared inflates the staged input into out, capping the
-// output at c.max_message (the zip-bomb guard). History is seeded from
-// c.history when context takeover applies to this direction and updated
-// on success.
+// inflate_prepared inflates the staged input in place into out, capping
+// the output at c.max_message (the zip-bomb guard). History is seeded
+// from c.history when context takeover applies to this direction and
+// updated on success.
 inflate_prepared :: proc(c: ^Codec, out: ^[dynamic]u8) -> Error {
 	if err := ensure_inflate_buffers(c); err != .None {
 		return err
 	}
-	c.src.data = c.inf_in[:]
-	c.src.pos = 0
-	stream := io.Stream{procedure = source_stream_proc, data = &c.src}
-	ctx, _ := compress.init_context_from_stream(stream, buffer = c.inf_backing, allocator = c.allocator)
+	input := c.inf_in[:]
+	ctx := compress.init_context_from_slice(&input)
 	defer compress.destroy_context(&ctx)
 	iopts := compress.Options{buffer = c.rdr_window}
 	if rerr := deflate.reader_init(c.rdr, (^compress.Context)(rawptr(&ctx)), .Raw, -1, iopts, c.allocator); rerr != nil {
@@ -567,9 +580,26 @@ reset_compressor :: proc(c: ^Codec) -> Error {
 	return ensure_compressor(c)
 }
 
+@(private)
+output_aliases_input :: proc(data: []u8, out: ^[dynamic]u8) -> bool {
+	if out == nil || len(data) == 0 || cap(out^) <= 0 {
+		return false
+	}
+	base := uintptr(raw_data(out^[:]))
+	start := uintptr(raw_data(data))
+	if base == 0 || start == 0 {
+		return false
+	}
+	if start >= base {
+		return start - base < uintptr(cap(out^))
+	}
+	return base - start < uintptr(len(data))
+}
+
 // compress_payload compresses data into out (the stripped permessage-
 // deflate payload) using the codec compressor: persistent across calls
-// with context takeover, reset per call without it.
+// with context takeover, reset per call without it. If data overlaps out's
+// backing storage, output is staged in comp_out until compression finishes.
 compress_payload :: proc(c: ^Codec, data: []u8, out: ^[dynamic]u8) -> Error {
 	if codec_send_no_takeover(c) {
 		if err := reset_compressor(c); err != .None {
@@ -578,23 +608,51 @@ compress_payload :: proc(c: ^Codec, data: []u8, out: ^[dynamic]u8) -> Error {
 	} else if err := ensure_compressor(c); err != .None {
 		return err
 	}
-	clear(&c.comp_out)
+	staged := output_aliases_input(data, out)
+	target := out
+	if staged {
+		clear(&c.comp_out)
+		target = &c.comp_out
+	}
 	clear(out)
+	c.comp_sink.out = target
+	defer c.comp_sink.out = &c.comp_out
 	n, werr := deflate.writer_write(&c.comp_writer, data)
 	if werr != nil {
+		oom := c.comp_sink.out == nil
+		clear(out)
+		if oom {
+			return .Out_Of_Memory
+		}
 		return map_deflate_error(werr)
 	}
 	if n != len(data) {
+		clear(out)
 		return .Deflate
 	}
 	if ferr := deflate.writer_flush(&c.comp_writer); ferr != nil {
+		oom := c.comp_sink.out == nil
+		clear(out)
+		if oom {
+			return .Out_Of_Memory
+		}
 		return map_deflate_error(ferr)
 	}
-	m := len(c.comp_out)
-	if m < 4 || c.comp_out[m - 4] != 0x00 || c.comp_out[m - 3] != 0x00 || c.comp_out[m - 2] != 0xff || c.comp_out[m - 1] != 0xff {
+	m := len(target)
+	if m < 4 || target[m - 4] != 0x00 || target[m - 3] != 0x00 || target[m - 2] != 0xff || target[m - 1] != 0xff {
+		clear(out)
 		return .Deflate
 	}
-	append(out, ..c.comp_out[:m - 4])
+	trimmed := m - 4
+	if staged {
+		if _, aerr := append(out, ..c.comp_out[:trimmed]); aerr != nil {
+			clear(out)
+			return .Out_Of_Memory
+		}
+	} else if rerr := resize(out, trimmed); rerr != nil {
+		clear(out)
+		return .Out_Of_Memory
+	}
 	return .None
 }
 
@@ -635,7 +693,9 @@ decompress_permessage :: proc(data: []u8, max_output: int, allocator := context.
 		return nil, cerr
 	}
 	c.inf_in = dyn_with(allocator)
-	prepare_inflate_input(&c, data)
+	if perr := prepare_inflate_input(&c, data); perr != .None {
+		return nil, perr
+	}
 	buf := dyn_with(allocator)
 	if ierr := inflate_prepared(&c, &buf); ierr != .None {
 		delete(buf)

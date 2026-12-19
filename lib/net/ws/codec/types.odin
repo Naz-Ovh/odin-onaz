@@ -181,14 +181,14 @@ Codec :: struct {
 	// Permessage-deflate receive side.
 	history:     [dynamic]u8, // last decompressed bytes (takeover only)
 	inf_in:      [dynamic]u8, // compressed payload + terminator scratch
-	inf_backing: []u8,        // inflater stream context backing (lazy)
+	inf_backing: []u8,        // retained field; slice-context inflation needs no backing
 	rdr_window:  []u8,        // inflater history window (lazy)
 	rdr:         ^deflate.Reader,
 	src:         Source,
 
 	// Permessage-deflate send side.
 	enc_scratch: [dynamic]u8, // compressed payload being framed
-	comp_out:    [dynamic]u8, // raw compressor output capture
+	comp_out:    [dynamic]u8, // compressor output staging when input aliases out
 	comp_sink:   Sink,
 	comp_window: []u8, // compressor input window (lazy)
 	comp_writer: deflate.Writer,

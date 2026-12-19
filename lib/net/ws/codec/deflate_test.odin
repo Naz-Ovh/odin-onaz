@@ -1,5 +1,6 @@
 package ws_codec
 
+import "core:mem"
 import "core:testing"
 import "core:strings"
 
@@ -406,4 +407,212 @@ test_handshake_helpers :: proc(t: ^testing.T) {
 
 runes_eq :: proc(s: []u8, want: string) -> bool {
 	return string(s) == want
+}
+
+@(private)
+DIRECT_MSG1 :: "whole compressed frame direct path message one"
+@(private)
+DIRECT_MSG2 :: "second message with context takeover compression"
+
+@(test)
+test_deflate_whole_frame_direct_matches_split :: proc(t: ^testing.T) {
+	opts := Options{permessage_deflate = true}
+	cli: Codec
+	defer codec_destroy(&cli)
+	testing.expect(t, codec_init(&cli, .Client, opts) == .None)
+	msg1_buf: [len(DIRECT_MSG1)]u8
+	copy(msg1_buf[:], DIRECT_MSG1)
+	msg1 := msg1_buf[:]
+	msg2_buf: [len(DIRECT_MSG2)]u8
+	copy(msg2_buf[:], DIRECT_MSG2)
+	msg2 := msg2_buf[:]
+	buf := make([]u8, 8192)
+	defer delete(buf)
+	key := [4]u8{1, 2, 3, 4}
+	n1, e1 := encode_message(&cli, buf[:], .Text, msg1, key, true)
+	testing.expect(t, e1 == .None)
+	first := make([]u8, n1)
+	defer delete(first)
+	copy(first, buf[:n1])
+	n2, e2 := encode_message(&cli, buf[:], .Text, msg2, key, true)
+	testing.expect(t, e2 == .None)
+	stream := concat_frames(first, buf[:n2])
+	defer delete(stream)
+	sa_buf := make([]u8, len(stream))
+	defer delete(sa_buf)
+	copy(sa_buf, stream)
+	sb_buf := make([]u8, len(stream))
+	defer delete(sb_buf)
+	copy(sb_buf, stream)
+	sa: Codec
+	defer codec_destroy(&sa)
+	testing.expect(t, codec_init(&sa, .Server, opts) == .None)
+	recs_a, ea := run_stream(&sa, sa_buf, len(sa_buf))
+	defer delete_recorded(recs_a)
+	sb: Codec
+	defer codec_destroy(&sb)
+	testing.expect(t, codec_init(&sb, .Server, opts) == .None)
+	recs_b, eb := run_stream(&sb, sb_buf, 5)
+	defer delete_recorded(recs_b)
+	testing.expect(t, ea == .None && eb == .None)
+	testing.expect(t, len(recs_a) == 2 && recorded_equal(recs_a, recs_b))
+	testing.expect(t, bytes_equal(recs_a[0].data, msg1) && bytes_equal(recs_a[1].data, msg2))
+
+	bad_comp, cerr := compress_permessage([]u8{0xff})
+	testing.expect(t, cerr == .None)
+	defer delete(bad_comp)
+	bad_frame := make([]u8, len(bad_comp) + 16)
+	defer delete(bad_frame)
+	bn, berr := encode_frame_ex(bad_frame, .Text, bad_comp, true, true, {}, false)
+	testing.expect(t, berr == .None)
+	bad_codec: Codec
+	defer codec_destroy(&bad_codec)
+	testing.expect(t, codec_init(&bad_codec, .Client, opts) == .None)
+	_, _, ferr := feed(&bad_codec, bad_frame[:bn])
+	testing.expect_value(t, ferr, Error.UTF8)
+}
+
+@(test)
+test_deflate_direct_whole_frame_reuses_buffers :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	alloc := mem.tracking_allocator(&track)
+	opts := Options{permessage_deflate = true}
+	cli: Codec
+	srv: Codec
+	testing.expect(t, codec_init(&cli, .Client, opts, alloc) == .None)
+	testing.expect(t, codec_init(&srv, .Server, opts, alloc) == .None)
+	payload := make([]u8, 32 * 1024)
+	defer delete(payload)
+	x := u32(0x12345678)
+	for i in 0 ..< len(payload) {
+		x ~= x << 13
+		x ~= x >> 17
+		x ~= x << 5
+		payload[i] = u8(x)
+	}
+	frame := make([]u8, len(payload) + 256)
+	defer delete(frame)
+	key := [4]u8{1, 2, 3, 4}
+	roundtrip := proc(t: ^testing.T, cli, srv: ^Codec, frame: []u8, payload: []u8, key: [4]u8) {
+		n, err := encode_message(cli, frame, .Binary, payload, key, true)
+		testing.expect_value(t, err, Error.None)
+		consumed, ev, ferr := feed(srv, frame[:n])
+		testing.expect_value(t, ferr, Error.None)
+		testing.expect_value(t, consumed, n)
+		msg, ok := ev.(Message)
+		if testing.expect(t, ok, "expected message") {
+			testing.expect_value(t, msg.kind, Message_Kind.Binary)
+			testing.expect(t, bytes_equal(msg.data, payload))
+		}
+	}
+	for _ in 0 ..< 3 {
+		roundtrip(t, &cli, &srv, frame, payload, key)
+	}
+	testing.expect_value(t, len(cli.comp_out), 0)
+	testing.expect_value(t, cap(cli.comp_out), 0)
+	testing.expect(t, srv.inf_backing == nil, "slice context must not allocate stream backing")
+	testing.expect(t, cli.inf_backing == nil, "sender must not allocate inflate backing")
+	before := track.total_allocation_count
+	for _ in 0 ..< 8 {
+		roundtrip(t, &cli, &srv, frame, payload, key)
+	}
+	testing.expect_value(t, track.total_allocation_count, before)
+	codec_destroy(&srv)
+	codec_destroy(&cli)
+	testing.expect_value(t, track.current_memory_allocated, i64(0))
+	mem.tracking_allocator_destroy(&track)
+}
+
+@(test)
+test_deflate_compress_payload_input_output_alias :: proc(t: ^testing.T) {
+	c: Codec
+	defer codec_destroy(&c)
+	testing.expect(t, codec_init(&c, .Server, Options{permessage_deflate = true}) == .None)
+	buf := make([dynamic]u8, 0, 256, context.allocator)
+	defer delete(buf)
+	want := []u8{'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p'}
+	expected_len := len(want) * 8
+	for _ in 0 ..< 8 {
+		append(&buf, ..want)
+	}
+	testing.expect_value(t, compress_payload(&c, buf[:], &buf), Error.None)
+	testing.expect(t, c.comp_sink.out == &c.comp_out, "compress_sink out must be restored")
+	out, derr := decompress_permessage(buf[:], 0)
+	testing.expect(t, derr == .None && len(out) == expected_len)
+	if derr == .None && len(out) == expected_len {
+		for i in 0 ..< len(out) {
+			testing.expect_value(t, out[i], want[i % len(want)])
+		}
+	}
+	delete(out)
+}
+
+@(private)
+Fail_Allocator :: struct {
+	backing: mem.Allocator,
+	fail:    bool,
+}
+
+@(private)
+fail_allocator_proc :: proc(
+	data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	loc := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+	state := cast(^Fail_Allocator)data
+	if state.fail && (mode == .Alloc || mode == .Alloc_Non_Zeroed || mode == .Resize || mode == .Resize_Non_Zeroed) {
+		return nil, .Out_Of_Memory
+	}
+	return state.backing.procedure(state.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+@(test)
+test_deflate_allocation_failures_propagate :: proc(t: ^testing.T) {
+	// prepare_inflate_input allocation failure through decompress_permessage.
+	{
+		state := Fail_Allocator{backing = context.allocator, fail = true}
+		alloc := mem.Allocator{data = &state, procedure = fail_allocator_proc}
+		comp := []u8{0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00}
+		out, err := decompress_permessage(comp, 0, alloc)
+		testing.expect(t, err == .Out_Of_Memory && out == nil)
+	}
+	// Sink append failure during compression must propagate as OOM.
+	{
+		state := Fail_Allocator{backing = context.allocator}
+		alloc := mem.Allocator{data = &state, procedure = fail_allocator_proc}
+		c: Codec
+		testing.expect(t, codec_init(&c, .Server, Options{permessage_deflate = true}, alloc) == .None)
+		defer codec_destroy(&c)
+		out_buf := make([dynamic]u8, 0, 32, alloc)
+		defer delete(out_buf)
+		small := []u8{'a', 'b', 'c'}
+		testing.expect_value(t, compress_payload(&c, small, &out_buf), Error.None)
+		big := make([]u8, 4096)
+		defer delete(big)
+		x := u32(0x9e3779b9)
+		for i in 0 ..< len(big) {
+			x ~= x << 13
+			x ~= x >> 17
+			x ~= x << 5
+			big[i] = u8(x)
+		}
+		state.fail = true
+		testing.expect_value(t, compress_payload(&c, big, &out_buf), Error.Out_Of_Memory)
+		testing.expect(t, c.comp_sink.out == &c.comp_out, "compress_sink out must be restored after failure")
+	}
+	// Direct whole compressed feed propagates staging allocation failure.
+	{
+		state := Fail_Allocator{backing = context.allocator, fail = true}
+		alloc := mem.Allocator{data = &state, procedure = fail_allocator_proc}
+		c: Codec
+		testing.expect(t, codec_init(&c, .Client, Options{permessage_deflate = true}, alloc) == .None)
+		defer codec_destroy(&c)
+		frame := []u8{0xc2, 0x07, 0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00}
+		_, ev, err := feed(&c, frame)
+		testing.expect(t, err == .Out_Of_Memory && ev == nil)
+	}
 }
