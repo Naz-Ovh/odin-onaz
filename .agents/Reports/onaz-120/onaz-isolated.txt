@@ -1,0 +1,57 @@
+=== Encoding CPU Benchmark (1,000 entries x 100 iters, -o:speed) ===
+toml.parse (DOM)               106.62 MB/s     1.211 ms/op   (132 KB, 100 iters)
+toml.unmarshal (arena)          69.32 MB/s     1.862 ms/op   (132 KB, 100 iters)
+toml.marshal (arena)           184.28 MB/s     0.701 ms/op   (132 KB, 100 iters)
+yaml.parse (DOM)               106.93 MB/s     1.234 ms/op   (135 KB, 100 iters)
+yaml.unmarshal (arena)          70.93 MB/s     1.860 ms/op   (135 KB, 100 iters)
+yaml.marshal (arena)           142.52 MB/s     0.926 ms/op   (135 KB, 100 iters)
+json.unmarshal (arena)          55.91 MB/s     2.139 ms/op   (122 KB, 100 iters)
+json.marshal (arena)            41.08 MB/s     2.911 ms/op   (122 KB, 100 iters)
+njson.parse (DOM)             1185.12 MB/s     0.101 ms/op   (122 KB, 100 iters)
+njson.emit (DOM)              1271.08 MB/s     0.094 ms/op   (122 KB, 100 iters)
+njson.unmarshal (arena)        859.69 MB/s     0.139 ms/op   (122 KB, 100 iters)
+njson.marshal (arena)         1847.33 MB/s     0.065 ms/op   (122 KB, 100 iters)
+=== Encoding CPU Benchmark (1,000 entries x 100 iters, -o:speed) ===
+toml.parse (DOM)               176.84 MB/s     0.730 ms/op   (132 KB, 100 iters)
+toml.unmarshal (arena)         108.22 MB/s     1.193 ms/op   (132 KB, 100 iters)
+toml.marshal (arena)           204.69 MB/s     0.631 ms/op   (132 KB, 100 iters)
+yaml.parse (DOM)               134.46 MB/s     0.981 ms/op   (135 KB, 100 iters)
+yaml.unmarshal (arena)          73.10 MB/s     1.805 ms/op   (135 KB, 100 iters)
+yaml.marshal (arena)           197.29 MB/s     0.669 ms/op   (135 KB, 100 iters)
+json.unmarshal (arena)          69.56 MB/s     1.719 ms/op   (122 KB, 100 iters)
+json.marshal (arena)            39.42 MB/s     3.033 ms/op   (122 KB, 100 iters)
+njson.parse (DOM)             1101.32 MB/s     0.109 ms/op   (122 KB, 100 iters)
+njson.emit (DOM)              1347.61 MB/s     0.089 ms/op   (122 KB, 100 iters)
+njson.unmarshal (arena)        873.36 MB/s     0.137 ms/op   (122 KB, 100 iters)
+njson.marshal (arena)         1310.08 MB/s     0.091 ms/op   (122 KB, 100 iters)
+=== Encoding CPU Benchmark (1,000 entries x 100 iters, -o:speed) ===
+toml.parse (DOM)               183.61 MB/s     0.703 ms/op   (132 KB, 100 iters)
+toml.unmarshal (arena)          81.06 MB/s     1.593 ms/op   (132 KB, 100 iters)
+toml.marshal (arena)           191.75 MB/s     0.673 ms/op   (132 KB, 100 iters)
+yaml.parse (DOM)               117.69 MB/s     1.121 ms/op   (135 KB, 100 iters)
+yaml.unmarshal (arena)          93.22 MB/s     1.416 ms/op   (135 KB, 100 iters)
+yaml.marshal (arena)           205.33 MB/s     0.643 ms/op   (135 KB, 100 iters)
+json.unmarshal (arena)          66.67 MB/s     1.793 ms/op   (122 KB, 100 iters)
+json.marshal (arena)            44.65 MB/s     2.678 ms/op   (122 KB, 100 iters)
+njson.parse (DOM)             1205.97 MB/s     0.099 ms/op   (122 KB, 100 iters)
+njson.emit (DOM)              1830.80 MB/s     0.065 ms/op   (122 KB, 100 iters)
+njson.unmarshal (arena)        886.27 MB/s     0.135 ms/op   (122 KB, 100 iters)
+njson.marshal (arena)         1511.67 MB/s     0.079 ms/op   (122 KB, 100 iters)
+Idle keep-alive RSS: 3661824 -> 3858432 B for 1000 connections, 196.61 B/conn (server+client endpoints in this process)
+TCP loopback: conns=   1 pipeline= 1 requests/s=61704 responses=123408 elapsed=2.00s
+TCP loopback: conns= 100 pipeline= 1 requests/s=228726 responses=457501 elapsed=2.00s
+TCP loopback: conns=1000 pipeline= 1 requests/s=177771 responses=355543 elapsed=2.00s
+TCP loopback: conns=   1 pipeline=16 requests/s=831812 responses=1663632 elapsed=2.00s
+TCP loopback: conns= 100 pipeline=16 requests/s=2315989 responses=4632112 elapsed=2.00s
+TCP loopback: conns=1000 pipeline=16 requests/s=1988907 responses=3977824 elapsed=2.00s
+
+SO_REUSEPORT scaling (keep-alive, TCP loopback):
+loops client_threads conns pipeline requests/s speedup VmRSS_kB VmHWM_kB
+    1              1   100        1     277363   1.00x     5072     5072
+    1              1   100       16    2309084   1.00x     5072     5072
+    2              2   100        1     395118   1.42x     6208     6208
+    2              2   100       16    1803431   0.78x     6208     6208
+    4              4   100        1     299441   1.08x     8480     8480
+    4              4   100       16    3179864   1.38x     8620     8620
+    8              8   100        1     337205   1.22x    10096    10096
+    8              8   100       16    3865022   1.67x    12876    12876

@@ -1,0 +1,168 @@
+/tmp/opencode/onaz-encoding.log
+=== Encoding CPU Benchmark (1,000 entries x 100 iters, -o:speed) ===
+toml.parse (DOM)               117.88 MB/s     1.095 ms/op   (132 KB, 100 iters)
+toml.unmarshal (arena)          72.19 MB/s     1.788 ms/op   (132 KB, 100 iters)
+toml.marshal (arena)           119.29 MB/s     1.082 ms/op   (132 KB, 100 iters)
+yaml.parse (DOM)                84.48 MB/s     1.562 ms/op   (135 KB, 100 iters)
+yaml.unmarshal (arena)          64.75 MB/s     2.038 ms/op   (135 KB, 100 iters)
+yaml.marshal (arena)           132.87 MB/s     0.993 ms/op   (135 KB, 100 iters)
+json.unmarshal (arena)          40.98 MB/s     2.918 ms/op   (122 KB, 100 iters)
+json.marshal (arena)            27.09 MB/s     4.414 ms/op   (122 KB, 100 iters)
+njson.parse (DOM)              902.89 MB/s     0.132 ms/op   (122 KB, 100 iters)
+njson.emit (DOM)              1616.09 MB/s     0.074 ms/op   (122 KB, 100 iters)
+njson.unmarshal (arena)        901.44 MB/s     0.133 ms/op   (122 KB, 100 iters)
+njson.marshal (arena)         1802.04 MB/s     0.066 ms/op   (122 KB, 100 iters)
+
+/tmp/opencode/onaz-http.log
+Idle keep-alive RSS: 3653632 -> 3850240 B for 1000 connections, 196.61 B/conn (server+client endpoints in this process)
+TCP loopback: conns=   1 pipeline= 1 requests/s=44753 responses=89507 elapsed=2.00s
+TCP loopback: conns= 100 pipeline= 1 requests/s=130196 responses=260393 elapsed=2.00s
+TCP loopback: conns=1000 pipeline= 1 requests/s=117167 responses=234679 elapsed=2.00s
+TCP loopback: conns=   1 pipeline=16 requests/s=584060 responses=1168128 elapsed=2.00s
+TCP loopback: conns= 100 pipeline=16 requests/s=1033691 responses=2067536 elapsed=2.00s
+TCP loopback: conns=1000 pipeline=16 requests/s=1110282 responses=2221552 elapsed=2.00s
+
+SO_REUSEPORT scaling (keep-alive, TCP loopback):
+loops client_threads conns pipeline requests/s speedup VmRSS_kB VmHWM_kB
+    1              1   100        1     107544   1.00x     5068     5068
+    1              1   100       16    1190909   1.00x     5068     5068
+    2              2   100        1     221764   2.06x     6204     6204
+    2              2   100       16    1959213   1.65x     6204     6204
+    4              4   100        1     183816   1.71x     8476     8476
+    4              4   100       16    2358649   1.98x     8616     8616
+    8              8   100        1     268724   2.50x    10092    10092
+    8              8   100       16    2782107   2.34x    12996    12996
+
+/tmp/opencode/onaz-term.log
+term benchmark: odin -o:speed, bytes/frame, wall and CPU ns/frame, peak VmHWM RSS
+iterations: full80=1500 full200=300 small1=40000 line=10000 cells10=10000 unchanged=40000 dashboard=1200 parser=4000
+Scenario            Grid        Bytes/frame    Wall ns/f   CPU ns/f        FPS   VmHWM KiB  Notes
+------------------  ----------  -----------  -----------  ----------  ----------  ---------  -------------------
+full redraw         80x24            2095.0     120587.9     115952.3       8292.7       2716
+full redraw         200x50          10357.0     658388.1     633699.4       1518.9       3596
+1 cell              80x24              31.0      28223.8      20966.9      35431.2       2788
+1 line              80x24              34.5      28753.9      24904.4      34777.8       2788
+10 cells            80x24             112.0      24904.6      24079.9      40153.2       2788
+unchanged frame     80x24               0.0      11106.6      10800.7      90036.4       2788  0 bytes expected
+dashboard widgets   80x24             507.7     119433.5     104347.8       8372.9       2792
+input parser        mixed stream        111.0       1655.1       1104.4     604185.5       2792  111 bytes/pass
+
+/tmp/opencode/onaz-valo.log
+=== onaz:valo release benchmark (single-core + multicore) ===
+=== Layer 0 primitives (2000000 iters) ===
+is_email                                        57.77 ns/op      17.31 Mops/s     247.62 MB/s
+is_uuid                                         36.50 ns/op      27.40 Mops/s     940.59 MB/s
+is_url                                          67.93 ns/op      14.72 Mops/s     379.04 MB/s
+is_ipv4                                         20.66 ns/op      48.40 Mops/s     507.79 MB/s
+is_date_iso                                     14.09 ns/op      70.98 Mops/s     676.94 MB/s
+is_rfc3339                                      30.38 ns/op      32.91 Mops/s     721.93 MB/s
+is_semver                                       29.77 ns/op      33.59 Mops/s     352.40 MB/s
+trim                                             6.31 ns/op     158.53 Mops/s    1360.70 MB/s
+to_lower_into                                   11.30 ns/op      88.47 Mops/s     674.96 MB/s
+=== Single-object JSON (200000 iters, 161 B payload) ===
+parse_json_into (0-alloc)                     2542.50 ns/op       0.39 Mops/s      60.39 MB/s
+parse_json (allocator path)                   3344.87 ns/op       0.30 Mops/s      45.90 MB/s
+validate_json_into (0-alloc)                  2451.94 ns/op       0.41 Mops/s      62.62 MB/s
+validate_json_into (Collect_All bad)          2276.29 ns/op       0.44 Mops/s      51.95 MB/s
+validate_json_into (.Fail_Fast bad)            172.20 ns/op       5.81 Mops/s     686.73 MB/s
+njson.unmarshal (arena baseline)              2088.78 ns/op       0.48 Mops/s      73.51 MB/s
+=== In-memory zero-alloc validation and KV (500000 iters) ===
+validate_into (0-alloc)                        296.25 ns/op       3.38 Mops/s     154.52 MB/s
+parse_kv_into (0-alloc)                        616.26 ns/op       1.62 Mops/s     111.42 MB/s
+
+=== Multicore scaling (workers=8, min_items=128, min_bytes=4096, min_shard_items=32) ===
+
+-- validate_batch --
+   items 1-core ns/it   pool ns/it   speedup   shards
+      64        593.3        659.0     0.90x        1
+     128        616.7       1244.0     0.50x        4
+     256        411.7        362.3     1.14x        8
+     512        402.0        292.3     1.37x        8
+    1024        527.5        362.8     1.45x        8
+    4096        455.2        348.0     1.31x        8
+   16384        429.3        144.0     2.98x        8
+   65536        365.7        129.8     2.82x        8
+validate_batch crossover: 256 items
+
+-- parse_ndjson_batch --
+   items 1-core ns/it   pool ns/it   speedup   shards
+      64        777.7        841.5     0.92x        1
+     128       1163.8        813.9     1.43x        4
+     256        761.9        427.5     1.78x        8
+     512        805.9       1219.1     0.66x        8
+    1024        802.0        394.4     2.03x        8
+    4096        755.4        328.9     2.30x        8
+   16384        711.8        270.2     2.63x        8
+   65536        891.0        254.1     3.51x        8
+parse_ndjson_batch crossover: 128 items
+
+-- parse_json_array_batch --
+   items 1-core ns/it   pool ns/it   speedup   shards
+      64        861.3        844.1     1.02x        1
+     128        888.2        755.0     1.18x        4
+     256        933.4        536.8     1.74x        8
+     512        783.8        543.8     1.44x        8
+    1024        867.9        485.6     1.79x        8
+    4096        812.3        565.5     1.44x        8
+   16384        914.8        430.5     2.13x        8
+   65536       1005.4        486.2     2.07x        8
+parse_json_array_batch crossover: 128 items
+
+blackhole sink: 524288
+
+/tmp/opencode/onaz-id.log
+=== ID CPU Benchmark (1000000 iters, -o:speed) ===
+Benchmark                                ns/op     Mops/s
+nuuid.format_into                         3.42      292.3   sink=0000043238060e4b
+nuuid.format_compact_into                 3.58      279.1   sink=0000043238060e4b
+core:uuid.to_string_buffer               23.52       42.5   sink=0000043238060e4b
+nuuid.parse_canonical                     6.75      148.2   sink=000007de2907a120
+nuuid.parse                               7.17      139.5   sink=000007de2907a120
+core:uuid.read                           33.29       30.0   sink=000007de2907a120
+nuuid.v4_from_bytes                       1.71      586.0   sink=000007e0114fa120
+nuuid.v7_gen_next                        12.93       77.4   sink=000007c185362240
+nuuid.v5 (SHA-1)                        252.26        4.0   sink=000007a48815ba1a
+ulid.encode_into                          3.69      271.2   sink=0000042a0ece2ff2
+ulid.parse                                8.46      118.1   sink=000007de2907a120
+ulid.parse_strict                         7.03      142.2   sink=000007de2907a120
+ulid.gen_next                             2.73      366.0   sink=0000079cc6bca240
+nanoid.from_entropy_into (21)             3.78      264.8   sink=0000052ae8320c4f
+nanoid.from_entropy_custom (36)          15.98       62.6   sink=0000064a444352df
+nanoid.is_valid_default                   3.38      295.7   sink=0000000799762240
+nuuid.pool_new_v4                        41.75       23.9   sink=0000018771ba1888
+nuuid.pool_v7_gen_new                   171.16        5.8   sink=00000186ef266040
+ulid.pool_gen_new                       164.53        6.1   sink=00000186cc7b4240
+nanoid.pool_new_fixed                    59.46       16.8   sink=00000108a5542005
+
+/tmp/opencode/onaz-db.log
+onaz:db release benchmark: db layer vs native driver, -o:speed
+Workload                           Ops  Direct ms      DB ms  Direct ns      DB ns   Overhead  Status
+------------------------------  -------  ----------  ----------  ----------  ----------  ---------  ------
+sqlite.insert_10k                10000    124.471    123.370    12447.1    12337.0    -0.885%  PASS
+sqlite.select_star_10k           10000      2.965      2.973      296.5      297.3    +0.293%  PASS
+sqlite.struct_plan_10k           10000      3.031      2.985      303.1      298.5    -1.531%  PASS
+sqlite.point_lookup_10k          10000     62.754     59.512     6275.4     5951.2    -5.166%  PASS
+turso.select_star_10k            10000      7.669      7.478      766.9      747.8    -2.498%  PASS
+turso.struct_plan_10k            10000      8.217      7.701      821.7      770.1    -6.285%  PASS
+turso.point_lookup_1k             1000      4.964      4.975     4964.2     4974.9    +0.215%  PASS
+placeholder.qmark_to_dollar      100000     35.787  (prepare-time only, 357.9 ns/op)
+peak_rss: 14460 KiB (VmHWM)
+Onaz cdffde9 | Linux x86-64 | i3-10100 | Odin dev-2026-12-nightly:709b1cf
+Build: odin build tools/bench_NAME -collection:onaz=lib -o:speed -lto:thin -min-link-libs
+Exception: bench_id used -o:speed -min-link-libs after ThinLTO failed during LLVM instruction selection.
+These initial runs overlapped other project checks. See onaz-isolated.txt for follow-up runs after checks.
+The HTTP client and server share a process. The DB benchmark retries and reports favorable overhead.
+Figures apply to the shipped fixtures. No Windows or Mac runtime tests.
+
+bench_loop idle | TCP loopback, 10,000 pairs | RSS before -> after (bytes)
+2621440 -> 3903488
+2539520 -> 3821568
+2592768 -> 3874816
+All three: 64.10 B/endpoint incremental RSS, 91.88 B/endpoint allocated loop storage including shared buffers.
+No per-connection extension. Kernel socket memory is outside process RSS.
+
+onaz-idle.odin | idle DHT node, IPv4 loopback, no traffic | calls to node_serve_once, elapsed
+320 2.006020074s
+321 2.002986765s
+309 2.004442828s
+Counts measure empty returns, not CPU utilization.
