@@ -66,9 +66,7 @@ conn_compact :: proc(c: ^Conn) {
 		return
 	}
 	rem := c.recv_len - c.recv_consumed
-	for i in 0 ..< rem {
-		c.recv_buf[i] = c.recv_buf[c.recv_consumed + i]
-	}
+	copy(c.recv_buf[:rem], c.recv_buf[c.recv_consumed:c.recv_len])
 	c.recv_len = rem
 	c.recv_consumed = 0
 }
@@ -624,70 +622,6 @@ conn_write_channel :: proc(
 		total += chunk
 	}
 	return total, .None
-}
-
-@(private, require_results)
-conn_capture_run :: proc(
-	conn: ^Conn,
-	handle: Channel_Handle,
-	allocator: mem.Allocator,
-) -> (res: Run_Result, err: Error) {
-	stdout := make([dynamic]u8, 0, 4096, allocator)
-	stderr := make([dynamic]u8, 0, 1024, allocator)
-	buf: [4096]u8 = {}
-	eof := false
-	for {
-		rr, rerr := conn_read_channel(conn, handle, buf[:])
-		if rerr != .None {
-			delete(stdout)
-			delete(stderr)
-			return Run_Result{}, rerr
-		}
-		if rr.len > 0 {
-			if rr.stderr {
-				append(&stderr, ..buf[:rr.len])
-			} else {
-				append(&stdout, ..buf[:rr.len])
-			}
-		}
-		if rr.has_exit_status {
-			res.exit_status = rr.exit_status
-			res.has_exit_status = true
-		}
-		if rr.eof {
-			eof = true
-		}
-		if rr.closed {
-			break
-		}
-		if eof && res.has_exit_status {
-			break
-		}
-	}
-	out_stdout := make([]u8, len(stdout), allocator)
-	out_stderr := make([]u8, len(stderr), allocator)
-	if len(out_stdout) != len(stdout) || len(out_stderr) != len(stderr) {
-		if len(out_stdout) > 0 {
-			delete(out_stdout, allocator)
-		}
-		if len(out_stderr) > 0 {
-			delete(out_stderr, allocator)
-		}
-		delete(stdout)
-		delete(stderr)
-		return Run_Result{}, .Out_Of_Memory
-	}
-	if len(stdout) > 0 {
-		copy(out_stdout, stdout[:])
-	}
-	if len(stderr) > 0 {
-		copy(out_stderr, stderr[:])
-	}
-	delete(stdout)
-	delete(stderr)
-	res.stdout = out_stdout
-	res.stderr = out_stderr
-	return res, .None
 }
 
 // run connects to ep, authenticates with auth, runs cmd on one session
