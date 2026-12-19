@@ -49,6 +49,14 @@ is_complete :: #force_inline proc "contextless" (buf: []byte, start: int) -> Sta
 	n := len(buf)
 	found := 0
 	for i < n {
+		j := scan_newline_stop(buf, i)
+		if j >= n {
+			return .Incomplete
+		}
+		if j > i {
+			found = 0
+		}
+		i = j
 		c := buf[i]
 		if c == '\r' {
 			i += 1
@@ -60,13 +68,9 @@ is_complete :: #force_inline proc "contextless" (buf: []byte, start: int) -> Sta
 			}
 			i += 1
 			found += 1
-		} else if c == '\n' {
-			i += 1
-			found += 1
 		} else {
 			i += 1
-			found = 0
-			continue
+			found += 1
 		}
 		if found == 2 {
 			return .Complete

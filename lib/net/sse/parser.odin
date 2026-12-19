@@ -4,7 +4,9 @@ package sse
 // parser. It imports no network or OS package; callers feed bytes and pull
 // complete events.
 
+import "base:intrinsics"
 import "base:runtime"
+import "core:simd"
 
 @(private)
 UTF8_BOM :: [3]u8{0xEF, 0xBB, 0xBF}
@@ -219,9 +221,12 @@ has_nul_byte :: proc(data: []u8) -> bool {
 @(private)
 parser_dispatch :: proc(p: ^Parser) -> Error {
 	// Spec dispatch step 1: commit the last event ID buffer even when the
-	// block carries no data line.
-	if err := parser_set_bytes(p, &p.last_event_id, p.id_buffer[:]); err != .None {
-		return err
+	// block carries no data line. Without a new id field the id buffer still
+	// equals last_event_id from the prior commit, so the copy is skipped.
+	if p.has_id_field {
+		if err := parser_set_bytes(p, &p.last_event_id, p.id_buffer[:]); err != .None {
+			return err
+		}
 	}
 	if len(p.data_buf) == 0 {
 		clear(&p.event_buf)
@@ -322,8 +327,7 @@ parser_process_field :: proc(p: ^Parser, field, value: []u8) -> Error {
 }
 
 @(private)
-parser_process_line :: proc(p: ^Parser) -> Error {
-	line := p.line[:]
+parser_process_line_bytes :: proc(p: ^Parser, line: []u8) -> Error {
 	if len(line) == 0 {
 		return parser_dispatch(p)
 	}
@@ -345,6 +349,11 @@ parser_process_line :: proc(p: ^Parser) -> Error {
 		value = value[1:]
 	}
 	return parser_process_field(p, line[:colon], value)
+}
+
+@(private)
+parser_process_line :: proc(p: ^Parser) -> Error {
+	return parser_process_line_bytes(p, p.line[:])
 }
 
 @(private)
@@ -394,6 +403,120 @@ parser_feed_bom :: proc(p: ^Parser, b: u8) -> (consumed: bool, err: Error) {
 	return false, .None
 }
 
+// scan_line_end returns the index of the first CR or LF at or after start.
+// Bounds: main loops require i <= n-16; the tail load starts at n-16 (valid
+// for n >= 16) and lanes before i are masked off. Input is immutable during
+// the scan and loads are unaligned.
+@(private)
+scan_line_end :: proc "contextless" (buf: []u8, start: int) -> int #no_bounds_check {
+	n := len(buf)
+	i := start
+	when simd.HAS_HARDWARE_SIMD {
+		base_ptr := uintptr(raw_data(buf))
+		V :: simd.u8x16
+		for i <= n - 16 {
+			v := intrinsics.unaligned_load((^V)(base_ptr + uintptr(i)))
+			mask := simd.lanes_eq(v, V('\r')) | simd.lanes_eq(v, V('\n'))
+			bits := transmute(u16)intrinsics.simd_extract_msbs(mask)
+			if bits != 0 {
+				return i + int(intrinsics.count_trailing_zeros(u16(bits)))
+			}
+			i += 16
+		}
+		if i < n && n >= 16 {
+			base := n - 16
+			v := intrinsics.unaligned_load((^V)(base_ptr + uintptr(base)))
+			mask := simd.lanes_eq(v, V('\r')) | simd.lanes_eq(v, V('\n'))
+			xbits := u32(transmute(u16)intrinsics.simd_extract_msbs(mask))
+			xbits &= u32(0xFFFF) << uint(i - base)
+			bits := u16(xbits)
+			if bits != 0 {
+				return base + int(intrinsics.count_trailing_zeros(bits))
+			}
+			return n
+		}
+	}
+	for i < n {
+		c := buf[i]
+		if c == '\r' || c == '\n' {
+			return i
+		}
+		i += 1
+	}
+	return n
+}
+
+@(private)
+parser_append_limited :: proc(p: ^Parser, data: []u8) -> Error {
+	if _, aerr := append(&p.line, ..data); aerr != nil {
+		return parser_fail(p, .Out_Of_Memory)
+	}
+	return .None
+}
+
+@(private)
+parser_feed_plain :: proc(p: ^Parser, chunk: []u8) -> Error {
+	limit := line_limit(p)
+	i := 0
+	n := len(chunk)
+	for i < n {
+		if p.pending_lf {
+			p.pending_lf = false
+			if chunk[i] == '\n' {
+				i += 1
+				continue
+			}
+		}
+		remaining := limit - len(p.line)
+		if remaining < 0 {
+			return parser_fail(p, .Line_Too_Long)
+		}
+		chunk_remaining := n - i
+		search_end := n
+		if remaining < chunk_remaining {
+			search_end = i + remaining + 1
+		}
+		stop := scan_line_end(chunk[:search_end], i)
+		run := stop - i
+		if run > limit - len(p.line) {
+			take := limit - len(p.line)
+			if take > 0 {
+				if err := parser_append_limited(p, chunk[i:i + take]); err != .None {
+					return err
+				}
+			}
+			return parser_fail(p, .Line_Too_Long)
+		}
+		if stop >= n {
+			if run > 0 {
+				if err := parser_append_limited(p, chunk[i:stop]); err != .None {
+					return err
+				}
+			}
+			break
+		}
+		line: []u8
+		if len(p.line) == 0 {
+			line = chunk[i:stop]
+		} else {
+			if run > 0 {
+				if err := parser_append_limited(p, chunk[i:stop]); err != .None {
+					return err
+				}
+			}
+			line = p.line[:]
+		}
+		p.pending_lf = chunk[stop] == '\r'
+		err := parser_process_line_bytes(p, line)
+		clear(&p.line)
+		if err != .None {
+			return err
+		}
+		i = stop + 1
+	}
+	return .None
+}
+
 // parser_feed consumes one chunk of stream bytes. It may queue zero or more
 // complete events for parser_next. Errors are fatal for this parser instance;
 // events queued before the error are still returned by parser_next first.
@@ -409,17 +532,23 @@ parser_feed :: proc(p: ^Parser, chunk: []u8) -> Error {
 		return .Closed
 	}
 	parser_clear_drained(p)
-	for b in chunk {
-		consumed, berr := parser_feed_bom(p, b)
+	i := 0
+	n := len(chunk)
+	for i < n && !p.bom_done {
+		consumed, berr := parser_feed_bom(p, chunk[i])
 		if berr != .None {
 			return berr
 		}
 		if consumed {
+			i += 1
 			continue
 		}
-		if err := parser_process_byte(p, b); err != .None {
-			return err
-		}
+		// The BOM prefix bytes were replayed; process the mismatching byte
+		// with the fast path below.
+		break
+	}
+	if i < n {
+		return parser_feed_plain(p, chunk[i:])
 	}
 	return .None
 }

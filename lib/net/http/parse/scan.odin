@@ -25,6 +25,49 @@ token_table := [256]u8{
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 }
 
+// scan_newline_stop returns the index of the first CR or LF at or after
+// start, or len(buf). Bounds: main loops require i <= n-16; the tail load
+// starts at n-16 (valid for n >= 16) and lanes before start are masked off.
+// Caller buffer is immutable during the scan; loads are unaligned.
+@(private)
+scan_newline_stop :: #force_inline proc "contextless" (buf: []byte, start: int) -> int #no_bounds_check {
+	n := len(buf)
+	i := start
+	when simd.HAS_HARDWARE_SIMD {
+		base_ptr := uintptr(raw_data(buf))
+		V :: simd.u8x16
+		for i <= n - 16 {
+			v := intrinsics.unaligned_load((^V)(base_ptr + uintptr(i)))
+			mask := simd.lanes_eq(v, V('\r')) | simd.lanes_eq(v, V('\n'))
+			bits := transmute(u16)intrinsics.simd_extract_msbs(mask)
+			if bits != 0 {
+				return i + int(intrinsics.count_trailing_zeros(u16(bits)))
+			}
+			i += 16
+		}
+		if i < n && n >= 16 {
+			base := n - 16
+			v := intrinsics.unaligned_load((^V)(base_ptr + uintptr(base)))
+			mask := simd.lanes_eq(v, V('\r')) | simd.lanes_eq(v, V('\n'))
+			xbits := u32(transmute(u16)intrinsics.simd_extract_msbs(mask))
+			xbits &= u32(0xFFFF) << uint(i - base)
+			bits := u16(xbits)
+			if bits != 0 {
+				return base + int(intrinsics.count_trailing_zeros(bits))
+			}
+			return n
+		}
+	}
+	for i < n {
+		c := buf[i]
+		if c == '\r' || c == '\n' {
+			return i
+		}
+		i += 1
+	}
+	return n
+}
+
 @(private)
 scan_token16_valid :: #force_inline proc "contextless" (v: simd.u8x16) -> simd.u8x16 {
 	V :: simd.i8x16
