@@ -4,6 +4,8 @@ Project targets: **correct data first** (no lost or corrupt bytes), **0% idle CP
 Toolchain: **Odin `dev-2026-12`+** (`/usr/local/Odin`).
 This file expands the "Odin Coding Rules - Mandatory for Agents" section of [`AGENTS.md`](../../AGENTS.md), in the same order and with the same titles. The short rules there are the contract; this file is the why and how for the Onaz Odin library collection (protocols, parsers, codecs, database engines and UI).
 
+**Performance baseline for new libraries and hot-path changes.** Before choosing a layout or algorithm, identify the common operation, the largest supported workload and the limiting resource. Set a measurable target against the current implementation or a comparable reference. Protect the result with the acceptance checks in §16. Use the [worked examples](ODIN_PATTERNS.md#performance-baseline) to select relevant tests.
+
 ---
 
 ## 1. Data Before Speed
@@ -104,6 +106,7 @@ Store connections, records and per-connection state in flat, contiguous storage 
 
 - Prefer `[]T`, `[dynamic]T`, `#soa`, fixed arrays, `core:container/small_array` and ring buffers over pointer graphs and linked lists. Consider `#soa` when hot scans touch only a few columns. Measure cache behavior and the cost of updating all fields together.
 - Exercise realistic table widths, misses and worst-case repeated inputs. A flat zero-allocation loop can still rescan or shift the entire collection per item. Choose indexing or batching only after measuring the time saved against construction cost and retained bytes.
+- Start with the work the caller needs. Prefer a cursor or direct decode when only a few fields are consumed, and reusable caller storage when the result need not escape. Move stable preparation out of repeated calls. Remove redundant passes, copies and syscalls before adding instruction-specific paths or threads. Measure preparation, reuse and teardown separately so shifting costs into setup stays visible.
 - Refer to a connection, record or per-connection state by a generational handle, never by a raw pointer into a growing array or by a pointer a completion handed back earlier (patterns 6 and 7). Slot order is storage order: if display order matters, keep a separate list of handles in display order.
 - Model protocol messages, connection states and persistent states with a tagged `union` or `enum` and `switch`, not OOP or vtables.
 - `core:container/handle_map` suits growable tables. A fixed-capacity hot table may use its own `u64` handle (`gen << 32 | index`) with an intrusive free list, as `net/loop/socket.odin` does.
@@ -162,9 +165,15 @@ Every change passes the gate, with no warnings. Never claim an unrun check passe
 - `just test`: `odin test` on every package with a `*_test.odin` file, same flags plus `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, so a leak fails the test.
 - Release builds use `-o:speed -lto:thin -min-link-libs`.
 - Check each changed standalone Odin example in a scratch package with the same strict flags on its stated target. Run examples containing tests. A compile check alone does not verify rollback, ownership or runtime behavior.
-- For performance changes, follow [the benchmark protocol](../../docs/benchmarks.md). Validate output before counting work, compare equivalent fixtures and flags, repeat runs and report variation and regressions. Test allocation failures, reuse and boundary inputs where applicable. Cross-check affected targets and run optimized and sanitizer tests for raw memory or SIMD changes.
-- Apply the same performance review to correctness fixes on hot paths. Compare release CPU time, latency and memory on valid traffic, plus bounded behavior on invalid input. If a fix regresses performance, try moving invariant work out of the loop or changing the layout. Retain the safety guarantee and report any remaining cost. Keep profiling, allocation tracking and reference comparisons out of the release hot path.
 - Never delete tests or weaken asserts to pass the gate.
+
+**Performance acceptance.** Apply these checks to new performance-sensitive paths and changes to existing ones, including correctness fixes. Scale the workload to the change; a local formatter needs no network load test.
+
+1. **Prove equivalent work.** Compare output, progress, errors and ownership. Exercise boundary and failure cases. Cross-check affected targets; run optimized and sanitizer tests for raw memory or SIMD changes.
+2. **Measure the real path.** Follow the [benchmark protocol](../../docs/benchmarks.md). Run the public operation as callers use it, including required preparation and cleanup. Isolate the inner loop separately to explain the result. Compare CPU cost per completed operation and memory at the same workload. For services include throughput, P99 latency and errors at matched offered load.
+3. **Guard the gain.** Put deterministic properties such as zero warmed allocations, capacity bounds or exact output in sibling tests. Keep timing comparisons in reproducible release benchmarks. Run allocation tracking, profiling and differential checks separately from release timing.
+4. **Decide from evidence.** Drop optional complexity when the claimed gain falls within run-to-run variation. Investigate regressions in other common cases, peak RAM or tail latency. Retain required correctness fixes, minimize their cost and disclose remaining tradeoffs. If measurement is blocked, say which claim remains unverified.
+5. **Scope comparisons.** A local improvement proves only the measured result. For a competitive claim, compare against a strong current implementation with equivalent validation, ownership, concurrency and output on the same hardware. Record versions and any unavoidable differences.
 
 ## 17. Strict C FFI
 

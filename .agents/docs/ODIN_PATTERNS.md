@@ -6,6 +6,37 @@ specific technique; review the surrounding error and lifetime contracts
 before adapting it. Historical observations in the [120-package audit](../Reports/onaz-120/README.md)
 need verification against today's source and workload.
 
+## Performance baseline
+
+Use the closest row below as a starting point for a new package. These
+examples come from the [measured optimization round](../../docs/benchmarks.md).
+Each test protects one property. Measure speed independently under [rules §16](ODIN_RULES.md#16-mandatory-vet--test-gate).
+
+| Workload | Design to evaluate | Existing regression test under `lib/` |
+| --- | --- | --- |
+| Many idle connections | Keep slots small; allocate optional buffers on first use (33, 49) | `net/loop`: `test_lazy_buffers_and_accounting` |
+| Fragmented protocol input | Resume with bounded overlap instead of rescanning the prefix (27, 45) | `net/http/parse`: `test_quick_check_long_head_all_prefixes` |
+| Repeated events | Reuse bounded storage after warmup (22, 49) | `net/sse`: `test_parser_steady_state_reuses_buffers` |
+| Persistent requests | Reuse state between requests; check allocations on the owner thread (39, 51) | `net/http/server`: `test_keepalive_requests_no_allocations` |
+| Compressed frames | Avoid duplicate staging when ownership permits it (48) | `net/ws/codec`: `test_deflate_direct_whole_frame_reuses_buffers` |
+| Decoded arrays | Transfer exact storage instead of always copying (46) | `encoding/njson`: `test_json_unmarshal_sequence_alloc_exact_and_shrink` |
+| Captured streams | Allocate optional output lazily and unwind failed growth (18, 46) | `net/ssh`: `test_capture_allocation_failure_cleanup` |
+| Text rendering | Process a safe ASCII run while preserving grapheme boundaries (47) | `term`: `test_screen_print_crlf_and_ascii_prefix_match_grapheme_path` |
+| Fixed-format parsing | Compare target-specific decoding against a scalar reference (50) | `id/nuuid`: `test_simd_scalar_equivalence` |
+
+**Choose the workload before the implementation.** For a new path, start
+with a simple correct reference. For an existing path, save the release
+baseline before editing. Include typical inputs, the transition to fallback
+and a large or skewed case. Vary one dimension at a time: doubling input
+size, route count or concurrency can expose rescans and retained storage
+that a single throughput number hides.
+
+For example, benchmark an incremental parser with the same message delivered
+whole, in typical chunks and one byte at a time. Compare total CPU per
+complete message, bytes copied and allocations. Double message size at
+fixed chunk size. If work approaches four times the original, look for
+repeated prefix scans or copying before tuning the byte scanner.
+
 **Before choosing an optimization:**
 
 1. Identify the owner of every input, output and queued value. Write down
