@@ -2,6 +2,7 @@
 package term
 
 import "base:runtime"
+import "core:slice"
 import "core:unicode/utf8"
 
 // Screen owns two cell buffers: front is the displayed frame, back is the edit frame.
@@ -72,9 +73,7 @@ screen_init :: proc(s: ^Screen, width, height: int, allocator := context.allocat
 // screen_fill overwrites every cell in a buffer with blank.
 @(private)
 screen_fill :: proc(cells: []Cell, blank: Cell) {
-	for i in 0 ..< len(cells) {
-		cells[i] = blank
-	}
+	slice.fill(cells, blank)
 }
 
 // screen_destroy frees both buffers and resets the screen.
@@ -171,13 +170,9 @@ screen_cell_index :: proc(s: ^Screen, x, y: int) -> (int, bool) {
 
 // screen_clear_wide_partner restores the partner of a wide glyph to blank.
 @(private)
-screen_clear_wide_partner :: proc(cells: []Cell, s: ^Screen, x, y: int) {
-	if x < 0 || x >= s.width || y < 0 || y >= s.height {
-		return
-	}
-	idx := y * s.width + x
+screen_clear_wide_partner :: proc(cells: []Cell, screen_w, idx, x: int) {
 	c := &cells[idx]
-	if c.width == 2 && x + 1 < s.width {
+	if c.width == 2 && x + 1 < screen_w {
 		partner := idx + 1
 		if cells[partner].width == 0 && cells[partner].len == 0 {
 			cells[partner] = cell_blank()
@@ -188,6 +183,18 @@ screen_clear_wide_partner :: proc(cells: []Cell, s: ^Screen, x, y: int) {
 			cells[partner] = cell_blank()
 		}
 	}
+}
+
+// screen_put_ascii writes one printable ASCII cell at an in-bounds index.
+@(private)
+screen_put_ascii :: proc(s: ^Screen, idx, x: int, ch: u8, style: Style) {
+	cells := s.back
+	screen_clear_wide_partner(cells, s.width, idx, x)
+	c := &cells[idx]
+	c.text[0] = ch
+	c.len = 1
+	c.width = 1
+	c.style = style
 }
 
 // screen_put_glyph places one glyph and repairs any wide glyph it overwrites.
@@ -201,10 +208,14 @@ screen_put_glyph :: proc(s: ^Screen, x, y: int, text: string, width: int, style:
 		return
 	}
 	idx := y * s.width + x
+	if w == 1 && len(text) == 1 {
+		screen_put_ascii(s, idx, x, text[0], style)
+		return
+	}
 	cells := s.back
-	screen_clear_wide_partner(cells, s, x, y)
+	screen_clear_wide_partner(cells, s.width, idx, x)
 	if w == 2 {
-		screen_clear_wide_partner(cells, s, x + 1, y)
+		screen_clear_wide_partner(cells, s.width, idx + 1, x + 1)
 	}
 	c := &cells[idx]
 	cell_set_glyph(c, text, w, style)
@@ -231,6 +242,10 @@ screen_set_cell_text :: proc(s: ^Screen, x, y: int, text: string, style := Style
 	}
 	if len(text) == 0 {
 		return .Invalid_Argument
+	}
+	if len(text) == 1 && text[0] >= 0x20 && text[0] <= 0x7E {
+		screen_put_glyph(s, x, y, text, 1, style)
+		return .None
 	}
 	it := utf8.decode_grapheme_iterator_make(text)
 	glyph, g, ok := utf8.decode_grapheme_iterate(&it)
@@ -291,9 +306,86 @@ screen_print_str :: proc(s: ^Screen, x, y: int, text: string, style := Style{}) 
 	if len(text) == 0 {
 		return .None
 	}
-	start_x := x
-	cx := x
-	cy := y
+	consumed, cx, cy, finished := screen_print_ascii_prefix(s, text, style, x, x, y)
+	if finished {
+		return .None
+	}
+	return screen_print_graphemes(s, text[consumed:], style, x, cx, cy)
+}
+
+// screen_print_ascii_prefix prints standalone ASCII bytes with one-byte lookahead.
+@(private)
+screen_print_ascii_prefix :: proc(
+	s: ^Screen,
+	text: string,
+	style: Style,
+	start_x, cx_in, cy_in: int,
+) -> (
+	consumed, cx, cy: int,
+	finished: bool,
+) {
+	cx = cx_in
+	cy = cy_in
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		// CRLF is one zero-width grapheme cluster in the Unicode iterator;
+		// leave it and the remainder to the grapheme path.
+		if ch == '\r' && i + 1 < len(text) && text[i + 1] == '\n' {
+			return i, cx, cy, false
+		}
+		switch ch {
+		case '\n':
+			cx = start_x
+			cy += 1
+			if cy >= s.height {
+				return i + 1, cx, cy, true
+			}
+		case '\r':
+			cx = start_x
+		case '\t':
+			spaces := 8 - ((cx % 8) + 8) % 8
+			for _ in 0 ..< spaces {
+				if cx >= 0 && cx < s.width && cy >= 0 && cy < s.height {
+					screen_put_ascii(s, cy * s.width + cx, cx, ' ', style)
+				}
+				cx += 1
+			}
+		case:
+			if ch < 0x20 || ch > 0x7E {
+				return i, cx, cy, false
+			}
+			// A following non-ASCII byte may extend this ASCII base into a cluster.
+			if i + 1 < len(text) && text[i + 1] >= 0x80 {
+				return i, cx, cy, false
+			}
+			if cx < 0 {
+				cx += 1
+				continue
+			}
+			if cy < 0 {
+				continue
+			}
+			if cx >= s.width {
+				cx = start_x
+				cy += 1
+				if cy >= s.height {
+					return i + 1, cx, cy, true
+				}
+			}
+			if cy < s.height && cx >= 0 && cx < s.width {
+				screen_put_ascii(s, cy * s.width + cx, cx, ch, style)
+			}
+			cx += 1
+		}
+	}
+	return len(text), cx, cy, true
+}
+
+// screen_print_graphemes runs the full grapheme iterator from a saved cursor.
+@(private)
+screen_print_graphemes :: proc(s: ^Screen, text: string, style: Style, start_x, cx_in, cy_in: int) -> Error {
+	cx := cx_in
+	cy := cy_in
 	it := utf8.decode_grapheme_iterator_make(text)
 	for {
 		glyph, g, ok := utf8.decode_grapheme_iterate(&it)

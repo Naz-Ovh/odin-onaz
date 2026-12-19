@@ -622,3 +622,124 @@ test_parser_fuzz_corpus :: proc(t: ^testing.T) {
 	testing.expectf(t, seen >= 20 && seen <= 30, "unexpected fuzz corpus count %d", seen)
 	testing.expectf(t, total < 32 * 1024, "fuzz corpus too large: %d bytes", total)
 }
+
+@(test)
+test_screen_ascii_fast_path_and_wide_repair :: proc(t: ^testing.T) {
+	s: Screen
+	testing.expect_value(t, screen_init(&s, 10, 2), Error.None)
+	defer screen_destroy(&s)
+
+	// Fast ASCII path keeps tab stops, wrapping and clipping identical.
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "\tX"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[7]), " ")
+	testing.expect_value(t, cell_text(&s.back[8]), "X")
+	testing.expect_value(t, screen_print_str(&s, -1, 1, "abc"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[10]), "b")
+	testing.expect_value(t, cell_text(&s.back[11]), "c")
+
+	// Combining clusters still take the grapheme path and stay one cell.
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "e\u0301"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[0]), "e\u0301")
+	testing.expect_value(t, int(s.back[0].width), 1)
+
+	// ASCII print repairs wide-glyph partners on both sides.
+	testing.expect_value(t, screen_clear(&s), Error.None)
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "中"), Error.None)
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "A"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[0]), "A")
+	testing.expect_value(t, cell_text(&s.back[1]), " ")
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "中"), Error.None)
+	testing.expect_value(t, screen_print_str(&s, 1, 0, "B"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[0]), " ")
+	testing.expect_value(t, cell_text(&s.back[1]), "B")
+}
+
+@(test)
+test_cell_glyph_truncation_keeps_utf8_boundary :: proc(t: ^testing.T) {
+	s: Screen
+	testing.expect_value(t, screen_init(&s, 2, 1), Error.None)
+	defer screen_destroy(&s)
+	builder := make([dynamic]u8)
+	defer delete(builder)
+	append(&builder, 'e')
+	for _ in 0 ..< 24 {
+		append(&builder, 0xCC, 0x81)
+	}
+	testing.expect_value(t, screen_set_cell(&s, 0, 0, string(builder[:])), Error.None)
+	c := &s.back[0]
+	testing.expect(t, int(c.len) <= CELL_TEXT_CAP, "cell text capped")
+	testing.expect(t, int(c.len) > 0, "cell keeps prefix")
+	testing.expect(t, int(c.len) & 1 == 1, "truncation lands on code point boundary")
+	testing.expect_value(t, cell_text(c), string(builder[:int(c.len)]))
+}
+
+@(test)
+test_render_diff_keeps_buffers_mirrored :: proc(t: ^testing.T) {
+	s: Screen
+	testing.expect_value(t, screen_init(&s, 4, 2), Error.None)
+	defer screen_destroy(&s)
+	out: [256]u8
+	opts := Render_Options{cursor_visible = true, cursor_x = 0, cursor_y = 0}
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "ab"), Error.None)
+	_, err := render_diff(&s, out[:], opts)
+	testing.expect_value(t, err, Error.None)
+	for i in 0 ..< len(s.front) {
+		testing.expect(t, cell_equal(&s.front[i], &s.back[i]), "mirrored after changed frame")
+	}
+	// Cursor-only work still leaves both exposed buffers equal.
+	opts.cursor_x = 2
+	_, err = render_diff(&s, out[:], opts)
+	testing.expect_value(t, err, Error.None)
+	for i in 0 ..< len(s.front) {
+		testing.expect(t, cell_equal(&s.front[i], &s.back[i]), "mirrored after cursor frame")
+	}
+	// Invalidate path also mirrors all cells.
+	screen_invalidate(&s)
+	_, err = render_diff(&s, out[:], opts)
+	testing.expect_value(t, err, Error.None)
+	for i in 0 ..< len(s.front) {
+		testing.expect(t, cell_equal(&s.front[i], &s.back[i]), "mirrored after invalidate")
+	}
+}
+
+@(test)
+test_screen_print_crlf_and_ascii_prefix_match_grapheme_path :: proc(t: ^testing.T) {
+	inputs := [10]string{
+		"ab\r\ncd\nX",
+		"\r\nA",
+		"\rA\nB\rC",
+		"a\tb\r\ncdefghij",
+		"\r\n",
+		"x\r\n中y",
+		"ab e\u0301\r\nz",
+		"x\n\ry",
+		"abc中def",
+		"ab\x01cd",
+	}
+	origins := [3]int{0, -1, 2}
+	for input in inputs {
+		for ox in origins {
+			fast, ref: Screen
+			testing.expect_value(t, screen_init(&fast, 8, 3), Error.None)
+			testing.expect_value(t, screen_init(&ref, 8, 3), Error.None)
+			testing.expect_value(t, screen_print_str(&fast, ox, 0, input), Error.None)
+			testing.expect_value(t, screen_print_graphemes(&ref, input, Style{}, ox, ox, 0), Error.None)
+			for i in 0 ..< len(ref.back) {
+				testing.expect(t, cell_equal(&fast.back[i], &ref.back[i]), "ascii fast path matches grapheme path")
+			}
+			screen_destroy(&fast)
+			screen_destroy(&ref)
+		}
+	}
+
+	// CRLF stays the original one zero-width grapheme: ignored, not a line break.
+	s: Screen
+	testing.expect_value(t, screen_init(&s, 8, 2), Error.None)
+	defer screen_destroy(&s)
+	testing.expect_value(t, screen_print_str(&s, 0, 0, "ab\r\ncd"), Error.None)
+	testing.expect_value(t, cell_text(&s.back[0]), "a")
+	testing.expect_value(t, cell_text(&s.back[1]), "b")
+	testing.expect_value(t, cell_text(&s.back[2]), "c")
+	testing.expect_value(t, cell_text(&s.back[3]), "d")
+	testing.expect_value(t, cell_text(&s.back[8]), " ")
+}

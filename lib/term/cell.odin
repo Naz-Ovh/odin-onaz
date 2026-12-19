@@ -109,14 +109,24 @@ text_width :: proc(text: string) -> int {
 @(private)
 cell_set_glyph :: proc(c: ^Cell, text: string, width: int, style: Style) {
 	c.style = style
-	c.len = 0
 	if width <= 0 {
+		c.len = 0
 		c.width = 0
 		return
 	}
 	c.width = u8(clamp(width, 1, 2))
-	n := min(len(text), CELL_TEXT_CAP)
-	for n > 0 && n < len(text) && text[n] & 0xC0 == 0x80 {
+	if len(text) <= CELL_TEXT_CAP {
+		if len(text) == 1 {
+			c.text[0] = text[0]
+		} else {
+			copy(c.text[:len(text)], text)
+		}
+		c.len = u8(len(text))
+		return
+	}
+	c.len = 0
+	n := CELL_TEXT_CAP
+	for n > 0 && text[n] & 0xC0 == 0x80 {
 		n -= 1
 	}
 	copy(c.text[:n], text[:n])
@@ -129,9 +139,20 @@ cell_equal :: proc(a, b: ^Cell) -> bool {
 	if a.width != b.width || a.len != b.len || a.style != b.style {
 		return false
 	}
-	if a.len == 0 {
+	n := int(a.len)
+	if n == 0 {
 		return true
 	}
-	n := int(a.len)
-	return string(a.text[:n]) == string(b.text[:n])
+	if n > CELL_TEXT_CAP {
+		return false
+	}
+	if n == 1 {
+		return a.text[0] == b.text[0]
+	}
+	for i in 0 ..< n {
+		if a.text[i] != b.text[i] {
+			return false
+		}
+	}
+	return true
 }

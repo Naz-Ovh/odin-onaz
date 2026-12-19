@@ -37,6 +37,20 @@ writer_str :: proc(w: ^Render_Writer, text: string) {
 	writer_bytes(w, bytes)
 }
 
+// writer_byte appends one byte to the output slice.
+@(private)
+writer_byte :: proc(w: ^Render_Writer, value: u8) {
+	if w.failed {
+		return
+	}
+	if w.pos >= len(w.out) {
+		w.failed = true
+		return
+	}
+	w.out[w.pos] = value
+	w.pos += 1
+}
+
 // append_uint formats a non-negative decimal integer into dst.
 @(private)
 append_uint :: proc(dst: []u8, n: int) -> int {
@@ -323,13 +337,18 @@ render_diff :: proc(s: ^Screen, out: []u8, opts := Render_Options{}) -> (written
 					term_cx = x
 					term_cy = y
 				}
-				writer_style_delta(&w, term_style, back.style)
-				term_style = back.style
-				glyph := cell_text(back)
-				if len(glyph) == 0 {
-					glyph = " "
+				if term_style != back.style {
+					writer_style_delta(&w, term_style, back.style)
+					term_style = back.style
 				}
-				writer_str(&w, glyph)
+				if int(back.len) == 0 || int(back.len) > CELL_TEXT_CAP {
+					writer_byte(&w, ' ')
+				} else if back.len == 1 {
+					writer_byte(&w, back.text[0])
+				} else {
+					n := int(back.len)
+					writer_bytes(&w, back.text[:n])
+				}
 				term_cx = x + cell_w
 				term_cy = y
 				x += cell_w
