@@ -81,8 +81,8 @@ blocks:
   - file_tree:
       - name: "lib/"
         children:
-          - name: "ui/ and ui/theme, ui/overlay, ui/dialog, ui/toast, ui/tooltip, ui/color_picker"
-          - name: "app/ and platform/ (Windows, Linux Wayland, desktop protocols)"
+          - name: "ui/ and ui/app, ui/theme, ui/overlay, ui/dialog, ui/toast, ui/tooltip, ui/color_picker"
+          - name: "platform/ (Windows, Linux Wayland, desktop protocols)"
           - name: "gfx/canvas, gfx/image, gfx/text"
           - name: "net/loop, net/http, net/ws, net/ssh, net/sftp, net/jsonrpc, net/dns, net/dial"
           - name: "db/ and db/sqlite, db/postgres, db/mysql, db/turso"

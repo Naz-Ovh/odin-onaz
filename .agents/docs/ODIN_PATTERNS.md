@@ -1525,7 +1525,7 @@ Compute, per row, the few spans that can have coverage (corner boxes and edge ba
 ### 49. Guard Idle, Lazy and Steady-State Resource Behavior
 - **Rule:** Add explicit resource guards: tracking-allocator counters unchanged across repeated idle waits, storage accounting before and after first activation, and flat steady-state allocation counts after warmup.
 - **Tradeoff/failure mode:** Timing alone misses extra idle allocations, and an idle win can hide activation cost. Reserved storage is not resident RSS; see [docs/benchmarks.md](../../docs/benchmarks.md).
-- **References:** `lib/app/app_test.odin` (`test_runner_multi_window_idle_and_extra_deadline`); `lib/net/loop/loop_test.odin` (`test_lazy_buffers_and_accounting`, `test_lazy_buffer_allocation_failure_recovers`; `storage_check` in `tools/bench_loop/main.odin`).
+- **References:** `lib/ui/app/app_test.odin` (`test_runner_multi_window_idle_and_extra_deadline`); `lib/net/loop/loop_test.odin` (`test_lazy_buffers_and_accounting`, `test_lazy_buffer_allocation_failure_recovers`; `storage_check` in `tools/bench_loop/main.odin`).
 
 ### 50. Verify Both the Target-Specific Path and the Fallback
 

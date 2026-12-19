@@ -51,8 +51,8 @@ Read the paradigm page before writing host or protocol code. It states the contr
 ## Repository layout
 
 - lib/
-  - ui/ and ui/theme, ui/overlay, ui/dialog, ui/toast, ui/tooltip, ui/color_picker
-  - app/ and platform/ (Windows, Linux Wayland, desktop protocols)
+  - ui/ and ui/app, ui/theme, ui/overlay, ui/dialog, ui/toast, ui/tooltip, ui/color_picker
+  - platform/ (Windows, Linux Wayland, desktop protocols)
   - gfx/canvas, gfx/image, gfx/text
   - net/loop, net/http, net/ws, net/ssh, net/sftp, net/jsonrpc, net/dns, net/dial
   - db/ and db/sqlite, db/postgres, db/mysql, db/turso
@@ -3864,7 +3864,7 @@ Application runner, 2D canvas and damage, PNG/JPEG/WebP/ICO images, text shaping
 - See: gfx-app, gfx-canvas, gfx-image, gfx-text, gfx-platform, ui, ui-frame, paradigm
 
 - Children:
-  - App Runner & Clock [gfx-app]: onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
+  - App Runner & Clock [gfx-app]: onaz:ui/app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
   - 2D Canvas & Damage [gfx-canvas]: Premultiplied-ARGB software canvas: pixels, shapes, paths, strokes, gradients, blend modes, clipping, transforms, tiles and bounded damage rects.
   - Images & Codecs (PNG/JPEG/WebP/ICO) [gfx-image]: onaz:gfx/image PNG/JPEG decode and thumbnails, pure-Odin WASM-safe WebP lossless/lossy decode and lossless encode, and ICO/CUR DIB+PNG.
   - Text Shaping & Runs [gfx-text]: Cluster runs, portable UAX #9 BiDi and script itemization, paragraph layout, styled spans, font registration and fallback, shaping backends and hit testing.
@@ -3874,7 +3874,7 @@ Application runner, 2D canvas and damage, PNG/JPEG/WebP/ICO images, text shaping
 
 This section covers the graphics and native-host layers that sit under onaz:ui: an optional application runner, a caller-owned software canvas, image codecs, portable text shaping and layout, and the portable platform contract with native window, file-dialog and screen-reader backends. Every layer is explicit about ownership: pixel buffers, damage storage, window handles, dialog results and font registrations belong to the host.
 
-- [App Runner & Clock] (gfx-app): onaz:app multi-window run/step loop, monotonic clock, event translation and draw-in-place Frame_Target lifecycles.
+- [App Runner & Clock] (gfx-app): onaz:ui/app multi-window run/step loop, monotonic clock, event translation and draw-in-place Frame_Target lifecycles.
 - [2D Canvas & Damage] (gfx-canvas): Premultiplied-ARGB software canvas, shapes, paths, strokes, gradients, clipping, transforms and bounded damage rects.
 - [Images & Codecs] (gfx-image): onaz:gfx/image PNG/JPEG decode and thumbnails plus pure-Odin WebP and ICO/CUR codecs.
 - [Text Shaping & Runs] (gfx-text): Cluster runs, UAX #9 BiDi, script itemization, paragraph layout, styled spans, font fallback and hit testing.
@@ -3882,7 +3882,7 @@ This section covers the graphics and native-host layers that sit under onaz:ui: 
 
 ## Layering and what to import
 
-- onaz:app depends on onaz:platform, onaz:ui, onaz:ui/theme and onaz:gfx/canvas; use it for a ready-made multi-window host or cherry-pick its clock, translation and frame helpers.
+- onaz:ui/app depends on onaz:platform, onaz:ui, onaz:ui/theme and onaz:gfx/canvas; use it for a ready-made multi-window host or cherry-pick its clock, translation and frame helpers.
 - onaz:gfx/canvas, onaz:gfx/image, onaz:nimage/webp and onaz:nimage/ico are pure pixel code with no OS backend; they build for Linux, Windows, macOS and js/wasm.
 - onaz:gfx/text shapes and rasterizes through platform text libraries loaded at runtime; portable run, bidi and paragraph layout code compiles on every target, while backends are selected by OS suffix.
 - onaz:platform defines portable window handles, events, frame-buffer ownership, popups, clipboard, drag-and-drop, external waits and draw-in-place presentation; Linux uses pure-Odin Wayland/DBus and lazy libxkbcommon.
@@ -3897,7 +3897,7 @@ The complete package-by-package API catalog for this group appears at the bottom
 
 ## App Runner & Clock
 
-onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
+onaz:ui/app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
 
 - Key: gfx-app
 - Slug: gfx/app
@@ -3907,9 +3907,9 @@ onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-t
 - URL: https://odin-onaz.com/docs/guides/gfx/app
 - See: gfx, gfx-canvas, gfx-platform, ui, ui-frame, paradigm
 
-## What onaz:app is
+## What onaz:ui/app is
 
-onaz:app is an opt-in layer over onaz:platform and onaz:ui with no private coupling. Applications can call run(&r) for a complete multi-window loop, drive step(&r) from their own loop, or skip Runner and use the standalone clock, translation and frame_* helpers. The package imports no OS APIs and has no foreign imports.
+onaz:ui/app is an opt-in layer over onaz:platform and onaz:ui with no private coupling. Applications can call run(&r) for a complete multi-window loop, drive step(&r) from their own loop, or skip Runner and use the standalone clock, translation and frame_* helpers. The package imports no OS APIs and has no foreign imports.
 
 - Runner owns one onaz:platform instance (or borrows a caller Platform) plus a dynamic list of managed Window records.
 - Each Window owns caller-owned UI slabs (nodes, equal strings_a/strings_b halves, damage rects, anims), a ui.Context, physical/logical size and scale, and a Frame_Target.
@@ -3928,7 +3928,7 @@ close_window(&r, w) / runner_destroy(&r) | Closes the OS handle, releases slabs 
 Callbacks is a plain struct of optional hooks: build emits the widget tree (a nil build emits an empty root column), post_commit runs after ui.frame_end commits and before present, on_input runs before ui.dispatch and may consume an event, drag_rect returns a custom-titlebar drag rect, on_external receives External_Ready tokens, on_close_request answers OS close requests, and on_after_batch runs once per event batch.
 
 ```odin [Runner with one managed window]
-import "onaz:app"
+import "onaz:ui/app"
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
@@ -12261,9 +12261,9 @@ if perr == .None { defer delete(pwsh_text, context.allocator) }
 
 ## onaz:pack/setup_ui
 
-Customizable two-column graphical installer wizard (680x460) built purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app, with zero OS APIs and cross-compilation to Linux, Windows and macOS. Uses custom window chrome with a draggable titlebar, branding/step-tracker sidebar, animated progress bar and light/dark theme support.
+Customizable two-column graphical installer wizard (680x460) built purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:ui/app, with zero OS APIs and cross-compilation to Linux, Windows and macOS. Uses custom window chrome with a draggable titlebar, branding/step-tracker sidebar, animated progress bar and light/dark theme support.
 
-- Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:app.
+- Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:ui/app.
 - Custom host: wizard_build(ctx, cfg, state) -> (Wizard_Action, ui.Error) inside a UI frame; call wizard_commit(state) after ui.frame_end commits. titlebar_drag_rect and stamp_window_chrome handle custom titlebar overlays.
 - State helpers: wizard_state_init(state, install_dir := "", already_installed := false), wizard_add_part(state, Part_Option) -> bool, wizard_set_dir, wizard_dir_string, wizard_selected_bytes. Wizard_Action covers Start_Install/Repair/Uninstall, Cancel, Browse_Folder, Open_Done_Folder, Finish and Launch_And_Finish.
 - Setup_Callbacks{user, on_action(user, act, state) -> bool, on_tick(user, state) -> bool}. Try the repository demo with just setup-demo [--dark|--installed|--fail].
@@ -13904,7 +13904,7 @@ Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping
 
 ### app
 
-Import: `onaz:app` | Path: `lib/app` | Status: stable
+Import: `onaz:ui/app` | Path: `lib/ui/app` | Status: stable
 
 Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers.
 
@@ -13974,7 +13974,7 @@ _ = presented
 return ok
   ```
 
-import "onaz:app"
+import "onaz:ui/app"
 import plat "onaz:platform"
 import ui "onaz:ui"
 
@@ -21931,15 +21931,15 @@ Import: `onaz:pack/setup_ui` | Path: `lib/pack/setup_ui` | Status: stable
 
 Customizable two-column graphical installer wizard built on the Onaz UI stack.
 
-Customizable 680x460 two-column graphical installer wizard built purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app with zero OS APIs and clean cross-compilation. Custom draggable titlebar, branding/step sidebar, animated gradient progress bar and light/dark themes. Two modes: preset run_window or embeddable wizard_build/wizard_commit inside a custom UI frame loop with optional titlebar_drag_rect and stamp_window_chrome.
+Customizable 680x460 two-column graphical installer wizard built purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:ui/app with zero OS APIs and clean cross-compilation. Custom draggable titlebar, branding/step sidebar, animated gradient progress bar and light/dark themes. Two modes: preset run_window or embeddable wizard_build/wizard_commit inside a custom UI frame loop with optional titlebar_drag_rect and stamp_window_chrome.
 
 Platforms: linux, windows, darwin
 
-Depends: onaz:app, onaz:gfx/canvas, onaz:platform, onaz:ui, onaz:ui/theme
+Depends: onaz:ui/app, onaz:gfx/canvas, onaz:platform, onaz:ui, onaz:ui/theme
 
 - 680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes.
 - Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop.
-- Zero OS APIs and zero idle CPU through onaz:app runner integration; cross-compiles to Linux, Windows, and macOS.
+- Zero OS APIs and zero idle CPU through onaz:ui/app runner integration; cross-compiles to Linux, Windows, and macOS.
 
 - wizard_state_initwizard_state_init :: proc(state: ^Wizard_State, install_dir := "", already_installed := false) - Initializes wizard state with an install directory and preset.
   ```odin
@@ -21964,7 +21964,7 @@ _ = action; _ = err
 committed_action := setup.wizard_commit(&state)
   ```
 - run_windowrun_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool - Launches a ready-made themed installer window.
-  Opens the 680x460 Onaz window and loops through onaz:app with zero idle CPU unless the page is Progress. Setup_Callbacks supplies on_action and on_tick hooks. Returns false on init failure.
+  Opens the 680x460 Onaz window and loops through onaz:ui/app with zero idle CPU unless the page is Progress. Setup_Callbacks supplies on_action and on_tick hooks. Returns false on init failure.
   ```odin
 ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
 _ = ok

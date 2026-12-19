@@ -2,7 +2,7 @@
 
 Reusable, customizable two-column graphical installer wizard (`680x460`)
 built purely on `onaz:ui`, `onaz:ui/theme`, `onaz:gfx/canvas`, and
-`onaz:app` (zero OS APIs, cross-compiles cleanly to Linux, Windows, and
+`onaz:ui/app` (zero OS APIs, cross-compiles cleanly to Linux, Windows, and
 macOS). Uses custom window chrome with a full draggable titlebar, left
 branding/step-tracker sidebar, animated gradient progress bar, and light/dark
 theme support.

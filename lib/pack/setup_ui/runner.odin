@@ -1,9 +1,9 @@
-// Turnkey preset setup window powered by onaz:app.Runner.
+// Turnkey preset setup window powered by onaz:ui/app.Runner.
 package pack_setup_ui
 
 import "core:fmt"
 import "core:time"
-import "onaz:app"
+import "onaz:ui/app"
 import "onaz:gfx/canvas"
 import plat "onaz:platform"
 import ui "onaz:ui"

@@ -239,12 +239,12 @@ blocks:
   - h2: "onaz:pack/setup_ui"
   - p: >-
       Customizable two-column graphical installer wizard (680x460) built
-      purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app, with zero
+      purely on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:ui/app, with zero
       OS APIs and cross-compilation to Linux, Windows and macOS. Uses custom
       window chrome with a draggable titlebar, branding/step-tracker sidebar,
       animated progress bar and light/dark theme support.
   - bullets:
-      - "Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:app."
+      - "Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:ui/app."
       - "Custom host: wizard_build(ctx, cfg, state) -> (Wizard_Action, ui.Error) inside a UI frame; call wizard_commit(state) after ui.frame_end commits. titlebar_drag_rect and stamp_window_chrome handle custom titlebar overlays."
       - "State helpers: wizard_state_init(state, install_dir := \"\", already_installed := false), wizard_add_part(state, Part_Option) -> bool, wizard_set_dir, wizard_dir_string, wizard_selected_bytes. Wizard_Action covers Start_Install/Repair/Uninstall, Cancel, Browse_Folder, Open_Done_Folder, Finish and Launch_And_Finish."
       - "Setup_Callbacks{user, on_action(user, act, state) -> bool, on_tick(user, state) -> bool}. Try the repository demo with just setup-demo [--dark|--installed|--fail]."

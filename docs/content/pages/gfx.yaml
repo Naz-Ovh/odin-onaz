@@ -23,7 +23,7 @@ blocks:
   - cards:
       - key: gfx-app
         title: "App Runner & Clock"
-        description: "onaz:app multi-window run/step loop, monotonic clock, event translation and draw-in-place Frame_Target lifecycles."
+        description: "onaz:ui/app multi-window run/step loop, monotonic clock, event translation and draw-in-place Frame_Target lifecycles."
       - key: gfx-canvas
         title: "2D Canvas & Damage"
         description: "Premultiplied-ARGB software canvas, shapes, paths, strokes, gradients, clipping, transforms and bounded damage rects."
@@ -38,7 +38,7 @@ blocks:
         description: "Window/event contract, native file dialogs, accessibility bridges and Linux Wayland, D-Bus and XKB backends."
   - h2: "Layering and what to import"
   - bullets:
-      - "onaz:app depends on onaz:platform, onaz:ui, onaz:ui/theme and onaz:gfx/canvas; use it for a ready-made multi-window host or cherry-pick its clock, translation and frame helpers."
+      - "onaz:ui/app depends on onaz:platform, onaz:ui, onaz:ui/theme and onaz:gfx/canvas; use it for a ready-made multi-window host or cherry-pick its clock, translation and frame helpers."
       - "onaz:gfx/canvas, onaz:gfx/image, onaz:nimage/webp and onaz:nimage/ico are pure pixel code with no OS backend; they build for Linux, Windows, macOS and js/wasm."
       - "onaz:gfx/text shapes and rasterizes through platform text libraries loaded at runtime; portable run, bidi and paragraph layout code compiles on every target, while backends are selected by OS suffix."
       - "onaz:platform defines portable window handles, events, frame-buffer ownership, popups, clipboard, drag-and-drop, external waits and draw-in-place presentation; Linux uses pure-Odin Wayland/DBus and lazy libxkbcommon."

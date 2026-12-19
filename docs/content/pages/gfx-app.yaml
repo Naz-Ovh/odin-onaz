@@ -1,7 +1,7 @@
 key: gfx-app
 slug: gfx/app
 title: "App Runner & Clock"
-brief: "onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target."
+brief: "onaz:ui/app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target."
 see:
   - gfx
   - gfx-canvas
@@ -10,9 +10,9 @@ see:
   - ui-frame
   - paradigm
 blocks:
-  - h2: "What onaz:app is"
+  - h2: "What onaz:ui/app is"
   - p: >-
-      onaz:app is an opt-in layer over onaz:platform and onaz:ui with no private
+      onaz:ui/app is an opt-in layer over onaz:platform and onaz:ui with no private
       coupling. Applications can call run(&r) for a complete multi-window loop,
       drive step(&r) from their own loop, or skip Runner and use the standalone
       clock, translation and frame_* helpers. The package imports no OS APIs and
@@ -49,7 +49,7 @@ blocks:
       lang: odin
       title: "Runner with one managed window"
       code: |
-        import "onaz:app"
+        import "onaz:ui/app"
         import "onaz:gfx/canvas"
         import ui "onaz:ui"
         import theme "onaz:ui/theme"

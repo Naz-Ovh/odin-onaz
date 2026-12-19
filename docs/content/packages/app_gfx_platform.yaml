@@ -2,9 +2,9 @@ id: "app_gfx_platform"
 title: "Application, Graphics, and Platform"
 description: "Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping, and native window, input, accessibility, file-dialog, and desktop protocol layers."
 packages:
-  - import: "onaz:app"
+  - import: "onaz:ui/app"
     name: "app"
-    path: "lib/app"
+    path: "lib/ui/app"
     brief: "Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers."
     details: >-
       Opt-in layer over onaz:platform and onaz:ui with no OS APIs or foreign
@@ -119,7 +119,7 @@ packages:
           _ = presented
           return ok
     example: |
-      import "onaz:app"
+      import "onaz:ui/app"
       import plat "onaz:platform"
       import ui "onaz:ui"
 

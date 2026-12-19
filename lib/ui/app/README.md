@@ -1,6 +1,6 @@
 # app — Flexible, opt-in application loop and frame helpers
 
-`onaz:app` sits cleanly on top of `onaz:platform` and `onaz:ui` with no
+`onaz:ui/app` sits cleanly on top of `onaz:platform` and `onaz:ui` with no
 private coupling and no lock-in. Applications can choose how much of it
 they use:
 

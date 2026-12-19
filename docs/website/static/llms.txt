@@ -26,7 +26,7 @@ License: zlib
   - [Overlays, Dialogs & Feedback](https://odin-onaz.com/docs/guides/ui/overlays): Action menus and popovers, dialog frames, transient toasts, hover tooltips and the HSV color picker.
   - [Accessibility, Focus & IME](https://odin-onaz.com/docs/guides/ui/a11y): A11y snapshots and diffs, accessibility actions, keyboard focus and modal traps, IME composition and the platform bridge.
 - [Graphics & Platform](https://odin-onaz.com/docs/guides/gfx): Application runner, 2D canvas and damage, PNG/JPEG/WebP/ICO images, text shaping, native platform windows, file dialogs and accessibility.
-  - [App Runner & Clock](https://odin-onaz.com/docs/guides/gfx/app): onaz:app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
+  - [App Runner & Clock](https://odin-onaz.com/docs/guides/gfx/app): onaz:ui/app run/step loops, multi-window Runner, single monotonic clock, platform-to-UI event translation and draw-in-place Frame_Target.
   - [2D Canvas & Damage](https://odin-onaz.com/docs/guides/gfx/canvas): Premultiplied-ARGB software canvas: pixels, shapes, paths, strokes, gradients, blend modes, clipping, transforms, tiles and bounded damage rects.
   - [Images & Codecs (PNG/JPEG/WebP/ICO)](https://odin-onaz.com/docs/guides/gfx/image): onaz:gfx/image PNG/JPEG decode and thumbnails, pure-Odin WASM-safe WebP lossless/lossy decode and lossless encode, and ICO/CUR DIB+PNG.
   - [Text Shaping & Runs](https://odin-onaz.com/docs/guides/gfx/text): Cluster runs, portable UAX #9 BiDi and script itemization, paragraph layout, styled spans, font registration and fallback, shaping backends and hit testing.
@@ -100,7 +100,7 @@ Headless retained UI core, theme tokens, and portable in-window controls that pa
 
 Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping, and native window, input, accessibility, file-dialog, and desktop protocol layers.
 
-- **app** (`onaz:app`): Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers.
+- **app** (`onaz:ui/app`): Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers.
 - **canvas** (`onaz:gfx/canvas`): Premultiplied-ARGB software canvas with shapes, paths, strokes, gradients, blending, and damage tracking.
 - **gfx_image** (`onaz:gfx/image`): Decodes PNG and JPEG bytes into canvas pixels and builds area-average thumbnails.
 - **webp** (`onaz:nimage/webp`): Pure-Odin, WASM-safe WebP still decoder (VP8L lossless, VP8 lossy, VP8X+ALPH) and lossless RGBA encoder.

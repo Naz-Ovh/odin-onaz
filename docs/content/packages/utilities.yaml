@@ -357,7 +357,7 @@ packages:
     brief: "Customizable two-column graphical installer wizard built on the Onaz UI stack."
     details: >-
       Customizable 680x460 two-column graphical installer wizard built purely
-      on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:app with zero OS APIs
+      on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:ui/app with zero OS APIs
       and clean cross-compilation. Custom draggable titlebar, branding/step
       sidebar, animated gradient progress bar and light/dark themes. Two modes:
       preset run_window or embeddable wizard_build/wizard_commit inside a
@@ -366,12 +366,12 @@ packages:
     platforms: [linux, windows, darwin]
     wasm_safe: false
     status: "stable"
-    depends: ["onaz:app", "onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
+    depends: ["onaz:ui/app", "onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
     guide: "pack-app"
     highlights:
       - "680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes."
       - "Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop."
-      - "Zero OS APIs and zero idle CPU through onaz:app runner integration; cross-compiles to Linux, Windows, and macOS."
+      - "Zero OS APIs and zero idle CPU through onaz:ui/app runner integration; cross-compiles to Linux, Windows, and macOS."
     api:
       - name: "wizard_state_init"
         sig: "wizard_state_init :: proc(state: ^Wizard_State, install_dir := \"\", already_installed := false)"
@@ -407,7 +407,7 @@ packages:
         sig: "run_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool"
         brief: "Launches a ready-made themed installer window."
         details: >-
-          Opens the 680x460 Onaz window and loops through onaz:app with zero
+          Opens the 680x460 Onaz window and loops through onaz:ui/app with zero
           idle CPU unless the page is Progress. Setup_Callbacks supplies
           on_action and on_tick hooks. Returns false on init failure.
         example: |

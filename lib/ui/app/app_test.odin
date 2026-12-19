@@ -1,4 +1,4 @@
-// Offscreen unit tests for onaz:app (clock/deadlines, pure event
+// Offscreen unit tests for onaz:ui/app (clock/deadlines, pure event
 // translations, Frame_Target stale-damage + fallback lifecycle,
 // and Runner init/idle-wait without a compositor).
 package app
