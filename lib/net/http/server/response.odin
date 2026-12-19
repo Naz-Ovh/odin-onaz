@@ -416,7 +416,7 @@ write_chunked_body :: proc (c: ^Conn_State, data: []u8) -> (written: int, err: R
 		if _, ok := checked_add_u64(r.body_written, u64(piece)); !ok {
 			return written, .Invalid
 		}
-		hex_buf: [20]u8
+		hex_buf: [20]u8 = ---
 		hex_n := format_hex_lower(hex_buf[:], u64(piece))
 		if hex_n == 0 || !dyn_append_bytes(&r.pending, hex_buf[:hex_n], c.server.allocator) ||
 		   !dyn_append_str(&r.pending, "\r\n", c.server.allocator) ||
@@ -741,7 +741,7 @@ response_send :: proc (h: Response_Handle, status: int, body: []u8, content_type
 
 @(private)
 send_simple :: proc (c: ^Conn_State, code: int, allow := "") -> bool {
-	buf: [256]u8
+	buf: [256]u8 = ---
 	text, ok := build_simple_response(c.server, buf[:], code, allow)
 	if !ok {
 		return false

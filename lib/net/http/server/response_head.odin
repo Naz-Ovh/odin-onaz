@@ -117,6 +117,32 @@ build_head_buffer :: proc (c: ^Conn_State, r: ^Resp_State, out: []u8) -> (pos: i
 	if 160 + len(reason) + len(hbytes) > len(out) {
 		return 0, .None, false
 	}
+	if code == 200 && r.reason_len == 0 && len(hbytes) == 0 &&
+	   !r.chunked && !r.has_content_length && r.use_auto_length &&
+	   !r.close_after && !r.has_date {
+		date := format_http_date(c.server)
+		if len(date) == 0 {
+			return 0, .Invalid, false
+		}
+		prefix :: "HTTP/1.1 200 OK\r\nDate: "
+		mid :: "\r\nContent-Length: "
+		total := len(prefix) + len(date) + len(mid) + 20 + 4
+		if total > len(out) {
+			return 0, .None, false
+		}
+		copy(out[0:], prefix)
+		pos = len(prefix)
+		copy(out[pos:], date)
+		pos += len(date)
+		copy(out[pos:], mid)
+		pos += len(mid)
+		if !put_uint(out, &pos, r.auto_content_length, 0) {
+			return 0, .Invalid, false
+		}
+		copy(out[pos:], "\r\n\r\n")
+		pos += 4
+		return pos, .None, true
+	}
 	date := ""
 	if !r.has_date {
 		date = format_http_date(c.server)

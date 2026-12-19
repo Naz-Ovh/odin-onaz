@@ -375,11 +375,12 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 	if c.timer_kind == .Header {
 		cancel_timer(c)
 	}
-	cl_value, cl_ok := parse.parse_content_length(headers)
-	if !cl_ok {
+	hinfo := scan_request_headers(headers, line.minor_version)
+	if !hinfo.content_ok {
 		send_error_close(c, 400)
 		return false
 	}
+	cl_value := hinfo.content_length
 	has_cl := false
 	if v, ok := cl_value.(u64); ok {
 		has_cl = true
@@ -389,22 +390,20 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 			return false
 		}
 	}
-	te_present, te_chunked, te_ok := transfer_encoding(headers)
-	if te_present {
-		if has_cl || !te_ok {
-			send_error_close(c, 400)
-			return false
-		}
+	te_present := hinfo.transfer_present
+	te_chunked := hinfo.transfer_chunked
+	if te_present && (has_cl || !hinfo.transfer_ok) {
+		send_error_close(c, 400)
+		return false
 	}
-	upgrade_value, upgrade_ok := parse.header_get(headers, "Upgrade")
-	upgrade := upgrade_ok && len(upgrade_value) > 0
+	upgrade := hinfo.upgrade_present
 	keep_alive := line.minor_version >= 1
-	if headers_token(headers, "Connection", "close") {
+	if hinfo.connection_close {
 		keep_alive = false
-	} else if line.minor_version == 0 {
-		keep_alive = headers_token(headers, "Connection", "keep-alive")
+	} else if line.minor_version == 0 && hinfo.connection_keep_alive {
+		keep_alive = true
 	}
-	expect_continue := line.minor_version >= 1 && headers_token(headers, "Expect", "100-continue") && (te_present || has_cl)
+	expect_continue := (te_present || has_cl) && line.minor_version >= 1 && hinfo.expect_continue
 	fill_request(c, x, line, headers, cl_value, has_cl, te_present && te_chunked, keep_alive, expect_continue, upgrade)
 	if upgrade && c.server.upgrade.on_upgrade != nil {
 		took := c.server.upgrade.on_upgrade(c.server, c.sock, &x.req, c.server.upgrade.user_data)
@@ -422,7 +421,7 @@ handle_request_head :: proc (c: ^Conn_State, line: ^parse.Request_Line, headers:
 		}
 	}
 	if c.server.router != nil {
-		allow_buf: [64]u8
+		allow_buf: [64]u8 = ---
 		h, result, allow := route_match(c.server.router, x.req.method, x.req.path, allow_buf[:])
 		if result == .Found {
 			x.handler = h

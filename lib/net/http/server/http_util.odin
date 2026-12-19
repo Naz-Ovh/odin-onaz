@@ -56,62 +56,113 @@ has_ci_token :: proc "contextless" (value: string, token: string) -> bool {
 }
 
 @(private)
-headers_token :: proc "contextless" (headers: []parse.Header, name: string, token: string) -> bool {
-	for h in headers {
-		if eq_ci(h.name, name) && has_ci_token(h.value, token) {
-			return true
-		}
-	}
-	return false
-}
-
-@(private)
 headers_has :: proc "contextless" (headers: []parse.Header, name: string) -> (value: string, ok: bool) {
 	return parse.header_get(headers, name)
 }
 
-// transfer_encoding inspects every Transfer-Encoding header. Only the
-// single token "chunked" is accepted; anything else is unsupported.
 @(private)
-transfer_encoding :: proc "contextless" (headers: []parse.Header) -> (present: bool, chunked: bool, ok: bool) {
-	for h in headers {
-		if !eq_ci(h.name, "Transfer-Encoding") {
+Request_Header_Info :: struct {
+	content_length:        Maybe(u64),
+	content_ok:            bool,
+	transfer_present:      bool,
+	transfer_chunked:      bool,
+	transfer_ok:           bool,
+	upgrade_seen:          bool,
+	upgrade_present:       bool,
+	connection_close:      bool,
+	connection_keep_alive: bool,
+	expect_continue:       bool,
+}
+
+// transfer_tokens_ok accepts only comma-separated "chunked" tokens. Empty
+// list items are ignored and a duplicate chunked token is rejected.
+@(private)
+transfer_tokens_ok :: proc "contextless" (value: string, chunked: ^bool) -> bool {
+	start := 0
+	for i := 0; i <= len(value); i += 1 {
+		if i != len(value) && value[i] != ',' {
 			continue
 		}
-		present = true
-		start := 0
-		for i := 0; i <= len(h.value); i += 1 {
-			if i != len(h.value) && h.value[i] != ',' {
+		a, b := start, i
+		for a < b && (value[a] == ' ' || value[a] == '\t') {
+			a += 1
+		}
+		for b > a && (value[b - 1] == ' ' || value[b - 1] == '\t') {
+			b -= 1
+		}
+		start = i + 1
+		if a == b {
+			continue
+		}
+		if !eq_ci(value[a:b], "chunked") || chunked^ {
+			return false
+		}
+		chunked^ = true
+	}
+	return true
+}
+
+// scan_request_headers classifies framing, connection, Expect and Upgrade
+// headers in one pass. Names are grouped by length so other headers pay one
+// switch arm instead of a case-insensitive comparison per helper.
+@(private)
+scan_request_headers :: proc "contextless" (
+	headers: []parse.Header,
+	minor_version: int,
+) -> (info: Request_Header_Info) {
+	info.content_ok = true
+	info.transfer_ok = true
+	for h in headers {
+		switch len(h.name) {
+		case 14:
+			if !info.content_ok || !eq_ci(h.name, "Content-Length") {
 				continue
 			}
-			a := start
-			b := i
-			for a < b && (h.value[a] == ' ' || h.value[a] == '\t') {
-				a += 1
-			}
-			for b > a && (h.value[b - 1] == ' ' || h.value[b - 1] == '\t') {
-				b -= 1
-			}
-			tok := h.value[a:b]
-			if len(tok) == 0 {
-				start = i + 1
+			value, parsed := parse.parse_u64_decimal(h.value)
+			if !parsed {
+				info.content_ok = false
 				continue
 			}
-			if eq_ci(tok, "chunked") {
-				if chunked {
-					return true, false, false
-				}
-				chunked = true
-			} else {
-				return true, false, false
+			if existing, has := info.content_length.(u64); has && existing != value {
+				info.content_ok = false
+				continue
 			}
-			start = i + 1
+			info.content_length = value
+		case 17:
+			if !info.transfer_ok || !eq_ci(h.name, "Transfer-Encoding") {
+				continue
+			}
+			info.transfer_present = true
+			if !transfer_tokens_ok(h.value, &info.transfer_chunked) {
+				info.transfer_ok = false
+			}
+		case 10:
+			if !eq_ci(h.name, "Connection") {
+				continue
+			}
+			if !info.connection_close && has_ci_token(h.value, "close") {
+				info.connection_close = true
+			} else if minor_version == 0 && !info.connection_close &&
+			          !info.connection_keep_alive && has_ci_token(h.value, "keep-alive") {
+				info.connection_keep_alive = true
+			}
+		case 7:
+			if info.upgrade_seen || !eq_ci(h.name, "Upgrade") {
+				continue
+			}
+			info.upgrade_seen = true
+			info.upgrade_present = len(h.value) > 0
+		case 6:
+			if minor_version >= 1 && !info.expect_continue && eq_ci(h.name, "Expect") &&
+			   has_ci_token(h.value, "100-continue") {
+				info.expect_continue = true
+			}
 		}
 	}
-	if present && !chunked {
-		return true, false, false
+	if info.transfer_present && !info.transfer_chunked {
+		info.transfer_ok = false
 	}
-	return present, chunked, true
+	return info
 }
 
 // split_target returns origin-form path and query views into target.
@@ -207,10 +258,18 @@ put_bytes :: proc "contextless" (out: []u8, pos: ^int, data: string) -> bool #no
 // holds; n bytes are written only after n <= len(out)-pos^ is checked.
 @(private)
 put_uint :: proc "contextless" (out: []u8, pos: ^int, value: u64, min_digits: int) -> bool #no_bounds_check {
-	buf: [20]u8
-	if min_digits > len(buf) {
+	if min_digits > 20 {
 		return false
 	}
+	if value < 10 && min_digits <= 1 {
+		if len(out) - pos^ < 1 {
+			return false
+		}
+		out[pos^] = byte('0' + value)
+		pos^ += 1
+		return true
+	}
+	buf: [20]u8 = ---
 	n := 0
 	v := value
 	for {
@@ -297,7 +356,7 @@ format_http_date :: proc "contextless" (srv: ^Server) -> string {
 @(private)
 format_hex_lower :: proc "contextless" (out: []u8, value: u64) -> int {
 	digits := "0123456789abcdef"
-	buf: [16]u8
+	buf: [16]u8 = ---
 	n := 0
 	v := value
 	for {
