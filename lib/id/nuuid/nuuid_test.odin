@@ -548,3 +548,24 @@ test_simd_scalar_equivalence :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_v5_long_name_and_urn_prefix_edges :: proc(t: ^testing.T) {
+	long: [100]u8
+	for i in 0 ..< len(long) {
+		long[i] = 'a'
+	}
+	want, werr := parse("56596f37-716c-57a9-a735-2561f8608390")
+	testing.expect_value(t, werr, Error.None)
+	expect_uuid(t, v5(NS_DNS, long[:]), want)
+
+	mixed, merr := parse("uRn:uUiD:56596f37-716c-57a9-a735-2561f8608390")
+	testing.expect_value(t, merr, Error.None)
+	expect_uuid(t, mixed, want)
+
+	bad: [URN_LEN]u8
+	copy(bad[:], "urn:uuid:56596f37-716c-57a9-a735-2561f8608390")
+	bad[3] = 0x1a
+	_, berr := parse(string(bad[:]))
+	testing.expect_value(t, berr, Error.Invalid_Syntax)
+}

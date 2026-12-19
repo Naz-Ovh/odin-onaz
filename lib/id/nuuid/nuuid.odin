@@ -2,7 +2,7 @@
 package nuuid
 
 import "base:intrinsics"
-import "core:crypto/hash"
+import "core:crypto/legacy/sha1"
 
 // Uuid is a 16-byte RFC 9562 UUID. The zero value is Nil.
 Uuid :: [16]u8
@@ -147,12 +147,12 @@ v4_from_bytes :: proc(entropy: [16]u8) -> Uuid {
 @(require_results)
 v5 :: proc(ns: Uuid, name: []u8) -> Uuid {
 	digest: [20]u8
-	ctx: hash.Context
+	ctx: sha1.Context
 	ns_bytes := ns
-	hash.init(&ctx, .Insecure_SHA1)
-	hash.update(&ctx, ns_bytes[:])
-	hash.update(&ctx, name)
-	hash.final(&ctx, digest[:])
+	sha1.init(&ctx)
+	sha1.update(&ctx, ns_bytes[:])
+	sha1.update(&ctx, name)
+	sha1.final(&ctx, digest[:])
 
 	u: Uuid
 	copy(u[:], digest[:16])

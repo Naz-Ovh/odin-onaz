@@ -4,6 +4,12 @@ package nuuid
 import "base:intrinsics"
 import "core:simd"
 
+when ODIN_ARCH == .amd64 && intrinsics.has_target_feature("ssse3") {
+	@(private) HEX_SSSE3_FEATURE :: "ssse3"
+} else {
+	@(private) HEX_SSSE3_FEATURE :: ""
+}
+
 // BRACED_LEN is the canonical string length wrapped in braces.
 BRACED_LEN :: 38
 
@@ -262,7 +268,7 @@ format_braced_into :: proc(u: Uuid, dst: []u8) -> (string, Error) {
 // to_string allocates a lowercase canonical string using allocator.
 @(require_results)
 to_string :: proc(u: Uuid, allocator := context.allocator) -> (string, Error) {
-	buf, aerr := make([]u8, CANONICAL_LEN, allocator)
+	buf, aerr := non_zero_make_slice([]u8, CANONICAL_LEN, allocator)
 	if aerr != nil {
 		return "", .Out_Of_Memory
 	}
@@ -275,22 +281,17 @@ to_string :: proc(u: Uuid, allocator := context.allocator) -> (string, Error) {
 }
 
 @(private, require_results)
-ascii_lower :: proc(c: u8) -> u8 {
-	if c >= 'A' && c <= 'Z' {
-		return c + ('a' - 'A')
-	}
-	return c
-}
-
-@(private, require_results)
-has_prefix_ignore_case :: proc(s, prefix: string) -> bool {
+has_prefix_ignore_case :: #force_inline proc(s, prefix: string) -> bool {
 	if len(s) < len(prefix) {
 		return false
 	}
 	for i in 0 ..< len(prefix) {
-		if ascii_lower(s[i]) != ascii_lower(prefix[i]) {
-			return false
-		}
+		a := s[i]
+		b := prefix[i]
+		if a == b { continue }
+		if b >= 'a' && b <= 'z' && a == b - ('a' - 'A') { continue }
+		if b >= 'A' && b <= 'Z' && a == b + ('a' - 'A') { continue }
+		return false
 	}
 	return true
 }
@@ -350,16 +351,22 @@ when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 	HEX_LO_LUT :: simd.u8x16{0x10, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x10, 0x10, 0x10, 0, 0, 0, 0, 0, 0}
 
 	@(private, require_results)
-	decode_hex16 :: #force_inline proc "contextless" (c: simd.u8x16) -> (nibbles, invalid: simd.u8x16) {
+	decode_hex16_portable :: #force_inline proc "contextless" (c: simd.u8x16) -> (nibbles, invalid: simd.u8x16) {
 		V :: simd.u8x16
-		lo := c & V(0x0f)
-		hi := simd.shr(c, V(4))
-		hv := simd.runtime_swizzle(HEX_HI_LUT, hi)
-		lv := simd.runtime_swizzle(HEX_LO_LUT, lo)
-		bad := hv & lv
-		invalid = simd.lanes_eq(bad, V(0))
-		nibbles = lo + (hv & V(0x0f))
+		d := c - V('0')
+		a := (c | V(0x20)) - V('a')
+		is_digit := simd.lanes_le(d, V(9))
+		is_alpha := simd.lanes_le(a, V(5))
+		invalid = ~(is_digit | is_alpha)
+		nibbles = simd.select(is_digit, d, a + V(10))
 		return
+	}
+
+	when ODIN_ARCH != .amd64 {
+		@(private, require_results)
+		decode_hex16 :: #force_inline proc "contextless" (c: simd.u8x16) -> (nibbles, invalid: simd.u8x16) {
+			return decode_hex16_portable(c)
+		}
 	}
 
 	@(private, require_results)
@@ -375,6 +382,7 @@ when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 	}
 
 	@(private, require_results)
+	@(enable_target_feature=HEX_SSSE3_FEATURE)
 	parse_canonical_simd :: proc(s: string) -> (Uuid, Error) #no_bounds_check {
 		// Callers guarantee len(s) == CANONICAL_LEN (36); loads at offsets 0, 16
 		// and 20 read 16 bytes and the two 8-byte loads cover s[8:24], all within
@@ -402,6 +410,7 @@ when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 	}
 
 	@(private, require_results)
+	@(enable_target_feature=HEX_SSSE3_FEATURE)
 	parse_compact_simd :: proc(s: string) -> (Uuid, Error) #no_bounds_check {
 		// Callers guarantee len(s) == COMPACT_LEN (32); loads at offsets 0 and
 		// 16 cover exactly s[0:32] at any alignment.
@@ -419,6 +428,7 @@ when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 }
 
 @(private, require_results)
+@(enable_target_feature=HEX_SSSE3_FEATURE)
 parse_canonical_body :: proc(s: string) -> (Uuid, Error) {
 	when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 		return parse_canonical_simd(s)
@@ -429,6 +439,7 @@ parse_canonical_body :: proc(s: string) -> (Uuid, Error) {
 
 // parse_canonical parses exactly 36 canonical characters, accepting hex case.
 @(require_results)
+@(enable_target_feature=HEX_SSSE3_FEATURE)
 parse_canonical :: proc(s: string) -> (Uuid, Error) {
 	if len(s) != CANONICAL_LEN {
 		return Uuid{}, .Invalid_Length
@@ -453,6 +464,7 @@ parse_compact_scalar :: proc(s: string) -> (Uuid, Error) {
 }
 
 @(private, require_results)
+@(enable_target_feature=HEX_SSSE3_FEATURE)
 parse_compact_body :: proc(s: string) -> (Uuid, Error) {
 	when simd.HAS_HARDWARE_SIMD && ODIN_ENDIAN == .Little {
 		return parse_compact_simd(s)
@@ -463,6 +475,7 @@ parse_compact_body :: proc(s: string) -> (Uuid, Error) {
 
 // parse accepts canonical, compact, braced and urn:uuid string forms.
 @(require_results)
+@(enable_target_feature=HEX_SSSE3_FEATURE)
 parse :: proc(s: string) -> (Uuid, Error) {
 	n := len(s)
 	if n == CANONICAL_LEN {
