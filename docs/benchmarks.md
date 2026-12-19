@@ -5,10 +5,11 @@ run as a new dated section at the top. Never edit an old run.
 
 ## How to run
 
-Build each tool with `-o:speed`, then run the binary:
+Build each tool from the repository root with the release profile, then run
+the binary:
 
 ```sh
-odin build tools/<tool> -collection:onaz=. -o:speed -out:/tmp/<tool>
+odin build tools/<tool> -collection:onaz=lib -o:speed -lto:thin -min-link-libs -out:/tmp/<tool>
 /tmp/<tool>
 ```
 
@@ -20,6 +21,48 @@ odin build tools/<tool> -collection:onaz=. -o:speed -out:/tmp/<tool>
 | `bench_ws` | `net/ws/codec` alone (no I/O): frame parse, unmask, permessage-deflate |
 | `bench_ws_server` | `net/ws/server` on `net/loop`: echo, pub/sub fan-out, RAM per idle connection |
 | `bench_encoding` | `encoding/toml`, `encoding/yaml`, `encoding/njson`, and `core:encoding/json` on the same 1,000-entry document |
+
+## Future benchmark protocol
+
+- Add each new run as a new dated section at the top; never edit an earlier run.
+- Record the commit or commit range, OS/architecture, CPU, Odin version, exact build flags (`-o:speed -lto:thin -min-link-libs -collection:onaz=lib`), and whether the host was shared or noisy.
+- Alternate before and after binaries on the same fixture. Report run count, median and spread. Include P99 latency for request workloads and say whether tracked memory includes fixture storage. Never select only the fastest run.
+- Keep shipped `tools/bench_*` output separate from temporary probes or tests; label temporary probes as not shipped.
+- Report measured units directly (ns/op, ns/head, ns/event, ns/frame, bytes, allocation counts). Do not add ratings or imply that results guarantee speed elsewhere.
+
+## 2026-12-19: library performance and memory checks
+
+**Setup:**
+
+- **Commit range:** `cdffde9 -> 5b91d36`.
+- **Machine and toolchain:** Linux amd64, Intel Core i3-10100, `odin dev-2026-12-nightly:709b1cf`.
+- **Build:** `-o:speed -lto:thin -min-link-libs -collection:onaz=lib`.
+- **Caveat:** shared noisy host; these are targeted checks and resource guards, not a controlled comparison. Temporary probes were not shipped, and these measurements do not guarantee speed elsewhere.
+
+### `bench_loop`
+
+```
+10k TCP pairs, 20,001 slots, ext=0:
+  process RSS delta: unchanged, 64.10 B/endpoint
+  total storage incl Loop before first use: 1837544 -> 1296832 B (91.88 -> 64.84 B/endpoint)
+tools/bench_loop storage cap=2:
+  base 16896 B, cork +16384 B, receive +524352 B, all freed
+```
+
+### Targeted examples and limitations
+
+Temporary probes (not shipped):
+
+- HTTP head parse, response 37-byte chunks (3 paired runs, median): `934 -> 253.6 ns/head`.
+- SSE feed/drain, 128 B chunks (3 paired runs, median): `665.7 -> 139.0 ns/event`.
+- WebSocket 1 MiB incompressible roundtrip: tracked peak including fixture `10,374,705 -> 8,211,845 B`; allocations `18 -> 15`.
+- SSH capture finalize, 5000 B: tracked peak `18,192 -> 13,192 B`.
+
+Shipped tool and test checks:
+
+- `tools/bench_term`, full 80x24 redraw (single rerun): CPU `98,370 -> 30,891 ns/frame`; output `2,095 B` both runs; unchanged-frame row `0 B` both runs.
+- App headless two-window idle guard: 64 iterations, zero allocations; this is an allocation guard, not a live CPU measurement.
+- `bench_encoding` njson 122 KB fixture at 100 iterations was too noisy for stable timing; use the new sequence-shrinking tests as the guard.
 
 ## 2026-12-17: `onaz:encoding/njson` vs `yyjson`, `sonic-rs`, and `core:encoding/json`
 

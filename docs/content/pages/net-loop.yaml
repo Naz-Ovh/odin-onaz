@@ -22,16 +22,19 @@ blocks:
       flat socket table at a stable address. Each socket is a generational
       Socket handle (one-based index plus generation), and socket_ext borrows
       zeroed inline extension storage aligned to 16 bytes. Registered
-      Context callbacks must stay immutable and alive through close. Idle
-      storage is 64.10 B per endpoint over 10,000 connections and 91.88 B
-      including the loop.
+      Context callbacks must stay immutable and alive through close. Over
+      10,000 idle TCP loopback connections (20,001 slots, ext=0) the process
+      RSS delta was 64.10 B per endpoint on Linux amd64. Before the first
+      receive or corked write, storage_bytes reported 1,296,832 B including the Loop, or
+      64.84 B per endpoint; this is reserved storage, not necessarily
+      resident, and excludes allocator metadata and kernel buffers.
   - table:
       headers:
         - "Proc"
         - "Signature and role"
       rows:
         - - "loop_init"
-          - "loop_init(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := context.allocator) -> Error reserves the slot table and reusable buffers."
+          - "loop_init(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := context.allocator) -> Error reserves the slot table. Shared buffers are allocated on demand."
         - - "loop_run"
           - "loop_run(l: ^Loop) -> Error blocks in the native wait until loop_stop or no live sockets and deferred jobs remain."
         - - "loop_run_once"
@@ -49,12 +52,12 @@ blocks:
         - - "sendfile / set_tcp_cork"
           - "sendfile flushes queued output then transfers file bytes zero-copy on Linux and macOS, with a 64 KiB buffered path on Windows."
   - bullets:
-      - "Loop.pre, Loop.post and Loop.user_data hook each iteration; loop_run blocks with zero polling and zero idle queue memory."
-      - "Context.max_backpressure = 0 selects direct writes; a nonzero cap allocates lazily on the first partial write, grows geometrically, and is released at the next sweep once drained."
-      - "on_data receives a mutable borrow of the loop's 512 KiB receive buffer with 32 bytes of padding on both sides; copy before returning."
+      - "Loop.pre, Loop.post and Loop.user_data hook each iteration; loop_run blocks with zero polling and no per-socket idle queue allocation."
+      - "Context.max_backpressure = 0 selects direct writes and no queue. With a nonzero cap, the per-socket queue grows on demand up to max_backpressure. A queue allocation failure returns .Allocation and closes the socket. A drained queue stays available for reuse until the next timeout sweep frees it."
+      - "on_data receives a mutable borrow of the loop's lazily allocated 512 KiB receive buffer with 32 bytes of padding on both sides; copy before returning. If the receive-buffer allocation fails, loop_run_once returns .Allocation before recv, leaving the socket live and readable."
       - "on_end means peer FIN; the application may still write a response, and local shutdown sends FIN after accepted output drains."
       - "Accepted sockets inherit TCP_NODELAY; reuse_port sets SO_REUSEPORT on Linux/macOS and is accepted without effect on Windows."
-      - "storage_bytes(l) returns header, stride and total loop storage for budgeting; kernel buffers and allocator bookkeeping are separate."
+      - "storage_bytes(l) returns header, stride and total loop storage including live queue allocations and lazily allocated receive and cork buffers; idle sockets hold no queue allocation and the shared receive and cork buffers are absent until first use. Kernel buffers and allocator bookkeeping are separate."
   - code:
       lang: odin
       title: "Echo listener with explicit Context hooks"
@@ -93,10 +96,12 @@ blocks:
       by the kernel, the queue or the cork. When it returns .Backpressure, keep
       the unwritten suffix and resume from on_writable. queued_bytes(l, s)
       reports the exact buffered bytes held in s's queue plus corked bytes.
-      Explicit close discards unsent data. A 16 KiB cork batches writes made
-      during on_data and flushes when the callback returns; between cork and
-      uncork all small writes batch. Only batch what the queue could retain on
-      EAGAIN; larger writes bypass the cork.
+      Explicit close discards unsent data. The 16 KiB cork buffer is allocated
+      lazily on the first small corked write; if allocation fails, write returns
+      .Allocation without accepting bytes, and the buffer is freed at destroy.
+      It batches writes made during on_data and flushes when the callback
+      returns; between cork and uncork all small writes batch. Only batch what
+      the queue could retain on EAGAIN; larger writes bypass the cork.
   - p: >-
       sendfile(l, s, file, offset, count) transfers regular file bytes to a
       socket synchronously from the loop's perspective. It flushes queued and
