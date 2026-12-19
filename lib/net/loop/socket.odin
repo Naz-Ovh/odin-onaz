@@ -128,13 +128,17 @@ adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind, is_local := false) ->
 	// The backpressure queue stays nil (no allocation) until a write is
 	// only partly sent; see queue_reserve in write.odin.
 	i := l.free_head
+	gen := u32(0)
 	if i == 0 {
 		l.used += 1
 		i = u32(l.used)
+	} else {
+		p := slot(l, i)
+		l.free_head = p.next
+		gen = p.gen
 	}
 	p := slot(l, i)
-	l.free_head = p.next
-	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, local = kind == .Paired || is_local}
+	p^ = {ctx = ctx, fd = fd, kind = kind, gen = gen + 1, local = kind == .Paired || is_local}
 	s := Socket(u64(p.gen) << 32 | u64(i))
 	if ctx.ext_size > 0 {
 		mem.zero(socket_ext(l, s), ctx.ext_size)
@@ -205,7 +209,8 @@ storage_bytes :: proc(l: ^Loop) -> (header, stride: int, total: u64) {
 	if l == nil || owner != l {
 		return 0, 0, 0
 	}
-	total = u64(size_of(Loop)) + u64(len(l.memory))
+	total = u64(size_of(Loop)) + u64(len(l.memory)) +
+	        u64(len(l.buffers.receive)) + u64(len(l.buffers.cork))
 	for i in 1 ..= l.used {
 		total += u64(len(slot(l, u32(i)).queue))
 	}

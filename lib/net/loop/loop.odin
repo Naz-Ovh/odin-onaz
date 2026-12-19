@@ -25,9 +25,38 @@ Job :: struct {
 }
 
 @(private = "package")
+RECEIVE_PAD :: 32
+
+@(private = "package")
+RECEIVE_CAPACITY :: 512 * 1024
+
+@(private = "package")
+CORK_CAPACITY :: 16384
+
+// Shared receive and cork buffers are allocated lazily and independently.
+@(private = "package")
 Buffers :: struct {
-	receive: [512 * 1024 + 64]u8,
-	cork: [16384]u8,
+	receive, cork: []u8,
+}
+
+@(private, require_results)
+alloc_receive_buffer :: #force_no_inline proc(l: ^Loop) -> bool {
+	data, err := mem.alloc_bytes_non_zeroed(RECEIVE_CAPACITY + 2 * RECEIVE_PAD, 16, l.allocator)
+	if err != nil {
+		return false
+	}
+	l.buffers.receive = data
+	return true
+}
+
+@(private, require_results)
+alloc_cork_buffer :: #force_no_inline proc(l: ^Loop) -> bool {
+	data, err := mem.alloc_bytes_non_zeroed(CORK_CAPACITY, 16, l.allocator)
+	if err != nil {
+		return false
+	}
+	l.buffers.cork = data
+	return true
 }
 
 @(thread_local, private = "package")
@@ -41,7 +70,7 @@ Loop :: struct {
 	user_data: rawptr,
 	allocator: mem.Allocator,
 	memory: []u8,
-	buffers: ^Buffers,
+	buffers: Buffers,
 	stride, capacity, used, active: int,
 	free_head, closed_head: u32,
 	corked, hot_socket: Socket,
@@ -63,13 +92,13 @@ loop_init :: proc(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := c
 		return .Invalid
 	}
 	stride := (HEADER + max_ext_size + 15) &~ 15
-	if capacity > (max(int) - size_of(Buffers)) / stride {
+	if capacity > max(int) / stride {
 		return .Invalid
 	}
 	if err := backend_init(&l.backend); err != .None {
 		return err
 	}
-	memory, err := mem.alloc_bytes(capacity * stride + size_of(Buffers), 16, allocator)
+	memory, err := mem.alloc_bytes_non_zeroed(capacity * stride, 16, allocator)
 	if err != nil {
 		backend_destroy(&l.backend)
 		return .Allocation
@@ -78,8 +107,7 @@ loop_init :: proc(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := c
 	l.allocator = allocator
 	l.stride = stride
 	l.capacity = capacity
-	// The final aligned region is disjoint from all slots and lives until destroy.
-	l.buffers = cast(^Buffers)&memory[capacity * stride]
+	l.buffers = {}
 	l.initialized = true
 	owner = rawptr(l)
 	return .None
@@ -101,6 +129,12 @@ loop_destroy :: proc(l: ^Loop) {
 		}
 	}
 	backend_destroy(&l.backend)
+	if len(l.buffers.receive) != 0 {
+		delete(l.buffers.receive, l.allocator)
+	}
+	if len(l.buffers.cork) != 0 {
+		delete(l.buffers.cork, l.allocator)
+	}
 	delete(l.memory, l.allocator)
 	owner = nil
 	l^ = {}

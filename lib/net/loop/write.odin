@@ -140,15 +140,21 @@ write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error) {
 
 @(private, require_results)
 write_corked :: #force_no_inline proc(l: ^Loop, s: Socket, p: ^Slot, data: []u8) -> (int, Error) {
+	if len(data) == 0 {
+		return 0, .None
+	}
 	// Reserve enough queue room to retain the whole cork on EAGAIN. The
 	// limit is Context.max_backpressure, not the current allocation: the
 	// queue grows lazily when the cork is flushed into a refusing kernel.
-	space := min(len(l.buffers.cork), p.ctx.max_backpressure - (p.end - p.start))
-	if len(data) <= space - l.cork_len && len(data) < len(l.buffers.cork) {
+	space := min(CORK_CAPACITY, p.ctx.max_backpressure - (p.end - p.start))
+	if len(data) <= space - l.cork_len && len(data) < CORK_CAPACITY {
+		if len(l.buffers.cork) == 0 && !alloc_cork_buffer(l) {
+			return 0, .Allocation
+		}
 		l.cork_len += copy(l.buffers.cork[l.cork_len:], data)
 		return len(data), .None
 	}
-	if l.cork_len > 0 && len(data) >= len(l.buffers.cork) && p.start == p.end {
+	if l.cork_len > 0 && len(data) >= CORK_CAPACITY && p.start == p.end {
 		// Scatter/gather a short header and a large body without joining them.
 		prefix := l.buffers.cork[:l.cork_len]
 		l.cork_len = 0

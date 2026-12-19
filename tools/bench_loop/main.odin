@@ -3,6 +3,7 @@ package main
 
 import "core:c/libc"
 import "core:fmt"
+import "core:mem"
 import "core:net"
 import "core:os"
 import "core:slice"
@@ -201,6 +202,84 @@ idle :: proc() -> io.Error {
 	return .None
 }
 
+@(private = "file", require_results)
+storage_check :: proc() -> bool {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	allocator := mem.tracking_allocator(&track)
+	l: io.Loop
+	if e := io.loop_init(&l, 2, 0, allocator); e != .None {
+		fmt.println("storage check loop_init failed", e)
+		return false
+	}
+	_, stride, base := io.storage_bytes(&l)
+	if base != u64(size_of(io.Loop) + 2 * stride) {
+		fmt.println("storage check reserved buffers before first use")
+		io.loop_destroy(&l)
+		return false
+	}
+	ctx := io.Context{max_backpressure = 1024}
+	a, b, se := io.socket_pair(&l, &ctx, &ctx)
+	if se != .None {
+		fmt.println("storage check socket_pair failed", se)
+		io.loop_destroy(&l)
+		return false
+	}
+	for _ in 0 ..< 10 {
+		if e := io.loop_run_once(&l, 10); e != .None {
+			fmt.println("storage check pair setup failed", e)
+			io.loop_destroy(&l)
+			return false
+		}
+	}
+	if e := io.cork(&l, a); e != .None {
+		fmt.println("storage check cork failed", e)
+		io.loop_destroy(&l)
+		return false
+	}
+	msg := []u8{'h', 'e', 'l', 'l', 'o'}
+	n, we := io.write(&l, a, msg)
+	if we != .None || n != len(msg) || io.uncork(&l, a) != .None {
+		fmt.println("storage check corked write failed", we)
+		io.loop_destroy(&l)
+		return false
+	}
+	cork_total :: 16384
+	receive_total :: 512 * 1024 + 64
+	_, _, after_cork := io.storage_bytes(&l)
+	if after_cork != base + cork_total {
+		fmt.println("storage check cork allocation size", after_cork - base)
+		io.loop_destroy(&l)
+		return false
+	}
+	for _ in 0 ..< 10 {
+		if e := io.loop_run_once(&l, 10); e != .None {
+			fmt.println("storage check loop_run_once failed", e)
+			io.loop_destroy(&l)
+			return false
+		}
+	}
+	_, _, after_both := io.storage_bytes(&l)
+	if after_both != base + cork_total + receive_total {
+		fmt.println("storage check receive allocation size", after_both - base)
+		io.loop_destroy(&l)
+		return false
+	}
+	io.close(&l, a)
+	io.close(&l, b)
+	io.loop_destroy(&l)
+	if len(track.allocation_map) != 0 || len(track.bad_free_array) != 0 ||
+	   track.current_memory_allocated != 0 {
+		fmt.println("storage check leaked allocations", track.current_memory_allocated,
+			len(track.allocation_map), len(track.bad_free_array))
+		return false
+	}
+	fmt.printf("capacity 2: stride %d B, base %d B, cork +%d B, receive +%d B, all freed\n",
+		stride, base, cork_total, receive_total)
+	return true
+}
+
 @(require_results)
 throughput :: proc(count, size, inflight, repeats: int) -> io.Error {
 	l: io.Loop
@@ -283,6 +362,10 @@ main :: proc() {
 				fmt.println("idle benchmark failed", err)
 				os.exit(1)
 			}
+		case "storage":
+			if !storage_check() {
+				os.exit(1)
+			}
 		case "single":
 			if len(os.args) != 5 {
 				fmt.println("usage: bench_loop single <size> <connections> <inflight>")
@@ -301,7 +384,7 @@ main :: proc() {
 				os.exit(1)
 			}
 		case:
-			fmt.println("usage: bench_loop [idle | single <size> <connections> <inflight>]")
+			fmt.println("usage: bench_loop [idle | storage | single <size> <connections> <inflight>]")
 			os.exit(1)
 		}
 		return

@@ -76,8 +76,11 @@ creation, the example announces the change and uses `echo_pair` and
   handle. `close` invalidates the handle before `on_close`. Extension data
   survives that callback and the remainder of dispatch. Closed records return
   to the free list after post. Outside dispatch reclamation follows on_close.
-- `on_data` receives a mutable borrow of the loop's 512 KiB buffer with
-  32 bytes of padding on both sides. Copy anything needed beyond the callback.
+- `on_data` receives a mutable borrow of the loop's 512 KiB receive buffer with
+  32 bytes of padding on both sides. The buffer is allocated with the loop
+  allocator on the first receive, independently of the cork buffer. If that
+  allocation fails, `loop_run_once` returns `.Allocation` before recv, leaving
+  the socket live and readable. Copy anything needed beyond the callback.
   `on_end` means peer FIN. The application may still send a response. With
   no handler the loop requests `shutdown` automatically. Local shutdown sends
   FIN after all accepted output drains. Both halves ending closes the socket.
@@ -94,11 +97,13 @@ creation, the example announces the change and uses `echo_pair` and
   churn allocations. An allocation failure on a partial write returns
   .Allocation and closes the socket, since the bytes cannot be retained.
   During on_data every write batches in a 16 KiB cork flushed when the
-  callback returns. Between `cork` and `uncork` all small writes batch. Only
-  batch what the queue could retain on EAGAIN. Larger writes bypass the
-  cork. A nonfinal flush uses MSG_MORE. A large body can go through a single
-  gather call with a corked prefix (sendmsg on Linux, writev on Darwin,
-  WSASend on Windows). Explicit close discards unsent data.
+  callback returns. The cork buffer is allocated on the first small corked
+  write and freed at destroy; if allocation fails, write returns
+  `.Allocation` without accepting bytes. Between `cork` and `uncork` all small
+  writes batch. Only batch what the queue could retain on EAGAIN. Larger
+  writes bypass the cork. A nonfinal flush uses MSG_MORE. A large body can go
+  through a single gather call with a corked prefix (sendmsg on Linux, writev
+  on Darwin, WSASend on Windows). Explicit close discards unsent data.
 - `sendfile(loop, socket, file, offset, count)` transfers regular file bytes
   to a socket with kernel zero-copy on Linux (`sendfile`) and macOS
   (`sendfile` with `TCP_NOPUSH`), and a constant 64 KiB stack-buffered path
@@ -112,7 +117,8 @@ creation, the example announces the change and uses `echo_pair` and
   be partial. Rearm in `on_timeout` or `on_long_timeout` as needed.
 - `storage_bytes` reports the native record, aligned stride, and total loop
   storage including slots, live queue allocations (none for idle sockets),
-  receive and cork buffers. The stride is
+  and allocated receive and cork buffers (none until first receive or corked
+  write). The stride is
   the aligned header plus the aligned extension reservation. Include spare
   slots when budgeting. Allocator bookkeeping and kernel buffers are separate.
 
@@ -280,9 +286,12 @@ raises the soft nofile limit when needed. For idle memory it measures the
 difference between median-of-five smaps_rollup RSS readings before setup and
 with 10,000 connections held in one process. Both ends are counted. The idle
 contexts use zero extension and queue bytes. Linux amd64 layout is 64 bytes
-per record and 557,480 fixed bytes. With 20,001 slots this is 1,837,544 bytes
-or 91.88 bytes per connected endpoint including the loop and one reserved
-listener slot. This is reserved storage. Untouched pages may not be resident.
+per record and 16,768 fixed bytes before shared buffers. The receive and cork
+buffers add 524,352 and 16,384 bytes only once allocated. With 20,001 slots
+and idle connections this is 1,296,832 bytes or 64.84 bytes per connected
+endpoint including the loop and one reserved listener slot; with both buffers
+live it is 1,837,568 bytes. This is reserved storage. Untouched pages may not
+be resident.
 Use the benchmark output for measured RSS and check its transport label.
 Throughput counts verified round trips of 64 or 4096 bytes at 1, 100 and 1000
 connections with 1 and 16 requests in flight per client. Each result is the

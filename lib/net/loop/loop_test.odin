@@ -1,5 +1,6 @@
 package loop
 
+import "core:mem"
 import "core:testing"
 
 @(test)
@@ -216,4 +217,181 @@ test_lazy_queue_refill_after_idle :: proc(t: ^testing.T) {
 test_hook :: proc(l: ^Loop, data: rawptr) {
 	calls := cast(^int)data
 	calls^ += 1
+}
+
+@(private)
+Lazy_Buffer_State :: struct {
+	got: int,
+	bad: bool,
+}
+
+@(private)
+lazy_buffer_data :: proc(l: ^Loop, s: Socket, data: []u8) {
+	st := cast(^Lazy_Buffer_State)l.user_data
+	msg := "hello"
+	for b, i in data {
+		if st.got + i >= len(msg) || b != msg[st.got + i] {
+			st.bad = true
+			return
+		}
+	}
+	st.got += len(data)
+}
+
+@(test)
+test_lazy_buffers_and_accounting :: proc(t: ^testing.T) {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
+		track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&track, context.allocator)
+		defer mem.tracking_allocator_destroy(&track)
+		allocator := mem.tracking_allocator(&track)
+
+		l: Loop
+		if !testing.expect_value(t, loop_init(&l, 4, 0, allocator), .None) {
+			return
+		}
+		_, stride, base := storage_bytes(&l)
+		testing.expect_value(t, base, u64(size_of(Loop) + 4 * stride))
+		testing.expect(t, len(l.buffers.receive) == 0 && len(l.buffers.cork) == 0,
+			"no shared buffers before first use")
+
+		st: Lazy_Buffer_State
+		l.user_data = &st
+		left := Context{max_backpressure = 1024}
+		right := Context{max_backpressure = 1024, on_data = lazy_buffer_data}
+		a, b, perr := socket_pair(&l, &left, &right)
+		if !testing.expect_value(t, perr, .None) {
+			loop_destroy(&l)
+			return
+		}
+		for _ in 0 ..< 10 {
+			testing.expect_value(t, loop_run_once(&l, 10), .None)
+		}
+		_, _, open_total := storage_bytes(&l)
+		testing.expect_value(t, open_total, base)
+
+		testing.expect_value(t, cork(&l, a), .None)
+		msg := []u8{'h', 'e', 'l', 'l', 'o'}
+		n, werr := write(&l, a, msg)
+		testing.expect_value(t, werr, .None)
+		testing.expect_value(t, n, len(msg))
+		testing.expect_value(t, len(l.buffers.cork), CORK_CAPACITY)
+		testing.expect_value(t, len(l.buffers.receive), 0)
+		_, _, cork_total := storage_bytes(&l)
+		testing.expect_value(t, cork_total, base + u64(CORK_CAPACITY))
+		testing.expect_value(t, uncork(&l, a), .None)
+
+		for _ in 0 ..< 100 {
+			if st.got == len(msg) || st.bad {
+				break
+			}
+			testing.expect_value(t, loop_run_once(&l, 10), .None)
+		}
+		testing.expect(t, !st.bad, "received bytes match")
+		testing.expect_value(t, st.got, len(msg))
+		testing.expect_value(t, len(l.buffers.receive), RECEIVE_CAPACITY + 2 * RECEIVE_PAD)
+		_, _, both_total := storage_bytes(&l)
+		testing.expect_value(t, both_total,
+			base + u64(CORK_CAPACITY + RECEIVE_CAPACITY + 2 * RECEIVE_PAD))
+
+		close(&l, a)
+		close(&l, b)
+		loop_destroy(&l)
+		testing.expect_value(t, len(track.allocation_map), 0)
+		testing.expect_value(t, track.current_memory_allocated, i64(0))
+	} else {
+		l: Loop
+		testing.expect_value(t, loop_init(&l), .Unsupported)
+	}
+}
+
+@(private)
+Fail_Allocator :: struct {
+	backing:   mem.Allocator,
+	fail_size: int,
+	failed:    int,
+}
+
+@(private)
+fail_allocator_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
+                            old_memory: rawptr, old_size: int,
+                            loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	state := cast(^Fail_Allocator)data
+	if state.fail_size > 0 &&
+	   (mode == .Alloc || mode == .Alloc_Non_Zeroed) && size == state.fail_size {
+		state.failed += 1
+		return nil, .Out_Of_Memory
+	}
+	return state.backing.procedure(state.backing.data, mode, size, alignment,
+		old_memory, old_size, loc)
+}
+
+@(test)
+test_lazy_buffer_allocation_failure_recovers :: proc(t: ^testing.T) {
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
+		state := Fail_Allocator{backing = context.allocator}
+		allocator := mem.Allocator{data = &state, procedure = fail_allocator_proc}
+		l: Loop
+		if !testing.expect_value(t, loop_init(&l, 4, 0, allocator), .None) {
+			return
+		}
+		st: Lazy_Buffer_State
+		l.user_data = &st
+		left := Context{max_backpressure = 1024}
+		right := Context{max_backpressure = 1024, on_data = lazy_buffer_data}
+		a, b, perr := socket_pair(&l, &left, &right)
+		if !testing.expect_value(t, perr, .None) {
+			loop_destroy(&l)
+			return
+		}
+		for _ in 0 ..< 10 {
+			testing.expect_value(t, loop_run_once(&l, 10), .None)
+		}
+
+		testing.expect_value(t, cork(&l, a), .None)
+		msg := []u8{'h', 'e', 'l', 'l', 'o'}
+		state.fail_size = CORK_CAPACITY
+		n, werr := write(&l, a, msg)
+		testing.expect_value(t, n, 0)
+		testing.expect_value(t, werr, .Allocation)
+		testing.expect(t, state.failed > 0 && len(l.buffers.cork) == 0,
+			"failed cork allocation leaves no buffer or bytes")
+		state.fail_size = 0
+		n, werr = write(&l, a, msg)
+		testing.expect_value(t, werr, .None)
+		testing.expect_value(t, n, len(msg))
+		testing.expect_value(t, uncork(&l, a), .None)
+
+		state.fail_size = RECEIVE_CAPACITY + 2 * RECEIVE_PAD
+		state.failed = 0
+		runerr := Error.None
+		for _ in 0 ..< 10 {
+			runerr = loop_run_once(&l, 10)
+			if runerr == .Allocation {
+				break
+			}
+		}
+		testing.expect_value(t, runerr, .Allocation)
+		testing.expect(t, state.failed > 0 && len(l.buffers.receive) == 0,
+			"failed receive allocation returns Allocation without receiving")
+		testing.expect(t, lookup(&l, b) != nil, "socket remains live after receive allocation failure")
+		state.fail_size = 0
+		for _ in 0 ..< 100 {
+			if st.got == len(msg) || st.bad {
+				break
+			}
+			if e := loop_run_once(&l, 10); e != .None {
+				testing.expect_value(t, e, .None)
+				break
+			}
+		}
+		testing.expect(t, !st.bad, "retried receive matches")
+		testing.expect_value(t, st.got, len(msg))
+		close(&l, a)
+		close(&l, b)
+		loop_destroy(&l)
+	} else {
+		l: Loop
+		testing.expect_value(t, loop_init(&l), .Unsupported)
+	}
 }

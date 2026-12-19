@@ -154,9 +154,12 @@ want_read :: proc(l: ^Loop, p: ^Slot) -> bool {
 	       !(p.ctx == &l.echo_server_ctx && p.waiting)
 }
 
-@(private)
-receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
-	buf := l.buffers.receive[32:len(l.buffers.receive) - 32]
+@(private, require_results)
+receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) -> Error {
+	if len(l.buffers.receive) == 0 && !alloc_receive_buffer(l) {
+		return .Allocation
+	}
+	buf := l.buffers.receive[RECEIVE_PAD:len(l.buffers.receive) - RECEIVE_PAD]
 	if p.ctx == &l.echo_server_ctx {
 		// A whole echo must fit even if the kernel accepts zero bytes.
 		// The queue limit is the cap, not the lazy allocation length.
@@ -169,7 +172,7 @@ receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
 		p.ended = true
 		if backend_watch(l, s, p, false) != .None {
 			close(l, s)
-			return
+			return .None
 		}
 		if p.ctx.on_end != nil {
 			p.ctx.on_end(l, s)
@@ -195,6 +198,7 @@ receive :: proc(l: ^Loop, s: Socket, p: ^Slot, fault: bool) {
 			}
 		}
 	}
+	return .None
 }
 
 @(private, require_results)
@@ -251,7 +255,9 @@ dispatch :: proc(l: ^Loop, s: Socket, readable, writable, fault: bool) -> Error 
 		}
 	}
 	if want_read(l, p) && (readable || fault) {
-		receive(l, s, p, fault)
+		if err := receive(l, s, p, fault); err != .None {
+			return err
+		}
 	} else if fault {
 		close(l, s)
 	}
