@@ -10,12 +10,13 @@ This file expands the "Odin Coding Rules - Mandatory for Agents" section of [`AG
 
 Data is only useful if every byte lands at the right offset. Speed rules apply to the network, disk, parser and scheduling hot paths — never at the expense of a range, an offset, or a flushed file.
 
-- Persistent state (indexes, journals, byte range maps, resume data) is written crash-safe: write the whole new state to a temporary file in the same directory, sync it, then rename it over the old file (pattern 14 in [`ODIN_PATTERNS.md`](ODIN_PATTERNS.md)). A crash leaves either the old state or the new state, never half of one.
+- For whole-file state replacement, write a unique temporary file in the destination directory, verify the full write, sync, close and atomically replace the destination. Follow the platform's durability requirements, including directory sync where required. Preserve the old file on pre-commit failure; report any uncertainty after replacement. See [pattern 14](ODIN_PATTERNS.md). Transactional stores follow their journal and recovery protocol.
 - Validate state when it is loaded, before trusting it: magic, lengths, offsets, overlaps, and that every range ends inside the file. A corrupt state header is an error the caller handles (for example by re-checking the ranges), never a length to allocate by (pattern 13).
 - Treat every size from the network as untrusted: length fields, range headers, redirect targets, chunk extensions, IPC frame lengths. Check arithmetic with the overflowing helpers (pattern 4) and bounds-check before indexing or slicing. A cast is allowed only after a range check proves it cannot truncate — never a silent `int(big_u64)`.
-- Never discard an error in network, parser, storage or filesystem code. There is no `_ = ` on a fallible call on these paths; propagate with `or_return` / `or_else` or handle it explicitly.
+- Never discard an error in network, parser, storage or filesystem code. Propagate or handle it explicitly. Preserve partial progress and the primary failure when cleanup also fails. Report cleanup failures through the owning API or its diagnostics. Never return success simply because the failure happened during cleanup.
 - Per-packet and per-byte work may be tuned, but a shortcut that skips a bounds check, a short-write check, or a state flush is a bug, not an optimisation. Measure it, then keep the check.
-- Cap a file's size before reading it, check `len(data)` again after the read (the file can grow in between, a TOCTOU gap), and wipe and free the buffer on rejection. Evidence: 7537f2d, `load_file` in `crypto/vault/file.odin` (`MAX_BLOB_FILE_BYTES` = 1 MiB).
+- Open once. Check the file size and enforce the byte limit **during** the read: a file may grow after inspection. Reject excess data, premature EOF on exact reads and malformed internal lengths. Release partial output and wipe sensitive storage first.
+- A capacity limit must have a defined outcome: report overflow, apply backpressure or use a lossless fallback. Never dispatch a partial request, publish an incomplete record or silently clip input to satisfy a limit. Test the last accepted byte and the first rejected one.
 - Secrets: never copy a secret by value (`k := key` is a real copy that is never wiped); index the original instead. Wipe with `mem.zero_explicit`, never `mem.zero`, which the compiler may remove. Compare MACs with `crypto.compare_constant_time`, and validate KDF cost parameters before running the KDF. Evidence: 7537f2d (`secret_of` in `crypto/bip32/bip32.odin`), `valid_params` in `crypto/vault/blob.odin`, `keystore_decrypt` in `crypto/vault/keystore.odin`.
 
 ## 2. Core / Backend Isolation
@@ -24,7 +25,7 @@ Core packages hold everything that is the same on every OS. Backend packages hol
 
 - **Core:** protocols, parsers, codecs, database engines and the UI model: engine state (per-connection state, byte ranges, connection state machines), protocol parsing, retry policy, settings and list models, command handling, IPC message types and framing. Core code can be tested with no OS at all: feed it ranges, bytes and events, and check the state it returns.
 - Core packages contain no `foreign` imports, no OS API calls, no `_linux.odin` / `_windows.odin` files and no `when ODIN_OS` branches. Odin's portable standard library is allowed: `core:os`, `core:time`, `core:mem`, `core:net`, `core:container/*`, and so on.
-- **Backends:** one package per OS. Windows: Win32 windows, the message loop, IOCP, named pipes or sockets for IPC, OS TLS. Linux: `epoll`, Wayland windows, sockets for IPC. macOS later: a stub backend package with no real code yet.
+- **Backends:** one backend per OS and subsystem. Windows: Win32 windows, the message loop, IOCP, named pipes or sockets for IPC, OS TLS. Linux: `epoll`, Wayland windows, sockets for IPC. macOS: check the actual subsystem, for example `lib/platform/*_darwin.odin`, before assuming support or adding a stub.
 - A backend imports the core; the core never imports or calls a backend. Backends never import or call each other, even when they do similar things. Adding an OS means adding one backend package and one entry-point file; the core does not change.
 - Programs with more than one process use this split too: a resident service process and an on-demand UI process are two backend entry points over the same core service. Which process runs is decided in the backend entry point, not in the core.
 
@@ -44,19 +45,19 @@ The backend is chosen by the compiler, and work crosses the boundary in big piec
 - Select the backend at compile time: OS file suffixes (`_linux.odin`, `_windows.odin`) or top-of-file `#+build` tags in backend packages and in the entry point (pattern 10). A build for one OS contains no code for another. Never select the platform through a struct of procedure pointers or a runtime check.
 - The backend owns the event loop. It translates OS events into core events, calls the core handler once per batch, then performs the file, socket and window work the core asked for in its result.
 - The core never calls back into the backend. When it needs OS work, it returns that work in its result (bytes to write at an offset, a frame to read, a window to show).
-- Cross the boundary with big pieces: one batch of socket events, one buffer of file data (the fixed receive buffer written at an offset, pattern 5), one present per frame in the UI process. Never cross it per byte, per packet, or per line of UI.
-- Cut syscalls first. Auto-cork the writes of one callback into one gather `sendmsg`, and cache the clock per second. Evidence: dc90f35 (syscalls per request 4.03 -> 2.02; 138k -> 213k req/s at c=64), b8abeb0 (pool checkout with a non-blocking `MSG_PEEK` instead of a 5 ms wait: 155 -> 36,063 req/s).
+- Batch socket events, buffered file writes and frame presentation. Bound work per turn so other connections and deadlines make progress. Preserve message boundaries and account for partial completion.
+- Profile before batching writes. Gather small writes when ordering, backpressure, flush errors and latency are preserved (patterns 35–36). Cache a formatted HTTP date for its second if useful; use a fresh monotonic time for deadlines. Never apply second-level rounding to an arbitrary clock.
 
 ## 5. Zero Idle Cost & RAM Ceiling
 
 A resident process (a service or daemon) lives for days and must cost nothing while idle. Give it a fixed RSS ceiling and measure against it.
 
-- Measure, never estimate, every change that adds resident memory: on Windows the Task Manager figure; on Linux RSS and Private_Dirty from `/proc/<pid>/smaps_rollup`, idle and after a request.
-- At idle the process holds only its listening sockets, its UI hook (if any) and the log. No list, settings cache or engine state stays loaded: a handler loads what it needs, answers, saves with a checked flush when state changed, then drops it (patterns 1 and 2).
+- Measure cold idle, first use, steady load, peak concurrency and idle after a burst. Record workload, interval, platform and metric: e.g. Windows working set or Linux RSS and `Private_Dirty` from `/proc/<pid>/smaps_rollup`. Separate process residency, reserved capacity and allocator-tracked live bytes. Include stack and inline buffers when comparing designs.
+- Release work state when its lifetime ends. For reusable pools, queues and caches, specify maximum entries **and** retained bytes, at-cap behavior and reclamation point. Count all workers and in-flight requests. Clearing a list can retain its full capacity. Verify reuse and post-burst retention separately (patterns 22, 39, 49).
 - Running work is the exception: active tasks live in the process until finished, and their durable state is on disk, so resume works after any restart.
 - Block on OS events — IOCP and the message loop on Windows, `epoll` on Linux (patterns 8 and 9). A thread posts a wakeup instead of anyone polling. Never poll, sleep-loop, or keep a timer alive just to check for work.
-- An on-demand UI process exits when its last window closes and releases everything before it goes. On close, destroy session arenas (`vmem.arena_destroy`), trim or decommit what is kept, and close descriptors so RSS returns to the idle level.
-- Per-connection memory is allocated on first need and released when idle. Evidence: df83367 (idle HTTP keep-alive connection 5,312 B -> 119 B), 3a52165 (ws 1,687 -> 242 B per connection), dc90f35 (slot stride 960 -> 128 B).
+- On close, finish or cancel outstanding work, wait for users of the storage, release descriptors and destroy session arenas. Measure reclamation; allocator frees alone cannot prove an RSS decrease.
+- Keep idle connection state small. Allocate optional buffers on first need when measurements justify it. Check first-use failures and account for activation latency and memory. Prefer shared scratch only when outstanding views cannot overlap its next use.
 
 ## 6. Native Per-OS Features
 
@@ -64,7 +65,7 @@ Each OS is used the way that OS wants to be used, inside its backend only.
 
 - Windows first and fast: Win32 windows, IOCP for socket and file completions, the built-in TLS (Schannel) and fonts where they serve. Prefer the bindings in `core:sys/windows` when they exist; verify them locally (section 18).
 - Linux is **Wayland only** for windows: never X11 code, fallbacks or bindings. Network and file waiting is `epoll`.
-- macOS later: its own stub backend package. Until it is built, a macOS build provides the backend stub and no more.
+- Keep macOS-specific work inside its native backend. Cross-compilation checks types; runtime and performance claims require execution on the target.
 - Never add GTK, Qt, SDL, Electron or WebView. Never bundle one OS's libraries onto another.
 
 ## 7. No Distro Assumptions
@@ -80,58 +81,19 @@ Linux code must run on any desktop distro, not just the developer's.
 Memory is grouped by how long it lives, so whole groups can be released at once.
 
 - Typical lifetimes: process (listening sockets), per-request (state loaded to answer one call), per-event batch (scratch), per-session (receive buffers and connection records), per-window-process (everything, until the last window closes).
-- Group them with `core:mem/virtual` arenas and `context.temp_allocator`. Call `free_all(context.temp_allocator)` at the end of each event batch or frame. Scratch that must outlive the batch is copied into the longer-lived arena — never retained past the `free_all`. This applies to applications that own their frame or batch loop, never to library packages (next point).
-- Every allocating procedure accepts `allocator := context.allocator` (or an arena) and pairs acquisition with an immediate `defer`.
-- Library code never uses `context.temp_allocator`: a library cannot know when, or whether, the caller calls `free_all`, so scratch there grows without bound. Use a stack buffer (with an allocator-backed overflow path), caller-allocator scratch freed by `defer`, or memory the object already owns. Evidence: commit 58bfa30. Before the fix, 100,000 requests grew 34 MB (high-level) and 21 MB (low-level); after it, peak RSS was 3.7-3.9 MB. Guard test: `net/http/temp_allocator_test.odin` swaps `temp_allocator` for a tracking allocator and asserts zero use.
+- Group lifetimes with `core:mem/virtual` arenas. Only applications owning the frame or event loop may use `context.temp_allocator` and call `free_all(context.temp_allocator)` at the end of each batch or frame. Move retained data to longer-lived storage before resetting scratch.
+- Accept `allocator := context.allocator` or use the explicitly supplied owner’s allocator. Pair acquisition with immediate cleanup. For ownership transfer, keep rollback armed until the receiver has accepted the complete value. Preserve the original allocation base, size and allocator, including its data pointer.
+- Check allocation, append counts and resize errors before publishing state. On failure release the new partial result, preserve any previous valid value and report the error. Test failure at each growth or transfer boundary. See patterns 18–26 and 46.
+- Library code never uses `context.temp_allocator`. A library cannot control the caller's reset schedule. Use bounded stack scratch, caller-allocator scratch freed by `defer`, or storage the object owns. See `lib/net/http/temp_allocator_test.odin`: the test harness tracks temporary allocations across repeated calls and restores the previous allocator before inspecting results.
 - `defer` runs at the end of its block, not of the procedure. Memory that must outlive a block is owned by a struct and released once at procedure scope. Evidence: c00ed02, a use-after-free crash where a block-scoped `defer` freed the pools before they were bound; `A11y_Pools` in `playground/snapshot_frame.odin` now owns them.
-- I/O buffers are fixed-size and reused (pattern 5). There is no heap allocation per received packet.
-- In debug builds, run under `mem.Tracking_Allocator` and report leaks and bad frees on shutdown. Keep the tracking in its own always-compiled procedure: if `core:mem` is used only inside a `when ODIN_DEBUG` block, non-debug builds fail the vet gate with "'mem' declared but not used".
-
-```odin
-import "core:fmt"
-import "core:mem"
-import "core:os"
-
-run_with_leak_report :: proc(args: []string) -> int {
-	track: mem.Tracking_Allocator
-	mem.tracking_allocator_init(&track, context.allocator)
-	defer mem.tracking_allocator_destroy(&track)
-	context.allocator = mem.tracking_allocator(&track)
-	defer {
-		for _, leak in track.allocation_map {
-			fmt.eprintf("%v leaked %m\n", leak.location, leak.size)
-		}
-		for bad in track.bad_free_array {
-			fmt.eprintf("%v bad free\n", bad.location)
-		}
-	}
-	_ = args
-	return run_app(args)
-}
-
-run_app :: proc(args: []string) -> int {
-	_ = args
-	return 0
-}
-
-main :: proc() {
-	exit_code := 0
-	when ODIN_DEBUG {
-		exit_code = run_with_leak_report(os.args[1:])
-	} else {
-		exit_code = run_app(os.args[1:])
-	}
-	if exit_code != 0 {
-		os.exit(exit_code)
-	}
-}
-```
+- Reuse fixed I/O buffers (pattern 5). Avoid a heap allocation per packet, token or row. Offer caller storage or a streaming path where full materialization would exceed the budget. Count intermediate copies, growth overlap and decoder scratch in peak memory. A caller-buffer API must disclose any internal scratch allocation.
+- Under `when ODIN_DEBUG`, initialize `mem.Tracking_Allocator` with a longer-lived backing allocator. Pass it explicitly to the tested owner. Stop and join all users, destroy their resources, restore any replaced context allocator, then inspect leaks and bad frees before destroying the tracker. Keep reporting allocations outside the tracker under inspection. See pattern 3 and `lib/net/loop/loop_test.odin` (`test_lazy_buffers_and_accounting`).
 
 ## 9. Modern 2026 Odin Only
 
 Target `odin dev-2026-12+` and current idioms only. No legacy APIs, no deprecated tags.
 
-- Use the new `core:os`: allocating calls take an explicit allocator and return `os.Error`, for example `os.read_entire_file(path, context.temp_allocator) or_return`. `os.write_at` returns an error when it writes short. Never import `core:os/old` or assume legacy `(data, bool)` signatures.
+- Use the new `core:os`: pass an explicit allocator to allocating calls and handle `os.Error`. `os.write_at` returns a count and reports short writes as errors. Never import `core:os/old` or assume legacy `(data, bool)` signatures.
 - Use `#+build`, `#+private` and `#+vet` tags; never `//+`.
 - Ban `do` and `using` statements and parameters. `using` on struct fields only.
 
@@ -139,7 +101,8 @@ Target `odin dev-2026-12+` and current idioms only. No legacy APIs, no deprecate
 
 Store connections, records and per-connection state in flat, contiguous storage and refer to them by handle.
 
-- Prefer `[]T`, `[dynamic]T`, `#soa`, fixed arrays, `core:container/small_array` and ring buffers over pointer graphs and linked lists. A `#soa` layout fits parallel columns (range starts, lengths, states) that scans read together.
+- Prefer `[]T`, `[dynamic]T`, `#soa`, fixed arrays, `core:container/small_array` and ring buffers over pointer graphs and linked lists. Consider `#soa` when hot scans touch only a few columns. Measure cache behavior and the cost of updating all fields together.
+- Exercise realistic table widths, misses and worst-case repeated inputs. A flat zero-allocation loop can still rescan or shift the entire collection per item. Choose indexing or batching only after measuring the time saved against construction cost and retained bytes.
 - Refer to a connection, record or per-connection state by a generational handle, never by a raw pointer into a growing array or by a pointer a completion handed back earlier (patterns 6 and 7). Slot order is storage order: if display order matters, keep a separate list of handles in display order.
 - Model protocol messages, connection states and persistent states with a tagged `union` or `enum` and `switch`, not OOP or vtables.
 - `core:container/handle_map` suits growable tables. A fixed-capacity hot table may use its own `u64` handle (`gen << 32 | index`) with an intrusive free list, as `net/loop/socket.odin` does.
@@ -150,13 +113,14 @@ Failures are values in the open, and the zero value is a safe starting point.
 
 - Design structs so `T{}` is valid and safe whenever possible: a zero handle is invalid and rejected by lookup, a zero range fails validation, an empty bounded list is empty. Where a container needs an explicit init (a handle map does), name it and pair it with its destroy.
 - Return named `(value, Error)` or `(value, bool)` and propagate with `or_return`, `or_else`, `or_break`, `or_continue`. Use the loop forms only where skipping that one item is correct and loses no data — never to skip past corrupt range state.
-- Mark fallible or allocating procedures `@(require_results)`. No hidden control flow, and no hidden allocations: if a procedure allocates, its signature says so with the allocator parameter.
+- Mark fallible or allocating procedures `@(require_results)`. Expose the allocator directly or through an explicit owner initialized with it. Document who frees each result, the expiry of borrowed views and the state of the owner after an error. Never use an empty result alone to signal allocation failure when empty input is valid.
 
 ## 12. Concurrency
 
 Threads are a measured optimisation, not a default shape.
 
-- Add a thread only where measurement shows it helps: a connection reader, a disk writer, hashing. The default shape is one event loop calling service functions directly, any OS-owned UI hook on its own thread posting messages, and an on-demand UI as a separate process — not extra service threads.
+- Keep callbacks on a shared loop short and bounded. A blocking file operation or long computation delays unrelated connections. Prefer incremental work or existing asynchronous backends. Add threads only where measurement shows they help; test a slow task alongside a latency-sensitive one.
+- For deferred work, state who owns the payload on success, rejection, timeout, cancellation and shutdown. A timeout alone does not retire a callback. Drain or cancel and join before reclaiming referenced storage.
 - Prefer bounded queues between threads (pattern 7). A full queue is back-pressure or an error to report, never a reason to grow memory without bound at idle.
 - Hold a lock only for short, plain-memory work: copy out a snapshot under the lock, then do socket and file I/O unlocked. Never hold a lock across blocking I/O.
 - Holding a short lock across a non-blocking syscall (for example an `eventfd` write) is allowed. Blocking I/O under a lock never is. Evidence: `loop_defer` in `net/loop/loop.odin`.
@@ -169,8 +133,9 @@ Checked code is the default. Raw tricks are allowed on a measured hot path, with
 - `#no_bounds_check`, `transmute`, raw `[^]T` and pointer arithmetic only where a measurement justifies them, each with a comment proving bounds, alignment, lifetime and aliasing.
 - Validate length, alignment and endianness before reinterpreting bytes. Headers from disk or the network — state files, IPC frames — are decoded field by field from bytes (patterns 13 and 16), never transmuted into a struct: padding, alignment and endianness would silently decide the layout.
 - A bound that held when a buffer was filled must still be the bound when it is sliced. If the length can change between the check and the use, check again at the use.
-- `int` is 32-bit on wasm32, so `int(max(u32))` is -1. Compare a wire length as `u64` before narrowing. Evidence: 6cc2070, `fits_u32` in `chain/wallet/storage.odin`.
-- Compute an output total with overflow-checked adds, and refuse to send if the exact-length pass and the write pass disagree. A fixed-capacity builder silently drops bytes past its size, so a mismatch would send a truncated message. Evidence: 58bfa30, `head_length_add` and `request_head_length` in `net/http/request.odin`.
+- Compare lengths in a type wide enough for both operands before narrowing. Prove they fit `max(int)` on the target, including 32-bit targets, and the actual byte budget. Bound nesting, expanded output and work even when each item consumes few or zero bytes.
+- Compute output totals with checked adds and multiplies. Check each bounded write and the final byte count. A full buffer can have the expected length even after an extra write was rejected.
+- Non-zeroed storage requires proof that every byte read, compared or transmitted was initialized on all paths, including reuse and short reads. Keep checked reference behavior for optimized scans and test partial blocks, malformed input and target fallbacks.
 
 ## 14. Idiomatic Style & Exhaustive Switches
 
@@ -192,18 +157,19 @@ Split by responsibility, and keep tests beside the code.
 
 Every change passes the gate, with no warnings. Never claim an unrun check passed.
 
-- `just check`: `odin check` on `src` and every package below it with `-no-entry-point`, flags `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`.
+- Run `just check` and then `just test` serially; both recipes build the same gate executable. `tools/gate` discovers collection packages and programs. Library checks use `-no-entry-point`; programs must have an entry point. Flags: `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`.
 - `just test`: `odin test` on every package with a `*_test.odin` file, same flags plus `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, so a leak fails the test.
 - Release builds use `-o:speed -lto:thin -min-link-libs`.
-- The samples in [`ODIN_PATTERNS.md`](ODIN_PATTERNS.md) are checked the same way in scratch packages under `/tmp` (Linux samples on `linux_amd64`; the IOCP and backend-selection samples also with `-target:windows_amd64`). Re-run them when a sample changes.
+- Check each changed standalone Odin example in a scratch package with the same strict flags on its stated target. Run examples containing tests. A compile check alone does not verify rollback, ownership or runtime behavior.
+- For performance changes, follow [the benchmark protocol](../../docs/benchmarks.md). Validate output before counting work, compare equivalent fixtures and flags, repeat runs and report variation and regressions. Test allocation failures, reuse and boundary inputs where applicable. Cross-check affected targets and run optimized and sanitizer tests for raw memory or SIMD changes.
 - Never delete tests or weaken asserts to pass the gate.
 
 ## 17. Strict C FFI
 
 Foreign code is isolated, converted at the boundary, and never trusted.
 
-- Isolate `foreign` bindings and `core:dynlib` symbol tables in dedicated backend files. Convert `cstring` / `[^]T` / `rawptr` to Odin `string` / `[]T` immediately at the boundary, and copy anything that must outlive the callback — the C string is not yours to keep.
-- Prefer `proc "contextless"` callbacks. When a callback allocates or logs, restore an explicit stored context (pattern 11); never assume an Odin context on a thread or callback the OS owns.
+- Isolate `foreign` bindings and `core:dynlib` symbol tables in dedicated backend files. Validate pointer, length, alignment and lifetime before constructing Odin views. Require a termination guarantee before scanning a C string. Copy data that must outlive the callback.
+- Match the callback ABI exactly. Prefer `proc "contextless"` where the ABI permits it. If the callback allocates or logs, restore a valid stored context (pattern 11). Ensure its allocator is safe on the calling thread.
 - Validate what a callback hands back — pointer, handle, length — before use, exactly like network input. A stale completion handle is rejected by its generation (pattern 6).
 
 ## 18. Verify Local Stdlib & Stay Flat
