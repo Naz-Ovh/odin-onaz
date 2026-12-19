@@ -1,3 +1,4 @@
+- [Ono framework audit and handoff](../../docs/ono-audit.md) — 2026-12-19, baseline `c36bad6`. Native HTTPS excluded by user. Review only; on approval start P0.1 (request-body allocation failure), then bound retained memory. See report for measurements, tests and progress log.
 - [I/O model](io-model.md): sans-I/O core plus net/loop and core:net drivers. Decided 2026-12-16, with speed evidence.
 - [Package naming](naming.md): prefix colliding packages with `n` (Nazmul + name, e.g. `nimage`, `nhttp`) instead of prefixes like `gfx_`. Decided 2026-12-17.
 - `onaz:encoding/njson` (`lib/encoding/njson`, `package njson`): merged into `docs-site` (`a9558a9`); full baseline vs `yyjson`/`sonic-rs`/`core:encoding/json` and next optimization targets saved in `docs/benchmarks.md`.
