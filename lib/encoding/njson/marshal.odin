@@ -129,33 +129,6 @@ import "onaz:encoding/codec"
 	}
 	return .None
 }
-// Bounds: word loads need i+8<=n, tail guarded by i<n; mar_emit_string_slice reserves n+2 before quotes and fast_copy_small of n bytes. Alignment: unaligned u64le loads/store. Lifetime: w and s live and non-aliased for the call.
-@(private, require_results) mar_is_plain_short :: #force_inline proc(s: []u8) -> bool #no_bounds_check {
-	n := len(s)
-	if n > 32 { return false }
-	ONES :: u64(0x0101_0101_0101_0101)
-	HIGH :: u64(0x8080_8080_8080_8080)
-	CTRL :: u64(0x2020_2020_2020_2020)
-	QUOTE :: u64(0x2222_2222_2222_2222)
-	SLASH :: u64(0x5c5c_5c5c_5c5c_5c5c)
-	i := 0
-	base_s := uintptr(raw_data(s))
-	for i + 8 <= n {
-		v := u64(intrinsics.unaligned_load((^u64le)(base_s + uintptr(i))))
-		xq := v ~ QUOTE
-		xs := v ~ SLASH
-		flags := ((v - CTRL) & ~v & HIGH) |
-			((xq - ONES) & ~xq & HIGH) | ((xs - ONES) & ~xs & HIGH)
-		if flags != 0 { return false }
-		i += 8
-	}
-	for i < n {
-		c := s[i]
-		if c < 0x20 || c == '"' || c == '\\' { return false }
-		i += 1
-	}
-	return true
-}
 // Bounds: mar_ensure(n+2) reserves the quote span before fast_copy_small writes exactly n bytes; fallback writer_append_json_string ensures its own writes. Alignment: byte/unaligned stores. Lifetime: w and s live for the call.
 @(private, require_results) mar_emit_string_slice :: #force_inline proc(m: ^Marshal_Ctx, s: []u8) -> Marshal_Error #no_bounds_check {
 	if !m.opts.escape_html && mar_is_plain_short(s) {

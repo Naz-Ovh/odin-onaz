@@ -612,3 +612,77 @@ test_json_unmarshal_bench_config_1000 :: proc(t: ^testing.T) {
 	testing.expect_value(t, cfg.entries[999].enabled, false)
 	testing.expect_value(t, cfg.entries[999].protocol, "http3")
 }
+
+@(test)
+test_json_unmarshal_string_scan_boundaries :: proc(t: ^testing.T) {
+	Str_Doc :: struct {
+		s: string,
+	}
+
+	for n in 0 ..= 40 {
+		buf: [48]u8
+		for i in 0 ..< n { buf[i] = u8('a' + i % 26) }
+		body := string(buf[:n])
+		jb: strings.Builder
+		strings.builder_init(&jb)
+		strings.write_string(&jb, `{"s":"`)
+		strings.write_string(&jb, body)
+		strings.write_string(&jb, `"}`)
+		doc: Str_Doc
+		err := unmarshal_string(strings.to_string(jb), &doc)
+		strings.builder_destroy(&jb)
+		testing.expect_value(t, err.kind, Unmarshal_Error_Kind.None)
+		testing.expect_value(t, doc.s, body)
+		if len(doc.s) > 0 { delete(doc.s) }
+	}
+
+	offsets := [?]int{0, 7, 8, 15, 16, 30, 31, 32}
+	for off in offsets {
+		jb: strings.Builder
+		strings.builder_init(&jb)
+		strings.write_string(&jb, `{"s":"`)
+		for _ in 0 ..< off { strings.write_byte(&jb, 'a') }
+		strings.write_string(&jb, `\n`)
+		for _ in 0 ..< 40 - off - 1 { strings.write_byte(&jb, 'b') }
+		strings.write_string(&jb, `"}`)
+		doc: Str_Doc
+		err := unmarshal_string(strings.to_string(jb), &doc)
+		strings.builder_destroy(&jb)
+		testing.expect_value(t, err.kind, Unmarshal_Error_Kind.None)
+		testing.expect_value(t, len(doc.s), 40)
+		testing.expect_value(t, doc.s[off], u8('\n'))
+		delete(doc.s)
+	}
+
+	for off in offsets {
+		jb: strings.Builder
+		strings.builder_init(&jb)
+		strings.write_string(&jb, `{"s":"`)
+		for _ in 0 ..< off { strings.write_byte(&jb, 'a') }
+		strings.write_byte(&jb, 0xC3)
+		strings.write_byte(&jb, 0xA9)
+		for _ in 0 ..< 40 - off - 2 { strings.write_byte(&jb, 'b') }
+		strings.write_string(&jb, `"}`)
+		doc: Str_Doc
+		err := unmarshal_string(strings.to_string(jb), &doc)
+		strings.builder_destroy(&jb)
+		testing.expect_value(t, err.kind, Unmarshal_Error_Kind.None)
+		testing.expect_value(t, len(doc.s), 40)
+		testing.expect_value(t, doc.s[off], u8(0xC3))
+		testing.expect_value(t, doc.s[off + 1], u8(0xA9))
+		delete(doc.s)
+	}
+
+	for off in offsets {
+		jb: strings.Builder
+		strings.builder_init(&jb)
+		strings.write_string(&jb, `{"s":"`)
+		for _ in 0 ..< off { strings.write_byte(&jb, 'a') }
+		strings.write_byte(&jb, 0x1F)
+		strings.write_string(&jb, `"}`)
+		doc: Str_Doc
+		err := unmarshal_string(strings.to_string(jb), &doc)
+		strings.builder_destroy(&jb)
+		testing.expect_value(t, err.kind, Unmarshal_Error_Kind.Parse_Error)
+	}
+}

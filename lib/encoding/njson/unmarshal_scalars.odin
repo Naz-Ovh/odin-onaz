@@ -176,74 +176,10 @@ import "onaz:encoding/codec"
 	if i < n && !is_value_delim(src[i]) { return 0, false, pos, false }
 	return mag, neg, i, true
 }
-// scan_clean_ascii scans a JSON string starting at src[quote_pos] == '"' and
-// succeeds only for a clean ASCII body (bytes 0x20..0x7f excluding quote and
-// backslash) ending at a closing quote. Anything escaped, non-ASCII, control,
-// unterminated, or malformed returns ok=false so the caller runs the full
-// validating scanner and escape decoder.
-// Bounds: every byte access is guarded by i < len(src); unaligned 8-byte loads
-// only occur when i+8 <= len(src). Alignment: u64le loads accept any address.
-// Lifetime: src is borrowed and immutable for the call.
 // skip_ws_rare keeps the wide SIMD whitespace scanner out of hot decode loops;
 // callers only invoke it after a direct whitespace byte test.
 @(private, require_results) skip_ws_rare :: #force_no_inline proc(src: []u8, pos: int) -> int {
 	return skip_ws(src, pos)
-}
-// Bounds: callers pass 0<=quote_pos<len(src); word loads need i+8<=len(src), tail guarded by i<len(src). Alignment: unaligned u64le loads. Lifetime: src is immutable for the call.
-@(private, require_results) scan_clean_ascii :: #force_inline proc(src: []u8, quote_pos: int) -> (start, end, next: int, ok: bool) #no_bounds_check {
-	n := len(src)
-	i := quote_pos + 1
-	ONES :: u64(0x0101_0101_0101_0101)
-	HIGH :: u64(0x8080_8080_8080_8080)
-	CTRL :: u64(0x2020_2020_2020_2020)
-	QUOTE :: u64(0x2222_2222_2222_2222)
-	SLASH :: u64(0x5c5c_5c5c_5c5c_5c5c)
-	for i + 8 <= n {
-		v := u64(intrinsics.unaligned_load((^u64le)(uintptr(raw_data(src)) + uintptr(i))))
-		xq := v ~ QUOTE
-		xs := v ~ SLASH
-		flags := (v & HIGH) | ((v - CTRL) & ~v & HIGH) |
-			((xq - ONES) & ~xq & HIGH) | ((xs - ONES) & ~xs & HIGH)
-		if flags != 0 {
-			off := int(intrinsics.count_trailing_zeros(flags)) >> 3
-			c := src[i + off]
-			if c == '"' { return quote_pos + 1, i + off, i + off + 1, true }
-			return 0, 0, quote_pos, false
-		}
-		i += 8
-	}
-	for i < n {
-		c := src[i]
-		if c == '"' { return quote_pos + 1, i, i + 1, true }
-		if c < 0x20 || c == '\\' || c >= 0x80 { return 0, 0, quote_pos, false }
-		i += 1
-	}
-	return 0, 0, quote_pos, false
-}
-// Bounds: caller buffers are valid for n bytes; each branch writes/reads only within [0,n); n>32 uses mem_copy. Alignment: unaligned u64le/u32le/u16le load/store. Lifetime: both buffers live and non-overlapping for the call.
-@(private) fast_copy_small :: #force_inline proc(dst, src: rawptr, n: int) #no_bounds_check {
-	if n <= 0 { return }
-	d := uintptr(dst)
-	s := uintptr(src)
-	if n <= 32 {
-		if n >= 16 {
-			intrinsics.unaligned_store((^u64le)(d), intrinsics.unaligned_load((^u64le)(s)))
-			intrinsics.unaligned_store((^u64le)(d + 8), intrinsics.unaligned_load((^u64le)(s + 8)))
-			intrinsics.unaligned_store((^u64le)(d + uintptr(n - 16)), intrinsics.unaligned_load((^u64le)(s + uintptr(n - 16))))
-			intrinsics.unaligned_store((^u64le)(d + uintptr(n - 8)), intrinsics.unaligned_load((^u64le)(s + uintptr(n - 8))))
-		} else if n >= 8 {
-			intrinsics.unaligned_store((^u64le)(d), intrinsics.unaligned_load((^u64le)(s)))
-			intrinsics.unaligned_store((^u64le)(d + uintptr(n - 8)), intrinsics.unaligned_load((^u64le)(s + uintptr(n - 8))))
-		} else if n >= 4 {
-			intrinsics.unaligned_store((^u32le)(d), intrinsics.unaligned_load((^u32le)(s)))
-			intrinsics.unaligned_store((^u32le)(d + uintptr(n - 4)), intrinsics.unaligned_load((^u32le)(s + uintptr(n - 4))))
-		} else if n >= 2 {
-			intrinsics.unaligned_store((^u16le)(d), intrinsics.unaligned_load((^u16le)(s)))
-			intrinsics.unaligned_store((^u16le)(d + uintptr(n - 2)), intrinsics.unaligned_load((^u16le)(s + uintptr(n - 2))))
-		} else { (^u8)(dst)^ = (^u8)(src)^ }
-		return
-	}
-	intrinsics.mem_copy(dst, src, n)
 }
 @(private, require_results) unmarshal_fast_string :: #force_inline proc(u: ^Unmarshal_Ctx, dst: rawptr) -> bool {
 	pos := u.c.pos

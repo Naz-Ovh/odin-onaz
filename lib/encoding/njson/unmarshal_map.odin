@@ -208,19 +208,20 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 		attach_temp_sequence(dst, ti, temp, count, capacity, u.alloc)
 		return fail(u, .Out_Of_Memory, "JSON array is too large")
 	}
-	out, aerr := mem.alloc_bytes_non_zeroed(total, align, u.alloc)
-	if aerr != nil {
-		attach_temp_sequence(dst, ti, temp, count, capacity, u.alloc)
-		return fail(u, .Out_Of_Memory, "out of memory allocating array")
+	if total < len(temp) {
+		resized, rerr := runtime.non_zero_mem_resize(raw_data(temp), len(temp), total, align, u.alloc)
+		if rerr != nil {
+			attach_temp_sequence(dst, ti, temp, count, capacity, u.alloc)
+			return fail(u, .Out_Of_Memory, "out of memory resizing array")
+		}
+		temp = resized
 	}
-	mem.copy(raw_data(out), raw_data(temp), total)
-	delete(temp, u.alloc)
 	#partial switch _ in ti.variant {
 	case ^runtime.Type_Info_Slice:
-		(^mem.Raw_Slice)(dst.data)^ = {data = raw_data(out), len = count}
+		(^mem.Raw_Slice)(dst.data)^ = {data = raw_data(temp), len = count}
 	case ^runtime.Type_Info_Dynamic_Array:
 		(^mem.Raw_Dynamic_Array)(dst.data)^ = {
-			data      = raw_data(out),
+			data      = raw_data(temp),
 			len       = count,
 			cap       = count,
 			allocator = u.alloc,

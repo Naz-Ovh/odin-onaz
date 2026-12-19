@@ -513,3 +513,69 @@ test_marshal_bench_config_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, node_tag_kind(root.tag), Kind.Object)
 	testing.expect_value(t, node_tag_len(root.tag), u32(3))
 }
+
+@(test)
+test_marshal_string_vector_boundaries :: proc(t: ^testing.T) {
+	for n in 0 ..= 40 {
+		buf: [48]u8
+		for i in 0 ..< n { buf[i] = u8('a' + i % 26) }
+		s := string(buf[:n])
+		out, err := marshal(s)
+		testing.expect_value(t, err, Marshal_Error.None)
+		expected: [52]u8
+		expected[0] = '"'
+		if n > 0 { copy(expected[1:1 + n], buf[:n]) }
+		expected[1 + n] = '"'
+		testing.expect_value(t, string(out), string(expected[:n + 2]))
+		delete(out)
+	}
+
+	Case :: struct {
+		raw: string,
+		esc: string,
+	}
+	cases := [?]Case{
+		{`"`, `\"`},
+		{`\`, `\\`},
+		{"\n", `\n`},
+		{"é", "é"},
+		{"<", "<"},
+	}
+	offsets := [?]int{0, 7, 8, 15, 16, 31, 32}
+	totals := [?]int{24, 32, 40}
+	for c in cases {
+		for off in offsets {
+			for total in totals {
+				if off + len(c.raw) > total { continue }
+				raw_buf: [64]u8
+				for i in 0 ..< off { raw_buf[i] = 'x' }
+				for i in 0 ..< len(c.raw) { raw_buf[off + i] = c.raw[i] }
+				suffix := total - off - len(c.raw)
+				for j in 0 ..< suffix { raw_buf[off + len(c.raw) + j] = 'x' }
+				out, err := marshal(string(raw_buf[:total]))
+				testing.expect_value(t, err, Marshal_Error.None)
+
+				expected: [64]u8
+				ep := 0
+				expected[ep] = '"'
+				ep += 1
+				for _ in 0 ..< off {
+					expected[ep] = 'x'
+					ep += 1
+				}
+				for i in 0 ..< len(c.esc) {
+					expected[ep] = c.esc[i]
+					ep += 1
+				}
+				for _ in 0 ..< suffix {
+					expected[ep] = 'x'
+					ep += 1
+				}
+				expected[ep] = '"'
+				ep += 1
+				testing.expect_value(t, string(out), string(expected[:ep]))
+				delete(out)
+			}
+		}
+	}
+}
