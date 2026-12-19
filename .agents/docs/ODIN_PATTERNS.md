@@ -16,6 +16,21 @@ need verification against today's source and workload.
    Measure the affected workload before and after, including first use and
    idle after a burst. See [benchmark protocol](../../docs/benchmarks.md).
 
+**Where should the check run?**
+
+| Fact | Establish it | Reuse it until |
+| --- | --- | --- |
+| Configuration defaults and limits | At setup (40) | Configuration changes |
+| A fixed-width record span fits | Once per input span (21, 30) | Count, width or available storage changes |
+| The span of complete SIMD blocks fits | Before the vector loop (32) | The tail needs a different proof |
+| A handle resolves to a live slot | At dispatch (6, 34) | A callback, unlock or mutation can retire or move it |
+| Bytes accepted by one write | On each I/O completion (5, 15) | Advance once; check the next result independently |
+
+Keep public entry points safe for independent callers. Share the validated
+representation through private helpers. Avoid allocating a copy just to
+carry the proof. Check optimized code or profile before assuming that
+source-level bounds checks survive compilation.
+
 Check standalone Odin examples individually with the flags in rules §16;
 prepend a package clause where omitted and target the OS named in the example.
 Verify signatures against the installed Odin sources. Compiling an example
@@ -402,9 +417,15 @@ head_length_add :: proc "contextless" (total: ^int, amount: int) -> bool {
 }
 ```
 
+For fixed-width records with `int` counts and widths, prove `0 <= count`, `width > 0` and
+`count <= len(dst) / width` before multiplying. Restrict the loop to
+`dst[:count * width]` and advance by exactly `width` per record. This
+establishes capacity for every record without repeating the product or
+overflow check. A variable-length field needs its own bound.
+
 Use bounded stack storage for common sizes and an explicit allocation or
-stream for larger messages. Check each write or use a writer that records
-overflow. Check the final length as well: a truncated write can leave a
+stream for larger messages. For fallible writes, check each result or use
+a writer that records overflow. Check the final length as well: a truncated write can leave a
 full buffer with exactly the predicted length. Refuse to send on either
 failure. Test a missing byte, an extra byte and a length overflow.
 
@@ -715,6 +736,11 @@ at growth, final copy and shrink; verify contents, allocation balance and
 no bad frees with a size-checking allocator.
 
 ### 47. Keep Fast Paths Conservative and Differential
+
+Choose the fast path once per buffer or run when possible. If deciding
+eligibility would scan the same input twice, try processing the valid
+prefix as you scan. Measure both common inputs and frequent fallbacks.
+Keep full differential comparisons in tests.
 
 Optimize a provable subset. Resume the reference algorithm at a safe
 boundary when a byte or state falls outside that subset. For text, an
