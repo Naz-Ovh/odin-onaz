@@ -30,6 +30,48 @@ odin build tools/<tool> -collection:onaz=lib -o:speed -lto:thin -min-link-libs -
 - Keep shipped `tools/bench_*` output separate from temporary probes or tests; label temporary probes as not shipped.
 - Report measured units directly (ns/op, ns/head, ns/event, ns/frame, bytes, allocation counts). Do not add ratings or imply that results guarantee speed elsewhere.
 
+## 2026-12-19: `id/nuuid` parsing and generation
+
+`cdffde9` to `e7f15f0`, same Linux host as below. A temporary UUID-only
+probe alternated 10 runs pinned to CPU 1. It cycled through 64 inputs,
+with 5 million iterations for parsing, 500,000 for v5 and 1 million for
+`to_string`. Both versions used `-o:speed` without LTO: the original
+decoder failed LLVM instruction selection with ThinLTO.
+
+| Operation | Before (median ns) | After (median ns) |
+| --- | ---: | ---: |
+| `parse_canonical` | 6.02 | 5.88 |
+| `parse`, canonical | 7.37 | 7.54 |
+| `parse`, compact | 5.49 | 5.56 |
+| `parse`, braced | 8.29 | 7.87 |
+| `parse`, URN | 12.05 | 9.79 |
+| `v5` | 209.32 | 190.30 |
+| `to_string` | 25.90 | 23.94 |
+
+The general parser measured slightly slower on canonical and compact inputs.
+Treat sub-nanosecond differences cautiously on this shared host. The final
+UUID package passed ThinLTO tests both with the default target and with
+`-microarch:x86-64`. The separate `bench_id` program also imports NanoID;
+its original ThinLTO failure is outside this UUID comparison.
+
+## 2026-12-19: HTTP server header handling
+
+`tools/bench_http_server`, same Linux host and release flags as below.
+Three alternating pairs compared the server before and after `25137b6`.
+Both binaries already included the loop and parser updates. At 100 TCP
+loopback connections, median requests per second were:
+
+| Pipeline depth | Before (range) | After (range) |
+| --- | ---: | ---: |
+| 1 | 253,989 (234,477–258,530) | 249,981 (204,054–290,428) |
+| 16 | 2,075,926 (1,856,933–2,241,607) | 2,226,961 (1,726,745–2,312,293) |
+
+The ranges overlap. These runs establish no consistent throughput gain.
+The median process RSS increase was 335.87 B per keep-alive connection
+in both versions, including the client and first-use buffers. In a separate
+test, `test_keepalive_requests_no_allocations` observed no new allocations
+through the server allocator over 64 requests after warmup.
+
 ## 2026-12-19: library performance and memory checks
 
 **Setup:**

@@ -1122,7 +1122,7 @@ scan_token :: #force_inline proc "contextless" (buf: []byte, start: int) -> int 
 ### 33. Fixed Slot Table With `u64` Generational Handles and Inline Extension Storage
 **Use when:** A hot table of sockets has a fixed capacity, and each socket needs a few bytes of caller state without a second allocation.
 
-One block holds all slots at a fixed stride: a small `Slot` header, then `ext_size` bytes of inline per-socket storage, 16-byte aligned. A `Socket` is a `u64` of `generation << 32 | index`. `lookup` rejects an index out of range, a stale generation, or a closed slot. Freed slots form an intrusive free list through `Slot.next`, and `adopt` bumps the generation on reuse. This is the fixed-capacity alternative to `core:container/handle_map` (pattern 6). `loop_init` makes the whole table one allocation.
+One non-zeroed block holds all slots at a fixed stride: a small `Slot` header, then `ext_size` bytes of inline per-socket storage, 16-byte aligned. A `Socket` is a `u64` of `generation << 32 | index`. `lookup` rejects an index out of range, a stale generation, or a closed slot. Freed slots form an intrusive free list through `Slot.next`; `adopt` rejects a full table with `.Capacity` before incrementing `l.used`, and captures a reused slot's generation before overwriting it, then bumps it. This is the fixed-capacity alternative to `core:container/handle_map` (pattern 6). `loop_init` allocates only the slot table (`capacity * stride`); the shared receive and cork buffers are separate lazy allocations on first receive and first small corked write, independently, and `loop_destroy` frees whichever were allocated. `storage_bytes` counts the `Loop` value, slot table, live queues and activated buffers only.
 ```odin
 // --- net/loop/socket.odin
 lookup :: proc(l: ^Loop, s: Socket, closed := false) -> ^Slot {
@@ -1138,15 +1138,28 @@ lookup :: proc(l: ^Loop, s: Socket, closed := false) -> ^Slot {
 }
 
 adopt :: proc(l: ^Loop, ctx: ^Context, fd: FD, kind: Kind) -> (Socket, Error) {
+	if l.free_head == 0 && l.used == l.capacity {
+		backend_close(fd)
+		return 0, .Capacity
+	}
 	// ... i is l.free_head, or a new index from l.used
+	i := l.free_head
+	gen := u32(0)
+	if i == 0 {
+		l.used += 1
+		i = u32(l.used)
+	} else {
+		p := slot(l, i)
+		l.free_head = p.next
+		gen = p.gen
+	}
 	p := slot(l, i)
-	l.free_head = p.next
-	p^ = {ctx = ctx, fd = fd, kind = kind, gen = p.gen + 1, local = kind == .Paired}
+	p^ = {ctx = ctx, fd = fd, kind = kind, gen = gen + 1, local = kind == .Paired}
 	s := Socket(u64(p.gen) << 32 | u64(i))
 	// ...
 }
 ```
-**Evidence:** `net/loop/socket.odin` (`lookup` :79, `socket_ext` :105, `adopt` :123, `reclaim` :183); `net/loop/loop.odin:72` (the one allocation for all slots plus buffers). 64.10 B per endpoint, 91.88 B including the loop (`docs/benchmarks.md`, `bench_loop`). Commit dc90f35: slot stride 960 -> 128 B for the HTTP server.
+**Evidence:** `lib/net/loop/socket.odin` (`adopt`, `storage_bytes`); `lib/net/loop/loop.odin` (`alloc_receive_buffer`, `alloc_cork_buffer`, `loop_init`, `loop_destroy`); `lib/net/loop/loop_test.odin` (`test_lazy_buffers_and_accounting`, `test_lazy_buffer_allocation_failure_recovers`); `tools/bench_loop/main.odin` (`storage_check`); [docs/benchmarks.md](../../docs/benchmarks.md). Linux amd64, 10,000 idle TCP pairs, 20,001 slots, ext=0: RSS delta unchanged at 64.10 B/endpoint; total reserved including `Loop` is 64.84 B/endpoint (1,296,832 B) before shared buffers activate, down from 91.88 B/endpoint. First receive adds 524,352 B, first small cork adds 16,384 B (1,837,568 B both live). Reserved accounting is not resident RSS; see [docs/benchmarks.md](../../docs/benchmarks.md).
 
 ### 34. Close Before the Callback, Reclaim After Dispatch
 **Use when:** A callback may close sockets, including its own, while the loop still holds events that name them.
@@ -1212,7 +1225,7 @@ queue_reserve :: #force_no_inline proc(l: ^Loop, p: ^Slot, need: int) -> bool {
 ### 36. Auto-Cork and Gather Send
 **Use when:** One callback writes several small pieces (head, body, trailer), and each write would be its own syscall.
 
-`receive` corks the socket around `on_data`. Every `write` in the callback is copied into one cork buffer and `flush`ed once on return. A large body behind a corked head goes out as one gather `sendmsg` with the cork as prefix, with no join copy. On Linux the gather send passes `MSG_NOSIGNAL`, so it does not touch the thread signal mask.
+`receive` lazily allocates the shared 512 KiB receive buffer on first receive and corks the socket around `on_data`. Only eligible small writes are copied into the 16 KiB cork buffer — those that fit remaining cork space below `CORK_CAPACITY` within `max_backpressure`; larger writes bypass it or gather-send with the cork prefix and no join copy. A failed receive/cork allocation returns `.Allocation` before recv or accepting bytes, leaving the socket live for retry. On Linux the gather send passes `MSG_NOSIGNAL`, so it does not touch the thread signal mask.
 ```odin
 // --- net/loop/events.odin (receive)
 		auto := l.corked == 0
@@ -1239,7 +1252,7 @@ vector_send :: proc(fd: FD, data, prefix: []u8) -> (int, linux.Errno) {
 	return linux.sendmsg(fd, &msg, {.NOSIGNAL})
 }
 ```
-**Evidence:** `net/loop/events.odin:118` (`receive`); `net/loop/write.odin` (`write_corked` :142, `flush` :69, `uncork` :92); `net/loop/backend_linux.odin:280` (`vector_send`). Commit dc90f35: syscalls per request 4.03 -> 2.02; 138k -> 213k req/s at c=64.
+**Evidence:** `lib/net/loop/events.odin` (`receive`); `lib/net/loop/write.odin` (`write_corked`, `flush`, `uncork`); `lib/net/loop/backend_linux.odin` (`vector_send`); `lib/net/loop/loop_test.odin` (`test_lazy_buffer_allocation_failure_recovers`). Commit dc90f35: syscalls per request 4.03 -> 2.02; 138k -> 213k req/s at c=64.
 
 ### 37. Coarse Timers: `u8` Ticks and One Sweep
 **Use when:** Many idle connections need timeouts, but a timer object per connection costs memory and wakeups.
@@ -1486,3 +1499,44 @@ Compute, per row, the few spans that can have coverage (corner boxes and edge ba
 	}
 ```
 **Evidence:** commit 0d0334d: rounded-rect border 400x200 3.69 -> 0.13 ms (width 1) and 3.6 -> 0.22 ms (width 2). `gfx/canvas/corners.odin` (`stroke_row_spans` :339, `stroke_rounded_rect_corners` :385); `gfx/canvas/stroke_band_test.odin` (`ref_stroke_rounded_rect_corners` :17; `test_stroke_band_exhaustive` :231).
+
+## Resource Efficiency Patterns
+
+### 45. Bound Work to the Accepted Budget Before Scanning
+- **Rule:** Slice input to remaining accepted bytes plus the delimiter before scanning; keep a scalar fallback.
+- **Tradeoff/failure mode:** Scanning a huge chunk before enforcing a small limit wastes work, and an unmasked overlapping SIMD tail can cross `start` or miss a bare CR.
+- **References:** `lib/net/sse/parser.odin` (`parser_feed_plain`, `scan_line_end`; tests `test_parser_huge_chunk_small_line_limit`, `test_parser_chunk_sizes_and_long_line_boundaries`, `test_parser_steady_state_reuses_buffers` in `lib/net/sse/parser_chunk_test.odin`); `lib/net/http/parse/parse.odin` (`limit_head`, `is_complete`) and `lib/net/http/parse/scan.odin` (`scan_newline_stop`; tests `test_quick_check_long_head_all_prefixes`, `test_quick_check_rejects_bare_cr_across_simd_lanes` in `lib/net/http/parse/quick_check_test.odin`).
+
+### 46. Propagate Allocator Failure, Then Transfer Ownership Explicitly
+- **Rule:** Check the allocator error on every `make`, `append`, `resize` and `shrink`; clean partial state and return `.Out_Of_Memory`. Detach a dynamic buffer only at `cap == len` or after a successful shrink, otherwise copy to an exact allocation for matching `delete(slice, allocator)`.
+- **Tradeoff/failure mode:** Ignoring the append count or error truncates captures silently; exposing spare capacity to a slice free mismatches allocator size; lazy initialization failure must leave no storage behind.
+- **References:** `lib/net/ssh/capture.odin` (`capture_append`, `capture_take_buffer`, `conn_capture_run`; tests `test_capture_take_buffer_ownership_and_shrink`, `test_capture_allocation_failure_cleanup` in `lib/net/ssh/driver_blocking_test.odin`); `lib/encoding/njson/unmarshal_map.odin` (`unmarshal_sequence_dynamic` reuses the temporary via `runtime.non_zero_mem_resize`; tests `test_json_unmarshal_sequence_alloc_exact_and_shrink`, `test_json_unmarshal_sequence_shrink_failure_cleanup` in `lib/encoding/njson/unmarshal_seq_alloc_test.odin`).
+
+### 47. Keep Fast Paths Conservative and Differential
+- **Rule:** Fast-path only a provable subset; route escapes, non-ASCII, controls, CR/LF pairs and malformed input to the reference path, and keep that path callable for exact state comparison across lengths, offsets and origins.
+- **Tradeoff/failure mode:** ASCII shortcuts can split grapheme clusters (for example CRLF) or truncate UTF-8; checking one sample misses boundary regressions.
+- **References:** `lib/term/screen.odin` (`screen_print_ascii_prefix`, `screen_print_graphemes`; tests `test_screen_print_crlf_and_ascii_prefix_match_grapheme_path`, `test_screen_ascii_fast_path_and_wide_repair` in `lib/term/term_test.odin`); `lib/encoding/njson/fast_strings.odin` (`scan_clean_ascii`, `fast_copy_small`, `mar_is_plain_short`; tests `test_marshal_string_vector_boundaries` in `lib/encoding/njson/marshal_test.odin`, `test_json_unmarshal_string_scan_boundaries` in `lib/encoding/njson/unmarshal_test.odin`).
+
+### 48. Reuse Codec Buffers With Alias and Failure Guards
+- **Rule:** Reuse state buffers only with explicit alias handling and rollback: inflate from a slice context, overflow-check the sync-flush tail, stage output when input/output overlap, clear output on error, and restore a redirected sink pointer with `defer`.
+- **Tradeoff/failure mode:** Aliased input/output corrupts compressed data; a mid-call allocation failure can leave partial output or a dangling sink pointer; stream-context backing costs memory.
+- **References:** `lib/net/ws/codec/deflate.odin` (`prepare_inflate_input`, `output_aliases_input`, `compress_payload`); `lib/net/ws/codec/deflate_test.odin` (`test_deflate_whole_frame_direct_matches_split`, `test_deflate_direct_whole_frame_reuses_buffers`, `test_deflate_compress_payload_input_output_alias`, `test_deflate_allocation_failures_propagate`).
+
+### 49. Guard Idle, Lazy and Steady-State Resource Behavior
+- **Rule:** Add explicit resource guards: tracking-allocator counters unchanged across repeated idle waits, storage accounting before and after first activation, and flat steady-state allocation counts after warmup.
+- **Tradeoff/failure mode:** Timing alone misses extra idle allocations, and an idle win can hide activation cost. Reserved storage is not resident RSS; see [docs/benchmarks.md](../../docs/benchmarks.md).
+- **References:** `lib/app/app_test.odin` (`test_runner_multi_window_idle_and_extra_deadline`); `lib/net/loop/loop_test.odin` (`test_lazy_buffers_and_accounting`, `test_lazy_buffer_allocation_failure_recovers`; `storage_check` in `tools/bench_loop/main.odin`).
+
+### 50. Verify Both the Target-Specific Path and the Fallback
+
+- Select instructions from the compiler's target features. An architecture name alone does not guarantee support for every SIMD instruction.
+- Build and run release tests with ThinLTO on the default target and a conservative CPU target. Cross-checks alone can miss errors during instruction selection.
+- Compare both implementations against the same reference across valid and invalid inputs. Measure each input format separately: one faster format can hide a slower one.
+- **Example:** `lib/id/nuuid/decode_hex_amd64.odin` and `format.odin` select the shuffle or arithmetic decoder. See `test_simd_scalar_equivalence` and [the UUID measurements](../../docs/benchmarks.md).
+
+### 51. Test Protocol Output and Allocation Behavior Together
+
+- Before combining header scans, capture the rules for repeated fields, precedence, whitespace and protocol versions. Keep the generic response writer for uncommon combinations.
+- Verify the exact status line, headers, length digits and terminator. Then warm up one connection and sample the server allocator on its owner thread across repeated requests.
+- Keep deferred callback data alive until the loop joins, including timeout paths. A client timeout does not cancel queued work.
+- **Example:** `lib/net/http/server/headers_test.odin` and `response_head_test.odin` cover framing, allocation counts and exact output.
