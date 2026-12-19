@@ -3,6 +3,7 @@
 // and Runner init/idle-wait without a compositor).
 package app
 
+import "core:mem"
 import "core:testing"
 import "onaz:gfx/canvas"
 import plat "onaz:platform"
@@ -216,4 +217,65 @@ test_runner_init_idle_and_destroy :: proc(t: ^testing.T) {
 	defer runner_destroy(&r)
 	testing.expect_value(t, runner_next_wait_ms(&r), i32(-1))
 	testing.expect(t, find_window(&r, 123) == nil, "unknown handle nil")
+}
+
+@(test)
+test_runner_multi_window_idle_and_extra_deadline :: proc(t: ^testing.T) {
+	th: theme.Theme
+	theme.init(&th)
+	r: Runner
+	testing.expect(t, runner_init(&r, {theme = &th}, context.allocator), "runner_init")
+	defer runner_destroy(&r)
+	testing.expect_value(t, runner_next_wait_ms(&r), i32(-1))
+	future := now_ms() + 120
+	wait := runner_next_wait_ms(&r, future, true)
+	testing.expect(t, wait >= 0 && wait <= 125, "extra deadline bounds runner wait")
+
+	// Synthetic idle contexts exercise the multi-window scan without a compositor.
+	nodes := make([]ui.Node, 16)
+	defer delete(nodes)
+	sa := make([]u8, 1024)
+	defer delete(sa)
+	sb := make([]u8, 1024)
+	defer delete(sb)
+	dmg := make([]canvas.Rect, 8)
+	defer delete(dmg)
+	anims := make([]ui.Anim_Entry, 8)
+	defer delete(anims)
+	w1, w2: Window
+	testing.expect(t, ui.context_init(&w1.ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, anims = anims, theme = &th, text = stub_text()}) == nil, "ctx1")
+	nodes2 := make([]ui.Node, 16)
+	defer delete(nodes2)
+	sa2 := make([]u8, 1024)
+	defer delete(sa2)
+	sb2 := make([]u8, 1024)
+	defer delete(sb2)
+	dmg2 := make([]canvas.Rect, 8)
+	defer delete(dmg2)
+	anims2 := make([]ui.Anim_Entry, 8)
+	defer delete(anims2)
+	testing.expect(t, ui.context_init(&w2.ctx, {nodes = nodes2, strings_a = sa2, strings_b = sb2, damage = dmg2, anims = anims2, theme = &th, text = stub_text()}) == nil, "ctx2")
+	_ = ui.context_tick(&w1.ctx, 1000)
+	_ = ui.context_tick(&w2.ctx, 1000)
+	append(&r.windows, &w1)
+	append(&r.windows, &w2)
+	defer clear(&r.windows)
+
+	// Zero-allocation idle guard: repeated idle waits must not allocate.
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	old_allocator := context.allocator
+	context.allocator = mem.tracking_allocator(&track)
+	defer context.allocator = old_allocator
+	alloc_before := track.total_allocation_count
+	free_before := track.total_free_count
+	for _ in 0 ..< 64 {
+		testing.expect_value(t, runner_next_wait_ms(&r), i32(-1))
+		extra_wait := runner_next_wait_ms(&r, future, true)
+		testing.expect(t, extra_wait >= 0 && extra_wait <= 125, "extra deadline bounds wait")
+	}
+	testing.expect_value(t, track.total_allocation_count, alloc_before)
+	testing.expect_value(t, track.total_free_count, free_before)
+	testing.expect_value(t, track.current_memory_allocated, i64(0))
 }
