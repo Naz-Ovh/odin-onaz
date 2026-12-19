@@ -11,8 +11,8 @@ upstream. IPv6, WebSocket upgrades and trusted proxy handling are separate topic
 
 ## Start here next session
 
-1. Read `AGENTS.md`, [Ono's public API](../lib/ono/README.md), and
-   [Odin patterns 45–51](../.agents/docs/ODIN_PATTERNS.md). Check what has
+1. Read `AGENTS.md`, [Ono's public API](../../lib/ono/README.md), and
+   [Odin patterns 45–51](../docs/ODIN_PATTERNS.md). Check what has
    changed since `c36bad6` in `lib/ono`, `lib/net/http/server` and `tools/bench_ono`.
 2. On implementation approval, start with **P0.1: request integrity under
    allocation failure**. Reproduce the failure with a deterministic test,
@@ -199,7 +199,7 @@ for equivalent workloads with identical response semantics.
    one/four loops and a sustained run. Record allocator peaks, retained
    bytes after idle and RSS. Check generator saturation before judging scaling.
 4. Record OS, CPU, compiler, flags, revision, fixture, concurrency, duration
-   and run count. Use [the benchmark protocol](benchmarks.md). Preserve
+   and run count. Use [the benchmark protocol](../../docs/benchmarks.md). Preserve
    regressions and inconclusive results alongside improvements.
 
 ## Reproduce and verify
