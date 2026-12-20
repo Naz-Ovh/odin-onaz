@@ -512,6 +512,34 @@ fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> 
 	return assemble_tx(kind, chain, nonce, gas_limit, gas_price, max_fee, priority, req, input, access, auths), nil
 }
 
+// send_filled_tx signs an already-filled transaction with the client's
+// signer and submits it via eth_sendRawTransaction, returning the
+// transaction hash. filled is borrowed: it is encoded before this proc
+// returns, so the caller keeps ownership and destroys it afterwards.
+@(private, require_results)
+send_filled_tx :: proc(c: ^Client, filled: tx.Tx, allocator := context.allocator) -> (types.Hash, Error) {
+	if c == nil {
+		return {}, Error(Client_Error.Null_Client)
+	}
+	if _, ok := &c.signer.?; !ok {
+		return {}, Error(Client_Error.Missing_Signer)
+	}
+	signed, serr := signer.signer_sign_tx(&c.signer.?, filled, allocator)
+	if serr != .None {
+		return {}, Error(serr)
+	}
+	raw, eerr := tx.signed_tx_encode(signed, allocator)
+	if eerr != .None {
+		return {}, Error(eerr)
+	}
+	defer delete(raw, allocator)
+	h, rerr := rpc.send_raw_transaction(&c.rpc, raw, allocator)
+	if rerr != nil {
+		return {}, map_rpc_error(rerr)
+	}
+	return h, nil
+}
+
 // send_tx fills req, signs it with the client's signer and submits it via
 // eth_sendRawTransaction, returning the transaction hash.
 @(require_results)
@@ -527,20 +555,7 @@ send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> 
 		return {}, ferr
 	}
 	defer tx.tx_destroy(&filled, allocator)
-	signed, serr := signer.signer_sign_tx(&c.signer.?, filled, allocator)
-	if serr != .None {
-		return {}, Error(serr)
-	}
-	raw, eerr := tx.signed_tx_encode(signed, allocator)
-	if eerr != .None {
-		return {}, Error(eerr)
-	}
-	defer delete(raw, allocator)
-	h, rerr := rpc.send_raw_transaction(&c.rpc, raw, allocator)
-	if rerr != nil {
-		return {}, map_rpc_error(rerr)
-	}
-	return h, nil
+	return send_filled_tx(c, filled, allocator)
 }
 
 // wait_for_receipt blocks the calling thread until hash has a receipt at

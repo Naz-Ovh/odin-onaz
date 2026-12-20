@@ -6,6 +6,7 @@ import "core:strings"
 import eip712 "onaz:chain/evm/eip712"
 import rpc "onaz:chain/evm/rpc"
 import signer "onaz:chain/evm/signer"
+import tx "onaz:chain/evm/tx"
 import types "onaz:chain/evm/types"
 
 @(private, require_results)
@@ -230,6 +231,90 @@ wallet_sign_typed_data_v4 :: proc(c: ^Client, caller: Wallet_Caller, trusted_loc
 	return format_signature_json(sig, allocator)
 }
 
+// filled_tx_chain_id extracts the concrete chain id from a filled tx.
+@(private, require_results)
+filled_tx_chain_id :: proc(filled: tx.Tx) -> (u64, bool) {
+	switch v in filled {
+	case tx.Legacy_Tx:
+		if cid, ok := v.chain_id.?; ok {
+			return cid, true
+		}
+		return 0, false
+	case tx.Eip2930_Tx:
+		return v.chain_id, true
+	case tx.Eip1559_Tx:
+		return v.chain_id, true
+	case tx.Eip7702_Tx:
+		return v.chain_id, true
+	}
+	return 0, false
+}
+
+// tx_request_from_filled builds a borrowed, fully-filled Tx_Request view
+// of filled for the approval hook. Slices alias filled's owned slices;
+// the view must never be passed to tx_request_destroy.
+@(private, require_results)
+tx_request_from_filled :: proc(filled: tx.Tx, from: types.Address) -> Tx_Request {
+	req := Tx_Request{from = from}
+	switch v in filled {
+	case tx.Legacy_Tx:
+		req.chain_id = v.chain_id
+		req.to = v.to
+		req.value = v.value
+		req.data = v.input
+		req.nonce = v.nonce
+		req.gas_limit = v.gas_limit
+		req.gas_price = v.gas_price
+		req.kind = tx.Tx_Type.Legacy
+	case tx.Eip2930_Tx:
+		req.chain_id = v.chain_id
+		req.to = v.to
+		req.value = v.value
+		req.data = v.input
+		req.nonce = v.nonce
+		req.gas_limit = v.gas_limit
+		req.gas_price = v.gas_price
+		req.access_list = v.access_list
+		req.kind = tx.Tx_Type.Eip_2930
+	case tx.Eip1559_Tx:
+		req.chain_id = v.chain_id
+		req.to = v.to
+		req.value = v.value
+		req.data = v.input
+		req.nonce = v.nonce
+		req.gas_limit = v.gas_limit
+		req.max_fee_per_gas = v.max_fee_per_gas
+		req.max_priority_fee_per_gas = v.max_priority_fee_per_gas
+		req.access_list = v.access_list
+		req.kind = tx.Tx_Type.Eip_1559
+	case tx.Eip7702_Tx:
+		req.chain_id = v.chain_id
+		req.to = v.to
+		req.value = v.value
+		req.data = v.input
+		req.nonce = v.nonce
+		req.gas_limit = v.gas_limit
+		req.max_fee_per_gas = v.max_fee_per_gas
+		req.max_priority_fee_per_gas = v.max_priority_fee_per_gas
+		req.access_list = v.access_list
+		req.authorization_list = v.authorization_list
+		req.kind = tx.Tx_Type.Eip_7702
+	}
+	return req
+}
+
+// actual_chain_id queries the live RPC endpoint (never the cache) and
+// refreshes the client chain cache from the verified answer.
+@(private, require_results)
+actual_chain_id :: proc(c: ^Client, allocator: runtime.Allocator) -> (u64, Error) {
+	cid, rerr := rpc.chain_id(&c.rpc, allocator)
+	if rerr != nil {
+		return 0, map_rpc_error(rerr)
+	}
+	c.chain_id = cid
+	return cid, nil
+}
+
 @(private, require_results)
 wallet_send_transaction :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
 	root, arr, perr := parse_params(params_json, allocator)
@@ -257,28 +342,68 @@ wallet_send_transaction :: proc(c: ^Client, caller: Wallet_Caller, trusted_local
 		return "", rerr
 	}
 	defer tx_request_destroy(&req, allocator)
-	tx_copy := req
+	// Fill exactly once. The approval hook sees the complete filled
+	// transaction, and that same transaction is signed below.
+	act_chain, act_err := actual_chain_id(c, allocator)
+	if act_err != nil {
+		return "", act_err
+	}
+	filled, ferr := fill_tx(c, req, allocator)
+	if ferr != nil {
+		return "", ferr
+	}
+	defer tx.tx_destroy(&filled, allocator)
+	filled_chain, chain_ok := filled_tx_chain_id(filled)
+	if !chain_ok || filled_chain != act_chain {
+		return "", Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain mismatch"})
+	}
+	view := tx_request_from_filled(filled, signer_addr)
 	approval := Approval_Request{
 		method      = "eth_sendTransaction",
 		params_json = params_json,
 		account     = signer_addr,
-		chain_id    = c.chain_id,
-		tx          = tx_copy,
+		chain_id    = filled_chain,
+		tx          = view,
 		origin      = caller.origin,
+		filled_tx   = filled,
 	}
 	if aerr := check_approval(c, approval); aerr != nil {
 		return "", aerr
 	}
-	hash, serr := send_tx(c, req, allocator)
+	// The prompt may have taken time or mutated wallet state: verify the
+	// same signer, the same permission and the same actual chain still
+	// hold before signing. Never refill; any drift rejects the request.
+	now_addr, has_now := client_signer_address(c)
+	if !has_now || now_addr != signer_addr {
+		return "", unauthorized()
+	}
+	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
+		return "", oerr
+	}
+	now_chain, now_err := actual_chain_id(c, allocator)
+	if now_err != nil {
+		return "", now_err
+	}
+	if now_chain != filled_chain {
+		return "", Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
+	}
+	hash, serr := send_filled_tx(c, filled, allocator)
 	if serr != nil {
 		return "", serr
 	}
 	return format_hash_json(hash, allocator)
 }
 
+// wallet_switch_chain atomically selects a new network. The host
+// provider builds a NEW owned candidate rpc.Client for the requested
+// chain without touching the live client; the candidate's actual chain
+// is verified via eth_chainId on the candidate itself, and only then is
+// the live client swapped (old client destroyed, cache set to the
+// verified chain). Every failure destroys the candidate and leaves the
+// live client and its chain cache exactly as they were.
 @(private, require_results)
-wallet_switch_chain :: proc(c: ^Client, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
-	if !c.switch_chain_enabled {
+wallet_switch_chain :: proc(c: ^Client, caller: Wallet_Caller, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+	if !c.switch_chain_enabled || c.switch_chain == nil {
 		return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "wallet_switchEthereumChain is not supported"})
 	}
 	root, arr, perr := parse_params(params_json, allocator)
@@ -302,17 +427,57 @@ wallet_switch_chain :: proc(c: ^Client, params_json: string, allocator: runtime.
 		return "", invalid_params()
 	}
 	requested, qerr := rpc.parse_quantity_u64(cid_s)
-	if qerr != nil {
+	if qerr != nil || requested == 0 {
 		return "", invalid_params()
 	}
 	if target, has_target := c.switch_chain_target.?; has_target && target != requested {
 		return "", Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Unsupported chain"})
 	}
+	acct, _ := client_signer_address(c)
+	approval := Approval_Request{
+		method      = "wallet_switchEthereumChain",
+		params_json = params_json,
+		account     = acct,
+		chain_id    = requested,
+		origin      = caller.origin,
+	}
+	if aerr := check_approval(c, approval); aerr != nil {
+		return "", aerr
+	}
+	// The host may disable switching while the approval prompt is open.
+	if !c.switch_chain_enabled || c.switch_chain == nil {
+		return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "Switching disabled"})
+	}
+	if target, restricted := c.switch_chain_target.?; restricted && target != requested {
+		return "", invalid_params()
+	}
+	candidate, known := c.switch_chain(c.switch_chain_user, requested)
+	if !known {
+		// The provider contract returns a zero client on false, so this
+		// is safe and also prevents a leak from a misbehaving provider.
+		rpc.client_destroy(&candidate)
+		return "", Error(Eip1193_Error{code = EIP1193_UNRECOGNIZED_CHAIN, message = "Unrecognized chain"})
+	}
+	actual, verr := rpc.chain_id(&candidate, allocator)
+	if verr != nil {
+		rpc.client_destroy(&candidate)
+		return "", map_rpc_error(verr)
+	}
+	if actual != requested {
+		rpc.client_destroy(&candidate)
+		return "", Error(Eip1193_Error{code = EIP1193_UNRECOGNIZED_CHAIN, message = "Unrecognized chain"})
+	}
+	// Allocate the reply before committing the swap so failure leaves the live client intact.
+	result, alloc_err := clone_string_alloc("null", allocator)
+	if alloc_err != nil {
+		rpc.client_destroy(&candidate)
+		return "", alloc_err
+	}
+	old := c.rpc
+	c.rpc = candidate
+	rpc.client_destroy(&old)
 	c.chain_id = requested
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
-	strings.write_string(&b, "null")
-	return finish_json_builder(&b, allocator)
+	return result, nil
 }
 
 @(private, require_results)

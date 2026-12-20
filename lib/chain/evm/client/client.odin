@@ -93,6 +93,8 @@ Client :: struct {
 	allow_eth_sign:        bool,
 	switch_chain_enabled:  bool,
 	switch_chain_target:   Maybe(u64),
+	switch_chain_user:     rawptr,
+	switch_chain:          proc(user: rawptr, chain_id: u64) -> (rpc.Client, bool),
 }
 
 // client_init wraps an rpc.Client in a high-level client. The rpc client
@@ -129,6 +131,22 @@ client_set_approval_hook :: proc(c: ^Client, user: rawptr, hook: proc(user: rawp
 	}
 	c.approve_user = user
 	c.approve = hook
+}
+
+// client_set_switch_chain_provider installs the host hook that builds a
+// candidate rpc.Client for wallet_switchEthereumChain. The hook returns
+// a NEW owned rpc.Client (built for chain_id, never the live client)
+// and true when the chain is known, or a zero rpc.Client and false when
+// it is not. On true the wallet owns the candidate: it verifies the
+// candidate's actual chain, then destroys the old client on success or
+// the candidate on failure. With switch_chain_enabled set but no
+// provider, switching is refused with 4200.
+client_set_switch_chain_provider :: proc(c: ^Client, user: rawptr, hook: proc(user: rawptr, chain_id: u64) -> (rpc.Client, bool)) {
+	if c == nil {
+		return
+	}
+	c.switch_chain_user = user
+	c.switch_chain = hook
 }
 
 // tx_request_destroy releases slices owned by a Tx_Request created by a

@@ -5,7 +5,7 @@ import "core:strings"
 import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 import signer "onaz:chain/evm/signer"
-import tx "onaz:chain/evm/tx"
+import txpkg "onaz:chain/evm/tx"
 import types "onaz:chain/evm/types"
 
 
@@ -15,14 +15,18 @@ import types "onaz:chain/evm/types"
 // id, accounts, personal_sign, opt-in eth_sign, eth_signTypedData_v4,
 // eth_sendTransaction and an opt-in wallet_switchEthereumChain. In
 // origin mode, account access and signing require a permission granted
-// to the caller's origin, switching is refused until verified switch
-// support lands, and RPC passthrough is limited to safe reads.
+// to the caller's origin and RPC passthrough is limited to safe reads.
+// eth_sendTransaction fills once, shows the approval hook the exact
+// filled transaction, and never refills after prompting. Switching
+// requires a host-supplied candidate rpc.Client for the target chain;
+// the swap commits only after the candidate's actual chain verifies.
 
 EIP1193_USER_REJECTED :: i64(4001)
 EIP1193_UNAUTHORIZED :: i64(4100)
 EIP1193_UNSUPPORTED_METHOD :: i64(4200)
 EIP1193_INVALID_PARAMS :: i64(-32602)
 EIP1193_INTERNAL_ERROR :: i64(-32603)
+EIP1193_UNRECOGNIZED_CHAIN :: i64(4902)
 
 // Eip1193_Error carries an EIP-1193 / EIP-1474 error code. message is a
 // static literal (no ownership).
@@ -33,7 +37,11 @@ Eip1193_Error :: struct {
 
 // Approval_Request is passed to the client's approval hook before any
 // signing. All slices and origin are borrowed for the duration of the
-// hook call; origin is empty in legacy trusted-local mode.
+// hook call; origin is empty in legacy trusted-local mode. For
+// eth_sendTransaction, tx is a fully-filled borrowed view of filled_tx
+// (every field concrete) and filled_tx is the exact owned transaction
+// that will be signed without refilling; neither may be destroyed or
+// retained by the hook.
 Approval_Request :: struct {
 	method:          string,
 	params_json:     string,
@@ -43,6 +51,7 @@ Approval_Request :: struct {
 	typed_data_json: []u8,
 	tx:              Maybe(Tx_Request),
 	origin:          string,
+	filled_tx:       Maybe(txpkg.Tx),
 }
 
 @(private, require_results)
@@ -77,7 +86,7 @@ error_code :: proc(err: Error) -> i64 {
 		return EIP1193_INTERNAL_ERROR
 	case Revert:
 		return EIP1193_INTERNAL_ERROR
-	case rpc.Transport_Error, rpc.Decode_Error, tx.Error, signer.Error, abi.Error, types.Error:
+	case rpc.Transport_Error, rpc.Decode_Error, txpkg.Error, signer.Error, abi.Error, types.Error:
 		return EIP1193_INTERNAL_ERROR
 	}
 	return EIP1193_INTERNAL_ERROR
@@ -120,10 +129,11 @@ wallet_handle_request :: proc(
 // empty origins and nil stores are rejected with 4100 before any method
 // runs. In origin mode: eth_accounts/requestAccounts and every signing
 // or submission method require the caller's origin to hold a grant for
-// the signer account; wallet_switchEthereumChain is refused with 4200
-// until verified switch support lands; RPC passthrough is limited to
-// explicit safe reads, so no signing or wallet method can be smuggled
-// through it. Result ownership matches wallet_handle_request.
+// the signer account; wallet_switchEthereumChain needs the switch
+// opt-in plus a switch provider (4200 without one) and user approval;
+// RPC passthrough is limited to explicit safe reads, so no signing or
+// wallet method can be smuggled through it. Result ownership matches
+// wallet_handle_request.
 @(require_results)
 wallet_handle_request_from :: proc(
 	c: ^Client,
@@ -171,10 +181,7 @@ wallet_handle_request_impl :: proc(
 	case "eth_sendTransaction":
 		return wallet_send_transaction(c, caller, trusted_local, params_json, allocator)
 	case "wallet_switchEthereumChain":
-		if !trusted_local {
-			return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "wallet_switchEthereumChain is not supported in origin mode"})
-		}
-		return wallet_switch_chain(c, params_json, allocator)
+		return wallet_switch_chain(c, caller, params_json, allocator)
 	}
 	if strings.has_prefix(method, "eth_") {
 		return wallet_rpc_passthrough(c, caller, trusted_local, method, params_json, allocator)

@@ -91,18 +91,27 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
   and every signing/submission method require a grant for that origin
   (`origin_permissions_init`/`_destroy`/`_grant`/`_lookup`/`_revoke` own
   the in-memory store; persistence is the host's job),
-  `wallet_switchEthereumChain` is refused with 4200 until verified
-  switching lands, and passthrough is limited to explicit safe reads
-  (`is_safe_read_method` list), never signing or wallet methods. The
-  approval hook runs before signing and denial returns code 4001. With
-  no hook set (`client_set_approval_hook`), every signing request is
-  rejected with 4001: wallets must opt in. `error_code(err)` maps errors to EIP-1193 /
-  EIP-1474 codes including 4001, 4100, 4200, -32602 and -32603.
+  `wallet_switchEthereumChain` requires the switch opt-in, a candidate
+  provider and user approval, and passthrough is limited to explicit safe
+  reads (`is_safe_read_method` list), never signing or wallet methods.
+  The approval hook runs before signing and denial returns code 4001.
+  With no hook set (`client_set_approval_hook`), every signing or switch
+  request is rejected with 4001: wallets must opt in. `eth_sendTransaction`
+  fills the transaction once, shows the approval hook the complete filled
+  transaction (`Approval_Request.tx` and `filled_tx`), and verifies the
+  signer, origin permission and actual chain are unchanged before
+  broadcasting that same filled transaction without refilling.
+  `wallet_switchEthereumChain` builds a fresh candidate RPC client through
+  `client_set_switch_chain_provider(c, user, hook)`, verifies the
+  candidate's actual chain id, and only then swaps it in and updates the
+  cache; failures destroy the candidate and preserve the live client.
+  `error_code(err)` maps errors to EIP-1193 / EIP-1474 codes including
+  4001, 4100, 4200, 4902, -32602 and -32603.
 
 `eth_sign` is refused with 4200 unless `Client.allow_eth_sign` is set;
 `wallet_switchEthereumChain` is refused with 4200 unless
-`Client.switch_chain_enabled` is set (optionally constrained by
-`switch_chain_target`).
+`Client.switch_chain_enabled` is set and a switch provider is installed
+(optionally constrained by `switch_chain_target`).
 
 ### Low-level
 
