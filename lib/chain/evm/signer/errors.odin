@@ -98,6 +98,7 @@ map_tx_error :: proc(err: tx.Error) -> Error {
 	case .Sign_Failed: return .Tx_Sign_Failed
 	case .Recover_Failed: return .Tx_Recover_Failed
 	case .Alloc_Failed: return .Tx_Alloc_Failed
+	case .Buffer_Too_Small: return .Tx_Buffer_Too_Small
 	}
 	return .None
 }

@@ -88,6 +88,7 @@ Error :: enum {
 	Eip712_Cyclic_Type,
 	Eip712_Max_Depth_Exceeded,
 	Eip712_Alloc_Failed,
+	Tx_Buffer_Too_Small,
 }
 
 Local_Signer :: struct {

@@ -45,18 +45,29 @@ Types (`tx.odin`): `Tx_Type` (`Legacy=0x00`, `Eip_2930=0x01`,
 `Eip1559_Tx`, `Eip7702_Tx`, the `Tx` union, and `Signed_Tx`.
 `tx_type(t)` maps a `Tx` to its `Tx_Type`.
 
-Encoding and hashing (`encode.odin`):
+Encoding and hashing (`encode.odin`, `encode_writer.odin`):
 
 - `tx_encode_unsigned(t, allocator)` — exact signing preimage:
   `rlp([...])` for Legacy (6 fields pre-EIP-155; plus
   `[chain_id, 0, 0]` for EIP-155), `type_byte || rlp([...])` typed.
+  Validates and computes the exact checked length first, then makes one
+  exact-size allocation and writes directly into it.
+- `tx_encode_unsigned_buf(t, dst)` — same bytes written into caller
+  storage with zero allocations; returns the written prefix. A short
+  destination yields `.Buffer_Too_Small` without touching `dst`.
 - `tx_signing_hash(t, allocator)` — `keccak256(tx_encode_unsigned(t))`.
 - `signed_tx_encode(stx, allocator)` — raw EIP-2718 bytes for
   `eth_sendRawTransaction` (Legacy `v` is `27/28` pre-EIP-155 or
   `chain_id*2+35+parity` EIP-155; typed `y_parity` is `0` or `1`).
+  Makes one exact-size allocation after validation and the length pass.
+- `signed_tx_encode_buf(stx, dst)` — zero-allocation caller-buffer form;
+  returns the written prefix, leaves bytes past the prefix untouched,
+  and returns `.Buffer_Too_Small` without touching `dst` when short.
 - `signed_tx_hash(stx, allocator)` — `keccak256(signed_tx_encode(stx))`.
-- Every returned `[]u8` is caller-owned: release with
-  `delete(result, allocator)` using the same allocator.
+- Every returned `[]u8` from an allocating form is caller-owned: release
+  with `delete(result, allocator)` using the same allocator. The `_buf`
+  forms return a borrowed prefix of `dst`. Keep `dst` disjoint from all
+  input slices, including calldata, access lists and authorizations.
 
 Decoding (`decode.odin`):
 
@@ -97,7 +108,8 @@ package\'s `Error`.
   `tx_sign` result unless you first cloned the `Tx` into
   allocator-owned slices and handed ownership over.
 - Encoding results (`tx_encode_unsigned`, `signed_tx_encode`) are
-  caller-owned `[]u8`; delete them with the same allocator.
+  caller-owned `[]u8`; delete them with the same allocator. Their `_buf`
+  counterparts borrow the caller's destination and allocate nothing.
 - The `secp256k1.Context` is borrowed; create/destroy it with
   `secp256k1.context_create/destroy`.
 
@@ -118,7 +130,16 @@ round-trip, and adversarial decodes (unsupported type bytes, trailing
 bytes, truncation, `y_parity=27`, `v` in {2, 29, 34}, 19/21-byte `to`,
 `r=0`, empty EIP-7702 `to`/authorization list, high-S recovery), sign
 and encode rejections (zero key, `y_parity=2`, EIP-155 chain overflow),
-with zero leaks including error paths.
+with zero leaks including error paths. `encode_ref_test.odin`,
+`encode_fixtures_test.odin`, `encode_test.odin`, and
+`encode_contract_test.odin` check canonical byte fixtures and round-trips
+for every envelope, hand-derived literal known-answer wire vectors for
+signed and unsigned EIP-2930/EIP-1559/EIP-7702 transactions, one
+exact-size allocation for owned forms, zero allocations and
+dirty/short-buffer semantics for `_buf` forms, adjacent disjoint
+calldata/destination slices sharing one backing allocation with input
+preservation, large payloads with multi-byte RLP lengths,
+validation-before-write ordering, and allocation failure with no leaks.
 
 ## Credits
 

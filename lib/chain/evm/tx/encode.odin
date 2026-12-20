@@ -5,7 +5,11 @@ import rlp "onaz:encoding/rlp"
 
 // unsigned/signed EIP-2718 encoding and hashing. All returned []u8
 // slices are owned by the caller and must be released with
-// delete(result, allocator) using the same allocator.
+// delete(result, allocator) using the same allocator. The _buf forms
+// write into caller storage without allocating and return the written
+// prefix; a short buffer returns .Buffer_Too_Small and is untouched.
+// Allocating forms make exactly one exact-size allocation after the
+// checked length pass.
 
 @(private, require_results)
 map_encode_err :: proc(err: rlp.Error) -> Error {
@@ -44,415 +48,393 @@ prepend_type_byte :: proc(data: []u8, ty: Tx_Type, allocator := context.allocato
 	return out, .None
 }
 
+@(private)
+Encode_Layout :: struct {
+	total:       int,
+	payload_len: int,
+	type_byte:   u8,
+	legacy_v:    u64,
+}
+
 @(private, require_results)
-encode_to_field :: proc(e: ^rlp.Encoder, to: Maybe(types.Address)) -> Error {
+legacy_unsigned_payload_len :: proc(t: Legacy_Tx) -> (out: int, err_: Error) {
+	payload := 0
+	sum_u64(&payload, t.nonce) or_return
+	sum_u256(&payload, t.gas_price) or_return
+	sum_u64(&payload, t.gas_limit) or_return
+	sum_to_field(&payload, t.to) or_return
+	sum_u256(&payload, t.value) or_return
+	sum_bytes(&payload, t.input) or_return
+	if chain_id, ok := t.chain_id.?; ok {
+		sum_u64(&payload, chain_id) or_return
+		sum_u64(&payload, 0) or_return
+		sum_u64(&payload, 0) or_return
+	}
+	return payload, .None
+}
+
+@(private, require_results)
+legacy_signed_payload_len :: proc(t: Legacy_Tx, sig: types.Signature, v: u64) -> (out: int, err_: Error) {
+	payload := 0
+	sum_u64(&payload, t.nonce) or_return
+	sum_u256(&payload, t.gas_price) or_return
+	sum_u64(&payload, t.gas_limit) or_return
+	sum_to_field(&payload, t.to) or_return
+	sum_u256(&payload, t.value) or_return
+	sum_bytes(&payload, t.input) or_return
+	sum_u64(&payload, v) or_return
+	sum_u256(&payload, sig.r) or_return
+	sum_u256(&payload, sig.s) or_return
+	return payload, .None
+}
+
+@(private, require_results)
+payload_2930_len :: proc(t: Eip2930_Tx, signed: bool, sig: types.Signature) -> (out: int, err_: Error) {
+	payload := 0
+	sum_u64(&payload, t.chain_id) or_return
+	sum_u64(&payload, t.nonce) or_return
+	sum_u256(&payload, t.gas_price) or_return
+	sum_u64(&payload, t.gas_limit) or_return
+	sum_to_field(&payload, t.to) or_return
+	sum_u256(&payload, t.value) or_return
+	sum_bytes(&payload, t.input) or_return
+	sum_access_list(&payload, t.access_list) or_return
+	if signed {
+		if sig.y_parity > 1 {
+			return 0, .Invalid_V
+		}
+		sum_u8(&payload, sig.y_parity) or_return
+		sum_u256(&payload, sig.r) or_return
+		sum_u256(&payload, sig.s) or_return
+	}
+	return payload, .None
+}
+
+@(private, require_results)
+payload_1559_len :: proc(t: Eip1559_Tx, signed: bool, sig: types.Signature) -> (out: int, err_: Error) {
+	payload := 0
+	sum_u64(&payload, t.chain_id) or_return
+	sum_u64(&payload, t.nonce) or_return
+	sum_u256(&payload, t.max_priority_fee_per_gas) or_return
+	sum_u256(&payload, t.max_fee_per_gas) or_return
+	sum_u64(&payload, t.gas_limit) or_return
+	sum_to_field(&payload, t.to) or_return
+	sum_u256(&payload, t.value) or_return
+	sum_bytes(&payload, t.input) or_return
+	sum_access_list(&payload, t.access_list) or_return
+	if signed {
+		if sig.y_parity > 1 {
+			return 0, .Invalid_V
+		}
+		sum_u8(&payload, sig.y_parity) or_return
+		sum_u256(&payload, sig.r) or_return
+		sum_u256(&payload, sig.s) or_return
+	}
+	return payload, .None
+}
+
+@(private, require_results)
+payload_7702_len :: proc(t: Eip7702_Tx, signed: bool, sig: types.Signature) -> (out: int, err_: Error) {
+	payload := 0
+	sum_u64(&payload, t.chain_id) or_return
+	sum_u64(&payload, t.nonce) or_return
+	sum_u256(&payload, t.max_priority_fee_per_gas) or_return
+	sum_u256(&payload, t.max_fee_per_gas) or_return
+	sum_u64(&payload, t.gas_limit) or_return
+	a := t.to
+	sum_bytes(&payload, a[:]) or_return
+	sum_u256(&payload, t.value) or_return
+	sum_bytes(&payload, t.input) or_return
+	sum_access_list(&payload, t.access_list) or_return
+	sum_auth_list(&payload, t.authorization_list) or_return
+	if signed {
+		if sig.y_parity > 1 {
+			return 0, .Invalid_V
+		}
+		sum_u8(&payload, sig.y_parity) or_return
+		sum_u256(&payload, sig.r) or_return
+		sum_u256(&payload, sig.s) or_return
+	}
+	return payload, .None
+}
+
+@(private, require_results)
+typed_layout :: proc(payload_len: int, ty: Tx_Type) -> (out: Encode_Layout, err_: Error) {
+	body_len := checked_list_len(payload_len) or_return
+	total := add_len(1, body_len) or_return
+	return Encode_Layout{
+		total = total,
+		payload_len = payload_len,
+		type_byte = u8(ty),
+	}, .None
+}
+
+@(private, require_results)
+unsigned_tx_layout :: proc(t: Tx) -> (out: Encode_Layout, err_: Error) {
+	switch v in t {
+	case Legacy_Tx:
+		payload := legacy_unsigned_payload_len(v) or_return
+		total := checked_list_len(payload) or_return
+		return Encode_Layout{total = total, payload_len = payload}, .None
+	case Eip2930_Tx:
+		payload := payload_2930_len(v, false, {}) or_return
+		return typed_layout(payload, .Eip_2930)
+	case Eip1559_Tx:
+		payload := payload_1559_len(v, false, {}) or_return
+		return typed_layout(payload, .Eip_1559)
+	case Eip7702_Tx:
+		payload := payload_7702_len(v, false, {}) or_return
+		return typed_layout(payload, .Eip_7702)
+	}
+	return {}, .Invalid_Rlp
+}
+
+@(private, require_results)
+signed_tx_layout :: proc(stx: Signed_Tx) -> (out: Encode_Layout, err_: Error) {
+	switch v in stx.tx {
+	case Legacy_Tx:
+		if stx.signature.y_parity > 1 {
+			return {}, .Invalid_V
+		}
+		legacy_v: u64
+		if chain_id, ok := v.chain_id.?; ok {
+			vv, verr := types.signature_to_eip155_v(stx.signature.y_parity, chain_id)
+			if verr == .Overflow {
+				return {}, .Invalid_Chain_Id
+			}
+			if verr != .None {
+				return {}, .Invalid_V
+			}
+			legacy_v = vv
+		} else {
+			legacy_v = 27 + u64(stx.signature.y_parity)
+		}
+		payload := legacy_signed_payload_len(v, stx.signature, legacy_v) or_return
+		total := checked_list_len(payload) or_return
+		return Encode_Layout{
+			total = total,
+			payload_len = payload,
+			legacy_v = legacy_v,
+		}, .None
+	case Eip2930_Tx:
+		payload := payload_2930_len(v, true, stx.signature) or_return
+		return typed_layout(payload, .Eip_2930)
+	case Eip1559_Tx:
+		payload := payload_1559_len(v, true, stx.signature) or_return
+		return typed_layout(payload, .Eip_1559)
+	case Eip7702_Tx:
+		payload := payload_7702_len(v, true, stx.signature) or_return
+		return typed_layout(payload, .Eip_7702)
+	}
+	return {}, .Invalid_Rlp
+}
+
+@(private)
+write_to_field :: proc(w: ^RLP_Writer, to: Maybe(types.Address)) {
 	addr, ok := to.?
 	if !ok {
-		return map_encode_err(rlp.encode_bytes(e, nil))
+		rlp_write_bytes(w, nil)
+		return
 	}
 	a := addr
-	return map_encode_err(rlp.encode_bytes(e, a[:]))
+	rlp_write_bytes(w, a[:])
 }
 
-@(private, require_results)
-encode_access_list :: proc(e: ^rlp.Encoder, items: []Access_List_Item) -> Error {
-	mark := rlp.list_begin(e)
-	if mark < 0 {
-		return .Alloc_Failed
-	}
-	for item in items {
-		imark := rlp.list_begin(e)
-		if imark < 0 {
-			return .Alloc_Failed
-		}
-		a := item.address
-		if err := map_encode_err(rlp.encode_bytes(e, a[:])); err != .None {
-			return err
-		}
-		kmark := rlp.list_begin(e)
-		if kmark < 0 {
-			return .Alloc_Failed
-		}
-		for key in item.storage_keys {
-			k := key
-			if err := map_encode_err(rlp.encode_bytes(e, k[:])); err != .None {
-				return err
-			}
-		}
-		if err := map_encode_err(rlp.list_end(e, kmark)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.list_end(e, imark)); err != .None {
-			return err
-		}
-	}
-	return map_encode_err(rlp.list_end(e, mark))
-}
-
-@(private, require_results)
-encode_authorization_list :: proc(e: ^rlp.Encoder, items: []Signed_Authorization) -> Error {
-	mark := rlp.list_begin(e)
-	if mark < 0 {
-		return .Alloc_Failed
-	}
-	for sa in items {
-		imark := rlp.list_begin(e)
-		if imark < 0 {
-			return .Alloc_Failed
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sa.auth.chain_id.limbs)); err != .None {
-			return err
-		}
-		a := sa.auth.address
-		if err := map_encode_err(rlp.encode_bytes(e, a[:])); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u64(e, sa.auth.nonce)); err != .None {
-			return err
-		}
-		if sa.signature.y_parity > 1 {
-			return .Invalid_V
-		}
-		if err := map_encode_err(rlp.encode_u8(e, sa.signature.y_parity)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sa.signature.r.limbs)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sa.signature.s.limbs)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.list_end(e, imark)); err != .None {
-			return err
-		}
-	}
-	return map_encode_err(rlp.list_end(e, mark))
-}
-
-@(private, require_results)
-encode_legacy_unsigned :: proc(t: Legacy_Tx, allocator := context.allocator) -> ([]u8, Error) {
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return nil, err
-	}
-	defer rlp.encoder_destroy(&e)
-	mark := rlp.list_begin(&e)
-	if mark < 0 {
-		return nil, .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, t.nonce)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, t.gas_price.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, t.gas_limit)); err != .None {
-		return nil, err
-	}
-	if err := encode_to_field(&e, t.to); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, t.value.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_bytes(&e, t.input)); err != .None {
-		return nil, err
-	}
+@(private)
+write_legacy_unsigned_body :: proc(w: ^RLP_Writer, t: Legacy_Tx, payload_len: int) {
+	rlp_writer_header(w, true, payload_len)
+	rlp_write_u64(w, t.nonce)
+	rlp_write_u256(w, t.gas_price)
+	rlp_write_u64(w, t.gas_limit)
+	write_to_field(w, t.to)
+	rlp_write_u256(w, t.value)
+	rlp_write_bytes(w, t.input)
 	if chain_id, ok := t.chain_id.?; ok {
-		if err := map_encode_err(rlp.encode_u64(&e, chain_id)); err != .None {
-			return nil, err
-		}
-		if err := map_encode_err(rlp.encode_u64(&e, 0)); err != .None {
-			return nil, err
-		}
-		if err := map_encode_err(rlp.encode_u64(&e, 0)); err != .None {
-			return nil, err
-		}
+		rlp_write_u64(w, chain_id)
+		rlp_write_u64(w, 0)
+		rlp_write_u64(w, 0)
 	}
-	if err := map_encode_err(rlp.list_end(&e, mark)); err != .None {
-		return nil, err
-	}
-	return finish_encoder(&e, allocator)
 }
 
-@(private, require_results)
-encode_2930_fields :: proc(e: ^rlp.Encoder, t: Eip2930_Tx, signed: bool, sig: types.Signature) -> Error {
-	mark := rlp.list_begin(e)
-	if mark < 0 {
-		return .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.chain_id)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.nonce)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.gas_price.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.gas_limit)); err != .None {
-		return err
-	}
-	if err := encode_to_field(e, t.to); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.value.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_bytes(e, t.input)); err != .None {
-		return err
-	}
-	if err := encode_access_list(e, t.access_list); err != .None {
-		return err
-	}
+@(private)
+write_legacy_signed_body :: proc(
+	w: ^RLP_Writer,
+	t: Legacy_Tx,
+	sig: types.Signature,
+	payload_len: int,
+	v: u64,
+) {
+	rlp_writer_header(w, true, payload_len)
+	rlp_write_u64(w, t.nonce)
+	rlp_write_u256(w, t.gas_price)
+	rlp_write_u64(w, t.gas_limit)
+	write_to_field(w, t.to)
+	rlp_write_u256(w, t.value)
+	rlp_write_bytes(w, t.input)
+	rlp_write_u64(w, v)
+	rlp_write_u256(w, sig.r)
+	rlp_write_u256(w, sig.s)
+}
+
+@(private)
+write_2930_body :: proc(
+	w: ^RLP_Writer,
+	t: Eip2930_Tx,
+	payload_len: int,
+	signed: bool,
+	sig: types.Signature,
+) {
+	rlp_writer_header(w, true, payload_len)
+	rlp_write_u64(w, t.chain_id)
+	rlp_write_u64(w, t.nonce)
+	rlp_write_u256(w, t.gas_price)
+	rlp_write_u64(w, t.gas_limit)
+	write_to_field(w, t.to)
+	rlp_write_u256(w, t.value)
+	rlp_write_bytes(w, t.input)
+	write_access_list(w, t.access_list)
 	if signed {
-		if sig.y_parity > 1 {
-			return .Invalid_V
-		}
-		if err := map_encode_err(rlp.encode_u8(e, sig.y_parity)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.r.limbs)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.s.limbs)); err != .None {
-			return err
-		}
+		rlp_write_u8(w, sig.y_parity)
+		rlp_write_u256(w, sig.r)
+		rlp_write_u256(w, sig.s)
 	}
-	return map_encode_err(rlp.list_end(e, mark))
 }
 
-@(private, require_results)
-encode_2930 :: proc(t: Eip2930_Tx, signed: bool, sig: types.Signature, allocator := context.allocator) -> ([]u8, Error) {
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return nil, err
-	}
-	defer rlp.encoder_destroy(&e)
-	if err := encode_2930_fields(&e, t, signed, sig); err != .None {
-		return nil, err
-	}
-	raw, err := finish_encoder(&e, allocator)
-	if err != .None {
-		return nil, err
-	}
-	return prepend_type_byte(raw, .Eip_2930, allocator)
-}
-
-@(private, require_results)
-encode_1559_fields :: proc(e: ^rlp.Encoder, t: Eip1559_Tx, signed: bool, sig: types.Signature) -> Error {
-	mark := rlp.list_begin(e)
-	if mark < 0 {
-		return .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.chain_id)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.nonce)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.max_priority_fee_per_gas.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.max_fee_per_gas.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.gas_limit)); err != .None {
-		return err
-	}
-	if err := encode_to_field(e, t.to); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.value.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_bytes(e, t.input)); err != .None {
-		return err
-	}
-	if err := encode_access_list(e, t.access_list); err != .None {
-		return err
-	}
+@(private)
+write_1559_body :: proc(
+	w: ^RLP_Writer,
+	t: Eip1559_Tx,
+	payload_len: int,
+	signed: bool,
+	sig: types.Signature,
+) {
+	rlp_writer_header(w, true, payload_len)
+	rlp_write_u64(w, t.chain_id)
+	rlp_write_u64(w, t.nonce)
+	rlp_write_u256(w, t.max_priority_fee_per_gas)
+	rlp_write_u256(w, t.max_fee_per_gas)
+	rlp_write_u64(w, t.gas_limit)
+	write_to_field(w, t.to)
+	rlp_write_u256(w, t.value)
+	rlp_write_bytes(w, t.input)
+	write_access_list(w, t.access_list)
 	if signed {
-		if sig.y_parity > 1 {
-			return .Invalid_V
-		}
-		if err := map_encode_err(rlp.encode_u8(e, sig.y_parity)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.r.limbs)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.s.limbs)); err != .None {
-			return err
-		}
+		rlp_write_u8(w, sig.y_parity)
+		rlp_write_u256(w, sig.r)
+		rlp_write_u256(w, sig.s)
 	}
-	return map_encode_err(rlp.list_end(e, mark))
 }
 
-@(private, require_results)
-encode_1559 :: proc(t: Eip1559_Tx, signed: bool, sig: types.Signature, allocator := context.allocator) -> ([]u8, Error) {
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return nil, err
-	}
-	defer rlp.encoder_destroy(&e)
-	if err := encode_1559_fields(&e, t, signed, sig); err != .None {
-		return nil, err
-	}
-	raw, err := finish_encoder(&e, allocator)
-	if err != .None {
-		return nil, err
-	}
-	return prepend_type_byte(raw, .Eip_1559, allocator)
-}
-
-@(private, require_results)
-encode_7702_fields :: proc(e: ^rlp.Encoder, t: Eip7702_Tx, signed: bool, sig: types.Signature) -> Error {
-	mark := rlp.list_begin(e)
-	if mark < 0 {
-		return .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.chain_id)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.nonce)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.max_priority_fee_per_gas.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.max_fee_per_gas.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u64(e, t.gas_limit)); err != .None {
-		return err
-	}
+@(private)
+write_7702_body :: proc(
+	w: ^RLP_Writer,
+	t: Eip7702_Tx,
+	payload_len: int,
+	signed: bool,
+	sig: types.Signature,
+) {
+	rlp_writer_header(w, true, payload_len)
+	rlp_write_u64(w, t.chain_id)
+	rlp_write_u64(w, t.nonce)
+	rlp_write_u256(w, t.max_priority_fee_per_gas)
+	rlp_write_u256(w, t.max_fee_per_gas)
+	rlp_write_u64(w, t.gas_limit)
 	a := t.to
-	if err := map_encode_err(rlp.encode_bytes(e, a[:])); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(e, t.value.limbs)); err != .None {
-		return err
-	}
-	if err := map_encode_err(rlp.encode_bytes(e, t.input)); err != .None {
-		return err
-	}
-	if err := encode_access_list(e, t.access_list); err != .None {
-		return err
-	}
-	if err := encode_authorization_list(e, t.authorization_list); err != .None {
-		return err
-	}
+	rlp_write_bytes(w, a[:])
+	rlp_write_u256(w, t.value)
+	rlp_write_bytes(w, t.input)
+	write_access_list(w, t.access_list)
+	write_auth_list(w, t.authorization_list)
 	if signed {
-		if sig.y_parity > 1 {
-			return .Invalid_V
-		}
-		if err := map_encode_err(rlp.encode_u8(e, sig.y_parity)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.r.limbs)); err != .None {
-			return err
-		}
-		if err := map_encode_err(rlp.encode_u256_limbs(e, sig.s.limbs)); err != .None {
-			return err
-		}
+		rlp_write_u8(w, sig.y_parity)
+		rlp_write_u256(w, sig.r)
+		rlp_write_u256(w, sig.s)
 	}
-	return map_encode_err(rlp.list_end(e, mark))
 }
 
 @(private, require_results)
-encode_7702 :: proc(t: Eip7702_Tx, signed: bool, sig: types.Signature, allocator := context.allocator) -> ([]u8, Error) {
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return nil, err
+write_unsigned_tx :: proc(out: []u8, t: Tx, layout: Encode_Layout) -> Error {
+	w := rlp_writer_init(out)
+	if layout.type_byte != 0 {
+		rlp_writer_byte(&w, layout.type_byte)
 	}
-	defer rlp.encoder_destroy(&e)
-	if err := encode_7702_fields(&e, t, signed, sig); err != .None {
-		return nil, err
+	switch v in t {
+	case Legacy_Tx:
+		write_legacy_unsigned_body(&w, v, layout.payload_len)
+	case Eip2930_Tx:
+		write_2930_body(&w, v, layout.payload_len, false, {})
+	case Eip1559_Tx:
+		write_1559_body(&w, v, layout.payload_len, false, {})
+	case Eip7702_Tx:
+		write_7702_body(&w, v, layout.payload_len, false, {})
 	}
-	raw, err := finish_encoder(&e, allocator)
-	if err != .None {
-		return nil, err
+	if w.failed || w.pos != layout.total {
+		return .Invalid_Rlp
 	}
-	return prepend_type_byte(raw, .Eip_7702, allocator)
+	return .None
 }
 
 @(private, require_results)
-encode_legacy_signed :: proc(t: Legacy_Tx, sig: types.Signature, allocator := context.allocator) -> ([]u8, Error) {
-	if sig.y_parity > 1 {
-		return nil, .Invalid_V
+write_signed_tx :: proc(out: []u8, stx: Signed_Tx, layout: Encode_Layout) -> Error {
+	w := rlp_writer_init(out)
+	if layout.type_byte != 0 {
+		rlp_writer_byte(&w, layout.type_byte)
 	}
-	v: u64
-	if chain_id, ok := t.chain_id.?; ok {
-		vv, verr := types.signature_to_eip155_v(sig.y_parity, chain_id)
-		if verr == .Overflow {
-			return nil, .Invalid_Chain_Id
-		}
-		if verr != .None {
-			return nil, .Invalid_V
-		}
-		v = vv
-	} else {
-		v = 27 + u64(sig.y_parity)
+	switch v in stx.tx {
+	case Legacy_Tx:
+		write_legacy_signed_body(&w, v, stx.signature, layout.payload_len, layout.legacy_v)
+	case Eip2930_Tx:
+		write_2930_body(&w, v, layout.payload_len, true, stx.signature)
+	case Eip1559_Tx:
+		write_1559_body(&w, v, layout.payload_len, true, stx.signature)
+	case Eip7702_Tx:
+		write_7702_body(&w, v, layout.payload_len, true, stx.signature)
 	}
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return nil, err
+	if w.failed || w.pos != layout.total {
+		return .Invalid_Rlp
 	}
-	defer rlp.encoder_destroy(&e)
-	mark := rlp.list_begin(&e)
-	if mark < 0 {
-		return nil, .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, t.nonce)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, t.gas_price.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, t.gas_limit)); err != .None {
-		return nil, err
-	}
-	if err := encode_to_field(&e, t.to); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, t.value.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_bytes(&e, t.input)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, v)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, sig.r.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, sig.s.limbs)); err != .None {
-		return nil, err
-	}
-	if err := map_encode_err(rlp.list_end(&e, mark)); err != .None {
-		return nil, err
-	}
-	return finish_encoder(&e, allocator)
+	return .None
 }
 
 // tx_encode_unsigned returns the exact signing preimage: rlp([...]) for
 // Legacy, type_byte || rlp([...]) for 0x01/0x02/0x04. The result is
-// owned by the caller (delete with allocator).
+// owned by the caller (delete with allocator) and allocated once.
 @(require_results)
 tx_encode_unsigned :: proc(t: Tx, allocator := context.allocator) -> ([]u8, Error) {
-	switch v in t {
-	case Legacy_Tx:
-		return encode_legacy_unsigned(v, allocator)
-	case Eip2930_Tx:
-		return encode_2930(v, false, {}, allocator)
-	case Eip1559_Tx:
-		return encode_1559(v, false, {}, allocator)
-	case Eip7702_Tx:
-		return encode_7702(v, false, {}, allocator)
+	layout, lerr := unsigned_tx_layout(t)
+	if lerr != .None {
+		return nil, lerr
 	}
-	return nil, .Invalid_Rlp
+	out, oerr := make([]u8, layout.total, allocator)
+	if oerr != nil {
+		return nil, .Alloc_Failed
+	}
+	if werr := write_unsigned_tx(out, t, layout); werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	return out, .None
+}
+
+// tx_encode_unsigned_buf writes the exact signing preimage into dst
+// without allocating and returns the written prefix. A short destination
+// yields .Buffer_Too_Small without touching dst. dst must be disjoint
+// from all borrowed transaction inputs, including calldata, access lists
+// and authorizations.
+@(require_results)
+tx_encode_unsigned_buf :: proc(t: Tx, dst: []u8) -> ([]u8, Error) {
+	layout, lerr := unsigned_tx_layout(t)
+	if lerr != .None {
+		return nil, lerr
+	}
+	if len(dst) < layout.total {
+		return nil, .Buffer_Too_Small
+	}
+	out := dst[:layout.total]
+	if werr := write_unsigned_tx(out, t, layout); werr != .None {
+		return nil, werr
+	}
+	return out, .None
 }
 
 // tx_signing_hash is keccak256(tx_encode_unsigned(t)).
@@ -468,22 +450,46 @@ tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, E
 
 // signed_tx_encode returns the exact EIP-2718 raw transaction bytes
 // ready for eth_sendRawTransaction. The result is owned by the caller
-// (delete with allocator). y_parity > 1 is .Invalid_V; r/s ranges are
-// not validated here (high-S or out-of-range signatures encode as-is
-// and are rejected by signed_tx_recover_sender / signed_tx_decode).
+// (delete with allocator) and allocated once. y_parity > 1 is
+// .Invalid_V; r/s ranges are not validated here (high-S or out-of-range
+// signatures encode as-is and are rejected by signed_tx_recover_sender
+// / signed_tx_decode).
 @(require_results)
 signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error) {
-	switch v in stx.tx {
-	case Legacy_Tx:
-		return encode_legacy_signed(v, stx.signature, allocator)
-	case Eip2930_Tx:
-		return encode_2930(v, true, stx.signature, allocator)
-	case Eip1559_Tx:
-		return encode_1559(v, true, stx.signature, allocator)
-	case Eip7702_Tx:
-		return encode_7702(v, true, stx.signature, allocator)
+	layout, lerr := signed_tx_layout(stx)
+	if lerr != .None {
+		return nil, lerr
 	}
-	return nil, .Invalid_Rlp
+	out, oerr := make([]u8, layout.total, allocator)
+	if oerr != nil {
+		return nil, .Alloc_Failed
+	}
+	if werr := write_signed_tx(out, stx, layout); werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	return out, .None
+}
+
+// signed_tx_encode_buf writes the exact EIP-2718 raw transaction bytes
+// into dst without allocating and returns the written prefix. A short
+// destination yields .Buffer_Too_Small without touching dst. dst must be
+// disjoint from all borrowed transaction inputs, including calldata,
+// access lists and authorizations.
+@(require_results)
+signed_tx_encode_buf :: proc(stx: Signed_Tx, dst: []u8) -> ([]u8, Error) {
+	layout, lerr := signed_tx_layout(stx)
+	if lerr != .None {
+		return nil, lerr
+	}
+	if len(dst) < layout.total {
+		return nil, .Buffer_Too_Small
+	}
+	out := dst[:layout.total]
+	if werr := write_signed_tx(out, stx, layout); werr != .None {
+		return nil, werr
+	}
+	return out, .None
 }
 
 // signed_tx_hash is the canonical transaction hash:

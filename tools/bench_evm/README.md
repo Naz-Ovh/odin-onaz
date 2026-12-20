@@ -145,3 +145,17 @@ over six runs of `abi_encode_transfer`. All runs matched the checksum above.
 The native ranges overlap. Both targets reduced allocations per call from
 7 to 1, requested bytes from 368 to 68, and peak tracked bytes from 216
 to 68. The timing includes allocation and cleanup of the owned result.
+
+## Signed EIP-1559 comparison
+
+Using the same alternating six-run protocol for `signed_tx_encode_eip1559`:
+
+| Metric (ns/op) | Original encoder | Exact-size encoder |
+| --- | ---: | ---: |
+| Native wall | 629 (620–806) | 465 (452–475) |
+| Native process CPU | 627 (619–803) | 463 (452–474) |
+| WASM in Node, wall | 1362 (1344–1418) | 1177 (1123–1267) |
+
+Both targets matched checksum `e66d3e9ebec3ce72`. Per operation, allocations
+fell from 6 to 1, requested bytes from 665 to 181, and peak tracked bytes
+from 565 to 181. This measures serialization of an already signed transaction.

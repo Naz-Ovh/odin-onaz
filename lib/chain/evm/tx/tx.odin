@@ -31,6 +31,7 @@ Error :: enum {
 	Sign_Failed,
 	Recover_Failed,
 	Alloc_Failed,
+	Buffer_Too_Small,
 }
 
 Access_List_Item :: struct {
