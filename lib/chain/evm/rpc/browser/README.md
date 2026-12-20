@@ -149,6 +149,39 @@ constructor override. The bridge owns the `onaz_rpc_browser_alloc`,
 `onaz_rpc_browser_ws_frame` and `onaz_rpc_browser_ws_closed` exports; script
 runtime must supply the matching JS import module or instantiate fails.
 
+### Manifest V3 service workers
+
+Bundle the WASM binary, `odin.js` and `host.js` with the extension. The
+tested Odin runtime assigns `window.odin` at load time. In a classic
+service worker, set up that name before loading the scripts:
+
+```js
+globalThis.window = globalThis;
+importScripts("odin.js", "host.js");
+```
+
+Use the host integration above inside the worker, with the packaged
+WASM bytes. The example page's `loader.js` requires a DOM. Pass
+`provider: null` to disable provider lookup, or supply a trusted
+provider explicitly. A page's injected provider is outside the worker.
+
+Allow WASM in the [extension policy](https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
+For cross-origin requests without CORS support, grant access only to
+the intended endpoint hosts. This manifest fragment covers the local fixture:
+
+```json
+{
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "host_permissions": ["http://127.0.0.1/*"]
+}
+```
+
+Treat a worker restart as a new session. In-memory requests, grants and
+subscriptions do not survive termination. Reconcile outstanding transactions
+before considering resubmission.
+
 ## Limitations
 
 - Only single JSON-RPC requests are adapted, matching `async.odin`; batches
