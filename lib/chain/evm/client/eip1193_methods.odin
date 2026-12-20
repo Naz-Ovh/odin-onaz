@@ -21,23 +21,59 @@ wallet_eth_chain_id :: proc(c: ^Client, allocator: runtime.Allocator) -> (string
 }
 
 @(private, require_results)
-wallet_eth_accounts :: proc(c: ^Client, require_signer: bool, allocator: runtime.Allocator) -> (string, Error) {
-	addr, has_signer := client_signer_address(c)
-	if require_signer && !has_signer {
-		return "", unauthorized()
-	}
+format_accounts_json :: proc(addr: types.Address, expose: bool, allocator: runtime.Allocator) -> (string, Error) {
 	b := strings.builder_make(allocator)
 	defer strings.builder_destroy(&b)
 	strings.write_byte(&b, '[')
-	if has_signer {
+	if expose {
 		write_address_json(&b, addr)
 	}
 	strings.write_byte(&b, ']')
 	return finish_json_builder(&b, allocator)
 }
 
+// wallet_eth_accounts answers eth_accounts (require_request=false) and
+// eth_requestAccounts. Legacy trusted-local mode keeps its historical
+// behavior. In origin mode eth_accounts exposes the signer only when
+// the caller's origin holds a grant for it; eth_requestAccounts prompts
+// once through the approval hook and records the grant on approval.
 @(private, require_results)
-wallet_personal_sign :: proc(c: ^Client, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+wallet_eth_accounts :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, require_request: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+	addr, has_signer := client_signer_address(c)
+	if trusted_local {
+		if require_request && !has_signer {
+			return "", unauthorized()
+		}
+		return format_accounts_json(addr, has_signer, allocator)
+	}
+	granted, has_grant := origin_permissions_lookup(caller.permissions, caller.origin)
+	if has_signer && has_grant && granted == addr {
+		return format_accounts_json(addr, true, allocator)
+	}
+	if !require_request {
+		return format_accounts_json(addr, false, allocator)
+	}
+	if !has_signer {
+		return "", unauthorized()
+	}
+	req := Approval_Request{
+		method      = "eth_requestAccounts",
+		params_json = params_json,
+		account     = addr,
+		chain_id    = c.chain_id,
+		origin      = caller.origin,
+	}
+	if aerr := check_approval(c, req); aerr != nil {
+		return "", aerr
+	}
+	if gerr := origin_permissions_grant(caller.permissions, caller.origin, addr); gerr != nil {
+		return "", gerr
+	}
+	return format_accounts_json(addr, true, allocator)
+}
+
+@(private, require_results)
+wallet_personal_sign :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
 	root, arr, perr := parse_params(params_json, allocator)
 	if perr != nil {
 		return "", perr
@@ -60,6 +96,9 @@ wallet_personal_sign :: proc(c: ^Client, params_json: string, allocator: runtime
 	if addr != signer_addr {
 		return "", unauthorized()
 	}
+	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
+		return "", oerr
+	}
 	data, derr := rpc.parse_data_bytes(data_hex, allocator)
 	if derr != nil {
 		return "", invalid_params()
@@ -71,6 +110,7 @@ wallet_personal_sign :: proc(c: ^Client, params_json: string, allocator: runtime
 		account     = signer_addr,
 		chain_id    = c.chain_id,
 		message     = data,
+		origin      = caller.origin,
 	}
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
@@ -83,7 +123,7 @@ wallet_personal_sign :: proc(c: ^Client, params_json: string, allocator: runtime
 }
 
 @(private, require_results)
-wallet_eth_sign :: proc(c: ^Client, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+wallet_eth_sign :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
 	root, arr, perr := parse_params(params_json, allocator)
 	if perr != nil {
 		return "", perr
@@ -106,6 +146,9 @@ wallet_eth_sign :: proc(c: ^Client, params_json: string, allocator: runtime.Allo
 	if addr != signer_addr {
 		return "", unauthorized()
 	}
+	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
+		return "", oerr
+	}
 	data, derr := rpc.parse_data_bytes(data_hex, allocator)
 	if derr != nil {
 		return "", invalid_params()
@@ -120,6 +163,7 @@ wallet_eth_sign :: proc(c: ^Client, params_json: string, allocator: runtime.Allo
 		account     = signer_addr,
 		chain_id    = c.chain_id,
 		message     = data,
+		origin      = caller.origin,
 	}
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
@@ -134,7 +178,7 @@ wallet_eth_sign :: proc(c: ^Client, params_json: string, allocator: runtime.Allo
 }
 
 @(private, require_results)
-wallet_sign_typed_data_v4 :: proc(c: ^Client, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+wallet_sign_typed_data_v4 :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
 	root, arr, perr := parse_params(params_json, allocator)
 	if perr != nil {
 		return "", perr
@@ -157,6 +201,9 @@ wallet_sign_typed_data_v4 :: proc(c: ^Client, params_json: string, allocator: ru
 	if addr != signer_addr {
 		return "", unauthorized()
 	}
+	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
+		return "", oerr
+	}
 	td, terr := eip712.parse_typed_data_json(transmute([]u8)typed_json, allocator)
 	if terr != .None {
 		if terr == .Alloc_Failed {
@@ -171,6 +218,7 @@ wallet_sign_typed_data_v4 :: proc(c: ^Client, params_json: string, allocator: ru
 		account         = signer_addr,
 		chain_id        = c.chain_id,
 		typed_data_json = transmute([]u8)typed_json,
+		origin          = caller.origin,
 	}
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
@@ -183,7 +231,7 @@ wallet_sign_typed_data_v4 :: proc(c: ^Client, params_json: string, allocator: ru
 }
 
 @(private, require_results)
-wallet_send_transaction :: proc(c: ^Client, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
+wallet_send_transaction :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, params_json: string, allocator: runtime.Allocator) -> (string, Error) {
 	root, arr, perr := parse_params(params_json, allocator)
 	if perr != nil {
 		return "", perr
@@ -201,6 +249,9 @@ wallet_send_transaction :: proc(c: ^Client, params_json: string, allocator: runt
 		return "", unauthorized()
 	}
 	signer_addr := signer.signer_address(s)
+	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
+		return "", oerr
+	}
 	req, rerr := parse_tx_request(obj, signer_addr, allocator)
 	if rerr != nil {
 		return "", rerr
@@ -213,6 +264,7 @@ wallet_send_transaction :: proc(c: ^Client, params_json: string, allocator: runt
 		account     = signer_addr,
 		chain_id    = c.chain_id,
 		tx          = tx_copy,
+		origin      = caller.origin,
 	}
 	if aerr := check_approval(c, approval); aerr != nil {
 		return "", aerr
@@ -266,10 +318,18 @@ wallet_switch_chain :: proc(c: ^Client, params_json: string, allocator: runtime.
 @(private, require_results)
 wallet_rpc_passthrough :: proc(
 	c: ^Client,
+	caller: Wallet_Caller,
+	trusted_local: bool,
 	method: string,
 	params_json: string,
 	allocator: runtime.Allocator,
 ) -> (string, Error) {
+	// Origin mode never forwards arbitrary methods: only explicit safe
+	// reads may reach the transport, so signing, submission and wallet
+	// state methods cannot bypass the handlers above.
+	if !trusted_local && !is_safe_read_method(method) {
+		return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "Unsupported method"})
+	}
 	root, _, perr := parse_params(params_json, allocator)
 	if perr != nil {
 		return "", perr

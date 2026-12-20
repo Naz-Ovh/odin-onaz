@@ -82,9 +82,21 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
   `eth_requestAccounts`, `personal_sign`, opt-in `eth_sign`,
   `eth_signTypedData_v4`, `eth_sendTransaction` and opt-in
   `wallet_switchEthereumChain`; every other `eth_*` method is passed
-  through to the RPC transport. The approval hook runs before signing and
-  denial returns code 4001. With no hook set (`client_set_approval_hook`),
-  every signing request is rejected with 4001: wallets must opt in. `error_code(err)` maps errors to EIP-1193 /
+  through to the RPC transport. This legacy entry point is
+  trusted-local mode for in-process callers. Extensions and other
+  multi-caller hosts must instead use
+  `wallet_handle_request_from(c, caller, method, params_json, allocator)`
+  with a host-validated canonical `Wallet_Caller{origin, permissions}`:
+  empty origins and nil stores are rejected with 4100, `eth_accounts`
+  and every signing/submission method require a grant for that origin
+  (`origin_permissions_init`/`_destroy`/`_grant`/`_lookup`/`_revoke` own
+  the in-memory store; persistence is the host's job),
+  `wallet_switchEthereumChain` is refused with 4200 until verified
+  switching lands, and passthrough is limited to explicit safe reads
+  (`is_safe_read_method` list), never signing or wallet methods. The
+  approval hook runs before signing and denial returns code 4001. With
+  no hook set (`client_set_approval_hook`), every signing request is
+  rejected with 4001: wallets must opt in. `error_code(err)` maps errors to EIP-1193 /
   EIP-1474 codes including 4001, 4100, 4200, -32602 and -32603.
 
 `eth_sign` is refused with 4200 unless `Client.allow_eth_sign` is set;
@@ -99,7 +111,10 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
   `gas_price`, `access_list`, `chain_id`, `authorization_list`, `kind`.
   `tx_request_destroy` releases builder/parsed slices.
 - `Error`, `Client_Error`, `Eip1193_Error`, `Revert`, `error_destroy`,
-  `revert_destroy`, `Approval_Request`.
+  `revert_destroy`, `Approval_Request`, `Wallet_Caller`,
+  `Origin_Permissions`, `Origin_Grant`, `origin_permissions_init`,
+  `origin_permissions_destroy`, `origin_permissions_grant`,
+  `origin_permissions_lookup`, `origin_permissions_revoke`.
 - `call_contract_calldata(c, to, calldata, return_types, block, allocator)`
   is the raw `eth_call` plus ABI decode path.
 - `call_contract_selector`, `call_contract_function` are the two forms
@@ -149,6 +164,7 @@ by `client_destroy` and are never logged or included in errors.
 | `eip1193.odin` | Router entry, error codes and approval check |
 | `eip1193_json.odin` | JSON param parsing, formatting and tx request parsing |
 | `eip1193_methods.odin` | Wallet method handlers and eth_* pass-through |
+| `eip1193_permissions.odin` | Origin-bound account grants and safe-read passthrough list |
 | `erc20.odin` | ERC-20 reads, calldata/request builders, log filters/decoders |
 | `erc721.odin` | ERC-721 reads, calldata builders/decoders, transfer helpers |
 | `erc1155.odin` | ERC-1155 reads, calldata builders/decoders, transfer helpers |
@@ -156,6 +172,7 @@ by `client_destroy` and are never logged or included in errors.
 | `client_test.odin` | fill/send/receipt/revert offline tests |
 | `tokens_test.odin` | ERC-20 known bytes, high-level read, Multicall3 tests |
 | `eip1193_test.odin` | personal_sign, typed-data Mail, pass-through, opt-in |
+| `eip1193_permissions_test.odin` | Origin grants, isolation, revocation, rotation, invalid callers |
 | `example/main.odin` | Runnable high-level and low-level example |
 
 ## Tests
@@ -173,7 +190,10 @@ mock for raw-tx capture and poll count). They cover EIP-1559 and legacy
 receipt after N polls and timeout, `Error(string)` and custom revert
 decoding, ERC-20 calldata known bytes (`0xa9059cbb`), Multicall3 `aggregate3` encode/decode, and EIP-1193 `personal_sign`
 approve/deny (4001), `eth_signTypedData_v4` Mail, unknown method (4200),
-`eth_sign` opt-in refusal and `eth_blockNumber` pass-through, with zero
+`eth_sign` opt-in refusal and `eth_blockNumber` pass-through, plus
+origin-mode grant/deny, per-origin isolation, revocation, signer
+rotation, invalid callers (4100), safe-read-only passthrough and
+origin-mode switch refusal, with zero
 leaks including error paths.
 
 ## Credits

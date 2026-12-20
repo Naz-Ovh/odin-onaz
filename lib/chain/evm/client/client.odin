@@ -121,7 +121,8 @@ client_destroy :: proc(c: ^Client) {
 }
 
 // client_set_approval_hook installs the EIP-1193 user-approval callback.
-// A nil hook means requests are approved automatically (local wallet).
+// With no hook installed, every signing request is rejected with 4001;
+// wallets must opt in by setting a hook.
 client_set_approval_hook :: proc(c: ^Client, user: rawptr, hook: proc(user: rawptr, req: Approval_Request) -> bool) {
 	if c == nil {
 		return

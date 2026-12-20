@@ -1,5 +1,6 @@
 package client
 
+import "base:runtime"
 import "core:strings"
 import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
@@ -9,10 +10,13 @@ import types "onaz:chain/evm/types"
 
 
 // EIP-1193 wallet request router. A wallet built on onaz answers dApp
-// requests with wallet_handle_request. It implements chain id, accounts,
-// personal_sign, opt-in eth_sign, eth_signTypedData_v4, eth_sendTransaction
-// and an opt-in wallet_switchEthereumChain; every other eth_* method is
-// passed through to the RPC transport.
+// requests with wallet_handle_request (legacy trusted-local mode) or
+// wallet_handle_request_from (origin-bound mode). It implements chain
+// id, accounts, personal_sign, opt-in eth_sign, eth_signTypedData_v4,
+// eth_sendTransaction and an opt-in wallet_switchEthereumChain. In
+// origin mode, account access and signing require a permission granted
+// to the caller's origin, switching is refused until verified switch
+// support lands, and RPC passthrough is limited to safe reads.
 
 EIP1193_USER_REJECTED :: i64(4001)
 EIP1193_UNAUTHORIZED :: i64(4100)
@@ -28,7 +32,8 @@ Eip1193_Error :: struct {
 }
 
 // Approval_Request is passed to the client's approval hook before any
-// signing. All slices are borrowed for the duration of the hook call.
+// signing. All slices and origin are borrowed for the duration of the
+// hook call; origin is empty in legacy trusted-local mode.
 Approval_Request :: struct {
 	method:          string,
 	params_json:     string,
@@ -37,6 +42,7 @@ Approval_Request :: struct {
 	message:         []u8,
 	typed_data_json: []u8,
 	tx:              Maybe(Tx_Request),
+	origin:          string,
 }
 
 @(private, require_results)
@@ -90,12 +96,14 @@ check_approval :: proc(c: ^Client, req: Approval_Request) -> Error {
 	return Error(Eip1193_Error{code = EIP1193_USER_REJECTED, message = "User rejected the request"})
 }
 
-// wallet_handle_request answers one EIP-1193 JSON-RPC request. It returns
-// the raw JSON result text, owned by the caller (delete with allocator).
-// The approval hook is called before any signing; denial returns error
-// code 4001. Unknown non-eth methods return 4200; other eth_* methods are
-// passed through to the RPC transport. eth_sign is refused with 4200
-// unless Client.allow_eth_sign is explicitly enabled.
+// wallet_handle_request answers one EIP-1193 JSON-RPC request in legacy
+// trusted-local mode: the in-process caller is fully trusted, accounts
+// are exposed without an origin grant, and unknown eth_* methods are
+// passed through to the RPC transport. It returns the raw JSON result
+// text, owned by the caller (delete with allocator). The approval hook
+// is called before any signing; denial returns error code 4001. Unknown
+// non-eth methods return 4200. eth_sign is refused with 4200 unless
+// Client.allow_eth_sign is explicitly enabled.
 @(require_results)
 wallet_handle_request :: proc(
 	c: ^Client,
@@ -103,32 +111,73 @@ wallet_handle_request :: proc(
 	params_json: string,
 	allocator := context.allocator,
 ) -> (string, Error) {
+	return wallet_handle_request_impl(c, Wallet_Caller{}, true, method, params_json, allocator)
+}
+
+// wallet_handle_request_from answers one request for an identified
+// caller whose canonical origin already passed host validation. The
+// caller must carry a valid origin and a non-nil permission store;
+// empty origins and nil stores are rejected with 4100 before any method
+// runs. In origin mode: eth_accounts/requestAccounts and every signing
+// or submission method require the caller's origin to hold a grant for
+// the signer account; wallet_switchEthereumChain is refused with 4200
+// until verified switch support lands; RPC passthrough is limited to
+// explicit safe reads, so no signing or wallet method can be smuggled
+// through it. Result ownership matches wallet_handle_request.
+@(require_results)
+wallet_handle_request_from :: proc(
+	c: ^Client,
+	caller: Wallet_Caller,
+	method: string,
+	params_json: string,
+	allocator := context.allocator,
+) -> (string, Error) {
+	return wallet_handle_request_impl(c, caller, false, method, params_json, allocator)
+}
+
+@(private, require_results)
+wallet_handle_request_impl :: proc(
+	c: ^Client,
+	caller: Wallet_Caller,
+	trusted_local: bool,
+	method: string,
+	params_json: string,
+	allocator: runtime.Allocator,
+) -> (string, Error) {
 	if c == nil {
 		return "", Error(Client_Error.Null_Client)
+	}
+	if !trusted_local {
+		if err := check_caller(caller); err != nil {
+			return "", err
+		}
 	}
 	switch method {
 	case "eth_chainId":
 		return wallet_eth_chain_id(c, allocator)
 	case "eth_accounts":
-		return wallet_eth_accounts(c, false, allocator)
+		return wallet_eth_accounts(c, caller, trusted_local, false, params_json, allocator)
 	case "eth_requestAccounts":
-		return wallet_eth_accounts(c, true, allocator)
+		return wallet_eth_accounts(c, caller, trusted_local, true, params_json, allocator)
 	case "personal_sign":
-		return wallet_personal_sign(c, params_json, allocator)
+		return wallet_personal_sign(c, caller, trusted_local, params_json, allocator)
 	case "eth_sign":
 		if !c.allow_eth_sign {
 			return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "eth_sign is disabled"})
 		}
-		return wallet_eth_sign(c, params_json, allocator)
+		return wallet_eth_sign(c, caller, trusted_local, params_json, allocator)
 	case "eth_signTypedData_v4":
-		return wallet_sign_typed_data_v4(c, params_json, allocator)
+		return wallet_sign_typed_data_v4(c, caller, trusted_local, params_json, allocator)
 	case "eth_sendTransaction":
-		return wallet_send_transaction(c, params_json, allocator)
+		return wallet_send_transaction(c, caller, trusted_local, params_json, allocator)
 	case "wallet_switchEthereumChain":
+		if !trusted_local {
+			return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "wallet_switchEthereumChain is not supported in origin mode"})
+		}
 		return wallet_switch_chain(c, params_json, allocator)
 	}
 	if strings.has_prefix(method, "eth_") {
-		return wallet_rpc_passthrough(c, method, params_json, allocator)
+		return wallet_rpc_passthrough(c, caller, trusted_local, method, params_json, allocator)
 	}
 	return "", Error(Eip1193_Error{code = EIP1193_UNSUPPORTED_METHOD, message = "Unsupported method"})
 }
