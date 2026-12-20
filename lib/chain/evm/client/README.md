@@ -164,6 +164,25 @@ are caller-owned; destroy them with the matching package destroy proc or
 errors that may hold an `Rpc_Error` or `Revert`. Signer secrets are wiped
 by `client_destroy` and are never logged or included in errors.
 
+Host integration (`Receipt_Tracker`): the host owns receipts and transport,
+maps each `Request_Receipt` or `Request_Head` action to its own transport
+request by `request_id`, and cancels or abandons superseded transport work
+when that id becomes stale (reorg or missing-receipt invalidation, a pushed
+head superseding a head poll, cancel, or timeout); late completions must be
+ignored. Transport/RPC errors have no dedicated event: report a missing
+receipt to follow the retry policy, call `receipt_tracker_cancel` to stop,
+or let the deadline expire. Arm one timer for `wait_until_ms` from each
+request or wait action and call `receipt_tracker_on_tick` at that monotonic
+timestamp; request actions wait until the global deadline, and Push mode
+has no periodic receipt retry timer while missing (one request per fresh
+pushed head). Timestamps must be monotonic (`now_ms` is clamped forward);
+events at or after `deadline_ms` time out. Limitations: one transaction per
+tracker, single-threaded with no action queue, allocation or persistence;
+confirmations are height-based and recheck detects reorgs only from observed
+receipt and head events, not finality or full chain state; the host must
+validate chain identity, receipt snapshots and transport cancellation
+semantics.
+
 ## Files
 
 | File | Purpose |
