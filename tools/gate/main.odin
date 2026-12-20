@@ -45,6 +45,9 @@ WASM_PKGS :: [?]string{
 	"chain/evm/tx",
 	"chain/evm/signer",
 	"chain/evm/rpc",
+	// JS host adapters and the js_wasm32 sample (path relative to lib/).
+	"chain/evm/rpc/browser",
+	"../examples/evm_browser",
 	"chain/evm/client",
 	"chain/evm/siwe",
 	"chain/evm/ens",

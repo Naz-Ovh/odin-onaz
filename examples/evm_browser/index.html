@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>onaz EVM browser RPC sample</title>
+	<style>
+		body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem; max-width: 60rem; }
+		pre { background: #111; color: #e8e8e8; padding: 1rem; border-radius: 6px; overflow: auto; }
+	</style>
+</head>
+<body>
+	<h1>EVM browser RPC sample (local fixture)</h1>
+	<p>Fetch, WebSocket and optional injected provider adapters on <code>js_wasm32</code>.
+	No live chain, wallet or installed browser provider is contacted. Append
+	<code>?provider=fixture</code> to exercise the local fixture provider adapter.</p>
+	<pre id="output"></pre>
+	<script src="/odin.js"></script>
+	<script src="/host.js"></script>
+	<script src="/loader.js"></script>
+</body>
+</html>
