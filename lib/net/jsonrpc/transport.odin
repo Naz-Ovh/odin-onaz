@@ -3,63 +3,13 @@ package jsonrpc
 import "base:runtime"
 import "core:strconv"
 import "core:strings"
-import "onaz:net/http"
 
-// Http_State is the heap-owned keep-alive pool behind an Http_Transport
-// created by http_transport_init.
-Http_State :: struct {
-	pool:      http.Pool,
-	allocator: runtime.Allocator,
-}
-
-// Http_Transport sends POST application/json requests to url through
-// onaz:net/http. Use http_transport_init to create one with a reusable
-// connection pool and owned url; a literal Http_Transport{url = "..."}
-// also works with a one-shot pool per request. headers are optional extra
-// HTTP headers borrowed from the caller.
-Http_Transport :: struct {
-	url:       string,
-	headers:   []http.Header,
-	state:     ^Http_State,
-	owned_url: bool,
-}
-
-// http_transport_init creates an HTTP transport with an owned url copy and
-// an initialized connection pool. Release it with http_transport_destroy or
-// by passing it to client_init and calling client_destroy.
-http_transport_init :: proc(url: string, allocator := context.allocator) -> Http_Transport {
-	state := new(Http_State, allocator)
-	state.allocator = allocator
-	http.init_pool(&state.pool, {}, allocator)
-	cloned, cerr := strings.clone(url, allocator)
-	if cerr != nil {
-		cloned = ""
-	}
-	return Http_Transport{
-		url       = cloned,
-		state     = state,
-		owned_url = len(cloned) > 0,
-	}
-}
-
-// http_transport_destroy closes the connection pool and releases the owned
-// url. It is safe on an Http_Transport with no state.
-http_transport_destroy :: proc(t: ^Http_Transport, allocator := context.allocator) {
-	if t == nil {
-		return
-	}
-	if t.state != nil {
-		state_alloc := t.state.allocator
-		http.pool_close(&t.state.pool)
-		free(t.state, state_alloc)
-		t.state = nil
-	}
-	if t.owned_url && len(t.url) > 0 {
-		delete(t.url, allocator)
-	}
-	t.url = ""
-	t.owned_url = false
-}
+// Portable transports: Mock_Transport and Custom_Transport work on every
+// target, including js_wasm32. The socket transports (Http_Transport in
+// transport_http.odin, Ws_Transport sockets in ws_socket.odin) are
+// native-only; their JS stubs in transport_http_js.odin /
+// ws_socket_js.odin keep this union and dispatcher compiling on JS while
+// reporting Unsupported_Transport on send.
 
 // Mock_Entry maps method plus canonical params JSON to a recorded JSON-RPC
 // response object. params "" matches any params; response must be a full
@@ -78,54 +28,51 @@ Mock_Transport :: struct {
 	reverse_batch: bool,
 }
 
+// Custom_Transport delegates sending to a caller-supplied callback.
+Custom_Transport :: struct {
+	user: rawptr,
+	send: proc(user: rawptr, request: []u8, allocator: runtime.Allocator) -> ([]u8, Error),
+}
+
+// Transport owns HTTP and WebSocket resources; mock entries and callbacks are borrowed.
+Transport :: union {
+	Http_Transport,
+	Mock_Transport,
+	Custom_Transport,
+	Ws_Transport,
+}
+
+// transport_destroy releases resources held by a transport.
+transport_destroy :: proc(t: ^Transport, allocator := context.allocator) {
+	if t == nil {
+		return
+	}
+	switch &v in t^ {
+	case Http_Transport:
+		http_transport_destroy(&v, allocator)
+	case Ws_Transport:
+		ws_transport_destroy(&v)
+	case Mock_Transport, Custom_Transport:
+	}
+}
+
+// transport_send sends one encoded request and returns owned response bytes.
 @(require_results)
-http_transport_send :: proc(t: Http_Transport, request_bytes: []u8, allocator: runtime.Allocator) -> ([]u8, Error) {
-	if len(t.url) == 0 {
-		return nil, Transport_Error.Not_Configured
-	}
-	local_pool: http.Pool
-	pool: ^http.Pool
-	if t.state != nil {
-		pool = &t.state.pool
-	} else {
-		http.init_pool(&local_pool, {}, allocator)
-		pool = &local_pool
-		defer http.pool_close(&local_pool)
-	}
-	headers := make([]http.Header, len(t.headers) + 2, allocator)
-	if headers == nil {
-		return nil, Transport_Error.Http_Failed
-	}
-	defer delete(headers, allocator)
-	headers[0] = http.Header{name = "Content-Type", value = "application/json"}
-	headers[1] = http.Header{name = "Accept", value = "application/json"}
-	for h, i in t.headers {
-		headers[2 + i] = h
-	}
-	req := http.Request{
-		method  = .POST,
-		url     = t.url,
-		headers = headers,
-		body    = request_bytes,
-	}
-	opts := http.Pool_Request_Options{
-		max_body_bytes = DEFAULT_MAX_RESPONSE_BYTES,
-	}
-	resp, body, herr := http.pool_request(pool, req, opts, allocator)
-	if herr != nil {
-		if herr == http.Http_Error.Body_Too_Large {
-			return nil, Transport_Error.Response_Too_Large
+transport_send :: proc(t: Transport, request_bytes: []u8, allocator: runtime.Allocator) -> ([]u8, Error) {
+	switch v in t {
+	case Http_Transport:
+		return http_transport_send(v, request_bytes, allocator)
+	case Mock_Transport:
+		return mock_transport_send(v, request_bytes, allocator)
+	case Ws_Transport:
+		return ws_transport_send(v, request_bytes, allocator)
+	case Custom_Transport:
+		if v.send == nil {
+			return nil, Transport_Error.Not_Configured
 		}
-		return nil, Transport_Error.Http_Failed
+		return v.send(v.user, request_bytes, allocator)
 	}
-	defer http.free_response(resp, allocator)
-	if resp.status < 200 || resp.status > 299 {
-		if len(body) > 0 {
-			delete(body, allocator)
-		}
-		return nil, Transport_Error.Http_Status
-	}
-	return body, nil
+	return nil, Transport_Error.Unsupported_Transport
 }
 
 @(private)
@@ -313,50 +260,4 @@ mock_transport_send :: proc(t: Mock_Transport, request_bytes: []u8, allocator: r
 		return nil, Decode_Error.Allocation_Failed
 	}
 	return out, nil
-}
-// Custom_Transport delegates sending to a caller-supplied callback.
-Custom_Transport :: struct {
-	user: rawptr,
-	send: proc(user: rawptr, request: []u8, allocator: runtime.Allocator) -> ([]u8, Error),
-}
-
-// Transport owns HTTP and WebSocket resources; mock entries and callbacks are borrowed.
-Transport :: union {
-	Http_Transport,
-	Mock_Transport,
-	Custom_Transport,
-	Ws_Transport,
-}
-
-// transport_destroy releases resources held by a transport.
-transport_destroy :: proc(t: ^Transport, allocator := context.allocator) {
-	if t == nil {
-		return
-	}
-	switch &v in t^ {
-	case Http_Transport:
-		http_transport_destroy(&v, allocator)
-	case Ws_Transport:
-		ws_transport_destroy(&v)
-	case Mock_Transport, Custom_Transport:
-	}
-}
-
-// transport_send sends one encoded request and returns owned response bytes.
-@(require_results)
-transport_send :: proc(t: Transport, request_bytes: []u8, allocator := context.allocator) -> ([]u8, Error) {
-	switch v in t {
-	case Http_Transport:
-		return http_transport_send(v, request_bytes, allocator)
-	case Mock_Transport:
-		return mock_transport_send(v, request_bytes, allocator)
-	case Ws_Transport:
-		return ws_transport_send(v, request_bytes, allocator)
-	case Custom_Transport:
-		if v.send == nil {
-			return nil, Transport_Error.Not_Configured
-		}
-		return v.send(v.user, request_bytes, allocator)
-	}
-	return nil, Transport_Error.Unsupported_Transport
 }

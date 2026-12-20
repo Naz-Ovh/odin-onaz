@@ -26,9 +26,13 @@ SKIP_PKG :: "lib/platform"
 WASM_TARGET :: "js_wasm32"
 
 // Pure, WASM-safe packages checked with -target:js_wasm32 and no test
-// files. Excluded candidates:
-//   - net/jsonrpc: pulls core:os through net/http (net/dial, core:net,
-//     core:crypto/cert_store); core:os panics on js/wasm at compile time.
+// files. net/jsonrpc splits its socket transports into transport_http.odin,
+// ws_socket.odin (#+build !js, importing net/http and net/ws) with JS
+// stubs (transport_http_js.odin, ws_socket_js.odin) that keep the native
+// API shape; mock, custom and WS frame-source transports are portable
+// and fully functional on JS. That unblocks chain/evm/rpc, chain/evm/client,
+// chain/evm/siwe and chain/evm/ens (ENS resolve and SIWE eip1271/erc6492
+// included) without disabling anything.
 // File-based APIs in crypto/vault (save_file/load_file) and chain/wallet
 // (wallet_save/wallet_load) live in *_file.odin files with #+build !js;
 // chain/evm/signer only reached core:os through crypto/vault.
@@ -40,6 +44,11 @@ WASM_PKGS :: [?]string{
 	"chain/evm/eip712",
 	"chain/evm/tx",
 	"chain/evm/signer",
+	"chain/evm/rpc",
+	"chain/evm/client",
+	"chain/evm/siwe",
+	"chain/evm/ens",
+	"net/jsonrpc",
 	"encoding/rlp",
 	"encoding/base58",
 	"encoding/bcs",

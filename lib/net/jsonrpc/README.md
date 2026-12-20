@@ -59,12 +59,25 @@ callers composing their own path. The generic client emits numeric request
 IDs and accepts unsigned numeric response IDs. Raw results and parsed
 responses belong to the allocator supplied to the operation.
 
+## Platforms
+
+Native targets get the socket HTTP transport (`net/http` pool) and the
+socket WebSocket transport (`net/ws`, lazily dialed). On `js_wasm32`
+there are no raw sockets, so those two initializers are inert and their
+sends return `Transport_Error.Unsupported_Transport` (a zero transport
+that was never initialized returns `Not_Configured` instead). Mock,
+custom and WebSocket frame-source (`ws_transport_init_frames`)
+transports are portable and fully functional on JS; `just check-wasm`
+type-checks this package and the EVM packages built on it.
+
 | File | Purpose |
 | --- | --- |
 | `client.odin` | Client, calls, response limit and batch ID validation |
 | `json_write.odin` | JSON request and batch writers with SIMD string escaping |
 | `json_parse.odin`, `types.odin` | njson-backed envelope scanning, parsing and errors |
-| `transport.odin`, `ws_transport.odin` | HTTP, mock, custom and WebSocket transports |
+| `transport.odin`, `ws_transport.odin` | Portable mock/custom transports and WebSocket frame-source core |
+| `transport_http.odin`, `ws_socket.odin` | Native socket HTTP and WebSocket transports (`!js`) |
+| `transport_http_js.odin`, `ws_socket_js.odin` | Inert JS stubs for the socket transports (`js`) |
 | `subscription.odin` | Notification parsing, bounded queue and subscription calls |
 | `*_test.odin` | Builders, envelopes, calls, batches, cap and subscriptions |
 | `example/main.odin` | Mock call and batch |

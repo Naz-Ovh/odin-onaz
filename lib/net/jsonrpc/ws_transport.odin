@@ -1,8 +1,12 @@
 package jsonrpc
 
 import "base:runtime"
-import "core:strings"
-import "onaz:net/ws"
+
+// Portable WebSocket JSON-RPC transport core: request/response id
+// matching, batch handling and the bounded subscription notification
+// queue. Frames come either from a caller-supplied Ws_Frame_Source
+// (portable, works on js_wasm32) or from the native socket leaves in
+// ws_socket.odin / ws_socket_js.odin.
 
 // Ws_Frame_Source is a low-level text-frame adapter for a Ws_Transport. The
 // production transport uses onaz:net/ws directly; this lets embedders and
@@ -13,15 +17,6 @@ Ws_Frame_Source :: struct {
 	user:      rawptr,
 	send_text: proc(user: rawptr, text: string) -> Error,
 	recv_text: proc(user: rawptr, allocator: runtime.Allocator) -> ([]u8, Error),
-}
-
-// Ws_Transport_Options configures a Ws_Transport. connect holds the
-// onaz:net/ws Connect_Options (including connect/read/write timeouts and max
-// message size); queue_capacity bounds the pending subscription notification
-// queue (DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY when <= 0).
-Ws_Transport_Options :: struct {
-	connect:        ws.Connect_Options,
-	queue_capacity: int,
 }
 
 // WS_TRANSPORT_DEFAULT is the zero Ws_Transport_Options value.
@@ -39,58 +34,33 @@ Ws_Transport :: struct {
 	state: ^Ws_State,
 }
 
-// Ws_State is the heap-owned connection, options and notification queue
-// behind a Ws_Transport.
-Ws_State :: struct {
-	url:       string,
-	options:   Ws_Transport_Options,
-	allocator: runtime.Allocator,
-	conn:      ws.Conn,
-	connected: bool,
-	queue:     Subscription_Queue,
-	io:        Ws_Frame_Source,
-	use_io:    bool,
-	notification_method: string,
-	io_destroy: proc(user: rawptr, allocator: runtime.Allocator),
-	raw_subscription_ids: bool,
-}
-
-// ws_transport_init creates a WebSocket transport for a ws:// or wss://
-// URL. The url is cloned and the connection is dialed lazily on first send.
-@(require_results)
-ws_transport_init :: proc(url: string, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport {
+// ws_state_new allocates a Ws_State with allocator, options and an
+// empty bounded notification queue (storage is allocated lazily on
+// first push). Shared by ws_transport_init_frames here and the native
+// socket constructor in ws_socket.odin; nil on allocation failure.
+@(private)
+ws_state_new :: proc(options: Ws_Transport_Options, allocator: runtime.Allocator) -> ^Ws_State {
 	state := new(Ws_State, allocator)
 	if state == nil {
-		return {}
+		return nil
 	}
 	state.allocator = allocator
 	state.options = options
 	state.raw_subscription_ids = true
 	state.queue = subscription_queue_init(options.queue_capacity, allocator)
-	if len(url) > 0 {
-		cloned, cerr := strings.clone(url, allocator)
-		if cerr != nil {
-			free(state, allocator)
-			return {}
-		}
-		state.url = cloned
-	}
-	return Ws_Transport{state = state}
+	return state
 }
 
 // ws_transport_init_frames creates a WebSocket transport backed by a custom
 // Ws_Frame_Source instead of a network socket. It uses the same request /
-// response matching, bounded notification queue and subscription API.
+// response matching, bounded notification queue and subscription API. This
+// constructor is portable: frame sources work on native and js_wasm32.
 @(require_results)
 ws_transport_init_frames :: proc(source: Ws_Frame_Source, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport {
-	state := new(Ws_State, allocator)
+	state := ws_state_new(options, allocator)
 	if state == nil {
 		return {}
 	}
-	state.allocator = allocator
-	state.options = options
-	state.raw_subscription_ids = true
-	state.queue = subscription_queue_init(options.queue_capacity, allocator)
 	state.use_io = true
 	state.io = source
 	return Ws_Transport{state = state}
@@ -103,9 +73,7 @@ ws_transport_destroy :: proc(t: ^Ws_Transport) {
 		return
 	}
 	state := t.state
-	if !state.use_io {
-		ws.conn_destroy(&state.conn)
-	}
+	ws_socket_conn_destroy(state)
 	subscription_queue_destroy(&state.queue)
 	if state.io_destroy != nil {
 		state.io_destroy(state.io.user, state.allocator)
@@ -113,42 +81,8 @@ ws_transport_destroy :: proc(t: ^Ws_Transport) {
 	if len(state.url) > 0 {
 		delete(state.url, state.allocator)
 	}
-	free(state, state.allocator)
+	ws_state_release(state)
 	t.state = nil
-}
-
-@(private, require_results)
-ws_error_to_transport :: proc(err: ws.Error) -> Error {
-	switch err {
-	case .None:
-		return nil
-	case .Out_Of_Memory:
-		return Decode_Error.Allocation_Failed
-	case .Transport, .TLS, .Handshake, .Protocol, .Too_Large, .Closed, .UTF8,
-	     .Bad_Url, .Unsupported_Scheme, .Need_More, .Buffer_Too_Small:
-		return Transport_Error.Ws_Failed
-	}
-	return Transport_Error.Ws_Failed
-}
-
-@(private, require_results)
-ws_state_ensure_connected :: proc(state: ^Ws_State) -> Error {
-	if state.use_io {
-		return nil
-	}
-	if state.connected {
-		return nil
-	}
-	if len(state.url) == 0 {
-		return Transport_Error.Not_Configured
-	}
-	conn, werr := ws.connect(state.url, state.options.connect, state.allocator)
-	if werr != .None {
-		return ws_error_to_transport(werr)
-	}
-	state.conn = conn
-	state.connected = true
-	return nil
 }
 
 @(private, require_results)
@@ -159,14 +93,7 @@ ws_state_send_text :: proc(state: ^Ws_State, text: string) -> Error {
 		}
 		return state.io.send_text(state.io.user, text)
 	}
-	if err := ws_state_ensure_connected(state); err != nil {
-		return err
-	}
-	werr := ws.send_text(&state.conn, text)
-	if werr != .None {
-		return ws_error_to_transport(werr)
-	}
-	return nil
+	return ws_socket_send_text(state, text)
 }
 
 @(private, require_results)
@@ -177,23 +104,7 @@ ws_state_recv_text :: proc(state: ^Ws_State, allocator: runtime.Allocator) -> ([
 		}
 		return state.io.recv_text(state.io.user, allocator)
 	}
-	if err := ws_state_ensure_connected(state); err != nil {
-		return nil, err
-	}
-	msg, werr := ws.recv(&state.conn, allocator)
-	if werr != .None {
-		return nil, ws_error_to_transport(werr)
-	}
-	switch msg.kind {
-	case .Text:
-		return msg.data, nil
-	case .Close, .Binary:
-		if len(msg.data) > 0 {
-			delete(msg.data, allocator)
-		}
-		return nil, Transport_Error.Ws_Failed
-	}
-	return nil, Transport_Error.Ws_Failed
+	return ws_socket_recv_text(state, allocator)
 }
 
 @(private)
