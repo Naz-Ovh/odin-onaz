@@ -2,6 +2,18 @@
 
 Blockchain-specific packages for Onaz, organized per chain family (`chain/evm/*`, with future `chain/sui/*`, `chain/solana/*`, and `chain/hedera/*`). Shared encoding and cryptography live in `onaz:encoding/*` (such as `encoding/rlp`) and `onaz:crypto/*` (such as `crypto/secp256k1`).
 
+## Multi-chain imports
+
+Keep the `chain/<family>/rpc` paths and use distinct package declarations
+(`evm_rpc`, `sui_rpc`, `sol_rpc`). Odin defaults the local import name to
+the final path component, so use explicit names when combining clients:
+
+```odin
+import evm_rpc "onaz:chain/evm/rpc"
+import sui_rpc "onaz:chain/sui/rpc"
+import sol_rpc "onaz:chain/solana/rpc"
+```
+
 ## Packages
 
 | Package | Brief |
