@@ -1,0 +1,249 @@
+// Reproducible release benchmark for onaz EVM hot paths. Builds on native
+// targets and js_wasm32 (see tools/bench_evm/README.md). Timing and allocation
+// measurement run in separate passes: timing uses the public allocator path,
+// allocation counts use core:mem Tracking_Allocator. Checksums verify that
+// every workload produced identical output on both targets.
+package bench_evm
+
+import "core:fmt"
+import types "onaz:chain/evm/types"
+import abi "onaz:chain/evm/abi"
+import tx "onaz:chain/evm/tx"
+
+TRANSFER_SIGNATURE :: "transfer(address,uint256)"
+FNV_OFFSET :: u64(14695981039346656037)
+FNV_PRIME :: u64(1099511628211)
+
+EIP55_VECTORS := [8]string{
+	"0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed",
+	"0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359",
+	"0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB",
+	"0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb",
+	"0x52908400098527886E0F7030069857D2E4169EE7",
+	"0x8617E340B3D01FA5F11F306F4090FD50E238070D",
+	"0xde0B295669a9FD93d5F28D9Ec85E40f4cb697BAe",
+	"0x27b1fdb04752bbc536007a920d24acb045561c26",
+}
+
+QUANTITY_INPUTS := [8]string{
+	"0x0",
+	"0x1",
+	"0xff",
+	"0x1a2b",
+	"0x5208",
+	"0xde0b6b3a7640000",
+	"0x152d02c7e14af6800000",
+	"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+}
+
+Workload_Id :: enum int {
+	Address_Parse_Lower,
+	Address_Parse_Checksum,
+	U256_Quantity_Parse,
+	U256_Quantity_Format,
+	Keccak256_68B,
+	Abi_Encode_Transfer,
+	Tx_Encode_Eip1559_Signed,
+}
+
+Num_Workloads :: 7
+
+// Expected FNV-1a/64 checksums of the deterministic output fixtures. Both
+// native and js_wasm32 builds assert against the same table.
+EXPECTED_CHECKSUMS := [Num_Workloads]u64{
+	0x50c135b2830b0845,
+	0x50c135b2830b0845,
+	0x5236b4e3aaa0f37b,
+	0xbc3231cb4496bc10,
+	0xe911791d1dc01b49,
+	0xf3f66f14de280e40,
+	0xe66d3e9ebec3ce72,
+}
+
+Timing_Result :: struct {
+	id:         Workload_Id,
+	label:      string,
+	iters:      int,
+	wall_ns_op: f64,
+	cpu_ns_op:  f64,
+	has_cpu:    bool,
+	checksum:   u64,
+	sink:       u64,
+}
+
+Alloc_Result :: struct {
+	id:          Workload_Id,
+	label:       string,
+	iters:       int,
+	allocs:      i64,
+	bytes:       i64,
+	peak_bytes:  i64,
+	remaining:   i64,
+	leaked:      int,
+	bad_frees:   int,
+	sink:        u64,
+}
+
+LOWER_STORAGE: [8][42]u8
+LOWER_POOL: [8]string
+ADDRESS_POOL: [8]types.Address
+QUANTITY_VALUES: [8]types.U256
+KECCAK_FIXTURE: [68]u8
+TRANSFER_CALLDATA: [68]u8
+TX_FIXTURE: tx.Signed_Tx
+
+@(private)
+fnv1a_bytes :: proc(hash: u64, data: []u8) -> u64 {
+	h := hash
+	for b in data {
+		h ~= u64(b)
+		h *= FNV_PRIME
+	}
+	return h
+}
+
+@(private)
+verify_checksum :: proc(id: Workload_Id, got: u64) {
+	want := EXPECTED_CHECKSUMS[int(id)]
+	assert(got == want, "bench_evm: fixture checksum mismatch")
+}
+
+@(private)
+init_fixtures :: proc() {
+	for v, idx in EIP55_VECTORS {
+		for j in 0 ..< len(v) {
+			c := v[j]
+			if c >= 'A' && c <= 'F' {
+				c += 'a' - 'A'
+			}
+			LOWER_STORAGE[idx][j] = c
+		}
+		LOWER_POOL[idx] = string(LOWER_STORAGE[idx][:len(v)])
+		addr, err := types.address_from_hex(v)
+		assert(err == .None, "bench_evm: invalid EIP-55 fixture")
+		ADDRESS_POOL[idx] = addr
+	}
+	for input, idx in QUANTITY_INPUTS {
+		value, err := types.u256_from_quantity_hex(input)
+		assert(err == .None, "bench_evm: invalid quantity fixture")
+		QUANTITY_VALUES[idx] = value
+	}
+	for i in 0 ..< len(KECCAK_FIXTURE) {
+		KECCAK_FIXTURE[i] = u8((i * 37 + 11) & 0xff)
+	}
+
+	param_types := [2]abi.Abi_Type{
+		abi.Type_Address{},
+		abi.Type_Uint{bits = 256},
+	}
+	values := [2]abi.Abi_Value{
+		abi.Val_Address{value = ADDRESS_POOL[0]},
+		abi.Val_Uint{value = types.u256_from_u64(1000)},
+	}
+	call, call_err := abi.encode_call(
+		TRANSFER_SIGNATURE,
+		param_types[:],
+		values[:],
+		context.allocator,
+	)
+	assert(call_err == .None && len(call) == 68, "bench_evm: transfer fixture failed")
+	copy(TRANSFER_CALLDATA[:], call)
+	delete(call, context.allocator)
+
+	sig_r, rerr := types.u256_from_hex("0x1111111111111111111111111111111111111111111111111111111111111111")
+	assert(rerr == .None, "bench_evm: invalid tx r fixture")
+	sig_s, serr := types.u256_from_hex("0x2222222222222222222222222222222222222222222222222222222222222222")
+	assert(serr == .None, "bench_evm: invalid tx s fixture")
+	TX_FIXTURE = tx.Signed_Tx{
+		tx = tx.Eip1559_Tx{
+			chain_id                 = 1,
+			nonce                    = 42,
+			max_priority_fee_per_gas = types.u256_from_u64(1_500_000_000),
+			max_fee_per_gas          = types.u256_from_u64(30_000_000_000),
+			gas_limit                = 60_000,
+			to                       = ADDRESS_POOL[1],
+			value                    = types.u256_from_u64(777),
+			input                    = TRANSFER_CALLDATA[:],
+			access_list              = nil,
+		},
+		signature = types.Signature{
+			r        = sig_r,
+			s        = sig_s,
+			y_parity = 1,
+		},
+	}
+}
+
+@(private)
+print_timing :: proc(r: Timing_Result) {
+	if r.has_cpu {
+		fmt.printfln(
+			"timing %-26s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10.3f checksum=%016x sink=%016x",
+			r.label, r.iters, r.wall_ns_op, r.cpu_ns_op, r.checksum, r.sink,
+		)
+	} else {
+		fmt.printfln(
+			"timing %-26s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10s checksum=%016x sink=%016x",
+			r.label, r.iters, r.wall_ns_op, "n/a", r.checksum, r.sink,
+		)
+	}
+}
+
+@(private)
+print_alloc :: proc(r: Alloc_Result) {
+	allocs_op := f64(r.allocs) / f64(r.iters)
+	bytes_op := f64(r.bytes) / f64(r.iters)
+	fmt.printfln(
+		"alloc  %-26s iters=%-9d allocs=%d (%.3f/op) bytes=%d (%.2f/op) peak_bytes=%d remaining=%d leaked=%d bad_frees=%d sink=%016x",
+		r.label, r.iters, r.allocs, allocs_op, r.bytes, bytes_op,
+		r.peak_bytes, r.remaining, r.leaked, r.bad_frees, r.sink,
+	)
+}
+
+@(private)
+check_alloc_clean :: proc(r: Alloc_Result) {
+	assert(r.remaining == 0, "bench_evm: tracked allocation leaked")
+	assert(r.leaked == 0, "bench_evm: tracking map not empty")
+	assert(r.bad_frees == 0, "bench_evm: bad free recorded")
+}
+
+main :: proc() {
+	init_fixtures()
+
+	when ODIN_OS == .JS {
+		fmt.println("bench_evm target=js_wasm32 release=on")
+	} else {
+		fmt.println("bench_evm target=native release=on")
+	}
+	fmt.println("timing uses public allocator path; alloc line is a separate Tracking_Allocator pass")
+
+	timings := make([]Timing_Result, Num_Workloads)
+	allocs := make([]Alloc_Result, Num_Workloads)
+	defer delete(timings)
+	defer delete(allocs)
+
+	timings[0] = bench_address_parse_lower()
+	timings[1] = bench_address_parse_checksum()
+	timings[2] = bench_u256_quantity_parse()
+	timings[3] = bench_u256_quantity_format()
+	timings[4] = bench_keccak()
+	timings[5] = bench_abi_transfer()
+	timings[6] = bench_tx_encode()
+
+	for r in timings {
+		print_timing(r)
+	}
+
+	allocs[0] = alloc_address_parse_lower()
+	allocs[1] = alloc_address_parse_checksum()
+	allocs[2] = alloc_u256_quantity_parse()
+	allocs[3] = alloc_u256_quantity_format()
+	allocs[4] = alloc_keccak()
+	allocs[5] = alloc_abi_transfer()
+	allocs[6] = alloc_tx_encode()
+
+	for r in allocs {
+		check_alloc_clean(r)
+		print_alloc(r)
+	}
+}
