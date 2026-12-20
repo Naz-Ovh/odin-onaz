@@ -73,8 +73,14 @@ clone_authorizations :: proc(items: []tx.Signed_Authorization, allocator: runtim
 
 @(private, require_results)
 estimate_tx_gas :: proc(c: ^Client, req: Tx_Request, allocator: runtime.Allocator) -> (u64, Error) {
+	from := req.from
+	if _, ok := from.?; !ok {
+		if addr, addr_ok := client_signer_address(c); addr_ok {
+			from = addr
+		}
+	}
 	call := rpc.Call_Request{
-		from     = req.from,
+		from     = from,
 		to       = req.to,
 		value    = req.value,
 		data     = req.data,
@@ -90,16 +96,49 @@ estimate_tx_gas :: proc(c: ^Client, req: Tx_Request, allocator: runtime.Allocato
 	if req.max_priority_fee_per_gas != nil {
 		call.max_priority_fee_per_gas = req.max_priority_fee_per_gas
 	}
+	// The converted slices borrow storage_keys from req and live until
+	// estimate_gas has serialized them; the deletes below (defer, so they
+	// also run when estimate_gas fails) cover the whole serialization.
+	access_entries: []rpc.Access_List_Entry
 	if list, ok := req.access_list.?; ok && len(list) > 0 {
 		arr, aerr := make([]rpc.Access_List_Entry, len(list), allocator)
 		if aerr != nil {
 			return 0, Error(Client_Error.Alloc_Failed)
 		}
-		defer delete(arr, allocator)
 		for item, i in list {
 			arr[i] = rpc.Access_List_Entry{address = item.address, storage_keys = item.storage_keys}
 		}
-		call.access_list = arr
+		access_entries = arr
+	}
+	defer if len(access_entries) > 0 {
+		delete(access_entries, allocator)
+	}
+	auth_entries: []rpc.Authorization_List_Entry
+	if list, ok := req.authorization_list.?; ok && len(list) > 0 {
+		arr, aerr := make([]rpc.Authorization_List_Entry, len(list), allocator)
+		if aerr != nil {
+			return 0, Error(Client_Error.Alloc_Failed)
+		}
+		for item, i in list {
+			arr[i] = rpc.Authorization_List_Entry{
+				chain_id = item.auth.chain_id,
+				address  = item.auth.address,
+				nonce    = item.auth.nonce,
+				y_parity = item.signature.y_parity,
+				r        = item.signature.r,
+				s        = item.signature.s,
+			}
+		}
+		auth_entries = arr
+	}
+	defer if len(auth_entries) > 0 {
+		delete(auth_entries, allocator)
+	}
+	if len(access_entries) > 0 {
+		call.access_list = access_entries
+	}
+	if len(auth_entries) > 0 {
+		call.authorization_list = auth_entries
 	}
 	est, err := rpc.estimate_gas(&c.rpc, call, allocator)
 	if err != nil {

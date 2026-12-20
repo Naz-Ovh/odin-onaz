@@ -72,9 +72,21 @@ Access_List_Entry :: struct {
 	storage_keys: []types.Hash,
 }
 
+// Authorization_List_Entry is one EIP-7702 signed authorization in a
+// Call_Request. Every field is a value copied from the caller's signed
+// authorization; the entry itself is borrowed for the duration of the call.
+Authorization_List_Entry :: struct {
+	chain_id: types.U256,
+	address:  types.Address,
+	nonce:    u64,
+	y_parity: u8,
+	r:        types.U256,
+	s:        types.U256,
+}
+
 // Call_Request is the transaction-call object used by eth_call and
-// eth_estimateGas. Every field is optional and omitted when nil. data and
-// access_list are borrowed from the caller.
+// eth_estimateGas. Every field is optional and omitted when nil. data,
+// access_list and authorization_list are borrowed from the caller.
 Call_Request :: struct {
 	from:                     Maybe(types.Address),
 	to:                       Maybe(types.Address),
@@ -87,6 +99,7 @@ Call_Request :: struct {
 	nonce:                    Maybe(u64),
 	chain_id:                 Maybe(u64),
 	access_list:              Maybe([]Access_List_Entry),
+	authorization_list:       Maybe([]Authorization_List_Entry),
 }
 
 // Log_Filter is the eth_getLogs filter object. topics entries may be nil

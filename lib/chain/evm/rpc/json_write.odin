@@ -182,6 +182,30 @@ param_call_object :: proc(b: ^strings.Builder, call: Call_Request) {
 		}
 		strings.write_byte(b, ']')
 	}
+	if list, ok := call.authorization_list.?; ok {
+		write_object_key(b, "authorizationList")
+		strings.write_byte(b, '[')
+		for item, idx in list {
+			if idx > 0 {
+				strings.write_byte(b, ',')
+			}
+			strings.write_byte(b, '{')
+			write_object_key(b, "chainId")
+			param_quantity_u256(b, item.chain_id)
+			write_object_key(b, "address")
+			param_address(b, item.address)
+			write_object_key(b, "nonce")
+			param_quantity_u64(b, item.nonce)
+			write_object_key(b, "yParity")
+			param_quantity_u64(b, u64(item.y_parity))
+			write_object_key(b, "r")
+			param_quantity_u256(b, item.r)
+			write_object_key(b, "s")
+			param_quantity_u256(b, item.s)
+			strings.write_byte(b, '}')
+		}
+		strings.write_byte(b, ']')
+	}
 	strings.write_byte(b, '}')
 }
 
