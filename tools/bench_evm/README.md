@@ -129,3 +129,19 @@ Output checksums (FNV-1a/64, asserted on both targets):
 `5236b4e3aaa0f37b`, `u256_to_quantity_hex_buf` `bc3231cb4496bc10`,
 `keccak256_68B` `e911791d1dc01b49`, `abi_encode_transfer`
 `f3f66f14de280e40`, `signed_tx_encode_eip1559` `e66d3e9ebec3ce72`.
+
+## ABI transfer comparison
+
+On the same machine, pin both release builds to logical CPU 3 with
+`taskset -c 3`. Run the old and new encoders in order A, B, B, A three
+times per target. Each cell shows median wall time in ns/op (min–max)
+over six runs of `abi_encode_transfer`. All runs matched the checksum above.
+
+| Target | Original encoder | Exact-size encoder |
+| --- | ---: | ---: |
+| Native | 1387 (1341–1462) | 1032 (1018–1566) |
+| WASM in Node | 2229 (2197–2397) | 1969 (1957–1982) |
+
+The native ranges overlap. Both targets reduced allocations per call from
+7 to 1, requested bytes from 368 to 68, and peak tracked bytes from 216
+to 68. The timing includes allocation and cleanup of the owned result.

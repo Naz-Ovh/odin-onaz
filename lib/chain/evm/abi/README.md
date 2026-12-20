@@ -15,7 +15,9 @@ and f(uint256,uint32[],bytes10,bytes)).
 - type.odin - parse_type, type_canonical, type_is_dynamic,
   type_head_words, selectors/topics, canonical signatures, and the
   type/value destroy helpers.
-- encode.odin - encode_params, encode_call, encode_packed.
+- encode.odin - validation, encode_params and encode_call.
+- encode_writer.odin - checked sizing and direct head/tail writes.
+- encode_packed.odin - packed encoding and its caller-buffer variant.
 - decode.odin - decode_params, decode_call (strict).
 - events.odin - decode_revert, decode_event_log.
 - json_abi.odin - parse_json_abi, find helpers, contract_abi_destroy.
@@ -63,8 +65,12 @@ Everything allocating takes an explicit allocator parameter
 (default context.allocator) and fallible/allocating procs are marked
 @(require_results).
 
-- Encoded []u8 results and canonical strings are owned by the
-  caller: release with delete(result, allocator).
+- `encode_params_buf`, `encode_call_buf` and `encode_packed_buf` return
+  a borrowed prefix of `dst`. Never delete it. Keep inputs separate from
+  `dst` and consume the result before reusing the buffer. A short buffer
+  returns `Buffer_Too_Small` without modifying `dst`.
+- Release allocated results from `encode_params`, `encode_call`,
+  `encode_packed` and canonical strings with `delete(result, allocator)`.
 - parse_type results own nested allocations: release with
   type_destroy(&value, allocator). type_destroy frees the contents
   reachable through the value but not the top-level slot itself.

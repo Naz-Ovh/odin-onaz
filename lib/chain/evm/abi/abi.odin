@@ -15,8 +15,9 @@ import types "onaz:chain/evm/types"
 // the same allocator that produced them. Types returned by parse_type
 // own their nested allocations and are released with type_destroy
 // (which frees the contents reachable through the value passed by
-// pointer, but not the top-level slot itself). Encoded byte slices are
-// released with delete(result, allocator). Destroy procs assume
+// pointer, but not the top-level slot itself). Never delete an encoder's
+// _buf result: it borrows dst. Release allocated encodings with
+// delete(result, allocator). Destroy procs assume
 // allocator-owned memory: never pass string/bytes literals or slices
 // backed by caller/stack storage to a destroy proc.
 
@@ -40,6 +41,7 @@ Error :: enum {
 	Topic_Count_Mismatch,
 	Max_Depth_Exceeded,
 	Alloc_Failed,
+	Buffer_Too_Small,
 }
 
 Type_Uint :: struct {
