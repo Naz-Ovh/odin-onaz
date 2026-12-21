@@ -92,12 +92,86 @@ decode_block_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Bloc
 	return out, nil
 }
 
+@(private)
+Fee_History_Shape :: struct {
+	oldest_block: u64,
+	base_arr:     []json.Value,
+	ratio_arr:    []json.Value,
+	reward_outer: []json.Value,
+}
+
 @(private, require_results)
-decode_u256_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]types.U256, Error) {
-	arr, ok := json_as_array(v)
-	if !ok {
-		return nil, Decode_Error.Wrong_Type
+fee_history_shape_validate :: proc(
+	obj: json.Object,
+	expected_block_count: u64,
+	expected_reward_width: int,
+) -> (Fee_History_Shape, Error) {
+	if expected_block_count == 0 || expected_reward_width < 0 {
+		return {}, Decode_Error.Invalid_Quantity
 	}
+	oldest_block, err := decode_required_u64(obj, "oldestBlock")
+	if err != nil {
+		return {}, err
+	}
+	base_v, has_base := obj["baseFeePerGas"]
+	if !has_base {
+		return {}, Decode_Error.Missing_Field
+	}
+	base_arr, base_ok := json_as_array(base_v)
+	if !base_ok {
+		return {}, Decode_Error.Wrong_Type
+	}
+	ratio_v, has_ratio := obj["gasUsedRatio"]
+	if !has_ratio {
+		return {}, Decode_Error.Missing_Field
+	}
+	ratio_arr, ratio_ok := json_as_array(ratio_v)
+	if !ratio_ok {
+		return {}, Decode_Error.Wrong_Type
+	}
+	block_count := len(ratio_arr)
+	if block_count == 0 || u64(block_count) > expected_block_count {
+		return {}, Decode_Error.Invalid_Quantity
+	}
+	if u64(len(base_arr)) != u64(block_count) + 1 {
+		return {}, Decode_Error.Invalid_Quantity
+	}
+	if oldest_block > max(u64) - u64(block_count) {
+		return {}, Decode_Error.Overflow
+	}
+	shape := Fee_History_Shape{
+		oldest_block = oldest_block,
+		base_arr     = base_arr[:],
+		ratio_arr    = ratio_arr[:],
+	}
+	if reward_v, has_reward := obj["reward"]; has_reward && !json_is_null(reward_v) {
+		outer, outer_ok := json_as_array(reward_v)
+		if !outer_ok {
+			return {}, Decode_Error.Wrong_Type
+		}
+		if len(outer) == 0 && expected_reward_width == 0 {
+			// Empty optional reward when no percentiles were requested.
+		} else {
+			if len(outer) != block_count {
+				return {}, Decode_Error.Invalid_Quantity
+			}
+			for row_v in outer {
+				row, row_ok := json_as_array(row_v)
+				if !row_ok {
+					return {}, Decode_Error.Wrong_Type
+				}
+				if len(row) != expected_reward_width {
+					return {}, Decode_Error.Invalid_Quantity
+				}
+			}
+			shape.reward_outer = outer[:]
+		}
+	}
+	return shape, nil
+}
+
+@(private, require_results)
+decode_u256_array_known :: proc(arr: []json.Value, allocator: runtime.Allocator) -> ([]types.U256, Error) {
 	if len(arr) == 0 {
 		return nil, nil
 	}
@@ -105,8 +179,8 @@ decode_u256_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]typ
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		u, uerr := decode_u256_json(arr[i])
+	for value, i in arr {
+		u, uerr := decode_u256_json(value)
 		if uerr != nil {
 			delete(out, allocator)
 			return nil, uerr
@@ -117,86 +191,72 @@ decode_u256_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]typ
 }
 
 @(private, require_results)
-decode_f64_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]f64, Error) {
-	arr, ok := json_as_array(v)
-	if !ok {
-		return nil, Decode_Error.Wrong_Type
-	}
-	if len(arr) == 0 {
-		return nil, nil
-	}
+decode_gas_used_ratio_array :: proc(arr: []json.Value, allocator: runtime.Allocator) -> ([]f64, Error) {
 	out, aerr := make([]f64, len(arr), allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		f, ferr := decode_f64_json(arr[i])
+	for value, i in arr {
+		ratio, ferr := decode_f64_json(value)
 		if ferr != nil {
 			delete(out, allocator)
 			return nil, ferr
 		}
-		out[i] = f
+		if !(ratio >= 0 && ratio <= 1) {
+			delete(out, allocator)
+			return nil, Decode_Error.Invalid_Quantity
+		}
+		out[i] = ratio
 	}
 	return out, nil
 }
 
 @(private, require_results)
-decode_fee_history_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Fee_History, Error) {
+decode_fee_history_value :: proc(
+	v: json.Value,
+	expected_block_count: u64,
+	expected_reward_width: int,
+	allocator: runtime.Allocator,
+) -> (Fee_History, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
+	shape, shape_err := fee_history_shape_validate(
+		obj,
+		expected_block_count,
+		expected_reward_width,
+	)
+	if shape_err != nil {
+		return {}, shape_err
+	}
 	out: Fee_History
 	err: Error
-	out.oldest_block, err = decode_required_u64(obj, "oldestBlock")
+	out.oldest_block = shape.oldest_block
+	out.base_fee_per_gas, err = decode_u256_array_known(shape.base_arr, allocator)
 	if err != nil {
 		return {}, err
 	}
-	base_v, has_base := obj["baseFeePerGas"]
-	if !has_base {
-		return {}, Decode_Error.Missing_Field
-	}
-	out.base_fee_per_gas, err = decode_u256_array(base_v, allocator)
+	out.gas_used_ratio, err = decode_gas_used_ratio_array(shape.ratio_arr, allocator)
 	if err != nil {
+		fee_history_destroy(&out, allocator)
 		return {}, err
 	}
-	ratio_v, has_ratio := obj["gasUsedRatio"]
-	if !has_ratio {
-		delete(out.base_fee_per_gas, allocator)
-		return {}, Decode_Error.Missing_Field
-	}
-	out.gas_used_ratio, err = decode_f64_array(ratio_v, allocator)
-	if err != nil {
-		delete(out.base_fee_per_gas, allocator)
-		return {}, err
-	}
-	if reward_v, has_reward := obj["reward"]; has_reward && !json_is_null(reward_v) {
-		outer, oerr := json_as_array(reward_v)
-		if !oerr {
+	if len(shape.reward_outer) > 0 {
+		reward, aerr := make([][]types.U256, len(shape.reward_outer), allocator)
+		if aerr != nil {
 			fee_history_destroy(&out, allocator)
-			return {}, Decode_Error.Wrong_Type
+			return {}, Decode_Error.Allocation_Failed
 		}
-		if len(outer) > 0 {
-			reward, aerr := make([][]types.U256, len(outer), allocator)
-			if aerr != nil {
+		out.reward = reward
+		for row_v, i in shape.reward_outer {
+			row := row_v.(json.Array)
+			inner, ierr := decode_u256_array_known(row[:], allocator)
+			if ierr != nil {
 				fee_history_destroy(&out, allocator)
-				return {}, Decode_Error.Allocation_Failed
+				return {}, ierr
 			}
-			for i in 0 ..< len(outer) {
-				inner, ierr := decode_u256_array(outer[i], allocator)
-				if ierr != nil {
-					for j in 0 ..< i {
-						if len(reward[j]) > 0 {
-							delete(reward[j], allocator)
-						}
-					}
-					delete(reward, allocator)
-					fee_history_destroy(&out, allocator)
-					return {}, ierr
-				}
-				reward[i] = inner
-			}
-			out.reward = reward
+			out.reward[i] = inner
 		}
 	}
 	return out, nil
@@ -335,11 +395,21 @@ decode_result_block :: proc(raw: string, allocator: runtime.Allocator) -> (Maybe
 }
 
 @(private, require_results)
-decode_result_fee_history :: proc(raw: string, allocator: runtime.Allocator) -> (Fee_History, Error) {
+decode_result_fee_history :: proc(
+	raw: string,
+	expected_block_count: u64,
+	expected_reward_width: int,
+	allocator: runtime.Allocator,
+) -> (Fee_History, Error) {
 	root, perr := parse_result_json(raw, allocator)
 	if perr != nil {
 		return {}, perr
 	}
 	defer json.destroy_value(root, allocator)
-	return decode_fee_history_value(root, allocator)
+	return decode_fee_history_value(
+		root,
+		expected_block_count,
+		expected_reward_width,
+		allocator,
+	)
 }

@@ -183,9 +183,24 @@ max_priority_fee_per_gas :: proc(c: ^Client, allocator := context.allocator) -> 
 	return decode_result_u256(raw, allocator)
 }
 
-// fee_history returns eth_feeHistory. percentiles may be empty.
+// fee_history returns eth_feeHistory. block_count must be nonzero; percentiles
+// must be empty or finite strictly increasing values in [0, 100]. Invalid
+// requests fail before any RPC. Responses are checked for ratio bounds,
+// baseFeePerGas length n+1, reward row/width consistency when present,
+// oldestBlock arithmetic and <= requested block count; truncation is accepted.
 @(require_results)
 fee_history :: proc(c: ^Client, block_count: u64, newest: Block_Tag, percentiles: []f64, allocator := context.allocator) -> (Fee_History, Error) {
+	if block_count == 0 {
+		return {}, Decode_Error.Invalid_Quantity
+	}
+	previous: f64
+	for percentile, i in percentiles {
+		if !(percentile >= 0 && percentile <= 100) ||
+			(i > 0 && percentile <= previous) {
+			return {}, Decode_Error.Invalid_Quantity
+		}
+		previous = percentile
+	}
 	b := strings.builder_make(allocator)
 	defer strings.builder_destroy(&b)
 	id := client_next_id(c)
@@ -199,7 +214,7 @@ fee_history :: proc(c: ^Client, block_count: u64, newest: Block_Tag, percentiles
 		return {}, err
 	}
 	defer delete(raw, allocator)
-	return decode_result_fee_history(raw, allocator)
+	return decode_result_fee_history(raw, block_count, len(percentiles), allocator)
 }
 
 // estimate_gas returns eth_estimateGas.
