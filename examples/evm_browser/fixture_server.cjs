@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { execFileSync } = require("child_process");
+const { fixture_evm_rpc } = require("./fixture_evm.cjs");
 
 const EXAMPLE_DIR = __dirname;
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -29,7 +30,7 @@ function odin_root() {
 	return execFileSync("odin", ["root"], { encoding: "utf8" }).trim();
 }
 
-function fixture_rpc(method) {
+function fixture_rpc(method, params) {
 	switch (method) {
 	case "eth_chainId":
 		return { delay: 0, result: "0x7a69" };
@@ -58,7 +59,8 @@ function fixture_rpc(method) {
 	case "eth_fixture_bad_json":
 		return { delay: 0, bad_json: true };
 	default:
-		return { delay: 0, error: { code: -32601, message: "method not found" } };
+		return fixture_evm_rpc(method, params) ??
+			{ delay: 0, error: { code: -32601, message: "method not found" } };
 	}
 }
 
@@ -147,7 +149,7 @@ async function handle_rpc(req, res, pathname, stats) {
 		return;
 	}
 
-	const behavior = fixture_rpc(method);
+	const behavior = fixture_rpc(method, request && typeof request === "object" ? request.params : undefined);
 	const respond = () => {
 		if (aborted || res.destroyed || res.writableEnded) {
 			return;
@@ -322,7 +324,7 @@ function handle_upgrade(req, socket, head, stats) {
 		const id = request && typeof request === "object" ? request.id : null;
 		const method = request && typeof request === "object" ? request.method : "";
 		stats.wsMethods.push(method);
-		const behavior = fixture_rpc(method);
+		const behavior = fixture_rpc(method, request && typeof request === "object" ? request.params : undefined);
 		if (behavior.close) {
 			const close_socket = () => {
 				stats.wsServerCloses += 1;
@@ -448,7 +450,7 @@ function create_fixture_provider() {
 		request(args) {
 			const method = args && typeof args.method === "string" ? args.method : "";
 			calls.push({ method, params: args ? args.params : undefined });
-			const behavior = fixture_rpc(method);
+			const behavior = fixture_rpc(method, args ? args.params : undefined);
 			return new Promise((resolve, reject) => {
 				const finish = () => {
 					if (behavior.error) {
