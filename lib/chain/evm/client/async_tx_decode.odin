@@ -159,8 +159,8 @@ async_tx_decode_result_hash :: proc(raw: string, allocator: runtime.Allocator) -
 	return {}, rpc.Decode_Error.Wrong_Type
 }
 
-// async_tx_decode_fee_probe validates an eth_feeHistory result with the same
-// field rules as rpc and extracts only the base fee and reward needed for fill.
+// async_tx_decode_fee_probe validates the one-block [50] eth_feeHistory result
+// with rpc's field rules and extracts only the base fee and reward for fill.
 @(private, require_results)
 async_tx_decode_fee_probe :: proc(raw: string, allocator: runtime.Allocator) -> (Fee_Probe, rpc.Error) {
 	root, perr := async_tx_parse_result_json(raw, allocator)
@@ -172,20 +172,39 @@ async_tx_decode_fee_probe :: proc(raw: string, allocator: runtime.Allocator) -> 
 	if !ok {
 		return {}, rpc.Decode_Error.Wrong_Type
 	}
-	oldest_v, has_oldest := obj["oldestBlock"]
-	if !has_oldest {
+	// Borrow map slots: absent keys yield nil and the parsed DOM stays immutable
+	// until the deferred destroy.
+	oldest_v := &obj["oldestBlock"]
+	if oldest_v == nil {
 		return {}, rpc.Decode_Error.Missing_Field
 	}
-	if _, oerr := async_tx_decode_u64_value(oldest_v); oerr != nil {
+	oldest, oerr := async_tx_decode_u64_value(oldest_v^)
+	if oerr != nil {
 		return {}, oerr
 	}
-	base_v, has_base := obj["baseFeePerGas"]
-	if !has_base {
+	base_v := &obj["baseFeePerGas"]
+	if base_v == nil {
 		return {}, rpc.Decode_Error.Missing_Field
 	}
-	base_arr, base_ok := base_v.(json.Array)
+	base_arr, base_ok := base_v^.(json.Array)
 	if !base_ok {
 		return {}, rpc.Decode_Error.Wrong_Type
+	}
+	ratio_v := &obj["gasUsedRatio"]
+	if ratio_v == nil {
+		return {}, rpc.Decode_Error.Missing_Field
+	}
+	ratio_arr, ratio_ok := ratio_v^.(json.Array)
+	if !ratio_ok {
+		return {}, rpc.Decode_Error.Wrong_Type
+	}
+	// The async probe requests one block at percentile 50: n == 1,
+	// baseFeePerGas has n+1 entries, and oldestBlock + n must fit u64.
+	if len(ratio_arr) != 1 || len(base_arr) != 2 {
+		return {}, rpc.Decode_Error.Invalid_Quantity
+	}
+	if oldest > max(u64) - 1 {
+		return {}, rpc.Decode_Error.Overflow
 	}
 	out := Fee_Probe{probed = true}
 	for elem in base_arr {
@@ -196,40 +215,34 @@ async_tx_decode_fee_probe :: proc(raw: string, allocator: runtime.Allocator) -> 
 		out.base = base
 		out.has_base = true
 	}
-	ratio_v, has_ratio := obj["gasUsedRatio"]
-	if !has_ratio {
-		return {}, rpc.Decode_Error.Missing_Field
+	ratio, rerr := async_tx_decode_f64_value(ratio_arr[0])
+	if rerr != nil {
+		return {}, rerr
 	}
-	ratio_arr, ratio_ok := ratio_v.(json.Array)
-	if !ratio_ok {
-		return {}, rpc.Decode_Error.Wrong_Type
+	if !(ratio >= 0 && ratio <= 1) {
+		return {}, rpc.Decode_Error.Invalid_Quantity
 	}
-	for elem in ratio_arr {
-		if _, rerr := async_tx_decode_f64_value(elem); rerr != nil {
-			return {}, rerr
-		}
-	}
-	if reward_v, has_reward := obj["reward"]; has_reward && !async_tx_json_is_null(reward_v) {
-		outer, outer_ok := reward_v.(json.Array)
+	if reward_v := &obj["reward"]; reward_v != nil && !async_tx_json_is_null(reward_v^) {
+		outer, outer_ok := reward_v^.(json.Array)
 		if !outer_ok {
 			return {}, rpc.Decode_Error.Wrong_Type
 		}
-		for i in 0 ..< len(outer) {
-			inner, inner_ok := outer[i].(json.Array)
-			if !inner_ok {
-				return {}, rpc.Decode_Error.Wrong_Type
-			}
-			for j in 0 ..< len(inner) {
-				reward, rferr := async_tx_decode_u256_value(inner[j])
-				if rferr != nil {
-					return {}, rferr
-				}
-				if i == len(outer) - 1 && j == 0 {
-					out.reward = reward
-					out.has_reward = true
-				}
-			}
+		if len(outer) != 1 {
+			return {}, rpc.Decode_Error.Invalid_Quantity
 		}
+		row, row_ok := outer[0].(json.Array)
+		if !row_ok {
+			return {}, rpc.Decode_Error.Wrong_Type
+		}
+		if len(row) != 1 {
+			return {}, rpc.Decode_Error.Invalid_Quantity
+		}
+		reward, rferr := async_tx_decode_u256_value(row[0])
+		if rferr != nil {
+			return {}, rferr
+		}
+		out.reward = reward
+		out.has_reward = true
 	}
 	return out, nil
 }
