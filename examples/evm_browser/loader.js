@@ -62,11 +62,18 @@
 			const params = new URLSearchParams(window.location.search);
 			const http_base = `${window.location.protocol}//${window.location.host}`;
 			const ws_base = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
+			// Signed lifecycle traffic never honours query URL overrides: it is
+			// restricted to the same-origin loopback fixture path only.
+			const loopback = (window.location.protocol === "http:" ||
+				window.location.protocol === "https:") &&
+				["127.0.0.1", "localhost", "::1", "[::1]"].includes(window.location.hostname);
+			const tx_url = loopback ? `${http_base}/rpc` : "";
 			const urls = [
 				params.get("fetch") || `${http_base}/rpc`,
 				params.get("fetchBig") || `${http_base}/rpc-big`,
 				params.get("fetch500") || `${http_base}/rpc-status500`,
 				params.get("ws") || `${ws_base}/ws`,
+				tx_url,
 			];
 			// Local fixture provider only, explicitly opted in with
 			// ?provider=fixture. Never auto-use an installed wallet provider.
@@ -78,7 +85,8 @@
 			const wmi = new window.odin.WasmMemoryInterface();
 			wmi.setIntSize(4);
 			const base_imports = window.odin.setupDefaultImports(wmi, null, wmi.memory);
-			const host_imports = window.onazRpcHost.create_imports(wmi, { provider: injected });
+			const host_options = { provider: injected };
+			const host_imports = window.onazRpcHost.create_imports(wmi, host_options);
 
 			let resolve_done;
 			const done = new Promise((resolve) => {
@@ -90,6 +98,25 @@
 					const value = urls[kind];
 					if (typeof value !== "string") {
 						return 0;
+					}
+					if (kind === 4 && value.length > 0 && !host_options.fetch) {
+						// Opt-in client activation: only the exact fixture tx URL gets
+						// redirect:'error'; unrelated URLs pass through untouched.
+						const native_fetch = typeof globalThis.fetch === "function"
+							? globalThis.fetch.bind(globalThis)
+							: null;
+						host_options.fetch = (url, init) => {
+							if (typeof native_fetch !== "function") {
+								return Promise.reject(new TypeError("fetch is unavailable"));
+							}
+							if (url !== tx_url) {
+								return native_fetch(url, init);
+							}
+							const guarded_init = init
+								? { ...init, redirect: "error" }
+								: { redirect: "error" };
+							return native_fetch(url, guarded_init);
+						};
 					}
 					const bytes = encoder.encode(value);
 					if (bytes.length > cap) {

@@ -10,6 +10,9 @@ const ERC20_REVERT_ADDRESS = "0x00000000000000000000000000000000000000e4";
 const ERC20_BALANCE_OF_SELECTOR = "0x70a08231";
 const ERC20_FIXTURE_BALANCE_WORD = "0x" + "0".repeat(49) + "de0b6b3a7640000";
 const FIXTURE_SENDER_ADDRESS = "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266";
+const FIXTURE_RECIPIENT_ADDRESS = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8";
+const FIXTURE_RECEIPT_BLOCK_NUMBER = "0x10";
+const FIXTURE_RECEIPT_BLOCK_HASH = "0x" + "22".repeat(32);
 const FIXTURE_SEND_REJECT_PREFIX = "0xdeadbeef";
 
 // Reproducible signed EIP-1559 loopback transaction produced with repository
@@ -204,6 +207,37 @@ function fixture_send_raw_transaction(params) {
 	return { delay: 0, result: FIXTURE_TX_HASH };
 }
 
+function fixture_get_transaction_receipt(params) {
+	if (!Array.isArray(params) || params.length !== 1) {
+		return invalid_params_behavior();
+	}
+	if (typeof params[0] !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(params[0])) {
+		return invalid_params_behavior();
+	}
+	if (params[0].toLowerCase() !== FIXTURE_TX_HASH) {
+		return { delay: 0, result: null };
+	}
+	return {
+		delay: 0,
+		result: {
+			blockHash: FIXTURE_RECEIPT_BLOCK_HASH,
+			blockNumber: FIXTURE_RECEIPT_BLOCK_NUMBER,
+			contractAddress: null,
+			cumulativeGasUsed: "0x5208",
+			effectiveGasPrice: "0xee6b2800",
+			from: FIXTURE_SENDER_ADDRESS,
+			gasUsed: "0x5208",
+			logs: [],
+			logsBloom: "0x" + "00".repeat(256),
+			status: "0x1",
+			to: FIXTURE_RECIPIENT_ADDRESS,
+			transactionHash: FIXTURE_TX_HASH,
+			transactionIndex: "0x0",
+			type: "0x2",
+		},
+	};
+}
+
 function fixture_fee_history(params) {
 	if (!Array.isArray(params) || params.length !== 3) {
 		return invalid_params_behavior();
@@ -275,6 +309,8 @@ function fixture_evm_rpc(method, params) {
 		return { delay: 0, result: "0x77359400" };
 	case "eth_feeHistory":
 		return fixture_fee_history(params);
+	case "eth_getTransactionReceipt":
+		return fixture_get_transaction_receipt(params);
 	case "eth_sendRawTransaction":
 		return fixture_send_raw_transaction(params);
 	default:
@@ -289,6 +325,9 @@ module.exports = {
 	ERC20_REVERT_ADDRESS,
 	ERC20_FIXTURE_BALANCE_WORD,
 	FIXTURE_SENDER_ADDRESS,
+	FIXTURE_RECIPIENT_ADDRESS,
+	FIXTURE_RECEIPT_BLOCK_NUMBER,
+	FIXTURE_RECEIPT_BLOCK_HASH,
 	FIXTURE_RAW_TX,
 	FIXTURE_TX_HASH,
 };

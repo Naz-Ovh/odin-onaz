@@ -111,6 +111,11 @@ async function handle_rpc(req, res, pathname, stats) {
 	}
 	const id = request && typeof request === "object" ? request.id : null;
 	const method = request && typeof request === "object" ? request.method : "";
+	stats.httpMethods.push(method);
+	if (method === "eth_sendRawTransaction" && request && Array.isArray(request.params) &&
+		typeof request.params[0] === "string") {
+		stats.sendRawParams.push(request.params[0]);
+	}
 
 	if (pathname === "/rpc-status500") {
 		const text = "fixture http failure";
@@ -487,6 +492,8 @@ function start_fixture_server(options = {}) {
 		wsCloses: 0,
 		wsServerCloses: 0,
 		wsMethods: [],
+		httpMethods: [],
+		sendRawParams: [],
 	};
 	const sockets = new Set();
 	const server = http.createServer((req, res) => {
@@ -525,6 +532,7 @@ function start_fixture_server(options = {}) {
 			resolve({
 				baseUrl: base,
 				fetchUrl: `${base}/rpc`,
+				txUrl: `${base}/rpc`,
 				fetchBigUrl: `${base}/rpc-big`,
 				fetch500Url: `${base}/rpc-status500`,
 				wsUrl: `ws://127.0.0.1:${port}/ws`,

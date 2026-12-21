@@ -6,6 +6,8 @@ import "core:fmt"
 import browser "onaz:chain/evm/rpc/browser"
 import rpc "onaz:chain/evm/rpc"
 
+EVMB_CLIENT :: #config(EVMB_CLIENT, false)
+
 foreign import sample_lib "evm_sample"
 
 foreign sample_lib {
@@ -20,6 +22,7 @@ URL_FETCH :: i32(0)
 URL_FETCH_BIG :: i32(1)
 URL_FETCH_500 :: i32(2)
 URL_WS :: i32(3)
+URL_TX :: i32(4)
 URL_MAX :: 512
 SMALL_RESPONSE_LIMIT :: u64(128)
 OVERFLOW_LIMIT :: u64(max(i32)) + 1
@@ -401,6 +404,9 @@ sample_shutdown :: proc() {
 	browser.ws_adapter_destroy(&s.ws_fanout)
 	browser.ws_adapter_destroy(&s.ws_bad)
 	browser.provider_adapter_destroy(&s.provider)
+	when EVMB_CLIENT {
+		sample_api_destroy(s)
+	}
 	alloc := s.allocator
 	free(s, alloc)
 	sample_state = nil
@@ -594,12 +600,29 @@ main :: proc() {
 	if !sample_init_provider(s) {
 		return
 	}
+	when EVMB_CLIENT {
+		tx_buf: [URL_MAX]u8
+		tx_url, tx_ok := sample_read_url(URL_TX, tx_buf[:])
+		if !tx_ok {
+			sample_fail_init(s, "missing host signed tx URL")
+			return
+		}
+		if !sample_api_init(s, tx_url) {
+			return
+		}
+	}
 
 	s.remaining = 18
 	if s.has_provider {
 		s.remaining += 4
 	}
+	when EVMB_CLIENT {
+		s.remaining += 5
+	}
 	sample_submit_jobs(s)
+	when EVMB_CLIENT {
+		sample_api_submit(s)
+	}
 	s.started = true
 	sample_maybe_done(s)
 }
