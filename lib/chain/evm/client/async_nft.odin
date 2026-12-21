@@ -1,6 +1,5 @@
 package client
 
-import "base:runtime"
 import "core:strings"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
@@ -216,35 +215,13 @@ async_erc1155_is_approved_for_all_request :: proc(
 	}
 }
 
-@(private, require_results)
-async_nft_word_result :: proc(
-	result: string,
-	allocator: runtime.Allocator,
-) -> ([32]u8, Error) {
-	word: [32]u8
-	inner, owned, serr := async_read_json_string(result, allocator)
-	if serr != nil {
-		return word, serr
-	}
-	defer if owned {
-		delete(inner, allocator)
-	}
-	if len(inner) < 2 || inner[0] != '0' || (inner[1] != 'x' && inner[1] != 'X') {
-		return word, Error(rpc.Decode_Error.Invalid_Hex)
-	}
-	if _, herr := types.hex_decode_buf(inner[2:], word[:]); herr != .None {
-		return word, Error(herr)
-	}
-	return word, nil
-}
-
 // async_erc721_owner_result strictly decodes an ownerOf address result.
 @(require_results)
 async_erc721_owner_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (types.Address, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return {}, werr
 	}
@@ -258,7 +235,7 @@ async_erc721_balance_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (types.U256, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return {}, werr
 	}
@@ -271,7 +248,7 @@ async_erc721_get_approved_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (types.Address, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return {}, werr
 	}
@@ -284,7 +261,7 @@ async_erc721_is_approved_for_all_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (bool, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return false, werr
 	}
@@ -297,7 +274,7 @@ async_erc1155_balance_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (types.U256, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return {}, werr
 	}
@@ -310,7 +287,7 @@ async_erc1155_is_approved_for_all_result :: proc(
 	result: string,
 	allocator := context.allocator,
 ) -> (bool, Error) {
-	word, werr := async_nft_word_result(result, allocator)
+	word, werr := async_read_word_result(result, allocator)
 	if werr != nil {
 		return false, werr
 	}
