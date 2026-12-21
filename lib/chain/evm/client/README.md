@@ -113,6 +113,25 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
 `Client.switch_chain_enabled` is set and a switch provider is installed
 (optionally constrained by `switch_chain_target`).
 
+### Fee calculations
+
+These helpers use integer arithmetic and perform no RPC calls. Prices are
+in wei per gas. A basis point is 0.01%, so `1000` means 10%.
+
+- `eip1559_next_base_fee(base, used, limit)` applies the standard post-London
+  Ethereum rule. Chains with different fee parameters need their own rule.
+- `eip1559_validate_fee_caps(max_fee, tip)` rejects tips above the cap.
+  `eip1559_effective_gas_price(base, max_fee, tip)` also rejects a base fee
+  above the cap and returns the price payable in that block.
+- `fee_replacement_bump_ceil(old, bps)` requires a positive bump and rounds
+  up with at least one wei of growth. Apply it separately to each fee cap.
+  The receiving node determines whether a replacement is acceptable.
+- `gas_limit_with_buffer(estimate, bps)` rounds up. Check the result against
+  the block gas limit before use.
+
+Invalid inputs return `Invalid_Params`; unrepresentable results return
+`Fee_Overflow`. The helpers do not change transaction fill defaults.
+
 ### Wallet events for a single origin
 
 Create one `wallet_events_subscribe` subscription per trusted, canonical
