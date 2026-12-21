@@ -91,6 +91,8 @@ validates capacities to i32.
   `fetch_adapter_cancel(adapter, id) -> bool`,
   `fetch_adapter_pending(adapter) -> int`,
   `fetch_adapter_destroy(adapter)`.
+  For deadlines, cancellation groups and retries of allowlisted reads across
+  verified same-chain endpoints, see [Fetch policy](FETCH_POLICY.md).
 - `Ws_Adapter`: same names with the `ws_adapter_` prefix and
   `ws_adapter_init(url, options, allocator)`. The adapter lazily reopens the
   JS WebSocket channel after a close/error event; in-flight ids fail with
@@ -100,6 +102,7 @@ validates capacities to i32.
   `provider_adapter_cancel`, `provider_adapter_pending`,
   `provider_adapter_destroy`. Init returns `Transport_Error.Not_Configured`
   when no provider is available.
+  [EIP-6963 discovery](DISCOVERY.md) lets the user select a provider explicitly.
 
 `begin` returns `(0, err)` and burns no pending slot when the host refuses a
 synchronous start (for example `Subscription_Queue_Full` or
