@@ -554,10 +554,16 @@ async function main() {
 				case "eth_estimateGas": reply("0x5208"); return;
 				case "eth_maxPriorityFeePerGas": reply("0x77359400"); return;
 				case "eth_feeHistory":
+					if (!Array.isArray(params) || params.length !== 3 ||
+						params[0] !== "0x1" || params[1] !== "latest" ||
+						!Array.isArray(params[2]) || params[2].length !== 1 || params[2][0] !== 50) {
+						error(-32602, "expected one block and the median reward");
+						return;
+					}
 					reply({
 						oldestBlock: "0x10",
 						baseFeePerGas: ["0x3b9aca00", "0x3b9aca00"],
-						gasUsedRatio: [0.5, 0.5],
+						gasUsedRatio: [0.5],
 						reward: [["0x59682f00"]],
 					});
 					return;
