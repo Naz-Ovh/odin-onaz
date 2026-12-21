@@ -377,7 +377,9 @@ test_async_tx_approval_reject_stale_token_and_restart :: proc(t: ^testing.T) {
 	defer async_tx_destroy(&s)
 
 	req := async_test_full_req(to)
-	data := req.data.?
+	// Mutate a private copy: other tests sign the shared fixture concurrently.
+	data := async_tx_test_data
+	req.data = data[:]
 	act, err := async_tx_start(&c, &s, req, context.allocator)
 	testing.expect(t, err == nil)
 	testing.expect_value(t, act.kind, Async_Tx_Action_Kind.Approve)

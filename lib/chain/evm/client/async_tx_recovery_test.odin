@@ -472,6 +472,10 @@ test_async_tx_recovery_destroy_reinit_stale_completion :: proc(t: ^testing.T) {
 	ev1, err := rec_test_prepare(&env)
 	testing.expect(t, err == nil)
 	testing.expect_value(t, ev1.prepare_generation, u64(1))
+	// The second prepare reuses the same scratch bytes. Keep the first save
+	// independently, as a delayed storage completion would.
+	first_record := env.record_buf
+	ev1.record = first_record[:len(ev1.record)]
 	old_save := Async_Tx_Recovery_Save{
 		prepare_generation = ev1.prepare_generation,
 		storage_session    = REC_TEST_SESSION,
