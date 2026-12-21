@@ -154,6 +154,43 @@ Types: `Block_Tag` (`u64` or `Block_Tag_Name`), `Call_Request` (all
 - `client_next_id(c) -> u64` and the public `Client.max_response_bytes`
   cap (default `DEFAULT_MAX_RESPONSE_BYTES`, 4 MiB).
 
+### Optional deadlines and retries
+
+`Async_Policy` coordinates individual requests using caller-owned slots.
+It never sends a request or starts a timer. Keep one stable endpoint list
+for its lifetime and mark an endpoint verified only after checking its live
+chain ID. Use the same monotonic time unit throughout.
+
+1. Call `async_policy_init` with slot storage and verified endpoints. Submit
+   the actual RPC method and timeout durations to `async_policy_submit`.
+   Zero disables a timeout. Keep the original method and parameters stable
+   for every attempt associated with the returned logical ID.
+2. For `.Start_Attempt`, build a request with `async_begin` on the selected
+   endpoint. Before sending it, call `async_policy_mark_started` with the
+   logical ID, attempt, new session request ID and current time. Send only on
+   status `.Ok` and action `.None`. Otherwise cancel the newly built session
+   request and release its bytes. Cancel the logical operation if building
+   the request failed.
+3. Capture the three IDs with the transport callback. Pass them and the
+   transport outcome to `async_policy_on_event` before consuming a session
+   entry. Ignore `.Stale`. On a timely successful transport completion,
+   call `async_complete` to validate and decode the response. A successful
+   transport can still carry an RPC error.
+4. For `.Retry_Scheduled`, release the old attempt on the returned endpoint.
+   The next `.Start_Attempt` selects the next verified endpoint. Only
+   allowlisted reads can retry after attempt timeout or HTTP/WebSocket
+   transport failure. RPC errors, unknown methods and writes never retry.
+5. After each transition, use `async_policy_next_deadline` to arm one host
+   timer or disarm it when no deadline remains. On expiry drain
+   `async_policy_advance` at the current tick until status `.None`.
+   The overall deadline takes precedence over a simultaneous attempt timeout.
+
+`async_policy_cancel` ends one logical operation. To cancel a group, call
+`async_policy_cancel_group` until status `.None`. Abort outstanding transport
+work for each cancelled or timed-out request. A timed-out broadcast can
+still reach the network. Discard old callbacks and timers before reinitializing
+the policy, since logical IDs restart at one.
+
 ### Errors and ownership
 
 `Error :: union { Transport_Error, Rpc_Error, Decode_Error }`. A
