@@ -212,6 +212,19 @@ The coordinator stores no durable state. Size slots for concurrent attempts
 and the account array for distinct chain/signer pairs with retained floors.
 Capacity exhaustion returns an error and leaves existing reservations intact.
 
+### Recognizing a replacement
+
+Pass a verified canonical block, the candidate transaction and its receipt to
+`tx_replacement_observe`. The host must verify the chain and trust the decoded
+transaction fields. The helper compares identities and block membership; it
+does not reconstruct the transaction hash or verify a block proof.
+
+`Original_Mined` and `Replaced` both include a `reverted` flag. A zero-value
+self-send with empty input may suggest cancellation, but cannot establish intent.
+Missing or inconsistent evidence gives `Insufficient`. Recheck after a reorg,
+and verify finality separately before retiring a nonce. A timeout or a missing
+receipt alone cannot establish that the transaction was dropped.
+
 ### Low-level
 
 - `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,
