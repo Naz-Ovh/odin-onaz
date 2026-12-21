@@ -191,6 +191,27 @@ Protect access to the slot. The codec checks structure; it cannot authenticate
 storage or prove a transaction reached the network. Decoded origins borrow
 the input bytes. Copy a browser load result before retaining it past its callback.
 
+### Coordinating nonces across origins
+
+Use one `Nonce_Coordinator` for every origin sharing a signer. Serialize access
+in the host and initialize the slot and account arrays once. Keep each borrowed
+origin string alive and unchanged until its last slot is released or retired.
+
+1. Verify the chain, restore permissions, and import unresolved recovery records
+   with `nonce_coord_import_unknown` before taking new reservations.
+2. Pass a fresh pending nonce to `nonce_coord_reserve`. Put the returned nonce
+   into the transaction before approval. Keep the reference with that attempt.
+3. Use `nonce_coord_release` only if signing and submission never occurred.
+   Once signed, bind the exact attempt with `nonce_coord_bind` before dispatch.
+   If binding fails, stop dispatch and reconcile the signed attempt.
+4. Retire a slot with `nonce_coord_retire` only after independently verifying
+   that the finalized account nonce exceeds the reserved nonce. The account
+   retains its finalized floor for the coordinator's lifetime.
+
+The coordinator stores no durable state. Size slots for concurrent attempts
+and the account array for distinct chain/signer pairs with retained floors.
+Capacity exhaustion returns an error and leaves existing reservations intact.
+
 ### Low-level
 
 - `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,
