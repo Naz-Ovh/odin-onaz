@@ -113,6 +113,27 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
 `Client.switch_chain_enabled` is set and a switch provider is installed
 (optionally constrained by `switch_chain_target`).
 
+### Wallet events for a single origin
+
+Create one `wallet_events_subscribe` subscription per trusted, canonical
+browser origin. Keep the origin string alive and immutable while the
+subscription or any returned event refers to it. Each call returns
+`(event, emitted, err)`. Check the error first, then deliver only emitted
+events to the matching origin.
+
+- Call `wallet_events_connect` after verifying the live chain. After a
+  verified switch, use `wallet_events_sync_chain`. Both compare the host's
+  observation with the client's committed chain ID.
+- Call `wallet_events_sync_accounts` after connection, a grant, a revocation,
+  or a signer change. It derives the visible account from the active signer
+  and the origin's grant. An absent account on an `Accounts_Changed` event
+  means the host should publish `[]`.
+- Call `wallet_events_disconnect` on transport loss. Reconnect and sync
+  accounts after restoring the connection.
+
+Subscriptions perform no I/O and install no listeners. Provider notifications
+can prompt a refresh. They cannot establish a grant or verify the chain.
+
 ### Optional recovery for asynchronous broadcasts
 
 Use this flow when a wallet can stop between submitting a transaction and
