@@ -68,6 +68,7 @@ WASM_PKGS :: [?]string{
 	"ratelimit",
 	"crypto/jwt",
 	"crypto/totp",
+	"crypto/webauthn",
 	"nimage/ico",
 	"nimage/webp",
 	"crypto/bip39",
