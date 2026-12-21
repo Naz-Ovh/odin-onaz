@@ -221,29 +221,82 @@ encode_params_buf :: proc(param_types: []Abi_Type, values: []Abi_Value, dst: []u
 	return out, .None
 }
 
-// encode_call returns the 4-byte function selector for signature
-// followed by encode_params(param_types, values).
-@(require_results)
-encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error) {
-	if err := validate_params(param_types, values); err != .None {
-		return nil, err
+@(private, require_results)
+encode_call_prepare :: proc(
+	param_types: []Abi_Type,
+	values: []Abi_Value,
+) -> (Seq_View, int, Error) {
+	if verr := validate_params(param_types, values); verr != .None {
+		return {}, 0, verr
 	}
 	view := Seq_View{kind = .Types, types = param_types}
 	params_size, serr := encode_seq_view_at(view, values, nil, 0, .Count, 0)
 	if serr != .None {
-		return nil, serr
+		return {}, 0, serr
 	}
 	total, terr := checked_add_pos(4, params_size)
 	if terr != .None {
-		return nil, terr
+		return {}, 0, terr
+	}
+	return view, total, .None
+}
+
+@(private, require_results)
+encode_call_write_at :: proc(
+	selector: [4]u8,
+	view: Seq_View,
+	values: []Abi_Value,
+	dst: []u8,
+) -> Error {
+	out := dst[:4]
+	out[0] = selector[0]
+	out[1] = selector[1]
+	out[2] = selector[2]
+	out[3] = selector[3]
+	if _, werr := encode_seq_view_at(view, values, dst, 4, .Write, 0); werr != .None {
+		return werr
+	}
+	return .None
+}
+
+// encode_call returns the 4-byte function selector for signature
+// followed by encode_params(param_types, values).
+@(require_results)
+encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error) {
+	view, total, perr := encode_call_prepare(param_types, values)
+	if perr != .None {
+		return nil, perr
 	}
 	out, oerr := make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
 	sel := function_selector(signature)
-	copy(out[:4], sel[:])
-	if _, werr := encode_seq_view_at(view, values, out, 4, .Write, 0); werr != .None {
+	if werr := encode_call_write_at(sel, view, values, out); werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	return out, .None
+}
+
+// encode_call_selector builds calldata from an already-validated selector
+// without hashing a signature; counting and writing are shared with encode_call.
+@(require_results)
+encode_call_selector :: proc(
+	selector: [4]u8,
+	param_types: []Abi_Type,
+	values: []Abi_Value,
+	allocator := context.allocator,
+) -> ([]u8, Error) {
+	view, total, perr := encode_call_prepare(param_types, values)
+	if perr != .None {
+		return nil, perr
+	}
+	out, oerr := make([]u8, total, allocator)
+	if oerr != nil {
+		return nil, .Alloc_Failed
+	}
+	if werr := encode_call_write_at(selector, view, values, out); werr != .None {
 		delete(out, allocator)
 		return nil, werr
 	}
@@ -254,25 +307,16 @@ encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Va
 // without allocating and returns the written prefix.
 @(require_results)
 encode_call_buf :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, dst: []u8) -> ([]u8, Error) {
-	if err := validate_params(param_types, values); err != .None {
-		return nil, err
-	}
-	view := Seq_View{kind = .Types, types = param_types}
-	params_size, serr := encode_seq_view_at(view, values, nil, 0, .Count, 0)
-	if serr != .None {
-		return nil, serr
-	}
-	total, terr := checked_add_pos(4, params_size)
-	if terr != .None {
-		return nil, terr
+	view, total, perr := encode_call_prepare(param_types, values)
+	if perr != .None {
+		return nil, perr
 	}
 	if len(dst) < total {
 		return nil, .Buffer_Too_Small
 	}
-	out := dst[:total]
 	sel := function_selector(signature)
-	copy(out[:4], sel[:])
-	if _, werr := encode_seq_view_at(view, values, out, 4, .Write, 0); werr != .None {
+	out := dst[:total]
+	if werr := encode_call_write_at(sel, view, values, out); werr != .None {
 		return nil, werr
 	}
 	return out, .None
