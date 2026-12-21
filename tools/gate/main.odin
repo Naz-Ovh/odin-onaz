@@ -84,6 +84,7 @@ WASM_PKGS :: [?]string{
 	"chain/hedera/core",
 	"chain/wallet",
 	"chain/wallet/browser",
+	"../examples/wallet_browser",
 	"id/nuuid",
 	"id/ulid",
 	"id/nanoid",
