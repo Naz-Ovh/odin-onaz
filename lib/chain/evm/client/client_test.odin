@@ -154,6 +154,11 @@ test_fill_tx_eip1559_and_legacy :: proc(t: ^testing.T) {
 			response = `{"jsonrpc":"2.0","id":1,"result":"0x9"}`,
 		},
 		{
+			method   = "eth_feeHistory",
+			params   = "",
+			response = `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`,
+		},
+		{
 			method   = "eth_gasPrice",
 			params   = "[]",
 			response = `{"jsonrpc":"2.0","id":1,"result":"0x3b9aca00"}`,

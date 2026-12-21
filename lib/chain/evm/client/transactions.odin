@@ -157,15 +157,24 @@ Fee_Probe :: struct {
 }
 
 @(private, require_results)
-probe_fee_history :: proc(c: ^Client, allocator: runtime.Allocator) -> Fee_Probe {
-	result := Fee_Probe{probed = true}
+rpc_method_unsupported :: proc(err: rpc.Error) -> bool {
+	switch v in err {
+	case rpc.Rpc_Error:
+		return v.code == -32601
+	case rpc.Transport_Error, rpc.Decode_Error:
+		return false
+	}
+	return false
+}
+
+@(private, require_results)
+probe_fee_history :: proc(c: ^Client, allocator: runtime.Allocator) -> (Fee_Probe, rpc.Error) {
 	fh, err := rpc.fee_history(&c.rpc, 1, rpc.Block_Tag_Name.Latest, []f64{50}, allocator)
 	if err != nil {
-		tmp := err
-		rpc.error_destroy(&tmp, allocator)
-		return result
+		return {}, err
 	}
 	defer rpc.fee_history_destroy(&fh, allocator)
+	result := Fee_Probe{probed = true}
 	if len(fh.base_fee_per_gas) > 0 {
 		result.base = fh.base_fee_per_gas[len(fh.base_fee_per_gas) - 1]
 		result.has_base = true
@@ -177,7 +186,7 @@ probe_fee_history :: proc(c: ^Client, allocator: runtime.Allocator) -> Fee_Probe
 			result.has_reward = true
 		}
 	}
-	return result
+	return result, nil
 }
 
 // eip1559_caps_invalid reports whether a resolved EIP-1559/7702 cap pair has tip > max_fee.
@@ -201,7 +210,11 @@ fill_1559_fees :: proc(
 		max_fee_set = true
 	} else {
 		if !probe.probed {
-			probe = probe_fee_history(c, allocator)
+			next_probe, perr := probe_fee_history(c, allocator)
+			if perr != nil {
+				return {}, {}, map_rpc_error(perr)
+			}
+			probe = next_probe
 		}
 		if !probe.has_base {
 			return {}, {}, Error(Client_Error.No_Base_Fee)
@@ -221,7 +234,12 @@ fill_1559_fees :: proc(
 			priority = mp
 		} else {
 			if !probe.probed {
-				probe = probe_fee_history(c, allocator)
+				fallback_probe, perr := probe_fee_history(c, allocator)
+				if perr != nil {
+					rpc.error_destroy(&perr, allocator)
+				} else {
+					probe = fallback_probe
+				}
 			}
 			if probe.has_reward {
 				tmp := merr
@@ -282,7 +300,17 @@ choose_tx_kind :: proc(
 	} else if req.gas_price != nil {
 		kind = .Legacy
 	} else {
-		probe = probe_fee_history(c, allocator)
+		next_probe, perr := probe_fee_history(c, allocator)
+		if perr != nil {
+			if rpc_method_unsupported(perr) {
+				rpc.error_destroy(&perr, allocator)
+				probe = Fee_Probe{probed = true}
+			} else {
+				return {}, {}, map_rpc_error(perr)
+			}
+		} else {
+			probe = next_probe
+		}
 		if probe.has_base {
 			kind = .Eip_1559
 		} else {
