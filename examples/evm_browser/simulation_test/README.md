@@ -22,6 +22,13 @@ Coverage:
 - All builder validation failures (fees, block selector, block gasLimit,
   state/stateDiff conflict, duplicate accounts/slots, nil builder) return their
   `Simulation_Error` with zero fetch/provider requests and zero callbacks.
+- Typed helper entry points (`fetch_adapter_begin_simulation` and
+  `provider_adapter_begin_simulation`) preserve mapped validation errors,
+  exact wire params, borrowed-param lifetime, RPC error propagation, and OOM
+  allocation failures with zero dispatch or pending slots. A five-account /
+  five-slot fixture exercises both validation-scratch and request-allocation
+  failure points through `rpc.simulate_call_begin` and the existing adapter
+  dispatch cleanup path.
 
 Limits:
 - Browser adapters expose only method + raw params-array entry points, not

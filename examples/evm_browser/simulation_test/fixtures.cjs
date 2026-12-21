@@ -118,6 +118,19 @@ const VALIDATION_ERRORS = Object.freeze([
 	{ case_id: 110, error: 1, label: "nil destination builder" },
 ]);
 
+const TYPED_VALIDATION_ERRORS = Object.freeze([
+	{ case_id: 100, error: 28, label: "gasPrice conflicts with 1559 fees" },
+	{ case_id: 101, error: 28, label: "priority fee without max fee" },
+	{ case_id: 102, error: 28, label: "max fee below priority fee" },
+	{ case_id: 103, error: 28, label: "nil block selector" },
+	{ case_id: 104, error: 28, label: "invalid block tag enum" },
+	{ case_id: 105, error: 28, label: "zero block gasLimit override" },
+	{ case_id: 106, error: 21, label: "state and stateDiff together" },
+	{ case_id: 107, error: 21, label: "duplicate state override account" },
+	{ case_id: 108, error: 21, label: "duplicate state slot" },
+	{ case_id: 109, error: 21, label: "duplicate stateDiff slot" },
+]);
+
 const VET = [
 	"-vet",
 	"-vet-style",
@@ -334,6 +347,7 @@ module.exports = {
 	ADDR_B,
 	EXPECTED_CASES,
 	VALIDATION_ERRORS,
+	TYPED_VALIDATION_ERRORS,
 	build_opt_in_wasm,
 	create_fake_fetch,
 	create_fake_provider,
