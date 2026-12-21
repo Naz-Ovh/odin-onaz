@@ -83,6 +83,7 @@ WASM_PKGS :: [?]string{
 	"crypto/vault",
 	"chain/hedera/core",
 	"chain/wallet",
+	"chain/wallet/browser",
 	"id/nuuid",
 	"id/ulid",
 	"id/nanoid",
