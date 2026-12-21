@@ -5,9 +5,11 @@ Browser host adapters for the sans-I/O async RPC session in
 `WebSocket`, and an optional injected EIP-1193 provider on `js_wasm32`.
 
 The Odin package is `evm_rpc_browser`; all Odin files carry `#+build js`.
-`host.js` is the complete dependency-free JS bridge. It uses only
-`globalThis`, `fetch`, `WebSocket`, `AbortController`, `TextEncoder` and
-`TextDecoder`, so it also works in extension workers without DOM globals.
+`host.js` is the complete default dependency-free JS bridge; opt-in event
+builds additionally load the pure `provider_events_codec.js` and
+`provider_events_host.js` wrapper. The default bridge uses only `globalThis`,
+`fetch`, `WebSocket`, `AbortController`, `TextEncoder` and `TextDecoder`, so it
+also works in extension workers without DOM globals.
 Neither the adapters nor `host.js` contain secrets. Keep endpoints and
 credentials in application configuration, not in checked-in JS.
 
@@ -121,6 +123,112 @@ Provider rejections are turned into a synthetic JSON-RPC error response with
 the provider's numeric `code`, `message` and serializable `data`, then parsed
 normally by `async_complete`.
 
+Structured provider errors live in `onaz:chain/evm/rpc`:
+
+```odin
+Provider_Error_Kind :: enum u8 {
+	Unknown, User_Rejected, Unauthorized, Unsupported_Method,
+	Disconnected, Chain_Disconnected, Unrecognized_Chain, Internal,
+}
+Provider_Error :: struct {
+	kind: Provider_Error_Kind, code: i64, message: string, data: string,
+}
+provider_error_parse(err: rpc.Error) -> (Provider_Error, bool)
+```
+
+`provider_error_parse` allocates nothing and borrows `message`/`data` from the
+source `Rpc_Error` while it is alive. It classifies EIP-1193 codes 4001, 4100,
+4200, 4900, 4901, 4902 and -32603; any other RPC code is preserved with
+`kind == .Unknown`. Nil, transport and decode errors return `false`.
+
+### Provider events (explicit build and host opt-in)
+
+Provider events are compiled only with `-define:EVM_PROVIDER_EVENTS=true`.
+Without that define `provider_events.odin` emits no exports, imports, state or
+runtime code, and default modules stay byte-for-byte in the original import and
+export shape. Provider events are also a separate move-only session, not fields
+on `Provider_Adapter` and not active by default. Opening one performs no
+provider request, changes no provider or adapter state and never resolves a
+global provider itself; it only attaches listeners to the provider already
+resolved by an explicitly opened provider channel.
+
+```odin
+Provider_Event_Kind :: enum u8 {
+	Connect, Disconnect, Accounts_Changed, Chain_Changed, Message,
+}
+Provider_Event_Mask :: bit_set[Provider_Event_Kind]
+Provider_Event_Failure_Kind :: enum u8 {
+	Invalid_Event, Event_Too_Large, Reentrant_Dropped, Allocation_Failed,
+}
+Provider_Event :: struct {
+	kind: Provider_Event_Kind, chain_id: Maybe(u64), accounts: []types.Address,
+	error_code: i64, message_type: string, message_data: string,
+	failure: Maybe(Provider_Event_Failure_Kind),
+}
+Provider_Event_Proc :: proc(user: rawptr, event: Provider_Event)
+Provider_Event_Options :: struct {
+	user: rawptr, on_event: Provider_Event_Proc,
+	mask: Provider_Event_Mask, max_event_bytes: int,
+}
+Provider_Event_Session :: struct { /* move-only handle */ }
+provider_event_open(a: ^Provider_Adapter, options: Provider_Event_Options, allocator := context.allocator) -> (Provider_Event_Session, rpc.Error)
+provider_event_close(e: ^Provider_Event_Session)
+```
+
+`Provider_Event` is borrowed for the callback only. Normal events leave
+`failure` nil. `chain_id` is set only for `Connect` and `Chain_Changed`;
+`accounts` holds validated raw 20-byte addresses for `Accounts_Changed`;
+`error_code` is the safe-integer `error.code` for `Disconnect`; `Message`
+carries the string `type` and `message_data` as bounded JSON-like text (empty
+when `data` is `undefined`). A nil `on_event` fails `Decode_Error.Wrong_Type`.
+`mask` selects the subscribed events; an empty mask attaches no listeners.
+`max_event_bytes` defaults to `DEFAULT_PROVIDER_EVENT_BYTES` (4 MiB) when zero,
+rejects negative values with `Decode_Error.Wrong_Type` and values above
+`max(i32)` with `Decode_Error.Overflow`.
+
+Invalid, oversize, dropped reentrant and JS transfer/serializer allocation
+failures are reported visibly through the same callback with `failure` set to
+the matching `Provider_Event_Failure_Kind`; `kind` identifies the originating
+subscription and all payload fields are empty. Failure notifications are queued
+in fixed bounded storage and drained iteratively after the current callback
+returns, never recursively inside it. A reentrant provider emit while an event
+callback or failure report is active is dropped and queued as
+`Reentrant_Dropped`. Failure reporting uses a scalar export with no transfer
+buffer allocation, so allocation failures remain reportable.
+
+`provider_event_open` returns `Not_Configured` for a nil/destroyed adapter or
+missing provider channel, `Unsupported_Transport` when the explicit host wrapper
+or `provider.on`/`provider.removeListener` support is absent, `Custom_Failed`
+when listener setup fails or an event session is already active on that
+provider channel, and `Allocation_Failed` if local state/route storage fails.
+Only one active event session is allowed per provider channel; close it before
+reopening. `provider_event_close` is idempotent, safe on a zero session,
+unregisters routing before calling the host, attempts host listener removal
+immediately, and defers freeing state until an in-flight callback returns if
+called reentrantly from inside that callback. A throwing `removeListener` is
+contained: listeners are marked inactive first, so stale calls are dropped. No
+callback is routed after close or after the provider adapter is destroyed. The
+JS wrapper intercepts `bridge_channel_close` so destroying the adapter detaches
+all event listeners immediately; the caller still owns closing the Odin session
+to release its state.
+
+Event delivery is synchronous and bounded. The pure codec validates chain ids
+as canonical `0x` quantities up to u64, `accountsChanged` entries as 20-byte
+hex addresses and `disconnect.error.code` as a safe integer. Message data is
+serialized incrementally with a manual UTF-8/JSON encoder into capped chunks:
+it checks byte budget before final payload allocation, rejects oversized
+strings/arrays/keys early, enforces a depth bound (64), detects cycles, catches
+hostile getters/proxies/serialization errors and never calls unbounded
+`JSON.stringify`. Malformed or hostile events never escape into the provider or
+WASM call. The host validates the encoded total is `0 < total <= min(max_event_bytes, max(i32))`
+before allocation or any Odin pointer conversion, checks the allocated pointer
+lies within the WASM memory buffer before creating the view, and calls
+`onaz_rpc_browser_free` if bounds validation or the copy fails. Odin verifies
+the ABI byte length against the session max before converting the pointer to a
+slice and frees the transfer buffer on stale-route, oversize and decode-failure
+paths as well as after successful callbacks. Default adapter init and the
+default build allocate nothing and add no listeners or exports.
+
 ## JS host integration
 
 Include `host.js` after Odin's `core/sys/wasm/js/odin.js`. `host.js` is a UMD
@@ -147,7 +255,43 @@ defaults to `globalThis.ethereum`), `fetch` override, and `WebSocket`
 constructor override. The bridge owns the `onaz_rpc_browser_alloc`,
 `onaz_rpc_browser_free`, `onaz_rpc_browser_deliver`,
 `onaz_rpc_browser_ws_frame` and `onaz_rpc_browser_ws_closed` exports; script
-runtime must supply the matching JS import module or instantiate fails.
+runtime must supply the matching JS import module or instantiate fails. The
+default `host.js` has no provider-event code, options or overhead.
+
+When using the opt-in event build, load `provider_events_codec.js` and
+`provider_events_host.js` (browser globals `onazProviderEventsCodec` and
+`onazProviderEventsHost`; Node `require("./provider_events_host.js")` loads the
+codec automatically), then use the wrapper's `create_imports` instead of
+calling `host.js` directly:
+
+```html
+<script src="/odin.js"></script>
+<script src="/host.js"></script>
+<script src="/provider_events_codec.js"></script>
+<script src="/provider_events_host.js"></script>
+```
+
+```js
+const providerEvents = onazProviderEventsHost.create_imports(wmi, {
+	provider: explicitProvider, // explicit object or getter; required
+});
+const bridge = providerEvents;
+```
+
+`provider_events_codec.js` contains only pure validation and bounded manual
+UTF-8/JSON encoding. `provider_events_host.js` owns provider resolution,
+listener/session lifecycle, failure queueing and the destroy hook; it adds only
+the event bridge imports (the opt-in Odin build exports the scalar failure
+callback) and wraps `bridge_provider_open`/`bridge_channel_close` so adapter
+destroy detaches listeners reliably. Default modules that do not import event
+symbols never need or load these files. The opt-in wrapper requires an explicit
+`provider` object or getter: when `provider` is omitted, undefined or null it
+returns `Not_Configured` from provider adapter init and never reads
+`globalThis.ethereum` as an accidental fallback. It resolves the configured
+provider once per provider-channel open; only the explicit channel's provider
+receives `.on`/`.removeListener` calls when `provider_event_open` runs. Event
+symbols and exports are compiled only into a WASM module built with
+`-define:EVM_PROVIDER_EVENTS=true`.
 
 ### Manifest V3 service workers
 
@@ -161,9 +305,12 @@ importScripts("odin.js", "host.js");
 ```
 
 Use the host integration above inside the worker, with the packaged
-WASM bytes. The example page's `loader.js` requires a DOM. Pass
-`provider: null` to disable provider lookup, or supply a trusted
-provider explicitly. A page's injected provider is outside the worker.
+WASM bytes. Event builds also bundle and `importScripts` `provider_events_codec.js`
+and `provider_events_host.js` in that order. The example page's `loader.js`
+requires a DOM. Pass `provider: null` to disable provider lookup, or supply a
+trusted provider explicitly; opt-in event wrappers require an explicit provider
+and never fall back to a global injected provider. A page's injected provider
+is outside the worker.
 
 Allow WASM in the [extension policy](https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy).
 For cross-origin requests without CORS support, grant access only to
@@ -205,6 +352,23 @@ before considering resubmission.
 - `host.js` reads request bytes from wasm views that fetch/parse/send APIs
   consume synchronously; do not retain those views. Response bytes are copied
   once into Odin-owned transfer storage and freed by the exported callback.
+- Provider event delivery is not a queue: callbacks are synchronous and
+  provider emits while an event callback or failure report is active are
+  dropped and reported as `Reentrant_Dropped` from a fixed 64-entry failure
+  queue drained iteratively (up to 256 rounds per listener turn); failures
+  beyond those caps are dropped to keep memory and recursion bounded.
+  Per-event JS-to-WASM transfer allocation/bounds/copy failures are reported as
+  `Allocation_Failed` and free any allocated transfer buffer; open/listener
+  support/attach failures are returned visibly by `provider_event_open`.
+  Message data serialization is incremental and bounded but still rejects
+  non-JSON-like values (`BigInt`, symbols/functions at the root) and does not
+  invoke `toJSON`. Untrusted object enumeration and Proxy traps (`for...in`,
+  `ownKeys`/`getOwnPropertyDescriptor`, getters, custom serialization hooks) run
+  inside the JS engine before the encoder sees their results: the wrapper caps
+  output bytes, depth (64), cycles and its own chunk allocations, but cannot cap
+  CPU/memory spent inside hostile Proxy traps or provider-owned event objects and
+  strings before the event boundary. Discovery (EIP-6963) and client wallet
+  routing events are not part of this event API.
 
 ## Files
 
@@ -215,11 +379,26 @@ before considering resubmission.
 | `fetch.odin` | Fetch adapter |
 | `ws.odin` | WebSocket adapter, frame id routing, close/reconnect handling |
 | `provider.odin` | Optional injected EIP-1193 provider adapter |
-| `host.js` | Dependency-free native fetch/WebSocket/provider bridge (no DOM, no secrets) |
+| `provider_events.odin` | `EVM_PROVIDER_EVENTS`-gated event sessions, bounded decode/failure reporting, safe close/destroy routing |
+| `host.js` | Dependency-free native fetch/WebSocket/provider bridge (no DOM, no secrets, unchanged default) |
+| `provider_events_codec.js` | Pure opt-in event validation and bounded manual UTF-8/JSON encoder |
+| `provider_events_host.js` | Optional opt-in wrapper: explicit provider resolution, event listeners, failure queue, transfer bounds/free, destroy detach |
 | `README.md` | This document |
 
 ## Run and test
 
 See [`examples/evm_browser/README.md`](../../../../../examples/evm_browser/README.md)
 for a complete `js_wasm32` sample, local Node fixture server and runtime test
-commands.
+commands. The dedicated opt-in event regression suite is in
+`examples/evm_browser/provider_events_test/`:
+
+```sh
+node examples/evm_browser/provider_events_test/run_node.cjs
+```
+
+It builds its own `js_wasm32` module with `-define:EVM_PROVIDER_EVENTS=true`,
+a generated test-file overlay and the optional codec/host wrapper modules, then
+checks event delivery, failure reporting, bounded serialization, transfer
+bounds/free failures, explicit-provider enforcement, reentrant close/reopen,
+stale listener containment, adapter destroy detach and measurement output
+without touching default modules.
