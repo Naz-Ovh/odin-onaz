@@ -354,6 +354,47 @@ simulation_builder_rollback :: proc(
 	}
 }
 
+// simulation_params_measure validates params once and returns the exact byte
+// width of their unchecked write for initial_sep. Private shared helper used by
+// eth_call_params_write and the opt-in request builder.
+@(private, require_results)
+simulation_params_measure :: proc(
+	params: Eth_Call_Params,
+	allocator: runtime.Allocator,
+	initial_sep: bool,
+) -> (needed: int, err: Simulation_Error) {
+	if verr := eth_call_params_validate(params, allocator); verr != .None {
+		return 0, verr
+	}
+	size_writer := Simulation_Writer{ok = true}
+	simulation_write_params_unchecked(&size_writer, params, initial_sep)
+	if !size_writer.ok || size_writer.count < 0 {
+		return 0, .Overflow
+	}
+	return size_writer.count, .None
+}
+
+// simulation_params_write_checked performs only the checked write pass using a
+// width from simulation_params_measure. It never validates or measures again.
+@(private, require_results)
+simulation_params_write_checked :: proc(
+	b: ^strings.Builder,
+	params: Eth_Call_Params,
+	needed: int,
+	initial_sep: bool,
+) -> bool {
+	if b == nil || needed < 0 {
+		return false
+	}
+	start_len := len(b.buf)
+	if u64(start_len) + u64(needed) > u64(max(int)) {
+		return false
+	}
+	write_writer := Simulation_Writer{b = b, ok = true}
+	simulation_write_params_unchecked(&write_writer, params, initial_sep)
+	return write_writer.ok && write_writer.count == needed && len(b.buf) == start_len + needed
+}
+
 // eth_call_params_write directly appends checked Geth eth_call params into a
 // builder holding the request prefix. Exact size is calculated with checked
 // arithmetic; exact-fit growth uses the builder's real allocator, never the
@@ -369,18 +410,12 @@ eth_call_params_write :: proc(
 	if b == nil {
 		return .Invalid_Builder
 	}
-	if err := eth_call_params_validate(params, allocator); err != .None {
+	initial_sep := simulation_builder_needs_param_sep(b)
+	needed, err := simulation_params_measure(params, allocator, initial_sep)
+	if err != .None {
 		return err
 	}
-
-	initial_sep := simulation_builder_needs_param_sep(b)
-	size_writer := Simulation_Writer{ok = true}
-	simulation_write_params_unchecked(&size_writer, params, initial_sep)
-	if !size_writer.ok || size_writer.count < 0 {
-		return .Overflow
-	}
 	start_len := len(b.buf)
-	needed := size_writer.count
 	if u64(start_len) + u64(needed) > u64(max(int)) {
 		return .Overflow
 	}
@@ -398,9 +433,7 @@ eth_call_params_write :: proc(
 		grew = true
 	}
 
-	write_writer := Simulation_Writer{b = b, ok = true}
-	simulation_write_params_unchecked(&write_writer, params, initial_sep)
-	if !write_writer.ok || write_writer.count != needed || len(b.buf) != total {
+	if !simulation_params_write_checked(b, params, needed, initial_sep) || len(b.buf) != total {
 		simulation_builder_rollback(b, start_len, start_cap, old_allocator, grew)
 		return .Allocation_Failed
 	}
