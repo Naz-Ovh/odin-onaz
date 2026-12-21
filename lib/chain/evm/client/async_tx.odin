@@ -115,7 +115,7 @@ async_tx_start :: proc(
 			nonce_supplied = nonce_supplied,
 		},
 	}
-	return async_tx_advance(c, s)
+	return async_tx_advance(c, s, true)
 }
 
 // async_tx_on_sent records the host session id for a begun Send action. The
@@ -205,7 +205,7 @@ async_tx_on_reply_error :: proc(
 		if f, ok := &s.data.(Async_Tx_Fill); ok {
 			if _, has_kind := f.req.kind.?; !has_kind && async_tx_rpc_method_not_found(err) {
 				f.probe = Fee_Probe{probed = true}
-				return async_tx_advance(c, s)
+				return async_tx_advance(c, s, false)
 			}
 		}
 	}
@@ -231,7 +231,7 @@ async_tx_on_reply_result :: proc(
 		}
 		f.req.chain_id = id
 		c.chain_id = id
-		return async_tx_advance(c, s)
+		return async_tx_advance(c, s, true)
 	case .Fee_Probe:
 		f, ok := &s.data.(Async_Tx_Fill)
 		if !ok {
@@ -242,7 +242,7 @@ async_tx_on_reply_result :: proc(
 			return async_tx_fail_owned_rpc(s, derr)
 		}
 		f.probe = probe
-		return async_tx_advance(c, s)
+		return async_tx_advance(c, s, false)
 	case .Priority_Fallback_Probe:
 		return async_tx_priority_probe_reply(c, s, raw_result)
 	case .Nonce:
@@ -255,7 +255,7 @@ async_tx_on_reply_result :: proc(
 			return async_tx_fail(s, Error(Client_Error.Internal))
 		}
 		f.req.nonce = v
-		return async_tx_advance(c, s)
+		return async_tx_advance(c, s, false)
 	case .Gas_Estimate:
 		v, derr := async_tx_decode_result_u64(raw_result, s.allocator)
 		if derr != nil {
@@ -266,7 +266,7 @@ async_tx_on_reply_result :: proc(
 			return async_tx_fail(s, Error(Client_Error.Internal))
 		}
 		f.req.gas_limit = v
-		return async_tx_advance(c, s)
+		return async_tx_advance(c, s, false)
 	case .Gas_Price:
 		v, derr := async_tx_decode_result_u256(raw_result, s.allocator)
 		if derr != nil {
@@ -277,7 +277,7 @@ async_tx_on_reply_result :: proc(
 			return async_tx_fail(s, Error(Client_Error.Internal))
 		}
 		f.req.gas_price = v
-		return async_tx_advance(c, s)
+		return async_tx_advance(c, s, false)
 	case .Max_Priority:
 		v, derr := async_tx_decode_result_u256(raw_result, s.allocator)
 		if derr != nil {
@@ -287,8 +287,7 @@ async_tx_on_reply_result :: proc(
 		if !ok {
 			return async_tx_fail(s, Error(Client_Error.Internal))
 		}
-		f.req.max_priority_fee_per_gas = v
-		return async_tx_advance(c, s)
+		return async_tx_assign_fetched_priority(c, s, f, v)
 	case .Verify_Chain:
 		v, derr := async_tx_decode_result_u64(raw_result, s.allocator)
 		if derr != nil {
@@ -322,8 +321,7 @@ async_tx_priority_fallback :: proc(
 	}
 	if f.probe.probed {
 		if f.probe.has_reward {
-			f.req.max_priority_fee_per_gas = f.probe.reward
-			return async_tx_advance(c, s)
+			return async_tx_assign_fetched_priority(c, s, f, f.probe.reward)
 		}
 		return async_tx_fail_reply_error(s, borrowed_err)
 	}
@@ -353,10 +351,9 @@ async_tx_priority_probe_reply :: proc(
 	}
 	f.probe = probe
 	if f.probe.has_reward {
-		f.req.max_priority_fee_per_gas = f.probe.reward
 		rpc.error_destroy(&f.saved_error, s.allocator)
 		f.saved_error = nil
-		return async_tx_advance(c, s)
+		return async_tx_assign_fetched_priority(c, s, f, f.probe.reward)
 	}
 	return async_tx_fail_saved_error(s)
 }

@@ -7,7 +7,11 @@ import types "onaz:chain/evm/types"
 // Fill progression and transaction assembly for Async_Tx_State.
 
 @(private, require_results)
-async_tx_advance :: proc(c: ^Client, s: ^Async_Tx_State) -> (Async_Tx_Action, Error) {
+async_tx_advance :: proc(
+	c: ^Client,
+	s: ^Async_Tx_State,
+	validate_caps: bool,
+) -> (Async_Tx_Action, Error) {
 	f, ok := &s.data.(Async_Tx_Fill)
 	if !ok {
 		return async_tx_fail(s, Error(Client_Error.Internal))
@@ -29,6 +33,13 @@ async_tx_advance :: proc(c: ^Client, s: ^Async_Tx_State) -> (Async_Tx_Action, Er
 	kind := f.req.kind.?
 	if verr := async_tx_validate_kind(&f.req, kind); verr != nil {
 		return async_tx_fail(s, verr)
+	}
+	if validate_caps && !f.max_fee_derived && (kind == .Eip_1559 || kind == .Eip_7702) {
+		max_fee, has_max := f.req.max_fee_per_gas.?
+		priority, has_priority := f.req.max_priority_fee_per_gas.?
+		if has_max && has_priority && eip1559_caps_invalid(max_fee, priority) {
+			return async_tx_fail(s, Error(Client_Error.Invalid_Params))
+		}
 	}
 	if _, has := f.req.nonce.?; !has {
 		return async_tx_send_action(s, .Nonce), nil
@@ -80,6 +91,18 @@ async_tx_advance :: proc(c: ^Client, s: ^Async_Tx_State) -> (Async_Tx_Action, Er
 		}
 	}
 	return async_tx_assemble(s)
+}
+
+// async_tx_assign_fetched_priority records a fetched/fallback tip; advance validates the pair once.
+@(private, require_results)
+async_tx_assign_fetched_priority :: proc(
+	c: ^Client,
+	s: ^Async_Tx_State,
+	f: ^Async_Tx_Fill,
+	priority: types.U256,
+) -> (Async_Tx_Action, Error) {
+	f.req.max_priority_fee_per_gas = priority
+	return async_tx_advance(c, s, true)
 }
 
 @(private, require_results)

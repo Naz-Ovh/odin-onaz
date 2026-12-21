@@ -180,6 +180,12 @@ probe_fee_history :: proc(c: ^Client, allocator: runtime.Allocator) -> Fee_Probe
 	return result
 }
 
+// eip1559_caps_invalid reports whether a resolved EIP-1559/7702 cap pair has tip > max_fee.
+@(private, require_results)
+eip1559_caps_invalid :: proc(max_fee, priority: types.U256) -> bool {
+	return types.u256_lt(max_fee, priority)
+}
+
 @(private, require_results)
 fill_1559_fees :: proc(
 	c: ^Client,
@@ -224,6 +230,9 @@ fill_1559_fees :: proc(
 			} else {
 				return {}, {}, map_rpc_error(merr)
 			}
+		}
+		if max_fee_set && eip1559_caps_invalid(max_fee, priority) {
+			return {}, {}, Error(Client_Error.Invalid_Params)
 		}
 	}
 	if !max_fee_set {
@@ -486,6 +495,13 @@ fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> 
 	kind, probe, kind_err := choose_tx_kind(c, req, allocator)
 	if kind_err != nil {
 		return {}, kind_err
+	}
+	if kind == .Eip_1559 || kind == .Eip_7702 {
+		max_fee, has_max := req.max_fee_per_gas.?
+		priority, has_priority := req.max_priority_fee_per_gas.?
+		if has_max && has_priority && eip1559_caps_invalid(max_fee, priority) {
+			return {}, Error(Client_Error.Invalid_Params)
+		}
 	}
 	nonce, nonce_err := resolve_nonce(c, req, allocator)
 	if nonce_err != nil {
