@@ -85,6 +85,7 @@ WASM_PKGS :: [?]string{
 	"chain/wallet",
 	"chain/wallet/browser",
 	"../examples/wallet_browser",
+	"../examples/wallet_browser/recovery",
 	"id/nuuid",
 	"id/ulid",
 	"id/nanoid",
