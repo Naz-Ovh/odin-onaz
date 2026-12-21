@@ -1,6 +1,7 @@
 // Browser-side fixture: exercises the committed passkey_assertion.js through
 // the real navigator.credentials API and verifies the returned assertion with
-// WebCrypto. It returns only booleans and length metadata, never secrets.
+// WebCrypto. It returns boolean checks, lengths and dummy assertion fields for
+// the separate Odin WASM verifier; no private key or secret is returned.
 "use strict";
 
 function passkey_b64url_to_bytes(value) {
@@ -14,6 +15,14 @@ function passkey_b64url_to_bytes(value) {
 		out[i] = binary.charCodeAt(i);
 	}
 	return out;
+}
+
+function passkey_bytes_to_b64url(bytes) {
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 1) {
+		binary += String.fromCharCode(bytes[i]);
+	}
+	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
 function passkey_bytes_equal(a, b) {
@@ -181,6 +190,12 @@ window.__runPasskeyTest = async function (config) {
 				authenticatorData: result.authenticatorData.length,
 				signature: result.signature.length,
 				credentialId: result.credentialId.length,
+			},
+			assertion: {
+				credentialId: passkey_bytes_to_b64url(result.credentialId),
+				authenticatorData: passkey_bytes_to_b64url(result.authenticatorData),
+				clientDataJSON: passkey_bytes_to_b64url(result.clientDataJSON),
+				signature: passkey_bytes_to_b64url(result.signature),
 			},
 		};
 	} catch (err) {

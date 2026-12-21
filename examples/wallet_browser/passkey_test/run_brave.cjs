@@ -9,7 +9,7 @@ const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
-const { spawn, spawnSync } = require("child_process");
+const { spawn, spawnSync, execFileSync } = require("child_process");
 const { webcrypto } = require("node:crypto");
 
 const HERE = __dirname;
@@ -276,6 +276,136 @@ function connect_cdp(url) {
 	});
 }
 
+function build_verifier_wasm(out_path) {
+	const result = spawnSync(process.execPath, [
+		path.join(HERE, "build_wasm.cjs"),
+		"--strict",
+		"--out",
+		out_path,
+	], { stdio: "inherit" });
+	if (result.status !== 0) {
+		throw new Error(`passkey verifier build failed (status ${result.status})`);
+	}
+}
+
+function odin_root() {
+	if (process.env.ODIN_ROOT) {
+		return process.env.ODIN_ROOT;
+	}
+	return execFileSync("odin", ["root"], { encoding: "utf8" }).trim();
+}
+
+function load_odin_verifier(wasm_path) {
+	globalThis.window = globalThis;
+	globalThis.document = globalThis.document || {
+		getElementById: () => undefined,
+		hidden: false,
+		title: "",
+	};
+	require(path.join(odin_root(), "core", "sys", "wasm", "js", "odin.js"));
+	const wmi = new window.odin.WasmMemoryInterface();
+	wmi.setIntSize(4);
+	const base_imports = window.odin.setupDefaultImports(wmi, null, wmi.memory);
+	const module = new WebAssembly.Module(fs.readFileSync(wasm_path));
+	const instance = new WebAssembly.Instance(module, base_imports);
+	const exports = instance.exports;
+	wmi.setExports(exports);
+	wmi.setMemory(exports.memory);
+	exports._start();
+	const context_ptr = () => exports.default_context_ptr();
+	const alloc = (bytes) => {
+		if (bytes.length === 0) {
+			return { ptr: 0, len: 0 };
+		}
+		const ptr = exports.passkey_test_alloc(bytes.length, context_ptr()) >>> 0;
+		if (ptr === 0) {
+			throw new Error("passkey_test_alloc failed");
+		}
+		new Uint8Array(wmi.memory.buffer, ptr, bytes.length).set(bytes);
+		return { ptr, len: bytes.length };
+	};
+	const release = (buffer) => {
+		if (buffer.ptr !== 0) {
+			exports.passkey_test_free(buffer.ptr, buffer.len, context_ptr());
+		}
+	};
+	const verify = ({ trusted, registration, response }) => {
+		const buffers = [];
+		try {
+			const pub = alloc(registration.publicKeyBytes);
+			const rp_hash = alloc(trusted.rpIdHash);
+			const origin = alloc(Buffer.from(trusted.origin, "utf8"));
+			const challenge = alloc(trusted.challenge);
+			const expected_credential_id = alloc(trusted.credentialId);
+			const assertion_credential_id = alloc(response.credentialId);
+			const auth = alloc(response.authenticatorData);
+			const client = alloc(response.clientDataJSON);
+			const signature = alloc(response.signature);
+			const out = alloc(new Uint8Array(8));
+			buffers.push(
+				pub, rp_hash, origin, challenge, expected_credential_id,
+				assertion_credential_id, auth, client, signature, out,
+			);
+			const error = exports.passkey_test_verify(
+				pub.ptr, pub.len,
+				rp_hash.ptr, rp_hash.len,
+				origin.ptr, origin.len,
+				challenge.ptr, challenge.len,
+				expected_credential_id.ptr, expected_credential_id.len,
+				assertion_credential_id.ptr, assertion_credential_id.len,
+				trusted.previousSignCount,
+				trusted.userVerificationRequired ? 1 : 0,
+				trusted.counterStrict ? 1 : 0,
+				auth.ptr, auth.len,
+				client.ptr, client.len,
+				signature.ptr, signature.len,
+				out.ptr,
+				context_ptr(),
+			);
+			const result_bytes = new Uint8Array(8);
+			result_bytes.set(new Uint8Array(wmi.memory.buffer, out.ptr, 8));
+			return {
+				error,
+				flags: result_bytes[0],
+				user_present: result_bytes[1] !== 0,
+				user_verified: result_bytes[2] !== 0,
+				sign_count: result_bytes[4] |
+					(result_bytes[5] << 8) |
+					(result_bytes[6] << 16) |
+					(result_bytes[7] << 24),
+			};
+		} finally {
+			for (const buffer of buffers.reverse()) {
+				release(buffer);
+			}
+		}
+	};
+	return {
+		verify,
+		challengeMismatchCode: () => exports.passkey_test_challenge_mismatch_code(context_ptr()),
+		invalidSignatureCode: () => exports.passkey_test_invalid_signature_code(context_ptr()),
+		credentialMismatchCode: () => exports.passkey_test_credential_mismatch_code(context_ptr()),
+	};
+}
+
+function decode_b64url(value) {
+	return new Uint8Array(Buffer.from(value, "base64url"));
+}
+
+function uncompressed_public_key(public_jwk) {
+	const x = Buffer.from(public_jwk.x, "base64url");
+	const y = Buffer.from(public_jwk.y, "base64url");
+	if (x.length !== 32 || y.length !== 32) {
+		throw new Error("unexpected P-256 public key coordinates");
+	}
+	return new Uint8Array(Buffer.concat([Buffer.from([0x04]), x, y]));
+}
+
+function authenticator_sign_count(auth_data) {
+	return ((auth_data[33] << 24) | (auth_data[34] << 16) |
+		(auth_data[35] << 8) | auth_data[36]) >>> 0;
+}
+
 function start_fixture_server() {
 	const index_html = [
 		"<!doctype html>",
@@ -399,6 +529,9 @@ async function main() {
 		const page_url = `http://localhost:${fixture.port}/`;
 		const expected_origin = `http://localhost:${fixture.port}`;
 		const material = await make_dummy_material();
+		const verifier_wasm = path.join(temp_root, "passkey_verify.wasm");
+		build_verifier_wasm(verifier_wasm);
+		const verifier = load_odin_verifier(verifier_wasm);
 		child = launch_brave(profile);
 		const devtools_port = await wait_devtools_port(profile, child, CDP_TIMEOUT_MS);
 		const ws_url = await wait_page_ws(devtools_port, CDP_TIMEOUT_MS);
@@ -451,12 +584,81 @@ async function main() {
 		}
 		const report = evaluated.result && evaluated.result.value;
 		validate_report(report, expected_origin);
+		if (!report.assertion || typeof report.assertion !== "object") {
+			throw new Error("missing dummy assertion fields for Odin verifier");
+		}
+		const response = {
+			credentialId: decode_b64url(report.assertion.credentialId),
+			authenticatorData: decode_b64url(report.assertion.authenticatorData),
+			clientDataJSON: decode_b64url(report.assertion.clientDataJSON),
+			signature: decode_b64url(report.assertion.signature),
+		};
+		const trusted = {
+			rpIdHash: new Uint8Array(await webcrypto.subtle.digest(
+				"SHA-256",
+				Buffer.from(RP_ID, "utf8"),
+			)),
+			origin: expected_origin,
+			challenge: material.challenge,
+			credentialId: material.credential_id,
+			previousSignCount: 0,
+			userVerificationRequired: true,
+			counterStrict: false,
+		};
+		const registration = {
+			publicKeyBytes: uncompressed_public_key(material.public_jwk),
+		};
+		const odin_success = verifier.verify({ trusted, registration, response });
+		if (odin_success.error !== 0 || !odin_success.user_present ||
+			!odin_success.user_verified || (odin_success.flags & 0x05) !== 0x05 ||
+			odin_success.sign_count !== authenticator_sign_count(response.authenticatorData)) {
+			throw new Error(`Odin verifier rejected valid assertion: ${JSON.stringify(odin_success)}`);
+		}
+		const wrong_challenge = trusted.challenge.slice();
+		wrong_challenge[0] ^= 0xff;
+		const mismatch = verifier.verify({
+			trusted: { ...trusted, challenge: wrong_challenge },
+			registration,
+			response,
+		});
+		if (mismatch.error !== verifier.challengeMismatchCode()) {
+			throw new Error(`Odin verifier challenge rejection mismatch: ${JSON.stringify(mismatch)}`);
+		}
+		const mutated_signature = response.signature.slice();
+		mutated_signature[mutated_signature.length - 1] ^= 1;
+		const mutated = verifier.verify({
+			trusted,
+			registration,
+			response: { ...response, signature: mutated_signature },
+		});
+		if (mutated.error !== verifier.invalidSignatureCode()) {
+			throw new Error(`Odin verifier signature rejection mismatch: ${JSON.stringify(mutated)}`);
+		}
+		const mutated_credential_id = response.credentialId.slice();
+		mutated_credential_id[0] ^= 1;
+		const wrong_id = verifier.verify({
+			trusted,
+			registration,
+			response: { ...response, credentialId: mutated_credential_id },
+		});
+		if (wrong_id.error !== verifier.credentialMismatchCode()) {
+			throw new Error(`Odin verifier credential ID rejection mismatch: ${JSON.stringify(wrong_id)}`);
+		}
 		console.log(JSON.stringify({
 			ok: true,
 			status: report.status,
 			origin: report.origin,
 			checks: report.checks,
 			lengths: report.lengths,
+			odin: {
+				verified: true,
+				userPresent: odin_success.user_present,
+				userVerified: odin_success.user_verified,
+				signCount: odin_success.sign_count,
+				challengeRejected: true,
+				mutatedSignatureRejected: true,
+				mutatedCredentialIdRejected: true,
+			},
 			cleanup: true,
 		}, null, 2));
 		exit_code = 0;
