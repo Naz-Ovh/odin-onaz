@@ -18,7 +18,7 @@ MOCK_ENTRIES := []rpc.Mock_Entry{
 	{method = "eth_chainId", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x1"}`},
 	{method = "eth_call", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x00000000000000000000000000000000000000000000000000000000000003e8"}`},
 	{method = "eth_getTransactionCount", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x2"}`},
-	{method = "eth_feeHistory", params = "", response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}}`},
+	{method = "eth_feeHistory", params = "", response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x1","baseFeePerGas":["0x64","0x64"],"gasUsedRatio":[0.5],"reward":[["0x2"]]}}`},
 	{method = "eth_maxPriorityFeePerGas", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x2"}`},
 	{method = "eth_estimateGas", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x5208"}`},
 	{method = "eth_sendRawTransaction", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"` + TX_HASH + `"}`},
