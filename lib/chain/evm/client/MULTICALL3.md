@@ -1,9 +1,35 @@
-# Asynchronous Multicall3 aggregate3
+# Multicall3 aggregate3
 
 `async_multicall3*.odin` adds typed asynchronous and browser Multicall3
 requests and results on top of the caller-buffer `aggregate3` codec. The
 query always supplies the deployment address and block explicitly; there is
 no hidden canonical address or default block.
+
+## Synchronous aggregate3
+
+`multicall3_aggregate3_calldata` uses the same checked caller-buffer codec and
+allocates the exact calldata size in one allocation. The legacy
+`multicall3_aggregate3` API keeps its signature and per-result ownership:
+`[]Multicall3_Result` entries have independent `return_data` slices released
+with `multicall3_destroy_results`. It now decodes through the checked view
+codec and applies the async result-count and `allowFailure` policy: a result
+count mismatch returns `abi.Error.Invalid_Length`, and `success=false` for a
+call with `allowFailure=false` returns `Client_Error.Invalid_Params`.
+`multicall3_decode_aggregate3` also uses the checked decoder while preserving
+per-result ownership.
+
+For a synchronous result with no per-result copies, opt into the owned view:
+
+```odin
+owned, err := multicall3_aggregate3_owned_view(&client, calls, block, allocator)
+if err != nil { return }
+defer async_multicall3_result_destroy(&owned, allocator)
+// owned.bytes holds one decoded buffer; owned.results[i].return_data points into it.
+```
+
+It reuses `Async_Multicall3_Owned_Result` and applies the same count and
+`allowFailure` validation. OOM and validation failures release every partial
+allocation; legacy results copy out before destroying the owned view.
 
 ## Query and requests
 
@@ -89,13 +115,30 @@ malformed responses, policy failures and OOM; retrying a consumed ID returns
 ## Tests and measurement
 
 Native/WASM strict checks and tests cover wire parity with the existing
-`Async_Call_Query` path, explicit contract/block validation, browser descriptor
-builder parity, request/owned/borrowed lifetimes, stale and cancelled IDs,
-allocation failure injection, escaped JSON OOM, exact count/order and
-allowFailure validation, mixed success/failure results and zero-allocation
-borrowed decoding.
+`Async_Call_Query` path and synchronous checked codec, explicit contract/block
+validation, browser descriptor builder parity, request/owned/borrowed
+lifetimes, stale and cancelled IDs, allocation failure injection, escaped JSON
+OOM, exact count/order and allowFailure validation, mixed success/failure
+results and zero-allocation borrowed decoding.
 
-Release benchmark (8 calls, 1,572-byte calldata, 1,376-byte result wire):
+Synchronous release measurement (3 calls, 612-byte calldata, mixed result
+wire, Mock transport; 5-run native median, ~ns depends on shared host):
+
+| Path | Allocations | Requested bytes | ns/op |
+|---|---:|---:|---:|
+| Old `d9cd8bf` `multicall3_aggregate3_calldata` | 3 | 1,188 | - |
+| Checked `multicall3_aggregate3_calldata` | 1 | 612 | - |
+| Old `d9cd8bf` `multicall3_aggregate3` | 31 | 10,457 | ~14,748 |
+| New `multicall3_aggregate3` | 19 | 9,249 | ~9,292 |
+| New `multicall3_aggregate3_owned_view` | 16 | 9,169 | ~9,053 |
+
+Synchronous tests cover single-allocation calldata OOM, checked decoding,
+result-count and disallowed-failure rejection, legacy per-result ownership,
+owned-view pointer containment, allocation-failure loops for decode and both
+call APIs, and allocation/time comparison.
+
+Asynchronous/wasm release benchmark (8 calls, 1,572-byte calldata, 1,376-byte
+result wire):
 
 | Path | Time | Allocations |
 |---|---:|---:|
