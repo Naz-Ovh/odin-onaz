@@ -113,6 +113,44 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
 `Client.switch_chain_enabled` is set and a switch provider is installed
 (optionally constrained by `switch_chain_target`).
 
+### Optional recovery for asynchronous broadcasts
+
+Use this flow when a wallet can stop between submitting a transaction and
+receiving its hash. The host owns storage and transport. Ordinary `async_tx_*`
+flows incur no recovery writes or extra hashing.
+
+1. Load a dedicated revisioned slot. Only an absent slot (revision zero) or
+   an empty slot may accept a new attempt. Treat any other contents as
+   unresolved, including malformed records. Keep this slot separate from OWAL.
+2. Call `async_tx_recovery_init` before `async_tx_start`. Keep the two scratch
+   buffers disjoint and stable until `async_tx_recovery_destroy`. Route **all**
+   replies through `async_tx_recovery_on_reply`. Handle `.Action` normally,
+   including explicit approval of the filled transaction.
+3. On `.Prepare`, save the exact record with a strict, durable compare-and-swap
+   against the loaded revision. Before the callback runs, register the save
+   using `async_tx_recovery_register_save` with the preparation generation,
+   storage session, operation ID and expected next revision. Use a distinct
+   session per adapter lifetime and never recycle operation IDs within it.
+4. Only a trusted storage callback confirming **commit** may supply the
+   matching proof to `async_tx_recovery_arm`. Dispatch the returned send
+   action once. On storage failure or conflict, stop and reload. Never
+   construct a proof from an incoming application or provider message.
+5. After interruption, cancellation or an ambiguous response, keep the
+   marker. Recheck the endpoint chain and current origin grant before using
+   `async_tx_recovery_unknown`. Offer an explicit lookup by hash. A missing
+   receipt does not rule out a pending broadcast. Never automatically sign
+   or send again.
+6. With a verified matching result, call `async_tx_recovery_cleanup` and
+   compare-and-swap an empty payload against the marker revision. The write
+   advances the revision, preventing stale writers from restoring the marker.
+   A conflict requires a reload.
+
+The record contains the signed transaction hash, origin, chain ID, signer
+and nonce. These fields are public metadata and may reveal account activity.
+Protect access to the slot. The codec checks structure; it cannot authenticate
+storage or prove a transaction reached the network. Decoded origins borrow
+the input bytes. Copy a browser load result before retaining it past its callback.
+
 ### Low-level
 
 - `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,
