@@ -306,7 +306,7 @@ test_async_tx_full_flow_exact_approval_and_hash :: proc(t: ^testing.T) {
 	testing.expect(t, async_test_request_has(&h, `"params":["0x1","latest",[50]]`))
 
 	act, err = async_test_reply_result(t, &h, &c, &s, id,
-		`{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}`)
+		`{"oldestBlock":"0x1","baseFeePerGas":["0x60","0x64"],"gasUsedRatio":[0.67]}`)
 	testing.expect(t, err == nil)
 	async_test_expect_send(t, act, "eth_getTransactionCount")
 	id = async_test_submit(t, &h, &s, act)

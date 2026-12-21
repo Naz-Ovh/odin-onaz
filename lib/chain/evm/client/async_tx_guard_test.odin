@@ -115,7 +115,7 @@ async_test_fee_history_decode_error_case :: proc(
 	async_test_expect_send(t, act, "eth_feeHistory")
 	id = async_test_submit(t, h, &s_oom, act)
 	_, oom_err := async_test_reply_result(t, h, c, &s_oom, id,
-		`{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}`)
+		`{"oldestBlock":"0x1","baseFeePerGas":["0x64","0x64"],"gasUsedRatio":[0.5]}`)
 	testing.expect(t, oom_err != nil)
 	testing.expect_value(t, s_oom.phase, Async_Tx_Phase.Failed)
 	async_tx_expect_decode_error(t, oom_err, .Allocation_Failed)

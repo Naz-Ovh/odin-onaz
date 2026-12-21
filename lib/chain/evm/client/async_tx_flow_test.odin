@@ -101,7 +101,7 @@ test_async_tx_borrowed_error_fallback_and_final_error :: proc(t: ^testing.T) {
 	id = async_test_submit(t, &h, &s, act)
 
 	act, err = async_test_reply_result(t, &h, &c, &s, id,
-		`{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5],"reward":[["0x7"]]}`)
+		`{"oldestBlock":"0x1","baseFeePerGas":["0x60","0x64"],"gasUsedRatio":[0.67],"reward":[["0x7"]]}`)
 	testing.expect(t, err == nil)
 	testing.expect_value(t, act.kind, Async_Tx_Action_Kind.Approve)
 	view, vok := async_tx_approval_view(&s, act.approval_token)
@@ -126,7 +126,7 @@ test_async_tx_borrowed_error_fallback_and_final_error :: proc(t: ^testing.T) {
 	id = async_test_submit(t, &h, &s, act)
 
 	_, fail_err := async_test_reply_result(t, &h, &c, &s, id,
-		`{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}`)
+		`{"oldestBlock":"0x1","baseFeePerGas":["0x64","0x64"],"gasUsedRatio":[0.5]}`)
 	testing.expect(t, fail_err != nil)
 	testing.expect_value(t, s.phase, Async_Tx_Phase.Failed)
 	if rerr, ok := fail_err.(rpc.Rpc_Error); ok {
@@ -154,7 +154,7 @@ test_async_tx_borrowed_error_fallback_and_final_error :: proc(t: ^testing.T) {
 	async_test_expect_send(t, act, "eth_feeHistory")
 	id = async_test_submit(t, &h, &s, act)
 	act, err = async_test_reply_result(t, &h, &c, &s, id,
-		`{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5],"reward":[["0x7"]]}`)
+		`{"oldestBlock":"0x1","baseFeePerGas":["0x64","0x64"],"gasUsedRatio":[0.5],"reward":[["0x7"]]}`)
 	testing.expect(t, err == nil)
 	async_test_expect_send(t, act, "eth_maxPriorityFeePerGas")
 	id = async_test_submit(t, &h, &s, act)

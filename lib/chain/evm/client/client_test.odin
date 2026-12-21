@@ -109,7 +109,7 @@ test_fill_tx_eip1559_and_legacy :: proc(t: ^testing.T) {
 		{
 			method   = "eth_feeHistory",
 			params   = "",
-			response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x64","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}}`,
+			response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x64","baseFeePerGas":["0x60","0x64"],"gasUsedRatio":[0.67]}}`,
 		},
 	}}
 	c1 := client_init(rpc.client_init(eip1559_mock))
@@ -205,7 +205,7 @@ test_send_tx_recovers_anvil0 :: proc(t: ^testing.T) {
 		{
 			method   = "eth_feeHistory",
 			params   = "",
-			response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x1","baseFeePerGas":["0x64"],"gasUsedRatio":[0.5]}}`,
+			response = `{"jsonrpc":"2.0","id":1,"result":{"oldestBlock":"0x1","baseFeePerGas":["0x64","0x64"],"gasUsedRatio":[0.5]}}`,
 		},
 		{
 			method   = "eth_maxPriorityFeePerGas",
