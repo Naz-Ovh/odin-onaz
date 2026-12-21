@@ -202,7 +202,8 @@ decode_fee_history_value :: proc(v: json.Value, allocator: runtime.Allocator) ->
 	return out, nil
 }
 
-@(private, require_results)
+// decode_result_u64 borrows raw and returns a decoded quantity with no owned result storage.
+@(require_results)
 decode_result_u64 :: proc(raw: string, allocator: runtime.Allocator) -> (u64, Error) {
 	root, perr := parse_result_json(raw, allocator)
 	if perr != nil {
@@ -281,7 +282,8 @@ decode_result_logs :: proc(raw: string, allocator: runtime.Allocator) -> ([]Log,
 	return decode_logs_array(root, allocator)
 }
 
-@(private, require_results)
+// decode_result_receipt borrows raw; a present Receipt owns logs released with receipt_destroy.
+@(require_results)
 decode_result_receipt :: proc(raw: string, allocator: runtime.Allocator) -> (Maybe(Receipt), Error) {
 	root, perr := parse_result_json(raw, allocator)
 	if perr != nil {
