@@ -71,8 +71,31 @@ key with `mem.zero_explicit`. Every derived account secret is wiped
 immediately after use; the unlocked seed is the only long-lived secret.
 Created/imported wallets are returned unlocked.
 
-Native-only API: `wallet_save` and `wallet_load` live in `storage_file.odin`
-with `#+build !js`; all in-memory wallet APIs build for js/wasm.
+### Portable wallet bytes
+
+`wallet_bytes_size(w) -> (int, Error)` and `wallet_bytes_encode(w, dst: []u8) -> (int, Error)`
+expose the exact OWAL container as caller-owned bytes for every target. Encoding
+into a caller buffer is zero-heap; `dst` may be larger than required (the tail is
+untouched), short buffers fail before any write, and `dst` must be disjoint from
+all wallet-owned storage. `wallet_to_bytes(w, allocator) -> ([]u8, Error)` returns
+owned bytes with one output allocation. `wallet_from_bytes(data, allocator) ->
+(Wallet, Error)` borrows input, copies metadata and the vault blob into a locked
+wallet, and keeps metadata unverified until `wallet_unlock` verifies the MAC.
+
+Both directions enforce `WALLET_BYTES_MAX :: 1 << 20`, matching the native
+`vault.load_file` 1 MiB file cap; `WALLET_BYTES_MIN` includes the 8-byte
+metadata floor (account count + Hedera-id count).
+Encoding rejects an oversized wallet or a short output buffer with `.Invalid_Payload`.
+Decoding rejects out-of-range lengths, malformed data and checksum mismatches
+with `.Corrupt`. The checksum alone cannot authenticate the contents. Metadata is
+plaintext and must be treated as unverified until unlock. Native `wallet_save` and
+`wallet_load` live in `storage_file.odin` (`#+build !js`), keep their signatures and
+crash-safe `vault.save_file`/`vault.load_file` path, and share this codec. Saving a
+container over 1 MiB returns `.Invalid_Payload`. In js/wasm, call `wallet_bytes_size(w)`,
+provide a scratch slice of at least that size to `wallet_bytes_encode(w, dst)`,
+and copy the returned prefix to
+caller storage synchronously; no browser persistence is implicit and unlocked
+secrets must never be stored.
 
 ## API
 
@@ -87,8 +110,9 @@ with `#+build !js`; all in-memory wallet APIs build for js/wasm.
 - `sign_message(w, handle, msg, allocator) -> (Message_Signature, Error)` — EIP-191, Solana raw, Sui personal-message intent, Hedera raw (Ed25519/ECDSA keccak256). `message_signature_destroy` frees the Sui base64 string.
 - `sign_transaction(w, handle, payload: Tx_Payload, allocator) -> (Signed_Transaction, Error)` — dispatches EVM `tx.Tx`, Solana `Transaction`/`Versioned_Message`, Sui `TransactionData` bytes, Hedera body bytes; `signed_transaction_destroy` frees the result.
 - `wallet_save(w, path) -> Error`, `wallet_load(path, allocator) -> (Wallet, Error)`.
+- `wallet_bytes_size(w) -> (int, Error)`, `wallet_bytes_encode(w, dst: []u8) -> (int, Error)`, `wallet_to_bytes(w, allocator) -> ([]u8, Error)`, `wallet_from_bytes(data: []u8, allocator) -> (Wallet, Error)` — portable OWAL byte codec capped at 1 MiB; caller encode is zero-heap, `dst` must be disjoint from wallet-owned bytes, and `from_bytes` returns a locked wallet.
 - `wallet_destroy(w)`, `wallet_unlocked(w)`, `wallet_has_chain(w, chain)`.
-- Types/constants: `Chain`, `Account`, `Account_Handle`, `Hedera_Account_Id`, `Wallet`, `Error`, `Tx_Payload`, `Message_Signature`, `Signed_Transaction`, `DEFAULT_KDF`, `LIGHT_KDF` (tests/examples only), `IMPORTED_LABEL`.
+- Types/constants: `Chain`, `Account`, `Account_Handle`, `Hedera_Account_Id`, `Wallet`, `Error`, `Tx_Payload`, `Message_Signature`, `Signed_Transaction`, `DEFAULT_KDF`, `LIGHT_KDF` (tests/examples only), `IMPORTED_LABEL`, `WALLET_BYTES_MAX`.
 
 ### [low]
 
@@ -134,9 +158,12 @@ high-level + low-level example using `LIGHT_KDF` and a temporary directory.
 | `accounts.odin` | Account metadata add/list/remove/address and Hedera account-id mapping. |
 | `derive.odin` | `derive_secret`, `public_key_of`, `address_of`, `address_from_public`. |
 | `sign.odin` | `Tx_Payload`/signature unions, per-chain message and transaction signers, wallet dispatch. |
-| `storage.odin` | OWAL metadata/secret-payload encoding, metadata MAC and MAC verification. |
-| `storage_file.odin` | Native-only (`#+build !js`) OWAL file checksum, `wallet_save` and `wallet_load`. |
+| `storage.odin` | OWAL metadata size/write/serialize, metadata parse, MAC and MAC verification. |
+| `storage_file.odin` | Native-only (`#+build !js`) `wallet_save` and `wallet_load` file wrappers. |
+| `storage_bytes.odin` | Portable checksum, size, encode, `to_bytes`/`from_bytes` codec and caps. |
 | `wallet_test.odin` | Vector, round-trip, tamper, locked-operation, wiping and per-chain verification tests. |
+| `storage_bytes_test.odin` | Old native fixture compatibility, byte encode allocation/tail/short/disjoint contracts, locked/unlocked round trips and native parity tests. |
+| `storage_bytes_bounds_test.odin` | 1 MiB exact bounds, malformed header/metadata/MAC checks, allocation-failure cleanup and measured allocation costs. |
 | `example/main.odin` | Runnable high-level then low-level demo in the temp dir. |
 
 ## Tests
@@ -148,7 +175,7 @@ odin test chain/wallet -collection:onaz=. \
   -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 ```
 
-Covers 8 tests, 0 leaks:
+Test coverage:
 
 - `test test ... junk` mnemonic account 0 for all five chains: pinned
   secrets/addresses (EVM Anvil #0, Solana/Sui account 0 vectors from
@@ -170,6 +197,12 @@ Covers 8 tests, 0 leaks:
   verification, and payload/chain mismatch rejection.
 - u32 length bound (`fits_u32`, `read_bytes`) rejects a fake length just over
   `max(u32)` without allocating 4 GiB, and stays correct on 32-bit int.
+- Portable byte codec: pre-change 436-byte native fixture byte-for-byte
+  decode/re-encode and unlock, caller-buffer zero-heap/larger-tail/short-before-
+  write/disjoint-overlap contracts, one-allocation owned encode, locked/unlocked
+  and borrowed-input round trips, native save/load byte parity, exact 1 MiB
+  boundary (bytes and native file path), malformed checksum/header/metadata/MAC
+  rejection, and allocation failure at every load point plus encode/save OOM.
 
 ## Credits
 

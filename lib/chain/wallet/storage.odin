@@ -34,6 +34,7 @@ VERSION :: u8(1)
 FILE_PREFIX_SIZE :: 10
 METADATA_MAC_SIZE :: 32
 FILE_CHECKSUM_SIZE :: 32
+METADATA_MIN_SIZE :: 8 // account count u32 + Hedera id count u32
 MIN_BLOB_SIZE :: vault.BLOB_HEADER_SIZE + vault.BLOB_TAG_SIZE
 
 Secret_Kind :: enum u8 {
@@ -101,92 +102,123 @@ put_u32 :: proc(dst: []u8, offset: int, value: u32) {
 	endian.unchecked_put_u32le(dst[offset:offset + 4], value)
 }
 
-// metadata_serialize encodes the account list and Hedera mappings in the
-// canonical little-endian layout described in the README.
-@(require_results)
-metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8, Error) {
+// metadata_size computes the canonical encoded metadata byte length.
+@(private, require_results)
+metadata_size :: proc(w: ^Wallet) -> (int, Error) {
 	if w == nil {
-		return nil, .Invalid_Account
+		return 0, .Invalid_Account
 	}
 	if !fits_u32(u64(len(w.accounts))) || !fits_u32(u64(len(w.hedera_ids))) {
-		return nil, .Invalid_Payload
+		return 0, .Invalid_Payload
 	}
 	size := 4
 	for acc in w.accounts {
 		n, ok := checked_add(size, 1 + 4 + 4)
 		if !ok {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
 		n, ok = checked_add(size, len(acc.label))
 		if !ok || !fits_u32(u64(len(acc.label))) {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
 		n, ok = checked_add(size, 4)
 		if !ok {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
 		n, ok = checked_add(size, len(acc.address_string))
 		if !ok || !fits_u32(u64(len(acc.address_string))) {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
 	}
 	n, ok := checked_add(size, 4)
 	if !ok {
-		return nil, .Invalid_Payload
+		return 0, .Invalid_Payload
 	}
 	size = n
 	for entry in w.hedera_ids {
 		n, ok = checked_add(size, 1 + 4 + 4)
 		if !ok {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
 		n, ok = checked_add(size, len(entry.account_id))
 		if !ok || !fits_u32(u64(len(entry.account_id))) {
-			return nil, .Invalid_Payload
+			return 0, .Invalid_Payload
 		}
 		size = n
+	}
+	if !fits_u32(u64(size)) {
+		return 0, .Invalid_Payload
+	}
+	return size, .None
+}
+
+// metadata_write_exact writes size bytes of canonical metadata, where size is
+// the validated metadata_size(w). dst must be disjoint from wallet-owned bytes
+// and at least size long; only the required prefix is touched.
+@(private, require_results)
+metadata_write_exact :: proc(w: ^Wallet, dst: []u8, size: int) -> (int, Error) {
+	if w == nil {
+		return 0, .Invalid_Account
+	}
+	if size < 0 || len(dst) < size {
+		return 0, .Invalid_Payload
+	}
+	pos := 0
+	put_u32(dst, pos, u32(len(w.accounts)))
+	pos += 4
+	for acc in w.accounts {
+		dst[pos] = u8(acc.chain)
+		pos += 1
+		put_u32(dst, pos, acc.index)
+		pos += 4
+		put_u32(dst, pos, u32(len(acc.label)))
+		pos += 4
+		copy(dst[pos:], acc.label)
+		pos += len(acc.label)
+		put_u32(dst, pos, u32(len(acc.address_string)))
+		pos += 4
+		copy(dst[pos:], acc.address_string)
+		pos += len(acc.address_string)
+	}
+	put_u32(dst, pos, u32(len(w.hedera_ids)))
+	pos += 4
+	for entry in w.hedera_ids {
+		dst[pos] = u8(entry.chain)
+		pos += 1
+		put_u32(dst, pos, entry.index)
+		pos += 4
+		put_u32(dst, pos, u32(len(entry.account_id)))
+		pos += 4
+		copy(dst[pos:], entry.account_id)
+		pos += len(entry.account_id)
+	}
+	if pos != size {
+		return 0, .Invalid_Payload
+	}
+	return size, .None
+}
+
+// metadata_serialize encodes the account list and Hedera mappings in the
+// canonical little-endian layout described in the README.
+@(require_results)
+metadata_serialize :: proc(w: ^Wallet, allocator := context.allocator) -> ([]u8, Error) {
+	size, serr := metadata_size(w)
+	if serr != .None {
+		return nil, serr
 	}
 	out, aerr := make([]u8, size, allocator)
 	if aerr != nil {
 		return nil, .Out_Of_Memory
 	}
-	pos := 0
-	put_u32(out, pos, u32(len(w.accounts)))
-	pos += 4
-	for acc in w.accounts {
-		out[pos] = u8(acc.chain)
-		pos += 1
-		put_u32(out, pos, acc.index)
-		pos += 4
-		put_u32(out, pos, u32(len(acc.label)))
-		pos += 4
-		copy(out[pos:], acc.label)
-		pos += len(acc.label)
-		put_u32(out, pos, u32(len(acc.address_string)))
-		pos += 4
-		copy(out[pos:], acc.address_string)
-		pos += len(acc.address_string)
-	}
-	put_u32(out, pos, u32(len(w.hedera_ids)))
-	pos += 4
-	for entry in w.hedera_ids {
-		out[pos] = u8(entry.chain)
-		pos += 1
-		put_u32(out, pos, entry.index)
-		pos += 4
-		put_u32(out, pos, u32(len(entry.account_id)))
-		pos += 4
-		copy(out[pos:], entry.account_id)
-		pos += len(entry.account_id)
-	}
-	if pos != size {
+	_, werr := metadata_write_exact(w, out, size)
+	if werr != .None {
 		delete(out, allocator)
-		return nil, .Invalid_Payload
+		return nil, werr
 	}
 	return out, .None
 }
