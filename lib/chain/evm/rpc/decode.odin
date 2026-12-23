@@ -2,10 +2,38 @@ package evm_rpc
 
 import "base:runtime"
 import json "core:encoding/json"
+import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
+
+// RPC_MAX_JSON_BYTES bounds one untrusted result before DOM parsing. It matches
+// the transport response ceiling so valid large blocks and log batches decode.
+RPC_MAX_JSON_BYTES :: DEFAULT_MAX_RESPONSE_BYTES
+
+// RPC_MAX_JSON_DEPTH bounds JSON container nesting before DOM parsing.
+RPC_MAX_JSON_DEPTH :: 64
+
+// validate_result_json scans the whole result zero-allocation, rejecting
+// malformed JSON, trailing data and nesting above RPC_MAX_JSON_DEPTH.
+@(private, require_results)
+validate_result_json :: proc(raw: string) -> Error {
+	c := njson.cursor_init_string(raw, u32(RPC_MAX_JSON_DEPTH))
+	if err := njson.cursor_skip(&c); err.code != .None {
+		return Decode_Error.Invalid_Json
+	}
+	if err := njson.cursor_finish_trailing(&c); err.code != .None {
+		return Decode_Error.Invalid_Json
+	}
+	return nil
+}
 
 @(private, require_results)
 parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json.Value, Error) {
+	if len(raw) > RPC_MAX_JSON_BYTES {
+		return nil, Decode_Error.Overflow
+	}
+	if err := validate_result_json(raw); err != nil {
+		return nil, err
+	}
 	v, jerr := json.parse_string(raw, json.DEFAULT_SPECIFICATION, true, allocator)
 	if jerr != nil {
 		return nil, Decode_Error.Invalid_Json
