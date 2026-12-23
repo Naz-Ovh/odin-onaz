@@ -5,6 +5,12 @@ verifies one assertion for a caller-pinned credential. Registration,
 attestation, CBOR/COSE parsing, account storage, challenge storage and signing
 belong to the caller. The package stores no keys and grants no EVM authority.
 
+## Browser adapter
+
+`browser/passkey_assertion.js` is an optional, dependency-free WebAuthn
+assertion helper for browser callers. It is independent of any wallet or
+blockchain package; see `browser/README.md`.
+
 ## Trust boundary
 
 - Pin one uncompressed P-256 public key (`0x04 || X || Y`) per trusted

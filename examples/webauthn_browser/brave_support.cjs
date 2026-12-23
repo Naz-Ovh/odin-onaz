@@ -8,8 +8,8 @@ const { spawn, spawnSync, execFileSync } = require("child_process");
 const { webcrypto } = require("node:crypto");
 
 const HERE = __dirname;
-const REPO = path.resolve(HERE, "..", "..", "..");
-const ASSERTION_JS = path.join(REPO, "lib", "chain", "wallet", "browser", "passkey_assertion.js");
+const REPO = path.resolve(HERE, "..", "..");
+const ASSERTION_JS = path.join(REPO, "lib", "crypto", "webauthn", "browser", "passkey_assertion.js");
 const PAGE_JS = path.join(HERE, "page.js");
 const CDP_TIMEOUT_MS = 15000;
 const TEST_TIMEOUT_MS = 60000;

@@ -1,6 +1,6 @@
 // Builds the js_wasm32 Odin verifier module used only by the opt-in Brave
 // passkey integration test. Output defaults to the OS temp directory.
-// Usage: node examples/wallet_browser/passkey_test/build_wasm.cjs [--check] [--strict] [--out path.wasm]
+// Usage: node examples/webauthn_browser/build_wasm.cjs [--check] [--strict] [--out path.wasm]
 "use strict";
 
 const fs = require("fs");
@@ -9,7 +9,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const HERE = __dirname;
-const REPO = path.resolve(HERE, "..", "..", "..");
+const REPO = path.resolve(HERE, "..", "..");
 const EXPORT_LINK_FLAGS = [
 	"--export-if-defined=default_context_ptr",
 	"--export-if-defined=passkey_test_alloc",

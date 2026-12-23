@@ -1,15 +1,15 @@
-# wallet_browser/passkey_test
+# webauthn_browser
 
 Isolated opt-in real Brave WebAuthn integration test for the committed
-`lib/chain/wallet/browser/passkey_assertion.js` helper and the Odin
+`lib/crypto/webauthn/browser/passkey_assertion.js` helper and the Odin
 `crypto/webauthn` assertion verifier.
 
 ## Run
 
 ```sh
-node lib/chain/wallet/browser/passkey_assertion_test.cjs
-node examples/wallet_browser/passkey_test/build_wasm.cjs --check --strict
-node examples/wallet_browser/passkey_test/run_brave.cjs --opt-in
+node lib/crypto/webauthn/browser/passkey_assertion_test.cjs
+node examples/webauthn_browser/build_wasm.cjs --check --strict
+node examples/webauthn_browser/run_brave.cjs --opt-in
 ```
 
 Requires `brave-browser` on `PATH`. `run_brave.cjs` requires `--opt-in`,

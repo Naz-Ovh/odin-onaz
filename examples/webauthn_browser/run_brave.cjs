@@ -1,9 +1,9 @@
 // Opt-in real Brave WebAuthn integration test for the committed
-// lib/chain/wallet/browser/passkey_assertion.js helper. It uses a fresh
+// lib/crypto/webauthn/browser/passkey_assertion.js helper. It uses a fresh
 // disposable profile, localhost plus a temporary MV3 extension page, CDP
 // virtual authenticators with dummy P-256 credentials and WebCrypto
 // verification. No external sites or real users.
-// Usage: node examples/wallet_browser/passkey_test/run_brave.cjs --opt-in
+// Usage: node examples/webauthn_browser/run_brave.cjs --opt-in
 "use strict";
 
 const fs = require("fs");
@@ -39,7 +39,7 @@ const {
 const RP_ID = "localhost";
 
 function usage() {
-	console.error("usage: node examples/wallet_browser/passkey_test/run_brave.cjs --opt-in");
+	console.error("usage: node examples/webauthn_browser/run_brave.cjs --opt-in");
 }
 
 function start_fixture_server() {
