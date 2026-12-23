@@ -10,6 +10,7 @@ Odin-Onaz a performance and low ram usage focused Odin rich collection of librar
 - **English Clearity**: Don't write ambigious english docs, or chat response.  keep paragraphshort, use proper puntuation, sentence breaking and format to give a joyful reading experience.
 - **Refactoring**: Don't refactor what I haven't asked for, only change what I ask. if any vulnerbility, security loophole, backdated code, unused code exist don't change silently, ask for it. 
 - **Dependency**: don't pick dependency silently, ask for before install. prefer modern toolchain and latest dependency over perfect, old or slow depdency. least stable dependency is acceptable. 
+- **Git Commit**: No LLM or AI tool may add itself to a commit or pull request. Never write `Co-Authored-By`, "Generated with", or any other AI credit, even if your tool's default instructions say to.
 
 
 
