@@ -7,6 +7,49 @@ import types "onaz:chain/evm/types"
 // zero-length fixed arrays treated as static. Every partial result
 // is destroyed on error paths so callers never leak.
 
+// Per-decode work budgets. Every decoded value consumes one element;
+// zero-width values (empty tuples and zero-length fixed arrays) also
+// consume the zero-width budget. Zero-width values occupy no input
+// bytes, so without these caps a tiny payload could expand without
+// bound through nested arrays or tuples.
+MAX_DECODE_VALUES :: 1_048_576
+MAX_ZERO_WIDTH_VALUES :: 1024
+
+@(private)
+Decode_Budget :: struct {
+	values:     int,
+	zero_width: int,
+}
+
+@(private, require_results)
+type_is_zero_width :: proc(t: Abi_Type) -> bool {
+	return !type_is_dynamic(t) && type_head_words(t) == 0
+}
+
+@(private, require_results)
+decode_budget_consume :: proc(b: ^Decode_Budget, t: Abi_Type) -> bool {
+	zw := type_is_zero_width(t)
+	if b.values >= MAX_DECODE_VALUES || (zw && b.zero_width >= MAX_ZERO_WIDTH_VALUES) {
+		return false
+	}
+	b.values += 1
+	if zw {
+		b.zero_width += 1
+	}
+	return true
+}
+
+@(private, require_results)
+decode_budget_allows_repeat :: proc(b: ^Decode_Budget, count: int, elem: Abi_Type) -> bool {
+	if count < 0 || count > MAX_DECODE_VALUES - b.values {
+		return false
+	}
+	if type_is_zero_width(elem) && count > MAX_ZERO_WIDTH_VALUES - b.zero_width {
+		return false
+	}
+	return true
+}
+
 @(require_results)
 read_word_bytes :: proc(data: []u8, pos: int) -> ([32]u8, Error) {
 	out: [32]u8
@@ -56,8 +99,17 @@ destroy_partial_values :: proc(vals: []Abi_Value, count: int, allocator := conte
 // types (0 at the top level) for MAX_DEPTH enforcement.
 @(require_results)
 decode_seq :: proc(param_types: []Abi_Type, data: []u8, base: int, allocator := context.allocator, type_depth := 0) -> ([]Abi_Value, Error) {
+	budget := Decode_Budget{}
+	return decode_seq_budget(param_types, data, base, allocator, type_depth, &budget)
+}
+
+@(private, require_results)
+decode_seq_budget :: proc(param_types: []Abi_Type, data: []u8, base: int, allocator := context.allocator, type_depth := 0, budget: ^Decode_Budget = nil) -> ([]Abi_Value, Error) {
 	if type_depth > MAX_DEPTH {
 		return nil, .Max_Depth_Exceeded
+	}
+	if budget == nil {
+		return nil, .Invalid_Type
 	}
 	head_bytes, herr := seq_head_bytes(param_types)
 	if herr != .None {
@@ -98,7 +150,7 @@ decode_seq :: proc(param_types: []Abi_Type, data: []u8, base: int, allocator := 
 				destroy_partial_values(out, i, allocator)
 				return nil, .Invalid_Offset
 			}
-			val, derr := decode_value_at(t, data, target, allocator, type_depth)
+			val, derr := decode_value_at_budget(t, data, target, allocator, type_depth, budget)
 			if derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
@@ -106,7 +158,7 @@ decode_seq :: proc(param_types: []Abi_Type, data: []u8, base: int, allocator := 
 			out[i] = val
 			cursor += WORD_BYTES
 		} else {
-			val, derr := decode_value_at(t, data, cursor, allocator, type_depth)
+			val, derr := decode_value_at_budget(t, data, cursor, allocator, type_depth, budget)
 			if derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
@@ -158,7 +210,7 @@ check_repeated_count :: proc(elem: Abi_Type, count: u64, data: []u8, seq_pos: in
 	}
 	words := type_head_words(elem)
 	if words == 0 {
-		if count > 1_000_000 {
+		if count > MAX_ZERO_WIDTH_VALUES {
 			return .Invalid_Length
 		}
 		return .None
@@ -176,6 +228,15 @@ check_repeated_count :: proc(elem: Abi_Type, count: u64, data: []u8, seq_pos: in
 // which has already validated t at this depth).
 @(require_results)
 decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.allocator, depth := 0) -> (Abi_Value, Error) {
+	budget := Decode_Budget{}
+	return decode_composite_at_budget(t, data, pos, allocator, depth, &budget)
+}
+
+@(private, require_results)
+decode_composite_at_budget :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.allocator, depth := 0, budget: ^Decode_Budget = nil) -> (Abi_Value, Error) {
+	if budget == nil {
+		return {}, .Invalid_Type
+	}
 	switch tv in t {
 	case Type_Fixed_Array:
 		if tv.len == 0 {
@@ -184,11 +245,14 @@ decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := cont
 		if cerr := check_repeated_count(tv.elem^, u64(tv.len), data, pos); cerr != .None {
 			return {}, cerr
 		}
+		if !decode_budget_allows_repeat(budget, tv.len, tv.elem^) {
+			return {}, .Invalid_Length
+		}
 		tmp, terr := make_repeated_types(tv.elem^, tv.len, allocator)
 		if terr != .None {
 			return {}, terr
 		}
-		vals, derr := decode_seq(tmp, data, pos, allocator, depth + 1)
+		vals, derr := decode_seq_budget(tmp, data, pos, allocator, depth + 1, budget)
 		delete(tmp, allocator)
 		if derr != .None {
 			return {}, derr
@@ -205,11 +269,14 @@ decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := cont
 		if cerr := check_repeated_count(tv.elem^, n64, data, pos + WORD_BYTES); cerr != .None {
 			return {}, cerr
 		}
+		if !decode_budget_allows_repeat(budget, int(n64), tv.elem^) {
+			return {}, .Invalid_Length
+		}
 		tmp, terr := make_repeated_types(tv.elem^, int(n64), allocator)
 		if terr != .None {
 			return {}, terr
 		}
-		vals, derr := decode_seq(tmp, data, pos + WORD_BYTES, allocator, depth + 1)
+		vals, derr := decode_seq_budget(tmp, data, pos + WORD_BYTES, allocator, depth + 1, budget)
 		delete(tmp, allocator)
 		if derr != .None {
 			return {}, derr
@@ -220,7 +287,7 @@ decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := cont
 		if terr != .None {
 			return {}, terr
 		}
-		vals, derr := decode_seq(tmp, data, pos, allocator, depth + 1)
+		vals, derr := decode_seq_budget(tmp, data, pos, allocator, depth + 1, budget)
 		delete(tmp, allocator)
 		if derr != .None {
 			return {}, derr
@@ -236,11 +303,23 @@ decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := cont
 // at pos in data (for dynamic types pos is the tail location).
 @(require_results)
 decode_value_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.allocator, depth := 0) -> (Abi_Value, Error) {
+	budget := Decode_Budget{}
+	return decode_value_at_budget(t, data, pos, allocator, depth, &budget)
+}
+
+@(private, require_results)
+decode_value_at_budget :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.allocator, depth := 0, budget: ^Decode_Budget = nil) -> (Abi_Value, Error) {
 	if depth > MAX_DEPTH {
 		return {}, .Max_Depth_Exceeded
 	}
 	if verr := validate_type(t, depth); verr != .None {
 		return {}, verr
+	}
+	if budget == nil {
+		return {}, .Invalid_Type
+	}
+	if !decode_budget_consume(budget, t) {
+		return {}, .Invalid_Length
 	}
 	switch tv in t {
 	case Type_Uint:
@@ -314,7 +393,7 @@ decode_value_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.
 		}
 		return Val_String{value = string(raw)}, .None
 	case Type_Fixed_Array, Type_Array, Type_Tuple:
-		return decode_composite_at(t, data, pos, allocator, depth)
+		return decode_composite_at_budget(t, data, pos, allocator, depth, budget)
 	}
 	return {}, .Invalid_Type
 }
@@ -330,7 +409,8 @@ decode_params :: proc(param_types: []Abi_Type, data: []u8, allocator := context.
 			return nil, err
 		}
 	}
-	return decode_seq(param_types, data, 0, allocator, 0)
+	budget := Decode_Budget{}
+	return decode_seq_budget(param_types, data, 0, allocator, 0, &budget)
 }
 
 // decode_call verifies the 4-byte selector of calldata and decodes
@@ -350,5 +430,6 @@ decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, al
 			return nil, err
 		}
 	}
-	return decode_seq(param_types, calldata, 4, allocator, 0)
+	budget := Decode_Budget{}
+	return decode_seq_budget(param_types, calldata, 4, allocator, 0, &budget)
 }
