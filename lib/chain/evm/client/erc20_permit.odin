@@ -160,3 +160,34 @@ erc20_decode_domain_separator :: proc(data: []u8) -> (types.Hash, Error) {
 	copy(h[:], word[:])
 	return h, nil
 }
+
+// erc20_permit_request builds an owned Tx_Request for EIP-2612 permit.
+// Rejects zero token/owner/spender. Destroy req.data with tx_request_destroy.
+@(require_results)
+erc20_permit_request :: proc(
+	token: types.Address,
+	owner: types.Address,
+	spender: types.Address,
+	value: types.U256,
+	deadline: types.U256,
+	v: u8,
+	r: types.Hash,
+	s: types.Hash,
+	allocator := context.allocator,
+) -> (Tx_Request, Error) {
+	if types.address_is_zero(token) ||
+		types.address_is_zero(owner) ||
+		types.address_is_zero(spender) {
+		return {}, Error(Client_Error.Invalid_Params)
+	}
+	data, aerr := make([]u8, ERC20_PERMIT_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return {}, Error(Client_Error.Alloc_Failed)
+	}
+	out, cerr := erc20_permit_calldata_buf(owner, spender, value, deadline, v, r, s, data)
+	if cerr != nil {
+		delete(data, allocator)
+		return {}, cerr
+	}
+	return Tx_Request{to = token, data = out}, nil
+}

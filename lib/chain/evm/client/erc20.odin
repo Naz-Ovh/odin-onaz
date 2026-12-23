@@ -554,56 +554,63 @@ log_filter_destroy :: proc(filter: ^rpc.Log_Filter, allocator := context.allocat
 	filter.topics = nil
 }
 
-@(require_results)
-erc20_decode_transfer_log :: proc(log: rpc.Log, allocator := context.allocator) -> (ERC20_Transfer, Error) {
-	event := abi.Abi_Event{
-		name = "Transfer",
-		inputs = []abi.Abi_Param{
-			{name = "from", type = abi.Type_Address{}, indexed = true},
-			{name = "to", type = abi.Type_Address{}, indexed = true},
-			{name = "value", type = abi.Type_Uint{bits = 256}},
-		},
+@(private, require_results)
+erc20_event_value :: proc(data: []u8) -> (types.U256, Error) {
+	if len(data) < 32 {
+		return {}, Error(abi.Error.Input_Too_Short)
 	}
-	vals, err := abi.decode_event_log(event, log.topics, log.data, allocator)
-	if err != .None {
-		return {}, Error(err)
+	if len(data) > 32 {
+		return {}, Error(abi.Error.Invalid_Length)
 	}
-	defer abi.values_destroy(vals, allocator)
-	if len(vals) != 3 {
-		return {}, Error(abi.Error.Type_Mismatch)
+	word, werr := nft_event_read_word(data, 0)
+	if werr != nil {
+		return {}, werr
 	}
-	from_v, ok_from := vals[0].(abi.Val_Address)
-	to_v, ok_to := vals[1].(abi.Val_Address)
-	value_v, ok_value := vals[2].(abi.Val_Uint)
-	if !ok_from || !ok_to || !ok_value {
-		return {}, Error(abi.Error.Type_Mismatch)
-	}
-	return ERC20_Transfer{from = from_v.value, to = to_v.value, value = value_v.value}, nil
+	return nft_event_word_u256(word), nil
 }
 
+// erc20_decode_transfer_log decodes Transfer logs without heap allocation:
+// exact three topics, padded from/to topics and one 32-byte value word.
+@(require_results)
+erc20_decode_transfer_log :: proc(log: rpc.Log, allocator := context.allocator) -> (ERC20_Transfer, Error) {
+	_ = allocator
+	if terr := nft_event_check_topic(log, erc20_transfer_topic(), 3); terr != nil {
+		return {}, terr
+	}
+	from, ferr := nft_event_topic_address(log.topics[1])
+	if ferr != nil {
+		return {}, ferr
+	}
+	to, terr := nft_event_topic_address(log.topics[2])
+	if terr != nil {
+		return {}, terr
+	}
+	value, verr := erc20_event_value(log.data)
+	if verr != nil {
+		return {}, verr
+	}
+	return ERC20_Transfer{from = from, to = to, value = value}, nil
+}
+
+// erc20_decode_approval_log decodes Approval logs without heap allocation:
+// exact three topics, padded owner/spender topics and one 32-byte value word.
 @(require_results)
 erc20_decode_approval_log :: proc(log: rpc.Log, allocator := context.allocator) -> (ERC20_Approval, Error) {
-	event := abi.Abi_Event{
-		name = "Approval",
-		inputs = []abi.Abi_Param{
-			{name = "owner", type = abi.Type_Address{}, indexed = true},
-			{name = "spender", type = abi.Type_Address{}, indexed = true},
-			{name = "value", type = abi.Type_Uint{bits = 256}},
-		},
+	_ = allocator
+	if terr := nft_event_check_topic(log, erc20_approval_topic(), 3); terr != nil {
+		return {}, terr
 	}
-	vals, err := abi.decode_event_log(event, log.topics, log.data, allocator)
-	if err != .None {
-		return {}, Error(err)
+	owner, oerr := nft_event_topic_address(log.topics[1])
+	if oerr != nil {
+		return {}, oerr
 	}
-	defer abi.values_destroy(vals, allocator)
-	if len(vals) != 3 {
-		return {}, Error(abi.Error.Type_Mismatch)
+	spender, serr := nft_event_topic_address(log.topics[2])
+	if serr != nil {
+		return {}, serr
 	}
-	owner_v, ok_owner := vals[0].(abi.Val_Address)
-	spender_v, ok_spender := vals[1].(abi.Val_Address)
-	value_v, ok_value := vals[2].(abi.Val_Uint)
-	if !ok_owner || !ok_spender || !ok_value {
-		return {}, Error(abi.Error.Type_Mismatch)
+	value, verr := erc20_event_value(log.data)
+	if verr != nil {
+		return {}, verr
 	}
-	return ERC20_Approval{owner = owner_v.value, spender = spender_v.value, value = value_v.value}, nil
+	return ERC20_Approval{owner = owner, spender = spender, value = value}, nil
 }
