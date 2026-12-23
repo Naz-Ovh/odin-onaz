@@ -1,5 +1,6 @@
 package siwe
 
+import "core:strings"
 import "core:testing"
 import "core:time"
 import client "onaz:chain/evm/client"
@@ -137,4 +138,77 @@ test_eip1271_eoa_path_unchanged :: proc(t: ^testing.T) {
 	tampered.r.limbs[0] ~= 1
 	err := verify_with_client_signature(&c, text, tampered, now, opts, context.allocator)
 	testing.expect(t, err == .Invalid_Signature || err == .Signature_Mismatch)
+}
+
+@(test)
+test_eip1271_result_decoder_strict :: proc(t: ^testing.T) {
+	valid_buf: [32]u8
+	_, verr := types.hex_decode_buf(EIP1271_MAGIC_RETURN[2:], valid_buf[:])
+	testing.expect_value(t, verr, types.Error.None)
+	testing.expect_value(t, eip1271_decode_result_bytes(valid_buf[:]), EIP1271_Result_Status.Valid)
+
+	wrong_buf: [32]u8
+	_, werr := types.hex_decode_buf(EIP1271_WRONG_RETURN[2:], wrong_buf[:])
+	testing.expect_value(t, werr, types.Error.None)
+	testing.expect_value(t, eip1271_decode_result_bytes(wrong_buf[:]), .Invalid_Signature)
+
+	bad_lengths := [?]int{0, 4, 31, 33, 64}
+	for n in bad_lengths {
+		if n <= len(valid_buf) {
+			testing.expect_value(t, eip1271_decode_result_bytes(valid_buf[:n]), .Invalid_Length)
+		}
+	}
+	over_buf: [64]u8
+	copy(over_buf[:], valid_buf[:])
+	testing.expect_value(t, eip1271_decode_result_bytes(over_buf[:]), .Invalid_Length)
+
+	bad_pad := valid_buf
+	bad_pad[4] = 1
+	testing.expect_value(t, eip1271_decode_result_bytes(bad_pad[:]), .Invalid_Padding)
+	bad_pad = valid_buf
+	bad_pad[31] = 1
+	testing.expect_value(t, eip1271_decode_result_bytes(bad_pad[:]), .Invalid_Padding)
+}
+
+@(test)
+test_eip1271_malformed_response_and_rpc_error :: proc(t: ^testing.T) {
+	sig := []u8{1, 2, 3}
+	hash: types.Hash
+	addr: types.Address
+	cases := [?]struct {
+		result: string,
+		want:   Error,
+	}{
+		{`"0x"`, .Malformed_Response},
+		{`"0x1626ba7e"`, .Malformed_Response},
+		{`"0x1626ba7e000000000000000000000000000000000000000000000000000000"`, .Malformed_Response},
+		{`"0x1626ba7e0000000000000000000000000000000000000000000000000000000000"`, .Malformed_Response},
+		{`"0x1626ba7e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"`, .Malformed_Response},
+		{`"0x1626ba7e00000000000000000000000000000000000000000000000000000001"`, .Malformed_Response},
+		{`"` + EIP1271_WRONG_RETURN + `"`, .Invalid_Signature},
+		{`"` + EIP1271_MAGIC_RETURN + `"`, .None},
+	}
+	b := strings.builder_make(context.allocator)
+	defer strings.builder_destroy(&b)
+	for c in cases {
+		strings.builder_reset(&b)
+		strings.write_string(&b, `{"jsonrpc":"2.0","id":1,"result":`)
+		strings.write_string(&b, c.result)
+		strings.write_byte(&b, '}')
+		response := strings.to_string(b)
+		mock := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+			{method = "eth_call", params = "", response = response},
+		}}
+		cl := client.client_init(rpc.client_init(mock))
+		got := verify_eip1271(&cl, addr, hash, sig, context.allocator)
+		client.client_destroy(&cl)
+		testing.expect_value(t, got, c.want)
+	}
+	rpc_err_resp := `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"boom"}}`
+	mock_err := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+		{method = "eth_call", params = "", response = rpc_err_resp},
+	}}
+	c_err := client.client_init(rpc.client_init(mock_err))
+	defer client.client_destroy(&c_err)
+	testing.expect_value(t, verify_eip1271(&c_err, addr, hash, sig, context.allocator), .Rpc_Error)
 }

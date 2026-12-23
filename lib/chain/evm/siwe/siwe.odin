@@ -31,6 +31,7 @@ Error :: enum {
 	Expired,
 	Not_Yet_Valid,
 	Invalid_Signature,
+	Malformed_Response,
 	Signature_Mismatch,
 	Crypto_Error,
 	Signer_Error,

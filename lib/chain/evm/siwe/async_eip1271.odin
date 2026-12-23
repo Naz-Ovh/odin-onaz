@@ -174,18 +174,17 @@ async_eip1271_decode :: proc(
 	if _, herr := types.hex_decode_buf(inner[2:], word[:]); herr != .None {
 		return false, client.Error(herr)
 	}
-	for i in len(EIP1271_MAGIC_VALUE) ..< len(word) {
-		if word[i] != 0 {
-			return false, client.Error(abi.Error.Invalid_Padding)
-		}
+	switch eip1271_decode_result_bytes(word[:]) {
+	case .Valid:
+		return true, nil
+	case .Invalid_Signature:
+		return false, nil
+	case .Invalid_Length:
+		return false, client.Error(types.Error.Invalid_Length)
+	case .Invalid_Padding:
+		return false, client.Error(abi.Error.Invalid_Padding)
 	}
-	magic := EIP1271_MAGIC_VALUE
-	for i in 0 ..< len(magic) {
-		if word[i] != magic[i] {
-			return false, nil
-		}
-	}
-	return true, nil
+	return false, client.Error(types.Error.Invalid_Length)
 }
 
 // async_eip1271_complete consumes id, frees the raw response, and decodes

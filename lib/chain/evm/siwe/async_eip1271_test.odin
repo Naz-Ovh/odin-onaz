@@ -564,3 +564,39 @@ test_async_eip1271_oom_complete_cleanup :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, saw_complete_success)
 }
+
+@(test)
+test_eip1271_sync_async_decoder_parity :: proc(t: ^testing.T) {
+	cases := [?]struct {
+		json:   string,
+		status: EIP1271_Result_Status,
+	}{
+		{`"` + AE1271_MAGIC_RETURN + `"`, .Valid},
+		{`"` + AE1271_WRONG_RETURN + `"`, .Invalid_Signature},
+		{`"0x"`, .Invalid_Length},
+		{`"0x1626ba7e"`, .Invalid_Length},
+		{`"0x1626ba7e000000000000000000000000000000000000000000000000000000"`, .Invalid_Length},
+		{`"0x1626ba7e0000000000000000000000000000000000000000000000000000000000"`, .Invalid_Length},
+		{`"0x1626ba7e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"`, .Invalid_Length},
+		{`"0x1626ba7e00000000000000000000000000000000000000000000000000000001"`, .Invalid_Padding},
+	}
+	for c in cases {
+		open := len(c.json) - 1
+		raw_hex := c.json[3:open]
+		buf: [64]u8
+		decoded_len, herr := types.hex_decode_buf(raw_hex, buf[:len(raw_hex) / 2])
+		testing.expect_value(t, herr, types.Error.None)
+		testing.expect_value(t, eip1271_decode_result_bytes(buf[:decoded_len]), c.status)
+		ok, err := async_eip1271_decode(c.json, context.allocator)
+		switch c.status {
+		case .Valid:
+			testing.expect(t, ok && err == nil)
+		case .Invalid_Signature:
+			testing.expect(t, !ok && err == nil)
+		case .Invalid_Length:
+			testing.expect(t, !ok && ae1271_is_types_error(err, .Invalid_Length))
+		case .Invalid_Padding:
+			testing.expect(t, !ok && ae1271_is_abi_error(err, .Invalid_Padding))
+		}
+	}
+}

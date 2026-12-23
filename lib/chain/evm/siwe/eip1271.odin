@@ -33,10 +33,39 @@ import types "onaz:chain/evm/types"
 // isValidSignature(bytes32,bytes) call.
 EIP1271_MAGIC_VALUE :: [4]u8{0x16, 0x26, 0xba, 0x7e}
 
+// EIP1271_Result_Status classifies a raw isValidSignature return.
+EIP1271_Result_Status :: enum {
+	Valid,
+	Invalid_Signature,
+	Invalid_Length,
+	Invalid_Padding,
+}
+
+// eip1271_decode_result_bytes strictly validates an exact 32-byte ABI
+// return: zeros in bytes 4..31 and EIP1271_MAGIC_VALUE in bytes 0..3.
+@(require_results)
+eip1271_decode_result_bytes :: proc(raw: []u8) -> EIP1271_Result_Status {
+	if len(raw) != 32 {
+		return .Invalid_Length
+	}
+	for i in len(EIP1271_MAGIC_VALUE) ..< len(raw) {
+		if raw[i] != 0 {
+			return .Invalid_Padding
+		}
+	}
+	magic := EIP1271_MAGIC_VALUE
+	for i in 0 ..< len(magic) {
+		if raw[i] != magic[i] {
+			return .Invalid_Signature
+		}
+	}
+	return .Valid
+}
+
 // verify_eip1271 calls isValidSignature(bytes32 hash, bytes signature)
-// on address and returns .None only when the contract returns the EIP-1271
-// magic value 0x1626ba7e. RPC failures map to .Rpc_Error; a short or
-// non-magic return maps to .Invalid_Signature.
+// on address and returns .None only for the canonical 32-byte return.
+// RPC failures map to .Rpc_Error, a wrong magic word to .Invalid_Signature,
+// and a wrong length or nonzero padding to .Malformed_Response.
 @(require_results)
 verify_eip1271 :: proc(
 	c: ^client.Client,
@@ -83,16 +112,15 @@ verify_eip1271 :: proc(
 	defer if len(ret) > 0 {
 		delete(ret, allocator)
 	}
-	magic := EIP1271_MAGIC_VALUE
-	if len(ret) < len(magic) {
+	switch eip1271_decode_result_bytes(ret) {
+	case .Valid:
+		return .None
+	case .Invalid_Signature:
 		return .Invalid_Signature
+	case .Invalid_Length, .Invalid_Padding:
+		return .Malformed_Response
 	}
-	for i in 0 ..< len(magic) {
-		if ret[i] != magic[i] {
-			return .Invalid_Signature
-		}
-	}
-	return .None
+	return .Malformed_Response
 }
 
 // verify_with_client verifies an EIP-4361 message against a live or
@@ -106,9 +134,10 @@ verify_eip1271 :: proc(
 //     through EIP-1271 isValidSignature on that address;
 //   - otherwise recover the EIP-191 EOA signer from a 65-byte r||s||v
 //     signature and require it to match msg.address.
-// RPC errors return .Rpc_Error; a contract returning anything other than
-// 0x1626ba7e or a validator returning anything other than 0x01 returns
-// .Invalid_Signature.
+// RPC errors return .Rpc_Error; a contract returning a wrong canonical
+// magic word returns .Invalid_Signature, a malformed contract return
+// returns .Malformed_Response, and a validator returning anything other
+// than 0x01 returns .Invalid_Signature.
 @(require_results)
 verify_with_client :: proc(
 	c: ^client.Client,

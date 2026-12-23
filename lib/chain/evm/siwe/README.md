@@ -54,7 +54,9 @@ low-level procs.
   2. otherwise asks `eth_getCode(msg.address)`. If the address has code,
      it verifies the raw signature bytes through EIP-1271
      `isValidSignature(bytes32,bytes)` on that contract, accepting only
-     the magic value `0x1626ba7e`;
+     the exact canonical 32-byte return `0x1626ba7e` followed by zero
+     padding; a wrong magic word returns `.Invalid_Signature`, while a
+     malformed length or nonzero padding returns `.Malformed_Response`;
   3. with no code it decodes the 65-byte `r||s||v` signature and takes
      the EOA recovery path.
   RPC failures return `.Rpc_Error`, a wrong/short contract or validator
@@ -107,9 +109,14 @@ EIP-1271 and ecrecover).
   context.allocator) -> Error` is the raw EIP-1271 building block: it
   ABI-encodes `isValidSignature(bytes32,bytes)` for `hash` and the raw
   `signature` bytes, calls `eth_call` on `address`, and returns `.None`
-  only on the magic value `0x1626ba7e` (accepting the standard 32-byte
-  ABI word or a 4-byte return).
+  only on the exact canonical 32-byte return (magic value `0x1626ba7e`
+  with zero padding). A wrong canonical magic word returns
+  `.Invalid_Signature`; a wrong length or nonzero padding returns
+  `.Malformed_Response`; RPC failures return `.Rpc_Error`.
 - `EIP1271_MAGIC_VALUE` is the 4-byte magic value `0x1626ba7e`.
+- `EIP1271_Result_Status` and `eip1271_decode_result_bytes(raw)` are the
+  shared zero-allocation strict decoder used by sync and async EIP-1271
+  paths.
 - `ERC6492_MAGIC_SUFFIX` is the 32-byte ERC-6492 suffix (`0x6492`
   repeated 16 times).
 - `is_erc6492_signature(sig) -> bool` reports whether `sig` ends with the
