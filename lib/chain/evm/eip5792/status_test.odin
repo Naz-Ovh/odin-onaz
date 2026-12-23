@@ -17,6 +17,10 @@ STATUS_FULL_JSON :: `{"version":"2.0.0","id":"0xabc123","chainId":"0x2105","stat
 	`"}],"capabilities":{"paymasterService":{"supported":true}}}`
 
 @(private)
+STATUS_MIN_RECEIPT :: `{"logs":[],"status":"0x1","blockHash":"` + STATUS_HASH_B +
+	`","blockNumber":"0x1","gasUsed":"0x1","transactionHash":"` + STATUS_HASH_C + `"}`
+
+@(private)
 status_expect_error :: proc(t: ^testing.T, raw: string, want: Error) {
 	track: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&track, context.allocator)
@@ -124,10 +128,13 @@ test_calls_status_codes_and_optional_fields :: proc(t: ^testing.T) {
 	codes := [?]Calls_Status_Code{.Pending, .Confirmed, .Failed, .Reverted, .Partial_Revert}
 	raws := [?]string{
 		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":100,"atomic":false}`,
-		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":200,"atomic":false,"receipts":[]}`,
+		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":200,"atomic":false,"receipts":[` +
+			STATUS_MIN_RECEIPT + `]}`,
 		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":400,"atomic":false}`,
-		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":500,"atomic":false}`,
-		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":600,"atomic":false}`,
+		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":500,"atomic":false,"receipts":[` +
+			STATUS_MIN_RECEIPT + `]}`,
+		`{"version":"2.0.0","id":"0x1","chainId":"0x1","status":600,"atomic":false,"receipts":[` +
+			STATUS_MIN_RECEIPT + `]}`,
 	}
 	for raw, i in raws {
 		track: mem.Tracking_Allocator
@@ -138,8 +145,9 @@ test_calls_status_codes_and_optional_fields :: proc(t: ^testing.T) {
 		if err == Error.None {
 			testing.expect_value(t, result.status, codes[i])
 			testing.expect(t, !result.atomic)
-			testing.expect_value(t, result.has_receipts, i == 1)
-			testing.expect_value(t, len(result.receipts), 0)
+			want_has := i == 1 || i == 3 || i == 4
+			testing.expect_value(t, result.has_receipts, want_has)
+			testing.expect_value(t, len(result.receipts), want_has ? 1 : 0)
 			_, has_caps := result.capabilities.?
 			testing.expect(t, !has_caps)
 			calls_status_result_destroy(&result, ta)
@@ -285,4 +293,84 @@ test_calls_status_receipt_zero_status_and_logs :: proc(t: ^testing.T) {
 		CALLS_ADDR_B + `","topics":[],"data":"0x"}],"status":"0x0","blockHash":"` + STATUS_HASH_B +
 		`","blockNumber":"0x1","gasUsed":"0x1","transactionHash":"` + STATUS_HASH_C + `"}]}`,
 	)
+}
+
+@(test)
+test_calls_status_terminal_receipts_required :: proc(t: ^testing.T) {
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":200,"atomic":true}`,
+		.Missing_Field,
+	)
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":500,"atomic":true}`,
+		.Missing_Field,
+	)
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":600,"atomic":true}`,
+		.Missing_Field,
+	)
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":200,"atomic":true,"receipts":[]}`,
+		.Invalid_Status,
+	)
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":500,"atomic":true,"receipts":[]}`,
+		.Invalid_Status,
+	)
+	status_expect_error(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":600,"atomic":true,"receipts":[]}`,
+		.Invalid_Status,
+	)
+	status_expect_success_free(
+		t, `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":400,"atomic":true}`,
+	)
+}
+
+@(test)
+test_calls_status_context_verify :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	ta := mem.tracking_allocator(&track)
+	raw := `{"version":"2.0.0","id":"0x1","chainId":"0x1","status":200,"atomic":true,"receipts":[` +
+		STATUS_MIN_RECEIPT + `]}`
+	result, err := wallet_get_calls_status_result(raw, ta)
+	testing.expect_value(t, err, Error.None)
+	if err == Error.None {
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(result, "0x1", 1, true), Error.None,
+		)
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(result, "0x2", 1, true), Error.Unknown_Bundle_Id,
+		)
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(result, "0x1", 2, true), Error.Invalid_Status,
+		)
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(result, "", 1, true), Error.Invalid_Id,
+		)
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(result, "0x1", 0, true), Error.Invalid_Request,
+		)
+		downgraded := result
+		downgraded.atomic = false
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(downgraded, "0x1", 1, true), Error.Invalid_Status,
+		)
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(downgraded, "0x1", 1, false), Error.None,
+		)
+		hand_built := result
+		hand_built.has_receipts = false
+		hand_built.receipts = nil
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(hand_built, "0x1", 1, true), Error.Missing_Field,
+		)
+		hand_built.has_receipts = true
+		testing.expect_value(
+			t, wallet_get_calls_status_verify(hand_built, "0x1", 1, true), Error.Invalid_Status,
+		)
+		calls_status_result_destroy(&result, ta)
+	}
+	test_track_clean(t, &track)
 }

@@ -99,6 +99,18 @@ calls_expect_encode_error :: proc(
 	testing.expect_value(t, state.alloc_count, 0)
 }
 
+@(private)
+calls_expect_encode_error_working :: proc(t: ^testing.T, params: Send_Calls_Params, want: Error) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	ta := mem.tracking_allocator(&track)
+	out, err := wallet_send_calls_params_json(params, ta)
+	testing.expect_value(t, len(out), 0)
+	testing.expect_value(t, err, want)
+	test_track_clean(t, &track)
+}
+
 @(test)
 test_send_calls_request_vectors_and_cleanup :: proc(t: ^testing.T) {
 	track: mem.Tracking_Allocator
@@ -153,7 +165,10 @@ test_send_calls_request_vectors_and_cleanup :: proc(t: ^testing.T) {
 @(test)
 test_send_calls_validation_bounds :: proc(t: ^testing.T) {
 	base := calls_base_params()
-	calls_expect_encode_error(t, Send_Calls_Params{}, .Invalid_Address)
+	calls_expect_encode_error(t, Send_Calls_Params{}, .Invalid_Request)
+	zero_from := base
+	zero_from.from = types.Address{}
+	calls_expect_encode_error(t, zero_from, .Invalid_Address)
 	bad := base
 	bad.chain_id = 0
 	calls_expect_encode_error(t, bad, .Invalid_Request)
@@ -229,6 +244,7 @@ test_send_calls_policy_and_error_codes :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, rpc_error_code(.None), 0)
 	testing.expect_value(t, rpc_error_code(.Unauthorized), 4100)
+	testing.expect_value(t, rpc_error_code(.User_Rejected), 4001)
 	testing.expect_value(t, rpc_error_code(.Unsupported_Capability), 5700)
 	testing.expect_value(t, rpc_error_code(.Unsupported_Chain), 5710)
 	testing.expect_value(t, rpc_error_code(.Duplicate_Id), 5720)
@@ -345,11 +361,11 @@ test_batch_registry_bindings_and_bounds :: proc(t: ^testing.T) {
 		t, batch_registry_register(&reg, "https://a", addr_a, 1, "id-a", ta), Error.None,
 	)
 	testing.expect_value(
-		t, batch_registry_register(&reg, "https://a", addr_a, 1, "id-a", ta),
+		t, batch_registry_register(&reg, "https://a", addr_a, 2, "id-a", ta),
 		Error.Duplicate_Id,
 	)
 	testing.expect_value(
-		t, batch_registry_register(&reg, "https://b", addr_b, 2, "id-a", ta), Error.None,
+		t, batch_registry_register(&reg, "https://a", addr_b, 7, "id-a", ta), Error.None,
 	)
 	testing.expect_value(
 		t, batch_registry_register(&reg, "https://c", addr_a, 1, "id-c", ta),
@@ -360,6 +376,8 @@ test_batch_registry_bindings_and_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, entry.origin, "https://a")
 	testing.expect_value(t, entry.id, "id-a")
 	testing.expect(t, entry.from == addr_a && entry.chain_id == 1)
+	_, lerr = batch_registry_lookup(&reg, "https://a", addr_b, 7, "id-a")
+	testing.expect_value(t, lerr, Error.None)
 	_, lerr = batch_registry_lookup(&reg, "https://b", addr_a, 1, "id-a")
 	testing.expect_value(t, lerr, Error.Unknown_Bundle_Id)
 	other := addr_a
@@ -411,4 +429,89 @@ test_batch_registry_oom_cleanup :: proc(t: ^testing.T) {
 		test_track_clean(t, &track)
 		mem.tracking_allocator_destroy(&track)
 	}
+}
+
+@(test)
+test_send_calls_optional_from_and_payload_metadata :: proc(t: ^testing.T) {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	ta := mem.tracking_allocator(&track)
+	addr_a := calls_addr(CALLS_ADDR_A)
+	addr_b := calls_addr(CALLS_ADDR_B)
+	params := Send_Calls_Params{
+		chain_id = 1,
+		calls = []Call{{to = addr_b}},
+		capabilities = []Capability{{
+			name = "paymasterService",
+			payload_json = ` {"url":"https://pm.example","token":"0xab"} `,
+			optional = true,
+		}},
+	}
+	got, err := wallet_send_calls_params_json(params, ta)
+	testing.expect_value(t, err, Error.None)
+	want := `[{"version":"2.0.0","chainId":"0x1","atomicRequired":false,"calls":[{"to":"` +
+		CALLS_ADDR_B + `"}],"capabilities":{"paymasterService":{"url":"https://pm.example","token":"0xab","optional":true}}}]`
+	testing.expect_value(t, got, want)
+	delete(got, ta)
+
+	no_opt := params
+	no_opt.capabilities = []Capability{{
+		name = "paymasterService",
+		payload_json = `{"url":"u"}`,
+	}}
+	got2, err2 := wallet_send_calls_params_json(no_opt, ta)
+	testing.expect_value(t, err2, Error.None)
+	testing.expect(
+		t,
+		string(got2) == `[{"version":"2.0.0","chainId":"0x1","atomicRequired":false,"calls":[{"to":"` +
+			CALLS_ADDR_B + `"}],"capabilities":{"paymasterService":{"url":"u"}}}]`,
+	)
+	delete(got2, ta)
+
+	empty_payload := params
+	empty_payload.capabilities = []Capability{{
+		name = "paymasterService",
+		payload_json = ` { } `,
+		optional = true,
+	}}
+	got3, err3 := wallet_send_calls_params_json(empty_payload, ta)
+	testing.expect_value(t, err3, Error.None)
+	testing.expect(
+		t,
+		string(got3) == `[{"version":"2.0.0","chainId":"0x1","atomicRequired":false,"calls":[{"to":"` +
+			CALLS_ADDR_B + `"}],"capabilities":{"paymasterService":{"optional":true}}}]`,
+	)
+	delete(got3, ta)
+	test_track_clean(t, &track)
+
+	cases := [?]struct{raw: string, err: Error}{
+		{`[]`, .Wrong_Type},
+		{`{"a":1`, .Invalid_Json},
+		{`{"a":1,"a":2}`, .Duplicate_Field},
+		{`{"optional":true}`, .Invalid_Request},
+		{`{"a":}`, .Invalid_Json},
+	}
+	for tc in cases {
+		bad := params
+		bad.capabilities = []Capability{{
+			name = "paymasterService",
+			payload_json = tc.raw,
+		}}
+		calls_expect_encode_error_working(t, bad, tc.err)
+	}
+	long := make([]u8, SEND_CALLS_MAX_CAPABILITY_PAYLOAD_BYTES + 1, context.allocator)
+	testing.expect(t, long != nil)
+	if long != nil {
+		for i in 0 ..< len(long) { long[i] = ' ' }
+		bad := params
+		bad.capabilities = []Capability{{
+			name = "paymasterService",
+			payload_json = string(long),
+		}}
+		calls_expect_encode_error(t, bad, .Invalid_Size)
+		delete(long, context.allocator)
+	}
+	_ = addr_a
+	test_track_clean(t, &track)
 }

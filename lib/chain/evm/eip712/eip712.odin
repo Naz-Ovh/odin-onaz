@@ -18,6 +18,9 @@ import types "onaz:chain/evm/types"
 // temporaries with the supplied allocator.
 
 MAX_DEPTH :: 32
+// Platform-stable array length cap: fits signed 32-bit int on both
+// 64-bit native and js_wasm32 so fixed arrays behave identically.
+MAX_ARRAY_LEN :: u64(max(i32))
 
 Error :: enum {
 	None,
@@ -261,7 +264,13 @@ split_type :: proc(type_str: string) -> (base: string, dims: int, err: Error) {
 		inside := type_str[pos + 1:close]
 		if len(inside) > 0 {
 			n64, ok := parse_digits_u64(inside)
-			if !ok || n64 == 0 {
+			if !ok {
+				return "", 0, .Invalid_Type
+			}
+			if n64 > MAX_ARRAY_LEN {
+				return "", 0, .Out_Of_Range
+			}
+			if n64 == 0 {
 				return "", 0, .Invalid_Type
 			}
 		}
@@ -297,7 +306,13 @@ strip_outer_array :: proc(type_str: string) -> (elem: string, fixed_len: int, is
 	fixed_len = -1
 	if len(inside) > 0 {
 		n64, ok := parse_digits_u64(inside)
-		if !ok || n64 == 0 {
+		if !ok {
+			return "", -1, false, .Invalid_Type
+		}
+		if n64 > MAX_ARRAY_LEN {
+			return "", -1, false, .Out_Of_Range
+		}
+		if n64 == 0 {
 			return "", -1, false, .Invalid_Type
 		}
 		fixed_len = int(n64)

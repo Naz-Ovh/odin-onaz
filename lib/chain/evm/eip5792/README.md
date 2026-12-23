@@ -1,8 +1,8 @@
 # onaz:chain/evm/eip5792
 
-Sans-I/O EIP-5792 v2.0.0 codecs, atomicity policy checks and a bounded
-origin-scoped batch registry. The package owns no sockets, clients or clocks.
-Callers drive all JSON-RPC transport, signing and persistence.
+Sans-I/O EIP-5792 v2.0.0 codecs, atomicity policy checks, bounded
+origin-scoped batch registry, and a caller-driven wallet-side handler.
+The package owns no sockets, clients, clocks, files or OS APIs.
 
 ## Files
 
@@ -12,66 +12,72 @@ Callers drive all JSON-RPC transport, signing and persistence.
   `batch_registry_lookup`, `batch_registry_destroy`).
 - status.odin - `wallet_get_calls_status_params_json`,
   `wallet_show_calls_status_params_json`, `wallet_get_calls_status_result`,
-  `calls_status_result_destroy`, and status/receipt types.
-- calls_test.odin, status_test.odin - unit tests (no network or clock access).
+  `wallet_get_calls_status_verify`, `calls_status_result_destroy`.
+- wallet_handler.odin - `Wallet_Calls_Handler`, `wallet_handler_init`,
+  `wallet_handler_destroy`, `handle_get_capabilities`, `handle_send_calls`,
+  `handle_get_calls_status`, `handle_show_calls_status`, lifecycle
+  transitions `mark_confirmed`/`mark_failed`/`mark_reverted`/
+  `mark_partial_revert`, and explicit `Batch_Approval` helpers.
+- wallet_handler_recovery.odin - deterministic `export_recovery` and
+  atomic `import_recovery` snapshot helpers.
+- calls_test.odin, status_test.odin, wallet_handler_test.odin - unit tests.
 
 ## Requests and results
 
-`wallet_send_calls_params_json(params, allocator)` validates `Send_Calls_Params`
-and returns `[{...}]` with version `"2.0.0"`. Call entries (`Call`) use borrowed
-slices; capability entries are `Capability{name, optional}`. The returned string
-is caller-owned; release it with `delete(out, allocator)`.
+`wallet_send_calls_params_json(params, allocator)` validates and encodes
+`[{...}]` version `"2.0.0"`. `from` is optional (`Maybe(types.Address)`):
+omitted when nil, explicit zero rejected. Capabilities are
+`Capability`/`Capability_Request` with optional bounded `payload_json`
+object metadata (strict JSON, no reserved `optional` key) merged cleanly
+with `"optional": true`. Returned strings are caller-owned.
 
-`wallet_send_calls_result(raw, allocator)` strictly decodes a result object with
-required bounded `id` and optional raw `capabilities` object. Unknown fields are
-skipped. Release the result with `send_calls_result_destroy(&result, allocator)`,
-which frees `id` and `capabilities` and zeroes the struct.
+`wallet_send_calls_result` strictly decodes bounded `id` and optional
+`capabilities`. `wallet_get_calls_status_params_json` and
+`wallet_show_calls_status_params_json` encode `["<escaped id>"]`.
+`wallet_get_calls_status_result` strictly decodes required `version`,
+`id`, `chainId`, `status`, `atomic`, optional `receipts`/`capabilities`;
+terminal on-chain statuses (200, 500, 600) require non-empty `receipts`.
+`wallet_get_calls_status_verify(result, expected_id, expected_chain_id,
+expected_atomic_required)` rejects id/chain mismatches, atomic downgrades
+and invariant violations. Release results with their destroy procs.
 
-`wallet_get_calls_status_params_json` and `wallet_show_calls_status_params_json`
-encode `["<escaped id>"]`; the string is caller-owned. Status is defined by
-`Calls_Status_Code` (100 Pending, 200 Confirmed, 400 Failed, 500 Reverted,
-600 Partial_Revert). `wallet_get_calls_status_result` requires `version`, `id`,
-`chainId`, `status` and `atomic`; `receipts` and `capabilities` are optional.
-Decoded receipts, logs and strings are allocator-owned; release everything with
-`calls_status_result_destroy(&result, allocator)`. All destroy procs are safe on
-nil and repeat calls.
+## Policy, errors and registry
 
-## Policy and error codes
+`validate_send_calls_policy` keeps `atomic_required` strict: chain false
+-> 5710; `atomicRequired=true` with `.Supported` passes, `.Ready` needs
+`atomic_upgrade_approved` else 5750, `.Unsupported`/`.Absent` -> 5760;
+`atomicRequired=false` rejects `.Absent` -> 5760. Non-optional
+capabilities must be configured supported else 5700. `rpc_error_code`
+maps `.Unauthorized` -> 4100, `.User_Rejected` -> 4001, standard
+5700/5710/5720/5730/5740/5750/5760, `.Alloc_Failed` -> -32603, and
+validation errors -> -32602.
 
-`validate_send_calls_policy(params, policy)` checks `Wallet_Policy` without
-downgrading `atomic_required`:
+`batch_registry_register` keys duplicates by `(origin, from, id)` (5720),
+enforces fixed capacity (5740), and `batch_registry_lookup` requires
+exact origin/from/chain/id binding (5730 on mismatch).
 
-- `chain_supported = false` returns `.Unsupported_Chain` (5710).
-- With `atomic_required = true`: `.Supported` passes; `.Ready` requires
-  `atomic_upgrade_approved` else `.Atomic_Upgrade_Rejected` (5750); `.Unsupported`
-  and `.Absent` return `.Atomicity_Unsupported` (5760).
-- With `atomic_required = false`: `.Absent` returns `.Atomicity_Unsupported`
-  (5760); other states pass. Absent atomicity never implies batching support.
-- Non-optional capabilities on the request or any call must appear in
-  `supported_capabilities`, else `.Unsupported_Capability` (5700). Optional
-  capabilities are not required.
+## Wallet handler
 
-`rpc_error_code(err)` maps package errors: `.Unauthorized` to 4100, standard
-errors to 5700/5710/5720/5730/5740/5750/5760, `.Alloc_Failed` to -32603, and
-local validation failures to -32602. The registry also returns `.Duplicate_Id`
-(5720) for duplicate id within an origin, `.Unknown_Bundle_Id` (5730) on any
-origin/from/chain mismatch, and `.Bundle_Too_Large` (5740) at capacity.
+`Wallet_Calls_Handler` holds explicitly configured chains/capabilities
+and authorized `(origin, account)` pairs. Unauthorized origin/account
+returns `.Unauthorized` (4100) before capability disclosure or batch
+acceptance. `handle_get_capabilities` advertises only configured chains
+and supported capabilities filtered by optional known chain list.
+`handle_send_calls` enforces authorization, chain/capability/atomicity
+policy, exact `Batch_Approval` binding, duplicate ids and bounded storage,
+then registers one Pending batch (preserving bounded id or generating a
+unique bounded id). `handle_get_calls_status`/`handle_show_calls_status`
+enforce exact origin/id binding (5730 otherwise) and return owned
+status results with real `atomic` and receipts. No OS/file I/O exists
+inside the package; hosts persist `export_recovery` bytes crash-safely
+and validate them with `import_recovery` (corrupt input leaves state
+unchanged).
 
-## Batch registry
+## Limits
 
-`batch_registry_init(&registry, capacity, allocator)` allocates a fixed entry
-slice (default 64, max 4096). `batch_registry_register` clones `origin` and `id`
-and binds one `(origin, from, chain_id, id)` entry; `batch_registry_lookup`
-requires an exact match. Release all owned storage with
-`batch_registry_destroy(&registry, allocator)`.
-
-## Limits and scope
-
-Bounds: `SEND_CALLS_MAX_CALLS` 256, `SEND_CALLS_MAX_CAPABILITIES` 64,
-`SEND_CALLS_MAX_ID_BYTES` 4096, request 1 MiB, result 64 KiB, JSON depth 32;
-status results 256 KiB, 256 receipts, 2048 logs and 256 topics per log.
-`Error` also includes `.Unauthorized` for caller-side mapping.
-
-This package does not implement JSON-RPC transport, wallet behavior, bundler
-submission, signing, capability-specific payloads or storage. It is not a
-complete wallet/bundler and grants no authority.
+Calls 256, capabilities 64, capability payload 64 KiB, id 4096 bytes,
+request 1 MiB, result 64 KiB, JSON depth 32; status results 256 KiB,
+256 receipts, 2048 logs, 256 topics/log. Wallet handler supports up to
+64 chains, 1024 authorizations, batch capacity 1..4096, snapshots up to
+64 MiB. No JSON-RPC transport, signing, bundler submission or authority
+is provided.

@@ -57,7 +57,7 @@ account_add :: proc(
 		return 0, derr
 	}
 	defer mem.zero_explicit(&secret, size_of(secret))
-	address, aerr := address_of(chain, secret, w.allocator)
+	address, aerr := address_of_secret(chain, &secret, w.allocator)
 	if aerr != .None {
 		return 0, aerr
 	}
@@ -103,22 +103,33 @@ account_remove :: proc(w: ^Wallet, account: Account_Handle) -> Error {
 		return .Invalid_Account
 	}
 	removed := w.accounts[account]
-	// Drop Hedera mappings for the removed (chain, index).
-	i := 0
-	for i < len(w.hedera_ids) {
-		entry := w.hedera_ids[i]
+	// Drop the Hedera mapping for the removed (chain, index), keeping its
+	// string alive until the metadata MAC refresh succeeds.
+	removed_id: Hedera_Account_Id
+	removed_id_index := -1
+	for entry, i in w.hedera_ids {
 		if entry.chain == removed.chain && entry.index == removed.index {
-			delete(entry.account_id, w.allocator)
-			ordered_remove(&w.hedera_ids, i)
-		} else {
-			i += 1
+			removed_id = entry
+			removed_id_index = i
+			break
 		}
+	}
+	if removed_id_index >= 0 {
+		ordered_remove(&w.hedera_ids, removed_id_index)
+	}
+	ordered_remove(&w.accounts, account)
+	if rerr := refresh_metadata_mac(w); rerr != .None {
+		// Restore the removed metadata in place so the previous MAC stays valid.
+		inject_at(&w.accounts, int(account), removed)
+		if removed_id_index >= 0 {
+			inject_at(&w.hedera_ids, removed_id_index, removed_id)
+		}
+		return rerr
 	}
 	delete(removed.label, w.allocator)
 	delete(removed.address_string, w.allocator)
-	ordered_remove(&w.accounts, account)
-	if rerr := refresh_metadata_mac(w); rerr != .None {
-		return rerr
+	if removed_id_index >= 0 {
+		delete(removed_id.account_id, w.allocator)
 	}
 	return .None
 }
@@ -174,9 +185,16 @@ hedera_id_set :: proc(w: ^Wallet, account: Account_Handle, account_id: string) -
 			if cerr != nil {
 				return .Out_Of_Memory
 			}
-			delete(entry.account_id, w.allocator)
+			old_id := entry.account_id
 			entry.account_id = copy_id
-			return refresh_metadata_mac(w)
+			if rerr := refresh_metadata_mac(w); rerr != .None {
+				// Restore the previous id so the wallet MAC stays valid.
+				entry.account_id = old_id
+				delete(copy_id, w.allocator)
+				return rerr
+			}
+			delete(old_id, w.allocator)
+			return .None
 		}
 	}
 	copy_id, cerr := strings.clone(account_id, w.allocator)

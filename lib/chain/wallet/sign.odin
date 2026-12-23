@@ -146,12 +146,10 @@ map_signer_error :: proc(err: signer.Error) -> Error {
 }
 
 // sign_message_evm signs msg with EIP-191 personal_sign and returns the
-// low-S recoverable signature.
+// low-S recoverable signature. secret stays borrowed.
 @(require_results)
-sign_message_evm :: proc(secret: [32]u8, msg: []u8) -> (types.Signature, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	local, lerr := signer.from_secret(key)
+sign_message_evm :: proc(secret: ^[32]u8, msg: []u8) -> (types.Signature, Error) {
+	local, lerr := signer.from_secret(secret^)
 	if lerr != .None {
 		return {}, map_signer_error(lerr)
 	}
@@ -164,12 +162,10 @@ sign_message_evm :: proc(secret: [32]u8, msg: []u8) -> (types.Signature, Error) 
 	return sig, .None
 }
 
-// sign_message_solana signs msg with raw Ed25519.
+// sign_message_solana signs msg with raw Ed25519. secret stays borrowed.
 @(require_results)
-sign_message_solana :: proc(secret: [32]u8, msg: []u8) -> (solana.Signature, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	kp, kerr := solana.keypair_from_seed(key)
+sign_message_solana :: proc(secret: ^[32]u8, msg: []u8) -> (solana.Signature, Error) {
+	kp, kerr := solana.keypair_from_seed(secret[:])
 	if kerr != .None {
 		return {}, map_solana_error(kerr)
 	}
@@ -185,13 +181,11 @@ sign_message_solana :: proc(secret: [32]u8, msg: []u8) -> (solana.Signature, Err
 // returns the base64 serialized signature (caller owns the string).
 @(require_results)
 sign_message_sui :: proc(
-	secret: [32]u8,
+	secret: ^[32]u8,
 	msg: []u8,
 	allocator := context.allocator,
 ) -> (string, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	kp, kerr := sui.keypair_from_seed(key)
+	kp, kerr := sui.keypair_from_seed(secret^)
 	if kerr != .None {
 		return "", map_sui_error(kerr)
 	}
@@ -205,10 +199,8 @@ sign_message_sui :: proc(
 
 // sign_message_hedera_ed25519 signs msg with raw Ed25519.
 @(require_results)
-sign_message_hedera_ed25519 :: proc(secret: [32]u8, msg: []u8) -> (hedera.Signature, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	ed := hedera.ed25519_key_from_seed(key)
+sign_message_hedera_ed25519 :: proc(secret: ^[32]u8, msg: []u8) -> (hedera.Signature, Error) {
+	ed := hedera.ed25519_key_from_seed(secret^)
 	defer mem.zero_explicit(&ed, size_of(ed))
 	return hedera.ed25519_sign(ed, msg), .None
 }
@@ -216,10 +208,8 @@ sign_message_hedera_ed25519 :: proc(secret: [32]u8, msg: []u8) -> (hedera.Signat
 // sign_message_hedera_ecdsa signs msg with secp256k1 over keccak256(msg),
 // as Hedera ECDSA requires.
 @(require_results)
-sign_message_hedera_ecdsa :: proc(secret: [32]u8, msg: []u8) -> (hedera.Signature, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	ek, kerr := hedera.ecdsa_key_from_secret(key)
+sign_message_hedera_ecdsa :: proc(secret: ^[32]u8, msg: []u8) -> (hedera.Signature, Error) {
+	ek, kerr := hedera.ecdsa_key_from_secret(secret^)
 	if kerr != .None {
 		return {}, map_hedera_error(kerr)
 	}
@@ -231,12 +221,12 @@ sign_message_hedera_ecdsa :: proc(secret: [32]u8, msg: []u8) -> (hedera.Signatur
 	return sig, .None
 }
 
-// sign_message_with_secret dispatches message signing by chain and returns
-// a tagged native signature.
-@(require_results)
-sign_message_with_secret :: proc(
+// sign_message_secret dispatches message signing by chain with a borrowed
+// secret pointer and returns a tagged native signature.
+@(private, require_results)
+sign_message_secret :: proc(
 	chain: Chain,
-	secret: [32]u8,
+	secret: ^[32]u8,
 	msg: []u8,
 	allocator := context.allocator,
 ) -> (Message_Signature, Error) {
@@ -275,17 +265,29 @@ sign_message_with_secret :: proc(
 	return nil, .Invalid_Chain
 }
 
+// sign_message_with_secret dispatches message signing by chain and returns
+// a tagged native signature.
+@(require_results)
+sign_message_with_secret :: proc(
+	chain: Chain,
+	secret: [32]u8,
+	msg: []u8,
+	allocator := context.allocator,
+) -> (Message_Signature, Error) {
+	key := secret
+	defer mem.zero_explicit(&key, size_of(key))
+	return sign_message_secret(chain, &key, msg, allocator)
+}
+
 // sign_transaction_evm signs an EVM transaction envelope and returns its
 // RLP-encoded signed bytes (caller owns the slice).
 @(require_results)
 sign_transaction_evm :: proc(
-	secret: [32]u8,
+	secret: ^[32]u8,
 	t: evm_tx.Tx,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	local, lerr := signer.from_secret(key)
+	local, lerr := signer.from_secret(secret^)
 	if lerr != .None {
 		return nil, map_signer_error(lerr)
 	}
@@ -306,13 +308,11 @@ sign_transaction_evm :: proc(
 // mutated.
 @(require_results)
 sign_transaction_solana :: proc(
-	secret: [32]u8,
+	secret: ^[32]u8,
 	t: solana.Transaction,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	kp, kerr := solana.keypair_from_seed(key)
+	kp, kerr := solana.keypair_from_seed(secret[:])
 	if kerr != .None {
 		return nil, map_solana_error(kerr)
 	}
@@ -344,13 +344,11 @@ sign_transaction_solana :: proc(
 // and returns the 64-byte signature (caller owns the slice).
 @(require_results)
 sign_solana_message :: proc(
-	secret: [32]u8,
+	secret: ^[32]u8,
 	msg: solana.Versioned_Message,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	kp, kerr := solana.keypair_from_seed(key)
+	kp, kerr := solana.keypair_from_seed(secret[:])
 	if kerr != .None {
 		return nil, map_solana_error(kerr)
 	}
@@ -377,13 +375,11 @@ sign_solana_message :: proc(
 // returns the base64 serialized signature (caller owns the string).
 @(require_results)
 sign_transaction_sui :: proc(
-	secret: [32]u8,
+	secret: ^[32]u8,
 	tx_bytes: []u8,
 	allocator := context.allocator,
 ) -> (string, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	kp, kerr := sui.keypair_from_seed(key)
+	kp, kerr := sui.keypair_from_seed(secret^)
 	if kerr != .None {
 		return "", map_sui_error(kerr)
 	}
@@ -401,28 +397,25 @@ sign_transaction_sui :: proc(
 @(require_results)
 sign_transaction_hedera :: proc(
 	chain: Chain,
-	secret: [32]u8,
+	secret: ^[32]u8,
 	body: []u8,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
-	hkey: hedera.Key
+	keys: [1]hedera.Key
+	defer hedera.key_wipe(&keys[0])
 	switch chain {
 	case .Hedera_Ed25519:
-		hkey = hedera.key_from_ed25519_seed(key)
+		keys[0] = hedera.key_from_ed25519_seed(secret^)
 	case .Hedera_Ecdsa:
-		ek, kerr := hedera.key_from_ecdsa_secret(key)
+		ek, kerr := hedera.key_from_ecdsa_secret(secret^)
 		if kerr != .None {
 			return nil, map_hedera_error(kerr)
 		}
-		hkey = ek
+		keys[0] = ek
+		hedera.key_wipe(&ek)
 	case .Evm, .Solana, .Sui:
 		return nil, .Invalid_Chain
 	}
-	defer hedera.key_wipe(&hkey)
-	keys := [1]hedera.Key{hkey}
-	defer hedera.key_wipe(&keys[0])
 	stx, serr := hedera.sign_body(body, keys[:], allocator)
 	if serr != .None {
 		return nil, map_hedera_error(serr)
@@ -435,12 +428,12 @@ sign_transaction_hedera :: proc(
 	return raw, .None
 }
 
-// sign_transaction_with_secret dispatches a Tx_Payload to the chain
-// package. The payload variant must match chain.
-@(require_results)
-sign_transaction_with_secret :: proc(
+// sign_transaction_secret dispatches a Tx_Payload with a borrowed secret
+// pointer. The payload variant must match chain.
+@(private, require_results)
+sign_transaction_secret :: proc(
 	chain: Chain,
-	secret: [32]u8,
+	secret: ^[32]u8,
 	payload: Tx_Payload,
 	allocator := context.allocator,
 ) -> (Signed_Transaction, Error) {
@@ -494,6 +487,20 @@ sign_transaction_with_secret :: proc(
 		return Signed_Transaction(Hedera_Signed_Tx{bytes = raw}), .None
 	}
 	return nil, .Invalid_Chain
+}
+
+// sign_transaction_with_secret dispatches a Tx_Payload to the chain
+// package. The payload variant must match chain.
+@(require_results)
+sign_transaction_with_secret :: proc(
+	chain: Chain,
+	secret: [32]u8,
+	payload: Tx_Payload,
+	allocator := context.allocator,
+) -> (Signed_Transaction, Error) {
+	key := secret
+	defer mem.zero_explicit(&key, size_of(key))
+	return sign_transaction_secret(chain, &key, payload, allocator)
 }
 
 // message_signature_destroy frees the Sui base64 string, if any, and

@@ -20,10 +20,12 @@ ERROR_UNKNOWN_BUNDLE_ID :: 5730
 ERROR_BUNDLE_TOO_LARGE :: 5740
 ERROR_ATOMIC_UPGRADE_REJECTED :: 5750
 ERROR_ATOMICITY_UNSUPPORTED :: 5760
+ERROR_USER_REJECTED :: 4001
 
 SEND_CALLS_MAX_ID_BYTES :: 4096
 SEND_CALLS_MAX_CALLS :: 256
 SEND_CALLS_MAX_CAPABILITIES :: 64
+SEND_CALLS_MAX_CAPABILITY_PAYLOAD_BYTES :: 64 * 1024
 SEND_CALLS_MAX_REQUEST_BYTES :: 1024 * 1024
 SEND_CALLS_MAX_RESULT_BYTES :: 64 * 1024
 SEND_CALLS_MAX_JSON_DEPTH :: 32
@@ -36,7 +38,7 @@ Error :: enum u8 {
 	Invalid_Hex, Invalid_Hash, Overflow, Alloc_Failed, Unauthorized,
 	Unsupported_Capability, Unsupported_Chain, Duplicate_Id,
 	Unknown_Bundle_Id, Bundle_Too_Large, Atomic_Upgrade_Rejected,
-	Atomicity_Unsupported,
+	Atomicity_Unsupported, User_Rejected,
 }
 // rpc_error_code maps an Error to its JSON-RPC error code. 0 means no error.
 @(require_results)
@@ -44,6 +46,7 @@ rpc_error_code :: proc(err: Error) -> int {
 	switch err {
 	case .None: return 0
 	case .Unauthorized: return ERROR_UNAUTHORIZED
+	case .User_Rejected: return ERROR_USER_REJECTED
 	case .Unsupported_Capability: return ERROR_UNSUPPORTED_CAPABILITY
 	case .Unsupported_Chain: return ERROR_UNSUPPORTED_CHAIN
 	case .Duplicate_Id: return ERROR_DUPLICATE_ID
@@ -63,11 +66,15 @@ rpc_error_code :: proc(err: Error) -> int {
 // Atomic_Capability mirrors wallet_getCapabilities atomic status values.
 // Absent never implies atomic or batching support.
 Atomic_Capability :: enum u8 { Absent, Supported, Ready, Unsupported }
-// Capability names an EIP-5792 capability on a request.
-Capability :: struct {
-	name:     string,
-	optional: bool,
+// Capability_Request names an EIP-5792 capability on a request with optional
+// bounded raw JSON object metadata merged into its encoded value.
+Capability_Request :: struct {
+	name:         string,
+	optional:     bool,
+	payload_json: Maybe(string),
 }
+// Capability aliases Capability_Request for existing callers.
+Capability :: Capability_Request
 // Call is one wallet_sendCalls call entry; slices are borrowed for encoding.
 Call :: struct {
 	to:           Maybe(types.Address),
@@ -78,7 +85,7 @@ Call :: struct {
 // Send_Calls_Params is the structured wallet_sendCalls request object.
 Send_Calls_Params :: struct {
 	id:              Maybe(string),
-	from:            types.Address,
+	from:            Maybe(types.Address),
 	chain_id:        u64,
 	atomic_required: bool,
 	calls:           []Call,
@@ -99,13 +106,9 @@ Wallet_Policy :: struct {
 }
 @(private, require_results)
 calls_map_rpc_error :: proc(err: rpc.Error) -> Error {
-	if err == nil {
-		return .None
-	}
+	if err == nil { return .None }
 	de, ok := err.(rpc.Decode_Error)
-	if !ok {
-		return .Invalid_Json
-	}
+	if !ok { return .Invalid_Json }
 	switch de {
 	case .Invalid_Quantity: return .Invalid_Quantity
 	case .Invalid_Hex: return .Invalid_Hex
@@ -122,16 +125,12 @@ calls_map_rpc_error :: proc(err: rpc.Error) -> Error {
 }
 @(private, require_results)
 calls_njson_error :: proc(err: njson.Error) -> Error {
-	if err.code == .No_Mem {
-		return .Alloc_Failed
-	}
+	if err.code == .No_Mem { return .Alloc_Failed }
 	return .Invalid_Json
 }
 @(private, require_results)
 calls_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
-	if err := njson.cursor_enter_object(c); err.code != .None {
-		return calls_njson_error(err)
-	}
+	if err := njson.cursor_enter_object(c); err.code != .None { return calls_njson_error(err) }
 	scratch := [dynamic]u8{}
 	scratch.allocator = allocator
 	defer delete(scratch)
@@ -144,65 +143,41 @@ calls_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Err
 	first := true
 	for {
 		key, has_more, ferr := njson.cursor_next_field(c, &first, &scratch)
-		if ferr.code != .None {
-			return calls_njson_error(ferr)
-		}
-		if !has_more {
-			break
-		}
-		if key_count >= len(offsets) {
-			return .Invalid_Json
-		}
+		if ferr.code != .None { return calls_njson_error(ferr) }
+		if !has_more { break }
+		if key_count >= len(offsets) { return .Invalid_Json }
 		for i in 0 ..< key_count {
 			prev := string(key_bytes[offsets[i]:offsets[i] + lengths[i]])
-			if prev == key {
-				return .Duplicate_Field
-			}
+			if prev == key { return .Duplicate_Field }
 		}
 		offset := len(key_bytes)
-		if _, aerr := append(&key_bytes, ..transmute([]u8)key); aerr != nil {
-			return .Alloc_Failed
-		}
+		if _, aerr := append(&key_bytes, ..transmute([]u8)key); aerr != nil { return .Alloc_Failed }
 		offsets[key_count] = offset
 		lengths[key_count] = len(key)
 		key_count += 1
-		if err := calls_scan_value(c, allocator); err != .None {
-			return err
-		}
+		if err := calls_scan_value(c, allocator); err != .None { return err }
 	}
 	return .None
 }
 @(private, require_results)
 calls_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
 	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None {
-		return calls_njson_error(kerr)
-	}
+	if kerr.code != .None { return calls_njson_error(kerr) }
 	switch kind {
 	case .Object:
 		return calls_scan_object(c, allocator)
 	case .Array:
-		if err := njson.cursor_enter_array(c); err.code != .None {
-			return calls_njson_error(err)
-		}
+		if err := njson.cursor_enter_array(c); err.code != .None { return calls_njson_error(err) }
 		first := true
 		for {
 			has_more, eerr := njson.cursor_next_elem(c, &first)
-			if eerr.code != .None {
-				return calls_njson_error(eerr)
-			}
-			if !has_more {
-				break
-			}
-			if err := calls_scan_value(c, allocator); err != .None {
-				return err
-			}
+			if eerr.code != .None { return calls_njson_error(eerr) }
+			if !has_more { break }
+			if err := calls_scan_value(c, allocator); err != .None { return err }
 		}
 		return .None
 	case .Null, .Bool, .Int, .Uint, .Float, .String:
-		if err := njson.cursor_skip(c); err.code != .None {
-			return calls_njson_error(err)
-		}
+		if err := njson.cursor_skip(c); err.code != .None { return calls_njson_error(err) }
 		return .None
 	}
 	return .Invalid_Json
@@ -216,12 +191,8 @@ calls_validate_json_strict :: proc(
 	allocator: runtime.Allocator,
 ) -> Error {
 	c := njson.cursor_init_string(raw, u32(max_depth))
-	if err := calls_scan_value(&c, allocator); err != .None {
-		return err
-	}
-	if err := njson.cursor_finish_trailing(&c); err.code != .None {
-		return calls_njson_error(err)
-	}
+	if err := calls_scan_value(&c, allocator); err != .None { return err }
+	if err := njson.cursor_finish_trailing(&c); err.code != .None { return calls_njson_error(err) }
 	return .None
 }
 @(private, require_results)
@@ -236,9 +207,7 @@ calls_json_escaped_len :: proc(s: string) -> (int, Error) {
 		} else {
 			n += 1
 		}
-		if n < 0 || n > len(s) * 6 {
-			return 0, .Overflow
-		}
+		if n < 0 || n > len(s) * 6 { return 0, .Overflow }
 	}
 	return n, .None
 }
@@ -250,16 +219,12 @@ Calls_Writer :: struct {
 }
 @(private)
 calls_put_byte :: proc(w: ^Calls_Writer, b: u8) {
-	if !w.dry {
-		w.out[w.pos] = b
-	}
+	if !w.dry { w.out[w.pos] = b }
 	w.pos += 1
 }
 @(private)
 calls_put_str :: proc(w: ^Calls_Writer, s: string) {
-	if !w.dry {
-		copy(w.out[w.pos:], transmute([]u8)s)
-	}
+	if !w.dry { copy(w.out[w.pos:], transmute([]u8)s) }
 	w.pos += len(s)
 }
 @(private)
@@ -316,67 +281,121 @@ calls_put_u256 :: proc(w: ^Calls_Writer, v: types.U256) {
 }
 
 @(private, require_results)
-calls_validate_caps :: proc(caps: []Capability) -> Error {
-	if len(caps) > SEND_CALLS_MAX_CAPABILITIES {
-		return .Invalid_Request
+calls_is_json_ws :: proc(c: u8) -> bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+@(private, require_results)
+calls_payload_trimmed :: proc(raw: string) -> string {
+	start := 0
+	end := len(raw)
+	for start < end && calls_is_json_ws(raw[start]) {
+		start += 1
 	}
+	for end > start && calls_is_json_ws(raw[end - 1]) {
+		end -= 1
+	}
+	return raw[start:end]
+}
+
+
+// calls_validate_cap_payload validates bounded raw JSON metadata for a
+// capability. It must be a strict JSON object without a reserved top-level
+// "optional" key so merging the optional flag stays unambiguous.
+@(private, require_results)
+calls_validate_cap_payload :: proc(
+	raw: string,
+	allocator: runtime.Allocator,
+) -> Error {
+	if len(raw) == 0 || len(raw) > SEND_CALLS_MAX_CAPABILITY_PAYLOAD_BYTES { return .Invalid_Size }
+	if err := calls_validate_json_strict(
+		raw, SEND_CALLS_MAX_JSON_DEPTH, allocator,
+	); err != .None {
+		return err
+	}
+	c := njson.cursor_init_string(raw, u32(SEND_CALLS_MAX_JSON_DEPTH))
+	kind, kerr := njson.cursor_peek_kind(&c)
+	if kerr.code != .None { return calls_njson_error(kerr) }
+	if kind != .Object { return .Wrong_Type }
+	if err := njson.cursor_enter_object(&c); err.code != .None { return calls_njson_error(err) }
+	scratch := [dynamic]u8{}
+	scratch.allocator = allocator
+	defer delete(scratch)
+	first := true
+	for {
+		key, has_more, ferr := njson.cursor_next_field(&c, &first, &scratch)
+		if ferr.code != .None { return calls_njson_error(ferr) }
+		if !has_more { break }
+		if key == "optional" { return .Invalid_Request }
+		if serr := njson.cursor_skip(&c); serr.code != .None { return calls_njson_error(serr) }
+	}
+	return .None
+}
+
+@(private, require_results)
+calls_validate_caps :: proc(
+	caps: []Capability,
+	allocator: runtime.Allocator,
+) -> Error {
+	if len(caps) > SEND_CALLS_MAX_CAPABILITIES { return .Invalid_Request }
 	for cap, i in caps {
-		if len(cap.name) == 0 || len(cap.name) > SEND_CALLS_MAX_ID_BYTES {
-			return .Invalid_Request
-		}
+		if len(cap.name) == 0 || len(cap.name) > SEND_CALLS_MAX_ID_BYTES { return .Invalid_Request }
 		for j in 0 ..< i {
-			if caps[j].name == cap.name {
-				return .Invalid_Request
-			}
+			if caps[j].name == cap.name { return .Invalid_Request }
+		}
+		if payload, has := cap.payload_json.?; has {
+			if err := calls_validate_cap_payload(payload, allocator); err != .None { return err }
 		}
 	}
 	return .None
 }
 
 @(private, require_results)
-calls_validate_params :: proc(params: Send_Calls_Params) -> Error {
+calls_validate_params :: proc(
+	params: Send_Calls_Params,
+	allocator: runtime.Allocator,
+) -> Error {
 	if id, has_id := params.id.?; has_id {
-		if len(id) == 0 || len(id) > SEND_CALLS_MAX_ID_BYTES {
-			return .Invalid_Id
-		}
+		if len(id) == 0 || len(id) > SEND_CALLS_MAX_ID_BYTES { return .Invalid_Id }
 	}
-	if types.address_is_zero(params.from) {
-		return .Invalid_Address
+	if from, has_from := params.from.?; has_from {
+		if types.address_is_zero(from) { return .Invalid_Address }
 	}
-	if params.chain_id == 0 || len(params.calls) == 0 {
-		return .Invalid_Request
-	}
-	if len(params.calls) > SEND_CALLS_MAX_CALLS {
-		return .Bundle_Too_Large
-	}
-	if err := calls_validate_caps(params.capabilities); err != .None {
-		return err
-	}
+	if params.chain_id == 0 || len(params.calls) == 0 { return .Invalid_Request }
+	if len(params.calls) > SEND_CALLS_MAX_CALLS { return .Bundle_Too_Large }
+	if err := calls_validate_caps(params.capabilities, allocator); err != .None { return err }
 	for call in params.calls {
-		if err := calls_validate_caps(call.capabilities); err != .None {
-			return err
-		}
-		if data, ok := call.data.?; ok && len(data) > SEND_CALLS_MAX_REQUEST_BYTES {
-			return .Bundle_Too_Large
-		}
+		if err := calls_validate_caps(call.capabilities, allocator); err != .None { return err }
+		if data, ok := call.data.?; ok && len(data) > SEND_CALLS_MAX_REQUEST_BYTES { return .Bundle_Too_Large }
 	}
 	return .None
+}
+
+@(private)
+calls_put_cap_value :: proc(w: ^Calls_Writer, cap: Capability) {
+	calls_put_byte(w, '{')
+	if payload, has := cap.payload_json.?; has {
+		trimmed := calls_payload_trimmed(payload)
+		inner := calls_payload_trimmed(trimmed[1:len(trimmed) - 1])
+		calls_put_str(w, inner)
+		if cap.optional {
+			if len(inner) > 0 { calls_put_byte(w, ',') }
+			calls_put_str(w, `"optional":true`)
+		}
+	} else if cap.optional {
+		calls_put_str(w, `"optional":true`)
+	}
+	calls_put_byte(w, '}')
 }
 
 @(private)
 calls_put_caps :: proc(w: ^Calls_Writer, caps: []Capability) {
 	calls_put_byte(w, '{')
 	for cap, i in caps {
-		if i > 0 {
-			calls_put_byte(w, ',')
-		}
+		if i > 0 { calls_put_byte(w, ',') }
 		calls_put_quoted(w, cap.name)
 		calls_put_byte(w, ':')
-		if cap.optional {
-			calls_put_str(w, `{"optional":true}`)
-		} else {
-			calls_put_str(w, `{}`)
-		}
+		calls_put_cap_value(w, cap)
 	}
 	calls_put_byte(w, '}')
 }
@@ -391,25 +410,19 @@ calls_put_call :: proc(w: ^Calls_Writer, call: Call) {
 		first = false
 	}
 	if data, ok := call.data.?; ok {
-		if !first {
-			calls_put_byte(w, ',')
-		}
+		if !first { calls_put_byte(w, ',') }
 		calls_put_str(w, `"data":`)
 		calls_put_bytes(w, data)
 		first = false
 	}
 	if value, ok := call.value.?; ok {
-		if !first {
-			calls_put_byte(w, ',')
-		}
+		if !first { calls_put_byte(w, ',') }
 		calls_put_str(w, `"value":`)
 		calls_put_u256(w, value)
 		first = false
 	}
 	if len(call.capabilities) > 0 {
-		if !first {
-			calls_put_byte(w, ',')
-		}
+		if !first { calls_put_byte(w, ',') }
 		calls_put_str(w, `"capabilities":`)
 		calls_put_caps(w, call.capabilities)
 	}
@@ -425,8 +438,10 @@ calls_emit_params :: proc(w: ^Calls_Writer, params: Send_Calls_Params) {
 		calls_put_str(w, `,"id":`)
 		calls_put_quoted(w, id)
 	}
-	calls_put_str(w, `,"from":`)
-	calls_put_address(w, params.from)
+	if from, ok := params.from.?; ok {
+		calls_put_str(w, `,"from":`)
+		calls_put_address(w, from)
+	}
 	calls_put_str(w, `,"chainId":"0x`)
 	hex_buf: [24]u8
 	chain_hex, _ := strconv.write_uint(hex_buf[:], params.chain_id, 16)
@@ -440,9 +455,7 @@ calls_emit_params :: proc(w: ^Calls_Writer, params: Send_Calls_Params) {
 	}
 	calls_put_str(w, `,"calls":[`)
 	for call, i in params.calls {
-		if i > 0 {
-			calls_put_byte(w, ',')
-		}
+		if i > 0 { calls_put_byte(w, ',') }
 		calls_put_call(w, call)
 	}
 	calls_put_byte(w, ']')
@@ -461,18 +474,12 @@ wallet_send_calls_params_json :: proc(
 	params: Send_Calls_Params,
 	allocator := context.allocator,
 ) -> (string, Error) {
-	if err := calls_validate_params(params); err != .None {
-		return "", err
-	}
+	if err := calls_validate_params(params, allocator); err != .None { return "", err }
 	dry := Calls_Writer{dry = true}
 	calls_emit_params(&dry, params)
-	if dry.pos <= 0 || dry.pos > SEND_CALLS_MAX_REQUEST_BYTES {
-		return "", .Bundle_Too_Large
-	}
+	if dry.pos <= 0 || dry.pos > SEND_CALLS_MAX_REQUEST_BYTES { return "", .Bundle_Too_Large }
 	out, aerr := make([]u8, dry.pos, allocator)
-	if aerr != nil {
-		return "", .Alloc_Failed
-	}
+	if aerr != nil { return "", .Alloc_Failed }
 	w := Calls_Writer{out = out}
 	calls_emit_params(&w, params)
 	if w.pos != dry.pos {
@@ -485,9 +492,7 @@ wallet_send_calls_params_json :: proc(
 @(private, require_results)
 calls_policy_has :: proc(policy: Wallet_Policy, name: string) -> bool {
 	for existing in policy.supported_capabilities {
-		if existing == name {
-			return true
-		}
+		if existing == name { return true }
 	}
 	return false
 }
@@ -500,20 +505,15 @@ calls_policy_has :: proc(policy: Wallet_Policy, name: string) -> bool {
 validate_send_calls_policy :: proc(
 	params: Send_Calls_Params,
 	policy: Wallet_Policy,
+	allocator := context.allocator,
 ) -> Error {
-	if err := calls_validate_params(params); err != .None {
-		return err
-	}
-	if !policy.chain_supported {
-		return .Unsupported_Chain
-	}
+	if err := calls_validate_params(params, allocator); err != .None { return err }
+	if !policy.chain_supported { return .Unsupported_Chain }
 	if params.atomic_required {
 		switch policy.atomic {
 		case .Supported:
 		case .Ready:
-			if !policy.atomic_upgrade_approved {
-				return .Atomic_Upgrade_Rejected
-			}
+			if !policy.atomic_upgrade_approved { return .Atomic_Upgrade_Rejected }
 		case .Unsupported, .Absent:
 			return .Atomicity_Unsupported
 		}
@@ -525,15 +525,11 @@ validate_send_calls_policy :: proc(
 		}
 	}
 	for cap in params.capabilities {
-		if !cap.optional && !calls_policy_has(policy, cap.name) {
-			return .Unsupported_Capability
-		}
+		if !cap.optional && !calls_policy_has(policy, cap.name) { return .Unsupported_Capability }
 	}
 	for call in params.calls {
 		for cap in call.capabilities {
-			if !cap.optional && !calls_policy_has(policy, cap.name) {
-				return .Unsupported_Capability
-			}
+			if !cap.optional && !calls_policy_has(policy, cap.name) { return .Unsupported_Capability }
 		}
 	}
 	return .None
@@ -544,15 +540,9 @@ send_calls_result_destroy :: proc(
 	result: ^Send_Calls_Result,
 	allocator := context.allocator,
 ) {
-	if result == nil {
-		return
-	}
-	if len(result.id) > 0 {
-		delete(result.id, allocator)
-	}
-	if caps, has := result.capabilities.?; has && len(caps) > 0 {
-		delete(caps, allocator)
-	}
+	if result == nil { return }
+	if len(result.id) > 0 { delete(result.id, allocator) }
+	if caps, has := result.capabilities.?; has && len(caps) > 0 { delete(caps, allocator) }
 	result^ = {}
 }
 
@@ -595,9 +585,7 @@ wallet_send_calls_result :: proc(
 		if ferr.code != .None {
 			return {}, calls_njson_error(ferr)
 		}
-		if !has_more {
-			break
-		}
+		if !has_more { break }
 		switch key {
 		case "id":
 			has_id = true
@@ -679,19 +667,15 @@ batch_registry_init :: proc(
 	capacity := BATCH_REGISTRY_DEFAULT_CAPACITY,
 	allocator := context.allocator,
 ) -> Error {
-	if registry == nil || capacity <= 0 || capacity > BATCH_REGISTRY_MAX_CAPACITY {
-		return .Invalid_Request
-	}
+	if registry == nil || capacity <= 0 || capacity > BATCH_REGISTRY_MAX_CAPACITY { return .Invalid_Request }
 	entries, aerr := make([]Batch_Entry, capacity, allocator)
-	if aerr != nil {
-		return .Alloc_Failed
-	}
+	if aerr != nil { return .Alloc_Failed }
 	registry^ = Batch_Registry{entries = entries, length = 0}
 	return .None
 }
 
-// batch_registry_register binds one new batch id; duplicates within origin
-// return 5720 and full capacity returns 5740.
+// batch_registry_register binds one new batch id; duplicates keyed by
+// (origin, from, id) return 5720 and full capacity returns 5740.
 @(require_results)
 batch_registry_register :: proc(
 	registry: ^Batch_Registry,
@@ -705,28 +689,16 @@ batch_registry_register :: proc(
 		registry.length < 0 || registry.length > len(registry.entries) {
 		return .Invalid_Request
 	}
-	if len(origin) == 0 || len(origin) > BATCH_REGISTRY_MAX_ORIGIN_BYTES {
-		return .Invalid_Origin
-	}
-	if len(id) == 0 || len(id) > BATCH_REGISTRY_MAX_ID_BYTES {
-		return .Invalid_Id
-	}
-	if types.address_is_zero(from) || chain_id == 0 {
-		return .Invalid_Request
-	}
+	if len(origin) == 0 || len(origin) > BATCH_REGISTRY_MAX_ORIGIN_BYTES { return .Invalid_Origin }
+	if len(id) == 0 || len(id) > BATCH_REGISTRY_MAX_ID_BYTES { return .Invalid_Id }
+	if types.address_is_zero(from) || chain_id == 0 { return .Invalid_Request }
 	for i in 0 ..< registry.length {
 		entry := registry.entries[i]
-		if entry.origin == origin && entry.id == id {
-			return .Duplicate_Id
-		}
+		if entry.origin == origin && entry.from == from && entry.id == id { return .Duplicate_Id }
 	}
-	if registry.length >= len(registry.entries) {
-		return .Bundle_Too_Large
-	}
+	if registry.length >= len(registry.entries) { return .Bundle_Too_Large }
 	owned_origin, oerr := strings.clone(origin, allocator)
-	if oerr != nil {
-		return .Alloc_Failed
-	}
+	if oerr != nil { return .Alloc_Failed }
 	owned_id, ierr := strings.clone(id, allocator)
 	if ierr != nil {
 		delete(owned_origin, allocator)
@@ -771,23 +743,15 @@ batch_registry_destroy :: proc(
 	registry: ^Batch_Registry,
 	allocator := context.allocator,
 ) {
-	if registry == nil {
-		return
-	}
+	if registry == nil { return }
 	if registry.length > 0 && registry.entries != nil {
 		count := min(registry.length, len(registry.entries))
 		for i in 0 ..< count {
 			entry := registry.entries[i]
-			if len(entry.origin) > 0 {
-				delete(entry.origin, allocator)
-			}
-			if len(entry.id) > 0 {
-				delete(entry.id, allocator)
-			}
+			if len(entry.origin) > 0 { delete(entry.origin, allocator) }
+			if len(entry.id) > 0 { delete(entry.id, allocator) }
 		}
 	}
-	if len(registry.entries) > 0 {
-		delete(registry.entries, allocator)
-	}
+	if len(registry.entries) > 0 { delete(registry.entries, allocator) }
 	registry^ = {}
 }

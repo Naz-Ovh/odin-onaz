@@ -100,14 +100,8 @@ derive_secret :: proc(seed: []u8, chain: Chain, index: u32) -> (secret: [32]u8, 
 	return {}, .Invalid_Chain
 }
 
-// public_key_of derives the compact public key bytes for a 32-byte secret:
-// 33-byte compressed secp256k1 for Evm and Hedera_Ecdsa, raw 32-byte
-// Ed25519 for Solana, Sui and Hedera_Ed25519. Returns the key in the first
-// n bytes of pub. Secret copies are wiped before returning.
-@(require_results)
-public_key_of :: proc(chain: Chain, secret: [32]u8) -> (pub: [33]u8, n: int, err: Error) {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
+@(private, require_results)
+public_key_of_secret :: proc(chain: Chain, secret: ^[32]u8) -> (pub: [33]u8, n: int, err: Error) {
 	switch chain {
 	case .Evm, .Hedera_Ecdsa:
 		ctx, cerr := secp.context_create(false)
@@ -115,10 +109,10 @@ public_key_of :: proc(chain: Chain, secret: [32]u8) -> (pub: [33]u8, n: int, err
 			return {}, 0, .Crypto_Failed
 		}
 		defer secp.context_destroy(&ctx)
-		if !secp.secret_key_verify(&ctx, key) {
+		if !secp.secret_key_verify(&ctx, secret^) {
 			return {}, 0, .Invalid_Secret
 		}
-		compressed, perr := secp.public_key_create_compressed(&ctx, key)
+		compressed, perr := secp.public_key_create_compressed(&ctx, secret^)
 		if perr != .None {
 			return {}, 0, .Invalid_Secret
 		}
@@ -127,7 +121,7 @@ public_key_of :: proc(chain: Chain, secret: [32]u8) -> (pub: [33]u8, n: int, err
 	case .Solana, .Sui, .Hedera_Ed25519:
 		priv: ed25519.Private_Key
 		defer ed25519.private_key_clear(&priv)
-		if !ed25519.private_key_set_bytes(&priv, key[:]) {
+		if !ed25519.private_key_set_bytes(&priv, secret[:]) {
 			return {}, 0, .Crypto_Failed
 		}
 		raw: [32]u8
@@ -136,6 +130,17 @@ public_key_of :: proc(chain: Chain, secret: [32]u8) -> (pub: [33]u8, n: int, err
 		return pub, size_of(raw), .None
 	}
 	return {}, 0, .Invalid_Chain
+}
+
+// public_key_of derives the compact public key bytes for a 32-byte secret:
+// 33-byte compressed secp256k1 for Evm and Hedera_Ecdsa, raw 32-byte
+// Ed25519 for Solana, Sui and Hedera_Ed25519. Returns the key in the first
+// n bytes of pub. Secret copies are wiped before returning.
+@(require_results)
+public_key_of :: proc(chain: Chain, secret: [32]u8) -> (pub: [33]u8, n: int, err: Error) {
+	key := secret
+	defer mem.zero_explicit(&key, size_of(key))
+	return public_key_of_secret(chain, &key)
 }
 
 @(private)
@@ -152,17 +157,24 @@ hex_lower_alloc :: proc(data: []u8, allocator: mem.Allocator) -> (string, Error)
 	return transmute(string)out, .None
 }
 
+@(private, require_results)
+address_of_secret :: proc(chain: Chain, secret: ^[32]u8, allocator: mem.Allocator) -> (string, Error) {
+	pub, n, err := public_key_of_secret(chain, secret)
+	if err != .None {
+		return "", err
+	}
+	return address_from_public(chain, pub[:n], allocator)
+}
+
 // address_of renders the native-format address of a 32-byte secret:
 // EIP-55 hex (Evm), Base58 (Solana), 0x-hex (Sui) or raw public key
 // lowercase hex (Hedera_Ed25519 64 chars, Hedera_Ecdsa 66 chars). The
 // returned string is caller-owned.
 @(require_results)
 address_of :: proc(chain: Chain, secret: [32]u8, allocator := context.allocator) -> (string, Error) {
-	pub, n, err := public_key_of(chain, secret)
-	if err != .None {
-		return "", err
-	}
-	return address_from_public(chain, pub[:n], allocator)
+	key := secret
+	defer mem.zero_explicit(&key, size_of(key))
+	return address_of_secret(chain, &key, allocator)
 }
 
 // address_from_public renders the native-format address from a public key.

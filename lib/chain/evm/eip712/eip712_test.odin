@@ -439,3 +439,32 @@ test_eip712_manual_batch_matches_json :: proc(t: ^testing.T) {
 	testing.expect_value(t, merr, Error.None)
 	testing.expect(t, json_hash == manual_hash)
 }
+@(test)
+test_eip712_fixed_array_length_bounds :: proc(t: ^testing.T) {
+	bad_lens := []string{"2147483648", "4294967296", "18446744073709551615"}
+	for n in bad_lens {
+		type_str := strings.concatenate([]string{"uint256[", n, "]"})
+		defer delete(type_str)
+		_, fixed_len, is_array, err := strip_outer_array(type_str)
+		testing.expect_value(t, err, Error.Out_Of_Range)
+		testing.expect_value(t, is_array, false)
+		testing.expect_value(t, fixed_len, -1)
+		_, _, serr := split_type(type_str)
+		testing.expect_value(t, serr, Error.Out_Of_Range)
+	}
+
+	elem, fixed_len, is_array, err := strip_outer_array("uint256[2]")
+	testing.expect_value(t, err, Error.None)
+	testing.expect_value(t, elem, "uint256")
+	testing.expect_value(t, fixed_len, 2)
+	testing.expect_value(t, is_array, true)
+
+	base, dims, serr := split_type("uint256[2][3][]")
+	testing.expect_value(t, serr, Error.None)
+	testing.expect_value(t, base, "uint256")
+	testing.expect_value(t, dims, 3)
+
+	_, max_len, _, max_err := strip_outer_array("uint256[2147483647]")
+	testing.expect_value(t, max_err, Error.None)
+	testing.expect_value(t, max_len, 2147483647)
+}

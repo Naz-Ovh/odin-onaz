@@ -313,12 +313,10 @@ wallet_import_mnemonic :: proc(
 }
 
 @(private, require_results)
-validate_secret_for_chain :: proc(chain: Chain, secret: [32]u8) -> Error {
-	key := secret
-	defer mem.zero_explicit(&key, size_of(key))
+validate_secret_for_chain :: proc(chain: Chain, secret: ^[32]u8) -> Error {
 	switch chain {
 	case .Evm, .Hedera_Ecdsa:
-		if _, _, err := public_key_of(chain, key); err != .None {
+		if _, _, err := public_key_of_secret(chain, secret); err != .None {
 			return .Invalid_Secret
 		}
 		return .None
@@ -346,10 +344,10 @@ wallet_import_key :: proc(
 	}
 	key := secret
 	defer mem.zero_explicit(&key, size_of(key))
-	if err := validate_secret_for_chain(chain, key); err != .None {
+	if err := validate_secret_for_chain(chain, &key); err != .None {
 		return {}, err
 	}
-	address, aerr := address_of(chain, key, allocator)
+	address, aerr := address_of_secret(chain, &key, allocator)
 	if aerr != .None {
 		return {}, aerr
 	}
@@ -554,31 +552,38 @@ wallet_has_chain :: proc(w: ^Wallet, chain: Chain) -> bool {
 }
 
 @(private, require_results)
-secret_for_account :: proc(w: ^Wallet, account: Account_Handle) -> (secret: [32]u8, chain: Chain, err: Error) {
+secret_for_account :: proc(
+	w: ^Wallet,
+	account: Account_Handle,
+	secret: ^[32]u8,
+) -> (chain: Chain, err: Error) {
 	if w == nil {
-		return {}, .Evm, .Invalid_Account
+		return .Evm, .Invalid_Account
 	}
 	if !w.unlocked {
-		return {}, .Evm, .Locked
+		return .Evm, .Locked
 	}
 	if account < 0 || account >= len(w.accounts) {
-		return {}, .Evm, .Invalid_Account
+		return .Evm, .Invalid_Account
 	}
 	acc := w.accounts[account]
 	if w.has_seed {
 		derived, derr := derive_secret(w.seed[:], acc.chain, acc.index)
+		defer mem.zero_explicit(&derived, size_of(derived))
 		if derr != .None {
-			return {}, acc.chain, derr
+			return acc.chain, derr
 		}
-		return derived, acc.chain, .None
+		secret^ = derived
+		return acc.chain, .None
 	}
 	if w.has_imported {
 		if acc.chain != w.imported_chain || acc.index != 0 {
-			return {}, acc.chain, .No_Seed
+			return acc.chain, .No_Seed
 		}
-		return w.imported_key, acc.chain, .None
+		secret^ = w.imported_key
+		return acc.chain, .None
 	}
-	return {}, acc.chain, .No_Seed
+	return acc.chain, .No_Seed
 }
 
 // sign_message signs msg for the selected account using the chain's rule:
@@ -600,12 +605,13 @@ sign_message :: proc(
 	if !w.unlocked {
 		return nil, .Locked
 	}
-	secret, chain, serr := secret_for_account(w, account)
+	secret: [32]u8
+	defer mem.zero_explicit(&secret, size_of(secret))
+	chain, serr := secret_for_account(w, account, &secret)
 	if serr != .None {
 		return nil, serr
 	}
-	defer mem.zero_explicit(&secret, size_of(secret))
-	return sign_message_with_secret(chain, secret, msg, allocator)
+	return sign_message_secret(chain, &secret, msg, allocator)
 }
 
 // sign_transaction signs a chain payload with the selected account and
@@ -630,12 +636,13 @@ sign_transaction :: proc(
 	if !w.unlocked {
 		return nil, .Locked
 	}
-	secret, chain, serr := secret_for_account(w, account)
+	secret: [32]u8
+	defer mem.zero_explicit(&secret, size_of(secret))
+	chain, serr := secret_for_account(w, account, &secret)
 	if serr != .None {
 		return nil, serr
 	}
-	defer mem.zero_explicit(&secret, size_of(secret))
-	return sign_transaction_with_secret(chain, secret, payload, allocator)
+	return sign_transaction_secret(chain, &secret, payload, allocator)
 }
 
 @(private, require_results)
