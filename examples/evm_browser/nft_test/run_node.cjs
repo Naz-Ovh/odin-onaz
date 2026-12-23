@@ -8,6 +8,9 @@ const os = require("os");
 const path = require("path");
 const F = require("./fixtures.cjs");
 
+const MAX_CALLDATA_HEX = 1024;
+const MAX_REPORT_BYTES = 256;
+
 let passed = 0;
 function assert(condition, message) {
 	if (!condition) {
@@ -60,6 +63,7 @@ async function run_case(ctx, test_case, wire_by_query) {
 
 	const request = chosen_calls[chosen_calls.length - 1];
 	assert(request.method === "eth_call", `${label}: eth_call method`);
+	assert(expected[0].data.length <= MAX_CALLDATA_HEX, `${label}: bounded calldata`);
 	assert(JSON.stringify(request.params) === JSON.stringify(expected), `${label}: exact request params`);
 	const parity = wire_by_query.get(test_case.query);
 	if (parity) {
@@ -86,6 +90,7 @@ async function run_case(ctx, test_case, wire_by_query) {
 	const report = ctx.reports[ctx.reports.length - 1];
 	assert(report.case_id === test_case.id, `${label}: report case id`);
 	assert(report.status === test_case.expect.status, `${label}: report status`);
+	assert(report.value.length <= MAX_REPORT_BYTES, `${label}: bounded report value`);
 	if (test_case.expect.status === F.STATUS_OK) {
 		assert(report.error_tag === 0, `${label}: no error tag`);
 		assert(report.value.equals(test_case.expect.value), `${label}: decoded value bytes`);
@@ -114,9 +119,9 @@ async function run_suite(wasm_bytes) {
 
 	const all_calls = [...ctx.fetch_calls, ...ctx.provider_calls];
 	const methods = all_calls.map((entry) => entry.method);
-	assert(ctx.fetch_calls.length === 9, "nine Fetch adapter requests");
-	assert(ctx.provider_calls.length === 9, "nine Provider adapter requests");
-	assert(methods.length === 18, "eighteen total adapter requests");
+	assert(ctx.fetch_calls.length === 25, "twenty-five Fetch adapter requests");
+	assert(ctx.provider_calls.length === 24, "twenty-four Provider adapter requests");
+	assert(methods.length === 49, "forty-nine total adapter requests");
 	assert(methods.every((method) => method === "eth_call"), "only eth_call methods");
 	assert(!methods.some((method) => is_signing_or_dispatch(method)),
 		"no signing or dispatch method across suite");
@@ -126,7 +131,7 @@ async function run_suite(wasm_bytes) {
 	assert(Number(call(ctx, "nft_test_pending")) === 0, "all cases settled");
 	call(ctx, "nft_test_destroy");
 	assert(Number(call(ctx, "nft_test_pending")) === 0, "destroy leaves no pending slot");
-	assert(ctx.fetch_calls.length === 9 && ctx.provider_calls.length === 9,
+	assert(ctx.fetch_calls.length === 25 && ctx.provider_calls.length === 24,
 		"destroy dispatches no request");
 
 	console.log(`nft_test: passed ${passed} assertions`);
