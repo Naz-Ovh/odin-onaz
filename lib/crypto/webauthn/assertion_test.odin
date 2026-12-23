@@ -427,13 +427,13 @@ test_webauthn_assertion_bounds :: proc(t: ^testing.T) {
 	empty_credential.credential_id = nil
 	_, err_empty_credential := verify_assertion(empty_credential, wa_response1(&f))
 	testing.expect_value(t, err_empty_credential, Assertion_Error.Invalid_Params)
-	credential1025: [1025]u8
+	credential1024: [1024]u8
 	too_long_credential := base
-	too_long_credential.credential_id = credential1025[:]
+	too_long_credential.credential_id = credential1024[:]
 	_, err_long_credential := verify_assertion(too_long_credential, wa_response1(&f))
 	testing.expect_value(t, err_long_credential, Assertion_Error.Invalid_Params)
 	max_credential := base
-	max_credential.credential_id = credential1025[:1024]
+	max_credential.credential_id = credential1024[:1023]
 	_, err_max_credential := verify_assertion(max_credential, wa_response1(&f))
 	testing.expect_value(t, err_max_credential, Assertion_Error.Credential_Mismatch)
 

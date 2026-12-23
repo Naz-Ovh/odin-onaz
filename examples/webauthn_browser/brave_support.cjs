@@ -360,10 +360,10 @@ function load_odin_verifier(wasm_path) {
 				flags: result_bytes[0],
 				user_present: result_bytes[1] !== 0,
 				user_verified: result_bytes[2] !== 0,
-				sign_count: result_bytes[4] |
+				sign_count: (result_bytes[4] |
 					(result_bytes[5] << 8) |
 					(result_bytes[6] << 16) |
-					(result_bytes[7] << 24),
+					(result_bytes[7] << 24)) >>> 0,
 			};
 		} finally {
 			for (const buffer of buffers.reverse()) {

@@ -1,5 +1,6 @@
 package webauthn
 
+import "core:crypto"
 import "core:crypto/ecdsa"
 import "core:crypto/hash"
 
@@ -95,7 +96,7 @@ ASSERTION_CHALLENGE_MAX_BYTES :: 256
 ASSERTION_CREDENTIAL_MIN_BYTES :: 1
 
 @(private)
-ASSERTION_CREDENTIAL_MAX_BYTES :: 1024
+ASSERTION_CREDENTIAL_MAX_BYTES :: 1023
 
 @(private)
 ASSERTION_ES256_SIGNATURE_MIN_BYTES :: 8
@@ -133,15 +134,7 @@ rp_id_hash :: proc(rp_id: string) -> [32]u8 {
 
 @(private, require_results)
 assertion_bytes_equal :: proc(a, b: []u8) -> bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i in 0 ..< len(a) {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return crypto.compare_constant_time(a, b) == 1
 }
 
 // verify_assertion_es256 verifies one pinned-policy WebAuthn ES256 assertion.

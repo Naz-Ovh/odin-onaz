@@ -722,6 +722,38 @@ test_webauthn_hardening_der_signatures :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_webauthn_hardening_assertion_credential_length :: proc(t: ^testing.T) {
+	f: WA_Fixture
+	testing.expect(t, wa_fixture_init(&f))
+	ao := wa_options(&f, previous = 0)
+
+	track: mem.Tracking_Allocator
+	old := hard_begin_track(&track)
+	defer mem.tracking_allocator_destroy(&track)
+
+	bad := 0
+	cred_buf: [1024]u8
+	cases := []struct {
+		length: int,
+		want:   Assertion_Error,
+	}{
+		{0, .Invalid_Params},
+		{1, .Credential_Mismatch},
+		{1023, .Credential_Mismatch},
+		{1024, .Invalid_Params},
+	}
+	for tc in cases {
+		options := ao
+		options.credential_id = cred_buf[:tc.length]
+		_, err := verify_assertion(options, wa_response1(&f))
+		if err != tc.want {
+			bad += 1
+		}
+	}
+	hard_finish_track(t, &track, old, bad)
+}
+
+@(test)
 test_webauthn_hardening_parse_p256_spki :: proc(t: ^testing.T) {
 	rf: REG_Test_Fixture
 	testing.expect(t, reg_test_fixture_init(&rf))

@@ -234,9 +234,10 @@ assertion_b64url_matches :: proc(encoded: string, expected: []u8) -> bool {
 	} else if n % 4 == 3 {
 		need += 2
 	}
-	if need != len(expected) {
+	if need != len(expected) || need > ASSERTION_CHALLENGE_MAX_BYTES {
 		return false
 	}
+	decoded: [ASSERTION_CHALLENGE_MAX_BYTES]u8
 	i := 0
 	j := 0
 	for ; i + 4 <= n; i += 4 {
@@ -247,15 +248,9 @@ assertion_b64url_matches :: proc(encoded: string, expected: []u8) -> bool {
 		if !aok || !bok || !cok || !dok {
 			return false
 		}
-		if expected[j] != (a << 2) | (b >> 4) {
-			return false
-		}
-		if expected[j + 1] != (b << 4) | (c >> 2) {
-			return false
-		}
-		if expected[j + 2] != (c << 6) | d {
-			return false
-		}
+		decoded[j] = (a << 2) | (b >> 4)
+		decoded[j + 1] = (b << 4) | (c >> 2)
+		decoded[j + 2] = (c << 6) | d
 		j += 3
 	}
 	rem := n - i
@@ -265,9 +260,7 @@ assertion_b64url_matches :: proc(encoded: string, expected: []u8) -> bool {
 		if !aok || !bok || b & 0x0f != 0 {
 			return false
 		}
-		if expected[j] != (a << 2) | (b >> 4) {
-			return false
-		}
+		decoded[j] = (a << 2) | (b >> 4)
 	} else if rem == 3 {
 		a, aok := assertion_b64url_value(encoded[i])
 		b, bok := assertion_b64url_value(encoded[i + 1])
@@ -275,14 +268,10 @@ assertion_b64url_matches :: proc(encoded: string, expected: []u8) -> bool {
 		if !aok || !bok || !cok || c & 0x03 != 0 {
 			return false
 		}
-		if expected[j] != (a << 2) | (b >> 4) {
-			return false
-		}
-		if expected[j + 1] != (b << 4) | (c >> 2) {
-			return false
-		}
+		decoded[j] = (a << 2) | (b >> 4)
+		decoded[j + 1] = (b << 4) | (c >> 2)
 	}
-	return true
+	return assertion_bytes_equal(decoded[:need], expected)
 }
 
 @(private, require_results)
