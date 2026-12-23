@@ -22,7 +22,11 @@ and ECDH (SHA-256 of the compressed shared point).
   (field, scalar, group, multiplications); this package adds the public API,
   ECDSA/recovery core, key encoding, tweaks, RFC 6979 and ECDH hashing.
 
-## Status
+## Status: pre-alpha
 
-This code has had no independent security audit. Do not use it for
-real-value keys until it has been audited.
+Tested against libsecp256k1 for identical results, but without an independent
+security audit, so do not protect real funds with it yet. The C binding in
+`lib/crypto/secp256k1` stays available and supported. The checks are:
+
+- `tools/secp_compare`: same bytes as C, Wycheproof vectors, speed and size
+- `tools/nsecp256k1_ct`: timing leaks in the compiled code
