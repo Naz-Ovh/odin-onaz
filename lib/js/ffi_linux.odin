@@ -7,6 +7,8 @@ import "core:c"
 // file defines it false so engine_create reports Js_Error.Unsupported elsewhere.
 QJS_SUPPORTED :: true
 
+// The linker drops every C function and table the app does not reach.
+@(extra_linker_flags="-Wl,--gc-sections")
 foreign import qjs {"lib/libonaz_qjs.a", "system:m"}
 
 // The only declarations that cross into C live here. JSValue never reaches Odin:

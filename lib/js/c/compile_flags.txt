@@ -1,0 +1,5 @@
+-std=c11
+-D_GNU_SOURCE
+-DQUICKJS_NG_BUILD
+-funsigned-char
+-I../vendor/quickjs-ng-0.17.0

@@ -8,6 +8,8 @@ import "core:c"
 // Error.Unsupported_Platform elsewhere.
 SECP256K1_SUPPORTED :: true
 
+// The linker drops every C function and table the app does not reach.
+@(extra_linker_flags="-Wl,--gc-sections")
 foreign import secp {"lib/libonaz_secp256k1.a", "system:m"}
 
 // The only declarations that cross into C live here. Opaque libsecp256k1

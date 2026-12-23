@@ -53,6 +53,21 @@ compiled with `-Wall -Wextra` and must stay warning-free; upstream
 `-Wextra` when the other modules are disabled), so those flags are not
 applied to it.
 
+#### Unused code is left out (Linux)
+
+The archive is built with `-ffunction-sections -fdata-sections`, and
+`ffi_linux.odin` passes `--gc-sections` to the linker. An app therefore gets
+only the C functions and tables it reaches, with no extra build flag. The
+linker flag applies to the whole app link. Size added to a stripped app:
+
+| App uses | Before | Now |
+|---|---|---|
+| sign | 1,294 KB | 140 KB |
+| sign and verify | 1,295 KB | 1,271 KB |
+
+Verification and recovery keep the 1 MiB `ECMULT_WINDOW_SIZE=15` table,
+because they use it. This is not set up or measured on Windows and macOS.
+
 ### WebAssembly / js_wasm32 (build_lib.sh wasm)
 
     sh crypto/secp256k1/build_lib.sh wasm

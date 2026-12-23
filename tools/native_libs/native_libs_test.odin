@@ -187,3 +187,35 @@ test_install_verifies_before_writing :: proc(t: ^testing.T) {
 	testing.expect_value(t, install_archive(gz[:], string(sum), dest), nil)
 	testing.expect(t, os.exists(dest))
 }
+
+// Every binding must let the app's linker drop the C code it does not reach.
+@(test)
+test_bindings_drop_unused_c_code :: proc(t: ^testing.T) {
+	root :: #directory + "/../../"
+	for pin in PINS {
+		script_path := strings.concatenate({root, pin.build_sh})
+		defer delete(script_path)
+		script, script_err := os.read_entire_file(script_path, context.allocator)
+		defer delete(script)
+		testing.expectf(t, script_err == nil, "%s: cannot read %s: %v", pin.target, script_path, script_err)
+		testing.expectf(
+			t,
+			strings.contains(string(script), "-O2 -ffunction-sections -fdata-sections"),
+			"%s: %s must build with -ffunction-sections -fdata-sections",
+			pin.target,
+			pin.build_sh,
+		)
+
+		ffi_path := strings.concatenate({root, strings.trim_suffix(pin.build_sh, "build_lib.sh"), "ffi_linux.odin"})
+		defer delete(ffi_path)
+		ffi, ffi_err := os.read_entire_file(ffi_path, context.allocator)
+		defer delete(ffi)
+		testing.expectf(t, ffi_err == nil, "%s: cannot read %s: %v", pin.target, ffi_path, ffi_err)
+		testing.expectf(
+			t,
+			strings.contains(string(ffi), `@(extra_linker_flags="-Wl,--gc-sections")`),
+			"%s: ffi_linux.odin must pass --gc-sections",
+			pin.target,
+		)
+	}
+}

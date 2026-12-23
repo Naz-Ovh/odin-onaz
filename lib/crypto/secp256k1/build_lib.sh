@@ -126,7 +126,8 @@ trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
 if [ "$mode" = native ]; then
     cc=${CC:-cc}
-    set -- -O2 -fPIC -std=c11 -D_GNU_SOURCE -DENABLE_MODULE_RECOVERY=1 -DENABLE_MODULE_ECDH=1 -DECMULT_WINDOW_SIZE=15 -DCOMB_BLOCKS=43 -DCOMB_TEETH=6 -DSECP256K1_NO_API_VISIBILITY_ATTRIBUTES -I"$vendor/include" -I"$vendor/src"
+    # One section per function and table, so the app link can drop unused ones.
+    set -- -O2 -ffunction-sections -fdata-sections -fPIC -std=c11 -D_GNU_SOURCE -DENABLE_MODULE_RECOVERY=1 -DENABLE_MODULE_ECDH=1 -DECMULT_WINDOW_SIZE=15 -DCOMB_BLOCKS=43 -DCOMB_TEETH=6 -DSECP256K1_NO_API_VISIBILITY_ATTRIBUTES -I"$vendor/include" -I"$vendor/src"
     obj_secp256k1="$tmp_dir/secp256k1.o"
     obj_ecmult="$tmp_dir/precomputed_ecmult.o"
     obj_ecmult_gen="$tmp_dir/precomputed_ecmult_gen.o"

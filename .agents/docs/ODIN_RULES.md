@@ -182,6 +182,7 @@ Foreign code is isolated, converted at the boundary, and never trusted.
 - Isolate `foreign` bindings and `core:dynlib` symbol tables in dedicated backend files. Validate pointer, length, alignment and lifetime before constructing Odin views. Require a termination guarantee before scanning a C string. Copy data that must outlive the callback.
 - Match the callback ABI exactly. Prefer `proc "contextless"` where the ABI permits it. If the callback allocates or logs, restore a valid stored context (pattern 11). Ensure its allocator is safe on the calling thread.
 - Validate what a callback hands back — pointer, handle, length — before use, exactly like network input. A stale completion handle is rejected by its generation (pattern 6).
+- Ship only the C code an app reaches. The Odin compiler cannot remove unused code from compiled C; only the linker can, and only from a static archive split into sections. On Linux, every C binding builds its archive with `-ffunction-sections -fdata-sections` and puts `@(extra_linker_flags="-Wl,--gc-sections")` on its `foreign import`. List the binding in `tools/native_libs/pins.odin`, whose test enforces both. Large tables that reached code uses stay in; shrink those with the library's own build options.
 
 ## 18. Verify Local Stdlib & Stay Flat
 

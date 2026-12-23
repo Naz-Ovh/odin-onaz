@@ -75,7 +75,8 @@ mkdir -p "$out_dir"
 tmp_dir=$(mktemp -d)
 trap 'rm -rf "$tmp_dir"' EXIT INT TERM
 
-set -- -O2 -fPIC -std=c11 -D_GNU_SOURCE -DQUICKJS_NG_BUILD -funsigned-char -I"$vendor"
+# One section per function and table, so the app link can drop unused ones.
+set -- -O2 -ffunction-sections -fdata-sections -fPIC -std=c11 -D_GNU_SOURCE -DQUICKJS_NG_BUILD -funsigned-char -I"$vendor"
 obj_quickjs="$tmp_dir/quickjs.o"
 obj_dtoa="$tmp_dir/dtoa.o"
 obj_libregexp="$tmp_dir/libregexp.o"
