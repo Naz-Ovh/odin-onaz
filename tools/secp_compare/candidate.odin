@@ -2,9 +2,9 @@ package main
 
 // The only file that names the candidate package.
 
-import cand "onaz:crypto/secp256k1"
+import cand "onaz:crypto/nsecp256k1"
 
-CANDIDATE_PACKAGE_PATH :: "onaz:crypto/secp256k1"
+CANDIDATE_PACKAGE_PATH :: "onaz:crypto/nsecp256k1"
 
 Candidate :: struct {
 	ctx: cand.Context,
