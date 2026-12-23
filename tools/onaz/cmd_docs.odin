@@ -18,11 +18,10 @@ Admin_Mode :: enum {
 	Codegen,
 }
 Admin_Options :: struct {
-	content_dir:   string,
-	json_out:      string,
-	llms_dir:      string,
-	root_llms_dir: string,
-	out:           string,
+	content_dir: string,
+	json_out:    string,
+	llms_dir:    string,
+	out:         string,
 }
 free_issues :: proc(issues: []string) {
 	if len(issues) == 0 {
@@ -221,10 +220,6 @@ admin_flag_field :: proc(opts: ^Admin_Options, mode: Admin_Mode, name, arg: stri
 		if mode == .Export {
 			return &opts.llms_dir, true
 		}
-	case "--root-llms-dir":
-		if mode == .Export {
-			return &opts.root_llms_dir, true
-		}
 	case "--out":
 		if mode == .Codegen {
 			return &opts.out, true
@@ -238,11 +233,10 @@ admin_flag_field :: proc(opts: ^Admin_Options, mode: Admin_Mode, name, arg: stri
 @(require_results)
 parse_admin_args :: proc(args: []string, mode: Admin_Mode) -> (opts: Admin_Options, ok: bool) {
 	opts = Admin_Options{
-		content_dir   = "docs/content",
-		json_out      = "docs/website/src/lib/generated/docs-data.json",
-		llms_dir      = "docs/website/static",
-		root_llms_dir = ".",
-		out           = "tools/onaz/docs_embedded_gen.odin",
+		content_dir = "docs/content",
+		json_out    = "docs/website/src/lib/generated/docs-data.json",
+		llms_dir    = "docs/website/static",
+		out         = "tools/onaz/docs_embedded_gen.odin",
 	}
 	i := 0
 	for i < len(args) {
@@ -488,7 +482,7 @@ cmd_codegen :: proc(args: []string) -> int {
 	return 0
 }
 
-// cmd_export writes website JSON and llms.txt bundles from YAML.
+// cmd_export writes website JSON and the website llms.txt files from YAML.
 @(require_results)
 cmd_export :: proc(args: []string) -> int {
 	opts, ok := parse_admin_args(args, .Export)
@@ -508,11 +502,7 @@ cmd_export :: proc(args: []string) -> int {
 	if skip_output(llms_dir) {
 		llms_dir = ""
 	}
-	root_llms := opts.root_llms_dir
-	if skip_output(root_llms) {
-		root_llms = ""
-	}
-	perr := docs_ir.export_site(&lc.catalog, opts.json_out, llms_dir, root_llms)
+	perr := docs_ir.export_site(&lc.catalog, opts.json_out, llms_dir)
 	if len(perr.message) > 0 {
 		report_load_error("export", &perr)
 		docs_ir.load_error_destroy(&perr)

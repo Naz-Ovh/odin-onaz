@@ -92,13 +92,12 @@ export_llms_bundle :: proc(cat: ^Catalog, dir: string, allocator: runtime.Alloca
 	return write_text_atomic(full_path, full_text, allocator)
 }
 
-// export_site writes the JSON bundle and optional llms.txt directories atomically.
+// export_site writes the JSON bundle and the optional llms.txt directory atomically.
 @(require_results)
 export_site :: proc(
 	cat: ^Catalog,
 	json_out_path: string,
 	llms_dir := "",
-	root_llms_dir := "",
 	allocator := context.allocator,
 ) -> Load_Error {
 	if cat == nil {
@@ -111,11 +110,6 @@ export_site :: proc(
 	}
 	if len(llms_dir) > 0 {
 		if err := export_llms_bundle(cat, llms_dir, allocator); len(err.message) > 0 {
-			return err
-		}
-	}
-	if len(root_llms_dir) > 0 {
-		if err := export_llms_bundle(cat, root_llms_dir, allocator); len(err.message) > 0 {
 			return err
 		}
 	}

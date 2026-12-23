@@ -22,7 +22,7 @@ Docs commands (also available under man):
   llms-full.txt              Print the complete llms.txt manual
   validate [--content-dir <dir>]
   export [--content-dir <dir>] [--json <path>]
-         [--llms-dir <dir>] [--root-llms-dir <dir>]
+         [--llms-dir <dir>]
   codegen [--content-dir <dir>] [--out <path>]
 
 Read commands accept --content-dir <dir> to load live YAML instead of the

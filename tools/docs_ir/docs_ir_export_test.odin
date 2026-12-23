@@ -202,13 +202,7 @@ test_export_site_and_codegen :: proc(t: ^testing.T) {
 		return
 	}
 	defer delete(llms_dir, context.allocator)
-	root_llms, rerr := filepath.join({root, "public"}, context.allocator)
-	if rerr != nil {
-		testing.expect(t, false, "join root llms path failed")
-		return
-	}
-	defer delete(root_llms, context.allocator)
-	export_err := export_site(cat, json_path, llms_dir, root_llms, context.allocator)
+	export_err := export_site(cat, json_path, llms_dir, context.allocator)
 	if len(export_err.message) > 0 {
 		testing.expectf(t, false, "export_site failed: %s", export_err.message)
 		load_error_destroy(&export_err, context.allocator)
@@ -219,11 +213,8 @@ test_export_site_and_codegen :: proc(t: ^testing.T) {
 	defer delete(llms_file, context.allocator)
 	full_file := fmt_join(llms_dir, "llms-full.txt")
 	defer delete(full_file, context.allocator)
-	root_llms_file := fmt_join(root_llms, "llms.txt")
-	defer delete(root_llms_file, context.allocator)
 	testing.expect(t, os.exists(llms_file))
 	testing.expect(t, os.exists(full_file))
-	testing.expect(t, os.exists(root_llms_file))
 	json_data, read_jerr := os.read_entire_file(json_path, context.allocator)
 	testing.expect(t, read_jerr == nil && strings.contains(string(json_data), "\"package_groups\""))
 	delete(json_data, context.allocator)
