@@ -24,6 +24,12 @@ on Windows) and the wasm32 relocatable object
 are generated, not shipped, so build the one you need once per copy (and
 after changing the libsecp256k1 source, `c/shim.c` or `c/wasm_runtime.c`).
 
+`just native-libs secp256k1`, run from the Onaz root, fetches the pinned
+source into `lib/crypto/secp256k1/vendor/` when you have none, then runs the
+native build script below (`just native-libs` does the same for every native
+archive). It does not build the wasm object. The scripts themselves never
+download.
+
 ### Linux and macOS (build_lib.sh)
 
     sh crypto/secp256k1/build_lib.sh

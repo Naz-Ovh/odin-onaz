@@ -108,6 +108,10 @@ Live network tests require explicit opt-in.
 
 ## Gate: `just check` / `just test` / `just check-cross` / `just check-wasm`
 
+On a fresh clone, run `just native-libs` first. It fetches the pinned C
+sources of the native bindings and builds their archives, which `just test`
+needs to link. It needs a C compiler and network access on the first run.
+
 From this directory, `just check`, `just test` and
 `just check-cross` cover **every** package in the collection.
 Discovery is automatic (any directory holding `.odin` files;

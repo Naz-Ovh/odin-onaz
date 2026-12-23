@@ -1,7 +1,7 @@
-/js/lib/
-/js/vendor/
-/crypto/secp256k1/lib/
-/crypto/secp256k1/vendor/
+/lib/js/lib/
+/lib/js/vendor/
+/lib/crypto/secp256k1/lib/
+/lib/crypto/secp256k1/vendor/
 /text/unicode_norm/ucd/
 /tools/ensip15_gen/data/
 

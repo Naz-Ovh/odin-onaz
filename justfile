@@ -130,6 +130,23 @@ check-wasm:
 test:
     odin run tools/gate -collection:onaz=lib -- test
 
+# tools/native_libs; args: all|js|secp256k1 (default all).
+# Fetch the pinned C sources and build the native archives
+[linux]
+[positional-arguments]
+native-libs *args:
+    odin run tools/native_libs -collection:onaz=lib -- "$@"
+
+[macos]
+[positional-arguments]
+native-libs *args:
+    odin run tools/native_libs -collection:onaz=lib -- "$@"
+
+[windows]
+[positional-arguments]
+native-libs *args:
+    $pgArgs = if ($args.Count -gt 1) { @($args[1..($args.Count - 1)]) } else { @() }; odin run tools/native_libs -collection:onaz=lib -- @pgArgs
+
 # Build the QuickJS-ng static archive for this OS (lib/js/README.md).
 # On Windows this runs build_lib.ps1 (cl or clang-cl + /MD /O2);
 # on Linux/macOS it runs build_lib.sh (cc). Set ONAZ_QUICKJS_NG_DIR to the

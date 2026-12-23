@@ -18,6 +18,11 @@ The archive (`lib/libonaz_qjs.a` on POSIX, `lib/libonaz_qjs.lib` on Windows)
 next to the Odin sources is generated, not shipped, so build it once per copy
 (and after changing the QuickJS source or `c/shim.c`).
 
+`just native-libs js`, run from the Onaz root, fetches the pinned source into
+`lib/js/vendor/` when you have none, then runs the build script below
+(`just native-libs` does the same for every native archive). The scripts
+themselves never download.
+
 ### Linux and macOS (build_lib.sh)
 
     sh <path>/odin-onaz/js/build_lib.sh
