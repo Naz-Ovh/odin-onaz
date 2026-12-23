@@ -1,10 +1,13 @@
 # bench_evm
 
-Release benchmark for the EVM hot paths in `chain/evm/types`, `chain/evm/abi`
-and `chain/evm/tx`: address parsing (plain and EIP-55 checksummed), U256
-JSON-RPC QUANTITY parse/format, Keccak-256 over 68 bytes, ERC-20
-`transfer(address,uint256)` calldata encoding, and signed EIP-1559 transaction
-encoding.
+Release benchmark for the EVM hot paths in `chain/evm/types`, `chain/evm/abi`,
+`chain/evm/tx`, `chain/evm/client`, `chain/evm/eip5792` and `crypto/webauthn`:
+address parsing (plain and EIP-55 checksummed), U256 JSON-RPC QUANTITY
+parse/format, Keccak-256 over 68 bytes, ERC-20 `transfer(address,uint256)`
+calldata encode/decode, signed EIP-1559/EIP-7702 transaction encode/decode,
+ERC-4337 v0.8 UserOperation pack/hash and bundler JSON encoding, Multicall3
+16-call encode/borrowed decode, EIP-5792 `wallet_sendCalls` JSON encoding, and
+WebAuthn "none" registration plus ES256 assertion verification.
 
 The tool has no runtime options and uses fixed iteration counts so runs on
 native and `js_wasm32` are comparable. Timing and allocation tracking are
@@ -67,10 +70,20 @@ harness; the only OS-specific file is the Linux process-CPU helper.
 | `keccak256_68B` | `types.keccak256` on a mutable 68-byte buffer | 100,000 |
 | `abi_encode_transfer` | `abi.encode_call("transfer(address,uint256)", ...)` varying address/amount | 50,000 |
 | `signed_tx_encode_eip1559` | `tx.signed_tx_encode` on a signed EIP-1559 tx with 68-byte input | 20,000 |
+| `Abi_Decode_Transfer` | `abi.decode_call` on 8 ERC-20 transfer calldata fixtures | 50,000 |
+| `Tx_Decode_Eip1559_Signed` | `tx.signed_tx_decode` on a signed EIP-1559 raw tx | 20,000 |
+| `Tx_Encode_Eip7702_Signed` | `tx.signed_tx_encode` on a signed EIP-7702 tx with access and auth lists | 20,000 |
+| `UserOp_Pack_Hash_V08` | `client.user_operation_pack_fields` + `client.user_operation_hash` on a v0.8 op | 10,000 |
+| `Bundler_Request_Encode_Buf` | `client.bundler_request_send_params_buf` zero-heap encode | 50,000 |
+| `Multicall3_16_Encode_Decode` | `client.multicall3_aggregate3_calldata_buf` + `client.multicall3_decode_aggregate3_view` on 16 calls/results | 20,000 |
+| `Eip5792_Send_Calls_Encode` | `eip5792.wallet_send_calls_params_json` on 4 calls with capabilities | 20,000 |
+| `WebAuthn_Reg_And_Verify_ES256` | `webauthn.verify_registration_none` + `webauthn.verify_assertion` ES256 | 500 |
 
-Allocation rows use 1,000 iterations each. Fixtures are fixed in
-`main.odin`; the timed loops cycle through small pools (or mutate one input
-byte for Keccak) so loop-invariant hoisting cannot remove the work.
+Allocation rows use 1,000 iterations each. `WebAuthn_Reg_And_Verify_ES256`
+runs one registration verification and one assertion verification per
+iteration in both passes. Fixtures are fixed in `main.odin` and
+`workloads_extended.odin`; the timed loops cycle through small pools (or mutate
+one scalar input byte/field) so loop-invariant hoisting cannot remove work.
 
 ## Measurement limits
 
@@ -128,7 +141,69 @@ Output checksums (FNV-1a/64, asserted on both targets):
 `address_from_hex_*` `50c135b2830b0845`, `u256_from_quantity_hex`
 `5236b4e3aaa0f37b`, `u256_to_quantity_hex_buf` `bc3231cb4496bc10`,
 `keccak256_68B` `e911791d1dc01b49`, `abi_encode_transfer`
-`f3f66f14de280e40`, `signed_tx_encode_eip1559` `e66d3e9ebec3ce72`.
+`f3f66f14de280e40`, `signed_tx_encode_eip1559` `e66d3e9ebec3ce72`,
+`Abi_Decode_Transfer` `6c01dfaf11b7e8fb`, `Tx_Decode_Eip1559_Signed`
+`a06aaf7386145877`, `Tx_Encode_Eip7702_Signed` `22ef23bb95d6f952`,
+`UserOp_Pack_Hash_V08` `39dbf143d5fe374c`, `Bundler_Request_Encode_Buf`
+`3a1aa7b38585efc2`, `Multicall3_16_Encode_Decode` `a009d3f63b9fa0a7`,
+`Eip5792_Send_Calls_Encode` `7ed6f693ff0d468f`,
+`WebAuthn_Reg_And_Verify_ES256` `521cff26b42d896a`.
+
+## Expanded suite baseline (2026-12-23)
+
+Linux 7.3.0-15-generic x86_64, Intel Core i3-10100, Odin
+`dev-2026-12-nightly:709b1cf`, Node v26.14.0, build flags
+`-o:speed -lto:thin -min-link-libs -collection:onaz=lib` (with the
+`make_overlay.cjs` test-exclusion overlay for `js_wasm32`). Three sequential
+runs per target on an unpinned shared host; values are medians with min-max
+ranges in parentheses. Native `cpu_ns_op` is process CPU time on Linux; WASM
+reports `n/a`. The `js_wasm32` binary was 711,954 bytes. All 15 checksums
+matched between native and WASM on every run.
+
+| Operation | Iterations | Native wall ns/op | Native CPU ns/op | `js_wasm32` wall ns/op |
+| --- | ---: | ---: | ---: | ---: |
+| `address_from_hex_lower` | 1,000,000 | 102.422 (101.478-103.155) | 102.230 (101.438-103.109) | 110.777 (91.911-124.811) |
+| `address_from_hex_checksum` | 1,000,000 | 776.306 (769.717-777.907) | 775.236 (769.695-777.846) | 1126.254 (1074.349-1213.387) |
+| `u256_from_quantity_hex` | 1,000,000 | 17.346 (17.303-17.603) | 17.346 (17.303-17.604) | 39.128 (36.279-51.854) |
+| `u256_to_quantity_hex_buf` | 1,000,000 | 128.137 (125.924-131.423) | 127.924 (125.921-131.428) | 47.221 (43.973-48.220) |
+| `keccak256_68B` | 100,000 | 860.524 (859.414-862.948) | 860.531 (859.424-862.671) | 1580.334 (1578.341-1934.463) |
+| `abi_encode_transfer` | 50,000 | 1026.555 (1019.431-1060.853) | 1026.580 (1019.331-1060.720) | 2080.155 (1865.339-2110.325) |
+| `signed_tx_encode_eip1559` | 20,000 | 312.687 (307.341-340.794) | 312.723 (307.349-340.846) | 755.170 (722.001-837.710) |
+| `Abi_Decode_Transfer` | 50,000 | 174.175 (174.014-181.742) | 174.180 (174.023-181.761) | 274.370 (255.703-373.858) |
+| `Tx_Decode_Eip1559_Signed` | 20,000 | 510.843 (507.088-513.061) | 510.857 (507.105-513.101) | 725.088 (652.223-806.321) |
+| `Tx_Encode_Eip7702_Signed` | 20,000 | 446.471 (446.265-466.085) | 446.485 (446.268-466.134) | 919.516 (894.516-966.004) |
+| `UserOp_Pack_Hash_V08` | 10,000 | 7834.710 (7809.218-8075.694) | 7834.046 (7809.331-8075.859) | 14451.535 (14082.561-14953.867) |
+| `Bundler_Request_Encode_Buf` | 50,000 | 585.015 (577.446-711.484) | 584.919 (577.449-711.533) | 1137.841 (1123.326-1144.204) |
+| `Multicall3_16_Encode_Decode` | 20,000 | 1415.707 (1404.991-1754.010) | 1415.752 (1405.012-1754.075) | 3637.085 (3375.065-4358.619) |
+| `Eip5792_Send_Calls_Encode` | 20,000 | 857.656 (856.732-1054.532) | 857.695 (856.502-1054.604) | 1137.269 (1122.854-1263.428) |
+| `WebAuthn_Reg_And_Verify_ES256` | 500 | 261880.510 (261379.568-313201.850) | 261869.788 (261367.144-313202.274) | 1187089.828 (1165379.202-1242959.450) |
+
+Allocation pass (identical on native and `js_wasm32`, 1,000 iterations each):
+
+| Operation | allocs/op | requested bytes/op | peak tracked bytes | leaks/bad frees |
+| --- | ---: | ---: | ---: | ---: |
+| `address_from_hex_lower` | 0 | 0 | 0 | 0/0 |
+| `address_from_hex_checksum` | 0 | 0 | 0 | 0/0 |
+| `u256_from_quantity_hex` | 0 | 0 | 0 | 0/0 |
+| `u256_to_quantity_hex_buf` | 0 | 0 | 0 | 0/0 |
+| `keccak256_68B` | 0 | 0 | 0 | 0/0 |
+| `abi_encode_transfer` | 1 | 68 | 68 | 0/0 |
+| `signed_tx_encode_eip1559` | 1 | 181 | 181 | 0/0 |
+| `Abi_Decode_Transfer` | 1 | 96 | 96 | 0/0 |
+| `Tx_Decode_Eip1559_Signed` | 1 | 68 | 68 | 0/0 |
+| `Tx_Encode_Eip7702_Signed` | 1 | 272 | 272 | 0/0 |
+| `UserOp_Pack_Hash_V08` | 0 | 0 | 0 | 0/0 |
+| `Bundler_Request_Encode_Buf` | 0 | 0 | 0 | 0/0 |
+| `Multicall3_16_Encode_Decode` | 0 | 0 | 0 | 0/0 |
+| `Eip5792_Send_Calls_Encode` | 1 | 509 | 509 | 0/0 |
+| `WebAuthn_Reg_And_Verify_ES256` | 0 | 0 | 0 | 0/0 |
+
+The zero-heap paths above (`UserOp_Pack_Hash_V08`,
+`Bundler_Request_Encode_Buf`, `Multicall3_16_Encode_Decode`,
+`WebAuthn_Reg_And_Verify_ES256`) report zero tracked allocations and zero
+tracked bytes in the separate allocation pass. Timing and allocation numbers
+are single-process measurements on an unpinned shared host; compare spreads
+and do not treat them as cross-host rankings.
 
 ## ABI transfer comparison
 

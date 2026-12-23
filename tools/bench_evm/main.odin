@@ -44,9 +44,17 @@ Workload_Id :: enum int {
 	Keccak256_68B,
 	Abi_Encode_Transfer,
 	Tx_Encode_Eip1559_Signed,
+	Abi_Decode_Transfer,
+	Tx_Decode_Eip1559_Signed,
+	Tx_Encode_Eip7702_Signed,
+	UserOp_Pack_Hash_V08,
+	Bundler_Request_Encode_Buf,
+	Multicall3_16_Encode_Decode,
+	Eip5792_Send_Calls_Encode,
+	WebAuthn_Reg_And_Verify_ES256,
 }
 
-Num_Workloads :: 7
+Num_Workloads :: 15
 
 // Expected FNV-1a/64 checksums of the deterministic output fixtures. Both
 // native and js_wasm32 builds assert against the same table.
@@ -58,6 +66,14 @@ EXPECTED_CHECKSUMS := [Num_Workloads]u64{
 	0xe911791d1dc01b49,
 	0xf3f66f14de280e40,
 	0xe66d3e9ebec3ce72,
+	0x6c01dfaf11b7e8fb, // Abi_Decode_Transfer
+	0xa06aaf7386145877, // Tx_Decode_Eip1559_Signed
+	0x22ef23bb95d6f952, // Tx_Encode_Eip7702_Signed
+	0x39dbf143d5fe374c, // UserOp_Pack_Hash_V08
+	0x3a1aa7b38585efc2, // Bundler_Request_Encode_Buf
+	0xa009d3f63b9fa0a7, // Multicall3_16_Encode_Decode
+	0x7ed6f693ff0d468f, // Eip5792_Send_Calls_Encode
+	0x521cff26b42d896a, // WebAuthn_Reg_And_Verify_ES256
 }
 
 Timing_Result :: struct {
@@ -178,12 +194,12 @@ init_fixtures :: proc() {
 print_timing :: proc(r: Timing_Result) {
 	if r.has_cpu {
 		fmt.printfln(
-			"timing %-26s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10.3f checksum=%016x sink=%016x",
+			"timing %-30s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10.3f checksum=%016x sink=%016x",
 			r.label, r.iters, r.wall_ns_op, r.cpu_ns_op, r.checksum, r.sink,
 		)
 	} else {
 		fmt.printfln(
-			"timing %-26s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10s checksum=%016x sink=%016x",
+			"timing %-30s iters=%-9d wall_ns_op=%-10.3f cpu_ns_op=%-10s checksum=%016x sink=%016x",
 			r.label, r.iters, r.wall_ns_op, "n/a", r.checksum, r.sink,
 		)
 	}
@@ -194,7 +210,7 @@ print_alloc :: proc(r: Alloc_Result) {
 	allocs_op := f64(r.allocs) / f64(r.iters)
 	bytes_op := f64(r.bytes) / f64(r.iters)
 	fmt.printfln(
-		"alloc  %-26s iters=%-9d allocs=%d (%.3f/op) bytes=%d (%.2f/op) peak_bytes=%d remaining=%d leaked=%d bad_frees=%d sink=%016x",
+		"alloc  %-30s iters=%-9d allocs=%d (%.3f/op) bytes=%d (%.2f/op) peak_bytes=%d remaining=%d leaked=%d bad_frees=%d sink=%016x",
 		r.label, r.iters, r.allocs, allocs_op, r.bytes, bytes_op,
 		r.peak_bytes, r.remaining, r.leaked, r.bad_frees, r.sink,
 	)
@@ -209,6 +225,7 @@ check_alloc_clean :: proc(r: Alloc_Result) {
 
 main :: proc() {
 	init_fixtures()
+	init_extended_fixtures()
 
 	when ODIN_OS == .JS {
 		fmt.println("bench_evm target=js_wasm32 release=on")
@@ -229,6 +246,14 @@ main :: proc() {
 	timings[4] = bench_keccak()
 	timings[5] = bench_abi_transfer()
 	timings[6] = bench_tx_encode()
+	timings[7] = bench_abi_decode_transfer()
+	timings[8] = bench_tx_decode_eip1559()
+	timings[9] = bench_tx_encode_7702()
+	timings[10] = bench_userop_pack_hash()
+	timings[11] = bench_bundler_request_buf()
+	timings[12] = bench_multicall3_16()
+	timings[13] = bench_eip5792_send_calls()
+	timings[14] = bench_webauthn_reg_verify()
 
 	for r in timings {
 		print_timing(r)
@@ -241,6 +266,14 @@ main :: proc() {
 	allocs[4] = alloc_keccak()
 	allocs[5] = alloc_abi_transfer()
 	allocs[6] = alloc_tx_encode()
+	allocs[7] = alloc_abi_decode_transfer()
+	allocs[8] = alloc_tx_decode_eip1559()
+	allocs[9] = alloc_tx_encode_7702()
+	allocs[10] = alloc_userop_pack_hash()
+	allocs[11] = alloc_bundler_request_buf()
+	allocs[12] = alloc_multicall3_16()
+	allocs[13] = alloc_eip5792_send_calls()
+	allocs[14] = alloc_webauthn_reg_verify()
 
 	for r in allocs {
 		check_alloc_clean(r)
