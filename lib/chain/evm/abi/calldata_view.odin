@@ -277,6 +277,7 @@ calldata_decode_inputs :: proc(
 	}
 	head_end := base + head_bytes
 	cursor := base
+	budget := Decode_Budget{}
 	for input, i in inputs {
 		t := input.type
 		if type_is_dynamic(t) {
@@ -300,7 +301,7 @@ calldata_decode_inputs :: proc(
 				destroy_partial_values(out, i, allocator)
 				return nil, .Invalid_Offset
 			}
-			val, derr := decode_value_at(t, data, target, allocator, 0)
+			val, derr := decode_value_at_budget(t, data, target, allocator, 0, &budget)
 			if derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
@@ -308,7 +309,7 @@ calldata_decode_inputs :: proc(
 			out[i] = val
 			cursor += WORD_BYTES
 		} else {
-			val, derr := decode_value_at(t, data, cursor, allocator, 0)
+			val, derr := decode_value_at_budget(t, data, cursor, allocator, 0, &budget)
 			if derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr

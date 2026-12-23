@@ -319,3 +319,69 @@ test_decode_oom_rollback_zero_leaks :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, saw_oom && saw_ok)
 }
+
+@(test)
+test_decode_fixed_array_head_word_overflow_rejected :: proc(t: ^testing.T) {
+	param_types := parse_types_test(t, "uint256[576460752303423488][]")
+	defer destroy_types_test(param_types)
+	data := make([]u8, 64)
+	defer delete(data)
+	// Top-level offset 32, array length 1; the element fixed array alone
+	// claims 2^59 head words, so words*32 used to wrap u64 to 0 and panic.
+	put_word_test(data, 0, 32)
+	put_word_test(data, 32, 1)
+	decoded, err := decode_params(param_types, data)
+	testing.expect_value(t, err, Error.Invalid_Length)
+	testing.expect(t, decoded == nil)
+}
+
+@(test)
+test_calldata_decode_inputs_shares_budget :: proc(t: ^testing.T) {
+	params := make_test_params(t, []Test_Param_Spec{
+		{sig = "()[]"},
+		{sig = "()[]"},
+	})
+	defer destroy_test_params(params)
+	data := make([]u8, 128)
+	defer delete(data)
+	// Two zero-width tuple arrays of 600 elements each: individually under
+	// the 1024 zero-width cap, but together they exceed the shared budget.
+	put_word_test(data, 0, 64)
+	put_word_test(data, 32, 96)
+	put_word_test(data, 64, 600)
+	put_word_test(data, 96, 600)
+	values, err := calldata_decode_inputs(params, data, 0, context.allocator)
+	testing.expect_value(t, err, Error.Invalid_Length)
+	testing.expect(t, values == nil)
+}
+
+@(test)
+test_json_abi_oom_slices_cleanup :: proc(t: ^testing.T) {
+	json_text := `[
+	{"type":"function","name":"f","inputs":[{"name":"a","type":"uint256"}],"outputs":[{"name":"","type":"bool"}],"stateMutability":"nonpayable"},
+	{"type":"event","name":"E","inputs":[{"name":"x","type":"uint256","indexed":true}],"anonymous":false},
+	{"type":"error","name":"Err","inputs":[{"name":"y","type":"uint256"}]}
+	]`
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	state := R11_Fail_Alloc_State{}
+	state.backing = mem.tracking_allocator(&track)
+	fail_alloc := runtime.Allocator{procedure = r11_fail_alloc_proc, data = &state}
+	saw_oom, saw_ok := false, false
+	for limit in 0 ..< 256 {
+		mem.tracking_allocator_reset(&track)
+		state.remaining = limit
+		contract, err := parse_json_abi(transmute([]u8)json_text, fail_alloc)
+		if err == Error.None {
+			saw_ok = true
+			contract_abi_destroy(&contract, fail_alloc)
+			r11_expect_clean(t, &track)
+			break
+		}
+		saw_oom = true
+		testing.expect_value(t, err, Error.Alloc_Failed)
+		r11_expect_clean(t, &track)
+	}
+	testing.expect(t, saw_oom && saw_ok)
+}

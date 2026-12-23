@@ -188,10 +188,11 @@ decode_len_prefixed_bytes :: proc(data: []u8, pos: int, allocator := context.all
 		return nil, .Input_Too_Short
 	}
 	n := int(n64)
-	padded := ((n + WORD_BYTES - 1) / WORD_BYTES) * WORD_BYTES
-	if padded > remaining {
+	padded64 := ((n64 + u64(WORD_BYTES - 1)) / u64(WORD_BYTES)) * u64(WORD_BYTES)
+	if padded64 > u64(remaining) {
 		return nil, .Input_Too_Short
 	}
+	padded := int(padded64)
 	if !bytes_all_zero(data[body_start + n:body_start + padded]) {
 		return nil, .Invalid_Padding
 	}
@@ -209,13 +210,16 @@ check_repeated_count :: proc(elem: Abi_Type, count: u64, data: []u8, seq_pos: in
 		return .Input_Too_Short
 	}
 	words := type_head_words(elem)
+	if words < 0 || words > max(int) / WORD_BYTES {
+		return .Invalid_Length
+	}
 	if words == 0 {
 		if count > MAX_ZERO_WIDTH_VALUES {
 			return .Invalid_Length
 		}
 		return .None
 	}
-	per_elem := u64(words) * WORD_BYTES
+	per_elem := u64(words * WORD_BYTES)
 	remaining := u64(len(data) - seq_pos)
 	if count > remaining / per_elem {
 		return .Input_Too_Short

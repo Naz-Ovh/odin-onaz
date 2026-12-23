@@ -364,6 +364,20 @@ destroy_error_parts :: proc(er: ^Abi_Error, allocator := context.allocator) {
 }
 
 @(private)
+destroy_function_slice :: proc(items: []Abi_Function, allocator := context.allocator) {
+	for i in 0 ..< len(items) {
+		destroy_function_parts(&items[i], allocator)
+	}
+}
+
+@(private)
+destroy_event_slice :: proc(items: []Abi_Event, allocator := context.allocator) {
+	for i in 0 ..< len(items) {
+		destroy_event_parts(&items[i], allocator)
+	}
+}
+
+@(private)
 destroy_partial_contract :: proc(
 	c: ^Contract_Abi,
 	functions: [dynamic]Abi_Function,
@@ -495,16 +509,25 @@ parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Con
 		destroy_partial_contract(&out, functions, events, errors, allocator)
 		return {}, ferr
 	}
+	clear(&functions)
 	ev_slice, eerr := slice_from_dyn(events, allocator)
 	if eerr != .None {
+		destroy_function_slice(fn_slice, allocator)
+		delete(fn_slice, allocator)
 		destroy_partial_contract(&out, functions, events, errors, allocator)
 		return {}, eerr
 	}
+	clear(&events)
 	er_slice, rerr := slice_from_dyn(errors, allocator)
 	if rerr != .None {
+		destroy_function_slice(fn_slice, allocator)
+		delete(fn_slice, allocator)
+		destroy_event_slice(ev_slice, allocator)
+		delete(ev_slice, allocator)
 		destroy_partial_contract(&out, functions, events, errors, allocator)
 		return {}, rerr
 	}
+	clear(&errors)
 	delete(functions)
 	delete(events)
 	delete(errors)
