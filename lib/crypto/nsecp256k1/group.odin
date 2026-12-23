@@ -2,6 +2,7 @@
 // Port of the non-batch parts of group.h and group_impl.h.
 package nsecp256k1
 
+import "base:intrinsics"
 import "core:mem"
 
 // Affine curve point; infinity is represented by all-zero coordinates.
@@ -110,7 +111,7 @@ gej_is_infinity :: #force_inline proc "contextless" (a: ^Gej) -> bool {
 
 // Set r from x and the requested parity of y; returns whether x is on the curve.
 ge_set_xo_var :: proc "contextless" (r: ^Ge, x: ^Fe, odd: int) -> bool {
-	x2, x3: Fe
+	x2, x3: Fe = ---, ---
 	r.x = x^
 	fe_sqr(&x2, x)
 	fe_mul(&x3, x, &x2)
@@ -126,7 +127,7 @@ ge_set_xo_var :: proc "contextless" (r: ^Ge, x: ^Fe, odd: int) -> bool {
 
 // True iff a is a finite point on y^2 = x^3 + 7.
 ge_is_valid_var :: proc "contextless" (a: ^Ge) -> bool {
-	y2, x3: Fe
+	y2, x3: Fe = ---, ---
 	if a.infinity {
 		return false
 	}
@@ -146,7 +147,7 @@ ge_neg :: proc "contextless" (r, a: ^Ge) {
 
 // Convert Jacobian a to affine r; modifies a (sets z to 1). Constant time.
 ge_set_gej :: proc "contextless" (r: ^Ge, a: ^Gej) {
-	z2, z3: Fe
+	z2, z3: Fe = ---, ---
 	r.infinity = a.infinity
 	fe_inv(&a.z, &a.z)
 	fe_sqr(&z2, &a.z)
@@ -160,7 +161,7 @@ ge_set_gej :: proc "contextless" (r: ^Ge, a: ^Gej) {
 
 // Convert Jacobian a to affine r in variable time; modifies a.
 ge_set_gej_var :: proc "contextless" (r: ^Ge, a: ^Gej) {
-	z2, z3: Fe
+	z2, z3: Fe = ---, ---
 	if gej_is_infinity(a) {
 		ge_set_infinity(r)
 		return
@@ -177,7 +178,7 @@ ge_set_gej_var :: proc "contextless" (r: ^Ge, a: ^Gej) {
 
 // Set r to (a.x * zi^2, a.y * zi^3), the affine view scaled by inverse zi.
 ge_set_gej_zinv :: proc "contextless" (r: ^Ge, a: ^Gej, zi: ^Fe) {
-	zi2, zi3: Fe
+	zi2, zi3: Fe = ---, ---
 	fe_sqr(&zi2, zi)
 	fe_mul(&zi3, &zi2, zi)
 	fe_mul(&r.x, &a.x, &zi2)
@@ -230,7 +231,7 @@ gej_neg :: proc "contextless" (r, a: ^Gej) {
 
 // Compare the x coordinate of affine x with Jacobian a.
 gej_eq_x_var :: proc "contextless" (x: ^Fe, a: ^Gej) -> bool {
-	r: Fe
+	r: Fe = ---
 	fe_sqr(&r, &a.z)
 	fe_mul(&r, &r, x)
 	return fe_equal(&r, &a.x)
@@ -266,8 +267,10 @@ gej_cmov :: #force_inline proc "contextless" (r, a: ^Gej, flag: int) {
 
 // Conditionally copy storage a into r in constant time.
 ge_storage_cmov :: #force_inline proc "contextless" (r, a: ^Ge_Storage, flag: int) {
-	fe_storage_cmov(&r.x, &a.x, flag)
-	fe_storage_cmov(&r.y, &a.y, flag)
+	vflag := flag
+	mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
+	_fe_storage_cmov_mask(&r.x, &a.x, mask0)
+	_fe_storage_cmov_mask(&r.y, &a.y, mask0)
 }
 
 // Multiply affine a by the curve endomorphism lambda: x -> beta*x, y unchanged.

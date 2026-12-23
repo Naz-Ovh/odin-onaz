@@ -13,6 +13,41 @@ Allow_Entry :: struct {
 	reason:      string,
 }
 
+Public_Entry :: struct {
+	name:   string,
+	reason: string,
+}
+
+// Verification-only procedures that operate on public data. C's ecmult path is
+// variable time in public scalars and points, so these symbols are reported
+// separately instead of being treated as constant-time procedures.
+PUBLIC_PROCEDURES :: []Public_Entry{
+	{
+		name = "ecmult",
+		reason = "verification-only double-scalar multiplication; branches and table indices follow public scalars and points",
+	},
+	{
+		name = "ecmult_wnaf",
+		reason = "verification wNAF encoder; branches and indexed writes follow public scalar bits and loop positions",
+	},
+	{
+		name = "ecmult_odd_multiples_table",
+		reason = "verification table precompute for a public point; loop indices are public table positions",
+	},
+	{
+		name = "ecmult_table_get_ge",
+		reason = "verification wNAF table reader; branch and index depend on the public wNAF digit",
+	},
+	{
+		name = "ecmult_table_get_ge_lambda",
+		reason = "verification endomorphism table reader; branch and indices depend on the public wNAF digit",
+	},
+	{
+		name = "ecmult_table_get_ge_storage",
+		reason = "verification storage table reader; branch and index depend on the public wNAF digit",
+	},
+}
+
 ALLOWLIST :: []Allow_Entry{
 	{
 		name = "fe_sqrt",
@@ -62,5 +97,68 @@ ALLOWLIST :: []Allow_Entry{
 		speed_count = 1,
 		size_count = 1,
 		reason = "force_inline helper called only with constant offsets 0, 8, 16, 24 (scalar.odin:82)",
+	},
+	{
+		name = "_ecmult_const_table_get_ge",
+		kind = .Jump,
+		speed_count = 1,
+		size_count = 1,
+		reason = "fixed 16-entry comb scan loop; loop position is public (ecmult_const.odin:38)",
+	},
+	{
+		name = "_ecmult_const_table_get_ge",
+		kind = .Indexed,
+		speed_count = 10,
+		size_count = 10,
+		reason = "table index is the public loop counter 1..<16 and fixed pre[m] offsets; secret selects via cmov (ecmult_const.odin:38)",
+	},
+	{
+		name = "ecmult_const",
+		kind = .Jump,
+		speed_count = 6,
+		size_count = 8,
+		reason = "public point-infinity guard and fixed 26-group loops; scalar bits are read as positions only (ecmult_const.odin:64)",
+	},
+	{
+		name = "ecmult_const",
+		kind = .Indexed,
+		speed_count = 17,
+		size_count = 17,
+		reason = "fixed 16-entry pre_a/pre_a_lam reads at public loop positions; group bits select via cmov (ecmult_const.odin:65)",
+	},
+	{
+		name = "_ecmult_gen_gej",
+		kind = .Jump,
+		speed_count = 4,
+		size_count = 6,
+		reason = "fixed comb_off/block/tooth/index loop counters are public positions, not scalar bits (ecmult_gen.odin:68)",
+	},
+	{
+		name = "_ecmult_gen_gej",
+		kind = .Indexed,
+		speed_count = 10,
+		size_count = 7,
+		reason = "recoded word and table offsets depend only on public comb loop counters; scalar bits are selected via cmov (ecmult_gen.odin:68)",
+	},
+	{
+		name = "_ecmult_gen_scalar_diff",
+		kind = .Jump,
+		speed_count = 1,
+		size_count = 1,
+		reason = "fixed COMB_BITS-1 doubling loop; the counter is a public loop position (ecmult_gen.odin:32)",
+	},
+	{
+		name = "ge_table_set_globalz",
+		kind = .Jump,
+		speed_count = 4,
+		size_count = 4,
+		reason = "fixed descending loop over the public table length (group.odin:199)",
+	},
+	{
+		name = "ge_table_set_globalz",
+		kind = .Indexed,
+		speed_count = 15,
+		size_count = 5,
+		reason = "table index is the public loop position; coordinates are public point data (group.odin:199)",
 	},
 }

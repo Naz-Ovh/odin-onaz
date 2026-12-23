@@ -218,7 +218,7 @@ _sc_reduce_512 :: proc "contextless" (r: ^Sc, l: ^[8]u64) #no_bounds_check {
 
 // Multiply two scalars modulo n.
 sc_mul :: proc "contextless" (r, a, b: ^Sc) {
-	l: [8]u64
+	l: [8]u64 = ---
 	_sc_mul_512(&l, a, b)
 	_sc_reduce_512(r, &l)
 }
@@ -226,7 +226,7 @@ sc_mul :: proc "contextless" (r, a, b: ^Sc) {
 // Multiply a and b without reduction, shift right by shift (>= 256), round to nearest.
 sc_mul_shift_var :: proc "contextless" (r, a, b: ^Sc, shift: uint) #no_bounds_check {
 	// l has 8 limbs; the shift guards keep every dynamic l index in 0..7.
-	l: [8]u64
+	l: [8]u64 = ---
 	_sc_mul_512(&l, a, b)
 	shiftlimbs := shift >> 6
 	shiftlow := shift & 0x3F

@@ -11,6 +11,10 @@ SAMPLES_FAST :: 100_000
 SAMPLES_SPLIT :: 30_000
 SAMPLES_INVERSE :: 15_000
 SAMPLES_INVERSE_VAR :: 20_000
+SAMPLES_FE_INV :: 12_000
+SAMPLES_GEJ_ADD_GE :: 60_000
+SAMPLES_ECMULT_GEN :: 10_000
+SAMPLES_ECMULT_CONST :: 8_000
 
 Timing_Op :: struct {
 	name:    string,
@@ -21,6 +25,7 @@ TIMING_OPS :: []Timing_Op{
 	{name = "fe_normalize", control = false},
 	{name = "fe_mul", control = false},
 	{name = "fe_cmov", control = false},
+	{name = "fe_inv", control = false},
 	{name = "sc_mul", control = false},
 	{name = "sc_add", control = false},
 	{name = "sc_negate", control = false},
@@ -29,6 +34,9 @@ TIMING_OPS :: []Timing_Op{
 	{name = "sc_split_lambda", control = false},
 	{name = "sc_inverse", control = false},
 	{name = "sc_inverse_var", control = true},
+	{name = "gej_add_ge", control = false},
+	{name = "ecmult_const", control = false},
+	{name = "ecmult_gen", control = false},
 }
 
 run_bench_child :: proc(op: string) {
@@ -40,6 +48,8 @@ run_bench_child :: proc(op: string) {
 		stats = bench_fe_mul(SAMPLES_FIELD)
 	case "fe_cmov":
 		stats = bench_fe_cmov(SAMPLES_FIELD)
+	case "fe_inv":
+		stats = bench_fe_inv(SAMPLES_FE_INV)
 	case "sc_mul":
 		stats = bench_sc_mul(SAMPLES_FAST)
 	case "sc_add":
@@ -56,6 +66,12 @@ run_bench_child :: proc(op: string) {
 		stats = bench_sc_inverse(SAMPLES_INVERSE)
 	case "sc_inverse_var":
 		stats = bench_sc_inverse_var(SAMPLES_INVERSE_VAR)
+	case "gej_add_ge":
+		stats = bench_gej_add_ge(SAMPLES_GEJ_ADD_GE)
+	case "ecmult_const":
+		stats = bench_ecmult_const(SAMPLES_ECMULT_CONST)
+	case "ecmult_gen":
+		stats = bench_ecmult_gen(SAMPLES_ECMULT_GEN)
 	case:
 		fmt.eprintfln("nsecp256k1_ct: unknown bench operation %s", op)
 		os.exit(2)

@@ -40,7 +40,7 @@ fe_to_signed62 :: proc "contextless" (r: ^Modinv64_Signed62, a: ^Fe) #no_bounds_
 // Invert a nonzero field element; zero maps to zero. Constant time.
 fe_inv :: proc "contextless" (r: ^Fe, x: ^Fe) {
 	tmp := x^
-	s: Modinv64_Signed62
+	s: Modinv64_Signed62 = ---
 	mi := FE_MODINFO
 	fe_normalize(&tmp)
 	fe_to_signed62(&s, &tmp)
@@ -52,7 +52,7 @@ fe_inv :: proc "contextless" (r: ^Fe, x: ^Fe) {
 // Invert a nonzero field element in variable time; zero maps to zero.
 fe_inv_var :: proc "contextless" (r: ^Fe, x: ^Fe) {
 	tmp := x^
-	s: Modinv64_Signed62
+	s: Modinv64_Signed62 = ---
 	mi := FE_MODINFO
 	fe_normalize_var(&tmp)
 	fe_to_signed62(&s, &tmp)

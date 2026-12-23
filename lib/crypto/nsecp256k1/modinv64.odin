@@ -349,7 +349,7 @@ modinv64 :: proc "contextless" (x: ^Modinv64_Signed62, modinfo: ^Modinv64_Modinf
 	g := x^
 	zeta: i64 = -1
 	for _ in 0 ..< 10 {
-		t: Modinv64_Trans2x2
+		t: Modinv64_Trans2x2 = ---
 		zeta = modinv64_divsteps_59(zeta, u64(f.v[0]), u64(g.v[0]), &t)
 		modinv64_update_de_62(&d, &e, &t, modinfo)
 		modinv64_update_fg_62(&f, &g, &t)
@@ -368,7 +368,7 @@ modinv64_var :: proc "contextless" (x: ^Modinv64_Signed62, modinfo: ^Modinv64_Mo
 	len := 5
 	eta: i64 = -1
 	for {
-		t: Modinv64_Trans2x2
+		t: Modinv64_Trans2x2 = ---
 		eta = modinv64_divsteps_62_var(eta, u64(f.v[0]), u64(g.v[0]), &t)
 		modinv64_update_de_62(&d, &e, &t, modinfo)
 		modinv64_update_fg_62_var(len, &f, &g, &t)

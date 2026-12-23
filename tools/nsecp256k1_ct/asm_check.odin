@@ -267,27 +267,64 @@ report_allowlist :: proc(opt: Opt) {
 	}
 }
 
-report_allowlist_mismatches :: proc(findings: []Finding, procs: []Proc_Info, opt: Opt) {
+report_allowlist_mismatches :: proc(findings: []Finding, procs: []Proc_Info, opt: Opt) -> (bad: int) {
 	for entry in ALLOWLIST {
 		p_idx := proc_index_by_name(procs, entry.name)
 		if p_idx < 0 {
 			fmt.printfln("  STALE allowlist entry: procedure %s not found", entry.name)
+			bad += 1
 			continue
 		}
 		expected := expected_count(entry, opt)
 		actual := count_findings(findings, p_idx, entry.kind)
 		if actual != expected {
 			fmt.printfln("  MISMATCH allowlist %s %s: expected %d, saw %d", entry.name, kind_name(entry.kind), expected, actual)
+			bad += 1
 		}
 	}
+	return bad
 }
 
-print_symbol_names :: proc(procs: []Proc_Info, var_control: bool, found: []Proc_Asm) -> string {
+count_proc_findings :: proc(findings: []Finding, proc_idx: int) -> int {
+	count := 0
+	for f in findings {
+		if f.proc_idx == proc_idx {
+			count += 1
+		}
+	}
+	return count
+}
+
+report_public_list :: proc(
+	procs: []Proc_Info,
+	findings: []Finding,
+	found: []Proc_Asm,
+) -> (bad: int) {
+	fmt.println("public-data list (verification-only, variable time on public data):")
+	for entry in PUBLIC_PROCEDURES {
+		p_idx := proc_index_by_name(procs, entry.name)
+		if p_idx < 0 {
+			fmt.printfln("  STALE public entry: procedure %s not found", entry.name)
+			bad += 1
+			continue
+		}
+		if !found[p_idx].found {
+			fmt.printfln("  MISSING public symbol: %s (%s:%d)", entry.name, procs[p_idx].file, procs[p_idx].line)
+			bad += 1
+			continue
+		}
+		flags := count_proc_findings(findings, p_idx)
+		fmt.printfln("  PUBLIC %s: %d flagged instructions allowed (%s)", entry.name, flags, entry.reason)
+	}
+	return bad
+}
+
+print_symbol_names :: proc(procs: []Proc_Info, class: Proc_Class, found: []Proc_Asm) -> string {
 	builder := strings.builder_make(context.allocator)
 	defer strings.builder_destroy(&builder)
 	first := true
 	for p, idx in procs {
-		if p.is_var != var_control {
+		if proc_class(p) != class {
 			continue
 		}
 		if !found[idx].found {
@@ -412,13 +449,19 @@ run_asm_check :: proc(opt: Opt) -> int {
 	defer delete(obj_out)
 	asms := parse_objdump(string(obj_out), probe.items)
 	findings := make([dynamic]Finding, context.allocator)
+	defer delete(findings)
+	public_findings := make([dynamic]Finding, context.allocator)
+	defer delete(public_findings)
 	missing := 0
 	ct_total := 0
 	ct_found := 0
 	var_total := 0
 	var_found := 0
+	public_total := 0
+	public_found := 0
 	for p, idx in probe.items {
-		if p.is_var {
+		switch proc_class(p) {
+		case .Variable_Time:
 			var_total += 1
 			if asms[idx].found {
 				var_found += 1
@@ -426,6 +469,17 @@ run_asm_check :: proc(opt: Opt) -> int {
 				fmt.printfln("MISSING symbol for _var control %s (%s:%d)", p.name, p.file, p.line)
 			}
 			continue
+		case .Public:
+			public_total += 1
+			if !asms[idx].found {
+				missing += 1
+				fmt.printfln("MISSING symbol for public procedure %s (%s:%d)", p.name, p.file, p.line)
+			} else {
+				public_found += 1
+				collect_proc_findings(&public_findings, idx, &asms[idx])
+			}
+			continue
+		case .Constant_Time:
 		}
 		ct_total += 1
 		if !asms[idx].found {
@@ -437,16 +491,21 @@ run_asm_check :: proc(opt: Opt) -> int {
 		collect_proc_findings(&findings, idx, &asms[idx])
 	}
 	apply_allowlist(findings[:], probe.items, opt)
-	ct_names := print_symbol_names(probe.items, false, asms)
+	ct_names := print_symbol_names(probe.items, .Constant_Time, asms)
 	defer delete(ct_names)
-	var_names := print_symbol_names(probe.items, true, asms)
+	var_names := print_symbol_names(probe.items, .Variable_Time, asms)
 	defer delete(var_names)
+	public_names := print_symbol_names(probe.items, .Public, asms)
+	defer delete(public_names)
 	fmt.printfln("constant-time symbols emitted and inspected: %d/%d", ct_found, ct_total)
 	fmt.printfln("  %s", ct_names)
 	fmt.printfln("_var control symbols emitted and inspected: %d/%d", var_found, var_total)
 	fmt.printfln("  %s", var_names)
+	fmt.printfln("public-data symbols emitted and inspected: %d/%d", public_found, public_total)
+	fmt.printfln("  %s", public_names)
 	report_allowlist(opt)
-	report_allowlist_mismatches(findings[:], probe.items, opt)
+	allowlist_bad := report_allowlist_mismatches(findings[:], probe.items, opt)
+	public_bad := report_public_list(probe.items, public_findings[:], asms)
 	bad_findings := report_flagged(findings[:], probe.items)
 	jump_total := 0
 	div_total := 0
@@ -468,14 +527,25 @@ run_asm_check :: proc(opt: Opt) -> int {
 		index_total,
 	)
 	control_ok := reachable_branch_check(asms, probe.items)
-	summary_bad := missing + bad_findings
+	summary_bad := missing + bad_findings + allowlist_bad + public_bad
 	if !control_ok {
 		summary_bad += 1
 	}
 	if summary_bad == 0 {
-		fmt.printfln("asm result: clean (%d flagged instructions, all allowlisted)", len(findings))
+		fmt.printfln(
+			"asm result: clean (%d constant-time flagged instructions allowlisted, %d public-data flagged instructions in public list)",
+			len(findings),
+			len(public_findings),
+		)
 		return 0
 	}
-	fmt.printfln("asm result: %d finding(s), %d missing symbol(s), self-check %s", bad_findings, missing, control_ok ? "pass" : "FAIL")
+	fmt.printfln(
+		"asm result: %d finding(s), %d missing symbol(s), %d allowlist mismatch(es), %d public-list error(s), self-check %s",
+		bad_findings,
+		missing,
+		allowlist_bad + public_bad,
+		public_bad,
+		control_ok ? "pass" : "FAIL",
+	)
 	return 1
 }

@@ -358,7 +358,7 @@ SC_G2 :: Sc{{0x1571B4AE8AC47F71, 0x221208AC9DF506C6, 0x6F547FA90ABFE4C4, 0xE4437
 
 // Split k as r1 + lambda * r2 (mod n); r1, r2, k must be distinct.
 sc_split_lambda :: proc "contextless" (r1, r2, k: ^Sc) {
-	c1, c2: Sc
+	c1, c2: Sc = ---, ---
 	g1 := SC_G1
 	g2 := SC_G2
 	minus_b1 := SC_MINUS_B1
@@ -410,7 +410,7 @@ SC_MODINFO :: Modinv64_Modinfo{
 
 // Compute the inverse of a scalar modulo n in constant time.
 sc_inverse :: proc "contextless" (r, x: ^Sc) {
-	s: Modinv64_Signed62
+	s: Modinv64_Signed62 = ---
 	mi := SC_MODINFO
 	sc_to_signed62(&s, x)
 	modinv64(&s, &mi)
@@ -419,7 +419,7 @@ sc_inverse :: proc "contextless" (r, x: ^Sc) {
 
 // Compute the inverse of a scalar modulo n without a constant-time guarantee.
 sc_inverse_var :: proc "contextless" (r, x: ^Sc) {
-	s: Modinv64_Signed62
+	s: Modinv64_Signed62 = ---
 	mi := SC_MODINFO
 	sc_to_signed62(&s, x)
 	modinv64_var(&s, &mi)

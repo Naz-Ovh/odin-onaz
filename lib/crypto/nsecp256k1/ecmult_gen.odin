@@ -30,7 +30,7 @@ Ecmult_Gen_Context :: struct {
 
 // Signed-digit comb offset: (2^COMB_BITS - 1) / 2 mod n.
 _ecmult_gen_scalar_diff :: proc "contextless" (diff: ^Sc) {
-	neghalf: Sc
+	neghalf: Sc = ---
 	one := SC_ONE
 	sc_half(&neghalf, &one)
 	sc_negate(&neghalf, &neghalf)
@@ -45,7 +45,7 @@ _ecmult_gen_scalar_diff :: proc "contextless" (diff: ^Sc) {
 // Initialize ctx to the unblinded state: scalar_offset = 1 + diff,
 // ge_offset = -G, proj_blind = 1.
 ecmult_gen_context_init :: proc "contextless" (ctx: ^Ecmult_Gen_Context) {
-	diff: Sc
+	diff: Sc = ---
 	one := SC_ONE
 	gen := GE_G
 	fe_one := FE_ONE
@@ -63,13 +63,15 @@ _ecmult_gen_rotr32 :: #force_inline proc "contextless" (x: u32, by: uint) -> u32
 }
 
 // Core fixed-base multiplication with blinding; constant time in gn.
-_ecmult_gen_gej :: proc "contextless" (ctx: ^Ecmult_Gen_Context, r: ^Gej, gn: ^Sc) {
+// Bounds: recoded has ceil(COMB_BITS/32) words; bit_pos <= COMB_BITS-1 so its
+// word index stays in 0..<COMB_RECODED_WORDS; block/index are fixed loop ranges.
+_ecmult_gen_gej :: proc "contextless" (ctx: ^Ecmult_Gen_Context, r: ^Gej, gn: ^Sc) #no_bounds_check {
 	COMB_RECODED_WORDS :: (ECMULT_GEN_COMB_BITS + 31) >> 5
-	d: Sc
+	d: Sc = ---
 	recoded: [COMB_RECODED_WORDS]u32 = {}
 	adds: Ge_Storage = {}
-	add: Ge
-	neg: Fe
+	add: Ge = ---
+	neg: Fe = ---
 
 	// d = gn + scalar_offset, converted to 32-bit words with zero padding.
 	_ = sc_add(&d, &ctx.scalar_offset, gn)
@@ -136,11 +138,11 @@ ecmult_gen :: proc "contextless" (ctx: ^Ecmult_Gen_Context, r: ^Gej, gn: ^Sc) {
 // Set a blinded context from caller-supplied blind scalar and projective factor.
 // blind must be nonzero after the C zero-guard, proj is guarded to one when zero.
 ecmult_gen_blind :: proc "contextless" (ctx: ^Ecmult_Gen_Context, blind: ^Sc, proj: ^Fe) {
-	b: Sc
-	f: Fe
-	diff: Sc
-	tmp_ctx: Ecmult_Gen_Context
-	tmp_gej: Gej
+	b: Sc = ---
+	f: Fe = ---
+	diff: Sc = ---
+	tmp_ctx: Ecmult_Gen_Context = ---
+	tmp_gej: Gej = ---
 
 	b = blind^
 	// The blinding value cannot be zero: ge_offset must not be infinity.

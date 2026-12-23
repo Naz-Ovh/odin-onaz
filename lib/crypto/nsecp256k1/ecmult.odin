@@ -22,8 +22,8 @@ ecmult_odd_multiples_table :: proc "contextless" (
 	z: ^Fe,
 	a: ^Gej,
 ) #no_bounds_check {
-	d, ai: Gej
-	d_ge: Ge
+	d, ai: Gej = ---, ---
+	d_ge: Ge = ---
 	gej_double_var(&d, a, nil)
 	// Work on an isomorphic curve where d is affine (d.z folded into the z ratio).
 	ge_set_xy(&d_ge, &d.x, &d.y)
@@ -121,15 +121,18 @@ ecmult_wnaf :: proc "contextless" (wnaf: []int, len: int, a: ^Sc, w: int) -> int
 }
 
 // Compute r = na*A + ng*G in variable time. ng may be nil.
-ecmult :: proc "contextless" (r: ^Gej, a: ^Gej, na: ^Sc, ng: ^Sc) {
-	pre_a: [ECMULT_TABLE_SIZE_A]Ge
-	aux: [ECMULT_TABLE_SIZE_A]Fe
-	na_1, na_lam: Sc
-	ng_1, ng_128: Sc
-	wnaf_na_1, wnaf_na_lam: [129]int
-	wnaf_ng_1, wnaf_ng_128: [129]int
-	Z: Fe
-	tmpa: Ge
+// Bounds: pre_a/aux are fixed 8-entry tables indexed by wNAF digits (window 5,
+// index 0..7); wnaf arrays are [129]int read at i < bits <= 129; the G storage
+// tables have (1 << (w - 2)) entries and digits stay in [-2^(w-1)+1, 2^(w-1)-1].
+ecmult :: proc "contextless" (r: ^Gej, a: ^Gej, na: ^Sc, ng: ^Sc) #no_bounds_check {
+	pre_a: [ECMULT_TABLE_SIZE_A]Ge = ---
+	aux: [ECMULT_TABLE_SIZE_A]Fe = ---
+	na_1, na_lam: Sc = ---, ---
+	ng_1, ng_128: Sc = ---, ---
+	wnaf_na_1, wnaf_na_lam: [129]int = ---, ---
+	wnaf_ng_1, wnaf_ng_128: [129]int = ---, ---
+	Z: Fe = ---
+	tmpa: Ge = ---
 	bits_na_1, bits_na_lam := 0, 0
 	bits_ng_1, bits_ng_128 := 0, 0
 	bits := 0

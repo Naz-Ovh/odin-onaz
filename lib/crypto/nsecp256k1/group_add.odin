@@ -2,10 +2,12 @@
 // Port of the point formulas in group_impl.h (except batch conversions).
 package nsecp256k1
 
+import "base:intrinsics"
+
 // Double Jacobian point a into r. Constant time; r may alias a.
-gej_double :: #force_inline proc "contextless" (r, a: ^Gej) {
+gej_double :: proc "contextless" (r, a: ^Gej) {
 	// Operations: 3 mul, 4 sqr, 8 add/half/mul_int/negate.
-	l, s, t: Fe
+	l, s, t: Fe = ---, ---, ---
 	r.infinity = a.infinity
 
 	// Formula used:
@@ -51,7 +53,7 @@ gej_double_var :: proc "contextless" (r, a: ^Gej, rzr: ^Fe) {
 // Add Jacobian a and b into r in variable time; optionally report z ratio.
 gej_add_var :: proc "contextless" (r, a, b: ^Gej, rzr: ^Fe) {
 	/* 12 mul, 4 sqr, 11 add/negate/normalizes_to_zero (ignoring special cases) */
-	z22, z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe
+	z22, z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe = ---, ---, ---, ---, ---, ---, ---, ---, ---, ---, ---
 	if a.infinity {
 		r^ = b^
 		return
@@ -109,7 +111,7 @@ gej_add_var :: proc "contextless" (r, a, b: ^Gej, rzr: ^Fe) {
 // Add Jacobian a and affine b into r in variable time; optionally report z ratio.
 gej_add_ge_var :: proc "contextless" (r, a: ^Gej, b: ^Ge, rzr: ^Fe) {
 	/* Operations: 8 mul, 3 sqr, 11 add/negate/normalizes_to_zero (ignoring special cases) */
-	z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe
+	z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe = ---, ---, ---, ---, ---, ---, ---, ---, ---, ---
 	if a.infinity {
 		gej_set_ge(r, b)
 		return
@@ -164,9 +166,9 @@ gej_add_ge_var :: proc "contextless" (r, a: ^Gej, b: ^Ge, rzr: ^Fe) {
 // Add Jacobian a and affine b scaled by inverse bzinv into r (variable time).
 gej_add_zinv_var :: proc "contextless" (r, a: ^Gej, b: ^Ge, bzinv: ^Fe) {
 	/* Operations: 9 mul, 3 sqr, 11 add/negate/normalizes_to_zero (ignoring special cases) */
-	az, z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe
+	az, z12, u1, u2, s1, s2, h, i, h2, h3, t: Fe = ---, ---, ---, ---, ---, ---, ---, ---, ---, ---, ---
 	if a.infinity {
-		bzinv2, bzinv3: Fe
+		bzinv2, bzinv3: Fe = ---, ---
 		r.infinity = b.infinity
 		fe_sqr(&bzinv2, bzinv)
 		fe_mul(&bzinv3, &bzinv2, bzinv)
@@ -220,8 +222,8 @@ gej_add_zinv_var :: proc "contextless" (r, a: ^Gej, b: ^Ge, bzinv: ^Fe) {
 // alias a. b must not be infinity.
 gej_add_ge :: proc "contextless" (r, a: ^Gej, b: ^Ge) {
 	/* Operations: 7 mul, 5 sqr, 21 add/cmov/half/mul_int/negate/normalizes_to_zero */
-	zz, u1, u2, s1, s2, t, tt, m, n, q, rr: Fe
-	m_alt, rr_alt: Fe
+	zz, u1, u2, s1, s2, t, tt, m, n, q, rr: Fe = ---, ---, ---, ---, ---, ---, ---, ---, ---, ---, ---
+	m_alt, rr_alt: Fe = ---, ---
 	a_inf := int(a.infinity)
 
 	/* In:
@@ -272,15 +274,18 @@ gej_add_ge :: proc "contextless" (r, a: ^Gej, b: ^Ge) {
 	fe_mul_int(&rr_alt, 2) /* rr_alt = Y1*Z2^3 - Y2*Z1^3 (GEJ_Y_M*2) */
 	fe_add(&m_alt, &u1) /* Malt = X1*Z2^2 - X2*Z1^2 (GEJ_X_M+2) */
 
-	fe_cmov(&rr_alt, &rr, 1 - degenerate) /* rr_alt (GEJ_Y_M*2) */
-	fe_cmov(&m_alt, &m, 1 - degenerate) /* m_alt (GEJ_X_M+2) */
+	flag := 1 - degenerate
+	vflag := flag
+	mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
+	_fe_cmov_mask(&rr_alt, &rr, mask0) /* rr_alt (GEJ_Y_M*2) */
+	_fe_cmov_mask(&m_alt, &m, mask0) /* m_alt (GEJ_X_M+2) */
 	/* Now Ralt / Malt = lambda and is guaranteed not to be 0. */
 	fe_sqr(&n, &m_alt) /* n = Malt^2 (1) */
 	fe_negate(&q, &t, GEJ_X_MAGNITUDE_MAX + 1) /* q = -T (GEJ_X_M+2) */
 	fe_mul(&q, &q, &n) /* q = Q = -T*Malt^2 (1) */
 	/* Either M == Malt or M == 0, so M^3 * Malt is Malt^4 or zero. */
 	fe_sqr(&n, &n) /* n = Malt^4 (1) */
-	fe_cmov(&n, &m, degenerate) /* n = M^3 * Malt (GEJ_Y_M+1) */
+	_fe_cmov_mask(&n, &m, ~mask0) /* n = M^3 * Malt (GEJ_Y_M+1) */
 	fe_sqr(&t, &rr_alt) /* t = Ralt^2 (1) */
 	fe_mul(&r.z, &a.z, &m_alt) /* r->z = Z3 = Malt*Z (1) */
 	fe_add(&t, &q) /* t = Ralt^2 + Q (2) */
@@ -294,9 +299,11 @@ gej_add_ge :: proc "contextless" (r, a: ^Gej, b: ^Ge) {
 
 	// In case a->infinity == 1, replace r with (b->x, b->y, 1).
 	fe_one := FE_ONE
-	fe_cmov(&r.x, &b.x, a_inf)
-	fe_cmov(&r.y, &b.y, a_inf)
-	fe_cmov(&r.z, &fe_one, a_inf)
+	vfinf := a_inf
+	minf := u64(intrinsics.volatile_load((^int)(&vfinf))) + ~u64(0)
+	_fe_cmov_mask(&r.x, &b.x, minf)
+	_fe_cmov_mask(&r.y, &b.y, minf)
+	_fe_cmov_mask(&r.z, &fe_one, minf)
 
 	// r->z is zero exactly when the sum is infinity (including a = -b).
 	r.infinity = fe_normalizes_to_zero(&r.z)

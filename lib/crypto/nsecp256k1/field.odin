@@ -370,9 +370,7 @@ fe_sqr :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe) #no_bounds_check {
 }
 
 // Bounds: r and a are fixed [5]u64 arrays; indices are constants 0..4.
-fe_cmov :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe, flag: int) #no_bounds_check {
-	vflag := flag
-	mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
+_fe_cmov_mask :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe, mask0: u64) #no_bounds_check {
 	mask1 := ~mask0
 	r.n[0] = (r.n[0] & mask0) | (a.n[0] & mask1)
 	r.n[1] = (r.n[1] & mask0) | (a.n[1] & mask1)
@@ -381,17 +379,42 @@ fe_cmov :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe, flag: int) #no_boun
 	r.n[4] = (r.n[4] & mask0) | (a.n[4] & mask1)
 }
 
+// Bounds: r and a are fixed [5]u64 arrays; indices are constants 0..4.
+fe_cmov :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe, flag: int) #no_bounds_check {
+	vflag := flag
+	mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
+	_fe_cmov_mask(r, a, mask0)
+}
+
+// Conditionally copy two field elements sharing one secret flag read.
+// Bounds: all elements are fixed [5]u64 arrays; indices are constants 0..4.
+_fe_cmov2_mask :: #force_inline proc "contextless" (
+	r0, a0, r1, a1: ^Fe,
+	mask0: u64,
+) #no_bounds_check {
+	_fe_cmov_mask(r0, a0, mask0)
+	_fe_cmov_mask(r1, a1, mask0)
+}
+
+// Bounds: r and a are fixed [4]u64 arrays; indices are constants 0..3.
+_fe_storage_cmov_mask :: #force_inline proc "contextless" (
+	r: ^Fe_Storage,
+	a: ^Fe_Storage,
+	mask0: u64,
+) #no_bounds_check {
+	mv := #simd[4]u64{mask0, mask0, mask0, mask0}
+	mn := ~mv
+	rv := intrinsics.unaligned_load((^#simd[4]u64)(&r.n[0]))
+	av := intrinsics.unaligned_load((^#simd[4]u64)(&a.n[0]))
+	intrinsics.unaligned_store((^#simd[4]u64)(&r.n[0]), (rv & mv) | (av & mn))
+}
+
 // Bounds: r and a are fixed [4]u64 arrays; indices are constants 0..3.
 fe_storage_cmov :: #force_inline proc "contextless" (r: ^Fe_Storage, a: ^Fe_Storage, flag: int) #no_bounds_check {
 	vflag := flag
 	mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
-	mask1 := ~mask0
-	r.n[0] = (r.n[0] & mask0) | (a.n[0] & mask1)
-	r.n[1] = (r.n[1] & mask0) | (a.n[1] & mask1)
-	r.n[2] = (r.n[2] & mask0) | (a.n[2] & mask1)
-	r.n[3] = (r.n[3] & mask0) | (a.n[3] & mask1)
+	_fe_storage_cmov_mask(r, a, mask0)
 }
-
 // Bounds: r is a fixed [5]u64 array; indices are constants 0..4.
 fe_half :: proc "contextless" (r: ^Fe) #no_bounds_check {
 	t0 := r.n[0]
@@ -442,7 +465,7 @@ fe_from_storage :: #force_inline proc "contextless" (r: ^Fe, a: ^Fe_Storage) #no
 }
 
 fe_equal :: #force_inline proc "contextless" (a: ^Fe, b: ^Fe) -> bool {
-	na: Fe
+	na: Fe = ---
 	fe_negate(&na, a, 1)
 	fe_add(&na, b)
 	return fe_normalizes_to_zero(&na)
@@ -452,8 +475,8 @@ fe_sqrt :: proc "contextless" (r: ^Fe, a: ^Fe) -> bool {
 	// p == 3 mod 4, so sqrt(a) is a^((p+1)/4). The exponent has 3 blocks
 	// of ones of lengths {2, 22, 223}; build 2^n-1 with an addition chain:
 	// 1, [2], 3, 6, 9, 11, [22], 44, 88, 176, 220, [223].
-	x2, x3, x6, x9, x11, x22: Fe
-	x44, x88, x176, x220, x223, t1: Fe
+	x2, x3, x6, x9, x11, x22: Fe = ---, ---, ---, ---, ---, ---
+	x44, x88, x176, x220, x223, t1: Fe = ---, ---, ---, ---, ---, ---
 	fe_sqr(&x2, a)
 	fe_mul(&x2, &x2, a)
 	fe_sqr(&x3, &x2)

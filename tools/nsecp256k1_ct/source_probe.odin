@@ -6,12 +6,44 @@ import "core:strings"
 
 PROC_SOURCE_DIR :: "lib/crypto/nsecp256k1"
 
+Proc_Class :: enum {
+	Constant_Time,
+	Variable_Time,
+	Public,
+}
+
 Proc_Info :: struct {
-	name:         string,
-	file:         string,
-	line:         int,
-	force_inline: bool,
-	is_var:       bool,
+	name:          string,
+	file:          string,
+	line:          int,
+	force_inline:  bool,
+	is_var:        bool,
+	is_public:     bool,
+	public_reason: string,
+}
+
+proc_class :: proc(p: Proc_Info) -> Proc_Class {
+	if p.is_var {
+		return .Variable_Time
+	}
+	if p.is_public {
+		return .Public
+	}
+	return .Constant_Time
+}
+
+// Mark procedures whose names appear in PUBLIC_PROCEDURES; unknown source
+// procedures stay constant-time checked.
+classify_public_procs :: proc(procs: ^[dynamic]Proc_Info) {
+	for &p in procs {
+		for entry in PUBLIC_PROCEDURES {
+			if entry.name == p.name {
+				p.is_public = true
+				p.public_reason = entry.reason
+				break
+			}
+		}
+	}
 }
 
 Proc_List :: struct {
@@ -157,6 +189,7 @@ prepare_probe_package :: proc(work_dir: string) -> (list: Proc_List, pkg_dir: st
 		fmt.eprintfln("nsecp256k1_ct: no procedures found in %s", PROC_SOURCE_DIR)
 		return list, "", false
 	}
+	classify_public_procs(&procs)
 	if !write_probe_file(pkg_path, procs[:]) {
 		return list, "", false
 	}

@@ -28,7 +28,7 @@ ecmult_const_odd_multiples_table_globalz :: proc "contextless" (
 	globalz: ^Fe,
 	a: ^Gej,
 ) {
-	zr: [ECMULT_CONST_TABLE_SIZE]Fe
+	zr: [ECMULT_CONST_TABLE_SIZE]Fe = ---
 	ecmult_odd_multiples_table(ECMULT_CONST_TABLE_SIZE, pre[:], zr[:], globalz, a)
 	ge_table_set_globalz(ECMULT_CONST_TABLE_SIZE, pre[:], zr[:])
 }
@@ -49,21 +49,24 @@ _ecmult_const_table_get_ge :: #force_inline proc "contextless" (
 	ge_set_xy(r, &pre[0].x, &pre[0].y)
 	for m in 1 ..< ECMULT_CONST_TABLE_SIZE {
 		flag := _ct_eq_u32(u32(m), index)
-		fe_cmov(&r.x, &pre[m].x, flag)
-		fe_cmov(&r.y, &pre[m].y, flag)
+		vflag := flag
+		mask0 := u64(intrinsics.volatile_load((^int)(&vflag))) + ~u64(0)
+		_fe_cmov2_mask(&r.x, &pre[m].x, &r.y, &pre[m].y, mask0)
 	}
-	neg_y: Fe
+	neg_y: Fe = ---
 	fe_negate(&neg_y, &r.y, 1)
 	fe_cmov(&r.y, &neg_y, negative)
 }
 
 // Compute r = q*A in constant time in the scalar q. a must not be infinity
 // for constant-time behavior (checked here in variable time only on public a).
-ecmult_const :: proc "contextless" (r: ^Gej, a: ^Ge, q: ^Sc) {
-	s, v1, v2: Sc
-	pre_a, pre_a_lam: [ECMULT_CONST_TABLE_SIZE]Ge
-	global_z: Fe
-	t: Ge
+// Bounds: pre_a/pre_a_lam are fixed 16-entry tables; i and m loops stay inside;
+// group*5 offsets stay below 130, within the 256-bit scalar.
+ecmult_const :: proc "contextless" (r: ^Gej, a: ^Ge, q: ^Sc) #no_bounds_check {
+	s, v1, v2: Sc = ---, ---, ---
+	pre_a, pre_a_lam: [ECMULT_CONST_TABLE_SIZE]Ge = ---, ---
+	global_z: Fe = ---
+	t: Ge = ---
 
 	if ge_is_infinity(a) {
 		gej_set_infinity(r)
