@@ -5,10 +5,23 @@ import rpc "onaz:chain/evm/rpc"
 import "onaz:net/jsonrpc"
 
 // Ws_State is the stable heap state registered under one JS WebSocket handle.
-Ws_State :: struct {
-	core:   Adapter_Core,
-	url:    string,
-	handle: u32,
+// Opt-in subscription builds add the notification callback fields; default
+// builds keep the original state layout and behavior.
+when WS_SUBSCRIPTIONS_ENABLED {
+	Ws_State :: struct {
+		core:                   Adapter_Core,
+		url:                    string,
+		handle:                 u32,
+		notification_user:      rawptr,
+		on_notification:        Ws_Notification_Proc,
+		max_notification_bytes: u64,
+	}
+} else {
+	Ws_State :: struct {
+		core:   Adapter_Core,
+		url:    string,
+		handle: u32,
+	}
 }
 
 // Ws_Adapter sends JSON-RPC requests over one browser WebSocket and forwards
@@ -260,6 +273,15 @@ ws_state_frame :: proc(state: ^Ws_State, frame: string) {
 		}
 		_, has_result := jsonrpc.find_field_span(frame, start, "result")
 		_, has_error := jsonrpc.find_field_span(frame, start, "error")
+		when WS_SUBSCRIPTIONS_ENABLED {
+			if ws_subscription_notify_enabled(state) {
+				method_raw := frame[method_span.start:method_span.end]
+				if ws_subscription_method_is_eth(method_raw, state.core.allocator) {
+					ws_subscription_deliver(state, frame)
+					return
+				}
+			}
+		}
 		if has_result || has_error {
 			ws_state_fail_channel(state, .Ws_Failed)
 			return

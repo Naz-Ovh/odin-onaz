@@ -4,7 +4,9 @@ Browser host adapters for the sans-I/O async RPC session in
 `onaz:chain/evm/rpc` (`async.odin`). They support native `fetch`, native
 `WebSocket`, and an optional injected EIP-1193 provider on `js_wasm32`.
 
-The Odin package is `evm_rpc_browser`; all Odin files carry `#+build js`.
+The Odin package is `evm_rpc_browser`; all JS adapter files carry `#+build js`,
+while the pure sans-I/O `ws_subscription.odin` helpers also compile on native
+targets for offline tests.
 `host.js` is the complete default dependency-free JS bridge; opt-in event
 builds additionally load the pure `provider_events_codec.js` and
 `provider_events_host.js` wrapper. The default bridge uses only `globalThis`,
@@ -232,6 +234,49 @@ slice and frees the transfer buffer on stale-route, oversize and decode-failure
 paths as well as after successful callbacks. Default adapter init and the
 default build allocate nothing and add no listeners or exports.
 
+### WebSocket subscription notifications (explicit build opt-in)
+
+Live `eth_subscription` notification callbacks are compiled into JS builds only
+with `-define:EVM_WS_SUBSCRIPTIONS=true`. Without that define `ws.odin` keeps
+its original state layout and frame path, notifications stay ignored and no
+callback code or exports are emitted. The pure parsing/decoding helpers in
+`ws_subscription.odin` remain available on native targets for offline tests.
+
+```odin
+Ws_Notification :: struct {
+	subscription_id: string, // borrowed for the callback
+	result:          string, // raw JSON params.result, borrowed
+	err:             rpc.Error, // nil on success, parse/size error on failure
+}
+Ws_Notification_Proc :: proc(user: rawptr, notification: Ws_Notification)
+ws_adapter_set_notification_callback(
+	a: ^Ws_Adapter,
+	user: rawptr,
+	on_notification: Ws_Notification_Proc,
+	max_notification_bytes: u64 = 0,
+) -> rpc.Error
+ws_subscription_parse_notification(data: string, max_bytes: u64 = 0, allocator := context.allocator) -> (subscription_id, result_raw: string, err: rpc.Error)
+ws_subscription_decode_new_heads(result_raw: string, allocator := context.allocator) -> (rpc.Block_Header, rpc.Error)
+ws_subscription_decode_log(result_raw: string, allocator := context.allocator) -> (rpc.Log, rpc.Error)
+```
+
+A nil callback clears registration and restores default ignore behavior with
+zero allocations. `max_notification_bytes` zero uses the adapter's
+`max_response_bytes`; values above `max(i32)` return `Decode_Error.Overflow`.
+Frames are size-checked against the limit, scanned to JSON depth 64, and parsed
+by the existing `rpc.parse_subscription_notification` envelope decoder into
+owned `(subscription_id, raw_result)` strings that are freed immediately after
+the callback returns. Malformed `eth_subscription` envelopes (including
+top-level `result`/`error`) are reported to the callback with `err` set while
+the channel and pending request matching stay intact. Oversized frames still
+use the existing host `Response_Too_Large` close path. Callbacks may destroy
+the adapter: all state and strings used by the delivery path are captured
+before the callback, and cleanup never touches freed adapter state.
+`ws_subscription_decode_new_heads` mirrors the native subscription header
+fields using the public `rpc` quantity/hash/address parsers;
+`ws_subscription_decode_log` reuses the existing `rpc` log decoder and returns
+an owned `Log` released with `rpc.log_destroy`.
+
 ## JS host integration
 
 Include `host.js` after Odin's `core/sys/wasm/js/odin.js`. `host.js` is a UMD
@@ -343,6 +388,11 @@ before considering resubmission.
 - No timeout, retry, reconnect backoff, custom HTTP headers, or subscription
   API in these request adapters. Use application code for those. Browser CORS,
   mixed-content and CSP rules apply to `fetch` and `WebSocket`.
+- By default id-less notifications are ignored. With
+  `-define:EVM_WS_SUBSCRIPTIONS=true` a registered `Ws_Notification_Proc`
+  receives decoded `eth_subscription` `(subscription_id, raw_result)` pairs
+  and parse failures; other id-less notifications stay ignored. Native targets
+  still type-check only the pure subscription helper file, not the JS adapters.
 - EIP-1193 has no request abort, so `provider_adapter_cancel` drops the id and
   ignores the eventual promise result while the wallet request continues.
   WebSocket cancellation removes an unsent queued frame; an already-sent
@@ -350,8 +400,9 @@ before considering resubmission.
 - A malformed WebSocket frame or oversized WS frame closes the channel and
   fails all pending requests on that adapter. Fetch/provider frames are
   isolated per request.
-- Only `js_wasm32` builds include adapter code. Native targets type-check the
-  package as empty; use `Mock_Transport`/`Custom_Transport` in `evm/rpc` there.
+- Only `js_wasm32` builds include adapter code. Native targets type-check only
+  the pure sans-I/O subscription helpers; use `Mock_Transport`/`Custom_Transport`
+  in `evm/rpc` there.
 - `host.js` reads request bytes from wasm views that fetch/parse/send APIs
   consume synchronously; do not retain those views. Response bytes are copied
   once into Odin-owned transfer storage and freed by the exported callback.
@@ -380,7 +431,9 @@ before considering resubmission.
 | `adapter.odin` | Shared options, callback, bounded session core, stale-safe delivery, fail-all |
 | `bridge.odin` | JS ABI declarations, route registry, exported event entry points, transfer alloc/free |
 | `fetch.odin` | Fetch adapter |
-| `ws.odin` | WebSocket adapter, frame id routing, close/reconnect handling |
+| `ws.odin` | WebSocket adapter, frame id routing, close/reconnect handling, opt-in notification hook |
+| `ws_subscription.odin` | Bounded `eth_subscription` parsing, header/log decode helpers, opt-in callback registration |
+| `ws_subscription_test.odin` | Native offline tests for notification parsing, bounds, and header/log decoding |
 | `provider.odin` | Optional injected EIP-1193 provider adapter |
 | `provider_events.odin` | `EVM_PROVIDER_EVENTS`-gated event sessions, bounded decode/failure reporting, safe close/destroy routing |
 | `host.js` | Dependency-free native fetch/WebSocket/provider bridge (no DOM, no secrets, unchanged default) |
