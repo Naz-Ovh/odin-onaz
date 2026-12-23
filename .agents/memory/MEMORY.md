@@ -1,4 +1,8 @@
 - [I/O model](io-model.md): sans-I/O core with `net/loop` and `core:net` drivers.
 - [Package naming](naming.md): prefix colliding names with `n`, e.g. `nimage` and `nhttp`.
 - [Valo design decisions](valo.md)
+- [Library backlog](library-backlog.md): 21 proposed packages, 14 extensions, priorities, dependencies, suggested rounds and scope decisions.
+- [Terminal improvement ideas](../Reports/term-improvements.md) from the Tern review.
+- secp256k1 stays a C binding (decided 2026-12-23). A pure-Odin port was built and removed the same day: it was not faster than C, and unused C code is now dropped by the linker. Do not propose a new port. The code is in git history just before its removal commit.
+- Trakit project `ONAZ` (Odin Onaz). Save improvement ideas as Markdown. Only create Trakit tasks when explicitly requested.
 - Worker agents (hard rule): inspect the worker CLI's commands and flags first, decide the cleanest setup, and tell the user before starting. NEVER choose fast mode, a less economical model, or any different model on your own — if there is any model confusion, error, or fallback needed, always ask the user first before continuing. If a worker hangs or stalls, kill it and rerun it on the agreed model.
