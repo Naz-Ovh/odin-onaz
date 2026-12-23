@@ -97,16 +97,10 @@ sc_clear :: proc "contextless" (r: ^Sc) {
 }
 
 // Access bits (1 <= count <= 32); all requested bits must lie in one 32-bit limb.
+// Constant time in a; offset and count are public positions, as in C.
 sc_get_bits_limb32 :: #force_inline proc "contextless" (a: ^Sc, offset, count: uint) -> u32 #no_bounds_check {
-	// Fixed loop over the four limbs; no memory index depends on offset or count.
-	word := offset >> 6
-	sh := offset & 0x3F
-	w: u64 = 0
-	for i in 0 ..< 4 {
-		sel := _sc_eq_u64(u64(word), u64(i))
-		w |= a.d[i] & (u64(0) - sel)
-	}
-	return u32(w >> sh) & (u32(0xFFFFFFFF) >> uint(32 - count))
+	// offset <= 255, so the limb index is 0..3.
+	return u32(a.d[offset >> 6] >> (offset & 0x3F)) & (u32(0xFFFFFFFF) >> uint(32 - count))
 }
 
 // Access bits (1 <= count <= 32); not constant time in offset and count.
