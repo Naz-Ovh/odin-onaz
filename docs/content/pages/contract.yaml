@@ -192,6 +192,7 @@ blocks:
       - "`#no_bounds_check`, `transmute`, raw `[^]T` and pointer arithmetic are allowed only on a measured hot path, each with a comment proving bounds, alignment, lifetime and aliasing."
       - "Validate length, alignment and endianness before reinterpreting bytes."
       - "Isolate `foreign` bindings in dedicated backend files, convert `cstring` and `[^]T` to Odin `string` and `[]T` at the boundary, and prefer `proc \"contextless\"` callbacks."
+      - "Ship only the C code an application reaches: on Linux, build every binding with `-ffunction-sections -fdata-sections`, put `-Wl,--gc-sections` on its `foreign import`, and list it in `tools/native_libs/pins.odin`, whose test enforces both."
   - do_dont:
       - title: "Prove every raw or atomic operation"
         lang: odin

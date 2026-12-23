@@ -95,7 +95,7 @@ support.
   OS code only in backends), and the gate commands (`just check`,
   `just check-cross`, `just test`). Add `CLAUDE.md` with a one-line
   pointer to `AGENTS.md`.
-- **`llms.txt`** at the Onaz root (and later at the docs-site root): a
+- **`llms.txt`** on the docs website only, never at the repo root: a
   plain-text index with one line per doc, paradigm first.
 
 ### Step 5: worked examples

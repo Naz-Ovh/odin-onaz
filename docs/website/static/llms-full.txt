@@ -464,6 +464,7 @@ Threads and unsafe primitives are tools for measured hot paths, not shortcuts. E
 - `#no_bounds_check`, `transmute`, raw `[^]T` and pointer arithmetic are allowed only on a measured hot path, each with a comment proving bounds, alignment, lifetime and aliasing.
 - Validate length, alignment and endianness before reinterpreting bytes.
 - Isolate `foreign` bindings in dedicated backend files, convert `cstring` and `[^]T` to Odin `string` and `[]T` at the boundary, and prefer `proc "contextless"` callbacks.
+- Ship only the C code an application reaches: on Linux, build every binding with `-ffunction-sections -fdata-sections`, put `-Wl,--gc-sections` on its `foreign import`, and list it in `tools/native_libs/pins.odin`, whose test enforces both.
 
 Prove every raw or atomic operation (odin)
   DO:
@@ -687,6 +688,97 @@ ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test
 
 [INFO] Live network tests are opt-in
 Some packages include live tests behind explicit defines or environment flags. The default gate runs offline unit tests and loopback tests.
+
+
+---
+
+# Native Code Size
+
+How Onaz keeps unused C code out of an application, and which compiler and linker parameters the application owner chooses.
+
+- Key: native-code-size
+- Slug: native-code-size
+- Doc: /docs/native-code-size
+- URL: https://odin-onaz.com/docs/native-code-size
+- Aliases: dead-code, gc-sections, c-bindings
+- See: quickstart, contract, crypto-hd, util-misc
+
+## Who removes unused code
+
+Some packages, such as `onaz:crypto/secp256k1` and `onaz:js`, use a C library. C arrives already compiled, so the Odin compiler cannot look inside it. Only the linker can drop the parts an application never uses.
+
+Code | Removed by
+Unused Odin code | The Odin compiler.
+Unused C code in a static library (`.a`, `.lib`) | The linker, when the library is built for it.
+Unused C code in a shared library (`.so`, `.dll`) | Nobody. The file is already finished and ships whole.
+
+## What Onaz does
+
+On Linux, every Onaz C binding does both steps below. An application only imports the package.
+
+1. 1. Split the C code
+  `build_lib.sh` compiles the C code with `-ffunction-sections -fdata-sections`. Each function and table gets its own section, so the linker can drop them one by one.
+
+2. 2. Ask the linker to drop unused sections
+  `ffi_linux.odin` carries the linker flag. Odin passes it on whenever an application imports the package.
+
+  ```odin [ffi_linux.odin]
+@(extra_linker_flags="-Wl,--gc-sections")
+foreign import secp {"lib/libonaz_secp256k1.a", "system:m"}
+  ```
+
+
+Measured on Linux with `-o:speed`: an application that only signs with `onaz:crypto/secp256k1` grows by 140 KB instead of 1,294 KB.
+
+[INFO] The linker flag covers the whole application
+It is not limited to the Onaz binding. macOS and Windows bindings are not set up or measured yet.
+
+## What you choose
+
+Onaz does not choose build settings for your application or for your own C libraries. Pass the parameters that fit your project.
+
+```sh [Build your own C library with separate sections]
+cc -O2 -ffunction-sections -fdata-sections -c mylib.c -o mylib.o
+ar rcs libmylib.a mylib.o
+```
+
+Then pass the linker flag in one of two places: in your binding, or on the command line. The C flags and the linker flag only work together.
+
+```odin [In your binding]
+@(extra_linker_flags="-Wl,--gc-sections")
+foreign import mylib "libmylib.a"
+```
+
+```sh [Or on the command line]
+odin build . -collection:onaz=/path/to/odin-onaz/lib -o:speed -extra-linker-flags:"-Wl,--gc-sections"
+```
+
+### Parameters on each system
+
+System | C compiler | Linker | Tested by Onaz
+Linux | `-ffunction-sections -fdata-sections` | `-Wl,--gc-sections` | Yes
+macOS | None needed | `-Wl,-dead_strip` | No
+Windows (MSVC) | `/Gy /Gw` | `/OPT:REF`, which Odin already passes | No
+
+## Check the result
+
+```sh [List the sections the linker dropped]
+odin build . -collection:onaz=/path/to/odin-onaz/lib -extra-linker-flags:"-Wl,--gc-sections,--print-gc-sections"
+```
+
+```sh [Look for one C table; no output means it is gone]
+nm myapp | grep secp256k1_pre_g
+```
+
+## What stays in
+
+- The linker keeps everything your code can reach, even if it never runs.
+- Large tables stay when they are used. Verifying a secp256k1 signature uses a 1 MB table; only the C library's own build options can shrink it.
+- Libraries that register everything at startup stay almost whole. QuickJS in `onaz:js` does this.
+- A function that is only looked up by name at run time can be dropped by mistake. Keep it with `-Wl,-u,function_name`.
+
+[TIP] Research the latest Odin way
+Odin changes quickly, and these parameters were checked with dev-2026-12. Before copying them, run `odin build -help`, then read the Odin documentation at odin-lang.org/docs and the release notes at github.com/odin-lang/Odin/releases. If Odin now offers a better way, use it.
 
 
 ---
@@ -13048,8 +13140,8 @@ onaz docs | Renders the documentation home: site name and tagline, sections with
 onaz docs details <key> | Renders one page as a terminal manual: title, brief, key, slug, folder, doc path, URL, aliases, see links and all blocks, headings, code, callouts, tabs, steps, tables, file trees, cards, accordions, do/don't pairs and package group references. Accepts page keys or aliases.
 onaz docs pkg <name> | Renders one package by import path, path or name (case-insensitive): group, status, platforms, WASM-safety flag, depends, guide, highlights, API summary and example.
 onaz docs search <q> | Case-insensitive search across page title, key, slug, brief and aliases, and package name, import path, path, brief and highlights.
-llms.txt | Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs.
-llms-full.txt | Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference.
+llms.txt | Served by the website at /llms.txt. Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs.
+llms-full.txt | Served by the website at /llms-full.txt. Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference.
 
 ```sh [Look up Onaz from the command line]
 onaz docs

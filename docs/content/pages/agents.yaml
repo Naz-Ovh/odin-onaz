@@ -40,9 +40,9 @@ blocks:
         - - "onaz docs search <q>"
           - "Case-insensitive search across page title, key, slug, brief and aliases, and package name, import path, path, brief and highlights."
         - - "llms.txt"
-          - "Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs."
+          - "Served by the website at /llms.txt. Concise index emitted from the catalog: site metadata, Docs links with URLs and briefs, and Packages grouped with import paths and briefs."
         - - "llms-full.txt"
-          - "Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference."
+          - "Served by the website at /llms-full.txt. Complete manual for LLM ingestion: every section and page rendered as a terminal manual followed by the package reference."
   - code:
       lang: sh
       title: "Look up Onaz from the command line"

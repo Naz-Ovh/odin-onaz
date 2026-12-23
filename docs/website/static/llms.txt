@@ -11,6 +11,7 @@ License: zlib
 - [Paradigm](https://odin-onaz.com/docs/paradigm): Onaz's identity, ownership model, UI frame contract, sans-I/O split and do/don't rules.
 - [Contract Onaz Follows](https://odin-onaz.com/docs/contract): The engineering and AI-authoring contract enforced when Onaz is built, checked, reviewed and extended.
 - [Quickstart](https://odin-onaz.com/docs/quickstart): Clone or add Onaz to an Odin project, run the playground, and run the repository gates.
+- [Native Code Size](https://odin-onaz.com/docs/native-code-size): How Onaz keeps unused C code out of an application, and which compiler and linker parameters the application owner chooses.
 - [Build With Docs](https://odin-onaz.com/docs/build-with-docs): Four minimal, runnable recipes that build real things by reading the Onaz docs and using real package APIs.
   - [Build a Desktop UI Panel](https://odin-onaz.com/docs/build-with-docs/ui): A complete onaz:ui panel with caller-owned storage, staged side effects and a toast on commit.
   - [Build a Validated REST API (Ono + Valo)](https://odin-onaz.com/docs/build-with-docs/web): A complete onaz:ono HTTP server with zero-alloc valo validation, 422 JSON errors, typed params, rate limiting and graceful shutdown.

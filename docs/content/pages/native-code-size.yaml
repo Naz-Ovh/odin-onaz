@@ -1,0 +1,130 @@
+key: native-code-size
+title: "Native Code Size"
+brief: "How Onaz keeps unused C code out of an application, and which compiler and linker parameters the application owner chooses."
+aliases:
+  - dead-code
+  - gc-sections
+  - c-bindings
+see:
+  - quickstart
+  - contract
+  - crypto-hd
+  - util-misc
+blocks:
+  - h2: "Who removes unused code"
+  - p: >-
+      Some packages, such as `onaz:crypto/secp256k1` and `onaz:js`, use a C
+      library. C arrives already compiled, so the Odin compiler cannot look
+      inside it. Only the linker can drop the parts an application never uses.
+  - table:
+      headers:
+        - "Code"
+        - "Removed by"
+      rows:
+        - - "Unused Odin code"
+          - "The Odin compiler."
+        - - "Unused C code in a static library (`.a`, `.lib`)"
+          - "The linker, when the library is built for it."
+        - - "Unused C code in a shared library (`.so`, `.dll`)"
+          - "Nobody. The file is already finished and ships whole."
+  - h2: "What Onaz does"
+  - p: >-
+      On Linux, every Onaz C binding does both steps below. An application only
+      imports the package.
+  - steps:
+      - title: "1. Split the C code"
+        blocks:
+          - p: >-
+              `build_lib.sh` compiles the C code with
+              `-ffunction-sections -fdata-sections`. Each function and table
+              gets its own section, so the linker can drop them one by one.
+      - title: "2. Ask the linker to drop unused sections"
+        blocks:
+          - p: >-
+              `ffi_linux.odin` carries the linker flag. Odin passes it on
+              whenever an application imports the package.
+          - code:
+              lang: odin
+              title: "ffi_linux.odin"
+              code: |
+                @(extra_linker_flags="-Wl,--gc-sections")
+                foreign import secp {"lib/libonaz_secp256k1.a", "system:m"}
+  - p: >-
+      Measured on Linux with `-o:speed`: an application that only signs with
+      `onaz:crypto/secp256k1` grows by 140 KB instead of 1,294 KB.
+  - callout:
+      kind: info
+      title: "The linker flag covers the whole application"
+      body: >-
+        It is not limited to the Onaz binding. macOS and Windows bindings are
+        not set up or measured yet.
+  - h2: "What you choose"
+  - p: >-
+      Onaz does not choose build settings for your application or for your own
+      C libraries. Pass the parameters that fit your project.
+  - code:
+      lang: sh
+      title: "Build your own C library with separate sections"
+      code: |
+        cc -O2 -ffunction-sections -fdata-sections -c mylib.c -o mylib.o
+        ar rcs libmylib.a mylib.o
+  - p: >-
+      Then pass the linker flag in one of two places: in your binding, or on
+      the command line. The C flags and the linker flag only work together.
+  - code:
+      lang: odin
+      title: "In your binding"
+      code: |
+        @(extra_linker_flags="-Wl,--gc-sections")
+        foreign import mylib "libmylib.a"
+  - code:
+      lang: sh
+      title: "Or on the command line"
+      code: |
+        odin build . -collection:onaz=/path/to/odin-onaz/lib -o:speed -extra-linker-flags:"-Wl,--gc-sections"
+  - h3: "Parameters on each system"
+  - table:
+      headers:
+        - "System"
+        - "C compiler"
+        - "Linker"
+        - "Tested by Onaz"
+      rows:
+        - - "Linux"
+          - "`-ffunction-sections -fdata-sections`"
+          - "`-Wl,--gc-sections`"
+          - "Yes"
+        - - "macOS"
+          - "None needed"
+          - "`-Wl,-dead_strip`"
+          - "No"
+        - - "Windows (MSVC)"
+          - "`/Gy /Gw`"
+          - "`/OPT:REF`, which Odin already passes"
+          - "No"
+  - h2: "Check the result"
+  - code:
+      lang: sh
+      title: "List the sections the linker dropped"
+      code: |
+        odin build . -collection:onaz=/path/to/odin-onaz/lib -extra-linker-flags:"-Wl,--gc-sections,--print-gc-sections"
+  - code:
+      lang: sh
+      title: "Look for one C table; no output means it is gone"
+      code: |
+        nm myapp | grep secp256k1_pre_g
+  - h2: "What stays in"
+  - bullets:
+      - "The linker keeps everything your code can reach, even if it never runs."
+      - "Large tables stay when they are used. Verifying a secp256k1 signature uses a 1 MB table; only the C library's own build options can shrink it."
+      - "Libraries that register everything at startup stay almost whole. QuickJS in `onaz:js` does this."
+      - "A function that is only looked up by name at run time can be dropped by mistake. Keep it with `-Wl,-u,function_name`."
+  - callout:
+      kind: tip
+      title: "Research the latest Odin way"
+      body: >-
+        Odin changes quickly, and these parameters were checked with
+        dev-2026-12. Before copying them, run `odin build -help`, then read the
+        Odin documentation at odin-lang.org/docs and the release notes at
+        github.com/odin-lang/Odin/releases. If Odin now offers a better way,
+        use it.

@@ -13,6 +13,7 @@ sections:
       - paradigm
       - contract
       - quickstart
+      - native-code-size
       - key: build-with-docs
         children:
           - build-ui
