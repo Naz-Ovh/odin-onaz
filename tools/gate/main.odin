@@ -51,6 +51,8 @@ WASM_PKGS :: [?]string{
 	"chain/evm/client",
 	"chain/evm/siwe",
 	"chain/evm/ens",
+	"chain/evm/eip5792",
+	"chain/evm/indexer",
 	"net/jsonrpc",
 	"encoding/rlp",
 	"encoding/base58",
