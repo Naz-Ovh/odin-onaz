@@ -1,7 +1,6 @@
 package evm_rpc
 
 import "base:runtime"
-import "core:strings"
 import types "onaz:chain/evm/types"
 import "onaz:net/jsonrpc"
 
@@ -83,15 +82,34 @@ client_perform_single :: proc(c: ^Client, id: u64, request_json: string, allocat
 	return result, generic_error(perr)
 }
 
+// client_perform_built sends the finished request in rb and frees its text before
+// the caller decodes the owned raw result.
+@(private, require_results)
+client_perform_built :: proc(
+	c: ^Client,
+	id: u64,
+	rb: ^jsonrpc.Request_Builder,
+	allocator: runtime.Allocator,
+) -> (string, Error) {
+	request, err := jsonrpc.request_builder_finish(rb)
+	if err != nil {
+		return "", generic_error(err)
+	}
+	defer delete(request, allocator)
+	return client_perform_single(c, id, request, allocator)
+}
+
 // chain_id returns eth_chainId.
 @(require_results)
 chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_chainId")
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_chainId")
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return 0, err
 	}
@@ -102,12 +120,14 @@ chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error) {
 // block_number returns eth_blockNumber.
 @(require_results)
 block_number :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_blockNumber")
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_blockNumber")
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return 0, err
 	}
@@ -118,14 +138,16 @@ block_number :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)
 // get_balance returns eth_getBalance as wei.
 @(require_results)
 get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getBalance")
-	param_address(&b, addr)
-	param_block_tag(&b, block)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getBalance")
+	param_address(b, addr)
+	param_block_tag(b, block)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -136,14 +158,16 @@ get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator
 // get_transaction_count returns eth_getTransactionCount (the account nonce).
 @(require_results)
 get_transaction_count :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (u64, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getTransactionCount")
-	param_address(&b, addr)
-	param_block_tag(&b, block)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getTransactionCount")
+	param_address(b, addr)
+	param_block_tag(b, block)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return 0, err
 	}
@@ -154,12 +178,14 @@ get_transaction_count :: proc(c: ^Client, addr: types.Address, block: Block_Tag,
 // gas_price returns eth_gasPrice.
 @(require_results)
 gas_price :: proc(c: ^Client, allocator := context.allocator) -> (types.U256, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_gasPrice")
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_gasPrice")
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -170,12 +196,14 @@ gas_price :: proc(c: ^Client, allocator := context.allocator) -> (types.U256, Er
 // max_priority_fee_per_gas returns eth_maxPriorityFeePerGas.
 @(require_results)
 max_priority_fee_per_gas :: proc(c: ^Client, allocator := context.allocator) -> (types.U256, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_maxPriorityFeePerGas")
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_maxPriorityFeePerGas")
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -201,15 +229,17 @@ fee_history :: proc(c: ^Client, block_count: u64, newest: Block_Tag, percentiles
 		}
 		previous = percentile
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_feeHistory")
-	param_quantity_u64(&b, block_count)
-	param_block_tag(&b, newest)
-	param_percentiles(&b, percentiles)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_feeHistory")
+	param_quantity_u64(b, block_count)
+	param_block_tag(b, newest)
+	param_percentiles(b, percentiles)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -220,13 +250,15 @@ fee_history :: proc(c: ^Client, block_count: u64, newest: Block_Tag, percentiles
 // estimate_gas returns eth_estimateGas.
 @(require_results)
 estimate_gas :: proc(c: ^Client, req: Call_Request, allocator := context.allocator) -> (u64, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_estimateGas")
-	param_call_object(&b, req)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_estimateGas")
+	param_call_object(b, req)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return 0, err
 	}
@@ -238,14 +270,16 @@ estimate_gas :: proc(c: ^Client, req: Call_Request, allocator := context.allocat
 // deletes the returned slice with allocator.
 @(require_results)
 call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_call")
-	param_call_object(&b, req)
-	param_block_tag(&b, block)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_call")
+	param_call_object(b, req)
+	param_block_tag(b, block)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -257,13 +291,15 @@ call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := conte
 // eth_sendRawTransaction and returns the transaction hash.
 @(require_results)
 send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allocator) -> (types.Hash, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_sendRawTransaction")
-	param_bytes(&b, raw_tx)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_sendRawTransaction")
+	param_bytes(b, raw_tx)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -275,13 +311,15 @@ send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allo
 // the node reports null (pending/unknown transaction).
 @(require_results)
 get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Receipt), Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getTransactionReceipt")
-	param_hash(&b, hash)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getTransactionReceipt")
+	param_hash(b, hash)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -292,13 +330,15 @@ get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := conte
 // get_transaction_by_hash returns eth_getTransactionByHash, or nil for null.
 @(require_results)
 get_transaction_by_hash :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Transaction_Info), Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getTransactionByHash")
-	param_hash(&b, hash)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getTransactionByHash")
+	param_hash(b, hash)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -309,14 +349,16 @@ get_transaction_by_hash :: proc(c: ^Client, hash: types.Hash, allocator := conte
 // get_block_by_number returns eth_getBlockByNumber, or nil for null.
 @(require_results)
 get_block_by_number :: proc(c: ^Client, tag: Block_Tag, full_txs := false, allocator := context.allocator) -> (Maybe(Block_Header), Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getBlockByNumber")
-	param_block_tag(&b, tag)
-	param_bool(&b, full_txs)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getBlockByNumber")
+	param_block_tag(b, tag)
+	param_bool(b, full_txs)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -327,13 +369,15 @@ get_block_by_number :: proc(c: ^Client, tag: Block_Tag, full_txs := false, alloc
 // get_logs returns eth_getLogs results. Release with logs_destroy.
 @(require_results)
 get_logs :: proc(c: ^Client, filter: Log_Filter, allocator := context.allocator) -> ([]Log, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getLogs")
-	param_log_filter(&b, filter)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getLogs")
+	param_log_filter(b, filter)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -344,14 +388,16 @@ get_logs :: proc(c: ^Client, filter: Log_Filter, allocator := context.allocator)
 // get_code returns the contract bytecode at addr.
 @(require_results)
 get_code :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getCode")
-	param_address(&b, addr)
-	param_block_tag(&b, block)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getCode")
+	param_address(b, addr)
+	param_block_tag(b, block)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return nil, err
 	}
@@ -362,15 +408,17 @@ get_code :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator :=
 // get_storage_at returns the storage slot value at addr and slot.
 @(require_results)
 get_storage_at :: proc(c: ^Client, addr: types.Address, slot: types.U256, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_getStorageAt")
-	param_address(&b, addr)
-	param_quantity_u256(&b, slot)
-	param_block_tag(&b, block)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_getStorageAt")
+	param_address(b, addr)
+	param_quantity_u256(b, slot)
+	param_block_tag(b, block)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}

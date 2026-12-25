@@ -1,7 +1,6 @@
 package evm_rpc
 
 import "base:runtime"
-import "core:strings"
 import types "onaz:chain/evm/types"
 import "onaz:net/jsonrpc"
 
@@ -187,24 +186,26 @@ subscription_start :: proc(c: ^Client, kind: Subscription_Kind, filter: ^Log_Fil
 	if _, serr := ws_state_of_client(c); serr != nil {
 		return {}, serr
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_subscribe")
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_subscribe")
 	switch kind {
 	case .New_Heads:
-		param_string(&b, "newHeads")
+		param_string(b, "newHeads")
 	case .Logs:
-		param_string(&b, "logs")
+		param_string(b, "logs")
 		if filter == nil {
 			return {}, Decode_Error.Missing_Field
 		}
-		param_log_filter(&b, filter^)
+		param_log_filter(b, filter^)
 	case .New_Pending_Transactions:
-		param_string(&b, "newPendingTransactions")
+		param_string(b, "newPendingTransactions")
 	}
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return {}, err
 	}
@@ -271,13 +272,15 @@ unsubscribe :: proc(c: ^Client, sub: ^Subscription, allocator := context.allocat
 	if sub == nil || !sub.active || len(sub.id) == 0 {
 		return Transport_Error.Subscription_Not_Found
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, "eth_unsubscribe")
-	param_string(&b, sub.id)
-	request_end(&b)
-	raw, err := client_perform_single(c, id, strings.to_string(b), allocator)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, "eth_unsubscribe")
+	param_string(b, sub.id)
+	request_end(b)
+	raw, err := client_perform_built(c, id, &rb, allocator)
 	if err != nil {
 		return err
 	}

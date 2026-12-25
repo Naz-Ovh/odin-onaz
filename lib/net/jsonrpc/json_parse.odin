@@ -322,25 +322,21 @@ scan_response_spans :: proc(data: string, allocator: runtime.Allocator) -> (span
 		val_span := Json_Span{start = val_start, end = c.pos}
 		switch k {
 		case "jsonrpc":
-			if !spans.has_ver {
-				spans.ver_span = val_span
-				spans.has_ver = true
-			}
+			if spans.has_ver { return {}, .Invalid_Envelope }
+			spans.ver_span = val_span
+			spans.has_ver = true
 		case "id":
-			if !spans.has_id {
-				spans.id_span = val_span
-				spans.has_id = true
-			}
+			if spans.has_id { return {}, .Invalid_Envelope }
+			spans.id_span = val_span
+			spans.has_id = true
 		case "error":
-			if !spans.has_err {
-				spans.err_span = val_span
-				spans.has_err = true
-			}
+			if spans.has_err { return {}, .Invalid_Envelope }
+			spans.err_span = val_span
+			spans.has_err = true
 		case "result":
-			if !spans.has_res {
-				spans.res_span = val_span
-				spans.has_res = true
-			}
+			if spans.has_res { return {}, .Invalid_Envelope }
+			spans.res_span = val_span
+			spans.has_res = true
 		}
 	}
 	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {

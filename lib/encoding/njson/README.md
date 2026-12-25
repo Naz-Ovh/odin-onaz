@@ -24,7 +24,7 @@ marshaling/unmarshaling via `onaz:encoding/codec`.
 * **Direct struct `unmarshal` / `marshal` (`unmarshal*.odin`, `marshal.odin`)**:
   Decodes directly from `Cursor` into Odin structs (no intermediate DOM) with cached
   pre-quoted ordered field plans, `json:"name,omitempty"` and `json:"-"` tags, custom hooks,
-  and inline zero-alloc error paths (`unmarshal_error_path`).
+  and inline zero-alloc error paths (`unmarshal_error_path`). Duplicate struct keys and duplicate keys in maps empty at decode start return `Duplicate_Key` at the second key; pre-filled maps keep last-wins overwrite behavior and nested unknown keys are still skipped.
 
 ## Quick Start
 
@@ -67,6 +67,7 @@ if v, ok := njson.object_get(&doc, doc.root, "n"); ok {
 | [cursor.odin](cursor.odin) | Zero-allocation On-Demand `Cursor` API (`cursor_next_elem`, `cursor_next_field`, `cursor_find_field`, `cursor_skip`). |
 | [emit.odin](emit.odin) | Compact and pretty DOM serializer (`emit`, `emit_bytes`, `emit_to_buffer`) and SIMD string writers. |
 | [unmarshal.odin](unmarshal.odin) | Direct-from-`Cursor` struct unmarshaler (`unmarshal`, `unmarshal_string`, `unmarshal_any`). |
+| [unmarshal_duplicates.odin](unmarshal_duplicates.odin) | Stack-bitset duplicate-field state, wide-struct fallback, and duplicate error position helper. |
 | [unmarshal_scalars.odin](unmarshal_scalars.odin) | Fast scalar, enum, `bit_set`, `union`, and 128-bit integer decoders. |
 | [unmarshal_map.odin](unmarshal_map.odin) | Slice, dynamic/fixed array, and map decoders. |
 | [unmarshal_file.odin](unmarshal_file.odin) | `#+build !js` / `#+build !freestanding` `unmarshal_file` helper. |

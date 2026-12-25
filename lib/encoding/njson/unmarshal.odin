@@ -50,6 +50,8 @@ import "onaz:encoding/codec"
 	last_plan_tid: typeid,
 	last_plan:     Unmarshal_Field_Plan,
 	last_plan_ok:  bool,
+	wide_seen:     [dynamic][]u64,
+	last_idx:      i32,
 }
 @(private, require_results) cached_unmarshal_fields :: proc(u: ^Unmarshal_Ctx, tid: typeid) -> []codec.Struct_Field_Meta {
 	if u.last_valid && u.last_tid == tid { return u.last_fields }
@@ -484,8 +486,10 @@ import "onaz:encoding/codec"
 	dst: any,
 	hint: ^int,
 	first: ^bool,
+	seen: ^Field_Seen,
 	out: ^Unmarshal_Error,
 ) -> (status: enum { Continue, Done, Failed }) {
+	field_start := u.c.pos
 	key, has_more, ferr := cursor_next_field(&u.c, first, &u.key_scratch)
 	if ferr.code != .None {
 		out^ = cursor_fail(u, ferr)
@@ -498,7 +502,14 @@ import "onaz:encoding/codec"
 	if hint^ < len(fields) && fields[hint^].name == key {
 		found = &fields[hint^]
 		found_idx = hint^
-	} else {
+	} else if hint^ >= len(fields) {
+		last := int(u.last_idx)
+		if last > 0 && last - 1 < len(fields) && fields[last - 1].name == key {
+			found = &fields[last - 1]
+			found_idx = last - 1
+		}
+	}
+	if found == nil {
 		h := json_key_hash(key)
 		for &f, i in fields {
 			if f.hash == h && f.name == key {
@@ -520,9 +531,39 @@ import "onaz:encoding/codec"
 		}
 		return .Continue
 	}
-	if found_idx >= hint^ { hint^ = found_idx + 1 }
-	codec.path_push_key(&u.path, found.name)
+	u.last_idx = i32(found_idx)
+	if found_idx < hint^ {
+		if !struct_gap_has(seen, found_idx) {
+			key_pos := field_key_pos(u.c.src, field_start)
+			out^ = fail_at(u, key_pos, .Duplicate_Key, "duplicate JSON field", key)
+			return .Failed
+		}
+		bit := u64(1) << uint(found_idx & 63)
+		if found_idx < 64 {
+			seen.gaps &~= bit
+		} else {
+			seen.extra[(found_idx >> 6) - 1] &~= bit
+		}
+	} else {
+		if found_idx > hint^ {
+			if found_idx < 64 {
+				lo := (u64(1) << uint(found_idx)) - 1
+				hi := (u64(1) << uint(hint^)) - 1
+				seen.gaps |= lo & ~hi
+			} else {
+				if found_idx > 64 && !struct_gap_ensure_extra(u, seen, fields) {
+					out^ = fail(u, .Out_Of_Memory, "out of memory tracking struct fields")
+					return .Failed
+				}
+				for i in hint^ ..< found_idx {
+					struct_gap_add(seen, i)
+				}
+			}
+		}
+		hint^ = found_idx + 1
+	}
 	fp := rawptr(uintptr(dst.data) + found.offset)
+	codec.path_push_key(&u.path, found.name)
 	err := unmarshal_struct_field(u, fp, found)
 	codec.path_pop(&u.path)
 	if err.kind != .None {
@@ -556,6 +597,7 @@ import "onaz:encoding/codec"
 		u.c.depth += 1
 		u.c.pos += 1
 	}
+	seen := Field_Seen{}
 	hint := 0
 	src0 := u.c.src
 	n0 := len(src0)
@@ -582,7 +624,7 @@ import "onaz:encoding/codec"
 		first := true
 		cold_hint := 0
 		for {
-			switch unmarshal_struct_fallback(u, dst, &cold_hint, &first, out) {
+			switch unmarshal_struct_fallback(u, dst, &cold_hint, &first, &seen, out) {
 			case .Continue: continue
 			case .Done: return true
 			case .Failed: return false
@@ -602,14 +644,14 @@ import "onaz:encoding/codec"
 			e := &entries[hint]
 			if match_comma_colon(src, p, e) {
 				u.c.pos = p + e.key_len + 1
-				hint += 1
 				fp := rawptr(uintptr(dst.data) + uintptr(e.meta.offset))
+				hint += 1
 				if !unmarshal_plan_field(u, fp, e, out) { return false }
 				continue
 			}
 		}
 		first_cold := false
-		switch unmarshal_struct_fallback(u, dst, &hint, &first_cold, out) {
+		switch unmarshal_struct_fallback(u, dst, &hint, &first_cold, &seen, out) {
 		case .Continue: continue
 		case .Done: return true
 		case .Failed: return false
@@ -662,6 +704,10 @@ import "onaz:encoding/codec"
 			if plan.key_buf != nil { delete(plan.key_buf, allocator) }
 		}
 		delete(ctx.plans)
+	}
+	defer if len(ctx.wide_seen) > 0 {
+		for heap in ctx.wide_seen { delete(heap, allocator) }
+		delete(ctx.wide_seen)
 	}
 	defer delete(ctx.key_scratch)
 	defer delete(ctx.value_scratch)

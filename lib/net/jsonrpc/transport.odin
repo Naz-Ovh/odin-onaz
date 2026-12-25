@@ -173,16 +173,19 @@ mock_send_single :: proc(t: Mock_Transport, data: string, allocator: runtime.All
 	if !found {
 		return nil, Transport_Error.Not_Found
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
-	if !write_mock_response(&b, t.entries[idx].response, req.id) {
-		return nil, Transport_Error.Mock_Response_Invalid
+	rb: Request_Builder
+	request_builder_init(&rb, allocator)
+	defer request_builder_destroy(&rb)
+	if !request_builder_failed(&rb) {
+		if !write_mock_response(request_builder_builder(&rb), t.entries[idx].response, req.id) {
+			return nil, Transport_Error.Mock_Response_Invalid
+		}
 	}
-	out, ok := clone_bytes_alloc(strings.to_string(b), allocator)
-	if !ok {
-		return nil, Decode_Error.Allocation_Failed
+	text, berr := request_builder_finish(&rb)
+	if berr != nil {
+		return nil, berr
 	}
-	return out, nil
+	return transmute([]u8)text, nil
 }
 
 @(require_results)
@@ -238,26 +241,31 @@ mock_transport_send :: proc(t: Mock_Transport, request_bytes: []u8, allocator: r
 		}
 		return nil, Decode_Error.Invalid_Json
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
-	strings.write_byte(&b, '[')
+	rb: Request_Builder
+	request_builder_init(&rb, allocator)
+	defer request_builder_destroy(&rb)
+	if request_builder_failed(&rb) {
+		return nil, Decode_Error.Allocation_Failed
+	}
+	b := request_builder_builder(&rb)
+	strings.write_byte(b, '[')
 	for out_idx in 0 ..< len(matches) {
 		mi := out_idx
 		if t.reverse_batch {
 			mi = len(matches) - 1 - out_idx
 		}
 		if out_idx > 0 {
-			strings.write_byte(&b, ',')
+			strings.write_byte(b, ',')
 		}
 		m := matches[mi]
-		if !write_mock_response(&b, t.entries[m.entry].response, m.id) {
+		if !write_mock_response(b, t.entries[m.entry].response, m.id) {
 			return nil, Transport_Error.Mock_Response_Invalid
 		}
 	}
-	strings.write_byte(&b, ']')
-	out, ok := clone_bytes_alloc(strings.to_string(b), allocator)
-	if !ok {
-		return nil, Decode_Error.Allocation_Failed
+	strings.write_byte(b, ']')
+	text, berr := request_builder_finish(&rb)
+	if berr != nil {
+		return nil, berr
 	}
-	return out, nil
+	return transmute([]u8)text, nil
 }

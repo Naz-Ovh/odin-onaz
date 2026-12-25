@@ -434,9 +434,12 @@ emit_walk :: proc(w: ^Buf_Writer, doc: ^Document, opts: Emit_Opts, frames: ^Fram
 	return .None
 }
 @(private, require_results)
-compact_grow :: proc(dst: ^[dynamic]u8, pos, cur_cap, need: int) -> ([^]u8, int, bool) {
-	new_cap := cur_cap * 2
-	if new_cap < pos + need { new_cap = pos + need }
+compact_grow :: #force_no_inline proc(dst: ^[dynamic]u8, pos, cur_cap, need: int) -> ([^]u8, int, bool) {
+	if pos < 0 || cur_cap < 0 || need < 0 || need > max(int) - pos { return nil, cur_cap, false }
+	target := pos + need
+	new_cap := max(int)
+	if cur_cap <= max(int) / 2 { new_cap = cur_cap * 2 }
+	if new_cap < target { new_cap = target }
 	if new_cap < 64 { new_cap = 64 }
 	if err := non_zero_reserve(dst, new_cap); err != .None { return nil, cur_cap, false }
 	return raw_data(dst^), cap(dst^), true
@@ -527,7 +530,7 @@ copy_raw_bytes :: #force_inline proc "contextless" ( dst: [^]u8, doff: int, src:
 	copy_exact_bytes(dst, doff, src, soff, n)
 }
 @(private, require_results)
-// Bounds: caller ensured length+4; off/length checked <=src_len; escaped checked against unesc and writer; Alignment: unaligned stores; Lifetime: doc/output live for call.
+// Bounds: caller ensured worst-case key bytes; escaped branch also ensures 65 bytes before colon so 64 scalar bytes remain; off/length checked <=src_len; Alignment: unaligned stores; Lifetime: doc/output live for call.
 compact_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, doc: ^Document, tag: u64, payload: u64) -> Marshal_Error #no_bounds_check {
 	length := int(tag >> 32)
 	off := payload
@@ -550,8 +553,8 @@ compact_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int,
 	if off > u64(unesc_len) || u64(length) > u64(unesc_len) - off { return .Unsupported_Type }
 	w := Buf_Writer{dst = dst, data = pdata^, pos = ppos^, cap = pcap^}
 	if !writer_append_json_string(&w, unesc[int(off):int(off) + length], false) { return .Out_Of_Memory }
-	if w.cap - w.pos < 1 {
-		nd, nc, ok := compact_grow(dst, w.pos, w.cap, 1)
+	if w.cap - w.pos < 65 {
+		nd, nc, ok := compact_grow(dst, w.pos, w.cap, 65)
 		if !ok { return .Out_Of_Memory }
 		w.data = nd
 		w.cap = nc
@@ -564,14 +567,15 @@ compact_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int,
 	return .None
 }
 @(private, require_results)
-// Bounds: caller ensured length+40; off/length checked against src or unesc; Alignment: unaligned stores; Lifetime: doc/output live for call.
+// Bounds: caller ensured length+18 (covers wide small-string stores); off/length checked against src or unesc; Alignment: unaligned stores; Lifetime: doc/output live for call.
 compact_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, doc: ^Document, tag: u64, payload: u64) -> Marshal_Error #no_bounds_check {
 	length := int(tag >> 32)
 	off := payload
 	if ((tag >> 8) & 0xff) == 0 {
 		src_len := len(doc.src)
 		if off > u64(src_len) || u64(length) > u64(src_len) - off { return .Unsupported_Type }
-		if pcap^ - ppos^ < length + 3 && !compact_ensure(dst, pdata, ppos, pcap, length + 40) { return .Out_Of_Memory }
+		need := length + 18
+		if pcap^ - ppos^ < need && !compact_ensure(dst, pdata, ppos, pcap, need) { return .Out_Of_Memory }
 		data := pdata^
 		pos := ppos^
 		data[pos] = '"'
@@ -671,9 +675,8 @@ emit_compact :: proc(doc: ^Document, dst: ^[dynamic]u8) -> (Marshal_Error, bool)
 		if depth > 0 && parent & CF_OBJ != 0 {
 			if kind != .String { return .Unsupported_Type, false }
 			klen := int(tag >> 32)
-			need := 64
-			if klen > 32 { need = klen + 41 }
-			if !compact_ensure(dst, &data, &pos, &cap_n, need) { return .Out_Of_Memory, false }
+			// comma + key + colon + 64 scalar bytes; escaped keys grow inside compact_key.
+			if !compact_ensure(dst, &data, &pos, &cap_n, klen + 68) { return .Out_Of_Memory, false }
 			if parent & CF_EMITTED != 0 {
 				data[pos] = ','
 				pos += 1
@@ -686,7 +689,8 @@ emit_compact :: proc(doc: ^Document, dst: ^[dynamic]u8) -> (Marshal_Error, bool)
 			tag = node.tag
 			kind = Kind(tag & 0xff)
 		} else {
-			if !compact_ensure(dst, &data, &pos, &cap_n, 64) { return .Out_Of_Memory, false }
+			// Keep 64 bytes free after an optional separating comma for compact_scalar.
+			if !compact_ensure(dst, &data, &pos, &cap_n, 65) { return .Out_Of_Memory, false }
 			if depth > 0 {
 				if parent & CF_EMITTED != 0 {
 					data[pos] = ','

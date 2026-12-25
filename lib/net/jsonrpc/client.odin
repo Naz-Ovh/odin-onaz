@@ -123,13 +123,20 @@ call :: proc(c: ^Client, method, params_json_raw: string, allocator := context.a
 	if start >= end || params_json_raw[start] != '[' {
 		return "", Decode_Error.Wrong_Type
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
+	rb: Request_Builder
+	request_builder_init(&rb, allocator)
+	defer request_builder_destroy(&rb)
 	id := client_next_id(c)
-	request_begin(&b, id, method)
-	strings.write_string(&b, params_json_raw[start + 1:end - 1])
-	request_end(&b)
-	return client_perform_single(c, id, strings.to_string(b), allocator)
+	b := request_builder_builder(&rb)
+	request_begin(b, id, method)
+	strings.write_string(b, params_json_raw[start + 1:end - 1])
+	request_end(b)
+	text, berr := request_builder_finish(&rb)
+	if berr != nil {
+		return "", berr
+	}
+	defer delete(text, allocator)
+	return client_perform_single(c, id, text, allocator)
 }
 
 // call_batch sends a batch built with the low-level writers. Find responses by id.

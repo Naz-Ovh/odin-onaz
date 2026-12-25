@@ -439,11 +439,14 @@ test_schema_malformed_and_rpc_errors :: proc(t: ^testing.T) {
 	)
 	sb, sb_err := rpc.async_session_init(2)
 	testing.expect(t, sb_err == nil)
+	// Request_Builder reports allocation failure, not malformed writer output:
+	// the request bytes pass through and occupy a pending id until cancelled.
 	bid, bbody, bw_err := schema_begin(&sb, bad_writer, &params)
-	testing.expect(t, bid == 0 && len(bbody) == 0)
-	testing.expect(t, is_decode_error(bw_err, .Invalid_Json))
-	error_destroy(&bw_err, context.allocator)
-	testing.expect_value(t, rpc.async_session_len(&sb), 0)
+	testing.expect(t, bid == 1 && len(bbody) > 0)
+	testing.expect(t, bw_err == nil)
+	if len(bbody) > 0 { delete(bbody, context.allocator) }
+	testing.expect_value(t, rpc.async_session_len(&sb), 1)
+	testing.expect(t, rpc.async_cancel(&sb, bid))
 	rpc.async_session_destroy(&sb)
 
 	_, me0 := schema_decode(spec, "", context.allocator)

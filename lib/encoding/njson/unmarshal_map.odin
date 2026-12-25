@@ -325,6 +325,8 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 	var_int: ^runtime.Type_Info_Integer,
 	ksize: int,
 	zero_ptr: rawptr,
+	map_was_empty: bool,
+	field_start: int,
 ) -> Unmarshal_Error {
 	key_storage: u128 = 0
 	key_clone: string
@@ -352,7 +354,13 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 		if cloned_key { free_cloned_key(&key_clone, &key_cstr, is_cstr, u.alloc) }
 		return fail(u, .Out_Of_Memory, "out of memory inserting map entry")
 	}
-	if !just_inserted && cloned_key { free_cloned_key(&key_clone, &key_cstr, is_cstr, u.alloc) }
+	if !just_inserted {
+		if cloned_key { free_cloned_key(&key_clone, &key_cstr, is_cstr, u.alloc) }
+		if map_was_empty {
+			key_pos := field_key_pos(u.c.src, field_start)
+			return fail_at(u, key_pos, .Duplicate_Key, "duplicate JSON map key", key_str)
+		}
+	}
 	path_buf: [128]u8
 	path_key := path_key_from(path_buf[:], key_str)
 	codec.path_push_key(&u.path, path_key)
@@ -360,6 +368,7 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 	codec.path_pop(&u.path)
 	return err
 }
+
 @(private, require_results) unmarshal_map :: proc(
 	u: ^Unmarshal_Ctx,
 	dst: any,
@@ -383,6 +392,7 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 	}
 	raw_map := (^mem.Raw_Map)(dst.data)
 	if raw_map.allocator.procedure == nil { raw_map.allocator = u.alloc }
+	map_was_empty := raw_map.len == 0
 	val_size := tmi.value.size
 	val_align := max(tmi.value.align, 1)
 	stack_zero: [64]u64 = {}
@@ -400,6 +410,7 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 	}
 	first := true
 	for {
+		field_start := u.c.pos
 		key, has_more, ferr := cursor_next_field(&u.c, &first, &u.key_scratch)
 		if ferr.code != .None { return cursor_fail(u, ferr) }
 		if !has_more {
@@ -415,6 +426,8 @@ Seq_Next :: enum u8 { Elem, End, Slow }
 			var_int,
 			kbase.size,
 			zero_ptr,
+			map_was_empty,
+			field_start,
 		)
 		if err.kind != .None { return err }
 	}

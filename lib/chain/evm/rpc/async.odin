@@ -32,32 +32,6 @@ Async_Session :: struct {
 // opaque pointer passed to async_begin_builder.
 Async_Params_Builder :: proc(user: rawptr, b: ^strings.Builder)
 
-// async_builder_alloc_state tracks whether the builder's backing allocator
-// failed. Param writers ignore write errors, so this flag is the only
-// reliable way to reject a silently truncated builder result.
-@(private)
-async_builder_alloc_state :: struct {
-	backing: runtime.Allocator,
-	failed:  bool,
-}
-
-@(private)
-async_builder_alloc_proc :: proc(
-	allocator_data: rawptr,
-	mode: runtime.Allocator_Mode,
-	size, alignment: int,
-	old_memory: rawptr,
-	old_size: int,
-	location := #caller_location,
-) -> ([]u8, runtime.Allocator_Error) {
-	state := (^async_builder_alloc_state)(allocator_data)
-	data, err := state.backing.procedure(state.backing.data, mode, size, alignment, old_memory, old_size, location)
-	if err != nil {
-		state.failed = true
-	}
-	return data, err
-}
-
 // async_session_allocator returns the allocator owning session storage, or
 // the context allocator when the session was never initialized.
 async_session_allocator :: proc(s: ^Async_Session) -> runtime.Allocator {
@@ -429,9 +403,8 @@ async_begin :: proc(
 // async_begin_builder is async_begin with typed params: build writes them
 // with the param_* writers inside the params array. user is borrowed for
 // the call only and passed through to build. A nil build means no params.
-// Builder allocation failure is never silent: the builder's allocator is
-// tracked, so any failed grow (even one that leaves valid-looking JSON)
-// rejects the request as Allocation_Failed before validation or cloning.
+// Request_Builder tracks allocation failures so a truncated request is never
+// returned; writers remain void and malformed builder output is not re-parsed.
 @(require_results)
 async_begin_builder :: proc(
 	s: ^Async_Session,
@@ -456,35 +429,29 @@ async_begin_builder :: proc(
 	if rerr != nil {
 		return 0, nil, rerr
 	}
-	alloc_state := async_builder_alloc_state{backing = allocator}
-	tracked := runtime.Allocator{procedure = async_builder_alloc_proc, data = &alloc_state}
-	b, berr := strings.builder_make_none(tracked)
-	if berr != nil {
+	rb: jsonrpc.Request_Builder
+	jsonrpc.request_builder_init(&rb, allocator)
+	defer jsonrpc.request_builder_destroy(&rb)
+	if jsonrpc.request_builder_failed(&rb) {
 		_ = async_session_unregister(s, id)
 		return 0, nil, Decode_Error.Allocation_Failed
 	}
-	defer strings.builder_destroy(&b)
-	request_begin(&b, id, method)
+	b := jsonrpc.request_builder_builder(&rb)
+	request_begin(b, id, method)
 	if build != nil {
-		build(user, &b)
+		build(user, b)
 	}
-	request_end(&b)
-	if alloc_state.failed {
+	request_end(b)
+	if jsonrpc.request_builder_failed(&rb) {
 		_ = async_session_unregister(s, id)
 		return 0, nil, Decode_Error.Allocation_Failed
 	}
-	built := strings.to_string(b)
-	if !validate_whole_json(built) {
+	text, ferr := jsonrpc.request_builder_finish(&rb)
+	if ferr != nil {
 		_ = async_session_unregister(s, id)
-		return 0, nil, Decode_Error.Invalid_Json
+		return 0, nil, generic_error(ferr)
 	}
-	out, aerr := make([]u8, len(built), allocator)
-	if aerr != nil {
-		_ = async_session_unregister(s, id)
-		return 0, nil, Decode_Error.Allocation_Failed
-	}
-	copy(out, built)
-	return id, out, nil
+	return id, transmute([]u8)text, nil
 }
 
 // async_complete consumes one pending id with a borrowed raw response. It

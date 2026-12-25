@@ -1,7 +1,6 @@
 package jsonrpc
 
 import "base:runtime"
-import "core:strings"
 
 // Subscription notifications and bounded queue.
 
@@ -322,10 +321,15 @@ normalize_subscription_id :: proc(raw: string, allocator: runtime.Allocator) -> 
 			return "", err
 		}
 		defer delete(value, allocator)
-		b := strings.builder_make(allocator)
-		defer strings.builder_destroy(&b)
-		write_json_string(&b, value)
-		return clone_string_alloc(strings.to_string(b), allocator)
+		rb: Request_Builder
+		request_builder_init(&rb, allocator)
+		defer request_builder_destroy(&rb)
+		write_json_string(request_builder_builder(&rb), value)
+		text, berr := request_builder_finish(&rb)
+		if berr != nil {
+			return "", .Allocation_Failed
+		}
+		return text, .None
 	}
 	if _, ok := parse_u64_raw(raw); !ok {
 		return "", .Invalid_Id
@@ -370,12 +374,17 @@ unsubscribe :: proc(c: ^Client, method, sub_id: string, allocator := context.all
 	if len(sub_id) == 0 {
 		return Transport_Error.Subscription_Not_Found
 	}
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
-	param_array_begin(&b)
-	param_raw(&b, sub_id)
-	param_array_end(&b)
-	raw, err := call(c, method, strings.to_string(b), allocator)
+	rb: Request_Builder
+	request_builder_init(&rb, allocator)
+	defer request_builder_destroy(&rb)
+	b := request_builder_builder(&rb)
+	param_array_begin(b)
+	param_raw(b, sub_id)
+	param_array_end(b)
+	text, berr := request_builder_finish(&rb)
+	if berr != nil { return berr }
+	defer delete(text, allocator)
+	raw, err := call(c, method, text, allocator)
 	if err != nil {
 		return err
 	}

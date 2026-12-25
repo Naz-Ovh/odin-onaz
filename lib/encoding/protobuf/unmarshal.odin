@@ -382,7 +382,7 @@ map_codec_err :: proc(k: codec.Unmarshal_Error_Kind) -> Error {
 		return .Int_Overflow
 	case .Out_Of_Memory:
 		return .Alloc_Failed
-	case .Unsupported_Type, .Invalid_Target, .Parse_Error, .Io_Error, .Type_Mismatch, .Unknown_Field:
+	case .Unsupported_Type, .Invalid_Target, .Parse_Error, .Io_Error, .Type_Mismatch, .Unknown_Field, .Duplicate_Key:
 		return .Unsupported_Type
 	}
 	return .Unsupported_Type

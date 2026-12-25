@@ -26,7 +26,13 @@ json_buf_ensure :: proc(w: ^Json_Buf, need: int) -> bool {
 	if need <= w.cap - w.pos {
 		return true
 	}
-	new_cap := w.cap * 2
+	if need < 0 || w.pos < 0 || w.cap < 0 || need > max(int) - w.pos {
+		return false
+	}
+	new_cap := max(int)
+	if w.cap <= max(int) / 2 {
+		new_cap = w.cap * 2
+	}
 	if new_cap < w.pos + need {
 		new_cap = w.pos + need
 	}

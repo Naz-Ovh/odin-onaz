@@ -17,6 +17,7 @@ Unmarshal_Error_Kind :: enum u8 {
 	Unknown_Field,
 	Unsupported_Type,
 	Out_Of_Memory,
+	Duplicate_Key,
 }
 
 // Unmarshal_Error describes a decoding failure with source position and field
