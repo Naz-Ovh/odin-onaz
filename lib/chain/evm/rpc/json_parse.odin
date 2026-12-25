@@ -18,9 +18,12 @@ parse_quantity_u256 :: proc(s: string) -> (types.U256, Error) {
 	if len(t) > 1 && t[0] == '0' {
 		return {}, Decode_Error.Invalid_Quantity
 	}
-	for i in 0 ..< len(t) {
-		if _, ok := types.hex_nibble(t[i]); !ok {
-			return {}, Decode_Error.Invalid_Quantity
+	// Only longer input can overflow: report a bad digit before the overflow.
+	if len(t) > 64 {
+		for i in 0 ..< len(t) {
+			if _, ok := types.hex_nibble(t[i]); !ok {
+				return {}, Decode_Error.Invalid_Quantity
+			}
 		}
 	}
 	v, err := types.u256_from_quantity_hex(s)

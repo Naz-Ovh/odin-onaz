@@ -40,7 +40,7 @@ decode_result_trailing :: proc(p: ^Decode_Parser) -> Error {
 	return nil
 }
 
-@(private, require_results)
+@(require_results)
 decode_result_u256 :: proc(raw: string, allocator: runtime.Allocator) -> (types.U256, Error) {
 	if len(raw) > RPC_MAX_JSON_BYTES {
 		return {}, Decode_Error.Overflow
@@ -58,7 +58,7 @@ decode_result_u256 :: proc(raw: string, allocator: runtime.Allocator) -> (types.
 	return v, nil
 }
 
-@(private, require_results)
+@(require_results)
 decode_result_hash :: proc(raw: string, allocator: runtime.Allocator) -> (types.Hash, Error) {
 	if len(raw) > RPC_MAX_JSON_BYTES {
 		return {}, Decode_Error.Overflow

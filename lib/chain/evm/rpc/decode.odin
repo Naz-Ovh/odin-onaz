@@ -152,6 +152,20 @@ decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) 
 		if serr != nil {
 			return 0, serr
 		}
+		if len(s) <= 18 {
+			v, herr := types.u256_from_quantity_hex(s)
+			if herr == .Overflow {
+				return 0, Decode_Error.Overflow
+			}
+			if herr != .None {
+				return 0, Decode_Error.Invalid_Quantity
+			}
+			out, terr := types.u256_to_u64(v)
+			if terr != .None {
+				return 0, Decode_Error.Overflow
+			}
+			return out, nil
+		}
 		return parse_quantity_u64(s)
 	case .Float:
 		pn, nerr := decode_read_number_raw(p)
@@ -194,6 +208,16 @@ decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind)
 		s, serr := decode_read_string_token(p)
 		if serr != nil {
 			return {}, serr
+		}
+		if len(s) <= 66 {
+			v, herr := types.u256_from_quantity_hex(s)
+			if herr == .Overflow {
+				return {}, Decode_Error.Overflow
+			}
+			if herr != .None {
+				return {}, Decode_Error.Invalid_Quantity
+			}
+			return v, nil
 		}
 		return parse_quantity_u256(s)
 	case .Float:
