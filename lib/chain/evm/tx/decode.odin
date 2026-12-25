@@ -1,25 +1,10 @@
 package tx
 
 import types "onaz:chain/evm/types"
-import rlp "onaz:encoding/rlp"
 
 // Strict EIP-2718 decoding. signed_tx_decode allocates and owns the
 // result (free with signed_tx_destroy); every partial allocation is
 // released on error paths.
-
-@(private, require_results)
-map_decode_err :: proc(err: rlp.Error) -> Error {
-	#partial switch err {
-	case .None:
-		return .None
-	case .Trailing_Bytes:
-		return .Trailing_Bytes
-	case .Alloc_Failed:
-		return .Alloc_Failed
-	case:
-		return .Invalid_Rlp
-	}
-}
 
 @(private, require_results)
 clone_bytes :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error) {
@@ -35,543 +20,307 @@ clone_bytes :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error)
 }
 
 @(private, require_results)
-decode_u256_field :: proc(d: ^rlp.Decoder) -> (types.U256, Error) {
-	limbs, err := rlp.decode_u256_limbs(d)
-	if err != .None {
-		return {}, map_decode_err(err)
-	}
-	return types.U256{limbs = limbs}, .None
-}
-
-@(private, require_results)
-decode_u64_field :: proc(d: ^rlp.Decoder) -> (u64, Error) {
-	v, err := rlp.decode_u64(d)
-	if err != .None {
-		return 0, map_decode_err(err)
-	}
-	return v, .None
-}
-
-@(private, require_results)
-decode_chain_id :: proc(d: ^rlp.Decoder) -> (u64, Error) {
-	v, err := decode_u256_field(d)
-	if err != .None {
-		return 0, err
-	}
-	out, cerr := types.u256_to_u64(v)
+decode_legacy_signed :: #force_no_inline proc(raw: []u8, out: ^Signed_Tx, allocator := context.allocator) -> Error {
+	root := Tx_Cursor{data = raw}
+	list_payload, cerr := dec_list(&root)
 	if cerr != .None {
-		return 0, .Invalid_Chain_Id
+		return cerr
 	}
-	return out, .None
-}
-
-@(private, require_results)
-decode_to_maybe :: proc(d: ^rlp.Decoder) -> (Maybe(types.Address), Error) {
-	payload, err := rlp.decode_bytes(d)
-	if err != .None {
-		return nil, map_decode_err(err)
+	if root.pos != len(root.data) {
+		return .Trailing_Bytes
 	}
-	if len(payload) == 0 {
-		return nil, .None
-	}
-	if len(payload) != 20 {
-		return nil, .Invalid_Address
-	}
-	addr: types.Address
-	copy(addr[:], payload)
-	return addr, .None
-}
-
-@(private, require_results)
-decode_signature_tail :: proc(d: ^rlp.Decoder) -> (types.Signature, Error) {
-	parity, perr := rlp.decode_u8(d)
-	if perr == .Non_Canonical_Int || perr == .Unexpected_List || perr == .Non_Canonical_Single_Byte {
-		return {}, .Invalid_Rlp
-	}
-	if perr != .None {
-		if perr == .Int_Overflow {
-			return {}, .Invalid_V
-		}
-		return {}, map_decode_err(perr)
-	}
-	if parity > 1 {
-		return {}, .Invalid_V
-	}
-	r, rerr := decode_u256_field(d)
-	if rerr != .None {
-		return {}, rerr
-	}
-	s, serr := decode_u256_field(d)
-	if serr != .None {
-		return {}, serr
-	}
-	sig := types.Signature{r = r, s = s, y_parity = parity}
-	if !types.signature_is_valid(sig) {
-		return {}, .Invalid_Signature
-	}
-	return sig, .None
-}
-
-@(private)
-destroy_access_items_dyn :: proc(items: [dynamic]Access_List_Item, allocator := context.allocator) {
-	for item in items {
-		delete(item.storage_keys, allocator)
-	}
-	delete(items)
-}
-
-@(private, require_results)
-decode_access_list :: proc(d: ^rlp.Decoder, allocator := context.allocator) -> ([]Access_List_Item, Error) {
-	list, lerr := rlp.decode_list(d)
-	if lerr != .None {
-		return nil, map_decode_err(lerr)
-	}
-	items: [dynamic]Access_List_Item
-	items.allocator = allocator
-	for !rlp.decoder_is_empty(&list) {
-		item_decoder, ierr := rlp.decode_list(&list)
-		if ierr != .None {
-			destroy_access_items_dyn(items, allocator)
-			return nil, map_decode_err(ierr)
-		}
-		addr_bytes, aerr := rlp.decode_bytes(&item_decoder)
-		if aerr != .None {
-			destroy_access_items_dyn(items, allocator)
-			return nil, map_decode_err(aerr)
-		}
-		if len(addr_bytes) != 20 {
-			destroy_access_items_dyn(items, allocator)
-			return nil, .Invalid_Address
-		}
-		addr: types.Address
-		copy(addr[:], addr_bytes)
-		keys_decoder, kerr := rlp.decode_list(&item_decoder)
-		if kerr != .None {
-			destroy_access_items_dyn(items, allocator)
-			return nil, map_decode_err(kerr)
-		}
-		keys: [dynamic]types.Hash
-		keys.allocator = allocator
-		key_failed := false
-		key_err: Error = .None
-		for !rlp.decoder_is_empty(&keys_decoder) {
-			kb, kberr := rlp.decode_bytes(&keys_decoder)
-			if kberr != .None {
-				key_failed = true
-				key_err = map_decode_err(kberr)
-				break
-			}
-			if len(kb) != 32 {
-				key_failed = true
-				key_err = .Invalid_Rlp
-				break
-			}
-			key: types.Hash
-			copy(key[:], kb)
-			if _, aerr2 := append(&keys, key); aerr2 != nil {
-				key_failed = true
-				key_err = .Alloc_Failed
-				break
-			}
-		}
-		if key_failed {
-			delete(keys)
-			destroy_access_items_dyn(items, allocator)
-			return nil, key_err
-		}
-		if !rlp.decoder_is_empty(&item_decoder) {
-			delete(keys)
-			destroy_access_items_dyn(items, allocator)
-			return nil, .Invalid_Rlp
-		}
-		owned_keys, kalloc := make_slice_keys(keys, allocator)
-		if kalloc != .None {
-			delete(keys)
-			destroy_access_items_dyn(items, allocator)
-			return nil, kalloc
-		}
-		delete(keys)
-		if _, aerr3 := append(&items, Access_List_Item{address = addr, storage_keys = owned_keys}); aerr3 != nil {
-			delete(owned_keys, allocator)
-			destroy_access_items_dyn(items, allocator)
-			return nil, .Alloc_Failed
-		}
-	}
-	if len(items) == 0 {
-		delete(items)
-		return nil, .None
-	}
-	out, oerr := make([]Access_List_Item, len(items), allocator)
-	if oerr != nil {
-		destroy_access_items_dyn(items, allocator)
-		return nil, .Alloc_Failed
-	}
-	copy(out, items[:])
-	delete(items)
-	return out, .None
-}
-
-@(private, require_results)
-make_slice_keys :: proc(keys: [dynamic]types.Hash, allocator := context.allocator) -> ([]types.Hash, Error) {
-	if len(keys) == 0 {
-		return nil, .None
-	}
-	out, oerr := make([]types.Hash, len(keys), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	copy(out, keys[:])
-	return out, .None
-}
-
-@(private, require_results)
-decode_authorization_list :: proc(d: ^rlp.Decoder, allocator := context.allocator) -> ([]Signed_Authorization, Error) {
-	list, lerr := rlp.decode_list(d)
-	if lerr != .None {
-		return nil, map_decode_err(lerr)
-	}
-	items: [dynamic]Signed_Authorization
-	items.allocator = allocator
-	for !rlp.decoder_is_empty(&list) {
-		item_decoder, ierr := rlp.decode_list(&list)
-		if ierr != .None {
-			delete(items)
-			return nil, map_decode_err(ierr)
-		}
-		chain_id, cerr := decode_u256_field(&item_decoder)
-		if cerr != .None {
-			delete(items)
-			return nil, cerr
-		}
-		addr_bytes, aerr := rlp.decode_bytes(&item_decoder)
-		if aerr != .None {
-			delete(items)
-			return nil, map_decode_err(aerr)
-		}
-		if len(addr_bytes) != 20 {
-			delete(items)
-			return nil, .Invalid_Address
-		}
-		addr: types.Address
-		copy(addr[:], addr_bytes)
-		nonce, nerr := decode_u64_field(&item_decoder)
-		if nerr != .None {
-			delete(items)
-			return nil, nerr
-		}
-		sig, serr := decode_signature_tail(&item_decoder)
-		if serr != .None {
-			delete(items)
-			return nil, serr
-		}
-		if !rlp.decoder_is_empty(&item_decoder) {
-			delete(items)
-			return nil, .Invalid_Rlp
-		}
-		auth := Authorization{chain_id = chain_id, address = addr, nonce = nonce}
-		if _, aerr2 := append(&items, Signed_Authorization{auth = auth, signature = sig}); aerr2 != nil {
-			delete(items)
-			return nil, .Alloc_Failed
-		}
-	}
-	if len(items) == 0 {
-		delete(items)
-		return nil, .Invalid_Auth_List
-	}
-	out, oerr := make([]Signed_Authorization, len(items), allocator)
-	if oerr != nil {
-		delete(items)
-		return nil, .Alloc_Failed
-	}
-	copy(out, items[:])
-	delete(items)
-	return out, .None
-}
-
-@(private, require_results)
-decode_legacy_signed :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error) {
-	d := rlp.decoder_init(raw)
-	child, cerr := rlp.decode_list(&d)
-	if cerr != .None {
-		return {}, map_decode_err(cerr)
-	}
-	if !rlp.decoder_is_empty(&d) {
-		return {}, .Trailing_Bytes
-	}
-	nonce, nerr := decode_u64_field(&child)
+	child := Tx_Cursor{data = list_payload}
+	nonce, nerr := dec_u64_field(&child)
 	if nerr != .None {
-		return {}, nerr
+		return nerr
 	}
-	gas_price, gerr := decode_u256_field(&child)
+	gas_price, gerr := dec_u256_field(&child)
 	if gerr != .None {
-		return {}, gerr
+		return gerr
 	}
-	gas_limit, lerr := decode_u64_field(&child)
+	gas_limit, lerr := dec_u64_field(&child)
 	if lerr != .None {
-		return {}, lerr
+		return lerr
 	}
-	to, terr := decode_to_maybe(&child)
+	to, terr := dec_to_maybe(&child)
 	if terr != .None {
-		return {}, terr
+		return terr
 	}
-	value, verr := decode_u256_field(&child)
+	value, verr := dec_u256_field(&child)
 	if verr != .None {
-		return {}, verr
+		return verr
 	}
-	input_view, ierr := rlp.decode_bytes(&child)
+	input_view, ierr := dec_string(&child)
 	if ierr != .None {
-		return {}, map_decode_err(ierr)
+		return ierr
 	}
-	v256, vferr := decode_u256_field(&child)
+	v256, vferr := dec_u256_field(&child)
 	if vferr != .None {
-		return {}, vferr
+		return vferr
 	}
-	v, verr2 := types.u256_to_u64(v256)
-	if verr2 != .None {
-		return {}, .Invalid_V
+	if (v256.limbs[1] | v256.limbs[2] | v256.limbs[3]) != 0 {
+		return .Invalid_V
 	}
+	v := v256.limbs[0]
 	if v == 0 || v == 1 {
-		return {}, .Invalid_V
+		return .Invalid_V
 	}
-	parity, chain_id, perr := types.signature_v_to_parity(v)
-	if perr != .None {
-		return {}, .Invalid_V
+	parity: u8
+	chain_id: Maybe(u64)
+	switch {
+	case v == 27:
+		parity = 0
+	case v == 28:
+		parity = 1
+	case v >= 35:
+		e := v - 35
+		parity = u8(e & 1)
+		chain_id = e / 2
+	case:
+		return .Invalid_V
 	}
-	r, rerr := decode_u256_field(&child)
+	r, rerr := dec_u256_field(&child)
 	if rerr != .None {
-		return {}, rerr
+		return rerr
 	}
-	s, serr := decode_u256_field(&child)
+	s, serr := dec_u256_field(&child)
 	if serr != .None {
-		return {}, serr
+		return serr
 	}
-	if !rlp.decoder_is_empty(&child) {
-		return {}, .Invalid_Rlp
+	if child.pos != len(child.data) {
+		return .Invalid_Rlp
 	}
 	sig := types.Signature{r = r, s = s, y_parity = parity}
-	if !types.signature_is_valid(sig) {
-		return {}, .Invalid_Signature
+	if !dec_signature_valid(sig) {
+		return .Invalid_Signature
 	}
 	input, ierr2 := clone_bytes(input_view, allocator)
 	if ierr2 != .None {
-		return {}, ierr2
+		return ierr2
 	}
-	t := Legacy_Tx{chain_id = chain_id, nonce = nonce, gas_price = gas_price, gas_limit = gas_limit, to = to, value = value, input = input}
-	return Signed_Tx{tx = t, signature = sig}, .None
+	out.tx = Legacy_Tx{chain_id = chain_id, nonce = nonce, gas_price = gas_price, gas_limit = gas_limit, to = to, value = value, input = input}
+	out.signature = sig
+	return .None
 }
 
 @(private, require_results)
-decode_2930_signed :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error) {
-	d := rlp.decoder_init(raw[1:])
-	child, cerr := rlp.decode_list(&d)
+decode_2930_signed :: #force_no_inline proc(raw: []u8, out: ^Signed_Tx, allocator := context.allocator) -> Error {
+	root := Tx_Cursor{data = raw[1:]}
+	list_payload, cerr := dec_list(&root)
 	if cerr != .None {
-		return {}, map_decode_err(cerr)
+		return cerr
 	}
-	if !rlp.decoder_is_empty(&d) {
-		return {}, .Trailing_Bytes
+	if root.pos != len(root.data) {
+		return .Trailing_Bytes
 	}
-	chain_id, cherr := decode_chain_id(&child)
+	child := Tx_Cursor{data = list_payload}
+	chain_id, cherr := dec_chain_id(&child)
 	if cherr != .None {
-		return {}, cherr
+		return cherr
 	}
-	nonce, nerr := decode_u64_field(&child)
+	nonce, nerr := dec_u64_field(&child)
 	if nerr != .None {
-		return {}, nerr
+		return nerr
 	}
-	gas_price, gerr := decode_u256_field(&child)
+	gas_price, gerr := dec_u256_field(&child)
 	if gerr != .None {
-		return {}, gerr
+		return gerr
 	}
-	gas_limit, lerr := decode_u64_field(&child)
+	gas_limit, lerr := dec_u64_field(&child)
 	if lerr != .None {
-		return {}, lerr
+		return lerr
 	}
-	to, terr := decode_to_maybe(&child)
+	to, terr := dec_to_maybe(&child)
 	if terr != .None {
-		return {}, terr
+		return terr
 	}
-	value, verr := decode_u256_field(&child)
+	value, verr := dec_u256_field(&child)
 	if verr != .None {
-		return {}, verr
+		return verr
 	}
-	input_view, ierr := rlp.decode_bytes(&child)
+	input_view, ierr := dec_string(&child)
 	if ierr != .None {
-		return {}, map_decode_err(ierr)
+		return ierr
 	}
-	access_list, aerr := decode_access_list(&child, allocator)
+	access_list, aerr := decode_access_list_fast(&child, allocator)
 	if aerr != .None {
-		return {}, aerr
+		return aerr
 	}
-	sig, serr := decode_signature_tail(&child)
+	sig, serr := dec_signature_tail(&child)
 	if serr != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, serr
+		return serr
 	}
-	if !rlp.decoder_is_empty(&child) {
+	if child.pos != len(child.data) {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, .Invalid_Rlp
+		return .Invalid_Rlp
 	}
 	input, ierr2 := clone_bytes(input_view, allocator)
 	if ierr2 != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, ierr2
+		return ierr2
 	}
-	t := Eip2930_Tx{chain_id = chain_id, nonce = nonce, gas_price = gas_price, gas_limit = gas_limit, to = to, value = value, input = input, access_list = access_list}
-	return Signed_Tx{tx = t, signature = sig}, .None
+	out.tx = Eip2930_Tx{chain_id = chain_id, nonce = nonce, gas_price = gas_price, gas_limit = gas_limit, to = to, value = value, input = input, access_list = access_list}
+	out.signature = sig
+	return .None
 }
 
 @(private, require_results)
-decode_1559_signed :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error) {
-	d := rlp.decoder_init(raw[1:])
-	child, cerr := rlp.decode_list(&d)
+decode_1559_signed :: #force_no_inline proc(raw: []u8, out: ^Signed_Tx, allocator := context.allocator) -> Error {
+	root := Tx_Cursor{data = raw[1:]}
+	list_payload, cerr := dec_list(&root)
 	if cerr != .None {
-		return {}, map_decode_err(cerr)
+		return cerr
 	}
-	if !rlp.decoder_is_empty(&d) {
-		return {}, .Trailing_Bytes
+	if root.pos != len(root.data) {
+		return .Trailing_Bytes
 	}
-	chain_id, cherr := decode_chain_id(&child)
+	child := Tx_Cursor{data = list_payload}
+	chain_id, cherr := dec_chain_id(&child)
 	if cherr != .None {
-		return {}, cherr
+		return cherr
 	}
-	nonce, nerr := decode_u64_field(&child)
+	nonce, nerr := dec_u64_field(&child)
 	if nerr != .None {
-		return {}, nerr
+		return nerr
 	}
-	max_priority, perr := decode_u256_field(&child)
+	max_priority, perr := dec_u256_field(&child)
 	if perr != .None {
-		return {}, perr
+		return perr
 	}
-	max_fee, ferr := decode_u256_field(&child)
+	max_fee, ferr := dec_u256_field(&child)
 	if ferr != .None {
-		return {}, ferr
+		return ferr
 	}
-	gas_limit, lerr := decode_u64_field(&child)
+	gas_limit, lerr := dec_u64_field(&child)
 	if lerr != .None {
-		return {}, lerr
+		return lerr
 	}
-	to, terr := decode_to_maybe(&child)
+	to, terr := dec_to_maybe(&child)
 	if terr != .None {
-		return {}, terr
+		return terr
 	}
-	value, verr := decode_u256_field(&child)
+	value, verr := dec_u256_field(&child)
 	if verr != .None {
-		return {}, verr
+		return verr
 	}
-	input_view, ierr := rlp.decode_bytes(&child)
+	input_view, ierr := dec_string(&child)
 	if ierr != .None {
-		return {}, map_decode_err(ierr)
+		return ierr
 	}
-	access_list, aerr := decode_access_list(&child, allocator)
+	access_list, aerr := decode_access_list_fast(&child, allocator)
 	if aerr != .None {
-		return {}, aerr
+		return aerr
 	}
-	sig, serr := decode_signature_tail(&child)
+	sig, serr := dec_signature_tail(&child)
 	if serr != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, serr
+		return serr
 	}
-	if !rlp.decoder_is_empty(&child) {
+	if child.pos != len(child.data) {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, .Invalid_Rlp
+		return .Invalid_Rlp
 	}
 	input, ierr2 := clone_bytes(input_view, allocator)
 	if ierr2 != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, ierr2
+		return ierr2
 	}
-	t := Eip1559_Tx{chain_id = chain_id, nonce = nonce, max_priority_fee_per_gas = max_priority, max_fee_per_gas = max_fee, gas_limit = gas_limit, to = to, value = value, input = input, access_list = access_list}
-	return Signed_Tx{tx = t, signature = sig}, .None
+	out.tx = Eip1559_Tx{chain_id = chain_id, nonce = nonce, max_priority_fee_per_gas = max_priority, max_fee_per_gas = max_fee, gas_limit = gas_limit, to = to, value = value, input = input, access_list = access_list}
+	out.signature = sig
+	return .None
 }
 
 @(private, require_results)
-decode_7702_signed :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error) {
-	d := rlp.decoder_init(raw[1:])
-	child, cerr := rlp.decode_list(&d)
+decode_7702_signed :: #force_no_inline proc(raw: []u8, out: ^Signed_Tx, allocator := context.allocator) -> Error {
+	root := Tx_Cursor{data = raw[1:]}
+	list_payload, cerr := dec_list(&root)
 	if cerr != .None {
-		return {}, map_decode_err(cerr)
+		return cerr
 	}
-	if !rlp.decoder_is_empty(&d) {
-		return {}, .Trailing_Bytes
+	if root.pos != len(root.data) {
+		return .Trailing_Bytes
 	}
-	chain_id, cherr := decode_chain_id(&child)
+	child := Tx_Cursor{data = list_payload}
+	chain_id, cherr := dec_chain_id(&child)
 	if cherr != .None {
-		return {}, cherr
+		return cherr
 	}
-	nonce, nerr := decode_u64_field(&child)
+	nonce, nerr := dec_u64_field(&child)
 	if nerr != .None {
-		return {}, nerr
+		return nerr
 	}
-	max_priority, perr := decode_u256_field(&child)
+	max_priority, perr := dec_u256_field(&child)
 	if perr != .None {
-		return {}, perr
+		return perr
 	}
-	max_fee, ferr := decode_u256_field(&child)
+	max_fee, ferr := dec_u256_field(&child)
 	if ferr != .None {
-		return {}, ferr
+		return ferr
 	}
-	gas_limit, lerr := decode_u64_field(&child)
+	gas_limit, lerr := dec_u64_field(&child)
 	if lerr != .None {
-		return {}, lerr
+		return lerr
 	}
-	to_bytes, terr := rlp.decode_bytes(&child)
+	to_bytes, terr := dec_string(&child)
 	if terr != .None {
-		return {}, map_decode_err(terr)
+		return terr
 	}
 	if len(to_bytes) == 0 {
-		return {}, .Empty_To_Disallowed
+		return .Empty_To_Disallowed
 	}
 	if len(to_bytes) != 20 {
-		return {}, .Invalid_Address
+		return .Invalid_Address
 	}
 	to_addr: types.Address
-	copy(to_addr[:], to_bytes)
-	value, verr := decode_u256_field(&child)
+	copy20_from_payload(&to_addr, to_bytes)
+	value, verr := dec_u256_field(&child)
 	if verr != .None {
-		return {}, verr
+		return verr
 	}
-	input_view, ierr := rlp.decode_bytes(&child)
+	input_view, ierr := dec_string(&child)
 	if ierr != .None {
-		return {}, map_decode_err(ierr)
+		return ierr
 	}
-	access_list, aerr := decode_access_list(&child, allocator)
+	access_list, aerr := decode_access_list_fast(&child, allocator)
 	if aerr != .None {
-		return {}, aerr
+		return aerr
 	}
 	auth_list, auerr := decode_authorization_list(&child, allocator)
 	if auerr != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
-		return {}, auerr
+		return auerr
 	}
-	sig, serr := decode_signature_tail(&child)
+	sig, serr := dec_signature_tail(&child)
 	if serr != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
 		delete(auth_list, allocator)
-		return {}, serr
+		return serr
 	}
-	if !rlp.decoder_is_empty(&child) {
+	if child.pos != len(child.data) {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
 		delete(auth_list, allocator)
-		return {}, .Invalid_Rlp
+		return .Invalid_Rlp
 	}
 	input, ierr2 := clone_bytes(input_view, allocator)
 	if ierr2 != .None {
 		destroy_access_list(access_list, allocator)
 		delete(access_list, allocator)
 		delete(auth_list, allocator)
-		return {}, ierr2
+		return ierr2
 	}
-	t := Eip7702_Tx{chain_id = chain_id, nonce = nonce, max_priority_fee_per_gas = max_priority, max_fee_per_gas = max_fee, gas_limit = gas_limit, to = to_addr, value = value, input = input, access_list = access_list, authorization_list = auth_list}
-	return Signed_Tx{tx = t, signature = sig}, .None
+	out.tx = Eip7702_Tx{chain_id = chain_id, nonce = nonce, max_priority_fee_per_gas = max_priority, max_fee_per_gas = max_fee, gas_limit = gas_limit, to = to_addr, value = value, input = input, access_list = access_list, authorization_list = auth_list}
+	out.signature = sig
+	return .None
 }
 
 // signed_tx_decode dispatches on the first byte: >= 0xc0 is a Legacy
@@ -586,17 +335,24 @@ signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_T
 	if len(raw) == 0 {
 		return {}, .Invalid_Rlp
 	}
+	res: Signed_Tx = ---
+	err: Error
 	switch raw[0] {
 	case 0x01:
-		return decode_2930_signed(raw, allocator)
+		err = decode_2930_signed(raw, &res, allocator)
 	case 0x02:
-		return decode_1559_signed(raw, allocator)
+		err = decode_1559_signed(raw, &res, allocator)
 	case 0x04:
-		return decode_7702_signed(raw, allocator)
+		err = decode_7702_signed(raw, &res, allocator)
 	case:
 		if raw[0] >= 0xc0 {
-			return decode_legacy_signed(raw, allocator)
+			err = decode_legacy_signed(raw, &res, allocator)
+		} else {
+			return {}, .Unsupported_Tx_Type
 		}
-		return {}, .Unsupported_Tx_Type
 	}
+	if err != .None {
+		return {}, err
+	}
+	return res, .None
 }

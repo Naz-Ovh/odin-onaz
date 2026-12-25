@@ -1,7 +1,6 @@
 package tx
 
 import types "onaz:chain/evm/types"
-import rlp "onaz:encoding/rlp"
 import secp256k1 "onaz:crypto/secp256k1"
 
 // Local secp256k1 signing, sender/authority recovery, and EIP-7702
@@ -89,38 +88,19 @@ signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, alloca
 // address, nonce])) per the EIP-7702 MAGIC byte 0x05.
 @(require_results)
 authorization_signing_hash :: proc(auth: Authorization, allocator := context.allocator) -> (types.Hash, Error) {
-	e: rlp.Encoder
-	if err := map_encode_err(rlp.encoder_init(&e, 0, allocator)); err != .None {
-		return {}, err
-	}
-	defer rlp.encoder_destroy(&e)
-	mark := rlp.list_begin(&e)
-	if mark < 0 {
-		return {}, .Alloc_Failed
-	}
-	if err := map_encode_err(rlp.encode_u256_limbs(&e, auth.chain_id.limbs)); err != .None {
-		return {}, err
-	}
+	_ = allocator
 	a := auth.address
-	if err := map_encode_err(rlp.encode_bytes(&e, a[:])); err != .None {
-		return {}, err
-	}
-	if err := map_encode_err(rlp.encode_u64(&e, auth.nonce)); err != .None {
-		return {}, err
-	}
-	if err := map_encode_err(rlp.list_end(&e, mark)); err != .None {
-		return {}, err
-	}
-	body, ferr := finish_encoder(&e, allocator)
-	if ferr != .None {
-		return {}, ferr
-	}
-	preimage, perr := prepend_type_byte(body, Tx_Type(0x05), allocator)
-	if perr != .None {
-		return {}, perr
-	}
-	defer delete(preimage, allocator)
-	return types.keccak256(preimage), .None
+	payload := u256_enc_len(auth.chain_id) + 21 + u64_enc_len(auth.nonce)
+	total := 1 + header_byte_len(payload) + payload
+	buf: [80]u8 = ---
+	out := buf[:total]
+	w := Tx_Writer{buf = out}
+	w_byte(&w, 0x05)
+	w_header(&w, true, payload)
+	w_u256(&w, auth.chain_id)
+	w_rlp_bytes(&w, a[:])
+	w_u64(&w, auth.nonce)
+	return types.keccak256(out), .None
 }
 
 // authorization_sign signs an EIP-7702 authorization with seckey
