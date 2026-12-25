@@ -276,7 +276,9 @@ one whole layout while we draw 200 separate lines.
 5. **Smoother motion.**
    - Animate to the time the frame is shown, in nanoseconds
      (`wp_presentation`; the compositor clock on Windows).
-   - Draw in the same loop turn as the input (checked: today it waits one).
+   - Drawing in the same loop turn as the input gains almost nothing: when no
+     frame is pending, `wait_events` returns the next one without waiting.
+     Dropped.
    - Scroll length and speed set the duration, not a fixed 200 ms.
    - Keep fractions from high-resolution wheels.
    - Scroll by moving pixels, as designed above.
@@ -340,14 +342,15 @@ We call it "best" only for the rows we win.
 1. `tools/bench_ui`: speed, RAM, missed frames and pixel checksums. This is the
    fixed reference for the No Slowdown rule.
 2. Fixes that need no redesign: instant sibling lookup, large fills, container
-   hover damage, visible-line text cache, drawing right after input, and a
-   failed frame no longer closes the app.
+   hover damage, visible-line text cache, and a failed frame no longer closes
+   the app.
 3. Draw commands, cell hashes and scrolling by moving pixels.
 4. Cached masks, SIMD fills and cached scaled images.
 5. Presentation clock, new scroll curve and Windows frame pacing.
 6. API refinement in one breaking round with automatic IDs, small nodes and
    private internals. The playground, `setup_ui` and docs change with it.
-7. Text quality, the text bridge package and the missing runner storage.
+7. Text quality. The text bridge package and the missing runner storage moved
+   to the first round.
 8. Freeze the `ui` API, then start the `gui` prototype from
    [gui-plan.md](gui-plan.md).
 9. GPU renderer behind the same draw commands.
