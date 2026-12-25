@@ -90,6 +90,12 @@ ut_emit_case_value :: proc(i: int) -> string {
 		`"a\"b\u0001"`,
 		`[1,"x"]`,
 		`{"a":1}`,
+		`""`,
+		`"ab"`,
+		`"0123456789012345678901234567890"`,
+		`"01234567890123456789012345678901"`,
+		`"012345678901234567890123456789012"`,
+		`"a\"b\\c\n\u0001plain_tail_longer_than_32_bytes_0123456789"`,
 	}
 	return values[i % len(values)]
 }
@@ -132,7 +138,7 @@ test_emit_guarded_sweep_compact_boundaries :: proc(t: ^testing.T) {
 	deltas := [?]int{0, 1, 2, 3, 8, 16, 24, 32, 40, 48, 56, 64, 72}
 	for klen in 0 ..= 80 {
 		for density in 0 ..< 3 {
-			for vi in 0 ..< 11 {
+			for vi in 0 ..< 17 {
 				b: strings.Builder
 				strings.builder_init(&b)
 				ut_emit_case_json(&b, klen, density, vi)
@@ -187,7 +193,7 @@ test_emit_guarded_emit_bytes_and_pretty :: proc(t: ^testing.T) {
 	}
 	for klen in 0 ..= 80 {
 		for density in 0 ..< 3 {
-			for vi in 0 ..< 11 {
+			for vi in 0 ..< 17 {
 				b: strings.Builder
 				strings.builder_init(&b)
 				ut_emit_case_json(&b, klen, density, vi)

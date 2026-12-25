@@ -5,7 +5,6 @@
 // rounded 128-bit normalized 5^e for q in [-342, 308], stored as {hi, lo}.
 package njson
 import "base:intrinsics"
-import "core:simd"
 
 @(private)
 POW10_SIG_MIN_EXP :: -343
@@ -402,101 +401,6 @@ F64_POW10_TABLE := [23]f64{
 	1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 }
 @(private, require_results)
-esc_ensure :: #force_inline proc(dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, data: ^[^]u8, pos: ^int, cap_n: ^int, need: int) -> bool {
-	pdata^ = data^
-	ppos^ = pos^
-	pcap^ = cap_n^
-	if !compact_ensure(dst, pdata, ppos, pcap, need) { return false }
-	data^ = pdata^
-	pos^ = ppos^
-	cap_n^ = pcap^
-	return true
-}
-@(private, require_results)
-esc_put :: #force_inline proc(data: [^]u8, pos: int, c: u8) -> int {
-	entry := escape_table[c]
-	intrinsics.unaligned_store((^u32le)(&data[pos]), intrinsics.unaligned_load((^u32le)(&entry.seq[0])))
-	intrinsics.unaligned_store((^u16le)(&data[pos + 4]), intrinsics.unaligned_load((^u16le)(&entry.seq[4])))
-	return pos + int(entry.len)
-}
-@(private, require_results)
-// Bounds: esc_ensure checks cap_n-pos>=need before each write and SIMD loads guard i+32/16<=n; Alignment: unaligned loads/stores; Lifetime: pdata/ppos/pcap synced with grow and sp valid for call.
-compact_escape_string :: proc(dst: ^[dynamic]u8, s: []u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int) -> Marshal_Error #no_bounds_check {
-	n := len(s)
-	data := pdata^
-	pos := ppos^
-	cap_n := pcap^
-	if cap_n - pos < 1 {
-		if !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-	}
-	data[pos] = '"'
-	pos += 1
-	sp := raw_data(s)
-	i := 0
-	when simd.HAS_HARDWARE_SIMD {
-		for i + 32 <= n {
-			v := intrinsics.unaligned_load((^simd.u8x32)(&sp[i]))
-			bits := transmute(u32)intrinsics.simd_extract_msbs(json_escape32_mask(v, false))
-			if bits == 0 {
-				if cap_n - pos < 32 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-				intrinsics.unaligned_store((^simd.u8x32)(&data[pos]), v)
-				pos += 32
-				i += 32
-				continue
-			}
-			idx := int(intrinsics.count_trailing_zeros(bits))
-			if idx > 0 {
-				if cap_n - pos < idx + 6 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, idx + 6) { return .Out_Of_Memory }
-				copy_exact_bytes(data, pos, sp, i, idx)
-				pos += idx
-			}
-			if cap_n - pos < 6 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-			pos = esc_put(data, pos, sp[i + idx])
-			i += idx + 1
-		}
-		for i + 16 <= n {
-			v := intrinsics.unaligned_load((^simd.u8x16)(&sp[i]))
-			bits := transmute(u16)intrinsics.simd_extract_msbs(json_escape16_mask(v, false))
-			if bits == 0 {
-				if cap_n - pos < 16 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-				intrinsics.unaligned_store((^simd.u8x16)(&data[pos]), v)
-				pos += 16
-				i += 16
-				continue
-			}
-			idx := int(intrinsics.count_trailing_zeros(bits))
-			if idx > 0 {
-				if cap_n - pos < idx + 6 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, idx + 6) { return .Out_Of_Memory }
-				copy_exact_bytes(data, pos, sp, i, idx)
-				pos += idx
-			}
-			if cap_n - pos < 6 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-			pos = esc_put(data, pos, sp[i + idx])
-			i += idx + 1
-		}
-	}
-	for i < n {
-		c := sp[i]
-		if c < 0x20 || c == '"' || c == '\\' {
-			if cap_n - pos < 6 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-			pos = esc_put(data, pos, c)
-		} else {
-			if cap_n - pos < 1 && !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-			data[pos] = c
-			pos += 1
-		}
-		i += 1
-	}
-	if cap_n - pos < 1 {
-		if !esc_ensure(dst, pdata, ppos, pcap, &data, &pos, &cap_n, 64) { return .Out_Of_Memory }
-	}
-	data[pos] = '"'
-	pdata^ = data
-	ppos^ = pos + 1
-	pcap^ = cap_n
-	return .None
-}
-@(private, require_results)
 // Bounds: dst has 17 writable bytes and write offsets stay <=17; Alignment: unaligned put_digit2; Lifetime: dst live, DEC_TRAILING_ZERO_TABLE rodata.
 write_u64_len_16_to_17_trim :: proc "contextless" (dst: [^]u8, val: u64) -> int #no_bounds_check {
 	abbccddee := u32(val / 100_000_000)
@@ -553,16 +457,4 @@ write_u64_len_16_to_17_trim :: proc "contextless" (dst: [^]u8, val: u64) -> int 
 	tz2 := u32(DEC_TRAILING_ZERO_TABLE[cc])
 	tz := tz2 if cc != 0 else tz1 + 2
 	return off - int(tz)
-}
-@(private, require_results)
-// Bounds: local holds depth<=16 and heap resized >=depth; Alignment: normal u64 copy; Lifetime: local/heap live through grow and pointers return to heap storage.
-compact_spill_frames :: proc(local: ^[16]u64, heap: ^[dynamic]u64, depth: int) -> ([^]u64, bool) {
-	was_empty := len(heap^) == 0
-	new_cap := len(heap^) * 2
-	if new_cap < depth * 2 { new_cap = depth * 2 }
-	if err := non_zero_resize(heap, new_cap); err != .None { return nil, false }
-	if was_empty {
-		for k in 0 ..< depth { heap[k] = local[k] }
-	}
-	return raw_data(heap^), true
 }
