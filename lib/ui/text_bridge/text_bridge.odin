@@ -1,20 +1,39 @@
-// Real-font bridge from onaz:ui.Text_Iface to onaz:gfx/text engines
-// for tools/setup_demo.
-package main
+// Real-font bridge from onaz:ui.Text_Iface to onaz:gfx/text engines.
+//
+// ui asks for device-pixel measure/draw/metrics at a Text_Style size;
+// this bridge keeps one regular and one bold text.Engine, resizes the
+// chosen engine when the requested pixel size changes, and forwards
+// to text.measure / text.draw / text.metrics. Glyph blending inside
+// text.draw goes through canvas.blend_mask/blend_bitmap, which honour
+// canvas.clip, so text is clipped exactly like every other widget
+// paint: this bridge never resets the canvas clip. Italic requests
+// fall back to the regular face (onaz:gfx/text has no italic engine).
+package text_bridge
 
 import "base:runtime"
-import "onaz:gfx/canvas"
 import text "onaz:gfx/text"
 import ui "onaz:ui"
+import "onaz:gfx/canvas"
 
+// FALLBACK_FONT_PX is used when ui passes a non-positive style size
+// (it normally passes the scaled theme font size, 13 at 1x).
+@(private)
 FALLBACK_FONT_PX :: 13
 
-Text_Bridge :: struct {
-	regular:       text.Engine,
-	bold_engine:   text.Engine,
-	regular_px:    i32,
-	bold_px:       i32,
-	loaded:        bool,
+// Bridge owns the two font engines. The zero value is valid and
+// unloaded; call load before handing out its Text_Iface.
+Bridge :: struct {
+	regular:     text.Engine,
+	bold_engine: text.Engine,
+	regular_px:  i32,
+	bold_px:     i32,
+	loaded:      bool,
+	// One-entry paragraph layout cache (PF2): layout, caret,
+	// offset and selection calls for the same paragraph share
+	// one shaped layout instead of re-shaping per call. The
+	// cached layout is allocated with alloc (set at load) and
+	// released on replace/unload; callers borrow it and must
+	// not delete it. Key: text hash + length + style + opts.
 	alloc:         runtime.Allocator,
 	lay:           text.Paragraph_Layout,
 	lay_owned:     bool,
@@ -29,18 +48,21 @@ Text_Bridge :: struct {
 	lay_ellipsis:  bool,
 }
 
+// load opens the regular and bold-preferring engines.
+// On failure both engines are unloaded again and the Text_Error that
+// stopped loading (for example Unsupported off Linux) is returned.
 @(require_results)
-load_text_bridge :: proc(b: ^Text_Bridge) -> text.Error {
+load :: proc(b: ^Bridge, allocator := context.allocator) -> text.Error {
 	if b.loaded {
 		return nil
 	}
 	b^ = {}
-	b.alloc = context.allocator
-	if err := text.load(&b.regular); err != nil {
+	b.alloc = allocator
+	if err := text.load(&b.regular, allocator); err != nil {
 		text.unload(&b.regular)
 		return err
 	}
-	if err := text.load_bold(&b.bold_engine); err != nil {
+	if err := text.load_bold(&b.bold_engine, allocator); err != nil {
 		text.unload(&b.regular)
 		text.unload(&b.bold_engine)
 		return err
@@ -49,7 +71,8 @@ load_text_bridge :: proc(b: ^Text_Bridge) -> text.Error {
 	return nil
 }
 
-unload_text_bridge :: proc(b: ^Text_Bridge) {
+// unload releases both engines and resets the bridge.
+unload :: proc(b: ^Bridge) {
 	if b.lay_owned {
 		lay := b.lay
 		bridge_delete_layout(&lay, b.alloc)
@@ -59,7 +82,14 @@ unload_text_bridge :: proc(b: ^Text_Bridge) {
 	b^ = {}
 }
 
-text_iface :: proc(b: ^Text_Bridge) -> ui.Text_Iface {
+// iface builds the ui.Text_Iface backed by this bridge.
+// The paragraph procs (U5) forward to onaz:gfx/text paragraph
+// layout with bidi and hit testing; layouts are built on the
+// temp allocator and released before returning, so hosts must
+// free the temp allocator per frame as with the shaping
+// scratch. step_cluster stays nil: ui falls back to UTF-8 rune
+// stepping.
+iface :: proc(b: ^Bridge) -> ui.Text_Iface {
 	return ui.Text_Iface{
 		ctx = rawptr(b),
 		measure = bridge_measure,
@@ -72,6 +102,8 @@ text_iface :: proc(b: ^Text_Bridge) -> ui.Text_Iface {
 	}
 }
 
+// bridge_align converts ui alignment to text alignment.
+@(private)
 bridge_align :: proc(a: ui.Align) -> text.Align {
 	switch a {
 	case .Center:
@@ -84,6 +116,8 @@ bridge_align :: proc(a: ui.Align) -> text.Align {
 	return .Start
 }
 
+// bridge_para_opts converts ui paragraph options.
+@(private)
 bridge_para_opts :: proc(opts: ui.Para_Opts) -> text.Paragraph_Opts {
 	return text.Paragraph_Opts{
 		max_width = opts.max_w,
@@ -93,9 +127,10 @@ bridge_para_opts :: proc(opts: ui.Para_Opts) -> text.Paragraph_Opts {
 	}
 }
 
+@(private)
 bridge_hash64 :: proc(str: string) -> u64 {
 	h: u64 = 0xcbf29ce484222325
-	for i in 0 ..< len(str) {
+	for i in 0..<len(str) {
 		h ~= u64(str[i])
 		h *= 0x100000001b3
 	}
@@ -106,7 +141,12 @@ bridge_hash64 :: proc(str: string) -> u64 {
 	return h
 }
 
-bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
+// bridge_make_layout returns the shaped layout for (str, style,
+// opts), borrowed from the one-entry cache: callers must not
+// delete it. A miss shapes fresh with the bridge allocator and
+// replaces the cached entry.
+@(private)
+bridge_make_layout :: proc(b: ^Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
 	hash := bridge_hash64(str)
 	if b.lay_owned && b.lay_hash == hash && b.lay_len == len(str) &&
 	   b.lay_size == style.size_px && b.lay_bold == bridge_bold(style) &&
@@ -141,6 +181,10 @@ bridge_make_layout :: proc(b: ^Text_Bridge, str: string, style: ui.Text_Style, o
 	return lay, true
 }
 
+// bridge_delete_layout releases a layout allocated with alloc:
+// delete_paragraph_layout releases with the ambient allocator,
+// so swap in alloc for the delete (restored immediately).
+@(private)
 bridge_delete_layout :: proc(lay: ^text.Paragraph_Layout, alloc: runtime.Allocator) {
 	saved := context.allocator
 	context.allocator = alloc
@@ -148,8 +192,12 @@ bridge_delete_layout :: proc(lay: ^text.Paragraph_Layout, alloc: runtime.Allocat
 	context.allocator = saved
 }
 
+// bridge_layout fills ui lines from a gfx paragraph layout.
+// Line widths exclude the ellipsis glyph (the ui draws it);
+// empty text still reports one empty line like the fallback.
+@(private)
 bridge_layout :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, out: []ui.Para_Line) -> (count: int, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded {
 		return 0, ui.Ui_Error.Text_Failed
 	}
@@ -171,7 +219,7 @@ bridge_layout :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.P
 		}
 		return count, nil
 	}
-	for i in 0 ..< min(count, len(out)) {
+	for i in 0..<min(count, len(out)) {
 		l := lay.lines[i]
 		width := l.width
 		if l.ellipsized {
@@ -182,8 +230,10 @@ bridge_layout :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.P
 	return count, nil
 }
 
+// bridge_caret maps an offset through caret_position_in_layout.
+@(private)
 bridge_caret :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, off: i32, downstream: bool) -> (x, y, h, line: i32, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded {
 		return 0, 0, 0, 0, ui.Ui_Error.Text_Failed
 	}
@@ -199,8 +249,10 @@ bridge_caret :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Pa
 	return pos.x, pos.y, pos.height, i32(pos.line), nil
 }
 
+// bridge_offset maps a point through offset_for_point_in_layout.
+@(private)
 bridge_offset :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, x, y: i32) -> (off: i32, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded {
 		return 0, ui.Ui_Error.Text_Failed
 	}
@@ -215,8 +267,11 @@ bridge_offset :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.P
 	return i32(v), nil
 }
 
+// bridge_selection converts selection rects, counting past the
+// output buffer like the core fallback.
+@(private)
 bridge_selection :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: ui.Para_Opts, lo, hi: i32, out: []canvas.Rect) -> (count: int, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded {
 		return 0, ui.Ui_Error.Text_Failed
 	}
@@ -231,13 +286,18 @@ bridge_selection :: proc(ctx: rawptr, str: string, style: ui.Text_Style, opts: u
 		return 0, ui.Ui_Error.Text_Failed
 	}
 	count = n
-	for i in 0 ..< min(count, len(out), len(sel)) {
+	for i in 0..<min(count, len(out), len(sel)) {
 		r := sel[i]
 		out[i] = canvas.Rect{r.x, r.y, r.width, r.height}
 	}
 	return count, nil
 }
 
+// bridge_bold resolves a text request to an engine face: an
+// explicit weight wins (>= 600 takes the bold face, the
+// 550-class requests stay on the regular face), otherwise the
+// bold flag decides, exactly as before weights existed.
+@(private)
 bridge_bold :: proc(style: ui.Text_Style) -> bool {
 	if style.weight != 0 {
 		return style.weight >= 600
@@ -245,8 +305,11 @@ bridge_bold :: proc(style: ui.Text_Style) -> bool {
 	return style.bold
 }
 
+// bridge_engine picks the regular or bold engine for a style and
+// grows/shrinks it to style.size_px when that size changed.
 @(require_results)
-bridge_engine :: proc(b: ^Text_Bridge, style: ui.Text_Style) -> (^text.Engine, text.Error) {
+@(private)
+bridge_engine :: proc(b: ^Bridge, style: ui.Text_Style) -> (^text.Engine, text.Error) {
 	size := style.size_px
 	if size <= 0 {
 		size = FALLBACK_FONT_PX
@@ -269,8 +332,10 @@ bridge_engine :: proc(b: ^Text_Bridge, style: ui.Text_Style) -> (^text.Engine, t
 	return &b.regular, nil
 }
 
+// bridge_measure returns the shaped width and the line height.
+@(private)
 bridge_measure :: proc(ctx: rawptr, str: string, style: ui.Text_Style) -> (w, h: i32, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded {
 		return 0, 0, ui.Ui_Error.Text_Failed
 	}
@@ -289,8 +354,11 @@ bridge_measure :: proc(ctx: rawptr, str: string, style: ui.Text_Style) -> (w, h:
 	return width, line_h, nil
 }
 
+// bridge_draw paints str at (x, baseline), clipped by the canvas
+// clip rect (honoured inside text.draw) and truncated at max_w.
+@(private)
 bridge_draw :: proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, str: string, style: ui.Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: ui.Error) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	if b == nil || !b.loaded || c == nil {
 		return 0, ui.Ui_Error.Text_Failed
 	}
@@ -305,8 +373,12 @@ bridge_draw :: proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, str: strin
 	return width, nil
 }
 
+// bridge_metrics returns ascent, positive descent and line height.
+// A resize failure falls back to proportions of the requested size;
+// the following measure/draw call still reports the real error.
+@(private)
 bridge_metrics :: proc(ctx: rawptr, style: ui.Text_Style) -> (ascent, descent, line_h: i32) {
-	b := cast(^Text_Bridge)ctx
+	b := cast(^Bridge)ctx
 	size := style.size_px
 	if size <= 0 {
 		size = FALLBACK_FONT_PX

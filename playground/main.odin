@@ -20,6 +20,7 @@ import "core:os"
 import host "host"
 import inspector "inspector"
 import ui "onaz:ui"
+import text_bridge "onaz:ui/text_bridge"
 
 // Window title and size for the interactive playground.
 WINDOW_TITLE :: "Onaz Playground"
@@ -99,8 +100,8 @@ print_parse_error :: proc(err: Parse_Error, bad: string) {
 
 // load_bridge_or_report loads the text engines, reporting failures
 // (including the unsupported-platform stub) as one clear line.
-load_bridge_or_report :: proc(bridge: ^Text_Bridge) -> bool {
-	err := load_text_bridge(bridge)
+load_bridge_or_report :: proc(bridge: ^text_bridge.Bridge) -> bool {
+	err := text_bridge.load(bridge)
 	if err != nil {
 		fmt.eprintfln("onaz-playground: text engine unavailable (%v); supported on Linux (Wayland/fontconfig) and Windows (DirectWrite)", err)
 		return false
@@ -112,11 +113,11 @@ load_bridge_or_report :: proc(bridge: ^Text_Bridge) -> bool {
 // until quit. Errors abort immediately; the window is closed by
 // defer on every path out.
 run_window :: proc(opts: Options) -> int {
-	bridge: Text_Bridge
+	bridge: text_bridge.Bridge
 	if !load_bridge_or_report(&bridge) {
 		return 1
 	}
-	defer unload_text_bridge(&bridge)
+	defer text_bridge.unload(&bridge)
 
 	h: host.Host
 	if !host.open(&h, WINDOW_TITLE, WINDOW_WIDTH, WINDOW_HEIGHT, opts.window) {
@@ -147,7 +148,7 @@ run_window :: proc(opts: Options) -> int {
 	a11y := a11y_pools_make(true)
 	defer a11y_pools_destroy(&a11y)
 	state: inspector.State
-	if !inspector.init_with_a11y(&state, text_iface(&bridge), opts.component, measure_cache, para_cache, anims, a11y.nodes, a11y.prev, a11y.changes, a11y.overrides) {
+	if !inspector.init_with_a11y(&state, text_bridge.iface(&bridge), opts.component, measure_cache, para_cache, anims, a11y.nodes, a11y.prev, a11y.changes, a11y.overrides) {
 		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
 		return 1
 	}
@@ -273,13 +274,13 @@ apply_window_action :: proc(h: ^host.Host, action: inspector.Window_Action) -> b
 // as long as its inspector State, and without --a11y the plain init
 // path renders byte-identically (a11y never paints).
 run_snapshot :: proc(opts: Options) -> int {
-	bridge: Text_Bridge
+	bridge: text_bridge.Bridge
 	if !load_bridge_or_report(&bridge) {
 		return 1
 	}
-	defer unload_text_bridge(&bridge)
+	defer text_bridge.unload(&bridge)
 
-	pixels, dump, snap_w, snap_h, ok := snapshot_render(opts, text_iface(&bridge))
+	pixels, dump, snap_w, snap_h, ok := snapshot_render(opts, text_bridge.iface(&bridge))
 	if !ok {
 		fmt.eprintfln("onaz-playground: snapshot frame failed for %q", opts.component)
 		return 1

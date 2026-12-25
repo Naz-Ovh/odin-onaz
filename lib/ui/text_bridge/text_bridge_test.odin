@@ -1,4 +1,5 @@
-package main
+#+build !js
+package text_bridge
 
 import "core:testing"
 import "onaz:gfx/canvas"
@@ -7,8 +8,8 @@ import ui "onaz:ui"
 
 @(test)
 test_bridge_measure_draw_and_clip :: proc(t: ^testing.T) {
-	bridge: Text_Bridge
-	err := load_text_bridge(&bridge)
+	bridge: Bridge
+	err := load(&bridge)
 	if err != nil {
 		// Fontless or unsupported hosts: loading must fail cleanly
 		// (never partially loaded) instead of breaking the test.
@@ -20,7 +21,7 @@ test_bridge_measure_draw_and_clip :: proc(t: ^testing.T) {
 			err == text.Text_Error.No_Fonts)
 		return
 	}
-	defer unload_text_bridge(&bridge)
+	defer unload(&bridge)
 
 	th := ui.Text_Style{size_px = 16}
 	w, h, merr := bridge_measure(rawptr(&bridge), "Hello", th)
@@ -61,13 +62,13 @@ test_bridge_measure_draw_and_clip :: proc(t: ^testing.T) {
 
 @(test)
 test_bridge_paragraph_wrap_and_hit :: proc(t: ^testing.T) {
-	bridge: Text_Bridge
-	err := load_text_bridge(&bridge)
+	bridge: Bridge
+	err := load(&bridge)
 	if err != nil {
 		testing.expect(t, !bridge.loaded)
 		return
 	}
-	defer unload_text_bridge(&bridge)
+	defer unload(&bridge)
 	style := ui.Text_Style{size_px = 16}
 	text := "one two three four five six seven"
 	out: [16]ui.Para_Line

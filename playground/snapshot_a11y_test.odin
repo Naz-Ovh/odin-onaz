@@ -19,6 +19,7 @@ import "core:testing"
 import "onaz:gfx/canvas"
 import inspector "inspector"
 import ui "onaz:ui"
+import text_bridge "onaz:ui/text_bridge"
 
 // SNAP_TEST_CHAR_W is the fake glyph advance (same scheme as the ui
 // and inspector tests): width = bytes * advance.
@@ -148,11 +149,11 @@ test_a11y_pools_lifetime :: proc(t: ^testing.T) {
 // for three pages. Fontless hosts skip: the engine cannot render.
 @(test)
 test_run_snapshot_a11y_end_to_end :: proc(t: ^testing.T) {
-	bridge: Text_Bridge
-	if err := load_text_bridge(&bridge); err != nil {
+	bridge: text_bridge.Bridge
+	if err := text_bridge.load(&bridge); err != nil {
 		return
 	}
-	defer unload_text_bridge(&bridge)
+	defer text_bridge.unload(&bridge)
 	for name in ([?]string{"button", "dialog", "table"}) {
 		opts := snap_test_opts(name, true)
 		// A stack buffer, not a temp-allocated string: the snapshot

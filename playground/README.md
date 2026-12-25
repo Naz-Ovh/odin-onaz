@@ -190,7 +190,6 @@ host, but their own test suites are not part of `just test` here.
 | `main.odin` | CLI dispatch, host run loop, snapshot driver |
 | `snapshot_frame.odin` (+test) | a11y pool owner and the one-frame headless render |
 | `cli.odin` (+test) | literal argument parser, help/list text |
-| `text_bridge.odin` (+test) | onaz:gfx/text -> ui.Text_Iface bridge |
 | `snapshot.odin` (+test) | PPM/BMP encoding of canvas pixels |
 | `host/`, `inspector/` | [Wayland window and input](host/README.md) and [component view](inspector/README.md) |
 
