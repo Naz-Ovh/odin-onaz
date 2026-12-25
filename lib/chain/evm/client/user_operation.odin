@@ -41,6 +41,15 @@ User_Operation_Error :: enum {
 	Unverified_7702_Delegate,
 	Invalid_7702_Delegate,
 	Invalid_7702_Options,
+	Invalid_7702_Chain_Id,
+	Invalid_7702_Nonce,
+	Invalid_7702_Authority,
+	Invalid_7702_Signature,
+	High_7702_S,
+	Mismatched_7702_Delegate,
+	Unverified_7702_Authorization,
+	Invalid_7702_Context,
+	Allocation_Failed,
 }
 
 User_Operation_Packed :: struct {
@@ -66,6 +75,11 @@ User_Operation :: struct {
 	paymaster_post_op_gas_limit:         types.U256,
 	paymaster_data:                      []u8,
 	eip7702:                             Maybe(User_Operation_7702),
+	// eip7702_auth borrows a Bundler_7702_Authorization produced by
+	// bundler_7702_verify_authorization for the ERC-7769 eip7702Auth field;
+	// nil omits it. Validation compares stored values only; trust in the
+	// recovered authority comes from that constructor. Caller keeps it alive.
+	eip7702_auth:                        ^Bundler_7702_Authorization,
 }
 
 @(private)
@@ -238,6 +252,38 @@ user_operation_validate_wire :: proc(op: ^User_Operation) -> User_Operation_Erro
 		}
 	} else if _, ok := op.eip7702.?; ok {
 		return .Invalid_7702_Options
+	}
+	if auth := op.eip7702_auth; auth != nil {
+		if op.version == .V07 {
+			return .Unsupported_7702
+		}
+		if auth^ == (Bundler_7702_Authorization{}) {
+			return .Unverified_7702_Authorization
+		}
+		if types.address_is_zero(auth.authority) || auth.authority != op.sender {
+			return .Invalid_7702_Authority
+		}
+		// EIP-7702 behavior: nonce must be less than 2**64 - 1.
+		if auth.authorization.auth.nonce == max(u64) {
+			return .Invalid_7702_Nonce
+		}
+		// EIP-7702 behavior step 1: chain id is 0 (universal) or op chain.
+		if !types.u256_is_zero(auth.authorization.auth.chain_id) &&
+			!types.u256_eq(auth.authorization.auth.chain_id, op.chain_id) {
+			return .Invalid_7702_Chain_Id
+		}
+		if !types.signature_is_valid(auth.authorization.signature) {
+			return .Invalid_7702_Signature
+		}
+		if !types.signature_is_low_s(auth.authorization.signature) {
+			return .High_7702_S
+		}
+		if marker {
+			option, _ := op.eip7702.?
+			if auth.authorization.auth.address != option.delegate {
+				return .Mismatched_7702_Delegate
+			}
+		}
 	}
 	return .None
 }

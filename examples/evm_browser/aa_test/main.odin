@@ -297,6 +297,7 @@ test_bundler_request :: proc(track: ^mem.Tracking_Allocator) {
 	check(sz_err2 == nil && out_err2 == nil, 2107)
 	check(string(out2) == BUNDLER_WIRE, 2108)
 }
+
 test_bundler_gas :: proc() {
 	raw := `{"preVerificationGas":"0x6000","verificationGasLimit":"0x20000","callGasLimit":"0x40000","paymasterVerificationGasLimit":"0x8000","paymasterPostOpGasLimit":"0x777","unknown":true}`
 	est, err := client.bundler_estimate_user_operation_gas_result(raw, true, context.allocator)
@@ -454,6 +455,7 @@ test_by_hash_decode :: proc() {
 run_bundler_tests :: proc(track: ^mem.Tracking_Allocator) {
 	test_4337_hash()
 	test_bundler_request(track)
+	test_bundler_request_7702(track)
 	test_bundler_gas()
 	test_bundler_discovery()
 	test_bundler_send()

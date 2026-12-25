@@ -225,6 +225,70 @@ Missing or inconsistent evidence gives `Insufficient`. Recheck after a reorg,
 and verify finality separately before retiring a nonce. A timeout or a missing
 receipt alone cannot establish that the transaction was dropped.
 
+### ERC-4337 bundler requests
+
+`bundler_request_*` encodes and validates the ERC-7769 params array for
+`eth_estimateUserOperationGas` and `eth_sendUserOperation`; the typed
+`Bundler_Estimate_Query` / `Bundler_Send_Query` paths in `bundler_client.odin`
+use these same encoders for sync, async and browser adapter requests. The
+encoder only hashes, validates and serializes caller input; it never signs,
+retries or resubmits. `Bundler_Entry_Point` and `User_Operation` remain
+caller-verified trust inputs.
+
+Field order and lowercase hex bytes match the existing wire shape, with
+quantities in canonical `0x` form. An EntryPoint v0.8 `0x7702` padded
+`initCode` marker encodes `factory` as `0x7702` and `factoryData` as
+`initCode[20:]` (ERC-7769 "Support for EIP-7702 authorizations"; ERC-4337
+"Support for EIP-7702 authorizations"). The userOpHash uses the v0.8
+`Eip7702Support` delegate override: `keccak256(delegate || initCode[20:])`,
+or `keccak256(delegate)` when the marker is at most 20 bytes, never the
+marker bytes themselves (account-abstraction tag `v0.8.0`,
+`Eip7702Support.sol` `_getEip7702InitCodeHashOverride`; `UserOperationLib.sol`
+`PACKED_USEROP_TYPEHASH`). EntryPoint v0.7 has no EIP-7702 support; marker,
+`eip7702` option and `eip7702_auth` are rejected with
+`Bundler_Codec_Error.Unsupported_7702_Authorization` before encoding.
+
+Set `op.eip7702.delegate` (with `verified = true`) for the hash delegate.
+An optional signed EIP-7702 authorization is carried by
+`op.eip7702_auth: ^Bundler_7702_Authorization`, a borrowed value built once per
+authorization with `bundler_7702_verify_authorization(ctx, signed_auth,
+allocator)`. The verifier checks canonical signature ranges (valid r/s/y
+parity and low-S), hashes the EIP-7702 `0x05` RLP preimage through
+`tx.authorization_recover_authority`, and returns the signed
+`tx.Signed_Authorization` by value together with its recovered authority; it
+never signs or submits. Only when supplied is the authorization encoded as
+`"eip7702Auth":{"chainId":"0x...","address":"0x...","nonce":"0x...","yParity":"0x0|0x1","r":"0x...","s":"0x..."}`,
+as canonical quantities in the ERC-7769 object field (ERC-7769
+`eth_sendUserOperation` / "Support for EIP-7702 authorizations"; EIP-7702
+tuple fields).
+
+The encoder, `user_operation_validate_wire`, `user_operation_hash` and the
+bundler client never perform key recovery and do not reference the verifier;
+they only compare the stored verified value, so applications that never
+verify an authorization do not link secp256k1 through the bundler. A zero-value
+`Bundler_7702_Authorization` is rejected as `.Unverified_7702_Authorization`.
+Validation requires stored authority nonzero and equal to `op.sender`,
+authorization chain id 0 (universal) or equal to `op.chain_id`, nonce less than
+`2^64 - 1`, valid low-S canonical signature, and (for the `0x7702` marker)
+authorization delegate equal to the delegate used in the hash (EIP-7702
+"Behavior" steps 1-3 and EIP-2; ERC-4337 EIP-7702 section). Errors are
+`.Invalid_7702_Context`, `.Invalid_7702_Signature`, `.High_7702_S`,
+`.Allocation_Failed` from the verifier, and `.Invalid_7702_Authority`,
+`.Invalid_7702_Chain_Id`, `.Invalid_7702_Nonce`, `.Mismatched_7702_Delegate`
+from stored-value validation. v0.7 rejects marker, `eip7702` and `eip7702_auth`
+with `Bundler_Codec_Error.Unsupported_7702_Authorization` before encoding.
+Errors leave the destination untouched.
+
+The recovered authority is only as trustworthy as the constructor call:
+callers must derive `Bundler_7702_Authorization` with
+`bundler_7702_verify_authorization` from a trusted secp256k1 context and
+signed authorization, never from untrusted field values. Encoding never
+allocates in the encoder for any operation, with or without `eip7702_auth`;
+the verifier owns the temporary signing-preimage allocation. `User_Operation.eip7702_auth`,
+`signature`, `init_code`, `call_data` and `paymaster_data` are borrowed for
+the call only; the destination must not alias them or the operation and
+authorization structs (`.Aliasing`).
+
 ### Low-level
 
 - `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,

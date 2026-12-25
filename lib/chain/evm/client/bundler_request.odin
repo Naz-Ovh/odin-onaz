@@ -6,7 +6,8 @@ import types "onaz:chain/evm/types"
 // values and explicit signature bytes. All sizing and writing uses caller
 // buffers, stack storage and explicit lengths; no heap, dispatch, signing or
 // retries occur here. Addresses and bytes are lowercase hex; empty bytes are
-// encoded as "0x". EIP-7702 authorization is explicitly unsupported here.
+// encoded as "0x". EntryPoint v0.8 EIP-7702 operations encode an optional
+// pre-verified authorization as eip7702Auth; this encoder never recovers keys.
 
 Bundler_Request_Method :: enum u8 {
 	Unknown = 0,
@@ -31,14 +32,16 @@ Bundler_Request_Error :: union {
 
 @(private)
 Bundler_Layout :: struct {
-	factory_present: bool,
-	factory:         types.Address,
-	factory_data:    []u8,
+	factory_present:   bool,
+	factory_marker:    bool,
+	factory:           types.Address,
+	factory_data:      []u8,
 	paymaster_present: bool,
-	paymaster:       types.Address,
-	paymaster_data:  []u8,
-	signature:       []u8,
-	size:            int,
+	paymaster:         types.Address,
+	paymaster_data:    []u8,
+	signature:         []u8,
+	has_authorization: bool,
+	size:              int,
 }
 
 @(private)
@@ -176,6 +179,13 @@ bundler_layout_aliases_dst :: proc(
 		bundler_ranges_overlap(written, size, raw_data(signature), len(signature)) {
 		return true
 	}
+	if auth := op.eip7702_auth; auth != nil {
+		if bundler_ranges_overlap(
+			written, size, rawptr(auth), size_of(Bundler_7702_Authorization),
+		) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -193,17 +203,24 @@ bundler_request_layout :: proc(
 	if op == nil {
 		return {}, Bundler_Request_Error(User_Operation_Error.Null_Operation)
 	}
-	if user_op_is_7702_marker(op.init_code) {
+	marker := user_op_is_7702_marker(op.init_code)
+	if op.version == .V07 && (marker || op.eip7702_auth != nil) {
 		return {}, Bundler_Request_Error(Bundler_Codec_Error.Unsupported_7702_Authorization)
 	}
-	if _, has_7702 := op.eip7702.?; has_7702 {
+	if _, has_7702 := op.eip7702.?; has_7702 && op.version == .V07 {
 		return {}, Bundler_Request_Error(Bundler_Codec_Error.Unsupported_7702_Authorization)
 	}
 	if uerr := user_operation_check_aa94(op); uerr != .None {
 		return {}, Bundler_Request_Error(uerr)
 	}
 	layout := Bundler_Layout{signature = signature}
-	if len(op.init_code) > 0 {
+	if marker {
+		layout.factory_present = true
+		layout.factory_marker = true
+		if len(op.init_code) > 20 {
+			layout.factory_data = op.init_code[20:]
+		}
+	} else if len(op.init_code) > 0 {
 		if len(op.init_code) < 20 {
 			return {}, Bundler_Request_Error(Bundler_Codec_Error.Invalid_Factory)
 		}
@@ -216,13 +233,22 @@ bundler_request_layout :: proc(
 		layout.paymaster = paymaster
 		layout.paymaster_data = op.paymaster_data
 	}
+	if op.eip7702_auth != nil {
+		layout.has_authorization = true
+	}
 	size := Bundler_Size_State{ok = true}
 	bundler_size_add(&size, 1) // [
 	bundler_size_add(&size, 1) // {
 	bundler_size_address_field(&size, BUNDLER_PREFIX_SENDER)
 	bundler_size_quantity_field(&size, BUNDLER_PREFIX_NONCE, op.nonce)
 	if layout.factory_present {
-		bundler_size_address_field(&size, BUNDLER_PREFIX_FACTORY)
+		bundler_size_add(&size, len(BUNDLER_PREFIX_FACTORY))
+		if layout.factory_marker {
+			bundler_size_add(&size, 4)
+		} else {
+			bundler_size_add(&size, 40)
+		}
+		bundler_size_add(&size, 1)
 		bundler_size_bytes_field(&size, BUNDLER_PREFIX_FACTORY_DATA, len(layout.factory_data))
 	}
 	bundler_size_bytes_field(&size, BUNDLER_PREFIX_CALL_DATA, len(op.call_data))
@@ -242,6 +268,9 @@ bundler_request_layout :: proc(
 		bundler_size_bytes_field(&size, BUNDLER_PREFIX_PAYMASTER_DATA, len(layout.paymaster_data))
 	}
 	bundler_size_bytes_field(&size, BUNDLER_PREFIX_SIGNATURE, len(layout.signature))
+	if layout.has_authorization && op.eip7702_auth != nil {
+		bundler_7702_size_field(&size, op.eip7702_auth)
+	}
 	bundler_size_add(&size, 1) // }
 	bundler_size_add(&size, 1) // ,
 	bundler_size_add(&size, 3) // "0x
@@ -346,7 +375,14 @@ bundler_write_layout :: proc(layout: ^Bundler_Layout, op: ^User_Operation, dst: 
 	bundler_write_address_field(&state, BUNDLER_PREFIX_SENDER, op.sender)
 	bundler_write_quantity_field(&state, BUNDLER_PREFIX_NONCE, op.nonce)
 	if layout.factory_present {
-		bundler_write_address_field(&state, BUNDLER_PREFIX_FACTORY, layout.factory)
+		if layout.factory_marker {
+			bundler_write_string(&state, BUNDLER_PREFIX_FACTORY)
+			bundler_write_string(&state, "7702")
+			state.dst[state.pos] = '"'
+			state.pos += 1
+		} else {
+			bundler_write_address_field(&state, BUNDLER_PREFIX_FACTORY, layout.factory)
+		}
 		bundler_write_bytes_field(&state, BUNDLER_PREFIX_FACTORY_DATA, layout.factory_data)
 	}
 	bundler_write_bytes_field(&state, BUNDLER_PREFIX_CALL_DATA, op.call_data)
@@ -370,6 +406,9 @@ bundler_write_layout :: proc(layout: ^Bundler_Layout, op: ^User_Operation, dst: 
 		bundler_write_bytes_field(&state, BUNDLER_PREFIX_PAYMASTER_DATA, layout.paymaster_data)
 	}
 	bundler_write_bytes_field(&state, BUNDLER_PREFIX_SIGNATURE, layout.signature)
+	if layout.has_authorization && op.eip7702_auth != nil {
+		bundler_7702_write_field(&state, op.eip7702_auth)
+	}
 	bundler_write_string(&state, "},\"0x")
 	bundler_write_address_field(&state, "", op.entry_point)
 	bundler_write_string(&state, "]")
@@ -377,8 +416,8 @@ bundler_write_layout :: proc(layout: ^Bundler_Layout, op: ^User_Operation, dst: 
 
 // bundler_request_params_size returns the exact params-array JSON size for
 // eth_estimateUserOperationGas or eth_sendUserOperation. It enforces
-// user_operation_check_aa94, factory/paymaster pairing and explicit 7702
-// rejection.
+// user_operation_check_aa94, factory/paymaster pairing and stored EIP-7702
+// authorization values; it never recovers an authority.
 @(require_results)
 bundler_request_params_size :: proc(
 	method: Bundler_Request_Method,

@@ -47,6 +47,39 @@ state. Hash input is delegate + `initCode[20:]` (or delegate alone when
 `initCode.length <= 20`), matching `v0.8.0`. v0.7 rejects marker initCode as
 `.Unsupported_7702`.
 
+### Signed authorization
+
+`User_Operation.eip7702_auth` is an optional borrowed pointer to
+`Bundler_7702_Authorization` (`bundler_7702.odin`) for the ERC-7769
+`eip7702Auth` field. Build that value once per signed authorization with
+`bundler_7702_verify_authorization(ctx, signed_authorization, allocator)`: it
+checks canonical signature ranges (valid r/s/y parity and low-S), hashes the
+EIP-7702 `0x05` RLP preimage through `tx.authorization_recover_authority`, and
+returns the signed `tx.Signed_Authorization` by value plus its recovered
+authority, or a specific error. It never signs, submits or retries.
+
+The encoder, `user_operation_validate_wire`, `user_operation_hash` and the
+bundler client only compare the stored values and never recover keys; the
+verifier is not referenced by them, so applications that never verify an
+authorization do not link secp256k1. They reject the zero-value verified
+struct as
+`.Unverified_7702_Authorization`, require a nonzero stored authority equal to
+`op.sender` (`.Invalid_7702_Authority`), authorization chain id 0 or equal to
+`op.chain_id` (`.Invalid_7702_Chain_Id`), nonce less than `2^64 - 1`
+(`.Invalid_7702_Nonce`), valid low-S signature (`.Invalid_7702_Signature`,
+`.High_7702_S`), and when the `0x7702` marker is present require the
+authorization delegate to equal `eip7702.delegate`
+(`.Mismatched_7702_Delegate`). The verifier reports `.Invalid_7702_Context`,
+`.Invalid_7702_Signature`, `.High_7702_S` and `.Allocation_Failed`.
+
+The recovered authority is only as trustworthy as the constructor call:
+callers must derive `Bundler_7702_Authorization` with
+`bundler_7702_verify_authorization` from a trusted secp256k1 context and signed
+authorization, never by filling the struct's authority from untrusted input.
+v0.7 has no EIP-7702 support: direct hash/validation rejects the marker or
+authorization as `.Unsupported_7702`, and bundler requests reject them with
+`Bundler_Codec_Error.Unsupported_7702_Authorization`.
+
 `entry_point` and `chain_id` are caller-supplied trust inputs. They must match
 the actual EntryPoint contract and chain before signing/submission; v0.7
 hashes them in the outer ABI encoding and v0.8 binds them in the EIP-712

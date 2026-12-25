@@ -387,13 +387,13 @@ test_bundler_client_send_rejects_untrusted_validated_and_7702_before_send :: pro
 	_, nil_err := bundler_send_user_operation(nil, &q)
 	bc_expect_client_error(t, nil_err, .Null_Client)
 
-	// EIP-7702 is explicitly unsupported by bundler_request.
-	op7702 := bc_v08_op()
+	// EntryPoint v0.7 rejects EIP-7702 before sending.
+	op7702 := bc_v07_op()
 	marker := [2]u8{0x77, 0x02}
 	op7702.init_code = marker[:]
 	delegate := bc_addr("0x4444444444444444444444444444444444444444")
 	op7702.eip7702 = User_Operation_7702{delegate = delegate, verified = true}
-	q7702 := Bundler_Send_Query{target = bc_target_v08(), op = &op7702, signature = bc_signature[:]}
+	q7702 := Bundler_Send_Query{target = bc_target_v07(), op = &op7702, signature = bc_signature[:]}
 	res7702, err7702 := bundler_send_user_operation(&c, &q7702)
 	testing.expect_value(t, res7702.outcome, Bundler_Send_Outcome.Unknown)
 	if ce, ok := err7702.(Bundler_Codec_Error); ok {

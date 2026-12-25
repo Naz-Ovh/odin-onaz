@@ -200,15 +200,18 @@ test_bundler_request_rejects_aa94_factory_paymaster_and_7702 :: proc(t: ^testing
 	_, zpm_err := bundler_request_send_params_size(&zero_pm, nil)
 	bundler_expect_user_error(t, zpm_err, .Invalid_Paymaster)
 
-	// Any EIP-7702 marker or authorization option is explicitly unsupported.
+	// EntryPoint v0.7 has no EIP-7702 support; v0.8 is covered separately.
 	marker := [2]u8{0x77, 0x02}
 	marker_op := op
+	marker_op.version = .V07
 	marker_op.init_code = marker[:]
 	_, mk_err := bundler_request_send_params_size(&marker_op, nil)
 	bundler_expect_codec_error(t, mk_err, .Unsupported_7702_Authorization)
 
 	delegate, _ := types.address_from_hex("0x4444444444444444444444444444444444444444")
 	auth_op := op
+	auth_op.version = .V07
+	auth_op.init_code = marker[:]
 	auth_op.eip7702 = User_Operation_7702{delegate = delegate, verified = true}
 	_, auth_err := bundler_request_send_params_size(&auth_op, nil)
 	bundler_expect_codec_error(t, auth_err, .Unsupported_7702_Authorization)
