@@ -72,6 +72,7 @@ WASM_PKGS :: [?]string{
 	"ratelimit",
 	"crypto/jwt",
 	"crypto/keccak256",
+	"crypto/blake3",
 	"crypto/totp",
 	"crypto/webauthn",
 	"nimage/ico",
