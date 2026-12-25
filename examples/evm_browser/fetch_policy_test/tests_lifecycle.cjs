@@ -155,6 +155,22 @@ async function test_reentrant_cancel_binding_reuse_stale_failure(api) {
 	cleanup();
 }
 
+async function test_clock_destroy_reinit_same_address(api) {
+	const { logs, harness, call, set_clock, set_clock_action, submit, init, reset_case, cleanup } = api;
+	reset_case();
+	init({ slots: 2, bindings: 2, capacity: 4, deadline_cb: true });
+	set_clock(0);
+	set_clock_action(2);
+	const result = submit({ method: 0, attempt: 100, op: 0, now: 0 });
+	assert(call("fp_test_reinit_same") === 1, "clock action re-init reused state address");
+	assert(result.id === 0 && result.err === ERR.NOT_CONFIGURED, "reused-address handoff rejected");
+	assert(harness.calls.length === 0, "reused-address handoff never dispatches");
+	assert(logs.events.length === 0, "reused-address handoff emits no callback");
+	assert(call("fp_test_busy_slots") === 0 && call("fp_test_active_bindings") === 0, "reused-address handoff frees storage");
+	assert(logs.timer === null && call("fp_test_has_deadline") === 0, "reused-address handoff leaves no timer");
+	cleanup();
+}
+
 async function test_destroy_only_adapter_during_handoff(api) {
 	const { logs, harness, call, set_clock, submit, init, init_reuse_current, reset_case, cleanup } = api;
 	reset_case();
@@ -254,6 +270,7 @@ async function run_lifecycle_tests(api) {
 	await test_destroy_in_deadline_callback(api);
 	await test_destroy_during_dispatch_and_reinit(api);
 	await test_reentrant_cancel_binding_reuse_stale_failure(api);
+	await test_clock_destroy_reinit_same_address(api);
 	await test_destroy_only_adapter_during_handoff(api);
 	await test_exclusive_live_session_and_copied_state(api);
 	await test_second_policy_attach_rejected(api);

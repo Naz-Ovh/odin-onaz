@@ -32,6 +32,7 @@ Block_Event_Kind :: enum {
 	Appended,
 	Reorg,
 	Reorg_Too_Deep,
+	Needs_Resync,
 }
 
 // Block_Event reports the canonical transition; Reorg carries the exact
@@ -52,6 +53,7 @@ Log_Event_Kind :: enum {
 	Unknown_Block,
 	Dedup_Full,
 	Not_Initialized,
+	Needs_Resync,
 }
 
 // Log_Event reports bounded log deduplication and removed-log handling.
@@ -314,7 +316,8 @@ cursor_observe_log :: proc(cursor: ^Canonical_Cursor, log: rpc.Log) -> Log_Event
 		event.kind = .Duplicate
 		return event
 	}
-	cursor_prune_seen(cursor)
+	// Dedup keys are pruned when a block enters or leaves the canonical
+	// window, so accepting a log never scans the block ring.
 	if cursor.seen_count >= len(cursor.seen) {
 		event.kind = .Dedup_Full
 		return event

@@ -152,7 +152,8 @@ verify_assertion_es256 :: proc(
 		len(options.challenge) > ASSERTION_CHALLENGE_MAX_BYTES ||
 		len(options.credential_id) < ASSERTION_CREDENTIAL_MIN_BYTES ||
 		len(options.credential_id) > ASSERTION_CREDENTIAL_MAX_BYTES ||
-		(options.user_verification != .Required && options.user_verification != .Optional) {
+		(options.user_verification != .Required && options.user_verification != .Optional) ||
+		(options.counter_policy != .Reject_Rollback && options.counter_policy != .Require_Increase) {
 		return {}, .Invalid_Params
 	}
 	if !assertion_bytes_equal(response.credential_id, options.credential_id) {

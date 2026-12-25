@@ -266,3 +266,47 @@ test_live_decode_only_accepted_logs :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_result.abi_error, abi.Error.Selector_Mismatch)
 	testing.expect_value(t, len(bad_result.values), 0)
 }
+
+@(test)
+test_live_needs_resync_does_not_mutate_or_deliver :: proc(t: ^testing.T) {
+	live: Live_Indexer
+	blocks: [4]Canonical_Block
+	seen: [4]Log_Key
+	pending: [2]Range_Window
+	config := Live_Config{
+		max_span               = 4,
+		min_span               = 1,
+		max_splits             = 2,
+		reconnect_max_attempts = 1,
+		reconnect_base_ms      = 1,
+	}
+	anchor := test_block(10, 1, 0)
+	testing.expect_value(t, live_init(&live, blocks[:], seen[:], pending[:], anchor, config), Live_Error.None)
+	// A block at tip+1 with an unknown parent forces Needs_Resync.
+	deep := live_on_header(&live, test_header(test_block(11, 50, 49)))
+	testing.expect_value(t, deep.kind, Block_Event_Kind.Reorg_Too_Deep)
+	testing.expect_value(t, live.state, Live_State.Needs_Resync)
+	count_before := live.cursor.count
+	tip_before := cursor_ring_at(&live.cursor, live.cursor.count - 1)^
+	seen_before := live.cursor.seen_count
+
+	log := test_log(anchor.hash, 0)
+	event := live_on_log(&live, log)
+	testing.expect_value(t, event.kind, Log_Event_Kind.Needs_Resync)
+	testing.expect_value(t, event.block_hash, anchor.hash)
+	testing.expect_value(t, event.log_index, u64(0))
+	testing.expect_value(t, live.cursor.seen_count, seen_before)
+	testing.expect_value(t, live.state, Live_State.Needs_Resync)
+
+	next := live_on_header(&live, test_header(test_block(11, 11, 1)))
+	testing.expect_value(t, next.kind, Block_Event_Kind.Needs_Resync)
+	testing.expect_value(t, live.cursor.count, count_before)
+	testing.expect_value(t, cursor_ring_at(&live.cursor, live.cursor.count - 1).hash, tip_before.hash)
+
+	// Resync by re-initializing: the held log is accepted once, not lost or doubled.
+	testing.expect_value(t, live_init(&live, blocks[:], seen[:], pending[:], anchor, config), Live_Error.None)
+	testing.expect_value(t, live.state, Live_State.Streaming)
+	accepted := live_on_log(&live, log)
+	testing.expect_value(t, accepted.kind, Log_Event_Kind.Accepted)
+	testing.expect_value(t, live_on_log(&live, log).kind, Log_Event_Kind.Duplicate)
+}

@@ -47,7 +47,11 @@ all I/O in response to state transitions:
    Gap arms a backfill from the tip to the observed header.
 5. `live_on_log` routes logs through Canonical_Cursor, returning
    Accepted, Duplicate, Removed, Missing_Field, Unknown_Block,
-   Dedup_Full or Not_Initialized.
+   Dedup_Full, Not_Initialized or Needs_Resync. While the indexer is in
+   Needs_Resync, both `live_on_header` and `live_on_log` return the
+   Needs_Resync event kind without mutating the cursor or dedup ring, so
+   a resync can accept each refetched log once. Dedup keys are pruned
+   only when blocks enter or leave the canonical window, not per log.
 
 ## Typed event decoding
 

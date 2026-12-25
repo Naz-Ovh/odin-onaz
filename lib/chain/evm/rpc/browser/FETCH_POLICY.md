@@ -178,6 +178,10 @@ Safety proof:
 5. Destroying/reinitializing an adapter while the policy is active is outside
    the contract; callers destroy the policy first. `attached_state` prevents
    destroy from restoring callbacks into a different adapter instance.
+6. Adapter liveness checks compare both the captured `Fetch_State` address and
+   its per-open JS channel handle. Destroying and reinitializing an adapter at
+   the same heap address yields a new handle, so the old handoff attempt fails
+   via `Not_Configured` without dispatching or cancelling the new adapter.
 
 Synchronous failure handling is guarded by the full binding tuple
 (`logical_id`, `attempt`, `endpoint_index`, `transport_id`) before and after
@@ -250,6 +254,7 @@ exact-once delivery, adapter exclusivity (live session, second policy, copied
 state), reentrant cancel/binding-reuse stale failures, reentrant destroy from
 callbacks/clock/fetch dispatch, destroy reinit blocking until unwind, stale
 lifetime callback isolation, destroy-only adapter during handoff,
-clock-adapter-state revalidation, one-timer deadline disarming, no-callback
+same-address adapter destroy/re-init during handoff, clock-adapter-state
+revalidation, one-timer deadline disarming, no-callback
 deadline getter, adapter callback restoration, validation/capacity, sizes,
 allocation parity and the release ABBA latency benchmark with matched sinks.

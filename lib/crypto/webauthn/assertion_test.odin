@@ -403,6 +403,26 @@ test_webauthn_assertion_flags_credentials_and_signature_rejections :: proc(t: ^t
 }
 
 @(test)
+test_webauthn_assertion_rejects_invalid_option_enums :: proc(t: ^testing.T) {
+	f: WA_Fixture
+	testing.expect(t, wa_fixture_init(&f))
+	base := wa_options(&f)
+	bad_policy := base
+	bad_policy.previous_sign_count = 1000
+	bad_policy.counter_policy = Counter_Policy(7)
+	_, perr := verify_assertion(bad_policy, wa_response1(&f))
+	testing.expect_value(t, perr, Assertion_Error.Invalid_Params)
+	bad_sig := wa_response1(&f)
+	bad_sig.signature = f.sig1[:1]
+	_, serr := verify_assertion(bad_policy, bad_sig)
+	testing.expect_value(t, serr, Assertion_Error.Invalid_Params)
+	bad_uv := base
+	bad_uv.user_verification = User_Verification(7)
+	_, uverr := verify_assertion(bad_uv, wa_response1(&f))
+	testing.expect_value(t, uverr, Assertion_Error.Invalid_Params)
+}
+
+@(test)
 test_webauthn_assertion_bounds :: proc(t: ^testing.T) {
 	f: WA_Fixture
 	testing.expect(t, wa_fixture_init(&f))

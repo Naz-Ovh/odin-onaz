@@ -263,6 +263,63 @@ capture_validator_send :: proc(user: rawptr, request: []u8, allocator: runtime.A
 }
 
 @(test)
+test_erc6492_sync_and_async_acceptance_parity :: proc(t: ^testing.T) {
+	factory, ferr := types.address_from_hex(CONTRACT_ADDRESS_HEX)
+	testing.expect_value(t, ferr, types.Error.None)
+	base := make_wrapped(t, factory, []u8{0xde, 0xad}, []u8{1, 2, 3})
+	defer delete(base)
+	trail_zero := make([]u8, len(base) + 1)
+	defer delete(trail_zero)
+	copy(trail_zero, base)
+	trail_word := make([]u8, len(base) + 32)
+	defer delete(trail_word)
+	copy(trail_word, base)
+	trail_ff := make([]u8, len(base) + 1)
+	defer delete(trail_ff)
+	copy(trail_ff, base)
+	trail_ff[len(base)] = 0xff
+	bad_offset := make([]u8, len(base))
+	defer delete(bad_offset)
+	copy(bad_offset, base)
+	for i in 32 ..< 64 {
+		bad_offset[i] = 0xff
+	}
+	bad_pad := make([]u8, len(base))
+	defer delete(bad_pad)
+	copy(bad_pad, base)
+	bad_pad[195] = 0xff // first padding byte after the three-byte inner signature
+	cases := [?][]u8{
+		base,
+		trail_zero,
+		trail_word,
+		trail_ff,
+		bad_offset,
+		bad_pad,
+		base[:len(base) - 1],
+		base[:len(base) - 33],
+	}
+	for sig in cases {
+		q := Async_ERC6492_Query{
+			signer    = factory,
+			block     = rpc.Block_Tag_Name.Latest,
+			digest    = {},
+			signature = sig,
+		}
+		async_ok := async_erc6492_request(&q).method != ""
+		_, cd, inner, uerr := unwrap_erc6492(sig)
+		if uerr == .None {
+			if len(cd) > 0 {
+				delete(cd)
+			}
+			if len(inner) > 0 {
+				delete(inner)
+			}
+		}
+		testing.expect_value(t, async_ok, uerr == .None)
+	}
+}
+
+@(test)
 test_erc6492_call_has_no_to_and_embeds_bytecode :: proc(t: ^testing.T) {
 	msg, addr := contract_message(t)
 	text, ferr := format(msg, context.allocator)

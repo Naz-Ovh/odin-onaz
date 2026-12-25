@@ -81,6 +81,8 @@ Test_State :: struct {
 	deadline_calls:    i32,
 	use_deadline_callback: bool,
 	clock_action:      i32,
+	reuse_same:        i32,
+	adapter_capacity:  int,
 	sink_mode:         bool,
 	tracking_backing:  runtime.Allocator,
 	tracking:          mem.Tracking_Allocator,
@@ -244,6 +246,21 @@ test_clock :: proc(user: rawptr) -> u64 {
 		s.clock_action = 0
 		if action == 1 && s.adapter_count > 0 {
 			browser.fetch_adapter_destroy(&s.adapters[0])
+		} else if action == 2 && s.adapter_count > 0 {
+			old_state := s.adapters[0].state
+			browser.fetch_adapter_destroy(&s.adapters[0])
+			opts := browser.Adapter_Options{
+				capacity = s.adapter_capacity,
+				user     = rawptr(&s.original_states[0]),
+				on_event = test_original_event,
+			}
+			adapter, err := browser.fetch_adapter_init("http://fake/0", opts, test_allocator())
+			if err != nil {
+				test_fail("clock action adapter reinit failed")
+			} else {
+				s.adapters[0] = adapter
+				s.reuse_same = 1 if adapter.state == old_state else 0
+			}
 		}
 	}
 	return s.clock_now
@@ -324,6 +341,8 @@ fp_test_cleanup :: proc() {
 	test_state.destroy_on_event = false
 	test_state.destroy_on_deadline = false
 	test_state.clock_action = 0
+	test_state.reuse_same = 0
+	test_state.adapter_capacity = 0
 	test_state.sink_mode = false
 	test_state.event_count = 0
 	test_state.last_error_code = 0
@@ -402,6 +421,7 @@ fp_test_init :: proc(
 	}
 	test_state.slot_count = int(slot_count)
 	test_state.binding_count = int(binding_count)
+	test_state.adapter_capacity = int(capacity)
 	test_state.use_deadline_callback = use_deadline_callback != 0
 	options := browser.Fetch_Policy_Options{
 		policy = rpc.Async_Policy_Options{
@@ -457,6 +477,7 @@ fp_test_init_direct :: proc(count: i32, capacity: i32) -> i32 {
 		test_state.adapters[i] = adapter
 		test_state.adapter_count += 1
 	}
+	test_state.adapter_capacity = max(int(capacity), 0)
 	return 0
 }
 
@@ -637,6 +658,11 @@ fp_test_deadline_calls :: proc() -> i32 {
 fp_test_reset_logs :: proc() {
 	test_state.event_count = 0
 	test_state.deadline_calls = 0
+}
+
+@(export, link_name="fp_test_reinit_same")
+fp_test_reinit_same :: proc() -> i32 {
+	return test_state.reuse_same
 }
 
 @(export, link_name="fp_test_init_reuse_current")

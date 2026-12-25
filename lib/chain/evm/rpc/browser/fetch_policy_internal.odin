@@ -44,6 +44,22 @@ fetch_policy_binding_matches :: proc(
 		binding.transport_id == transport_id
 }
 
+// fetch_policy_state_alive checks both the state address and the state's
+// per-open channel handle so destroy plus re-init at the same address is
+// never mistaken for the old adapter lifetime.
+@(private, require_results)
+fetch_policy_state_alive :: proc(
+	ep: ^Fetch_Policy_Endpoint,
+	state: ^Fetch_State,
+	handle: u32,
+) -> bool {
+	if ep == nil || ep.adapter == nil || state == nil || handle == 0 {
+		return false
+	}
+	current := ep.adapter.state
+	return current == state && current != nil && current.handle == handle
+}
+
 @(private)
 fetch_policy_finish_terminal :: proc(
 	policy: ^Fetch_Policy,
@@ -150,6 +166,7 @@ fetch_policy_start_action :: proc(
 		return fetch_policy_fail_start(policy, action, binding, rpc.Transport_Error.Not_Configured, initial)
 	}
 	state := ep.adapter.state
+	state_handle := state.handle
 	allocator := state.core.allocator
 	id, request, begin_err := rpc.async_begin(
 		&state.core.session,
@@ -165,7 +182,7 @@ fetch_policy_start_action :: proc(
 	binding.endpoint_index = action.endpoint_index
 	binding.transport_id = id
 	handoff_now := fetch_policy_read_clock(policy)
-	adapter_alive := ep.adapter != nil && ep.adapter.state == state
+	adapter_alive := fetch_policy_state_alive(ep, state, state_handle)
 	if !policy.active {
 		if adapter_alive {
 			_ = rpc.async_cancel(&state.core.session, id)
@@ -209,7 +226,7 @@ fetch_policy_start_action :: proc(
 		}
 		return mark_action, nil, false
 	}
-	return fetch_policy_dispatch_started(policy, action, binding, ep, state, id, request, allocator)
+	return fetch_policy_dispatch_started(policy, action, binding, ep, state, state_handle, id, request, allocator)
 }
 
 @(private, require_results)
@@ -219,11 +236,12 @@ fetch_policy_dispatch_started :: proc(
 	binding: ^Fetch_Policy_Binding,
 	ep: ^Fetch_Policy_Endpoint,
 	state: ^Fetch_State,
+	state_handle: u32,
 	id: u64,
 	request: []u8,
 	allocator: runtime.Allocator,
 ) -> (applied: rpc.Async_Policy_Action, err_out: rpc.Error, rejected: bool) {
-	handle := state.handle
+	handle := state_handle
 	body_len, body_len_ok := adapter_len_i32(len(request))
 	dispatch_err: rpc.Error
 	if !body_len_ok {
@@ -239,7 +257,7 @@ fetch_policy_dispatch_started :: proc(
 	if !policy.active || !fetch_policy_binding_matches(binding, action, id) {
 		return action, nil, false
 	}
-	adapter_gone := ep.adapter == nil || ep.adapter.state != state
+	adapter_gone := !fetch_policy_state_alive(ep, state, state_handle)
 	if dispatch_err == nil && adapter_gone {
 		dispatch_err = rpc.Transport_Error.Not_Configured
 	}
@@ -251,7 +269,7 @@ fetch_policy_dispatch_started :: proc(
 	if !policy.active || !fetch_policy_binding_matches(binding, action, id) {
 		return action, nil, false
 	}
-	if ep.adapter == nil || ep.adapter.state != state {
+	if !fetch_policy_state_alive(ep, state, state_handle) {
 		adapter_gone = true
 	}
 	if !adapter_gone {

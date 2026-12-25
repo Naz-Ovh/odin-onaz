@@ -94,6 +94,9 @@ nothing.
 - `Registration_Options` carries the caller-trusted `rp_id_hash` (32 bytes),
   `origin`, `challenge` (16..256 bytes), `user_verification` (`.Required` by
   default; `.Optional` is an explicit opt-out) and `allow_cross_origin`.
+  Assertion `counter_policy` and both verifiers' `user_verification` values
+  reject out-of-range enum values with `.Invalid_Params` before any signature or
+  client-data checks.
 - `Registration_Response` borrows `client_data_json` and `authenticator_data`.
   The verifier checks type `"webauthn.create"`, challenge, origin and strict
   JSON; `authenticator_data` must carry the `AT` flag, match `rp_id_hash`,

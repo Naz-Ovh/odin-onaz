@@ -286,11 +286,15 @@ live_split_window :: proc(live: ^Live_Indexer) -> Planner_Error {
 
 // live_on_header routes a header through the canonical cursor. Gap arms
 // backfill, Reorg reports its rollback height via common_ancestor.number,
-// and Reorg_Too_Deep forces Needs_Resync.
+// Reorg_Too_Deep forces Needs_Resync, and Needs_Resync rejects without
+// mutating the cursor.
 @(require_results)
 live_on_header :: proc(live: ^Live_Indexer, header: rpc.Block_Header) -> Block_Event {
 	if live == nil {
 		return Block_Event{kind = .Not_Initialized}
+	}
+	if live.state == .Needs_Resync {
+		return Block_Event{kind = .Needs_Resync}
 	}
 	event := cursor_observe_header(&live.cursor, header)
 	#partial switch event.kind {
@@ -320,11 +324,22 @@ live_rollback_height :: proc(event: Block_Event) -> (height: u64, ok: bool) {
 }
 
 // live_on_log routes a log through canonical deduplication and removed
-// handling; only Accepted logs are new canonical additions.
+// handling; only Accepted logs are new canonical additions. Needs_Resync
+// rejects without recording the key so a later resync can accept it once.
 @(require_results)
 live_on_log :: proc(live: ^Live_Indexer, log: rpc.Log) -> Log_Event {
 	if live == nil {
 		return Log_Event{kind = .Not_Initialized}
+	}
+	if live.state == .Needs_Resync {
+		event := Log_Event{kind = .Needs_Resync}
+		if block_hash, has_hash := log.block_hash.?; has_hash {
+			event.block_hash = block_hash
+		}
+		if log_index, has_index := log.log_index.?; has_index {
+			event.log_index = log_index
+		}
+		return event
 	}
 	return cursor_observe_log(&live.cursor, log)
 }
