@@ -1,0 +1,382 @@
+// Generated driver source for the competitor mode of tools/bench_njson/run.cjs.
+package main
+
+import "base:runtime"
+import "core:fmt"
+import "core:mem"
+import vmem "core:mem/virtual"
+import "core:os"
+import "core:strings"
+import "core:sys/linux"
+import "core:time"
+import njson "onaz:encoding/njson"
+
+Header :: struct {
+	name:  string `json:"name"`,
+	value: string `json:"value"`,
+}
+
+Rate_Limit :: struct {
+	rps:   f64 `json:"rps"`,
+	burst: int `json:"burst"`,
+}
+
+Service_Limits :: struct {
+	cpu_millis:         int `json:"cpu_millis"`,
+	memory_mb:          int `json:"memory_mb"`,
+	max_connections:    int `json:"max_connections"`,
+	request_timeout_ms: int `json:"request_timeout_ms"`,
+}
+
+Tls_Config :: struct {
+	enabled:     bool     `json:"enabled"`,
+	cert_path:   string   `json:"cert_path"`,
+	key_path:    string   `json:"key_path"`,
+	min_version: string   `json:"min_version"`,
+	ciphers:     []string `json:"ciphers"`,
+}
+
+Upstream :: struct {
+	name:      string   `json:"name"`,
+	url:       string   `json:"url"`,
+	weight:    f64      `json:"weight"`,
+	timeout_ms: int      `json:"timeout_ms"`,
+	retries:   int      `json:"retries"`,
+	headers:   []Header `json:"headers"`,
+}
+
+Network_Config :: struct {
+	listen_host: string     `json:"listen_host"`,
+	listen_port: u16        `json:"listen_port"`,
+	tls:         Tls_Config `json:"tls"`,
+	upstreams:   []Upstream `json:"upstreams"`,
+}
+
+Logging_Config :: struct {
+	level:       string   `json:"level"`,
+	format:      string   `json:"format"`,
+	sample_rate: f64      `json:"sample_rate"`,
+	fields:      []string `json:"fields"`,
+}
+
+Endpoint :: struct {
+	path:       string     `json:"path"`,
+	method:     string     `json:"method"`,
+	auth:       bool       `json:"auth"`,
+	rate_limit: Rate_Limit `json:"rate_limit"`,
+	handlers:   []string   `json:"handlers"`,
+}
+
+Health_Check :: struct {
+	path:                string `json:"path"`,
+	interval_ms:         int    `json:"interval_ms"`,
+	timeout_ms:          int    `json:"timeout_ms"`,
+	unhealthy_threshold: int    `json:"unhealthy_threshold"`,
+}
+
+Feature_Flag :: struct {
+	name:    string `json:"name"`,
+	enabled: bool   `json:"enabled"`,
+}
+
+Nested_Config :: struct {
+	service_name:  string         `json:"service_name"`,
+	version:       string         `json:"version"`,
+	replicas:      int            `json:"replicas"`,
+	enabled:       bool           `json:"enabled"`,
+	limits:        Service_Limits `json:"limits"`,
+	network:       Network_Config `json:"network"`,
+	logging:       Logging_Config `json:"logging"`,
+	endpoints:     []Endpoint     `json:"endpoints"`,
+	health_check:  Health_Check   `json:"health_check"`,
+	feature_flags: []Feature_Flag `json:"feature_flags"`,
+}
+
+// Same fields and tags in reverse declaration order, for order-independence checks.
+Nested_Config_Reversed :: struct {
+	feature_flags: []Feature_Flag `json:"feature_flags"`,
+	health_check:  Health_Check   `json:"health_check"`,
+	endpoints:     []Endpoint     `json:"endpoints"`,
+	logging:       Logging_Config `json:"logging"`,
+	network:       Network_Config `json:"network"`,
+	limits:        Service_Limits `json:"limits"`,
+	enabled:       bool           `json:"enabled"`,
+	replicas:      int            `json:"replicas"`,
+	version:       string         `json:"version"`,
+	service_name:  string         `json:"service_name"`,
+}
+
+Flat_Record :: struct {
+	id:     i64    `json:"id"`,
+	name:   string `json:"name"`,
+	active: bool   `json:"active"`,
+	score:  f64    `json:"score"`,
+	tag:    string `json:"tag"`,
+}
+
+Bench_Entry :: struct {
+	id:       i64    `json:"id"`,
+	name:     string `json:"name"`,
+	host:     string `json:"host"`,
+	port:     u16    `json:"port"`,
+	weight:   f64    `json:"weight"`,
+	enabled:  bool   `json:"enabled"`,
+	protocol: string `json:"protocol"`,
+}
+
+Bench_Config :: struct {
+	version: string        `json:"version"`,
+	threads: int           `json:"threads"`,
+	entries: []Bench_Entry `json:"entries"`,
+}
+
+Byte_Ref :: struct {
+	bytes: []u8,
+}
+
+Write_Ctx :: struct {
+	doc: ^njson.Document,
+	buf: [dynamic]u8,
+}
+
+Marshal_Ctx :: struct {
+	bench: Bench_Config,
+	nested: Nested_Config,
+	flat: []Flat_Record,
+	buf: [dynamic]u8,
+}
+
+Small_Docs :: struct {
+	docs: [][]u8,
+	total_bytes: int,
+}
+
+Op :: #type proc(user: rawptr, alloc: runtime.Allocator) -> bool
+Check_Op :: #type proc(user: rawptr) -> string
+
+Row :: struct {
+	name: string,
+	bytes: f64,
+	user: rawptr,
+	op: Op,
+	peak_op: Op,
+	check: Check_Op,
+	units: f64,
+}
+
+Base_Ref :: struct {
+	bytes: []u8,
+}
+
+call_op_proc :: #force_inline proc(row: ^Row, op: Op, alloc: runtime.Allocator) -> bool {
+	prev := context.allocator
+	context.allocator = alloc
+	ok := op(row.user, alloc)
+	context.allocator = prev
+	return ok
+}
+
+@(private, require_results)
+read_file :: proc(path: string) -> []u8 {
+	data, err := os.read_entire_file(path, context.allocator)
+	if err != nil {
+		fmt.eprintfln("njson_worker: cannot read %s", path)
+		os.exit(2)
+	}
+	return data
+}
+
+@(private, require_results)
+minor_faults :: proc() -> i64 {
+	ru: linux.RUsage
+	_ = linux.getrusage(.SELF, &ru)
+	return i64(ru.minflt_word)
+}
+
+FNV_OFFSET :: u64(14695981039346656037)
+FNV_PRIME  :: u64(1099511628211)
+
+@(private, require_results)
+mix_bytes :: proc(h: u64, data: []u8) -> u64 {
+	x := h
+	for b in data {
+		x = (x ~ u64(b)) * FNV_PRIME
+	}
+	return x
+}
+
+@(private, require_results)
+mix_u64 :: proc(h: u64, v: u64) -> u64 {
+	x := h
+	for i in 0 ..< 8 {
+		b := u8((v >> u64(i * 8)) & 0xff)
+		x = (x ~ u64(b)) * FNV_PRIME
+	}
+	return x
+}
+
+@(private, require_results)
+mix_str :: proc(h: u64, s: string) -> u64 {
+	x := mix_u64(h, u64(len(s)))
+	return mix_bytes(x, transmute([]u8)s)
+}
+
+@(private, require_results)
+mix_f64 :: proc(h: u64, v: f64) -> u64 {
+	bits := transmute(u64)v
+	return mix_u64(h, bits)
+}
+
+@(private, require_results)
+mix_hash :: proc(h: u64, child: u64) -> u64 {
+	return (h ~ child) * FNV_PRIME
+}
+
+@(private, require_results)
+digest_node :: proc(doc: ^njson.Document, id: njson.Node_Id) -> u64 {
+	kind := njson.node_kind(doc, id)
+	switch kind {
+	case .Null:
+		return mix_bytes(FNV_OFFSET, transmute([]u8)string("z"))
+	case .Bool:
+		v, _ := njson.node_as_bool(doc, id)
+		return mix_bytes(FNV_OFFSET, transmute([]u8)string("t" if v else "f"))
+	case .Int:
+		v, _ := njson.node_as_i64(doc, id)
+		return mix_f64(mix_bytes(FNV_OFFSET, transmute([]u8)string("n")), f64(v))
+	case .Uint:
+		v, _ := njson.node_as_u64(doc, id)
+		return mix_f64(mix_bytes(FNV_OFFSET, transmute([]u8)string("n")), f64(v))
+	case .Float:
+		v, _ := njson.node_as_f64(doc, id)
+		return mix_f64(mix_bytes(FNV_OFFSET, transmute([]u8)string("n")), v)
+	case .String:
+		s, _ := njson.node_as_string(doc, id)
+		return mix_str(mix_bytes(FNV_OFFSET, transmute([]u8)string("s")), s)
+	case .Array:
+		n := njson.node_len(doc, id)
+		h := mix_u64(mix_bytes(FNV_OFFSET, transmute([]u8)string("a")), u64(n))
+		it := njson.array_iter(doc, id)
+		for {
+			cid, ok := njson.array_iter_next(&it)
+			if !ok { break }
+			h = mix_hash(h, digest_node(doc, cid))
+		}
+		return h
+	case .Object:
+		n := njson.node_len(doc, id)
+		h := mix_u64(mix_bytes(FNV_OFFSET, transmute([]u8)string("o")), u64(n))
+		sum: u64 = 0
+		it := njson.object_iter(doc, id)
+		for {
+			key, vid, ok := njson.object_iter_next(&it)
+			if !ok { break }
+			kh := mix_str(FNV_OFFSET, key)
+			vh := digest_node(doc, vid)
+			sum += (kh ~ vh) * FNV_PRIME
+		}
+		return mix_hash(h, sum)
+	}
+	return FNV_OFFSET
+}
+
+@(private, require_results)
+hash_bytes_result :: proc(data: []u8) -> u64 {
+	h := mix_u64(FNV_OFFSET, u64(len(data)))
+	return mix_bytes(h, data)
+}
+
+@(private, require_results)
+digest_whole_doc :: proc(data: []u8) -> (u64, bool) {
+	doc, err := njson.parse_bytes(data, njson.OPTS_DEFAULT, context.allocator)
+	if err.code != .None { return 0, false }
+	defer njson.document_destroy(&doc)
+	return digest_node(&doc, doc.root), true
+}
+
+@(private, require_results)
+digest_bench_cfg :: proc(cfg: ^Bench_Config) -> u64 {
+	h := mix_str(FNV_OFFSET, cfg.version)
+	h = mix_u64(h, u64(cfg.threads))
+	h = mix_u64(h, u64(len(cfg.entries)))
+	for e in cfg.entries {
+		h = mix_u64(h, u64(e.id))
+		h = mix_str(h, e.name)
+		h = mix_str(h, e.host)
+		h = mix_u64(h, u64(e.port))
+		h = mix_f64(h, e.weight)
+		h = mix_u64(h, 1 if e.enabled else 0)
+		h = mix_str(h, e.protocol)
+	}
+	return h
+}
+
+@(private, require_results)
+digest_nested_cfg :: proc(cfg: ^Nested_Config) -> u64 {
+	h := mix_str(FNV_OFFSET, cfg.service_name)
+	h = mix_str(h, cfg.version)
+	h = mix_u64(h, u64(cfg.replicas))
+	h = mix_u64(h, 1 if cfg.enabled else 0)
+	h = mix_u64(h, u64(cfg.limits.cpu_millis))
+	h = mix_u64(h, u64(cfg.limits.memory_mb))
+	h = mix_u64(h, u64(cfg.limits.max_connections))
+	h = mix_u64(h, u64(cfg.limits.request_timeout_ms))
+	h = mix_str(h, cfg.network.listen_host)
+	h = mix_u64(h, u64(cfg.network.listen_port))
+	h = mix_u64(h, 1 if cfg.network.tls.enabled else 0)
+	h = mix_str(h, cfg.network.tls.cert_path)
+	h = mix_str(h, cfg.network.tls.key_path)
+	h = mix_str(h, cfg.network.tls.min_version)
+	h = mix_u64(h, u64(len(cfg.network.tls.ciphers)))
+	for s in cfg.network.tls.ciphers { h = mix_str(h, s) }
+	h = mix_u64(h, u64(len(cfg.network.upstreams)))
+	for u in cfg.network.upstreams {
+		h = mix_str(h, u.name)
+		h = mix_str(h, u.url)
+		h = mix_f64(h, u.weight)
+		h = mix_u64(h, u64(u.timeout_ms))
+		h = mix_u64(h, u64(u.retries))
+		h = mix_u64(h, u64(len(u.headers)))
+		for hd in u.headers { h = mix_str(h, hd.name); h = mix_str(h, hd.value) }
+	}
+	h = mix_str(h, cfg.logging.level)
+	h = mix_str(h, cfg.logging.format)
+	h = mix_f64(h, cfg.logging.sample_rate)
+	h = mix_u64(h, u64(len(cfg.logging.fields)))
+	for s in cfg.logging.fields { h = mix_str(h, s) }
+	h = mix_u64(h, u64(len(cfg.endpoints)))
+	for e in cfg.endpoints {
+		h = mix_str(h, e.path)
+		h = mix_str(h, e.method)
+		h = mix_u64(h, 1 if e.auth else 0)
+		h = mix_f64(h, e.rate_limit.rps)
+		h = mix_u64(h, u64(e.rate_limit.burst))
+		h = mix_u64(h, u64(len(e.handlers)))
+		for s in e.handlers { h = mix_str(h, s) }
+	}
+	h = mix_str(h, cfg.health_check.path)
+	h = mix_u64(h, u64(cfg.health_check.interval_ms))
+	h = mix_u64(h, u64(cfg.health_check.timeout_ms))
+	h = mix_u64(h, u64(cfg.health_check.unhealthy_threshold))
+	h = mix_u64(h, u64(len(cfg.feature_flags)))
+	for f in cfg.feature_flags { h = mix_str(h, f.name); h = mix_u64(h, 1 if f.enabled else 0) }
+	return h
+}
+
+@(private, require_results)
+digest_flat :: proc(records: []Flat_Record) -> u64 {
+	h := mix_u64(FNV_OFFSET, u64(len(records)))
+	for r in records {
+		h = mix_u64(h, u64(r.id))
+		h = mix_str(h, r.name)
+		h = mix_u64(h, 1 if r.active else 0)
+		h = mix_f64(h, r.score)
+		h = mix_str(h, r.tag)
+	}
+	return h
+}
+
+@(private, require_results)
+fmt_hash :: proc(tag: string, h: u64) -> string {
+	return fmt.aprintf("%s:%016x", tag, h)
+}

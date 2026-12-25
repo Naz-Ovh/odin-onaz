@@ -1,0 +1,456 @@
+/* Generated driver source for the competitor mode of tools/bench_njson/run.cjs. */
+#include <inttypes.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <time.h>
+
+#include "yyjson.h"
+
+typedef struct {
+    size_t current;
+    size_t peak;
+    bool active;
+} Track;
+
+static Track g_track;
+
+typedef union {
+    struct { size_t size; } s;
+    max_align_t align;
+} Alloc_Header;
+
+static void *track_malloc(void *ctx, size_t size) {
+    (void)ctx;
+    Alloc_Header *h = (Alloc_Header *)malloc(sizeof(Alloc_Header) + size);
+    if (!h) return NULL;
+    h->s.size = size;
+    if (g_track.active) {
+        g_track.current += size;
+        if (g_track.current > g_track.peak) g_track.peak = g_track.current;
+    }
+    return (void *)(h + 1);
+}
+
+static void *track_realloc(void *ctx, void *ptr, size_t old_size, size_t size) {
+    (void)ctx; (void)old_size;
+    if (!ptr) return track_malloc(NULL, size);
+    Alloc_Header *old = ((Alloc_Header *)ptr) - 1;
+    size_t old_n = old->s.size;
+    Alloc_Header *h = (Alloc_Header *)realloc(old, sizeof(Alloc_Header) + size);
+    if (!h) return NULL;
+    h->s.size = size;
+    if (g_track.active) {
+        if (size >= old_n) {
+            g_track.current += size - old_n;
+            if (g_track.current > g_track.peak) g_track.peak = g_track.current;
+        } else {
+            g_track.current -= old_n - size;
+        }
+    }
+    return (void *)(h + 1);
+}
+
+static void track_free(void *ctx, void *ptr) {
+    (void)ctx;
+    if (!ptr) return;
+    Alloc_Header *h = ((Alloc_Header *)ptr) - 1;
+    if (g_track.active) g_track.current -= h->s.size;
+    free(h);
+}
+
+static yyjson_alc track_alc(void) {
+    yyjson_alc a;
+    a.malloc = track_malloc;
+    a.realloc = track_realloc;
+    a.free = track_free;
+    a.ctx = NULL;
+    return a;
+}
+
+static const uint64_t FNV_OFFSET = UINT64_C(14695981039346656037);
+static const uint64_t FNV_PRIME = UINT64_C(1099511628211);
+
+static uint64_t mix_bytes(uint64_t h, const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) h = (h ^ (uint64_t)data[i]) * FNV_PRIME;
+    return h;
+}
+static uint64_t mix_u64(uint64_t h, uint64_t v) {
+    for (int i = 0; i < 8; i++) {
+        h = (h ^ ((v >> (i * 8)) & 0xff)) * FNV_PRIME;
+    }
+    return h;
+}
+static uint64_t mix_str(uint64_t h, const char *s, size_t len) {
+    h = mix_u64(h, (uint64_t)len);
+    return mix_bytes(h, (const uint8_t *)s, len);
+}
+static uint64_t mix_f64(uint64_t h, double v) {
+    uint64_t bits;
+    memcpy(&bits, &v, sizeof(bits));
+    return mix_u64(h, bits);
+}
+static uint64_t mix_hash(uint64_t h, uint64_t child) {
+    return (h ^ child) * FNV_PRIME;
+}
+
+static uint64_t digest_val(const yyjson_val *v) {
+    if (!v || yyjson_is_null(v)) return mix_bytes(FNV_OFFSET, (const uint8_t *)"z", 1);
+    if (yyjson_is_bool(v)) {
+        const char *t = yyjson_get_bool(v) ? "t" : "f";
+        return mix_bytes(FNV_OFFSET, (const uint8_t *)t, 1);
+    }
+    if (yyjson_is_num(v)) return mix_f64(mix_bytes(FNV_OFFSET, (const uint8_t *)"n", 1), yyjson_get_num(v));
+    if (yyjson_is_str(v)) {
+        return mix_str(mix_bytes(FNV_OFFSET, (const uint8_t *)"s", 1), yyjson_get_str(v), yyjson_get_len(v));
+    }
+    if (yyjson_is_arr(v)) {
+        size_t n = yyjson_arr_size(v);
+        uint64_t h = mix_u64(mix_bytes(FNV_OFFSET, (const uint8_t *)"a", 1), (uint64_t)n);
+        yyjson_arr_iter it = yyjson_arr_iter_with(v);
+        yyjson_val *elem;
+        while ((elem = yyjson_arr_iter_next(&it))) h = mix_hash(h, digest_val(elem));
+        return h;
+    }
+    if (yyjson_is_obj(v)) {
+        size_t n = yyjson_obj_size(v);
+        uint64_t h = mix_u64(mix_bytes(FNV_OFFSET, (const uint8_t *)"o", 1), (uint64_t)n);
+        uint64_t sum = 0;
+        yyjson_obj_iter it = yyjson_obj_iter_with(v);
+        yyjson_val *key;
+        while ((key = yyjson_obj_iter_next(&it))) {
+            yyjson_val *val = yyjson_obj_iter_get_val(key);
+            uint64_t kh = mix_str(FNV_OFFSET, yyjson_get_str(key), yyjson_get_len(key));
+            uint64_t vh = digest_val(val);
+            sum += (kh ^ vh) * FNV_PRIME;
+        }
+        return mix_hash(h, sum);
+    }
+    return FNV_OFFSET;
+}
+
+static uint64_t hash_bytes_result(const uint8_t *data, size_t len) {
+    uint64_t h = mix_u64(FNV_OFFSET, (uint64_t)len);
+    return mix_bytes(h, data, len);
+}
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} Buffer;
+
+typedef struct {
+    yyjson_doc *doc;
+    char *buf;
+    size_t cap;
+} Write_Ctx;
+
+typedef struct {
+    const uint8_t **docs;
+    size_t *lens;
+    size_t count;
+} Small_Docs;
+
+typedef struct {
+    const char *name;
+    double bytes;
+    void *user;
+    bool (*op)(void *);
+    bool (*peak_op)(void *);
+    char *(*check)(void *);
+    double units;
+} Row;
+
+static bool parse_op(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, NULL, NULL);
+    if (!doc) return false;
+    yyjson_doc_free(doc);
+    return true;
+}
+
+static bool parse_peak_op(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_alc alc = track_alc();
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, &alc, NULL);
+    if (!doc) return false;
+    yyjson_doc_free(doc);
+    return true;
+}
+
+static char *xstrdup(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = (char *)malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+static char *fmt_u64(const char *tag, uint64_t h) {
+    char *out = (char *)malloc(64);
+    snprintf(out, 64, "%s:%016" PRIx64, tag, h);
+    return out;
+}
+
+static char *check_parse(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, NULL, NULL);
+    if (!doc) return xstrdup("err");
+    uint64_t h = digest_val(yyjson_doc_get_root(doc));
+    yyjson_doc_free(doc);
+    return fmt_u64("d", h);
+}
+
+static bool write_op(void *user) {
+    Write_Ctx *c = (Write_Ctx *)user;
+    size_t n = yyjson_write_buf(c->buf, c->cap, c->doc, 0, NULL);
+    return n > 0;
+}
+
+static bool write_peak_op(void *user) {
+    Write_Ctx *c = (Write_Ctx *)user;
+    yyjson_alc alc = track_alc();
+    size_t len = 0;
+    char *out = yyjson_write_opts(c->doc, 0, &alc, &len, NULL);
+    if (!out) return false;
+    alc.free(alc.ctx, out);
+    return len > 0;
+}
+
+static char *check_write(void *user) {
+    Write_Ctx *c = (Write_Ctx *)user;
+    size_t n = yyjson_write_buf(c->buf, c->cap, c->doc, 0, NULL);
+    if (n == 0) return xstrdup("err");
+    yyjson_doc *doc = yyjson_read_opts(c->buf, n, 0, NULL, NULL);
+    if (!doc) return xstrdup("err");
+    uint64_t h = digest_val(yyjson_doc_get_root(doc));
+    yyjson_doc_free(doc);
+    return fmt_u64("w", h);
+}
+
+static bool get_field_op(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, NULL, NULL);
+    if (!doc) return false;
+    yyjson_val *v = yyjson_ptr_get(yyjson_doc_get_root(doc), "/network/tls/min_version");
+    bool ok = v && yyjson_is_str(v) && strcmp(yyjson_get_str(v), "TLSv1.3") == 0;
+    yyjson_doc_free(doc);
+    return ok;
+}
+
+static bool get_field_peak_op(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_alc alc = track_alc();
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, &alc, NULL);
+    if (!doc) return false;
+    yyjson_val *v = yyjson_ptr_get(yyjson_doc_get_root(doc), "/network/tls/min_version");
+    bool ok = v && yyjson_is_str(v) && strcmp(yyjson_get_str(v), "TLSv1.3") == 0;
+    yyjson_doc_free(doc);
+    return ok;
+}
+
+static char *check_get_field(void *user) {
+    Buffer *b = (Buffer *)user;
+    yyjson_doc *doc = yyjson_read_opts((char *)b->data, b->len, 0, NULL, NULL);
+    if (!doc) return xstrdup("err");
+    yyjson_val *v = yyjson_ptr_get(yyjson_doc_get_root(doc), "/network/tls/min_version");
+    if (!v || !yyjson_is_str(v)) { yyjson_doc_free(doc); return xstrdup("err"); }
+    char *out = (char *)malloc(64);
+    snprintf(out, 64, "field:%s", yyjson_get_str(v));
+    yyjson_doc_free(doc);
+    return out;
+}
+
+static bool many_small_op(void *user) {
+    Small_Docs *sd = (Small_Docs *)user;
+    for (size_t i = 0; i < sd->count; i++) {
+        yyjson_doc *doc = yyjson_read_opts((char *)sd->docs[i], sd->lens[i], 0, NULL, NULL);
+        if (!doc) return false;
+        yyjson_doc_free(doc);
+    }
+    return true;
+}
+
+static bool many_small_peak_op(void *user) {
+    Small_Docs *sd = (Small_Docs *)user;
+    yyjson_alc alc = track_alc();
+    for (size_t i = 0; i < sd->count; i++) {
+        yyjson_doc *doc = yyjson_read_opts((char *)sd->docs[i], sd->lens[i], 0, &alc, NULL);
+        if (!doc) return false;
+        yyjson_doc_free(doc);
+    }
+    return true;
+}
+
+static char *check_many_small(void *user) {
+    Small_Docs *sd = (Small_Docs *)user;
+    uint64_t h = mix_u64(FNV_OFFSET, (uint64_t)sd->count);
+    for (size_t i = 0; i < sd->count; i++) {
+        yyjson_doc *doc = yyjson_read_opts((char *)sd->docs[i], sd->lens[i], 0, NULL, NULL);
+        if (!doc) return xstrdup("err");
+        h += digest_val(yyjson_doc_get_root(doc));
+        yyjson_doc_free(doc);
+    }
+    return fmt_u64("m", h);
+}
+
+static double now_seconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static long minor_faults(void) {
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_minflt;
+}
+
+static double measure_time(Row *row, long *faults) {
+    for (int i = 0; i < 2; i++) {
+        if (!row->op(row->user)) { fprintf(stderr, "yyjson_worker: op failed for %s\n", row->name); exit(1); }
+    }
+    double t0 = now_seconds();
+    if (!row->op(row->user)) exit(1);
+    double one = now_seconds() - t0;
+    long long reps = 1;
+    if (one > 0.0) reps = (long long)(2e-3 / one);
+    if (reps < 1) reps = 1;
+    if (reps > 1000000) reps = 1000000;
+    long f0 = minor_faults();
+    double best = 1e30;
+    for (int s = 0; s < 3; s++) {
+        double start = now_seconds();
+        for (long long i = 0; i < reps; i++) {
+            if (!row->op(row->user)) exit(1);
+        }
+        double ns = (now_seconds() - start) * 1e9 / (double)reps;
+        if (ns < best) best = ns;
+    }
+    *faults = minor_faults() - f0;
+    return best;
+}
+
+static long long measure_peak(Row *row) {
+    g_track.current = 0;
+    g_track.peak = 0;
+    g_track.active = true;
+    bool ok = row->peak_op(row->user);
+    g_track.active = false;
+    return ok ? (long long)g_track.peak : -1;
+}
+
+static uint8_t *read_file(const char *path, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "yyjson_worker: cannot read %s\n", path); exit(2); }
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n < 0) exit(2);
+    uint8_t *buf = (uint8_t *)malloc((size_t)n + 1);
+    if (!buf) exit(2);
+    if (fread(buf, 1, (size_t)n, f) != (size_t)n) exit(2);
+    buf[n] = 0;
+    fclose(f);
+    *out_len = (size_t)n;
+    return buf;
+}
+
+static void emit_row(Row *row) {
+    long faults = 0;
+    double ns = measure_time(row, &faults);
+    long long peak = measure_peak(row);
+    char *chk = row->check(row->user);
+    printf("RESULT\t%s\t%.3f\t%.4f\t%lld\t%ld\t%s\n", row->name, row->bytes, ns / row->units, peak, faults, chk);
+    free(chk);
+}
+
+int main(int argc, char **argv) {
+    const char *data_dir = NULL;
+    const char *small_path = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (strncmp(argv[i], "--data=", 7) == 0) data_dir = argv[i] + 7;
+        else if (strncmp(argv[i], "--small=", 8) == 0) small_path = argv[i] + 8;
+    }
+    if (!data_dir || !small_path) {
+        fprintf(stderr, "yyjson_worker: need --data= and --small=\n");
+        return 2;
+    }
+    const char *files[6] = {
+        "twitter.json", "citm_catalog.json", "canada.json",
+        "gsoc-2018.json", "book.json", "bench_config.json",
+    };
+    const char *labels[6] = {
+        "twitter", "citm_catalog", "canada", "gsoc-2018", "book", "bench_config",
+    };
+    char path[1024];
+    for (int i = 0; i < 6; i++) {
+        snprintf(path, sizeof(path), "%s/%s", data_dir, files[i]);
+        size_t len = 0;
+        uint8_t *data = read_file(path, &len);
+        Buffer b = { data, len };
+        char name[160];
+        snprintf(name, sizeof(name), "dom_parse/%s", labels[i]);
+        Row pr = { name, (double)len, &b, parse_op, parse_peak_op, check_parse, 1.0 };
+        emit_row(&pr);
+
+        yyjson_doc *doc = yyjson_read_opts((char *)data, len, 0, NULL, NULL);
+        if (!doc) { fprintf(stderr, "yyjson_worker: parse failed\n"); return 1; }
+        Write_Ctx wc;
+        wc.doc = doc;
+        wc.cap = len * 4 + 1024;
+        wc.buf = (char *)malloc(wc.cap);
+        snprintf(name, sizeof(name), "dom_write/%s", labels[i]);
+        Row wr = { name, (double)len, &wc, write_op, write_peak_op, check_write, 1.0 };
+        emit_row(&wr);
+        free(wc.buf);
+        yyjson_doc_free(doc);
+        free(data);
+    }
+    {
+        snprintf(path, sizeof(path), "%s/nested_config.json", data_dir);
+        size_t len = 0;
+        uint8_t *data = read_file(path, &len);
+        Buffer b = { data, len };
+        Row r = { "get_field/nested_config", (double)len, &b, get_field_op, get_field_peak_op, check_get_field, 1.0 };
+        emit_row(&r);
+        free(data);
+    }
+    {
+        size_t len = 0;
+        uint8_t *data = read_file(small_path, &len);
+        size_t count = 0;
+        size_t total = 0;
+        for (size_t i = 0; i < len; i++) {
+            if (data[i] == '\n' && i > 0 && data[i - 1] != '\n') { count++; }
+        }
+        if (len > 0 && data[len - 1] != '\n') count++;
+        const uint8_t **docs = (const uint8_t **)malloc(sizeof(uint8_t *) * (count ? count : 1));
+        size_t *lens = (size_t *)malloc(sizeof(size_t) * (count ? count : 1));
+        size_t idx = 0;
+        size_t start = 0;
+        for (size_t i = 0; i <= len; i++) {
+            if (i == len || data[i] == '\n') {
+                if (i > start) {
+                    docs[idx] = data + start;
+                    lens[idx] = i - start;
+                    total += i - start;
+                    idx++;
+                }
+                start = i + 1;
+            }
+        }
+        count = idx;
+        Small_Docs sd = { docs, lens, count };
+        Row r = { "many_small_docs", count ? (double)total / (double)count : 0.0, &sd,
+                  many_small_op, many_small_peak_op, check_many_small, (double)count };
+        emit_row(&r);
+        free(docs);
+        free(lens);
+        free(data);
+    }
+    return 0;
+}

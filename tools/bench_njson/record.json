@@ -1,0 +1,8 @@
+{
+  "reference_commit": "07d91eac0bc48a57af29377fa86adf552a546945",
+  "note": "Fixed reference for tools/bench_njson/run.cjs. Move only to a commit where every row is same or faster and no allocation count or peak rose; never move it down.",
+  "competitors": {
+    "sonic_rs": "0.5.12",
+    "yyjson": "0.13.0"
+  }
+}

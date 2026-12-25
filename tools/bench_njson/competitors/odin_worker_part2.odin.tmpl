@@ -1,0 +1,516 @@
+
+// --- core ops ---
+@(private)
+op_parse :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	doc, err := njson.parse_bytes(ref.bytes, njson.OPTS_DEFAULT, alloc)
+	if err.code != .None { return false }
+	njson.document_destroy(&doc)
+	return true
+}
+
+@(private, require_results)
+check_parse :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	h, ok := digest_whole_doc(ref.bytes)
+	if !ok { return "err" }
+	return fmt_hash("d", h)
+}
+
+@(private)
+op_write :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ctx := (^Write_Ctx)(user)
+	clear(&ctx.buf)
+	err := njson.emit_to_buffer(ctx.doc, &ctx.buf)
+	return err == .None && len(ctx.buf) > 0
+}
+
+@(private)
+op_write_peak :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ctx := (^Write_Ctx)(user)
+	out, err := njson.emit_bytes(ctx.doc, njson.EMIT_DEFAULT, alloc)
+	return err == .None && len(out) > 0
+}
+
+@(private, require_results)
+check_write :: proc(user: rawptr) -> string {
+	ctx := (^Write_Ctx)(user)
+	clear(&ctx.buf)
+	if njson.emit_to_buffer(ctx.doc, &ctx.buf) != .None { return "err" }
+	h, ok := digest_whole_doc(ctx.buf[:])
+	if !ok { return "err" }
+	return fmt_hash("w", h)
+}
+
+@(private)
+op_skip :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	c := njson.cursor_init(ref.bytes)
+	if err := njson.cursor_skip(&c); err.code != .None { return false }
+	return njson.cursor_eof(&c)
+}
+
+@(private, require_results)
+check_skip :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	return fmt.aprintf("skip:%d", len(ref.bytes))
+}
+
+@(private)
+op_get_field :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	c := njson.cursor_init(ref.bytes)
+	if !cursor_find_path(&c, "network") { return false }
+	if !cursor_find_path(&c, "tls") { return false }
+	found, err := njson.cursor_find_field(&c, "min_version")
+	if err.code != .None || !found { return false }
+	s, _, serr := njson.cursor_read_string(&c, nil)
+	return serr.code == .None && s == "TLSv1.3"
+}
+
+@(private, require_results)
+cursor_find_path :: proc(c: ^njson.Cursor, key: string) -> bool {
+	found, err := njson.cursor_find_field(c, key)
+	return err.code == .None && found
+}
+
+@(private, require_results)
+check_get_field :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	c := njson.cursor_init(ref.bytes)
+	if !cursor_find_path(&c, "network") { return "err" }
+	if !cursor_find_path(&c, "tls") { return "err" }
+	found, err := njson.cursor_find_field(&c, "min_version")
+	if err.code != .None || !found { return "err" }
+	s, _, serr := njson.cursor_read_string(&c, nil)
+	if serr.code != .None { return "err" }
+	return fmt.aprintf("field:%s", s)
+}
+
+@(private)
+op_many_small :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	sd := (^Small_Docs)(user)
+	for doc_bytes in sd.docs {
+		doc, err := njson.parse_bytes(doc_bytes, njson.OPTS_DEFAULT, alloc)
+		if err.code != .None { return false }
+		njson.document_destroy(&doc)
+	}
+	return true
+}
+
+@(private)
+op_many_small_peak :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	sd := (^Small_Docs)(user)
+	if len(sd.docs) == 0 { return true }
+	doc, err := njson.parse_bytes(sd.docs[0], njson.OPTS_DEFAULT, alloc)
+	if err.code != .None { return false }
+	njson.document_destroy(&doc)
+	return true
+}
+
+@(private, require_results)
+check_many_small :: proc(user: rawptr) -> string {
+	sd := (^Small_Docs)(user)
+	h := mix_u64(FNV_OFFSET, u64(len(sd.docs)))
+	for doc_bytes in sd.docs {
+		dh, ok := digest_whole_doc(doc_bytes)
+		if !ok { return "err" }
+		h += dh
+	}
+	return fmt_hash("m", h)
+}
+
+// njson has no public destroy proc for unmarshaled structs at HEAD; free fields with the caller allocator manually.
+@(private)
+free_string :: #force_inline proc(s: string, alloc: runtime.Allocator) {
+	if len(s) > 0 { delete(s, alloc) }
+}
+
+@(private)
+free_strings :: proc(list: []string, alloc: runtime.Allocator) {
+	for s in list { free_string(s, alloc) }
+	if list != nil { delete(list, alloc) }
+}
+
+@(private)
+free_bench_cfg :: proc(cfg: ^Bench_Config, alloc: runtime.Allocator) {
+	free_string(cfg.version, alloc)
+	for &e in cfg.entries {
+		free_string(e.name, alloc)
+		free_string(e.host, alloc)
+		free_string(e.protocol, alloc)
+	}
+	if cfg.entries != nil { delete(cfg.entries, alloc) }
+}
+
+@(private)
+free_nested_cfg :: proc(cfg: ^Nested_Config, alloc: runtime.Allocator) {
+	free_string(cfg.service_name, alloc)
+	free_string(cfg.version, alloc)
+	free_string(cfg.network.listen_host, alloc)
+	free_string(cfg.network.tls.cert_path, alloc)
+	free_string(cfg.network.tls.key_path, alloc)
+	free_string(cfg.network.tls.min_version, alloc)
+	free_strings(cfg.network.tls.ciphers, alloc)
+	for &u in cfg.network.upstreams {
+		free_string(u.name, alloc)
+		free_string(u.url, alloc)
+		for &h in u.headers {
+			free_string(h.name, alloc)
+			free_string(h.value, alloc)
+		}
+		if u.headers != nil { delete(u.headers, alloc) }
+	}
+	if cfg.network.upstreams != nil { delete(cfg.network.upstreams, alloc) }
+	free_string(cfg.logging.level, alloc)
+	free_string(cfg.logging.format, alloc)
+	free_strings(cfg.logging.fields, alloc)
+	for &e in cfg.endpoints {
+		free_string(e.path, alloc)
+		free_string(e.method, alloc)
+		free_strings(e.handlers, alloc)
+	}
+	if cfg.endpoints != nil { delete(cfg.endpoints, alloc) }
+	free_string(cfg.health_check.path, alloc)
+	for &f in cfg.feature_flags { free_string(f.name, alloc) }
+	if cfg.feature_flags != nil { delete(cfg.feature_flags, alloc) }
+}
+
+@(private)
+free_flat :: proc(records: []Flat_Record, alloc: runtime.Allocator) {
+	for &r in records {
+		free_string(r.name, alloc)
+		free_string(r.tag, alloc)
+	}
+	if records != nil { delete(records, alloc) }
+}
+
+// --- user ops ---
+@(private)
+op_unmarshal_bench :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	dst: Bench_Config
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, alloc)
+	if err.kind != .None { return false }
+	ok := dst.version == "2.1.0" && len(dst.entries) == 1000
+	free_bench_cfg(&dst, alloc)
+	return ok
+}
+
+@(private, require_results)
+check_unmarshal_bench :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	dst: Bench_Config
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, context.allocator)
+	if err.kind != .None { return "err" }
+	return fmt_hash("ub", digest_bench_cfg(&dst))
+}
+
+@(private)
+op_unmarshal_nested :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	dst: Nested_Config
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, alloc)
+	if err.kind != .None { return false }
+	ok := dst.version == "2.4.1" && len(dst.endpoints) == 32
+	free_nested_cfg(&dst, alloc)
+	return ok
+}
+
+@(private, require_results)
+check_unmarshal_nested :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	dst: Nested_Config
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, context.allocator)
+	if err.kind != .None { return "err" }
+	return fmt_hash("un", digest_nested_cfg(&dst))
+}
+
+@(private)
+op_unmarshal_flat :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ref := (^Byte_Ref)(user)
+	dst: []Flat_Record
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, alloc)
+	if err.kind != .None { return false }
+	ok := len(dst) == 1000
+	free_flat(dst, alloc)
+	return ok
+}
+
+@(private, require_results)
+check_unmarshal_flat :: proc(user: rawptr) -> string {
+	ref := (^Byte_Ref)(user)
+	dst: []Flat_Record
+	err := njson.unmarshal(ref.bytes, &dst, njson.UNMARSHAL_DEFAULT, context.allocator)
+	if err.kind != .None { return "err" }
+	return fmt_hash("uf", digest_flat(dst))
+}
+
+@(private)
+op_marshal_bench :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	err := njson.marshal_to_buffer(&ctx.buf, ctx.bench)
+	return err == .None && len(ctx.buf) > 0
+}
+
+@(private)
+op_marshal_bench_peak :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	out, err := njson.marshal_string(ctx.bench, njson.MARSHAL_DEFAULT, alloc)
+	return err == .None && len(out) > 0
+}
+
+@(private)
+op_marshal_nested :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	err := njson.marshal_to_buffer(&ctx.buf, ctx.nested)
+	return err == .None && len(ctx.buf) > 0
+}
+
+@(private)
+op_marshal_nested_peak :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	out, err := njson.marshal_string(ctx.nested, njson.MARSHAL_DEFAULT, alloc)
+	return err == .None && len(out) > 0
+}
+
+@(private)
+op_marshal_flat :: proc(user: rawptr, _: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	err := njson.marshal_to_buffer(&ctx.buf, ctx.flat)
+	return err == .None && len(ctx.buf) > 0
+}
+
+@(private)
+op_marshal_flat_peak :: proc(user: rawptr, alloc: runtime.Allocator) -> bool {
+	ctx := (^Marshal_Ctx)(user)
+	out, err := njson.marshal_string(ctx.flat, njson.MARSHAL_DEFAULT, alloc)
+	return err == .None && len(out) > 0
+}
+
+@(private)
+run_check_marshal_bench :: proc(user: rawptr) -> string {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	if njson.marshal_to_buffer(&ctx.buf, ctx.bench) != .None { return "err" }
+	return fmt_hash("mb", hash_bytes_result(ctx.buf[:]))
+}
+
+@(private)
+run_check_marshal_nested :: proc(user: rawptr) -> string {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	if njson.marshal_to_buffer(&ctx.buf, ctx.nested) != .None { return "err" }
+	return fmt_hash("mn", hash_bytes_result(ctx.buf[:]))
+}
+
+@(private)
+run_check_marshal_flat :: proc(user: rawptr) -> string {
+	ctx := (^Marshal_Ctx)(user)
+	clear(&ctx.buf)
+	if njson.marshal_to_buffer(&ctx.buf, ctx.flat) != .None { return "err" }
+	return fmt_hash("mf", hash_bytes_result(ctx.buf[:]))
+}
+
+@(private, require_results)
+measure_peak :: proc(row: ^Row) -> i64 {
+	arena: vmem.Arena
+	if err := vmem.arena_init_growing(&arena, 1 << 20); err != nil { return 0 }
+	defer vmem.arena_destroy(&arena)
+	a := vmem.arena_allocator(&arena)
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, a)
+	defer mem.tracking_allocator_destroy(&track)
+	talloc := mem.tracking_allocator(&track)
+	if !call_op_proc(row, row.peak_op, talloc) { return -1 }
+	return track.peak_memory_allocated
+}
+
+@(private, require_results)
+measure_time :: proc(row: ^Row, arena_buf: []u8, arena_mode: bool) -> (best: f64, faults: i64) {
+	arena: mem.Arena
+	alloc: runtime.Allocator
+	if arena_mode {
+		mem.arena_init(&arena, arena_buf)
+		alloc = mem.arena_allocator(&arena)
+	} else {
+		alloc = context.allocator
+	}
+	reset_arena :: #force_inline proc(enabled: bool, a: ^mem.Arena) {
+		if enabled { mem.arena_free_all(a) }
+	}
+	for _ in 0 ..< 2 {
+		assert(call_op_proc(row, row.op, alloc))
+		reset_arena(arena_mode, &arena)
+	}
+	t0 := time.tick_now()
+	assert(call_op_proc(row, row.op, alloc))
+	one := time.duration_seconds(time.tick_since(t0))
+	reset_arena(arena_mode, &arena)
+	reps := 1
+	if one > 0 {
+		reps = int((2e-3) / one)
+	}
+	if reps < 1 { reps = 1 } else if reps > 1_000_000 { reps = 1_000_000 }
+	f0 := minor_faults()
+	best = f64(1e30)
+	for _ in 0 ..< 3 {
+		start := time.tick_now()
+		for _ in 0 ..< reps {
+			assert(call_op_proc(row, row.op, alloc))
+			reset_arena(arena_mode, &arena)
+		}
+		ns := time.duration_seconds(time.tick_since(start)) * 1e9 / f64(reps)
+		if ns < best { best = ns }
+	}
+	f1 := minor_faults()
+	faults = f1 - f0
+	return
+}
+
+@(private)
+add_row :: proc(rows: ^[dynamic]Row, name: string, bytes: f64, user: rawptr, op: Op, peak_op: Op, check: Check_Op, units := 1.0) {
+	append(rows, Row{name, bytes, user, op, peak_op, check, units})
+}
+
+@(private, require_results)
+split_lines :: proc(data: []u8, alloc: runtime.Allocator) -> (docs: [][]u8, total: int) {
+	count := 0
+	start := 0
+	for i in 0 ..< len(data) {
+		if data[i] == '\n' {
+			if i > start { count += 1; total += i - start }
+			start = i + 1
+		}
+	}
+	if start < len(data) { count += 1; total += len(data) - start }
+	docs = make([][]u8, count, alloc)
+	idx := 0
+	start = 0
+	for i in 0 ..< len(data) {
+		if data[i] == '\n' {
+			if i > start { docs[idx] = data[start:i]; idx += 1 }
+			start = i + 1
+		}
+	}
+	if start < len(data) { docs[idx] = data[start:] }
+	return
+}
+
+@(private, require_results)
+load_data_file :: proc(data_dir, name: string) -> []u8 {
+	path := fmt.aprintf("%s/%s", data_dir, name)
+	defer delete(path)
+	return read_file(path)
+}
+
+main :: proc() {
+	data_dir := ""
+	small_path := ""
+	arena_mode := false
+	for i in 1 ..< len(os.args) {
+		arg := os.args[i]
+		if strings.has_prefix(arg, "--data=") {
+			data_dir = arg[len("--data="):]
+		} else if strings.has_prefix(arg, "--small=") {
+			small_path = arg[len("--small="):]
+		} else if arg == "--mode=arena" {
+			arena_mode = true
+		}
+	}
+	if data_dir == "" || small_path == "" {
+		fmt.eprintln("odin_worker: need --data= and --small=")
+		os.exit(2)
+	}
+	fixture_arena: vmem.Arena
+	if err := vmem.arena_init_growing(&fixture_arena); err != nil { os.exit(2) }
+	defer vmem.arena_destroy(&fixture_arena)
+	fixture_alloc := vmem.arena_allocator(&fixture_arena)
+
+	names := [?]string{"twitter", "citm_catalog", "canada", "gsoc-2018", "book", "bench_config"}
+	files := [?]string{"twitter.json", "citm_catalog.json", "canada.json", "gsoc-2018.json", "book.json", "bench_config.json"}
+	rows: [dynamic]Row
+	defer delete(rows)
+
+	for idx in 0 ..< len(names) {
+		data := load_data_file(data_dir, files[idx])
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{data}
+		add_row(&rows, fmt.aprintf("dom_parse/%s", names[idx], allocator = fixture_alloc), f64(len(data)), ref, op_parse, op_parse, check_parse)
+		doc, perr := njson.parse_bytes(data, njson.OPTS_DEFAULT, context.allocator)
+		if perr.code != .None { fmt.eprintln("parse failed"); os.exit(2) }
+		pdoc := new(njson.Document, context.allocator)
+		pdoc^ = doc
+		wctx := new(Write_Ctx, fixture_alloc)
+		wctx^ = Write_Ctx{doc = pdoc}
+		wctx.buf = make([dynamic]u8, 0, len(data) + 64, context.allocator)
+		add_row(&rows, fmt.aprintf("dom_write/%s", names[idx], allocator = fixture_alloc), f64(len(data)), wctx, op_write, op_write_peak, check_write)
+	}
+
+	{
+		tw := load_data_file(data_dir, "twitter.json")
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{tw}
+		add_row(&rows, "skip_scan/twitter", f64(len(tw)), ref, op_skip, op_skip, check_skip)
+	}
+	{
+		nested_bytes := load_data_file(data_dir, "nested_config.json")
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{nested_bytes}
+		add_row(&rows, "get_field/nested_config", f64(len(nested_bytes)), ref, op_get_field, op_get_field, check_get_field)
+	}
+	{
+		small_bytes := read_file(small_path)
+		sdocs, total := split_lines(small_bytes, fixture_alloc)
+		sd := new(Small_Docs, fixture_alloc)
+		sd^ = Small_Docs{docs = sdocs, total_bytes = total}
+		add_row(&rows, "many_small_docs", f64(total) / f64(len(sdocs)), sd, op_many_small, op_many_small_peak, check_many_small, f64(len(sdocs)))
+	}
+
+	bench_bytes := load_data_file(data_dir, "bench_config.json")
+	nested_bytes := load_data_file(data_dir, "nested_config.json")
+	flat_bytes := load_data_file(data_dir, "flat_records.json")
+	{
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{bench_bytes}
+		add_row(&rows, "unmarshal/owned/bench_config", f64(len(bench_bytes)), ref, op_unmarshal_bench, op_unmarshal_bench, check_unmarshal_bench)
+	}
+	{
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{nested_bytes}
+		add_row(&rows, "unmarshal/owned/nested_config", f64(len(nested_bytes)), ref, op_unmarshal_nested, op_unmarshal_nested, check_unmarshal_nested)
+	}
+	{
+		ref := new(Byte_Ref, fixture_alloc)
+		ref^ = Byte_Ref{flat_bytes}
+		add_row(&rows, "unmarshal/owned/flat_1000", f64(len(flat_bytes)), ref, op_unmarshal_flat, op_unmarshal_flat, check_unmarshal_flat)
+	}
+
+	mctx := new(Marshal_Ctx, fixture_alloc)
+	ctx_prev := context.allocator
+	_ = njson.unmarshal(bench_bytes, &mctx.bench, njson.UNMARSHAL_DEFAULT, context.allocator)
+	_ = njson.unmarshal(nested_bytes, &mctx.nested, njson.UNMARSHAL_DEFAULT, context.allocator)
+	_ = njson.unmarshal(flat_bytes, &mctx.flat, njson.UNMARSHAL_DEFAULT, context.allocator)
+	context.allocator = ctx_prev
+	mctx.buf = make([dynamic]u8, 0, 256 * 1024, context.allocator)
+	add_row(&rows, "marshal/bench_config", f64(len(bench_bytes)), mctx, op_marshal_bench, op_marshal_bench_peak, run_check_marshal_bench)
+	add_row(&rows, "marshal/nested_config", f64(len(nested_bytes)), mctx, op_marshal_nested, op_marshal_nested_peak, run_check_marshal_nested)
+	add_row(&rows, "marshal/flat_1000", f64(len(flat_bytes)), mctx, op_marshal_flat, op_marshal_flat_peak, run_check_marshal_flat)
+
+	arena_buf: []u8
+	if arena_mode {
+		arena_buf = make([]u8, 64 * mem.Megabyte)
+		for &b in arena_buf { b = 1 }
+	}
+	defer if arena_buf != nil { delete(arena_buf) }
+	for &row in rows {
+		ns, faults := measure_time(&row, arena_buf, arena_mode)
+		ns /= row.units
+		peak := measure_peak(&row)
+		chk := row.check(row.user)
+		fmt.printfln("RESULT\t%s\t%.3f\t%.4f\t%d\t%d\t%s", row.name, row.bytes, ns, peak, faults, chk)
+	}
+}

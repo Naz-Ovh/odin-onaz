@@ -1,0 +1,526 @@
+// Generated driver source for the competitor mode of tools/bench_njson/run.cjs.
+use sonic_rs::{from_slice, from_slice_unchecked, get_from_slice, to_vec, to_writer, JsonContainerTrait, JsonValueTrait, Value, Deserialize, Serialize};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Instant;
+
+#[repr(C)]
+struct Timeval { tv_sec: i64, tv_usec: i64 }
+#[repr(C)]
+struct RUsage {
+    utime: Timeval, stime: Timeval, maxrss: i64, ixrss: i64, idrss: i64, isrss: i64,
+    minflt: i64, majflt: i64, nswap: i64, inblock: i64, oublock: i64, msgsnd: i64,
+    msgrcv: i64, nsignals: i64, nvcsw: i64, nivcsw: i64,
+}
+extern "C" { fn getrusage(who: i32, usage: *mut RUsage) -> i32; }
+fn minor_faults() -> i64 {
+    let mut ru: RUsage = unsafe { std::mem::zeroed() };
+    unsafe { getrusage(0, &mut ru); }
+    ru.minflt
+}
+
+struct Track;
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Track {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let p = System.alloc(layout);
+        if !p.is_null() && ACTIVE.load(Ordering::Relaxed) {
+            let cur = CURRENT.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+            PEAK.fetch_max(cur, Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout);
+        if ACTIVE.load(Ordering::Relaxed) {
+            CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
+        }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let old = layout.size();
+        let p = System.realloc(ptr, layout, new_size);
+        if !p.is_null() && ACTIVE.load(Ordering::Relaxed) {
+            if new_size >= old {
+                let cur = CURRENT.fetch_add(new_size - old, Ordering::Relaxed) + new_size - old;
+                PEAK.fetch_max(cur, Ordering::Relaxed);
+            } else {
+                CURRENT.fetch_sub(old - new_size, Ordering::Relaxed);
+            }
+        }
+        p
+    }
+}
+#[global_allocator]
+static ALLOC: Track = Track;
+
+const FNV_OFFSET: u64 = 14695981039346656037;
+const FNV_PRIME: u64 = 1099511628211;
+
+fn mix_bytes(mut h: u64, data: &[u8]) -> u64 {
+    for &b in data {
+        h = (h ^ b as u64).wrapping_mul(FNV_PRIME);
+    }
+    h
+}
+fn mix_u64(h: u64, v: u64) -> u64 {
+    let mut x = h;
+    for i in 0..8 {
+        let b = ((v >> (i * 8)) & 0xff) as u64;
+        x = (x ^ b).wrapping_mul(FNV_PRIME);
+    }
+    x
+}
+fn mix_str(h: u64, s: &str) -> u64 {
+    mix_bytes(mix_u64(h, s.len() as u64), s.as_bytes())
+}
+fn mix_f64(h: u64, v: f64) -> u64 {
+    mix_u64(h, v.to_bits())
+}
+fn mix_hash(h: u64, child: u64) -> u64 {
+    (h ^ child).wrapping_mul(FNV_PRIME)
+}
+fn hash_bytes_result(data: &[u8]) -> u64 {
+    mix_bytes(mix_u64(FNV_OFFSET, data.len() as u64), data)
+}
+
+fn digest_value(v: &Value) -> u64 {
+    if v.is_null() {
+        return mix_bytes(FNV_OFFSET, b"z");
+    }
+    if v.is_boolean() {
+        let b: &[u8] = if v.is_true() { b"t" } else { b"f" };
+        return mix_bytes(FNV_OFFSET, b);
+    }
+    if v.is_number() {
+        return mix_f64(mix_bytes(FNV_OFFSET, b"n"), v.as_f64().unwrap_or(0.0));
+    }
+    if v.is_str() {
+        return mix_str(mix_bytes(FNV_OFFSET, b"s"), v.as_str().unwrap_or(""));
+    }
+    if v.is_array() {
+        let arr = v.as_array().unwrap();
+        let mut h = mix_u64(mix_bytes(FNV_OFFSET, b"a"), arr.len() as u64);
+        for elem in arr {
+            h = mix_hash(h, digest_value(elem));
+        }
+        return h;
+    }
+    if v.is_object() {
+        let obj = v.as_object().unwrap();
+        let mut h = mix_u64(mix_bytes(FNV_OFFSET, b"o"), obj.len() as u64);
+        let mut sum: u64 = 0;
+        for (k, val) in obj.iter() {
+            let kh = mix_str(FNV_OFFSET, k);
+            let vh = digest_value(val);
+            sum = sum.wrapping_add((kh ^ vh).wrapping_mul(FNV_PRIME));
+        }
+        return mix_hash(h, sum);
+    }
+    FNV_OFFSET
+}
+
+#[derive(Deserialize, Serialize)]
+struct HeaderOwned { name: String, value: String }
+#[derive(Deserialize, Serialize)]
+struct RateLimitOwned { rps: f64, burst: i64 }
+#[derive(Deserialize, Serialize)]
+struct ServiceLimitsOwned { cpu_millis: i64, memory_mb: i64, max_connections: i64, request_timeout_ms: i64 }
+#[derive(Deserialize, Serialize)]
+struct TlsConfigOwned { enabled: bool, cert_path: String, key_path: String, min_version: String, ciphers: Vec<String> }
+#[derive(Deserialize, Serialize)]
+struct UpstreamOwned { name: String, url: String, weight: f64, timeout_ms: i64, retries: i64, headers: Vec<HeaderOwned> }
+#[derive(Deserialize, Serialize)]
+struct NetworkConfigOwned { listen_host: String, listen_port: u16, tls: TlsConfigOwned, upstreams: Vec<UpstreamOwned> }
+#[derive(Deserialize, Serialize)]
+struct LoggingConfigOwned { level: String, format: String, sample_rate: f64, fields: Vec<String> }
+#[derive(Deserialize, Serialize)]
+struct EndpointOwned { path: String, method: String, auth: bool, rate_limit: RateLimitOwned, handlers: Vec<String> }
+#[derive(Deserialize, Serialize)]
+struct HealthCheckOwned { path: String, interval_ms: i64, timeout_ms: i64, unhealthy_threshold: i64 }
+#[derive(Deserialize, Serialize)]
+struct FeatureFlagOwned { name: String, enabled: bool }
+#[derive(Deserialize, Serialize)]
+struct NestedConfigOwned {
+    service_name: String, version: String, replicas: i64, enabled: bool,
+    limits: ServiceLimitsOwned, network: NetworkConfigOwned, logging: LoggingConfigOwned,
+    endpoints: Vec<EndpointOwned>, health_check: HealthCheckOwned, feature_flags: Vec<FeatureFlagOwned>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct BenchEntryOwned { id: i64, name: String, host: String, port: u16, weight: f64, enabled: bool, protocol: String }
+#[derive(Deserialize, Serialize)]
+struct BenchConfigOwned { version: String, threads: i64, entries: Vec<BenchEntryOwned> }
+#[derive(Deserialize, Serialize)]
+struct FlatRecordOwned { id: i64, name: String, active: bool, score: f64, tag: String }
+
+#[derive(Deserialize)]
+struct HeaderBorrowed<'a> { name: &'a str, value: &'a str }
+#[derive(Deserialize)]
+struct RateLimitBorrowed { rps: f64, burst: i64 }
+#[derive(Deserialize)]
+struct ServiceLimitsBorrowed { cpu_millis: i64, memory_mb: i64, max_connections: i64, request_timeout_ms: i64 }
+#[derive(Deserialize)]
+struct TlsConfigBorrowed<'a> { enabled: bool, cert_path: &'a str, key_path: &'a str, min_version: &'a str, ciphers: Vec<&'a str> }
+#[derive(Deserialize)]
+struct UpstreamBorrowed<'a> { name: &'a str, url: &'a str, weight: f64, timeout_ms: i64, retries: i64, headers: Vec<HeaderBorrowed<'a>> }
+#[derive(Deserialize)]
+struct NetworkConfigBorrowed<'a> { listen_host: &'a str, listen_port: u16, tls: TlsConfigBorrowed<'a>, upstreams: Vec<UpstreamBorrowed<'a>> }
+#[derive(Deserialize)]
+struct LoggingConfigBorrowed<'a> { level: &'a str, format: &'a str, sample_rate: f64, fields: Vec<&'a str> }
+#[derive(Deserialize)]
+struct EndpointBorrowed<'a> { path: &'a str, method: &'a str, auth: bool, rate_limit: RateLimitBorrowed, handlers: Vec<&'a str> }
+#[derive(Deserialize)]
+struct HealthCheckBorrowed<'a> { path: &'a str, interval_ms: i64, timeout_ms: i64, unhealthy_threshold: i64 }
+#[derive(Deserialize)]
+struct FeatureFlagBorrowed<'a> { name: &'a str, enabled: bool }
+#[derive(Deserialize)]
+struct NestedConfigBorrowed<'a> {
+    service_name: &'a str, version: &'a str, replicas: i64, enabled: bool,
+    limits: ServiceLimitsBorrowed, network: NetworkConfigBorrowed<'a>, logging: LoggingConfigBorrowed<'a>,
+    endpoints: Vec<EndpointBorrowed<'a>>, health_check: HealthCheckBorrowed<'a>, feature_flags: Vec<FeatureFlagBorrowed<'a>>,
+}
+#[derive(Deserialize)]
+struct BenchEntryBorrowed<'a> { id: i64, name: &'a str, host: &'a str, port: u16, weight: f64, enabled: bool, protocol: &'a str }
+#[derive(Deserialize)]
+struct BenchConfigBorrowed<'a> { version: &'a str, threads: i64, entries: Vec<BenchEntryBorrowed<'a>> }
+#[derive(Deserialize)]
+struct FlatRecordBorrowed<'a> { id: i64, name: &'a str, active: bool, score: f64, tag: &'a str }
+
+fn digest_bench_cfg(cfg: &BenchConfigOwned) -> u64 {
+    let mut h = mix_str(FNV_OFFSET, &cfg.version);
+    h = mix_u64(h, cfg.threads as u64);
+    h = mix_u64(h, cfg.entries.len() as u64);
+    for e in &cfg.entries {
+        h = mix_u64(h, e.id as u64);
+        h = mix_str(h, &e.name);
+        h = mix_str(h, &e.host);
+        h = mix_u64(h, e.port as u64);
+        h = mix_f64(h, e.weight);
+        h = mix_u64(h, if e.enabled { 1 } else { 0 });
+        h = mix_str(h, &e.protocol);
+    }
+    h
+}
+
+fn digest_nested_cfg(cfg: &NestedConfigOwned) -> u64 {
+    let mut h = mix_str(FNV_OFFSET, &cfg.service_name);
+    h = mix_str(h, &cfg.version);
+    h = mix_u64(h, cfg.replicas as u64);
+    h = mix_u64(h, if cfg.enabled { 1 } else { 0 });
+    h = mix_u64(h, cfg.limits.cpu_millis as u64);
+    h = mix_u64(h, cfg.limits.memory_mb as u64);
+    h = mix_u64(h, cfg.limits.max_connections as u64);
+    h = mix_u64(h, cfg.limits.request_timeout_ms as u64);
+    h = mix_str(h, &cfg.network.listen_host);
+    h = mix_u64(h, cfg.network.listen_port as u64);
+    h = mix_u64(h, if cfg.network.tls.enabled { 1 } else { 0 });
+    h = mix_str(h, &cfg.network.tls.cert_path);
+    h = mix_str(h, &cfg.network.tls.key_path);
+    h = mix_str(h, &cfg.network.tls.min_version);
+    h = mix_u64(h, cfg.network.tls.ciphers.len() as u64);
+    for s in &cfg.network.tls.ciphers { h = mix_str(h, s); }
+    h = mix_u64(h, cfg.network.upstreams.len() as u64);
+    for u in &cfg.network.upstreams {
+        h = mix_str(h, &u.name);
+        h = mix_str(h, &u.url);
+        h = mix_f64(h, u.weight);
+        h = mix_u64(h, u.timeout_ms as u64);
+        h = mix_u64(h, u.retries as u64);
+        h = mix_u64(h, u.headers.len() as u64);
+        for hd in &u.headers { h = mix_str(h, &hd.name); h = mix_str(h, &hd.value); }
+    }
+    h = mix_str(h, &cfg.logging.level);
+    h = mix_str(h, &cfg.logging.format);
+    h = mix_f64(h, cfg.logging.sample_rate);
+    h = mix_u64(h, cfg.logging.fields.len() as u64);
+    for s in &cfg.logging.fields { h = mix_str(h, s); }
+    h = mix_u64(h, cfg.endpoints.len() as u64);
+    for e in &cfg.endpoints {
+        h = mix_str(h, &e.path);
+        h = mix_str(h, &e.method);
+        h = mix_u64(h, if e.auth { 1 } else { 0 });
+        h = mix_f64(h, e.rate_limit.rps);
+        h = mix_u64(h, e.rate_limit.burst as u64);
+        h = mix_u64(h, e.handlers.len() as u64);
+        for s in &e.handlers { h = mix_str(h, s); }
+    }
+    h = mix_str(h, &cfg.health_check.path);
+    h = mix_u64(h, cfg.health_check.interval_ms as u64);
+    h = mix_u64(h, cfg.health_check.timeout_ms as u64);
+    h = mix_u64(h, cfg.health_check.unhealthy_threshold as u64);
+    h = mix_u64(h, cfg.feature_flags.len() as u64);
+    for f in &cfg.feature_flags { h = mix_str(h, &f.name); h = mix_u64(h, if f.enabled { 1 } else { 0 }); }
+    h
+}
+
+fn digest_flat(records: &[FlatRecordOwned]) -> u64 {
+    let mut h = mix_u64(FNV_OFFSET, records.len() as u64);
+    for r in records {
+        h = mix_u64(h, r.id as u64);
+        h = mix_str(h, &r.name);
+        h = mix_u64(h, if r.active { 1 } else { 0 });
+        h = mix_f64(h, r.score);
+        h = mix_str(h, &r.tag);
+    }
+    h
+}
+
+fn measure_peak<F: FnOnce() -> bool + Send>(f: F) -> i64 {
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            CURRENT.store(0, Ordering::Relaxed);
+            PEAK.store(0, Ordering::Relaxed);
+            ACTIVE.store(true, Ordering::Relaxed);
+            let ok = f();
+            ACTIVE.store(false, Ordering::Relaxed);
+            if ok { PEAK.load(Ordering::Relaxed) as i64 } else { -1 }
+        }).join().unwrap_or(-1)
+    })
+}
+
+fn measure_time<F: FnMut() -> bool>(mut f: F) -> (f64, i64) {
+    for _ in 0..2 { let _ = f(); }
+    let t0 = Instant::now();
+    let _ = f();
+    let one = t0.elapsed().as_secs_f64();
+    let mut reps: u64 = if one > 0.0 { (2e-3 / one) as u64 } else { 1 };
+    if reps < 1 { reps = 1; }
+    if reps > 1_000_000 { reps = 1_000_000; }
+    let f0 = minor_faults();
+    let mut best = f64::MAX;
+    for _ in 0..3 {
+        let start = Instant::now();
+        for _ in 0..reps { let _ = f(); }
+        let ns = start.elapsed().as_secs_f64() * 1e9 / reps as f64;
+        if ns < best { best = ns; }
+    }
+    let f1 = minor_faults();
+    (best, f1 - f0)
+}
+
+macro_rules! report_row_scaled {
+    ($name:expr, $bytes:expr, $units:expr, $peak:expr, $time:expr, $check:expr) => {{
+        let peak = measure_peak(|| $peak);
+        let (ns_total, faults) = measure_time(|| $time);
+        let ns = ns_total / ($units as f64);
+        let chk = $check;
+        println!("RESULT\t{}\t{:.3}\t{:.4}\t{}\t{}\t{}", $name, $bytes, ns, peak, faults, chk);
+    }};
+}
+macro_rules! report_row {
+    ($name:expr, $bytes:expr, $peak:expr, $time:expr, $check:expr) => {{
+        report_row_scaled!($name, $bytes, 1, $peak, $time, $check);
+    }};
+}
+
+fn read_file(path: &str) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|_| { eprintln!("sonic_worker: cannot read {}", path); std::process::exit(2); })
+}
+
+fn main() {
+    let mut data_dir = String::new();
+    let mut small_path = String::new();
+    for arg in std::env::args().skip(1) {
+        if let Some(v) = arg.strip_prefix("--data=") { data_dir = v.to_string(); }
+        else if let Some(v) = arg.strip_prefix("--small=") { small_path = v.to_string(); }
+    }
+    if data_dir.is_empty() || small_path.is_empty() {
+        eprintln!("sonic_worker: need --data= and --small=");
+        std::process::exit(2);
+    }
+    let files = ["twitter.json", "citm_catalog.json", "canada.json", "gsoc-2018.json", "book.json", "bench_config.json"];
+    let names = ["twitter", "citm_catalog", "canada", "gsoc-2018", "book", "bench_config"];
+    let mut data_vecs: Vec<Vec<u8>> = Vec::new();
+    for f in files {
+        data_vecs.push(read_file(&format!("{}/{}", data_dir, f)));
+    }
+    let bench_bytes = data_vecs[5].clone();
+    let nested_bytes = read_file(&format!("{}/nested_config.json", data_dir));
+    let flat_bytes = read_file(&format!("{}/flat_records.json", data_dir));
+    let small_bytes = read_file(&small_path);
+    let small_docs: Vec<&[u8]> = small_bytes.split(|&b| b == b'\n').filter(|s| !s.is_empty()).collect();
+    let small_total: usize = small_docs.iter().map(|s| s.len()).sum();
+
+    let mut out: Vec<u8> = Vec::with_capacity(256 * 1024);
+    for i in 0..6 {
+        let data = &data_vecs[i];
+        let bytes = data.len() as f64;
+        let parse_name = format!("dom_parse/{}", names[i]);
+        let doc_parse: Value = from_slice(data).expect("parse");
+        let chk = format!("d:{:016x}", digest_value(&doc_parse));
+        report_row!(&parse_name, bytes,
+            { let v: Value = from_slice(data).unwrap(); !v.is_null() || v.is_null() },
+            { let v: Value = from_slice(data).unwrap(); !v.is_null() || v.is_null() },
+            chk);
+        let doc: Value = from_slice(data).expect("parse");
+        let write_name = format!("dom_write/{}", names[i]);
+        report_row!(&write_name, bytes,
+            { let v = to_vec(&doc).unwrap(); !v.is_empty() },
+            { out.clear(); to_writer(&mut out, &doc).unwrap(); !out.is_empty() },
+            { let v: Value = from_slice(&out).unwrap(); format!("w:{:016x}", digest_value(&v)) });
+    }
+
+    // skip_scan/twitter
+    {
+        let data = &data_vecs[0];
+        let path: [&str; 0] = [];
+        report_row!("skip_scan/twitter", data.len() as f64,
+            { let lv = get_from_slice(data, &path).unwrap(); lv.as_raw_str().len() <= data.len() },
+            { let lv = get_from_slice(data, &path).unwrap(); lv.as_raw_str().len() <= data.len() },
+            format!("skip:{}", data.len()));
+    }
+    // get_field/nested_config
+    {
+        let data = &nested_bytes;
+        let path = ["network", "tls", "min_version"];
+        report_row!("get_field/nested_config", data.len() as f64,
+            { let lv = get_from_slice(data, &path).unwrap(); lv.as_str().unwrap() == "TLSv1.3" },
+            { let lv = get_from_slice(data, &path).unwrap(); lv.as_str().unwrap() == "TLSv1.3" },
+            { let lv = get_from_slice(data, &path).unwrap(); format!("field:{}", lv.as_str().unwrap()) });
+    }
+    // many_small_docs
+    {
+        let bytes = small_total as f64 / small_docs.len() as f64;
+        let check = {
+            let mut h = mix_u64(FNV_OFFSET, small_docs.len() as u64);
+            for doc in &small_docs {
+                let v: Value = from_slice(doc).unwrap();
+                h = h.wrapping_add(digest_value(&v));
+            }
+            format!("m:{:016x}", h)
+        };
+        report_row_scaled!("many_small_docs", bytes, small_docs.len(),
+            { let mut ok = true; for d in &small_docs { let v: Value = from_slice(d).unwrap(); ok &= true || v.is_null(); } ok },
+            { let mut ok = true; for d in &small_docs { let v: Value = from_slice(d).unwrap(); ok &= true || v.is_null(); } ok },
+            check);
+    }
+
+    // user API owned validated
+    {
+        let data = &bench_bytes;
+        let chk = {
+            let v: BenchConfigOwned = from_slice(data).unwrap();
+            format!("ub:{:016x}", digest_bench_cfg(&v))
+        };
+        report_row!("unmarshal/owned/bench_config", data.len() as f64,
+            { let v: BenchConfigOwned = from_slice(data).unwrap(); v.entries.len() == 1000 && v.version == "2.1.0" },
+            { let v: BenchConfigOwned = from_slice(data).unwrap(); v.entries.len() == 1000 && v.version == "2.1.0" },
+            chk);
+        let chk2 = {
+            let v: BenchConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("ub:{:016x}", digest_bench_cfg(&v))
+        };
+        report_row!("unmarshal/owned_unchecked/bench_config", data.len() as f64,
+            { let v: BenchConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap(); v.entries.len() == 1000 },
+            { let v: BenchConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap(); v.entries.len() == 1000 },
+            chk2);
+        let chk3 = {
+            let v: BenchConfigBorrowed = from_slice(data).unwrap();
+            format!("bb:{}:{}", v.version, v.entries.len())
+        };
+        report_row!("unmarshal/borrowed/bench_config", data.len() as f64,
+            { let v: BenchConfigBorrowed = from_slice(data).unwrap(); v.entries.len() == 1000 },
+            { let v: BenchConfigBorrowed = from_slice(data).unwrap(); v.entries.len() == 1000 },
+            chk3);
+        let chk4 = {
+            let v: BenchConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("bb:{}:{}", v.version, v.entries.len())
+        };
+        report_row!("unmarshal/borrowed_unchecked/bench_config", data.len() as f64,
+            { let v: BenchConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap(); v.entries.len() == 1000 },
+            { let v: BenchConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap(); v.entries.len() == 1000 },
+            chk4);
+    }
+    {
+        let data = &nested_bytes;
+        let chk = {
+            let v: NestedConfigOwned = from_slice(data).unwrap();
+            format!("un:{:016x}", digest_nested_cfg(&v))
+        };
+        report_row!("unmarshal/owned/nested_config", data.len() as f64,
+            { let v: NestedConfigOwned = from_slice(data).unwrap(); v.endpoints.len() == 32 && v.version == "2.4.1" },
+            { let v: NestedConfigOwned = from_slice(data).unwrap(); v.endpoints.len() == 32 && v.version == "2.4.1" },
+            chk);
+        let chk2 = {
+            let v: NestedConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("un:{:016x}", digest_nested_cfg(&v))
+        };
+        report_row!("unmarshal/owned_unchecked/nested_config", data.len() as f64,
+            { let v: NestedConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap(); v.endpoints.len() == 32 },
+            { let v: NestedConfigOwned = unsafe { from_slice_unchecked(data) }.unwrap(); v.endpoints.len() == 32 },
+            chk2);
+        let chk3 = {
+            let v: NestedConfigBorrowed = from_slice(data).unwrap();
+            format!("nb:{}:{}", v.version, v.endpoints.len())
+        };
+        report_row!("unmarshal/borrowed/nested_config", data.len() as f64,
+            { let v: NestedConfigBorrowed = from_slice(data).unwrap(); v.endpoints.len() == 32 },
+            { let v: NestedConfigBorrowed = from_slice(data).unwrap(); v.endpoints.len() == 32 },
+            chk3);
+        let chk4 = {
+            let v: NestedConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("nb:{}:{}", v.version, v.endpoints.len())
+        };
+        report_row!("unmarshal/borrowed_unchecked/nested_config", data.len() as f64,
+            { let v: NestedConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap(); v.endpoints.len() == 32 },
+            { let v: NestedConfigBorrowed = unsafe { from_slice_unchecked(data) }.unwrap(); v.endpoints.len() == 32 },
+            chk4);
+    }
+    {
+        let data = &flat_bytes;
+        let chk = {
+            let v: Vec<FlatRecordOwned> = from_slice(data).unwrap();
+            format!("uf:{:016x}", digest_flat(&v))
+        };
+        report_row!("unmarshal/owned/flat_1000", data.len() as f64,
+            { let v: Vec<FlatRecordOwned> = from_slice(data).unwrap(); v.len() == 1000 },
+            { let v: Vec<FlatRecordOwned> = from_slice(data).unwrap(); v.len() == 1000 },
+            chk);
+        let chk2 = {
+            let v: Vec<FlatRecordOwned> = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("uf:{:016x}", digest_flat(&v))
+        };
+        report_row!("unmarshal/owned_unchecked/flat_1000", data.len() as f64,
+            { let v: Vec<FlatRecordOwned> = unsafe { from_slice_unchecked(data) }.unwrap(); v.len() == 1000 },
+            { let v: Vec<FlatRecordOwned> = unsafe { from_slice_unchecked(data) }.unwrap(); v.len() == 1000 },
+            chk2);
+        let chk3 = {
+            let v: Vec<FlatRecordBorrowed> = from_slice(data).unwrap();
+            format!("fb:{}", v.len())
+        };
+        report_row!("unmarshal/borrowed/flat_1000", data.len() as f64,
+            { let v: Vec<FlatRecordBorrowed> = from_slice(data).unwrap(); v.len() == 1000 },
+            { let v: Vec<FlatRecordBorrowed> = from_slice(data).unwrap(); v.len() == 1000 },
+            chk3);
+        let chk4 = {
+            let v: Vec<FlatRecordBorrowed> = unsafe { from_slice_unchecked(data) }.unwrap();
+            format!("fb:{}", v.len())
+        };
+        report_row!("unmarshal/borrowed_unchecked/flat_1000", data.len() as f64,
+            { let v: Vec<FlatRecordBorrowed> = unsafe { from_slice_unchecked(data) }.unwrap(); v.len() == 1000 },
+            { let v: Vec<FlatRecordBorrowed> = unsafe { from_slice_unchecked(data) }.unwrap(); v.len() == 1000 },
+            chk4);
+    }
+
+    // marshal user structs
+    {
+        let bench_cfg: BenchConfigOwned = from_slice(&bench_bytes).unwrap();
+        report_row!("marshal/bench_config", bench_bytes.len() as f64,
+            { let v = to_vec(&bench_cfg).unwrap(); !v.is_empty() },
+            { out.clear(); to_writer(&mut out, &bench_cfg).unwrap(); !out.is_empty() },
+            { out.clear(); to_writer(&mut out, &bench_cfg).unwrap(); format!("mb:{:016x}", hash_bytes_result(&out)) });
+        let nested_cfg: NestedConfigOwned = from_slice(&nested_bytes).unwrap();
+        report_row!("marshal/nested_config", nested_bytes.len() as f64,
+            { let v = to_vec(&nested_cfg).unwrap(); !v.is_empty() },
+            { out.clear(); to_writer(&mut out, &nested_cfg).unwrap(); !out.is_empty() },
+            { out.clear(); to_writer(&mut out, &nested_cfg).unwrap(); format!("mn:{:016x}", hash_bytes_result(&out)) });
+        let flat_cfg: Vec<FlatRecordOwned> = from_slice(&flat_bytes).unwrap();
+        report_row!("marshal/flat_1000", flat_bytes.len() as f64,
+            { let v = to_vec(&flat_cfg).unwrap(); !v.is_empty() },
+            { out.clear(); to_writer(&mut out, &flat_cfg).unwrap(); !out.is_empty() },
+            { out.clear(); to_writer(&mut out, &flat_cfg).unwrap(); format!("mf:{:016x}", hash_bytes_result(&out)) });
+    }
+}
