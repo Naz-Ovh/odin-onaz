@@ -130,6 +130,11 @@ check-wasm:
 test:
     odin run tools/gate -collection:onaz=lib -- test
 
+# Test only packages changed since their tests last passed, plus the
+# packages that import them. --list shows them without testing.
+test-changed *args:
+    odin run tools/test_changed -collection:onaz=lib -- {{ args }}
+
 # tools/native_libs; args: all|js|secp256k1 (default all).
 # Fetch the pinned C sources and build the native archives
 [linux]

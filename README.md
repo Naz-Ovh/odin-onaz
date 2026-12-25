@@ -131,6 +131,15 @@ File helpers such as `yaml.unmarshal_file` and
 `toml.unmarshal_file` are excluded from js builds with
 `#+build !js` and remain available on native targets.
 
+For daily work, `just test-changed` tests only the packages that changed
+since their tests last passed, plus every package that imports them. The
+first run tests everything. `just test-changed --list` shows the packages
+without testing them. The Odin tool
+[tools/test_changed](tools/test_changed/main.odin) keeps its record in
+`build/test-changed.record`; deleting it is safe. It cannot see changes
+outside the repository, such as fonts or installed programs, so run the full
+`just test` before a release.
+
 The platform live-compositor smoke tests
 (`platform.test_linux_window_compositor_smoke` and siblings) need
 a focused Wayland desktop; they self-skip when `WAYLAND_DISPLAY`
