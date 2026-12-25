@@ -51,35 +51,47 @@ Async_ERC1155_URI_Query :: struct {
 }
 
 @(private)
-async_metadata_erc20_params :: proc(
-	user: rawptr,
-	b: ^strings.Builder,
-	selector: [4]u8,
-) {
-	q := (^Async_ERC20_Metadata_Query)(user)
-	calldata: [4]u8
-	async_nft_write_selector(calldata[:], selector)
-	async_nft_write_call(b, q.token, calldata[:], q.block)
-}
-
-@(private)
 async_erc20_name_params :: proc(user: rawptr, b: ^strings.Builder) {
-	async_metadata_erc20_params(user, b, ASYNC_METADATA_NAME_SELECTOR)
+	q := (^Async_ERC20_Metadata_Query)(user)
+	calldata: [ERC20_NAME_CALLDATA_BYTES]u8
+	data, derr := erc20_name_calldata_buf(calldata[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
 async_erc20_symbol_params :: proc(user: rawptr, b: ^strings.Builder) {
-	async_metadata_erc20_params(user, b, ASYNC_METADATA_SYMBOL_SELECTOR)
+	q := (^Async_ERC20_Metadata_Query)(user)
+	calldata: [ERC20_SYMBOL_CALLDATA_BYTES]u8
+	data, derr := erc20_symbol_calldata_buf(calldata[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
 async_erc20_decimals_params :: proc(user: rawptr, b: ^strings.Builder) {
-	async_metadata_erc20_params(user, b, ASYNC_METADATA_DECIMALS_SELECTOR)
+	q := (^Async_ERC20_Metadata_Query)(user)
+	calldata: [ERC20_DECIMALS_CALLDATA_BYTES]u8
+	data, derr := erc20_decimals_calldata_buf(calldata[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
 async_erc20_total_supply_params :: proc(user: rawptr, b: ^strings.Builder) {
-	async_metadata_erc20_params(user, b, ASYNC_METADATA_TOTAL_SUPPLY_SELECTOR)
+	q := (^Async_ERC20_Metadata_Query)(user)
+	calldata: [ERC20_TOTAL_SUPPLY_CALLDATA_BYTES]u8
+	data, derr := erc20_total_supply_calldata_buf(calldata[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)

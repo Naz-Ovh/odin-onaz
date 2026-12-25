@@ -10,105 +10,60 @@ import types "onaz:chain/evm/types"
 // transfer/approve/transferFrom helpers return either a Tx_Request or
 // send a transaction through the client's signer.
 
-@(private)
-E20_NAME_SELECTOR :: [4]u8{0x06, 0xfd, 0xde, 0x03}
-
-@(private)
-E20_SYMBOL_SELECTOR :: [4]u8{0x95, 0xd8, 0x9b, 0x41}
-
-@(private)
-E20_DECIMALS_SELECTOR :: [4]u8{0x31, 0x3c, 0xe5, 0x67}
-
-@(private)
-E20_TOTAL_SUPPLY_SELECTOR :: [4]u8{0x18, 0x16, 0x0d, 0xdd}
-
-@(private)
-E20_BALANCE_OF_SELECTOR :: [4]u8{0x70, 0xa0, 0x82, 0x31}
-
-@(private)
-E20_ALLOWANCE_SELECTOR :: [4]u8{0xdd, 0x62, 0xed, 0x3e}
-
-@(private)
-E20_TRANSFER_SELECTOR :: [4]u8{0xa9, 0x05, 0x9c, 0xbb}
-
-@(private)
-E20_APPROVE_SELECTOR :: [4]u8{0x09, 0x5e, 0xa7, 0xb3}
-
-@(private)
-E20_TRANSFER_FROM_SELECTOR :: [4]u8{0x23, 0xb8, 0x72, 0xdd}
-
 @(private, require_results)
-encode_call_no_args :: proc(selector: [4]u8, allocator: runtime.Allocator) -> ([]u8, Error) {
-	data, err := abi.encode_call_selector(selector, nil, nil, allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
-@(private, require_results)
-decode_single_u256 :: proc(data: []u8, allocator: runtime.Allocator) -> (types.U256, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
-	vals, err := abi.decode_params(param_types[:], data, allocator)
-	if err != .None {
-		return {}, Error(err)
-	}
-	defer abi.values_destroy(vals, allocator)
-	v, ok := vals[0].(abi.Val_Uint)
-	if !ok {
-		return {}, Error(abi.Error.Type_Mismatch)
-	}
-	return v.value, nil
-}
-
-@(private, require_results)
-decode_single_address :: proc(data: []u8, allocator: runtime.Allocator) -> (types.Address, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Address{}}
-	vals, err := abi.decode_params(param_types[:], data, allocator)
-	if err != .None {
-		return {}, Error(err)
-	}
-	defer abi.values_destroy(vals, allocator)
-	v, ok := vals[0].(abi.Val_Address)
-	if !ok {
-		return {}, Error(abi.Error.Type_Mismatch)
-	}
-	return v.value, nil
-}
-
-@(private, require_results)
-decode_single_string :: proc(data: []u8, allocator: runtime.Allocator) -> (string, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_String{}}
-	vals, err := abi.decode_params(param_types[:], data, allocator)
-	if err != .None {
-		return "", Error(err)
-	}
-	v, ok := vals[0].(abi.Val_String)
-	if !ok {
-		abi.values_destroy(vals, allocator)
-		return "", Error(abi.Error.Type_Mismatch)
-	}
-	out := v.value
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
+decode_single_u256 :: proc(data: []u8, allocator: runtime.Allocator) -> (out: types.U256, err: Error) {
+	_ = allocator
+	r := abi.word_reader_init(data)
+	out = abi.word_reader_uint(&r, 256) or_return
 	return out, nil
 }
 
 @(private, require_results)
-take_single_string :: proc(vals: []abi.Abi_Value, allocator: runtime.Allocator) -> (string, Error) {
-	if len(vals) != 1 {
-		abi.values_destroy(vals, allocator)
-		return "", Error(abi.Error.Type_Mismatch)
-	}
-	v, ok := vals[0].(abi.Val_String)
-	if !ok {
-		abi.values_destroy(vals, allocator)
-		return "", Error(abi.Error.Type_Mismatch)
-	}
-	out := v.value
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
+decode_single_address :: proc(data: []u8, allocator: runtime.Allocator) -> (out: types.Address, err: Error) {
+	_ = allocator
+	r := abi.word_reader_init(data)
+	out = abi.word_reader_address(&r) or_return
 	return out, nil
+}
+
+@(private, require_results)
+decode_single_string :: proc(data: []u8, allocator: runtime.Allocator) -> (out: string, err: Error) {
+	r := abi.word_reader_init(data)
+	offset := abi.word_reader_offset(&r, abi.WORD_BYTES) or_return
+	tail := abi.word_reader_at(data, offset, offset)
+	view := abi.word_reader_string(&tail) or_return
+	if len(view) == 0 {
+		return "", nil
+	}
+	buf, aerr := make([]u8, len(view), allocator)
+	if aerr != nil {
+		return "", Error(abi.Error.Alloc_Failed)
+	}
+	copy(buf, transmute([]u8)view)
+	return string(buf), nil
+}
+
+@(private, require_results)
+call_raw_result :: proc(
+	c: ^Client,
+	token: types.Address,
+	calldata: []u8,
+	block: rpc.Block_Tag,
+	allocator: runtime.Allocator,
+) -> (ret: []u8, err: Error) {
+	if c == nil {
+		return nil, Error(Client_Error.Null_Client)
+	}
+	raw, rerr := rpc.call(
+		&c.rpc,
+		rpc.Call_Request{to = token, data = calldata},
+		block,
+		allocator,
+	)
+	if rerr != nil {
+		return nil, map_call_error(rerr, allocator)
+	}
+	return raw, nil
 }
 
 @(private, require_results)
@@ -118,21 +73,18 @@ call_u256 :: proc(
 	calldata: []u8,
 	block: rpc.Block_Tag,
 	allocator: runtime.Allocator,
-) -> (types.U256, Error) {
+) -> (out: types.U256, err: Error) {
 	defer if len(calldata) > 0 {
 		delete(calldata, allocator)
 	}
-	return_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
-	vals, err := call_contract_calldata(c, token, calldata, return_types[:], block, allocator)
-	if err != nil {
-		return {}, err
+	ret, rerr := call_raw_result(c, token, calldata, block, allocator)
+	if rerr != nil {
+		return {}, rerr
 	}
-	defer abi.values_destroy(vals, allocator)
-	v, ok := vals[0].(abi.Val_Uint)
-	if !ok {
-		return {}, Error(abi.Error.Type_Mismatch)
+	defer if len(ret) > 0 {
+		delete(ret, allocator)
 	}
-	return v.value, nil
+	return decode_single_u256(ret, allocator)
 }
 
 @(private, require_results)
@@ -142,21 +94,18 @@ call_address :: proc(
 	calldata: []u8,
 	block: rpc.Block_Tag,
 	allocator: runtime.Allocator,
-) -> (types.Address, Error) {
+) -> (out: types.Address, err: Error) {
 	defer if len(calldata) > 0 {
 		delete(calldata, allocator)
 	}
-	return_types := [1]abi.Abi_Type{abi.Type_Address{}}
-	vals, err := call_contract_calldata(c, token, calldata, return_types[:], block, allocator)
-	if err != nil {
-		return {}, err
+	ret, rerr := call_raw_result(c, token, calldata, block, allocator)
+	if rerr != nil {
+		return {}, rerr
 	}
-	defer abi.values_destroy(vals, allocator)
-	v, ok := vals[0].(abi.Val_Address)
-	if !ok {
-		return {}, Error(abi.Error.Type_Mismatch)
+	defer if len(ret) > 0 {
+		delete(ret, allocator)
 	}
-	return v.value, nil
+	return decode_single_address(ret, allocator)
 }
 
 @(private, require_results)
@@ -166,16 +115,18 @@ call_string :: proc(
 	calldata: []u8,
 	block: rpc.Block_Tag,
 	allocator: runtime.Allocator,
-) -> (string, Error) {
+) -> (out: string, err: Error) {
 	defer if len(calldata) > 0 {
 		delete(calldata, allocator)
 	}
-	return_types := [1]abi.Abi_Type{abi.Type_String{}}
-	vals, err := call_contract_calldata(c, token, calldata, return_types[:], block, allocator)
-	if err != nil {
-		return "", err
+	ret, rerr := call_raw_result(c, token, calldata, block, allocator)
+	if rerr != nil {
+		return "", rerr
 	}
-	return take_single_string(vals, allocator)
+	defer if len(ret) > 0 {
+		delete(ret, allocator)
+	}
+	return decode_single_string(ret, allocator)
 }
 
 @(private, require_results)
@@ -185,114 +136,6 @@ address_to_topic :: proc(addr: types.Address) -> types.Hash {
 	copy(h[12:], a[:])
 	return h
 }
-
-// --- Low-level calldata builders (no Client required) ---
-
-@(require_results)
-erc20_name_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args(E20_NAME_SELECTOR, allocator)
-}
-
-@(require_results)
-erc20_symbol_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args(E20_SYMBOL_SELECTOR, allocator)
-}
-
-@(require_results)
-erc20_decimals_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args(E20_DECIMALS_SELECTOR, allocator)
-}
-
-@(require_results)
-erc20_total_supply_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args(E20_TOTAL_SUPPLY_SELECTOR, allocator)
-}
-
-@(require_results)
-erc20_balance_of_calldata :: proc(owner: types.Address, allocator := context.allocator) -> ([]u8, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Address{}}
-	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Address{value = owner})}
-	data, err := abi.encode_call_selector(E20_BALANCE_OF_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
-@(require_results)
-erc20_allowance_calldata :: proc(
-	owner: types.Address,
-	spender: types.Address,
-	allocator := context.allocator,
-) -> ([]u8, Error) {
-	param_types := [2]abi.Abi_Type{abi.Type_Address{}, abi.Type_Address{}}
-	values := [2]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = owner}),
-		abi.Abi_Value(abi.Val_Address{value = spender}),
-	}
-	data, err := abi.encode_call_selector(E20_ALLOWANCE_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
-@(require_results)
-erc20_transfer_calldata :: proc(
-	to: types.Address,
-	amount: types.U256,
-	allocator := context.allocator,
-) -> ([]u8, Error) {
-	param_types := [2]abi.Abi_Type{abi.Type_Address{}, abi.Type_Uint{bits = 256}}
-	values := [2]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = to}),
-		abi.Abi_Value(abi.Val_Uint{value = amount}),
-	}
-	data, err := abi.encode_call_selector(E20_TRANSFER_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
-@(require_results)
-erc20_approve_calldata :: proc(
-	spender: types.Address,
-	amount: types.U256,
-	allocator := context.allocator,
-) -> ([]u8, Error) {
-	param_types := [2]abi.Abi_Type{abi.Type_Address{}, abi.Type_Uint{bits = 256}}
-	values := [2]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = spender}),
-		abi.Abi_Value(abi.Val_Uint{value = amount}),
-	}
-	data, err := abi.encode_call_selector(E20_APPROVE_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
-@(require_results)
-erc20_transfer_from_calldata :: proc(
-	from: types.Address,
-	to: types.Address,
-	amount: types.U256,
-	allocator := context.allocator,
-) -> ([]u8, Error) {
-	param_types := [3]abi.Abi_Type{abi.Type_Address{}, abi.Type_Address{}, abi.Type_Uint{bits = 256}}
-	values := [3]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = from}),
-		abi.Abi_Value(abi.Val_Address{value = to}),
-		abi.Abi_Value(abi.Val_Uint{value = amount}),
-	}
-	data, err := abi.encode_call_selector(E20_TRANSFER_FROM_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
-}
-
 // --- High-level reads ---
 
 @(require_results)

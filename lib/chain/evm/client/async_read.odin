@@ -119,27 +119,24 @@ async_call_params :: proc(user: rawptr, b: ^strings.Builder) {
 @(private)
 async_erc20_balance_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC20_Balance_Query)(user)
-	calldata: [36]u8
-	calldata[0] = 0x70
-	calldata[1] = 0xa0
-	calldata[2] = 0x82
-	calldata[3] = 0x31
-	copy(calldata[16:36], q.owner[:])
-	rpc.param_call_object(b, rpc.Call_Request{to = q.token, data = calldata[:]})
+	calldata: [ERC20_BALANCE_OF_CALLDATA_BYTES]u8
+	data, derr := erc20_balance_of_calldata_buf(q.owner, calldata[:])
+	if derr != nil {
+		return
+	}
+	rpc.param_call_object(b, rpc.Call_Request{to = q.token, data = data})
 	rpc.param_block_tag(b, async_read_block_tag(q.block, .Latest))
 }
 
 @(private)
 async_erc20_allowance_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC20_Allowance_Query)(user)
-	calldata: [68]u8
-	calldata[0] = 0xdd
-	calldata[1] = 0x62
-	calldata[2] = 0xed
-	calldata[3] = 0x3e
-	copy(calldata[16:36], q.owner[:])
-	copy(calldata[48:68], q.spender[:])
-	rpc.param_call_object(b, rpc.Call_Request{to = q.token, data = calldata[:]})
+	calldata: [ERC20_ALLOWANCE_CALLDATA_BYTES]u8
+	data, derr := erc20_allowance_calldata_buf(q.owner, q.spender, calldata[:])
+	if derr != nil {
+		return
+	}
+	rpc.param_call_object(b, rpc.Call_Request{to = q.token, data = data})
 	rpc.param_block_tag(b, async_read_block_tag(q.block, .Latest))
 }
 
