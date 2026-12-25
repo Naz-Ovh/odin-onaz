@@ -471,6 +471,7 @@ import "onaz:net/sse"
 		runtime.delete(headers, alloc)
 	}
 	opts := client.config.http_options
+	opts.pool = client_pool(client)
 	opts.headers = headers
 	res, http_err := http.request(.POST, url_text, body, opts, alloc)
 	keep_res := false
@@ -530,9 +531,11 @@ import "onaz:net/sse"
 		if ferr := sse.parser_finish(&s.parser); ferr != .None { return false, map_sse_error(ferr) }
 	}
 }
-// stream_close destroys the response and parser; idempotent and safe on nil.
+// stream_close abandons an unfinished response without draining so a cancelled
+// SSE connection cannot block or poison the pool; idempotent and safe on nil.
 stream_close :: proc(s: ^Message_Stream) {
 	if s == nil { return }
+	if s.res.body.conn != nil { s.res.body.failed = true }
 	http.result_destroy(&s.res)
 	sse.parser_destroy(&s.parser)
 	s^ = Message_Stream{closed = true}

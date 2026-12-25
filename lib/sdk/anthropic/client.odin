@@ -17,6 +17,11 @@ import "onaz:net/http"
 	}
 	return false
 }
+@(private, require_results) client_pool :: proc(client: ^Client) -> ^http.Pool {
+	if client == nil || client.config.no_connection_reuse { return nil }
+	if client.owns_pool { return &client.pool }
+	return client.config.http_options.pool
+}
 @(private, require_results) build_headers :: proc(client: ^Client, content_type: string, stream: bool, extra_headers: []http.Header, allocator: runtime.Allocator) -> (headers: []http.Header, err: Error) {
 	supplied :: proc(client: ^Client, extra: []http.Header, name: string) -> bool {
 		return headers_have(client.config.extra_headers, name) ||
@@ -171,6 +176,7 @@ import "onaz:net/http"
 		runtime.delete(headers, alloc)
 	}
 	opts := client.config.http_options
+	opts.pool = client_pool(client)
 	opts.headers = headers
 	res, http_err := http.request(method, url_text, body, opts, alloc)
 	defer http.result_destroy(&res)
@@ -237,20 +243,26 @@ import "onaz:net/http"
 		return betae
 	}
 	client.config = Config{
-		api_key       = key_owned,
-		base_url      = base_owned,
-		api_version   = ver_owned,
-		beta          = beta_owned,
-		extra_headers = config.extra_headers,
-		http_options  = config.http_options,
+		api_key             = key_owned,
+		base_url            = base_owned,
+		api_version         = ver_owned,
+		beta                = beta_owned,
+		extra_headers       = config.extra_headers,
+		http_options        = config.http_options,
+		no_connection_reuse = config.no_connection_reuse,
 	}
 	client.allocator = alloc
+	if !config.no_connection_reuse && config.http_options.pool == nil {
+		http.init_pool(&client.pool, {}, alloc)
+		client.owns_pool = true
+	}
 	return .None
 }
-// client_destroy releases strings cloned by client_init; safe on zero/nil.
+// client_destroy releases strings, pooled connections and all client storage; safe on zero/nil.
 client_destroy :: proc(client: ^Client) {
 	if client == nil { return }
 	alloc := resolve_allocator(client.allocator)
+	if client.owns_pool { http.pool_close(&client.pool) }
 	free_owned_string(client.config.api_key, alloc)
 	free_owned_string(client.config.base_url, alloc)
 	free_owned_string(client.config.api_version, alloc)

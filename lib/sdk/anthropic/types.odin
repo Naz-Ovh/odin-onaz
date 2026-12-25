@@ -23,13 +23,16 @@ Config :: struct {
 	base_url:      string,
 	api_version:   string,
 	beta:          string,
-	extra_headers: []http.Header,
-	http_options:  http.Options,
+	extra_headers:       []http.Header,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 // Client owns cloned config strings and uses the allocator passed to client_init.
 Client :: struct {
 	config:    Config,
+	pool:      http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	allocator: runtime.Allocator,
+	owns_pool: bool,
 }
 // Api_Error_Info is one parsed Anthropic error envelope plus HTTP hints.
 Api_Error_Info :: struct {

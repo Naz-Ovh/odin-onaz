@@ -43,7 +43,12 @@ client-owned storage. Empty `base_url` uses `DEFAULT_BASE_URL`
 `DEFAULT_API_VERSION` (`2023-06-01`), trailing slashes are trimmed from
 `base_url`, and an empty `api_key` fails with `.Invalid_Argument`.
 `Config.extra_headers` and `Config.http_options` are borrowed for the
-client's lifetime. Standard headers are `x-api-key`, `anthropic-version`,
+client's lifetime. By default the client owns one `http.Pool` and reuses
+keep-alive connections across requests (idle connections expire with
+`http.DEFAULT_POOL_IDLE_TIMEOUT`); set `Config.no_connection_reuse = true` to
+dial fresh per request. `client_destroy` closes every idle pooled connection
+and frees the pool. `stream_close` discards an unfinished streaming response
+connection instead of draining a live SSE body. Standard headers are `x-api-key`, `anthropic-version`,
 optional `anthropic-beta` (when `beta` is set), and `Content-Type:
 application/json`; a caller-supplied header with the same name wins.
 API keys never appear in error messages.
