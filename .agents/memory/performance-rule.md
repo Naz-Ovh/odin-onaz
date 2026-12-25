@@ -1,10 +1,14 @@
 # Performance rule (owner, 2026-12-25)
 
-| Code | Allowed slowdown |
-| --- | --- |
-| Low-level: `njson`, RLP, `jsonrpc`, crypto, hashing, network protocols, database engines, `ui`, EVM types, ABI, transactions, RPC decoding | **None (0%)** |
-| Higher-level APIs: `client`, `wallet`, `wallet_calls` | Aim for 0%. At most 1% in TOTAL, never per change |
+The level is decided by the API layer, not by the package. Most packages have both.
 
+| Layer | Examples | Allowed slowdown |
+| --- | --- | --- |
+| Low-level: the engine | `njson` cursor, scanner, DOM parser and writer; RLP and ABI codecs; hashing and crypto; `jsonrpc` framing; RPC decoding; protocol and database cores; `ui` primitives | **None (0%)** |
+| Higher-level: the elegant, easy API for users | `njson.marshal()` and `njson.unmarshal()`; `client`; `wallet`; `wallet_calls` | Aim for 0%. At most 1% in TOTAL, never per change |
+
+- A higher-level API may lose up to 1% only in its own layer. The engine it calls stays at 0%.
+- Speed records in `docs/benchmarks.md` are kept, also for higher-level rows such as `struct_marshal`: use the 1% only when there is no other way, and tell the owner.
 - The rule covers every change: bug fixes, safety checks, refactors and cleanups. It covers time, CPU, allocations and peak memory.
 - Why: 1% per change adds up. Many small losses become a big one.
 - Compare with a fixed reference commit, not only the previous commit. Move the reference only when nothing got slower.
