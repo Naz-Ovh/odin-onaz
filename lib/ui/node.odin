@@ -15,11 +15,68 @@ Node_Handle :: struct {
 // dispatch and paint; staged fields (s_) are written by the build
 // and become committed only at a successful frame_end commit.
 Node :: struct {
-	used:       bool,
-	staged_new: bool,
+	// Flags packed together: grouping the scattered one-byte
+	// fields frees the room for the lookup metadata below while
+	// keeping size_of(Node) at its 1088-byte budget.
+	used:              bool,
+	staged_new:        bool,
+	prop_changed:      bool,
+	ext_set:           bool,
+	hovered:           bool,
+	pressed:           bool,
+	pending_act:       bool,
+	pending_text:      bool,
+	pending_slider:    bool,
+	pending_tab_set:   bool,
+	pending_ratio:     bool,
+	pending_sort_set:  bool,
+	pending_col_set:   bool,
+	c_value:           bool,
+	c_indet:           bool,
+	c_prog_indet:      bool,
+	c_password:        bool,
+	c_read_only:       bool,
+	c_invalid:         bool,
+	c_vertical:        bool,
+	c_disabled:        bool,
+	c_visible:         bool,
+	c_primary:         bool,
+	c_danger:          bool,
+	c_ghost:           bool,
+	c_muted:           bool,
+	c_bordered:        bool,
+	s_value:           bool,
+	s_indet:           bool,
+	s_prog_indet:      bool,
+	s_password:        bool,
+	s_read_only:       bool,
+	s_invalid:         bool,
+	s_vertical:        bool,
+	s_disabled:        bool,
+	s_visible:         bool,
+	s_primary:         bool,
+	s_danger:          bool,
+	s_ghost:           bool,
+	s_muted:           bool,
+	s_bordered:        bool,
+	lookup_flags:      u8,
+	c_icon:            canvas.Icon, // icon_button glyph (1-byte, packed here)
+	s_icon:            canvas.Icon,
+
 	generation: u32,
 	kind:       Kind,
 	seen:       u32, // last build stamp that claimed this node
+
+	// Per-frame resolve index metadata (lookup.odin): the id
+	// hash, the stamp/flags that make a lookup slot live this
+	// frame, and two probe slots stored in every node so the
+	// global table needs no extra allocation. Cleared by
+	// free_slot/init_slab; each frame's new stamp invalidates
+	// old entries after a rollback or commit.
+	lookup_stamp: u32,
+	id_hash:      u32,
+	lookup_slot_owner: [2]i32,
+	lookup_slot_stamp: [2]u32,
 
 	// Links (slab indices, -1 = none).
 	c_parent: i32,
@@ -38,26 +95,14 @@ Node :: struct {
 	c_name:    string,
 	c_ph:      string, // text_field placeholder
 	c_hint:    string, // search_field hint chip
-	c_value:   bool,   // checkbox/toggle/radio; table: sort_desc
-	c_indet:   bool,   // checkbox indeterminate dash
-	c_prog_indet: bool, // progress indeterminate sliding bar
 	c_phase:   f32,    // progress indeterminate phase 0..1
-	c_password: bool,  // text_field masks the buffer when painting
-	c_read_only: bool, // text_field focusable/selectable, not editable
-	c_invalid: bool,   // text_field danger border
 	c_frac:    f32,    // progress 0..1
-	c_min_val: f32, // slider range/step/value (committed)
+	c_min_val: f32,    // slider range/step/value (committed)
 	c_max_val: f32,
 	c_step_val: f32,
 	c_slider_val: f32,
-	c_vertical: bool, // separator orientation
-	c_size:     i32, // spacer logical size; table: resized width (logical px)
-	c_disabled: bool,
-	c_visible:  bool,
-	c_primary:  bool,  // button kind == Primary
-	c_danger:   bool,  // button kind == Danger
-	c_ghost:    bool,  // button kind == Ghost
-	c_muted:    bool,  // label muted style
+	c_size:    i32, // spacer logical size; table: resized width (logical px)
+	c_img_w:   i32, // image source width; list/table: sel marker width (logical px)
 	c_rounding: Button_Rounding, // button/group corner mode
 	c_corners:  canvas.Corner_Radii, // button/group custom corners (logical px)
 	s_id:      string,
@@ -65,26 +110,14 @@ Node :: struct {
 	s_name:    string,
 	s_ph:      string,
 	s_hint:    string,
-	s_value:   bool,
-	s_indet:   bool,
-	s_prog_indet: bool,
 	s_phase:   f32,
-	s_password: bool,
-	s_read_only: bool,
-	s_invalid: bool,
 	s_frac:    f32,
 	s_min_val: f32, // slider range/step (staged)
 	s_max_val: f32,
 	s_step_val: f32,
 	s_slider_val: f32,
-	s_vertical: bool, // separator orientation
-	s_size:     i32, // spacer logical size
-	s_disabled: bool,
-	s_visible:  bool,
-	s_primary:  bool,
-	s_danger:   bool,
-	s_ghost:    bool,
-	s_muted:    bool,
+	s_size:    i32, // spacer logical size
+	s_img_w:   i32,
 	s_rounding: Button_Rounding,
 	s_corners:  canvas.Corner_Radii,
 	c_bg:       canvas.Color, // container fill (0 = transparent/unset)
@@ -94,8 +127,6 @@ Node :: struct {
 	// proc, committed at frame_end like every other prop.
 	c_style:    Style,
 	s_style:    Style,
-	c_bordered: bool, // container border on
-	s_bordered: bool,
 	c_cols:     i32, // grid/tabs count; list/table: row count; progress: bar thickness (logical px, 0 = 4)
 	s_cols:     i32,
 	c_gap_x:    i32, // grid h-gap; table: sort_col (-1 = unsorted)
@@ -110,14 +141,10 @@ Node :: struct {
 	s_min_first:  i32,
 	c_min_second: i32, // split_pane minimum second pane (logical px)
 	s_min_second: i32,
-	c_icon:     canvas.Icon, // icon_button glyph
-	s_icon:     canvas.Icon,
 	c_icon_ref: Icon_Ref, // app/built-in override (UIM)
 	s_icon_ref: Icon_Ref,
 	c_img_pixels: []u32, // borrowed ARGB32 source (must outlive frame_end paint)
 	s_img_pixels: []u32,
-	c_img_w:      i32, // image source dimensions; list/table: sel marker width (logical px)
-	s_img_w:      i32,
 	c_img_h:      i32,
 	s_img_h:      i32,
 	c_img_stride: i32, // source stride, 0 = width
@@ -140,8 +167,6 @@ Node :: struct {
 	s_get_rich:    Table_Rich_Cell_Fn,
 	c_table_cols:  []Table_Column, // borrowed until frame_end paints
 	s_table_cols:  []Table_Column,
-	prop_changed: bool, // staged props differ from committed (damage)
-	ext_set:      bool, // text_field staged external set (caret clamp)
 	// List/table multi-select (U6): committed selection iface,
 	// anchor row and extent-valid flag (kind-scoped).
 	c_sel: Selection_Iface,
@@ -151,6 +176,7 @@ Node :: struct {
 	s_gap:       i32, // -1 = theme default
 	s_pad:       i32, // -1 = theme default
 	s_min_width: i32, // container measurement only
+	lookup_scan: i32, // ordered committed-sibling scan cursor (lookup.odin)
 	s_align:     Align,
 	s_grow:      i32,
 	c_grow:      i32,
@@ -172,20 +198,11 @@ Node :: struct {
 	content_h: i32,
 
 	// Interaction state (committed only, dispatch-owned).
-	hovered:    bool,
-	pressed:    bool,
-	pending_act: bool, // activation awaiting a committed build
-	pending_text: bool, // unacknowledged dispatch edit
 	pending_slider_val: f32,
-	pending_slider: bool, // slider dispatch value awaiting a committed build
 	pending_tab: i32,
-	pending_tab_set: bool,
 	pending_button:  i8, // activating pointer button (set_pending_click)
 	pending_clicks:  u8, // click count of that activation
 	pending_ratio_val: f32,
-	pending_ratio: bool,
-	pending_sort_set:  bool, // table dispatch sort (values in c_gap_x/c_value)
-	pending_col_set:   bool, // table dispatch resize (values in c_gap_y/c_size)
 
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,
@@ -198,8 +215,8 @@ Node :: struct {
 	// see list_table_check.odin); text kinds never share a node
 	// with a table, and consume_pending clears it for tables.
 	edit_start:  int,
-	edit_len:   int,
-	edit_cap:   int,
+	edit_len:    int,
+	edit_cap:    int,
 	s_edit_start: int,
 	s_edit_len:   int,
 	caret:      i32, // byte offsets into the buffer; anchor is the

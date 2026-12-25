@@ -522,7 +522,7 @@ paint_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 		fill := ctx.theme.surface
 		if !n.c_disabled && n.pressed {
 			fill = ctx.theme.pressed
-		} else if !n.c_disabled && rect_contains(browse, ctx.ptr_x, ctx.ptr_y) && ctx.ptr_valid {
+		} else if !n.c_disabled && hover_part_is(ctx, n, .File_Browse) {
 			fill = ctx.theme.hover
 		}
 		canvas.fill_rounded_rect(c, browse, radius, fill)

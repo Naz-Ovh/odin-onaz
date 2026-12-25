@@ -754,8 +754,10 @@ paint_color_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
 	}
 	btn, ok := rect_of(s, "spec-color-button")
 	if !ok || btn.w <= 0 || btn.h <= 0 {
+		s.w3.color_bounds = {}
 		return
 	}
+	s.w3.color_bounds = btn
 	paint_color_button_chip(s, c, btn)
 	if color_picker.is_popover_open(&s.w3.picker) {
 		_ = color_picker.draw_popover(&s.w3.picker, c^, btn, wave3_color_config(s), s.ctx.text, s.th)

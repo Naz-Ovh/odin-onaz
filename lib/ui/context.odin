@@ -387,6 +387,13 @@ Context :: struct {
 	// repaints cleanly; the popup pass refreshes it.
 	combo_panel_rect:  canvas.Rect,
 	combo_panel_valid: bool,
+	// Hover part state (R2): the part under the pointer and the
+	// rect painted for it last time, so hover moves damage only
+	// the old and new parts while commit refreshes notice silent
+	// part changes (scroll, layout, data) without any Node growth.
+	hover_part_kind:  Hover_Part_Kind,
+	hover_part_index: i32,
+	hover_part_rect:  canvas.Rect,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -475,6 +482,26 @@ add_damage :: proc(ctx: ^Context, r: canvas.Rect) {
 
 dmg_ready :: proc(ctx: ^Context) -> bool {
 	return ctx.dmg_w > 0 && ctx.dmg_h > 0
+}
+
+// context_damage_rect marks one device-pixel rect dirty for the
+// next paint (used by host-side post-frame stamps such as the
+// playground color picker so their backdrop is cleared first).
+@(require_results)
+context_damage_rect :: proc(ctx: ^Context, r: canvas.Rect) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	if !dmg_ready(ctx) {
+		return Ui_Error.Bad_Input
+	}
+	add_damage(ctx, r)
+	if ctx.latched != nil {
+		e := ctx.latched
+		ctx.latched = nil
+		return e
+	}
+	return nil
 }
 
 // context_damage_all marks the whole surface dirty. A host that

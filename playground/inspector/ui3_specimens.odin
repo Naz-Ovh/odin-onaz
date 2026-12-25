@@ -187,6 +187,9 @@ specimen_canvas :: proc(s: ^State) {
 ui3_cv_draw :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect, damage: []canvas.Rect) {
 	_ = damage
 	s := cast(^State)user
+	saved_clip := c.clip
+	c.clip = canvas.intersect(c.clip, rect)
+	defer c.clip = saved_clip
 	canvas.fill_rect(c, rect, s.th.surface)
 	step: i32 = 24
 	for gx := rect.x + step; gx < rect.x + rect.w; gx += step {
@@ -203,14 +206,23 @@ ui3_cv_draw :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect, damage: 
 	canvas.fill_rect(c, {cx, rect.y, 1, rect.h}, s.th.accent)
 }
 
+ui3_cv_damage_cross :: proc(ctx: ^ui.Context, h: ui.Node_Handle, x: i32, y: i32) {
+	// The cross spans the full view: one full-length strip per axis
+	// (plus the 8x8 centre square's +-4 margin) covers its pixels.
+	_ = ui.canvas_view_damage(ctx, h, {x - 4, 0, 9, 100000})
+	_ = ui.canvas_view_damage(ctx, h, {0, y - 4, 100000, 9})
+}
+
 ui3_cv_event :: proc(user: rawptr, ctx: ^ui.Context, h: ui.Node_Handle, ev: ui.Canvas_Event) {
 	s := cast(^State)user
 	s.cv_events += 1
 	switch ev.kind {
 	case .Pointer_Move, .Pointer_Down, .Pointer_Up:
+		old_x, old_y := s.cv_x, s.cv_y
 		s.cv_x = ev.x
 		s.cv_y = ev.y
-		_ = ui.canvas_view_damage(ctx, h, {ev.x - 12, ev.y - 12, 24, 24})
+		ui3_cv_damage_cross(ctx, h, old_x, old_y)
+		ui3_cv_damage_cross(ctx, h, s.cv_x, s.cv_y)
 	case .Pointer_Wheel:
 		_ = ui.canvas_view_damage(ctx, h, {ev.x - 20, ev.y - 5, 40, 10})
 	case .Key:

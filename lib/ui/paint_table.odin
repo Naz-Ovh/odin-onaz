@@ -74,10 +74,12 @@ lt_lane_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
 }
 
 lt_hover_row :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if !n.hovered || !ctx.ptr_valid || n.c_disabled {
+	// Any row index: compare the stored row part kind and take its
+	// index (hover_part_at stores Row with the row number).
+	if n.c_disabled || !hover_part_is(ctx, n, .Row, ctx.hover_part_index) {
 		return -1
 	}
-	return lt_row_at(ctx, n, ctx.ptr_x, ctx.ptr_y)
+	return ctx.hover_part_index
 }
 
 lt_text_x :: proc(ctx: ^Context, cell: canvas.Rect, text: string, style: Text_Style, align: Table_Align, pad: i32) -> i32 {

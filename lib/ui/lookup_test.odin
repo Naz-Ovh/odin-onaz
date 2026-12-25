@@ -1,0 +1,586 @@
+#+build !js
+// Resolve lookup tests: randomized differential checking against
+// the plain old sibling scans, hidden duplicates, colliding ids,
+// same ids under two parents, rollback and frame-stamp wrap.
+package ui
+
+import "core:testing"
+
+// resolve_ref is the pre-index resolve kept as the behavioural
+// oracle for the differential test (same errors, same nodes).
+@(require_results)
+resolve_ref :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
+	if !ctx.in_frame {
+		latch(ctx, Ui_Error.Frame_Order)
+		return -1, ctx.latched
+	}
+	if len(id) == 0 {
+		latch(ctx, Ui_Error.Bad_Id)
+		return -1, ctx.latched
+	}
+	parent := stack_parent(ctx)
+	for c := ctx.nodes[parent].s_first; c >= 0; c = ctx.nodes[c].s_next {
+		if ctx.nodes[c].s_id == id {
+			latch(ctx, Ui_Error.Duplicate_Id)
+			return -1, ctx.latched
+		}
+	}
+	for c := ctx.nodes[parent].c_first; c >= 0; c = ctx.nodes[c].c_next {
+		n := &ctx.nodes[c]
+		if n.used && !n.staged_new && n.kind == kind && n.c_id == id && n.seen != ctx.frame_stamp {
+			claim_node(ctx, c, parent, kind)
+			packed, perr := pack_string(ctx, id)
+			if perr != nil {
+				latch(ctx, perr)
+				return c, ctx.latched
+			}
+			ctx.nodes[c].s_id = packed
+			return c, nil
+		}
+	}
+	idx := alloc_slot(ctx)
+	if idx < 0 {
+		latch(ctx, Ui_Error.Out_Of_Nodes)
+		return -1, ctx.latched
+	}
+	n := &ctx.nodes[idx]
+	n.used = true
+	n.staged_new = true
+	n.prop_changed = true
+	claim_node(ctx, idx, parent, kind)
+	packed, perr := pack_string(ctx, id)
+	if perr != nil {
+		latch(ctx, perr)
+		return idx, ctx.latched
+	}
+	n.s_id = packed
+	return idx, nil
+}
+
+Test_Rng :: struct {
+	state: u64,
+}
+
+next_u32 :: proc(rng: ^Test_Rng, mod: u32) -> u32 {
+	rng.state = rng.state * 6364136223846793005 + 1442695040888963407
+	return u32((rng.state >> 32) % u64(mod))
+}
+
+Op_Action :: enum {
+	Open,
+	Close,
+	Resolve,
+}
+
+Frame_Op :: struct {
+	action: Op_Action,
+	id:     string,
+	kind:   Kind,
+}
+
+test_leaf_ids := [12]string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
+test_sib_ids := [5]string{"z0", "z1", "z2", "z3", "z4"}
+test_box_ids := [4]string{"box0", "box1", "box2", "box3"}
+
+pick_leaf :: proc(rng: ^Test_Rng, used: ^[12]bool) -> (string, bool) {
+	for _ in 0 ..< 64 {
+		i := int(next_u32(rng, 12))
+		if !used[i] {
+			used[i] = true
+			return test_leaf_ids[i], true
+		}
+	}
+	return "", false
+}
+
+gen_frame_ops :: proc(rng: ^Test_Rng, frame: int, ops: ^[dynamic]Frame_Op) {
+	clear(ops)
+	if frame % 11 == 5 {
+		append(ops, Frame_Op{action = .Resolve, id = "", kind = .Label})
+		return
+	}
+	used_root: [12]bool
+	root_ids: [6]string
+	root_kinds: [6]Kind
+	root_n := 0
+	box_count := int(next_u32(rng, 3))
+	for _ in 0 ..< box_count {
+		append(ops, Frame_Op{
+			action = .Open,
+			id     = test_box_ids[next_u32(rng, 4)],
+			kind   = .Container,
+		})
+		used_box: [12]bool
+		n := int(next_u32(rng, 5))
+		last_id := ""
+		last_kind := Kind.Label
+		for _ in 0 ..< n {
+			id, ok := pick_leaf(rng, &used_box)
+			if !ok {
+				break
+			}
+			kind := Kind.Label if next_u32(rng, 2) == 0 else Kind.Button
+			append(ops, Frame_Op{action = .Resolve, id = id, kind = kind})
+			last_id, last_kind = id, kind
+		}
+		if frame % 7 == 3 && len(last_id) > 0 {
+			dup_kind := Kind.Button if last_kind == .Label else Kind.Label
+			append(ops, Frame_Op{action = .Resolve, id = last_id, kind = dup_kind})
+		}
+		append(ops, Frame_Op{action = .Close})
+	}
+	root_want := int(next_u32(rng, 6))
+	for _ in 0 ..< root_want {
+		id, ok := pick_leaf(rng, &used_root)
+		if !ok {
+			break
+		}
+		kind := Kind.Label if next_u32(rng, 2) == 0 else Kind.Button
+		append(ops, Frame_Op{action = .Resolve, id = id, kind = kind})
+		root_ids[root_n] = id
+		root_kinds[root_n] = kind
+		root_n += 1
+	}
+	if frame % 7 == 3 && root_n > 0 {
+		dup_kind := Kind.Button if root_kinds[0] == .Label else Kind.Label
+		append(ops, Frame_Op{action = .Resolve, id = root_ids[0], kind = dup_kind})
+	}
+	if frame % 13 == 7 {
+		// Leave one container open so frame_end sees Frame_Order.
+		append(ops, Frame_Op{action = .Open, id = "dangling", kind = .Container})
+	}
+}
+
+stage_minimal :: proc(ctx: ^Context, idx: i32) {
+	n := &ctx.nodes[idx]
+	n.s_visible = true
+	n.s_gap = -1
+	n.s_pad = -1
+	n.s_align = .Stretch
+	n.s_min_width = 0
+	n.s_grow = 0
+}
+
+compare_same_state :: proc(t: ^testing.T, a, b: ^Rig, frame: int, tag: string) {
+	testing.expectf(t, a.ctx.frame_stamp == b.ctx.frame_stamp,
+		"frame %d %s frame_stamp a=%d b=%d", frame, tag, a.ctx.frame_stamp, b.ctx.frame_stamp)
+	testing.expectf(t, a.ctx.free_head == b.ctx.free_head,
+		"frame %d %s free_head a=%d b=%d", frame, tag, a.ctx.free_head, b.ctx.free_head)
+	testing.expectf(t, a.ctx.stage_high == b.ctx.stage_high,
+		"frame %d %s stage_high a=%d b=%d", frame, tag, a.ctx.stage_high, b.ctx.stage_high)
+	testing.expectf(t, a.ctx.commit_high == b.ctx.commit_high,
+		"frame %d %s commit_high a=%d b=%d", frame, tag, a.ctx.commit_high, b.ctx.commit_high)
+	testing.expectf(t, a.ctx.half_a == b.ctx.half_a,
+		"frame %d %s half_a differs", frame, tag)
+	testing.expectf(t, a.ctx.stack_len == b.ctx.stack_len,
+		"frame %d %s stack_len a=%d b=%d", frame, tag, a.ctx.stack_len, b.ctx.stack_len)
+	for i in 0 ..< min(a.ctx.stack_len, b.ctx.stack_len) {
+		testing.expectf(t, a.ctx.stack[i] == b.ctx.stack[i],
+			"frame %d %s stack[%d] a=%d b=%d", frame, tag, i, a.ctx.stack[i], b.ctx.stack[i])
+	}
+	for i in 0 ..< len(a.ctx.nodes) {
+		na := &a.ctx.nodes[i]
+		nb := &b.ctx.nodes[i]
+		same := na.used == nb.used && na.staged_new == nb.staged_new &&
+			na.generation == nb.generation && na.kind == nb.kind && na.seen == nb.seen &&
+			na.c_parent == nb.c_parent && na.c_first == nb.c_first &&
+			na.c_last == nb.c_last && na.c_next == nb.c_next &&
+			na.s_parent == nb.s_parent && na.s_first == nb.s_first &&
+			na.s_last == nb.s_last && na.s_next == nb.s_next &&
+			na.free_next == nb.free_next &&
+			na.c_id == nb.c_id && na.s_id == nb.s_id &&
+			na.c_text == nb.c_text && na.s_text == nb.s_text &&
+			na.c_name == nb.c_name && na.s_name == nb.s_name &&
+			na.c_visible == nb.c_visible && na.s_visible == nb.s_visible &&
+			na.c_gap == nb.c_gap && na.s_gap == nb.s_gap &&
+			na.c_pad == nb.c_pad && na.s_pad == nb.s_pad &&
+			na.c_align == nb.c_align && na.s_align == nb.s_align &&
+			na.c_rect == nb.c_rect && na.s_rect == nb.s_rect &&
+			na.c_clip == nb.c_clip && na.s_clip == nb.s_clip &&
+			na.prop_changed == nb.prop_changed
+		if !same {
+			testing.expectf(t, false,
+				"frame %d %s node %d differs: used %v/%v staged %v/%v gen %d/%d kind %v/%v seen %d/%d cfirst %d/%d sfirst %d/%d ids %q/%q",
+				frame, tag, i, na.used, nb.used, na.staged_new, nb.staged_new,
+				na.generation, nb.generation, na.kind, nb.kind, na.seen, nb.seen,
+				na.c_first, nb.c_first, na.s_first, nb.s_first, na.c_id, nb.c_id)
+			return
+		}
+	}
+}
+
+run_ops_pair :: proc(t: ^testing.T, a, b: ^Rig, ops: []Frame_Op, frame: int) -> (bool, Error) {
+	testing.expectf(t, frame_begin(&a.ctx, rig_canvas(a), 200, 200, 1000) == nil,
+		"frame %d a begin", frame)
+	testing.expectf(t, frame_begin(&b.ctx, rig_canvas(b), 200, 200, 1000) == nil,
+		"frame %d b begin", frame)
+	for op, oi in ops {
+		switch op.action {
+		case .Open:
+			ia, ea := resolve(&a.ctx, op.id, .Container)
+			ib, eb := resolve_ref(&b.ctx, op.id, .Container)
+			testing.expectf(t, ia == ib && ea == eb,
+				"frame %d op %d open %q: a=(%d,%v) b=(%d,%v)", frame, oi, op.id, ia, ea, ib, eb)
+			if ea != nil {
+				break
+			}
+			stage_minimal(&a.ctx, ia)
+			stage_minimal(&b.ctx, ib)
+			a.ctx.stack[a.ctx.stack_len] = ia
+			a.ctx.stack_len += 1
+			b.ctx.stack[b.ctx.stack_len] = ib
+			b.ctx.stack_len += 1
+		case .Close:
+			if a.ctx.stack_len > 1 {
+				a.ctx.stack_len -= 1
+			}
+			if b.ctx.stack_len > 1 {
+				b.ctx.stack_len -= 1
+			}
+		case .Resolve:
+			ia, ea := resolve(&a.ctx, op.id, op.kind)
+			ib, eb := resolve_ref(&b.ctx, op.id, op.kind)
+			testing.expectf(t, ia == ib && ea == eb,
+				"frame %d op %d resolve %q %v: a=(%d,%v) b=(%d,%v)",
+				frame, oi, op.id, op.kind, ia, ea, ib, eb)
+			if ea != nil {
+				break
+			}
+			stage_minimal(&a.ctx, ia)
+			stage_minimal(&b.ctx, ib)
+		}
+	}
+	ca, ea := frame_end(&a.ctx)
+	cb, eb := frame_end(&b.ctx)
+	testing.expectf(t, ca == cb && ea == eb,
+		"frame %d end: a=(%v,%v) b=(%v,%v)", frame, ca, ea, cb, eb)
+	if context_needs_ack(&a.ctx) {
+		testing.expectf(t, context_present_ack(&a.ctx, true) == nil, "frame %d a ack", frame)
+	}
+	if context_needs_ack(&b.ctx) {
+		testing.expectf(t, context_present_ack(&b.ctx, true) == nil, "frame %d b ack", frame)
+	}
+	compare_same_state(t, a, b, frame, "post")
+	return ca, ea
+}
+
+@(test)
+test_lookup_randomized_matches_reference :: proc(t: ^testing.T) {
+	a := rig_make(t, 96, 16384)
+	defer rig_free(a)
+	b := rig_make(t, 96, 16384)
+	defer rig_free(b)
+	rng := Test_Rng{state = 0x9e3779b97f4a7c15}
+	ops: [dynamic]Frame_Op
+	defer delete(ops)
+	for frame in 0 ..< 90 {
+		gen_frame_ops(&rng, frame, &ops)
+		_, _ = run_ops_pair(t, a, b, ops[:], frame)
+	}
+	// Scripted fast-path misses: first, middle and last committed
+	// sibling, each followed by a duplicate of a child from this
+	// frame (mid/last duplicate a child claimed before the miss).
+	clear(&ops)
+	append(&ops, Frame_Op{action = .Open, id = "pz", kind = .Container})
+	for i in 0 ..< 5 {
+		id := test_sib_ids[i]
+		append(&ops, Frame_Op{action = .Resolve, id = id, kind = .Label})
+	}
+	append(&ops, Frame_Op{action = .Close})
+	ca, ea := run_ops_pair(t, a, b, ops[:], 200)
+	testing.expect(t, ca && ea == nil, "scripted sibling tree commits")
+
+	// Miss at the first sibling z0 (new id mismatches cursor z0),
+	// then claim z0 via the index and duplicate it.
+	clear(&ops)
+	append(&ops, Frame_Op{action = .Open, id = "pz", kind = .Container})
+	append(&ops, Frame_Op{action = .Resolve, id = "znew-first", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "z0", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "z0", kind = .Label})
+	ca, ea = run_ops_pair(t, a, b, ops[:], 201)
+	testing.expect(t, !ca && ea == Ui_Error.Duplicate_Id, "first-sibling miss then duplicate")
+
+	// Miss at the middle sibling z2 after claiming z0/z1, then
+	// duplicate z0 claimed before the miss.
+	clear(&ops)
+	append(&ops, Frame_Op{action = .Open, id = "pz", kind = .Container})
+	append(&ops, Frame_Op{action = .Resolve, id = "z0", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "z1", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "znew-mid", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "z0", kind = .Label})
+	ca, ea = run_ops_pair(t, a, b, ops[:], 202)
+	testing.expect(t, !ca && ea == Ui_Error.Duplicate_Id, "middle-sibling miss then duplicate of claimed child")
+
+	// Miss at the last sibling z4 after claiming z0..z3, then
+	// duplicate z1 claimed before the miss.
+	clear(&ops)
+	append(&ops, Frame_Op{action = .Open, id = "pz", kind = .Container})
+	for i in 0 ..< 4 {
+		append(&ops, Frame_Op{action = .Resolve, id = test_sib_ids[i], kind = .Label})
+	}
+	append(&ops, Frame_Op{action = .Resolve, id = "znew-last", kind = .Label})
+	append(&ops, Frame_Op{action = .Resolve, id = "z1", kind = .Label})
+	ca, ea = run_ops_pair(t, a, b, ops[:], 203)
+	testing.expect(t, !ca && ea == Ui_Error.Duplicate_Id, "last-sibling miss then duplicate of claimed child")
+}
+
+@(test)
+test_lookup_hidden_duplicate_and_kind_change :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	frame_one :: proc(t: ^testing.T, r: ^Rig) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		testing.expect(t, column(&r.ctx, "box", {}) == nil)
+		testing.expect(t, label(&r.ctx, "a", "A") == nil)
+		testing.expect(t, end(&r.ctx) == nil)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "label frame commits")
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack")
+		}
+	}
+	frame_one(t, r)
+	old_idx := find_id(&r.ctx, "a")
+	old_gen := r.ctx.nodes[old_idx].generation
+	old_h := handle_of(&r.ctx, old_idx)
+	expect_node_ok :: proc(t: ^testing.T, r: ^Rig, h: Node_Handle, ok: bool) {
+		testing.expect(t, node_ok(&r.ctx, i32(h.index), h.generation) == ok, "handle liveness")
+	}
+	expect_node_ok(t, r, old_h, true)
+	// Hidden duplicate: button "a" is a new node, then label "a"
+	// is still the expected committed sibling but must collide.
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, column(&r.ctx, "box", {}) == nil)
+	_, berr := button(&r.ctx, "a", "A")
+	testing.expect(t, berr == nil, "new button a is accepted")
+	lerr := label(&r.ctx, "a", "A")
+	testing.expect(t, lerr == Ui_Error.Duplicate_Id, "staged new node still collides with committed sibling")
+	cm, fe := frame_end(&r.ctx)
+	testing.expect(t, !cm && fe == Ui_Error.Duplicate_Id, "failed frame rolls back with Duplicate_Id")
+	testing.expect(t, find_id(&r.ctx, "a") == old_idx, "committed label survives rollback")
+	expect_node_ok(t, r, old_h, true)
+	testing.expect(t, r.ctx.nodes[old_idx].generation == old_gen, "rollback keeps generation")
+	// After rollback the old committed label is found again.
+	frame_one(t, r)
+	testing.expect(t, find_id(&r.ctx, "a") == old_idx, "label claimed by identity after rollback")
+	testing.expect(t, r.ctx.nodes[old_idx].generation == old_gen, "identity keeps generation")
+	// Kind change is legal when the old id is not staged too.
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, column(&r.ctx, "box", {}) == nil)
+	_, berr2 := button(&r.ctx, "a", "A")
+	testing.expect(t, berr2 == nil, "button kind change accepted")
+	testing.expect(t, end(&r.ctx) == nil)
+	cm2, fe2 := frame_end(&r.ctx)
+	testing.expect(t, cm2 && fe2 == nil, "kind change frame commits")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack")
+	}
+	new_idx := find_id(&r.ctx, "a")
+	testing.expect(t, new_idx >= 0 && r.ctx.nodes[new_idx].kind == .Button, "a is now a button")
+	expect_node_ok(t, r, old_h, false)
+}
+
+@(test)
+test_lookup_same_id_two_parents_single_claim :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	build :: proc(t: ^testing.T, r: ^Rig, reversed: bool) -> (bool, Error) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		ids := [2]string{"p1", "p2"}
+		order := [2]int{0, 1}
+		if reversed {
+			order = [2]int{1, 0}
+		}
+		for oi in order {
+			id := ids[oi]
+			if err := column(&r.ctx, id, {}); err != nil {
+				return false, err
+			}
+			if _, err := button(&r.ctx, "x", "X"); err != nil {
+				return false, err
+			}
+			if err := end(&r.ctx); err != nil {
+				return false, err
+			}
+		}
+		cm, fe := frame_end(&r.ctx)
+		if context_needs_ack(&r.ctx) {
+			_ = context_present_ack(&r.ctx, true)
+		}
+		return cm, fe
+	}
+	cm, fe := build(t, r, false)
+	testing.expect(t, cm && fe == nil, "first two-parent frame commits")
+	// Locate x under each parent by walking the committed tree.
+	x1, x2: i32 = -1, -1
+	root := &r.ctx.nodes[0]
+	for c := root.c_first; c >= 0; c = r.ctx.nodes[c].c_next {
+		p := &r.ctx.nodes[c]
+		for ch := p.c_first; ch >= 0; ch = r.ctx.nodes[ch].c_next {
+			if r.ctx.nodes[ch].c_id == "x" {
+				if p.c_id == "p1" {
+					x1 = ch
+				} else if p.c_id == "p2" {
+					x2 = ch
+				}
+			}
+		}
+	}
+	testing.expect(t, x1 > 0 && x2 > 0 && x1 != x2, "same id under two parents gets distinct nodes")
+	g1, g2 := r.ctx.nodes[x1].generation, r.ctx.nodes[x2].generation
+	cm2, fe2 := build(t, r, true)
+	testing.expect(t, cm2 && fe2 == nil, "reordered two-parent frame commits")
+	testing.expect(t, r.ctx.nodes[x1].used && r.ctx.nodes[x1].c_id == "x" && r.ctx.nodes[x1].generation == g1, "x under p1 stable")
+	testing.expect(t, r.ctx.nodes[x2].used && r.ctx.nodes[x2].c_id == "x" && r.ctx.nodes[x2].generation == g2, "x under p2 stable")
+	// Duplicate within one parent rolls back without touching either.
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, column(&r.ctx, "p1", {}) == nil)
+	_, e1 := button(&r.ctx, "x", "X")
+	testing.expect(t, e1 == nil, "first x claims p1")
+	_, e2 := button(&r.ctx, "x", "X")
+	testing.expect(t, e2 == Ui_Error.Duplicate_Id, "second x under p1 is duplicate")
+	cm3, fe3 := frame_end(&r.ctx)
+	testing.expect(t, !cm3 && fe3 == Ui_Error.Duplicate_Id, "duplicate frame fails")
+	testing.expect(t, r.ctx.nodes[x1].used && r.ctx.nodes[x1].generation == g1, "p1 x survives failed frame")
+	testing.expect(t, r.ctx.nodes[x2].used && r.ctx.nodes[x2].generation == g2, "p2 x survives failed frame")
+}
+
+@(test)
+test_lookup_colliding_full_hashes :: proc(t: ^testing.T) {
+	// FNV-1a 32 collision: two different full ids with one hash.
+	ids := [2]string{"pxxx191983", "xxxx182330"}
+	testing.expect(t, lookup_id_hash(ids[0]) == lookup_id_hash(ids[1]), "fixture ids collide")
+	r := rig_make(t)
+	defer rig_free(r)
+	build :: proc(t: ^testing.T, r: ^Rig, first, second: string) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		testing.expect(t, column(&r.ctx, "box", {}) == nil)
+		testing.expect(t, label(&r.ctx, first, "one") == nil)
+		testing.expect(t, label(&r.ctx, second, "two") == nil)
+		testing.expect(t, end(&r.ctx) == nil)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "collision frame commits")
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack")
+		}
+	}
+	build(t, r, ids[0], ids[1])
+	i0 := find_id(&r.ctx, ids[0])
+	i1 := find_id(&r.ctx, ids[1])
+	testing.expect(t, i0 > 0 && i1 > 0 && i0 != i1, "colliding ids are distinct nodes")
+	g0, g1 := r.ctx.nodes[i0].generation, r.ctx.nodes[i1].generation
+	build(t, r, ids[1], ids[0])
+	testing.expect(t, find_id(&r.ctx, ids[0]) == i0 && r.ctx.nodes[i0].generation == g0, "collision id0 found by full compare")
+	testing.expect(t, find_id(&r.ctx, ids[1]) == i1 && r.ctx.nodes[i1].generation == g1, "collision id1 found by full compare")
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, column(&r.ctx, "box", {}) == nil)
+	testing.expect(t, label(&r.ctx, ids[0], "one") == nil)
+	testing.expect(t, label(&r.ctx, ids[0], "one") == Ui_Error.Duplicate_Id, "same colliding id still duplicates")
+	_, fe := frame_end(&r.ctx)
+	testing.expect(t, fe == Ui_Error.Duplicate_Id, "colliding duplicate fails the frame")
+}
+
+@(test)
+test_lookup_forced_equal_hashes :: proc(t: ^testing.T) {
+	// Drive the table directly with a single forced hash for every
+	// entry: probes stay correct even when all keys collide.
+	ids := [10]string{"h0", "h1", "h2", "h3", "h4", "h5", "h6", "h7", "h8", "h9"}
+	forced: u32 = 0x5a5a_5a5a
+	a := rig_make(t, 64)
+	defer rig_free(a)
+	testing.expect(t, frame_begin(&a.ctx, rig_canvas(a), 200, 200, 1000) == nil)
+	idxs_a: [10]i32
+	for i in 0 ..< len(ids) {
+		idx := alloc_slot(&a.ctx)
+		testing.expect(t, idx > 0, "staged slot")
+		n := &a.ctx.nodes[idx]
+		n.used = true
+		n.staged_new = true
+		claim_node(&a.ctx, idx, 0, .Label)
+		n.s_id = ids[i]
+		n.id_hash = forced
+		lookup_insert(&a.ctx, idx, 0)
+		idxs_a[i] = idx
+	}
+	for i in 0 ..< len(ids) {
+		got := lookup_find_staged(&a.ctx, 0, ids[i], forced)
+		testing.expectf(t, got == idxs_a[i], "forced staged %s got %d want %d", ids[i], got, idxs_a[i])
+	}
+	testing.expect(t, lookup_find_staged(&a.ctx, 0, "missing", forced) == -1, "missing staged")
+	a.ctx.in_frame = false
+	b := rig_make(t, 64)
+	defer rig_free(b)
+	testing.expect(t, frame_begin(&b.ctx, rig_canvas(b), 200, 200, 1000) == nil)
+	idxs_b: [10]i32
+	root := &b.ctx.nodes[0]
+	for i in 0 ..< len(ids) {
+		idx := alloc_slot(&b.ctx)
+		testing.expect(t, idx > 0, "committed slot")
+		n := &b.ctx.nodes[idx]
+		n.used = true
+		n.staged_new = false
+		n.kind = .Label
+		n.c_id = ids[i]
+		n.c_parent = 0
+		n.id_hash = forced
+		n.seen = 0
+		if root.c_first < 0 {
+			root.c_first = idx
+			root.c_last = idx
+		} else {
+			b.ctx.nodes[root.c_last].c_next = idx
+			root.c_last = idx
+		}
+		lookup_insert(&b.ctx, idx, 0)
+		idxs_b[i] = idx
+	}
+	for i in 0 ..< len(ids) {
+		got := lookup_find_committed(&b.ctx, 0, ids[i], .Label, forced)
+		testing.expectf(t, got == idxs_b[i], "forced committed %s got %d want %d", ids[i], got, idxs_b[i])
+	}
+	testing.expect(t, lookup_find_committed(&b.ctx, 0, "missing", .Label, forced) == -1, "missing committed")
+	testing.expect(t, lookup_find_committed(&b.ctx, 0, ids[0], .Button, forced) == -1, "kind filter")
+	b.ctx.in_frame = false
+}
+
+@(test)
+test_lookup_frame_stamp_wrap :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	draw :: proc(t: ^testing.T, r: ^Rig, label_text: string) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		testing.expect(t, column(&r.ctx, "box", {}) == nil)
+		_, e := button(&r.ctx, "go", label_text)
+		testing.expect(t, e == nil, "button resolve")
+		testing.expect(t, end(&r.ctx) == nil)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil, "wrap frame commits")
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack")
+		}
+	}
+	draw(t, r, "One")
+	idx0 := find_id(&r.ctx, "go")
+	old_h := handle_of(&r.ctx, idx0)
+	// Force the next frame_begin increment to wrap to zero.
+	r.ctx.frame_stamp = max(u32)
+	draw(t, r, "Two")
+	testing.expect(t, r.ctx.frame_stamp == 1, "wrap resets stamp to 1")
+	testing.expect(t, !node_ok(&r.ctx, i32(old_h.index), old_h.generation), "wrap invalidates old handles")
+	idx1 := find_id(&r.ctx, "go")
+	testing.expect(t, idx1 > 0, "button rebuilt after wrap")
+	g1 := r.ctx.nodes[idx1].generation
+	draw(t, r, "Three")
+	testing.expect(t, find_id(&r.ctx, "go") == idx1 && r.ctx.nodes[idx1].generation == g1,
+		"lookup works in post-wrap frames")
+	// Duplicate and rollback still work after init_slab cleared all nodes.
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, column(&r.ctx, "box", {}) == nil)
+	_, e1 := button(&r.ctx, "go", "Four")
+	testing.expect(t, e1 == nil, "first post-wrap button")
+	_, e2 := button(&r.ctx, "go", "Four")
+	testing.expect(t, e2 == Ui_Error.Duplicate_Id, "post-wrap duplicate")
+	cm, fe := frame_end(&r.ctx)
+	testing.expect(t, !cm && fe == Ui_Error.Duplicate_Id, "post-wrap failure rolls back")
+	testing.expect(t, node_ok(&r.ctx, idx1, g1), "post-wrap committed tree survives rollback")
+}

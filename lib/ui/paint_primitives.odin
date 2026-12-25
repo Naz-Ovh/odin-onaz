@@ -105,7 +105,7 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		is_active := i == active && count > 0
 		if !n.c_disabled && is_active {
 			canvas.fill_rounded_rect(c, seg, seg_rad, theme.raised_of(ctx.theme))
-		} else if !n.c_disabled && n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y) {
+		} else if !n.c_disabled && hover_part_is(ctx, n, .Segment, i) {
 			canvas.fill_rounded_rect(c, seg, seg_rad, ctx.theme.hover)
 		}
 		style := committed_style(ctx, n, false)

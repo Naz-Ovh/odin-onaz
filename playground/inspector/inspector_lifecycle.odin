@@ -281,6 +281,12 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	s.pend = {}
 	s.pend_fb_len = 0
 	s.stamp_full = false
+	if s.comp == .Color_Picker && s.w3.color_bounds.w > 0 && s.w3.color_bounds.h > 0 {
+		// paint_color_stamp re-stamps the picker/chip over the base
+		// every frame; damage its area so the core clears it first
+		// and translucent antialiased edges never accumulate.
+		_ = ui.context_damage_rect(&s.ctx, s.w3.color_bounds)
+	}
 	build_tree(s)
 	committed, _ := ui.frame_end(&s.ctx)
 	if !committed {

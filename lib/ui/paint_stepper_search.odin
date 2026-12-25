@@ -19,7 +19,7 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 		fill = disabled_bg_of(ctx)
 	} else if n.pressed {
 		fill = ctx.theme.pressed
-	} else if n.hovered {
+	} else if hover_part_is(ctx, n, .Stepper_Dec) || hover_part_is(ctx, n, .Stepper_Inc) {
 		fill = tint(ctx.theme.surface, 0)
 	}
 	if u32(n.c_style.bg) != 0 && !n.c_disabled {
@@ -35,8 +35,8 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	paint_border_corners(ctx, rect, canvas.corners_all(rad), border_col, border_col)
 	dec, inc := stepper_zones(ctx, n)
-	stepper_paint_zone_hover(ctx, n, dec)
-	stepper_paint_zone_hover(ctx, n, inc)
+	stepper_paint_zone_hover(ctx, n, dec, .Stepper_Dec)
+	stepper_paint_zone_hover(ctx, n, inc, .Stepper_Inc)
 	stepper_paint_glyph(ctx, n, dec, false)
 	stepper_paint_glyph(ctx, n, inc, true)
 	buf: [16]u8
@@ -56,15 +56,15 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 // stepper_paint_zone_hover fills a hovered/pressed end zone.
-stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect) {
+stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect, part: Hover_Part_Kind) {
 	if n.c_disabled || zone.w <= 0 || zone.h <= 0 {
 		return
 	}
 	c := &ctx.surface
-	inside := ctx.ptr_valid && rect_contains(zone, ctx.ptr_x, ctx.ptr_y)
-	if n.pressed && inside && n.hovered {
+	inside := hover_part_is(ctx, n, part)
+	if n.pressed && inside {
 		canvas.fill_rounded_rect(c, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.pressed)
-	} else if inside && n.hovered {
+	} else if inside {
 		canvas.fill_rounded_rect(c, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.hover)
 	}
 }
@@ -190,7 +190,7 @@ search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 		col := theme.faint_of(ctx.theme)
 		if n.c_disabled {
 			col = ctx.theme.disabled
-		} else if n.hovered && ctx.ptr_valid && rect_contains(crect, ctx.ptr_x, ctx.ptr_y) {
+		} else if hover_part_is(ctx, n, .Search_Clear) {
 			canvas.fill_circle(c, f32(crect.x) + f32(crect.w) / 2, f32(crect.y) + f32(crect.h) / 2, f32(crect.w) / 2, ctx.theme.hover)
 			col = ctx.theme.text
 		}

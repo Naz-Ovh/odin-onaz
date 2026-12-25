@@ -144,7 +144,7 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		label := tabs_label_at(n.c_text, i)
 		is_active := i == active && count > 0
-		seg_hovered := n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y)
+		seg_hovered := hover_part_is(ctx, n, .Tab, i)
 		if !n.c_disabled && seg_hovered && !is_active {
 			canvas.fill_rect(c, seg, ctx.theme.hover)
 		}
@@ -198,7 +198,7 @@ paint_split_pane :: proc(ctx: ^Context, n: ^Node) {
 	col := ctx.theme.border
 	if n.pressed {
 		col = ctx.theme.accent
-	} else if n.hovered {
+	} else if hover_part_is(ctx, n, .Split_Divider) {
 		col = border_bottom_of(ctx)
 	}
 	bw := max(1, scale_px(ctx, 1))

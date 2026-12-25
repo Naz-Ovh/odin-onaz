@@ -48,6 +48,8 @@ Canvas_Event :: struct {
 // Canvas_Event_Fn receives events while the view is hovered,
 // captured or focused. user is Canvas_Cbs.user; ctx and
 // the node handle let the callback call canvas_view_damage.
+// Hover never repaints the view by itself: the app requests what
+// it needs with canvas_view_damage.
 Canvas_Event_Fn :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_Event)
 
 // Canvas_View_Opts for canvas_view. width/height are logical

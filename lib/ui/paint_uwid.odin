@@ -327,7 +327,7 @@ paint_collapsing_header :: proc(ctx: ^Context, idx: i32) -> Error {
 	strip := collapsing_header_strip(ctx, n)
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
 	fill := ctx.theme.surface
-	if !n.c_disabled && (n.pressed || (n.hovered && ctx.ptr_valid && rect_contains(strip, ctx.ptr_x, ctx.ptr_y))) {
+	if !n.c_disabled && (n.pressed || hover_part_is(ctx, n, .Header_Strip)) {
 		fill = ctx.theme.hover
 	}
 	if u32(n.c_style.bg) != 0 && !n.c_disabled {

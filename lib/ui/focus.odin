@@ -1,6 +1,8 @@
 // Focus chain and interaction repair (ui-core.md section 6).
 package ui
 
+import "onaz:gfx/canvas"
+
 // focusable_kind reports whether a kind can hold keyboard focus.
 // focusable_kind reports whether a kind can hold keyboard focus.
 focusable_kind :: proc(kind: Kind) -> bool {
@@ -304,6 +306,7 @@ repair_interaction :: proc(ctx: ^Context) {
 	if ctx.hover_idx >= 0 && !node_ok(ctx, ctx.hover_idx, ctx.hover_gen) {
 		ctx.hover_idx = -1
 		ctx.hover_gen = 0
+		hover_part_reset(ctx)
 	}
 	// Modal traps whose root was swept drop here, restoring
 	// the saved focus exactly like pop_modal; a live trap then
@@ -340,25 +343,264 @@ refresh_hover :: proc(ctx: ^Context) {
 	set_hover(ctx, hit)
 }
 
-// set_hover updates hover flags and damages transitions. A move
-// that stays on the same live node is not a transition: no damage
-// is re-added for the node (or on every commit's hover refresh).
-set_hover :: proc(ctx: ^Context, idx: i32) {
-	if idx == ctx.hover_idx && idx >= 0 && node_ok(ctx, idx, ctx.hover_gen) {
-		ctx.nodes[idx].hovered = true
+// Hover_Part_Kind names the pointer-facing piece of a node whose
+// paint reads hover; Whole is the node rectangle itself.
+Hover_Part_Kind :: enum u8 {
+	None,
+	Whole,
+	Row,
+	Tab,
+	Segment,
+	Split_Divider,
+	Stepper_Dec,
+	Stepper_Inc,
+	Search_Clear,
+	Header_Strip,
+	File_Browse,
+}
+
+// Hover_Part is the answer of hover_part_at: the part identity and
+// the exact rectangle that paints differently for it.
+Hover_Part :: struct {
+	kind:  Hover_Part_Kind,
+	index: i32,
+	rect:  canvas.Rect,
+}
+
+// hover_visible_rect clips a part rect to the node's own visible
+// rect/clip so damage stays inside the node like the painter clip.
+@(require_results)
+hover_visible_rect :: proc(n: ^Node, r: canvas.Rect) -> canvas.Rect {
+	return rect_inter(r, rect_inter(n.c_rect, n.c_clip))
+}
+
+// hover_part_at is the single answer to which part of node idx the
+// pointer at (x, y) is on, and that part's paint rectangle. Paint
+// and damage both go through this classification (painters through
+// hover_part_is on the stored answer).
+@(require_results)
+hover_part_at :: proc(ctx: ^Context, idx: i32, x: i32, y: i32) -> Hover_Part {
+	if ctx == nil || idx < 0 || int(idx) >= len(ctx.nodes) {
+		return {}
+	}
+	n := &ctx.nodes[idx]
+	if !n.used || n.staged_new || !n.c_visible || n.c_disabled {
+		return {}
+	}
+	switch n.kind {
+	case .Button, .Toggle, .Toggle_Switch, .Radio, .Slider, .Icon_Button,
+	     .Chip, .Select_Button, .Nav_Row:
+		if rect_area(n.c_rect) {
+			return {kind = .Whole, rect = n.c_rect}
+		}
+		return {}
+	case .List, .Table, .Tree_View:
+		row := lt_row_at(ctx, n, x, y)
+		if row >= 0 && row != n.c_active { // selected row paints selection, not hover
+			r := hover_visible_rect(n, lt_row_rect(ctx, n, row))
+			if rect_area(r) {
+				return {kind = .Row, index = row, rect = r}
+			}
+		}
+		return {}
+	case .Tabs:
+		count := tabs_count_committed(n)
+		active := clamp(n.c_active, 0, max(0, count - 1))
+		for i: i32 = 0; i < count; i += 1 {
+			seg, ok := tabs_seg_rect(ctx, n, i)
+			if !ok || !rect_contains(seg, x, y) {
+				continue
+			}
+			if i == active { // active tab paints its own fill, not hover
+				return {}
+			}
+			r := hover_visible_rect(n, seg)
+			if rect_area(r) {
+				return {kind = .Tab, index = i, rect = r}
+			}
+		}
+		return {}
+	case .Segmented:
+		count := tabs_count_committed(n)
+		for i: i32 = 0; i < count; i += 1 {
+			seg, ok := segm_seg_rect(ctx, n, i)
+			if !ok || !rect_contains(seg, x, y) {
+				continue
+			}
+			if i == n.c_active { // active segment paints raised, not hover
+				return {}
+			}
+			r := hover_visible_rect(n, seg)
+			if rect_area(r) {
+				return {kind = .Segment, index = i, rect = r}
+			}
+		}
+		return {}
+	case .Split_Pane:
+		div := split_divider_rect(ctx, n)
+		if rect_area(div) && rect_contains(div, x, y) {
+			r := hover_visible_rect(n, div)
+			if rect_area(r) {
+				return {kind = .Split_Divider, rect = r}
+			}
+		}
+		return {}
+	case .Stepper:
+		dec, inc := stepper_zones(ctx, n)
+		if rect_area(dec) && rect_contains(dec, x, y) {
+			return {kind = .Stepper_Dec, rect = hover_visible_rect(n, dec)}
+		}
+		if rect_area(inc) && rect_contains(inc, x, y) {
+			return {kind = .Stepper_Inc, rect = hover_visible_rect(n, inc)}
+		}
+		return {}
+	case .Search_Field:
+		if crect, ok := search_clear_rect(ctx, n); ok && rect_area(crect) && rect_contains(crect, x, y) {
+			r := hover_visible_rect(n, crect)
+			if rect_area(r) {
+				return {kind = .Search_Clear, rect = r}
+			}
+		}
+		return {}
+	case .Collapsing_Header:
+		strip := collapsing_header_strip(ctx, n)
+		if rect_area(strip) && rect_contains(strip, x, y) {
+			r := hover_visible_rect(n, strip)
+			if rect_area(r) {
+				return {kind = .Header_Strip, rect = r}
+			}
+		}
+		return {}
+	case .File_Picker:
+		browse := fp_browse_rect(ctx, n)
+		if rect_area(browse) && rect_contains(browse, x, y) {
+			r := hover_visible_rect(n, browse)
+			if rect_area(r) {
+				return {kind = .File_Browse, rect = r}
+			}
+		}
+		return {}
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Checkbox, .Progress,
+	     .Text_Field, .Separator, .Spacer, .Button_Group, .Container, .Card,
+	     .Group_Box, .Grid, .Image, .Center, .Stack, .Spinner, .Text_Area,
+	     .Canvas_View, .Menu_Bar, .Settings_Card, .Settings_Row,
+	     .Number_Input, .Combo_Box:
+		return {}
+	}
+	return {}
+}
+
+// hover_part_is is what painters ask: the stored part for n matches
+// the piece being painted, so paint and damage can never disagree.
+@(require_results)
+hover_part_is :: proc(ctx: ^Context, n: ^Node, kind: Hover_Part_Kind, index: i32 = 0) -> bool {
+	return n.hovered && ctx.hover_part_kind == kind && ctx.hover_part_index == index
+}
+
+// hover_part_store records the stored part in the Context.
+hover_part_store :: proc(ctx: ^Context, part: Hover_Part) {
+	ctx.hover_part_kind = part.kind
+	ctx.hover_part_index = part.index
+	ctx.hover_part_rect = part.rect
+}
+
+// hover_part_reset clears hover part state (frame wrap/removed node).
+hover_part_reset :: proc(ctx: ^Context) {
+	ctx.hover_part_kind = .None
+	ctx.hover_part_index = 0
+	ctx.hover_part_rect = {}
+}
+
+// hover_focus_band_kind reports kinds whose focus outline band is
+// coloured from widget_bg, which itself reads hover.
+@(require_results)
+hover_focus_band_kind :: proc(kind: Kind) -> bool {
+	switch kind {
+	case .Button, .Icon_Button, .Chip, .Select_Button, .Nav_Row:
+		return true
+	case .Root, .Column, .Row, .Scroll_Area, .Label, .Checkbox, .Progress,
+	     .Text_Field, .Toggle, .Radio, .Slider, .Separator, .Spacer,
+	     .Button_Group, .Container, .Card, .Group_Box, .Grid, .Tabs,
+	     .Split_Pane, .Image, .Center, .Stack, .List, .Table, .Spinner,
+	     .File_Picker, .Text_Area, .Canvas_View, .Menu_Bar, .Segmented,
+	     .Toggle_Switch, .Settings_Card, .Settings_Row, .Stepper,
+	     .Search_Field, .Number_Input, .Combo_Box, .Tree_View,
+	     .Collapsing_Header:
+		return false
+	}
+	return false
+}
+
+// hover_part_damage adds just one part's damage, plus the focus
+// outset when that part's hover also feeds the focus band colour.
+hover_part_damage :: proc(ctx: ^Context, idx: i32, part: Hover_Part) {
+	if part.kind == .None || !rect_area(part.rect) {
 		return
 	}
-	if ctx.hover_idx >= 0 && node_ok(ctx, ctx.hover_idx, ctx.hover_gen) && ctx.hover_idx != idx {
-		ctx.nodes[ctx.hover_idx].hovered = false
-		add_damage(ctx, ctx.nodes[ctx.hover_idx].c_rect)
+	add_damage(ctx, part.rect)
+	if part.kind != .Whole || idx < 0 || int(idx) >= len(ctx.nodes) {
+		return
+	}
+	n := &ctx.nodes[idx]
+	if idx == ctx.focus_idx && n.generation == ctx.focus_gen && focusable_kind(n.kind) &&
+	   n.c_visible && focus_outline_visible(ctx, n) && hover_focus_band_kind(n.kind) {
+		add_damage(ctx, focus_outset_rect(ctx, part.rect))
+	}
+}
+
+// set_hover updates hover flags and damages only the old and new
+// hovered parts. A move inside the same part is not a transition; a
+// commit refresh with a stationary pointer still notices a part or
+// rect changed by scroll/layout/data (stored old rect -> new rect).
+set_hover :: proc(ctx: ^Context, idx: i32) {
+	old_idx := ctx.hover_idx
+	old_gen := ctx.hover_gen
+	old_part := Hover_Part{
+		kind  = ctx.hover_part_kind,
+		index = ctx.hover_part_index,
+		rect  = ctx.hover_part_rect,
+	}
+	same_node := idx == old_idx && idx >= 0 && node_ok(ctx, idx, old_gen)
+	new_part: Hover_Part
+	if idx >= 0 && int(idx) < len(ctx.nodes) && ctx.nodes[idx].used && !ctx.nodes[idx].staged_new {
+		new_part = hover_part_at(ctx, idx, ctx.ptr_x, ctx.ptr_y)
+	}
+	if same_node {
+		n := &ctx.nodes[idx]
+		n.hovered = true
+		if new_part.kind == old_part.kind && new_part.index == old_part.index &&
+		   new_part.rect == old_part.rect {
+			return
+		}
+		if old_part.kind != .None {
+			hover_part_damage(ctx, idx, old_part)
+		}
+		if new_part.kind != .None {
+			hover_part_damage(ctx, idx, new_part)
+		}
+		hover_part_store(ctx, new_part)
+		return
+	}
+	if old_idx >= 0 && node_ok(ctx, old_idx, old_gen) {
+		n := &ctx.nodes[old_idx]
+		n.hovered = false
+		if old_part.kind != .None {
+			hover_part_damage(ctx, old_idx, old_part)
+		}
 	}
 	ctx.hover_idx = idx
 	ctx.hover_gen = 0
 	if idx >= 0 {
-		ctx.hover_gen = ctx.nodes[idx].generation
-		ctx.nodes[idx].hovered = true
-		add_damage(ctx, ctx.nodes[idx].c_rect)
+		if int(idx) < len(ctx.nodes) && ctx.nodes[idx].used && !ctx.nodes[idx].staged_new {
+			ctx.hover_gen = ctx.nodes[idx].generation
+			n := &ctx.nodes[idx]
+			n.hovered = true
+			if new_part.kind != .None {
+				hover_part_damage(ctx, idx, new_part)
+			}
+		}
 	}
+	hover_part_store(ctx, new_part)
 }
 
 // on_cancel handles a lost grab / pointer leave: capture and

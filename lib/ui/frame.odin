@@ -48,6 +48,7 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	if ctx.frame_stamp == 0 {
 		init_slab(ctx)
 		ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
+		hover_part_reset(ctx)
 		ctx.frame_stamp = 1
 	}
 	ctx.stage_high = 0
@@ -126,17 +127,19 @@ resolve :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
 		return -1, ctx.latched
 	}
 	parent := stack_parent(ctx)
-	// Already claimed this frame under this parent: duplicate.
-	for c := ctx.nodes[parent].s_first; c >= 0; c = ctx.nodes[c].s_next {
-		if ctx.nodes[c].s_id == id {
-			latch(ctx, Ui_Error.Duplicate_Id)
-			return -1, ctx.latched
-		}
-	}
-	// Claim a committed child with this id and kind.
-	for c := ctx.nodes[parent].c_first; c >= 0; c = ctx.nodes[c].c_next {
-		n := &ctx.nodes[c]
-		if n.used && !n.staged_new && n.kind == kind && n.c_id == id && n.seen != ctx.frame_stamp {
+	lookup_prepare_parent(ctx, parent)
+	// Unchanged-frame ordered fast path: while every claim this
+	// parent made came from its cursor, no hash/probe/insert runs.
+	// A duplicate cannot hide: all such claims are distinct
+	// committed siblings (committed siblings have unique ids), and
+	// the cursor only matches the next one in order. The first
+	// miss (including "button a" then "label a" when only label a
+	// is committed: button a misses by kind) builds the parent's
+	// index from committed children plus already-claimed ones, and
+	// from then on runs the duplicate check and hash lookup.
+	if ctx.nodes[parent].lookup_flags & LOOKUP_CHILDREN == 0 {
+		if c := lookup_try_scan(ctx, parent, id, kind); c >= 0 {
+			ctx.nodes[parent].lookup_scan = ctx.nodes[c].c_next
 			claim_node(ctx, c, parent, kind)
 			packed, perr := pack_string(ctx, id)
 			if perr != nil {
@@ -146,6 +149,24 @@ resolve :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
 			ctx.nodes[c].s_id = packed
 			return c, nil
 		}
+		lookup_index_children(ctx, parent)
+	}
+	id_hash := lookup_id_hash(id)
+	// Already claimed this frame under this parent: duplicate.
+	if lookup_find_staged(ctx, parent, id, id_hash) >= 0 {
+		latch(ctx, Ui_Error.Duplicate_Id)
+		return -1, ctx.latched
+	}
+	// Claim a committed child with this id and kind from the index.
+	if c := lookup_find_committed(ctx, parent, id, kind, id_hash); c >= 0 {
+		claim_node(ctx, c, parent, kind)
+		packed, perr := pack_string(ctx, id)
+		if perr != nil {
+			latch(ctx, perr)
+			return c, ctx.latched
+		}
+		ctx.nodes[c].s_id = packed
+		return c, nil
 	}
 	idx := alloc_slot(ctx)
 	if idx < 0 {
@@ -163,6 +184,8 @@ resolve :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
 		return idx, ctx.latched
 	}
 	n.s_id = packed
+	n.id_hash = id_hash
+	lookup_insert(ctx, idx, parent)
 	return idx, nil
 }
 
@@ -189,7 +212,14 @@ commit_frame :: proc(ctx: ^Context) {
 		if !n.used || n.seen != stamp {
 			continue
 		}
-		if n.staged_new || n.prop_changed || n.c_rect != n.s_rect || n.c_clip != n.s_clip {
+		new_content_w := s_content_w(n, ctx)
+		new_content_h := s_content_h(n, ctx)
+		// A scrollbar depends on the content size alone. Other containers
+		// look the same, and repainting them would cost the whole window.
+		scrollbar_changed := n.kind == .Scroll_Area &&
+			(n.content_w != new_content_w || n.content_h != new_content_h)
+		if n.staged_new || n.prop_changed || n.c_rect != n.s_rect ||
+		   n.c_clip != n.s_clip || scrollbar_changed {
 			// Clip separately: the span between distant positions may exceed i32.
 			add_damage(ctx, n.c_rect)
 			add_damage(ctx, n.s_rect)
@@ -260,8 +290,8 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_align = n.s_align
 		n.c_rect = n.s_rect
 		n.c_clip = n.s_clip
-		n.content_w = s_content_w(n, ctx)
-		n.content_h = s_content_h(n, ctx)
+		n.content_w = new_content_w
+		n.content_h = new_content_h
 		n.edit_start = n.s_edit_start
 		n.edit_len = n.s_edit_len
 		if n.kind == .Text_Field || n.kind == .Text_Area || n.kind == .Search_Field || n.kind == .Number_Input || n.kind == .Combo_Box {
