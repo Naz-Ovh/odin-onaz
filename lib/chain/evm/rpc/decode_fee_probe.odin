@@ -23,7 +23,7 @@ decode_result_fee_probe :: proc(raw: string, allocator: runtime.Allocator) -> (F
 	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
 	defer delete(p.scratch)
 	probe, err := decode_fee_probe_value(&p)
-	if err != nil {
+	if err != .None {
 		return {}, decode_result_error(raw, err)
 	}
 	return probe, nil
@@ -31,9 +31,9 @@ decode_result_fee_probe :: proc(raw: string, allocator: runtime.Allocator) -> (F
 
 // decode_fee_probe_value scans the object once, then reads its few values.
 @(private, require_results)
-decode_fee_probe_value :: proc(p: ^Decode_Parser) -> (Fee_Probe_Result, Error) {
+decode_fee_probe_value :: proc(p: ^Decode_Parser) -> (Fee_Probe_Result, Decode_Error) {
 	scan, serr := fee_history_scan(p, 1, 1)
-	if serr != nil {
+	if serr != .None {
 		return {}, serr
 	}
 	if err := decode_result_trailing(p); err != nil {
@@ -55,7 +55,7 @@ decode_fee_probe_value :: proc(p: ^Decode_Parser) -> (Fee_Probe_Result, Error) {
 		// The scan accepted the syntax, so the number itself is out of range.
 		return {}, Decode_Error.Invalid_Quantity
 	}
-	if rerr != nil {
+	if rerr != .None {
 		return {}, rerr
 	}
 	if !(ratio >= 0 && ratio <= 1) {
@@ -78,7 +78,7 @@ decode_fee_probe_value :: proc(p: ^Decode_Parser) -> (Fee_Probe_Result, Error) {
 
 // decode_enter_first_elem enters a scanned, non-empty array at its first element.
 @(private, require_results)
-decode_enter_first_elem :: proc(p: ^Decode_Parser) -> Error {
+decode_enter_first_elem :: proc(p: ^Decode_Parser) -> Decode_Error {
 	if err := njson.cursor_enter_array(&p.cursor); err.code != .None {
 		return decode_syntax_error(err)
 	}
@@ -95,7 +95,7 @@ decode_enter_first_elem :: proc(p: ^Decode_Parser) -> Error {
 
 // decode_fixed_u256_array fills dst from an array with exactly len(dst) quantities.
 @(private, require_results)
-decode_fixed_u256_array :: proc(p: ^Decode_Parser, dst: []types.U256) -> Error {
+decode_fixed_u256_array :: proc(p: ^Decode_Parser, dst: []types.U256) -> Decode_Error {
 	if err := njson.cursor_enter_array(&p.cursor); err.code != .None {
 		return decode_syntax_error(err)
 	}
@@ -110,7 +110,7 @@ decode_fixed_u256_array :: proc(p: ^Decode_Parser, dst: []types.U256) -> Error {
 		}
 		if has_more {
 			value, verr := decode_read_u256(p)
-			if verr != nil {
+			if verr != .None {
 				return verr
 			}
 			dst[i] = value

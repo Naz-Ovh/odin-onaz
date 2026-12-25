@@ -1,7 +1,6 @@
 package evm_rpc
 
 import "base:runtime"
-import "core:strings"
 import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
 
@@ -66,7 +65,7 @@ decode_parser_init :: proc(
 // already on a JSON token, falling back to cursor_peek_kind for whitespace,
 // EOF and invalid bytes.
 @(private, require_results)
-decode_peek :: #force_inline proc(p: ^Decode_Parser) -> (njson.Kind, Error) {
+decode_peek :: #force_inline proc(p: ^Decode_Parser) -> (njson.Kind, Decode_Error) {
 	c := p.cursor
 	if c.pos < len(c.src) {
 		switch c.src[c.pos] {
@@ -92,7 +91,7 @@ decode_peek :: #force_inline proc(p: ^Decode_Parser) -> (njson.Kind, Error) {
 }
 
 @(private, require_results)
-decode_read_string_token :: #force_inline proc(p: ^Decode_Parser) -> (string, Error) {
+decode_read_string_token :: #force_inline proc(p: ^Decode_Parser) -> (string, Decode_Error) {
 	s, _, serr := njson.cursor_read_string(&p.cursor, &p.scratch)
 	if serr.code != .None {
 		return "", decode_syntax_error(serr)
@@ -101,9 +100,9 @@ decode_read_string_token :: #force_inline proc(p: ^Decode_Parser) -> (string, Er
 }
 
 @(private, require_results)
-decode_read_string :: proc(p: ^Decode_Parser) -> (string, Error) {
+decode_read_string :: proc(p: ^Decode_Parser) -> (string, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return "", kerr
 	}
 	if kind != .String {
@@ -113,7 +112,7 @@ decode_read_string :: proc(p: ^Decode_Parser) -> (string, Error) {
 }
 
 @(private, require_results)
-decode_take_null :: proc(p: ^Decode_Parser) -> Error {
+decode_take_null :: proc(p: ^Decode_Parser) -> Decode_Error {
 	if err := njson.cursor_read_null(&p.cursor); err.code != .None {
 		return decode_syntax_error(err)
 	}
@@ -131,7 +130,7 @@ Decode_Number :: struct {
 }
 
 @(private, require_results)
-decode_read_number_raw :: proc(p: ^Decode_Parser) -> (Decode_Number, Error) {
+decode_read_number_raw :: proc(p: ^Decode_Parser) -> (Decode_Number, Decode_Error) {
 	pv, err := njson.cursor_read_number(&p.cursor)
 	if err.code != .None {
 		return {}, decode_syntax_error(err)
@@ -145,11 +144,15 @@ decode_read_number_raw :: proc(p: ^Decode_Parser) -> (Decode_Number, Error) {
 }
 
 @(private, require_results)
-decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (u64, Error) {
+decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (u64, Decode_Error) {
 	switch kind {
 	case .String:
+		raw_value: u64
+		if decode_raw_u64(p, &raw_value) {
+			return raw_value, nil
+		}
 		s, serr := decode_read_string_token(p)
-		if serr != nil {
+		if serr != .None {
 			return 0, serr
 		}
 		if len(s) <= 18 {
@@ -166,10 +169,11 @@ decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) 
 			}
 			return out, nil
 		}
-		return parse_quantity_u64(s)
+		v, derr := parse_quantity_u64_decode(s)
+		return v, derr
 	case .Float:
 		pn, nerr := decode_read_number_raw(p)
-		if nerr != nil {
+		if nerr != .None {
 			return 0, nerr
 		}
 		switch pn.kind {
@@ -193,20 +197,24 @@ decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) 
 }
 
 @(private, require_results)
-decode_read_u64 :: proc(p: ^Decode_Parser) -> (u64, Error) {
+decode_read_u64 :: proc(p: ^Decode_Parser) -> (u64, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return 0, kerr
 	}
 	return decode_read_u64_kind(p, kind)
 }
 
 @(private, require_results)
-decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.U256, Error) {
+decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.U256, Decode_Error) {
 	switch kind {
 	case .String:
+		raw_value: types.U256
+		if decode_raw_u256(p, &raw_value) {
+			return raw_value, nil
+		}
 		s, serr := decode_read_string_token(p)
-		if serr != nil {
+		if serr != .None {
 			return {}, serr
 		}
 		if len(s) <= 66 {
@@ -219,10 +227,11 @@ decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind)
 			}
 			return v, nil
 		}
-		return parse_quantity_u256(s)
+		v, derr := parse_quantity_u256_decode(s)
+		return v, derr
 	case .Float:
 		pn, nerr := decode_read_number_raw(p)
-		if nerr != nil {
+		if nerr != .None {
 			return {}, nerr
 		}
 		switch pn.kind {
@@ -246,25 +255,25 @@ decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind)
 }
 
 @(private, require_results)
-decode_read_u256 :: proc(p: ^Decode_Parser) -> (types.U256, Error) {
+decode_read_u256 :: proc(p: ^Decode_Parser) -> (types.U256, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return {}, kerr
 	}
 	return decode_read_u256_kind(p, kind)
 }
 
 @(private, require_results)
-decode_read_f64 :: proc(p: ^Decode_Parser) -> (f64, Error) {
+decode_read_f64 :: proc(p: ^Decode_Parser) -> (f64, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return 0, kerr
 	}
 	if kind != .Float {
 		return 0, Decode_Error.Wrong_Type
 	}
 	pn, err := decode_read_number_raw(p)
-	if err != nil {
+	if err != .None {
 		return 0, err
 	}
 	switch pn.kind {
@@ -281,7 +290,7 @@ decode_read_f64 :: proc(p: ^Decode_Parser) -> (f64, Error) {
 }
 
 @(private, require_results)
-decode_parse_hash :: #force_inline proc(s: string) -> (types.Hash, Error) {
+decode_parse_hash :: #force_inline proc(s: string) -> (types.Hash, Decode_Error) {
 	if len(s) != 66 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
 		return {}, Decode_Error.Invalid_Hash
 	}
@@ -293,7 +302,7 @@ decode_parse_hash :: #force_inline proc(s: string) -> (types.Hash, Error) {
 }
 
 @(private, require_results)
-decode_parse_address :: #force_inline proc(s: string) -> (types.Address, Error) {
+decode_parse_address :: #force_inline proc(s: string) -> (types.Address, Decode_Error) {
 	if len(s) != 42 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
 		return {}, Decode_Error.Invalid_Address
 	}
@@ -305,7 +314,7 @@ decode_parse_address :: #force_inline proc(s: string) -> (types.Address, Error) 
 }
 
 @(private, require_results)
-decode_parse_bytes :: proc(s: string, allocator: runtime.Allocator) -> ([]u8, Error) {
+decode_parse_bytes :: proc(s: string, allocator: runtime.Allocator) -> ([]u8, Decode_Error) {
 	if len(s) < 2 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
 		return nil, Decode_Error.Invalid_Hex
 	}
@@ -328,51 +337,59 @@ decode_parse_bytes :: proc(s: string, allocator: runtime.Allocator) -> ([]u8, Er
 }
 
 @(private, require_results)
-decode_read_hash_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Hash, Error) {
+decode_read_hash_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Hash, Decode_Error) {
 	if kind != .String {
 		return {}, Decode_Error.Wrong_Type
 	}
+	raw_value: types.Hash
+	if decode_raw_hash(p, &raw_value) {
+		return raw_value, nil
+	}
 	s, serr := decode_read_string_token(p)
-	if serr != nil {
+	if serr != .None {
 		return {}, serr
 	}
 	return decode_parse_hash(s)
 }
 
 @(private, require_results)
-decode_read_hash :: proc(p: ^Decode_Parser) -> (types.Hash, Error) {
+decode_read_hash :: proc(p: ^Decode_Parser) -> (types.Hash, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return {}, kerr
 	}
 	return decode_read_hash_kind(p, kind)
 }
 
 @(private, require_results)
-decode_read_address_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Address, Error) {
+decode_read_address_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Address, Decode_Error) {
 	if kind != .String {
 		return {}, Decode_Error.Wrong_Type
 	}
+	raw_value: types.Address
+	if decode_raw_address(p, &raw_value) {
+		return raw_value, nil
+	}
 	s, serr := decode_read_string_token(p)
-	if serr != nil {
+	if serr != .None {
 		return {}, serr
 	}
 	return decode_parse_address(s)
 }
 
 @(private, require_results)
-decode_read_address :: proc(p: ^Decode_Parser) -> (types.Address, Error) {
+decode_read_address :: proc(p: ^Decode_Parser) -> (types.Address, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return {}, kerr
 	}
 	return decode_read_address_kind(p, kind)
 }
 
 @(private, require_results)
-decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Error) {
+decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return false, kerr
 	}
 	if kind != .Bool {
@@ -386,21 +403,24 @@ decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Error) {
 }
 
 @(private, require_results)
-decode_read_bytes_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> ([]u8, Error) {
+decode_read_bytes_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> ([]u8, Decode_Error) {
 	if kind != .String {
 		return nil, Decode_Error.Wrong_Type
 	}
+	if raw_value, raw_handled, raw_err := decode_raw_bytes(p); raw_handled {
+		return raw_value, raw_err
+	}
 	s, serr := decode_read_string_token(p)
-	if serr != nil {
+	if serr != .None {
 		return nil, serr
 	}
 	return decode_parse_bytes(s, p.allocator)
 }
 
 @(private, require_results)
-decode_read_bytes :: proc(p: ^Decode_Parser) -> ([]u8, Error) {
+decode_read_bytes :: proc(p: ^Decode_Parser) -> ([]u8, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return nil, kerr
 	}
 	return decode_read_bytes_kind(p, kind)
@@ -413,38 +433,67 @@ decode_object_fields :: proc(
 	p: ^Decode_Parser,
 	out: rawptr,
 	specs: []Decode_Field,
-) -> Error {
+) -> Decode_Error {
 	if err := njson.cursor_enter_object(&p.cursor); err.code != .None {
 		return Decode_Error.Wrong_Type if err.code == .Syntax else decode_syntax_error(err)
 	}
-	seen: u64
-	first := true
+	return decode_object_fields_at(p, out, specs, 0, true, 0)
+}
+
+// decode_object_fields_at continues the shared field loop with existing seen
+// bits inside an already-entered object.
+@(private, require_results)
+decode_object_fields_at :: proc(
+	p: ^Decode_Parser,
+	out: rawptr,
+	specs: []Decode_Field,
+	seen_in: u64,
+	first_in: bool,
+	hint_in: int,
+) -> Decode_Error {
+	seen := seen_in
+	first := first_in
+	hint := hint_in
 	for {
-		key, has_more, ferr := njson.cursor_next_field(&p.cursor, &first, &p.scratch)
-		if ferr.code != .None {
-			return decode_syntax_error(ferr)
+		index := -1
+		has_more := false
+		if raw_index, raw_more, raw_ok := decode_raw_key_step(p, specs, first, hint); raw_ok {
+			index = raw_index
+			has_more = raw_more
+		} else {
+			key, more, ferr := njson.cursor_next_field(&p.cursor, &first, &p.scratch)
+			if ferr.code != .None {
+				return decode_syntax_error(ferr)
+			}
+			has_more = more
+			if has_more {
+				if len(key) > 0 {
+					firstc := key[0]
+					for spec, i in specs {
+						if len(spec.key) != len(key) || spec.key[0] != firstc {
+							continue
+						}
+						if spec.key == key {
+							index = i
+							break
+						}
+					}
+				}
+			}
 		}
 		if !has_more {
 			break
 		}
-		index := -1
-		if len(key) > 0 {
-			first := key[0]
-			for spec, i in specs {
-				if len(spec.key) != len(key) || spec.key[0] != first {
-					continue
-				}
-				if spec.key == key {
-					index = i
-					break
-				}
-			}
-		}
+		first = false
 		if index < 0 {
 			if serr := njson.cursor_skip(&p.cursor); serr.code != .None {
 				return decode_syntax_error(serr)
 			}
 			continue
+		}
+		hint = index + 1
+		if hint >= len(specs) {
+			hint = 0
 		}
 		bit := u64(1) << uint(index)
 		if seen & bit != 0 {
@@ -476,45 +525,4 @@ decode_object_fields :: proc(
 		}
 	}
 	return nil
-}
-
-// decode_json_result_string decodes one JSON string result. Unescaped strings
-// borrow raw; escaped strings return an owned value freed with allocator.
-@(require_results)
-decode_json_result_string :: proc(
-	raw: string,
-	allocator := context.allocator,
-) -> (value: string, owned: bool, err: Decode_Error) {
-	if len(raw) == 0 {
-		return "", false, .Invalid_Json
-	}
-	text := raw
-	if raw[0] != '"' {
-		text = strings.trim_left(raw, " \t\r\n")
-		if len(text) == 0 || text[0] != '"' {
-			if validate_json_syntax(raw, njson.DEFAULT_MAX_DEPTH) != nil {
-				return "", false, .Invalid_Json
-			}
-			return "", false, .Wrong_Type
-		}
-	}
-	c := njson.cursor_init_string(text)
-	scratch := [dynamic]u8{}
-	scratch.allocator = allocator
-	defer delete(scratch)
-	s, escaped, serr := njson.cursor_read_string(&c, &scratch)
-	if serr.code != .None {
-		return "", false, decode_syntax_error(serr)
-	}
-	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
-		return "", false, .Invalid_Json
-	}
-	if !escaped {
-		return s, false, nil
-	}
-	cloned, aerr := strings.clone(s, allocator)
-	if aerr != nil {
-		return "", false, .Allocation_Failed
-	}
-	return cloned, true, nil
 }

@@ -27,6 +27,7 @@ Diff_Op :: enum {
 	Unknown_Dup,
 	Full_U64,
 	Key_Order,
+	Key_Chaos,
 }
 
 @(private)
@@ -128,6 +129,7 @@ diff_replace_any :: proc(base: string, olds, news: []string) -> (string, bool) {
 @(private, require_results)
 diff_mutate :: proc(
 	base: string,
+	target: Diff_Target,
 	op: Diff_Op,
 	rng: ^u64,
 ) -> (string, Diff_Op) {
@@ -244,6 +246,24 @@ diff_mutate :: proc(
 		return strings.clone(base), op
 	case .Key_Order:
 		return strings.clone(base), op
+	case .Key_Chaos:
+		out := diff_reordered(target)
+		esc_olds := [?]string{`"address"`, `"gasUsed"`, `"blockHash"`, `"oldestBlock"`, `"value"`, `"removed"`}
+		esc_news := [?]string{`"addre\u0073s"`, `"gasUs\u0065d"`, `"blockHa\u0073h"`, `"oldestBloc\u006b"`, `"valu\u0065"`, `"remove\u0064"`}
+		if next, ok := diff_replace_any(out, esc_olds[:], esc_news[:]); ok {
+			delete(out)
+			out = next
+		}
+		brace := strings.index_byte(out, '{')
+		if brace >= 0 {
+			b := strings.builder_make()
+			strings.write_string(&b, out[:brace + 1])
+			strings.write_string(&b, `"zz":0,"zz":1,`)
+			strings.write_string(&b, out[brace + 1:])
+			delete(out)
+			out = strings.to_string(b)
+		}
+		return out, op
 	}
 	return strings.clone(base), op
 }

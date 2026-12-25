@@ -9,8 +9,8 @@ import "onaz:net/jsonrpc"
 // parse_quantity_u256 parses an Ethereum JSON-RPC QUANTITY into a U256.
 // A bare prefix ("0x"), leading zeros ("0x01") and non-hex are rejected;
 // "0x0" is valid.
-@(require_results)
-parse_quantity_u256 :: proc(s: string) -> (types.U256, Error) {
+@(private, require_results)
+parse_quantity_u256_decode :: proc(s: string) -> (types.U256, Decode_Error) {
 	if len(s) < 3 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
 		return {}, Decode_Error.Invalid_Quantity
 	}
@@ -33,22 +33,34 @@ parse_quantity_u256 :: proc(s: string) -> (types.U256, Error) {
 	if err != .None {
 		return {}, Decode_Error.Invalid_Quantity
 	}
-	return v, nil
+	return v, .None
+}
+
+@(require_results)
+parse_quantity_u256 :: proc(s: string) -> (types.U256, Error) {
+	v, err := parse_quantity_u256_decode(s)
+	return v, decode_to_error(err)
 }
 
 // parse_quantity_u64 parses an Ethereum QUANTITY into a u64, rejecting
 // values above u64 max with Decode_Error.Overflow.
-@(require_results)
-parse_quantity_u64 :: proc(s: string) -> (u64, Error) {
-	v, err := parse_quantity_u256(s)
-	if err != nil {
+@(private, require_results)
+parse_quantity_u64_decode :: proc(s: string) -> (u64, Decode_Error) {
+	v, err := parse_quantity_u256_decode(s)
+	if err != .None {
 		return 0, err
 	}
 	out, terr := types.u256_to_u64(v)
 	if terr != .None {
 		return 0, Decode_Error.Overflow
 	}
-	return out, nil
+	return out, .None
+}
+
+@(require_results)
+parse_quantity_u64 :: proc(s: string) -> (u64, Error) {
+	v, err := parse_quantity_u64_decode(s)
+	return v, decode_to_error(err)
 }
 
 // parse_data_bytes parses an Ethereum DATA string (mandatory 0x prefix,

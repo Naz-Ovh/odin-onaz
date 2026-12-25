@@ -36,9 +36,9 @@ Decode_Field :: struct {
 
 // decode_field_optional reads one nullable Maybe field, consuming null.
 @(private, require_results)
-decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind: Decode_Field_Kind) -> Error {
+decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind: Decode_Field_Kind) -> Decode_Error {
 	json_kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return kerr
 	}
 	if json_kind == .Null {
@@ -47,31 +47,31 @@ decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind
 	switch kind {
 	case .Opt_Address:
 		v, err := decode_read_address_kind(p, json_kind)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Maybe(types.Address))(dst)^ = v
 	case .Opt_Hash:
 		v, err := decode_read_hash_kind(p, json_kind)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Maybe(types.Hash))(dst)^ = v
 	case .Opt_U64:
 		v, err := decode_read_u64_kind(p, json_kind)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Maybe(u64))(dst)^ = v
 	case .Opt_U256:
 		v, err := decode_read_u256_kind(p, json_kind)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Maybe(types.U256))(dst)^ = v
 	case .Opt_Bytes:
 		v, err := decode_read_bytes_kind(p, json_kind)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Maybe([]u8))(dst)^ = v
@@ -89,34 +89,34 @@ decode_field_nested :: #force_inline proc(
 	out: rawptr,
 	dst: rawptr,
 	kind: Decode_Field_Kind,
-) -> Error {
+) -> Decode_Error {
 	switch kind {
 	case .Topics:
 		topics, err := decode_topics_value(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^[]types.Hash)(dst)^ = topics
 	case .Logs:
 		logs, err := decode_logs_value(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^[]Log)(dst)^ = logs
 	case .Block_Transactions:
 		err := decode_block_transactions_field(p, (^Block_Header)(out))
-		if err != nil {
+		if err != .None {
 			return err
 		}
 	case .Receipt:
 		receipt, err := decode_receipt_value(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^Receipt)(dst)^ = receipt
 	case .Raw_Object:
 		kind_json, kerr := decode_peek(p)
-		if kerr != nil {
+		if kerr != .None {
 			return kerr
 		}
 		if kind_json != .Object {
@@ -141,47 +141,47 @@ decode_field_nested :: #force_inline proc(
 
 // decode_field_scalar reads one required typed scalar into its target field.
 @(private, require_results)
-decode_field_scalar :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind: Decode_Field_Kind) -> Error {
+decode_field_scalar :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind: Decode_Field_Kind) -> Decode_Error {
 	switch kind {
 	case .Address:
 		v, err := decode_read_address(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^types.Address)(dst)^ = v
 	case .Hash:
 		v, err := decode_read_hash(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^types.Hash)(dst)^ = v
 	case .U64:
 		v, err := decode_read_u64(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^u64)(dst)^ = v
 	case .U256:
 		v, err := decode_read_u256(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^types.U256)(dst)^ = v
 	case .Bool:
 		v, err := decode_read_bool(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^bool)(dst)^ = v
 	case .Bytes:
 		v, err := decode_read_bytes(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^[]u8)(dst)^ = v
 	case .F64:
 		v, err := decode_read_f64(p)
-		if err != nil {
+		if err != .None {
 			return err
 		}
 		(^f64)(dst)^ = v

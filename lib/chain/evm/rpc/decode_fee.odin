@@ -18,16 +18,16 @@ Fee_History_Scan :: struct {
 	base_len:        int,
 	ratio_len:       int,
 	reward_outer_len: int,
-	reward_row_err:  Error,
+	reward_row_err:  Decode_Error,
 	has_reward:      bool,
 	has_reward_out:  bool,
 }
 
 // fee_scan_array records the span and element count of an array value.
 @(private, require_results)
-fee_scan_array :: proc(p: ^Decode_Parser) -> (Fee_Span, int, Error) {
+fee_scan_array :: proc(p: ^Decode_Parser) -> (Fee_Span, int, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return {}, 0, kerr
 	}
 	if kind != .Array {
@@ -58,9 +58,9 @@ fee_scan_array :: proc(p: ^Decode_Parser) -> (Fee_Span, int, Error) {
 // fee_scan_reward scans the optional reward matrix in order and defers row
 // shape errors until the outer length check has run like the DOM decoder.
 @(private, require_results)
-fee_scan_reward :: proc(p: ^Decode_Parser, width: int) -> (Fee_Span, int, Error, bool) {
+fee_scan_reward :: proc(p: ^Decode_Parser, width: int) -> (Fee_Span, int, Decode_Error, bool) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return {}, 0, kerr, false
 	}
 	if kind == .Null {
@@ -75,7 +75,7 @@ fee_scan_reward :: proc(p: ^Decode_Parser, width: int) -> (Fee_Span, int, Error,
 	}
 	first := true
 	count := 0
-	row_err: Error
+	row_err: Decode_Error
 	for {
 		has_more, eerr := njson.cursor_next_elem(&p.cursor, &first)
 		if eerr.code != .None {
@@ -89,7 +89,7 @@ fee_scan_reward :: proc(p: ^Decode_Parser, width: int) -> (Fee_Span, int, Error,
 			return {}, 0, rkerr, false
 		}
 		if row_kind != .Array {
-			if row_err == nil {
+			if row_err == .None {
 				row_err = Decode_Error.Wrong_Type
 			}
 		} else {
@@ -130,7 +130,7 @@ fee_history_scan :: proc(
 	p: ^Decode_Parser,
 	expected_block_count: u64,
 	expected_reward_width: int,
-) -> (Fee_History_Scan, Error) {
+) -> (Fee_History_Scan, Decode_Error) {
 	if expected_block_count == 0 || expected_reward_width < 0 {
 		return {}, Decode_Error.Invalid_Quantity
 	}
@@ -158,7 +158,7 @@ fee_history_scan :: proc(
 			}
 			seen |= 1
 			v, verr := decode_read_u64(p)
-			if verr != nil {
+			if verr != .None {
 				return {}, verr
 			}
 			scan.oldest_block = v
@@ -168,7 +168,7 @@ fee_history_scan :: proc(
 			}
 			seen |= 2
 			span, n, serr := fee_scan_array(p)
-			if serr != nil {
+			if serr != .None {
 				return {}, serr
 			}
 			scan.base_span = span
@@ -179,7 +179,7 @@ fee_history_scan :: proc(
 			}
 			seen |= 4
 			span, n, serr := fee_scan_array(p)
-			if serr != nil {
+			if serr != .None {
 				return {}, serr
 			}
 			scan.ratio_span = span
@@ -190,7 +190,7 @@ fee_history_scan :: proc(
 			}
 			seen |= 8
 			span, n, rerr, present := fee_scan_reward(p, expected_reward_width)
-			if rerr != nil && !present {
+			if rerr != .None && !present {
 				return {}, rerr
 			}
 			if present {
@@ -215,7 +215,7 @@ fee_history_scan_validate :: proc(
 	seen: u32,
 	expected_block_count: u64,
 	expected_reward_width: int,
-) -> (Fee_History_Scan, Error) {
+) -> (Fee_History_Scan, Decode_Error) {
 	scan := scan_in
 	if seen & 1 == 0 || seen & 2 == 0 || seen & 4 == 0 {
 		return {}, Decode_Error.Missing_Field
@@ -251,7 +251,7 @@ fee_history_scan_validate :: proc(
 decode_u256_array_body :: proc(
 	sub: ^Decode_Parser,
 	count: int,
-) -> ([]types.U256, Error) {
+) -> ([]types.U256, Decode_Error) {
 	if err := njson.cursor_enter_array(&sub.cursor); err.code != .None {
 		return nil, decode_syntax_error(err)
 	}
@@ -280,7 +280,7 @@ decode_u256_array_body :: proc(
 			return nil, Decode_Error.Invalid_Json
 		}
 		v, verr := decode_read_u256(sub)
-		if verr != nil {
+		if verr != .None {
 			delete(out, sub.allocator)
 			return nil, verr
 		}
@@ -302,7 +302,7 @@ decode_u256_array_body :: proc(
 decode_f64_array_body :: proc(
 	sub: ^Decode_Parser,
 	count: int,
-) -> ([]f64, Error) {
+) -> ([]f64, Decode_Error) {
 	if err := njson.cursor_enter_array(&sub.cursor); err.code != .None {
 		return nil, decode_syntax_error(err)
 	}
@@ -321,7 +321,7 @@ decode_f64_array_body :: proc(
 			return nil, Decode_Error.Invalid_Json
 		}
 		ratio, ferr := decode_read_f64(sub)
-		if ferr != nil {
+		if ferr != .None {
 			delete(out, sub.allocator)
 			return nil, ferr
 		}
@@ -348,7 +348,7 @@ decode_reward_matrix :: proc(
 	sub: ^Decode_Parser,
 	outer_len: int,
 	width: int,
-) -> ([][]types.U256, Error) {
+) -> ([][]types.U256, Decode_Error) {
 	if err := njson.cursor_enter_array(&sub.cursor); err.code != .None {
 		return nil, decode_syntax_error(err)
 	}
@@ -367,7 +367,7 @@ decode_reward_matrix :: proc(
 			return nil, Decode_Error.Invalid_Json
 		}
 		row, rerr := decode_u256_array_body(sub, width)
-		if rerr != nil {
+		if rerr != .None {
 			for j in 0 ..< i {
 				if len(outer[j]) > 0 {
 					delete(outer[j], sub.allocator)
@@ -401,9 +401,9 @@ decode_fee_history_value :: proc(
 	raw: string,
 	expected_block_count: u64,
 	expected_reward_width: int,
-) -> (Fee_History, Error) {
+) -> (Fee_History, Decode_Error) {
 	scan, serr := fee_history_scan(p, expected_block_count, expected_reward_width)
-	if serr != nil {
+	if serr != .None {
 		return {}, serr
 	}
 	sub: Decode_Parser
@@ -419,7 +419,7 @@ decode_fee_history_value :: proc(
 	out.base_fee_per_gas = base
 	sub.cursor.pos = scan.ratio_span.start
 	ratios, rerr := decode_f64_array_body(&sub, scan.ratio_len)
-	if rerr != nil {
+	if rerr != .None {
 		fee_history_destroy(&out, p.allocator)
 		return {}, rerr
 	}

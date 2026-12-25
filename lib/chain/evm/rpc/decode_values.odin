@@ -21,13 +21,13 @@ LOG_FIELDS := [?]Decode_Field{
 RECEIPT_FIELDS := [?]Decode_Field{
 	{key = "transactionHash", offset = u16(offset_of(Receipt, transaction_hash)), kind = .Hash, required = true},
 	{key = "transactionIndex", offset = u16(offset_of(Receipt, transaction_index)), kind = .U64, required = true},
-	{key = "from", offset = u16(offset_of(Receipt, from)), kind = .Address, required = true},
-	{key = "cumulativeGasUsed", offset = u16(offset_of(Receipt, cumulative_gas_used)), kind = .U64, required = true},
-	{key = "gasUsed", offset = u16(offset_of(Receipt, gas_used)), kind = .U64, required = true},
 	{key = "blockHash", offset = u16(offset_of(Receipt, block_hash)), kind = .Opt_Hash},
 	{key = "blockNumber", offset = u16(offset_of(Receipt, block_number)), kind = .Opt_U64},
+	{key = "from", offset = u16(offset_of(Receipt, from)), kind = .Address, required = true},
 	{key = "to", offset = u16(offset_of(Receipt, to)), kind = .Opt_Address},
 	{key = "contractAddress", offset = u16(offset_of(Receipt, contract_address)), kind = .Opt_Address},
+	{key = "cumulativeGasUsed", offset = u16(offset_of(Receipt, cumulative_gas_used)), kind = .U64, required = true},
+	{key = "gasUsed", offset = u16(offset_of(Receipt, gas_used)), kind = .U64, required = true},
 	{key = "effectiveGasPrice", offset = u16(offset_of(Receipt, effective_gas_price)), kind = .Opt_U256},
 	{key = "status", offset = u16(offset_of(Receipt, status)), kind = .Opt_U64},
 	{key = "type", offset = u16(offset_of(Receipt, tx_type)), kind = .Opt_U64},
@@ -36,44 +36,45 @@ RECEIPT_FIELDS := [?]Decode_Field{
 
 @(private, rodata)
 TRANSACTION_FIELDS := [?]Decode_Field{
-	{key = "hash", offset = u16(offset_of(Transaction_Info, hash)), kind = .Hash, required = true},
+	{key = "blockHash", offset = u16(offset_of(Transaction_Info, block_hash)), kind = .Opt_Hash},
+	{key = "blockNumber", offset = u16(offset_of(Transaction_Info, block_number)), kind = .Opt_U64},
 	{key = "from", offset = u16(offset_of(Transaction_Info, from)), kind = .Address, required = true},
-	{key = "nonce", offset = u16(offset_of(Transaction_Info, nonce)), kind = .U64, required = true},
-	{key = "value", offset = u16(offset_of(Transaction_Info, value)), kind = .U256, required = true},
 	{key = "gas", offset = u16(offset_of(Transaction_Info, gas)), kind = .U64, required = true},
-	{key = "to", offset = u16(offset_of(Transaction_Info, to)), kind = .Opt_Address},
 	{key = "gasPrice", offset = u16(offset_of(Transaction_Info, gas_price)), kind = .Opt_U256},
+	{key = "hash", offset = u16(offset_of(Transaction_Info, hash)), kind = .Hash, required = true},
+	{key = "input", offset = u16(offset_of(Transaction_Info, input)), kind = .Bytes, required = true},
+	{key = "nonce", offset = u16(offset_of(Transaction_Info, nonce)), kind = .U64, required = true},
+	{key = "to", offset = u16(offset_of(Transaction_Info, to)), kind = .Opt_Address},
+	{key = "transactionIndex", offset = u16(offset_of(Transaction_Info, transaction_index)), kind = .Opt_U64},
+	{key = "value", offset = u16(offset_of(Transaction_Info, value)), kind = .U256, required = true},
+	{key = "type", offset = u16(offset_of(Transaction_Info, tx_type)), kind = .Opt_U64},
 	{key = "maxFeePerGas", offset = u16(offset_of(Transaction_Info, max_fee_per_gas)), kind = .Opt_U256},
 	{key = "maxPriorityFeePerGas", offset = u16(offset_of(Transaction_Info, max_priority_fee_per_gas)), kind = .Opt_U256},
-	{key = "input", offset = u16(offset_of(Transaction_Info, input)), kind = .Bytes, required = true},
-	{key = "blockNumber", offset = u16(offset_of(Transaction_Info, block_number)), kind = .Opt_U64},
-	{key = "blockHash", offset = u16(offset_of(Transaction_Info, block_hash)), kind = .Opt_Hash},
-	{key = "transactionIndex", offset = u16(offset_of(Transaction_Info, transaction_index)), kind = .Opt_U64},
-	{key = "type", offset = u16(offset_of(Transaction_Info, tx_type)), kind = .Opt_U64},
 	{key = "chainId", offset = u16(offset_of(Transaction_Info, chain_id)), kind = .Opt_U64},
 }
 
 @(private, rodata)
 BLOCK_FIELDS := [?]Decode_Field{
-	{key = "parentHash", offset = u16(offset_of(Block_Header, parent_hash)), kind = .Hash, required = true},
-	{key = "timestamp", offset = u16(offset_of(Block_Header, timestamp)), kind = .U64, required = true},
-	{key = "gasLimit", offset = u16(offset_of(Block_Header, gas_limit)), kind = .U64, required = true},
-	{key = "gasUsed", offset = u16(offset_of(Block_Header, gas_used)), kind = .U64, required = true},
-	{key = "miner", offset = u16(offset_of(Block_Header, miner)), kind = .Address, required = true},
 	{key = "number", offset = u16(offset_of(Block_Header, number)), kind = .Opt_U64},
 	{key = "hash", offset = u16(offset_of(Block_Header, hash)), kind = .Opt_Hash},
+	{key = "parentHash", offset = u16(offset_of(Block_Header, parent_hash)), kind = .Hash, required = true},
+	{key = "miner", offset = u16(offset_of(Block_Header, miner)), kind = .Address, required = true},
+	{key = "gasLimit", offset = u16(offset_of(Block_Header, gas_limit)), kind = .U64, required = true},
+	{key = "gasUsed", offset = u16(offset_of(Block_Header, gas_used)), kind = .U64, required = true},
+	{key = "timestamp", offset = u16(offset_of(Block_Header, timestamp)), kind = .U64, required = true},
 	{key = "baseFeePerGas", offset = u16(offset_of(Block_Header, base_fee_per_gas)), kind = .Opt_U256},
 	{key = "transactions", offset = 0, kind = .Block_Transactions, required = true},
 }
+
 #assert(len(LOG_FIELDS) <= 64)
 #assert(len(RECEIPT_FIELDS) <= 64)
 #assert(len(TRANSACTION_FIELDS) <= 64)
 #assert(len(BLOCK_FIELDS) <= 64)
 
 @(private, require_results)
-decode_topics_value :: proc(p: ^Decode_Parser) -> ([]types.Hash, Error) {
+decode_topics_value :: proc(p: ^Decode_Parser) -> ([]types.Hash, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return nil, kerr
 	}
 	if kind != .Array {
@@ -95,7 +96,7 @@ decode_topics_value :: proc(p: ^Decode_Parser) -> ([]types.Hash, Error) {
 			break
 		}
 		h, herr := decode_read_hash(p)
-		if herr != nil {
+		if herr != .None {
 			staged_list_release(&list)
 			return nil, herr
 		}
@@ -114,13 +115,17 @@ decode_topics_value :: proc(p: ^Decode_Parser) -> ([]types.Hash, Error) {
 
 // decode_log_value decodes one log object from the cursor.
 @(private, require_results)
-decode_log_value :: proc(p: ^Decode_Parser) -> (Log, Error) {
+decode_log_value :: proc(p: ^Decode_Parser) -> (Log, Decode_Error) {
+	fast, handled, ferr := decode_log_fast(p)
+	if handled {
+		return fast, ferr
+	}
 	out: Log
-	if err := decode_object_fields(p, &out, LOG_FIELDS[:]); err != nil {
+	if err := decode_object_fields(p, &out, LOG_FIELDS[:]); err != .None {
 		log_destroy(&out, p.allocator)
 		return {}, err
 	}
-	return out, nil
+	return out, .None
 }
 
 @(private)
@@ -134,9 +139,9 @@ logs_list_cleanup :: proc(list: ^Staged_List(Log, 16), allocator: runtime.Alloca
 
 // decode_logs_value decodes an array of logs with exact returned storage.
 @(private, require_results)
-decode_logs_value :: proc(p: ^Decode_Parser) -> ([]Log, Error) {
+decode_logs_value :: proc(p: ^Decode_Parser) -> ([]Log, Decode_Error) {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return nil, kerr
 	}
 	if kind != .Array {
@@ -158,7 +163,7 @@ decode_logs_value :: proc(p: ^Decode_Parser) -> ([]Log, Error) {
 			break
 		}
 		log_value, lerr := decode_log_value(p)
-		if lerr != nil {
+		if lerr != .None {
 			logs_list_cleanup(&list, p.allocator)
 			return nil, lerr
 		}
@@ -178,7 +183,7 @@ decode_logs_value :: proc(p: ^Decode_Parser) -> ([]Log, Error) {
 
 // decode_receipt_value decodes one receipt object from the cursor.
 @(private, require_results)
-decode_receipt_value :: proc(p: ^Decode_Parser) -> (Receipt, Error) {
+decode_receipt_value :: proc(p: ^Decode_Parser) -> (Receipt, Decode_Error) {
 	out: Receipt
 	if err := decode_object_fields(p, &out, RECEIPT_FIELDS[:]); err != nil {
 		receipt_destroy(&out, p.allocator)
@@ -189,7 +194,7 @@ decode_receipt_value :: proc(p: ^Decode_Parser) -> (Receipt, Error) {
 
 // decode_transaction_value decodes one transaction object from the cursor.
 @(private, require_results)
-decode_transaction_value :: proc(p: ^Decode_Parser) -> (Transaction_Info, Error) {
+decode_transaction_value :: proc(p: ^Decode_Parser) -> (Transaction_Info, Decode_Error) {
 	out: Transaction_Info
 	if err := decode_object_fields(p, &out, TRANSACTION_FIELDS[:]); err != nil {
 		transaction_info_destroy(&out, p.allocator)
@@ -214,9 +219,9 @@ block_tx_cleanup :: proc(
 
 // decode_block_transactions_field decodes mixed block hashes and transactions.
 @(private, require_results)
-decode_block_transactions_field :: proc(p: ^Decode_Parser, out: ^Block_Header) -> Error {
+decode_block_transactions_field :: proc(p: ^Decode_Parser, out: ^Block_Header) -> Decode_Error {
 	kind, kerr := decode_peek(p)
-	if kerr != nil {
+	if kerr != .None {
 		return kerr
 	}
 	if kind != .Array {
@@ -248,7 +253,7 @@ decode_block_transactions_field :: proc(p: ^Decode_Parser, out: ^Block_Header) -
 		}
 		if ek == .String {
 			h, herr := decode_read_hash(p)
-			if herr != nil {
+			if herr != .None {
 				block_tx_cleanup(&hashes, &txs, p.allocator)
 				return herr
 			}
@@ -258,7 +263,7 @@ decode_block_transactions_field :: proc(p: ^Decode_Parser, out: ^Block_Header) -
 			}
 		} else {
 			tx, terr := decode_transaction_value(p)
-			if terr != nil {
+			if terr != .None {
 				block_tx_cleanup(&hashes, &txs, p.allocator)
 				return terr
 			}
@@ -289,7 +294,7 @@ decode_block_transactions_field :: proc(p: ^Decode_Parser, out: ^Block_Header) -
 
 // decode_block_value decodes one block object from the cursor.
 @(private, require_results)
-decode_block_value :: proc(p: ^Decode_Parser) -> (Block_Header, Error) {
+decode_block_value :: proc(p: ^Decode_Parser) -> (Block_Header, Decode_Error) {
 	out: Block_Header
 	if err := decode_object_fields(p, &out, BLOCK_FIELDS[:]); err != nil {
 		block_header_destroy(&out, p.allocator)

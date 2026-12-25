@@ -271,6 +271,9 @@ diff_allowed_mismatch :: proc(op: Diff_Op, old_err, new_err: Error) -> bool {
 	if op == .Unknown_Dup && ok == .Invalid_Json && nk == .None {
 		return true
 	}
+	if op == .Key_Chaos && ok == .Invalid_Json && nk == .None {
+		return true
+	}
 	return false
 }
 
@@ -470,10 +473,10 @@ diff_check :: proc(
 @(test)
 test_decode_differential_mutations :: proc(t: ^testing.T) {
 	targets := [5]Diff_Target{.Logs, .Receipt, .Block, .Tx, .Fee}
-	ops := [14]Diff_Op{
+	ops := [15]Diff_Op{
 		.Truncate, .Flip, .Insert, .Delete, .Duplicate_Known, .Escape_Key,
 		.Wrong_Type, .Null, .Deep, .Bad_Utf8, .Trailing, .Unknown_Dup,
-		.Full_U64, .Key_Order,
+		.Full_U64, .Key_Order, .Key_Chaos,
 	}
 	rng := u64(0x9e3779b97f4a7c15)
 	allowed := 0
@@ -484,7 +487,7 @@ test_decode_differential_mutations :: proc(t: ^testing.T) {
 		op := ops[(i / 5) % len(ops)]
 		reordered := op == .Key_Order || (i % 2 == 1)
 		base := diff_fixture(target, reordered)
-		mutated, used_op := diff_mutate(base, op, &rng)
+		mutated, used_op := diff_mutate(base, target, op, &rng)
 		if reordered {
 			delete(base)
 		}
