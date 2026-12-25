@@ -72,6 +72,54 @@ test_tricky_golden :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_clash_golden :: proc(t: ^testing.T) {
+	raw, ok := read_fixture("clash.abi.json")
+	testing.expect(t, ok, "fixture not found")
+	if !ok {
+		return
+	}
+	defer delete(raw)
+	got, gerr := generate_odin(raw, "staticgen", "", context.allocator)
+	testing.expect_value(t, gerr, abi.Error.None)
+	if gerr != .None {
+		return
+	}
+	defer delete(got)
+	want_bytes, found := read_fixture("clash_gen.odin.golden")
+	testing.expect(t, found, "golden fixture not found")
+	if !found {
+		return
+	}
+	defer delete(want_bytes)
+	testing.expect(t, got == string(want_bytes), "generated output differs from golden file")
+}
+
+@(test)
+test_static_all_golden :: proc(t: ^testing.T) {
+	raw, ok := read_fixture("static_all.abi.json")
+	testing.expect(t, ok, "fixture not found")
+	if !ok {
+		return
+	}
+	defer delete(raw)
+	got, gerr := generate_odin(raw, "staticgen", "Static", context.allocator)
+	testing.expect_value(t, gerr, abi.Error.None)
+	if gerr != .None {
+		return
+	}
+	defer delete(got)
+	want_bytes, found := read_fixture("static_all_gen.odin.golden")
+	testing.expect(t, found, "golden fixture not found")
+	if !found {
+		return
+	}
+	defer delete(want_bytes)
+	testing.expect(t, got == string(want_bytes), "generated output differs from golden file")
+	testing.expect(t, strings.contains(got, `return abi.encode_call("mixedDynamic(address,bytes)"`))
+	testing.expect(t, !strings.contains(got, `return abi.encode_call("transfer(address,uint256)"`))
+}
+
+@(test)
 test_deterministic_output :: proc(t: ^testing.T) {
 	first, ok1 := generate_fixture(t, "tricky.abi.json", "tricky")
 	if !ok1 {

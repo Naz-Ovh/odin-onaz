@@ -43,10 +43,16 @@ register_functions :: proc(g: ^Generator, contract: ^abi.Contract_Abi) -> abi.Er
 		pub := public_name(g, eff)
 		gf.encode_proc = make_unique_name(concat_name(pub, "_encode", g.alloc), &g.used_procs, g.alloc)
 		gf.decode_proc = make_unique_name(concat_name(pub, "_decode_result", g.alloc), &g.used_procs, g.alloc)
-		in_names := make_param_names(g, fn.inputs, "arg", []string{"allocator"})
+		in_names := make_param_names(g, fn.inputs, "arg", nil, true)
 		gf.inputs = make([]G_Field, len(fn.inputs), g.alloc)
 		gf.input_types = make([]string, len(fn.inputs), g.alloc)
+		gf.input_abi = make([]abi.Abi_Type, len(fn.inputs), g.alloc)
+		gf.inputs_static = true
 		for j in 0 ..< len(fn.inputs) {
+			if abi.type_is_dynamic(fn.inputs[j].type) {
+				gf.inputs_static = false
+			}
+			gf.input_abi[j] = fn.inputs[j].type
 			canon, cerr := abi.type_canonical(fn.inputs[j].type, g.alloc)
 			if cerr != .None {
 				return cerr

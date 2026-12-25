@@ -376,14 +376,22 @@ abigen_free_borrowed_5 :: proc(v: ^abi.Abi_Value, allocator := context.allocator
 }
 @(require_results)
 name_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("name()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, NAME_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -409,14 +417,22 @@ name_decode_result :: proc(data: []u8, allocator := context.allocator) -> (strin
 
 @(require_results)
 symbol_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("symbol()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, SYMBOL_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -442,14 +458,22 @@ symbol_decode_result :: proc(data: []u8, allocator := context.allocator) -> (str
 
 @(require_results)
 decimals_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("decimals()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, DECIMALS_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -475,14 +499,22 @@ decimals_decode_result :: proc(data: []u8, allocator := context.allocator) -> (t
 
 @(require_results)
 total_supply_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("totalSupply()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, TOTAL_SUPPLY_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -508,22 +540,23 @@ total_supply_decode_result :: proc(data: []u8, allocator := context.allocator) -
 
 @(require_results)
 balance_of_encode :: proc(account: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [1]string{"address"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 36, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [1]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_2(account, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 36)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	defer {
-		abigen_free_borrowed_2(&values[0], allocator)
+	abi.word_put_selector(&w, BALANCE_OF_SELECTOR)
+	abi.word_put_address(&w, account)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	return abi.encode_call("balanceOf(address)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)
@@ -549,29 +582,24 @@ balance_of_decode_result :: proc(data: []u8, allocator := context.allocator) -> 
 
 @(require_results)
 transfer_encode :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [2]string{"address", "uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 68, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [2]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_2(to, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 68)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_1(amount, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&values[0], allocator)
-		return nil, err_1
+	abi.word_put_selector(&w, TRANSFER_SELECTOR)
+	abi.word_put_address(&w, to)
+	abi.word_put_u256(&w, amount)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	values[1] = val_1
-	defer {
-		abigen_free_borrowed_2(&values[0], allocator)
-		abigen_free_borrowed_1(&values[1], allocator)
-	}
-	return abi.encode_call("transfer(address,uint256)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)
@@ -597,29 +625,24 @@ transfer_decode_result :: proc(data: []u8, allocator := context.allocator) -> (b
 
 @(require_results)
 allowance_encode :: proc(owner: types.Address, spender: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [2]string{"address", "address"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 68, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [2]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_2(owner, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 68)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_2(spender, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&values[0], allocator)
-		return nil, err_1
+	abi.word_put_selector(&w, ALLOWANCE_SELECTOR)
+	abi.word_put_address(&w, owner)
+	abi.word_put_address(&w, spender)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	values[1] = val_1
-	defer {
-		abigen_free_borrowed_2(&values[0], allocator)
-		abigen_free_borrowed_2(&values[1], allocator)
-	}
-	return abi.encode_call("allowance(address,address)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)
@@ -645,29 +668,24 @@ allowance_decode_result :: proc(data: []u8, allocator := context.allocator) -> (
 
 @(require_results)
 approve_encode :: proc(spender: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [2]string{"address", "uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 68, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [2]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_2(spender, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 68)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_1(amount, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&values[0], allocator)
-		return nil, err_1
+	abi.word_put_selector(&w, APPROVE_SELECTOR)
+	abi.word_put_address(&w, spender)
+	abi.word_put_u256(&w, amount)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	values[1] = val_1
-	defer {
-		abigen_free_borrowed_2(&values[0], allocator)
-		abigen_free_borrowed_1(&values[1], allocator)
-	}
-	return abi.encode_call("approve(address,uint256)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)
@@ -693,37 +711,25 @@ approve_decode_result :: proc(data: []u8, allocator := context.allocator) -> (bo
 
 @(require_results)
 transfer_from_encode :: proc(from: types.Address, to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [3]string{"address", "address", "uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 100, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [3]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_2(from, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 100)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	val_1, err_1 := abigen_to_abi_2(to, allocator)
-	if err_1 != .None {
-		abigen_free_borrowed_2(&values[0], allocator)
-		return nil, err_1
+	abi.word_put_selector(&w, TRANSFER_FROM_SELECTOR)
+	abi.word_put_address(&w, from)
+	abi.word_put_address(&w, to)
+	abi.word_put_u256(&w, amount)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	values[1] = val_1
-	val_2, err_2 := abigen_to_abi_1(amount, allocator)
-	if err_2 != .None {
-		abigen_free_borrowed_2(&values[0], allocator)
-		abigen_free_borrowed_2(&values[1], allocator)
-		return nil, err_2
-	}
-	values[2] = val_2
-	defer {
-		abigen_free_borrowed_2(&values[0], allocator)
-		abigen_free_borrowed_2(&values[1], allocator)
-		abigen_free_borrowed_1(&values[2], allocator)
-	}
-	return abi.encode_call("transferFrom(address,address,uint256)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)

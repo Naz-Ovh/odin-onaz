@@ -1646,14 +1646,22 @@ abigen_free_borrowed_25 :: proc(v: ^abi.Abi_Value, allocator := context.allocato
 }
 @(require_results)
 noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("noop()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, NOOP_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -1673,14 +1681,22 @@ noop_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Noop_
 
 @(require_results)
 get_pair_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 4, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [0]abi.Abi_Value{}
-	return abi.encode_call("getPair()", param_types, values[:], allocator)
+	w, werr := abi.word_writer_init(out, 4)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
+	}
+	abi.word_put_selector(&w, GET_PAIR_SELECTOR)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
+	}
+	return out, .None
 }
 
 @(require_results)
@@ -1706,22 +1722,23 @@ get_pair_decode_result :: proc(data: []u8, allocator := context.allocator) -> (G
 
 @(require_results)
 over_1_encode :: proc(x: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	type_strs := [1]string{"uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return nil, terr
+	out, oerr := make([]u8, 36, allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	values := [1]abi.Abi_Value{}
-	val_0, err_0 := abigen_to_abi_1(x, allocator)
-	if err_0 != .None {
-		return nil, err_0
+	w, werr := abi.word_writer_init(out, 36)
+	if werr != .None {
+		delete(out, allocator)
+		return nil, werr
 	}
-	values[0] = val_0
-	defer {
-		abigen_free_borrowed_1(&values[0], allocator)
+	abi.word_put_selector(&w, OVER_1_SELECTOR)
+	abi.word_put_u256(&w, x)
+	_, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		delete(out, allocator)
+		return nil, derr
 	}
-	return abi.encode_call("over(uint256)", param_types, values[:], allocator)
+	return out, .None
 }
 
 @(require_results)

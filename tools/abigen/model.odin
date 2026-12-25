@@ -46,9 +46,11 @@ G_Fn :: struct {
 	decode_proc:  string,
 	selector:     [4]u8,
 	selector_con: string,
-	inputs:       []G_Field,
-	input_types:  []string,
-	outputs:      []G_Field,
+	inputs:        []G_Field,
+	input_types:   []string,
+	input_abi:     []abi.Abi_Type,
+	inputs_static: bool,
+	outputs:       []G_Field,
 	output_types: []string,
 	result_desc:  int,
 	result_single: bool,
@@ -144,7 +146,13 @@ desc_type :: proc(g: ^Generator, id: int) -> string {
 }
 
 @(private, require_results)
-make_param_names :: proc(g: ^Generator, params: []abi.Abi_Param, fallback_prefix: string, avoid: []string) -> []string {
+make_param_names :: proc(
+	g: ^Generator,
+	params: []abi.Abi_Param,
+	fallback_prefix: string,
+	avoid: []string,
+	reserve_generated := false,
+) -> []string {
 	used: [dynamic]string
 	used.allocator = g.alloc
 	for a in avoid {
@@ -161,7 +169,23 @@ make_param_names :: proc(g: ^Generator, params: []abi.Abi_Param, fallback_prefix
 		if len(raw) == 0 {
 			raw = fallback
 		}
-		out[i] = make_unique_name(raw, &used, g.alloc)
+		if !reserve_generated {
+			out[i] = make_unique_name(raw, &used, g.alloc)
+			continue
+		}
+		candidate := raw
+		suffix := 2
+		for name_in_used(&used, candidate) ||
+			is_reserved_generator_name(candidate, g.helper_prefix) {
+			candidate = concat_name(
+				concat_name(raw, "_", g.alloc),
+				fmt_int(suffix, g.alloc),
+				g.alloc,
+			)
+			suffix += 1
+		}
+		append(&used, candidate)
+		out[i] = candidate
 	}
 	return out
 }

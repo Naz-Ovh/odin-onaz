@@ -40,6 +40,87 @@ is_keyword :: proc(s: string) -> bool {
 	return false
 }
 
+// GENERATOR_RESERVED lists names emitted into generated proc bodies; contract
+// parameters matching one are renamed by make_param_names. Loop variables in
+// static encoders use the uppercase "Loop_" prefix, which to_snake cannot emit.
+@(private)
+GENERATOR_RESERVED :: [?]string{
+	"abi",
+	"types",
+	"allocator",
+	"out",
+	"oerr",
+	"w",
+	"werr",
+	"derr",
+	"fb",
+	"type_strs",
+	"param_types",
+	"terr",
+	"values",
+	"vals",
+	"ferr",
+	"tmp",
+	"inputs",
+	"event",
+	"actual",
+	"i",
+	"k",
+	"t",
+	"items",
+	"item",
+	"ierr",
+	"fields",
+	"current",
+	"vv",
+	"ok",
+	"arr",
+	"tup",
+}
+
+@(private, require_results)
+has_numeric_suffix :: proc(name, prefix: string) -> bool {
+	if len(name) <= len(prefix) || !strings.has_prefix(name, prefix) {
+		return false
+	}
+	for i in len(prefix) ..< len(name) {
+		if !is_digit(name[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// is_reserved_generator_name reports whether a sanitized ABI parameter name
+// collides with a local, loop variable, import or generated helper name.
+@(private, require_results)
+is_reserved_generator_name :: proc(name, helper_prefix: string) -> bool {
+	for reserved in GENERATOR_RESERVED {
+		if name == reserved {
+			return true
+		}
+	}
+	if has_numeric_suffix(name, "val_") ||
+		has_numeric_suffix(name, "err_") ||
+		has_numeric_suffix(name, "item_") ||
+		has_numeric_suffix(name, "i_") {
+		return true
+	}
+	if len(helper_prefix) > 0 && strings.has_prefix(name, helper_prefix) {
+		rest := name[len(helper_prefix):]
+		if rest == "_parse_types" || rest == "_destroy_types" {
+			return true
+		}
+		if has_numeric_suffix(rest, "_to_abi_") ||
+			has_numeric_suffix(rest, "_from_abi_") ||
+			has_numeric_suffix(rest, "_destroy_") ||
+			has_numeric_suffix(rest, "_free_borrowed_") {
+			return true
+		}
+	}
+	return false
+}
+
 @(private)
 append_byte :: proc(b: ^[dynamic]u8, c: u8) {
 	_, _ = append(b, c)
