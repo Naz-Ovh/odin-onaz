@@ -87,6 +87,7 @@ Client :: struct {
 	rpc:                   rpc.Client,
 	signer:                Maybe(signer.Signer),
 	chain_id:              Maybe(u64),
+	chain_epoch:           u64,
 	allocator:             runtime.Allocator,
 	approve_user:          rawptr,
 	approve:               proc(user: rawptr, req: Approval_Request) -> bool,
@@ -119,6 +120,7 @@ client_destroy :: proc(c: ^Client) {
 	}
 	c.signer = nil
 	c.chain_id = nil
+	c.chain_epoch = 0
 	rpc.client_destroy(&c.rpc)
 }
 

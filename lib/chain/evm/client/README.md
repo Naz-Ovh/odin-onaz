@@ -121,6 +121,46 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
 `Client.switch_chain_enabled` is set and a switch provider is installed
 (optionally constrained by `switch_chain_target`).
 
+### Asynchronous EIP-1193 requests
+
+`Async_Wallet_State` is a sans-I/O per-request state machine for browser
+wallets. `async_wallet_start` / `async_wallet_start_local` decode, check and
+return the next host action; `async_wallet_start_recovery` additionally binds
+the embedded `eth_sendTransaction` state to `async_tx_recovery_*`. Use
+`async_wallet_begin` (native `rpc.Async_Session`) or `async_wallet_begin_host`
+(browser adapter callback) for a Send action, report the id with
+`async_wallet_on_sent`, and deliver replies with `async_wallet_on_reply` or
+`async_wallet_on_send_failed`. `Async_Wallet_Request_Table` bounds many
+pending requests from several origins in a small handle array; slots are
+allocated on begin and freed on done. `async_wallet_table_fail_origin` and
+`async_wallet_table_fail_all` take `[]Async_Wallet_Request_Outcome` (id,
+Cancelled/Unknown, tx_hash, host request_id); extra active requests stay
+active for the next call. `async_wallet_table_destroy` also takes outcomes
+and frees the table once empty.
+
+| Action | Host does |
+| --- | --- |
+| `Send` | Begin it with `target` (`&c.rpc` or switch candidate), send the body, call `async_wallet_on_sent`, then feed `Async_Wallet_Reply` through `async_wallet_on_reply`. |
+| `Approve` | Show `async_wallet_approval_view(token)` exactly, then call `async_wallet_approve(token, approved)`. Denial returns 4001 and no signature. |
+| `Prepare` | Recovery only: save `record` once by strict CAS, call `async_wallet_recovery_register_save`, then `async_wallet_recovery_arm` with the commit proof; send the returned raw Send once. |
+| `Done` | Return `result` to the dapp and delete it with the start allocator. |
+| `Cancelled` / `Unknown` | Reject the request; a begun raw send returns `Unknown` with its signed `tx_hash`, and an RPC failure on it also returns the owned error beside the action; never send it again. |
+
+```odin
+st: client.Async_Wallet_State
+defer client.async_wallet_destroy(&st)
+act, err := client.async_wallet_start(&c, &st, caller, "personal_sign", params)
+// act.kind == .Send: begin with the browser callback, send, then
+// on_sent(act, id); feed the adapter event with async_wallet_on_reply.
+// act.kind == .Approve: show view, then one approve call.
+if act.kind == client.Async_Wallet_Action_Kind.Approve {
+	view, ok := client.async_wallet_approval_view(&st, act.approval_token)
+	// show view.message / view.params_json / view.origin to the user
+	act, err = client.async_wallet_approve(&c, &st, act.approval_token, approved)
+}
+// act.kind == .Done: act.result is the JSON reply for the dapp.
+```
+
 ### Fee calculations
 
 These helpers use integer arithmetic and perform no RPC calls. Prices are

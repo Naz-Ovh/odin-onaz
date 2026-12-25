@@ -501,6 +501,7 @@ wallet_switch_chain :: proc(c: ^Client, caller: Wallet_Caller, params_json: stri
 	c.rpc = candidate
 	rpc.client_destroy(&old)
 	c.chain_id = requested
+	c.chain_epoch += 1
 	return result, nil
 }
 

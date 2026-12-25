@@ -139,27 +139,16 @@ verify_approval_state :: proc(
 	allocator: runtime.Allocator,
 ) -> (^signer.Signer, Error) {
 	// Transport I/O may re-enter the wallet, so check the chain first.
-	if want_chain, check_chain := expected_chain.?; check_chain {
+	if _, check_chain := expected_chain.?; check_chain {
 		now_chain, cerr := actual_chain_id(c, allocator)
 		if cerr != nil {
 			return nil, cerr
 		}
-		if now_chain != want_chain {
-			return nil, Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
+		if chain_err := verify_approval_chain(expected_chain, now_chain); chain_err != nil {
+			return nil, chain_err
 		}
 	}
-	now_addr, has_now := client_signer_address(c)
-	if !has_now || now_addr != account {
-		return nil, unauthorized()
-	}
-	if oerr := require_origin_account(caller, trusted_local, account); oerr != nil {
-		return nil, oerr
-	}
-	s, has_signer := &c.signer.?
-	if !has_signer {
-		return nil, unauthorized()
-	}
-	return s, nil
+	return verify_approval_account(c, caller, trusted_local, account)
 }
 
 // wallet_handle_request answers one EIP-1193 JSON-RPC request in legacy

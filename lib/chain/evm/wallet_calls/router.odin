@@ -191,39 +191,7 @@ wc_handle_get_capabilities :: proc(
 	params_json: string,
 	allocator: runtime.Allocator,
 ) -> (string, client.Error) {
-	if !wc_caller_valid(caller) { return "", wc_unauthorized() }
-	if router.handler == nil { return "", wc_internal() }
-	req, derr := eip5792.decode_get_capabilities_params(params_json, allocator)
-	if derr != .None { return "", wc_map_error(derr) }
-	defer eip5792.get_capabilities_params_destroy(&req, allocator)
-	granted, has := wc_grant_account(caller)
-	if !has || granted != req.address { return "", wc_unauthorized() }
-	if !eip5792.wallet_handler_account_authorized(router.handler, caller.origin, req.address) {
-		return "", wc_unauthorized()
-	}
-	filter: []u64 = nil
-	if len(req.chain_ids) > 0 {
-		supported: [eip5792.WALLET_HANDLER_MAX_CHAINS]u64
-		count := 0
-		for cid in req.chain_ids {
-			policy := eip5792.wallet_handler_policy_for_chain(router.handler, cid)
-			if policy.chain_supported {
-				supported[count] = cid
-				count += 1
-			}
-		}
-		if count == 0 {
-			out, oerr := wc_clone_literal("{}", allocator)
-			if oerr != .None { return "", wc_map_error(oerr) }
-			return out, nil
-		}
-		filter = supported[:count]
-	}
-	out, herr := eip5792.handle_get_capabilities(
-		router.handler, caller.origin, req.address, filter, allocator,
-	)
-	if herr != .None { return "", wc_map_error(herr) }
-	return out, nil
+	return wc_get_capabilities_result(router, caller, params_json, allocator)
 }
 
 @(private, require_results)
@@ -237,85 +205,20 @@ wc_handle_send_calls :: proc(
 	if router.submit == nil {
 		return "", wc_unsupported_method("wallet_sendCalls is not supported")
 	}
-	if router.handler == nil { return "", wc_internal() }
-	req, derr := eip5792.decode_send_calls_params(params_json, allocator)
-	if derr != .None { return "", wc_map_error(derr) }
-	defer eip5792.send_calls_params_destroy(&req, allocator)
-
-	// Caller permission store and the handler's own authorizations must both
-	// authorize the resolved account; neither may widen the other.
-	granted, has_grant := wc_grant_account(caller)
-	if !has_grant { return "", wc_unauthorized() }
-	account, aerr := eip5792.wallet_handler_resolve_account(router.handler, caller.origin, req.from)
-	if aerr != .None { return "", wc_map_error(aerr) }
-	if account != granted { return "", wc_unauthorized() }
-
-	// Validate request and enforce chain/capability/atomicity policy.
-	policy := eip5792.wallet_handler_policy_for_chain(router.handler, req.chain_id)
-	if perr := eip5792.validate_send_calls_policy(req, policy, allocator); perr != .None {
-		return "", wc_map_error(perr)
-	}
-	if pcheck := eip5792.wallet_handler_precheck_batch(
-		router.handler, caller.origin, account, req.id,
-	); pcheck != .None {
-		return "", wc_map_error(pcheck)
-	}
+	st, st_err := wc_send_calls_pre_approve(router, caller, params_json, allocator)
+	if st_err != nil { return "", st_err }
+	defer wc_send_state_destroy(&st, allocator)
 	if router.approve == nil {
 		return "", wc_user_rejected("No approval hook configured")
 	}
-	// Bind the approval to the batch as shown, before host code can touch it.
-	shown, shown_err := eip5792.batch_request_fingerprint(req, caller.origin, allocator)
-	if shown_err != .None { return "", wc_map_error(shown_err) }
 	submit, submit_user := router.submit, router.submit_user
-	view := wc_batch_view(caller.origin, account, req)
-	if !router.approve(router.approve_user, view) {
+	if !router.approve(router.approve_user, st.view) {
 		return "", wc_user_rejected()
 	}
-
-	// The hook may have re-entered or changed wallet state. Re-check the
-	// caller permission, resolved account, chain/capability/atomic policy,
-	// capacity and duplicate id before registering anything.
-	if check_err := wc_handle_post_approve_check(router, caller, account, req, allocator);
-		check_err != nil {
-		return "", check_err
-	}
-	approved, approved_err := eip5792.batch_request_fingerprint(req, caller.origin, allocator)
-	if approved_err != .None { return "", wc_map_error(approved_err) }
-	if approved != shown { return "", wc_map_error(.Invalid_Request) }
-
-	// App-provided ids are validated before approval; generate one only after
-	// approval has passed, then encode the exact response before registering.
-	if _, has_id := req.id.?; !has_id {
-		gen, gerr := eip5792.wallet_handler_generate_id(
-			router.handler, caller.origin, allocator,
-		)
-		if gerr != .None { return "", wc_map_error(gerr) }
-		req.id = gen
-	}
-	id, _ := req.id.?
-	result_json, eerr := wc_encode_send_calls_result(id, allocator)
-	if eerr != .None { return "", wc_map_error(eerr) }
-	keep_result := false
-	defer if !keep_result && len(result_json) > 0 { delete(result_json, allocator) }
-
-	approval, appr_err := eip5792.batch_approval_create(req, caller.origin, true, allocator)
-	if appr_err != .None { return "", wc_map_error(appr_err) }
-	res, serr := eip5792.handle_send_calls(router.handler, caller.origin, req, approval, allocator)
-	if serr != .None { return "", wc_map_error(serr) }
-	defer eip5792.send_calls_result_destroy(&res, allocator)
-	if res.id != id { return "", wc_internal() }
-
-	switch submit(submit_user, view, res.id) {
-	case .Submitted, .Unknown:
-		keep_result = true
-		return result_json, nil
-	case .Not_Sent:
-		if mark_err := eip5792.mark_failed(router.handler, caller.origin, res.id); mark_err != .None {
-			return "", wc_map_error(mark_err)
-		}
-		return "", wc_internal("Batch was not sent")
-	}
-	return "", wc_internal()
+	result_json, post_err := wc_send_calls_post_approve(router, caller, &st, allocator)
+	if post_err != nil { return "", post_err }
+	id, _ := st.req.id.?
+	return wc_send_calls_submit_result(router, caller, id, result_json, submit(submit_user, st.view, id), allocator)
 }
 
 @(private, require_results)
@@ -351,20 +254,190 @@ wc_handle_get_calls_status :: proc(
 	params_json: string,
 	allocator: runtime.Allocator,
 ) -> (string, client.Error) {
+	return wc_get_calls_status_result(router, caller, params_json, allocator)
+}
+
+@(private, require_results)
+wc_handle_show_calls_status :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	params_json: string,
+	allocator: runtime.Allocator,
+) -> (string, client.Error) {
+	return wc_show_calls_status_result(router, caller, params_json, allocator)
+}
+
+// Pure EIP-5792 request decoding, policy and approval helpers shared by the
+// synchronous Router driver and the asynchronous router state machine.
+
+// Wc_Send_State owns one decoded wallet_sendCalls request plus its exact
+// approval view and pre-approval fingerprint.
+Wc_Send_State :: struct {
+	req:     eip5792.Send_Calls_Params,
+	account: types.Address,
+	view:    Batch_View,
+	shown:   eip5792.Batch_Fingerprint,
+}
+
+wc_send_state_destroy :: proc(st: ^Wc_Send_State, allocator: runtime.Allocator) {
+	if st == nil {
+		return
+	}
+	eip5792.send_calls_params_destroy(&st.req, allocator)
+	st^ = {}
+}
+
+// wc_get_capabilities_result answers wallet_getCapabilities immediately.
+@(require_results)
+wc_get_capabilities_result :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	params_json: string,
+	allocator: runtime.Allocator,
+) -> (string, client.Error) {
 	if !wc_caller_valid(caller) { return "", wc_unauthorized() }
 	if router.handler == nil { return "", wc_internal() }
-	req, derr := eip5792.decode_calls_status_params(params_json, allocator)
+	req, derr := eip5792.decode_get_capabilities_params(params_json, allocator)
 	if derr != .None { return "", wc_map_error(derr) }
-	defer eip5792.calls_status_params_destroy(&req, allocator)
-	if _, account_err := wc_status_account(router, caller, req.id); account_err != nil {
-		return "", account_err
+	defer eip5792.get_capabilities_params_destroy(&req, allocator)
+	granted, has := wc_grant_account(caller)
+	if !has || granted != req.address { return "", wc_unauthorized() }
+	if !eip5792.wallet_handler_account_authorized(router.handler, caller.origin, req.address) {
+		return "", wc_unauthorized()
 	}
-	status, serr := eip5792.handle_get_calls_status(router.handler, caller.origin, req.id, allocator)
-	if serr != .None { return "", wc_map_error(serr) }
-	defer eip5792.calls_status_result_destroy(&status, allocator)
-	out, eerr := wc_encode_calls_status_result(status, allocator)
-	if eerr != .None { return "", wc_map_error(eerr) }
+	filter: []u64 = nil
+	if len(req.chain_ids) > 0 {
+		supported: [eip5792.WALLET_HANDLER_MAX_CHAINS]u64
+		count := 0
+		for cid in req.chain_ids {
+			policy := eip5792.wallet_handler_policy_for_chain(router.handler, cid)
+			if policy.chain_supported {
+				supported[count] = cid
+				count += 1
+			}
+		}
+		if count == 0 {
+			out, oerr := wc_clone_literal("{}", allocator)
+			if oerr != .None { return "", wc_map_error(oerr) }
+			return out, nil
+		}
+		filter = supported[:count]
+	}
+	out, herr := eip5792.handle_get_capabilities(
+		router.handler, caller.origin, req.address, filter, allocator,
+	)
+	if herr != .None { return "", wc_map_error(herr) }
 	return out, nil
+}
+
+// wc_send_calls_pre_approve authorizes, decodes and policy-checks one
+// wallet_sendCalls request. The caller owns the returned state.
+@(require_results)
+wc_send_calls_pre_approve :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	params_json: string,
+	allocator: runtime.Allocator,
+) -> (Wc_Send_State, client.Error) {
+	if !wc_caller_valid(caller) { return {}, wc_unauthorized() }
+	if router.handler == nil { return {}, wc_internal() }
+	req, derr := eip5792.decode_send_calls_params(params_json, allocator)
+	if derr != .None { return {}, wc_map_error(derr) }
+	st := Wc_Send_State{req = req}
+	keep := false
+	defer if !keep { wc_send_state_destroy(&st, allocator) }
+
+	// Caller permission store and the handler's own authorizations must both
+	// authorize the resolved account; neither may widen the other.
+	granted, has_grant := wc_grant_account(caller)
+	if !has_grant { return {}, wc_unauthorized() }
+	account, aerr := eip5792.wallet_handler_resolve_account(router.handler, caller.origin, st.req.from)
+	if aerr != .None { return {}, wc_map_error(aerr) }
+	if account != granted { return {}, wc_unauthorized() }
+	st.account = account
+	st.view = wc_batch_view(caller.origin, account, st.req)
+
+	// Validate request and enforce chain/capability/atomicity policy.
+	policy := eip5792.wallet_handler_policy_for_chain(router.handler, st.req.chain_id)
+	if perr := eip5792.validate_send_calls_policy(st.req, policy, allocator); perr != .None {
+		return {}, wc_map_error(perr)
+	}
+	if pcheck := eip5792.wallet_handler_precheck_batch(
+		router.handler, caller.origin, account, st.req.id,
+	); pcheck != .None {
+		return {}, wc_map_error(pcheck)
+	}
+	// Bind the approval to the batch as shown, before host code can touch it.
+	shown, shown_err := eip5792.batch_request_fingerprint(st.req, caller.origin, allocator)
+	if shown_err != .None { return {}, wc_map_error(shown_err) }
+	st.shown = shown
+	keep = true
+	return st, nil
+}
+
+// wc_send_calls_post_approve rechecks wallet state and fingerprint, assigns
+// an id if needed, encodes the result and registers the batch Pending.
+@(require_results)
+wc_send_calls_post_approve :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	st: ^Wc_Send_State,
+	allocator: runtime.Allocator,
+) -> (result_json: string, err: client.Error) {
+	if check_err := wc_handle_post_approve_check(router, caller, st.account, st.req, allocator);
+		check_err != nil {
+		return "", check_err
+	}
+	approved, approved_err := eip5792.batch_request_fingerprint(st.req, caller.origin, allocator)
+	if approved_err != .None { return "", wc_map_error(approved_err) }
+	if approved != st.shown { return "", wc_map_error(.Invalid_Request) }
+
+	if _, has_id := st.req.id.?; !has_id {
+		gen, gerr := eip5792.wallet_handler_generate_id(
+			router.handler, caller.origin, allocator,
+		)
+		if gerr != .None { return "", wc_map_error(gerr) }
+		st.req.id = gen
+	}
+	id, _ := st.req.id.?
+	result, eerr := wc_encode_send_calls_result(id, allocator)
+	if eerr != .None { return "", wc_map_error(eerr) }
+	keep_result := false
+	defer if !keep_result && len(result) > 0 { delete(result, allocator) }
+	approval, appr_err := eip5792.batch_approval_create(st.req, caller.origin, true, allocator)
+	if appr_err != .None { return "", wc_map_error(appr_err) }
+	res, serr := eip5792.handle_send_calls(router.handler, caller.origin, st.req, approval, allocator)
+	if serr != .None { return "", wc_map_error(serr) }
+	defer eip5792.send_calls_result_destroy(&res, allocator)
+	if res.id != id { return "", wc_internal() }
+	keep_result = true
+	return result, nil
+}
+
+// wc_send_calls_submit_result applies the host submit outcome to a registered
+// batch and returns the owned result or final error.
+@(require_results)
+wc_send_calls_submit_result :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	id: string,
+	result_json: string,
+	submit_result: Submit_Result,
+	allocator: runtime.Allocator,
+) -> (string, client.Error) {
+	switch submit_result {
+	case .Submitted, .Unknown:
+		return result_json, nil
+	case .Not_Sent:
+		if mark_err := eip5792.mark_failed(router.handler, caller.origin, id); mark_err != .None {
+			if len(result_json) > 0 { delete(result_json, allocator) }
+			return "", wc_map_error(mark_err)
+		}
+		if len(result_json) > 0 { delete(result_json, allocator) }
+		return "", wc_internal("Batch was not sent")
+	}
+	if len(result_json) > 0 { delete(result_json, allocator) }
+	return "", wc_internal()
 }
 
 @(private, require_results)
@@ -384,8 +457,33 @@ wc_status_account :: proc(
 	return granted, nil
 }
 
-@(private, require_results)
-wc_handle_show_calls_status :: proc(
+// wc_get_calls_status_result answers wallet_getCallsStatus immediately.
+@(require_results)
+wc_get_calls_status_result :: proc(
+	router: ^Router,
+	caller: client.Wallet_Caller,
+	params_json: string,
+	allocator: runtime.Allocator,
+) -> (string, client.Error) {
+	if !wc_caller_valid(caller) { return "", wc_unauthorized() }
+	if router.handler == nil { return "", wc_internal() }
+	req, derr := eip5792.decode_calls_status_params(params_json, allocator)
+	if derr != .None { return "", wc_map_error(derr) }
+	defer eip5792.calls_status_params_destroy(&req, allocator)
+	if _, account_err := wc_status_account(router, caller, req.id); account_err != nil {
+		return "", account_err
+	}
+	status, serr := eip5792.handle_get_calls_status(router.handler, caller.origin, req.id, allocator)
+	if serr != .None { return "", wc_map_error(serr) }
+	defer eip5792.calls_status_result_destroy(&status, allocator)
+	out, eerr := wc_encode_calls_status_result(status, allocator)
+	if eerr != .None { return "", wc_map_error(eerr) }
+	return out, nil
+}
+
+// wc_show_calls_status_result validates and presents one batch status.
+@(require_results)
+wc_show_calls_status_result :: proc(
 	router: ^Router,
 	caller: client.Wallet_Caller,
 	params_json: string,
