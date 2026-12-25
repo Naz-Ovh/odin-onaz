@@ -6,24 +6,10 @@ import client "onaz:chain/evm/client"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
-@(private, require_results)
-bt_tracker_local_session :: proc(s: ^Test_State) -> ^rpc.Async_Session {
-	switch s.tracker_sel {
-	case SEL_TRACKER_FETCH:
-		return &s.tracker_local_fetch
-	case SEL_TRACKER_PROVIDER:
-		return &s.tracker_local_provider
-	}
-	return nil
-}
-
 @(private)
 bt_tracker_cleanup :: proc(s: ^Test_State) {
 	if s.tracker.outstanding_id != 0 {
 		out := s.tracker.outstanding_id
-		if local := bt_tracker_local_session(s); local != nil {
-			_ = rpc.async_cancel(local, out)
-		}
 		_ = bt_adapter_cancel_raw(s, s.tracker_sel, out)
 		bt_pending_remove(s, s.tracker_sel, out)
 	}
@@ -87,65 +73,50 @@ bt_tracker_step :: proc(now_ms: u64) -> i32 {
 	return i32(action.kind)
 }
 
-// bt_tracker_poll starts one receipt poll through the selected browser adapter.
-// tracker_begin_poll reserves the id on the local session; the dedicated
-// tracker adapter session advances in lockstep and returns the same id.
+// bt_tracker_poll starts one receipt poll through the selected browser adapter
+// using tracker_prepare_poll, then records the adapter id with tracker_on_sent.
 @(export, link_name="bt_tracker_poll")
 bt_tracker_poll :: proc() -> i32 {
 	s := &test_state
 	bt_clear_error(s)
-	local := bt_tracker_local_session(s)
-	if local == nil {
-		return 0
-	}
-	id, body, berr := client.tracker_begin_poll(&s.tracker, local, s.alloc)
-	if berr != nil {
-		bt_record_client_error(s, bt_own_client_from_rpc(berr))
-		return 0
-	}
-	delete(body, s.alloc)
-	params, perr := rpc.get_user_operation_receipt_params_json(
-		s.tracker.user_op_hash, s.alloc,
-	)
+	req, perr := client.tracker_prepare_poll(&s.tracker)
 	if perr != nil {
-		_ = rpc.async_cancel(local, id)
 		bt_record_client_error(s, bt_own_client_from_rpc(perr))
-		_ = client.tracker_cancel(&s.tracker, local)
 		return 0
 	}
-	defer delete(params, s.alloc)
 	adapter_id: u64
 	aerr: rpc.Error
 	switch s.tracker_sel {
 	case SEL_TRACKER_FETCH:
-		adapter_id, aerr = browser.fetch_adapter_begin(
-			&s.tracker_fetch, "eth_getUserOperationReceipt", params,
+		adapter_id, aerr = browser.fetch_adapter_begin_builder(
+			&s.tracker_fetch, req.method, req.user, req.build,
 		)
 	case SEL_TRACKER_PROVIDER:
-		adapter_id, aerr = browser.provider_adapter_begin(
-			&s.tracker_provider, "eth_getUserOperationReceipt", params,
+		adapter_id, aerr = browser.provider_adapter_begin_builder(
+			&s.tracker_provider, req.method, req.user, req.build,
 		)
 	case:
+		_ = client.tracker_on_send_failed(&s.tracker)
 		return 0
 	}
 	if aerr != nil {
-		_ = rpc.async_cancel(local, id)
+		_ = client.tracker_on_send_failed(&s.tracker)
 		bt_record_client_error(s, bt_own_client_from_rpc(aerr))
-		_ = client.tracker_cancel(&s.tracker, local)
 		return 0
 	}
-	if adapter_id != id {
-		_ = rpc.async_cancel(local, id)
-		_ = bt_adapter_cancel_raw(s, s.tracker_sel, adapter_id)
+	if adapter_id == 0 || !client.tracker_on_sent(&s.tracker, adapter_id) {
+		if adapter_id != 0 {
+			_ = bt_adapter_cancel_raw(s, s.tracker_sel, adapter_id)
+		}
+		_ = client.tracker_on_send_failed(&s.tracker)
 		bt_record_client_error(s, client.Client_Error.Internal)
 		return 0
 	}
 	if !bt_pending_add(s, s.tracker_sel, adapter_id, s.tracker_tag, .Tracker_Poll) {
-		_ = rpc.async_cancel(local, id)
 		_ = bt_adapter_cancel_raw(s, s.tracker_sel, adapter_id)
 		return 0
 	}
-	return i32(id)
+	return i32(adapter_id)
 }
 
 @(private)
@@ -168,9 +139,6 @@ bt_tracker_on_event :: proc(
 	}
 	if handled {
 		s.tracker_action = action
-	}
-	if local := bt_tracker_local_session(s); local != nil {
-		_ = rpc.async_cancel(local, event.id)
 	}
 	status := i32(0)
 	if handled {
@@ -199,11 +167,7 @@ bt_tracker_wrong_id_probe :: proc() -> i32 {
 bt_tracker_cancel :: proc() -> i32 {
 	s := &test_state
 	out := s.tracker.outstanding_id
-	local := bt_tracker_local_session(s)
-	if local == nil {
-		return 0
-	}
-	ok := client.tracker_cancel(&s.tracker, local)
+	ok := client.tracker_cancel(&s.tracker, nil)
 	if out != 0 {
 		_ = bt_adapter_cancel_raw(s, s.tracker_sel, out)
 		bt_pending_remove(s, s.tracker_sel, out)
@@ -242,13 +206,9 @@ bt_tracker_polls_started :: proc() -> u64 {
 	return test_state.tracker.polls_started
 }
 
-@(export, link_name="bt_tracker_local_pending")
-bt_tracker_local_pending :: proc() -> i32 {
-	s := &test_state
-	if local := bt_tracker_local_session(s); local != nil {
-		return i32(rpc.async_session_len(local))
-	}
-	return 0
+@(export, link_name="bt_tracker_prepared")
+bt_tracker_prepared :: proc() -> i32 {
+	return 1 if test_state.tracker.poll_prepared else 0
 }
 
 @(export, link_name="bt_tracker_error_class")

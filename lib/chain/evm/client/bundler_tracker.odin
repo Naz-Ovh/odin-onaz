@@ -1,6 +1,7 @@
 package client
 
 import "base:runtime"
+import "core:strings"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
@@ -32,7 +33,8 @@ Bundler_Tracker_Action_Kind :: enum u8 {
 }
 
 // Bundler_Tracker_Action is the host's next step. next_ms applies only to
-// Wait_Until; Send_Poll means one poll may be started with tracker_begin_poll.
+// Wait_Until; Send_Poll means one poll may be prepared with
+// tracker_prepare_poll or begun with tracker_begin_poll.
 Bundler_Tracker_Action :: struct {
 	kind:    Bundler_Tracker_Action_Kind,
 	next_ms: u64,
@@ -69,6 +71,7 @@ Bundler_Tracker :: struct {
 	next_poll_ms:    u64,
 	now_ms:          u64,
 	outstanding_id:  u64,
+	poll_prepared:   bool,
 	err:             rpc.Error,
 }
 
@@ -92,6 +95,7 @@ bundler_tracker_add_clamped :: proc(a, b: u64) -> u64 {
 bundler_tracker_timeout :: proc(t: ^Bundler_Tracker) -> Bundler_Tracker_Action {
 	t.state = .Timed_Out
 	t.next_poll_ms = 0
+	t.poll_prepared = false
 	return Bundler_Tracker_Action{kind = .None}
 }
 
@@ -100,6 +104,7 @@ bundler_tracker_fail :: proc(t: ^Bundler_Tracker, err: rpc.Error) {
 	t.state = .Failed
 	t.outstanding_id = 0
 	t.next_poll_ms = 0
+	t.poll_prepared = false
 	t.err = err
 }
 
@@ -212,7 +217,7 @@ tracker_step :: proc(t: ^Bundler_Tracker, now_ms: u64) -> Bundler_Tracker_Action
 		t.state = .Pending
 		t.next_poll_ms = 0
 	}
-	if t.outstanding_id != 0 {
+	if t.outstanding_id != 0 || t.poll_prepared {
 		return Bundler_Tracker_Action{kind = .Wait_Until, next_ms = t.deadline_ms}
 	}
 	if t.max_polls == 0 || t.polls_started >= t.max_polls {
@@ -224,30 +229,97 @@ tracker_step :: proc(t: ^Bundler_Tracker, now_ms: u64) -> Bundler_Tracker_Action
 	return Bundler_Tracker_Action{kind = .Send_Poll}
 }
 
+@(private, require_results)
+bundler_tracker_poll_ready :: proc(t: ^Bundler_Tracker) -> bool {
+	return t != nil && t.configured && t.state == .Pending &&
+		t.outstanding_id == 0 && !t.poll_prepared &&
+		t.polls_started < t.max_polls &&
+		t.now_ms < t.deadline_ms && t.now_ms >= t.next_poll_ms
+}
+
+@(private)
+bundler_tracker_poll_params :: proc(user: rawptr, b: ^strings.Builder) {
+	t := (^Bundler_Tracker)(user)
+	_ = rpc.param_hash(b, t.user_op_hash)
+}
+
+// tracker_prepare_poll marks one due poll prepared and returns the borrowed
+// eth_getUserOperationReceipt adapter request (method/user/build). Keep the
+// tracker unchanged until the adapter begin returns. Wrong state, early poll
+// or an existing prepared/outstanding poll returns Decode_Error.Wrong_Type
+// without mutation. Release a failed send with tracker_on_send_failed.
+@(require_results)
+tracker_prepare_poll :: proc(t: ^Bundler_Tracker) -> (Async_Read_Request, rpc.Error) {
+	if !bundler_tracker_poll_ready(t) {
+		return {}, rpc.Decode_Error.Wrong_Type
+	}
+	t.poll_prepared = true
+	return Async_Read_Request{
+		method = rpc.USER_OPERATION_RECEIPT_METHOD,
+		user   = t,
+		build  = bundler_tracker_poll_params,
+	}, nil
+}
+
+// tracker_on_sent records the adapter's nonzero id for the prepared poll. It
+// consumes the prepared poll, marks it outstanding and counts one poll. Stale,
+// zero or duplicate ids and unprepared calls return false with no mutation.
+@(require_results)
+tracker_on_sent :: proc(t: ^Bundler_Tracker, id: u64) -> bool {
+	if t == nil || id == 0 || !t.poll_prepared {
+		return false
+	}
+	if t.state != .Pending || t.outstanding_id != 0 ||
+	   t.now_ms >= t.deadline_ms || t.polls_started >= t.max_polls {
+		return false
+	}
+	t.poll_prepared = false
+	t.outstanding_id = id
+	t.polls_started += 1
+	t.next_poll_ms = 0
+	return true
+}
+
+// tracker_on_send_failed releases a prepared poll whose adapter begin failed.
+// The tracker stays Pending without consuming a poll, so a later step can
+// prepare again. It returns false when no poll was prepared.
+@(require_results)
+tracker_on_send_failed :: proc(t: ^Bundler_Tracker) -> bool {
+	if t == nil || !t.poll_prepared {
+		return false
+	}
+	t.poll_prepared = false
+	return true
+}
+
 // tracker_begin_poll starts one eth_getUserOperationReceipt request on s for
-// the pinned hash. The caller owns and deletes body with allocator. Wrong
-// state, early calls, exhausted polls and in-flight requests are rejected
-// without consuming a session id or changing tracker state.
+// the pinned hash through the same prepare/on_sent steps. The caller owns and
+// deletes body with allocator. Wrong state, early calls, exhausted polls and
+// in-flight requests are rejected without consuming a session id or changing
+// tracker state.
 @(require_results)
 tracker_begin_poll :: proc(
 	t: ^Bundler_Tracker,
 	s: ^rpc.Async_Session,
 	allocator := context.allocator,
 ) -> (u64, []u8, rpc.Error) {
-	if t == nil || !t.configured || t.state != .Pending ||
-	   t.outstanding_id != 0 || t.polls_started >= t.max_polls ||
-	   t.now_ms >= t.deadline_ms || t.now_ms < t.next_poll_ms {
+	req, perr := tracker_prepare_poll(t)
+	if perr != nil {
+		return 0, nil, perr
+	}
+	id, body, berr := rpc.async_begin_builder(
+		s, req.method, req.user, req.build, allocator,
+	)
+	if berr != nil {
+		_ = tracker_on_send_failed(t)
+		return 0, nil, berr
+	}
+	if !tracker_on_sent(t, id) {
+		_ = rpc.async_cancel(s, id)
+		delete(body, allocator)
+		_ = tracker_on_send_failed(t)
 		return 0, nil, rpc.Decode_Error.Wrong_Type
 	}
-	id, body, err := rpc.async_get_user_operation_receipt_begin(
-		s, t.user_op_hash, allocator,
-	)
-	if err != nil {
-		return 0, nil, err
-	}
-	t.outstanding_id = id
-	t.polls_started += 1
-	t.next_poll_ms = 0
 	return id, body, nil
 }
 
@@ -373,6 +445,7 @@ tracker_cancel :: proc(t: ^Bundler_Tracker, s: ^rpc.Async_Session) -> bool {
 		return false
 	}
 	if t.state == .Timed_Out {
+		t.poll_prepared = false
 		if t.outstanding_id != 0 {
 			if s != nil {
 				_ = rpc.async_cancel(s, t.outstanding_id)
@@ -393,6 +466,7 @@ tracker_cancel :: proc(t: ^Bundler_Tracker, s: ^rpc.Async_Session) -> bool {
 		}
 		t.outstanding_id = 0
 	}
+	t.poll_prepared = false
 	t.state = .Cancelled
 	t.next_poll_ms = 0
 	return true

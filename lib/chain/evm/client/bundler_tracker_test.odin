@@ -364,3 +364,147 @@ test_bundler_tracker_cancel_and_destroy :: proc(t: ^testing.T) {
 	testing.expect_value(t, tr2.state, Bundler_Tracker_State.Cancelled)
 	tracker_destroy(&tr2)
 }
+
+@(test)
+test_bundler_tracker_prepare_and_on_sent_steps :: proc(t: ^testing.T) {
+	tr: Bundler_Tracker
+	tracker_init(&tr, bt_config(2))
+	req, perr := tracker_prepare_poll(&tr)
+	testing.expect(t, perr != nil && req.method == "" && req.user == nil)
+	testing.expect_value(t, tr.poll_prepared, false)
+	testing.expect(t, tracker_step(&tr, 0).kind == .Send_Poll)
+
+	req, perr = tracker_prepare_poll(&tr)
+	testing.expect(t, perr == nil)
+	testing.expect_value(t, req.method, rpc.USER_OPERATION_RECEIPT_METHOD)
+	testing.expect(t, req.user == rawptr(&tr) && req.build != nil)
+	testing.expect_value(t, tr.poll_prepared, true)
+	testing.expect_value(t, tr.polls_started, u64(0))
+	testing.expect_value(t, tr.outstanding_id, u64(0))
+
+	_, again := tracker_prepare_poll(&tr)
+	testing.expect(t, again != nil)
+	act := tracker_step(&tr, 10)
+	testing.expect(t, act.kind == .Wait_Until && act.next_ms == 1000)
+	ok: bool
+	act, ok = tracker_decode_poll(&tr, 1, "null", 10)
+	testing.expect(t, !ok && act.kind == .None)
+	testing.expect(t, !tracker_fail_poll(&tr, 1, rpc.Transport_Error.Custom_Failed, 10))
+	testing.expect_value(t, tr.poll_prepared, true)
+	testing.expect(t, !tracker_on_sent(&tr, 0))
+	testing.expect_value(t, tr.poll_prepared, true)
+	testing.expect_value(t, tr.polls_started, u64(0))
+
+	testing.expect(t, tracker_on_sent(&tr, 7))
+	testing.expect_value(t, tr.poll_prepared, false)
+	testing.expect_value(t, tr.outstanding_id, u64(7))
+	testing.expect_value(t, tr.polls_started, u64(1))
+	testing.expect_value(t, tr.next_poll_ms, u64(0))
+	testing.expect(t, !tracker_on_sent(&tr, 7))
+	testing.expect_value(t, tr.polls_started, u64(1))
+	_, ready := tracker_prepare_poll(&tr)
+	testing.expect(t, ready != nil)
+	act, ok = tracker_decode_poll(&tr, 8, "null", 10)
+	testing.expect(t, !ok && act.kind == .None)
+	testing.expect_value(t, tr.outstanding_id, u64(7))
+
+	act, ok = tracker_decode_poll(&tr, 7, "null", 10)
+	testing.expect(t, ok && act.kind == .Wait_Until && act.next_ms == 110)
+	testing.expect_value(t, tr.outstanding_id, u64(0))
+	_, early := tracker_prepare_poll(&tr)
+	testing.expect(t, early != nil)
+	testing.expect(t, tracker_step(&tr, 110).kind == .Send_Poll)
+	_, ready = tracker_prepare_poll(&tr)
+	testing.expect(t, ready == nil && tr.poll_prepared)
+	testing.expect(t, tracker_on_send_failed(&tr))
+	testing.expect_value(t, tr.poll_prepared, false)
+	testing.expect_value(t, tr.polls_started, u64(1))
+	testing.expect_value(t, tr.outstanding_id, u64(0))
+	testing.expect(t, !tracker_on_send_failed(&tr))
+
+	req, perr = tracker_prepare_poll(&tr)
+	testing.expect(t, perr == nil && req.build != nil)
+	testing.expect(t, tracker_on_sent(&tr, 9))
+	testing.expect_value(t, tr.polls_started, u64(2))
+	act, ok = tracker_decode_poll(&tr, 9, "null", 110)
+	testing.expect(t, ok && act.kind == .None)
+	testing.expect_value(t, tr.state, Bundler_Tracker_State.Timed_Out)
+	tracker_destroy(&tr)
+}
+
+@(test)
+test_bundler_tracker_prepared_cancel_expiry_and_session_retry :: proc(t: ^testing.T) {
+	tr: Bundler_Tracker
+	cfg := bt_config(3)
+	cfg.deadline_ms = 300
+	tracker_init(&tr, cfg)
+	testing.expect(t, tracker_step(&tr, 0).kind == .Send_Poll)
+	_, perr := tracker_prepare_poll(&tr)
+	testing.expect(t, perr == nil && tr.poll_prepared)
+	testing.expect_value(t, tracker_step(&tr, 299).kind, Bundler_Tracker_Action_Kind.Wait_Until)
+	testing.expect_value(t, tracker_step(&tr, 300).kind, Bundler_Tracker_Action_Kind.None)
+	testing.expect_value(t, tr.state, Bundler_Tracker_State.Timed_Out)
+	testing.expect_value(t, tr.poll_prepared, false)
+	testing.expect(t, !tracker_on_sent(&tr, 1))
+	testing.expect(t, !tracker_on_send_failed(&tr))
+	tracker_destroy(&tr)
+
+	tr2: Bundler_Tracker
+	cfg2 := bt_config(3)
+	cfg2.deadline_ms = 500
+	tracker_init(&tr2, cfg2)
+	testing.expect(t, tracker_step(&tr2, 0).kind == .Send_Poll)
+	_, perr = tracker_prepare_poll(&tr2)
+	testing.expect(t, perr == nil)
+	testing.expect(t, tracker_cancel(&tr2, nil))
+	testing.expect_value(t, tr2.state, Bundler_Tracker_State.Cancelled)
+	testing.expect_value(t, tr2.poll_prepared, false)
+	testing.expect(t, !tracker_on_sent(&tr2, 1))
+	testing.expect(t, !tracker_on_send_failed(&tr2))
+	testing.expect(t, !tracker_cancel(&tr2, nil))
+	tracker_destroy(&tr2)
+
+	tr3: Bundler_Tracker
+	tracker_init(&tr3, bt_config(3))
+	testing.expect(t, tracker_step(&tr3, 0).kind == .Send_Poll)
+	_, body, nil_s := tracker_begin_poll(&tr3, nil)
+	testing.expect(t, body == nil && nil_s != nil)
+	testing.expect_value(t, tr3.poll_prepared, false)
+	testing.expect_value(t, tr3.outstanding_id, u64(0))
+	testing.expect_value(t, tr3.polls_started, u64(0))
+	testing.expect_value(t, tr3.state, Bundler_Tracker_State.Pending)
+	testing.expect(t, tracker_step(&tr3, 0).kind == .Send_Poll)
+	s, serr := rpc.async_session_init(2)
+	testing.expect(t, serr == nil)
+	id, req_body, berr := tracker_begin_poll(&tr3, &s)
+	testing.expect(t, berr == nil && id == 1)
+	want := `{"jsonrpc":"2.0","id":1,"method":"eth_getUserOperationReceipt","params":[` +
+		`"` + BT_OP_HASH_HEX + `"]}`
+	testing.expect_value(t, string(req_body), want)
+	testing.expect_value(t, tr3.polls_started, u64(1))
+	testing.expect_value(t, tr3.outstanding_id, u64(1))
+	delete(req_body)
+	rpc.async_session_destroy(&s)
+	tracker_destroy(&tr3)
+}
+
+@(test)
+test_bundler_tracker_prepare_builder_wire_shape :: proc(t: ^testing.T) {
+	tr: Bundler_Tracker
+	tracker_init(&tr, bt_config(2))
+	testing.expect(t, tracker_step(&tr, 0).kind == .Send_Poll)
+	req, perr := tracker_prepare_poll(&tr)
+	testing.expect(t, perr == nil && req.build != nil)
+	s, serr := rpc.async_session_init(2)
+	testing.expect(t, serr == nil)
+	id, body, berr := rpc.async_begin_builder(&s, req.method, req.user, req.build)
+	testing.expect(t, berr == nil && id == 1)
+	want := `{"jsonrpc":"2.0","id":1,"method":"eth_getUserOperationReceipt","params":[` +
+		`"` + BT_OP_HASH_HEX + `"]}`
+	testing.expect_value(t, string(body), want)
+	testing.expect(t, tracker_on_sent(&tr, id))
+	testing.expect_value(t, rpc.async_session_len(&s), 1)
+	delete(body)
+	rpc.async_session_destroy(&s)
+	tracker_destroy(&tr)
+}

@@ -50,7 +50,7 @@ async function test_tracker_success_fetch(api) {
 	let pid = Number(call("bt_tracker_poll"));
 	assert(pid > 0, "first tracker poll started");
 	api.assert_pending(SEL.TRACKER_FETCH, 1, "tracker first poll");
-	api.assert_tracker_local_pending(1, "tracker first local poll");
+	api.assert_tracker_prepared(0, "tracker first poll sent not prepared");
 	let ev = await api.wait_event((e) => e.kind === EVENT.TRACKER && e.tag === 30);
 	assert(ev.status === 1 && ev.a === TACTION.WAIT, "null receipt waits");
 	assert(ev.b === TSTATE.PENDING, "null receipt keeps tracker pending");
@@ -58,7 +58,7 @@ async function test_tracker_success_fetch(api) {
 	assert(Number(call("bt_tracker_next_ms")) === 100, "null receipt next poll at 100");
 	assert(Number(call("bt_tracker_outstanding")) === 0, "null receipt clears outstanding");
 	api.assert_pending(SEL.TRACKER_FETCH, 0, "tracker after null reply");
-	api.assert_tracker_local_pending(0, "tracker local after null reply");
+	api.assert_tracker_prepared(0, "tracker after null reply not prepared");
 	let calls = api.fetch_calls();
 	assert(calls.length === 1, "first receipt poll one request");
 	assert_fetch_wire(calls[0], "eth_getUserOperationReceipt", [F.HASH_V07], "tracker poll 1");
@@ -75,7 +75,7 @@ async function test_tracker_success_fetch(api) {
 	assert(Number(call("bt_tracker_outstanding")) === 0, "success clears outstanding");
 	assert(Number(call("bt_tracker_polls_started")) === 2, "two polls counted");
 	api.assert_pending(SEL.TRACKER_FETCH, 0, "tracker success no pending");
-	api.assert_tracker_local_pending(0, "tracker success local no pending");
+	api.assert_tracker_prepared(0, "tracker success not prepared");
 	calls = api.fetch_calls();
 	assert(calls.length === 2, "two receipt requests total");
 	assert_fetch_wire(calls[1], "eth_getUserOperationReceipt", [F.HASH_V07], "tracker poll 2");
@@ -114,7 +114,7 @@ async function test_tracker_revert_provider(api) {
 	const pid = Number(call("bt_tracker_poll"));
 	assert(pid > 0, "provider tracker poll started");
 	api.assert_pending(SEL.TRACKER_PROVIDER, 1, "provider tracker pending");
-	api.assert_tracker_local_pending(1, "provider tracker local pending");
+	api.assert_tracker_prepared(0, "provider tracker not prepared");
 	const ev = await api.wait_event((e) => e.kind === EVENT.TRACKER && e.tag === 31);
 	assert(ev.status === 1 && ev.a === TACTION.NONE, "reverted userOp finishes tracking");
 	assert(ev.b === TSTATE.REVERTED, "reverted userOp state Included_Reverted");
@@ -299,7 +299,7 @@ async function test_tracker_cancel_and_stale(api) {
 	await api.wait_calls(1, "tracker cancel");
 	assert(held !== null, "tracker request held open");
 	api.assert_pending(SEL.TRACKER_FETCH, 1, "tracker before cancel");
-	api.assert_tracker_local_pending(1, "tracker local before cancel");
+	api.assert_tracker_prepared(0, "tracker before cancel not prepared");
 	assert(Number(call("bt_tracker_outstanding")) === Number(pid), "outstanding id recorded");
 	assert(Number(call("bt_tracker_wrong_id_probe")) === 0, "stale tracker id rejected");
 	assert(Number(call("bt_tracker_state")) === TSTATE.PENDING, "stale probe keeps state pending");
@@ -308,7 +308,7 @@ async function test_tracker_cancel_and_stale(api) {
 	assert(Number(call("bt_tracker_state")) === TSTATE.CANCELLED, "tracker Cancelled");
 	assert(Number(call("bt_tracker_outstanding")) === 0, "cancel clears outstanding");
 	api.assert_pending(SEL.TRACKER_FETCH, 0, "tracker after cancel");
-	api.assert_tracker_local_pending(0, "tracker local after cancel");
+	api.assert_tracker_prepared(0, "tracker after cancel not prepared");
 	held.result(null);
 	await api.assert_no_event("tracker late receipt ignored");
 	assert(Number(call("bt_tracker_state")) === TSTATE.CANCELLED, "late receipt keeps Cancelled");
@@ -343,7 +343,7 @@ async function test_tracker_cancel_and_stale(api) {
 	assert(Number(call("bt_tracker_outstanding")) === 0, "Timed_Out cleanup clears outstanding");
 	assert(Number(call("bt_tracker_state")) === TSTATE.TIMED_OUT, "Timed_Out state retained");
 	api.assert_pending(SEL.TRACKER_FETCH, 0, "Timed_Out cleanup cancels fetch");
-	api.assert_tracker_local_pending(0, "Timed_Out cleanup local pending");
+	api.assert_tracker_prepared(0, "Timed_Out cleanup not prepared");
 	held.result(null);
 	await api.assert_no_event("Timed_Out late reply ignored");
 	assert(Number(call("bt_tracker_destroy")) === 0, "Timed_Out tracker destroyed");

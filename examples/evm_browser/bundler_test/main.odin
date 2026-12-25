@@ -91,8 +91,6 @@ Test_State :: struct {
 	tracker_tag:            i32,
 	tracker_clock:          u64,
 	tracker_action:         client.Bundler_Tracker_Action,
-	tracker_local_fetch:    rpc.Async_Session,
-	tracker_local_provider: rpc.Async_Session,
 	tracker_ready:          bool,
 
 	policy:             browser.Fetch_Policy,
@@ -211,18 +209,6 @@ bt_init :: proc() -> i32 {
 		return rc
 	}
 
-	local_fetch, lf_err := rpc.async_session_init(4, s.alloc)
-	if lf_err != nil {
-		bt_record_client_error(s, bt_own_client_from_rpc(lf_err))
-		return -8
-	}
-	s.tracker_local_fetch = local_fetch
-	local_provider, lp_err := rpc.async_session_init(4, s.alloc)
-	if lp_err != nil {
-		bt_record_client_error(s, bt_own_client_from_rpc(lp_err))
-		return -9
-	}
-	s.tracker_local_provider = local_provider
 	s.tracker_ready = true
 	if rc := bt_policy_setup(s); rc != 0 {
 		return rc
@@ -270,8 +256,6 @@ bt_shutdown :: proc() -> i32 {
 		browser.fetch_adapter_destroy(&s.policy_fetch)
 		s.has_policy_fetch = false
 	}
-	rpc.async_session_destroy(&s.tracker_local_fetch)
-	rpc.async_session_destroy(&s.tracker_local_provider)
 
 	leaks := len(s.track.allocation_map)
 	bad := len(s.track.bad_free_array)

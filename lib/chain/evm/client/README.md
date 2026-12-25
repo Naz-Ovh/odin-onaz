@@ -289,6 +289,21 @@ the verifier owns the temporary signing-preimage allocation. `User_Operation.eip
 the call only; the destination must not alias them or the operation and
 authorization structs (`.Aliasing`).
 
+### Tracking a UserOperation
+
+`Bundler_Tracker` is the sans-I/O `eth_getUserOperationReceipt` state
+machine. Drive `tracker_step` with monotonic timestamps, then start one poll
+through either path: `tracker_begin_poll` on an `rpc.Async_Session`, or for a
+browser adapter `tracker_prepare_poll` for an `Async_Read_Request`, send it
+with the adapter's `*_begin_builder`, record the returned id with
+`tracker_on_sent`, and release a failed send with `tracker_on_send_failed`.
+Completion is `tracker_complete_poll` on a session or borrowed
+`tracker_decode_poll` / `tracker_fail_poll` for adapter events. Prepared and
+outstanding polls are distinct: a second poll is rejected while either is
+active, a failed send consumes no poll and leaves the tracker Pending, and
+`max_polls` and the deadline count the same on both paths. Stale ids change
+nothing; `tracker_cancel` clears a prepared or outstanding poll.
+
 ### Low-level
 
 - `Tx_Request` fields are all `Maybe`: `from`, `to`, `value`, `data`,
@@ -345,9 +360,11 @@ maps each `Request_Receipt` or `Request_Head` action to its own transport
 request by `request_id`, and cancels or abandons superseded transport work
 when that id becomes stale (reorg or missing-receipt invalidation, a pushed
 head superseding a head poll, cancel, or timeout); late completions must be
-ignored. Transport/RPC errors have no dedicated event: report a missing
-receipt to follow the retry policy, call `receipt_tracker_cancel` to stop,
-or let the deadline expire. Arm one timer for `wait_until_ms` from each
+ignored. Browser adapters use it directly: begin the adapter request for each
+request action and echo that tracker `request_id` in `Receipt_Event` /
+`Head_Event`; no `Async_Session` is required. Transport/RPC errors have
+no dedicated event: report a missing receipt to follow the retry policy,
+call `receipt_tracker_cancel` to stop, or let the deadline expire. Arm one timer for `wait_until_ms` from each
 request or wait action and call `receipt_tracker_on_tick` at that monotonic
 timestamp; request actions wait until the global deadline, and Push mode
 has no periodic receipt retry timer while missing (one request per fresh

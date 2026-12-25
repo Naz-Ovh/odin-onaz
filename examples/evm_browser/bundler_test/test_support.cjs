@@ -241,10 +241,10 @@ function add_wire_helpers(api) {
 			`${label}: pending ${expected}`,
 		);
 	};
-	api.assert_tracker_local_pending = function assert_tracker_local_pending(expected, label) {
+	api.assert_tracker_prepared = function assert_tracker_prepared(expected, label) {
 		api.assert(
-			Number(api.call("bt_tracker_local_pending")) === expected,
-			`${label}: local tracker pending ${expected}`,
+			Number(api.call("bt_tracker_prepared")) === expected,
+			`${label}: tracker prepared ${expected}`,
 		);
 	};
 }
