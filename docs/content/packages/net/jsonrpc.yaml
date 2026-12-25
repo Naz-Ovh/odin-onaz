@@ -1,0 +1,123 @@
+import: "onaz:net/jsonrpc"
+name: "jsonrpc"
+path: "lib/net/jsonrpc"
+brief: "Chain-independent JSON-RPC 2.0 request building, response parsing, transports, and subscriptions."
+details: >-
+  Chain-independent JSON-RPC 2.0 request building, response parsing,
+  transports and subscription handling built on njson Cursor scanning and
+  SIMD string escaping. A Client owns one Transport (HTTP pooled POST,
+  WebSocket frames, offline Mock table or caller Custom callback), keeps
+  a monotonic request id and enforces a response size cap (4 MiB
+  default). call returns raw JSON result text; batch calls validate
+  unique IDs; subscribe/notification_next/unsubscribe use a bounded
+  notification queue. Low-level writers build requests and batches
+  directly into a strings.Builder.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http", "onaz:net/ws"]
+guide: "net-rpc-mcp-smtp"
+highlights:
+  - "Request and response helpers with owned JSON bodies and strict error decoding."
+  - "HTTP, WebSocket, mock, and custom transports behind one tagged union."
+  - "Subscription queue and notification parsing shared by the chain RPC packages."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+    brief: "Creates a JSON-RPC client that takes ownership of a transport."
+    details: "Sets next_id to 1 and max_response_bytes to 4 MiB; release with client_destroy. Clients are not concurrent-safe."
+    example: |
+      c := jsonrpc.client_init(jsonrpc.http_transport_init(url))
+      defer jsonrpc.client_destroy(&c)
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees the client and its owned transport state."
+  - name: "call"
+    sig: "call :: proc(c: ^Client, method, params_json_raw: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Sends a request and returns the owned raw JSON result."
+    details: "Requires params_json_raw to be a JSON array; returns Wrong_Type otherwise. On non-nil Error call error_destroy."
+    example: |
+      raw, err := jsonrpc.call(&c, "eth_chainId", "[]")
+      if err == nil { defer delete(raw) } else { jsonrpc.error_destroy(&err) }
+  - name: "call_batch"
+    sig: "call_batch :: proc(c: ^Client, request: []u8, allocator := context.allocator) -> ([]Rpc_Response, Error)"
+    brief: "Sends a built batch and returns parsed responses matched to request IDs."
+    details: "IDs must be unique unsigned numbers; use batch_response_find and batch_responses_destroy."
+  - name: "parse_response"
+    sig: "parse_response :: proc(data: string, allocator := context.allocator) -> (Rpc_Response, Error)"
+    brief: "Parses a JSON-RPC response envelope into result or error fields."
+    details: "Result holds exact raw JSON text; error holds Rpc_Error with owned strings; release with rpc_response_destroy."
+  - name: "parse_batch_responses"
+    sig: "parse_batch_responses :: proc(data: string, allocator := context.allocator) -> ([]Rpc_Response, Error)"
+    brief: "Parses a JSON array of response envelopes."
+  - name: "parse_single_result"
+    sig: "parse_single_result :: proc(body: string, id: u64, allocator := context.allocator) -> (string, Error)"
+    brief: "Validates response envelope and ID and returns the owned result."
+  - name: "request_begin"
+    sig: "request_begin :: proc(b: ^strings.Builder, id: u64, method: string)"
+    brief: "Opens a JSON-RPC request object with jsonrpc 2.0, id and method."
+  - name: "request_end"
+    sig: "request_end :: proc(b: ^strings.Builder)"
+    brief: "Closes the request object written by request_begin."
+  - name: "param_raw"
+    sig: "param_raw :: proc(b: ^strings.Builder, raw_json: string)"
+    brief: "Appends pre-validated raw JSON as the next positional param."
+    details: "Callers are responsible for raw_json validity; param_string/param_int/param_bool escape and format safely."
+  - name: "param_string"
+    sig: "param_string :: proc(b: ^strings.Builder, s: string)"
+    brief: "Appends a JSON-escaped string param."
+  - name: "param_int"
+    sig: "param_int :: proc(b: ^strings.Builder, value: i64)"
+    brief: "Appends a signed integer param."
+  - name: "batch_begin"
+    sig: "batch_begin :: proc(b: ^strings.Builder)"
+    brief: "Opens a JSON batch array."
+  - name: "batch_end"
+    sig: "batch_end :: proc(b: ^strings.Builder)"
+    brief: "Closes the JSON batch array."
+  - name: "http_transport_init"
+    sig: "http_transport_init :: proc(url: string, allocator := context.allocator) -> Http_Transport"
+    brief: "Creates an HTTP transport with an owned URL and connection pool."
+  - name: "subscribe"
+    sig: "subscribe :: proc(c: ^Client, method, params_json_raw: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Sends a subscription request and returns the owned canonical subscription id."
+    details: "Canonical IDs are quoted strings or unsigned integers; pass unchanged to notification_next/unsubscribe."
+    example: |
+      sub_id, err := jsonrpc.subscribe(&c, "eth_subscribe", "[\"newHeads\"]")
+      if err == nil { defer delete(sub_id) }
+  - name: "unsubscribe"
+    sig: "unsubscribe :: proc(c: ^Client, method, sub_id: string, allocator := context.allocator) -> Error"
+    brief: "Sends the unsubscribe request for a subscription id."
+  - name: "notification_next"
+    sig: "notification_next :: proc(c: ^Client, sub_id: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Returns the next owned notification result for a subscription."
+    details: "Retains notifications encountered while awaiting responses in the bounded queue; transport notification_method can restrict methods."
+  - name: "subscription_queue_init"
+    sig: "subscription_queue_init :: proc(capacity := DEFAULT_SUBSCRIPTION_QUEUE_CAPACITY, allocator := context.allocator) -> Subscription_Queue"
+    brief: "Creates a bounded FIFO subscription notification queue (default 64)."
+  - name: "subscription_queue_push"
+    sig: "subscription_queue_push :: proc(q: ^Subscription_Queue, notification: Subscription_Notification, allocator := context.allocator) -> Error"
+    brief: "Pushes a notification or returns Subscription_Queue_Full."
+  - name: "subscription_queue_pop"
+    sig: "subscription_queue_pop :: proc(q: ^Subscription_Queue) -> (Subscription_Notification, bool)"
+    brief: "Pops the oldest notification from the queue."
+  - name: "subscription_queue_destroy"
+    sig: "subscription_queue_destroy :: proc(q: ^Subscription_Queue)"
+    brief: "Frees queued notifications and backing storage."
+  - name: "error_destroy"
+    sig: "error_destroy :: proc(e: ^Error, allocator := context.allocator)"
+    brief: "Frees any strings owned by an RPC error and clears it to nil."
+example: |
+  import "onaz:net/jsonrpc"
+
+  entries := []jsonrpc.Mock_Entry{
+    {method = "ping", response = `{"jsonrpc":"2.0","id":0,"result":"pong"}`},
+  }
+  c := jsonrpc.client_init(jsonrpc.Mock_Transport{entries = entries})
+  defer jsonrpc.client_destroy(&c)
+  raw, err := jsonrpc.call(&c, "ping", "[]")
+  if err == nil {
+    defer delete(raw)
+  } else {
+    jsonrpc.error_destroy(&err)
+  }

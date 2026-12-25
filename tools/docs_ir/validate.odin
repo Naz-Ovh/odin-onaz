@@ -3,6 +3,7 @@ package docs_ir
 
 import "base:runtime"
 import "core:fmt"
+import "core:strings"
 
 @(private)
 add_issuef :: proc(issues: ^[dynamic]string, allocator: runtime.Allocator, format: string, args: ..any) {
@@ -393,6 +394,16 @@ validate_package_group :: proc(
 		}
 		if len(pkg.path) == 0 {
 			add_issuef(issues, allocator, "package %q is missing path", pkg.import_path)
+		} else if len(pkg.import_path) > 0 {
+			if !strings.has_prefix(pkg.import_path, "onaz:") {
+				add_issuef(issues, allocator, "package %q import must start with onaz:", pkg.import_path)
+			} else {
+				expected := fmt.aprintf("lib/%s", pkg.import_path[len("onaz:"):], allocator = allocator)
+				if pkg.path != expected {
+					add_issuef(issues, allocator, "package %q path %q does not match import", pkg.import_path, pkg.path)
+				}
+				delete(expected, allocator)
+			}
 		}
 		if len(pkg.brief) == 0 {
 			add_issuef(issues, allocator, "package %q is missing brief", pkg.import_path)
@@ -431,6 +442,13 @@ validate_package_groups :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocat
 	}
 }
 
+@(private)
+validate_unlisted_package_files :: proc(cat: ^Catalog, issues: ^[dynamic]string, allocator: runtime.Allocator) {
+	for file in cat.unlisted_package_files {
+		add_issuef(issues, allocator, "package file %q is not listed by any package group", file)
+	}
+}
+
 // validate_catalog checks schema constraints and cross-links, returning owned issue strings.
 @(require_results)
 validate_catalog :: proc(cat: ^Catalog, allocator := context.allocator) -> ([]string, bool) {
@@ -450,5 +468,6 @@ validate_catalog :: proc(cat: ^Catalog, allocator := context.allocator) -> ([]st
 	validate_section_links(cat, all_pages, &issues, allocator)
 	validate_page_blocks(cat, all_pages, &issues, allocator)
 	validate_package_groups(cat, &issues, allocator)
+	validate_unlisted_package_files(cat, &issues, allocator)
 	return issues[:], len(issues) == 0
 }

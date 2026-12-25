@@ -1,0 +1,116 @@
+import: "onaz:net/http/server"
+name: "server"
+path: "lib/net/http/server"
+brief: "HTTP/1.1 server on the readiness loop with streaming bodies, routing, sendfile, and upgrades."
+details: >-
+  HTTP/1.1 server on onaz:net/loop built on the zero-copy parser.
+  Requests parse in place in the shared loop buffer; split heads copy
+  into a bounded per-connection buffer. Supports keep-alive, pipelining,
+  Content-Length and chunked bodies, Expect: 100-continue, chunked
+  responses, async handlers via Response_Handle, backpressure, timeouts,
+  exact and /prefix/* wildcard routing, Upgrade handoff and SO_REUSEPORT
+  multi-core serving. response_send_file streams files with zero-copy
+  sendfile, weak ETag + If-None-Match 304, single byte ranges 206/416
+  with If-Range, HEAD and safe path resolution.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http/parse", "onaz:net/loop"]
+guide: "net-http"
+highlights:
+  - "High-level serve or low-level server_init, server_listen, and loop integration."
+  - "In-place request parsing with keep-alive, pipelining, 100-continue, chunked bodies, and backpressure."
+  - "Router exact and wildcard matching, streaming responses, Range/ETag/sendfile and WebSocket upgrade handoff hooks."
+api:
+  - name: "serve"
+    sig: "serve :: proc(ep: net.Endpoint, options: Server_Options, allocator := context.allocator) -> loop.Error"
+    brief: "Initializes, listens, and runs an HTTP server on the current thread."
+    details: "One-call init/listen/run/destroy wrapper. Options zero fields use DEFAULT_* limits; reuse_port enables SO_REUSEPORT."
+    example: |
+      router: server.Router
+      defer server.router_destroy(&router)
+      _ = server.router_add(&router, "GET", "/hello", server.Handler{on_request = hello})
+      ep := server.Endpoint{address = net.IP4_Loopback, port = 8080}
+      _ = server.serve(ep, server.Server_Options{router = &router, reuse_port = true})
+  - name: "server_init"
+    sig: "server_init :: proc(s: ^Server, options: Server_Options, allocator := context.allocator) -> loop.Error"
+    brief: "Initializes a server around a new loop."
+    details: "options.handler or options.router drives requests; upgrade hooks take over Upgrade requests; timeouts use 4 s sweep ticks."
+  - name: "server_listen"
+    sig: "server_listen :: proc(s: ^Server, ep: net.Endpoint, reuse_port := false) -> loop.Error"
+    brief: "Starts listening on an endpoint."
+  - name: "server_run"
+    sig: "server_run :: proc(s: ^Server) -> loop.Error"
+    brief: "Blocks in the server loop until server_stop or no work remains."
+  - name: "server_stop"
+    sig: "server_stop :: proc(s: ^Server) -> loop.Error"
+    brief: "Stops the server loop safely from any thread via a deferred job."
+  - name: "router_init"
+    sig: "router_init :: proc(r: ^Router, allocator := context.allocator)"
+    brief: "Initializes a request router."
+  - name: "router_add"
+    sig: "router_add :: proc(r: ^Router, method: string, pattern: string, handler: Handler) -> bool"
+    brief: "Adds an exact or /prefix/* wildcard route for an HTTP method."
+    details: "Exact path matches win over wildcards; HEAD falls back to GET; wrong method returns 405 with Allow."
+  - name: "route_match"
+    sig: "route_match :: proc(r: ^Router, method: string, path: string, allow_buf: []u8) -> (handler: Handler, result: Route_Result, allow: string)"
+    brief: "Resolves a route and returns the handler, Route_Result and Allow list."
+  - name: "response_status"
+    sig: "response_status :: proc(h: Response_Handle, code: int, reason := \"\") -> bool"
+    brief: "Stages the response status line on a request's response handle."
+  - name: "response_header"
+    sig: "response_header :: proc(h: Response_Handle, name: string, value: string) -> bool"
+    brief: "Stages one response header; automatic Date/Content-Length are added when not set."
+  - name: "response_write"
+    sig: "response_write :: proc(h: Response_Handle, data: []u8) -> (written: int, err: Response_Error)"
+    brief: "Writes response body bytes through a response handle."
+    details: "Uses chunked framing until a length is known. On .Backpressure wait for on_writable and retry data[written:]."
+    example: |
+      n, err := server.response_write(req.resp, chunk)
+      if err == .Backpressure {
+        pending = chunk[n:] // resume in on_writable
+      }
+  - name: "response_end"
+    sig: "response_end :: proc(h: Response_Handle) -> bool"
+    brief: "Finishes the response and releases the handle for keep-alive reuse."
+  - name: "response_send"
+    sig: "response_send :: proc(h: Response_Handle, status: int, body: []u8, content_type := \"\") -> bool"
+    brief: "Sends a complete status, optional Content-Type and body."
+    example: |
+      _ = server.response_send(req.resp, 200, transmute([]u8)string("hello"), "text/plain")
+  - name: "response_end_with_body"
+    sig: "response_end_with_body :: proc(h: Response_Handle, body: []u8) -> bool"
+    brief: "Ends a staged response by sending a final body slice."
+  - name: "response_send_file"
+    sig: "response_send_file :: proc(h: Response_Handle, path: string, req_headers: []parse.Header = nil, opts := DEFAULT_SEND_FILE_OPTIONS) -> Response_Error"
+    brief: "Streams a regular file with sendfile, ETag 304, single byte ranges and HEAD support."
+    details: >-
+      Send_File_Options controls content_type, max_chunk_bytes (1 MiB
+      default), enable_range, enable_etag, cache_control and
+      content_disposition. Matching If-None-Match returns 304, Range
+      returns 206 or 416 with Content-Range, If-Range mismatch ignores the
+      range, and path MIME type is auto-detected.
+    example: |
+      _ = server.response_send_file(req.resp, "/srv/public/index.html", req.headers, {
+        cache_control = "public, max-age=60",
+      })
+  - name: "resolve_safe_path"
+    sig: "resolve_safe_path :: proc(root_dir, url_path: string, allocator := context.allocator) -> (abs_path: string, ok: bool)"
+    brief: "Percent-decodes a URL path under root_dir and rejects traversal, NUL and backslashes."
+    details: "Returned path is allocator-owned; callers delete it with the same allocator."
+  - name: "mime_type_for_path"
+    sig: "mime_type_for_path :: proc(path: string) -> string"
+    brief: "Returns a Content-Type for a file extension."
+  - name: "server_local_port"
+    sig: "server_local_port :: proc(s: ^Server) -> (int, loop.Error)"
+    brief: "Reports the bound port when server_listen used port 0."
+  - name: "server_destroy"
+    sig: "server_destroy :: proc(s: ^Server)"
+    brief: "Closes the listener and connections and frees server state."
+example: |
+  import "core:net"
+  import server "onaz:net/http/server"
+
+  // Register handlers on server.Server_Options.Handler callbacks and run:
+  err := server.serve(net.Endpoint{address = net.IP4_Loopback, port = 8080}, opts)
+  _ = err

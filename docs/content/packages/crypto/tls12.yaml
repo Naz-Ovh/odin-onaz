@@ -1,0 +1,111 @@
+import: "onaz:crypto/tls12"
+name: "tls12"
+path: "lib/crypto/tls12"
+brief: "Pure-Odin TLS 1.2 client for servers that refuse TLS 1.3, with optional session resumption cache."
+details: >-
+  Pure-Odin TLS 1.2 client over core:crypto mirroring the core:crypto/tls
+  socket shape: client_handshake runs over an already-connected blocking TCP
+  socket, then send/recv/close handle application data and wipe keys.
+  Supports ECDHE-ECDSA and ECDHE-RSA with AES-128-GCM, AES-256-GCM and
+  ChaCha20-Poly1305, groups X25519 and P-256, extended master secret when
+  accepted and ALPN http/1.1; no CBC, RC4, RSA key exchange, compression or
+  client certificates, and secure renegotiation is refused. Certificate
+  verification (chain, hostname, validity) is always on; store nil uses OS
+  roots. Optional thread-safe Session_Cache (128 entries) supports ticket
+  and session-ID resumption and wipes evicted/expired secrets. On handshake
+  error TCP is not closed (caller closes or calls close and zeroes Socket);
+  a successfully handshaked Socket must not be copied and close is
+  idempotent.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "crypto-tls"
+highlights:
+  - "Blocking handshake and send/recv/close over an already-connected TCP socket via core:crypto."
+  - "Client-side session resumption with a bounded thread-safe Session_Cache that wipes evicted secrets."
+  - "Mirrors the core:crypto/tls socket shape so callers can try TLS 1.3 then fall back to 1.2."
+api:
+  - name: "client_handshake"
+    sig: "client_handshake :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, store: ^cert_store.Store = nil, allocator: runtime.Allocator = context.allocator) -> Error"
+    brief: "Performs a TLS 1.2 handshake over a connected blocking TCP socket."
+    details: >-
+      Sends ClientHello, validates server flight and verifies the
+      certificate chain/hostname/validity (store nil = OS roots), negotiates
+      suite/group/EMS/ALPN and completes Finished. host_name drives SNI
+      (omitted for IP literals) and hostname verification. On error TCP is
+      still open and owned by the caller.
+    example: |
+      sock: tls12.Socket
+      if err := tls12.client_handshake(&sock, tcp, "example.com", nil, allocator); err != nil {
+        net.close(tcp)
+        return
+      }
+      defer tls12.close(&sock)
+  - name: "client_handshake_with_cache"
+    sig: "client_handshake_with_cache :: proc(socket: ^Socket, tcp: net.TCP_Socket, host_name: string, port: int, store: ^cert_store.Store = nil, cache: ^Session_Cache = nil, allocator: runtime.Allocator = context.allocator) -> Error"
+    brief: "Performs a handshake with client-side session resumption."
+    details: >-
+      Same handshake as client_handshake with an optional caller-owned
+      Session_Cache keyed by lowercased host + port. Offers a cached
+      ticket/session ID, stores NewSessionTicket/session ID from full
+      handshakes, honours ticket lifetime, and falls back to a full
+      handshake when the server declines; nil cache behaves exactly like
+      client_handshake. A failed resumed Finished is an error and drops the
+      entry, never a silent fallback.
+    example: |
+      cache: tls12.Session_Cache
+      defer tls12.session_cache_destroy(&cache)
+      sock: tls12.Socket
+      err := tls12.client_handshake_with_cache(&sock, tcp, "example.com", 443, nil, &cache)
+  - name: "send"
+    sig: "send :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
+    brief: "Encrypts and sends application data."
+    details: >-
+      Splits plaintext into at most 16384-byte records, encrypts with the
+      negotiated AEAD and writes all records to the blocking TCP socket.
+      Returns bytes sent or a TCP/General/Protocol error.
+    example: |
+      n, err := tls12.send(&sock, request_bytes)
+      _ = n; _ = err
+  - name: "recv"
+    sig: "recv :: proc(socket: ^Socket, buf: []byte) -> (n: int, err: Error)"
+    brief: "Receives and decrypts application data."
+    details: >-
+      Reads and decrypts records into buf, buffering leftovers internally
+      for the next call. Returns n == 0 with Protocol_Error.Close_Notify
+      after the peer's close_notify; wire record lengths and MACs are
+      checked before use.
+    example: |
+      buf: [4096]byte
+      rn, rerr := tls12.recv(&sock, buf[:])
+      _ = rn; _ = rerr
+  - name: "close"
+    sig: "close :: proc(socket: ^Socket)"
+    brief: "Sends close_notify, closes the TCP socket, and wipes secrets."
+    details: >-
+      Idempotent teardown: sends close_notify, closes the TCP socket, wipes
+      key material and frees negotiated_alpn. Call exactly once after a
+      successful handshake.
+    example: |
+      tls12.close(&sock)
+  - name: "session_cache_destroy"
+    sig: "session_cache_destroy :: proc(cache: ^Session_Cache)"
+    brief: "Wipes and frees a session resumption cache."
+    details: >-
+      Zeroes every stored master secret and ticket before freeing entry
+      storage; nil-safe. Call on the cache's owning teardown path.
+    example: |
+      tls12.session_cache_destroy(&cache)
+example: |
+  import "onaz:crypto/tls12"
+  import "core:net"
+
+  sock: tls12.Socket
+  if err := tls12.client_handshake(&sock, tcp, "example.com", nil, allocator); err != nil {
+      net.close(tcp)
+      return
+  }
+  defer tls12.close(&sock)
+  n, err := tls12.send(&sock, request_bytes)
+  _ = n; _ = err

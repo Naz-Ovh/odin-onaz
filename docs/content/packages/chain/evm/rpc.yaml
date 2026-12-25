@@ -1,0 +1,59 @@
+import: "onaz:chain/evm/rpc"
+name: "evm_rpc"
+path: "lib/chain/evm/rpc"
+brief: "Ethereum JSON-RPC 2.0 client and transport layer typed with EVM primitives."
+details: >-
+  Ethereum JSON-RPC 2.0 client modelled on alloy's provider/transport split.
+  Transports are a tagged union (Http_Transport with keep-alive pool,
+  Ws_Transport with eth_subscribe pub/sub and bounded notification queue,
+  Mock_Transport, Custom_Transport) with no vtables or global state. Typed
+  methods cover chain id, balances, blocks, calls, gas, receipts, logs, fees
+  and raw transaction sends; low-level request builders write JSON directly;
+  strict parsers enforce QUANTITY/DATA rules. WebSocket subscriptions have
+  no hidden reader thread: caller drives transport_send/subscription_next.
+  Never handles secrets; only sends signed raw transaction bytes. Errors
+  with owned RPC error text release with error_destroy.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/evm/types", "onaz:net/jsonrpc"]
+guide: "chain-evm"
+highlights:
+  - "HTTP, WebSocket, mock, and custom transports behind a tagged union with no vtables."
+  - "Typed methods for chain ID, balances, blocks, calls, gas, receipts, logs, fees, and raw transaction sends."
+  - "Strict QUANTITY/DATA parsing, request builders, response envelopes, and WebSocket subscription support."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+    brief: "Creates a client over a transport."
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees client and transport state."
+  - name: "chain_id"
+    sig: "chain_id :: proc(c: ^Client, allocator := context.allocator) -> (u64, Error)"
+    brief: "Fetches eth_chainId."
+  - name: "get_balance"
+    sig: "get_balance :: proc(c: ^Client, addr: types.Address, block: Block_Tag, allocator := context.allocator) -> (types.U256, Error)"
+    brief: "Fetches an account balance at a block tag."
+  - name: "call"
+    sig: "call :: proc(c: ^Client, req: Call_Request, block: Block_Tag, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Performs eth_call and returns owned return bytes."
+  - name: "send_raw_transaction"
+    sig: "send_raw_transaction :: proc(c: ^Client, raw_tx: []u8, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Broadcasts a signed raw transaction and returns its hash."
+  - name: "get_transaction_receipt"
+    sig: "get_transaction_receipt :: proc(c: ^Client, hash: types.Hash, allocator := context.allocator) -> (Maybe(Receipt), Error)"
+    brief: "Fetches a transaction receipt if mined."
+  - name: "ws_transport_init"
+    sig: "ws_transport_init :: proc(url: string, options := WS_TRANSPORT_DEFAULT, allocator := context.allocator) -> Ws_Transport"
+    brief: "Creates a WebSocket transport for subscriptions."
+example: |
+  import rpc "onaz:chain/evm/rpc"
+
+  c := rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com"))
+  defer rpc.client_destroy(&c)
+  cid, err := rpc.chain_id(&c)
+  if err == nil {
+      // use chain id
+      _ = cid
+  }

@@ -1,0 +1,87 @@
+import: "onaz:pack/linux"
+name: "pack_linux"
+path: "lib/pack/linux"
+brief: "App-agnostic Linux package and installer builders for deb, rpm, pacman, tarballs, run, AppImage, and install scripts."
+details: >-
+  Reusable, app-agnostic Linux package and installer builders over
+  pack/core and squashfs. Pure-Odin .deb, .rpm, Arch .pkg.tar.zst,
+  .tar.zst/.tar.gz, .run and .AppImage writers plus render_install_script/
+  write_install_script for online install.sh. Every package builder
+  atomically updates <out_dir>/<manifest_file> with file name, SHA-256,
+  size, version, arch, and detected ELF glibc floor.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:pack/core", "onaz:pack/squashfs"]
+guide: "pack-app"
+highlights:
+  - "Pure-Odin .deb, .rpm, Arch .pkg.tar.zst, .tar.zst/.tar.gz, .run, and .AppImage writers."
+  - "Every builder atomically updates linux-manifest.json with hashes, size, version, arch, and glibc floor."
+  - "Configurable online install.sh with distro detection, SHA-256 verification, and uninstall support."
+api:
+  - name: "build_deb"
+    sig: "build_deb :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds a Debian/Ubuntu .deb package."
+    details: >-
+      Pure Odin ar + tar + gzip; release the standalone result with
+      pack.build_result_destroy.
+    example: |
+      res, err := linux.build_deb(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "build_rpm"
+    sig: "build_rpm :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds an RPM v4 package."
+    example: |
+      res, err := linux.build_rpm(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "build_pacman"
+    sig: "build_pacman :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds an Arch/CachyOS .pkg.tar.zst package."
+    details: >-
+      Requires the system zstd tool; returns .Tool_Missing when absent.
+    example: |
+      res, err := linux.build_pacman(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "build_tarball"
+    sig: "build_tarball :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, comp: Tarball_Compression, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds a .tar.zst or .tar.gz archive."
+    details: >-
+      Tarball_Compression is .Zstd or .Gzip; the archive has a top-level
+      <id>-<version>-<arch>/ directory.
+    example: |
+      res, err := linux.build_tarball(info, files, opts, .Gzip, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "build_run"
+    sig: "build_run :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds a self-extracting .run installer."
+    example: |
+      res, err := linux.build_run(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "build_appimage"
+    sig: "build_appimage :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: pack.Linux_Options, out_dir: string, allocator := context.allocator) -> (pack.Build_Result, pack.Error)"
+    brief: "Builds an .AppImage from a caller runtime and SquashFS image."
+    details: >-
+      Requires opts.appimage_runtime bytes (type-2 runtime). Builds the
+      AppDir, pure-Odin SquashFS image, AppRun and desktop/icon entries.
+    example: |
+      res, err := linux.build_appimage(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "render_install_script"
+    sig: "render_install_script :: proc(sopts: Script_Options, allocator := context.allocator) -> (string, pack.Error)"
+    brief: "Renders an online install.sh script."
+    example: |
+      text, err := linux.render_install_script(script_opts, context.allocator)
+      if err == .None { defer delete(text, context.allocator) }
+  - name: "write_install_script"
+    sig: "write_install_script :: proc(sopts: Script_Options, out_dir: string, file_name := \"install.sh\", allocator := context.allocator) -> (string, pack.Error)"
+    brief: "Writes an install.sh script to disk with 0755 permissions."
+    example: |
+      path, err := linux.write_install_script(script_opts, "dist")
+      if err == .None { defer delete(path, context.allocator) }
+example: |
+  import "onaz:pack/linux"
+
+  res, err := linux.build_deb(info, files, opts, out_dir)
+  if err == .None {
+      defer delete(res.path, context.allocator)
+  }

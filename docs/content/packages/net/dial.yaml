@@ -1,0 +1,72 @@
+import: "onaz:net/dial"
+name: "dial"
+path: "lib/net/dial"
+brief: "Timed non-blocking TCP connect with per-attempt and overall deadlines plus RFC 8305 Happy Eyeballs racing."
+details: >-
+  Replaces blocking connect(2) with a non-blocking connect polled under
+  a caller deadline and checked through SO_ERROR, returning a blocking
+  TCP_NODELAY socket. dial_host resolves A/AAAA and interleaves families
+  IPv6-first (at most 32 endpoints), racing attempts after a stagger
+  with per-attempt and overall deadlines. A thread-safe atomic
+  Cancel_Token aborts a dial promptly with .Cancelled; the OS-specific
+  wait primitives live in compile-time platform files.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "net-loop"
+highlights:
+  - "Non-blocking connect with timeout and SO_ERROR verdict on Linux, Windows and macOS."
+  - "RFC 8305 Happy Eyeballs race across resolved addresses with configurable stagger and deadlines."
+  - "Cross-thread cancellation token and blocking TCP_NODELAY sockets on success."
+api:
+  - name: "dial_tcp_timed"
+    sig: "dial_tcp_timed :: proc(endpoint: net.Endpoint, timeout: time.Duration) -> (socket: net.TCP_Socket, err: Dial_Error)"
+    brief: "Connects to one endpoint within a timeout."
+    details: >-
+      Gives up with .Timed_Out when the attempt exceeds timeout. Does not
+      resolve hostnames; resolve first. Returns a blocking socket with
+      TCP_NODELAY set.
+    example: |
+      ep := net.Endpoint{address = net.IP4_Loopback, port = 443}
+      sock, err := dial.dial_tcp_timed(ep, 2 * time.Second)
+      if err == .None { defer net.close(sock) }
+  - name: "dial_host"
+    sig: "dial_host :: proc(host: string, port: int, options: Dial_Options, allocator := context.allocator) -> (socket: net.TCP_Socket, err: Dial_Error)"
+    brief: "Resolves a host and tries its addresses under the supplied dial options."
+    details: >-
+      IP literals short-circuit DNS. Families interleave IPv6-first per
+      RFC 8305 up to MAX_RACE_ENDPOINTS = 32. The first success wins and
+      remaining sockets close; failure classes are .Resolve_Failed,
+      .Refused, .Unreachable, .Timed_Out, .Cancelled, .Invalid or .Io.
+    example: |
+      sock, err := dial.dial_host("example.com", 443, dial.Dial_Options{
+        overall_timeout = 5 * time.Second,
+        attempt_timeout = 2 * time.Second,
+      })
+  - name: "dial_endpoints"
+    sig: "dial_endpoints :: proc(endpoints: []net.Endpoint, options: Dial_Options) -> (socket: net.TCP_Socket, err: Dial_Error)"
+    brief: "Tries pre-resolved endpoints with staggering and an optional cancel token."
+    details: "Invalid endpoints are skipped; none valid returns .Invalid. A negative stagger races sequentially."
+  - name: "cancel_token_cancel"
+    sig: "cancel_token_cancel :: proc(tok: ^Cancel_Token)"
+    brief: "Triggers a cancellation token from any thread."
+    details: "Safe to call concurrently and repeatedly; zero token is valid and not cancelled."
+    example: |
+      tok: dial.Cancel_Token
+      // Keep tok alive until the racing dial returns, then cancel it from another thread.
+      dial.cancel_token_cancel(&tok)
+  - name: "cancel_token_is_cancelled"
+    sig: "cancel_token_is_cancelled :: proc(tok: ^Cancel_Token) -> bool"
+    brief: "Reports whether a cancellation token was triggered."
+example: |
+  import "core:net"
+  import "core:time"
+  import "onaz:net/dial"
+
+  connect :: proc(host: string) -> (net.TCP_Socket, dial.Dial_Error) {
+    return dial.dial_host(host, 443, dial.Dial_Options{
+      overall_timeout = 5 * time.Second,
+      stagger = 250 * time.Millisecond,
+    })
+  }

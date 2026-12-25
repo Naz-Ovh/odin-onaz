@@ -1,0 +1,210 @@
+import: "onaz:db/postgres"
+name: "postgres"
+path: "lib/db/postgres"
+brief: "Pure-Odin sans-I/O PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, pooling, and scanning."
+details: >-
+  Pure-Odin PostgreSQL 18+ frontend/backend protocol client. The core is
+  OS-agnostic and sans-I/O: Core consumes plaintext bytes through
+  core_feed and emits Events with borrowed slices valid until the next
+  feed. Requests protocol 3.2, accepts a 3.0 downgrade through
+  NegotiateProtocolVersion, rejects reserved 3.1 and refuses servers below
+  server_version_num 180000. Auth covers SCRAM-SHA-256 and -PLUS, MD5 and
+  cleartext; SSL_Mode is Disable, Prefer, Require or Direct with TLS 1.3
+  via onaz:crypto/tls. Queries cover simple, extended, pipelining, COPY,
+  LISTEN/NOTIFY, notices and cancel requests. Blocking and async
+  onaz:net/loop drivers reuse growable buffers; the lock-free per-loop
+  Pool and Async_Pool implement PgBouncer-style policies with DISCARD ALL
+  reset on release.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:crypto/tls", "onaz:net/loop"]
+guide: "db-postgres"
+highlights:
+  - "Protocol 3.2 startup negotiation, SCRAM-SHA-256/-PLUS, MD5, cleartext auth, SSL/TLS, and binary/text codecs."
+  - "Blocking core:net driver plus async net/loop driver and lock-free per-loop connection pool policy."
+  - "Extended-query helpers, transactions with isolation options, savepoints, zero-reflection struct scanning, and sanitizers."
+api:
+  - name: "connect"
+    sig: "connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> Error"
+    brief: "Opens and authenticates a blocking PostgreSQL connection."
+    details: "Zero port means 5432. SSL_Mode Disable/Prefer/Require/Direct; Prefer accepts a server N response and Require fails if refused. Handles SCRAM-SHA-256/-PLUS, MD5 and cleartext."
+    example: |
+      c: pg.Conn
+      pg.connect(&c, pg.Conn_Config{
+        host = "127.0.0.1", port = 5432, user = "postgres", ssl_mode = .Prefer,
+      }) or_return
+      defer _ = pg.close(&c)
+  - name: "close"
+    sig: "close :: proc(c: ^Conn) -> Error"
+    brief: "Sends Terminate and releases connection resources."
+  - name: "exec"
+    sig: "exec :: proc(c: ^Conn, sql: string) -> Error"
+    brief: "Executes a simple SQL command."
+  - name: "query_all"
+    sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (result: Result, err: Error)"
+    brief: "Runs a simple query and returns owned rows and column metadata."
+    details: "Result{rows, tag, allocator}; free with result_destroy."
+    example: |
+      res, err := pg.query_all(&c, "SELECT 1")
+      if err == nil { defer pg.result_destroy(&res) }
+  - name: "result_destroy"
+    sig: "result_destroy :: proc(result: ^Result)"
+    brief: "Frees rows and the command tag owned by a query_all Result."
+  - name: "exec_params"
+    sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> (res: Command_Result, err: Error)"
+    brief: "Runs a binary extended-query command with bound parameters."
+    details: "Parse/Bind/Describe/Execute/Sync; Param values encode binary with matching OIDs and never enter SQL text. Command_Result.tag borrows the send buffer until the next call."
+    example: |
+      res, err := pg.exec_params(&c, "INSERT INTO t VALUES ($1, $2)",
+        pg.Param("a"), pg.Param(nil))
+      if err == .None { _ = res.rows_affected }
+  - name: "query_all_struct"
+    sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+    brief: "Runs a parameterized query and scans rows into structs."
+    details: "Pre-resolves tags and Maybe offsets into Struct_Plan with 32 inline bindings plus spill; strict options validate NULL/overflow/type/UTF-8/columns. Owned string/byte fields are copied with allocator."
+    example: |
+      Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
+      rows, err := pg.query_all_struct(Row, &c,
+        "SELECT id, name FROM t WHERE id = $1", []pg.Param{pg.Param(i64(7))},
+        pg.Scan_Options{strict_columns = true, validate_utf8 = true})
+      if err == .None {
+        for &r in rows { delete(r.name) }
+        delete(rows)
+      }
+  - name: "query_one_struct"
+    sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
+    brief: "Runs a parameterized query and scans exactly one row."
+  - name: "tx_begin"
+    sig: "tx_begin :: proc(c: ^Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
+    brief: "Starts a blocking transaction with isolation and read-only options."
+    details: "Tx_Options{isolation, read_only, deferrable}; rejection of an active transaction returns Tx_Already_Active."
+    example: |
+      tx, err := pg.tx_begin(&c, pg.Tx_Options{isolation = .Serializable, read_only = true})
+      if err == .None { defer _ = pg.tx_rollback(&tx) }
+  - name: "tx_commit"
+    sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+    brief: "Commits the blocking transaction."
+  - name: "tx_rollback"
+    sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
+    brief: "Rolls back the blocking transaction."
+  - name: "tx_savepoint"
+    sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Creates an identifier-quoted savepoint inside the transaction."
+  - name: "tx_release"
+    sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Releases an identifier-quoted savepoint."
+  - name: "tx_rollback_to"
+    sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Rolls back to an identifier-quoted savepoint."
+  - name: "with_transaction"
+    sig: "with_transaction :: proc(c: ^Conn, opts: Tx_Options, user_data: rawptr, fn: proc(tx: ^Tx, user_data: rawptr) -> Error) -> Error"
+    brief: "Runs fn inside a transaction, committing on success and rolling back on error."
+  - name: "struct_plan_build"
+    sig: "struct_plan_build :: proc($T: typeid, cols: []Column_Desc, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
+    brief: "Builds a pre-resolved Struct_Plan from column descriptions."
+  - name: "struct_plan_destroy"
+    sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
+    brief: "Frees optional spill storage for a Struct_Plan."
+  - name: "scan_row_borrowed"
+    sig: "scan_row_borrowed :: proc(plan: ^Struct_Plan, fields: []Field_View, dst: ^$T) -> Error"
+    brief: "Scans one borrowed field row into dst with zero allocation."
+    details: "Per-row path uses flat offsets and kind tags with no reflection; strict validation applies."
+  - name: "scan_row_owned"
+    sig: "scan_row_owned :: proc(plan: ^Struct_Plan, fields: []Field_View, dst: ^$T, allocator := context.allocator) -> Error"
+    brief: "Scans one borrowed field row into dst copying owned fields."
+  - name: "quote_ident_into"
+    sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
+    brief: "Writes a double-quoted PostgreSQL identifier into a caller buffer."
+    details: "Doubles embedded quotes; rejects empty identifiers and NUL bytes."
+    example: |
+      buf: [128]u8
+      n, err := pg.quote_ident_into(buf[:], "select")
+      _ = n; _ = err
+  - name: "quote_literal_into"
+    sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
+    brief: "Writes a single-quoted PostgreSQL literal into a caller buffer."
+  - name: "quote_ident"
+    sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating identifier quoting wrapper."
+  - name: "quote_literal"
+    sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating literal quoting wrapper."
+  - name: "pool_init"
+    sig: "pool_init :: proc(p: ^Pool, config := DEFAULT_POOL_CONFIG) -> Error"
+    brief: "Initializes a fixed-slot lock-free per-loop pool policy."
+    details: "64 slots and 64 waiters; defaults are max_size 20, check_delay_ms 30000, max_lifetime_ms 3600000, idle_timeout_ms 600000, wait_timeout_ms 120000, connect_timeout_ms 15000 and 25% lifetime jitter."
+    example: |
+      pool: pg.Pool
+      pg.pool_init(&pool) or_return
+      defer pg.pool_destroy(&pool)
+  - name: "pool_acquire"
+    sig: "pool_acquire :: proc(p: ^Pool, now_ms: i64, waiter := Pool_Waiter(0)) -> (res: Pool_Acquire_Result, err: Error)"
+    brief: "Acquires an idle slot or requests a connect or wait."
+    details: "Pool_Acquire_Result action is Acquired, Connect or Wait; no OS call, lock or allocation is taken."
+  - name: "pool_release"
+    sig: "pool_release :: proc(p: ^Pool, handle: Pool_Handle, now_ms: i64) -> (evicted: rawptr, err: Error)"
+    brief: "Returns a checked-out slot to the idle stack or evicts it."
+  - name: "pool_discard"
+    sig: "pool_discard :: proc(p: ^Pool, handle: Pool_Handle) -> (connection: rawptr, err: Error)"
+    brief: "Removes a broken slot and returns its connection for the driver to close."
+  - name: "pool_sweep"
+    sig: "pool_sweep :: proc(p: ^Pool, now_ms: i64) -> []Pool_Eviction"
+    brief: "Evicts expired idle slots and times out FIFO waiters."
+  - name: "pool_stats"
+    sig: "pool_stats :: proc(p: ^Pool) -> Pool_Stats"
+    brief: "Returns a point-in-time pool snapshot."
+  - name: "pool_destroy"
+    sig: "pool_destroy :: proc(p: ^Pool) -> []Pool_Eviction"
+    brief: "Frees pool slots and returns eviction records for connections to close."
+  - name: "async_conn_init"
+    sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Core_Config, tls_cfg: Maybe(tls.Client_Config), cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Initializes an async PostgreSQL connection on a caller-owned loop."
+    details: "Core_Config is Startup_Config (user, database, password, application_name, channel binding, nonce, extra). Callbacks: on_ready, on_event, on_error, on_close, user_data. No internal threads or locks."
+    example: |
+      cbs := pg.Async_Conn_Callbacks{
+        on_ready = proc(c: ^pg.Async_Conn, ud: rawptr) {},
+        on_event = proc(c: ^pg.Async_Conn, ev: pg.Event, ud: rawptr) {},
+      }
+      _ = pg.async_conn_init(&conn, l, pg.Core_Config{user = "app", database = "app"}, nil, cbs)
+  - name: "async_conn_connect_tcp"
+    sig: "async_conn_connect_tcp :: proc(c: ^Async_Conn, ep: net.Endpoint) -> Error"
+    brief: "Starts a nonblocking TCP connection for an async connection."
+  - name: "async_conn_connect_unix"
+    sig: "async_conn_connect_unix :: proc(c: ^Async_Conn, path: string) -> Error"
+    brief: "Starts a nonblocking Unix socket connection."
+  - name: "async_conn_query"
+    sig: "async_conn_query :: proc(c: ^Async_Conn, sql: string) -> Error"
+    brief: "Sends one simple Query on an async connection."
+  - name: "async_conn_send_raw"
+    sig: "async_conn_send_raw :: proc(c: ^Async_Conn, wire_bytes: []u8) -> Error"
+    brief: "Sends arbitrary pipelined frontend messages built with write_parse/write_bind/write_execute/write_sync."
+  - name: "async_conn_close"
+    sig: "async_conn_close :: proc(c: ^Async_Conn)"
+    brief: "Sends Terminate and TLS close_notify best effort and closes the socket."
+  - name: "async_conn_destroy"
+    sig: "async_conn_destroy :: proc(c: ^Async_Conn)"
+    brief: "Releases async connection buffers, TLS keys and Core spills."
+  - name: "async_pool_init"
+    sig: "async_pool_init :: proc(p: ^Async_Pool, l: ^nloop.Loop, cfg: Async_Pool_Config, allocator := context.allocator) -> Error"
+    brief: "Initializes a per-loop async connection pool with policy, startup, TLS and endpoint config."
+  - name: "async_pool_acquire"
+    sig: "async_pool_acquire :: proc(p: ^Async_Pool, now_ms: i64, cb: Async_Pool_Callback) -> Error"
+    brief: "Acquires an idle async connection, starts a connect or queues a FIFO waiter."
+  - name: "async_pool_release"
+    sig: "async_pool_release :: proc(p: ^Async_Pool, handle: Pool_Handle, now_ms: i64) -> Error"
+    brief: "Sends DISCARD ALL and returns the async slot on Ready."
+  - name: "async_pool_sweep"
+    sig: "async_pool_sweep :: proc(p: ^Async_Pool, now_ms: i64) -> Error"
+    brief: "Evicts expired idle connections and times out waiters."
+  - name: "async_pool_destroy"
+    sig: "async_pool_destroy :: proc(p: ^Async_Pool)"
+    brief: "Closes every async slot and frees pool memory."
+example: |
+  import pg "onaz:db/postgres"
+
+  c: pg.Conn
+  if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != .None { return }
+  defer pg.close(&c)
+  rows, err := pg.query_all(&c, "SELECT 1")
+  if err == .None { defer pg.result_destroy(&rows) }

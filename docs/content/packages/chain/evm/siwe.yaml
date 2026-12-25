@@ -1,0 +1,57 @@
+import: "onaz:chain/evm/siwe"
+name: "siwe"
+path: "lib/chain/evm/siwe"
+brief: "EIP-4361 Sign-In with Ethereum message parsing, formatting, signing, and verification."
+details: >-
+  EIP-4361 Sign-In with Ethereum: Message struct with every field, strict
+  ABNF parser with EIP-55 addresses, URI/RFC 3339 time/nonce checks and
+  owned fields, byte-exact formatter without trailing newline, signer
+  signing, and verification. verify checks domain/nonce/scheme/chain_id/
+  address options, expiration/not-before windows and EIP-191 signature
+  recovery; verify_with_client resolves EIP-1271 contract signatures and
+  ERC-6492 counterfactual wrappers (suffix check first, then EIP-1271 for
+  code addresses, else EOA recovery). generate_nonce returns 32 lowercase
+  hex characters from 16 random bytes. message_destroy frees owned strings.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/evm/abi", "onaz:chain/evm/client", "onaz:chain/evm/eip712", "onaz:chain/evm/rpc", "onaz:chain/evm/signer", "onaz:chain/evm/types", "onaz:crypto/secp256k1"]
+guide: "chain-evm"
+highlights:
+  - "Strict EIP-4361 ABNF parser and byte-exact formatter for every SIWE field."
+  - "EIP-191 EOA verification, EIP-1271 contract signatures, and ERC-6492 counterfactual wallet verification."
+  - "Domain, nonce, scheme, chain ID, and time validation with signing through the EVM signer."
+api:
+  - name: "parse"
+    sig: "parse :: proc(text: string, allocator := context.allocator) -> (Message, Error)"
+    brief: "Parses a SIWE message into a Message struct."
+  - name: "format"
+    sig: "format :: proc(msg: Message, allocator := context.allocator) -> (string, Error)"
+    brief: "Formats a Message byte-exactly as a SIWE string."
+  - name: "message_destroy"
+    sig: "message_destroy :: proc(msg: ^Message, allocator := context.allocator)"
+    brief: "Frees owned strings in a parsed Message."
+  - name: "sign"
+    sig: "sign :: proc(s: ^signer.Signer, msg: Message, allocator := context.allocator) -> (types.Signature, Error)"
+    brief: "Signs a SIWE message with an EVM signer."
+  - name: "verify"
+    sig: "verify :: proc(msg_text: string, signature: types.Signature, now: time.Time, opts: Verify_Options, allocator := context.allocator) -> Error"
+    brief: "Verifies a SIWE message signature and claims."
+  - name: "signing_hash"
+    sig: "signing_hash :: proc(msg_text: string) -> types.Hash"
+    brief: "Returns the EIP-191 hash signed by SIWE."
+  - name: "generate_nonce"
+    sig: "generate_nonce :: proc(allocator := context.allocator) -> (string, Error)"
+    brief: "Generates a random SIWE nonce."
+example: |
+  import "core:time"
+  import siwe "onaz:chain/evm/siwe"
+
+  msg, err := siwe.parse(text, context.allocator)
+  defer siwe.message_destroy(&msg, context.allocator)
+  formatted, ferr := siwe.format(msg, context.allocator)
+  sig, serr := siwe.sign(&signer, msg, context.allocator)
+  verr := siwe.verify(text, sig, time.now(), siwe.Verify_Options{
+      domain = "example.com", nonce = "32891756",
+  }, context.allocator)
+  _ = formatted; _ = err; _ = ferr; _ = serr; _ = verr

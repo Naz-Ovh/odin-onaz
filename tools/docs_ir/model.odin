@@ -179,9 +179,10 @@ Package_Group :: struct {
 }
 
 Catalog :: struct {
-	site:           Site_Config,
-	sections:       []Section,
-	package_groups: []Package_Group,
+	site:                  Site_Config,
+	sections:              []Section,
+	package_groups:        []Package_Group,
+	unlisted_package_files: []string,
 }
 
 Loaded_Catalog :: struct {

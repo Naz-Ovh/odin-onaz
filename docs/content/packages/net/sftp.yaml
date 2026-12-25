@@ -1,0 +1,143 @@
+import: "onaz:net/sftp"
+name: "sftp"
+path: "lib/net/sftp"
+brief: "Sans-I/O SFTP version 3 client and server engine with SSH and loop drivers and high-tier transfers."
+details: >-
+  Sans-I/O SFTP v3 client and server protocol engine. The core turns SSH
+  channel payload bytes into SFTP packets and back with no sockets,
+  threads, clocks or files. The Client has a preallocated slot pipeline
+  (default depth 64) using (generation << 16) | slot_index IDs for O(1)
+  matching with zero per-request or per-feed allocation. All v3 request
+  writers and 11 @openssh.com extensions are supported. Drivers cover a
+  blocking SSH subsystem session and an async onaz:net/loop client and
+  server bridge; an optional portable core:os file server supports a
+  sandbox root and generational handles. High-tier upload/download and
+  recursive directory transfers pipeline requests.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/ssh"]
+guide: "net-ssh-sftp"
+highlights:
+  - "Portable packet codec and O(1) slot pipeline request matching with zero heap allocation per request or feed."
+  - "Blocking and async drivers over SSH channels plus a portable file-server adapter with optional sandbox root."
+  - "Pipelined upload/download file and recursive directory transfers with progress statistics."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(c: ^Client, config := Client_Config{}, allocator := context.allocator) -> Error"
+    brief: "Initializes an SFTP client state machine and pipeline."
+    details: "Client_Config pipeline_depth defaults to 64, block_size to 32 KiB and max_packet_size to 256 KiB."
+    example: |
+      c: sftp.Client
+      sftp.client_init(&c) or_return
+      defer sftp.client_destroy(&c)
+  - name: "client_write_init"
+    sig: "client_write_init :: proc(c: ^Client, send_buf: []byte) -> (written: int, err: Error)"
+    brief: "Writes SSH_FXP_INIT and enters awaiting-version state."
+  - name: "client_feed"
+    sig: "client_feed :: proc(c: ^Client, recv_buf: []byte) -> (consumed: int, ev: Reply_Event, err: Error)"
+    brief: "Consumes one server packet and returns the matching reply event."
+    details: "Event slices borrow recv_buf until the next feed; user_tag rides in the slot."
+  - name: "write_open"
+    sig: "write_open :: proc(c: ^Client, send_buf: []byte, path: string, flags: Open_Flags, attrs: Attrs, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+    brief: "Writes an SSH_FXP_OPEN request into the caller send buffer."
+    example: |
+      n, id, err := sftp.write_open(&c, send_buf, "/tmp/a", {.Read}, {})
+      _ = n; _ = id; _ = err
+  - name: "write_read"
+    sig: "write_read :: proc(c: ^Client, send_buf: []byte, handle: []byte, offset: u64, length: u32, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+    brief: "Writes an SSH_FXP_READ request for a handle range."
+  - name: "write_write"
+    sig: "write_write :: proc(c: ^Client, send_buf: []byte, handle: []byte, offset: u64, data: []byte, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+    brief: "Writes an SSH_FXP_WRITE request with positional data."
+  - name: "write_stat"
+    sig: "write_stat :: proc(c: ^Client, send_buf: []byte, path: string, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+    brief: "Writes an SSH_FXP_STAT request."
+  - name: "write_close"
+    sig: "write_close :: proc(c: ^Client, send_buf: []byte, handle: []byte, user_tag: u64 = 0) -> (written: int, request_id: u32, err: Error)"
+    brief: "Writes an SSH_FXP_CLOSE request."
+  - name: "transfer_scheduler_init"
+    sig: "transfer_scheduler_init :: proc(ts: ^Transfer_Scheduler, pipeline_depth: int)"
+    brief: "Initializes the in-flight window ramp for pipelined transfers."
+    details: "transfer_scheduler_can_send, on_send and on_reply grow the window by one per reply up to the configured pipeline depth."
+  - name: "server_init"
+    sig: "server_init :: proc(s: ^Server, max_packet_size := MAX_PACKET_SIZE) -> Error"
+    brief: "Initializes the sans-I/O SFTP server parser."
+  - name: "server_feed"
+    sig: "server_feed :: proc(s: ^Server, recv_buf, send_buf: []byte) -> (consumed: int, send_written: int, req: Server_Request, has_req: bool, err: Error)"
+    brief: "Consumes one client packet; SSH_FXP_INIT is answered with VERSION automatically."
+    details: "Server_Request strings, handles and data borrow recv_buf until the next feed."
+  - name: "server_write_status"
+    sig: "server_write_status :: proc(send_buf: []byte, request_id: u32, status: Status_Code, msg := \"\", lang := \"\") -> (written: int, err: Error)"
+    brief: "Writes an SSH_FXP_STATUS reply."
+  - name: "server_write_data"
+    sig: "server_write_data :: proc(send_buf: []byte, request_id: u32, data: []byte) -> (written: int, err: Error)"
+    brief: "Writes an SSH_FXP_DATA reply."
+  - name: "server_write_attrs"
+    sig: "server_write_attrs :: proc(send_buf: []byte, request_id: u32, attrs: Attrs) -> (written: int, err: Error)"
+    brief: "Writes an SSH_FXP_ATTRS reply."
+  - name: "fs_server_init"
+    sig: "fs_server_init :: proc(fs: ^FS_Server, config := FS_Server_Config{}, allocator := context.allocator) -> Error"
+    brief: "Configures a portable SFTP file-server adapter."
+    details: "Optional root_dir sandbox rejects traversal escapes with Permission_Denied; handles are generational (slot, generation) values and I/O uses positional read_at/write_at."
+    example: |
+      fs: sftp.FS_Server
+      sftp.fs_server_init(&fs, sftp.FS_Server_Config{root_dir = "/srv/sftp"}) or_return
+      defer sftp.fs_server_destroy(&fs)
+  - name: "fs_server_handle"
+    sig: "fs_server_handle :: proc(fs: ^FS_Server, req: Server_Request, send_buf: []byte) -> (written: int, err: Error)"
+    brief: "Handles one parsed Server_Request against the portable file server."
+  - name: "ssh_session_open"
+    sig: "ssh_session_open :: proc(s: ^SSH_Session, conn: ^ssh.Conn, cfg := Client_Config{}, allocator := context.allocator) -> Error"
+    brief: "Opens an SSH session channel, requests subsystem sftp and runs FXP handshake and limits discovery."
+    details: "Pair with ssh_session_close; session_* wrappers cover open/close/read/write/stat/readdir/mkdir/remove/rename/realpath."
+    example: |
+      sess: sftp.SSH_Session
+      sftp.ssh_session_open(&sess, conn) or_return
+      defer sftp.ssh_session_close(&sess)
+  - name: "session_open_file"
+    sig: "session_open_file :: proc(s: ^SSH_Session, path: string, flags: Open_Flags, attrs := Attrs{}) -> (handle: []byte, status: Status_Code, err: Error)"
+    brief: "Synchronously opens a remote file and returns a borrowed handle slice."
+  - name: "session_readdir"
+    sig: "session_readdir :: proc(s: ^SSH_Session, handle: []byte) -> (names: Name_Iter, status: Status_Code, err: Error)"
+    brief: "Reads directory entries through Name_Iter."
+  - name: "session_stat"
+    sig: "session_stat :: proc(s: ^SSH_Session, path: string) -> (Attrs, Status_Code, Error)"
+    brief: "Synchronously stats a remote path."
+  - name: "upload_file"
+    sig: "upload_file :: proc(s: ^SSH_Session, local_path, remote_path: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+    brief: "Pipelined upload of a local file over an SSH SFTP session."
+    details: "Transfer_Options sets block_size, max_in_flight (clamped to negotiated limits and packet capacity) and resume."
+    example: |
+      stats, err := sftp.upload_file(&sess, "local.bin", "/remote.bin")
+      _ = stats; _ = err
+  - name: "download_file"
+    sig: "download_file :: proc(s: ^SSH_Session, remote_path, local_path: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+    brief: "Pipelined download of a remote file over an SSH SFTP session."
+    details: "With resume = true, starts at the local file size after verifying remote size is not smaller and reports resumed_offset."
+  - name: "upload_dir_recursive"
+    sig: "upload_dir_recursive :: proc(s: ^SSH_Session, local_dir, remote_dir: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+    brief: "Recursively uploads a local directory tree."
+  - name: "download_dir_recursive"
+    sig: "download_dir_recursive :: proc(s: ^SSH_Session, remote_dir, local_dir: string, opts := Transfer_Options{}, allocator := context.allocator) -> (stats: Transfer_Stats, err: Error)"
+    brief: "Recursively downloads a remote directory tree."
+  - name: "ssh_serve_fs"
+    sig: "ssh_serve_fs :: proc(conn: ^ssh.Conn, ch: ssh.Channel_Handle, fs: ^FS_Server, allocator := context.allocator) -> Error"
+    brief: "Serves an SFTP filesystem over an SSH channel until EOF or close."
+    example: |
+      return sftp.ssh_serve_fs(conn, ch, &fs)
+  - name: "async_client_init"
+    sig: "async_client_init :: proc(a: ^Async_Client, config := Client_Config{}, cbs := Async_SFTP_Callbacks{}, allocator := context.allocator) -> Error"
+    brief: "Initializes an async SFTP client pump with fixed receive/send buffers and bounded queue."
+  - name: "async_client_attach_channel"
+    sig: "async_client_attach_channel :: proc(a: ^Async_Client, session: ^ssh.Async_Session, handle: ssh.Channel_Handle, remote_channel_id: u32 = 0) -> Error"
+    brief: "Attaches an opened SSH channel to an async SFTP client."
+  - name: "async_server_bridge_init"
+    sig: "async_server_bridge_init :: proc(b: ^Async_Server_Bridge, session: ^ssh.Async_Session, handle: ssh.Channel_Handle, fs: ^FS_Server, allocator := context.allocator) -> Error"
+    brief: "Bridges a sans-I/O SFTP server and file server onto an async SSH channel."
+example: |
+  import "onaz:net/sftp"
+
+  // Client state machine packets, or high-tier transfers over an SSH SFTP session:
+  stats, err := sftp.upload_file(&session, "local.bin", "/remote.bin")
+  _ = stats; _ = err

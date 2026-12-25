@@ -1,0 +1,186 @@
+import: "onaz:clio"
+name: "clio"
+path: "lib/clio"
+brief: "Zero-allocation CLI parser with lexer, declarative command tree, struct-tag binding, env fallback, help and completions."
+details: >-
+  Pure-Odin, zero-allocation CLI parser with a lexopt-class tokenizer,
+  declarative flat command tables, struct-tag binding, aligned help,
+  environment fallback, typo suggestions and Bash/Zsh/Fish/PowerShell
+  completions. Core files never import core:os and build on js_wasm32 and
+  freestanding; the optional os.odin adapter is guarded by !freestanding and
+  !js. parse_command_into and bind_args write into caller storage with zero
+  heap allocations; parse_command owns allocator-backed storage released by
+  match_destroy. String values borrow argv or env storage.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "cli-clio"
+highlights:
+  - "Zero-allocation lexer and parse_command_into with short clusters, attached values, --no-flag and -- handling."
+  - "Declarative Command/Flag/Positional trees with global flags, choices, defaults, env fallback and typo suggestions."
+  - "Struct-tag binding with clio tags, aligned help and four shell completion dialects."
+api:
+  - name: "lexer_init"
+    sig: "lexer_init :: proc(args: []string) -> Lexer"
+    brief: "Creates a tokenizer over argv excluding the program name."
+    details: >-
+      The returned Lexer borrows args and never allocates. The zero value
+      is an empty lexer.
+    example: |
+      l := clio.lexer_init(os.args[1:])
+  - name: "lexer_next"
+    sig: "lexer_next :: proc(l: ^Lexer) -> (Token, bool)"
+    brief: "Returns the next borrowed token (Short, Long, Value or End)."
+    details: >-
+      Short tokens split clusters (-abc) and expose attached values through
+      Token.value/has_value; long tokens expose --name=value; - and negative
+      numbers are Value tokens; everything after -- is Value.
+    example: |
+      for {
+        tok, ok := clio.lexer_next(&l)
+        if !ok { break }
+        _ = tok.kind; _ = tok.text
+      }
+  - name: "lexer_take_value"
+    sig: "lexer_take_value :: proc(l: ^Lexer) -> (string, bool)"
+    brief: "Consumes a flag's attached or following value without allocating."
+    details: >-
+      Returns the inline value from -o=file, -ofile or --port=8080, or
+      consumes the next argument for -o file / --port 8080.
+    example: |
+      value, ok := clio.lexer_take_value(&l)
+      _ = value; _ = ok
+  - name: "parse_command"
+    sig: "parse_command :: proc(cmd: ^Command, args: []string, env_fn: Env_Lookup_Proc = nil, env_data: rawptr = nil, allocator := context.allocator) -> (Match_Result, Parse_Error)"
+    brief: "Parses args against a declarative command tree with owned result storage."
+    details: >-
+      Resolves subcommands, global flags, env fallback, required checks and
+      defaults; -h/--help and -V/--version return .Help_Requested and
+      .Version_Requested with command set to the active node. Release the
+      result with match_destroy.
+    example: |
+      res, err := clio.parse_command(&cmd, os.args[1:])
+      defer clio.match_destroy(&res)
+      if err.kind != .None { /* report err.message / err.suggestion */ }
+  - name: "parse_command_into"
+    sig: "parse_command_into :: proc(cmd: ^Command, args: []string, slots: []Match_Value, pos_buf: []string, env_fn: Env_Lookup_Proc = nil, env_data: rawptr = nil) -> (Match_Result, Parse_Error)"
+    brief: "Zero-allocation parser writing into caller-provided slots and positional storage."
+    details: >-
+      Repeated string flags keep up to four values inline in Match_Value;
+      exceeding inline capacity returns .Out_Of_Memory. Returned slices
+      borrow slots/pos_buf.
+    example: |
+      slots: [32]clio.Match_Value
+      pos_buf: [32]string
+      res, err := clio.parse_command_into(&cmd, args, slots[:], pos_buf[:])
+      _ = res; _ = err
+  - name: "match_destroy"
+    sig: "match_destroy :: proc(m: ^Match_Result)"
+    brief: "Frees storage owned by a parse_command result."
+    example: |
+      defer clio.match_destroy(&res)
+  - name: "match_string"
+    sig: "match_string :: proc(m: ^Match_Result, name: string) -> (string, bool)"
+    brief: "Returns the raw string value for a flag name."
+    example: |
+      host, ok := clio.match_string(&res, "host")
+  - name: "match_int"
+    sig: "match_int :: proc(m: ^Match_Result, name: string) -> (i64, bool)"
+    brief: "Returns a parsed signed integer flag value."
+    example: |
+      port, ok := clio.match_int(&res, "port")
+  - name: "match_uint"
+    sig: "match_uint :: proc(m: ^Match_Result, name: string) -> (u64, bool)"
+    brief: "Returns a parsed unsigned integer flag value."
+    example: |
+      value, ok := clio.match_uint(&res, "count")
+  - name: "match_float"
+    sig: "match_float :: proc(m: ^Match_Result, name: string) -> (f64, bool)"
+    brief: "Returns a parsed floating-point flag value."
+    example: |
+      ratio, ok := clio.match_float(&res, "ratio")
+  - name: "match_bool"
+    sig: "match_bool :: proc(m: ^Match_Result, name: string) -> bool"
+    brief: "Returns a boolean flag value, or false when absent."
+    example: |
+      debug := clio.match_bool(&res, "debug")
+  - name: "match_count"
+    sig: "match_count :: proc(m: ^Match_Result, name: string) -> int"
+    brief: "Returns the occurrence count for a count flag."
+    example: |
+      verbose := clio.match_count(&res, "verbose")
+  - name: "match_strings"
+    sig: "match_strings :: proc(m: ^Match_Result, name: string) -> []string"
+    brief: "Returns collected values for a repeated string flag."
+    example: |
+      include := clio.match_strings(&res, "include")
+  - name: "match_positional"
+    sig: "match_positional :: proc(m: ^Match_Result, name: string) -> (string, bool)"
+    brief: "Returns a positional value by declared name or default."
+    example: |
+      file, ok := clio.match_positional(&res, "input")
+  - name: "match_positionals"
+    sig: "match_positionals :: proc(m: ^Match_Result) -> []string"
+    brief: "Returns every parsed positional value for the active command."
+    example: |
+      args := clio.match_positionals(&res)
+  - name: "match_subcommand"
+    sig: "match_subcommand :: proc(m: ^Match_Result) -> (string, bool)"
+    brief: "Returns the name of the matched subcommand."
+    example: |
+      sub, ok := clio.match_subcommand(&res)
+  - name: "bind_args"
+    sig: "bind_args :: proc(args: []string, dst: ^$T, env_fn: Env_Lookup_Proc = nil, env_data: rawptr = nil) -> Parse_Error"
+    brief: "Reflects clio struct tags and binds argv/env/defaults into a struct without allocating."
+    details: >-
+      Supports bool, signed/unsigned integers with range checks, f32/f64,
+      string and enums. Tags accept short=, long=, name=, env=, default=,
+      help=, value=, pos, required, optional, global, multiple, hidden and
+      count. Fields are bounded by 32 flags, 16 positionals, 48 slots and
+      128 args; strings borrow argv/env storage.
+    example: |
+      Cfg :: struct {
+        port: int `clio:"short=p,long=port,env=PORT,default=8080,help=Listen port"`,
+        out:  string `clio:"short=o,long=output"`,
+        file: string `clio:"pos,help=Input file"`,
+      }
+      cfg: Cfg
+      err := clio.bind_args(args, &cfg)
+      if err.kind != .None { return }
+  - name: "parse_struct"
+    sig: "parse_struct :: proc(args: []string, dst: ^$T, env_fn: Env_Lookup_Proc = nil, env_data: rawptr = nil) -> Parse_Error"
+    brief: "Alias for bind_args."
+    example: |
+      err := clio.parse_struct(args, &cfg)
+  - name: "write_help"
+    sig: "write_help :: proc(sb: ^strings.Builder, cmd: ^Command, path: []string = nil)"
+    brief: "Writes deterministic aligned help text with options, arguments and commands."
+    details: >-
+      Skips hidden entries and shows defaults, env names, choices and
+      automatic help/version entries. path overrides the display path.
+    example: |
+      sb := strings.builder_make()
+      defer strings.builder_destroy(&sb)
+      clio.write_help(&sb, &cmd)
+  - name: "write_completions"
+    sig: "write_completions :: proc(sb: ^strings.Builder, cmd: ^Command, shell: Shell)"
+    brief: "Writes a completion script for Bash, Zsh, Fish or PowerShell."
+    example: |
+      clio.write_completions(&sb, &cmd, .Bash)
+  - name: "os_env_context_init"
+    sig: "os_env_context_init :: proc(ctx: ^Os_Env_Context, allocator := context.allocator)"
+    brief: "Initializes the optional core:os environment adapter context."
+    details: >-
+      Only built when not freestanding and not js. Looked-up values stay
+      valid until os_env_context_destroy.
+    example: |
+      env_ctx: clio.Os_Env_Context
+      clio.os_env_context_init(&env_ctx, context.allocator)
+      defer clio.os_env_context_destroy(&env_ctx)
+  - name: "os_env_lookup"
+    sig: "os_env_lookup :: proc(user_data: rawptr, key: string) -> (value: string, ok: bool)"
+    brief: "Adapts os.lookup_env to Env_Lookup_Proc."
+    example: |
+      res, err := clio.parse_command(&cmd, args, clio.os_env_lookup, rawptr(&env_ctx))
+      _ = res; _ = err

@@ -1,0 +1,176 @@
+import: "onaz:encoding/toml"
+name: "toml"
+path: "lib/encoding/toml"
+brief: "Pure-Odin TOML 1.1 parser, arena-backed DOM, canonical TOML/JSON emitters, Builder, format-preserving scalar editor, and marshal/unmarshal."
+details: >-
+  Pure-Odin TOML 1.1 parser with one arena-backed Document owning the root
+  table, node slices and decoded or built strings; parsed keys and simple
+  strings are zero-copy views into the borrowed source. Supports dotted keys, arrays of
+  tables, multiline inline tables with comments, quoted/multiline strings
+  with TOML 1.1 escapes, radix integers, inf/nan, and optional-seconds
+  datetimes. DOM lookup is insertion-ordered with a hash index for table_get
+  and dotted seek; typed as_* accessors never panic on kind mismatch.
+  Emitters produce canonical TOML, toml-test tagged JSON, or natural JSON.
+  Builder constructs a Document on a bounded stack; edit_scalar replaces one
+  value preserving comments, ordering and CRLF; marshal/unmarshal map tagged
+  structs, maps, slices, Maybe, pointers, enums, bit sets and Datetime with
+  inline error paths. No C FFI; file helpers are native-only.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:encoding/codec"]
+guide: "enc-toml-yaml"
+highlights:
+  - "TOML 1.1 syntax including dotted keys, arrays of tables, multiline inline tables, escapes and optional-seconds datetimes."
+  - "Arena-backed Document DOM with table_get, seek, table_at, array_at and typed as_* accessors."
+  - "Canonical TOML and JSON emitters, procedural Builder with automatic array-of-tables promotion, and format-preserving edit_scalar."
+  - "Go-style reflection marshal/unmarshal with toml tags, custom hooks, maps, Maybe and Datetime; file helpers excluded on js."
+api:
+  - name: "parse"
+    sig: "parse :: proc(src: string, opts := Options{}, allocator := context.allocator) -> (Document, Status)"
+    brief: "Parses TOML text into an arena-backed Document."
+    details: >-
+      Status is Ok, Err_Alloc, Err_Syntax, Err_Semantic, Err_Encoding,
+      Err_Depth, Err_Arg or Err_State. Options carries max_depth. On failure
+      document_error returns line/column/message and byte offsets; still
+      call document_destroy because the arena may hold partial storage.
+    example: |
+      doc, st := toml.parse(src)
+      defer toml.document_destroy(&doc)
+      if st != .Ok {
+        err := toml.document_error(&doc)
+        _ = err.line
+        return
+      }
+  - name: "document_root"
+    sig: "document_root :: proc(doc: ^Document) -> ^Node"
+    brief: "Returns the root table node when parsing succeeded, else nil."
+  - name: "table_get"
+    sig: "table_get :: proc(node: ^Node, key: string) -> ^Node"
+    brief: "Looks up a child key in a table node using the hash index."
+    details: >-
+      seek walks dotted paths (server.tls.cert); table_at returns insertion-
+      ordered (key, val, ok); table_len counts entries; array_len/array_at
+      navigate arrays. Typed accessors: as_string, as_int, as_float,
+      as_bool, as_datetime (returns Datetime, Kind, ok).
+    example: |
+      root := toml.document_root(&doc)
+      if n := toml.seek(root, "server.tls.cert"); n != nil {
+        if cert, ok := toml.as_string(n); ok { _ = cert }
+      }
+  - name: "seek"
+    sig: "seek :: proc(table: ^Node, dotted_path: string) -> ^Node"
+    brief: "Walks a dot-separated key path through nested tables."
+  - name: "as_datetime"
+    sig: "as_datetime :: proc(node: ^Node) -> (Datetime, Kind, bool)"
+    brief: "Reads a datetime node with its kind (offset/local/date/time)."
+  - name: "document_destroy"
+    sig: "document_destroy :: proc(doc: ^Document)"
+    brief: "Releases the Document arena and all nodes, keys and strings in one call."
+  - name: "document_error"
+    sig: "document_error :: proc(doc: ^Document) -> Error"
+    brief: "Returns positioned parse diagnostics from a failed Document."
+  - name: "emit"
+    sig: "emit :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+    brief: "Emits a Document as canonical TOML text."
+    details: >-
+      emit_json emits the toml-test tagged JSON dialect; emit_json_natural
+      emits host-shaped JSON with non-finite floats as null and datetimes as
+      RFC 3339 strings. Returned strings are caller-owned.
+    example: |
+      text, st := toml.emit(&doc)
+      if st == .Ok { defer delete(text) }
+  - name: "emit_json"
+    sig: "emit_json :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+    brief: "Emits the toml-test tagged JSON dialect."
+  - name: "emit_json_natural"
+    sig: "emit_json_natural :: proc(doc: ^Document, allocator := context.allocator) -> (string, Status)"
+    brief: "Emits plain host-shaped JSON from the TOML Document."
+  - name: "edit_scalar"
+    sig: "edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Status)"
+    brief: "Replaces one scalar at keypath while preserving comments, ordering and CRLF."
+    details: >-
+      Replacement is probed as valid TOML and the edited document is reparsed
+      before returning. Returns .Err_State for missing paths, .Err_Arg or
+      .Err_Syntax for invalid replacements. Output is owned by allocator.
+    example: |
+      edited, st := toml.edit_scalar(src, "net.port", "443", allocator)
+      if st == .Ok { defer delete(edited, allocator) }
+  - name: "builder_init"
+    sig: "builder_init :: proc(b: ^Builder, allocator := context.allocator) -> Status"
+    brief: "Starts a procedural BOM-free TOML Document with an empty root table."
+    details: >-
+      builder_put_string/int/float/bool/datetime add scalar keys;
+      builder_open_table/open_array push containers; builder_open_inline_array
+      forces an inline array; builder_close pops; builder_finish transfers
+      the Document and resets the builder; builder_destroy frees unfinished
+      state. Tables inside an ordinary array promote it to [[section]].
+    example: |
+      b: toml.Builder
+      if toml.builder_init(&b) == .Ok {
+        defer toml.builder_destroy(&b)
+        _ = toml.builder_put_string(&b, "title", "Onaz")
+        _ = toml.builder_open_array(&b, "servers")
+        _ = toml.builder_open_table(&b, "")
+        _ = toml.builder_put_int(&b, "port", 8080)
+        _ = toml.builder_close(&b)
+        _ = toml.builder_close(&b)
+        doc, st := toml.builder_finish(&b)
+        if st == .Ok { defer toml.document_destroy(&doc) }
+      }
+  - name: "builder_finish"
+    sig: "builder_finish :: proc(b: ^Builder) -> (Document, Status)"
+    brief: "Transfers ownership of a completed Builder Document to the caller."
+  - name: "marshal"
+    sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
+    brief: "Serializes an Odin value to TOML bytes."
+    details: >-
+      Uses toml:"name", toml:"name,omitempty" and toml:"-" tags. Supports
+      embedded using structs, slices of tables as [[section]], maps, Maybe,
+      pointers, enums (names by default), bit sets and Datetime.
+      Marshal_Options: use_enum_names, sort_maps_by_key, omit_empty_all,
+      custom_marshalers. Root must be a table. marshal_string returns string.
+    example: |
+      raw, err := toml.marshal(cfg)
+      if err == .None { defer delete(raw) }
+  - name: "marshal_string"
+    sig: "marshal_string :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+    brief: "Serializes an Odin value to a TOML string."
+  - name: "unmarshal"
+    sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Decodes TOML bytes into a typed Odin value."
+    details: >-
+      Unmarshal_Options{disallow_unknown_fields, max_depth,
+      custom_unmarshalers}. Unmarshal_Error is codec.Unmarshal_Error with
+      inline path via unmarshal_error_path (for example mirrors[1].weight)
+      and line/column. Pass an arena to free decoded strings/slices/maps in
+      one call; unmarshal_string takes a string; unmarshal_file is
+      native-only.
+    example: |
+      var: Config
+      err := toml.unmarshal(raw, &var)
+      if err.kind != .None {
+        _ = toml.unmarshal_error_path(&err)
+        return
+      }
+  - name: "unmarshal_string"
+    sig: "unmarshal_string :: proc(data: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "String-source wrapper around unmarshal."
+  - name: "unmarshal_file"
+    sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Reads and decodes a TOML file with core:os; native targets only."
+  - name: "unmarshal_error_path"
+    sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+    brief: "Formats the failing field path such as mirrors[1].weight."
+example: |
+  import toml "onaz:encoding/toml"
+
+  doc, st := toml.parse(src)
+  defer toml.document_destroy(&doc)
+  if st == .Ok {
+      root := toml.document_root(&doc)
+      port := toml.table_get(root, "port")
+      if p, ok := toml.as_int(port); ok { _ = p }
+      out, est := toml.emit(&doc)
+      if est == .Ok { defer delete(out) }
+  }

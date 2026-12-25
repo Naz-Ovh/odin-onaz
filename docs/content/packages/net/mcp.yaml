@@ -1,0 +1,152 @@
+import: "onaz:net/mcp"
+name: "mcp"
+path: "lib/net/mcp"
+brief: "Model Context Protocol 2025-03-26 server registry, stdio framing and blocking Streamable HTTP client."
+details: >-
+  Pure-Odin Model Context Protocol 2025-03-26 implementation in one
+  package. A zero-init Server registry dispatches JSON-RPC 2.0 requests
+  with njson Cursor parsing and no DOM, independent of transport:
+  server_handle_line works over stdio, an HTTP POST handler or in-memory
+  tests. Tool, resource and prompt handlers write raw JSON result values
+  with text-result helpers. Stdio_Framer splits newline-delimited JSON-RPC
+  with a line cap and write_framed_line rejects embedded CR/LF.
+  Http_Client implements the Streamable HTTP client with automatic
+  Mcp-Session-Id tracking, Accept negotiation and both JSON and SSE
+  responses.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http", "onaz:net/sse"]
+guide: "net-rpc-mcp-smtp"
+highlights:
+  - "Zero-init MCP server registry for tools, resources and prompts with transport-independent dispatch."
+  - "Compact JSON result writers, standard JSON-RPC error codes and newline-delimited stdio framing."
+  - "Synchronous Streamable HTTP client with session tracking and JSON or SSE replies."
+api:
+  - name: "server_init"
+    sig: "server_init :: proc(srv: ^Server, allocator := context.allocator)"
+    brief: "Initializes an MCP server registry with an allocator."
+    details: "A zero Server also works; server_destroy releases tool/resource/prompt slices and the scratch result buffer."
+    example: |
+      srv: mcp.Server
+      mcp.server_init(&srv)
+      defer mcp.server_destroy(&srv)
+  - name: "server_destroy"
+    sig: "server_destroy :: proc(srv: ^Server)"
+    brief: "Releases the registry slices and scratch buffer."
+  - name: "server_add_tool"
+    sig: "server_add_tool :: proc(srv: ^Server, def: Tool_Def) -> Error"
+    brief: "Registers one MCP tool definition."
+    details: "Rejects empty names, nil handlers, duplicate names and invalid JSON object schemas. Empty input_schema_json defaults to {\"type\":\"object\"}."
+    example: |
+      _ = mcp.server_add_tool(&srv, mcp.Tool_Def{
+        name = "echo", description = "echo tool",
+        input_schema_json = `{"type":"object"}`,
+        handler = echo_tool,
+      })
+  - name: "server_add_resource"
+    sig: "server_add_resource :: proc(srv: ^Server, def: Resource_Def) -> Error"
+    brief: "Registers a resource by URI and rejects duplicates."
+  - name: "server_add_prompt"
+    sig: "server_add_prompt :: proc(srv: ^Server, def: Prompt_Def) -> Error"
+    brief: "Registers a prompt and validates argument names."
+  - name: "server_handle_line"
+    sig: "server_handle_line :: proc(srv: ^Server, req_json: []u8, out: ^[dynamic]u8) -> (has_reply: bool, err: Error)"
+    brief: "Parses and dispatches one JSON-RPC request or notification."
+    details: >-
+      Appends one compact single-line JSON reply to out when has_reply is
+      true (no newline added). Notifications return (false, .None).
+      Methods: initialize, ping, tools/list, tools/call, resources/list,
+      resources/read, prompts/list, prompts/get.
+    example: |
+      out: [dynamic]u8
+      defer delete(out)
+      req := transmute([]u8)string(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+      has_reply, err := mcp.server_handle_line(&srv, req, &out)
+      _ = has_reply; _ = err
+  - name: "write_tool_text_result"
+    sig: "write_tool_text_result :: proc(out: ^[dynamic]u8, text: string, is_error := false) -> Error"
+    brief: "Writes the common MCP text content tool result object."
+    example: |
+      return mcp.write_tool_text_result(out, "echo:ok", false)
+  - name: "write_resource_text_result"
+    sig: "write_resource_text_result :: proc(out: ^[dynamic]u8, uri, mime_type, text: string) -> Error"
+    brief: "Writes a single text contents result for resources/read."
+  - name: "write_prompt_text_result"
+    sig: "write_prompt_text_result :: proc(out: ^[dynamic]u8, description, role, text: string) -> Error"
+    brief: "Writes a single-message prompt result for prompts/get."
+  - name: "framer_init"
+    sig: "framer_init :: proc(f: ^Stdio_Framer, allocator := context.allocator, max_line_bytes := 0)"
+    brief: "Initializes an incremental newline-delimited stdio line splitter."
+    details: "Zero max_line_bytes uses DEFAULT_MAX_LINE_BYTES (4 MiB); splits strictly on '\\n' and treats '\\r' as data."
+    example: |
+      f: mcp.Stdio_Framer
+      mcp.framer_init(&f)
+      defer mcp.framer_destroy(&f)
+  - name: "framer_feed"
+    sig: "framer_feed :: proc(f: ^Stdio_Framer, data: []u8) -> Error"
+    brief: "Appends input bytes across arbitrary chunk boundaries."
+  - name: "framer_next_line"
+    sig: "framer_next_line :: proc(f: ^Stdio_Framer, line: ^[]u8) -> (ok: bool, err: Error)"
+    brief: "Returns the next complete line without its terminator."
+    details: "Returned line borrows framer storage until the next framer_feed or framer_destroy; overlong lines return .Protocol_Error."
+  - name: "framer_destroy"
+    sig: "framer_destroy :: proc(f: ^Stdio_Framer)"
+    brief: "Frees framer storage and zeroes it."
+  - name: "write_framed_line"
+    sig: "write_framed_line :: proc(out: ^[dynamic]u8, json_line: []u8) -> Error"
+    brief: "Appends one JSON-RPC line plus newline, rejecting embedded CR or LF."
+  - name: "http_client_init"
+    sig: "http_client_init :: proc(url: string, options := Http_Client_Options{}, allocator := context.allocator) -> (client: Http_Client, err: Error)"
+    brief: "Creates a synchronous Streamable HTTP MCP client."
+    details: "Owns cloned url/session strings; options hold session_id, http_options, client_name and client_version."
+    example: |
+      c, err := mcp.http_client_init("http://127.0.0.1:8080/mcp")
+      if err != .None { return }
+      defer mcp.http_client_destroy(&c)
+  - name: "http_client_destroy"
+    sig: "http_client_destroy :: proc(client: ^Http_Client)"
+    brief: "Frees owned client strings and reset state."
+  - name: "http_initialize"
+    sig: "http_initialize :: proc(c: ^Http_Client, allocator := context.allocator) -> (result_json: string, err: Error)"
+    brief: "Sends initialize then notifications/initialized and returns raw result JSON."
+    example: |
+      init_json, err := mcp.http_initialize(&c)
+      if err == .None { defer delete(init_json) }
+  - name: "http_call_raw"
+    sig: "http_call_raw :: proc(c: ^Http_Client, method: string, params_json: string, allocator := context.allocator) -> (result_json: string, err: Error)"
+    brief: "Calls any MCP method with raw JSON params and returns owned result JSON."
+  - name: "http_notify"
+    sig: "http_notify :: proc(c: ^Http_Client, method: string, params_json: string = \"\", allocator := context.allocator) -> Error"
+    brief: "Sends a JSON-RPC notification with no id."
+  - name: "http_list_tools"
+    sig: "http_list_tools :: proc(c: ^Http_Client, allocator := context.allocator) -> (string, Error)"
+    brief: "Calls tools/list and returns raw result JSON."
+  - name: "http_call_tool"
+    sig: "http_call_tool :: proc(c: ^Http_Client, name: string, arguments_json: string = \"{}\", allocator := context.allocator) -> (string, Error)"
+    brief: "Calls tools/call with a raw JSON arguments object."
+  - name: "http_read_resource"
+    sig: "http_read_resource :: proc(c: ^Http_Client, uri: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Calls resources/read for a URI."
+  - name: "http_get_prompt"
+    sig: "http_get_prompt :: proc(c: ^Http_Client, name: string, arguments_json: string = \"{}\", allocator := context.allocator) -> (string, Error)"
+    brief: "Calls prompts/get with raw JSON arguments."
+  - name: "http_ping"
+    sig: "http_ping :: proc(c: ^Http_Client, allocator := context.allocator) -> Error"
+    brief: "Sends the MCP ping request."
+example: |
+  import "onaz:net/mcp"
+
+  echo_tool :: proc(ud: rawptr, args_json: []u8, out: ^[dynamic]u8) -> mcp.Error {
+    _ = ud; _ = args_json
+    return mcp.write_tool_text_result(out, "echo:ok", false)
+  }
+
+  srv: mcp.Server
+  mcp.server_init(&srv)
+  defer mcp.server_destroy(&srv)
+  _ = mcp.server_add_tool(&srv, mcp.Tool_Def{name = "echo", handler = echo_tool})
+  out: [dynamic]u8
+  defer delete(out)
+  req := transmute([]u8)string(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
+  _, _ = mcp.server_handle_line(&srv, req, &out)

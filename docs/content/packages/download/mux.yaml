@@ -1,0 +1,95 @@
+import: "onaz:download/mux"
+name: "mux"
+path: "lib/download/mux"
+brief: "Streaming MP4, TS, and Matroska demux/remux foundation with concatenated inputs, subtitles, and progress."
+details: >-
+  Streaming MP4, TS and Matroska demux/remux foundation. Readers take
+  bounded caller buffers and check every length, offset and size; no whole
+  input file is loaded. Supports concatenated multi-part inputs, container
+  probing, paced writes, progress with cancel, resumable TS checkpoints,
+  MP4/fMP4 indexing and writing, Matroska readers/writers, subtitle tracks
+  and in-place fragment patching. Top-level muxers remove partial output on
+  failure and return a Report plus Mux_Warnings.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-bt-dl"
+highlights:
+  - "Bounds-checked MP4, TS, and Matroska readers and writers with in-place boxes, EBML, and PCM/ADTS/H.264 helpers."
+  - "Concatenated multi-part input reader, container probe, paced writer, progress sink, and resumable checkpoints."
+  - "Remuxes video plus optional audio and subtitles into MP4, TS, or MKV with substream conversion and warnings."
+api:
+  - name: "input_file"
+    sig: "input_file :: proc(path: string, allocator := context.allocator) -> (input: Input, err: Error)"
+    brief: "Opens one file input or a concatenated sequence of inputs."
+    details: >-
+      Use input_concat for multiple parts; release with input_free.
+    example: |
+      input, err := mux.input_file("video.mp4")
+      if err == nil { defer mux.input_free(input) }
+  - name: "input_free"
+    sig: "input_free :: proc(input: Input, allocator := context.allocator)"
+    brief: "Frees input resources."
+    example: |
+      mux.input_free(input)
+  - name: "probe_input"
+    sig: "probe_input :: proc(input: Input, allocator := context.allocator) -> (format: Format, err: Error)"
+    brief: "Sniffs the container format of an input."
+    example: |
+      format, err := mux.probe_input(input)
+  - name: "concat_reader_open"
+    sig: "concat_reader_open :: proc(input: Input, allocator := context.allocator) -> (reader: Concat_Reader, err: Error)"
+    brief: "Opens a sequential reader over concatenated input parts."
+    example: |
+      reader, err := mux.concat_reader_open(input)
+      if err == nil { defer mux.concat_reader_close(&reader) }
+  - name: "concat_reader_close"
+    sig: "concat_reader_close :: proc(reader: ^Concat_Reader)"
+    brief: "Closes a concatenated input reader."
+    example: |
+      mux.concat_reader_close(&reader)
+  - name: "mux_mkv"
+    sig: "mux_mkv :: proc(video: Input, audio: Maybe(Input), out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
+    brief: "Remuxes video and optional audio to Matroska."
+    details: >-
+      Copies frames and removes partial output on error; release report
+      with free_report.
+    example: |
+      report, warnings, err := mux.mux_mkv(video, audio, "out.mkv", nil)
+      if err == nil { defer mux.free_report(report, context.allocator) }
+      _ = warnings
+  - name: "mux_mkv_with"
+    sig: "mux_mkv_with :: proc(video: Input, audio: Maybe(Input), subtitles: []Subtitle_Track, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
+    brief: "Remuxes video, optional audio, and subtitle tracks to Matroska."
+    example: |
+      report, warnings, err := mux.mux_mkv_with(video, audio, subs, "out.mkv", nil)
+      _ = report; _ = warnings; _ = err
+  - name: "mux_ts"
+    sig: "mux_ts :: proc(video: Input, audio: Input, out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
+    brief: "Remuxes video and audio to MPEG-TS."
+    example: |
+      report, warnings, err := mux.mux_ts(video, audio, "out.ts", nil)
+      _ = report; _ = warnings; _ = err
+  - name: "mux_mp4"
+    sig: "mux_mp4 :: proc(video: Input, audio: Maybe(Input), out_path: string, progress: ^Progress_Sink, allocator := context.allocator) -> (report: Report, warnings: Mux_Warnings, err: Error)"
+    brief: "Remuxes video and optional audio to MP4."
+    details: >-
+      Uses Mp4_Options defaults; mux_mp4_with accepts faststart and
+      interleave layout options.
+    example: |
+      report, warnings, err := mux.mux_mp4(video, audio, "out.mp4", nil)
+      if err == nil { defer mux.free_report(report, context.allocator) }
+      _ = warnings
+example: |
+  import "onaz:download/mux"
+
+  input, err := mux.input_file("video.mp4")
+  if err != nil { return }
+  defer mux.input_free(input)
+  format, perr := mux.probe_input(input)
+  if perr != nil { return }
+  reader, rerr := mux.concat_reader_open(input)
+  if rerr != nil { return }
+  defer mux.concat_reader_close(&reader)
+  _ = format

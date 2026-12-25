@@ -1,0 +1,11 @@
+id: "sdks"
+title: "SDKs"
+description: "Pure-Odin SDKs for OpenAI-compatible and Anthropic/Gemini AI providers, S3 and GitHub, and Telegram and Discord messengers over onaz:net/http, SSE and WebSocket."
+packages:
+  - "onaz:sdk/openai"
+  - "onaz:sdk/anthropic"
+  - "onaz:sdk/gemini"
+  - "onaz:sdk/github"
+  - "onaz:sdk/s3"
+  - "onaz:sdk/telegram"
+  - "onaz:sdk/discord"

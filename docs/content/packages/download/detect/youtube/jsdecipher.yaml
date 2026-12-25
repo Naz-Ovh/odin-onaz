@@ -1,0 +1,49 @@
+import: "onaz:download/detect/youtube/jsdecipher"
+name: "jsdecipher"
+path: "lib/download/detect/youtube/jsdecipher"
+brief: "Ready-made onaz:js-backed Js_Eval_Hook for the YouTube challenge solver."
+details: >-
+  Separate subpackage wrapping one QuickJS engine as a reusable Solver for
+  the YouTube challenge solver, re-applying memory and timeout limits per
+  eval. Applications that do not solve player scripts never link QuickJS;
+  solver_create returns false without a built archive.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:download/detect/youtube", "onaz:js"]
+guide: "util-bt-dl"
+highlights:
+  - "Wraps one QuickJS engine as a reusable Solver with memory and timeout limits re-applied per eval."
+  - "Returns the evaluation result string allocated with the caller allocator and frees partial results on error."
+  - "Separate subpackage so applications without QuickJS never link it; solver_create returns false without an archive."
+api:
+  - name: "solver_create"
+    sig: "solver_create :: proc(config: js.Config = {}, allocator := context.allocator) -> (solver: ^Solver, ok: bool)"
+    brief: "Creates a solver owning one configured QuickJS engine."
+    example: |
+      solver, ok := jsdecipher.solver_create()
+      if ok { defer jsdecipher.solver_destroy(solver) }
+  - name: "solver_destroy"
+    sig: "solver_destroy :: proc(solver: ^Solver)"
+    brief: "Destroys the solver and its engine."
+    example: |
+      jsdecipher.solver_destroy(solver)
+  - name: "make_context"
+    sig: "make_context :: proc(solver: ^Solver) -> youtube.Solver_Context"
+    brief: "Wraps a solver as a youtube.Solver_Context."
+    example: |
+      options.solver = jsdecipher.make_context(solver)
+  - name: "js_eval_hook"
+    sig: "js_eval_hook :: proc(ctx: rawptr, script: string, allocator: runtime.Allocator) -> (result: string, ok: bool)"
+    brief: "Evaluates one patched-player script with js.engine_eval_string."
+    example: |
+      result, ok := jsdecipher.js_eval_hook(rawptr(solver), script, allocator)
+      _ = result; _ = ok
+example: |
+  import jsdecipher "onaz:download/detect/youtube/jsdecipher"
+
+  solver, ok := jsdecipher.solver_create()
+  if ok {
+      defer jsdecipher.solver_destroy(solver)
+      options.solver = jsdecipher.make_context(solver)
+  }

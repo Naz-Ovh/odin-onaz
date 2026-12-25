@@ -1,0 +1,61 @@
+import: "onaz:chain/evm/client"
+name: "client"
+path: "lib/chain/evm/client"
+brief: "High-level EVM client composing RPC, ABI, transactions, EIP-712, signer, and standard token helpers."
+details: >-
+  High-level client composing chain/evm/{rpc,abi,tx,eip712,signer,types}:
+  fills, signs, sends and waits for transactions with cached chain id and
+  pending nonce handling; performs contract calls with ABI encoding, strict
+  decoding and revert decoding; exposes ERC-20, ERC-721, ERC-1155 and
+  Multicall3 helpers; and answers EIP-1193 wallet requests with an approval
+  hook. EIP-1193 router handles eth_chainId, eth_accounts,
+  eth_requestAccounts, personal_sign, opt-in eth_sign,
+  eth_signTypedData_v4, eth_sendTransaction and opt-in wallet_switchEthereumChain,
+  passing through other methods; signing without an approval hook is denied
+  with 4001. fill_tx clones caller data/access_list/authorization_list and
+  returns an owned tx.Tx; encoded calldata, results, receipts and JSON
+  strings are caller-owned and errors carrying Rpc_Error/Revert need
+  error_destroy.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/evm/abi", "onaz:chain/evm/eip712", "onaz:chain/evm/rpc", "onaz:chain/evm/signer", "onaz:chain/evm/tx", "onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "Fills, signs, sends, and waits for transactions with cached chain id and nonce handling."
+  - "Contract calls with ABI encoding, decoding, and revert decoding plus ERC-20, ERC-721, ERC-1155, and Multicall3 helpers."
+  - "EIP-1193 wallet request bridge with opt-in eth_sign controls and calldata builders."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(rpc_client: rpc.Client, sign_signer: Maybe(signer.Signer) = nil, allocator := context.allocator) -> Client"
+    brief: "Creates a high-level client from RPC transport and optional signer."
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees client state and owned caches."
+  - name: "fill_tx"
+    sig: "fill_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (tx.Tx, Error)"
+    brief: "Fills chain id, nonce, gas, fees, and other absent transaction fields."
+  - name: "send_tx"
+    sig: "send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Fills, signs, and broadcasts a transaction."
+  - name: "erc20_balance_of"
+    sig: "erc20_balance_of :: proc(c: ^Client, token: types.Address, owner: types.Address, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.U256, Error)"
+    brief: "Reads an ERC-20 balance."
+  - name: "erc20_transfer_calldata"
+    sig: "erc20_transfer_calldata :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Builds ERC-20 transfer calldata."
+  - name: "call_contract"
+    sig: "call_contract :: proc{call_contract_function, call_contract_selector}"
+    brief: "Calls a contract function and returns decoded values or raw bytes."
+example: |
+  import "onaz:chain/evm/client"
+  import rpc "onaz:chain/evm/rpc"
+  import signer "onaz:chain/evm/signer"
+  import types "onaz:chain/evm/types"
+
+  local, _ := signer.from_hex("ac0974...ff80")
+  s: signer.Signer = local
+  c := client.client_init(rpc.client_init(mock_transport), s)
+  defer client.client_destroy(&c)
+  bal, err := client.erc20_balance_of(&c, token, owner)
+  _ = bal; _ = err

@@ -1,0 +1,118 @@
+import: "onaz:net/ws/server"
+name: "ws_server"
+path: "lib/net/ws/server"
+brief: "Async WebSocket server and client on the readiness loop with pub/sub and backpressure."
+details: >-
+  Async WebSocket server and client on onaz:net/loop sharing one
+  connection core over onaz:net/ws/codec. Whole unfragmented frames
+  unmask in place in the loop buffer and arrive zero-copy; fragmented or
+  compressed messages spill to bounded per-connection storage. Writes
+  during a chunk batch at the chunk boundary with large payload scatter.
+  Options cover payload cap, backpressure drop-or-close, idle timeout
+  with optional ping, close timeout, handshake bounds, subprotocols and
+  RFC 7692 shared/dedicated compressors. Server-side flat pub/sub encodes
+  a frame once and queues references drained by a loop post hook.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http/parse", "onaz:net/loop", "onaz:net/ws/codec"]
+guide: "net-ws-sse"
+highlights:
+  - "Shared connection core for server and client roles with in-place unmasking and fragmented sends."
+  - "Flat topic pub/sub with shared-frame publish queueing and per-connection backpressure caps."
+  - "Idle and close timeouts, handshake limits, permessage-deflate options, and clean loop hook restoration."
+api:
+  - name: "listen"
+    sig: "listen :: proc(l: ^loop.Loop, ep: net.Endpoint, opts := SERVER_DEFAULT, allocator := context.allocator) -> (^Server, Error)"
+    brief: "Creates and starts an async WebSocket server on a loop."
+    details: "Zero option fields use 16 MiB payloads, 64 KiB backpressure, 16 KiB handshake head and 5 s close timeout. read local port with server_local_port."
+    example: |
+      srv, err := wsx.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080}, {
+        handlers = wsx.Handlers{on_message = on_message},
+      })
+      if err != .None { return }
+      defer wsx.server_destroy(srv)
+  - name: "connect"
+    sig: "connect :: proc(l: ^loop.Loop, ep: net.Endpoint, host: string, path: string, opts := CLIENT_DEFAULT, allocator := context.allocator) -> (^Conn, Error)"
+    brief: "Starts an async WebSocket client to a resolved endpoint with explicit Host and path."
+    details: "The caller resolves ep (for example with dns.resolve off the loop thread). Subprotocol and header slices are cloned at connect time."
+  - name: "connect_url"
+    sig: "connect_url :: proc(l: ^loop.Loop, url: string, ep: net.Endpoint, opts := CLIENT_DEFAULT, allocator := context.allocator) -> (^Conn, Error)"
+    brief: "Starts an async WebSocket client from a ws:// URL and resolved endpoint."
+    details: "wss:// returns Error.Unsupported; use the blocking onaz:net/ws client for secure WebSockets."
+  - name: "send_text"
+    sig: "send_text :: proc(c: ^Conn, s: string) -> (Send_Result, Error)"
+    brief: "Sends one complete Text frame with backpressure handling."
+    details: "Returns Send_Result Sent, Dropped or Closed. Above max_backpressure it drops or closes with 1013 when close_on_backpressure_limit is set."
+  - name: "send_binary"
+    sig: "send_binary :: proc(c: ^Conn, b: []u8) -> (Send_Result, Error)"
+    brief: "Sends one complete Binary frame."
+  - name: "send_fragment"
+    sig: "send_fragment :: proc(c: ^Conn, kind: Message_Kind, data: []u8, fin: bool) -> (Send_Result, Error)"
+    brief: "Sends one text or binary fragment with explicit fin."
+    details: "Fragmented sends are never compressed; text UTF-8 is validated across fragments."
+  - name: "send_ping"
+    sig: "send_ping :: proc(c: ^Conn, payload: []u8 = nil) -> (Send_Result, Error)"
+    brief: "Sends a Ping control frame."
+  - name: "end"
+    sig: "end :: proc(c: ^Conn, code: u16 = 1000, reason: string = \"\") -> Error"
+    brief: "Starts the WebSocket close handshake."
+    details: "The peer reply or close timeout ends the connection; terminate closes the socket immediately."
+  - name: "terminate"
+    sig: "terminate :: proc(c: ^Conn)"
+    brief: "Closes the connection socket immediately without a close handshake."
+  - name: "subscribe"
+    sig: "subscribe :: proc(c: ^Conn, topic: string) -> Error"
+    brief: "Subscribes a connection to a pub/sub topic."
+    example: |
+      _ = wsx.subscribe(c, "prices")
+  - name: "unsubscribe"
+    sig: "unsubscribe :: proc(c: ^Conn, topic: string) -> Error"
+    brief: "Removes a connection from a pub/sub topic."
+  - name: "publish"
+    sig: "publish :: proc(c: ^Conn, topic: string, msg: string) -> int"
+    brief: "Publishes a text message to all connections subscribed to a topic."
+    details: "Encodes the frame once and shares it across subscriber queues; returns the subscriber count."
+    example: |
+      n := wsx.publish(c, "prices", "{\"sym\":\"X\"}")
+      _ = n
+  - name: "publish_binary"
+    sig: "publish_binary :: proc(c: ^Conn, topic: string, msg: []u8) -> int"
+    brief: "Publishes a binary message to a topic."
+  - name: "server_publish"
+    sig: "server_publish :: proc(srv: ^Server, topic: string, msg: string) -> int"
+    brief: "Publishes a text message from server scope without a connection."
+  - name: "server_publish_binary"
+    sig: "server_publish_binary :: proc(srv: ^Server, topic: string, msg: []u8) -> int"
+    brief: "Publishes a binary message from server scope."
+  - name: "subscriber_count"
+    sig: "subscriber_count :: proc(srv: ^Server, topic: string) -> int"
+    brief: "Returns the number of subscribers for a topic."
+  - name: "buffered_amount"
+    sig: "buffered_amount :: proc(c: ^Conn) -> int"
+    brief: "Returns exact queued, corked and overflow bytes for a connection."
+  - name: "server_local_port"
+    sig: "server_local_port :: proc(srv: ^Server) -> (int, Error)"
+    brief: "Reports the bound port when listening on port 0."
+  - name: "upgrade_context"
+    sig: "upgrade_context :: proc(srv: ^Server) -> ^loop.Context"
+    brief: "Returns the loop Context for adopting sockets handed over by an HTTP server."
+  - name: "upgrade_socket"
+    sig: "upgrade_socket :: proc(l: ^loop.Loop, s: loop.Socket, head_bytes: []u8) -> Error"
+    brief: "Upgrades an adopted socket from raw HTTP head plus following frame bytes."
+  - name: "server_destroy"
+    sig: "server_destroy :: proc(srv: ^Server)"
+    brief: "Closes the listener and all connections and restores loop hooks."
+example: |
+  import "core:net"
+  import loop "onaz:net/loop"
+  import wss "onaz:net/ws/server"
+
+  l: loop.Loop
+  if err := loop.loop_init(&l); err != .None { return }
+  defer loop.loop_destroy(&l)
+  srv, serr := wss.listen(&l, net.Endpoint{address = net.IP4_Loopback, port = 8080})
+  if serr == .None {
+    defer wss.server_destroy(srv)
+    _ = loop.loop_run(&l)
+  }

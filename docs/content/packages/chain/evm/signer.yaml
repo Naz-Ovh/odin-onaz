@@ -1,0 +1,61 @@
+import: "onaz:chain/evm/signer"
+name: "signer"
+path: "lib/chain/evm/signer"
+brief: "Local, HD-derived, and external EVM signers behind one tagged union."
+details: >-
+  Wallet-to-client signing boundary with Local_Signer, Hd_Signer,
+  External_Signer and a Signer tagged union. Constructors cover secret
+  bytes, hex, keystore JSON (in-memory string), random, ASCII BIP-39
+  mnemonic and HD account derivation at m/44'/60'/0'/0/i. One dispatch
+  surface signs EIP-191 messages, EIP-712 typed data, transactions and
+  EIP-7702 authorizations, and returns the signer address. External signer
+  callbacks are synchronous and receive complete payloads. Signers own
+  secret state and a secp256k1 context: treat them as move-only, destroy
+  each constructed signer exactly once, and input phrases/passwords remain
+  caller-owned. Errors are prefixed by source package and never contain
+  secrets. Builds on js/wasm (from_keystore takes JSON text).
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/eip712", "onaz:chain/evm/tx", "onaz:chain/evm/types", "onaz:crypto/bip32", "onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/vault"]
+guide: "chain-evm"
+highlights:
+  - "Constructors from secret bytes, hex, keystore JSON, random, mnemonic, or HD account index."
+  - "One dispatch surface for address lookup and signing EIP-191 messages, EIP-712 typed data, transactions, and authorizations."
+  - "External signer callbacks receive complete payloads; signer storage is wiped on destroy."
+api:
+  - name: "from_secret"
+    sig: "from_secret :: proc(secret: [32]u8) -> (Local_Signer, Error)"
+    brief: "Creates a local signer from a 32-byte secret key."
+  - name: "from_hex"
+    sig: "from_hex :: proc(hex: string) -> (Local_Signer, Error)"
+    brief: "Creates a local signer from a hex secret key."
+  - name: "from_mnemonic"
+    sig: "from_mnemonic :: proc(phrase, passphrase: string, index: u32 = 0) -> (Hd_Signer, Error)"
+    brief: "Creates an HD signer from an ASCII BIP-39 mnemonic."
+  - name: "hd_account"
+    sig: "hd_account :: proc(s: ^Hd_Signer, index: u32) -> (Local_Signer, Error)"
+    brief: "Derives a separately owned account signer at m/44'/60'/0'/0/index."
+  - name: "signer_sign_message"
+    sig: "signer_sign_message :: proc(s: ^Signer, msg: []u8) -> (types.Signature, Error)"
+    brief: "Signs an EIP-191 personal message."
+  - name: "signer_sign_tx"
+    sig: "signer_sign_tx :: proc(s: ^Signer, transaction: tx.Tx, allocator := context.allocator) -> (tx.Signed_Tx, Error)"
+    brief: "Signs an EVM transaction through the signer union."
+  - name: "signer_address"
+    sig: "signer_address :: proc(s: ^Signer) -> types.Address"
+    brief: "Returns the signer's Ethereum address."
+  - name: "signer_destroy"
+    sig: "signer_destroy :: proc(s: ^Signer)"
+    brief: "Wipes secret storage and releases the signer."
+example: |
+  import signer "onaz:chain/evm/signer"
+
+  hd, err := signer.from_mnemonic(phrase, "")
+  if err == nil {
+      s: signer.Signer = hd
+      defer signer.signer_destroy(&s)
+      signature, sign_err := signer.signer_sign_message(&s, message)
+      // Check sign_err before using signature.
+      _ = signature; _ = sign_err
+  }

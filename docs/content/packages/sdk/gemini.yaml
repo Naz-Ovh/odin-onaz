@@ -1,0 +1,122 @@
+import: "onaz:sdk/gemini"
+name: "gemini"
+path: "lib/sdk/gemini"
+brief: "Google Gemini REST SDK with generateContent, SSE streaming, embeddings, tools, structured JSON and model listing."
+details: >-
+  Pure-Odin Google Gemini REST SDK over onaz:net/http, onaz:net/sse and
+  onaz:encoding/njson. Supports generateContent, SSE streaming with
+  streamGenerateContent?alt=sse, embedContent, model listing, system
+  instructions, function declarations and tool config, structured JSON
+  output, multimodal inline base64 parts and a raw do_request escape hatch.
+  The API key travels only in x-goog-api-key, never a URL query or error
+  message. Strings are cloned by client_init; extra_headers and
+  http_options are borrowed. All allocating results own their strings and
+  expose destroy helpers.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/sse"]
+guide: "sdk-ai"
+highlights:
+  - "generateContent and streamGenerateContent SSE with njson zero-DOM encoding and cursor decoding."
+  - "Function declarations, tool config, system instructions and response_schema structured JSON."
+  - "Multimodal inline data parts, embedContent, paged listModels and raw do_request."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(client: ^Client, config: Config, allocator := context.allocator) -> Error"
+    brief: "Configures a Gemini client and copies strings."
+    details: >-
+      Requires a non-empty api_key and defaults base_url to
+      DEFAULT_BASE_URL, trimming trailing slashes. extra_headers and
+      http_options stay borrowed for the client lifetime.
+    example: |
+      client: gemini.Client
+      err := gemini.client_init(&client, gemini.Config{api_key = api_key})
+      if err == .None { defer gemini.client_destroy(&client) }
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(client: ^Client)"
+    brief: "Frees owned api key and base URL bytes."
+    example: |
+      defer gemini.client_destroy(&client)
+  - name: "generate_content"
+    sig: "generate_content :: proc(c: ^Client, model: string, req: Generate_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Generate_Response, Error)"
+    brief: "Posts /models/<model>:generateContent and decodes candidates."
+    details: >-
+      Accepts model or models/<name>. Parts support text, inline_data,
+      function_call and function_response; raw JSON strings pass through
+      and invalid JSON returns .Invalid_Json. Release the response with
+      generate_response_destroy.
+    example: |
+      resp, err := gemini.generate_content(&client, "gemini-2.0-flash", gemini.Generate_Request{
+        contents = []gemini.Content{{role = "user", parts = []gemini.Part{{text = "Hello"}}}},
+      })
+      if err == .None { defer gemini.generate_response_destroy(&resp) }
+  - name: "stream_generate_content"
+    sig: "stream_generate_content :: proc(c: ^Client, model: string, req: Generate_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Generate_Stream, Error)"
+    brief: "Opens an SSE stream for streamGenerateContent?alt=sse."
+    details: >-
+      Returns after the response head. Release with stream_close on every
+      success and error path; it is idempotent.
+    example: |
+      stream, err := gemini.stream_generate_content(&client, "gemini-2.0-flash", req)
+      if err == .None { defer gemini.stream_close(&stream) }
+  - name: "stream_next"
+    sig: "stream_next :: proc(s: ^Generate_Stream) -> (Generate_Response, Error)"
+    brief: "Yields each decoded SSE response chunk; .Eof ends cleanly."
+    details: >-
+      Each returned response is owned and released with
+      generate_response_destroy.
+    example: |
+      for {
+        chunk, err := gemini.stream_next(&stream)
+        if err == .Eof || err != .None { break }
+        gemini.generate_response_destroy(&chunk)
+      }
+  - name: "stream_close"
+    sig: "stream_close :: proc(s: ^Generate_Stream)"
+    brief: "Closes the SSE response and parser idempotently."
+    example: |
+      defer gemini.stream_close(&stream)
+  - name: "embed_content"
+    sig: "embed_content :: proc(c: ^Client, model: string, req: Embed_Request, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Embed_Response, Error)"
+    brief: "Posts /models/<model>:embedContent and returns embedding values."
+    details: >-
+      Embed_Request carries content, optional model, task_type, title and
+      output_dimensionality. Release with embed_response_destroy.
+    example: |
+      emb, err := gemini.embed_content(&client, "text-embedding-004", gemini.Embed_Request{
+        content = gemini.Content{role = "user", parts = []gemini.Part{{text = "hello"}}},
+      })
+      if err == .None { defer gemini.embed_response_destroy(&emb) }
+  - name: "list_models"
+    sig: "list_models :: proc(c: ^Client, page_size := 0, page_token := \"\", error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (List_Models_Response, Error)"
+    brief: "Lists models from /models with optional URL-encoded paging."
+    example: |
+      models, err := gemini.list_models(&client, 20, "")
+      if err == .None { defer gemini.list_models_response_destroy(&models) }
+  - name: "do_request"
+    sig: "do_request :: proc(c: ^Client, method: http.Method, path: string, query := \"\", body: []u8 = nil, extra_headers: []http.Header = nil, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (Raw_Response, Error)"
+    brief: "Raw authenticated request to base_url + path + query."
+    details: >-
+      Returns any 2xx status with copied headers and owned body; non-2xx
+      becomes .Api_Error. Release with raw_response_destroy.
+    example: |
+      raw, err := gemini.do_request(&client, .GET, "/models", "pageSize=5")
+      if err == .None { defer gemini.raw_response_destroy(&raw) }
+  - name: "encode_generate_request"
+    sig: "encode_generate_request :: proc(req: Generate_Request, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Sans-I/O Generate_Request encoder using njson writers."
+    example: |
+      body, err := gemini.encode_generate_request(req)
+      if err == .None { defer delete(body, context.allocator) }
+  - name: "parse_generate_response"
+    sig: "parse_generate_response :: proc(body: []u8, allocator := context.allocator) -> (resp: Generate_Response, err: Error)"
+    brief: "Sans-I/O cursor decoder for GenerateContent responses."
+    example: |
+      resp, err := gemini.parse_generate_response(body)
+      if err == .None { defer gemini.generate_response_destroy(&resp) }
+  - name: "generate_response_destroy"
+    sig: "generate_response_destroy :: proc(resp: ^Generate_Response)"
+    brief: "Frees candidates, parts and metadata strings in a response."
+    example: |
+      gemini.generate_response_destroy(&resp)

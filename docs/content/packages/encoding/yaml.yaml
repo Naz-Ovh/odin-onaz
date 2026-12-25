@@ -1,0 +1,172 @@
+import: "onaz:encoding/yaml"
+name: "yaml"
+path: "lib/encoding/yaml"
+brief: "Pure-Odin YAML 1.2 Core Schema parser, flat DOM, emitter, event formatter, JSON converter, editor, and marshal/unmarshal."
+details: >-
+  Pure-Odin YAML 1.2 parser built on one flat Node array linked by Node_Id
+  indices, with zero-copy scalar views, source filtering only for escapes or
+  folding, and a SIMD fast path for plain scalars. Core Schema resolution
+  treats only true/True/TRUE and false/False/FALSE as bools, null as
+  empty/~/null/Null/NULL, yes/no/on/off as strings, supports decimal, 0x and
+  0o integers plus .inf/.nan floats, and honours explicit !! tags and %TAG
+  handles. Duplicate keys, bad indentation/tabs, undefined aliases,
+  invalid escapes/surrogates, C0 controls, non-1 %YAML majors and limits
+  are rejected with positioned Error values. Emission supports canonical and
+  style-preserving modes; events produces test-suite event streams; to_json
+  converts documents; edit_scalar preserves surrounding bytes; and marshal/
+  unmarshal use Go-style yaml tags, quoting and literal blocks. File helpers
+  are native-only; all in-memory APIs are WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:encoding/codec"]
+guide: "enc-toml-yaml"
+highlights:
+  - "Strict YAML 1.2 Core Schema scalar resolution, explicit tags, anchors/aliases and duplicate-key rejection."
+  - "Flat node IDs with on-demand typed access, canonical or style-preserving emit, event streams and JSON conversion."
+  - "Format-preserving edit_scalar validated by reparsing and structural comparison."
+  - "Reflection marshal/unmarshal with tags, custom hooks, literal multi-line strings and inline error paths; file helpers excluded on js."
+api:
+  - name: "parse"
+    sig: "parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Tree, Error)"
+    brief: "Parses a whole YAML stream into a borrowed-source flat Tree."
+    details: >-
+      OPTS_DEFAULT: allow_dup_keys false, max_depth 1000, max_alias_nodes
+      1_000_000, max_size 0. Error carries code, 1-based line/col, offset
+      and msg. Keep src alive until tree_destroy; scalar views point into
+      src or tree-owned filtered storage.
+    example: |
+      tree, err := yaml.parse(src, yaml.OPTS_DEFAULT, allocator)
+      if err.code != .None { return }
+      defer yaml.tree_destroy(&tree)
+  - name: "tree_destroy"
+    sig: "tree_destroy :: proc(t: ^Tree)"
+    brief: "Frees tree nodes, documents, tags, filter chunks and complex keys."
+  - name: "doc_count"
+    sig: "doc_count :: proc(t: ^Tree) -> int"
+    brief: "Returns the number of documents in the stream."
+  - name: "doc_root"
+    sig: "doc_root :: proc(t: ^Tree, i: int) -> Node_Id"
+    brief: "Returns the root node id of document i, or NO_NODE."
+  - name: "node_kind"
+    sig: "node_kind :: proc(t: ^Tree, id: Node_Id) -> Node_Kind"
+    brief: "Returns Null, Scalar, Seq, Map or Alias for a node."
+  - name: "find_key"
+    sig: "find_key :: proc(t: ^Tree, map_id: Node_Id, key: string) -> Node_Id"
+    brief: "Finds a child value node by mapping key."
+    details: >-
+      key_text, val_text, tag_text, anchor_text, alias_target, node_pos,
+      first_child, next_sibling and child_count expose navigation metadata.
+      find_key compares key_text and returns NO_NODE when absent.
+    example: |
+      root := yaml.doc_root(&tree, 0)
+      port := yaml.find_key(&tree, yaml.find_key(&tree, root, "server"), "port")
+      if n, ok := yaml.as_uint(&tree, port); ok { _ = n }
+  - name: "scalar_kind"
+    sig: "scalar_kind :: proc(t: ^Tree, id: Node_Id) -> Scalar_Kind"
+    brief: "Resolves a scalar node under the Core Schema on demand."
+    example: |
+      kind := yaml.scalar_kind(&tree, id) // .Null, .Bool, .Int, .Float, .String
+      _ = kind
+  - name: "as_int"
+    sig: "as_int :: proc(t: ^Tree, id: Node_Id) -> (i64, bool)"
+    brief: "Reads a Core Schema integer; as_bool/as_uint/as_float/is_null are siblings."
+    example: |
+      if v, ok := yaml.as_int(&tree, id); ok { _ = v }
+  - name: "emit"
+    sig: "emit :: proc(t: ^Tree, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, bool)"
+    brief: "Emits a tree as canonical or style-preserving YAML text."
+    details: >-
+      Emit_Opts{indent: u8 = 2, style: Emit_Style} with .Canonical
+      (suite-reference) or .Preserve (original scalar/collection style where
+      valid). Returns owned string and ok.
+    example: |
+      out, ok := yaml.emit(&tree, yaml.Emit_Opts{indent = 2, style = .Preserve})
+      if ok { defer delete(out) }
+  - name: "events"
+    sig: "events :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
+    brief: "Formats the tree as the YAML test-suite event stream."
+    details: >-
+      Emits +STR/+DOC/+MAP/+SEQ, =VAL with style and escaped values, =ALI
+      and closing events compatible with yaml-test-suite test.event files.
+      to_json converts one document root to JSON or multiple roots to a JSON
+      array; to_json_doc selects one document.
+    example: |
+      ev, ok := yaml.events(&tree)
+      if ok { defer delete(ev) }
+  - name: "to_json"
+    sig: "to_json :: proc(t: ^Tree, allocator := context.allocator) -> (string, bool)"
+    brief: "Converts a YAML tree to compact JSON."
+    example: |
+      js, ok := yaml.to_json(&tree)
+      if ok { defer delete(js) }
+  - name: "edit_scalar"
+    sig: "edit_scalar :: proc(src, keypath, replacement: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Replaces one scalar at keypath while preserving comments, layout and CRLF."
+    details: >-
+      Keypaths are dotted with numeric sequence indices (servers.1.port).
+      Replacement is validated by reparsing and structural comparison;
+      structure-breaking edits fail with .Syntax. Product is owned by
+      allocator.
+    example: |
+      edited, err := yaml.edit_scalar(src, "server.port", "443", allocator)
+      if err.code == .None { defer delete(edited, allocator) }
+  - name: "marshal"
+    sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]byte, Marshal_Error)"
+    brief: "Serializes an Odin value to YAML bytes with yaml struct tags."
+    details: >-
+      Marshal_Options{use_enum_names = true, sort_maps_by_key,
+      omit_empty_all, indent = 2 (clamped 1..9), custom_marshalers}. Tags
+      use yaml:"name", yaml:"name,omitempty" and yaml:"-". Strings that
+      resolve as another Core Schema type are quoted; multi-line strings use
+      literal blocks where safe. marshal_string returns a string.
+    example: |
+      opts := yaml.MARSHAL_DEFAULT
+      opts.sort_maps_by_key = true
+      out, err := yaml.marshal_string(cfg, opts)
+      if err == .None { defer delete(out) }
+  - name: "unmarshal"
+    sig: "unmarshal :: proc(data: []byte, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Decodes YAML bytes into a typed Odin value."
+    details: >-
+      Uses Unmarshal_Options{disallow_unknown_fields, max_depth,
+      max_alias_nodes, custom_unmarshalers}. Allocated strings/slices/maps
+      belong to the caller or arena. Unmarshal_Error is codec.Unmarshal_Error
+      with path formatted by unmarshal_error_path. unmarshal_string accepts
+      a string; unmarshal_file is native-only.
+    example: |
+      var: Config
+      err := yaml.unmarshal(src, &var)
+      if err.kind != .None { return }
+      defer delete(var.name)
+  - name: "unmarshal_string"
+    sig: "unmarshal_string :: proc(data: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "String-source wrapper around unmarshal."
+  - name: "unmarshal_file"
+    sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Reads and decodes a YAML file with core:os; native targets only."
+  - name: "unmarshal_error_path"
+    sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+    brief: "Formats the failing field path such as mirrors[1].weight."
+example: |
+  import yaml "onaz:encoding/yaml"
+
+  Server :: struct {
+      port:  u16    `yaml:"port"`,
+      debug: bool   `yaml:"debug,omitempty"`,
+      note:  string `yaml:"note"`,
+  }
+
+  tree, err := yaml.parse(src)
+  if err.code == .None {
+      defer yaml.tree_destroy(&tree)
+      text, ok := yaml.emit(&tree, yaml.EMIT_DEFAULT)
+      if ok { defer delete(text) }
+  }
+
+  var: Server
+  if yaml.unmarshal(src, &var).kind == .None {
+      defer delete(var.note)
+      raw, merr := yaml.marshal(var)
+      if merr == .None { defer delete(raw) }
+  }

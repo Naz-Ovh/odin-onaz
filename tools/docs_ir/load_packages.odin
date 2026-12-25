@@ -3,7 +3,10 @@ package docs_ir
 
 import "base:runtime"
 import "core:fmt"
+import "core:os"
 import "core:path/filepath"
+import "core:slice"
+import "core:strings"
 import yaml "onaz:encoding/yaml"
 
 @(private)
@@ -112,45 +115,76 @@ decode_package_spec :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id) -> (Package_Sp
 }
 
 @(private)
-decode_package_group :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> (Package_Group, Load_Error) {
-	group: Package_Group
+Package_Group_Header :: struct {
+	id:          string,
+	title:       string,
+	description: string,
+	imports:     []string,
+}
+
+@(private)
+decode_package_group_header :: proc(c: ^Decode_Ctx, root: yaml.Node_Id) -> (Package_Group_Header, Load_Error) {
+	header: Package_Group_Header
 	err: Load_Error
-	group.id, err = map_string(c, root, "id")
+	header.id, err = map_string(c, root, "id")
 	if len(err.message) > 0 {
-		return group, err
+		return header, err
 	}
-	group.title, err = map_string(c, root, "title")
+	header.title, err = map_string(c, root, "title")
 	if len(err.message) > 0 {
-		return group, err
+		return header, err
 	}
-	group.description, err = map_string(c, root, "description")
+	header.description, err = map_string(c, root, "description")
 	if len(err.message) > 0 {
-		return group, err
+		return header, err
 	}
-	pkgs_node := map_val_id(c, root, "packages")
-	if pkgs_node == yaml.NO_NODE {
-		return group, {}
+	header.imports, err = map_string_seq(c, root, "packages")
+	if len(err.message) > 0 {
+		return header, err
 	}
-	seq, serr := as_seq_node(c, pkgs_node, "expected 'packages' sequence")
+	return header, {}
+}
+
+@(private)
+load_package_file :: proc(
+	content_dir: string,
+	import_path: string,
+	alloc: runtime.Allocator,
+	err_alloc: runtime.Allocator,
+) -> (Package_Spec, Load_Error) {
+	if !strings.has_prefix(import_path, "onaz:") || len(import_path) == len("onaz:") {
+		return {}, make_load_error(content_dir, 0, 0, "package import must start with onaz:", err_alloc)
+	}
+	relative := import_path[len("onaz:"):]
+	if strings.contains(relative, "..") {
+		return {}, make_load_error(content_dir, 0, 0, "package import path is invalid", err_alloc)
+	}
+	filename := fmt.aprintf("%s.yaml", relative, allocator = alloc)
+	path, jerr := filepath.join({content_dir, "packages", filename}, alloc)
+	if jerr != nil {
+		return {}, make_load_error(content_dir, 0, 0, "cannot build package file path", err_alloc)
+	}
+	data, tree, perr := parse_yaml_file(path, err_alloc)
+	if len(perr.message) > 0 {
+		return {}, perr
+	}
+	defer delete(data, context.allocator)
+	defer yaml.tree_destroy(&tree)
+	c := Decode_Ctx{
+		t         = &tree,
+		file      = path,
+		alloc     = alloc,
+		err_alloc = err_alloc,
+	}
+	root, rerr := root_map_node(&c)
+	if len(rerr.message) > 0 {
+		return {}, rerr
+	}
+	pkg, serr := decode_package_spec(&c, root)
 	if len(serr.message) > 0 {
-		return group, serr
+		return {}, serr
 	}
-	out: [dynamic]Package_Spec
-	out.allocator = c.alloc
-	for ch := yaml.first_child(c.t, seq); ch != yaml.NO_NODE; ch = yaml.next_sibling(c.t, ch) {
-		item := resolve_node(c.t, ch)
-		pkg_map, merr := as_map_node(c, item, "expected package mapping")
-		if len(merr.message) > 0 {
-			return group, merr
-		}
-		pkg, perr := decode_package_spec(c, pkg_map)
-		if len(perr.message) > 0 {
-			return group, perr
-		}
-		append(&out, pkg)
-	}
-	group.packages = out[:]
-	return group, {}
+	return pkg, {}
 }
 
 @(private)
@@ -161,7 +195,7 @@ load_package_group_file :: proc(
 	err_alloc: runtime.Allocator,
 ) -> (Package_Group, Load_Error) {
 	filename := fmt.aprintf("%s.yaml", group_id, allocator = alloc)
-	path, jerr := filepath.join({content_dir, "packages", filename}, alloc)
+	path, jerr := filepath.join({content_dir, "packages", "groups", filename}, alloc)
 	if jerr != nil {
 		return {}, make_load_error(content_dir, 0, 0, "cannot build package group path", err_alloc)
 	}
@@ -181,12 +215,88 @@ load_package_group_file :: proc(
 	if len(rerr.message) > 0 {
 		return {}, rerr
 	}
-	group, gerr := decode_package_group(&c, root)
-	if len(gerr.message) > 0 {
-		return group, gerr
+	header, herr := decode_package_group_header(&c, root)
+	if len(herr.message) > 0 {
+		return {}, herr
+	}
+	group := Package_Group{
+		id          = header.id,
+		title       = header.title,
+		description = header.description,
 	}
 	if len(group.id) == 0 {
 		group.id = group_id
 	}
+	packages := make([dynamic]Package_Spec, 0, len(header.imports), alloc)
+	for import_path in header.imports {
+		pkg, ferr := load_package_file(content_dir, import_path, alloc, err_alloc)
+		if len(ferr.message) > 0 {
+			return {}, ferr
+		}
+		append(&packages, pkg)
+	}
+	group.packages = packages[:]
 	return group, {}
+}
+
+@(private)
+collect_unlisted_package_files :: proc(
+	content_dir: string,
+	groups: []Package_Group,
+	alloc: runtime.Allocator,
+	err_alloc: runtime.Allocator,
+) -> ([]string, Load_Error) {
+	packages_dir, jerr := filepath.join({content_dir, "packages"}, alloc)
+	if jerr != nil {
+		return nil, make_load_error(content_dir, 0, 0, "cannot build packages directory path", err_alloc)
+	}
+	if !os.exists(packages_dir) {
+		return nil, {}
+	}
+	absolute, aerr := os.get_absolute_path(packages_dir, alloc)
+	if aerr != nil {
+		return nil, make_load_error(packages_dir, 0, 0, "cannot resolve packages directory", err_alloc)
+	}
+	out: [dynamic]string
+	out.allocator = alloc
+	walker := os.walker_create(absolute)
+	defer os.walker_destroy(&walker)
+	for info in os.walker_walk(&walker) {
+		if _, walk_err := os.walker_error(&walker); walk_err != nil {
+			return nil, make_load_error(packages_dir, 0, 0, "cannot walk package files", err_alloc)
+		}
+		relative_raw := strings.trim_left(info.fullpath[len(absolute):], "/\\")
+		relative, _ := strings.replace_all(relative_raw, "\\", "/", alloc)
+		if info.type == .Directory {
+			if relative == "groups" {
+				os.walker_skip_dir(&walker)
+			}
+			continue
+		}
+		if info.type != .Regular || !strings.has_suffix(relative, ".yaml") {
+			continue
+		}
+		stem := relative[:len(relative) - len(".yaml")]
+		import_path := fmt.aprintf("onaz:%s", stem, allocator = alloc)
+		listed := false
+		for group in groups {
+			for pkg in group.packages {
+				if pkg.import_path == import_path {
+					listed = true
+					break
+				}
+			}
+			if listed {
+				break
+			}
+		}
+		if !listed {
+			append(&out, fmt.aprintf("packages/%s", relative, allocator = alloc))
+		}
+	}
+	if _, walk_err := os.walker_error(&walker); walk_err != nil {
+		return nil, make_load_error(packages_dir, 0, 0, "cannot walk package files", err_alloc)
+	}
+	slice.sort(out[:])
+	return out[:], {}
 }

@@ -1,0 +1,92 @@
+import: "onaz:pack"
+name: "pack"
+path: "lib/pack"
+brief: "Single-config cross-platform application packager with YAML compose loading and Linux/Windows artifact runners."
+details: >-
+  Batteries-included, single-config cross-platform packager for Odin
+  applications. One pack.Config describes app identity, icons, binaries,
+  files/folders, Linux/Windows options and online install scripts; runners
+  run_linux, run_windows, run_bash and run_pwsh collect payloads, compute
+  deterministic build IDs, build archives/installers and atomically update
+  release manifests. Compose-style pack.yml loading is backed by
+  onaz:encoding/yaml; low-level subpackages can be used independently.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:encoding/yaml", "onaz:pack/core", "onaz:pack/linux", "onaz:pack/windows"]
+guide: "pack-app"
+highlights:
+  - "One Config struct drives file, folder, and icon collection plus Linux and Windows packaging."
+  - "Compose-style pack.yml loading backed by onaz:encoding/yaml and deterministic build IDs."
+  - "run_linux, run_windows, run_bash, and run_pwsh update release manifests and report artifacts."
+api:
+  - name: "load_yaml_file"
+    sig: "load_yaml_file :: proc(path: string, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)"
+    brief: "Loads a compose-style pack.yml file into a Config."
+    details: >-
+      Parses the YAML with onaz:encoding/yaml into owned strings. Release
+      with loaded_config_destroy.
+    example: |
+      lc, err := pack.load_yaml_file("pack.yml")
+      if err == .None { defer pack.loaded_config_destroy(&lc) }
+  - name: "load_yaml_bytes"
+    sig: "load_yaml_bytes :: proc(data: []u8, allocator := context.allocator) -> (lc: Loaded_Config, err: Error)"
+    brief: "Parses pack configuration YAML bytes."
+    example: |
+      lc, err := pack.load_yaml_bytes(data)
+      if err == .None { defer pack.loaded_config_destroy(&lc) }
+  - name: "run_linux"
+    sig: "run_linux :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
+    brief: "Builds configured Linux packages and artifacts."
+    details: >-
+      Collects binaries/files/dirs/icons, resolves defaults and formats
+      (DEFAULT_LINUX_FORMATS when linux.formats is empty), builds each
+      artifact and records then in Run_Report. Release with
+      run_report_destroy.
+    example: |
+      report, err := pack.run_linux(&cfg)
+      if err == .None { defer pack.run_report_destroy(&report) }
+  - name: "run_windows"
+    sig: "run_windows :: proc(cfg: ^Config, allocator := context.allocator) -> (report: Run_Report, err: Error)"
+    brief: "Builds configured Windows MSI and installer artifacts."
+    details: >-
+      Produces the .msi plus windows-manifest.json and optional install.ps1
+      when configured. Release with run_report_destroy.
+    example: |
+      report, err := pack.run_windows(&cfg)
+      if err == .None { defer pack.run_report_destroy(&report) }
+  - name: "run_bash"
+    sig: "run_bash :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
+    brief: "Generates an online Bash install script."
+    details: >-
+      The returned path is owned by allocator.
+    example: |
+      path, err := pack.run_bash(&cfg)
+      if err == .None { defer delete(path, context.allocator) }
+  - name: "run_pwsh"
+    sig: "run_pwsh :: proc(cfg: ^Config, allocator := context.allocator) -> (path: string, err: Error)"
+    brief: "Generates a PowerShell 7 online install script."
+    details: >-
+      The returned path is owned by allocator.
+    example: |
+      path, err := pack.run_pwsh(&cfg)
+      if err == .None { defer delete(path, context.allocator) }
+  - name: "loaded_config_destroy"
+    sig: "loaded_config_destroy :: proc(lc: ^Loaded_Config)"
+    brief: "Frees a loaded configuration and owned strings."
+    example: |
+      pack.loaded_config_destroy(&lc)
+  - name: "run_report_destroy"
+    sig: "run_report_destroy :: proc(r: ^Run_Report, allocator := context.allocator)"
+    brief: "Frees artifacts listed in a run report."
+    example: |
+      pack.run_report_destroy(&report)
+example: |
+  import "onaz:pack"
+
+  lc, _ := pack.load_yaml_file("pack.yml")
+  defer pack.loaded_config_destroy(&lc)
+  lrep, _ := pack.run_linux(&lc.config)
+  defer pack.run_report_destroy(&lrep)
+  wrep, _ := pack.run_windows(&lc.config)
+  defer pack.run_report_destroy(&wrep)

@@ -1,0 +1,272 @@
+import: "onaz:db/redis"
+name: "redis"
+path: "lib/db/redis"
+brief: "Sans-I/O SIMD RESP2/RESP3 client with blocking and net/loop drivers, pipelining, pub/sub, transactions and fixed-slot pool."
+details: >-
+  Pure-Odin Redis and Valkey client with one sans-I/O RESP2/RESP3
+  protocol core serving a blocking core:net driver (TLS 1.3) and an async
+  onaz:net/loop driver. resp_parse uses a portable core:simd '\\r' line
+  scanner with scalar fallback, parses all RESP2 and RESP3 kinds into a
+  flat Node tape with borrowed zero-copy strings and incremental
+  .Need_More on partial input. encode_cmd_bytes appends allocation-free
+  multibulk commands into reusable buffers; Owned_Reply clones tape and
+  wire bytes for retention. Blocking Conn exposes generic do_cmd and
+  typed string/hash/list/set/zset/pubsub/stream commands, pipelines and
+  MULTI/EXEC. Async_Conn reports replies through Async_Callbacks. Pool is
+  a fixed-array lock-free per-loop policy with generational handles.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/loop", "onaz:crypto/tls"]
+guide: "db-redis"
+highlights:
+  - "Portable SIMD RESP2/RESP3 parser into a flat Node tape with zero-copy borrowed strings and bounded limits."
+  - "Blocking TLS-capable and async net/loop drivers with pipelines, pub/sub, streams and MULTI/EXEC."
+  - "Allocation-free RESP command encoder and lock-free fixed-slot per-loop pool policy."
+api:
+  - name: "resp_parse"
+    sig: "resp_parse :: proc(buf: []u8, nodes_buf: ^[dynamic]Node, limits := Limits{}) -> (reply: Reply, consumed: int, err: Error)"
+    brief: "Parses one RESP2/RESP3 value into a borrowed flat Node tape."
+    details: "Node.str_val borrows buf; aggregate children are contiguous tape ranges. Returned Reply is valid until the next parse reuse; consumed reports bytes read. Returns .Need_More on partial input. Limits default to depth 128, 1M nodes, 512 MiB bulk and 1M aggregate children."
+    example: |
+      nodes: [dynamic]redis.Node
+      defer delete(nodes)
+      reply, consumed, err := redis.resp_parse(wire, &nodes)
+      if err == .None {
+        text, serr := redis.reply_string(reply)
+        _ = text; _ = serr; _ = consumed
+      }
+  - name: "reply_string"
+    sig: "reply_string :: proc(r: Reply) -> (value: string, err: Error)"
+    brief: "Returns the string of a string-like root or explicit Nil_Reply/Server_Error/Wrong_Type."
+    details: "Accepts Simple_String, Bulk_String, Verbatim_String and Big_Number; map error kinds with reply_status_error."
+  - name: "reply_integer"
+    sig: "reply_integer :: proc(r: Reply) -> (value: i64, err: Error)"
+    brief: "Returns the integer of an integer root or a typed error."
+  - name: "reply_root"
+    sig: "reply_root :: proc(r: Reply) -> (node: Node, ok: bool)"
+    brief: "Returns the root Node of a Reply."
+  - name: "reply_len"
+    sig: "reply_len :: proc(r: Reply, node: Node) -> int"
+    brief: "Returns the direct child count of an aggregate node."
+  - name: "reply_child"
+    sig: "reply_child :: proc(r: Reply, node: Node, idx: int) -> (child: Node, ok: bool)"
+    brief: "Returns direct child idx of an aggregate node."
+    example: |
+      root, _ := redis.reply_root(reply)
+      for i in 0 ..< redis.reply_len(reply, root) {
+        child, _ := redis.reply_child(reply, root, i)
+        _ = child.kind
+      }
+  - name: "reply_status_error"
+    sig: "reply_status_error :: proc(r: Reply) -> Error"
+    brief: "Maps a status or error root to None, Server_Error or Wrong_Type."
+  - name: "reply_clone"
+    sig: "reply_clone :: proc(src: Reply, wire: []u8, allocator := context.allocator) -> (out: Owned_Reply, err: Error)"
+    brief: "Deep-copies a borrowed Reply and its wire bytes into an Owned_Reply."
+    example: |
+      owned, err := redis.reply_clone(reply, wire, context.allocator)
+      if err == .None { defer redis.reply_destroy(&owned) }
+  - name: "reply_destroy"
+    sig: "reply_destroy :: proc(r: ^Owned_Reply)"
+    brief: "Frees an Owned_Reply's node tape and copied wire bytes."
+  - name: "replies_destroy"
+    sig: "replies_destroy :: proc(replies: []Owned_Reply)"
+    brief: "Frees every Owned_Reply in a slice and the slice itself."
+  - name: "encode_cmd_bytes"
+    sig: "encode_cmd_bytes :: proc(dst: ^[dynamic]u8, args: [][]u8) -> Error"
+    brief: "Appends one RESP multibulk command without allocation."
+    details: "Keeps existing buffer content so commands can be pipelined before one write."
+    example: |
+      buf: [dynamic]u8
+      defer delete(buf)
+      _ = redis.encode_cmd_bytes(&buf, [][]u8{
+        transmute([]u8)string("SET"), transmute([]u8)string("k"), transmute([]u8)string("v"),
+      })
+  - name: "connect"
+    sig: "connect :: proc(c: ^Conn, opts: Connect_Options, allocator := context.allocator) -> Error"
+    brief: "Opens a blocking Redis/Valkey connection and runs startup."
+    details: "Connect_Options{host, port, username, password, db, resp3, use_tls, timeout_ms}; port 0 uses 6379. Blocking TLS uses onaz:crypto/tls TLS 1.3; timeout_ms is stored but OS socket timeouts are not armed yet."
+    example: |
+      c: redis.Conn
+      redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}) or_return
+      defer _ = redis.close(&c)
+  - name: "close"
+    sig: "close :: proc(c: ^Conn) -> Error"
+    brief: "Closes the blocking connection and frees reusable buffers."
+  - name: "do_cmd"
+    sig: "do_cmd :: proc(c: ^Conn, args: ..string) -> (reply: Owned_Reply, err: Error)"
+    brief: "Runs any Redis command and returns an Owned_Reply."
+    details: "Caller must call reply_destroy on the returned reply."
+  - name: "pipeline_begin"
+    sig: "pipeline_begin :: proc(c: ^Conn) -> Error"
+    brief: "Starts buffering pipelined commands on a blocking connection."
+    example: |
+      redis.pipeline_begin(&c) or_return
+      redis.pipeline_cmd(&c, "SET", "a", "1") or_return
+      redis.pipeline_cmd(&c, "INCR", "n") or_return
+      replies, err := redis.pipeline_exec(&c)
+      if err == .None { defer redis.replies_destroy(replies) }
+  - name: "pipeline_cmd"
+    sig: "pipeline_cmd :: proc(c: ^Conn, args: ..string) -> Error"
+    brief: "Appends one encoded command to the active pipeline buffer."
+  - name: "pipeline_exec"
+    sig: "pipeline_exec :: proc(c: ^Conn, allocator := context.allocator) -> (replies: []Owned_Reply, err: Error)"
+    brief: "Sends all pipelined commands and returns one Owned_Reply per command."
+  - name: "pipeline"
+    sig: "pipeline :: proc(c: ^Conn, cmds: [][]string, allocator := context.allocator) -> (replies: []Owned_Reply, err: Error)"
+    brief: "One-shot pipelined execution of a command list."
+  - name: "get"
+    sig: "get :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
+    brief: "Runs GET and returns the owned reply."
+  - name: "set"
+    sig: "set :: proc(c: ^Conn, key, value: string) -> Error"
+    brief: "Runs SET and checks the status reply."
+  - name: "set_ex"
+    sig: "set_ex :: proc(c: ^Conn, key, value: string, ttl_seconds: int) -> Error"
+    brief: "Runs SET with an expiry in seconds."
+  - name: "del"
+    sig: "del :: proc(c: ^Conn, keys: ..string) -> (i64, Error)"
+    brief: "Deletes keys and returns the deleted count."
+  - name: "exists"
+    sig: "exists :: proc(c: ^Conn, keys: ..string) -> (i64, Error)"
+    brief: "Returns how many keys exist."
+  - name: "incr"
+    sig: "incr :: proc(c: ^Conn, key: string) -> (i64, Error)"
+    brief: "Increments an integer key."
+  - name: "decr"
+    sig: "decr :: proc(c: ^Conn, key: string) -> (i64, Error)"
+    brief: "Decrements an integer key."
+  - name: "expire"
+    sig: "expire :: proc(c: ^Conn, key: string, seconds: i64) -> (updated: bool, err: Error)"
+    brief: "Sets a key TTL in seconds."
+  - name: "ttl"
+    sig: "ttl :: proc(c: ^Conn, key: string) -> (i64, Error)"
+    brief: "Returns the remaining TTL in seconds."
+  - name: "mget"
+    sig: "mget :: proc(c: ^Conn, keys: ..string) -> (Owned_Reply, Error)"
+    brief: "Fetches multiple keys in one command."
+  - name: "mset"
+    sig: "mset :: proc(c: ^Conn, pairs: ..string) -> Error"
+    brief: "Sets alternating key/value pairs in one command."
+  - name: "hget"
+    sig: "hget :: proc(c: ^Conn, key, field: string) -> (Owned_Reply, Error)"
+    brief: "Fetches one hash field."
+  - name: "hset"
+    sig: "hset :: proc(c: ^Conn, key, field, value: string) -> (i64, Error)"
+    brief: "Sets one hash field and returns added count."
+  - name: "hgetall"
+    sig: "hgetall :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
+    brief: "Returns all hash fields and values as one array reply."
+  - name: "lpush"
+    sig: "lpush :: proc(c: ^Conn, key: string, values: ..string) -> (i64, Error)"
+    brief: "Pushes values to the list head."
+  - name: "rpush"
+    sig: "rpush :: proc(c: ^Conn, key: string, values: ..string) -> (i64, Error)"
+    brief: "Pushes values to the list tail."
+  - name: "lpop"
+    sig: "lpop :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
+    brief: "Pops a value from the list head."
+  - name: "rpop"
+    sig: "rpop :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
+    brief: "Pops a value from the list tail."
+  - name: "lrange"
+    sig: "lrange :: proc(c: ^Conn, key: string, start, stop: int) -> (Owned_Reply, Error)"
+    brief: "Returns a list range."
+  - name: "sadd"
+    sig: "sadd :: proc(c: ^Conn, key: string, members: ..string) -> (i64, Error)"
+    brief: "Adds set members and returns added count."
+  - name: "smembers"
+    sig: "smembers :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
+    brief: "Returns all set members."
+  - name: "zadd"
+    sig: "zadd :: proc(c: ^Conn, key: string, score: f64, member: string) -> (i64, Error)"
+    brief: "Adds a sorted-set member with a score."
+  - name: "zrange"
+    sig: "zrange :: proc(c: ^Conn, key: string, start, stop: int) -> (Owned_Reply, Error)"
+    brief: "Returns a sorted-set range."
+  - name: "publish"
+    sig: "publish :: proc(c: ^Conn, channel, message: string) -> (i64, Error)"
+    brief: "Publishes a pub/sub message and returns the subscriber count."
+  - name: "subscribe"
+    sig: "subscribe :: proc(c: ^Conn, channel: string) -> (Owned_Reply, Error)"
+    brief: "Subscribes to a channel and returns the confirmation reply."
+  - name: "xadd"
+    sig: "xadd :: proc(c: ^Conn, key, id: string, fields: ..string) -> (Owned_Reply, Error)"
+    brief: "Adds a stream entry from alternating field/value strings."
+  - name: "xread"
+    sig: "xread :: proc(c: ^Conn, key, id: string, count := 0) -> (Owned_Reply, Error)"
+    brief: "Reads stream entries from an id with an optional count."
+  - name: "multi"
+    sig: "multi :: proc(c: ^Conn) -> Error"
+    brief: "Starts a MULTI/EXEC transaction."
+  - name: "exec"
+    sig: "exec :: proc(c: ^Conn) -> (Owned_Reply, Error)"
+    brief: "Executes queued MULTI commands and returns the array reply."
+  - name: "discard"
+    sig: "discard :: proc(c: ^Conn) -> Error"
+    brief: "Discards queued MULTI commands."
+  - name: "async_connect"
+    sig: "async_connect :: proc(c: ^Async_Conn, l: ^nloop.Loop, opts: Connect_Options, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Resolves the endpoint and connects an async Redis connection on a loop."
+    details: "Async_Callbacks{on_connect, on_reply, on_error, on_close, user_data}. on_reply receives Owned_Reply ownership and must call reply_destroy. Async TLS is not enabled in this milestone: use_tls returns Invalid_Argument."
+    example: |
+      cbs := redis.Async_Callbacks{
+        on_reply = proc(c: ^redis.Async_Conn, reply: redis.Owned_Reply, ud: rawptr) {
+          defer redis.reply_destroy(&reply)
+        },
+      }
+      redis.async_connect(&conn, loop, redis.Connect_Options{host = "127.0.0.1"}, cbs) or_return
+  - name: "async_send_cmd"
+    sig: "async_send_cmd :: proc(c: ^Async_Conn, args: ..string) -> Error"
+    brief: "Queues one Redis command on an async connection."
+    details: "Uses the same encoder and parser as the blocking driver; replies arrive asynchronously on Async_Callbacks.on_reply."
+    example: |
+      redis.async_send_cmd(&conn, "GET", "greeting") or_return
+  - name: "async_close"
+    sig: "async_close :: proc(c: ^Async_Conn)"
+    brief: "Closes the async connection socket once."
+  - name: "async_destroy"
+    sig: "async_destroy :: proc(c: ^Async_Conn)"
+    brief: "Frees async connection buffers and state."
+  - name: "pool_init"
+    sig: "pool_init :: proc(p: ^Pool, config := DEFAULT_POOL_CONFIG) -> Error"
+    brief: "Initializes a fixed-slot lock-free per-loop pool (64 slots, 64 waiters)."
+    details: "Pool_Config uses PgBouncer-style defaults (max 20, lifetime 1 h, idle 10 min, waiter 2 min, 25% jitter) and caller-supplied now_ms for all time."
+    example: |
+      pool: redis.Pool
+      redis.pool_init(&pool) or_return
+  - name: "pool_acquire"
+    sig: "pool_acquire :: proc(p: ^Pool, now_ms: i64, waiter := Pool_Waiter(0)) -> (res: Pool_Acquire_Result, err: Error)"
+    brief: "Acquires an idle connection slot or requests Connect or Wait."
+  - name: "pool_attach"
+    sig: "pool_attach :: proc(p: ^Pool, handle: Pool_Handle, connection: rawptr, now_ms: i64) -> Error"
+    brief: "Binds a driver connection to a checked-out pool handle."
+  - name: "pool_release"
+    sig: "pool_release :: proc(p: ^Pool, handle: Pool_Handle, now_ms: i64) -> (evicted: rawptr, err: Error)"
+    brief: "Returns a slot for idle reuse or evicts it."
+  - name: "pool_discard"
+    sig: "pool_discard :: proc(p: ^Pool, handle: Pool_Handle) -> (connection: rawptr, err: Error)"
+    brief: "Discards a slot and returns its connection for closing."
+  - name: "pool_sweep"
+    sig: "pool_sweep :: proc(p: ^Pool, now_ms: i64) -> []Pool_Eviction"
+    brief: "Evicts expired idle slots and times out waiters."
+  - name: "pool_stats"
+    sig: "pool_stats :: proc(p: ^Pool) -> Pool_Stats"
+    brief: "Returns a point-in-time pool snapshot."
+  - name: "pool_destroy"
+    sig: "pool_destroy :: proc(p: ^Pool) -> []Pool_Eviction"
+    brief: "Frees every slot and returns eviction records for connections to close."
+example: |
+  import redis "onaz:db/redis"
+
+  c: redis.Conn
+  redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}) or_return
+  defer _ = redis.close(&c)
+  redis.set(&c, "key", "value") or_return
+  reply, err := redis.get(&c, "key")
+  if err == .None {
+    defer redis.reply_destroy(&reply)
+    value, _ := redis.reply_string(reply.reply)
+    _ = value
+  }

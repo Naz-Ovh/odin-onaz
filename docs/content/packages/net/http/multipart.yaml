@@ -1,0 +1,126 @@
+import: "onaz:net/http/multipart"
+name: "multipart"
+path: "lib/net/http/multipart"
+brief: "Sans-I/O RFC 7578 multipart/form-data streaming parser, one-shot DOM parser and CRLF writer with SIMD boundary scanning."
+details: >-
+  Pure-Odin RFC 7578 / RFC 2046 multipart/form-data package: an
+  incremental pull Parser, a one-shot DOM parse_all Form and a Writer.
+  It imports no OS or network package and builds for native and
+  js_wasm32 targets. Payload bytes are never copied into parser storage;
+  Part_Data slices caller input and only a trailing overlap of at most
+  len(boundary) + 6 bytes is staged across split boundaries. Portable
+  core:simd 32/16-byte LF anchor scanners with scalar fallback filter
+  candidates before verifying the full boundary. Content-Disposition
+  quoted escapes and RFC 5987 filename* decode into owned Form storage;
+  writer escapes control bytes and rejects header injection.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "net-http"
+highlights:
+  - "Streaming pull parser with zero-copy payload views and SIMD boundary scanning."
+  - "One-shot Form DOM with Content-Disposition and RFC 5987 filename* decoding."
+  - "Canonical CRLF writer with quote/control escaping and automatic boundary Content-Type formatting."
+api:
+  - name: "parser_init"
+    sig: "parser_init :: proc(p: ^Parser, boundary: string, limits := Limits{}, allocator := context.allocator) -> Error"
+    brief: "Initializes a streaming parser for a boundary with optional limits and allocator."
+    details: "Validates 1..70 RFC 2046 boundary characters. Zero limit fields use defaults: 1024 parts, 16 KiB headers, 64 headers per part, 64 MiB per part."
+    example: |
+      p: multipart.Parser
+      multipart.parser_init(&p, boundary) or_return
+      defer multipart.parser_destroy(&p)
+  - name: "parser_step"
+    sig: "parser_step :: proc(p: ^Parser, input: []u8, eof := false) -> (ev: Event, consumed: int, err: Error)"
+    brief: "Consumes one input chunk and returns at most one parser event."
+    details: >-
+      Event_Kind is Need_More, Part_Start, Part_Data, Part_End or Done.
+      Need_More consumes all input; Part_Data borrows input until reused.
+      Pass eof=true at end of stream to drain Done.
+    example: |
+      for len(input) > 0 {
+        ev, used, err := multipart.parser_step(&p, input)
+        if err != .None { return err }
+        input = input[used:]
+        if ev.kind == .Done { break }
+      }
+      ev, _, err := multipart.parser_step(&p, nil, true)
+  - name: "parser_reset"
+    sig: "parser_reset :: proc(p: ^Parser, boundary: string) -> Error"
+    brief: "Reuses parser capacities, limits and allocator with a new boundary."
+  - name: "parser_destroy"
+    sig: "parser_destroy :: proc(p: ^Parser)"
+    brief: "Releases parser-owned scratch storage and zeroes the parser."
+  - name: "parse_all"
+    sig: "parse_all :: proc(body: []u8, boundary: string, limits := Limits{}, allocator := context.allocator) -> (form: Form, err: Error)"
+    brief: "Parses a complete multipart body into a one-shot Form DOM."
+    details: "Part bodies and unescaped strings borrow body; decoded metadata is owned and freed by form_destroy."
+    example: |
+      form, err := multipart.parse_all(body, boundary)
+      if err != .None { return err }
+      defer multipart.form_destroy(&form)
+      name, ok := multipart.form_value(&form, "name")
+      file, has_file := multipart.form_file(&form, "upload")
+      _ = name; _ = ok; _ = file; _ = has_file
+  - name: "form_value"
+    sig: "form_value :: proc(f: ^Form, name: string) -> (string, bool)"
+    brief: "Returns the first non-file field body named name."
+  - name: "form_file"
+    sig: "form_file :: proc(f: ^Form, name: string) -> (Form_Part, bool)"
+    brief: "Returns the first file part named name."
+  - name: "form_destroy"
+    sig: "form_destroy :: proc(f: ^Form)"
+    brief: "Frees Form-owned metadata and decoded strings; zero value is safe."
+  - name: "parse_content_type_boundary"
+    sig: "parse_content_type_boundary :: proc(content_type: string) -> (boundary: string, ok: bool)"
+    brief: "Extracts quoted or unquoted boundary= from a multipart/* Content-Type."
+    example: |
+      boundary, ok := multipart.parse_content_type_boundary(content_type)
+  - name: "writer_init"
+    sig: "writer_init :: proc(w: ^Writer, buf: ^[dynamic]u8, boundary := DEFAULT_BOUNDARY) -> Error"
+    brief: "Resets a writer to append multipart parts into buf."
+    details: "Validates the boundary (1..70 RFC bchars) and copies it into the writer."
+    example: |
+      buf: [dynamic]u8
+      defer delete(buf)
+      w: multipart.Writer
+      multipart.writer_init(&w, &buf, "onaz-boundary") or_return
+  - name: "writer_write_field"
+    sig: "writer_write_field :: proc(w: ^Writer, name: string, value: []u8) -> Error"
+    brief: "Appends one form field part."
+    details: "Escapes quotes and backslashes and percent-encodes controls in name so CR/LF cannot inject headers."
+  - name: "writer_write_file"
+    sig: "writer_write_file :: proc(w: ^Writer, field_name: string, filename: string, content_type: string, data: []u8) -> Error"
+    brief: "Appends one file part with escaped field name and filename."
+    details: "Validates content_type and returns Invalid_Header on CR/LF/NUL injection."
+    example: |
+      multipart.writer_write_file(&w, "upload", "photo.jpg", "image/jpeg", data) or_return
+  - name: "writer_write_part"
+    sig: "writer_write_part :: proc(w: ^Writer, headers: []Header, data: []u8) -> Error"
+    brief: "Appends one part with caller-supplied headers and data."
+  - name: "writer_content_type"
+    sig: "writer_content_type :: proc(w: ^Writer, allocator := context.allocator) -> (string, Error)"
+    brief: "Formats the Content-Type header value with the writer's boundary."
+    details: "Returned string is allocated with allocator and owned by the caller."
+  - name: "writer_close"
+    sig: "writer_close :: proc(w: ^Writer) -> Error"
+    brief: "Appends the closing --boundary-- CRLF delimiter; idempotent."
+  - name: "find_body_delimiter"
+    sig: "find_body_delimiter :: proc \"contextless\" (buf: []u8, boundary: []u8) -> (int, int, Match_Status)"
+    brief: "Scans for a CRLF/LF plus --boundary delimiter with SIMD anchors."
+    details: "Returns start offset, delimiter length and Match_Status Full, Partial or No. Used by the DOM parser and tests."
+example: |
+  import "onaz:net/http/multipart"
+
+  buf: [dynamic]u8
+  defer delete(buf)
+  w: multipart.Writer
+  multipart.writer_init(&w, &buf, "onaz-boundary") or_return
+  multipart.writer_write_field(&w, "name", transmute([]u8)string("ada")) or_return
+  multipart.writer_close(&w) or_return
+  form, err := multipart.parse_all(buf[:], "onaz-boundary")
+  if err == .None {
+    defer multipart.form_destroy(&form)
+    _, _ = multipart.form_value(&form, "name")
+  }

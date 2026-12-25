@@ -1,0 +1,174 @@
+import: "onaz:sdk/openai"
+name: "openai"
+path: "lib/sdk/openai"
+brief: "OpenAI-compatible Chat Completions, Responses, embeddings, models, files and SSE streaming SDK."
+details: >-
+  Lean OpenAI-compatible client over onaz:net/http, onaz:net/sse and
+  onaz:encoding/njson. Config.base_url selects OpenAI, OpenRouter, Groq,
+  DeepSeek, Ollama, vLLM, xAI, Together or local servers; an empty api_key
+  omits Authorization for local endpoints. Request bodies serialize through
+  njson scalar writers and responses/SSE chunks decode through njson.Cursor
+  without a DOM. Supports tools, structured response_format, reasoning
+  fields, include_usage streaming, embeddings, model listing, multipart file
+  upload and a raw do_request escape hatch. Owned responses and chunks carry
+  their allocator and destroy helpers; API keys never appear in errors.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/http/multipart", "onaz:net/sse"]
+guide: "sdk-ai"
+highlights:
+  - "Chat Completions and Responses APIs, sync and SSE streaming with zero-DOM decoding."
+  - "Tool calling, json_schema structured output, reasoning content and usage reporting."
+  - "Embeddings, models, multipart file uploads and raw do_request escape hatch."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc (c: ^Client, cfg: Config, allocator := context.allocator) -> Error"
+    brief: "Initializes a client and clones config strings and headers."
+    details: >-
+      Defaults empty base_url to DEFAULT_BASE_URL and trims trailing
+      slashes. Clones api_key, base_url, organization, project and header
+      lists with allocator; an empty api_key is accepted. Zero Client is
+      valid for default usage; call client_destroy when done.
+    example: |
+      client: openai.Client
+      err := openai.client_init(&client, openai.Config{
+        api_key = api_key,
+        // base_url = "http://127.0.0.1:11434/v1",
+      })
+  - name: "client_destroy"
+    sig: "client_destroy :: proc (c: ^Client)"
+    brief: "Frees client-owned config strings and headers."
+    example: |
+      defer openai.client_destroy(&client)
+  - name: "chat_completions"
+    sig: "chat_completions :: proc (c: ^Client, req: ^Chat_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Chat_Response, err: Error)"
+    brief: "Performs a synchronous POST /chat/completions request."
+    details: >-
+      Encodes req (model and messages required), posts it and decodes the
+      first choice into an owned Chat_Response with content,
+      reasoning_content, refusal, tool_calls, finish_reason and usage.
+      Release with chat_response_destroy. Non-2xx fills api_error when non-nil.
+    example: |
+      req := openai.Chat_Request{
+        model = "gpt-4o-mini",
+        messages = []openai.Message{{role = "user", content = "Hello"}},
+      }
+      resp, err := openai.chat_completions(&client, &req)
+      if err == .None { defer openai.chat_response_destroy(&resp) }
+  - name: "chat_completions_stream"
+    sig: "chat_completions_stream :: proc (c: ^Client, req: ^Chat_Request, allocator := context.allocator) -> (stream: Chat_Stream, err: Error)"
+    brief: "Opens a streaming POST /chat/completions SSE connection."
+    details: >-
+      Forces stream = true on a local copy of req and validates the SSE
+      response head. Release with chat_stream_close.
+    example: |
+      stream, err := openai.chat_completions_stream(&client, &req)
+      if err == .None { defer openai.chat_stream_close(&stream) }
+  - name: "chat_stream_next"
+    sig: "chat_stream_next :: proc (s: ^Chat_Stream) -> (chunk: Chat_Chunk, err: Error)"
+    brief: "Returns the next decoded chat delta; .Eof marks [DONE] or clean end."
+    details: >-
+      Each non-Eof chunk owns its strings and tool_calls; release with
+      chat_chunk_destroy. Content, reasoning_content, refusal and tool-call
+      deltas arrive as they are streamed.
+    example: |
+      for {
+        chunk, cerr := openai.chat_stream_next(&stream)
+        if cerr == .Eof || cerr != .None { break }
+        // chunk.content, chunk.tool_calls
+        openai.chat_chunk_destroy(&chunk)
+      }
+  - name: "chat_stream_close"
+    sig: "chat_stream_close :: proc (s: ^Chat_Stream)"
+    brief: "Closes the SSE stream and parser idempotently."
+    example: |
+      defer openai.chat_stream_close(&stream)
+  - name: "responses_create"
+    sig: "responses_create :: proc (c: ^Client, req: ^Responses_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Responses_Response, err: Error)"
+    brief: "Performs a synchronous POST /responses request."
+    details: >-
+      Responses_Request carries model, input, instructions,
+      previous_response_id, max_output_tokens, temperature and stream.
+      Response owns output_text, tool_calls and usage; release with
+      responses_response_destroy.
+    example: |
+      resp, err := openai.responses_create(&client, &openai.Responses_Request{
+        model = "gpt-4o-mini", input = "Summarize this.", instructions = "Be concise.",
+      })
+      if err == .None { defer openai.responses_response_destroy(&resp) }
+  - name: "responses_stream"
+    sig: "responses_stream :: proc (c: ^Client, req: ^Responses_Request, allocator := context.allocator) -> (stream: Responses_Stream, err: Error)"
+    brief: "Opens a streaming POST /responses SSE connection."
+    details: >-
+      Drive with responses_stream_next and release with
+      responses_stream_close. Completed, failed and incomplete response
+      events mark the stream done after being returned.
+    example: |
+      stream, err := openai.responses_stream(&client, &openai.Responses_Request{
+        model = "gpt-4o-mini", input = "Hello",
+      })
+      if err == .None { defer openai.responses_stream_close(&stream) }
+  - name: "embeddings_create"
+    sig: "embeddings_create :: proc (c: ^Client, req: ^Embedding_Request, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Embedding_Response, err: Error)"
+    brief: "Creates embeddings through POST /embeddings."
+    details: >-
+      Embedding_Request.input sends one string and inputs sends a batch
+      array (batch wins when both are set). Release with
+      embedding_response_destroy.
+    example: |
+      resp, err := openai.embeddings_create(&client, &openai.Embedding_Request{
+        model = "text-embedding-3-small", input = "hello",
+      })
+      if err == .None { defer openai.embedding_response_destroy(&resp) }
+  - name: "models_list"
+    sig: "models_list :: proc (c: ^Client, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (resp: Models_Response, err: Error)"
+    brief: "Lists provider models from GET /models."
+    example: |
+      models, err := openai.models_list(&client)
+      if err == .None { defer openai.models_response_destroy(&models) }
+  - name: "files_upload"
+    sig: "files_upload :: proc (c: ^Client, filename: string, purpose: string, data: []u8, content_type := \"application/octet-stream\", api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (file: File_Object, err: Error)"
+    brief: "Uploads file bytes as multipart/form-data to POST /files."
+    details: >-
+      Builds a multipart body with the purpose field plus a file part from
+      borrowed data bytes (not a path). Release the result with
+      file_object_destroy.
+    example: |
+      file, err := openai.files_upload(&client, "input.jsonl", "batch", data)
+      if err == .None { defer openai.file_object_destroy(&file) }
+  - name: "encode_chat_request"
+    sig: "encode_chat_request :: proc (req: ^Chat_Request, allocator := context.allocator) -> (body: []u8, err: Error)"
+    brief: "Sans-I/O encoder for a Chat Completions request body."
+    details: >-
+      Validates model, messages, roles and raw JSON fields and writes
+      directly into an owned buffer with njson. Free the returned bytes with
+      the same allocator.
+    example: |
+      body, err := openai.encode_chat_request(&req, context.allocator)
+      if err == .None { defer delete(body, context.allocator) }
+  - name: "parse_chat_response"
+    sig: "parse_chat_response :: proc (body: []u8, allocator := context.allocator) -> (resp: Chat_Response, err: Error)"
+    brief: "Parses a synchronous Chat Completions JSON body without a client."
+    example: |
+      resp, err := openai.parse_chat_response(body)
+      if err == .None { defer openai.chat_response_destroy(&resp) }
+  - name: "parse_chat_chunk"
+    sig: "parse_chat_chunk :: proc (data: []u8, allocator := context.allocator) -> (chunk: Chat_Chunk, err: Error)"
+    brief: "Decodes one SSE data payload into a Chat_Chunk."
+    details: >-
+      data is the JSON after the "data: " prefix (no [DONE] marker).
+      Malformed JSON or trailing garbage returns .Invalid_Json.
+    example: |
+      chunk, err := openai.parse_chat_chunk(transmute([]u8)string(`{"id":"1","choices":[]}`))
+      _ = chunk; _ = err
+  - name: "do_request"
+    sig: "do_request :: proc (c: ^Client, method: http.Method, path: string, body: []u8, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, api_err: Api_Error_Info, err: Error)"
+    brief: "Raw authenticated request escape hatch relative to base_url."
+    details: >-
+      Returns an owned 2xx body; non-2xx returns .Api_Error with api_err
+      populated. Absolute http(s) paths are accepted. Delete resp_body with
+      allocator and destroy api_err.
+    example: |
+      body, status, api_err, err := openai.do_request(&client, .POST, "/provider/specific", payload)
+      _ = body; _ = status; _ = api_err; _ = err

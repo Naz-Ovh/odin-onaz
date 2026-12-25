@@ -1,0 +1,116 @@
+import: "onaz:text/glob"
+name: "glob"
+path: "lib/text/glob"
+brief: "Linear-time glob matching, compiled multi-pattern Glob_Set and a .gitignore rule engine."
+details: >-
+  Pure-Odin, WASM-safe, linear-time glob matching with a multi-pattern
+  Glob_Set and a .gitignore engine. Matching never allocates: match,
+  pattern_match, set_match_any, set_match_indices and gitignore_is_ignored
+  perform no heap allocation. The iterative two-pointer matcher saves star
+  restart indices so patterns with many stars stay O(m * n) instead of
+  exponential. Supports *, ** path segments, ?, character classes, escapes
+  and bounded brace alternatives. Compiled patterns classify into Exact,
+  Extension, Prefix, Contains or General and extract literal pre-filters.
+  Gitignore follows Git semantics: comments, negation, directory-only rules,
+  anchored paths, ancestor matching and last-match-wins.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "text-glob"
+highlights:
+  - "Linear-time ** matching with zero allocation on every match path."
+  - "Glob_Set with exact and extension hash indexes plus prefix/contains pre-filters."
+  - "Git-compatible .gitignore parser and matcher with negation and directory rules."
+api:
+  - name: "validate"
+    sig: "validate :: proc(pattern: string, opts := DEFAULT_OPTIONS) -> Error"
+    brief: "Validates a glob pattern without compiling or allocating."
+    details: >-
+      Reports Invalid_Pattern, Unclosed_Bracket, Unclosed_Brace or
+      Too_Many_Braces before any work is done.
+    example: |
+      if err := glob.validate("src/**/*.odin"); err != .None { return }
+  - name: "match"
+    sig: "match :: proc(pattern, path: string, opts := DEFAULT_OPTIONS) -> (matched: bool, err: Error)"
+    brief: "Matches one path against a glob pattern in linear time without allocating."
+    example: |
+      matched, err := glob.match("src/**/*.odin", "src/pkg/main.odin")
+      _ = matched; _ = err
+  - name: "compile"
+    sig: "compile :: proc(pattern: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> (p: Pattern, err: Error)"
+    brief: "Compiles and classifies a reusable pattern with owned bytes."
+    details: >-
+      Classifies as Exact, Extension, Prefix, Contains or General and
+      extracts literal prefix/suffix pre-filters for General patterns.
+      Release with pattern_destroy.
+    example: |
+      p, err := glob.compile("**/*.odin")
+      if err == .None { defer glob.pattern_destroy(&p) }
+  - name: "pattern_destroy"
+    sig: "pattern_destroy :: proc(p: ^Pattern)"
+    brief: "Releases a compiled pattern's owned bytes."
+    example: |
+      glob.pattern_destroy(&p)
+  - name: "pattern_match"
+    sig: "pattern_match :: proc(p: ^Pattern, path: string) -> bool"
+    brief: "Matches a path using a compiled pattern's fast path and pre-filters."
+    example: |
+      ok := glob.pattern_match(&p, "lib/main.odin")
+  - name: "set_init"
+    sig: "set_init :: proc(s: ^Glob_Set, opts := DEFAULT_OPTIONS, allocator := context.allocator)"
+    brief: "Initializes an empty multi-pattern Glob_Set."
+    details: >-
+      Rules are stored contiguously; exact literals and extensions are
+      indexed with open-addressed hash tables for constant-time skips.
+    example: |
+      s: glob.Glob_Set
+      glob.set_init(&s)
+      defer glob.set_destroy(&s)
+  - name: "set_destroy"
+    sig: "set_destroy :: proc(s: ^Glob_Set)"
+    brief: "Frees all compiled rules and hash indexes in a Glob_Set."
+    example: |
+      glob.set_destroy(&s)
+  - name: "set_add"
+    sig: "set_add :: proc(s: ^Glob_Set, pattern: string) -> (index: int, err: Error)"
+    brief: "Compiles and appends one pattern, returning its rule index."
+    example: |
+      idx, err := glob.set_add(&s, "*.odin")
+      _ = idx; _ = err
+  - name: "set_match_any"
+    sig: "set_match_any :: proc(s: ^Glob_Set, path: string) -> bool"
+    brief: "Reports whether any rule in the set matches path without allocating."
+    example: |
+      ok := glob.set_match_any(&s, "src/main.odin")
+  - name: "set_match_indices"
+    sig: "set_match_indices :: proc(s: ^Glob_Set, path: string, out: []int) -> int"
+    brief: "Writes matching rule indices in ascending order and returns the count."
+    example: |
+      out: [16]int
+      n := glob.set_match_indices(&s, "src/main.odin", out[:])
+      _ = n
+  - name: "gitignore_parse"
+    sig: "gitignore_parse :: proc(src: string, allocator := context.allocator) -> (gi: Gitignore, err: Error)"
+    brief: "Parses a .gitignore source into owned rules."
+    details: >-
+      Skips blanks and # comments, trims trailing unescaped spaces, handles
+      leading ! negation, trailing / directory-only, anchors, and compiles
+      patterns with allow_braces = false and separator normalization.
+    example: |
+      gi, err := glob.gitignore_parse("build/\n*.log\n!keep.log\n")
+      if err == .None { defer glob.gitignore_destroy(&gi) }
+  - name: "gitignore_destroy"
+    sig: "gitignore_destroy :: proc(gi: ^Gitignore)"
+    brief: "Frees rules and compiled patterns owned by a Gitignore."
+    example: |
+      glob.gitignore_destroy(&gi)
+  - name: "gitignore_is_ignored"
+    sig: "gitignore_is_ignored :: proc(gi: ^Gitignore, rel_path: string, is_dir := false) -> bool"
+    brief: "Reports whether a relative path is ignored by the rules."
+    details: >-
+      The zero Gitignore value is valid and ignores nothing. Ancestor
+      directories are considered so ignoring a directory ignores children
+      unless a later negated rule matches. Zero allocations.
+    example: |
+      ignored := glob.gitignore_is_ignored(&gi, "build/out.txt", false)

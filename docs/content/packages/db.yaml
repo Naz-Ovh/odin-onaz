@@ -1,1401 +1,242 @@
-id: "db"
-title: "Databases"
-description: "Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning, plus a standalone RESP2/RESP3 Redis client."
-packages:
-  - import: "onaz:db"
-    name: "db"
-    path: "lib/db"
-    brief: "Thin shared SQL layer dispatching over PostgreSQL, MySQL, SQLite, and Turso drivers."
-    details: >-
-      Small explicit SQL API over four one-way-imported drivers: SQLite,
-      Turso, PostgreSQL and MySQL. Conn is a tagged union of native handles;
-      Stmt and Row are manual tagged unions; Rows and Struct_Plan carry
-      native variants; every real-work call switches once with no vtables or
-      procedure-pointer tables. Param is the shared typed union with nil for
-      NULL. Portable ? placeholders are rewritten to $1.. for PostgreSQL
-      once at prepare or per one-shot call while skipping strings, quoted
-      identifiers and comments; other drivers receive SQL unchanged. Rows
-      borrow native storage until the next step; Struct_Plan pre-resolves
-      tags and field offsets once per result set with strict optional
-      validation.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: ["onaz:db/mysql", "onaz:db/postgres", "onaz:db/sqlite", "onaz:db/turso"]
-    guide: "db-shared"
-    highlights:
-      - "Tagged-union Conn, Stmt, Row, Rows, and Struct_Plan with one switch per real-work call and zero vtables."
-      - "Portable ? placeholders translated once for PostgreSQL, dialect quoting helpers, and typed low-tier bindings."
-      - "Transactions with savepoints, strict Struct_Plan scanning, Maybe fields, and db struct tags across every driver."
-    api:
-      - name: "exec"
-        sig: "exec :: proc(c: Conn, sql: string, allocator := context.allocator) -> Error"
-        brief: "Executes a SQL statement without parameters."
-        details: "Dispatches once to the tagged driver. PostgreSQL translates nothing because no parameters are present; SQLite and Turso run semicolon-separated scripts."
-        example: |
-          err := db.exec(conn, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)")
-      - name: "exec_params"
-        sig: "exec_params :: proc(c: Conn, sql: string, params: ..Param) -> (Exec_Result, Error)"
-        brief: "Executes a parameterized SQL statement and returns affected rows."
-        details: "Parameters travel through each driver's binary or wire binding path; values never enter SQL text. Exec_Result has rows_affected, last_insert_id and tag."
-        example: |
-          res, err := db.exec_params(conn,
-            "INSERT INTO items (name) VALUES (?)", db.Param("ada"))
-          if err == .None { _ = res.last_insert_id }
-      - name: "query_all"
-        sig: "query_all :: proc(c: Conn, sql: string, allocator := context.allocator) -> (rows: Rows, err: Error)"
-        brief: "Runs a query and returns owned rows across the tagged driver."
-        details: "Rows is a union of native result containers; rows_count reports row count and rows_destroy releases all owned memory."
-        example: |
-          rows, err := db.query_all(conn, "SELECT id, name FROM items", allocator)
-          if err == .None {
-            defer db.rows_destroy(rows, allocator)
-          }
-      - name: "rows_count"
-        sig: "rows_count :: proc(rows: Rows) -> int"
-        brief: "Returns the row count of a Rows union."
-      - name: "rows_destroy"
-        sig: "rows_destroy :: proc(rows: Rows, allocator := context.allocator)"
-        brief: "Frees rows returned by query_all."
-      - name: "prepare"
-        sig: "prepare :: proc(c: Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
-        brief: "Prepares a statement or validates and caches SQL for one-shot drivers."
-        details: >-
-          SQLite and Turso compile real native statements. PostgreSQL
-          translates ? to $N once and caches SQL; MySQL caches SQL. The
-          blocking PostgreSQL/MySQL drivers have no persistent server-side
-          statement handle, so step runs the native batched path.
-        example: |
-          stmt, err := db.prepare(conn, "SELECT id FROM items WHERE id > ?")
-          if err == .None {
-            defer db.finalize(&stmt)
-          }
-      - name: "bind_params"
-        sig: "bind_params :: proc(s: ^Stmt, params: []Param) -> Error"
-        brief: "Binds parameters by 1-based position on a prepared statement."
-      - name: "step"
-        sig: "step :: proc(s: ^Stmt) -> (Step_Result, Error)"
-        brief: "Advances a prepared statement to the next row or completion."
-        details: "Returns Row or Done. Low-tier per-row cursors are native on SQLite and Turso; PostgreSQL and MySQL execute their native batch path."
-      - name: "reset"
-        sig: "reset :: proc(s: ^Stmt)"
-        brief: "Resets a prepared statement for another execution."
-      - name: "finalize"
-        sig: "finalize :: proc(s: ^Stmt)"
-        brief: "Releases a prepared statement and its cached SQL or native handle."
-      - name: "row_of"
-        sig: "row_of :: proc(stmt: ^Stmt) -> Row"
-        brief: "Resolves a borrowed Row view for column access."
-        example: |
-          row := db.row_of(&stmt)
-          for i in 0 ..< db.row_column_count(row) {
-            _ = db.row_column_name(row, i)
-            _ = db.row_text(row, i)
-          }
-      - name: "row_column_count"
-        sig: "row_column_count :: proc(row: Row) -> int"
-        brief: "Returns the number of result columns."
-      - name: "row_column_name"
-        sig: "row_column_name :: proc(row: Row, index: int) -> string"
-        brief: "Returns the column name at index."
-      - name: "row_column_type"
-        sig: "row_column_type :: proc(row: Row, index: int) -> Column_Type"
-        brief: "Returns the unified storage class Null, Integer, Real, Text or Blob."
-      - name: "row_is_null"
-        sig: "row_is_null :: proc(row: Row, index: int) -> bool"
-        brief: "Reports whether the current column is NULL."
-      - name: "row_i64"
-        sig: "row_i64 :: proc(row: Row, index: int) -> i64"
-        brief: "Reads an integer column from the current row."
-      - name: "row_f64"
-        sig: "row_f64 :: proc(row: Row, index: int) -> f64"
-        brief: "Reads a floating-point column from the current row."
-      - name: "row_text"
-        sig: "row_text :: proc(row: Row, index: int) -> string"
-        brief: "Reads a borrowed text column from the current row."
-        details: "Borrowed slices stay valid only until the next step or reset; copy to keep beyond the row."
-      - name: "row_blob"
-        sig: "row_blob :: proc(row: Row, index: int) -> []u8"
-        brief: "Reads a borrowed blob column from the current row."
-      - name: "tx_begin"
-        sig: "tx_begin :: proc(c: Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
-        brief: "Starts a transaction with optional isolation and read-only settings."
-        details: "Tx_Options{isolation, read_only, deferrable}. PostgreSQL and MySQL honor isolation/read-only; SQLite and Turso use plain BEGIN semantics and ignore those options."
-        example: |
-          tx, err := db.tx_begin(conn, db.Tx_Options{isolation = .Serializable})
-          if err == .None {
-            defer if tx.active { _ = db.tx_rollback(&tx) }
-            _ = db.tx_commit(&tx)
-          }
-      - name: "tx_commit"
-        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
-        brief: "Commits an active transaction."
-      - name: "tx_rollback"
-        sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
-        brief: "Rolls back an active transaction."
-      - name: "tx_savepoint"
-        sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Creates a named savepoint inside the active transaction."
-        example: |
-          _ = db.tx_savepoint(&tx, "step1")
-          _ = db.tx_rollback_to(&tx, "step1")
-          _ = db.tx_release(&tx, "step1")
-      - name: "tx_release"
-        sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Releases a named savepoint."
-      - name: "tx_rollback_to"
-        sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Rolls back to a named savepoint."
-      - name: "with_transaction"
-        sig: "with_transaction :: proc(c: Conn, user_data: rawptr, fn: Tx_Callback, opts := Tx_Options{}) -> Error"
-        brief: "Runs fn inside a transaction, committing on .None and rolling back on error."
-        example: |
-          Body :: struct { conn: db.Conn, name: string }
-          insert_tx :: proc(tx: ^db.Tx, ud: rawptr) -> db.Error {
-            b := cast(^Body)ud
-            _, err := db.exec_params(tx.conn, "INSERT INTO items (name) VALUES (?)", db.Param(b.name))
-            return err
-          }
-          b := Body{conn = conn, name = "ada"}
-          _ = db.with_transaction(conn, &b, insert_tx)
-      - name: "query_all_struct"
-        sig: "query_all_struct :: proc($T: typeid, c: Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
-        brief: "Queries rows and scans them into a slice of structs."
-        details: "Builds a Struct_Plan once from result columns and db tags, resolves Maybe offsets, and copies owned string/byte fields with allocator. Free with free_owned_structs."
-        example: |
-          Item :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
-          rows, err := db.query_all_struct(Item, conn,
-            "SELECT id, name FROM items WHERE id > ?", []db.Param{db.Param(i64(0))},
-            db.Scan_Options{strict_columns = true, validate_utf8 = true})
-          if err == .None {
-            defer db.free_owned_structs(Item, rows)
-          }
-      - name: "query_one_struct"
-        sig: "query_one_struct :: proc($T: typeid, c: Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
-        brief: "Queries exactly one row into a struct or returns No_Rows/Too_Many_Rows."
-      - name: "struct_plan_build"
-        sig: "struct_plan_build :: proc($T: typeid, stmt: ^Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan(T), err: Error)"
-        brief: "Pre-resolves struct tags and field offsets for a prepared statement's result columns."
-      - name: "struct_plan_destroy"
-        sig: "struct_plan_destroy :: proc(plan: ^Struct_Plan($T))"
-        brief: "Releases any native spill storage owned by the plan."
-      - name: "scan_borrowed"
-        sig: "scan_borrowed :: proc(plan: ^Struct_Plan($T), stmt: ^Stmt, dst: ^T) -> Error"
-        brief: "Scans the current row into dst borrowing text and blob slices from the statement."
-      - name: "scan_owned"
-        sig: "scan_owned :: proc(plan: ^Struct_Plan($T), stmt: ^Stmt, dst: ^T, allocator := context.allocator) -> Error"
-        brief: "Scans the current row into dst copying text and blob slices with allocator."
-      - name: "scan_row_borrowed"
-        sig: "scan_row_borrowed :: proc(plan: ^Struct_Plan($T), row: Row, dst: ^T) -> Error"
-        brief: "Scans one borrowed Row view into dst with strict validation options."
-      - name: "scan_row_owned"
-        sig: "scan_row_owned :: proc(plan: ^Struct_Plan($T), row: Row, dst: ^T, allocator := context.allocator) -> Error"
-        brief: "Scans one borrowed Row view into dst copying owned fields."
-      - name: "translate_placeholders_qmark_to_dollar"
-        sig: "translate_placeholders_qmark_to_dollar :: proc(sql: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Rewrites portable ? placeholders to $1, $2, ... while skipping strings and comments."
-        details: "Preserves single/double-quoted text, backtick identifiers, -- line comments and nested /* */ block comments. _into writes into caller storage."
-      - name: "translate_placeholders_dollar_to_qmark"
-        sig: "translate_placeholders_dollar_to_qmark :: proc(sql: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Rewrites $N placeholders back to ?."
-      - name: "quote_ident_into"
-        sig: "quote_ident_into :: proc(driver: Driver, dst: []u8, ident: string) -> (written: int, err: Error)"
-        brief: "Quotes an identifier for the selected dialect into a caller buffer."
-        details: "Double quotes for PostgreSQL/SQLite/Turso and backticks for MySQL; rejects empty identifiers and NUL bytes."
-      - name: "quote_literal_into"
-        sig: "quote_literal_into :: proc(driver: Driver, dst: []u8, text: string) -> (written: int, err: Error)"
-        brief: "Quotes a SQL literal for the selected dialect into a caller buffer."
-        example: |
-          buf: [128]u8
-          n, err := db.quote_ident_into(.Postgres, buf[:], "select")
-          _ = n; _ = err
-      - name: "quote_ident"
-        sig: "quote_ident :: proc(driver: Driver, ident: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating wrapper around quote_ident_into."
-      - name: "quote_literal"
-        sig: "quote_literal :: proc(driver: Driver, text: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating wrapper around quote_literal_into."
-      - name: "ping"
-        sig: "ping :: proc(c: Conn) -> Error"
-        brief: "Checks liveness through the tagged driver."
-      - name: "close"
-        sig: "close :: proc(c: Conn) -> Error"
-        brief: "Closes the tagged connection and frees native resources."
-      - name: "changes"
-        sig: "changes :: proc(c: Conn) -> i64"
-        brief: "Returns the last statement change count for the tagged connection."
-      - name: "last_insert_rowid"
-        sig: "last_insert_rowid :: proc(c: Conn) -> i64"
-        brief: "Returns the last inserted row id for the tagged connection."
-      - name: "free_owned_struct"
-        sig: "free_owned_struct :: proc($T: typeid, dst: ^T, allocator := context.allocator)"
-        brief: "Frees string and []u8 fields of one owned query_all_struct row."
-      - name: "free_owned_structs"
-        sig: "free_owned_structs :: proc($T: typeid, rows: []T, allocator := context.allocator)"
-        brief: "Frees every owned row field and then the rows slice."
+import: "onaz:db"
+name: "db"
+path: "lib/db"
+brief: "Thin shared SQL layer dispatching over PostgreSQL, MySQL, SQLite, and Turso drivers."
+details: >-
+  Small explicit SQL API over four one-way-imported drivers: SQLite,
+  Turso, PostgreSQL and MySQL. Conn is a tagged union of native handles;
+  Stmt and Row are manual tagged unions; Rows and Struct_Plan carry
+  native variants; every real-work call switches once with no vtables or
+  procedure-pointer tables. Param is the shared typed union with nil for
+  NULL. Portable ? placeholders are rewritten to $1.. for PostgreSQL
+  once at prepare or per one-shot call while skipping strings, quoted
+  identifiers and comments; other drivers receive SQL unchanged. Rows
+  borrow native storage until the next step; Struct_Plan pre-resolves
+  tags and field offsets once per result set with strict optional
+  validation.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:db/mysql", "onaz:db/postgres", "onaz:db/sqlite", "onaz:db/turso"]
+guide: "db-shared"
+highlights:
+  - "Tagged-union Conn, Stmt, Row, Rows, and Struct_Plan with one switch per real-work call and zero vtables."
+  - "Portable ? placeholders translated once for PostgreSQL, dialect quoting helpers, and typed low-tier bindings."
+  - "Transactions with savepoints, strict Struct_Plan scanning, Maybe fields, and db struct tags across every driver."
+api:
+  - name: "exec"
+    sig: "exec :: proc(c: Conn, sql: string, allocator := context.allocator) -> Error"
+    brief: "Executes a SQL statement without parameters."
+    details: "Dispatches once to the tagged driver. PostgreSQL translates nothing because no parameters are present; SQLite and Turso run semicolon-separated scripts."
     example: |
-      import "onaz:db"
-
-      // c is a db.Conn opened through one of the four drivers.
-      err := db.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+      err := db.exec(conn, "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT)")
+  - name: "exec_params"
+    sig: "exec_params :: proc(c: Conn, sql: string, params: ..Param) -> (Exec_Result, Error)"
+    brief: "Executes a parameterized SQL statement and returns affected rows."
+    details: "Parameters travel through each driver's binary or wire binding path; values never enter SQL text. Exec_Result has rows_affected, last_insert_id and tag."
+    example: |
+      res, err := db.exec_params(conn,
+        "INSERT INTO items (name) VALUES (?)", db.Param("ada"))
+      if err == .None { _ = res.last_insert_id }
+  - name: "query_all"
+    sig: "query_all :: proc(c: Conn, sql: string, allocator := context.allocator) -> (rows: Rows, err: Error)"
+    brief: "Runs a query and returns owned rows across the tagged driver."
+    details: "Rows is a union of native result containers; rows_count reports row count and rows_destroy releases all owned memory."
+    example: |
+      rows, err := db.query_all(conn, "SELECT id, name FROM items", allocator)
       if err == .None {
-        rows, qerr := db.query_all(c, "SELECT id FROM t")
-        if qerr == .None {
-          defer db.rows_destroy(rows)
-        }
+        defer db.rows_destroy(rows, allocator)
       }
-  - import: "onaz:db/sqlite"
-    name: "sqlite"
-    path: "lib/db/sqlite"
-    brief: "Pure-Odin SQLite port with a sans-I/O storage stack, SQL compiler, VDBE, writable pager, and high-tier API."
+  - name: "rows_count"
+    sig: "rows_count :: proc(rows: Rows) -> int"
+    brief: "Returns the row count of a Rows union."
+  - name: "rows_destroy"
+    sig: "rows_destroy :: proc(rows: Rows, allocator := context.allocator)"
+    brief: "Frees rows returned by query_all."
+  - name: "prepare"
+    sig: "prepare :: proc(c: Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
+    brief: "Prepares a statement or validates and caches SQL for one-shot drivers."
     details: >-
-      Pure-Odin SQLite-compatible foundation spanning storage, SQL
-      compilation, execution and writes. VFS is a tagged union over
-      Memory_VFS and File_VFS with no procedure-pointer tables or foreign
-      code. The format layer parses and encodes the 100-byte header,
-      1..9-byte varints, records, table/index pages and overflow chains; a
-      fixed LRU pager validates page sizes and bounds. The zero-allocation
-      tokenizer and flat AST feed a SELECT compiler and VDBE bytecode VM,
-      with prepared statements, bound parameters, O(log N) rowid and
-      secondary-index seeks. The write path uses a SQLite-format rollback
-      journal: journal sync before dirty pages, database sync, then journal
-      removal, with hot-journal recovery on open. Nested savepoints snapshot
-      dirty pages. Scanning is pre-resolved Struct_Plan with strict
-      validation.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: []
-    guide: "db-sqlite-turso"
-    highlights:
-      - "Read/write memory and file VFS, crash-safe rollback-journal pager, B-tree tables and secondary indexes, and schema catalog."
-      - "Zero-allocation SQL tokenizer, flat AST parser, VDBE virtual machine, query compiler, and prepared statements."
-      - "High-tier exec, transactions with nested savepoints, bound parameters, strict struct scanning, and O(log N) rowid/index seeks."
-    api:
-      - name: "db_open_memory_rw"
-        sig: "db_open_memory_rw :: proc(db: ^DB, allocator := context.allocator) -> Error"
-        brief: "Opens a brand-new writable in-memory SQLite database."
-        details: "Memory VFS grows allocator-owned pages; the pager cache defaults to 256 pages. Defaults to rollback-journal transactions (no WAL commit mode yet)."
-        example: |
-          db: sqlite.DB
-          sqlite.db_open_memory_rw(&db) or_return
-          defer _ = sqlite.db_close(&db)
-      - name: "db_open_file_rw"
-        sig: "db_open_file_rw :: proc(db: ^DB, path: string, allocator := context.allocator) -> Error"
-        brief: "Opens an existing database file or creates a new one."
-        details: "Recovers a hot sibling -journal first, validates header page size, loads the catalog and preserves existing file page sizes on write."
-        example: |
-          db: sqlite.DB
-          sqlite.db_open_file_rw(&db, "notes.db") or_return
-          defer _ = sqlite.db_close(&db)
-      - name: "db_open_memory"
-        sig: "db_open_memory :: proc(db: ^DB, data: []u8, max_cached_pages := MEMORY_DEFAULT_CACHE_PAGES, allocator := context.allocator) -> Error"
-        brief: "Opens a read-only database over caller-owned bytes."
-      - name: "db_open_file"
-        sig: "db_open_file :: proc(db: ^DB, path: string, max_cached_pages := DEFAULT_CACHE_PAGES, allocator := context.allocator) -> Error"
-        brief: "Opens a database file read-only and loads its schema catalog."
-      - name: "db_close"
-        sig: "db_close :: proc(db: ^DB) -> Error"
-        brief: "Closes the database and releases its resources."
-      - name: "exec"
-        sig: "exec :: proc(db: ^DB, sql: string, allocator := context.allocator) -> Error"
-        brief: "Executes SQL DDL or DML against the database."
-        details: "Runs semicolon-separated scripts and handles CREATE/DROP TABLE, CREATE/DROP INDEX, INSERT, UPDATE, DELETE and transaction statements."
-        example: |
-          err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
-      - name: "exec_params"
-        sig: "exec_params :: proc(db: ^DB, sql: string, params: ..Param) -> Error"
-        brief: "Executes a parameterized statement with real bound parameters."
-        details: "Binds each ? or named parameter from the Param union; values never enter SQL text."
-        example: |
-          _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
-      - name: "prepare"
-        sig: "prepare :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (s: Prepared_Stmt, err: Error)"
-        brief: "Compiles a SQL statement into a prepared statement."
-        details: "Supports SELECT, DDL/DML write statements and SAVEPOINT/RELEASE/ROLLBACK TO; pair with stmt_finalize."
-        example: |
-          stmt, err := sqlite.prepare(&db, "INSERT INTO t (name) VALUES (?)")
-          if err == .None {
-            defer sqlite.stmt_finalize(&stmt)
-            _ = sqlite.bind_text(&stmt, 1, "ada")
-            _, _ = sqlite.step(&stmt)
-          }
-      - name: "bind_null"
-        sig: "bind_null :: proc(s: ^Prepared_Stmt, index: int) -> Error"
-        brief: "Binds SQL NULL to a 1-based parameter slot."
-      - name: "bind_i64"
-        sig: "bind_i64 :: proc(s: ^Prepared_Stmt, index: int, value: i64) -> Error"
-        brief: "Binds an integer parameter."
-      - name: "bind_f64"
-        sig: "bind_f64 :: proc(s: ^Prepared_Stmt, index: int, value: f64) -> Error"
-        brief: "Binds a floating-point parameter."
-      - name: "bind_text"
-        sig: "bind_text :: proc(s: ^Prepared_Stmt, index: int, value: string) -> Error"
-        brief: "Binds a text parameter, copying bytes into statement-owned storage."
-      - name: "bind_blob"
-        sig: "bind_blob :: proc(s: ^Prepared_Stmt, index: int, value: []u8) -> Error"
-        brief: "Binds a blob parameter, copying bytes into statement-owned storage."
-      - name: "step"
-        sig: "step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error)"
-        brief: "Advances a prepared statement to the next row or completion."
-      - name: "stmt_reset"
-        sig: "stmt_reset :: proc(s: ^Prepared_Stmt)"
-        brief: "Rewinds a prepared statement for reuse while keeping scratch capacity."
-      - name: "stmt_finalize"
-        sig: "stmt_finalize :: proc(s: ^Prepared_Stmt)"
-        brief: "Frees a prepared statement's VM, SQL and storage."
-      - name: "column_count"
-        sig: "column_count :: proc(s: ^Prepared_Stmt) -> int"
-        brief: "Returns the number of result columns."
-      - name: "column_name"
-        sig: "column_name :: proc(s: ^Prepared_Stmt, index: int) -> string"
-        brief: "Returns the result column name at index."
-      - name: "column_type"
-        sig: "column_type :: proc(s: ^Prepared_Stmt, index: int) -> Column_Type"
-        brief: "Returns Null, Integer, Real, Text or Blob for a result column."
-      - name: "column_is_null"
-        sig: "column_is_null :: proc(s: ^Prepared_Stmt, index: int) -> bool"
-        brief: "Reports whether a result column is NULL."
-      - name: "column_i64"
-        sig: "column_i64 :: proc(s: ^Prepared_Stmt, index: int) -> i64"
-        brief: "Reads a signed integer result column."
-      - name: "column_f64"
-        sig: "column_f64 :: proc(s: ^Prepared_Stmt, index: int) -> f64"
-        brief: "Reads a floating-point result column."
-      - name: "column_text"
-        sig: "column_text :: proc(s: ^Prepared_Stmt, index: int) -> string"
-        brief: "Reads a borrowed text result column valid until the next step/reset."
-      - name: "column_blob"
-        sig: "column_blob :: proc(s: ^Prepared_Stmt, index: int) -> []u8"
-        brief: "Reads a borrowed blob result column valid until the next step/reset."
-      - name: "query_all"
-        sig: "query_all :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
-        brief: "Runs a SELECT and returns every row with owned values."
-      - name: "query_all_struct"
-        sig: "query_all_struct :: proc($T: typeid, db: ^DB, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
-        brief: "Runs a parameterized SELECT and scans every row into structs."
-        details: "Struct_Plan resolves db tags and Maybe offsets once; strict_columns rejects unknown/missing columns and validate_utf8 rejects invalid UTF-8. Owned fields use allocator."
-        example: |
-          Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
-          rows, err := sqlite.query_all_struct(Row, &db,
-            "SELECT id, name FROM t WHERE id > ?", []sqlite.Param{sqlite.Param(i64(0))},
-            sqlite.Scan_Options{strict_columns = true, validate_utf8 = true})
-          if err == .None {
-            defer {
-              for &r in rows { delete(r.name) }
-              delete(rows)
-            }
-          }
-      - name: "query_one_struct"
-        sig: "query_one_struct :: proc($T: typeid, db: ^DB, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
-        brief: "Runs a query and scans exactly one row, returning No_Rows or Too_Many_Rows otherwise."
-      - name: "tx_begin"
-        sig: "tx_begin :: proc(db: ^DB) -> Error"
-        brief: "Starts an explicit transaction; fails with Tx_Already_Active when nested."
-        example: |
-          sqlite.tx_begin(&db) or_return
-          defer if err := sqlite.Error.None; err != .None { _ = sqlite.tx_rollback(&db) }
-          _ = sqlite.tx_commit(&db)
-      - name: "tx_commit"
-        sig: "tx_commit :: proc(db: ^DB) -> Error"
-        brief: "Commits the active transaction using the crash-safe journal protocol."
-      - name: "tx_rollback"
-        sig: "tx_rollback :: proc(db: ^DB) -> Error"
-        brief: "Discards dirty pages and restores the original header, size and catalog."
-      - name: "tx_savepoint"
-        sig: "tx_savepoint :: proc(db: ^DB, name: string) -> Error"
-        brief: "Pushes a nested named savepoint snapshot."
-        details: "Starts an implicit transaction if none is active; release of the outermost savepoint commits it."
-      - name: "tx_release"
-        sig: "tx_release :: proc(db: ^DB, name: string) -> Error"
-        brief: "Removes a named savepoint and newer ones while keeping changes."
-      - name: "tx_rollback_to"
-        sig: "tx_rollback_to :: proc(db: ^DB, name: string) -> Error"
-        brief: "Restores uncommitted state to a named savepoint while keeping it active."
-      - name: "with_transaction"
-        sig: "with_transaction :: proc(db: ^DB, user_data: rawptr, fn: proc(db: ^DB, user_data: rawptr) -> Error) -> Error"
-        brief: "Runs fn in a transaction, committing on .None and rolling back on error."
-      - name: "struct_plan_build"
-        sig: "struct_plan_build :: proc($T: typeid, s: ^Prepared_Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
-        brief: "Builds a pre-resolved Struct_Plan with up to 32 inline bindings plus spill."
-      - name: "struct_plan_destroy"
-        sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
-        brief: "Frees optional spill storage for a Struct_Plan."
-      - name: "scan_stmt_borrowed"
-        sig: "scan_stmt_borrowed :: proc(plan: ^Struct_Plan, s: ^Prepared_Stmt, dst: ^$T) -> Error"
-        brief: "Scans the current row with zero heap allocation, borrowing text/blob slices."
-      - name: "scan_stmt_owned"
-        sig: "scan_stmt_owned :: proc(plan: ^Struct_Plan, s: ^Prepared_Stmt, dst: ^$T, allocator := context.allocator) -> Error"
-        brief: "Scans the current row copying text/blob slices with allocator."
-      - name: "quote_ident_into"
-        sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
-        brief: "Writes a double-quoted identifier into a caller buffer, doubling quotes."
-        details: "Rejects empty identifiers and embedded NUL bytes."
-        example: |
-          buf: [128]u8
-          n, err := sqlite.quote_ident_into(buf[:], "select")
-          _ = n; _ = err
-      - name: "quote_literal_into"
-        sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
-        brief: "Writes a single-quoted SQL literal into a caller buffer, doubling quotes."
-      - name: "quote_ident"
-        sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating identifier quoting wrapper."
-      - name: "quote_literal"
-        sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating literal quoting wrapper."
-      - name: "last_insert_rowid"
-        sig: "last_insert_rowid :: proc(db: ^DB) -> i64"
-        brief: "Returns the last inserted rowid."
-      - name: "changes"
-        sig: "changes :: proc(db: ^DB) -> i64"
-        brief: "Returns the changed-row count from the last write."
+      SQLite and Turso compile real native statements. PostgreSQL
+      translates ? to $N once and caches SQL; MySQL caches SQL. The
+      blocking PostgreSQL/MySQL drivers have no persistent server-side
+      statement handle, so step runs the native batched path.
     example: |
-      import sqlite "onaz:db/sqlite"
-
-      db: sqlite.DB
-      if err := sqlite.db_open_memory_rw(&db); err != .None { return }
-      defer sqlite.db_close(&db)
-      if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
-      _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
-  - import: "onaz:db/turso"
-    name: "turso"
-    path: "lib/db/turso"
-    brief: "Pure-Odin Turso SQLite-compatible engine with completion IO, WAL, pager, B-trees, query execution, and struct scanning."
-    details: >-
-      Separate pure-Odin port of the Turso SQLite-compatible engine; it
-      never imports onaz:db/sqlite and shares no code. The IO boundary is
-      completion-driven and sans-I/O: Completion records describe Read/Write/
-      Sync operations over Memory_IO (borrowed or owned slices, optional
-      deferred queue) or File_IO. The engine implements SQLite-compatible file
-      and record codecs, checksummed salt-chained WAL scan/append/checkpoint,
-      a WAL-aware pager with fixed page cache and dirty overlay, read and
-      writable table B-trees with splits/overflow/freelist, a standalone
-      tokenizer/AST/parser and VM, prepared statements, transactions and
-      nested savepoints, sanitizers, bound parameters and Struct_Plan
-      scanning. Files interoperate with SQLite 3.53.4 in both directions.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: []
-    guide: "db-sqlite-turso"
-    highlights:
-      - "Separate SQLite-compatible engine with WAL scanning/append/checkpoint, completion Memory/File IO, and write pager."
-      - "B-tree reads and writes, SQL lexer/parser/AST, query planner, statement VM, and prepared statements."
-      - "High-tier open, exec, parameterized queries, nested savepoints, sanitizers, and strict struct scanning."
-    api:
-      - name: "open_memory"
-        sig: "open_memory :: proc(main_data: []u8, wal_data: []u8 = nil, deferred := false, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
-        brief: "Opens a connection over borrowed database bytes and optional WAL bytes."
-        details: "Validates the header and optional WAL page size; deferred queues completions until io_step."
-      - name: "open_file"
-        sig: "open_file :: proc(path: string, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
-        brief: "Opens a database file and its live -wal file read-only."
-        example: |
-          c, err := turso.open_file("app.db")
-          if err == .None { defer turso.close(c) }
-      - name: "open_memory_rw"
-        sig: "open_memory_rw :: proc(c: ^Conn, allocator := context.allocator) -> Error"
-        brief: "Initializes a new writable in-memory connection with allocator-owned WAL storage."
-      - name: "open_file_rw"
-        sig: "open_file_rw :: proc(c: ^Conn, path: string, allocator := context.allocator) -> Error"
-        brief: "Opens or creates a writable database file and its -wal sibling."
-        details: "Builds the WAL index from committed frames and rejects page-size mismatch with Invalid_WAL."
-        example: |
-          c: turso.Conn
-          turso.open_file_rw(&c, "app.db") or_return
-          defer turso.close(&c)
-      - name: "close"
-        sig: "close :: proc(c: ^Conn)"
-        brief: "Releases the connection, pager, WAL index/writer, catalog, savepoints and file handles."
-      - name: "exec"
-        sig: "exec :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> Error"
-        brief: "Executes SQL DDL or DML."
-        details: "Runs semicolon-separated scripts for the supported SQL subset."
-        example: |
-          err := turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, name TEXT)")
-      - name: "exec_params"
-        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> Error"
-        brief: "Executes a parameterized statement with bound ? or :name values."
-      - name: "prepare"
-        sig: "prepare :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
-        brief: "Compiles SQL into a prepared statement."
-        example: |
-          st, err := turso.prepare(c, "SELECT id, name FROM t WHERE id > ?")
-          if err == .None {
-            defer turso.stmt_finalize(&st)
-            _ = turso.bind_i64(&st, 1, 0)
-            for {
-              step, serr := turso.step(&st)
-              if serr != .None || step == .Done { break }
-              _ = turso.column_i64(&st, 0)
-              _ = turso.column_text(&st, 1)
-            }
-          }
-      - name: "bind_null"
-        sig: "bind_null :: proc(s: ^Stmt, index: int) -> Error"
-        brief: "Binds SQL NULL to a parameter."
-      - name: "bind_i64"
-        sig: "bind_i64 :: proc(s: ^Stmt, index: int, value: i64) -> Error"
-        brief: "Binds an integer parameter."
-      - name: "bind_f64"
-        sig: "bind_f64 :: proc(s: ^Stmt, index: int, value: f64) -> Error"
-        brief: "Binds a floating-point parameter."
-      - name: "bind_text"
-        sig: "bind_text :: proc(s: ^Stmt, index: int, value: string) -> Error"
-        brief: "Binds a text parameter."
-      - name: "bind_blob"
-        sig: "bind_blob :: proc(s: ^Stmt, index: int, value: []u8) -> Error"
-        brief: "Binds a blob parameter."
-      - name: "step"
-        sig: "step :: proc(s: ^Stmt) -> (Step_Result, Error)"
-        brief: "Advances a prepared statement."
-      - name: "stmt_reset"
-        sig: "stmt_reset :: proc(s: ^Stmt)"
-        brief: "Rewinds a prepared statement while reusing bound buffers."
-      - name: "stmt_finalize"
-        sig: "stmt_finalize :: proc(s: ^Stmt)"
-        brief: "Frees a prepared statement and its owned SQL/VM storage."
-      - name: "column_count"
-        sig: "column_count :: proc(s: ^Stmt) -> int"
-        brief: "Returns the result column count."
-      - name: "column_name"
-        sig: "column_name :: proc(s: ^Stmt, index: int) -> string"
-        brief: "Returns the result column name."
-      - name: "column_type"
-        sig: "column_type :: proc(s: ^Stmt, index: int) -> Column_Type"
-        brief: "Returns the storage class of a result column."
-      - name: "column_is_null"
-        sig: "column_is_null :: proc(s: ^Stmt, index: int) -> bool"
-        brief: "Reports whether a result column is NULL."
-      - name: "column_i64"
-        sig: "column_i64 :: proc(s: ^Stmt, index: int) -> i64"
-        brief: "Reads an integer result column."
-      - name: "column_f64"
-        sig: "column_f64 :: proc(s: ^Stmt, index: int) -> f64"
-        brief: "Reads a float result column."
-      - name: "column_text"
-        sig: "column_text :: proc(s: ^Stmt, index: int) -> string"
-        brief: "Reads a borrowed text result column."
-      - name: "column_blob"
-        sig: "column_blob :: proc(s: ^Stmt, index: int) -> []u8"
-        brief: "Reads a borrowed blob result column."
-      - name: "query_all"
-        sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
-        brief: "Runs a SELECT and returns owned rows."
-      - name: "query_all_params"
-        sig: "query_all_params :: proc(c: ^Conn, sql: string, params: []Param, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
-        brief: "Runs a parameterized SELECT and returns owned rows."
-      - name: "query_all_struct"
-        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
-        brief: "Runs a parameterized SELECT and scans into structs."
-        example: |
-          Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
-          rows, err := turso.query_all_struct(Row, c, "SELECT id, name FROM t",
-            nil, turso.Scan_Options{strict_columns = true})
-          _ = rows; _ = err
-      - name: "query_one_struct"
-        sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
-        brief: "Runs a query and scans exactly one row."
-      - name: "rows_destroy"
-        sig: "rows_destroy :: proc(rows: []Row_Owned, allocator := context.allocator)"
-        brief: "Frees owned rows returned by query_all/query_all_params."
-      - name: "row_destroy_one"
-        sig: "row_destroy_one :: proc(row: ^Row_Owned, allocator := context.allocator)"
-        brief: "Frees one owned row."
-      - name: "wal_frame_count"
-        sig: "wal_frame_count :: proc(c: ^Conn) -> int"
-        brief: "Returns the number of live WAL frames in the index."
-      - name: "wal_checkpoint"
-        sig: "wal_checkpoint :: proc(c: ^Conn, allocator := context.allocator) -> Error"
-        brief: "Flushes committed WAL frames into main storage, syncs and resets the WAL."
-        example: |
-          turso.wal_checkpoint(c) or_return
-      - name: "table_cursor"
-        sig: "table_cursor :: proc(c: ^Conn, cursor: ^BTree_Cursor, root_page: u32 = 1) -> Error"
-        brief: "Initializes a table B-tree cursor over the connection."
-      - name: "index_cursor"
-        sig: "index_cursor :: proc(c: ^Conn, cursor: ^BTree_Cursor, root_page: u32) -> Error"
-        brief: "Initializes an index B-tree cursor over a root page."
-      - name: "read_schema"
-        sig: "read_schema :: proc(c: ^Conn, allocator := context.allocator) -> (rows: []Schema_Row, err: Error)"
-        brief: "Reads sqlite_schema rows as owned Schema_Row values."
-        details: "Free with schema_rows_destroy."
-      - name: "schema_rows_destroy"
-        sig: "schema_rows_destroy :: proc(rows: []Schema_Row, allocator := context.allocator)"
-        brief: "Frees Schema_Row strings and the rows slice."
-      - name: "tx_begin"
-        sig: "tx_begin :: proc(c: ^Conn) -> Error"
-        brief: "Starts a WAL-first transaction."
-        example: |
-          turso.tx_begin(c) or_return
-          defer _ = turso.tx_rollback(c) // after commit this returns Tx_Not_Active and is harmless
-          _ = turso.tx_commit(c)
-      - name: "tx_commit"
-        sig: "tx_commit :: proc(c: ^Conn) -> Error"
-        brief: "Publishes the WAL commit frame atomically and advances pager state."
-      - name: "tx_rollback"
-        sig: "tx_rollback :: proc(c: ^Conn) -> Error"
-        brief: "Discards uncommitted dirty pages and aborts the WAL transaction."
-      - name: "tx_savepoint"
-        sig: "tx_savepoint :: proc(c: ^Conn, name: string) -> Error"
-        brief: "Pushes a nested savepoint, starting an implicit transaction if needed."
-      - name: "tx_release"
-        sig: "tx_release :: proc(c: ^Conn, name: string) -> Error"
-        brief: "Removes a named savepoint and newer ones while keeping changes."
-      - name: "tx_rollback_to"
-        sig: "tx_rollback_to :: proc(c: ^Conn, name: string) -> Error"
-        brief: "Restores pager dirty overlay, header, page count and catalog to a savepoint."
-      - name: "with_transaction"
-        sig: "with_transaction :: proc(c: ^Conn, user_data: rawptr, fn: proc(c: ^Conn, user_data: rawptr) -> Error) -> Error"
-        brief: "Runs fn inside a transaction, committing on .None and rolling back on error."
-      - name: "struct_plan_build"
-        sig: "struct_plan_build :: proc($T: typeid, s: ^Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
-        brief: "Builds a pre-resolved Struct_Plan for a prepared statement or column-name list."
-      - name: "struct_plan_destroy"
-        sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
-        brief: "Frees optional spill storage for a Struct_Plan."
-      - name: "scan_stmt_borrowed"
-        sig: "scan_stmt_borrowed :: proc(plan: ^Struct_Plan, s: ^Stmt, dst: ^$T) -> Error"
-        brief: "Scans the current row borrowing text and byte slices."
-      - name: "scan_stmt_owned"
-        sig: "scan_stmt_owned :: proc(plan: ^Struct_Plan, s: ^Stmt, dst: ^$T, allocator := context.allocator) -> Error"
-        brief: "Scans the current row copying text and byte slices."
-      - name: "quote_ident_into"
-        sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
-        brief: "Writes a double-quoted identifier into a caller buffer."
-      - name: "quote_literal_into"
-        sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
-        brief: "Writes a single-quoted SQL literal into a caller buffer."
-      - name: "quote_ident"
-        sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating identifier quoting wrapper."
-      - name: "quote_literal"
-        sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating literal quoting wrapper."
-      - name: "last_insert_rowid"
-        sig: "last_insert_rowid :: proc(c: ^Conn) -> i64"
-        brief: "Returns the last inserted rowid."
-      - name: "changes"
-        sig: "changes :: proc(c: ^Conn) -> i64"
-        brief: "Returns the changed-row count from the last write."
-    example: |
-      import turso "onaz:db/turso"
-
-      c, err := turso.open_file("app.db")
-      if err != nil { return }
-      defer turso.close(c)
-      if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != nil { return }
-  - import: "onaz:db/postgres"
-    name: "postgres"
-    path: "lib/db/postgres"
-    brief: "Pure-Odin sans-I/O PostgreSQL 18+ client with blocking and loop drivers, SCRAM/TLS, pooling, and scanning."
-    details: >-
-      Pure-Odin PostgreSQL 18+ frontend/backend protocol client. The core is
-      OS-agnostic and sans-I/O: Core consumes plaintext bytes through
-      core_feed and emits Events with borrowed slices valid until the next
-      feed. Requests protocol 3.2, accepts a 3.0 downgrade through
-      NegotiateProtocolVersion, rejects reserved 3.1 and refuses servers below
-      server_version_num 180000. Auth covers SCRAM-SHA-256 and -PLUS, MD5 and
-      cleartext; SSL_Mode is Disable, Prefer, Require or Direct with TLS 1.3
-      via onaz:crypto/tls. Queries cover simple, extended, pipelining, COPY,
-      LISTEN/NOTIFY, notices and cancel requests. Blocking and async
-      onaz:net/loop drivers reuse growable buffers; the lock-free per-loop
-      Pool and Async_Pool implement PgBouncer-style policies with DISCARD ALL
-      reset on release.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: ["onaz:crypto/tls", "onaz:net/loop"]
-    guide: "db-postgres"
-    highlights:
-      - "Protocol 3.2 startup negotiation, SCRAM-SHA-256/-PLUS, MD5, cleartext auth, SSL/TLS, and binary/text codecs."
-      - "Blocking core:net driver plus async net/loop driver and lock-free per-loop connection pool policy."
-      - "Extended-query helpers, transactions with isolation options, savepoints, zero-reflection struct scanning, and sanitizers."
-    api:
-      - name: "connect"
-        sig: "connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> Error"
-        brief: "Opens and authenticates a blocking PostgreSQL connection."
-        details: "Zero port means 5432. SSL_Mode Disable/Prefer/Require/Direct; Prefer accepts a server N response and Require fails if refused. Handles SCRAM-SHA-256/-PLUS, MD5 and cleartext."
-        example: |
-          c: pg.Conn
-          pg.connect(&c, pg.Conn_Config{
-            host = "127.0.0.1", port = 5432, user = "postgres", ssl_mode = .Prefer,
-          }) or_return
-          defer _ = pg.close(&c)
-      - name: "close"
-        sig: "close :: proc(c: ^Conn) -> Error"
-        brief: "Sends Terminate and releases connection resources."
-      - name: "exec"
-        sig: "exec :: proc(c: ^Conn, sql: string) -> Error"
-        brief: "Executes a simple SQL command."
-      - name: "query_all"
-        sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (result: Result, err: Error)"
-        brief: "Runs a simple query and returns owned rows and column metadata."
-        details: "Result{rows, tag, allocator}; free with result_destroy."
-        example: |
-          res, err := pg.query_all(&c, "SELECT 1")
-          if err == nil { defer pg.result_destroy(&res) }
-      - name: "result_destroy"
-        sig: "result_destroy :: proc(result: ^Result)"
-        brief: "Frees rows and the command tag owned by a query_all Result."
-      - name: "exec_params"
-        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> (res: Command_Result, err: Error)"
-        brief: "Runs a binary extended-query command with bound parameters."
-        details: "Parse/Bind/Describe/Execute/Sync; Param values encode binary with matching OIDs and never enter SQL text. Command_Result.tag borrows the send buffer until the next call."
-        example: |
-          res, err := pg.exec_params(&c, "INSERT INTO t VALUES ($1, $2)",
-            pg.Param("a"), pg.Param(nil))
-          if err == .None { _ = res.rows_affected }
-      - name: "query_all_struct"
-        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
-        brief: "Runs a parameterized query and scans rows into structs."
-        details: "Pre-resolves tags and Maybe offsets into Struct_Plan with 32 inline bindings plus spill; strict options validate NULL/overflow/type/UTF-8/columns. Owned string/byte fields are copied with allocator."
-        example: |
-          Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
-          rows, err := pg.query_all_struct(Row, &c,
-            "SELECT id, name FROM t WHERE id = $1", []pg.Param{pg.Param(i64(7))},
-            pg.Scan_Options{strict_columns = true, validate_utf8 = true})
-          if err == .None {
-            for &r in rows { delete(r.name) }
-            delete(rows)
-          }
-      - name: "query_one_struct"
-        sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
-        brief: "Runs a parameterized query and scans exactly one row."
-      - name: "tx_begin"
-        sig: "tx_begin :: proc(c: ^Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
-        brief: "Starts a blocking transaction with isolation and read-only options."
-        details: "Tx_Options{isolation, read_only, deferrable}; rejection of an active transaction returns Tx_Already_Active."
-        example: |
-          tx, err := pg.tx_begin(&c, pg.Tx_Options{isolation = .Serializable, read_only = true})
-          if err == .None { defer _ = pg.tx_rollback(&tx) }
-      - name: "tx_commit"
-        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
-        brief: "Commits the blocking transaction."
-      - name: "tx_rollback"
-        sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
-        brief: "Rolls back the blocking transaction."
-      - name: "tx_savepoint"
-        sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Creates an identifier-quoted savepoint inside the transaction."
-      - name: "tx_release"
-        sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Releases an identifier-quoted savepoint."
-      - name: "tx_rollback_to"
-        sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Rolls back to an identifier-quoted savepoint."
-      - name: "with_transaction"
-        sig: "with_transaction :: proc(c: ^Conn, opts: Tx_Options, user_data: rawptr, fn: proc(tx: ^Tx, user_data: rawptr) -> Error) -> Error"
-        brief: "Runs fn inside a transaction, committing on success and rolling back on error."
-      - name: "struct_plan_build"
-        sig: "struct_plan_build :: proc($T: typeid, cols: []Column_Desc, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
-        brief: "Builds a pre-resolved Struct_Plan from column descriptions."
-      - name: "struct_plan_destroy"
-        sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
-        brief: "Frees optional spill storage for a Struct_Plan."
-      - name: "scan_row_borrowed"
-        sig: "scan_row_borrowed :: proc(plan: ^Struct_Plan, fields: []Field_View, dst: ^$T) -> Error"
-        brief: "Scans one borrowed field row into dst with zero allocation."
-        details: "Per-row path uses flat offsets and kind tags with no reflection; strict validation applies."
-      - name: "scan_row_owned"
-        sig: "scan_row_owned :: proc(plan: ^Struct_Plan, fields: []Field_View, dst: ^$T, allocator := context.allocator) -> Error"
-        brief: "Scans one borrowed field row into dst copying owned fields."
-      - name: "quote_ident_into"
-        sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
-        brief: "Writes a double-quoted PostgreSQL identifier into a caller buffer."
-        details: "Doubles embedded quotes; rejects empty identifiers and NUL bytes."
-        example: |
-          buf: [128]u8
-          n, err := pg.quote_ident_into(buf[:], "select")
-          _ = n; _ = err
-      - name: "quote_literal_into"
-        sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
-        brief: "Writes a single-quoted PostgreSQL literal into a caller buffer."
-      - name: "quote_ident"
-        sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating identifier quoting wrapper."
-      - name: "quote_literal"
-        sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating literal quoting wrapper."
-      - name: "pool_init"
-        sig: "pool_init :: proc(p: ^Pool, config := DEFAULT_POOL_CONFIG) -> Error"
-        brief: "Initializes a fixed-slot lock-free per-loop pool policy."
-        details: "64 slots and 64 waiters; defaults are max_size 20, check_delay_ms 30000, max_lifetime_ms 3600000, idle_timeout_ms 600000, wait_timeout_ms 120000, connect_timeout_ms 15000 and 25% lifetime jitter."
-        example: |
-          pool: pg.Pool
-          pg.pool_init(&pool) or_return
-          defer pg.pool_destroy(&pool)
-      - name: "pool_acquire"
-        sig: "pool_acquire :: proc(p: ^Pool, now_ms: i64, waiter := Pool_Waiter(0)) -> (res: Pool_Acquire_Result, err: Error)"
-        brief: "Acquires an idle slot or requests a connect or wait."
-        details: "Pool_Acquire_Result action is Acquired, Connect or Wait; no OS call, lock or allocation is taken."
-      - name: "pool_release"
-        sig: "pool_release :: proc(p: ^Pool, handle: Pool_Handle, now_ms: i64) -> (evicted: rawptr, err: Error)"
-        brief: "Returns a checked-out slot to the idle stack or evicts it."
-      - name: "pool_discard"
-        sig: "pool_discard :: proc(p: ^Pool, handle: Pool_Handle) -> (connection: rawptr, err: Error)"
-        brief: "Removes a broken slot and returns its connection for the driver to close."
-      - name: "pool_sweep"
-        sig: "pool_sweep :: proc(p: ^Pool, now_ms: i64) -> []Pool_Eviction"
-        brief: "Evicts expired idle slots and times out FIFO waiters."
-      - name: "pool_stats"
-        sig: "pool_stats :: proc(p: ^Pool) -> Pool_Stats"
-        brief: "Returns a point-in-time pool snapshot."
-      - name: "pool_destroy"
-        sig: "pool_destroy :: proc(p: ^Pool) -> []Pool_Eviction"
-        brief: "Frees pool slots and returns eviction records for connections to close."
-      - name: "async_conn_init"
-        sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Core_Config, tls_cfg: Maybe(tls.Client_Config), cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
-        brief: "Initializes an async PostgreSQL connection on a caller-owned loop."
-        details: "Core_Config is Startup_Config (user, database, password, application_name, channel binding, nonce, extra). Callbacks: on_ready, on_event, on_error, on_close, user_data. No internal threads or locks."
-        example: |
-          cbs := pg.Async_Conn_Callbacks{
-            on_ready = proc(c: ^pg.Async_Conn, ud: rawptr) {},
-            on_event = proc(c: ^pg.Async_Conn, ev: pg.Event, ud: rawptr) {},
-          }
-          _ = pg.async_conn_init(&conn, l, pg.Core_Config{user = "app", database = "app"}, nil, cbs)
-      - name: "async_conn_connect_tcp"
-        sig: "async_conn_connect_tcp :: proc(c: ^Async_Conn, ep: net.Endpoint) -> Error"
-        brief: "Starts a nonblocking TCP connection for an async connection."
-      - name: "async_conn_connect_unix"
-        sig: "async_conn_connect_unix :: proc(c: ^Async_Conn, path: string) -> Error"
-        brief: "Starts a nonblocking Unix socket connection."
-      - name: "async_conn_query"
-        sig: "async_conn_query :: proc(c: ^Async_Conn, sql: string) -> Error"
-        brief: "Sends one simple Query on an async connection."
-      - name: "async_conn_send_raw"
-        sig: "async_conn_send_raw :: proc(c: ^Async_Conn, wire_bytes: []u8) -> Error"
-        brief: "Sends arbitrary pipelined frontend messages built with write_parse/write_bind/write_execute/write_sync."
-      - name: "async_conn_close"
-        sig: "async_conn_close :: proc(c: ^Async_Conn)"
-        brief: "Sends Terminate and TLS close_notify best effort and closes the socket."
-      - name: "async_conn_destroy"
-        sig: "async_conn_destroy :: proc(c: ^Async_Conn)"
-        brief: "Releases async connection buffers, TLS keys and Core spills."
-      - name: "async_pool_init"
-        sig: "async_pool_init :: proc(p: ^Async_Pool, l: ^nloop.Loop, cfg: Async_Pool_Config, allocator := context.allocator) -> Error"
-        brief: "Initializes a per-loop async connection pool with policy, startup, TLS and endpoint config."
-      - name: "async_pool_acquire"
-        sig: "async_pool_acquire :: proc(p: ^Async_Pool, now_ms: i64, cb: Async_Pool_Callback) -> Error"
-        brief: "Acquires an idle async connection, starts a connect or queues a FIFO waiter."
-      - name: "async_pool_release"
-        sig: "async_pool_release :: proc(p: ^Async_Pool, handle: Pool_Handle, now_ms: i64) -> Error"
-        brief: "Sends DISCARD ALL and returns the async slot on Ready."
-      - name: "async_pool_sweep"
-        sig: "async_pool_sweep :: proc(p: ^Async_Pool, now_ms: i64) -> Error"
-        brief: "Evicts expired idle connections and times out waiters."
-      - name: "async_pool_destroy"
-        sig: "async_pool_destroy :: proc(p: ^Async_Pool)"
-        brief: "Closes every async slot and frees pool memory."
-    example: |
-      import pg "onaz:db/postgres"
-
-      c: pg.Conn
-      if err := pg.connect(&c, pg.Conn_Config{host = "127.0.0.1", port = 5432, user = "postgres"}); err != .None { return }
-      defer pg.close(&c)
-      rows, err := pg.query_all(&c, "SELECT 1")
-      if err == .None { defer pg.result_destroy(&rows) }
-  - import: "onaz:db/mysql"
-    name: "mysql"
-    path: "lib/db/mysql"
-    brief: "Pure-Odin MySQL and MariaDB wire client with blocking and loop drivers, TLS, compression, transactions, and scanning."
-    details: >-
-      Pure-Odin MySQL and MariaDB wire client with an OS-agnostic sans-I/O
-      core and thin blocking (core:net) and async (onaz:net/loop) drivers.
-      Implements handshake v10, capability negotiation, mysql_native_password,
-      caching_sha2_password fast/full auth (clear text over TLS or RSA-OAEP),
-      MariaDB client_ed25519, text and binary result sets, multiple result
-      sets and optional LOAD DATA LOCAL (disabled by default). TLS uses
-      onaz:crypto/tls; wire compression supports zlib and Zstandard with lazy
-      reusable codecs and a bounded 8 MiB decode window. Binary parameters use
-      COM_STMT_PREPARE/EXECUTE/CLOSE. Sanitizers, transactions/savepoints,
-      strict Struct_Plan scanning and fixed-slot Pool/Async_Pool are included.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: ["onaz:compress/zstd", "onaz:crypto/tls", "onaz:net/loop"]
-    guide: "db-mysql"
-    highlights:
-      - "Handshake v10, mysql_native_password, caching_sha2_password, MariaDB ed25519 auth, TLS, and zlib/zstd compressed framing."
-      - "Low-tier sans-I/O Core, blocking high-tier connect/exec/query_all, and async Async_Conn with pooling on the loop."
-      - "Binary prepared parameters, transactions with isolation/read-only modes, savepoints, strict struct scanning, and sanitizers."
-    api:
-      - name: "connect"
-        sig: "connect :: proc(host: string, port: int, cfg: Client_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
-        brief: "Opens and authenticates a blocking MySQL/MariaDB connection."
-        details: "Client_Config covers user, password, database, use_tls, allow_cleartext_auth, compress_zlib, compress_zstd, zstd_compression_level, multi_statements, multi_results, allow_load_data_local, connect_attrs and tls_config."
-        example: |
-          conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{
-            user = "root", database = "app", use_tls = true, compress_zstd = true,
-          })
-          if err != .None { return }
-          defer mysql.close(conn)
-      - name: "close"
-        sig: "close :: proc(conn: ^Conn)"
-        brief: "Closes the connection and frees its buffers."
-      - name: "exec"
-        sig: "exec :: proc(conn: ^Conn, sql: string) -> Error"
-        brief: "Executes a SQL command."
-        example: |
-          err := mysql.exec(conn, "CREATE TABLE IF NOT EXISTS t (id BIGINT PRIMARY KEY)")
-      - name: "query_all"
-        sig: "query_all :: proc(conn: ^Conn, sql: string, allocator := context.allocator) -> (res: Query_Result, err: Error)"
-        brief: "Runs a query and returns result rows and columns."
-        details: "Query_Result owns columns and row Values; free with query_result_destroy."
-        example: |
-          res, err := mysql.query_all(conn, "SELECT id, name FROM t")
-          if err == .None { defer mysql.query_result_destroy(&res) }
-      - name: "query_result_destroy"
-        sig: "query_result_destroy :: proc(res: ^Query_Result)"
-        brief: "Frees a Query_Result allocated by query_all."
-      - name: "exec_params"
-        sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Query_Param) -> (OK_Packet, Error)"
-        brief: "Executes a binary prepared statement with parameters."
-        details: "COM_STMT_PREPARE/EXECUTE/CLOSE; Query_Param is union { i16, i32, i64, u64, f32, f64, bool, string, []u8 } with nil for NULL."
-        example: |
-          ok, err := mysql.exec_params(conn, "INSERT INTO t (name) VALUES (?)",
-            mysql.Query_Param("ada"))
-          _ = ok; _ = err
-      - name: "query_all_struct"
-        sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Query_Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
-        brief: "Runs a parameterized query and scans rows into structs."
-        details: "Struct_Plan resolves db tags, offsets and Maybe tags once; owned fields are copied with allocator and freed via struct_values_destroy."
-        example: |
-          Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
-          rows, err := mysql.query_all_struct(Row, conn,
-            "SELECT id, name FROM t WHERE id > ?", []mysql.Query_Param{mysql.Query_Param(i64(0))},
-            mysql.Scan_Options{strict_columns = true, validate_utf8 = true})
-          if err == .None { defer mysql.struct_values_destroy(Row, rows) }
-      - name: "query_one_struct"
-        sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Query_Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
-        brief: "Runs a parameterized query and scans exactly one row."
-      - name: "struct_value_destroy"
-        sig: "struct_value_destroy :: proc($T: typeid, dst: ^T, allocator := context.allocator)"
-        brief: "Frees owned string and byte fields of one scanned struct."
-      - name: "struct_values_destroy"
-        sig: "struct_values_destroy :: proc($T: typeid, values: []T, allocator := context.allocator)"
-        brief: "Frees owned fields of each scanned row and the slice."
-      - name: "tx_begin"
-        sig: "tx_begin :: proc(tx: ^Tx, conn: ^Conn, opts := Tx_Options{}) -> Error"
-        brief: "Starts a transaction with isolation and read-only options."
-        details: "Issues SET TRANSACTION ISOLATION LEVEL when requested and START TRANSACTION [READ ONLY]. Passing an active Tx returns Tx_Already_Active."
-        example: |
-          tx: mysql.Tx
-          mysql.tx_begin(&tx, conn, mysql.Tx_Options{isolation = .Read_Committed}) or_return
-          defer if tx.active { _ = mysql.tx_rollback(&tx) }
-          _ = mysql.tx_commit(&tx)
-      - name: "tx_commit"
-        sig: "tx_commit :: proc(tx: ^Tx) -> Error"
-        brief: "Commits the transaction."
-      - name: "tx_rollback"
-        sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
-        brief: "Rolls back the transaction."
-      - name: "tx_savepoint"
-        sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Creates an identifier-quoted savepoint."
-      - name: "tx_release"
-        sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Releases an identifier-quoted savepoint."
-      - name: "tx_rollback_to"
-        sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
-        brief: "Rolls back to an identifier-quoted savepoint."
-      - name: "with_transaction"
-        sig: "with_transaction :: proc(conn: ^Conn, user_data: rawptr, fn: Tx_Callback, opts := Tx_Options{}) -> Error"
-        brief: "Runs fn in a transaction, committing on success and rolling back on error."
-      - name: "struct_plan_build"
-        sig: "struct_plan_build :: proc($T: typeid, cols: []Column_Def, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
-        brief: "Builds a pre-resolved Struct_Plan from column metadata."
-      - name: "struct_plan_destroy"
-        sig: "struct_plan_destroy :: proc(plan: ^Struct_Plan)"
-        brief: "Frees optional spill storage for a Struct_Plan."
-      - name: "scan_binary_row_borrowed"
-        sig: "scan_binary_row_borrowed :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T) -> Error"
-        brief: "Scans a binary-protocol row into dst with zero allocation."
-      - name: "scan_text_row_borrowed"
-        sig: "scan_text_row_borrowed :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T) -> Error"
-        brief: "Scans a text-protocol row into dst with zero allocation."
-      - name: "scan_binary_row_owned"
-        sig: "scan_binary_row_owned :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T, allocator := context.allocator) -> Error"
-        brief: "Scans a binary row copying owned string and byte fields."
-      - name: "scan_text_row_owned"
-        sig: "scan_text_row_owned :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T, allocator := context.allocator) -> Error"
-        brief: "Scans a text row copying owned string and byte fields."
-      - name: "quote_ident_into"
-        sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
-        brief: "Writes a backtick-quoted identifier into a caller buffer."
-        details: "Doubles embedded backticks; rejects empty identifiers and NUL bytes."
-        example: |
-          buf: [128]u8
-          n, err := mysql.quote_ident_into(buf[:], "select")
-          _ = n; _ = err
-      - name: "quote_literal_into"
-        sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
-        brief: "Writes a single-quoted MySQL literal escaping quotes, backslash, CR, LF and Ctrl-Z."
-        details: "Injection-safe under NO_BACKSLASH_ESCAPES; use binary parameters for exact data in that mode."
-      - name: "quote_ident"
-        sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating identifier quoting wrapper."
-      - name: "quote_literal"
-        sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
-        brief: "Allocating literal quoting wrapper."
-      - name: "pool_init"
-        sig: "pool_init :: proc(p: ^Pool, config: Pool_Config = {}) -> Error"
-        brief: "Initializes a fixed-array 128-slot per-loop pool."
-        details: "Defaults: max size 20, check delay 30 s, lifetime 3600 s, idle timeout 600 s, reserve 0, reserve timeout 5 s, waiter timeout 120 s, connect timeout 15 s, 25% jitter."
-        example: |
-          pool: mysql.Pool
-          mysql.pool_init(&pool) or_return
-          defer {
-            for ev in mysql.pool_destroy(&pool) { _ = ev }
-          }
-      - name: "pool_checkout"
-        sig: "pool_checkout :: proc(p: ^Pool, now_ms: i64) -> (res: Pool_Checkout, err: Error)"
-        brief: "Checks out a slot or returns a waiter token or connect request."
-        details: "Returned slots require COM_RESET_CONNECTION: on Pool_Action.Reset drive the command and call pool_reset_done."
-      - name: "pool_return"
-        sig: "pool_return :: proc(p: ^Pool, h: Pool_Handle, now_ms: i64) -> Error"
-        brief: "Returns a checked-out slot for reset and reuse."
-      - name: "pool_reset_done"
-        sig: "pool_reset_done :: proc(p: ^Pool, h: Pool_Handle) -> Error"
-        brief: "Marks COM_RESET_CONNECTION complete and makes the slot reusable."
-      - name: "pool_discard"
-        sig: "pool_discard :: proc(p: ^Pool, h: Pool_Handle) -> Error"
-        brief: "Discards a slot and marks its connection for close."
-      - name: "pool_reap"
-        sig: "pool_reap :: proc(p: ^Pool, now_ms: i64) -> (closed: int, err: Error)"
-        brief: "Evicts expired idle slots and wakes waiters."
-      - name: "async_conn_init"
-        sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Client_Config, cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
-        brief: "Initializes an async MySQL/MariaDB connection on a caller-owned loop."
-        details: "Async_Conn_Callbacks has on_ready, on_event, on_error, on_close and user_data; zero internal threads and zero locks."
-        example: |
-          cbs := mysql.Async_Conn_Callbacks{
-            on_ready = proc(c: ^mysql.Async_Conn, ud: rawptr) {},
-            on_event = proc(c: ^mysql.Async_Conn, ev: mysql.Event, ud: rawptr) {},
-          }
-          mysql.async_conn_init(&conn, l, mysql.Client_Config{user = "app"}, cbs) or_return
-      - name: "async_conn_connect_tcp"
-        sig: "async_conn_connect_tcp :: proc(c: ^Async_Conn, ep: net.Endpoint) -> Error"
-        brief: "Starts a nonblocking TCP connection for an async connection."
-      - name: "async_conn_connect_unix"
-        sig: "async_conn_connect_unix :: proc(c: ^Async_Conn, path: string) -> Error"
-        brief: "Starts a nonblocking Unix socket connection."
-      - name: "async_conn_query"
-        sig: "async_conn_query :: proc(c: ^Async_Conn, sql: string) -> Error"
-        brief: "Sends one nonblocking SQL query."
-      - name: "async_conn_ping"
-        sig: "async_conn_ping :: proc(c: ^Async_Conn) -> Error"
-        brief: "Sends COM_PING without blocking."
-      - name: "async_conn_reset_connection"
-        sig: "async_conn_reset_connection :: proc(c: ^Async_Conn) -> Error"
-        brief: "Sends COM_RESET_CONNECTION for pooled reuse."
-      - name: "async_conn_stmt_prepare"
-        sig: "async_conn_stmt_prepare :: proc(c: ^Async_Conn, sql: string) -> Error"
-        brief: "Sends COM_STMT_PREPARE for later binary execute."
-      - name: "async_conn_stmt_execute"
-        sig: "async_conn_stmt_execute :: proc(c: ^Async_Conn, stmt_id: u32, params: []Param, new_params_bound := true) -> Error"
-        brief: "Sends COM_STMT_EXECUTE with binary parameters."
-      - name: "async_conn_send_raw"
-        sig: "async_conn_send_raw :: proc(c: ^Async_Conn, wire_bytes: []u8) -> Error"
-        brief: "Sends raw frontend protocol bytes on an async connection."
-      - name: "async_conn_close"
-        sig: "async_conn_close :: proc(c: ^Async_Conn)"
-        brief: "Sends COM_QUIT best effort and closes the socket."
-      - name: "async_conn_destroy"
-        sig: "async_conn_destroy :: proc(c: ^Async_Conn)"
-        brief: "Releases async connection buffers and state."
-      - name: "async_pool_init"
-        sig: "async_pool_init :: proc(p: ^Async_Pool, l: ^nloop.Loop, cfg: Async_Pool_Config, allocator := context.allocator) -> Error"
-        brief: "Initializes a fixed-slot async pool bound to one loop."
-      - name: "async_pool_acquire"
-        sig: "async_pool_acquire :: proc(p: ^Async_Pool, now_ms: i64, cb: Async_Pool_Callback) -> Error"
-        brief: "Acquires an idle async slot, starts a connect or queues a FIFO waiter."
-      - name: "async_pool_release"
-        sig: "async_pool_release :: proc(p: ^Async_Pool, handle: Pool_Handle, now_ms: i64) -> Error"
-        brief: "Sends COM_RESET_CONNECTION and returns the slot on completion."
-      - name: "async_pool_sweep"
-        sig: "async_pool_sweep :: proc(p: ^Async_Pool, now_ms: i64) -> Error"
-        brief: "Reaps expired idle slots and times out waiters."
-      - name: "async_pool_destroy"
-        sig: "async_pool_destroy :: proc(p: ^Async_Pool)"
-        brief: "Closes every slot and frees pool memory."
-    example: |
-      import mysql "onaz:db/mysql"
-
-      conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{user = "root"})
-      if err != nil { return }
-      defer mysql.close(conn)
-      if err = mysql.exec(conn, "SELECT 1"); err != nil { return }
-  - import: "onaz:db/redis"
-    name: "redis"
-    path: "lib/db/redis"
-    brief: "Sans-I/O SIMD RESP2/RESP3 client with blocking and net/loop drivers, pipelining, pub/sub, transactions and fixed-slot pool."
-    details: >-
-      Pure-Odin Redis and Valkey client with one sans-I/O RESP2/RESP3
-      protocol core serving a blocking core:net driver (TLS 1.3) and an async
-      onaz:net/loop driver. resp_parse uses a portable core:simd '\\r' line
-      scanner with scalar fallback, parses all RESP2 and RESP3 kinds into a
-      flat Node tape with borrowed zero-copy strings and incremental
-      .Need_More on partial input. encode_cmd_bytes appends allocation-free
-      multibulk commands into reusable buffers; Owned_Reply clones tape and
-      wire bytes for retention. Blocking Conn exposes generic do_cmd and
-      typed string/hash/list/set/zset/pubsub/stream commands, pipelines and
-      MULTI/EXEC. Async_Conn reports replies through Async_Callbacks. Pool is
-      a fixed-array lock-free per-loop policy with generational handles.
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    status: "stable"
-    depends: ["onaz:net/loop", "onaz:crypto/tls"]
-    guide: "db-redis"
-    highlights:
-      - "Portable SIMD RESP2/RESP3 parser into a flat Node tape with zero-copy borrowed strings and bounded limits."
-      - "Blocking TLS-capable and async net/loop drivers with pipelines, pub/sub, streams and MULTI/EXEC."
-      - "Allocation-free RESP command encoder and lock-free fixed-slot per-loop pool policy."
-    api:
-      - name: "resp_parse"
-        sig: "resp_parse :: proc(buf: []u8, nodes_buf: ^[dynamic]Node, limits := Limits{}) -> (reply: Reply, consumed: int, err: Error)"
-        brief: "Parses one RESP2/RESP3 value into a borrowed flat Node tape."
-        details: "Node.str_val borrows buf; aggregate children are contiguous tape ranges. Returned Reply is valid until the next parse reuse; consumed reports bytes read. Returns .Need_More on partial input. Limits default to depth 128, 1M nodes, 512 MiB bulk and 1M aggregate children."
-        example: |
-          nodes: [dynamic]redis.Node
-          defer delete(nodes)
-          reply, consumed, err := redis.resp_parse(wire, &nodes)
-          if err == .None {
-            text, serr := redis.reply_string(reply)
-            _ = text; _ = serr; _ = consumed
-          }
-      - name: "reply_string"
-        sig: "reply_string :: proc(r: Reply) -> (value: string, err: Error)"
-        brief: "Returns the string of a string-like root or explicit Nil_Reply/Server_Error/Wrong_Type."
-        details: "Accepts Simple_String, Bulk_String, Verbatim_String and Big_Number; map error kinds with reply_status_error."
-      - name: "reply_integer"
-        sig: "reply_integer :: proc(r: Reply) -> (value: i64, err: Error)"
-        brief: "Returns the integer of an integer root or a typed error."
-      - name: "reply_root"
-        sig: "reply_root :: proc(r: Reply) -> (node: Node, ok: bool)"
-        brief: "Returns the root Node of a Reply."
-      - name: "reply_len"
-        sig: "reply_len :: proc(r: Reply, node: Node) -> int"
-        brief: "Returns the direct child count of an aggregate node."
-      - name: "reply_child"
-        sig: "reply_child :: proc(r: Reply, node: Node, idx: int) -> (child: Node, ok: bool)"
-        brief: "Returns direct child idx of an aggregate node."
-        example: |
-          root, _ := redis.reply_root(reply)
-          for i in 0 ..< redis.reply_len(reply, root) {
-            child, _ := redis.reply_child(reply, root, i)
-            _ = child.kind
-          }
-      - name: "reply_status_error"
-        sig: "reply_status_error :: proc(r: Reply) -> Error"
-        brief: "Maps a status or error root to None, Server_Error or Wrong_Type."
-      - name: "reply_clone"
-        sig: "reply_clone :: proc(src: Reply, wire: []u8, allocator := context.allocator) -> (out: Owned_Reply, err: Error)"
-        brief: "Deep-copies a borrowed Reply and its wire bytes into an Owned_Reply."
-        example: |
-          owned, err := redis.reply_clone(reply, wire, context.allocator)
-          if err == .None { defer redis.reply_destroy(&owned) }
-      - name: "reply_destroy"
-        sig: "reply_destroy :: proc(r: ^Owned_Reply)"
-        brief: "Frees an Owned_Reply's node tape and copied wire bytes."
-      - name: "replies_destroy"
-        sig: "replies_destroy :: proc(replies: []Owned_Reply)"
-        brief: "Frees every Owned_Reply in a slice and the slice itself."
-      - name: "encode_cmd_bytes"
-        sig: "encode_cmd_bytes :: proc(dst: ^[dynamic]u8, args: [][]u8) -> Error"
-        brief: "Appends one RESP multibulk command without allocation."
-        details: "Keeps existing buffer content so commands can be pipelined before one write."
-        example: |
-          buf: [dynamic]u8
-          defer delete(buf)
-          _ = redis.encode_cmd_bytes(&buf, [][]u8{
-            transmute([]u8)string("SET"), transmute([]u8)string("k"), transmute([]u8)string("v"),
-          })
-      - name: "connect"
-        sig: "connect :: proc(c: ^Conn, opts: Connect_Options, allocator := context.allocator) -> Error"
-        brief: "Opens a blocking Redis/Valkey connection and runs startup."
-        details: "Connect_Options{host, port, username, password, db, resp3, use_tls, timeout_ms}; port 0 uses 6379. Blocking TLS uses onaz:crypto/tls TLS 1.3; timeout_ms is stored but OS socket timeouts are not armed yet."
-        example: |
-          c: redis.Conn
-          redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}) or_return
-          defer _ = redis.close(&c)
-      - name: "close"
-        sig: "close :: proc(c: ^Conn) -> Error"
-        brief: "Closes the blocking connection and frees reusable buffers."
-      - name: "do_cmd"
-        sig: "do_cmd :: proc(c: ^Conn, args: ..string) -> (reply: Owned_Reply, err: Error)"
-        brief: "Runs any Redis command and returns an Owned_Reply."
-        details: "Caller must call reply_destroy on the returned reply."
-      - name: "pipeline_begin"
-        sig: "pipeline_begin :: proc(c: ^Conn) -> Error"
-        brief: "Starts buffering pipelined commands on a blocking connection."
-        example: |
-          redis.pipeline_begin(&c) or_return
-          redis.pipeline_cmd(&c, "SET", "a", "1") or_return
-          redis.pipeline_cmd(&c, "INCR", "n") or_return
-          replies, err := redis.pipeline_exec(&c)
-          if err == .None { defer redis.replies_destroy(replies) }
-      - name: "pipeline_cmd"
-        sig: "pipeline_cmd :: proc(c: ^Conn, args: ..string) -> Error"
-        brief: "Appends one encoded command to the active pipeline buffer."
-      - name: "pipeline_exec"
-        sig: "pipeline_exec :: proc(c: ^Conn, allocator := context.allocator) -> (replies: []Owned_Reply, err: Error)"
-        brief: "Sends all pipelined commands and returns one Owned_Reply per command."
-      - name: "pipeline"
-        sig: "pipeline :: proc(c: ^Conn, cmds: [][]string, allocator := context.allocator) -> (replies: []Owned_Reply, err: Error)"
-        brief: "One-shot pipelined execution of a command list."
-      - name: "get"
-        sig: "get :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
-        brief: "Runs GET and returns the owned reply."
-      - name: "set"
-        sig: "set :: proc(c: ^Conn, key, value: string) -> Error"
-        brief: "Runs SET and checks the status reply."
-      - name: "set_ex"
-        sig: "set_ex :: proc(c: ^Conn, key, value: string, ttl_seconds: int) -> Error"
-        brief: "Runs SET with an expiry in seconds."
-      - name: "del"
-        sig: "del :: proc(c: ^Conn, keys: ..string) -> (i64, Error)"
-        brief: "Deletes keys and returns the deleted count."
-      - name: "exists"
-        sig: "exists :: proc(c: ^Conn, keys: ..string) -> (i64, Error)"
-        brief: "Returns how many keys exist."
-      - name: "incr"
-        sig: "incr :: proc(c: ^Conn, key: string) -> (i64, Error)"
-        brief: "Increments an integer key."
-      - name: "decr"
-        sig: "decr :: proc(c: ^Conn, key: string) -> (i64, Error)"
-        brief: "Decrements an integer key."
-      - name: "expire"
-        sig: "expire :: proc(c: ^Conn, key: string, seconds: i64) -> (updated: bool, err: Error)"
-        brief: "Sets a key TTL in seconds."
-      - name: "ttl"
-        sig: "ttl :: proc(c: ^Conn, key: string) -> (i64, Error)"
-        brief: "Returns the remaining TTL in seconds."
-      - name: "mget"
-        sig: "mget :: proc(c: ^Conn, keys: ..string) -> (Owned_Reply, Error)"
-        brief: "Fetches multiple keys in one command."
-      - name: "mset"
-        sig: "mset :: proc(c: ^Conn, pairs: ..string) -> Error"
-        brief: "Sets alternating key/value pairs in one command."
-      - name: "hget"
-        sig: "hget :: proc(c: ^Conn, key, field: string) -> (Owned_Reply, Error)"
-        brief: "Fetches one hash field."
-      - name: "hset"
-        sig: "hset :: proc(c: ^Conn, key, field, value: string) -> (i64, Error)"
-        brief: "Sets one hash field and returns added count."
-      - name: "hgetall"
-        sig: "hgetall :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
-        brief: "Returns all hash fields and values as one array reply."
-      - name: "lpush"
-        sig: "lpush :: proc(c: ^Conn, key: string, values: ..string) -> (i64, Error)"
-        brief: "Pushes values to the list head."
-      - name: "rpush"
-        sig: "rpush :: proc(c: ^Conn, key: string, values: ..string) -> (i64, Error)"
-        brief: "Pushes values to the list tail."
-      - name: "lpop"
-        sig: "lpop :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
-        brief: "Pops a value from the list head."
-      - name: "rpop"
-        sig: "rpop :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
-        brief: "Pops a value from the list tail."
-      - name: "lrange"
-        sig: "lrange :: proc(c: ^Conn, key: string, start, stop: int) -> (Owned_Reply, Error)"
-        brief: "Returns a list range."
-      - name: "sadd"
-        sig: "sadd :: proc(c: ^Conn, key: string, members: ..string) -> (i64, Error)"
-        brief: "Adds set members and returns added count."
-      - name: "smembers"
-        sig: "smembers :: proc(c: ^Conn, key: string) -> (Owned_Reply, Error)"
-        brief: "Returns all set members."
-      - name: "zadd"
-        sig: "zadd :: proc(c: ^Conn, key: string, score: f64, member: string) -> (i64, Error)"
-        brief: "Adds a sorted-set member with a score."
-      - name: "zrange"
-        sig: "zrange :: proc(c: ^Conn, key: string, start, stop: int) -> (Owned_Reply, Error)"
-        brief: "Returns a sorted-set range."
-      - name: "publish"
-        sig: "publish :: proc(c: ^Conn, channel, message: string) -> (i64, Error)"
-        brief: "Publishes a pub/sub message and returns the subscriber count."
-      - name: "subscribe"
-        sig: "subscribe :: proc(c: ^Conn, channel: string) -> (Owned_Reply, Error)"
-        brief: "Subscribes to a channel and returns the confirmation reply."
-      - name: "xadd"
-        sig: "xadd :: proc(c: ^Conn, key, id: string, fields: ..string) -> (Owned_Reply, Error)"
-        brief: "Adds a stream entry from alternating field/value strings."
-      - name: "xread"
-        sig: "xread :: proc(c: ^Conn, key, id: string, count := 0) -> (Owned_Reply, Error)"
-        brief: "Reads stream entries from an id with an optional count."
-      - name: "multi"
-        sig: "multi :: proc(c: ^Conn) -> Error"
-        brief: "Starts a MULTI/EXEC transaction."
-      - name: "exec"
-        sig: "exec :: proc(c: ^Conn) -> (Owned_Reply, Error)"
-        brief: "Executes queued MULTI commands and returns the array reply."
-      - name: "discard"
-        sig: "discard :: proc(c: ^Conn) -> Error"
-        brief: "Discards queued MULTI commands."
-      - name: "async_connect"
-        sig: "async_connect :: proc(c: ^Async_Conn, l: ^nloop.Loop, opts: Connect_Options, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
-        brief: "Resolves the endpoint and connects an async Redis connection on a loop."
-        details: "Async_Callbacks{on_connect, on_reply, on_error, on_close, user_data}. on_reply receives Owned_Reply ownership and must call reply_destroy. Async TLS is not enabled in this milestone: use_tls returns Invalid_Argument."
-        example: |
-          cbs := redis.Async_Callbacks{
-            on_reply = proc(c: ^redis.Async_Conn, reply: redis.Owned_Reply, ud: rawptr) {
-              defer redis.reply_destroy(&reply)
-            },
-          }
-          redis.async_connect(&conn, loop, redis.Connect_Options{host = "127.0.0.1"}, cbs) or_return
-      - name: "async_send_cmd"
-        sig: "async_send_cmd :: proc(c: ^Async_Conn, args: ..string) -> Error"
-        brief: "Queues one Redis command on an async connection."
-        details: "Uses the same encoder and parser as the blocking driver; replies arrive asynchronously on Async_Callbacks.on_reply."
-        example: |
-          redis.async_send_cmd(&conn, "GET", "greeting") or_return
-      - name: "async_close"
-        sig: "async_close :: proc(c: ^Async_Conn)"
-        brief: "Closes the async connection socket once."
-      - name: "async_destroy"
-        sig: "async_destroy :: proc(c: ^Async_Conn)"
-        brief: "Frees async connection buffers and state."
-      - name: "pool_init"
-        sig: "pool_init :: proc(p: ^Pool, config := DEFAULT_POOL_CONFIG) -> Error"
-        brief: "Initializes a fixed-slot lock-free per-loop pool (64 slots, 64 waiters)."
-        details: "Pool_Config uses PgBouncer-style defaults (max 20, lifetime 1 h, idle 10 min, waiter 2 min, 25% jitter) and caller-supplied now_ms for all time."
-        example: |
-          pool: redis.Pool
-          redis.pool_init(&pool) or_return
-      - name: "pool_acquire"
-        sig: "pool_acquire :: proc(p: ^Pool, now_ms: i64, waiter := Pool_Waiter(0)) -> (res: Pool_Acquire_Result, err: Error)"
-        brief: "Acquires an idle connection slot or requests Connect or Wait."
-      - name: "pool_attach"
-        sig: "pool_attach :: proc(p: ^Pool, handle: Pool_Handle, connection: rawptr, now_ms: i64) -> Error"
-        brief: "Binds a driver connection to a checked-out pool handle."
-      - name: "pool_release"
-        sig: "pool_release :: proc(p: ^Pool, handle: Pool_Handle, now_ms: i64) -> (evicted: rawptr, err: Error)"
-        brief: "Returns a slot for idle reuse or evicts it."
-      - name: "pool_discard"
-        sig: "pool_discard :: proc(p: ^Pool, handle: Pool_Handle) -> (connection: rawptr, err: Error)"
-        brief: "Discards a slot and returns its connection for closing."
-      - name: "pool_sweep"
-        sig: "pool_sweep :: proc(p: ^Pool, now_ms: i64) -> []Pool_Eviction"
-        brief: "Evicts expired idle slots and times out waiters."
-      - name: "pool_stats"
-        sig: "pool_stats :: proc(p: ^Pool) -> Pool_Stats"
-        brief: "Returns a point-in-time pool snapshot."
-      - name: "pool_destroy"
-        sig: "pool_destroy :: proc(p: ^Pool) -> []Pool_Eviction"
-        brief: "Frees every slot and returns eviction records for connections to close."
-    example: |
-      import redis "onaz:db/redis"
-
-      c: redis.Conn
-      redis.connect(&c, redis.Connect_Options{host = "127.0.0.1", port = 6379}) or_return
-      defer _ = redis.close(&c)
-      redis.set(&c, "key", "value") or_return
-      reply, err := redis.get(&c, "key")
+      stmt, err := db.prepare(conn, "SELECT id FROM items WHERE id > ?")
       if err == .None {
-        defer redis.reply_destroy(&reply)
-        value, _ := redis.reply_string(reply.reply)
-        _ = value
+        defer db.finalize(&stmt)
       }
+  - name: "bind_params"
+    sig: "bind_params :: proc(s: ^Stmt, params: []Param) -> Error"
+    brief: "Binds parameters by 1-based position on a prepared statement."
+  - name: "step"
+    sig: "step :: proc(s: ^Stmt) -> (Step_Result, Error)"
+    brief: "Advances a prepared statement to the next row or completion."
+    details: "Returns Row or Done. Low-tier per-row cursors are native on SQLite and Turso; PostgreSQL and MySQL execute their native batch path."
+  - name: "reset"
+    sig: "reset :: proc(s: ^Stmt)"
+    brief: "Resets a prepared statement for another execution."
+  - name: "finalize"
+    sig: "finalize :: proc(s: ^Stmt)"
+    brief: "Releases a prepared statement and its cached SQL or native handle."
+  - name: "row_of"
+    sig: "row_of :: proc(stmt: ^Stmt) -> Row"
+    brief: "Resolves a borrowed Row view for column access."
+    example: |
+      row := db.row_of(&stmt)
+      for i in 0 ..< db.row_column_count(row) {
+        _ = db.row_column_name(row, i)
+        _ = db.row_text(row, i)
+      }
+  - name: "row_column_count"
+    sig: "row_column_count :: proc(row: Row) -> int"
+    brief: "Returns the number of result columns."
+  - name: "row_column_name"
+    sig: "row_column_name :: proc(row: Row, index: int) -> string"
+    brief: "Returns the column name at index."
+  - name: "row_column_type"
+    sig: "row_column_type :: proc(row: Row, index: int) -> Column_Type"
+    brief: "Returns the unified storage class Null, Integer, Real, Text or Blob."
+  - name: "row_is_null"
+    sig: "row_is_null :: proc(row: Row, index: int) -> bool"
+    brief: "Reports whether the current column is NULL."
+  - name: "row_i64"
+    sig: "row_i64 :: proc(row: Row, index: int) -> i64"
+    brief: "Reads an integer column from the current row."
+  - name: "row_f64"
+    sig: "row_f64 :: proc(row: Row, index: int) -> f64"
+    brief: "Reads a floating-point column from the current row."
+  - name: "row_text"
+    sig: "row_text :: proc(row: Row, index: int) -> string"
+    brief: "Reads a borrowed text column from the current row."
+    details: "Borrowed slices stay valid only until the next step or reset; copy to keep beyond the row."
+  - name: "row_blob"
+    sig: "row_blob :: proc(row: Row, index: int) -> []u8"
+    brief: "Reads a borrowed blob column from the current row."
+  - name: "tx_begin"
+    sig: "tx_begin :: proc(c: Conn, opts := Tx_Options{}) -> (tx: Tx, err: Error)"
+    brief: "Starts a transaction with optional isolation and read-only settings."
+    details: "Tx_Options{isolation, read_only, deferrable}. PostgreSQL and MySQL honor isolation/read-only; SQLite and Turso use plain BEGIN semantics and ignore those options."
+    example: |
+      tx, err := db.tx_begin(conn, db.Tx_Options{isolation = .Serializable})
+      if err == .None {
+        defer if tx.active { _ = db.tx_rollback(&tx) }
+        _ = db.tx_commit(&tx)
+      }
+  - name: "tx_commit"
+    sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+    brief: "Commits an active transaction."
+  - name: "tx_rollback"
+    sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
+    brief: "Rolls back an active transaction."
+  - name: "tx_savepoint"
+    sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Creates a named savepoint inside the active transaction."
+    example: |
+      _ = db.tx_savepoint(&tx, "step1")
+      _ = db.tx_rollback_to(&tx, "step1")
+      _ = db.tx_release(&tx, "step1")
+  - name: "tx_release"
+    sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Releases a named savepoint."
+  - name: "tx_rollback_to"
+    sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Rolls back to a named savepoint."
+  - name: "with_transaction"
+    sig: "with_transaction :: proc(c: Conn, user_data: rawptr, fn: Tx_Callback, opts := Tx_Options{}) -> Error"
+    brief: "Runs fn inside a transaction, committing on .None and rolling back on error."
+    example: |
+      Body :: struct { conn: db.Conn, name: string }
+      insert_tx :: proc(tx: ^db.Tx, ud: rawptr) -> db.Error {
+        b := cast(^Body)ud
+        _, err := db.exec_params(tx.conn, "INSERT INTO items (name) VALUES (?)", db.Param(b.name))
+        return err
+      }
+      b := Body{conn = conn, name = "ada"}
+      _ = db.with_transaction(conn, &b, insert_tx)
+  - name: "query_all_struct"
+    sig: "query_all_struct :: proc($T: typeid, c: Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+    brief: "Queries rows and scans them into a slice of structs."
+    details: "Builds a Struct_Plan once from result columns and db tags, resolves Maybe offsets, and copies owned string/byte fields with allocator. Free with free_owned_structs."
+    example: |
+      Item :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
+      rows, err := db.query_all_struct(Item, conn,
+        "SELECT id, name FROM items WHERE id > ?", []db.Param{db.Param(i64(0))},
+        db.Scan_Options{strict_columns = true, validate_utf8 = true})
+      if err == .None {
+        defer db.free_owned_structs(Item, rows)
+      }
+  - name: "query_one_struct"
+    sig: "query_one_struct :: proc($T: typeid, c: Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
+    brief: "Queries exactly one row into a struct or returns No_Rows/Too_Many_Rows."
+  - name: "struct_plan_build"
+    sig: "struct_plan_build :: proc($T: typeid, stmt: ^Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan(T), err: Error)"
+    brief: "Pre-resolves struct tags and field offsets for a prepared statement's result columns."
+  - name: "struct_plan_destroy"
+    sig: "struct_plan_destroy :: proc(plan: ^Struct_Plan($T))"
+    brief: "Releases any native spill storage owned by the plan."
+  - name: "scan_borrowed"
+    sig: "scan_borrowed :: proc(plan: ^Struct_Plan($T), stmt: ^Stmt, dst: ^T) -> Error"
+    brief: "Scans the current row into dst borrowing text and blob slices from the statement."
+  - name: "scan_owned"
+    sig: "scan_owned :: proc(plan: ^Struct_Plan($T), stmt: ^Stmt, dst: ^T, allocator := context.allocator) -> Error"
+    brief: "Scans the current row into dst copying text and blob slices with allocator."
+  - name: "scan_row_borrowed"
+    sig: "scan_row_borrowed :: proc(plan: ^Struct_Plan($T), row: Row, dst: ^T) -> Error"
+    brief: "Scans one borrowed Row view into dst with strict validation options."
+  - name: "scan_row_owned"
+    sig: "scan_row_owned :: proc(plan: ^Struct_Plan($T), row: Row, dst: ^T, allocator := context.allocator) -> Error"
+    brief: "Scans one borrowed Row view into dst copying owned fields."
+  - name: "translate_placeholders_qmark_to_dollar"
+    sig: "translate_placeholders_qmark_to_dollar :: proc(sql: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Rewrites portable ? placeholders to $1, $2, ... while skipping strings and comments."
+    details: "Preserves single/double-quoted text, backtick identifiers, -- line comments and nested /* */ block comments. _into writes into caller storage."
+  - name: "translate_placeholders_dollar_to_qmark"
+    sig: "translate_placeholders_dollar_to_qmark :: proc(sql: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Rewrites $N placeholders back to ?."
+  - name: "quote_ident_into"
+    sig: "quote_ident_into :: proc(driver: Driver, dst: []u8, ident: string) -> (written: int, err: Error)"
+    brief: "Quotes an identifier for the selected dialect into a caller buffer."
+    details: "Double quotes for PostgreSQL/SQLite/Turso and backticks for MySQL; rejects empty identifiers and NUL bytes."
+  - name: "quote_literal_into"
+    sig: "quote_literal_into :: proc(driver: Driver, dst: []u8, text: string) -> (written: int, err: Error)"
+    brief: "Quotes a SQL literal for the selected dialect into a caller buffer."
+    example: |
+      buf: [128]u8
+      n, err := db.quote_ident_into(.Postgres, buf[:], "select")
+      _ = n; _ = err
+  - name: "quote_ident"
+    sig: "quote_ident :: proc(driver: Driver, ident: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating wrapper around quote_ident_into."
+  - name: "quote_literal"
+    sig: "quote_literal :: proc(driver: Driver, text: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating wrapper around quote_literal_into."
+  - name: "ping"
+    sig: "ping :: proc(c: Conn) -> Error"
+    brief: "Checks liveness through the tagged driver."
+  - name: "close"
+    sig: "close :: proc(c: Conn) -> Error"
+    brief: "Closes the tagged connection and frees native resources."
+  - name: "changes"
+    sig: "changes :: proc(c: Conn) -> i64"
+    brief: "Returns the last statement change count for the tagged connection."
+  - name: "last_insert_rowid"
+    sig: "last_insert_rowid :: proc(c: Conn) -> i64"
+    brief: "Returns the last inserted row id for the tagged connection."
+  - name: "free_owned_struct"
+    sig: "free_owned_struct :: proc($T: typeid, dst: ^T, allocator := context.allocator)"
+    brief: "Frees string and []u8 fields of one owned query_all_struct row."
+  - name: "free_owned_structs"
+    sig: "free_owned_structs :: proc($T: typeid, rows: []T, allocator := context.allocator)"
+    brief: "Frees every owned row field and then the rows slice."
+example: |
+  import "onaz:db"
+
+  // c is a db.Conn opened through one of the four drivers.
+  err := db.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY)")
+  if err == .None {
+    rows, qerr := db.query_all(c, "SELECT id FROM t")
+    if qerr == .None {
+      defer db.rows_destroy(rows)
+    }
+  }

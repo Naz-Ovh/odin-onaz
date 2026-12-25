@@ -1,0 +1,116 @@
+import: "onaz:chain/evm/abi"
+name: "abi"
+path: "lib/chain/evm/abi"
+brief: "Pure-Odin Solidity ABI type parsing, encoding, strict decoding, events, reverts, and JSON ABI."
+details: >-
+  Pure-Odin Solidity ABI codec: canonical type parsing (uint/int aliases,
+  nested arrays and tuples, MAX_DEPTH 32), head/tail encoding, strict
+  decoding with offset/alignment/length/padding/bit-width validation before
+  allocation, abi.encodePacked, function selectors and event topics,
+  indexed event log decoding, Error(string)/Panic(uint256)/custom revert
+  decoding, and standard solc/Foundry JSON ABI parsing with tuple
+  components. Encoded bytes and parsed trees are caller-owned; release with
+  delete, values_destroy, type_destroy, decoded_revert_destroy or
+  contract_abi_destroy and never pass borrowed literals to destroy procs.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "ABI type parsing and canonicalisation, head/tail encoding, strict decoding, and abi.encodePacked."
+  - "Function selectors, event topics, indexed event log decoding, and Error/Panic/custom revert decoding."
+  - "Standard solc and Foundry JSON ABI parsing with tuple and array component support."
+api:
+  - name: "parse_type"
+    sig: "parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error)"
+    brief: "Parses a Solidity ABI type signature including arrays and tuples."
+    details: >-
+      Accepts uint/int aliases, fixed bytesN, address/bool/string/bytes,
+      arrays and tuples up to MAX_DEPTH 32; invalid/over-deep returns
+      Invalid_Type/Max_Depth_Exceeded. Returned Abi_Type may own nested
+      allocations freed with type_destroy (top-level slot stays caller's).
+    example: |
+      typ, err := abi.parse_type("uint256")
+      if err == .None { defer abi.type_destroy(&typ) }
+  - name: "function_selector"
+    sig: "function_selector :: proc(signature: string) -> [4]u8"
+    brief: "Computes the first four bytes of keccak256 of a function signature."
+    details: >-
+      Hashes the canonical signature string (for example
+      "transfer(address,uint256)") with Keccak-256 and returns its first 4
+      bytes. Infallible and allocation-free.
+    example: |
+      selector := abi.function_selector("transfer(address,uint256)")
+  - name: "encode_params"
+    sig: "encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "ABI-encodes a tuple of parameter values."
+    details: >-
+      Validates length match, variant types, bit-width/length ranges and
+      head/tail offsets; dynamic arrays/tuples encode relative to the
+      enclosing tuple. Returns caller-owned bytes to delete with allocator.
+    example: |
+      encoded, err := abi.encode_params(param_types, values)
+      if err == .None { defer delete(encoded) }
+  - name: "encode_call"
+    sig: "encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes calldata with the 4-byte selector and parameters."
+    details: >-
+      Prepends function_selector(signature) to encode_params output and
+      returns owned calldata. Caller deletes with allocator.
+    example: |
+      data, err := abi.encode_call("transfer(address,uint256)", types_arr, values)
+      if err == .None { defer delete(data) }
+  - name: "decode_call"
+    sig: "decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
+    brief: "Strictly decodes calldata and verifies its selector."
+    details: >-
+      Checks first 4 bytes equal selector (Selector_Mismatch otherwise),
+      decodes params with strict offsets/padding/range checks, returns owned
+      []Abi_Value released with values_destroy. Input too short/truncated
+      returns typed Error values.
+    example: |
+      vals, err := abi.decode_call(selector, types_arr, calldata)
+      if err == .None { defer abi.values_destroy(vals) }
+  - name: "decode_event_log"
+    sig: "decode_event_log :: proc(ev: Abi_Event, topics: []types.Hash, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error)"
+    brief: "Decodes indexed and data fields of an event log."
+    details: >-
+      Verifies topic0 unless anonymous, decodes static indexed params from
+      topics, returns raw topic as 32-byte Val_Fixed_Bytes for dynamic
+      indexed params, decodes remaining params from data and preserves
+      parameter order. Results owned; release with values_destroy.
+    example: |
+      vals, err := abi.decode_event_log(transfer_ev, topics, log_data)
+      if err == .None { defer abi.values_destroy(vals) }
+  - name: "decode_revert"
+    sig: "decode_revert :: proc(data: []u8, allocator := context.allocator) -> (Decoded_Revert, Error)"
+    brief: "Decodes empty, Error(string), Panic(uint256), and custom reverts."
+    details: >-
+      Detects empty revert, standard Error(string) selector, Panic(uint256)
+      selector and custom error payloads into Decoded_Revert. Owned payloads
+      released with decoded_revert_destroy. Malformed data returns error.
+    example: |
+      rev, err := abi.decode_revert(return_data)
+      if err == .None { defer abi.decoded_revert_destroy(&rev) }
+  - name: "parse_json_abi"
+    sig: "parse_json_abi :: proc(json_bytes: []u8, allocator := context.allocator) -> (Contract_Abi, Error)"
+    brief: "Parses a standard Solidity JSON ABI."
+    details: >-
+      Reads solc/Foundry JSON arrays (function, event, error, constructor;
+      fallback/receive skipped), resolving nested tuple components and
+      tuple[]/tuple[k] suffixes, indexed flags and stateMutability. Returned
+      Contract_Abi owns strings/slices; release with contract_abi_destroy.
+    example: |
+      c_abi, err := abi.parse_json_abi(json_bytes)
+      if err == .None { defer abi.contract_abi_destroy(&c_abi) }
+example: |
+  import abi "onaz:chain/evm/abi"
+
+  selector := abi.function_selector("transfer(address,uint256)")
+  typ, err := abi.parse_type("uint256")
+  if err == nil {
+      // build values and encode_call / decode_call
+      _ = typ
+  }
+  _ = selector

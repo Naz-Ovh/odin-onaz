@@ -1,0 +1,107 @@
+import: "onaz:crypto/vault"
+name: "vault"
+path: "lib/crypto/vault"
+brief: "Encrypted key storage with Web3 Keystore v3 JSON and Argon2id + XChaCha20-Poly1305 binary vaults."
+details: >-
+  Encrypted key storage with Web3 Secret Storage v3 JSON and an Onaz binary
+  vault using Argon2id and XChaCha20-Poly1305. Passwords and input secrets
+  are borrowed; callers must erase password, secret and returned plaintext
+  buffers with mem.zero_explicit. Returned allocated strings/bytes belong to
+  the caller; the package clears temporary derived keys, scrypt working
+  memory and cipher contexts. KEYSTORE_DEFAULT uses scrypt N=262144,r=8,p=1;
+  KEYSTORE_LIGHT is for tests/examples only. seal/open use explicit Argon2id
+  Params; header v1 (ONZV, version, three u32 params, salt, AEAD id 1,
+  nonce) is authenticated as AAD. Native-only save_file/load_file write a
+  private temp file, fsync and atomic rename (Linux/macOS also sync the
+  directory; directory-sync failure after rename returns Io_Error).
+  Low-level API: keystore_parse, keystore_mac, scrypt, pbkdf2_sha256,
+  header_encode, header_parse and derive_key.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/types", "onaz:crypto/secp256k1"]
+guide: "crypto-vault"
+highlights:
+  - "Web3 Secret Storage v3 keystore encrypt/decrypt with scrypt or PBKDF2 and authenticated MAC verification."
+  - "Binary ONZV vault seal/open with Argon2id and XChaCha20-Poly1305, explicit cost parameters, and header AAD."
+  - "Crash-safe private save_file with fsync and atomic rename; file helpers compile out on js/wasm."
+api:
+  - name: "keystore_encrypt"
+    sig: "keystore_encrypt :: proc(secret: [32]u8, password: string, opts := KEYSTORE_DEFAULT, allocator := context.allocator) -> (string, Error)"
+    brief: "Encrypts a secret into a Web3 v3 JSON keystore."
+    details: >-
+      Derives the Ethereum address through secp256k1, generates salt/IV/UUID,
+      derives scrypt key, encrypts secret with AES-CTR and emits JSON with
+      the v3 MAC. KEYSTORE_DEFAULT is production scrypt; KEYSTORE_LIGHT is
+      test-only. Returned JSON string is caller-owned; wipe the input secret
+      yourself.
+    example: |
+      encoded, err := vault.keystore_encrypt(secret, password)
+      if err == .None { defer delete(encoded) }
+  - name: "keystore_decrypt"
+    sig: "keystore_decrypt :: proc(input, password: string, allocator := context.allocator) -> (result: [32]u8, err: Error)"
+    brief: "Authenticates and decrypts a Web3 v3 JSON keystore."
+    details: >-
+      Parses JSON, derives scrypt/PBKDF2 key, recomputes v3 MAC over
+      derived_key[16:32] || ciphertext and compares in constant time; wrong
+      password or altered ciphertext returns Invalid_Mac. The optional
+      address field is unauthenticated metadata ignored during decryption.
+      Caller wipes returned secret.
+    example: |
+      secret, err := vault.keystore_decrypt(encoded, password)
+      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+  - name: "seal"
+    sig: "seal :: proc(secret: []u8, password: string, params: Params, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Seals a secret into the binary Argon2id vault format."
+    details: >-
+      Validates Argon2id Params (memory_kib, passes, parallelism within
+      MAX_* limits), generates fresh 16-byte salt and 24-byte nonce,
+      derives a 32-byte key and XChaCha20-Poly1305 seals secret with the
+      encoded 58-byte header as AAD. Returns caller-owned blob; wipe
+      plaintext and delete blob with allocator.
+    example: |
+      blob, err := vault.seal(secret, password, vault.Params{memory_kib = 65536, passes = 3, parallelism = 1})
+      if err == .None { defer delete(blob) }
+  - name: "open"
+    sig: "open :: proc(blob: []u8, password: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Authenticates and opens a binary vault blob."
+    details: >-
+      Parses and validates the ONZV header, derives the Argon2id key from
+      password and header params, and XChaCha20-Poly1305 opens with header
+      AAD. Authentication failure returns Invalid_Mac and wipes/zeroes any
+      plaintext allocation; caller owns and must wipe/delete plaintext.
+    example: |
+      plain, err := vault.open(blob, password)
+      if err == .None {
+        defer mem.zero_explicit(raw_data(plain), len(plain))
+        defer delete(plain)
+      }
+  - name: "save_file"
+    sig: "save_file :: proc(path: string, blob: []u8) -> Error"
+    brief: "Atomically writes a private vault file with sync and rename."
+    details: >-
+      Native-only (#+build !js): creates a private temporary file in the
+      destination directory, writes/flushes/fsyncs it and renames over path
+      (Linux/macOS also fsync directory; Windows uses MoveFileExW
+      replacement). A directory-sync failure after rename returns Io_Error
+      even though replacement may have happened.
+    example: |
+      if err := vault.save_file("keys.onzv", blob); err != .None { return }
+  - name: "load_file"
+    sig: "load_file :: proc(path: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Reads a vault blob from disk."
+    details: >-
+      Native-only (#+build !js): reads the file into caller-owned bytes with
+      allocator, bounding size by MAX_BLOB_FILE_BYTES and mapping I/O
+      failures to Error. Caller deletes buffer and wipes if plaintext.
+    example: |
+      blob, err := vault.load_file("keys.onzv")
+      if err == .None { defer delete(blob) }
+example: |
+  import "onaz:crypto/vault"
+
+  // Use KEYSTORE_DEFAULT for actual keys; erase secret and plaintext after use.
+  encoded, err := vault.keystore_encrypt(secret, password)
+  if err == nil {
+      defer delete(encoded)
+  }

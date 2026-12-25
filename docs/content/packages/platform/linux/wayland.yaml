@@ -1,0 +1,91 @@
+import: "onaz:platform/linux/wayland"
+name: "wayland"
+path: "lib/platform/linux/wayland"
+brief: "Pure-Odin Wayland client wire protocol and Linux socket connection without libwayland."
+details: >-
+  Pure-Odin Wayland client wire codec and Linux socket connection with no
+  libwayland dependency. Bounds-checked message builder and event reader
+  cover core and extension interfaces (wl_output, data-device, touch,
+  pointer gestures, popups, text-input); Connection handles connect via
+  WAYLAND_DISPLAY/XDG_RUNTIME_DIR, registry requests/binds, message send,
+  flush, read_events and next_event with typed Wayland_Error values. The
+  wire codec is portable and compiles on non-Linux where connection
+  operations report No_Display/Unsupported.
+platforms: [linux]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "gfx-platform"
+highlights:
+  - "Bounds-checked message builder, event reader, and protocol opcodes for core and extension interfaces."
+  - "Socket connection, registry bind helpers, and event queue with error values."
+  - "Portable wire codec still compiles on non-Linux where connection operations report No_Display."
+api:
+  - name: "connect"
+    sig: "connect :: proc(c: ^Connection, allocator := context.allocator) -> (err: Error)"
+    brief: "Connects to WAYLAND_DISPLAY using XDG_RUNTIME_DIR."
+    details: >-
+      Opens and adopts the Wayland socket, allocating connection buffers
+      with allocator. Returns Wayland_Error values such as No_Display,
+      Path_Too_Long or Connection_Lost.
+    example: |
+      conn: wayland.Connection
+      if err := wayland.connect(&conn); err != nil { return }
+      defer wayland.close(&conn)
+  - name: "close"
+    sig: "close :: proc(c: ^Connection)"
+    brief: "Closes the Wayland connection."
+    details: "Releases socket, queued event storage and pending fds; safe on nil."
+    example: |
+      wayland.close(&conn)
+  - name: "read_events"
+    sig: "read_events :: proc(c: ^Connection) -> (received: int, err: Error)"
+    brief: "Reads messages from the socket into the event queue."
+    details: >-
+      Non-blocking socket read that decodes complete messages into the
+      connection event queue and tracks partial buffers/fds; returns count
+      received or Wayland_Error.
+    example: |
+      n, err := wayland.read_events(&conn)
+      _ = n; _ = err
+  - name: "next_event"
+    sig: "next_event :: proc(c: ^Connection) -> (ev: Event, ok: bool, err: Error)"
+    brief: "Pops one decoded event from the connection queue."
+    details: >-
+      Returns ok=false when queue is empty; err reports a queued protocol/
+      connection error. Event args borrow connection storage until the next
+      read/connection mutation; decode with read_uint/read_int/read_string.
+    example: |
+      for {
+        ev, ok, err := wayland.next_event(&conn)
+        if !ok || err != nil { break }
+        _ = ev
+      }
+  - name: "get_registry"
+    sig: "get_registry :: proc(c: ^Connection) -> (registry: u32, err: Error)"
+    brief: "Requests the wl_registry global object."
+    details: >-
+      Allocates a new object id and sends the display get_registry request;
+      call sync/flush and read REGISTRY_GLOBAL events to discover globals.
+    example: |
+      registry, rerr := wayland.get_registry(&conn)
+      _ = registry; _ = rerr
+  - name: "bind"
+    sig: "bind :: proc(c: ^Connection, registry: u32, name: u32, interface: string, version: u32) -> (id: u32, err: Error)"
+    brief: "Binds a global object from the registry."
+    details: >-
+      Allocates an object id and sends wl_registry.bind with the requested
+      interface name and version; returns the new object id or error.
+    example: |
+      compositor, berr := wayland.bind(&conn, registry, 1, "wl_compositor", 4)
+      _ = compositor; _ = berr
+example: |
+  import "onaz:platform/linux/wayland"
+
+  conn: wayland.Connection
+  if err := wayland.connect(&conn); err != nil {
+      return
+  }
+  defer wayland.close(&conn)
+  registry, rerr := wayland.get_registry(&conn)
+  _ = registry; _ = rerr

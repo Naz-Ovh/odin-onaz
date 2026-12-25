@@ -1,0 +1,121 @@
+import: "onaz:encoding/bcs"
+name: "bcs"
+path: "lib/encoding/bcs"
+brief: "Pure-Odin Binary Canonical Serialization codec for Sui and Aptos."
+details: >-
+  Pure-Odin Binary Canonical Serialization following diem/bcs and the Rust
+  bcs crate. Fixed-width integers are little-endian; booleans and option
+  tags are one byte; sequence lengths and enum variant indices are canonical
+  ULEB128 u32 values; variable sequences, byte vectors and strings are
+  length-prefixed; fixed arrays concatenate with no prefix. High-level
+  marshal/unmarshal handle structs in declaration order, embedded using
+  fields, slices, dynamic/fixed arrays, Maybe(T) as Option, unions as enums
+  (variant index declaration order), strings, C-style enums and integers
+  through 128 bits; pointers, maps, floats, runes and cstrings are rejected.
+  Low-level Encoder/Decoder give explicit put_*/get_* ops. Decoder enforces
+  trailing-byte, canonical ULEB128, invalid bool/option/UTF-8, overflow and
+  depth (500) checks; unmarshal rolls back every partial allocation on error.
+  WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "enc-binary"
+highlights:
+  - "Reflection marshal/unmarshal for structs, enums/unions, options, sequences, strings, fixed arrays and U256 limb arrays."
+  - "Low-level Encoder/Decoder with strict boolean, option, ULEB128, UTF-8 and sequence/depth limits."
+  - "Failed unmarshal frees partial allocations and zeroes the destination; MAX_DEPTH 500 and MAX_SEQUENCE_LENGTH (1<<31)-1."
+api:
+  - name: "marshal"
+    sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Serializes an Odin value to canonical BCS bytes."
+    details: >-
+      Structs encode fields in declaration order; slices/dynamic arrays and
+      strings are ULEB128 length-prefixed; fixed arrays have no prefix;
+      Maybe(T) uses a 0/1 option tag; unions write ULEB128 variant index then
+      payload; C-style enums encode their underlying integer. Rejects
+      pointers, maps, floats, runes and cstrings with Unsupported_Type.
+    example: |
+      data, err := bcs.marshal(Value{urgent = true, amount = 0x1234, memo = "sui"})
+      if err == .None { defer delete(data) }
+  - name: "unmarshal"
+    sig: "unmarshal :: proc(data: []u8, ptr: ^$T, allocator := context.allocator) -> Error"
+    brief: "Decodes canonical BCS bytes into a typed Odin value."
+    details: >-
+      Zeroes the destination first, logs allocations and on any error frees
+      all partial allocations and zeroes ptr. Requires exact input consumption
+      (Trailing_Bytes otherwise). On success the caller owns decoded strings
+      and slices and frees them with delete(value, allocator).
+    example: |
+      var: Value
+      err := bcs.unmarshal(data, &var)
+      if err == .None { defer delete(var.memo) }
+  - name: "encoder_init"
+    sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+    brief: "Initializes a low-level BCS encoder."
+  - name: "encoder_destroy"
+    sig: "encoder_destroy :: proc(e: ^Encoder)"
+    brief: "Frees a low-level BCS encoder buffer."
+  - name: "encoder_bytes"
+    sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
+    brief: "Returns encoded bytes borrowed from the encoder."
+  - name: "put_u64"
+    sig: "put_u64 :: proc(e: ^Encoder, v: u64) -> Error"
+    brief: "Writes a little-endian u64; put_u8..u256 and put_i8..i128 are siblings."
+    example: |
+      e: bcs.Encoder
+      if bcs.encoder_init(&e, 32) != .None { return }
+      defer bcs.encoder_destroy(&e)
+      _ = bcs.put_u64(&e, 42)
+      _ = bcs.put_string(&e, "sui")
+  - name: "put_uleb128"
+    sig: "put_uleb128 :: proc(e: ^Encoder, v: u32) -> Error"
+    brief: "Writes a canonical ULEB128 u32; put_variant and put_seq_len validate ranges."
+  - name: "put_string"
+    sig: "put_string :: proc(e: ^Encoder, s: string) -> Error"
+    brief: "Writes a UTF-8 validated, ULEB128 length-prefixed string."
+  - name: "put_option_tag"
+    sig: "put_option_tag :: proc(e: ^Encoder, present: bool) -> Error"
+    brief: "Writes the one-byte BCS Option tag (0x00 absent, 0x01 present)."
+  - name: "decoder_init"
+    sig: "decoder_init :: proc(data: []u8) -> Decoder"
+    brief: "Initializes a BCS decoder over borrowed bytes."
+    example: |
+      d := bcs.decoder_init(bcs.encoder_bytes(&e))
+      id, _ := bcs.get_u64(&d)
+      label, _ := bcs.get_string(&d)
+      _ = id; _ = label
+  - name: "get_u64"
+    sig: "get_u64 :: proc(d: ^Decoder) -> (u64, Error)"
+    brief: "Reads a little-endian u64; get_u8..u256 and get_i8..i128 are siblings."
+  - name: "get_string"
+    sig: "get_string :: proc(d: ^Decoder) -> (string, Error)"
+    brief: "Reads a length-prefixed UTF-8 string as a borrowed view."
+  - name: "get_uleb128"
+    sig: "get_uleb128 :: proc(d: ^Decoder) -> (u32, Error)"
+    brief: "Reads a canonical ULEB128 u32; non-canonical or overflowing forms error."
+    example: |
+      v, err := bcs.get_uleb128(&d)
+      _ = v; _ = err
+  - name: "finish"
+    sig: "finish :: proc(d: ^Decoder) -> Error"
+    brief: "Requires the decoder to be fully consumed (Trailing_Bytes otherwise)."
+example: |
+  import "onaz:encoding/bcs"
+
+  Value :: struct {
+      urgent: bool,
+      amount: u64,
+      memo:   string,
+      parent: Maybe(u64),
+  }
+
+  v := Value{true, 0x1234, "sui", u64(7)}
+  data, err := bcs.marshal(v)
+  if err == .None {
+      defer delete(data)
+      var: Value
+      if bcs.unmarshal(data, &var) == .None {
+          defer delete(var.memo)
+      }
+  }

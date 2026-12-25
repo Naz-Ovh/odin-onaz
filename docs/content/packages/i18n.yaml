@@ -1,0 +1,125 @@
+import: "onaz:i18n"
+name: "onaz_i18n"
+path: "lib/i18n"
+brief: "Build-time i18n runtime for packed string catalogs with fallback chains, CLDR plurals, and placeholders."
+details: >-
+  Reusable build-time i18n runtime. The caller supplies packed catalog
+  tables (one flat blob plus offset/length tables, usually generated at
+  build time) and the package resolves texts, language metadata, locale
+  tags, CLDR integer plurals and {name} placeholders against them with no
+  built-in languages and zero allocation on lookups. Out-of-range indices,
+  short tables and overflowing spans fail safe to "" or the fallback index.
+  Fallback chains resolve once to a fixed Lang_Chain; plural tables are
+  optional; placeholder expansion writes into a caller buffer and reports
+  overflow with ok=false.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-misc"
+highlights:
+  - "Allocation-free lookups over caller-generated blob and offset/length tables with bounds-safe fallbacks."
+  - "Locale tag matching, fallback chains, and OS language detection."
+  - "CLDR integer plural categories, optional plural tables, and allocation-free {name} placeholder formatting."
+api:
+  - name: "get"
+    sig: "get :: proc(catalog: Catalog, lang: int, key: int) -> string"
+    brief: "Resolves a text following the language fallback chain."
+    details: >-
+      Resolves the chain from lang's catalog code on every call; callers
+      doing many lookups resolve once with resolve_chain/chain_for_lang and
+      use get_in_chain. Returned strings borrow the blob.
+    example: |
+      text := i18n.get(catalog, lang, key)
+  - name: "get_in_chain"
+    sig: "get_in_chain :: proc(catalog: Catalog, chain: Lang_Chain, key: int) -> string"
+    brief: "Returns the first non-empty text of key along a resolved chain."
+    example: |
+      chain, _ := i18n.resolve_chain(catalog, "pt-BR")
+      text := i18n.get_in_chain(catalog, chain, key)
+  - name: "get_plural"
+    sig: "get_plural :: proc(catalog: Catalog, lang: int, key: int, n: i64) -> string"
+    brief: "Selects the plural form for an integer count."
+    details: >-
+      Walks the fallback chain judging each entry by its own language's
+      CLDR rules: exact category form wins, then that entry's other form,
+      then plain chain text. Nil plural tables behave like get.
+    example: |
+      text := i18n.get_plural(catalog, lang, key, count)
+  - name: "resolve_chain"
+    sig: "resolve_chain :: proc(catalog: Catalog, tag: string) -> (Lang_Chain, bool)"
+    brief: "Resolves a reusable fallback chain for a locale tag."
+    details: >-
+      Tries exact code then stripped prefixes (pt-BR -> pt) then catalog
+      default, deduplicated up to MAX_FALLBACK_CHAIN 16. The bool reports
+      whether the tag itself matched a shipped language.
+    example: |
+      chain, matched := i18n.resolve_chain(catalog, "pt-BR")
+  - name: "chain_for_lang"
+    sig: "chain_for_lang :: proc(catalog: Catalog, lang: int) -> Lang_Chain"
+    brief: "Resolves a fallback chain from an already selected language index."
+    example: |
+      chain := i18n.chain_for_lang(catalog, lang)
+  - name: "lang_from_code"
+    sig: "lang_from_code :: proc(catalog: Catalog, tag: string) -> (int, bool)"
+    brief: "Finds a language index by exact or primary subtag match."
+    details: >-
+      Case-insensitive with '-' == '_'; abbreviations and suffixes are
+      handled safely.
+    example: |
+      lang, ok := i18n.lang_from_code(catalog, "pt-BR")
+  - name: "lang_info"
+    sig: "lang_info :: proc(catalog: Catalog, lang: int) -> Lang_Info"
+    brief: "Returns code, native name, and RTL metadata for a language."
+    example: |
+      info := i18n.lang_info(catalog, lang)
+      _ = info.code; _ = info.rtl
+  - name: "detect_os_lang"
+    sig: "detect_os_lang :: proc(catalog: Catalog) -> int"
+    brief: "Detects a catalog language from LC_ALL, LC_MESSAGES or LANG."
+    details: >-
+      Falls back to the catalog default when no environment tag matches.
+    example: |
+      lang := i18n.detect_os_lang(catalog)
+  - name: "plural_category_for_code"
+    sig: "plural_category_for_code :: proc(code: string, n: i64) -> Plural_Category"
+    brief: "Computes the CLDR plural category for an integer count and code."
+    details: >-
+      Implements CLDR cardinal integer rules for shipped language groups
+      plus bn; unknown codes follow the CLDR root rule (other).
+    example: |
+      cat := i18n.plural_category_for_code("ar", 2)
+  - name: "plural_category"
+    sig: "plural_category :: proc(catalog: Catalog, lang: int, n: i64) -> Plural_Category"
+    brief: "Computes the plural category using a catalog language's code."
+    example: |
+      cat := i18n.plural_category(catalog, lang, count)
+  - name: "format_into"
+    sig: "format_into :: proc(dst: []u8, template: string, params: []Placeholder) -> (string, bool)"
+    brief: "Expands {name} placeholders into a caller buffer."
+    details: >-
+      Zero allocation; result borrows dst. {{ and }} escape braces; unknown
+      or malformed placeholders stay literal. On overflow returns the buffer
+      prefix with ok=false.
+    example: |
+      buf: [128]u8
+      line, ok := i18n.format_into(buf[:], "{size}/s", []i18n.Placeholder{{"size", "1.2 MB"}})
+      _ = line; _ = ok
+  - name: "format_catalog_into"
+    sig: "format_catalog_into :: proc(dst: []u8, catalog: Catalog, lang: int, key: int, params: []Placeholder) -> (string, bool)"
+    brief: "Resolves a catalog text and formats placeholders in one call."
+    example: |
+      buf: [128]u8
+      line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, params)
+  - name: "format_in_chain_into"
+    sig: "format_in_chain_into :: proc(dst: []u8, catalog: Catalog, chain: Lang_Chain, key: int, params: []Placeholder) -> (string, bool)"
+    brief: "Formats the chain text of key into dst for a resolved chain."
+    example: |
+      line, ok := i18n.format_in_chain_into(buf[:], catalog, chain, key, params)
+example: |
+  import i18n "onaz:i18n"
+
+  text := i18n.get(catalog, lang, key)
+  buf: [128]u8
+  line, ok := i18n.format_catalog_into(buf[:], catalog, lang, key, []i18n.Placeholder{{"size", "1.2 MB"}})
+  _ = text; _ = line; _ = ok

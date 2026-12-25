@@ -1,0 +1,134 @@
+import: "onaz:ui/app"
+name: "app"
+path: "lib/ui/app"
+brief: "Opt-in multi-window application runner with clock, event translation, and draw-in-place frame helpers."
+details: >-
+  Opt-in layer over onaz:platform and onaz:ui with no OS APIs or foreign
+  imports. Applications can call run(&r) for a complete multi-window loop,
+  drive step(&r) from their own loop, or skip Runner and use the standalone
+  clock, translate_event and frame helpers. Runner owns one Platform (or
+  borrows a caller one) and managed Window records with caller-independent
+  UI slabs, a ui.Context and a Frame_Target. A single monotonic millisecond
+  clock stamps events and advances UI animation ticks; next_wait_ms returns
+  -1 when idle so the host blocks with no timer armed.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
+guide: "gfx-app"
+highlights:
+  - "Ready-made run loop or custom step loop with zero idle CPU when no animation or deadline is armed."
+  - "Single monotonic millisecond clock domain shared by event stamps and UI animations."
+  - "Portable platform-to-UI key, button, modifier, cursor, and event translation with no OS APIs."
+  - "frame_acquire/frame_prepare_damage/frame_present_and_ack draw-in-place with a lazy fallback buffer."
+api:
+  - name: "run"
+    sig: "run :: proc(r: ^Runner) -> bool"
+    brief: "Runs the complete managed multi-window loop until exit."
+    details: >-
+      Loops step until r.quit, a fatal error, or no managed windows remain.
+      Frees context.temp_allocator after each step. Returns false on fatal
+      failure, otherwise true at normal exit.
+    example: |
+      _ = app.run(&runner)
+  - name: "step"
+    sig: "step :: proc(r: ^Runner, timeout_override: i32 = -2) -> bool"
+    brief: "Advances one loop iteration with waiting, event translation, and presentation."
+    details: >-
+      Calls platform.wait_events with the idle-safe deadline (or timeout
+      override when >= 0 and smaller), dispatches translated events, ticks
+      UI contexts, runs Frame/Pointer_Leave/File_Drop/Close_Request handling,
+      and collects windows marked close_pending. Returns false when quit,
+      fatal, or the wait fails.
+    example: |
+      for !runner.quit && !runner.fatal && len(runner.windows) > 0 {
+        if !app.step(&runner) { break }
+      }
+  - name: "now_ms"
+    sig: "now_ms :: proc() -> u64"
+    brief: "Returns the single monotonic millisecond timestamp."
+    details: >-
+      Derived from core:time.tick_now and shared by pointer event timestamp
+      arguments and ui.context_tick so OS input clocks cannot drift against
+      animation deadlines.
+    example: |
+      stamp := app.now_ms()
+      _ = ui.context_tick(&ctx, stamp)
+  - name: "translate_event"
+    sig: "translate_event :: proc(ev: plat.Event, stamp_ms: u64) -> (ui_ev: ui.Event, ok: bool)"
+    brief: "Translates one platform event into a stamped UI event."
+    details: >-
+      Handles single-value input events only: pointer enter/move/button/wheel,
+      mapped keys, non-empty text input and focus changes. Pointer buttons
+      use stamp_ms; bare modifier keys and unknown buttons return ok=false.
+      Multi-event cases (Pointer_Leave -> Move + Cancel, File_Drop -> one
+      event per path) and host events stay with the caller.
+    example: |
+      ui_ev, ok := app.translate_event(raw_ev, app.now_ms())
+      if ok {
+        _, _ = ui.dispatch(&ctx, ui_ev)
+      }
+  - name: "next_wait_ms"
+    sig: "next_wait_ms :: proc(ctxs: []^ui.Context, extra_deadline_ms: u64 = 0, has_extra := false) -> i32"
+    brief: "Computes the next wake delay, or -1 to block indefinitely."
+    details: >-
+      Scans contexts for the earliest ui.context_next_frame_at deadline and
+      compares it with the optional extra deadline. Returns 0 when due, -1
+      when nothing is armed, and clamps long delays to max(i32).
+    example: |
+      wait_ms := app.next_wait_ms(ctxs[:])
+      events, err := plat.wait_events(p, wait_ms)
+  - name: "frame_acquire"
+    sig: "frame_acquire :: proc(ft: ^Frame_Target, p: ^plat.Platform, handle: plat.Window_Handle, phys_w, phys_h, scale_permille: i32) -> (lease: Frame_Lease, ok: bool)"
+    brief: "Acquires a draw-in-place or fallback frame target lease."
+    details: >-
+      Tries platform.window_acquire_draw first and falls back to a lazily
+      allocated copy buffer at physical size. The returned lease carries
+      the canvas surface, scale, use_draw, full_redraw and stale count;
+      consume it with frame_present_and_ack or frame_abort.
+    example: |
+      lease, ok := app.frame_acquire(&target, p, handle, phys_w, phys_h, scale)
+      if !ok { return false }
+      // Use lease.surface with ui.frame_begin; abort on failure.
+      _ = lease.surface
+  - name: "frame_target_init"
+    sig: "frame_target_init :: proc(ft: ^Frame_Target, allocator: runtime.Allocator)"
+    brief: "Binds an allocator to a zero Frame_Target."
+    details: >-
+      Clears the target and records the allocator used for the lazy fallback
+      buffer. Pair with frame_target_destroy to free the buffer.
+    example: |
+      target: app.Frame_Target
+      app.frame_target_init(&target, context.allocator)
+      defer app.frame_target_destroy(&target)
+  - name: "frame_present_and_ack"
+    sig: "frame_present_and_ack :: proc(ft: ^Frame_Target, p: ^plat.Platform, handle: plat.Window_Handle, ctx: ^ui.Context, lease: Frame_Lease) -> (presented: bool, ok: bool)"
+    brief: "Presents painted UI damage and acknowledges the UI frame."
+    details: >-
+      If ui.context_needs_ack is false the lease is cancelled unpresented
+      and (false, true) is returned. Otherwise presents painted damage
+      either through window_present_draw or the fallback Pixel_Buffer,
+      passes the result to ui.context_present_ack, and cancels a failed
+      draw-in-place lease.
+    example: |
+      presented, ok := app.frame_present_and_ack(&target, p, handle, &ctx, lease)
+      _ = presented
+      return ok
+example: |
+  import "onaz:ui/app"
+  import plat "onaz:platform"
+  import ui "onaz:ui"
+
+  // Standalone clock and event translation building blocks:
+  stamp := app.now_ms()
+  for raw_ev in events {
+      if ui_ev, ok := app.translate_event(raw_ev, stamp); ok {
+          // dispatch ui_ev to the active UI context
+          _ = ui_ev
+      }
+  }
+  // Idle-safe wait for one or more UI contexts:
+  wait_ms := app.next_wait_ms([]^ui.Context{&ctx}, 0, false)
+  if wait_ms < 0 {
+      // block in the OS wait with no timer armed
+  }

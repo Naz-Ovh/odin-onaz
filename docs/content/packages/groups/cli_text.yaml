@@ -1,0 +1,10 @@
+id: "cli_text"
+title: "CLI, Terminal & Text"
+description: "Zero-allocation CLI parsing, terminal UI screen/renderer/parser and widgets, CommonMark/GFM Markdown, linear-time glob and gitignore matching, and Unicode 17.0 normalization."
+packages:
+  - "onaz:clio"
+  - "onaz:term"
+  - "onaz:term/widget"
+  - "onaz:text/markdown"
+  - "onaz:text/glob"
+  - "onaz:text/unicode_norm"

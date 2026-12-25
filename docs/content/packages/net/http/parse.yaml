@@ -1,0 +1,91 @@
+import: "onaz:net/http/parse"
+name: "parse"
+path: "lib/net/http/parse"
+brief: "Pure zero-copy, zero-allocation HTTP/1.x head parser and in-place chunked decoder."
+details: >-
+  Pure zero-copy HTTP/1.x grammar core with no I/O, allocator or mutable
+  global state. Returned strings slice the caller buffer and live as long
+  as it does. parse_request/parse_response/parse_headers enforce RFC 9112
+  strict rules, last_len runs a fast completeness check on appended
+  bytes, and decode_chunked decodes chunked bodies in place with resume
+  context and picohttpparser's overhead guard. A portable SIMD scanner
+  uses 16/32-byte lanes with scalar fallback. Limits are 256 KiB head
+  bytes and 128 headers.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "net-http"
+highlights:
+  - "Strict RFC 9112 request, response, and header parsing directly over the caller buffer."
+  - "Incremental chunked body decoding with resume context and no allocation or I/O."
+  - "Header lookup and Content-Length validation helpers; malformed input returns precise status values."
+api:
+  - name: "parse_request"
+    sig: "parse_request :: proc \"contextless\" (buf: []byte, out: ^Request_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+    brief: "Parses an HTTP/1.x request head from a byte buffer."
+    details: >-
+      Returns Complete with consumed bytes, Incomplete, Invalid,
+      Too_Many_Headers or Too_Large. Accepts one optional leading empty
+      line and multiple spaces between request-line tokens; header_count
+      is set on out.
+    example: |
+      line: parse.Request_Line
+      headers: [32]parse.Header
+      consumed, status := parse.parse_request(raw[:], &line, headers[:])
+      if status == .Complete {
+        _ = headers[:line.header_count]
+        raw = raw[consumed:]
+      }
+  - name: "parse_response"
+    sig: "parse_response :: proc \"contextless\" (buf: []byte, out: ^Response_Line, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+    brief: "Parses an HTTP/1.x response head from a byte buffer."
+    details: "Validates HTTP/1.x and status 100..599; reason is optional."
+    example: |
+      line: parse.Response_Line
+      headers: [32]parse.Header
+      consumed, status := parse.parse_response(raw[:], &line, headers[:])
+      if status == .Complete {
+        ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
+        _ = ct; _ = ok; _ = consumed
+      }
+  - name: "parse_headers"
+    sig: "parse_headers :: proc \"contextless\" (buf: []byte, headers: []Header, last_len := 0, max_head := MAX_HEAD_BYTES) -> (consumed: int, status: Status)"
+    brief: "Parses HTTP header lines only."
+    details: "Zeroes the first unused entry as a sentinel; headers_count reports the filled count."
+  - name: "header_get"
+    sig: "header_get :: proc \"contextless\" (headers: []Header, name: string) -> (value: string, ok: bool)"
+    brief: "Returns the first case-insensitive header value match."
+  - name: "parse_content_length"
+    sig: "parse_content_length :: proc \"contextless\" (headers: []Header) -> (length: Maybe(u64), ok: bool)"
+    brief: "Validates every Content-Length header and returns one value."
+    details: "Rejects conflicts, garbage and overflow with ok=false."
+  - name: "decode_chunked"
+    sig: "decode_chunked :: proc \"contextless\" (dec: ^Chunked_Decoder, buf: []byte) -> (decoded: int, leftover: int, status: Status)"
+    brief: "Decodes chunked transfer data in place incrementally."
+    details: >-
+      Compacts decoded bytes into buf[:decoded]; on Complete,
+      buf[decoded:decoded+leftover] holds trailing bytes. Handles
+      extensions, trailers and split boundaries across calls.
+    example: |
+      dec: parse.Chunked_Decoder
+      for {
+        decoded, leftover, status := parse.decode_chunked(&dec, body)
+        _ = leftover
+        use_bytes(body[:decoded])
+        if status == .Complete { break }
+        if status != .Incomplete { return }
+      }
+  - name: "headers_count"
+    sig: "headers_count :: proc \"contextless\" (headers: []Header) -> int"
+    brief: "Returns the filled header count for parse_headers output."
+example: |
+  import parse "onaz:net/http/parse"
+
+  line: parse.Response_Line
+  headers: [32]parse.Header
+  consumed, status := parse.parse_response(raw[:], &line, headers[:])
+  if status == .Complete {
+    ct, ok := parse.header_get(headers[:line.header_count], "Content-Type")
+    _ = ct; _ = ok; _ = consumed
+  }

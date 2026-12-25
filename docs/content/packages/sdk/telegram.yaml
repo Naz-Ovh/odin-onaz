@@ -1,0 +1,151 @@
+import: "onaz:sdk/telegram"
+name: "telegram"
+path: "lib/sdk/telegram"
+brief: "Telegram Bot API SDK with messages, inline keyboards, multipart uploads, polling, webhooks and callback answers."
+details: >-
+  Lean pure-Odin Telegram Bot API SDK over onaz:net/http,
+  onaz:net/http/multipart and onaz:encoding/njson. Covers core messaging,
+  inline keyboards, multipart photo/document uploads, getUpdates long
+  polling, webhook update parsing with constant-time secret verification,
+  callback query answering and a raw call_method escape hatch. Config
+  clones token and base_url; http_options stays borrowed. Owned results
+  carry nested chat/user strings and have matching destroy helpers;
+  Api_Error_Info carries error_code, description, retry_after and
+  http_status.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:encoding/njson", "onaz:net/http", "onaz:net/http/multipart"]
+guide: "sdk-messaging"
+highlights:
+  - "sendMessage/edit/delete, photos/documents via multipart, callbacks and inline keyboards."
+  - "getUpdates long polling plus webhook parsing with constant-time secret verification."
+  - "Owned Update/Message/User types with destroy helpers and Api_Error_Info retry hints."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) -> Error"
+    brief: "Clones token and base_url and validates the token."
+    details: >-
+      Requires a non-empty token without '/'. Empty base_url uses
+      DEFAULT_BASE_URL (https://api.telegram.org) with trailing slashes
+      trimmed.
+    example: |
+      client: telegram.Client
+      err := telegram.client_init(&client, telegram.Config{token = bot_token})
+      if err == .None { defer telegram.client_destroy(&client) }
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees cloned token/base_url and resets the client."
+    example: |
+      defer telegram.client_destroy(&client)
+  - name: "get_me"
+    sig: "get_me :: proc(c: ^Client, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (User, Error)"
+    brief: "Returns the bot account for the configured token."
+    example: |
+      me, err := telegram.get_me(&client)
+      if err == .None { defer telegram.user_destroy(&me) }
+  - name: "send_message"
+    sig: "send_message :: proc(c: ^Client, chat_id: i64, text: string, reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+    brief: "Sends a text message with optional inline keyboard."
+    details: >-
+      Inline_Keyboard_Markup{rows: [][]Inline_Keyboard_Button} serializes
+      text, url, callback_data, switch_inline_query and
+      switch_inline_query_current_chat with empty fields omitted.
+    example: |
+      msg, err := telegram.send_message(&client, chat_id, "Hello", telegram.Inline_Keyboard_Markup{
+        rows = [][]telegram.Inline_Keyboard_Button{{{text = "OK", callback_data = "ok"}}},
+      })
+      if err == .None { defer telegram.message_destroy(&msg) }
+  - name: "edit_message_text"
+    sig: "edit_message_text :: proc(c: ^Client, chat_id, message_id: i64, text: string, reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+    brief: "Edits message text and optionally replaces its inline keyboard."
+    example: |
+      msg, err := telegram.edit_message_text(&client, chat_id, message_id, "Updated")
+      if err == .None { defer telegram.message_destroy(&msg) }
+  - name: "delete_message"
+    sig: "delete_message :: proc(c: ^Client, chat_id, message_id: i64, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+    brief: "Deletes one message by chat and message id."
+    example: |
+      ok, err := telegram.delete_message(&client, chat_id, message_id)
+      _ = ok; _ = err
+  - name: "send_photo"
+    sig: "send_photo :: proc(c: ^Client, chat_id: i64, filename: string, data: []u8, caption := \"\", reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+    brief: "Uploads image bytes as multipart field photo."
+    example: |
+      msg, err := telegram.send_photo(&client, chat_id, "shot.png", png_bytes, "caption")
+      if err == .None { defer telegram.message_destroy(&msg) }
+  - name: "send_document"
+    sig: "send_document :: proc(c: ^Client, chat_id: i64, filename: string, data: []u8, caption := \"\", reply_markup: Inline_Keyboard_Markup = {}, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (Message, Error)"
+    brief: "Uploads file bytes as multipart field document."
+    example: |
+      msg, err := telegram.send_document(&client, chat_id, "log.txt", data, "log")
+      if err == .None { defer telegram.message_destroy(&msg) }
+  - name: "answer_callback_query"
+    sig: "answer_callback_query :: proc(c: ^Client, callback_query_id: string, text := \"\", show_alert := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+    brief: "Answers a callback query id with optional toast or alert."
+    example: |
+      ok, err := telegram.answer_callback_query(&client, query_id, "Done", false)
+      _ = ok; _ = err
+  - name: "get_updates"
+    sig: "get_updates :: proc(c: ^Client, offset: i64 = 0, timeout_sec := 0, limit := 0, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> ([]Update, Error)"
+    brief: "Long-polls pending updates since offset."
+    details: >-
+      Returns owned Updates; release with updates_destroy. Update has
+      has_message/has_edited_message/has_callback_query flags guarding
+      nested payloads.
+    example: |
+      updates, err := telegram.get_updates(&client, offset, 25, 100)
+      if err == .None { defer telegram.updates_destroy(updates) }
+  - name: "set_webhook"
+    sig: "set_webhook :: proc(c: ^Client, url: string, secret_token := \"\", drop_pending_updates := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+    brief: "Registers a webhook URL and optional secret token."
+    example: |
+      ok, err := telegram.set_webhook(&client, "https://bot.example/hook", secret, false)
+      _ = ok; _ = err
+  - name: "delete_webhook"
+    sig: "delete_webhook :: proc(c: ^Client, drop_pending_updates := false, api_error: ^Api_Error_Info = nil, allocator := context.allocator) -> (bool, Error)"
+    brief: "Removes the webhook, optionally dropping pending updates."
+    example: |
+      ok, err := telegram.delete_webhook(&client, true)
+      _ = ok; _ = err
+  - name: "call_method"
+    sig: "call_method :: proc(c: ^Client, method_name: string, json_body: []u8, allocator := context.allocator) -> (result_json: []u8, api_err: Api_Error_Info, err: Error)"
+    brief: "Raw Bot API method call returning cloned result JSON and error envelope."
+    details: >-
+      On .Api_Error api_err holds the parsed Telegram error. Free
+      result_json with allocator and api_err with api_error_destroy.
+    example: |
+      result, api_err, err := telegram.call_method(&client, "getChat", body)
+      defer telegram.api_error_destroy(&api_err)
+      if err == .None { defer delete(result, context.allocator) }
+  - name: "parse_update"
+    sig: "parse_update :: proc(data: []u8, allocator := context.allocator) -> (update: Update, err: Error)"
+    brief: "Decodes one Update JSON object into owned strings."
+    details: >-
+      Release with update_destroy. Uses zero-DOM njson cursor reads.
+    example: |
+      upd, err := telegram.parse_update(body)
+      if err == .None { defer telegram.update_destroy(&upd) }
+  - name: "parse_updates_response"
+    sig: "parse_updates_response :: proc(data: []u8, allocator := context.allocator) -> (updates: []Update, api_err: Api_Error_Info, err: Error)"
+    brief: "Decodes a full {ok, result, error_code, description, parameters} envelope."
+    details: >-
+      Handles Telegram error payloads including parameters.retry_after.
+      Release updates with updates_destroy and api_err with api_error_destroy.
+    example: |
+      updates, api_err, err := telegram.parse_updates_response(body)
+      defer telegram.api_error_destroy(&api_err)
+      if err == .None { defer telegram.updates_destroy(updates) }
+  - name: "verify_webhook_secret"
+    sig: "verify_webhook_secret :: proc(expected, header_value: string) -> bool"
+    brief: "Constant-time comparison of X-Telegram-Bot-Api-Secret-Token."
+    details: >-
+      Zero allocations; an empty expected secret never matches.
+    example: |
+      ok := telegram.verify_webhook_secret(secret, header_token)
+  - name: "encode_inline_keyboard"
+    sig: "encode_inline_keyboard :: proc(markup: Inline_Keyboard_Markup, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Serializes reply_markup JSON for an inline keyboard."
+    example: |
+      json, err := telegram.encode_inline_keyboard(markup, context.allocator)
+      if err == .None { defer delete(json, context.allocator) }

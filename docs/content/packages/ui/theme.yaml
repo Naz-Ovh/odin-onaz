@@ -1,0 +1,99 @@
+import: "onaz:ui/theme"
+name: "theme"
+path: "lib/ui/theme"
+brief: "Portable colour and metric tokens for the headless UI core with built-in light and dark defaults."
+details: >-
+  Caller-owned Precision Compact Theme with shared light/dark geometry: 13px
+  text, nominal 24px controls, 8px pad, 6px gap, near-square radius 2, crisp
+  1px borders with a darker bottom tone and no bevel, shadow or 3D paint.
+  init and init_dark fill defaults, every field stays overridable, and
+  appended optional tokens use zero as unset with accessors falling back to
+  shipped tokens. valid enforces colour premultiplication and metric bounds;
+  set_accent derives contrast-safe ink and tint tokens; on_accent_ink and
+  contrast_ratio expose WCAG helpers.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:gfx/canvas"]
+guide: "ui-theme"
+highlights:
+  - "Precision Compact light and dark defaults covering surfaces, accents, borders, typography, and spacing."
+  - "WCAG contrast helpers and set_accent derive readable ink and accent variants."
+  - "Optional token accessors fall back to older themes so prior Theme values stay valid."
+api:
+  - name: "init"
+    sig: "init :: proc(t: ^Theme)"
+    brief: "Fills the theme with built-in light Precision Compact defaults."
+    details: >-
+      Overwrites any previous value; nil is a no-op. Sets font_size 13, pad 8,
+      gap 6, radius 2, focus_ring_w 2, scrollbar_w 12 and all light colours and
+      appended tokens.
+    example: |
+      th: theme.Theme
+      theme.init(&th)
+  - name: "init_dark"
+    sig: "init_dark :: proc(t: ^Theme)"
+    brief: "Fills the theme with the matching dark colour defaults."
+    details: >-
+      Keeps the exact light geometry and replaces colours with the dark
+      Precision Compact palette (deep surfaces, bright green accent). nil is a
+      no-op.
+    example: |
+      theme.init_dark(&th) // after init/overrides or on a fresh Theme
+  - name: "valid"
+    sig: "valid :: proc(t: ^Theme) -> bool"
+    brief: "Validates colour and metric bounds, accepting unset optional tokens."
+    details: >-
+      Requires non-nil, every base colour visible and premultiplied (alpha > 0,
+      no channel above alpha), font_size 8..128, pad/gap 0..128, radius 0..64,
+      focus_ring_w 1..16 and scrollbar_w 1..64. Set optional tokens must also be
+      valid; zero optionals are accepted.
+  - name: "set_accent"
+    sig: "set_accent :: proc(t: ^Theme, accent: canvas.Color)"
+    brief: "Sets the accent and derives focus, hover, selection, and accent ink tokens."
+    details: >-
+      For an opaque accent also derives accent_hover, accent_ink, accent_stroke,
+      accent_weak, accent_sel, selection and accent_text via on_accent_ink. A
+      translucent accent updates only accent and focus. Zero accent or nil theme
+      is a no-op.
+    example: |
+      theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+      _ = ui.context_theme_changed(&ctx)
+  - name: "contrast_ratio"
+    sig: "contrast_ratio :: proc(a, b: canvas.Color) -> f32"
+    brief: "Returns the WCAG contrast ratio (1..21) between two premultiplied colours."
+    example: |
+      ok := theme.contrast_ratio(th.accent_text, th.accent) >= 4.5
+  - name: "on_accent_ink"
+    sig: "on_accent_ink :: proc(accent: canvas.Color) -> canvas.Color"
+    brief: "Picks opaque white or black, whichever contrasts more against an accent fill."
+    details: >-
+      The better choice always reaches about 4.58:1 on any opaque accent.
+    example: |
+      ink := theme.on_accent_ink(canvas.rgba(0x08, 0x7b, 0x47, 0xff))
+  - name: "control_outline_of"
+    sig: "control_outline_of :: proc(t: ^Theme) -> canvas.Color"
+    brief: "Resolves the identifying stroke token, falling back to border_bottom then border."
+    example: |
+      outline := theme.control_outline_of(&th)
+  - name: "danger_of"
+    sig: "danger_of :: proc(t: ^Theme) -> canvas.Color"
+    brief: "Resolves the danger ink token, falling back to danger_text."
+  - name: "surface_2_of"
+    sig: "surface_2_of :: proc(t: ^Theme) -> canvas.Color"
+    brief: "Resolves the secondary surface token, falling back to surface."
+  - name: "tile_color"
+    sig: "tile_color :: proc(t: ^Theme, kind: Tile_Kind) -> canvas.Color"
+    brief: "Returns the per-file-type tile colour for Tile_Kind Folder..General with fallbacks."
+example: |
+  import "onaz:gfx/canvas"
+  import "onaz:ui"
+  import theme "onaz:ui/theme"
+
+  th: theme.Theme
+  theme.init(&th)
+  // th.accent = ... // host overrides on top
+  theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
+  if theme.valid(&th) {
+      _ = ui.context_theme_changed(&ctx)
+  }

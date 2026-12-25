@@ -1,0 +1,108 @@
+import: "onaz:ui/toast"
+name: "toast"
+path: "lib/ui/toast"
+brief: "Portable transient notification bubbles with action and dismiss buttons."
+details: >-
+  Zero-allocation transient notification stack: up to MAX_TOASTS (6) cards at
+  a caller-chosen Corner, default lifetime DEFAULT_DURATION_MS (3500ms), and
+  fixed inline message/action buffers copied on push so stack-formatted
+  strings are safe. The host owns the clock via push/tick and one-shot
+  next_deadline_ms timers; input consumes only hits on visible action or
+  dismiss buttons; draw paints the stack last after the base frame with
+  semantic-tinted flat cards.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+guide: "ui-overlays"
+highlights:
+  - "Fixed inline message and action buffers make stack-formatted strings safe without allocation."
+  - "Six-toast stack with configurable corners, durations, expiry ticks, and deadline reporting."
+  - "Pointer input only consumes clicks on visible toast action or dismiss buttons."
+api:
+  - name: "push"
+    sig: "push :: proc(s: ^State, kind: Kind, message: string, now_ms: u64, duration_ms: u32 = 0, action: string = \"\") -> u32"
+    brief: "Pushes a toast and returns its unique nonzero id."
+    details: >-
+      Copies message/action into fixed inline buffers (MAX_MESSAGE 128,
+      MAX_ACTION 32 bytes, truncated on a UTF-8 boundary) so transient strings
+      are safe. duration_ms 0 uses DEFAULT_DURATION_MS (3500); pushing past
+      MAX_TOASTS evicts the oldest. Kind is Info/Success/Warning/Error.
+    example: |
+      id := toast.push(&toasts, .Success, "Download complete", now_ms, 0, "Open")
+  - name: "dismiss"
+    sig: "dismiss :: proc(s: ^State, id: u32) -> bool"
+    brief: "Removes the toast with the given id."
+    example: |
+      if toast.dismiss(&toasts, id) {
+          app.request_redraw()
+      }
+  - name: "clear"
+    sig: "clear :: proc(s: ^State)"
+    brief: "Removes every toast from the stack."
+  - name: "count"
+    sig: "count :: proc(s: ^State) -> int"
+    brief: "Returns the number of live toasts."
+  - name: "item_at"
+    sig: "item_at :: proc(s: ^State, idx: int) -> (Item, bool)"
+    brief: "Returns a snapshot of the live toast at idx, oldest first."
+    details: >-
+      Item strings view the slot buffers and stay valid only until the next
+      stack mutation.
+  - name: "tick"
+    sig: "tick :: proc(s: ^State, now_ms: u64) -> (changed: bool)"
+    brief: "Expires toasts whose duration has elapsed."
+    details: >-
+      A regressed clock never expires anything. Returns changed when a toast
+      was removed.
+    example: |
+      if toast.tick(&toasts, now_ms) {
+          app.request_redraw()
+      }
+  - name: "next_deadline_ms"
+    sig: "next_deadline_ms :: proc(s: ^State) -> (deadline_ms: u64, armed: bool)"
+    brief: "Reports the earliest expiry deadline for zero-polling host timers."
+    example: |
+      if deadline, armed := toast.next_deadline_ms(&toasts); armed {
+          arm_one_shot_timer(deadline - now_ms)
+      }
+  - name: "input"
+    sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+    brief: "Consumes pointer events hitting toast action or dismiss buttons."
+    details: >-
+      Result{handled, dismissed_id, action_id}: consuming an action or dismiss
+      press removes that toast and reports its id. Clicks outside buttons,
+      keys and the wheel are never handled and never block the base UI.
+    example: |
+      res := toast.input(&toasts, ev)
+      if res.action_id != 0 { open_saved_item(res.action_id) }
+  - name: "cursor_kind"
+    sig: "cursor_kind :: proc(s: ^State) -> ui.Cursor_Kind"
+    brief: "Reports Pointer over a toast button at the last tracked pointer, else Default."
+  - name: "draw"
+    sig: "draw :: proc(s: ^State, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the active toast stack and stores hit rectangles."
+    details: >-
+      Stacks oldest-first away from s.corner with an 8px gap and 12px edge
+      margin, storing action/dismiss hit rects for input. Returns false when
+      empty or when text/canvas are unusable. Paint after the committed base
+      frame and before present.
+    example: |
+      if toast.count(&toasts) > 0 {
+          _ = toast.draw(&toasts, surface, text_iface, th)
+      }
+example: |
+  import "onaz:ui/toast"
+
+  id := toast.push(&toasts, .Success, "Download complete", now_ms, 0, "Open")
+  if toast.tick(&toasts, now_ms) {
+      // expired: invalidate the window
+  }
+  if deadline, armed := toast.next_deadline_ms(&toasts); armed {
+      arm_one_shot_timer(deadline - now_ms)
+  }
+  res := toast.input(&toasts, ev)
+  if res.handled { _ = id }
+  if toast.count(&toasts) > 0 {
+      toast.draw(&toasts, surface, text_iface, th)
+  }

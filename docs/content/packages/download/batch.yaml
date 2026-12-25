@@ -1,0 +1,73 @@
+import: "onaz:download/batch"
+name: "batch"
+path: "lib/download/batch"
+brief: "Pure-Odin batch download URL expansion with numeric or letter wildcards and previews."
+details: >-
+  Pure-Odin batch download URL expansion modeled on IDM's Batch Download
+  dialog: normalizes addresses, derives file-name patterns, validates
+  numeric or letter wildcard ranges without allocation, and expands or
+  previews wildcard runs with allocation limits (MAX_ADDRESS 0x27fe,
+  MAX_SPAN 1001).
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-bt-dl"
+highlights:
+  - "Normalizes addresses, extracts file name patterns, and validates wildcard ranges like IDM's Batch Download dialog."
+  - "Expands numbered 001-style or letter a-z ranges into owned item addresses with count limits."
+  - "Allocation-free check path and first/second/last preview lines without expanding huge ranges."
+api:
+  - name: "normalize"
+    sig: "normalize :: proc(address: string, allocator := context.allocator) -> (string, Batch_Error)"
+    brief: "Trims an address and prepends http:// when needed."
+    example: |
+      addr, err := batch.normalize("www.site.com/a*.jpg")
+      if err == .None { defer delete(addr, context.allocator) }
+  - name: "name_pattern"
+    sig: "name_pattern :: proc(name: string, allocator := context.allocator) -> (string, Batch_Error)"
+    brief: "Derives the file-name pattern from a batch address."
+    example: |
+      pat, err := batch.name_pattern("archive.tar.gz")
+      if err == .None { defer delete(pat, context.allocator) }
+  - name: "batch_url"
+    sig: "batch_url :: proc(b: Batch, allocator := context.allocator) -> (string, Batch_Error)"
+    brief: "Returns the normalized address used for downloading."
+    example: |
+      url, err := batch.batch_url(b)
+      if err == .None { defer delete(url, context.allocator) }
+  - name: "check"
+    sig: "check :: proc(b: Batch) -> Batch_Error"
+    brief: "Validates address, wildcard, and range count without allocation."
+    example: |
+      if err := batch.check(b); err != .None { return }
+  - name: "items"
+    sig: "items :: proc(b: Batch, allocator := context.allocator) -> ([]Item, Batch_Error)"
+    brief: "Expands every wildcard replacement into owned items."
+    details: >-
+      Each Item owns token and url strings; free with destroy_items.
+    example: |
+      list, err := batch.items(b, context.allocator)
+      if err == .None { defer batch.destroy_items(list, context.allocator) }
+  - name: "destroy_items"
+    sig: "destroy_items :: proc(list: []Item, allocator := context.allocator)"
+    brief: "Frees items and their strings."
+    example: |
+      batch.destroy_items(list, context.allocator)
+  - name: "preview"
+    sig: "preview :: proc(b: Batch, allocator := context.allocator) -> (Preview, Batch_Error)"
+    brief: "Builds first, second, and last preview addresses."
+    example: |
+      prev, err := batch.preview(b, context.allocator)
+      if err == .None { defer batch.destroy_preview(prev, context.allocator) }
+  - name: "destroy_preview"
+    sig: "destroy_preview :: proc(p: Preview, allocator := context.allocator)"
+    brief: "Frees preview strings."
+    example: |
+      batch.destroy_preview(prev)
+example: |
+  import "onaz:download/batch"
+
+  b := batch.Batch{address = "http://site/img*.jpg", range = batch.Numbers{from = 1, to = 10, width = 3}}
+  list, err := batch.items(b, context.allocator)
+  if err == .None { defer batch.destroy_items(list, context.allocator) }

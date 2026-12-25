@@ -1,0 +1,138 @@
+import: "onaz:net/sse"
+name: "sse"
+path: "lib/net/sse"
+brief: "WHATWG Server-Sent Events sans-I/O parser and encoder plus a blocking streaming HTTP client."
+details: >-
+  WHATWG Server-Sent Events support in three parts: a sans-I/O
+  incremental parser, a sans-I/O encoder and a thin blocking client over
+  onaz:net/http. The parser handles BOM stripping across chunks, CRLF/LF/CR
+  endings, comment lines, data accumulation, persistent last event IDs,
+  retry values and configurable line/event limits. The encoder validates
+  CR/LF/NUL injection and emits canonical field lines. connect injects
+  SSE headers without duplicating caller headers, validates status and
+  Content-Type, and streams events with borrowed buffers.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http"]
+guide: "net-ws-sse"
+highlights:
+  - "WHATWG event-stream parser with configurable line and event limits and persistent last event ID."
+  - "Sans-I/O encoder with injection checks for events, comments and retry values."
+  - "Streaming HTTP SSE client with Last-Event-ID seeding, status and media-type validation."
+api:
+  - name: "parser_init"
+    sig: "parser_init :: proc(p: ^Parser, limits := Limits{}, allocator := context.allocator)"
+    brief: "Initializes an incremental SSE parser with optional limits and allocator."
+    details: "Zero Limits fields use 256 KiB max lines and 4 MiB max event data."
+    example: |
+      p: sse.Parser
+      sse.parser_init(&p, sse.Limits{})
+      defer sse.parser_destroy(&p)
+  - name: "parser_feed"
+    sig: "parser_feed :: proc(p: ^Parser, chunk: []u8) -> Error"
+    brief: "Feeds one byte chunk and queues complete events."
+    details: "Errors are fatal for this parser; queued events remain available from parser_next before the error is reported."
+    example: |
+      if err := sse.parser_feed(&p, chunk); err != .None { return err }
+      for {
+        ev: sse.Event
+        ok, err := sse.parser_next(&p, &ev)
+        if !ok { _ = err; break }
+        _ = ev.data
+      }
+  - name: "parser_next"
+    sig: "parser_next :: proc(p: ^Parser, out: ^Event) -> (ok: bool, err: Error)"
+    brief: "Returns one complete event borrowing parser storage."
+    details: "Returns (false, .None) when empty before finish, (false, .Eof) after finish drains, or the stored fatal error."
+  - name: "parser_finish"
+    sig: "parser_finish :: proc(p: ^Parser) -> Error"
+    brief: "Applies EOF handling and discards incomplete pending lines and data."
+  - name: "parser_reset"
+    sig: "parser_reset :: proc(p: ^Parser)"
+    brief: "Clears parse state, committed event ID, retry state and queued events while keeping capacities."
+  - name: "parser_destroy"
+    sig: "parser_destroy :: proc(p: ^Parser)"
+    brief: "Releases parser buffers and zeroes it."
+  - name: "parser_last_event_id"
+    sig: "parser_last_event_id :: proc(p: ^Parser) -> string"
+    brief: "Returns the persistent committed last event ID."
+  - name: "parser_retry_ms"
+    sig: "parser_retry_ms :: proc(p: ^Parser) -> (i64, bool)"
+    brief: "Returns the latest valid reconnection time and whether one was seen."
+  - name: "write_event"
+    sig: "write_event :: proc(buf: ^[dynamic]u8, ev: Event) -> Error"
+    brief: "Appends one complete SSE event with trailing blank line."
+    details: "Multi-line data emits one data: line per line; CR/LF in event or id, NUL in id, CR in data and negative retry return Invalid_Argument."
+    example: |
+      buf: [dynamic]u8
+      defer delete(buf)
+      sse.write_event(&buf, sse.Event{
+        event = "update", data = "line one\\nline two", id = "42", has_id = true,
+      })
+  - name: "write_comment"
+    sig: "write_comment :: proc(buf: ^[dynamic]u8, text: string) -> Error"
+    brief: "Appends a colon comment line for keep-alive traffic."
+  - name: "write_retry"
+    sig: "write_retry :: proc(buf: ^[dynamic]u8, retry_ms: i64) -> Error"
+    brief: "Appends a retry field line; negative values are rejected."
+  - name: "connect"
+    sig: "connect :: proc(url: string, opts := Client_Options{}, allocator := context.allocator) -> (s: Stream, err: Error)"
+    brief: "Opens one SSE HTTP request and returns a streaming client."
+    details: >-
+      Injects Accept: text/event-stream, Cache-Control: no-cache and
+      optional Last-Event-ID when the caller did not supply them. Requires
+      2xx (.Bad_Status) and text/event-stream media type unless
+      accept_any_content_type is set.
+    example: |
+      s, err := sse.connect("https://example.test/events", sse.Client_Options{
+        last_event_id = last_id,
+        http_options = http.Options{timeout = -1},
+      })
+      if err != .None { return }
+      defer sse.stream_close(&s)
+  - name: "stream_next"
+    sig: "stream_next :: proc(s: ^Stream, out: ^Event) -> (ok: bool, err: Error)"
+    brief: "Yields the next complete event, reading body chunks as needed."
+    details: "Returns (false, .Eof) on clean end of stream or the stored http.Error as Http_Error on transport failure."
+    example: |
+      for {
+        ev: sse.Event
+        ok, err := sse.stream_next(&s, &ev)
+        if !ok {
+          if err == .Eof { break }
+          return
+        }
+        _ = ev.data
+      }
+  - name: "stream_last_event_id"
+    sig: "stream_last_event_id :: proc(s: ^Stream) -> string"
+    brief: "Returns the stream's committed last event ID."
+  - name: "stream_retry_ms"
+    sig: "stream_retry_ms :: proc(s: ^Stream) -> (i64, bool)"
+    brief: "Returns the stream's latest valid reconnect time."
+  - name: "stream_close"
+    sig: "stream_close :: proc(s: ^Stream)"
+    brief: "Closes the HTTP response and parser and frees stream storage."
+  - name: "event_clone"
+    sig: "event_clone :: proc(ev: Event, allocator := context.allocator) -> (Event, Error)"
+    brief: "Deep-copies an Event's strings with allocator; free with event_destroy."
+  - name: "event_destroy"
+    sig: "event_destroy :: proc(ev: ^Event, allocator := context.allocator)"
+    brief: "Frees strings owned by a cloned Event."
+example: |
+  import "onaz:net/sse"
+
+  s, err := sse.connect("https://example.test/events")
+  if err != .None { return }
+  defer sse.stream_close(&s)
+  for {
+    ev: sse.Event
+    ok, nerr := sse.stream_next(&s, &ev)
+    if !ok {
+      _ = nerr
+      break
+    }
+    _ = ev.event
+    _ = ev.data
+  }

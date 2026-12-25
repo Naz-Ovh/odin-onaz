@@ -1,0 +1,228 @@
+import: "onaz:db/turso"
+name: "turso"
+path: "lib/db/turso"
+brief: "Pure-Odin Turso SQLite-compatible engine with completion IO, WAL, pager, B-trees, query execution, and struct scanning."
+details: >-
+  Separate pure-Odin port of the Turso SQLite-compatible engine; it
+  never imports onaz:db/sqlite and shares no code. The IO boundary is
+  completion-driven and sans-I/O: Completion records describe Read/Write/
+  Sync operations over Memory_IO (borrowed or owned slices, optional
+  deferred queue) or File_IO. The engine implements SQLite-compatible file
+  and record codecs, checksummed salt-chained WAL scan/append/checkpoint,
+  a WAL-aware pager with fixed page cache and dirty overlay, read and
+  writable table B-trees with splits/overflow/freelist, a standalone
+  tokenizer/AST/parser and VM, prepared statements, transactions and
+  nested savepoints, sanitizers, bound parameters and Struct_Plan
+  scanning. Files interoperate with SQLite 3.53.4 in both directions.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "db-sqlite-turso"
+highlights:
+  - "Separate SQLite-compatible engine with WAL scanning/append/checkpoint, completion Memory/File IO, and write pager."
+  - "B-tree reads and writes, SQL lexer/parser/AST, query planner, statement VM, and prepared statements."
+  - "High-tier open, exec, parameterized queries, nested savepoints, sanitizers, and strict struct scanning."
+api:
+  - name: "open_memory"
+    sig: "open_memory :: proc(main_data: []u8, wal_data: []u8 = nil, deferred := false, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+    brief: "Opens a connection over borrowed database bytes and optional WAL bytes."
+    details: "Validates the header and optional WAL page size; deferred queues completions until io_step."
+  - name: "open_file"
+    sig: "open_file :: proc(path: string, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+    brief: "Opens a database file and its live -wal file read-only."
+    example: |
+      c, err := turso.open_file("app.db")
+      if err == .None { defer turso.close(c) }
+  - name: "open_memory_rw"
+    sig: "open_memory_rw :: proc(c: ^Conn, allocator := context.allocator) -> Error"
+    brief: "Initializes a new writable in-memory connection with allocator-owned WAL storage."
+  - name: "open_file_rw"
+    sig: "open_file_rw :: proc(c: ^Conn, path: string, allocator := context.allocator) -> Error"
+    brief: "Opens or creates a writable database file and its -wal sibling."
+    details: "Builds the WAL index from committed frames and rejects page-size mismatch with Invalid_WAL."
+    example: |
+      c: turso.Conn
+      turso.open_file_rw(&c, "app.db") or_return
+      defer turso.close(&c)
+  - name: "close"
+    sig: "close :: proc(c: ^Conn)"
+    brief: "Releases the connection, pager, WAL index/writer, catalog, savepoints and file handles."
+  - name: "exec"
+    sig: "exec :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> Error"
+    brief: "Executes SQL DDL or DML."
+    details: "Runs semicolon-separated scripts for the supported SQL subset."
+    example: |
+      err := turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER PRIMARY KEY, name TEXT)")
+  - name: "exec_params"
+    sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Param) -> Error"
+    brief: "Executes a parameterized statement with bound ? or :name values."
+  - name: "prepare"
+    sig: "prepare :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (s: Stmt, err: Error)"
+    brief: "Compiles SQL into a prepared statement."
+    example: |
+      st, err := turso.prepare(c, "SELECT id, name FROM t WHERE id > ?")
+      if err == .None {
+        defer turso.stmt_finalize(&st)
+        _ = turso.bind_i64(&st, 1, 0)
+        for {
+          step, serr := turso.step(&st)
+          if serr != .None || step == .Done { break }
+          _ = turso.column_i64(&st, 0)
+          _ = turso.column_text(&st, 1)
+        }
+      }
+  - name: "bind_null"
+    sig: "bind_null :: proc(s: ^Stmt, index: int) -> Error"
+    brief: "Binds SQL NULL to a parameter."
+  - name: "bind_i64"
+    sig: "bind_i64 :: proc(s: ^Stmt, index: int, value: i64) -> Error"
+    brief: "Binds an integer parameter."
+  - name: "bind_f64"
+    sig: "bind_f64 :: proc(s: ^Stmt, index: int, value: f64) -> Error"
+    brief: "Binds a floating-point parameter."
+  - name: "bind_text"
+    sig: "bind_text :: proc(s: ^Stmt, index: int, value: string) -> Error"
+    brief: "Binds a text parameter."
+  - name: "bind_blob"
+    sig: "bind_blob :: proc(s: ^Stmt, index: int, value: []u8) -> Error"
+    brief: "Binds a blob parameter."
+  - name: "step"
+    sig: "step :: proc(s: ^Stmt) -> (Step_Result, Error)"
+    brief: "Advances a prepared statement."
+  - name: "stmt_reset"
+    sig: "stmt_reset :: proc(s: ^Stmt)"
+    brief: "Rewinds a prepared statement while reusing bound buffers."
+  - name: "stmt_finalize"
+    sig: "stmt_finalize :: proc(s: ^Stmt)"
+    brief: "Frees a prepared statement and its owned SQL/VM storage."
+  - name: "column_count"
+    sig: "column_count :: proc(s: ^Stmt) -> int"
+    brief: "Returns the result column count."
+  - name: "column_name"
+    sig: "column_name :: proc(s: ^Stmt, index: int) -> string"
+    brief: "Returns the result column name."
+  - name: "column_type"
+    sig: "column_type :: proc(s: ^Stmt, index: int) -> Column_Type"
+    brief: "Returns the storage class of a result column."
+  - name: "column_is_null"
+    sig: "column_is_null :: proc(s: ^Stmt, index: int) -> bool"
+    brief: "Reports whether a result column is NULL."
+  - name: "column_i64"
+    sig: "column_i64 :: proc(s: ^Stmt, index: int) -> i64"
+    brief: "Reads an integer result column."
+  - name: "column_f64"
+    sig: "column_f64 :: proc(s: ^Stmt, index: int) -> f64"
+    brief: "Reads a float result column."
+  - name: "column_text"
+    sig: "column_text :: proc(s: ^Stmt, index: int) -> string"
+    brief: "Reads a borrowed text result column."
+  - name: "column_blob"
+    sig: "column_blob :: proc(s: ^Stmt, index: int) -> []u8"
+    brief: "Reads a borrowed blob result column."
+  - name: "query_all"
+    sig: "query_all :: proc(c: ^Conn, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
+    brief: "Runs a SELECT and returns owned rows."
+  - name: "query_all_params"
+    sig: "query_all_params :: proc(c: ^Conn, sql: string, params: []Param, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
+    brief: "Runs a parameterized SELECT and returns owned rows."
+  - name: "query_all_struct"
+    sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+    brief: "Runs a parameterized SELECT and scans into structs."
+    example: |
+      Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
+      rows, err := turso.query_all_struct(Row, c, "SELECT id, name FROM t",
+        nil, turso.Scan_Options{strict_columns = true})
+      _ = rows; _ = err
+  - name: "query_one_struct"
+    sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
+    brief: "Runs a query and scans exactly one row."
+  - name: "rows_destroy"
+    sig: "rows_destroy :: proc(rows: []Row_Owned, allocator := context.allocator)"
+    brief: "Frees owned rows returned by query_all/query_all_params."
+  - name: "row_destroy_one"
+    sig: "row_destroy_one :: proc(row: ^Row_Owned, allocator := context.allocator)"
+    brief: "Frees one owned row."
+  - name: "wal_frame_count"
+    sig: "wal_frame_count :: proc(c: ^Conn) -> int"
+    brief: "Returns the number of live WAL frames in the index."
+  - name: "wal_checkpoint"
+    sig: "wal_checkpoint :: proc(c: ^Conn, allocator := context.allocator) -> Error"
+    brief: "Flushes committed WAL frames into main storage, syncs and resets the WAL."
+    example: |
+      turso.wal_checkpoint(c) or_return
+  - name: "table_cursor"
+    sig: "table_cursor :: proc(c: ^Conn, cursor: ^BTree_Cursor, root_page: u32 = 1) -> Error"
+    brief: "Initializes a table B-tree cursor over the connection."
+  - name: "index_cursor"
+    sig: "index_cursor :: proc(c: ^Conn, cursor: ^BTree_Cursor, root_page: u32) -> Error"
+    brief: "Initializes an index B-tree cursor over a root page."
+  - name: "read_schema"
+    sig: "read_schema :: proc(c: ^Conn, allocator := context.allocator) -> (rows: []Schema_Row, err: Error)"
+    brief: "Reads sqlite_schema rows as owned Schema_Row values."
+    details: "Free with schema_rows_destroy."
+  - name: "schema_rows_destroy"
+    sig: "schema_rows_destroy :: proc(rows: []Schema_Row, allocator := context.allocator)"
+    brief: "Frees Schema_Row strings and the rows slice."
+  - name: "tx_begin"
+    sig: "tx_begin :: proc(c: ^Conn) -> Error"
+    brief: "Starts a WAL-first transaction."
+    example: |
+      turso.tx_begin(c) or_return
+      defer _ = turso.tx_rollback(c) // after commit this returns Tx_Not_Active and is harmless
+      _ = turso.tx_commit(c)
+  - name: "tx_commit"
+    sig: "tx_commit :: proc(c: ^Conn) -> Error"
+    brief: "Publishes the WAL commit frame atomically and advances pager state."
+  - name: "tx_rollback"
+    sig: "tx_rollback :: proc(c: ^Conn) -> Error"
+    brief: "Discards uncommitted dirty pages and aborts the WAL transaction."
+  - name: "tx_savepoint"
+    sig: "tx_savepoint :: proc(c: ^Conn, name: string) -> Error"
+    brief: "Pushes a nested savepoint, starting an implicit transaction if needed."
+  - name: "tx_release"
+    sig: "tx_release :: proc(c: ^Conn, name: string) -> Error"
+    brief: "Removes a named savepoint and newer ones while keeping changes."
+  - name: "tx_rollback_to"
+    sig: "tx_rollback_to :: proc(c: ^Conn, name: string) -> Error"
+    brief: "Restores pager dirty overlay, header, page count and catalog to a savepoint."
+  - name: "with_transaction"
+    sig: "with_transaction :: proc(c: ^Conn, user_data: rawptr, fn: proc(c: ^Conn, user_data: rawptr) -> Error) -> Error"
+    brief: "Runs fn inside a transaction, committing on .None and rolling back on error."
+  - name: "struct_plan_build"
+    sig: "struct_plan_build :: proc($T: typeid, s: ^Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
+    brief: "Builds a pre-resolved Struct_Plan for a prepared statement or column-name list."
+  - name: "struct_plan_destroy"
+    sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
+    brief: "Frees optional spill storage for a Struct_Plan."
+  - name: "scan_stmt_borrowed"
+    sig: "scan_stmt_borrowed :: proc(plan: ^Struct_Plan, s: ^Stmt, dst: ^$T) -> Error"
+    brief: "Scans the current row borrowing text and byte slices."
+  - name: "scan_stmt_owned"
+    sig: "scan_stmt_owned :: proc(plan: ^Struct_Plan, s: ^Stmt, dst: ^$T, allocator := context.allocator) -> Error"
+    brief: "Scans the current row copying text and byte slices."
+  - name: "quote_ident_into"
+    sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
+    brief: "Writes a double-quoted identifier into a caller buffer."
+  - name: "quote_literal_into"
+    sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
+    brief: "Writes a single-quoted SQL literal into a caller buffer."
+  - name: "quote_ident"
+    sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating identifier quoting wrapper."
+  - name: "quote_literal"
+    sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating literal quoting wrapper."
+  - name: "last_insert_rowid"
+    sig: "last_insert_rowid :: proc(c: ^Conn) -> i64"
+    brief: "Returns the last inserted rowid."
+  - name: "changes"
+    sig: "changes :: proc(c: ^Conn) -> i64"
+    brief: "Returns the changed-row count from the last write."
+example: |
+  import turso "onaz:db/turso"
+
+  c, err := turso.open_file("app.db")
+  if err != nil { return }
+  defer turso.close(c)
+  if err = turso.exec(c, "CREATE TABLE IF NOT EXISTS t (id INTEGER)"); err != nil { return }

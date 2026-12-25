@@ -1,0 +1,180 @@
+import: "onaz:task"
+name: "task"
+path: "lib/task"
+brief: "Bounded inline or threaded task pool with ordered results, coalesced progress, cancellation, and wake callbacks."
+details: >-
+  Bounded, UI-independent task pool with two executors behind one contract:
+  workers = 0 runs inline via pump, workers > 0 runs on N core:thread
+  workers and -1 selects cores-1 (min 1). Caller-storage or allocated
+  layout with per-job result/progress rings, priorities with aging,
+  fail-fast or condition-variable Block backpressure, cooperative
+  cancellation, signal-only wake callbacks and parallel_for. Nothing
+  allocates after init; results are copied into a fixed arena and ordering
+  is guaranteed per job. Threaded configs return .Unsupported on inline-only
+  targets.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-cron-task"
+highlights:
+  - "Caller-storage pool with inline pump or N worker threads, per-job result and progress rings, and no post-init allocation."
+  - "Priorities, backpressure policies, cooperative cancellation, and one coalesced wake per batch."
+  - "parallel_for helper fans work chunks across workers while preserving result ordering."
+api:
+  - name: "pool_make"
+    sig: "pool_make :: proc(config: Config, allocator := context.allocator) -> (pool: ^Pool, err: Error)"
+    brief: "Allocates and initializes a task pool."
+    details: >-
+      Config sizes submit_capacity and result_capacity, sets max_result_bytes,
+      workers and optional wake/wake_ctx and init_context. With workers > 0
+      the allocator must be thread-safe (core:thread handles are created).
+    example: |
+      pool, err := task.pool_make(task.Config{
+        workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,
+      })
+      if err == .None { defer task.destroy(pool) }
+  - name: "pool_storage_size"
+    sig: "pool_storage_size :: proc(config: Config) -> (bytes: int, err: Error)"
+    brief: "Computes caller storage size for pool_init_into."
+    details: >-
+      Includes aligned layout, job-slot table and worker thread-handle
+      table; checked arithmetic.
+    example: |
+      size, err := task.pool_storage_size(config)
+      _ = size; _ = err
+  - name: "pool_init_into"
+    sig: "pool_init_into :: proc(pool: ^Pool, storage: []u8, config: Config) -> Error"
+    brief: "Initializes a pool over caller-owned storage."
+    details: >-
+      storage must be aligned to the layout's widest section; misalignment
+      is rejected with .Bad_Size before any cast.
+    example: |
+      err := task.pool_init_into(&pool, storage, config)
+  - name: "submit"
+    sig: "submit :: proc(pool: ^Pool, job: Job_Proc, user_data: rawptr) -> (id: Job_Id, err: Error)"
+    brief: "Submits a normal-priority job without blocking."
+    details: >-
+      Equivalent to submit_with with zero Submit_Options (Normal priority,
+      Fail_Fast). Returns .Queue_Full or .Shutting_Down instead of growing.
+    example: |
+      id, err := task.submit(pool, my_job, &job_data)
+  - name: "submit_with"
+    sig: "submit_with :: proc(pool: ^Pool, job: Job_Proc, user_data: rawptr, options: Submit_Options = Submit_Options{}) -> (id: Job_Id, err: Error)"
+    brief: "Submits a job with priority or backpressure options."
+    details: >-
+      Submit_Options{priority: Priority Low/Normal/High, policy:
+      Submit_Policy Fail_Fast/Block, timeout: time.Duration}. Aging gives a
+      waiting job one level per PRIORITY_AGING_DEQUEUES (4) dequeues. Block
+      waits on a cond var until space, shutdown or deadline; timeout 0 waits
+      until space or shutdown.
+    example: |
+      id, err := task.submit_with(pool, my_job, &job_data, task.Submit_Options{
+        priority = .High,
+      })
+  - name: "cancel"
+    sig: "cancel :: proc(pool: ^Pool, id: Job_Id) -> bool"
+    brief: "Cancels a queued job or signals a running job."
+    details: >-
+      Queued jobs reserve a .Cancelled terminal; running jobs observe
+      cancelled(ctx) cooperatively.
+    example: |
+      cancelled := task.cancel(pool, id)
+  - name: "cancelled"
+    sig: "cancelled :: proc(ctx: ^Job_Ctx) -> bool"
+    brief: "Reports whether the running job was asked to cancel."
+    example: |
+      if task.cancelled(ctx) { return }
+  - name: "pump"
+    sig: "pump :: proc(pool: ^Pool, max_jobs: int = -1) -> int"
+    brief: "Runs queued jobs on the calling thread for inline pools."
+    details: >-
+      Snapshot-bounded: jobs submitted during a pump wait for the next call.
+      On a threaded pool it is a no-op returning 0.
+    example: |
+      ran := task.pump(pool, 4)
+  - name: "publish_result"
+    sig: "publish_result :: proc(ctx: ^Job_Ctx, data: rawptr, size: int) -> bool"
+    brief: "Publishes an owned result from inside a job."
+    details: >-
+      Copies size bytes into a free result ring record. Returns false when
+      cancelled/finished, oversize, nil with size, or the ring is full;
+      accepted records are never evicted.
+    example: |
+      msg := "done"
+      ok := task.publish_result(ctx, raw_data(msg), len(msg))
+  - name: "publish_progress"
+    sig: "publish_progress :: proc(ctx: ^Job_Ctx, permille: u32) -> bool"
+    brief: "Publishes coalesced job progress in permille."
+    example: |
+      _ = task.publish_progress(ctx, 500)
+  - name: "fail_job"
+    sig: "fail_job :: proc(ctx: ^Job_Ctx) -> bool"
+    brief: "Marks the current job as an expected failure (.Failed terminal)."
+    details: >-
+      Later publishes are rejected and other jobs/workers are unaffected.
+    example: |
+      if !task.publish_result(ctx, data_ptr, len(data)) { task.fail_job(ctx) }
+  - name: "job_failed"
+    sig: "job_failed :: proc(ctx: ^Job_Ctx) -> bool"
+    brief: "Reports whether fail_job marked the current job failed."
+    example: |
+      if task.job_failed(ctx) { return }
+  - name: "next_result"
+    sig: "next_result :: proc(pool: ^Pool) -> (Result, bool)"
+    brief: "Drains the next result or progress record in per-job order."
+    details: >-
+      Result kinds are Result, Progress, Finished, Cancelled and Failed;
+      released with release_result. Terminal records free the job slot once
+      released.
+    example: |
+      rec, ok := task.next_result(pool)
+      if ok { task.release_result(pool, rec) }
+  - name: "release_result"
+    sig: "release_result :: proc(pool: ^Pool, rec: Result)"
+    brief: "Releases a result record back to the pool."
+    example: |
+      task.release_result(pool, rec)
+  - name: "shutdown"
+    sig: "shutdown :: proc(pool: ^Pool)"
+    brief: "Stops accepting new submissions while draining existing work."
+    example: |
+      task.shutdown(pool)
+  - name: "destroy"
+    sig: "destroy :: proc(pool: ^Pool)"
+    brief: "Joins workers and frees pool resources."
+    details: >-
+      Owner-thread only; never call from a job, wake callback, or with a
+      borrowed Result outstanding.
+    example: |
+      task.destroy(pool)
+  - name: "parallel_for"
+    sig: "parallel_for :: proc(pool: ^Pool, count: int, work: Parallel_For_Proc, data: rawptr) -> Error"
+    brief: "Runs indexed work chunks in parallel through the pool."
+    details: >-
+      Calls work(start, end, data) over balanced chunks covering [0, count)
+      exactly once (chunk count up to PARALLEL_FOR_MAX_CHUNKS 64), waits on
+      a mutex+cond latch, and allocates nothing. Chunk Finished terminals
+      remain queued for the consumer to drain. Calling from inside a job
+      returns .Invalid_Config.
+    example: |
+      Work :: struct { values: []int }
+      work := proc(start, end: int, data: rawptr) {
+        w := cast(^Work)data
+        for i in start..<end { w.values[i] = i }
+      }
+      err := task.parallel_for(pool, len(values), work, &state)
+example: |
+  import task "onaz:task"
+
+  config := task.Config{
+      workers = 0, submit_capacity = 16, result_capacity = 64, max_result_bytes = 256,
+      wake = my_wake_proc, wake_ctx = &state,
+  }
+  pool, err := task.pool_make(config)
+  if err == .None {
+      defer task.destroy(pool)
+      id, serr := task.submit(pool, my_job, &ctx)
+      _ = task.pump(pool)
+      _ = id; _ = serr
+  }

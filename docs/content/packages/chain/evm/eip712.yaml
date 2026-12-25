@@ -1,0 +1,107 @@
+import: "onaz:chain/evm/eip712"
+name: "eip712"
+path: "lib/chain/evm/eip712"
+brief: "Pure-Odin EIP-191 and EIP-712 hashing with typed-data JSON parsing."
+details: >-
+  Pure-Odin EIP-191 (personal_sign and validator-data) and EIP-712 typed
+  structured data hashing plus a MetaMask eth_signTypedData_v4 JSON parser.
+  EIP-191 hashes are zero-allocation over stack/caller buffers. EIP-712
+  discovers dynamic dependencies transitively, deduplicates and sorts
+  struct names in ASCII byte order, preserves field type strings verbatim,
+  and hashes set Domain fields in canonical order (name, version, chainId,
+  verifyingContract, salt). JSON parser accepts integer/decimal/0x-hex
+  uint/int, EIP-55 addresses, bool, 0x bytes/bytesN (exact length checked),
+  strings; rejects fractional numbers, missing fields, wrong lengths/ranges
+  and depth > 32. Parsed Typed_Data owns its tree; release with
+  typed_data_destroy.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/types"]
+guide: "chain-evm"
+highlights:
+  - "personal_sign and validator-data EIP-191 hashes with no heap allocation."
+  - "EIP-712 encodeType, typeHash, hashStruct, domainSeparator, and signing hash over typed values."
+  - "MetaMask eth_signTypedData_v4 JSON parsing and transitive dependency discovery."
+api:
+  - name: "personal_sign_hash"
+    sig: "personal_sign_hash :: proc(message: []u8) -> types.Hash"
+    brief: "Computes the EIP-191 personal_sign hash."
+    details: >-
+      Hashes 0x19 || "Ethereum Signed Message:\n" || decimal_length ||
+      message with Keccak-256; zero-allocation. Used by SIWE signing and
+      signer_sign_message.
+    example: |
+      signed := eip712.personal_sign_hash(transmute([]u8)string("hello"))
+  - name: "eip191_validator_hash"
+    sig: "eip191_validator_hash :: proc(validator: types.Address, data: []u8) -> types.Hash"
+    brief: "Computes the EIP-191 validator-data hash."
+    details: >-
+      Hashes 0x19 || 0x00 || validator || data with Keccak-256 without
+      allocation; intended for EIP-191 version 0x00 validator-signed data.
+    example: |
+      h := eip712.eip191_validator_hash(addr, data)
+  - name: "hash_struct"
+    sig: "hash_struct :: proc(defs: []Struct_Def, primary_type: string, data: Val_Struct, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Computes the EIP-712 struct hash."
+    details: >-
+      Resolves the struct definition, builds encodeType/typeHash and ABI
+      encodes field values per EIP-712, hashing the result. Only short-lived
+      concatenation buffers allocate with allocator and are freed on all
+      paths; hand-built Val trees borrow caller strings/slices.
+    example: |
+      h, err := eip712.hash_struct(defs, "Person", person)
+      _ = h; _ = err
+  - name: "domain_separator"
+    sig: "domain_separator :: proc(domain: Domain, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Computes the EIP-712 domain separator for set fields."
+    details: >-
+      Hashes EIP712Domain with only set Domain fields in canonical order
+      name, version, chainId, verifyingContract, salt, producing
+      keccak256(typeHash || encoded fields). Allocations are temporary and
+      freed on every path.
+    example: |
+      sep, err := eip712.domain_separator(domain)
+      _ = sep; _ = err
+  - name: "parse_typed_data_json"
+    sig: "parse_typed_data_json :: proc(json_bytes: []u8, allocator := context.allocator) -> (Typed_Data, Error)"
+    brief: "Parses an eth_signTypedData_v4 JSON payload."
+    details: >-
+      Parses {types, primaryType, domain, message} with strict JSON kind,
+      fixed-length, bit-range and depth checks; validates domain and message
+      values against declared struct fields. Returned Typed_Data owns all
+      strings/slices; release with typed_data_destroy.
+    example: |
+      td, err := eip712.parse_typed_data_json(payload)
+      if err == .None { defer eip712.typed_data_destroy(&td) }
+  - name: "typed_data_signing_hash"
+    sig: "typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Computes the EIP-712 signing hash from parsed typed data."
+    details: >-
+      Computes keccak256(0x19 || 0x01 || domainSeparator || hashStruct) using
+      the parsed types; requires EIP712Domain definition in td.types and
+      validates domain/message struct fields. Short-lived buffers freed on
+      all paths.
+    example: |
+      hash, err := eip712.typed_data_signing_hash(td)
+      _ = hash; _ = err
+  - name: "typed_data_destroy"
+    sig: "typed_data_destroy :: proc(td: ^Typed_Data, allocator := context.allocator)"
+    brief: "Frees a parsed Typed_Data tree."
+    details: >-
+      Recursively frees all owned strings, slices, type definitions, domain
+      and message values through allocator and zeroes td; nil-safe. Also
+      value_destroy frees a single Val tree.
+    example: |
+      eip712.typed_data_destroy(&td)
+example: |
+  import "onaz:chain/evm/eip712"
+  import types "onaz:chain/evm/types"
+
+  td, err := eip712.parse_typed_data_json(payload)
+  if err == nil {
+      defer eip712.typed_data_destroy(&td)
+      hash, herr := eip712.typed_data_signing_hash(td)
+      _ = hash; _ = herr
+  }
+  signed := eip712.personal_sign_hash(transmute([]u8)string("hello"))

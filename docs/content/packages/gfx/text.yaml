@@ -1,0 +1,136 @@
+import: "onaz:gfx/text"
+name: "text"
+path: "lib/gfx/text"
+brief: "Text run grouping, bidi resolution, paragraph layout, shaping, hit testing, and rasterization."
+details: >-
+  Portable text core (cluster runs, UAX #9 BiDi, script itemization, UAX 14
+  line breaking, paragraph and styled-span layout, cluster-aware hit
+  testing) plus compile-time OS shaping backends: fontconfig + FreeType +
+  HarfBuzz on Linux (lazy core:dynlib loading, no link-time libraries),
+  DirectWrite on Windows and CoreText on macOS, with an Unsupported stub
+  elsewhere. Caller-registered file or caller-owned memory fonts take
+  priority over system fallback; variable fonts apply requested weights on
+  Linux where supported. Shaping caches are bounded and paragraph scratch
+  uses context.temp_allocator, so hosts free it per frame.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas"]
+guide: "gfx-text"
+highlights:
+  - "Portable UAX #9 bidi, script itemization, cluster/run construction, paragraph layout, and hit testing."
+  - "Shaping and rasterization backends over fontconfig/FreeType/HarfBuzz on Linux, DirectWrite on Windows, and CoreText on macOS."
+  - "Caller-registered file or memory fonts and styled spans with per-run size, weight, italic, color, family, and alignment."
+api:
+  - name: "load"
+    sig: "load :: proc(e: ^Engine, allocator := context.allocator) -> Error"
+    brief: "Loads the platform shaping and font backend into a zero-value engine."
+    details: >-
+      Idempotent if already loaded. Records allocator, opens native libraries
+      and fontconfig fallback on Linux, or prepares lazy DirectWrite/CoreText
+      state on Windows/macOS. Returns Text_Error values for missing
+      libraries/symbols/fonts; unload releases resources.
+    example: |
+      e: text.Engine
+      if err := text.load(&e); err != nil { return }
+      defer text.unload(&e)
+  - name: "measure"
+    sig: "measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error)"
+    brief: "Measures the pixel width of a single-line text run."
+    details: >-
+      Shapes one line through the fallback/registered font chain and returns
+      device-pixel width. Borrows cached glyphs on LRU hit; misses allocate
+      into engine cache. Does not draw.
+    example: |
+      width, merr := text.measure(&e, "Hello")
+      _ = width; _ = merr
+  - name: "draw"
+    sig: "draw :: proc(e: ^Engine, c: ^canvas.Canvas, x, baseline: i32, text: string, color: canvas.Color, max_width: i32) -> (width: i32, err: Error)"
+    brief: "Shapes and rasterizes one line of text onto a canvas."
+    details: >-
+      Paints at the given baseline into the borrowed canvas, clipping to the
+      canvas state and truncating with an ellipsis at cluster boundaries when
+      max_width is exceeded. Returns drawn width and any shaping error.
+    example: |
+      _, _ = text.draw(&e, &surface, 10, 24, "Hello", canvas.rgba(0, 0, 0, 255), 300)
+  - name: "layout_paragraph"
+    sig: "layout_paragraph :: proc(e: ^Engine, text: string, opts: Paragraph_Opts, allocator := context.allocator) -> (out: Paragraph_Layout, err: Error)"
+    brief: "Shapes and lays out a paragraph with wrapping, alignment, and line limits."
+    details: >-
+      Wraps with portable UAX 14 breaking over backend clusters, resolves
+      bidi levels, applies alignment/line height/ellipsis, and returns a
+      Paragraph_Layout owning copies of clusters and advances for hit
+      testing. max_width 0 means unwrapped, max_lines 0 unlimited, line_height
+      0 uses font metrics. Free with delete_paragraph_layout.
+    example: |
+      layout, err := text.layout_paragraph(&e, body, {max_width = 320, align = .Start})
+      if err == nil { defer text.delete_paragraph_layout(&layout) }
+  - name: "layout_paragraph_styled"
+    sig: "layout_paragraph_styled :: proc(e: ^Engine, text: string, spans: []Styled_Span, opts: Paragraph_Opts, allocator := context.allocator) -> (out: Paragraph_Layout, err: Error)"
+    brief: "Lays out a paragraph with per-span styles."
+    details: >-
+      Shapes style spans (family, size_px, weight 0/100-900, italic, color)
+      through the backend, splits runs at style changes and uses per-line
+      max heights/ascent. Spans must be sorted, non-overlapping and in bounds;
+      nil spans produces default style everywhere. Top-level error is Error,
+      inner layout errors are Text_Error values.
+    example: |
+      spans := []text.Styled_Span{{start = 0, end = 4, style = {weight = 700}}}
+      layout, err := text.layout_paragraph_styled(&e, body, spans, opts)
+      if err == nil { defer text.delete_paragraph_layout(&layout) }
+  - name: "caret_position"
+    sig: "caret_position :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, offset: int, affinity: Caret_Affinity) -> (Caret_Position, Text_Error)"
+    brief: "Computes the caret geometry for a byte offset."
+    details: >-
+      Snaps interior offsets to the nearest cluster boundary (ties
+      downstream); Caret_Affinity chooses the side at bidi run/line boundaries.
+      Returns Caret_Position{x, y, height, line, offset}. The *_in_layout
+      convenience uses the clusters/advances stored by layout_paragraph.
+    example: |
+      pos, err := text.caret_position_in_layout(layout, byte_offset, .Downstream)
+      _ = pos; _ = err
+  - name: "offset_for_point"
+    sig: "offset_for_point :: proc(layout: Paragraph_Layout, clusters: []Cluster, advances: []i32, x, y: i32) -> (int, Text_Error)"
+    brief: "Maps a point to a text byte offset."
+    details: >-
+      Finds the nearest cluster boundary on the point's line; never returns
+      an offset inside a cluster and handles RTL visual order. Use the
+      *_in_layout variant with stored layout clusters/advances.
+    example: |
+      off, err := text.offset_for_point_in_layout(layout, mouse_x, mouse_y)
+      _ = off; _ = err
+  - name: "register_font_file"
+    sig: "register_font_file :: proc(e: ^Engine, family, path: string, weight: i16 = 0, italic: bool = false, face_index: i32 = 0) -> (Font_Id, Error)"
+    brief: "Registers a caller font file under a family name."
+    details: >-
+      Copies the path and opens the face eagerly under a loaded engine.
+      weight 0 auto-detects from face style; empty family takes the face's
+      family name. Registered families take priority for matching spans and
+      fallback; the Font_Id stays valid until unload. Registering through
+      register_font_memory borrows caller bytes instead of copying.
+    example: |
+      _, err := text.register_font_file(&e, "Brand", "/path/Brand-Regular.ttf", 400)
+      _ = err
+  - name: "register_font_memory"
+    sig: "register_font_memory :: proc(e: ^Engine, family: string, data: []u8, weight: i16 = 0, italic: bool = false, face_index: i32 = 0) -> (Font_Id, Error)"
+    brief: "Registers caller-owned font bytes under a family name without copying."
+    details: >-
+      data must outlive the registration (until unload) and must not be
+      mutated or freed while registered. Windows requires IDWriteFactory5
+      for in-memory fonts; unsupported faces return Error. Weight 0
+      auto-detects; empty family uses the face's own family name.
+    example: |
+      font_bytes := load_font_ttf()
+      _, err := text.register_font_memory(&e, "Brand", font_bytes[:], 700)
+      _ = err
+example: |
+  import "onaz:gfx/canvas"
+  import "onaz:gfx/text"
+
+  e: text.Engine
+  if err := text.load(&e); err != nil { return }
+  defer text.unload(&e)
+  width, merr := text.measure(&e, "Hello")
+  if merr == nil {
+      _, _ = text.draw(&e, &surface, 10, 24, "Hello", canvas.rgba(0, 0, 0, 255), width)
+  }

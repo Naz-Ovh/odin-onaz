@@ -1,0 +1,75 @@
+import: "onaz:text/markdown"
+name: "markdown"
+path: "lib/text/markdown"
+brief: "Pure-Odin CommonMark and GFM pull parser with zero-copy event slices and safe HTML/ANSI renderers."
+details: >-
+  Pure-Odin CommonMark plus GFM pull parser and HTML/ANSI renderers. The
+  parser emits a flat []Event stream with zero-copy slices into source
+  text; plain prose is scanned with portable core:simd scanners with scalar
+  fallbacks. No C bindings, no OS imports and no context.temp_allocator;
+  WASM-safe. Supports CommonMark blocks and inline constructs plus GFM
+  tables, task lists, strikethrough and bare autolinks. Safe mode strips
+  raw HTML and blocks unsafe URL schemes; max_nesting bounds container
+  recursion. to_html streams inline output directly from the block pass.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "text-markdown"
+highlights:
+  - "Flat Event stream with zero-copy text views and one-call events_destroy ownership."
+  - "Full CommonMark blocks/inlines plus GFM tables, task lists, strikethrough and autolinks."
+  - "Safe HTML renderer with SIMD escaping and URL filtering plus styled ANSI terminal renderer."
+api:
+  - name: "parse_events"
+    sig: "parse_events :: proc(src: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> ([]Event, Error)"
+    brief: "Parses CommonMark + GFM into a flat zero-copy event slice."
+    details: >-
+      Event carries kind, tag, text, url, title, level, ordered, start_num,
+      checked and align. Text/Code/Html/url/title borrow src when no
+      unescaping was needed; decoded strings are owned by the event block.
+      Call events_destroy exactly once with the same allocator.
+    example: |
+      events, err := md.parse_events(src)
+      if err != .None { return }
+      defer md.events_destroy(events)
+      for ev in events { _ = ev.kind }
+  - name: "events_destroy"
+    sig: "events_destroy :: proc(events: []Event, allocator := context.allocator)"
+    brief: "Releases the event block and every decoded string it owns."
+    example: |
+      md.events_destroy(events)
+  - name: "to_html"
+    sig: "to_html :: proc(src: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> (string, Error)"
+    brief: "Renders Markdown to a newly allocated HTML string."
+    details: >-
+      Raw HTML is stripped unless allow_raw_html is set; javascript:,
+      vbscript:, data: and file: URLs render as empty links in safe mode.
+      Free the result with delete(html, allocator).
+    example: |
+      html, err := md.to_html("# Title\n\nBody")
+      if err == .None { defer delete(html, context.allocator) }
+  - name: "to_html_into"
+    sig: "to_html_into :: proc(dst: ^[dynamic]u8, src: string, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> Error"
+    brief: "Appends rendered HTML to a caller-owned byte buffer."
+    example: |
+      buf: [dynamic]u8
+      buf.allocator = context.allocator
+      defer delete(buf)
+      err := md.to_html_into(&buf, src)
+      _ = err
+  - name: "to_ansi"
+    sig: "to_ansi :: proc(src: string, width := 80, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> (string, Error)"
+    brief: "Renders Markdown to a styled ANSI string wrapped to width columns."
+    details: >-
+      Includes colors, bold/italic, bullets, task markers, dim code and
+      box-drawn tables. Free the result with delete(ansi, allocator).
+    example: |
+      ansi, err := md.to_ansi("**bold** and `code`", 80)
+      if err == .None { defer delete(ansi, context.allocator) }
+  - name: "to_ansi_into"
+    sig: "to_ansi_into :: proc(dst: ^[dynamic]u8, src: string, width := 80, opts := DEFAULT_OPTIONS, allocator := context.allocator) -> Error"
+    brief: "Appends styled ANSI output to a caller-owned byte buffer."
+    example: |
+      err := md.to_ansi_into(&buf, src, 100)
+      _ = err

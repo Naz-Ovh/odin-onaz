@@ -1,0 +1,150 @@
+import: "onaz:sdk/s3"
+name: "s3"
+path: "lib/sdk/s3"
+brief: "S3-compatible object storage SDK with zero-allocation AWS SigV4, CRUD, listing, multipart upload and presigning."
+details: >-
+  Pure-Odin S3-compatible object storage SDK for AWS S3, Cloudflare R2,
+  Backblaze B2, MinIO and DigitalOcean Spaces. Combines a zero-allocation
+  stack-buffer AWS SigV4 signer with a thin onaz:net/http client. Config
+  holds endpoint, region, bucket, credentials, force_path_style and
+  http_options; default requests use virtual-host style and
+  force_path_style selects host/bucket/key. The streaming XML parser has no
+  DOM and rejects malformed input with .Invalid_Xml. All allocating results
+  own strings/slices and expose object_meta_destroy, list_result_destroy,
+  raw_response_destroy and s3_error_destroy.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http"]
+guide: "sdk-cloud-dev"
+highlights:
+  - "Zero-allocation AWS SigV4 sign_request_into and presign_url with strict URI encoding and sorted headers/query."
+  - "CRUD, ListObjectsV2 pagination, multipart upload and presigned GET/PUT for AWS S3, R2, B2, MinIO and Spaces."
+  - "Streaming XML parser and typed S3_Error_Info with request id and status."
+api:
+  - name: "put_object"
+    sig: "put_object :: proc(cfg: ^Config, key: string, data: []u8, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+    brief: "Uploads bytes to an object key with signed PUT."
+    example: |
+      err := s3.put_object(&cfg, "hello.txt", transmute([]u8)string("hello"))
+  - name: "get_object"
+    sig: "get_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (body: []u8, err: Error)"
+    brief: "Downloads an object body owned by allocator."
+    details: >-
+      Free body with delete(body, allocator) after a successful call.
+    example: |
+      body, err := s3.get_object(&cfg, "hello.txt")
+      if err == .None { defer delete(body, context.allocator) }
+  - name: "head_object"
+    sig: "head_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (meta: Object_Meta, err: Error)"
+    brief: "Fetches object metadata with HEAD."
+    details: >-
+      Object_Meta carries content_length, etag, content_type and
+      last_modified. Release owned strings with object_meta_destroy.
+    example: |
+      meta, err := s3.head_object(&cfg, "hello.txt")
+      if err == .None { defer s3.object_meta_destroy(&meta) }
+  - name: "delete_object"
+    sig: "delete_object :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+    brief: "Deletes an object key."
+    example: |
+      err := s3.delete_object(&cfg, "hello.txt")
+  - name: "list_objects_v2"
+    sig: "list_objects_v2 :: proc(cfg: ^Config, params: List_Params = {}, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (result: List_Result, err: Error)"
+    brief: "Lists objects with ListObjectsV2 filters and paging."
+    details: >-
+      List_Params carries prefix, delimiter, continuation_token,
+      start_after and max_keys. Release List_Result with
+      list_result_destroy.
+    example: |
+      listing, err := s3.list_objects_v2(&cfg, s3.List_Params{prefix = "docs/"})
+      if err == .None { defer s3.list_result_destroy(&listing) }
+  - name: "create_multipart_upload"
+    sig: "create_multipart_upload :: proc(cfg: ^Config, key: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (upload_id: string, err: Error)"
+    brief: "Starts a multipart upload and returns its owned upload id."
+    example: |
+      upload_id, err := s3.create_multipart_upload(&cfg, "big.bin")
+      if err == .None { defer delete(upload_id, context.allocator) }
+  - name: "upload_part"
+    sig: "upload_part :: proc(cfg: ^Config, key: string, upload_id: string, part_number: int, data: []u8, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (etag: string, err: Error)"
+    brief: "Uploads one part (1..10000) and returns its owned ETag."
+    example: |
+      etag, err := s3.upload_part(&cfg, key, upload_id, 1, part_bytes)
+      if err == .None { defer delete(etag, context.allocator) }
+  - name: "complete_multipart_upload"
+    sig: "complete_multipart_upload :: proc(cfg: ^Config, key: string, upload_id: string, parts: []Completed_Part, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> (etag: string, err: Error)"
+    brief: "Completes a multipart upload from uploaded part numbers and ETags."
+    example: |
+      parts := []s3.Completed_Part{{part_number = 1, etag = etag}}
+      out_etag, err := s3.complete_multipart_upload(&cfg, key, upload_id, parts)
+      if err == .None { defer delete(out_etag, context.allocator) }
+  - name: "abort_multipart_upload"
+    sig: "abort_multipart_upload :: proc(cfg: ^Config, key: string, upload_id: string, error_info: ^S3_Error_Info = nil, allocator := context.allocator) -> Error"
+    brief: "Aborts an in-progress multipart upload."
+    example: |
+      err := s3.abort_multipart_upload(&cfg, key, upload_id)
+  - name: "presign_get"
+    sig: "presign_get :: proc(cfg: ^Config, key: string, expires_seconds := 3600, now_unix: i64 = 0, allocator := context.allocator) -> (string, Error)"
+    brief: "Builds a presigned GET URL owned by allocator."
+    details: >-
+      now_unix 0 uses the current time; expires_seconds is bounded to
+      1..604800 seconds.
+    example: |
+      url, err := s3.presign_get(&cfg, "hello.txt", 900)
+      if err == .None { defer delete(url, context.allocator) }
+  - name: "presign_put"
+    sig: "presign_put :: proc(cfg: ^Config, key: string, expires_seconds := 3600, now_unix: i64 = 0, allocator := context.allocator) -> (string, Error)"
+    brief: "Builds a presigned PUT URL owned by allocator."
+    example: |
+      url, err := s3.presign_put(&cfg, "upload.txt", 900)
+      if err == .None { defer delete(url, context.allocator) }
+  - name: "request_raw"
+    sig: "request_raw :: proc(cfg: ^Config, method: http.Method, path: string, query: []Query_Param = nil, headers: []http.Header = nil, body: []u8 = nil, allocator := context.allocator) -> (Raw_Response, Error)"
+    brief: "Raw signed request against path with optional query, headers and body."
+    details: >-
+      Returns any HTTP status with copied headers and owned body; release
+      with raw_response_destroy.
+    example: |
+      res, err := s3.request_raw(&cfg, .GET, "/bucket", []s3.Query_Param{{name = "location", value = ""}})
+      if err == .None { defer s3.raw_response_destroy(&res) }
+  - name: "derive_signing_key"
+    sig: "derive_signing_key :: proc(secret_key, yyyymmdd, region, service: string) -> [32]u8"
+    brief: "Derives the daily SigV4 signing key with four HMAC-SHA256 rounds."
+    details: >-
+      Zero allocation; cache the result per day/region/credential and pass
+      it to repeated sign_request_into or presign_url calls. The secret is
+      zeroed by callers via crypto.zero_explicit when no longer needed.
+    example: |
+      key := s3.derive_signing_key(secret_key, "20130524", "us-east-1", "s3")
+      defer crypto.zero_explicit(&key, size_of(key))
+  - name: "sign_request_into"
+    sig: "sign_request_into :: proc(dst: []u8, req: Sign_Request, signing_key: [32]u8) -> (int, Error)"
+    brief: "Writes the Authorization header value into dst with zero allocations."
+    details: >-
+      Formats canonical request, string-to-sign and Authorization directly
+      into stack buffers. Returns .Buffer_Too_Small when dst is too short.
+      Caller zeroes signing_key.
+    example: |
+      auth_buf: [512]u8
+      n, err := s3.sign_request_into(auth_buf[:], s3.Sign_Request{
+        method = "GET", host = "examplebucket.s3.amazonaws.com",
+        path = "/test.txt", payload_hash = s3.EMPTY_SHA256,
+        access_key = access_key, region = "us-east-1", service = "s3",
+        amz_date = "20130524T000000Z",
+      }, key)
+      _ = n; _ = err
+  - name: "presign_url"
+    sig: "presign_url :: proc(dst: []u8, scheme: string, req: Presign_Request, signing_key: [32]u8) -> (int, Error)"
+    brief: "Builds a full presigned URL into caller memory with zero allocations."
+    details: >-
+      Includes X-Amz-Algorithm, X-Amz-Credential, X-Amz-Date,
+      X-Amz-Expires, X-Amz-SignedHeaders, optional X-Amz-Security-Token and
+      X-Amz-Signature.
+    example: |
+      url_buf: [s3.MAX_URL_BYTES]u8
+      n, err := s3.presign_url(url_buf[:], "https", s3.Presign_Request{
+        method = "GET", host = host, path = "/key", access_key = access_key,
+        region = "us-east-1", service = "s3", amz_date = "20130524T000000Z",
+        expires_seconds = 3600,
+      }, key)
+      _ = n; _ = err

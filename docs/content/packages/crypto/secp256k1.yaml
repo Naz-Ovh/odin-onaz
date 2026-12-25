@@ -1,0 +1,119 @@
+import: "onaz:crypto/secp256k1"
+name: "secp256k1"
+path: "lib/crypto/secp256k1"
+brief: "Odin binding over Bitcoin Core libsecp256k1 v0.8.0 for ECDSA, recovery, BIP-32 tweaks, and ECDH."
+details: >-
+  Odin binding over Bitcoin Core's libsecp256k1 v0.8.0 with recovery and
+  ECDH modules compiled in (Schnorr/MuSig and other modules are not):
+  secret/public key handling, BIP-32 secret/public tweak addition, RFC 6979
+  deterministic low-S ECDSA signing with strict low-S verification,
+  recoverable signatures for Ethereum-style recovery, and ECDH over SHA-256
+  of the compressed shared point. C FFI is isolated in per-target ffi_*
+  files with flat byte buffers and silent no-op illegal-input callbacks; the
+  archive (libonaz_secp256k1.a/.lib) and wasm32 object are generated, not
+  shipped, built with just secp256k1-lib / secp256k1-wasm-lib or the build
+  scripts (ONAZ_SECP256K1_DIR overrides the pinned vendor tree). Native
+  Linux/Windows/macOS and js_wasm32 are supported; other targets use the
+  stub and report Unsupported_Platform. Context zero value is invalid and
+  idempotent to destroy.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "crypto-hd"
+highlights:
+  - "Deterministic RFC 6979 ECDSA signing with strict low-S verification and recoverable signatures."
+  - "Secret/public key handling, BIP-32 secret and public tweaks, and ECDH over SHA-256 of the compressed point."
+  - "Native Linux, Windows, macOS archives plus a js_wasm32 relocatable object built by the provided scripts."
+api:
+  - name: "context_create"
+    sig: "context_create :: proc(randomize: bool = true) -> (Context, Error)"
+    brief: "Creates a signing context, optionally randomized from core:crypto rand bytes."
+    details: >-
+      Calls libsecp256k1 context creation through the shim; when randomize is
+      true generates 32 random bytes and calls context_randomize, zeroing the
+      seed. Returns Unsupported_Platform when SECP256K1_SUPPORTED is false;
+      destroy created contexts with context_destroy.
+    example: |
+      ctx, err := secp.context_create(true)
+      if err != .None { return }
+      defer secp.context_destroy(&ctx)
+  - name: "context_destroy"
+    sig: "context_destroy :: proc(ctx: ^Context)"
+    brief: "Releases a secp256k1 context idempotently."
+    details: >-
+      Nil-safe; destroys handle and sets it nil. Operations on a zero/invalid
+      Context report Context_Invalid or false rather than crashing.
+    example: |
+      secp.context_destroy(&ctx)
+  - name: "secret_key_generate"
+    sig: "secret_key_generate :: proc(ctx: ^Context) -> (Secret_Key, Error)"
+    brief: "Generates a valid secret key."
+    details: >-
+      Draws random bytes with core:crypto.rand_bytes up to
+      GENERATE_ATTEMPTS (128) times until secret_key_verify succeeds; returns
+      Random_Failed on exhaustion and wipes rejected key bytes. Caller should
+      wipe with secret_key_zero.
+    example: |
+      seckey, err := secp.secret_key_generate(&ctx)
+      if err == .None { defer secp.secret_key_zero(&seckey) }
+  - name: "sign"
+    sig: "sign :: proc(ctx: ^Context, msg_hash: [32]u8, seckey: Secret_Key) -> (Signature, Error)"
+    brief: "Produces a deterministic low-S ECDSA signature."
+    details: >-
+      RFC 6979 deterministic ECDSA over the 32-byte message hash using the
+      shim's opaque nonce function; normalizes to low-S and returns invalid
+      errors for zero/invalid secret keys. Signature is compact r||s [64]u8.
+    example: |
+      sig, err := secp.sign(&ctx, msg_hash, seckey)
+      if err == .None { _ = secp.verify(&ctx, msg_hash, sig, pub[:]) }
+  - name: "verify"
+    sig: "verify :: proc(ctx: ^Context, msg_hash: [32]u8, sig: Signature, pub: []u8) -> bool"
+    brief: "Verifies an ECDSA signature while rejecting high-S values."
+    details: >-
+      Accepts compressed (33-byte) or uncompressed (65-byte) public key
+      bytes and rejects invalid keys/signatures and high-S signatures.
+      Returns false on any failure; never crashes on malformed inputs.
+    example: |
+      ok := secp.verify(&ctx, msg_hash, sig, pub[:])
+      _ = ok
+  - name: "secret_key_tweak_add"
+    sig: "secret_key_tweak_add :: proc(ctx: ^Context, seckey: Secret_Key, tweak: [32]u8) -> (Secret_Key, Error)"
+    brief: "Adds a BIP-32 tweak to a secret key."
+    details: >-
+      Computes (seckey + tweak) mod n with libsecp256k1 tweak validation;
+      invalid tweaks/keys return Invalid_Tweak/Invalid_Secret_Key without
+      writing partial output. Caller wipes result.
+    example: |
+      child, err := secp.secret_key_tweak_add(&ctx, parent, tweak)
+      if err == .None { defer secp.secret_key_zero(&child) }
+  - name: "public_key_tweak_add"
+    sig: "public_key_tweak_add :: proc(ctx: ^Context, pub: Public_Key_Compressed, tweak: [32]u8) -> (Public_Key_Compressed, Error)"
+    brief: "Adds a BIP-32 tweak to a compressed public key."
+    details: >-
+      Computes pub + tweak*G for BIP-32 public derivation; returns Invalid_Tweak
+      or Invalid_Public_Key on failure without partial writes.
+    example: |
+      child_pub, err := secp.public_key_tweak_add(&ctx, pub, tweak)
+      _ = child_pub; _ = err
+  - name: "ecdh"
+    sig: "ecdh :: proc(ctx: ^Context, pub: []u8, seckey: Secret_Key) -> ([32]u8, Error)"
+    brief: "Computes the ECDH shared secret hash."
+    details: >-
+      Accepts compressed/uncompressed peer public key bytes, performs ECDH
+      and hashes the compressed shared point with SHA-256. Returns
+      Ecdh_Failed/Invalid_Public_Key on failure; wipe the shared secret.
+    example: |
+      shared, err := secp.ecdh(&ctx, peer_pub, seckey)
+      if err == .None { defer mem.zero_explicit(&shared, size_of(shared)) }
+example: |
+  import secp "onaz:crypto/secp256k1"
+
+  ctx, err := secp.context_create(true)
+  if err != nil { return }
+  defer secp.context_destroy(&ctx)
+  seckey, gerr := secp.secret_key_generate(&ctx)
+  if gerr == .None {
+      // derive public key, sign or verify hashes
+      _ = seckey
+  }

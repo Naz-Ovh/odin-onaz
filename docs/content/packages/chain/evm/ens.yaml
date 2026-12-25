@@ -1,0 +1,55 @@
+import: "onaz:chain/evm/ens"
+name: "ens"
+path: "lib/chain/evm/ens"
+brief: "ENSIP-15 normalization, namehash, DNS encoding, calldata, and forward/reverse resolution."
+details: >-
+  ENS name encoding and resolution over onaz:chain/evm/{types,abi,rpc,client}:
+  full ENSIP-15 normalization (emoji longest-match, mapped/ignored code
+  points, NFC, whole-script and confusable checks, combining-mark rules),
+  EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding, resolver and
+  Universal Resolver calldata builders/decoders, text/contenthash lookups,
+  and high-level resolve_address, lookup_address (ENSIP-19 reverse with
+  forward verification; Forward_Mismatch on disagreement) and get_text.
+  High-level calls accept an overridable Universal Resolver address. Returned
+  calldata/strings/bytes are caller-owned. normalize imposes no label length
+  limit; namehash/labelhash/dns_encode reject labels over MAX_LABEL_LEN 255.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/evm/abi", "onaz:chain/evm/client", "onaz:chain/evm/rpc", "onaz:chain/evm/types", "onaz:text/unicode_norm"]
+guide: "chain-evm"
+highlights:
+  - "Full ENSIP-15 name normalization with emoji, confusables, whole-script checks, and NFC."
+  - "EIP-137 namehash and labelhash, ENSIP-10 DNS wire encoding, and Universal Resolver calldata builders and decoders."
+  - "High-level resolve_address, reverse lookup_address, text records, and contenthash decode over the EVM client."
+api:
+  - name: "normalize"
+    sig: "normalize :: proc(name: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes an ENS name according to ENSIP-15."
+  - name: "beautify"
+    sig: "beautify :: proc(name: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes and applies confusable beautification."
+  - name: "namehash"
+    sig: "namehash :: proc(name: string) -> (types.Hash, Error)"
+    brief: "Computes the EIP-137 namehash of a name."
+  - name: "labelhash"
+    sig: "labelhash :: proc(label: string) -> (types.Hash, Error)"
+    brief: "Computes the EIP-137 labelhash."
+  - name: "dns_encode"
+    sig: "dns_encode :: proc(name: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes a name in ENSIP-10 DNS wire format."
+  - name: "resolve_address"
+    sig: "resolve_address :: proc(c: ^client.Client, name: string, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (types.Address, Error)"
+    brief: "Resolves a forward address through the Universal Resolver."
+  - name: "lookup_address"
+    sig: "lookup_address :: proc(c: ^client.Client, addr: types.Address, universal_resolver := UNIVERSAL_RESOLVER_ADDRESS, block: rpc.Block_Tag = rpc.Block_Tag_Name.Latest, allocator := context.allocator) -> (string, Error)"
+    brief: "Performs reverse resolution for an address."
+example: |
+  import ens "onaz:chain/evm/ens"
+
+  addr, err := ens.resolve_address(&c, "vitalik.eth")
+  if err == nil {
+      // use resolved EVM address
+  }
+  node, nerr := ens.namehash("vitalik.eth")
+  _ = node; _ = nerr; _ = addr

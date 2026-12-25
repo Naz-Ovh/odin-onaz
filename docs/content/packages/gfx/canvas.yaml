@@ -1,0 +1,121 @@
+import: "onaz:gfx/canvas"
+name: "canvas"
+path: "lib/gfx/canvas"
+brief: "Premultiplied-ARGB software canvas with shapes, paths, strokes, gradients, blending, and damage tracking."
+details: >-
+  OS-agnostic premultiplied-ARGB rasterizer over caller-owned pixels. The
+  Canvas carries width, height, stride and a clip stack; canvas_make wraps
+  an existing pixel buffer with a full-canvas clip. Colors are premultiplied
+  u32 values built with rgba. Rects are half-open and all edge math uses
+  checked i64 bounds. Shapes, path fills, gradients, strokes, blend modes,
+  layers, mask clips, transforms, tiles and a bounded damage tracker cover
+  partial redraw without allocation in steady-state painting.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "gfx-canvas"
+highlights:
+  - "Clipped rects, rounded corners, antialiased shapes and strokes, path fills, gradients, and blend modes."
+  - "Zero-allocation blitting and scaled blits with sampling modes and corner masks."
+  - "Bounded damage accumulation for partial redraws over caller-owned pixel buffers."
+  - "Tile splitting for caller-driven parallel rendering with disjoint scratch storage."
+api:
+  - name: "canvas_make"
+    sig: "canvas_make :: proc(pixels: []u32, width, height, stride: i32) -> Canvas"
+    brief: "Wraps a caller pixel buffer in a canvas with a full-canvas clip."
+    details: >-
+      stride is in pixels per row. The buffer and Canvas must stay valid
+      together; canvas_make does not allocate or copy pixels. A zero Canvas
+      is not usable until wrapped.
+    example: |
+      pixels: [320 * 200]u32
+      c := canvas.canvas_make(pixels[:], 320, 200, 320)
+  - name: "fill_rect"
+    sig: "fill_rect :: proc(c: ^Canvas, r: Rect, color: Color)"
+    brief: "Fills a rectangle clipped to the canvas and clip bounds."
+    details: >-
+      Intersects the half-open rect with the active rect clip, mask clip and
+      canvas bounds. Non-positive width or height is an empty no-op. color
+      is premultiplied ARGB built by rgba.
+    example: |
+      canvas.fill_rect(&c, {8, 8, 120, 32}, canvas.rgba(47, 129, 247, 255))
+  - name: "fill_rounded_rect"
+    sig: "fill_rounded_rect :: proc(c: ^Canvas, r: Rect, radius: i32, color: Color)"
+    brief: "Fills a uniform-radius rounded rectangle."
+    details: >-
+      Uniform-radius shorthand over fill_rounded_rect_corners. Negative
+      radii clamp to 0 and oversized radii scale proportionally per CSS
+      border-radius rules. Fills intersect the canvas clip like fill_rect.
+    example: |
+      canvas.fill_rounded_rect(&c, {16, 16, 96, 32}, 6, canvas.rgba(20, 80, 200, 255))
+  - name: "stroke_line"
+    sig: "stroke_line :: proc(c: ^Canvas, x0, y0, x1, y1, width: f32, color: Color)"
+    brief: "Draws an antialiased line segment."
+    details: >-
+      Uses the capsule/SDF shape path and respects the canvas clip, global
+      alpha and blend mode. Width is in device pixels for this immediate
+      shape proc; legacy stroke_path/stroke_polyline treat width 0 as
+      nothing while stroke_path_paint supports hairlines.
+    example: |
+      canvas.stroke_line(&c, 16, 72, 280, 72, 1.5, canvas.rgba(255, 255, 255, 160))
+  - name: "blit_scaled"
+    sig: "blit_scaled :: proc(c: ^Canvas, dst: Rect, src_pixels: []u32, src_w, src_h, src_stride: i32, src_rect: Rect, mode: Sample_Mode = .Bilinear)"
+    brief: "Copies a source rect into a destination rect with bilinear or nearest sampling."
+    details: >-
+      Zero-allocation clamped scaled copy composited source-over. Clips to
+      the canvas clip and bounds and safely no-ops degenerate inputs.
+      blit_scaled_rounded applies the same Corner_Radii mask as
+      fill_rounded_rect_corners.
+    example: |
+      canvas.blit_scaled(&c, {0, 0, 64, 48}, src[:], 128, 96, 128,
+        {0, 0, 128, 96}, .Nearest)
+  - name: "damage_init"
+    sig: "damage_init :: proc(d: ^Damage, storage: []Rect, width, height: i32) -> Damage_Error"
+    brief: "Initializes bounded damage storage for a canvas size."
+    details: >-
+      Binds caller Rect storage and surface dimensions. Re-init while live
+      or empty storage returns Bad_Input. Damage errors are Damage_Error
+      None, Bad_Input and Not_Initialized.
+    example: |
+      dirty: [64]canvas.Rect
+      d: canvas.Damage
+      if err := canvas.damage_init(&d, dirty[:], 800, 600); err != .None { return }
+  - name: "damage_add"
+    sig: "damage_add :: proc(d: ^Damage, r: Rect) -> Damage_Error"
+    brief: "Records a changed rectangle in the damage tracker."
+    details: >-
+      Clips the rect to the surface, merges overlaps and exact touching
+      unions, and keeps stored rects pairwise pixel-disjoint. At capacity it
+      conservatively reports the full surface rather than dropping damage.
+    example: |
+      _ = canvas.damage_add(&d, {10, 10, 120, 32})
+  - name: "damage_rects"
+    sig: "damage_rects :: proc(d: ^Damage) -> []Rect"
+    brief: "Returns the accumulated damage rectangles."
+    details: >-
+      Live clipped, pairwise-disjoint rects to repaint. The slice remains
+      valid until the next damage mutation. Use damage_is_empty and
+      damage_full for state queries and damage_reset between frames.
+    example: |
+      for r in canvas.damage_rects(&d) {
+        canvas.set_clip(&c, r)
+        paint_scene(&c)
+      }
+      canvas.reset_clip(&c)
+example: |
+  package main
+
+  import "onaz:gfx/canvas"
+
+  main :: proc() {
+      pixels: [64]u32
+      c := canvas.canvas_make(pixels[:], 8, 8, 8)
+      dirty: [4]canvas.Rect
+      d: canvas.Damage
+      assert(canvas.damage_init(&d, dirty[:], 8, 8) == nil)
+      assert(canvas.damage_add(&d, {2, 2, 4, 4}) == nil)
+      for r in canvas.damage_rects(&d) {
+          canvas.fill_rect(&c, r, canvas.rgba(20, 80, 200, 255))
+      }
+  }

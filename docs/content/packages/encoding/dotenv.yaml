@@ -1,0 +1,114 @@
+import: "onaz:encoding/dotenv"
+name: "dotenv"
+path: "lib/encoding/dotenv"
+brief: "Sans-I/O .env parser, variable expander, canonical emitter, and native file/environment loader."
+details: >-
+  Sans-I/O .env parser and expander that owns parsed keys and expanded
+  values in a Document with insertion-ordered entries and a map index.
+  Supports optional export prefixes, comments, unquoted, single-quoted,
+  backtick and double-quoted styles, multi-line values,
+  escapes including \\uXXXX surrogate pairs, and POSIX-style variable
+  expansion with :-/-/:+/+/:?/ operators, nested defaults, cycle/depth
+  detection and optional fallback lookup callbacks. Typed getters convert to
+  int, u64, f64 and bool. encode emits canonical .env text that round-trips.
+  The native OS layer adds parse_file/parse_files with process-environment
+  fallback, apply_to_env and load_file; in-memory APIs are WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "enc-dotenv"
+highlights:
+  - "Sans-I/O parse_string/parse_bytes/parse_into with positioned Parse_Error and limit options."
+  - "Variable expansion with default/alt/require operators, nested expansions, fallback Lookup_Proc, cycle and depth detection."
+  - "Canonical encode with quoting and escapes that round-trips through parsing; typed get_int/get_u64/get_f64/get_bool."
+  - "Native parse_file/parse_files/apply_to_env/load_file with process-env fallback and ignore_missing layering."
+api:
+  - name: "parse_string"
+    sig: "parse_string :: proc(src: string, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil, allocator := context.allocator) -> (Document, Parse_Error)"
+    brief: "Parses a UTF-8 .env string into a newly allocated Document."
+    details: >-
+      DEFAULT_OPTIONS enables expand and allow_export, allows duplicates,
+      and caps input at 1 MiB, entries at 4096 and expansion depth at 32.
+      fallback resolves variables absent from the document via Lookup_Proc.
+      Parse_Error carries kind, 1-based line/column, key and message. Always
+      call document_destroy on the returned Document, even on error.
+    example: |
+      doc, err := dotenv.parse_string("A=1\nB=$A\n")
+      defer dotenv.document_destroy(&doc)
+      if err.kind == .None {
+        b, _ := dotenv.get(&doc, "B") // 1
+        _ = b
+      }
+  - name: "parse_bytes"
+    sig: "parse_bytes :: proc(data: []u8, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil, allocator := context.allocator) -> (Document, Parse_Error)"
+    brief: "Parses a UTF-8 .env byte slice into a Document."
+  - name: "parse_into"
+    sig: "parse_into :: proc(doc: ^Document, src: string, opts := DEFAULT_OPTIONS, fallback: Lookup_Proc = nil, fallback_data: rawptr = nil) -> Parse_Error"
+    brief: "Layers src onto an existing Document; later keys replace earlier values."
+  - name: "parse_file"
+    sig: "parse_file :: proc(path: string, opts := DEFAULT_OPTIONS, use_process_env := true, allocator := context.allocator) -> (Document, Parse_Error)"
+    brief: "Reads and parses one .env file, optionally expanding from the process environment; native only."
+    example: |
+      doc, err := dotenv.parse_file(".env", dotenv.DEFAULT_OPTIONS, true)
+      defer dotenv.document_destroy(&doc)
+      _ = err
+  - name: "parse_files"
+    sig: "parse_files :: proc(paths: []string, opts := DEFAULT_OPTIONS, ignore_missing := false, use_process_env := true, allocator := context.allocator) -> (Document, Parse_Error)"
+    brief: "Layers several .env files in order and optionally skips missing ones."
+    details: >-
+      Missing files are skipped only when ignore_missing is true and the read
+      error is Not_Exist. Later files overwrite earlier values while
+      preserving insertion order.
+    example: |
+      doc, err := dotenv.parse_files([]string{".env", ".env.local"}, dotenv.DEFAULT_OPTIONS, true)
+      defer dotenv.document_destroy(&doc)
+  - name: "load_file"
+    sig: "load_file :: proc(path: string, opts := DEFAULT_OPTIONS, override := false, allocator := context.allocator) -> (int, Load_Error)"
+    brief: "Parses path and applies its entries to the process environment."
+    details: >-
+      Combines parse_file with process-env fallback and apply_to_env. Without
+      override, existing environment variables are left untouched. Load_Error
+      is None, Io_Error, Syntax_Error, Env_Error or Alloc_Error.
+    example: |
+      applied, err := dotenv.load_file(".env", dotenv.DEFAULT_OPTIONS, override = false)
+      _ = applied; _ = err
+  - name: "apply_to_env"
+    sig: "apply_to_env :: proc(doc: ^Document, override := false) -> (int, os.Error)"
+    brief: "Writes document entries into the process environment with os.set_env."
+  - name: "encode"
+    sig: "encode :: proc(doc: ^Document, allocator := context.allocator) -> (string, runtime.Allocator_Error)"
+    brief: "Emits a canonical .env document that round-trips through parse_string."
+    details: >-
+      Writes entry.key=value newline lines in insertion order, double-quoting
+      and escaping values containing control bytes, spaces, DEL, $, #,
+      quotes, backticks or backslashes. Nil/empty document returns empty
+      string. Output owned by allocator.
+    example: |
+      out, aerr := dotenv.encode(&doc, allocator)
+      if aerr == nil { defer delete(out, allocator) }
+  - name: "get"
+    sig: "get :: proc(doc: ^Document, key: string) -> (string, bool)"
+    brief: "Returns the expanded value for key; get_or/has/entries are siblings."
+    details: >-
+      Typed getters trim whitespace and return Value_Error (None, Missing,
+      Invalid, Overflow): get_int, get_u64, get_f64, get_bool. get_bool
+      accepts true/false/1/0/yes/no/on/off case-insensitively.
+    example: |
+      port, perr := dotenv.get_int(&doc, "PORT")
+      debug, berr := dotenv.get_bool(&doc, "DEBUG")
+      _ = port; _ = perr; _ = debug; _ = berr
+  - name: "document_destroy"
+    sig: "document_destroy :: proc(doc: ^Document)"
+    brief: "Frees every string, entry slice, index map and error key owned by doc."
+example: |
+  import dotenv "onaz:encoding/dotenv"
+
+  doc, err := dotenv.parse_string("HOST=localhost\nPORT=8080\nURL=http://$HOST:$PORT\n")
+  defer dotenv.document_destroy(&doc)
+  if err.kind == .None {
+      host, _ := dotenv.get(&doc, "HOST")
+      port, _ := dotenv.get_int(&doc, "PORT")
+      url, _ := dotenv.get(&doc, "URL")
+      _ = host; _ = port; _ = url
+  }

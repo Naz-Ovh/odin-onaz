@@ -1,0 +1,155 @@
+import: "onaz:ratelimit"
+name: "ratelimit"
+path: "lib/ratelimit"
+brief: "Integer-nanosecond GCRA, lock-free atomic GCRA, lazy-refill token bucket and bounded keyed limiter."
+details: >-
+  Pure-Odin rate limiting with no internal clock or allocation on hot paths.
+  Rate constructors (rate_per_period, rate_per_second, rate_per_minute)
+  validate integer-nanosecond emission intervals and burst offsets. Callers
+  pass monotonic now_ns and receive a Decision{allowed, remaining,
+  retry_after_ns, reset_after_ns}. Gcra is a 24-byte single-threaded limiter;
+  Atomic_Gcra shares the same 24-byte layout using a relaxed compare-exchange
+  loop on one 64-bit tat_ns word; Token_Bucket stores a lazy-refill balance
+  in token-nanoseconds; Keyed_Limiter stores a single power-of-two table of
+  64-bit FNV-1a key fingerprints with bounded eviction, not internally
+  locked.
+platforms: [linux, windows, darwin, wasm]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "web-ratelimit"
+highlights:
+  - "Rate constructors validate periods, bursts and overflow; capacity is burst + 1 cells."
+  - "24-byte Gcra and lock-free Atomic_Gcra with weighted allow_n, non-mutating peek and reset."
+  - "Token_Bucket lazy integer refill with backwards-clock safety and clamp to capacity."
+  - "Bounded Keyed_Limiter with one power-of-two slot allocation, FNV-1a fingerprints, expired/oldest eviction and zero-allocation hot calls."
+api:
+  - name: "rate_per_period"
+    sig: "rate_per_period :: proc(count: u64, period_ns: i64, burst: u64 = 0) -> (Rate, bool)"
+    brief: "Builds a Rate for count cells per period_ns with optional burst."
+    details: >-
+      Rejects count == 0, period_ns <= 0, count > period_ns and overflow.
+      Sets emission_interval_ns = period_ns / count and burst_offset_ns =
+      interval * burst. Capacity is burst_offset_ns / interval + 1.
+    example: |
+      rate, ok := ratelimit.rate_per_period(3, 3_000_000_000, 1)
+      _ = rate; _ = ok
+  - name: "rate_per_second"
+    sig: "rate_per_second :: proc(rps: u64, burst: u64 = 0) -> (Rate, bool)"
+    brief: "Builds a Rate for rps events per second."
+    example: |
+      rate, ok := ratelimit.rate_per_second(10, 20)
+  - name: "rate_per_minute"
+    sig: "rate_per_minute :: proc(rpm: u64, burst: u64 = 0) -> (Rate, bool)"
+    brief: "Builds a Rate for rpm events per minute."
+    example: |
+      rate, ok := ratelimit.rate_per_minute(120, 30)
+  - name: "gcra_init"
+    sig: "gcra_init :: proc(rate: Rate) -> Gcra"
+    brief: "Creates a fresh single-threaded GCRA limiter; zero Gcra denies all."
+  - name: "gcra_allow"
+    sig: "gcra_allow :: proc(lim: ^Gcra, now_ns: i64) -> Decision"
+    brief: "Admits one cell at now_ns when the burst/rate permit."
+    details: >-
+      Advances tat_ns only when allowed. Handles backwards clocks by keeping
+      the current arrival time and saturates near max(i64). gcra_allow_n
+      admits weighted n cells; gcra_peek evaluates without mutation; gcra_reset
+      clears the schedule.
+    example: |
+      lim := ratelimit.gcra_init(rate)
+      dec := ratelimit.gcra_allow(&lim, now_ns)
+  - name: "gcra_allow_n"
+    sig: "gcra_allow_n :: proc(lim: ^Gcra, n: u64, now_ns: i64) -> Decision"
+    brief: "Admits weighted n cells at now_ns without partial spend on denial."
+    example: |
+      dec := ratelimit.gcra_allow_n(&lim, 2, now_ns)
+  - name: "gcra_peek"
+    sig: "gcra_peek :: proc(lim: ^Gcra, now_ns: i64) -> Decision"
+    brief: "Evaluates a single-cell request without changing limiter state."
+  - name: "gcra_reset"
+    sig: "gcra_reset :: proc(lim: ^Gcra)"
+    brief: "Clears limiter state so the next call starts from a full burst."
+  - name: "atomic_gcra_init"
+    sig: "atomic_gcra_init :: proc(rate: Rate) -> Atomic_Gcra"
+    brief: "Creates a fresh lock-free GCRA limiter."
+  - name: "atomic_gcra_allow"
+    sig: "atomic_gcra_allow :: proc(lim: ^Atomic_Gcra, now_ns: i64) -> Decision"
+    brief: "Lock-free admits one cell via a CAS loop on tat_ns."
+    details: >-
+      Safe to share across threads and ono worker loops. Relaxed ordering is
+      used because tat_ns is the only shared word and the CAS serializes
+      writers into one monotonic schedule; no other memory is published.
+      atomic_gcra_allow_n admits weighted n cells; atomic_gcra_peek reads a
+      snapshot; atomic_gcra_reset requires excluding concurrent allows.
+    example: |
+      lim := ratelimit.atomic_gcra_init(rate)
+      dec := ratelimit.atomic_gcra_allow(&lim, now_ns)
+  - name: "atomic_gcra_allow_n"
+    sig: "atomic_gcra_allow_n :: proc(lim: ^Atomic_Gcra, n: u64, now_ns: i64) -> Decision"
+    brief: "Lock-free weighted admission of up to n cells using a CAS loop."
+  - name: "atomic_gcra_peek"
+    sig: "atomic_gcra_peek :: proc(lim: ^Atomic_Gcra, now_ns: i64) -> Decision"
+    brief: "Reads a non-mutating snapshot decision from an atomic limiter."
+  - name: "atomic_gcra_reset"
+    sig: "atomic_gcra_reset :: proc(lim: ^Atomic_Gcra)"
+    brief: "Clears tat_ns; caller must exclude concurrent allow calls."
+  - name: "bucket_init"
+    sig: "bucket_init :: proc(rate: Rate) -> Token_Bucket"
+    brief: "Creates a full token bucket; zero bucket denies all requests."
+  - name: "bucket_allow"
+    sig: "bucket_allow :: proc(b: ^Token_Bucket, now_ns: i64) -> Decision"
+    brief: "Lazily refills and admits one token at now_ns."
+    details: >-
+      Balance is stored in token-nanoseconds and refills one unit per
+      elapsed nanosecond up to capacity; backwards clocks are ignored.
+      bucket_allow_n spends weighted n tokens; bucket_available lazily refills
+      and returns whole tokens; bucket_reset refills to capacity.
+    example: |
+      bucket := ratelimit.bucket_init(rate)
+      dec := ratelimit.bucket_allow(&bucket, now_ns)
+  - name: "bucket_allow_n"
+    sig: "bucket_allow_n :: proc(b: ^Token_Bucket, n: u64, now_ns: i64) -> Decision"
+    brief: "Lazily refills and admits weighted n tokens at now_ns."
+  - name: "bucket_available"
+    sig: "bucket_available :: proc(b: ^Token_Bucket, now_ns: i64) -> u64"
+    brief: "Lazily refills and reports whole tokens currently available."
+  - name: "bucket_reset"
+    sig: "bucket_reset :: proc(b: ^Token_Bucket)"
+    brief: "Refills the bucket to capacity."
+  - name: "keyed_init"
+    sig: "keyed_init :: proc(kl: ^Keyed_Limiter, rate: Rate, capacity: int, allocator := context.allocator) -> bool"
+    brief: "Allocates one power-of-two slot table for bounded per-key GCRA state."
+    details: >-
+      Capacity rounds up to the next power of two. Rejects invalid rate,
+      non-positive capacity, already-initialized limiter and overflow. Each
+      Slot holds a 64-bit FNV-1a fingerprint and tat_ns, never key bytes;
+      hot allow calls never allocate. Keyed_Limiter is not thread-safe: guard
+      with a short mutex or shard per worker. When full, an expired slot
+      (tat_ns <= now_ns) is evicted, otherwise the oldest tat_ns.
+    example: |
+      var kl: ratelimit.Keyed_Limiter
+      if !ratelimit.keyed_init(&kl, rate, 4096) { return }
+      defer ratelimit.keyed_destroy(&kl)
+  - name: "keyed_allow"
+    sig: "keyed_allow :: proc(kl: ^Keyed_Limiter, key: string, now_ns: i64) -> Decision"
+    brief: "Admits one cell for key, inserting or evicting bounded state as needed."
+    example: |
+      dec := ratelimit.keyed_allow(&kl, "client-42", now_ns)
+  - name: "keyed_allow_n"
+    sig: "keyed_allow_n :: proc(kl: ^Keyed_Limiter, key: string, n: u64, now_ns: i64) -> Decision"
+    brief: "Admits weighted n cells for key with bounded slot eviction."
+  - name: "keyed_active_count"
+    sig: "keyed_active_count :: proc(kl: ^Keyed_Limiter) -> int"
+    brief: "Returns the number of occupied key slots."
+  - name: "keyed_destroy"
+    sig: "keyed_destroy :: proc(kl: ^Keyed_Limiter)"
+    brief: "Frees the slot table and clears the limiter."
+example: |
+  import "onaz:ratelimit"
+
+  rate, ok := ratelimit.rate_per_second(10, 20)
+  if ok {
+      lim := ratelimit.gcra_init(rate)
+      dec := ratelimit.gcra_allow(&lim, 0)
+      _ = dec
+  }

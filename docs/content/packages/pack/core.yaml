@@ -1,0 +1,86 @@
+import: "onaz:pack/core"
+name: "pack_core"
+path: "lib/pack/core"
+brief: "Low-level packaging primitives: hashes, build IDs, tar/ar/cpio writers, compression, glibc scanning, and manifests."
+details: >-
+  App-agnostic packaging foundation shared by pack and its target
+  subpackages. Provides App_Info/File_Entry/Tree_Entry/Linux_Options/
+  Build_Result types, deterministic hashes and 9-hex build IDs, POSIX
+  ustar tar, ar and SVR4 newc CPIO writers, gzip/zlib/raw DEFLATE plus a
+  deterministic zstd wrapper, ELF GLIBC floor scanning, /usr tree building,
+  atomic writes and JSON manifest upserts.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "pack-app"
+highlights:
+  - "Deterministic SHA-256, SHA-1, MD5, and 9-hex build_id computation."
+  - "POSIX ustar tar, ar, and SVR4 newc cpio archive writers plus gzip, zlib, raw DEFLATE, and zstd wrappers."
+  - "ELF GLIBC minimum version scanner, /usr layout builder, atomic file writer, and JSON manifest upsert."
+api:
+  - name: "sha256_bytes"
+    sig: "sha256_bytes :: proc(data: []u8) -> [32]u8"
+    brief: "Computes SHA-256 of bytes."
+    example: |
+      digest := core.sha256_bytes(data)
+  - name: "sha256_hex"
+    sig: "sha256_hex :: proc(data: []u8, allocator := context.allocator) -> (string, Error)"
+    brief: "Computes a lowercase hex SHA-256 string."
+    example: |
+      hex, err := core.sha256_hex(data)
+      if err == .None { defer delete(hex, context.allocator) }
+  - name: "compute_build_id"
+    sig: "compute_build_id :: proc(version: string, files: []File_Entry, extra_blobs: [][]u8 = nil, allocator := context.allocator) -> (string, Error)"
+    brief: "Computes a deterministic 9-hex build id for version and payload."
+    details: >-
+      Hashes version, file paths and contents plus optional extra blobs;
+      the result is owned by allocator.
+    example: |
+      id, err := core.compute_build_id("1.2.0", files)
+      if err == .None { defer delete(id, context.allocator) }
+  - name: "tar_write"
+    sig: "tar_write :: proc(entries: []Tar_Entry, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Writes a deterministic POSIX ustar tar archive."
+    example: |
+      tar, err := core.tar_write(entries)
+      if err == .None { defer delete(tar, context.allocator) }
+  - name: "ar_write"
+    sig: "ar_write :: proc(members: []Ar_Member, mtime: u64, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Writes a deterministic ar archive."
+    example: |
+      ar, err := core.ar_write(members, mtime)
+      if err == .None { defer delete(ar, context.allocator) }
+  - name: "cpio_newc_write"
+    sig: "cpio_newc_write :: proc(entries: []Cpio_Entry, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Writes an SVR4 newc cpio archive."
+    example: |
+      cpio, err := core.cpio_newc_write(entries)
+      if err == .None { defer delete(cpio, context.allocator) }
+  - name: "gzip_compress"
+    sig: "gzip_compress :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Compresses bytes as gzip."
+    example: |
+      gz, err := core.gzip_compress(data)
+      if err == .None { defer delete(gz, context.allocator) }
+  - name: "build_linux_tree"
+    sig: "build_linux_tree :: proc(info: App_Info, files: []File_Entry, opts: Linux_Options, allocator := context.allocator) -> ([]Tree_Entry, Error)"
+    brief: "Builds the /usr tree layout entries for a Linux package."
+    details: >-
+      Adds bin links, desktop entry, icons and payload under effective lib
+      and bin directories; free the result with tree_destroy.
+    example: |
+      tree, err := core.build_linux_tree(info, files, opts)
+      if err == .None { defer core.tree_destroy(tree, context.allocator) }
+  - name: "write_file_atomic"
+    sig: "write_file_atomic :: proc(path: string, data: []u8, executable := false) -> Error"
+    brief: "Writes a file atomically with optional executable permission."
+    example: |
+      err := core.write_file_atomic("dist/install.sh", script_bytes, true)
+example: |
+  import core "onaz:pack/core"
+
+  digest := core.sha256_bytes(data)
+  hex, err := core.sha256_hex(data)
+  defer delete(hex)
+  _ = digest; _ = err

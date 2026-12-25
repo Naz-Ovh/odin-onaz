@@ -1,0 +1,195 @@
+import: "onaz:net/loop"
+name: "loop"
+path: "lib/net/loop"
+brief: "Single-owner TCP readiness loop with Linux epoll, Windows IOCP/AFD, and macOS kqueue backends."
+details: >-
+  Single-owner readiness loop with a stable flat socket table and
+  generational Socket handles. The compile-time backend owns descriptors,
+  readiness and wakeup: epoll/eventfd/timerfd on Linux, AFD_POLL over a
+  private IOCP port on Windows, kqueue with EVFILT_USER/EVFILT_TIMER on
+  macOS. The core owns generation checks, immutable Context callbacks,
+  writes, 16 KiB corking, lazy backpressure queues, 4-second sweep
+  timers, sendfile, Unix sockets and socket_pair. Only loop_wakeup and
+  loop_defer may cross threads; idle sockets hold no queue memory and
+  loop_run blocks in the native wait with zero polling.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "net-loop"
+highlights:
+  - "Epoll, IOCP/AFD_POLL and kqueue backends behind one-generation-checked Socket API."
+  - "Zero idle cost: loop_run blocks in the OS wait, 512 KiB shared receive buffer, 16 KiB cork and lazy queues."
+  - "sendfile zero-copy on Linux/macOS, lazy backpressure, timers, Unix sockets, socket_pair and echo helpers."
+api:
+  - name: "loop_init"
+    sig: "loop_init :: proc(l: ^Loop, capacity := 4096, max_ext_size := 64, allocator := context.allocator) -> Error"
+    brief: "Reserves the loop socket table and internal buffers."
+    details: >-
+      One initialized Loop per thread at a stable address. Reserves
+      capacity slots (default 4096) with max_ext_size inline extension
+      bytes (default 64), plus the shared 512 KiB receive buffer and
+      16 KiB cork buffer. Returns .Invalid if the loop is already
+      initialized or another owner thread exists.
+    example: |
+      l: loop.Loop
+      if err := loop.loop_init(&l); err != .None { return err }
+      defer loop.loop_destroy(&l)
+  - name: "loop_run"
+    sig: "loop_run :: proc(l: ^Loop) -> Error"
+    brief: "Runs the loop until loop_stop, blocking in the OS wait."
+    details: >-
+      Returns when stopped or when no live sockets and no deferred jobs
+      remain. A later loop_run can resume. Runs cannot nest and
+      loop_run_once(-1) is the single-iteration equivalent.
+    example: |
+      _ = loop.loop_run(&l)
+  - name: "loop_run_once"
+    sig: "loop_run_once :: proc(l: ^Loop, timeout_ms: i32) -> Error"
+    brief: "Runs one readiness iteration with an optional wait timeout."
+    details: >-
+      timeout_ms -1 waits indefinitely; non-negative values bound the OS
+      wait. Works without live sockets so callers can pump timers and
+      deferred jobs.
+  - name: "loop_wakeup"
+    sig: "loop_wakeup :: proc(l: ^Loop) -> Error"
+    brief: "Wakes a running loop from another thread."
+    details: "Coalesces concurrent wakeups in the kernel and is thread-safe until destruction begins."
+  - name: "loop_defer"
+    sig: "loop_defer :: proc(l: ^Loop, run: Hook, data: rawptr = nil) -> Error"
+    brief: "Queues a callback to run on the loop thread."
+    details: >-
+      Thread-safe FIFO queue of 256 jobs; returns .Capacity when full.
+      The producer owns data through execution. Defer a callback that
+      calls loop_stop to stop from another thread.
+    example: |
+      stop_job :: proc(l: ^loop.Loop, data: rawptr) { loop.loop_stop(l) }
+      if err := loop.loop_defer(&l, stop_job); err != .None { /* full */ }
+  - name: "listen"
+    sig: "listen :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint, reuse_port := false) -> (Socket, Error)"
+    brief: "Starts listening on an endpoint with the supplied context."
+    details: >-
+      Nonblocking listener; port 0 requests an ephemeral port readable
+      with local_port. reuse_port sets SO_REUSEPORT on Linux/macOS and is
+      accepted without effect on Windows. Accepted sockets inherit
+      TCP_NODELAY.
+  - name: "connect"
+    sig: "connect :: proc(l: ^Loop, ctx: ^Context, ep: net.Endpoint) -> (Socket, Error)"
+    brief: "Starts a nonblocking connect with the supplied context."
+    details: "Completion checks SO_ERROR before calling on_open or on_connect_error."
+  - name: "listen_unix"
+    sig: "listen_unix :: proc(l: ^Loop, ctx: ^Context, path: string) -> (Socket, Error)"
+    brief: "Starts an AF_UNIX stream listener at a filesystem path."
+    details: "Callers unlink stale socket files before listening and after closing; Windows returns .Unsupported."
+  - name: "connect_unix"
+    sig: "connect_unix :: proc(l: ^Loop, ctx: ^Context, path: string) -> (Socket, Error)"
+    brief: "Starts a nonblocking AF_UNIX stream connection to a path."
+    details: "Unix sockets skip TCP options and use the local write path."
+  - name: "write"
+    sig: "write :: proc(l: ^Loop, s: Socket, data: []u8) -> (written: int, err: Error)"
+    brief: "Writes bytes or queues them up to the backpressure cap."
+    details: >-
+      Returns bytes accepted by the kernel, queue or cork. On
+      .Backpressure retry only data[written:] after on_writable. A
+      nonzero max_backpressure allocates its queue lazily on the first
+      partial write and releases it at a sweep once drained; zero selects
+      direct writes only.
+    example: |
+      n, err := loop.write(&l, s, data)
+      if err == .Backpressure {
+        pending = data[n:] // resume in on_writable
+      } else if err != .None {
+        loop.close(&l, s)
+      }
+  - name: "cork"
+    sig: "cork :: proc(l: ^Loop, s: Socket) -> Error"
+    brief: "Starts batching small writes for a socket."
+    details: "During on_data writes batch in a 16 KiB cork flushed when the callback returns."
+  - name: "uncork"
+    sig: "uncork :: proc(l: ^Loop, s: Socket) -> Error"
+    brief: "Flushes and ends a cork batch for a socket."
+  - name: "queued_bytes"
+    sig: "queued_bytes :: proc(l: ^Loop, s: Socket) -> int"
+    brief: "Returns bytes held in the socket queue plus corked bytes."
+  - name: "close"
+    sig: "close :: proc(l: ^Loop, s: Socket)"
+    brief: "Closes a socket and invalidates its handle before on_close."
+    details: "Explicit close discards unsent data. Extension data survives on_close and the rest of dispatch; records are reclaimed after post."
+  - name: "shutdown"
+    sig: "shutdown :: proc(l: ^Loop, s: Socket) -> Error"
+    brief: "Sends FIN after all accepted output drains."
+  - name: "timeout"
+    sig: "timeout :: proc(l: ^Loop, s: Socket, seconds: int) -> Error"
+    brief: "Arms a one-shot timeout in 4-second sweep ticks."
+    details: "Accepts 0..1020 seconds, rounds up to four-second ticks and treats zero as cancel. The first tick may be partial; rearm in on_timeout."
+    example: |
+      _ = loop.timeout(&l, s, 30) // on_timeout fires on a 4 s tick boundary
+  - name: "long_timeout"
+    sig: "long_timeout :: proc(l: ^Loop, s: Socket, minutes: int) -> Error"
+    brief: "Arms a one-shot timeout in 255 minute ticks."
+    details: "Accepts 0..255 minutes; zero cancels. Calls on_long_timeout when it fires."
+  - name: "sendfile"
+    sig: "sendfile :: proc(l: ^Loop, s: Socket, file: ^os.File, offset: ^i64, count: int) -> (sent: int, err: Error)"
+    brief: "Transfers file bytes to a socket with zero-copy support."
+    details: >-
+      Flushes queued output first, advances offset by bytes accepted and
+      returns .Backpressure after arming writable interest. Uses
+      sendfile(2) on Linux, sendfile with TCP_NOPUSH on macOS and a
+      64 KiB stack-buffered path on Windows.
+    example: |
+      for remaining > 0 {
+        n, err := loop.sendfile(&l, s, file, &offset, int(remaining))
+        remaining -= i64(n)
+        if err == .Backpressure { return } // resume in on_writable
+        if err != .None { loop.close(&l, s); return }
+      }
+  - name: "set_tcp_cork"
+    sig: "set_tcp_cork :: proc(l: ^Loop, s: Socket, enabled: bool) -> Error"
+    brief: "Toggles Linux TCP_CORK or macOS TCP_NOPUSH on a socket."
+    details: "A no-op on Unix sockets, Windows and unsupported backends."
+  - name: "socket_pair"
+    sig: "socket_pair :: proc(l: ^Loop, left, right: ^Context) -> (a, b: Socket, err: Error)"
+    brief: "Creates two connected local stream sockets on the loop."
+    details: "Both endpoints receive asynchronous on_open callbacks; on Windows this is a private TCP loopback pair."
+    example: |
+      a, b, err := loop.socket_pair(&l, &client_ctx, &server_ctx)
+  - name: "socket_ext"
+    sig: "socket_ext :: proc(l: ^Loop, s: Socket) -> rawptr"
+    brief: "Borrows zeroed 16-byte-aligned inline extension storage for a socket."
+    details: "Returns nil for a stale handle or zero ext_size; storage lives through on_close."
+  - name: "storage_bytes"
+    sig: "storage_bytes :: proc(l: ^Loop) -> (header, stride: int, total: u64)"
+    brief: "Reports native record, aligned stride and total loop storage for budgeting."
+  - name: "echo_server"
+    sig: "echo_server :: proc(l: ^Loop, ep: net.Endpoint, reuse_port := false) -> (Socket, Error)"
+    brief: "Starts a streaming echo listener using built-in loop echo contexts."
+  - name: "echo_client"
+    sig: "echo_client :: proc(l: ^Loop, ep: net.Endpoint, data: []u8, done: Echo_Done) -> (s: Socket, err: Error)"
+    brief: "Connects, sends a message, verifies the complete echo and closes."
+    details: "Keep data alive and unchanged through done; a 32-second sweep timeout bounds the exchange."
+  - name: "loop_stop"
+    sig: "loop_stop :: proc(l: ^Loop)"
+    brief: "Requests the loop to stop after the current iteration."
+  - name: "loop_destroy"
+    sig: "loop_destroy :: proc(l: ^Loop)"
+    brief: "Drops remaining work and releases descriptors and buffers without invoking callbacks."
+    details: "Join producers first and call on the owner thread outside dispatch."
+example: |
+  import "core:net"
+  import loop "onaz:net/loop"
+
+  echo_data :: proc(l: ^loop.Loop, s: loop.Socket, data: []u8) {
+    if _, err := loop.write(l, s, data); err != .None {
+      loop.close(l, s)
+    }
+  }
+
+  main :: proc() {
+    l: loop.Loop
+    if err := loop.loop_init(&l); err != .None { return }
+    defer loop.loop_destroy(&l)
+    ctx := loop.Context{max_backpressure = 32 * 1024, on_data = echo_data}
+    ep := net.Endpoint{address = net.IP4_Loopback, port = 8080}
+    if _, err := loop.listen(&l, &ctx, ep, true); err != .None { return }
+    _ = loop.loop_run(&l)
+  }

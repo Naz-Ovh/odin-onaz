@@ -1,0 +1,128 @@
+import: "onaz:ui/color_picker"
+name: "color_picker"
+path: "lib/ui/color_picker"
+brief: "Portable HSV color picker with hue wheel, SV triangle, alpha bar, readouts, and presets."
+details: >-
+  Portable ImGui-style HSV color picker with a hue wheel ring enclosing a
+  rotating saturation/value triangle, optional slim alpha pill, current-color
+  chip, hex/RGBA readouts and preset swatches (built-in 16-color palette or
+  caller presets capped at MAX_PRESETS 32). Supports inline bounds or a
+  floating ~276x320 popover anchored below a trigger that flips above at the
+  canvas edge and closes on Escape/outside click. Input captures drags until
+  Pointer_Up; all colors are premultiplied canvas.Color; zero allocation.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+guide: "ui-overlays"
+highlights:
+  - "ImGui-style hue wheel and rotating saturation-value triangle with antialiased rims."
+  - "Optional alpha pill, current-color chip, hex and RGBA readouts, and preset swatches."
+  - "Inline or floating popover mode with drag capture and keyboard/pointer input."
+api:
+  - name: "init"
+    sig: "init :: proc(s: ^State, initial: canvas.Color)"
+    brief: "Initializes picker state from an initial premultiplied colour."
+    details: >-
+      Sets HSVA and original, clears drag/focus/interaction state and closes any
+      open popover. The zero State is valid and behaves as transparent black.
+    example: |
+      color_picker.init(&picker, initial)
+  - name: "color"
+    sig: "color :: proc(s: ^State) -> canvas.Color"
+    brief: "Returns the current premultiplied colour."
+  - name: "set_color"
+    sig: "set_color :: proc(s: ^State, c: canvas.Color)"
+    brief: "Sets the current color, preserving hue for grey/white/black picks."
+  - name: "hsva_to_color"
+    sig: "hsva_to_color :: proc(c: HSVA) -> canvas.Color"
+    brief: "Converts HSVA values to premultiplied ARGB canvas colour."
+    details: >-
+      HSVA h wraps to [0, 360); s, v and a clamp to [0, 1].
+    example: |
+      c := color_picker.hsva_to_color({h = 210, s = 0.8, v = 0.9, a = 1})
+  - name: "color_to_hsva"
+    sig: "color_to_hsva :: proc(c: canvas.Color) -> HSVA"
+    brief: "Un-premultiplies a canvas colour into HSVA."
+  - name: "format_hex"
+    sig: "format_hex :: proc(c: canvas.Color, show_alpha: bool, buf: []u8) -> string"
+    brief: "Writes a #RRGGBB or #RRGGBBAA readout into the caller buffer."
+    details: >-
+      Zero allocation; returns "" when buf is too small.
+    example: |
+      hex_buf: [16]u8
+      hex := color_picker.format_hex(color_picker.color(&picker), true, hex_buf[:])
+  - name: "input"
+    sig: "input :: proc(s: ^State, ev: ui.Event, cfg: Config) -> Result"
+    brief: "Processes pointer and keyboard input, reporting changes and handling."
+    details: >-
+      Result{changed, handled}: drags on the hue ring, SV triangle or alpha pill
+      capture until Pointer_Up; preset swatches activate on Pointer_Down; arrow
+      keys nudge S/V while focused. Forward events before base dispatch. Config{
+      bounds, show_alpha, show_swatches, presets, disabled}.
+    example: |
+      res := color_picker.input(&picker, ev, picker_cfg)
+      if res.changed { chosen = color_picker.color(&picker) }
+  - name: "draw"
+    sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the picker inside its configured bounds."
+    details: >-
+      Lays out with 16px inner padding, stores geometry for hit-testing and
+      returns false when no wheel fits or text/canvas are unusable.
+    example: |
+      _ = color_picker.draw(&picker, surface, picker_cfg, text_iface, th)
+  - name: "cursor_kind"
+    sig: "cursor_kind :: proc(s: ^State, cfg: Config) -> ui.Cursor_Kind"
+    brief: "Reports Pointer over the wheel, triangle, alpha pill, chip or presets, and during drags."
+  - name: "open_popover"
+    sig: "open_popover :: proc(s: ^State)"
+    brief: "Opens the picker as a floating popover."
+    details: >-
+      Does not move the color; the panel rect is computed by the next
+      draw_popover. Nil-safe and idempotent.
+  - name: "close_popover"
+    sig: "close_popover :: proc(s: ^State)"
+    brief: "Closes the floating popover and clears its drawn rect."
+  - name: "is_popover_open"
+    sig: "is_popover_open :: proc(s: ^State) -> bool"
+    brief: "Reports whether the floating popover is open."
+  - name: "popover_bounds"
+    sig: "popover_bounds :: proc(s: ^State) -> canvas.Rect"
+    brief: "Returns the popover panel rect from the last draw_popover, or zero when closed/undrawn."
+  - name: "draw_popover"
+    sig: "draw_popover :: proc(s: ^State, c: canvas.Canvas, anchor: canvas.Rect, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the panel anchored below anchor, flipping above at the bottom edge and clamping with a 12px margin."
+    example: |
+      if color_picker.is_popover_open(&picker) {
+          _ = color_picker.draw_popover(&picker, surface, trigger_rect, picker_cfg, text_iface, th)
+      }
+  - name: "input_popover"
+    sig: "input_popover :: proc(s: ^State, ev: ui.Event, cfg: Config) -> (res: Result, closed: bool)"
+    brief: "Routes one event to the open popover; Escape or an outside Pointer_Down closes it."
+    details: >-
+      Active drags continue across the panel edge until Pointer_Up. closed is
+      true once on the closing event; a closed or nil state is a no-op.
+    example: |
+      res, closed := color_picker.input_popover(&picker, ev, picker_cfg)
+      if closed { /* dismissed */ }
+example: |
+  import "onaz:ui/color_picker"
+
+  picker_cfg := color_picker.Config{
+      bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
+      show_alpha = true, show_swatches = true,
+  }
+  color_picker.init(&picker, initial)
+  // Event phase before base dispatch:
+  res := color_picker.input(&picker, ev, picker_cfg)
+  if res.changed { chosen = color_picker.color(&picker) }
+  // Paint phase:
+  color_picker.draw(&picker, canvas, picker_cfg, text, th)
+
+  // Floating popover variant:
+  if color_picker.is_popover_open(&picker) {
+      res2, closed := color_picker.input_popover(&picker, ev, picker_cfg)
+      _ = res2
+      _ = closed
+      color_picker.draw_popover(&picker, canvas, trigger_rect, picker_cfg, text, th)
+  }

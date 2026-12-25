@@ -1,0 +1,98 @@
+import: "onaz:platform/linux/xkb"
+name: "xkb"
+path: "lib/platform/linux/xkb"
+brief: "Lazy libxkbcommon wrapper for keymap, key translation, modifiers, layouts, and compose sequences."
+details: >-
+  Lazy libxkbcommon wrapper loaded through core:dynlib with no link-time
+  dependency. load resolves library symbols and initializes state; keymaps
+  come from a Wayland fd with set_keymap_fd or layout names with
+  set_keymap_names. key translates a Wayland keycode to keysym and UTF-8
+  text; update_mods mirrors depressed/latched/locked/group; modifiers,
+  locks, layout groups and repeat flags expose state; compose sequences use
+  compose_feed with best-effort locale table installation. On non-Linux the
+  stub compiles and returns Unsupported.
+platforms: [linux]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "gfx-platform"
+highlights:
+  - "Loads libxkbcommon lazily through core:dynlib with no link-time dependency."
+  - "Keymap from Wayland fd or layout names, keysym and UTF-8 text per keycode, modifiers, locks, and layout groups."
+  - "Dead-key compose support with best-effort locale table installation."
+api:
+  - name: "load"
+    sig: "load :: proc(k: ^Keyboard) -> Error"
+    brief: "Loads the xkbcommon library and initializes the keyboard state."
+    details: >-
+      Resolves required xkbcommon symbols through core:dynlib and creates
+      context/keymap/state objects. Returns Xkb_Error.Library_Missing or
+      Symbol_Missing when the desktop lacks the library; unload releases it.
+    example: |
+      kb: xkb.Keyboard
+      if err := xkb.load(&kb); err != nil { return }
+      defer xkb.unload(&kb)
+  - name: "unload"
+    sig: "unload :: proc(k: ^Keyboard)"
+    brief: "Releases the xkbcommon library and keymap state."
+    details: "Destroys compose state, keymap, state and context, unloads dynlib and resets Keyboard; nil-safe."
+    example: |
+      xkb.unload(&kb)
+  - name: "set_keymap_fd"
+    sig: "set_keymap_fd :: proc(k: ^Keyboard, fd: linux.Fd, size: u32) -> Error"
+    brief: "Installs a keymap passed as a shared memory file descriptor."
+    details: >-
+      Reads the keymap text from the Wayland shared-memory fd (fd and size
+      from wl_keyboard.keymap) and compiles it. Replaces any existing keymap;
+      returns Xkb_Error.Keymap_Failed on rejection.
+    example: |
+      if err := xkb.set_keymap_fd(&kb, keymap_fd, keymap_size); err != nil { return }
+  - name: "set_keymap_names"
+    sig: "set_keymap_names :: proc(k: ^Keyboard, layout: cstring) -> Error"
+    brief: "Installs a default keymap from one or more layout names."
+    details: >-
+      Builds a keymap from xkbcommon rule names and the given layout string
+      (for example "us" or "us,de"). Intended for hosts without a compositor
+      keymap fd; returns Bad_Layout/Keymap_Failed on errors.
+    example: |
+      if err := xkb.set_keymap_names(&kb, "us"); err != nil { return }
+  - name: "key"
+    sig: "key :: proc(k: ^Keyboard, wl_keycode: u32, buf: []byte) -> (sym: u32, text: string)"
+    brief: "Translates a Wayland keycode to a keysym and UTF-8 text."
+    details: >-
+      Adds the Wayland evdev offset, gets keysym and UTF-8 bytes into caller
+      buf, updates xkb state and applies compose handling. text aliases buf
+      and is empty when no text is produced.
+    example: |
+      text_buf: [32]u8
+      sym, text := xkb.key(&kb, keycode, text_buf[:])
+      _ = sym; _ = text
+  - name: "update_mods"
+    sig: "update_mods :: proc(k: ^Keyboard, depressed, latched, locked, group: u32)"
+    brief: "Updates modifier masks and active layout group from Wayland events."
+    details: >-
+      Mirrors wl_keyboard.modifiers depressed/latched/locked masks and layout
+      group index for subsequent key translation; modifiers() exposes the
+      portable bit set.
+    example: |
+      xkb.update_mods(&kb, depressed, latched, locked, group)
+  - name: "compose_feed"
+    sig: "compose_feed :: proc(k: ^Keyboard, sym: u32, buf: []byte) -> (status: Compose_Status, out_sym: u32, text: string)"
+    brief: "Feeds a keysym through the compose state machine."
+    details: >-
+      Returns status None/Nothing/Composing/Composed/Cancelled plus output
+      keysym and UTF-8 text written into buf. Use set_compose_locale or
+      set_compose_from_buffer to install a compose table; reset_compose
+      clears in-progress state.
+    example: |
+      status, sym, text := xkb.compose_feed(&kb, keysym, text_buf[:])
+      _ = status; _ = sym; _ = text
+example: |
+  import "onaz:platform/linux/xkb"
+
+  kb: xkb.Keyboard
+  if err := xkb.load(&kb); err != nil { return }
+  defer xkb.unload(&kb)
+  text_buf: [32]u8
+  sym, text := xkb.key(&kb, keycode, text_buf[:])
+  _ = sym; _ = text

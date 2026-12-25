@@ -1,0 +1,78 @@
+import: "onaz:crypto/blowfish"
+name: "blowfish"
+path: "lib/crypto/blowfish"
+brief: "Pure-Odin Blowfish and Eksblowfish cipher for bcrypt_pbkdf."
+details: >-
+  Pure-Odin Blowfish (Schneier) and Eksblowfish (Provos-Mazieres) with no
+  OS dependencies and no C bindings. It exists because core:crypto has no
+  Blowfish and bcrypt_pbkdf needs Eksblowfish for OpenSSH derivation.
+  Zero-init Cipher is valid; init/init_salted load the pi tables and run
+  the schedules, reset wipes sensitive state with crypto.zero_explicit.
+  Blocks are big-endian 8-byte buffers and encrypt_block/decrypt_block
+  support dst == src. init key sizes are 1..72 bytes; init_salted accepts
+  any non-empty salt (bcrypt_pbkdf supplies 64-byte SHA-512 digests).
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "crypto-vault"
+highlights:
+  - "Standard Blowfish key schedule and 8-byte block encrypt/decrypt."
+  - "Salted Eksblowfish expansion used by OpenSSH bcrypt_pbkdf."
+  - "No OS dependencies or C bindings; zero-init Cipher is valid."
+api:
+  - name: "init"
+    sig: "init :: proc(c: ^Cipher, key: []u8) -> Error"
+    brief: "Loads the pi tables and expands the supplied key."
+    details: >-
+      Validates key length 1..72 (Invalid_Key_Size outside range), loads
+      standard pi tables and runs the Blowfish key schedule. Pair with reset
+      on teardown to wipe sensitive state.
+    example: |
+      cipher: blowfish.Cipher
+      defer blowfish.reset(&cipher)
+      err := blowfish.init(&cipher, key)
+      _ = err
+  - name: "init_salted"
+    sig: "init_salted :: proc(c: ^Cipher, key, salt: []u8) -> Error"
+    brief: "Initializes with key and salt for Eksblowfish."
+    details: >-
+      Rejects empty salt (Invalid_Salt_Size) and invalid key length, loads
+      pi tables and runs the first salted Eksblowfish expansion. Used by
+      bcrypt_pbkdf with 64-byte SHA-512 digests as key/salt.
+    example: |
+      _ = blowfish.init_salted(&cipher, key, salt)
+  - name: "expand_key"
+    sig: "expand_key :: proc(c: ^Cipher, key, salt: []u8)"
+    brief: "Runs one Eksblowfish expansion step."
+    details: >-
+      Performs one Eksblowfish expand step with key and salt; empty salt
+      acts as an unsalted expansion. Caller manages the schedule after
+      init_salted.
+    example: |
+      blowfish.expand_key(&cipher, key, salt)
+  - name: "encrypt_block"
+    sig: "encrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
+    brief: "Encrypts one big-endian 8-byte block."
+    details: >-
+      Processes exactly one 8-byte block from src into dst; supports
+      dst == src in-place. Caller supplies buffers of at least 8 bytes.
+    example: |
+      block: [8]u8
+      blowfish.encrypt_block(&cipher, block[:], block[:])
+  - name: "decrypt_block"
+    sig: "decrypt_block :: proc(c: ^Cipher, dst, src: []u8)"
+    brief: "Decrypts one big-endian 8-byte block."
+    details: >-
+      Inverse of encrypt_block for one 8-byte block; supports dst == src.
+      Use reset when finished to wipe P/S tables with crypto.zero_explicit.
+    example: |
+      blowfish.decrypt_block(&cipher, block[:], block[:])
+example: |
+  import "onaz:crypto/blowfish"
+
+  cipher: blowfish.Cipher
+  key := []u8{'s', 'e', 'c', 'r', 'e', 't'}
+  err := blowfish.init(&cipher, key)
+  _ = err
+  defer blowfish.reset(&cipher)

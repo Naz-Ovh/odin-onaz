@@ -1,0 +1,10 @@
+id: "db"
+title: "Databases"
+description: "Pure-Odin SQL engines and wire-protocol drivers behind one shared tagged-union SQL layer with bound parameters, transactions, and struct scanning, plus a standalone RESP2/RESP3 Redis client."
+packages:
+  - "onaz:db"
+  - "onaz:db/sqlite"
+  - "onaz:db/turso"
+  - "onaz:db/postgres"
+  - "onaz:db/mysql"
+  - "onaz:db/redis"

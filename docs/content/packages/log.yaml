@@ -1,0 +1,157 @@
+import: "onaz:log"
+name: "applog"
+path: "lib/log"
+brief: "Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction."
+details: >-
+  Central rotating application log file at <data dir>/logs/<file_name>,
+  appended one whole line per write (open/append/close), rotating past 2 MiB
+  with configurable backups, plus start/exit lines and URL redaction. The
+  package is app-neutral with defaults app.log/label app and explicit
+  Options for file_name, process_label, env_var debug switch, level, Text
+  or Json_Lines format, multiple independent outputs and size/backups.
+  Fielded calls attach zero-allocation key=value or JSON fields. Import as
+  applog to avoid colliding with core:log.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-misc"
+highlights:
+  - "One append-only log file per process in <data dir>/logs with size rotation, backups, start/exit lines, and no per-line allocation."
+  - "Text or JSON lines, custom file/stderr outputs with independent formats, and fields attached to direct log calls."
+  - "Validated file names, process labels, env switches, and redact_url for safe URL logging."
+api:
+  - name: "install"
+    sig: "install :: proc(data_dir: string, process_label: string, mirror_stderr: bool, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)"
+    brief: "Installs the legacy app logger and optional stderr mirror."
+    details: >-
+      Uses default file app.log, label app when empty, level Info and no
+      environment read. Assign the returned logger to context.logger at the
+      top level of a proc body so the mutation reaches later calls.
+    example: |
+      logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
+      if ok {
+        context.logger = logger
+        defer applog.destroy(state)
+      }
+  - name: "install_with_options"
+    sig: "install_with_options :: proc(data_dir: string, mirror_stderr: bool, options: Options, allocator := context.allocator) -> (logger: log.Logger, state: ^Data, ok: bool)"
+    brief: "Installs a logger with custom file name, label, level, format, and outputs."
+    details: >-
+      Options{file_name, process_label, env_var, lowest_level,
+      has_lowest_level, format, outputs, max_backups, max_bytes}. Level
+      precedence: explicit lowest_level, else env_var == "debug" gives
+      Debug, else Info. Invalid names/labels/env vars/backups/bytes fail
+      before allocating. outputs clone at install and each carries its own
+      format; max_backups is 1..99 and max_bytes overrides 2 MiB.
+    example: |
+      logger, state, ok := applog.install_with_options(data_dir, false, applog.Options{
+        file_name = "myapp.log", process_label = "worker", env_var = "MYAPP_LOG",
+        format = .Text,
+        outputs = []applog.Output{applog.output_file(.Text), applog.output_stderr(.Json_Lines)},
+      }, context.allocator)
+      _ = logger; _ = state; _ = ok
+  - name: "write_start"
+    sig: "write_start :: proc(state: ^Data)"
+    brief: "Writes a process start line."
+    example: |
+      applog.write_start(state)
+  - name: "write_exit"
+    sig: "write_exit :: proc(state: ^Data, code: int)"
+    brief: "Writes a process exit line with the exit code."
+    example: |
+      applog.write_exit(state, 0)
+  - name: "destroy"
+    sig: "destroy :: proc(state: ^Data)"
+    brief: "Closes outputs and frees logger state."
+    example: |
+      applog.destroy(state)
+  - name: "write_fields"
+    sig: "write_fields :: proc(state: ^Data, level: log.Level, text: string, fields: []Field, location := #caller_location)"
+    brief: "Logs a line with structured fields at the given level."
+    details: >-
+      Honours the installed lowest level; component derives from location.
+      Rendering is zero-allocation into a fixed line buffer. Text appends
+      key=value pairs with quoting; JSON adds members.
+    example: |
+      applog.write_fields(state, .Info, "done", {applog.field_u64("id", 7)})
+  - name: "info_fields"
+    sig: "info_fields :: proc(state: ^Data, text: string, fields: []Field, location := #caller_location)"
+    brief: "Logs an INFO line with structured fields."
+    example: |
+      applog.info_fields(state, "download done", {
+        applog.field_str("file", "a b.bin"), applog.field_u64("id", 7),
+      })
+  - name: "warn_fields"
+    sig: "warn_fields :: proc(state: ^Data, text: string, fields: []Field, location := #caller_location)"
+    brief: "Logs a WARNING line with structured fields."
+    example: |
+      applog.warn_fields(state, "retrying", {applog.field_str("error", err_text)})
+  - name: "field_str"
+    sig: "field_str :: proc(key: string, value: string) -> Field"
+    brief: "Builds a string structured field."
+    example: |
+      f := applog.field_str("file", "a b.bin")
+  - name: "field_i64"
+    sig: "field_i64 :: proc(key: string, value: i64) -> Field"
+    brief: "Builds a signed integer field."
+    example: |
+      f := applog.field_i64("delta", -3)
+  - name: "field_u64"
+    sig: "field_u64 :: proc(key: string, value: u64) -> Field"
+    brief: "Builds an unsigned integer field."
+    example: |
+      f := applog.field_u64("size", 42)
+  - name: "field_f64"
+    sig: "field_f64 :: proc(key: string, value: f64) -> Field"
+    brief: "Builds a float field; non-finite values become null in JSON."
+    example: |
+      f := applog.field_f64("ratio", 1.5)
+  - name: "field_bool"
+    sig: "field_bool :: proc(key: string, value: bool) -> Field"
+    brief: "Builds a boolean field."
+    example: |
+      f := applog.field_bool("ok", true)
+  - name: "output_file"
+    sig: "output_file :: proc(format: Line_Format) -> Output"
+    brief: "Returns a file output descriptor with the given line format."
+    example: |
+      out := applog.output_file(.Text)
+  - name: "output_stderr"
+    sig: "output_stderr :: proc(format: Line_Format) -> Output"
+    brief: "Returns a stderr output descriptor with the given line format."
+    example: |
+      out := applog.output_stderr(.Json_Lines)
+  - name: "redact_url"
+    sig: "redact_url :: proc(url: string, buf: []byte) -> string"
+    brief: "Returns scheme, host, and path only, dropping userinfo, query and fragment."
+    details: >-
+      Output borrows buf and is truncated to len(buf). Never log cookies,
+      auth headers or POST bodies.
+    example: |
+      buf: [256]byte
+      safe := applog.redact_url("https://u:p@example.com/a?token=x", buf[:])
+  - name: "valid_file_name"
+    sig: "valid_file_name :: proc(name: string) -> bool"
+    brief: "Checks a safe single filename component for the log file."
+    details: >-
+      Rejects empty, dot/dot-dot, traversal, NUL/controls, separators,
+      Windows-reserved characters/device stems and trailing dot/space; max
+      253 bytes valid UTF-8.
+    example: |
+      if !applog.valid_file_name("myapp.log") { return }
+example: |
+  import applog "onaz:log"
+  import "core:log"
+
+  logger, state, ok := applog.install(data_dir, "worker", mirror_stderr, context.allocator)
+  if ok {
+      context.logger = logger
+      applog.write_start(state)
+      defer applog.destroy(state)
+  }
+  log.infof("download started id=%d file=%s", id, name)
+  applog.info_fields(state, "download done", {
+      applog.field_str("file", "a b.bin"),
+      applog.field_u64("id", 7),
+  })

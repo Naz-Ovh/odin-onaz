@@ -1,0 +1,166 @@
+import: "onaz:chain/wallet"
+name: "wallet"
+path: "lib/chain/wallet"
+brief: "Multi-chain wallet core with locked state, account derivation, signing, and crash-safe encrypted wallet files."
+details: >-
+  Multi-chain wallet core for EVM, Solana, Sui, Hedera Ed25519 and Hedera
+  ECDSA with no network access. Holds locked/unlocked state, account
+  metadata, derivation paths, signing dispatch and encrypted OWAL files.
+  A wallet is seed-backed (BIP-39) or a single imported 32-byte key; the
+  plaintext seed/key exists only while unlocked and is wiped on lock/destroy.
+  wallet_save/wallet_load are native-only (#+build !js and !freestanding) and
+  write crash-safely through vault.save_file. OWAL stores OWAL magic/version/
+  flags, plaintext account metadata + Hedera mappings, a 32-byte metadata
+  HMAC verified on unlock/refreshed on metadata changes, the ONZV vault
+  secret blob and a trailing SHA-256 file checksum. Metadata is unauthenticated
+  until unlock; unlock before displaying addresses or signing. Created/
+  imported wallets return unlocked; created mnemonic is a one-time caller-
+  owned copy to wipe. All fallible/allocating procs are @(require_results).
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/eip712", "onaz:chain/evm/signer", "onaz:chain/evm/tx", "onaz:chain/evm/types", "onaz:chain/hedera/core", "onaz:chain/solana/core", "onaz:chain/sui/core", "onaz:crypto/bip32", "onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/slip10", "onaz:crypto/vault"]
+guide: "chain-wallet"
+highlights:
+  - "One wallet for EVM, Solana, Sui, Hedera Ed25519, and Hedera ECDSA with per-chain derivation paths and address formats."
+  - "BIP-39 mnemonic or single-key import, password unlock/lock/change, add/remove accounts, and optional Hedera account mappings."
+  - "Message and transaction signing dispatch plus crash-safe OWAL files combining authenticated metadata and an Argon2id vault blob; file helpers excluded from js/wasm."
+api:
+  - name: "wallet_create"
+    sig: "wallet_create :: proc(password: string, word_count: bip39.Word_Count, allocator := context.allocator, params := DEFAULT_KDF) -> (w: Wallet, mnemonic: string, err: Error)"
+    brief: "Creates a fresh wallet and returns its one-time BIP-39 mnemonic."
+    details: >-
+      Generates a fresh BIP-39 phrase, derives its seed with empty
+      passphrase, seals the seed into the vault with password/params and
+      returns an unlocked wallet with no accounts plus the caller-owned
+      mnemonic string. Show the mnemonic once for backup and wipe/delete
+      the caller copy. DEFAULT_KDF is Argon2id 64 MiB/3 passes/1 lane;
+      LIGHT_KDF is tests/examples only. Destroy the wallet with
+      wallet_destroy.
+    example: |
+      w, phrase, err := wallet.wallet_create("password", .W12, context.allocator)
+      if err == .None {
+        defer wallet.wallet_destroy(&w)
+        mem.zero_explicit(raw_data(phrase), len(phrase))
+        delete(phrase)
+      }
+  - name: "wallet_import_mnemonic"
+    sig: "wallet_import_mnemonic :: proc(phrase: string, passphrase: string, password: string, allocator := context.allocator, params := DEFAULT_KDF) -> (Wallet, Error)"
+    brief: "Imports a wallet from an existing BIP-39 mnemonic."
+    details: >-
+      Validates the mnemonic and derives the BIP-39 seed with passphrase,
+      seals it with password/params and returns an unlocked seed-backed
+      wallet with no accounts. Wipes seed and intermediate copies on every
+      path; input phrase/passphrase remain caller-owned.
+    example: |
+      w, err := wallet.wallet_import_mnemonic(phrase, "", "password", context.allocator)
+      if err == .None { defer wallet.wallet_destroy(&w) }
+  - name: "wallet_unlock"
+    sig: "wallet_unlock :: proc(w: ^Wallet, password: string) -> Error"
+    brief: "Unlocks the encrypted seed with the password."
+    details: >-
+      Opens the vault blob with password, verifies the metadata MAC against
+      the recovered secret and populates plaintext seed/key state. Wrong
+      password returns Invalid_Password; structurally valid but tampered
+      file returns Corrupt. Plaintext temporary buffer is wiped.
+    example: |
+      if err := wallet.wallet_unlock(&w, "password"); err != .None { return }
+  - name: "wallet_lock"
+    sig: "wallet_lock :: proc(w: ^Wallet)"
+    brief: "Locks the wallet and wipes unlocked secret material."
+    details: >-
+      Zeroes plaintext seed and imported_key with mem.zero_explicit and
+      sets unlocked=false while keeping the sealed secret blob and metadata.
+      Nil-safe; unlocked state is queried by wallet_unlocked.
+    example: |
+      wallet.wallet_lock(&w)
+  - name: "account_add"
+    sig: "account_add :: proc(w: ^Wallet, chain: Chain, index: u32, label: string) -> (handle: Account_Handle, err: Error)"
+    brief: "Adds an account for a chain and derivation index."
+    details: >-
+      Requires an unlocked seed-backed wallet (Locked/No_Seed otherwise);
+      index must fit <= 0x7FFF_FFFF and duplicate (chain, index) returns
+      Account_Exists. Derives the address via chain path, clones label,
+      appends metadata, refreshes metadata MAC (rolling back on MAC error)
+      and returns the handle. Account_Handle is invalidated by removals.
+    example: |
+      h, err := wallet.account_add(&w, .Evm, 0, "main")
+      if err == .None { _ = h }
+  - name: "account_address"
+    sig: "account_address :: proc(w: ^Wallet, account: Account_Handle) -> (string, Error)"
+    brief: "Returns the formatted native address of an account."
+    details: >-
+      Borrowed wallet-owned string: EIP-55 0x hex (EVM), Base58 (Solana),
+      0x+64 lowercase hex (Sui), raw public key hex or mapped Hedera account
+      id (Hedera). Works on locked wallets because metadata is readable, but
+      metadata is unauthenticated until unlock—unlock before showing
+      addresses as verified.
+    example: |
+      addr, err := wallet.account_address(&w, h)
+      _ = addr; _ = err
+  - name: "sign_message"
+    sig: "sign_message :: proc(w: ^Wallet, account: Account_Handle, msg: []u8, allocator := context.allocator) -> (Message_Signature, Error)"
+    brief: "Signs a message with the selected chain account."
+    details: >-
+      Requires unlocked wallet; derives the account secret, wipes it
+      after signing, and returns Message_Signature union (types.Signature for
+      EVM EIP-191, solana.Signature raw Ed25519, string base64 for Sui scope
+      3 intent, hedera.Signature for Hedera). Free with
+      message_signature_destroy (frees Sui string).
+    example: |
+      sig, err := wallet.sign_message(&w, h, transmute([]u8)string("hello"))
+      if err == .None { defer wallet.message_signature_destroy(&sig) }
+  - name: "sign_transaction"
+    sig: "sign_transaction :: proc(w: ^Wallet, account: Account_Handle, payload: Tx_Payload, allocator := context.allocator) -> (Signed_Transaction, Error)"
+    brief: "Signs a chain-specific transaction payload."
+    details: >-
+      Requires unlocked wallet and a payload matching the account chain
+      (Payload_Mismatch otherwise): Evm_Tx tx.Tx -> RLP signed bytes;
+      Solana_Tx Transaction -> wire signed transaction; Solana_Message
+      Versioned_Message -> 64-byte signature; Sui_Transaction_Data ->
+      base64 signature; Hedera_Body -> outer signed Transaction bytes.
+      Derived secret wiped after use; release result with
+      signed_transaction_destroy.
+    example: |
+      signed, err := wallet.sign_transaction(&w, h, payload)
+      if err == .None { defer wallet.signed_transaction_destroy(&signed) }
+  - name: "wallet_save"
+    sig: "wallet_save :: proc(w: ^Wallet, path: string) -> Error"
+    brief: "Writes the encrypted wallet file crash-safely."
+    details: >-
+      Native-only (#+build !js and !freestanding). Serializes versioned OWAL
+      file (metadata + MAC + vault blob + trailing SHA-256 checksum) and
+      writes through vault.save_file (temp file, sync, atomic rename). Works
+      locked or unlocked because metadata and secret_blob stay current in
+      memory; allocator/IO errors map to Error values.
+    example: |
+      if err := wallet.wallet_save(&w, "wallet.owal"); err != .None { return }
+  - name: "wallet_load"
+    sig: "wallet_load :: proc(path: string, allocator := context.allocator) -> (Wallet, Error)"
+    brief: "Loads an encrypted wallet file."
+    details: >-
+      Native-only (#+build !js and !freestanding). Reads OWAL bytes through
+      vault.load_file with size/format checks, verifies trailing SHA-256
+      checksum, parses metadata and secret blob and returns a LOCKED wallet
+      (unlock verifies metadata MAC). Truncated/tampered files return Corrupt;
+      the metadata MAC is only verified on unlock.
+    example: |
+      loaded, err := wallet.wallet_load("wallet.owal", context.allocator)
+      if err == .None { defer wallet.wallet_destroy(&loaded) }
+example: |
+  import wallet "onaz:chain/wallet"
+
+  w, phrase, create_err := wallet.wallet_create("password", .W12, context.allocator)
+  if create_err != nil { return }
+  defer wallet.wallet_destroy(&w)
+  handle, add_err := wallet.account_add(&w, .Evm, 0, "main")
+  if add_err == nil {
+      address, _ := wallet.account_address(&w, handle)
+      sig, sign_err := wallet.sign_message(&w, handle, transmute([]u8)string("hello"))
+      if sign_err == nil {
+          wallet.message_signature_destroy(&sig)
+      }
+      _ = wallet.wallet_save(&w, "wallet.owal")
+      _ = address
+  }
+  _ = phrase

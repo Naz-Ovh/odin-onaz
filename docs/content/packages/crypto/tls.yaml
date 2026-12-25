@@ -1,0 +1,127 @@
+import: "onaz:crypto/tls"
+name: "onaz_tls"
+path: "lib/crypto/tls"
+brief: "Pure-Odin, sans-I/O TLS 1.3 client core over core:crypto."
+details: >-
+  Pure-Odin, OS-agnostic, sans-I/O TLS 1.3 client core built on core:crypto
+  with package name onaz_tls so stdlib core:crypto/tls can coexist. It owns
+  no sockets, threads or OS handles: callers feed received bytes (compacting
+  recv_buf after consumed) and flush the bytes written to send_buf. Supports
+  AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305 suites; X25519 and P-256
+  key exchange including HelloRetryRequest cookies; Ed25519, ECDSA and
+  RSA-PSS CertificateVerify; SNI/ALPN and x509 chain/hostname/validity/EKU
+  verification via core:crypto/cert_store unless a custom verifier is
+  supplied. Handshake hot path is caller-buffered; verification may allocate
+  on the cold path; client_reset zeroes all keys and secrets.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "crypto-tls"
+highlights:
+  - "TLS 1.3 handshake, key schedule, record framing, AEAD, certificate verification, ALPN, and channel binding."
+  - "Sans-I/O client_feed state machine with no sockets, threads, or OS handles."
+  - "Package name onaz_tls avoids collision with stdlib core:crypto/tls; includes RFC vectors and optional OpenSSL interop."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(c: ^Client, cfg: Client_Config) -> Error"
+    brief: "Initializes a TLS 1.3 client context with SNI, ALPN, and trust options."
+    details: >-
+      Validates server_name (SNI/hostname verification), ALPN protocol
+      strings and optional custom verifier. insecure_skip_verify defaults
+      false. A nil verify_cert uses system roots through cert_store; invalid
+      config returns Error values before any network use.
+    example: |
+      client: tls.Client
+      cfg := tls.Client_Config{server_name = "example.com"}
+      if err := tls.client_init(&client, cfg); err != .None { return }
+  - name: "client_reset"
+    sig: "client_reset :: proc(c: ^Client)"
+    brief: "Zeroes all key material and resets the client state."
+    details: >-
+      Wipes transcript, handshake/application traffic secrets, exporter
+      master and AEAD contexts, then resets state to Init. Call on teardown
+      or before reusing the Client struct.
+    example: |
+      defer tls.client_reset(&client)
+  - name: "client_start_handshake"
+    sig: "client_start_handshake :: proc(c: ^Client, out: []u8) -> (written: int, err: Error)"
+    brief: "Writes the initial ClientHello record into the send buffer."
+    details: >-
+      Emits the ClientHello byte record; retryable with a larger out when
+      Output_Too_Small is returned. Every returned byte must be written to
+      the transport before feeding replies.
+    example: |
+      send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+      n, err := tls.client_start_handshake(&client, send_buf[:])
+      if err == .None { write_all(transport, send_buf[:n]) }
+  - name: "client_feed"
+    sig: "client_feed :: proc(c: ^Client, recv_buf: []u8, send_buf: []u8) -> (consumed: int, send_written: int, event: Event, err: Error)"
+    brief: "Consumes received records, advances the handshake, and emits events or outgoing bytes."
+    details: >-
+      consumed is the prefix of recv_buf processed; compact it out before
+      the next receive. Event.data borrows recv_buf until the next feed.
+      Need_More_Data is normal for partial records; every byte in
+      send_buf[:send_written] must be flushed. Events include Need_Flush,
+      Handshake_Complete, Application_Data, Alert and Close_Notify. send_buf
+      should be at least 512 bytes; Output_Too_Small is returned before
+      consuming input.
+    example: |
+      consumed, written, event, ferr := tls.client_feed(&client, recv_buf[:recv_len], send_buf[:])
+      if consumed > 0 {
+        copy(recv_buf[:recv_len - consumed], recv_buf[consumed:recv_len])
+        recv_len -= consumed
+      }
+      if written > 0 { write_all(transport, send_buf[:written]) }
+      _ = event; _ = ferr
+  - name: "client_encrypt"
+    sig: "client_encrypt :: proc(c: ^Client, dst: []u8, plaintext: []u8) -> (written: int, err: Error)"
+    brief: "Encrypts one ApplicationData record."
+    details: >-
+      Produces one TLS 1.3 ApplicationData record into dst and returns bytes
+      written. Plaintext longer than 16384 bytes returns Record_Overflow;
+      dst must fit ciphertext + record overhead (MAX_CIPHERTEXT_RECORD).
+    example: |
+      n, err := tls.client_encrypt(&client, send_buf[:], request_bytes)
+      if err == .None { write_all(transport, send_buf[:n]) }
+  - name: "client_close_notify"
+    sig: "client_close_notify :: proc(c: ^Client, dst: []u8) -> (written: int, err: Error)"
+    brief: "Writes an encrypted close_notify alert."
+    details: >-
+      Emits the close_notify alert record and moves toward Closing; flush
+      the returned bytes to the peer before closing the transport.
+    example: |
+      n, err := tls.client_close_notify(&client, send_buf[:])
+      _ = n; _ = err
+  - name: "client_state"
+    sig: "client_state :: proc(c: ^Client) -> State"
+    brief: "Returns the current TLS connection state."
+    details: >-
+      State progresses through handshake states to Connected, then Closing,
+      Closed or Failed. Connected means records can be encrypted and
+      Application_Data fed.
+    example: |
+      for tls.client_state(&client) != .Connected {
+        // feed records
+      }
+  - name: "client_channel_binding_exporter"
+    sig: "client_channel_binding_exporter :: proc(c: ^Client, dst: []u8) -> Error"
+    brief: "Derives an RFC 9266 channel binding exporter."
+    details: >-
+      Writes the tls-exporter channel binding value into dst for the
+      negotiated connection; requires a completed handshake and sufficient
+      destination length.
+    example: |
+      binding: [32]u8
+      err := tls.client_channel_binding_exporter(&client, binding[:])
+      _ = err
+example: |
+  import tls "onaz:crypto/tls"
+
+  client: tls.Client
+  cfg := tls.Client_Config{server_name = "example.com"}
+  if err := tls.client_init(&client, cfg); err != .None { return }
+  defer tls.client_reset(&client)
+  send_buf: [tls.MAX_CIPHERTEXT_RECORD]u8
+  n, err := tls.client_start_handshake(&client, send_buf[:])
+  _ = n; _ = err

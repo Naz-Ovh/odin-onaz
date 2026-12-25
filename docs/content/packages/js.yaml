@@ -1,0 +1,160 @@
+import: "onaz:js"
+name: "js"
+path: "lib/js"
+brief: "Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks."
+details: >-
+  Sandboxed QuickJS-ng 0.17.0 wrapper: one runtime and global context per
+  Engine, ECMAScript globals only (no std/os modules, files, network or
+  timers), with heap/stack/wall-clock limits, cancellation, typed Value
+  handles, bytecode compilation, GC/memory stats and host callbacks whose
+  registrant context is restored. Returned strings/bytes are caller-owned;
+  last-error message/stack stay with the engine until the next run or
+  destroy. The native archive is generated per OS (build_lib.sh / .ps1);
+  unsupported targets provide clean stubs and engine_create returns
+  .Unsupported.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-misc"
+highlights:
+  - "One runtime and global context per Engine with no std/os modules, files, network, or timers."
+  - "Heap, stack, wall-clock timeout, and cancellation limits with typed Value handles and property access."
+  - "Host callbacks with structured return helpers; native archives built per OS, with clean Unsupported stubs elsewhere."
+api:
+  - name: "config_default"
+    sig: "config_default :: proc() -> Config"
+    brief: "Returns default limits: 128 MiB heap, 512 KiB stack, 2 s timeout."
+    example: |
+      cfg := js.config_default()
+  - name: "engine_create"
+    sig: "engine_create :: proc(config: Config = {}, allocator := context.allocator) -> (^Engine, Js_Error)"
+    brief: "Creates a sandboxed QuickJS engine with the supplied limits."
+    details: >-
+      Zero Config fields take defaults. Returns .Unsupported where no
+      libonaz_qjs archive is built and .Init when QuickJS cannot create its
+      runtime/context. A negative timeout_ms disables the wall-clock limit.
+    example: |
+      eng, err := js.engine_create(js.config_default())
+      if err == .None { defer js.engine_destroy(eng) }
+  - name: "engine_destroy"
+    sig: "engine_destroy :: proc(eng: ^Engine)"
+    brief: "Destroys an engine and frees its runtime and tables."
+    details: >-
+      Frees host callback registrations and the Value table; QuickJS asserts
+      if any refcount leaked.
+    example: |
+      js.engine_destroy(eng)
+  - name: "engine_eval_string"
+    sig: "engine_eval_string :: proc(eng: ^Engine, source: string, allocator := context.allocator) -> (string, Js_Error)"
+    brief: "Evaluates JavaScript source and returns an owned result string."
+    details: >-
+      On .Exception the message and stack are in
+      engine_last_error_message/engine_last_error_stack. Free returned
+      strings with allocator.
+    example: |
+      out, err := js.engine_eval_string(eng, "1 + 2", context.allocator)
+      if err == .None { defer delete(out, context.allocator) }
+  - name: "engine_eval"
+    sig: "engine_eval :: proc(eng: ^Engine, source: []u8, allocator := context.allocator) -> (string, Js_Error)"
+    brief: "Byte-slice evaluation variant of engine_eval_string."
+    example: |
+      out, err := js.engine_eval(eng, source_bytes)
+      _ = out; _ = err
+  - name: "engine_call"
+    sig: "engine_call :: proc(eng: ^Engine, name: string, args: []string, allocator := context.allocator) -> (string, Js_Error)"
+    brief: "Calls a global JavaScript function with string arguments."
+    example: |
+      out, err := js.engine_call(eng, "add", []string{"1", "2"})
+  - name: "engine_set_global_string"
+    sig: "engine_set_global_string :: proc(eng: ^Engine, name: string, value: string) -> Js_Error"
+    brief: "Sets a global string property."
+    example: |
+      _ = js.engine_set_global_string(eng, "player", player_js)
+  - name: "engine_set_global_function"
+    sig: "engine_set_global_function :: proc(eng: ^Engine, name: string, fn: Host_Proc, user: rawptr = nil, length: int = 0) -> Js_Error"
+    brief: "Registers an Odin host function callable from JavaScript."
+    details: >-
+      Host_Proc is proc \"odin\" (eng: ^Engine, args: []Value, user: rawptr)
+      -> Host_Result. Build results with return_undefined/null/bool/number/
+      string/value/throw/throw_type. The registrant context is restored for
+      each call. return_string borrows bytes until dispatch copies them.
+    example: |
+      host :: proc(eng: ^js.Engine, args: []js.Value, user: rawptr) -> js.Host_Result {
+        return js.return_number(42)
+      }
+      _ = js.engine_set_global_function(eng, "answer", host)
+  - name: "engine_set_timeout_ms"
+    sig: "engine_set_timeout_ms :: proc(eng: ^Engine, timeout_ms: i64)"
+    brief: "Sets the wall-clock evaluation timeout."
+    example: |
+      js.engine_set_timeout_ms(eng, 1000)
+  - name: "engine_set_memory_limit"
+    sig: "engine_set_memory_limit :: proc(eng: ^Engine, bytes: uint)"
+    brief: "Sets the heap memory limit."
+    example: |
+      js.engine_set_memory_limit(eng, 32 << 20)
+  - name: "engine_cancel_handle"
+    sig: "engine_cancel_handle :: proc(eng: ^Engine) -> Cancel_Handle"
+    brief: "Returns a copyable handle that cancels the run in progress."
+    details: >-
+      A cancel stops the next run at its first poll; each cancel stops
+      exactly one run.
+    example: |
+      h := js.engine_cancel_handle(eng)
+      // from another thread: js.engine_cancel(h)
+  - name: "engine_cancel"
+    sig: "engine_cancel :: proc(handle: Cancel_Handle)"
+    brief: "Requests cancellation through a Cancel_Handle."
+    example: |
+      js.engine_cancel(h)
+  - name: "engine_compile"
+    sig: "engine_compile :: proc(eng: ^Engine, source: string, strip: bool, allocator := context.allocator) -> ([]u8, Js_Error)"
+    brief: "Compiles source to bytecode owned by allocator."
+    example: |
+      bc, err := js.engine_compile(eng, source, true)
+      if err == .None { defer delete(bc, context.allocator) }
+  - name: "engine_eval_bytecode"
+    sig: "engine_eval_bytecode :: proc(eng: ^Engine, bytecode: []u8, allocator := context.allocator) -> (string, Js_Error)"
+    brief: "Evaluates previously compiled bytecode."
+    example: |
+      out, err := js.engine_eval_bytecode(eng, bc)
+      _ = out; _ = err
+  - name: "engine_last_error_message"
+    sig: "engine_last_error_message :: proc(eng: ^Engine) -> string"
+    brief: "Returns the last exception message owned by the engine."
+    details: >-
+      Valid until the next run or engine_destroy; do not free.
+    example: |
+      msg := js.engine_last_error_message(eng)
+  - name: "engine_eval_value"
+    sig: "engine_eval_value :: proc(eng: ^Engine, source: string) -> (Value, Js_Error)"
+    brief: "Evaluates source and returns its completion value as a typed Value."
+    example: |
+      v, err := js.engine_eval_value(eng, "({name: 'demo'})")
+      if err == .None { defer js.value_free(v) }
+  - name: "value_get_prop"
+    sig: "value_get_prop :: proc(v: Value, prop: string) -> (Value, Js_Error)"
+    brief: "Reads a property into a new owned Value handle."
+    example: |
+      name_v, err := js.value_get_prop(v, "name")
+      if err == .None { defer js.value_free(name_v) }
+  - name: "value_as_string"
+    sig: "value_as_string :: proc(v: Value, allocator := context.allocator) -> (string, Js_Error)"
+    brief: "Strictly reads a string Value without coercion."
+    example: |
+      s, err := js.value_as_string(name_v, context.allocator)
+      if err == .None { defer delete(s, context.allocator) }
+  - name: "value_free"
+    sig: "value_free :: proc(v: Value)"
+    brief: "Releases one Value handle reference."
+    example: |
+      js.value_free(v)
+example: |
+  import "onaz:js"
+
+  eng, err := js.engine_create(js.config_default())
+  if err != .None { return }
+  defer js.engine_destroy(eng)
+  out, eerr := js.engine_eval_string(eng, "1 + 2", context.allocator)
+  if eerr == .None { defer delete(out, context.allocator) }

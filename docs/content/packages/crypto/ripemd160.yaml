@@ -1,0 +1,72 @@
+import: "onaz:crypto/ripemd160"
+name: "ripemd160"
+path: "lib/crypto/ripemd160"
+brief: "Pure-Odin RIPEMD-160 and HASH160 hash implementation with streaming context."
+details: >-
+  Pure-Odin RIPEMD-160 implemented from the designers' published pseudocode
+  because Odin's core:crypto has no RIPEMD-160, plus HASH160
+  (RIPEMD-160(SHA-256(data))), shared by bip32 and slip10. One-shot hash and
+  hash160 coexist with an incremental Context shaped like core:crypto/hash
+  contexts (init, update, final); chunks may split anywhere including
+  mid-block. Digest is [20]u8 with DIGEST_SIZE 20 and BLOCK_SIZE 64. No C
+  bindings; all procs are infallible and @(require_results) where returning
+  a value.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "crypto-hd"
+highlights:
+  - "One-shot hash and hash160 plus incremental init/update/final context."
+  - "Implemented from the published pseudocode with no C bindings."
+  - "Fixed 20-byte Digest and 64-byte block size."
+api:
+  - name: "hash"
+    sig: "hash :: proc(data: []u8) -> Digest"
+    brief: "Computes one-shot RIPEMD-160."
+    details: >-
+      Returns the 20-byte Digest for data. Infallible and allocation-free.
+    example: |
+      digest := ripemd160.hash(data)
+  - name: "hash160"
+    sig: "hash160 :: proc(data: []u8) -> Digest"
+    brief: "Computes RIPEMD-160(SHA-256(data))."
+    details: >-
+      SHA-256 hashes data first with core:crypto/sha2 then the 32-byte
+      result is RIPEMD-160 hashed; used for Bitcoin/EVM fingerprints in
+      bip32 and slip10.
+    example: |
+      fp := ripemd160.hash160(pubkey)
+  - name: "init"
+    sig: "init :: proc(ctx: ^Context)"
+    brief: "Initializes an incremental RIPEMD-160 context."
+    details: >-
+      Sets the initial state, clears buffered bytes and resets counters.
+      Zero Context is not valid until init; re-init starts a new message.
+    example: |
+      ctx: ripemd160.Context
+      ripemd160.init(&ctx)
+  - name: "update"
+    sig: "update :: proc(ctx: ^Context, data: []u8)"
+    brief: "Feeds bytes into an incremental context."
+    details: >-
+      Processes full 64-byte blocks and buffers the remainder; chunks may
+      split a message anywhere, including mid-block.
+    example: |
+      ripemd160.update(&ctx, chunk1)
+      ripemd160.update(&ctx, chunk2)
+  - name: "final"
+    sig: "final :: proc(ctx: ^Context, out: ^Digest)"
+    brief: "Writes the final digest."
+    details: >-
+      Applies padding and length encoding, writes [20]u8 into out and marks
+      the context finalized; call init before hashing another message.
+    example: |
+      out: ripemd160.Digest
+      ripemd160.final(&ctx, &out)
+example: |
+  import ripemd160 "onaz:crypto/ripemd160"
+
+  digest := ripemd160.hash(data)
+  fp_hash := ripemd160.hash160(pubkey)
+  _ = digest; _ = fp_hash

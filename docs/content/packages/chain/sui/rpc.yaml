@@ -1,0 +1,62 @@
+import: "onaz:chain/sui/rpc"
+name: "sui_rpc"
+path: "lib/chain/sui/rpc"
+brief: "Sui legacy JSON-RPC 2.0 client with balances, coins, objects, transactions, dry run, and pay flow."
+details: >-
+  Legacy Sui JSON-RPC 2.0 client over onaz:net/jsonrpc and
+  onaz:chain/sui/core, following Sui JSON-RPC OpenRPC and @mysten/sui.
+  Provides typed balances/coins/objects/chain-info reads, dry run and
+  execute of BCS transactions, paged event queries, gas coin selection,
+  pay_sui_and_execute composition (reference gas price, coin selection,
+  pay_sui, BCS encode, dry run, sign, execute) and transaction waiting with
+  polling. Transports are tagged unions (HTTP, mock, custom) with no
+  vtables or global state. Secrets are never logged; pay_sui_and_execute
+  wipes its local keypair copy on every path. Error unions and owned results
+  have matching destroy procs.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/sui/core", "onaz:encoding/base58", "onaz:net/jsonrpc"]
+guide: "chain-sui"
+highlights:
+  - "Typed balance, coin, object, transaction, event, and dry-run/execute calls with owned result types."
+  - "One-call pay_sui_and_execute performs gas price lookup, coin selection, pay_sui, dry run, sign, and execute."
+  - "HTTP, mock, and custom transports, strict parsers, request builders, and result decoders."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+    brief: "Creates a Sui RPC client over a transport."
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees client and transport state."
+  - name: "get_balance"
+    sig: "get_balance :: proc(c: ^Client, owner: sui.Address, coin_type := DEFAULT_COIN_TYPE, allocator := context.allocator) -> (Balance, Error)"
+    brief: "Fetches a coin balance for an address."
+  - name: "get_all_balances"
+    sig: "get_all_balances :: proc(c: ^Client, owner: sui.Address, allocator := context.allocator) -> ([]Balance, Error)"
+    brief: "Fetches every coin balance for an address."
+  - name: "get_object"
+    sig: "get_object :: proc(c: ^Client, id: sui.Address, options := Object_Data_Options{}, allocator := context.allocator) -> (Object_Response, Error)"
+    brief: "Fetches an object with requested data options."
+  - name: "pay_sui_and_execute"
+    sig: "pay_sui_and_execute :: proc(c: ^Client, keypair: sui.Keypair, recipient: sui.Address, amount: u64, gas_budget := DEFAULT_GAS_BUDGET, allocator := context.allocator) -> (Transaction_Block_Result, Error)"
+    brief: "Runs the full pay_sui dry-run, sign, and execute flow."
+  - name: "balance_destroy"
+    sig: "balance_destroy :: proc(b: ^Balance, allocator := context.allocator)"
+    brief: "Frees an owned Balance."
+  - name: "transaction_block_result_destroy"
+    sig: "transaction_block_result_destroy :: proc(r: ^Transaction_Block_Result, allocator := context.allocator)"
+    brief: "Frees an execution result."
+example: |
+  import rpc "onaz:chain/sui/rpc"
+  import sui "onaz:chain/sui/core"
+
+  c := rpc.client_init(rpc.http_transport_init(rpc.TESTNET_RPC_URL))
+  defer rpc.client_destroy(&c)
+  owner, _ := sui.address_from_hex("0xa2d14fad...")
+  bal, err := rpc.get_balance(&c, owner)
+  if err != nil {
+      rpc.error_destroy(&err)
+      return
+  }
+  defer rpc.balance_destroy(&bal)

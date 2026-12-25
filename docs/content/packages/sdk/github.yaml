@@ -1,0 +1,174 @@
+import: "onaz:sdk/github"
+name: "github"
+path: "lib/sdk/github"
+brief: "GitHub REST v3 and GraphQL SDK with Link pagination, rate limits, App JWTs, installation tokens and webhook verification."
+details: >-
+  Lean pure-Odin GitHub REST v3 and GraphQL SDK built on onaz:net/http,
+  onaz:encoding/njson and onaz:crypto/jwt. Covers users, repositories,
+  issues, pull requests, releases and asset uploads, Actions workflow runs,
+  GraphQL, RFC 8288 Link pagination, rate-limit tracking, GitHub App RS256
+  JWTs and installation tokens, constant-time webhook HMAC-SHA256
+  verification and a raw request escape hatch. Config defaults empty
+  endpoints and versions; an empty token omits Authorization for public
+  calls. Every decoded model owns strings with the caller allocator and
+  exposes destroy helpers; tokens never appear in error values.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:crypto/jwt", "onaz:encoding/njson", "onaz:net/http"]
+guide: "sdk-cloud-dev"
+highlights:
+  - "Typed REST endpoints for repos, issues, PRs, releases, asset uploads and Actions workflow runs."
+  - "Zero-DOM JSON decoding, RFC 8288 Link pagination and rate-limit header tracking."
+  - "RS256 App JWTs, installation tokens, GraphQL queries and constant-time webhook signature checks."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(c: ^Client, config: Config, allocator := context.allocator) -> Error"
+    brief: "Initializes a GitHub client with default endpoints and headers."
+    details: >-
+      Empty base_url/upload_url/api_version/user_agent use defaults;
+      http_options passes through to onaz:net/http and extra headers merge
+      after standard headers. Config strings stay caller-borrowed.
+    example: |
+      client: github.Client
+      err := github.client_init(&client, github.Config{token = token})
+      if err == .None { defer github.client_destroy(&client) }
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees cached rate-limit state and resets the client."
+    example: |
+      defer github.client_destroy(&client)
+  - name: "get_repo"
+    sig: "get_repo :: proc(c: ^Client, owner, repo: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Repo, err: Error)"
+    brief: "Fetches GET /repos/{owner}/{repo}."
+    example: |
+      repo, err := github.get_repo(&client, "octo", "demo")
+      if err == .None { defer github.repo_destroy(&repo) }
+  - name: "get_authenticated_user"
+    sig: "get_authenticated_user :: proc(c: ^Client, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: User, err: Error)"
+    brief: "Fetches GET /user for the configured token."
+    example: |
+      user, err := github.get_authenticated_user(&client)
+      if err == .None { defer github.user_destroy(&user) }
+  - name: "list_repo_issues"
+    sig: "list_repo_issues :: proc(c: ^Client, owner, repo: string, params := List_Issues_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Issue, err: Error)"
+    brief: "Lists repo issues with state/sort/direction/per_page/page params."
+    details: >-
+      Release the returned slice with issues_destroy(issues, allocator).
+    example: |
+      issues, err := github.list_repo_issues(&client, "octo", "demo", github.List_Issues_Params{state = "open"})
+      if err == .None { defer github.issues_destroy(issues) }
+  - name: "create_issue"
+    sig: "create_issue :: proc(c: ^Client, owner, repo: string, params: Create_Issue_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Issue, err: Error)"
+    brief: "Posts a new issue to /repos/{owner}/{repo}/issues."
+    details: >-
+      Create_Issue_Params carries title, body, labels, assignees and
+      milestone; the request body is built directly, no reflection.
+    example: |
+      issue, err := github.create_issue(&client, "octo", "demo", github.Create_Issue_Params{
+        title = "Bug", body = "Details",
+      })
+      if err == .None { defer github.issue_destroy(&issue) }
+  - name: "list_pull_requests"
+    sig: "list_pull_requests :: proc(c: ^Client, owner, repo: string, params := List_Pull_Requests_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: []Pull_Request, err: Error)"
+    brief: "Lists pull requests with state/head/base/sort/direction and paging."
+    example: |
+      prs, err := github.list_pull_requests(&client, "octo", "demo", github.List_Pull_Requests_Params{state = "open"})
+      if err == .None { defer github.pull_requests_destroy(prs) }
+  - name: "get_latest_release"
+    sig: "get_latest_release :: proc(c: ^Client, owner, repo: string, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
+    brief: "Fetches the latest published release."
+    example: |
+      rel, err := github.get_latest_release(&client, "octo", "demo")
+      if err == .None { defer github.release_destroy(&rel) }
+  - name: "create_release"
+    sig: "create_release :: proc(c: ^Client, owner, repo: string, params: Create_Release_Params, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release, err: Error)"
+    brief: "Creates a release from tag_name and optional metadata."
+    example: |
+      rel, err := github.create_release(&client, "octo", "demo", github.Create_Release_Params{
+        tag_name = "v1.0.0", name = "1.0.0",
+      })
+      if err == .None { defer github.release_destroy(&rel) }
+  - name: "upload_release_asset"
+    sig: "upload_release_asset :: proc(c: ^Client, owner, repo: string, release_id: i64, asset_name: string, data: []u8, content_type := \"application/octet-stream\", error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Release_Asset, err: Error)"
+    brief: "Uploads a release asset to config.upload_url."
+    details: >-
+      asset_name is percent-encoded in the name query parameter and data is
+      uploaded with content_type.
+    example: |
+      asset, err := github.upload_release_asset(&client, "octo", "demo", rel.id, "app.zip", zip_bytes, "application/zip")
+      if err == .None { defer github.release_asset_destroy(&asset) }
+  - name: "list_workflow_runs"
+    sig: "list_workflow_runs :: proc(c: ^Client, owner, repo: string, params := List_Workflow_Runs_Params{}, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (total_count: int, runs: []Workflow_Run, err: Error)"
+    brief: "Lists Actions workflow runs with total count."
+    details: >-
+      Release runs with workflow_runs_destroy(runs, allocator).
+    example: |
+      total, runs, err := github.list_workflow_runs(&client, "octo", "demo", github.List_Workflow_Runs_Params{branch = "main"})
+      if err == .None { defer github.workflow_runs_destroy(runs) }
+      _ = total
+  - name: "request_raw"
+    sig: "request_raw :: proc(c: ^Client, method: http.Method, path_or_url: string, body: []u8 = nil, content_type := \"application/json\", allocator := context.allocator) -> (resp_body: []u8, status: u16, links: Page_Links, rate: Rate_Limit, api_err: Api_Error_Info, err: Error)"
+    brief: "Raw GitHub request returning body, Link pagination, rate limits and API error."
+    details: >-
+      path_or_url may be relative or absolute. On success body is owned by
+      allocator, api_err is zero, and links strings are cloned. Free body
+      with delete, links with page_links_destroy and api_err with
+      api_error_destroy.
+    example: |
+      body, status, links, rate, api_err, err := github.request_raw(&client, .GET, "/repos/octo/demo/issues")
+      defer github.page_links_destroy(&links, context.allocator)
+      defer github.api_error_destroy(&api_err)
+      if body != nil { defer delete(body, context.allocator) }
+      _ = status; _ = rate; _ = err
+  - name: "graphql_query"
+    sig: "graphql_query :: proc(c: ^Client, query: string, variables_json := \"\", allocator := context.allocator) -> (data_json: []u8, errors_json: []u8, api_err: Api_Error_Info, err: Error)"
+    brief: "Posts a GraphQL query to /graphql and returns raw data and errors JSON."
+    details: >-
+      GraphQL-level errors come back through errors_json, not err. Non-2xx
+      HTTP responses become .Api_Error with api_err populated.
+    example: |
+      data, errs, api_err, err := github.graphql_query(&client, "query { viewer { login } }")
+      defer github.api_error_destroy(&api_err)
+      if data != nil { defer delete(data, context.allocator) }
+      if errs != nil { defer delete(errs, context.allocator) }
+      _ = err
+  - name: "sign_app_jwt"
+    sig: "sign_app_jwt :: proc(app_id: string, rsa_key: jwt.Rsa_Private, now_unix: i64, allocator := context.allocator) -> (string, Error)"
+    brief: "Mints a short-lived RS256 GitHub App JWT."
+    details: >-
+      Claims are iss=app_id, iat=now-60, exp=now+600; now_unix 0 uses the
+      current clock.
+    example: |
+      tok, err := github.sign_app_jwt("12345", jwt.Rsa_Private{key = &private_key}, 0)
+      if err == .None { defer delete(tok, context.allocator) }
+  - name: "create_installation_token"
+    sig: "create_installation_token :: proc(c: ^Client, app_jwt: string, installation_id: i64, error_info: ^Api_Error_Info = nil, allocator := context.allocator) -> (out: Installation_Token, err: Error)"
+    brief: "Exchanges an App JWT for an installation access token."
+    example: |
+      inst, err := github.create_installation_token(&client, tok, 42)
+      if err == .None { defer github.installation_token_destroy(&inst) }
+  - name: "verify_webhook_signature"
+    sig: "verify_webhook_signature :: proc(secret: []u8, payload: []u8, sig_header: string) -> bool"
+    brief: "Constant-time, zero-allocation check of X-Hub-Signature-256."
+    details: >-
+      Expects sig_header of the form sha256=<64 hex digits>, computes
+      HMAC-SHA256(secret, payload) and compares with
+      crypto.compare_constant_time. Rejects wrong prefixes, lengths, hex and
+      any mutation.
+    example: |
+      ok := github.verify_webhook_signature(transmute([]u8)secret, payload, sig_header)
+  - name: "parse_link_header"
+    sig: "parse_link_header :: proc(header_value: string) -> Page_Links"
+    brief: "Zero-allocation parser for RFC 8288 Link rel targets."
+    details: >-
+      Returned strings borrow header_value; clone them if they outlive it.
+    example: |
+      links := github.parse_link_header(header)
+      _ = links.next
+  - name: "parse_rate_limit_headers"
+    sig: "parse_rate_limit_headers :: proc(headers: []http.Header) -> Rate_Limit"
+    brief: "Extracts GitHub rate-limit headers into a Rate_Limit value."
+    example: |
+      rate := github.parse_rate_limit_headers(resp_headers)
+      _ = rate.remaining

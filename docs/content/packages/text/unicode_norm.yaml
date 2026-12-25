@@ -1,0 +1,118 @@
+import: "onaz:text/unicode_norm"
+name: "unicode_norm"
+path: "lib/text/unicode_norm"
+brief: "Pure-Odin Unicode 17.0 normalization with NFD, NFC, NFKD, NFKC, streaming Normalizer and low-level helpers."
+details: >-
+  Pure-Odin Unicode 17.0.0 normalization implementing UAX #15 NFD, NFC,
+  NFKD and NFKC. Tables are generated from the Unicode Character Database,
+  embedded as compact two-level page tables, and Hangul syllables/Jamo
+  composition are computed algorithmically. Only core: imports, WASM-safe.
+  High-level calls allocate with an explicit allocator and reject invalid
+  UTF-8 with .Invalid_UTF8; is_nfkd is an allocation-free quick check; the
+  streaming Normalizer keeps a pending combining cluster across chunks;
+  low-level decompose_rune, combining_class and compose_pair expose the
+  building blocks.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "text-unicode"
+highlights:
+  - "Unicode 17.0.0 two-level tables for decomposition, combining class, composition and quick-check."
+  - "All four normalization forms with Hangul algorithmic handling and ASCII fast paths."
+  - "Streaming Normalizer over a caller strings.Builder plus low-level rune helpers."
+api:
+  - name: "nfd"
+    sig: "nfd :: proc(s: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes text to NFD canonical decomposition."
+    example: |
+      out, err := unicode_norm.nfd("Caf\u00E9")
+      if err == .None { defer delete(out, context.allocator) }
+  - name: "nfc"
+    sig: "nfc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes text to NFC canonical composition."
+    example: |
+      out, err := unicode_norm.nfc(input)
+      if err == .None { defer delete(out, context.allocator) }
+  - name: "nfkd"
+    sig: "nfkd :: proc(s: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes text to NFKD compatibility decomposition."
+    example: |
+      out, err := unicode_norm.nfkd("Caf\u00E9")
+      if err == .None { defer delete(out, context.allocator) }
+  - name: "nfkc"
+    sig: "nfkc :: proc(s: string, allocator := context.allocator) -> (string, Error)"
+    brief: "Normalizes text to NFKC compatibility composition."
+    example: |
+      out, err := unicode_norm.nfkc("\uFB01")
+      if err == .None { defer delete(out, context.allocator) }
+  - name: "is_nfkd"
+    sig: "is_nfkd :: proc(s: string) -> bool"
+    brief: "Quick-checks whether text is already NFKD normalized without allocating."
+    example: |
+      if !unicode_norm.is_nfkd(input) { /* normalize */ }
+  - name: "is_valid_utf8"
+    sig: "is_valid_utf8 :: proc(s: string) -> bool"
+    brief: "Reports whether s is valid UTF-8."
+    example: |
+      if !unicode_norm.is_valid_utf8(input) { return }
+  - name: "decompose_rune"
+    sig: "decompose_rune :: proc(r: rune, compat: bool, buf: []rune) -> int"
+    brief: "Writes recursive decomposition of one rune into buf and returns the rune count."
+    details: >-
+      compat = true selects NFKD/NFKC mappings; Hangul syllables decompose
+      algorithmically. Use a buffer of at least MAX_DECOMPOSITION_RUNES
+      (18) runes; shorter buffers truncate.
+    example: |
+      buf: [unicode_norm.MAX_DECOMPOSITION_RUNES]rune
+      n := unicode_norm.decompose_rune('\u00E9', true, buf[:])
+      _ = n
+  - name: "combining_class"
+    sig: "combining_class :: proc(r: rune) -> u8"
+    brief: "Returns the canonical combining class of a rune (0 for starters)."
+    example: |
+      ccc := unicode_norm.combining_class('\u0301')
+  - name: "compose_pair"
+    sig: "compose_pair :: proc(a, b: rune) -> (rune, bool)"
+    brief: "Returns the primary composite of a starter and following rune."
+    details: >-
+      Includes Hangul L+V and LV+T and already applies canonical
+      composition exclusions; returns (0, false) when the pair does not
+      compose.
+    example: |
+      composed, ok := unicode_norm.compose_pair('e', '\u0301')
+      _ = composed; _ = ok
+  - name: "normalizer_init"
+    sig: "normalizer_init :: proc(n: ^Normalizer, out: ^strings.Builder, form: Form, allocator := context.allocator) -> Error"
+    brief: "Initializes a streaming Normalizer writing to a caller builder."
+    details: >-
+      Form is NFD, NFC, NFKD or NFKC. Pending combining clusters may span
+      chunks; chunks must not split inside a UTF-8 sequence. Zero value is
+      inert and returns .Invalid_State when used before init.
+    example: |
+      out: strings.Builder
+      strings.builder_init(&out, context.allocator)
+      defer strings.builder_destroy(&out)
+      n: unicode_norm.Normalizer
+      err := unicode_norm.normalizer_init(&n, &out, .NFKC)
+      if err == .None { defer unicode_norm.normalizer_destroy(&n) }
+  - name: "normalizer_write_string"
+    sig: "normalizer_write_string :: proc(n: ^Normalizer, s: string) -> Error"
+    brief: "Feeds one UTF-8 string chunk into the streaming normalizer."
+    example: |
+      _ = unicode_norm.normalizer_write_string(&n, "Caf\u00E9 ")
+  - name: "normalizer_write_rune"
+    sig: "normalizer_write_rune :: proc(n: ^Normalizer, r: rune) -> Error"
+    brief: "Feeds a single rune into the streaming normalizer."
+    example: |
+      _ = unicode_norm.normalizer_write_rune(&n, 'x')
+  - name: "normalizer_finish"
+    sig: "normalizer_finish :: proc(n: ^Normalizer) -> Error"
+    brief: "Flushes remaining pending runes and finishes normalization."
+    example: |
+      _ = unicode_norm.normalizer_finish(&n)
+  - name: "normalizer_destroy"
+    sig: "normalizer_destroy :: proc(n: ^Normalizer)"
+    brief: "Frees pending rune state; safe on zero or already-destroyed values."
+    example: |
+      unicode_norm.normalizer_destroy(&n)

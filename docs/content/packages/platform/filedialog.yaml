@@ -1,0 +1,119 @@
+import: "onaz:platform/filedialog"
+name: "filedialog"
+path: "lib/platform/filedialog"
+brief: "Native folder, open-file, and save-as dialogs behind one async handle and result pair."
+details: >-
+  One Request/Result API over xdg-desktop-portal on Linux, IFileOpenDialog/
+  IFileSaveDialog on Windows and NSOpenPanel/NSSavePanel on macOS. A Handle
+  starts a pick; Pending is the zero Result state, Picked returns owned
+  paths, Cancelled is a status (never an error), Failed carries owned error
+  text. Bind a Platform in dialogs_init for wakeups without polling: Linux
+  registers the portal D-Bus socket with external_wait_register under
+  EXTERNAL_TOKEN, Windows runs the dialog on an STA worker and calls wake,
+  macOS runs the modal panel synchronously in dialogs_start. Results and
+  error text are cloned with the Dialogs allocator and released with
+  result_destroy. MAX_PENDING bounds concurrent dialogs.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:platform", "onaz:platform/linux/dbus"]
+guide: "gfx-platform"
+highlights:
+  - "One Request/Result API over xdg-desktop-portal on Linux, IFileDialog on Windows, and NSOpenPanel/NSSavePanel on macOS."
+  - "Optional Platform binding wakes the normal event loop via external waits or wake calls without polling."
+  - "Owned path results, cancellable picks, and detailed OS error mapping."
+api:
+  - name: "dialogs_init"
+    sig: "dialogs_init :: proc(d: ^Dialogs, p: ^plat.Platform, allocator := context.allocator) -> Error"
+    brief: "Initializes dialog state and optionally binds a platform for wakeups."
+    details: >-
+      p may be nil (dialogs_wait/dialogs_poll still work). The allocator is
+      used for owned results and must be thread-safe on Windows. The
+      platform is borrowed and must outlive the Dialogs.
+    example: |
+      d: fd.Dialogs
+      if err := fd.dialogs_init(&d, p, context.allocator); err != nil { return }
+      defer fd.dialogs_destroy(&d)
+  - name: "dialogs_start"
+    sig: "dialogs_start :: proc(d: ^Dialogs, req: Request, allocator := context.allocator) -> (Handle, Error)"
+    brief: "Starts an asynchronous folder, open-file, or save dialog request."
+    details: >-
+      Request{kind Open_File/Open_Folder/Save_File, title, filters, allow_multiple,
+      start_folder, suggested_name, window, parent_native, parent_portal} is
+      borrowed for the call only; backends clone retained data. Validates
+      request before starting. Returns a Handle or a Dialog_Error/platform
+      error; start_folder/suggested_name rules are checked.
+    example: |
+      h, err := fd.dialogs_start(&d, {kind = .Open_Folder, title = "Pick a folder"})
+      if err != nil { return }
+      _ = h
+  - name: "dialogs_poll"
+    sig: "dialogs_poll :: proc(d: ^Dialogs) -> int"
+    brief: "Counts completed dialog handles ready to take."
+    details: >-
+      Usually called after an External_Ready(EXTERNAL_TOKEN) or Wake event,
+      or at the top of a host tick. Returns the number of finished handles
+      awaiting dialogs_take.
+    example: |
+      if fd.dialogs_poll(&d) > 0 {
+        res, ok := fd.dialogs_take(&d, h)
+        defer fd.result_destroy(&res)
+        _ = ok
+      }
+  - name: "dialogs_take"
+    sig: "dialogs_take :: proc(d: ^Dialogs, h: Handle) -> (Result, bool)"
+    brief: "Takes the owned result for a completed dialog handle."
+    details: >-
+      Returns (Result, true) only if the handle is done; taking removes the
+      handle. Result paths/error_text belong to the caller until
+      result_destroy. Returns false for pending/unknown handles.
+    example: |
+      res, ok := fd.dialogs_take(&d, h)
+      if ok {
+        defer fd.result_destroy(&res)
+        if res.status == .Picked { _ = res.paths }
+      }
+  - name: "dialogs_wait"
+    sig: "dialogs_wait :: proc(d: ^Dialogs, h: Handle, timeout_ms: i32) -> (Result, bool)"
+    brief: "Blocks or polls until a dialog handle completes."
+    details: >-
+      Blocks in the OS wait for hosts without an event loop, bounded by
+      timeout_ms; returns (Result, false) on timeout or unknown handle.
+      Pair success with result_destroy.
+    example: |
+      res, ok := fd.dialogs_wait(&d, h, -1)
+      if ok {
+        defer fd.result_destroy(&res)
+      }
+  - name: "dialogs_cancel"
+    sig: "dialogs_cancel :: proc(d: ^Dialogs, h: Handle) -> bool"
+    brief: "Asks the OS to close an in-flight dialog."
+    details: >-
+      Returns whether a cancel request was issued for a pending handle.
+      Platforms may deliver completion later as Cancelled; macOS modal
+      panels cannot be cancelled from dialogs_cancel after start returns.
+    example: |
+      _ = fd.dialogs_cancel(&d, h)
+  - name: "result_destroy"
+    sig: "result_destroy :: proc(r: ^Result)"
+    brief: "Frees paths and error text owned by a result."
+    details: >-
+      Nil-safe; frees every owned path and error_text through the stored
+      Dialogs allocator and zeroes the Result.
+    example: |
+      fd.result_destroy(&res)
+example: |
+  import fd "onaz:platform/filedialog"
+
+  d: fd.Dialogs
+  fd.dialogs_init(&d, p)
+  defer fd.dialogs_destroy(&d)
+  h, err := fd.dialogs_start(&d, {
+      kind = .Open_Folder, title = "Downloads folder", start_folder = "/home/u/Downloads",
+  })
+  if err != nil { return }
+  res, ok := fd.dialogs_wait(&d, h, -1)
+  defer fd.result_destroy(&res)
+  if ok && res.status == .Picked {
+      // res.paths[0] is an owned filesystem path
+  }

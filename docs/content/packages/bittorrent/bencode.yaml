@@ -1,0 +1,76 @@
+import: "onaz:bittorrent/bencode"
+name: "bencode"
+path: "lib/bittorrent/bencode"
+brief: "Strict bencode, .torrent metainfo parsing, hybrid v2 construction, and magnet links."
+details: >-
+  Strict BEP 3 decoder and canonical encoder with duplicate-key rejection
+  and depth cap, BEP 52 v2 and hybrid metainfo parsing/creation with
+  piece-layer validation, and magnet urn:btih/urn:btmh parsing and
+  formatting. Info hashes are computed over exact raw info bytes rather
+  than re-encodings; every decoded value owns its allocated strings and
+  destroys through matching helpers.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-bt-dl"
+highlights:
+  - "Strict BEP 3 decoder and canonical encoder with duplicate-key rejection and depth cap."
+  - "BEP 52 v2 and hybrid metainfo parsing/creation with piece-layer validation and info hashes computed over exact bytes."
+  - "magnet urn:btih hex/base32 and urn:btmh parsing, formatting, and owned-value cleanup."
+api:
+  - name: "decode"
+    sig: "decode :: proc(data: []u8, allocator := context.allocator) -> (Value, Error)"
+    brief: "Decodes a complete strict bencoded value."
+    example: |
+      v, err := bencode.decode(data)
+      if err.kind == .None { defer bencode.value_destroy(v) }
+  - name: "encode"
+    sig: "encode :: proc(v: Value, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes a value as canonical bencode with sorted dict keys."
+    example: |
+      out, err := bencode.encode(v)
+      if err.kind == .None { defer delete(out, context.allocator) }
+  - name: "parse_torrent"
+    sig: "parse_torrent :: proc(data: []u8, allocator := context.allocator) -> (Metainfo, Metainfo_Error)"
+    brief: "Parses .torrent metainfo bytes into owned Metainfo."
+    example: |
+      meta, err := bencode.parse_torrent(torrent_bytes)
+      if err.kind == .None { defer bencode.metainfo_destroy(&meta) }
+  - name: "parse_magnet"
+    sig: "parse_magnet :: proc(uri: string, allocator := context.allocator) -> (Magnet, Magnet_Error)"
+    brief: "Parses a magnet URI into a Magnet."
+    example: |
+      m, err := bencode.parse_magnet(uri)
+      if err == .None { defer bencode.magnet_destroy(&m) }
+  - name: "create_torrent"
+    sig: "create_torrent :: proc(opts: Create_Torrent_Options, files: []Create_File, contents: [][]u8, allocator := context.allocator) -> ([]u8, Create_Error)"
+    brief: "Creates a v1, v2, or hybrid .torrent in canonical bencode."
+    details: >-
+      One-shot in-memory builder; for streaming input use
+      create_torrent_builder_init/feed/finish/destroy.
+    example: |
+      torrent, err := bencode.create_torrent(opts, files, contents)
+      if err.kind == .None { defer delete(torrent, context.allocator) }
+  - name: "value_destroy"
+    sig: "value_destroy :: proc(v: Value, allocator := context.allocator)"
+    brief: "Frees a decoded bencode Value."
+    example: |
+      bencode.value_destroy(v)
+  - name: "metainfo_destroy"
+    sig: "metainfo_destroy :: proc(m: ^Metainfo, allocator := context.allocator)"
+    brief: "Frees parsed torrent metadata."
+    example: |
+      bencode.metainfo_destroy(&meta)
+  - name: "magnet_destroy"
+    sig: "magnet_destroy :: proc(m: ^Magnet, allocator := context.allocator)"
+    brief: "Frees parsed magnet link fields."
+    example: |
+      bencode.magnet_destroy(&m)
+example: |
+  import "onaz:bittorrent/bencode"
+
+  v, err := bencode.decode(data)
+  if err.kind == .None { defer bencode.value_destroy(v) }
+  meta, merr := bencode.parse_torrent(torrent_bytes)
+  if merr.kind == .None { defer bencode.metainfo_destroy(&meta) }

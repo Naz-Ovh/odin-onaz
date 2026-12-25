@@ -1,0 +1,77 @@
+import: "onaz:encoding/base58"
+name: "base58"
+path: "lib/encoding/base58"
+brief: "Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec with allocation-free buffer variants."
+details: >-
+  Pure-Odin Bitcoin-alphabet Base58 and Base58Check codec used by Bitcoin
+  addresses and BIP-32 extended keys. Leading zero bytes map to leading 1s
+  exactly and vice versa. Encoding works on little-endian u32 limbs five
+  Base58 digits at a time; decoding multiplies limbs by 58^5 chunks.
+  Base58Check appends the first 4 bytes of double-SHA256(payload), verifies
+  with constant-time xor and strips it on decode. Provides allocating
+  encode/decode/check_encode/check_decode and caller-buffer *_into forms,
+  length-bound helpers and typed Error values. *_into uses wiped
+  context.temp_allocator scratch with no persistent allocation. WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "enc-binary"
+highlights:
+  - "Exact leading-zero handling and 32-bit limb conversion for the Bitcoin alphabet."
+  - "Base58Check with double-SHA256 checksum verification and constant-time comparison."
+  - "Allocating and caller-buffer *_into helpers plus encoded_len_max/decoded_len_max calculators."
+api:
+  - name: "encode"
+    sig: "encode :: proc(data: []u8, allocator := context.allocator) -> string"
+    brief: "Encodes bytes to Base58, returning an owned string."
+    example: |
+      encoded := base58.encode(data)
+      defer delete(encoded)
+  - name: "decode"
+    sig: "decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Decodes Base58 text into owned bytes."
+    example: |
+      decoded, err := base58.decode(encoded)
+      if err == .None { defer delete(decoded) }
+  - name: "check_encode"
+    sig: "check_encode :: proc(payload: []u8, allocator := context.allocator) -> string"
+    brief: "Appends the 4-byte double-SHA256 checksum and Base58-encodes the payload."
+    example: |
+      checked := base58.check_encode(payload)
+      defer delete(checked)
+  - name: "check_decode"
+    sig: "check_decode :: proc(s: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Decodes Base58Check and verifies its checksum."
+  - name: "encode_into"
+    sig: "encode_into :: proc(dst: []u8, data: []u8) -> (n: int, err: Error)"
+    brief: "Encodes bytes into a caller buffer, failing with Buffer_Too_Small if short."
+    details: >-
+      decode_into, check_encode_into and check_decode_into are the other
+      buffer forms. They validate characters, checksum and capacity before
+      modifying dst. encoded_len_max/decoded_len_max give safe sizing bounds.
+    example: |
+      out: [128]u8
+      n, err := base58.encode_into(out[:], data)
+      if err == .None { _ = string(out[:n]) }
+  - name: "decode_into"
+    sig: "decode_into :: proc(dst: []u8, s: string) -> (n: int, err: Error)"
+    brief: "Decodes Base58 into a caller buffer, failing with Buffer_Too_Small if short."
+  - name: "encoded_len_max"
+    sig: "encoded_len_max :: proc(data_len: int) -> int"
+    brief: "Returns a safe upper bound on encoded character length for data_len bytes."
+    example: |
+      buf := make([]u8, base58.encoded_len_max(len(data)), allocator)
+      defer delete(buf, allocator)
+example: |
+  import "onaz:encoding/base58"
+
+  encoded := base58.encode(transmute([]u8)string("hello world"))
+  defer delete(encoded)
+  decoded, err := base58.decode(encoded)
+  if err == .None { defer delete(decoded) }
+
+  checked := base58.check_encode(transmute([]u8)string("payload"))
+  defer delete(checked)
+  back, cerr := base58.check_decode(checked)
+  if cerr == .None { defer delete(back) }

@@ -1,0 +1,54 @@
+import: "onaz:chain/solana/rpc"
+name: "sol_rpc"
+path: "lib/chain/solana/rpc"
+brief: "Solana JSON-RPC 2.0 client with accounts, balances, blockhashes, sends, confirmation, token helpers, and subscriptions."
+details: >-
+  Solana JSON-RPC 2.0 client over onaz:net/jsonrpc and
+  onaz:chain/solana/core, with cluster constants MAINNET_BETA_URL,
+  DEVNET_URL and TESTNET_URL. Transports are the generic tagged union
+  (HTTP, WebSocket, mock, custom callback) with no vtables or global state.
+  High-level calls cover accounts/balances, blockhash, fees, rent, status,
+  transactions, slots, prioritization fees, SPL token accounts, airdrops,
+  simulation, sends and confirmation; WebSocket subscriptions have bounded
+  queues and caller-driven reads. Never handles secrets. Error union payloads
+  with owned RPC error text use error_destroy; returned result structs and
+  update values own slices/strings and pair with matching *_destroy helpers.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/solana/core", "onaz:encoding/base58", "onaz:net/jsonrpc"]
+guide: "chain-solana"
+highlights:
+  - "High-level typed read calls, transaction sends, simulation, prioritization fees, and token account queries."
+  - "Confirmation polling with commitment and timeout and WebSocket subscription support through net/jsonrpc."
+  - "Re-exported HTTP, WebSocket, mock, and custom transports plus strict value parsers and request builders."
+api:
+  - name: "client_init"
+    sig: "client_init :: proc(transport: Transport, allocator := context.allocator) -> Client"
+    brief: "Creates a Solana RPC client over a transport."
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees client and transport state."
+  - name: "get_balance"
+    sig: "get_balance :: proc(c: ^Client, pubkey: core.Pubkey, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Balance_Result, Error)"
+    brief: "Fetches a lamport balance."
+  - name: "get_latest_blockhash"
+    sig: "get_latest_blockhash :: proc(c: ^Client, commitment := DEFAULT_COMMITMENT, allocator := context.allocator) -> (Latest_Blockhash_Result, Error)"
+    brief: "Fetches the latest blockhash and last valid block height."
+  - name: "confirm_transaction"
+    sig: "confirm_transaction :: proc(c: ^Client, sig: core.Signature, commitment := DEFAULT_COMMITMENT, timeout := CONFIRM_TIMEOUT_DEFAULT, poll := CONFIRM_POLL_DEFAULT, allocator := context.allocator) -> Error"
+    brief: "Polls until a transaction reaches a commitment or times out."
+  - name: "send_transaction"
+    sig: "send_transaction :: proc{send_transaction_tx, send_transaction_bytes}"
+    brief: "Sends a signed transaction and returns its signature."
+example: |
+  import rpc "onaz:chain/solana/rpc"
+
+  c := rpc.client_init(rpc.http_transport_init(rpc.DEVNET_URL))
+  defer rpc.client_destroy(&c)
+  bh, err := rpc.get_latest_blockhash(&c)
+  if err != nil {
+      return
+  }
+  // build and sign a core.Transaction with bh.value.blockhash, then send it.
+  _ = bh

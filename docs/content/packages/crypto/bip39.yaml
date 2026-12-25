@@ -1,0 +1,86 @@
+import: "onaz:crypto/bip39"
+name: "bip39"
+path: "lib/crypto/bip39"
+brief: "Pure-Odin BIP-39 English mnemonics and PBKDF2 seed derivation with Unicode NFKD normalization."
+details: >-
+  Pure-Odin BIP-39 English mnemonics and seeds, portable and WASM-safe with
+  NFKD normalization, an allocation-free ASCII fast path and the official
+  2048-word English list embedded at compile time. Generates 12/15/18/21/24
+  word mnemonics from core:crypto randomness or caller entropy, validates
+  word count/spacing/membership/SHA-256 checksum, converts back to entropy,
+  and derives the 64-byte seed with PBKDF2-HMAC-SHA512 over 2048 rounds
+  (salt "mnemonic" + passphrase). Wipes internal intermediate secrets and
+  never prints secret values in errors. Caller owns returned mnemonic/entropy
+  and must wipe Seed with mem.zero_explicit.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:text/unicode_norm"]
+guide: "crypto-hd"
+highlights:
+  - "Generates 12, 15, 18, 21, or 24-word English mnemonics from core:crypto randomness."
+  - "NFKD normalization, exact single-space validation, entropy round-trips, and embedded official 2048-word list."
+  - "Wipes intermediate secrets and never embeds secret values in errors."
+api:
+  - name: "generate"
+    sig: "generate :: proc(count: Word_Count, allocator := context.allocator) -> (string, Error)"
+    brief: "Generates a mnemonic with the requested word count."
+    details: >-
+      Word_Count W12/W15/W18/W21/W24 selects 128/160/192/224/256-bit entropy
+      from core:crypto.rand_bytes, appends SHA-256 checksum bits and maps
+      11-bit indices to English words. Caller owns and should wipe/delete the
+      returned string; Random_Failed on runtimes without crypto rand bytes.
+    example: |
+      mnemonic, err := bip39.generate(.W12, context.allocator)
+      if err == .None { defer delete(mnemonic) }
+  - name: "validate"
+    sig: "validate :: proc(mnemonic: string) -> Error"
+    brief: "Validates word count, list membership, spacing, and checksum."
+    details: >-
+      Normalizes NFKD (ASCII fast path), checks exact single-space
+      separators, word count, English wordlist membership and SHA-256
+      checksum. Returns Error values including Invalid_UTF8, Unknown_Word,
+      Invalid_Checksum and Invalid_Whitespace.
+    example: |
+      if err := bip39.validate(mnemonic); err != .None { return }
+  - name: "to_seed"
+    sig: "to_seed :: proc(mnemonic, passphrase: string, allocator := context.allocator) -> (Seed, Error)"
+    brief: "Derives the 64-byte BIP-39 seed with PBKDF2-HMAC-SHA512."
+    details: >-
+      NFKD-normalizes mnemonic and passphrase, validates the mnemonic then
+      runs 2048 PBKDF2-HMAC-SHA512 rounds with salt "mnemonic"+passphrase.
+      Seed is [64]u8 returned by value; caller wipes with mem.zero_explicit.
+      Allocation is only used for non-ASCII normalization copies.
+    example: |
+      seed, err := bip39.to_seed(mnemonic, "TREZOR")
+      if err == .None { defer mem.zero_explicit(&seed, size_of(seed)) }
+  - name: "entropy_to_mnemonic"
+    sig: "entropy_to_mnemonic :: proc(entropy: []u8, allocator := context.allocator) -> (string, Error)"
+    brief: "Encodes entropy bytes as a BIP-39 mnemonic."
+    details: >-
+      Requires 16/20/24/28/32 entropy bytes; any other length returns
+      Invalid_Entropy_Length. Appends checksum bits and allocates the
+      single-space-separated English mnemonic (caller owns).
+    example: |
+      phrase, err := bip39.entropy_to_mnemonic(entropy)
+      if err == .None { defer delete(phrase) }
+  - name: "mnemonic_to_entropy"
+    sig: "mnemonic_to_entropy :: proc(mnemonic: string, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Decodes and validates a mnemonic back to entropy bytes."
+    details: >-
+      Normalizes, validates and decodes indices to 16/20/24/28/32 bytes
+      allocated with allocator; caller wipes/deletes. Fails with
+      Invalid_Checksum/Unknown_Word/etc. on malformed mnemonics.
+    example: |
+      entropy, err := bip39.mnemonic_to_entropy(phrase)
+      if err == .None { defer delete(entropy) }
+example: |
+  import "core:mem"
+  import "onaz:crypto/bip39"
+
+  mnemonic, err := bip39.generate(.W12, context.allocator)
+  if err != nil { return }
+  seed, seed_err := bip39.to_seed(mnemonic, "TREZOR")
+  if seed_err == .None {
+      defer mem.zero_explicit(&seed, size_of(seed))
+  }

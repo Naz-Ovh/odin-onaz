@@ -1,0 +1,173 @@
+import: "onaz:net/ssh"
+name: "ssh"
+path: "lib/net/ssh"
+brief: "Pure-Odin SSH with a sans-I/O transport, keys, auth, channels, agent codec, and blocking/async drivers."
+details: >-
+  Pure-Odin SSH implementation with an OS-agnostic sans-I/O protocol
+  core and thin drivers. The core owns version exchange, binary packet
+  framing with sequence numbers, strict KEX, client and server key
+  exchange, re-keying, OpenSSH keys, userauth, channels and forwarding
+  requests, and the ssh-agent codec. Algorithms include hybrid
+  mlkem768x25519-sha256, curve25519-sha256, ecdh-sha2-nistp256,
+  chacha20-poly1305, AES-GCM/CTR and ETM HMAC-SHA2. A blocking core:net
+  driver and an async onaz:net/loop client/server driver add sockets and
+  pooling.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:crypto/bcrypt_pbkdf", "onaz:net/loop"]
+guide: "net-ssh-sftp"
+highlights:
+  - "Protocol core with no sockets, threads, clocks, or foreign calls; blocking and loop drivers add transport."
+  - "OpenSSH public/private key parsing, host-key checking, password, public-key, and keyboard-interactive auth."
+  - "Session, direct-tcpip, exec/shell/pty requests, forwarding helpers, ssh-agent codec and async server sessions."
+api:
+  - name: "transport_init"
+    sig: "transport_init :: proc(t: ^Transport, cfg: Transport_Config) -> Error"
+    brief: "Validates configuration and resets the SSH transport state."
+    details: "Transport_Config role, ident, host_key, verify_host_key, max_packet_size (35000 default), user_data and optional kex/host-key/cipher/mac strings."
+    example: |
+      t: ssh.Transport
+      ssh.transport_init(&t, ssh.Transport_Config{
+        role = .Client, verify_host_key = verify_cb, user_data = ctx,
+      }) or_return
+  - name: "transport_start"
+    sig: "transport_start :: proc(t: ^Transport, send_buf: []u8) -> (written: int, err: Error)"
+    brief: "Writes the version banner and initial KEXINIT."
+  - name: "transport_feed"
+    sig: "transport_feed :: proc(t: ^Transport, recv_buf: []u8, send_buf: []u8) -> (consumed, send_written: int, ev: Event, err: Error)"
+    brief: "Consumes encrypted bytes, advances key exchange, and emits transport events."
+    details: "Event kinds None, Need_Flush, KEX_Complete, Packet and Disconnect. Need_More_Data is non-fatal; Packet/Disconnect payloads borrow recv_buf until the next feed."
+    example: |
+      consumed, written, ev, err := ssh.transport_feed(&t, recv_buf, send_buf)
+      if written > 0 { flush(send_buf[:written]) }
+      if err == .Need_More_Data { feed_more(recv_buf[consumed:]) }
+  - name: "transport_write_packet"
+    sig: "transport_write_packet :: proc(t: ^Transport, send_buf: []u8, payload: []u8) -> (written: int, err: Error)"
+    brief: "Frames one complete SSH message payload into send_buf."
+  - name: "transport_rekey"
+    sig: "transport_rekey :: proc(t: ^Transport, send_buf: []u8) -> (written: int, err: Error)"
+    brief: "Starts a new key exchange on an idle established transport."
+  - name: "parse_openssh_public_key"
+    sig: "parse_openssh_public_key :: proc(line: string, allocator := context.allocator) -> (Public_Key, Error)"
+    brief: "Parses an authorized_keys or known_hosts public key line."
+    example: |
+      pub, err := ssh.parse_openssh_public_key(line)
+      if err == .None { defer ssh.public_key_destroy(&pub) }
+  - name: "parse_openssh_private_key"
+    sig: "parse_openssh_private_key :: proc(pem_data: []u8, passphrase: []u8 = nil, allocator := context.allocator) -> (Private_Key, Error)"
+    brief: "Parses an OpenSSH private key with optional passphrase decryption."
+    details: "Supports none, AES-CTR, AES-GCM and ChaCha20-Poly1305 encrypted PROTOCOL.key files via bcrypt_pbkdf; verifies check words and public/private agreement."
+  - name: "parse_known_hosts_line"
+    sig: "parse_known_hosts_line :: proc(line: string, host: string) -> (matched: bool, key_blob: []u8, err: Error)"
+    brief: "Matches a known_hosts line including lists, globs, negations, markers and hashed hostnames."
+  - name: "sign"
+    sig: "sign :: proc(priv: ^Private_Key, algorithm: string, msg: []u8, out: []u8) -> (n: int, err: Error)"
+    brief: "Writes a complete SSH signature blob for Ed25519, ECDSA or RSA SHA-2."
+  - name: "verify"
+    sig: "verify :: proc(pub: ^Public_Key, algorithm: string, msg: []u8, sig_blob: []u8) -> (ok: bool, err: Error)"
+    brief: "Verifies an SSH signature blob against a public key and algorithm."
+  - name: "fingerprint_sha256"
+    sig: "fingerprint_sha256 :: proc(pub: ^Public_Key, out: []u8) -> (string, Error)"
+    brief: "Writes SHA256:<unpadded base64> into out and returns a view of out."
+  - name: "auth_try_password"
+    sig: "auth_try_password :: proc(t: ^Transport, send_buf: []u8, user: string, password: string, new_password: string = \"\") -> (written: int, err: Error)"
+    brief: "Writes an SSH password userauth request without allocating."
+  - name: "auth_try_pubkey_sign"
+    sig: "auth_try_pubkey_sign :: proc(t: ^Transport, send_buf: []u8, user: string, priv: ^Private_Key, algorithm: string = \"\") -> (written: int, err: Error)"
+    brief: "Writes a signed publickey userauth request."
+  - name: "server_auth_init"
+    sig: "server_auth_init :: proc(sa: ^Server_Auth, callbacks: Server_Auth_Callbacks) -> Error"
+    brief: "Initializes server-side userauth callbacks."
+    details: "Callbacks supply check_password, check_pubkey, kbd_interactive and explicit allow_none; the package performs no OS authentication."
+  - name: "channel_manager_init"
+    sig: "channel_manager_init :: proc(m: ^Channel_Manager, cfg: Channel_Config, allocator := context.allocator) -> Error"
+    brief: "Allocates the fixed generational channel table and send scratch."
+    details: "Defaults: 16 channels, 24576-byte initial window, 32768-byte max packet; MAX_CHANNEL_COUNT = 4096."
+  - name: "channel_open_session"
+    sig: "channel_open_session :: proc(m: ^Channel_Manager, t: ^Transport, send_buf: []u8) -> (handle: Channel_Handle, written: int, err: Error)"
+    brief: "Sends a session channel open request."
+  - name: "channel_open_direct_tcpip"
+    sig: "channel_open_direct_tcpip :: proc(m: ^Channel_Manager, t: ^Transport, send_buf: []u8, host: string, port: u32, origin_host: string, origin_port: u32) -> (handle: Channel_Handle, written: int, err: Error)"
+    brief: "Sends a direct-tcpip channel open for forwarding."
+  - name: "channel_send_data"
+    sig: "channel_send_data :: proc(m: ^Channel_Manager, t: ^Transport, send_buf: []u8, h: Channel_Handle, data: []u8) -> (written: int, err: Error)"
+    brief: "Sends channel data within remote window and packet limits."
+  - name: "channel_send_exec"
+    sig: "channel_send_exec :: proc(m: ^Channel_Manager, t: ^Transport, send_buf: []u8, h: Channel_Handle, command: string, want_reply: bool = true) -> (written: int, err: Error)"
+    brief: "Sends an exec channel request with a command string."
+  - name: "channel_handle_packet"
+    sig: "channel_handle_packet :: proc(m: ^Channel_Manager, msg_type: u8, payload: []u8) -> (ev: Channel_Event, err: Error)"
+    brief: "Consumes one channel packet and returns a borrowed Channel_Event."
+  - name: "agent_write_request_identities"
+    sig: "agent_write_request_identities :: proc(out: []u8) -> (written: int, err: Error)"
+    brief: "Writes an ssh-agent identity request message."
+  - name: "dial_tcp"
+    sig: "dial_tcp :: proc(ep: net.Endpoint, cfg: Transport_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+    brief: "Connects a blocking SSH client over TCP and completes key exchange."
+    example: |
+      conn, err := ssh.dial_tcp(ep, ssh.Transport_Config{role = .Client})
+      if err == .None { defer ssh.conn_close(conn) }
+  - name: "accept_tcp"
+    sig: "accept_tcp :: proc(listen_sock: net.TCP_Socket, cfg: Transport_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+    brief: "Accepts a TCP socket and completes server-side key exchange."
+  - name: "conn_authenticate_password"
+    sig: "conn_authenticate_password :: proc(c: ^Conn, user, password: string) -> Error"
+    brief: "Authenticates a blocking SSH connection with a password."
+  - name: "conn_authenticate_pubkey"
+    sig: "conn_authenticate_pubkey :: proc(c: ^Conn, user: string, key: ^Private_Key, algorithm: string = \"\") -> Error"
+    brief: "Authenticates a blocking SSH connection with a private key."
+  - name: "conn_open_session"
+    sig: "conn_open_session :: proc(c: ^Conn) -> (handle: Channel_Handle, err: Error)"
+    brief: "Opens a blocking session channel."
+  - name: "conn_exec"
+    sig: "conn_exec :: proc(c: ^Conn, handle: Channel_Handle, cmd: string) -> Error"
+    brief: "Requests command execution on a blocking session channel."
+  - name: "conn_read_channel"
+    sig: "conn_read_channel :: proc(c: ^Conn, handle: Channel_Handle, out: []u8) -> (res: Channel_Read_Result, err: Error)"
+    brief: "Reads channel data, stderr, EOF, close and request/exit replies into out."
+  - name: "run"
+    sig: "run :: proc(ep: net.Endpoint, user: string, auth: Client_Auth, verify_host_key: proc(key_blob: []u8, user_data: rawptr) -> bool, cmd: string, allocator := context.allocator, insecure_skip_host_key_check := false, verify_user_data: rawptr = nil) -> (res: Run_Result, err: Error)"
+    brief: "High-level blocking SSH command execution and session helper."
+    details: "A nil verify_host_key is rejected with Host_Key_Rejected unless insecure_skip_host_key_check is explicitly true. Returned stdout/stderr slices are owned with allocator."
+    example: |
+      res, err := ssh.run(ep, "user", auth, verify_host_key, "uname -a")
+      if err == .None {
+        defer delete(res.stdout); defer delete(res.stderr)
+      }
+  - name: "async_connect_tcp"
+    sig: "async_connect_tcp :: proc(s: ^Async_Session, l: ^nloop.Loop, ep: net.Endpoint, transport_cfg: Transport_Config, chan_cfg: Channel_Config, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Starts an async SSH client session on a readiness loop."
+    details: "Uses callbacks on_kex_complete, on_authenticated, on_channel_event, on_disconnect, on_error and on_close; no internal threads or locks."
+    example: |
+      s: ssh.Async_Session
+      ssh.async_connect_tcp(&s, loop, ep, cfg, ssh.Channel_Config{}, cbs) or_return
+  - name: "async_connect_unix"
+    sig: "async_connect_unix :: proc(s: ^Async_Session, l: ^nloop.Loop, path: string, transport_cfg: Transport_Config, chan_cfg: Channel_Config, cbs: Async_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Starts an async SSH client session over an AF_UNIX path."
+  - name: "async_session_auth_password"
+    sig: "async_session_auth_password :: proc(s: ^Async_Session, user, password: string) -> Error"
+    brief: "Sends password userauth on an established async session."
+    example: |
+      ssh.async_session_auth_password(&s, "alice", pw) or_return
+  - name: "async_session_open_session"
+    sig: "async_session_open_session :: proc(s: ^Async_Session) -> (handle: Channel_Handle, err: Error)"
+    brief: "Opens an async session channel."
+  - name: "async_session_send_exec"
+    sig: "async_session_send_exec :: proc(s: ^Async_Session, h: Channel_Handle, command: string, want_reply := true) -> Error"
+    brief: "Queues an exec request on an async channel."
+  - name: "async_server_init"
+    sig: "async_server_init :: proc(srv: ^Async_Server, l: ^nloop.Loop, host_key: ^Private_Key, auth_cbs: Server_Auth_Callbacks, chan_cfg: Channel_Config, session_cbs: Async_Callbacks, max_sessions: int, allocator := context.allocator) -> Error"
+    brief: "Initializes an async SSH server with a fixed preallocated session pool."
+  - name: "async_server_listen_tcp"
+    sig: "async_server_listen_tcp :: proc(srv: ^Async_Server, ep: net.Endpoint, reuse_port := false) -> Error"
+    brief: "Binds an async SSH server endpoint with optional SO_REUSEPORT."
+  - name: "async_server_destroy"
+    sig: "async_server_destroy :: proc(srv: ^Async_Server)"
+    brief: "Closes the listener and active sessions and releases the pool."
+example: |
+  import "onaz:net/ssh"
+
+  // Blocking driver: authenticate and run a command on an endpoint.
+  res, err := ssh.run(ep, "user", auth, verify_host_key, "uname -a")
+  _ = res; _ = err

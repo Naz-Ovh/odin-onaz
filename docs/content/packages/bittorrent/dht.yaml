@@ -1,0 +1,80 @@
+import: "onaz:bittorrent/dht"
+name: "dht"
+path: "lib/bittorrent/dht"
+brief: "BEP-5 and BEP-32 IPv6 Kademlia DHT with KRPC codec, routing tables, tokens, and BEP-44 item storage."
+details: >-
+  BitTorrent Kademlia DHT in pure Odin: KRPC bencoded codec, XOR-distance
+  k-bucket routing tables per address family, rotating HMAC tokens,
+  bounded peer stores and synchronous iterative get_peers/announce
+  drivers over core:net UDP sockets. Dual-stack via
+  node_init_with_options, plus BEP-42 node-ID security, BEP-44
+  immutable/mutable item storage, BEP-51 sample_infohashes, bootstrap,
+  versioned persistence and optional token-bucket rate limiting.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:bittorrent/bencode"]
+guide: "util-bt-dl"
+highlights:
+  - "Bencoded KRPC query/response/error codec with compact nodes and peer lists for IPv4 and IPv6."
+  - "XOR routing tables with k-buckets, rotating-secret token manager, bounded peer and item stores, and iterative lookups."
+  - "BEP-42 node ID generation, BEP-44 get/put/sample_infohashes drivers, persistence, and rate limiting."
+api:
+  - name: "node_init"
+    sig: "node_init :: proc(node: ^Node, id: Node_Id, bind: Address, query_timeout: time.Duration, allocator := context.allocator) -> (bound: Address, ok: bool)"
+    brief: "Initializes a DHT node and binds its IPv4 UDP socket."
+    details: >-
+      port 0 picks an ephemeral port; query_timeout <= 0 means 3s. Use
+      node_init_with_options for dual-stack or rate limits.
+    example: |
+      node: dht.Node
+      bound, ok := dht.node_init(&node, id, dht.loopback_address(0), 3 * time.Second)
+      if ok { defer dht.node_close(&node) }
+  - name: "node_close"
+    sig: "node_close :: proc(node: ^Node)"
+    brief: "Closes sockets and frees node state."
+    example: |
+      dht.node_close(&node)
+  - name: "node_bootstrap"
+    sig: "node_bootstrap :: proc(node: ^Node, options: Bootstrap_Options) -> (good: int, ok: bool)"
+    brief: "Runs bootstrap resolution and initial routing-table fill."
+    example: |
+      good, ok := dht.node_bootstrap(&node, dht.Bootstrap_Options{min_good = 8})
+      _ = good; _ = ok
+  - name: "node_handle_packet"
+    sig: "node_handle_packet :: proc(node: ^Node, packet: []u8, from: Address) -> bool"
+    brief: "Feeds one received KRPC packet to the node."
+    example: |
+      handled := dht.node_handle_packet(&node, packet, from)
+  - name: "node_serve_once"
+    sig: "node_serve_once :: proc(node: ^Node) -> bool"
+    brief: "Handles one polling step for query traffic."
+    example: |
+      handled := dht.node_serve_once(&node)
+  - name: "node_get_peers"
+    sig: "node_get_peers :: proc(node: ^Node, hash: Node_Id, seeds: []Contact, timeout: time.Duration, out_peers: ^[]Address, allocator := context.allocator) -> bool"
+    brief: "Runs an iterative get_peers lookup and returns discovered peers."
+    example: |
+      peers: []dht.Address
+      ok := dht.node_get_peers(&node, hash, seeds, 30 * time.Second, &peers)
+      if ok { defer delete(peers, node.allocator) }
+  - name: "node_announce"
+    sig: "node_announce :: proc(node: ^Node, hash: Node_Id, port: u16, seeds: []Contact, timeout: time.Duration) -> (acknowledged: int, ok: bool)"
+    brief: "Announces a torrent port to the closest DHT nodes."
+    example: |
+      ack, ok := dht.node_announce(&node, hash, 6881, seeds, 30 * time.Second)
+      _ = ack; _ = ok
+  - name: "node_find_closest"
+    sig: "node_find_closest :: proc(node: ^Node, target: Node_Id, seeds: []Contact, timeout: time.Duration) -> bool"
+    brief: "Runs an iterative find_node lookup for a target id."
+    example: |
+      ok := dht.node_find_closest(&node, target, seeds, 30 * time.Second)
+example: |
+  import "core:time"
+  import "onaz:bittorrent/dht"
+
+  node: dht.Node
+  bound, ok := dht.node_init(&node, id, dht.loopback_address(6881), 5 * time.Second)
+  if !ok { return }
+  defer dht.node_close(&node)
+  _ = bound

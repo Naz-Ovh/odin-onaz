@@ -128,37 +128,45 @@ blocks:
   - p: "API details."
 `
 
-TEST_UI_PACKAGES_YAML :: `
+TEST_UI_GROUP_YAML :: `
 id: ui
 title: "UI"
 description: "Desktop widgets."
 packages:
-  - import: "onaz:ui"
-    name: "ui"
-    path: "lib/ui"
-    brief: "Core UI widgets."
-    details: "Retained-tree widgets with one layout, hit-test and paint pass per frame."
-    status: "stable"
-    platforms: [linux, windows, darwin]
-    wasm_safe: false
-    depends: ["onaz:gfx/canvas"]
-    guide: nested
-    highlights:
-      - "Low memory"
-      - "Fast"
-    api:
-      - name: "init"
-        sig: ":: proc()"
-        brief: "Initializes UI."
-        details: "Call once on the owner thread before the first frame."
-        example: "ui.init()"
+  - "onaz:ui"
+  - "onaz:gfx/canvas"
+`
+
+TEST_UI_PACKAGE_YAML :: `
+import: "onaz:ui"
+name: "ui"
+path: "lib/ui"
+brief: "Core UI widgets."
+details: "Retained-tree widgets with one layout, hit-test and paint pass per frame."
+status: "stable"
+platforms: [linux, windows, darwin]
+wasm_safe: false
+depends: ["onaz:gfx/canvas"]
+guide: nested
+highlights:
+  - "Low memory"
+  - "Fast"
+api:
+  - name: "init"
+    sig: ":: proc()"
+    brief: "Initializes UI."
+    details: "Call once on the owner thread before the first frame."
     example: "ui.init()"
-  - import: "onaz:gfx/canvas"
-    name: "canvas"
-    path: "lib/gfx/canvas"
-    brief: "2D drawing."
-    platforms: [linux, windows]
-    wasm_safe: true
+example: "ui.init()"
+`
+
+TEST_CANVAS_PACKAGE_YAML :: `
+import: "onaz:gfx/canvas"
+name: "canvas"
+path: "lib/gfx/canvas"
+brief: "2D drawing."
+platforms: [linux, windows]
+wasm_safe: true
 `
 
 @(private)
@@ -206,7 +214,9 @@ make_full_fixture :: proc(t: ^testing.T) -> (string, bool) {
 	files_ok = files_ok && write_file_under(root, "pages/all_blocks.yaml", TEST_ALL_BLOCKS_YAML)
 	files_ok = files_ok && write_file_under(root, "pages/nested.yaml", TEST_NESTED_YAML)
 	files_ok = files_ok && write_file_under(root, "pages/api_overview.yaml", TEST_API_OVERVIEW_YAML)
-	files_ok = files_ok && write_file_under(root, "packages/ui.yaml", TEST_UI_PACKAGES_YAML)
+	files_ok = files_ok && write_file_under(root, "packages/groups/ui.yaml", TEST_UI_GROUP_YAML)
+	files_ok = files_ok && write_file_under(root, "packages/ui.yaml", TEST_UI_PACKAGE_YAML)
+	files_ok = files_ok && write_file_under(root, "packages/gfx/canvas.yaml", TEST_CANVAS_PACKAGE_YAML)
 	if !files_ok {
 		testing.expect(t, false, "fixture files could not be written")
 		cleanup_temp_root(root)

@@ -1,0 +1,34 @@
+import: "onaz:pack/squashfs"
+name: "pack_squashfs"
+path: "lib/pack/squashfs"
+brief: "Pure-Odin SquashFS v4.0 image writer using zlib compression."
+details: >-
+  Pure-Odin SquashFS v4.0 writer using core:compress/deflate zlib with no
+  mksquashfs dependency. Writes little-endian images from []core.Tree_Entry
+  with automatic ancestor directory synthesis, 128 KiB data blocks, 8 KiB
+  metadata blocks, symlinks, executable bits and 4 KiB trailing padding;
+  cross-compiles cleanly to Linux, Windows and macOS.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:pack/core"]
+guide: "pack-app"
+highlights:
+  - "Writes little-endian SquashFS v4 images with automatic ancestor directory synthesis."
+  - "128 KiB data blocks, 8 KiB metadata blocks, symlinks, executable bits, and 4 KiB trailing padding."
+  - "Uses core:compress/deflate with no mksquashfs tool dependency and cross-compiles cleanly."
+api:
+  - name: "build"
+    sig: "build :: proc(entries: []pack.Tree_Entry, mtime: u64 = pack.DEFAULT_MTIME, allocator := context.allocator) -> (res: []u8, err: pack.Error)"
+    brief: "Builds a SquashFS v4.0 image from tree entries."
+    details: >-
+      Returns an owned image buffer; free with delete(res, allocator).
+    example: |
+      img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
+      if err == .None { defer delete(img, context.allocator) }
+example: |
+  import squashfs "onaz:pack/squashfs"
+  import pack "onaz:pack/core"
+
+  img, err := squashfs.build(entries, pack.DEFAULT_MTIME, context.allocator)
+  if err == .None { defer delete(img, context.allocator) }

@@ -1,0 +1,69 @@
+import: "onaz:chain/hedera/core"
+name: "hedera_core"
+path: "lib/chain/hedera/core"
+brief: "Hedera keys, account IDs with HIP-15 checksums, hand-built CryptoTransfer transactions, and signing."
+details: >-
+  Hedera keys (Ed25519 + ECDSA secp256k1, DER, mnemonic derivation),
+  account IDs with HIP-15 checksums and EVM alias long-zero conversions,
+  and hand-built CryptoTransfer transactions over onaz:encoding/protobuf.
+  AccountID fields follow basic_types.proto (shardNum=1, realmNum=2, oneof
+  accountNum=3/alias=4). No network access: builds, signs, hashes (SHA-384),
+  inspects, parses and verifies transaction bytes. Protobuf messages expose
+  encode/from_bytes/to_bytes triples and owning destroy procs. Owned
+  outputs from transfer_hbar and *_from_bytes release with *_destroy;
+  borrowed literals encode only. Key copies are plain byte values—wipe
+  every copy with key_wipe or mem.zero_explicit; ECDSA uses a per-call
+  libsecp256k1 context and low-S deterministic signing.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:crypto/bip39", "onaz:crypto/secp256k1", "onaz:crypto/slip10", "onaz:encoding/protobuf"]
+guide: "chain-hedera"
+highlights:
+  - "Ed25519 and ECDSA keys from seeds, DER, or Hedera mnemonic derivation paths, with signing and verification."
+  - "HIP-15 account ID parsing and formatting with checksums and EVM address conversions."
+  - "Protobuf-encoded TransactionBody and CryptoTransfer builders, signed transactions, SHA-384 hashes, and verification."
+api:
+  - name: "transfer_hbar"
+    sig: "transfer_hbar :: proc(from, to: Account_Id, tinybars: i64, node: Account_Id, valid_start: Timestamp, fee: u64, memo: string, allocator := context.allocator) -> (Transaction_Body, Error)"
+    brief: "Builds a balanced two-entry HBAR CryptoTransfer body."
+  - name: "body_to_bytes"
+    sig: "body_to_bytes :: proc(body: Transaction_Body, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Serializes a TransactionBody to protobuf bytes."
+  - name: "sign_body"
+    sig: "sign_body :: proc(body_bytes: []u8, keys: []Key, allocator := context.allocator) -> (Signed_Transaction, Error)"
+    brief: "Builds the signature map and SignedTransaction for body bytes."
+  - name: "transaction_to_bytes"
+    sig: "transaction_to_bytes :: proc(stx: Signed_Transaction, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Serializes the outer signed Transaction wrapper."
+  - name: "transaction_hash"
+    sig: "transaction_hash :: proc(bytes: []u8) -> Transaction_Hash"
+    brief: "Computes the SHA-384 transaction hash."
+  - name: "transaction_verify"
+    sig: "transaction_verify :: proc(data: []u8, allocator := context.allocator) -> bool"
+    brief: "Parses and verifies a serialized Hedera transaction."
+  - name: "key_from_mnemonic"
+    sig: "key_from_mnemonic :: proc(mnemonic, passphrase: string, index: u32) -> (Key, Error)"
+    brief: "Derives a Hedera Ed25519 key from a mnemonic."
+  - name: "account_id_parse"
+    sig: "account_id_parse :: proc(s: string, ledger_id: Ledger_Id) -> (Account_Id, Error)"
+    brief: "Parses an account ID with HIP-15 checksum validation."
+example: |
+  import hedera "onaz:chain/hedera/core"
+
+  body, _ := hedera.transfer_hbar(
+      hedera.Account_Id{num = 1234}, hedera.Account_Id{num = 5678}, 1000,
+      hedera.Account_Id{num = 3}, hedera.Timestamp{seconds = 1700000000},
+      100000, "hi")
+  defer hedera.transaction_body_destroy(&body)
+  body_bytes, _ := hedera.body_to_bytes(body)
+  defer delete(body_bytes)
+  key := hedera.key_from_ed25519_seed(seed32)
+  defer hedera.key_wipe(&key)
+  stx, _ := hedera.sign_body(body_bytes, []hedera.Key{key})
+  defer hedera.signed_transaction_destroy(&stx)
+  raw, _ := hedera.transaction_to_bytes(stx)
+  defer delete(raw)
+  hash := hedera.transaction_hash(raw)
+  ok := hedera.transaction_verify(raw, context.allocator)
+  _ = hash; _ = ok

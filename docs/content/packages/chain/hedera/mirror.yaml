@@ -1,0 +1,60 @@
+import: "onaz:chain/hedera/mirror"
+name: "mirror"
+path: "lib/chain/hedera/mirror"
+brief: "Read-only Hedera Mirror Node REST API client for accounts, balances, tokens, transactions, fees, and contract calls."
+details: >-
+  Read-only Hedera Mirror Node REST API client (/api/v1/...) over
+  onaz:net/http using core types Account_Id, Transaction_Id, Timestamp and
+  public keys. High-level endpoints cover account info/balances, token
+  balances, transactions (single-page and bounded *_all link-following via
+  Paginator), exchange rates, network fees/nodes and contract-call
+  simulation. Transports are HTTP (keep-alive pool with one idempotent GET
+  retry), mock table or custom callback, with no vtables or global state.
+  Strict JSON/path/timestamp/id/amount decoders; responses cap at
+  Client.max_response_bytes (4 MiB default); errors expose owned
+  Mirror_Error messages released by error_destroy and result structs own
+  fields released by matching destroy procs. No secrets handled.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:chain/hedera/core", "onaz:net/http"]
+guide: "chain-hedera"
+highlights:
+  - "High-level endpoints for account info, balances, tokens, transactions, exchange rates, fees, network nodes, and contract call simulation."
+  - "Bounded link-following paginators for paged endpoints with explicit max_pages limits."
+  - "HTTP, mock, and custom transports, strict JSON decoders, URL query builders, and owned result destructors."
+api:
+  - name: "http_client_init"
+    sig: "http_client_init :: proc(base_url: string, allocator := context.allocator) -> Client"
+    brief: "Creates a live mirror client for a base URL."
+  - name: "client_destroy"
+    sig: "client_destroy :: proc(c: ^Client)"
+    brief: "Frees client state."
+  - name: "account_info"
+    sig: "account_info :: proc(c: ^Client, account_ref: string, allocator := context.allocator) -> (Account_Info, Error)"
+    brief: "Fetches account balance, key, memo, EVM address, and metadata."
+  - name: "account_balance"
+    sig: "account_balance :: proc(c: ^Client, account_ref: string, allocator := context.allocator) -> (Balance, Error)"
+    brief: "Fetches one account balance entry."
+  - name: "transactions"
+    sig: "transactions :: proc(c: ^Client, filter: Transaction_Filter, allocator := context.allocator) -> ([]Transaction, Error)"
+    brief: "Fetches the first page of transactions matching a filter."
+  - name: "transactions_all"
+    sig: "transactions_all :: proc(c: ^Client, filter: Transaction_Filter, max_pages: int, allocator := context.allocator) -> ([]Transaction, Error)"
+    brief: "Follows links up to max_pages and returns all matching transactions."
+  - name: "exchange_rate"
+    sig: "exchange_rate :: proc(c: ^Client, allocator := context.allocator) -> (Exchange_Rate_Set, Error)"
+    brief: "Fetches the current HBAR exchange rate set."
+  - name: "account_info_destroy"
+    sig: "account_info_destroy :: proc(a: ^Account_Info, allocator := context.allocator)"
+    brief: "Frees owned Account_Info fields."
+example: |
+  import mirror "onaz:chain/hedera/mirror"
+
+  c := mirror.http_client_init(mirror.TESTNET_BASE_URL)
+  defer mirror.client_destroy(&c)
+  info, err := mirror.account_info(&c, "0.0.2")
+  if err != nil {
+      return
+  }
+  defer mirror.account_info_destroy(&info)

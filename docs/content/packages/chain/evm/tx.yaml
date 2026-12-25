@@ -1,0 +1,124 @@
+import: "onaz:chain/evm/tx"
+name: "tx"
+path: "lib/chain/evm/tx"
+brief: "Ethereum transaction envelopes, EIP-2718 encoding, signing hashes, secp256k1 signing, and sender recovery."
+details: >-
+  Full Ethereum transaction envelopes for Legacy (pre-EIP-155 and EIP-155),
+  EIP-2930 (0x01), EIP-1559 (0x02) and EIP-7702 (0x04, Set-Code),
+  including EIP-2718 typed encoding and strict decoding, signing preimages,
+  hashes, local secp256k1 signing and EIP-2 low-S-enforced sender recovery.
+  tx_encode_unsigned emits the exact signing preimage, signed_tx_encode the
+  raw bytes for eth_sendRawTransaction, and signed_tx_decode validates
+  canonical RLP, no trailing bytes, valid v/y_parity and r/s ranges,
+  EIP-7702 non-empty to and authorization list, and address lengths.
+  tx_sign borrows the source Tx slices; signed_tx_decode output owns its
+  slices and is released with signed_tx_destroy. Authorization helpers
+  cover EIP-7702 hashing, signing and authority recovery.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:chain/evm/types", "onaz:crypto/secp256k1", "onaz:encoding/rlp"]
+guide: "chain-evm"
+highlights:
+  - "Legacy, EIP-2930, EIP-1559, and EIP-7702 transaction types with strict EIP-2718 encode and decode."
+  - "Signing preimages, transaction hashes, local secp256k1 signing, and EIP-2-enforced sender recovery."
+  - "EIP-7702 authorization hashing and signing plus owned buffer destruction helpers."
+api:
+  - name: "tx_encode_unsigned"
+    sig: "tx_encode_unsigned :: proc(t: Tx, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes the exact unsigned signing preimage."
+    details: >-
+      Legacy is rlp([nonce, gasPrice, gas, to, value, data]) plus EIP-155
+      [chainId, 0, 0] when chain_id is set; typed envelopes are type byte ||
+      rlp([...]). Returns caller-owned bytes to delete with allocator.
+    example: |
+      preimage, err := tx.tx_encode_unsigned(t, context.allocator)
+      if err == .None { defer delete(preimage, context.allocator) }
+  - name: "tx_signing_hash"
+    sig: "tx_signing_hash :: proc(t: Tx, allocator := context.allocator) -> (types.Hash, Error)"
+    brief: "Computes keccak256 of the unsigned signing preimage."
+    details: >-
+      Hashes tx_encode_unsigned with Keccak-256. Returned Hash is a value;
+      internal preimage allocation is freed on every path.
+    example: |
+      hash, err := tx.tx_signing_hash(t)
+      _ = hash; _ = err
+  - name: "signed_tx_encode"
+    sig: "signed_tx_encode :: proc(stx: Signed_Tx, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes a signed transaction to raw EIP-2718 bytes."
+    details: >-
+      Legacy v uses 27/28 pre-EIP-155 or chain_id*2+35+parity EIP-155; typed
+      envelopes use y_parity 0/1. Rejects invalid signatures/fields. Returns
+      caller-owned raw bytes to delete with allocator.
+    example: |
+      raw, err := tx.signed_tx_encode(signed)
+      if err == .None { defer delete(raw) }
+  - name: "signed_tx_decode"
+    sig: "signed_tx_decode :: proc(raw: []u8, allocator := context.allocator) -> (Signed_Tx, Error)"
+    brief: "Decodes a raw signed transaction by envelope type."
+    details: >-
+      Dispatches on first byte: >=0xc0 Legacy, 0x01 EIP-2930, 0x02 EIP-1559,
+      0x04 EIP-7702, else Unsupported_Tx_Type. Enforces canonical RLP, no
+      trailing bytes, valid v/y_parity and r/s ranges, non-empty EIP-7702
+      to/authorization list, and 0/20-byte to. Returned Signed_Tx owns its
+      slices; release with signed_tx_destroy.
+    example: |
+      decoded, err := tx.signed_tx_decode(raw)
+      if err == .None { defer tx.signed_tx_destroy(&decoded) }
+  - name: "tx_sign"
+    sig: "tx_sign :: proc(ctx: ^secp256k1.Context, t: Tx, seckey: secp256k1.Secret_Key, allocator := context.allocator) -> (Signed_Tx, Error)"
+    brief: "Signs a transaction with a local secp256k1 secret key."
+    details: >-
+      Signs tx_signing_hash via secp256k1.sign_recoverable, normalizes low-S
+      and checks recovery_id <= 1. The returned Signed_Tx borrows t's slices
+      (input, access_list, authorization_list); keep t alive and do not
+      signed_tx_destroy a tx_sign result unless cloned.
+    example: |
+      signed, err := tx.tx_sign(&ctx, t, seckey)
+      if err == .None {
+        raw, _ := tx.signed_tx_encode(signed)
+        defer delete(raw)
+      }
+  - name: "signed_tx_recover_sender"
+    sig: "signed_tx_recover_sender :: proc(ctx: ^secp256k1.Context, stx: Signed_Tx, allocator := context.allocator, enforce_low_s := true) -> (types.Address, Error)"
+    brief: "Recovers the sender address from a signed transaction."
+    details: >-
+      Validates signature ranges, enforces EIP-2 low-S by default (High_S
+      otherwise) and recovers through secp256k1.recover_xy. Returns sender
+      address or error; allocations are owned internally.
+    example: |
+      sender, err := tx.signed_tx_recover_sender(&ctx, signed)
+      _ = sender; _ = err
+  - name: "signed_tx_destroy"
+    sig: "signed_tx_destroy :: proc(stx: ^Signed_Tx, allocator := context.allocator)"
+    brief: "Releases owned slices in a decoded signed transaction."
+    details: >-
+      Frees input, access_list and authorization_list through allocator and
+      resets the Signed_Tx; safe on zero values and nil pointers. Only call
+      on decoded or cloned-to-owned transactions, never on borrowed tx_sign
+      results whose source Tx is still owned elsewhere.
+    example: |
+      tx.signed_tx_destroy(&decoded)
+example: |
+  import tx "onaz:chain/evm/tx"
+  import types "onaz:chain/evm/types"
+  import secp256k1 "onaz:crypto/secp256k1"
+
+  ctx, _ := secp256k1.context_create()
+  defer secp256k1.context_destroy(&ctx)
+  t := tx.Eip1559_Tx{
+      chain_id = 1,
+      nonce = 0,
+      max_priority_fee_per_gas = types.u256_from_u64(1_000_000_000),
+      max_fee_per_gas = types.u256_from_u64(20_000_000_000),
+      gas_limit = 21000,
+      to = recip,
+      value = types.u256_from_u64(1_000_000_000_000_000_000),
+  }
+  signed, _ := tx.tx_sign(&ctx, t, seckey)
+  raw, _ := tx.signed_tx_encode(signed)
+  defer delete(raw)
+  sender, _ := tx.signed_tx_recover_sender(&ctx, signed)
+  decoded, _ := tx.signed_tx_decode(raw)
+  defer tx.signed_tx_destroy(&decoded)
+  _ = sender

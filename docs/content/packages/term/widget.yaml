@@ -1,0 +1,187 @@
+import: "onaz:term/widget"
+name: "widget"
+path: "lib/term/widget"
+brief: "Sans-I/O terminal widgets, constraint layout and inline prompt state machines."
+details: >-
+  Pure-Odin, OS-agnostic, sans-I/O widgets over onaz:term. Everything draws
+  into a caller-owned term.Screen back buffer, clips strictly to the
+  target Rect and screen bounds, and makes zero heap allocations. Layout
+  follows Ratatui constraints (Length, Min, Max, Percentage, Ratio, Fill);
+  widgets include Block, Paragraph, List, Table, Tabs, Gauge/Line_Gauge,
+  Sparkline, Bar_Chart and Scrollbar; prompts are pure event-driven state
+  machines with fixed inline buffers and no terminal I/O.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:term"]
+guide: "cli-term"
+highlights:
+  - "Ratatui-style constraint solver with Length, Min, Max, Percentage, Ratio and Fill."
+  - "Block, Paragraph, List, Table, Tabs, Gauge, Line_Gauge, Sparkline, Bar_Chart and Scrollbar renderers."
+  - "Inline Text, Confirm, Select and Multi_Select prompts with zero I/O and fixed buffers."
+api:
+  - name: "layout_split"
+    sig: "layout_split :: proc(area: Rect, dir: Direction, constraints: []Constraint, out: []Rect, spacing := 0) -> (count: int, ok: bool)"
+    brief: "Splits a rectangle by constraints into caller-owned out storage."
+    details: >-
+      Min/Max bounds take priority, then fixed-style sizes; leftover space is
+      shared proportionally by Min (weight 1) and Fill weight. Negative
+      sizes clamp to zero; invalid Ratio or undersized out returns false
+      without writing.
+    example: |
+      cols: [2]widget.Rect
+      n, ok := widget.layout_split(area, .Horizontal, []widget.Constraint{
+        widget.Constraint(widget.Fill(2)), widget.Constraint(widget.Length(12)),
+      }, cols[:], 1)
+      _ = n; _ = ok
+  - name: "rect_inner"
+    sig: "rect_inner :: proc(r: Rect, margin: int) -> Rect"
+    brief: "Shrinks a rectangle by margin on every side."
+    example: |
+      inner := widget.rect_inner(area, 1)
+  - name: "rect_intersect"
+    sig: "rect_intersect :: proc(a, b: Rect) -> Rect"
+    brief: "Returns overlapping cells of two rectangles or an empty rect."
+    example: |
+      overlap := widget.rect_intersect(a, b)
+  - name: "block_render"
+    sig: "block_render :: proc(s: ^term.Screen, area: Rect, blk: Block) -> (inner: Rect)"
+    brief: "Draws a bordered block with optional title and padding, returning its inner rect."
+    details: >-
+      Border_Kind options: None, Plain, Rounded, Double, Thick. Padding is
+      set with padding_all(n) or per-side fields.
+    example: |
+      inner := widget.block_render(&s, area, widget.Block{
+        borders = .Rounded, title = "Status", padding = widget.padding_all(1),
+      })
+  - name: "paragraph_render"
+    sig: "paragraph_render :: proc(s: ^term.Screen, area: Rect, p: Paragraph)"
+    brief: "Renders wrapped or clipped aligned paragraph text with optional Block."
+    example: |
+      widget.paragraph_render(&s, area, widget.Paragraph{text = "Ready", wrap = true})
+  - name: "list_render"
+    sig: "list_render :: proc(s: ^term.Screen, area: Rect, list: List, state: ^List_State)"
+    brief: "Renders a selectable list and updates scroll offset to keep selection visible."
+    example: |
+      st: widget.List_State
+      widget.list_render(&s, area, widget.List{items = items, highlight_symbol = "> "}, &st)
+  - name: "table_render"
+    sig: "table_render :: proc(s: ^term.Screen, area: Rect, t: Table, state: ^Table_State)"
+    brief: "Renders a selectable table with headers and per-column constraints."
+    details: >-
+      Supports up to TABLE_MAX_COLUMNS (64) columns using stack storage.
+    example: |
+      tst: widget.Table_State
+      widget.table_render(&s, area, widget.Table{
+        headers = []string{"Name", "Size"}, rows = rows,
+        widths = []widget.Constraint{widget.Constraint(widget.Fill(1)), widget.Constraint(widget.Length(8))},
+      }, &tst)
+  - name: "tabs_render"
+    sig: "tabs_render :: proc(s: ^term.Screen, area: Rect, tabs: Tabs)"
+    brief: "Renders a horizontal tab strip with a highlighted selection."
+    example: |
+      widget.tabs_render(&s, area, widget.Tabs{titles = []string{"One", "Two"}, selected = 0})
+  - name: "gauge_render"
+    sig: "gauge_render :: proc(s: ^term.Screen, area: Rect, g: Gauge)"
+    brief: "Renders a proportional gauge with optional label."
+    example: |
+      widget.gauge_render(&s, area, widget.Gauge{ratio = 0.42, label = "42%"})
+  - name: "line_gauge_render"
+    sig: "line_gauge_render :: proc(s: ^term.Screen, area: Rect, g: Line_Gauge)"
+    brief: "Renders a single-line proportional gauge."
+    example: |
+      widget.line_gauge_render(&s, area, widget.Line_Gauge{ratio = 0.5})
+  - name: "sparkline_render"
+    sig: "sparkline_render :: proc(s: ^term.Screen, area: Rect, sp: Sparkline)"
+    brief: "Renders block-glyph sparkline bars from []u64 values."
+    example: |
+      widget.sparkline_render(&s, area, widget.Sparkline{values = samples})
+  - name: "bar_chart_render"
+    sig: "bar_chart_render :: proc(s: ^term.Screen, area: Rect, bc: Bar_Chart)"
+    brief: "Renders vertical bars with centred labels."
+    example: |
+      widget.bar_chart_render(&s, area, widget.Bar_Chart{
+        bars = []widget.Bar{{label = "A", value = 3}, {label = "B", value = 5}},
+      })
+  - name: "scrollbar_render"
+    sig: "scrollbar_render :: proc(s: ^term.Screen, area: Rect, sb: Scrollbar)"
+    brief: "Renders a vertical or horizontal scrollbar track and thumb."
+    example: |
+      widget.scrollbar_render(&s, area, widget.Scrollbar{content_len = 100, viewport_len = 10, position = 0})
+  - name: "text_prompt_init"
+    sig: "text_prompt_init :: proc(p: ^Text_Prompt, prompt := \"\", password := false, validator: proc(value: string) -> bool = nil)"
+    brief: "Initializes an inline text or password prompt state machine."
+    details: >-
+      Value buffer is inline TEXT_PROMPT_CAP (256) bytes. Supports cursor
+      movement, Backspace/Delete, rune input, paste, Enter submit and Esc
+      cancel.
+    example: |
+      p: widget.Text_Prompt
+      widget.text_prompt_init(&p, "Name: ", false)
+  - name: "text_prompt_value"
+    sig: "text_prompt_value :: proc(p: ^Text_Prompt) -> string"
+    brief: "Returns the current input bytes as a string view."
+    example: |
+      val := widget.text_prompt_value(&p)
+  - name: "text_prompt_handle_event"
+    sig: "text_prompt_handle_event :: proc(p: ^Text_Prompt, ev: term.Event) -> Prompt_Status"
+    brief: "Feeds one terminal event and returns Active, Submitted or Cancelled."
+    example: |
+      status := widget.text_prompt_handle_event(&p, ev)
+  - name: "text_prompt_render"
+    sig: "text_prompt_render :: proc(s: ^term.Screen, area: Rect, p: ^Text_Prompt)"
+    brief: "Renders the prompt and sets the screen cursor position."
+    example: |
+      widget.text_prompt_render(&s, area, &p)
+  - name: "confirm_prompt_init"
+    sig: "confirm_prompt_init :: proc(p: ^Confirm_Prompt, prompt := \"\")"
+    brief: "Initializes a yes/no confirmation prompt (No selected initially)."
+    example: |
+      cp: widget.Confirm_Prompt
+      widget.confirm_prompt_init(&cp, "Continue?")
+  - name: "confirm_prompt_handle_event"
+    sig: "confirm_prompt_handle_event :: proc(p: ^Confirm_Prompt, ev: term.Event) -> Prompt_Status"
+    brief: "Handles y/n, Enter submit, Esc cancel and toggle keys."
+    example: |
+      status := widget.confirm_prompt_handle_event(&cp, ev)
+  - name: "confirm_prompt_render"
+    sig: "confirm_prompt_render :: proc(s: ^term.Screen, area: Rect, p: ^Confirm_Prompt)"
+    brief: "Renders the confirmation prompt."
+    example: |
+      widget.confirm_prompt_render(&s, area, &cp)
+  - name: "select_prompt_init"
+    sig: "select_prompt_init :: proc(p: ^Select_Prompt, prompt := \"\", options: []string = nil)"
+    brief: "Initializes a single-select prompt with inline substring filtering."
+    details: >-
+      Filter buffer is SELECT_FILTER_CAP (128) bytes; matching is
+      case-insensitive substring on options.
+    example: |
+      sp: widget.Select_Prompt
+      widget.select_prompt_init(&sp, "Pick:", []string{"One", "Two"})
+  - name: "select_prompt_handle_event"
+    sig: "select_prompt_handle_event :: proc(p: ^Select_Prompt, ev: term.Event) -> Prompt_Status"
+    brief: "Handles filter typing, Up/Down skipping non-matches, Enter and Esc."
+    example: |
+      status := widget.select_prompt_handle_event(&sp, ev)
+  - name: "select_prompt_render"
+    sig: "select_prompt_render :: proc(s: ^term.Screen, area: Rect, p: ^Select_Prompt)"
+    brief: "Renders the select prompt and visible filtered options."
+    example: |
+      widget.select_prompt_render(&s, area, &sp)
+  - name: "multi_select_prompt_init"
+    sig: "multi_select_prompt_init :: proc(p: ^Multi_Select_Prompt, prompt := \"\", options: []string = nil, selected: []bool = nil)"
+    brief: "Initializes a multi-select prompt over caller-owned bool flags."
+    example: |
+      flags := make([]bool, len(items))
+      mp: widget.Multi_Select_Prompt
+      widget.multi_select_prompt_init(&mp, "Features:", items, flags)
+  - name: "multi_select_prompt_handle_event"
+    sig: "multi_select_prompt_handle_event :: proc(p: ^Multi_Select_Prompt, ev: term.Event) -> Prompt_Status"
+    brief: "Handles Space toggle, Up/Down movement, Enter submit and Esc cancel."
+    example: |
+      status := widget.multi_select_prompt_handle_event(&mp, ev)
+  - name: "multi_select_prompt_render"
+    sig: "multi_select_prompt_render :: proc(s: ^term.Screen, area: Rect, p: ^Multi_Select_Prompt)"
+    brief: "Renders the multi-select prompt and checked states."
+    example: |
+      widget.multi_select_prompt_render(&s, area, &mp)

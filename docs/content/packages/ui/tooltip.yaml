@@ -1,0 +1,87 @@
+import: "onaz:ui/tooltip"
+name: "tooltip"
+path: "lib/ui/tooltip"
+brief: "Portable hover and focus tooltips with timer-driven visibility and edge-aware placement."
+details: >-
+  Host-timed hover/focus tooltip state machine with no polling: arm starts or
+  maintains timing, tick promotes once the delay elapses, hide disarms, and
+  next_deadline_ms lets the host arm a one-shot timer. draw word-wraps text
+  through the caller's Text_Iface into a flat Precision Compact panel,
+  preferring the requested side, flipping at canvas edges and clamping to an
+  8px margin. Borrowed strings/anchors, zero allocation, no OS code.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+guide: "ui-overlays"
+highlights:
+  - "Arm, tick, hide, and next_deadline_ms state machine avoids polling."
+  - "Placement prefers the requested side, flips at edges, and clamps inside an 8px margin."
+  - "Word-wraps via the caller text interface with no allocation or OS code."
+api:
+  - name: "arm"
+    sig: "arm :: proc(s: ^State, anchor: canvas.Rect, text: string, now_ms: u64, delay_ms: u32 = 0)"
+    brief: "Starts or maintains hover timing for an anchor and text."
+    details: >-
+      Re-arming the same anchor+text keeps the original start so it is safe to
+      call every frame while hovered/focused; a changed anchor or text resets
+      the timer and hides immediately. Empty text disarms; delay_ms 0 uses
+      DEFAULT_DELAY_MS (250).
+    example: |
+      tooltip.arm(&tip, trigger_rect, "Download again", now_ms)
+  - name: "tick"
+    sig: "tick :: proc(s: ^State, now_ms: u64) -> (visible_changed: bool)"
+    brief: "Promotes the tooltip to visible once the delay has elapsed."
+    details: >-
+      Reports true exactly once on the promoting call; a clock regression never
+      promotes.
+    example: |
+      if tooltip.tick(&tip, now_ms) {
+          app.request_redraw()
+      }
+  - name: "hide"
+    sig: "hide :: proc(s: ^State) -> (visible_changed: bool)"
+    brief: "Dismisses the tooltip immediately and disarms it."
+    details: >-
+      Reports true only when a visible tip was hidden.
+  - name: "is_visible"
+    sig: "is_visible :: proc(s: ^State) -> bool"
+    brief: "Reports whether the tooltip is currently showing."
+  - name: "next_deadline_ms"
+    sig: "next_deadline_ms :: proc(s: ^State) -> (deadline_ms: u64, armed: bool)"
+    brief: "Reports the one-shot deadline for an armed but hidden tooltip."
+    details: >-
+      armed is false once visible or disarmed; the deadline saturates at max(u64)
+      instead of wrapping.
+    example: |
+      if deadline, armed := tooltip.next_deadline_ms(&tip); armed {
+          arm_one_shot_timer(deadline - now_ms)
+      }
+  - name: "bounds"
+    sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+    brief: "Returns the last drawn panel rect, or zero when hidden or undrawn."
+  - name: "draw"
+    sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the visible tooltip and stores its bounds."
+    details: >-
+      Config{text, anchor, side, delay_ms, max_width}: side Auto/Top/Bottom/
+      Left/Right; text/anchor are borrowed until the next arm/draw; max_width
+      <= 0 caps at DEFAULT_MAX_WIDTH (260); text wraps greedily up to MAX_LINES
+      (6). Returns false when hidden, text is empty or inputs are unusable.
+    example: |
+      _ = tooltip.draw(&tip, surface, tooltip.Config{
+          text = "Download again", anchor = trigger_rect, side = .Top,
+      }, text_iface, th)
+example: |
+  import "onaz:ui/tooltip"
+
+  tooltip.arm(&tip, trigger_rect, "Download again", now_ms)
+  if tooltip.tick(&tip, now_ms) {
+      // just became visible: invalidate the window
+  }
+  if deadline, armed := tooltip.next_deadline_ms(&tip); armed {
+      arm_one_shot_timer(deadline - now_ms)
+  }
+  tooltip.draw(&tip, surface, tooltip.Config{
+      text = "Download again", anchor = trigger_rect, side = .Top,
+  }, text_iface, th)

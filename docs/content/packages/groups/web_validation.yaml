@@ -1,0 +1,7 @@
+id: "web_validation"
+title: "Web & Validation"
+description: "Embedded HTTP serving with trie routing and middleware, zero-reflection validation and single-pass parsing, and integer-nanosecond rate limiting."
+packages:
+  - "onaz:ono"
+  - "onaz:valo"
+  - "onaz:ratelimit"

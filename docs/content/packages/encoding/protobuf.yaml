@@ -1,0 +1,161 @@
+import: "onaz:encoding/protobuf"
+name: "protobuf"
+path: "lib/encoding/protobuf"
+brief: "Pure-Odin Protocol Buffers proto3 wire-format codec with low-level and reflection tiers."
+details: >-
+  Pure-Odin proto3 wire-format codec with no .proto compiler. The low-level
+  tier has an Encoder over [dynamic]u8 and a zero-copy Decoder cursor over
+  borrowed bytes, with strict errors for truncated input, overlong varints,
+  invalid field numbers or wire types, length overflow, nesting over 100 via
+  sub_decoder, invalid UTF-8 and type mismatches. Varints are canonical on
+  write; the decoder accepts padded varints up to 10 bytes unless
+  strict_varint is set. Groups and wire types 6/7 are rejected; reserved
+  field numbers 19000..19999 are rejected on encode but accepted on decode.
+  The high-level tier maps Odin structs with pb:"n,options" tags through
+  marshal/marshal_into/unmarshal, sorted by field number, with proto3 default
+  omission, explicit Maybe/pointer presence, nested messages, sint zigzag
+  and packed/unpacked repeated fields. No foreign imports; WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:encoding/codec"]
+guide: "enc-binary"
+highlights:
+  - "Low-tier Encoder/Decoder for tags, varints, fixed widths, lengths, packed fields, sub-decoders and strict validation."
+  - "High-tier reflection marshal/unmarshal from Odin structs with pb tags, proto3 default omission and presence wrappers."
+  - "33-bit field number bounds, strict UTF-8 checks, overflow detection and bounded recursion depth (100)."
+api:
+  - name: "encoder_init"
+    sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+    brief: "Initializes a wire-format encoder buffer with optional capacity hint."
+    details: >-
+      Releases any existing buffer first; pair with encoder_destroy.
+      encoder_reset keeps capacity and allocator; encoder_bytes returns a
+      borrowed view invalidated by later encoding or destroy.
+    example: |
+      e: pb.Encoder
+      if pb.encoder_init(&e, 64) != .None { return }
+      defer pb.encoder_destroy(&e)
+  - name: "put_tag"
+    sig: "put_tag :: proc(e: ^Encoder, field: u32, wire: Wire_Type) -> Error"
+    brief: "Writes and validates a field tag for an allowed wire type."
+  - name: "put_varint"
+    sig: "put_varint :: proc(e: ^Encoder, v: u64) -> Error"
+    brief: "Writes a bare minimal unsigned varint with no tag."
+  - name: "put_uint64"
+    sig: "put_uint64 :: proc(e: ^Encoder, field: u32, v: u64) -> Error"
+    brief: "Writes a tagged uint64 varint field; tagged put_* procs mirror all scalar kinds."
+    example: |
+      _ = pb.put_uint64(&e, 1, 150) // 08 96 01
+      _ = pb.put_string(&e, 2, "testing")
+      _ = pb.put_packed_uint32(&e, 4, []u32{3, 270, 86942})
+  - name: "put_string"
+    sig: "put_string :: proc(e: ^Encoder, field: u32, s: string) -> Error"
+    brief: "Writes a UTF-8 validated, length-delimited string field."
+  - name: "message_begin"
+    sig: "message_begin :: proc(e: ^Encoder, field: u32) -> (int, Error)"
+    brief: "Reserves a nested-message length slot; message_end backfills it."
+    example: |
+      mark, _ := pb.message_begin(&e, 5)
+      _ = pb.put_int64(&e, 1, 9)
+      _ = pb.message_end(&e, mark)
+  - name: "put_packed_uint32"
+    sig: "put_packed_uint32 :: proc(e: ^Encoder, field: u32, values: []u32) -> Error"
+    brief: "Writes a packed repeated uint32 field."
+  - name: "decoder_init"
+    sig: "decoder_init :: proc(data: []u8) -> Decoder"
+    brief: "Returns a zero-copy Decoder cursor over borrowed wire bytes."
+    details: >-
+      next_field reads a tag and leaves the cursor at the value; matching
+      get_* procs consume it, skip skips unknown fields, and sub_decoder
+      bounds nested message decoding at MAX_DEPTH 100. Failures leave cursor
+      position unchanged.
+    example: |
+      d := pb.decoder_init(wire)
+      for !pb.decoder_is_empty(&d) {
+        field, _, ok, err := pb.next_field(&d)
+        if err != .None || !ok { break }
+        if field == 1 {
+          v, _ := pb.get_uint64(&d)
+          _ = v
+        } else {
+          _ = pb.skip(&d)
+        }
+      }
+  - name: "next_field"
+    sig: "next_field :: proc(d: ^Decoder) -> (field: u32, wire: Wire_Type, ok: bool, err: Error)"
+    brief: "Reads the next tag and leaves the cursor ready for its value."
+  - name: "get_uint64"
+    sig: "get_uint64 :: proc(d: ^Decoder) -> (u64, Error)"
+    brief: "Reads the current field as uint64; get_int64/sint/bool/fixed/bytes/string are siblings."
+    example: |
+      v, err := pb.get_uint64(&d)
+      _ = v; _ = err
+  - name: "sub_decoder"
+    sig: "sub_decoder :: proc(d: ^Decoder) -> (Decoder, Error)"
+    brief: "Returns a bounded child decoder over the current length-delimited field."
+  - name: "skip"
+    sig: "skip :: proc(d: ^Decoder) -> Error"
+    brief: "Skips the current field value according to its wire type."
+  - name: "validate"
+    sig: "validate :: proc(data: []u8) -> Error"
+    brief: "Validates every tag, wire type, length and varint in a message."
+  - name: "marshal"
+    sig: "marshal :: proc(v: any, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes a pb-tagged Odin struct to owned protobuf bytes."
+    details: >-
+      Fields with pb:"n[,sint|fixed|packed|...]" are written in field-number
+      order; untagged and pb:"-" fields are skipped. Zero scalars are omitted
+      unless wrapped in Maybe(T) or a pointer; nested messages always encode.
+      Repeated numeric fields encode unpacked unless tagged packed.
+      marshal_into appends into an existing Encoder.
+    example: |
+      wire, err := pb.marshal(Request{
+        big = 123,
+        name = "payload",
+        delta = -42,
+        nums = []i32{-7, 0, 12345},
+        inner = Inner{code = 9, note = "nested"},
+      })
+      if err == .None { defer delete(wire) }
+  - name: "unmarshal"
+    sig: "unmarshal :: proc(data: []u8, target: any, allocator := context.allocator) -> Error"
+    brief: "Decodes protobuf bytes into a pointer to a tagged Odin struct."
+    details: >-
+      Unknown fields are skipped. Repeated numeric fields accept packed and
+      unpacked forms. Owned strings, bytes, slices and presence wrappers use
+      the allocator; the caller frees them field by field. On error the
+      target may be partially filled.
+    example: |
+      got: Request
+      err := pb.unmarshal(wire, &got)
+      if err == .None {
+        defer delete(got.name)
+        defer delete(got.nums)
+      }
+example: |
+  import pb "onaz:encoding/protobuf"
+
+  Inner :: struct {
+      code: i64    `pb:"1"`,
+      note: string `pb:"2"`,
+  }
+
+  Request :: struct {
+      big:   i64   `pb:"1"`,
+      name:  string `pb:"2"`,
+      delta: i64   `pb:"3,sint"`,
+      nums:  []i32 `pb:"4,packed"`,
+      inner: Inner `pb:"5"`,
+  }
+
+  wire, err := pb.marshal(Request{big = 1, name = "x", delta = -2, nums = []i32{1, 2}})
+  if err == .None {
+      defer delete(wire)
+      var: Request
+      if pb.unmarshal(wire, &var) == .None {
+          defer delete(var.name)
+          defer delete(var.nums)
+          defer delete(var.inner.note)
+      }
+  }

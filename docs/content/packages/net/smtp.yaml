@@ -1,0 +1,149 @@
+import: "onaz:net/smtp"
+name: "smtp"
+path: "lib/net/smtp"
+brief: "Pure-Odin SMTP mailer client, RFC 5322 MIME builder, sans-I/O protocol core and loop server."
+details: >-
+  Pure-Odin SMTP package with four layers. The blocking mailer client
+  speaks EHLO/HELO, STARTTLS, PIPELINING, SIZE and AUTH PLAIN/LOGIN with
+  TLS modes StartTLS, Implicit_TLS and None. build_mime produces RFC 5322
+  messages with alternative text/HTML, mixed Base64 attachments wrapped
+  at 76 columns, RFC 2047 encoded words and CRLF normalization, rejecting
+  header injection. The sans-I/O protocol core parses commands and
+  multiline replies, dot-stuffs/unstuffs DATA transparently and runs the
+  Server_Session state machine. A thin onaz:net/loop server hosts one
+  bounded session per connection.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/loop"]
+guide: "net-rpc-mcp-smtp"
+highlights:
+  - "One-call send_mail or multi-message Client over StartTLS, implicit TLS or plain SMTP."
+  - "RFC 5322 MIME builder with alternative text/HTML, wrapped Base64 attachments and header-injection rejection."
+  - "Sans-I/O command/reply and dot-unstuffing core plus a loop-backed server session machine."
+api:
+  - name: "send_mail"
+    sig: "send_mail :: proc(cfg: Config, msg: Message, allocator := context.allocator) -> Error"
+    brief: "Opens one connection, authenticates, sends one message and quits."
+    details: >-
+      Config zero port defaults by Tls_Mode (587 StartTLS, 465
+      Implicit_TLS, 25 None) and zero timeout_ms uses 30 s. Credentials
+      never go over plaintext unless allow_insecure_auth is true;
+      otherwise plaintext auth returns .Tls_Required.
+    example: |
+      err := smtp.send_mail(smtp.Config{
+        host = "smtp.example.com", port = 587,
+        username = "user", password = "secret", tls_mode = .StartTLS,
+      }, smtp.Message{
+        from = "user@example.com", to = []string{"to@example.com"},
+        subject = "Hello", text_body = "Body",
+      })
+  - name: "client_connect"
+    sig: "client_connect :: proc(c: ^Client, cfg: Config, allocator := context.allocator) -> Error"
+    brief: "Connects and authenticates a reusable blocking mailer client."
+    details: "Pair with client_send, client_noop, client_rset, client_quit and client_close."
+    example: |
+      c: smtp.Client
+      smtp.client_connect(&c, cfg) or_return
+      defer smtp.client_close(&c)
+      smtp.client_send(&c, msg) or_return
+  - name: "client_send"
+    sig: "client_send :: proc(c: ^Client, msg: Message) -> Error"
+    brief: "Sends one Message through an open client, building and DATA-streaming MIME."
+  - name: "client_noop"
+    sig: "client_noop :: proc(c: ^Client) -> Error"
+    brief: "Sends NOOP and checks the reply."
+  - name: "client_rset"
+    sig: "client_rset :: proc(c: ^Client) -> Error"
+    brief: "Resets the current mail transaction."
+  - name: "client_quit"
+    sig: "client_quit :: proc(c: ^Client) -> Error"
+    brief: "Sends QUIT and checks the reply."
+  - name: "client_close"
+    sig: "client_close :: proc(c: ^Client)"
+    brief: "Closes the transport and frees client storage."
+  - name: "build_mime"
+    sig: "build_mime :: proc(msg: Message, dst: ^[dynamic]u8, boundary := \"\") -> Error"
+    brief: "Appends an RFC 5322 MIME message to a dynamic byte buffer."
+    details: "Bcc is envelope-only. Non-ASCII subjects/filenames use UTF-8 encoded words; headers, addresses and filenames reject CR/LF with Header_Injection."
+    example: |
+      buf: [dynamic]u8
+      defer delete(buf)
+      smtp.build_mime(msg, &buf) or_return
+  - name: "parse_command"
+    sig: "parse_command :: proc(buf: []u8, out: ^Command_Line) -> Command_Status"
+    brief: "Parses one SMTP command line without allocation."
+  - name: "parse_reply"
+    sig: "parse_reply :: proc(buf: []u8, out: ^Reply) -> Command_Status"
+    brief: "Parses a single or multiline SMTP reply."
+    details: "Returns .Incomplete when more lines are required; parse_reply_line parses one line."
+  - name: "dot_stuff"
+    sig: "dot_stuff :: proc(src: []u8, dst: ^[dynamic]u8) -> Error"
+    brief: "Applies SMTP DATA dot-stuffing to a buffer."
+  - name: "dot_unstuff_feed"
+    sig: "dot_unstuff_feed :: proc(u: ^Dot_Unstuffer, src: []u8, dst: ^[dynamic]u8, max_bytes := 0) -> (consumed: int, done: bool, err: Error)"
+    brief: "Streams dot-unstuffing and detects the terminating dot line across chunks."
+    details: "Optional max_bytes caps output. dot_unstuff is the one-shot wrapper."
+  - name: "server_session_init"
+    sig: "server_session_init :: proc(s: ^Server_Session, options: Server_Options, callbacks: Server_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Initializes a sans-I/O SMTP server session and queues its 220 greeting."
+    details: "Bind callbacks on_auth, on_mail_from, on_rcpt_to and on_message; borrowed callback args are valid only during the call."
+    example: |
+      s: smtp.Server_Session
+      smtp.server_session_init(&s, smtp.Server_Options{}, cbs) or_return
+      defer smtp.server_session_destroy(&s)
+  - name: "server_session_feed"
+    sig: "server_session_feed :: proc(s: ^Server_Session, input: []u8) -> (consumed: int, err: Error)"
+    brief: "Feeds client bytes and appends protocol replies to the session output."
+    details: "Handles EHLO/HELO, AUTH PLAIN/LOGIN challenges, MAIL/RCPT/DATA, dot-unstuffing, RSET, NOOP, VRFY, QUIT and pipelining; output is owned by the session until the driver clears it."
+  - name: "server_session_starttls_complete"
+    sig: "server_session_starttls_complete :: proc(s: ^Server_Session)"
+    brief: "Resumes a session after the driver upgrades TLS following STARTTLS."
+  - name: "server_session_destroy"
+    sig: "server_session_destroy :: proc(s: ^Server_Session)"
+    brief: "Frees all session buffers and owned envelope data."
+  - name: "server_init"
+    sig: "server_init :: proc(s: ^Server, options: Server_Options, callbacks: Server_Callbacks, allocator := context.allocator) -> loop.Error"
+    brief: "Initializes a loop-backed SMTP server on the calling thread."
+    details: "Server_Options: hostname, max_message_bytes, max_recipients, max_command_bytes, enable_starttls, capacity, max_backpressure, max_output_bytes."
+    example: |
+      s: smtp.Server
+      smtp.server_start(&s, smtp.Server_Options{enable_starttls = true}, cbs,
+        net.Endpoint{address = net.IP4_Loopback, port = 2525}) or_return
+      defer smtp.server_destroy(&s)
+      _ = smtp.server_run(&s)
+  - name: "server_start"
+    sig: "server_start :: proc(s: ^Server, options: Server_Options, callbacks: Server_Callbacks, ep: net.Endpoint, allocator := context.allocator, reuse_port := false) -> loop.Error"
+    brief: "Initializes and listens in one call."
+  - name: "server_listen"
+    sig: "server_listen :: proc(s: ^Server, ep: net.Endpoint, reuse_port := false) -> loop.Error"
+    brief: "Binds the SMTP endpoint; port zero chooses an ephemeral port."
+  - name: "server_run"
+    sig: "server_run :: proc(s: ^Server) -> loop.Error"
+    brief: "Blocks on the loop until server_stop or no work remains."
+  - name: "server_stop"
+    sig: "server_stop :: proc(s: ^Server) -> loop.Error"
+    brief: "Requests server stop from any thread via a deferred loop job."
+  - name: "server_local_port"
+    sig: "server_local_port :: proc(s: ^Server) -> (int, loop.Error)"
+    brief: "Reports the bound port after server_listen."
+  - name: "server_destroy"
+    sig: "server_destroy :: proc(s: ^Server)"
+    brief: "Closes the listener and all sessions and frees server state."
+example: |
+  import smtp "onaz:net/smtp"
+
+  msg := smtp.Message{
+    from = "sender@example.com",
+    to = []string{"to@example.com"},
+    subject = "Hello",
+    text_body = "Plain body",
+  }
+  err := smtp.send_mail(smtp.Config{
+    host = "smtp.example.com",
+    port = 587,
+    username = "user",
+    password = "secret",
+    tls_mode = .StartTLS,
+  }, msg)
+  _ = err

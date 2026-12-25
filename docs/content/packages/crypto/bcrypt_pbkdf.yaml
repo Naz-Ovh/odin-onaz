@@ -1,0 +1,51 @@
+import: "onaz:crypto/bcrypt_pbkdf"
+name: "bcrypt_pbkdf"
+path: "lib/crypto/bcrypt_pbkdf"
+brief: "Pure-Odin OpenSSH bcrypt_pbkdf key derivation built on Blowfish."
+details: >-
+  Pure-Odin OpenSSH bcrypt_pbkdf built on onaz:crypto/blowfish and
+  core:crypto/sha2. Implements the striped output layout and XOR
+  accumulation across rounds used by OpenSSH private keys with zero
+  allocation in the low tier derive_into and an allocating derive helper.
+  Input validation matches OpenSSH: non-empty passphrase and salt, rounds
+  >= 1, output length 1..MAX_KEY_LEN (1024). Temporary SHA-512 digests,
+  accumulators and Eksblowfish state are wiped with crypto.zero_explicit
+  before return.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:crypto/blowfish"]
+guide: "crypto-vault"
+highlights:
+  - "OpenSSH striped output layout and XOR accumulation across rounds."
+  - "Zero-allocation derive_into path plus allocating derive helper."
+  - "Compatible with OpenSSH private-key decryption and bounded to OpenSSH limits."
+api:
+  - name: "derive_into"
+    sig: "derive_into :: proc(out, passphrase, salt: []u8, rounds: u32) -> Error"
+    brief: "Derives a key into caller storage without allocation."
+    details: >-
+      Validates non-empty passphrase/salt, rounds >= 1 and output length
+      1..MAX_KEY_LEN (1024); runs striped bcrypt_pbkdf into out and wipes
+      temporary digests and cipher state. Returns Error values None,
+      Empty_Passphrase, Empty_Salt, Invalid_Rounds or Invalid_Output_Length.
+    example: |
+      key: [32]u8
+      err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, rounds)
+      _ = err
+  - name: "derive"
+    sig: "derive :: proc(passphrase, salt: []u8, rounds: u32, key_len: int, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Allocates and returns a derived key."
+    details: >-
+      Allocates key_len bytes with allocator and calls derive_into; caller
+      frees with delete(key, allocator). Same validation and wiping as
+      derive_into.
+    example: |
+      key, err := bcrypt_pbkdf.derive(passphrase, salt, rounds, 48)
+      if err == .None { defer delete(key) }
+example: |
+  import "onaz:crypto/bcrypt_pbkdf"
+
+  key: [32]u8
+  err := bcrypt_pbkdf.derive_into(key[:], passphrase, salt, rounds)
+  _ = err

@@ -1,0 +1,97 @@
+import: "onaz:platform/a11y"
+name: "a11y"
+path: "lib/platform/a11y"
+brief: "Bridges UI accessibility snapshots to Windows UI Automation, Linux AT-SPI2, and macOS NSAccessibility."
+details: >-
+  Optional screen-reader bridge importing both onaz:platform and onaz:ui.
+  The portable core maps the ui accessibility snapshot to OS roles/states/
+  actions and owns lazy snapshot pools; backends implement UI Automation on
+  Windows, AT-SPI2 over D-Bus on Linux and NSAccessibility on macOS. Cost is
+  zero until a screen reader asks: attach binds without snapshot work, and
+  first ask lazily allocates pools (512 nodes / 512 changes / 128 overrides,
+  about 96 KiB) and re-inits the ui context with a11y_enabled=true. Detach
+  frees lazy pools and clears the binding.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:platform", "onaz:platform/linux/dbus", "onaz:ui"]
+guide: "gfx-platform"
+highlights:
+  - "Lazy snapshot pools allocate only after the OS screen reader asks."
+  - "Maps UI roles, states, actions, values, text, and selection to platform accessibility protocols."
+  - "Zero cost when accessibility is not enabled; opt-in live AT-SPI tests."
+api:
+  - name: "a11y_bridge_attach"
+    sig: "a11y_bridge_attach :: proc(b: ^A11y_Bridge, cfg: A11y_Bridge_Config) -> A11y_Error"
+    brief: "Binds a bridge to the UI context without enabling snapshot work."
+    details: >-
+      Requires b and cfg.ctx non-nil. A11y_Bridge_Config binds the ui
+      context, optional caller-owned nodes/prev/changes/overrides pools,
+      screen-space x_off/y_off and scale_permille, and the lazy pool
+      allocator. Re-attaching replaces the binding after freeing old lazy
+      pools. Returns Bad_Input on nil inputs.
+    example: |
+      br: a11y.A11y_Bridge
+      if err := a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx}); err != .None { return }
+      defer a11y.a11y_bridge_detach(&br)
+  - name: "a11y_bridge_detach"
+    sig: "a11y_bridge_detach :: proc(b: ^A11y_Bridge)"
+    brief: "Frees lazy pools and clears the bridge binding."
+    details: >-
+      Disables the bridge, frees bridge-owned pools and resets the config.
+      The ui context keeps its storage; a host that enabled the snapshot
+      through the bridge should re-init it with a11y disabled if needed.
+    example: |
+      a11y.a11y_bridge_detach(&br)
+  - name: "a11y_bridge_flush"
+    sig: "a11y_bridge_flush :: proc(b: ^A11y_Bridge) -> ui.A11y_Changes"
+    brief: "Walks the UI snapshot and classifies changes to publish."
+    details: >-
+      Captures the latest changed-node list for backend event raising.
+      Backends call it from their flush path (a11y_bridge_flush_windows,
+      a11y_bridge_flush_linux, a11y_bridge_flush_darwin) after each committed
+      frame; the returned A11y_Changes mirrors the last consumed changes.
+    example: |
+      ch := a11y.a11y_bridge_flush(&br)
+      _ = ch
+  - name: "attach_windows"
+    sig: "attach_windows :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error"
+    brief: "Installs the Windows UI Automation provider and window hook."
+    details: >-
+      Windows-only host glue: validates the platform/window and registers
+      the WM_GETOBJECT hook. The first WM_GETOBJECT from a UIA client lazily
+      enables the snapshot. Per-frame event raising uses
+      a11y_bridge_flush_windows(b, hwnd).
+    example: |
+      // Windows host, after window_open:
+      if err := a11y.attach_windows(p, h, &br); err != nil { return }
+  - name: "attach_darwin"
+    sig: "attach_darwin :: proc(p: ^plat.Platform, h: plat.Window_Handle, br: ^A11y_Bridge) -> plat.Error"
+    brief: "Installs macOS NSAccessibility support on the platform view."
+    details: >-
+      Stores the opaque provider in the view's indexed ivar and installs
+      accessibility IMPs on the view subclass. Poll with
+      a11y_bridge_poll_darwin(view, &br) per wait batch and flush with
+      a11y_bridge_flush_darwin(view, &br) per committed frame.
+    example: |
+      if err := a11y.attach_darwin(p, h, &br); err != nil { return }
+  - name: "a11y_bridge_attach_linux"
+    sig: "a11y_bridge_attach_linux :: proc(b: ^A11y_Bridge) -> (fd: i32, err: A11y_Error)"
+    brief: "Opens the session accessibility bus and watches enabled status."
+    details: >-
+      Opens the session bus and AT-SPI accessibility bus, watches
+      org.a11y.Status IsEnabled and returns an fd for the host event loop
+      (register with plat.external_wait_register). Call
+      a11y_bridge_poll_linux(&br) per batch, a11y_bridge_flush_linux(&br)
+      per committed frame and a11y_bridge_detach_linux(&br) on teardown.
+    example: |
+      fd, aerr := a11y.a11y_bridge_attach_linux(&br)
+      if aerr != .None { return }
+      _ = plat.external_wait_register(p, plat.External_Handle(fd), 300)
+example: |
+  import a11y "onaz:platform/a11y"
+
+  br: a11y.A11y_Bridge
+  a11y.a11y_bridge_attach(&br, {ctx = &ui_ctx})
+  defer a11y.a11y_bridge_detach(&br)
+  // Linux: a11y.a11y_bridge_attach_linux(&br); per frame: a11y.a11y_bridge_flush(&br)

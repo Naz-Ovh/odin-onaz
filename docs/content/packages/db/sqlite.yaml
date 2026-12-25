@@ -1,0 +1,214 @@
+import: "onaz:db/sqlite"
+name: "sqlite"
+path: "lib/db/sqlite"
+brief: "Pure-Odin SQLite port with a sans-I/O storage stack, SQL compiler, VDBE, writable pager, and high-tier API."
+details: >-
+  Pure-Odin SQLite-compatible foundation spanning storage, SQL
+  compilation, execution and writes. VFS is a tagged union over
+  Memory_VFS and File_VFS with no procedure-pointer tables or foreign
+  code. The format layer parses and encodes the 100-byte header,
+  1..9-byte varints, records, table/index pages and overflow chains; a
+  fixed LRU pager validates page sizes and bounds. The zero-allocation
+  tokenizer and flat AST feed a SELECT compiler and VDBE bytecode VM,
+  with prepared statements, bound parameters, O(log N) rowid and
+  secondary-index seeks. The write path uses a SQLite-format rollback
+  journal: journal sync before dirty pages, database sync, then journal
+  removal, with hot-journal recovery on open. Nested savepoints snapshot
+  dirty pages. Scanning is pre-resolved Struct_Plan with strict
+  validation.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "db-sqlite-turso"
+highlights:
+  - "Read/write memory and file VFS, crash-safe rollback-journal pager, B-tree tables and secondary indexes, and schema catalog."
+  - "Zero-allocation SQL tokenizer, flat AST parser, VDBE virtual machine, query compiler, and prepared statements."
+  - "High-tier exec, transactions with nested savepoints, bound parameters, strict struct scanning, and O(log N) rowid/index seeks."
+api:
+  - name: "db_open_memory_rw"
+    sig: "db_open_memory_rw :: proc(db: ^DB, allocator := context.allocator) -> Error"
+    brief: "Opens a brand-new writable in-memory SQLite database."
+    details: "Memory VFS grows allocator-owned pages; the pager cache defaults to 256 pages. Defaults to rollback-journal transactions (no WAL commit mode yet)."
+    example: |
+      db: sqlite.DB
+      sqlite.db_open_memory_rw(&db) or_return
+      defer _ = sqlite.db_close(&db)
+  - name: "db_open_file_rw"
+    sig: "db_open_file_rw :: proc(db: ^DB, path: string, allocator := context.allocator) -> Error"
+    brief: "Opens an existing database file or creates a new one."
+    details: "Recovers a hot sibling -journal first, validates header page size, loads the catalog and preserves existing file page sizes on write."
+    example: |
+      db: sqlite.DB
+      sqlite.db_open_file_rw(&db, "notes.db") or_return
+      defer _ = sqlite.db_close(&db)
+  - name: "db_open_memory"
+    sig: "db_open_memory :: proc(db: ^DB, data: []u8, max_cached_pages := MEMORY_DEFAULT_CACHE_PAGES, allocator := context.allocator) -> Error"
+    brief: "Opens a read-only database over caller-owned bytes."
+  - name: "db_open_file"
+    sig: "db_open_file :: proc(db: ^DB, path: string, max_cached_pages := DEFAULT_CACHE_PAGES, allocator := context.allocator) -> Error"
+    brief: "Opens a database file read-only and loads its schema catalog."
+  - name: "db_close"
+    sig: "db_close :: proc(db: ^DB) -> Error"
+    brief: "Closes the database and releases its resources."
+  - name: "exec"
+    sig: "exec :: proc(db: ^DB, sql: string, allocator := context.allocator) -> Error"
+    brief: "Executes SQL DDL or DML against the database."
+    details: "Runs semicolon-separated scripts and handles CREATE/DROP TABLE, CREATE/DROP INDEX, INSERT, UPDATE, DELETE and transaction statements."
+    example: |
+      err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)")
+  - name: "exec_params"
+    sig: "exec_params :: proc(db: ^DB, sql: string, params: ..Param) -> Error"
+    brief: "Executes a parameterized statement with real bound parameters."
+    details: "Binds each ? or named parameter from the Param union; values never enter SQL text."
+    example: |
+      _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")
+  - name: "prepare"
+    sig: "prepare :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (s: Prepared_Stmt, err: Error)"
+    brief: "Compiles a SQL statement into a prepared statement."
+    details: "Supports SELECT, DDL/DML write statements and SAVEPOINT/RELEASE/ROLLBACK TO; pair with stmt_finalize."
+    example: |
+      stmt, err := sqlite.prepare(&db, "INSERT INTO t (name) VALUES (?)")
+      if err == .None {
+        defer sqlite.stmt_finalize(&stmt)
+        _ = sqlite.bind_text(&stmt, 1, "ada")
+        _, _ = sqlite.step(&stmt)
+      }
+  - name: "bind_null"
+    sig: "bind_null :: proc(s: ^Prepared_Stmt, index: int) -> Error"
+    brief: "Binds SQL NULL to a 1-based parameter slot."
+  - name: "bind_i64"
+    sig: "bind_i64 :: proc(s: ^Prepared_Stmt, index: int, value: i64) -> Error"
+    brief: "Binds an integer parameter."
+  - name: "bind_f64"
+    sig: "bind_f64 :: proc(s: ^Prepared_Stmt, index: int, value: f64) -> Error"
+    brief: "Binds a floating-point parameter."
+  - name: "bind_text"
+    sig: "bind_text :: proc(s: ^Prepared_Stmt, index: int, value: string) -> Error"
+    brief: "Binds a text parameter, copying bytes into statement-owned storage."
+  - name: "bind_blob"
+    sig: "bind_blob :: proc(s: ^Prepared_Stmt, index: int, value: []u8) -> Error"
+    brief: "Binds a blob parameter, copying bytes into statement-owned storage."
+  - name: "step"
+    sig: "step :: proc(s: ^Prepared_Stmt) -> (Step_Result, Error)"
+    brief: "Advances a prepared statement to the next row or completion."
+  - name: "stmt_reset"
+    sig: "stmt_reset :: proc(s: ^Prepared_Stmt)"
+    brief: "Rewinds a prepared statement for reuse while keeping scratch capacity."
+  - name: "stmt_finalize"
+    sig: "stmt_finalize :: proc(s: ^Prepared_Stmt)"
+    brief: "Frees a prepared statement's VM, SQL and storage."
+  - name: "column_count"
+    sig: "column_count :: proc(s: ^Prepared_Stmt) -> int"
+    brief: "Returns the number of result columns."
+  - name: "column_name"
+    sig: "column_name :: proc(s: ^Prepared_Stmt, index: int) -> string"
+    brief: "Returns the result column name at index."
+  - name: "column_type"
+    sig: "column_type :: proc(s: ^Prepared_Stmt, index: int) -> Column_Type"
+    brief: "Returns Null, Integer, Real, Text or Blob for a result column."
+  - name: "column_is_null"
+    sig: "column_is_null :: proc(s: ^Prepared_Stmt, index: int) -> bool"
+    brief: "Reports whether a result column is NULL."
+  - name: "column_i64"
+    sig: "column_i64 :: proc(s: ^Prepared_Stmt, index: int) -> i64"
+    brief: "Reads a signed integer result column."
+  - name: "column_f64"
+    sig: "column_f64 :: proc(s: ^Prepared_Stmt, index: int) -> f64"
+    brief: "Reads a floating-point result column."
+  - name: "column_text"
+    sig: "column_text :: proc(s: ^Prepared_Stmt, index: int) -> string"
+    brief: "Reads a borrowed text result column valid until the next step/reset."
+  - name: "column_blob"
+    sig: "column_blob :: proc(s: ^Prepared_Stmt, index: int) -> []u8"
+    brief: "Reads a borrowed blob result column valid until the next step/reset."
+  - name: "query_all"
+    sig: "query_all :: proc(db: ^DB, sql: string, allocator := context.allocator) -> (rows: []Row_Owned, err: Error)"
+    brief: "Runs a SELECT and returns every row with owned values."
+  - name: "query_all_struct"
+    sig: "query_all_struct :: proc($T: typeid, db: ^DB, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+    brief: "Runs a parameterized SELECT and scans every row into structs."
+    details: "Struct_Plan resolves db tags and Maybe offsets once; strict_columns rejects unknown/missing columns and validate_utf8 rejects invalid UTF-8. Owned fields use allocator."
+    example: |
+      Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
+      rows, err := sqlite.query_all_struct(Row, &db,
+        "SELECT id, name FROM t WHERE id > ?", []sqlite.Param{sqlite.Param(i64(0))},
+        sqlite.Scan_Options{strict_columns = true, validate_utf8 = true})
+      if err == .None {
+        defer {
+          for &r in rows { delete(r.name) }
+          delete(rows)
+        }
+      }
+  - name: "query_one_struct"
+    sig: "query_one_struct :: proc($T: typeid, db: ^DB, sql: string, params: []Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
+    brief: "Runs a query and scans exactly one row, returning No_Rows or Too_Many_Rows otherwise."
+  - name: "tx_begin"
+    sig: "tx_begin :: proc(db: ^DB) -> Error"
+    brief: "Starts an explicit transaction; fails with Tx_Already_Active when nested."
+    example: |
+      sqlite.tx_begin(&db) or_return
+      defer if err := sqlite.Error.None; err != .None { _ = sqlite.tx_rollback(&db) }
+      _ = sqlite.tx_commit(&db)
+  - name: "tx_commit"
+    sig: "tx_commit :: proc(db: ^DB) -> Error"
+    brief: "Commits the active transaction using the crash-safe journal protocol."
+  - name: "tx_rollback"
+    sig: "tx_rollback :: proc(db: ^DB) -> Error"
+    brief: "Discards dirty pages and restores the original header, size and catalog."
+  - name: "tx_savepoint"
+    sig: "tx_savepoint :: proc(db: ^DB, name: string) -> Error"
+    brief: "Pushes a nested named savepoint snapshot."
+    details: "Starts an implicit transaction if none is active; release of the outermost savepoint commits it."
+  - name: "tx_release"
+    sig: "tx_release :: proc(db: ^DB, name: string) -> Error"
+    brief: "Removes a named savepoint and newer ones while keeping changes."
+  - name: "tx_rollback_to"
+    sig: "tx_rollback_to :: proc(db: ^DB, name: string) -> Error"
+    brief: "Restores uncommitted state to a named savepoint while keeping it active."
+  - name: "with_transaction"
+    sig: "with_transaction :: proc(db: ^DB, user_data: rawptr, fn: proc(db: ^DB, user_data: rawptr) -> Error) -> Error"
+    brief: "Runs fn in a transaction, committing on .None and rolling back on error."
+  - name: "struct_plan_build"
+    sig: "struct_plan_build :: proc($T: typeid, s: ^Prepared_Stmt, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
+    brief: "Builds a pre-resolved Struct_Plan with up to 32 inline bindings plus spill."
+  - name: "struct_plan_destroy"
+    sig: "struct_plan_destroy :: proc(p: ^Struct_Plan)"
+    brief: "Frees optional spill storage for a Struct_Plan."
+  - name: "scan_stmt_borrowed"
+    sig: "scan_stmt_borrowed :: proc(plan: ^Struct_Plan, s: ^Prepared_Stmt, dst: ^$T) -> Error"
+    brief: "Scans the current row with zero heap allocation, borrowing text/blob slices."
+  - name: "scan_stmt_owned"
+    sig: "scan_stmt_owned :: proc(plan: ^Struct_Plan, s: ^Prepared_Stmt, dst: ^$T, allocator := context.allocator) -> Error"
+    brief: "Scans the current row copying text/blob slices with allocator."
+  - name: "quote_ident_into"
+    sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
+    brief: "Writes a double-quoted identifier into a caller buffer, doubling quotes."
+    details: "Rejects empty identifiers and embedded NUL bytes."
+    example: |
+      buf: [128]u8
+      n, err := sqlite.quote_ident_into(buf[:], "select")
+      _ = n; _ = err
+  - name: "quote_literal_into"
+    sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
+    brief: "Writes a single-quoted SQL literal into a caller buffer, doubling quotes."
+  - name: "quote_ident"
+    sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating identifier quoting wrapper."
+  - name: "quote_literal"
+    sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating literal quoting wrapper."
+  - name: "last_insert_rowid"
+    sig: "last_insert_rowid :: proc(db: ^DB) -> i64"
+    brief: "Returns the last inserted rowid."
+  - name: "changes"
+    sig: "changes :: proc(db: ^DB) -> i64"
+    brief: "Returns the changed-row count from the last write."
+example: |
+  import sqlite "onaz:db/sqlite"
+
+  db: sqlite.DB
+  if err := sqlite.db_open_memory_rw(&db); err != .None { return }
+  defer sqlite.db_close(&db)
+  if err := sqlite.exec(&db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"); err != .None { return }
+  _ = sqlite.exec_params(&db, "INSERT INTO t (name) VALUES (?)", "ada")

@@ -1,0 +1,112 @@
+import: "onaz:encoding/rlp"
+name: "rlp"
+path: "lib/encoding/rlp"
+brief: "Fast zero-dependency Ethereum RLP encoder and strict canonical decoder."
+details: >-
+  Pure-Odin Ethereum Recursive Length Prefix encoder and strict canonical
+  decoder following the Yellow Paper Appendix B and alloy-rlp edge cases.
+  Strings use single-byte form below 0x80, short prefix under 56 payload
+  bytes, and long prefix otherwise; lists use the same scheme with 0xc0.
+  Integers are minimal big-endian and zero encodes as 0x80, never 0x00.
+  Decoding is zero-copy, never allocates, and caps nested lists at depth 64;
+  errors cover trailing bytes, non-canonical single-byte/size/int forms,
+  overflow, unexpected type and depth. Encoder owns one dynamic buffer and
+  supports nested list marks closed last-in-first-out; one-shot alloc helpers
+  and whole-payload validate are provided. WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "enc-binary"
+highlights:
+  - "Byte, string, bool, integer (u8..u256 limbs) and nested-list encoding over a reusable dynamic buffer."
+  - "Strict canonical decoding with bounded depth (64), short/long form validation and zero-copy payload views."
+  - "One-shot helpers, list marks, zero-move list header encoding and whole-payload validate; independent of EVM types."
+api:
+  - name: "encoder_init"
+    sig: "encoder_init :: proc(e: ^Encoder, cap_hint: int = 0, allocator := context.allocator) -> Error"
+    brief: "Initializes an RLP encoder buffer."
+  - name: "encoder_destroy"
+    sig: "encoder_destroy :: proc(e: ^Encoder)"
+    brief: "Frees an encoder buffer and zeroes the encoder."
+  - name: "encoder_bytes"
+    sig: "encoder_bytes :: proc(e: ^Encoder) -> []u8"
+    brief: "Returns the encoded bytes borrowed from the encoder."
+  - name: "encode_bytes"
+    sig: "encode_bytes :: proc(e: ^Encoder, data: []u8) -> Error"
+    brief: "Encodes a byte string; encode_string/encode_u64/encode_bool and signed/wide integer variants are siblings."
+    example: |
+      e: rlp.Encoder
+      if rlp.encoder_init(&e, 128) != .None { return }
+      defer rlp.encoder_destroy(&e)
+      mark := rlp.list_begin(&e)
+      _ = rlp.encode_string(&e, "cat")
+      _ = rlp.encode_u64(&e, 42)
+      _ = rlp.list_end(&e, mark)
+  - name: "list_begin"
+    sig: "list_begin :: proc(e: ^Encoder) -> int"
+    brief: "Reserves a one-byte list header slot and returns its mark."
+    details: >-
+      list_end closes the matching mark last-in-first-out, filling the
+      reserved byte when the payload is under 56 bytes or shifting once for
+      a long header. encode_list_header is the zero-move path when payload
+      length is precomputed; encode_raw appends already-encoded items.
+    example: |
+      mark := rlp.list_begin(&e)
+      _ = rlp.encode_string(&e, "a")
+      _ = rlp.encode_string(&e, "b")
+      _ = rlp.list_end(&e, mark)
+  - name: "list_end"
+    sig: "list_end :: proc(e: ^Encoder, mark: int) -> Error"
+    brief: "Closes a list opened at mark and writes its canonical prefix."
+  - name: "encode_bytes_alloc"
+    sig: "encode_bytes_alloc :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "One-shot allocator-owned encoding of a byte string; encode_u64_alloc/encode_list_items_alloc are siblings."
+    example: |
+      wire, err := rlp.encode_bytes_alloc(data)
+      if err == .None { defer delete(wire) }
+  - name: "decoder_init"
+    sig: "decoder_init :: proc(data: []u8) -> Decoder"
+    brief: "Initializes a borrowed-cursor decoder over RLP bytes."
+    example: |
+      d := rlp.decoder_init(wire)
+      child, err := rlp.decode_list(&d)
+      if err == .None {
+        cat, _ := rlp.decode_string(&child)
+        _ = cat
+      }
+  - name: "decode_header"
+    sig: "decode_header :: proc(d: ^Decoder) -> (Header, Error)"
+    brief: "Reads and validates one canonical RLP prefix."
+  - name: "decode_bytes"
+    sig: "decode_bytes :: proc(d: ^Decoder) -> ([]u8, Error)"
+    brief: "Decodes a byte string as a zero-copy view; decode_string/decode_u64/decode_bool decode typed values."
+  - name: "decode_string"
+    sig: "decode_string :: proc(d: ^Decoder) -> (string, Error)"
+    brief: "Decodes a canonical RLP string as a borrowed view."
+  - name: "decode_u64"
+    sig: "decode_u64 :: proc(d: ^Decoder) -> (u64, Error)"
+    brief: "Decodes a minimal big-endian unsigned integer."
+  - name: "decode_list"
+    sig: "decode_list :: proc(d: ^Decoder) -> (Decoder, Error)"
+    brief: "Returns a bounded child decoder over a list payload, incrementing depth."
+  - name: "validate"
+    sig: "validate :: proc(data: []u8) -> Error"
+    brief: "Validates a whole RLP payload as exactly one canonical item with no trailing bytes."
+example: |
+  import rlp "onaz:encoding/rlp"
+
+  e: rlp.Encoder
+  if rlp.encoder_init(&e, 128) != .None { return }
+  defer rlp.encoder_destroy(&e)
+  mark := rlp.list_begin(&e)
+  _ = rlp.encode_string(&e, "cat")
+  _ = rlp.encode_string(&e, "dog")
+  _ = rlp.list_end(&e, mark)
+  wire := rlp.encoder_bytes(&e)
+  d := rlp.decoder_init(wire)
+  child, err := rlp.decode_list(&d)
+  if err == .None {
+      cat, _ := rlp.decode_string(&child)
+      _ = cat
+  }

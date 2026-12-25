@@ -1,0 +1,78 @@
+import: "onaz:download/thumbnail"
+name: "thumbnail"
+path: "lib/download/thumbnail"
+brief: "Fetches, decodes, shrinks, and caches site thumbnails for downloads."
+details: >-
+  Site-thumbnail data path: derive a stable thumbnail URL from a page URL,
+  fetch once size-capped with onaz:net/http, decode and shrink to a 96x64
+  Cover tile via onaz:gfx/image, and cache decoded pixels as raw
+  premultiplied ARGB (fixed 24,592-byte file with magic FDMTMB01) using
+  crash-safe write/fsync/rename so the UI never decodes JPEG/PNG at paint
+  time.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/image", "onaz:net/http"]
+guide: "util-bt-dl"
+highlights:
+  - "Derives stable thumbnail URLs from YouTube and other page URLs."
+  - "Size-capped HTTP fetch and 96x64 Cover decode/cache with atomic cache writes."
+  - "Compact cached pixel format encode/decode and read-only cache lookup."
+api:
+  - name: "derive_thumbnail_url"
+    sig: "derive_thumbnail_url :: proc(page_url: string, allocator: mem.Allocator = context.allocator) -> (string, Error)"
+    brief: "Derives a thumbnail URL from a page URL."
+    details: >-
+      YouTube watch/shorts/embed/live/youtu.be URLs map to hqdefault;
+      unsupported sites return "" with .None.
+    example: |
+      url, err := thumbnail.derive_thumbnail_url(page_url)
+      if err == .None && len(url) > 0 { defer delete(url, context.allocator) }
+  - name: "fetch_and_store"
+    sig: "fetch_and_store :: proc(cache_dir: string, download_id: u64, url: string, allocator: mem.Allocator = context.allocator) -> Error"
+    brief: "Fetches a thumbnail once and stores it atomically in the cache."
+    details: >-
+      Blocking network call; run on a worker thread, never the UI thread.
+      Existing cache files are a no-op; body capped at MAX_FETCH_BYTES.
+    example: |
+      err := thumbnail.fetch_and_store(cache_dir, id, url)
+  - name: "load_thumbnail"
+    sig: "load_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, bool, Error)"
+    brief: "Loads and decodes a cached thumbnail."
+    details: >-
+      Missing cache returns ({}, false, .None); corrupt cache returns
+      .Corrupt_Cache. Free found images with gfx_image.image_free.
+    example: |
+      img, found, err := thumbnail.load_thumbnail(cache_dir, id)
+      if found { defer gfx_image.image_free(&img, context.allocator) }
+      _ = err
+  - name: "delete_thumbnail"
+    sig: "delete_thumbnail :: proc(cache_dir: string, download_id: u64, allocator: mem.Allocator = context.allocator) -> Error"
+    brief: "Deletes a cached thumbnail file; missing is ok."
+    example: |
+      err := thumbnail.delete_thumbnail(cache_dir, id)
+  - name: "encode_image"
+    sig: "encode_image :: proc(img: gfx_image.Canvas_Image, allocator: mem.Allocator = context.allocator) -> ([]u8, Error)"
+    brief: "Encodes a canvas image into the compact cache format."
+    example: |
+      data, err := thumbnail.encode_image(img)
+      if err == .None { defer delete(data, context.allocator) }
+  - name: "decode_cached"
+    sig: "decode_cached :: proc(data: []u8, allocator: mem.Allocator = context.allocator) -> (gfx_image.Canvas_Image, Error)"
+    brief: "Decodes cached image bytes."
+    example: |
+      img, err := thumbnail.decode_cached(data)
+      if err == .None { defer gfx_image.image_free(&img, context.allocator) }
+example: |
+  import gfx_image "onaz:gfx/image"
+  import "onaz:download/thumbnail"
+
+  url, err := thumbnail.derive_thumbnail_url(page_url)
+  if err == .None && len(url) > 0 {
+      defer delete(url, context.allocator)
+      err2 := thumbnail.fetch_and_store(cache_dir, download_id, url)
+      _ = err2
+  }
+  img, found, lerr := thumbnail.load_thumbnail(cache_dir, download_id)
+  if found { defer gfx_image.image_free(&img, context.allocator) }
+  _ = lerr

@@ -1,0 +1,51 @@
+import: "onaz:chain/evm/types"
+name: "types"
+path: "lib/chain/evm/types"
+brief: "Zero-dependency stack-allocated EVM primitives for U256, I256, addresses, hashes, signatures, Keccak-256, and units."
+details: >-
+  Zero-dependency, fixed-size EVM primitives: U256/I256 (little-endian
+  [4]u64 limbs), Address [20]u8 with EIP-55 checksums, Hash [32]u8, Bloom
+  [256]u8, Signature (EIP-155/EIP-2 low-S helpers), Unit Wei..Ether and
+  parse_units/format_units for arbitrary ERC-20 decimals. Keccak-256 uses
+  original 0x01 padding. Every *_buf form writes caller storage and
+  allocates nothing; allocating wrappers clone once with the supplied
+  allocator. Only core: imports; builds identically on every platform.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "chain-evm"
+highlights:
+  - "U256/I256 arithmetic, conversions, formatting, and Ethereum unit parsing and formatting."
+  - "Keccak-256, EIP-55 checksummed addresses, hashes, and EIP-2 low-S signature helpers."
+  - "Fixed-size stack values with no heap allocation on arithmetic primitives."
+api:
+  - name: "keccak256"
+    sig: "keccak256 :: proc(data: []u8) -> Hash"
+    brief: "Computes Ethereum Keccak-256 over one byte slice."
+  - name: "keccak256_multi"
+    sig: "keccak256_multi :: proc(parts: ..[]u8) -> Hash"
+    brief: "Hashes multiple slices in sequence without joining."
+  - name: "u256_from_u64"
+    sig: "u256_from_u64 :: proc(v: u64) -> U256"
+    brief: "Constructs a U256 from a u64."
+  - name: "parse_units"
+    sig: "parse_units :: proc(s: string, decimals: u8) -> (U256, Error)"
+    brief: "Parses a decimal amount at a given unit scale."
+  - name: "format_units"
+    sig: "format_units :: proc(v: U256, decimals: u8, allocator := context.allocator) -> string"
+    brief: "Formats a U256 at a given unit scale."
+  - name: "address_from_uncompressed_pubkey"
+    sig: "address_from_uncompressed_pubkey :: proc(pub64: [64]u8) -> Address"
+    brief: "Derives an address from a 64-byte uncompressed public key."
+  - name: "address_to_checksum"
+    sig: "address_to_checksum :: proc(addr: Address, allocator := context.allocator) -> string"
+    brief: "Formats an address with the EIP-55 checksum."
+example: |
+  import types "onaz:chain/evm/types"
+
+  one_ether, err := types.parse_units("1.0", u8(types.Unit.Ether))
+  addr := types.address_from_uncompressed_pubkey(pub64)
+  cs := types.address_to_checksum(addr)
+  defer delete(cs)
+  _ = one_ether; _ = err

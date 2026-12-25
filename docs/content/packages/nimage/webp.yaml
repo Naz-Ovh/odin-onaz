@@ -1,0 +1,94 @@
+import: "onaz:nimage/webp"
+name: "webp"
+path: "lib/nimage/webp"
+brief: "Pure-Odin, WASM-safe WebP still decoder (VP8L lossless, VP8 lossy, VP8X+ALPH) and lossless RGBA encoder."
+details: >-
+  Pure-Odin WebP codec with no OS calls, no foreign imports and only core:
+  dependencies. It demuxes RIFF/WebP chunks (VP8, VP8L, VP8X + ALPH, ICCP,
+  EXIF, XMP, ANIM/ANMF detection), decodes full VP8L lossless and VP8 keyframe
+  stills with checked dimension ceilings before allocation, supports raw and
+  VP8L-compressed ALPH planes and SIMD YUV conversion, and encodes lossless
+  RGBA8 VP8L with subtract-green, predictor and LZ77 transforms. Image output
+  is row-major packed RGBA8 (stride = width * 4), not premultiplied ARGB.
+  Animated files are detected by probe but decode returns Unsupported_Feature.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "gfx-image"
+highlights:
+  - "Zero-allocation probe borrows metadata slices and validates container chunks."
+  - "Full VP8L lossless and VP8 keyframe decode with ALPH support and dimension bomb ceilings."
+  - "Fast lossless encoder verified bit-exact against this decoder and libwebp."
+api:
+  - name: "probe"
+    sig: "probe :: proc(data: []u8) -> (Info, Error)"
+    brief: "Validates the WebP container and extracts O(1) metadata without allocating."
+    details: >-
+      Returns Info{width, height, kind, has_alpha, has_animation, iccp,
+      exif, xmp}; metadata slices borrow input data. Kind is Unknown, Lossy,
+      Lossless or Extended. All public failures use the Error enum (None,
+      Empty_Input, Invalid_Riff, Unsupported_Format, Invalid_Dimensions,
+      Dimensions_Too_Large, Corrupt_Bitstream, Unsupported_Feature,
+      Out_Of_Memory, Buffer_Too_Small).
+    example: |
+      info, err := webp.probe(data)
+      if err != .None { return }
+      if info.has_animation { return }
+  - name: "decode_rgba"
+    sig: "decode_rgba :: proc(data: []u8, opts := Decode_Options{}, allocator := context.allocator) -> (Image, Error)"
+    brief: "Decodes a still WebP into an owned row-major RGBA8 image."
+    details: >-
+      Decode_Options{max_width, max_height} zero fields default to 16384
+      (WEBP_MAX_LOSSLESS_DIMENSION; lossy cap 16383). Rejects animation with
+      Unsupported_Feature and unsupported lossy interframe/scaling/color
+      features. Image{pixels, width, height, stride, has_alpha, allocator}
+      is released with image_destroy.
+    example: |
+      img, err := webp.decode_rgba(data, webp.Decode_Options{max_width = 8192})
+      if err == .None {
+        defer webp.image_destroy(&img)
+      }
+  - name: "decode_rgba_into"
+    sig: "decode_rgba_into :: proc(dst: []u8, data: []u8, opts := Decode_Options{}) -> (Info, Error)"
+    brief: "Decodes a still WebP directly into caller RGBA storage."
+    details: >-
+      dst must cover width*height*4 bytes or decoding returns Buffer_Too_Small
+      before writing. Scratch still uses context.allocator for internal
+      transforms; the returned Info reports the decoded still's metadata.
+    example: |
+      dst := make([]u8, width * height * 4)
+      defer delete(dst)
+      info, err := webp.decode_rgba_into(dst, data)
+      _ = info; _ = err
+  - name: "encode_lossless_rgba"
+    sig: "encode_lossless_rgba :: proc(pixels: []u8, width, height: u32, opts := DEFAULT_ENCODE_OPTIONS, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes packed RGBA8 pixels into a lossless WebP RIFF byte slice."
+    details: >-
+      Encode_Options{use_subtract_green, use_predictor, use_lz77} defaults
+      all true in DEFAULT_ENCODE_OPTIONS. Validates dimensions and input
+      length; returns caller-owned bytes to delete with the same allocator.
+      Output does not use cross-color or palette transforms or a color cache.
+    example: |
+      out, err := webp.encode_lossless_rgba(img.pixels, img.width, img.height, webp.DEFAULT_ENCODE_OPTIONS, context.allocator)
+      if err == .None {
+        defer delete(out, context.allocator)
+      }
+  - name: "image_destroy"
+    sig: "image_destroy :: proc(img: ^Image)"
+    brief: "Frees a decoded WebP image and resets it to the zero value."
+    details: >-
+      Nil-safe release of img.pixels through the image's stored allocator.
+    example: |
+      webp.image_destroy(&img)
+example: |
+  import "onaz:nimage/webp"
+
+  img, derr := webp.decode_rgba(data)
+  if derr == .None {
+      defer webp.image_destroy(&img)
+      out, eerr := webp.encode_lossless_rgba(img.pixels, img.width, img.height)
+      if eerr == .None {
+          defer delete(out)
+      }
+  }

@@ -1,0 +1,231 @@
+import: "onaz:db/mysql"
+name: "mysql"
+path: "lib/db/mysql"
+brief: "Pure-Odin MySQL and MariaDB wire client with blocking and loop drivers, TLS, compression, transactions, and scanning."
+details: >-
+  Pure-Odin MySQL and MariaDB wire client with an OS-agnostic sans-I/O
+  core and thin blocking (core:net) and async (onaz:net/loop) drivers.
+  Implements handshake v10, capability negotiation, mysql_native_password,
+  caching_sha2_password fast/full auth (clear text over TLS or RSA-OAEP),
+  MariaDB client_ed25519, text and binary result sets, multiple result
+  sets and optional LOAD DATA LOCAL (disabled by default). TLS uses
+  onaz:crypto/tls; wire compression supports zlib and Zstandard with lazy
+  reusable codecs and a bounded 8 MiB decode window. Binary parameters use
+  COM_STMT_PREPARE/EXECUTE/CLOSE. Sanitizers, transactions/savepoints,
+  strict Struct_Plan scanning and fixed-slot Pool/Async_Pool are included.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:compress/zstd", "onaz:crypto/tls", "onaz:net/loop"]
+guide: "db-mysql"
+highlights:
+  - "Handshake v10, mysql_native_password, caching_sha2_password, MariaDB ed25519 auth, TLS, and zlib/zstd compressed framing."
+  - "Low-tier sans-I/O Core, blocking high-tier connect/exec/query_all, and async Async_Conn with pooling on the loop."
+  - "Binary prepared parameters, transactions with isolation/read-only modes, savepoints, strict struct scanning, and sanitizers."
+api:
+  - name: "connect"
+    sig: "connect :: proc(host: string, port: int, cfg: Client_Config, allocator := context.allocator) -> (conn: ^Conn, err: Error)"
+    brief: "Opens and authenticates a blocking MySQL/MariaDB connection."
+    details: "Client_Config covers user, password, database, use_tls, allow_cleartext_auth, compress_zlib, compress_zstd, zstd_compression_level, multi_statements, multi_results, allow_load_data_local, connect_attrs and tls_config."
+    example: |
+      conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{
+        user = "root", database = "app", use_tls = true, compress_zstd = true,
+      })
+      if err != .None { return }
+      defer mysql.close(conn)
+  - name: "close"
+    sig: "close :: proc(conn: ^Conn)"
+    brief: "Closes the connection and frees its buffers."
+  - name: "exec"
+    sig: "exec :: proc(conn: ^Conn, sql: string) -> Error"
+    brief: "Executes a SQL command."
+    example: |
+      err := mysql.exec(conn, "CREATE TABLE IF NOT EXISTS t (id BIGINT PRIMARY KEY)")
+  - name: "query_all"
+    sig: "query_all :: proc(conn: ^Conn, sql: string, allocator := context.allocator) -> (res: Query_Result, err: Error)"
+    brief: "Runs a query and returns result rows and columns."
+    details: "Query_Result owns columns and row Values; free with query_result_destroy."
+    example: |
+      res, err := mysql.query_all(conn, "SELECT id, name FROM t")
+      if err == .None { defer mysql.query_result_destroy(&res) }
+  - name: "query_result_destroy"
+    sig: "query_result_destroy :: proc(res: ^Query_Result)"
+    brief: "Frees a Query_Result allocated by query_all."
+  - name: "exec_params"
+    sig: "exec_params :: proc(c: ^Conn, sql: string, params: ..Query_Param) -> (OK_Packet, Error)"
+    brief: "Executes a binary prepared statement with parameters."
+    details: "COM_STMT_PREPARE/EXECUTE/CLOSE; Query_Param is union { i16, i32, i64, u64, f32, f64, bool, string, []u8 } with nil for NULL."
+    example: |
+      ok, err := mysql.exec_params(conn, "INSERT INTO t (name) VALUES (?)",
+        mysql.Query_Param("ada"))
+      _ = ok; _ = err
+  - name: "query_all_struct"
+    sig: "query_all_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Query_Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> ([]T, Error)"
+    brief: "Runs a parameterized query and scans rows into structs."
+    details: "Struct_Plan resolves db tags, offsets and Maybe tags once; owned fields are copied with allocator and freed via struct_values_destroy."
+    example: |
+      Row :: struct { id: i64 `db:"id"`, name: string `db:"name"` }
+      rows, err := mysql.query_all_struct(Row, conn,
+        "SELECT id, name FROM t WHERE id > ?", []mysql.Query_Param{mysql.Query_Param(i64(0))},
+        mysql.Scan_Options{strict_columns = true, validate_utf8 = true})
+      if err == .None { defer mysql.struct_values_destroy(Row, rows) }
+  - name: "query_one_struct"
+    sig: "query_one_struct :: proc($T: typeid, c: ^Conn, sql: string, params: []Query_Param = nil, opts := Scan_Options{}, allocator := context.allocator) -> (T, Error)"
+    brief: "Runs a parameterized query and scans exactly one row."
+  - name: "struct_value_destroy"
+    sig: "struct_value_destroy :: proc($T: typeid, dst: ^T, allocator := context.allocator)"
+    brief: "Frees owned string and byte fields of one scanned struct."
+  - name: "struct_values_destroy"
+    sig: "struct_values_destroy :: proc($T: typeid, values: []T, allocator := context.allocator)"
+    brief: "Frees owned fields of each scanned row and the slice."
+  - name: "tx_begin"
+    sig: "tx_begin :: proc(tx: ^Tx, conn: ^Conn, opts := Tx_Options{}) -> Error"
+    brief: "Starts a transaction with isolation and read-only options."
+    details: "Issues SET TRANSACTION ISOLATION LEVEL when requested and START TRANSACTION [READ ONLY]. Passing an active Tx returns Tx_Already_Active."
+    example: |
+      tx: mysql.Tx
+      mysql.tx_begin(&tx, conn, mysql.Tx_Options{isolation = .Read_Committed}) or_return
+      defer if tx.active { _ = mysql.tx_rollback(&tx) }
+      _ = mysql.tx_commit(&tx)
+  - name: "tx_commit"
+    sig: "tx_commit :: proc(tx: ^Tx) -> Error"
+    brief: "Commits the transaction."
+  - name: "tx_rollback"
+    sig: "tx_rollback :: proc(tx: ^Tx) -> Error"
+    brief: "Rolls back the transaction."
+  - name: "tx_savepoint"
+    sig: "tx_savepoint :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Creates an identifier-quoted savepoint."
+  - name: "tx_release"
+    sig: "tx_release :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Releases an identifier-quoted savepoint."
+  - name: "tx_rollback_to"
+    sig: "tx_rollback_to :: proc(tx: ^Tx, name: string) -> Error"
+    brief: "Rolls back to an identifier-quoted savepoint."
+  - name: "with_transaction"
+    sig: "with_transaction :: proc(conn: ^Conn, user_data: rawptr, fn: Tx_Callback, opts := Tx_Options{}) -> Error"
+    brief: "Runs fn in a transaction, committing on success and rolling back on error."
+  - name: "struct_plan_build"
+    sig: "struct_plan_build :: proc($T: typeid, cols: []Column_Def, opts := Scan_Options{}, allocator := context.allocator) -> (plan: Struct_Plan, err: Error)"
+    brief: "Builds a pre-resolved Struct_Plan from column metadata."
+  - name: "struct_plan_destroy"
+    sig: "struct_plan_destroy :: proc(plan: ^Struct_Plan)"
+    brief: "Frees optional spill storage for a Struct_Plan."
+  - name: "scan_binary_row_borrowed"
+    sig: "scan_binary_row_borrowed :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T) -> Error"
+    brief: "Scans a binary-protocol row into dst with zero allocation."
+  - name: "scan_text_row_borrowed"
+    sig: "scan_text_row_borrowed :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T) -> Error"
+    brief: "Scans a text-protocol row into dst with zero allocation."
+  - name: "scan_binary_row_owned"
+    sig: "scan_binary_row_owned :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T, allocator := context.allocator) -> Error"
+    brief: "Scans a binary row copying owned string and byte fields."
+  - name: "scan_text_row_owned"
+    sig: "scan_text_row_owned :: proc(plan: ^Struct_Plan, vals: []Value, dst: ^$T, allocator := context.allocator) -> Error"
+    brief: "Scans a text row copying owned string and byte fields."
+  - name: "quote_ident_into"
+    sig: "quote_ident_into :: proc(dst: []u8, ident: string) -> (written: int, err: Error)"
+    brief: "Writes a backtick-quoted identifier into a caller buffer."
+    details: "Doubles embedded backticks; rejects empty identifiers and NUL bytes."
+    example: |
+      buf: [128]u8
+      n, err := mysql.quote_ident_into(buf[:], "select")
+      _ = n; _ = err
+  - name: "quote_literal_into"
+    sig: "quote_literal_into :: proc(dst: []u8, text: string) -> (written: int, err: Error)"
+    brief: "Writes a single-quoted MySQL literal escaping quotes, backslash, CR, LF and Ctrl-Z."
+    details: "Injection-safe under NO_BACKSLASH_ESCAPES; use binary parameters for exact data in that mode."
+  - name: "quote_ident"
+    sig: "quote_ident :: proc(ident: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating identifier quoting wrapper."
+  - name: "quote_literal"
+    sig: "quote_literal :: proc(text: string, allocator := context.allocator) -> (out: string, err: Error)"
+    brief: "Allocating literal quoting wrapper."
+  - name: "pool_init"
+    sig: "pool_init :: proc(p: ^Pool, config: Pool_Config = {}) -> Error"
+    brief: "Initializes a fixed-array 128-slot per-loop pool."
+    details: "Defaults: max size 20, check delay 30 s, lifetime 3600 s, idle timeout 600 s, reserve 0, reserve timeout 5 s, waiter timeout 120 s, connect timeout 15 s, 25% jitter."
+    example: |
+      pool: mysql.Pool
+      mysql.pool_init(&pool) or_return
+      defer {
+        for ev in mysql.pool_destroy(&pool) { _ = ev }
+      }
+  - name: "pool_checkout"
+    sig: "pool_checkout :: proc(p: ^Pool, now_ms: i64) -> (res: Pool_Checkout, err: Error)"
+    brief: "Checks out a slot or returns a waiter token or connect request."
+    details: "Returned slots require COM_RESET_CONNECTION: on Pool_Action.Reset drive the command and call pool_reset_done."
+  - name: "pool_return"
+    sig: "pool_return :: proc(p: ^Pool, h: Pool_Handle, now_ms: i64) -> Error"
+    brief: "Returns a checked-out slot for reset and reuse."
+  - name: "pool_reset_done"
+    sig: "pool_reset_done :: proc(p: ^Pool, h: Pool_Handle) -> Error"
+    brief: "Marks COM_RESET_CONNECTION complete and makes the slot reusable."
+  - name: "pool_discard"
+    sig: "pool_discard :: proc(p: ^Pool, h: Pool_Handle) -> Error"
+    brief: "Discards a slot and marks its connection for close."
+  - name: "pool_reap"
+    sig: "pool_reap :: proc(p: ^Pool, now_ms: i64) -> (closed: int, err: Error)"
+    brief: "Evicts expired idle slots and wakes waiters."
+  - name: "async_conn_init"
+    sig: "async_conn_init :: proc(c: ^Async_Conn, l: ^nloop.Loop, cfg: Client_Config, cbs: Async_Conn_Callbacks, allocator := context.allocator) -> Error"
+    brief: "Initializes an async MySQL/MariaDB connection on a caller-owned loop."
+    details: "Async_Conn_Callbacks has on_ready, on_event, on_error, on_close and user_data; zero internal threads and zero locks."
+    example: |
+      cbs := mysql.Async_Conn_Callbacks{
+        on_ready = proc(c: ^mysql.Async_Conn, ud: rawptr) {},
+        on_event = proc(c: ^mysql.Async_Conn, ev: mysql.Event, ud: rawptr) {},
+      }
+      mysql.async_conn_init(&conn, l, mysql.Client_Config{user = "app"}, cbs) or_return
+  - name: "async_conn_connect_tcp"
+    sig: "async_conn_connect_tcp :: proc(c: ^Async_Conn, ep: net.Endpoint) -> Error"
+    brief: "Starts a nonblocking TCP connection for an async connection."
+  - name: "async_conn_connect_unix"
+    sig: "async_conn_connect_unix :: proc(c: ^Async_Conn, path: string) -> Error"
+    brief: "Starts a nonblocking Unix socket connection."
+  - name: "async_conn_query"
+    sig: "async_conn_query :: proc(c: ^Async_Conn, sql: string) -> Error"
+    brief: "Sends one nonblocking SQL query."
+  - name: "async_conn_ping"
+    sig: "async_conn_ping :: proc(c: ^Async_Conn) -> Error"
+    brief: "Sends COM_PING without blocking."
+  - name: "async_conn_reset_connection"
+    sig: "async_conn_reset_connection :: proc(c: ^Async_Conn) -> Error"
+    brief: "Sends COM_RESET_CONNECTION for pooled reuse."
+  - name: "async_conn_stmt_prepare"
+    sig: "async_conn_stmt_prepare :: proc(c: ^Async_Conn, sql: string) -> Error"
+    brief: "Sends COM_STMT_PREPARE for later binary execute."
+  - name: "async_conn_stmt_execute"
+    sig: "async_conn_stmt_execute :: proc(c: ^Async_Conn, stmt_id: u32, params: []Param, new_params_bound := true) -> Error"
+    brief: "Sends COM_STMT_EXECUTE with binary parameters."
+  - name: "async_conn_send_raw"
+    sig: "async_conn_send_raw :: proc(c: ^Async_Conn, wire_bytes: []u8) -> Error"
+    brief: "Sends raw frontend protocol bytes on an async connection."
+  - name: "async_conn_close"
+    sig: "async_conn_close :: proc(c: ^Async_Conn)"
+    brief: "Sends COM_QUIT best effort and closes the socket."
+  - name: "async_conn_destroy"
+    sig: "async_conn_destroy :: proc(c: ^Async_Conn)"
+    brief: "Releases async connection buffers and state."
+  - name: "async_pool_init"
+    sig: "async_pool_init :: proc(p: ^Async_Pool, l: ^nloop.Loop, cfg: Async_Pool_Config, allocator := context.allocator) -> Error"
+    brief: "Initializes a fixed-slot async pool bound to one loop."
+  - name: "async_pool_acquire"
+    sig: "async_pool_acquire :: proc(p: ^Async_Pool, now_ms: i64, cb: Async_Pool_Callback) -> Error"
+    brief: "Acquires an idle async slot, starts a connect or queues a FIFO waiter."
+  - name: "async_pool_release"
+    sig: "async_pool_release :: proc(p: ^Async_Pool, handle: Pool_Handle, now_ms: i64) -> Error"
+    brief: "Sends COM_RESET_CONNECTION and returns the slot on completion."
+  - name: "async_pool_sweep"
+    sig: "async_pool_sweep :: proc(p: ^Async_Pool, now_ms: i64) -> Error"
+    brief: "Reaps expired idle slots and times out waiters."
+  - name: "async_pool_destroy"
+    sig: "async_pool_destroy :: proc(p: ^Async_Pool)"
+    brief: "Closes every slot and frees pool memory."
+example: |
+  import mysql "onaz:db/mysql"
+
+  conn, err := mysql.connect("127.0.0.1", 3306, mysql.Client_Config{user = "root"})
+  if err != nil { return }
+  defer mysql.close(conn)
+  if err = mysql.exec(conn, "SELECT 1"); err != nil { return }

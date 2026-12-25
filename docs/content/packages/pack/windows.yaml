@@ -1,0 +1,50 @@
+import: "onaz:pack/windows"
+name: "pack_windows"
+path: "lib/pack/windows"
+brief: "Pure-Odin Windows Installer (.msi) builder plus PowerShell 7 install script generation."
+details: >-
+  App-agnostic, pure-Odin Windows Installer builder using MS-CFB v3, MS-CAB
+  v1.3 MSZIP, MSI tables, summary information and dialogs with optional
+  MsiEmbeddedUI embedding. Deterministic builds on Linux, Windows and macOS
+  with no WiX, MSI SDK or COM dependencies. Also renders PowerShell 7
+  install.ps1 online installers that read windows-manifest.json, verify
+  SHA-256 and call msiexec for user/machine/quiet/passive/custom dir or
+  uninstall.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:pack/core"]
+guide: "pack-app"
+highlights:
+  - "Pure-Odin MS-CFB v3 container, MS-CAB v1.3 MSZIP cabinet, MSI tables, summary information, and custom actions."
+  - "Built-in dialogs plus optional MsiEmbeddedUI DLL embedding, shortcuts, registry, and PATH entries."
+  - "Deterministic installers built on Linux, Windows, and macOS hosts with no WiX or COM dependencies."
+api:
+  - name: "build_msi"
+    sig: "build_msi :: proc(info: pack.App_Info, files: []pack.File_Entry, opts: Windows_Options, out_dir: string, allocator := context.allocator) -> (res: pack.Build_Result, err: pack.Error)"
+    brief: "Builds a Windows Installer .msi package and updates the manifest."
+    details: >-
+      Requires a non-empty braced opts.upgrade_code and at least one file.
+      Release the standalone result with pack.build_result_destroy.
+    example: |
+      res, err := windows.build_msi(info, files, opts, "dist")
+      if err == .None { defer pack.build_result_destroy(&res, context.allocator) }
+  - name: "render_pwsh_script"
+    sig: "render_pwsh_script :: proc(opts: Pwsh_Script_Options, allocator := context.allocator) -> (string, pack.Error)"
+    brief: "Renders a PowerShell 7 online installer script."
+    example: |
+      text, err := windows.render_pwsh_script(pwsh_opts, context.allocator)
+      if err == .None { defer delete(text, context.allocator) }
+  - name: "write_pwsh_script"
+    sig: "write_pwsh_script :: proc(opts: Pwsh_Script_Options, out_dir: string, file_name := \"install.ps1\", allocator := context.allocator) -> (string, pack.Error)"
+    brief: "Writes a PowerShell 7 installer script to disk."
+    example: |
+      path, err := windows.write_pwsh_script(pwsh_opts, "dist")
+      if err == .None { defer delete(path, context.allocator) }
+example: |
+  import "onaz:pack/windows"
+
+  res, err := windows.build_msi(info, files, opts, out_dir)
+  if err == .None {
+      defer delete(res.path, context.allocator)
+  }

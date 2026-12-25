@@ -1,0 +1,11 @@
+id: "ui"
+title: "User Interface"
+description: "Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels."
+packages:
+  - "onaz:ui"
+  - "onaz:ui/theme"
+  - "onaz:ui/overlay"
+  - "onaz:ui/tooltip"
+  - "onaz:ui/toast"
+  - "onaz:ui/dialog"
+  - "onaz:ui/color_picker"

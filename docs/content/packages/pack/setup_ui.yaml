@@ -1,0 +1,79 @@
+import: "onaz:pack/setup_ui"
+name: "pack_setup_ui"
+path: "lib/pack/setup_ui"
+brief: "Customizable two-column graphical installer wizard built on the Onaz UI stack."
+details: >-
+  Customizable 680x460 two-column graphical installer wizard built purely
+  on onaz:ui, onaz:ui/theme, onaz:gfx/canvas and onaz:ui/app with zero OS APIs
+  and clean cross-compilation. Custom draggable titlebar, branding/step
+  sidebar, animated gradient progress bar and light/dark themes. Two modes:
+  preset run_window or embeddable wizard_build/wizard_commit inside a
+  custom UI frame loop with optional titlebar_drag_rect and
+  stamp_window_chrome.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:ui/app", "onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
+guide: "pack-app"
+highlights:
+  - "680x460 two-column wizard with custom draggable titlebar, step sidebar, animated progress bar, and light/dark themes."
+  - "Preset run_window launcher or embeddable wizard_build and wizard_commit inside a custom UI frame loop."
+  - "Zero OS APIs and zero idle CPU through onaz:ui/app runner integration; cross-compiles to Linux, Windows, and macOS."
+api:
+  - name: "wizard_state_init"
+    sig: "wizard_state_init :: proc(state: ^Wizard_State, install_dir := \"\", already_installed := false)"
+    brief: "Initializes wizard state with an install directory and preset."
+    example: |
+      state: setup.Wizard_State
+      setup.wizard_state_init(&state, install_dir)
+  - name: "wizard_add_part"
+    sig: "wizard_add_part :: proc(state: ^Wizard_State, opt: Part_Option) -> bool"
+    brief: "Adds an optional install part to the wizard."
+    details: >-
+      Up to MAX_PARTS (8) parts; returns false when full. Part_Option
+      carries id, title, description, size_bytes, required and selected.
+    example: |
+      ok := setup.wizard_add_part(&state, setup.Part_Option{
+        id = "core", title = "Core", size_bytes = 12_000_000, required = true, selected = true,
+      })
+  - name: "wizard_build"
+    sig: "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> (Wizard_Action, ui.Error)"
+    brief: "Builds the wizard widgets inside a UI frame."
+    details: >-
+      Returns the action staged for this build; call wizard_commit after
+      frame_end commits.
+    example: |
+      action, err := setup.wizard_build(&ctx, wizard_cfg, &state)
+      _ = action; _ = err
+  - name: "wizard_commit"
+    sig: "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action"
+    brief: "Commits staged edits and navigation after frame_end."
+    example: |
+      committed_action := setup.wizard_commit(&state)
+  - name: "run_window"
+    sig: "run_window :: proc(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator := context.allocator) -> bool"
+    brief: "Launches a ready-made themed installer window."
+    details: >-
+      Opens the 680x460 Onaz window and loops through onaz:ui/app with zero
+      idle CPU unless the page is Progress. Setup_Callbacks supplies
+      on_action and on_tick hooks. Returns false on init failure.
+    example: |
+      ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
+      _ = ok
+  - name: "titlebar_drag_rect"
+    sig: "titlebar_drag_rect :: proc(ctx: ^ui.Context, phys_w, scale_permille: i32) -> canvas.Rect"
+    brief: "Returns the draggable custom titlebar rectangle."
+    example: |
+      rect := setup.titlebar_drag_rect(&ctx, win.phys_w, win.scale_permille)
+  - name: "stamp_window_chrome"
+    sig: "stamp_window_chrome :: proc(ctx: ^ui.Context, surface: ^canvas.Canvas, th: ^theme.Theme, custom_titlebar: bool)"
+    brief: "Paints caption buttons and window chrome overlays."
+    example: |
+      setup.stamp_window_chrome(&ctx, surface, &th, true)
+example: |
+  import setup "onaz:pack/setup_ui"
+
+  state: setup.Wizard_State
+  setup.wizard_state_init(&state, install_dir)
+  ok := setup.run_window(cfg, &state, callbacks, &th, text_iface)
+  _ = ok

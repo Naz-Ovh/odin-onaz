@@ -1,0 +1,44 @@
+import: "onaz:download/detect/youtube"
+name: "youtube"
+path: "lib/download/detect/youtube"
+brief: "YouTube URL parsing, Innertube resolution, itag tables, captions, and JS challenge solver scripts."
+details: >-
+  YouTube URL parsing, watch-page and player-response extraction, Innertube
+  client chain resolution, itag tables, captions, Google Drive playback
+  answers and stream menu building. Challenge scripts are evaluated through
+  a supplied Js_Eval_Hook so QuickJS stays out of the parent package.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http"]
+guide: "util-bt-dl"
+highlights:
+  - "Watch-page and player-response extraction, InnerTube client chain, itag table, and menu building."
+  - "Streams, captions, Google Drive playback answers, and progress merging per itag."
+  - "Hook-based JS challenge solver keeps QuickJS out of the parent package."
+api:
+  - name: "video_id_from_url"
+    sig: "video_id_from_url :: proc(url: string) -> (string, bool)"
+    brief: "Extracts the YouTube video ID from a URL."
+    example: |
+      id, ok := youtube.video_id_from_url(page_url)
+  - name: "resolve_video"
+    sig: "resolve_video :: proc(page: Page_Data, options: Resolve_Options, allocator: runtime.Allocator) -> (Yt_Video, Youtube_Error)"
+    brief: "Resolves page data through watch page and InnerTube steps."
+    example: |
+      video, err := youtube.resolve_video(page, options, allocator)
+      _ = video; _ = err
+  - name: "solve_batch"
+    sig: "solve_batch :: proc(solver: Solver_Context, player_js: string, tasks: []Solver_Task, allocator: runtime.Allocator) -> ([]Solver_Result, Youtube_Error)"
+    brief: "Evaluates player challenge scripts through the supplied Js_Eval_Hook."
+    example: |
+      results, err := youtube.solve_batch(solver, player_js, tasks, allocator)
+      _ = results; _ = err
+example: |
+  import "onaz:download/detect/youtube"
+
+  id, ok := youtube.video_id_from_url(page_url)
+  if ok {
+      // fetch Page_Data with onaz:net/http, then call youtube.resolve_video
+      _ = id
+  }

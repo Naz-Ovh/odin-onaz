@@ -1,0 +1,70 @@
+import: "onaz:download/detect"
+name: "detect"
+path: "lib/download/detect"
+brief: "Pure-Odin HLS/DASH manifest parsers and site media detection and menu builders."
+details: >-
+  Pure-Odin media manifest parsers and video detection/menu builders: HLS
+  master/media playlists (variants, renditions, segments, byte ranges,
+  AES-128 keys, fMP4 maps), DASH MPD (Period/AdaptationSet/Representation,
+  BaseURL chains, SegmentTemplate/List/Base, sidx), URL sniffing and panel
+  gating, segment patterns, sorted deduplicated Video_Menu builders and
+  page-data handlers for Facebook, Instagram, TikTok and X/Twitter. No
+  network I/O; callers fetch bodies and own displayed choices.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "util-bt-dl"
+highlights:
+  - "HLS master/media playlist and DASH MPD parsing with segment templates, timelines, byte ranges, and encryption metadata."
+  - "Media URL sniffing, panel gating, segment patterns, and sorted deduplicated video menu builders."
+  - "Facebook, Instagram, TikTok, and X/Twitter page-data handlers with unified site dispatch."
+api:
+  - name: "parse_hls_playlist"
+    sig: "parse_hls_playlist :: proc(base, text: string, allocator := context.allocator) -> (playlist: Playlist, err: Error)"
+    brief: "Parses an HLS master or media playlist."
+    details: >-
+      Playlist is a Master_Playlist or Media_Playlist; release with
+      playlist_destroy. Segment counts are capped at MAX_SEGMENTS and
+      arithmetic on untrusted values is checked or saturating.
+    example: |
+      playlist, err := detect.parse_hls_playlist(base_url, text)
+      if err == nil { defer detect.playlist_destroy(playlist) }
+  - name: "parse_mpd"
+    sig: "parse_mpd :: proc(manifest, text: string, allocator := context.allocator) -> (mpd: Mpd, err: Error)"
+    brief: "Parses a DASH MPD manifest."
+    example: |
+      mpd, err := detect.parse_mpd(manifest_url, text)
+      if err == nil { defer detect.mpd_destroy(mpd) }
+  - name: "detect_page_menus"
+    sig: "detect_page_menus :: proc(page_url: string, scripts: []string, target_id: string, target_code: string, allocator := context.allocator) -> [dynamic]Video_Menu"
+    brief: "Detects all video menus for a page from its script payloads."
+    details: >-
+      Dispatches by host (Instagram, TikTok, X, else Facebook). Destroy
+      each menu with video_menu_destroy and delete the dynamic array.
+    example: |
+      menus := detect.detect_page_menus(page_url, scripts, target_id, target_code)
+      defer {
+        for m in menus { detect.video_menu_destroy(m) }
+        delete(menus)
+      }
+  - name: "detect_page_scripts"
+    sig: "detect_page_scripts :: proc(page_url: string, scripts: []string, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)"
+    brief: "Detects the first video menu for a page."
+    example: |
+      menu, ok, err := detect.detect_page_scripts(page_url, scripts)
+      if err == nil && ok { defer detect.video_menu_destroy(menu) }
+  - name: "detect_media_body"
+    sig: "detect_media_body :: proc(url: string, body: string, config: ^Panel_Config, allocator := context.allocator) -> (menu: Video_Menu, ok: bool, err: Error)"
+    brief: "Turns an HLS or DASH body into a video menu."
+    example: |
+      menu, ok, err := detect.detect_media_body(url, body, &panel_cfg)
+      if err == nil && ok { defer detect.video_menu_destroy(menu) }
+example: |
+  import "onaz:download/detect"
+
+  playlist, err := detect.parse_hls_playlist(base_url, manifest_text, context.allocator)
+  if err == nil {
+      defer detect.playlist_destroy(playlist)
+  }
+  _ = playlist

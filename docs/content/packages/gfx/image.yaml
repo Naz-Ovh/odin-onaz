@@ -1,0 +1,78 @@
+import: "onaz:gfx/image"
+name: "gfx_image"
+path: "lib/gfx/image"
+brief: "Decodes PNG and JPEG bytes into canvas pixels and builds area-average thumbnails."
+details: >-
+  Pure core:image/png and core:image/jpeg decoding with no OS APIs or new
+  dependencies. decode sniffs format, reads declared dimensions from PNG
+  IHDR or the first JPEG SOF before decoding, rejects over-limit or
+  malformed headers, expands grayscale/palette/tRNS PNGs to RGBA, and
+  converts to packed premultiplied ARGB ready for onaz:gfx/canvas. CMYK/YCCK
+  JPEG is rejected as Unsupported_Image. thumbnail and decode_thumbnail use
+  exact area-averaging in premultiplied space with Fit and Cover modes;
+  every allocating proc is @(require_results) and pairs with image_free.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas"]
+guide: "gfx-image"
+highlights:
+  - "Pure Odin PNG/JPEG sniffing and decoding with dimension limits checked before decode."
+  - "Area-average Fit or Cover thumbnails and one-call decode_thumbnail."
+  - "Outputs packed premultiplied ARGB pixels directly usable by onaz:gfx/canvas."
+api:
+  - name: "decode"
+    sig: "decode :: proc(data: []u8, allocator: mem.Allocator = context.allocator, options: Decode_Options = {}) -> (Canvas_Image, Decode_Error)"
+    brief: "Sniffs and decodes PNG or JPEG bytes into a premultiplied canvas image."
+    details: >-
+      Decode_Options{max_width, max_height} ceilings default per axis to 4096
+      (DEFAULT_MAX_WIDTH/HEIGHT). Sniff magic, validate declared header
+      dimensions, decode with alpha added, then convert samples to packed
+      premultiplied ARGB. On error returns the zero Canvas_Image; on
+      success release with image_free.
+    example: |
+      img, err := gfx_image.decode(png_bytes, context.allocator, {max_width = 2048, max_height = 2048})
+      if err == .None {
+        defer gfx_image.image_free(&img)
+      }
+  - name: "decode_thumbnail"
+    sig: "decode_thumbnail :: proc(data: []u8, dst_w, dst_h: i32, mode: Thumbnail_Mode = .Fit, allocator: mem.Allocator = context.allocator, options: Decode_Options = {}) -> (Canvas_Image, Decode_Error)"
+    brief: "Decodes an image and immediately scales it to the requested thumbnail size."
+    details: >-
+      Decodes the full source with options, computes Fit or Cover geometry,
+      scales with integer-exact fractional area weights, and frees the
+      full-size intermediate before returning the thumbnail. Cover yields
+      exactly dst_w x dst_h from a centred crop.
+    example: |
+      thumb, derr := gfx_image.decode_thumbnail(jpeg_bytes, 96, 64, .Cover)
+      if derr == .None {
+        defer gfx_image.image_free(&thumb)
+      }
+  - name: "thumbnail"
+    sig: "thumbnail :: proc(src: Canvas_Image, dst_w, dst_h: i32, mode: Thumbnail_Mode = .Fit, allocator: mem.Allocator = context.allocator) -> (Canvas_Image, Decode_Error)"
+    brief: "Creates an area-average Fit or Cover thumbnail from a decoded image."
+    details: >-
+      Scales an already-decoded Canvas_Image with exact area averaging in
+      premultiplied space; Fit returns the largest aspect-preserving size
+      inside the request, Cover crops centrally to dst_w x dst_h. The source
+      is borrowed and unchanged.
+    example: |
+      small, err := gfx_image.thumbnail(img, 48, 48, .Fit)
+      if err == .None {
+        defer gfx_image.image_free(&small)
+      }
+  - name: "image_free"
+    sig: "image_free :: proc(img: ^Canvas_Image, allocator: mem.Allocator = context.allocator)"
+    brief: "Frees a decoded canvas image pixel buffer."
+    details: >-
+      Releases img.pixels with allocator and resets the image to its zero
+      value. Safe on nil and zero values; call exactly once per success path.
+    example: |
+      gfx_image.image_free(&img)
+example: |
+  import gfx_image "onaz:gfx/image"
+
+  thumb, derr := gfx_image.decode_thumbnail(jpeg_bytes, 96, 64, .Cover)
+  if derr == .None {
+      defer gfx_image.image_free(&thumb)
+  }

@@ -1,0 +1,85 @@
+import: "onaz:crypto/slip10"
+name: "slip10"
+path: "lib/crypto/slip10"
+brief: "SLIP-0010 Ed25519 hierarchical deterministic key derivation for Solana and Sui accounts."
+details: >-
+  SLIP-0010 Ed25519 hierarchical deterministic keys over HMAC-SHA-512 from
+  core:crypto/hmac and core:crypto/ed25519. Takes the same 16..64-byte seed
+  as bip39 and mirrors bip32 API naming, but Ed25519 derivation is
+  hardened-only (non-hardened index returns Not_Hardened). Public keys are
+  32-byte Ed25519 keys; public_key_slip10 prefixes 0x00 for the 33-byte form;
+  fingerprints are HASH160 via onaz:crypto/ripemd160. Solana account helper
+  returns the secret and public key at m/44'/501'/account'/0'; sui_account
+  at m/44'/784'/account'/0'/0'. Caller owns and wipes returned secrets.
+  Intermediate secrets are zeroed on all paths and fallible procs are
+  @(require_results).
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:crypto/ripemd160"]
+guide: "crypto-hd"
+highlights:
+  - "HMAC-SHA-512 Ed25519 master keys, hardened child derivation, and path parsing matching BIP-32 rules."
+  - "Solana and Sui account helpers, 32-byte and 33-byte SLIP-0010 public keys, and fingerprints."
+  - "Key wiping and tests against SLIP-0010 vectors and pinned Solana/Sui mnemonic accounts."
+api:
+  - name: "master_from_seed"
+    sig: "master_from_seed :: proc(seed: []u8) -> (Key, Error)"
+    brief: "Derives the SLIP-0010 Ed25519 master key from a seed."
+    details: >-
+      Seed length must be 16..64 bytes; HMAC-SHA512 with key "ed25519 seed"
+      produces key and chain code. HMAC output is wiped and the returned Key
+      should be wiped with key_wipe.
+    example: |
+      master, err := slip10.master_from_seed(seed)
+      if err == .None { defer slip10.key_wipe(&master) }
+  - name: "derive_child"
+    sig: "derive_child :: proc(key: Key, index: u32) -> (Key, Error)"
+    brief: "Performs one hardened CKD step."
+    details: >-
+      Ed25519 derivation accepts hardened indexes only; non-hardened returns
+      Not_Hardened, depth 255 returns Depth_Overflow, and invalid derived
+      material returns Invalid_Index/Crypto_Failed. Wipes intermediate
+      secrets.
+    example: |
+      child, err := slip10.derive_child(master, 0x8000002c)
+      _ = child; _ = err
+  - name: "derive_path"
+    sig: "derive_path :: proc(seed: []u8, path: string) -> (Key, Error)"
+    brief: "Derives a key from seed along a hardened path."
+    details: >-
+      Parses and applies all path components as hardened (accepts ', h, H
+      suffixes; rejects non-hardened and malformed segments). Returns the
+      derived Key; caller wipes.
+    example: |
+      account, err := slip10.derive_path(seed, "m/44'/501'/0'/0'")
+      if err == .None { defer slip10.key_wipe(&account) }
+  - name: "solana_account"
+    sig: "solana_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
+    brief: "Derives the Solana account secret and public key."
+    details: >-
+      Derives m/44'/501'/account'/0' and returns (secret, raw pubkey). Caller
+      must wipe secret with mem.zero_explicit; intermediate keys are wiped.
+    example: |
+      secret, pub, err := slip10.solana_account(seed, 0)
+      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      _ = pub
+  - name: "sui_account"
+    sig: "sui_account :: proc(seed: []u8, account: u32) -> ([32]u8, [32]u8, Error)"
+    brief: "Derives the Sui account secret and public key."
+    details: >-
+      Derives m/44'/784'/account'/0'/0' and returns (secret, raw pubkey).
+      Caller wipes secret; intermediate keys and HMAC outputs are wiped.
+    example: |
+      secret, pub, err := slip10.sui_account(seed, 0)
+      if err == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+      _ = pub
+example: |
+  import "core:mem"
+  import slip10 "onaz:crypto/slip10"
+
+  master, err := slip10.master_from_seed(seed)
+  account, aerr := slip10.derive_path(seed, "m/44'/501'/0'/0'")
+  secret, pub, serr := slip10.solana_account(seed, 0)
+  if serr == .None { defer mem.zero_explicit(&secret, size_of(secret)) }
+  _ = master; _ = account; _ = pub; _ = err; _ = aerr

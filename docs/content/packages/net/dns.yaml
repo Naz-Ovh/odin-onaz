@@ -1,0 +1,101 @@
+import: "onaz:net/dns"
+name: "dns"
+path: "lib/net/dns"
+brief: "Sans-I/O DNS resolver state machine plus a blocking resolver and resolver configuration."
+details: >-
+  An allocation-free resolver state machine that does no I/O plus a
+  small blocking resolver on core:net. query_begin, query_next_send,
+  query_on_reply and query_on_timeout drive parallel A/AAAA queries,
+  search/ndots candidates, server failover and TCP fallback on TC. The
+  wire codec implements RFC 1035/3596/6891 with compression-pointer loop
+  and bounds checks, CNAME chains, EDNS0 1232-byte UDP payloads and
+  random IDs. Config loaders read resolv.conf and hosts on Linux/macOS
+  and GetAdaptersAddresses plus hosts on Windows. resolve returns
+  addresses interleaved IPv6-first for Happy Eyeballs.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "net-loop"
+highlights:
+  - "Event-loop friendly query state machine that emits encoded sends and consumes replies or timeouts."
+  - "System resolver config parsing for resolv.conf, hosts, and platform default nameservers."
+  - "Happy Eyeballs address ordering and request/response matching without allocation in the state machine."
+api:
+  - name: "resolve"
+    sig: "resolve :: proc(host: string, allocator := context.allocator) -> ([]net.Address, Error)"
+    brief: "Blocking resolver using the host resolver configuration."
+    details: >-
+      IP literals and hosts entries short-circuit the network. Drives the
+      state machine with UDP/TCP through core:net and returns addresses
+      interleaved IPv6-first for Happy Eyeballs; free with delete(addrs, allocator).
+    example: |
+      addrs, err := dns.resolve("example.com")
+      if err == .None {
+        defer delete(addrs)
+      }
+  - name: "load_config"
+    sig: "load_config :: proc(allocator := context.allocator) -> (Config, Error)"
+    brief: "Loads the platform resolver configuration."
+    details: "Linux/macOS parse resolv.conf nameservers, search/domain and options; Windows collects DNS servers from GetAdaptersAddresses. Free with config_destroy."
+  - name: "load_hosts"
+    sig: "load_hosts :: proc(allocator := context.allocator) -> ([]Hosts_Entry, Error)"
+    brief: "Loads hosts-file entries for the platform."
+    details: "Free with hosts_destroy."
+  - name: "parse_resolv_conf"
+    sig: "parse_resolv_conf :: proc(text: string, allocator := context.allocator) -> (cfg: Config, err: Error)"
+    brief: "Parses resolv.conf text into a resolver Config."
+    details: "Supports nameserver, search/domain, options ndots/timeout/attempts and bounded search list handling."
+    example: |
+      cfg, err := dns.parse_resolv_conf("nameserver 127.0.0.1\\noptions ndots:2\\n")
+      if err == .None { defer dns.config_destroy(&cfg) }
+  - name: "parse_hosts"
+    sig: "parse_hosts :: proc(text: string, allocator := context.allocator) -> (entries: []Hosts_Entry, err: Error)"
+    brief: "Parses hosts-file text into entries."
+  - name: "query_begin"
+    sig: "query_begin :: proc(q: ^Query, name: string, family_mask: Family_Mask, conf: ^Config) -> Query"
+    brief: "Initializes a query state machine for a name and address family mask."
+    details: "Borrows name, conf and the conf search slice for the query lifetime. Family_Mask is FAMILY_IP4, FAMILY_IP6 or FAMILY_BOTH."
+    example: |
+      q := dns.Query{}
+      _ = dns.query_begin(&q, "example.com", dns.FAMILY_BOTH, &cfg)
+  - name: "query_next_send"
+    sig: "query_next_send :: proc(q: ^Query) -> (server: net.Endpoint, packet: []u8, transport: Transport, deadline: time.Tick)"
+    brief: "Returns the next outgoing DNS packet and its deadline."
+    details: "packet == nil means nothing to send now; the packet buffer is reused on the next call. TCP uses two-byte length framing around packet."
+  - name: "query_on_reply"
+    sig: "query_on_reply :: proc(q: ^Query, bytes: []u8) -> (Status, Answer)"
+    brief: "Consumes a DNS reply and advances the query state."
+    details: "Mismatched or malformed replies are ignored and return Pending. Status is Pending, Answered, NotFound or Failed."
+    example: |
+      status, answer := dns.query_on_reply(&q, reply_bytes)
+      if status == .Answered {
+        for rec in answer.records { _ = rec.address }
+      }
+  - name: "query_on_timeout"
+    sig: "query_on_timeout :: proc(q: ^Query) -> Status"
+    brief: "Expires awaiting sends and advances to the next server or attempt."
+    details: "Call at the deadline returned by query_next_send."
+  - name: "parse_message"
+    sig: "parse_message :: proc(data: []u8, out: ^Parsed_Message) -> Error"
+    brief: "Decodes a DNS message into fixed-capacity Parsed_Message storage."
+    details: "Compression pointers are loop- and bounds-checked; records and names live in Parsed_Message storage."
+  - name: "build_query"
+    sig: "build_query :: proc(name: string, qtype: Record_Type, allocator := context.allocator) -> (packet: []u8, id: u16, err: Error)"
+    brief: "Builds an EDNS0 query packet with a random transaction id."
+    example: |
+      packet, id, err := dns.build_query("example.com", .AAAA)
+      _ = id; _ = packet; _ = err
+  - name: "order_addresses"
+    sig: "order_addresses :: proc(addresses: []net.Address, allocator := context.allocator) -> ([]net.Address, Error)"
+    brief: "Returns Happy Eyeballs ordered addresses interleaved IPv6-first."
+example: |
+  import "onaz:net/dns"
+
+  addrs, err := dns.resolve("example.com", context.allocator)
+  if err == .None {
+    defer delete(addrs, context.allocator)
+    for addr in addrs {
+      _ = addr // attach a port and feed onaz:net/dial
+    }
+  }

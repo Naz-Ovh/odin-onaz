@@ -1,0 +1,128 @@
+import: "onaz:chain/sui/core"
+name: "sui_core"
+path: "lib/chain/sui/core"
+brief: "Pure-Odin Sui keypairs, Bech32 private keys, addresses, intent signing, and BCS TransactionData."
+details: >-
+  Pure-Odin Sui primitives: Ed25519 keypairs from seed, mnemonic
+  (m/44'/784'/account'/0'/0') or suiprivkey Bech32; 0x-hex addresses derived
+  as BLAKE2b-256(flag || pubkey); Sui intent digests with BLAKE2b-256;
+  base64 serialized Ed25519 signatures (flag || sig || pubkey, 97 bytes);
+  BCS TransactionData V1 codecs for all seven commands with strict
+  transaction_data_from_bytes; pay_sui builder; and Base58 transaction
+  digest involving "TransactionData::". Object digest serde bytes include
+  length prefix 0x20 and MakeMoveVec occupies tag 5 after Publish. No OS,
+  network, files or foreign code; keypair_wipe zeroes secret state and all
+  returned slices/strings are caller-owned.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:crypto/bip39", "onaz:crypto/slip10", "onaz:encoding/base58", "onaz:encoding/bcs"]
+guide: "chain-sui"
+highlights:
+  - "Ed25519 keypairs from seed, mnemonic, or suiprivkey Bech32 and 0x-hex address formatting."
+  - "Sui intent message digests for TransactionData and PersonalMessage with base64 serialized signatures."
+  - "BCS TransactionData V1 codec, pay_sui builder, transaction digest, and signature verification."
+api:
+  - name: "keypair_from_mnemonic"
+    sig: "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)"
+    brief: "Derives a Sui Ed25519 keypair from a BIP-39 mnemonic."
+    details: >-
+      Runs BIP-39 to_seed then SLIP-0010 Sui derivation
+      m/44'/784'/account'/0'/0'; wipes the seed and intermediate secret. The
+      returned Keypair owns secret/public/address bytes in plain fixed
+      arrays; wipe with keypair_wipe on every exit path.
+    example: |
+      kp, err := sui.keypair_from_mnemonic(mnemonic, "")
+      if err == .None { defer sui.keypair_wipe(&kp) }
+  - name: "keypair_address"
+    sig: "keypair_address :: proc(kp: Keypair) -> Address"
+    brief: "Derives the Sui address for a keypair."
+    details: >-
+      Returns the Keypair's cached address (BLAKE2b-256 of 0x00 || Ed25519
+      public key). Infallible; no allocation.
+    example: |
+      addr := sui.keypair_address(kp)
+  - name: "address_from_hex"
+    sig: "address_from_hex :: proc(s: string) -> (Address, Error)"
+    brief: "Parses a 0x-hex Sui address."
+    details: >-
+      Accepts optional 0x/0X and 1..64 hex digits (left-padded to 32 bytes);
+      rejects empty, >64 digits or invalid hex. Address is distinct [32]u8.
+    example: |
+      addr, err := sui.address_from_hex("0xa2d14fad...")
+      _ = addr; _ = err
+  - name: "address_to_hex"
+    sig: "address_to_hex :: proc(addr: Address, allocator := context.allocator) -> string"
+    brief: "Formats an address as 0x plus 64 lowercase hex digits."
+    details: >-
+      Allocates 66-byte canonical string with allocator; caller deletes.
+      address_to_hex_buf writes into caller [66]u8 without allocation.
+    example: |
+      text := sui.address_to_hex(addr)
+      defer delete(text)
+  - name: "pay_sui"
+    sig: "pay_sui :: proc(sender: Address, recipient: Address, amount: u64, gas_coins: []Object_Ref, gas_price: u64, gas_budget: u64, allocator := context.allocator) -> (Transaction_Data, Error)"
+    brief: "Builds a pay_sui TransactionData V1."
+    details: >-
+      Builds one-recipient SUI payment with Pure amount/recipient inputs,
+      SplitCoins(GasCoin, [Input(0)]) and TransferObjects([NestedResult(0,0)],
+      Input(1)) commands, gas payment owned by sender and None expiration.
+      Returned Transaction_Data owns allocations; destroy with
+      transaction_data_destroy. gas_coins slice is borrowed.
+    example: |
+      tx, err := sui.pay_sui(sender, recipient, 1_000, gas_coins, 1_000, 1_000_000)
+      if err == .None { defer sui.transaction_data_destroy(&tx) }
+  - name: "transaction_bytes"
+    sig: "transaction_bytes :: proc(tx: Transaction_Data, allocator := context.allocator) -> ([]u8, Error)"
+    brief: "Encodes TransactionData to BCS bytes."
+    details: >-
+      Serializes TransactionData V1 via BCS codec into caller-owned bytes;
+      caller deletes with allocator. transaction_digest_bytes/digest hash BCS
+      bytes with "TransactionData::" prefix and BLAKE2b-256.
+    example: |
+      raw, err := sui.transaction_bytes(tx)
+      if err == .None { defer delete(raw) }
+  - name: "transaction_digest"
+    sig: "transaction_digest :: proc(tx: Transaction_Data, allocator := context.allocator) -> (string, Error)"
+    brief: "Computes the Base58 transaction digest."
+    details: >-
+      Returns Base58(BLAKE2b-256("TransactionData::" || BCS TransactionData))
+      as an owned string; delete with allocator. transaction_digest_bytes
+      exposes the raw 32-byte digest.
+    example: |
+      digest, err := sui.transaction_digest(tx)
+      if err == .None { defer delete(digest) }
+  - name: "sign_transaction"
+    sig: "sign_transaction :: proc(kp: Keypair, tx_bytes: []u8, allocator := context.allocator) -> (string, Error)"
+    brief: "Signs transaction bytes and returns a base64 serialized signature."
+    details: >-
+      Computes scope-0 intent digest over tx_bytes and Ed25519 signs it; the
+      returned base64 string encodes flag 0x00 || sig || pubkey (97 bytes).
+      Caller frees the string with allocator.
+    example: |
+      sig, err := sui.sign_transaction(kp, tx_bytes)
+      if err == .None { defer delete(sig) }
+  - name: "intent_digest"
+    sig: "intent_digest :: proc(scope: Intent_Scope, payload: []u8) -> [32]u8"
+    brief: "Computes a Sui intent digest over BCS payload bytes."
+    details: >-
+      Builds [scope, version=0, app_id=0] || payload and returns
+      BLAKE2b-256. Infallible and allocation-free; used by transaction and
+      personal-message signing helpers.
+    example: |
+      digest := sui.intent_digest(.TransactionData, tx_bytes)
+example: |
+  import sui "onaz:chain/sui/core"
+
+  kp, err := sui.keypair_from_mnemonic(mnemonic, "")
+  defer sui.keypair_wipe(&kp)
+  addr := sui.keypair_address(kp)
+  addr_text := sui.address_to_hex(addr)
+  defer delete(addr_text)
+  tx, tx_err := sui.pay_sui(addr, recipient, 1_000, gas_coins, 1_000, 1_000_000)
+  defer sui.transaction_data_destroy(&tx)
+  tx_bytes, bytes_err := sui.transaction_bytes(tx)
+  defer delete(tx_bytes)
+  sig, sig_err := sui.sign_transaction(kp, tx_bytes)
+  defer delete(sig)
+  _ = err; _ = tx_err; _ = bytes_err; _ = sig_err

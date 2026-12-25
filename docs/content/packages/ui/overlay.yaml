@@ -1,0 +1,136 @@
+import: "onaz:ui/overlay"
+name: "overlay"
+path: "lib/ui/overlay"
+brief: "Portable in-window menus, selects, popovers, and modal popups for UI hosts."
+details: >-
+  Portable in-window overlay controls painted over the committed base frame:
+  action menus, context menus, single-choice selects, anchored info popovers
+  and centred modal popups. Config borrows strings; Menu_Item supports
+  shortcuts, separators, disabled/danger rows, icons, checkable/radio items
+  and nested submenus. While open, input consumes every event (no
+  click-through) and draw recomputes hit geometry; Select_Dropdown wraps the
+  select list half of ui.select_button. Accessibility snapshot/invoke entries
+  use reserved id tag 1. Zero allocation and no OS code.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+guide: "ui-overlays"
+highlights:
+  - "Dropdowns, selects, rich context menus with submenus, checkable items, shortcuts, and icons."
+  - "Anchored info popovers and centred modal popups with keyboard and pointer navigation."
+  - "Zero allocation and borrowing string config; modal input never clicks through."
+api:
+  - name: "open"
+    sig: "open :: proc(s: ^State, cfg: Config)"
+    brief: "Opens the overlay with the supplied kind, anchor, and item or info configuration."
+    details: >-
+      Resets retained state for reuse. Config holds borrowed strings (keep
+      valid until the next draw): kind Dropdown/Select/Context_Menu/Popover/
+      Popup; anchor; items or menu_items; selected; title/body/confirm;
+      shortcut_ctx/shortcut_buf/scale for shortcuts and frame scaling.
+    example: |
+      ov_cfg := overlay.Config{
+          kind = .Select, anchor = trigger_rect,
+          items = choices[:], selected = my_selected,
+      }
+      overlay.open(&ov, ov_cfg)
+  - name: "close"
+    sig: "close :: proc(s: ^State)"
+    brief: "Dismisses the overlay silently."
+    details: >-
+      Nil-safe; unlike a cancelled input result, close produces no Result and
+      stores no selection change.
+  - name: "is_open"
+    sig: "is_open :: proc(s: ^State) -> bool"
+    brief: "Reports whether the overlay is open."
+  - name: "bounds"
+    sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+    brief: "Returns the last drawn panel rect, or zero when closed or undrawn."
+  - name: "input"
+    sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+    brief: "Consumes overlay events and reports accepted, closed, and chosen values."
+    details: >-
+      While open every event is consumed so nothing clicks through. Result{
+      closed, accepted, index, button, clicks, path, path_len, checked}: closed
+      fires once; accepted marks confirm/activate; index is the activated item
+      (-1 for Popover/Popup or dismissals); path holds the root-to-leaf submenu
+      chain; checked is the post-toggle state for checkable/radio rows.
+    example: |
+      res := overlay.input(&ov, ev)
+      if res.closed && res.accepted { my_selected = res.index }
+  - name: "input_tick"
+    sig: "input_tick :: proc(s: ^State, now_ms: u64)"
+    brief: "Advances submenu hover timing against the host monotonic clock."
+    details: >-
+      Hover opens or switches a submenu after SUBMENU_DELAY_MS (250ms); without
+      input_tick there is no hover-open, while keyboard and clicks still work.
+    example: |
+      overlay.input_tick(&ov, now_ms)
+  - name: "draw"
+    sig: "draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the open overlay and stores its hit geometry."
+    details: >-
+      Paints over the committed base frame: repaint base UI first each frame
+      while open, then call draw last. Anchored panels flip/clamp with an 8px
+      edge margin; long menus scroll; Popup paints a modal backdrop. Returns
+      false when closed or when text/canvas are unusable.
+    example: |
+      _ = overlay.draw(&ov, surface, ov_cfg, my_text_iface, th)
+  - name: "select_dropdown_open"
+    sig: "select_dropdown_open :: proc(s: ^Select_Dropdown, anchor: canvas.Rect, items: []string, selected: int, menu_items: []Menu_Item = nil)"
+    brief: "Opens a reusable select dropdown bound to an anchor rect."
+    details: >-
+      The list half of ui.select_button. Set s.shortcut_ctx before opening to
+      inherit frame scale. menu_items, when non-empty, drives rows instead of
+      items. Borrowed slices must stay valid until close.
+    example: |
+      dropdown.shortcut_ctx = &ctx
+      if anchor, ok := overlay.select_anchor(&ctx, "theme_button"); ok {
+          overlay.select_dropdown_open(&dropdown, anchor, choices[:], my_selected)
+      }
+  - name: "select_anchor"
+    sig: "select_anchor :: proc(ctx: ^ui.Context, id: string) -> (canvas.Rect, bool)"
+    brief: "Resolves a committed widget rect by id for anchoring a select list."
+    example: |
+      rect, ok := overlay.select_anchor(&ctx, "theme_button")
+  - name: "select_dropdown_input"
+    sig: "select_dropdown_input :: proc(s: ^Select_Dropdown, ev: ui.Event) -> Select_Choice"
+    brief: "Forwards one event to the select list and returns the choice bundle."
+    details: >-
+      Select_Choice{chosen, changed, closed, accepted}: chosen is the picked
+      index (-1 unless accepted), changed is true when the pick differs from the
+      open-time selection, and closed/accepted mirror Result.
+    example: |
+      choice := overlay.select_dropdown_input(&dropdown, ev)
+      if choice.changed { pending_theme = choice.chosen }
+  - name: "select_dropdown_draw"
+    sig: "select_dropdown_draw :: proc(s: ^Select_Dropdown, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Paints the open select list over the base UI."
+    example: |
+      if overlay.select_dropdown_is_open(&dropdown) {
+          _ = overlay.select_dropdown_draw(&dropdown, surface, my_text_iface, th)
+      }
+  - name: "a11y_snapshot"
+    sig: "a11y_snapshot :: proc(s: ^State, cfg: Config, out: []ui.A11y_Node) -> int"
+    brief: "Writes the open overlay panel and visible rows/actions into out."
+    details: >-
+      Entries use reserved id tag 1 for merging with the base snapshot;
+      strings borrow cfg/menu_items storage. Returns 0 when closed or undrawn.
+  - name: "a11y_invoke"
+    sig: "a11y_invoke :: proc(s: ^State, cfg: Config, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
+    brief: "Synthesizes the matching click for an accessibility action and returns input's Result."
+example: |
+  import "onaz:ui/overlay"
+
+  ov: overlay.State
+  ov_cfg := overlay.Config{
+      kind = .Select, anchor = trigger_rect,
+      items = choices[:], selected = my_selected,
+  }
+  overlay.open(&ov, ov_cfg)
+  // Event phase before base dispatch:
+  res := overlay.input(&ov, ev)
+  if res.closed && res.accepted { my_selected = res.index }
+  // Paint phase after the base frame:
+  _ = overlay.draw(&ov, surface, ov_cfg, text, th)

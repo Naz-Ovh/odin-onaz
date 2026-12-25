@@ -1,0 +1,399 @@
+import: "onaz:ono"
+name: "ono"
+path: "lib/ono"
+brief: "Embedded HTTP framework with typed App(State)/Ctx(State) handlers, trie router, middleware, extractors, static files, streaming and SSE."
+details: >-
+  Pure-Odin HTTP framework built over onaz:net/http/server and
+  onaz:net/loop. Application state is a generic State stored by value in
+  App(State); every worker loop owns a reusable vmem arena and constructs one
+  stack Ctx(State) per request, resetting handler allocations after the
+  response flushes. The router is a flat-segment trie compiled read-only at
+  startup with static, :param and trailing *wildcard edges; matching allocates
+  nothing. Middleware is an onion returning the tagged union Res (Body,
+  Streamed or Http_Error), with nil meaning success/no error so helpers
+  compose with or_return. Built-in middleware covers CORS, timing, Zstd
+  response compression, JWT auth and ratelimit.Keyed_Limiter integration;
+  extractors decode params/query/headers/cookies/JSON/protobuf into arena or
+  typed values; send_file/static_dir use the server zero-copy sendfile path;
+  and SSE helpers stream events over the same response machinery.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:net/http/server", "onaz:net/loop", "onaz:encoding/njson", "onaz:encoding/protobuf", "onaz:compress/zstd", "onaz:ratelimit"]
+guide: "web-ono"
+highlights:
+  - "Typed App(State) and per-request Ctx(State) with a reusable per-loop arena and zero-allocation trie matching."
+  - "Onion middleware with flattened per-route chains, built-in cors/timing/zstd/ratelimit middleware and batteries for JWT, multipart and SSE."
+  - "or_return extractors, request-arena responses, zero-copy static files with ETag/Range, manual streams and Server-Sent Events."
+  - "Linux multi-loop reuse-port startup with start/stop and a blocking listen wrapper; other targets clamp to one loop."
+api:
+  - name: "app_init"
+    sig: "app_init :: proc($State: typeid, state: State, opts := App_Options{}, allocator := context.allocator) -> App(State)"
+    brief: "Creates an app owning typed state, routes, groups, static mounts and options."
+    details: >-
+      Infers State from the state argument. App_Options tunes server limits
+      (capacity, backpressure, max head/body/pending bytes, idle and header
+      timeouts) and carries default Cors_Config and Zstd_Config. Pair with
+      defer app_destroy.
+    example: |
+      app := ono.app_init(App_State, App_State{})
+      defer ono.app_destroy(&app)
+  - name: "app_destroy"
+    sig: "app_destroy :: proc(a: ^App($State))"
+    brief: "Frees route records, groups, compiled chains, static mounts and the router."
+  - name: "get"
+    sig: "get :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Registers a GET route with optional route-scoped middleware."
+    details: >-
+      post, put, patch, del, head and options share the same shape. Patterns
+      use static segments, :param segments and a trailing *wildcard (or *);
+      at most 8 parameters are collected. HEAD falls back to GET when no
+      explicit HEAD route matches; unmatched methods receive 405 with Allow.
+    example: |
+      ono.get(&app, "/users/:id", get_user)
+      ono.post(&app, "/users", create_user, rate_mw)
+  - name: "post"
+    sig: "post :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Registers a POST route with optional route-scoped middleware."
+  - name: "put"
+    sig: "put :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Registers a PUT route with optional route-scoped middleware."
+  - name: "patch"
+    sig: "patch :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Registers a PATCH route with optional route-scoped middleware."
+  - name: "del"
+    sig: "del :: proc(a: ^App($S), pattern: string, handler: proc(c: ^Ctx(S)) -> Res, mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Registers a DELETE route with optional route-scoped middleware."
+  - name: "group"
+    sig: "group :: proc(a: ^App($S), prefix: string, mws: ..proc(c: ^Ctx(S)) -> Res) -> App(S)"
+    brief: "Creates a prefixed route-group view sharing the owning app."
+    details: >-
+      The returned App(State) has _root pointing at the root app and prefix
+      set to the joined group path. Nested groups inherit parent middleware;
+      use on the group view (or group_use) appends group middleware for routes
+      compiled afterwards.
+    example: |
+      api := ono.group(&app, "/api/v1", ono.timing)
+      ono.get(&api, "/:id", get_item)
+  - name: "route"
+    sig: "route :: proc { route_void, route_arg, route_ret, route_arg_ret }"
+    brief: "Modular route-group wrapper invoking setup with an optional data argument and return."
+    details: >-
+      Overloads cover setup(r), setup(r, data), setup(r) -> R and setup(r,
+      data) -> R. It creates a group view and calls the setup proc, keeping
+      route modules independent of the root app value.
+    example: |
+      ono.route(&app, "/users", users_mod)
+      _ = ono.route(&app, "/legacy", legacy_mod, Route_Data{prefix = "/v2"})
+  - name: "use"
+    sig: "use :: proc(a: ^App($S), mws: ..proc(c: ^Ctx(S)) -> Res)"
+    brief: "Appends global middleware on the root app or group middleware on a group view."
+    details: >-
+      Middleware chains compile lazily at start in order: global, group, route
+      then handler. use appends; it does not compile immediately.
+    example: |
+      ono.use(&app, ono.cors, ono.timing, ono.zstd)
+  - name: "next"
+    sig: "next :: proc(c: ^Ctx($S)) -> Res"
+    brief: "Runs the remaining middleware chain and returns its result."
+    details: >-
+      Middleware that returns before calling next short-circuits later
+      middleware and the handler. Headers set after next can overwrite or
+      append to the downstream response.
+    example: |
+      timer_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+        r := ono.next(c)
+        _ = ono.header(c, "X-Done", "1")
+        return r
+      }
+  - name: "on_error"
+    sig: "on_error :: proc(a: ^App($S), fn: proc(c: ^Ctx(S), err: Http_Error) -> Res)"
+    brief: "Installs a handler called when a handler or middleware returns Http_Error."
+    example: |
+      ono.on_error(&app, proc(c: ^ono.Ctx(State), e: ono.Http_Error) -> ono.Res {
+        return ono.json(c, e.status, e)
+      })
+  - name: "on_not_found"
+    sig: "on_not_found :: proc(a: ^App($S), fn: proc(c: ^Ctx(S)) -> Res)"
+    brief: "Overrides the default 404 Not Found response."
+  - name: "cors"
+    sig: "cors :: proc(c: ^Ctx($S)) -> Res"
+    brief: "Applies App_Options.cors and answers OPTIONS preflight with 204."
+    details: >-
+      Alias of cors_middleware. Empty config allows any origin with default
+      methods GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, default headers
+      Content-Type, Authorization and Max-Age 86400. With allow_credentials,
+      wildcard/empty origins reflect the request Origin and add Vary: Origin;
+      explicit allow-lists emit Vary on both success and rejection; negative
+      max_age suppresses Max-Age.
+    example: |
+      app := ono.app_init(State, State{}, ono.App_Options{
+        cors = ono.Cors_Config{allow_credentials = true, max_age = 600},
+      })
+      ono.use(&app, ono.cors)
+  - name: "cors_with"
+    sig: "cors_with :: proc(c: ^Ctx($S), cfg: Cors_Config) -> Res"
+    brief: "Applies an explicit Cors_Config and answers OPTIONS preflight with 204."
+    example: |
+      my_cors :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+        return ono.cors_with(c, ono.Cors_Config{
+          allow_origins = []string{"https://app.example"},
+          allow_methods = "GET, POST",
+          allow_headers = "Content-Type, Authorization",
+          expose_headers = "X-Request-Id",
+          allow_credentials = true,
+          max_age = 600,
+        })
+      }
+  - name: "timing"
+    sig: "timing :: proc(c: ^Ctx($S)) -> Res"
+    brief: "Measures elapsed handling time and sets X-Response-Time-Us."
+  - name: "zstd"
+    sig: "zstd :: proc(c: ^Ctx($S)) -> Res"
+    brief: "Compresses Body responses using App_Options.zstd when the client accepts zstd."
+    details: >-
+      Skips non-Body results, bodies under min_bytes (default 256), status
+      204/304, responses with an existing Content-Encoding, clients without a
+      non-zero zstd quality in Accept-Encoding, and results that do not shrink.
+      Adds Content-Encoding: zstd and Vary: Accept-Encoding when applied.
+    example: |
+      opts := ono.App_Options{zstd = ono.Zstd_Config{min_bytes = 512, level = 3}}
+      app := ono.app_init(State, State{}, opts)
+      ono.use(&app, ono.zstd)
+  - name: "zstd_with"
+    sig: "zstd_with :: proc(c: ^Ctx($S), cfg: Zstd_Config) -> Res"
+    brief: "Applies response compression with an explicit Zstd_Config."
+  - name: "ratelimit_middleware"
+    sig: "ratelimit_middleware :: proc(c: ^Ctx($S), cfg: Rate_Limit_Config(S)) -> Res"
+    brief: "Applies a keyed rate limiter and emits rate-limit headers or a 429 response."
+    details: >-
+      Rate_Limit_Config(State) holds limiter: ^ratelimit.Keyed_Limiter,
+      key_fn: proc(c: ^Ctx(State)) -> string and optional now_ns_fn. Sets
+      X-RateLimit-Remaining on every response; denial returns Http_Error 429
+      Too Many Requests with Retry-After rounded up to whole seconds (minimum
+      1). Keyed_Limiter is not thread-safe: guard it with a short mutex or
+      shard when running multiple loops. A nil limiter returns 500.
+    example: |
+      key_fn :: proc(c: ^ono.Ctx(State)) -> string {
+        return ono.req_header(c, "X-Client")
+      }
+      rate_mw :: proc(c: ^ono.Ctx(State)) -> ono.Res {
+        sync.mutex_lock(&c.app.limiter_lock)
+        defer sync.mutex_unlock(&c.app.limiter_lock)
+        return ono.ratelimit_middleware(c, ono.Rate_Limit_Config(State){
+          limiter = &c.app.limiter,
+          key_fn = key_fn,
+        })
+      }
+  - name: "param"
+    sig: "param :: proc(c: ^Ctx($S), name: string) -> (string, Res)"
+    brief: "Returns a percent-decoded route parameter or a 400 Http_Error."
+    details: >-
+      Route parameters decode percent escapes with plus_as_space = false.
+      Missing params or bad encoding return ready-made 400 responses; use
+      or_return to short-circuit. param_i64 and param_u64 parse decimal values
+      and return 400 on overflow or bad digits.
+    example: |
+      id := ono.param_i64(c, "id") or_return
+      name := ono.param(c, "name") or_return
+  - name: "param_i64"
+    sig: "param_i64 :: proc(c: ^Ctx($S), name: string) -> (i64, Res)"
+    brief: "Parses a route parameter as a decimal i64 or returns a 400 Res."
+  - name: "param_u64"
+    sig: "param_u64 :: proc(c: ^Ctx($S), name: string) -> (u64, Res)"
+    brief: "Parses a route parameter as a decimal u64 or returns a 400 Res."
+  - name: "query"
+    sig: "query :: proc(c: ^Ctx($S), name: string) -> string"
+    brief: "Returns a decoded query value or an empty string when absent."
+    details: >-
+      Query values decode percent escapes and plus-as-space. Missing values
+      yield ""; query_req returns a 400 Res when absent or malformed. query_i64
+      parses a decimal i64 (400 on failure); query_or returns a fallback i64
+      for missing or invalid input.
+    example: |
+      page := ono.query_or(c, "page", 1)
+      tag := ono.query(c, "tag")
+      limit := ono.query_i64(c, "limit") or_return
+  - name: "query_req"
+    sig: "query_req :: proc(c: ^Ctx($S), name: string) -> (string, Res)"
+    brief: "Returns a decoded required query value or a 400 Res."
+  - name: "query_i64"
+    sig: "query_i64 :: proc(c: ^Ctx($S), name: string) -> (i64, Res)"
+    brief: "Parses a query value as decimal i64 or returns a 400 Res."
+  - name: "query_or"
+    sig: "query_or :: proc(c: ^Ctx($S), name: string, fallback: i64) -> i64"
+    brief: "Returns a parsed i64 query value or fallback when absent/invalid."
+  - name: "req_header"
+    sig: "req_header :: proc(c: ^Ctx($S), name: string) -> string"
+    brief: "Returns a request header value case-insensitively."
+    example: |
+      key := ono.req_header(c, "X-Client")
+  - name: "cookie"
+    sig: "cookie :: proc(c: ^Ctx($S), name: string) -> string"
+    brief: "Returns a named request cookie value or an empty string."
+  - name: "bind_json"
+    sig: "bind_json :: proc(c: ^Ctx($S), $T: typeid) -> (T, Res)"
+    brief: "Unmarshals the request body into T with njson using the request arena."
+    details: >-
+      Empty bodies return a 400 Http_Error; invalid JSON returns 400. Owned
+      string/slice fields use the request arena and remain valid until the
+      response is flushed. bind_proto does the same for protobuf3 and treats
+      an empty body as a zero value.
+    example: |
+      req := ono.bind_json(c, Item_In) or_return
+      return ono.json(c, 201, req)
+  - name: "bind_proto"
+    sig: "bind_proto :: proc(c: ^Ctx($S), $T: typeid) -> (T, Res)"
+    brief: "Unmarshals a protobuf3 request body into T; empty body yields zero."
+  - name: "body"
+    sig: "body :: proc(c: ^Ctx($S)) -> []u8"
+    brief: "Returns the borrowed request body slice."
+  - name: "guard"
+    sig: "guard :: proc(ok: bool, status: u16, msg: string) -> Res"
+    brief: "Returns nil when ok, otherwise Http_Error with status and message."
+    example: |
+      ono.guard(id > 0, 400, "id must be positive") or_return
+  - name: "json"
+    sig: "json :: proc(c: ^Ctx($S), status: u16, value: any) -> Res"
+    brief: "Marshals value with njson into the request arena as application/json."
+    details: >-
+      json_raw returns pre-encoded JSON bytes without copying. proto and
+      proto_raw emit application/x-protobuf. text/html/bytes/empty/redirect/
+      err cover plain responses; a nil Res flushes 204 unless a stream is open.
+    example: |
+      return ono.json(c, 200, Item_Out{id = 7})
+  - name: "text"
+    sig: "text :: proc(status: u16, s: string) -> Res"
+    brief: "Returns a text/plain; charset=utf-8 body borrowing s."
+  - name: "err"
+    sig: "err :: proc(status: u16, msg: string) -> Res"
+    brief: "Returns an Http_Error response with status and message."
+  - name: "header"
+    sig: "header :: proc(c: ^Ctx($S), name, value: string) -> bool"
+    brief: "Sets or replaces a response header up to MAX_RESP_HEADERS (16)."
+    details: >-
+      Header names compare case-insensitively. set_cookie formats a
+      Set-Cookie header from Cookie{name, value, path, domain, max_age,
+      http_only, secure, same_site}; max_age < 0 emits Max-Age=0.
+  - name: "set_cookie"
+    sig: "set_cookie :: proc(c: ^Ctx($S), ck: Cookie) -> bool"
+    brief: "Appends a formatted Set-Cookie response header."
+  - name: "stream_begin"
+    sig: "stream_begin :: proc(c: ^Ctx($S), status: u16, content_type := \"\") -> bool"
+    brief: "Starts a streamed response with status and optional media type."
+    details: >-
+      Use write/write_str to send chunks and end to finish; return
+      streamed() from the handler. stream_begin returns false if a stream is
+      already active or the status cannot be written.
+    example: |
+      if !ono.stream_begin(c, 200, "text/plain") { return ono.err(500, "busy") }
+      _ = ono.write_str(c, "hello")
+      _ = ono.end(c)
+      return ono.streamed()
+  - name: "write"
+    sig: "write :: proc(c: ^Ctx($S), data: []u8) -> (int, server.Response_Error)"
+    brief: "Writes a chunk to the active streamed response."
+  - name: "write_str"
+    sig: "write_str :: proc(c: ^Ctx($S), s: string) -> (int, server.Response_Error)"
+    brief: "Writes a string chunk to the active streamed response."
+  - name: "end"
+    sig: "end :: proc(c: ^Ctx($S)) -> bool"
+    brief: "Finishes the active streamed response."
+  - name: "streamed"
+    sig: "streamed :: proc() -> Res"
+    brief: "Returns the Streamed Res sentinel for handlers that wrote their own response."
+  - name: "send_file"
+    sig: "send_file :: proc(c: ^Ctx($S), path: string, opts := server.DEFAULT_SEND_FILE_OPTIONS) -> Res"
+    brief: "Serves one regular file through the zero-copy sendfile path."
+    details: >-
+      Rejects NUL/non-regular paths with 403 and missing files with 404.
+      Honours Range/If-Range (206/416), If-None-Match (304 + ETag), HEAD and
+      keep-alive resume. Options set content_type, max_chunk_bytes (default
+      1 MiB), enable_range, enable_etag, cache_control and content_disposition.
+      Returns streamed() on success.
+    example: |
+      return ono.send_file(c, "/srv/www/index.html", server.Send_File_Options{
+        cache_control = "public, max-age=3600",
+        enable_range = true,
+        enable_etag = true,
+      })
+  - name: "static_dir"
+    sig: "static_dir :: proc(app: ^App($S), prefix: string, root_dir: string, opts := server.DEFAULT_SEND_FILE_OPTIONS) -> bool"
+    brief: "Mounts a GET wildcard route serving files from root_dir under prefix."
+    details: >-
+      Prefix must start with / and contain no NUL, : or *; trailing slashes
+      are trimmed (except root). Paths resolve through resolve_safe_path so
+      traversal returns 403, missing files 404, and the longest prefix wins.
+      Returns false on invalid arguments or allocation failure.
+    example: |
+      _ = ono.static_dir(&app, "/assets", "./public", server.Send_File_Options{
+        cache_control = "public, max-age=3600",
+      })
+  - name: "sse_begin"
+    sig: "sse_begin :: proc(c: ^Ctx($S)) -> bool"
+    brief: "Starts an SSE 200 stream with text/event-stream and no-cache headers."
+    details: >-
+      sse_send encodes onaz:net/sse.Event{event, data, id, has_id, retry_ms,
+      has_retry} into the context SSE buffer and writes it; sse_comment writes
+      a keep-alive comment. Finish with ono.end(c) and return streamed().
+    example: |
+      if !ono.sse_begin(c) { return ono.err(500, "sse") }
+      _ = ono.sse_comment(c, "keep-alive")
+      _ = ono.sse_send(c, sse.Event{event = "greet", data = "hello"})
+      _ = ono.end(c)
+      return ono.streamed()
+  - name: "sse_send"
+    sig: "sse_send :: proc(c: ^Ctx($S), ev: sse.Event) -> bool"
+    brief: "Encodes and writes one Server-Sent Event to the active stream."
+  - name: "sse_comment"
+    sig: "sse_comment :: proc(c: ^Ctx($S), text: string) -> bool"
+    brief: "Writes an SSE keep-alive comment line to the active stream."
+  - name: "start"
+    sig: "start :: proc(a: ^App($State), host: string, port: int, loops := 0) -> (Running_Server(State), loop.Error)"
+    brief: "Compiles routes, binds the endpoint and starts worker loops."
+    details: >-
+      Returns after every loop is ready, with rs.port set (including
+      ephemeral port 0). loops > 1 enables reuse-port on Linux; other targets
+      clamp to one. Each loop owns its arena and pending-request pool. stop
+      signals loops, joins threads and frees state.
+    example: |
+      rs, err := ono.start(&app, "127.0.0.1", 0, loops = 2)
+      if err != .None { return }
+      defer ono.stop(&rs)
+      fmt.printfln("listening on %d", rs.port)
+  - name: "stop"
+    sig: "stop :: proc(rs: ^Running_Server($State))"
+    brief: "Signals running loops, joins worker threads and frees loop resources."
+  - name: "listen"
+    sig: "listen :: proc(a: ^App($State), host: string, port: int, loops := 0) -> loop.Error"
+    brief: "Starts the server and blocks in the foreground until workers finish."
+    example: |
+      if err := ono.listen(&app, "127.0.0.1", 8080); err != .None {
+        fmt.eprintfln("listen failed: %v", err)
+      }
+example: |
+  package main
+
+  import "onaz:ono"
+
+  App_State :: struct {
+      hits: int,
+  }
+
+  Item_Out :: struct {
+      id: i64 `json:"id"`,
+  }
+
+  get_item :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
+      c.app.hits += 1
+      id := ono.param_i64(c, "id") or_return
+      return ono.json(c, 200, Item_Out{id = id})
+  }
+
+  main :: proc() {
+      app := ono.app_init(App_State, App_State{})
+      defer ono.app_destroy(&app)
+      ono.use(&app, ono.timing, ono.cors)
+      ono.get(&app, "/items/:id", get_item)
+      _ = ono.listen(&app, "127.0.0.1", 8080)
+  }

@@ -1,0 +1,114 @@
+import: "onaz:chain/solana/core"
+name: "solana_core"
+path: "lib/chain/solana/core"
+brief: "Pure-Odin Solana keys, base58 types, messages, transactions, PDAs, and program helpers."
+details: >-
+  Pure-Odin Solana core: Pubkey/Signature/Hash Base58 codecs, Ed25519
+  keypairs from seeds, SLIP-0010 accounts, BIP-39 mnemonics and CLI id.json
+  arrays, raw message signing, PDAs, strict compact-u16, legacy and v0
+  message compilation/serialization with account ordering and lookup-table
+  draining, signed transactions with verification, and System,
+  ComputeBudget, Memo, SPL Token TransferChecked and associated-token-address
+  helpers. No foreign or OS APIs. Returned messages/transactions/
+  instructions/byte slices are caller-owned and released with matching
+  destroy procs or delete; keypair_destroy wipes secrets, constructors wipe
+  intermediate secret copies, and transaction_sign borrows keypairs.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:crypto/bip39", "onaz:crypto/slip10", "onaz:encoding/base58"]
+guide: "chain-solana"
+highlights:
+  - "Pubkey, Signature, and Hash Base58 codecs, Ed25519 keypairs from seeds, SLIP-10 accounts, BIP-39 mnemonics, and CLI JSON."
+  - "Legacy and v0 message compilation and serialization, signed transactions, and strict compact-u16 and verification."
+  - "System, ComputeBudget, Memo, SPL TransferChecked, and associated-token-address helpers, plus PDA derivation."
+api:
+  - name: "keypair_from_mnemonic"
+    sig: "keypair_from_mnemonic :: proc(mnemonic, passphrase: string, account: u32 = 0) -> (Keypair, Error)"
+    brief: "Derives a Solana keypair from a BIP-39 mnemonic."
+    details: >-
+      Validates the mnemonic via BIP-39, derives the 64-byte seed, derives
+      the SLIP-0010 Ed25519 account at m/44'/501'/account'/0' and returns
+      the Keypair. Intermediate seed/secret copies are wiped; caller must
+      release the Keypair with keypair_destroy.
+    example: |
+      kp, err := core.keypair_from_mnemonic(phrase, "", 0)
+      if err == .None { defer core.keypair_destroy(&kp) }
+  - name: "keypair_from_slip10"
+    sig: "keypair_from_slip10 :: proc(seed: []u8, account: u32 = 0) -> (Keypair, Error)"
+    brief: "Derives a Solana keypair through SLIP-0010."
+    details: >-
+      Uses the already-derived BIP-39 seed and derives m/44'/501'/account'/0'
+      via slip10; alias/keypair_from_solana_account shares the shape. Caller
+      wipes the Keypair with keypair_destroy.
+    example: |
+      kp, err := core.keypair_from_slip10(seed, 0)
+      if err == .None { defer core.keypair_destroy(&kp) }
+  - name: "pubkey_from_base58"
+    sig: "pubkey_from_base58 :: proc(s: string) -> (Pubkey, Error)"
+    brief: "Decodes a Base58 public key."
+    details: >-
+      Strict Base58 decode requiring exactly 32 bytes; invalid characters or
+      wrong decoded length return Error. Companion pubkey_to_base58 and
+      buffer forms round-trip; no allocation.
+    example: |
+      pk, err := core.pubkey_from_base58("11111111111111111111111111111111")
+      _ = pk; _ = err
+  - name: "system_transfer"
+    sig: "system_transfer :: proc(from, to: Pubkey, lamports: u64, allocator := context.allocator) -> (Instruction, Error)"
+    brief: "Builds a System program transfer instruction."
+    details: >-
+      Creates the System program transfer instruction with account metas
+      (from signer/writable, to writable) and bincode lamports data.
+      Returned Instruction owns its account slice; release with
+      instruction_destroy.
+    example: |
+      ix, err := core.system_transfer(from, to, 1_000_000)
+      if err == .None { defer core.instruction_destroy(&ix) }
+  - name: "transaction_new"
+    sig: "transaction_new :: proc(instructions: []Instruction, payer: Pubkey, recent_blockhash: Hash, allocator := context.allocator) -> (Transaction, Error)"
+    brief: "Compiles a legacy transaction from instructions and a payer."
+    details: >-
+      Compiles account keys (payer first, grouped/sorted by Pubkey),
+      message header and instruction indices into a legacy Transaction.
+      transaction_new_v0 handles v0 with lookup tables; release with
+      transaction_destroy. Instruction slices are borrowed for compilation.
+    example: |
+      tx, err := core.transaction_new(instructions[:], payer, blockhash)
+      if err == .None { defer core.transaction_destroy(&tx) }
+  - name: "transaction_sign"
+    sig: "transaction_sign :: proc(tx: ^Transaction, keypairs: []Keypair, allocator := context.allocator) -> Error"
+    brief: "Signs a transaction with the supplied keypairs."
+    details: >-
+      Signs the compiled message with each required signer keypair (Ed25519)
+      and populates signature slots; borrows keypairs and requires at least
+      all required signers. Returns Error on key/signer mismatch.
+    example: |
+      if err := core.transaction_sign(&tx, keypairs[:]); err != .None { return }
+  - name: "find_program_address"
+    sig: "find_program_address :: proc(seeds: []string, program_id: Pubkey) -> (Pubkey, u8, Error)"
+    brief: "Derives a program-associated address and bump seed."
+    details: >-
+      Searches bump seeds 255 down to 1 using create_program_address with
+      the supplied seed strings and program id, returning the off-curve PDA
+      and bump. Companion get_associated_token_address derives ATA for
+      owner/mint/program.
+    example: |
+      pda, bump, err := core.find_program_address([]string{"vault"}, program_id)
+      _ = pda; _ = bump; _ = err
+example: |
+  import core "onaz:chain/solana/core"
+
+  kp, _ := core.keypair_from_mnemonic(
+      "test test test test test test test test test test test junk", "", 0,
+  )
+  defer core.keypair_destroy(&kp)
+  ix, _ := core.system_transfer(kp.pubkey, recipient, 1_000_000)
+  defer core.instruction_destroy(&ix)
+  instructions := [1]core.Instruction{ix}
+  tx, _ := core.transaction_new(instructions[:], kp.pubkey, blockhash)
+  defer core.transaction_destroy(&tx)
+  keypairs := [1]core.Keypair{kp}
+  _ = core.transaction_sign(&tx, keypairs[:])
+  raw, _ := core.transaction_serialize(tx)
+  defer delete(raw)

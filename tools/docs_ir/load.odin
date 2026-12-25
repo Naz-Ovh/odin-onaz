@@ -543,13 +543,18 @@ load_catalog_into :: proc(lc: ^Loaded_Catalog, content_dir: string, err_alloc: r
 		}
 		groups[gi] = group
 	}
+	unlisted, uerr := collect_unlisted_package_files(content_dir, groups, alloc, err_alloc)
+	if len(uerr.message) > 0 {
+		return uerr
+	}
 	cat.sections = sections
 	cat.package_groups = groups
+	cat.unlisted_package_files = unlisted
 	lc.catalog = cat
 	return {}
 }
 
-// load_catalog reads index.yaml, pages/*.yaml, and packages/*.yaml into an arena.
+// load_catalog reads index.yaml, pages/*.yaml, package groups and package files into an arena.
 @(require_results)
 load_catalog :: proc(content_dir: string, err_allocator := context.allocator) -> (Loaded_Catalog, Load_Error) {
 	if len(content_dir) == 0 {

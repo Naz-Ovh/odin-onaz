@@ -1,0 +1,78 @@
+import: "onaz:bittorrent/tracker"
+name: "tracker"
+path: "lib/bittorrent/tracker"
+brief: "HTTP(S) and UDP tracker announce/scrape with a tiered pure-state tracker manager."
+details: >-
+  HTTP(S) (BEP 3/23/48) and UDP (BEP 15) announce/scrape over onaz:net/http
+  and core:net sockets, with compact and dictionary peer parsing, scrape
+  counts, multi-info-hash scrape helpers and a pure-state BEP 12 tiered
+  tracker manager. The manager performs no I/O or sleeping: the caller
+  supplies monotonic seconds, performs announces and reports success or
+  failure back to schedule intervals and bounded exponential backoff.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:bittorrent/bencode", "onaz:net/http"]
+guide: "util-bt-dl"
+highlights:
+  - "HTTP(S) announce and scrape over onaz:net/http plus UDP announce and scrape with a reusable Udp_Client."
+  - "Compact and dictionary peer parsing, scrape counts, and multi-info-hash scrape helpers."
+  - "BEP 12 tiered tracker manager state machine with failure backoff and completed/shutdown events."
+api:
+  - name: "tracker_http_announce"
+    sig: "tracker_http_announce :: proc(base_url: string, req: Announce_Request, key: u32, tracker_id: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
+    brief: "Performs an HTTP(S) tracker announce."
+    example: |
+      resp, err := tracker.tracker_http_announce(url, req, key, nil)
+      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+  - name: "tracker_udp_announce"
+    sig: "tracker_udp_announce :: proc(base_url: string, req: Announce_Request, key: u32, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
+    brief: "Performs a UDP tracker announce."
+    example: |
+      resp, err := tracker.tracker_udp_announce(url, req, key)
+      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+  - name: "parse_announce_response"
+    sig: "parse_announce_response :: proc(data: []u8, allocator := context.allocator) -> (Announce_Response, Tracker_Error)"
+    brief: "Parses a bencoded HTTP tracker announce response."
+    example: |
+      resp, err := tracker.parse_announce_response(body)
+      if err.kind == .None { defer tracker.announce_response_destroy(&resp) }
+  - name: "tracker_manager_init"
+    sig: "tracker_manager_init :: proc(tiers: [][]string, seed: u64, allocator := context.allocator) -> (Tracker_Manager, Tracker_Error)"
+    brief: "Initializes a tiered tracker manager from tracker URL tiers."
+    details: >-
+      Cleans URLs (trimmed http/https/udp only, deduplicated, max 200
+      trackers), shuffles tiers once with seed. Release with
+      tracker_manager_destroy.
+    example: |
+      m, err := tracker.tracker_manager_init(tiers, 1)
+      if err.kind == .None { defer tracker.tracker_manager_destroy(&m) }
+  - name: "tracker_manager_next_action"
+    sig: "tracker_manager_next_action :: proc(m: ^Tracker_Manager, now_secs: u64) -> Tracker_Manager_Action"
+    brief: "Returns the next tracker action due at now_secs."
+    example: |
+      action := tracker.tracker_manager_next_action(&m, now_secs)
+      if action.kind != .None { _ = action.url }
+  - name: "tracker_manager_on_success"
+    sig: "tracker_manager_on_success :: proc(m: ^Tracker_Manager, resp: Announce_Response, now_secs: u64)"
+    brief: "Records a successful announce and schedules the next interval."
+    example: |
+      tracker.tracker_manager_on_success(&m, resp, now_secs)
+  - name: "tracker_manager_on_failure"
+    sig: "tracker_manager_on_failure :: proc(m: ^Tracker_Manager, now_secs: u64)"
+    brief: "Records a failure and applies tier backoff."
+    example: |
+      tracker.tracker_manager_on_failure(&m, now_secs)
+  - name: "tracker_manager_shutdown"
+    sig: "tracker_manager_shutdown :: proc(m: ^Tracker_Manager)"
+    brief: "Queues Stopped for every contacted tracker."
+    example: |
+      tracker.tracker_manager_shutdown(&m)
+example: |
+  import "onaz:bittorrent/tracker"
+
+  m, err := tracker.tracker_manager_init(tiers, 1)
+  if err.kind != .None { return }
+  defer tracker.tracker_manager_destroy(&m)
+  action := tracker.tracker_manager_next_action(&m, now_secs)
+  _ = action

@@ -1,0 +1,94 @@
+import: "onaz:net/ws/codec"
+name: "ws_codec"
+path: "lib/net/ws/codec"
+brief: "Pure RFC 6455 and RFC 7692 WebSocket codec with no I/O for clients and servers."
+details: >-
+  Pure RFC 6455 + RFC 7692 WebSocket codec with no I/O. Role enforces
+  masking direction; feed consumes bytes into events and returns
+  Need_More on split input. Whole unfragmented messages slice the feed
+  buffer zero-copy while fragmented or compressed messages assemble in
+  codec-owned storage valid until the next feed. Options cover message
+  cap and permessage-deflate negotiation including shared or dedicated
+  compressors. Handshake parsers and writers, frame/control encoders and
+  streaming UTF-8 validation are shared by onaz:net/ws and
+  onaz:net/ws/server.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "net-ws-sse"
+highlights:
+  - "Incremental frame feed state machine with masking, fragmentation, control interleaving, and UTF-8 validation."
+  - "Permessage-deflate negotiation, compression, and decompression over core:compress/deflate."
+  - "Handshake header writers and validators over parsed HTTP header slices."
+api:
+  - name: "codec_init"
+    sig: "codec_init :: proc(c: ^Codec, role: Role, opts := OPTS_DEFAULT, allocator := context.allocator) -> Error"
+    brief: "Initializes a codec for a client or server role."
+    details: "role .Client expects unmasked frames; .Server expects masked frames. opts max_message defaults to 16 MiB; permessage_deflate enables RFC 7692."
+    example: |
+      c: wc.Codec
+      wc.codec_init(&c, .Server, wc.Options{permessage_deflate = true}) or_return
+      defer wc.codec_destroy(&c)
+  - name: "feed"
+    sig: "feed :: proc(c: ^Codec, data_in: []u8) -> (consumed: int, ev: Event, err: Error)"
+    brief: "Feeds bytes and returns the next decoded codec event."
+    details: "Event is a union of Message, Ping, Pong or Close. The returned slice borrows data_in or codec storage until the next feed that reuses it."
+    example: |
+      for len(rest) > 0 {
+        used, ev, err := wc.feed(&c, rest)
+        if err != .None && err != .Need_More { return err }
+        rest = rest[used:]
+        _ = ev
+      }
+  - name: "codec_destroy"
+    sig: "codec_destroy :: proc(c: ^Codec)"
+    brief: "Releases codec-owned assembly, inflater and compressor storage."
+  - name: "encode_message"
+    sig: "encode_message :: proc(c: ^Codec, dst: []u8, kind: Message_Kind, data: []u8, mask_key: [4]u8, compress := false) -> (n: int, err: Error)"
+    brief: "Encodes one complete Text or Binary frame with optional compression."
+    example: |
+      frame: [256]u8
+      n, err := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
+  - name: "encode_frame_ex"
+    sig: "encode_frame_ex :: proc(dst: []u8, opcode: Opcode, payload: []u8, fin: bool, rsv1: bool, mask_key: [4]u8, masked: bool) -> (n: int, err: Error)"
+    brief: "Encodes one frame with explicit fin, rsv1 and masking controls."
+  - name: "encode_close"
+    sig: "encode_close :: proc(dst: []u8, code: u16, reason: []u8, masked: bool = false, mask_key: [4]u8 = {}) -> (n: int, err: Error)"
+    brief: "Encodes a Close frame with status code and reason."
+  - name: "compress_permessage"
+    sig: "compress_permessage :: proc(data: []u8, allocator := context.allocator) -> (out: []u8, err: Error)"
+    brief: "Compresses a message payload using permessage-deflate."
+  - name: "decompress_permessage"
+    sig: "decompress_permessage :: proc(data: []u8, max_output: int, allocator := context.allocator) -> (out: []u8, err: Error)"
+    brief: "Decompresses a permessage-deflate payload with an output cap."
+  - name: "deflate_negotiate_server"
+    sig: "deflate_negotiate_server :: proc(offer: Permessage_Deflate, caps: Deflate_Caps) -> (resp: Permessage_Deflate, err: Error)"
+    brief: "Selects server permessage-deflate parameters within server caps."
+  - name: "deflate_response_check"
+    sig: "deflate_response_check :: proc(offer: Permessage_Deflate, resp: Permessage_Deflate) -> Error"
+    brief: "Validates a server's response against the client's offer."
+  - name: "client_request_write"
+    sig: "client_request_write :: proc(b: ^strings.Builder, req: Client_Request) -> Error"
+    brief: "Writes a validated WebSocket client opening request."
+  - name: "server_response_write"
+    sig: "server_response_write :: proc(b: ^strings.Builder, accept: string, subprotocol: string, extensions: []u8) -> Error"
+    brief: "Writes a validated 101 switching-protocols response."
+  - name: "server_request_validate"
+    sig: "server_request_validate :: proc(headers: []Header) -> (req: Server_Request, err: Error)"
+    brief: "Validates parsed server-side upgrade headers and extracts Sec-WebSocket-Key and subprotocols."
+  - name: "client_response_validate"
+    sig: "client_response_validate :: proc(headers: []Header, key: string) -> (res: Client_Response, err: Error)"
+    brief: "Validates a server upgrade response against the request key."
+  - name: "utf8_validate_stream"
+    sig: "utf8_validate_stream :: proc(state: ^UTF8_State, data: []u8) -> bool"
+    brief: "Validates UTF-8 incrementally across byte chunks and fragments."
+example: |
+  import wc "onaz:net/ws/codec"
+
+  c: wc.Codec
+  if err := wc.codec_init(&c, .Server, wc.OPTS_DEFAULT); err != .None { return }
+  defer wc.codec_destroy(&c)
+  frame: [256]u8
+  n, ferr := wc.encode_message(&c, frame[:], .Text, transmute([]u8)string("hi"), {})
+  _, _ = n, ferr

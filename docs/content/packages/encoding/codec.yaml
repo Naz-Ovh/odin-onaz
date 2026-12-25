@@ -1,0 +1,80 @@
+import: "onaz:encoding/codec"
+name: "codec"
+path: "lib/encoding/codec"
+brief: "Shared reflection, struct-tag, nullable, numeric narrowing, map-entry, hook, and error-path helpers for format codecs."
+details: >-
+  Shared support toolkit for onaz format codecs rather than a standalone
+  wire format. Provides per-operation reflection Field_Caches with struct
+  tag parsing, nullable pointer/union/Maybe unwrapping and emptiness tests,
+  lossless integer reading and checked narrowing to target widths, uniform
+  slice/array/dynamic views, map-entry collection with optional key sorting,
+  bit-set reads, custom hook lookup and a zero-allocation inline Path_Stack
+  plus Unmarshal_Error with a 128-byte path buffer. All helpers are pure,
+  portable and WASM-safe.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "enc-binary"
+highlights:
+  - "Reflection field caches, struct-tag parsing, and nullable pointer/union/Maybe unwrapping."
+  - "Checked numeric narrowing, map-entry collection with key sorting, bit-set reads, and hook lookup."
+  - "Zero-allocation error paths and shared Unmarshal_Error kinds used by TOML, YAML and njson."
+api:
+  - name: "field_cache_init"
+    sig: "field_cache_init :: proc(fc: ^Field_Cache, alloc: runtime.Allocator)"
+    brief: "Initializes a reflection field metadata cache using alloc."
+    details: >-
+      pair with field_cache_destroy. field_cache_get(fc, tid, tag_key)
+      resolves Struct_Field_Meta entries once per typeid and tag key
+      (toml, yaml, json), flattening using fields.
+    example: |
+      fc: codec.Field_Cache
+      codec.field_cache_init(&fc, context.allocator)
+      defer codec.field_cache_destroy(&fc)
+      fields := codec.field_cache_get(&fc, typeid_of(Config), "toml")
+      _ = fields
+  - name: "field_cache_destroy"
+    sig: "field_cache_destroy :: proc(fc: ^Field_Cache)"
+    brief: "Frees cached struct metadata arrays and the cache map."
+  - name: "field_cache_get"
+    sig: "field_cache_get :: proc(fc: ^Field_Cache, tid: typeid, tag_key: string) -> []Struct_Field_Meta"
+    brief: "Returns cached field metadata for a typeid and tag key."
+  - name: "parse_field_tag"
+    sig: "parse_field_tag :: proc(raw_tag, key, default_name: string) -> (name: string, skip, omit_empty: bool)"
+    brief: "Parses a struct tag such as toml or yaml into name, skip, and omit-empty flags."
+    example: |
+      name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+      _ = name; _ = skip; _ = omit
+  - name: "unwrap_nullable"
+    sig: "unwrap_nullable :: proc(v: any) -> (inner: any, is_null: bool)"
+    brief: "Dereferences pointers and active union or Maybe variants."
+  - name: "is_empty_any"
+    sig: "is_empty_any :: proc(v: any) -> bool"
+    brief: "Reports whether a value is a zero value for its type."
+  - name: "read_any_int"
+    sig: "read_any_int :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int) -> (ival: i64, uval: u64, is_signed: bool, ok: bool)"
+    brief: "Reads signed or unsigned integer values losslessly for narrowing."
+  - name: "write_int_checked"
+    sig: "write_int_checked :: proc(ptr: rawptr, iti: ^runtime.Type_Info_Integer, size: int, val: i64, uval: u64, is_unsigned: bool) -> Unmarshal_Error_Kind"
+    brief: "Narrows and stores an integer, reporting Integer_Overflow instead of truncating."
+  - name: "collect_map_entries"
+    sig: "collect_map_entries :: proc(raw_map: ^mem.Raw_Map, tmi: ^runtime.Type_Info_Map, sort_keys: bool, out: ^[dynamic]Map_KV) -> Map_Error"
+    brief: "Extracts typed map entries for deterministic encoding."
+  - name: "find_hook_index"
+    sig: "find_hook_index :: proc(entries: []$Entry, id: typeid) -> (index: int, found: bool)"
+    brief: "Locates the first non-nil custom hook entry matching a typeid."
+  - name: "unmarshal_error_path"
+    sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+    brief: "Formats the inline field path of a shared Unmarshal_Error."
+    example: |
+      err := codec.Unmarshal_Error{kind = .Unknown_Field, message = "extra"}
+      _ = codec.unmarshal_error_path(&err)
+example: |
+  import "onaz:encoding/codec"
+
+  fc: codec.Field_Cache
+  codec.field_cache_init(&fc, context.allocator)
+  defer codec.field_cache_destroy(&fc)
+  name, skip, omit := codec.parse_field_tag(`toml:"host,omitempty"`, "toml", "host")
+  _ = name; _ = skip; _ = omit

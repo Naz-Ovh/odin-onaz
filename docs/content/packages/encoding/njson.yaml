@@ -1,0 +1,197 @@
+import: "onaz:encoding/njson"
+name: "njson"
+path: "lib/encoding/njson"
+brief: "Pure-Odin RFC 8259 JSON with a SIMD scanner, zero-allocation Cursor, 16-byte flat DOM, and direct struct marshal/unmarshal."
+details: >-
+  Pure-Odin JSON engine over borrowed slices with no external dependencies.
+  Three modes share one scanner: an on-demand Cursor that reads values with
+  zero heap allocation (escaped strings use caller scratch), a flat pre-order
+  Document of 16-byte Nodes with zero-copy string views, and direct struct
+  marshal/unmarshal that streams from Cursor with cached field plans and
+  json:"name,omitempty" tags. Clean strings borrow the source; escaped
+  strings live in the document unescape buffer or cursor scratch. Errors
+  carry code, byte offset, line, column and message; parser options cap
+  depth (default 512) and optionally enable comments and trailing commas.
+  The parser, cursor, DOM and struct paths are WASM-safe; unmarshal_file is
+  native-only.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:encoding/codec"]
+guide: "enc-njson"
+highlights:
+  - "SIMD whitespace/string scanning with scalar fallback and bulk UTF-8 validation."
+  - "Cursor streaming: zero allocations, borrowed clean strings, caller scratch for escapes and skips."
+  - "16-byte flat pre-order DOM with typed getters, iterators and object_get/array_at."
+  - "Direct struct marshal/unmarshal with tags, custom hooks, omit_empty_all, enum names and formatted error paths."
+api:
+  - name: "parse"
+    sig: "parse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Document, Error)"
+    brief: "Parses an RFC 8259 JSON string into a borrowed-source flat Document."
+    details: >-
+      Rejects invalid literals, numbers, escapes, UTF-8, depth and trailing
+      data. Parse_Opts defaults max_depth 512; allow_comments and
+      allow_trailing_comma are opt-in extensions. On failure partial storage
+      is freed and an empty Document returned. Pair success with
+      document_destroy and keep src alive.
+    example: |
+      doc, err := njson.parse(src)
+      if err.code != .None { return }
+      defer njson.document_destroy(&doc)
+  - name: "parse_bytes"
+    sig: "parse_bytes :: proc(src: []u8, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Document, Error)"
+    brief: "Parses a mutable byte slice into a Document that borrows its bytes."
+  - name: "document_destroy"
+    sig: "document_destroy :: proc(doc: ^Document)"
+    brief: "Frees the node tape and unescaped-string buffer; the source is borrowed."
+  - name: "cursor_init"
+    sig: "cursor_init :: proc(src: []u8, max_depth: u32 = DEFAULT_MAX_DEPTH) -> Cursor"
+    brief: "Creates a zero-allocation on-demand Cursor over borrowed JSON bytes."
+    details: >-
+      cursor_init_string wraps a string source. Navigation uses
+      cursor_peek_kind, read_null/bool/number/i64/u64/f64/string/read_string_alloc,
+      enter_array/next_elem, enter_object/next_field, skip, read_raw,
+      find_field/finish_object and finish_trailing. Numbers peek as .Float;
+      escaped strings decode into the caller dynamic-array scratch.
+    example: |
+      c := njson.cursor_init_string(`{"id":7,"skip":[1,2]}`)
+      _ = njson.cursor_enter_object(&c)
+      key_scratch: [dynamic]u8
+      defer delete(key_scratch)
+      first := true
+      for {
+        key, more, err := njson.cursor_next_field(&c, &first, &key_scratch)
+        if err.code != .None || !more { break }
+        if key == "id" {
+          id, _ := njson.cursor_read_i64(&c)
+          _ = id
+        } else {
+          _ = njson.cursor_skip(&c)
+        }
+      }
+  - name: "cursor_init_string"
+    sig: "cursor_init_string :: proc(src: string, max_depth: u32 = DEFAULT_MAX_DEPTH) -> Cursor"
+    brief: "String-source wrapper around cursor_init."
+  - name: "cursor_read_string"
+    sig: "cursor_read_string :: proc(c: ^Cursor, scratch: ^[dynamic]u8) -> (s: string, escaped: bool, err: Error)"
+    brief: "Reads a JSON string, borrowing clean strings and decoding escapes into scratch."
+    example: |
+      val_scratch: [dynamic]u8
+      defer delete(val_scratch)
+      s, escaped, serr := njson.cursor_read_string(&c, &val_scratch)
+      _ = s; _ = escaped; _ = serr
+  - name: "cursor_skip"
+    sig: "cursor_skip :: proc(c: ^Cursor) -> Error"
+    brief: "Validates and discards the next JSON value without building it."
+  - name: "cursor_finish_trailing"
+    sig: "cursor_finish_trailing :: proc(c: ^Cursor) -> Error"
+    brief: "Errors with .Trailing when non-whitespace data follows the value."
+  - name: "object_get"
+    sig: "object_get :: proc(doc: ^Document, obj_id: Node_Id, key: string) -> (Node_Id, bool)"
+    brief: "Looks up a key in an object node and returns its value node id."
+    details: >-
+      Linear pre-order scan comparing key lengths first; returns
+      (NO_NODE, false) when absent or invalid. array_at returns indexed
+      elements; object_iter/object_iter_next and array_iter/array_iter_next
+      traverse pre-order tapes.
+    example: |
+      if id, ok := njson.object_get(&doc, doc.root, "port"); ok {
+        if port, pok := njson.node_as_u64(&doc, id); pok { _ = port }
+      }
+  - name: "node_as_i64"
+    sig: "node_as_i64 :: proc(doc: ^Document, id: Node_Id) -> (i64, bool)"
+    brief: "Extracts an Int payload; node_as_bool/u64/f64/string provide typed getters."
+    example: |
+      v, ok := njson.node_as_string(&doc, node_id)
+      _ = v; _ = ok
+  - name: "emit"
+    sig: "emit :: proc(doc: ^Document, opts := EMIT_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+    brief: "Serializes a Document as compact or indented JSON."
+    details: >-
+      Emit_Opts{indent, escape_html} controls pretty printing and escaping of
+      <, > and &. emit_bytes returns owned bytes; emit_to_buffer appends to a
+      reusable [dynamic]u8. The compact writer is the fast path with a
+      frame-stack fallback for indentation, HTML escaping and deep nesting.
+    example: |
+      text, err := njson.emit(&doc, njson.Emit_Opts{indent = 2})
+      if err == .None { defer delete(text) }
+  - name: "marshal"
+    sig: "marshal :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> ([]u8, Marshal_Error)"
+    brief: "Serializes an Odin value directly to owned JSON bytes without a DOM."
+    details: >-
+      Supports structs with json tags, embedded using fields, maps, slices,
+      arrays, Maybe/pointers, unions, enums (names by default), bit sets,
+      custom marshal hooks and pretty/HTML options. marshal_string returns a
+      string; marshal_to_buffer appends to a reusable dynamic byte array.
+      Marshal_Options fields: use_enum_names, sort_maps_by_key,
+      omit_empty_all, indent, escape_html, custom_marshalers.
+    example: |
+      opts := njson.MARSHAL_DEFAULT
+      opts.sort_maps_by_key = true
+      opts.indent = 2
+      out, err := njson.marshal(cfg, opts)
+      if err == .None { defer delete(out) }
+  - name: "marshal_to_buffer"
+    sig: "marshal_to_buffer :: proc(dst: ^[dynamic]u8, v: any, opts := MARSHAL_DEFAULT) -> Marshal_Error"
+    brief: "Appends the JSON encoding of v into an existing dynamic byte buffer."
+    example: |
+      buf: [dynamic]u8
+      defer delete(buf)
+      _ = njson.marshal_to_buffer(&buf, cfg)
+  - name: "marshal_string"
+    sig: "marshal_string :: proc(v: any, opts := MARSHAL_DEFAULT, allocator := context.allocator) -> (string, Marshal_Error)"
+    brief: "Serializes v into an owned JSON string."
+  - name: "unmarshal"
+    sig: "unmarshal :: proc(data: []u8, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Decodes JSON bytes directly into a typed Odin value."
+    details: >-
+      Streams from Cursor into ptr with cached field plans; unknown fields
+      are skipped unless Unmarshal_Options.disallow_unknown_fields is set.
+      Owned strings, slices and maps use the allocator and must be freed by
+      the caller (or use an arena). unmarshal_string accepts a string;
+      unmarshal_any accepts any target; unmarshal_file is native-only.
+      Unmarshal_Error carries kind, line, column, message and an inline path
+      formatted by unmarshal_error_path.
+    example: |
+      cfg: Config
+      err := njson.unmarshal_string(src, &cfg)
+      if err.kind != .None {
+        path := njson.unmarshal_error_path(&err)
+        _ = path
+        return
+      }
+      defer delete(cfg.host)
+  - name: "unmarshal_string"
+    sig: "unmarshal_string :: proc(src: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Decodes a UTF-8 JSON string directly into a typed Odin value."
+  - name: "unmarshal_file"
+    sig: "unmarshal_file :: proc(path: string, ptr: ^$T, opts := UNMARSHAL_DEFAULT, allocator := context.allocator) -> Unmarshal_Error"
+    brief: "Reads a JSON file with core:os and decodes it; native targets only."
+  - name: "unmarshal_error_path"
+    sig: "unmarshal_error_path :: proc(err: ^Unmarshal_Error) -> string"
+    brief: "Returns the formatted field path such as entries[1].port."
+example: |
+  import njson "onaz:encoding/njson"
+
+  Service :: struct {
+      host:  string `json:"host"`,
+      port:  u16    `json:"port"`,
+      debug: bool   `json:"debug,omitempty"`,
+  }
+
+  src := `{"host":"localhost","port":8080,"debug":true}`
+  doc, perr := njson.parse(src)
+  if perr.code == .None {
+      defer njson.document_destroy(&doc)
+      if id, ok := njson.object_get(&doc, doc.root, "port"); ok {
+          port, _ := njson.node_as_u64(&doc, id)
+          _ = port
+      }
+  }
+
+  cfg: Service
+  if njson.unmarshal_string(src, &cfg).kind == .None {
+      defer delete(cfg.host)
+      out, merr := njson.marshal_string(cfg)
+      if merr == .None { defer delete(out) }
+  }

@@ -1,0 +1,128 @@
+import: "onaz:platform"
+name: "platform"
+path: "lib/platform"
+brief: "Portable window, event, clipboard, and frame-buffer ownership layer with native Linux, Windows, and macOS backends."
+details: >-
+  OS-agnostic window, event, clipboard, popup, drag-and-drop, external-wait
+  and frame-buffer ownership contract with compile-time selected backends:
+  Wayland on Linux, Win32 on Windows, AppKit on macOS and a validation stub
+  elsewhere. One Platform owns its backend and windows; no global state.
+  Window_Handle is a generational u32; coordinates are physical pixels
+  except logical size fields paired with scale_permille (1000 = 1x).
+  wait_events blocks in the OS wait and returns a batch valid until the next
+  call; wake is thread-safe; external waits join app fds/HANDLEs to the one
+  idle wait. Frame_Buffers tracks acquire/submit/cancel/release and pool
+  retirement without OS types or allocation.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:platform/linux/wayland", "onaz:platform/linux/xkb"]
+guide: "gfx-platform"
+highlights:
+  - "Multi-window platform contract with generational window handles, physical/logical sizing, input, IME, clipboard, file drop, and external waits."
+  - "Frame_Buffers ownership state machine for acquire, submit, cancel, release, pool retirement, and reclaim."
+  - "Compile-time selected backends: Linux Wayland, Win32, and AppKit, with no global state."
+  - "Draw-in-place presentation with buffer-age stale tracking and copy-in fallback contract."
+api:
+  - name: "platform_init"
+    sig: "platform_init :: proc(allocator := context.allocator) -> (^Platform, Error)"
+    brief: "Initializes an independent platform instance."
+    details: >-
+      Allocates Platform with allocator. Linux backend opens its Wayland
+      connection, epoll, timerfd, eventfd and xkb state lazily on first
+      window_open or external_wait_register, so platform_init never needs a
+      compositor. Nil Platform is rejected as Bad_Input by other procs.
+    example: |
+      p, err := plat.platform_init()
+      if err != nil { return }
+      defer plat.platform_destroy(p)
+  - name: "platform_destroy"
+    sig: "platform_destroy :: proc(p: ^Platform)"
+    brief: "Destroys a platform instance and all its windows."
+    details: >-
+      Nil-safe release of OS connection, windows, pools and backend state.
+      Callers normally close windows first; destroy is final teardown.
+    example: |
+      plat.platform_destroy(p)
+  - name: "window_open"
+    sig: "window_open :: proc(p: ^Platform, title: string, logical_w, logical_h: i32, opts: Window_Options = {}, allocator := context.allocator) -> (Window_Handle, Error)"
+    brief: "Opens a window and returns its generational handle."
+    details: >-
+      opts carries Titlebar Custom/Native, resizable, app_id, and logical
+      min/max limits. Initial Configure/Scale_Changed arrives through
+      wait_events with physical dimensions and scale_permille. The handle is
+      0-invalid; window_open_popup uses the same handle space for popups.
+    example: |
+      h, err := plat.window_open(p, "Hello", 800, 600, {titlebar = .Custom, resizable = true})
+      if err != nil { return }
+      defer plat.window_close(p, h)
+  - name: "window_present"
+    sig: "window_present :: proc(p: ^Platform, h: Window_Handle, buf: Pixel_Buffer, damage: []Rect) -> Error"
+    brief: "Copies a caller premultiplied buffer into a window buffer and presents damage."
+    details: >-
+      Pixel_Buffer{pixels, width, height, stride} must match the latest
+      Configure physical size (Bad_Buffer otherwise). nil/empty damage means
+      whole surface; partial damage copies and presents only damaged regions
+      where the backend supports it (Linux tracks per-slot stale rects).
+      Must not be called before first Configure (Not_Configured).
+    example: |
+      buf := plat.Pixel_Buffer{pixels = pixels[:], width = 800, height = 600, stride = 800}
+      _ = plat.window_present(p, h, buf, nil)
+  - name: "wait_events"
+    sig: "wait_events :: proc(p: ^Platform, timeout_ms: i32) -> ([]Event, Error)"
+    brief: "Blocks for platform events, or polls with timeout 0."
+    details: >-
+      -1 blocks forever, 0 polls, positive values bound the wait. The
+      returned slice and event strings/paths remain valid until the next
+      call. Event is a union covering Configure, Scale_Changed, Frame,
+      Pointer_*, Key, Text_Input, Ime_*, Focus_Changed, Close_Request,
+      File_Drop, Clipboard_Data, Wake and External_Ready.
+    example: |
+      events, err := plat.wait_events(p, -1)
+      if err != nil { return }
+      _ = events
+  - name: "wake"
+    sig: "wake :: proc(p: ^Platform) -> Error"
+    brief: "Wakes a waiting event loop from any thread."
+    details: >-
+      Thread-safe and coalescing: writes one byte to a wakeup fd (Linux) or
+      posts/sets a wake event (Windows/macOS). The wait batch receives Wake
+      carrying no window. Returns Unsupported before the backend has a wait
+      target on some platforms.
+    example: |
+      _ = plat.wake(p)
+  - name: "init"
+    sig: "init :: proc(m: ^Frame_Buffers, storage: []Buffer_Slot, buffers_per_pool: int) -> Frame_Error"
+    brief: "Binds caller storage to the frame-buffer ownership manager."
+    details: >-
+      Frame_Buffers validates storage width and buffers_per_pool before any
+      narrowing. There is deliberately no reset: discard only at teardown
+      after every pool has drained. Frame_Error includes Storage_Exhausted
+      (retryable) and Id_Exhausted (terminal).
+    example: |
+      storage: [6]plat.Buffer_Slot
+      fb: plat.Frame_Buffers
+      if err := plat.init(&fb, storage[:], 3); err != Frame_Error.None { return }
+  - name: "acquire"
+    sig: "acquire :: proc(m: ^Frame_Buffers) -> (Buffer_Handle, Frame_Error)"
+    brief: "Acquires the single drawing slot with a fresh generation token."
+    details: >-
+      Moves a Free slot to Drawing and stamps a fresh token; one Drawing
+      slot at a time. Pair with submit (Drawing -> Held) or cancel (Drawing
+      -> Free); compositor release events move Held -> Free. Stale or
+      duplicate handles fail Stale_Handle / Not_Held without changing state.
+    example: |
+      h, err := plat.acquire(&fb)
+      if err != Frame_Error.None { return }
+      _ = plat.submit(&fb, h)
+example: |
+  import plat "onaz:platform"
+
+  p, err := plat.platform_init()
+  if err != nil { return }
+  defer plat.platform_destroy(p)
+  h, werr := plat.window_open(p, "Hello", 800, 600)
+  if werr != nil { return }
+  defer plat.window_close(p, h)
+  events, _ := plat.wait_events(p, -1)
+  _ = events

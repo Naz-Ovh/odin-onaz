@@ -1,0 +1,96 @@
+import: "onaz:platform/linux/dbus"
+name: "dbus"
+path: "lib/platform/linux/dbus"
+brief: "Pure-Odin D-Bus wire codec, session/system bus connection, and client/server layer without libdbus."
+details: >-
+  Pure-Odin D-Bus wire codec, bus connection and client/server layer without
+  libdbus. Little-endian Writer/Reader with alignment, variants, arrays,
+  dicts and structs; AUTH EXTERNAL + Hello connection flow; serial-matched
+  method calls/replies, signals, match rules and name requests; server object
+  registration with method handlers, Properties and Introspectable.
+  Portable wire codec compiles on non-Linux where connection operations
+  return Unsupported. Connections parse bus addresses, expose fd/wait/flush,
+  queue messages and dispatch pending calls/signals.
+platforms: [linux]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "gfx-platform"
+highlights:
+  - "Little-endian D-Bus wire writer/reader with variants, arrays, dicts, structs, and owned value trees."
+  - "AUTH EXTERNAL and Hello connection flow, serial-matched calls and replies, signals, match rules, and name requests."
+  - "Server object registration with Properties, Introspectable, and pending dispatch; portable stub on non-Linux."
+api:
+  - name: "connect"
+    sig: "connect :: proc(c: ^Connection, allocator := context.allocator) -> Error"
+    brief: "Connects to the session bus and performs AUTH and Hello."
+    details: >-
+      Reads the session bus address from the environment, opens the Unix
+      socket, performs AUTH EXTERNAL and Hello, and allocates connection
+      pools with allocator. Use connect_to/connect_system for explicit bus
+      addresses.
+    example: |
+      conn: dbus.Connection
+      if err := dbus.connect(&conn); err != nil { return }
+      defer dbus.close(&conn)
+  - name: "close"
+    sig: "close :: proc(c: ^Connection)"
+    brief: "Closes the bus connection."
+    details: "Closes socket, frees owned message pools/objects and resets state; nil-safe."
+    example: |
+      dbus.close(&conn)
+  - name: "send_signal"
+    sig: "send_signal :: proc(c: ^Connection, dest, path, iface, member, sig: string, body: []u8, timeout_ms: i32) -> Error"
+    brief: "Sends a D-Bus signal message."
+    details: >-
+      Builds and queues a signal with the given destination (may be empty),
+      object path, interface, member, signature and pre-encoded body bytes;
+      flushes within timeout_ms.
+    example: |
+      _ = dbus.send_signal(&conn, "", "/org/example", "org.example.Iface", "Changed", "s",
+        body_bytes, 1000)
+  - name: "wait_reply"
+    sig: "wait_reply :: proc(c: ^Connection, serial: u32, timeout_ms: i32) -> (Reply, Error)"
+    brief: "Waits for and decodes the reply matching a serial."
+    details: >-
+      Pumps socket I/O and dispatches unrelated queued messages until a
+      method return/error matches serial or timeout expires. Reply carries
+      is_error/error_name/error_text and the decoded Message view.
+    example: |
+      reply, err := dbus.wait_reply(&conn, serial, 1000)
+      _ = reply; _ = err
+  - name: "add_match"
+    sig: "add_match :: proc(c: ^Connection, rule: string, timeout_ms: i32) -> Error"
+    brief: "Adds a bus match rule."
+    details: >-
+      Calls org.freedesktop.DBus.AddMatch with the raw match string; use
+      add_match_rule for Match_Rule structs and remove_match to undo.
+    example: |
+      _ = dbus.add_match(&conn, "type='signal',interface='org.freedesktop.portal.Request'", 1000)
+  - name: "register_object"
+    sig: "register_object :: proc(c: ^Connection, path, iface: string, handler: Object_Handler, user: rawptr, methods: []Method_Sig = nil) -> Error"
+    brief: "Registers a server object and method handler on a bus path."
+    details: >-
+      Stores the path/interface and borrowed method signatures for
+      Introspectable/Properties handling; dispatch_pending routes matching
+      calls and signals to handler. Unregister with unregister_object.
+    example: |
+      // Object_Handler is proc(user, conn, msg) -> bool.
+      _ = dbus.register_object(&conn, "/org/example", "org.example.Iface", my_handler, &state)
+  - name: "dispatch_pending"
+    sig: "dispatch_pending :: proc(c: ^Connection) -> int"
+    brief: "Routes queued calls and signals to registered handlers."
+    details: >-
+      Drains received messages, matches reply serials, invokes registered
+      object/signal handlers and serves Properties/Introspectable; returns
+      the number handled. poll_dispatch combines reading and dispatch.
+    example: |
+      handled := dbus.dispatch_pending(&conn)
+      _ = handled
+example: |
+  import "onaz:platform/linux/dbus"
+
+  conn: dbus.Connection
+  if err := dbus.connect(&conn); err != nil { return }
+  defer dbus.close(&conn)
+  _ = dbus.dispatch_pending(&conn)

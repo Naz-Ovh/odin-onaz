@@ -1,0 +1,193 @@
+import: "onaz:term"
+name: "term"
+path: "lib/term"
+brief: "Double-buffered grapheme screen, diff renderer, sans-I/O input parser and Linux TTY driver."
+details: >-
+  Pure-Odin terminal core with inline-cell double-buffered screen,
+  grapheme-aware diff renderer, zero-allocation incremental input parser
+  and Linux TTY driver with guaranteed restore. Core files are OS-agnostic;
+  TTY code is isolated in tty_linux.odin with .Unsupported stubs on other
+  targets. Cells store one grapheme inline in [32]u8, render_diff emits
+  only changed cells and minimal SGR deltas (zero bytes for unchanged
+  frames, mode 2026 sync, atomic failure on .Output_Too_Small), and the
+  parser handles UTF-8, kitty keyboard, SGR mouse, bracketed paste and
+  OSC/DCS skipping without allocating.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: []
+guide: "cli-term"
+highlights:
+  - "Inline-cell double-buffered screen with wide-grapheme repair and grapheme width helpers."
+  - "Diff renderer with minimal SGR deltas, mode 2026 sync and untouched state on output-too-small."
+  - "Zero-allocation incremental parser for keys, kitty keyboard, SGR mouse, paste and resize."
+api:
+  - name: "screen_init"
+    sig: "screen_init :: proc(s: ^Screen, width, height: int, allocator := context.allocator) -> Error"
+    brief: "Allocates front and back cell buffers for a grid size."
+    details: >-
+      Rejects non-positive dimensions or overflowing width*height with
+      .Invalid_Size. The zero value stays safe to destroy.
+    example: |
+      s: term.Screen
+      if err := term.screen_init(&s, 80, 24); err != .None { return }
+      defer term.screen_destroy(&s)
+  - name: "screen_resize"
+    sig: "screen_resize :: proc(s: ^Screen, width, height: int, allocator := context.allocator) -> Error"
+    brief: "Reallocates only when dimensions change and clears content."
+    example: |
+      err := term.screen_resize(&s, 120, 40)
+  - name: "screen_clear"
+    sig: "screen_clear :: proc(s: ^Screen) -> Error"
+    brief: "Blanks the back buffer for a fresh frame."
+    example: |
+      _ = term.screen_clear(&s)
+  - name: "screen_invalidate"
+    sig: "screen_invalidate :: proc(s: ^Screen) -> Error"
+    brief: "Forces the next render_diff to repaint every cell."
+    example: |
+      _ = term.screen_invalidate(&s)
+  - name: "screen_set_cell"
+    sig: "screen_set_cell :: proc(s: ^Screen, x, y: int, text: string, style := Style{}) -> Error"
+    brief: "Writes one grapheme or prepared Cell at (x, y) with wide-glyph repair."
+    details: >-
+      Overloaded with screen_set_cell_value(s, x, y, c: Cell) -> Error.
+      Out-of-bounds coordinates and empty text return .Invalid_Argument;
+      overwriting half of a width-2 glyph repairs its partner cell.
+    example: |
+      err := term.screen_set_cell(&s, 1, 1, "A", term.Style{flags = {.Bold}})
+  - name: "screen_print_str"
+    sig: "screen_print_str :: proc(s: ^Screen, x, y: int, text: string, style := Style{}) -> Error"
+    brief: "Draws UTF-8 text as grapheme clusters, wrapping and clipping to the screen."
+    details: >-
+      Measures clusters with grapheme_width (CJK/emoji width 2) and stores
+      each grapheme inline with no per-cell allocation.
+    example: |
+      err := term.screen_print_str(&s, 2, 0, "Hello, terminal")
+  - name: "screen_destroy"
+    sig: "screen_destroy :: proc(s: ^Screen)"
+    brief: "Frees both cell buffers and resets the screen."
+    example: |
+      term.screen_destroy(&s)
+  - name: "text_width"
+    sig: "text_width :: proc(text: string) -> int"
+    brief: "Returns the display cell width of a string measured by grapheme clusters."
+    example: |
+      cols := term.text_width("你好")
+  - name: "grapheme_width"
+    sig: "grapheme_width :: proc(text: string) -> int"
+    brief: "Returns the terminal cell width of one grapheme cluster."
+    example: |
+      w := term.grapheme_width("你")
+  - name: "render_diff"
+    sig: "render_diff :: proc(s: ^Screen, out: []u8, opts := Render_Options{}) -> (written: int, err: Error)"
+    brief: "Writes only changed cells and minimal SGR deltas as ANSI output."
+    details: >-
+      Emits zero bytes when nothing changed, wraps non-empty frames in
+      mode 2026 markers when opts.sync_output is true, and respects
+      cursor_visible/cursor_x/cursor_y. If out is too small it returns
+      .Output_Too_Small with written == 0 and leaves front/back/commit state
+      untouched; on success it swaps back into front.
+    example: |
+      out: [8192]u8
+      n, err := term.render_diff(&s, out[:], term.Render_Options{sync_output = true})
+      if err == .None && n > 0 {
+        // write out[:n]
+      }
+  - name: "parser_init"
+    sig: "parser_init :: proc(p: ^Parser)"
+    brief: "Resets an incremental input parser to its ground state."
+    example: |
+      p: term.Parser
+      term.parser_init(&p)
+  - name: "parser_next"
+    sig: "parser_next :: proc(p: ^Parser, input: []u8) -> (ev: Event, consumed: int, ok: bool)"
+    brief: "Parses one terminal input event from a byte buffer without allocating."
+    details: >-
+      Incomplete trailing sequences are retained inside Parser and reported
+      as ok == false, consumed == len(input). Handles UTF-8 runes, C0
+      controls, arrows/editing keys/F1-F12, CSI/SS3 modifiers, kitty
+      keyboard, SGR mouse, bracketed paste and resize; skips OSC/DCS.
+    example: |
+      for len(input) > 0 {
+        ev, consumed, ok := term.parser_next(&p, input)
+        if consumed > 0 { input = input[consumed:] }
+        if !ok { break }
+        // use ev union
+      }
+  - name: "tty_open"
+    sig: "tty_open :: proc(t: ^TTY, in_fd := posix.STDIN_FILENO, out_fd := posix.STDOUT_FILENO) -> Error"
+    brief: "Opens a Linux TTY handle, verifies isatty and saves termios."
+    details: >-
+      Non-Linux targets expose the same symbol returning .Unsupported.
+    example: |
+      tty: term.TTY
+      if err := term.tty_open(&tty); err != .None { return }
+      defer term.tty_close(&tty)
+  - name: "tty_enter_raw"
+    sig: "tty_enter_raw :: proc(t: ^TTY) -> Error"
+    brief: "Saves terminal flags and enters raw non-blocking mode."
+    example: |
+      err := term.tty_enter_raw(&tty)
+  - name: "tty_leave_raw"
+    sig: "tty_leave_raw :: proc(t: ^TTY) -> Error"
+    brief: "Restores termios and file status flags saved by tty_open."
+    example: |
+      err := term.tty_leave_raw(&tty)
+  - name: "tty_size"
+    sig: "tty_size :: proc(t: ^TTY) -> (width, height: int, err: Error)"
+    brief: "Queries terminal rows and columns with TIOCGWINSZ."
+    example: |
+      w, h, err := term.tty_size(&tty)
+      _ = w; _ = h; _ = err
+  - name: "tty_write_all"
+    sig: "tty_write_all :: proc(t: ^TTY, data: []u8) -> Error"
+    brief: "Writes the whole buffer, retrying short writes and EINTR."
+    example: |
+      err := term.tty_write_all(&tty, frame_bytes)
+  - name: "tty_read_nonblock"
+    sig: "tty_read_nonblock :: proc(t: ^TTY, buf: []u8) -> (n: int, err: Error)"
+    brief: "Reads available bytes; no data yields (0, .None)."
+    example: |
+      n, err := term.tty_read_nonblock(&tty, buf[:])
+  - name: "tty_enable_alt_screen"
+    sig: "tty_enable_alt_screen :: proc(t: ^TTY, enable := true) -> Error"
+    brief: "Writes or clears the alternate-screen sequence."
+    example: |
+      _ = term.tty_enable_alt_screen(&tty, true)
+  - name: "tty_enable_mouse"
+    sig: "tty_enable_mouse :: proc(t: ^TTY, enable := true) -> Error"
+    brief: "Enables or disables SGR mouse reporting."
+    example: |
+      _ = term.tty_enable_mouse(&tty, true)
+  - name: "tty_enable_bracketed_paste"
+    sig: "tty_enable_bracketed_paste :: proc(t: ^TTY, enable := true) -> Error"
+    brief: "Enables or disables bracketed paste mode."
+    example: |
+      _ = term.tty_enable_bracketed_paste(&tty, true)
+  - name: "tty_enable_kitty_keyboard"
+    sig: "tty_enable_kitty_keyboard :: proc(t: ^TTY, enable := true) -> Error"
+    brief: "Enables or disables the kitty keyboard protocol."
+    example: |
+      _ = term.tty_enable_kitty_keyboard(&tty, true)
+  - name: "tty_restore_all"
+    sig: "tty_restore_all :: proc(t: ^TTY) -> Error"
+    brief: "Attempts every disable sequence, shows the cursor and leaves raw mode."
+    details: >-
+      Designed for defer cleanup: each step is attempted independently even
+      if an earlier write fails.
+    example: |
+      defer term.tty_restore_all(&tty)
+  - name: "tty_install_signal_hooks"
+    sig: "tty_install_signal_hooks :: proc() -> Error"
+    brief: "Installs async-signal-safe SIGWINCH/SIGINT/SIGTERM flag handlers."
+    example: |
+      _ = term.tty_install_signal_hooks()
+      defer term.tty_uninstall_signal_hooks()
+  - name: "tty_take_signal_flags"
+    sig: "tty_take_signal_flags :: proc() -> Signal_Flags"
+    brief: "Atomically reads and clears pending Resize/Interrupt/Terminate flags."
+    example: |
+      if .Resize in term.tty_take_signal_flags() {
+        // re-query term.tty_size
+      }

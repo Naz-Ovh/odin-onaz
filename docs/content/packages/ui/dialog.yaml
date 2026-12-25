@@ -1,0 +1,122 @@
+import: "onaz:ui/dialog"
+name: "dialog"
+path: "lib/ui/dialog"
+brief: "Portable centred dialog frames with title bar, optional modal backdrop, and footer buttons."
+details: >-
+  Centred Precision Compact dialog frames around a caller-filled content
+  rect: title bar with optional close button, optional modal backdrop wash,
+  optional primary/secondary footer and danger primary styling. layout and
+  draw_frame return the content rect; content painted before draw_frame stays
+  visible because fills avoid that rect. Modal input consumes events outside
+  content and traps focus inside a bound ui.Context subtree via bind_context
+  (ui.push_modal). Zero allocation; borrowed Config strings; a11y entries use
+  reserved id tag 2.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:ui", "onaz:ui/theme"]
+guide: "ui-overlays"
+highlights:
+  - "Caller-filled content rect supports layout-then-paint or paint-after-frame workflows."
+  - "Modal backdrop consumption, Escape and backdrop dismissal, keyboard focus cycling, and optional context binding."
+  - "Zero allocation and flat Precision Compact painting."
+api:
+  - name: "open"
+    sig: "open :: proc(s: ^State, cfg: Config)"
+    brief: "Opens the dialog and resets its state."
+    details: >-
+      Config defaults width/height <= 0 to 420x260, clamped to canvas minus an
+      8px margin. Keyboard focus starts on the primary button, else secondary,
+      else close. A bound modal dialog pushes its focus trap here.
+    example: |
+      dlg_cfg := dialog.Config{
+          title = "Settings", modal = true, dismiss_on_backdrop = true,
+          show_close = true, primary_label = "OK", secondary_label = "Cancel",
+      }
+      dialog.open(&dlg, dlg_cfg)
+  - name: "close"
+    sig: "close :: proc(s: ^State)"
+    brief: "Dismisses the dialog silently."
+    details: >-
+      Pops an active focus trap and restores pre-dialog focus; nil-safe.
+  - name: "is_open"
+    sig: "is_open :: proc(s: ^State) -> bool"
+    brief: "Reports whether the dialog is open."
+  - name: "bounds"
+    sig: "bounds :: proc(s: ^State) -> canvas.Rect"
+    brief: "Returns the panel rect from the last layout/draw_frame, or zero when closed/undrawn."
+  - name: "content_rect"
+    sig: "content_rect :: proc(s: ^State) -> canvas.Rect"
+    brief: "Returns the caller-filled content rect from the last layout/draw_frame."
+  - name: "input"
+    sig: "input :: proc(s: ^State, ev: ui.Event) -> Result"
+    brief: "Consumes dialog input and reports close actions and pressed buttons."
+    details: >-
+      Result{handled, closed, action, button, clicks}; Action is None/Primary/
+      Secondary/Close/Escape/Backdrop. Modal dialogs consume pointer/wheel
+      outside content while events inside content return handled=false for
+      inner widgets; modeless dialogs consume only the panel. Tab cycles
+      footer/close buttons and Enter/Space activate.
+    example: |
+      res := dialog.input(&dlg, ev)
+      if res.handled {
+          // consumed: skip base dispatch
+      }
+      if res.closed && res.action == .Primary {
+          pending_save = true
+      }
+  - name: "layout"
+    sig: "layout :: proc(s: ^State, canvas_w, canvas_h: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
+    brief: "Computes the centred panel and content rect without painting."
+    details: >-
+      Tolerates a nil text interface using theme-font fallback metrics; stores
+      geometry for input hit-testing so the layout -> paint content ->
+      draw_frame pattern works.
+    example: |
+      content, ok := dialog.layout(&dlg, 800, 600, dlg_cfg, my_text_iface, th)
+  - name: "draw_frame"
+    sig: "draw_frame :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (content: canvas.Rect, ok: bool)"
+    brief: "Paints the dialog frame around and returns the content rect."
+    details: >-
+      Paints backdrop wash (modal), flat panel, title, close button, header/
+      footer rules and footer buttons around the content rect; requires a text
+      interface and usable canvas. Returns false when closed.
+    example: |
+      content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, my_text_iface, th)
+      if ok {
+          // draw inner widgets inside content
+      }
+  - name: "bind_context"
+    sig: "bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle)"
+    brief: "Ties modal focus trapping to a UI context subtree."
+    details: >-
+      root is typically ui.handle_of_id of the container holding the dialog
+      content widgets. Binding survives open; a stale root simply never pushes
+      a trap, while footer focus still works.
+    example: |
+      dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "dlg_content"))
+  - name: "a11y_snapshot"
+    sig: "a11y_snapshot :: proc(s: ^State, out: []ui.A11y_Node) -> int"
+    brief: "Writes dialog panel and button entries into out in reserved id tag 2."
+  - name: "a11y_invoke"
+    sig: "a11y_invoke :: proc(s: ^State, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
+    brief: "Synthesizes a click for an accessibility action on a dialog button and returns input's Result."
+example: |
+  import "onaz:ui/dialog"
+
+  dlg_cfg := dialog.Config{
+      title = "Settings", modal = true, dismiss_on_backdrop = true,
+      show_close = true, primary_label = "OK", secondary_label = "Cancel",
+  }
+  dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "dlg_content"))
+  dialog.open(&dlg, dlg_cfg)
+  // Event phase before base dispatch:
+  res := dialog.input(&dlg, ev)
+  if res.handled {
+      // consumed: skip base dispatch
+  }
+  // Paint phase after the base frame:
+  content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, text, th)
+  if ok {
+      // draw inner widgets inside content
+  }

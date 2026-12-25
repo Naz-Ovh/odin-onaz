@@ -1,0 +1,77 @@
+import: "onaz:cron"
+name: "cron"
+path: "lib/cron"
+brief: "Zero-allocation cron expression parser and bitmask scheduler with 5/6-field syntax and macros."
+details: >-
+  Pure-Odin, WASM-safe, zero-allocation cron parser and scheduler. A parsed
+  Schedule is a small value of integer bitmasks (u64/u32/u16/u8) plus DOM/
+  DOW star flags; parsing, matching and searching never allocate and never
+  call an OS time API. Supports 5-field expressions, 6-field expressions
+  with seconds, ranges, lists, steps, names JAN-DEC/SUN-SAT, macros and
+  Vixie DOM/DOW matching. Searches run in UTC over years 1..9999 and stop
+  after one 400-year Gregorian cycle with .No_Match.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "util-cron-task"
+highlights:
+  - "32-byte bitmask Schedule with zero-allocation parsing and matching."
+  - "5-field and 6-field syntax, names, steps, ranges, lists and @macros."
+  - "UTC next_after, prev_before, next_n searches with Gregorian cycle bound and Vixie DOM/DOW semantics."
+api:
+  - name: "parse"
+    sig: "parse :: proc(expr: string) -> (Schedule, Error)"
+    brief: "Parses a 5-field cron expression or @macro."
+    details: >-
+      Field order is minute hour day-of-month month day-of-week. Errors come
+      from Error (Empty, Invalid_Field_Count, Invalid_Number, Out_Of_Range,
+      Invalid_Range, Invalid_Step, Invalid_Macro, No_Match); malformed
+      input never panics. The zero Schedule is valid and matches nothing.
+    example: |
+      s, err := cron.parse("*/15 9-17 * * MON-FRI")
+      _ = s; _ = err
+  - name: "parse_with_seconds"
+    sig: "parse_with_seconds :: proc(expr: string) -> (Schedule, Error)"
+    brief: "Parses a 6-field sec min hour dom month dow expression or @macro."
+    example: |
+      s, err := cron.parse_with_seconds("*/5 * * * * *")
+      _ = s; _ = err
+  - name: "matches"
+    sig: "matches :: proc(s: Schedule, unix_sec: i64) -> bool"
+    brief: "Reports whether unix_sec matches the schedule."
+    details: >-
+      Vixie cron DOM/DOW semantics: when both fields are restricted, a day
+      matches if either matches; when either is * (or begins with *), both
+      conditions are ANDed.
+    example: |
+      if cron.matches(s, unix_sec) { /* due */ }
+  - name: "next_after"
+    sig: "next_after :: proc(s: Schedule, unix_sec: i64) -> (i64, Error)"
+    brief: "Returns the first scheduled instant strictly after unix_sec."
+    example: |
+      next, err := cron.next_after(s, unix_sec)
+      _ = next; _ = err
+  - name: "prev_before"
+    sig: "prev_before :: proc(s: Schedule, unix_sec: i64) -> (i64, Error)"
+    brief: "Returns the last scheduled instant strictly before unix_sec."
+    example: |
+      prev, err := cron.prev_before(s, unix_sec)
+      _ = prev; _ = err
+  - name: "next_n"
+    sig: "next_n :: proc(s: Schedule, unix_sec: i64, out: []i64) -> (count: int, err: Error)"
+    brief: "Writes up to len(out) consecutive runs strictly after unix_sec."
+    example: |
+      buf: [8]i64
+      n, err := cron.next_n(s, unix_sec, buf[:])
+      _ = n; _ = err
+example: |
+  import "onaz:cron"
+
+  s, err := cron.parse("*/15 9-17 * * MON-FRI")
+  if err != .None { return }
+  if cron.matches(s, unix_sec) {
+      // due
+  }
+  next, nerr := cron.next_after(s, unix_sec)
+  _ = next; _ = nerr
