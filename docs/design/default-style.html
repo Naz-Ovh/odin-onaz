@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en" data-look="soft">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onaz ui: default style</title>
+
+<!-- 1. Tokens. This is what becomes the Odin theme. -->
+<style id="tokens">
+:root { --h: 155; --c: .14; color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+[data-look] {
+  --acc: oklch(.55 var(--c) var(--h));
+  --acc-hover: light-dark(oklch(.49 var(--c) var(--h)), oklch(.60 var(--c) var(--h)));
+  --acc-ink: light-dark(oklch(.48 var(--c) var(--h)), oklch(.82 calc(var(--c) * .55) var(--h)));
+  --acc-weak: light-dark(oklch(.55 var(--c) var(--h) / .11), oklch(.68 var(--c) var(--h) / .22));
+  --primary: var(--acc); --primary-hover: var(--acc-hover); --on-primary: #fff;
+  --bad: light-dark(oklch(.52 .19 25), oklch(.80 .11 22));
+  --bad-fill: oklch(.54 .19 25);
+  --bad-weak: light-dark(oklch(.55 .19 25 / .10), oklch(.65 .19 25 / .22));
+  --good: light-dark(oklch(.50 .12 155), oklch(.80 .13 155));
+  --warn: light-dark(oklch(.52 .11 70), oklch(.83 .13 80));
+  --fast: 90ms; --mid: 140ms; --slow: 220ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+[data-look=soft] {
+  --bg: light-dark(oklch(.968 .004 160), oklch(.185 .008 160));
+  --surface: light-dark(#fff, oklch(.228 .009 160));
+  --text: light-dark(oklch(.25 .018 160), oklch(.94 .006 160));
+  --muted: light-dark(oklch(.50 .017 160), oklch(.72 .012 160));
+  --line: light-dark(oklch(.915 .006 160), oklch(.31 .010 160));
+  --ctl: light-dark(#fff, oklch(.292 .011 160));
+  --ctl-hover: light-dark(oklch(.965 .005 160), oklch(.335 .012 160));
+  --ctl-press: light-dark(oklch(.935 .007 160), oklch(.265 .010 160));
+  --ctl-line: light-dark(oklch(.865 .009 160), oklch(.385 .012 160));
+  --field: light-dark(#fff, oklch(.195 .008 160));
+  --mark: light-dark(oklch(.62 .014 160), oklch(.60 .014 160));
+  --hover: light-dark(oklch(.25 .02 160 / .05), oklch(1 0 0 / .06));
+  --r: 8px; --r-s: 5px; --r-l: 12px; --hgt: 32px; --px: 13px; --row: 36px; --fw: 500;
+  --lift: 0 1px 2px light-dark(oklch(.3 .03 160 / .09), oklch(0 0 0 / .3));
+  --pop: 0 10px 28px light-dark(oklch(.3 .04 160 / .16), oklch(0 0 0 / .5)), 0 2px 6px light-dark(oklch(.3 .04 160 / .08), oklch(0 0 0 / .3));
+}
+[data-look=crisp] {
+  --bg: light-dark(#fff, oklch(.155 0 0));
+  --surface: light-dark(#fff, oklch(.155 0 0));
+  --text: light-dark(oklch(.19 0 0), oklch(.95 0 0));
+  --muted: light-dark(oklch(.48 0 0), oklch(.70 0 0));
+  --line: light-dark(oklch(.895 0 0), oklch(.285 0 0));
+  --ctl: transparent;
+  --ctl-hover: light-dark(oklch(.96 0 0), oklch(.235 0 0));
+  --ctl-press: light-dark(oklch(.92 0 0), oklch(.28 0 0));
+  --ctl-line: light-dark(oklch(.83 0 0), oklch(.36 0 0));
+  --field: transparent;
+  --mark: light-dark(oklch(.58 0 0), oklch(.60 0 0));
+  --hover: light-dark(oklch(0 0 0 / .045), oklch(1 0 0 / .07));
+  --r: 5px; --r-s: 3px; --r-l: 7px; --hgt: 28px; --px: 10px; --row: 30px; --fw: 500;
+  --lift: 0 0 0 transparent;
+  --pop: 0 6px 18px light-dark(oklch(0 0 0 / .12), oklch(0 0 0 / .6));
+}
+[data-look=tonal] {
+  --bg: light-dark(oklch(.955 .018 var(--h)), oklch(.195 .020 var(--h)));
+  --surface: light-dark(oklch(.988 .006 var(--h)), oklch(.245 .024 var(--h)));
+  --text: light-dark(oklch(.25 .035 var(--h)), oklch(.94 .012 var(--h)));
+  --muted: light-dark(oklch(.47 .035 var(--h)), oklch(.75 .025 var(--h)));
+  --line: light-dark(oklch(.915 .020 var(--h)), oklch(.315 .028 var(--h)));
+  --ctl: light-dark(oklch(.918 .036 var(--h)), oklch(.345 .042 var(--h)));
+  --ctl-hover: light-dark(oklch(.885 .050 var(--h)), oklch(.395 .050 var(--h)));
+  --ctl-press: light-dark(oklch(.850 .062 var(--h)), oklch(.310 .040 var(--h)));
+  --ctl-line: transparent;
+  --field: light-dark(oklch(.940 .022 var(--h)), oklch(.300 .032 var(--h)));
+  --mark: light-dark(oklch(.60 .050 var(--h)), oklch(.64 .040 var(--h)));
+  --hover: light-dark(oklch(.55 .15 var(--h) / .08), oklch(.85 .08 var(--h) / .09));
+  --r: 12px; --r-s: 6px; --r-l: 18px; --hgt: 36px; --px: 16px; --row: 42px; --fw: 600;
+  --lift: 0 0 0 transparent;
+  --pop: 0 14px 34px light-dark(oklch(.4 .08 var(--h) / .20), oklch(0 0 0 / .5));
+}
+@media (prefers-reduced-motion: reduce) { [data-look] { --fast: 0ms; --mid: 0ms; --slow: 0ms; } }
+</style>
+
+<!-- 2. Behaviour only. This stays when the default style is removed. -->
+<style id="base">
+*, ::before, ::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 14px/1.45 system-ui, "Segoe UI", "Noto Sans", "Noto Sans Bengali", "Hind Siliguri", "Noto Sans Arabic", sans-serif; background: var(--bg); color: var(--text); }
+:where(.btn, .bare, .tab, .item, .field, .check, .radio, .toggle, .range, .seg button) { all: unset; box-sizing: border-box; }
+:where(.btn, .tab, .item, .check, .radio, .toggle, .seg button, tr[tabindex]) { cursor: default; user-select: none; }
+:where(.check, .radio, .toggle) { display: inline-block; width: 16px; height: 16px; border: 1px solid; }
+:where(.check, .radio, .toggle):checked { background: currentColor; }
+:where(.btn, .item, .opt, .tab) { display: inline-flex; align-items: center; gap: 7px; } :where(.item) { display: flex; min-height: 24px; } :where(.seg, .tabs) { display: inline-flex; gap: 14px; } :where(.radio) { border-radius: 50%; } :where(.item kbd) { font: inherit; margin-inline-start: auto; }
+:where(.field) { display: inline-flex; align-items: center; gap: 8px; } :where(.field input) { all: unset; flex: 1; min-width: 0; } :where([aria-pressed=true], [aria-selected=true], [aria-current=true]) { font-weight: 650; }
+:where(.range) { display: block; width: 180px; height: 16px; border-bottom: 1px solid; }
+:where(.menu) { position: absolute; z-index: 5; }
+:where(.menu[hidden]) { display: none; }
+:where(.bar) { height: 8px; } :where(.bar i) { display: block; height: 100%; width: var(--v); background: currentColor; }
+:where(dialog) { color: inherit; border: 0; }
+:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 2px; }
+::selection { background: var(--acc-weak); }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.grow { flex: 1; min-width: 0; } .num { font-variant-numeric: tabular-nums; text-align: end; }
+.muted { color: var(--muted); } .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* page around the samples */
+.top { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top > div { max-width: 1180px; margin: auto; padding: 10px 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.top b { font-weight: 600; margin-inline-end: auto; }
+.top label { display: flex; align-items: center; gap: 8px; }
+.pick { display: flex; padding: 2px; gap: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.pick button { all: unset; padding: 4px 11px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.pick button[aria-pressed=true] { background: var(--acc-weak); color: var(--acc-ink); font-weight: 600; }
+.pick button:focus-visible, .dot:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 1px; }
+.dot { all: unset; width: 18px; height: 18px; border-radius: 50%; cursor: pointer; background: oklch(.58 var(--dc) var(--dh)); }
+.dot[aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 2px; }
+main { overflow-x: clip; max-width: 1180px; margin: auto; padding: 32px 24px 96px; }
+h1 { font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.015em; margin: 0 0 8px; text-wrap: balance; }
+h2 { font-size: 20px; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; margin: 72px 0 6px; }
+.lead { max-width: 68ch; margin: 0 0 22px; color: var(--muted); }
+.trials { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.trial { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.trial header { display: flex; align-items: baseline; justify-content: space-between; }
+.trial h3 { margin: 0; font-size: 16px; font-weight: 650; } .trial p { margin: 0; min-height: 3em; color: var(--muted); }
+.spec { display: grid; grid-template-columns: 150px 1fr; border-top: 1px solid var(--line); }
+.spec > * { padding: 16px 0; border-bottom: 1px solid var(--line); margin: 0; }
+.spec > dt { font-weight: 600; padding-inline-end: 16px; } .spec > dd { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.stack { display: grid; gap: 6px; } .w200 { width: 200px; } .w260 { width: 260px; }
+.curves { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
+.curve { all: unset; box-sizing: border-box; padding: 10px; border-radius: 10px; cursor: pointer; }
+.curve:hover { background: var(--hover); } .curve:focus-visible { outline: 2px solid var(--acc-ink); }
+.curve[aria-pressed=true] { background: var(--acc-weak); }
+.curve svg { display: block; width: 100%; height: 56px; overflow: visible; }
+.curve path { fill: none; stroke: var(--acc-ink); stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.curve .run { height: 8px; margin: 8px 0 6px; } .curve .run i, .big i { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--acc); }
+.lab { display: grid; grid-template-columns: 170px 1fr; gap: 40px; margin-top: 26px; align-items: center; }
+.lab #bez { width: 170px; height: 359px; touch-action: none; overflow: visible; }
+.lab circle { fill: var(--acc); cursor: grab; } .lab .g { stroke: var(--line); } .lab .a { stroke: var(--mark); } .lab .p { fill: none; stroke: var(--acc-ink); stroke-width: 2.5; }
+.big { height: 40px; margin: 14px 0; border-bottom: 1px solid var(--line); } .big i { width: 32px; height: 32px; border-radius: var(--r); }
+pre { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--hover); font: 13px/1.55 ui-monospace, "Cascadia Mono", "Noto Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.how { display: grid; grid-template-columns: 1.1fr 1.6fr .8fr; gap: 14px 24px; align-items: center; }
+.how p { margin: 0; }
+@media (max-width: 860px) { .trials, .how, .lab { grid-template-columns: 1fr; } .spec { grid-template-columns: 1fr; } .spec > dt { border: 0; padding-bottom: 0; } h2 { margin-top: 52px; } }
+</style>
+
+<!-- 3. The default style. Switching it off removes this whole sheet. -->
+<style id="skin">
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: var(--hgt); padding: 0 var(--px); border-radius: var(--r); font-weight: var(--fw); white-space: nowrap; background: var(--ctl); border: 1px solid var(--ctl-line); box-shadow: var(--lift); transition: background var(--fast) var(--ease), transform var(--fast) var(--ease), color var(--fast) var(--ease); }
+.btn:is(:hover, .is-hover) { background: var(--ctl-hover); } .btn:is(:active, .is-press) { background: var(--ctl-press); transform: scale(.98); }
+.btn.is-focus { outline: 2px solid var(--acc-ink); outline-offset: 2px; }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: transparent; } .btn.primary:is(:hover, .is-hover, :active, .is-press) { background: var(--primary-hover); }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; } .btn.ghost:hover { background: var(--hover); }
+.btn.danger { color: var(--bad); } .btn.danger:hover { background: var(--bad-weak); } .btn.danger.solid { background: var(--bad-fill); color: #fff; border-color: transparent; }
+.btn.icon { width: var(--hgt); padding: 0; } .btn.round { border-radius: 99px; }
+.btn[disabled], .field[disabled] { opacity: .45; pointer-events: none; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent; animation: spin .7s linear infinite; } @keyframes spin { to { rotate: 1turn; } }
+.field { display: inline-flex; align-items: center; gap: 8px; height: var(--hgt); padding: 0 10px; border-radius: var(--r); background: var(--field); border: 1px solid var(--ctl-line); transition: border-color var(--fast), box-shadow var(--fast); }
+input.field, textarea.field { cursor: text; } .field::placeholder, .field input::placeholder { color: var(--muted); opacity: 1; } .field input { all: unset; flex: 1; min-width: 0; }
+textarea.field { height: auto; padding: 8px 10px; white-space: pre-wrap; }
+.field:is(:focus, :focus-within, .is-focus) { outline: 0; border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); } .field.bad { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.hint { font-size: 13px; color: var(--muted); } .hint.bad { color: var(--bad); }
+.opt { display: inline-flex; align-items: center; gap: 9px; }
+.check, .radio { width: 17px; height: 17px; border: 1.5px solid var(--mark); border-radius: var(--r-s); background: var(--field); transition: background var(--fast), border-color var(--fast); display: grid; place-items: center; flex: none; }
+.radio { border-radius: 50%; } .check:checked, .radio:checked { background: var(--acc); border-color: var(--acc); }
+.check:checked::after { content: ""; width: 9px; height: 5px; border: solid #fff; border-width: 0 0 2px 2px; rotate: -45deg; translate: 0 -1px; } .radio:checked::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; }
+.toggle { width: 36px; height: 20px; border: 0; border-radius: 99px; background: var(--mark); position: relative; transition: background var(--mid) var(--ease); flex: none; }
+.toggle::after { content: ""; position: absolute; inset: 3px auto 3px 3px; width: 14px; border-radius: 99px; background: #fff; transition: translate var(--mid) var(--ease); } .toggle:checked { background: var(--acc); } .toggle:checked::after { translate: 16px 0; }
+:is(.check, .radio, .toggle):disabled { opacity: .45; }
+.range { appearance: none; width: 180px; height: 18px; border: 0; background: linear-gradient(var(--acc) 0 0) 0 50% / var(--v, 50%) 4px no-repeat, linear-gradient(var(--line) 0 0) 0 50% / 100% 4px no-repeat; }
+.range::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 1px solid var(--mark); box-shadow: 0 1px 3px oklch(0 0 0 / .22); transition: scale var(--fast) var(--ease); } .range:active::-webkit-slider-thumb { scale: 1.15; }
+.range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 1px solid var(--mark); }
+.bar { height: 6px; border-radius: 9px; background: var(--line); overflow: hidden; } .bar i { background: var(--acc); border-radius: inherit; transition: width var(--slow) var(--ease); } .bar.ok i { background: var(--good); } .bar.off i { background: var(--mark); }
+.seg { display: inline-flex; border-radius: var(--r); background: var(--hover); padding: 2px; gap: 2px; } .seg button { height: calc(var(--hgt) - 4px); padding: 0 12px; display: inline-flex; align-items: center; border-radius: calc(var(--r) - 2px); color: var(--muted); font-weight: var(--fw); transition: background var(--fast), color var(--fast); }
+.seg button[aria-pressed=true] { background: light-dark(#fff, var(--ctl-press)); color: var(--text); box-shadow: 0 1px 2px oklch(0 0 0 / .13); }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); } .tab { padding: 8px 12px; color: var(--muted); font-weight: var(--fw); box-shadow: inset 0 0 0 transparent; transition: color var(--fast), box-shadow var(--mid); } .tab:hover { color: var(--text); } .tab[aria-selected=true] { color: var(--acc-ink); box-shadow: inset 0 -2px 0 var(--acc); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-l); padding: 16px; } .crisp-gap { height: 1px; background: var(--line); }
+.menu { min-width: 190px; padding: 5px; border-radius: calc(var(--r) + 3px); background: light-dark(var(--surface), var(--ctl)); border: 1px solid var(--line); box-shadow: var(--pop); } [data-look=crisp] .menu { background: light-dark(#fff, oklch(.2 0 0)); }
+.menu:not(.still):not([hidden]) { animation: pop var(--mid) var(--ease); } @keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
+.item { display: flex; width: 100%; align-items: center; gap: 9px; min-height: calc(var(--hgt) - 2px); padding: 0 9px; border-radius: calc(var(--r) - 2px); } .item:is(:hover, .is-hover) { background: var(--hover); } .item[aria-current=true] { background: var(--acc-weak); color: var(--acc-ink); font-weight: var(--fw); } .item kbd { margin-inline-start: auto; font: inherit; color: var(--muted); font-size: 13px; }
+.tip { display: inline-block; padding: 5px 9px; border-radius: var(--r-s); background: light-dark(oklch(.27 .01 160), oklch(.92 .005 160)); color: light-dark(#fff, oklch(.2 0 0)); font-size: 13px; }
+.badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 99px; background: var(--acc-weak); color: var(--acc-ink); font-size: 12px; font-weight: 600; }
+.toast { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-l); background: light-dark(var(--surface), var(--ctl)); border: 1px solid var(--line); box-shadow: var(--pop); } [data-look=crisp] .toast { background: light-dark(#fff, oklch(.2 0 0)); }
+#toasts { position: fixed; inset: auto 20px 20px auto; z-index: 40; display: grid; gap: 8px; } #toasts .toast { animation: rise var(--slow) var(--ease); } @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+table { width: 100%; border-collapse: collapse; } th { text-align: start; font-weight: var(--fw); color: var(--muted); font-size: 13px; padding: 7px 10px; border-bottom: 1px solid var(--line); } th.num { text-align: end; } td { height: var(--row); padding: 0 10px; border-bottom: 1px solid var(--line); } [data-look=tonal] td { border-color: transparent; }
+tr[tabindex] { font-weight: 400; } tr[tabindex]:hover td { background: var(--hover); } tr[aria-selected=true] td { background: var(--acc-weak); } tr:focus-visible { outline-offset: -2px; } td .ell { display: block; }
+dialog { width: 400px; padding: 20px; border-radius: calc(var(--r-l) + 2px); background: light-dark(var(--surface), oklch(from var(--surface) calc(l + .02) c h)); border: 1px solid var(--line); box-shadow: var(--pop); } dialog[open] { animation: pop var(--slow) var(--ease); } dialog::backdrop { background: oklch(0 0 0 / .42); }
+dialog h3 { margin: 0 0 6px; font-size: 16px; } dialog p { margin: 0 0 18px; color: var(--muted); } dialog .row { justify-content: flex-end; }
+.win { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); box-shadow: var(--pop); } .win > header { display: flex; align-items: center; gap: 12px; padding: 8px 10px 8px 14px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.app { display: grid; grid-template-columns: 196px 1fr; height: 460px; } .app > nav { background: var(--bg); border-inline-end: 1px solid var(--line); padding: 10px 8px; display: grid; gap: 2px; align-content: start; overflow: auto; } .app > section { min-width: 0; overflow: auto; }
+.tools { display: flex; gap: 8px; padding: 10px; align-items: center; } .pad { padding: 18px 22px; }
+.doc { outline: 0; max-width: 64ch; font-size: 15px; line-height: 1.7; } .doc h3 { font-size: 20px; margin: 0 0 8px; }
+.form { display: grid; grid-template-columns: 1fr auto; gap: 14px 24px; align-items: center; max-width: 560px; } .form > :nth-child(3n + 2) { justify-self: end; } .form > .crisp-gap { grid-column: 1 / -1; }
+.chart { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; align-items: end; height: 130px; max-width: 560px; margin: 8px 0 26px; } .chart div { display: grid; gap: 5px; text-align: center; font-size: 13px; color: var(--muted); } .chart i { display: block; height: var(--b); border-radius: var(--r-s) var(--r-s) 0 0; background: var(--acc-weak); } .chart div.now i { background: var(--acc); }
+.play { display: grid; grid-template-rows: 1fr auto; height: 100%; } .play > footer { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: center; border-top: 1px solid var(--line); padding: 10px 16px; } .cover { width: 44px; height: 44px; border-radius: var(--r); flex: none; }
+*::-webkit-scrollbar { width: 12px; height: 12px; } *::-webkit-scrollbar-thumb { background: oklch(from var(--mark) l c h / .55); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; } *::-webkit-scrollbar-thumb:hover { background-color: var(--mark); } *::-webkit-scrollbar-corner { background: transparent; }
+@media (max-width: 860px) { .app { grid-template-columns: 1fr; height: auto; } .app > nav { display: flex; } .app > nav .item { width: auto; } .app > nav { border: 0; border-bottom: 1px solid var(--line); } .app .hide { display: none; } }
+</style>
+</head>
+<body>
+
+<svg hidden><defs>
+<symbol id="down" viewBox="0 0 16 16"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></symbol>
+<symbol id="plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+<symbol id="x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+<symbol id="ok" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 5"/></symbol>
+<symbol id="chev" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+<symbol id="right" viewBox="0 0 16 16"><path d="M6.5 4.5 10 8l-3.5 3.5"/></symbol>
+<symbol id="find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/></symbol>
+<symbol id="play" viewBox="0 0 16 16"><path d="M5 3.2v9.6L12.5 8z" fill="currentColor"/></symbol>
+<symbol id="pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9" stroke-width="2.4"/></symbol>
+<symbol id="next" viewBox="0 0 16 16"><path d="M4 3.8v8.4L10 8zM12 4v8"/></symbol>
+<symbol id="prev" viewBox="0 0 16 16"><path d="M12 3.8v8.4L6 8zM4 4v8"/></symbol>
+<symbol id="film" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10M2 8h3M11 8h3"/></symbol>
+<symbol id="note" viewBox="0 0 16 16"><path d="M6 12V3.5l7-1.2v8.4"/><circle cx="4.3" cy="12" r="1.7"/><circle cx="11.3" cy="10.7" r="1.7"/></symbol>
+<symbol id="file" viewBox="0 0 16 16"><path d="M4 1.8h5L12.5 5v9.2H4zM9 1.8V5h3.5"/></symbol>
+<symbol id="box" viewBox="0 0 16 16"><path d="M2.5 5 8 2l5.5 3v6L8 14l-5.5-3zM2.5 5 8 8l5.5-3M8 8v6"/></symbol>
+<symbol id="dir" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.8H13c.7 0 1.2.5 1.2 1.2v5.8c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z"/></symbol>
+<symbol id="bin" viewBox="0 0 16 16"><path d="M2.8 4.3h10.4M6 4V2.5h4V4M4.2 4.5l.6 9h6.4l.6-9M6.8 7v4M9.2 7v4"/></symbol>
+<symbol id="copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.3V2.5h-8v8h2.8"/></symbol>
+<symbol id="gear" viewBox="0 0 16 16"><path d="M2 5h7M12.5 5H14M2 11h1.5M7 11h7"/><circle cx="10.7" cy="5" r="1.7"/><circle cx="5.3" cy="11" r="1.7"/></symbol>
+<symbol id="vol" viewBox="0 0 16 16"><path d="M2.5 6.2v3.6h2.3L8 12.5v-9L4.8 6.2zM10.5 6c1 1.1 1 2.9 0 4M12.5 4.2c2 2.1 2 5.5 0 7.6"/></symbol>
+</defs></svg>
+
+<div class="top"><div>
+  <b>Onaz ui: default style</b>
+  <div class="pick" id="looks" role="group" aria-label="Look"><button data-v="soft">Soft</button><button data-v="crisp">Crisp</button><button data-v="tonal">Tonal</button></div>
+  <div class="pick" id="themes" role="group" aria-label="Theme"><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+  <div class="row" id="accents" role="group" aria-label="Accent colour"></div>
+  <div class="pick" id="styled" role="group" aria-label="Default style"><button data-v="on">Styled</button><button data-v="off">Plain</button></div>
+</div></div>
+
+<main>
+<h1>Which look should every app start with?</h1>
+<p class="lead">All three use only solid fills, thin borders, rounded corners and soft shadows, so the CPU renderer can draw them fast. Pick one and the whole page changes. The accent colour works with any of them.</p>
+<div class="trials" id="trials"></div>
+<template id="mini">
+  <div class="row"><button class="btn primary"><svg class="i"><use href="#plus"/></svg>Add link</button><button class="btn">Browse</button><button class="btn ghost">Skip</button></div>
+  <input class="field" style="width:100%" value="holiday-video.mp4" aria-label="File name">
+  <div class="row"><label class="opt grow">Start right away <input type="checkbox" class="toggle" checked style="margin-inline-start:auto"></label></div>
+  <div class="stack"><div class="row"><span class="grow ell">holiday-video.mp4</span><span class="muted num">64%</span></div><div class="bar" style="--v:64%"><i></i></div></div>
+  <div class="stack" style="gap:2px"><div class="item" aria-current="true"><svg class="i"><use href="#film"/></svg>Videos</div><div class="item"><svg class="i"><use href="#note"/></svg>Music</div></div>
+</template>
+
+<h2>In real apps</h2>
+<p class="lead">Your four kinds of apps. Switch between them and click around.</p>
+<div class="win">
+  <header><span class="seg" id="apps"><button data-v="dl">Downloads</button><button data-v="ed">Notes</button><button data-v="set">Settings</button><button data-v="mu">Player</button></span><span class="grow"></span><button class="btn ghost icon" aria-label="Minimise"><svg class="i"><use href="#minus"/></svg></button><button class="btn ghost icon" aria-label="Close"><svg class="i"><use href="#x"/></svg></button></header>
+
+  <div class="app" data-app="dl">
+    <nav><button class="item" aria-current="true"><svg class="i"><use href="#down"/></svg>All files</button><button class="item"><svg class="i"><use href="#film"/></svg>Videos</button><button class="item"><svg class="i"><use href="#note"/></svg>Music</button><button class="item"><svg class="i"><use href="#file"/></svg>Documents</button><button class="item"><svg class="i"><use href="#box"/></svg>Programs</button></nav>
+    <section><div class="tools"><button class="btn primary" data-toast="Link added"><svg class="i"><use href="#plus"/></svg>Add link</button><button class="btn hide"><svg class="i"><use href="#pause"/></svg>Pause all</button><span class="grow"></span><label class="field w200"><svg class="i muted"><use href="#find"/></svg><input placeholder="Search files" aria-label="Search files"></label></div><table id="files"></table></section>
+  </div>
+  <div class="app" data-app="ed" hidden>
+    <nav><button class="item" aria-current="true">পরিকল্পনা</button><button class="item">Shopping list</button><button class="item">Release notes</button><button class="item">ملاحظات</button><button class="item">मेरी सूची</button></nav>
+    <section><div class="tools"><span class="seg"><button aria-pressed="true">Write</button><button aria-pressed="false">Read</button></span><span class="grow"></span><button class="btn ghost icon" aria-label="Copy"><svg class="i"><use href="#copy"/></svg></button><button class="btn" data-toast="Note saved">Save</button></div><div class="pad"><div class="doc" contenteditable="true" spellcheck="false"><h3>পরিকল্পনা</h3><p>আজ নতুন লাইব্রেরির নকশা ঠিক করব। প্রতিটি অক্ষর যেন স্পষ্ট ও সুন্দর দেখায়, যুক্তাক্ষরও: ক্ষ, ঞ্চ, স্ত্র, ন্দ্র।</p><p>Then I will test the same page in English, and check that both languages sit well on one line: “Download শেষ হয়েছে”.</p><p dir="rtl">ثم نختبر النص العربي من اليمين إلى اليسار مع رقم 2026.</p></div></div></section>
+  </div>
+  <div class="app" data-app="set" hidden>
+    <nav><button class="item">General</button><button class="item" aria-current="true">Network</button><button class="item">Appearance</button><button class="item">Shortcuts</button></nav>
+    <section class="pad"><strong>Data used this week</strong><div class="chart" id="chart"></div>
+      <div class="form"><label for="s1">Limit download speed<div class="hint">Keeps other apps online</div></label><input id="s1" type="checkbox" class="toggle" checked><div class="crisp-gap"></div><label for="s2">Maximum speed</label><span class="row"><input id="s2" type="range" class="range" value="40"><span class="num" style="width:62px" id="spd">40 MB/s</span></span><div class="crisp-gap"></div><span>Files at the same time</span><span class="field num" style="padding:0 2px" data-step><button class="btn ghost icon" style="height:24px;width:24px" aria-label="Less"><svg class="i"><use href="#minus"/></svg></button><b style="min-width:20px;text-align:center;font-weight:500">4</b><button class="btn ghost icon" style="height:24px;width:24px" aria-label="More"><svg class="i"><use href="#plus"/></svg></button></span></div></section>
+  </div>
+  <div class="app" data-app="mu" hidden>
+    <nav><button class="item" aria-current="true">Library</button><button class="item">Playlists</button><button class="item">Recently played</button></nav>
+    <section><div class="play"><div style="overflow:auto"><table id="songs"></table></div>
+      <footer><span class="row" style="flex-wrap:nowrap;min-width:0"><svg class="cover" viewBox="0 0 44 44"><path fill="oklch(.28 .05 170)" d="M0 0h44v44H0z"/><circle cx="30" cy="15" r="7" fill="oklch(.88 .10 85)"/><path fill="oklch(.55 .11 160)" d="m0 34 13-14 11 11 6-6 14 14v5H0z"/><path fill="oklch(.42 .09 155)" d="m0 40 18-9 12 7 14-5v11H0z"/></svg><span class="grow"><span class="ell" style="display:block;font-weight:600">River at Night</span><span class="muted">Demo Artist</span></span></span>
+      <span class="row" style="flex-wrap:nowrap"><button class="btn ghost icon" aria-label="Previous"><svg class="i"><use href="#prev"/></svg></button><button class="btn primary icon round" id="pp" aria-label="Pause"><svg class="i"><use href="#pause"/></svg></button><button class="btn ghost icon" aria-label="Next"><svg class="i"><use href="#next"/></svg></button></span>
+      <span class="row hide" style="justify-content:flex-end;flex-wrap:nowrap"><svg class="i muted"><use href="#vol"/></svg><input type="range" class="range" style="width:96px" value="70" aria-label="Volume"></span></footer></div></section>
+  </div>
+</div>
+
+<h2>Every primitive</h2>
+<p class="lead">Hover, press, type and use the Tab key. The states you cannot reach with the mouse are shown next to the normal ones.</p>
+<dl class="spec">
+<dt>Button</dt><dd><button class="btn primary">Save</button><button class="btn">Cancel</button><button class="btn ghost">Skip</button><button class="btn danger">Delete</button><button class="btn danger solid">Delete all</button><button class="btn primary"><span class="spin"></span>Saving</button><button class="btn" disabled>Disabled</button></dd>
+<dt>Button states</dt><dd><button class="btn">Normal</button><button class="btn is-hover">Hover</button><button class="btn is-press">Pressed</button><button class="btn is-focus">Focus</button></dd>
+<dt>Icon button, group</dt><dd><button class="btn icon" aria-label="Copy"><svg class="i"><use href="#copy"/></svg></button><button class="btn ghost icon" aria-label="Settings"><svg class="i"><use href="#gear"/></svg></button><button class="btn danger icon" aria-label="Delete"><svg class="i"><use href="#bin"/></svg></button><span class="seg"><button aria-pressed="true">Day</button><button aria-pressed="false">Week</button><button aria-pressed="false">Month</button></span></dd>
+<dt>Text field</dt><dd style="align-items:flex-start"><input class="field w200" placeholder="File name" aria-label="File name"><input class="field w200 is-focus" value="Focused" aria-label="Focused"><span class="stack"><input class="field bad w200" value="a/b?.zip" aria-label="Bad name"><span class="hint bad">A name cannot contain / or ?</span></span><input class="field w200" value="Disabled" disabled aria-label="Disabled"></dd>
+<dt>Text area, search</dt><dd style="align-items:flex-start"><textarea class="field w260" rows="3" aria-label="Notes">Many lines of text
+আরও এক লাইন</textarea><label class="field w200"><svg class="i muted"><use href="#find"/></svg><input placeholder="Search" aria-label="Search"></label></dd>
+<dt>Checkbox, radio, toggle</dt><dd><label class="opt"><input type="checkbox" class="check" checked>Subtitles</label><label class="opt"><input type="checkbox" class="check">Thumbnails</label><label class="opt"><input type="radio" class="radio" name="q" checked>1080p</label><label class="opt"><input type="radio" class="radio" name="q">720p</label><label class="opt"><input type="checkbox" class="toggle" checked>On</label><label class="opt"><input type="checkbox" class="toggle">Off</label><label class="opt muted"><input type="checkbox" class="toggle" disabled>Disabled</label></dd>
+<dt>Slider, progress</dt><dd><input type="range" class="range" value="35" aria-label="Amount"><span class="bar w200" style="--v:64%"><i></i></span><span class="bar ok w200" style="--v:100%"><i></i></span><span class="spin" style="color:var(--acc-ink)"></span></dd>
+<dt>Select, menu</dt><dd style="align-items:flex-start"><span style="position:relative" id="sel"><button class="btn w200" style="justify-content:space-between" aria-haspopup="listbox" aria-expanded="false"><span>High quality</span><svg class="i"><use href="#chev"/></svg></button><div class="menu" style="top:calc(100% + 5px);width:200px" hidden><button class="item" aria-current="true">High quality</button><button class="item">Medium quality</button><button class="item">Sound only</button></div></span><div class="menu still" style="position:static"><button class="item"><svg class="i"><use href="#dir"/></svg>Open folder<kbd>Ctrl O</kbd></button><button class="item is-hover"><svg class="i"><use href="#copy"/></svg>Copy link<kbd>Ctrl C</kbd></button><button class="item" style="color:var(--bad)"><svg class="i"><use href="#bin"/></svg>Delete<kbd>Del</kbd></button></div></dd>
+<dt>Tabs</dt><dd><div class="tabs" role="tablist"><button class="tab" role="tab" aria-selected="true">General</button><button class="tab" role="tab" aria-selected="false">Network</button><button class="tab" role="tab" aria-selected="false">Limits</button></div></dd>
+<dt>List, tree</dt><dd style="align-items:flex-start"><div class="stack w200" style="gap:2px"><button class="item" aria-current="true">Selected row</button><button class="item is-hover">Hovered row</button><button class="item">Normal row</button></div><div class="stack w260" style="gap:2px"><button class="item"><svg class="i"><use href="#chev"/></svg><svg class="i"><use href="#dir"/></svg>src</button><button class="item" style="padding-inline-start:33px" aria-current="true"><svg class="i"><use href="#file"/></svg>main.odin</button><button class="item"><svg class="i"><use href="#right"/></svg><svg class="i"><use href="#dir"/></svg>docs</button></div></dd>
+<dt>Card</dt><dd><div class="card w260"><strong>Download ready</strong><p class="muted" style="margin:4px 0 14px">holiday-video.mp4 is saved in Videos.</p><button class="btn">Open file</button></div></dd>
+<dt>Dialog, toast, tooltip</dt><dd><button class="btn" id="ask">Open dialog</button><button class="btn" data-toast="Link copied">Show toast</button><span class="tip">Copy link</span><span class="badge">12 new</span></dd>
+<dt>Languages</dt><dd><button class="btn primary">সংরক্ষণ করুন</button><button class="btn">बंद करें</button><button class="btn" dir="rtl">حفظ الملف</button><button class="btn">Größe ändern</button><label class="opt"><input type="checkbox" class="check" checked>ক্ষুদ্র বিজ্ঞপ্তি দেখান</label></dd>
+</dl>
+
+<h2>Motion</h2>
+<p class="lead">The default is quick: 90 ms for hover, 140 ms for menus, 220 ms for dialogs. Apps can use any of these curves, or make their own. Click a curve to play it.</p>
+<div class="curves" id="curves"></div>
+<div class="lab"><svg id="bez" viewBox="-4 -64 108 228" aria-label="Curve editor"><path class="g" d="M0 0V100H100" fill="none" stroke-width=".6"/><path class="a" id="arm" fill="none" stroke-width=".8"/><path class="p" id="bzp" style="stroke-width:1.4"/><circle r="3.4" tabindex="0" id="k1" aria-label="First handle, use arrow keys"/><circle r="3.4" tabindex="0" id="k2" aria-label="Second handle, use arrow keys"/></svg>
+<div><strong>Make your own curve</strong><div class="muted">Drag the two dots, or select one and use the arrow keys.</div><div class="big"><i id="mover"></i></div><div class="row"><button class="btn primary" id="go"><svg class="i"><use href="#play"/></svg>Play</button><input type="range" class="range" id="ms" min="60" max="1200" value="400" aria-label="Duration"><span class="num" id="msv">400 ms</span></div><pre style="margin-top:16px" id="code"></pre></div></div>
+
+<h2>Remove or change the style</h2>
+<p class="lead">The default style is only a starting point. Layout, keyboard, focus and accessibility keep working without it. Try the Plain switch at the top. The Odin code is a proposal and may still change.</p>
+<div class="how">
+<p>Remove it from the whole app</p><pre>theme.init_plain(&amp;t)</pre><span><button class="bare">Save</button></span>
+<p>Remove it from one primitive</p><pre>ui.button(c, "Save", {style = ui.PLAIN})</pre><span><button class="bare">Save</button></span>
+<p>Change one primitive</p><pre>ui.button(c, "Save", {style = {radius = 99, bg = PINK}})</pre><span><button class="btn round" style="background:oklch(.56 .2 355);color:#fff;border-color:transparent">Save</button></span>
+<p>Change the theme once</p><pre>t.accent = ORANGE
+t.radius = 2</pre><span><button class="btn primary" style="--primary:oklch(.55 .15 45);--primary-hover:oklch(.49 .15 45);--on-primary:#fff;border-radius:2px">Save</button></span>
+</div>
+</main>
+
+<dialog id="dlg"><h3>Delete 3 files?</h3><p>They will be removed from this computer. You cannot undo this.</p><form method="dialog" class="row"><button class="btn">Keep files</button><button class="btn danger solid">Delete files</button></form></dialog>
+<div id="toasts" role="status"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)], root = document.documentElement;
+const icon = n => `<svg class="i"><use href="#${n}"/></svg>`;
+const press = (group, on) => $$('button', group).forEach(b => b.setAttribute('aria-pressed', b === on));
+
+// Top bar
+const ACCENTS = [['Green', 155, .14], ['Leaf', 140, .16], ['Emerald', 166, .115], ['Teal', 185, .095], ['Orange', 45, .15], ['Violet', 292, .20], ['Blue', 258, .19]];
+$('#accents').innerHTML = ACCENTS.map(([n, h, c]) => `<button class="dot" aria-label="${n}" title="${n}" style="--dh:${h};--dc:${c}"></button>`).join('');
+$$('.dot').forEach((d, i) => d.onclick = () => { root.style.setProperty('--h', ACCENTS[i][1]); root.style.setProperty('--c', ACCENTS[i][2]); press($('#accents'), d); });
+const look = v => { root.dataset.look = v; press($('#looks'), $(`#looks [data-v=${v}]`)); };
+$$('#looks button').forEach(b => b.onclick = () => look(b.dataset.v));
+$$('#themes button').forEach(b => b.onclick = () => { root.dataset.theme = b.dataset.v; press($('#themes'), b); });
+$$('#styled button').forEach(b => b.onclick = () => { $('#skin').disabled = b.dataset.v === 'off'; press($('#styled'), b); });
+
+// Three looks side by side
+const ABOUT = { soft: ['Soft', 'Calm and friendly. White controls with a small shadow.'], crisp: ['Crisp', 'Thin lines and small corners. Fits more on the screen.'], tonal: ['Tonal', 'Colourful and round. The accent tints everything, no borders.'] };
+for (const [k, [name, text]] of Object.entries(ABOUT)) {
+  const el = document.createElement('section'); el.className = 'trial'; el.dataset.look = k;
+  el.innerHTML = `<header><h3>${name}</h3></header><p>${text}</p>`; el.append($('#mini').content.cloneNode(true));
+  const b = document.createElement('button'); b.className = 'btn'; b.textContent = `Show page in ${name}`; b.onclick = () => look(k); el.append(b); $('#trials').append(el);
+}
+
+// App data (made up for this page)
+const FILES = [['film', 'holiday-video.mp4', 64, '18.2 MB/s', '1.4 GB'], ['box', 'odin-dev-2026-12.tar.gz', 31, '9.6 MB/s', '212 MB'], ['note', 'river-at-night.flac', 100, 'Done', '38 MB'], ['file', 'বার্ষিক-প্রতিবেদন.pdf', 100, 'Done', '4.1 MB'], ['film', 'lecture-07-memory-arenas.mkv', 12, 'Paused', '820 MB'], ['box', 'fonts-bengali.zip', 100, 'Done', '16 MB'], ['file', 'invoice-december.pdf', 100, 'Done', '96 KB'], ['film', 'drone-footage-raw.mov', 78, '22.0 MB/s', '6.3 GB'], ['note', 'interview-part-2.wav', 45, '3.1 MB/s', '540 MB'], ['box', 'game-assets.7z', 5, 'Paused', '11 GB'], ['file', 'floor-plan.svg', 100, 'Done', '310 KB']];
+$('#files').innerHTML = '<thead><tr><th>Name</th><th class="hide" style="width:26%">Progress</th><th class="num">Status</th><th class="num hide">Size</th></tr></thead><tbody>' + FILES.map(([i, n, p, s, z], k) => `<tr tabindex="0" aria-selected="${k === 0}"><td style="max-width:0;width:40%"><span class="row" style="flex-wrap:nowrap">${icon(i)}<span class="ell">${n}</span></span></td><td class="hide">${p === 100 ? '' : `<div class="bar ${s === 'Paused' ? 'off' : ''}" style="--v:${p}%"><i></i></div>`}</td><td class="num"${p === 100 ? ' style="color:var(--good)"' : ''}>${s}</td><td class="num muted hide">${z}</td></tr>`).join('') + '</tbody>';
+const SONGS = [['River at Night', '4:12'], ['নদীর ধারে', '3:48'], ['Paper Boats', '2:57'], ['First Rain', '5:20'], ['Old Bridge', '3:31'], ['Lamp and Shadow', '4:44'], ['North Window', '3:09'], ['Slow Train Home', '6:02']];
+$('#songs').innerHTML = '<thead><tr><th>Title</th><th>Artist</th><th class="num">Length</th></tr></thead><tbody>' + SONGS.map(([n, t], k) => `<tr tabindex="0" aria-selected="${k === 0}"><td>${n}</td><td class="muted">Demo Artist</td><td class="num muted">${t}</td></tr>`).join('') + '</tbody>';
+$('#chart').innerHTML = [['Sat', 38], ['Sun', 62], ['Mon', 45], ['Tue', 88], ['Wed', 51], ['Thu', 74], ['Fri', 97]].map(([d, v], i) => `<div class="${i === 6 ? 'now' : ''}" title="${(v / 10).toFixed(1)} GB">${(v / 10).toFixed(1)}<i style="--b:${v}px"></i>${d}</div>`).join('') ;
+
+// Behaviour
+$$('#apps button').forEach(b => b.onclick = () => { press($('#apps'), b); $$('.app').forEach(a => a.hidden = a.dataset.app !== b.dataset.v); });
+document.addEventListener('click', e => {
+  const t = e.target, seg = t.closest('.seg:not(#apps) button'), tab = t.closest('.tab'), tr = t.closest('tr[tabindex]'), nav = t.closest('.app nav .item, .spec .stack .item'), st = t.closest('[data-step] button'), msg = t.closest('[data-toast]');
+  if (seg) press(seg.parentNode, seg);
+  if (tab) $$('.tab', tab.parentNode).forEach(x => x.setAttribute('aria-selected', x === tab));
+  if (tr) $$('tr[tabindex]', tr.parentNode).forEach(x => x.setAttribute('aria-selected', x === tr));
+  if (nav) $$('.item', nav.parentNode).forEach(x => x.setAttribute('aria-current', x === nav));
+  if (st) { const b = $('b', st.parentNode); b.textContent = Math.min(16, Math.max(1, +b.textContent + (st.ariaLabel === 'More' ? 1 : -1))); }
+  if (msg) toast(msg.dataset.toast);
+  if (!t.closest('#sel')) shut();
+});
+document.addEventListener('keydown', e => {
+  const tr = e.target.closest?.('tr[tabindex]'); if (e.key === 'Escape') shut();
+  if (tr && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); const n = e.key === 'ArrowDown' ? tr.nextElementSibling : tr.previousElementSibling; n?.focus(); n?.click(); }
+});
+const toast = m => { const d = document.createElement('div'); d.className = 'toast'; d.innerHTML = icon('ok') + `<span>${m}</span>`; $('#toasts').append(d); setTimeout(() => d.remove(), 2400); };
+const sel = $('#sel'), open = $('button', sel), menu = $('.menu', sel), shut = () => { menu.hidden = true; open.setAttribute('aria-expanded', false); };
+open.onclick = () => { menu.hidden = !menu.hidden; open.setAttribute('aria-expanded', !menu.hidden); };
+$$('.item', menu).forEach(i => i.onclick = () => { $$('.item', menu).forEach(x => x.setAttribute('aria-current', x === i)); $('span', open).textContent = i.textContent; shut(); open.focus(); });
+$('#ask').onclick = () => $('#dlg').showModal();
+$('#pp').onclick = e => { const b = e.currentTarget, on = b.ariaLabel === 'Pause'; b.ariaLabel = on ? 'Play' : 'Pause'; $('use', b).setAttribute('href', on ? '#play' : '#pause'); };
+const fill = r => r.style.setProperty('--v', (r.value - r.min) / ((r.max || 100) - r.min) * 100 + '%');
+$$('.range').forEach(r => { fill(r); r.addEventListener('input', () => fill(r)); });
+$('#s2').addEventListener('input', e => $('#spd').textContent = e.target.value + ' MB/s');
+
+// Curves: four numbers are a cubic bezier, a function is sampled
+const spring = (d, w) => t => t >= 1 ? 1 : 1 - Math.exp(-d * t) * Math.cos(w * t);
+const bounce = t => { const n = 7.5625, d = 2.75; return t < 1 / d ? n * t * t : t < 2 / d ? n * (t -= 1.5 / d) * t + .75 : t < 2.5 / d ? n * (t -= 2.25 / d) * t + .9375 : n * (t -= 2.625 / d) * t + .984375; };
+const EASE = { Linear: [0, 0, 1, 1], Ease: [.25, .1, .25, 1], Ease_In: [.42, 0, 1, 1], Ease_Out: [0, 0, .58, 1], Ease_In_Out: [.42, 0, .58, 1], Default: [.2, .8, .2, 1], In_Sine: [.12, 0, .39, 0], Out_Sine: [.61, 1, .88, 1], In_Out_Sine: [.37, 0, .63, 1], In_Quad: [.11, 0, .5, 0], Out_Quad: [.5, 1, .89, 1], In_Out_Quad: [.45, 0, .55, 1], In_Cubic: [.32, 0, .67, 0], Out_Cubic: [.33, 1, .68, 1], In_Out_Cubic: [.65, 0, .35, 1], In_Quart: [.5, 0, .75, 0], Out_Quart: [.25, 1, .5, 1], In_Out_Quart: [.76, 0, .24, 1], In_Expo: [.7, 0, .84, 0], Out_Expo: [.16, 1, .3, 1], In_Out_Expo: [.87, 0, .13, 1], In_Circ: [.55, 0, 1, .45], Out_Circ: [0, .55, .45, 1], In_Back: [.36, 0, .66, -.56], Out_Back: [.34, 1.56, .64, 1], In_Out_Back: [.68, -.6, .32, 1.6], Spring_Soft: spring(6, 9), Spring_Bouncy: spring(4.5, 18), Bounce: bounce, Steps_4: t => Math.min(1, Math.floor(t * 4) / 3) };
+const pts = f => Array.from({ length: 61 }, (_, i) => [i / 60, f(i / 60)]);
+const css = e => Array.isArray(e) ? `cubic-bezier(${e})` : `linear(${pts(e).map(p => p[1].toFixed(4))})`;
+const path = e => Array.isArray(e) ? `M0 100C${e[0] * 100} ${100 - e[1] * 100} ${e[2] * 100} ${100 - e[3] * 100} 100 0` : 'M' + pts(e).map(([x, y]) => `${x * 100} ${100 - y * 100}`).join('L');
+const slide = (el, e, ms) => el.animate([{ transform: 'none' }, { transform: `translateX(${el.parentNode.clientWidth - el.offsetWidth}px)` }], { duration: ms, easing: css(e), fill: 'forwards' });
+let cur = 'Default', bz = [...EASE.Default];
+for (const [n, e] of Object.entries(EASE)) {
+  const b = document.createElement('button'); b.className = 'curve'; b.setAttribute('aria-pressed', n === cur);
+  b.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${path(e)}"/></svg><div class="run"><i></i></div>${n}`;
+  b.onclick = () => { cur = n; press($('#curves'), b); if (Array.isArray(e)) bz = [...e]; draw(); slide($('.run i', b), e, +$('#ms').value); slide($('#mover'), e, +$('#ms').value); }; $('#curves').append(b);
+}
+function draw() {
+  const [a, b, c, d] = bz, ms = $('#ms').value, own = !cur;
+  $('#k1').setAttribute('cx', a * 100); $('#k1').setAttribute('cy', 100 - b * 100); $('#k2').setAttribute('cx', c * 100); $('#k2').setAttribute('cy', 100 - d * 100);
+  $('#arm').setAttribute('d', `M0 100L${a * 100} ${100 - b * 100}M100 0L${c * 100} ${100 - d * 100}`); $('#bzp').setAttribute('d', path(own ? bz : EASE[cur]));
+  $('#msv').textContent = ms + ' ms'; $('#code').textContent = `ui.button(c, "Save", {motion = {${own ? `curve = {${bz.map(v => v.toFixed(2)).join(', ')}}` : `ease = .${cur}`}, ms = ${ms}}})`;
+}
+const move = (i, x, y) => { cur = ''; press($('#curves'), null); bz[i] = Math.min(1, Math.max(0, x)); bz[i + 1] = Math.min(1.6, Math.max(-.6, y)); draw(); };
+[['#k1', 0], ['#k2', 2]].forEach(([id, i]) => {
+  const k = $(id); k.onpointerdown = e => k.setPointerCapture(e.pointerId);
+  k.onpointermove = e => { if (!k.hasPointerCapture(e.pointerId)) return; const q = new DOMPoint(e.clientX, e.clientY).matrixTransform($('#bez').getScreenCTM().inverse()); move(i, q.x / 100, 1 - q.y / 100); };
+  k.onkeydown = e => { const s = { ArrowLeft: [-.02, 0], ArrowRight: [.02, 0], ArrowUp: [0, .02], ArrowDown: [0, -.02] }[e.key]; if (s) { e.preventDefault(); move(i, bz[i] + s[0], bz[i + 1] + s[1]); } };
+});
+$('#ms').addEventListener('input', draw); $('#go').onclick = () => slide($('#mover'), cur ? EASE[cur] : bz, +$('#ms').value);
+
+look('soft'); press($('#apps'), $('#apps button')); press($('#accents'), $('.dot')); press($('#styled'), $('#styled button'));
+const dark = matchMedia('(prefers-color-scheme: dark)').matches; $(`#themes [data-v=${dark ? 'dark' : 'light'}]`).click(); draw();
+</script>
+</body>
+</html>

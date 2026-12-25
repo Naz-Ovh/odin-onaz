@@ -29,9 +29,9 @@ and restore the starting state without launching another application.
 ## Product principles
 
 - Use the same component implementation in the inspector and in apps.
-- Use Precision Compact: a configurable green accent, readable labels,
-  tight spacing and a single fine border. Light and dark palettes share
-  the same geometry. Show focus, press and disabled states without 3D effects.
+- Use the locked default style: soft corners, small shadows, compact desktop
+  sizes and a configurable green accent. Light and dark palettes share the
+  same geometry. Exact values: [final-style.md](docs/design/final-style.md).
 - Let applications replace defaults without rewriting input or layout.
 - Keep optional variants opt-in. Verify a minimal release does not carry
   unused renderers or the inspector's catalog.
