@@ -338,10 +338,8 @@ format_units_buf :: proc(v: U256, decimals: u8, buf: []u8) -> (string, Error) {
 			frac[i] = '0'
 			flen += 1
 		}
-		for i in 0 ..< len(ds) {
-			frac[flen + i] = ds[i]
-			flen += 1
-		}
+		copy(frac[flen:], ds)
+		flen += len(ds)
 	}
 	for flen > 1 && frac[flen - 1] == '0' {
 		flen -= 1

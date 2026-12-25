@@ -369,3 +369,32 @@ test_u256_units :: proc(t: ^testing.T) {
 	testing.expect_value(t, rerr, Error.None)
 	testing.expect(t, rt == one_ether)
 }
+
+// Amounts below one whole unit keep every fraction digit in place.
+@(test)
+test_format_units_below_one :: proc(t: ^testing.T) {
+	Case :: struct {
+		value:    u64,
+		decimals: u8,
+		want:     string,
+	}
+	cases := [?]Case{
+		{0, 18, "0.0"},
+		{5, 6, "0.000005"},
+		{12, 6, "0.000012"},
+		{1500, 6, "0.0015"},
+		{50000, 6, "0.05"},
+		{123456, 6, "0.123456"},
+		{1234567, 6, "1.234567"},
+		{12, 18, "0.000000000000000012"},
+		{123456789012345678, 18, "0.123456789012345678"},
+	}
+	for c in cases {
+		buf: [100]u8
+		got, err := format_units_buf(u256_from_u64(c.value), c.decimals, buf[:])
+		testing.expect_value(t, err, Error.None)
+		testing.expect_value(t, got, c.want)
+		back, perr := parse_units(got, c.decimals)
+		testing.expect(t, perr == .None && back == u256_from_u64(c.value))
+	}
+}
