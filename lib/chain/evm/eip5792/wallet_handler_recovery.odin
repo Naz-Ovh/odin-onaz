@@ -81,12 +81,29 @@ rec_get_u64 :: proc(r: ^Rec_Reader) -> u64 {
 	for i in 0 ..< 8 { v |= u64(b[i]) << u64(8 * i) }
 	return v
 }
+@(private, require_results)
+rec_remaining :: proc(r: ^Rec_Reader) -> int {
+	if r.pos < 0 || r.pos > len(r.src) { return 0 }
+	return len(r.src) - r.pos
+}
+// rec_has_room rejects a count before allocation unless the remaining snapshot
+// bytes can hold count elements of at least min_size bytes each.
+@(private, require_results)
+rec_has_room :: proc(r: ^Rec_Reader, count: int, min_size: int) -> bool {
+	if r.err != .None { return false }
+	if count < 0 || min_size <= 0 || count > rec_remaining(r) / min_size {
+		rec_fail(r, .Invalid_Request)
+		return false
+	}
+	return true
+}
 @(private)
 rec_get_str :: proc(r: ^Rec_Reader, allocator: runtime.Allocator) -> string {
 	if r.err != .None { return "" }
 	n32 := rec_get_u32(r)
 	if r.err != .None { return "" }
 	if u64(n32) > u64(max(int)) { rec_fail(r, .Invalid_Request); return "" }
+	if !rec_has_room(r, int(n32), 1) { return "" }
 	b := rec_get(r, int(n32))
 	if r.err != .None || len(b) == 0 { return "" }
 	out, cerr := strings.clone(string(b), allocator)
@@ -124,17 +141,20 @@ rec_get_log :: proc(r: ^Rec_Reader, log: ^Call_Log, allocator: runtime.Allocator
 		return
 	}
 	topic_count := int(topic32)
+	if !rec_has_room(r, topic_count, 32) { return }
 	if topic_count > 0 {
 		topics, aerr := make([]types.Hash, topic_count, allocator)
 		if aerr != nil { rec_fail(r, .Alloc_Failed); return }
 		log.topics = topics
 		for i in 0 ..< topic_count { rec_get_hash(r, log.topics[i][:]) }
+		if r.err != .None { return }
 	}
 	data32 := rec_get_u32(r)
 	if r.err != .None || u64(data32) > u64(max(int)) {
 		if r.err == .None { rec_fail(r, .Invalid_Request) }
 		return
 	}
+	if !rec_has_room(r, int(data32), 1) { return }
 	if data32 > 0 {
 		data, aerr := make([]u8, int(data32), allocator)
 		if aerr != nil { rec_fail(r, .Alloc_Failed); return }
@@ -152,6 +172,7 @@ rec_get_receipts :: proc(r: ^Rec_Reader, allocator: runtime.Allocator) -> []Call
 	}
 	count := int(count32)
 	if count == 0 { return nil }
+	if !rec_has_room(r, count, 92) { return nil }
 	out, aerr := make([]Call_Receipt, count, allocator)
 	if aerr != nil { rec_fail(r, .Alloc_Failed); return nil }
 	keep := false
@@ -169,6 +190,7 @@ rec_get_receipts :: proc(r: ^Rec_Reader, allocator: runtime.Allocator) -> []Call
 			return nil
 		}
 		if logs32 > 0 {
+			if !rec_has_room(r, int(logs32), 28) { return nil }
 			logs, lerr := make([]Call_Log, int(logs32), allocator)
 			if lerr != nil { rec_fail(r, .Alloc_Failed); return nil }
 			rct.logs = logs
@@ -237,6 +259,7 @@ rec_read_chains :: proc(r: ^Rec_Reader, h: ^Wallet_Calls_Handler, allocator: run
 	if r.err != .None { return r.err }
 	if u64(count32) > WALLET_HANDLER_MAX_CHAINS { return .Invalid_Size }
 	count := int(count32)
+	if !rec_has_room(r, count, 14) { return r.err }
 	if count > 0 {
 		chains, aerr := make([]Handler_Chain, count, allocator)
 		if aerr != nil { return .Alloc_Failed }
@@ -256,6 +279,7 @@ rec_read_chains :: proc(r: ^Rec_Reader, h: ^Wallet_Calls_Handler, allocator: run
 		cap32 := rec_get_u32(r)
 		if r.err != .None || u64(cap32) > SEND_CALLS_MAX_CAPABILITIES { return .Invalid_Size }
 		cap_count := int(cap32)
+		if !rec_has_room(r, cap_count, 4) { return r.err }
 		if cap_count > 0 {
 			names, nerr := make([]string, cap_count, allocator)
 			if nerr != nil { return .Alloc_Failed }
@@ -281,6 +305,7 @@ rec_read_auths :: proc(r: ^Rec_Reader, h: ^Wallet_Calls_Handler, allocator: runt
 	if r.err != .None { return r.err }
 	if u64(count32) > WALLET_HANDLER_MAX_AUTHS { return .Invalid_Size }
 	count := int(count32)
+	if !rec_has_room(r, count, 24) { return r.err }
 	if count > 0 {
 		auths, aerr := make([]Handler_Auth, count, allocator)
 		if aerr != nil { return .Alloc_Failed }
@@ -311,6 +336,7 @@ rec_read_batches :: proc(r: ^Rec_Reader, h: ^Wallet_Calls_Handler, allocator: ru
 	if r.err != .None { return r.err }
 	if u64(count32) > u64(len(h.batches)) { return .Bundle_Too_Large }
 	count := int(count32)
+	if !rec_has_room(r, count, 46) { return r.err }
 	for _ in 0 ..< count {
 		batch: Wallet_Batch
 		keep := false

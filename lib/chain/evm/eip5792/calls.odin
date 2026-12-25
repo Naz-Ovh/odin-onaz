@@ -675,7 +675,7 @@ batch_registry_init :: proc(
 }
 
 // batch_registry_register binds one new batch id; duplicates keyed by
-// (origin, from, id) return 5720 and full capacity returns 5740.
+// (origin, id) return 5720 and full capacity returns 5740.
 @(require_results)
 batch_registry_register :: proc(
 	registry: ^Batch_Registry,
@@ -694,7 +694,7 @@ batch_registry_register :: proc(
 	if types.address_is_zero(from) || chain_id == 0 { return .Invalid_Request }
 	for i in 0 ..< registry.length {
 		entry := registry.entries[i]
-		if entry.origin == origin && entry.from == from && entry.id == id { return .Duplicate_Id }
+		if entry.origin == origin && entry.id == id { return .Duplicate_Id }
 	}
 	if registry.length >= len(registry.entries) { return .Bundle_Too_Large }
 	owned_origin, oerr := strings.clone(origin, allocator)

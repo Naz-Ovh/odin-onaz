@@ -52,6 +52,7 @@ WASM_PKGS :: [?]string{
 	"chain/evm/siwe",
 	"chain/evm/ens",
 	"chain/evm/eip5792",
+	"chain/evm/wallet_calls",
 	"chain/evm/indexer",
 	"net/jsonrpc",
 	"encoding/rlp",

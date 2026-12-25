@@ -42,15 +42,6 @@ Wallet_Batch :: struct {
 	from:   types.Address,
 	result: Calls_Status_Result,
 }
-// Batch_Approval is explicit exact-batch user approval bound to request fields.
-Batch_Approval :: struct {
-	approved:    bool,
-	origin:      string,
-	from:        Maybe(types.Address),
-	chain_id:    u64,
-	call_count:  int,
-	fingerprint: u64,
-}
 // Wallet_Calls_Handler owns configured chains, authorizations and batch state.
 Wallet_Calls_Handler :: struct {
 	chains:         []Handler_Chain,
@@ -314,53 +305,6 @@ handle_get_capabilities :: proc(
 	return string(buf), .None
 }
 @(private)
-wallet_maybe_addr_equal :: proc(a, b: Maybe(types.Address)) -> bool {
-	av, a_ok := a.?
-	bv, b_ok := b.?
-	if a_ok != b_ok { return false }
-	if !a_ok { return true }
-	return av == bv
-}
-// batch_request_fingerprint hashes the canonical encoded request for exact
-// approval binding.
-@(require_results)
-batch_request_fingerprint :: proc(
-	params: Send_Calls_Params, allocator := context.allocator,
-) -> (u64, Error) {
-	raw, err := wallet_send_calls_params_json(params, allocator)
-	if err != .None { return 0, err }
-	defer delete(raw, allocator)
-	hash := u64(0xcbf29ce484222325)
-	for b in transmute([]u8)raw { hash = (hash ~ u64(b)) * 0x100000001b3 }
-	return hash, .None
-}
-// batch_approval_create builds an explicit approval bound to the exact request.
-@(require_results)
-batch_approval_create :: proc(
-	params: Send_Calls_Params, origin: string, approved: bool, allocator := context.allocator,
-) -> (Batch_Approval, Error) {
-	if len(origin) == 0 || len(origin) > BATCH_REGISTRY_MAX_ORIGIN_BYTES { return {}, .Invalid_Origin }
-	fp, err := batch_request_fingerprint(params, allocator)
-	if err != .None { return {}, err }
-	return Batch_Approval{
-		approved = approved, origin = origin, from = params.from,
-		chain_id = params.chain_id, call_count = len(params.calls), fingerprint = fp,
-	}, .None
-}
-@(private, require_results)
-wallet_verify_approval :: proc(
-	params: Send_Calls_Params, origin: string, approval: Batch_Approval, allocator: runtime.Allocator,
-) -> Error {
-	if !approval.approved { return .User_Rejected }
-	if approval.origin != origin || approval.chain_id != params.chain_id ||
-		approval.call_count != len(params.calls) ||
-		!wallet_maybe_addr_equal(approval.from, params.from) { return .Invalid_Request }
-	fp, err := batch_request_fingerprint(params, allocator)
-	if err != .None { return err }
-	if fp != approval.fingerprint { return .Invalid_Request }
-	return .None
-}
-@(private)
 wallet_batch_destroy :: proc(batch: ^Wallet_Batch, allocator: runtime.Allocator) {
 	if batch == nil { return }
 	if len(batch.origin) > 0 { delete(batch.origin, allocator) }
@@ -598,4 +542,101 @@ mark_failed :: proc(handler: ^Wallet_Calls_Handler, origin: string, id: string) 
 	if batch.result.status != .Pending { return .Invalid_Status }
 	batch.result.status = .Failed
 	return .None
+}
+
+// wallet_handler_account_authorized reports whether the handler's own
+// authorizations include origin and account.
+wallet_handler_account_authorized :: proc(
+	handler: ^Wallet_Calls_Handler, origin: string, account: types.Address,
+) -> bool {
+	if handler == nil { return false }
+	return wallet_account_authorized(handler, origin, account)
+}
+
+// wallet_handler_resolve_account resolves request.from against the handler's
+// origin/account authorizations. A nil from resolves only when the origin has
+// exactly one authorized account.
+@(require_results)
+wallet_handler_resolve_account :: proc(
+	handler: ^Wallet_Calls_Handler, origin: string, from: Maybe(types.Address),
+) -> (types.Address, Error) {
+	if handler == nil { return {}, .Invalid_Request }
+	return wallet_resolve_from(handler, origin, from)
+}
+
+// wallet_handler_policy_for_chain returns the configured policy for chain_id.
+// Unknown chains return chain_supported=false without error.
+@(require_results)
+wallet_handler_policy_for_chain :: proc(handler: ^Wallet_Calls_Handler, chain_id: u64) -> Wallet_Policy {
+	if handler == nil { return Wallet_Policy{chain_supported = false} }
+	idx := wallet_handler_find_chain(handler, chain_id)
+	if idx < 0 { return Wallet_Policy{chain_supported = false} }
+	cfg := &handler.chains[idx]
+	return Wallet_Policy{
+		chain_supported = true, atomic = cfg.atomic,
+		supported_capabilities = cfg.supported_capabilities,
+		atomic_upgrade_approved = cfg.atomic_upgrade_approved,
+	}
+}
+
+// wallet_handler_precheck_batch checks capacity and optional app-provided id
+// uniqueness for (origin, id) before approval is requested.
+@(require_results)
+wallet_handler_precheck_batch :: proc(
+	handler: ^Wallet_Calls_Handler,
+	origin: string,
+	from: types.Address,
+	id: Maybe(string),
+) -> Error {
+	if handler == nil { return .Invalid_Request }
+	if handler.batch_count < 0 || handler.batch_count > len(handler.batches) ||
+		handler.registry.length < 0 || handler.registry.length > len(handler.registry.entries) {
+		return .Invalid_Request
+	}
+	if handler.batch_count >= len(handler.batches) ||
+		handler.registry.length >= len(handler.registry.entries) {
+		return .Bundle_Too_Large
+	}
+	_ = from
+	if given, has := id.?; has {
+		if len(given) == 0 || len(given) > SEND_CALLS_MAX_ID_BYTES { return .Invalid_Id }
+		for i in 0 ..< handler.registry.length {
+			entry := handler.registry.entries[i]
+			if entry.origin == origin && entry.id == given {
+				return .Duplicate_Id
+			}
+		}
+	}
+	return .None
+}
+
+// wallet_handler_generate_id allocates a unique id for origin and advances
+// the handler sequence only on success.
+@(require_results)
+wallet_handler_generate_id :: proc(
+	handler: ^Wallet_Calls_Handler, origin: string, allocator: runtime.Allocator,
+) -> (string, Error) {
+	if handler == nil { return "", .Invalid_Request }
+	if len(origin) == 0 || len(origin) > BATCH_REGISTRY_MAX_ORIGIN_BYTES {
+		return "", .Invalid_Origin
+	}
+	hex_buf: [32]u8
+	for _ in 0 ..= len(handler.registry.entries) {
+		candidate, cerr := wallet_handler_make_id(handler, hex_buf[:], allocator)
+		if cerr != .None { return "", cerr }
+		if !wallet_handler_id_taken(handler, origin, candidate) { return candidate, .None }
+		delete(candidate, allocator)
+	}
+	return "", .Bundle_Too_Large
+}
+
+// wallet_handler_batch_account returns the account a stored batch belongs to.
+@(require_results)
+wallet_handler_batch_account :: proc(
+	handler: ^Wallet_Calls_Handler, origin: string, id: string,
+) -> (types.Address, bool) {
+	if handler == nil { return {}, false }
+	idx := wallet_handler_find_batch(handler, origin, id)
+	if idx < 0 { return {}, false }
+	return handler.batches[idx].from, true
 }

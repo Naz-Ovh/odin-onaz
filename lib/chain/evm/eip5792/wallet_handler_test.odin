@@ -194,7 +194,7 @@ test_wallet_send_calls_exact_approval :: proc(t: ^testing.T) {
 	_, err = handle_send_calls(&h, WH_ORIGIN_A, req, bad, ta)
 	testing.expect_value(t, err, Error.Invalid_Request)
 	bad = approval
-	bad.fingerprint ~= 1
+	bad.fingerprint[0] ~= 1
 	_, err = handle_send_calls(&h, WH_ORIGIN_A, req, bad, ta)
 	testing.expect_value(t, err, Error.Invalid_Request)
 	changed := req
@@ -237,11 +237,16 @@ test_wallet_send_calls_registration_duplicate_bounds :: proc(t: ^testing.T) {
 	other_from := req
 	other_from.from = calls_addr(CALLS_ADDR_B)
 	other_approval := wh_approval(t, other_from, WH_ORIGIN_A, ta)
-	res2, err2 := handle_send_calls(&h, WH_ORIGIN_A, other_from, other_approval, ta)
+	_, dup_other := handle_send_calls(&h, WH_ORIGIN_A, other_from, other_approval, ta)
+	testing.expect_value(t, dup_other, Error.Duplicate_Id)
+	other_ok := other_from
+	other_ok.id = "b2"
+	ok_approval := wh_approval(t, other_ok, WH_ORIGIN_A, ta)
+	res2, err2 := handle_send_calls(&h, WH_ORIGIN_A, other_ok, ok_approval, ta)
 	testing.expect_value(t, err2, Error.None)
 	send_calls_result_destroy(&res2, ta)
 	third := req
-	third.id = "b2"
+	third.id = "b3"
 	third_approval := wh_approval(t, third, WH_ORIGIN_A, ta)
 	_, err = handle_send_calls(&h, WH_ORIGIN_A, third, third_approval, ta)
 	testing.expect_value(t, err, Error.Bundle_Too_Large)

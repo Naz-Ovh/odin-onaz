@@ -365,7 +365,11 @@ test_batch_registry_bindings_and_bounds :: proc(t: ^testing.T) {
 		Error.Duplicate_Id,
 	)
 	testing.expect_value(
-		t, batch_registry_register(&reg, "https://a", addr_b, 7, "id-a", ta), Error.None,
+		t, batch_registry_register(&reg, "https://a", addr_b, 7, "id-a", ta),
+		Error.Duplicate_Id,
+	)
+	testing.expect_value(
+		t, batch_registry_register(&reg, "https://a", addr_b, 7, "id-b", ta), Error.None,
 	)
 	testing.expect_value(
 		t, batch_registry_register(&reg, "https://c", addr_a, 1, "id-c", ta),
@@ -376,8 +380,9 @@ test_batch_registry_bindings_and_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, entry.origin, "https://a")
 	testing.expect_value(t, entry.id, "id-a")
 	testing.expect(t, entry.from == addr_a && entry.chain_id == 1)
-	_, lerr = batch_registry_lookup(&reg, "https://a", addr_b, 7, "id-a")
+	entry, lerr = batch_registry_lookup(&reg, "https://a", addr_b, 7, "id-b")
 	testing.expect_value(t, lerr, Error.None)
+	testing.expect(t, entry.from == addr_b && entry.chain_id == 7)
 	_, lerr = batch_registry_lookup(&reg, "https://b", addr_a, 1, "id-a")
 	testing.expect_value(t, lerr, Error.Unknown_Bundle_Id)
 	other := addr_a
