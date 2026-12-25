@@ -1,6 +1,8 @@
 package types
 
+import "base:intrinsics"
 import "core:encoding/endian"
+import "core:simd"
 
 // Error is the single error type for this package. Procs return it
 // alongside a zero value on failure (see @(require_results) call sites).
@@ -143,26 +145,88 @@ hex_decode_table := [256]u8{
 	0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
 }
 
+// HEX_SIMD_MIN_BYTES is the smallest binary length that uses the SIMD hex
+// paths, so 20-byte addresses and 32-byte hashes do; shorter values stay scalar.
+@(private)
+HEX_SIMD_MIN_BYTES :: 16
+
+@(private)
+Hex_Vec8 :: #simd[8]u8
+
+when simd.HAS_HARDWARE_SIMD {
+	@(private)
+	hex_nibble_chars16 :: #force_inline proc "contextless" (n: simd.u8x16) -> simd.u8x16 {
+		V :: simd.u8x16
+		letter := simd.select(simd.lanes_ge(n, V(10)), V(39), V(0))
+		return simd.add(simd.add(n, V('0')), letter)
+	}
+
+	@(private)
+	hex_chars16_valid :: #force_inline proc "contextless" (v: simd.u8x16) -> bool {
+		V :: simd.u8x16
+		digit := simd.lanes_ge(v, V('0')) & simd.lanes_le(v, V('9'))
+		lower := simd.lanes_ge(v, V('a')) & simd.lanes_le(v, V('f'))
+		upper := simd.lanes_ge(v, V('A')) & simd.lanes_le(v, V('F'))
+		valid := digit | lower | upper
+		return u16(transmute(u16)intrinsics.simd_extract_msbs(valid)) == 0xFFFF
+	}
+
+	@(private)
+	hex_decode16 :: #force_inline proc "contextless" (v: simd.u8x16) -> Hex_Vec8 {
+		V :: simd.u8x16
+		low := v & V(0x0F)
+		add9 := simd.select(simd.lanes_gt(v, V('9')), V(9), V(0))
+		nib := simd.add(low, add9)
+		ev, od := simd.deinterleave(nib, 2)
+		return simd.shl(ev, Hex_Vec8(4)) | od
+	}
+}
+
 // hex_encode_buf writes src as lowercase hex into dst (no allocation).
-// dst must hold at least 2*len(src) bytes.
-// #no_bounds_check proof: dst length is checked >= 2*len(src) before the
-// loop, so both stores at 2*i and 2*i+1 stay inside dst and src[i] is in
-// bounds for i in 0..<len(src).
+// dst must hold at least 2*len(src) bytes. From HEX_SIMD_MIN_BYTES on,
+// 16 bytes are expanded at once; shorter inputs use the scalar pair table.
+// #no_bounds_check proof: dst length is checked >= 2*len(src) before any
+// write; SIMD loads need i+16 <= len(src) and store 32 bytes at 2*i, so
+// 2*i+32 <= 2*len(src) <= len(dst); scalar indices stay in src/dst.
 @(require_results)
 hex_encode_buf :: proc(src: []u8, dst: []u8) -> (n: int, err: Error) #no_bounds_check {
 	if len(dst) < 2 * len(src) {
 		return 0, .Buffer_Too_Small
 	}
-	for b, i in src {
-		endian.unchecked_put_u16le(dst[2 * i:], hex_pair_table[b])
+	when simd.HAS_HARDWARE_SIMD {
+		i := 0
+		if len(src) >= HEX_SIMD_MIN_BYTES {
+			V16 :: simd.u8x16
+			src_base := uintptr(raw_data(src))
+			dst_base := uintptr(raw_data(dst))
+			for i + 16 <= len(src) {
+				v := intrinsics.unaligned_load((^V16)(src_base + uintptr(i)))
+				hi := simd.shr(v, V16(4))
+				lo := v & V16(0x0F)
+				out := simd.interleave(hex_nibble_chars16(hi), hex_nibble_chars16(lo))
+				intrinsics.unaligned_store((^simd.u8x32)(dst_base + uintptr(2 * i)), out)
+				i += 16
+			}
+		}
+		for ; i < len(src); i += 1 {
+			endian.unchecked_put_u16le(dst[2 * i:], hex_pair_table[src[i]])
+		}
+	} else {
+		for b, i in src {
+			endian.unchecked_put_u16le(dst[2 * i:], hex_pair_table[b])
+		}
 	}
 	return 2 * len(src), .None
 }
 
 // hex_decode_buf decodes even-length hex src into dst, which must be
-// exactly len(src)/2 bytes (no allocation, no 0x prefix handling).
-// #no_bounds_check proof: len(src) == 2*len(dst) is validated first, so
-// every src[2*i], src[2*i+1] and dst[i] access is inside its slice.
+// exactly len(src)/2 bytes (no allocation, no 0x prefix handling). From
+// HEX_SIMD_MIN_BYTES on, 16 chars (8 bytes) are checked and decoded at once, falling back to
+// the scalar path from the same position on any invalid byte so partial
+// writes and the .Invalid_Hex result stay identical.
+// #no_bounds_check proof: len(src) == 2*len(dst) is validated first;
+// SIMD chunk loads need i+8 <= len(dst) (16 source chars) and store 8
+// bytes at dst offset i; scalar accesses stay within 2*i..2*i+1 and i.
 @(require_results)
 hex_decode_buf :: proc(src: string, dst: []u8) -> (n: int, err: Error) #no_bounds_check {
 	if len(src) % 2 != 0 {
@@ -171,14 +235,40 @@ hex_decode_buf :: proc(src: string, dst: []u8) -> (n: int, err: Error) #no_bound
 	if len(dst) != len(src) / 2 {
 		return 0, .Invalid_Length
 	}
-	for i in 0 ..< len(dst) {
-		hi := hex_decode_table[src[2 * i]]
-		lo := hex_decode_table[src[2 * i + 1]]
-		both := hi | lo
-		if both & 0x80 != 0 {
-			return 0, .Invalid_Hex
+	when simd.HAS_HARDWARE_SIMD {
+		i := 0
+		if len(dst) >= HEX_SIMD_MIN_BYTES {
+			V16 :: simd.u8x16
+			src_base := uintptr(raw_data(transmute([]u8)src))
+			dst_base := uintptr(raw_data(dst))
+			for i + 8 <= len(dst) {
+				v := intrinsics.unaligned_load((^V16)(src_base + uintptr(2 * i)))
+				if !hex_chars16_valid(v) {
+					break
+				}
+				intrinsics.unaligned_store((^Hex_Vec8)(dst_base + uintptr(i)), hex_decode16(v))
+				i += 8
+			}
 		}
-		dst[i] = ((hi & 0x0F) << 4) | (lo & 0x0F)
+		for ; i < len(dst); i += 1 {
+			hi := hex_decode_table[src[2 * i]]
+			lo := hex_decode_table[src[2 * i + 1]]
+			both := hi | lo
+			if both & 0x80 != 0 {
+				return 0, .Invalid_Hex
+			}
+			dst[i] = ((hi & 0x0F) << 4) | (lo & 0x0F)
+		}
+	} else {
+		for i in 0 ..< len(dst) {
+			hi := hex_decode_table[src[2 * i]]
+			lo := hex_decode_table[src[2 * i + 1]]
+			both := hi | lo
+			if both & 0x80 != 0 {
+				return 0, .Invalid_Hex
+			}
+			dst[i] = ((hi & 0x0F) << 4) | (lo & 0x0F)
+		}
 	}
 	return len(dst), .None
 }

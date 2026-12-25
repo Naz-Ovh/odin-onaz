@@ -60,9 +60,21 @@ Workload_Id :: enum int {
 	Abi_Decode_Tuple_Array,
 	I256_From_Dec,
 	Rlp_Encode_List_Items,
+	Hex_Encode_32,
+	Hex_Encode_256,
+	Hex_Encode_4096,
+	Hex_Encode_65536,
+	Hex_Decode_32,
+	Hex_Decode_256,
+	Hex_Decode_4096,
+	Hex_Decode_65536,
+	U256_Decimal_Parse,
+	U256_Decimal_Format,
+	Parse_Units,
+	Format_Units,
 }
 
-Num_Workloads :: 23
+Num_Workloads :: 35
 
 // Expected FNV-1a/64 checksums of the deterministic output fixtures. Both
 // native and js_wasm32 builds assert against the same table.
@@ -90,6 +102,18 @@ EXPECTED_CHECKSUMS := [Num_Workloads]u64{
 	0x5aa88f96314c4fca, // Abi_Decode_Tuple_Array
 	0xb12719edd8e9b5bf, // I256_From_Dec
 	0x0ee12ba5f1947021, // Rlp_Encode_List_Items
+	0x689354eccef8d27e, // Hex_Encode_32
+	0x6c3f91b66d268919, // Hex_Encode_256
+	0xab1c745ea4e299e5, // Hex_Encode_4096
+	0xc840c1342533af25, // Hex_Encode_65536
+	0x98005e0e1048b9c5, // Hex_Decode_32
+	0xcdea226717516125, // Hex_Decode_256
+	0x228d5a18db560325, // Hex_Decode_4096
+	0xa2cde04e37602325, // Hex_Decode_65536
+	0x692f2929355c498b, // U256_Decimal_Parse
+	0x88f0b416e38e5024, // U256_Decimal_Format
+	0xa95f07ee3fece825, // Parse_Units
+	0xc9f218194d174a9e, // Format_Units
 }
 
 Timing_Result :: struct {
@@ -243,6 +267,8 @@ main :: proc() {
 	init_fixtures()
 	init_extended_fixtures()
 	init_abi_fixtures()
+	init_t17_hex_fixtures()
+	init_t17_dec_fixtures()
 
 	when ODIN_OS == .JS {
 		fmt.println("bench_evm target=js_wasm32 release=on")
@@ -279,6 +305,18 @@ main :: proc() {
 	timings[20] = bench_decode_tuple_array()
 	timings[21] = bench_i256_from_dec()
 	timings[22] = bench_rlp_list_items()
+	timings[23] = bench_hex_encode_32()
+	timings[24] = bench_hex_encode_256()
+	timings[25] = bench_hex_encode_4096()
+	timings[26] = bench_hex_encode_65536()
+	timings[27] = bench_hex_decode_32()
+	timings[28] = bench_hex_decode_256()
+	timings[29] = bench_hex_decode_4096()
+	timings[30] = bench_hex_decode_65536()
+	timings[31] = bench_t17_decimal_parse()
+	timings[32] = bench_t17_decimal_format()
+	timings[33] = bench_t17_parse_units()
+	timings[34] = bench_t17_format_units()
 
 	for r in timings {
 		print_timing(r)
@@ -307,6 +345,18 @@ main :: proc() {
 	allocs[20] = alloc_decode_tuple_array()
 	allocs[21] = alloc_i256_from_dec()
 	allocs[22] = alloc_rlp_list_items()
+	allocs[23] = alloc_hex_encode_32()
+	allocs[24] = alloc_hex_encode_256()
+	allocs[25] = alloc_hex_encode_4096()
+	allocs[26] = alloc_hex_encode_65536()
+	allocs[27] = alloc_hex_decode_32()
+	allocs[28] = alloc_hex_decode_256()
+	allocs[29] = alloc_hex_decode_4096()
+	allocs[30] = alloc_hex_decode_65536()
+	allocs[31] = alloc_u256_decimal_parse()
+	allocs[32] = alloc_u256_decimal_format()
+	allocs[33] = alloc_parse_units()
+	allocs[34] = alloc_format_units()
 
 	for r in allocs {
 		check_alloc_clean(r)

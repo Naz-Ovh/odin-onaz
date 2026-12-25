@@ -36,15 +36,25 @@ u256_mul_add_small :: proc(v: U256, mul: u64, add: u64) -> (U256, Error) {
 	return u256_checked_add(r, u256_from_u64(add))
 }
 
-// pow10_u256 returns 10^decimals for decimals <= 77.
+// pow10_u256 returns 10^decimals for decimals <= 77, building it from
+// 10^19 chunks and the u64 power table instead of 77 per-digit multiplies.
 @(require_results)
 pow10_u256 :: proc(decimals: u8) -> (U256, Error) {
 	if decimals > 77 {
 		return {}, .Overflow
 	}
 	r := U256{limbs = {1, 0, 0, 0}}
-	for _ in 0 ..< int(decimals) {
-		nr, err := u256_mul_u64_checked(r, 10)
+	d := int(decimals)
+	for d >= 19 {
+		nr, err := u256_mul_u64_checked(r, DEC_CHUNK)
+		if err != .None {
+			return {}, err
+		}
+		r = nr
+		d -= 19
+	}
+	if d > 0 {
+		nr, err := u256_mul_u64_checked(r, dec_pow10[d])
 		if err != .None {
 			return {}, err
 		}
@@ -226,8 +236,13 @@ u256_to_hex_string :: proc(v: U256, allocator := context.allocator) -> string {
 // part may be empty but at least one digit is required. A fraction
 // longer than decimals is .Invalid_Decimal (strict, even for trailing
 // zeros). decimals > 77 is .Overflow. Negative amounts are rejected.
+// The validated digits are parsed once in 19-digit chunks and scaled once
+// by pow10_u256 instead of parsing the two parts separately.
+// #no_bounds_check proof: every indexed loop runs i in 0..<len(s), dot is
+// in 0..<len(s) or -1, first_len is 1..=19 for dec_pow10, and chunk_len
+// tracks complete chunks inside s.
 @(require_results)
-parse_units :: proc(s: string, decimals: u8) -> (U256, Error) {
+parse_units :: proc(s: string, decimals: u8) -> (U256, Error) #no_bounds_check {
 	if decimals > 77 {
 		return {}, .Overflow
 	}
@@ -253,24 +268,45 @@ parse_units :: proc(s: string, decimals: u8) -> (U256, Error) {
 	if digits == 0 {
 		return {}, .Invalid_Decimal
 	}
-	int_part := s
-	frac_part := ""
+	frac_len := 0
 	if dot >= 0 {
-		int_part = s[:dot]
-		frac_part = s[dot + 1:]
+		frac_len = len(s) - dot - 1
 	}
-	if int(decimals) < len(frac_part) {
+	if int(decimals) < frac_len {
 		return {}, .Invalid_Decimal
 	}
-	value: U256
-	if len(int_part) > 0 {
-		iv, err := u256_from_dec(int_part)
-		if err != .None {
-			return {}, err
-		}
-		value = iv
+	first_len := digits % 19
+	if first_len == 0 {
+		first_len = 19
 	}
-	scale, serr := pow10_u256(decimals)
+	value: U256
+	chunk: u64
+	chunk_len := 0
+	mul := dec_pow10[first_len]
+	target := first_len
+	for i in 0 ..< len(s) {
+		if i == dot {
+			continue
+		}
+		chunk = chunk * 10 + u64(s[i] - '0')
+		chunk_len += 1
+		if chunk_len == target {
+			nv, err := u256_dec_mul_add(value, mul, chunk)
+			if err != .None {
+				return {}, err
+			}
+			value = nv
+			chunk = 0
+			chunk_len = 0
+			target = 19
+			mul = DEC_CHUNK
+		}
+	}
+	scale_exp := int(decimals) - frac_len
+	if scale_exp == 0 {
+		return value, .None
+	}
+	scale, serr := pow10_u256(u8(scale_exp))
 	if serr != .None {
 		return {}, serr
 	}
@@ -278,71 +314,40 @@ parse_units :: proc(s: string, decimals: u8) -> (U256, Error) {
 	if merr != .None {
 		return {}, merr
 	}
-	value = scaled
-	if len(frac_part) > 0 {
-		frac_val: U256
-		for i in 0 ..< len(frac_part) {
-			nv, ferr := u256_mul_add_small(frac_val, 10, u64(frac_part[i] - '0'))
-			if ferr != .None {
-				return {}, ferr
-			}
-			frac_val = nv
-		}
-		fscale, ferr2 := pow10_u256(decimals - u8(len(frac_part)))
-		if ferr2 != .None {
-			return {}, ferr2
-		}
-		fscaled, merr2 := u256_checked_mul(frac_val, fscale)
-		if merr2 != .None {
-			return {}, merr2
-		}
-		total, aerr := u256_checked_add(value, fscaled)
-		if aerr != .None {
-			return {}, aerr
-		}
-		value = total
-	}
-	return value, .None
+	return scaled, .None
 }
 
 // format_units_buf renders v scaled down by 10^decimals: integer part,
 // '.', fraction with trailing zeros trimmed (keeping one digit).
 // decimals == 0 renders a plain integer. decimals > 77 is .Overflow.
+// It writes into buf directly instead of building a separate frac array.
 @(require_results)
 format_units_buf :: proc(v: U256, decimals: u8, buf: []u8) -> (string, Error) {
 	if decimals > 77 {
 		return "", .Overflow
 	}
+	if decimals == 0 {
+		return u256_to_dec_buf(v, buf)
+	}
 	dec: [78]u8
 	ds, _ := u256_to_dec_buf(v, dec[:])
 	d := int(decimals)
-	if d == 0 {
-		if len(buf) < len(ds) {
-			return "", .Buffer_Too_Small
-		}
-		for i in 0 ..< len(ds) {
-			buf[i] = ds[i]
-		}
-		return string(buf[:len(ds)]), .None
-	}
-	frac: [77]u8
-	flen := 0
-	int_len := len(ds) - d
-	if int_len > 0 {
-		for i in 0 ..< d {
-			frac[i] = ds[int_len + i]
-		}
-		flen = d
+	n := len(ds)
+	int_len := n - d
+	zeros := 0
+	frac_start := 0
+	if n > d {
+		frac_start = n - d
 	} else {
-		for i in 0 ..< d - len(ds) {
-			frac[i] = '0'
-			flen += 1
-		}
-		copy(frac[flen:], ds)
-		flen += len(ds)
+		zeros = d - n
 	}
-	for flen > 1 && frac[flen - 1] == '0' {
-		flen -= 1
+	flen := d
+	if n == 1 && ds[0] == '0' {
+		flen = 1
+	} else {
+		for flen > 1 && ds[frac_start + flen - zeros - 1] == '0' {
+			flen -= 1
+		}
 	}
 	shown_int := int_len
 	if shown_int < 1 {
@@ -354,20 +359,27 @@ format_units_buf :: proc(v: U256, decimals: u8, buf: []u8) -> (string, Error) {
 	}
 	pos := 0
 	if int_len > 0 {
-		for i in 0 ..< int_len {
-			buf[pos + i] = ds[i]
-		}
-		pos += int_len
+		copy(buf[:int_len], ds[:int_len])
+		pos = int_len
 	} else {
-		buf[pos] = '0'
-		pos += 1
+		buf[0] = '0'
+		pos = 1
 	}
 	buf[pos] = '.'
 	pos += 1
-	for i in 0 ..< flen {
-		buf[pos + i] = frac[i]
+	take_zeros := zeros
+	if take_zeros > flen {
+		take_zeros = flen
 	}
-	pos += flen
+	for i in 0 ..< take_zeros {
+		buf[pos + i] = '0'
+	}
+	pos += take_zeros
+	remain := flen - take_zeros
+	if remain > 0 {
+		copy(buf[pos:pos + remain], ds[frac_start:frac_start + remain])
+		pos += remain
+	}
 	return string(buf[:pos]), .None
 }
 

@@ -321,3 +321,182 @@ u256_from_hex_unchecked_test :: proc(s: string) -> U256 {
 	v, _ := u256_from_hex(s)
 	return v
 }
+
+@(test)
+test_u256_decimal_random_differential :: proc(t: ^testing.T) {
+	state := u64(0xC0FF_EE12_3456_789A)
+	edge := [12]u64{0, 1, 9, 10, 99, 100, 999, 1000, 999999999999999999, 1000000000000000000, max(u64)-1, max(u64)}
+	for v in edge {
+		b1, b2: [20]u8
+		for i in 0 ..< 20 { b1[i] = 0xEE; b2[i] = 0xEE }
+		want := old_write_u64_dec(b2[:], v)
+		got := write_u64_dec(b1[:], v)
+		testing.expect_value(t, got, want)
+		testing.expect(t, b1 == b2)
+		p1, p2: [19]u8
+		old_write_u64_padded19(p2[:], v)
+		write_u64_padded19(p1[:], v)
+		testing.expect(t, p1 == p2)
+	}
+	for _ in 0 ..< 1500 {
+		v := U256{limbs = {next_rand(&state), next_rand(&state), next_rand(&state), next_rand(&state)}}
+		b1, b2: [80]u8
+		blen := int(next_rand(&state) % 80)
+		for i in 0 ..< 80 { b1[i] = 0x5C; b2[i] = 0x5C }
+		s1, e1 := u256_to_dec_buf(v, b1[:blen])
+		s2, e2 := old_u256_to_dec_buf(v, b2[:blen])
+		testing.expect_value(t, e1, e2)
+		testing.expect_value(t, s1, s2)
+		testing.expect(t, b1 == b2)
+	}
+}
+
+@(test)
+test_units_random_differential :: proc(t: ^testing.T) {
+	state := u64(0x1234_ABCD_9876_5432)
+	decimals := [8]u8{0, 1, 6, 9, 18, 19, 77, 78}
+	strs := [8]string{
+		"0", "1", "1.", ".5", "1.5", "12.340000", "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+		"0.000000000000000001",
+	}
+	for s in strs {
+		for d in decimals {
+			v1, e1 := parse_units(s, d)
+			v2, e2 := old_parse_units(s, d)
+			testing.expect_value(t, e1, e2)
+			testing.expect(t, v1 == v2)
+		}
+	}
+	nbuf: [32]u8
+	for _ in 0 ..< 600 {
+		n := int(next_rand(&state) % 24)
+		for i in 0 ..< n {
+			r := next_rand(&state) % 13
+			if r < 10 {
+				nbuf[i] = u8('0' + r)
+			} else if r == 10 {
+				nbuf[i] = '.'
+			} else if r == 11 {
+				nbuf[i] = '+'
+			} else {
+				nbuf[i] = ' '
+			}
+		}
+		s := string(nbuf[:n])
+		d := decimals[next_rand(&state) % u64(len(decimals))]
+		v1, e1 := parse_units(s, d)
+		v2, e2 := old_parse_units(s, d)
+		testing.expect_value(t, e1, e2)
+		testing.expect(t, v1 == v2)
+	}
+	below := [9]U256{
+		U256_ZERO, u256_from_u64(5), u256_from_u64(12), u256_from_u64(1500),
+		u256_from_u64(50000), u256_from_u64(123456), u256_from_u64(1234567),
+		u256_from_u64(12), u256_from_u64(123456789012345678),
+	}
+	for v in below {
+		for d in decimals {
+			b1, b2: [100]u8
+			for i in 0 ..< 100 { b1[i] = 0x77; b2[i] = 0x77 }
+			s1, e1 := format_units_buf(v, d, b1[:])
+			s2, e2 := old_format_units_buf(v, d, b2[:])
+			testing.expect_value(t, e1, e2)
+			testing.expect_value(t, s1, s2)
+			testing.expect(t, b1 == b2)
+		}
+	}
+	for _ in 0 ..< 800 {
+		v := U256{limbs = {next_rand(&state), next_rand(&state), next_rand(&state), next_rand(&state)}}
+		d := decimals[next_rand(&state) % u64(len(decimals))]
+		b1, b2: [200]u8
+		blen := int(next_rand(&state) % 200)
+		for i in 0 ..< 200 { b1[i] = 0x77; b2[i] = 0x77 }
+		s1, e1 := format_units_buf(v, d, b1[:blen])
+		s2, e2 := old_format_units_buf(v, d, b2[:blen])
+		testing.expect_value(t, e1, e2)
+		testing.expect_value(t, s1, s2)
+		testing.expect(t, b1 == b2)
+	}
+}
+
+@(test)
+test_parse_units_error_order :: proc(t: ^testing.T) {
+	Case :: struct {
+		s:        string,
+		decimals: u8,
+		want:     Error,
+	}
+	cases := [?]Case{
+		{"", 18, .Invalid_Decimal},
+		{"x", 18, .Invalid_Decimal},
+		{"1.x", 18, .Invalid_Decimal},
+		{"1.2.3", 18, .Invalid_Decimal},
+		{".", 18, .Invalid_Decimal},
+		{"-1", 18, .Invalid_Decimal},
+		{"1", 78, .Overflow},
+		{"x", 78, .Overflow},
+		{"1.0000001", 6, .Invalid_Decimal},
+		{"1.234567x", 2, .Invalid_Decimal},
+		{"1.23x", 2, .Invalid_Decimal},
+		{"115792089237316195423570985008687907853269984665640564039457584007913129639935", 18, .Overflow},
+		{"0.000000000000000001", 18, .None},
+		{"1.000000000000000000", 18, .None},
+		{"1.0000000000000000000", 18, .Invalid_Decimal},
+	}
+	for c in cases {
+		v1, e1 := parse_units(c.s, c.decimals)
+		v2, e2 := old_parse_units(c.s, c.decimals)
+		testing.expect_value(t, e1, e2)
+		testing.expect_value(t, e1, c.want)
+		testing.expect(t, v1 == v2)
+	}
+	long: [120]u8
+	for i in 0 ..< 120 { long[i] = '9' }
+	// 120 valid digits overflow with decimals 0; a trailing bad character in
+	// the same string must still win as Invalid_Decimal because validation
+	// happens before arithmetic in both implementations.
+	s := string(long[:])
+	v1, e1 := parse_units(s, 0)
+	v2, e2 := old_parse_units(s, 0)
+	testing.expect_value(t, e1, e2)
+	testing.expect_value(t, e1, .Overflow)
+	testing.expect(t, v1 == v2)
+	long[119] = 'x'
+	s = string(long[:])
+	v1, e1 = parse_units(s, 0)
+	v2, e2 = old_parse_units(s, 0)
+	testing.expect_value(t, e1, e2)
+	testing.expect_value(t, e1, .Invalid_Decimal)
+	testing.expect(t, v1 == v2)
+	// Too many fraction digits also loses to a later bad character.
+	long[119] = '0'
+	for i in 0 ..< 119 { long[i] = '0' }
+	long[1] = '.'
+	s = string(long[:])
+	v1, e1 = parse_units(s, 5)
+	v2, e2 = old_parse_units(s, 5)
+	testing.expect_value(t, e1, e2)
+	testing.expect_value(t, e1, .Invalid_Decimal)
+	testing.expect(t, v1 == v2)
+	// Long fraction that fits decimals=77 parses exactly; 78 fraction
+	// digits are rejected before arithmetic.
+	fit: [80]u8
+	fit[0] = '0'
+	fit[1] = '.'
+	for i in 2 ..< 79 { fit[i] = '0' }
+	fit[78] = '1'
+	s = string(fit[:79])
+	v1, e1 = parse_units(s, 77)
+	v2, e2 = old_parse_units(s, 77)
+	testing.expect_value(t, e1, e2)
+	testing.expect_value(t, e1, .None)
+	testing.expect(t, v1 == v2)
+	s = string(fit[:80])
+	fit[79] = '0'
+	s = string(fit[:80])
+	v1, e1 = parse_units(s, 77)
+	v2, e2 = old_parse_units(s, 77)
+	testing.expect_value(t, e1, e2)
+	testing.expect_value(t, e1, .Invalid_Decimal)
+	testing.expect(t, v1 == v2)
+}

@@ -247,3 +247,161 @@ next_rand :: proc(state: ^u64) -> u64 {
 	state^ = state^ * 6364136223846793005 + 1442695040888963407
 	return state^ >> 11
 }
+
+@(private)
+old_pow10_u256 :: proc(decimals: u8) -> (U256, Error) {
+	if decimals > 77 {
+		return {}, .Overflow
+	}
+	r := U256{limbs = {1, 0, 0, 0}}
+	for _ in 0 ..< int(decimals) {
+		nr, err := u256_mul_u64_checked(r, 10)
+		if err != .None {
+			return {}, err
+		}
+		r = nr
+	}
+	return r, .None
+}
+
+@(private)
+old_parse_units :: proc(s: string, decimals: u8) -> (U256, Error) {
+	if decimals > 77 {
+		return {}, .Overflow
+	}
+	if len(s) == 0 {
+		return {}, .Invalid_Decimal
+	}
+	dot := -1
+	digits := 0
+	for i in 0 ..< len(s) {
+		c := s[i]
+		if c == '.' {
+			if dot >= 0 {
+				return {}, .Invalid_Decimal
+			}
+			dot = i
+			continue
+		}
+		if c < '0' || c > '9' {
+			return {}, .Invalid_Decimal
+		}
+		digits += 1
+	}
+	if digits == 0 {
+		return {}, .Invalid_Decimal
+	}
+	int_part := s
+	frac_part := ""
+	if dot >= 0 {
+		int_part = s[:dot]
+		frac_part = s[dot + 1:]
+	}
+	if int(decimals) < len(frac_part) {
+		return {}, .Invalid_Decimal
+	}
+	value: U256
+	if len(int_part) > 0 {
+		iv, err := old_u256_from_dec(int_part)
+		if err != .None {
+			return {}, err
+		}
+		value = iv
+	}
+	scale, serr := old_pow10_u256(decimals)
+	if serr != .None {
+		return {}, serr
+	}
+	scaled, merr := u256_checked_mul(value, scale)
+	if merr != .None {
+		return {}, merr
+	}
+	value = scaled
+	if len(frac_part) > 0 {
+		frac_val: U256
+		for i in 0 ..< len(frac_part) {
+			nv, ferr := u256_mul_add_small(frac_val, 10, u64(frac_part[i] - '0'))
+			if ferr != .None {
+				return {}, ferr
+			}
+			frac_val = nv
+		}
+		fscale, ferr2 := old_pow10_u256(decimals - u8(len(frac_part)))
+		if ferr2 != .None {
+			return {}, ferr2
+		}
+		fscaled, merr2 := u256_checked_mul(frac_val, fscale)
+		if merr2 != .None {
+			return {}, merr2
+		}
+		total, aerr := u256_checked_add(value, fscaled)
+		if aerr != .None {
+			return {}, aerr
+		}
+		value = total
+	}
+	return value, .None
+}
+
+@(private)
+old_format_units_buf :: proc(v: U256, decimals: u8, buf: []u8) -> (string, Error) {
+	if decimals > 77 {
+		return "", .Overflow
+	}
+	dec: [78]u8
+	ds, _ := old_u256_to_dec_buf(v, dec[:])
+	d := int(decimals)
+	if d == 0 {
+		if len(buf) < len(ds) {
+			return "", .Buffer_Too_Small
+		}
+		for i in 0 ..< len(ds) {
+			buf[i] = ds[i]
+		}
+		return string(buf[:len(ds)]), .None
+	}
+	frac: [77]u8
+	flen := 0
+	int_len := len(ds) - d
+	if int_len > 0 {
+		for i in 0 ..< d {
+			frac[i] = ds[int_len + i]
+		}
+		flen = d
+	} else {
+		for i in 0 ..< d - len(ds) {
+			frac[i] = '0'
+			flen += 1
+		}
+		copy(frac[flen:], ds)
+		flen += len(ds)
+	}
+	for flen > 1 && frac[flen - 1] == '0' {
+		flen -= 1
+	}
+	shown_int := int_len
+	if shown_int < 1 {
+		shown_int = 1
+	}
+	total := shown_int + 1 + flen
+	if len(buf) < total {
+		return "", .Buffer_Too_Small
+	}
+	pos := 0
+	if int_len > 0 {
+		for i in 0 ..< int_len {
+			buf[pos + i] = ds[i]
+		}
+		pos += int_len
+	} else {
+		buf[pos] = '0'
+		pos += 1
+	}
+	buf[pos] = '.'
+	pos += 1
+	for i in 0 ..< flen {
+		buf[pos + i] = frac[i]
+	}
+	pos += flen
+	return string(buf[:pos]), .None
+}
