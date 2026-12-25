@@ -105,6 +105,11 @@ paint_loading_indicator :: proc(c: ^canvas.Canvas, rect: canvas.Rect, kind: Load
 		return
 	}
 	ph := prog_phase_wrap(phase)
+	// Smooth edges must stay inside the box, because only the box is
+	// repainted for the next step of the animation.
+	base_clip := c.clip
+	c.clip = canvas.intersect(base_clip, rect)
+	defer c.clip = base_clip
 	switch kind {
 	case .Spinner:
 		paint_spinner_arc(c, rect, ph, color)
