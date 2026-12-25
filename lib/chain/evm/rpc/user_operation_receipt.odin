@@ -1,7 +1,6 @@
 package evm_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
 
@@ -48,26 +47,6 @@ user_operation_receipt_destroy :: proc(r: ^User_Operation_Receipt, allocator := 
 	logs_destroy(&r.logs, allocator)
 	receipt_destroy(&r.receipt, allocator)
 	r^ = {}
-}
-
-@(private, require_results)
-user_operation_receipt_opt_reason :: proc(
-	obj: json.Object,
-	allocator: runtime.Allocator,
-) -> (Maybe([]u8), Error) {
-	v, has := obj["reason"]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	s, ok := json_as_string_value(v)
-	if !ok {
-		return nil, Decode_Error.Wrong_Type
-	}
-	data, err := parse_data_bytes(s, allocator)
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
 }
 
 @(private, require_results)
@@ -152,6 +131,22 @@ user_operation_receipt_validate_json :: proc(raw: string, allocator: runtime.All
 	return nil
 }
 
+@(private, rodata)
+UOR_FIELDS := [?]Decode_Field{
+	{key = "userOpHash", offset = u16(offset_of(User_Operation_Receipt, user_op_hash)), kind = .Hash, required = true},
+	{key = "entryPoint", offset = u16(offset_of(User_Operation_Receipt, entry_point)), kind = .Address, required = true},
+	{key = "sender", offset = u16(offset_of(User_Operation_Receipt, sender)), kind = .Address, required = true},
+	{key = "nonce", offset = u16(offset_of(User_Operation_Receipt, nonce)), kind = .U256, required = true},
+	{key = "paymaster", offset = u16(offset_of(User_Operation_Receipt, paymaster)), kind = .Opt_Address},
+	{key = "actualGasCost", offset = u16(offset_of(User_Operation_Receipt, actual_gas_cost)), kind = .U256, required = true},
+	{key = "actualGasUsed", offset = u16(offset_of(User_Operation_Receipt, actual_gas_used)), kind = .U256, required = true},
+	{key = "success", offset = u16(offset_of(User_Operation_Receipt, success)), kind = .Bool, required = true},
+	{key = "reason", offset = u16(offset_of(User_Operation_Receipt, reason)), kind = .Opt_Bytes},
+	{key = "logs", offset = u16(offset_of(User_Operation_Receipt, logs)), kind = .Logs, required = true},
+	{key = "receipt", offset = u16(offset_of(User_Operation_Receipt, receipt)), kind = .Receipt, required = true},
+}
+#assert(len(UOR_FIELDS) <= 64)
+
 // decode_result_user_operation_receipt decodes one raw JSON result value.
 // null remains pending and returns nil with no error. A present receipt must
 // match expected_user_op_hash and expected_entry_point; optional sender/nonce
@@ -174,88 +169,45 @@ decode_result_user_operation_receipt :: proc(
 	if jerr := user_operation_receipt_validate_json(raw, allocator); jerr != nil {
 		return nil, jerr
 	}
-	root, perr := parse_result_json(raw, allocator)
-	if perr != nil {
-		return nil, perr
+	p: Decode_Parser
+	decode_parser_init(&p, raw, allocator, u32(USER_OPERATION_RECEIPT_MAX_JSON_DEPTH))
+	defer delete(p.scratch)
+	kind, kerr := decode_peek(&p)
+	if kerr != nil {
+		return nil, kerr
 	}
-	defer json.destroy_value(root, allocator)
-	if json_is_null(root) {
+	if kind == .Null {
+		if err := decode_take_null(&p); err != nil {
+			return nil, err
+		}
+		if err := decode_result_trailing(&p); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
-	obj, ok := json_as_object(root)
-	if !ok {
+	if kind != .Object {
 		return nil, Decode_Error.Wrong_Type
 	}
 	out: User_Operation_Receipt
-	err: Error
-	out.user_op_hash, err = decode_required_hash(obj, "userOpHash")
-	if err != nil {
-		return nil, err
+	err := decode_object_fields(&p, &out, UOR_FIELDS[:])
+	if err == nil {
+		err = decode_result_trailing(&p)
 	}
-	out.entry_point, err = decode_required_address(obj, "entryPoint")
 	if err != nil {
-		return nil, err
-	}
-	out.sender, err = decode_required_address(obj, "sender")
-	if err != nil {
-		return nil, err
-	}
-	out.nonce, err = decode_required_u256(obj, "nonce")
-	if err != nil {
+		user_operation_receipt_destroy(&out, allocator)
 		return nil, err
 	}
 	if out.user_op_hash != expected_user_op_hash || out.entry_point != expected_entry_point {
+		user_operation_receipt_destroy(&out, allocator)
 		return nil, Decode_Error.Wrong_Type
 	}
 	if sender, has_sender := expected_sender.?; has_sender && out.sender != sender {
+		user_operation_receipt_destroy(&out, allocator)
 		return nil, Decode_Error.Wrong_Type
 	}
 	if nonce, has_nonce := expected_nonce.?; has_nonce && !types.u256_eq(out.nonce, nonce) {
+		user_operation_receipt_destroy(&out, allocator)
 		return nil, Decode_Error.Wrong_Type
-	}
-	out.paymaster, err = decode_opt_address_field(obj, "paymaster")
-	if err != nil {
-		return nil, err
-	}
-	out.actual_gas_cost, err = decode_required_u256(obj, "actualGasCost")
-	if err != nil {
-		return nil, err
-	}
-	out.actual_gas_used, err = decode_required_u256(obj, "actualGasUsed")
-	if err != nil {
-		return nil, err
-	}
-	success_v, has_success := obj["success"]
-	if !has_success {
-		return nil, Decode_Error.Missing_Field
-	}
-	out.success, err = decode_bool_json(success_v)
-	if err != nil {
-		return nil, err
-	}
-	out.reason, err = user_operation_receipt_opt_reason(obj, allocator)
-	if err != nil {
-		return nil, err
-	}
-	logs_v, has_logs := obj["logs"]
-	if !has_logs {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, Decode_Error.Missing_Field
-	}
-	out.logs, err = decode_logs_array(logs_v, allocator)
-	if err != nil {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, err
-	}
-	receipt_v, has_receipt := obj["receipt"]
-	if !has_receipt {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, Decode_Error.Missing_Field
-	}
-	out.receipt, err = decode_receipt_value(receipt_v, allocator)
-	if err != nil {
-		user_operation_receipt_destroy(&out, allocator)
-		return nil, err
 	}
 	return out, nil
 }

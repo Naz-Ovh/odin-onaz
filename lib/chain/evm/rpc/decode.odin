@@ -1,22 +1,22 @@
 package evm_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
+import "core:strings"
 import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
 
-// RPC_MAX_JSON_BYTES bounds one untrusted result before DOM parsing. It matches
+// RPC_MAX_JSON_BYTES bounds one untrusted result before decoding. It matches
 // the transport response ceiling so valid large blocks and log batches decode.
 RPC_MAX_JSON_BYTES :: DEFAULT_MAX_RESPONSE_BYTES
 
-// RPC_MAX_JSON_DEPTH bounds JSON container nesting before DOM parsing.
+// RPC_MAX_JSON_DEPTH bounds JSON container nesting while decoding.
 RPC_MAX_JSON_DEPTH :: 64
 
-// validate_result_json scans the whole result zero-allocation, rejecting
-// malformed JSON, trailing data and nesting above RPC_MAX_JSON_DEPTH.
+// validate_json_syntax scans the whole text zero-allocation, rejecting
+// malformed JSON, trailing data and nesting above max_depth.
 @(private, require_results)
-validate_result_json :: proc(raw: string) -> Error {
-	c := njson.cursor_init_string(raw, u32(RPC_MAX_JSON_DEPTH))
+validate_json_syntax :: proc(raw: string, max_depth: u32) -> Error {
+	c := njson.cursor_init_string(raw, max_depth)
 	if err := njson.cursor_skip(&c); err.code != .None {
 		return Decode_Error.Invalid_Json
 	}
@@ -26,489 +26,471 @@ validate_result_json :: proc(raw: string) -> Error {
 	return nil
 }
 
+// validate_result_json enforces the shared result syntax and depth bounds.
 @(private, require_results)
-parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json.Value, Error) {
-	if len(raw) > RPC_MAX_JSON_BYTES {
-		return nil, Decode_Error.Overflow
-	}
-	if err := validate_result_json(raw); err != nil {
-		return nil, err
-	}
-	v, jerr := json.parse_string(raw, json.DEFAULT_SPECIFICATION, true, allocator)
-	if jerr != nil {
-		return nil, Decode_Error.Invalid_Json
-	}
-	return v, nil
+validate_result_json :: proc(raw: string) -> Error {
+	return validate_json_syntax(raw, u32(RPC_MAX_JSON_DEPTH))
 }
 
+// decode_syntax_error maps a cursor failure to the public decode error.
 @(private, require_results)
-json_as_object :: proc(v: json.Value) -> (json.Object, bool) {
-	switch val in v {
-	case json.Object:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Array:
-		return nil, false
+decode_syntax_error :: proc(err: njson.Error) -> Decode_Error {
+	if err.code == .No_Mem {
+		return .Allocation_Failed
 	}
-	return nil, false
+	return .Invalid_Json
 }
 
-@(private, require_results)
-json_as_array :: proc(v: json.Value) -> (json.Array, bool) {
-	switch val in v {
-	case json.Array:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Object:
-		return nil, false
-	}
-	return nil, false
+// Decode_Parser carries the cursor, allocator and reusable escape scratch for
+// one result decode. The scratch allocates only when a key or string escapes.
+@(private)
+Decode_Parser :: struct {
+	cursor:    njson.Cursor,
+	allocator: runtime.Allocator,
+	scratch:   [dynamic]u8,
 }
 
-@(private, require_results)
-json_is_null :: proc(v: json.Value) -> bool {
-	switch _ in v {
-	case json.Null:
-		return true
-	case json.Integer, json.Float, json.Boolean, json.String, json.Array, json.Object:
-		return false
-	}
-	return false
+@(private)
+decode_parser_init :: proc(
+	p: ^Decode_Parser,
+	raw: string,
+	allocator: runtime.Allocator,
+	max_depth: u32,
+) {
+	p.cursor = njson.cursor_init_string(raw, max_depth)
+	p.allocator = allocator
+	p.scratch.allocator = allocator
 }
 
+// decode_peek checks the value kind from the cursor byte when the cursor is
+// already on a JSON token, falling back to cursor_peek_kind for whitespace,
+// EOF and invalid bytes.
 @(private, require_results)
-decode_u256_json :: proc(v: json.Value) -> (types.U256, Error) {
-	switch val in v {
-	case json.String:
-		return parse_quantity_u256(string(val))
-	case json.Integer:
-		if i64(val) < 0 {
-			return {}, Decode_Error.Invalid_Quantity
+decode_peek :: #force_inline proc(p: ^Decode_Parser) -> (njson.Kind, Error) {
+	c := p.cursor
+	if c.pos < len(c.src) {
+		switch c.src[c.pos] {
+		case '"':
+			return .String, nil
+		case 'n':
+			return .Null, nil
+		case 't', 'f':
+			return .Bool, nil
+		case '[':
+			return .Array, nil
+		case '{':
+			return .Object, nil
+		case '-', '0' ..= '9':
+			return .Float, nil
 		}
-		return types.u256_from_u64(u64(val)), nil
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, Decode_Error.Wrong_Type
 	}
-	return {}, Decode_Error.Wrong_Type
+	kind, err := njson.cursor_peek_kind(&p.cursor)
+	if err.code != .None {
+		return kind, decode_syntax_error(err)
+	}
+	return kind, nil
 }
 
 @(private, require_results)
-decode_u64_json :: proc(v: json.Value) -> (u64, Error) {
-	switch val in v {
-	case json.String:
-		return parse_quantity_u64(string(val))
-	case json.Integer:
-		if i64(val) < 0 {
-			return 0, Decode_Error.Invalid_Quantity
+decode_read_string_token :: #force_inline proc(p: ^Decode_Parser) -> (string, Error) {
+	s, _, serr := njson.cursor_read_string(&p.cursor, &p.scratch)
+	if serr.code != .None {
+		return "", decode_syntax_error(serr)
+	}
+	return s, nil
+}
+
+@(private, require_results)
+decode_read_string :: proc(p: ^Decode_Parser) -> (string, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return "", kerr
+	}
+	if kind != .String {
+		return "", Decode_Error.Wrong_Type
+	}
+	return decode_read_string_token(p)
+}
+
+@(private, require_results)
+decode_take_null :: proc(p: ^Decode_Parser) -> Error {
+	if err := njson.cursor_read_null(&p.cursor); err.code != .None {
+		return decode_syntax_error(err)
+	}
+	return nil
+}
+
+// Decode_Number mirrors the cursor number payload without naming njson's
+// package-private parsed number type.
+@(private)
+Decode_Number :: struct {
+	kind:  njson.Kind,
+	i_val: i64,
+	u_val: u64,
+	f_val: f64,
+}
+
+@(private, require_results)
+decode_read_number_raw :: proc(p: ^Decode_Parser) -> (Decode_Number, Error) {
+	pv, err := njson.cursor_read_number(&p.cursor)
+	if err.code != .None {
+		return {}, decode_syntax_error(err)
+	}
+	return Decode_Number{
+		kind  = pv.kind,
+		i_val = pv.i_val,
+		u_val = pv.u_val,
+		f_val = pv.f_val,
+	}, nil
+}
+
+@(private, require_results)
+decode_read_u64_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (u64, Error) {
+	switch kind {
+	case .String:
+		s, serr := decode_read_string_token(p)
+		if serr != nil {
+			return 0, serr
 		}
-		return u64(val), nil
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
+		return parse_quantity_u64(s)
+	case .Float:
+		pn, nerr := decode_read_number_raw(p)
+		if nerr != nil {
+			return 0, nerr
+		}
+		switch pn.kind {
+		case .Int:
+			if pn.i_val < 0 {
+				return 0, Decode_Error.Invalid_Quantity
+			}
+			return u64(pn.i_val), nil
+		case .Uint:
+			return pn.u_val, nil
+		case .Float:
+			return 0, Decode_Error.Wrong_Type
+		case .Null, .Bool, .String, .Array, .Object:
+			return 0, Decode_Error.Wrong_Type
+		}
+		return 0, Decode_Error.Wrong_Type
+	case .Null, .Bool, .Int, .Uint, .Array, .Object:
 		return 0, Decode_Error.Wrong_Type
 	}
 	return 0, Decode_Error.Wrong_Type
 }
 
 @(private, require_results)
-decode_f64_json :: proc(v: json.Value) -> (f64, Error) {
-	switch val in v {
-	case json.Float:
-		return f64(val), nil
-	case json.Integer:
-		return f64(i64(val)), nil
-	case json.Null, json.Boolean, json.String, json.Array, json.Object:
+decode_read_u64 :: proc(p: ^Decode_Parser) -> (u64, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return 0, kerr
+	}
+	return decode_read_u64_kind(p, kind)
+}
+
+@(private, require_results)
+decode_read_u256_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.U256, Error) {
+	switch kind {
+	case .String:
+		s, serr := decode_read_string_token(p)
+		if serr != nil {
+			return {}, serr
+		}
+		return parse_quantity_u256(s)
+	case .Float:
+		pn, nerr := decode_read_number_raw(p)
+		if nerr != nil {
+			return {}, nerr
+		}
+		switch pn.kind {
+		case .Int:
+			if pn.i_val < 0 {
+				return {}, Decode_Error.Invalid_Quantity
+			}
+			return types.u256_from_u64(u64(pn.i_val)), nil
+		case .Uint:
+			return types.u256_from_u64(pn.u_val), nil
+		case .Float:
+			return {}, Decode_Error.Wrong_Type
+		case .Null, .Bool, .String, .Array, .Object:
+			return {}, Decode_Error.Wrong_Type
+		}
+		return {}, Decode_Error.Wrong_Type
+	case .Null, .Bool, .Int, .Uint, .Array, .Object:
+		return {}, Decode_Error.Wrong_Type
+	}
+	return {}, Decode_Error.Wrong_Type
+}
+
+@(private, require_results)
+decode_read_u256 :: proc(p: ^Decode_Parser) -> (types.U256, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return {}, kerr
+	}
+	return decode_read_u256_kind(p, kind)
+}
+
+@(private, require_results)
+decode_read_f64 :: proc(p: ^Decode_Parser) -> (f64, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return 0, kerr
+	}
+	if kind != .Float {
+		return 0, Decode_Error.Wrong_Type
+	}
+	pn, err := decode_read_number_raw(p)
+	if err != nil {
+		return 0, err
+	}
+	switch pn.kind {
+	case .Int:
+		return f64(pn.i_val), nil
+	case .Uint:
+		return f64(pn.u_val), nil
+	case .Float:
+		return pn.f_val, nil
+	case .Null, .Bool, .String, .Array, .Object:
 		return 0, Decode_Error.Wrong_Type
 	}
 	return 0, Decode_Error.Wrong_Type
 }
 
 @(private, require_results)
-decode_address_json :: proc(v: json.Value) -> (types.Address, Error) {
-	switch val in v {
-	case json.String:
-		return parse_data_address(string(val))
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, Decode_Error.Wrong_Type
+decode_parse_hash :: #force_inline proc(s: string) -> (types.Hash, Error) {
+	if len(s) != 66 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
+		return {}, Decode_Error.Invalid_Hash
 	}
-	return {}, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_hash_json :: proc(v: json.Value) -> (types.Hash, Error) {
-	switch val in v {
-	case json.String:
-		return parse_data_hash(string(val))
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, Decode_Error.Wrong_Type
-	}
-	return {}, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_bool_json :: proc(v: json.Value) -> (bool, Error) {
-	switch val in v {
-	case json.Boolean:
-		return bool(val), nil
-	case json.Null, json.Integer, json.Float, json.String, json.Array, json.Object:
-		return false, Decode_Error.Wrong_Type
-	}
-	return false, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_opt_u64_field :: proc(obj: json.Object, key: string) -> (Maybe(u64), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	n, err := decode_u64_json(v)
-	if err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-@(private, require_results)
-decode_opt_u256_field :: proc(obj: json.Object, key: string) -> (Maybe(types.U256), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	n, err := decode_u256_json(v)
-	if err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-@(private, require_results)
-decode_opt_address_field :: proc(obj: json.Object, key: string) -> (Maybe(types.Address), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	a, err := decode_address_json(v)
-	if err != nil {
-		return nil, err
-	}
-	return a, nil
-}
-
-@(private, require_results)
-decode_opt_hash_field :: proc(obj: json.Object, key: string) -> (Maybe(types.Hash), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	h, err := decode_hash_json(v)
-	if err != nil {
-		return nil, err
+	h: types.Hash
+	if _, herr := types.hex_decode_buf(s[2:], h[:]); herr != .None {
+		return {}, Decode_Error.Invalid_Hash
 	}
 	return h, nil
 }
 
 @(private, require_results)
-decode_required_u64 :: proc(obj: json.Object, key: string) -> (u64, Error) {
-	v, has := obj[key]
-	if !has {
-		return 0, Decode_Error.Missing_Field
+decode_parse_address :: #force_inline proc(s: string) -> (types.Address, Error) {
+	if len(s) != 42 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
+		return {}, Decode_Error.Invalid_Address
 	}
-	return decode_u64_json(v)
+	a: types.Address
+	if _, herr := types.hex_decode_buf(s[2:], a[:]); herr != .None {
+		return {}, Decode_Error.Invalid_Address
+	}
+	return a, nil
 }
 
 @(private, require_results)
-decode_required_u256 :: proc(obj: json.Object, key: string) -> (types.U256, Error) {
-	v, has := obj[key]
-	if !has {
-		return {}, Decode_Error.Missing_Field
+decode_parse_bytes :: proc(s: string, allocator: runtime.Allocator) -> ([]u8, Error) {
+	if len(s) < 2 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X') {
+		return nil, Decode_Error.Invalid_Hex
 	}
-	return decode_u256_json(v)
-}
-
-@(private, require_results)
-decode_required_address :: proc(obj: json.Object, key: string) -> (types.Address, Error) {
-	v, has := obj[key]
-	if !has {
-		return {}, Decode_Error.Missing_Field
+	hexpart := s[2:]
+	if len(hexpart) % 2 != 0 {
+		return nil, Decode_Error.Invalid_Hex
 	}
-	return decode_address_json(v)
-}
-
-@(private, require_results)
-decode_required_hash :: proc(obj: json.Object, key: string) -> (types.Hash, Error) {
-	v, has := obj[key]
-	if !has {
-		return {}, Decode_Error.Missing_Field
-	}
-	return decode_hash_json(v)
-}
-
-@(private, require_results)
-decode_topics_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]types.Hash, Error) {
-	arr, ok := json_as_array(v)
-	if !ok {
-		return nil, Decode_Error.Wrong_Type
-	}
-	if len(arr) == 0 {
+	if len(hexpart) == 0 {
 		return nil, nil
 	}
-	topics, aerr := make([]types.Hash, len(arr), allocator)
+	out, aerr := make([]u8, len(hexpart) / 2, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		h, herr := decode_hash_json(arr[i])
-		if herr != nil {
-			delete(topics, allocator)
-			return nil, herr
-		}
-		topics[i] = h
-	}
-	return topics, nil
-}
-
-@(private, require_results)
-decode_log_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Log, Error) {
-	obj, ok := json_as_object(v)
-	if !ok {
-		return {}, Decode_Error.Wrong_Type
-	}
-	out: Log
-	address, aerr := decode_required_address(obj, "address")
-	if aerr != nil {
-		return {}, aerr
-	}
-	out.address = address
-	topics_v, has_topics := obj["topics"]
-	if !has_topics {
-		return {}, Decode_Error.Missing_Field
-	}
-	topics, terr := decode_topics_array(topics_v, allocator)
-	if terr != nil {
-		return {}, terr
-	}
-	data_v, has_data := obj["data"]
-	if !has_data {
-		delete(topics, allocator)
-		return {}, Decode_Error.Missing_Field
-	}
-	data_s, sok := json_as_string_value(data_v)
-	if !sok {
-		delete(topics, allocator)
-		return {}, Decode_Error.Wrong_Type
-	}
-	data, derr := parse_data_bytes(data_s, allocator)
-	if derr != nil {
-		delete(topics, allocator)
-		return {}, derr
-	}
-	out.topics = topics
-	out.data = data
-
-	out.block_number, aerr = decode_opt_u64_field(obj, "blockNumber")
-	if aerr != nil {
-		log_destroy(&out, allocator)
-		return {}, aerr
-	}
-	out.block_hash, aerr = decode_opt_hash_field(obj, "blockHash")
-	if aerr != nil {
-		log_destroy(&out, allocator)
-		return {}, aerr
-	}
-	out.transaction_hash, aerr = decode_opt_hash_field(obj, "transactionHash")
-	if aerr != nil {
-		log_destroy(&out, allocator)
-		return {}, aerr
-	}
-	out.transaction_index, aerr = decode_opt_u64_field(obj, "transactionIndex")
-	if aerr != nil {
-		log_destroy(&out, allocator)
-		return {}, aerr
-	}
-	out.log_index, aerr = decode_opt_u64_field(obj, "logIndex")
-	if aerr != nil {
-		log_destroy(&out, allocator)
-		return {}, aerr
-	}
-	if rem_v, has_rem := obj["removed"]; has_rem {
-		rem, rerr := decode_bool_json(rem_v)
-		if rerr != nil {
-			log_destroy(&out, allocator)
-			return {}, rerr
-		}
-		out.removed = rem
+	if _, herr := types.hex_decode_buf(hexpart, out); herr != .None {
+		delete(out, allocator)
+		return nil, Decode_Error.Invalid_Hex
 	}
 	return out, nil
 }
 
 @(private, require_results)
-decode_logs_array :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]Log, Error) {
-	arr, ok := json_as_array(v)
-	if !ok {
+decode_read_hash_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Hash, Error) {
+	if kind != .String {
+		return {}, Decode_Error.Wrong_Type
+	}
+	s, serr := decode_read_string_token(p)
+	if serr != nil {
+		return {}, serr
+	}
+	return decode_parse_hash(s)
+}
+
+@(private, require_results)
+decode_read_hash :: proc(p: ^Decode_Parser) -> (types.Hash, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return {}, kerr
+	}
+	return decode_read_hash_kind(p, kind)
+}
+
+@(private, require_results)
+decode_read_address_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> (types.Address, Error) {
+	if kind != .String {
+		return {}, Decode_Error.Wrong_Type
+	}
+	s, serr := decode_read_string_token(p)
+	if serr != nil {
+		return {}, serr
+	}
+	return decode_parse_address(s)
+}
+
+@(private, require_results)
+decode_read_address :: proc(p: ^Decode_Parser) -> (types.Address, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return {}, kerr
+	}
+	return decode_read_address_kind(p, kind)
+}
+
+@(private, require_results)
+decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return false, kerr
+	}
+	if kind != .Bool {
+		return false, Decode_Error.Wrong_Type
+	}
+	v, err := njson.cursor_read_bool(&p.cursor)
+	if err.code != .None {
+		return false, decode_syntax_error(err)
+	}
+	return v, nil
+}
+
+@(private, require_results)
+decode_read_bytes_kind :: #force_inline proc(p: ^Decode_Parser, kind: njson.Kind) -> ([]u8, Error) {
+	if kind != .String {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
-		return nil, nil
+	s, serr := decode_read_string_token(p)
+	if serr != nil {
+		return nil, serr
 	}
-	logs, aerr := make([]Log, len(arr), allocator)
-	if aerr != nil {
-		return nil, Decode_Error.Allocation_Failed
+	return decode_parse_bytes(s, p.allocator)
+}
+
+@(private, require_results)
+decode_read_bytes :: proc(p: ^Decode_Parser) -> ([]u8, Error) {
+	kind, kerr := decode_peek(p)
+	if kerr != nil {
+		return nil, kerr
 	}
-	for i in 0 ..< len(arr) {
-		l, lerr := decode_log_value(arr[i], allocator)
-		if lerr != nil {
-			for j in 0 ..< i {
-				log_destroy(&logs[j], allocator)
+	return decode_read_bytes_kind(p, kind)
+}
+
+// decode_object_fields runs the single shared field loop: unknown keys are
+// skipped, known duplicates rejected, and missing required fields reported.
+@(private, require_results)
+decode_object_fields :: proc(
+	p: ^Decode_Parser,
+	out: rawptr,
+	specs: []Decode_Field,
+) -> Error {
+	if err := njson.cursor_enter_object(&p.cursor); err.code != .None {
+		return Decode_Error.Wrong_Type if err.code == .Syntax else decode_syntax_error(err)
+	}
+	seen: u64
+	first := true
+	for {
+		key, has_more, ferr := njson.cursor_next_field(&p.cursor, &first, &p.scratch)
+		if ferr.code != .None {
+			return decode_syntax_error(ferr)
+		}
+		if !has_more {
+			break
+		}
+		index := -1
+		if len(key) > 0 {
+			first := key[0]
+			for spec, i in specs {
+				if len(spec.key) != len(key) || spec.key[0] != first {
+					continue
+				}
+				if spec.key == key {
+					index = i
+					break
+				}
 			}
-			delete(logs, allocator)
-			return nil, lerr
 		}
-		logs[i] = l
+		if index < 0 {
+			if serr := njson.cursor_skip(&p.cursor); serr.code != .None {
+				return decode_syntax_error(serr)
+			}
+			continue
+		}
+		bit := u64(1) << uint(index)
+		if seen & bit != 0 {
+			return Decode_Error.Invalid_Json
+		}
+		seen |= bit
+		spec := specs[index]
+		// offset comes from offset_of on the concrete struct named by specs;
+		// out is a live pointer to that struct and the offset stays in-bounds.
+		dst := rawptr(uintptr(out) + uintptr(spec.offset))
+		switch spec.kind {
+		case .Opt_Address, .Opt_Hash, .Opt_U64, .Opt_U256, .Opt_Bytes:
+			if err := decode_field_optional(p, dst, spec.kind); err != nil {
+				return err
+			}
+		case .Topics, .Logs, .Block_Transactions, .Receipt, .Raw_Object:
+			if err := decode_field_nested(p, out, dst, spec.kind); err != nil {
+				return err
+			}
+		case .Address, .Hash, .U64, .U256, .Bool, .Bytes, .F64:
+			if err := decode_field_scalar(p, dst, spec.kind); err != nil {
+				return err
+			}
+		}
 	}
-	return logs, nil
+	for spec, i in specs {
+		if spec.required && (seen & (u64(1) << uint(i))) == 0 {
+			return Decode_Error.Missing_Field
+		}
+	}
+	return nil
 }
 
-@(private, require_results)
-decode_receipt_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Receipt, Error) {
-	obj, ok := json_as_object(v)
-	if !ok {
-		return {}, Decode_Error.Wrong_Type
+// decode_json_result_string decodes one JSON string result. Unescaped strings
+// borrow raw; escaped strings return an owned value freed with allocator.
+@(require_results)
+decode_json_result_string :: proc(
+	raw: string,
+	allocator := context.allocator,
+) -> (value: string, owned: bool, err: Decode_Error) {
+	if len(raw) == 0 {
+		return "", false, .Invalid_Json
 	}
-	out: Receipt
-	tx_hash, err := decode_required_hash(obj, "transactionHash")
-	if err != nil {
-		return {}, err
+	text := raw
+	if raw[0] != '"' {
+		text = strings.trim_left(raw, " \t\r\n")
+		if len(text) == 0 || text[0] != '"' {
+			if validate_json_syntax(raw, njson.DEFAULT_MAX_DEPTH) != nil {
+				return "", false, .Invalid_Json
+			}
+			return "", false, .Wrong_Type
+		}
 	}
-	out.transaction_hash = tx_hash
-	out.transaction_index, err = decode_required_u64(obj, "transactionIndex")
-	if err != nil {
-		return {}, err
+	c := njson.cursor_init_string(text)
+	scratch := [dynamic]u8{}
+	scratch.allocator = allocator
+	defer delete(scratch)
+	s, escaped, serr := njson.cursor_read_string(&c, &scratch)
+	if serr.code != .None {
+		return "", false, decode_syntax_error(serr)
 	}
-	out.from, err = decode_required_address(obj, "from")
-	if err != nil {
-		return {}, err
+	if terr := njson.cursor_finish_trailing(&c); terr.code != .None {
+		return "", false, .Invalid_Json
 	}
-	out.cumulative_gas_used, err = decode_required_u64(obj, "cumulativeGasUsed")
-	if err != nil {
-		return {}, err
+	if !escaped {
+		return s, false, nil
 	}
-	out.gas_used, err = decode_required_u64(obj, "gasUsed")
-	if err != nil {
-		return {}, err
+	cloned, aerr := strings.clone(s, allocator)
+	if aerr != nil {
+		return "", false, .Allocation_Failed
 	}
-	out.block_hash, err = decode_opt_hash_field(obj, "blockHash")
-	if err != nil {
-		return {}, err
-	}
-	out.block_number, err = decode_opt_u64_field(obj, "blockNumber")
-	if err != nil {
-		return {}, err
-	}
-	out.to, err = decode_opt_address_field(obj, "to")
-	if err != nil {
-		return {}, err
-	}
-	out.contract_address, err = decode_opt_address_field(obj, "contractAddress")
-	if err != nil {
-		return {}, err
-	}
-	out.effective_gas_price, err = decode_opt_u256_field(obj, "effectiveGasPrice")
-	if err != nil {
-		return {}, err
-	}
-	out.status, err = decode_opt_u64_field(obj, "status")
-	if err != nil {
-		return {}, err
-	}
-	out.tx_type, err = decode_opt_u64_field(obj, "type")
-	if err != nil {
-		return {}, err
-	}
-	logs_v, has_logs := obj["logs"]
-	if !has_logs {
-		return {}, Decode_Error.Missing_Field
-	}
-	out.logs, err = decode_logs_array(logs_v, allocator)
-	if err != nil {
-		return {}, err
-	}
-	return out, nil
+	return cloned, true, nil
 }
-
-@(private, require_results)
-decode_transaction_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Transaction_Info, Error) {
-	obj, ok := json_as_object(v)
-	if !ok {
-		return {}, Decode_Error.Wrong_Type
-	}
-	out: Transaction_Info
-	var_err: Error
-	out.hash, var_err = decode_required_hash(obj, "hash")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.from, var_err = decode_required_address(obj, "from")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.nonce, var_err = decode_required_u64(obj, "nonce")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.value, var_err = decode_required_u256(obj, "value")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.gas, var_err = decode_required_u64(obj, "gas")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.to, var_err = decode_opt_address_field(obj, "to")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.gas_price, var_err = decode_opt_u256_field(obj, "gasPrice")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.max_fee_per_gas, var_err = decode_opt_u256_field(obj, "maxFeePerGas")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.max_priority_fee_per_gas, var_err = decode_opt_u256_field(obj, "maxPriorityFeePerGas")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.block_number, var_err = decode_opt_u64_field(obj, "blockNumber")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.block_hash, var_err = decode_opt_hash_field(obj, "blockHash")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.transaction_index, var_err = decode_opt_u64_field(obj, "transactionIndex")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.tx_type, var_err = decode_opt_u64_field(obj, "type")
-	if var_err != nil {
-		return {}, var_err
-	}
-	out.chain_id, var_err = decode_opt_u64_field(obj, "chainId")
-	if var_err != nil {
-		return {}, var_err
-	}
-	input_v, has_input := obj["input"]
-	if !has_input {
-		return {}, Decode_Error.Missing_Field
-	}
-	input_s, sok := json_as_string_value(input_v)
-	if !sok {
-		return {}, Decode_Error.Wrong_Type
-	}
-	input, ierr := parse_data_bytes(input_s, allocator)
-	if ierr != nil {
-		return {}, ierr
-	}
-	out.input = input
-	return out, nil
-}
-

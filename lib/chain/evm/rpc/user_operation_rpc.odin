@@ -17,6 +17,16 @@ USER_OPERATION_BY_HASH_MAX_JSON_DEPTH :: 32
 @(private)
 UOBH_MAX_FIELDS :: 64
 
+@(private, rodata)
+UOBH_FIELDS := [?]Decode_Field{
+	{key = "userOperation", offset = u16(offset_of(User_Operation_By_Hash, user_operation)), kind = .Raw_Object, required = true},
+	{key = "entryPoint", offset = u16(offset_of(User_Operation_By_Hash, entry_point)), kind = .Address, required = true},
+	{key = "blockNumber", offset = u16(offset_of(User_Operation_By_Hash, block_number)), kind = .Opt_U64},
+	{key = "blockHash", offset = u16(offset_of(User_Operation_By_Hash, block_hash)), kind = .Opt_Hash},
+	{key = "transactionHash", offset = u16(offset_of(User_Operation_By_Hash, transaction_hash)), kind = .Opt_Hash},
+}
+#assert(len(UOBH_FIELDS) <= 64)
+
 @(private)
 USER_OPERATION_HASH_PARAMS_LEN :: 70
 
@@ -131,14 +141,6 @@ user_operation_hash_request :: proc(
 	return string(b.buf[:len(b.buf)]), nil
 }
 
-@(private, require_results)
-uobh_njson_error :: proc(err: njson.Error) -> Error {
-	if err.code == .No_Mem {
-		return Decode_Error.Allocation_Failed
-	}
-	return Decode_Error.Invalid_Json
-}
-
 // uobh_scan_object validates every nested object for duplicate decoded keys.
 // Each object is capped at UOBH_MAX_FIELDS; key storage is allocator-owned and
 // released on every return. Total input size and cursor depth are bounded by
@@ -146,7 +148,7 @@ uobh_njson_error :: proc(err: njson.Error) -> Error {
 @(private, require_results)
 uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
 	if err := njson.cursor_enter_object(c); err.code != .None {
-		return uobh_njson_error(err)
+		return decode_syntax_error(err)
 	}
 	scratch := [dynamic]u8{}
 	scratch.allocator = allocator
@@ -161,7 +163,7 @@ uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Erro
 	for {
 		key, has_more, ferr := njson.cursor_next_field(c, &first, &scratch)
 		if ferr.code != .None {
-			return uobh_njson_error(ferr)
+			return decode_syntax_error(ferr)
 		}
 		if !has_more {
 			break
@@ -193,20 +195,20 @@ uobh_scan_object :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Erro
 uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error {
 	kind, kerr := njson.cursor_peek_kind(c)
 	if kerr.code != .None {
-		return uobh_njson_error(kerr)
+		return decode_syntax_error(kerr)
 	}
 	switch kind {
 	case .Object:
 		return uobh_scan_object(c, allocator)
 	case .Array:
 		if err := njson.cursor_enter_array(c); err.code != .None {
-			return uobh_njson_error(err)
+			return decode_syntax_error(err)
 		}
 		first := true
 		for {
 			has_more, eerr := njson.cursor_next_elem(c, &first)
 			if eerr.code != .None {
-				return uobh_njson_error(eerr)
+				return decode_syntax_error(eerr)
 			}
 			if !has_more {
 				break
@@ -218,7 +220,7 @@ uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error
 		return nil
 	case .Null, .Bool, .Int, .Uint, .Float, .String:
 		if err := njson.cursor_skip(c); err.code != .None {
-			return uobh_njson_error(err)
+			return decode_syntax_error(err)
 		}
 		return nil
 	}
@@ -226,163 +228,20 @@ uobh_scan_value :: proc(c: ^njson.Cursor, allocator: runtime.Allocator) -> Error
 }
 
 @(private, require_results)
-uobh_peek_string :: proc(c: ^njson.Cursor) -> Error {
-	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None {
-		return uobh_njson_error(kerr)
-	}
-	if kind != .String {
-		return Decode_Error.Wrong_Type
-	}
-	return nil
-}
-
-@(private, require_results)
-uobh_read_optional_u64 :: proc(
-	c: ^njson.Cursor,
-	scratch: ^[dynamic]u8,
-) -> (Maybe(u64), Error) {
-	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None {
-		return nil, uobh_njson_error(kerr)
-	}
-	switch kind {
-	case .Null:
-		if err := njson.cursor_read_null(c); err.code != .None {
-			return nil, uobh_njson_error(err)
-		}
-		return nil, nil
-	case .String:
-		s, _, serr := njson.cursor_read_string(c, scratch)
-		if serr.code != .None {
-			return nil, uobh_njson_error(serr)
-		}
-		return parse_quantity_u64(s)
-	case .Int, .Uint, .Float:
-		v, uerr := njson.cursor_read_u64(c)
-		if uerr.code != .None {
-			return nil, Decode_Error.Invalid_Quantity
-		}
-		return v, nil
-	case .Bool, .Array, .Object:
-		return nil, Decode_Error.Wrong_Type
-	}
-	return nil, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-uobh_read_optional_hash :: proc(
-	c: ^njson.Cursor,
-	scratch: ^[dynamic]u8,
-) -> (Maybe(types.Hash), Error) {
-	kind, kerr := njson.cursor_peek_kind(c)
-	if kerr.code != .None {
-		return nil, uobh_njson_error(kerr)
-	}
-	if kind == .Null {
-		if err := njson.cursor_read_null(c); err.code != .None {
-			return nil, uobh_njson_error(err)
-		}
-		return nil, nil
-	}
-	if kind != .String {
-		return nil, Decode_Error.Wrong_Type
-	}
-	s, _, serr := njson.cursor_read_string(c, scratch)
-	if serr.code != .None {
-		return nil, uobh_njson_error(serr)
-	}
-	h, herr := parse_data_hash(s)
-	if herr != nil {
-		return nil, herr
-	}
-	return h, nil
-}
-
-@(private, require_results)
 uobh_decode_fields :: proc(
-	c: ^njson.Cursor,
+	raw: string,
 	out: ^User_Operation_By_Hash,
 	expected_entry_point: Maybe(types.Address),
 	allocator: runtime.Allocator,
 ) -> Error {
-	if err := njson.cursor_enter_object(c); err.code != .None {
-		return uobh_njson_error(err)
+	p: Decode_Parser
+	decode_parser_init(&p, raw, allocator, u32(USER_OPERATION_BY_HASH_MAX_JSON_DEPTH))
+	defer delete(p.scratch)
+	if err := decode_object_fields(&p, out, UOBH_FIELDS[:]); err != nil {
+		return err
 	}
-	scratch := [dynamic]u8{}
-	scratch.allocator = allocator
-	defer delete(scratch)
-	seen_user := false
-	seen_entry := false
-	first := true
-	for {
-		key, has_more, ferr := njson.cursor_next_field(c, &first, &scratch)
-		if ferr.code != .None {
-			return uobh_njson_error(ferr)
-		}
-		if !has_more {
-			break
-		}
-		switch key {
-		case "userOperation":
-			kind, kerr := njson.cursor_peek_kind(c)
-			if kerr.code != .None {
-				return uobh_njson_error(kerr)
-			}
-			if kind != .Object {
-				return Decode_Error.Wrong_Type
-			}
-			raw, rerr := njson.cursor_read_raw(c)
-			if rerr.code != .None {
-				return uobh_njson_error(rerr)
-			}
-			buf, aerr := make([]u8, len(raw), allocator)
-			if aerr != nil {
-				return Decode_Error.Allocation_Failed
-			}
-			copy(buf, raw)
-			out.user_operation = string(buf)
-			seen_user = true
-		case "entryPoint":
-			if err := uobh_peek_string(c); err != nil {
-				return err
-			}
-			s, _, serr := njson.cursor_read_string(c, &scratch)
-			if serr.code != .None {
-				return uobh_njson_error(serr)
-			}
-			addr, aerr := parse_data_address(s)
-			if aerr != nil {
-				return aerr
-			}
-			out.entry_point = addr
-			seen_entry = true
-		case "blockNumber":
-			value, err := uobh_read_optional_u64(c, &scratch)
-			if err != nil {
-				return err
-			}
-			out.block_number = value
-		case "blockHash":
-			value, err := uobh_read_optional_hash(c, &scratch)
-			if err != nil {
-				return err
-			}
-			out.block_hash = value
-		case "transactionHash":
-			value, err := uobh_read_optional_hash(c, &scratch)
-			if err != nil {
-				return err
-			}
-			out.transaction_hash = value
-		case:
-			if serr := njson.cursor_skip(c); serr.code != .None {
-				return uobh_njson_error(serr)
-			}
-		}
-	}
-	if !seen_user || !seen_entry {
-		return Decode_Error.Missing_Field
+	if err := decode_result_trailing(&p); err != nil {
+		return err
 	}
 	if expected, has_expected := expected_entry_point.?; has_expected &&
 		out.entry_point != expected {
@@ -412,7 +271,7 @@ decode_result_user_operation_by_hash :: proc(
 	)
 	kind, kerr := njson.cursor_peek_kind(&scan)
 	if kerr.code != .None {
-		return nil, uobh_njson_error(kerr)
+		return nil, decode_syntax_error(kerr)
 	}
 	if err := uobh_scan_value(&scan, allocator); err != nil {
 		return nil, err
@@ -426,13 +285,9 @@ decode_result_user_operation_by_hash :: proc(
 	if kind != .Object {
 		return nil, Decode_Error.Wrong_Type
 	}
-	cursor := njson.cursor_init_string(
-		raw,
-		u32(USER_OPERATION_BY_HASH_MAX_JSON_DEPTH),
-	)
 	out: User_Operation_By_Hash
 	if err := uobh_decode_fields(
-		&cursor, &out, expected_entry_point, allocator,
+		raw, &out, expected_entry_point, allocator,
 	); err != nil {
 		user_operation_by_hash_destroy(&out, allocator)
 		return nil, err

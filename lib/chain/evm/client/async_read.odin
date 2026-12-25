@@ -5,7 +5,6 @@ import "core:strings"
 import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
-import jsonrpc "onaz:net/jsonrpc"
 
 // Caller-driven async reads over rpc.Async_Session and the browser RPC
 // adapters: build an Async_Read_Request, begin it, decode the result.
@@ -345,25 +344,6 @@ async_read_complete :: proc(
 	return raw, nil
 }
 
-@(private, require_results)
-async_read_jsonrpc_error :: proc(err: jsonrpc.Decode_Error) -> Error {
-	switch err {
-	case .None:
-		return nil
-	case .Invalid_Json:
-		return Error(rpc.Decode_Error.Invalid_Json)
-	case .Wrong_Type:
-		return Error(rpc.Decode_Error.Wrong_Type)
-	case .Overflow:
-		return Error(rpc.Decode_Error.Overflow)
-	case .Allocation_Failed:
-		return Error(rpc.Decode_Error.Allocation_Failed)
-	case .Invalid_Envelope, .Missing_Result, .Missing_Error, .Invalid_Id, .Missing_Field:
-		return Error(rpc.Decode_Error.Invalid_Json)
-	}
-	return Error(rpc.Decode_Error.Invalid_Json)
-}
-
 // async_read_json_string returns the unquoted contents of a JSON string.
 // Unescaped strings borrow raw (owned=false), keeping the hex fast path
 // allocation-free; valid escaped strings decode into an owned string
@@ -373,24 +353,11 @@ async_read_json_string :: proc(
 	raw: string,
 	allocator: runtime.Allocator,
 ) -> (value: string, owned: bool, err: Error) {
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw) - 1] != '"' {
-		return "", false, Error(rpc.Decode_Error.Wrong_Type)
+	v, own, de := rpc.decode_json_result_string(raw, allocator)
+	if de != .None {
+		return "", false, Error(de)
 	}
-	inner := raw[1:len(raw) - 1]
-	for i in 0 ..< len(inner) {
-		c := inner[i]
-		if c == '\\' {
-			decoded, jerr := jsonrpc.decode_json_string_value(raw, allocator)
-			if jerr != .None {
-				return "", false, async_read_jsonrpc_error(jerr)
-			}
-			return decoded, true, nil
-		}
-		if c == '"' || c < 0x20 {
-			return "", false, Error(rpc.Decode_Error.Invalid_Json)
-		}
-	}
-	return inner, false, nil
+	return v, own, nil
 }
 
 // async_balance_result decodes an eth_getBalance raw JSON result.

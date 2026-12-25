@@ -30,9 +30,15 @@ Workload_Id :: enum int {
 	Complete_Only,
 	Decode_Only,
 	Batch16_Round_Trip,
+	Logs_1,
+	Logs_1000,
+	Logs_4000,
+	Receipt_Client,
+	Block_Client,
+	Balance_Client,
 }
 
-Num_Workloads :: 6
+Num_Workloads :: 12
 
 // Preflight FNV-1a/64 fixture checksums; every run asserts these on both
 // targets. Timed and allocation results are checked through each row's sink.
@@ -43,6 +49,7 @@ EXPECTED_CHECKSUMS := [Num_Workloads]u64{
 	0x6504a74c2b2229e3,
 	0xcab445b446cc2c20,
 	0x46f7d17da20caa7e,
+	0, 0, 0, 0, 0, 0,
 }
 
 Timing_Result :: struct {
@@ -232,6 +239,18 @@ alloc_ceiling :: proc(id: Workload_Id) -> Alloc_Ceiling {
 		return {1, 18, 18}
 	case .Batch16_Round_Trip:
 		return {}
+	case .Logs_1:
+		return {20, 6000, 3000}
+	case .Logs_1000:
+		return {2500, 3000000, 1400000}
+	case .Logs_4000:
+		return {9000, 12000000, 6000000}
+	case .Receipt_Client:
+		return {30, 20000, 10000}
+	case .Block_Client:
+		return {15, 8000, 3000}
+	case .Balance_Client:
+		return {10, 1500, 500}
 	}
 	return {}
 }
@@ -284,6 +303,7 @@ print_memory :: proc(stage: string) {
 
 main :: proc() {
 	init_fixtures()
+	init_result_fixtures()
 
 	when ODIN_OS == .JS {
 		fmt.println("bench_rpc target=js_wasm32")
@@ -298,7 +318,7 @@ main :: proc() {
 	warmup_all()
 
 	timings := make([]Timing_Result, Num_Workloads)
-	allocs := make([]Alloc_Result, 5)
+	allocs := make([]Alloc_Result, 11)
 	defer delete(timings)
 	defer delete(allocs)
 
@@ -308,6 +328,12 @@ main :: proc() {
 	timings[3] = bench_complete_only()
 	timings[4] = bench_decode_only()
 	timings[5] = bench_batch16_round_trip()
+	timings[6] = bench_logs_1()
+	timings[7] = bench_logs_1000()
+	timings[8] = bench_logs_4000()
+	timings[9] = bench_receipt_client()
+	timings[10] = bench_block_client()
+	timings[11] = bench_balance_client()
 
 	for r in timings {
 		print_timing(r)
@@ -319,6 +345,12 @@ main :: proc() {
 	allocs[2] = alloc_begin_builder()
 	allocs[3] = alloc_complete_only()
 	allocs[4] = alloc_decode_only()
+	allocs[5] = alloc_logs_1()
+	allocs[6] = alloc_logs_1000()
+	allocs[7] = alloc_logs_4000()
+	allocs[8] = alloc_receipt_client()
+	allocs[9] = alloc_block_client()
+	allocs[10] = alloc_balance_client()
 
 	for r in allocs {
 		check_alloc_clean(r)

@@ -1,7 +1,6 @@
 package evm_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strings"
 import types "onaz:chain/evm/types"
 import "onaz:net/jsonrpc"
@@ -82,49 +81,60 @@ subscription_event_destroy :: proc(event: ^Subscription_Event, allocator := cont
 	event^ = nil
 }
 
-@(private, require_results)
+@(private, rodata)
+SUB_HEADER_FIELDS := [?]Decode_Field{
+	{key = "parentHash", offset = u16(offset_of(Block_Header, parent_hash)), kind = .Hash, required = true},
+	{key = "timestamp", offset = u16(offset_of(Block_Header, timestamp)), kind = .U64, required = true},
+	{key = "gasLimit", offset = u16(offset_of(Block_Header, gas_limit)), kind = .U64, required = true},
+	{key = "gasUsed", offset = u16(offset_of(Block_Header, gas_used)), kind = .U64, required = true},
+	{key = "miner", offset = u16(offset_of(Block_Header, miner)), kind = .Address, required = true},
+	{key = "number", offset = u16(offset_of(Block_Header, number)), kind = .Opt_U64},
+	{key = "hash", offset = u16(offset_of(Block_Header, hash)), kind = .Opt_Hash},
+	{key = "baseFeePerGas", offset = u16(offset_of(Block_Header, base_fee_per_gas)), kind = .Opt_U256},
+}
+#assert(len(SUB_HEADER_FIELDS) <= 64)
+
+// decode_subscription_header decodes one newHeads result object.
+@(require_results)
 decode_subscription_header :: proc(raw: string, allocator: runtime.Allocator) -> (Block_Header, Error) {
-	root, perr := parse_result_json(raw, allocator)
-	if perr != nil {
-		return {}, perr
+	if len(raw) > RPC_MAX_JSON_BYTES {
+		return {}, Decode_Error.Overflow
 	}
-	defer json.destroy_value(root, allocator)
-	obj, ok := json_as_object(root)
-	if !ok {
-		return {}, Decode_Error.Wrong_Type
-	}
+	p: Decode_Parser
+	decode_parser_init(&p, raw, allocator, u32(RPC_MAX_JSON_DEPTH))
+	defer delete(p.scratch)
 	out: Block_Header
-	err: Error
-	out.parent_hash, err = decode_required_hash(obj, "parentHash")
+	err := decode_object_fields(&p, &out, SUB_HEADER_FIELDS[:])
+	if err == nil {
+		err = decode_result_trailing(&p)
+	}
 	if err != nil {
+		block_header_destroy(&out, allocator)
+		if verr := validate_result_json(raw); verr != nil {
+			return {}, verr
+		}
 		return {}, err
 	}
-	out.timestamp, err = decode_required_u64(obj, "timestamp")
-	if err != nil {
-		return {}, err
+	return out, nil
+}
+
+@(private, require_results)
+decode_subscription_log :: proc(result_raw: string, allocator: runtime.Allocator) -> (Log, Error) {
+	if len(result_raw) > RPC_MAX_JSON_BYTES {
+		return {}, Decode_Error.Overflow
 	}
-	out.gas_limit, err = decode_required_u64(obj, "gasLimit")
-	if err != nil {
-		return {}, err
+	p: Decode_Parser
+	decode_parser_init(&p, result_raw, allocator, u32(RPC_MAX_JSON_DEPTH))
+	defer delete(p.scratch)
+	out, err := decode_log_value(&p)
+	if err == nil {
+		err = decode_result_trailing(&p)
 	}
-	out.gas_used, err = decode_required_u64(obj, "gasUsed")
 	if err != nil {
-		return {}, err
-	}
-	out.miner, err = decode_required_address(obj, "miner")
-	if err != nil {
-		return {}, err
-	}
-	out.number, err = decode_opt_u64_field(obj, "number")
-	if err != nil {
-		return {}, err
-	}
-	out.hash, err = decode_opt_hash_field(obj, "hash")
-	if err != nil {
-		return {}, err
-	}
-	out.base_fee_per_gas, err = decode_opt_u256_field(obj, "baseFeePerGas")
-	if err != nil {
+		log_destroy(&out, allocator)
+		if verr := validate_result_json(result_raw); verr != nil {
+			return {}, verr
+		}
 		return {}, err
 	}
 	return out, nil
@@ -140,27 +150,13 @@ decode_subscription_event :: proc(kind: Subscription_Kind, result_raw: string, a
 		}
 		return header, nil
 	case .Logs:
-		root, perr := parse_result_json(result_raw, allocator)
-		if perr != nil {
-			return nil, perr
-		}
-		defer json.destroy_value(root, allocator)
-		log, lerr := decode_log_value(root, allocator)
+		log_value, lerr := decode_subscription_log(result_raw, allocator)
 		if lerr != nil {
 			return nil, lerr
 		}
-		return log, nil
+		return log_value, nil
 	case .New_Pending_Transactions:
-		root, perr := parse_result_json(result_raw, allocator)
-		if perr != nil {
-			return nil, perr
-		}
-		defer json.destroy_value(root, allocator)
-		s, sok := json_as_string_value(root)
-		if !sok {
-			return nil, Decode_Error.Wrong_Type
-		}
-		h, herr := parse_data_hash(s)
+		h, herr := decode_result_hash(result_raw, allocator)
 		if herr != nil {
 			return nil, herr
 		}
@@ -286,12 +282,7 @@ unsubscribe :: proc(c: ^Client, sub: ^Subscription, allocator := context.allocat
 		return err
 	}
 	defer delete(raw, allocator)
-	root, perr := parse_result_json(raw, allocator)
-	if perr != nil {
-		return perr
-	}
-	defer json.destroy_value(root, allocator)
-	ok, berr := decode_bool_json(root)
+	ok, berr := decode_result_bool(raw, allocator)
 	if berr != nil {
 		return berr
 	}

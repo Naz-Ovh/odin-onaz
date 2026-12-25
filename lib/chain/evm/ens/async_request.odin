@@ -5,7 +5,6 @@ import "core:strings"
 import client "onaz:chain/evm/client"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
-import jsonrpc "onaz:net/jsonrpc"
 
 // Shared asynchronous ENS request plumbing: owned eth_call descriptor,
 // strict JSON result framing and RPC error mapping.
@@ -112,24 +111,11 @@ async_result_json_string :: proc(
 	raw: string,
 	allocator: runtime.Allocator,
 ) -> (value: string, owned: bool, err: Error) {
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw) - 1] != '"' {
+	v, own, de := rpc.decode_json_result_string(raw, allocator)
+	if de != .None {
 		return "", false, .Rpc_Decode_Error
 	}
-	inner := raw[1:len(raw) - 1]
-	for i in 0 ..< len(inner) {
-		c := inner[i]
-		if c == '\\' {
-			decoded, jerr := jsonrpc.decode_json_string_value(raw, allocator)
-			if jerr != .None {
-				return "", false, .Rpc_Decode_Error
-			}
-			return decoded, true, .None
-		}
-		if c == '"' || c < 0x20 {
-			return "", false, .Rpc_Decode_Error
-		}
-	}
-	return inner, false, .None
+	return v, own, .None
 }
 
 @(private, require_results)

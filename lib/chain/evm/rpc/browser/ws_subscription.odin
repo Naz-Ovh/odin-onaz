@@ -1,11 +1,9 @@
 package evm_rpc_browser
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strings"
 import njson "onaz:encoding/njson"
 import rpc "onaz:chain/evm/rpc"
-import types "onaz:chain/evm/types"
 import "onaz:net/jsonrpc"
 
 // WebSocket subscription notifications are compiled into js_wasm32 modules
@@ -25,11 +23,10 @@ when !WS_SUBSCRIPTIONS_ENABLED && ODIN_OS == .JS {
 	@(private)
 	WS_Subscription_Disabled_Marker :: struct {
 		allocator: runtime.Allocator,
-		value:     json.Object,
+		value:     string,
 		builder:   strings.Builder,
 		cursor:    njson.Cursor,
 		err:       rpc.Error,
-		address:   types.Address,
 		span:      jsonrpc.Json_Span,
 	}
 }
@@ -112,172 +109,6 @@ ws_subscription_method_is_eth :: proc(raw_method: string, allocator: runtime.All
 	return decoded == "eth_subscription"
 }
 
-@(private, require_results)
-ws_subscription_parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json.Value, rpc.Error) {
-	if len(raw) == 0 || !ws_subscription_json_within_depth(raw) {
-		return nil, rpc.Decode_Error.Invalid_Json
-	}
-	value, err := json.parse_string(raw, json.DEFAULT_SPECIFICATION, true, allocator)
-	if err != nil {
-		return nil, rpc.Decode_Error.Invalid_Json
-	}
-	return value, nil
-}
-
-@(private, require_results)
-ws_json_object :: proc(v: json.Value) -> (json.Object, bool) {
-	switch val in v {
-	case json.Object:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Array:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-ws_json_is_null :: proc(v: json.Value) -> bool {
-	switch _ in v {
-	case json.Null:
-		return true
-	case json.Integer, json.Float, json.Boolean, json.String, json.Array, json.Object:
-		return false
-	}
-	return false
-}
-
-@(private, require_results)
-ws_json_as_string :: proc(v: json.Value) -> (string, bool) {
-	switch val in v {
-	case json.String:
-		return string(val), true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return "", false
-	}
-	return "", false
-}
-
-@(private, require_results)
-ws_json_as_array :: proc(v: json.Value) -> (json.Array, bool) {
-	switch val in v {
-	case json.Array:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Object:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-ws_u64_json :: proc(v: json.Value) -> (u64, rpc.Error) {
-	switch val in v {
-	case json.String:
-		return rpc.parse_quantity_u64(string(val))
-	case json.Integer:
-		if i64(val) < 0 {
-			return 0, rpc.Decode_Error.Invalid_Quantity
-		}
-		return u64(val), nil
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
-		return 0, rpc.Decode_Error.Wrong_Type
-	}
-	return 0, rpc.Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-ws_u256_json :: proc(v: json.Value) -> (types.U256, rpc.Error) {
-	switch val in v {
-	case json.String:
-		return rpc.parse_quantity_u256(string(val))
-	case json.Integer:
-		if i64(val) < 0 {
-			return {}, rpc.Decode_Error.Invalid_Quantity
-		}
-		return types.u256_from_u64(u64(val)), nil
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, rpc.Decode_Error.Wrong_Type
-	}
-	return {}, rpc.Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-ws_required_hash :: proc(obj: json.Object, key: string) -> (types.Hash, rpc.Error) {
-	v, has := obj[key]
-	if !has {
-		return {}, rpc.Decode_Error.Missing_Field
-	}
-	s, ok := ws_json_as_string(v)
-	if !ok {
-		return {}, rpc.Decode_Error.Wrong_Type
-	}
-	return rpc.parse_data_hash(s)
-}
-
-@(private, require_results)
-ws_required_address :: proc(obj: json.Object, key: string) -> (types.Address, rpc.Error) {
-	v, has := obj[key]
-	if !has {
-		return {}, rpc.Decode_Error.Missing_Field
-	}
-	s, ok := ws_json_as_string(v)
-	if !ok {
-		return {}, rpc.Decode_Error.Wrong_Type
-	}
-	return rpc.parse_data_address(s)
-}
-
-@(private, require_results)
-ws_required_u64 :: proc(obj: json.Object, key: string) -> (u64, rpc.Error) {
-	v, has := obj[key]
-	if !has {
-		return 0, rpc.Decode_Error.Missing_Field
-	}
-	return ws_u64_json(v)
-}
-
-@(private, require_results)
-ws_opt_u64 :: proc(obj: json.Object, key: string) -> (Maybe(u64), rpc.Error) {
-	v, has := obj[key]
-	if !has || ws_json_is_null(v) {
-		return nil, nil
-	}
-	n, err := ws_u64_json(v)
-	if err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-@(private, require_results)
-ws_opt_u256 :: proc(obj: json.Object, key: string) -> (Maybe(types.U256), rpc.Error) {
-	v, has := obj[key]
-	if !has || ws_json_is_null(v) {
-		return nil, nil
-	}
-	n, err := ws_u256_json(v)
-	if err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-@(private, require_results)
-ws_opt_hash :: proc(obj: json.Object, key: string) -> (Maybe(types.Hash), rpc.Error) {
-	v, has := obj[key]
-	if !has || ws_json_is_null(v) {
-		return nil, nil
-	}
-	s, ok := ws_json_as_string(v)
-	if !ok {
-		return nil, rpc.Decode_Error.Wrong_Type
-	}
-	h, err := rpc.parse_data_hash(s)
-	if err != nil {
-		return nil, err
-	}
-	return h, nil
-}
-
 // ws_subscription_decode_new_heads decodes a newHeads notification result
 // into rpc.Block_Header, matching the native subscription header fields.
 @(require_results)
@@ -285,50 +116,7 @@ ws_subscription_decode_new_heads :: proc(
 	result_raw: string,
 	allocator := context.allocator,
 ) -> (rpc.Block_Header, rpc.Error) {
-	root, perr := ws_subscription_parse_result_json(result_raw, allocator)
-	if perr != nil {
-		return {}, perr
-	}
-	defer json.destroy_value(root, allocator)
-	obj, ok := ws_json_object(root)
-	if !ok {
-		return {}, rpc.Decode_Error.Wrong_Type
-	}
-	out: rpc.Block_Header
-	err: rpc.Error
-	out.parent_hash, err = ws_required_hash(obj, "parentHash")
-	if err != nil {
-		return {}, err
-	}
-	out.timestamp, err = ws_required_u64(obj, "timestamp")
-	if err != nil {
-		return {}, err
-	}
-	out.gas_limit, err = ws_required_u64(obj, "gasLimit")
-	if err != nil {
-		return {}, err
-	}
-	out.gas_used, err = ws_required_u64(obj, "gasUsed")
-	if err != nil {
-		return {}, err
-	}
-	out.miner, err = ws_required_address(obj, "miner")
-	if err != nil {
-		return {}, err
-	}
-	out.number, err = ws_opt_u64(obj, "number")
-	if err != nil {
-		return {}, err
-	}
-	out.hash, err = ws_opt_hash(obj, "hash")
-	if err != nil {
-		return {}, err
-	}
-	out.base_fee_per_gas, err = ws_opt_u256(obj, "baseFeePerGas")
-	if err != nil {
-		return {}, err
-	}
-	return out, nil
+	return rpc.decode_subscription_header(result_raw, allocator)
 }
 
 @(private, require_results)

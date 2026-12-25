@@ -5,7 +5,6 @@ import abi "onaz:chain/evm/abi"
 import client "onaz:chain/evm/client"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
-import jsonrpc "onaz:net/jsonrpc"
 
 // Asynchronous EIP-1271 verification over rpc.Async_Session and browser
 // adapters. A query pins an explicit contract, block, digest and borrowed
@@ -109,7 +108,7 @@ async_eip1271_begin :: proc(
 }
 
 @(private, require_results)
-async_eip1271_jsonrpc_error :: proc(err: jsonrpc.Decode_Error) -> client.Error {
+async_eip1271_decode_error :: proc(err: rpc.Decode_Error) -> client.Error {
 	switch err {
 	case .None:
 		return nil
@@ -120,7 +119,8 @@ async_eip1271_jsonrpc_error :: proc(err: jsonrpc.Decode_Error) -> client.Error {
 	case .Allocation_Failed:
 		return client.Error(rpc.Decode_Error.Allocation_Failed)
 	case .Invalid_Json, .Invalid_Envelope, .Missing_Result, .Missing_Error,
-		.Invalid_Id, .Missing_Field:
+		.Invalid_Id, .Invalid_Quantity, .Invalid_Hex, .Invalid_Address,
+		.Invalid_Hash, .Missing_Field:
 		return client.Error(rpc.Decode_Error.Invalid_Json)
 	}
 	return client.Error(rpc.Decode_Error.Invalid_Json)
@@ -131,24 +131,11 @@ async_eip1271_json_string :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (value: string, owned: bool, err: client.Error) {
-	if len(raw) < 2 || raw[0] != '"' || raw[len(raw) - 1] != '"' {
-		return "", false, client.Error(rpc.Decode_Error.Wrong_Type)
+	v, own, de := rpc.decode_json_result_string(raw, allocator)
+	if de != .None {
+		return "", false, async_eip1271_decode_error(de)
 	}
-	inner := raw[1:len(raw) - 1]
-	for i in 0 ..< len(inner) {
-		c := inner[i]
-		if c == '\\' {
-			decoded, jerr := jsonrpc.decode_json_string_value(raw, allocator)
-			if jerr != .None {
-				return "", false, async_eip1271_jsonrpc_error(jerr)
-			}
-			return decoded, true, nil
-		}
-		if c == '"' || c < 0x20 {
-			return "", false, client.Error(rpc.Decode_Error.Invalid_Json)
-		}
-	}
-	return inner, false, nil
+	return v, own, nil
 }
 
 // async_eip1271_decode validates one raw JSON result string. It returns

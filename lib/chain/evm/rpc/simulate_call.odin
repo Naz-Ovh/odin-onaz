@@ -78,30 +78,18 @@ simulate_call_build_request :: proc(
 	return out, nil
 }
 
-@(private, require_results)
-simulate_call_simple_json_string_body :: proc(body: string) -> bool {
-	for i in 0 ..< len(body) {
-		c := body[i]
-		if c == '\\' || c == '"' || c < 0x20 {
-			return false
-		}
-	}
-	return true
-}
-
-// simulate_call_decode_result decodes the raw JSON result span. The common
-// unescaped "0x..." string is decoded straight into owned return bytes without
-// an intermediate JSON string copy; escaped or non-string results fall back to
-// the package's strict decoder so wire/error semantics stay identical.
+// simulate_call_decode_result decodes the raw JSON result string straight into
+// caller-owned return bytes through the shared strict string decoder.
 @(private, require_results)
 simulate_call_decode_result :: proc(raw: string, allocator: runtime.Allocator) -> ([]u8, Error) {
-	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw) - 1] == '"' {
-		body := raw[1:len(raw) - 1]
-		if simulate_call_simple_json_string_body(body) {
-			return parse_data_bytes(body, allocator)
-		}
+	inner, owned, serr := decode_json_result_string(raw, allocator)
+	if serr != .None {
+		return nil, Error(serr)
 	}
-	return decode_result_bytes(raw, allocator)
+	defer if owned {
+		delete(inner, allocator)
+	}
+	return parse_data_bytes(inner, allocator)
 }
 
 // simulate_call performs one synchronous eth_call with optional state and
