@@ -3,8 +3,7 @@ package abi
 import "core:strings"
 import types "onaz:chain/evm/types"
 
-// Type parsing, canonicalisation, selectors/topics, and the destroy
-// helpers for Abi_Type and Abi_Value values.
+// Type parsing, canonicalisation, selectors/topics and destroy helpers.
 
 @(private, require_results)
 is_digit_b :: proc(c: u8) -> bool {
@@ -28,8 +27,7 @@ skip_spaces :: proc(sig: string, pos: ^int) {
 	}
 }
 
-// parse_digits_u64 parses a non-empty run of decimal digits, reporting
-// false on overflow beyond u64.
+// parse_digits_u64 parses non-empty decimal digits; false on u64 overflow.
 @(private, require_results)
 parse_digits_u64 :: proc(s: string) -> (u64, bool) {
 	if len(s) == 0 {
@@ -98,58 +96,6 @@ parse_base_word :: proc(word: string) -> (Abi_Type, Error) {
 	return {}, .Invalid_Type
 }
 
-// find_matching_paren returns the index of the ')' matching the '(' at
-// open_pos, or -1 when no match precedes the end of sig.
-@(private, require_results)
-find_matching_paren :: proc(sig: string, open_pos: int) -> int {
-	nest := 0
-	for i in open_pos ..< len(sig) {
-		if sig[i] == '(' {
-			nest += 1
-		} else if sig[i] == ')' {
-			nest -= 1
-			if nest == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-// count_suffix_wraps counts the well-formed [k]/[] suffix groups starting at pos.
-@(private, require_results)
-count_suffix_wraps :: proc(sig: string, pos: int) -> int {
-	p := pos
-	wraps := 0
-	for {
-		skip_spaces(sig, &p)
-		if p >= len(sig) || sig[p] != '[' {
-			break
-		}
-		p += 1
-		skip_spaces(sig, &p)
-		if p < len(sig) && sig[p] == ']' {
-			p += 1
-			wraps += 1
-			continue
-		}
-		start := p
-		for p < len(sig) && is_digit_b(sig[p]) {
-			p += 1
-		}
-		if p == start {
-			break
-		}
-		skip_spaces(sig, &p)
-		if p >= len(sig) || sig[p] != ']' {
-			break
-		}
-		p += 1
-		wraps += 1
-	}
-	return wraps
-}
-
 @(private, require_results)
 wrap_array_type :: proc(base: Abi_Type, is_fixed: bool, fixed_len: int, allocator := context.allocator) -> (Abi_Type, Error) {
 	elem_ptr, aerr := new(Abi_Type, allocator)
@@ -163,31 +109,35 @@ wrap_array_type :: proc(base: Abi_Type, is_fixed: bool, fixed_len: int, allocato
 	return Type_Array{elem = elem_ptr}, .None
 }
 
-// apply_type_suffixes consumes trailing [k] / [] suffixes, wrapping
-// base left-to-right so uint256[2][] is a dynamic array of [2] arrays.
-// Takes ownership of base on every path.
+// apply_type_suffixes wraps base left-to-right in trailing [k]/[] suffixes
+// and returns the final relative depth. It takes ownership of base.
 @(private, require_results)
-apply_type_suffixes :: proc(sig: string, pos: ^int, depth: int, base: Abi_Type, allocator := context.allocator) -> (Abi_Type, Error) {
+apply_type_suffixes :: proc(sig: string, pos: ^int, depth: int, base_depth: int, base: Abi_Type, allocator := context.allocator) -> (Abi_Type, Error, int) {
 	cur := base
-	cur_depth := depth
+	wraps := 0
 	for {
 		skip_spaces(sig, pos)
 		if pos^ >= len(sig) || sig[pos^] != '[' {
 			break
 		}
-		cur_depth += 1
-		if cur_depth > MAX_DEPTH {
+		wraps += 1
+		if depth + wraps > MAX_DEPTH {
 			type_destroy(&cur, allocator)
-			return {}, .Max_Depth_Exceeded
+			return {}, .Max_Depth_Exceeded, base_depth + wraps
 		}
 		pos^ += 1
 		skip_spaces(sig, pos)
+		depth_on_error := max(base_depth + wraps - 1, wraps)
 		if pos^ < len(sig) && sig[pos^] == ']' {
 			pos^ += 1
+			if depth + base_depth + wraps > MAX_DEPTH {
+				type_destroy(&cur, allocator)
+				return {}, .Max_Depth_Exceeded, base_depth + wraps
+			}
 			wrapped, werr := wrap_array_type(cur, false, 0, allocator)
 			if werr != .None {
 				type_destroy(&cur, allocator)
-				return {}, werr
+				return {}, werr, depth_on_error
 			}
 			cur = wrapped
 			continue
@@ -198,27 +148,31 @@ apply_type_suffixes :: proc(sig: string, pos: ^int, depth: int, base: Abi_Type, 
 		}
 		if pos^ == start {
 			type_destroy(&cur, allocator)
-			return {}, .Invalid_Type
+			return {}, .Invalid_Type, depth_on_error
 		}
 		n64, ok := parse_digits_u64(sig[start:pos^])
 		if !ok || n64 > u64(max(int)) {
 			type_destroy(&cur, allocator)
-			return {}, .Out_Of_Range
+			return {}, .Out_Of_Range, depth_on_error
 		}
 		skip_spaces(sig, pos)
 		if pos^ >= len(sig) || sig[pos^] != ']' {
 			type_destroy(&cur, allocator)
-			return {}, .Invalid_Type
+			return {}, .Invalid_Type, depth_on_error
 		}
 		pos^ += 1
+		if depth + base_depth + wraps > MAX_DEPTH {
+			type_destroy(&cur, allocator)
+			return {}, .Max_Depth_Exceeded, base_depth + wraps
+		}
 		wrapped, werr := wrap_array_type(cur, true, int(n64), allocator)
 		if werr != .None {
 			type_destroy(&cur, allocator)
-			return {}, werr
+			return {}, werr, depth_on_error
 		}
 		cur = wrapped
 	}
-	return cur, .None
+	return cur, .None, base_depth + wraps
 }
 
 @(private)
@@ -228,33 +182,78 @@ destroy_param_types :: proc(params: []Abi_Param, allocator := context.allocator)
 	}
 }
 
-// parse_tuple_type parses '(' ... ')' starting at pos (which points at
-// '(') into a Type_Tuple. The empty tuple () is accepted.
+// SMALL_TUPLE_COMPONENTS is how many components parse on the stack before spilling.
+@(private)
+SMALL_TUPLE_COMPONENTS :: 8
+
+// parse_tuple_type parses "(...)" at pos into a Type_Tuple and reports its
+// deepest relative nesting through sub_depth.
 @(private, require_results)
-parse_tuple_type :: proc(sig: string, pos: ^int, depth: int, allocator := context.allocator) -> (Abi_Type, Error) {
+parse_tuple_type :: proc(sig: string, pos: ^int, depth: int, allocator := context.allocator, sub_depth: ^int = nil) -> (Abi_Type, Error) {
 	pos^ += 1
-	dyn: [dynamic]Abi_Param
-	dyn.allocator = allocator
 	skip_spaces(sig, pos)
 	if pos^ < len(sig) && sig[pos^] == ')' {
 		pos^ += 1
-		delete(dyn)
+		if sub_depth != nil {
+			sub_depth^ = 0
+		}
 		return Type_Tuple{components = nil}, .None
 	}
-	for {
-		comp, cerr := parse_type_at(sig, pos, depth + 1, allocator)
-		if cerr != .None {
+	if sub_depth != nil {
+		sub_depth^ = 1
+	}
+	buf: [SMALL_TUPLE_COMPONENTS]Abi_Param
+	dyn: [dynamic]Abi_Param
+	dyn.allocator = allocator
+	use_dyn := false
+	count := 0
+	max_child := 0
+	committed := false
+	defer if !committed {
+		if use_dyn {
 			destroy_param_types(dyn[:], allocator)
 			delete(dyn)
+		} else {
+			destroy_param_types(buf[:count], allocator)
+		}
+	}
+	for {
+		child_depth := 0
+		comp, cerr := parse_type_at(sig, pos, depth + 1, allocator, &child_depth)
+		if child_depth > max_child {
+			max_child = child_depth
+			if sub_depth != nil {
+				sub_depth^ = 1 + max_child
+			}
+		}
+		if cerr != .None {
 			return {}, cerr
 		}
-		_, aerr := append(&dyn, Abi_Param{name = "", type = comp, indexed = false})
-		if aerr != nil {
-			destroy_param_types(dyn[:], allocator)
-			delete(dyn)
-			type_destroy(&comp, allocator)
-			return {}, .Alloc_Failed
+		param := Abi_Param{name = "", type = comp, indexed = false}
+		if use_dyn {
+			if _, aerr := append(&dyn, param); aerr != nil {
+				type_destroy(&comp, allocator)
+				return {}, .Alloc_Failed
+			}
+		} else if count < SMALL_TUPLE_COMPONENTS {
+			buf[count] = param
+		} else {
+			if rerr := reserve(&dyn, SMALL_TUPLE_COMPONENTS * 2); rerr != nil {
+				type_destroy(&comp, allocator)
+				return {}, .Alloc_Failed
+			}
+			if rerr := resize(&dyn, count); rerr != nil {
+				type_destroy(&comp, allocator)
+				return {}, .Alloc_Failed
+			}
+			copy(dyn[:count], buf[:count])
+			use_dyn = true
+			if _, aerr := append(&dyn, param); aerr != nil {
+				type_destroy(&comp, allocator)
+				return {}, .Alloc_Failed
+			}
 		}
+		count += 1
 		skip_spaces(sig, pos)
 		if pos^ < len(sig) && sig[pos^] == ',' {
 			pos^ += 1
@@ -264,43 +263,70 @@ parse_tuple_type :: proc(sig: string, pos: ^int, depth: int, allocator := contex
 			pos^ += 1
 			break
 		}
-		destroy_param_types(dyn[:], allocator)
-		delete(dyn)
 		return {}, .Invalid_Type
 	}
-	out, oerr := make([]Abi_Param, len(dyn), allocator)
-	if oerr != nil {
-		destroy_param_types(dyn[:], allocator)
+	if use_dyn {
+		out, oerr := make([]Abi_Param, len(dyn), allocator)
+		if oerr != nil {
+			return {}, .Alloc_Failed
+		}
+		copy(out, dyn[:])
+		committed = true
 		delete(dyn)
+		return Type_Tuple{components = out}, .None
+	}
+	out, oerr := make([]Abi_Param, count, allocator)
+	if oerr != nil {
 		return {}, .Alloc_Failed
 	}
-	copy(out, dyn[:])
-	delete(dyn)
+	copy(out, buf[:count])
+	committed = true
 	return Type_Tuple{components = out}, .None
 }
 
+// parse_type_at parses one type at depth, reporting relative nesting.
 @(private, require_results)
-parse_type_at :: proc(sig: string, pos: ^int, depth: int, allocator := context.allocator) -> (Abi_Type, Error) {
+parse_type_at :: proc(sig: string, pos: ^int, depth: int, allocator := context.allocator, sub_depth: ^int = nil) -> (Abi_Type, Error) {
 	if depth > MAX_DEPTH {
+		if sub_depth != nil {
+			sub_depth^ = 0
+		}
 		return {}, .Max_Depth_Exceeded
 	}
 	skip_spaces(sig, pos)
 	if pos^ >= len(sig) {
+		if sub_depth != nil {
+			sub_depth^ = 0
+		}
 		return {}, .Invalid_Type
 	}
 	base: Abi_Type
+	base_depth := 0
 	if sig[pos^] == '(' {
-		close_pos := find_matching_paren(sig, pos^)
-		wraps := 0
-		if close_pos >= 0 {
-			wraps = count_suffix_wraps(sig, close_pos + 1)
-		}
-		if wraps > MAX_DEPTH - depth {
-			return {}, .Max_Depth_Exceeded
-		}
-		tuple_t, terr := parse_tuple_type(sig, pos, depth + wraps, allocator)
+		tuple_start := pos^
+		tuple_t, terr := parse_tuple_type(sig, pos, depth, allocator, &base_depth)
 		if terr != .None {
+			if terr == .Max_Depth_Exceeded {
+				if sub_depth != nil {
+					sub_depth^ = base_depth
+				}
+				return {}, terr
+			}
+			total := tuple_wraps_after_match(sig, tuple_start) + base_depth
+			if sub_depth != nil {
+				sub_depth^ = total
+			}
+			if depth + total > MAX_DEPTH {
+				return {}, .Max_Depth_Exceeded
+			}
 			return {}, terr
+		}
+		if depth + base_depth > MAX_DEPTH {
+			type_destroy(&tuple_t, allocator)
+			if sub_depth != nil {
+				sub_depth^ = base_depth
+			}
+			return {}, .Max_Depth_Exceeded
 		}
 		base = tuple_t
 	} else if is_alpha_b(sig[pos^]) {
@@ -310,21 +336,34 @@ parse_type_at :: proc(sig: string, pos: ^int, depth: int, allocator := context.a
 		}
 		parsed, perr := parse_base_word(sig[start:pos^])
 		if perr != .None {
+			if sub_depth != nil {
+				sub_depth^ = 0
+			}
 			return {}, perr
 		}
 		base = parsed
 	} else {
+		if sub_depth != nil {
+			sub_depth^ = 0
+		}
 		return {}, .Invalid_Type
 	}
-	return apply_type_suffixes(sig, pos, depth, base, allocator)
+	wrapped, werr, total_depth := apply_type_suffixes(sig, pos, depth, base_depth, base, allocator)
+	if sub_depth != nil {
+		sub_depth^ = total_depth
+	}
+	if werr != .None {
+		if werr != .Max_Depth_Exceeded && depth + total_depth > MAX_DEPTH {
+			return {}, .Max_Depth_Exceeded
+		}
+		return {}, werr
+	}
+	return wrapped, .None
 }
 
-// parse_type parses a Solidity ABI type string such as "uint256[]",
-// "bytes3[2]" or "(address,(uint256,bytes)[])". The aliases "uint" and
-// "int" mean uint256/int256. Array suffixes bind left-to-right, so
-// "uint256[2][]" is a dynamic array of fixed [2] arrays. Nesting deeper
-// than MAX_DEPTH yields .Max_Depth_Exceeded. The result owns its
-// nested allocations; release it with type_destroy.
+// parse_type parses a Solidity ABI type string; suffixes bind left-to-right
+// and nesting deeper than MAX_DEPTH yields .Max_Depth_Exceeded. Release the
+// owned result with type_destroy.
 @(require_results)
 parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Error) {
 	if len(sig) == 0 {
@@ -335,7 +374,6 @@ parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Er
 	if err != .None {
 		return {}, err
 	}
-	skip_spaces(sig, &pos)
 	if pos != len(sig) {
 		type_destroy(&t, allocator)
 		return {}, .Invalid_Type
@@ -343,8 +381,7 @@ parse_type :: proc(sig: string, allocator := context.allocator) -> (Abi_Type, Er
 	return t, .None
 }
 
-// validate_type checks a (possibly hand-built) type for well-formed
-// bit widths, byte lengths, non-nil element pointers and depth.
+// validate_type checks widths, lengths, element pointers and depth.
 @(require_results)
 validate_type :: proc(t: Abi_Type, depth := 0) -> Error {
 	if depth > MAX_DEPTH {
@@ -458,9 +495,7 @@ append_canonical :: proc(b: ^strings.Builder, t: Abi_Type) -> Error {
 	return .None
 }
 
-// type_canonical renders the canonical Solidity spelling of t
-// (aliases expanded, no spaces). The result is owned by the caller;
-// release it with delete(result, allocator).
+// type_canonical returns the owned canonical spelling of t.
 @(require_results)
 type_canonical :: proc(t: Abi_Type, allocator := context.allocator) -> (string, Error) {
 	if err := validate_type(t); err != .None {
@@ -477,9 +512,8 @@ type_canonical :: proc(t: Abi_Type, allocator := context.allocator) -> (string, 
 	return strings.to_string(b), .None
 }
 
-// type_is_dynamic reports whether t is a dynamic ABI type. A
-// zero-length fixed array is static (head size 0) even when its
-// element type is dynamic.
+// type_is_dynamic reports whether t is dynamic; a zero-length fixed array is
+// static even with a dynamic element type.
 type_is_dynamic :: proc(t: Abi_Type) -> bool {
 	switch v in t {
 	case Type_Bytes, Type_String, Type_Array:
@@ -502,10 +536,8 @@ type_is_dynamic :: proc(t: Abi_Type) -> bool {
 	return false
 }
 
-// type_head_words returns the number of 32-byte words t occupies in a
-// head block: 1 for dynamic types and scalar static types, the
-// element/product sum for static fixed arrays and tuples, and 0 for
-// zero-length fixed arrays.
+// type_head_words returns words in a head block: 1 for dynamic/scalar
+// types, the static product/sum for arrays/tuples, 0 for zero-width.
 type_head_words :: proc(t: Abi_Type) -> int {
 	if type_is_dynamic(t) {
 		return 1
@@ -549,12 +581,8 @@ param_destroy :: proc(p: ^Abi_Param, allocator := context.allocator) {
 	p.indexed = false
 }
 
-// type_destroy releases every allocation owned by the type stored in
-// t (nested element pointers and tuple component slices) using
-// allocator, then zeroes t. It does not free t itself, so the slot
-// may be a caller-owned variable or slice element. Safe on a zero
-// type and on nil. Only pass allocator-owned types (for example from
-// parse_type or parse_json_abi).
+// type_destroy releases allocations owned by t using allocator and zeroes
+// t, without freeing the slot itself. Safe on nil and zero t.
 type_destroy :: proc(t: ^Abi_Type, allocator := context.allocator) {
 	if t == nil {
 		return
@@ -585,12 +613,8 @@ type_destroy :: proc(t: ^Abi_Type, allocator := context.allocator) {
 	t^ = Type_Uint{}
 }
 
-// value_destroy releases every allocation owned by the value stored
-// in v (bytes/string backings and nested item/field slices) using
-// allocator, then zeroes v. It does not free v itself. Only pass
-// allocator-owned values (for example from decode_params,
-// decode_event_log or decode_revert); strings and slices built from
-// literals or caller storage must not be destroyed.
+// value_destroy releases allocations owned by v using allocator and zeroes
+// v, without freeing the slot itself. Safe on nil and zero v.
 value_destroy :: proc(v: ^Abi_Value, allocator := context.allocator) {
 	if v == nil {
 		return
@@ -627,10 +651,7 @@ value_destroy :: proc(v: ^Abi_Value, allocator := context.allocator) {
 	v^ = Val_Uint{}
 }
 
-// values_destroy destroys every value in vals and then frees the
-// slice backing itself, using allocator. vals must be an
-// allocator-owned slice (for example the result of decode_params or
-// decode_event_log).
+// values_destroy destroys every value in vals and frees its backing slice.
 values_destroy :: proc(vals: []Abi_Value, allocator := context.allocator) {
 	for i in 0 ..< len(vals) {
 		value_destroy(&vals[i], allocator)
@@ -733,8 +754,7 @@ params_canonical_sig :: proc(kind_name: string, inputs: []Abi_Param, allocator :
 	return strings.to_string(b), .None
 }
 
-// function_canonical_sig renders "name(type,...)" from fn.inputs
-// (parameter names are not part of the signature).
+// function_canonical_sig renders "name(type,...)" from fn.inputs.
 @(require_results)
 function_canonical_sig :: proc(fn: Abi_Function, allocator := context.allocator) -> (string, Error) {
 	return params_canonical_sig(fn.name, fn.inputs, allocator)
@@ -746,8 +766,7 @@ event_canonical_sig :: proc(ev: Abi_Event, allocator := context.allocator) -> (s
 	return params_canonical_sig(ev.name, ev.inputs, allocator)
 }
 
-// function_selector_from_abi computes the selector of fn from its
-// canonical signature.
+// function_selector_from_abi computes the selector of fn.
 @(require_results)
 function_selector_from_abi :: proc(fn: Abi_Function, allocator := context.allocator) -> ([4]u8, Error) {
 	sig, err := function_canonical_sig(fn, allocator)
@@ -762,8 +781,7 @@ function_selector_from_abi :: proc(fn: Abi_Function, allocator := context.alloca
 	return function_selector(sig), .None
 }
 
-// event_topic_from_abi computes topic0 for ev from its canonical
-// signature.
+// event_topic_from_abi computes topic0 for ev.
 @(require_results)
 event_topic_from_abi :: proc(ev: Abi_Event, allocator := context.allocator) -> (types.Hash, Error) {
 	sig, err := event_canonical_sig(ev, allocator)

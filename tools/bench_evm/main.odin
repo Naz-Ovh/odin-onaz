@@ -52,9 +52,17 @@ Workload_Id :: enum int {
 	Multicall3_16_Encode_Decode,
 	Eip5792_Send_Calls_Encode,
 	WebAuthn_Reg_And_Verify_ES256,
+	Parse_Type_Address,
+	Parse_Type_Tuple_Array,
+	Parse_Type_Deep,
+	Parse_Json_Abi_Erc20,
+	Abi_Encode_Tuple_Array,
+	Abi_Decode_Tuple_Array,
+	I256_From_Dec,
+	Rlp_Encode_List_Items,
 }
 
-Num_Workloads :: 15
+Num_Workloads :: 23
 
 // Expected FNV-1a/64 checksums of the deterministic output fixtures. Both
 // native and js_wasm32 builds assert against the same table.
@@ -74,6 +82,14 @@ EXPECTED_CHECKSUMS := [Num_Workloads]u64{
 	0xa009d3f63b9fa0a7, // Multicall3_16_Encode_Decode
 	0x7ed6f693ff0d468f, // Eip5792_Send_Calls_Encode
 	0x521cff26b42d896a, // WebAuthn_Reg_And_Verify_ES256
+	0x1737f69e334c12b3, // Parse_Type_Address
+	0x8d624a6fed58fede, // Parse_Type_Tuple_Array
+	0x110ea3e43d3982ae, // Parse_Type_Deep
+	0x44f4e6388d1e58ce, // Parse_Json_Abi_Erc20
+	0x23cb929a2b0bb639, // Abi_Encode_Tuple_Array
+	0x5aa88f96314c4fca, // Abi_Decode_Tuple_Array
+	0xb12719edd8e9b5bf, // I256_From_Dec
+	0x0ee12ba5f1947021, // Rlp_Encode_List_Items
 }
 
 Timing_Result :: struct {
@@ -226,6 +242,7 @@ check_alloc_clean :: proc(r: Alloc_Result) {
 main :: proc() {
 	init_fixtures()
 	init_extended_fixtures()
+	init_abi_fixtures()
 
 	when ODIN_OS == .JS {
 		fmt.println("bench_evm target=js_wasm32 release=on")
@@ -254,6 +271,14 @@ main :: proc() {
 	timings[12] = bench_multicall3_16()
 	timings[13] = bench_eip5792_send_calls()
 	timings[14] = bench_webauthn_reg_verify()
+	timings[15] = bench_parse_type_address()
+	timings[16] = bench_parse_type_tuple_array()
+	timings[17] = bench_parse_type_deep()
+	timings[18] = bench_parse_json_abi_erc20()
+	timings[19] = bench_encode_tuple_array()
+	timings[20] = bench_decode_tuple_array()
+	timings[21] = bench_i256_from_dec()
+	timings[22] = bench_rlp_list_items()
 
 	for r in timings {
 		print_timing(r)
@@ -274,6 +299,14 @@ main :: proc() {
 	allocs[12] = alloc_multicall3_16()
 	allocs[13] = alloc_eip5792_send_calls()
 	allocs[14] = alloc_webauthn_reg_verify()
+	allocs[15] = alloc_parse_type_address()
+	allocs[16] = alloc_parse_type_tuple_array()
+	allocs[17] = alloc_parse_type_deep()
+	allocs[18] = alloc_parse_json_abi_erc20()
+	allocs[19] = alloc_encode_tuple_array()
+	allocs[20] = alloc_decode_tuple_array()
+	allocs[21] = alloc_i256_from_dec()
+	allocs[22] = alloc_rlp_list_items()
 
 	for r in allocs {
 		check_alloc_clean(r)

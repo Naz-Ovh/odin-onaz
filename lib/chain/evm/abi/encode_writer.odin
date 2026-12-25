@@ -221,18 +221,48 @@ encode_seq_view_at :: proc(
 	if seq_view_len(view, values) != len(values) {
 		return base, .Type_Mismatch
 	}
-	head_bytes, herr := seq_view_head_bytes(view, len(values))
-	if herr != .None {
-		return base, herr
+	count := len(values)
+	repeated := view.kind == .Repeated
+	elem_dyn := false
+	head_bytes := 0
+	if repeated {
+		ew := 0
+		elem_dyn, ew = type_traits(view.elem)
+		words := 0
+		if ew > 0 {
+			if count > max(int) / ew {
+				return base, .Out_Of_Range
+			}
+			words = ew * count
+		}
+		if words > max(int) / WORD_BYTES {
+			return base, .Out_Of_Range
+		}
+		head_bytes = words * WORD_BYTES
+	} else {
+		hb, herr := seq_view_head_bytes(view, count)
+		if herr != .None {
+			return base, herr
+		}
+		head_bytes = hb
 	}
 	tail_cur, aerr := checked_add_pos(base, head_bytes)
 	if aerr != .None {
 		return base, aerr
 	}
 	head_cur := base
-	for i in 0 ..< len(values) {
-		t := seq_view_type(view, i)
-		if type_is_dynamic(t) {
+	for i in 0 ..< count {
+		t: Abi_Type
+		is_dyn := false
+		if repeated {
+			t = view.elem
+			is_dyn = elem_dyn
+		} else {
+			t = seq_view_type(view, i)
+			is_dyn, _ = type_traits(t)
+		}
+		hint: i8 = 1 if is_dyn else 0
+		if is_dyn {
 			offset := tail_cur - base
 			if mode == .Write {
 				if err := put_word_u64_at(dst, head_cur, u64(offset), mode); err != .None {
@@ -244,13 +274,13 @@ encode_seq_view_at :: proc(
 				return base, herr_head
 			}
 			head_cur = next_head
-			next_tail, terr := encode_value_at(t, values[i], dst, tail_cur, mode, depth)
+			next_tail, terr := encode_value_at(t, values[i], dst, tail_cur, mode, depth, hint)
 			if terr != .None {
 				return base, terr
 			}
 			tail_cur = next_tail
 		} else {
-			next_head, verr := encode_value_at(t, values[i], dst, head_cur, mode, depth)
+			next_head, verr := encode_value_at(t, values[i], dst, head_cur, mode, depth, hint)
 			if verr != .None {
 				return base, verr
 			}
@@ -271,6 +301,7 @@ encode_value_at :: proc(
 	pos: int,
 	mode: Encode_Mode,
 	depth: int,
+	dyn_hint: i8 = -1,
 ) -> (int, Error) {
 	if depth > MAX_DEPTH {
 		return pos, .Max_Depth_Exceeded
@@ -348,13 +379,17 @@ encode_value_at :: proc(
 		if len(vv.items) != tv.len {
 			return pos, .Invalid_Length
 		}
-		if type_is_dynamic(tv.elem^) {
+		is_dyn := dyn_hint
+		if is_dyn < 0 {
+			is_dyn = 1 if type_is_dynamic(t) else 0
+		}
+		if is_dyn != 0 {
 			view := Seq_View{kind = .Repeated, elem = tv.elem^}
 			return encode_seq_view_at(view, vv.items, dst, pos, mode, depth + 1)
 		}
 		cur := pos
 		for item in vv.items {
-			next, err := encode_value_at(tv.elem^, item, dst, cur, mode, depth + 1)
+			next, err := encode_value_at(tv.elem^, item, dst, cur, mode, depth + 1, 0)
 			if err != .None {
 				return pos, err
 			}
@@ -388,13 +423,17 @@ encode_value_at :: proc(
 		if len(vv.fields) != len(tv.components) {
 			return pos, .Invalid_Length
 		}
-		if type_is_dynamic(t) {
+		is_dyn := dyn_hint
+		if is_dyn < 0 {
+			is_dyn = 1 if type_is_dynamic(t) else 0
+		}
+		if is_dyn != 0 {
 			view := Seq_View{kind = .Params, params = tv.components}
 			return encode_seq_view_at(view, vv.fields, dst, pos, mode, depth + 1)
 		}
 		cur := pos
 		for i in 0 ..< len(tv.components) {
-			next, err := encode_value_at(tv.components[i].type, vv.fields[i], dst, cur, mode, depth + 1)
+			next, err := encode_value_at(tv.components[i].type, vv.fields[i], dst, cur, mode, depth + 1, 0)
 			if err != .None {
 				return pos, err
 			}

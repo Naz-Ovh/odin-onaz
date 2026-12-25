@@ -1,5 +1,6 @@
 package abi
 
+import "base:runtime"
 import json "core:encoding/json"
 
 // Solidity JSON ABI parsing (the array-of-objects format emitted by
@@ -71,11 +72,67 @@ map_json_type_error :: proc(err: Error) -> Error {
 	}
 }
 
+// tuple_wraps_after_match counts suffix wraps after the matching ')' of a
+// tuple. Only used on parse error paths to keep the old error precedence.
+@(private, require_results)
+tuple_wraps_after_match :: proc(sig: string, open_pos: int) -> int {
+	nest := 0
+	close_i := -1
+	for i in open_pos ..< len(sig) {
+		if sig[i] == '(' {
+			nest += 1
+		} else if sig[i] == ')' {
+			nest -= 1
+			if nest == 0 {
+				close_i = i
+				break
+			}
+		}
+	}
+	if close_i < 0 {
+		return 0
+	}
+	p := close_i + 1
+	wraps := 0
+	for {
+		skip_spaces(sig, &p)
+		if p >= len(sig) || sig[p] != '[' {
+			break
+		}
+		p += 1
+		skip_spaces(sig, &p)
+		if p < len(sig) && sig[p] == ']' {
+			p += 1
+			wraps += 1
+			continue
+		}
+		start := p
+		for p < len(sig) && is_digit_b(sig[p]) {
+			p += 1
+		}
+		if p == start {
+			break
+		}
+		skip_spaces(sig, &p)
+		if p >= len(sig) || sig[p] != ']' {
+			break
+		}
+		p += 1
+		wraps += 1
+	}
+	return wraps
+}
+
 // parse_json_type builds an Abi_Type from a JSON "type" string and
 // its owning object (for tuple components). type_depth is the
 // nesting depth of this type for MAX_DEPTH enforcement.
 @(require_results)
 parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context.allocator, type_depth := 0) -> (Abi_Type, Error) {
+	return parse_json_type_at(type_str, obj, allocator, type_depth, nil)
+}
+
+@(private, require_results)
+parse_json_type_at :: proc(type_str: string, obj: json.Object, allocator: runtime.Allocator, type_depth: int, sub_depth: ^int) -> (Abi_Type, Error) {
 	if type_depth > MAX_DEPTH {
 		return {}, .Max_Depth_Exceeded
 	}
@@ -85,17 +142,23 @@ parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context
 			return {}, .Invalid_Json
 		}
 		rest := type_str[5:]
-		wraps := count_suffix_wraps(rest, 0)
-		if wraps > MAX_DEPTH - type_depth {
-			return {}, .Max_Depth_Exceeded
-		}
-		comps, cerr := parse_component_params(comp_val, allocator, type_depth + wraps + 1)
+		comp_depth := 0
+		comps, cerr := parse_component_params(comp_val, allocator, type_depth + 1, &comp_depth)
 		if cerr != .None {
 			return {}, cerr
 		}
+		base_depth := 0
+		if len(comps) > 0 {
+			base_depth = 1 + comp_depth
+		}
+		if type_depth + base_depth > MAX_DEPTH {
+			base := Abi_Type(Type_Tuple{components = comps})
+			type_destroy(&base, allocator)
+			return {}, .Max_Depth_Exceeded
+		}
 		base := Abi_Type(Type_Tuple{components = comps})
 		pos := 0
-		wrapped, werr := apply_type_suffixes(rest, &pos, type_depth, base, allocator)
+		wrapped, werr, total_depth := apply_type_suffixes(rest, &pos, type_depth, base_depth, base, allocator)
 		if werr != .None {
 			type_destroy(&wrapped, allocator)
 			return {}, map_json_type_error(werr)
@@ -104,14 +167,35 @@ parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context
 			type_destroy(&wrapped, allocator)
 			return {}, .Invalid_Json
 		}
+		if sub_depth != nil {
+			sub_depth^ = total_depth
+		}
 		return wrapped, .None
 	}
+	if len(type_str) > 0 && is_alpha_b(type_str[0]) {
+		simple := true
+		for i in 1 ..< len(type_str) {
+			if !is_alnum_b(type_str[i]) {
+				simple = false
+				break
+			}
+		}
+		if simple {
+			parsed, perr := parse_base_word(type_str)
+			if perr != .None {
+				return {}, map_json_type_error(perr)
+			}
+			if sub_depth != nil {
+				sub_depth^ = 0
+			}
+			return parsed, .None
+		}
+	}
 	pos := 0
-	t, perr := parse_type_at(type_str, &pos, type_depth, allocator)
+	t, perr := parse_type_at(type_str, &pos, type_depth, allocator, sub_depth)
 	if perr != .None {
 		return {}, map_json_type_error(perr)
 	}
-	skip_spaces(type_str, &pos)
 	if pos != len(type_str) {
 		type_destroy(&t, allocator)
 		return {}, .Invalid_Json
@@ -122,7 +206,7 @@ parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context
 // parse_one_param parses one {name,type,components,indexed} object
 // at the given type depth.
 @(require_results)
-parse_one_param :: proc(elem: json.Value, allocator := context.allocator, type_depth := 0) -> (Abi_Param, Error) {
+parse_one_param :: proc(elem: json.Value, allocator := context.allocator, type_depth := 0, sub_depth: ^int = nil) -> (Abi_Param, Error) {
 	obj, ok := as_object(elem)
 	if !ok {
 		return {}, .Invalid_Json
@@ -152,7 +236,7 @@ parse_one_param :: proc(elem: json.Value, allocator := context.allocator, type_d
 		}
 		indexed = bv
 	}
-	ptype, terr := parse_json_type(type_str, obj, allocator, type_depth)
+	ptype, terr := parse_json_type_at(type_str, obj, allocator, type_depth, sub_depth)
 	if terr != .None {
 		return {}, terr
 	}
@@ -165,20 +249,26 @@ parse_one_param :: proc(elem: json.Value, allocator := context.allocator, type_d
 }
 
 @(require_results)
-parse_param_array :: proc(arr_val: json.Value, allocator := context.allocator, type_depth := 0) -> ([]Abi_Param, Error) {
+parse_param_array :: proc(arr_val: json.Value, allocator := context.allocator, type_depth := 0, max_depth: ^int = nil) -> ([]Abi_Param, Error) {
 	arr, ok := as_array(arr_val)
 	if !ok {
 		return nil, .Invalid_Json
 	}
 	if len(arr) == 0 {
+		if max_depth != nil {
+			max_depth^ = 0
+		}
 		return nil, .None
 	}
 	out, oerr := make([]Abi_Param, len(arr), allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
+	max_child := 0
 	for i in 0 ..< len(arr) {
-		param, perr := parse_one_param(arr[i], allocator, type_depth)
+		child_depth := 0
+		depth_out: ^int = &child_depth if max_depth != nil else nil
+		param, perr := parse_one_param(arr[i], allocator, type_depth, depth_out)
 		if perr != .None {
 			for k in 0 ..< i {
 				param_destroy(&out[k], allocator)
@@ -186,14 +276,20 @@ parse_param_array :: proc(arr_val: json.Value, allocator := context.allocator, t
 			delete(out, allocator)
 			return nil, perr
 		}
+		if child_depth > max_child {
+			max_child = child_depth
+		}
 		out[i] = param
+	}
+	if max_depth != nil {
+		max_depth^ = max_child
 	}
 	return out, .None
 }
 
 @(require_results)
-parse_component_params :: proc(arr_val: json.Value, allocator := context.allocator, type_depth := 0) -> ([]Abi_Param, Error) {
-	return parse_param_array(arr_val, allocator, type_depth)
+parse_component_params :: proc(arr_val: json.Value, allocator := context.allocator, type_depth := 0, max_depth: ^int = nil) -> ([]Abi_Param, Error) {
+	return parse_param_array(arr_val, allocator, type_depth, max_depth)
 }
 
 @(require_results)

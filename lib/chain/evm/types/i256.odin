@@ -86,16 +86,15 @@ i256_cmp :: proc(a, b: I256) -> int {
 // i256_from_sign_mag builds an I256 from a sign and magnitude,
 // range-checked against [I256_MIN, I256_MAX].
 @(require_results)
-i256_from_sign_mag :: proc(neg: bool, mag: U256) -> (I256, Error) {
+i256_from_sign_mag :: #force_inline proc(neg: bool, mag: U256) -> (I256, Error) {
 	if neg {
-		limit := U256{limbs = I256_MIN.limbs} // 2^255 as unsigned
-		if u256_cmp(mag, limit) > 0 {
+		if mag.limbs[3] > I256_MIN.limbs[3] ||
+		   (mag.limbs[3] == I256_MIN.limbs[3] && (mag.limbs[0] | mag.limbs[1] | mag.limbs[2]) != 0) {
 			return {}, .Overflow
 		}
 		return I256{limbs = u256_neg_wrapping(mag).limbs}, .None
 	}
-	max_u := U256{limbs = I256_MAX.limbs}
-	if u256_cmp(mag, max_u) > 0 {
+	if mag.limbs[3] > I256_MAX.limbs[3] {
 		return {}, .Overflow
 	}
 	return I256{limbs = mag.limbs}, .None
@@ -187,7 +186,7 @@ i256_from_dec :: proc(s: string) -> (I256, Error) {
 	} else if s[0] == '+' {
 		rest = s[1:]
 	}
-	if len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
+	if len(rest) > 0 && rest[0] == '+' {
 		return {}, .Invalid_Decimal
 	}
 	mag, err := u256_from_dec(rest)
