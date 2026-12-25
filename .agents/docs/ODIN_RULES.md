@@ -161,7 +161,8 @@ Split by responsibility, and keep tests beside the code.
 
 Every change passes the gate, with no warnings. Never claim an unrun check passed.
 
-- Run `just check` and then `just test` serially; both recipes build the same gate executable. `tools/gate` discovers collection packages and programs. Library checks use `-no-entry-point`; programs must have an entry point. Flags: `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`.
+- After a change, run `just check` and then `just test-changed`. To verify the whole collection when no change is in progress, such as before a release, run `just check` and then `just test` serially; both of these recipes build the same gate executable. `tools/gate` discovers collection packages and programs. Library checks use `-no-entry-point`; programs must have an entry point. Flags: `-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors`.
+- `just test-changed`: `odin test` on the packages that changed since their tests last passed and every package that imports them (`tools/test_changed`). It cannot see changes outside the repository.
 - `just test`: `odin test` on every package with a `*_test.odin` file, same flags plus `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`, so a leak fails the test.
 - Release builds use `-o:speed -lto:thin -min-link-libs`.
 - Check each changed standalone Odin example in a scratch package with the same strict flags on its stated target. Run examples containing tests. A compile check alone does not verify rollback, ownership or runtime behavior.
