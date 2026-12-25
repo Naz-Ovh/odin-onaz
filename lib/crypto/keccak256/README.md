@@ -2,7 +2,8 @@
 
 Ethereum Keccak-256 (original Keccak padding `0x01`, not NIST SHA-3) in
 pure Odin. The permutation is Keccak-f[1600] with XKCP's `bebigokimisa`
-lane complementing and a fused theta/rho/pi/chi round; absorption uses
+lane complementing, 8-NOT chi formulas, in-place theta/rho/pi/chi rounds
+through one temporary lane, and four-round unrolling; absorption uses
 whole 64-bit lanes through `core:encoding/endian`, so big-endian targets
 stay correct through `u64le` loads/stores. No C, no allocation, no table.
 

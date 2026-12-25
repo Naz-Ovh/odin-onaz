@@ -1,10 +1,9 @@
 package keccak256
 
-// Keccak-f[1600] 24-round permutation with XKCP's "bebigokimisa" lane
-// complementing (lanes 1,2,8,12,17,20 are stored complemented while the
-// permutation runs) and a fused theta/rho/pi write into B. The state seen
-// by callers is plain little-endian lanes; conversion happens on entry and
-// exit so a zero-initialised state is valid.
+// Keccak-f[1600] with XKCP's lane complementing (lanes 1, 2, 8, 12, 17 and 20 are
+// inverted inside the permutation) and its 8-NOT chi. Rounds work in place: the
+// rho/pi cycle runs through one temporary lane and four rounds are unrolled, so
+// no state is copied between rounds. The caller's state stays plain lanes.
 
 import "core:math/bits"
 
@@ -20,7 +19,7 @@ round_constants := [24]u64{
 
 // keccak_f1600 applies the 24-round Keccak-f[1600] permutation to st.
 // #no_bounds_check proof: every st index is a literal 0..24 and every
-// round_constants index is blk in 0..<24, so all accesses are in bounds.
+// round_constants index is blk*4+u in 0..<24, so all accesses are in bounds.
 @(private)
 keccak_f1600 :: proc "contextless" (st: ^[25]u64) #no_bounds_check {
 	a0 := st[0]
@@ -48,98 +47,153 @@ keccak_f1600 :: proc "contextless" (st: ^[25]u64) #no_bounds_check {
 	a22 := st[22]
 	a23 := st[23]
 	a24 := st[24]
-	b0: u64
-	b1: u64
-	b2: u64
-	b3: u64
-	b4: u64
-	b5: u64
-	b6: u64
-	b7: u64
-	b8: u64
-	b9: u64
-	b10: u64
-	b11: u64
-	b12: u64
-	b13: u64
-	b14: u64
-	b15: u64
-	b16: u64
-	b17: u64
-	b18: u64
-	b19: u64
-	b20: u64
-	b21: u64
-	b22: u64
-	b23: u64
-	b24: u64
 	c0, d0: u64
 	c1, d1: u64
 	c2, d2: u64
 	c3, d3: u64
 	c4, d4: u64
-	for blk in 0 ..< 24 {
-		c0 = a0 ~ a5 ~ a10 ~ a15 ~ a20
-		c1 = a1 ~ a6 ~ a11 ~ a16 ~ a21
-		c2 = a2 ~ a7 ~ a12 ~ a17 ~ a22
-		c3 = a3 ~ a8 ~ a13 ~ a18 ~ a23
-		c4 = a4 ~ a9 ~ a14 ~ a19 ~ a24
-		d0 = c4 ~ bits.rotate_left64(c1, 1)
-		d1 = c0 ~ bits.rotate_left64(c2, 1)
-		d2 = c1 ~ bits.rotate_left64(c3, 1)
-		d3 = c2 ~ bits.rotate_left64(c4, 1)
-		d4 = c3 ~ bits.rotate_left64(c0, 1)
-		b0 = (a0 ~ d0)
-		b10 = bits.rotate_left64(a1 ~ d1, 1)
-		b20 = bits.rotate_left64(a2 ~ d2, 62)
-		b5 = bits.rotate_left64(a3 ~ d3, 28)
-		b15 = bits.rotate_left64(a4 ~ d4, 27)
-		b16 = bits.rotate_left64(a5 ~ d0, 36)
-		b1 = bits.rotate_left64(a6 ~ d1, 44)
-		b11 = bits.rotate_left64(a7 ~ d2, 6)
-		b21 = bits.rotate_left64(a8 ~ d3, 55)
-		b6 = bits.rotate_left64(a9 ~ d4, 20)
-		b7 = bits.rotate_left64(a10 ~ d0, 3)
-		b17 = bits.rotate_left64(a11 ~ d1, 10)
-		b2 = bits.rotate_left64(a12 ~ d2, 43)
-		b12 = bits.rotate_left64(a13 ~ d3, 25)
-		b22 = bits.rotate_left64(a14 ~ d4, 39)
-		b23 = bits.rotate_left64(a15 ~ d0, 41)
-		b8 = bits.rotate_left64(a16 ~ d1, 45)
-		b18 = bits.rotate_left64(a17 ~ d2, 15)
-		b3 = bits.rotate_left64(a18 ~ d3, 21)
-		b13 = bits.rotate_left64(a19 ~ d4, 8)
-		b14 = bits.rotate_left64(a20 ~ d0, 18)
-		b24 = bits.rotate_left64(a21 ~ d1, 2)
-		b9 = bits.rotate_left64(a22 ~ d2, 61)
-		b19 = bits.rotate_left64(a23 ~ d3, 56)
-		b4 = bits.rotate_left64(a24 ~ d4, 14)
-		a0 = b0 ~ (b1 | b2)
-		a1 = b1 ~ (~(b2 & ~b3))
-		a2 = b2 ~ (b3 & b4)
-		a3 = b3 ~ (b4 | b0)
-		a4 = b4 ~ (b0 & b1)
-		a5 = b5 ~ (b6 | b7)
-		a6 = b6 ~ (b7 & b8)
-		a7 = b7 ~ (b8 | ~b9)
-		a8 = b8 ~ (b9 | b5)
-		a9 = b9 ~ (b5 & b6)
-		a10 = b10 ~ (b11 | b12)
-		a11 = b11 ~ (b12 & b13)
-		a12 = b12 ~ (~b13 & b14)
-		a13 = b13 ~ (~(b14 | b10))
-		a14 = b14 ~ (b10 & b11)
-		a15 = b15 ~ (b16 & b17)
-		a16 = b16 ~ (b17 | b18)
-		a17 = b17 ~ (~(b18 & ~b19))
-		a18 = b18 ~ (~(b19 & b15))
-		a19 = b19 ~ (b15 | b16)
-		a20 = b20 ~ (~b21 & b22)
-		a21 = b21 ~ (~(b22 | b23))
-		a22 = b22 ~ (b23 & b24)
-		a23 = b23 ~ (b24 | b20)
-		a24 = b24 ~ (b20 & b21)
-		a0 ~= round_constants[blk]
+	vtmp, vnext: u64
+	t0: u64
+	t1: u64
+	t2: u64
+	t3: u64
+	t4: u64
+	for blk in 0 ..< 6 {
+		#unroll for u in 0 ..< 4 {
+			c0 = a0 ~ a5 ~ a10 ~ a15 ~ a20
+			c1 = a1 ~ a6 ~ a11 ~ a16 ~ a21
+			c2 = a2 ~ a7 ~ a12 ~ a17 ~ a22
+			c3 = a3 ~ a8 ~ a13 ~ a18 ~ a23
+			c4 = a4 ~ a9 ~ a14 ~ a19 ~ a24
+			d0 = c4 ~ bits.rotate_left64(c1, 1)
+			d1 = c0 ~ bits.rotate_left64(c2, 1)
+			d2 = c1 ~ bits.rotate_left64(c3, 1)
+			d3 = c2 ~ bits.rotate_left64(c4, 1)
+			d4 = c3 ~ bits.rotate_left64(c0, 1)
+			a0 ~= d0
+			vtmp = a1 ~ d1
+			vnext = a10 ~ d0
+			a10 = bits.rotate_left64(vtmp, 1)
+			vtmp = vnext
+			vnext = a7 ~ d2
+			a7 = bits.rotate_left64(vtmp, 3)
+			vtmp = vnext
+			vnext = a11 ~ d1
+			a11 = bits.rotate_left64(vtmp, 6)
+			vtmp = vnext
+			vnext = a17 ~ d2
+			a17 = bits.rotate_left64(vtmp, 10)
+			vtmp = vnext
+			vnext = a18 ~ d3
+			a18 = bits.rotate_left64(vtmp, 15)
+			vtmp = vnext
+			vnext = a3 ~ d3
+			a3 = bits.rotate_left64(vtmp, 21)
+			vtmp = vnext
+			vnext = a5 ~ d0
+			a5 = bits.rotate_left64(vtmp, 28)
+			vtmp = vnext
+			vnext = a16 ~ d1
+			a16 = bits.rotate_left64(vtmp, 36)
+			vtmp = vnext
+			vnext = a8 ~ d3
+			a8 = bits.rotate_left64(vtmp, 45)
+			vtmp = vnext
+			vnext = a21 ~ d1
+			a21 = bits.rotate_left64(vtmp, 55)
+			vtmp = vnext
+			vnext = a24 ~ d4
+			a24 = bits.rotate_left64(vtmp, 2)
+			vtmp = vnext
+			vnext = a4 ~ d4
+			a4 = bits.rotate_left64(vtmp, 14)
+			vtmp = vnext
+			vnext = a15 ~ d0
+			a15 = bits.rotate_left64(vtmp, 27)
+			vtmp = vnext
+			vnext = a23 ~ d3
+			a23 = bits.rotate_left64(vtmp, 41)
+			vtmp = vnext
+			vnext = a19 ~ d4
+			a19 = bits.rotate_left64(vtmp, 56)
+			vtmp = vnext
+			vnext = a13 ~ d3
+			a13 = bits.rotate_left64(vtmp, 8)
+			vtmp = vnext
+			vnext = a12 ~ d2
+			a12 = bits.rotate_left64(vtmp, 25)
+			vtmp = vnext
+			vnext = a2 ~ d2
+			a2 = bits.rotate_left64(vtmp, 43)
+			vtmp = vnext
+			vnext = a20 ~ d0
+			a20 = bits.rotate_left64(vtmp, 62)
+			vtmp = vnext
+			vnext = a14 ~ d4
+			a14 = bits.rotate_left64(vtmp, 18)
+			vtmp = vnext
+			vnext = a22 ~ d2
+			a22 = bits.rotate_left64(vtmp, 39)
+			vtmp = vnext
+			vnext = a9 ~ d4
+			a9 = bits.rotate_left64(vtmp, 61)
+			vtmp = vnext
+			vnext = a6 ~ d1
+			a6 = bits.rotate_left64(vtmp, 20)
+			vtmp = vnext
+			a1 = bits.rotate_left64(vtmp, 44)
+			t0 = a0
+			t1 = a1
+			t2 = a2
+			t3 = a3
+			t4 = a4
+			a0 = t0 ~ (t1 | t2)
+			a1 = t1 ~ ((~t2) | t3)
+			a2 = t2 ~ (t3 & t4)
+			a3 = t3 ~ (t4 | t0)
+			a4 = t4 ~ (t0 & t1)
+			t0 = a5
+			t1 = a6
+			t2 = a7
+			t3 = a8
+			t4 = a9
+			a5 = t0 ~ (t1 | t2)
+			a6 = t1 ~ (t2 & t3)
+			a7 = t2 ~ (t3 | (~t4))
+			a8 = t3 ~ (t4 | t0)
+			a9 = t4 ~ (t0 & t1)
+			t0 = a10
+			t1 = a11
+			t2 = a12
+			t3 = a13
+			t4 = a14
+			a10 = t0 ~ (t1 | t2)
+			a11 = t1 ~ (t2 & t3)
+			a12 = t2 ~ ((~t3) & t4)
+			a13 = (~t3) ~ (t4 | t0)
+			a14 = t4 ~ (t0 & t1)
+			t0 = a15
+			t1 = a16
+			t2 = a17
+			t3 = a18
+			t4 = a19
+			a15 = t0 ~ (t1 & t2)
+			a16 = t1 ~ (t2 | t3)
+			a17 = t2 ~ ((~t3) | t4)
+			a18 = (~t3) ~ (t4 & t0)
+			a19 = t4 ~ (t0 | t1)
+			t0 = a20
+			t1 = a21
+			t2 = a22
+			t3 = a23
+			t4 = a24
+			a20 = t0 ~ ((~t1) & t2)
+			a21 = (~t1) ~ (t2 | t3)
+			a22 = t2 ~ (t3 & t4)
+			a23 = t3 ~ (t4 | t0)
+			a24 = t4 ~ (t0 & t1)
+			a0 ~= round_constants[blk * 4 + u]
+		}
 	}
 	st[0] = a0
 	st[1] = ~a1
@@ -166,5 +220,4 @@ keccak_f1600 :: proc "contextless" (st: ^[25]u64) #no_bounds_check {
 	st[22] = a22
 	st[23] = a23
 	st[24] = a24
-
 }
