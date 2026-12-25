@@ -79,22 +79,22 @@ test_event_and_cursor_translations :: proc(t: ^testing.T) {
 	testing.expect(t, !frame_ok, "Frame is not a ui.Event")
 }
 
-@(private = "file")
+@(private)
 stub_measure :: proc(_: rawptr, text: string, style: ui.Text_Style) -> (i32, i32, ui.Error) {
 	return i32(len(text)) * 7, style.size_px, nil
 }
 
-@(private = "file")
+@(private)
 stub_draw :: proc(_: rawptr, _: ^canvas.Canvas, _: i32, _: i32, text: string, _: ui.Text_Style, _: canvas.Color, max_w: i32) -> (i32, ui.Error) {
 	return min(i32(len(text)) * 7, max_w), nil
 }
 
-@(private = "file")
+@(private)
 stub_metrics :: proc(_: rawptr, style: ui.Text_Style) -> (i32, i32, i32) {
 	return style.size_px * 4 / 5, style.size_px / 5, style.size_px * 6 / 5
 }
 
-@(private = "file")
+@(private)
 stub_text :: proc() -> ui.Text_Iface {
 	return ui.Text_Iface{measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 }
