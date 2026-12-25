@@ -4,6 +4,18 @@ import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
+@(private)
+ERC1155_BALANCE_OF_SELECTOR :: [4]u8{0x00, 0xfd, 0xd5, 0x8e}
+
+@(private)
+ERC1155_BALANCE_OF_BATCH_SELECTOR :: [4]u8{0x4e, 0x12, 0x73, 0xf4}
+
+@(private)
+ERC1155_URI_SELECTOR :: [4]u8{0x0e, 0x89, 0x34, 0x1c}
+
+@(private)
+ERC1155_SAFE_TRANSFER_FROM_SELECTOR :: [4]u8{0xf2, 0x42, 0x43, 0x2a}
+
 // ERC-1155 helpers. Low-level calldata builders and decoders require no
 // Client; high-level reads use eth_call and the transfer helpers build a
 // Tx_Request or send it through the client's signer.
@@ -19,7 +31,7 @@ erc1155_balance_of_calldata :: proc(
 		abi.Abi_Value(abi.Val_Address{value = account}),
 		abi.Abi_Value(abi.Val_Uint{value = id}),
 	}
-	data, err := abi.encode_call("balanceOf(address,uint256)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(ERC1155_BALANCE_OF_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -61,7 +73,7 @@ erc1155_balance_of_batch_calldata :: proc(
 		abi.Abi_Value(abi.Val_Array{items = account_items}),
 		abi.Abi_Value(abi.Val_Array{items = id_items}),
 	}
-	data, err := abi.encode_call("balanceOfBatch(address[],uint256[])", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(ERC1155_BALANCE_OF_BATCH_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -72,7 +84,7 @@ erc1155_balance_of_batch_calldata :: proc(
 erc1155_uri_calldata :: proc(id: types.U256, allocator := context.allocator) -> ([]u8, Error) {
 	param_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
 	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Uint{value = id})}
-	data, err := abi.encode_call("uri(uint256)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(ERC1155_URI_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -102,8 +114,8 @@ erc1155_safe_transfer_from_calldata :: proc(
 		abi.Abi_Value(abi.Val_Uint{value = amount}),
 		abi.Abi_Value(abi.Val_Bytes{data = data}),
 	}
-	encoded, err := abi.encode_call(
-		"safeTransferFrom(address,address,uint256,uint256,bytes)",
+	encoded, err := abi.encode_call_selector(
+		ERC1155_SAFE_TRANSFER_FROM_SELECTOR,
 		param_types[:],
 		values[:],
 		allocator,

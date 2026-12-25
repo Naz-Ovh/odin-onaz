@@ -24,9 +24,9 @@ package hedera_core
 
 import "core:crypto"
 import "core:crypto/ed25519"
-import "core:crypto/legacy/keccak"
 import "core:mem"
 import bip39 "onaz:crypto/bip39"
+import keccak256 "onaz:crypto/keccak256"
 import secp256k1 "onaz:crypto/secp256k1"
 import slip10 "onaz:crypto/slip10"
 
@@ -83,12 +83,7 @@ key_wipe :: proc(k: ^Key) {
 // keccak256_hash returns the legacy Keccak-256 digest of data (the
 // pre-NIST padding Hedera ECDSA signing uses, not SHA3-256).
 keccak256_hash :: proc(data: []u8) -> [32]u8 {
-	ctx: keccak.Context
-	keccak.init_256(&ctx)
-	keccak.update(&ctx, data)
-	out: [32]u8
-	keccak.final(&ctx, out[:])
-	return out
+	return keccak256.hash(data)
 }
 
 // secp_sign signs hash with secret under a fresh deterministic

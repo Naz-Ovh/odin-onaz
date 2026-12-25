@@ -17,7 +17,7 @@ builds, signs, parses and verifies transaction bytes.
 Import it as `import hedera "onaz:chain/hedera/core"` with
 `-collection:onaz=.` from `packages/onaz`. Dependencies:
 `onaz:encoding/protobuf`, `core:crypto/ed25519`,
-`core:crypto/legacy/keccak`, `core:crypto/sha2`,
+`onaz:crypto/keccak256`, `core:crypto/sha2`,
 `onaz:crypto/secp256k1`, `onaz:crypto/slip10`, `onaz:crypto/bip39`.
 
 ## Example

@@ -33,6 +33,9 @@ import types "onaz:chain/evm/types"
 // isValidSignature(bytes32,bytes) call.
 EIP1271_MAGIC_VALUE :: [4]u8{0x16, 0x26, 0xba, 0x7e}
 
+@(private)
+EIP1271_IS_VALID_SIGNATURE_SELECTOR :: [4]u8{0x16, 0x26, 0xba, 0x7e}
+
 // EIP1271_Result_Status classifies a raw isValidSignature return.
 EIP1271_Result_Status :: enum {
 	Valid,
@@ -85,8 +88,8 @@ verify_eip1271 :: proc(
 		abi.Val_Fixed_Bytes{data = hash, len = 32},
 		abi.Val_Bytes{data = signature},
 	}
-	calldata, eerr := abi.encode_call(
-		"isValidSignature(bytes32,bytes)",
+	calldata, eerr := abi.encode_call_selector(
+		EIP1271_IS_VALID_SIGNATURE_SELECTOR,
 		param_types[:],
 		values[:],
 		allocator,

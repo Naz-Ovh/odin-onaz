@@ -51,14 +51,41 @@ hash_value :: proc(node: types.Hash) -> abi.Abi_Value {
 	return abi.Val_Fixed_Bytes{data = raw, len = 32}
 }
 
+@(private)
+ENS_RESOLVER_SELECTOR :: [4]u8{0x01, 0x78, 0xb8, 0xbf}
+
+@(private)
+ENS_ADDR_SELECTOR :: [4]u8{0x3b, 0x3b, 0x57, 0xde}
+
+@(private)
+ENS_ADDR_MULTICHAIN_SELECTOR :: [4]u8{0xf1, 0xcb, 0x7e, 0x06}
+
+@(private)
+ENS_TEXT_SELECTOR :: [4]u8{0x59, 0xd1, 0xd4, 0x3c}
+
+@(private)
+ENS_CONTENTHASH_SELECTOR :: [4]u8{0xbc, 0x1c, 0x58, 0xd1}
+
+@(private)
+ENS_NAME_SELECTOR :: [4]u8{0x69, 0x1f, 0x34, 0x31}
+
+@(private)
+ENS_RESOLVE_SELECTOR :: [4]u8{0x90, 0x61, 0xb9, 0x23}
+
+@(private)
+ENS_REVERSE_SELECTOR :: [4]u8{0xec, 0x11, 0xc8, 0x23}
+
+@(private)
+ENS_REVERSE_COIN_SELECTOR :: [4]u8{0x5d, 0x78, 0xa2, 0x17}
+
 @(private, require_results)
 encode_one :: proc(
-	signature: string,
+	selector: [4]u8,
 	param_types: []abi.Abi_Type,
 	values: []abi.Abi_Value,
 	allocator: runtime.Allocator,
 ) -> ([]u8, Error) {
-	data, aerr := abi.encode_call(signature, param_types, values, allocator)
+	data, aerr := abi.encode_call_selector(selector, param_types, values, allocator)
 	if aerr != .None {
 		return nil, .Abi_Error
 	}
@@ -70,7 +97,7 @@ encode_one :: proc(
 resolver_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
 	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
 	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one("resolver(bytes32)", pts[:], vals[:], allocator)
+	return encode_one(ENS_RESOLVER_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // addr_calldata builds the EIP-137 addr(bytes32) resolver call.
@@ -78,7 +105,7 @@ resolver_calldata :: proc(node: types.Hash, allocator := context.allocator) -> (
 addr_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
 	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
 	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one("addr(bytes32)", pts[:], vals[:], allocator)
+	return encode_one(ENS_ADDR_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // addr_multichain_calldata builds the ENSIP-9 multichain
@@ -97,7 +124,7 @@ addr_multichain_calldata :: proc(
 		hash_value(node),
 		abi.Val_Uint{value = types.u256_from_u64(coin_type)},
 	}
-	return encode_one("addr(bytes32,uint256)", pts[:], vals[:], allocator)
+	return encode_one(ENS_ADDR_MULTICHAIN_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // text_calldata builds the EIP-634 text(bytes32,string) resolver call.
@@ -115,7 +142,7 @@ text_calldata :: proc(
 		hash_value(node),
 		abi.Val_String{value = key},
 	}
-	return encode_one("text(bytes32,string)", pts[:], vals[:], allocator)
+	return encode_one(ENS_TEXT_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // contenthash_calldata builds the EIP-1577 contenthash(bytes32) call.
@@ -123,7 +150,7 @@ text_calldata :: proc(
 contenthash_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
 	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
 	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one("contenthash(bytes32)", pts[:], vals[:], allocator)
+	return encode_one(ENS_CONTENTHASH_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // name_calldata builds the EIP-181 name(bytes32) reverse-resolver call.
@@ -131,7 +158,7 @@ contenthash_calldata :: proc(node: types.Hash, allocator := context.allocator) -
 name_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
 	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
 	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one("name(bytes32)", pts[:], vals[:], allocator)
+	return encode_one(ENS_NAME_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // resolve_calldata builds UniversalResolver resolve(bytes,bytes)
@@ -147,7 +174,7 @@ resolve_calldata :: proc(
 		abi.Val_Bytes{data = name_dns},
 		abi.Val_Bytes{data = data},
 	}
-	return encode_one("resolve(bytes,bytes)", pts[:], vals[:], allocator)
+	return encode_one(ENS_RESOLVE_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // reverse_calldata builds the legacy UniversalResolver reverse(bytes)
@@ -157,7 +184,7 @@ resolve_calldata :: proc(
 reverse_calldata :: proc(reverse_name_dns: []u8, allocator := context.allocator) -> ([]u8, Error) {
 	pts := [1]abi.Abi_Type{abi.Type_Bytes{}}
 	vals := [1]abi.Abi_Value{abi.Val_Bytes{data = reverse_name_dns}}
-	return encode_one("reverse(bytes)", pts[:], vals[:], allocator)
+	return encode_one(ENS_REVERSE_SELECTOR, pts[:], vals[:], allocator)
 }
 
 // reverse_coin_calldata builds the ENSIP-19 UniversalResolver
@@ -175,7 +202,7 @@ reverse_coin_calldata :: proc(
 		abi.Val_Bytes{data = lookup_address},
 		abi.Val_Uint{value = types.u256_from_u64(coin_type)},
 	}
-	return encode_one("reverse(bytes,uint256)", pts[:], vals[:], allocator)
+	return encode_one(ENS_REVERSE_COIN_SELECTOR, pts[:], vals[:], allocator)
 }
 
 @(private, require_results)

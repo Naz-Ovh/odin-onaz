@@ -52,34 +52,61 @@ address_decode_hex40 :: proc(hexpart: string) -> (Address, Error) {
 	return addr, .None
 }
 
+// address_checksum_matches reports whether hexpart equals the EIP-55
+// checksum encoding of addr (hexpart is 40 valid hex digits).
+@(private, require_results)
+address_checksum_matches :: proc(addr: Address, hexpart: string) -> bool {
+	aa := addr
+	lower: [40]u8
+	_, lerr := hex_encode_buf(aa[:], lower[:])
+	if lerr != .None {
+		return false
+	}
+	h := keccak256(lower[:])
+	for i in 0 ..< 40 {
+		c := lower[i]
+		nib := h[i / 2] >> 4
+		if i % 2 == 1 {
+			nib = h[i / 2] & 0x0F
+		}
+		want := c
+		if hex_is_alpha(c) && nib >= 8 {
+			want = c - 'a' + 'A'
+		}
+		if hexpart[i] != want {
+			return false
+		}
+	}
+	return true
+}
+
 // address_from_hex parses a 20-byte address with an optional 0x/0X
 // prefix. All-lowercase and all-uppercase hex are accepted as-is;
 // mixed-case hex must match the EIP-55 checksum exactly, otherwise
-// .Invalid_Checksum is returned.
+// .Invalid_Checksum is returned. Case is classified during the same
+// pass as hex decoding; only mixed-case input hashes for EIP-55.
+// #no_bounds_check proof: len(hexpart) == 40 is checked before the
+// loop; indices 2*i and 2*i+1 for i in 0..<20 stay in 0..39.
 @(require_results)
-address_from_hex :: proc(s: string) -> (Address, Error) {
+address_from_hex :: proc(s: string) -> (Address, Error) #no_bounds_check {
 	hexpart := strip_hex_prefix(s)
 	if len(hexpart) != 40 {
 		return {}, .Invalid_Length
 	}
-	addr, err := address_decode_hex40(hexpart)
-	if err != .None {
-		return {}, err
-	}
-	has_lower := false
-	has_upper := false
-	for i in 0 ..< 40 {
-		c := hexpart[i]
-		if c >= 'a' && c <= 'f' {
-			has_lower = true
-		} else if c >= 'A' && c <= 'F' {
-			has_upper = true
+	addr: Address
+	flags: u8
+	for i in 0 ..< 20 {
+		hi := hex_decode_table[hexpart[2 * i]]
+		lo := hex_decode_table[hexpart[2 * i + 1]]
+		both := hi | lo
+		if both & 0x80 != 0 {
+			return {}, .Invalid_Hex
 		}
+		addr[i] = ((hi & 0x0F) << 4) | (lo & 0x0F)
+		flags |= both
 	}
-	if has_lower && has_upper {
-		want: [40]u8
-		address_checksum_hex(addr, &want)
-		if string(want[:]) != hexpart {
+	if flags & 0x10 != 0 && flags & 0x20 != 0 {
+		if !address_checksum_matches(addr, hexpart) {
 			return {}, .Invalid_Checksum
 		}
 	}
@@ -99,9 +126,7 @@ address_from_hex_eip55 :: proc(s: string) -> (Address, Error) {
 	if err != .None {
 		return {}, err
 	}
-	want: [40]u8
-	address_checksum_hex(addr, &want)
-	if string(want[:]) != hexpart {
+	if !address_checksum_matches(addr, hexpart) {
 		return {}, .Invalid_Checksum
 	}
 	return addr, .None
@@ -118,9 +143,7 @@ address_is_valid_checksum :: proc(s: string) -> bool {
 	if err != .None {
 		return false
 	}
-	want: [40]u8
-	address_checksum_hex(addr, &want)
-	return string(want[:]) == hexpart
+	return address_checksum_matches(addr, hexpart)
 }
 
 // address_to_checksum_buf writes "0x" plus the EIP-55 checksum form

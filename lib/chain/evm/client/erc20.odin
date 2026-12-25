@@ -10,9 +10,36 @@ import types "onaz:chain/evm/types"
 // transfer/approve/transferFrom helpers return either a Tx_Request or
 // send a transaction through the client's signer.
 
+@(private)
+E20_NAME_SELECTOR :: [4]u8{0x06, 0xfd, 0xde, 0x03}
+
+@(private)
+E20_SYMBOL_SELECTOR :: [4]u8{0x95, 0xd8, 0x9b, 0x41}
+
+@(private)
+E20_DECIMALS_SELECTOR :: [4]u8{0x31, 0x3c, 0xe5, 0x67}
+
+@(private)
+E20_TOTAL_SUPPLY_SELECTOR :: [4]u8{0x18, 0x16, 0x0d, 0xdd}
+
+@(private)
+E20_BALANCE_OF_SELECTOR :: [4]u8{0x70, 0xa0, 0x82, 0x31}
+
+@(private)
+E20_ALLOWANCE_SELECTOR :: [4]u8{0xdd, 0x62, 0xed, 0x3e}
+
+@(private)
+E20_TRANSFER_SELECTOR :: [4]u8{0xa9, 0x05, 0x9c, 0xbb}
+
+@(private)
+E20_APPROVE_SELECTOR :: [4]u8{0x09, 0x5e, 0xa7, 0xb3}
+
+@(private)
+E20_TRANSFER_FROM_SELECTOR :: [4]u8{0x23, 0xb8, 0x72, 0xdd}
+
 @(private, require_results)
-encode_call_no_args :: proc(signature: string, allocator: runtime.Allocator) -> ([]u8, Error) {
-	data, err := abi.encode_call(signature, nil, nil, allocator)
+encode_call_no_args :: proc(selector: [4]u8, allocator: runtime.Allocator) -> ([]u8, Error) {
+	data, err := abi.encode_call_selector(selector, nil, nil, allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -163,29 +190,29 @@ address_to_topic :: proc(addr: types.Address) -> types.Hash {
 
 @(require_results)
 erc20_name_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args("name()", allocator)
+	return encode_call_no_args(E20_NAME_SELECTOR, allocator)
 }
 
 @(require_results)
 erc20_symbol_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args("symbol()", allocator)
+	return encode_call_no_args(E20_SYMBOL_SELECTOR, allocator)
 }
 
 @(require_results)
 erc20_decimals_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args("decimals()", allocator)
+	return encode_call_no_args(E20_DECIMALS_SELECTOR, allocator)
 }
 
 @(require_results)
 erc20_total_supply_calldata :: proc(allocator := context.allocator) -> ([]u8, Error) {
-	return encode_call_no_args("totalSupply()", allocator)
+	return encode_call_no_args(E20_TOTAL_SUPPLY_SELECTOR, allocator)
 }
 
 @(require_results)
 erc20_balance_of_calldata :: proc(owner: types.Address, allocator := context.allocator) -> ([]u8, Error) {
 	param_types := [1]abi.Abi_Type{abi.Type_Address{}}
 	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Address{value = owner})}
-	data, err := abi.encode_call("balanceOf(address)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(E20_BALANCE_OF_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -203,7 +230,7 @@ erc20_allowance_calldata :: proc(
 		abi.Abi_Value(abi.Val_Address{value = owner}),
 		abi.Abi_Value(abi.Val_Address{value = spender}),
 	}
-	data, err := abi.encode_call("allowance(address,address)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(E20_ALLOWANCE_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -221,7 +248,7 @@ erc20_transfer_calldata :: proc(
 		abi.Abi_Value(abi.Val_Address{value = to}),
 		abi.Abi_Value(abi.Val_Uint{value = amount}),
 	}
-	data, err := abi.encode_call("transfer(address,uint256)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(E20_TRANSFER_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -239,7 +266,7 @@ erc20_approve_calldata :: proc(
 		abi.Abi_Value(abi.Val_Address{value = spender}),
 		abi.Abi_Value(abi.Val_Uint{value = amount}),
 	}
-	data, err := abi.encode_call("approve(address,uint256)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(E20_APPROVE_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}
@@ -259,7 +286,7 @@ erc20_transfer_from_calldata :: proc(
 		abi.Abi_Value(abi.Val_Address{value = to}),
 		abi.Abi_Value(abi.Val_Uint{value = amount}),
 	}
-	data, err := abi.encode_call("transferFrom(address,address,uint256)", param_types[:], values[:], allocator)
+	data, err := abi.encode_call_selector(E20_TRANSFER_FROM_SELECTOR, param_types[:], values[:], allocator)
 	if err != .None {
 		return nil, Error(err)
 	}

@@ -28,13 +28,13 @@ cs := types.address_to_checksum(addr) // caller frees with delete(cs)
   `ADDRESS_ZERO`, `HASH_ZERO`, `BLOOM_ZERO`, `SECP256K1_N`,
   `SECP256K1_HALF_N`.
 - Keccak-256 (`keccak.odin`): `keccak256(data)`, `keccak256_multi(parts..)`
-  on `core:crypto/legacy/keccak` (original `0x01` padding, not NIST SHA-3).
+  on `onaz:crypto/keccak256` (original `0x01` padding, not NIST SHA-3).
 - U256 (`u256.odin`): constructors/conversions (u64/u128/be/le slices,
   RLP `u256_be_trimmed_len`), comparisons, wrapping/checked/overflowing
   add/sub/mul, `u256_div_rem` (u64 fast path, u128 fast path, Knuth
   Algorithm D with add-back for full 256-bit division), shifts, bitwise
   ops, `u256_pow_checked`.
-- Formatting (`u256_fmt.odin`): hex (full and JSON-RPC QUANTITY forms,
+- Formatting (`u256_fmt.odin`, `u256_dec.odin`): hex (full and JSON-RPC QUANTITY forms,
   `u256_from_quantity_hex` rejects leading zeros), decimal (chunked
   `10^19` conversion), `parse_units` / `format_units_buf` /
   `format_units` for Wei/Gwei/Ether and arbitrary ERC-20 decimals
@@ -63,15 +63,17 @@ libraries, no hidden contexts.
 
 ## Imports
 
-`core:crypto/legacy/keccak`, `core:math/bits`, `core:strings` (clone),
+`onaz:crypto/keccak256`, `core:encoding/endian`, `core:math/bits`, `core:strings` (clone),
 `core:testing` (tests only).
 
 ## Tests
 
-`odin test chain/evm/types -collection:onaz=.` runs 28 tests: Keccak-256
+`odin test chain/evm/types -collection:onaz=.` runs 33 tests: Keccak-256
 official vectors (empty, `abc`, `transfer(address,uint256)`), Knuth D
 including a constructed add-back trigger, u64/u128 boundary arithmetic,
-hex/decimal/unit round-trips, JSON-RPC QUANTITY rules, I256 MIN/MAX
+hex/decimal/unit round-trips, JSON-RPC QUANTITY rules, differential checks
+against the pre-optimisation hex/address/U256 codecs, all-256-byte hex decode
+rejection at every position of 20/32-byte inputs, I256 MIN/MAX
 edges, all 8 EIP-55 spec vectors, EIP-155 mainnet `v` (37/38), and
 EIP-2 low-S flipping.
 

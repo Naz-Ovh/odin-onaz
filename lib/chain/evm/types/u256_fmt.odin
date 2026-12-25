@@ -1,5 +1,6 @@
 package types
 
+import "core:encoding/endian"
 import "core:strings"
 
 // alloc_string_copy clones s with allocator ("" on allocation failure).
@@ -55,22 +56,65 @@ pow10_u256 :: proc(decimals: u8) -> (U256, Error) {
 // --- Hex parsing / formatting ---
 
 // u256_parse_hex_digits parses a non-empty run of hex digits without a prefix.
+// #no_bounds_check proof: len(t) is checked non-zero; the overflow scan only
+// indexes i < len(t); the packing loop takes min(16, pos) digits ending at
+// pos <= len(t), so lo+k stays in [0, len(t)).
 @(private, require_results)
-u256_parse_hex_digits :: proc(t: string) -> (U256, Error) {
+u256_parse_hex_digits :: proc(t: string) -> (U256, Error) #no_bounds_check {
 	if len(t) == 0 {
 		return {}, .Invalid_Hex
 	}
+	check_invalid := len(t) <= 64
+	if !check_invalid {
+		// Longer input can overflow: validate left-to-right with the same
+		// error precedence as the per-digit parser (Invalid_Hex before
+		// Overflow, leading zeros ignored, overflow on the 65th significant
+		// digit whether or not later bytes are valid).
+		started := false
+		sig := 0
+		for i in 0 ..< len(t) {
+			e := hex_decode_table[t[i]]
+			if e & 0x80 != 0 {
+				return {}, .Invalid_Hex
+			}
+			if !started {
+				if e & 0x0F == 0 {
+					continue
+				}
+				started = true
+				sig = 1
+			} else {
+				sig += 1
+				if sig > 64 {
+					return {}, .Overflow
+				}
+			}
+		}
+		if !started {
+			return {}, .None
+		}
+	}
 	v: U256
-	for i in 0 ..< len(t) {
-		nib, ok := hex_nibble(t[i])
-		if !ok {
-			return {}, .Invalid_Hex
+	pos := len(t)
+	for limb_i in 0 ..< 4 {
+		if pos <= 0 {
+			break
 		}
-		if v.limbs[3] >> 60 != 0 {
-			return {}, .Overflow
+		take := 16
+		if pos < take {
+			take = pos
 		}
-		v = u256_shl(v, 4)
-		v.limbs[0] |= u64(nib)
+		lo := pos - take
+		val: u64
+		for k in 0 ..< take {
+			e := hex_decode_table[t[lo + k]]
+			if check_invalid && e & 0x80 != 0 {
+				return {}, .Invalid_Hex
+			}
+			val = (val << 4) | u64(e & 0x0F)
+		}
+		v.limbs[limb_i] = val
+		pos = lo
 	}
 	return v, .None
 }
@@ -116,9 +160,11 @@ u256_to_hex_buf :: proc(v: U256, buf: []u8) -> (string, Error) {
 }
 
 // u256_to_quantity_hex_buf writes the minimal JSON-RPC QUANTITY form:
-// "0x0" for zero, otherwise "0x" plus hex with no leading zeros.
+// "0x0" for zero, otherwise "0x" plus hex with no leading zeros. It
+// writes straight into buf with no scratch copy and leaves buf untouched
+// when it is too small.
 @(require_results)
-u256_to_quantity_hex_buf :: proc(v: U256, buf: []u8) -> (string, Error) {
+u256_to_quantity_hex_buf :: proc(v: U256, buf: []u8) -> (string, Error) #no_bounds_check {
 	trimmed := u256_be_trimmed_len(v)
 	if trimmed == 0 {
 		if len(buf) < 3 {
@@ -129,27 +175,39 @@ u256_to_quantity_hex_buf :: proc(v: U256, buf: []u8) -> (string, Error) {
 		buf[2] = '0'
 		return string(buf[:3]), .None
 	}
-	be := u256_to_be_bytes(v)
-	enc: [64]u8
-	_, eerr := hex_encode_buf(be[32 - trimmed:], enc[:2 * trimmed])
-	if eerr != .None {
-		return "", eerr
-	}
-	// Minimal form drops a leading zero nibble (e.g. 0xff, not 0x0ff).
+	// #no_bounds_check proof: trimmed is 1..32, so bit is at most 248 and
+	// lies in one of the four 64-bit limbs; after the need check every
+	// write is inside buf[:need], and lower byte pairs use the 2-byte
+	// table store at 2..need-1 only.
+	top_bit := u32((trimmed - 1) * 8)
+	top_byte := u8(v.limbs[top_bit >> 6] >> (top_bit & 63))
 	skip := 0
-	if enc[0] == '0' {
+	if top_byte >> 4 == 0 {
 		skip = 1
 	}
 	need := 2 + 2 * trimmed - skip
 	if len(buf) < need {
 		return "", .Buffer_Too_Small
 	}
+	digits := HEX_DIGITS_LOWER
 	buf[0] = '0'
 	buf[1] = 'x'
-	for i in 0 ..< 2 * trimmed - skip {
-		buf[2 + i] = enc[skip + i]
+	pos := 2
+	if skip == 0 {
+		buf[pos] = digits[top_byte >> 4]
+		pos += 1
 	}
-	return string(buf[:need]), .None
+	buf[pos] = digits[top_byte & 0x0F]
+	pos += 1
+	i := trimmed - 2
+	for i >= 0 {
+		bit := u32(i * 8)
+		b := u8(v.limbs[bit >> 6] >> (bit & 63))
+		endian.unchecked_put_u16le(buf[pos:], hex_pair_table[b])
+		pos += 2
+		i -= 1
+	}
+	return string(buf[:pos]), .None
 }
 
 // u256_to_hex_string is the allocating form of u256_to_hex_buf
@@ -158,109 +216,6 @@ u256_to_quantity_hex_buf :: proc(v: U256, buf: []u8) -> (string, Error) {
 u256_to_hex_string :: proc(v: U256, allocator := context.allocator) -> string {
 	buf: [66]u8
 	s, _ := u256_to_hex_buf(v, buf[:])
-	return alloc_string_copy(s, allocator)
-}
-
-// --- Decimal parsing / formatting ---
-
-DEC_CHUNK :: u64(0x8AC7_2304_89E8_0000) // 10^19, largest power fitting u64 paired chunks
-
-// u256_from_dec parses a decimal string (optional leading '+').
-// Empty input, signs other than '+', and non-digits are
-// .Invalid_Decimal; overflow is .Overflow.
-@(require_results)
-u256_from_dec :: proc(s: string) -> (U256, Error) {
-	t := s
-	if len(t) > 0 && t[0] == '+' {
-		t = t[1:]
-	}
-	if len(t) == 0 {
-		return {}, .Invalid_Decimal
-	}
-	v: U256
-	for i in 0 ..< len(t) {
-		c := t[i]
-		if c < '0' || c > '9' {
-			return {}, .Invalid_Decimal
-		}
-		nv, err := u256_mul_add_small(v, 10, u64(c - '0'))
-		if err != .None {
-			return {}, err
-		}
-		v = nv
-	}
-	return v, .None
-}
-
-// write_u64_dec writes v in decimal at dst start; len(dst) must be >= 20.
-write_u64_dec :: proc(dst: []u8, v_in: u64) -> int {
-	tmp: [20]u8
-	v := v_in
-	n := 0
-	if v == 0 {
-		dst[0] = '0'
-		return 1
-	}
-	for v > 0 {
-		tmp[n] = u8('0' + v % 10)
-		v /= 10
-		n += 1
-	}
-	for i in 0 ..< n {
-		dst[i] = tmp[n - 1 - i]
-	}
-	return n
-}
-
-// write_u64_padded19 writes exactly 19 decimal digits (zero padded).
-write_u64_padded19 :: proc(dst: []u8, v_in: u64) {
-	v := v_in
-	for i := 18; i >= 0; i -= 1 {
-		dst[i] = u8('0' + v % 10)
-		v /= 10
-	}
-}
-
-// u256_to_dec_buf writes the decimal form of v into buf (needs up to
-// 78 bytes). Conversion is chunked by 10^19, so it costs at most five
-// single-limb divisions.
-@(require_results)
-u256_to_dec_buf :: proc(v: U256, buf: []u8) -> (string, Error) {
-	if u256_is_zero(v) {
-		if len(buf) < 1 {
-			return "", .Buffer_Too_Small
-		}
-		buf[0] = '0'
-		return string(buf[:1]), .None
-	}
-	chunks: [5]u64
-	n := 0
-	x := v
-	for !u256_is_zero(x) {
-		q, r := u256_div_rem_u64(x, DEC_CHUNK)
-		chunks[n] = r.limbs[0]
-		n += 1
-		x = q
-	}
-	tmp: [20]u8
-	need := write_u64_dec(tmp[:], u64(chunks[n - 1])) + 19 * (n - 1)
-	if len(buf) < need {
-		return "", .Buffer_Too_Small
-	}
-	pos := write_u64_dec(buf, u64(chunks[n - 1]))
-	for i := n - 2; i >= 0; i -= 1 {
-		write_u64_padded19(buf[pos:], u64(chunks[i]))
-		pos += 19
-	}
-	return string(buf[:pos]), .None
-}
-
-// u256_to_dec_string is the allocating form of u256_to_dec_buf.
-// Returns "" on allocation failure.
-@(require_results)
-u256_to_dec_string :: proc(v: U256, allocator := context.allocator) -> string {
-	buf: [78]u8
-	s, _ := u256_to_dec_buf(v, buf[:])
 	return alloc_string_copy(s, allocator)
 }
 
