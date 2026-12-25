@@ -1,6 +1,8 @@
 // Adapted from opaste (clipboard-manager/src/render/blit.odin); see README.md.
 package canvas
 
+import "core:simd"
+
 // blend_mask composites an A8 glyph mask through the clip. In
 // the default compositing state this is the legacy inline loop
 // (checked once per call); only non-default state (blend mode,
@@ -50,25 +52,89 @@ blend_bitmap :: proc(c: ^Canvas, x, y: i32, src: []u32, w, h, stride: i32) {
 		return
 	}
 	fast := canvas_compositing_is_default(c)
+	// The short path keeps the forward scalar order, so it is also
+	// right for overlapping buffers.
+	if fast && bounds.w <= 4 {
+		blend_bitmap_short(c.pixels, c.stride, src, stride, bounds, x, y)
+		return
+	}
+	// Overlapping source and destination keep the forward scalar order so
+	// propagation matches the legacy loop.
+	if fast && !blit_bitmap_overlaps(c.pixels, src) {
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			avx := span_cpu_has_avx2()
+			for py in bounds.y ..< bounds.y + bounds.h {
+				dst_row := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+				src_row := src[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
+				if avx {
+					blend_over_vec8(dst_row, src_row)
+				} else {
+					blend_over_vec4(dst_row, src_row)
+				}
+			}
+		} else {
+			for py in bounds.y ..< bounds.y + bounds.h {
+				dst_row := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+				src_row := src[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
+				span_blend_over(dst_row, src_row)
+			}
+		}
+		return
+	}
 	for py in bounds.y ..< bounds.y + bounds.h {
 		dst_row := c.pixels[int(py) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
 		src_row := src[int(py - y) * int(stride) + int(bounds.x - x):][:int(bounds.w)]
 		if fast {
-			for &pixel, i in dst_row {
-				s := src_row[i]
-				a := s >> 24
-				if a == 255 {
-					pixel = s
-				} else if a != 0 {
-					pixel = over(pixel, s)
-				}
-			}
+			blend_over_scalar(dst_row, src_row)
 		} else {
 			for i in 0 ..< len(dst_row) {
 				_ = composite_pixel(c, bounds.x + i32(i), py, src_row[i], 255)
 			}
 		}
 	}
+}
+
+// blend_bitmap_short composites a narrow clipped bitmap row by row
+// directly from raw pointers. Bounds: bounds is already clipped to the
+// canvas and {x,y,w,h}; callers validated both strides, so every
+// dereferenced row/column lies in pixels or src.
+@(private)
+blend_bitmap_short :: proc(pixels: []u32, dst_stride: i32, src: []u32, src_stride: i32, bounds: Rect, x, y: i32) #no_bounds_check {
+	dst_base := uintptr(raw_data(pixels)) + (uintptr(bounds.y) * uintptr(dst_stride) + uintptr(bounds.x)) * 4
+	src_base := uintptr(raw_data(src)) + (uintptr(bounds.y - y) * uintptr(src_stride) + uintptr(bounds.x - x)) * 4
+	dst_step := uintptr(dst_stride) * 4
+	src_step := uintptr(src_stride) * 4
+	width := int(bounds.w)
+	for _ in 0 ..< bounds.h {
+		dp := ([^]u32)(dst_base)
+		sp := ([^]u32)(src_base)
+		for i in 0 ..< width {
+			s := sp[i]
+			a := s >> 24
+			if a == 255 {
+				dp[i] = s
+			} else if a != 0 {
+				dp[i] = over(dp[i], s)
+			}
+		}
+		dst_base += dst_step
+		src_base += src_step
+	}
+}
+
+// blit_bitmap_overlaps reports whether the pixel buffers share any
+// address, conservatively over whole slices. Addresses and lengths are
+// i64 so large strides cannot wrap the comparison.
+@(private)
+blit_bitmap_overlaps :: #force_inline proc(dst, src: []u32) -> bool {
+	if len(dst) == 0 || len(src) == 0 {
+		return false
+	}
+	d0 := i64(uintptr(raw_data(dst)))
+	s0 := i64(uintptr(raw_data(src)))
+	d1 := d0 + i64(len(dst)) * i64(size_of(u32))
+	s1 := s0 + i64(len(src)) * i64(size_of(u32))
+	return s0 < d1 && d0 < s1
 }
 
 // fit_size fits a non-empty source within positive bounds without upscaling.
