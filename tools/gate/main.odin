@@ -43,6 +43,7 @@ WASM_PKGS :: [?]string{
 	"chain/evm/abi",
 	"chain/evm/eip712",
 	"chain/evm/tx",
+	"chain/evm/frame_tx",
 	"chain/evm/signer",
 	"chain/evm/rpc",
 	// JS host adapters and the js_wasm32 sample (path relative to lib/).
