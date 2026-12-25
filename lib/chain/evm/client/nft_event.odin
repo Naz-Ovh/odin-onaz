@@ -69,55 +69,23 @@ ERC1155_Transfer_Batch :: struct {
 	values:   []types.U256,
 }
 
-@(private)
-NFT_EVENT_WORD_BYTES :: 32
-
 @(private, require_results)
-nft_event_read_word :: proc(data: []u8, pos: int) -> ([32]u8, Error) {
-	word: [32]u8
-	if pos < 0 || pos > len(data) || len(data) - pos < NFT_EVENT_WORD_BYTES {
-		return word, Error(abi.Error.Input_Too_Short)
+nft_event_topic_address :: proc(topic: types.Hash) -> (out: types.Address, err: Error) {
+	t := topic
+	r := abi.word_reader_init(t[:])
+	v, werr := abi.word_reader_address(&r)
+	if werr != .None {
+		return {}, Error(werr)
 	}
-	copy(word[:], data[pos:pos + NFT_EVENT_WORD_BYTES])
-	return word, nil
-}
-
-@(private, require_results)
-nft_event_word_u256 :: proc(word: [32]u8) -> types.U256 {
-	return types.u256_from_be_bytes(word)
+	return v, nil
 }
 
 @(private, require_results)
 nft_event_topic_u256 :: proc(topic: types.Hash) -> types.U256 {
 	t := topic
-	return types.u256_from_be_bytes(t)
-}
-
-@(private, require_results)
-nft_event_word_u64 :: proc(word: [32]u8) -> (u64, bool) {
-	for i in 0 ..< 24 {
-		if word[i] != 0 {
-			return 0, false
-		}
-	}
-	value: u64
-	for i in 24 ..< 32 {
-		value = (value << 8) | u64(word[i])
-	}
-	return value, true
-}
-
-@(private, require_results)
-nft_event_topic_address :: proc(topic: types.Hash) -> (types.Address, Error) {
-	for i in 0 ..< 12 {
-		if topic[i] != 0 {
-			return {}, Error(abi.Error.Invalid_Padding)
-		}
-	}
-	address: types.Address
-	t := topic
-	copy(address[:], t[12:32])
-	return address, nil
+	r := abi.word_reader_init(t[:])
+	v, _ := abi.word_reader_uint(&r, 256)
+	return v
 }
 
 @(private, require_results)
@@ -231,7 +199,7 @@ erc721_decode_approval_for_all_log :: proc(log: rpc.Log) -> (ERC721_Approval_For
 	if operr != nil {
 		return {}, operr
 	}
-	approved, berr := nft_wire_decode_bool_word(log.data)
+	approved, berr := erc1155_decode_is_approved_for_all(log.data)
 	if berr != nil {
 		return {}, berr
 	}
@@ -249,10 +217,10 @@ erc1155_decode_transfer_single_log :: proc(log: rpc.Log) -> (ERC1155_Transfer_Si
 	if terr := nft_event_check_topic(log, erc1155_transfer_single_topic(), 4); terr != nil {
 		return {}, terr
 	}
-	if len(log.data) < 2 * NFT_EVENT_WORD_BYTES {
+	if len(log.data) < 2 * abi.WORD_BYTES {
 		return {}, Error(abi.Error.Input_Too_Short)
 	}
-	if len(log.data) > 2 * NFT_EVENT_WORD_BYTES {
+	if len(log.data) > 2 * abi.WORD_BYTES {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
 	operator, operr := nft_event_topic_address(log.topics[1])
@@ -267,20 +235,21 @@ erc1155_decode_transfer_single_log :: proc(log: rpc.Log) -> (ERC1155_Transfer_Si
 	if terr != nil {
 		return {}, terr
 	}
-	id_word, iderr := nft_event_read_word(log.data, 0)
-	if iderr != nil {
-		return {}, iderr
+	r := abi.word_reader_init(log.data)
+	id, iderr := abi.word_reader_uint(&r, 256)
+	if iderr != .None {
+		return {}, Error(iderr)
 	}
-	value_word, verr := nft_event_read_word(log.data, NFT_EVENT_WORD_BYTES)
-	if verr != nil {
-		return {}, verr
+	value, verr := abi.word_reader_uint(&r, 256)
+	if verr != .None {
+		return {}, Error(verr)
 	}
 	return ERC1155_Transfer_Single{
 		operator = operator,
 		from     = from,
 		to       = to,
-		id       = nft_event_word_u256(id_word),
-		value    = nft_event_word_u256(value_word),
+		id       = id,
+		value    = value,
 	}, nil
 }
 
@@ -299,7 +268,7 @@ erc1155_decode_approval_for_all_log :: proc(log: rpc.Log) -> (ERC1155_Approval_F
 	if oerr != nil {
 		return {}, oerr
 	}
-	approved, berr := nft_wire_decode_bool_word(log.data)
+	approved, berr := erc1155_decode_is_approved_for_all(log.data)
 	if berr != nil {
 		return {}, berr
 	}
@@ -317,49 +286,27 @@ erc1155_decode_uri_log :: proc(log: rpc.Log) -> (ERC1155_URI, Error) {
 	if terr := nft_event_check_topic(log, erc1155_uri_topic(), 2); terr != nil {
 		return {}, terr
 	}
-	if len(log.data) < 2 * NFT_EVENT_WORD_BYTES {
+	if len(log.data) < 2 * abi.WORD_BYTES {
 		return {}, Error(abi.Error.Input_Too_Short)
 	}
-	offset_word, oerr := nft_event_read_word(log.data, 0)
-	if oerr != nil {
-		return {}, oerr
+	r := abi.word_reader_init(log.data)
+	offset, oerr := abi.word_reader_offset(&r, abi.WORD_BYTES)
+	if oerr != .None {
+		return {}, Error(oerr)
 	}
-	offset, offset_ok := nft_event_word_u64(offset_word)
-	if !offset_ok || offset != NFT_EVENT_WORD_BYTES {
+	if offset != abi.WORD_BYTES {
 		return {}, Error(abi.Error.Invalid_Offset)
 	}
-	len_word, lerr := nft_event_read_word(log.data, NFT_EVENT_WORD_BYTES)
-	if lerr != nil {
-		return {}, lerr
+	tail := abi.word_reader_at(log.data, offset, offset)
+	value, verr := abi.word_reader_string(&tail)
+	if verr != .None {
+		return {}, Error(verr)
 	}
-	length64, length_ok := nft_event_word_u64(len_word)
-	if !length_ok {
-		return {}, Error(abi.Error.Invalid_Length)
-	}
-	data_start := 2 * NFT_EVENT_WORD_BYTES
-	remaining := u64(len(log.data) - data_start)
-	if length64 > remaining {
-		return {}, Error(abi.Error.Input_Too_Short)
-	}
-	padded := length64
-	if rem := length64 % NFT_EVENT_WORD_BYTES; rem != 0 {
-		padded += NFT_EVENT_WORD_BYTES - rem
-	}
-	if padded > remaining {
-		return {}, Error(abi.Error.Input_Too_Short)
-	}
-	length := int(length64)
-	padded_int := int(padded)
-	for i in data_start + length ..< data_start + padded_int {
-		if log.data[i] != 0 {
-			return {}, Error(abi.Error.Invalid_Padding)
-		}
-	}
-	if data_start + padded_int != len(log.data) {
+	if tail.pos != len(log.data) {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
 	return ERC1155_URI{
-		value = string(log.data[data_start:data_start + length]),
+		value = value,
 		id    = nft_event_topic_u256(log.topics[1]),
 	}, nil
 }
@@ -373,7 +320,7 @@ erc1155_decode_transfer_batch_view :: proc(
 	if terr := nft_event_check_topic(log, erc1155_transfer_batch_topic(), 4); terr != nil {
 		return {}, terr
 	}
-	if len(log.data) < 3 * NFT_EVENT_WORD_BYTES {
+	if len(log.data) < 3 * abi.WORD_BYTES {
 		return {}, Error(abi.Error.Input_Too_Short)
 	}
 	operator, operr := nft_event_topic_address(log.topics[1])
@@ -388,68 +335,72 @@ erc1155_decode_transfer_batch_view :: proc(
 	if terr != nil {
 		return {}, terr
 	}
-	ids_offset_word, iowerr := nft_event_read_word(log.data, 0)
-	if iowerr != nil {
-		return {}, iowerr
+	ids_start := 3 * abi.WORD_BYTES
+	r := abi.word_reader_init(log.data)
+	ids_offset, ioerr := abi.word_reader_offset(&r, 2 * abi.WORD_BYTES)
+	if ioerr != .None {
+		return {}, Error(ioerr)
 	}
-	ids_offset, ids_offset_ok := nft_event_word_u64(ids_offset_word)
-	if !ids_offset_ok || ids_offset != 2 * NFT_EVENT_WORD_BYTES {
+	if ids_offset != 2 * abi.WORD_BYTES {
 		return {}, Error(abi.Error.Invalid_Offset)
 	}
-	values_offset_word, vow := nft_event_read_word(log.data, NFT_EVENT_WORD_BYTES)
-	if vow != nil {
-		return {}, vow
+	values_word, vwerr := abi.word_reader_word(&r)
+	if vwerr != .None {
+		return {}, Error(vwerr)
 	}
-	values_offset, values_offset_ok := nft_event_word_u64(values_offset_word)
-	ids_len_word, ilerr := nft_event_read_word(log.data, 2 * NFT_EVENT_WORD_BYTES)
-	if ilerr != nil {
-		return {}, ilerr
+	ids_len, ilerr := abi.word_reader_array_len(&r, 1, false)
+	if ilerr != .None {
+		return {}, Error(ilerr)
 	}
-	ids_len64, ids_len_ok := nft_event_word_u64(ids_len_word)
-	if !ids_len_ok || ids_len64 > u64(max(int)) {
-		return {}, Error(abi.Error.Invalid_Length)
+	values_reader := abi.word_reader_init(values_word[:])
+	values_u256, vuer := abi.word_reader_uint(&values_reader, 256)
+	if vuer != .None {
+		return {}, Error(abi.Error.Invalid_Offset)
 	}
-	ids_start := 3 * NFT_EVENT_WORD_BYTES
-	max_ids := u64(len(log.data) - ids_start) / u64(NFT_EVENT_WORD_BYTES)
-	if ids_len64 > max_ids {
-		return {}, Error(abi.Error.Input_Too_Short)
+	values_offset, v64o := types.u256_to_u64(values_u256)
+	if v64o != .None {
+		return {}, Error(abi.Error.Invalid_Offset)
 	}
-	ids_bytes := ids_len64 * u64(NFT_EVENT_WORD_BYTES)
+	ids_bytes := u64(ids_len) * u64(abi.WORD_BYTES)
 	expected_values_offset := u64(ids_start) + ids_bytes
-	if !values_offset_ok || values_offset != expected_values_offset {
+	if values_offset != expected_values_offset {
 		return {}, Error(abi.Error.Invalid_Offset)
 	}
-	if expected_values_offset > u64(len(log.data)) ||
-		u64(len(log.data)) - expected_values_offset < u64(NFT_EVENT_WORD_BYTES) {
+	if u64(len(log.data)) - expected_values_offset < u64(abi.WORD_BYTES) {
 		return {}, Error(abi.Error.Input_Too_Short)
 	}
 	values_head := int(expected_values_offset)
-	values_len_word, vlerr := nft_event_read_word(log.data, values_head)
-	if vlerr != nil {
-		return {}, vlerr
+	view_words := abi.word_reader_at(log.data, values_head, values_head)
+	values_len_word, vlerr := abi.word_reader_word(&view_words)
+	if vlerr != .None {
+		return {}, Error(vlerr)
 	}
-	values_len64, values_len_ok := nft_event_word_u64(values_len_word)
-	if !values_len_ok || values_len64 > u64(max(int)) {
+	values_len_reader := abi.word_reader_init(values_len_word[:])
+	values_len_u256, vlur := abi.word_reader_uint(&values_len_reader, 256)
+	if vlur != .None {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
-	if values_len64 != ids_len64 {
+	values_len64, vll := types.u256_to_u64(values_len_u256)
+	if vll != .None || values_len64 > u64(max(int)) {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
-	values_start := values_head + NFT_EVENT_WORD_BYTES
-	max_values := u64(len(log.data) - values_start) / u64(NFT_EVENT_WORD_BYTES)
+	if values_len64 != u64(ids_len) {
+		return {}, Error(abi.Error.Invalid_Length)
+	}
+	values_start := values_head + abi.WORD_BYTES
+	max_values := u64(len(log.data) - values_start) / u64(abi.WORD_BYTES)
 	if values_len64 > max_values {
 		return {}, Error(abi.Error.Input_Too_Short)
 	}
-	values_bytes := values_len64 * u64(NFT_EVENT_WORD_BYTES)
+	values_bytes := values_len64 * u64(abi.WORD_BYTES)
 	if values_start + int(values_bytes) != len(log.data) {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
-	count := int(ids_len64)
 	return ERC1155_Transfer_Batch_View{
 		operator     = operator,
 		from         = from,
 		to           = to,
-		count        = count,
+		count        = ids_len,
 		ids_words    = log.data[ids_start:ids_start + int(ids_bytes)],
 		values_words = log.data[values_start:values_start + int(values_bytes)],
 	}, nil
@@ -460,13 +411,16 @@ nft_event_view_word_u256 :: proc(words: []u8, index: int) -> (types.U256, bool) 
 	if index < 0 {
 		return {}, false
 	}
-	pos := index * NFT_EVENT_WORD_BYTES
-	if pos < 0 || pos > len(words) || len(words) - pos < NFT_EVENT_WORD_BYTES {
+	pos := index * abi.WORD_BYTES
+	if pos < 0 || pos > len(words) || len(words) - pos < abi.WORD_BYTES {
 		return {}, false
 	}
-	word: [32]u8
-	copy(word[:], words[pos:pos + NFT_EVENT_WORD_BYTES])
-	return types.u256_from_be_bytes(word), true
+	r := abi.word_reader_at(words, pos, pos)
+	v, err := abi.word_reader_uint(&r, 256)
+	if err != .None {
+		return {}, false
+	}
+	return v, true
 }
 
 // erc1155_transfer_batch_view_id decodes one borrowed batch id by index.

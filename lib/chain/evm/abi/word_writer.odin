@@ -162,3 +162,34 @@ word_put_bytes :: proc(w: ^Word_Writer, data: []u8) {
 word_put_string :: proc(w: ^Word_Writer, s: string) {
 	word_put_bytes(w, transmute([]u8)s)
 }
+
+// word_put_bool writes a canonical bool word (zero except the last byte 0/1).
+word_put_bool :: #force_inline proc(w: ^Word_Writer, v: bool) {
+	word_put_u64(w, 1 if v else 0)
+}
+
+// word_put_int writes a signed 256-bit two's-complement word.
+word_put_int :: #force_inline proc(w: ^Word_Writer, v: types.I256) {
+	word_put_u256(w, types.U256{limbs = v.limbs})
+}
+
+// word_put_fixed_bytes writes a left-aligned bytesN value zero-padded to one word.
+word_put_fixed_bytes :: #force_inline proc(w: ^Word_Writer, data: []u8) {
+	pos := w.pos
+	window := w.dst[pos:][:WORD_BYTES]
+	n := len(data)
+	if n == WORD_BYTES {
+		copy(window, data)
+	} else {
+		// window is 32 bytes; n <= 31; unaligned stores and copy stay in window.
+		p := uintptr(raw_data(window))
+		intrinsics.unaligned_store((^u64)(p), 0)
+		intrinsics.unaligned_store((^u64)(p + 8), 0)
+		intrinsics.unaligned_store((^u64)(p + 16), 0)
+		intrinsics.unaligned_store((^u64)(p + 24), 0)
+		if n > 0 {
+			copy(window[:n], data)
+		}
+	}
+	w.pos = pos + WORD_BYTES
+}

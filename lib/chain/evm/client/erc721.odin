@@ -4,6 +4,11 @@ import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
+ERC721_OWNER_OF_CALLDATA_BYTES :: 4 + 32
+ERC721_BALANCE_OF_CALLDATA_BYTES :: 4 + 32
+ERC721_TOKEN_URI_CALLDATA_BYTES :: 4 + 32
+ERC721_SAFE_TRANSFER_FROM_CALLDATA_BYTES :: 4 + 3 * 32
+
 @(private)
 ERC721_OWNER_OF_SELECTOR :: [4]u8{0x63, 0x52, 0x21, 0x1e}
 
@@ -21,36 +26,69 @@ ERC721_SAFE_TRANSFER_FROM_SELECTOR :: [4]u8{0x42, 0x84, 0x2e, 0x0e}
 // Tx_Request or send it through the client's signer.
 
 @(require_results)
+erc721_owner_of_calldata_buf :: proc(token_id: types.U256, dst: []u8) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC721_OWNER_OF_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC721_OWNER_OF_SELECTOR)
+	abi.word_put_u256(&w, token_id)
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc721_balance_of_calldata_buf :: proc(owner: types.Address, dst: []u8) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC721_BALANCE_OF_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC721_BALANCE_OF_SELECTOR)
+	abi.word_put_address(&w, owner)
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc721_token_uri_calldata_buf :: proc(token_id: types.U256, dst: []u8) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC721_TOKEN_URI_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC721_TOKEN_URI_SELECTOR)
+	abi.word_put_u256(&w, token_id)
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc721_safe_transfer_from_calldata_buf :: proc(
+	from: types.Address,
+	to: types.Address,
+	token_id: types.U256,
+	dst: []u8,
+) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC721_SAFE_TRANSFER_FROM_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC721_SAFE_TRANSFER_FROM_SELECTOR)
+	abi.word_put_address(&w, from)
+	abi.word_put_address(&w, to)
+	abi.word_put_u256(&w, token_id)
+	return e20w_finish(&w)
+}
+
+@(require_results)
 erc721_owner_of_calldata :: proc(token_id: types.U256, allocator := context.allocator) -> ([]u8, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
-	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Uint{value = token_id})}
-	data, err := abi.encode_call_selector(ERC721_OWNER_OF_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
+	data, aerr := alloc_calldata(ERC721_OWNER_OF_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	return data, nil
+	return erc721_owner_of_calldata_buf(token_id, data)
 }
 
 @(require_results)
 erc721_balance_of_calldata :: proc(owner: types.Address, allocator := context.allocator) -> ([]u8, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Address{}}
-	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Address{value = owner})}
-	data, err := abi.encode_call_selector(ERC721_BALANCE_OF_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
+	data, aerr := alloc_calldata(ERC721_BALANCE_OF_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	return data, nil
+	return erc721_balance_of_calldata_buf(owner, data)
 }
 
 @(require_results)
 erc721_token_uri_calldata :: proc(token_id: types.U256, allocator := context.allocator) -> ([]u8, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
-	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Uint{value = token_id})}
-	data, err := abi.encode_call_selector(ERC721_TOKEN_URI_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
+	data, aerr := alloc_calldata(ERC721_TOKEN_URI_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	return data, nil
+	return erc721_token_uri_calldata_buf(token_id, data)
 }
 
 @(require_results)
@@ -60,17 +98,11 @@ erc721_safe_transfer_from_calldata :: proc(
 	token_id: types.U256,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	param_types := [3]abi.Abi_Type{abi.Type_Address{}, abi.Type_Address{}, abi.Type_Uint{bits = 256}}
-	values := [3]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = from}),
-		abi.Abi_Value(abi.Val_Address{value = to}),
-		abi.Abi_Value(abi.Val_Uint{value = token_id}),
+	data, aerr := alloc_calldata(ERC721_SAFE_TRANSFER_FROM_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	data, err := abi.encode_call_selector(ERC721_SAFE_TRANSFER_FROM_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
+	return erc721_safe_transfer_from_calldata_buf(from, to, token_id, data)
 }
 
 @(require_results)

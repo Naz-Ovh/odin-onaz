@@ -87,17 +87,17 @@ async_mc3_borrowed_alias_check :: proc(
 	views_ptr := raw_data(views_dst)
 	raw_ptr := rawptr(raw_data(raw_result))
 	calls_ptr := raw_data(q.calls)
-	if mcbuf_ranges_overlap(bytes_ptr, len(bytes_dst), views_ptr, views_bytes) ||
-		mcbuf_ranges_overlap(bytes_ptr, len(bytes_dst), raw_ptr, len(raw_result)) ||
-		mcbuf_ranges_overlap(views_ptr, views_bytes, raw_ptr, len(raw_result)) ||
-		mcbuf_ranges_overlap(bytes_ptr, len(bytes_dst), calls_ptr, calls_bytes) ||
-		mcbuf_ranges_overlap(views_ptr, views_bytes, calls_ptr, calls_bytes) {
+	if nft_wire_ranges_overlap(bytes_ptr, len(bytes_dst), views_ptr, views_bytes) ||
+		nft_wire_ranges_overlap(bytes_ptr, len(bytes_dst), raw_ptr, len(raw_result)) ||
+		nft_wire_ranges_overlap(views_ptr, views_bytes, raw_ptr, len(raw_result)) ||
+		nft_wire_ranges_overlap(bytes_ptr, len(bytes_dst), calls_ptr, calls_bytes) ||
+		nft_wire_ranges_overlap(views_ptr, views_bytes, calls_ptr, calls_bytes) {
 		return Error(Client_Error.Invalid_Params)
 	}
 	for call in q.calls {
-		if mcbuf_ranges_overlap(
+		if nft_wire_ranges_overlap(
 			bytes_ptr, len(bytes_dst), raw_data(call.call_data), len(call.call_data),
-		) || mcbuf_ranges_overlap(
+		) || nft_wire_ranges_overlap(
 			views_ptr, views_bytes, raw_data(call.call_data), len(call.call_data),
 		) {
 			return Error(Client_Error.Invalid_Params)

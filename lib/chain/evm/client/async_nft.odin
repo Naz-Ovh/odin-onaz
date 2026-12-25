@@ -58,14 +58,6 @@ Async_ERC1155_Is_Approved_For_All_Query :: struct {
 }
 
 @(private)
-async_nft_write_selector :: proc(dst: []u8, selector: [4]u8) {
-	dst[0] = selector[0]
-	dst[1] = selector[1]
-	dst[2] = selector[2]
-	dst[3] = selector[3]
-}
-
-@(private)
 async_nft_write_call :: proc(
 	b: ^strings.Builder,
 	token: types.Address,
@@ -79,19 +71,23 @@ async_nft_write_call :: proc(
 @(private)
 async_erc721_owner_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC721_Owner_Query)(user)
-	calldata: [4 + 32]u8
-	async_nft_write_selector(calldata[:], ASYNC_NFT_OWNER_OF_SELECTOR)
-	nft_wire_write_u256(calldata[:], 4, q.token_id)
-	async_nft_write_call(b, q.token, calldata[:], q.block)
+	buf: [ERC721_OWNER_OF_CALLDATA_BYTES]u8
+	data, derr := erc721_owner_of_calldata_buf(q.token_id, buf[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
 async_erc721_balance_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC721_Balance_Query)(user)
-	calldata: [4 + 32]u8
-	async_nft_write_selector(calldata[:], ASYNC_NFT_BALANCE_OF_SELECTOR)
-	nft_wire_write_address(calldata[:], 4, q.owner)
-	async_nft_write_call(b, q.token, calldata[:], q.block)
+	buf: [ERC721_BALANCE_OF_CALLDATA_BYTES]u8
+	data, derr := erc721_balance_of_calldata_buf(q.owner, buf[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
@@ -119,11 +115,12 @@ async_erc721_is_approved_for_all_params :: proc(user: rawptr, b: ^strings.Builde
 @(private)
 async_erc1155_balance_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC1155_Balance_Query)(user)
-	calldata: [4 + 2 * 32]u8
-	async_nft_write_selector(calldata[:], ASYNC_NFT_ERC1155_BALANCE_OF_SELECTOR)
-	nft_wire_write_address(calldata[:], 4, q.owner)
-	nft_wire_write_u256(calldata[:], 36, q.id)
-	async_nft_write_call(b, q.token, calldata[:], q.block)
+	buf: [ERC1155_BALANCE_OF_CALLDATA_BYTES]u8
+	data, derr := erc1155_balance_of_calldata_buf(q.owner, q.id, buf[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)

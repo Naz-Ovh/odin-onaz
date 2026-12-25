@@ -220,8 +220,8 @@ test_multicall3_buf_encode_errors_leave_dst_untouched :: proc(t: ^testing.T) {
 	mc_buf_expect_abi_error(t, lerr5, .Out_Of_Range)
 	_, lerr6 := mcbuf_layout(empty_calls, -1)
 	mc_buf_expect_abi_error(t, lerr6, .Out_Of_Range)
-	_, perr := mcbuf_round_padded(~u64(0), ~u64(0))
-	mc_buf_expect_abi_error(t, perr, .Out_Of_Range)
+	_, perr := abi.word_padded_len(max(int))
+	testing.expect_value(t, perr, abi.Error.Out_Of_Range)
 }
 
 @(test)

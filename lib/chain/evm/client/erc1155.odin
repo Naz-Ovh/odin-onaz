@@ -4,6 +4,12 @@ import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
 
+ERC1155_BALANCE_OF_CALLDATA_BYTES :: 4 + 2 * 32
+ERC1155_BALANCE_OF_BATCH_BASE_BYTES :: 4 + 2 * 32 + 2 * 32
+ERC1155_BALANCE_OF_BATCH_ELEMENT_BYTES :: 2 * 32
+ERC1155_URI_CALLDATA_BYTES :: 4 + 32
+ERC1155_SAFE_TRANSFER_FROM_BASE_BYTES :: 4 + 5 * 32 + 32
+
 @(private)
 ERC1155_BALANCE_OF_SELECTOR :: [4]u8{0x00, 0xfd, 0xd5, 0x8e}
 
@@ -20,22 +26,124 @@ ERC1155_SAFE_TRANSFER_FROM_SELECTOR :: [4]u8{0xf2, 0x42, 0x43, 0x2a}
 // Client; high-level reads use eth_call and the transfer helpers build a
 // Tx_Request or send it through the client's signer.
 
+@(private, require_results)
+e1155_batch_total_bytes :: proc(count: int) -> (int, Error) {
+	if count < 0 ||
+		count > (max(int) - ERC1155_BALANCE_OF_BATCH_BASE_BYTES) /
+			ERC1155_BALANCE_OF_BATCH_ELEMENT_BYTES {
+		return 0, Error(abi.Error.Out_Of_Range)
+	}
+	return ERC1155_BALANCE_OF_BATCH_BASE_BYTES + count * ERC1155_BALANCE_OF_BATCH_ELEMENT_BYTES, nil
+}
+
+@(private, require_results)
+e1155_safe_transfer_total :: proc(data_len: int) -> (int, Error) {
+	span, serr := abi.word_bytes_span(data_len)
+	if serr != .None {
+		return 0, Error(serr)
+	}
+	total, terr := abi.word_add_len(4 + 5 * 32, span)
+	if terr != .None {
+		return 0, Error(terr)
+	}
+	return total, nil
+}
+
+@(require_results)
+erc1155_balance_of_calldata_buf :: proc(
+	account: types.Address,
+	id: types.U256,
+	dst: []u8,
+) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC1155_BALANCE_OF_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC1155_BALANCE_OF_SELECTOR)
+	abi.word_put_address(&w, account)
+	abi.word_put_u256(&w, id)
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc1155_balance_of_batch_calldata_buf :: proc(
+	accounts: []types.Address,
+	ids: []types.U256,
+	dst: []u8,
+) -> (out: []u8, err: Error) {
+	if len(accounts) != len(ids) {
+		return nil, Error(Client_Error.Invalid_Params)
+	}
+	total, terr := e1155_batch_total_bytes(len(accounts))
+	if terr != nil {
+		return nil, terr
+	}
+	write_bytes := len(accounts) * size_of(types.U256)
+	if nft_wire_ranges_overlap(
+		raw_data(accounts), write_bytes, raw_data(dst), len(dst),
+	) || nft_wire_ranges_overlap(
+		raw_data(ids), write_bytes, raw_data(dst), len(dst),
+	) {
+		return nil, Error(Client_Error.Invalid_Params)
+	}
+	w := abi.word_writer_init(dst, total) or_return
+	abi.word_put_selector(&w, ERC1155_BALANCE_OF_BATCH_SELECTOR)
+	abi.word_put_u64(&w, 64)
+	abi.word_put_u64(&w, 96 + u64(len(accounts)) * 32)
+	abi.word_put_u64(&w, u64(len(accounts)))
+	for account in accounts {
+		abi.word_put_address(&w, account)
+	}
+	abi.word_put_u64(&w, u64(len(ids)))
+	for id in ids {
+		abi.word_put_u256(&w, id)
+	}
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc1155_uri_calldata_buf :: proc(id: types.U256, dst: []u8) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, ERC1155_URI_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, ERC1155_URI_SELECTOR)
+	abi.word_put_u256(&w, id)
+	return e20w_finish(&w)
+}
+
+@(require_results)
+erc1155_safe_transfer_from_calldata_buf :: proc(
+	from: types.Address,
+	to: types.Address,
+	id: types.U256,
+	amount: types.U256,
+	data: []u8,
+	dst: []u8,
+) -> (out: []u8, err: Error) {
+	total, terr := e1155_safe_transfer_total(len(data))
+	if terr != nil {
+		return nil, terr
+	}
+	if nft_wire_ranges_overlap(raw_data(data), len(data), raw_data(dst), len(dst)) {
+		return nil, Error(Client_Error.Invalid_Params)
+	}
+	w := abi.word_writer_init(dst, total) or_return
+	abi.word_put_selector(&w, ERC1155_SAFE_TRANSFER_FROM_SELECTOR)
+	abi.word_put_address(&w, from)
+	abi.word_put_address(&w, to)
+	abi.word_put_u256(&w, id)
+	abi.word_put_u256(&w, amount)
+	abi.word_put_u64(&w, 160)
+	abi.word_put_bytes(&w, data)
+	return e20w_finish(&w)
+}
+
 @(require_results)
 erc1155_balance_of_calldata :: proc(
 	account: types.Address,
 	id: types.U256,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	param_types := [2]abi.Abi_Type{abi.Type_Address{}, abi.Type_Uint{bits = 256}}
-	values := [2]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = account}),
-		abi.Abi_Value(abi.Val_Uint{value = id}),
+	data, aerr := alloc_calldata(ERC1155_BALANCE_OF_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	data, err := abi.encode_call_selector(ERC1155_BALANCE_OF_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
+	return erc1155_balance_of_calldata_buf(account, id, data)
 }
 
 @(require_results)
@@ -47,48 +155,24 @@ erc1155_balance_of_batch_calldata :: proc(
 	if len(accounts) != len(ids) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
-	account_items, aerr := make([]abi.Abi_Value, len(accounts), allocator)
+	total, terr := e1155_batch_total_bytes(len(accounts))
+	if terr != nil {
+		return nil, terr
+	}
+	data, aerr := make([]u8, total, allocator)
 	if aerr != nil {
 		return nil, Error(Client_Error.Alloc_Failed)
 	}
-	defer delete(account_items, allocator)
-	for account, i in accounts {
-		account_items[i] = abi.Abi_Value(abi.Val_Address{value = account})
-	}
-	id_items, ierr := make([]abi.Abi_Value, len(ids), allocator)
-	if ierr != nil {
-		return nil, Error(Client_Error.Alloc_Failed)
-	}
-	defer delete(id_items, allocator)
-	for id, i in ids {
-		id_items[i] = abi.Abi_Value(abi.Val_Uint{value = id})
-	}
-	addr_elem := abi.Abi_Type(abi.Type_Address{})
-	uint_elem := abi.Abi_Type(abi.Type_Uint{bits = 256})
-	param_types := [2]abi.Abi_Type{
-		abi.Abi_Type(abi.Type_Array{elem = &addr_elem}),
-		abi.Abi_Type(abi.Type_Array{elem = &uint_elem}),
-	}
-	values := [2]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Array{items = account_items}),
-		abi.Abi_Value(abi.Val_Array{items = id_items}),
-	}
-	data, err := abi.encode_call_selector(ERC1155_BALANCE_OF_BATCH_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return data, nil
+	return erc1155_balance_of_batch_calldata_buf(accounts, ids, data)
 }
 
 @(require_results)
 erc1155_uri_calldata :: proc(id: types.U256, allocator := context.allocator) -> ([]u8, Error) {
-	param_types := [1]abi.Abi_Type{abi.Type_Uint{bits = 256}}
-	values := [1]abi.Abi_Value{abi.Abi_Value(abi.Val_Uint{value = id})}
-	data, err := abi.encode_call_selector(ERC1155_URI_SELECTOR, param_types[:], values[:], allocator)
-	if err != .None {
-		return nil, Error(err)
+	data, aerr := alloc_calldata(ERC1155_URI_CALLDATA_BYTES, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	return data, nil
+	return erc1155_uri_calldata_buf(id, data)
 }
 
 @(require_results)
@@ -100,30 +184,15 @@ erc1155_safe_transfer_from_calldata :: proc(
 	data: []u8,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	param_types := [5]abi.Abi_Type{
-		abi.Type_Address{},
-		abi.Type_Address{},
-		abi.Type_Uint{bits = 256},
-		abi.Type_Uint{bits = 256},
-		abi.Type_Bytes{},
+	total, terr := e1155_safe_transfer_total(len(data))
+	if terr != nil {
+		return nil, terr
 	}
-	values := [5]abi.Abi_Value{
-		abi.Abi_Value(abi.Val_Address{value = from}),
-		abi.Abi_Value(abi.Val_Address{value = to}),
-		abi.Abi_Value(abi.Val_Uint{value = id}),
-		abi.Abi_Value(abi.Val_Uint{value = amount}),
-		abi.Abi_Value(abi.Val_Bytes{data = data}),
+	buf, aerr := alloc_calldata(total, allocator)
+	if aerr != nil {
+		return nil, aerr
 	}
-	encoded, err := abi.encode_call_selector(
-		ERC1155_SAFE_TRANSFER_FROM_SELECTOR,
-		param_types[:],
-		values[:],
-		allocator,
-	)
-	if err != .None {
-		return nil, Error(err)
-	}
-	return encoded, nil
+	return erc1155_safe_transfer_from_calldata_buf(from, to, id, amount, data, buf)
 }
 
 @(require_results)
@@ -135,31 +204,27 @@ erc1155_decode_balance_of :: proc(data: []u8, allocator := context.allocator) ->
 erc1155_decode_balance_of_batch :: proc(
 	data: []u8,
 	allocator := context.allocator,
-) -> ([]types.U256, Error) {
-	uint_elem := abi.Abi_Type(abi.Type_Uint{bits = 256})
-	param_types := [1]abi.Abi_Type{abi.Abi_Type(abi.Type_Array{elem = &uint_elem})}
-	vals, err := abi.decode_params(param_types[:], data, allocator)
-	if err != .None {
-		return nil, Error(err)
+) -> (out: []types.U256, err: Error) {
+	r := abi.word_reader_init(data)
+	if nerr := abi.word_reader_need(&r, abi.WORD_BYTES); nerr != .None {
+		return nil, Error(nerr)
 	}
-	defer abi.values_destroy(vals, allocator)
-	arr, ok := vals[0].(abi.Val_Array)
-	if !ok {
-		return nil, Error(abi.Error.Type_Mismatch)
-	}
-	out, aerr := make([]types.U256, len(arr.items), allocator)
+	target := abi.word_reader_offset(&r, abi.WORD_BYTES) or_return
+	arr := abi.word_reader_at(data, 0, target)
+	count := abi.word_reader_array_len(&arr, 1, false) or_return
+	result, aerr := make([]types.U256, count, allocator)
 	if aerr != nil {
-		return nil, Error(Client_Error.Alloc_Failed)
+		return nil, Error(abi.Error.Alloc_Failed)
 	}
-	for item, i in arr.items {
-		v, vok := item.(abi.Val_Uint)
-		if !vok {
-			delete(out, allocator)
-			return nil, Error(abi.Error.Type_Mismatch)
+	for i in 0 ..< count {
+		value, verr := abi.word_reader_uint(&arr, 256)
+		if verr != .None {
+			delete(result, allocator)
+			return nil, Error(verr)
 		}
-		out[i] = v.value
+		result[i] = value
 	}
-	return out, nil
+	return result, nil
 }
 
 @(require_results)
@@ -196,31 +261,17 @@ erc1155_balance_of_batch :: proc(
 	if err != nil {
 		return nil, err
 	}
-	defer delete(data, allocator)
-	uint_elem := abi.Abi_Type(abi.Type_Uint{bits = 256})
-	return_types := [1]abi.Abi_Type{abi.Abi_Type(abi.Type_Array{elem = &uint_elem})}
-	vals, vserr := call_contract_calldata(c, token, data, return_types[:], block, allocator)
-	if vserr != nil {
-		return nil, vserr
+	defer if len(data) > 0 {
+		delete(data, allocator)
 	}
-	defer abi.values_destroy(vals, allocator)
-	arr, ok := vals[0].(abi.Val_Array)
-	if !ok {
-		return nil, Error(abi.Error.Type_Mismatch)
+	ret, rerr := call_raw_result(c, token, data, block, allocator)
+	if rerr != nil {
+		return nil, rerr
 	}
-	out, aerr := make([]types.U256, len(arr.items), allocator)
-	if aerr != nil {
-		return nil, Error(Client_Error.Alloc_Failed)
+	defer if len(ret) > 0 {
+		delete(ret, allocator)
 	}
-	for item, i in arr.items {
-		v, vok := item.(abi.Val_Uint)
-		if !vok {
-			delete(out, allocator)
-			return nil, Error(abi.Error.Type_Mismatch)
-		}
-		out[i] = v.value
-	}
-	return out, nil
+	return erc1155_decode_balance_of_batch(ret, allocator)
 }
 
 @(require_results)
@@ -248,7 +299,9 @@ erc1155_safe_transfer_from_request :: proc(
 	data: []u8,
 	allocator := context.allocator,
 ) -> (Tx_Request, Error) {
-	calldata, err := erc1155_safe_transfer_from_calldata(from, to, id, amount, data, allocator)
+	calldata, err := erc1155_safe_transfer_from_calldata(
+		from, to, id, amount, data, allocator,
+	)
 	if err != nil {
 		return {}, err
 	}
@@ -266,7 +319,9 @@ erc1155_safe_transfer_from :: proc(
 	data: []u8,
 	allocator := context.allocator,
 ) -> (types.Hash, Error) {
-	req, rerr := erc1155_safe_transfer_from_request(token, from, to, id, amount, data, allocator)
+	req, rerr := erc1155_safe_transfer_from_request(
+		token, from, to, id, amount, data, allocator,
+	)
 	if rerr != nil {
 		return {}, rerr
 	}

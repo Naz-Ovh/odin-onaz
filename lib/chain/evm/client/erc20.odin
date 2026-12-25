@@ -432,11 +432,12 @@ erc20_event_value :: proc(data: []u8) -> (types.U256, Error) {
 	if len(data) > 32 {
 		return {}, Error(abi.Error.Invalid_Length)
 	}
-	word, werr := nft_event_read_word(data, 0)
-	if werr != nil {
-		return {}, werr
+	r := abi.word_reader_init(data)
+	value, verr := abi.word_reader_uint(&r, 256)
+	if verr != .None {
+		return {}, Error(verr)
 	}
-	return nft_event_word_u256(word), nil
+	return value, nil
 }
 
 // erc20_decode_transfer_log decodes Transfer logs without heap allocation:

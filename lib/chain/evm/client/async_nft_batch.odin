@@ -27,30 +27,12 @@ ASYNC_NFT_BATCH_SELECTOR_HEX :: "4e1273f4"
 @(private)
 ASYNC_NFT_BATCH_WORD_BYTES :: 32
 
-@(private)
-ASYNC_NFT_BATCH_BASE_BYTES :: 4 + 2 * 32 + 2 * 32
-
-@(private)
-ASYNC_NFT_BATCH_ITEM_BYTES :: 2 * 32
-
 // async_erc1155_balance_of_batch_required_bytes_for computes the exact
 // balanceOfBatch calldata length for count pairs. Negative or overflowing
 // counts return Out_Of_Range.
 @(require_results)
 async_erc1155_balance_of_batch_required_bytes_for :: proc(count: int) -> (int, Error) {
-	if count < 0 {
-		return 0, Error(abi.Error.Out_Of_Range)
-	}
-	ucount := u64(count)
-	base := u64(ASYNC_NFT_BATCH_BASE_BYTES)
-	per := u64(ASYNC_NFT_BATCH_ITEM_BYTES)
-	// Bound the count before multiplying: base <= max(int) and the division
-	// leaves a quotient whose product with per fits in max(int)-base, so both
-	// the u64 product/addition and the final int cast cannot overflow.
-	if ucount > (u64(max(int)) - base) / per {
-		return 0, Error(abi.Error.Out_Of_Range)
-	}
-	return int(base + ucount * per), nil
+	return e1155_batch_total_bytes(count)
 }
 
 // async_erc1155_balance_of_batch_required_bytes validates equal-length,
@@ -69,42 +51,6 @@ async_erc1155_balance_of_batch_required_bytes :: proc(
 	return async_erc1155_balance_of_batch_required_bytes_for(len(accounts))
 }
 
-@(private, require_results)
-async_nft_batch_aliases_dst :: proc(
-	accounts: []types.Address,
-	ids: []types.U256,
-	dst: []u8,
-) -> bool {
-	if len(dst) == 0 {
-		return false
-	}
-	if raw_data(dst) == nil {
-		return true
-	}
-	dst_ptr := raw_data(dst)
-	if len(accounts) > 0 {
-		if nft_wire_ranges_overlap(
-			raw_data(accounts),
-			len(accounts) * size_of(types.Address),
-			dst_ptr,
-			len(dst),
-		) {
-			return true
-		}
-	}
-	if len(ids) > 0 {
-		if nft_wire_ranges_overlap(
-			raw_data(ids),
-			len(ids) * size_of(types.U256),
-			dst_ptr,
-			len(dst),
-		) {
-			return true
-		}
-	}
-	return false
-}
-
 // async_erc1155_balance_of_batch_calldata_buf writes canonical
 // balanceOfBatch(address[],uint256[]) calldata into dst and returns the
 // written prefix. Unequal arrays, overflow, short destinations and aliasing
@@ -114,7 +60,13 @@ async_erc1155_balance_of_batch_calldata_buf :: proc(
 	accounts: []types.Address,
 	ids: []types.U256,
 	dst: []u8,
-) -> ([]u8, Error) {
+) -> (out: []u8, err: Error) {
+	if len(accounts) != len(ids) {
+		return nil, Error(Client_Error.Invalid_Params)
+	}
+	if len(accounts) > 0 && (raw_data(accounts) == nil || raw_data(ids) == nil) {
+		return nil, Error(Client_Error.Invalid_Params)
+	}
 	total, lerr := async_erc1155_balance_of_batch_required_bytes(accounts, ids)
 	if lerr != nil {
 		return nil, lerr
@@ -122,25 +74,10 @@ async_erc1155_balance_of_batch_calldata_buf :: proc(
 	if len(dst) < total {
 		return nil, Error(abi.Error.Buffer_Too_Small)
 	}
-	if async_nft_batch_aliases_dst(accounts, ids, dst) {
+	if len(dst) > 0 && raw_data(dst) == nil {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
-	out := dst[:total]
-	async_nft_write_selector(out, ASYNC_NFT_BATCH_SELECTOR)
-	count := len(accounts)
-	accounts_pos := 4 + 2 * ASYNC_NFT_BATCH_WORD_BYTES
-	ids_pos := accounts_pos + ASYNC_NFT_BATCH_WORD_BYTES + count * ASYNC_NFT_BATCH_WORD_BYTES
-	nft_wire_write_u64(out, 4, u64(2 * ASYNC_NFT_BATCH_WORD_BYTES))
-	nft_wire_write_u64(out, 36, u64(ids_pos - 4))
-	nft_wire_write_u64(out, accounts_pos, u64(count))
-	for account, i in accounts {
-		nft_wire_write_address(out, accounts_pos + 32 + i * 32, account)
-	}
-	nft_wire_write_u64(out, ids_pos, u64(count))
-	for id, i in ids {
-		nft_wire_write_u256(out, ids_pos + 32 + i * 32, id)
-	}
-	return out, nil
+	return erc1155_balance_of_batch_calldata_buf(accounts, ids, dst)
 }
 
 @(private, require_results)
@@ -179,14 +116,34 @@ async_nft_batch_write_word_hex :: proc(b: ^strings.Builder, word: []u8) {
 }
 
 @(private)
-async_nft_batch_params :: proc(user: rawptr, b: ^strings.Builder) {
-	q := (^Async_ERC1155_Balance_Of_Batch_Query)(user)
-	if q == nil {
-		return
-	}
-	if _, lerr := async_erc1155_balance_of_batch_required_bytes(q.accounts, q.ids); lerr != nil {
-		return
-	}
+async_nft_batch_write_u64_hex :: proc(b: ^strings.Builder, value: u64) {
+	word: [32]u8
+	w, _ := abi.word_writer_init(word[:], ASYNC_NFT_BATCH_WORD_BYTES)
+	abi.word_put_u64(&w, value)
+	_, _ = abi.word_writer_done(&w)
+	async_nft_batch_write_word_hex(b, word[:])
+}
+
+@(private)
+async_nft_batch_write_address_hex :: proc(b: ^strings.Builder, value: types.Address) {
+	word: [32]u8
+	w, _ := abi.word_writer_init(word[:], ASYNC_NFT_BATCH_WORD_BYTES)
+	abi.word_put_address(&w, value)
+	_, _ = abi.word_writer_done(&w)
+	async_nft_batch_write_word_hex(b, word[:])
+}
+
+@(private)
+async_nft_batch_write_u256_hex :: proc(b: ^strings.Builder, value: types.U256) {
+	word: [32]u8
+	w, _ := abi.word_writer_init(word[:], ASYNC_NFT_BATCH_WORD_BYTES)
+	abi.word_put_u256(&w, value)
+	_, _ = abi.word_writer_done(&w)
+	async_nft_batch_write_word_hex(b, word[:])
+}
+
+@(private)
+async_nft_batch_params_head :: proc(b: ^strings.Builder, q: ^Async_ERC1155_Balance_Of_Batch_Query) {
 	count := len(q.accounts)
 	// required_bytes validated count so 96 + count*32 fits int; cast after
 	// that bound keeps the offset word computation overflow-free.
@@ -198,23 +155,34 @@ async_nft_batch_params :: proc(user: rawptr, b: ^strings.Builder) {
 	rpc.write_param_sep(b)
 	strings.write_string(b, "\"0x")
 	strings.write_string(b, ASYNC_NFT_BATCH_SELECTOR_HEX)
-	word: [32]u8
-	nft_wire_write_u64(word[:], 0, u64(2 * ASYNC_NFT_BATCH_WORD_BYTES))
-	async_nft_batch_write_word_hex(b, word[:])
-	nft_wire_write_u64(word[:], 0, u64(96) + u64(count) * u64(ASYNC_NFT_BATCH_WORD_BYTES))
-	async_nft_batch_write_word_hex(b, word[:])
-	nft_wire_write_u64(word[:], 0, u64(count))
-	async_nft_batch_write_word_hex(b, word[:])
+	async_nft_batch_write_u64_hex(b, u64(2 * ASYNC_NFT_BATCH_WORD_BYTES))
+	async_nft_batch_write_u64_hex(b, u64(96) + u64(count) * u64(ASYNC_NFT_BATCH_WORD_BYTES))
+	async_nft_batch_write_u64_hex(b, u64(count))
+}
+
+@(private)
+async_nft_batch_params_arrays :: proc(b: ^strings.Builder, q: ^Async_ERC1155_Balance_Of_Batch_Query) {
+	count := len(q.accounts)
 	for account in q.accounts {
-		nft_wire_write_address(word[:], 0, account)
-		async_nft_batch_write_word_hex(b, word[:])
+		async_nft_batch_write_address_hex(b, account)
 	}
-	nft_wire_write_u64(word[:], 0, u64(count))
-	async_nft_batch_write_word_hex(b, word[:])
+	async_nft_batch_write_u64_hex(b, u64(count))
 	for id in q.ids {
-		bytes := types.u256_to_be_bytes(id)
-		async_nft_batch_write_word_hex(b, bytes[:])
+		async_nft_batch_write_u256_hex(b, id)
 	}
+}
+
+@(private)
+async_nft_batch_params :: proc(user: rawptr, b: ^strings.Builder) {
+	q := (^Async_ERC1155_Balance_Of_Batch_Query)(user)
+	if q == nil {
+		return
+	}
+	if _, lerr := async_erc1155_balance_of_batch_required_bytes(q.accounts, q.ids); lerr != nil {
+		return
+	}
+	async_nft_batch_params_head(b, q)
+	async_nft_batch_params_arrays(b, q)
 	strings.write_byte(b, '"')
 	strings.write_byte(b, '}')
 	rpc.param_block_tag(b, async_read_block_tag(q.block, .Latest))

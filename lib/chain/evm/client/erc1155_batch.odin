@@ -24,60 +24,34 @@ E1155B_SET_APPROVAL_FOR_ALL_SELECTOR :: [4]u8{0xa2, 0x2c, 0xb4, 0x65}
 E1155B_IS_APPROVED_FOR_ALL_SELECTOR :: [4]u8{0xe9, 0x85, 0xe9, 0xc5}
 
 @(private, require_results)
-e1155b_round_padded :: proc(n, limit: u64) -> (u64, Error) {
-	if n > limit {
-		return 0, Error(abi.Error.Out_Of_Range)
-	}
-	rem := n % u64(E1155B_WORD_BYTES)
-	if rem == 0 {
-		return n, nil
-	}
-	extra := u64(E1155B_WORD_BYTES) - rem
-	if extra > limit - n {
-		return 0, Error(abi.Error.Out_Of_Range)
-	}
-	return n + extra, nil
-}
-
-// e1155b_batch_layout computes exact safeBatchTransferFrom calldata size under
-// a caller-supplied bound so overflow paths are directly testable.
-@(private, require_results)
 e1155b_batch_layout :: proc(id_count, data_len, limit: int) -> (int, Error) {
 	if id_count < 0 || data_len < 0 || limit < 0 {
 		return 0, Error(abi.Error.Out_Of_Range)
 	}
-	ulimit := u64(limit)
-	total := u64(4 + E1155B_HEAD_WORDS * E1155B_WORD_BYTES)
-	if total > ulimit {
+	if id_count > max(int) / 32 {
 		return 0, Error(abi.Error.Out_Of_Range)
 	}
-	count := u64(id_count)
+	total := 4 + E1155B_HEAD_WORDS * E1155B_WORD_BYTES
 	for _ in 0 ..< 2 {
-		if total > ulimit - u64(E1155B_WORD_BYTES) {
+		arr_span, aerr := abi.word_add_len(E1155B_WORD_BYTES, id_count * E1155B_WORD_BYTES)
+		if aerr != .None {
 			return 0, Error(abi.Error.Out_Of_Range)
 		}
-		total += u64(E1155B_WORD_BYTES)
-		if count > (ulimit - total) / u64(E1155B_WORD_BYTES) {
+		next, nerr := abi.word_add_len(total, arr_span)
+		if nerr != .None {
 			return 0, Error(abi.Error.Out_Of_Range)
 		}
-		total += count * u64(E1155B_WORD_BYTES)
+		total = next
 	}
-	if total > ulimit - u64(E1155B_WORD_BYTES) {
+	data_span, derr := abi.word_bytes_span(data_len)
+	if derr != .None {
 		return 0, Error(abi.Error.Out_Of_Range)
 	}
-	total += u64(E1155B_WORD_BYTES)
-	if u64(data_len) > ulimit - total {
+	next, terr := abi.word_add_len(total, data_span)
+	if terr != .None || next > limit {
 		return 0, Error(abi.Error.Out_Of_Range)
 	}
-	padded, perr := e1155b_round_padded(u64(data_len), ulimit - total)
-	if perr != nil {
-		return 0, perr
-	}
-	total += padded
-	if total > u64(max(int)) {
-		return 0, Error(abi.Error.Out_Of_Range)
-	}
-	return int(total), nil
+	return next, nil
 }
 
 // erc1155_safe_batch_transfer_from_required_bytes returns the exact
@@ -168,7 +142,7 @@ erc1155_safe_batch_transfer_from_calldata_buf :: proc(
 	amounts: []types.U256,
 	data: []u8,
 	dst: []u8,
-) -> ([]u8, Error) {
+) -> (out: []u8, err: Error) {
 	if len(ids) != len(amounts) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
@@ -176,46 +150,26 @@ erc1155_safe_batch_transfer_from_calldata_buf :: proc(
 	if lerr != nil {
 		return nil, lerr
 	}
-	if len(dst) < total {
-		return nil, Error(abi.Error.Buffer_Too_Small)
-	}
+	w := abi.word_writer_init(dst, total) or_return
 	if e1155b_batch_aliases_dst(ids, amounts, data, dst) {
 		return nil, Error(Client_Error.Invalid_Params)
 	}
-	out := dst[:total]
-	out[0] = E1155B_SAFE_BATCH_TRANSFER_FROM_SELECTOR[0]
-	out[1] = E1155B_SAFE_BATCH_TRANSFER_FROM_SELECTOR[1]
-	out[2] = E1155B_SAFE_BATCH_TRANSFER_FROM_SELECTOR[2]
-	out[3] = E1155B_SAFE_BATCH_TRANSFER_FROM_SELECTOR[3]
-
-	params_start := 4
-	ids_pos := params_start + E1155B_HEAD_WORDS * E1155B_WORD_BYTES
-	amounts_pos := ids_pos + E1155B_WORD_BYTES + len(ids) * E1155B_WORD_BYTES
-	data_pos := amounts_pos + E1155B_WORD_BYTES + len(amounts) * E1155B_WORD_BYTES
-
-	nft_wire_write_address(out, params_start, from)
-	nft_wire_write_address(out, params_start + E1155B_WORD_BYTES, to)
-	nft_wire_write_u64(out, params_start + 2 * E1155B_WORD_BYTES, u64(ids_pos - params_start))
-	nft_wire_write_u64(out, params_start + 3 * E1155B_WORD_BYTES, u64(amounts_pos - params_start))
-	nft_wire_write_u64(out, params_start + 4 * E1155B_WORD_BYTES, u64(data_pos - params_start))
-
-	nft_wire_write_u64(out, ids_pos, u64(len(ids)))
-	for id, i in ids {
-		nft_wire_write_u256(out, ids_pos + E1155B_WORD_BYTES + i * E1155B_WORD_BYTES, id)
+	abi.word_put_selector(&w, E1155B_SAFE_BATCH_TRANSFER_FROM_SELECTOR)
+	abi.word_put_address(&w, from)
+	abi.word_put_address(&w, to)
+	abi.word_put_u64(&w, 160)
+	abi.word_put_u64(&w, 192 + u64(len(ids)) * 32)
+	abi.word_put_u64(&w, 224 + u64(len(ids)) * 64)
+	abi.word_put_u64(&w, u64(len(ids)))
+	for id in ids {
+		abi.word_put_u256(&w, id)
 	}
-	nft_wire_write_u64(out, amounts_pos, u64(len(amounts)))
-	for amount, i in amounts {
-		nft_wire_write_u256(out, amounts_pos + E1155B_WORD_BYTES + i * E1155B_WORD_BYTES, amount)
+	abi.word_put_u64(&w, u64(len(amounts)))
+	for amount in amounts {
+		abi.word_put_u256(&w, amount)
 	}
-	nft_wire_write_u64(out, data_pos, u64(len(data)))
-	data_start := data_pos + E1155B_WORD_BYTES
-	if len(data) > 0 {
-		copy(out[data_start:data_start + len(data)], data)
-	}
-	for i in data_start + len(data) ..< total {
-		out[i] = 0
-	}
-	return out, nil
+	abi.word_put_bytes(&w, data)
+	return e20w_finish(&w)
 }
 
 // erc1155_set_approval_for_all_calldata_buf writes canonical
@@ -225,18 +179,12 @@ erc1155_set_approval_for_all_calldata_buf :: proc(
 	operator: types.Address,
 	approved: bool,
 	dst: []u8,
-) -> ([]u8, Error) {
-	if len(dst) < E1155B_FIXED_CALLDATA_BYTES {
-		return nil, Error(abi.Error.Buffer_Too_Small)
-	}
-	out := dst[:E1155B_FIXED_CALLDATA_BYTES]
-	out[0] = E1155B_SET_APPROVAL_FOR_ALL_SELECTOR[0]
-	out[1] = E1155B_SET_APPROVAL_FOR_ALL_SELECTOR[1]
-	out[2] = E1155B_SET_APPROVAL_FOR_ALL_SELECTOR[2]
-	out[3] = E1155B_SET_APPROVAL_FOR_ALL_SELECTOR[3]
-	nft_wire_write_address(out, 4, operator)
-	nft_wire_write_bool(out, 4 + E1155B_WORD_BYTES, approved)
-	return out, nil
+) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, E1155B_FIXED_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, E1155B_SET_APPROVAL_FOR_ALL_SELECTOR)
+	abi.word_put_address(&w, operator)
+	abi.word_put_bool(&w, approved)
+	return e20w_finish(&w)
 }
 
 // erc1155_is_approved_for_all_calldata_buf writes canonical
@@ -246,18 +194,12 @@ erc1155_is_approved_for_all_calldata_buf :: proc(
 	owner: types.Address,
 	operator: types.Address,
 	dst: []u8,
-) -> ([]u8, Error) {
-	if len(dst) < E1155B_FIXED_CALLDATA_BYTES {
-		return nil, Error(abi.Error.Buffer_Too_Small)
-	}
-	out := dst[:E1155B_FIXED_CALLDATA_BYTES]
-	out[0] = E1155B_IS_APPROVED_FOR_ALL_SELECTOR[0]
-	out[1] = E1155B_IS_APPROVED_FOR_ALL_SELECTOR[1]
-	out[2] = E1155B_IS_APPROVED_FOR_ALL_SELECTOR[2]
-	out[3] = E1155B_IS_APPROVED_FOR_ALL_SELECTOR[3]
-	nft_wire_write_address(out, 4, owner)
-	nft_wire_write_address(out, 4 + E1155B_WORD_BYTES, operator)
-	return out, nil
+) -> (out: []u8, err: Error) {
+	w := abi.word_writer_init(dst, E1155B_FIXED_CALLDATA_BYTES) or_return
+	abi.word_put_selector(&w, E1155B_IS_APPROVED_FOR_ALL_SELECTOR)
+	abi.word_put_address(&w, owner)
+	abi.word_put_address(&w, operator)
+	return e20w_finish(&w)
 }
 
 // erc1155_decode_is_approved_for_all strictly decodes the isApprovedForAll result.
@@ -265,7 +207,15 @@ erc1155_is_approved_for_all_calldata_buf :: proc(
 erc1155_decode_is_approved_for_all :: proc(
 	data: []u8,
 	allocator := context.allocator,
-) -> (bool, Error) {
+) -> (out: bool, err: Error) {
 	_ = allocator
-	return nft_wire_decode_bool_word(data)
+	if len(data) < E1155B_WORD_BYTES {
+		return false, Error(abi.Error.Input_Too_Short)
+	}
+	if len(data) > E1155B_WORD_BYTES {
+		return false, Error(abi.Error.Invalid_Length)
+	}
+	r := abi.word_reader_init(data)
+	out = abi.word_reader_bool(&r) or_return
+	return out, nil
 }

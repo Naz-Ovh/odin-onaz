@@ -123,18 +123,12 @@ word_reader_address :: #force_inline proc(r: ^Word_Reader) -> (types.Address, Er
 	if werr != .None {
 		return {}, werr
 	}
-	// p addresses 32 bytes from word_window; top 12 bytes must be zero (8+4
-	// byte loads) and addr receives bytes 12..31 via 8+8+4 unaligned stores
-	// inside its 20 bytes. data and addr stay alive; any alignment is valid.
+	// p addresses 32 bytes from word_window; top 12 bytes zero; bytes 12..32 are the address.
 	if intrinsics.unaligned_load((^u64)(p)) != 0 ||
 		intrinsics.unaligned_load((^u32)(p + 8)) != 0 {
 		return {}, .Invalid_Padding
 	}
-	addr: types.Address
-	a := uintptr(&addr)
-	intrinsics.unaligned_store((^u64)(a), intrinsics.unaligned_load((^u64)(p + 12)))
-	intrinsics.unaligned_store((^u64)(a + 8), intrinsics.unaligned_load((^u64)(p + 20)))
-	intrinsics.unaligned_store((^u32)(a + 16), intrinsics.unaligned_load((^u32)(p + 28)))
+	addr := (^types.Address)(p + 12)^
 	r.pos += WORD_BYTES
 	return addr, .None
 }
@@ -222,7 +216,7 @@ word_reader_array_len :: proc(r: ^Word_Reader, elem_words: int, elem_dynamic: bo
 // position, validates the zero right-padding, advances past the padded value
 // and returns a borrowed slice into data.
 @(require_results)
-word_reader_bytes :: proc(r: ^Word_Reader) -> ([]u8, Error) {
+word_reader_bytes :: #force_inline proc(r: ^Word_Reader) -> ([]u8, Error) {
 	pos := r.pos
 	p, werr := word_window(r.data, pos)
 	if werr != .None {
@@ -258,10 +252,137 @@ word_reader_bytes :: proc(r: ^Word_Reader) -> ([]u8, Error) {
 // borrowed string into data. No UTF-8 validation is performed, matching the
 // Abi_Value decoder.
 @(require_results)
-word_reader_string :: proc(r: ^Word_Reader) -> (string, Error) {
+word_reader_string :: #force_inline proc(r: ^Word_Reader) -> (string, Error) {
 	raw, err := word_reader_bytes(r)
 	if err != .None {
 		return "", err
 	}
 	return string(raw), .None
+}
+
+// word_reader_bool reads a canonical bool word: bytes 0..30 zero, last byte 0/1.
+@(require_results)
+word_reader_bool :: #force_inline proc(r: ^Word_Reader) -> (bool, Error) {
+	p, werr := word_window(r.data, r.pos)
+	if werr != .None {
+		return false, werr
+	}
+	// p addresses 32 bytes from word_window; top 24 zero, low u64 big-endian.
+	if intrinsics.unaligned_load((^u64)(p)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 8)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 16)) != 0 {
+		return false, .Invalid_Padding
+	}
+	tail := math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24)))
+	r.pos += WORD_BYTES
+	if tail >> 8 != 0 {
+		return false, .Invalid_Padding
+	}
+	last := u8(tail)
+	if last > 1 {
+		return false, .Invalid_Bool
+	}
+	return last == 1, .None
+}
+
+// word_high_all_ones reports whether the top unused bytes are all 0xff.
+@(private, require_results)
+word_high_all_ones :: #force_inline proc(u: types.U256, unused: int) -> bool {
+	not_u := types.U256{limbs = {
+		~u.limbs[0],
+		~u.limbs[1],
+		~u.limbs[2],
+		~u.limbs[3],
+	}}
+	return word_high_zero(not_u, unused)
+}
+
+// word_reader_int reads one intN word and validates its sign extension.
+@(require_results)
+word_reader_int :: #force_inline proc(r: ^Word_Reader, bits: u16) -> (types.I256, Error) {
+	if bits < 8 || bits > 256 || bits % 8 != 0 {
+		return {}, .Invalid_Type
+	}
+	p, werr := word_window(r.data, r.pos)
+	if werr != .None {
+		return {}, werr
+	}
+	// p addresses 32 bytes from word_window; load four big-endian limbs.
+	u := types.U256{limbs = {
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 16))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 8))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p))),
+	}}
+	r.pos += WORD_BYTES
+	if bits < 256 {
+		low_idx := WORD_BYTES - int(bits) / 8
+		sign_byte := intrinsics.unaligned_load((^u8)(p + uintptr(low_idx)))
+		unused := low_idx
+		if sign_byte & 0x80 != 0 {
+			if !word_high_all_ones(u, unused) {
+				return {}, .Invalid_Padding
+			}
+		} else if !word_high_zero(u, unused) {
+			return {}, .Invalid_Padding
+		}
+	}
+	return types.I256{limbs = u.limbs}, .None
+}
+
+// word_low_zero reports whether the last tail bytes (low bytes) are zero.
+@(private, require_results)
+word_low_zero :: #force_inline proc(u: types.U256, tail: int) -> bool {
+	if tail <= 0 {
+		return true
+	}
+	if tail <= 8 {
+		return (u.limbs[0] << uint(64 - tail * 8)) == 0
+	}
+	if u.limbs[0] != 0 {
+		return false
+	}
+	if tail <= 16 {
+		return (u.limbs[1] << uint(128 - tail * 8)) == 0
+	}
+	if u.limbs[1] != 0 {
+		return false
+	}
+	if tail <= 24 {
+		return (u.limbs[2] << uint(192 - tail * 8)) == 0
+	}
+	if u.limbs[2] != 0 {
+		return false
+	}
+	return (u.limbs[3] << uint(256 - tail * 8)) == 0
+}
+
+// word_reader_fixed_bytes reads one bytesN word (1..32 bytes) with zero padding.
+@(require_results)
+word_reader_fixed_bytes :: #force_inline proc(r: ^Word_Reader, $N: int) -> ([N]u8, Error) {
+	if N < 1 || N > WORD_BYTES {
+		return {}, .Invalid_Type
+	}
+	p, werr := word_window(r.data, r.pos)
+	if werr != .None {
+		return {}, werr
+	}
+	// p addresses 32 bytes from word_window; N <= 32; unaligned loads are safe.
+	if N == WORD_BYTES {
+		value := (^[N]u8)(p)^
+		r.pos += WORD_BYTES
+		return value, .None
+	}
+	u := types.U256{limbs = {
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 16))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 8))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p))),
+	}}
+	r.pos += WORD_BYTES
+	if !word_low_zero(u, WORD_BYTES - N) {
+		return {}, .Invalid_Padding
+	}
+	value := (^[N]u8)(p)^
+	return value, .None
 }

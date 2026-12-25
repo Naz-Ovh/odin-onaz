@@ -95,33 +95,25 @@ async_erc20_total_supply_params :: proc(user: rawptr, b: ^strings.Builder) {
 }
 
 @(private)
-async_metadata_uint_params :: proc(
-	b: ^strings.Builder,
-	selector: [4]u8,
-	token: types.Address,
-	value: types.U256,
-	block: rpc.Block_Tag,
-) {
-	calldata: [36]u8
-	async_nft_write_selector(calldata[:], selector)
-	nft_wire_write_u256(calldata[:], 4, value)
-	async_nft_write_call(b, token, calldata[:], block)
-}
-
-@(private)
 async_erc721_token_uri_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC721_Token_URI_Query)(user)
-	async_metadata_uint_params(
-		b, ASYNC_METADATA_TOKEN_URI_SELECTOR, q.token, q.token_id, q.block,
-	)
+	buf: [ERC721_TOKEN_URI_CALLDATA_BYTES]u8
+	data, derr := erc721_token_uri_calldata_buf(q.token_id, buf[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 @(private)
 async_erc1155_uri_params :: proc(user: rawptr, b: ^strings.Builder) {
 	q := (^Async_ERC1155_URI_Query)(user)
-	async_metadata_uint_params(
-		b, ASYNC_METADATA_URI_SELECTOR, q.token, q.id, q.block,
-	)
+	buf: [ERC1155_URI_CALLDATA_BYTES]u8
+	data, derr := erc1155_uri_calldata_buf(q.id, buf[:])
+	if derr != nil {
+		return
+	}
+	async_nft_write_call(b, q.token, data, q.block)
 }
 
 // async_erc20_name_request builds the name() eth_call read descriptor.

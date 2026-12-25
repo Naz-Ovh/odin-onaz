@@ -1,5 +1,6 @@
 package siwe
 
+import "base:runtime"
 import abi "onaz:chain/evm/abi"
 import client "onaz:chain/evm/client"
 import rpc "onaz:chain/evm/rpc"
@@ -75,33 +76,59 @@ unwrap_erc6492 :: proc(
 		return {}, nil, nil, .Invalid_Signature
 	}
 	payload := sig[:len(sig) - len(ERC6492_MAGIC_SUFFIX)]
-	param_types := [3]abi.Abi_Type{
-		abi.Type_Address{},
-		abi.Type_Bytes{},
-		abi.Type_Bytes{},
+	r := abi.word_reader_init(payload)
+	if nerr := abi.word_reader_need(&r, 3 * abi.WORD_BYTES); nerr != .None {
+		return {}, nil, nil, .Invalid_Signature
 	}
-	vals, derr := abi.decode_params(param_types[:], payload, allocator)
-	if derr != .None {
-		if derr == .Alloc_Failed {
-			return {}, nil, nil, .Alloc_Failed
+	addr, aerr := abi.word_reader_address(&r)
+	if aerr != .None {
+		return {}, nil, nil, .Invalid_Signature
+	}
+	off1, oerr1 := abi.word_reader_offset(&r, 3 * abi.WORD_BYTES)
+	if oerr1 != .None {
+		return {}, nil, nil, .Invalid_Signature
+	}
+	off2, oerr2 := abi.word_reader_offset(&r, 3 * abi.WORD_BYTES)
+	if oerr2 != .None {
+		return {}, nil, nil, .Invalid_Signature
+	}
+	tail1 := abi.word_reader_at(payload, off1, off1)
+	raw1, b1err := abi.word_reader_bytes(&tail1)
+	if b1err != .None {
+		return {}, nil, nil, .Invalid_Signature
+	}
+	tail2 := abi.word_reader_at(payload, off2, off2)
+	raw2, b2err := abi.word_reader_bytes(&tail2)
+	if b2err != .None {
+		return {}, nil, nil, .Invalid_Signature
+	}
+	var_calldata, c1err := erc6492_clone_bytes(raw1, allocator)
+	if c1err != .None {
+		return {}, nil, nil, .Alloc_Failed
+	}
+	calldata = var_calldata
+	var_inner_sig, c2err := erc6492_clone_bytes(raw2, allocator)
+	if c2err != .None {
+		if len(calldata) > 0 {
+			delete(calldata, allocator)
 		}
-		return {}, nil, nil, .Invalid_Signature
+		return {}, nil, nil, .Alloc_Failed
 	}
-	addr_val, addr_ok := vals[0].(abi.Val_Address)
-	calldata_val, calldata_ok := vals[1].(abi.Val_Bytes)
-	inner_val, inner_ok := vals[2].(abi.Val_Bytes)
-	if !addr_ok || !calldata_ok || !inner_ok {
-		abi.values_destroy(vals, allocator)
-		return {}, nil, nil, .Invalid_Signature
+	inner_sig = var_inner_sig
+	return addr, calldata, inner_sig, .None
+}
+
+@(private, require_results)
+erc6492_clone_bytes :: proc(src: []u8, allocator: runtime.Allocator) -> ([]u8, Error) {
+	if len(src) == 0 {
+		return nil, .None
 	}
-	calldata = calldata_val.data
-	inner_sig = inner_val.data
-	// The two byte slices moved to the caller; clear their slots so
-	// values_destroy releases the value array without freeing them.
-	vals[1] = abi.Val_Address{}
-	vals[2] = abi.Val_Address{}
-	abi.values_destroy(vals, allocator)
-	return addr_val.value, calldata, inner_sig, .None
+	out, aerr := make([]u8, len(src), allocator)
+	if aerr != nil {
+		return nil, .Alloc_Failed
+	}
+	copy(out, src)
+	return out, .None
 }
 
 // verify_erc6492 verifies a wrapped ERC-6492 signature by calling the
@@ -131,29 +158,19 @@ verify_erc6492 :: proc(
 	if len(inner_sig) > 0 {
 		delete(inner_sig, allocator)
 	}
-	param_types := [3]abi.Abi_Type{
-		abi.Type_Address{},
-		abi.Type_Fixed_Bytes{len = 32},
-		abi.Type_Bytes{},
-	}
-	values := [3]abi.Abi_Value{
-		abi.Val_Address{value = address},
-		abi.Val_Fixed_Bytes{data = hash, len = 32},
-		abi.Val_Bytes{data = sig},
-	}
-	encoded, eerr := abi.encode_params(param_types[:], values[:], allocator)
-	if eerr != .None {
-		if eerr == .Alloc_Failed {
-			return .Alloc_Failed
-		}
+	span, serr := abi.word_bytes_span(len(sig))
+	if serr != .None {
 		return .Invalid_Signature
 	}
-	defer delete(encoded, allocator)
+	params_len, perr := abi.word_add_len(3 * abi.WORD_BYTES, span)
+	if perr != .None {
+		return .Invalid_Signature
+	}
 	bytecode_len := ERC6492_VALIDATOR_BYTECODE_LEN
-	if len(encoded) > max(int) - bytecode_len {
+	if params_len > max(int) - bytecode_len {
 		return .Invalid_Signature
 	}
-	data, aerr := make([]u8, bytecode_len + len(encoded), allocator)
+	data, aerr := make([]u8, bytecode_len + params_len, allocator)
 	if aerr != nil {
 		return .Alloc_Failed
 	}
@@ -161,7 +178,18 @@ verify_erc6492 :: proc(
 	if _, herr := types.hex_decode_buf(ERC6492_VALIDATOR_BYTECODE_HEX[2:], data[:bytecode_len]); herr != .None {
 		return .Invalid_Signature
 	}
-	copy(data[bytecode_len:], encoded)
+	w, werr := abi.word_writer_init(data[bytecode_len:], params_len)
+	if werr != .None {
+		return .Invalid_Signature
+	}
+	h := hash
+	abi.word_put_address(&w, address)
+	abi.word_put_fixed_bytes(&w, h[:])
+	abi.word_put_u64(&w, 96)
+	abi.word_put_bytes(&w, sig)
+	if _, derr := abi.word_writer_done(&w); derr != .None {
+		return .Invalid_Signature
+	}
 	ret, rerr := rpc.call(
 		&c.rpc,
 		rpc.Call_Request{data = data},

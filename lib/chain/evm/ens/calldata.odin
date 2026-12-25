@@ -4,10 +4,8 @@ import "base:runtime"
 import abi "onaz:chain/evm/abi"
 import types "onaz:chain/evm/types"
 
-// Low-level ENS calldata builders and return-data decoders. Every
-// builder allocates the calldata slice with allocator; every decoder
-// returns owned strings/bytes that the caller releases with
-// delete(value, allocator).
+// Low-level ENS calldata builders and return-data decoders. Builders have an
+// allocation-free `_buf` form and a one-allocation form; callers free results.
 
 Resolve_Result :: struct {
 	result:   []u8,
@@ -31,6 +29,12 @@ Reverse_Coin_Result :: struct {
 	reverse_resolver: types.Address,
 }
 
+ENS_RESOLVER_CALLDATA_BYTES :: 4 + 32
+ENS_ADDR_CALLDATA_BYTES :: 4 + 32
+ENS_ADDR_MULTICHAIN_CALLDATA_BYTES :: 4 + 2 * 32
+ENS_CONTENTHASH_CALLDATA_BYTES :: 4 + 32
+ENS_NAME_CALLDATA_BYTES :: 4 + 32
+
 // coin_type_evm_chain maps an EIP-155 chain id to an ENSIP-11 coin type:
 // chain 1 uses SLIP-0044 ETH (60), other chains use 0x80000000 | chain_id.
 // Chain ids >= 0x80000000 are rejected because they would collide.
@@ -43,12 +47,6 @@ coin_type_evm_chain :: proc(chain_id: u64) -> (u64, bool) {
 		return u64(0x8000_0000) | chain_id, true
 	}
 	return 0, false
-}
-
-@(private, require_results)
-hash_value :: proc(node: types.Hash) -> abi.Abi_Value {
-	raw := ([32]u8)(node)
-	return abi.Val_Fixed_Bytes{data = raw, len = 32}
 }
 
 @(private)
@@ -79,33 +77,192 @@ ENS_REVERSE_SELECTOR :: [4]u8{0xec, 0x11, 0xc8, 0x23}
 ENS_REVERSE_COIN_SELECTOR :: [4]u8{0x5d, 0x78, 0xa2, 0x17}
 
 @(private, require_results)
-encode_one :: proc(
-	selector: [4]u8,
-	param_types: []abi.Abi_Type,
-	values: []abi.Abi_Value,
-	allocator: runtime.Allocator,
-) -> ([]u8, Error) {
-	data, aerr := abi.encode_call_selector(selector, param_types, values, allocator)
-	if aerr != .None {
+ens_finish :: proc(w: ^abi.Word_Writer) -> (out: []u8, err: Error) {
+	res, derr := abi.word_writer_done(w)
+	if derr != .None {
 		return nil, .Abi_Error
 	}
-	return data, .None
+	return res, nil
+}
+
+@(private, require_results)
+ens_span_total :: proc(base, a_len: int, b_len := -1) -> (int, Error) {
+	sa, aerr := abi.word_bytes_span(a_len)
+	if aerr != .None {
+		return 0, .Abi_Error
+	}
+	total, terr := abi.word_add_len(base, sa)
+	if terr != .None {
+		return 0, .Abi_Error
+	}
+	if b_len >= 0 {
+		sb, berr := abi.word_bytes_span(b_len)
+		if berr != .None {
+			return 0, .Abi_Error
+		}
+		total, terr = abi.word_add_len(total, sb)
+		if terr != .None {
+			return 0, .Abi_Error
+		}
+	}
+	return total, nil
+}
+
+@(private, require_results)
+encode_fixed32_buf :: proc(selector: [4]u8, node: types.Hash, dst: []u8) -> (out: []u8, err: Error) {
+	w, werr := abi.word_writer_init(dst, ENS_RESOLVER_CALLDATA_BYTES)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	h := node
+	abi.word_put_selector(&w, selector)
+	abi.word_put_fixed_bytes(&w, h[:])
+	return ens_finish(&w)
+}
+
+@(private, require_results)
+ens_fixed32_calldata :: proc(
+	selector: [4]u8,
+	node: types.Hash,
+	allocator: runtime.Allocator,
+) -> ([]u8, Error) {
+	buf, berr := ens_alloc_buf(ENS_RESOLVER_CALLDATA_BYTES, allocator)
+	if berr != .None {
+		return nil, berr
+	}
+	return encode_fixed32_buf(selector, node, buf)
+}
+
+@(require_results)
+resolver_calldata_buf :: proc(node: types.Hash, dst: []u8) -> (out: []u8, err: Error) {
+	return encode_fixed32_buf(ENS_RESOLVER_SELECTOR, node, dst)
+}
+
+// addr_calldata_buf builds the EIP-137 addr(bytes32) resolver call.
+@(require_results)
+addr_calldata_buf :: proc(node: types.Hash, dst: []u8) -> (out: []u8, err: Error) {
+	return encode_fixed32_buf(ENS_ADDR_SELECTOR, node, dst)
+}
+
+@(require_results)
+addr_multichain_calldata_buf :: proc(node: types.Hash, coin_type: u64, dst: []u8) -> (out: []u8, err: Error) {
+	w, werr := abi.word_writer_init(dst, ENS_ADDR_MULTICHAIN_CALLDATA_BYTES)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	h := node
+	abi.word_put_selector(&w, ENS_ADDR_MULTICHAIN_SELECTOR)
+	abi.word_put_fixed_bytes(&w, h[:])
+	abi.word_put_u64(&w, coin_type)
+	return ens_finish(&w)
+}
+
+@(require_results)
+text_calldata_buf :: proc(node: types.Hash, key: string, dst: []u8) -> (out: []u8, err: Error) {
+	total, terr := ens_span_total(4 + 2 * 32, len(key))
+	if terr != .None {
+		return nil, terr
+	}
+	w, werr := abi.word_writer_init(dst, total)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	h := node
+	abi.word_put_selector(&w, ENS_TEXT_SELECTOR)
+	abi.word_put_fixed_bytes(&w, h[:])
+	abi.word_put_u64(&w, 64)
+	abi.word_put_string(&w, key)
+	return ens_finish(&w)
+}
+
+@(require_results)
+contenthash_calldata_buf :: proc(node: types.Hash, dst: []u8) -> (out: []u8, err: Error) {
+	return encode_fixed32_buf(ENS_CONTENTHASH_SELECTOR, node, dst)
+}
+
+@(require_results)
+name_calldata_buf :: proc(node: types.Hash, dst: []u8) -> (out: []u8, err: Error) {
+	return encode_fixed32_buf(ENS_NAME_SELECTOR, node, dst)
+}
+
+@(require_results)
+resolve_calldata_buf :: proc(name_dns: []u8, data: []u8, dst: []u8) -> (out: []u8, err: Error) {
+	total, terr := ens_span_total(4 + 2 * 32, len(name_dns), len(data))
+	if terr != .None {
+		return nil, terr
+	}
+	s1, _ := abi.word_bytes_span(len(name_dns))
+	w, werr := abi.word_writer_init(dst, total)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	abi.word_put_selector(&w, ENS_RESOLVE_SELECTOR)
+	abi.word_put_u64(&w, 64)
+	abi.word_put_u64(&w, 64 + u64(s1))
+	abi.word_put_bytes(&w, name_dns)
+	abi.word_put_bytes(&w, data)
+	return ens_finish(&w)
+}
+
+@(require_results)
+reverse_calldata_buf :: proc(reverse_name_dns: []u8, dst: []u8) -> (out: []u8, err: Error) {
+	total, terr := ens_span_total(4 + 32, len(reverse_name_dns))
+	if terr != .None {
+		return nil, terr
+	}
+	w, werr := abi.word_writer_init(dst, total)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	abi.word_put_selector(&w, ENS_REVERSE_SELECTOR)
+	abi.word_put_u64(&w, 32)
+	abi.word_put_bytes(&w, reverse_name_dns)
+	return ens_finish(&w)
+}
+
+@(require_results)
+reverse_coin_calldata_buf :: proc(
+	lookup_address: []u8,
+	coin_type: u64,
+	dst: []u8,
+) -> (out: []u8, err: Error) {
+	total, terr := ens_span_total(4 + 2 * 32, len(lookup_address))
+	if terr != .None {
+		return nil, terr
+	}
+	w, werr := abi.word_writer_init(dst, total)
+	if werr != .None {
+		return nil, .Abi_Error
+	}
+	abi.word_put_selector(&w, ENS_REVERSE_COIN_SELECTOR)
+	abi.word_put_u64(&w, 64)
+	abi.word_put_u64(&w, coin_type)
+	abi.word_put_bytes(&w, lookup_address)
+	return ens_finish(&w)
+}
+
+@(private, require_results)
+ens_alloc_buf :: proc(size: int, allocator: runtime.Allocator) -> (buf: []u8, err: Error) {
+	if size < 0 {
+		return nil, .Abi_Error
+	}
+	out, aerr := make([]u8, size, allocator)
+	if aerr != nil {
+		return nil, .Abi_Error
+	}
+	return out, nil
 }
 
 // resolver_calldata builds ENS registry resolver(bytes32) calldata.
 @(require_results)
 resolver_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
-	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one(ENS_RESOLVER_SELECTOR, pts[:], vals[:], allocator)
+	return ens_fixed32_calldata(ENS_RESOLVER_SELECTOR, node, allocator)
 }
 
 // addr_calldata builds the EIP-137 addr(bytes32) resolver call.
 @(require_results)
 addr_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
-	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one(ENS_ADDR_SELECTOR, pts[:], vals[:], allocator)
+	return ens_fixed32_calldata(ENS_ADDR_SELECTOR, node, allocator)
 }
 
 // addr_multichain_calldata builds the ENSIP-9 multichain
@@ -116,15 +273,11 @@ addr_multichain_calldata :: proc(
 	coin_type: u64,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	pts := [2]abi.Abi_Type{
-		abi.Type_Fixed_Bytes{len = 32},
-		abi.Type_Uint{bits = 256},
+	buf, berr := ens_alloc_buf(ENS_ADDR_MULTICHAIN_CALLDATA_BYTES, allocator)
+	if berr != .None {
+		return nil, berr
 	}
-	vals := [2]abi.Abi_Value{
-		hash_value(node),
-		abi.Val_Uint{value = types.u256_from_u64(coin_type)},
-	}
-	return encode_one(ENS_ADDR_MULTICHAIN_SELECTOR, pts[:], vals[:], allocator)
+	return addr_multichain_calldata_buf(node, coin_type, buf)
 }
 
 // text_calldata builds the EIP-634 text(bytes32,string) resolver call.
@@ -134,31 +287,27 @@ text_calldata :: proc(
 	key: string,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	pts := [2]abi.Abi_Type{
-		abi.Type_Fixed_Bytes{len = 32},
-		abi.Type_String{},
+	total, terr := ens_span_total(4 + 2 * 32, len(key))
+	if terr != .None {
+		return nil, terr
 	}
-	vals := [2]abi.Abi_Value{
-		hash_value(node),
-		abi.Val_String{value = key},
+	buf, berr := ens_alloc_buf(total, allocator)
+	if berr != .None {
+		return nil, berr
 	}
-	return encode_one(ENS_TEXT_SELECTOR, pts[:], vals[:], allocator)
+	return text_calldata_buf(node, key, buf)
 }
 
 // contenthash_calldata builds the EIP-1577 contenthash(bytes32) call.
 @(require_results)
 contenthash_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
-	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one(ENS_CONTENTHASH_SELECTOR, pts[:], vals[:], allocator)
+	return ens_fixed32_calldata(ENS_CONTENTHASH_SELECTOR, node, allocator)
 }
 
 // name_calldata builds the EIP-181 name(bytes32) reverse-resolver call.
 @(require_results)
 name_calldata :: proc(node: types.Hash, allocator := context.allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Fixed_Bytes{len = 32}}
-	vals := [1]abi.Abi_Value{hash_value(node)}
-	return encode_one(ENS_NAME_SELECTOR, pts[:], vals[:], allocator)
+	return ens_fixed32_calldata(ENS_NAME_SELECTOR, node, allocator)
 }
 
 // resolve_calldata builds UniversalResolver resolve(bytes,bytes)
@@ -169,12 +318,15 @@ resolve_calldata :: proc(
 	data: []u8,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	pts := [2]abi.Abi_Type{abi.Type_Bytes{}, abi.Type_Bytes{}}
-	vals := [2]abi.Abi_Value{
-		abi.Val_Bytes{data = name_dns},
-		abi.Val_Bytes{data = data},
+	total, terr := ens_span_total(4 + 2 * 32, len(name_dns), len(data))
+	if terr != .None {
+		return nil, terr
 	}
-	return encode_one(ENS_RESOLVE_SELECTOR, pts[:], vals[:], allocator)
+	buf, berr := ens_alloc_buf(total, allocator)
+	if berr != .None {
+		return nil, berr
+	}
+	return resolve_calldata_buf(name_dns, data, buf)
 }
 
 // reverse_calldata builds the legacy UniversalResolver reverse(bytes)
@@ -182,9 +334,15 @@ resolve_calldata :: proc(
 // (<address>.addr.reverse).
 @(require_results)
 reverse_calldata :: proc(reverse_name_dns: []u8, allocator := context.allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Bytes{}}
-	vals := [1]abi.Abi_Value{abi.Val_Bytes{data = reverse_name_dns}}
-	return encode_one(ENS_REVERSE_SELECTOR, pts[:], vals[:], allocator)
+	total, terr := ens_span_total(4 + 32, len(reverse_name_dns))
+	if terr != .None {
+		return nil, terr
+	}
+	buf, berr := ens_alloc_buf(total, allocator)
+	if berr != .None {
+		return nil, berr
+	}
+	return reverse_calldata_buf(reverse_name_dns, buf)
 }
 
 // reverse_coin_calldata builds the ENSIP-19 UniversalResolver
@@ -197,206 +355,13 @@ reverse_coin_calldata :: proc(
 	coin_type: u64,
 	allocator := context.allocator,
 ) -> ([]u8, Error) {
-	pts := [2]abi.Abi_Type{abi.Type_Bytes{}, abi.Type_Uint{bits = 256}}
-	vals := [2]abi.Abi_Value{
-		abi.Val_Bytes{data = lookup_address},
-		abi.Val_Uint{value = types.u256_from_u64(coin_type)},
+	total, terr := ens_span_total(4 + 2 * 32, len(lookup_address))
+	if terr != .None {
+		return nil, terr
 	}
-	return encode_one(ENS_REVERSE_COIN_SELECTOR, pts[:], vals[:], allocator)
-}
-
-@(private, require_results)
-decode_address_single :: proc(data: []u8, allocator: runtime.Allocator) -> (types.Address, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Address{}}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return {}, .Invalid_Response
+	buf, berr := ens_alloc_buf(total, allocator)
+	if berr != .None {
+		return nil, berr
 	}
-	defer abi.values_destroy(vals, allocator)
-	if len(vals) != 1 {
-		return {}, .Invalid_Response
-	}
-	v, ok := vals[0].(abi.Val_Address)
-	if !ok {
-		return {}, .Invalid_Response
-	}
-	return v.value, .None
-}
-
-@(private, require_results)
-decode_string_single :: proc(data: []u8, allocator: runtime.Allocator) -> (string, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_String{}}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return "", .Invalid_Response
-	}
-	if len(vals) != 1 {
-		abi.values_destroy(vals, allocator)
-		return "", .Invalid_Response
-	}
-	v, ok := vals[0].(abi.Val_String)
-	if !ok {
-		abi.values_destroy(vals, allocator)
-		return "", .Invalid_Response
-	}
-	out := v.value
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
-	return out, .None
-}
-
-@(private, require_results)
-decode_bytes_single :: proc(data: []u8, allocator: runtime.Allocator) -> ([]u8, Error) {
-	pts := [1]abi.Abi_Type{abi.Type_Bytes{}}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return nil, .Invalid_Response
-	}
-	if len(vals) != 1 {
-		abi.values_destroy(vals, allocator)
-		return nil, .Invalid_Response
-	}
-	v, ok := vals[0].(abi.Val_Bytes)
-	if !ok {
-		abi.values_destroy(vals, allocator)
-		return nil, .Invalid_Response
-	}
-	out := v.data
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
-	return out, .None
-}
-
-// decode_resolver_result decodes an ENS registry resolver(bytes32)
-// return value.
-@(require_results)
-decode_resolver_result :: proc(data: []u8, allocator := context.allocator) -> (types.Address, Error) {
-	return decode_address_single(data, allocator)
-}
-
-// decode_addr_result decodes an addr(bytes32) return value.
-@(require_results)
-decode_addr_result :: proc(data: []u8, allocator := context.allocator) -> (types.Address, Error) {
-	return decode_address_single(data, allocator)
-}
-
-// decode_addr_multichain_result decodes an addr(bytes32,uint256) bytes
-// return value. The returned slice is owned by the caller.
-@(require_results)
-decode_addr_multichain_result :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error) {
-	return decode_bytes_single(data, allocator)
-}
-
-// decode_text_result decodes a text(bytes32,string) return value. The
-// returned string is owned by the caller.
-@(require_results)
-decode_text_result :: proc(data: []u8, allocator := context.allocator) -> (string, Error) {
-	return decode_string_single(data, allocator)
-}
-
-// decode_contenthash_result decodes a contenthash(bytes32) return
-// value. The returned slice is owned by the caller.
-@(require_results)
-decode_contenthash_result :: proc(data: []u8, allocator := context.allocator) -> ([]u8, Error) {
-	return decode_bytes_single(data, allocator)
-}
-
-// decode_name_result decodes a name(bytes32) return value. The returned
-// string is owned by the caller.
-@(require_results)
-decode_name_result :: proc(data: []u8, allocator := context.allocator) -> (string, Error) {
-	return decode_string_single(data, allocator)
-}
-
-// decode_resolve_result decodes UniversalResolver resolve(bytes,bytes)
-// return data as (bytes result, address resolver). result is owned by
-// the caller.
-@(require_results)
-decode_resolve_result :: proc(data: []u8, allocator := context.allocator) -> (Resolve_Result, Error) {
-	pts := [2]abi.Abi_Type{abi.Type_Bytes{}, abi.Type_Address{}}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return {}, .Invalid_Response
-	}
-	if len(vals) != 2 {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	raw, bytes_ok := vals[0].(abi.Val_Bytes)
-	addr, addr_ok := vals[1].(abi.Val_Address)
-	if !bytes_ok || !addr_ok {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	out := Resolve_Result{result = raw.data, resolver = addr.value}
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
-	return out, .None
-}
-
-// decode_reverse_result decodes the legacy UniversalResolver
-// reverse(bytes) return tuple.
-@(require_results)
-decode_reverse_result :: proc(data: []u8, allocator := context.allocator) -> (Reverse_Result, Error) {
-	pts := [4]abi.Abi_Type{
-		abi.Type_String{},
-		abi.Type_Address{},
-		abi.Type_Address{},
-		abi.Type_Address{},
-	}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return {}, .Invalid_Response
-	}
-	if len(vals) != 4 {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	name_v, name_ok := vals[0].(abi.Val_String)
-	addr_v, addr_ok := vals[1].(abi.Val_Address)
-	reverse_v, reverse_ok := vals[2].(abi.Val_Address)
-	resolver_v, resolver_ok := vals[3].(abi.Val_Address)
-	if !name_ok || !addr_ok || !reverse_ok || !resolver_ok {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	out := Reverse_Result{
-		name             = name_v.value,
-		address          = addr_v.value,
-		reverse_resolver = reverse_v.value,
-		resolver         = resolver_v.value,
-	}
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
-	return out, .None
-}
-
-// decode_reverse_coin_result decodes the ENSIP-19 UniversalResolver
-// reverse(bytes,uint256) return tuple. primary is owned by the caller.
-@(require_results)
-decode_reverse_coin_result :: proc(data: []u8, allocator := context.allocator) -> (Reverse_Coin_Result, Error) {
-	pts := [3]abi.Abi_Type{abi.Type_String{}, abi.Type_Address{}, abi.Type_Address{}}
-	vals, derr := abi.decode_params(pts[:], data, allocator)
-	if derr != .None {
-		return {}, .Invalid_Response
-	}
-	if len(vals) != 3 {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	name_v, name_ok := vals[0].(abi.Val_String)
-	resolver_v, resolver_ok := vals[1].(abi.Val_Address)
-	reverse_v, reverse_ok := vals[2].(abi.Val_Address)
-	if !name_ok || !resolver_ok || !reverse_ok {
-		abi.values_destroy(vals, allocator)
-		return {}, .Invalid_Response
-	}
-	out := Reverse_Coin_Result{
-		primary          = name_v.value,
-		resolver         = resolver_v.value,
-		reverse_resolver = reverse_v.value,
-	}
-	vals[0] = abi.Val_Uint{}
-	abi.values_destroy(vals, allocator)
-	return out, .None
+	return reverse_coin_calldata_buf(lookup_address, coin_type, buf)
 }

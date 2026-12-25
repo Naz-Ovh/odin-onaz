@@ -1,7 +1,6 @@
 package client
 
 import "base:runtime"
-import abi "onaz:chain/evm/abi"
 import rpc "onaz:chain/evm/rpc"
 
 // Synchronous Multicall3 paths share the checked caller-buffer codec and the
@@ -75,31 +74,7 @@ multicall3_sync_views_to_results :: proc(
 
 @(private, require_results)
 multicall3_sync_decode_count :: proc(data: []u8) -> (int, Error) {
-	if len(data) < MCBUF_WORD_BYTES + MCBUF_WORD_BYTES {
-		return 0, Error(abi.Error.Input_Too_Short)
-	}
-	top_word, top_ok := mcbuf_read_word(data, 0)
-	if !top_ok {
-		return 0, Error(abi.Error.Input_Too_Short)
-	}
-	top_offset, top_num_ok := mcbuf_word_u64(top_word)
-	if !top_num_ok || top_offset != u64(MCBUF_WORD_BYTES) {
-		return 0, Error(abi.Error.Invalid_Offset)
-	}
-	count_word, count_ok := mcbuf_read_word(data, MCBUF_WORD_BYTES)
-	if !count_ok {
-		return 0, Error(abi.Error.Input_Too_Short)
-	}
-	count64, count_num_ok := mcbuf_word_u64(count_word)
-	if !count_num_ok || count64 > u64(max(int)) {
-		return 0, Error(abi.Error.Invalid_Length)
-	}
-	elems_base := MCBUF_WORD_BYTES + MCBUF_WORD_BYTES
-	head_remaining := u64(len(data) - elems_base)
-	if count64 > head_remaining / u64(MCBUF_WORD_BYTES) {
-		return 0, Error(abi.Error.Input_Too_Short)
-	}
-	return int(count64), nil
+	return mcbuf_decode_count(data)
 }
 
 @(private, require_results)

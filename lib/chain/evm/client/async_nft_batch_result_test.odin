@@ -152,7 +152,7 @@ test_async_nft_batch_result_hex_and_header_errors :: proc(t: ^testing.T) {
 	async_read_test_delete_string(short_raw)
 
 	offset_buf: [32]u8
-	nft_wire_write_u64(offset_buf[:], 0, 32)
+	wp_put_u64_word(offset_buf[:], 0, 32)
 	offset_raw := anb_json_hex_result(offset_buf[:], context.allocator)
 	anb_expect_result_abi_error(t, &q, offset_raw, dst[:], sentinel, .Input_Too_Short)
 	async_read_test_delete_string(offset_raw)
@@ -160,7 +160,7 @@ test_async_nft_batch_result_hex_and_header_errors :: proc(t: ^testing.T) {
 	bad_offset := make([]u8, len(wire), context.allocator)
 	defer delete(bad_offset, context.allocator)
 	copy(bad_offset, wire)
-	nft_wire_write_u64(bad_offset, 0, 64)
+	wp_put_u64_word(bad_offset, 0, 64)
 	bad_offset_raw := anb_json_hex_result(bad_offset, context.allocator)
 	anb_expect_result_abi_error(t, &q, bad_offset_raw, dst[:], sentinel, .Invalid_Offset)
 	async_read_test_delete_string(bad_offset_raw)

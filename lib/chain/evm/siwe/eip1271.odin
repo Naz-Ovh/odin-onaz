@@ -51,18 +51,54 @@ eip1271_decode_result_bytes :: proc(raw: []u8) -> EIP1271_Result_Status {
 	if len(raw) != 32 {
 		return .Invalid_Length
 	}
-	for i in len(EIP1271_MAGIC_VALUE) ..< len(raw) {
-		if raw[i] != 0 {
-			return .Invalid_Padding
-		}
+	r := abi.word_reader_init(raw)
+	magic, merr := abi.word_reader_fixed_bytes(&r, len(EIP1271_MAGIC_VALUE))
+	if merr != .None {
+		return .Invalid_Padding
 	}
-	magic := EIP1271_MAGIC_VALUE
-	for i in 0 ..< len(magic) {
-		if raw[i] != magic[i] {
-			return .Invalid_Signature
-		}
+	if magic != EIP1271_MAGIC_VALUE {
+		return .Invalid_Signature
 	}
 	return .Valid
+}
+
+@(private, require_results)
+eip1271_calldata_required_bytes :: proc(sig_len: int) -> (int, abi.Error) {
+	span, serr := abi.word_bytes_span(sig_len)
+	if serr != .None {
+		return 0, serr
+	}
+	total, terr := abi.word_add_len(4 + 2 * abi.WORD_BYTES, span)
+	if terr != .None {
+		return 0, terr
+	}
+	return total, .None
+}
+
+@(private, require_results)
+eip1271_calldata_buf :: proc(
+	hash: types.Hash,
+	signature: []u8,
+	dst: []u8,
+) -> (out: []u8, err: abi.Error) {
+	total, terr := eip1271_calldata_required_bytes(len(signature))
+	if terr != .None {
+		return nil, terr
+	}
+	w, werr := abi.word_writer_init(dst, total)
+	if werr != .None {
+		return nil, werr
+	}
+	h := hash
+	abi.word_put_selector(&w, EIP1271_IS_VALID_SIGNATURE_SELECTOR)
+	abi.word_put_fixed_bytes(&w, h[:])
+	abi.word_put_u64(&w, 64)
+	abi.word_put_bytes(&w, signature)
+	res, derr := abi.word_writer_done(&w)
+	if derr != .None {
+		return nil, derr
+	}
+	return res, .None
 }
 
 // verify_eip1271 calls isValidSignature(bytes32 hash, bytes signature)
@@ -80,30 +116,23 @@ verify_eip1271 :: proc(
 	if c == nil {
 		return .Rpc_Error
 	}
-	param_types := [2]abi.Abi_Type{
-		abi.Type_Fixed_Bytes{len = 32},
-		abi.Type_Bytes{},
+	total, terr := eip1271_calldata_required_bytes(len(signature))
+	if terr != .None {
+		return .Invalid_Signature
 	}
-	values := [2]abi.Abi_Value{
-		abi.Val_Fixed_Bytes{data = hash, len = 32},
-		abi.Val_Bytes{data = signature},
+	calldata, aerr := make([]u8, total, allocator)
+	if aerr != nil {
+		return .Alloc_Failed
 	}
-	calldata, eerr := abi.encode_call_selector(
-		EIP1271_IS_VALID_SIGNATURE_SELECTOR,
-		param_types[:],
-		values[:],
-		allocator,
-	)
-	if eerr != .None {
-		if eerr == .Alloc_Failed {
-			return .Alloc_Failed
-		}
+	out, cerr := eip1271_calldata_buf(hash, signature, calldata)
+	if cerr != .None {
+		delete(calldata, allocator)
 		return .Invalid_Signature
 	}
 	defer delete(calldata, allocator)
 	ret, rerr := rpc.call(
 		&c.rpc,
-		rpc.Call_Request{to = address, data = calldata},
+		rpc.Call_Request{to = address, data = out},
 		rpc.Block_Tag_Name.Latest,
 		allocator,
 	)
