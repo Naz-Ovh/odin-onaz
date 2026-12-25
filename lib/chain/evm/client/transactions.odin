@@ -603,9 +603,10 @@ send_tx :: proc(c: ^Client, req: Tx_Request, allocator := context.allocator) -> 
 }
 
 // wait_for_receipt blocks the calling thread until hash has a receipt at
-// the requested confirmation depth or timeout elapses. The sleep between
-// polls is the only wait; poll_interval and timeout are time.Duration.
-// Release the returned receipt with rpc.receipt_destroy.
+// the requested confirmation depth or timeout elapses. A receipt without a
+// block number never proves depth > 1 and keeps polling. A nonpositive
+// poll_interval uses DEFAULT_RECEIPT_POLL_INTERVAL_MS. The sleep between
+// polls is the only wait; release the receipt with rpc.receipt_destroy.
 @(require_results)
 wait_for_receipt :: proc(
 	c: ^Client,
@@ -621,6 +622,10 @@ wait_for_receipt :: proc(
 	need := confirmations
 	if need == 0 {
 		need = 1
+	}
+	interval := poll_interval
+	if interval <= 0 {
+		interval = time.Duration(DEFAULT_RECEIPT_POLL_INTERVAL_MS) * time.Millisecond
 	}
 	start := time.tick_now()
 	for {
@@ -640,6 +645,8 @@ wait_for_receipt :: proc(
 					if head < block_number || head - block_number < need - 1 {
 						done = false
 					}
+				} else {
+					done = false
 				}
 			}
 			if done {
@@ -651,7 +658,7 @@ wait_for_receipt :: proc(
 		if elapsed >= timeout {
 			return {}, Error(Client_Error.Timeout)
 		}
-		delay := poll_interval
+		delay := interval
 		remaining := timeout - elapsed
 		if delay > remaining {
 			delay = remaining

@@ -25,6 +25,7 @@ package wallet
 import "core:crypto"
 import "core:crypto/hmac"
 import "core:encoding/endian"
+import "core:slice"
 import "core:strings"
 import bip39 "onaz:crypto/bip39"
 import vault "onaz:crypto/vault"
@@ -249,6 +250,22 @@ read_bytes :: proc(data: []u8, pos: ^int, length: u32) -> ([]u8, bool) {
 	return out, true
 }
 
+@(private, require_results)
+metadata_keys_duplicate :: proc(keys: []u64) -> bool {
+	slice.sort(keys)
+	for i in 1 ..< len(keys) {
+		if keys[i] == keys[i - 1] {
+			return true
+		}
+	}
+	return false
+}
+
+@(private, require_results)
+metadata_key_of :: proc(chain: Chain, index: u32) -> u64 {
+	return (u64(chain) << 32) | u64(index)
+}
+
 // metadata_parse decodes header metadata strictly into w.accounts and
 // w.hedera_ids. Any malformed, truncated, overflowing, duplicate or
 // trailing data returns .Corrupt. The caller owns w's allocator and
@@ -263,37 +280,70 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 	if u64(count) > u64(len(data) - pos) / 13 {
 		return .Corrupt
 	}
-	for _ in 0 ..< int(count) {
-		if pos >= len(data) {
+	if err := metadata_parse_accounts(w, data, &pos, int(count)); err != .None {
+		return err
+	}
+	hcount, hok := read_u32(data, &pos)
+	if !hok {
+		return .Corrupt
+	}
+	if u64(hcount) > u64(len(data) - pos) / 9 {
+		return .Corrupt
+	}
+	if err := metadata_parse_hedera_ids(w, data, &pos, int(hcount)); err != .None {
+		return err
+	}
+	if pos != len(data) {
+		return .Corrupt
+	}
+	return .None
+}
+
+@(private, require_results)
+metadata_parse_accounts :: proc(w: ^Wallet, data: []u8, pos: ^int, count: int) -> Error {
+	keys_stack: [64]u64
+	keys: []u64
+	keys_owned := false
+	defer if keys_owned {
+		delete(keys, w.allocator)
+	}
+	if count <= len(keys_stack) {
+		keys = keys_stack[:count]
+	} else {
+		allocated, kerr := make([]u64, count, w.allocator)
+		if kerr != nil {
+			return .Out_Of_Memory
+		}
+		keys = allocated
+		keys_owned = true
+	}
+	for i in 0 ..< count {
+		if pos^ >= len(data) {
 			return .Corrupt
 		}
-		chain, cerr := chain_from_byte(data[pos])
-		pos += 1
+		chain, cerr := chain_from_byte(data[pos^])
+		pos^ += 1
 		if cerr != .None {
 			return .Corrupt
 		}
-		index, iok := read_u32(data, &pos)
+		index, iok := read_u32(data, pos)
 		if !iok {
 			return .Corrupt
 		}
-		for existing in w.accounts {
-			if existing.chain == chain && existing.index == index {
-				return .Corrupt
-			}
-		}
-		label_len, lok := read_u32(data, &pos)
+		keys[i] = metadata_key_of(chain, index)
+		label_len, lok := read_u32(data, pos)
 		if !lok {
 			return .Corrupt
 		}
-		label_bytes, lblok := read_bytes(data, &pos, label_len)
+		label_bytes, lblok := read_bytes(data, pos, label_len)
 		if !lblok {
 			return .Corrupt
 		}
-		addr_len, aok := read_u32(data, &pos)
+		addr_len, aok := read_u32(data, pos)
 		if !aok {
 			return .Corrupt
 		}
-		addr_bytes, adok := read_bytes(data, &pos, addr_len)
+		addr_bytes, adok := read_bytes(data, pos, addr_len)
 		if !adok {
 			return .Corrupt
 		}
@@ -318,42 +368,55 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 			return .Out_Of_Memory
 		}
 	}
-	hcount, hok := read_u32(data, &pos)
-	if !hok {
+	if metadata_keys_duplicate(keys) {
 		return .Corrupt
 	}
-	if u64(hcount) > u64(len(data) - pos) / 9 {
-		return .Corrupt
+	return .None
+}
+
+@(private, require_results)
+metadata_parse_hedera_ids :: proc(w: ^Wallet, data: []u8, pos: ^int, count: int) -> Error {
+	keys_stack: [64]u64
+	keys: []u64
+	keys_owned := false
+	defer if keys_owned {
+		delete(keys, w.allocator)
 	}
-	for _ in 0 ..< int(hcount) {
-		if pos >= len(data) {
+	if count <= len(keys_stack) {
+		keys = keys_stack[:count]
+	} else {
+		allocated, kerr := make([]u64, count, w.allocator)
+		if kerr != nil {
+			return .Out_Of_Memory
+		}
+		keys = allocated
+		keys_owned = true
+	}
+	for i in 0 ..< count {
+		if pos^ >= len(data) {
 			return .Corrupt
 		}
-		chain, cerr := chain_from_byte(data[pos])
-		pos += 1
+		chain, cerr := chain_from_byte(data[pos^])
+		pos^ += 1
 		if cerr != .None {
 			return .Corrupt
 		}
 		if chain != .Hedera_Ed25519 && chain != .Hedera_Ecdsa {
 			return .Corrupt
 		}
-		index, iok := read_u32(data, &pos)
+		index, iok := read_u32(data, pos)
 		if !iok {
 			return .Corrupt
 		}
-		for existing in w.hedera_ids {
-			if existing.chain == chain && existing.index == index {
-				return .Corrupt
-			}
-		}
-		id_len, lok := read_u32(data, &pos)
+		keys[i] = metadata_key_of(chain, index)
+		id_len, lok := read_u32(data, pos)
 		if !lok {
 			return .Corrupt
 		}
 		if id_len == 0 || id_len > 128 {
 			return .Corrupt
 		}
-		id_bytes, idok := read_bytes(data, &pos, id_len)
+		id_bytes, idok := read_bytes(data, pos, id_len)
 		if !idok {
 			return .Corrupt
 		}
@@ -371,7 +434,7 @@ parse_metadata :: proc(w: ^Wallet, data: []u8) -> Error {
 			return .Out_Of_Memory
 		}
 	}
-	if pos != len(data) {
+	if metadata_keys_duplicate(keys) {
 		return .Corrupt
 	}
 	return .None

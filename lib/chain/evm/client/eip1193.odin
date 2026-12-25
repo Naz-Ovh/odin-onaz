@@ -3,6 +3,7 @@ package client
 import "base:runtime"
 import "core:strings"
 import abi "onaz:chain/evm/abi"
+import eip712 "onaz:chain/evm/eip712"
 import rpc "onaz:chain/evm/rpc"
 import signer "onaz:chain/evm/signer"
 import txpkg "onaz:chain/evm/tx"
@@ -103,6 +104,62 @@ check_approval :: proc(c: ^Client, req: Approval_Request) -> Error {
 		return nil
 	}
 	return Error(Eip1193_Error{code = EIP1193_USER_REJECTED, message = "User rejected the request"})
+}
+
+// typed_data_domain_chain returns the chainId named by a typed-data domain,
+// if any. A named chainId must be a uint256 that fits u64.
+@(private, require_results)
+typed_data_domain_chain :: proc(domain: eip712.Val_Struct) -> (chain_id: u64, named: bool, err: Error) {
+	for field in domain.fields {
+		if field.name != "chainId" {
+			continue
+		}
+		uv, ok := field.value.(eip712.Val_Uint)
+		if !ok {
+			return 0, true, invalid_params()
+		}
+		cid, cerr := types.u256_to_u64(uv.value)
+		if cerr != .None {
+			return 0, true, invalid_params()
+		}
+		return cid, true, nil
+	}
+	return 0, false, nil
+}
+
+// verify_approval_state re-checks signer, origin grant and (when requested)
+// the live chain after approval, returning the fresh signer to use.
+@(private, require_results)
+verify_approval_state :: proc(
+	c: ^Client,
+	caller: Wallet_Caller,
+	trusted_local: bool,
+	account: types.Address,
+	expected_chain: Maybe(u64),
+	allocator: runtime.Allocator,
+) -> (^signer.Signer, Error) {
+	// Transport I/O may re-enter the wallet, so check the chain first.
+	if want_chain, check_chain := expected_chain.?; check_chain {
+		now_chain, cerr := actual_chain_id(c, allocator)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if now_chain != want_chain {
+			return nil, Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
+		}
+	}
+	now_addr, has_now := client_signer_address(c)
+	if !has_now || now_addr != account {
+		return nil, unauthorized()
+	}
+	if oerr := require_origin_account(caller, trusted_local, account); oerr != nil {
+		return nil, oerr
+	}
+	s, has_signer := &c.signer.?
+	if !has_signer {
+		return nil, unauthorized()
+	}
+	return s, nil
 }
 
 // wallet_handle_request answers one EIP-1193 JSON-RPC request in legacy

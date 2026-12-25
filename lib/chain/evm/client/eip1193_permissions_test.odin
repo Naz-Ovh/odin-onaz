@@ -52,7 +52,10 @@ delete_origin_result :: proc(result: string) {
 
 @(test)
 test_origin_request_grant_and_isolation :: proc(t: ^testing.T) {
-	c := make_origin_client(t, rpc.Mock_Transport{}, ANVIL0_KEY)
+	mock := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+		{method = "eth_chainId", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x1"}`},
+	}}
+	c := make_origin_client(t, mock, ANVIL0_KEY)
 	defer client_destroy(&c)
 	perms := origin_permissions_init()
 	defer origin_permissions_destroy(&perms)

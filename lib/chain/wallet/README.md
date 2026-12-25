@@ -203,6 +203,9 @@ Test coverage:
   and borrowed-input round trips, native save/load byte parity, exact 1 MiB
   boundary (bytes and native file path), malformed checksum/header/metadata/MAC
   rejection, and allocation failure at every load point plus encode/save OOM.
+- Duplicate account/Hedera keys reject with `.Corrupt`; metadata loading
+  sorts keys and uses a small stack buffer for typical wallets, with a
+  regression test guarding linear-log growth on large crafted metadata.
 
 ## Credits
 

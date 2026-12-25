@@ -480,6 +480,9 @@ destroy_partial_fields :: proc(fields: []Field, count: int, allocator := context
 			delete(fields[i].type, allocator)
 		}
 	}
+	if len(fields) > 0 {
+		delete(fields, allocator)
+	}
 }
 
 // build_field_from_obj fills one Field by cloning its name/type.

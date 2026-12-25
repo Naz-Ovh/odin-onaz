@@ -1,5 +1,6 @@
 package eip712
 
+import "base:runtime"
 import types "onaz:chain/evm/types"
 
 // EIP-712 data encoding: hash_struct, domain_separator,
@@ -18,9 +19,9 @@ import types "onaz:chain/evm/types"
 // encode_base_value encodes one non-array value to its 32-byte
 // EIP-712 word. chain_buf/chain_len describe the direct struct-type
 // chain leading here, for cycle detection in hash_struct_internal.
-@(require_results)
-encode_base_value :: proc(
-	defs: []Struct_Def,
+@(private, require_results)
+encode_base_value_ctx :: proc(
+	ctx: ^Hash_Context,
 	info: Base_Info,
 	base: string,
 	value: Value,
@@ -96,16 +97,35 @@ encode_base_value :: proc(
 		if !ok {
 			return {}, .Type_Mismatch
 		}
-		return hash_struct_internal(defs, base, sv, allocator, depth, chain_buf, chain_len)
+		return hash_struct_ctx(ctx, base, sv, allocator, depth, chain_buf, chain_len)
 	}
 	return {}, .Invalid_Type
 }
 
+@(require_results)
+encode_base_value :: proc(
+	defs: []Struct_Def,
+	info: Base_Info,
+	base: string,
+	value: Value,
+	allocator := context.allocator,
+	depth := 0,
+	chain_buf: ^[MAX_DEPTH]string = nil,
+	chain_len := 0,
+) -> (types.Hash, Error) {
+	ctx: Hash_Context = ---
+	if cerr := hash_context_init(&ctx, defs, allocator); cerr != .None {
+		return {}, cerr
+	}
+	defer hash_context_destroy(&ctx)
+	return encode_base_value_ctx(&ctx, info, base, value, allocator, depth, chain_buf, chain_len)
+}
+
 // encode_value encodes value under the full type string type_str to
 // its 32-byte EIP-712 word, peeling one array suffix at a time.
-@(require_results)
-encode_value :: proc(
-	defs: []Struct_Def,
+@(private, require_results)
+encode_value_ctx :: proc(
+	ctx: ^Hash_Context,
 	type_str: string,
 	value: Value,
 	allocator := context.allocator,
@@ -136,7 +156,7 @@ encode_value :: proc(
 			return {}, .Alloc_Failed
 		}
 		for i in 0 ..< len(arr.items) {
-			enc, eerr := encode_value(defs, elem_type, arr.items[i], allocator, depth + 1, chain_buf, 0)
+			enc, eerr := encode_value_ctx(ctx, elem_type, arr.items[i], allocator, depth + 1, nil, 0)
 			if eerr != .None {
 				delete(concat, allocator)
 				return {}, eerr
@@ -151,16 +171,34 @@ encode_value :: proc(
 	if cerr != .None {
 		return {}, cerr
 	}
-	return encode_base_value(defs, info, type_str, value, allocator, depth, chain_buf, chain_len)
+	return encode_base_value_ctx(ctx, info, type_str, value, allocator, depth, chain_buf, chain_len)
+}
+
+@(require_results)
+encode_value :: proc(
+	defs: []Struct_Def,
+	type_str: string,
+	value: Value,
+	allocator := context.allocator,
+	depth := 0,
+	chain_buf: ^[MAX_DEPTH]string = nil,
+	chain_len := 0,
+) -> (types.Hash, Error) {
+	ctx: Hash_Context = ---
+	if cerr := hash_context_init(&ctx, defs, allocator); cerr != .None {
+		return {}, cerr
+	}
+	defer hash_context_destroy(&ctx)
+	return encode_value_ctx(&ctx, type_str, value, allocator, depth, chain_buf, chain_len)
 }
 
 // hash_struct_internal is hash_struct with explicit nesting depth
 // and direct-chain cycle tracking. chain_buf[0..<chain_len] holds
 // the struct types on the current direct (non-array) path; array
-// element encoding restarts the chain at length 0.
-@(require_results)
-hash_struct_internal :: proc(
-	defs: []Struct_Def,
+// element encoding starts a fresh chain without touching that path.
+@(private, require_results)
+hash_struct_ctx :: proc(
+	ctx: ^Hash_Context,
 	primary_type: string,
 	data: Val_Struct,
 	allocator := context.allocator,
@@ -173,7 +211,7 @@ hash_struct_internal :: proc(
 	}
 	if chain_buf == nil {
 		local_buf: [MAX_DEPTH]string
-		return hash_struct_internal(defs, primary_type, data, allocator, depth, &local_buf, 0)
+		return hash_struct_ctx(ctx, primary_type, data, allocator, depth, &local_buf, 0)
 	}
 	for i in 0 ..< chain_len {
 		if chain_buf[i] == primary_type {
@@ -183,23 +221,23 @@ hash_struct_internal :: proc(
 	if chain_len >= MAX_DEPTH {
 		return {}, .Max_Depth_Exceeded
 	}
-	def_idx := find_struct_index(defs, primary_type)
+	def_idx := schema_find_index(&ctx.schema, primary_type)
 	if def_idx < 0 {
 		return {}, .Unknown_Type
 	}
-	th, terr := type_hash(defs, primary_type, allocator)
+	th, terr := type_hash_cached(ctx, def_idx, allocator)
 	if terr != .None {
 		return {}, terr
 	}
 	chain_buf[chain_len] = primary_type
-	n_fields := len(defs[def_idx].fields)
+	n_fields := len(ctx.schema.defs[def_idx].fields)
 	concat, aerr := make([]u8, 32 * (1 + n_fields), allocator)
 	if aerr != nil {
 		return {}, .Alloc_Failed
 	}
 	copy(concat[:32], th[:])
 	for fi in 0 ..< n_fields {
-		field := defs[def_idx].fields[fi]
+		field := ctx.schema.defs[def_idx].fields[fi]
 		found := -1
 		for vi in 0 ..< len(data.fields) {
 			if data.fields[vi].name == field.name {
@@ -211,7 +249,7 @@ hash_struct_internal :: proc(
 			delete(concat, allocator)
 			return {}, .Missing_Field
 		}
-		enc, eerr := encode_value(defs, field.type, data.fields[found].value, allocator, depth + 1, chain_buf, chain_len + 1)
+		enc, eerr := encode_value_ctx(ctx, field.type, data.fields[found].value, allocator, depth + 1, chain_buf, chain_len + 1)
 		if eerr != .None {
 			delete(concat, allocator)
 			return {}, eerr
@@ -221,6 +259,24 @@ hash_struct_internal :: proc(
 	h := types.keccak256(concat)
 	delete(concat, allocator)
 	return h, .None
+}
+
+@(require_results)
+hash_struct_internal :: proc(
+	defs: []Struct_Def,
+	primary_type: string,
+	data: Val_Struct,
+	allocator := context.allocator,
+	depth := 0,
+	chain_buf: ^[MAX_DEPTH]string = nil,
+	chain_len := 0,
+) -> (types.Hash, Error) {
+	ctx: Hash_Context = ---
+	if cerr := hash_context_init(&ctx, defs, allocator); cerr != .None {
+		return {}, cerr
+	}
+	defer hash_context_destroy(&ctx)
+	return hash_struct_ctx(&ctx, primary_type, data, allocator, depth, chain_buf, chain_len)
 }
 
 // hash_struct returns keccak256(typeHash || encodeData(data)) for
@@ -234,7 +290,12 @@ hash_struct :: proc(
 	allocator := context.allocator,
 ) -> (types.Hash, Error) {
 	chain_buf: [MAX_DEPTH]string
-	return hash_struct_internal(defs, primary_type, data, allocator, 0, &chain_buf, 0)
+	ctx: Hash_Context = ---
+	if cerr := hash_context_init(&ctx, defs, allocator); cerr != .None {
+		return {}, cerr
+	}
+	defer hash_context_destroy(&ctx)
+	return hash_struct_ctx(&ctx, primary_type, data, allocator, 0, &chain_buf, 0)
 }
 
 // domain_separator hashes the standard EIP712Domain struct holding
@@ -349,20 +410,305 @@ signing_hash_with_domain :: proc(
 // domainHash), following alloy-dyn-abi / MetaMask behaviour.
 @(require_results)
 typed_data_signing_hash :: proc(td: Typed_Data, allocator := context.allocator) -> (types.Hash, Error) {
-	if find_struct_index(td.types, "EIP712Domain") < 0 {
-		return {}, .Unknown_Type
+	ctx: Hash_Context = ---
+	if cerr := hash_context_init(&ctx, td.types, allocator); cerr != .None {
+		return {}, cerr
 	}
-	dh, herr := hash_struct(td.types, "EIP712Domain", td.domain, allocator)
+	chain_buf: [MAX_DEPTH]string
+	dh, herr := hash_struct_ctx(&ctx, "EIP712Domain", td.domain, allocator, 0, &chain_buf, 0)
 	if herr != .None {
+		hash_context_destroy(&ctx)
 		return {}, herr
 	}
 	prefix := [2]u8{0x19, 0x01}
 	if td.primary_type == "EIP712Domain" {
-		return types.keccak256_multi(prefix[:], dh[:]), .None
+		res := types.keccak256_multi(prefix[:], dh[:])
+		hash_context_destroy(&ctx)
+		return res, .None
 	}
-	mh, merr := hash_struct(td.types, td.primary_type, td.message, allocator)
+	mh, merr := hash_struct_ctx(&ctx, td.primary_type, td.message, allocator, 0, &chain_buf, 0)
+	hash_context_destroy(&ctx)
 	if merr != .None {
 		return {}, merr
 	}
 	return types.keccak256_multi(prefix[:], dh[:], mh[:]), .None
+}
+
+@(private)
+SMALL_SCHEMA_DEFS :: 4
+
+@(private)
+Type_Hash_Entry :: struct {
+	computed: bool,
+	hash:     types.Hash,
+}
+
+// Schema_Context indexes one schema for a top-level call. Small schemas use
+// a linear name scan with no heap allocations; large ones index once.
+@(private)
+Schema_Context :: struct {
+	defs:         []Struct_Def,
+	allocator:    runtime.Allocator,
+	index_mapped: bool,
+	index_map:    map[string]int,
+	seen_owned:   bool,
+	seen_small:   [SMALL_SCHEMA_DEFS]bool,
+	seen_flags:   []bool,
+}
+
+// Hash_Context shares one schema index and typeHash cache through a hash call.
+@(private)
+Hash_Context :: struct {
+	schema:      Schema_Context,
+	allocator:   runtime.Allocator,
+	cache_owned: bool,
+	cache_small: [SMALL_SCHEMA_DEFS]Type_Hash_Entry,
+	cache:       []Type_Hash_Entry,
+}
+
+@(private, require_results)
+schema_context_init :: proc(
+	ctx: ^Schema_Context,
+	defs: []Struct_Def,
+	allocator: runtime.Allocator,
+) -> Error {
+	ctx.defs = defs
+	ctx.allocator = allocator
+	ctx.index_mapped = false
+	ctx.index_map = nil
+	ctx.seen_owned = false
+	ctx.seen_flags = nil
+	if len(defs) <= SMALL_SCHEMA_DEFS {
+		for i in 0 ..< len(defs) {
+			ctx.seen_small[i] = false
+		}
+		ctx.seen_flags = ctx.seen_small[:len(defs)]
+		return .None
+	}
+	index_map, maerr := make(map[string]int, len(defs), allocator)
+	if maerr != nil {
+		return .Alloc_Failed
+	}
+	ctx.index_map = index_map
+	for def, i in defs {
+		if _, exists := ctx.index_map[def.name]; exists {
+			continue
+		}
+		if _, insert_err := map_insert(&ctx.index_map, def.name, i); insert_err != nil {
+			delete(ctx.index_map)
+			ctx.index_map = nil
+			return .Alloc_Failed
+		}
+	}
+	for def in defs {
+		got, found := ctx.index_map[def.name]
+		if !found || got < 0 || got >= len(defs) || defs[got].name != def.name {
+			delete(ctx.index_map)
+			ctx.index_map = nil
+			return .Alloc_Failed
+		}
+	}
+	seen_flags, serr := make([]bool, len(defs), allocator)
+	if serr != nil {
+		delete(ctx.index_map)
+		ctx.index_map = nil
+		return .Alloc_Failed
+	}
+	ctx.index_mapped = true
+	ctx.seen_owned = true
+	ctx.seen_flags = seen_flags
+	return .None
+}
+
+@(private)
+schema_context_destroy :: #force_inline proc(ctx: ^Schema_Context) {
+	if ctx.index_mapped {
+		delete(ctx.index_map)
+		ctx.index_mapped = false
+		ctx.index_map = nil
+	}
+	if ctx.seen_owned {
+		delete(ctx.seen_flags, ctx.allocator)
+		ctx.seen_owned = false
+		ctx.seen_flags = nil
+	}
+}
+
+@(private, require_results)
+schema_find_index :: #force_inline proc(ctx: ^Schema_Context, name: string) -> int {
+	if ctx.index_mapped {
+		idx, found := ctx.index_map[name]
+		if !found {
+			return -1
+		}
+		return idx
+	}
+	for def, i in ctx.defs {
+		if def.name == name {
+			return i
+		}
+	}
+	return -1
+}
+
+@(private, require_results)
+hash_context_init :: #force_inline proc(
+	ctx: ^Hash_Context,
+	defs: []Struct_Def,
+	allocator: runtime.Allocator,
+) -> Error {
+	ctx.allocator = allocator
+	ctx.cache_owned = false
+	if len(defs) <= SMALL_SCHEMA_DEFS {
+		ctx.schema.defs = defs
+		ctx.schema.allocator = allocator
+		ctx.schema.index_mapped = false
+		ctx.schema.seen_owned = false
+		for i in 0 ..< len(defs) {
+			ctx.schema.seen_small[i] = false
+			ctx.cache_small[i].computed = false
+		}
+		ctx.schema.seen_flags = ctx.schema.seen_small[:len(defs)]
+		ctx.cache = ctx.cache_small[:len(defs)]
+		return .None
+	}
+	ctx.cache = nil
+	if serr := schema_context_init(&ctx.schema, defs, allocator); serr != .None {
+		return serr
+	}
+	cache, cerr := make([]Type_Hash_Entry, len(defs), allocator)
+	if cerr != nil {
+		schema_context_destroy(&ctx.schema)
+		return .Alloc_Failed
+	}
+	ctx.cache = cache
+	ctx.cache_owned = true
+	return .None
+}
+
+@(private)
+hash_context_destroy :: #force_inline proc(ctx: ^Hash_Context) {
+	if ctx.cache_owned {
+		delete(ctx.cache, ctx.allocator)
+	}
+	schema_context_destroy(&ctx.schema)
+}
+
+@(private, require_results)
+type_hash_cached :: #force_inline proc(
+	ctx: ^Hash_Context,
+	def_idx: int,
+	allocator: runtime.Allocator,
+) -> (types.Hash, Error) {
+	entry := &ctx.cache[def_idx]
+	if entry.computed {
+		return entry.hash, .None
+	}
+	name := ctx.schema.defs[def_idx].name
+	h, err := type_hash_with_schema(&ctx.schema, name, def_idx, allocator)
+	if err != .None {
+		return {}, err
+	}
+	entry.hash = h
+	entry.computed = true
+	return h, .None
+}
+
+@(private)
+clear_schema_seen :: #force_inline proc(
+	ctx: ^Schema_Context,
+	primary_idx: int,
+	visited: ^[dynamic]string,
+) {
+	if !ctx.index_mapped {
+		for i in 0 ..< len(ctx.seen_flags) {
+			ctx.seen_flags[i] = false
+		}
+		return
+	}
+	ctx.seen_flags[primary_idx] = false
+	// visited[0] is the primary type; only appended deps can mark others.
+	for name in visited^[1:] {
+		idx := schema_find_index(ctx, name)
+		if idx >= 0 {
+			ctx.seen_flags[idx] = false
+		}
+	}
+}
+
+@(private, require_results)
+collect_deps_indexed :: proc(
+	ctx: ^Schema_Context,
+	visited: ^[dynamic]string,
+	def_idx: int,
+	depth: int,
+) -> Error {
+	if depth > MAX_DEPTH {
+		return .Max_Depth_Exceeded
+	}
+	for field in ctx.defs[def_idx].fields {
+		// Exact scalar spellings cannot be struct references or arrays.
+		switch field.type {
+		case "address", "bool", "string", "bytes", "bytes32",
+		     "uint", "uint8", "uint256", "int", "int8", "int256":
+			continue
+		}
+		base, _, serr := split_type(field.type)
+		if serr != .None {
+			return serr
+		}
+		info, cerr := classify_base(base)
+		if cerr != .None {
+			return cerr
+		}
+		if info.kind != .Struct {
+			continue
+		}
+		idx := schema_find_index(ctx, base)
+		if idx < 0 {
+			return .Unknown_Type
+		}
+		if ctx.seen_flags[idx] {
+			continue
+		}
+		_, aerr := append(visited, ctx.defs[idx].name)
+		if aerr != nil {
+			return .Alloc_Failed
+		}
+		ctx.seen_flags[idx] = true
+		if rerr := collect_deps_indexed(ctx, visited, idx, depth + 1); rerr != .None {
+			return rerr
+		}
+	}
+	return .None
+}
+
+// collect_deps appends every struct type transitively referenced by
+// defs[def_idx] (base types of all fields, arrays stripped) to
+// visited, recursing into newly found types. visited is pre-seeded
+// with the primary type, so recursive references terminate instead
+// of looping. Chain depth beyond MAX_DEPTH is .Max_Depth_Exceeded.
+@(require_results)
+collect_deps :: proc(
+	defs: []Struct_Def,
+	def_idx: int,
+	visited: ^[dynamic]string,
+	depth: int,
+	allocator := context.allocator,
+) -> Error {
+	if def_idx < 0 || def_idx >= len(defs) {
+		return .Unknown_Type
+	}
+	ctx: Schema_Context = ---
+	if serr := schema_context_init(&ctx, defs, allocator); serr != .None {
+		return serr
+	}
+	defer schema_context_destroy(&ctx)
+	for name in visited^ {
+		idx := schema_find_index(&ctx, name)
+		if idx >= 0 {
+			ctx.seen_flags[idx] = true
+		}
+	}
+	return collect_deps_indexed(&ctx, visited, def_idx, depth)
 }

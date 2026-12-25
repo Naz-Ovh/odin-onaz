@@ -67,10 +67,16 @@ wallet_eth_accounts :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bo
 	if aerr := check_approval(c, req); aerr != nil {
 		return "", aerr
 	}
-	if gerr := origin_permissions_grant(caller.permissions, caller.origin, addr); gerr != nil {
+	// The prompt may have rotated or removed the signer: never grant or
+	// return an address that the hook did not approve.
+	now_addr, has_now := client_signer_address(c)
+	if !has_now || now_addr != addr {
+		return "", unauthorized()
+	}
+	if gerr := origin_permissions_grant(caller.permissions, caller.origin, now_addr); gerr != nil {
 		return "", gerr
 	}
-	return format_accounts_json(addr, true, allocator)
+	return format_accounts_json(now_addr, true, allocator)
 }
 
 @(private, require_results)
@@ -116,7 +122,11 @@ wallet_personal_sign :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: b
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
 	}
-	sig, serr := signer.signer_sign_message(s, data)
+	fresh, verr := verify_approval_state(c, caller, trusted_local, signer_addr, nil, allocator)
+	if verr != nil {
+		return "", verr
+	}
+	sig, serr := signer.signer_sign_message(fresh, data)
 	if serr != .None {
 		return "", Error(serr)
 	}
@@ -169,9 +179,13 @@ wallet_eth_sign :: proc(c: ^Client, caller: Wallet_Caller, trusted_local: bool, 
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
 	}
+	fresh, verr := verify_approval_state(c, caller, trusted_local, signer_addr, nil, allocator)
+	if verr != nil {
+		return "", verr
+	}
 	hash: types.Hash
 	copy(hash[:], data)
-	sig, serr := signer.signer_sign_hash(s, hash)
+	sig, serr := signer.signer_sign_hash(fresh, hash)
 	if serr != .None {
 		return "", Error(serr)
 	}
@@ -213,18 +227,39 @@ wallet_sign_typed_data_v4 :: proc(c: ^Client, caller: Wallet_Caller, trusted_loc
 		return "", invalid_params()
 	}
 	defer eip712.typed_data_destroy(&td, allocator)
+	domain_chain, names_chain, domain_err := typed_data_domain_chain(td.domain)
+	if domain_err != nil {
+		return "", domain_err
+	}
+	approval_chain := c.chain_id
+	expected_chain: Maybe(u64) = nil
+	if names_chain {
+		active_chain, acerr := actual_chain_id(c, allocator)
+		if acerr != nil {
+			return "", acerr
+		}
+		if active_chain != domain_chain {
+			return "", Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain mismatch"})
+		}
+		approval_chain = active_chain
+		expected_chain = domain_chain
+	}
 	req := Approval_Request{
 		method          = "eth_signTypedData_v4",
 		params_json     = params_json,
 		account         = signer_addr,
-		chain_id        = c.chain_id,
+		chain_id        = approval_chain,
 		typed_data_json = transmute([]u8)typed_json,
 		origin          = caller.origin,
 	}
 	if aerr2 := check_approval(c, req); aerr2 != nil {
 		return "", aerr2
 	}
-	sig, serr := signer.signer_sign_typed_data(s, &td, allocator)
+	fresh, verr := verify_approval_state(c, caller, trusted_local, signer_addr, expected_chain, allocator)
+	if verr != nil {
+		return "", verr
+	}
+	sig, serr := signer.signer_sign_typed_data(fresh, &td, allocator)
 	if serr != .None {
 		return "", Error(serr)
 	}
@@ -373,19 +408,8 @@ wallet_send_transaction :: proc(c: ^Client, caller: Wallet_Caller, trusted_local
 	// The prompt may have taken time or mutated wallet state: verify the
 	// same signer, the same permission and the same actual chain still
 	// hold before signing. Never refill; any drift rejects the request.
-	now_addr, has_now := client_signer_address(c)
-	if !has_now || now_addr != signer_addr {
-		return "", unauthorized()
-	}
-	if oerr := require_origin_account(caller, trusted_local, signer_addr); oerr != nil {
-		return "", oerr
-	}
-	now_chain, now_err := actual_chain_id(c, allocator)
-	if now_err != nil {
-		return "", now_err
-	}
-	if now_chain != filled_chain {
-		return "", Error(Eip1193_Error{code = EIP1193_INVALID_PARAMS, message = "Chain changed"})
+	if _, verr := verify_approval_state(c, caller, trusted_local, signer_addr, filled_chain, allocator); verr != nil {
+		return "", verr
 	}
 	hash, serr := send_filled_tx(c, filled, allocator)
 	if serr != nil {

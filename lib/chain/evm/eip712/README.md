@@ -60,6 +60,12 @@ are `.Type_Mismatch`; values outside the declared bit width
 (including negative values for `uintN`) are `.Out_Of_Range`; a struct
 type repeated along a direct field chain is `.Cyclic_Type` (recursion
 through arrays, which can terminate with an empty array, is allowed).
+Primitive widths must use canonical Solidity spellings: leading-zero
+forms such as `uint08`, `int08` and `bytes01` are `.Invalid_Type`.
+Dependency collection (`encode_type`) indexes struct names once, and
+top-level hashing caches each struct type's typeHash for that call, so
+large schemas and struct arrays avoid repeated linear scans. Small
+schemas use an allocation-free linear index.
 
 ## Memory / ownership
 

@@ -87,7 +87,9 @@ test_eip1193_sign_typed_data_v4_mail :: proc(t: ^testing.T) {
 	local, lerr := signer.from_hex(ANVIL0_KEY)
 	testing.expect_value(t, lerr, signer.Error.None)
 	s: signer.Signer = local
-	mock := rpc.Mock_Transport{}
+	mock := rpc.Mock_Transport{entries = []rpc.Mock_Entry{
+		{method = "eth_chainId", params = "", response = `{"jsonrpc":"2.0","id":1,"result":"0x1"}`},
+	}}
 	c := client_init(rpc.client_init(mock), s)
 	defer client_destroy(&c)
 	b := strings.builder_make(context.allocator)

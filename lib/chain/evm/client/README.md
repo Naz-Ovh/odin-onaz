@@ -60,8 +60,10 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
   the client signer and calls `eth_sendRawTransaction`.
 - `wait_for_receipt(c, hash, confirmations := 1, timeout, poll_interval,
   allocator) -> (rpc.Receipt, Error)` blocks the calling thread; the sleep
-  between polls is the only wait. The receipt is caller-owned
-  (`rpc.receipt_destroy`).
+  between polls is the only wait. A receipt without a block number cannot
+  satisfy `confirmations > 1` and keeps polling until timeout; a
+  nonpositive `poll_interval` uses the default one-second interval. The
+  receipt is caller-owned (`rpc.receipt_destroy`).
 - `call_contract(c, to, function, args, block, allocator)` and
   `call_contract(c, to, selector, param_types, args, return_types, block,
   allocator)` return owned `[]abi.Abi_Value` values. Reverts with data are
@@ -100,7 +102,13 @@ low-level calldata, `rpc`, `signer` and `tx` calls.
   fills the transaction once, shows the approval hook the complete filled
   transaction (`Approval_Request.tx` and `filled_tx`), and verifies the
   signer, origin permission and actual chain are unchanged before
-  broadcasting that same filled transaction without refilling.
+  broadcasting that same filled transaction without refilling. Every
+  signing method uses the same post-approval check: the signer must still
+  exist with the approved address, the origin grant must still hold, and
+  typed data whose domain names `chainId` must still match the live chain;
+  then signing uses the fresh signer. `eth_requestAccounts` also rejects
+  if the signer rotated while the prompt was open, rather than granting
+  or returning the old address.
   `wallet_switchEthereumChain` builds a fresh candidate RPC client through
   `client_set_switch_chain_provider(c, user, hook)`, verifies the
   candidate's actual chain id, and only then swaps it in and updates the

@@ -1,5 +1,7 @@
 package eip712
 
+import "base:runtime"
+import "core:slice"
 import "core:strings"
 import types "onaz:chain/evm/types"
 
@@ -183,6 +185,16 @@ parse_digits_u64 :: proc(s: string) -> (u64, bool) {
 	return v, true
 }
 
+// parse_canonical_width parses a positive decimal width with no leading
+// zeros, so non-canonical spellings such as uint08 and bytes01 reject.
+@(require_results)
+parse_canonical_width :: proc(digits: string) -> (u64, bool) {
+	if len(digits) == 0 || (len(digits) > 1 && digits[0] == '0') {
+		return 0, false
+	}
+	return parse_digits_u64(digits)
+}
+
 // classify_base validates a base type (no array suffixes). Known
 // primitives return their kind; any other valid identifier is a
 // struct reference (existence is checked against the defs); anything
@@ -198,27 +210,29 @@ classify_base :: proc(base: string) -> (Base_Info, Error) {
 		return {kind = .String}, .None
 	case "bytes":
 		return {kind = .Bytes}, .None
-	case "uint":
+	case "uint", "uint256":
 		return {kind = .Uint, bits = 256}, .None
-	case "int":
+	case "int", "int256":
 		return {kind = .Int, bits = 256}, .None
+	case "bytes32":
+		return {kind = .Fixed_Bytes, size = 32}, .None
 	}
 	if strings.has_prefix(base, "uint") && len(base) > 4 {
-		bits64, ok := parse_digits_u64(base[4:])
+		bits64, ok := parse_canonical_width(base[4:])
 		if !ok || bits64 < 8 || bits64 > 256 || bits64 % 8 != 0 {
 			return {}, .Invalid_Type
 		}
 		return {kind = .Uint, bits = int(bits64)}, .None
 	}
 	if strings.has_prefix(base, "int") && len(base) > 3 {
-		bits64, ok := parse_digits_u64(base[3:])
+		bits64, ok := parse_canonical_width(base[3:])
 		if !ok || bits64 < 8 || bits64 > 256 || bits64 % 8 != 0 {
 			return {}, .Invalid_Type
 		}
 		return {kind = .Int, bits = int(bits64)}, .None
 	}
 	if strings.has_prefix(base, "bytes") && len(base) > 5 {
-		n64, ok := parse_digits_u64(base[5:])
+		n64, ok := parse_canonical_width(base[5:])
 		if !ok || n64 < 1 || n64 > 32 {
 			return {}, .Invalid_Type
 		}
@@ -352,19 +366,17 @@ compare_strings :: proc(a: string, b: string) -> int {
 	return -1 if len(a) < len(b) else 1
 }
 
-// sort_strings insertion-sorts list in ascending byte order. The
-// dependency lists in EIP-712 encoding are tiny, so O(n^2) is fine
-// and allocation-free.
+@(private)
+string_less :: proc(a, b: string) -> bool {
+	return compare_strings(a, b) < 0
+}
+
+// sort_strings sorts list in ascending byte order, allocation-free.
 sort_strings :: proc(list: []string) {
-	for i in 1 ..< len(list) {
-		key := list[i]
-		j := i - 1
-		for j >= 0 && compare_strings(list[j], key) > 0 {
-			list[j + 1] = list[j]
-			j -= 1
-		}
-		list[j + 1] = key
+	if len(list) < 2 {
+		return
 	}
+	slice.sort_by(list, string_less)
 }
 
 // clone_string_alloc copies s into allocator ("" for empty input).
@@ -394,53 +406,6 @@ bwrite_byte :: proc(b: ^strings.Builder, c: u8) -> Error {
 	_, aerr := strings.write_byte(b, c)
 	if aerr != nil {
 		return .Alloc_Failed
-	}
-	return .None
-}
-
-// collect_deps appends every struct type transitively referenced by
-// defs[def_idx] (base types of all fields, arrays stripped) to
-// visited, recursing into newly found types. visited is pre-seeded
-// with the primary type, so recursive references terminate instead
-// of looping. Chain depth beyond MAX_DEPTH is .Max_Depth_Exceeded.
-@(require_results)
-collect_deps :: proc(
-	defs: []Struct_Def,
-	def_idx: int,
-	visited: ^[dynamic]string,
-	depth: int,
-	allocator := context.allocator,
-) -> Error {
-	if depth > MAX_DEPTH {
-		return .Max_Depth_Exceeded
-	}
-	for i in 0 ..< len(defs[def_idx].fields) {
-		field := defs[def_idx].fields[i]
-		base, _, serr := split_type(field.type)
-		if serr != .None {
-			return serr
-		}
-		info, cerr := classify_base(base)
-		if cerr != .None {
-			return cerr
-		}
-		if info.kind != .Struct {
-			continue
-		}
-		idx := find_struct_index(defs, base)
-		if idx < 0 {
-			return .Unknown_Type
-		}
-		if contains_string(visited[:], base) {
-			continue
-		}
-		_, aerr := append(visited, defs[idx].name)
-		if aerr != nil {
-			return .Alloc_Failed
-		}
-		if rerr := collect_deps(defs, idx, visited, depth + 1, allocator); rerr != .None {
-			return rerr
-		}
 	}
 	return .None
 }
@@ -492,40 +457,64 @@ encode_type :: proc(
 	if p_idx < 0 {
 		return "", .Unknown_Type
 	}
+	ctx: Schema_Context = ---
+	if serr := schema_context_init(&ctx, defs, allocator); serr != .None {
+		return "", serr
+	}
+	defer schema_context_destroy(&ctx)
+	return encode_type_with_schema(&ctx, primary_type, p_idx, allocator)
+}
+
+@(private, require_results)
+encode_type_with_schema :: proc(
+	ctx: ^Schema_Context,
+	primary_type: string,
+	def_idx: int,
+	allocator: runtime.Allocator,
+) -> (string, Error) {
 	visited: [dynamic]string
 	visited.allocator = allocator
-	_, aerr := append(&visited, defs[p_idx].name)
+	_, aerr := append(&visited, ctx.defs[def_idx].name)
 	if aerr != nil {
-		delete(visited)
 		return "", .Alloc_Failed
 	}
-	if cerr := collect_deps(defs, p_idx, &visited, 0, allocator); cerr != .None {
+	ctx.seen_flags[def_idx] = true
+	cerr := collect_deps_indexed(ctx, &visited, def_idx, 0)
+	if cerr != .None {
+		clear_schema_seen(ctx, def_idx, &visited)
 		delete(visited)
 		return "", cerr
 	}
 	sort_strings(visited[:])
 	b, berr := strings.builder_make(allocator)
 	if berr != nil {
+		clear_schema_seen(ctx, def_idx, &visited)
 		delete(visited)
 		return "", .Alloc_Failed
 	}
-	if werr := write_struct_encoding(&b, &defs[p_idx]); werr != .None {
+	werr := write_struct_encoding(&b, &ctx.defs[def_idx])
+	if werr == .None {
+		for name in visited {
+			if name == primary_type {
+				continue
+			}
+			idx := schema_find_index(ctx, name)
+			if idx < 0 {
+				werr = .Unknown_Type
+				break
+			}
+			werr = write_struct_encoding(&b, &ctx.defs[idx])
+			if werr != .None {
+				break
+			}
+		}
+	}
+	clear_schema_seen(ctx, def_idx, &visited)
+	delete(visited)
+	if werr != .None {
 		strings.builder_destroy(&b)
-		delete(visited)
 		return "", werr
 	}
-	for name in visited {
-		if name == primary_type {
-			continue
-		}
-		idx := find_struct_index(defs, name)
-		if werr := write_struct_encoding(&b, &defs[idx]); werr != .None {
-			strings.builder_destroy(&b)
-			delete(visited)
-			return "", werr
-		}
-	}
-	delete(visited)
 	return strings.to_string(b), .None
 }
 
@@ -536,7 +525,26 @@ type_hash :: proc(
 	primary_type: string,
 	allocator := context.allocator,
 ) -> (types.Hash, Error) {
-	enc, eerr := encode_type(defs, primary_type, allocator)
+	p_idx := find_struct_index(defs, primary_type)
+	if p_idx < 0 {
+		return {}, .Unknown_Type
+	}
+	ctx: Schema_Context = ---
+	if serr := schema_context_init(&ctx, defs, allocator); serr != .None {
+		return {}, serr
+	}
+	defer schema_context_destroy(&ctx)
+	return type_hash_with_schema(&ctx, primary_type, p_idx, allocator)
+}
+
+@(private, require_results)
+type_hash_with_schema :: proc(
+	ctx: ^Schema_Context,
+	primary_type: string,
+	def_idx: int,
+	allocator: runtime.Allocator,
+) -> (types.Hash, Error) {
+	enc, eerr := encode_type_with_schema(ctx, primary_type, def_idx, allocator)
 	if eerr != .None {
 		return {}, eerr
 	}
