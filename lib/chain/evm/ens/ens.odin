@@ -39,6 +39,8 @@ Error :: enum {
 	Whole_Script_Confusable,
 	Duplicate_NSM,
 	Excessive_NSM,
+	Invalid_Query,
+	Stale_Response,
 }
 
 // ENS registry on Ethereum mainnet (ENSIP-1 / EIP-137). Source:

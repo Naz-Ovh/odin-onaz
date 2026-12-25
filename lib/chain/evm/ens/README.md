@@ -69,6 +69,59 @@ proxy on Ethereum mainnet and testnets (source:
 mapped to the package's `Error` enum; RPC errors are released before
 returning.
 
+### Asynchronous lookups
+
+Every high-level lookup has an asynchronous form driven by
+`rpc.Async_Session`, using the same calldata encoder and strict result
+decoders as the synchronous path. Queries require an explicit non-nil
+block tag and nonzero resolver address; invalid queries return
+`.Invalid_Query` before touching the session. Responses stay bounded by
+the session's `max_response_bytes`.
+
+- `async_resolve_address_request(q, allocator) -> (Async_Request, Error)`
+  and `async_get_text_request(q, allocator)` prepare one owned `eth_call`
+  descriptor. `async_request_descriptor(&req)` returns the borrowed
+  `client.Async_Read_Request`; pass `req.method`, `req.user` and
+  `req.build` to `fetch_adapter_begin_builder` or another browser
+  adapter, then call `async_request_destroy(&req)`.
+- The native session path is
+  `async_resolve_address_begin(s, q, allocator) -> (id, body, Error)`,
+  `async_resolve_address_complete(s, id, response, allocator) -> (types.Address, Error)`
+  and `async_resolve_address_cancel(s, id) -> bool`.
+  `async_resolve_address_result(result, allocator)` decodes a browser
+  adapter's raw JSON result.
+- `async_get_text_begin`, `async_get_text_complete`,
+  `async_get_text_cancel` and `async_get_text_result` mirror the address
+  path. The returned text is owned by the caller.
+- `async_lookup_address_begin(s, &state, &q, allocator)` starts the
+  reverse step in an `Async_Lookup_Address_State`.
+  `async_lookup_address_complete(s, &state, id, response)` returns an
+  `Async_Lookup_Address_Outcome`: a next owned `id` and `body` to send
+  while the forward step is pending, or `done = true` with the owned
+  confirmed `name`. Both steps keep the same resolver address and block
+  tag, and the forward result must equal the queried address or
+  `.Forward_Mismatch` is returned.
+  `async_lookup_address_cancel(s, &state)` drops the pending step and
+  releases state storage; `async_lookup_address_abort(&state)` releases
+  state without touching a transport.
+- For a browser-managed flow,
+  `async_lookup_address_start(&state, &q, allocator)` returns the first
+  `Async_Request`. After the adapter returns its id, call
+  `async_lookup_address_on_sent(&state, id)`. Feed each raw adapter
+  result to
+  `async_lookup_address_step(&state, id, result) -> (Async_Lookup_Address_Update, Error)`;
+  a non-done update owns the next `request`, while a done update owns
+  `name`. `async_lookup_address_pending_id(&state)` exposes the current
+  id for adapter cancellation.
+
+Stale or mismatched ids are ignored without mutating lookup state and
+return `.Stale_Response`; native single-step completion for a stale or
+cancelled session id returns `.Rpc_Transport_Error`, matching
+`rpc.async_complete`. Start/begin pins the allocator used for the flow's
+owned primary name, next requests and final result, so release them with
+that allocator. CCIP-Read (offchain lookup) is unchanged from the
+synchronous path.
+
 ### Low-level
 
 - Normalization (`ensip15.odin`, `ensip15_token.odin`,
@@ -164,14 +217,28 @@ trie over FE0F-optional variants.
 | `ensip15_checks.odin` | Fenced, script-group, NSM and whole-script checks. |
 | `ensip15_tables_generated.odin` | Generated ENSIP-15 tables (DO NOT EDIT; see `tools/ensip15_gen`). |
 | `calldata.odin` | ABI calldata builders, result decoders, ENSIP-11 coin types. |
-| `resolve.odin` | High-level Universal Resolver resolution through `client`/`rpc`. |
+| `resolve.odin` | High-level Universal Resolver resolution through `client`/`rpc` and shared encoders/decoders. |
+| `async_request.odin` | Owned async `eth_call` descriptor, strict JSON result framing and RPC error mapping. |
+| `async_resolve.odin` | Async address and text lookups (request/begin/complete/cancel/result). |
+| `async_lookup.odin` | Async two-step reverse-plus-forward lookup state machine. |
 | `ens_test.odin` | Namehash/DNS/calldata vectors and mocked-RPC resolution tests. |
+| `async_resolve_test.odin` | Async known-answer, malformed, oversized, revert, cancel and stale tests. |
+| `async_lookup_test.odin` | Async reverse confirmation, mismatch, validation and allocation-failure sweeps. |
+| `async_test_helpers_test.odin` | Shared allocation, response and fixture helpers for async tests. |
 | `ensip15_test.odin` | ENSIP-15 subset, error-detail, beautify, low-level and full-suite tests. |
 | `example/main.odin` | Offline normalization and resolution demo. |
 
 ## Tests
 
 `odin test chain/evm/ens -collection:onaz=. -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`
+
+Async coverage includes known answers and sync equality for address, text
+and reverse lookups, exact request wire and shared resolver/block tag
+across both reverse steps, forward mismatch, malformed and empty
+responses, oversized session and ABI results, revert mapping, cancel at
+each step, stale responses, and allocation-failure sweeps at zero leaks.
+The browser runtime suite in `examples/evm_browser/ens_test` runs the
+async lookups through the Fetch adapter against a loopback fixture.
 
 Covers EIP-137 namehash vectors (`""`, `eth`, `foo.eth`), ENS docs
 vectors (`vitalik.eth`, `ens.eth`, `labelhash("eth")`), alloy-ens DNS
