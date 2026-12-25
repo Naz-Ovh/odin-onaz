@@ -240,7 +240,7 @@ bundler_tracker_poll_ready :: proc(t: ^Bundler_Tracker) -> bool {
 @(private)
 bundler_tracker_poll_params :: proc(user: rawptr, b: ^strings.Builder) {
 	t := (^Bundler_Tracker)(user)
-	_ = rpc.param_hash(b, t.user_op_hash)
+	rpc.param_hash(b, t.user_op_hash)
 }
 
 // tracker_prepare_poll marks one due poll prepared and returns the borrowed
