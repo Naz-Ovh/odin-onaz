@@ -151,9 +151,29 @@ cursor_read_number :: proc(c: ^Cursor) -> (Parsed_Number, Error) {
 	if c.pos >= n {
 		return Parsed_Number{}, make_error(c.src, n, .Eof, "unexpected end of input")
 	}
-	pn := parse_number(c.src, c.pos)
-	if pn.err_code != .None {
-		return Parsed_Number{}, make_error(c.src, c.pos, pn.err_code, "invalid JSON number")
+	pn: Parsed_Number
+	fn, fnext, ok := try_parse_number_fast(c.src, c.pos)
+	if ok {
+		pn.next_pos = fnext
+		switch Kind(fn.tag & 0xff) {
+		case .Int:
+			pn.kind = .Int
+			pn.i_val = i64(fn.payload)
+		case .Uint:
+			pn.kind = .Uint
+			pn.u_val = fn.payload
+		case .Float:
+			pn.kind = .Float
+			pn.f_val = transmute(f64)fn.payload
+		case .Null, .Bool, .String, .Array, .Object:
+			ok = false
+		}
+	}
+	if !ok {
+		pn = parse_number(c.src, c.pos)
+		if pn.err_code != .None {
+			return Parsed_Number{}, make_error(c.src, c.pos, pn.err_code, "invalid JSON number")
+		}
 	}
 	end := pn.next_pos
 	if end < n && !is_value_delim(c.src[end]) {
@@ -208,9 +228,27 @@ cursor_read_f64 :: proc(c: ^Cursor) -> (f64, Error) {
 	return 0, make_error(c.src, c.pos, .Number, "JSON number is not a float")
 }
 
+@(private, require_results)
+// Bounds: caller guarantees quote_pos < len(src); scan_string_clean/segment guard
+// their spans; returns a borrowed clean slice only when fully validated clean ASCII.
+fast_clean_string :: #force_inline proc "contextless" (src: []u8, quote_pos: int) -> (s: string, next_pos: int, ok: bool) {
+	end, state := scan_string_clean(src, quote_pos)
+	if state == 0 {
+		return transmute(string)src[quote_pos + 1:end], end + 1, true
+	}
+	if state == 3 {
+		e2, term, ec2, _ := scan_string_segment(src, end)
+		if ec2 == .None && term == '"' {
+			return transmute(string)src[quote_pos + 1:e2], e2 + 1, true
+		}
+	}
+	return "", 0, false
+}
+
 // read_string_token parses a JSON string whose opening quote is at c.pos.
 // Unescaped strings borrow zero-copy from c.src. Escaped strings are decoded
-// into scratch after clearing it and returned as a view into scratch.
+// into scratch after clearing it and returned as a view into scratch. Callers
+// try fast_clean_string first.
 @(private, require_results)
 read_string_token :: proc(c: ^Cursor, scratch: ^[dynamic]u8) -> (s: string, escaped: bool, err: Error) {
 	r := scan_string_fast(c.src, c.pos)
@@ -245,6 +283,10 @@ cursor_read_string :: proc(c: ^Cursor, scratch: ^[dynamic]u8) -> (s: string, esc
 	if c.src[c.pos] != '"' {
 		return "", false, make_error(c.src, c.pos, .Syntax, "expected string")
 	}
+	if plain, next_pos, ok := fast_clean_string(c.src, c.pos); ok {
+		c.pos = next_pos
+		return plain, false, Error{}
+	}
 	return read_string_token(c, scratch)
 }
 
@@ -259,6 +301,18 @@ cursor_read_string_alloc :: proc(c: ^Cursor, alloc: runtime.Allocator, copy_unes
 		return "", make_error(c.src, c.pos, .Syntax, "expected string")
 	}
 	start := c.pos
+	if plain, next_pos, ok := fast_clean_string(c.src, start); ok {
+		if !copy_unescaped {
+			c.pos = next_pos
+			return plain, Error{}
+		}
+		owned, aerr := strings.clone(plain, alloc)
+		if aerr != nil {
+			return "", make_error(c.src, start, .No_Mem, "out of memory")
+		}
+		c.pos = next_pos
+		return owned, Error{}
+	}
 	r := scan_string_fast(c.src, start)
 	if r.err_code != .None {
 		return "", make_error(c.src, r.err_pos, r.err_code, "invalid JSON string")
@@ -349,6 +403,16 @@ cursor_next_elem :: proc(c: ^Cursor, first: ^bool) -> (has_more: bool, err: Erro
 		return false, make_error(c.src, c.pos, .Syntax, "expected ',' or ']' in array")
 	}
 	c.pos += 1
+	if c.pos < n && c.src[c.pos] > ' ' {
+		next := c.src[c.pos]
+		if next == ']' {
+			return false, make_error(c.src, c.pos, .Syntax, "trailing comma in array")
+		}
+		if next == ',' || next == '}' || next == ':' {
+			return false, make_error(c.src, c.pos, .Syntax, "unexpected character in array")
+		}
+		return true, Error{}
+	}
 	cursor_skip_ws(c)
 	if c.pos >= n {
 		return false, make_error(c.src, n, .Eof, "unexpected end of array")
@@ -413,12 +477,18 @@ cursor_next_field :: proc(c: ^Cursor, first: ^bool, key_scratch: ^[dynamic]u8) -
 			return "", false, make_error(c.src, c.pos, .Syntax, "expected ',' or '}' in object")
 		}
 		c.pos += 1
-		cursor_skip_ws(c)
-		if c.pos >= n {
-			return "", false, make_error(c.src, n, .Eof, "unexpected end of object")
-		}
-		if c.src[c.pos] == '}' {
-			return "", false, make_error(c.src, c.pos, .Syntax, "trailing comma in object")
+		if c.pos < n && c.src[c.pos] > ' ' {
+			if c.src[c.pos] == '}' {
+				return "", false, make_error(c.src, c.pos, .Syntax, "trailing comma in object")
+			}
+		} else {
+			cursor_skip_ws(c)
+			if c.pos >= n {
+				return "", false, make_error(c.src, n, .Eof, "unexpected end of object")
+			}
+			if c.src[c.pos] == '}' {
+				return "", false, make_error(c.src, c.pos, .Syntax, "trailing comma in object")
+			}
 		}
 	}
 	if c.pos >= n {
@@ -427,9 +497,21 @@ cursor_next_field :: proc(c: ^Cursor, first: ^bool, key_scratch: ^[dynamic]u8) -
 	if c.src[c.pos] != '"' {
 		return "", false, make_error(c.src, c.pos, .Syntax, "expected string field name")
 	}
-	key_out, _, kerr := read_string_token(c, key_scratch)
-	if kerr.code != .None {
-		return "", false, kerr
+	key_out: string
+	kerr: Error
+	if plain, next_pos, ok := fast_clean_string(c.src, c.pos); ok {
+		key_out = plain
+		c.pos = next_pos
+	} else {
+		key_out, _, kerr = read_string_token(c, key_scratch)
+		if kerr.code != .None {
+			return "", false, kerr
+		}
+	}
+	if c.pos + 1 < n && c.src[c.pos] == ':' && c.src[c.pos + 1] > ' ' {
+		c.pos += 1
+		first^ = false
+		return key_out, true, Error{}
 	}
 	cursor_skip_ws(c)
 	if c.pos >= n {
@@ -442,123 +524,4 @@ cursor_next_field :: proc(c: ^Cursor, first: ^bool, key_scratch: ^[dynamic]u8) -
 	cursor_skip_ws(c)
 	first^ = false
 	return key_out, true, Error{}
-}
-
-@(require_results)
-cursor_skip :: proc(c: ^Cursor) -> Error {
-	cursor_skip_ws(c)
-	max_depth := cursor_max_depth(c)
-	if c.depth > max_depth {
-		return make_error(c.src, c.pos, .Depth, "maximum nesting depth exceeded")
-	}
-	next, ec, ep := skip_value(c.src, c.pos, max_depth - c.depth)
-	if ec != .None {
-		return make_error(c.src, ep, ec, "invalid JSON value")
-	}
-	c.pos = next
-	return Error{}
-}
-
-@(require_results)
-cursor_read_raw :: proc(c: ^Cursor) -> (raw: []u8, err: Error) {
-	cursor_skip_ws(c)
-	start := c.pos
-	max_depth := cursor_max_depth(c)
-	if c.depth > max_depth {
-		return nil, make_error(c.src, c.pos, .Depth, "maximum nesting depth exceeded")
-	}
-	next, ec, ep := skip_value(c.src, start, max_depth - c.depth)
-	if ec != .None {
-		return nil, make_error(c.src, ep, ec, "invalid JSON value")
-	}
-	c.pos = next
-	return c.src[start:next], Error{}
-}
-
-@(require_results)
-cursor_find_field :: proc(c: ^Cursor, target_key: string, key_scratch: ^[dynamic]u8 = nil) -> (found: bool, err: Error) {
-	enter_err := cursor_enter_object(c)
-	if enter_err.code != .None {
-		return false, enter_err
-	}
-	first := true
-	for {
-		key, has_more, ferr := cursor_next_field(c, &first, key_scratch)
-		if ferr.code != .None {
-			return false, ferr
-		}
-		if !has_more {
-			return false, Error{}
-		}
-		if key == target_key {
-			return true, Error{}
-		}
-		skip_err := cursor_skip(c)
-		if skip_err.code != .None {
-			return false, skip_err
-		}
-	}
-}
-
-// cursor_finish_object consumes the remaining fields of the current object
-// after the value of a field found with cursor_find_field (or iterated with
-// cursor_next_field) has been read. It validates and skips all remaining
-// fields and consumes the closing '}'.
-@(require_results)
-cursor_finish_object :: proc(c: ^Cursor) -> Error {
-	n := len(c.src)
-	for {
-		cursor_skip_ws(c)
-		if c.pos >= n {
-			return make_error(c.src, n, .Eof, "unexpected end of object")
-		}
-		ch := c.src[c.pos]
-		if ch == '}' {
-			c.pos += 1
-			if c.depth > 0 {
-				c.depth -= 1
-			}
-			return Error{}
-		}
-		if ch != ',' {
-			return make_error(c.src, c.pos, .Syntax, "expected ',' or '}' in object")
-		}
-		c.pos += 1
-		cursor_skip_ws(c)
-		if c.pos >= n {
-			return make_error(c.src, n, .Eof, "unexpected end of object")
-		}
-		if c.src[c.pos] == '}' {
-			return make_error(c.src, c.pos, .Syntax, "trailing comma in object")
-		}
-		if c.src[c.pos] != '"' {
-			return make_error(c.src, c.pos, .Syntax, "expected string field name")
-		}
-		next, ec, ep := skip_json_string(c.src, c.pos)
-		if ec != .None {
-			return make_error(c.src, ep, ec, "invalid string field name")
-		}
-		c.pos = next
-		cursor_skip_ws(c)
-		if c.pos >= n {
-			return make_error(c.src, n, .Eof, "unexpected end of input")
-		}
-		if c.src[c.pos] != ':' {
-			return make_error(c.src, c.pos, .Syntax, "expected ':' after field name")
-		}
-		c.pos += 1
-		serr := cursor_skip(c)
-		if serr.code != .None {
-			return serr
-		}
-	}
-}
-
-@(require_results)
-cursor_finish_trailing :: proc(c: ^Cursor) -> Error {
-	cursor_skip_ws(c)
-	if c.pos < len(c.src) {
-		return make_error(c.src, c.pos, .Trailing, "trailing data after JSON value")
-	}
-	return Error{}
 }

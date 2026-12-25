@@ -64,7 +64,8 @@ if v, ok := njson.object_get(&doc, doc.root, "n"); ok {
 | [numbers_tables.odin](numbers_tables.odin) | `rodata` lookup tables for Eisel-Lemire, Schubfach, and 2-digit formatting. |
 | [parser.odin](parser.odin) | Single-pass direct-write flat DOM parser (`parse`, `parse_bytes`, `document_destroy`). |
 | [dom.odin](dom.odin) | Typed getters (`node_as_*`), `array_iter`/`array_at`, and `object_iter`/`object_get`. |
-| [cursor.odin](cursor.odin) | Zero-allocation On-Demand `Cursor` API (`cursor_next_elem`, `cursor_next_field`, `cursor_find_field`, `cursor_skip`). |
+| [cursor.odin](cursor.odin) | Zero-allocation On-Demand `Cursor` reader API (`cursor_enter_*`, `cursor_next_elem`, `cursor_next_field`, `cursor_read_*`). |
+| [skip_value.odin](skip_value.odin) | Iterative validated value skipper and cursor navigation (`cursor_skip`, `cursor_read_raw`, `cursor_find_field`, finish helpers). |
 | [emit.odin](emit.odin) | Pretty DOM serializer (`emit`, `emit_bytes`, `emit_to_buffer`) and shared SIMD string writers. |
 | [emit_fast.odin](emit_fast.odin) | Register-resident compact writer with wide copies, SIMD escapes and overflow-safe growth. |
 | [unmarshal.odin](unmarshal.odin) | Direct-from-`Cursor` struct unmarshaler (`unmarshal`, `unmarshal_string`, `unmarshal_any`). |
