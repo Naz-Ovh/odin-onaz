@@ -189,6 +189,40 @@ test_parse_type_depth :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_parse_type_tuple_suffix_depth_tracks_validate :: proc(t: ^testing.T) {
+	make_nested := proc(count: int) -> string {
+		inner := strings.builder_make()
+		strings.write_string(&inner, "uint256")
+		for _ in 0 ..< count {
+			next := strings.builder_make()
+			strings.write_byte(&next, '(')
+			strings.write_string(&next, strings.to_string(inner))
+			strings.write_string(&next, ")[]")
+			strings.builder_destroy(&inner)
+			inner = next
+		}
+		s, _ := strings.clone(strings.to_string(inner))
+		strings.builder_destroy(&inner)
+		return s
+	}
+	// Each (X)[] layer is an array plus a tuple, so 16 layers reach
+	// depth 32 (the documented limit) and 17 layers reach depth 34.
+	ok_sig := make_nested(16)
+	defer delete(ok_sig)
+	ok_t, ok_err := parse_type(ok_sig)
+	testing.expect_value(t, ok_err, Error.None)
+	if ok_err == Error.None {
+		testing.expect_value(t, validate_type(ok_t), Error.None)
+		type_destroy(&ok_t)
+	}
+	bad_sig := make_nested(17)
+	defer delete(bad_sig)
+	bad_t, bad_err := parse_type(bad_sig)
+	testing.expect_value(t, bad_err, Error.Max_Depth_Exceeded)
+	type_destroy(&bad_t)
+}
+
+@(test)
 test_type_dynamic_head_words :: proc(t: ^testing.T) {
 	cases := [11]struct {
 		sig:     string,

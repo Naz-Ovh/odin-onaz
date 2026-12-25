@@ -54,12 +54,9 @@ pow10_u256 :: proc(decimals: u8) -> (U256, Error) {
 
 // --- Hex parsing / formatting ---
 
-// u256_from_hex parses hex with an optional 0x/0X prefix. Empty input,
-// a bare prefix, and non-hex digits are .Invalid_Hex; values above
-// 2^256-1 are .Overflow. Leading zeros are accepted.
-@(require_results)
-u256_from_hex :: proc(s: string) -> (U256, Error) {
-	t := strip_hex_prefix(s)
+// u256_parse_hex_digits parses a non-empty run of hex digits without a prefix.
+@(private, require_results)
+u256_parse_hex_digits :: proc(t: string) -> (U256, Error) {
 	if len(t) == 0 {
 		return {}, .Invalid_Hex
 	}
@@ -78,6 +75,14 @@ u256_from_hex :: proc(s: string) -> (U256, Error) {
 	return v, .None
 }
 
+// u256_from_hex parses hex with an optional 0x/0X prefix. Empty input,
+// a bare prefix, and non-hex digits are .Invalid_Hex; values above
+// 2^256-1 are .Overflow. Leading zeros are accepted.
+@(require_results)
+u256_from_hex :: proc(s: string) -> (U256, Error) {
+	return u256_parse_hex_digits(strip_hex_prefix(s))
+}
+
 // u256_from_quantity_hex parses an Ethereum JSON-RPC QUANTITY: a
 // mandatory 0x prefix, at least one digit, and no leading zeros
 // ("0x0" is valid, "0x01" and "0x" are not).
@@ -90,7 +95,7 @@ u256_from_quantity_hex :: proc(s: string) -> (U256, Error) {
 	if len(t) > 1 && t[0] == '0' {
 		return {}, .Invalid_Hex
 	}
-	return u256_from_hex(t)
+	return u256_parse_hex_digits(t)
 }
 
 // u256_to_hex_buf writes "0x" plus the full 64 lowercase hex digits

@@ -84,12 +84,16 @@ parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context
 		if !has_comp {
 			return {}, .Invalid_Json
 		}
-		comps, cerr := parse_component_params(comp_val, allocator, type_depth + 1)
+		rest := type_str[5:]
+		wraps := count_suffix_wraps(rest, 0)
+		if wraps > MAX_DEPTH - type_depth {
+			return {}, .Max_Depth_Exceeded
+		}
+		comps, cerr := parse_component_params(comp_val, allocator, type_depth + wraps + 1)
 		if cerr != .None {
 			return {}, cerr
 		}
 		base := Abi_Type(Type_Tuple{components = comps})
-		rest := type_str[5:]
 		pos := 0
 		wrapped, werr := apply_type_suffixes(rest, &pos, type_depth, base, allocator)
 		if werr != .None {
@@ -102,9 +106,15 @@ parse_json_type :: proc(type_str: string, obj: json.Object, allocator := context
 		}
 		return wrapped, .None
 	}
-	t, perr := parse_type(type_str, allocator)
+	pos := 0
+	t, perr := parse_type_at(type_str, &pos, type_depth, allocator)
 	if perr != .None {
 		return {}, map_json_type_error(perr)
+	}
+	skip_spaces(type_str, &pos)
+	if pos != len(type_str) {
+		type_destroy(&t, allocator)
+		return {}, .Invalid_Json
 	}
 	return t, .None
 }

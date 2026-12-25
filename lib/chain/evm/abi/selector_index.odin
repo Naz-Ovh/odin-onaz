@@ -99,7 +99,9 @@ selector_build_entries :: proc(
 
 // selector_index_build_functions builds a typed function index from immutable
 // borrowed definitions and caller-owned entries. On any failure a zero index is
-// returned; all failure checks happen before entries are written.
+// returned; all failure checks happen before entries are written. Contract:
+// scratch must not overlap the definitions or entries slices or anything they
+// reference; overlap with referenced memory is caller misuse and is not detected.
 @(require_results)
 selector_index_build_functions :: proc(
 	definitions: []Abi_Function,
@@ -114,7 +116,8 @@ selector_index_build_functions :: proc(
 }
 
 // selector_index_build_errors builds a typed custom-error index with the same
-// caller-owned storage and failure semantics as selector_index_build_functions.
+// caller-owned storage and failure semantics as selector_index_build_functions,
+// including the scratch non-overlap contract.
 @(require_results)
 selector_index_build_errors :: proc(
 	definitions: []Abi_Error,

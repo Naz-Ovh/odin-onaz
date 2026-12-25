@@ -228,10 +228,13 @@ check_repeated_count :: proc(elem: Abi_Type, count: u64, data: []u8, seq_pos: in
 }
 
 // decode_composite_at decodes fixed-array, dynamic-array and
-// tuple values at pos (the composite cases of decode_value_at,
-// which has already validated t at this depth).
+// tuple values at pos. It validates t at depth before decoding; the
+// internal budget path relies on that one entry check.
 @(require_results)
 decode_composite_at :: proc(t: Abi_Type, data: []u8, pos: int, allocator := context.allocator, depth := 0) -> (Abi_Value, Error) {
+	if verr := validate_type(t, depth); verr != .None {
+		return {}, verr
+	}
 	budget := Decode_Budget{}
 	return decode_composite_at_budget(t, data, pos, allocator, depth, &budget)
 }

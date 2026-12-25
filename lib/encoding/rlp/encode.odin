@@ -362,8 +362,14 @@ encode_list_items_alloc :: proc(items: [][]u8, allocator := context.allocator) -
 		}
 		payload_len += len(item)
 	}
+	cap_hint := payload_len
+	header_len := list_header_len(payload_len)
+	if header_len > max(int) - payload_len {
+		return nil, .Length_Overflow
+	}
+	cap_hint += header_len
 	e: Encoder
-	if err := encoder_init(&e, payload_len + list_header_len(payload_len), allocator); err != .None {
+	if err := encoder_init(&e, cap_hint, allocator); err != .None {
 		return nil, err
 	}
 	defer encoder_destroy(&e)

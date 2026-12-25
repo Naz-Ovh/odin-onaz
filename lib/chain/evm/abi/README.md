@@ -86,6 +86,12 @@ Everything allocating takes an explicit allocator parameter
 - Every error path frees partial allocations; the test suite runs
   with -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true and reports zero
   leaks, including all adversarial decode cases.
+- Selector lookup and index build write canonical signatures into the
+  caller-supplied scratch slice. Scratch must not overlap the definitions
+  or entries slices, or anything they reference (names, parameter slices,
+  nested tuple types). Overlap with the slice storage itself is reported
+  as Aliasing; overlap with referenced memory is caller misuse and is not
+  detected, avoiding a deep walk on the lookup hot path.
 
 ## Imports
 

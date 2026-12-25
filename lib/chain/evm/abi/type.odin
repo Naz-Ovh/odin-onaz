@@ -98,6 +98,58 @@ parse_base_word :: proc(word: string) -> (Abi_Type, Error) {
 	return {}, .Invalid_Type
 }
 
+// find_matching_paren returns the index of the ')' matching the '(' at
+// open_pos, or -1 when no match precedes the end of sig.
+@(private, require_results)
+find_matching_paren :: proc(sig: string, open_pos: int) -> int {
+	nest := 0
+	for i in open_pos ..< len(sig) {
+		if sig[i] == '(' {
+			nest += 1
+		} else if sig[i] == ')' {
+			nest -= 1
+			if nest == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// count_suffix_wraps counts the well-formed [k]/[] suffix groups starting at pos.
+@(private, require_results)
+count_suffix_wraps :: proc(sig: string, pos: int) -> int {
+	p := pos
+	wraps := 0
+	for {
+		skip_spaces(sig, &p)
+		if p >= len(sig) || sig[p] != '[' {
+			break
+		}
+		p += 1
+		skip_spaces(sig, &p)
+		if p < len(sig) && sig[p] == ']' {
+			p += 1
+			wraps += 1
+			continue
+		}
+		start := p
+		for p < len(sig) && is_digit_b(sig[p]) {
+			p += 1
+		}
+		if p == start {
+			break
+		}
+		skip_spaces(sig, &p)
+		if p >= len(sig) || sig[p] != ']' {
+			break
+		}
+		p += 1
+		wraps += 1
+	}
+	return wraps
+}
+
 @(private, require_results)
 wrap_array_type :: proc(base: Abi_Type, is_fixed: bool, fixed_len: int, allocator := context.allocator) -> (Abi_Type, Error) {
 	elem_ptr, aerr := new(Abi_Type, allocator)
@@ -238,7 +290,15 @@ parse_type_at :: proc(sig: string, pos: ^int, depth: int, allocator := context.a
 	}
 	base: Abi_Type
 	if sig[pos^] == '(' {
-		tuple_t, terr := parse_tuple_type(sig, pos, depth, allocator)
+		close_pos := find_matching_paren(sig, pos^)
+		wraps := 0
+		if close_pos >= 0 {
+			wraps = count_suffix_wraps(sig, close_pos + 1)
+		}
+		if wraps > MAX_DEPTH - depth {
+			return {}, .Max_Depth_Exceeded
+		}
+		tuple_t, terr := parse_tuple_type(sig, pos, depth + wraps, allocator)
 		if terr != .None {
 			return {}, terr
 		}

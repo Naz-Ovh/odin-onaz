@@ -172,7 +172,8 @@ i256_to_be_bytes :: proc(v: I256) -> [32]u8 {
 	return u256_to_be_bytes(U256{limbs = v.limbs})
 }
 
-// i256_from_dec parses an optionally signed decimal. "-0" is zero.
+// i256_from_dec parses an optionally signed decimal: one leading '+' or
+// '-' followed by digits only. "-0" is zero.
 @(require_results)
 i256_from_dec :: proc(s: string) -> (I256, Error) {
 	if len(s) == 0 {
@@ -186,7 +187,7 @@ i256_from_dec :: proc(s: string) -> (I256, Error) {
 	} else if s[0] == '+' {
 		rest = s[1:]
 	}
-	if len(rest) == 0 {
+	if len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
 		return {}, .Invalid_Decimal
 	}
 	mag, err := u256_from_dec(rest)

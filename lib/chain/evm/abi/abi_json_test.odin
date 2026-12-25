@@ -1,5 +1,6 @@
 package abi
 
+import "core:strings"
 import "core:testing"
 import types "onaz:chain/evm/types"
 
@@ -136,6 +137,55 @@ test_parse_json_nested_tuple :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_parse_json_abi_depth_tracks_tuple_suffixes :: proc(t: ^testing.T) {
+	make_nested_abi := proc(layers: int, leaf_type: string) -> string {
+		inner, _ := strings.concatenate({
+			`{"name":"leaf","type":"`, leaf_type, `"}`,
+		})
+		for _ in 0 ..< layers {
+			next, _ := strings.concatenate({
+				`{"name":"x","type":"tuple[]","components":[`, inner, `]}`,
+			})
+			delete(inner)
+			inner = next
+		}
+		doc, _ := strings.concatenate({
+			`[{"type":"function","name":"f","inputs":[`, inner, `],"outputs":[]}]`,
+		})
+		delete(inner)
+		return doc
+	}
+	ok_doc := make_nested_abi(16, "uint256")
+	defer delete(ok_doc)
+	ok_contract, ok_err := parse_json_abi(transmute([]u8)ok_doc)
+	testing.expect_value(t, ok_err, Error.None)
+	if ok_err == Error.None {
+		defer contract_abi_destroy(&ok_contract)
+		testing.expect(t, len(ok_contract.functions) == 1)
+		if len(ok_contract.functions) == 1 {
+			testing.expect_value(t, validate_type(ok_contract.functions[0].inputs[0].type), Error.None)
+		}
+	}
+	bad_doc := make_nested_abi(17, "uint256")
+	defer delete(bad_doc)
+	bad_contract, bad_err := parse_json_abi(transmute([]u8)bad_doc)
+	testing.expect_value(t, bad_err, Error.Max_Depth_Exceeded)
+	contract_abi_destroy(&bad_contract)
+
+	// Non-tuple types in JSON must also count the tuple depth they sit under.
+	deep_ok := make_nested_abi(15, "uint256[][]")
+	defer delete(deep_ok)
+	deep_ok_contract, deep_ok_err := parse_json_abi(transmute([]u8)deep_ok)
+	testing.expect_value(t, deep_ok_err, Error.None)
+	contract_abi_destroy(&deep_ok_contract)
+	deep_bad := make_nested_abi(15, "uint256[][][]")
+	defer delete(deep_bad)
+	deep_bad_contract, deep_bad_err := parse_json_abi(transmute([]u8)deep_bad)
+	testing.expect_value(t, deep_bad_err, Error.Max_Depth_Exceeded)
+	contract_abi_destroy(&deep_bad_contract)
+}
+
+@(test)
 test_parse_json_invalid :: proc(t: ^testing.T) {
 	cases := [7]struct {
 		json: string,
@@ -153,5 +203,16 @@ test_parse_json_invalid :: proc(t: ^testing.T) {
 		contract, err := parse_json_abi(transmute([]u8)c.json)
 		testing.expect_value(t, err, c.want)
 		contract_abi_destroy(&contract)
+	}
+}
+
+@(test)
+test_json_abi_type_spacing_and_empty_type :: proc(t: ^testing.T) {
+	spaced, spaced_err := parse_json_type("uint256[2] ", nil)
+	testing.expect_value(t, spaced_err, Error.None)
+	type_destroy(&spaced)
+	for bad in ([3]string{"", " ", "uint256 x"}) {
+		_, err := parse_json_type(bad, nil)
+		testing.expect_value(t, err, Error.Invalid_Json)
 	}
 }

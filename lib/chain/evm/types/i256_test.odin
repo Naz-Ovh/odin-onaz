@@ -111,6 +111,15 @@ test_i256_cmp_dec_bytes :: proc(t: ^testing.T) {
 	tiny: [3]u8
 	_, e3 := i256_to_dec_buf(I256_MIN, tiny[:])
 	testing.expect_value(t, e3, Error.Buffer_Too_Small)
+	// Only one leading sign is accepted; a second sign is not a digit.
+	for bad in ([?]string{"++1", "-+1", "+-1", "--1", "+", "-"}) {
+		v, e_bad := i256_from_dec(bad)
+		testing.expect_value(t, e_bad, Error.Invalid_Decimal)
+		testing.expect(t, i256_is_zero(v))
+	}
+	pv, perr := i256_from_dec("+5")
+	testing.expect_value(t, perr, Error.None)
+	testing.expect(t, pv == i256_from_i64(5))
 	b := i256_to_be_bytes(i256_from_i64(-1))
 	testing.expect_value(t, b[0], u8(0xFF))
 	testing.expect(t, i256_from_be_bytes(b) == i256_from_i64(-1))

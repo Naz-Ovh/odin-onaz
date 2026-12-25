@@ -343,6 +343,10 @@ selector_lookup_one_off :: proc(
 // four-byte selector using caller scratch. Unknown, ambiguous collisions,
 // malformed selectors, malformed definitions and undersized scratch are
 // reported distinctly; no overload is picked by name.
+// Contract: scratch must not overlap the definitions slice or anything it
+// references (names, input slices, nested types). Overlap with the slice
+// storage itself is reported as Aliasing; overlap with referenced memory is
+// caller misuse and is not detected.
 @(require_results)
 selector_lookup_function :: proc(
 	c: ^Contract_Abi,
@@ -368,7 +372,9 @@ selector_lookup_function :: proc(
 // selector_lookup_error returns a borrowed unique custom error definition for
 // the exact four-byte selector using caller scratch. Unknown, ambiguous
 // collisions, malformed selectors, malformed definitions and undersized
-// scratch are reported distinctly.
+// scratch are reported distinctly. Contract: scratch must not overlap the
+// definitions slice or anything it references (names, input slices, nested
+// types); overlap with referenced memory is caller misuse and is not detected.
 @(require_results)
 selector_lookup_error :: proc(
 	c: ^Contract_Abi,

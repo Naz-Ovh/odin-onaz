@@ -263,6 +263,8 @@ test_u256_quantity_hex :: proc(t: ^testing.T) {
 	testing.expect_value(t, e3, Error.Invalid_Hex)
 	_, e4 := u256_from_quantity_hex("0x00")
 	testing.expect_value(t, e4, Error.Invalid_Hex)
+	_, e5 := u256_from_quantity_hex("0x0x1")
+	testing.expect_value(t, e5, Error.Invalid_Hex)
 	buf: [66]u8
 	s, _ := u256_to_quantity_hex_buf(U256_ZERO, buf[:])
 	testing.expect_value(t, s, "0x0")

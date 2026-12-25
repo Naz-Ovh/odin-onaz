@@ -356,6 +356,22 @@ test_calldata_decode_inputs_shares_budget :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_decode_composite_at_validates_hand_built_type :: proc(t: ^testing.T) {
+	data: [32]u8
+	bad_fixed := Abi_Type(Type_Fixed_Array{elem = nil, len = 1})
+	_, fixed_err := decode_composite_at(bad_fixed, data[:], 0)
+	testing.expect_value(t, fixed_err, Error.Invalid_Type)
+	bad_dyn := Abi_Type(Type_Array{elem = nil})
+	_, dyn_err := decode_composite_at(bad_dyn, data[:], 0)
+	testing.expect_value(t, dyn_err, Error.Invalid_Type)
+	bad_tuple := Abi_Type(Type_Tuple{components = []Abi_Param{
+		{type = Abi_Type(Type_Uint{bits = 7})},
+	}})
+	_, tuple_err := decode_composite_at(bad_tuple, data[:], 0)
+	testing.expect_value(t, tuple_err, Error.Invalid_Type)
+}
+
+@(test)
 test_json_abi_oom_slices_cleanup :: proc(t: ^testing.T) {
 	json_text := `[
 	{"type":"function","name":"f","inputs":[{"name":"a","type":"uint256"}],"outputs":[{"name":"","type":"bool"}],"stateMutability":"nonpayable"},

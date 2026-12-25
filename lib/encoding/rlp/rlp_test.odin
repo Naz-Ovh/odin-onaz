@@ -784,3 +784,13 @@ test_sequence_decoding :: proc(t: ^testing.T) {
 	testing.expect_value(t, s, "dog")
 	testing.expect(t, decoder_is_empty(&d))
 }
+
+@(test)
+test_hardening_encode_list_items_overflow_rejected :: proc(t: ^testing.T) {
+	dummy: u8 = 0
+	huge := ([^]u8)(&dummy)[:max(int)]
+	items := [1][]u8{huge}
+	out, err := encode_list_items_alloc(items[:])
+	hard_check_err(t, err, .Length_Overflow)
+	testing.expect(t, out == nil)
+}
