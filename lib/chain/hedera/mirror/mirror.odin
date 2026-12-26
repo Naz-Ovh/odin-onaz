@@ -6,7 +6,7 @@
 // Implemented in the same transport-mirroring idiom as
 // chain/evm/rpc: a tagged Transport union (Http over a keep-alive
 // pool, an offline Mock table, or a Custom callback), strict
-// core:encoding/json decoders, and one high-level proc per endpoint
+// onaz:encoding/njson decoders, and one high-level proc per endpoint
 // plus the low-level builders, parsers and page decoders they use.
 package mirror
 

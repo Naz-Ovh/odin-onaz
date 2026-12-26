@@ -12,7 +12,7 @@ in tests with no network.
 
 Import it as `import mirror "onaz:chain/hedera/mirror"` with
 `-collection:onaz=.` from `packages/onaz`. Dependencies:
-`onaz:chain/hedera/core`, `onaz:net/http`, `core:encoding/json`.
+`onaz:chain/hedera/core`, `onaz:net/http`, `onaz:encoding/njson`.
 
 ## Example
 
@@ -99,14 +99,15 @@ Paging follows `links.next` through `Paginator`
   ("0.0.123-1234567890-000000001", optional HIP-15 checksum segment
   shape-checked), `parse_entity_id`, `parse_evm_address` /
   `evm_address_format`, `decode_hex_bytes`.
-- Response decoders (`core:encoding/json`, strict JSON spec):
+- Response decoders (`onaz:encoding/njson`, strict RFC 8259):
   `decode_account_info`, `decode_account_balance`,
   `decode_token_balances_page`, `decode_transactions_page`,
   `decode_transaction_value`, `decode_exchange_rate_set`,
   `decode_network_fees`, `decode_network_nodes_page`,
   `decode_contract_call_result`, `decode_mirror_error`. Tinybar
-  amounts are strict i64 (JSON integer or decimal string; floats —
-  including integers too large for i64 — are rejected).
+  amounts are strict i64 (JSON integer or decimal string; floats and
+  integers above i64 are rejected). `decode_transaction_value` keeps
+  its core `json.Value` parameter for compatibility.
 - `contract_call_body(to, data, from, estimate, allocator) -> []u8`
   builds the exact POST JSON.
 - `Client.max_response_bytes` caps every response body (default
@@ -135,12 +136,15 @@ keys decoded from responses.
 | `parse.odin` | Timestamp / transaction-id / entity-id / EVM-address / hex parse + format, i64-strict helpers |
 | `url.odin` | Query builder and the five endpoint path builders |
 | `transport.odin` | `Transport` union, HTTP pool transport, mock table, custom callback |
-| `json_decode.odin` | JSON helpers, account/balance/token/key decoders, links.next extraction |
+| `json_parse.odin` | njson document wrapper, duplicate-key check, scalar/field/links helpers |
+| `json_decode.odin` | Account/balance/token/key decoders |
+| `json_value.odin` | `decode_transaction_value` core json.Value bridge |
 | `decode_tx.odin` | `_status` error decoder, transaction decoders and page |
 | `decode_net.odin` | Exchange rate, network fees, network nodes, contract-call result decoders |
 | `client.odin` | `Client`, `Paginator`, `[high]` endpoint calls, `contract_call_body` |
 | `client_test.odin` | Offline endpoint tests over recorded-style JSON |
 | `parse_test.odin` | Timestamp / tx-id / entity parsing edge cases |
+| `decode_test.odin` | Allocation-failure, missing/null field and strict JSON tests |
 | `live_test.odin` | Optional live test behind `#config(HEDERA_MIRROR_URL, "")` |
 | `example/main.odin` | Runnable mock-transport demo, high-then-low |
 
@@ -152,7 +156,7 @@ odin test chain/hedera/mirror -collection:onaz=. -vet ... -define:ODIN_TEST_FAIL
 odin run chain/hedera/mirror/example -collection:onaz=.
 ```
 
-All default tests are offline (18 tests, 0 leaks): recorded-style
+All default tests are offline (21 tests, 0 leaks): recorded-style
 testnet JSON (real response shapes, long arrays trimmed) for every
 endpoint — account info with key/balance/evm/auto-renew, balances,
 token balances, transactions by filter and by id, exchange rate,

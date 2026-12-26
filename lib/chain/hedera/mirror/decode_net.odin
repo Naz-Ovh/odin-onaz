@@ -1,10 +1,9 @@
 package mirror
 
 import "base:runtime"
-import json "core:encoding/json"
 
 @(private, require_results)
-decode_exchange_rate_obj :: proc(obj: json.Object) -> (Exchange_Rate, Error) {
+decode_exchange_rate_obj :: proc(obj: Json_Val) -> (Exchange_Rate, Error) {
 	out: Exchange_Rate
 	cent, cerr := opt_i64_field(obj, "cent_equivalent")
 	if cerr != nil {
@@ -33,11 +32,12 @@ decode_exchange_rate_obj :: proc(obj: json.Object) -> (Exchange_Rate, Error) {
 // decode_exchange_rate_set parses a GET /network/exchangerate body.
 @(require_results)
 decode_exchange_rate_set :: proc(text: string, allocator := context.allocator) -> (Exchange_Rate_Set, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -56,7 +56,7 @@ decode_exchange_rate_set :: proc(text: string, allocator := context.allocator) -
 		return {}, derr
 	}
 	out.current_rate = cur
-	if next_v, has_next := obj["next_rate"]; has_next && !json_is_null(next_v) {
+	if next_v, has_next := json_field(obj, "next_rate"); has_next && !json_is_null(next_v) {
 		next_obj, nok := json_as_object(next_v)
 		if !nok {
 			return {}, Decode_Error.Wrong_Type
@@ -78,56 +78,48 @@ decode_exchange_rate_set :: proc(text: string, allocator := context.allocator) -
 // decode_network_fees parses a GET /network/fees body.
 @(require_results)
 decode_network_fees :: proc(text: string, allocator := context.allocator) -> (Network_Fees_Response, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
 	out: Network_Fees_Response
-	fees_v, has_fees := obj["fees"]
+	fees_v, has_fees := json_field(obj, "fees")
 	if has_fees && !json_is_null(fees_v) {
 		arr, aok := json_as_array(fees_v)
 		if !aok {
 			return {}, Decode_Error.Wrong_Type
 		}
-		if len(arr) > 0 {
-			fees, aerr := make([]Network_Fee, len(arr), allocator)
+		count := json_array_len(arr)
+		if count > 0 {
+			fees, aerr := make([]Network_Fee, count, allocator)
 			if aerr != nil {
 				return {}, Decode_Error.Allocation_Failed
 			}
-			for i in 0 ..< len(arr) {
-				entry_obj, eok := json_as_object(arr[i])
+			it := json_array_iter(arr)
+			for i in 0 ..< count {
+				elem, eok := json_array_next(&it)
+				entry_obj: Json_Val
+				if eok {
+					entry_obj, eok = json_as_object(elem)
+				}
 				if !eok {
-					for j in 0 ..< i {
-						if len(fees[j].transaction_type) > 0 {
-							delete(fees[j].transaction_type, allocator)
-						}
-					}
-					delete(fees, allocator)
+					fees_destroy_prefix(fees, i, allocator)
 					return {}, Decode_Error.Wrong_Type
 				}
 				gas, gerr := opt_i64_field(entry_obj, "gas")
 				if gerr != nil {
-					for j in 0 ..< i {
-						if len(fees[j].transaction_type) > 0 {
-							delete(fees[j].transaction_type, allocator)
-						}
-					}
-					delete(fees, allocator)
+					fees_destroy_prefix(fees, i, allocator)
 					return {}, gerr
 				}
 				ttype, tt_err := opt_string_owned(entry_obj, "transaction_type", allocator)
 				if tt_err != nil {
-					for j in 0 ..< i {
-						if len(fees[j].transaction_type) > 0 {
-							delete(fees[j].transaction_type, allocator)
-						}
-					}
-					delete(fees, allocator)
+					fees_destroy_prefix(fees, i, allocator)
 					return {}, tt_err
 				}
 				fee: Network_Fee
@@ -149,8 +141,18 @@ decode_network_fees :: proc(text: string, allocator := context.allocator) -> (Ne
 	return out, nil
 }
 
+@(private)
+fees_destroy_prefix :: proc(fees: []Network_Fee, count: int, allocator: runtime.Allocator) {
+	for j in 0 ..< count {
+		if len(fees[j].transaction_type) > 0 {
+			delete(fees[j].transaction_type, allocator)
+		}
+	}
+	delete(fees, allocator)
+}
+
 @(private, require_results)
-decode_network_node_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Network_Node, Error) {
+decode_network_node_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Network_Node, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -196,7 +198,7 @@ decode_network_node_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 	if drv2, has_drv := drv.?; has_drv {
 		out.decline_reward = drv2
 	}
-	if eps_v, has_eps := obj["service_endpoints"]; has_eps && !json_is_null(eps_v) {
+	if eps_v, has_eps := json_field(obj, "service_endpoints"); has_eps && !json_is_null(eps_v) {
 		eps, ep_err := decode_service_endpoints(eps_v, allocator)
 		if ep_err != nil {
 			network_node_destroy(&out, allocator)
@@ -207,44 +209,47 @@ decode_network_node_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 	return out, nil
 }
 
+@(private)
+endpoints_destroy_prefix :: proc(out: []Service_Endpoint, count: int, allocator: runtime.Allocator) {
+	for j in 0 ..< count {
+		if len(out[j].domain_name) > 0 {
+			delete(out[j].domain_name, allocator)
+		}
+		if len(out[j].ip_address_v4) > 0 {
+			delete(out[j].ip_address_v4, allocator)
+		}
+	}
+	delete(out, allocator)
+}
+
 @(private, require_results)
-decode_service_endpoints :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]Service_Endpoint, Error) {
+decode_service_endpoints :: proc(v: Json_Val, allocator: runtime.Allocator) -> ([]Service_Endpoint, Error) {
 	arr, ok := json_as_array(v)
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	count := json_array_len(arr)
+	if count == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]Service_Endpoint, len(arr), allocator)
+	out, aerr := make([]Service_Endpoint, count, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		obj, eok := json_as_object(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		obj: Json_Val
+		if eok {
+			obj, eok = json_as_object(elem)
+		}
 		if !eok {
-			for j in 0 ..< i {
-				if len(out[j].domain_name) > 0 {
-					delete(out[j].domain_name, allocator)
-				}
-				if len(out[j].ip_address_v4) > 0 {
-					delete(out[j].ip_address_v4, allocator)
-				}
-			}
-			delete(out, allocator)
+			endpoints_destroy_prefix(out, i, allocator)
 			return nil, Decode_Error.Wrong_Type
 		}
 		dom, dom_err := opt_string_owned(obj, "domain_name", allocator)
 		if dom_err != nil {
-			for j in 0 ..< i {
-				if len(out[j].domain_name) > 0 {
-					delete(out[j].domain_name, allocator)
-				}
-				if len(out[j].ip_address_v4) > 0 {
-					delete(out[j].ip_address_v4, allocator)
-				}
-			}
-			delete(out, allocator)
+			endpoints_destroy_prefix(out, i, allocator)
 			return nil, dom_err
 		}
 		ip, ip_err := opt_string_owned(obj, "ip_address_v4", allocator)
@@ -252,15 +257,7 @@ decode_service_endpoints :: proc(v: json.Value, allocator: runtime.Allocator) ->
 			if len(dom) > 0 {
 				delete(dom, allocator)
 			}
-			for j in 0 ..< i {
-				if len(out[j].domain_name) > 0 {
-					delete(out[j].domain_name, allocator)
-				}
-				if len(out[j].ip_address_v4) > 0 {
-					delete(out[j].ip_address_v4, allocator)
-				}
-			}
-			delete(out, allocator)
+			endpoints_destroy_prefix(out, i, allocator)
 			return nil, ip_err
 		}
 		port, port_err := opt_i64_field(obj, "port")
@@ -271,15 +268,7 @@ decode_service_endpoints :: proc(v: json.Value, allocator: runtime.Allocator) ->
 			if len(ip) > 0 {
 				delete(ip, allocator)
 			}
-			for j in 0 ..< i {
-				if len(out[j].domain_name) > 0 {
-					delete(out[j].domain_name, allocator)
-				}
-				if len(out[j].ip_address_v4) > 0 {
-					delete(out[j].ip_address_v4, allocator)
-				}
-			}
-			delete(out, allocator)
+			endpoints_destroy_prefix(out, i, allocator)
 			return nil, port_err
 		}
 		ep: Service_Endpoint
@@ -296,11 +285,12 @@ decode_service_endpoints :: proc(v: json.Value, allocator: runtime.Allocator) ->
 // decode_network_nodes_page parses one GET /network/nodes page.
 @(require_results)
 decode_network_nodes_page :: proc(text: string, allocator := context.allocator) -> (Network_Nodes_Page, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -314,13 +304,22 @@ decode_network_nodes_page :: proc(text: string, allocator := context.allocator) 
 		return {}, Decode_Error.Wrong_Type
 	}
 	out: Network_Nodes_Page
-	if len(arr) > 0 {
-		nodes, aerr := make([]Network_Node, len(arr), allocator)
+	count := json_array_len(arr)
+	if count > 0 {
+		nodes, aerr := make([]Network_Node, count, allocator)
 		if aerr != nil {
 			return {}, Decode_Error.Allocation_Failed
 		}
-		for i in 0 ..< len(arr) {
-			node, node_err := decode_network_node_value(arr[i], allocator)
+		it := json_array_iter(arr)
+		for i in 0 ..< count {
+			elem, eok := json_array_next(&it)
+			node: Network_Node
+			node_err: Error
+			if !eok {
+				node_err = Decode_Error.Wrong_Type
+			} else {
+				node, node_err = decode_network_node_value(elem, allocator)
+			}
 			if node_err != nil {
 				for j in 0 ..< i {
 					network_node_destroy(&nodes[j], allocator)
@@ -345,11 +344,12 @@ decode_network_nodes_page :: proc(text: string, allocator := context.allocator) 
 // ({"result":"0x..."}); the result is decoded hex bytes (owned).
 @(require_results)
 decode_contract_call_result :: proc(text: string, allocator := context.allocator) -> ([]u8, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return nil, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return nil, Decode_Error.Wrong_Type

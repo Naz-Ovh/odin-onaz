@@ -24,7 +24,7 @@ map_core_error :: proc(err: core.Error) -> Error {
 	return Decode_Error.Invalid_Account_Id
 }
 
-@(private, require_results)
+@(private)
 is_digit :: proc(c: u8) -> bool {
 	return c >= '0' && c <= '9'
 }
@@ -39,11 +39,11 @@ parse_u64_strict :: proc(s: string) -> (u64, bool) {
 	value: u64
 	for i in 0 ..< len(s) {
 		c := s[i]
-		if !is_digit(c) {
+		if c < '0' || c > '9' {
 			return 0, false
 		}
 		digit := u64(c - '0')
-		if value > (max(u64) - digit) / 10 {
+		if value > max(u64) / 10 || (value == max(u64) / 10 && digit > max(u64) % 10) {
 			return 0, false
 		}
 		value = value * 10 + digit

@@ -1,271 +1,12 @@
 package mirror
 
 import "base:runtime"
-import json "core:encoding/json"
-import "core:strings"
 import core "onaz:chain/hedera/core"
-
-@(private, require_results)
-parse_json_text :: proc(text: string, allocator: runtime.Allocator) -> (json.Value, Error) {
-	v, jerr := json.parse_string(text, json.Specification.JSON, true, allocator)
-	if jerr != nil {
-		return nil, Decode_Error.Invalid_Json
-	}
-	return v, nil
-}
-
-@(private, require_results)
-json_as_object :: proc(v: json.Value) -> (json.Object, bool) {
-	switch val in v {
-	case json.Object:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Array:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_as_array :: proc(v: json.Value) -> (json.Array, bool) {
-	switch val in v {
-	case json.Array:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Object:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_is_null :: proc(v: json.Value) -> bool {
-	switch _ in v {
-	case json.Null:
-		return true
-	case json.Integer, json.Float, json.Boolean, json.String, json.Array, json.Object:
-		return false
-	}
-	return false
-}
-
-@(private, require_results)
-json_as_string :: proc(v: json.Value) -> (string, bool) {
-	switch val in v {
-	case json.String:
-		return string(val), true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return "", false
-	}
-	return "", false
-}
-
-// decode_i64_value is the strict tinybar reader: a JSON integer, or
-// a decimal string (the mirror sends some amounts, like max_fee, as
-// strings). Floats — including integers too large for i64, which
-// the JSON parser surfaces as floats — are rejected.
-@(private, require_results)
-decode_i64_value :: proc(v: json.Value) -> (i64, Error) {
-	switch val in v {
-	case json.Integer:
-		return i64(val), nil
-	case json.String:
-		n, ok := parse_i64_strict(string(val))
-		if !ok {
-			return 0, Decode_Error.Invalid_Amount
-		}
-		return n, nil
-	case json.Float:
-		return 0, Decode_Error.Wrong_Type
-	case json.Null, json.Boolean, json.Array, json.Object:
-		return 0, Decode_Error.Wrong_Type
-	}
-	return 0, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_bool_value :: proc(v: json.Value) -> (bool, Error) {
-	switch val in v {
-	case json.Boolean:
-		return bool(val), nil
-	case json.Null, json.Integer, json.Float, json.String, json.Array, json.Object:
-		return false, Decode_Error.Wrong_Type
-	}
-	return false, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_timestamp_value :: proc(v: json.Value) -> (core.Timestamp, Error) {
-	switch val in v {
-	case json.String:
-		return timestamp_parse(string(val))
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, Decode_Error.Wrong_Type
-	}
-	return {}, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-decode_entity_value :: proc(v: json.Value) -> (core.Account_Id, Error) {
-	switch val in v {
-	case json.Integer:
-		if i64(val) < 0 {
-			return {}, Decode_Error.Invalid_Account_Id
-		}
-		num := u64(val)
-		if num > u64(max(i64)) {
-			return {}, Decode_Error.Overflow
-		}
-		return core.Account_Id{num = num}, nil
-	case json.String:
-		return parse_entity_id(string(val))
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
-		return {}, Decode_Error.Wrong_Type
-	}
-	return {}, Decode_Error.Wrong_Type
-}
-
-@(private, require_results)
-clone_json_string :: proc(s: string, allocator: runtime.Allocator) -> (string, Error) {
-	if len(s) == 0 {
-		return "", nil
-	}
-	cloned, cerr := strings.clone(s, allocator)
-	if cerr != nil {
-		return "", Decode_Error.Allocation_Failed
-	}
-	return cloned, nil
-}
-
-@(private, require_results)
-req_field :: proc(obj: json.Object, key: string) -> (json.Value, Error) {
-	v, has := obj[key]
-	if !has {
-		return nil, Decode_Error.Missing_Field
-	}
-	return v, nil
-}
-
-@(private, require_results)
-opt_i64_field :: proc(obj: json.Object, key: string) -> (Maybe(i64), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	n, err := decode_i64_value(v)
-	if err != nil {
-		return nil, err
-	}
-	return n, nil
-}
-
-@(private, require_results)
-opt_bool_field :: proc(obj: json.Object, key: string) -> (Maybe(bool), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	b, err := decode_bool_value(v)
-	if err != nil {
-		return nil, err
-	}
-	return b, nil
-}
-
-@(private, require_results)
-opt_timestamp_field :: proc(obj: json.Object, key: string) -> (Maybe(core.Timestamp), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	ts, err := decode_timestamp_value(v)
-	if err != nil {
-		return nil, err
-	}
-	return ts, nil
-}
-
-@(private, require_results)
-opt_string_owned :: proc(obj: json.Object, key: string, allocator: runtime.Allocator) -> (string, Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return "", nil
-	}
-	s, ok := json_as_string(v)
-	if !ok {
-		return "", Decode_Error.Wrong_Type
-	}
-	return clone_json_string(s, allocator)
-}
-
-@(private, require_results)
-opt_entity_field :: proc(obj: json.Object, key: string) -> (Maybe(core.Account_Id), Error) {
-	v, has := obj[key]
-	if !has || json_is_null(v) {
-		return nil, nil
-	}
-	id, err := decode_entity_value(v)
-	if err != nil {
-		return nil, err
-	}
-	return id, nil
-}
-
-// decode_links_next extracts the owned links.next path from a page
-// object ("" when absent or null). A full URL is reduced to its
-// path+query; a bare relative value gains a leading '/'.
-@(private, require_results)
-decode_links_next :: proc(obj: json.Object, allocator: runtime.Allocator) -> (string, Error) {
-	links_v, has_links := obj["links"]
-	if !has_links || json_is_null(links_v) {
-		return "", nil
-	}
-	links, ok := json_as_object(links_v)
-	if !ok {
-		return "", Decode_Error.Wrong_Type
-	}
-	next_v, has_next := links["next"]
-	if !has_next || json_is_null(next_v) {
-		return "", nil
-	}
-	next_s, sok := json_as_string(next_v)
-	if !sok {
-		return "", Decode_Error.Wrong_Type
-	}
-	return normalize_next_path(next_s, allocator)
-}
-
-@(private, require_results)
-normalize_next_path :: proc(next: string, allocator: runtime.Allocator) -> (string, Error) {
-	if len(next) == 0 {
-		return "", nil
-	}
-	path := next
-	if strings.has_prefix(next, "http://") || strings.has_prefix(next, "https://") {
-		for i in 0 ..< len(next) {
-			if next[i] == '/' && i + 2 < len(next) && next[i + 1] == '/' {
-				rest := next[i + 2:]
-				slash := strings.index_byte(rest, '/')
-				if slash < 0 {
-					return "", nil
-				}
-				path = rest[slash:]
-				break
-			}
-		}
-	}
-	if len(path) > 0 && path[0] != '/' {
-		b := strings.builder_make(allocator)
-		defer strings.builder_destroy(&b)
-		strings.write_byte(&b, '/')
-		strings.write_string(&b, path)
-		return clone_json_string(strings.to_string(b), allocator)
-	}
-	return clone_json_string(path, allocator)
-}
 
 // decode_token_balance_value reads one {token_id, balance, ...}
 // object (simple balance entries and accounts/{id}/tokens entries).
 @(private, require_results)
-decode_token_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Token_Balance, Error) {
+decode_token_balance_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Token_Balance, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -319,8 +60,8 @@ decode_token_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 }
 
 @(private, require_results)
-decode_token_balance_array :: proc(obj: json.Object, key: string, allocator: runtime.Allocator) -> ([]Token_Balance, Error) {
-	v, has := obj[key]
+decode_token_balance_array :: proc(obj: Json_Val, key: string, allocator: runtime.Allocator) -> ([]Token_Balance, Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -328,15 +69,25 @@ decode_token_balance_array :: proc(obj: json.Object, key: string, allocator: run
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	count := json_array_len(arr)
+	if count == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]Token_Balance, len(arr), allocator)
+	out, aerr := make([]Token_Balance, count, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		tb, terr := decode_token_balance_value(arr[i], allocator)
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		if !eok {
+			for j in 0 ..< i {
+				token_balance_destroy(&out[j], allocator)
+			}
+			delete(out, allocator)
+			return nil, Decode_Error.Wrong_Type
+		}
+		tb, terr := decode_token_balance_value(elem, allocator)
 		if terr != nil {
 			for j in 0 ..< i {
 				token_balance_destroy(&out[j], allocator)
@@ -353,8 +104,8 @@ decode_token_balance_array :: proc(obj: json.Object, key: string, allocator: run
 // Public_Key_Info. The parsed core key is filled when the hex is a
 // raw Ed25519/ECDSA key or DER; other shapes keep only the hex.
 @(private, require_results)
-decode_public_key :: proc(obj: json.Object, allocator: runtime.Allocator) -> (Maybe(Public_Key_Info), Error) {
-	v, has := obj["key"]
+decode_public_key :: proc(obj: Json_Val, allocator: runtime.Allocator) -> (Maybe(Public_Key_Info), Error) {
+	v, has := json_field(obj, "key")
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -398,36 +149,36 @@ decode_public_key :: proc(obj: json.Object, allocator: runtime.Allocator) -> (Ma
 }
 
 @(private, require_results)
-decode_account_balance_fields :: proc(obj: json.Object, out: ^Account_Info, allocator: runtime.Allocator) -> Error {
-if bal_v, has_bal := obj["balance"]; has_bal && !json_is_null(bal_v) {
-	bal_obj, bok := json_as_object(bal_v)
-	if !bok {
-		return Decode_Error.Wrong_Type
+decode_account_balance_fields :: proc(obj: Json_Val, out: ^Account_Info, allocator: runtime.Allocator) -> Error {
+	if bal_v, has_bal := json_field(obj, "balance"); has_bal && !json_is_null(bal_v) {
+		bal_obj, bok := json_as_object(bal_v)
+		if !bok {
+			return Decode_Error.Wrong_Type
+		}
+		bal_i, bi_err := opt_i64_field(bal_obj, "balance")
+		if bi_err != nil {
+			return bi_err
+		}
+		if bal_amt, has_amt := bal_i.?; has_amt {
+			out^.balance = bal_amt
+			out^.has_balance = true
+		}
+		bal_ts, bt_err := opt_timestamp_field(bal_obj, "timestamp")
+		if bt_err != nil {
+			return bt_err
+		}
+		out^.balance_timestamp = bal_ts
+		toks, tk_err := decode_token_balance_array(bal_obj, "tokens", allocator)
+		if tk_err != nil {
+			return tk_err
+		}
+		out^.tokens = toks
 	}
-	bal_i, bi_err := opt_i64_field(bal_obj, "balance")
-	if bi_err != nil {
-		return bi_err
-	}
-	if bal_amt, has_amt := bal_i.?; has_amt {
-		out^.balance = bal_amt
-		out^.has_balance = true
-	}
-	bal_ts, bt_err := opt_timestamp_field(bal_obj, "timestamp")
-	if bt_err != nil {
-		return bt_err
-	}
-	out^.balance_timestamp = bal_ts
-	toks, tk_err := decode_token_balance_array(bal_obj, "tokens", allocator)
-	if tk_err != nil {
-		return tk_err
-	}
-	out^.tokens = toks
-}
 	return nil
 }
 
 @(private, require_results)
-decode_account_info_rest :: proc(obj: json.Object, out: ^Account_Info, allocator: runtime.Allocator) -> Error {
+decode_account_info_rest :: proc(obj: Json_Val, out: ^Account_Info, allocator: runtime.Allocator) -> Error {
 	key_info, kerr := decode_public_key(obj, allocator)
 	if kerr != nil {
 		return kerr
@@ -483,11 +234,12 @@ decode_account_info_rest :: proc(obj: json.Object, out: ^Account_Info, allocator
 // (AccountInfo; extra transactions/links fields are ignored).
 @(require_results)
 decode_account_info :: proc(text: string, allocator := context.allocator) -> (Account_Info, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -496,7 +248,7 @@ decode_account_info :: proc(text: string, allocator := context.allocator) -> (Ac
 }
 
 @(private, require_results)
-decode_account_info_obj :: proc(obj: json.Object, allocator: runtime.Allocator) -> (Account_Info, Error) {
+decode_account_info_obj :: proc(obj: Json_Val, allocator: runtime.Allocator) -> (Account_Info, Error) {
 	out: Account_Info
 	acct_v, aerr := req_field(obj, "account")
 	if aerr != nil {
@@ -518,7 +270,7 @@ decode_account_info_obj :: proc(obj: json.Object, allocator: runtime.Allocator) 
 		return {}, merr
 	}
 	out.memo = memo_s
-	if evm_v, has_evm := obj["evm_address"]; has_evm && !json_is_null(evm_v) {
+	if evm_v, has_evm := json_field(obj, "evm_address"); has_evm && !json_is_null(evm_v) {
 		evm_s, sok := json_as_string(evm_v)
 		if !sok {
 			account_info_destroy(&out, allocator)
@@ -546,11 +298,12 @@ decode_account_info_obj :: proc(obj: json.Object, allocator: runtime.Allocator) 
 // its first balances entry with the response timestamp attached.
 @(require_results)
 decode_account_balance :: proc(text: string, allocator := context.allocator) -> (Balance, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -563,10 +316,15 @@ decode_account_balance :: proc(text: string, allocator := context.allocator) -> 
 	if !aok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	if json_array_len(arr) == 0 {
 		return {}, Decode_Error.Missing_Field
 	}
-	entry, eok := json_as_object(arr[0])
+	it := json_array_iter(arr)
+	first, first_ok := json_array_next(&it)
+	if !first_ok {
+		return {}, Decode_Error.Wrong_Type
+	}
+	entry, eok := json_as_object(first)
 	if !eok {
 		return {}, Decode_Error.Wrong_Type
 	}
@@ -604,11 +362,12 @@ decode_account_balance :: proc(text: string, allocator := context.allocator) -> 
 // decode_token_balances_page parses one accounts/{id}/tokens page.
 @(require_results)
 decode_token_balances_page :: proc(text: string, allocator := context.allocator) -> (Token_Balance_Page, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type

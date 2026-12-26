@@ -1,7 +1,6 @@
 package mirror
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strings"
 
 // decode_mirror_error parses a mirror error body
@@ -9,16 +8,17 @@ import "core:strings"
 // falling back to one generated message when the shape differs.
 @(require_results)
 decode_mirror_error :: proc(text: string, status: u16, allocator := context.allocator) -> Mirror_Error {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return fallback_mirror_error(status, allocator)
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return fallback_mirror_error(status, allocator)
 	}
-	status_v, has_status := obj["_status"]
+	status_v, has_status := json_field(obj, "_status")
 	if !has_status {
 		return fallback_mirror_error(status, allocator)
 	}
@@ -26,23 +26,29 @@ decode_mirror_error :: proc(text: string, status: u16, allocator := context.allo
 	if !sok {
 		return fallback_mirror_error(status, allocator)
 	}
-	msgs_v, has_msgs := status_obj["messages"]
+	msgs_v, has_msgs := json_field(status_obj, "messages")
 	if !has_msgs {
 		return fallback_mirror_error(status, allocator)
 	}
 	arr, aok := json_as_array(msgs_v)
-	if !aok || len(arr) == 0 {
+	if !aok || json_array_len(arr) == 0 {
 		return fallback_mirror_error(status, allocator)
 	}
+	count := json_array_len(arr)
 	out: Mirror_Error
 	out.status = status
-	msgs, merr := make([]Mirror_Message, len(arr), allocator)
+	msgs, merr := make([]Mirror_Message, count, allocator)
 	if merr != nil {
 		return fallback_mirror_error(status, allocator)
 	}
 	out.messages = msgs
-	for i in 0 ..< len(arr) {
-		entry, eok := json_as_object(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		entry: Json_Val
+		if eok {
+			entry, eok = json_as_object(elem)
+		}
 		if !eok {
 			continue
 		}
@@ -60,17 +66,17 @@ fallback_mirror_error :: proc(status: u16, allocator: runtime.Allocator) -> Mirr
 	defer strings.builder_destroy(&b)
 	strings.write_string(&b, "http status ")
 	write_u64_builder(&b, u64(status))
-	text, _ := clone_json_string(strings.to_string(b), allocator)
 	msgs := make([]Mirror_Message, 1, allocator)
 	if msgs == nil {
 		return Mirror_Error{status = status}
 	}
+	text, _ := clone_json_string(strings.to_string(b), allocator)
 	msgs[0] = Mirror_Message{message = text}
 	return Mirror_Error{status = status, messages = msgs}
 }
 
 @(private, require_results)
-decode_transfer_value :: proc(v: json.Value) -> (Transfer_Entry, Error) {
+decode_transfer_value :: proc(v: Json_Val) -> (Transfer_Entry, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -105,7 +111,7 @@ decode_transfer_value :: proc(v: json.Value) -> (Transfer_Entry, Error) {
 }
 
 @(private, require_results)
-decode_token_transfer_value :: proc(v: json.Value) -> (Token_Transfer, Error) {
+decode_token_transfer_value :: proc(v: Json_Val) -> (Token_Transfer, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -149,7 +155,7 @@ decode_token_transfer_value :: proc(v: json.Value) -> (Token_Transfer, Error) {
 }
 
 @(private, require_results)
-decode_nft_transfer_value :: proc(v: json.Value) -> (Nft_Transfer, Error) {
+decode_nft_transfer_value :: proc(v: Json_Val) -> (Nft_Transfer, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -200,7 +206,7 @@ decode_nft_transfer_value :: proc(v: json.Value) -> (Nft_Transfer, Error) {
 }
 
 @(private, require_results)
-decode_transaction_rest :: proc(obj: json.Object, out: ^Transaction, allocator: runtime.Allocator) -> Error {
+decode_transaction_rest :: proc(obj: Json_Val, out: ^Transaction, allocator: runtime.Allocator) -> Error {
 	fee, fee_err := opt_i64_field(obj, "charged_tx_fee")
 	if fee_err != nil {
 		return fee_err
@@ -257,11 +263,11 @@ decode_transaction_rest :: proc(obj: json.Object, out: ^Transaction, allocator: 
 	return nil
 }
 
-// decode_transaction_value reads one mirror transaction object.
+// decode_transaction_node reads one mirror transaction object node.
 // transaction_id and consensus_timestamp are required; the rest
 // default when absent or null.
-@(require_results)
-decode_transaction_value :: proc(v: json.Value, allocator := context.allocator) -> (Transaction, Error) {
+@(private, require_results)
+decode_transaction_node :: proc(v: Json_Val, allocator := context.allocator) -> (Transaction, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -325,8 +331,8 @@ decode_transaction_value :: proc(v: json.Value, allocator := context.allocator) 
 }
 
 @(private, require_results)
-decode_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocator) -> ([]Transfer_Entry, Error) {
-	v, has := obj["transfers"]
+decode_transfers_field :: proc(obj: Json_Val, allocator: runtime.Allocator) -> ([]Transfer_Entry, Error) {
+	v, has := json_field(obj, "transfers")
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -334,15 +340,24 @@ decode_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocator) -
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	count := json_array_len(arr)
+	if count == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]Transfer_Entry, len(arr), allocator)
+	out, aerr := make([]Transfer_Entry, count, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		entry, terr := decode_transfer_value(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		entry: Transfer_Entry
+		terr: Error
+		if !eok {
+			terr = Decode_Error.Wrong_Type
+		} else {
+			entry, terr = decode_transfer_value(elem)
+		}
 		if terr != nil {
 			delete(out, allocator)
 			return nil, terr
@@ -353,8 +368,8 @@ decode_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocator) -
 }
 
 @(private, require_results)
-decode_token_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocator) -> ([]Token_Transfer, Error) {
-	v, has := obj["token_transfers"]
+decode_token_transfers_field :: proc(obj: Json_Val, allocator: runtime.Allocator) -> ([]Token_Transfer, Error) {
+	v, has := json_field(obj, "token_transfers")
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -362,15 +377,24 @@ decode_token_transfers_field :: proc(obj: json.Object, allocator: runtime.Alloca
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	count := json_array_len(arr)
+	if count == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]Token_Transfer, len(arr), allocator)
+	out, aerr := make([]Token_Transfer, count, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		entry, terr := decode_token_transfer_value(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		entry: Token_Transfer
+		terr: Error
+		if !eok {
+			terr = Decode_Error.Wrong_Type
+		} else {
+			entry, terr = decode_token_transfer_value(elem)
+		}
 		if terr != nil {
 			delete(out, allocator)
 			return nil, terr
@@ -381,8 +405,8 @@ decode_token_transfers_field :: proc(obj: json.Object, allocator: runtime.Alloca
 }
 
 @(private, require_results)
-decode_nft_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocator) -> ([]Nft_Transfer, Error) {
-	v, has := obj["nft_transfers"]
+decode_nft_transfers_field :: proc(obj: Json_Val, allocator: runtime.Allocator) -> ([]Nft_Transfer, Error) {
+	v, has := json_field(obj, "nft_transfers")
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -390,15 +414,24 @@ decode_nft_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocato
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	count := json_array_len(arr)
+	if count == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]Nft_Transfer, len(arr), allocator)
+	out, aerr := make([]Nft_Transfer, count, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		entry, terr := decode_nft_transfer_value(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< count {
+		elem, eok := json_array_next(&it)
+		entry: Nft_Transfer
+		terr: Error
+		if !eok {
+			terr = Decode_Error.Wrong_Type
+		} else {
+			entry, terr = decode_nft_transfer_value(elem)
+		}
 		if terr != nil {
 			delete(out, allocator)
 			return nil, terr
@@ -411,11 +444,12 @@ decode_nft_transfers_field :: proc(obj: json.Object, allocator: runtime.Allocato
 // decode_transactions_page parses one GET /transactions page.
 @(require_results)
 decode_transactions_page :: proc(text: string, allocator := context.allocator) -> (Transactions_Page, Error) {
-	root, perr := parse_json_text(text, allocator)
+	doc: Json_Doc
+	root, perr := parse_json_text(text, &doc, allocator)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -429,13 +463,22 @@ decode_transactions_page :: proc(text: string, allocator := context.allocator) -
 		return {}, Decode_Error.Wrong_Type
 	}
 	out: Transactions_Page
-	if len(arr) > 0 {
-		txs, aerr := make([]Transaction, len(arr), allocator)
+	count := json_array_len(arr)
+	if count > 0 {
+		txs, aerr := make([]Transaction, count, allocator)
 		if aerr != nil {
 			return {}, Decode_Error.Allocation_Failed
 		}
-		for i in 0 ..< len(arr) {
-			tx, tx_err := decode_transaction_value(arr[i], allocator)
+		it := json_array_iter(arr)
+		for i in 0 ..< count {
+			elem, eok := json_array_next(&it)
+			tx: Transaction
+			tx_err: Error
+			if !eok {
+				tx_err = Decode_Error.Wrong_Type
+			} else {
+				tx, tx_err = decode_transaction_node(elem, allocator)
+			}
 			if tx_err != nil {
 				for j in 0 ..< i {
 					transaction_destroy(&txs[j], allocator)
@@ -455,4 +498,3 @@ decode_transactions_page :: proc(text: string, allocator := context.allocator) -
 	out.next_path = next_path
 	return out, nil
 }
-
