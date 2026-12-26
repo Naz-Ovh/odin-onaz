@@ -68,6 +68,11 @@ Flags:
   `text/area/<500|10000|100000>` draws an unchanged wrapped text area
   of that many bytes with the measure and paragraph caches enabled;
   `text/measure/500` measures one unchanged 500-byte string per frame.
+- `display_list/<record|compare|paint>/<1000|10000>/<nothing_changed|one_changed|one_inserted_start|all_changed>`:
+  recording into `onaz:gfx/display_list`, comparing with the previous
+  frame, and painting the resulting damage rects on a 1920x1080 surface
+  of opaque `fill_rect` commands. `one_inserted_start` records one extra
+  command at the front (1,001 or 10,001 commands).
 - `input/pointer_move/<1000|10000>`: stub text on a committed `rows20` tree.
   Timing covers only `ui.dispatch` of `Pointer_Move` to a different button
   each iteration over a fixed set of precomputed button-centre points; the

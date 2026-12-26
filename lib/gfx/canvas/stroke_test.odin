@@ -378,3 +378,296 @@ test_stroke_legacy_width_zero_draws_nothing :: proc(t: ^testing.T) {
 	stroke_path(&c, subs, 2, white)
 	testing.expect_value(t, stroke_alpha(pixels, 32, 16, 16), u32(255))
 }
+
+@(private)
+stroke_test_join_unbounded :: proc(v, d_in, d_out: [2]f32, side, half: f32, norm: ^Stroke_Norm, buf: ^[24][2]f32) -> int {
+	cross := d_in[0] * d_out[1] - d_in[1] * d_out[0]
+	is_outer := (side > 0 && cross < 0) || (side < 0 && cross > 0)
+	if !(abs(cross) < 1e-9) && !is_outer {
+		buf[0] = stroke_offset_intersect(v, d_in, d_out, side, half)
+		return 1
+	}
+	return stroke_join_points(v, d_in, d_out, side, half, math.INF_F32, norm, buf)
+}
+
+@(private)
+stroke_test_join_spikes :: proc(v, d_in, d_out: [2]f32, side, half, min_len: f32) -> bool {
+	cross := d_in[0] * d_out[1] - d_in[1] * d_out[0]
+	if abs(cross) < 1e-9 {
+		return false
+	}
+	is_outer := (side > 0 && cross < 0) || (side < 0 && cross > 0)
+	if is_outer {
+		return false
+	}
+	p_in := stroke_side_point(v, d_in, side, half)
+	ip := stroke_offset_intersect(v, d_in, d_out, side, half)
+	dx := ip[0] - p_in[0]
+	dy := ip[1] - p_in[1]
+	return !(dx * dx + dy * dy <= min_len * min_len)
+}
+
+@(private)
+stroke_test_poly_has_spike :: proc(points: [][2]f32, closed: bool, half: f32) -> bool {
+	n := len(points)
+	if n < 3 {
+		return false
+	}
+	if closed {
+		for i in 0 ..< n {
+			pi := (i - 1 + n) % n
+			ni := (i + 1) % n
+			v := points[i]
+			d_in, len_in := stroke_dir(points[pi], v)
+			d_out, len_out := stroke_dir(v, points[ni])
+			if d_in == {} || d_out == {} {
+				continue
+			}
+			min_len := min(len_in, len_out)
+			if stroke_test_join_spikes(v, d_in, d_out, 1, half, min_len) {
+				return true
+			}
+			if stroke_test_join_spikes(v, -d_out, -d_in, 1, half, min_len) {
+				return true
+			}
+		}
+		return false
+	}
+	for i in 1 ..< n - 1 {
+		v := points[i]
+		d_in, len_in := stroke_dir(points[i - 1], v)
+		d_out, len_out := stroke_dir(v, points[i + 1])
+		if d_in == {} || d_out == {} {
+			continue
+		}
+		min_len := min(len_in, len_out)
+		if stroke_test_join_spikes(v, d_in, d_out, 1, half, min_len) {
+			return true
+		}
+		if stroke_test_join_spikes(v, -d_out, -d_in, 1, half, min_len) {
+			return true
+		}
+	}
+	return false
+}
+
+@(private)
+Stroke_Test_Ref_Src :: struct {
+	points:    [][2]f32,
+	closed:    bool,
+	norm:      Stroke_Norm,
+	transform: Affine,
+}
+
+@(private)
+stroke_test_walk_side_unbounded :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, pts: [][2]f32, reverse: bool, is_open: bool) -> (first_dir, last_dir, last_pt: [2]f32) {
+	n := len(pts)
+	start_pt := pts[n - 1] if reverse else pts[0]
+	curr := start_pt
+	dir_in: [2]f32
+	has_prev := false
+	for step in 1 ..< n {
+		p := pts[n - 1 - step] if reverse else pts[step]
+		if !has_prev {
+			d, _ := stroke_dir(curr, p)
+			if d == {} {
+				continue
+			}
+			first_dir = d
+			if !reverse && is_open {
+				pt := stroke_side_point(curr, d, 1, norm.half)
+				if norm.cap == .Square {
+					pt -= d * norm.half
+				}
+				stroke_emitter_point(em, pt)
+			}
+			curr = p
+			dir_in = d
+			has_prev = true
+			continue
+		}
+		d_out, _ := stroke_dir(curr, p)
+		if d_out == {} {
+			continue
+		}
+		buf: [24][2]f32
+		count := stroke_test_join_unbounded(curr, dir_in, d_out, 1, norm.half, norm, &buf)
+		for i in 0 ..< count {
+			stroke_emitter_point(em, buf[i])
+		}
+		curr = p
+		dir_in = d_out
+	}
+	if has_prev && is_open {
+		pt := stroke_side_point(curr, dir_in, 1, norm.half)
+		if norm.cap == .Square {
+			pt += dir_in * norm.half
+		}
+		stroke_emitter_point(em, pt)
+	}
+	return first_dir, dir_in, curr
+}
+
+@(private)
+stroke_test_ref_emit :: proc(user: rawptr, sink: ^Raster_Sink) {
+	src := cast(^Stroke_Test_Ref_Src)user
+	ctx := Stroke_Emit_Ctx{transform = src.transform, sink = sink}
+	em := Stroke_Emitter{emit = stroke_emit_edge, user = &ctx}
+	pts := src.points
+	n := len(pts)
+	if src.closed {
+		for i in 0 ..< n {
+			pi := (i - 1 + n) % n
+			ni := (i + 1) % n
+			d_in, _ := stroke_dir(pts[pi], pts[i])
+			d_out, _ := stroke_dir(pts[i], pts[ni])
+			buf: [24][2]f32
+			count := stroke_test_join_unbounded(pts[i], d_in, d_out, 1, src.norm.half, &src.norm, &buf)
+			for j in 0 ..< count {
+				stroke_emitter_point(&em, buf[j])
+			}
+		}
+		stroke_emitter_close(&em)
+		for k in 0 ..< n {
+			i := (n - k) % n
+			pi := (i - 1 + n) % n
+			ni := (i + 1) % n
+			d_in, _ := stroke_dir(pts[ni], pts[i])
+			d_out, _ := stroke_dir(pts[i], pts[pi])
+			buf: [24][2]f32
+			count := stroke_test_join_unbounded(pts[i], d_in, d_out, 1, src.norm.half, &src.norm, &buf)
+			for j in 0 ..< count {
+				stroke_emitter_point(&em, buf[j])
+			}
+		}
+		stroke_emitter_close(&em)
+		return
+	}
+	first_dir, last_dir, last_pt := stroke_test_walk_side_unbounded(&em, &src.norm, pts, false, true)
+	st := Stroke_Open{em = &em, norm = &src.norm, start_pt = pts[0], first_dir = first_dir, dir_in = last_dir, last_pt = last_pt}
+	stroke_open_end_cap(&st)
+	_, _, _ = stroke_test_walk_side_unbounded(&em, &src.norm, pts, true, true)
+	stroke_open_start_cap(&st)
+	stroke_emitter_close(&em)
+}
+
+@(private)
+stroke_test_render_unbounded :: proc(points: [][2]f32, closed: bool, style: Stroke_Style, w, h: i32) -> []u32 {
+	c, pixels := stroke_test_canvas(w, h)
+	transform := canvas_current_transform(&c)
+	norm, _ := stroke_normalize(style, transform)
+	ctx, _ := paint_ctx_make(paint_solid(Color(0xffffffff)), transform)
+	src := Stroke_Test_Ref_Src{points = points, closed = closed, norm = norm, transform = transform}
+	raster_fill(&c, {0, 0, w, h}, &ctx, .Nonzero, stroke_test_ref_emit, &src)
+	return pixels
+}
+
+@(test)
+test_stroke_inner_join_no_spike_handover :: proc(t: ^testing.T) {
+	// Exact handover line icon: open line [17,13] [9,20] [26,7] [6,17] [2,12],
+	// size 12, design size 11.5, stroke 2.5 scaled to icon box.
+	pts := [][2]f32{{17, 13}, {9, 20}, {26, 7}, {6, 17}, {2, 12}}
+	size: i32 = 12
+	design: f32 = 11.5
+	stroke_w: f32 = 2.5
+	ox: i32 = 32
+	oy: i32 = 32
+	k := f32(size) / design
+	minx, miny := f32(ox) + pts[0][0] * k, f32(oy) + pts[0][1] * k
+	maxx, maxy := minx, miny
+	for p in pts[1:] {
+		px := f32(ox) + p[0] * k
+		py := f32(oy) + p[1] * k
+		minx = min(minx, px)
+		miny = min(miny, py)
+		maxx = max(maxx, px)
+		maxy = max(maxy, py)
+	}
+	pad := stroke_w * k / 2 + 1
+	bx0 := i32(math.floor(minx - pad))
+	by0 := i32(math.floor(miny - pad))
+	bx1 := i32(math.ceil(maxx + pad))
+	by1 := i32(math.ceil(maxy + pad))
+	W :: 128
+	H :: 128
+	c, pixels := stroke_test_canvas(W, H)
+	testing.expect(t, canvas_push_transform(&c))
+	canvas_concat_transform(&c, transform_multiply(
+		transform_translate(f32(ox), f32(oy)),
+		transform_scale(k, k)))
+	style := stroke_style_make(stroke_w, .Round, .Round, 4)
+	subs := []Path_Subpath{{points = pts, closed = false}}
+	stroke_path_paint(&c, subs, style, paint_solid(Color(0xffffffff)))
+	testing.expect(t, canvas_pop_transform(&c))
+	drawn := 0
+	for yi in i32(0) ..< H {
+		for xi in i32(0) ..< W {
+			if pixels[int(yi) * W + int(xi)] == 0 {
+				continue
+			}
+			drawn += 1
+			if xi < bx0 || yi < by0 || xi >= bx1 || yi >= by1 {
+				testing.expectf(t, false, "pixel (%d,%d) drawn outside bounds [%d,%d)-[%d,%d)", xi, yi, bx0, by0, bx1, by1)
+				return
+			}
+		}
+	}
+	testing.expect(t, drawn > 0, "handover line icon draws pixels")
+	testing.expect(t, stroke_test_poly_has_spike(pts, false, stroke_w / 2), "handover polyline triggers inner-join spike guard")
+}
+
+@(test)
+test_stroke_inner_join_non_spike_bit_identical :: proc(t: ^testing.T) {
+	// Random open and closed polylines with no inner-join spike must
+	// render bit-identically to the old unbounded inner-join behavior.
+	rng: u64 = 0x9e3779b97f4a7c15
+	next_u32 :: proc(s: ^u64) -> u32 {
+		x := s^
+		x ~= x << 13
+		x ~= x >> 7
+		x ~= x << 17
+		s^ = x
+		return u32(x)
+	}
+	next_coord :: proc(s: ^u64, lo, hi: f32) -> f32 {
+		return lo + (hi - lo) * f32(next_u32(s) & 0xffffff) / f32(0x1000000)
+	}
+	W :: 64
+	H :: 64
+	checked := 0
+	joins := [3]Line_Join{.Miter, .Round, .Bevel}
+	caps := [3]Line_Cap{.Butt, .Square, .Round}
+	for trial in 0 ..< 160 {
+		closed := trial % 2 == 1
+		count := 3 + int(next_u32(&rng) % 5)
+		pts: [8][2]f32
+		for i in 0 ..< count {
+			pts[i] = {next_coord(&rng, 10, 54), next_coord(&rng, 10, 54)}
+		}
+		all_distinct := true
+		for i in 0 ..< count {
+			j := (i + 1) % count
+			if !closed && i == count - 1 {
+				break
+			}
+			_, dlen := stroke_dir(pts[i], pts[j])
+			if dlen < 1.0 {
+				all_distinct = false
+				break
+			}
+		}
+		if !all_distinct {
+			continue
+		}
+		width := next_coord(&rng, 0.5, 4.0)
+		if stroke_test_poly_has_spike(pts[:count], closed, width / 2) {
+			continue
+		}
+		style := stroke_style_make(width, joins[trial % 3], caps[(trial / 3) % 3], 4)
+		got := stroke_render(pts[:count], closed, style, W, H)
+		want := stroke_test_render_unbounded(pts[:count], closed, style, W, H)
+		stroke_expect_same(t, "non-spike random polyline matches unbounded inner join", want, got)
+		checked += 1
+	}
+	testing.expect(t, checked >= 20, "checked sufficient non-spike random polylines")
+}

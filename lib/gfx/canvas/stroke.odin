@@ -246,7 +246,7 @@ stroke_offset_intersect :: proc(v, d_in, d_out: [2]f32, side, half: f32) -> [2]f
 // side (+1 = perp side, -1 = opposite) at vertex v and returns
 // the count (at most 17: round arc endpoints included).
 @(private)
-stroke_join_points :: proc(v, d_in, d_out: [2]f32, side, half: f32, norm: ^Stroke_Norm, buf: ^[24][2]f32) -> int {
+stroke_join_points :: proc(v, d_in, d_out: [2]f32, side, half, min_len: f32, norm: ^Stroke_Norm, buf: ^[24][2]f32) -> int {
 	p_in := stroke_side_point(v, d_in, side, half)
 	p_out := stroke_side_point(v, d_out, side, half)
 	cross := d_in[0] * d_out[1] - d_in[1] * d_out[0]
@@ -263,7 +263,17 @@ stroke_join_points :: proc(v, d_in, d_out: [2]f32, side, half: f32, norm: ^Strok
 	}
 	is_outer := (side > 0 && cross < 0) || (side < 0 && cross > 0)
 	if !is_outer {
-		buf[0] = stroke_offset_intersect(v, d_in, d_out, side, half)
+		ip := stroke_offset_intersect(v, d_in, d_out, side, half)
+		dx := ip[0] - p_in[0]
+		dy := ip[1] - p_in[1]
+		dist_sq := dx * dx + dy * dy
+		if !(dist_sq <= min_len * min_len) {
+			buf[0] = p_in
+			buf[1] = v
+			buf[2] = p_out
+			return 3
+		}
+		buf[0] = ip
 		return 1
 	}
 	switch norm.join {

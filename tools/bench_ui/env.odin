@@ -134,6 +134,9 @@ execute_cases :: proc(env: ^Bench_Env, opts: Options, results: ^[dynamic]Result)
 	if !run_input_cases(&env.fx, opts.frames, opts.filter, results) {
 		return false
 	}
+	if !run_display_list_cases(opts.frames, opts.filter, results) {
+		return false
+	}
 	run_memory_cases(opts.filter, results)
 	return true
 }
@@ -141,7 +144,7 @@ execute_cases :: proc(env: ^Bench_Env, opts: Options, results: ^[dynamic]Result)
 @(require_results)
 reorder_results :: proc(results: []Result) -> [dynamic]Result {
 	ordered: [dynamic]Result
-	prefixes := [6]string{"build/", "scene/", "fill/", "text/", "input/", "memory/"}
+	prefixes := [7]string{"build/", "scene/", "fill/", "text/", "input/", "display_list/", "memory/"}
 	for prefix in prefixes {
 		for i in 0 ..< len(results) {
 			r := &results[i]
