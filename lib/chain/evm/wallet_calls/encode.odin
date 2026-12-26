@@ -3,6 +3,7 @@ package wallet_calls
 import "base:runtime"
 import "core:strconv"
 import eip5792 "onaz:chain/evm/eip5792"
+import jsonrpc "onaz:net/jsonrpc"
 import types "onaz:chain/evm/types"
 
 // Two-pass bounded JSON encoders for EIP-5792 results. The dry pass computes
@@ -53,24 +54,36 @@ wc_put_byte :: proc(w: ^wc_writer, b: u8) {
 }
 
 @(private)
-wc_put_quoted :: proc(w: ^wc_writer, s: string) {
-	digits := types.HEX_DIGITS_LOWER
-	wc_put_byte(w, '"')
-	for i in 0 ..< len(s) {
-		if w.err != .None { return }
-		ch := s[i]
-		switch ch {
-		case '"', '\\':
-			wc_put_byte(w, '\\')
-			wc_put_byte(w, ch)
-		case 0x00 ..< 0x20:
-			wc_put_str(w, `\u00`)
-			wc_put_byte(w, digits[ch >> 4])
-			wc_put_byte(w, digits[ch & 0x0f])
-		case:
-			wc_put_byte(w, ch)
-		}
+wc_put_escaped :: proc(w: ^wc_writer, s: string) {
+	if w.err != .None { return }
+	if w.pos < 0 || w.pos > w.limit || w.pos > len(w.out) && !w.dry {
+		w.err = .Invalid_Size
+		return
 	}
+	if w.dry {
+		n, nok := jsonrpc.json_string_escaped_len(s, .Unicode_Controls)
+		if !nok || n > w.limit - w.pos {
+			w.err = .Invalid_Size
+			return
+		}
+		w.pos += n
+		return
+	}
+	limit := min(w.limit - w.pos, len(w.out) - w.pos)
+	written, wok := jsonrpc.json_string_escape(
+		w.out[w.pos:w.pos + limit], s, .Unicode_Controls,
+	)
+	if !wok {
+		w.err = .Invalid_Size
+		return
+	}
+	w.pos += written
+}
+
+@(private)
+wc_put_quoted :: proc(w: ^wc_writer, s: string) {
+	wc_put_byte(w, '"')
+	wc_put_escaped(w, s)
 	wc_put_byte(w, '"')
 }
 

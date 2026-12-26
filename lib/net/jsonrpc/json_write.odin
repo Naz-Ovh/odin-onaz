@@ -1,7 +1,5 @@
 package jsonrpc
 
-import "base:intrinsics"
-import "core:simd"
 import "core:strconv"
 import "core:strings"
 
@@ -55,163 +53,36 @@ json_buf_flush :: proc(w: ^Json_Buf) -> bool {
 	return true
 }
 
-@(private, require_results)
-json_escape16_mask :: #force_inline proc "contextless" (v: simd.u8x16) -> simd.u8x16 {
-	V :: simd.u8x16
-	return simd.lanes_lt(v, V(0x20)) | simd.lanes_eq(v, V('"')) | simd.lanes_eq(v, V('\\'))
-}
-
-@(private, require_results)
-json_escape32_mask :: #force_inline proc "contextless" (v: simd.u8x32) -> simd.u8x32 {
-	V :: simd.u8x32
-	return simd.lanes_lt(v, V(0x20)) | simd.lanes_eq(v, V('"')) | simd.lanes_eq(v, V('\\'))
-}
-
-@(private)
-JSON_HEX_DIGITS :: "0123456789abcdef"
-
-// json_put_escape writes one escaped byte into data[pos] where at least six
-// bytes are available and returns the next position.
-@(private)
-json_put_escape :: proc(data: [^]u8, pos: int, c: u8) -> int {
-	switch c {
-	case '"':
-		data[pos] = '\\'
-		data[pos + 1] = '"'
-		return pos + 2
-	case '\\':
-		data[pos] = '\\'
-		data[pos + 1] = '\\'
-		return pos + 2
-	case 0x08:
-		data[pos] = '\\'
-		data[pos + 1] = 'b'
-		return pos + 2
-	case 0x0c:
-		data[pos] = '\\'
-		data[pos + 1] = 'f'
-		return pos + 2
-	case '\n':
-		data[pos] = '\\'
-		data[pos + 1] = 'n'
-		return pos + 2
-	case '\r':
-		data[pos] = '\\'
-		data[pos + 1] = 'r'
-		return pos + 2
-	case '\t':
-		data[pos] = '\\'
-		data[pos + 1] = 't'
-		return pos + 2
-	case:
-		if c < 0x20 {
-			digits := JSON_HEX_DIGITS
-			data[pos] = '\\'
-			data[pos + 1] = 'u'
-			data[pos + 2] = '0'
-			data[pos + 3] = '0'
-			data[pos + 4] = digits[c >> 4]
-			data[pos + 5] = digits[c & 0x0f]
-			return pos + 6
-		}
-		data[pos] = c
-		return pos + 1
-	}
-}
-
 // write_json_string writes s as a JSON string literal, escaping quotes,
-// backslashes and control characters. The chunked SIMD path copies clean
-// 16/32-byte runs directly into the builder buffer.
+// backslashes and control characters.
 write_json_string :: proc(b: ^strings.Builder, s: string) {
 	w: Json_Buf
 	json_buf_init(&w, b)
+	start := w.pos
 	n := len(s)
-	if !json_buf_ensure(&w, n + 2) {
+	if n > max(int) - 2 || !json_buf_ensure(&w, n + 2) {
 		return
 	}
 	w.data[w.pos] = '"'
 	w.pos += 1
-	sp := raw_data(transmute([]u8)s)
-	i := 0
-	when simd.HAS_HARDWARE_SIMD {
-		if n >= 32 {
-			base32 := uintptr(sp)
-			for i + 32 <= n {
-				v := intrinsics.unaligned_load((^simd.u8x32)(base32 + uintptr(i)))
-				bits := transmute(u32)intrinsics.simd_extract_msbs(json_escape32_mask(v))
-				if bits == 0 {
-					if !json_buf_ensure(&w, 32) {
-						return
-					}
-					intrinsics.unaligned_store((^simd.u8x32)(&w.data[w.pos]), v)
-					w.pos += 32
-					i += 32
-					continue
-				}
-				idx := int(intrinsics.count_trailing_zeros(bits))
-				if idx > 0 {
-					if !json_buf_ensure(&w, idx + 6) {
-						return
-					}
-					intrinsics.mem_copy(&w.data[w.pos], &sp[i], idx)
-					w.pos += idx
-				}
-				if !json_buf_ensure(&w, 6) {
-					return
-				}
-				w.pos = json_put_escape(w.data, w.pos, sp[i + idx])
-				i += idx + 1
-			}
+	end, ok := json_string_escape_into(w.data, w.cap - 1, w.pos, s, false)
+	if !ok {
+		escaped_len, len_ok := json_string_escaped_len(s)
+		if !len_ok || escaped_len > max(int) - 2 {
+			return
 		}
-		if i + 16 <= n {
-			base16 := uintptr(sp)
-			for i + 16 <= n {
-				v := intrinsics.unaligned_load((^simd.u8x16)(base16 + uintptr(i)))
-				bits := transmute(u16)intrinsics.simd_extract_msbs(json_escape16_mask(v))
-				if bits == 0 {
-					if !json_buf_ensure(&w, 16) {
-						return
-					}
-					intrinsics.unaligned_store((^simd.u8x16)(&w.data[w.pos]), v)
-					w.pos += 16
-					i += 16
-					continue
-				}
-				idx := int(intrinsics.count_trailing_zeros(bits))
-				if idx > 0 {
-					if !json_buf_ensure(&w, idx + 6) {
-						return
-					}
-					intrinsics.mem_copy(&w.data[w.pos], &sp[i], idx)
-					w.pos += idx
-				}
-				if !json_buf_ensure(&w, 6) {
-					return
-				}
-				w.pos = json_put_escape(w.data, w.pos, sp[i + idx])
-				i += idx + 1
-			}
+		w.pos = start
+		if !json_buf_ensure(&w, escaped_len + 2) {
+			return
+		}
+		w.data[w.pos] = '"'
+		w.pos += 1
+		end, ok = json_string_escape_into(w.data, w.cap - 1, w.pos, s, false)
+		if !ok {
+			return
 		}
 	}
-	for i < n {
-		c := sp[i]
-		if c < 0x20 || c == '"' || c == '\\' {
-			if !json_buf_ensure(&w, 6) {
-				return
-			}
-			w.pos = json_put_escape(w.data, w.pos, c)
-		} else {
-			if !json_buf_ensure(&w, 1) {
-				return
-			}
-			w.data[w.pos] = c
-			w.pos += 1
-		}
-		i += 1
-	}
-	if !json_buf_ensure(&w, 1) {
-		return
-	}
+	w.pos = end
 	w.data[w.pos] = '"'
 	w.pos += 1
 	_ = json_buf_flush(&w)

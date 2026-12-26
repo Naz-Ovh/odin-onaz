@@ -1,6 +1,7 @@
 package eip5792
 
 import "base:runtime"
+import jsonrpc "onaz:net/jsonrpc"
 import njson "onaz:encoding/njson"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
@@ -90,25 +91,26 @@ req_dyn_put_bytes :: proc(buf: ^[dynamic]u8, data: []u8) -> bool {
 
 @(private)
 req_dyn_put_quoted :: proc(buf: ^[dynamic]u8, s: string) -> bool {
-	digits := types.HEX_DIGITS_LOWER
-	if !req_dyn_put_byte(buf, '"') { return false }
-	for i in 0 ..< len(s) {
-		ch := s[i]
-		switch ch {
-		case '"', '\\':
-			if !req_dyn_put_byte(buf, '\\') || !req_dyn_put_byte(buf, ch) { return false }
-		case 0x00 ..< 0x20:
-			if !req_dyn_put_byte(buf, '\\') || !req_dyn_put_byte(buf, 'u') ||
-				!req_dyn_put_byte(buf, '0') || !req_dyn_put_byte(buf, '0') ||
-				!req_dyn_put_byte(buf, digits[ch >> 4]) ||
-				!req_dyn_put_byte(buf, digits[ch & 0x0f]) {
-				return false
-			}
-		case:
-			if !req_dyn_put_byte(buf, ch) { return false }
-		}
+	start := len(buf)
+	n := len(s)
+	if n < 0 || start > max(int) - n - 2 { return false }
+	if aerr := non_zero_resize(buf, start + n + 2); aerr != .None { return false }
+	buf[start] = '"'
+	written, ok := jsonrpc.json_string_escape(
+		buf[start + 1:start + n + 1], s, .Unicode_Controls,
+	)
+	if !ok {
+		escaped, nok := jsonrpc.json_string_escaped_len(s, .Unicode_Controls)
+		if !nok || escaped > max(int) - start - 2 { return false }
+		if aerr := non_zero_resize(buf, start + escaped + 2); aerr != .None { return false }
+		buf[start] = '"'
+		written, ok = jsonrpc.json_string_escape(
+			buf[start + 1:start + escaped + 1], s, .Unicode_Controls,
+		)
+		if !ok || written != escaped { return false }
 	}
-	return req_dyn_put_byte(buf, '"')
+	buf[start + 1 + written] = '"'
+	return true
 }
 
 @(private)

@@ -3,6 +3,7 @@ package evm_rpc
 import "base:runtime"
 import "core:strings"
 import "core:testing"
+import jsonrpc "onaz:net/jsonrpc"
 import types "onaz:chain/evm/types"
 
 @(private)
@@ -576,7 +577,7 @@ test_async_checked_size_helpers_reject_overflow :: proc(t: ^testing.T) {
 	testing.expect(t, ok_max)
 	testing.expect_value(t, total, max(int))
 
-	escaped, eok := async_escaped_len("a\"\x01")
+	escaped, eok := jsonrpc.json_string_escaped_len("a\"\x01")
 	testing.expect(t, eok)
 	testing.expect_value(t, escaped, 1 + 2 + 6)
 }

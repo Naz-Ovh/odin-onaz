@@ -3,6 +3,7 @@ package eip5792
 import "base:runtime"
 import "core:strconv"
 import "core:strings"
+import jsonrpc "onaz:net/jsonrpc"
 import njson "onaz:encoding/njson"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
@@ -195,22 +196,6 @@ calls_validate_json_strict :: proc(
 	if err := njson.cursor_finish_trailing(&c); err.code != .None { return calls_njson_error(err) }
 	return .None
 }
-@(private, require_results)
-calls_json_escaped_len :: proc(s: string) -> (int, Error) {
-	n := 0
-	for i in 0 ..< len(s) {
-		c := s[i]
-		if c == '"' || c == '\\' {
-			n += 2
-		} else if c < 0x20 {
-			n += 6
-		} else {
-			n += 1
-		}
-		if n < 0 || n > len(s) * 6 { return 0, .Overflow }
-	}
-	return n, .None
-}
 // Calls_Writer is a two-pass dry/write encoder over caller data.
 Calls_Writer :: struct {
 	out: []u8,
@@ -228,28 +213,27 @@ calls_put_str :: proc(w: ^Calls_Writer, s: string) {
 	w.pos += len(s)
 }
 @(private)
-calls_put_escaped :: proc(w: ^Calls_Writer, s: string) {
-	digits := types.HEX_DIGITS_LOWER
-	for i in 0 ..< len(s) {
-		c := s[i]
-		if c == '"' || c == '\\' {
-			calls_put_byte(w, '\\')
-			calls_put_byte(w, c)
-		} else if c < 0x20 {
-			calls_put_str(w, `\u00`)
-			calls_put_byte(w, digits[c >> 4])
-			calls_put_byte(w, digits[c & 0x0f])
-		} else {
-			calls_put_byte(w, c)
-		}
-	}
-}
-@(private)
 calls_put_quoted :: proc(w: ^Calls_Writer, s: string) {
+	if w.dry {
+		n, ok := jsonrpc.json_string_escaped_len(s, .Unicode_Controls)
+		if !ok || n > max(int) - 2 {
+			w.pos = max(int)
+			return
+		}
+		w.pos += n + 2
+		return
+	}
 	calls_put_byte(w, '"')
-	calls_put_escaped(w, s)
+	if w.pos > len(w.out) { return }
+	written, ok := jsonrpc.json_string_escape(w.out[w.pos:], s, .Unicode_Controls)
+	if !ok {
+		w.pos = max(int)
+		return
+	}
+	w.pos += written
 	calls_put_byte(w, '"')
 }
+
 @(private)
 calls_put_address :: proc(w: ^Calls_Writer, addr: types.Address) {
 	calls_put_str(w, `"0x`)

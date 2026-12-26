@@ -225,36 +225,6 @@ async_params_inner :: proc(params: string) -> (string, Error) {
 	return params[start + 1:end - 1], nil
 }
 
-@(private, require_results)
-async_escape_len :: proc(c: u8) -> u64 {
-	switch c {
-	case '"', '\\', 0x08, 0x09, 0x0a, 0x0c, 0x0d:
-		return 2
-	case:
-		if c < 0x20 {
-			return 6
-		}
-		return 1
-	}
-}
-
-// async_escaped_len returns the length of s escaped as a JSON string body
-// (no quotes), mirroring jsonrpc's escaping. It fails with false instead
-// of truncating when the total would exceed max(int).
-@(private, require_results)
-async_escaped_len :: proc(s: string) -> (int, bool) {
-	total: u64 = 0
-	limit := u64(max(int))
-	for i in 0 ..< len(s) {
-		n := async_escape_len(s[i])
-		if n > limit - total {
-			return 0, false
-		}
-		total += n
-	}
-	return int(total), true
-}
-
 // async_checked_total sums non-negative parts, failing with false instead
 // of wrapping when the total would exceed max(int) on this target.
 @(private, require_results)
@@ -268,62 +238,6 @@ async_checked_total :: proc(parts: []int) -> (int, bool) {
 		total += u64(part)
 	}
 	return int(total), true
-}
-
-// async_write_escaped writes s escaped as a JSON string body into dst and
-// returns the bytes written. The caller sized dst via async_escaped_len,
-// so dst must hold at least that many bytes from its start.
-@(private)
-async_write_escaped :: proc(dst: []u8, s: string) -> int {
-	digits := "0123456789abcdef"
-	pos := 0
-	for i in 0 ..< len(s) {
-		c := s[i]
-		switch c {
-		case '"':
-			dst[pos] = '\\'
-			dst[pos + 1] = '"'
-			pos += 2
-		case '\\':
-			dst[pos] = '\\'
-			dst[pos + 1] = '\\'
-			pos += 2
-		case 0x08:
-			dst[pos] = '\\'
-			dst[pos + 1] = 'b'
-			pos += 2
-		case 0x09:
-			dst[pos] = '\\'
-			dst[pos + 1] = 't'
-			pos += 2
-		case 0x0a:
-			dst[pos] = '\\'
-			dst[pos + 1] = 'n'
-			pos += 2
-		case 0x0c:
-			dst[pos] = '\\'
-			dst[pos + 1] = 'f'
-			pos += 2
-		case 0x0d:
-			dst[pos] = '\\'
-			dst[pos + 1] = 'r'
-			pos += 2
-		case:
-			if c < 0x20 {
-				dst[pos] = '\\'
-				dst[pos + 1] = 'u'
-				dst[pos + 2] = '0'
-				dst[pos + 3] = '0'
-				dst[pos + 4] = digits[c >> 4]
-				dst[pos + 5] = digits[c & 0x0f]
-				pos += 6
-			} else {
-				dst[pos] = c
-				pos += 1
-			}
-		}
-	}
-	return pos
 }
 
 // async_begin builds owned JSON request bytes for method with raw JSON
@@ -350,7 +264,7 @@ async_begin :: proc(
 	if perr != nil {
 		return 0, nil, perr
 	}
-	escaped_len, eok := async_escaped_len(method)
+	escaped_len, eok := jsonrpc.json_string_escaped_len(method)
 	if !eok {
 		return 0, nil, Decode_Error.Overflow
 	}
@@ -386,7 +300,12 @@ async_begin :: proc(
 	pos += copy(out[pos:], prefix)
 	pos += copy(out[pos:], id_digits)
 	pos += copy(out[pos:], method_mid)
-	pos += async_write_escaped(out[pos:], method)
+	written, wok := jsonrpc.json_string_escape(out[pos:], method)
+	if !wok {
+		delete(out, allocator)
+		return 0, nil, Decode_Error.Overflow
+	}
+	pos += written
 	pos += copy(out[pos:], params_mid)
 	pos += copy(out[pos:], inner)
 	pos += copy(out[pos:], suffix)

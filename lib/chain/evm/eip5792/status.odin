@@ -2,6 +2,7 @@ package eip5792
 
 import "base:runtime"
 import "core:strings"
+import jsonrpc "onaz:net/jsonrpc"
 import njson "onaz:encoding/njson"
 import rpc "onaz:chain/evm/rpc"
 import types "onaz:chain/evm/types"
@@ -61,8 +62,8 @@ calls_status_id_params_json :: proc(
 	allocator: runtime.Allocator,
 ) -> (string, Error) {
 	if len(id) == 0 || len(id) > CALLS_STATUS_MAX_ID_BYTES { return "", .Invalid_Id }
-	n, lerr := calls_json_escaped_len(id)
-	if lerr != .None { return "", lerr }
+	n, lok := jsonrpc.json_string_escaped_len(id, .Unicode_Controls)
+	if !lok { return "", .Overflow }
 	total := n + 4
 	out, aerr := make([]u8, total, allocator)
 	if aerr != nil { return "", .Alloc_Failed }
