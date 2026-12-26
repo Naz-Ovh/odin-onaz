@@ -39,7 +39,8 @@ core is sans-I/O; the only OS code is the thin blocking driver over
   frees a result.
 - **Async tier:** `Async_Conn` runs on a caller-owned `onaz:net/loop`
   with zero locks and no internal threads. `async_conn_init` takes a
-  `Client_Config` (so TLS is enabled by `use_tls`/`tls_config`) and
+  `Client_Config` (so TLS is enabled by `use_tls`/`tls_config`;
+`quantum_safe` enables X25519MLKEM768 with handshake-scoped state) and
   `Async_Conn_Callbacks`; `async_conn_connect_tcp` and
   `async_conn_connect_unix` start a nonblocking connection. Commands
   `async_conn_query`, `async_conn_ping`, `async_conn_reset_connection`,

@@ -2,6 +2,7 @@ package mysql
 
 import "base:runtime"
 import "core:net"
+import tls "onaz:crypto/tls"
 
 // Row_Callback receives low-tier events during a streaming query.
 Row_Callback :: proc(user: rawptr, ev: Event) -> Error
@@ -12,6 +13,7 @@ Conn :: struct {
 	has_sock:  bool,
 	connected: bool,
 	core:      Core,
+	tls_hybrid: ^tls.X25519MLKEM768_State,
 	allocator: runtime.Allocator,
 	rx:        [dynamic]u8,
 	rx_len:    int,
@@ -39,11 +41,22 @@ conn_init :: proc(c: ^Conn, allocator := context.allocator) -> Error {
 	return .None
 }
 
+@(private)
+conn_release_hybrid :: proc(c: ^Conn) {
+	if c == nil || c.tls_hybrid == nil {
+		return
+	}
+	tls.client_hybrid_state_free(&c.core.tls_client, c.tls_hybrid, c.allocator)
+	c.core.cfg.tls_config.hybrid = nil
+	c.tls_hybrid = nil
+}
+
 // conn_destroy frees Conn buffers and core state; it closes the socket if open.
 conn_destroy :: proc(c: ^Conn) {
 	if c == nil {
 		return
 	}
+	conn_release_hybrid(c)
 	if c.has_sock {
 		net.close(c.sock)
 		c.has_sock = false
@@ -184,11 +197,21 @@ conn_connect :: proc(c: ^Conn, host: string, port: int, cfg: Client_Config) -> E
 	if local_cfg.use_tls && local_cfg.tls_config.server_name == "" {
 		local_cfg.tls_config.server_name = host
 	}
+	if local_cfg.use_tls && local_cfg.quantum_safe && local_cfg.tls_config.hybrid == nil {
+		state, aerr := tls.client_hybrid_state_alloc(c.allocator)
+		if aerr != nil {
+			return .Out_Of_Memory
+		}
+		c.tls_hybrid = state
+		local_cfg.tls_config.hybrid = state
+	}
 	if cerr := core_init(&c.core, local_cfg); cerr != .None {
+		conn_release_hybrid(c)
 		return cerr
 	}
 	sock, nerr := net.dial_tcp(host, port)
 	if nerr != nil {
+		conn_release_hybrid(c)
 		core_destroy(&c.core)
 		return .IO_Error
 	}
@@ -200,12 +223,14 @@ conn_connect :: proc(c: ^Conn, host: string, port: int, cfg: Client_Config) -> E
 		resize(&c.tx, 65536)
 	}
 	if perr := conn_pump(c, nil, nil, true); perr != .None {
+		conn_release_hybrid(c)
 		net.close(c.sock)
 		c.has_sock = false
 		core_destroy(&c.core)
 		return perr
 	}
 	c.connected = true
+	conn_release_hybrid(c)
 	return .None
 }
 
@@ -228,6 +253,7 @@ conn_close :: proc(c: ^Conn) {
 		c.has_sock = false
 		c.connected = false
 	}
+	conn_release_hybrid(c)
 }
 
 @(private)

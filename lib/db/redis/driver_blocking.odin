@@ -23,8 +23,9 @@ Connect_Options :: struct {
 	password:   string,
 	db:         int,
 	resp3:      bool,
-	use_tls:    bool,
-	timeout_ms: i64,
+	use_tls:      bool,
+	quantum_safe: bool,
+	timeout_ms:   i64,
 }
 
 // Conn is one blocking connection with reusable 16 KiB read / 4 KiB write buffers.

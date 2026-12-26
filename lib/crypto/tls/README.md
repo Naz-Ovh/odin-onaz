@@ -83,6 +83,11 @@ n, err = tls.client_close_notify(&client, send_buf[:])
 - `Client_Config` — `server_name` (SNI and hostname verification),
   `alpn`, `insecure_skip_verify` (off by default), optional
   `verify_cert(certs_der, server_name, user_data)`, and `verify_user_data`.
+  `hybrid` takes caller-owned X25519MLKEM768 state. Use
+  `client_hybrid_state_alloc(allocator)` /
+  `client_hybrid_state_free(client, state, allocator)` to allocate, detach
+  and wipe it around one handshake; read the result with
+  `client_negotiated_group(client)`.
   When `verify_cert` is nil and `insecure_skip_verify` is false, the
   leaf chain is parsed with `core:crypto/x509` and verified against the
   system roots through `core:crypto/cert_store`, including hostname,
@@ -107,7 +112,9 @@ n, err = tls.client_close_notify(&client, send_buf[:])
 Supported suites are `TLS_AES_128_GCM_SHA256`,
 `TLS_AES_256_GCM_SHA384` and `TLS_CHACHA20_POLY1305_SHA256`. Key exchange
 uses X25519 (primary key share) and secp256r1, including
-HelloRetryRequest with cookie and a ClientHello2 key share.
+HelloRetryRequest with cookie and a ClientHello2 key share; with
+`Client_Config.hybrid` set it offers X25519MLKEM768 (group 0x11EC) first
+and falls back to X25519 in the same ClientHello.
 CertificateVerify accepts Ed25519, ECDSA P-256/P-384 and RSA-PSS.
 Middlebox ChangeCipherSpec records and post-handshake NewSessionTicket
 messages are ignored; KeyUpdate is processed and a requested update is

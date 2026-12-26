@@ -2,7 +2,8 @@
 
 A reusable HTTP/1.1 client over `core:net`, with TLS 1.3 from
 `core:crypto/tls` and a TLS 1.2 fallback (`onaz:crypto/tls12`) when the
-server refuses 1.3. It has two tiers: a small Go-like high-level API
+server refuses 1.3. `core:crypto/tls` offers X25519MLKEM768 by default and
+uses it when the server supports it. It has two tiers: a small Go-like high-level API
 (`get`, `post`, `put`, `patch`, `delete`, `query`, `post_form`, `head`,
 `request` and their `_json` variants) for one-call HTTP work, and the
 low-level `Conn`/`dial*`/`send`/`read_head`/`read_body` building blocks

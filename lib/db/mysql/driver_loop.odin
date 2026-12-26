@@ -4,6 +4,7 @@ package mysql
 import "core:mem"
 import "core:net"
 import nloop "onaz:net/loop"
+import tls "onaz:crypto/tls"
 
 @(private)
 ASYNC_RECV_BASE :: 8 * 1024
@@ -33,6 +34,7 @@ Async_Conn_State :: enum u8 {
 // Async_Conn drives Core directly over one nloop.Socket without locks or threads.
 Async_Conn :: struct {
 	core:            Core,
+	tls_hybrid:      ^tls.X25519MLKEM768_State,
 	loop:            ^nloop.Loop,
 	socket:          nloop.Socket,
 	ctx:             nloop.Context,
@@ -49,6 +51,32 @@ Async_Conn :: struct {
 	closed_notified: bool,
 	ready_notified:  bool,
 	destroying:      bool,
+}
+
+@(private)
+_async_conn_release_hybrid :: proc(c: ^Async_Conn) {
+	if c == nil || c.tls_hybrid == nil {
+		return
+	}
+	tls.client_hybrid_state_free(&c.core.tls_client, c.tls_hybrid, _async_conn_alloc(c))
+	c.core.cfg.tls_config.hybrid = nil
+	c.cfg.tls_config.hybrid = nil
+	c.tls_hybrid = nil
+}
+
+@(private, require_results)
+_async_conn_prepare_hybrid :: proc(c: ^Async_Conn) -> Error {
+	if c == nil || !c.cfg.use_tls || !c.cfg.quantum_safe || c.cfg.tls_config.hybrid != nil {
+		return .None
+	}
+	state, aerr := tls.client_hybrid_state_alloc(_async_conn_alloc(c))
+	if aerr != nil {
+		return .Out_Of_Memory
+	}
+	c.tls_hybrid = state
+	c.cfg.tls_config.hybrid = state
+	c.core.cfg.tls_config.hybrid = state
+	return .None
 }
 
 // async_conn_init prepares a connection; the caller keeps c at a stable address.
@@ -111,11 +139,19 @@ async_conn_connect_tcp :: proc(c: ^Async_Conn, ep: net.Endpoint) -> Error {
 	if c == nil || c.loop == nil || c.state != .Inited {
 		return .Invalid_State
 	}
+	if herr := _async_conn_prepare_hybrid(c); herr != .None {
+		return herr
+	}
 	s, lerr := nloop.connect(c.loop, &c.ctx, ep)
 	if lerr != .None {
+		_async_conn_release_hybrid(c)
 		return _async_loop_error(lerr)
 	}
-	return _async_conn_socket_started(c, s)
+	if serr := _async_conn_socket_started(c, s); serr != .None {
+		_async_conn_release_hybrid(c)
+		return serr
+	}
+	return .None
 }
 
 // async_conn_connect_unix starts a nonblocking AF_UNIX connection to path.
@@ -124,11 +160,19 @@ async_conn_connect_unix :: proc(c: ^Async_Conn, path: string) -> Error {
 	if c == nil || c.loop == nil || c.state != .Inited {
 		return .Invalid_State
 	}
+	if herr := _async_conn_prepare_hybrid(c); herr != .None {
+		return herr
+	}
 	s, lerr := nloop.connect_unix(c.loop, &c.ctx, path)
 	if lerr != .None {
+		_async_conn_release_hybrid(c)
 		return _async_loop_error(lerr)
 	}
-	return _async_conn_socket_started(c, s)
+	if serr := _async_conn_socket_started(c, s); serr != .None {
+		_async_conn_release_hybrid(c)
+		return serr
+	}
+	return .None
 }
 
 // async_conn_close sends COM_QUIT best effort, then closes the socket.
@@ -136,6 +180,7 @@ async_conn_close :: proc(c: ^Async_Conn) {
 	if c == nil || c.destroying || c.state == .Uninitialized || c.state == .Closed {
 		return
 	}
+	_async_conn_release_hybrid(c)
 	if c.socket != 0 && c.state == .Ready && c.core.state == .Ready {
 		for {
 			if err := _async_conn_ensure_send(c, 64); err != .None {
@@ -175,6 +220,7 @@ async_conn_destroy :: proc(c: ^Async_Conn) {
 		c.socket = 0
 		nloop.close(c.loop, sock)
 	}
+	_async_conn_release_hybrid(c)
 	_async_conn_release_buffers(c)
 	core_destroy(&c.core)
 	c^ = {}
@@ -583,6 +629,7 @@ _async_conn_step :: proc(c: ^Async_Conn, data: []u8) -> (used: int, more: bool, 
 	}
 	became_ready := false
 	if ev.kind == .Ready && c.core.state == .Ready && c.state != .Ready {
+		_async_conn_release_hybrid(c)
 		c.state = .Ready
 		became_ready = true
 	}
@@ -619,6 +666,7 @@ _async_conn_fail :: proc(c: ^Async_Conn, err: Error) {
 	if c == nil || c.destroying || c.state == .Closed {
 		return
 	}
+	_async_conn_release_hybrid(c)
 	c.state = .Failed
 	if !c.error_notified {
 		c.error_notified = true

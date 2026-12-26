@@ -49,6 +49,7 @@ Async_Conn :: struct {
 	startup:           Core_Config,
 	tls_cfg:           Maybe(tls.Client_Config),
 	tls_client:        tls.Client,
+	tls_hybrid:        ^tls.X25519MLKEM768_State,
 	cbs:               Async_Conn_Callbacks,
 	state:             Async_Conn_State,
 	use_tls:           bool,
@@ -65,6 +66,7 @@ Async_Conn :: struct {
 	closed_notified:   bool,
 	ready_notified:    bool,
 	destroying:        bool,
+	tls_quantum:       bool,
 }
 
 // async_conn_init prepares a connection; the caller keeps c at a stable address.
@@ -76,6 +78,7 @@ async_conn_init :: proc(
 	tls_cfg: Maybe(tls.Client_Config),
 	cbs: Async_Conn_Callbacks,
 	allocator := context.allocator,
+	quantum_safe := false,
 ) -> Error {
 	if c == nil || l == nil || c.state != .Uninitialized {
 		return .Invalid_Argument
@@ -85,6 +88,7 @@ async_conn_init :: proc(
 	c.cfg = cfg
 	c.startup = cfg
 	c.tls_cfg = tls_cfg
+	c.tls_quantum = quantum_safe
 	c.cbs = cbs
 	c.allocator = allocator
 	if err := core_init(&c.core, allocator); err != .None {
@@ -92,7 +96,9 @@ async_conn_init :: proc(
 		return err
 	}
 	if tcfg, ok := tls_cfg.?; ok {
-		if terr := tls.client_init(&c.tls_client, tcfg); terr != .None {
+		validate := tcfg
+		validate.hybrid = nil
+		if terr := tls.client_init(&c.tls_client, validate); terr != .None {
 			_async_conn_release_buffers(c)
 			core_reset(&c.core)
 			c^ = {}
@@ -171,6 +177,7 @@ async_conn_close :: proc(c: ^Async_Conn) {
 	if c == nil || c.destroying || c.state == .Uninitialized || c.state == .Closed {
 		return
 	}
+	_async_conn_release_hybrid(c)
 	if c.socket != 0 && c.state == .Ready && c.core.state == .Ready {
 		tmp: [5]u8
 		if n, werr := write_terminate(tmp[:]); werr == .None {
@@ -204,6 +211,7 @@ async_conn_destroy :: proc(c: ^Async_Conn) {
 		c.socket = 0
 		nloop.close(c.loop, sock)
 	}
+	_async_conn_release_hybrid(c)
 	_async_conn_release_buffers(c)
 	tls.client_reset(&c.tls_client)
 	core_reset(&c.core)
@@ -391,26 +399,58 @@ _async_conn_begin_startup :: proc(c: ^Async_Conn) -> Error {
 }
 
 @(private)
+_async_conn_release_hybrid :: proc(c: ^Async_Conn) {
+	if c.tls_hybrid == nil {
+		return
+	}
+	tls.client_hybrid_state_free(&c.tls_client, c.tls_hybrid, _async_conn_alloc(c))
+	c.tls_hybrid = nil
+}
+
+@(private)
 _async_conn_start_tls :: proc(c: ^Async_Conn) -> Error {
 	c.state = .TLS_Handshake
 	c.use_tls = true
+	tcfg, tok := c.tls_cfg.?
+	if !tok {
+		return .Invalid_State
+	}
+	if c.tls_quantum && tcfg.hybrid == nil {
+		state, aerr := tls.client_hybrid_state_alloc(_async_conn_alloc(c))
+		if aerr != nil {
+			return .Out_Of_Memory
+		}
+		c.tls_hybrid = state
+		tcfg.hybrid = state
+	}
+	if terr := tls.client_init(&c.tls_client, tcfg); terr != .None {
+		_async_conn_release_hybrid(c)
+		return .IO_Error
+	}
 	for {
 		n, terr := tls.client_start_handshake(&c.tls_client, c.send_buf)
 		if terr == .Output_Too_Small {
 			if gerr := _async_conn_ensure_send(c, len(c.send_buf) * 2); gerr != .None {
+				_async_conn_release_hybrid(c)
 				return gerr
 			}
 			continue
 		}
 		if terr != .None {
+			_async_conn_release_hybrid(c)
 			return .IO_Error
 		}
-		return _async_conn_send_wire(c, c.send_buf[:n])
+		if serr := _async_conn_send_wire(c, c.send_buf[:n]); serr != .None {
+			_async_conn_release_hybrid(c)
+			return serr
+		}
+		return .None
 	}
 }
 
 @(private)
 _async_conn_finish_tls :: proc(c: ^Async_Conn) -> Error {
+	_async_conn_release_hybrid(c)
 	if terr := tls.client_channel_binding_exporter(&c.tls_client, c.cb_data[:]); terr == .None {
 		c.cb_len = len(c.cb_data)
 		if len(c.startup.channel_binding_type) == 0 {
@@ -594,6 +634,7 @@ _async_conn_fail :: proc(c: ^Async_Conn, err: Error) {
 	if c == nil || c.destroying || c.state == .Closed {
 		return
 	}
+	_async_conn_release_hybrid(c)
 	c.state = .Failed
 	if !c.error_notified {
 		c.error_notified = true

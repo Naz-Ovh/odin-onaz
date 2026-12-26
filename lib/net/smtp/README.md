@@ -32,7 +32,9 @@ err := smtp.send_mail(smtp.Config{
 ```
 
 Transport modes: `Tls_Mode.StartTLS` (default port 587), `.Implicit_TLS`
-(465) and `.None` (25). A zero `port` picks the default for the mode, zero
+(465) and `.None` (25). TLS uses `core:crypto/tls`, which offers
+X25519MLKEM768 by default and uses it when the server supports it.
+A zero `port` picks the default for the mode, zero
 `timeout_ms` uses 30 s. The client speaks EHLO (falling back to HELO),
 STARTTLS, PIPELINING, SIZE and AUTH PLAIN/LOGIN. Credentials are never sent
 over plaintext unless `cfg.allow_insecure_auth` is true; otherwise connect

@@ -72,6 +72,7 @@ _async_conn_tls_process :: proc(c: ^Async_Conn, data: []u8) -> (used: int, err: 
 			return offset, .IO_Error
 		}
 		if c.state == .TLS_Handshake && tls.client_state(&c.tls_client) == .Connected {
+			_async_conn_release_hybrid(c)
 			if terr := _async_conn_finish_tls(c); terr != .None {
 				_async_conn_fail(c, terr)
 				return offset, terr

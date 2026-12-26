@@ -72,7 +72,7 @@ if err := r.set(&c, "key", "value"); err == .None {
   1,000,000 nodes, 512 MiB bulk, 1,000,000 aggregate children).
 - All reply strings in `Owned_Reply` own copies of the frame bytes; the
   parser tape itself borrows the input slice until the next parse call.
-- Async TLS is not enabled in this milestone; `async_connect` returns
-  `.Invalid_Argument` when `use_tls` is set. Blocking TLS 1.3 is available.
+- Blocking TLS 1.3 supports `Connect_Options.quantum_safe` for
+  X25519MLKEM768, with per-handshake state allocation and cleanup.
 - `timeout_ms` is stored on connections; the blocking and async loop
   transports currently do not arm OS socket timeouts.

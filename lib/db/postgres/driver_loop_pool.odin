@@ -22,8 +22,9 @@ Async_Pool_Callback :: struct {
 // Async_Pool_Config configures pool policy, connection target and optional TLS.
 Async_Pool_Config :: struct {
 	pool:        Pool_Config,
-	startup:     Core_Config,
-	tls_cfg:     Maybe(tls.Client_Config),
+	startup:      Core_Config,
+	tls_cfg:      Maybe(tls.Client_Config),
+	quantum_safe: bool,
 	endpoint:    net.Endpoint,
 	unix_path:   string,
 	on_event:    proc(p: ^Async_Pool, handle: Pool_Handle, conn: ^Async_Conn, ev: Event, user_data: rawptr),
@@ -311,7 +312,7 @@ _async_pool_start_connect :: proc(p: ^Async_Pool, handle: Pool_Handle, cb: Async
 		on_close  = _async_pool_conn_close,
 		user_data = &p.links[idx],
 	}
-	err := async_conn_init(c, p.loop, p.config.startup, p.config.tls_cfg, cbs, p.allocator)
+	err := async_conn_init(c, p.loop, p.config.startup, p.config.tls_cfg, cbs, p.allocator, p.config.quantum_safe)
 	if err == .None {
 		if len(p.config.unix_path) > 0 {
 			err = async_conn_connect_unix(c, p.config.unix_path)

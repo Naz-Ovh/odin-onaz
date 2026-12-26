@@ -16,6 +16,7 @@ Client_Config :: struct {
 	password:            string,
 	database:            string,
 	use_tls:             bool,
+	quantum_safe:        bool,
 	allow_cleartext_auth: bool,
 	compress_zlib:       bool,
 	compress_zstd:       bool,

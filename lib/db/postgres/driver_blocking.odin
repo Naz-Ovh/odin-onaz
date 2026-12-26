@@ -37,6 +37,7 @@ Conn_Config :: struct {
 	insecure_skip_verify:    bool,
 	disable_channel_binding: bool,
 	client_nonce:            string,
+	quantum_safe:            bool,
 }
 
 // Field_Data is one owned high-tier column value.
@@ -644,6 +645,19 @@ _conn_tls_handshake :: proc(c: ^Conn, cfg: Conn_Config, direct: bool) -> Error {
 	}
 	if direct {
 		tcfg.alpn = POSTGRES_ALPN[:]
+	}
+	state: ^tls.X25519MLKEM768_State = nil
+	alloc := _conn_alloc(c)
+	if cfg.quantum_safe {
+		allocated, aerr := tls.client_hybrid_state_alloc(alloc)
+		if aerr != nil {
+			return .Out_Of_Memory
+		}
+		state = allocated
+		tcfg.hybrid = state
+	}
+	defer if state != nil {
+		tls.client_hybrid_state_free(&c.tls_client, state, alloc)
 	}
 	if terr := tls.client_init(&c.tls_client, tcfg); terr != .None {
 		return .IO_Error

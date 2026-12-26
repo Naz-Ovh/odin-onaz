@@ -16,7 +16,9 @@ High-level (`connect`, send, receive, close):
   parses `ws://`/`wss://`, dials through `onaz:net/http`, sends the
   opening handshake with a random 16-byte `Sec-WebSocket-Key`, verifies
   `101` and `Sec-WebSocket-Accept` (SHA-1 + base64), and returns a ready
-  connection. `wss://` reuses the net/http TLS 1.3/1.2 path.
+  connection. `wss://` reuses the net/http TLS 1.3/1.2 path, whose
+  `core:crypto/tls` offers X25519MLKEM768 by default and uses it when the
+  server supports it.
 - `Connect_Options{subprotocols, headers, max_message_size, connect_timeout,
   read_timeout, write_timeout, tls_root_store, permessage_deflate}` — zero values take
   defaults (`DEFAULT_MAX_MESSAGE_SIZE` = 16 MiB, net/http 30 s timeouts;

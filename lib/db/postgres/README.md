@@ -163,6 +163,10 @@ the same allocator (`delete` on each non-empty field, then the slice).
 
 ## Async `net/loop` driver
 
+Set `Conn_Config.quantum_safe`, `Async_Pool_Config.quantum_safe` (or the
+`async_conn_init` optional `quantum_safe` argument) for X25519MLKEM768; the
+state is allocated from the connection allocator only for the handshake.
+
 `Async_Conn` owns a `Core` and an optional `tls.Client` and drives them
 over one caller-owned `loop.Loop` socket. The caller keeps `Async_Conn` at
 a stable address and initializes it with `async_conn_init(c, loop, cfg,

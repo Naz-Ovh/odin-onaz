@@ -140,6 +140,17 @@ _conn_tls_recv_some :: proc(c: ^Conn, dst: []u8) -> (int, Error) {
 @(private, require_results)
 _conn_tls_handshake :: proc(c: ^Conn, opts: Connect_Options) -> Error {
 	tcfg := tls.Client_Config{server_name = opts.host}
+	state: ^tls.X25519MLKEM768_State = nil
+	alloc := _conn_alloc(c)
+	if opts.quantum_safe {
+		allocated, aerr := tls.client_hybrid_state_alloc(alloc)
+		if aerr != nil { return .Out_Of_Memory }
+		state = allocated
+		tcfg.hybrid = state
+	}
+	defer if state != nil {
+		tls.client_hybrid_state_free(&c.tls_client, state, alloc)
+	}
 	if terr := tls.client_init(&c.tls_client, tcfg); terr != .None { return .Io_Error }
 	out: [tls.MAX_CIPHERTEXT_RECORD]u8
 	hn, herr := tls.client_start_handshake(&c.tls_client, out[:])
