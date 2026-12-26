@@ -82,6 +82,9 @@ Loop :: struct {
 	jobs: [256]Job,
 	head, pending: int,
 	initialized, stopped, running, dispatching: bool,
+	// on_sweep, when set, runs on the owner thread at the end of each timeout sweep (about every 4 s).
+	on_sweep: Hook,
+	sweep_data: rawptr,
 }
 
 // loop_init reserves stable slots including max_ext_size bytes of inline storage.

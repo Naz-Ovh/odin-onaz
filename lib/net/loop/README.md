@@ -45,6 +45,8 @@ creation, the example announces the change and uses `echo_pair` and
   Keep the loop at a stable address and do not copy it. Call `loop_destroy`
   outside callbacks after all producers finish. Destruction drops remaining
   work and releases resources without invoking application callbacks.
+- Set `Loop.on_sweep` and `sweep_data` to run cold work, such as returning unused
+  memory, at the end of each 4-second timeout sweep. It adds no wakeup.
 - Set `Loop.pre`, `post` and `user_data` for iteration hooks. `loop_run` blocks
   until no sockets or deferred callbacks remain, or `loop_stop` ends the batch.
   A subsequent run can resume. `loop_run_once` takes milliseconds, with -1

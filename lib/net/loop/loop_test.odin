@@ -213,6 +213,31 @@ test_lazy_queue_refill_after_idle :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+test_sweep_hook :: proc(t: ^testing.T) {
+	l: Loop
+	err := loop_init(&l, 4, 0)
+	when ODIN_OS == .Linux || ODIN_OS == .Windows || ODIN_OS == .Darwin {
+		testing.expect_value(t, err, .None)
+		if err != .None {
+			return
+		}
+		defer loop_destroy(&l)
+		testing.expect(t, l.on_sweep == nil)
+		sweep(&l, 1)
+		calls := 0
+		l.sweep_data = &calls
+		l.on_sweep = test_hook
+		sweep(&l, 1)
+		testing.expect_value(t, calls, 1)
+		// Several elapsed ticks are still one sweep.
+		sweep(&l, 3)
+		testing.expect_value(t, calls, 2)
+	} else {
+		testing.expect_value(t, err, .Unsupported)
+	}
+}
+
 @(private)
 test_hook :: proc(l: ^Loop, data: rawptr) {
 	calls := cast(^int)data

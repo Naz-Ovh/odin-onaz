@@ -54,6 +54,9 @@ sweep :: proc(l: ^Loop, ticks: u64) {
 			p.queue = nil
 		}
 	}
+	if l.on_sweep != nil {
+		l.on_sweep(l, l.sweep_data)
+	}
 }
 
 // listen opens a nonblocking listener. Port zero requests an ephemeral port.

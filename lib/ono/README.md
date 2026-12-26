@@ -259,7 +259,8 @@ proto_preencoded :: proc(c: ^ono.Ctx(App_State)) -> ono.Res {
 | `app.odin` | App init/destroy, middleware/group registration, route flattening compile. |
 | `extract.odin` | Fallible extractors, optional getters, URL decoding, JSON and protobuf binding. |
 | `response.odin` | Response builders, headers/cookies, flushing and streaming writer. |
-| `server.odin` | Per-loop worker, arena and pending pool, server callback bridge, start/stop/listen. |
+| `server.odin` | Per-loop worker, arena, server callback bridge, start/stop/listen. |
+| `pending.odin` | Pool of pending requests. Slots stay ready under load; slots unused for one 4-second sweep are freed. |
 | `middleware.odin` | CORS, timing and Zstd compression middlewares. |
 | `files.odin` | `send_file` zero-copy streaming and `static_dir` safe mounts. |
 | `batteries.odin` | JWT auth, rate limiting, multipart form and SSE helpers. |

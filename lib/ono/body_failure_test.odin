@@ -10,7 +10,7 @@ import "core:time"
 import "onaz:net/http/parse"
 import "onaz:net/loop"
 
-// Failing_Alloc fails one chosen allocation made by ono's server.odin.
+// Failing_Alloc fails one chosen allocation made by ono's request path.
 @(private = "file")
 Failing_Alloc :: struct {
 	backing: mem.Allocator,
@@ -33,7 +33,8 @@ failing_proc :: proc(
 	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
 		// Sequentially consistent: the test thread arms and reads while the loop allocates.
 		want := sync.atomic_load(&f.size)
-		if strings.has_suffix(loc.file_path, "/ono/server.odin") && (want == 0 || want == size) {
+		ours := strings.has_suffix(loc.file_path, "/ono/server.odin") || strings.has_suffix(loc.file_path, "/ono/pending.odin")
+		if ours && (want == 0 || want == size) {
 			if sync.atomic_add(&f.calls, 1) + 1 == sync.atomic_load(&f.fail_at) {
 				return nil, .Out_Of_Memory
 			}

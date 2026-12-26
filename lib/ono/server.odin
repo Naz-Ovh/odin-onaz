@@ -11,16 +11,9 @@ import "onaz:net/http/parse"
 import "onaz:net/http/server"
 import "onaz:net/loop"
 
-Pending_Req :: struct {
-	next_free:  ^Pending_Req,
-	worker:     rawptr,
-	head_bytes: [dynamic]u8,
-	headers:    [dynamic]parse.Header,
-	body:       [dynamic]u8,
-	method:     string,
-	path:       string,
-	query:      string,
-}
+// ARENA_KEEP_BYTES is the committed arena a quiet loop may hold on to; ordinary responses fit.
+@(private)
+ARENA_KEEP_BYTES :: 256 * 1024
 
 Loop_Worker :: struct($State: typeid) {
 	app:          ^App(State),
@@ -33,88 +26,12 @@ Loop_Worker :: struct($State: typeid) {
 	server:       server.Server,
 	pending_all:  [dynamic]^Pending_Req,
 	pending_free: ^Pending_Req,
+	sweeps:       u64,
+	dispatched:   bool, // A request used the arena since the last sweep.
 	bound_port:   int,
 	err:          loop.Error,
 	ready:        int,
 	running:      int,
-}
-
-// worker_alloc_pending builds and registers one pool slot, or returns nil and keeps nothing.
-@(private, require_results)
-worker_alloc_pending :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p, perr := new(Pending_Req, w.allocator)
-	if perr != nil {
-		return nil
-	}
-	head_err, headers_err, body_err: mem.Allocator_Error
-	p.head_bytes, head_err = make([dynamic]u8, 0, 4096, w.allocator)
-	p.headers, headers_err = make([dynamic]parse.Header, 0, 16, w.allocator)
-	p.body, body_err = make([dynamic]u8, 0, 16384, w.allocator)
-	if head_err == nil && headers_err == nil && body_err == nil {
-		if _, aerr := append(&w.pending_all, p); aerr == nil {
-			return p
-		}
-	}
-	worker_free_pending(w, p)
-	return nil
-}
-
-// worker_free_pending releases the memory of one slot, complete or partly built.
-@(private)
-worker_free_pending :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
-	delete(p.head_bytes)
-	delete(p.headers)
-	delete(p.body)
-	free(p, w.allocator)
-}
-
-@(private)
-worker_pending_acquire :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p := w.pending_free
-	if p != nil {
-		w.pending_free = p.next_free
-		p.next_free = nil
-	} else {
-		p = worker_alloc_pending(w)
-		if p == nil {
-			return nil
-		}
-	}
-	clear(&p.head_bytes)
-	clear(&p.headers)
-	clear(&p.body)
-	p.method = ""
-	p.path = ""
-	p.query = ""
-	p.worker = nil
-	return p
-}
-
-@(private)
-worker_pending_release :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
-	if w == nil || p == nil {
-		return
-	}
-	if cap(p.body) > 64 * 1024 {
-		delete(p.body)
-		// A failed make is empty but keeps the allocator, so the next checked append allocates.
-		p.body, _ = make([dynamic]u8, 0, 16384, w.allocator)
-	}
-	p.next_free = w.pending_free
-	w.pending_free = p
-}
-
-@(private)
-worker_cleanup_pool :: proc(w: ^Loop_Worker($S)) {
-	for p in w.pending_all {
-		if p == nil {
-			continue
-		}
-		worker_free_pending(w, p)
-	}
-	delete(w.pending_all)
-	w.pending_all = nil
-	w.pending_free = nil
 }
 
 @(private)
@@ -170,6 +87,7 @@ dispatch_request :: proc (
 		return
 	}
 	root := w.app
+	w.dispatched = true
 	defer vmem.arena_free_all(&w.arena)
 	params := [MAX_PARAMS]Param{}
 	allow_buf := [128]u8{}
@@ -271,6 +189,19 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 	worker_pending_release(w, p)
 }
 
+// worker_on_sweep gives back what went unused since the last sweep; it runs on the loop thread.
+@(private)
+worker_on_sweep :: proc(w: ^Loop_Worker($S)) {
+	worker_sweep_pool(w)
+	if !w.dispatched && w.arena.curr_block != nil && w.arena.curr_block.committed > ARENA_KEEP_BYTES {
+		vmem.arena_destroy(&w.arena)
+		// A failed init leaves an empty arena, which takes a block at its next checked allocation.
+		_ = vmem.arena_init_growing(&w.arena)
+	}
+	w.dispatched = false
+	w.sweeps += 1
+}
+
 @(private)
 worker_run :: proc(w: ^Loop_Worker($S)) {
 	perr: mem.Allocator_Error
@@ -359,6 +290,11 @@ worker_run :: proc(w: ^Loop_Worker($S)) {
 		return
 	}
 	w.err = .None
+	w.server.lp.sweep_data = w
+	w.server.lp.on_sweep = proc(l: ^loop.Loop, data: rawptr) {
+		_ = l
+		worker_on_sweep(cast(^Loop_Worker(S))data)
+	}
 	sync.atomic_store(&w.running, 1)
 	sync.atomic_store(&w.ready, 1)
 	_ = server.server_run(&w.server)
