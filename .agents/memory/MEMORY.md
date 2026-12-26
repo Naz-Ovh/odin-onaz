@@ -10,3 +10,4 @@
 - [BLAKE3 and quantum-safe cryptography](blake3-and-quantum-safe.md) (owner): BLAKE3 yes; quantum-safe key exchange only in our TLS client; prepare Ethereum frame transactions and a signer slot.
 - [EVM and JSON speed work](evm-speed-finish-line.md): finished 2026-12-26; owner decisions and rules for night shifts.
 - [For the owner to review](owner-review.md): findings and parked work that need a yes or no.
+- [Web server plan](web-server-plan.md) (2026-12-26): building `onaz:ono` out on branch `web-next`; rounds, scope and worker rules.
