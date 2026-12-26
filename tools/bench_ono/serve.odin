@@ -1,0 +1,177 @@
+package main
+
+// The server side of the tool: `bench_ono --serve <case>` runs one application in
+// its own process. It reports its port, answers each `s` on stdin with its CPU
+// time and peak memory, and exits when stdin closes, so it cannot outlive the tool.
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "onaz:ono"
+import server "onaz:net/http/server"
+
+Bench_State :: struct {
+	ready: [SLOTS]string,
+	large: [SLOTS]string,
+}
+
+User_View :: struct {
+	id: string,
+}
+
+User_Bind :: struct {
+	name: string,
+	age:  int,
+}
+
+// slot_of maps a request id to its slot.
+@(private)
+slot_of :: proc(id: string) -> (int, bool) {
+	value, ok := strconv.parse_int(id, 10)
+	slot := value - FIRST_ID
+	return slot, ok && slot >= 0 && slot < SLOTS
+}
+
+ono_health :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	return ono.text(200, HEALTH_BODY)
+}
+
+ono_user_ready :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	slot, ok := slot_of(id)
+	ono.guard(ok, 404, "unknown id") or_return
+	return ono.json_raw(200, c.app.ready[slot])
+}
+
+ono_user_large :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	slot, ok := slot_of(id)
+	ono.guard(ok, 404, "unknown id") or_return
+	return ono.json_raw(200, c.app.large[slot])
+}
+
+ono_user_json :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	id := ono.param(c, "id") or_return
+	return ono.json(c, 200, User_View{id = id})
+}
+
+ono_bind_user :: proc(c: ^ono.Ctx(Bench_State)) -> ono.Res {
+	v := ono.bind_json(c, User_Bind) or_return
+	return ono.text(200, v.name)
+}
+
+raw_health :: proc(srv: ^server.Server, req: ^server.Request) {
+	_ = srv
+	// A failed send reaches the client as a missing answer, which fails the run.
+	_ = server.response_send(req.resp, 200, transmute([]u8)string(HEALTH_BODY), TEXT_CONTENT_TYPE)
+}
+
+raw_user :: proc(srv: ^server.Server, req: ^server.Request) {
+	_ = srv
+	state := cast(^Bench_State)req.user_data
+	prefix :: "/users/"
+	path := req.path
+	if len(path) > len(prefix) && path[:len(prefix)] == prefix {
+		if slot, ok := slot_of(path[len(prefix):]); ok {
+			_ = server.response_send(req.resp, 200, transmute([]u8)state.ready[slot], JSON_CONTENT_TYPE)
+			return
+		}
+	}
+	_ = server.response_send(req.resp, 404, transmute([]u8)string("bad"), TEXT_CONTENT_TYPE)
+}
+
+// control_loop answers stat requests until the tool closes stdin, then exits the process.
+@(private)
+control_loop :: proc(port: int) -> ! {
+	fmt.printfln("ready %d", port)
+	buf: [16]u8
+	for {
+		n, err := os.read(os.stdin, buf[:])
+		if n <= 0 || err != nil {
+			os.exit(0)
+		}
+		for b in buf[:n] {
+			if b == 's' {
+				cpu_ns, peak_kib := process_stats()
+				fmt.printfln("%d %d", cpu_ns, peak_kib)
+			}
+		}
+	}
+}
+
+@(private)
+serve_raw :: proc(c: Case, state: ^Bench_State) -> bool {
+	router: server.Router
+	server.router_init(&router)
+	handler := server.Handler{on_request = raw_health, user_data = state}
+	pattern := "/health"
+	if c.kind == .Raw_Param_Ready {
+		handler.on_request = raw_user
+		pattern = "/users/*"
+	}
+	if !server.router_add(&router, "GET", pattern, handler) {
+		fmt.eprintln("raw router setup failed:", c.name)
+		return false
+	}
+	cluster: Raw_Cluster
+	opts := server.Server_Options{capacity = 4096, router = &router}
+	if !start_raw_cluster(&cluster, opts, c.loops) {
+		return false
+	}
+	control_loop(cluster.port)
+}
+
+@(private)
+serve_ono :: proc(c: Case, state: ^Bench_State) -> bool {
+	app := ono.app_init(Bench_State, state^)
+	switch c.kind {
+	case .Text:
+		ono.get(&app, "/health", ono_health)
+	case .Param_Ready:
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Json_Encode:
+		ono.get(&app, "/users/:id", ono_user_json)
+	case .Json_Decode:
+		ono.post(&app, "/users", ono_bind_user)
+	case .Cors:
+		ono.use(&app, ono.cors)
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Timing:
+		ono.use(&app, ono.timing)
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Cors_Timing:
+		ono.use(&app, ono.cors, ono.timing)
+		ono.get(&app, "/users/:id", ono_user_ready)
+	case .Ready_Large:
+		ono.get(&app, "/users/:id", ono_user_large)
+	case .Zstd:
+		ono.use(&app, ono.zstd)
+		ono.get(&app, "/users/:id", ono_user_large)
+	case .Raw_Text, .Raw_Param_Ready:
+		return false
+	}
+	running, err := ono.start(&app, "127.0.0.1", 0, c.loops)
+	if err != .None {
+		fmt.eprintln("ono start failed:", c.name, err)
+		return false
+	}
+	control_loop(running.port)
+}
+
+// serve runs the named case as a server process; it returns only when setup fails.
+serve :: proc(name: string) -> bool {
+	c, found := find_case(name)
+	if !found {
+		fmt.eprintln("unknown case:", name)
+		return false
+	}
+	state := new(Bench_State)
+	for i in 0 ..< SLOTS {
+		state.ready[i] = ready_body(i)
+		state.large[i] = large_body(i)
+	}
+	if c.kind == .Raw_Text || c.kind == .Raw_Param_Ready {
+		return serve_raw(c, state)
+	}
+	return serve_ono(c, state)
+}

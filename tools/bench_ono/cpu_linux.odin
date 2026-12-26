@@ -2,51 +2,56 @@
 package main
 
 import "core:os"
+import "core:strconv"
+import "core:strings"
 import "core:sys/posix"
 
-// self_cpu_seconds returns process CPU time in seconds.
-self_cpu_seconds :: proc() -> f64 {
+@(private)
+clock_seconds :: proc(clock: posix.Clock) -> f64 {
 	ts: posix.timespec
-	if posix.clock_gettime(.PROCESS_CPUTIME_ID, &ts) != .OK {
+	if posix.clock_gettime(clock, &ts) != .OK {
 		return 0
 	}
 	return f64(ts.tv_sec) + f64(ts.tv_nsec) * 1.0e-9
 }
 
-// current_peak_rss_kb reads the VmHWM field from /proc/self/status.
-current_peak_rss_kb :: proc() -> int {
-	data, err := os.read_entire_file("/proc/self/status", context.allocator)
-	if err != nil || len(data) == 0 {
-		return 0
-	}
-	defer delete(data, context.allocator)
-	needle := "VmHWM:"
-	for i in 0 ..= len(data) - len(needle) {
-		match := true
-		for j in 0 ..< len(needle) {
-			if data[i + j] != needle[j] {
-				match = false
-				break
-			}
-		}
-		if !match {
-			continue
-		}
-		k := i + len(needle)
-		for k < len(data) && (data[k] == ' ' || data[k] == '\t') {
-			k += 1
-		}
-		value := 0
-		for k < len(data) && data[k] >= '0' && data[k] <= '9' {
-			value = value * 10 + int(data[k] - '0')
-			k += 1
-		}
-		return value
-	}
-	return 0
+// self_cpu_seconds returns process CPU time in seconds.
+self_cpu_seconds :: proc() -> f64 {
+	return clock_seconds(.PROCESS_CPUTIME_ID)
 }
 
-// reset_peak_rss resets VmHWM to the current resident set size.
-reset_peak_rss :: proc() {
-	_ = os.write_entire_file("/proc/self/clear_refs", []u8{'5', '\n'})
+// thread_cpu_seconds returns the calling thread's CPU time in seconds.
+thread_cpu_seconds :: proc() -> f64 {
+	return clock_seconds(.THREAD_CPUTIME_ID)
+}
+
+// process_stats returns this process's CPU time in ns and its VmHWM in KiB, -1 when unreadable.
+process_stats :: proc() -> (cpu_ns: i64, peak_kib: int) {
+	cpu_ns = i64(self_cpu_seconds() * 1.0e9)
+	peak_kib = -1
+	// /proc files report size 0, so read into a fixed buffer.
+	f, err := os.open("/proc/self/status")
+	if err != nil {
+		return
+	}
+	buf: [8192]u8
+	n, read_err := os.read(f, buf[:])
+	close_err := os.close(f)
+	if read_err != nil || close_err != nil {
+		return
+	}
+	text := string(buf[:n])
+	at := strings.index(text, "VmHWM:")
+	if at < 0 {
+		return
+	}
+	rest := strings.trim_left_space(text[at + len("VmHWM:"):])
+	end := strings.index_byte(rest, ' ')
+	if end < 0 {
+		return
+	}
+	if value, ok := strconv.parse_int(rest[:end], 10); ok {
+		peak_kib = value
+	}
+	return
 }

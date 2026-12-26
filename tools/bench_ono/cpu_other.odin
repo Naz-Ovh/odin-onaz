@@ -6,10 +6,12 @@ self_cpu_seconds :: proc() -> f64 {
 	return 0
 }
 
-// current_peak_rss_kb is unavailable on non-Linux targets.
-current_peak_rss_kb :: proc() -> int {
+// thread_cpu_seconds is unavailable on non-Linux targets.
+thread_cpu_seconds :: proc() -> f64 {
 	return 0
 }
 
-// reset_peak_rss is a no-op on non-Linux targets.
-reset_peak_rss :: proc() {}
+// process_stats is unavailable on non-Linux targets.
+process_stats :: proc() -> (cpu_ns: i64, peak_kib: int) {
+	return -1, -1
+}

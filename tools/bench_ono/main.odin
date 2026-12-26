@@ -1,372 +1,321 @@
 package main
 
+// bench_ono measures onaz:ono; see usage() for the command line. It uses only the
+// public API of lib/ono, so the same source also builds against an older lib.
+
 import "core:fmt"
-import "core:net"
 import "core:os"
-import "core:sync"
-import "core:thread"
+import "core:strconv"
+import "core:strings"
+import "core:sys/info"
 import "core:time"
 
-Row :: struct {
-	workload:     string,
-	loops:        int,
-	req_s:        f64,
-	ns_req:       f64,
-	overhead_pct: f64,
-	peak_kib:     int,
+FULL_RUNS :: 3
+FULL_PAIRS :: 5
+QUICK_PAIRS :: 3
+DEPTHS :: [2]int{1, PIPELINE_DEPTH}
+
+Options :: struct {
+	quick:   bool,
+	filter:  string,
+	compare: string,
 }
 
-print_table :: proc(rows: []Row) {
-	fmt.println("onaz:ono vs raw onaz:net/http/server (release, keep-alive pipelined loopback)")
-	fmt.printfln("%-38s %5s %11s %10s %11s %11s",
-		"Workload", "Loops", "Req/s", "ns/req", "Overhead %", "VmHWM KiB")
-	fmt.println("-------------------------------------- ----- ----------- ---------- ----------- -----------")
-	for r in rows {
-		fmt.printfln("%-38s %5d %11.0f %10.1f %10.2f%% %11d",
-			r.workload, r.loops, r.req_s, r.ns_req, r.overhead_pct, r.peak_kib)
+// Plan is what the options mean for one invocation.
+Plan :: struct {
+	timing: Timing,
+	budget: time.Duration,
+	runs:   int,
+}
+
+usage :: proc() {
+	fmt.eprintln("usage: bench_ono [--quick] [--case <part of a name>] [--compare <other bench_ono>]")
+}
+
+plan_for :: proc(o: Options) -> (p: Plan) {
+	p.timing = {500 * time.Millisecond, 1500 * time.Millisecond}
+	p.budget = 200 * time.Millisecond
+	p.runs = FULL_RUNS
+	if o.quick {
+		p.timing = {100 * time.Millisecond, 300 * time.Millisecond}
+		p.budget = 30 * time.Millisecond
+		p.runs = 1
 	}
-	fmt.println("Overhead % = (raw Req/s - ono Req/s) / raw Req/s * 100; raw baseline rows are 0.00%.")
+	if o.compare != "" {
+		p.runs = o.quick ? QUICK_PAIRS : FULL_PAIRS
+	}
+	return
+}
+
+// row_selected matches the filter against the row name "case/dN".
+row_selected :: proc(filter, name: string, depth: int) -> bool {
+	buf: [64]u8
+	return strings.contains(fmt.bprintf(buf[:], "%s/d%d", name, depth), filter)
 }
 
 @(private)
-tcp_send_all :: proc(sock: net.TCP_Socket, data: []u8) -> bool {
-	sent := 0
-	for sent < len(data) {
-		n, err := net.send_tcp(sock, data[sent:])
-		if n > 0 {
-			sent += n
-		}
-		if err != nil || n <= 0 {
-			return false
-		}
+print_environment :: proc(o: Options, p: Plan) {
+	commit := "unknown"
+	dirty := ""
+	rev := [?]string{"git", "rev-parse", "--short", "HEAD"}
+	state, out, errout, err := os.process_exec({command = rev[:]}, context.allocator)
+	defer delete(errout)
+	defer delete(out)
+	if err == nil && state.success {
+		commit = strings.trim_space(string(out))
 	}
-	return true
+	status := [?]string{"git", "status", "--porcelain", "--untracked-files=no"}
+	status_state, status_out, status_errout, status_err := os.process_exec({command = status[:]}, context.allocator)
+	defer delete(status_errout)
+	defer delete(status_out)
+	if status_err == nil && status_state.success && len(status_out) > 0 {
+		dirty = " (with uncommitted changes)"
+	}
+	fmt.printfln("commit:   %s%s (of the working directory)", commit, dirty)
+	fmt.printfln("cpu:      %s, %d logical cores", info.cpu_name(), os.get_processor_core_count())
+	fmt.printfln("compiler: odin %s", ODIN_VERSION)
+	fmt.printfln("flags:    optimization=%v debug=%v no_bounds_check=%v (LTO is not visible to the program)",
+		ODIN_OPTIMIZATION_MODE, ODIN_DEBUG, ODIN_NO_BOUNDS_CHECK)
+	fmt.printfln("load:     4 connections per server loop, one client thread each; depths 1 and %d", PIPELINE_DEPTH)
+	fmt.printfln("samples:  %v warmup + %v measured; %s = %d",
+		p.timing.warmup, p.timing.duration, o.compare != "" ? "pairs" : "runs", p.runs)
+	if o.compare != "" {
+		fmt.printfln("other:    %s", o.compare)
+	}
+	fmt.println()
 }
 
 @(private)
-find_bytes :: proc(haystack: []u8, needle: string) -> int {
-	if len(needle) == 0 {
-		return 0
-	}
-	if len(haystack) < len(needle) {
-		return -1
-	}
-	for i in 0 ..= len(haystack) - len(needle) {
-		match := true
-		for j in 0 ..< len(needle) {
-			if haystack[i + j] != needle[j] {
-				match = false
-				break
+run_cases :: proc(exe: string, o: Options, p: Plan) -> (ok: bool, rows: int) {
+	ok = true
+	// base holds the raw req/s per case index and depth for the "vs raw" column.
+	base: [len(CASES)][2]f64
+	samples := make([]Sample, p.runs)
+	defer delete(samples)
+	for c, index in CASES {
+		for depth, d in DEPTHS {
+			if !case_supported(c) || !row_selected(o.filter, c.name, depth) {
+				continue
 			}
-		}
-		if match {
-			return i
-		}
-	}
-	return -1
-}
-
-@(private)
-find_header_end :: proc(buf: []u8) -> int {
-	if len(buf) < 4 {
-		return -1
-	}
-	for i in 0 ..= len(buf) - 4 {
-		if buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
-			return i + 4
-		}
-	}
-	return -1
-}
-
-@(private)
-parse_content_length :: proc(head: []u8) -> (int, bool) {
-	prefix := "Content-Length: "
-	idx := find_bytes(head, prefix)
-	if idx < 0 {
-		return 0, false
-	}
-	i := idx + len(prefix)
-	value := 0
-	digits := 0
-	for i < len(head) && head[i] >= '0' && head[i] <= '9' {
-		value = value * 10 + int(head[i] - '0')
-		digits += 1
-		i += 1
-	}
-	if digits == 0 {
-		return 0, false
-	}
-	return value, true
-}
-
-@(require_results)
-probe_response :: proc(port: int, request, expected_body: string) -> bool {
-	ep := net.Endpoint{address = net.IP4_Loopback, port = port}
-	sock, derr := net.dial_tcp(ep)
-	if derr != nil {
-		return false
-	}
-	defer net.close(sock)
-	_ = net.set_option(sock, .Receive_Timeout, 3 * time.Second)
-	_ = net.set_option(sock, .TCP_Nodelay, true)
-	if !tcp_send_all(sock, transmute([]u8)request) {
-		return false
-	}
-	buf: [4096]u8
-	received := 0
-	head_end := -1
-	for head_end < 0 {
-		if received >= len(buf) {
-			return false
-		}
-		n, rerr := net.recv_tcp(sock, buf[received:])
-		if n > 0 {
-			received += n
-		}
-		if rerr != nil || n <= 0 {
-			return false
-		}
-		head_end = find_header_end(buf[:received])
-	}
-	if find_bytes(buf[:head_end], "HTTP/1.1 200") != 0 {
-		return false
-	}
-	content_len, cok := parse_content_length(buf[:head_end])
-	if !cok {
-		return false
-	}
-	total := head_end + content_len
-	if total > len(buf) {
-		return false
-	}
-	for received < total {
-		n, rerr := net.recv_tcp(sock, buf[received:total])
-		if n > 0 {
-			received += n
-		}
-		if rerr != nil || n <= 0 {
-			return false
-		}
-	}
-	body := buf[head_end:total]
-	if len(body) != len(expected_body) {
-		return false
-	}
-	for i in 0 ..< len(expected_body) {
-		if body[i] != expected_body[i] {
-			return false
-		}
-	}
-	return true
-}
-
-Load_Shared :: struct {
-	ep:       net.Endpoint,
-	request:  string,
-	marker:   string,
-	depth:    int,
-	duration: time.Duration,
-	start:    time.Tick,
-	go:       int,
-}
-
-Load_Client :: struct {
-	shared:    ^Load_Shared,
-	ready:     int,
-	ok:        bool,
-	completed: int,
-}
-
-load_client_worker :: proc(data: rawptr) {
-	c := cast(^Load_Client)data
-	c.ok = false
-	c.completed = 0
-	shared := c.shared
-	sock, derr := net.dial_tcp(shared.ep)
-	if derr != nil {
-		// Seq_cst release: main observes c.ready == 1 and records failure.
-		sync.atomic_store(&c.ready, 1)
-		return
-	}
-	defer net.close(sock)
-	_ = net.set_option(sock, .Receive_Timeout, 5 * time.Second)
-	_ = net.set_option(sock, .TCP_Nodelay, true)
-	req_len := len(shared.request)
-	batch_len := req_len * shared.depth
-	batch, berr := make([]u8, batch_len, context.allocator)
-	if berr != nil {
-		sync.atomic_store(&c.ready, 1)
-		return
-	}
-	defer delete(batch, context.allocator)
-	req_bytes := transmute([]u8)shared.request
-	for i in 0 ..< shared.depth {
-		off := i * req_len
-		copy(batch[off:off + req_len], req_bytes)
-	}
-	recv_buf: [4096]u8
-	// Seq_cst release: batch is built before c.ready == 1 is published.
-	sync.atomic_store(&c.ready, 1)
-	for sync.atomic_load(&shared.go) == 0 {
-		time.sleep(100 * time.Microsecond)
-	}
-	if sync.atomic_load(&shared.go) != 1 {
-		return
-	}
-	marker := shared.marker
-	marker_len := len(marker)
-	matched := 0
-	completed := 0
-	ok := true
-	for time.tick_diff(shared.start, time.tick_now()) < shared.duration {
-		if !tcp_send_all(sock, batch) {
-			ok = false
-			break
-		}
-		target := completed + shared.depth
-		for completed < target {
-			n, rerr := net.recv_tcp(sock, recv_buf[:])
-			if n > 0 {
-				for b in recv_buf[:n] {
-					if b == marker[matched] {
-						matched += 1
-						if matched == marker_len {
-							matched = 0
-							completed += 1
-						}
-					} else {
-						matched = 0
-						if b == marker[0] {
-							matched = 1
-						}
-					}
+			if rows == 0 {
+				print_run_header()
+			}
+			rows += 1
+			for &s in samples {
+				s = run_sample(exe, c, depth, p.timing)
+				ok &&= s.ok
+			}
+			base[index][d] = samples_spread(samples, .Req_S).median
+			base_req_s := 0.0
+			for other, j in CASES {
+				if other.name == c.baseline {
+					base_req_s = base[j][d]
 				}
 			}
-			if rerr != nil || n <= 0 {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			break
+			print_run_row(c, depth, samples, base_req_s)
 		}
 	}
-	c.completed = completed
-	c.ok = ok
+	return
 }
 
-@(require_results)
-measure_load :: proc(
-	name: string,
-	port: int,
-	request, expected_body: string,
-	loops: int,
-	base_rate: f64,
-	has_base: bool,
-) -> (row: Row, ok: bool) {
-	if !probe_response(port, request, expected_body) {
-		fmt.eprintln("probe failed:", name)
-		return row, false
-	}
-	shared := Load_Shared{
-		ep = net.Endpoint{address = net.IP4_Loopback, port = port},
-		request = request,
-		marker = expected_body,
-		depth = PIPELINE_DEPTH,
-		duration = BENCH_DURATION,
-	}
-	clients: [CLIENT_THREADS]Load_Client
-	threads: [CLIENT_THREADS]^thread.Thread
-	for i in 0 ..< CLIENT_THREADS {
-		clients[i].shared = &shared
-	}
-	reset_peak_rss()
-	started := 0
-	for i in 0 ..< CLIENT_THREADS {
-		th := thread.create_and_start_with_data(cast(rawptr)&clients[i], load_client_worker)
-		if th == nil {
-			fmt.eprintln("client thread failed:", name)
-			sync.atomic_store(&shared.go, -1)
-			for j in 0 ..< started {
-				thread.join(threads[j])
-				thread.destroy(threads[j])
-			}
-			return row, false
-		}
-		threads[i] = th
-		started += 1
-	}
-	wait_start := time.tick_now()
-	all_ready := true
-	for i in 0 ..< started {
-		for sync.atomic_load(&clients[i].ready) == 0 {
-			if time.tick_diff(wait_start, time.tick_now()) > 5 * time.Second {
-				all_ready = false
-				break
-			}
-			time.sleep(time.Millisecond)
-		}
-		if sync.atomic_load(&clients[i].ready) == 0 {
-			all_ready = false
-		}
-	}
-	if !all_ready {
-		fmt.eprintln("client connect timeout:", name)
-		sync.atomic_store(&shared.go, -1)
-		for i in 0 ..< started {
-			thread.join(threads[i])
-			thread.destroy(threads[i])
-		}
-		return row, false
-	}
-	shared.start = time.tick_now()
-	// Seq_cst release: shared.start is visible once go == 1.
-	sync.atomic_store(&shared.go, 1)
-	for i in 0 ..< started {
-		thread.join(threads[i])
-		thread.destroy(threads[i])
-	}
-	elapsed := time.duration_seconds(time.tick_diff(shared.start, time.tick_now()))
-	peak := current_peak_rss_kb()
-	total := 0
+@(private)
+compare_cases :: proc(exe: string, o: Options, p: Plan) -> (ok: bool, rows: int) {
 	ok = true
-	for i in 0 ..< started {
-		if !clients[i].ok {
-			fmt.eprintln("client failed during load:", name, "thread", i, "completed", clients[i].completed)
-			ok = false
+	this := make([]Sample, p.runs)
+	other := make([]Sample, p.runs)
+	defer delete(this)
+	defer delete(other)
+	for c in CASES {
+		for depth in DEPTHS {
+			if !case_supported(c) || !row_selected(o.filter, c.name, depth) {
+				continue
+			}
+			rows += 1
+			bound, saturated := false, false
+			for i in 0 ..< p.runs {
+				// Alternate which binary goes first, so drift affects both equally.
+				for turn in 0 ..< 2 {
+					if (i + turn) % 2 == 0 {
+						this[i] = run_sample(exe, c, depth, p.timing)
+					} else {
+						other[i] = run_sample(o.compare, c, depth, p.timing)
+					}
+				}
+				bound ||= this[i].client_bound || other[i].client_bound
+				saturated ||= this[i].saturated || other[i].saturated
+			}
+			failed := false
+			for i in 0 ..< p.runs {
+				failed ||= !this[i].ok || !other[i].ok
+			}
+			ok &&= !failed
+			fmt.printfln("%s/d%d%s%s%s", c.name, depth, bound ? " CLIENT-BOUND" : "",
+				saturated ? " CPU-SATURATED" : "", failed ? " FAILED" : "")
+			if failed {
+				for i in 0 ..< p.runs {
+					fmt.printfln("    pair %d wrong/missing/timeouts: this %d/%d/%d other %d/%d/%d", i,
+						this[i].wrong, this[i].missing, this[i].timeouts,
+						other[i].wrong, other[i].missing, other[i].timeouts)
+				}
+			}
+			compare_metric("req/s", this, other, .Req_S)
+			if depth == 1 {
+				compare_metric("P99 us", this, other, .P99)
+			}
+			compare_metric("CPU us/req", this, other, .Cpu)
 		}
-		total += clients[i].completed
 	}
-	if elapsed <= 0 || total <= 0 {
-		return row, false
+	return
+}
+
+@(private)
+compare_metric :: proc(label: string, this, other: []Sample, m: Metric) {
+	a := make([]f64, len(this))
+	b := make([]f64, len(other))
+	defer delete(a)
+	defer delete(b)
+	for i in 0 ..< len(this) {
+		a[i] = metric_of(this[i], m)
+		b[i] = metric_of(other[i], m)
 	}
-	rate := f64(total) / elapsed
-	overhead := 0.0
-	if has_base && base_rate > 0 {
-		overhead = (base_rate - rate) / base_rate * 100.0
+	print_change(label, a, b)
+}
+
+// router_sample measures in this process, or in the other binary when exe is not empty.
+@(private, require_results)
+router_sample :: proc(exe: string, rc: Router_Case, p: Plan) -> (f64, bool) {
+	if exe == "" {
+		return router_measure(rc, p.budget)
 	}
-	row = Row{
-		workload = name,
-		loops = loops,
-		req_s = rate,
-		ns_req = 1.0e9 / rate,
-		overhead_pct = overhead,
-		peak_kib = peak,
+	budget: [24]u8
+	command := [?]string{exe, "--router", rc.name, fmt.bprintf(budget[:], "%d", i64(p.budget))}
+	state, out, errout, err := os.process_exec({command = command[:]}, context.allocator)
+	defer delete(out)
+	defer delete(errout)
+	if err != nil || !state.success {
+		fmt.eprintln("router run of the other binary failed:", rc.name, string(errout))
+		return 0, false
 	}
-	return row, ok
+	return parse_router_output(string(out))
+}
+
+@(private)
+run_router :: proc(exe: string, o: Options, p: Plan) -> (ok: bool, rows: int) {
+	ok = true
+	this := make([]f64, p.runs)
+	other := make([]f64, p.runs)
+	defer delete(this)
+	defer delete(other)
+	for rc in ROUTER_CASES {
+		if !strings.contains(rc.name, o.filter) {
+			continue
+		}
+		if rows == 0 {
+			fmt.println("\nrouter_match, CPU ns per match, no allocations allowed")
+		}
+		rows += 1
+		failed := false
+		for i in 0 ..< p.runs {
+			for turn in 0 ..< (o.compare != "" ? 2 : 1) {
+				use_other := o.compare != "" && (i + turn) % 2 == 1
+				// Both sides of a comparison run in a fresh process.
+				value, measured := router_sample(use_other ? o.compare : (o.compare != "" ? exe : ""), rc, p)
+				failed ||= !measured
+				if use_other {
+					other[i] = value
+				} else {
+					this[i] = value
+				}
+			}
+		}
+		ok &&= !failed
+		if o.compare != "" {
+			fmt.printfln("%s%s", rc.name, failed ? " FAILED" : "")
+			print_change("ns/match", this, other)
+		} else {
+			s := spread_of(this)
+			fmt.printfln("%-28s %10.3f ns  (%.3f .. %.3f)%s", rc.name, s.median, s.low, s.high,
+				failed ? " FAILED" : "")
+		}
+	}
+	return
+}
+
+@(private)
+parse_options :: proc(args: []string) -> (o: Options, ok: bool) {
+	for i := 0; i < len(args); i += 1 {
+		switch args[i] {
+		case "--quick":
+			o.quick = true
+		case "--case", "--compare":
+			if i + 1 >= len(args) {
+				return o, false
+			}
+			if args[i] == "--case" {
+				o.filter = args[i + 1]
+			} else {
+				o.compare = args[i + 1]
+			}
+			i += 1
+		case:
+			return o, false
+		}
+	}
+	return o, true
+}
+
+@(private)
+bench :: proc(o: Options) -> bool {
+	exe, err := os.get_executable_path(context.allocator)
+	if err != nil {
+		fmt.eprintln("cannot find this executable:", os.error_string(err))
+		return false
+	}
+	defer delete(exe)
+	p := plan_for(o)
+	print_environment(o, p)
+	cases_ok: bool
+	case_rows: int
+	if o.compare != "" {
+		cases_ok, case_rows = compare_cases(exe, o, p)
+	} else {
+		cases_ok, case_rows = run_cases(exe, o, p)
+	}
+	router_ok, router_rows := run_router(exe, o, p)
+	if case_rows + router_rows == 0 {
+		fmt.eprintln("no case matches:", o.filter)
+		return false
+	}
+	if !cases_ok || !router_ok {
+		fmt.println("\nRESULT: FAILED")
+		return false
+	}
+	fmt.println("\nRESULT: ok, every answer was checked and correct")
+	return true
 }
 
 main :: proc() {
-	rows: [dynamic]Row
-	defer delete(rows)
-	ok := run_http_benchmarks(&rows)
-	print_table(rows[:])
-	fmt.println("")
-	if !run_router_micro() {
-		ok = false
+	args := os.args[1:]
+	// --serve and --router are the internal child modes.
+	if len(args) == 2 && args[0] == "--serve" {
+		if !serve(args[1]) {
+			os.exit(1)
+		}
+		return
 	}
+	if len(args) == 3 && args[0] == "--router" {
+		budget, parsed := strconv.parse_i64(args[2], 10)
+		if !parsed || !router_emit(args[1], time.Duration(budget)) {
+			os.exit(1)
+		}
+		return
+	}
+	o, ok := parse_options(args)
 	if !ok {
+		usage()
+		os.exit(2)
+	}
+	if !bench(o) {
 		os.exit(1)
 	}
 }
