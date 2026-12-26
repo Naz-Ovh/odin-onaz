@@ -22,7 +22,7 @@ Glyph :: struct {
 }
 // Shaped_Glyph records a glyph and its run position.
 Shaped_Glyph :: struct {
-	font:                        int,
+	font:                        i32,
 	id, cluster:                 u32,
 	advance, x_offset, y_offset: i32,
 }
@@ -32,8 +32,7 @@ Engine :: struct {
 	bold:        bool,
 	px:          i32,
 	allocator:   mem.Allocator,
-	shaped:      [SHAPE_CACHE_MAX]Shape_Cache_Entry,
-	shape_tick:  u32,
+	shape_cache: Shape_Cache,
 	shape_fonts: int,
 	pshaped:     [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick: u32,

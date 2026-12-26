@@ -5,6 +5,7 @@ import "core:unicode"
 import "core:unicode/utf8"
 
 import CF "core:sys/darwin/CoreFoundation"
+import CG "core:sys/darwin/CoreGraphics"
 
 import CT "core:sys/darwin/CoreText"
 
@@ -59,11 +60,19 @@ Engine :: struct {
 	cache:         map[Glyph_Key]Glyph,
 	gray:          [dynamic]u8,
 	color_pixels:  [dynamic]u32,
-	shaped:        [SHAPE_CACHE_MAX]Shape_Cache_Entry,
-	shape_tick:    u32,
-	shape_fonts:   int,
-	pshaped:       [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
-	pshape_tick:   u32,
+	shape_cache:      Shape_Cache,
+	shape_fonts:      int,
+	shape_line:       [dynamic]u8,
+	shape_out:        [SHAPE_SCRATCH_SLOTS][dynamic]Shaped_Glyph,
+	shape_out_busy:   [SHAPE_SCRATCH_SLOTS]bool,
+	ct_byte_of_unit:  [dynamic]i32,
+	ct_units:         [dynamic]u16,
+	ct_glyphs:        [dynamic]CG.Glyph,
+	ct_positions:     [dynamic]CG.Point,
+	ct_advances:      [dynamic]CG.Size,
+	ct_indices:       [dynamic]CF.Index,
+	pshaped:          [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
+	pshape_tick:      u32,
 }
 
 // load records engine state only; the default face is
@@ -80,6 +89,16 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	e.allocator = allocator
 	e.px = 16
 	e.default_slot = -1
+	e.shape_line = make([dynamic]u8, allocator)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		e.shape_out[i] = make([dynamic]Shaped_Glyph, allocator)
+	}
+	e.ct_byte_of_unit = make([dynamic]i32, allocator)
+	e.ct_units = make([dynamic]u16, allocator)
+	e.ct_glyphs = make([dynamic]CG.Glyph, allocator)
+	e.ct_positions = make([dynamic]CG.Point, allocator)
+	e.ct_advances = make([dynamic]CG.Size, allocator)
+	e.ct_indices = make([dynamic]CF.Index, allocator)
 	e.loaded = true
 	return nil
 }
@@ -119,6 +138,16 @@ unload :: proc(e: ^Engine) {
 	}
 	shape_cache_clear(e)
 	para_shape_cache_clear(e)
+	delete(e.shape_line)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		delete(e.shape_out[i])
+	}
+	delete(e.ct_byte_of_unit)
+	delete(e.ct_units)
+	delete(e.ct_glyphs)
+	delete(e.ct_positions)
+	delete(e.ct_advances)
+	delete(e.ct_indices)
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)

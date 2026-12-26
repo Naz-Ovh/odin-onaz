@@ -10,6 +10,7 @@
 // fall back to the regular face (onaz:gfx/text has no italic engine).
 package text_bridge
 
+import "base:intrinsics"
 import "base:runtime"
 import text "onaz:gfx/text"
 import ui "onaz:ui"
@@ -33,11 +34,13 @@ Bridge :: struct {
 	// one shaped layout instead of re-shaping per call. The
 	// cached layout is allocated with alloc (set at load) and
 	// released on replace/unload; callers borrow it and must
-	// not delete it. Key: text hash + length + style + opts.
+	// not delete it. Key: seeded 128-bit text hash + length,
+	// style and opts.
 	alloc:         runtime.Allocator,
 	lay:           text.Paragraph_Layout,
 	lay_owned:     bool,
 	lay_hash:      u64,
+	lay_hash2:     u64,
 	lay_len:       int,
 	lay_size:      i32,
 	lay_bold:      bool,
@@ -127,18 +130,64 @@ bridge_para_opts :: proc(opts: ui.Para_Opts) -> text.Paragraph_Opts {
 	}
 }
 
-@(private)
-bridge_hash64 :: proc(str: string) -> u64 {
-	h: u64 = 0xcbf29ce484222325
-	for i in 0..<len(str) {
-		h ~= u64(str[i])
-		h *= 0x100000001b3
+// bridge_hash_mix64 is the splitmix64 avalanche finalizer.
+@(private, require_results)
+bridge_hash_mix64 :: proc(z_in: u64) -> u64 {
+	z := z_in
+	z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+	return z ~ (z >> 31)
+}
+
+// bridge_hash128 returns a seeded 128-bit key for str (two independent hashes);
+// a hit needs both 64-bit halves, while the gfx engine compares exact bytes.
+@(private, require_results)
+bridge_hash128 :: proc(b: ^Bridge, str: string) -> (u64, u64) {
+	p := u64(uintptr(b))
+	h1 := p * 0x9e3779b97f4a7c15 ~ 0x243f6a8885a308d3
+	h2 := p * 0xc2b2ae3d27d4eb4f ~ 0x13198a2e03707344
+	n := len(str)
+	h1 ~= u64(n) * 0x9e3779b97f4a7c15
+	h2 ~= u64(n) * 0xc2b2ae3d27d4eb4f
+	if n >= 8 {
+		i := 0
+		for i + 8 <= n {
+			w := intrinsics.unaligned_load(cast(^u64)rawptr(raw_data(str[i:])))
+			h1 = (h1 ~ w) * 0x9e3779b185ebca87
+			h1 ~= h1 >> 29
+			h2 = (h2 ~ (w * 0xbf58476d1ce4e5b9)) * 0xc2b2ae3d27d4eb4f
+			h2 ~= h2 >> 31
+			i += 8
+		}
+		if i < n {
+			w := intrinsics.unaligned_load(cast(^u64)rawptr(raw_data(str[n - 8:])))
+			h1 = (h1 ~ w) * 0xc2b2ae3d27d4eb4f
+			h1 ~= h1 >> 31
+			h2 = (h2 ~ (w * 0x94d049bb133111eb)) * 0x9e3779b185ebca87
+			h2 ~= h2 >> 29
+		}
+	} else if n >= 4 {
+		a := intrinsics.unaligned_load(cast(^u32)rawptr(raw_data(str)))
+		bb := intrinsics.unaligned_load(cast(^u32)rawptr(raw_data(str[n - 4:])))
+		w := u64(a) | (u64(bb) << 32)
+		h1 = (h1 ~ w) * 0xc2b2ae3d27d4eb4f
+		h1 ~= h1 >> 31
+		h2 = (h2 ~ (w * 0x9e3779b97f4a7c15)) * 0xc2b2ae3d27d4eb4f
+		h2 ~= h2 >> 29
+	} else if n > 0 {
+		w := u64(str[0])
+		if n > 1 {
+			w |= u64(str[1]) << 8
+		}
+		if n > 2 {
+			w |= u64(str[2]) << 16
+		}
+		h1 = (h1 ~ w) * 0xc2b2ae3d27d4eb4f
+		h1 ~= h1 >> 31
+		h2 = (h2 ~ (w * 0x9e3779b97f4a7c15)) * 0xc2b2ae3d27d4eb4f
+		h2 ~= h2 >> 29
 	}
-	h ~= u64(len(str)) + 0x9e3779b97f4a7c15
-	h ~= h >> 29
-	h *= 0xbf58476d1ce4e5b9
-	h ~= h >> 32
-	return h
+	return bridge_hash_mix64(h1), bridge_hash_mix64(h2)
 }
 
 // bridge_make_layout returns the shaped layout for (str, style,
@@ -147,8 +196,8 @@ bridge_hash64 :: proc(str: string) -> u64 {
 // replaces the cached entry.
 @(private)
 bridge_make_layout :: proc(b: ^Bridge, str: string, style: ui.Text_Style, opts: ui.Para_Opts) -> (text.Paragraph_Layout, bool) {
-	hash := bridge_hash64(str)
-	if b.lay_owned && b.lay_hash == hash && b.lay_len == len(str) &&
+	hash, hash2 := bridge_hash128(b, str)
+	if b.lay_owned && b.lay_hash == hash && b.lay_hash2 == hash2 && b.lay_len == len(str) &&
 	   b.lay_size == style.size_px && b.lay_bold == bridge_bold(style) &&
 	   b.lay_italic == style.italic && b.lay_max_w == opts.max_w &&
 	   b.lay_max_lines == opts.max_lines && b.lay_align == opts.align &&
@@ -170,6 +219,7 @@ bridge_make_layout :: proc(b: ^Bridge, str: string, style: ui.Text_Style, opts: 
 	b.lay = lay
 	b.lay_owned = true
 	b.lay_hash = hash
+	b.lay_hash2 = hash2
 	b.lay_len = len(str)
 	b.lay_size = style.size_px
 	b.lay_bold = bridge_bold(style)

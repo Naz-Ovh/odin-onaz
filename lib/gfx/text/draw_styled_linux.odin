@@ -93,7 +93,7 @@ shape_styled_slice :: proc(e: ^Engine, sub: string, slot: int, script: Text_Scri
 	for i in 0 ..< int(count) {
 		p := positions[i]
 		g := Shaped_Glyph {
-			slot,
+			i32(slot),
 			infos[i].codepoint,
 			infos[i].cluster,
 			p.x_advance,

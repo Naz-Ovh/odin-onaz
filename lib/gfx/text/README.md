@@ -37,15 +37,19 @@ the zero `Engine` stays valid.
   still guesses HarfBuzz segment properties per font run; the
   paragraph path below sets script/direction explicitly.
 - Shaped runs are cached per engine (PF2): `measure`/`draw`
-  borrow engine-owned glyphs for an exact (text, pixel size,
-  bold engine, font-set size) request from a 128-entry LRU with
-  no allocation on a hit (`shape()` still returns an owning
-  copy), and plain paragraph shaping caches shaped
-  clusters/advances in a 4-entry LRU. Entries are freed on
-  unload; registering fonts changes the font-set size and
-  therefore misses.
+  borrow engine-owned glyphs for an exact (text bytes, pixel size,
+  bold engine, font-set size) request from a constant-time hash
+  table and LRU over flat chunked storage capped at 512 KiB,
+  including stored text, with no allocation on a hit and no
+  per-line heap allocation after warm-up (`shape()` still returns
+  an owning copy). Borrowed runs are pinned until released, so
+  shaping the ellipsis during `draw` cannot evict the line.
+  Plain paragraph shaping caches shaped clusters/advances in a
+  4-entry LRU. Entries are freed on unload; registering fonts
+  changes the font-set size and therefore misses.
 - Glyph cache is bounded by `GLYPH_CACHE_MAX` (4096): at the cap the
-  whole cache flushes (safe between glyph draws). Shaping scratch uses
+  whole cache flushes (safe between glyph draws). One-line shaping
+  reuses engine-owned scratch buffers; paragraph shaping scratch uses
   `context.temp_allocator`, so callers free the temp allocator per frame.
   The cache key includes pixel size and weight, so a variable font
   rasterizes per weight; the one-line path always pins faces to the

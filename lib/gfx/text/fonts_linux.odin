@@ -66,9 +66,11 @@ Engine :: struct {
 	cache:           map[Glyph_Key]Glyph,
 	gray:            [dynamic]u8,
 	color_pixels:    [dynamic]u32,
-	shaped:          [SHAPE_CACHE_MAX]Shape_Cache_Entry,
-	shape_tick:      u32,
+	shape_cache:     Shape_Cache,
 	shape_fonts:     int,
+	shape_line:      [dynamic]u8,
+	shape_out:       [SHAPE_SCRATCH_SLOTS][dynamic]Shaped_Glyph,
+	shape_out_busy:  [SHAPE_SCRATCH_SLOTS]bool,
 	pshaped:         [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick:     u32,
 }
@@ -110,6 +112,10 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 		return nil
 	}
 	e.allocator = allocator
+	e.shape_line = make([dynamic]u8, allocator)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		e.shape_out[i] = make([dynamic]Shaped_Glyph, allocator)
+	}
 	ok := false
 	defer if !ok {
 		unload(e)
@@ -316,6 +322,10 @@ unload :: proc(e: ^Engine) {
 	fc_release(e)
 	shape_cache_clear(e)
 	para_shape_cache_clear(e)
+	delete(e.shape_line)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		delete(e.shape_out[i])
+	}
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)

@@ -23,29 +23,27 @@ Glyph :: struct {
 }
 // Shaped_Glyph records a glyph and its run position.
 Shaped_Glyph :: struct {
-	font:                        int,
+	font:                        i32,
 	id, cluster:                 u32,
 	advance, x_offset, y_offset: i32,
 }
 
-// shape appends shaped runs after replacing ASCII controls with spaces.
-// The caller owns 'out' (allocated with 'allocator', default the
-// temp batch) on success and on failure alike, and deletes it.
+// shape_fresh_into appends shaped runs after replacing ASCII controls with spaces into out, reusing engine scratch buffers.
 @(private, require_results)
-shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
-	out = make([dynamic]Shaped_Glyph, allocator)
+shape_fresh_into :: proc(e: ^Engine, text: string, out: ^[dynamic]Shaped_Glyph) -> Error {
 	if len(text) == 0 {
-		return
+		return nil
 	}
-	line := make([]u8, len(text), context.temp_allocator) or_return
-	defer delete(line, context.temp_allocator)
-	copy(line, transmute([]u8)text)
-	for &b in line {
+	if merr := resize(&e.shape_line, len(text)); merr != nil {
+		return merr
+	}
+	copy(e.shape_line[:], transmute([]u8)text)
+	for &b in e.shape_line {
 		if b < 0x20 || b == 0x7f {
 			b = ' '
 		}
 	}
-	s := string(line)
+	s := string(e.shape_line[:])
 	start, pos, previous := 0, 0, -1
 	for pos < len(s) {
 		r, size := utf8.decode_rune_in_string(s[pos:])
@@ -55,9 +53,9 @@ shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocato
 		}
 		font := choose_font(e, r, next, previous)
 		if previous >= 0 && font != previous {
-			err = shape_run(e, s, start, pos, previous, &out)
+			err := shape_run(e, s, start, pos, previous, out)
 			if err != nil {
-				return
+				return err
 			}
 			start = pos
 		}
@@ -65,52 +63,9 @@ shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocato
 		pos += size
 	}
 	if previous >= 0 {
-		err = shape_run(e, s, start, pos, previous, &out)
+		return shape_run(e, s, start, pos, previous, out)
 	}
-	return
-}
-// shape_borrowed returns the shaped run for text as a borrowed
-// slice into engine-owned cache storage (never delete it; see
-// shape_cache.odin for the lifetime). On a miss it shapes fresh
-// and stores a copy in the cache.
-@(private, require_results)
-shape_borrowed :: proc(e: ^Engine, text: string) -> ([]Shaped_Glyph, Error) {
-	e.shape_fonts = len(e.fonts)
-	if glyphs, hit := shape_cache_get(e, text); hit {
-		return glyphs, nil
-	}
-	fresh, serr := shape_fresh(e, text)
-	if serr != nil {
-		delete(fresh)
-		return nil, serr
-	}
-	stored := shape_cache_put(e, text, fresh[:])
-	if stored == nil {
-		// Not cached (overlong run or allocation failure):
-		// lend the temp-owned fresh run until the caller's
-		// temp batch resets.
-		return fresh[:], nil
-	}
-	delete(fresh)
-	return stored, nil
-}
-
-// shape is the owning entry point: cache hits are copied into a
-// fresh caller-owned dynamic (allocated with allocator);
-// misses shape fresh exactly as before and populate the cache.
-@(private, require_results)
-shape :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
-	e.shape_fonts = len(e.fonts)
-	if glyphs, hit := shape_cache_get(e, text); hit {
-		out = make([dynamic]Shaped_Glyph, allocator)
-		append(&out, ..glyphs)
-		return out, nil
-	}
-	out, err = shape_fresh(e, text, allocator)
-	if err == nil {
-		_ = shape_cache_put(e, text, out[:])
-	}
-	return out, err
+	return nil
 }
 
 // shape_run shapes an entire font run with surrounding UTF-8 context.
@@ -141,7 +96,7 @@ shape_run :: proc(
 	for i in 0 ..< int(count) {
 		p := positions[i]
 		g := Shaped_Glyph {
-			font_index,
+			i32(font_index),
 			infos[i].codepoint,
 			infos[i].cluster,
 			p.x_advance,
@@ -244,22 +199,6 @@ rasterize :: proc(e: ^Engine, key: Glyph_Key) -> (g: Glyph, err: Error) {
 	}
 	return g, nil
 }
-// measure returns the advance of one shaped line in device pixels.
-@(require_results)
-measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {
-	if !e.loaded {
-		return 0, Text_Error.Shape_Failed
-	}
-	glyphs, shape_err := shape_borrowed(e, text)
-	if shape_err != nil {
-		return 0, shape_err
-	}
-	pen: i32
-	for g in glyphs {
-		pen += g.advance
-	}
-	return (pen + 32) >> 6, nil
-}
 // draw shapes and paints a line, truncating at cluster boundaries if necessary.
 @(require_results)
 draw :: proc(
@@ -276,25 +215,29 @@ draw :: proc(
 	if !e.loaded {
 		return 0, Text_Error.Shape_Failed
 	}
-	glyphs, shape_err := shape_borrowed(e, text)
+	line, shape_err := shape_borrowed(e, text)
 	if shape_err != nil {
 		return 0, shape_err
 	}
-	total: i32
-	for g in glyphs {
-		total += g.advance
-	}
+	defer shape_release(e, &line)
+	glyphs := line.glyphs
+	total := line.advance
 	ellipsis: []Shaped_Glyph
+	eb: Shape_Borrow
+	eerr: Error
+	have_eb := false
+	defer if have_eb {
+		shape_release(e, &eb)
+	}
 	limit := len(glyphs)
 	if (total + 32) >> 6 > max_width {
-		ellipsis, err = shape_borrowed(e, "…")
-		if err != nil {
-			return 0, err
+		eb, eerr = shape_borrowed(e, "…")
+		if eerr != nil {
+			return 0, eerr
 		}
-		ell_width: i32
-		for g in ellipsis {
-			ell_width += g.advance
-		}
+		have_eb = true
+		ellipsis = eb.glyphs
+		ell_width := eb.advance
 		if (ell_width + 32) >> 6 > max_width {
 			return 0, nil
 		}
@@ -318,14 +261,14 @@ draw :: proc(
 	}
 	pen: i32
 	for g in glyphs[:limit] {
-		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[int(g.font)]))
 		if err != nil {
 			return 0, err
 		}
 		pen += g.advance
 	}
 	for g in ellipsis {
-		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[int(g.font)]))
 		if err != nil {
 			return 0, err
 		}
@@ -344,7 +287,7 @@ draw_glyph :: proc(
 	px: i32,
 	weight: i16,
 ) -> Error {
-	g := rasterize(e, {shaped.font, shaped.id, px, weight}) or_return
+	g := rasterize(e, {int(shaped.font), shaped.id, px, weight}) or_return
 	if g.w == 0 || g.h == 0 {
 		return nil
 	}

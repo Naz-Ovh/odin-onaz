@@ -207,15 +207,12 @@ shape_paragraph_impl :: proc(
 	styled := spans != nil
 	a, d, h := metrics(e)
 	pm = {ascent = a, descent = d, line_height = h}
-	ellipsis, eerr := shape_borrowed(e, "\u2026")
+	eb, eerr := shape_borrowed(e, "\u2026")
 	if eerr != nil {
 		return nil, nil, {}, nil, nil, eerr
 	}
-	ell_raw: i32
-	for g in ellipsis {
-		ell_raw += g.advance
-	}
-	pm.ellipsis_w = (ell_raw + 32) >> 6
+	pm.ellipsis_w = (eb.advance + 32) >> 6
+	shape_release(e, &eb)
 	if !styled {
 		if cl, ad, cpm, hit := para_shape_cache_get(e, text, allocator); hit {
 			return cl, ad, cpm, nil, nil, nil

@@ -58,6 +58,16 @@ Flags:
   small rectangles of 61x23 at every pixel alignment (opaque and translucent), 200
   rounded boxes with 1px borders, 200 real-font text lines redrawn every
   frame, a 1:1 `blend_bitmap` image copy, and a bilinear `blit_scaled` image.
+- `text/<name>`: real-font one-line cache cases through the text bridge,
+  1920x1080. `measure_seen/<10|200|1000>` and `draw_seen/<10|200|1000>`
+  measure or draw a screen whose lines are all seen in warm-up;
+  `measure_stream/<latin|bangla|arabic>` and
+  `draw_stream/<latin|bangla|arabic>` warm the engine past its cache
+  capacity and then measure or draw batches of lines never seen before.
+  Measure cases hash the measured widths; draw cases hash the pixels.
+  `text/area/<500|10000|100000>` draws an unchanged wrapped text area
+  of that many bytes with the measure and paragraph caches enabled;
+  `text/measure/500` measures one unchanged 500-byte string per frame.
 - `input/pointer_move/<1000|10000>`: stub text on a committed `rows20` tree.
   Timing covers only `ui.dispatch` of `Pointer_Move` to a different button
   each iteration over a fixed set of precomputed button-centre points; the

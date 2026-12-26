@@ -19,6 +19,9 @@ free_scene_allocs :: proc(allocs: []Scene_Alloc) {
 
 @(require_results)
 needs_main_bridge :: proc(scene_runs: []Scene_Run, filter: string) -> bool {
+	if text_filter_matches(filter) {
+		return true
+	}
 	for i in 0 ..< len(scene_runs) {
 		if contains_text(scene_run_name(&scene_runs[i]), filter) {
 			return true
@@ -125,6 +128,9 @@ execute_cases :: proc(env: ^Bench_Env, opts: Options, results: ^[dynamic]Result)
 	if !run_fill_cases(&env.fx, &env.bridge, opts.frames, opts.filter, results) {
 		return false
 	}
+	if !run_text_cases(text_bridge.iface(&env.bridge), opts.frames, opts.filter, results) {
+		return false
+	}
 	if !run_input_cases(&env.fx, opts.frames, opts.filter, results) {
 		return false
 	}
@@ -135,7 +141,7 @@ execute_cases :: proc(env: ^Bench_Env, opts: Options, results: ^[dynamic]Result)
 @(require_results)
 reorder_results :: proc(results: []Result) -> [dynamic]Result {
 	ordered: [dynamic]Result
-	prefixes := [5]string{"build/", "scene/", "fill/", "input/", "memory/"}
+	prefixes := [6]string{"build/", "scene/", "fill/", "text/", "input/", "memory/"}
 	for prefix in prefixes {
 		for i in 0 ..< len(results) {
 			r := &results[i]

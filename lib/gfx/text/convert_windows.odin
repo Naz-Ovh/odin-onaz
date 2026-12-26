@@ -92,6 +92,43 @@ dw_utf8_to_utf16_map :: proc(s: string, allocator := context.allocator) -> (unit
 	return units_buf[:n], byte_of_unit[:n + 1], nil
 }
 
+// dw_utf8_to_utf16_map_into converts s into reused engine buffers.
+@(private, require_results)
+dw_utf8_to_utf16_map_into :: proc(units: ^[dynamic]u16, byte_of_unit: ^[dynamic]i32, s: string) -> Error {
+	if merr := resize(units, len(s)); merr != nil {
+		return merr
+	}
+	if merr := resize(byte_of_unit, len(s) + 1); merr != nil {
+		return merr
+	}
+	ub := units^
+	mb := byte_of_unit^
+	n := 0
+	for pos := 0; pos < len(s); {
+		r, size := utf8.decode_rune_in_string(s[pos:])
+		if size <= 0 {
+			size = 1
+			r = 0xfffd
+		}
+		next := dw_utf16_put_rune(ub[:], n, r)
+		for u := n; u < next && u < len(mb); u += 1 {
+			mb[u] = i32(pos)
+		}
+		n = next
+		pos += size
+	}
+	if n < len(mb) {
+		mb[n] = i32(len(s))
+	}
+	if merr := resize(units, n); merr != nil {
+		return merr
+	}
+	if merr := resize(byte_of_unit, n + 1); merr != nil {
+		return merr
+	}
+	return nil
+}
+
 // dw_utf16_to_utf8 converts UTF-16 units to a new UTF-8
 // string with allocator. Lone surrogates become U+FFFD.
 @(private, require_results)

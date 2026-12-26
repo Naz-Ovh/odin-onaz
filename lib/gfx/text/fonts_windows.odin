@@ -62,9 +62,21 @@ Engine :: struct {
 	cache:            map[Glyph_Key]Glyph,
 	gray:             [dynamic]u8,
 	color_pixels:     [dynamic]u32,
-	shaped:           [SHAPE_CACHE_MAX]Shape_Cache_Entry,
-	shape_tick:       u32,
+	shape_cache:      Shape_Cache,
 	shape_fonts:      int,
+	shape_line:       [dynamic]u8,
+	shape_out:        [SHAPE_SCRATCH_SLOTS][dynamic]Shaped_Glyph,
+	shape_out_busy:   [SHAPE_SCRATCH_SLOTS]bool,
+	shape_abs:        [dynamic]Abs_Glyph,
+	dw_units:         [dynamic]u16,
+	dw_byte_of_unit:  [dynamic]i32,
+	dw_glyph_indices: [dynamic]u16,
+	dw_cluster_map:   [dynamic]u16,
+	dw_text_props:    [dynamic]u16,
+	dw_glyph_props:   [dynamic]u16,
+	dw_advances:      [dynamic]f32,
+	dw_offsets:       [dynamic]Dw_Glyph_Offset,
+	dw_glyph_text:    [dynamic]i32,
 	pshaped:          [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick:      u32,
 }
@@ -112,6 +124,20 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	e.allocator = allocator
 	e.px = 16
 	e.default_slot = -1
+	e.shape_line = make([dynamic]u8, allocator)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		e.shape_out[i] = make([dynamic]Shaped_Glyph, allocator)
+	}
+	e.shape_abs = make([dynamic]Abs_Glyph, allocator)
+	e.dw_units = make([dynamic]u16, allocator)
+	e.dw_byte_of_unit = make([dynamic]i32, allocator)
+	e.dw_glyph_indices = make([dynamic]u16, allocator)
+	e.dw_cluster_map = make([dynamic]u16, allocator)
+	e.dw_text_props = make([dynamic]u16, allocator)
+	e.dw_glyph_props = make([dynamic]u16, allocator)
+	e.dw_advances = make([dynamic]f32, allocator)
+	e.dw_offsets = make([dynamic]Dw_Glyph_Offset, allocator)
+	e.dw_glyph_text = make([dynamic]i32, allocator)
 	e.loaded = true
 	return nil
 }
@@ -257,6 +283,20 @@ unload :: proc(e: ^Engine) {
 	dw_release(e.factory)
 	shape_cache_clear(e)
 	para_shape_cache_clear(e)
+	delete(e.shape_line)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		delete(e.shape_out[i])
+	}
+	delete(e.shape_abs)
+	delete(e.dw_units)
+	delete(e.dw_byte_of_unit)
+	delete(e.dw_glyph_indices)
+	delete(e.dw_cluster_map)
+	delete(e.dw_text_props)
+	delete(e.dw_glyph_props)
+	delete(e.dw_advances)
+	delete(e.dw_offsets)
+	delete(e.dw_glyph_text)
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)
