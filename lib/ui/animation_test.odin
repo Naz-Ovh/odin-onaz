@@ -218,7 +218,7 @@ test_anim_pool_key_and_node_size :: proc(t: ^testing.T) {
 	anim_frame(t, r, 1000, anim_btn_draw)
 	e := anim_entry_for_node(&r.ctx, &r.ctx.nodes[idx])
 	testing.expect(t, e != nil && e.index == idx, "entry keyed by slot")
-	testing.expect_value(t, e.id_hash, anim_id_hash("abtn"))
+	testing.expect_value(t, e.id_hash, key_of_id("abtn"))
 	// A reused slot with a bumped generation never inherits it.
 	e2 := anim_entry_find(&r.ctx, idx, r.ctx.nodes[idx].generation + 1, e.id_hash)
 	testing.expect(t, e2 == nil, "stale generation misses the entry")

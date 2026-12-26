@@ -59,7 +59,6 @@ Node :: struct {
 	s_ghost:           bool,
 	s_muted:           bool,
 	s_bordered:        bool,
-	lookup_flags:      u8,
 	c_icon:            canvas.Icon, // icon_button glyph (1-byte, packed here)
 	s_icon:            canvas.Icon,
 
@@ -67,14 +66,13 @@ Node :: struct {
 	kind:       Kind,
 	seen:       u32, // last build stamp that claimed this node
 
-	// Per-frame resolve index metadata (lookup.odin): the id
-	// hash, the stamp/flags that make a lookup slot live this
-	// frame, and two probe slots stored in every node so the
-	// global table needs no extra allocation. Cleared by
-	// free_slot/init_slab; each frame's new stamp invalidates
-	// old entries after a rollback or commit.
-	lookup_stamp: u32,
-	id_hash:      u32,
+	// Identity and lookup (identity.odin, lookup.odin). key is set
+	// when the slot is allocated; with the parent and kind it names
+	// the node. The two probe slots are table cells kept in every
+	// node, live while their stamp is the frame's. dup_next links
+	// the indexed siblings that share a key and kind.
+	dup_next:          i32,
+	key:               u64,
 	lookup_slot_owner: [2]i32,
 	lookup_slot_stamp: [2]u32,
 
@@ -88,8 +86,10 @@ Node :: struct {
 	s_last:   i32,
 	s_next:   i32,
 	free_next: i32,
+	lookup_scan: i32, // as a parent: the committed-child cursor (lookup.odin)
 
 	// Props. Strings are slices into a ping-pong half.
+	// c_id and s_id hold an explicit id only.
 	c_id:      string,
 	c_text:    string,
 	c_name:    string,
@@ -175,8 +175,6 @@ Node :: struct {
 	// Container options (staged copy read by layout/paint).
 	s_gap:       i32, // -1 = theme default
 	s_pad:       i32, // -1 = theme default
-	s_min_width: i32, // container measurement only
-	lookup_scan: i32, // ordered committed-sibling scan cursor (lookup.odin)
 	s_align:     Align,
 	s_grow:      i32,
 	c_grow:      i32,
@@ -208,6 +206,7 @@ Node :: struct {
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,
 	scroll_y: i32,
+	s_min_width: i32, // container measurement only
 
 	// Text field editing segment in the committed half, and its
 	// staged copy packed into the staging half during build.

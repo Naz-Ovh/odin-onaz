@@ -244,16 +244,17 @@ test_v1_containers_rollback :: proc(t: ^testing.T) {
 	}
 	rig_frame(t, r, draw)
 	card_before := r.ctx.nodes[find_id(&r.ctx, "card")].c_rect
-	// Bad frame: duplicate label id inside the card latches.
+	// Bad frame: an empty id inside the card latches.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
 	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
 	_ = card(&r.ctx, "card", {title = "T", gap = 4, pad = 8})
 	_ = label(&r.ctx, "lab", "Keep")
-	_ = label(&r.ctx, "lab", "Dup")
+	testing.expect(t, label(&r.ctx, "lab", "Dup") == nil, "a repeated id is numbered")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	_ = end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr != nil, "duplicate id frame rolls back")
+	testing.expect(t, !committed && ferr != nil, "bad frame rolls back")
 	testing.expect(t, r.ctx.nodes[find_id(&r.ctx, "card")].c_rect == card_before, "committed card rect unchanged after rollback")
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
 	draw(r)

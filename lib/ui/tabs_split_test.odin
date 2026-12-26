@@ -437,7 +437,8 @@ test_v1_tabs_split_rollback :: proc(t: ^testing.T) {
 	labels := [3]string{"One", "Two", "Three"}
 	_, _, _ = tabs(&r.ctx, "tabs", labels[:], st.active, {align = .Start})
 	_ = label(&r.ctx, "dup", "A")
-	_ = label(&r.ctx, "dup", "B")
+	testing.expect(t, label(&r.ctx, "dup", "B") == nil, "a repeated id is numbered")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, !committed && ferr != nil, "bad tabs frame rolls back")

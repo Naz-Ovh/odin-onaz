@@ -1,6 +1,7 @@
 // Frame lifecycle: begin/build/end, node resolution, commit/rollback.
 package ui
 
+import "base:runtime"
 import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
@@ -52,6 +53,7 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	}
 	ctx.stage_high = 0
 	ctx.latched = nil
+	ctx.latched_loc = {}
 	ctx.in_frame = true
 	root := &ctx.nodes[0]
 	root.seen = ctx.frame_stamp
@@ -59,6 +61,7 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	root.s_last = -1
 	root.s_next = -1
 	root.s_parent = -1
+	root.lookup_scan = root.c_first
 	ctx.stack[0] = 0
 	ctx.stack_len = 1
 	if ctx.canvas_view_dirty {
@@ -96,10 +99,10 @@ stack_parent :: proc(ctx: ^Context) -> i32 {
 	return ctx.stack[ctx.stack_len - 1]
 }
 
-// claim_node links idx under parent in the staged tree (append order
-// = call order = committed sibling order after commit).
-claim_node :: proc(ctx: ^Context, idx: i32, parent: i32, kind: Kind) {
-	n := &ctx.nodes[idx]
+// claim_node links n (slot idx) under p in the staged tree (append
+// order = call order = committed sibling order after commit) and
+// starts its own cursor at its committed children.
+claim_node :: proc(ctx: ^Context, p: ^Node, n: ^Node, idx: i32, parent: i32, kind: Kind) {
 	n.seen = ctx.frame_stamp
 	n.kind = kind
 	n.s_parent = parent
@@ -108,7 +111,7 @@ claim_node :: proc(ctx: ^Context, idx: i32, parent: i32, kind: Kind) {
 	n.s_first = -1
 	n.s_last = -1
 	n.s_next = -1
-	p := &ctx.nodes[parent]
+	n.lookup_scan = n.c_first
 	if p.s_first < 0 {
 		p.s_first = idx
 	} else {
@@ -117,77 +120,33 @@ claim_node :: proc(ctx: ^Context, idx: i32, parent: i32, kind: Kind) {
 	p.s_last = idx
 }
 
-// resolve finds or creates the staged node for id under the current
-// parent. Matching is by id path, not call order. First error wins.
+// resolve is resolve_at for the signatures that take a string id.
 resolve :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
-	if !ctx.in_frame {
-		latch(ctx, Ui_Error.Frame_Order)
-		return -1, ctx.latched
+	if !ctx.in_frame || ctx.latched != nil {
+		return -1, latch(ctx, Ui_Error.Frame_Order)
 	}
 	if len(id) == 0 {
-		latch(ctx, Ui_Error.Bad_Id)
-		return -1, ctx.latched
+		return -1, latch(ctx, Ui_Error.Bad_Id)
 	}
 	parent := stack_parent(ctx)
-	lookup_prepare_parent(ctx, parent)
-	// Unchanged-frame ordered fast path: while every claim this
-	// parent made came from its cursor, no hash/probe/insert runs.
-	// A duplicate cannot hide: all such claims are distinct
-	// committed siblings (committed siblings have unique ids), and
-	// the cursor only matches the next one in order. The first
-	// miss (including "button a" then "label a" when only label a
-	// is committed: button a misses by kind) builds the parent's
-	// index from committed children plus already-claimed ones, and
-	// from then on runs the duplicate check and hash lookup.
-	if ctx.nodes[parent].lookup_flags & LOOKUP_CHILDREN == 0 {
-		if c := lookup_try_scan(ctx, parent, id, kind); c >= 0 {
-			ctx.nodes[parent].lookup_scan = ctx.nodes[c].c_next
-			claim_node(ctx, c, parent, kind)
-			packed, perr := pack_string(ctx, id)
-			if perr != nil {
-				latch(ctx, perr)
-				return c, ctx.latched
-			}
-			ctx.nodes[c].s_id = packed
-			return c, nil
+	p := &ctx.nodes[parent]
+	// The cursor's node is confirmed by its id, which is cheaper here
+	// than hashing: an unchanged frame computes no key.
+	idx, n := lookup_cursor(ctx, p)
+	if n != nil && n.kind == kind && n.seen != ctx.frame_stamp && n.c_id == id {
+		p.lookup_scan = n.c_next
+		claim_node(ctx, p, n, idx, parent, kind)
+	} else {
+		idx, n = claim_off_cursor(ctx, p, parent, kind, key_of_id(id))
+		if n == nil {
+			return -1, ctx.latched
 		}
-		lookup_index_children(ctx, parent)
 	}
-	id_hash := lookup_id_hash(id)
-	// Already claimed this frame under this parent: duplicate.
-	if lookup_find_staged(ctx, parent, id, id_hash) >= 0 {
-		latch(ctx, Ui_Error.Duplicate_Id)
-		return -1, ctx.latched
-	}
-	// Claim a committed child with this id and kind from the index.
-	if c := lookup_find_committed(ctx, parent, id, kind, id_hash); c >= 0 {
-		claim_node(ctx, c, parent, kind)
-		packed, perr := pack_string(ctx, id)
-		if perr != nil {
-			latch(ctx, perr)
-			return c, ctx.latched
-		}
-		ctx.nodes[c].s_id = packed
-		return c, nil
-	}
-	idx := alloc_slot(ctx)
-	if idx < 0 {
-		latch(ctx, Ui_Error.Out_Of_Nodes)
-		return -1, ctx.latched
-	}
-	n := &ctx.nodes[idx]
-	n.used = true
-	n.staged_new = true
-	n.prop_changed = true
-	claim_node(ctx, idx, parent, kind)
 	packed, perr := pack_string(ctx, id)
 	if perr != nil {
-		latch(ctx, perr)
-		return idx, ctx.latched
+		return idx, latch(ctx, perr)
 	}
 	n.s_id = packed
-	n.id_hash = id_hash
-	lookup_insert(ctx, idx, parent)
 	return idx, nil
 }
 
@@ -388,7 +347,11 @@ frame_end :: proc(ctx: ^Context) -> (bool, Error) {
 		return false, Ui_Error.Frame_Order
 	}
 	if ctx.stack_len != 1 {
-		latch(ctx, Ui_Error.Frame_Order)
+		site: runtime.Source_Code_Location
+		if ctx.stack_len <= OPEN_SITES {
+			site = ctx.stack_loc[ctx.stack_len - 1]
+		}
+		latch_at(ctx, Ui_Error.Frame_Order, site)
 	}
 	if ctx.latched != nil {
 		rollback_frame(ctx)

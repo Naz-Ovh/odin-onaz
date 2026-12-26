@@ -265,16 +265,18 @@ test_file_picker_drop_rollback_safe :: proc(t: ^testing.T) {
 	rect := r.ctx.nodes[idx].c_rect
 	cx, cy := center_of(rect)
 	_, _ = dispatch(&r.ctx, Event(File_Drop{x = cx, y = cy, path = "/tmp/keep.png"}))
-	// A dup-id frame rolls back; the drop latch must survive.
+	// A failed frame rolls back; the drop latch must survive.
 	lp_begin(t, r)
 	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
 	res1, _ := file_picker(&r.ctx, "pick", "", {})
 	testing.expect(t, res1.dropped && res1.dropped_path == "/tmp/keep.png", "provisional drop before rollback")
 	_, _ = button(&r.ctx, "dup", "A")
-	_, _ = button(&r.ctx, "dup", "B")
+	_, berr := button(&r.ctx, "dup", "B")
+	testing.expect(t, berr == nil, "a repeated id is numbered")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr != nil, "dup frame rolls back")
+	testing.expect(t, !committed && ferr != nil, "failed frame rolls back")
 	res2 := lp_frame_picker(t, r, "", false)
 	testing.expect(t, res2.dropped && res2.dropped_path == "/tmp/keep.png", "drop survives rollback")
 	// Consumed exactly once after the successful commit.

@@ -64,7 +64,7 @@ frames_for_case :: proc(name: string, override: int) -> int {
 	if override > 0 {
 		return override
 	}
-	if name == "build/flat/10000" || name == "build/flat/10000/frame_end" {
+	if strings.has_suffix(name, "/flat/10000") || strings.has_suffix(name, "/flat/10000/frame_end") {
 		return BUILD_FLAT_10000_FRAMES
 	}
 	if strings.has_prefix(name, "fill/image_scaled/") {

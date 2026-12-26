@@ -276,17 +276,18 @@ test_v1_toggle_radio_rollback :: proc(t: ^testing.T) {
 	rad_idx := find_id(&r.ctx, "rad")
 	v1_click_id(t, r, "tgl")
 	v1_click_id(t, r, "rad")
-	// Failing frame: duplicate id rolls the build back.
+	// Failing frame: the empty id rolls the build back.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "rollback frame_begin")
 	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
 	prov_changed, _ := toggle(&r.ctx, "tgl", "Power", st.toggle_on, {align = .Start})
 	_, _ = radio(&r.ctx, "rad", "Mode", st.radio_sel, {align = .Start})
 	_, _, _ = slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
 	_, dup_err := toggle(&r.ctx, "tgl", "Power", st.toggle_on, {align = .Start})
-	testing.expect(t, prov_changed && dup_err == Ui_Error.Duplicate_Id, "provisional returns before rollback")
+	testing.expect(t, prov_changed && dup_err == nil, "provisional returns before rollback")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Duplicate_Id, "duplicate rolls back")
+	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id, "failed frame rolls back")
 	testing.expect(t, !r.ctx.nodes[tgl_idx].c_value && !r.ctx.nodes[rad_idx].c_value, "committed values untouched by rollback")
 	testing.expect(t, r.ctx.nodes[tgl_idx].pending_act && r.ctx.nodes[rad_idx].pending_act, "pendings survive rollback")
 	// Next good frame fires each activation exactly once.

@@ -2,15 +2,6 @@
 // through the node's slot, allocation, eviction and release.
 package ui
 
-anim_id_hash :: proc(id: string) -> u64 {
-	h: u64 = 1469598103934665603
-	for i in 0..<len(id) {
-		h = h ~ u64(id[i])
-		h *= 1099511628211
-	}
-	return h
-}
-
 // anim_entry_for_node returns the entry of n in constant time, or
 // nil. A slot since given to another node or generation misses.
 anim_entry_for_node :: proc(ctx: ^Context, n: ^Node) -> ^Anim_Entry {
@@ -107,7 +98,7 @@ anim_entry_alloc :: proc(ctx: ^Context, idx: i32, n: ^Node) -> ^Anim_Entry {
 	e.used = true
 	e.index = idx
 	e.generation = n.generation
-	e.id_hash = anim_id_hash(n.c_id)
+	e.id_hash = n.key
 	// The value rests at what is committed (on screen) now: a
 	// toggle that loads on must not slide in from off.
 	v := anim_value_target(n)

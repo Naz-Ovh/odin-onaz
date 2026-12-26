@@ -2,6 +2,7 @@
 // frame_end commits; the app stages side effects (ui-core.md section 4).
 package ui
 
+import "base:runtime"
 import "onaz:gfx/canvas"
 
 // Label_Opts: wrap enables multi-line word wrap at the
@@ -164,25 +165,30 @@ label :: proc(ctx: ^Context, id: string, text: string, opts := Label_Opts{}) -> 
 		return verr
 	}
 	set_node_style(ctx, n, opts.style)
-	if opts.muted != n.c_muted {
+	stage_label(ctx, n, opts.muted, opts.wrap, opts.ellipsis, opts.max_lines, opts.text_align)
+	return nil
+}
+
+// stage_label stages the props only a label has.
+stage_label :: #force_inline proc(ctx: ^Context, n: ^Node, muted, wrap, ellipsis: bool, max_lines: i32, text_align: Align) {
+	if muted != n.c_muted {
 		n.prop_changed = true
 	}
-	n.s_muted = opts.muted
+	n.s_muted = muted
 	flags: i32 = 0
-	if opts.wrap {
+	if wrap {
 		flags |= LABEL_WRAP_ON
 	}
-	if opts.ellipsis {
+	if ellipsis {
 		flags |= LABEL_ELLIPSIS
 	}
-	ml := max(0, opts.max_lines)
-	if flags != n.c_gap_x || ml != n.c_cols || i32(opts.text_align) != n.c_gap_y {
+	ml := max(0, max_lines)
+	if flags != n.c_gap_x || ml != n.c_cols || i32(text_align) != n.c_gap_y {
 		n.prop_changed = true
 	}
 	n.s_gap_x = flags
 	n.s_cols = ml
-	n.s_gap_y = i32(opts.text_align)
-	return nil
+	n.s_gap_y = i32(text_align)
 }
 
 // Button_Result is button_ex's return bundle: clicked is the
@@ -220,54 +226,67 @@ button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}
 	if verr != nil {
 		return {}, verr
 	}
-	if (opts.kind == .Primary) != n.c_primary || (opts.kind == .Danger) != n.c_danger ||
-	   (opts.kind == .Ghost) != n.c_ghost {
-		n.prop_changed = true
-	}
 	set_node_style(ctx, n, opts.style)
 	eff_ref := eff_icon_ref(opts.icon, opts.has_icon, opts.icon_ref)
-	if (!icon_ref_empty(eff_ref)) != n.c_indet || eff_ref != n.c_icon_ref || opts.icon != n.c_icon {
-		n.prop_changed = true
-	}
-	n.s_indet = !icon_ref_empty(eff_ref)
-	n.s_icon = opts.icon
-	n.s_icon_ref = eff_ref
-	n.s_primary = opts.kind == .Primary
-	n.s_danger = opts.kind == .Danger
-	n.s_ghost = opts.kind == .Ghost
-	if opts.rounding != n.c_rounding || opts.corners != n.c_corners {
-		n.prop_changed = true
-	}
-	n.s_rounding = opts.rounding
-	n.s_corners = opts.corners
-	// Loading state rides kind-scoped fields (see
-	// loading_picker.odin): c_value/c_cols/c_phase/c_ph.
-	lph := prog_phase_wrap(opts.loading_phase)
-	if opts.loading != n.c_value || i32(opts.loading_kind) != n.c_cols || lph != n.c_phase {
-		n.prop_changed = true
-	}
-	n.s_value = opts.loading
-	n.s_cols = i32(opts.loading_kind)
-	n.s_phase = lph
-	n.s_ph = ""
-	if len(opts.loading_label) == 0 && len(n.c_ph) > 0 {
-		n.prop_changed = true
-	}
-	if len(opts.loading_label) > 0 {
-		packed_ll, llerr := pack_string(ctx, opts.loading_label)
-		if llerr != nil {
-			return {}, latch(ctx, llerr)
-		}
-		if packed_ll != n.c_ph {
-			n.prop_changed = true
-		}
-		n.s_ph = packed_ll
+	if serr := stage_button(ctx, n, opts.kind, opts.rounding, opts.corners, opts.icon, eff_ref,
+	   opts.loading, opts.loading_kind, opts.loading_label, opts.loading_phase); serr != nil {
+		return {}, serr
 	}
 	res := Button_Result{clicked = n.pending_act && !opts.disabled && !opts.hidden && !opts.loading}
 	if res.clicked {
 		res.button, res.clicks = pending_click(n)
 	}
 	return res, nil
+}
+
+// stage_button stages the props only a button has. icon is the glyph
+// kept for the older opts; ref is what is drawn.
+@(require_results)
+stage_button :: #force_inline proc(ctx: ^Context, n: ^Node, kind: Button_Kind, rounding: Button_Rounding,
+	corners: canvas.Corner_Radii, icon: canvas.Icon, ref: Icon_Ref,
+	loading: bool, loading_kind: Loading_Kind, loading_label: string, loading_phase: f32) -> Error {
+	if (kind == .Primary) != n.c_primary || (kind == .Danger) != n.c_danger ||
+	   (kind == .Ghost) != n.c_ghost {
+		n.prop_changed = true
+	}
+	if (!icon_ref_empty(ref)) != n.c_indet || ref != n.c_icon_ref || icon != n.c_icon {
+		n.prop_changed = true
+	}
+	n.s_indet = !icon_ref_empty(ref)
+	n.s_icon = icon
+	n.s_icon_ref = ref
+	n.s_primary = kind == .Primary
+	n.s_danger = kind == .Danger
+	n.s_ghost = kind == .Ghost
+	if rounding != n.c_rounding || corners != n.c_corners {
+		n.prop_changed = true
+	}
+	n.s_rounding = rounding
+	n.s_corners = corners
+	// Loading state rides kind-scoped fields (see
+	// loading_picker.odin): c_value/c_cols/c_phase/c_ph.
+	lph := prog_phase_wrap(loading_phase)
+	if loading != n.c_value || i32(loading_kind) != n.c_cols || lph != n.c_phase {
+		n.prop_changed = true
+	}
+	n.s_value = loading
+	n.s_cols = i32(loading_kind)
+	n.s_phase = lph
+	n.s_ph = ""
+	if len(loading_label) == 0 && len(n.c_ph) > 0 {
+		n.prop_changed = true
+	}
+	if len(loading_label) > 0 {
+		packed_ll, llerr := pack_string(ctx, loading_label)
+		if llerr != nil {
+			return latch(ctx, llerr)
+		}
+		if packed_ll != n.c_ph {
+			n.prop_changed = true
+		}
+		n.s_ph = packed_ll
+	}
+	return nil
 }
 
 // activation_of reports the activating button and click count
@@ -285,8 +304,7 @@ activation_of :: proc(ctx: ^Context, id: string) -> (button: i32, clicks: i32, o
 	idx: i32 = -1
 	for c := parent.s_first; c >= 0; c = ctx.nodes[c].s_next {
 		if ctx.nodes[c].s_id == id {
-			idx = c
-			break
+			idx = c // the latest one built, when the id repeats
 		}
 	}
 	if idx < 0 {
@@ -472,27 +490,35 @@ pack_buffer :: proc(ctx: ^Context, n: ^Node, bytes: string) -> Error {
 	return nil
 }
 
-push_container :: proc(ctx: ^Context, idx: i32) -> Error {
+push_container :: proc(ctx: ^Context, idx: i32, #by_ptr loc: runtime.Source_Code_Location = NO_LOCATION) -> Error {
 	if ctx.stack_len >= MAX_DEPTH {
-		return latch(ctx, Ui_Error.Frame_Order)
+		latch_at(ctx, Ui_Error.Frame_Order, loc)
+		return ctx.latched
 	}
 	ctx.stack[ctx.stack_len] = idx
+	if ctx.stack_len < OPEN_SITES {
+		ctx.stack_loc[ctx.stack_len] = loc
+	}
 	ctx.stack_len += 1
 	return nil
 }
 
-set_container :: proc(ctx: ^Context, n: ^Node, opts: Container_Opts) {
-	set_node_style(ctx, n, opts.style)
-	if opts.transparent != n.c_ghost {
+NO_LOCATION :: runtime.Source_Code_Location{}
+
+// set_container stages the props of a column or row.
+set_container :: #force_inline proc(ctx: ^Context, n: ^Node, style: Style, transparent: bool, gap, pad, min_width: i32,
+	align: Align, grow: i32, hidden: bool) {
+	set_node_style(ctx, n, style)
+	if transparent != n.c_ghost {
 		n.prop_changed = true
 	}
-	n.s_ghost = opts.transparent
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
-	n.s_min_width = max(0, opts.min_width)
-	n.s_align = opts.align
-	n.s_grow = opts.grow
-	n.s_visible = !opts.hidden
+	n.s_ghost = transparent
+	n.s_gap = gap
+	n.s_pad = pad
+	n.s_min_width = max(0, min_width)
+	n.s_align = align
+	n.s_grow = grow
+	n.s_visible = !hidden
 }
 
 // column opens a vertical container; close with end.
@@ -503,7 +529,8 @@ column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
 		return err
 	}
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	set_container(ctx, &ctx.nodes[idx], opts)
+	set_container(ctx, &ctx.nodes[idx], opts.style, opts.transparent, opts.gap, opts.pad, opts.min_width,
+		opts.align, opts.grow, opts.hidden)
 	return push_container(ctx, idx)
 }
 
@@ -515,7 +542,8 @@ row :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error {
 		return err
 	}
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	set_container(ctx, &ctx.nodes[idx], opts)
+	set_container(ctx, &ctx.nodes[idx], opts.style, opts.transparent, opts.gap, opts.pad, opts.min_width,
+		opts.align, opts.grow, opts.hidden)
 	return push_container(ctx, idx)
 }
 
@@ -539,12 +567,13 @@ scroll_area :: proc(ctx: ^Context, id: string, opts := Scroll_Opts{}) -> Error {
 
 // end closes the innermost container.
 @(require_results)
-end :: proc(ctx: ^Context) -> Error {
+end :: proc(ctx: ^Context, loc := #caller_location) -> Error {
 	if ctx == nil || !ctx.initialized {
 		return Ui_Error.Bad_Config
 	}
 	if !ctx.in_frame || ctx.stack_len <= 1 {
-		return latch(ctx, Ui_Error.Frame_Order)
+		latch_at(ctx, Ui_Error.Frame_Order, loc)
+		return ctx.latched
 	}
 	ctx.stack_len -= 1
 	return nil

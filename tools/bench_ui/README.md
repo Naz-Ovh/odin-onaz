@@ -46,6 +46,8 @@ Flags:
   after the first paint. Stub text, 800x600, so numbers are machine-local and
   fast. Flat siblings are 100, 1000, 2000 and 10000; row layouts are 1000 and
   10000 buttons in rows of 20.
+- `build_at`: the same trees through `column_at`, `row_at` and `button_at`,
+  with a `key` on every row.
 - `scene/<name>/<1080p|2160p>`: real fonts and the default animation pool,
   with a fixed deterministic 16 ms frame clock (no wall clock enters state or
   checksums). `list_scroll` scrolls a 10,000-row list; `scroll_labels` and

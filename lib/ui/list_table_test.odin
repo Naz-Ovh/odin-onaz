@@ -351,10 +351,11 @@ test_list_rollback_keeps_pending_selection :: proc(t: ^testing.T) {
 	_, _ = list(&r.ctx, "list", st.rows, st.sel, &st, lt_get_row, {grow = 1})
 	_, _ = button(&r.ctx, "dup", "A")
 	_, derr := button(&r.ctx, "dup", "B")
-	testing.expect(t, derr == Ui_Error.Duplicate_Id, "duplicate id latches")
+	testing.expect(t, derr == nil, "a repeated id is numbered")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
-	testing.expect(t, !cm && fe == Ui_Error.Duplicate_Id, "frame rolls back")
+	testing.expect(t, !cm && fe == Ui_Error.Bad_Id, "frame rolls back")
 	lt_frame_list(t, r, &st)
 	testing.expect(t, st.res.changed && st.res.selected == 3, "pending selection survives rollback once")
 	st.sel = st.res.selected

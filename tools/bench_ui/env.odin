@@ -144,7 +144,7 @@ execute_cases :: proc(env: ^Bench_Env, opts: Options, results: ^[dynamic]Result)
 @(require_results)
 reorder_results :: proc(results: []Result) -> [dynamic]Result {
 	ordered: [dynamic]Result
-	prefixes := [7]string{"build/", "scene/", "fill/", "text/", "input/", "display_list/", "memory/"}
+	prefixes := [8]string{"build/", "build_at/", "scene/", "fill/", "text/", "input/", "display_list/", "memory/"}
 	for prefix in prefixes {
 		for i in 0 ..< len(results) {
 			r := &results[i]

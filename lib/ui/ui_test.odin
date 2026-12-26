@@ -291,14 +291,15 @@ test_duplicate_id_rolls_back :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw_one)
 	idx := find_id(&r.ctx, "ok")
 	cx, cy := center_of(r.ctx.nodes[idx].c_rect)
-	// Failing frame: duplicate id.
+	// Failing frame: a repeated id is a second button, the empty id fails.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
 	_ = column(&r.ctx, "root", {pad = 8})
 	_, _ = button(&r.ctx, "ok", "OK")
 	_, derr2 := button(&r.ctx, "ok", "again")
-	testing.expect(t, derr2 == Ui_Error.Duplicate_Id, "duplicate latched")
+	testing.expect(t, derr2 == nil, "a repeated id is numbered")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Duplicate_Id)
+	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id)
 	// Old tree still dispatchable.
 	handled, _ := dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, serial = 1}))
 	testing.expect(t, handled, "old tree still hits after rollback")

@@ -1,30 +1,18 @@
-// Per-frame resolve lookup: an open-addressing hash table kept
-// inside the node slab itself, so no allocator or Context growth
-// is needed (Node stays 1088 bytes, Context unchanged).
+// Per-frame node lookup. An unchanged parent is walked by a cursor
+// over its committed children. After the first miss they are indexed
+// in an open-addressing table kept inside the node slab, so no
+// allocator or Context growth is needed.
 package ui
 
-// Flags packed in Node.lookup_flags, valid while lookup_stamp
-// equals ctx.frame_stamp.
-LOOKUP_IN_TABLE :: u8(1)
-LOOKUP_CHILDREN :: u8(2)
-LOOKUP_SCAN :: u8(4)
+// Node.lookup_scan of a parent whose committed children are indexed.
+LOOKUP_INDEXED :: i32(-2)
 LOOKUP_SLOTS_PER_NODE :: 2
 
-// lookup_id_hash hashes an id's full bytes (FNV-1a 32). Equality
-// is always confirmed by comparing the whole string.
-lookup_id_hash :: proc(id: string) -> u32 {
-	h: u32 = 2166136261
-	for i in 0 ..< len(id) {
-		h = (h ~ u32(id[i])) * 16777619
-	}
-	return h
-}
-
-// lookup_key_hash mixes the parent index into the id hash and
-// avalanches it so the high bits used by range reduction are well
-// mixed (the same id under many parents does not cluster).
-lookup_key_hash :: proc(parent: i32, id_hash: u32) -> u32 {
-	x := id_hash ~ (u32(parent) * 0x9e37_79b1)
+// lookup_key_hash mixes the parent index into the key and avalanches
+// it, so the high bits used by range reduction are well mixed (the
+// same key under many parents does not cluster).
+lookup_key_hash :: proc(parent: i32, key: u64) -> u32 {
+	x := u32(key) ~ u32(key >> 32) ~ (u32(parent) * 0x9e37_79b1)
 	x ~= x >> 16
 	x *= 0x85eb_ca6b
 	x ~= x >> 13
@@ -75,26 +63,31 @@ lookup_start_slot :: proc(ctx: ^Context, hash: u32) -> int {
 	return int((u64(hash) * u64(cap)) >> 32)
 }
 
-// lookup_insert adds node idx to the frame's table (at most once
-// per node per frame; the capacity has more slots than nodes).
-lookup_insert :: proc(ctx: ^Context, idx: i32, parent: i32) {
+// lookup_cursor returns the committed child p's cursor stands on, or
+// nil. The cursor lives until the first miss, so all claims before it
+// are the first children in order, and equal keys match in call order.
+@(require_results)
+lookup_cursor :: #force_inline proc(ctx: ^Context, p: ^Node) -> (i32, ^Node) {
+	c := p.lookup_scan
+	if c <= 0 {
+		return -1, nil
+	}
+	return c, &ctx.nodes[c]
+}
+
+// lookup_find_slot returns the slot of the group (parent, key, kind),
+// or the empty slot where it belongs, with that slot's owner.
+@(require_results)
+lookup_find_slot :: proc(ctx: ^Context, parent: i32, key: u64, kind: Kind) -> (slot: int, owner: i32) {
 	cap := lookup_capacity(ctx)
-	if cap <= 0 {
-		return
-	}
-	n := &ctx.nodes[idx]
-	if n.lookup_stamp != ctx.frame_stamp {
-		n.lookup_stamp = ctx.frame_stamp
-		n.lookup_flags = 0
-	}
-	if n.lookup_flags & LOOKUP_IN_TABLE != 0 {
-		return
-	}
-	n.lookup_flags |= LOOKUP_IN_TABLE
-	slot := lookup_start_slot(ctx, lookup_key_hash(parent, n.id_hash))
+	slot = lookup_start_slot(ctx, lookup_key_hash(parent, key))
 	for {
-		if lookup_slot_get(ctx, slot) == 0 {
-			lookup_slot_set(ctx, slot, idx)
+		owner = lookup_slot_get(ctx, slot)
+		if owner == 0 {
+			return
+		}
+		n := &ctx.nodes[owner]
+		if n.key == key && n.kind == kind && n.c_parent == parent {
 			return
 		}
 		slot += 1
@@ -104,121 +97,84 @@ lookup_insert :: proc(ctx: ^Context, idx: i32, parent: i32) {
 	}
 }
 
-// lookup_prepare_parent initialises a parent's frame state and its
-// sequential scan cursor on the first resolve under that parent.
-lookup_prepare_parent :: proc(ctx: ^Context, parent: i32) {
-	p := &ctx.nodes[parent]
-	if p.lookup_stamp != ctx.frame_stamp {
-		p.lookup_stamp = ctx.frame_stamp
-		p.lookup_flags = 0
-		p.lookup_scan = -1
-	}
-	if p.lookup_flags & (LOOKUP_CHILDREN | LOOKUP_SCAN) != 0 {
+// lookup_insert adds committed child idx to its group. A group is a
+// ring through Node.dup_next in sibling order; its slot holds the
+// last member, so the first is one link on.
+lookup_insert :: proc(ctx: ^Context, parent: i32, idx: i32, n: ^Node) {
+	if lookup_capacity(ctx) <= 0 {
 		return
 	}
-	if !p.staged_new && p.c_first > 0 {
-		p.lookup_flags |= LOOKUP_SCAN
-		p.lookup_scan = p.c_first
+	slot, last := lookup_find_slot(ctx, parent, n.key, n.kind)
+	if last == 0 {
+		n.dup_next = idx
 	} else {
-		p.lookup_scan = -1
-		p.lookup_flags |= LOOKUP_CHILDREN // no committed children
+		l := &ctx.nodes[last]
+		n.dup_next = l.dup_next
+		l.dup_next = idx
+	}
+	lookup_slot_set(ctx, slot, idx)
+}
+
+// lookup_index_children indexes a parent's committed children, once
+// per frame, when the cursor misses.
+lookup_index_children :: proc(ctx: ^Context, p: ^Node, parent: i32) {
+	p.lookup_scan = LOOKUP_INDEXED
+	for c := p.c_first; c > 0; {
+		n := &ctx.nodes[c]
+		lookup_insert(ctx, parent, c, n)
+		c = n.c_next
 	}
 }
 
-// lookup_try_scan matches the next committed sibling in build order:
-// the unchanged-frame fast path, one direct string compare per resolve
-// with no hash, table probe or table insert.
+// lookup_find_committed returns the first unclaimed committed child
+// of an indexed parent with this key and kind, else -1. Claimed
+// members leave the ring, so a group is walked once per frame.
 @(require_results)
-lookup_try_scan :: proc(ctx: ^Context, parent: i32, id: string, kind: Kind) -> i32 {
-	p := &ctx.nodes[parent]
-	if p.lookup_flags & LOOKUP_SCAN == 0 || p.lookup_flags & LOOKUP_CHILDREN != 0 {
+lookup_find_committed :: proc(ctx: ^Context, parent: i32, key: u64, kind: Kind) -> i32 {
+	if lookup_capacity(ctx) <= 0 {
 		return -1
 	}
-	c := p.lookup_scan
-	if c <= 0 {
+	_, last := lookup_find_slot(ctx, parent, key, kind)
+	if last == 0 {
 		return -1
 	}
-	n := &ctx.nodes[c]
-	if !n.used || n.staged_new || n.seen == ctx.frame_stamp ||
-	   n.kind != kind || n.c_id != id {
-		return -1
-	}
-	return c
-}
-
-// lookup_index_children inserts a parent's committed children
-// once per frame when the sequential fast path misses.
-lookup_index_children :: proc(ctx: ^Context, parent: i32) {
-	p := &ctx.nodes[parent]
-	if p.lookup_stamp != ctx.frame_stamp {
-		p.lookup_stamp = ctx.frame_stamp
-		p.lookup_flags = 0
-		p.lookup_scan = -1
-	}
-	if p.lookup_flags & LOOKUP_CHILDREN != 0 {
-		return
-	}
-	p.lookup_flags |= LOOKUP_CHILDREN
-	if p.staged_new {
-		return // a new parent has no committed children
-	}
-	for c := p.c_first; c > 0; c = ctx.nodes[c].c_next {
-		cn := &ctx.nodes[c]
-		if !cn.used || cn.staged_new {
-			continue
-		}
-		lookup_insert(ctx, c, parent)
-	}
-}
-
-// lookup_find_staged returns a child already claimed under
-// parent this frame with the same full id, else -1.
-@(require_results)
-lookup_find_staged :: proc(ctx: ^Context, parent: i32, id: string, id_hash: u32) -> i32 {
-	cap := lookup_capacity(ctx)
-	if cap <= 0 {
-		return -1
-	}
-	slot := lookup_start_slot(ctx, lookup_key_hash(parent, id_hash))
+	l := &ctx.nodes[last]
+	c := l.dup_next
 	for {
-		owner := lookup_slot_get(ctx, slot)
-		if owner == 0 {
+		n := &ctx.nodes[c]
+		if n.seen != ctx.frame_stamp {
+			return c
+		}
+		if c == last {
 			return -1
 		}
-		n := &ctx.nodes[owner]
-		if n.id_hash == id_hash && n.used && n.seen == ctx.frame_stamp &&
-		   n.s_parent == parent && n.s_id == id {
-			return owner
-		}
-		slot += 1
-		if slot >= cap {
-			slot = 0
-		}
+		c = n.dup_next
+		l.dup_next = c
 	}
 }
 
-// lookup_find_committed returns an unclaimed committed child of
-// parent with the matching full id and kind, else -1.
+// claim_off_cursor claims a node the cursor did not offer: a committed
+// child from the index, else a new slot. nil means Out_Of_Nodes.
 @(require_results)
-lookup_find_committed :: proc(ctx: ^Context, parent: i32, id: string, kind: Kind, id_hash: u32) -> i32 {
-	cap := lookup_capacity(ctx)
-	if cap <= 0 {
-		return -1
+claim_off_cursor :: proc(ctx: ^Context, p: ^Node, parent: i32, kind: Kind, key: u64) -> (i32, ^Node) {
+	if p.lookup_scan != LOOKUP_INDEXED {
+		lookup_index_children(ctx, p, parent)
 	}
-	slot := lookup_start_slot(ctx, lookup_key_hash(parent, id_hash))
-	for {
-		owner := lookup_slot_get(ctx, slot)
-		if owner == 0 {
-			return -1
-		}
-		n := &ctx.nodes[owner]
-		if n.id_hash == id_hash && n.used && !n.staged_new && n.seen != ctx.frame_stamp &&
-		   n.kind == kind && n.c_parent == parent && n.c_id == id {
-			return owner
-		}
-		slot += 1
-		if slot >= cap {
-			slot = 0
-		}
+	if c := lookup_find_committed(ctx, parent, key, kind); c >= 0 {
+		n := &ctx.nodes[c]
+		claim_node(ctx, p, n, c, parent, kind)
+		return c, n
 	}
+	idx := alloc_slot(ctx)
+	if idx < 0 {
+		latch(ctx, Ui_Error.Out_Of_Nodes)
+		return -1, nil
+	}
+	n := &ctx.nodes[idx]
+	n.used = true
+	n.staged_new = true
+	n.prop_changed = true
+	n.key = key
+	claim_node(ctx, p, n, idx, parent, kind)
+	return idx, n
 }

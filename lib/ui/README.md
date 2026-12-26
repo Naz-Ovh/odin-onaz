@@ -342,6 +342,22 @@ surface, resize realloc, first frame), call `context_damage_all`
 before `frame_begin` so the whole surface is repainted.
 `context_theme_changed` does the same after theme mutations.
 
+## Identity
+
+A node is named by its parent, a `u64` key and its kind.
+
+- `column_at`, `row_at`, `label_at` and `button_at` make the key from the
+  call location. They take no id and return no error.
+- `opts.key` (an `int`) tells apart the items of one loop when they can
+  move or be removed. Without it, repeats are matched by call order.
+- `opts.id` replaces the location: the key is a hash of the string. Only
+  such nodes store an id (`handle_of_id`, tests, accessibility).
+- The older procedures that take `id: string` follow the same rules. A
+  repeated id is numbered by call order and never fails a frame.
+- The first error of a frame stops the later primitives. `frame_end`
+  returns it and `context_error_location` says where it happened.
+- A build with `-source-code-locations:none` fails to compile.
+
 ## Animation (U12)
 
 Optional, caller-owned, zero-idle-cost. Bind storage with

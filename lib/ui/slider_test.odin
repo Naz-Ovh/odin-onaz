@@ -256,10 +256,11 @@ test_v1_slider_rollback :: proc(t: ^testing.T) {
 	_, _ = radio(&r.ctx, "rad", "Mode", st.radio_sel, {align = .Start})
 	prov_new, prov_changed, _ := slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
 	_, _, dup_err := slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
-	testing.expect(t, prov_changed && v1_approx(prov_new, 6) && dup_err == Ui_Error.Duplicate_Id, "provisional slider before rollback")
+	testing.expect(t, prov_changed && v1_approx(prov_new, 6) && dup_err == nil, "provisional slider before rollback")
+	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
 	_ = end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Duplicate_Id, "duplicate rolls back slider frame")
+	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id, "failed slider frame rolls back")
 	testing.expect(t, r.ctx.nodes[idx].pending_slider, "slider pending survives rollback")
 	v1_frame(t, r, &st)
 	if st.slider_changed {

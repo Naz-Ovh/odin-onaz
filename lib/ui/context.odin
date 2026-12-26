@@ -21,7 +21,6 @@ Ui_Error :: enum {
 	Bad_Config,
 	Bad_Theme,
 	Bad_Id,
-	Duplicate_Id,
 	Frame_Order,
 	Out_Of_Nodes,
 	Out_Of_Strings,
@@ -244,6 +243,10 @@ Config :: struct {
 }
 
 MAX_DEPTH :: 128
+
+// OPEN_SITES bounds the depths whose container location is kept; a
+// deeper container left open reports none.
+OPEN_SITES :: 32
 FAILED_RECTS_MAX :: 16
 
 // Context is one window surface's retained UI state. The zero value
@@ -279,9 +282,11 @@ Context :: struct {
 	free_head:   i32, // slab free list via Node.free_next, -1 = empty
 	in_frame:    bool,
 	latched:     Error,
+	latched_loc: runtime.Source_Code_Location, // zero when latched has no call site
 	frame_stamp: u32,
 	stack:       [MAX_DEPTH]i32,
 	stack_len:   int,
+	stack_loc:   [OPEN_SITES]runtime.Source_Code_Location, // where each open container was made
 	surface:     canvas.Canvas,
 	scale:       i32,
 	focus_idx:     i32,
@@ -424,6 +429,7 @@ slice_string :: proc(half: []u8, start: int, len_: int) -> string {
 latch :: proc(ctx: ^Context, err: Error) -> Error {
 	if ctx.latched == nil {
 		ctx.latched = err
+		ctx.latched_loc = {}
 	}
 	return ctx.latched
 }
