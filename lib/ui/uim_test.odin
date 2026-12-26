@@ -3,6 +3,7 @@
 // (M1), stepper (M8) and search field (M10). Rig from ui_test.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -25,9 +26,11 @@ test_uim_app_icon_draw :: proc(t: ^testing.T) {
 	before := pixels[30*48+30]
 	draw_icon_ref(&c, {}, 24, 24, 24, red)
 	testing.expect(t, pixels[30*48+30] == before, "empty icon ref is a no-op")
-	testing.expect(t, eff_icon_ref(.Search, true, {}).builtin == .Search, "positional builtin passes through")
-	app_ref := icon_ref_app(&icon)
-	testing.expect(t, eff_icon_ref(.Search, true, app_ref).app == &icon, "app ref overrides builtin")
+	// One Icon_Ref holds either a built-in or an app icon.
+	ref: Icon_Ref = canvas.Icon.Search
+	testing.expect(t, ref == canvas.Icon.Search, "builtin ref")
+	ref = &icon
+	testing.expect(t, ref == Icon_Ref(&icon), "app ref")
 }
 
 @(test)
@@ -44,9 +47,10 @@ test_uim_stretch_column :: proc(t: ^testing.T) {
 	lt_reset_app(&st)
 	err := frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000)
 	testing.expect(t, err == nil, "stretch begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	_, _ = table(&r.ctx, "table", cols[:], 3, 0, &st, lt_get_cell, {grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	sel := 0
+	_ = table(&r.ctx, cols[:], 3, &sel, &st, lt_get_cell, {id = "table", grow = 1})
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "stretch commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -76,7 +80,7 @@ uim_rich_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> Table_Cell
 	case 2:
 		return {kind = .Progress, frac = 0.5, meta = "12 MB/s"}
 	}
-	return {kind = .Icon_Text, text = "find", icon_ref = icon_ref_builtin(.Search)}
+	return {kind = .Icon_Text, text = "find", icon = canvas.Icon.Search}
 }
 
 @(test)
@@ -92,9 +96,10 @@ test_uim_rich_cells_visible_only :: proc(t: ^testing.T) {
 	}
 	err := frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000)
 	testing.expect(t, err == nil, "rich begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	_, _ = table_rich(&r.ctx, "table", cols[:], 10000, 0, &st, uim_rich_cell, {grow = 1, row_height = 40})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	sel := 0
+	_ = table(&r.ctx, cols[:], 10000, &sel, &st, nil, {id = "table", grow = 1, row_height = 40, rich_cell = uim_rich_cell})
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "rich commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -115,36 +120,33 @@ test_uim_rich_cells_visible_only :: proc(t: ^testing.T) {
 test_uim_stepper_pointer_and_keys :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	value: i32 = 1
-	res_new: i32 = 1
+	value := 1
 	res_changed := false
-	frame :: proc(t: ^testing.T, r: ^Rig, value: i32, out_new: ^i32, out_changed: ^bool) {
+	frame :: proc(t: ^testing.T, r: ^Rig, value: ^int, out_changed: ^bool) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "stepper begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		nv, ch, _ := stepper(&r.ctx, "step", value, {min_val = 0, max_val = 2, step = 1, align = .Start})
-		out_new^ = nv
-		out_changed^ = ch
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		out_changed^ = stepper(&r.ctx, value, {id = "step", min = 0, max = 2, step = 1, align = .Start})
+		end(&r.ctx)
 		committed, ferr := frame_end(&r.ctx)
 		testing.expect(t, committed && ferr == nil, "stepper commits")
 		_ = context_present_ack(&r.ctx, true)
 	}
-	frame(t, r, value, &res_new, &res_changed)
-	testing.expect(t, res_new == 1 && !res_changed, "stepper starts at passed value")
+	frame(t, r, &value, &res_changed)
+	testing.expect(t, value == 1 && !res_changed, "stepper starts at passed value")
 	rect := r.ctx.nodes[find_id(&r.ctx, "step")].c_rect
 	cx, cy := center_of(rect)
 	click(t, r, rect.x + rect.w - 4, cy) // increment zone
-	frame(t, r, value, &res_new, &res_changed)
-	testing.expect(t, res_new == 2 && res_changed, "plus zone increments")
+	frame(t, r, &value, &res_changed)
+	testing.expect(t, value == 2 && res_changed, "plus zone increments")
 	// At max the plus zone clamps and reports no change.
 	click(t, r, rect.x + rect.w - 4, cy)
-	frame(t, r, 2, &res_new, &res_changed)
-	testing.expect(t, res_new == 2 && !res_changed, "stepper clamps at max")
+	frame(t, r, &value, &res_changed)
+	testing.expect(t, value == 2 && !res_changed, "stepper clamps at max")
 	// Arrow keys step from the committed value.
 	_, kerr := dispatch(&r.ctx, Event(Key{code = .Left, down = true}))
 	testing.expect(t, kerr == nil, "stepper key dispatch")
-	frame(t, r, 2, &res_new, &res_changed)
-	testing.expect(t, res_new == 1 && res_changed, "Left arrow decrements")
+	frame(t, r, &value, &res_changed)
+	testing.expect(t, value == 1 && res_changed, "Left arrow decrements")
 	_ = cx
 }
 
@@ -152,19 +154,18 @@ test_uim_stepper_pointer_and_keys :: proc(t: ^testing.T) {
 test_uim_search_field_hint_and_clear :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	value := ""
-	res: Search_Result
-	frame :: proc(t: ^testing.T, r: ^Rig, value: string, out: ^Search_Result) {
+	_ = rig_text(r, "")
+	changed := false
+	frame :: proc(t: ^testing.T, r: ^Rig, out: ^bool) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "search begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		v, _ := search_field(&r.ctx, "search", value, {placeholder = "Search files", hint = "Ctrl K", grow = 1})
-		out^ = v
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		out^ = search_field(&r.ctx, &r.field, {id = "search", placeholder = "Search files", hint = "Ctrl K", grow = 1})
+		end(&r.ctx)
 		committed, ferr := frame_end(&r.ctx)
 		testing.expect(t, committed && ferr == nil, "search commits")
 		_ = context_present_ack(&r.ctx, true)
 	}
-	frame(t, r, value, &res)
+	frame(t, r, &changed)
 	idx := find_id(&r.ctx, "search")
 	n := &r.ctx.nodes[idx]
 	_, hint_ok := search_hint_rect(&r.ctx, n)
@@ -172,13 +173,14 @@ test_uim_search_field_hint_and_clear :: proc(t: ^testing.T) {
 	_, clear_ok := search_clear_rect(&r.ctx, n)
 	testing.expect(t, !clear_ok, "no clear button while empty")
 	// Non-empty value shows the clear button; clicking it clears.
-	frame(t, r, "hello", &res)
+	_ = rig_text(r, "hello")
+	frame(t, r, &changed)
 	crect, cok := search_clear_rect(&r.ctx, n)
 	testing.expect(t, cok, "clear rect exists while non-empty")
 	cx, cy := center_of(crect)
 	click(t, r, cx, cy)
-	frame(t, r, res.value, &res)
-	testing.expect(t, res.cleared && res.value == "" && res.changed, "clear click empties the field")
+	frame(t, r, &changed)
+	testing.expect(t, changed && strings.builder_len(r.field) == 0, "clear click empties the field")
 }
 
 @(test)
@@ -186,21 +188,21 @@ test_uim_app_icon_in_nav_and_button :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	icon := App_Icon{subpaths = uim_square_subs}
-	ref := icon_ref_app(&icon)
+	ref: Icon_Ref = &icon
 	draw :: proc(r: ^Rig, icon: ^App_Icon, ref: Icon_Ref) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = nav_row(&r.ctx, "nav-app", "Files", .Search, false, {icon_ref = ref})
-		_, _ = nav_row(&r.ctx, "nav-plain", "Files", .Search, false, {})
-		_, _ = button(&r.ctx, "btn-app", "Open", {icon_ref = ref, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = nav_row(&r.ctx, "Files", ref, false, {id = "nav-app"})
+		_ = nav_row(&r.ctx, "Files", .Search, false, {id = "nav-plain"})
+		_ = button(&r.ctx, "Open", {id = "btn-app", icon = ref, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame_ex(t, r, draw, &icon, ref)
 	nav := &r.ctx.nodes[find_id(&r.ctx, "nav-app")]
 	plain := &r.ctx.nodes[find_id(&r.ctx, "nav-plain")]
-	testing.expect(t, nav.c_icon_ref.app == &icon, "nav row stages the app icon")
+	testing.expect(t, nav.c_icon_ref == ref, "nav row stages the app icon")
 	testing.expect(t, nav.c_rect.w == plain.c_rect.w, "app icon slot sizes like the builtin slot")
 	btn := &r.ctx.nodes[find_id(&r.ctx, "btn-app")]
-	testing.expect(t, btn.c_icon_ref.app == &icon && btn.c_indet, "button stages the app icon")
+	testing.expect(t, btn.c_icon_ref == ref && btn.c_indet, "button stages the app icon")
 }
 
 // rig_frame_ex is rig_frame with a two-argument draw closure.

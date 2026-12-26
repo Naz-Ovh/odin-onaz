@@ -3,6 +3,7 @@
 // preedit fields through the real inspector input path.
 package inspector
 
+import "core:strings"
 import "core:testing"
 import ui "onaz:ui"
 
@@ -49,11 +50,11 @@ test_combo_box_page :: proc(t: ^testing.T) {
 	uwid_select_all(r.s, "spec-combo")
 	uwid_type(t, r, "ban")
 	pump(t, r)
-	testing.expect(t, buf_string(r.s.uwid.combo_buf[:], r.s.uwid.combo_len) == "ban", "typed filter text adopted")
+	testing.expect(t, strings.to_string(r.s.uwid.combo) == "ban", "typed filter text adopted")
 	key(t, r, .Down)
 	key(t, r, .Enter)
 	pump(t, r)
-	testing.expect(t, buf_string(r.s.uwid.combo_buf[:], r.s.uwid.combo_len) == "Banana", "enter picked suggestion")
+	testing.expect(t, strings.to_string(r.s.uwid.combo) == "Banana", "enter picked suggestion")
 	testing.expect(t, event_has(r.s, "Combo picked: Banana"), "pick event")
 }
 
@@ -105,11 +106,11 @@ test_ime_preedit_page :: proc(t: ^testing.T) {
 	click_id(t, r, "spec-ime-field")
 	send(t, r, ui.Event(ui.Ime_Preedit{bytes = transmute([]u8)string("X"), cursor_begin = 1, cursor_end = 1}))
 	pump(t, r)
-	testing.expect(t, buf_string(r.s.uwid.ime_buf[:], r.s.uwid.ime_len) == "Hello", "preedit not committed")
+	testing.expect(t, strings.to_string(r.s.uwid.ime) == "Hello", "preedit not committed")
 	rect, ok := ime_caret_rect(r.s)
 	testing.expect(t, ok && rect.h > 0, "caret rect for candidate window")
 	send(t, r, ui.Event(ui.Ime_Commit{bytes = transmute([]u8)string("X")}))
 	pump(t, r)
-	testing.expect(t, buf_string(r.s.uwid.ime_buf[:], r.s.uwid.ime_len) == "HelloX", "commit lands at caret")
+	testing.expect(t, strings.to_string(r.s.uwid.ime) == "HelloX", "commit lands at caret")
 	testing.expect(t, event_has(r.s, "Committed: 'HelloX'"), "commit event")
 }

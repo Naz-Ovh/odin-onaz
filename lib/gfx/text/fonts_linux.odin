@@ -66,11 +66,14 @@ Engine :: struct {
 	cache:           map[Glyph_Key]Glyph,
 	gray:            [dynamic]u8,
 	color_pixels:    [dynamic]u32,
-	shaped:          [SHAPE_CACHE_MAX]Shape_Cache_Entry,
-	shape_tick:      u32,
+	shape_cache:     Shape_Cache,
 	shape_fonts:     int,
+	shape_line:      [dynamic]u8,
+	shape_out:       [SHAPE_SCRATCH_SLOTS][dynamic]Shaped_Glyph,
+	shape_out_busy:  [SHAPE_SCRATCH_SLOTS]bool,
 	pshaped:         [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick:     u32,
+	caps: [CAP_SLOTS]Cap_Slot, // capital heights of the default font by size
 }
 // Fontconfig state is process-wide, so only the last engine to unload may finalize it.
 @(private = "file")
@@ -110,6 +113,10 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 		return nil
 	}
 	e.allocator = allocator
+	e.shape_line = make([dynamic]u8, allocator)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		e.shape_out[i] = make([dynamic]Shaped_Glyph, allocator)
+	}
 	ok := false
 	defer if !ok {
 		unload(e)
@@ -158,7 +165,7 @@ load :: proc(e: ^Engine, allocator := context.allocator) -> Error {
 	if n < 0 {
 		return Text_Error.Library_Missing
 	}
-	if n != 13 ||
+	if n < 13 ||
 	   e.hb.hb_buffer_create == nil ||
 	   e.hb.hb_buffer_destroy == nil ||
 	   e.hb.hb_buffer_clear_contents == nil ||
@@ -316,6 +323,10 @@ unload :: proc(e: ^Engine) {
 	fc_release(e)
 	shape_cache_clear(e)
 	para_shape_cache_clear(e)
+	delete(e.shape_line)
+	for i in 0..<SHAPE_SCRATCH_SLOTS {
+		delete(e.shape_out[i])
+	}
 	delete(e.cache)
 	delete(e.gray)
 	delete(e.color_pixels)
@@ -405,6 +416,57 @@ metrics :: proc(e: ^Engine) -> (ascent, descent, line_height: i32) {
 	}
 	m := e.fonts[0].face.size.metrics
 	return i32((m.ascender + 63) >> 6), i32((-m.descender + 63) >> 6), i32((m.height + 63) >> 6)
+}
+// CAP_INK is the coverage from which a row of "H" reads as part of the
+// letter rather than as an antialiasing fringe.
+CAP_INK :: 80
+
+// cap_height returns the first font's capital height in the unit and scale
+// of metrics, kept per size: the rows of "H" as painted (hinting moves them
+// up to two pixels from OS/2 sCapHeight), else sCapHeight.
+cap_height :: proc(e: ^Engine) -> i32 {
+	if !e.loaded || !open_font(e, 0) {
+		return 0
+	}
+	slot_of := &e.caps[e.px & (CAP_SLOTS - 1)]
+	if slot_of.px == e.px {
+		return slot_of.height
+	}
+	font := &e.fonts[0]
+	if !ensure_font_px(e, 0, int(e.px)) || !ensure_var_weight(e, 0, font_home_weight(font^)) {
+		return 0
+	}
+	height := painted_cap_rows(e, font)
+	v: i32
+	if height <= 0 && e.hb.hb_ot_metrics_get_position != nil && e.hb.hb_ot_metrics_get_position(font.hb, HB_OT_METRICS_TAG_CAP_HEIGHT, &v) != 0 {
+		height = (v + 32) >> 6
+	}
+	slot_of^ = {e.px, height}
+	return height
+}
+// painted_cap_rows rasterizes "H" and returns the rows it covers above the
+// baseline; 0 when the font cannot draw it.
+@(private)
+painted_cap_rows :: proc(e: ^Engine, font: ^Font) -> i32 {
+	h := e.ft.FT_Get_Char_Index(font.face, 'H')
+	if h == 0 || font.color || e.ft.FT_Load_Glyph(font.face, h, FT_LOAD_TARGET_LIGHT) != 0 ||
+	   e.ft.FT_Render_Glyph(font.face.glyph, FT_RENDER_MODE_LIGHT) != 0 {
+		return 0
+	}
+	slot := font.face.glyph
+	bitmap := slot.bitmap
+	if bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || bitmap.buffer == nil || bitmap.pitch <= 0 {
+		return 0
+	}
+	// bitmap holds rows * pitch bytes, the first width of each row used.
+	for y in 0 ..< int(bitmap.rows) {
+		for x in 0 ..< int(bitmap.width) {
+			if bitmap.buffer[y * int(bitmap.pitch) + x] > CAP_INK {
+				return i32(slot.bitmap_top) - i32(y)
+			}
+		}
+	}
+	return 0
 }
 // choose_font selects the first font covering a rune, retaining marks with their base.
 @(private)

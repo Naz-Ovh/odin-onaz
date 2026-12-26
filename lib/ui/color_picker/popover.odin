@@ -19,7 +19,7 @@ import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
-// POP_W / POP_H are the popover panel size in px (the panel
+// POP_W / POP_H are the popover panel size in logical px (the panel
 // shrinks to fit a smaller canvas, never past its edges).
 POP_W :: 276
 POP_H :: 320
@@ -78,33 +78,35 @@ pop_clamp_axis :: proc(v: i32, size: i32, span: i32, margin: i32) -> i32 {
 	return min(max(v, margin), hi)
 }
 
-pop_edge_margin :: proc(span: i32) -> i32 {
-	return POP_MARGIN if span > 2 * POP_MARGIN else 0
+pop_edge_margin :: proc(span: i32, sc: i32) -> i32 {
+	m := ui.scale_at(sc, POP_MARGIN)
+	return m if span > 2 * m else 0
 }
 
 // popover_rect_for computes the ~276x320 panel rect anchored
 // below anchor, flipped above it when the panel would leave
 // the canvas at the bottom, and clamped inside a cw x ch
 // canvas with POP_MARGIN px to spare.
-popover_rect_for :: proc(anchor: canvas.Rect, cw: i32, ch: i32) -> canvas.Rect {
-	margin_x := pop_edge_margin(cw)
-	margin_y := pop_edge_margin(ch)
-	w: i32 = POP_W
+popover_rect_for :: proc(anchor: canvas.Rect, cw: i32, ch: i32, sc: i32 = 1000) -> canvas.Rect {
+	margin_x := pop_edge_margin(cw, sc)
+	margin_y := pop_edge_margin(ch, sc)
+	pop_gap := ui.scale_at(sc, POP_GAP)
+	w := ui.scale_at(sc, POP_W)
 	if cw > 2 * margin_x {
 		w = min(w, cw - 2 * margin_x)
 	} else {
 		w = max(0, cw)
 	}
-	h: i32 = POP_H
+	h := ui.scale_at(sc, POP_H)
 	if ch > 2 * margin_y {
 		h = min(h, ch - 2 * margin_y)
 	} else {
 		h = max(0, ch)
 	}
 	x := pop_clamp_axis(anchor.x, w, cw, margin_x)
-	y := sat_add(sat_add(anchor.y, anchor.h), POP_GAP)
+	y := sat_add(sat_add(anchor.y, anchor.h), pop_gap)
 	if sat_add(y, h) > sat_sub(ch, margin_y) {
-		above := sat_sub(anchor.y, sat_add(POP_GAP, h))
+		above := sat_sub(anchor.y, sat_add(pop_gap, h))
 		if above >= margin_y {
 			y = above
 		}
@@ -135,11 +137,12 @@ draw_popover :: proc(s: ^State, c: canvas.Canvas, anchor: canvas.Rect, cfg: Conf
 	if i64(len(c.pixels)) < i64(c.stride) * i64(c.height) {
 		return false
 	}
-	rect := popover_rect_for(anchor, c.width, c.height)
+	sc := scale_for(cfg)
+	rect := popover_rect_for(anchor, c.width, c.height, sc)
 	s.pop_rect = rect
 	cc := c
 	if u32(th.surface) >> 24 > 0 {
-		radp := paint_radius(rect, th)
+		radp := paint_radius(rect, th, sc)
 		if radp > 0 {
 			canvas.fill_rounded_rect(&cc, rect, radp, th.surface)
 		} else {

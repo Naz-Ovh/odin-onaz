@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
@@ -101,7 +102,7 @@ paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
 }
 
 label_color :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
-	if n.c_disabled {
+	if n.c_disabled && !fades_when_disabled(n.kind) {
 		return ctx.theme.disabled
 	}
 	if u32(n.c_style.ink) != 0 {
@@ -114,18 +115,50 @@ label_color :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 }
 
 baseline_for :: proc(ctx: ^Context, rect: canvas.Rect, style: Text_Style) -> i32 {
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	return rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	return text_baseline(ctx.text, rect.y, rect.h, style)
+}
+
+// pack_text_style packs Text_Style losslessly into a display_list font key.
+pack_text_style :: proc(style: Text_Style) -> u64 {
+	v := u64(u32(style.size_px))
+	v |= u64(u16(style.weight)) << 32
+	if style.bold {
+		v |= 1 << 48
+	}
+	if style.italic {
+		v |= 1 << 49
+	}
+	return v
+}
+
+// unpack_text_style restores a Text_Style packed by pack_text_style.
+unpack_text_style :: proc(font: u64) -> Text_Style {
+	return Text_Style{
+		size_px = i32(u32(font)),
+		weight  = i16(u16(font >> 32)),
+		bold    = (font & (1 << 48)) != 0,
+		italic  = (font & (1 << 49)) != 0,
+	}
+}
+
+// record_text records text into l with Bangla-safe vertical padding.
+record_text :: proc(l: ^dl.List, text_iface: Text_Iface, x: i32, baseline: i32, str: string, style: Text_Style, color: canvas.Color, max_w: i32) {
+	if l == nil || len(str) == 0 || max_w <= 0 || text_iface.metrics == nil {
+		return
+	}
+	ascent, descent, line_h := text_iface.metrics(text_iface.ctx, style)
+	pad_y := max(max(ascent / 2, line_h / 2), 4)
+	bounds := canvas.Rect{
+		sat_i32(i64(x) - 2),
+		sat_i32(i64(baseline) - i64(ascent) - i64(pad_y)),
+		sat_add(max_w, 4),
+		sat_i32(i64(ascent) + i64(descent) + i64(pad_y) * 2),
+	}
+	dl.text(l, bounds, x, baseline, str, color, max_w, pack_text_style(style))
 }
 
 draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> Error {
-	if len(text) == 0 || max_w <= 0 {
-		return nil
-	}
-	_, err := ctx.text.draw(ctx.text.ctx, &ctx.surface, x, baseline, text, style, color, max_w)
-	if err != nil {
-		return Ui_Error.Text_Failed
-	}
+	record_text(ctx.dl, ctx.text, x, baseline, text, style, color, max_w)
 	return nil
 }
 
@@ -174,85 +207,70 @@ opaque_color :: proc(rgb: u32) -> canvas.Color {
 	return canvas.Color(0xff00_0000 | rgb)
 }
 
-paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
-	corners := effective_button_corners(ctx, n)
+// paint_control_border draws the border of a button or icon button:
+// filled buttons take their own fill, ghosts have none.
+paint_control_border :: #force_inline proc(ctx: ^Context, n: ^Node, corners: canvas.Corner_Radii, held: bool) {
+	rect := n.c_rect
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
-		paint_border_corners(ctx, n.c_rect, corners, n.c_style.border, n.c_style.border)
-	} else if n.c_disabled {
-		// Disabled primary is flat neutral like a disabled
-		// default: uniform border, disabled ink, no accent.
-		// A disabled ghost keeps no border, like its fill.
-		if !n.c_ghost {
-			paint_border_corners(ctx, n.c_rect, corners, ctx.theme.border, ctx.theme.border)
-		}
-	} else if n.c_primary {
-		// Border main tone tracks the actual primary fill
-		// (accent, hover tint or pressed shade); the bottom
-		// edge takes its darker shade. One continuous 1px line.
+		paint_border_corners(ctx, rect, corners, n.c_style.border, n.c_style.border)
+		return
+	}
+	if n.c_ghost {
+		return
+	}
+	// A plain theme has no accent or danger fill to outline with.
+	// A danger button without a danger fill keeps the neutral outline.
+	filled := n.c_primary || (n.c_danger && u32(ctx.theme.danger_bg) != 0)
+	if filled && ctx.theme.radius > 0 {
 		fill := widget_bg(ctx, n)
-		paint_border_corners(ctx, n.c_rect, corners, fill, shade(fill, 3, 4))
-	} else if n.c_danger {
-		// Crisp 1px danger border, steady across hover/press
-		// (only the fill shifts); bottom edge a darker shade.
-		main := danger_border_of(ctx)
-		paint_border_corners(ctx, n.c_rect, corners, main, shade(main, 85, 100))
-	} else if !n.c_ghost {
-		main := ctx.theme.border
-		bottom := border_bottom_of(ctx)
-		if n.pressed {
-			main = bottom // pressed edge takes the darker tone
-		}
-		paint_border_corners(ctx, n.c_rect, corners, main, bottom)
+		paint_border_corners(ctx, rect, corners, fill, fill)
+		return
 	}
-	color := ctx.theme.text
-	if n.c_primary && !n.c_disabled {
-		color = primary_ink(ctx, primary_fill_ref(ctx, n))
+	main := theme.line_strong_of(ctx.theme)
+	bottom := border_bottom_of(ctx)
+	if held {
+		main = bottom
 	}
-	if n.c_danger && !n.c_disabled {
-		color = danger_text_of(ctx)
+	paint_border_corners(ctx, rect, corners, main, bottom)
+}
+
+// control_ink is the text and icon colour of a button or icon button.
+control_ink :: #force_inline proc(ctx: ^Context, n: ^Node) -> canvas.Color {
+	if u32(n.c_style.ink) != 0 {
+		return n.c_style.ink
 	}
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 {
-		color = n.c_style.ink
+	if n.c_primary {
+		return primary_ink(ctx, primary_fill_ref(ctx, n))
 	}
-	// Disabled primary paints non-bold neutral ink density too:
-	// measure already sized it non-bold (bold only when enabled
-	// primary, see layout). Keep paint bold only then.
-	bold := n.c_primary && !n.c_disabled
-	return paint_button_content(ctx, n, bold, color)
+	if n.c_danger {
+		return theme.on_danger_of(ctx.theme)
+	}
+	return ctx.theme.text
+}
+
+paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
+	paint_control_border(ctx, n, effective_button_corners(ctx, n), n.pressed)
+	return paint_button_content(ctx, n, false, control_ink(ctx, n))
 }
 
 paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	pad := cpad_px(ctx, n)
-	box := scale_px(ctx, 16)
 	gap := scale_px(ctx, ctx.theme.gap)
-	bx := rect.x + pad
-	by := rect.y + (rect.h - box) / 2
-	brect := canvas.Rect{bx, by, box, box}
-	rad := scale_px(ctx, ctx.theme.radius)
-	if n.c_disabled {
-		canvas.fill_rounded_rect(c, brect, rad, disabled_bg_of(ctx))
-		paint_border(ctx, brect, rad, ctx.theme.border, ctx.theme.border)
-	} else if n.c_value || n.c_indet {
-		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.accent)
-		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
-	} else {
-		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.surface)
-		outline := theme.control_outline_of(ctx.theme)
-		paint_border(ctx, brect, rad, outline, outline)
-	}
+	brect := check_box_rect(ctx, n)
+	bx, by, box := brect.x, brect.y, brect.w
+	rad := scale_px(ctx, theme.radius_s_of(ctx.theme))
+	// blend_color returns the end colours exactly at 0 and 1.
+	on_t := anim_value_t(ctx, n)
+	dl.fill_rounded_rect(ctx.dl, brect, rad, blend_color(theme.field_bg_of(ctx.theme), ctx.theme.accent, on_t))
+	line := blend_color(theme.control_outline_of(ctx.theme), ctx.theme.accent, on_t)
+	paint_border(ctx, brect, rad, line, line)
 	if n.c_indet {
 		// Tri-state dash: a crisp horizontal bar across the
 		// box midline, spanning the check mark's extent.
 		u := f32(ctx.scale) / 1000
 		mark := primary_ink(ctx, ctx.theme.accent)
-		if n.c_disabled {
-			mark = ctx.theme.disabled
-		}
-		canvas.stroke_line(c, f32(bx) + 3.5 * u, f32(by) + 8 * u, f32(bx) + 12.5 * u, f32(by) + 8 * u, f32(max(1, scale_px(ctx, 2))), mark)
+		dl.stroke_line(ctx.dl, f32(bx) + 3.5 * u, f32(by) + 8 * u, f32(bx) + 12.5 * u, f32(by) + 8 * u, f32(max(1, scale_px(ctx, 2))), mark)
 	} else if n.c_value {
 		// Real check mark in box coordinates (logical px scaled
 		// by the frame scale), drawn over the box fill.
@@ -263,10 +281,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 			{f32(bx) + 12.5 * u, f32(by) + 4.5 * u},
 		}
 		mark := primary_ink(ctx, ctx.theme.accent)
-		if n.c_disabled {
-			mark = ctx.theme.disabled
-		}
-		canvas.stroke_polyline(c, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
+		dl.stroke_polyline(ctx.dl, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
 	}
 	style := committed_style(ctx, n, false)
 	tx := bx + box + gap
@@ -276,7 +291,6 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_progress :: proc(ctx: ^Context, n: ^Node) {
-	c := &ctx.surface
 	// Thin bar (scaled, clamped to the slot) centred in the
 	// rect; the slot around it stays transparent (container bg).
 	// Thickness is the committed logical px (default 4).
@@ -286,13 +300,14 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 		return
 	}
 	bar := canvas.Rect{n.c_rect.x, n.c_rect.y + (n.c_rect.h - bar_h) / 2, n.c_rect.w, bar_h}
-	radius := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
-	canvas.fill_rounded_rect(c, bar, radius, ctx.theme.track)
+	radius := round_radius(ctx, bar_h)
+	dl.fill_rounded_rect(ctx.dl, bar, radius, ctx.theme.track)
 	if n.c_prog_indet {
 		paint_progress_indeterminate(ctx, n, bar)
 		return
 	}
-	fw := i32(f32(bar.w) * n.c_frac)
+	// The painted fraction slides; a11y reads the real c_frac.
+	fw := i32(f32(bar.w) * clamp(anim_value_t(ctx, n), 0, 1))
 	if fw > 0 {
 		fr := bar
 		fr.w = fw
@@ -300,8 +315,39 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 		if n.c_disabled {
 			accent = ctx.theme.disabled
 		}
-		canvas.fill_rounded_rect(c, fr, radius, accent)
+		dl.fill_rounded_rect(ctx.dl, fr, radius, accent)
 	}
+}
+
+// round_radius is the corner of pill and round parts of thickness h;
+// a square theme keeps them square.
+round_radius :: proc(ctx: ^Context, h: i32) -> i32 {
+	return h / 2 if ctx.theme.radius > 0 else 0
+}
+
+// field_band is the text line inside a field with the same space above
+// and below it; an odd remainder goes to the band.
+field_band :: proc(rect: canvas.Rect, line_h: i32) -> (y: i32, h: i32) {
+	v := max(0, (rect.h - line_h) / 2)
+	return rect.y + v, rect.h - 2 * v
+}
+
+// paint_field_border draws the border of a text entry box.
+paint_field_border :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, radius: i32, focused: bool) {
+	line := theme.line_strong_of(ctx.theme)
+	if u32(n.c_style.border) != 0 && !n.c_disabled {
+		line = n.c_style.border
+	}
+	if n.c_invalid && !n.c_disabled {
+		line = danger_border_of(ctx)
+		if !focused && ctx.theme.focus_gap > 0 {
+			bw := max(1, scale_px(ctx, BORDER_W))
+			dl.stroke_rounded_rect(ctx.dl, inset_rect(rect, -bw), radius + bw, bw, line)
+		}
+	} else if focused {
+		line = ctx.theme.accent if ctx.theme.focus_gap > 0 else ctx.theme.focus
+	}
+	paint_border(ctx, rect, radius, line, line)
 }
 
 // text_field_radius is the committed corner radius for a text
@@ -309,43 +355,29 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 // radius token (radius_m, falling back to radius) — the same
 // token search_field and select_button paint with.
 text_field_radius :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.c_style.has_radius {
-		return scale_px(ctx, max(0, n.c_style.radius))
+	if radius, ok := n.c_style.radius.?; ok {
+		return scale_px(ctx, max(0, radius))
 	}
 	return scale_px(ctx, theme.radius_m_of(ctx.theme))
 }
 
 paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	radius := text_field_radius(ctx, n)
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
-	if n.c_invalid && !n.c_disabled {
-		main := danger_border_of(ctx)
-		paint_border(ctx, rect, radius, main, shade(main, 85, 100))
-	} else if focused {
-		// Focused field takes the focus colour as its border
-		// (the generic focus band in paint_node sits directly
-		// inside it, giving one readable thick accent edge).
-		paint_border(ctx, rect, radius, ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
-	} else {
-		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
-	}
+	paint_field_border(ctx, n, rect, radius, focused)
 	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	base := baseline_for(ctx, rect, style)
+	// Caret and preedit selection share the field's centred line.
+	line_top := rect.y + max(0, (rect.h - line_h) / 2)
 	text := committed_text(ctx, n)
 	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
 	max_w := max(0, rect.w - 2 * pad - slot)
 	color := ctx.theme.text
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	}
 	// IME preedit (U4): prefix + underlined preedit + suffix,
 	// caret and selection inside the preedit. The committed
 	// buffer (and placeholder when empty-but-composing) is
@@ -355,7 +387,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			isize := min(scale_px(ctx, 16), rect.h)
 			if isize > 0 {
 				icol := ctx.theme.muted
-				draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+				record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 			}
 		}
 		pre_buf: [1024]u8
@@ -379,8 +411,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 				sx0 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_cb, 0, i32(len(pre)))], style))
 				sx1 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_ce, 0, i32(len(pre)))], style))
 				if sx1 > sx0 {
-					top := rect.y + max(0, (rect.h - line_h) / 2)
-					canvas.fill_rect(c, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+					dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
 				}
 			}
 		}
@@ -394,8 +425,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			top := base - ascent
-			canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 		return err
 	}
@@ -403,13 +433,11 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	if n.c_password && len(text) > 0 {
 		display_text = mask_into(mask_buf[:], text)
 	}
-	if len(display_text) == 0 && !n.c_disabled {
+	if len(display_text) == 0 {
 		// Placeholder (committed) shows muted when empty, the
 		// same text sizing already uses in measure.
 		display_text = n.c_ph
 		color = ctx.theme.muted
-	} else if len(display_text) == 0 {
-		display_text = n.c_ph
 	}
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
@@ -424,9 +452,10 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		if x1 > x0 {
 			bw := max(1, scale_px(ctx, 1))
 			interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-			sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
+			band_y, band_h := field_band(rect, line_h)
+			sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
 			if rect_area(sel) {
-				canvas.fill_rect(c, sel, ctx.theme.selection)
+				dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
 			}
 		}
 	}
@@ -434,17 +463,13 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		isize := min(scale_px(ctx, 16), rect.h)
 		if isize > 0 {
 			icol := ctx.theme.muted
-			if n.c_disabled {
-				icol = ctx.theme.disabled
-			}
-			draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
 	}
 	err := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w)
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-		top := base - ascent
-		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	return err
 }
@@ -458,12 +483,22 @@ text_x_for :: proc(ctx: ^Context, rect: canvas.Rect, pad: i32, text: string, off
 	return rect.x + pad + w
 }
 
+// scrollbar_thumb_w is the painted thumb width in a lane of sw px.
+scrollbar_thumb_w :: proc(ctx: ^Context, sw: i32) -> i32 {
+	return max(1, sw - 2 * scale_px(ctx, SCROLLBAR_INSET))
+}
+
+// paint_thumb draws a round scrollbar thumb.
+paint_thumb :: proc(ctx: ^Context, thumb: canvas.Rect) {
+	dl.fill_rounded_rect(ctx.dl, thumb, round_radius(ctx, min(thumb.w, thumb.h)), ctx.theme.thumb)
+}
+
 // Scrollbar_Geom is the one geometry shared by painting, hit
 // testing and thumb dragging for a vertical scrollbar. lane is
 // the full-width hit lane (theme.scrollbar_w device px at the
 // right edge); track/thumb are the slim painted rects centred
-// in that lane (ceil(lane/2) device px: 6px at 1x in the default
-// 12px lane, following theme overrides and frame scale).
+// SCROLLBAR_INSET in from each lane edge (4px at 1x in the default
+// 10px lane, following theme overrides and frame scale).
 // thumb_lane is the lane-width drag thumb at the painted
 // thumb's y/h; hit_lane is lane clipped to the actually painted
 // area (own rect/clip and ancestor clips, as paint applies).
@@ -513,10 +548,7 @@ scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	// endpoints stay exact (0 at scroll 0, travel at max).
 	thumb_off := i32((travel64 * scroll64 + max_scroll64 / 2) / max_scroll64)
 	lane_x := sat_i32(i64(rect.x) + i64(rect.w) - i64(sw))
-	paint_w := i32((i64(sw) + 1) / 2)
-	if paint_w < 1 {
-		paint_w = 1
-	}
+	paint_w := scrollbar_thumb_w(ctx, sw)
 	paint_x := sat_i32(i64(lane_x) + i64(sw - paint_w) / 2)
 	thumb_y := sat_i32(i64(rect.y) + i64(thumb_off))
 	g.lane = {lane_x, rect.y, sw, rect.h}
@@ -535,9 +567,7 @@ paint_scrollbar :: proc(ctx: ^Context, idx: i32) -> Error {
 	if !ok {
 		return nil
 	}
-	c := &ctx.surface
-	canvas.fill_rect(c, g.track, ctx.theme.track)
-	canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+	paint_thumb(ctx, g.thumb)
 	return nil
 }
 

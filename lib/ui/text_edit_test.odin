@@ -3,7 +3,21 @@
 // Shift extension, selection replacement, paint and rollback.
 package ui
 
+import "core:strings"
 import "core:testing"
+
+// rig_echo is app text that follows value: it is written again only
+// when the test passes another string, so edits stay in between.
+rig_echo :: proc(r: ^Rig, value: string) -> ^strings.Builder {
+	@(thread_local) owner: ^Rig
+	@(thread_local) seen: [128]u8
+	@(thread_local) n: int
+	if r.field.buf == nil || owner != r || string(seen[:n]) != value {
+		owner, n = r, copy(seen[:], value)
+		rig_text(r, string(seen[:n]))
+	}
+	return &r.field
+}
 
 te_node :: proc(r: ^Rig) -> ^Node {
 	return &r.ctx.nodes[find_id(&r.ctx, "f")]
@@ -55,9 +69,9 @@ test_ctrl_a_select_all_and_typing_replaces :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -77,9 +91,9 @@ test_plain_a_key_does_not_select :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hi")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hi"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -98,9 +112,9 @@ test_ctrl_backspace_words_and_spaces :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello world")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello world"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -118,9 +132,9 @@ test_ctrl_backspace_trailing_spaces :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello   ")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello   "), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -134,9 +148,9 @@ test_ctrl_backspace_punctuation_runs :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "foo/bar/baz")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "foo/bar/baz"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -155,9 +169,9 @@ test_ctrl_backspace_utf8_words :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "héllo wörld")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "héllo wörld"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -174,9 +188,9 @@ test_ctrl_delete_words :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello world")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello world"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -193,9 +207,9 @@ test_ctrl_delete_selection_and_punct :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "foo/bar")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "foo/bar"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -214,9 +228,9 @@ test_ctrl_left_right_word_motion :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello world")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello world"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -238,9 +252,9 @@ test_ctrl_word_motion_punct_and_shift :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "foo/bar")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "foo/bar"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -262,9 +276,9 @@ test_shift_selection_extend_and_replace :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -289,9 +303,9 @@ test_plain_backspace_delete_single_cluster :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "ab")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "ab"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -308,9 +322,9 @@ test_selection_paint_pixels_and_focus_loss :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	te_focus(t, r)
@@ -328,8 +342,8 @@ test_selection_paint_pixels_and_focus_loss :: proc(t: ^testing.T) {
 	rig_frame(t, r, draw)
 	want := te_over(surface, u32(r.theme.selection))
 	testing.expect(t, px_at(r, probe_x, sel_top) == want, "selection highlight blended over surface")
-	testing.expect(t, px_at(r, probe_x, rect.y) == u32(r.theme.focus), "highlight clipped inside the border")
-	testing.expect(t, px_at(r, probe_x, rect.y + rect.h - 1) == u32(r.theme.focus), "bottom border untouched by highlight")
+	testing.expect(t, px_at(r, probe_x, rect.y) == u32(r.theme.accent), "highlight clipped inside the border")
+	testing.expect(t, px_at(r, probe_x, rect.y + rect.h - 1) == u32(r.theme.accent), "bottom border untouched by highlight")
 	eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
 	testing.expect(t, eh, "escape clears focus")
 	n2 := te_node(r)
@@ -343,9 +357,9 @@ test_text_edit_rollback_pending_selection_edit :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_ab :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "ab")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "ab"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_ab)
 	te_focus(t, r)
@@ -354,21 +368,21 @@ test_text_edit_rollback_pending_selection_edit :: proc(t: ^testing.T) {
 	testing.expect(t, te_text(r) == "XY", "pending edit in committed buffer")
 	r.fake.fail_measure = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res2, _ := text_field(&r.ctx, "f", "ab")
-	testing.expect(t, res2.changed && res2.value == "XY", "pending edit wins over stale echo")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed := text_field(&r.ctx, rig_echo(r, "ab"), {id = "f"})
+	testing.expect(t, changed && strings.to_string(r.field) == "XY", "edit written during build")
+	end(&r.ctx)
 	c2, _ := frame_end(&r.ctx)
 	testing.expect(t, !c2, "measure failure rolls back")
 	testing.expect(t, te_text(r) == "XY", "rollback keeps committed edit")
 	r.fake.fail_measure = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res3, _ := text_field(&r.ctx, "f", "ab")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed = text_field(&r.ctx, rig_echo(r, "ab"), {id = "f"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == nil, "retry commits")
-	testing.expect(t, res3.changed && res3.value == "XY", "edit applied exactly once")
+	testing.expect(t, changed && strings.to_string(r.field) == "XY", "edit applied exactly once")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
 	testing.expect(t, te_text(r) == "XY", "committed text is the replacement")
 }
@@ -378,14 +392,14 @@ test_external_shorter_text_clamps_selection :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_long :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello world")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hello world"), {id = "f"})
+		end(&r.ctx)
 	}
 	draw_short :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hi")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_echo(r, "hi"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_long)
 	te_focus(t, r)

@@ -3,12 +3,11 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 import overlay "onaz:ui/overlay"
-import dialog "onaz:ui/dialog"
 import toast "onaz:ui/toast"
-import tooltip "onaz:ui/tooltip"
 
 // init binds host text and the first specimen. A failed init leaves
 // the State zeroed and uninitialised. Theme uses the built-in light
@@ -37,11 +36,20 @@ init_with_a11y :: proc(s: ^State, text: ui.Text_Iface, component: string, measur
 	return init_full(s, text, component, measure_cache, para_cache, anims, true, a11y_nodes, a11y_prev, a11y_changes, a11y_overrides)
 }
 
+// destroy releases dynamic storage owned by s (safe on zero State).
+destroy :: proc(s: ^State) {
+	if s == nil {
+		return
+	}
+	dl.destroy(&s.dl)
+	s^ = {}
+}
+
 init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry, a11y_enabled: bool, a11y_nodes: []ui.A11y_Node, a11y_prev: []ui.A11y_Node, a11y_changes: []ui.A11y_Change, a11y_overrides: []ui.A11y_Override) -> bool {
 	if s == nil {
 		return false
 	}
-	s^ = {}
+	destroy(s)
 	if text.measure == nil || text.draw == nil || text.metrics == nil {
 		return false
 	}
@@ -50,9 +58,10 @@ init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cac
 		return false
 	}
 	theme.init(&s.th)
+	dl.init(&s.dl)
 	cfg := ui.Config{
 		nodes = s.nodes[:], strings_a = s.strings_a[:], strings_b = s.strings_b[:],
-		damage = s.damage[:], theme = &s.th, text = text,
+		damage = s.damage[:], display_list = &s.dl, theme = &s.th, text = text,
 		clipboard = ui.Clipboard_Iface{ctx = &s.polish, get = polish_clip_get, set = polish_clip_set},
 	}
 	cfg.measure_cache = measure_cache
@@ -74,9 +83,10 @@ init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cac
 		s.snaps[i].bytes = s.snap_bufs^[i][:]
 	}
 	if err := ui.context_init(&s.ctx, cfg); err != nil {
-		s^ = {}
+		destroy(s)
 		return false
 	}
+	ui.context_set_overlay_recorder(&s.ctx, record_inspector_overlays, s)
 	s.comp = comp
 	reset_specimens(s)
 	s.event_len = set_buf(s.event_buf[:], "Ready")
@@ -158,7 +168,6 @@ input :: proc(s: ^State, ev: ui.Event) -> bool {
 				fb_add(s, "Refresh: folder list dismissed")
 			}
 			commit_event(s)
-			_ = ui.context_damage_all(&s.ctx)
 		}
 		return true
 	}
@@ -242,11 +251,6 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 		// paint would leave stale pixels, so force a full repaint.
 		_ = ui.context_damage_all(&s.ctx)
 	}
-	if overlay.is_open(&s.ov) || overlay.select_dropdown_is_open(&s.refresh.sel_dd) || dialog.is_open(&s.data.dialog) || wave3_color_popover_open(s) {
-		// Every overlay frame repaints the base in full, then the
-		// overlay stamps over it (see the end of draw).
-		_ = ui.context_damage_all(&s.ctx)
-	}
 	desired_cfg := window_config(s)
 	if desired_cfg != applied_window_config(s) {
 		// Window mode changed since the last begun frame: force a
@@ -278,28 +282,23 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	s.have_canvas = true
 	s.last_pixels = pix
 	s.last_w, s.last_h, s.last_stride = c.width, c.height, c.stride
-	s.pend = {}
-	s.pend_fb_len = 0
-	s.stamp_full = false
+	clear_pending(s)
+	s.ov_record_ok = true
 	build_tree(s)
 	committed, _ := ui.frame_end(&s.ctx)
 	if !committed {
-		s.pend = {}
-		s.pend_fb_len = 0
+		clear_pending(s)
 		return false, false
 	}
 	again = apply_pending(s)
 	if tt_changed || toast_changed || w3_changed {
 		again = true
 	}
-	surface := c
-	paint_separators(s, &surface)
-	paint_window_chrome(s, &surface)
 	if s.ov_open_pending {
-		// Opened only from a committed trigger activation, and
-		// before the trigger chevron flips to its open direction.
+		// Opened only from a committed trigger activation; recorded next frame.
 		s.ov_open_pending = false
 		overlay.open(&s.ov, overlay_config(s))
+		again = true
 	}
 	if s.refresh.sel_open_pending {
 		// Select list opens from the committed button rect.
@@ -309,24 +308,32 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 			again = true
 		}
 	}
-	paint_trigger_chevrons(s, &surface)
-	paint_toast_stamp(s, &surface)
-	paint_dialog_stamp(s, &surface)
-	paint_color_stamp(s, &surface)
+	return again, s.ov_record_ok
+}
+
+record_inspector_overlays :: proc(user: rawptr, l: ^dl.List, width, height: i32) {
+	s := cast(^State)user
+	if s == nil {
+		return
+	}
+	record_separators(s, l)
+	record_window_chrome(s, l, width, height)
+	record_trigger_chevrons(s, l)
+	record_toast_stamp(s, l, width, height)
+	record_dialog_stamp(s, l, width, height)
+	record_color_stamp(s, l, width, height)
 	ov_ok := true
 	if overlay.is_open(&s.ov) {
-		ov_ok = overlay.draw(&s.ov, surface, overlay_config(s), s.ctx.text, s.th)
+		ov_ok = overlay.record(&s.ov, l, width, height, overlay_config(s), s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 	}
 	if overlay.select_dropdown_is_open(&s.refresh.sel_dd) {
-		if !overlay.select_dropdown_draw(&s.refresh.sel_dd, surface, s.ctx.text, s.th) {
+		s.refresh.sel_dd.scale = ui.scale_of(&s.ctx)
+		if !overlay.select_dropdown_record(&s.refresh.sel_dd, l, width, height, s.ctx.text, s.th, ui.motion_clock(&s.ctx)) {
 			ov_ok = false
 		}
 	}
-	paint_tooltip_stamp(s, &surface)
-	s.stamp_full = toast.count(&s.polish.toast) > 0 || overlay.is_open(&s.ov) || overlay.select_dropdown_is_open(&s.refresh.sel_dd) ||
-		dialog.is_open(&s.data.dialog) || wave3_color_popover_open(s) ||
-		tooltip.is_visible(&s.tt)
-	return again, ov_ok
+	record_tooltip_stamp(s, l, width, height)
+	s.ov_record_ok = ov_ok
 }
 
 register_shortcuts :: proc(s: ^State) {

@@ -4,7 +4,7 @@
 // retained node; only visible rows are queried during paint.
 // The row callback rides a caller-owned side pool keyed by
 // node index plus generation (Config.tree_cbs), so Node
-// stays 1088 bytes. Storage is kind-scoped like list:
+// stays 960 bytes. Storage is kind-scoped like list:
 // rows=c_cols, row_h=c_min_first, sel=c_active, pending
 // selection via pending_tab, pending part pack in edit_*
 // (row+1/part|state<<2, like lt_cell_pending). The caller
@@ -42,16 +42,9 @@ Tree_Entry :: struct {
 }
 
 Tree_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	row_height: i32,
-	checks:     bool, // show a tri-state box on every row
-	disabled:   bool,
-	hidden:     bool,
-	name:       string,
-	grow:       i32,
-	align:      Align,
-	style:      Style,
+	using common: Common_Opts,
+	row_height:   i32,
+	checks:       bool, // show a tri-state box on every row
 	sel_marker_w: i32,
 }
 
@@ -63,16 +56,15 @@ Tree_Part :: enum {
 }
 
 Tree_Result :: struct {
-	selected:    int,
-	changed:     bool,
-	activated:   bool,
+	changed:       bool, // selected was written
+	activated:     bool,
 	activated_row: int,
-	toggle_row:  int, // visible row whose expand state flips
-	toggle_to:   bool, // expanded state after the flip
-	check_row:   int, // visible row whose check box was clicked
-	check_state: Check_State,
-	button:      i32,
-	clicks:      i32,
+	toggle_row:    int, // visible row whose expand state flips
+	toggle_to:     bool, // expanded state after the flip
+	check_row:     int, // visible row whose check box was clicked
+	check_state:   Check_State,
+	button:        i32,
+	clicks:        i32,
 }
 
 tree_stage_cb :: proc(ctx: ^Context, idx: i32, get: Tree_Row_Fn) {
@@ -181,16 +173,16 @@ a11y_walk_tree_rows :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_ent
 }
 
 tree_pending_set :: proc(n: ^Node, row: i32, part: Tree_Part, state: Check_State) {
-	n.edit_start = int(row) + 1
-	n.edit_len = int(part)
-	n.edit_cap = int(state)
+	n.edit_start = row + 1
+	n.edit_len = i32(part)
+	n.edit_cap = i32(state)
 }
 
 tree_pending_get :: proc(n: ^Node) -> (row: int, part: Tree_Part, state: Check_State, ok: bool) {
 	if n.edit_start <= 0 {
 		return -1, .None, .Unchecked, false
 	}
-	return n.edit_start - 1, Tree_Part(n.edit_len), Check_State(n.edit_cap), true
+	return int(n.edit_start) - 1, Tree_Part(n.edit_len), Check_State(n.edit_cap), true
 }
 
 tree_indent_px :: proc(ctx: ^Context, n: ^Node, row: Tree_Row) -> i32 {
@@ -265,7 +257,6 @@ tree_part_at :: proc(ctx: ^Context, n: ^Node, row: i32, x: i32, y: i32, buf: []u
 // tree_toggle_request records a chevron toggle for row.
 tree_toggle_request :: proc(ctx: ^Context, n: ^Node, row: i32) {
 	tree_pending_set(n, row, .Chevron, .Unchecked)
-	add_damage(ctx, n.c_rect)
 }
 
 tree_parent_of :: proc(ctx: ^Context, n: ^Node, row: i32) -> i32 {
@@ -351,7 +342,6 @@ tree_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		}
 		set_pending_click(n, 0, 1)
 		n.pending_act = true
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	return false
@@ -384,7 +374,6 @@ tree_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 			bx, by := anim_scroll_pos(ctx, n)
 			anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
 		}
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	row := tree_row_at(ctx, n, x, y)
@@ -402,7 +391,6 @@ tree_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	}
 	start_capture(ctx, idx, false)
 	n.pressed = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -434,35 +422,42 @@ tree_row_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 
 // tree_view stages the tree. selected is the visible-row
 // index (-1 = none, like list); see the file header.
-@(require_results)
-tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: Tree_Row_Fn, opts: Tree_Opts = {}) -> (Tree_Result, Error) {
-	idx, rerr := resolve(ctx, id, .Tree_View)
-	if rerr != nil {
-		return {}, rerr
+tree_view :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, get_row: Tree_Row_Fn, opts := Tree_Opts{}, loc := #caller_location) -> (res: Tree_Result) {
+	if selected == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return {}
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	idx, n := resolve_at(ctx, opts.common, .Tree_View, loc)
+	if n == nil {
+		return {}
+	}
+	ctx.ui_dirty = true
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	set_node_style(ctx, n, opts.style)
 	tree_stage_cb(ctx, idx, get_row)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
-	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, -1, 0); verr != nil {
-		return {}, verr
+	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, -1, 0), loc) {
+		return {}
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true
 	}
-	n.s_img_w = opts.sel_marker_w
+	n.s_mark_w = opts.sel_marker_w
 	if opts.checks != n.c_indet {
 		n.prop_changed = true
 	}
 	n.s_indet = opts.checks
-	passed := lt_clamp_sel(selected, rows)
+	passed := lt_clamp_sel(selected^, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
-	res := Tree_Result{selected = int(eff), changed = pending_wins && rows > 0 && eff != passed,
+	res = {changed = pending_wins && rows > 0 && (n.pending_moved || eff != passed),
 		toggle_row = -1, check_row = -1, activated_row = -1}
-	res.activated = n.pending_act && !opts.disabled && !opts.hidden && eff >= 0
+	if res.changed {
+		selected^ = int(eff)
+		ctx.redraw_due = true
+	}
+	res.activated = activated(n, opts.common) && eff >= 0
 	if res.activated {
 		res.activated_row = int(eff)
 	}
@@ -503,5 +498,5 @@ tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user
 	if user != n.c_user || n.c_get_row != nil || n.c_gap_x >= 0 {
 		n.prop_changed = true
 	}
-	return res, nil
+	return res
 }

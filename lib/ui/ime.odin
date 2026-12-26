@@ -7,10 +7,11 @@
 // deliver the platform contract shapes (onaz:platform
 // Ime_Preedit/Ime_Commit): a cleared preedit arrives as empty
 // text with -1/-1 cursors, a commit arrives after the clear.
-// Context storage only: Node stays 1088 bytes.
+// Context storage only: Node stays 960 bytes.
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 IME_CAP :: 512
 
@@ -70,9 +71,6 @@ ime_utf8_prefix_len :: proc(b: []u8) -> int {
 ime_clear :: proc(ctx: ^Context) {
 	if !ctx.ime_active {
 		return
-	}
-	if n, ok := ime_active_for(ctx, ctx.ime_idx); ok {
-		add_damage(ctx, n.c_rect)
 	}
 	ctx.ime_active = false
 	ctx.ime_len = 0
@@ -142,7 +140,6 @@ on_ime_preedit :: proc(ctx: ^Context, e: Ime_Preedit) -> bool {
 		ctx.ime_ce = ctx.ime_cb
 	}
 	ctx.ime_active = true
-	add_damage(ctx, n.c_rect)
 	if n.kind == .Text_Area {
 		ta_ensure_caret_visible(ctx, n)
 	}
@@ -161,14 +158,14 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 		return was
 	}
 	idx := ctx.focus_idx
-	if ctx.ime_active && ctx.ime_idx == idx && ctx.ime_gen == ctx.focus_gen {
+	composed := ctx.ime_active && ctx.ime_idx == idx && ctx.ime_gen == ctx.focus_gen
+	if composed {
 		lo := clamp(ctx.ime_lo, 0, i32(n.edit_len))
 		hi := clamp(ctx.ime_hi, lo, i32(n.edit_len))
 		ime_clear(ctx)
 		if len(e.bytes) == 0 {
 			n.caret = lo
 			n.anchor = lo
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		n.caret = lo
@@ -180,7 +177,7 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 	if ok2 && n.kind == .Text_Area {
 		ta_after_edit(ctx, n)
 	}
-	return ok2
+	return ok2 || composed // a full field still ends the composition
 }
 
 // on_ime_cancel drops the active composition.
@@ -289,7 +286,7 @@ ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool) {
 		line_h = scale_px(ctx, 13)
 	}
 	if n.kind == .Text_Area {
-		return ime_caret_rect_area(ctx, n, rect, pad, style, line_h)
+		return ime_caret_rect_area(ctx, n, rect, pad, style, ta_line_h(ctx))
 	}
 	x := text_x_for_ime_caret(ctx, n, rect, pad, style)
 	top := rect.y + max(0, (rect.h-line_h)/2)
@@ -299,7 +296,7 @@ ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool) {
 
 ime_caret_rect_area :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, style: Text_Style, line_h: i32) -> (canvas.Rect, bool) {
 	text := committed_text(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	interior := canvas.Rect{rect.x + pad, rect.y + half_pad, max(0, rect.w - 2 * pad), max(0, rect.h - 2 * half_pad)}
 	scroll := ta_eff_scroll(ctx, n)
 	w := max(1, scale_px(ctx, 1))
@@ -307,13 +304,9 @@ ime_caret_rect_area :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32
 		buf: [4096]u8
 		display := ime_compose_text_area(ctx, n, text, buf[:])
 		caret := ime_disp_caret(ctx, n)
-		opts := Para_Opts{max_w = interior.w, align = .Start}
-		cx, cy, ch, _ := para_caret_pos(ctx, display, style, opts, caret, true)
-		if ch <= 0 {
-			ch = line_h
-		}
+		cx, cy := ta_caret_pos_wrap(ctx, display, style, ta_para_opts(ctx, n, display), caret, line_h)
 		top := sat_i32(i64(interior.y) + i64(cy) - i64(scroll))
-		return {sat_add(interior.x, cx), top, w, ch}, true
+		return {sat_add(interior.x, cx), top, w, line_h}, true
 	}
 	caret := ime_disp_caret(ctx, n)
 	lo, _, active := ime_range(ctx, n)
@@ -343,5 +336,5 @@ ime_paint_underline :: proc(ctx: ^Context, x: i32, base: i32, descent: i32, w: i
 	}
 	y := sat_add(base, max(1, descent))
 	th := max(1, scale_px(ctx, 1))
-	canvas.fill_rect(&ctx.surface, {x, y, w, th}, col)
+	dl.fill_rect(ctx.dl, {x, y, w, th}, col)
 }

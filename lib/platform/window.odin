@@ -414,10 +414,13 @@ Scale_Changed :: struct {
 
 // Frame is a compositor frame opportunity: the next present is
 // paced correctly. Ask for one with window_request_frame; a real
-// backend also delivers one after each present.
+// backend also delivers one after each present. time_ns and
+// refresh_ns are monotonic nanoseconds (0 when unavailable).
 Frame :: struct {
-	window:  Window_Handle,
-	time_ms: u64,
+	window:     Window_Handle,
+	time_ms:    u64,
+	time_ns:    u64,
+	refresh_ns: u64,
 }
 
 Pointer_Enter :: struct {
@@ -455,6 +458,10 @@ Pointer_Wheel :: struct {
 	window:  Window_Handle,
 	x, y:    i32,
 	dx, dy:  i32,
+	// dx_120/dy_120 are signed 1/120th-detent high-resolution
+	// wheel deltas (0 when unset).
+	dx_120:  i32,
+	dy_120:  i32,
 	mods:    Modifiers,
 	// precise is true for touchpad pixel deltas and false for
 	// wheel detents. dx/dy are physical pixels either way; the

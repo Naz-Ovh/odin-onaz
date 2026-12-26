@@ -3,45 +3,36 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
+import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
 // ---- combo box ----
 
 paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
-	fill := ctx.theme.surface
-	if n.c_disabled {
-		fill = disabled_bg_of(ctx)
-	} else if u32(n.c_style.bg) != 0 {
+	fill := theme.field_bg_of(ctx.theme)
+	if u32(n.c_style.bg) != 0 {
 		fill = n.c_style.bg
 	}
-	canvas.fill_rounded_rect(c, rect, rad, fill)
-	if focused {
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), ctx.theme.border, ctx.theme.border)
-	} else {
-		main := theme.line_strong_of(ctx.theme)
-		paint_border_corners(ctx, rect, canvas.corners_all(rad), main, main)
-	}
+	dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
+	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	base := baseline_for(ctx, rect, style)
+	line_top := rect.y + max(0, (rect.h - line_h) / 2)
 	chev := combo_chevron_rect(ctx, n)
 	max_w := max(0, rect.w - 2 * pad - chev.w)
 	text := committed_text(ctx, n)
 	color := ctx.theme.text
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 {
+	if u32(n.c_style.ink) != 0 {
 		color = n.c_style.ink
 	}
 	err: Error = nil
@@ -60,8 +51,7 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 			sx0 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_cb, 0, i32(ctx.ime_len))], style))
 			sx1 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_ce, 0, i32(ctx.ime_len))], style))
 			if sx1 > sx0 {
-				top := rect.y + max(0, (rect.h - line_h) / 2)
-				canvas.fill_rect(c, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+				dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
 			}
 		}
 		if e := draw_text(ctx, x, base, ime_text(ctx), style, color, max(0, avail - (x - rect.x - pad))); e != nil && err == nil {
@@ -74,17 +64,14 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			top := base - ascent
-			canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 	} else {
 		display_text := text
 		dcolor := color
 		if len(display_text) == 0 {
 			display_text = n.c_ph
-			if !n.c_disabled {
-				dcolor = ctx.theme.muted
-			}
+			dcolor = ctx.theme.muted
 		}
 		if focused && text != "" {
 			slo := min(n.caret, n.anchor)
@@ -95,9 +82,10 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 				if x1 > x0 {
 					bw := max(1, scale_px(ctx, 1))
 					interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-					sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
+					band_y, band_h := field_band(rect, line_h)
+					sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
 					if rect_area(sel) {
-						canvas.fill_rect(c, sel, ctx.theme.selection)
+						dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
 					}
 				}
 			}
@@ -107,17 +95,13 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-			top := base - ascent
-			canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 	}
 	// Chevron toggle glyph.
 	if chev.w > 0 {
 		ccol := ctx.theme.muted
-		if n.c_disabled {
-			ccol = ctx.theme.disabled
-		}
-		lt_paint_chevron(c, chev, .Up if n.c_value else .Down, ccol)
+		lt_record_chevron(ctx.dl, chev, .Up if n.c_value else .Down, ccol)
 	}
 	// The dropdown is NOT painted here: paint_combo_popups
 	// runs after all nodes (top layer pass in paint_frame).
@@ -125,33 +109,19 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 }
 
 // paint_combo_popups is the deferred popup-layer pass: every
-// open combo's panel paints over all base widgets (clipped
-// by the current damage clip), and the painted union rect
-// is remembered so frame_begin can re-damage it (closing or
-// moving panels repaint cleanly).
+// open combo's panel records over all base widgets.
 paint_combo_popups :: proc(ctx: ^Context) {
-	union_rect: canvas.Rect
-	any_open := false
 	for idx in 1..<len(ctx.nodes) {
 		n := &ctx.nodes[idx]
 		if !n.used || n.staged_new || n.kind != .Combo_Box || !n.c_value || n.c_disabled || !n.c_visible {
 			continue
 		}
 		style := committed_style(ctx, n, false)
-		_ = paint_combo_dropdown(ctx, n, style)
-		panel := combo_dropdown_rect(ctx, n, combo_max_visible(n))
-		if !any_open {
-			union_rect = panel
-			any_open = true
-		} else {
-			union_rect = rect_union(union_rect, panel)
+		// The fade starts with the first paint of the list.
+		if e := anim_entry_for_node(ctx, n); e != nil && e.start[.Value] == ANIM_UNSHOWN {
+			e.start[.Value] = ctx.anim_now_ns
 		}
-	}
-	if any_open {
-		ctx.combo_panel_rect = union_rect
-		ctx.combo_panel_valid = true
-	} else {
-		ctx.combo_panel_valid = false
+		_ = paint_combo_dropdown(ctx, n, style)
 	}
 }
 
@@ -172,7 +142,6 @@ text_w_or :: proc(ctx: ^Context, s: string, style: Text_Style) -> i32 {
 }
 
 paint_combo_dropdown :: proc(ctx: ^Context, n: ^Node, style: Text_Style) -> Error {
-	c := &ctx.surface
 	query := committed_text(ctx, n)
 	buf_idx: [COMBO_FILTER_CAP]i32
 	count := combo_filter_committed(ctx, n, query, buf_idx[:])
@@ -181,13 +150,19 @@ paint_combo_dropdown :: proc(ctx: ^Context, n: ^Node, style: Text_Style) -> Erro
 		return nil
 	}
 	panel := combo_dropdown_rect(ctx, n, shown)
-	rad := scale_px(ctx, theme.radius_s_of(ctx.theme))
-	canvas.fill_rounded_rect(c, panel, rad, ctx.theme.surface)
-	main := theme.line_strong_of(ctx.theme)
-	paint_border_corners(ctx, panel, canvas.corners_all(rad), main, main)
+	group := panel_begin(ctx.dl, panel, motion.pose_of(anim_value_t(ctx, n), -scale_px(ctx, 4)))
+	defer panel_end(ctx.dl, group)
+	rad := scale_px(ctx, theme.menu_radius_of(ctx.theme))
+	if u32(ctx.theme.shadow_pop) != 0 {
+		record_pop_shadow(ctx.dl, panel, rad, ctx.scale, ctx.theme.shadow_pop, ctx.theme.shadow_pop_near)
+	}
+	dl.fill_rounded_rect(ctx.dl, panel, rad, theme.menu_bg_of(ctx.theme))
+	paint_border_corners(ctx, panel, canvas.corners_all(rad), ctx.theme.border, ctx.theme.border)
 	rh := combo_row_h(ctx, n)
+	inset := combo_list_inset(ctx)
+	item_rad := scale_px(ctx, theme.item_radius_of(ctx.theme))
 	base_pos := combo_window_base(n.c_active, shown, count)
-	pad := max(1, scale_px(ctx, 6))
+	pad := scale_px(ctx, MENU_ITEM_PAD)
 	var_err: Error = nil
 	item_buf: [256]u8
 	for row_off: i32 = 0; row_off < shown; row_off += 1 {
@@ -196,12 +171,12 @@ paint_combo_dropdown :: proc(ctx: ^Context, n: ^Node, style: Text_Style) -> Erro
 			break
 		}
 		item_idx := buf_idx[pos]
-		row_rect := canvas.Rect{panel.x + max(1, scale_px(ctx, 1)), sat_add(sat_add(panel.y, max(1, scale_px(ctx, 1))), sat_i32(i64(row_off) * i64(rh))), max(0, panel.w - 2 * max(1, scale_px(ctx, 1))), rh}
+		row_rect := canvas.Rect{panel.x + inset, sat_add(sat_add(panel.y, inset), sat_i32(i64(row_off) * i64(rh))), max(0, panel.w - 2 * inset), rh}
 		text := Combo_Item_Fn(n.c_get_row)(n.c_user, int(item_idx), item_buf[:])
 		ink := ctx.theme.text
 		if pos == n.c_active {
-			canvas.fill_rect(c, row_rect, ctx.theme.accent)
-			ink = primary_ink(ctx, ctx.theme.accent)
+			dl.fill_rounded_rect(ctx.dl, row_rect, item_rad, theme.accent_weak_of(ctx.theme))
+			ink = theme.accent_ink_of(ctx.theme)
 		}
 		tx := row_rect.x + pad
 		base := baseline_for(ctx, row_rect, style)
@@ -216,22 +191,23 @@ paint_combo_dropdown :: proc(ctx: ^Context, n: ^Node, style: Text_Style) -> Erro
 
 paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
-	canvas.fill_rect(c, rect, ctx.theme.surface)
+	dl.fill_rect(ctx.dl, rect, ctx.theme.surface)
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
-	paint_border_corners(ctx, rect, canvas.corners_all(rad), theme.line_strong_of(ctx.theme), theme.line_strong_of(ctx.theme))
-	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
-		canvas.fill_rect(c, g.track, ctx.theme.track)
-	}
+	paint_border_corners(ctx, rect, canvas.corners_all(rad), ctx.theme.border, ctx.theme.border)
 	first, last := lt_visible_range(ctx, n)
 	style := committed_style(ctx, n, false)
 	pad := lt_cell_pad(ctx)
 	var_err: Error = nil
 	buf: [256]u8
+	body_rect := canvas.Rect{rect.x, lt_body_top(ctx, n), max(0, rect.w - lt_lane_w(ctx, n)), lt_body_h(ctx, n)}
+	layer_pushed := false
+	if rect_area(body_rect) {
+		layer_pushed = dl.push_layer_screen(ctx.dl, scroll_layer_key(idx, n.generation), body_rect, {-h_eff_scroll(ctx, n), -lt_eff_scroll(ctx, n)})
+	}
 	for row in first..<last {
 		data := tree_row_of(ctx, n, row, buf[:])
 		data.checkable = data.checkable || n.c_indet
@@ -241,9 +217,9 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		selected := row == n.c_active
 		if selected {
-			canvas.fill_rect(c, rrect, lt_sel_fill(ctx, n))
+			dl.fill_rect(ctx.dl, rrect, lt_sel_fill(ctx, n))
 		} else if n.hovered && !n.c_disabled && row == lt_hover_row(ctx, n) {
-			canvas.fill_rect(c, rrect, ctx.theme.hover)
+			dl.fill_rect(ctx.dl, rrect, theme.hover_weak_of(ctx.theme))
 		}
 		ink := ctx.theme.text
 		if n.c_disabled {
@@ -255,7 +231,7 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 		if data.has_children {
 			sz := min(scale_px(ctx, TREE_CHEV), max(0, rrect.h))
 			chev := canvas.Rect{chev_x, sat_add(rrect.y, max(0, (rrect.h - sz) / 2)), sz, sz}
-			lt_paint_chevron(c, chev, .Down if data.expanded else .Right, ink)
+			lt_record_chevron(ctx.dl, chev, .Down if data.expanded else .Right, ink)
 		}
 		if data.checkable {
 			box := tree_check_rect(ctx, canvas.Rect{chev_x, rrect.y, rrect.w, rrect.h}, data)
@@ -267,8 +243,11 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 			var_err = e
 		}
 	}
+	if layer_pushed {
+		_ = dl.pop_layer(ctx.dl)
+	}
 	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
-		canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+		paint_thumb(ctx, g.thumb)
 	}
 	return var_err
 }
@@ -279,17 +258,17 @@ paint_tree_check :: proc(ctx: ^Context, n: ^Node, box: canvas.Rect, state: Check
 	if box.w <= 0 || box.h <= 0 {
 		return
 	}
-	c := &ctx.surface
-	rad := min(scale_px(ctx, ctx.theme.radius), min(box.w, box.h) / 2)
+	rad := min(scale_px(ctx, theme.radius_s_of(ctx.theme)), min(box.w, box.h) / 2)
 	if n.c_disabled {
-		canvas.fill_rounded_rect(c, box, rad, disabled_bg_of(ctx))
+		dl.fill_rounded_rect(ctx.dl, box, rad, disabled_bg_of(ctx))
 		paint_border(ctx, box, rad, ctx.theme.border, ctx.theme.border)
 	} else if state != .Unchecked {
-		canvas.fill_rounded_rect(c, box, rad, ctx.theme.accent)
-		paint_border(ctx, box, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
+		dl.fill_rounded_rect(ctx.dl, box, rad, ctx.theme.accent)
+		paint_border(ctx, box, rad, ctx.theme.accent, ctx.theme.accent)
 	} else {
-		canvas.fill_rounded_rect(c, box, rad, ctx.theme.surface)
-		paint_border(ctx, box, rad, border_bottom_of(ctx), border_bottom_of(ctx))
+		dl.fill_rounded_rect(ctx.dl, box, rad, theme.field_bg_of(ctx.theme))
+		line := theme.control_outline_of(ctx.theme)
+		paint_border(ctx, box, rad, line, line)
 	}
 	mark := ink
 	if state == .Unchecked {
@@ -308,9 +287,9 @@ paint_tree_check :: proc(ctx: ^Context, n: ^Node, box: canvas.Rect, state: Check
 	switch state {
 	case .Checked:
 		pts := [3][2]f32{{bx + 0.22 * bw, by + 0.53 * bh}, {bx + 0.41 * bw, by + 0.72 * bh}, {bx + 0.78 * bw, by + 0.28 * bh}}
-		canvas.stroke_polyline(c, pts[:], lw, mark)
+		dl.stroke_polyline(ctx.dl, pts[:], lw, mark)
 	case .Partial:
-		canvas.stroke_line(c, bx + 0.22 * bw, by + 0.5 * bh, bx + 0.78 * bw, by + 0.5 * bh, lw, mark)
+		dl.stroke_line(ctx.dl, bx + 0.22 * bw, by + 0.5 * bh, bx + 0.78 * bw, by + 0.5 * bh, lw, mark)
 	case .Unchecked:
 	}
 }
@@ -319,7 +298,6 @@ paint_tree_check :: proc(ctx: ^Context, n: ^Node, box: canvas.Rect, state: Check
 
 paint_collapsing_header :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -335,14 +313,11 @@ paint_collapsing_header :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	if n.c_value {
 		// Whole section surface; body children paint over it.
-		canvas.fill_rounded_rect(c, rect, rad, fill)
+		dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
 	} else {
-		canvas.fill_rounded_rect(c, strip, rad, fill)
+		dl.fill_rounded_rect(ctx.dl, strip, rad, fill)
 	}
-	main := theme.line_strong_of(ctx.theme)
-	if n.c_disabled {
-		main = ctx.theme.border
-	}
+	main := ctx.theme.border
 	if n.c_value {
 		paint_border_corners(ctx, rect, canvas.corners_all(rad), main, main)
 	} else {
@@ -358,8 +333,50 @@ paint_collapsing_header :: proc(ctx: ^Context, idx: i32) -> Error {
 	} else if u32(n.c_style.ink) != 0 {
 		ink = n.c_style.ink
 	}
-	lt_paint_chevron(c, chev, .Down if n.c_value else .Right, ink)
+	lt_record_chevron(ctx.dl, chev, .Down if n.c_value else .Right, ink)
 	tx := sat_add(chev.x + chev.w, scale_px(ctx, TREE_GAP))
 	base := baseline_for(ctx, strip, style)
 	return draw_text(ctx, tx, base, n.c_text, style, ink, max(0, rect.x + rect.w - pad - tx))
+}
+
+// ---- opening panels ----
+
+// PANEL_LAYER_KEY names the layers of moving panels.
+@(private = "file")
+PANEL_LAYER_KEY :: u64(0x9a9e_1000_0000_0001)
+
+// Panel_Group is what panel_begin pushed and panel_end has to pop.
+Panel_Group :: struct {
+	layers: u8,
+	faded:  bool,
+}
+
+// panel_begin draws what follows, up to panel_end, in pose. rect is the
+// panel's final rect. A settled pose pushes nothing.
+panel_begin :: proc(l: ^dl.List, rect: canvas.Rect, pose: motion.Pose) -> (g: Panel_Group) {
+	if pose.dy != 0 {
+		moved := rect_union(rect, {rect.x, sat_add(rect.y, pose.dy), rect.w, rect.h})
+		// Two layers: a moving layer at the top level would be taken
+		// for a scrolled area and blitted.
+		if dl.push_layer(l, PANEL_LAYER_KEY, moved, {}) {
+			g.layers = 1
+			if dl.push_layer(l, PANEL_LAYER_KEY, moved, {0, pose.dy}) {
+				g.layers = 2
+			}
+		}
+	}
+	if pose.opacity != 255 {
+		g.faded = dl.push_opacity(l, pose.opacity)
+	}
+	return g
+}
+
+// panel_end closes the group of the matching panel_begin.
+panel_end :: proc(l: ^dl.List, g: Panel_Group) {
+	if g.faded {
+		_ = dl.pop_opacity(l)
+	}
+	for _ in 0 ..< g.layers {
+		_ = dl.pop_layer(l)
+	}
 }

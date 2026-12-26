@@ -6,6 +6,7 @@ package app
 import "core:mem"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import plat "onaz:platform"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
@@ -18,6 +19,11 @@ test_clock_deadlines_and_idle_wait :: proc(t: ^testing.T) {
 	testing.expect_value(t, wake_delay_ms(100 + u64(max(i32)) + 99, 100), max(i32))
 	// No armed animations or caller deadline -> -1 (block forever).
 	testing.expect_value(t, next_wait_ms(nil), i32(-1))
+	// Nanosecond ceil delay avoids early wake spinning.
+	testing.expect_value(t, wake_delay_ms_ns(1_000_001, 1_000_000), i32(1))
+	testing.expect_value(t, wake_delay_ms_ns(1_000_000, 1_000_000), i32(0))
+	testing.expect_value(t, wake_delay_ms_ns(900_000, 1_000_000), i32(0))
+	testing.expect_value(t, wake_delay_ms_ns(1_000_000 + u64(max(i32)) * 1_000_000 + 5_000_000, 1_000_000), max(i32))
 	future := now_ms() + 120
 	wait := next_wait_ms(nil, future, true)
 	testing.expect(t, wait >= 0 && wait <= 125, "extra deadline bounds wait")
@@ -62,9 +68,11 @@ test_event_and_cursor_translations :: proc(t: ^testing.T) {
 	mm, is_mm := mev.(ui.Pointer_Move)
 	testing.expect(t, mok && is_mm && mm.x == 7 && mm.y == 8 && mm.buttons == 1, "pointer move")
 
-	wev, wok := translate_event(plat.Event(plat.Pointer_Wheel{window = 1, x = 3, y = 4, dx = -1, dy = 48, mods = {.Shift}}), 1)
+	wev, wok := translate_event(plat.Event(plat.Pointer_Wheel{
+		window = 1, x = 3, y = 4, dx = -1, dy = 48, dx_120 = -15, dy_120 = 30, precise = true, mods = {.Shift},
+	}), 1)
 	ww, is_ww := wev.(ui.Pointer_Wheel)
-	testing.expect(t, wok && is_ww && ww.dx == -1 && ww.dy == 48 && (.Shift in ww.mods), "pointer wheel")
+	testing.expect(t, wok && is_ww && ww.dx == -1 && ww.dy == 48 && ww.dx_120 == -15 && ww.dy_120 == 30 && ww.precise && (.Shift in ww.mods), "pointer wheel")
 
 	tev, tok := translate_event(plat.Event(plat.Text_Input{window = 1, text = "hi"}), 1)
 	tt, is_tt := tev.(ui.Text_Input)
@@ -79,22 +87,22 @@ test_event_and_cursor_translations :: proc(t: ^testing.T) {
 	testing.expect(t, !frame_ok, "Frame is not a ui.Event")
 }
 
-@(private = "file")
+@(private)
 stub_measure :: proc(_: rawptr, text: string, style: ui.Text_Style) -> (i32, i32, ui.Error) {
 	return i32(len(text)) * 7, style.size_px, nil
 }
 
-@(private = "file")
+@(private)
 stub_draw :: proc(_: rawptr, _: ^canvas.Canvas, _: i32, _: i32, text: string, _: ui.Text_Style, _: canvas.Color, max_w: i32) -> (i32, ui.Error) {
 	return min(i32(len(text)) * 7, max_w), nil
 }
 
-@(private = "file")
+@(private)
 stub_metrics :: proc(_: rawptr, style: ui.Text_Style) -> (i32, i32, i32) {
 	return style.size_px * 4 / 5, style.size_px / 5, style.size_px * 6 / 5
 }
 
-@(private = "file")
+@(private)
 stub_text :: proc() -> ui.Text_Iface {
 	return ui.Text_Iface{measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 }
@@ -116,17 +124,20 @@ test_anim_wake_needed_idle_and_active :: proc(t: ^testing.T) {
 	pixels := make([]u32, 100 * 60)
 	defer delete(pixels)
 	ctx: ui.Context
+	dlist: dl.List
+	dl.init(&dlist)
+	defer dl.destroy(&dlist)
 	testing.expect(t, ui.context_init(&ctx, {
-		nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, anims = anims, theme = &th, text = stub_text(),
+		nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &dlist, anims = anims, theme = &th, text = stub_text(),
 	}) == nil, "ctx init")
 	surface := canvas.canvas_make(pixels, 100, 60, 100)
 
 	// Settled frame -> anim_wake_needed is false, next_wait_ms is -1.
 	_ = ui.context_tick(&ctx, 1000)
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 60, 1000) == nil, "frame_begin")
-	_ = ui.column(&ctx, "root", {})
-	_, _ = ui.button(&ctx, "b", "Go")
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	_ = ui.button(&ctx, "Go", {id = "b"})
+	ui.end(&ctx)
 	committed, _ := ui.frame_end(&ctx)
 	testing.expect(t, committed, "frame_end")
 	_ = ui.context_present_ack(&ctx, true)
@@ -138,9 +149,9 @@ test_anim_wake_needed_idle_and_active :: proc(t: ^testing.T) {
 	_, _ = ui.dispatch(&ctx, ui.Pointer_Move{x = 20, y = 12})
 	_ = ui.context_tick(&ctx, 1000)
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 60, 1000) == nil, "hover frame_begin")
-	_ = ui.column(&ctx, "root", {})
-	_, _ = ui.button(&ctx, "b", "Go")
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	_ = ui.button(&ctx, "Go", {id = "b"})
+	ui.end(&ctx)
 	committed, _ = ui.frame_end(&ctx)
 	testing.expect(t, committed, "hover frame_end")
 	_ = ui.context_present_ack(&ctx, true)
@@ -180,12 +191,15 @@ test_frame_target_fallback_and_stale_damage :: proc(t: ^testing.T) {
 	pixels := make([]u32, 100 * 80)
 	defer delete(pixels)
 	ctx: ui.Context
-	testing.expect(t, ui.context_init(&ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, theme = &th, text = stub_text()}) == nil, "ctx init")
+	dlist: dl.List
+	dl.init(&dlist)
+	defer dl.destroy(&dlist)
+	testing.expect(t, ui.context_init(&ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &dlist, theme = &th, text = stub_text()}) == nil, "ctx init")
 	surface := canvas.canvas_make(pixels, 100, 80, 100)
 	// Frame 1 settles the surface.
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 80, 1000) == nil, "frame 1 begin")
-	_ = ui.column(&ctx, "root", {})
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	ui.end(&ctx)
 	committed, ferr := ui.frame_end(&ctx)
 	testing.expect(t, committed && ferr == nil, "frame 1 commits")
 	if ui.context_needs_ack(&ctx) {
@@ -196,8 +210,8 @@ test_frame_target_fallback_and_stale_damage :: proc(t: ^testing.T) {
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 80, 1000) == nil, "frame 2 begin")
 	stale := [1]plat.Rect{{x = 10, y = 12, w = 20, h = 15}}
 	testing.expect(t, add_stale_damage(&ctx, stale[:]), "stale damage added")
-	_ = ui.column(&ctx, "root", {})
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	ui.end(&ctx)
 	committed, ferr = ui.frame_end(&ctx)
 	testing.expect(t, committed && ferr == nil, "frame 2 commits")
 	out: [8]plat.Rect
@@ -243,7 +257,11 @@ test_runner_multi_window_idle_and_extra_deadline :: proc(t: ^testing.T) {
 	anims := make([]ui.Anim_Entry, 8)
 	defer delete(anims)
 	w1, w2: Window
-	testing.expect(t, ui.context_init(&w1.ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, anims = anims, theme = &th, text = stub_text()}) == nil, "ctx1")
+	dl.init(&w1.dl)
+	defer dl.destroy(&w1.dl)
+	dl.init(&w2.dl)
+	defer dl.destroy(&w2.dl)
+	testing.expect(t, ui.context_init(&w1.ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &w1.dl, anims = anims, theme = &th, text = stub_text()}) == nil, "ctx1")
 	nodes2 := make([]ui.Node, 16)
 	defer delete(nodes2)
 	sa2 := make([]u8, 1024)
@@ -254,7 +272,7 @@ test_runner_multi_window_idle_and_extra_deadline :: proc(t: ^testing.T) {
 	defer delete(dmg2)
 	anims2 := make([]ui.Anim_Entry, 8)
 	defer delete(anims2)
-	testing.expect(t, ui.context_init(&w2.ctx, {nodes = nodes2, strings_a = sa2, strings_b = sb2, damage = dmg2, anims = anims2, theme = &th, text = stub_text()}) == nil, "ctx2")
+	testing.expect(t, ui.context_init(&w2.ctx, {nodes = nodes2, strings_a = sa2, strings_b = sb2, damage = dmg2, display_list = &w2.dl, anims = anims2, theme = &th, text = stub_text()}) == nil, "ctx2")
 	_ = ui.context_tick(&w1.ctx, 1000)
 	_ = ui.context_tick(&w2.ctx, 1000)
 	append(&r.windows, &w1)

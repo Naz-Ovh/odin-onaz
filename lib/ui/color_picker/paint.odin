@@ -20,6 +20,7 @@ import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
 CHECKER_CELL :: 6
+CHIP_RADIUS :: 4
 CHECKER_LIGHT :: canvas.Color(0xff_ff_ff_ff)
 CHECKER_DARK :: canvas.Color(0xff_c0_c0_c0)
 RETICLE_WHITE :: canvas.Color(0xff_ff_ff_ff)
@@ -27,186 +28,6 @@ DARK_OUTLINE :: canvas.Color(0x8c_00_00_00)
 FALLBACK_BORDER :: canvas.Color(0xff_80_80_80)
 FALLBACK_TEXT :: canvas.Color(0xff_00_00_00)
 FALLBACK_MUTED :: canvas.Color(0xff_60_60_60)
-
-// wheel_radii derives the ring and triangle radii from the
-// wheel side: outer inset 1px for antialiasing, ring
-// thickness about 15% of the outer radius (at least 10px
-// when there is room, at most 40%), and the SV triangle
-// inset from the inner rim by a small breathing gap.
-wheel_radii :: proc(side: i32) -> (outer, inner, tri: f32) {
-	if side <= 0 {
-		return
-	}
-	outer = f32(side) / 2 - 1
-	if outer < 0 {
-		outer = 0
-	}
-	thick := outer * 0.15
-	if outer >= 34 {
-		thick = max(thick, 10)
-	}
-	thick = min(thick, outer * 0.4)
-	inner = outer - thick
-	if inner < 0 {
-		inner = 0
-	}
-	gap := clamp(outer * 0.06, 1, 5)
-	tri = inner - gap
-	if tri < 0 {
-		tri = 0
-	}
-	return
-}
-
-// tri_vertices returns the rotating SV triangle vertices at
-// hue_deg: P_H (pure hue) at the hue angle, P_W (white) at
-// +120 degrees and P_B (black) at +240 degrees, all on the
-// g.r_tri circumcircle. Screen y grows downward, matching
-// the atan2(dy, dx) hue mapping of the wheel.
-tri_vertices :: proc(g: Geom, hue_deg: f32) -> (ph, pw, pb: [2]f32) {
-	th := wrap_hue(hue_deg) * DEG2RAD
-	ph = {g.cx + g.r_tri * math.cos(th), g.cy + g.r_tri * math.sin(th)}
-	th_w := th + f32(2.0943951023931953)
-	pw = {g.cx + g.r_tri * math.cos(th_w), g.cy + g.r_tri * math.sin(th_w)}
-	th_b := th + f32(4.1887902047863905)
-	pb = {g.cx + g.r_tri * math.cos(th_b), g.cy + g.r_tri * math.sin(th_b)}
-	return
-}
-
-// tri_bary solves p = wh*ph + ww*pw + wb*pb with the weights
-// summing to 1 (exact for any non-degenerate triangle).
-tri_bary :: proc(ph: [2]f32, pw: [2]f32, pb: [2]f32, p: [2]f32) -> (wh, ww, wb: f32) {
-	ax := ph[0] - pb[0]
-	ay := ph[1] - pb[1]
-	bx := pw[0] - pb[0]
-	by := pw[1] - pb[1]
-	det := ax * by - ay * bx
-	if det == 0 {
-		return 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0
-	}
-	px := p[0] - pb[0]
-	py := p[1] - pb[1]
-	wh = (px * by - py * bx) / det
-	ww = (ax * py - ay * px) / det
-	wb = 1 - wh - ww
-	return
-}
-
-// tri_sv_to_point maps (s, v) to a point: the barycentric
-// weights are w_h = s*v, w_w = (1-s)*v, w_b = 1-v.
-tri_sv_to_point :: proc(g: Geom, hue_deg: f32, s: f32, v: f32) -> [2]f32 {
-	ph, pw, pb := tri_vertices(g, hue_deg)
-	sc := clamp01(s)
-	vc := clamp01(v)
-	wh := sc * vc
-	ww := (1 - sc) * vc
-	wb := 1 - vc
-	return {
-		wh * ph[0] + ww * pw[0] + wb * pb[0],
-		wh * ph[1] + ww * pw[1] + wb * pb[1],
-	}
-}
-
-// closest_on_seg returns the closest point on segment ab to
-// p and its squared distance.
-closest_on_seg :: proc(p: [2]f32, a: [2]f32, b: [2]f32) -> (q: [2]f32, d2: f32) {
-	dx := b[0] - a[0]
-	dy := b[1] - a[1]
-	len2 := dx * dx + dy * dy
-	t: f32 = 0
-	if len2 > 0 {
-		t = clamp01(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2)
-	}
-	q = {a[0] + t * dx, a[1] + t * dy}
-	ex := p[0] - q[0]
-	ey := p[1] - q[1]
-	d2 = ex * ex + ey * ey
-	return
-}
-
-// clamp_to_tri returns p unchanged when inside the triangle,
-// else the closest point on its boundary (nearest edge or
-// vertex), so drags outside clamp smoothly along the edges.
-clamp_to_tri :: proc(p: [2]f32, ph: [2]f32, pw: [2]f32, pb: [2]f32) -> [2]f32 {
-	wh, ww, wb := tri_bary(ph, pw, pb, p)
-	if wh >= 0 && ww >= 0 && wb >= 0 {
-		return p
-	}
-	edges := [3][2][2]f32{{ph, pw}, {pw, pb}, {pb, ph}}
-	best := ph
-	best_d2 := f32(max(f32))
-	for e in edges {
-		q, d2 := closest_on_seg(p, e[0], e[1])
-		if d2 < best_d2 {
-			best_d2 = d2
-			best = q
-		}
-	}
-	return best
-}
-
-// tri_point_to_sv inverts tri_sv_to_point: clamp to the
-// triangle, then v = w_h + w_w and s = w_h / v (0 when v is 0).
-tri_point_to_sv :: proc(g: Geom, hue_deg: f32, p: [2]f32) -> (s: f32, v: f32) {
-	ph, pw, pb := tri_vertices(g, hue_deg)
-	cp := clamp_to_tri(p, ph, pw, pb)
-	wh, ww, wb := tri_bary(ph, pw, pb, cp)
-	_ = wb
-	wh = clamp01(wh)
-	ww = clamp01(ww)
-	v = clamp01(wh + ww)
-	if v > 0 {
-		s = clamp01(wh / v)
-	} else {
-		s = 0
-	}
-	return
-}
-
-// tri_hit is true when the pixel center is inside the SV
-// triangle at hue_deg (with a small tolerance so vertex
-// clicks on a rounded pixel still land).
-tri_hit :: proc(g: Geom, hue_deg: f32, x: i32, y: i32) -> bool {
-	if g.r_tri <= 0 {
-		return false
-	}
-	ph, pw, pb := tri_vertices(g, hue_deg)
-	wh, ww, wb := tri_bary(ph, pw, pb, {f32(x) + 0.5, f32(y) + 0.5})
-	tol := f32(-0.02)
-	return wh >= tol && ww >= tol && wb >= tol
-}
-
-// hue_hit is true when the pixel center lies on the wheel
-// ring (within 1px tolerance on each rim).
-hue_hit :: proc(g: Geom, x: i32, y: i32) -> bool {
-	dx := f32(x) + 0.5 - g.cx
-	dy := f32(y) + 0.5 - g.cy
-	d := math.sqrt(dx * dx + dy * dy)
-	return d >= g.r_inner - 1 && d <= g.r_outer + 1
-}
-
-// pill_hit is true when (x, y) lies in the rounded Alpha pill
-// rect: inside the rect and, in the corner squares, within
-// the end-cap circles of a vertical capsule.
-pill_hit :: proc(r: canvas.Rect, x: i32, y: i32) -> bool {
-	if !point_in(r, x, y) {
-		return false
-	}
-	rad := f32(min(r.w, r.h)) / 2
-	if rad <= 0 {
-		return true
-	}
-	px := f32(x) + 0.5
-	py := f32(y) + 0.5
-	cx := f32(r.x) + f32(r.w) / 2
-	lo := f32(r.y) + rad
-	hi := f32(sat_add(r.y, r.h)) - rad
-	sy := clamp(py, lo, hi)
-	dx := px - cx
-	dy := py - sy
-	return dx * dx + dy * dy <= rad * rad
-}
-
 
 // div255u divides a channel product by 255 with rounding,
 // for premultiplied compositing (canvas.Color is
@@ -285,8 +106,8 @@ seg_dist :: proc(px: f32, py: f32, a: [2]f32, b: [2]f32) -> f32 {
 	return math.sqrt(ex * ex + ey * ey)
 }
 
-checker_at :: proc(x: i32, y: i32, ox: i32, oy: i32) -> canvas.Color {
-	return CHECKER_LIGHT if ((x - ox) / CHECKER_CELL + (y - oy) / CHECKER_CELL) % 2 == 0 else CHECKER_DARK
+checker_at :: proc(x: i32, y: i32, ox: i32, oy: i32, cell: i32 = CHECKER_CELL) -> canvas.Color {
+	return CHECKER_LIGHT if ((x - ox) / cell + (y - oy) / cell) % 2 == 0 else CHECKER_DARK
 }
 
 visible_rect :: proc(c: ^canvas.Canvas, r: canvas.Rect) -> canvas.Rect {
@@ -325,7 +146,7 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	cur_hsva := normalize_hsva(s.hsva)
 	cur := hsva_to_color(cur_hsva)
 	if u32(th.surface) >> 24 > 0 {
-		radp := paint_radius(g.bounds, th)
+		radp := paint_radius(g.bounds, th, g.scale)
 		if radp > 0 {
 			canvas.fill_rounded_rect(&cc, g.bounds, radp, th.surface)
 		} else {
@@ -348,7 +169,7 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	paint_readout(&cc, g, cfg, text, th, cur)
 	if cfg.disabled && u32(th.disabled_bg) >> 24 > 0 {
 		wash := fade_color(th.disabled_bg, 0x80)
-		radp := paint_radius(g.bounds, th)
+		radp := paint_radius(g.bounds, th, g.scale)
 		if radp > 0 {
 			canvas.fill_rounded_rect(&cc, g.bounds, radp, wash)
 		} else {
@@ -357,10 +178,10 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	}
 	if g.show_alpha {
 		arad := min(g.alpha.w, g.alpha.h) / 2
-		canvas.stroke_rounded_rect(&cc, g.alpha, arad, 1, border_of(th))
+		canvas.stroke_rounded_rect(&cc, g.alpha, arad, ui.scale_at(g.scale, ui.BORDER_W), border_of(th))
 	}
 	paint_preview_border(&cc, g, th)
-	outer_border(&cc, g.bounds, th)
+	outer_border(&cc, g.bounds, th, g.scale)
 	paint_hue_thumb(&cc, g, cur_hsva)
 	paint_sv_reticle(&cc, g, cur_hsva)
 	if g.show_alpha {
@@ -463,6 +284,7 @@ paint_alpha_pill :: proc(c: ^canvas.Canvas, g: Geom, base: HSVA) {
 		return
 	}
 	rad := f32(min(g.alpha.w, g.alpha.h)) / 2
+	cell := ui.scale_at(g.scale, CHECKER_CELL)
 	bbox := canvas.Rect{sat_sub(g.alpha.x, 1), sat_sub(g.alpha.y, 1), sat_add(g.alpha.w, 2), sat_add(g.alpha.h, 2)}
 	vis := visible_rect(c, bbox)
 	if vis.w <= 0 || vis.h <= 0 {
@@ -478,7 +300,7 @@ paint_alpha_pill :: proc(c: ^canvas.Canvas, g: Geom, base: HSVA) {
 			if cov <= 0 {
 				continue
 			}
-			blend_cov(c, x, y, checker_at(x, y, g.alpha.x, g.alpha.y), cov)
+			blend_cov(c, x, y, checker_at(x, y, g.alpha.x, g.alpha.y, cell), cov)
 			blend_cov(c, x, y, col, cov)
 		}
 	}
@@ -486,20 +308,21 @@ paint_alpha_pill :: proc(c: ^canvas.Canvas, g: Geom, base: HSVA) {
 
 // paint_preview_pill paints the single current-color chip:
 // the current color over a checkerboard masked to the
-// chip's rounded corners (radius 4), so translucent colors
-// read cleanly. The 1px theme border is stroked by
+// chip's rounded corners, so translucent colors
+// read cleanly. The theme border is stroked by
 // paint_preview_border.
 paint_preview_pill :: proc(c: ^canvas.Canvas, g: Geom, cur: canvas.Color) {
 	if g.curr.w <= 0 || g.curr.h <= 0 {
 		return
 	}
-	paint_rounded_checker(c, g.curr, 4)
-	canvas.fill_rounded_rect(c, g.curr, 4, cur)
+	rad := ui.scale_at(g.scale, CHIP_RADIUS)
+	paint_rounded_checker(c, g.curr, rad, ui.scale_at(g.scale, CHECKER_CELL))
+	canvas.fill_rounded_rect(c, g.curr, rad, cur)
 }
 
 // paint_rounded_checker fills r with the checkerboard
 // masked to its rounded corners (radius rad).
-paint_rounded_checker :: proc(c: ^canvas.Canvas, r: canvas.Rect, rad: i32) {
+paint_rounded_checker :: proc(c: ^canvas.Canvas, r: canvas.Rect, rad: i32, cell: i32 = CHECKER_CELL) {
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
@@ -510,7 +333,7 @@ paint_rounded_checker :: proc(c: ^canvas.Canvas, r: canvas.Rect, rad: i32) {
 		for x in vis.x ..< vis.x + vis.w {
 			cov := rounded_cov(f32(x) + 0.5, py, r, f32(rad))
 			if cov > 0 {
-				blend_cov(c, x, y, checker_at(x, y, r.x, r.y), cov)
+				blend_cov(c, x, y, checker_at(x, y, r.x, r.y, cell), cov)
 			}
 		}
 	}
@@ -518,31 +341,34 @@ paint_rounded_checker :: proc(c: ^canvas.Canvas, r: canvas.Rect, rad: i32) {
 
 paint_presets_row :: proc(c: ^canvas.Canvas, g: Geom, cfg: Config, th: theme.Theme, cur: canvas.Color, hover: int) {
 	n := clamp(g.preset_n, 0, MAX_PRESETS)
+	rad := ui.scale_at(g.scale, CHIP_RADIUS)
+	cell := ui.scale_at(g.scale, CHECKER_CELL)
+	bw := ui.scale_at(g.scale, ui.BORDER_W)
 	for i in 0 ..< n {
 		r := g.presets[i]
 		if r.w <= 0 || r.h <= 0 {
 			continue
 		}
 		col := preset_color_at(cfg, i)
-		paint_rounded_checker(c, r, 4)
-		canvas.fill_rounded_rect(c, r, 4, col)
+		paint_rounded_checker(c, r, rad, cell)
+		canvas.fill_rounded_rect(c, r, rad, col)
 		edge := border_of(th)
 		if col == cur || i == hover {
 			edge = accent_of(th)
 		}
-		canvas.stroke_rounded_rect(c, r, 4, 1, edge)
+		canvas.stroke_rounded_rect(c, r, rad, bw, edge)
 	}
 }
 
 // paint_thumb draws a minimalist circular indicator: the
 // fill disc inside a crisp white ring inside a subtle dark
 // outline ring (antialiased canvas circles throughout).
-paint_thumb :: proc(c: ^canvas.Canvas, cx: f32, cy: f32, radius: f32, fill: canvas.Color) {
+paint_thumb :: proc(c: ^canvas.Canvas, cx: f32, cy: f32, radius: f32, fill: canvas.Color, u: f32 = 1) {
 	if radius <= 0 {
 		return
 	}
-	canvas.fill_circle(c, cx, cy, radius + 2, DARK_OUTLINE)
-	canvas.fill_circle(c, cx, cy, radius + 1, RETICLE_WHITE)
+	canvas.fill_circle(c, cx, cy, radius + 2 * u, DARK_OUTLINE)
+	canvas.fill_circle(c, cx, cy, radius + u, RETICLE_WHITE)
 	canvas.fill_circle(c, cx, cy, radius, fill)
 }
 
@@ -553,13 +379,14 @@ paint_hue_thumb :: proc(c: ^canvas.Canvas, g: Geom, hsva: HSVA) {
 	if thick <= 0 || g.r_outer <= 0 {
 		return
 	}
-	rad := clamp(thick / 2 - 1, 2, 8)
+	u := unit_of(g.scale)
+	rad := clamp(thick / 2 - u, 2 * u, 8 * u)
 	mid := (g.r_outer + g.r_inner) / 2
 	th := hsva.h * DEG2RAD
 	cx := g.cx + mid * math.cos(th)
 	cy := g.cy + mid * math.sin(th)
 	fill := hsva_to_color(HSVA{h = hsva.h, s = 1, v = 1, a = 1})
-	paint_thumb(c, cx, cy, rad, fill)
+	paint_thumb(c, cx, cy, rad, fill, u)
 }
 
 // paint_sv_reticle centers the reticle on the current SV
@@ -570,12 +397,13 @@ paint_sv_reticle :: proc(c: ^canvas.Canvas, g: Geom, hsva: HSVA) {
 		return
 	}
 	p := tri_sv_to_point(g, hsva.h, hsva.s, hsva.v)
-	rad := f32(5)
-	if g.r_tri < 24 {
-		rad = 3
+	u := unit_of(g.scale)
+	rad := 5 * u
+	if g.r_tri < 24 * u {
+		rad = 3 * u
 	}
 	fill := hsva_to_color(HSVA{h = hsva.h, s = hsva.s, v = hsva.v, a = 1})
-	paint_thumb(c, p[0], p[1], rad, fill)
+	paint_thumb(c, p[0], p[1], rad, fill, u)
 }
 
 // paint_alpha_knob centers the knob on the Alpha pill at
@@ -586,7 +414,8 @@ paint_alpha_knob :: proc(c: ^canvas.Canvas, g: Geom, hsva: HSVA, cur: canvas.Col
 	}
 	cx := f32(g.alpha.x) + f32(g.alpha.w) / 2
 	cy := f32(g.alpha.y) + (1 - clamp01(hsva.a)) * f32(g.alpha.h)
-	paint_thumb(c, cx, cy, 5, cur)
+	u := unit_of(g.scale)
+	paint_thumb(c, cx, cy, 5 * u, cur, u)
 }
 
 font_size_of :: proc(th: theme.Theme) -> i32 {
@@ -629,35 +458,36 @@ fade_color :: proc(c: canvas.Color, a: u8) -> canvas.Color {
 	return canvas.rgba(r, g, b, a)
 }
 
-paint_radius :: proc(r: canvas.Rect, th: theme.Theme) -> i32 {
-	rad := max(0, th.radius)
+paint_radius :: proc(r: canvas.Rect, th: theme.Theme, sc: i32 = 1000) -> i32 {
+	rad := ui.scale_at(sc, th.radius)
 	half := min(max(0, r.w), max(0, r.h)) / 2
 	return min(rad, half)
 }
 
-outer_border :: proc(c: ^canvas.Canvas, r: canvas.Rect, th: theme.Theme) {
+outer_border :: proc(c: ^canvas.Canvas, r: canvas.Rect, th: theme.Theme, sc: i32 = 1000) {
 	if r.w <= 0 || r.h <= 0 {
 		return
 	}
-	rad := paint_radius(r, th)
+	rad := paint_radius(r, th, sc)
+	bw := ui.scale_at(sc, ui.BORDER_W)
 	main := border_of(th)
-	canvas.stroke_rounded_rect(c, r, rad, 1, main)
+	canvas.stroke_rounded_rect(c, r, rad, bw, main)
 	bottom := border_bottom_of(th)
-	if bottom != main && r.w > 2 * rad + 1 {
-		y := f32(sat_add(r.y, r.h)) - 0.5
+	if bottom != main && r.w > 2 * rad + bw {
+		y := f32(sat_add(r.y, r.h)) - f32(bw) * 0.5
 		x0 := f32(sat_add(r.x, rad))
-		x1 := f32(sat_sub(sat_sub(sat_add(r.x, r.w), 1), rad))
-		canvas.stroke_line(c, x0, y, x1, y, 1, bottom)
+		x1 := f32(sat_sub(sat_sub(sat_add(r.x, r.w), bw), rad))
+		canvas.stroke_line(c, x0, y, x1, y, f32(bw), bottom)
 	}
 }
 
 // paint_preview_border strokes the single preview chip's
-// 1px theme border (radius 4, matching its fill).
+// theme border (matching its fill).
 paint_preview_border :: proc(c: ^canvas.Canvas, g: Geom, th: theme.Theme) {
 	if g.curr.w <= 0 || g.curr.h <= 0 {
 		return
 	}
-	canvas.stroke_rounded_rect(c, g.curr, 4, 1, border_of(th))
+	canvas.stroke_rounded_rect(c, g.curr, ui.scale_at(g.scale, CHIP_RADIUS), ui.scale_at(g.scale, ui.BORDER_W), border_of(th))
 }
 
 metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, line_h: i32) {
@@ -667,10 +497,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	}
 	a, _, l := text.metrics(text.ctx, style)
 	return max(0, a), max(0, l)
-}
-
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
 }
 
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
@@ -721,12 +547,11 @@ append_dec :: proc(buf: []u8, n: int, v: u32) -> int {
 // pill and the R:G:B:A numeric readout under it, both
 // from stack buffers (zero alloc).
 paint_readout :: proc(c: ^canvas.Canvas, g: Geom, cfg: Config, text: ui.Text_Iface, th: theme.Theme, cur: canvas.Color) {
-	style := ui.Text_Style{size_px = font_size_of(th)}
-	ascent, line_h := metrics_of(text, style)
+	style := ui.Text_Style{size_px = ui.scale_at(g.scale, font_size_of(th))}
 	hexbuf: [9]u8
 	hexs := format_hex(cur, cfg.show_alpha, hexbuf[:])
 	if g.hex_rect.w > 0 && g.hex_rect.h > 0 && len(hexs) > 0 {
-		base := baseline_in(g.hex_rect.y, g.hex_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.hex_rect.y, g.hex_rect.h, style)
 		draw_line(c, text, hexs, g.hex_rect.x, base, style, text_color_of(th), g.hex_rect.w)
 	}
 	if g.rgba_rect.w > 0 && g.rgba_rect.h > 0 {
@@ -740,7 +565,7 @@ paint_readout :: proc(c: ^canvas.Canvas, g: Geom, cfg: Config, text: ui.Text_Ifa
 		n = append_dec(buf[:], n, u32(b8))
 		n = append_str(buf[:], n, " A:")
 		n = append_dec(buf[:], n, u32(a8))
-		base := baseline_in(g.rgba_rect.y, g.rgba_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.rgba_rect.y, g.rgba_rect.h, style)
 		draw_line(c, text, string(buf[:n]), g.rgba_rect.x, base, style, muted_color_of(th), g.rgba_rect.w)
 	}
 }

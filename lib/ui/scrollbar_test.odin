@@ -23,30 +23,30 @@ sb_filler_ids := [40]string{
 // Interactive tree: stretch-content column whose buttons span
 // the full viewport width, i.e. underneath the scrollbar lane.
 sb_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
 	for id in sb_btn_ids {
-		_, _ = button(&r.ctx, id, "Row", {})
+		_ = button(&r.ctx, "Row", {id = id})
 	}
 	for id in sb_filler_ids[:30] {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 sb_labels_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 8})
 	for id in sb_filler_ids {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 sb_view :: proc(t: ^testing.T, r: ^Rig) -> i32 {
@@ -224,12 +224,11 @@ test_scrollbar_slim_paint_lane_and_overrides :: proc(t: ^testing.T) {
 	rig_frame(t, r, sb_labels_draw)
 	th := &r.theme
 	g := sb_geom(t, r)
-	testing.expect(t, g.lane.w == 12 && g.track.w == 6 && g.thumb.w == 6, "painted track/thumb slim 6px in 12px lane")
+	testing.expect(t, g.lane.w == 10 && g.track.w == 4 && g.thumb.w == 4, "thumb slim 4px in 10px lane")
 	testing.expect(t, g.track.x == g.lane.x + 3 && g.thumb.x == g.lane.x + 3, "slim paint centred in lane")
 	testing.expect(t, 2 * g.lane.x + g.lane.w == 2 * g.track.x + g.track.w, "same centreline")
 	testing.expect(t, hit_test(&r.ctx, 0, g.lane.x + 2, g.track.y + g.thumb.h + 12) == sb_view(t, r), "pad-8 content column does not steal lane hit")
-	// Track row below the thumb: exactly the 6 painted columns
-	// carry the track tone; both lane edges stay surface.
+	// Below the thumb no track is painted; the lane stays surface.
 	track_y := g.track.y + g.thumb.h + 12
 	n := 0
 	for x in g.lane.x..<g.lane.x + g.lane.w {
@@ -237,26 +236,26 @@ test_scrollbar_slim_paint_lane_and_overrides :: proc(t: ^testing.T) {
 			n += 1
 		}
 	}
-	testing.expect(t, n == 6, "exactly 6 track pixels wide")
+	testing.expect(t, n == 0, "no track pixels")
 	testing.expect(t, px_at(r, g.lane.x, track_y) == u32(th.surface), "left lane edge unpainted")
 	testing.expect(t, px_at(r, g.lane.x + g.lane.w - 1, track_y) == u32(th.surface), "right lane edge unpainted")
-	// Thumb row: exactly 6 thumb pixels, edges unpainted.
+	// Thumb row: exactly 4 thumb pixels, edges unpainted.
 	thumb_y := g.thumb.y + g.thumb.h / 2
 	m := 0
 	for x in g.lane.x..<g.lane.x + g.lane.w {
-		if px_at(r, x, thumb_y) == u32(th.thumb) {
+		if px_at(r, x, thumb_y) == over(th.surface, th.thumb) {
 			m += 1
 		}
 	}
-	testing.expect(t, m == 6 && px_at(r, g.track.x + 3, thumb_y) == u32(th.thumb), "slim thumb pixels centred")
-	// Theme override: a 20px lane paints 10px.
+	testing.expect(t, m == 4 && px_at(r, g.track.x + 2, thumb_y) == over(th.surface, th.thumb), "slim thumb pixels centred")
+	// Theme override: a 20px lane paints 14px.
 	r2 := rig_make(t)
 	defer rig_free(r2)
 	r2.theme.scrollbar_w = 20
 	rig_frame(t, r2, sb_labels_draw)
 	g2 := sb_geom(t, r2)
-	testing.expect(t, g2.lane.w == 20 && g2.track.w == 10 && g2.track.x == g2.lane.x + 5, "override lane paints half")
-	// 2x scale: 24px lane paints 12px (6 logical).
+	testing.expect(t, g2.lane.w == 20 && g2.track.w == 14 && g2.track.x == g2.lane.x + 3, "override lane keeps the 3px inset")
+	// 2x scale: 20px lane paints 8px (4 logical).
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 100, 100, 2000) == nil, "scaled frame_begin")
 	sb_labels_draw(r)
 	cm, fe := frame_end(&r.ctx)
@@ -265,7 +264,7 @@ test_scrollbar_slim_paint_lane_and_overrides :: proc(t: ^testing.T) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "scaled ack")
 	}
 	g3 := sb_geom(t, r)
-	testing.expect(t, g3.lane.w == 24 && g3.track.w == 12 && g3.track.x == g3.lane.x + 6, "scaled lane paints half")
+	testing.expect(t, g3.lane.w == 20 && g3.track.w == 8 && g3.track.x == g3.lane.x + 6, "scaled lane scales the inset")
 }
 
 clip_sb_subtree :: proc(r: ^Rig, root_idx: i32, clip: canvas.Rect) {
@@ -324,16 +323,16 @@ test_scrollbar_later_sibling_still_wins :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	// Build the sibling tree directly (manual frame).
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "sibling frame_begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 8})
 	for id in sb_filler_ids[:24] {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_, _ = button(&r.ctx, "late", "Late", {align = .Start})
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	_ = button(&r.ctx, "Late", {id = "late", align = .Start})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "sibling frame commits")
 	if context_needs_ack(&r.ctx) {

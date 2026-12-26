@@ -46,7 +46,7 @@ ct_shape_run :: proc(
 	}
 	for g in tmp {
 		append(out, Abs_Glyph{
-			font = g.font,
+			font = int(g.font),
 			cluster = int(g.cluster),
 			id = u16(g.id),
 			advance = g.advance,

@@ -238,14 +238,14 @@ test_clock_regression_and_saturation :: proc(t: ^testing.T) {
 test_draw_corners_exact_geometry :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	// "Hello" = 30px; w = 2+16+30+6+24(dismiss) = 78, h = 2+8+24 = 34.
+	// "Hello" = 30px; w = 2+22+30+10+24(dismiss) = 88, h = 2+16+18(line) = 36.
 	cases := [4]struct {
 		corner: Corner,
 		x, y:   i32,
 	}{
-		{.Bottom_Right, 230, 194},
-		{.Bottom_Left, 12, 194},
-		{.Top_Right, 230, 12},
+		{.Bottom_Right, 220, 192},
+		{.Bottom_Left, 12, 192},
+		{.Top_Right, 220, 12},
 		{.Top_Left, 12, 12},
 	}
 	for tc in cases {
@@ -254,7 +254,7 @@ test_draw_corners_exact_geometry :: proc(t: ^testing.T) {
 		push(&r.st, .Info, "Hello", 0)
 		testing.expect(t, draw(&r.st, rig_canvas(r), iface_of(r), r.th), "draw succeeds")
 		rect := r.st.slots[0].rect
-		testing.expect(t, rect.w == 78 && rect.h == 34, "card sized to message + dismiss + padding")
+		testing.expect(t, rect.w == 88 && rect.h == 36, "card sized to message + dismiss + padding")
 		testing.expect(t, rect.x == tc.x && rect.y == tc.y, "card anchored in the requested corner at 12px")
 		testing.expect(t, count_color_in(r, rect, u32(r.th.surface)) > 0, "surface fill painted")
 		testing.expect(t, count_color_in(r, rect, u32(r.th.text)) > 0, "message ink painted")
@@ -325,8 +325,8 @@ test_semantic_borders :: proc(t: ^testing.T) {
 		border: canvas.Color,
 	}{
 		{.Info, r.th.border},
-		{.Success, r.th.accent},
-		{.Warning, WARNING_BORDER},
+		{.Success, r.th.success},
+		{.Warning, r.th.warning},
 		{.Error, r.th.danger_border},
 	}
 	for tc in cases {
@@ -354,7 +354,7 @@ test_action_click_pair :: proc(t: ^testing.T) {
 	down := send_down(&r.st, ax, ay)
 	testing.expect(t, down.handled && down.action_id == 0 && count(&r.st) == 1, "down arms only, does not activate")
 	testing.expect(t, draw(&r.st, rig_canvas(r), iface_of(r), r.th), "redraw while pressed")
-	testing.expect(t, count_color_in(r, act, u32(shade(r.th.accent, 85, 100))) > 0, "pressed action fill painted")
+	testing.expect(t, count_color_in(r, act, u32(r.th.accent_hover)) > 0, "pressed action fill painted")
 	up := send_up(&r.st, ax, ay)
 	testing.expect(t, up.handled && up.action_id == id && up.dismissed_id == 0, "matched up activates the action")
 	testing.expect(t, count(&r.st) == 0, "action click dismisses the toast")

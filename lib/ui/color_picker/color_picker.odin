@@ -43,13 +43,16 @@ HSVA :: struct {
 // wheel. show_swatches adds preset rows at the bottom:
 // presets when non-empty (at most MAX_PRESETS are used),
 // otherwise the built-in 16-color palette. disabled ignores
-// all input and paints a dimmed picker.
+// all input and paints a dimmed picker. scale is the frame scale
+// in permille (ui.scale_of; 0 = 1000). bounds is in canvas pixels,
+// every size constant of this package in logical px.
 Config :: struct {
 	bounds: canvas.Rect,
 	show_alpha: bool,
 	show_swatches: bool,
 	presets: []canvas.Color,
 	disabled: bool,
+	scale: i32,
 }
 
 // Result is returned by input(). handled is true when the
@@ -65,6 +68,11 @@ Result :: struct {
 // MAX_PRESETS caps the preset rows; longer preset slices are
 // truncated to the first MAX_PRESETS entries.
 MAX_PRESETS :: 32
+
+// scale_for is the permille scale cfg is laid out at.
+scale_for :: proc(cfg: Config) -> i32 {
+	return cfg.scale if cfg.scale > 0 else 1000
+}
 
 // PAD is the inner padding (px) between the picker bounds
 // and every laid-out element, on all four sides: the wheel,
@@ -148,37 +156,6 @@ Drag_Target :: enum {
 	Alpha,
 }
 
-// Geom is the laid-out picker geometry for one Config: hit
-// rects recomputed by compute_geom and stored by draw().
-// inner_rect is bounds inset by PAD; every other rect lies
-// inside it. wheel is the Hue wheel square (sv/hue legacy
-// aliases of it; the center of sv is the SV triangle
-// centroid). curr is the single preview chip; prev is a
-// legacy field kept for existing callers, always zero now.
-// cx/cy is the wheel center in continuous canvas coordinates
-// (pixel centers at +0.5); r_outer/r_inner/r_tri are radii.
-Geom :: struct {
-	bounds: canvas.Rect,
-	inner_rect: canvas.Rect,
-	wheel: canvas.Rect,
-	sv: canvas.Rect,
-	hue: canvas.Rect,
-	alpha: canvas.Rect,
-	curr: canvas.Rect,
-	prev: canvas.Rect,
-	hex_rect: canvas.Rect,
-	rgba_rect: canvas.Rect,
-	presets: [MAX_PRESETS]canvas.Rect,
-	preset_n: int,
-	show_alpha: bool,
-	valid: bool,
-	cx: f32,
-	cy: f32,
-	r_outer: f32,
-	r_inner: f32,
-	r_tri: f32,
-}
-
 // State is the retained picker state: the current HSVA color,
 // the original color init() started from, the last drawn
 // geometry, drag capture, keyboard focus, the tracked
@@ -198,6 +175,7 @@ State :: struct {
 	ptr_valid: bool,
 	pop_open: bool,
 	pop_rect: canvas.Rect,
+	dl_custom: Dl_Custom_State,
 }
 
 clamp01 :: proc(v: f32) -> f32 {
@@ -438,127 +416,6 @@ preset_color_at :: proc(cfg: Config, idx: int) -> canvas.Color {
 
 clamp_rect_in :: proc(r: canvas.Rect, bounds: canvas.Rect) -> canvas.Rect {
 	return canvas.intersect(r, bounds)
-}
-
-// compute_geom lays out the picker inside cfg.bounds: every
-// element sits inside inner_rect (bounds inset by PAD on all
-// sides, shrunk only on bounds too small for PAD plus a
-// minimum wheel), the (wheel + gap + Alpha pill) assembly is
-// centered horizontally inside inner_rect, the single
-// preview chip and the hex readout beside it sit under the
-// assembly, the RGBA readout under that, and the preset
-// swatches in 2 rows (SWATCH_COLS columns) at the bottom. On
-// short bounds the readout row drops first, then the preview
-// row shrinks; every rect is clamped inside bounds. valid is
-// false when no wheel of at least MIN_SIDE px fits. Pure.
-compute_geom :: proc(cfg: Config) -> Geom {
-	g: Geom
-	b := cfg.bounds
-	b.w = max(0, b.w)
-	b.h = max(0, b.h)
-	g.bounds = b
-	if b.w <= 0 || b.h <= 0 {
-		return g
-	}
-	pad_x: i32 = PAD
-	if b.w < 2 * PAD + MIN_SIDE {
-		pad_x = max(0, (b.w - MIN_SIDE) / 2)
-	}
-	pad_y: i32 = PAD
-	if b.h < 2 * PAD + MIN_SIDE {
-		pad_y = max(0, (b.h - MIN_SIDE) / 2)
-	}
-	inner := canvas.Rect{sat_add(b.x, pad_x), sat_add(b.y, pad_y), max(0, b.w - 2 * pad_x), max(0, b.h - 2 * pad_y)}
-	g.inner_rect = inner
-	n := preset_count_of(cfg)
-	cols := min(max(n, 1), SWATCH_COLS)
-	rows := 0
-	if n > 0 {
-		rows = (n + cols - 1) / cols
-	}
-	readout_h: i32 = READOUT_H
-	preview_h: i32 = PREVIEW_H
-	swatch_extra: i32 = 0
-	if rows > 0 {
-		swatch_extra = ROW_GAP + i32(rows) * SWATCH_H + i32(rows - 1) * SWATCH_GAP
-	}
-	bottom := preview_h + ROW_GAP + readout_h + swatch_extra
-	top_avail := inner.h - bottom
-	if top_avail < 16 {
-		readout_h = 0
-		bottom = preview_h + swatch_extra
-		top_avail = inner.h - bottom
-	}
-	if top_avail < 8 {
-		readout_h = 0
-		preview_h = max(0, inner.h - 8 - swatch_extra)
-		bottom = preview_h + swatch_extra
-		top_avail = inner.h - bottom
-	}
-	avail_w := inner.w
-	if cfg.show_alpha {
-		avail_w = max(0, inner.w - ALPHA_W - ALPHA_GAP)
-	}
-	side := max(i32(0), min(avail_w, top_avail))
-	if side < MIN_SIDE {
-		return g
-	}
-	g.valid = true
-	assembly_w := side
-	if cfg.show_alpha {
-		assembly_w = sat_add(assembly_w, sat_add(ALPHA_GAP, ALPHA_W))
-	}
-	assembly_x := sat_add(inner.x, max(0, (inner.w - assembly_w) / 2))
-	g.wheel = canvas.Rect{assembly_x, inner.y, side, side}
-	g.sv = g.wheel
-	g.hue = g.wheel
-	g.cx = f32(assembly_x) + f32(side) / 2
-	g.cy = f32(inner.y) + f32(side) / 2
-	g.r_outer, g.r_inner, g.r_tri = wheel_radii(side)
-	if cfg.show_alpha {
-		alpha_x := sat_add(sat_add(assembly_x, side), ALPHA_GAP)
-		g.alpha = clamp_rect_in(canvas.Rect{alpha_x, inner.y, ALPHA_W, side}, inner)
-		g.show_alpha = g.alpha.w > 0 && g.alpha.h > 0
-	}
-	preview_y := sat_add(sat_add(inner.y, side), ROW_GAP)
-	chip_h := min(CHIP_SIZE, preview_h)
-	chip_w := min(CHIP_SIZE, inner.w)
-	chip_y := sat_add(preview_y, max(0, (preview_h - chip_h) / 2))
-	g.curr = clamp_rect_in(canvas.Rect{inner.x, chip_y, chip_w, chip_h}, b)
-	hex_x := sat_add(sat_add(inner.x, chip_w), 8)
-	hex_w := max(0, sat_sub(sat_add(inner.x, inner.w), hex_x))
-	g.hex_rect = clamp_rect_in(canvas.Rect{hex_x, preview_y, hex_w, preview_h}, b)
-	y_cursor := sat_add(preview_y, preview_h)
-	if readout_h > 0 {
-		y_cursor = sat_add(y_cursor, ROW_GAP)
-		g.rgba_rect = clamp_rect_in(canvas.Rect{inner.x, y_cursor, inner.w, readout_h}, b)
-		y_cursor = sat_add(y_cursor, readout_h)
-	}
-	if rows > 0 {
-		y_cursor = sat_add(y_cursor, ROW_GAP)
-		layout_swatches(&g, inner, n, cols, rows, y_cursor)
-	}
-	return g
-}
-
-// layout_swatches fills g.presets[0..<n] in cols columns and
-// rows rows starting at y, each row centered horizontally
-// inside inner, with SWATCH_GAP px between columns and rows
-// (the last, possibly partial, row centers on its own width).
-layout_swatches :: proc(g: ^Geom, inner: canvas.Rect, n: int, cols: int, rows: int, y: i32) {
-	g.preset_n = n
-	each := max(0, (inner.w - i32(cols - 1) * SWATCH_GAP) / i32(cols))
-	for row in 0 ..< rows {
-		row_n := min(cols, n - row * cols)
-		row_w := i32(row_n) * each + i32(max(row_n - 1, 0)) * SWATCH_GAP
-		row_x := sat_add(inner.x, max(0, (inner.w - row_w) / 2))
-		ry := sat_add(y, i32(row) * sat_add(SWATCH_H, SWATCH_GAP))
-		for col in 0 ..< row_n {
-			idx := row * cols + col
-			px := sat_add(row_x, i32(col) * sat_add(each, SWATCH_GAP))
-			g.presets[idx] = clamp_rect_in(canvas.Rect{px, ry, each, SWATCH_H}, g.bounds)
-		}
-	}
 }
 
 // axis_param maps a pointer coordinate onto [0, 1] across a

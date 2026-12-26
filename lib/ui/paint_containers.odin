@@ -5,51 +5,29 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
+import theme "onaz:ui/theme"
 
-
-// icon_button_bg mirrors widget_bg's Button case with the
-// opts.pressed visual folded into the dispatch press.
+// icon_button_bg is the button fill with the opts.pressed visual: an
+// app-set state, not a dispatch press, so it applies over the fade.
 icon_button_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
-	if n.c_disabled {
-		// A disabled ghost stays transparent: toolbars of
-		// ghost icons must not turn into grey slabs when
-		// nothing is selected; the disabled ink says it.
-		return canvas.Color(0) if n.c_ghost else disabled_bg_of(ctx)
-	}
-	// The opts.pressed visual (c_value) is an app-set state, not
-	// a dispatch press: it applies instantly over the fade.
-	opt_pressed := n.c_value && !n.pressed
-	if n.c_primary {
-		if opt_pressed {
-			return shade(ctx.theme.accent, 85, 100)
-		}
-		return anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
-	}
-	if n.c_danger {
-		base := danger_bg_of(ctx)
-		if opt_pressed {
-			return shade(base, 85, 100)
-		}
-		return anim_state_color(ctx, n, base, tint(base, 10), shade(base, 85, 100))
-	}
-	if opt_pressed {
-		return ctx.theme.pressed
-	}
-	base := ctx.theme.surface
-	if n.c_ghost {
-		base = canvas.Color(0)
-	}
-	return anim_state_color(ctx, n, base, ctx.theme.hover, ctx.theme.pressed)
+	return button_fill(ctx, n, n.c_value && !n.pressed)
 }
 
 // container_corners resolves container/card/icon corners in
 // device px from the node's rounding mode and rect.
 container_corners :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect) -> canvas.Corner_Radii {
-	if n.c_style.has_radius {
-		return canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	if radius, ok := n.c_style.radius.?; ok {
+		return canvas.corners_all(scale_px(ctx, max(0, radius)))
 	}
 	if n.kind == .Chip {
 		return canvas.corners_all(max(0, rect.h / 2))
+	}
+	if n.kind == .Nav_Row {
+		return canvas.corners_all(scale_px(ctx, theme.item_radius_of(ctx.theme)))
+	}
+	if (n.kind == .Card || n.kind == .Settings_Card) && n.c_rounding == .Default {
+		return canvas.corners_all(scale_px(ctx, theme.radius_l_of(ctx.theme)))
 	}
 	return own_button_corners(ctx, n.c_rounding, n.c_corners, rect)
 }
@@ -62,7 +40,7 @@ paint_container_box :: proc(ctx: ^Context, n: ^Node) {
 		return
 	}
 	main := ctx.theme.border
-	bottom := border_bottom_of(ctx)
+	bottom := ctx.theme.border
 	if u32(n.c_style.border) != 0 {
 		main = n.c_style.border
 		bottom = n.c_style.border
@@ -102,7 +80,7 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return nil
 	}
 	rad := scale_px(ctx, ctx.theme.radius)
-	paint_border(ctx, rect, rad, ctx.theme.border, border_bottom_of(ctx))
+	paint_border(ctx, rect, rad, ctx.theme.border, ctx.theme.border)
 	if len(n.c_text) == 0 {
 		return nil
 	}
@@ -119,23 +97,24 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 // underline styles draw the active label strong (bold text
 // colour); inactive labels stay muted in every style.
 paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
 	count := tabs_count_committed(n)
 	pad := cpad_px(ctx, n)
-	style := text_style(ctx, false)
-	bold_style := text_style(ctx, true)
+	style := committed_style(ctx, n, false)
 	tstyle := tabs_style_committed(n)
-	underline := tabs_underline(tstyle)
 	active := clamp(n.c_active, 0, max(0, count - 1))
-	indicator_h := min(rect.h, max(1, scale_px(ctx, 2)))
+	indicator_h := min(rect.h, max(1, scale_px(ctx, TAB_BAR)))
 	bar_y := rect.y + rect.h - indicator_h
 	if tstyle == .Underline_Top {
 		bar_y = rect.y
 	}
+	// The strip line the indicator sits on.
+	line_h := min(rect.h, max(1, scale_px(ctx, BORDER_W)))
+	line_y := rect.y if tstyle == .Underline_Top else rect.y + rect.h - line_h
+	dl.fill_rect(ctx.dl, {rect.x, line_y, rect.w, line_h}, ctx.theme.border)
 	var_err: Error = nil
 	for i: i32 = 0; i < count; i += 1 {
 		seg, ok := tabs_seg_rect(ctx, n, i)
@@ -145,20 +124,19 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		label := tabs_label_at(n.c_text, i)
 		is_active := i == active && count > 0
 		seg_hovered := n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y)
-		if !n.c_disabled && seg_hovered && !is_active {
-			canvas.fill_rect(c, seg, ctx.theme.hover)
+		base: i32
+		if ctx.text.cap_height != nil {
+			text_y := rect.y + indicator_h if tstyle == .Underline_Top else rect.y
+			base = text_baseline(ctx.text, text_y, rect.h - indicator_h, style, true)
+		} else {
+			_, _, plain_h := ctx.text.metrics(ctx.text.ctx, style)
+			base = seg.y + style.size_px * 4 / 5 + max(0, (rect.h - plain_h) / 2)
 		}
-		_, _, plain_h := ctx.text.metrics(ctx.text.ctx, style)
-		base := seg.y + style.size_px * 4 / 5 + max(0, (rect.h - plain_h) / 2)
-		col := ctx.theme.text
+		col := ctx.theme.text if seg_hovered else ctx.theme.muted
 		if n.c_disabled {
 			col = ctx.theme.disabled
-		} else if !is_active {
-			col = ctx.theme.muted
-		}
-		lab_style := style
-		if underline && is_active {
-			lab_style = bold_style
+		} else if is_active {
+			col = theme.accent_ink_of(ctx.theme)
 		}
 		tx := seg.x + pad
 		ref := tab_icon_at(n.c_ph, i)
@@ -166,11 +144,11 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if slot > 0 {
 			icon_size := scale_px(ctx, TAB_ICON_SIZE)
 			iy := seg.y + max(0, (seg.h - icon_size) / 2)
-			draw_icon_ref(c, ref, tx, iy, icon_size, col)
+			record_icon_ref(ctx.dl, ref, tx, iy, icon_size, col)
 			tx += slot
 		}
 		avail := max(0, seg.x + seg.w - pad - tx)
-		if err := draw_text(ctx, tx, base, label, lab_style, col, avail); err != nil && var_err == nil {
+		if err := draw_text(ctx, tx, base, label, style, col, avail); err != nil && var_err == nil {
 			var_err = err
 		}
 		if is_active && count > 0 {
@@ -178,7 +156,7 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 			if n.c_disabled {
 				ind_col = ctx.theme.disabled
 			}
-			canvas.fill_rect(c, {seg.x, bar_y, seg.w, indicator_h}, ind_col)
+			dl.fill_rect(ctx.dl, {seg.x, bar_y, seg.w, indicator_h}, ind_col)
 		}
 	}
 	return var_err
@@ -194,20 +172,19 @@ paint_split_pane :: proc(ctx: ^Context, n: ^Node) {
 	if div.w <= 0 || div.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	col := ctx.theme.border
 	if n.pressed {
 		col = ctx.theme.accent
-	} else if n.hovered {
-		col = border_bottom_of(ctx)
+	} else if n.hovered && ctx.ptr_valid && rect_contains(div, ctx.ptr_x, ctx.ptr_y) {
+		col = theme.control_outline_of(ctx.theme)
 	}
 	bw := max(1, scale_px(ctx, 1))
 	if n.c_vertical {
 		lh := min(bw, div.h)
-		canvas.fill_rect(c, {div.x, div.y + (div.h - lh) / 2, div.w, lh}, col)
+		dl.fill_rect(ctx.dl, {div.x, div.y + (div.h - lh) / 2, div.w, lh}, col)
 	} else {
 		lw := min(bw, div.w)
-		canvas.fill_rect(c, {div.x + (div.w - lw) / 2, div.y, lw, div.h}, col)
+		dl.fill_rect(ctx.dl, {div.x + (div.w - lw) / 2, div.y, lw, div.h}, col)
 	}
 }
 
@@ -220,45 +197,16 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	corners := own_button_corners(ctx, n.c_rounding, n.c_corners, rect)
 	eff_pressed := n.pressed || n.c_value
-	// Border/fill selection mirrors paint_button exactly,
-	// keyed on the dispatch press or the opts.pressed visual.
-	if u32(n.c_style.border) != 0 && !n.c_disabled {
-		paint_border_corners(ctx, rect, corners, n.c_style.border, n.c_style.border)
-	} else if n.c_disabled {
-		if !n.c_ghost {
-			paint_border_corners(ctx, rect, corners, ctx.theme.border, ctx.theme.border)
-		}
-	} else if n.c_primary {
-		fill := widget_bg(ctx, n)
-		if eff_pressed && !n.pressed {
-			fill = shade(ctx.theme.accent, 85, 100)
-		}
-		paint_border_corners(ctx, rect, corners, fill, shade(fill, 3, 4))
-	} else if n.c_danger {
-		main := danger_border_of(ctx)
-		paint_border_corners(ctx, rect, corners, main, shade(main, 85, 100))
-	} else if !n.c_ghost {
-		main := ctx.theme.border
-		bottom := border_bottom_of(ctx)
-		if eff_pressed {
-			main = bottom
-		}
-		paint_border_corners(ctx, rect, corners, main, bottom)
+	paint_control_border(ctx, n, corners, eff_pressed)
+	col := control_ink(ctx, n)
+	if n.c_ghost && n.hovered && !n.c_primary && !n.c_danger {
+		col = ctx.theme.text
 	}
-	col := ctx.theme.text
-	if n.c_primary && !n.c_disabled {
-		col = primary_ink(ctx, primary_fill_ref(ctx, n))
+	size := scale_px(ctx, ICON_SIZE)
+	if pad, ok := n.c_style.pad_x.?; ok {
+		size = min(rect.w, rect.h) - 2 * scale_px(ctx, max(0, pad))
 	}
-	if n.c_danger && !n.c_disabled {
-		col = danger_text_of(ctx)
-	}
-	if n.c_disabled {
-		col = ctx.theme.disabled
-	} else if u32(n.c_style.ink) != 0 && !(n.c_ghost && n.hovered && !n.c_primary && !n.c_danger) {
-		col = n.c_style.ink
-	}
-	inset := scale_px(ctx, max(0, n.c_style.pad_x)) if n.c_style.has_pad_x else scale_px(ctx, 4)
-	size := min(rect.w, rect.h) - 2 * inset
+	size = min(size, min(rect.w, rect.h))
 	if size < 1 {
 		size = min(rect.w, rect.h)
 	}
@@ -267,5 +215,5 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	ix := rect.x + (rect.w - size) / 2
 	iy := rect.y + (rect.h - size) / 2
-	draw_icon_ref(&ctx.surface, comm_icon_ref(n), ix, iy, size, col)
+	record_icon_ref(ctx.dl, n.c_icon_ref, ix, iy, size, col)
 }

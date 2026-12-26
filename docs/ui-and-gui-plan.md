@@ -1,7 +1,7 @@
 # High-level GUI and widgets on a fast low-level UI
 
-Status: 2026-12-25. The owner approved building and locked the default style.
-Building starts when the other running work in this repository is finished.
+Status: 2026-12-25. The owner locked the default style and started the build.
+It runs on the branch `ui-next`, in its own worktree, with up to two workers.
 
 This plan covers the split between the two layers and the API refinement of
 `onaz:ui`. The model of the high-level layer (widget structs, build
@@ -20,7 +20,7 @@ procedures, state, handlers) is in [gui-plan.md](gui-plan.md).
 | Languages | Latin, Bangla, Hindi and Arabic scripts from the start. Bangla matters most: it is the owner's language. Chinese and Japanese later |
 | API change | One clean break |
 | Technical choices | Taken from the research below, no need to ask |
-| Building | Up to four DeepSeek workers on a new branch, idiomatic Odin, no hacks. The boss reviews |
+| Building | Up to two DeepSeek workers on the branch `ui-next`, idiomatic Odin, no hacks. The boss reviews |
 
 ## Text position inside controls
 
@@ -276,7 +276,9 @@ one whole layout while we draw 200 separate lines.
 5. **Smoother motion.**
    - Animate to the time the frame is shown, in nanoseconds
      (`wp_presentation`; the compositor clock on Windows).
-   - Draw in the same loop turn as the input (checked: today it waits one).
+   - Drawing in the same loop turn as the input gains almost nothing: when no
+     frame is pending, `wait_events` returns the next one without waiting.
+     Dropped.
    - Scroll length and speed set the duration, not a fixed 200 ms.
    - Keep fractions from high-resolution wheels.
    - Scroll by moving pixels, as designed above.
@@ -340,14 +342,15 @@ We call it "best" only for the rows we win.
 1. `tools/bench_ui`: speed, RAM, missed frames and pixel checksums. This is the
    fixed reference for the No Slowdown rule.
 2. Fixes that need no redesign: instant sibling lookup, large fills, container
-   hover damage, visible-line text cache, drawing right after input, and a
-   failed frame no longer closes the app.
+   hover damage, visible-line text cache, and a failed frame no longer closes
+   the app.
 3. Draw commands, cell hashes and scrolling by moving pixels.
 4. Cached masks, SIMD fills and cached scaled images.
 5. Presentation clock, new scroll curve and Windows frame pacing.
 6. API refinement in one breaking round with automatic IDs, small nodes and
    private internals. The playground, `setup_ui` and docs change with it.
-7. Text quality, the text bridge package and the missing runner storage.
+7. Text quality. The text bridge package and the missing runner storage moved
+   to the first round.
 8. Freeze the `ui` API, then start the `gui` prototype from
    [gui-plan.md](gui-plan.md).
 9. GPU renderer behind the same draw commands.

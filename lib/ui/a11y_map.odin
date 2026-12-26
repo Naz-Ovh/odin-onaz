@@ -2,7 +2,7 @@
 // pure functions of a committed node. Everything here reads
 // only committed node fields (plus the override side table),
 // so the snapshot built in a11y.odin never needs new Node
-// storage and size_of(Node) stays 1088. No allocation.
+// storage and size_of(Node) stays 960. No allocation.
 package ui
 
 // a11y_role maps a widget kind to its accessibility role.
@@ -144,7 +144,7 @@ a11y_is_text_kind :: proc(kind: Kind) -> bool {
 
 // a11y_name_desc resolves the accessible name and description
 // for one committed node. Precedence: explicit side-table
-// override (ov_name/ov_desc from opts.a11y_*), then the
+// override (ov_name/ov_desc from Common_Opts), then the
 // widget's own label/name slots (c_name already encodes
 // "opts.name or label" via set_props on most kinds; the
 // exceptions below read c_text/title slots directly), then a

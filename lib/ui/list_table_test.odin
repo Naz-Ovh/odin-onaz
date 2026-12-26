@@ -99,9 +99,9 @@ lt_get_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
 
 lt_frame_list :: proc(t: ^testing.T, r: ^Rig, st: ^LT_App) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "lt list begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	st.res, _ = list(&r.ctx, "list", st.rows, st.sel, st, lt_get_row, {disabled = st.disabled, grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	st.res = list(&r.ctx, st.rows, &st.sel, st, lt_get_row, {id = "list", disabled = st.disabled, grow = 1})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "lt list commits")
 	if context_needs_ack(&r.ctx) {
@@ -111,20 +111,13 @@ lt_frame_list :: proc(t: ^testing.T, r: ^Rig, st: ^LT_App) {
 
 lt_frame_table :: proc(t: ^testing.T, r: ^Rig, st: ^LT_App) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "lt table begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	st.tres, _ = table(&r.ctx, "table", st.cols[:], st.rows, st.sel, st, lt_get_cell, {disabled = st.disabled, grow = 1, sort_col = st.sort_col, sort_desc = st.sort_desc})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	st.tres = table(&r.ctx, st.cols[:], st.rows, &st.sel, st, lt_get_cell, {id = "table", disabled = st.disabled, grow = 1, sort_col = st.sort_col, sort_desc = st.sort_desc})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "lt table commits")
 	if context_needs_ack(&r.ctx) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "lt table ack")
-	}
-}
-
-lt_adopt_list :: proc(t: ^testing.T, r: ^Rig, st: ^LT_App) {
-	lt_frame_list(t, r, st)
-	if st.res.changed {
-		st.sel = st.res.selected
 	}
 }
 
@@ -155,7 +148,7 @@ test_list_virtualization_visible_only :: proc(t: ^testing.T) {
 	testing.expect(t, st.calls > 0 && st.calls <= 25, "10k rows: frame queries only visible rows")
 	testing.expect(t, st.min_row == 0 && st.max_row < 25, "visible range starts at top")
 	idx := lt_idx(t, r, "list")
-	testing.expect(t, r.ctx.nodes[idx].content_h == 10000 * 24, "content height covers all rows")
+	testing.expect(t, r.ctx.nodes[idx].content_h == 10000 * 28, "content height covers all rows")
 	st.calls = 0
 	lt_frame_list(t, r, &st)
 	testing.expect(t, st.calls <= 25, "idle frame re-queries at most the visible range")
@@ -176,7 +169,7 @@ test_list_wheel_and_scrollbar_drag :: proc(t: ^testing.T) {
 	testing.expect(t, handled && r.ctx.nodes[idx].scroll_y == 48, "wheel scrolls list by dy")
 	st.calls, st.min_row, st.max_row = 0, -1, -1
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.min_row == 2, "visible range follows wheel scroll")
+	testing.expect(t, st.min_row == 1, "visible range follows wheel scroll")
 	_ = lt_send(t, r, Event(Pointer_Wheel{x = rect.x + 20, y = rect.y + 20, dy = -48}))
 	testing.expect(t, r.ctx.nodes[idx].scroll_y == 0, "wheel up returns to top")
 	g0, _ := lt_scrollbar_geom(&r.ctx, idx)
@@ -211,24 +204,24 @@ test_list_click_keyboard_autoscroll_activation :: proc(t: ^testing.T) {
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "pointer cursor over list rows")
 	lt_down_up(t, r, rect.x + 20, rect.y + 2 * 24 + 12)
 	testing.expect(t, r.ctx.focus_idx == idx, "click focuses list")
-	lt_adopt_list(t, r, &st)
-	testing.expect(t, st.res.changed && st.res.selected == 2 && st.sel == 2, "row 2 click selects")
+	lt_frame_list(t, r, &st)
+	testing.expect(t, st.res.changed && st.sel == 2, "row 2 click selects")
 	lt_frame_list(t, r, &st)
 	testing.expect(t, !st.res.changed, "selection settled after adopt")
 	testing.expect(t, v1_key(t, r, .Down), "Down handled")
-	lt_adopt_list(t, r, &st)
+	lt_frame_list(t, r, &st)
 	testing.expect(t, st.sel == 3 && st.res.changed, "Down moves selection")
 	testing.expect(t, v1_key(t, r, .Up), "Up handled")
-	lt_adopt_list(t, r, &st)
+	lt_frame_list(t, r, &st)
 	testing.expect(t, st.sel == 2, "Up moves selection back")
 	testing.expect(t, v1_key(t, r, .End), "End handled")
 	testing.expect(t, r.ctx.nodes[idx].scroll_y == lt_max_scroll(&r.ctx, &r.ctx.nodes[idx]), "End auto-scrolls to max")
 	st.calls, st.min_row, st.max_row = 0, -1, -1
-	lt_adopt_list(t, r, &st)
+	lt_frame_list(t, r, &st)
 	testing.expect(t, st.sel == 9999 && st.min_row > 9900, "End selects last row and paints it")
 	testing.expect(t, st.calls <= 25, "last page stays virtualized")
 	testing.expect(t, v1_key(t, r, .Home), "Home handled")
-	lt_adopt_list(t, r, &st)
+	lt_frame_list(t, r, &st)
 	testing.expect(t, st.sel == 0 && r.ctx.nodes[idx].scroll_y == 0, "Home selects first and scrolls top")
 	testing.expect(t, v1_key(t, r, .Enter), "Enter handled")
 	lt_frame_list(t, r, &st)
@@ -250,7 +243,7 @@ test_table_sort_toggle_and_divider_drag :: proc(t: ^testing.T) {
 	lt_frame_table(t, r, &st)
 	idx := lt_idx(t, r, "table")
 	rect := r.ctx.nodes[idx].c_rect
-	testing.expect(t, lt_header_h(&r.ctx) == 26, "sticky header is 26 logical px")
+	testing.expect(t, lt_header_h(&r.ctx) == 28, "sticky header is 28 logical px")
 	testing.expect(t, lt_divider_at(&r.ctx, &r.ctx.nodes[idx], rect.x + 80, rect.y + 13) == 0, "divider at col0/col1 boundary")
 	lt_down_up(t, r, rect.x + 80 + 40, rect.y + 13)
 	lt_frame_table(t, r, &st)
@@ -295,19 +288,17 @@ test_table_row_click_keyboard :: proc(t: ^testing.T) {
 	lt_frame_table(t, r, &st)
 	idx := lt_idx(t, r, "table")
 	rect := r.ctx.nodes[idx].c_rect
-	testing.expect(t, st.res.selected == 0 || true, "table frame built")
+	testing.expect(t, st.sel == 0 || true, "table frame built")
 	lt_down_up(t, r, rect.x + 20, rect.y + 26 + 24 + 12)
 	lt_frame_table(t, r, &st)
-	testing.expect(t, st.tres.changed && st.tres.selected == 1, "body row click selects (header offset)")
-	st.sel = st.tres.selected
+	testing.expect(t, st.tres.changed && st.sel == 1, "body row click selects (header offset)")
 	testing.expect(t, r.ctx.focus_idx == idx, "table takes focus")
 	testing.expect(t, v1_key(t, r, .Down), "table Down handled")
 	lt_frame_table(t, r, &st)
-	testing.expect(t, st.tres.selected == 2 && st.tres.changed, "table Down moves selection")
-	st.sel = st.tres.selected
+	testing.expect(t, st.sel == 2 && st.tres.changed, "table Down moves selection")
 	testing.expect(t, v1_key(t, r, .End), "table End handled")
 	lt_frame_table(t, r, &st)
-	testing.expect(t, st.tres.selected == 99, "table End selects last row")
+	testing.expect(t, st.sel == 99, "table End selects last row")
 	_ = lt_send(t, r, Event(Pointer_Move{x = rect.x + 20, y = rect.y + 26 + 12}))
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "pointer cursor over table body")
 }
@@ -325,7 +316,7 @@ test_list_table_disabled :: proc(t: ^testing.T) {
 	lt_down_up(t, r, rect.x + 20, rect.y + 36)
 	testing.expect(t, r.ctx.focus_idx != idx, "disabled list never focuses")
 	lt_frame_list(t, r, &st)
-	testing.expect(t, !st.res.changed && st.res.selected == 0, "disabled list ignores clicks")
+	testing.expect(t, !st.res.changed && st.sel == 0, "disabled list ignores clicks")
 	_ = lt_send(t, r, Event(Pointer_Move{x = rect.x + 20, y = rect.y + 12}))
 	testing.expect(t, cursor_kind(&r.ctx) == .Default, "disabled list default cursor")
 	lt_frame_table(t, r, &st)
@@ -347,30 +338,32 @@ test_list_rollback_keeps_pending_selection :: proc(t: ^testing.T) {
 	rect := r.ctx.nodes[idx].c_rect
 	lt_down_up(t, r, rect.x + 20, rect.y + 3 * 24 + 12)
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "rollback frame begins")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = list(&r.ctx, "list", st.rows, st.sel, &st, lt_get_row, {grow = 1})
-	_, _ = button(&r.ctx, "dup", "A")
-	_, derr := button(&r.ctx, "dup", "B")
-	testing.expect(t, derr == Ui_Error.Duplicate_Id, "duplicate id latches")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = list(&r.ctx, st.rows, &st.sel, &st, lt_get_row, {id = "list", grow = 1})
+	_ = button(&r.ctx, "A", {id = "dup"})
+	_ = button(&r.ctx, "B", {id = "dup"})
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "a repeated id is numbered, no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	cm, fe := frame_end(&r.ctx)
-	testing.expect(t, !cm && fe == Ui_Error.Duplicate_Id, "frame rolls back")
+	testing.expect(t, !cm && fe == Ui_Error.Frame_Order, "frame rolls back")
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.res.changed && st.res.selected == 3, "pending selection survives rollback once")
-	st.sel = st.res.selected
+	testing.expect(t, st.res.changed && st.sel == 3, "pending selection survives rollback once")
 	lt_frame_list(t, r, &st)
 	testing.expect(t, !st.res.changed, "selection applies exactly once after rollback")
 }
 
 lt_draw_both :: proc(r: ^Rig, st: ^LT_App) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	rows := 10000
 	if r.step > 0 {
 		rows = 500
 	}
-	_, _ = list(&r.ctx, "list", rows, r.step, st, lt_get_row, {grow = 1})
-	_, _ = table(&r.ctx, "table", st.cols[:], 100, r.step, st, lt_get_cell, {grow = 1, sort_col = r.step - 1, sort_desc = r.step == 2})
-	_ = end(&r.ctx)
+	list_sel, table_sel := r.step, r.step
+	_ = list(&r.ctx, rows, &list_sel, st, lt_get_row, {id = "list", grow = 1})
+	_ = table(&r.ctx, st.cols[:], 100, &table_sel, st, lt_get_cell, {id = "table", grow = 1, sort_col = r.step - 1, sort_desc = r.step == 2})
+	end(&r.ctx)
 }
 
 @(test)
@@ -424,10 +417,11 @@ test_list_table_no_allocations :: proc(t: ^testing.T) {
 	g: Counting_Guard
 	ls_guard_install(&g)
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "guarded begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = list(&r.ctx, "list", 10000, 3, &st, lt_get_row, {grow = 1})
-	_, _ = table(&r.ctx, "table", st.cols[:], 10000, 3, &st, lt_get_cell, {grow = 1, sort_col = 0})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	list_sel, table_sel := 3, 3
+	_ = list(&r.ctx, 10000, &list_sel, &st, lt_get_row, {id = "list", grow = 1})
+	_ = table(&r.ctx, st.cols[:], 10000, &table_sel, &st, lt_get_cell, {id = "table", grow = 1, sort_col = 0})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "guarded list/table frame commits")
 	if context_needs_ack(&r.ctx) {
@@ -437,4 +431,79 @@ test_list_table_no_allocations :: proc(t: ^testing.T) {
 	testing.expect(t, calls == 0, "list/table build/layout/paint made no allocations")
 	testing.expect(t, st.calls <= 60, "guarded frame still queries only visible rows")
 	_ = canvas.Color(0)
+}
+
+Sort_Stale_App :: struct {
+	cols:     [2]Table_Column,
+	order:    [3]string,
+	reversed: bool,
+	sort_col: int,
+}
+
+sort_stale_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
+	_ = buf
+	app := cast(^Sort_Stale_App)user
+	if row < 0 || row >= len(app.order) {
+		return ""
+	}
+	idx := len(app.order) - 1 - row if app.reversed else row
+	if col == 0 {
+		return app.order[idx]
+	}
+	return "1" if idx == 0 else ("2" if idx == 1 else "3")
+}
+
+// Re-ordering app-backed row strings without changing Table node
+// properties (including after a header click) must never leave stale rows.
+@(test)
+test_table_sort_no_stale_rows :: proc(t: ^testing.T) {
+	part := rig_make(t)
+	full := rig_make(t)
+	defer rig_free(part)
+	defer rig_free(full)
+	st: Sort_Stale_App
+	st.cols[0] = {"Name", 90, 48, .Left, true, false, 0}
+	st.cols[1] = {"Val", 60, 48, .Right, true, false, 0}
+	st.order = {"Alpha", "Beta", "Gamma"}
+	st.sort_col = 0
+
+	render := proc(t: ^testing.T, r: ^Rig, st: ^Sort_Stale_App, force_full: bool) -> Table_Result {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		if force_full {
+			for &p in r.pixels { p = 0xDEADBEEF }
+			testing.expect(t, context_damage_all(&r.ctx) == nil)
+		}
+		column(&r.ctx, {id = "root", pad = 8, grow = 1})
+		sel := -1
+		tres := table(&r.ctx, st.cols[:], len(st.order), &sel, st, sort_stale_cell, {id = "tbl", grow = 1, sort_col = st.sort_col})
+		end(&r.ctx)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil)
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
+		return tres
+	}
+
+	_ = render(t, part, &st, false)
+	// Click sortable header column 0, then reorder app-backed data while
+	// keeping sort_col/Table node properties unchanged on the next frame.
+	tidx := find_id(&part.ctx, "tbl")
+	testing.expect(t, tidx > 0)
+	trect := part.ctx.nodes[tidx].c_rect
+	click(t, part, trect.x + 20, trect.y + 8)
+	res := render(t, part, &st, false)
+	testing.expect(t, res.sort_changed, "header click reported sort_changed")
+	st.reversed = true
+	// Next frame keeps Table opts identical (same sort_col=0, sort_desc=false);
+	// only the strings returned by get_cell change.
+	_ = render(t, part, &st, false)
+	_ = render(t, full, &st, true)
+	mismatch := 0
+	for i in 0..<len(part.pixels) {
+		if part.pixels[i] != full.pixels[i] {
+			mismatch += 1
+		}
+	}
+	testing.expect_value(t, mismatch, 0)
 }

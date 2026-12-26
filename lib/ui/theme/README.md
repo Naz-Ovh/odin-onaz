@@ -34,13 +34,10 @@ accent preferences and applies overrides after `init`.
   `control_outline` (the identifying stroke for unchecked
   checkbox/radio boxes, the off toggle track/knob, the slider
   thumb and floating panel edges; `control_outline_of` falls
-  back to `border_bottom`, then `border`). Light
-  `control_outline` is the shipped `border_bottom` tone; dark
-  is `#7D8894`, meeting 3:1 against the dark surfaces it sits
+  back to `border_bottom`, then `border`). Dark
+  `control_outline` is `#79837d`, meeting 3:1 against the dark surfaces it sits
   on (WCAG 1.4.11, asserted in ui/dark_contrast_test.odin).
-  Dark `thumb` is the same tone and dark `surface_2` is
-  `#222933` (a subtle step from `surface`, not a near-black
-  slab). See tokens.odin accessors and `set_accent`.
+  See tokens.odin accessors and `set_accent`.
   `set_accent` also derives `accent_text` via `on_accent_ink`
   (white or black, whichever contrasts more against the accent;
   `contrast_ratio` is the WCAG ratio), so text on an accent
@@ -57,14 +54,13 @@ accent preferences and applies overrides after `init`.
   `focus_ring_w` 1..16, `scrollbar_w` 1..64. The scrollbar width sets
   the hit area (default 12px); the visible rail and thumb use half
   that width, rounded up. The zero `Theme` is
-  invalid. Built-in defaults are the one shared Precision Compact
-  skin for light and dark: `font_size` 13, `pad` 8 (leaves use
-  half, 4px, vertically), default spacing `gap` 6, near-square
-  `radius` 2. Accent is deep emerald `#087B47` with white ink in
-  light and bright green `#49D68B` with dark ink in dark; focus,
-  selection, progress and the checked box derive from `accent`/`focus`
-  so a host override recolours every accent use. All tokens stay
-  caller-overridable after `init`/`init_dark`.
+  invalid.
+
+The built-in defaults are the locked look in
+[`docs/design/final-style.md`](../../../docs/design/final-style.md).
+`init_plain(^Theme)` fills a look without that style. All tokens stay
+caller-overridable after any `init`. `set_accent` updates the accent
+and its derived tones; assigning `accent` alone keeps `accent_hover`.
 
 ## Browser (js_wasm32) builds
 

@@ -174,6 +174,7 @@ Stroke_Open :: struct {
 	start_pt:  [2]f32,
 	curr:      [2]f32,
 	dir_in:    [2]f32,
+	len_in:    f32,
 	first_dir: [2]f32,
 	last_pt:   [2]f32,
 	has_curr:  bool,
@@ -189,7 +190,7 @@ stroke_open_feed :: proc(st: ^Stroke_Open, p: [2]f32) {
 		return
 	}
 	if !st.has_prev {
-		d, _ := stroke_dir(st.curr, p)
+		d, seg_len := stroke_dir(st.curr, p)
 		if d == {} {
 			return
 		}
@@ -202,19 +203,21 @@ stroke_open_feed :: proc(st: ^Stroke_Open, p: [2]f32) {
 		st.curr = p
 		st.has_prev = true
 		st.dir_in = d
+		st.len_in = seg_len
 		return
 	}
-	d_out, _ := stroke_dir(st.curr, p)
+	d_out, len_out := stroke_dir(st.curr, p)
 	if d_out == {} {
 		return
 	}
 	buf: [24][2]f32
-	count := stroke_join_points(st.curr, st.dir_in, d_out, 1, st.norm.half, st.norm, &buf)
+	count := stroke_join_points(st.curr, st.dir_in, d_out, 1, st.norm.half, min(st.len_in, len_out), st.norm, &buf)
 	for i in 0 ..< count {
 		stroke_emitter_point(st.em, buf[i])
 	}
 	st.curr = p
 	st.dir_in = d_out
+	st.len_in = len_out
 }
 
 @(private)
@@ -258,6 +261,7 @@ stroke_open_right :: proc(st: ^Stroke_Open, points: [][2]f32, closed: bool, tota
 	}
 	curr := first
 	dir_in: [2]f32
+	len_in: f32
 	has_dir := false
 	for {
 		p, nok := stroke_seq_next(&seq)
@@ -265,26 +269,28 @@ stroke_open_right :: proc(st: ^Stroke_Open, points: [][2]f32, closed: bool, tota
 			break
 		}
 		if !has_dir {
-			d, _ := stroke_dir(curr, p)
+			d, seg_len := stroke_dir(curr, p)
 			if d == {} {
 				continue
 			}
 			dir_in = d
+			len_in = seg_len
 			curr = p
 			has_dir = true
 			continue
 		}
-		d_out, _ := stroke_dir(curr, p)
+		d_out, len_out := stroke_dir(curr, p)
 		if d_out == {} {
 			continue
 		}
 		buf: [24][2]f32
-		count := stroke_join_points(curr, dir_in, d_out, 1, st.norm.half, st.norm, &buf)
+		count := stroke_join_points(curr, dir_in, d_out, 1, st.norm.half, min(len_in, len_out), st.norm, &buf)
 		for i in 0 ..< count {
 			stroke_emitter_point(st.em, buf[i])
 		}
 		curr = p
 		dir_in = d_out
+		len_in = len_out
 	}
 	if !has_dir {
 		return
@@ -412,18 +418,19 @@ stroke_closed_vertex :: proc(em: ^Stroke_Emitter, norm: ^Stroke_Norm, points: []
 	}
 	v := points[i]
 	d_in, d_out: [2]f32
+	len_in, len_out: f32
 	if reverse {
-		d_in, _ = stroke_dir(points[ni], v)
-		d_out, _ = stroke_dir(v, points[pi])
+		d_in, len_in = stroke_dir(points[ni], v)
+		d_out, len_out = stroke_dir(v, points[pi])
 	} else {
-		d_in, _ = stroke_dir(points[pi], v)
-		d_out, _ = stroke_dir(v, points[ni])
+		d_in, len_in = stroke_dir(points[pi], v)
+		d_out, len_out = stroke_dir(v, points[ni])
 	}
 	if d_in == {} || d_out == {} {
 		return
 	}
 	buf: [24][2]f32
-	count := stroke_join_points(v, d_in, d_out, 1, norm.half, norm, &buf)
+	count := stroke_join_points(v, d_in, d_out, 1, norm.half, min(len_in, len_out), norm, &buf)
 	for j in 0 ..< count {
 		stroke_emitter_point(em, buf[j])
 	}

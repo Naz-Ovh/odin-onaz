@@ -395,6 +395,55 @@ wheel_rows :: proc(acc: ^f64, value: f64) -> i32 {
 // detent (documented in the contract's Pointer_Wheel).
 WHEEL_PIXELS_PER_ROW :: 120
 
+// wheel_flush_compute resolves one wl_pointer.frame wheel update
+// from axis_source, axis_value120, or legacy axis units, keeping
+// fractional remainders in acc_x/acc_y so nothing is dropped.
+@(private, require_results)
+wheel_flush_compute :: proc(
+	acc_x, acc_y: ^f64,
+	axis_x, axis_y: f64,
+	v120_x, v120_y: i32,
+	v120_seen: bool,
+	source: u32,
+	source_seen: bool,
+	scale120: u32,
+) -> (dx, dy, dx_120, dy_120: i32, precise: bool, emit: bool) {
+	if source_seen && (source == POINTER_AXIS_SOURCE_FINGER || source == POINTER_AXIS_SOURCE_CONTINUOUS) {
+		scale := f64(scale120) / 120.0 if scale120 > 0 && scale120 <= 120 * 16 else 1.0
+		acc_x^ += axis_x * scale
+		acc_y^ += axis_y * scale
+		dx = i32(acc_x^)
+		dy = i32(acc_y^)
+		acc_x^ -= f64(dx)
+		acc_y^ -= f64(dy)
+		precise = true
+		emit = dx != 0 || dy != 0
+		return
+	}
+	if v120_seen {
+		dx_120 = v120_x
+		dy_120 = v120_y
+		acc_x^ += f64(v120_x) * (f64(WHEEL_PIXELS_PER_ROW) / 120.0)
+		acc_y^ += f64(v120_y) * (f64(WHEEL_PIXELS_PER_ROW) / 120.0)
+		dx = i32(acc_x^)
+		dy = i32(acc_y^)
+		acc_x^ -= f64(dx)
+		acc_y^ -= f64(dy)
+		precise = false
+		emit = dx != 0 || dy != 0 || dx_120 != 0 || dy_120 != 0
+		return
+	}
+	rx := wheel_rows(acc_x, axis_x)
+	ry := wheel_rows(acc_y, axis_y)
+	dx = rx * WHEEL_PIXELS_PER_ROW
+	dy = ry * WHEEL_PIXELS_PER_ROW
+	dx_120 = rx * 120
+	dy_120 = ry * 120
+	precise = false
+	emit = rx != 0 || ry != 0
+	return
+}
+
 EDGE_TOP :: 1
 EDGE_BOTTOM :: 2
 EDGE_LEFT :: 4

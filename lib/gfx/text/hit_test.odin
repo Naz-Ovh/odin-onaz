@@ -232,6 +232,15 @@ test_hit_wrapped_and_empty_lines :: proc(t: ^testing.T) {
 	testing.expect_value(t, off, 6)
 	off, _ = offset_for_point_in_layout(lay, 5, -100)
 	testing.expect_value(t, off, 0)
+	// Every y of a line hits that line, and below the last is the last.
+	for y in i32(0) ..< 10 {
+		off, _ = offset_for_point_in_layout(lay, 0, y)
+		testing.expect_value(t, off, 0)
+		off, _ = offset_for_point_in_layout(lay, 0, 10 + y)
+		testing.expect_value(t, off, 6)
+	}
+	off, _ = offset_for_point_in_layout(lay, 0, 999)
+	testing.expect_value(t, off, 6)
 	rects: [4]Selection_Rect
 	n, serr := selection_rects_in_layout(lay, 0, len(text), rects[:])
 	testing.expect_value(t, serr, Text_Error.None)

@@ -5,14 +5,12 @@ package ui
 
 import "core:testing"
 
-
-
-num_frame :: proc(t: ^testing.T, r: ^Rig, value: f32) {
+num_frame :: proc(t: ^testing.T, r: ^Rig, value: ^f32) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "number begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	res, _ := number_input(&r.ctx, "n", value, {min_val = 0, max_val = 10, step = 2, grow = 1})
+	column(&r.ctx, {id = "root", pad = 8})
+	res := number_input(&r.ctx, value, {id = "n", min = 0, max = 10, step = 2, grow = 1})
 	r.num_res = res
-	_ = end(&r.ctx)
+	end(&r.ctx)
 	c, ferr := frame_end(&r.ctx)
 	testing.expect(t, c && ferr == nil, "number commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -61,8 +59,8 @@ test_number_typing_enter_clamps :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	value: f32 = 5
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.value == 5 && r.num_res.valid && !r.num_res.changed, "initial value")
+	num_frame(t, r, &value)
+	testing.expect(t, value == 5 && r.num_res.valid && !r.num_res.changed, "initial value")
 	testing.expect(t, committed_text(&r.ctx, num_node(r)) == "5", "initial text formatted")
 	num_focus(t, r)
 	// Select all, type 99: not yet committed, invalid (out of range).
@@ -70,17 +68,16 @@ test_number_typing_enter_clamps :: proc(t: ^testing.T) {
 	n.anchor = 0
 	n.caret = i32(n.edit_len)
 	testing.expect(t, te_type_num(t, r, "99"), "typing handled")
-	num_frame(t, r, value)
-	testing.expect(t, !r.num_res.valid && r.num_res.invalid, "out of range is invalid")
-	testing.expect(t, r.num_res.value == 5 && !r.num_res.changed, "typing alone does not commit")
+	num_frame(t, r, &value)
+	testing.expect(t, !r.num_res.valid && num_node(r).c_invalid, "out of range is invalid")
+	testing.expect(t, value == 5 && !r.num_res.changed, "typing alone does not commit")
 	testing.expect(t, committed_text(&r.ctx, num_node(r)) == "99", "typed text survives frames")
 	// Enter clamps to max and reports the change.
 	num_key(t, r, .Enter)
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.changed && r.num_res.value == 10, "enter clamps to max")
-	testing.expect(t, r.num_res.valid && !r.num_res.invalid, "clamped text valid")
-	value = r.num_res.value
-	num_frame(t, r, value)
+	num_frame(t, r, &value)
+	testing.expect(t, r.num_res.changed && value == 10, "enter clamps to max")
+	testing.expect(t, r.num_res.valid && !num_node(r).c_invalid, "clamped text valid")
+	num_frame(t, r, &value)
 	testing.expect(t, committed_text(&r.ctx, num_node(r)) == "10", "adopted value reformats buffer")
 	testing.expect(t, !r.num_res.changed, "no repeated change")
 }
@@ -96,29 +93,27 @@ test_number_arrows_and_wheel_step :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	value: f32 = 4
-	num_frame(t, r, value)
+	num_frame(t, r, &value)
 	num_focus(t, r)
 	num_key(t, r, .Up)
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.changed && r.num_res.value == 6, "Up steps by step")
-	value = r.num_res.value
+	num_frame(t, r, &value)
+	testing.expect(t, r.num_res.changed && value == 6, "Up steps by step")
 	num_key(t, r, .Down)
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.changed && r.num_res.value == 4, "Down steps back")
-	value = r.num_res.value
+	num_frame(t, r, &value)
+	testing.expect(t, r.num_res.changed && value == 4, "Down steps back")
 	// Wheel over the field steps too (negative dy = up).
 	rect := num_node(r).c_rect
 	cx, cy := center_of(rect)
 	_, werr := dispatch(&r.ctx, Event(Pointer_Wheel{x = cx, y = cy, dy = -120}))
 	testing.expect(t, werr == nil, "wheel dispatch")
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.changed && r.num_res.value == 6, "wheel up steps up")
+	num_frame(t, r, &value)
+	testing.expect(t, r.num_res.changed && value == 6, "wheel up steps up")
 	// At max, Up reports no change.
 	value = 10
-	num_frame(t, r, value)
+	num_frame(t, r, &value)
 	num_key(t, r, .Up)
-	num_frame(t, r, value)
-	testing.expect(t, !r.num_res.changed && r.num_res.value == 10, "step clamps at max")
+	num_frame(t, r, &value)
+	testing.expect(t, !r.num_res.changed && value == 10, "step clamps at max")
 }
 
 @(test)
@@ -126,20 +121,19 @@ test_number_invalid_text_state :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	value: f32 = 3
-	num_frame(t, r, value)
+	num_frame(t, r, &value)
 	num_focus(t, r)
 	n := num_node(r)
 	n.anchor = 0
 	n.caret = i32(n.edit_len)
 	// Letters are filtered at input; a lone minus parses invalid.
 	testing.expect(t, te_type_num(t, r, "-"), "minus typed")
-	num_frame(t, r, value)
-	testing.expect(t, r.num_res.invalid && !r.num_res.valid, "lone minus invalid")
-	testing.expect(t, n.c_invalid, "danger border state on node")
+	num_frame(t, r, &value)
+	testing.expect(t, n.c_invalid && !r.num_res.valid, "lone minus invalid")
 	testing.expect(t, !te_type_num(t, r, "x"), "letter input rejected for number")
 	num_key(t, r, .Enter)
-	num_frame(t, r, value)
-	testing.expect(t, !r.num_res.changed && r.num_res.value == 3, "enter on invalid commits nothing")
+	num_frame(t, r, &value)
+	testing.expect(t, !r.num_res.changed && value == 3, "enter on invalid commits nothing")
 	testing.expect(t, committed_text(&r.ctx, num_node(r)) == "-", "invalid text kept for correction")
 }
 
@@ -148,9 +142,10 @@ test_number_a11y_spin_button :: proc(t: ^testing.T) {
 	r := rig_make_a11y(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = number_input(&r.ctx, "n", 4, {min_val = 0, max_val = 10, step = 2})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		value := f32(4)
+		_ = number_input(&r.ctx, &value, {id = "n", min = 0, max = 10, step = 2})
+		end(&r.ctx)
 	}
 	a11y_frame(t, r, draw)
 	e := num_a11y_find(&r.ctx, "n")

@@ -5,6 +5,7 @@
 // text interface, scripted events (see ui_test.odin Rig).
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -80,11 +81,11 @@ test_vp_center_centers_child :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = center(&r.ctx, "c", {grow = 1})
-		_ = label(&r.ctx, "l", "hi")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		center(&r.ctx, {id = "c", grow = 1})
+		label(&r.ctx, "hi", {id = "l"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	cn := vp_node(r, "c")
@@ -93,22 +94,22 @@ test_vp_center_centers_child :: proc(t: ^testing.T) {
 	testing.expect(t, ln.c_rect.w == 28 && ln.c_rect.h == 23, "label at preferred size")
 	testing.expect(t, ln.c_rect == canvas.Rect{86, 88, 28, 23}, "label centered both axes")
 	draw_pad :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = center(&r.ctx, "c", {pad = 10, grow = 1})
-		_ = label(&r.ctx, "l", "hi")
-		_ = label(&r.ctx, "ghost", "a much longer hidden label", {hidden = true})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		center(&r.ctx, {id = "c", pad = 10, grow = 1})
+		label(&r.ctx, "hi", {id = "l"})
+		label(&r.ctx, "a much longer hidden label", {id = "ghost", hidden = true})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_pad)
 	testing.expect(t, vp_node(r, "c").c_pad == 10, "pad commits")
 	testing.expect(t, vp_node(r, "l").c_rect == canvas.Rect{86, 88, 28, 23}, "hidden child ignored, still centered")
 	draw_negpad :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = center(&r.ctx, "c", {pad = -5, grow = 1})
-		_ = label(&r.ctx, "l", "hi2")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		center(&r.ctx, {id = "c", pad = -5, grow = 1})
+		label(&r.ctx, "hi2", {id = "l"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_negpad)
 	testing.expect(t, vp_node(r, "c").c_pad == 0, "negative pad clamps to 0")
@@ -119,11 +120,11 @@ test_vp_center_rollback_keeps_rects :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = center(&r.ctx, "c", {grow = 1})
-		_ = label(&r.ctx, "l", "hi")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		center(&r.ctx, {id = "c", grow = 1})
+		label(&r.ctx, "hi", {id = "l"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	before := vp_node(r, "l").c_rect
@@ -135,11 +136,11 @@ test_vp_center_rollback_keeps_rects :: proc(t: ^testing.T) {
 	testing.expect(t, vp_node(r, "l").c_rect == before, "rollback keeps committed rects")
 	r.fake.fail_measure = false
 	draw_retry :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = center(&r.ctx, "c", {grow = 1})
-		_ = label(&r.ctx, "l", "hi!")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		center(&r.ctx, {id = "c", grow = 1})
+		label(&r.ctx, "hi!", {id = "l"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_retry)
 	testing.expect(t, vp_node(r, "l").c_rect.w == 34, "retry commits the new layout")
@@ -150,12 +151,12 @@ test_vp_stack_same_rect_and_top_paint :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = stack(&r.ctx, "s", {grow = 1})
-		_, _ = button(&r.ctx, "under", "U")
-		_, _ = button(&r.ctx, "over", "O", {kind = .Primary})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		stack(&r.ctx, {id = "s", grow = 1})
+		_ = button(&r.ctx, "U", {id = "under"})
+		_ = button(&r.ctx, "O", {id = "over", kind = .Primary})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	full := canvas.Rect{0, 0, 200, 200}
@@ -169,12 +170,12 @@ test_vp_stack_top_child_wins_click :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = stack(&r.ctx, "s", {grow = 1})
-		_, _ = button(&r.ctx, "under", "U")
-		_, _ = button(&r.ctx, "over", "O", {kind = .Primary})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		stack(&r.ctx, {id = "s", grow = 1})
+		_ = button(&r.ctx, "U", {id = "under"})
+		_ = button(&r.ctx, "O", {id = "over", kind = .Primary})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	click(t, r, 100, 100)
@@ -189,12 +190,12 @@ test_vp_stack_hidden_top_falls_through :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 0, gap = 0, grow = 1})
-		_ = stack(&r.ctx, "s", {grow = 1})
-		_, _ = button(&r.ctx, "under", "U")
-		_, _ = button(&r.ctx, "over", "O", {hidden = true})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 0, gap = 0, grow = 1})
+		stack(&r.ctx, {id = "s", grow = 1})
+		_ = button(&r.ctx, "U", {id = "under"})
+		_ = button(&r.ctx, "O", {id = "over", hidden = true})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	click(t, r, 100, 100)
@@ -207,9 +208,10 @@ test_vp_checkbox_indeterminate_dash :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_indet :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = checkbox(&r.ctx, "cb", "Amb", false, {indeterminate = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		on := false
+		_ = checkbox(&r.ctx, "Amb", &on, {id = "cb", indeterminate = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_indet)
 	n := vp_node(r, "cb")
@@ -221,18 +223,20 @@ test_vp_checkbox_indeterminate_dash :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, bx + 5, by + 8) == u32(r.theme.accent_text), "crisp horizontal dash (check would miss here)")
 	testing.expect(t, px_at(r, bx + 8, by + 8) == u32(r.theme.accent_text), "dash spans the box midline")
 	draw_both :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = checkbox(&r.ctx, "cb", "Amb", true, {indeterminate = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		on := true
+		_ = checkbox(&r.ctx, "Amb", &on, {id = "cb", indeterminate = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_both)
 	n2 := vp_node(r, "cb")
 	testing.expect(t, n2.c_indet && n2.c_value, "value and indeterminate both commit")
 	testing.expect(t, px_at(r, bx + 5, by + 8) == u32(r.theme.accent_text), "dash wins over checkmark")
 	draw_checked :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = checkbox(&r.ctx, "cb", "Amb", true)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		on := true
+		_ = checkbox(&r.ctx, "Amb", &on, {id = "cb"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_checked)
 	testing.expect(t, !vp_node(r, "cb").c_indet, "clearing indeterminate commits")
@@ -243,9 +247,9 @@ test_vp_progress_indeterminate_slides :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_det :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p", 0.5)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		progress(&r.ctx, 0.5, {id = "p"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_det)
 	n := vp_node(r, "p")
@@ -253,35 +257,35 @@ test_vp_progress_indeterminate_slides :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, n.c_rect.x + 2, y) == u32(r.theme.accent), "determinate fill at left")
 	testing.expect(t, px_at(r, n.c_rect.x + n.c_rect.w - 3, y) == u32(r.theme.track), "determinate track at right")
 	draw_i0 :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p", 0, {indeterminate = true, phase = 0})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		progress(&r.ctx, 0, {id = "p", indeterminate = true, phase = 0})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_i0)
 	testing.expect(t, vp_node(r, "p").c_prog_indet, "indeterminate mode commits")
 	testing.expect(t, px_at(r, n.c_rect.x + 2, y) == u32(r.theme.accent), "segment starts at phase 0")
 	testing.expect(t, px_at(r, n.c_rect.x + n.c_rect.w - 3, y) == u32(r.theme.track), "no fill at right at phase 0")
 	draw_i50 :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p", 0, {indeterminate = true, phase = 0.5})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		progress(&r.ctx, 0, {id = "p", indeterminate = true, phase = 0.5})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_i50)
 	testing.expect(t, px_at(r, n.c_rect.x + n.c_rect.w / 2, y) == u32(r.theme.accent), "segment centered at phase .5")
 	testing.expect(t, px_at(r, n.c_rect.x + 2, y) == u32(r.theme.track), "track exposed at left at phase .5")
 	draw_i125 :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p", 0, {indeterminate = true, phase = 1.25})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		progress(&r.ctx, 0, {id = "p", indeterminate = true, phase = 1.25})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_i125)
 	testing.expect(t, vp_node(r, "p").c_phase == 0.25, "phase wraps into [0,1)")
 	testing.expect(t, px_at(r, n.c_rect.x + 2, y) == u32(r.theme.track), "wrapped segment left the start")
 	testing.expect(t, px_at(r, n.c_rect.x + 40, y) == u32(r.theme.accent), "wrapped segment at quarter travel")
 	draw_ineg :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p", 0, {indeterminate = true, phase = -0.25})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		progress(&r.ctx, 0, {id = "p", indeterminate = true, phase = -0.25})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_ineg)
 	testing.expect(t, vp_node(r, "p").c_phase == 0.75, "negative phase wraps up")
@@ -292,9 +296,9 @@ test_vp_text_field_password_mask_measure :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_pw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "pässw", {password = true, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "pässw"), {id = "f", password = true, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_pw)
 	n := vp_node(r, "f")
@@ -302,16 +306,16 @@ test_vp_text_field_password_mask_measure :: proc(t: ^testing.T) {
 	testing.expect(t, vp_text(r, "f") == "pässw", "actual UTF-8 buffer preserved")
 	// 5 runes masked (5*6px) + theme pad 8px per side; the real
 	// buffer is 6 bytes and would measure 52px wide unmasked.
-	testing.expect(t, n.c_rect.w == 46, "measure uses the masked rune count")
+	testing.expect(t, n.c_rect.w == 48, "measure uses the masked rune count")
 	click(t, r, n.c_rect.x + 8 + 13, n.c_rect.y + n.c_rect.h / 2)
 	testing.expect(t, n.caret == 3 && n.anchor == 3, "pointer caret maps through the mask (2 runes = 3 bytes)")
 	draw_plain :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "pässw", {align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "pässw"), {id = "f", align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_plain)
-	testing.expect(t, vp_node(r, "f").c_rect.w == 52, "unmasked measures the byte length")
+	testing.expect(t, vp_node(r, "f").c_rect.w == 54, "unmasked measures the byte length")
 }
 
 @(test)
@@ -323,9 +327,9 @@ test_vp_password_copy_blocked_paste_and_type_allowed :: proc(t: ^testing.T) {
 	_ = vp_clip_set(&clip, "keep")
 	clip.set_calls = 0
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "secret", {password = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "secret"), {id = "f", password = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	vp_focus(t, r)
@@ -350,9 +354,9 @@ test_vp_read_only_select_copy_edit_blocked :: proc(t: ^testing.T) {
 	clip: VP_Clip
 	vp_attach_clip(r, &clip)
 	draw_ro :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello", {read_only = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "hello"), {id = "f", read_only = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_ro)
 	testing.expect(t, vp_node(r, "f").c_read_only, "read_only flag commits")
@@ -374,9 +378,9 @@ test_vp_read_only_select_copy_edit_blocked :: proc(t: ^testing.T) {
 	testing.expect(t, vp_key(t, r, .Left), "caret motion still allowed")
 	testing.expect(t, vp_node(r, "f").caret == 0, "left collapses the selection")
 	draw_ro2 :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "bye", {read_only = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "bye"), {id = "f", read_only = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_ro2)
 	testing.expect(t, vp_text(r, "f") == "bye", "app-driven external set still applies")
@@ -387,24 +391,24 @@ test_vp_text_field_invalid_danger_border :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_inv :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "bad", {invalid = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "bad"), {id = "f", invalid = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_inv)
 	n := vp_node(r, "f")
 	testing.expect(t, n.c_invalid, "invalid flag commits")
 	topx := n.c_rect.x + n.c_rect.w / 2
 	testing.expect(t, px_at(r, topx, n.c_rect.y) == u32(r.theme.danger_border), "invalid paints the danger border")
-	testing.expect(t, px_at(r, topx, n.c_rect.y + n.c_rect.h - 1) == u32(shade(r.theme.danger_border, 85, 100)), "invalid bottom edge is the darker danger shade")
+	testing.expect(t, px_at(r, topx, n.c_rect.y + n.c_rect.h - 1) == u32(r.theme.danger_border), "invalid bottom edge is the danger border")
 	draw_ok :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "bad")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "bad"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_ok)
 	n2 := vp_node(r, "f")
-	testing.expect(t, px_at(r, topx, n2.c_rect.y) == u32(r.theme.border), "valid field returns to the theme border")
+	testing.expect(t, px_at(r, topx, n2.c_rect.y) == u32(r.theme.line_strong), "valid field returns to the theme border")
 }
 
 @(test)
@@ -414,9 +418,9 @@ test_vp_clipboard_copy_cut_paste :: proc(t: ^testing.T) {
 	clip: VP_Clip
 	vp_attach_clip(r, &clip)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello world")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "hello world"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	vp_focus(t, r)
@@ -451,9 +455,9 @@ test_vp_no_clipboard_is_safe_noop :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hello")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "hello"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	vp_focus(t, r)
@@ -472,9 +476,9 @@ test_vp_clipboard_paste_rollback_exactly_once :: proc(t: ^testing.T) {
 	vp_attach_clip(r, &clip)
 	_ = vp_clip_set(&clip, "XY")
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "ab")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = text_field(&r.ctx, rig_text(r, "ab"), {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	vp_focus(t, r)
@@ -483,21 +487,21 @@ test_vp_clipboard_paste_rollback_exactly_once :: proc(t: ^testing.T) {
 	testing.expect(t, vp_text(r, "f") == "XY", "paste edit lands in the committed buffer")
 	r.fake.fail_measure = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res2, _ := text_field(&r.ctx, "f", "ab")
-	_ = end(&r.ctx)
-	testing.expect(t, res2.changed && res2.value == "XY", "pending paste wins over the stale echo")
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	changed2 := text_field(&r.ctx, rig_text(r, "ab"), {id = "f"})
+	end(&r.ctx)
+	testing.expect(t, changed2 && strings.to_string(r.field) == "XY", "pending paste wins over the stale echo")
 	committed, _ := frame_end(&r.ctx)
 	testing.expect(t, !committed, "measure failure rolls back")
 	testing.expect(t, vp_text(r, "f") == "XY", "rollback keeps the committed paste")
 	r.fake.fail_measure = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res3, _ := text_field(&r.ctx, "f", "ab")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	changed3 := text_field(&r.ctx, rig_text(r, "ab"), {id = "f"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == nil, "retry commits")
-	testing.expect(t, res3.changed && res3.value == "XY", "paste applied exactly once")
+	testing.expect(t, changed3 && strings.to_string(r.field) == "XY", "paste applied exactly once")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
 	testing.expect(t, vp_text(r, "f") == "XY", "committed text is the paste")
 }

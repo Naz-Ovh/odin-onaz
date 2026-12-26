@@ -13,6 +13,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Canvas_Draw_Fn paints the view. rect and damage are device
 // pixels; damage rects are intersected with rect and the
@@ -48,6 +49,8 @@ Canvas_Event :: struct {
 // Canvas_Event_Fn receives events while the view is hovered,
 // captured or focused. user is Canvas_Cbs.user; ctx and
 // the node handle let the callback call canvas_view_damage.
+// Hover never repaints the view by itself: the app requests what
+// it needs with canvas_view_damage.
 Canvas_Event_Fn :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_Event)
 
 // Canvas_View_Opts for canvas_view. width/height are logical
@@ -58,17 +61,11 @@ Canvas_Event_Fn :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_
 // node as its user pointer, so size_of(Node) does not grow);
 // nil user paints and delivers nothing.
 Canvas_View_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	user:      rawptr,
-	width:     i32,
-	height:    i32,
-	focusable: bool,
-	disabled:  bool,
-	hidden:    bool,
-	name:      string,
-	grow:      i32,
-	align:     Align,
+	using common: Common_Opts,
+	user:         rawptr,
+	width:        i32,
+	height:       i32,
+	focusable:    bool,
 }
 
 // Canvas_Cbs is the app-owned callback bundle for a view.
@@ -86,16 +83,10 @@ canvas_cbs_of :: proc(n: ^Node) -> ^Canvas_Cbs {
 	return cast(^Canvas_Cbs)n.c_user
 }
 
-canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Canvas_View)
-	if rerr != nil {
-		return rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
+canvas_view :: proc(ctx: ^Context, opts := Canvas_View_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Canvas_View, "", loc)
+	if n == nil {
+		return
 	}
 	if opts.user != n.c_user || opts.focusable != n.c_value ||
 	   opts.width != n.c_img_opt_w || opts.height != n.c_img_opt_h {
@@ -105,7 +96,7 @@ canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> E
 	n.s_value = opts.focusable
 	n.s_img_opt_w = opts.width
 	n.s_img_opt_h = opts.height
-	return nil
+	ctx.ui_dirty = true
 }
 
 // canvas_view_damage requests a repaint of a node-relative
@@ -131,8 +122,14 @@ canvas_view_damage :: proc(ctx: ^Context, h: Node_Handle, rel: canvas.Rect) -> E
 			ctx.canvas_dmg[ctx.canvas_dmg_n] = r
 			ctx.canvas_dmg_n += 1
 		}
+		ctx.canvas_view_dirty = true
 		return nil
 	}
+	ctx.canvas_view_ver += 1
+	if ctx.canvas_view_ver == 0 {
+		ctx.canvas_view_ver = 1
+	}
+	ctx.ui_dirty = true
 	add_damage(ctx, r)
 	if ctx.latched != nil {
 		return ctx.latched
@@ -157,20 +154,27 @@ measure_canvas_view :: proc(ctx: ^Context, n: ^Node) -> Error {
 	return nil
 }
 
-// paint_canvas_view invokes the app draw proc over the current
-// damage intersection, clipped by the canvas clip paint_node
-// already installed.
+ui_canvas_view_custom :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect) {
+	cbs := cast(^Canvas_Cbs)user
+	if cbs == nil || cbs.draw == nil || !rect_area(rect) {
+		return
+	}
+	dmg := canvas.intersect(c.clip, rect)
+	if !rect_area(dmg) {
+		return
+	}
+	dlist := [1]canvas.Rect{dmg}
+	cbs.draw(cbs.user, c, rect, dlist[:])
+}
+
+// paint_canvas_view records the app draw proc as a display list
+// custom command versioned by ctx.canvas_view_ver.
 paint_canvas_view :: proc(ctx: ^Context, n: ^Node) -> Error {
 	cbs := canvas_cbs_of(n)
 	if cbs == nil || cbs.draw == nil || !rect_area(n.c_rect) {
 		return nil
 	}
-	dmg := canvas.intersect(canvas.intersect(ctx.paint_rect, n.c_rect), n.c_clip)
-	if !rect_area(dmg) {
-		return nil
-	}
-	dlist := [1]canvas.Rect{dmg}
-	cbs.draw(cbs.user, &ctx.surface, n.c_rect, dlist[:])
+	dl.custom(ctx.dl, n.c_rect, ctx.canvas_view_ver, ui_canvas_view_custom, rawptr(cbs))
 	return nil
 }
 

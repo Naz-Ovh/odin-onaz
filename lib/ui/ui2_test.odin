@@ -5,6 +5,7 @@
 // hand-off. Shared Rig from ui_test.odin.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -25,7 +26,7 @@ u2_rig_make :: proc(t: ^testing.T, u: ^U2_Rig) -> ^Context {
 	}
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		shortcuts = u.shortcuts[:],
 		undo_snaps = u.snaps[:],
@@ -60,12 +61,15 @@ test_shortcut_precedence_scoping_and_text :: proc(t: ^testing.T) {
 	testing.expect(t, shortcut_register(ctx, .S, {.Ctrl}, "save"), "register ctrl+s")
 	testing.expect(t, shortcut_register(ctx, .A, {}, "plain-a"), "register plain a")
 	draw :: proc(ctx: ^Context) {
-		_ = column(ctx, "root", {pad = 8})
-		_ = card(ctx, "panel")
-		_, _ = text_field(ctx, "f", "hi")
-		_, _ = button(ctx, "b", "B")
-		_ = end(ctx)
-		_ = end(ctx)
+		column(ctx, {id = "root", pad = 8})
+		card(ctx, {id = "panel"})
+		buf: [64]u8
+		field := strings.builder_from_bytes(buf[:])
+		strings.write_string(&field, "hi")
+		_ = text_field(ctx, &field, {id = "f"})
+		_ = button(ctx, "B", {id = "b"})
+		end(ctx)
+		end(ctx)
 	}
 	testing.expect(t, frame_begin(ctx, rig_canvas(u.r), 200, 200, 1000) == nil)
 	draw(ctx)
@@ -107,16 +111,14 @@ test_undo_coalescing_limits_and_redo :: proc(t: ^testing.T) {
 	u: U2_Rig
 	ctx := u2_rig_make(t, &u)
 	defer u2_free(&u)
-	draw :: proc(ctx: ^Context, val: ^string) {
-		_ = column(ctx, "root", {pad = 8})
-		res, _ := text_field(ctx, "f", val^)
-		if res.changed {
-			// test harness adopts via committed_text directly
-			_ = res
-		}
-		_ = end(ctx)
+	draw :: proc(ctx: ^Context, val: ^strings.Builder) {
+		column(ctx, {id = "root", pad = 8})
+		_ = text_field(ctx, val, {id = "f"})
+		end(ctx)
 	}
-	val := "hi"
+	buf: [64]u8
+	val := strings.builder_from_bytes(buf[:])
+	strings.write_string(&val, "hi")
 	testing.expect(t, frame_begin(ctx, rig_canvas(u.r), 200, 200, 1000) == nil)
 	draw(ctx, &val)
 	cm, fe := frame_end(ctx)
@@ -153,8 +155,6 @@ test_undo_coalescing_limits_and_redo :: proc(t: ^testing.T) {
 	_ = u2_key(t, ctx, .Z, {.Ctrl})
 	testing.expect(t, committed_text(ctx, n) == "hiabc ", "space run undone separately")
 	// Bounded: undo with empty history is a consumed no-op.
-	fresh := ""
-	_ = fresh
 	testing.expect(t, u2_key(t, ctx, .Backspace), "backspace")
 }
 
@@ -168,9 +168,12 @@ test_undo_paste_cut_single_steps :: proc(t: ^testing.T) {
 	// exercised through edit_insert coalescing kinds instead by
 	// dispatching a multi-byte Text_Input as one insert step.
 	testing.expect(t, frame_begin(ctx, rig_canvas(u.r), 200, 200, 1000) == nil)
-	_ = column(ctx, "root", {pad = 8})
-	_, _ = text_field(ctx, "f", "ab")
-	_ = end(ctx)
+	column(ctx, {id = "root", pad = 8})
+	field_buf: [64]u8
+	field := strings.builder_from_bytes(field_buf[:])
+	strings.write_string(&field, "ab")
+	_ = text_field(ctx, &field, {id = "f"})
+	end(ctx)
 	cm, fe := frame_end(ctx)
 	testing.expect(t, cm && fe == nil)
 	if context_needs_ack(ctx) {
@@ -214,16 +217,13 @@ test_multiselect_virtual_10k :: proc(t: ^testing.T) {
 	iface := bitset_sel_iface(&ms_sel)
 	frame_ms :: proc(t: ^testing.T, r: ^Rig, ctx: ^Context, iface: Selection_Iface, sel: ^int, res: ^List_Result) {
 		testing.expect(t, frame_begin(ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(ctx, "root", {gap = 4, pad = 8})
-		res^, _ = list(ctx, "list", 10000, sel^, nil, ms_row, {grow = 1, selection = iface})
-		_ = end(ctx)
+		column(ctx, {id = "root", gap = 4, pad = 8})
+		res^ = list(ctx, 10000, sel, nil, ms_row, {id = "list", grow = 1, selection = iface})
+		end(ctx)
 		cm, fe := frame_end(ctx)
 		testing.expect(t, cm && fe == nil, "ms frame commits")
 		if context_needs_ack(ctx) {
 			_ = context_present_ack(ctx, true)
-		}
-		if res.changed {
-			sel^ = res.selected
 		}
 	}
 	sel: int = 0
@@ -239,7 +239,7 @@ test_multiselect_virtual_10k :: proc(t: ^testing.T) {
 		testing.expect(t, e2 == nil, "ms up")
 	}
 	row_y :: proc(rect: canvas.Rect, row: i32) -> i32 {
-		return rect.y + row * 24 + 12
+		return rect.y + row * 28 + 14
 	}
 	// Plain click row 1 selects only it.
 	press(t, ctx, rect.x + 20, row_y(rect, 1), {})
@@ -279,28 +279,22 @@ test_horizontal_wheel_and_nested_handoff :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_ = scroll_area(&r.ctx, "outer", {grow = 1})
-		_ = column(&r.ctx, "outer-content", {gap = 4, pad = 8, min_width = 400})
-		for i in 0..<3 {
-			id_buf: [16]u8
-			n := copy(id_buf[:], transmute([]u8)string("outer-l-"))
-			n = lt_put_int(id_buf[:], n, i)
-			_ = label(&r.ctx, string(id_buf[:n]), "Outer filler row", {align = .Start})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		scroll_area(&r.ctx, {id = "outer", grow = 1})
+		column(&r.ctx, {id = "outer-content", gap = 4, pad = 8, min_width = 400})
+		for _ in 0..<3 {
+			label(&r.ctx, "Outer filler row", {align = .Start})
 		}
-		_ = scroll_area(&r.ctx, "inner", {grow = 1})
-		_ = column(&r.ctx, "inner-content", {gap = 4, pad = 8, min_width = 400})
-		for i in 0..<20 {
-			id_buf: [16]u8
-			n := copy(id_buf[:], transmute([]u8)string("inner-l-"))
-			n = lt_put_int(id_buf[:], n, i)
-			_ = label(&r.ctx, string(id_buf[:n]), "Inner filler row", {align = .Start})
+		scroll_area(&r.ctx, {id = "inner", grow = 1})
+		column(&r.ctx, {id = "inner-content", gap = 4, pad = 8, min_width = 400})
+		for _ in 0..<20 {
+			label(&r.ctx, "Inner filler row", {align = .Start})
 		}
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	// Dispatch-state geometry (scrollbar_test precedent):

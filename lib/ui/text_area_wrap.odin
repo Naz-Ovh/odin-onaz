@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 // ---- soft-wrap geometry (wrap flag in the value field) ----
 
 // ta_wrap_flag reads the effective wrap flag: staged while a
@@ -25,7 +26,7 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 	}
 	n.c_gap_x = goal
 	n.c_gap_y = 1
-	line_h := ta_line_h(ctx)
+	line_h := para_line_height(ctx, style)
 	count := para_count(ctx, text, style, opts)
 	target := clamp(cur_line + dir, 0, max(0, i32(count) - 1))
 	if target == cur_line {
@@ -47,7 +48,13 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 	}
 	_ = ch
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
+}
+
+// ta_caret_pos_wrap is the caret position in a wrapped area, whose
+// lines are line_h apart and not one glyph height as in a paragraph.
+ta_caret_pos_wrap :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Para_Opts, off: i32, line_h: i32) -> (x, y: i32) {
+	cx, _, _, line := para_caret_pos(ctx, text, style, opts, off, true)
+	return cx, sat_i32(i64(line) * i64(line_h))
 }
 
 // ta_paint_lines_wrap draws visual lines of a wrapped area. The
@@ -69,25 +76,13 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 			continue
 		}
 		top_y := interior.y + top
-		if focused && len(display) > 0 && lo != hi {
-			seg_lo := max(lo, i32(l.start))
-			seg_hi := min(hi, i32(l.end))
-			spans := hi > i32(l.end) && i32(l.end) >= lo
-			if seg_lo < seg_hi || spans {
-				x0 := interior.x + l.x
-				if seg_lo > i32(l.start) {
-					x0 += wrap_measure(ctx, display[l.start:seg_lo], style)
-				}
-				x1 := interior.x + l.x + l.width
-				if hi <= i32(l.end) && seg_hi >= seg_lo {
-					x1 = interior.x + l.x + wrap_measure(ctx, display[l.start:seg_hi], style)
-				}
-				if x1 > x0 {
-					canvas.fill_rect(&ctx.surface, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
-				}
-			}
+		// A line broken inside a word shares its end offset with the
+		// start of the next line, where such a selection begins.
+		starts_below := i + 1 < len(lines) && lo >= i32(lines[i + 1].start)
+		if focused && len(display) > 0 && !starts_below {
+			ta_paint_selection_line(ctx, display, interior, style, i32(l.start), i32(l.end), top_y, line_h, lo, hi)
 		}
-		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, max(0, interior.w - l.x)); e != nil && var_err == nil {
+		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, interior.w - l.x + LINE_SLACK); e != nil && var_err == nil {
 			var_err = e
 		}
 		if _, _, ime_on := ime_range(ctx, n); ime_on {
@@ -95,12 +90,12 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		}
 	}
 	if focused && len(display) > 0 {
-		cx, cy, ch, _ := para_caret_pos(ctx, display, style, opts, caret_off, true)
+		cx, cy := ta_caret_pos_wrap(ctx, display, style, opts, caret_off, line_h)
 		top := sat_i32(i64(cy) - i64(scroll))
-		if ch > 0 && top + ch > 0 && top < interior.h {
+		if line_h > 0 && top + line_h > 0 && top < interior.h {
 			x := interior.x + cx
 			if x >= interior.x && x < interior.x + interior.w {
-				canvas.fill_rect(&ctx.surface, {x, interior.y + top, max(1, scale_px(ctx, 1)), ch}, ctx.theme.focus)
+				dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 			}
 		}
 	}
@@ -145,24 +140,14 @@ ta_total_h_for :: proc(ctx: ^Context, n: ^Node, text: string, wrap: bool) -> i32
 
 ta_paint_border :: proc(ctx: ^Context, n: ^Node, focused: bool) {
 	rect := n.c_rect
-	radius := scale_px(ctx, ctx.theme.radius)
-	if n.c_invalid && !n.c_disabled {
-		main := danger_border_of(ctx)
-		paint_border(ctx, rect, radius, main, shade(main, 85, 100))
-	} else if focused {
-		paint_border(ctx, rect, radius, ctx.theme.focus, ctx.theme.focus)
-	} else if n.c_disabled {
-		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
-	} else {
-		paint_border(ctx, rect, radius, ctx.theme.border, border_bottom_of(ctx))
-	}
+	paint_field_border(ctx, n, rect, scale_px(ctx, ctx.theme.radius), focused)
 }
 
 // ta_paint_selection_line highlights [lo,hi] on one line; a
 // selection continuing past the line end extends to the
 // interior's right edge.
 ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, top_y: i32, line_h: i32, lo: i32, hi: i32) {
-	if lo == hi {
+	if lo == hi || lo > line_end || hi < line_start {
 		return
 	}
 	seg_lo := max(lo, line_start)
@@ -187,6 +172,6 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 		x1 = interior.x + w
 	}
 	if x1 > x0 {
-		canvas.fill_rect(&ctx.surface, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
+		dl.fill_rect(ctx.dl, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
 	}
 }

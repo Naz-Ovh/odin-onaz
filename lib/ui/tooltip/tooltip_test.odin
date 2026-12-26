@@ -239,18 +239,18 @@ test_all_sides_and_auto_geometry :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	// "Hello" is 5 chars x 6px = 30 wide; panel is
-	// 30 + 2*8 + 2 = 48 wide, 2 + 2*4 + 15 = 25 high.
+	// 30 + 2*8 + 2 = 48 wide, 2 + 2*4 + 18 = 28 high.
 	anchor := canvas.Rect{100, 100, 40, 20}
 	cases := [5]struct {
 		side:    Side,
 		placed:  Side,
 		x, y:    i32,
 	}{
-		{.Top, .Top, 96, 71},
+		{.Top, .Top, 96, 68},
 		{.Bottom, .Bottom, 96, 124},
-		{.Left, .Left, 48, 98},
-		{.Right, .Right, 144, 98},
-		{Side.Auto, .Top, 96, 71},
+		{.Left, .Left, 48, 96},
+		{.Right, .Right, 144, 96},
+		{Side.Auto, .Top, 96, 68},
 	}
 	for c in cases {
 		hide(&r.st)
@@ -258,12 +258,12 @@ test_all_sides_and_auto_geometry :: proc(t: ^testing.T) {
 			testing.expect(t, false, "draw succeeds")
 		}
 		b := bounds(&r.st)
-		testing.expect(t, b.w == 48 && b.h == 25, "panel sized to one line + padding + border")
+		testing.expect(t, b.w == 48 && b.h == 28, "panel sized to one line + padding + border")
 		testing.expect(t, b.x == c.x && b.y == c.y, "panel centred on the requested side")
 		testing.expect(t, r.st.placed_side == c.placed, "resolved side recorded")
-		testing.expect(t, count_color_in(r, b, u32(r.th.surface)) > 0, "surface fill painted")
-		testing.expect(t, count_color_in(r, b, u32(r.th.text)) > 0, "text painted")
-		testing.expect(t, count_color_in(r, b, u32(r.th.border)) > 0, "border painted")
+		testing.expect(t, count_color_in(r, b, u32(r.th.tooltip_bg)) > 0, "tooltip fill painted")
+		testing.expect(t, count_color_in(r, b, u32(r.th.tooltip_text)) > 0, "text painted")
+		testing.expect(t, count_color_in(r, b, u32(r.th.border)) == 0, "a filled tooltip has no border")
 	}
 	// Auto near the top falls back to Bottom.
 	hide(&r.st)
@@ -343,7 +343,7 @@ test_wrapping_and_line_cap :: proc(t: ^testing.T) {
 	testing.expect(t, show(r, cfg))
 	b := bounds(&r.st)
 	testing.expect(t, b.w == 80, "panel width capped at max_width")
-	testing.expect(t, b.h == 2 + 2 * 4 + 4 * 15, "four wrapped lines of height")
+	testing.expect(t, b.h == 2 + 2 * 4 + 4 * 18, "four wrapped lines of height")
 	// Explicit newlines break lines and size to the longest
 	// segment only (3 chars x 6px = 18 -> panel 36 wide).
 	hide(&r.st)
@@ -351,7 +351,7 @@ test_wrapping_and_line_cap :: proc(t: ^testing.T) {
 	testing.expect(t, show(r, cfg2))
 	b = bounds(&r.st)
 	testing.expect(t, b.w == 18 + 18, "newline segments size the panel")
-	testing.expect(t, b.h == 2 + 2 * 4 + 2 * 15, "two explicit lines")
+	testing.expect(t, b.h == 2 + 2 * 4 + 2 * 18, "two explicit lines")
 	// Default max_width caps a long single line at 260.
 	hide(&r.st)
 	long := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -363,7 +363,7 @@ test_wrapping_and_line_cap :: proc(t: ^testing.T) {
 	many := "one two three four five six seven eight nine ten eleven twelve thirteen fourteen"
 	cfg4 := Config{text = many, anchor = anchor, side = .Top, max_width = 80}
 	testing.expect(t, show(r, cfg4))
-	testing.expect(t, bounds(&r.st).h == 2 + 2 * 4 + MAX_LINES * 15, "line count capped at MAX_LINES")
+	testing.expect(t, bounds(&r.st).h == 2 + 2 * 4 + MAX_LINES * 18, "line count capped at MAX_LINES")
 }
 
 @(test)
@@ -389,8 +389,8 @@ test_draw_unusable_inputs :: proc(t: ^testing.T) {
 	// Pixel sanity: interior surface differs from the sentinel
 	// background and text ink was laid down inside bounds.
 	b := bounds(&r.st)
-	testing.expect(t, count_color_in(r, b, u32(r.th.text)) > 0, "text ink inside bounds")
-	testing.expect(t, px_at(r, b.x + 2, b.y + b.h - 3) == u32(r.th.surface) || count_color_in(r, b, u32(r.th.surface)) > 0, "panel fill painted")
+	testing.expect(t, count_color_in(r, b, u32(r.th.tooltip_text)) > 0, "text ink inside bounds")
+	testing.expect(t, px_at(r, b.x + 2, b.y + b.h - 3) == u32(r.th.tooltip_bg) || count_color_in(r, b, u32(r.th.tooltip_bg)) > 0, "panel fill painted")
 }
 
 @(test)
@@ -414,4 +414,14 @@ test_extreme_anchor_saturation :: proc(t: ^testing.T) {
 	testing.expect(t, show(r, cfg2))
 	b := bounds(&r.st)
 	testing.expect(t, b.x >= 0 && b.y >= 0 && b.x + b.w <= r.w && b.y + b.h <= r.h, "mirrored extreme anchor stays in canvas")
+}
+
+@(test)
+test_surface_coloured_tooltip_is_outlined :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	theme.init_plain(&r.th)
+	testing.expect(t, show(r, tip_cfg({100, 100, 40, 20}, .Top)))
+	b := bounds(&r.st)
+	testing.expect(t, count_color_in(r, b, u32(r.th.border)) > 0, "plain tooltip has a border")
 }

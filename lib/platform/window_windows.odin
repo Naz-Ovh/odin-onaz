@@ -54,6 +54,7 @@ Windows_Backend :: struct {
 	windows: [WIN_MAX_WINDOWS]Windows_Window,
 	cursors: [14]win.HCURSOR,
 	cursor_loaded: [14]bool,
+	comp_clock: Compositor_Clock,
 	drop_name_buf: [1024]u16,
 	drop_path_sets: [8][WIN_MAX_DROP_PATHS]string,
 	drop_path_head: int,
@@ -107,6 +108,8 @@ Windows_Window :: struct {
 	fs_saved_style: win.LONG_PTR,
 	char_state: Char_State,
 	held_count: i32,
+	wheel_rem_x: i32,
+	wheel_rem_y: i32,
 	draw_active: bool,
 	draw_fresh: bool,
 	// dib_painted is false until a present shows the DIB's whole
@@ -519,6 +522,7 @@ platform_destroy :: proc(p: ^Platform) {
 			_ = win.CloseHandle(b.wake_event)
 			b.wake_event = {}
 		}
+		compositor_clock_destroy(&b.comp_clock)
 		free(b, alloc)
 	}
 	free(p, alloc)

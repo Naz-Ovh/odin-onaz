@@ -6,8 +6,10 @@
 // a11y_test (same package).
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 @(test)
@@ -27,20 +29,20 @@ test_uif_no_selection_keyboard_starts_at_edges :: proc(t: ^testing.T) {
 	lt_reset_app(&st)
 	st.sel = -1
 	lt_frame_list(t, r, &st)
-	testing.expect_value(t, st.res.selected, -1)
+	testing.expect_value(t, st.sel, -1)
 	idx := lt_idx(t, r, "list")
 	testing.expect_value(t, r.ctx.nodes[idx].c_active, i32(-1))
 	r.ctx.focus_idx = idx
 	r.ctx.focus_gen = r.ctx.nodes[idx].generation
 	testing.expect(t, v1_key(t, r, .Down), "Down from no selection handled")
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.res.selected == 0 && st.res.changed, "Down from none selects row 0")
+	testing.expect(t, st.sel == 0 && st.res.changed, "Down from none selects row 0")
 	st.sel = -1
 	lt_frame_list(t, r, &st)
-	testing.expect_value(t, st.res.selected, -1)
+	testing.expect_value(t, st.sel, -1)
 	testing.expect(t, v1_key(t, r, .Up), "Up from no selection handled")
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.res.selected == 9999 && st.res.changed, "Up from none selects last row")
+	testing.expect(t, st.sel == 9999 && st.res.changed, "Up from none selects last row")
 }
 
 @(test)
@@ -50,8 +52,8 @@ test_uif_sel_ink_resolution :: proc(t: ^testing.T) {
 	n: Node
 	n.c_active = 2
 	wash := canvas.Color(0x33204080)
-	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.accent_text)
-	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), r.theme.accent)
+	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.text)
+	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), r.theme.accent_sel)
 	n.c_style.bg = wash
 	testing.expect_value(t, lt_row_color(&r.ctx, &n, 2), r.theme.text)
 	testing.expect_value(t, lt_sel_fill(&r.ctx, &n), wash)
@@ -62,13 +64,14 @@ test_uif_sel_ink_resolution :: proc(t: ^testing.T) {
 
 uif_frame_table_styled :: proc(t: ^testing.T, r: ^Rig, st: ^LT_App) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "uif table begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	st.tres, _ = table(&r.ctx, "table", st.cols[:], st.rows, st.sel, st, lt_get_cell, {
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	st.tres = table(&r.ctx, st.cols[:], st.rows, &st.sel, st, lt_get_cell, {
+		id = "table",
 		grow = 1,
 		style = {bg = canvas.Color(0xff204080), border = canvas.Color(0xff112233)},
 		sel_marker_w = 3,
 	})
-	_ = end(&r.ctx)
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "uif table commits")
 	if context_needs_ack(&r.ctx) {
@@ -91,7 +94,7 @@ test_uif_sel_style_paint_pixels :: proc(t: ^testing.T) {
 	idx := lt_idx(t, r, "table")
 	n := &r.ctx.nodes[idx]
 	testing.expect_value(t, u32(n.c_style.bg), u32(canvas.Color(0xff204080)))
-	testing.expect_value(t, n.c_img_w, i32(3))
+	testing.expect_value(t, n.c_mark_w, i32(3))
 	rrect := lt_row_rect(&r.ctx, n, 1)
 	mid_y := rrect.y + rrect.h / 2
 	fill_px := r.pixels[mid_y * 200 + (rrect.x + rrect.w - 2)]
@@ -106,7 +109,12 @@ test_uif_tile_label_baseline_centred :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	r.ctx.surface = rig_canvas(r)
 	box := canvas.Rect{20, 20, 32, 20}
+	dl.begin(&r.dl, 200, 200)
 	lt_paint_tile_label(&r.ctx, box, "MP4")
+	cb := Ui_Dl_Text_State{ctx = &r.ctx}
+	rects := [1]canvas.Rect{box}
+	testing.expect(t, dl.paint(&r.dl, &r.ctx.surface, rects[:], ui_dl_text_proc, &cb) == .None)
+	dl.commit(&r.dl)
 	sty := text_style(&r.ctx, false)
 	sty.size_px = scale_px(&r.ctx, 10)
 	sty.weight = 600
@@ -130,9 +138,10 @@ test_uif_tile_label_baseline_centred :: proc(t: ^testing.T) {
 }
 
 uif_draw_search_hint :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = search_field(&r.ctx, "s", "", {placeholder = "Search", hint = "Ctrl K", grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	query: strings.Builder
+	_ = search_field(&r.ctx, &query, {id = "s", placeholder = "Search", hint = "Ctrl K", grow = 1})
+	end(&r.ctx)
 }
 
 @(test)
@@ -161,28 +170,25 @@ test_uif_search_hint_baseline_centred :: proc(t: ^testing.T) {
 }
 
 uif_draw_scroll_narrow :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
-	for i in 0..<14 {
-		id_buf: [16]u8
-		copy(id_buf[:], "nl")
-		m := 2 + count_format(id_buf[2:], i32(i))
-		_ = label(&r.ctx, string(id_buf[:m]), "Filler", {align = .Start})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
+	for _ in 0..<14 {
+		label(&r.ctx, "Filler", {align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 uif_draw_scroll_wide :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
-	_ = label(&r.ctx, "wide-lab", "Wide", {align = .Start, style = {width = 400, has_width = true}})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
+	label(&r.ctx, "Wide", {id = "wide-lab", align = .Start, style = {width = 400}})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -208,13 +214,19 @@ test_uif_scroll_h_lane_only_on_h_overflow :: proc(t: ^testing.T) {
 }
 
 uif_draw_fields :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = text_field(&r.ctx, "f-icon", "abc", {placeholder = "Name", icon_ref = icon_ref_builtin(.Search)})
-	_, _ = text_field(&r.ctx, "f-plain", "abc", {placeholder = "Name"})
-	_, _ = text_field(&r.ctx, "f-square", "abc", {placeholder = "Name", style = {radius = 0, has_radius = true}})
-	_, _ = select_button(&r.ctx, "sel", "Downloads")
-	_, _ = button(&r.ctx, "btn", "Go")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	buf: [3][8]u8
+	texts: [3]strings.Builder
+	for &b, i in texts {
+		b = strings.builder_from_bytes(buf[i][:])
+		strings.write_string(&b, "abc")
+	}
+	_ = text_field(&r.ctx, &texts[0], {id = "f-icon", placeholder = "Name", icon = canvas.Icon.Search})
+	_ = text_field(&r.ctx, &texts[1], {id = "f-plain", placeholder = "Name"})
+	_ = text_field(&r.ctx, &texts[2], {id = "f-square", placeholder = "Name", style = {radius = 0}})
+	_ = select_button(&r.ctx, "Downloads", {id = "sel"})
+	_ = button(&r.ctx, "Go", {id = "btn"})
+	end(&r.ctx)
 }
 
 @(test)
@@ -229,15 +241,15 @@ test_uif_text_field_icon_radius_heights :: proc(t: ^testing.T) {
 	sel := find_id(&r.ctx, "sel")
 	btn := find_id(&r.ctx, "btn")
 	testing.expect(t, fi >= 0 && fp >= 0 && fs >= 0 && sel >= 0 && btn >= 0, "field specimens exist")
-	testing.expect(t, r.ctx.nodes[fi].c_icon_ref.has_builtin, "icon ref committed")
+	testing.expect(t, r.ctx.nodes[fi].c_icon_ref == canvas.Icon.Search, "icon ref committed")
 	slot := icon_slot_w(&r.ctx, r.ctx.nodes[fi].c_icon_ref, 16)
 	testing.expect(t, slot > 0, "icon slot reserved")
 	testing.expect_value(t, r.ctx.nodes[fi].pref_w - r.ctx.nodes[fp].pref_w, slot)
 	fh := r.ctx.nodes[fi].c_rect.h
 	testing.expect_value(t, r.ctx.nodes[fp].c_rect.h, fh)
 	testing.expect_value(t, r.ctx.nodes[sel].c_rect.h, fh)
-	testing.expect_value(t, r.ctx.nodes[btn].c_rect.h, fh)
-	testing.expect_value(t, fh, scale_px(&r.ctx, 24))
+	testing.expect_value(t, r.ctx.nodes[btn].c_rect.h, scale_px(&r.ctx, 24))
+	testing.expect_value(t, fh, scale_px(&r.ctx, 28))
 	// Radius: the default field paints the radius_m token (14px
 	// corner stays clear of the border), a radius-0 style field
 	// has a square border corner.
@@ -246,7 +258,7 @@ test_uif_text_field_icon_radius_heights :: proc(t: ^testing.T) {
 	testing.expect(t, corner != u32(r.theme.border), "default field corner clear at radius_m")
 	srect := r.ctx.nodes[fs].c_rect
 	scorn := r.pixels[srect.y * 200 + srect.x]
-	testing.expect_value(t, scorn, u32(r.theme.border))
+	testing.expect_value(t, scorn, u32(r.theme.line_strong))
 }
 
 uif_get_row :: proc(user: rawptr, row: int, buf: []u8) -> string {
@@ -260,10 +272,11 @@ uif_get_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
 }
 
 uif_draw_a11y_lt :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 4})
-	_, _ = list(&r.ctx, "lst", 5, 2, nil, uif_get_row)
-	_, _ = table(&r.ctx, "tbl", a11y_cols[:], 5, 1, nil, uif_get_cell)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 4})
+	list_sel, table_sel := 2, 1
+	_ = list(&r.ctx, 5, &list_sel, nil, uif_get_row, {id = "lst"})
+	_ = table(&r.ctx, a11y_cols[:], 5, &table_sel, nil, uif_get_cell, {id = "tbl"})
+	end(&r.ctx)
 }
 
 uif_a11y_rows_of :: proc(ctx: ^Context, parent: A11y_Id) -> (count: int, first_row: i32) {
@@ -342,9 +355,10 @@ test_uif_a11y_visible_rows_and_cells :: proc(t: ^testing.T) {
 }
 
 uif_draw_a11y_none :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 4})
-	_, _ = list(&r.ctx, "lst", 5, -1, nil, uif_get_row)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 4})
+	sel := -1
+	_ = list(&r.ctx, 5, &sel, nil, uif_get_row, {id = "lst"})
+	end(&r.ctx)
 }
 
 @(test)
@@ -361,4 +375,25 @@ test_uif_a11y_no_selection_parent_quiet :: proc(t: ^testing.T) {
 			testing.expect(t, .Selected not_in e.states, "no row selected")
 		}
 	}
+}
+
+@(test)
+test_uif_selected_table_row_reaches_the_frame :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	st: LT_App
+	lt_reset_app(&st)
+	st.rows, st.sel = 3, 1
+	for &c in st.cols {
+		c.width = 40
+	}
+	uif_frame_table_styled(t, r, &st)
+	n := &r.ctx.nodes[lt_idx(t, r, "table")]
+	testing.expect(t, h_content_w(&r.ctx, n) < n.c_rect.w - 8, "the columns leave room on the right")
+	row := lt_row_rect(&r.ctx, n, 1)
+	testing.expect_value(t, row.x + row.w, n.c_rect.x + n.c_rect.w - lt_lane_w(&r.ctx, n))
+	bw := scale_px(&r.ctx, BORDER_W)
+	y := row.y + row.h / 2
+	left := px_at(r, n.c_rect.x + bw + 5, y)
+	testing.expect(t, px_at(r, row.x + row.w - bw - 1, y) == left, "the fill ends at the frame, not at the last column")
 }

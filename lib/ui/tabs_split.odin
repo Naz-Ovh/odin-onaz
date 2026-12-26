@@ -5,6 +5,7 @@
 // split, icon) except tab text which paints there too.
 package ui
 
+import "base:runtime"
 import "onaz:gfx/canvas"
 
 // Tabs_Style selects the tab-strip chrome. Default is the
@@ -20,41 +21,24 @@ Tabs_Style :: enum {
 }
 
 Tabs_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	tab_style: Tabs_Style,
-	icons:     []Icon_Ref, // per item, parallel to labels; a short slice leaves the rest label-only, nil = label-only everywhere
+	using common: Common_Opts,
+	tab_style:    Tabs_Style,
+	icons:        []Icon_Ref, // per item, parallel to labels; a short slice leaves the rest label-only, nil = label-only everywhere
 }
 
 Split_Pane_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	vertical:   bool,
-	min_first:  i32,
-	min_second: i32,
-	hidden:     bool,
-	grow:       i32,
-	align:      Align,
+	using common: Common_Opts,
+	vertical:     bool,
+	min_first:    i32,
+	min_second:   i32,
 }
 
 Icon_Button_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	icon_ref: Icon_Ref, // app/built-in override; wins over the icon argument
-	kind:     Button_Kind,
-	rounding: Button_Rounding,
-	corners:  canvas.Corner_Radii,
-	pressed:  bool,
-	disabled: bool,
-	hidden:   bool,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
+	kind:         Button_Kind,
+	rounding:     Button_Rounding,
+	corners:      canvas.Corner_Radii,
+	pressed:      bool,
 }
 
 // ---- tabs ----
@@ -98,16 +82,13 @@ tabs_pack_icons :: proc(ctx: ^Context, icons: []Icon_Ref) -> (string, Error) {
 	start := ctx.stage_high
 	for ref in icons {
 		rec: [TAB_ICON_REC]u8
-		flags: u8 = 0
-		if ref.has_builtin {
-			flags |= 1
+		addr: u64
+		switch v in ref {
+		case canvas.Icon:
+			rec[0], rec[1] = 1, u8(v)
+		case ^App_Icon:
+			rec[0], addr = 2, u64(uintptr(v))
 		}
-		if ref.app != nil {
-			flags |= 2
-		}
-		rec[0] = flags
-		rec[1] = u8(ref.builtin)
-		addr := u64(uintptr(ref.app))
 		for b in 0 ..< 8 {
 			rec[2 + b] = u8(addr >> uint(8 * b))
 		}
@@ -129,21 +110,19 @@ tab_icon_at :: proc(packed: string, idx: i32) -> Icon_Ref {
 		return {}
 	}
 	rec := packed[off:off + TAB_ICON_REC]
-	ref: Icon_Ref
-	if rec[0] & 1 != 0 {
-		ref.has_builtin = true
-		ref.builtin = canvas.Icon(rec[1])
-	}
-	if rec[0] & 2 != 0 {
+	switch rec[0] {
+	case 1:
+		return canvas.Icon(rec[1])
+	case 2:
 		addr: u64 = 0
 		for b in 0 ..< 8 {
 			addr |= u64(rec[2 + b]) << uint(8 * b)
 		}
 		if addr != 0 {
-			ref.app = transmute(^App_Icon)uintptr(addr)
+			return transmute(^App_Icon)uintptr(addr)
 		}
 	}
-	return ref
+	return nil
 }
 
 tabs_underline :: proc(style: Tabs_Style) -> bool {
@@ -193,8 +172,7 @@ tabs_label_at :: proc(packed: string, idx: i32) -> string {
 // as paint draws it.
 tabs_segment_w :: proc(ctx: ^Context, n: ^Node, label: string, idx: i32) -> i32 {
 	pad := cpad_px(ctx, n)
-	bold := n.kind == .Tabs && tabs_underline(tabs_style_committed(n)) && idx == n.c_active
-	style := text_style(ctx, bold)
+	style := committed_style(ctx, n, false)
 	tw, _ := measure_w_cached(ctx, label, style)
 	w := sat_add(max(0, tw), sat_add(pad, pad))
 	w = sat_add(w, icon_slot_w(ctx, tab_icon_at(n.c_ph, idx), TAB_ICON_SIZE))
@@ -208,8 +186,10 @@ tabs_seg_rect :: proc(ctx: ^Context, n: ^Node, idx: i32) -> (canvas.Rect, bool) 
 		return {}, false
 	}
 	x := n.c_rect.x
+	// Menu titles share the segments but sit edge to edge.
+	gap := scale_px(ctx, TAB_GAP) if n.kind == .Tabs else 0
 	for i: i32 = 0; i < idx; i += 1 {
-		x = sat_add(x, tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i), i))
+		x = sat_add(x, sat_add(tabs_segment_w(ctx, n, tabs_label_at(n.c_text, i), i), gap))
 	}
 	w := tabs_segment_w(ctx, n, tabs_label_at(n.c_text, idx), idx)
 	return {x, n.c_rect.y, w, n.c_rect.h}, true
@@ -242,10 +222,12 @@ tabs_set_committed :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if target == n.c_active && n.pending_tab_set && n.pending_tab == target {
 		return
 	}
+	if target != n.c_active {
+		n.pending_moved = true
+	}
 	n.c_active = target
 	n.pending_tab = target
 	n.pending_tab_set = true
-	add_damage(ctx, n.c_rect)
 }
 
 // tabs_key handles Left/Right/Home/End (switch immediately,
@@ -281,22 +263,61 @@ tabs_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	return true
 }
 
-// tabs returns the effective active index. A pending dispatch
-// selection (click/keys) wins over the passed value until a
-// commit consumes it; changed compares it to the clamped
-// passed value. Empty labels safely return 0, false, nil.
-@(require_results)
-tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tabs_Opts = {}) -> (new_active: int, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Tabs)
-	if rerr != nil {
-		return 0, false, rerr
+// stage_tab_strip stages what tabs and segmented share: the packed
+// labels and icons, and the active index, which a click or key
+// press moves until a commit. -1 is none, when allowed.
+stage_tab_strip :: proc(ctx: ^Context, n: ^Node, labels: []string, icons: []Icon_Ref, active: ^int, lowest: i32,
+	#by_ptr common: Common_Opts, #by_ptr loc: runtime.Source_Code_Location) -> (changed: bool) {
+	packed, perr := tabs_pack_labels(ctx, labels)
+	if failed(ctx, perr, loc) {
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	icon_packed, ierr := tabs_pack_icons(ctx, icons)
+	if failed(ctx, ierr, loc) {
+		return false
+	}
+	// The packed labels are not a name, so none falls back to them.
+	if failed(ctx, set_props(ctx, n, packed, common.name, common.disabled, !common.hidden, common.grow, common.align, false), loc) {
+		return false
+	}
+	if icon_packed != n.c_ph {
+		n.prop_changed = true
+	}
+	n.s_ph = icon_packed
+	set_node_style(ctx, n, common.style)
+	count := i32(len(labels))
+	passed := i32(clamp(active^, int(lowest), int(count) - 1))
+	eff := passed
+	pending_wins := n.pending_tab_set && !n.staged_new && !common.disabled && !common.hidden
+	if pending_wins {
+		eff = clamp(n.pending_tab, 0, count - 1)
+	}
+	changed = pending_wins && (n.pending_moved || eff != passed)
+	if changed {
+		active^ = int(eff)
+		ctx.redraw_due = true
+	}
+	if count != n.c_cols || eff != n.c_active {
+		n.prop_changed = true
+	}
+	n.s_cols, n.s_active = count, eff
+	return changed
+}
+
+// tabs shows one tab per label and moves active on a click or key.
+tabs :: proc(ctx: ^Context, labels: []string, active: ^int, opts := Tabs_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if active == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
+	}
+	idx, n := resolve_at(ctx, opts.common, .Tabs, loc)
+	if n == nil {
+		return false
+	}
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	if len(labels) == 0 {
-		verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-		if verr != nil {
-			return 0, false, verr
+		if failed(ctx, set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align), loc) {
+			return false
 		}
 		n.s_cols = 0
 		n.s_active = 0
@@ -304,49 +325,16 @@ tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tab
 		n.s_gap = -1
 		n.s_ph = ""
 		n.s_size = 0
-		return 0, false, nil
+		return false
 	}
-	packed, perr := tabs_pack_labels(ctx, labels)
-	if perr != nil {
-		return 0, false, perr
-	}
-	icon_packed, ierr := tabs_pack_icons(ctx, opts.icons)
-	if ierr != nil {
-		return 0, false, ierr
-	}
-	verr := set_props(ctx, n, packed, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return 0, false, verr
-	}
-	if icon_packed != n.c_ph || opts.tab_style != tabs_style_committed(n) {
+	if opts.tab_style != tabs_style_committed(n) {
 		n.prop_changed = true
 	}
-	n.s_ph = icon_packed
 	n.s_size = i32(opts.tab_style)
-	if len(opts.name) == 0 {
-		// set_props falls back to the text as name; for tabs
-		// the text is the packed label set, not a name.
-		n.s_name = ""
-		if n.c_name != "" {
-			n.prop_changed = true
-		}
-	}
-	count := i32(len(labels))
-	passed := clamp(i32(active), 0, count - 1)
-	eff := passed
-	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
-	if pending_wins {
-		eff = clamp(n.pending_tab, 0, count - 1)
-	}
-	changed = pending_wins && eff != passed
-	n.s_cols = count
-	n.s_active = eff
+	changed = stage_tab_strip(ctx, n, labels, opts.icons, active, 0, opts.common, loc)
 	n.s_pad = -1
 	n.s_gap = -1
-	if packed != n.c_text || count != n.c_cols || eff != n.c_active {
-		n.prop_changed = true
-	}
-	return int(eff), changed, nil
+	return changed
 }
 
 // measure_tabs_node sizes the bar: summed segment widths and
@@ -361,18 +349,22 @@ measure_tabs_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	// Staged labels live in s_text packed; measure each segment.
 	for i: i32 = 0; i < count; i += 1 {
 		lab := tabs_label_at(n.s_text, i)
-		bold := tabs_underline(tabs_style_staged(n)) && i == n.s_active
-		tw, terr := measure_w_cached(ctx, lab, text_style(ctx, bold))
+		tw, terr := measure_w_cached(ctx, lab, staged_style(ctx, n, false))
 		if terr != nil {
 			return Ui_Error.Text_Failed
 		}
 		seg_w := sat_add(max(0, tw), sat_add(pad, pad))
 		seg_w = sat_add(seg_w, icon_slot_w(ctx, tab_icon_at(n.s_ph, i), TAB_ICON_SIZE))
 		total = sat_add(total, seg_w)
+		if i > 0 {
+			total = sat_add(total, scale_px(ctx, TAB_GAP))
+		}
 	}
 	n.pref_w = total
 	n.min_w = total
-	nominal_h(ctx, n)
+	_, _, line_h := ctx.text.metrics(ctx.text.ctx, staged_style(ctx, n, false))
+	n.pref_h = max(scale_px(ctx, TAB_H), line_h)
+	n.min_h = n.pref_h
 	return nil
 }
 
@@ -463,10 +455,12 @@ split_set_committed :: proc(ctx: ^Context, n: ^Node, ratio: f32) {
 	if target == n.c_ratio && n.pending_ratio && n.pending_ratio_val == target {
 		return
 	}
+	if target != n.c_ratio {
+		n.pending_moved = true
+	}
 	n.c_ratio = target
 	n.pending_ratio_val = target
 	n.pending_ratio = true
-	add_damage(ctx, n.c_rect)
 }
 
 split_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) {
@@ -507,27 +501,28 @@ split_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 }
 
 // split_pane opens a two-pane split; close with end. The first
-// two visible children fill the panes; a pending drag/keyboard
-// ratio wins over the passed ratio until committed.
-@(require_results)
-split_pane :: proc(ctx: ^Context, id: string, ratio: f32, opts: Split_Pane_Opts = {}) -> (new_ratio: f32, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Split_Pane)
-	if rerr != nil {
-		return split_clamp_ratio(ratio), false, rerr
+// two visible children fill the panes; a drag or key press moves
+// ratio.
+split_pane :: proc(ctx: ^Context, ratio: ^f32, opts := Split_Pane_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if ratio == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return split_clamp_ratio(ratio), false, verr
+	idx, n := stage_leaf(ctx, opts.common, .Split_Pane, "", loc)
+	if n == nil {
+		return false
 	}
-	passed := split_clamp_ratio(ratio)
+	passed := split_clamp_ratio(ratio^)
 	eff := passed
 	pending_wins := n.pending_ratio && !n.staged_new && !opts.hidden
 	if pending_wins {
 		eff = split_clamp_ratio(n.pending_ratio_val)
 	}
-	changed = pending_wins && eff != passed
+	changed = pending_wins && (n.pending_moved || eff != passed)
+	if changed {
+		ratio^ = eff
+		ctx.redraw_due = true
+	}
 	min_first := max(0, opts.min_first)
 	min_second := max(0, opts.min_second)
 	if eff != n.c_ratio || opts.vertical != n.c_vertical ||
@@ -539,8 +534,8 @@ split_pane :: proc(ctx: ^Context, id: string, ratio: f32, opts: Split_Pane_Opts 
 	n.s_min_first = min_first
 	n.s_min_second = min_second
 	n.s_pad, n.s_gap, n.s_min_width = 0, 0, 0
-	n.s_disabled = false
-	return eff, changed, push_container(ctx, idx)
+	push_container(ctx, idx, loc)
+	return changed
 }
 
 // split_visible_children returns the first two visible staged

@@ -27,7 +27,6 @@ test_data_catalog :: proc(t: ^testing.T) {
 @(test)
 test_data_state_size_budget :: proc(t: ^testing.T) {
 	testing.expect(t, size_of(Data_State) < 1024, "Data_State stays under ~1 KiB")
-	testing.expect(t, size_of(Data_Pending) < 512, "Data_Pending stays small")
 }
 
 @(test)
@@ -72,11 +71,11 @@ test_list_specimen :: proc(t: ^testing.T) {
 	idx := find_node(r.s, "spec-list")
 	testing.expect(t, idx >= 0, "list mounted")
 	if idx >= 0 {
-		testing.expect(t, r.s.ctx.nodes[idx].content_h == DATA_LIST_ROWS * 24, "content covers all 10000 rows")
+		testing.expect(t, r.s.ctx.nodes[idx].content_h == DATA_LIST_ROWS * 28, "content covers all 10000 rows")
 	}
 	rect, rok := rect_of(r.s, "spec-list")
 	testing.expect(t, rok && rect.h > 72, "list viewport is bounded and tall enough")
-	click_at(t, r, rect.x + 20, rect.y + 24 + 12)
+	click_at(t, r, rect.x + 20, rect.y + 28 + 14)
 	testing.expect(t, r.s.data.list_selected == 1, "second row selected")
 	testing.expect(t, event_has(r.s, "List selected: Download item #2"), "second row event")
 	click_at(t, r, rect.x + 20, rect.y + 2 * 24 + 12)
@@ -103,7 +102,7 @@ test_table_specimen_sort_resize_disabled :: proc(t: ^testing.T) {
 	idx := find_node(r.s, "spec-table")
 	testing.expect(t, idx >= 0, "table mounted")
 	if idx >= 0 {
-		testing.expect(t, r.s.ctx.nodes[idx].content_h == DATA_TABLE_ROWS * 24 + 26, "content covers all 2000 rows")
+		testing.expect(t, r.s.ctx.nodes[idx].content_h == DATA_TABLE_ROWS * 28 + 28, "content covers all 2000 rows")
 	}
 	testing.expect(t, r.s.data.table_cols[0].title == "File" && r.s.data.table_cols[1].title == "Size", "column titles")
 	testing.expect(t, r.s.data.table_cols[2].title == "Status" && r.s.data.table_cols[3].title == "Speed", "column titles 2")

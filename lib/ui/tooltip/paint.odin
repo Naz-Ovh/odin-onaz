@@ -4,8 +4,8 @@
 // panel clipped by the caller's canvas clip (the caller
 // repaints the base UI first every frame while visible).
 // Style follows the shared theme.Theme tokens, as in overlay:
-// flat panel, crisp 1px border with darker bottom tone, 2px
-// radius, compact padding, no shadows or bevels.
+// flat panel in the tooltip colours, small radius, outlined only
+// when it has the surface colour.
 package tooltip
 
 import "onaz:gfx/canvas"
@@ -39,9 +39,14 @@ draw :: proc(s: ^State, c: canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: 
 	s.bounds_rect = rect
 	s.geom_valid = true
 	s.placed_side = placed
-	canvas.fill_rounded_rect(&cc, rect, lay.radius, th.surface)
+	t := th
+	bg := theme.tooltip_bg_of(&t)
+	canvas.fill_rounded_rect(&cc, rect, lay.radius, bg)
 	paint_tooltip_text(&cc, cfg, text, th, lay, rect)
-	panel_border(&cc, rect, lay.radius, th.border, border_bottom_of(th))
+	// A tooltip the colour of the surface needs an outline to be seen.
+	if bg == th.surface {
+		panel_border(&cc, rect, lay.radius, th.border, border_bottom_of(th), lay.bw)
+	}
 	return true
 }
 
@@ -67,8 +72,9 @@ clamp_axis :: proc(v: i32, size: i32, span: i32, margin: i32) -> i32 {
 	return min(max(v, margin), hi)
 }
 
-edge_margin :: proc(span: i32) -> i32 {
-	return EDGE_MARGIN if span > 2 * EDGE_MARGIN else 0
+edge_margin :: proc(span: i32, sc: i32) -> i32 {
+	m := ui.scale_at(sc, EDGE_MARGIN)
+	return m if span > 2 * m else 0
 }
 
 border_bottom_of :: proc(th: theme.Theme) -> canvas.Color {
@@ -94,10 +100,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -105,18 +107,18 @@ draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, b
 	_, _ = text.draw(text.ctx, c, x, baseline, str, style, color, max_w)
 }
 
-// panel_border strokes the crisp continuous 1px border inside
+// panel_border strokes the crisp continuous border inside
 // rect with a slightly darker bottom-edge tone. Flat: no
 // bevel, inner line, or shadow.
-panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color) {
+panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, bw: i32 = 1) {
 	if rect.w <= 0 || rect.h <= 0 || rect.w <= 2 * radius {
-		canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+		canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 		return
 	}
-	canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+	canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 	if bottom != main {
-		y := f32(rect.y + rect.h) - 0.5
-		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - 1 - radius), y, 1, bottom)
+		y := f32(rect.y + rect.h) - f32(bw) * 0.5
+		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - bw - radius), y, f32(bw), bottom)
 	}
 }
 
@@ -205,6 +207,9 @@ longest_segment_w :: proc(body: string, text: ui.Text_Iface, style: ui.Text_Styl
 // panel size, inner text width, wrapped line count and
 // metrics, computed once before placement or painting.
 Tooltip_Layout :: struct {
+	scale:    i32, // permille
+	bw:       i32,
+	gap:      i32,
 	pad_h:    i32,
 	pad_v:    i32,
 	radius:   i32,
@@ -213,6 +218,7 @@ Tooltip_Layout :: struct {
 	inner_w:  i32,
 	lines:    int,
 	ascent:   i32,
+	text_h:   i32,
 	line_h:   i32,
 	margin_x: i32,
 	margin_y: i32,
@@ -220,32 +226,39 @@ Tooltip_Layout :: struct {
 
 tooltip_layout :: proc(c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> Tooltip_Layout {
 	lay: Tooltip_Layout
-	lay.pad_h = max(8, th.pad)
-	lay.pad_v = max(4, th.pad / 2)
-	lay.radius = max(0, th.radius)
-	style := ui.Text_Style{size_px = th.font_size}
+	t := th
+	sc := cfg.scale if cfg.scale > 0 else 1000
+	lay.scale = sc
+	lay.bw = ui.scale_at(sc, ui.BORDER_W)
+	lay.gap = ui.scale_at(sc, GAP)
+	lay.pad_h = ui.scale_at(sc, TIP_PAD_X)
+	lay.pad_v = ui.scale_at(sc, TIP_PAD_Y)
+	lay.radius = ui.scale_at(sc, theme.radius_s_of(&t))
+	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size)}
 	lay.ascent, lay.line_h = metrics_of(text, style)
 	if lay.line_h <= 0 {
-		lay.line_h = max(1, max(lay.ascent, th.font_size))
+		lay.line_h = max(1, max(lay.ascent, style.size_px))
 	}
-	max_w := cfg.max_width if cfg.max_width > 0 else DEFAULT_MAX_WIDTH
-	lay.margin_x = edge_margin(c.width)
-	lay.margin_y = edge_margin(c.height)
+	lay.text_h = lay.line_h
+	lay.line_h = max(lay.line_h, ui.scale_at(sc, TIP_LINE_H))
+	max_w := ui.scale_at(sc, cfg.max_width if cfg.max_width > 0 else DEFAULT_MAX_WIDTH)
+	lay.margin_x = edge_margin(c.width, sc)
+	lay.margin_y = edge_margin(c.height, sc)
 	avail_w: i32 = c.width
 	if c.width > 2 * lay.margin_x {
 		avail_w = c.width - 2 * lay.margin_x
 	}
 	cap_w := min(max_w, avail_w)
-	max_inner := max(0, sat_sub(sat_sub(cap_w, 2 * lay.pad_h), 2))
+	max_inner := max(0, sat_sub(sat_sub(cap_w, 2 * lay.pad_h), 2 * lay.bw))
 	lay.inner_w = min(longest_segment_w(cfg.text, text, style), max_inner)
 	lay.lines = wrapped_line_count(cfg.text, text, style, lay.inner_w, MAX_LINES)
 	lay.lines = fit_tooltip_lines(lay, c)
-	lay.w = sat_add(lay.inner_w, sat_add(2 * lay.pad_h, 2))
+	lay.w = sat_add(lay.inner_w, sat_add(2 * lay.pad_h, 2 * lay.bw))
 	if lay.w > avail_w {
 		lay.w = max(0, avail_w)
-		lay.inner_w = max(0, sat_sub(sat_sub(lay.w, 2 * lay.pad_h), 2))
+		lay.inner_w = max(0, sat_sub(sat_sub(lay.w, 2 * lay.pad_h), 2 * lay.bw))
 	}
-	lay.h = sat_add(2, 2 * lay.pad_v)
+	lay.h = sat_add(2 * lay.bw, 2 * lay.pad_v)
 	for _ in 0..<lay.lines {
 		lay.h = sat_add(lay.h, lay.line_h)
 	}
@@ -263,7 +276,7 @@ fit_tooltip_lines :: proc(lay: Tooltip_Layout, c: ^canvas.Canvas) -> int {
 	if c.height > 2 * lay.margin_y {
 		avail_h = c.height - 2 * lay.margin_y
 	}
-	fixed_h := sat_add(2, 2 * lay.pad_v)
+	fixed_h := sat_add(2 * lay.bw, 2 * lay.pad_v)
 	fit := 0
 	if avail_h > fixed_h && lay.line_h > 0 {
 		fit = int((avail_h - fixed_h) / lay.line_h)
@@ -286,10 +299,10 @@ fits_right :: proc(x: i32, w: i32, canvas_w: i32, margin: i32) -> bool {
 // overflow; clamping then always lands inside the canvas.
 place_tooltip :: proc(cfg: Config, lay: Tooltip_Layout, c: ^canvas.Canvas) -> (placed: Side, x: i32, y: i32) {
 	a := cfg.anchor
-	top_y := sat_sub(a.y, sat_add(GAP, lay.h))
-	bottom_y := sat_add(sat_add(a.y, a.h), GAP)
-	left_x := sat_sub(a.x, sat_add(GAP, lay.w))
-	right_x := sat_add(sat_add(a.x, a.w), GAP)
+	top_y := sat_sub(a.y, sat_add(lay.gap, lay.h))
+	bottom_y := sat_add(sat_add(a.y, a.h), lay.gap)
+	left_x := sat_sub(a.x, sat_add(lay.gap, lay.w))
+	right_x := sat_add(sat_add(a.x, a.w), lay.gap)
 	center_x := sat_add(a.x, sat_sub(a.w, lay.w) / 2)
 	center_y := sat_add(a.y, sat_sub(a.h, lay.h) / 2)
 	placed = cfg.side
@@ -325,17 +338,18 @@ paint_tooltip_text :: proc(c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, 
 	if lay.lines <= 0 || lay.inner_w <= 0 {
 		return
 	}
-	style := ui.Text_Style{size_px = th.font_size}
-	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
-	cur_y := sat_add(rect.y, sat_add(1, lay.pad_v))
+	style := ui.Text_Style{size_px = ui.scale_at(lay.scale, th.font_size)}
+	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
+	cur_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_v))
 	sc := Wrap_Scanner{body = cfg.text}
 	for _ in 0..<lay.lines {
 		line, ok := wrap_next_line(&sc, text, style, lay.inner_w)
 		if !ok {
 			break
 		}
-		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.line_h)
-		draw_line(c, text, line, inner_x, base, style, th.text, lay.inner_w)
+		base := ui.text_baseline(text, cur_y, lay.line_h, style)
+		t := th
+		draw_line(c, text, line, inner_x, base, style, theme.tooltip_text_of(&t), lay.inner_w)
 		cur_y = sat_add(cur_y, lay.line_h)
 	}
 }

@@ -29,10 +29,35 @@ text_style :: proc(ctx: ^Context, bold: bool) -> Text_Style {
 	return Text_Style{size_px = scale_px(ctx, ctx.theme.font_size), bold = bold}
 }
 
+// side_space is the default side space of the kinds whose space differs
+// from the theme pad (zero = theme pad), border included. It has 256
+// slots so that a u8 index needs no bounds check.
+@(private = "file", rodata)
+side_space := [256]u8{
+	int(Kind.Button) = BUTTON_PAD_X + BORDER_W,
+	int(Kind.Select_Button) = SELECT_PAD_L + BORDER_W,
+	int(Kind.Text_Field) = FIELD_PAD_X + BORDER_W,
+	int(Kind.Number_Input) = FIELD_PAD_X + BORDER_W,
+	int(Kind.Search_Field) = FIELD_PAD_X + BORDER_W,
+	int(Kind.Combo_Box) = FIELD_PAD_X + BORDER_W,
+	int(Kind.Text_Area) = FIELD_PAD_X + BORDER_W,
+	int(Kind.Nav_Row) = NAV_PAD_X,
+	int(Kind.Card) = CARD_PAD + BORDER_W,
+	int(Kind.Settings_Card) = CARD_PAD + BORDER_W,
+	int(Kind.Group_Box) = CARD_PAD + BORDER_W,
+	int(Kind.Tabs) = TAB_PAD_X,
+}
+
+// default_pad is a node's unset side space in logical px.
+default_pad :: #force_inline proc(ctx: ^Context, kind: Kind) -> i32 {
+	v := i32(side_space[u8(kind)])
+	return v if v != 0 else ctx.theme.pad
+}
+
 pad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 	v := n.s_pad
 	if v < 0 {
-		v = ctx.theme.pad
+		v = default_pad(ctx, n.kind)
 	}
 	return scale_px(ctx, v)
 }
@@ -62,11 +87,10 @@ longest_word_w :: proc(ctx: ^Context, text: string, style: Text_Style) -> (i32, 
 	return best, nil
 }
 
-leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: bool) -> Error {
+leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: bool, control_h: i32 = 0) -> Error {
 	style := staged_style(ctx, n, bold)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	pad := pad_px(ctx, n)
-	half_pad := max(1, style_vpad_px(ctx, n) / 2)
 	pref_w, err := measure_w_cached(ctx, text, style)
 	if err != nil {
 		return Ui_Error.Text_Failed
@@ -80,7 +104,17 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 		}
 		n.min_w = max(0, sat_add(lw, sat_add(pad, pad)))
 	}
-	n.pref_h = max(0, sat_add(line_h, sat_add(half_pad, half_pad)))
+	// A control without its own vertical padding is its nominal height,
+	// or the line inside the border when that is taller.
+	if control_h > 0 && n.s_style.pad_y == nil {
+		n.pref_h = max(scale_px(ctx, control_h), sat_add(line_h, 2 * scale_px(ctx, BORDER_W)))
+	} else {
+		half_pad := max(1, style_vpad_px(ctx, n) / 2)
+		n.pref_h = max(0, sat_add(line_h, sat_add(half_pad, half_pad)))
+		if control_h > 0 {
+			n.pref_h = max(n.pref_h, scale_px(ctx, control_h))
+		}
+	}
 	n.min_h = n.pref_h
 	return nil
 }
@@ -147,24 +181,22 @@ wrap_hints_update :: proc(ctx: ^Context, idx: i32) -> bool {
 	}
 	return changed
 }
-// CONTROL_H is the one nominal height (logical px) shared by
-// every single-line control at a density: button, text field,
-// search field, select button and stepper all measure at
-// least this (scaled with the frame); taller lines, pads or
-// an explicit Style height still win.
-CONTROL_H :: 24
+// CONTROL_H is the nominal height of one-line headers.
+CONTROL_H :: BUTTON_H
 
 // PROGRESS_THICK_DEFAULT is the shipped progress bar thickness
 // in logical px (Progress_Opts.thickness <= 0).
-PROGRESS_THICK_DEFAULT :: 4
+PROGRESS_THICK_DEFAULT :: 6
 
-// nominal_h raises a leaf height to the nominal control
-// height; taller fonts/lines win.
-nominal_h :: proc(ctx: ^Context, n: ^Node) {
-	h := scale_px(ctx, CONTROL_H)
-	if n.pref_h < h {
-		n.pref_h = h
+// nominal_h gives a leaf sized by leaf_sizes the control height in
+// logical px; a taller line (or an explicit pad_y) still wins.
+nominal_h :: proc(ctx: ^Context, n: ^Node, logical: i32) {
+	inner := n.pref_h
+	if n.s_style.pad_y == nil {
+		half_pad := max(1, style_vpad_px(ctx, n) / 2)
+		inner = sat_add(n.pref_h - 2 * half_pad, 2 * scale_px(ctx, BORDER_W))
 	}
+	n.pref_h = max(scale_px(ctx, logical), inner)
 	n.min_h = n.pref_h
 }
 
@@ -175,22 +207,21 @@ measure_button_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.s_value && len(n.s_ph) > 0 {
 		btn_text = n.s_ph
 	}
-	if err := leaf_sizes(ctx, n, btn_text, n.s_primary && !n.s_disabled, false); err != nil {
+	if err := leaf_sizes(ctx, n, btn_text, false, false, BUTTON_H); err != nil {
 		return err
 	}
 	if n.s_value {
-		extra := sat_add(scale_px(ctx, 20), scale_px(ctx, ctx.theme.gap))
+		extra := sat_add(scale_px(ctx, 20), scale_px(ctx, BUTTON_ICON_GAP))
 		n.pref_w = max(0, sat_add(n.pref_w, extra))
 		n.min_w = n.pref_w
 	}
 	if n.s_indet {
-		// Leading icon (button_ex opts): 16 logical px plus the
-		// theme gap, inside the pads leaf_sizes already added.
-		extra := sat_add(scale_px(ctx, 16), scale_px(ctx, ctx.theme.gap))
+		// Leading icon (Button_Opts.icon) and its gap, inside the
+		// pads leaf_sizes already added.
+		extra := sat_add(scale_px(ctx, ICON_SIZE), scale_px(ctx, BUTTON_ICON_GAP))
 		n.pref_w = max(0, sat_add(n.pref_w, extra))
 		n.min_w = n.pref_w
 	}
-	nominal_h(ctx, n)
 	return nil
 }
 
@@ -214,7 +245,7 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 		n.pref_w = sat_add(n.pref_w, slot)
 		n.min_w = sat_add(n.min_w, slot)
 	}
-	nominal_h(ctx, n)
+	nominal_h(ctx, n, FIELD_H)
 	return nil
 }
 
@@ -223,8 +254,8 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 // overrides apply after it. Zero Style changes nothing.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	if n.s_style.has_pad_x && !is_box_container_kind(n.kind) {
-		n.s_pad = max(0, n.s_style.pad_x)
+	if pad, ok := n.s_style.pad_x.?; ok && !is_box_container_kind(n.kind) {
+		n.s_pad = max(0, pad)
 	}
 	err := measure_node_inner(ctx, idx)
 	if err == nil && n.s_visible {
@@ -275,7 +306,7 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 		style := staged_style(ctx, n, false)
 		_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 		pad := pad_px(ctx, n)
-		box := scale_px(ctx, 16)
+		box := scale_px(ctx, CHECK_SIZE)
 		tw, err := measure_w_cached(ctx, n.s_text, style)
 		if err != nil {
 			return Ui_Error.Text_Failed
@@ -289,11 +320,10 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Progress:
 		n.pref_w = scale_px(ctx, 120)
 		n.min_w = scale_px(ctx, 48)
-		n.pref_h = max(scale_px(ctx, 8), scale_px(ctx, ctx.theme.font_size) / 2)
 		// A thicker bar reserves its thickness so the slot
 		// never clips it (paint clamps to the rect regardless).
 		thick := n.s_cols if n.s_cols > 0 else PROGRESS_THICK_DEFAULT
-		n.pref_h = max(n.pref_h, scale_px(ctx, thick))
+		n.pref_h = scale_px(ctx, thick)
 		n.min_h = n.pref_h
 		return nil
 	case .Text_Field:
@@ -317,9 +347,11 @@ measure_node_inner :: proc(ctx: ^Context, idx: i32) -> Error {
 	case .Canvas_View:
 		return measure_canvas_view(ctx, n)
 	case .Toggle:
-		return measure_check_like(ctx, n, 32, 16)
+		measure_check_like(ctx, n, TOGGLE_W, TOGGLE_H) or_return
+		nominal_h(ctx, n, BUTTON_H)
+		return nil
 	case .Radio:
-		return measure_check_like(ctx, n, 16, 16)
+		return measure_check_like(ctx, n, CHECK_SIZE, CHECK_SIZE)
 	case .Slider:
 		return measure_slider_node(ctx, n)
 	case .Separator:

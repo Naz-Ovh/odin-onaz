@@ -74,12 +74,12 @@ tree_get :: proc(user: rawptr, row: int, buf: []u8) -> Tree_Row {
 	}
 }
 
-tree_frame :: proc(t: ^testing.T, r: ^Rig, m: ^Tree_Model, selected: int) {
+tree_frame :: proc(t: ^testing.T, r: ^Rig, m: ^Tree_Model, selected: ^int) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "tree begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	res, _ := tree_view(&r.ctx, "tree", tree_visible_count(m), selected, rawptr(m), tree_get, {grow = 1})
+	column(&r.ctx, {id = "root", pad = 8})
+	res := tree_view(&r.ctx, tree_visible_count(m), selected, rawptr(m), tree_get, {id = "tree", grow = 1})
 	r.tree_res = res
-	_ = end(&r.ctx)
+	end(&r.ctx)
 	c, ferr := frame_end(&r.ctx)
 	testing.expect(t, c && ferr == nil, "tree commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -108,32 +108,30 @@ test_tree_keyboard_navigation :: proc(t: ^testing.T) {
 	tree_model_init(&m)
 	// Visible: Project(0), src(1), Docs(2) — src collapsed.
 	selected := 0
-	tree_frame(t, r, &m, selected)
+	tree_frame(t, r, &m, &selected)
 	testing.expect(t, tree_visible_count(&m) == 4, "initial visible count")
 	tree_focus(t, r)
 	testing.expect(t, tree_t_key(t, r, .Down), "down moves")
-	tree_frame(t, r, &m, selected)
-	testing.expect(t, r.tree_res.selected == 1 && r.tree_res.changed, "src selected")
-	selected = r.tree_res.selected
+	tree_frame(t, r, &m, &selected)
+	testing.expect(t, selected == 1 && r.tree_res.changed, "src selected")
 	// Right on collapsed src requests expansion (no selection move).
 	testing.expect(t, tree_t_key(t, r, .Right), "right expands")
-	tree_frame(t, r, &m, selected)
+	tree_frame(t, r, &m, &selected)
 	testing.expect(t, r.tree_res.toggle_row == 1 && r.tree_res.toggle_to, "expand requested for src")
 	m.expanded[1] = true // caller adopts after commit
-	tree_frame(t, r, &m, selected)
+	tree_frame(t, r, &m, &selected)
 	testing.expect(t, tree_visible_count(&m) == 6, "children visible after expand")
 	// Right on expanded src moves to its first child.
 	testing.expect(t, tree_t_key(t, r, .Right), "right into child")
-	tree_frame(t, r, &m, selected)
-	testing.expect(t, r.tree_res.selected == 2, "first child selected")
-	selected = r.tree_res.selected
+	tree_frame(t, r, &m, &selected)
+	testing.expect(t, selected == 2, "first child selected")
 	// Left on a leaf moves to the parent.
 	testing.expect(t, tree_t_key(t, r, .Left), "left to parent")
-	tree_frame(t, r, &m, selected)
-	testing.expect(t, r.tree_res.selected == 1, "parent selected")
+	tree_frame(t, r, &m, &selected)
+	testing.expect(t, selected == 1, "parent selected")
 	// Left on expanded src collapses it.
 	testing.expect(t, tree_t_key(t, r, .Left), "left collapses")
-	tree_frame(t, r, &m, selected)
+	tree_frame(t, r, &m, &selected)
 	testing.expect(t, r.tree_res.toggle_row == 1 && !r.tree_res.toggle_to, "collapse requested")
 }
 
@@ -144,7 +142,8 @@ test_tree_mouse_chevron_and_check :: proc(t: ^testing.T) {
 	m: Tree_Model
 	tree_model_init(&m)
 	m.expanded[1] = true
-	tree_frame(t, r, &m, 0)
+	sel := 0
+	tree_frame(t, r, &m, &sel)
 	tree_focus(t, r)
 	n := tree_node(r)
 	buf: [256]u8
@@ -155,9 +154,9 @@ test_tree_mouse_chevron_and_check :: proc(t: ^testing.T) {
 	testing.expect(t, chev.w > 0, "chevron rect")
 	cx, cy := center_of(chev)
 	click(t, r, cx, cy)
-	tree_frame(t, r, &m, 0)
+	tree_frame(t, r, &m, &sel)
 	testing.expect(t, r.tree_res.toggle_row == 1 && !r.tree_res.toggle_to, "chevron click toggles")
-	testing.expect(t, r.tree_res.selected == 1, "chevron click selects row")
+	testing.expect(t, sel == 1, "chevron click selects row")
 	// Row 2 is main.odin (checkable, Checked): box click reports it.
 	n = tree_node(r)
 	row2 := tree_row_of(&r.ctx, n, 2, buf[:])
@@ -166,9 +165,9 @@ test_tree_mouse_chevron_and_check :: proc(t: ^testing.T) {
 	testing.expect(t, box.w > 0, "check rect")
 	cx, cy = center_of(box)
 	click(t, r, cx, cy)
-	tree_frame(t, r, &m, 1)
+	tree_frame(t, r, &m, &sel)
 	testing.expect(t, r.tree_res.check_row == 2 && r.tree_res.check_state == .Checked, "check click reported")
-	testing.expect(t, r.tree_res.selected == 2, "check click selects row")
+	testing.expect(t, sel == 2, "check click selects row")
 }
 
 @(test)
@@ -177,17 +176,18 @@ test_tree_activation_and_home_end :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	m: Tree_Model
 	tree_model_init(&m)
-	tree_frame(t, r, &m, -1)
+	sel := -1
+	tree_frame(t, r, &m, &sel)
 	tree_focus(t, r)
 	testing.expect(t, tree_t_key(t, r, .End), "end selects last")
-	tree_frame(t, r, &m, -1)
-	testing.expect(t, r.tree_res.selected == 3, "last visible row")
+	tree_frame(t, r, &m, &sel)
+	testing.expect(t, sel == 3, "last visible row")
 	testing.expect(t, tree_t_key(t, r, .Enter), "enter activates")
-	tree_frame(t, r, &m, 3)
+	tree_frame(t, r, &m, &sel)
 	testing.expect(t, r.tree_res.activated && r.tree_res.activated_row == 3, "activation reported")
 	testing.expect(t, tree_t_key(t, r, .Home), "home selects first")
-	tree_frame(t, r, &m, 3)
-	testing.expect(t, r.tree_res.selected == 0, "first row")
+	tree_frame(t, r, &m, &sel)
+	testing.expect(t, sel == 0, "first row")
 }
 
 @(test)
@@ -197,9 +197,10 @@ test_tree_a11y_items :: proc(t: ^testing.T) {
 	m: Tree_Model
 	tree_model_init(&m)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = tree_view(&r.ctx, "tree", tree_visible_count(&r.tree_m), 1, rawptr(&r.tree_m), tree_get, {grow = 1})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		sel := 1
+		_ = tree_view(&r.ctx, tree_visible_count(&r.tree_m), &sel, rawptr(&r.tree_m), tree_get, {id = "tree", grow = 1})
+		end(&r.ctx)
 	}
 	r.tree_m = m
 	a11y_frame(t, r, draw)
@@ -232,10 +233,11 @@ test_tree_checks_enabled_every_row :: proc(t: ^testing.T) {
 	// (Project, README, Docs) show a box; README is Unchecked.
 	frame :: proc(t: ^testing.T, r: ^Rig, m: ^Tree_Model) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "checks begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		res, _ := tree_view(&r.ctx, "tree", tree_visible_count(m), 0, rawptr(m), tree_get, {grow = 1, checks = true})
+		column(&r.ctx, {id = "root", pad = 8})
+		sel := 0
+		res := tree_view(&r.ctx, tree_visible_count(m), &sel, rawptr(m), tree_get, {id = "tree", grow = 1, checks = true})
 		r.tree_res = res
-		_ = end(&r.ctx)
+		end(&r.ctx)
 		c, ferr := frame_end(&r.ctx)
 		testing.expect(t, c && ferr == nil, "checks commits")
 		_ = context_present_ack(&r.ctx, true)
@@ -262,44 +264,43 @@ test_collapsing_header_toggle :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	expanded := true
 	toggled := false
-	frame :: proc(t: ^testing.T, r: ^Rig, exp: bool, out_exp: ^bool, out_tog: ^bool) {
+	frame :: proc(t: ^testing.T, r: ^Rig, open: ^bool, out_tog: ^bool) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "hdr begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		e, tog, _ := collapsing_header(&r.ctx, "hdr", "Advanced", exp)
-		out_exp^ = e
-		out_tog^ = tog
-		_ = label(&r.ctx, "body", "Body text")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		out_tog^ = collapsing_header(&r.ctx, "Advanced", open, {id = "hdr"})
+		label(&r.ctx, "Body text", {id = "body"})
+		end(&r.ctx)
+		end(&r.ctx)
 		c, ferr := frame_end(&r.ctx)
 		testing.expect(t, c && ferr == nil, "hdr commits")
 		_ = context_present_ack(&r.ctx, true)
 	}
-	frame(t, r, expanded, &expanded, &toggled)
+	frame(t, r, &expanded, &toggled)
 	testing.expect(t, expanded && !toggled, "starts expanded")
 	body := &r.ctx.nodes[find_id(&r.ctx, "body")]
 	testing.expect(t, rect_area(body.c_rect), "body laid out while expanded")
 	hdr := &r.ctx.nodes[find_id(&r.ctx, "hdr")]
 	cx, cy := center_of(collapsing_header_strip(&r.ctx, hdr))
 	click(t, r, cx, cy)
-	frame(t, r, expanded, &expanded, &toggled)
+	frame(t, r, &expanded, &toggled)
 	testing.expect(t, toggled && !expanded, "header click collapses")
 	body = &r.ctx.nodes[find_id(&r.ctx, "body")]
 	testing.expect(t, !rect_area(body.c_rect), "body zero rect while collapsed")
 	// Enter toggles back (header is focused from the click).
 	h, kerr := dispatch(&r.ctx, Event(Key{code = .Enter, down = true}))
 	testing.expect(t, kerr == nil && h, "enter toggles")
-	frame(t, r, expanded, &expanded, &toggled)
+	frame(t, r, &expanded, &toggled)
 	testing.expect(t, toggled && expanded, "enter expands again")
 	testing.expect(t, rect_area(body.c_rect), "body back after expand")
 	// Disabled header never toggles.
 	df :: proc(t: ^testing.T, r: ^Rig) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "dis begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		e, tog, _ := collapsing_header(&r.ctx, "dhdr", "Off", true, {disabled = true})
-		testing.expect(t, e && !tog, "disabled stays expanded")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		open := true
+		tog := collapsing_header(&r.ctx, "Off", &open, {id = "dhdr", disabled = true})
+		testing.expect(t, open && !tog, "disabled stays expanded")
+		end(&r.ctx)
+		end(&r.ctx)
 		c, ferr := frame_end(&r.ctx)
 		testing.expect(t, c && ferr == nil, "dis commits")
 		_ = context_present_ack(&r.ctx, true)
@@ -312,14 +313,15 @@ test_collapsing_header_a11y_expanded :: proc(t: ^testing.T) {
 	r := rig_make_a11y(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _, _ = collapsing_header(&r.ctx, "hdr", "Advanced", true)
-		_ = label(&r.ctx, "body", "Body")
-		_ = end(&r.ctx)
-		_, _, _ = collapsing_header(&r.ctx, "hdr2", "More", false)
-		_ = label(&r.ctx, "body2", "Hidden body")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		on, off := true, false
+		_ = collapsing_header(&r.ctx, "Advanced", &on, {id = "hdr"})
+		label(&r.ctx, "Body", {id = "body"})
+		end(&r.ctx)
+		_ = collapsing_header(&r.ctx, "More", &off, {id = "hdr2"})
+		label(&r.ctx, "Hidden body", {id = "body2"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	a11y_frame(t, r, draw)
 	e := num_a11y_find(&r.ctx, "hdr")

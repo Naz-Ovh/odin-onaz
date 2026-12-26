@@ -113,7 +113,7 @@ everywhere) and `Tabs_Opts.tab_style` picks the chrome:
 in strong/bold text, inactive labels muted, hover tint, the
 generic focus ring around the strip). Icons are packed into
 the kind-scoped placeholder slot like the labels, so
-`size_of(Node)` stays 1088; segment geometry, hit-testing
+`size_of(Node)` stays 960; segment geometry, hit-testing
 and a11y bounds include the icon slots automatically.
 `split_pane(ratio, opts)` returns `(new_ratio, changed)` the
 same way: it lays out the first two visible children around a
@@ -272,49 +272,19 @@ one seam: outer corners come from the group's rounding/corners,
 inner corners are sharp, a single child keeps all four, and a
 hovered/pressed/focused child repaints on top at the seam.
 
-## Precision Compact skin (built-in defaults)
+## Default style (built-in)
 
-One shared desktop style for light and dark — no bevel, raised,
-inner-line, 3D or shadow painting anywhere. Flat near-square
-controls (`theme.radius` 2), 13px text, nominal 24px control
-height for buttons/fields/checkboxes (scaled with the frame and
-never below the real font line plus 4px vertical insets; primary
-buttons are measured bold because they paint bold), default
-spacing `gap` 6, 8px horizontal inset. Borders are a crisp
-continuous 1px stroke with a slightly darker bottom-edge tone
-(`theme.border_bottom`). At 1× the default focus outline replaces
-the border pixel and adds one pixel outside. Text, caret and padding
-stay in place. Ancestor clips still apply. Button/field backgrounds
-fill as rounded rects matching the border, so no square corners
-poke out. State fills are subtle
-(`hover`/`pressed`); primary hover is a derived 10% white tint
-of `accent`, pressed a derived shade, and when `focus` is too
-close to the primary fill to read (the default green on green)
-the band switches to the contrasting `accent_text` ink directly
-against the fill — a host focus colour far from the fill is kept.
-A disabled primary is flat neutral like a disabled default
-(`disabled_bg` fill, uniform `border`, `disabled` ink, no accent
-anywhere). Danger buttons (`Button_Kind.Danger`) paint the optional
-`danger_bg` fill with `danger_text` ink and a crisp 1px
-`danger_border` (steady across states, darker shade along the
-bottom edge), with hover/press fills derived from `danger_bg`
-(10% white tint / 85% shade, like primary) and fallbacks to
-`surface`/`text`/`border` when the tokens are unset; a disabled
-danger is flat neutral exactly like a disabled primary/default. Toggles paint a pill track with a sliding knob (emerald
-`accent` when on), radios a ring with an accent dot when selected,
-sliders an `accent` filled track with a draggable thumb, and
-separators a crisp 1px `border` line. Progress uses the emerald
-`accent` (pressed/checked/bottom tones are derived shades, so
-host accent overrides carry through), disabled controls use
-`disabled_bg` fill with `disabled` ink, progress is a thin 4px
-centred bar, and the checked box draws a real check mark in
-`accent_text`. Labels, ghost buttons and the progress slot are
-transparent (alpha-0 fill is a no-op in `onaz:gfx/canvas`; damage is
-cleared to `theme.bg` first, so no black/stale pixels appear) —
-they show the container surface beneath them. Focused fields
-caret in `theme.focus` and empty fields show their committed
-placeholder in `theme.muted`. Every token stays overridable via
-the `theme.Theme` value; no new caller fields are required.
+`theme.init` and `theme.init_dark` give the default look: compact,
+modern, mainly green. The values are locked in
+[`docs/design/final-style.md`](../../docs/design/final-style.md).
+Named sizes live in `metrics.odin`.
+
+- Remove the whole look with `theme.init_plain`.
+- Remove it from one primitive with `style = ui.PLAIN`.
+
+Both keep sizes, layout, keyboard, focus and accessibility. New theme
+tokens are optional: zero means unset, and painting falls back to an
+older token.
 
 ## Frame contract
 
@@ -342,13 +312,29 @@ surface, resize realloc, first frame), call `context_damage_all`
 before `frame_begin` so the whole surface is repainted.
 `context_theme_changed` does the same after theme mutations.
 
+## Identity
+
+A node is named by its parent, a `u64` key and its kind.
+
+- `column_at`, `row_at`, `label_at` and `button_at` make the key from the
+  call location. They take no id and return no error.
+- `opts.key` (an `int`) tells apart the items of one loop when they can
+  move or be removed. Without it, repeats are matched by call order.
+- `opts.id` replaces the location: the key is a hash of the string. Only
+  such nodes store an id (`handle_of_id`, tests, accessibility).
+- The older procedures that take `id: string` follow the same rules. A
+  repeated id is numbered by call order and never fails a frame.
+- The first error of a frame stops the later primitives. `frame_end`
+  returns it and `context_error_location` says where it happened.
+- A build with `-source-code-locations:none` fails to compile.
+
 ## Animation (U12)
 
 Optional, caller-owned, zero-idle-cost. Bind storage with
 `Config.anims` (a fixed `[]Anim_Entry` side pool; nil/empty
 disables animation and keeps the settled pre-U12 look) and set
 `Config.reduced_motion` for instant transitions. `Node` is
-unchanged (1088 bytes): entries are keyed by node-id hash plus
+unchanged (960 bytes): entries are keyed by node-id hash plus
 slab index plus generation. The core reads no clock: the host
 injects monotonic milliseconds with `context_tick(&ctx, now_ms)`
 before dispatching a batch and before `frame_begin` (`Pointer_Down`
@@ -372,7 +358,9 @@ arm a one-shot timeout of `at_ms - now`; on the wake call
 first `context_tick`, transitions settle instantly, so
 single-frame snapshot renders are byte-identical to the
 settled look. `context_set_reduced_motion` flips the flag at
-runtime (snaps in-flight transitions and damages all).
+runtime (snaps in-flight transitions and damages all). `ui/app`
+calls it for every window when the system's own reduced-motion
+setting changes (`onaz:platform/preferences`).
 
 ## Accessibility (U10)
 
@@ -401,7 +389,7 @@ hidden, indeterminate), action bits and device-px
 events without re-diffing. Pool overflow truncates and
 sets `A11y_Changes.overflow`. Strings borrow the
 committed half (valid until the next `frame_begin`).
-`size_of(Node)` stays 1088: names/values compute from
+`size_of(Node)` stays 960: names/values compute from
 committed fields; overrides live in the side table.
 
 Names: explicit `opts.name` wins, then the widget label,
@@ -596,13 +584,13 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Mnemonic letters are not interpreted.
 - `canvas_view(ctx, id, opts)`: app-drawn node. `opts.user` points
   at an app-owned `Canvas_Cbs{draw, event, user}` (stored on the
-  node, so `size_of(Node)` is 1088 bytes (UIS added two 48-byte Style slots; UIM added icon refs, rich-cell and search-hint slots)). Draw gets
+  node, so `size_of(Node)` is 960 bytes (UIS added two 48-byte Style slots; UIM added icon refs, rich-cell and search-hint slots)). Draw gets
   the host canvas clipped to damage intersect node clip, the
   device rect, and intersecting damage; pointer (hover/capture),
   wheel (hover) and key/text (focused, `opts.focusable`) events
   arrive node-relative. `canvas_view_damage(ctx, handle, rel)`
   requests sub-rect redraws (queued when called inside draw).
-- Node size: 1088 bytes (UIS Style slots + UIM slots; other fields remain label wrap flags, text-area
+- Node size: 960 bytes (UIS Style slots + UIM slots; other fields remain label wrap flags, text-area
   wrap flag, menu-bar open/active and canvas size ride
   kind-scoped fields). Context grew 4296 -> 4480 bytes (paint
   rect/phase + canvas damage queue).
@@ -628,7 +616,7 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
 - Refresh primitives (primitives.odin, settings_card.odin):
   `chip` (dot + count), `segmented` (tab pending semantics),
   `select_button`, `nav_row` (icon/label/count/selected),
-  `toggle_switch` (bare 37x21 switch), `settings_card` +
+  `toggle_switch` (bare 32x18 switch), `settings_card` +
   `settings_row` (title/hint + trailing controls; an empty or
   whitespace-only hint means no hint line: the title alone
   centres against the trailing control — title/hint
@@ -719,7 +707,7 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   with `select_button`/`button`.
 - A11y: visible virtualized rows/cells materialized (above).
 All zero-value defaults keep the shipped look; `size_of(Node)`
-stays 1088 (selection style rides `c_style`, marker width
+stays 960 (selection style rides `c_style`, marker width
 a kind-scoped field).
 
 ## UWID additions (U4 IME preedit, U11 controls)

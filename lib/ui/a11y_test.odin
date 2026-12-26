@@ -8,8 +8,10 @@
 // focusable states are real for every widget in the page.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // rig_make_a11y is rig_make with the accessibility pools
@@ -26,6 +28,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 	r.a11y_changes_o = make([]A11y_Change, pool)
 	r.a11y_overrides_o = make([]A11y_Override, 32)
 	r.tree_cbs = make([]Tree_Entry, 8)
+	dl.init(&r.dl)
 	r.fake.char_w = 6
 	theme.init(&r.theme)
 	r.theme.font_size = 13
@@ -36,7 +39,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 	r.theme.scrollbar_w = 12
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		a11y_enabled = enabled,
 		a11y_nodes = r.a11y_nodes_o, a11y_prev = r.a11y_prev_o,
@@ -73,29 +76,16 @@ a11y_cols := [2]Table_Column{
 	{title = "Size", width = 80, min_width = 48, align = .Right, sortable = true},
 }
 
-a11y_text_of :: proc(r: ^Rig) -> string {
-	return string(r.a11y_text_buf[:r.a11y_text_len])
-}
-
-a11y_set_text_of :: proc(r: ^Rig, s: string) {
-	n := min(len(s), len(r.a11y_text_buf))
-	copy(r.a11y_text_buf[:n], transmute([]u8)s)
-	r.a11y_text_len = n
-}
-
 a11y_reset :: proc(r: ^Rig) {
 	r.a11y_btn_clicked = false
 	r.a11y_chk = false
-	r.a11y_chk_pending = false
 	r.a11y_slider = 5
-	r.a11y_slider_new = 0
 	r.a11y_tab = 0
-	r.a11y_tab_new = 0
 	r.a11y_sort = -1
 	r.a11y_lab = "Hello"
 	r.a11y_variant = false
-	r.a11y_text_res = ""
-	a11y_set_text_of(r, "start")
+	_ = rig_text(r, "start")
+	r.a11y_menu = nil
 }
 
 
@@ -116,67 +106,70 @@ a11y_get_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
 
 // draw_a11y_main builds one specimen of nearly every widget.
 draw_a11y_main :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 4})
-	_ = label(&r.ctx, "lab", r.a11y_lab)
-	clicked, _ := button(&r.ctx, "btn", "Go", {kind = .Primary})
-	r.a11y_btn_clicked = clicked
-	v, _ := checkbox(&r.ctx, "chk", "Check", r.a11y_chk)
-	r.a11y_chk_pending = v
-	_, _ = toggle(&r.ctx, "tgl", "On air", true)
-	_, _ = radio(&r.ctx, "rad", "Choice", true)
-	snew, _, _ := slider(&r.ctx, "sld", r.a11y_slider, {min_val = 0, max_val = 10, step = 0.5})
-	r.a11y_slider_new = snew
-	_ = progress(&r.ctx, "prg", 0.5)
-	res, _ := text_field(&r.ctx, "fld", a11y_text_of(r), {name = "Title", placeholder = "Name here", required = true})
-	r.a11y_text_res = res.value
-	_, _ = icon_button(&r.ctx, "ico", canvas.Icon.Settings, "Settings")
-	_ = image(&r.ctx, "img", Image_View{pixels = a11y_img_buf[:], width = 2, height = 2}, {alt = "Cat", width = 16, height = 16})
+	column(&r.ctx, {id = "root", gap = 4, pad = 4})
+	label(&r.ctx, r.a11y_lab, {id = "lab"})
+	r.a11y_btn_clicked = button(&r.ctx, "Go", {id = "btn", kind = .Primary})
+	_ = checkbox(&r.ctx, "Check", &r.a11y_chk, {id = "chk"})
+	on := true
+	_ = toggle(&r.ctx, "On air", &on, {id = "tgl"})
+	_ = radio(&r.ctx, "Choice", &on, true, {id = "rad"})
+	_ = slider(&r.ctx, &r.a11y_slider, 0, 10, {id = "sld", step = 0.5})
+	progress(&r.ctx, 0.5, {id = "prg"})
+	_ = text_field(&r.ctx, &r.field, {id = "fld", name = "Title", placeholder = "Name here", required = true})
+	_ = icon_button(&r.ctx, canvas.Icon.Settings, "Settings", {id = "ico"})
+	image(&r.ctx, Image_View{pixels = a11y_img_buf[:], width = 2, height = 2}, {id = "img", name = "Cat", width = 16, height = 16})
 	if r.a11y_variant {
-		_ = label(&r.ctx, "extra", "Extra")
+		label(&r.ctx, "Extra", {id = "extra"})
 	} else {
-		_ = separator(&r.ctx, "sep")
+		separator(&r.ctx, {id = "sep"})
 	}
-	tnew, _, _ := tabs(&r.ctx, "tabs", a11y_tab_labels[:], r.a11y_tab)
-	r.a11y_tab_new = tnew
-	_, _, _ = segmented(&r.ctx, "seg", a11y_seg_labels[:], 0)
-	_, _, _ = menu_bar(&r.ctx, "mb", a11y_menu_titles[:])
-	_, _ = list(&r.ctx, "lst", 5, 1, nil, a11y_get_row)
-	t_res, _ := table(&r.ctx, "tbl", a11y_cols[:], 5, 0, nil, a11y_get_cell)
+	_ = tabs(&r.ctx, a11y_tab_labels[:], &r.a11y_tab, {id = "tabs"})
+	seg, row_sel, tbl_sel, steps := 0, 1, 0, 4
+	_ = segmented(&r.ctx, a11y_seg_labels[:], &seg, {id = "seg"})
+	_ = menu_bar(&r.ctx, a11y_menu_titles[:], &r.a11y_menu, {id = "mb"})
+	_ = list(&r.ctx, 5, &row_sel, nil, a11y_get_row, {id = "lst"})
+	t_res := table(&r.ctx, a11y_cols[:], 5, &tbl_sel, nil, a11y_get_cell, {id = "tbl"})
 	r.a11y_sort = t_res.sort_col
-	_, _, _ = stepper(&r.ctx, "stp", 4, {min_val = 0, max_val = 10, step = 2})
-	_, _ = search_field(&r.ctx, "srch", "", {placeholder = "Search"})
-	_, _, _ = text_area(&r.ctx, "ta", "line1", {placeholder = "Write"})
-	_, _ = file_picker(&r.ctx, "fp", "")
-	_ = spinner(&r.ctx, "spn", 0.25, {label = "Loading"})
-	_ = canvas_view(&r.ctx, "cv", {name = "Board", width = 40, height = 24})
-	_, _ = select_button(&r.ctx, "sel", "Folder A")
-	_, _ = chip(&r.ctx, "chip", "Filter")
-	_, _ = toggle_switch(&r.ctx, "tsw", "Switch me", false)
-	_, _ = nav_row(&r.ctx, "nav", "Home", canvas.Icon.Settings, true)
-	_, _, _ = split_pane(&r.ctx, "split", 0.5)
-	_ = label(&r.ctx, "left", "Left pane")
-	_ = label(&r.ctx, "right", "Right pane")
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	_ = stepper(&r.ctx, &steps, {id = "stp", min = 0, max = 10, step = 2})
+	search_buf, area_buf: [64]u8
+	search := strings.builder_from_bytes(search_buf[:])
+	area := strings.builder_from_bytes(area_buf[:])
+	strings.write_string(&area, "line1")
+	_ = search_field(&r.ctx, &search, {id = "srch", placeholder = "Search"})
+	_ = text_area(&r.ctx, &area, {id = "ta", placeholder = "Write"})
+	_ = file_picker(&r.ctx, "", {id = "fp"})
+	spinner(&r.ctx, 0.25, {id = "spn", label = "Loading"})
+	canvas_view(&r.ctx, {id = "cv", name = "Board", width = 40, height = 24})
+	_ = select_button(&r.ctx, "Folder A", {id = "sel"})
+	_ = chip(&r.ctx, "Filter", {id = "chip"})
+	off := false
+	_ = toggle(&r.ctx, "Switch me", &off, {id = "tsw"})
+	_ = nav_row(&r.ctx, "Home", canvas.Icon.Settings, true, {id = "nav"})
+	ratio := f32(0.5)
+	_ = split_pane(&r.ctx, &ratio, {id = "split"})
+	label(&r.ctx, "Left pane", {id = "left"})
+	label(&r.ctx, "Right pane", {id = "right"})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 draw_a11y_small :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root")
-	_ = label(&r.ctx, "lab", "Hi")
-	_, _ = button(&r.ctx, "btn", "Go")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root"})
+	label(&r.ctx, "Hi", {id = "lab"})
+	_ = button(&r.ctx, "Go", {id = "btn"})
+	end(&r.ctx)
 }
 
 draw_a11y_override_on :: proc(r: ^Rig) {
-	_, _ = button(&r.ctx, "btn", "Go", {a11y_name = "Launch", a11y_description = "Starts the download"})
+	_ = button(&r.ctx, "Go", {id = "btn", name = "Launch", description = "Starts the download"})
 }
 
 draw_a11y_override_off :: proc(r: ^Rig) {
-	_, _ = button(&r.ctx, "btn", "Go")
+	_ = button(&r.ctx, "Go", {id = "btn"})
 }
 
 draw_a11y_password :: proc(r: ^Rig) {
-	_, _ = text_field(&r.ctx, "pw", "secret", {name = "Password", password = true, placeholder = "pw"})
+	_ = text_field(&r.ctx, rig_text(r, "secret"), {id = "pw", name = "Password", password = true, placeholder = "pw"})
 }
 
 // a11y_by_widget finds the real-node entry for a widget id.
@@ -212,7 +205,7 @@ a11y_change_has :: proc(ctx: ^Context, kind: A11y_Change_Kind, id: A11y_Id) -> b
 test_a11y_off_by_default :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	testing.expect(t, size_of(Node) == 1088, "Node stays 1088 bytes")
+	testing.expect(t, size_of(Node) == 960, "Node stays 960 bytes")
 	testing.expect(t, !a11y_enabled(&r.ctx), "disabled by default")
 	rig_frame(t, r, draw_a11y_small)
 	testing.expect(t, a11y_snapshot(&r.ctx) == nil, "no snapshot while off")
@@ -447,8 +440,7 @@ test_a11y_invoke_press_toggle_set_focus :: proc(t: ^testing.T) {
 	ok2, _ := a11y_invoke(&r.ctx, chk.id, .Toggle)
 	testing.expect(t, ok2, "invoke toggle checkbox")
 	a11y_frame(t, r, draw_a11y_main)
-	testing.expect(t, r.a11y_chk_pending, "checkbox provisional true")
-	r.a11y_chk = r.a11y_chk_pending
+	testing.expect(t, r.a11y_chk, "checkbox value written")
 	a11y_frame(t, r, draw_a11y_main)
 	chk2, _ := a11y_by_widget(&r.ctx, "chk")
 	testing.expect(t, .Checked in chk2.states, "checkbox checked state next frame")
@@ -457,15 +449,13 @@ test_a11y_invoke_press_toggle_set_focus :: proc(t: ^testing.T) {
 	ok3, _ := a11y_invoke(&r.ctx, sld.id, .Set_Value, "", 7.5)
 	testing.expect(t, ok3, "invoke slider set value")
 	a11y_frame(t, r, draw_a11y_main)
-	testing.expect(t, r.a11y_slider_new == 7.5, "slider adopted value provisional")
-	r.a11y_slider = r.a11y_slider_new
+	testing.expect(t, r.a11y_slider == 7.5, "slider value written")
 
 	fld, _ := a11y_by_widget(&r.ctx, "fld")
 	ok4, _ := a11y_invoke(&r.ctx, fld.id, .Set_Value, "hello a11y")
 	testing.expect(t, ok4, "invoke text set value")
 	a11y_frame(t, r, draw_a11y_main)
-	testing.expect_value(t, r.a11y_text_res, "hello a11y")
-	a11y_set_text_of(r, r.a11y_text_res)
+	testing.expect_value(t, strings.to_string(r.field), "hello a11y")
 
 	fld2, _ := a11y_by_widget(&r.ctx, "fld")
 	ok5, _ := a11y_invoke(&r.ctx, fld2.id, .Focus)
@@ -477,8 +467,7 @@ test_a11y_invoke_press_toggle_set_focus :: proc(t: ^testing.T) {
 	ok6, _ := a11y_invoke(&r.ctx, tab1.id, .Press)
 	testing.expect(t, ok6, "invoke tab press")
 	a11y_frame(t, r, draw_a11y_main)
-	testing.expect_value(t, r.a11y_tab_new, 1)
-	r.a11y_tab = r.a11y_tab_new
+	testing.expect_value(t, r.a11y_tab, 1)
 
 	mb, _ := a11y_by_widget(&r.ctx, "mb")
 	ok7, _ := a11y_invoke(&r.ctx, mb.id, .Expand)

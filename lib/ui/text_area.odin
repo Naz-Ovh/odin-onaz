@@ -8,26 +8,22 @@
 // the edit buffer fields shared with text_field.
 package ui
 
+import "core:strings"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Text_Area_Opts for text_area. rows <= 0 defaults to 4 visible
 // lines. wrap enables soft word wrap at the interior width:
 // Up/Down, Home/End and pointer hits then move over visual
 // (wrapped) lines; unwrapped areas keep hard-line behaviour.
 Text_Area_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	required: bool,
-	placeholder: string,
-	rows:        i32,
-	wrap:        bool,
-	read_only:   bool,
-	invalid:     bool,
-	disabled:    bool,
-	hidden:      bool,
-	name:        string,
-	grow:        i32,
-	align:       Align,
+	using common: Common_Opts,
+	required:     bool,
+	placeholder:  string,
+	rows:         i32,
+	wrap:         bool,
+	read_only:    bool,
+	invalid:      bool,
 }
 
 ta_norm_rows :: proc(rows: i32) -> i32 {
@@ -37,14 +33,20 @@ ta_norm_rows :: proc(rows: i32) -> i32 {
 	return rows
 }
 
+// ta_line_h is the line advance of a text area.
 ta_line_h :: proc(ctx: ^Context) -> i32 {
 	style := text_style(ctx, false)
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	return line_h
+	return max(line_h, scale_px(ctx, TEXT_AREA_LINE_H))
 }
 
-ta_half_pad :: proc(pad: i32) -> i32 {
-	return max(1, pad/2)
+// ta_pad_y is the space above and below the text, border included;
+// an explicit node pad (logical px, -1 = unset) gives half of it.
+ta_pad_y :: proc(ctx: ^Context, pad: i32) -> i32 {
+	if pad >= 0 {
+		return max(1, scale_px(ctx, pad) / 2)
+	}
+	return scale_px(ctx, TEXT_AREA_PAD_Y + BORDER_W)
 }
 
 // ---- line model: lines split on '\n' (the byte belongs to the
@@ -148,7 +150,7 @@ ta_off_for_px :: proc(ctx: ^Context, text: string, start: i32, end: i32, target_
 // ---- committed scroll geometry ----
 
 ta_view_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	return max(0, sat_i32(i64(n.c_rect.h) - 2*i64(ta_half_pad(cpad_px(ctx, n)))))
+	return max(0, sat_i32(i64(n.c_rect.h) - 2*i64(ta_pad_y(ctx, n.c_pad))))
 }
 
 ta_total_h :: proc(ctx: ^Context, text: string) -> i32 {
@@ -173,7 +175,7 @@ ta_ensure_caret_visible :: proc(ctx: ^Context, n: ^Node) {
 	top64: i64
 	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 		style := text_style(ctx, false)
-		_, cy, _, _ := para_caret_pos(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, true)
+		_, cy := ta_caret_pos_wrap(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, line_h)
 		top64 = i64(cy)
 	} else {
 		top64 = i64(ta_line_index(text, n.caret)) * i64(line_h)
@@ -221,21 +223,16 @@ ta_clamp_scroll_staged :: proc(ctx: ^Context, n: ^Node, text: string) {
 
 // ---- staging ----
 
-// text_area is a multi-line editor with the same staged/
-// committed semantics as text_field: a pending dispatch edit
-// wins over the passed value until a commit acknowledges it,
-// and changed reports that pending edit for this frame.
-@(require_results)
-text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts = {}) -> (out: string, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Text_Area)
-	if rerr != nil {
-		return "", false, rerr
+// text_area is a multi-line editor over the caller's builder,
+// sharing it like text_field.
+text_area :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Area_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if text == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
-	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return "", false, verr
+	_, n := stage_leaf(ctx, opts.common, .Text_Area, "", loc, true)
+	if n == nil {
+		return false
 	}
 	if opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
 		n.prop_changed = true
@@ -247,14 +244,9 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 	n.s_read_only = opts.read_only
 	n.s_invalid = opts.invalid
 	n.s_password = false
-	ph, perr := pack_string(ctx, opts.placeholder)
-	if perr != nil {
-		return "", false, latch(ctx, perr)
+	if failed(ctx, stage_placeholder(ctx, n, opts.placeholder), loc) {
+		return false
 	}
-	if ph != n.c_ph {
-		n.prop_changed = true
-	}
-	n.s_ph = ph
 	rows := ta_norm_rows(opts.rows)
 	if rows != n.c_cols {
 		n.prop_changed = true
@@ -262,25 +254,12 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 	n.s_cols = rows
 	n.s_gap_x = n.c_gap_x // goal column survives commits
 	n.s_gap_y = n.c_gap_y
-	committed_buf := committed_text(ctx, n)
-	if !n.staged_new && n.pending_text {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return "", false, berr
-		}
-	} else if n.staged_new || value != committed_buf {
-		n.ext_set = !n.staged_new
-		if berr := pack_buffer(ctx, n, value); berr != nil {
-			return "", false, berr
-		}
-	} else {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return "", false, berr
-		}
+	edited, err := stage_input(ctx, n, text)
+	if failed(ctx, err, loc) {
+		return false
 	}
 	ta_clamp_scroll_staged(ctx, n, staged_text(ctx, n))
-	return staged_text(ctx, n), n.pending_text, nil
+	return edited
 }
 
 // ta_line_widths returns the widest line and the widest word
@@ -315,9 +294,9 @@ ta_line_widths :: proc(ctx: ^Context, src: string, style: Text_Style) -> (wide: 
 // width follows the widest line (placeholder when empty).
 measure_text_area_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 	style := text_style(ctx, false)
-	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	line_h := ta_line_h(ctx)
 	pad := pad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.s_pad)
 	src := staged_text(ctx, n)
 	if len(src) == 0 {
 		src = n.s_ph
@@ -357,7 +336,7 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	if sw <= 0 || rect.w <= sw {
 		return g, false
 	}
-	lane_y := sat_add(rect.y, ta_half_pad(cpad_px(ctx, n)))
+	lane_y := sat_add(rect.y, ta_pad_y(ctx, n.c_pad))
 	max64 := i64(total) - i64(view)
 	thumb64 := i64(view) * i64(view) / i64(total)
 	if min_thumb := i64(scale_px(ctx, 12)); thumb64 < min_thumb {
@@ -373,10 +352,7 @@ ta_scrollbar_geom :: proc(ctx: ^Context, idx: i32) -> (Scrollbar_Geom, bool) {
 	scroll64 := clamp(i64(ta_eff_scroll(ctx, n)), 0, max64)
 	thumb_off := i32((travel64 * scroll64 + max64 / 2) / max64)
 	lane_x := sat_i32(i64(rect.x) + i64(rect.w) - i64(sw))
-	paint_w := i32((i64(sw) + 1) / 2)
-	if paint_w < 1 {
-		paint_w = 1
-	}
+	paint_w := scrollbar_thumb_w(ctx, sw)
 	paint_x := sat_i32(i64(lane_x) + i64(sw - paint_w) / 2)
 	thumb_y := sat_i32(i64(lane_y) + i64(thumb_off))
 	g.lane = {lane_x, lane_y, sw, view}
@@ -461,7 +437,7 @@ ta_paint_caret :: proc(ctx: ^Context, n: ^Node, text: string, caret_off: i32, in
 	}
 	x := interior.x + col
 	if x >= interior.x && x < interior.x + interior.w {
-		canvas.fill_rect(&ctx.surface, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 }
 
@@ -474,25 +450,22 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
 	ta_paint_border(ctx, n, focused)
 	pad := cpad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	style := text_style(ctx, false)
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	ascent, _, glyph_h := ctx.text.metrics(ctx.text.ctx, style)
+	line_h := ta_line_h(ctx)
+	ascent += (line_h - glyph_h) / 2
 	text := committed_text(ctx, n)
 	display := text
 	comp_buf: [4096]u8
 	color := ctx.theme.text
-	if n.c_disabled {
-		color = ctx.theme.disabled
-	}
 	if _, _, ime_on := ime_range(ctx, n); ime_on {
 		// Composed display (prefix + preedit + suffix); the
 		// placeholder only shows with no composition active.
 		display = ime_compose_text_area(ctx, n, text, comp_buf[:])
 	} else if len(text) == 0 {
 		display = n.c_ph
-		if !n.c_disabled {
-			color = ctx.theme.muted
-		}
+		color = ctx.theme.muted
 	}
 	lane_w: i32 = 0
 	g, has_bar := ta_scrollbar_geom(ctx, idx)
@@ -500,19 +473,22 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 		lane_w = g.lane.w
 	}
 	interior := canvas.Rect{rect.x + pad, rect.y + half_pad, max(0, rect.w - 2*pad - lane_w), max(0, rect.h - 2*half_pad)}
-	c := &ctx.surface
-	saved_clip := c.clip
-	c.clip = rect_inter(saved_clip, interior)
 	err: Error = nil
-	if ta_wrap_flag(ctx, n) {
-		err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
-	} else {
-		err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+	ta_layer := has_bar && rect_area(interior) && dl.push_layer_screen(ctx.dl, scroll_layer_key(idx, n.generation), interior, {0, -ta_eff_scroll(ctx, n)})
+	if ta_layer || dl.push_clip(ctx.dl, interior) {
+		if ta_wrap_flag(ctx, n) {
+			err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
+		} else {
+			err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+		}
+		if ta_layer {
+			_ = dl.pop_layer(ctx.dl)
+		} else {
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
-	c.clip = saved_clip
 	if has_bar {
-		canvas.fill_rect(c, g.track, ctx.theme.track)
-		canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+		paint_thumb(ctx, g.thumb)
 	}
 	return err
 }
@@ -527,11 +503,14 @@ ta_caret_from_xy :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 		return clamp(n.caret, 0, i32(len(text)))
 	}
 	pad := cpad_px(ctx, n)
-	half_pad := ta_half_pad(pad)
+	half_pad := ta_pad_y(ctx, n.c_pad)
 	rel := i64(y) - i64(n.c_rect.y) - i64(half_pad) + i64(ta_eff_scroll(ctx, n))
 	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 		rx := i64(x) - i64(n.c_rect.x) - i64(pad)
-		return para_offset_for_pt(ctx, text, style, ta_para_opts(ctx, n, text), i32(rx), i32(rel))
+		// The paragraph layout works in glyph-line heights.
+		glyph_h := para_line_height(ctx, style)
+		ry := i32(max(0, rel) / i64(line_h)) * glyph_h + glyph_h / 2
+		return para_offset_for_pt(ctx, text, style, ta_para_opts(ctx, n, text), i32(rx), ry)
 	}
 	line := clamp(i32(rel / i64(line_h)), 0, max(0, ta_count_lines(text)-1))
 	start, end := ta_bounds_of_line(text, line)
@@ -554,7 +533,6 @@ ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		}
 		page_delta := -i64(g.lane.h) if y < g.thumb_lane.y else i64(g.lane.h)
 		n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	n.caret = ta_caret_from_xy(ctx, n, x, y)
@@ -562,7 +540,6 @@ ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	ta_goal_reset(ctx, n)
 	start_capture(ctx, idx, false)
 	n.pressed = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -577,12 +554,10 @@ ta_pointer_move :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) {
 				n.scroll_y = scroll_for_thumb_off(g, desired)
 			}
 		}
-		add_damage(ctx, n.c_rect)
 		return
 	}
 	n.caret = ta_caret_from_xy(ctx, n, x, y)
 	ta_goal_reset(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 ta_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
@@ -594,7 +569,6 @@ ta_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 		return false
 	}
 	n.scroll_y = clamp(n.scroll_y + dy, 0, max_s)
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -635,7 +609,6 @@ ta_move_vertical :: proc(ctx: ^Context, n: ^Node, dir: i32, shift: bool) {
 		}
 	}
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 // ta_edit_key handles the buffer-mutating keys (delete words,
@@ -725,7 +698,6 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 	}
 	ta_goal_reset(ctx, n)
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 // ta_text_key applies one key to a focused text area: Left/
@@ -751,7 +723,6 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	}
 	if e.code == .Z || e.code == .Y {
 		if undo_key(ctx, n, e) {
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -779,6 +750,5 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	case .Tab, .Escape, .Enter, .Space, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }

@@ -16,43 +16,33 @@ package ui
 List_Row_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 
 // List_Opts: row_height is logical px (<= 0 defaults to 24).
+// Selection-row style (paint_table.odin): style.bg is the
+// cursor-row fill (0 = theme.accent; a translucent value washes
+// over the surface), style.ink is the cursor-row text ink (0 =
+// accent_text, or normal ink when bg is set), style.border is the
+// optional left accent-marker colour (0 = no marker). Other Style
+// fields are ignored except font_size/font_weight (cell text) and
+// radius (the outer border radius). sel_marker_w is the marker
+// width in logical px (<= 0 = 3).
 List_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	row_height: i32,
-	selection: Selection_Iface,
-	disabled:   bool,
-	hidden:     bool,
-	name:       string,
-	grow:       i32,
-	align:      Align,
-	// Selection-row style (paint_table.odin): style.bg is the
-	// cursor-row fill (0 = theme.accent; a translucent value
-	// washes over the surface), style.ink is the cursor-row
-	// text ink (0 = accent_text, or normal ink when bg is set),
-	// style.border is the optional left accent-marker colour
-	// (0 = no marker). Other Style fields are ignored except
-	// font_size/font_weight (cell text) and has_radius (the
-	// outer border radius). sel_marker_w is the marker width
-	// in logical px (<= 0 = 3).
-	style:         Style,
-	sel_marker_w:  i32,
+	using common: Common_Opts,
+	row_height:   i32,
+	selection:    Selection_Iface,
+	sel_marker_w: i32,
 }
 
-// List_Result: selected is -1 when row_count is 0 or when no
-// row is selected (selected < 0 passed in); activated
+// List_Result: changed means selected was written; activated
 // fires once per committed Enter/Space press while focused.
 // button/clicks describe the press behind this frame's
 // selection/activation (1 primary, 3 right, 0 keyboard) and
 // its click count (1 single, 2 double); both 0 when neither
 // a selection nor an activation is pending.
 List_Result :: struct {
-	selected:  int,
-	changed:   bool,
+	changed:     bool,
 	sel_changed: bool,
-	activated: bool,
-	button:    i32,
-	clicks:    i32,
+	activated:   bool,
+	button:      i32,
+	clicks:      i32,
 }
 
 Table_Align :: enum {
@@ -80,35 +70,26 @@ Table_Column :: struct {
 Table_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string
 
 // Table_Opts: row_height <= 0 defaults to 24 logical px;
-// sort_col < 0 means unsorted.
+// sort_col < 0 means unsorted. style is as List_Opts.
 Table_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	rich_cell:  Table_Rich_Cell_Fn, // UIM M1; nil keeps text cells
-	row_height: i32,
-	selection: Selection_Iface,
-	sort_col:   int,
-	sort_desc:  bool,
-	disabled:   bool,
-	hidden:     bool,
-	name:       string,
-	grow:       i32,
-	align:      Align,
-	// Selection-row style: same fields as List_Opts.style.
-	style:         Style,
-	sel_marker_w:  i32,
+	using common: Common_Opts,
+	rich_cell:    Table_Rich_Cell_Fn, // UIM M1; nil keeps text cells
+	row_height:   i32,
+	selection:    Selection_Iface,
+	sort_col:     int,
+	sort_desc:    bool,
+	sel_marker_w: i32,
 	// flat omits the outer table border and header vertical
 	// dividers, paints a surface header with a hairline, row
 	// hairlines, soft tinted tiles, and stacked progress cells.
-	flat:          bool,
+	flat:         bool,
 }
 
 // Table_Result: col_resized >= 0 when a divider drag is pending
 // (new_col_width is its new logical width); it clears next frame.
 Table_Result :: struct {
-	selected:     int,
-	changed:      bool,
-	sel_changed: bool,
+	changed:      bool, // selected was written
+	sel_changed:  bool,
 	sort_col:     int,
 	sort_desc:    bool,
 	sort_changed: bool,
@@ -124,15 +105,15 @@ Table_Result :: struct {
 	// box state the callback reported at click time (valid
 	// when cell_part == .Check). The caller owns the model:
 	// toggle its check/expand state for (row, col) on the
-	// frame this reports, exactly like selection adoption.
+	// frame this reports.
 	cell_clicked_row: int,
 	cell_clicked_col: int,
 	cell_part:        Cell_Click_Part,
 	check_state:      Check_State,
 }
 
-LT_DEFAULT_ROW_H :: 24
-LT_HEADER_H :: 26
+LT_DEFAULT_ROW_H :: ROW_H
+LT_HEADER_H :: ROW_H
 LT_MIN_COL_W :: 48
 LT_DIVIDER :: 6
 
@@ -210,8 +191,8 @@ lt_cols_changed :: proc(old: []Table_Column, new: []Table_Column) -> bool {
 	return false
 }
 
-lt_stage_common :: proc(ctx: ^Context, n: ^Node, name: string, disabled: bool, hidden: bool, grow: i32, align: Align, rows: i32, row_h: i32, over_col: i32, over_w: i32) -> Error {
-	verr := set_props(ctx, n, "", name, disabled, !hidden, grow, align)
+lt_stage_common :: proc(ctx: ^Context, n: ^Node, #by_ptr common: Common_Opts, rows: i32, row_h: i32, over_col: i32, over_w: i32) -> Error {
+	verr := set_props(ctx, n, "", common.name, common.disabled, !common.hidden, common.grow, common.align)
 	if verr != nil {
 		return verr
 	}
@@ -252,34 +233,39 @@ lt_eff_sel :: proc(n: ^Node, passed: i32, rows: i32, sel_pending: bool) -> i32 {
 	return passed
 }
 
-// list stages a virtualized scrolling list. changed is true
-// only on the committed frame a click/keyboard selection lands
-// (app adopts res.selected after a successful frame_end).
-@(require_results)
-list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: List_Row_Fn, opts: List_Opts = {}) -> (res: List_Result, err: Error) {
-	idx, rerr := resolve(ctx, id, .List)
-	if rerr != nil {
-		return {}, rerr
+// list is a virtualized scrolling list. A click or key press
+// moves selected (-1 is none).
+list :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, get_row: List_Row_Fn, opts := List_Opts{}, loc := #caller_location) -> (res: List_Result) {
+	if selected == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return {}
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	idx, n := resolve_at(ctx, opts.common, .List, loc)
+	if n == nil {
+		return {}
+	}
+	ctx.ui_dirty = true
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	set_node_style(ctx, n, opts.style)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
-	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, -1, 0); verr != nil {
-		return {}, verr
+	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, -1, 0), loc) {
+		return {}
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true // kind-scoped: list/table marker width
 	}
-	n.s_img_w = opts.sel_marker_w
-	passed := lt_clamp_sel(selected, rows)
+	n.s_mark_w = opts.sel_marker_w
+	passed := lt_clamp_sel(selected^, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
-	res.selected = int(eff)
-	res.changed = pending_wins && rows > 0 && eff != passed
+	res.changed = pending_wins && rows > 0 && (n.pending_moved || eff != passed)
+	if res.changed {
+		selected^ = int(eff)
+		ctx.redraw_due = true
+	}
 	res.sel_changed = n.c_ratio != 0 && !opts.disabled && !opts.hidden
-	res.activated = n.pending_act && !opts.disabled && !opts.hidden
+	res.activated = activated(n, opts.common)
 	if res.activated || pending_wins {
 		res.button, res.clicks = pending_click(n)
 	}
@@ -298,21 +284,25 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	if user != n.c_user || get_row != n.c_get_row || n.c_get_cell != nil || n.c_gap_x >= 0 {
 		n.prop_changed = true
 	}
-	return res, nil
+	return res
 }
 
-// table stages a virtualized sortable/resizable table. Header
-// clicks toggle sort (same column flips direction, a new column
-// sorts ascending) and divider drags report col_resized with
-// the new logical width; the app adopts both after commit.
-@(require_results)
-table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int, selected: int, user: rawptr, get_cell: Table_Cell_Fn, opts: Table_Opts = {}) -> (res: Table_Result, err: Error) {
-	idx, rerr := resolve(ctx, id, .Table)
-	if rerr != nil {
-		return {}, rerr
+// table is a virtualized sortable/resizable table. A click or key
+// press moves selected. Header clicks toggle sort (same column
+// flips direction, a new column sorts ascending) and divider drags
+// report col_resized with the new logical width; the app adopts
+// both into opts and columns.
+table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: ^int, user: rawptr, get_cell: Table_Cell_Fn, opts := Table_Opts{}, loc := #caller_location) -> (res: Table_Result) {
+	if selected == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return {}
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	idx, n := resolve_at(ctx, opts.common, .Table, loc)
+	if n == nil {
+		return {}
+	}
+	ctx.ui_dirty = true
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	set_node_style(ctx, n, opts.style)
 	rows := lt_clamp_rows(row_count)
 	row_h := lt_norm_row_h(opts.row_height)
@@ -327,18 +317,21 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 		new_w = max(n.c_size, lt_col_min(columns[n.c_gap_y]))
 		over_col, over_w = col_resized, new_w
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true // kind-scoped: list/table marker width
 	}
-	n.s_img_w = opts.sel_marker_w
-	if verr := lt_stage_common(ctx, n, opts.name, opts.disabled, opts.hidden, opts.grow, opts.align, rows, row_h, over_col, over_w); verr != nil {
-		return {}, verr
+	n.s_mark_w = opts.sel_marker_w
+	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, over_col, over_w), loc) {
+		return {}
 	}
-	passed := lt_clamp_sel(selected, rows)
+	passed := lt_clamp_sel(selected^, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
-	res.selected = int(eff)
-	res.changed = pending_wins && rows > 0 && eff != passed
+	res.changed = pending_wins && rows > 0 && (n.pending_moved || eff != passed)
+	if res.changed {
+		selected^ = int(eff)
+		ctx.redraw_due = true
+	}
 	p_col: i32 = -1
 	if opts.sort_col >= 0 && i64(opts.sort_col) < i64(count) {
 		p_col = i32(opts.sort_col)
@@ -388,7 +381,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	   opts.flat != n.c_bordered {
 		n.prop_changed = true
 	}
-	return res, nil
+	return res
 }
 
 measure_list_table :: proc(ctx: ^Context, n: ^Node) -> Error {

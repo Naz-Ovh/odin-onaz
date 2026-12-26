@@ -9,22 +9,15 @@ package ui
 import "onaz:gfx/canvas"
 
 Stepper_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	min_val:  i32,
-	max_val:  i32,
-	step:     i32, // <= 0 means 1
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
+	min:          Maybe(i32), // nil is unbounded
+	max:          Maybe(i32), // nil is unbounded
+	step:         i32, // <= 0 means 1
 }
 
 // stepper_norm resolves min/max/step into lo/hi/step.
 stepper_norm :: proc(opts: Stepper_Opts) -> (lo: i32, hi: i32, step: i32) {
-	lo, hi = opts.min_val, opts.max_val
+	lo, hi = opts.min.? or_else min(i32), opts.max.? or_else max(i32)
 	if hi < lo {
 		lo, hi = hi, lo
 	}
@@ -46,49 +39,49 @@ measure_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 		return Ui_Error.Text_Failed
 	}
 	pad := pad_px(ctx, n)
-	zone := scale_px(ctx, 28)
-	// Same nominal control height as button/text field/select
-	// at this density; a taller line still wins.
-	h := max(scale_px(ctx, CONTROL_H), sat_add(line_h, scale_px(ctx, 6)))
+	zone := scale_px(ctx, STEPPER_BTN + STEPPER_PAD + BORDER_W)
+	// As high as a text field; a taller line still wins.
+	h := max(scale_px(ctx, FIELD_H), sat_add(line_h, 2 * scale_px(ctx, BORDER_W)))
 	w := sat_add(sat_add(zone, zone), sat_add(max(0, tw), sat_add(pad, pad)))
 	n.pref_w, n.min_w = max(0, w), max(0, w)
 	n.pref_h, n.min_h = h, h
 	return nil
 }
 
-// stepper returns the provisional value after a pending
-// increment/decrement (pointer zone release or arrow keys).
-@(require_results)
-stepper :: proc(ctx: ^Context, id: string, value: i32, opts: Stepper_Opts = {}) -> (new_value: i32, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Stepper)
-	if rerr != nil {
-		return value, false, rerr
+// stepper moves value by opts.step on a zone release or arrow key.
+stepper :: proc(ctx: ^Context, value: ^int, opts := Stepper_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if value == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return value, false, verr
+	_, n := stage_leaf(ctx, opts.common, .Stepper, "", loc)
+	if n == nil {
+		return false
 	}
-	set_node_style(ctx, n, opts.style)
 	lo, hi, step := stepper_norm(opts)
-	passed := clamp(value, lo, hi)
+	passed := i32(clamp(value^, int(lo), int(hi)))
 	eff := passed
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	if pending_wins {
 		eff = clamp(n.pending_tab, lo, hi)
 	}
-	changed = pending_wins && eff != passed
+	// The pending value is absolute and c_active is what was shown,
+	// so a rolled-back frame's retry reports and writes it again.
+	changed = pending_wins && (eff != passed || eff != n.c_active)
+	if changed {
+		value^ = int(eff)
+		ctx.redraw_due = true
+	}
 	if eff != n.c_active || lo != n.c_cols || hi != n.c_gap_x || step != n.c_gap_y {
 		n.prop_changed = true
 	}
 	n.s_active, n.s_cols, n.s_gap_x, n.s_gap_y = eff, lo, hi, step
-	return eff, changed, nil
+	return changed
 }
 
 // stepper_zone_w is one end zone's width (square ends).
 stepper_zone_w :: proc(ctx: ^Context, rect: canvas.Rect) -> i32 {
-	zw := min(rect.h, scale_px(ctx, 30))
+	zw := min(rect.h, scale_px(ctx, STEPPER_BTN + STEPPER_PAD + BORDER_W))
 	if zw < 1 && rect.w > 0 {
 		zw = 1
 	}
@@ -147,6 +140,5 @@ stepper_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	n.pending_tab = target
 	n.pending_tab_set = true
 	set_pending_click(n, 0, 1)
-	add_damage(ctx, n.c_rect)
 	return true
 }

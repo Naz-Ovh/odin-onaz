@@ -72,9 +72,9 @@ ck_apply :: proc(st: ^CK_App) {
 
 ck_frame :: proc(t: ^testing.T, r: ^Rig, st: ^CK_App) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ck frame begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	st.tres, _ = table_rich(&r.ctx, "ck-table", st.cols[:], st.rows, st.sel, st, ck_cell, {grow = 1, row_height = 32})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	st.tres = table(&r.ctx, st.cols[:], st.rows, &st.sel, st, nil, {id = "ck-table", grow = 1, row_height = 32, rich_cell = ck_cell})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "ck frame commits")
 	if context_needs_ack(&r.ctx) {
@@ -194,9 +194,10 @@ test_check_cell_a11y_states :: proc(t: ^testing.T) {
 	r := rig_make_a11y(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = table_rich(&r.ctx, "ck-table", ck_a11y_cols[:], 200, -1, nil, ck_cell_stateless, {grow = 1, row_height = 32})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		sel := -1
+		_ = table(&r.ctx, ck_a11y_cols[:], 200, &sel, nil, nil, {id = "ck-table", grow = 1, row_height = 32, rich_cell = ck_cell_stateless})
+		end(&r.ctx)
 	}
 	a11y_frame(t, r, draw)
 	parent, ok := a11y_by_widget(&r.ctx, "ck-table")

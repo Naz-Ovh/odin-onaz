@@ -10,6 +10,7 @@
 package canvas
 
 import "core:math"
+import "core:simd"
 
 // Corner_Radii holds an independent radius for each corner.
 Corner_Radii :: struct {
@@ -52,6 +53,10 @@ clamped_corners :: proc(r: Rect, radii: Corner_Radii) -> Corner_Radii {
 	if r.w <= 0 || r.h <= 0 {
 		return {}
 	}
+	if radii.tl == radii.tr && radii.tl == radii.br && radii.tl == radii.bl {
+		// Equal radii only have to fit twice into the shorter side.
+		return corners_all(clamp(radii.tl, 0, min(r.w, r.h) / 2))
+	}
 	limit := max(i64(r.w), i64(r.h))
 	tl := min(max(i64(radii.tl), 0), limit)
 	tr := min(max(i64(radii.tr), 0), limit)
@@ -75,37 +80,64 @@ clamped_corners :: proc(r: Rect, radii: Corner_Radii) -> Corner_Radii {
 }
 
 // corner_coverage returns 0..255 antialiased coverage for one pixel of a
-// corner square, measured from that corner's circle centre.
+// corner square, measured from that corner's circle centre. For small
+// integer-aligned radii the squared distance alone decides the 0 and 255
+// regions, skipping sqrt except on the one-pixel arc band.
 @(private)
 corner_coverage :: proc(lx, ly: i32, cx, cy: f32, rad: i32) -> u32 {
 	dx, dy := f32(lx) + 0.5 - cx, f32(ly) + 0.5 - cy
-	coverage := clamp(f32(rad) + 0.5 - math.sqrt(dx * dx + dy * dy), 0, 1)
+	d2 := dx * dx + dy * dy
+	if rad > 0 && rad <= 1024 && lx >= 0 && ly >= 0 && lx < 1 << 23 && ly < 1 << 23 &&
+	   cx >= 0 && cy >= 0 && cx < 1 << 23 && cy < 1 << 23 {
+		rf := f32(rad)
+		lo := rf - 0.5
+		hi := rf + 0.5
+		if d2 <= lo * lo {
+			return 255
+		}
+		if d2 >= hi * hi {
+			return 0
+		}
+	}
+	coverage := clamp(f32(rad) + 0.5 - math.sqrt(d2), 0, 1)
 	return u32(coverage * 255 + 0.5)
 }
 
 // fill_span_default paints a fully covered row span in the
-// default compositing state (the fill_rect fast-path arithmetic:
-// direct assignment at alpha 255, over() below it).
+// default compositing state through the shared span kernels.
 @(private)
-fill_span_default :: proc(c: ^Canvas, x, y, w: i32, color: Color) {
+fill_span_default :: #force_inline proc(c: ^Canvas, x, y, w: i32, color: Color) {
+	if w <= 0 {
+		return
+	}
 	src := u32(color)
 	a := src >> 24
 	if a == 0 {
 		return
 	}
 	row := c.pixels[int(y) * int(c.stride) + int(x):][:int(w)]
-	for &pixel in row {
-		if a == 255 {
-			pixel = src
-		} else {
-			pixel = over(pixel, src)
-		}
+	if a == 255 {
+		span_fill_solid(row, src)
+	} else {
+		span_fill_over(row, src)
+	}
+}
+
+// fast_cov_pixel composites one already-covered pixel in the default
+// compositing state, avoiding the redundant scale at full coverage.
+@(private)
+fast_cov_pixel :: #force_inline proc(c: ^Canvas, x, y: i32, src: u32, cov: u32) {
+	index := int(y) * int(c.stride) + int(x)
+	if cov == 255 {
+		c.pixels[index] = over(c.pixels[index], src)
+	} else {
+		c.pixels[index] = over(c.pixels[index], scale(src, cov))
 	}
 }
 
 // fill_corner_span paints one row span lying in a single corner square.
 @(private)
-fill_corner_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, cx, cy: f32, rad: i32, color: Color, fast: bool) {
+fill_corner_span :: #force_inline proc(c: ^Canvas, r: Rect, y, lo, hi: i32, cx, cy: f32, rad: i32, color: Color, fast: bool) {
 	if lo >= hi {
 		return
 	}
@@ -114,8 +146,7 @@ fill_corner_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, cx, cy: f32, rad: 
 		cov := corner_coverage(lx, ly, cx, cy, rad)
 		if cov > 0 {
 			if fast {
-				index := int(y) * int(c.stride) + int(r.x + lx)
-				c.pixels[index] = over(c.pixels[index], scale(u32(color), cov))
+				fast_cov_pixel(c, r.x + lx, y, u32(color), cov)
 			} else {
 				_ = composite_pixel(c, r.x + lx, y, u32(color), cov)
 			}
@@ -137,12 +168,34 @@ fill_corner_overlap_span :: proc(c: ^Canvas, r: Rect, y, lo, hi: i32, lcx, lcy: 
 		cov = min(cov, corner_coverage(lx, ly, rcx, rcy, rrad))
 		if cov > 0 {
 			if fast {
-				index := int(y) * int(c.stride) + int(r.x + lx)
-				c.pixels[index] = over(c.pixels[index], scale(u32(color), cov))
+				fast_cov_pixel(c, r.x + lx, y, u32(color), cov)
 			} else {
 				_ = composite_pixel(c, r.x + lx, y, u32(color), cov)
 			}
 		}
+	}
+}
+
+// fill_corner_cached_or_span paints one corner row from the static mask
+// cache when eligible, falling back to fill_corner_span otherwise.
+@(private)
+fill_corner_cached_or_span :: #force_inline proc(
+	c: ^Canvas,
+	r: Rect,
+	y, lo, hi, rad, ry, origin: i32,
+	cx, cy: f32,
+	color: Color,
+	right, fast, use_cache, use_avx2: bool,
+) {
+	if lo >= hi {
+		return
+	}
+	if use_cache && rad > 0 && rad <= CORNER_CACHE_MAX_R {
+		mask_row := corner_fill_row(rad, ry, right)
+		dst := c.pixels[int(y) * int(c.stride) + int(r.x + lo):][:int(hi - lo)]
+		span_blend_mask_avx(dst, mask_row[int(lo - origin):int(hi - origin)], color, use_avx2)
+	} else {
+		fill_corner_span(c, r, y, lo, hi, cx, cy, rad, color, fast)
 	}
 }
 
@@ -166,37 +219,54 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 		fill_path_rule(c, []Path_Subpath{{points = pts[:count], closed = true}}, color, .Nonzero)
 		return
 	}
-	corners := clamped_corners(r, radii)
 	bounds := intersect(intersect(r, c.clip), {0, 0, c.width, c.height})
 	if bounds.w == 0 || bounds.h == 0 {
 		return
 	}
+	corners := clamped_corners(r, radii)
+	if corners == {} {
+		fill_rect(c, r, color)
+		return
+	}
 	fast := canvas_compositing_is_default(c)
+	use_cache := fast && r.w <= 1 << 20 && r.h <= 1 << 20 &&
+		((corners.tl > 0 && corners.tl <= CORNER_CACHE_MAX_R) ||
+		 (corners.tr > 0 && corners.tr <= CORNER_CACHE_MAX_R) ||
+		 (corners.br > 0 && corners.br <= CORNER_CACHE_MAX_R) ||
+		 (corners.bl > 0 && corners.bl <= CORNER_CACHE_MAX_R))
+	use_avx2 := false
+	if use_cache {
+		corner_cache_ensure()
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			use_avx2 = span_cpu_has_avx2()
+		}
+	}
 	x0 := bounds.x - r.x
 	x_hi := x0 + bounds.w
 	for y in bounds.y ..< bounds.y + bounds.h {
 		ly := y - r.y
 		left_rad: i32
+		left_ry: i32
 		left_cy: f32
 		if ly < corners.tl {
-			left_rad = corners.tl
-			left_cy = f32(corners.tl)
+			left_rad, left_ry, left_cy = corners.tl, ly, f32(corners.tl)
 		} else if ly >= r.h - corners.bl {
-			left_rad = corners.bl
-			left_cy = f32(r.h - corners.bl)
+			left_rad, left_ry, left_cy = corners.bl, r.h - 1 - ly, f32(r.h - corners.bl)
 		}
 		right_rad: i32
+		right_ry: i32
 		right_cy: f32
 		if ly < corners.tr {
-			right_rad = corners.tr
-			right_cy = f32(corners.tr)
+			right_rad, right_ry, right_cy = corners.tr, ly, f32(corners.tr)
 		} else if ly >= r.h - corners.br {
-			right_rad = corners.br
-			right_cy = f32(r.h - corners.br)
+			right_rad, right_ry, right_cy = corners.br, r.h - 1 - ly, f32(r.h - corners.br)
 		}
 		right_start := r.w - right_rad
 		if left_rad <= right_start {
-			fill_corner_span(c, r, y, x0, min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, color, fast)
+			fill_corner_cached_or_span(
+				c, r, y, x0, min(left_rad, x_hi), left_rad, left_ry, 0,
+				f32(left_rad), left_cy, color, false, fast, use_cache, use_avx2,
+			)
 			mid_lo := max(x0, left_rad)
 			mid_hi := min(right_start, x_hi)
 			if mid_lo < mid_hi {
@@ -206,204 +276,14 @@ fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, colo
 					fill_rect(c, {r.x + mid_lo, y, mid_hi - mid_lo, 1}, color)
 				}
 			}
-			fill_corner_span(c, r, y, max(x0, right_start), x_hi, f32(r.w - right_rad), right_cy, right_rad, color, fast)
+			fill_corner_cached_or_span(
+				c, r, y, max(x0, right_start), x_hi, right_rad, right_ry, right_start,
+				f32(r.w - right_rad), right_cy, color, true, fast, use_cache, use_avx2,
+			)
 		} else {
 			fill_corner_span(c, r, y, x0, min(right_start, x_hi), f32(left_rad), left_cy, left_rad, color, fast)
 			fill_corner_overlap_span(c, r, y, max(x0, right_start), min(left_rad, x_hi), f32(left_rad), left_cy, left_rad, f32(r.w - right_rad), right_cy, right_rad, color, fast)
 			fill_corner_span(c, r, y, max(x0, left_rad), x_hi, f32(r.w - right_rad), right_cy, right_rad, color, fast)
-		}
-	}
-}
-
-// corners_sd_quadrant is the signed distance to a per-corner rounded
-// rectangle: the usual rounded-box distance with the radius of the
-// quadrant the point lies in. It is exact when every radius fits
-// within both half-sides, so no arc crosses a centre line.
-@(private)
-corners_sd_quadrant :: proc(px, py: f32, r: Rect, radii: Corner_Radii) -> f32 {
-	hx, hy := f32(r.w) / 2, f32(r.h) / 2
-	cx, cy := f32(r.x) + hx, f32(r.y) + hy
-	rad: i32
-	if px < cx {
-		rad = radii.tl
-		if py >= cy {
-			rad = radii.bl
-		}
-	} else if py < cy {
-		rad = radii.tr
-	} else {
-		rad = radii.br
-	}
-	radf := f32(rad)
-	qx := abs(px - cx) - (hx - radf)
-	qy := abs(py - cy) - (hy - radf)
-	ox, oy := max(qx, 0), max(qy, 0)
-	return math.sqrt(ox * ox + oy * oy) + min(max(qx, qy), 0) - radf
-}
-
-// corners_sd_exact is the signed distance to a per-corner rounded
-// rectangle as the distance to its boundary (four edge segments and
-// four quarter arcs), signed by an inside test. Used when a radius
-// exceeds a half-side and arcs cross a centre line.
-@(private)
-corners_sd_exact :: proc(lx, ly: f32, r: Rect, radii: Corner_Radii) -> f32 {
-	w, h := f32(r.w), f32(r.h)
-	inside := lx >= 0 && lx <= w && ly >= 0 && ly <= h
-	distance := segment_distance(lx, ly, {f32(radii.tl), 0}, {w - f32(radii.tr), 0})
-	distance = min(distance, segment_distance(lx, ly, {w, f32(radii.tr)}, {w, h - f32(radii.br)}))
-	distance = min(distance, segment_distance(lx, ly, {w - f32(radii.br), h}, {f32(radii.bl), h}))
-	distance = min(distance, segment_distance(lx, ly, {0, h - f32(radii.bl)}, {0, f32(radii.tl)}))
-	if radii.tl > 0 {
-		dx, dy := lx - f32(radii.tl), ly - f32(radii.tl)
-		centre := math.sqrt(dx * dx + dy * dy)
-		if dx <= 0 && dy <= 0 {
-			distance = min(distance, abs(centre - f32(radii.tl)))
-		}
-		if lx < f32(radii.tl) && ly < f32(radii.tl) && centre > f32(radii.tl) {
-			inside = false
-		}
-	}
-	if radii.tr > 0 {
-		cx, cy := w - f32(radii.tr), f32(radii.tr)
-		dx, dy := lx - cx, ly - cy
-		centre := math.sqrt(dx * dx + dy * dy)
-		if dx >= 0 && dy <= 0 {
-			distance = min(distance, abs(centre - f32(radii.tr)))
-		}
-		if lx > cx && ly < cy && centre > f32(radii.tr) {
-			inside = false
-		}
-	}
-	if radii.br > 0 {
-		cx, cy := w - f32(radii.br), h - f32(radii.br)
-		dx, dy := lx - cx, ly - cy
-		centre := math.sqrt(dx * dx + dy * dy)
-		if dx >= 0 && dy >= 0 {
-			distance = min(distance, abs(centre - f32(radii.br)))
-		}
-		if lx > cx && ly > cy && centre > f32(radii.br) {
-			inside = false
-		}
-	}
-	if radii.bl > 0 {
-		cx, cy := f32(radii.bl), h - f32(radii.bl)
-		dx, dy := lx - cx, ly - cy
-		centre := math.sqrt(dx * dx + dy * dy)
-		if dx <= 0 && dy >= 0 {
-			distance = min(distance, abs(centre - f32(radii.bl)))
-		}
-		if lx < cx && ly > cy && centre > f32(radii.bl) {
-			inside = false
-		}
-	}
-	if inside {
-		return -distance
-	}
-	return distance
-}
-
-// corners_sd returns the signed distance to a per-corner rounded
-// rectangle at a global pixel-centre point.
-@(private)
-corners_sd :: proc(px, py: f32, r: Rect, radii: Corner_Radii) -> f32 {
-	if max(max(radii.tl, radii.tr), max(radii.br, radii.bl)) <= min(r.w, r.h) / 2 {
-		return corners_sd_quadrant(px, py, r, radii)
-	}
-	return corners_sd_exact(px - f32(r.x), py - f32(r.y), r, radii)
-}
-
-// stroke_span_add adds a local half-open interval computed in
-// i64 (radii and widths can sum past i32 extremes for huge
-// rects) intersected with the visible row range.
-@(private)
-stroke_span_add :: proc(spans: ^Shape_Spans, lo, hi: i64, clip_lo, clip_hi: i32) {
-	shape_spans_add(
-		spans,
-		i32(clamp(lo, i64(clip_lo), i64(clip_hi))),
-		i32(clamp(hi, i64(clip_lo), i64(clip_hi))),
-		clip_lo,
-		clip_hi,
-	)
-}
-
-// stroke_row_spans returns the candidate intervals for one row of
-// a rounded-rect stroke: the four corner boxes (radius+width+1
-// squares at the corners) and the four straight edge bands.
-// A pixel outside this union has its closest boundary feature at
-// distance width+0.5 or more (a straight segment gives the band
-// of its own edge; a corner arc sits inside its corner square,
-// so a pixel outside the expanded box is farther than
-// width+0.5 from every arc point), hence coverage exactly 0.
-// Every pixel with non-zero coverage lies in the union.
-@(private)
-stroke_row_spans :: proc(r: Rect, corners: Corner_Radii, width: i32, ly: i32, vx0, vx1: i32) -> (Shape_Spans, int) {
-	spans: Shape_Spans
-	w, h := i64(r.w), i64(r.h)
-	wd := i64(width)
-	row := i64(ly)
-	tl_box := i64(corners.tl) + wd + 1
-	tr_box := i64(corners.tr) + wd + 1
-	br_box := i64(corners.br) + wd + 1
-	bl_box := i64(corners.bl) + wd + 1
-	if row < tl_box {
-		stroke_span_add(&spans, 0, tl_box, vx0, vx1)
-	}
-	if row < tr_box {
-		stroke_span_add(&spans, w - tr_box, w, vx0, vx1)
-	}
-	if row >= h - bl_box {
-		stroke_span_add(&spans, 0, bl_box, vx0, vx1)
-	}
-	if row >= h - br_box {
-		stroke_span_add(&spans, w - br_box, w, vx0, vx1)
-	}
-	if row < wd {
-		stroke_span_add(&spans, i64(corners.tl), w - i64(corners.tr), vx0, vx1)
-	}
-	if row >= h - wd {
-		stroke_span_add(&spans, i64(corners.bl), w - i64(corners.br), vx0, vx1)
-	}
-	if row >= i64(corners.tl) && row < h - i64(corners.bl) {
-		stroke_span_add(&spans, 0, wd, vx0, vx1)
-	}
-	if row >= i64(corners.tr) && row < h - i64(corners.br) {
-		stroke_span_add(&spans, w - wd, w, vx0, vx1)
-	}
-	return spans, shape_spans_sorted(&spans)
-}
-
-// stroke_rounded_rect_corners draws an antialiased border inside a
-// rounded rectangle whose corners may each have a different radius.
-// Coverage is the band between the outer boundary and its inward
-// offset by width, matching stroke_rounded_rect. Only the edge
-// bands and corner boxes of stroke_row_spans are visited (the
-// interior and the 1px halo have zero coverage); visited pixels
-// evaluate the same corners_sd as the previous full-rect scan, so
-// coverage is bit-identical. The compositing state is decided
-// once, before the loops. Like the previous implementation this
-// ignores the canvas transform (the SDF is in device space).
-stroke_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, width: i32, color: Color) {
-	if r.w <= 0 || r.h <= 0 || width <= 0 || u32(color) >> 24 == 0 {
-		return
-	}
-	corners := clamped_corners(r, radii)
-	bounds := intersect(intersect(r, c.clip), {0, 0, c.width, c.height})
-	if bounds.w == 0 || bounds.h == 0 {
-		return
-	}
-	fast := canvas_compositing_is_default(c)
-	vx0 := bounds.x - r.x
-	vx1 := vx0 + bounds.w
-	for y in bounds.y ..< bounds.y + bounds.h {
-		spans, count := stroke_row_spans(r, corners, width, y - r.y, vx0, vx1)
-		for si in 0 ..< count {
-			for lx in spans.items[si][0] ..< spans.items[si][1] {
-				x := r.x + lx
-				sd := corners_sd(f32(x) + 0.5, f32(y) + 0.5, r, corners)
-				coverage := clamp(0.5 - sd, 0, 1) - clamp(0.5 - (sd + f32(width)), 0, 1)
-				cov := u32(clamp(coverage, 0, 1) * 255 + 0.5)
-				shape_blend_cov(c, x, y, color, cov, fast)
-			}
 		}
 	}
 }

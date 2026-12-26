@@ -22,6 +22,8 @@ Select_Dropdown :: struct {
 	selected:     int,
 	shortcut_ctx: ^ui.Context,
 	shortcut_buf: []u8,
+	// scale is the frame scale in permille, as in Config.
+	scale:        i32,
 }
 
 // Select_Choice is select_dropdown_input's return bundle.
@@ -119,6 +121,7 @@ select_dropdown_config :: proc(s: ^Select_Dropdown) -> Config {
 		kind = .Select, anchor = s.anchor, items = s.items,
 		menu_items = s.menu_items, selected = s.selected,
 		shortcut_ctx = s.shortcut_ctx, shortcut_buf = s.shortcut_buf,
+		scale = s.scale,
 	}
 	return cfg
 }

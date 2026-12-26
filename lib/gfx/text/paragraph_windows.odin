@@ -63,12 +63,11 @@ dw_shape_run :: proc(
 	if len(sub) == 0 {
 		return nil
 	}
-	units, byte_of_unit, conv_err := dw_utf8_to_utf16_map(sub, context.temp_allocator)
-	if conv_err != nil {
+	if conv_err := dw_utf8_to_utf16_map_into(&e.dw_units, &e.dw_byte_of_unit, sub); conv_err != nil {
 		return conv_err
 	}
-	defer delete(units, context.temp_allocator)
-	defer delete(byte_of_unit, context.temp_allocator)
+	units := e.dw_units[:]
+	byte_of_unit := e.dw_byte_of_unit[:]
 	n16 := len(units)
 	if n16 == 0 {
 		return nil
@@ -83,29 +82,22 @@ dw_shape_run :: proc(
 	// GetGlyphs retry loop: grow the glyph buffers when
 	// DW says the run expands past our first estimate.
 	for attempt := 0; attempt < 4; attempt += 1 {
-		gi, gi_err := make([]u16, max_glyphs, context.temp_allocator)
-		if gi_err != nil {
-			return gi_err
+		if merr := resize(&e.dw_glyph_indices, max_glyphs); merr != nil {
+			return merr
 		}
-		cm, cm_err := make([]u16, n16, context.temp_allocator)
-		if cm_err != nil {
-			delete(gi, context.temp_allocator)
-			return cm_err
+		if merr := resize(&e.dw_cluster_map, n16); merr != nil {
+			return merr
 		}
-		tp, tp_err := make([]u16, n16, context.temp_allocator)
-		if tp_err != nil {
-			delete(gi, context.temp_allocator)
-			delete(cm, context.temp_allocator)
-			return tp_err
+		if merr := resize(&e.dw_text_props, n16); merr != nil {
+			return merr
 		}
-		gp, gp_err := make([]u16, max_glyphs, context.temp_allocator)
-		if gp_err != nil {
-			delete(gi, context.temp_allocator)
-			delete(cm, context.temp_allocator)
-			delete(tp, context.temp_allocator)
-			return gp_err
+		if merr := resize(&e.dw_glyph_props, max_glyphs); merr != nil {
+			return merr
 		}
-		glyph_indices, cluster_map, text_props, glyph_props = gi, cm, tp, gp
+		glyph_indices = e.dw_glyph_indices[:]
+		cluster_map = e.dw_cluster_map[:]
+		text_props = e.dw_text_props[:]
+		glyph_props = e.dw_glyph_props[:]
 		actual = 0
 		ghr := e.analyzer.vtbl.get_glyphs(
 			e.analyzer, raw_data(units), u32(n16), face, dw_bool(false), dw_bool(rtl),
@@ -115,10 +107,6 @@ dw_shape_run :: proc(
 		if dw_hr_ok(ghr) {
 			break
 		}
-		delete(gi, context.temp_allocator)
-		delete(cm, context.temp_allocator)
-		delete(tp, context.temp_allocator)
-		delete(gp, context.temp_allocator)
 		glyph_indices, cluster_map, text_props, glyph_props = nil, nil, nil, nil
 		// Grow only when DW names a sane larger count.
 		if actual <= u32(max_glyphs) || i64(actual) > i64(max_glyphs) * 4 + 1024 || attempt == 3 {
@@ -129,10 +117,6 @@ dw_shape_run :: proc(
 	if glyph_indices == nil {
 		return Text_Error.Shape_Failed
 	}
-	defer delete(glyph_indices, context.temp_allocator)
-	defer delete(cluster_map, context.temp_allocator)
-	defer delete(text_props, context.temp_allocator)
-	defer delete(glyph_props, context.temp_allocator)
 	glyph_count := int(actual)
 	if glyph_count < 0 || glyph_count > max_glyphs {
 		return Text_Error.Shape_Failed
@@ -140,16 +124,14 @@ dw_shape_run :: proc(
 	if glyph_count == 0 {
 		return nil
 	}
-	advances, adv_err := make([]f32, glyph_count, context.temp_allocator)
-	if adv_err != nil {
-		return adv_err
+	if merr := resize(&e.dw_advances, glyph_count); merr != nil {
+		return merr
 	}
-	defer delete(advances, context.temp_allocator)
-	offsets, off_err := make([]Dw_Glyph_Offset, glyph_count, context.temp_allocator)
-	if off_err != nil {
-		return off_err
+	advances := e.dw_advances[:]
+	if merr := resize(&e.dw_offsets, glyph_count); merr != nil {
+		return merr
 	}
-	defer delete(offsets, context.temp_allocator)
+	offsets := e.dw_offsets[:]
 	phr := e.analyzer.vtbl.get_glyph_placements(
 		e.analyzer, raw_data(units), raw_data(cluster_map), raw_data(text_props), u32(n16),
 		raw_data(glyph_indices), raw_data(glyph_props), u32(glyph_count), face, f32(px),
@@ -163,11 +145,10 @@ dw_shape_run :: proc(
 	// first text unit of each glyph; glyphs DW inserted
 	// without a text anchor keep the previous glyph's
 	// unit so their advance lands in the same cluster.
-	glyph_text, gt_err := make([]i32, glyph_count, context.temp_allocator)
-	if gt_err != nil {
-		return gt_err
+	if merr := resize(&e.dw_glyph_text, glyph_count); merr != nil {
+		return merr
 	}
-	defer delete(glyph_text, context.temp_allocator)
+	glyph_text := e.dw_glyph_text[:]
 	for i in 0 ..< glyph_count {
 		glyph_text[i] = -1
 	}

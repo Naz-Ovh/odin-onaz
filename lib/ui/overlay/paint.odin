@@ -155,10 +155,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -193,7 +189,8 @@ draw_line_ellipsized :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string
 		return
 	}
 	ew := measure_w(text, "…", style)
-	if ew <= 0 || ew > max_w {
+	// The text engine cuts a right-to-left line on the correct side itself.
+	if ew <= 0 || ew > max_w || ui.text_is_rtl(str) {
 		draw_line(c, text, str, x, baseline, style, color, max_w)
 		return
 	}
@@ -211,89 +208,47 @@ draw_line_ellipsized :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string
 	draw_line(c, text, "…", sat_add(x, pw), baseline, style, color, sat_sub(max_w, pw))
 }
 
-// panel_border strokes the crisp continuous 1px border inside
+// panel_border strokes the crisp continuous border inside
 // rect with a slightly darker bottom-edge tone. Flat: no bevel,
 // inner line, or shadow.
-panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, th: theme.Theme) {
+panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, th: theme.Theme, bw: i32 = 1) {
 	_ = th
 	if rect.w <= 0 || rect.h <= 0 || rect.w <= 2 * radius {
-		canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+		canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 		return
 	}
-	canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+	canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 	if bottom != main {
-		y := f32(rect.y + rect.h) - 0.5
-		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - 1 - radius), y, 1, bottom)
+		y := f32(rect.y + rect.h) - f32(bw) * 0.5
+		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - bw - radius), y, f32(bw), bottom)
 	}
 }
 
-// draw_focus_ring paints the centred 2px focus stroke around a
-// button rect (1px outside, 1px replacing the border row),
-// switching to the contrasting ink when the focus tone would
-// vanish against the fill (green primary).
-draw_focus_ring :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, fill: canvas.Color, primary: bool, th: theme.Theme) {
-	bw: i32 = 1
-	ring := max(2 * bw, th.focus_ring_w)
-	if ring < 1 {
-		ring = 2 * bw
-	}
-	outer := ring - bw
-	band := th.focus
-	if u32(band) >> 24 != 0 && u32(fill) >> 24 != 0 && colors_close(band, fill) {
-		band = th.accent_text if primary else th.text
-	}
-	orect := canvas.Rect{sat_sub(rect.x, outer), sat_sub(rect.y, outer), sat_add(rect.w, 2 * outer), sat_add(rect.h, 2 * outer)}
-	canvas.stroke_rounded_rect(c, orect, radius + outer, ring, band)
+// draw_focus_ring strokes the ring outside a button.
+draw_focus_ring :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, fill: canvas.Color, primary: bool, th: theme.Theme, sc: i32 = 1000) {
+	ring := ui.panel_focus_ring(th, rect, radius, fill, primary, sc)
+	canvas.stroke_rounded_rect(c, ring.rect, ring.radius, ring.width, ring.color)
 }
 
 paint_action_button :: proc(c: ^canvas.Canvas, rect: canvas.Rect, label: string, primary: bool, focused: bool, pressed: bool, hovered: bool, th: theme.Theme, text: ui.Text_Iface, sc: i32 = 1000) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
+	thc := th
 	radius := spx(sc, max(0, th.radius))
-	fill := th.surface
-	if primary {
-		fill = th.accent
-		if pressed {
-			fill = shade(th.accent, 85, 100)
-		} else if hovered {
-			fill = tint(th.accent, 10)
-		}
-	} else if pressed {
-		fill = th.pressed
-	} else if hovered {
-		fill = th.hover
-	}
-	canvas.fill_rounded_rect(c, rect, radius, fill)
-	if primary {
-		panel_border(c, rect, radius, fill, shade(fill, 3, 4), th)
-	} else {
-		main := th.border
-		bottom := border_bottom_of(th)
-		if pressed {
-			main = bottom
-		}
-		panel_border(c, rect, radius, main, bottom, th)
-	}
+	look := ui.panel_button_look(th, primary, false, pressed, hovered)
+	ui.draw_shadow(c, rect, radius, spx(sc, ui.SHADOW_LIFT_Y), spx(sc, ui.SHADOW_LIFT_BLUR), thc.shadow_lift)
+	canvas.fill_rounded_rect(c, rect, radius, look.fill)
+	panel_border(c, rect, radius, look.border, look.bottom, th, spx(sc, ui.BORDER_W))
 	if focused {
-		draw_focus_ring(c, rect, radius, fill, primary, th)
+		draw_focus_ring(c, rect, radius, look.fill, primary, th, sc)
 	}
-	style := ui.Text_Style{size_px = spx(sc, th.font_size), bold = primary}
-	ascent, line_h := metrics_of(text, style)
+	style := ui.Text_Style{size_px = spx(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
 	w := measure_w(text, label, style)
-	pad_h := spx(sc, max(8, th.pad))
+	pad_h := spx(sc, ui.BUTTON_PAD_X)
 	tx := rect.x + max(pad_h, (rect.w - w) / 2)
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	// One primary-ink rule, like ui.primary_ink: accent_text
-	// while it meets AA on the actual fill, else the AA helper.
-	color := th.text
-	if primary {
-		color = th.accent_text
-		if theme.contrast_ratio(color, fill) < 4.5 {
-			color = theme.on_accent_ink(fill)
-		}
-	}
-	draw_line(c, text, label, tx, base, style, color, max(0, rect.w - 2 * pad_h))
+	base := ui.text_baseline(text, rect.y, rect.h, style)
+	draw_line(c, text, label, tx, base, style, look.ink, max(0, rect.w - 2 * pad_h))
 }
 
 // Wrap_Scanner walks body text line by line with no allocation;
@@ -359,9 +314,12 @@ wrapped_line_count :: proc(body: string, text: ui.Text_Iface, style: ui.Text_Sty
 	return n
 }
 
-// backdrop_color is a single translucent wash derived from the
-// theme bg, composited once per draw.
+// backdrop_color is the theme backdrop, or a wash of the theme bg when
+// unset; composited once per draw.
 backdrop_color :: proc(th: theme.Theme) -> canvas.Color {
+	if u32(th.backdrop) != 0 {
+		return th.backdrop
+	}
 	v := u32(th.bg)
 	a := v >> 24
 	if a == 0 {
@@ -394,24 +352,16 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		sc = cfg_scale(cfg)
 		s.scale = sc
 	}
-	// Every metric follows the frame scale exactly like base
-	// widgets (scaled text size, pads, row height, icon and
-	// check columns, minimum width, margins).
-	style := ui.Text_Style{size_px = spx(sc, th.font_size)}
-	ascent, line_h := metrics_of(text, style)
-	pad_h := spx(sc, max(8, th.pad))
-	pad_v := spx(sc, max(4, th.pad / 2))
-	gap := spx(sc, max(0, th.gap))
-	row_h := max(spx(sc, 24), line_h + 2 * pad_v)
-	s.row_h = row_h
-	s.sep_h = spx(sc, SEPARATOR_HEIGHT)
-	radius := spx(sc, max(0, th.radius))
-	check_w := menu_check_col(s.menu_items, s.kind == .Select, sc, gap)
+	// Every metric follows the frame scale exactly like base widgets.
+	m := menu_look(th, sc, text)
+	s.row_h = m.row_h
+	s.sep_h = m.sep_h
+	check_w := menu_check_col(s.menu_items, sc, m.gap)
 	margin_x := edge_margin_sc(c.width, sc)
 	margin_y := edge_margin_sc(c.height, sc)
 	avail_h: i32 = 0
 	if c.height > 2 * margin_y {
-		avail_h = c.height - 2*margin_y - 2
+		avail_h = c.height - 2*margin_y - 2*m.inset
 	}
 	if s.highlight >= 0 {
 		s.highlight = clamp_int(s.highlight, 0, max(0, s.item_count - 1))
@@ -423,13 +373,13 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	// screen (canvas height minus edge margins); overflow
 	// scrolls. The scrollbar lane then reserves its width
 	// inside the panel so rows never paint under it.
-	vis := menu_window_fit(s, row_h, avail_h)
-	h := menu_panel_height(s, row_h)
-	visible_h := max(0, sat_sub(h, 2))
-	lane_w := spx(sc, menu_lane_w(menu_total_height(s, row_h), visible_h, th))
-	content_w := menu_content_width(cfg, text, style, sc)
-	desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * pad_h, spx(sc, 2)))
-	desired_w = max(desired_w, max(max(0, s.anchor.w), spx(sc, 120)))
+	vis := menu_window_fit(s, m.row_h, avail_h)
+	h := menu_panel_height(s, m.row_h)
+	visible_h := max(0, sat_sub(h, 2 * m.inset))
+	lane_w := spx(sc, menu_lane_w(menu_total_height(s, m.row_h), visible_h, th))
+	content_w := menu_content_width(cfg, text, m.style, sc)
+	desired_w := sat_add(sat_add(content_w, check_w), sat_add(2 * m.pad_h, 2 * m.inset))
+	desired_w = max(desired_w, max(max(0, s.anchor.w), 0 if s.kind == .Select else spx(sc, MENU_MIN_W)))
 	desired_w = sat_add(desired_w, lane_w)
 	w := desired_w
 	if c.width > 2 * margin_x {
@@ -438,7 +388,7 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 		w = c.width
 	}
 	w = max(0, w)
-	if lane_w > 0 && w <= lane_w + 2 {
+	if lane_w > 0 && w <= lane_w + 2 * m.inset {
 		lane_w = 0
 	}
 	x: i32
@@ -462,23 +412,19 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 	}
 	rect := canvas.Rect{x, y, w, h}
 	s.bounds_rect = rect
-	s.row0 = canvas.Rect{sat_add(rect.x, 1), sat_add(rect.y, 1), max(0, sat_sub(sat_sub(rect.w, 2), lane_w)), row_h}
+	s.row0 = canvas.Rect{sat_add(rect.x, m.inset), sat_add(rect.y, m.inset), max(0, sat_sub(sat_sub(rect.w, 2 * m.inset), lane_w)), m.row_h}
 	s.geom_valid = true
-	canvas.fill_rounded_rect(c, rect, radius, th.surface)
-	paint_menu_rows(s, c, vis, row_h, th)
-	if s.kind == .Select && cfg.selected >= 0 && cfg.selected < s.item_count {
-		paint_menu_check(s, c, cfg.selected, vis, row_h, pad_h, th)
-	}
-	paint_menu_items(s, c, cfg, text, th, vis, row_h, check_w, pad_h, ascent, line_h, style)
+	ui.draw_pop_shadow(c, rect, m.radius, sc, th.shadow_pop, th.shadow_pop_near)
+	canvas.fill_rounded_rect(c, rect, m.radius, m.bg)
+	paint_menu_rows(s, c, vis, chosen_row(s, cfg), m, th)
+	paint_menu_items(s, c, cfg, text, th, vis, check_w, m)
 	if lane_w > 0 {
 		paint_menu_scrollbar(s, c, th)
 	} else {
 		s.sb_lane = {}
 		s.sb_thumb = {}
 	}
-	thc := th
-	panel_outline := theme.control_outline_of(&thc)
-	panel_border(c, rect, radius, panel_outline, panel_outline, th)
+	panel_border(c, rect, m.radius, th.border, th.border, th, spx(sc, ui.BORDER_W))
 	draw_submenus(s, c, cfg, text, th)
 	return true
 }
@@ -488,12 +434,18 @@ draw_menu :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface
 // computed once per draw before anything is placed or painted.
 Info_Layout :: struct {
 	is_popup: bool,
+	bw:       i32,
 	act_gap:  i32,
 	pad_h:    i32,
 	pad_y:    i32,
 	gap:      i32,
+	btn_gap:  i32, // between the two action buttons
 	radius:   i32,
 	row_h:    i32,
+	btn_pad:  i32,
+	title:    ui.Text_Style,
+	body_ink: canvas.Color,
+	bg:       canvas.Color,
 	w:        i32,
 	h:        i32,
 	inner_w:  i32,
@@ -533,28 +485,33 @@ info_layout :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Ifa
 		sc = cfg_scale(cfg)
 		s.scale = sc
 	}
-	lay.act_gap = spx(sc, ACTION_GAP)
 	lay.is_popup = s.kind == .Popup
-	lay.pad_h = spx(sc, max(8, th.pad))
-	pad_v := spx(sc, max(4, th.pad / 2))
-	lay.pad_y = lay.pad_h // info panels inset vertically by the horizontal inset (>=8px)
-	lay.gap = spx(sc, max(0, th.gap))
-	lay.radius = spx(sc, max(0, th.radius))
+	lay.bw = spx(sc, ui.BORDER_W)
+	thc := th
+	// A popup is a dialog; a popover is a small card beside its anchor.
+	lay.act_gap = spx(sc, POPUP_ACTION_GAP if lay.is_popup else ACTION_GAP)
+	lay.pad_h = spx(sc, POPUP_PAD if lay.is_popup else ui.CARD_PAD)
+	lay.pad_y = lay.pad_h
+	lay.gap = spx(sc, POPUP_TITLE_GAP if lay.is_popup else max(0, th.gap))
+	lay.btn_gap = spx(sc, max(0, th.gap))
+	lay.radius = spx(sc, theme.dialog_radius_of(&thc) if lay.is_popup else theme.radius_l_of(&thc))
+	lay.bg = theme.dialog_bg_of(&thc) if lay.is_popup else theme.menu_bg_of(&thc)
+	lay.body_ink = th.muted if lay.is_popup else th.text
+	lay.btn_pad = spx(sc, ui.BUTTON_PAD_X)
 	normal := ui.Text_Style{size_px = spx(sc, th.font_size)}
-	bold := ui.Text_Style{size_px = spx(sc, th.font_size), bold = true}
+	button := ui.Text_Style{size_px = normal.size_px, weight = ui.BUTTON_WEIGHT}
+	lay.title = {size_px = spx(sc, th.font_size + (POPUP_TITLE_GROW if lay.is_popup else 0)), bold = true}
 	lay.ascent_n, lay.line_n = metrics_of(text, normal)
-	lay.ascent_b, lay.line_b = metrics_of(text, bold)
-	lay.row_h = max(spx(sc, 24), lay.line_n + 2 * pad_v)
+	lay.ascent_b, lay.line_b = metrics_of(text, lay.title)
+	lay.row_h = max(spx(sc, ui.BUTTON_H), lay.line_n)
 	lay.label0, lay.label1 = info_labels(s, cfg)
-	lay.bw0_pref = sat_add(measure_w(text, lay.label0, normal), 2 * lay.pad_h)
+	lay.bw0_pref = sat_add(measure_w(text, lay.label0, button), 2 * lay.btn_pad)
 	if lay.is_popup {
-		// Primary paints bold: measure bold or the real label
-		// clips inside its own button.
-		lay.bw1_pref = sat_add(measure_w(text, lay.label1, bold), 2 * lay.pad_h)
+		lay.bw1_pref = sat_add(measure_w(text, lay.label1, button), 2 * lay.btn_pad)
 	}
 	title_w: i32 = 0
 	if len(cfg.title) > 0 {
-		title_w = measure_w(text, cfg.title, bold)
+		title_w = measure_w(text, cfg.title, lay.title)
 	}
 	body_single: i32 = 0
 	if len(cfg.body) > 0 {
@@ -562,10 +519,10 @@ info_layout :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Ifa
 	}
 	buttons_w := lay.bw0_pref
 	if lay.is_popup {
-		buttons_w = sat_add(sat_add(lay.bw0_pref, lay.gap), lay.bw1_pref)
+		buttons_w = sat_add(sat_add(lay.bw0_pref, lay.btn_gap), lay.bw1_pref)
 	}
 	content_w := max(max(title_w, body_single), buttons_w)
-	desired_w := sat_add(content_w, sat_add(2 * lay.pad_h, spx(sc, 2)))
+	desired_w := sat_add(content_w, sat_add(2 * lay.pad_h, 2 * lay.bw))
 	if !lay.is_popup {
 		desired_w = max(desired_w, max(0, s.anchor.w))
 	}
@@ -578,7 +535,7 @@ info_layout :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Ifa
 		w = c.width
 	}
 	lay.w = max(0, w)
-	lay.inner_w = max(0, sat_sub(sat_sub(lay.w, 2), 2 * lay.pad_h))
+	lay.inner_w = max(0, sat_sub(sat_sub(lay.w, 2 * lay.bw), 2 * lay.pad_h))
 	if len(cfg.body) > 0 {
 		lay.lines = wrapped_line_count(cfg.body, text, normal, lay.inner_w, MAX_BODY_LINES)
 	}
@@ -595,7 +552,7 @@ info_layout :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Ifa
 fit_info_lines :: proc(lay: Info_Layout, c: ^canvas.Canvas) -> int {
 	lines := lay.lines
 	if c.height > 2 * lay.margin_y && lay.line_n > 0 {
-		fixed_h := sat_add(sat_add(2, sat_add(2 * lay.pad_y, lay.row_h)), lay.title_h)
+		fixed_h := sat_add(sat_add(2 * lay.bw, sat_add(2 * lay.pad_y, lay.row_h)), lay.title_h)
 		if lay.title_h > 0 {
 			fixed_h = sat_add(fixed_h, lay.gap)
 		}
@@ -613,7 +570,7 @@ fit_info_lines :: proc(lay: Info_Layout, c: ^canvas.Canvas) -> int {
 }
 
 info_height :: proc(lay: Info_Layout) -> i32 {
-	content_h := sat_add(sat_add(2, sat_add(2 * lay.pad_y, lay.row_h)), lay.title_h)
+	content_h := sat_add(sat_add(2 * lay.bw, sat_add(2 * lay.pad_y, lay.row_h)), lay.title_h)
 	if lay.title_h > 0 {
 		content_h = sat_add(content_h, lay.gap)
 	}
@@ -636,16 +593,16 @@ info_height :: proc(lay: Info_Layout) -> i32 {
 place_info_buttons :: proc(s: ^State, rect: canvas.Rect, lay: Info_Layout) {
 	s.has_btn1 = lay.is_popup
 	btn_h := lay.row_h
-	by := sat_sub(sat_sub(sat_add(rect.y, rect.h), 1), sat_add(lay.pad_y, btn_h))
+	by := sat_sub(sat_sub(sat_add(rect.y, rect.h), lay.bw), sat_add(lay.pad_y, btn_h))
 	bw1 := min(lay.bw1_pref, lay.inner_w)
 	bw0 := min(lay.bw0_pref, lay.inner_w)
 	if lay.is_popup {
-		bw0 = min(bw0, max(0, sat_sub(lay.inner_w, sat_add(bw1, lay.gap))))
+		bw0 = min(bw0, max(0, sat_sub(lay.inner_w, sat_add(bw1, lay.btn_gap))))
 	}
-	right_edge := sat_sub(sat_add(rect.x, rect.w), sat_add(1, lay.pad_h))
+	right_edge := sat_sub(sat_add(rect.x, rect.w), sat_add(lay.bw, lay.pad_h))
 	if lay.is_popup {
 		s.btn1 = canvas.Rect{sat_sub(right_edge, bw1), by, bw1, btn_h}
-		s.btn0 = canvas.Rect{sat_sub(sat_sub(right_edge, bw1), sat_add(bw0, lay.gap)), by, bw0, btn_h}
+		s.btn0 = canvas.Rect{sat_sub(sat_sub(right_edge, bw1), sat_add(bw0, lay.btn_gap)), by, bw0, btn_h}
 	} else {
 		s.btn0 = canvas.Rect{sat_sub(right_edge, bw0), by, bw0, btn_h}
 		s.btn1 = {}
@@ -658,12 +615,11 @@ paint_info_text :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 		sc = 1000
 	}
 	normal := ui.Text_Style{size_px = spx(sc, th.font_size)}
-	bold := ui.Text_Style{size_px = spx(sc, th.font_size), bold = true}
-	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
-	cur_y := sat_add(rect.y, sat_add(1, lay.pad_y))
+	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
+	cur_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_y))
 	if lay.title_h > 0 {
-		base := baseline_in(cur_y, lay.title_h, lay.ascent_b, lay.line_b)
-		draw_line(c, text, cfg.title, inner_x, base, bold, th.text, lay.inner_w)
+		base := ui.text_baseline(text, cur_y, lay.title_h, lay.title)
+		draw_line(c, text, cfg.title, inner_x, base, lay.title, th.text, lay.inner_w)
 		cur_y = sat_add(cur_y, sat_add(lay.title_h, lay.gap))
 	}
 	if lay.lines > 0 {
@@ -673,8 +629,8 @@ paint_info_text :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 			if !ok {
 				break
 			}
-			base := baseline_in(cur_y, lay.line_n, lay.ascent_n, lay.line_n)
-			draw_line(c, text, line, inner_x, base, normal, th.text, lay.inner_w)
+			base := ui.text_baseline(text, cur_y, lay.line_n, normal)
+			draw_line(c, text, line, inner_x, base, normal, lay.body_ink, lay.inner_w)
 			cur_y = sat_add(cur_y, lay.line_n)
 		}
 	}
@@ -696,14 +652,13 @@ draw_info_panel :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 	s.bounds_rect = rect
 	s.geom_valid = true
 	place_info_buttons(s, rect, lay)
-	canvas.fill_rounded_rect(c, rect, lay.radius, th.surface)
+	ui.draw_pop_shadow(c, rect, lay.radius, s.scale, th.shadow_pop, th.shadow_pop_near)
+	canvas.fill_rounded_rect(c, rect, lay.radius, lay.bg)
 	paint_info_text(s, c, cfg, text, th, lay, rect)
 	paint_action_button(c, s.btn0, lay.label0, false, s.focus_act == 0, s.arm == .Action && s.arm_index == 0, s.hover_act == 0, th, text, s.scale)
 	if lay.is_popup {
 		paint_action_button(c, s.btn1, lay.label1, true, s.focus_act == 1, s.arm == .Action && s.arm_index == 1, s.hover_act == 1, th, text, s.scale)
 	}
-	thc := th
-	panel_outline := theme.control_outline_of(&thc)
-	panel_border(c, rect, lay.radius, panel_outline, panel_outline, th)
+	panel_border(c, rect, lay.radius, th.border, th.border, th, lay.bw)
 	return true
 }

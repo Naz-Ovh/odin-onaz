@@ -203,6 +203,10 @@ a11y_row_entry :: proc(s: ^State, cfg: Config, depth: int, idx: int, items: []Me
 			e.actions += {.Expand}
 		}
 	}
+	// A select list marks its value, apart from the moving highlight.
+	if depth == 0 && s.kind == .Select && idx == cfg.selected {
+		e.states += {.Checked}
+	}
 	if (checkable || radio) && checked {
 		e.states += {.Checked}
 	}

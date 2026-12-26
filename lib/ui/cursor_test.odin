@@ -10,16 +10,17 @@ import "core:testing"
 import "onaz:gfx/canvas"
 
 build_cursor_tree :: proc(r: ^Rig, disabled: bool, hidden: bool, present: bool) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	if present {
-		_, _ = button(&r.ctx, "ok", "OK", {disabled = disabled, hidden = hidden, align = .Start})
+		_ = button(&r.ctx, "OK", {id = "ok", disabled = disabled, hidden = hidden, align = .Start})
 	} else {
-		_ = label(&r.ctx, "ok-ph", "Gone", {align = .Start})
+		label(&r.ctx, "Gone", {id = "ok-ph", align = .Start})
 	}
-	_, _ = checkbox(&r.ctx, "chk", "Check", false, {disabled = disabled, hidden = hidden, align = .Start})
-	_, _ = text_field(&r.ctx, "name", "ab", {disabled = disabled, hidden = hidden})
-	_ = label(&r.ctx, "note", "Note", {align = .Start})
-	_ = end(&r.ctx)
+	checked := false
+	_ = checkbox(&r.ctx, "Check", &checked, {id = "chk", disabled = disabled, hidden = hidden, align = .Start})
+	_ = text_field(&r.ctx, rig_text(r, "ab"), {id = "name", disabled = disabled, hidden = hidden})
+	label(&r.ctx, "Note", {id = "note", align = .Start})
+	end(&r.ctx)
 }
 
 cursor_frame :: proc(t: ^testing.T, r: ^Rig, disabled := false, hidden := false, present := true) {
@@ -185,9 +186,19 @@ test_cursor_same_node_move_no_redamage :: proc(t: ^testing.T) {
 	btn := find_id(&r.ctx, "ok")
 	rect := r.ctx.nodes[btn].c_rect
 	move_to(t, r, rect.x + 2, rect.y + 2)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "enter frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_enter, fe_enter := frame_end(&r.ctx)
+	testing.expect(t, cm_enter && fe_enter == nil, "enter frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "hover entry damages the button")
-	testing.expect(t, canvas.damage_reset(&r.ctx.damage) == .None, "damage reset between moves")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "enter ack")
+	}
 	move_to(t, r, rect.x + rect.w - 3, rect.y + rect.h - 3)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "same-node move frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_same, fe_same := frame_end(&r.ctx)
+	testing.expect(t, cm_same && fe_same == nil, "same-node move frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "move within same node does not re-damage")
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer && r.ctx.nodes[btn].hovered, "still hovered after same-node move")
 	// A commit with a stationary pointer must not re-damage hover either.
@@ -200,6 +211,10 @@ test_cursor_same_node_move_no_redamage :: proc(t: ^testing.T) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "idle ack")
 	}
 	move_to(t, r, 195, 195)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "leave frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_leave, fe_leave := frame_end(&r.ctx)
+	testing.expect(t, cm_leave && fe_leave == nil, "leave frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "leaving the node damages the transition")
 }
 
@@ -209,16 +224,16 @@ filler_ids := [20]string{
 }
 
 build_scroll_tree :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "sc", {grow = 1})
-	_ = column(&r.ctx, "sc-content", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "sc-first", "First", {align = .Start})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "sc", grow = 1})
+	column(&r.ctx, {id = "sc-content", gap = 4, pad = 8})
+	_ = button(&r.ctx, "First", {id = "sc-first", align = .Start})
 	for id in filler_ids {
-		_ = label(&r.ctx, id, "Filler row", {align = .Start})
+		label(&r.ctx, "Filler row", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 scroll_frame :: proc(t: ^testing.T, r: ^Rig) {
@@ -232,16 +247,17 @@ scroll_frame :: proc(t: ^testing.T, r: ^Rig) {
 }
 
 build_split_cursor_tree :: proc(r: ^Rig, vertical: bool) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8, grow = 1})
-	_, _, _ = split_pane(&r.ctx, "split", 0.5, {vertical = vertical, grow = 1})
-	_ = column(&r.ctx, "left", {pad = 4})
-	_, _ = button(&r.ctx, "pane-btn", "B", {align = .Start})
-	_ = end(&r.ctx)
-	_ = column(&r.ctx, "right", {pad = 4})
-	_ = label(&r.ctx, "pane-lab", "R", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8, grow = 1})
+	ratio := f32(0.5)
+	_ = split_pane(&r.ctx, &ratio, {id = "split", vertical = vertical, grow = 1})
+	column(&r.ctx, {id = "left", pad = 4})
+	_ = button(&r.ctx, "B", {id = "pane-btn", align = .Start})
+	end(&r.ctx)
+	column(&r.ctx, {id = "right", pad = 4})
+	label(&r.ctx, "R", {id = "pane-lab", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 split_cursor_frame :: proc(t: ^testing.T, r: ^Rig, vertical: bool) {

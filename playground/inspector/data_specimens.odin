@@ -1,8 +1,6 @@
 // Virtualized list, table and dialog specimens, plus the
 // paint_separators helper moved here from inspector.odin
-// (line cap; behaviour unchanged). Builds record only
-// provisional results into s.pend.data; state lands after a
-// committed frame via apply_data_pending. Both generators are
+// (line cap; behaviour unchanged). Both generators are
 // procedural and allocation-free: the ui callbacks write into
 // the caller scratch buffer during paint, and only visible
 // rows are queried. The dialog is stamped over the base UI by
@@ -12,29 +10,23 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import dialog "onaz:ui/dialog"
+import theme "onaz:ui/theme"
 import ui "onaz:ui"
 
-// paint_separators draws 1px theme-border hairlines (below the
-// header, right of the nav, above the status strip) from the
-// committed layout rects, after the ui paint. It runs on every
-// committed draw, so partial repaints that erase a line are
-// followed by a redraw here, and buffer switches (full repaint)
-// get the lines too. The caller's clip is saved and restored.
-paint_separators :: proc(s: ^State, c: ^canvas.Canvas) {
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
+// record_separators records 1px theme-border hairlines into l.
+record_separators :: proc(s: ^State, l: ^dl.List) {
 	col := s.th.border
 	if top, ok := rect_of(s, "top"); ok {
-		canvas.fill_rect(c, {top.x, top.y + top.h - 1, top.w, 1}, col)
+		dl.fill_rect(l, {top.x, top.y + top.h - 1, top.w, 1}, col)
 	}
 	if nav, ok := rect_of(s, "nav"); ok {
-		canvas.fill_rect(c, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
+		dl.fill_rect(l, {nav.x + nav.w - 1, nav.y, 1, nav.h}, col)
 	}
 	if st, ok := rect_of(s, "status"); ok {
-		canvas.fill_rect(c, {st.x, st.y, st.w, 1}, col)
+		dl.fill_rect(l, {st.x, st.y, st.w, 1}, col)
 	}
-	c.clip = saved
 }
 
 // --- state ---
@@ -59,33 +51,10 @@ Data_State :: struct {
 	dlg_danger:      bool,
 	dlg_show_close:  bool,
 	dialog:          dialog.State,
+	dlg_open_pending: bool, // open once the frame has committed
 }
 
-// Data_Pending is the provisional counterpart, embedded in
-// Pending as pend.data.
-Data_Pending :: struct {
-	list_sel_set:      bool,
-	list_sel:          int,
-	table_sel_set:     bool,
-	table_sel:         int,
-	table_sort_set:    bool,
-	table_sort_col:    int,
-	table_sort_desc:   bool,
-	table_resize_set:  bool,
-	table_col_resized: int,
-	table_new_width:   i32,
-	dlg_modal_set:     bool,
-	dlg_modal:         bool,
-	dlg_backdrop_set:  bool,
-	dlg_backdrop:      bool,
-	dlg_danger_set:    bool,
-	dlg_danger:        bool,
-	dlg_close_set:     bool,
-	dlg_show_close:    bool,
-	dlg_open_set:      bool,
-}
-
-// --- defaults and pending application ---
+// --- defaults ---
 
 reset_data_specimens :: proc(s: ^State) {
 	s.data.list_selected = 0
@@ -105,58 +74,6 @@ reset_data_specimens :: proc(s: ^State) {
 	s.data.dlg_danger = false
 	s.data.dlg_show_close = true
 	dialog.close(&s.data.dialog)
-}
-
-apply_data_pending :: proc(s: ^State, p: Pending) -> bool {
-	again := false
-	if p.data.list_sel_set {
-		s.data.list_selected = clamp(p.data.list_sel, 0, DATA_LIST_ROWS - 1)
-		again = true
-	}
-	if p.data.table_sel_set {
-		s.data.table_selected = clamp(p.data.table_sel, 0, DATA_TABLE_ROWS - 1)
-		again = true
-	}
-	if p.data.table_sort_set {
-		s.data.table_sort_col = clamp(p.data.table_sort_col, -1, 3)
-		s.data.table_sort_desc = p.data.table_sort_desc && s.data.table_sort_col >= 0
-		again = true
-	}
-	if p.data.table_resize_set && p.data.table_col_resized >= 0 && p.data.table_col_resized < 4 {
-		col := &s.data.table_cols[p.data.table_col_resized]
-		min_w := col.min_width
-		if min_w <= 0 {
-			min_w = 48
-		}
-		col.width = max(p.data.table_new_width, min_w)
-		again = true
-	}
-	if p.data.dlg_modal_set {
-		s.data.dlg_modal = p.data.dlg_modal
-		again = true
-	}
-	if p.data.dlg_backdrop_set {
-		s.data.dlg_backdrop = p.data.dlg_backdrop
-		again = true
-	}
-	if p.data.dlg_danger_set {
-		s.data.dlg_danger = p.data.dlg_danger
-		again = true
-	}
-	if p.data.dlg_close_set {
-		s.data.dlg_show_close = p.data.dlg_show_close
-		again = true
-	}
-	if p.data.dlg_open_set {
-		// Trap Tab inside the page tree while the modal dialog
-		// is open; closing it restores the pre-dialog focus.
-		// (This specimen paints text lines in the content rect,
-		// so the page root is the honest subtree here.)
-		dialog.bind_context(&s.data.dialog, &s.ctx, ui.handle_of_id(&s.ctx, "root"))
-		dialog.open(&s.data.dialog, data_dialog_config(s))
-		again = true
-	}
-	return again
 }
 
 // --- procedural text generation (zero allocation) ---
@@ -322,85 +239,51 @@ data_table_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
 // --- list specimen ---
 
 specimen_list :: proc(s: ^State) {
-	res, _ := ui.list(&s.ctx, "spec-list", DATA_LIST_ROWS, s.data.list_selected, &s.data, data_list_row, {
-		disabled = s.data.list_disabled, grow = 1, selection = ui.bitset_sel_iface(&s.list_sel),
+	res := ui.list(&s.ctx, DATA_LIST_ROWS, &s.data.list_selected, &s.data, data_list_row, {
+		id = "spec-list", disabled = s.data.list_disabled, grow = 1, selection = ui.bitset_sel_iface(&s.list_sel),
 	})
+	buf: [48]u8
 	if res.changed {
-		sel := clamp(res.selected, 0, DATA_LIST_ROWS - 1)
-		s.pend.data.list_sel_set = true
-		s.pend.data.list_sel = sel
-		fb_clear(s)
-		fb_add(s, "List selected: ")
-		buf: [48]u8
-		fb_add(s, data_list_row_text(sel, buf[:]))
-		if res.clicks > 1 {
-			fb_add(s, " (double-click)")
-		}
-		if res.button == 3 {
-			fb_add(s, " (right-click)")
-		}
+		note(s, "List selected: ", data_list_row_text(s.data.list_selected, buf[:]),
+			" (double-click)" if res.clicks > 1 else "", " (right-click)" if res.button == 3 else "")
 	}
 	if res.activated {
-		sel := clamp(res.selected, 0, DATA_LIST_ROWS - 1)
-		fb_clear(s)
-		fb_add(s, "List activated: ")
-		buf: [48]u8
-		fb_add(s, data_list_row_text(sel, buf[:]))
+		note(s, "List activated: ", data_list_row_text(s.data.list_selected, buf[:]))
 	}
 }
 
 props_list :: proc(s: ^State) {
-	prop_disabled(s, s.data.list_disabled)
+	prop_disabled(s, &s.data.list_disabled)
 }
 
 // --- table specimen ---
 
 specimen_table :: proc(s: ^State) {
-	res, _ := ui.table(&s.ctx, "spec-table", s.data.table_cols[:], DATA_TABLE_ROWS, s.data.table_selected, &s.data, data_table_cell, {
-		disabled = s.data.table_disabled, grow = 1,
+	res := ui.table(&s.ctx, s.data.table_cols[:], DATA_TABLE_ROWS, &s.data.table_selected, &s.data, data_table_cell, {
+		id = "spec-table", disabled = s.data.table_disabled, grow = 1,
 		sort_col = s.data.table_sort_col, sort_desc = s.data.table_sort_desc,
 		selection = ui.bitset_sel_iface(&s.table_sel),
 	})
 	if res.changed {
-		sel := clamp(res.selected, 0, DATA_TABLE_ROWS - 1)
-		s.pend.data.table_sel_set = true
-		s.pend.data.table_sel = sel
-		under := data_table_display_row(&s.data, sel)
-		fb_clear(s)
-		fb_add(s, "Table selected: ")
+		under := data_table_display_row(&s.data, s.data.table_selected)
 		buf: [64]u8
-		fb_add(s, data_table_cell_text(under, 0, buf[:]))
-		if res.clicks > 1 {
-			fb_add(s, " (double-click)")
-		}
-		if res.button == 3 {
-			fb_add(s, " (right-click)")
-		}
+		note(s, "Table selected: ", data_table_cell_text(under, 0, buf[:]),
+			" (double-click)" if res.clicks > 1 else "", " (right-click)" if res.button == 3 else "")
 	}
 	if res.sort_changed && res.sort_col >= 0 && res.sort_col < 4 {
-		s.pend.data.table_sort_set = true
-		s.pend.data.table_sort_col = res.sort_col
-		s.pend.data.table_sort_desc = res.sort_desc
-		fb_clear(s)
-		fb_add(s, "Table sort: ")
-		fb_add(s, s.data.table_cols[res.sort_col].title)
-		fb_add(s, " descending" if res.sort_desc else " ascending")
+		s.data.table_sort_col = res.sort_col
+		s.data.table_sort_desc = res.sort_desc
+		note(s, "Table sort: ", s.data.table_cols[res.sort_col].title, " descending" if res.sort_desc else " ascending")
 	}
 	if res.col_resized >= 0 && res.col_resized < 4 {
-		s.pend.data.table_resize_set = true
-		s.pend.data.table_col_resized = res.col_resized
-		s.pend.data.table_new_width = res.new_col_width
-		fb_clear(s)
-		fb_add(s, "Table column resized: ")
-		fb_add(s, s.data.table_cols[res.col_resized].title)
-		fb_add(s, " ")
-		fb_add_int(s, res.new_col_width)
-		fb_add(s, " px")
+		col := &s.data.table_cols[res.col_resized]
+		col.width = max(res.new_col_width, col.min_width if col.min_width > 0 else 48)
+		note(s, "Table column resized: ", col.title, " ", int_text(s, res.new_col_width), " px")
 	}
 }
 
 props_table :: proc(s: ^State) {
-	prop_disabled(s, s.data.table_disabled)
+	prop_disabled(s, &s.data.table_disabled)
 }
 
 // --- dialog specimen ---
@@ -413,42 +296,26 @@ data_dialog_config :: proc(s: ^State) -> dialog.Config {
 		show_close = s.data.dlg_show_close,
 		primary_label = "Download", secondary_label = "Cancel",
 		danger_primary = s.data.dlg_danger,
+		scale = ui.scale_of(&s.ctx),
 	}
 }
 
 specimen_dialog :: proc(s: ^State) {
-	if w_button(s, "spec-dialog-open", "Open dialog", {align = .Start}) {
-		s.pend.data.dlg_open_set = true
-		fb_clear(s)
-		fb_add(s, "Dialog opened")
+	if ui.button(&s.ctx, "Open dialog", {id = "spec-dialog-open", align = .Start}) {
+		s.data.dlg_open_pending = true
+		note(s, "Dialog opened")
 	}
-	w_open_row(s, "spec-dialog-state-row", {gap = 8, pad = 0})
-	w_label(s, "spec-dialog-state-cap", "Dialog")
-	w_label(s, "spec-dialog-state", "Open" if dialog.is_open(&s.data.dialog) else "Closed")
-	w_close(s)
-}
-
-prop_data_toggle :: proc(s: ^State, id: string, caption: string, value: ^bool,
-	set_flag: ^bool, pend_value: ^bool, fb_prefix: string) {
-	v := w_checkbox(s, id, caption, value^, {align = .Start})
-	if v != value^ {
-		set_flag^ = true
-		pend_value^ = v
-		fb_clear(s)
-		fb_add(s, fb_prefix)
-		fb_add(s, fb_bool(v))
-	}
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Dialog")
+	ui.label(&s.ctx, "Open" if dialog.is_open(&s.data.dialog) else "Closed", {id = "spec-dialog-state"})
+	ui.end(&s.ctx)
 }
 
 props_dialog :: proc(s: ^State) {
-	prop_data_toggle(s, "prop-dialog-modal", "Modal", &s.data.dlg_modal,
-		&s.pend.data.dlg_modal_set, &s.pend.data.dlg_modal, "Dialog modal: ")
-	prop_data_toggle(s, "prop-dialog-backdrop", "Dismiss on backdrop", &s.data.dlg_backdrop,
-		&s.pend.data.dlg_backdrop_set, &s.pend.data.dlg_backdrop, "Dialog dismiss on backdrop: ")
-	prop_data_toggle(s, "prop-dialog-danger", "Danger primary", &s.data.dlg_danger,
-		&s.pend.data.dlg_danger_set, &s.pend.data.dlg_danger, "Dialog danger primary: ")
-	prop_data_toggle(s, "prop-dialog-close", "Show close (×)", &s.data.dlg_show_close,
-		&s.pend.data.dlg_close_set, &s.pend.data.dlg_show_close, "Dialog show close: ")
+	prop_toggle(s, "prop-dialog-modal", "Modal", &s.data.dlg_modal, "Dialog modal: ")
+	prop_toggle(s, "prop-dialog-backdrop", "Dismiss on backdrop", &s.data.dlg_backdrop, "Dialog dismiss on backdrop: ")
+	prop_toggle(s, "prop-dialog-danger", "Danger primary", &s.data.dlg_danger, "Dialog danger primary: ")
+	prop_toggle(s, "prop-dialog-close", "Show close (×)", &s.data.dlg_show_close, "Dialog show close: ")
 }
 
 data_action_name :: proc(act: dialog.Action) -> string {
@@ -473,7 +340,6 @@ on_dialog_result :: proc(s: ^State, res: dialog.Result) {
 	fb_add(s, "Dialog closed: ")
 	fb_add(s, data_action_name(res.action))
 	commit_event(s)
-	_ = ui.context_damage_all(&s.ctx)
 }
 
 // data_input_dialog routes one event to the open dialog. It
@@ -550,22 +416,21 @@ data_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 	return .Default, false
 }
 
-// paint_dialog_stamp draws the open dialog over the base UI
-// (inspector.draw calls this after the base paint) and paints
-// the specimen's readable content lines inside the returned
-// content rect.
-paint_dialog_stamp :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_dialog_stamp records the open dialog and its content lines into l.
+record_dialog_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	if !dialog.is_open(&s.data.dialog) {
 		return
 	}
-	content, ok := dialog.draw_frame(&s.data.dialog, c^, data_dialog_config(s), s.ctx.text, s.th)
+	content, ok := dialog.record_frame(&s.data.dialog, l, width, height, data_dialog_config(s), s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 	if !ok {
 		return
 	}
-	paint_dialog_content(s, c, content)
+	group := dialog.content_begin(&s.data.dialog, l)
+	record_dialog_content(s, l, content)
+	dialog.content_end(l, group)
 }
 
-paint_dialog_content :: proc(s: ^State, c: ^canvas.Canvas, content: canvas.Rect) {
+record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 	if content.w <= 0 || content.h <= 0 {
 		return
 	}
@@ -575,26 +440,28 @@ paint_dialog_content :: proc(s: ^State, c: ^canvas.Canvas, content: canvas.Rect)
 		"Verify checksums after each download.",
 		"Press Download, or Cancel to dismiss.",
 	}
-	fs := s.th.font_size
-	if fs <= 0 {
-		fs = 13
-	}
+	scale := ui.scale_of(&s.ctx)
+	fs := ui.scale_at(scale, s.th.font_size if s.th.font_size > 0 else 13)
 	style := ui.Text_Style{size_px = fs}
 	ascent, _, line_h := s.ctx.text.metrics(s.ctx.text.ctx, style)
 	if line_h <= 0 {
 		line_h = fs * 6 / 5
 	}
-	saved := c.clip
-	canvas.set_clip(c, content)
-	baseline := content.y + ascent + 2
+	if !dl.push_clip(l, content) {
+		return
+	}
+	// The dialog leaves its content area to the app.
+	dl.fill_rect(l, content, theme.dialog_bg_of(&s.th))
+	inset := ui.scale_at(scale, 2)
+	baseline := content.y + ascent + inset
 	for line in lines {
 		if baseline > content.y + content.h {
 			break
 		}
-		_, _ = s.ctx.text.draw(s.ctx.text.ctx, c, content.x + 2, baseline, line, style, s.th.text, content.w - 4)
-		baseline += line_h + 4
+		ui.record_text(l, s.ctx.text, content.x + inset, baseline, line, style, s.th.text, content.w - 2 * inset)
+		baseline += line_h + 2 * inset
 	}
-	c.clip = saved
+	_ = dl.pop_clip(l)
 }
 
 // --- dispatch (one call from build.odin per switch) ---

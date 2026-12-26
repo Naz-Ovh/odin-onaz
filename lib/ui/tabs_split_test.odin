@@ -9,11 +9,9 @@ import "onaz:gfx/canvas"
 
 TS_State :: struct {
 	active:    int,
-	new_active: int,
 	changed:   bool,
 	disabled:  bool,
 	ratio:     f32,
-	new_ratio: f32,
 	ratio_changed: bool,
 	vertical:  bool,
 	min_first: i32,
@@ -26,10 +24,10 @@ TS_State :: struct {
 
 ts_tabs_frame :: proc(t: ^testing.T, r: ^Rig, st: ^TS_State) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ts tabs begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	labels := [3]string{"One", "Two", "Three"}
-	st.new_active, st.changed, _ = tabs(&r.ctx, "tabs", labels[:], st.active, {disabled = st.disabled, align = .Start})
-	_ = end(&r.ctx)
+	st.changed = tabs(&r.ctx, labels[:], &st.active, {id = "tabs", disabled = st.disabled, align = .Start})
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "ts tabs commit")
 	if context_needs_ack(&r.ctx) {
@@ -39,27 +37,20 @@ ts_tabs_frame :: proc(t: ^testing.T, r: ^Rig, st: ^TS_State) {
 
 ts_split_frame :: proc(t: ^testing.T, r: ^Rig, st: ^TS_State) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ts split begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8, grow = 1})
-	st.new_ratio, st.ratio_changed, _ = split_pane(&r.ctx, "split", st.ratio, {vertical = st.vertical, min_first = st.min_first, min_second = st.min_second, grow = 1})
-	_ = column(&r.ctx, "left", {pad = 4})
-	_ = label(&r.ctx, "lt", "L")
-	_ = end(&r.ctx)
-	_ = column(&r.ctx, "right", {pad = 4})
-	_ = label(&r.ctx, "rt", "R")
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8, grow = 1})
+	st.ratio_changed = split_pane(&r.ctx, &st.ratio, {id = "split", vertical = st.vertical, min_first = st.min_first, min_second = st.min_second, grow = 1})
+	column(&r.ctx, {id = "left", pad = 4})
+	label(&r.ctx, "L", {id = "lt"})
+	end(&r.ctx)
+	column(&r.ctx, {id = "right", pad = 4})
+	label(&r.ctx, "R", {id = "rt"})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "ts split commit")
 	if context_needs_ack(&r.ctx) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ts split ack")
-	}
-}
-
-ts_adopt_tabs :: proc(t: ^testing.T, r: ^Rig, st: ^TS_State) {
-	ts_tabs_frame(t, r, st)
-	if st.changed {
-		st.active = st.new_active
 	}
 }
 
@@ -72,30 +63,34 @@ test_v1_tabs_layout_and_click :: proc(t: ^testing.T) {
 	idx := find_id(&r.ctx, "tabs")
 	testing.expect(t, idx >= 0, "tabs exist")
 	rect := r.ctx.nodes[idx].c_rect
-	// Segments: 18+16, 18+16, 30+16 = 114 wide, nominal 24 high.
-	testing.expect(t, rect.w == 114 && rect.h == 24, "tabs bar sized to segments at nominal height")
-	testing.expect(t, st.new_active == 0 && !st.changed, "idle tabs echo active 0")
+	// Segments: 18+20, 18+20, 30+20 and two 2px gaps = 130 wide, nominal 30 high.
+	testing.expect(t, rect.w == 130 && rect.h == 30, "tabs bar sized to segments at nominal height")
+	testing.expect(t, st.active == 0 && !st.changed, "idle tabs echo active 0")
 	s0, ok0 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 0)
 	s1, ok1 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 1)
 	s2, ok2 := tabs_seg_rect(&r.ctx, &r.ctx.nodes[idx], 2)
 	testing.expect(t, ok0 && ok1 && ok2, "three committed segments")
-	testing.expect(t, s0.w == 34 && s1.w == 34 && s2.w == 46, "segment widths are text plus pad insets")
-	testing.expect(t, s1.x == s0.x + s0.w && s2.x == s1.x + s1.w, "segments are adjacent")
+	testing.expect(t, s0.w == 38 && s1.w == 38 && s2.w == 50, "segment widths are text plus pad insets")
+	testing.expect(t, s1.x == s0.x + s0.w + 2 && s2.x == s1.x + s1.w + 2, "segments sit 2px apart")
+	n := &r.ctx.nodes[idx]
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w - 1), 0)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w), -1)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s0.x + s0.w + 1), -1)
+	testing.expect_value(t, tabs_at_x(&r.ctx, n, s1.x), 1)
 	cx, cy := center_of(s2)
 	click(t, r, cx, cy)
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, st.changed && st.new_active == 2, "clicking third tab switches")
-	st.active = st.new_active
+	testing.expect(t, st.changed && st.active == 2, "clicking third tab switches")
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, !st.changed && st.new_active == 2, "adopted tab stays without refiring")
+	testing.expect(t, !st.changed && st.active == 2, "adopted tab stays without refiring")
 	cx0, cy0 := center_of(s0)
 	click(t, r, cx0, cy0)
-	ts_adopt_tabs(t, r, &st)
+	ts_tabs_frame(t, r, &st)
 	testing.expect(t, st.active == 0, "clicking first tab switches back")
 	// Clicking the active tab again reports no change.
 	click(t, r, cx0, cy0)
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, !st.changed && st.new_active == 0, "clicking active tab is a no-op change")
+	testing.expect(t, !st.changed && st.active == 0, "clicking active tab is a no-op change")
 }
 
 @(test)
@@ -113,13 +108,13 @@ test_v1_tabs_keyboard :: proc(t: ^testing.T) {
 	}{{.Right, 1}, {.Right, 2}, {.Right, 0}, {.Left, 2}, {.Home, 0}, {.End, 2}}
 	for c in cases {
 		testing.expect(t, v1_key(t, r, c.code), "tabs navigation key handled")
-		ts_adopt_tabs(t, r, &st)
+		ts_tabs_frame(t, r, &st)
 		testing.expect(t, st.active == c.want, "tabs key switches selection (wrapping)")
 	}
 	testing.expect(t, v1_key(t, r, .Enter), "enter consumed on focused tabs")
 	testing.expect(t, v1_key(t, r, .Space), "space consumed on focused tabs")
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, !st.changed && st.new_active == 2, "enter/space reaffirm without spurious change")
+	testing.expect(t, !st.changed && st.active == 2, "enter/space reaffirm without spurious change")
 	testing.expect(t, !v1_key(t, r, .Up), "up does not drive horizontal tabs")
 }
 
@@ -129,11 +124,12 @@ test_v1_tabs_empty_clamp_disabled :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	// Empty labels: safe 0,false and a laid-out empty bar.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	empty: [0]string
-	na, ch, err := tabs(&r.ctx, "tabs", empty[:], 5, {align = .Start})
-	testing.expect(t, err == nil && na == 0 && !ch, "empty tabs safely return 0,false,nil")
-	_ = end(&r.ctx)
+	active := 5
+	ch := tabs(&r.ctx, empty[:], &active, {id = "tabs", align = .Start})
+	testing.expect(t, !ch && active == 5, "empty tabs report no change and leave the value")
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "empty tabs frame commits")
 	if context_needs_ack(&r.ctx) {
@@ -142,10 +138,10 @@ test_v1_tabs_empty_clamp_disabled :: proc(t: ^testing.T) {
 	st: TS_State
 	st.active = 99
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, st.new_active == 2 && !st.changed, "active above range clamps to last tab")
+	testing.expect(t, st.active == 99 && !st.changed && r.ctx.nodes[find_id(&r.ctx, "tabs")].c_active == 2, "active above range clamps to last tab")
 	st.active = -4
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, st.new_active == 0 && !st.changed, "negative active clamps to first tab")
+	testing.expect(t, st.active == -4 && !st.changed && r.ctx.nodes[find_id(&r.ctx, "tabs")].c_active == 0, "negative active clamps to first tab")
 	// Disabled: click and keys do nothing, cursor stays default.
 	st.disabled = true
 	st.active = 0
@@ -155,7 +151,7 @@ test_v1_tabs_empty_clamp_disabled :: proc(t: ^testing.T) {
 	cx, cy := center_of(seg)
 	click(t, r, cx, cy)
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, !st.changed && st.new_active == 0, "disabled tabs ignore clicks")
+	testing.expect(t, !st.changed && st.active == 0, "disabled tabs ignore clicks")
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = cx, y = cy}))
 	testing.expect(t, cursor_kind(&r.ctx) == .Default, "disabled tabs give default cursor")
 	st.disabled = false
@@ -236,8 +232,7 @@ test_v1_split_drag :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = rect.x + 60, y = dy, button = 1, serial = 3}))
 	ts_split_frame(t, r, &st)
 	testing.expect(t, st.ratio_changed, "drag reports ratio change")
-	testing.expect(t, v1_approx(st.new_ratio, 0.3202), "drag maps pointer to clamped ratio")
-	st.ratio = st.new_ratio
+	testing.expect(t, v1_approx(st.ratio, 0.3202), "drag maps pointer to clamped ratio")
 	ts_split_frame(t, r, &st)
 	testing.expect(t, !st.ratio_changed, "adopted ratio does not refire")
 	left := r.ctx.nodes[find_id(&r.ctx, "left")]
@@ -295,19 +290,16 @@ test_v1_split_keyboard_vertical :: proc(t: ^testing.T) {
 	testing.expect(t, r.ctx.focus_idx == idx, "clicking divider focuses split")
 	testing.expect(t, v1_key(t, r, .Down), "down nudges vertical split")
 	ts_split_frame(t, r, &st)
-	testing.expect(t, st.ratio_changed && v1_approx(st.new_ratio, 0.55), "down nudges ratio by 0.05")
-	st.ratio = st.new_ratio
+	testing.expect(t, st.ratio_changed && v1_approx(st.ratio, 0.55), "down nudges ratio by 0.05")
 	testing.expect(t, v1_key(t, r, .Up), "up nudges vertical split back")
 	ts_split_frame(t, r, &st)
-	testing.expect(t, st.ratio_changed && v1_approx(st.new_ratio, 0.5), "up nudges ratio back by 0.05")
-	st.ratio = st.new_ratio
+	testing.expect(t, st.ratio_changed && v1_approx(st.ratio, 0.5), "up nudges ratio back by 0.05")
 	testing.expect(t, !v1_key(t, r, .Right), "right does not drive vertical split")
 	// Repeated nudges clamp at 0.95.
 	for _ in 0..<12 {
 		_ = v1_key(t, r, .Down)
 		ts_split_frame(t, r, &st)
 		if st.ratio_changed {
-			st.ratio = st.new_ratio
 		}
 	}
 	testing.expect(t, v1_approx(st.ratio, 0.95), "ratio clamps at 0.95")
@@ -328,23 +320,23 @@ test_v1_split_keyboard_horizontal_clamp :: proc(t: ^testing.T) {
 	testing.expect(t, v1_key(t, r, .Left), "left handled at min boundary")
 	ts_split_frame(t, r, &st)
 	// avail 178, min 89 -> ratio floor 0.5; nudge cannot move.
-	testing.expect(t, !st.ratio_changed && v1_approx(st.new_ratio, 0.5), "min bound blocks keyboard shrink")
+	testing.expect(t, !st.ratio_changed && v1_approx(st.ratio, 0.5), "min bound blocks keyboard shrink")
 	testing.expect(t, v1_key(t, r, .Right), "right handled")
 	ts_split_frame(t, r, &st)
-	testing.expect(t, v1_approx(st.new_ratio, 0.55), "right nudges horizontal split")
+	testing.expect(t, v1_approx(st.ratio, 0.55), "right nudges horizontal split")
 	testing.expect(t, !v1_key(t, r, .Down), "down does not drive horizontal split")
 }
 
 ts_icon_frame :: proc(t: ^testing.T, r: ^Rig, st: ^TS_State) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ts icon begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = row(&r.ctx, "row", {gap = 4, pad = 0})
-	clicked, _ := icon_button(&r.ctx, "ibtn", canvas.Icon.Settings, "Settings tips", {kind = st.icon_kind, pressed = st.icon_pressed, disabled = st.icon_dis, align = .Start})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	row(&r.ctx, {id = "row", gap = 4, pad = 0})
+	clicked := icon_button(&r.ctx, canvas.Icon.Settings, "Settings tips", {id = "ibtn", kind = st.icon_kind, pressed = st.icon_pressed, disabled = st.icon_dis, align = .Start})
 	if clicked {
 		st.icon_clicks += 1
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "ts icon commit")
 	if context_needs_ack(&r.ctx) {
@@ -362,7 +354,7 @@ test_v1_icon_button_layout_click_keyboard :: proc(t: ^testing.T) {
 	rect := r.ctx.nodes[idx].c_rect
 	testing.expect(t, rect.w == 24 && rect.h == 24, "icon button is square 24x24 at 1x")
 	testing.expect(t, r.ctx.nodes[idx].c_name == "Settings tips", "tooltip stored as accessible name")
-	testing.expect(t, r.ctx.nodes[idx].c_icon == canvas.Icon.Settings, "icon glyph stored committed")
+	testing.expect(t, r.ctx.nodes[idx].c_icon_ref == canvas.Icon.Settings, "icon glyph stored committed")
 	cx, cy := center_of(rect)
 	click(t, r, cx, cy)
 	ts_icon_frame(t, r, &st)
@@ -410,7 +402,7 @@ test_v1_icon_button_paint_kinds :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, top_mid_x, rect.y + 2) == u32(r.theme.accent), "primary icon fill is accent inside top edge")
 	st.icon_kind = .Danger
 	ts_icon_frame(t, r, &st)
-	testing.expect(t, px_at(r, top_mid_x, rect.y) == u32(r.theme.danger_border), "danger icon top edge is danger border")
+	testing.expect(t, px_at(r, top_mid_x, rect.y) == u32(r.theme.danger_bg), "danger icon top edge is the danger fill")
 	st.icon_kind = .Default
 	st.icon_pressed = true
 	ts_icon_frame(t, r, &st)
@@ -433,16 +425,19 @@ test_v1_tabs_split_rollback :: proc(t: ^testing.T) {
 	click(t, r, cx, cy)
 	// Bad frame after the click: pending selection must survive.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	labels := [3]string{"One", "Two", "Three"}
-	_, _, _ = tabs(&r.ctx, "tabs", labels[:], st.active, {align = .Start})
-	_ = label(&r.ctx, "dup", "A")
-	_ = label(&r.ctx, "dup", "B")
-	_ = end(&r.ctx)
+	_ = tabs(&r.ctx, labels[:], &st.active, {id = "tabs", align = .Start})
+	label(&r.ctx, "A", {id = "dup"})
+	label(&r.ctx, "B", {id = "dup"})
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "a repeated id is numbered, no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, !committed && ferr != nil, "bad tabs frame rolls back")
 	ts_tabs_frame(t, r, &st)
-	testing.expect(t, st.changed && st.new_active == 2, "pending tab fires on next committed frame after rollback")
+	testing.expect(t, st.changed && st.active == 2, "pending tab fires on next committed frame after rollback")
 	// Split rollback likewise preserves a pending ratio.
 	st.ratio = 0.5
 	ts_split_frame(t, r, &st)
@@ -452,12 +447,14 @@ test_v1_tabs_split_rollback :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = srect.x + 40, y = srect.y + 5, buttons = 1}))
 	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = srect.x + 40, y = srect.y + 5, button = 1, serial = 7}))
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = split_pane(&r.ctx, "split", st.ratio, {grow = 1})
-	_ = label(&r.ctx, "left", "L")
-	_ = label(&r.ctx, "right", "R")
-	_ = label(&r.ctx, "left", "Dup")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = split_pane(&r.ctx, &st.ratio, {id = "split", grow = 1})
+	label(&r.ctx, "L", {id = "left"})
+	label(&r.ctx, "R", {id = "right"})
+	label(&r.ctx, "Dup", {id = "left"})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	committed2, ferr2 := frame_end(&r.ctx)
 	testing.expect(t, !committed2 && ferr2 != nil, "bad split frame rolls back")
 	ts_split_frame(t, r, &st)
@@ -471,15 +468,16 @@ test_v1_tabs_split_icon_partial_parity :: proc(t: ^testing.T) {
 	b := rig_make(t)
 	defer rig_free(b)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
 		labels := [3]string{"One", "Two", "Three"}
-		_, _, _ = tabs(&r.ctx, "tabs", labels[:], 1, {align = .Start})
-		_, _ = icon_button(&r.ctx, "ibtn", canvas.Icon.Search, "Find", {kind = .Primary, align = .Start})
-		_, _, _ = split_pane(&r.ctx, "split", 0.4, {grow = 1})
-		_ = label(&r.ctx, "left", "L")
-		_ = label(&r.ctx, "right", "R")
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		active, ratio := 1, f32(0.4)
+		_ = tabs(&r.ctx, labels[:], &active, {id = "tabs", align = .Start})
+		_ = icon_button(&r.ctx, canvas.Icon.Search, "Find", {id = "ibtn", kind = .Primary, align = .Start})
+		_ = split_pane(&r.ctx, &ratio, {id = "split", grow = 1})
+		label(&r.ctx, "L", {id = "left"})
+		label(&r.ctx, "R", {id = "right"})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, a, draw)
 	rig_frame(t, b, draw)

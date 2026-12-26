@@ -15,7 +15,7 @@
 // all storage is caller-provided via Config (a11y_nodes /
 // a11y_prev / a11y_changes / a11y_overrides, sized like the
 // PF2/U12 side pools); the core never allocates. Node is
-// unchanged (1088 bytes): everything is computed from
+// unchanged (960 bytes): everything is computed from
 // committed fields at commit time (a11y_map.odin) or held in
 // the override side table (a11y_invoke.odin).
 //
@@ -169,8 +169,8 @@ A11y_Changes :: struct {
 }
 
 // A11y_Override is one side-table entry: the explicit
-// a11y_name / a11y_description / required staged by a widget
-// build (opts.a11y_*), committed at a successful frame_end
+// name / description / required staged by a widget
+// build (Common_Opts), committed at a successful frame_end
 // like every other staged prop. Keyed by slab index plus
 // generation, so a reused slot never inherits a stale
 // override. Zeroed by context_init/context_reset.

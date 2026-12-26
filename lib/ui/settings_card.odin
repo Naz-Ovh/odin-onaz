@@ -11,46 +11,34 @@ import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
 
 Settings_Card_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	gap:       i32,
-	pad:       i32,
-	min_width: i32,
-	hidden:    bool,
-	grow:      i32,
-	align:     Align,
-	style:     Style,
+	using common: Common_Opts,
+	gap:          Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
+	min_width:    i32,
 }
 
 Settings_Row_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	gap:    i32,
-	pad:    i32,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
-	style:  Style,
+	using common: Common_Opts,
+	gap:          Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
 }
 
-// settings_card opens a settings card; close with end. pad
-// below zero means the theme pad; padding 0 is the sheet look
-// (rows carry their own padding).
-@(require_results)
-settings_card :: proc(ctx: ^Context, id: string, opts: Settings_Card_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Settings_Card)
-	if rerr != nil {
-		return rerr
+// settings_card opens a settings card; close with end. A zero pad
+// is the sheet look (rows carry their own padding).
+settings_card :: proc(ctx: ^Context, opts := Settings_Card_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Settings_Card, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	set_node_style(ctx, n, opts.style)
-	if opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
+	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
+	if gap != n.c_gap || pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
 	n.s_text, n.s_name = "", ""
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
+	n.s_gap = gap
+	n.s_pad = pad
 	n.s_min_width = max(0, opts.min_width)
 	n.s_vertical = true
 	n.s_rounding = .Custom
@@ -58,44 +46,33 @@ settings_card :: proc(ctx: ^Context, id: string, opts: Settings_Card_Opts = {}) 
 	n.s_visible = !opts.hidden
 	n.s_grow = opts.grow
 	n.s_align = opts.align
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // settings_row opens one card row; close with end. title and
 // hint stage into the text/name slots; children built inside
 // are the trailing controls (switch, select, stepper...).
-@(require_results)
-settings_row :: proc(ctx: ^Context, id: string, title: string, hint: string, opts: Settings_Row_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Settings_Row)
-	if rerr != nil {
-		return rerr
+settings_row :: proc(ctx: ^Context, title: string, hint: string, opts := Settings_Row_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Settings_Row, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, title, hint, false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
-	if hint_is_blank(hint) {
-		// No hint line: set_props fell back to the title as its
-		// name slot, which paint would draw as a second text
-		// line. Clear it so the title centres alone against
-		// the trailing control (paint_settings_row block_h).
-		if len(n.c_name) > 0 {
-			n.prop_changed = true
-		}
-		n.s_name = ""
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
+	// A blank hint leaves the name slot empty, so paint draws one line.
+	name := "" if hint_is_blank(hint) else hint
+	if failed(ctx, set_props(ctx, n, title, name, opts.disabled, !opts.hidden, opts.grow, opts.align, false), loc) {
+		return
 	}
 	set_node_style(ctx, n, opts.style)
-	if opts.gap != n.c_gap || opts.pad != n.c_pad {
+	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
+	if gap != n.c_gap || pad != n.c_pad {
 		n.prop_changed = true
 	}
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
+	n.s_gap = gap
+	n.s_pad = pad
 	n.s_min_width = 0
 	n.s_vertical = false
-	n.s_visible = !opts.hidden
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // hint_is_blank reports an empty or whitespace-only hint (the

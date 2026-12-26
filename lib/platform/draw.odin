@@ -46,6 +46,10 @@ Draw_Buffer :: struct {
 	// empty when the buffer is fully up to date and stays valid
 	// until the next acquire/cancel/present on this window.
 	stale:       []Rect,
+	// prev_pixels/prev_stride reference the last-presented frame
+	// pixels when available (nil/0 when unavailable or full_redraw).
+	prev_pixels: []u32,
+	prev_stride: i32,
 	// full_redraw means draw every pixel; stale is then empty.
 	full_redraw: bool,
 }

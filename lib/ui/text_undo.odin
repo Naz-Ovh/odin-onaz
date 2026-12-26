@@ -7,7 +7,7 @@
 // edit drops the node's redo entries. When every slot is used the
 // oldest entry is evicted, so recording never stops. Typing
 // coalesces into word-sized steps via the last edit kind, kept in
-// the kind-scoped c_img_opt_h so size_of(Node) is unchanged.
+// Node.undo_kind.
 package ui
 
 UNDO_SNAPS_MAX :: 64
@@ -61,12 +61,11 @@ undo_node_idx :: proc(ctx: ^Context, n: ^Node) -> i32 {
 }
 
 undo_kind_of :: proc(n: ^Node) -> Undo_Kind {
-	return Undo_Kind(n.c_img_opt_h)
+	return Undo_Kind(n.undo_kind)
 }
 
 undo_set_kind :: proc(n: ^Node, kind: Undo_Kind) {
-	n.c_img_opt_h = i32(kind)
-	n.s_img_opt_h = n.c_img_opt_h
+	n.undo_kind = u8(kind)
 }
 
 @(private = "file")
@@ -178,7 +177,7 @@ undo_restore :: proc(ctx: ^Context, n: ^Node, snap_text: string, caret: i32, anc
 	}
 	half := committed_half(ctx)
 	new_len := len(snap_text)
-	if new_len <= n.edit_cap {
+	if new_len <= int(n.edit_cap) {
 		seg := half[n.edit_start:n.edit_start + n.edit_cap]
 		copy(seg, transmute([]u8)snap_text)
 	} else {
@@ -188,15 +187,14 @@ undo_restore :: proc(ctx: ^Context, n: ^Node, snap_text: string, caret: i32, anc
 		}
 		dst := half[new_start:new_start + new_len]
 		copy(dst, transmute([]u8)snap_text)
-		n.edit_start = new_start
-		n.edit_cap = new_len
+		n.edit_start = i32(new_start)
+		n.edit_cap = i32(new_len)
 		ctx.commit_high = new_start + new_len
 	}
-	n.edit_len = new_len
+	n.edit_len = i32(new_len)
 	n.caret = snap_boundary(ctx, snap_text, clamp(caret, 0, i32(new_len)))
 	n.anchor = snap_boundary(ctx, snap_text, clamp(anchor, 0, i32(new_len)))
 	n.pending_text = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -217,6 +215,9 @@ undo_step :: proc(ctx: ^Context, n: ^Node, from_redo: bool) -> bool {
 		return false
 	}
 	s := &ctx.undo_snaps[top]
+	if s.len > text_room(n) {
+		return false // the builder shrank: keep the text whole
+	}
 	buf: [UNDO_BYTES_MAX]u8
 	tlen := s.len
 	copy(buf[:], s.bytes[:tlen])

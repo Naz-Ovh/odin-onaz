@@ -60,6 +60,7 @@ rig_make_size :: proc(t: ^testing.T, component: string, w: i32, h: i32) -> ^Rig 
 }
 
 rig_free :: proc(r: ^Rig) {
+	destroy(r.s)
 	free(r.s)
 	delete(r.pixels)
 	delete(r.pixels2)
@@ -253,7 +254,7 @@ test_button_kinds_label_disabled :: proc(t: ^testing.T) {
 	testing.expect(t, r.s.btn_kind == .Danger, "danger kind state")
 	testing.expect(t, event_has(r.s, "Button kind: Danger"), "danger kind event")
 	type_id(t, r, "prop-btn-label", "!")
-	lbl := buf_string(r.s.btn_label[:], r.s.btn_label_len)
+	lbl := strings.to_string(r.s.btn_label)
 	testing.expect(t, strings.contains(lbl, "!"), "label edit landed")
 	testing.expect(t, event_has(r.s, "Button label changed"), "label event")
 	click_id(t, r, "prop-disabled")
@@ -306,22 +307,22 @@ test_text_field_edit_and_disabled :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	pump(t, r)
 	type_id(t, r, "spec-text", "X")
-	v := buf_string(r.s.text_value[:], r.s.text_value_len)
+	v := strings.to_string(r.s.text_value)
 	testing.expect(t, strings.contains(v, "X"), "typed text landed")
 	testing.expect(t, event_has(r.s, "Text changed"), "edit event")
 	n := len(v)
 	key(t, r, .Backspace)
-	v2 := buf_string(r.s.text_value[:], r.s.text_value_len)
+	v2 := strings.to_string(r.s.text_value)
 	testing.expect(t, len(v2) == n - 1, "backspace deletes")
 	click_id(t, r, "prop-disabled")
-	before := buf_string(r.s.text_value[:], r.s.text_value_len)
+	before := strings.to_string(r.s.text_value)
 	before_buf := make([]u8, len(before))
 	defer delete(before_buf)
 	copy(before_buf, transmute([]u8)before)
 	// Focus is gone with the disabled field; typing must not land.
 	send(t, r, ui.Event(ui.Text_Input{bytes = transmute([]u8)string("Y")}))
 	pump(t, r)
-	after := buf_string(r.s.text_value[:], r.s.text_value_len)
+	after := strings.to_string(r.s.text_value)
 	testing.expect(t, after == string(before_buf), "disabled field rejects edits")
 }
 
@@ -352,7 +353,7 @@ test_label_props :: proc(t: ^testing.T) {
 	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_muted, "muted committed")
 	testing.expect(t, event_has(r.s, "Label muted: On"), "muted event")
 	type_id(t, r, "prop-label-text", "!")
-	lbl := buf_string(r.s.label_text[:], r.s.label_text_len)
+	lbl := strings.to_string(r.s.label_text)
 	testing.expect(t, strings.contains(lbl, "!"), "label text edit landed")
 }
 
@@ -370,13 +371,18 @@ test_scroll_drag_over_stretched_content :: proc(t: ^testing.T) {
 	v := area.c_rect
 	x := v.x + v.w - r.s.th.scrollbar_w / 2
 	y := v.y + 10
-	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.thumb), "press on the painted thumb")
+	// The lane below the thumb shows the bare background.
+	bare := pixel_at(r, x, v.y + v.h - 3)
+	under := [1]u32{bare}
+	probe := canvas.Canvas{pixels = under[:], width = 1, height = 1, stride = 1, clip = {0, 0, 1, 1}}
+	canvas.fill_rect(&probe, {0, 0, 1, 1}, r.s.th.thumb)
+	testing.expect(t, pixel_at(r, x, y) == under[0], "press on the painted thumb")
 	send(t, r, ui.Event(ui.Pointer_Down{x = x, y = y, button = 1, serial = 7}))
 	pump(t, r)
 	send(t, r, ui.Event(ui.Pointer_Move{x = x - 30, y = y + 30, buttons = 1}))
 	pump(t, r)
 	testing.expect(t, area.scroll_y > 0, "thumb retains capture off the track")
-	testing.expect(t, pixel_at(r, x, y) == u32(r.s.th.track), "thumb moved with the pointer")
+	testing.expect(t, pixel_at(r, x, y) == bare, "thumb moved with the pointer")
 	send(t, r, ui.Event(ui.Pointer_Up{x = x - 30, y = y + 30, button = 1, serial = 8}))
 	pump(t, r)
 	offset := area.scroll_y
@@ -444,7 +450,7 @@ test_theme_toggle_and_reset :: proc(t: ^testing.T) {
 	type_id(t, r, "prop-btn-label", "!")
 	click_id(t, r, "reset")
 	testing.expect(t, r.s.btn_kind == .Primary, "reset kind")
-	lbl := buf_string(r.s.btn_label[:], r.s.btn_label_len)
+	lbl := strings.to_string(r.s.btn_label)
 	testing.expect(t, lbl == "Save changes", "reset label")
 	testing.expect(t, event_has(r.s, "Reset to defaults"), "reset event")
 }

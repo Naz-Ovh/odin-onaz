@@ -10,15 +10,11 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
+import theme "onaz:ui/theme"
 
 Menu_Bar_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
+	using common: Common_Opts,
 }
 
 // menubar_open_committed is the committed open index (-1 closed)
@@ -53,7 +49,6 @@ menubar_set_open :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if target >= 0 {
 		n.c_active = target
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 // menubar_set_active moves the highlighted title (dispatch-owned
@@ -68,7 +63,6 @@ menubar_set_active :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if menubar_open_eff(n) >= 0 {
 		menubar_set_open(ctx, n, target)
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 // menu_bar_close closes the bar's open menu (host calls this
@@ -85,21 +79,6 @@ menu_bar_close :: proc(ctx: ^Context, h: Node_Handle) -> Error {
 	}
 	menubar_set_open(ctx, &ctx.nodes[idx], -1)
 	return nil
-}
-
-// menu_bar_open_idx returns the committed open index of the bar
-// built under id, or -1 when closed/absent.
-menu_bar_open_idx :: proc(ctx: ^Context, id: string) -> int {
-	if ctx == nil || !ctx.initialized {
-		return -1
-	}
-	for i in 1..<len(ctx.nodes) {
-		n := &ctx.nodes[i]
-		if n.used && !n.staged_new && n.kind == .Menu_Bar && n.c_id == id {
-			return int(menubar_open_committed(n))
-		}
-	}
-	return -1
 }
 
 // menu_bar_item_rect returns title idx's committed rect (for
@@ -191,55 +170,54 @@ menubar_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	return true
 }
 
-// menu_bar builds the bar and returns the effective open title
-// index (-1 when closed) plus whether this frame's dispatch
-// opened, closed or moved it. Labels pack like tabs; the open
-// state is owned by the bar (no passed-in value).
-@(require_results)
-menu_bar :: proc(ctx: ^Context, id: string, titles: []string, opts: Menu_Bar_Opts = {}) -> (open_idx: int, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Menu_Bar)
-	if rerr != nil {
-		return -1, false, rerr
+// menu_bar builds the bar over open, the open title's index (-1 is
+// closed). Clicks, keys and menu_bar_close move it.
+menu_bar :: proc(ctx: ^Context, titles: []string, open: ^Maybe(int), opts := Menu_Bar_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if open == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	idx, n := resolve_at(ctx, opts.common, .Menu_Bar, loc)
+	if n == nil {
+		return false
+	}
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	if len(titles) == 0 {
-		verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-		if verr != nil {
-			return -1, false, verr
+		if failed(ctx, set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align), loc) {
+			return false
 		}
 		n.s_cols = 0
 		n.s_active = 0
 		n.s_gap_x = 1 // open+1 == 0, closed
 		n.s_pad = -1
 		n.s_gap = -1
-		return -1, false, nil
+		return false
 	}
 	packed, perr := tabs_pack_labels(ctx, titles)
-	if perr != nil {
-		return -1, false, perr
+	if failed(ctx, perr, loc) {
+		return false
 	}
-	verr := set_props(ctx, n, packed, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return -1, false, verr
+	if failed(ctx, set_props(ctx, n, packed, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align, false), loc) {
+		return false
 	}
-	if len(opts.name) == 0 {
-		n.s_name = ""
-		if n.c_name != "" {
-			n.prop_changed = true
-		}
-	}
+	set_node_style(ctx, n, opts.style)
 	count := i32(len(titles))
 	committed_open := menubar_open_committed(n)
-	eff_open := committed_open
+	wanted := open^.? or_else -1
+	passed: i32 = i32(wanted) if wanted >= 0 && wanted < int(count) else -1
+	eff_open := passed
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	if pending_wins {
-		eff_open = n.pending_tab
-		if eff_open >= count {
-			eff_open = -1
-		}
+		eff_open = n.pending_tab if n.pending_tab < count else -1
 	}
-	changed = pending_wins && eff_open != committed_open
+	changed = pending_wins && (eff_open != committed_open || eff_open != passed)
+	if changed {
+		open^ = nil
+		if eff_open >= 0 {
+			open^ = int(eff_open)
+		}
+		ctx.redraw_due = true
+	}
 	eff_active := clamp(n.c_active, 0, count - 1)
 	if eff_open >= 0 {
 		eff_active = eff_open
@@ -249,10 +227,10 @@ menu_bar :: proc(ctx: ^Context, id: string, titles: []string, opts: Menu_Bar_Opt
 	n.s_gap_x = eff_open + 1
 	n.s_pad = -1
 	n.s_gap = -1
-	if packed != n.c_text || count != n.c_cols || eff_active != n.c_active || eff_open != committed_open {
+	if count != n.c_cols || eff_active != n.c_active || eff_open != committed_open {
 		n.prop_changed = true
 	}
-	return int(eff_open), changed, nil
+	return changed
 }
 
 // measure_menu_bar sizes titles like tabs (summed segments,
@@ -275,7 +253,7 @@ measure_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	n.pref_w = total
 	n.min_w = total
-	nominal_h(ctx, n)
+	nominal_h(ctx, n, BUTTON_H)
 	return nil
 }
 
@@ -298,9 +276,9 @@ paint_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 			continue
 		}
 		if i == open {
-			canvas.fill_rect(&ctx.surface, seg, ctx.theme.hover)
+			dl.fill_rect(ctx.dl, seg, theme.hover_weak_of(ctx.theme))
 		} else if focused && i == n.c_active {
-			canvas.fill_rect(&ctx.surface, seg, ctx.theme.selection)
+			dl.fill_rect(ctx.dl, seg, ctx.theme.selection)
 		}
 		tx := seg.x + pad
 		mw := max(0, seg.w - 2 * pad)

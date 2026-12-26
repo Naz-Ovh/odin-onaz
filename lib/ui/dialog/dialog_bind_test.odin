@@ -8,6 +8,7 @@ package dialog
 
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -19,6 +20,7 @@ Bind_Rig :: struct {
 	sa:     []u8,
 	sb:     []u8,
 	dmg:    []canvas.Rect,
+	dl:     dl.List,
 	pixels: []u32,
 	st:     State,
 }
@@ -32,13 +34,15 @@ bind_rig_make :: proc(t: ^testing.T) -> ^Bind_Rig {
 	r.pixels = make([]u32, 800 * 600)
 	r.fake.char_w = 6
 	theme.init(&r.th)
+	dl.init(&r.dl)
 	iface := ui.Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics}
-	cfg := ui.Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, theme = &r.th, text = iface}
+	cfg := ui.Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, display_list = &r.dl, theme = &r.th, text = iface}
 	testing.expect(t, ui.context_init(&r.ctx, cfg) == nil, "bind rig context_init")
 	return r
 }
 
 bind_rig_free :: proc(r: ^Bind_Rig) {
+	dl.destroy(&r.dl)
 	delete(r.nodes)
 	delete(r.sa)
 	delete(r.sb)
@@ -58,13 +62,13 @@ bind_iface :: proc(r: ^Bind_Rig) -> ui.Text_Iface {
 // bind_frame builds outside + dlg{in1, in2} and commits it.
 bind_frame :: proc(t: ^testing.T, r: ^Bind_Rig) {
 	testing.expect(t, ui.frame_begin(&r.ctx, bind_canvas(r), 800, 600, 1000) == nil)
-	_ = ui.column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = ui.button(&r.ctx, "outside", "Outside")
-	_ = ui.column(&r.ctx, "dlg", {gap = 4, pad = 8})
-	_, _ = ui.button(&r.ctx, "in1", "One")
-	_, _ = ui.button(&r.ctx, "in2", "Two")
-	_ = ui.end(&r.ctx)
-	_ = ui.end(&r.ctx)
+	ui.column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = ui.button(&r.ctx, "Outside", {id = "outside"})
+	ui.column(&r.ctx, {id = "dlg", gap = 4, pad = 8})
+	_ = ui.button(&r.ctx, "One", {id = "in1"})
+	_ = ui.button(&r.ctx, "Two", {id = "in2"})
+	ui.end(&r.ctx)
+	ui.end(&r.ctx)
 	committed, ferr := ui.frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil)
 	if ui.context_needs_ack(&r.ctx) {

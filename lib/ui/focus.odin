@@ -190,9 +190,6 @@ set_focus :: proc(ctx: ^Context, target: i32, visible := true) {
 	if old_idx == idx && (idx < 0 || old_gen == ctx.nodes[idx].generation) {
 		if ctx.focus_visible != want_vis {
 			ctx.focus_visible = want_vis
-			if idx >= 0 {
-				add_damage(ctx, ctx.nodes[idx].c_rect)
-			}
 		}
 		return
 	}
@@ -203,13 +200,11 @@ set_focus :: proc(ctx: ^Context, target: i32, visible := true) {
 			// Focus loss clears any text selection.
 			old.anchor = old.caret
 		}
-		add_damage(ctx, old.c_rect)
 	}
 	ctx.focus_idx = idx
 	ctx.focus_visible = want_vis
 	if idx >= 0 {
 		ctx.focus_gen = ctx.nodes[idx].generation
-		add_damage(ctx, ctx.nodes[idx].c_rect)
 		reveal_focus(ctx, idx)
 	} else {
 		ctx.focus_gen = 0
@@ -239,7 +234,6 @@ reveal_focus :: proc(ctx: ^Context, idx: i32) {
 			anc.scroll_y += (ch.y + ch.h) - (vp.y + vp.h)
 		}
 		anc.scroll_y = clamp(anc.scroll_y, 0, max(0, anc.content_h - vp.h))
-		add_damage(ctx, vp)
 	}
 }
 
@@ -288,9 +282,6 @@ repair_interaction :: proc(ctx: ^Context) {
 			}
 			ctx.focus_idx = -1
 			ctx.focus_gen = 0
-			if old >= 0 && int(old) < len(ctx.nodes) && ctx.nodes[old].used {
-				add_damage(ctx, ctx.nodes[old].c_rect)
-			}
 			if nxt := first_focusable(ctx); nxt >= 0 {
 				set_focus(ctx, nxt, ctx.focus_visible)
 			}
@@ -340,24 +331,22 @@ refresh_hover :: proc(ctx: ^Context) {
 	set_hover(ctx, hit)
 }
 
-// set_hover updates hover flags and damages transitions. A move
-// that stays on the same live node is not a transition: no damage
-// is re-added for the node (or on every commit's hover refresh).
+// set_hover updates hover flags for the node under the pointer.
 set_hover :: proc(ctx: ^Context, idx: i32) {
-	if idx == ctx.hover_idx && idx >= 0 && node_ok(ctx, idx, ctx.hover_gen) {
+	old_idx := ctx.hover_idx
+	old_gen := ctx.hover_gen
+	if idx == old_idx && idx >= 0 && node_ok(ctx, idx, old_gen) {
 		ctx.nodes[idx].hovered = true
 		return
 	}
-	if ctx.hover_idx >= 0 && node_ok(ctx, ctx.hover_idx, ctx.hover_gen) && ctx.hover_idx != idx {
-		ctx.nodes[ctx.hover_idx].hovered = false
-		add_damage(ctx, ctx.nodes[ctx.hover_idx].c_rect)
+	if old_idx >= 0 && node_ok(ctx, old_idx, old_gen) {
+		ctx.nodes[old_idx].hovered = false
 	}
 	ctx.hover_idx = idx
 	ctx.hover_gen = 0
-	if idx >= 0 {
+	if idx >= 0 && int(idx) < len(ctx.nodes) && ctx.nodes[idx].used && !ctx.nodes[idx].staged_new {
 		ctx.hover_gen = ctx.nodes[idx].generation
 		ctx.nodes[idx].hovered = true
-		add_damage(ctx, ctx.nodes[idx].c_rect)
 	}
 }
 

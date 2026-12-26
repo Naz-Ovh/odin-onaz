@@ -16,6 +16,7 @@
 // extends into the painted panel (see hit_test).
 package ui
 
+import "core:strings"
 import "onaz:gfx/canvas"
 
 COMBO_FILTER_CAP :: 256
@@ -24,27 +25,18 @@ COMBO_DEFAULT_MAX_VISIBLE :: 6
 Combo_Item_Fn :: proc(user: rawptr, row: int, buf: []u8) -> string
 
 Combo_Box_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	required:    bool,
-	placeholder: string,
-	max_visible: i32, // <= 0 means 6
-	open:        bool, // seeds a NEW node's list open (ignored after)
-	disabled:    bool,
-	hidden:      bool,
-	name:        string,
-	grow:        i32,
-	align:       Align,
-	style:       Style,
+	using common: Common_Opts,
+	required:     bool,
+	placeholder:  string,
+	max_visible:  i32, // <= 0 means 6
+	open:         bool, // seeds a NEW node's list open (ignored after)
 }
 
 Combo_Result :: struct {
-	text:     string, // staged buffer view (valid this frame)
-	changed:  bool,   // pending text edit this frame
-	selected: int,   // exact-match item index of text, -1 none
-	accepted: bool,  // Enter/click accepted a suggestion (or free text)
+	changed:        bool, // an edit was written to the builder
+	accepted:       bool, // Enter/click accepted a suggestion (or free text)
 	accepted_index: int, // accepted item index, -1 for free text
-	open:     bool,
+	open:           bool,
 }
 
 // combo_match is a case-insensitive substring test (ASCII
@@ -133,11 +125,12 @@ combo_max_visible :: proc(n: ^Node) -> i32 {
 }
 
 combo_row_h :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	h := scale_px(ctx, CONTROL_H)
-	if h <= 0 {
-		h = scale_px(ctx, 24)
-	}
-	return h
+	return scale_px(ctx, MENU_ITEM_H)
+}
+
+// combo_list_inset is the border plus padding around the rows.
+combo_list_inset :: proc(ctx: ^Context) -> i32 {
+	return scale_px(ctx, BORDER_W) + scale_px(ctx, MENU_PAD)
 }
 
 // combo_dropdown_rect is the painted panel for shown rows
@@ -148,8 +141,8 @@ combo_dropdown_rect :: proc(ctx: ^Context, n: ^Node, shown: i32) -> canvas.Rect 
 		return {}
 	}
 	rh := combo_row_h(ctx, n)
-	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
-	gap := scale_px(ctx, 2)
+	h := sat_add(sat_i32(i64(shown) * i64(rh)), 2 * combo_list_inset(ctx))
+	gap := scale_px(ctx, MENU_PAD)
 	below_y := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
 	win_h := ctx.dmg_h
 	if win_h > 0 && sat_add(below_y, h) > win_h {
@@ -160,21 +153,6 @@ combo_dropdown_rect :: proc(ctx: ^Context, n: ^Node, shown: i32) -> canvas.Rect 
 		return {n.c_rect.x, max(0, sat_i32(i64(win_h) - i64(h))), n.c_rect.w, h}
 	}
 	return {n.c_rect.x, below_y, n.c_rect.w, h}
-}
-
-// combo_damage_panels damages both possible panel sides (used
-// on open/close transitions, before the flip side is known
-// to the next layout).
-combo_damage_panels :: proc(ctx: ^Context, n: ^Node) {
-	shown := combo_max_visible(n)
-	rh := combo_row_h(ctx, n)
-	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
-	gap := scale_px(ctx, 2)
-	below := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
-	above := sat_i32(i64(n.c_rect.y) - i64(h) - i64(gap))
-	add_damage(ctx, {n.c_rect.x, below, n.c_rect.w, h})
-	add_damage(ctx, {n.c_rect.x, above, n.c_rect.w, h})
-	add_damage(ctx, n.c_rect)
 }
 
 // combo_shown_count caps the filtered count at max_visible.
@@ -210,11 +188,12 @@ combo_open_set :: proc(ctx: ^Context, n: ^Node, open: bool) {
 	if n.c_value == open {
 		return
 	}
-	n.c_value = open
-	if !open {
+	if open {
+		combo_show(ctx, n)
+	} else {
+		n.c_value = false
 		n.c_active = -1
 	}
-	combo_damage_panels(ctx, n)
 }
 
 // combo_after_text_edit opens the list after typed input and
@@ -226,16 +205,13 @@ combo_after_text_edit :: proc(ctx: ^Context, n: ^Node) {
 	query := committed_text(ctx, n)
 	buf: [COMBO_FILTER_CAP]i32
 	count := combo_filter_committed(ctx, n, query, buf[:])
-	n.c_value = true
+	combo_show(ctx, n)
 	if count > 0 {
 		n.c_active = 0
 	} else {
 		n.c_active = -1
 	}
-	add_damage(ctx, n.c_rect)
-	// The dropdown rows repaint too (they live below the
 	// field rect, outside its own damage).
-	add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
 }
 
 // combo_accept_item replaces the buffer with items[idx],
@@ -250,7 +226,6 @@ combo_accept_item :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if committed_text(ctx, n) != text {
 		number_replace_buffer(ctx, n, text)
 	} else {
-		add_damage(ctx, n.c_rect)
 	}
 }
 
@@ -275,7 +250,7 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		buf: [COMBO_FILTER_CAP]i32
 		count := combo_filter_committed(ctx, n, query, buf[:])
 		if !n.c_value {
-			n.c_value = true
+			combo_show(ctx, n)
 			exact := combo_exact_index(Combo_Item_Fn(n.c_get_row), n.c_user, n.c_cols, query)
 			hl: i32 = 0
 			if exact >= 0 {
@@ -294,8 +269,6 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			}
 			n.c_active = next
 		}
-		add_damage(ctx, n.c_rect)
-		add_damage(ctx, combo_dropdown_rect(ctx, n, combo_shown_count(ctx, n, count)))
 		return true
 	case .Up:
 		if !n.c_value {
@@ -312,8 +285,6 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			}
 			n.c_active = prev
 		}
-		add_damage(ctx, n.c_rect)
-		add_damage(ctx, combo_dropdown_rect(ctx, n, combo_shown_count(ctx, n, count)))
 		return true
 	case .Enter:
 		if !n.c_value {
@@ -346,9 +317,8 @@ combo_key_down_open :: proc(ctx: ^Context, n: ^Node) -> bool {
 	query := committed_text(ctx, n)
 	buf: [COMBO_FILTER_CAP]i32
 	count := combo_filter_committed(ctx, n, query, buf[:])
-	n.c_value = true
+	combo_show(ctx, n)
 	n.c_active = count - 1 if count > 0 else -1
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -370,7 +340,7 @@ combo_row_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 	if rh <= 0 {
 		return -1
 	}
-	rel := i64(y) - i64(panel.y) - i64(max(1, scale_px(ctx, 1)))
+	rel := i64(y) - i64(panel.y) - i64(combo_list_inset(ctx))
 	if rel < 0 {
 		return -1
 	}
@@ -381,33 +351,27 @@ combo_row_at :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 	return pos
 }
 
-// combo_box stages the editable field. changed mirrors
-// text_field (any pending edit); accepted/accepted_index
-// report an Enter/click acceptance this frame.
-@(require_results)
-combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts: Combo_Box_Opts = {}) -> (Combo_Result, Error) {
-	idx, err := resolve(ctx, id, .Combo_Box)
-	if err != nil {
-		return {}, err
+// combo_box stages the editable field over the caller's builder.
+// changed is as text_field's; accepted and accepted_index report an
+// Enter or click acceptance.
+combo_box :: proc(ctx: ^Context, text: ^strings.Builder, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts := Combo_Box_Opts{}, loc := #caller_location) -> (res: Combo_Result) {
+	if text == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return {}
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, opts.required)
-	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return {}, verr
+	_, n := stage_leaf(ctx, opts.common, .Combo_Box, "", loc, opts.required)
+	if n == nil {
+		return {}
 	}
-	set_node_style(ctx, n, opts.style)
-	ph, perr := pack_string(ctx, opts.placeholder)
-	if perr != nil {
-		return {}, latch(ctx, perr)
+	if failed(ctx, stage_placeholder(ctx, n, opts.placeholder), loc) {
+		return {}
 	}
 	count := lt_clamp_rows(item_count)
 	mv := opts.max_visible if opts.max_visible > 0 else COMBO_DEFAULT_MAX_VISIBLE
-	if ph != n.c_ph || count != n.c_cols || mv != n.c_min_second ||
+	if count != n.c_cols || mv != n.c_min_second ||
 	   user != n.c_user || get_item != Combo_Item_Fn(n.c_get_row) {
 		n.prop_changed = true
 	}
-	n.s_ph = ph
 	n.s_cols = count
 	n.s_min_second = mv
 	n.s_user = user
@@ -415,26 +379,11 @@ combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, use
 	n.s_password = false
 	n.s_read_only = false
 	n.s_invalid = false
-	committed_buf := committed_text(ctx, n)
-	if !n.staged_new && n.pending_text {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return {}, berr
-		}
-	} else if n.staged_new || value != committed_buf {
-		n.ext_set = !n.staged_new
-		if berr := pack_buffer(ctx, n, value); berr != nil {
-			return {}, berr
-		}
-	} else {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return {}, berr
-		}
+	edited, err := stage_input(ctx, n, text)
+	if failed(ctx, err, loc) {
+		return {}
 	}
-	staged := staged_text(ctx, n)
-	res := Combo_Result{text = staged, selected = int(combo_exact_index(get_item, user, count, staged)), accepted_index = -1}
-	res.changed = n.pending_text && !n.staged_new
+	res = {changed = edited, accepted_index = -1}
 	accepted_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	if accepted_wins {
 		res.accepted = true
@@ -444,23 +393,16 @@ combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, use
 	if n.staged_new && opts.open && !opts.disabled {
 		open = true
 	}
-	if n.pending_text && !accepted_wins && !n.staged_new {
-		// Typing (re)opens; highlight was reset at dispatch.
-		open = true
-	}
 	hl := n.c_active
-	if open && n.pending_text && !accepted_wins {
-		hl = 0
-		if combo_filter_with(get_item, user, count, staged, nil) > 0 {
-			hl = 0
-		} else {
-			hl = -1
-		}
+	if edited && !accepted_wins {
+		// Typing (re)opens on the first match.
+		open = true
+		hl = 0 if combo_filter_with(get_item, user, count, staged_text(ctx, n), nil) > 0 else -1
 	}
 	n.s_value = open
 	n.s_active = hl
 	res.open = open
-	return res, nil
+	return res
 }
 
 // measure_combo_box sizes like a text field plus the chevron.

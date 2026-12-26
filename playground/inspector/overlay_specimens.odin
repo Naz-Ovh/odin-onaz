@@ -7,7 +7,8 @@
 // until the next draw), props, feedback and the trigger chevron.
 package inspector
 
-import "onaz:gfx/canvas"
+import "core:strings"
+import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 
@@ -71,7 +72,7 @@ trigger_text :: proc(s: ^State, item: string) -> string {
 // stay valid until the next draw, per the overlay contract.
 overlay_config :: proc(s: ^State) -> overlay.Config {
 	anchor, _ := rect_of(s, trigger_id_of(s.comp))
-	cfg := overlay.Config{kind = overlay_kind_of(s.comp), anchor = anchor}
+	cfg := overlay.Config{kind = overlay_kind_of(s.comp), anchor = anchor, scale = ui.scale_of(&s.ctx)}
 	switch s.comp {
 	case .Dropdown:
 		cfg.items = dropdown_items[:]
@@ -83,11 +84,11 @@ overlay_config :: proc(s: ^State) -> overlay.Config {
 		cfg.title = "Choose a value"
 	case .Popover:
 		cfg.title = "Details"
-		cfg.body = buf_string(s.pop_body[:], s.pop_body_len)
+		cfg.body = strings.to_string(s.pop_body)
 	case .Popup:
 		cfg.title = "Clear history?"
 		cfg.body = "Clear the sample history?"
-		cfg.confirm = buf_string(s.popup_confirm[:], s.popup_confirm_len)
+		cfg.confirm = strings.to_string(s.popup_confirm)
 	case .Context_Menu:
 		context_menu_config(s, &cfg)
 	case .Menu_Bar:
@@ -135,7 +136,7 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 	case .Popup:
 		if res.accepted {
 			fb_add(s, "Popup confirmed: ")
-			fb_add(s, buf_string(s.popup_confirm[:], s.popup_confirm_len))
+			fb_add(s, strings.to_string(s.popup_confirm))
 		} else {
 			fb_add(s, "Popup dismissed")
 		}
@@ -147,41 +148,36 @@ on_overlay_closed :: proc(s: ^State, res: overlay.Result) {
 		fb_add(s, "Overlay dismissed")
 	}
 	commit_event(s)
-	_ = ui.context_damage_all(&s.ctx)
 }
 
 // --- specimens ---
 
 specimen_dropdown :: proc(s: ^State) {
-	if w_button(s, "spec-dropdown-trigger", trigger_text(s, "Actions"), {disabled = s.dd_disabled, align = .Start}) {
-		s.pend.ov_open_set = true
-		fb_clear(s)
-		fb_add(s, "Dropdown opened")
+	if ui.button(&s.ctx, trigger_text(s, "Actions"), {id = "spec-dropdown-trigger", disabled = s.dd_disabled, align = .Start}) {
+		s.ov_open_pending = true
+		note(s, "Dropdown opened")
 	}
 }
 
 specimen_select :: proc(s: ^State) {
-	idx := clamp(s.sel_selected, 0, len(select_items) - 1)
-	if w_button(s, "spec-select-trigger", trigger_text(s, select_items[idx]), {disabled = s.sel_disabled, align = .Start}) {
-		s.pend.ov_open_set = true
-		fb_clear(s)
-		fb_add(s, "Select opened")
+	item := select_items[clamp(s.sel_selected, 0, len(select_items) - 1)]
+	if ui.button(&s.ctx, trigger_text(s, item), {id = "spec-select-trigger", disabled = s.sel_disabled, align = .Start}) {
+		s.ov_open_pending = true
+		note(s, "Select opened")
 	}
 }
 
 specimen_popover :: proc(s: ^State) {
-	if w_button(s, "spec-popover-trigger", "Details", {disabled = s.pop_disabled, align = .Start}) {
-		s.pend.ov_open_set = true
-		fb_clear(s)
-		fb_add(s, "Popover opened")
+	if ui.button(&s.ctx, "Details", {id = "spec-popover-trigger", disabled = s.pop_disabled, align = .Start}) {
+		s.ov_open_pending = true
+		note(s, "Popover opened")
 	}
 }
 
 specimen_popup :: proc(s: ^State) {
-	if w_button(s, "spec-popup-trigger", "Clear history", {kind = .Primary, disabled = s.popup_disabled, align = .Start}) {
-		s.pend.ov_open_set = true
-		fb_clear(s)
-		fb_add(s, "Popup opened")
+	if ui.button(&s.ctx, "Clear history", {id = "spec-popup-trigger", kind = .Primary, disabled = s.popup_disabled, align = .Start}) {
+		s.ov_open_pending = true
+		note(s, "Popup opened")
 	}
 }
 
@@ -192,57 +188,45 @@ props_dropdown :: proc(s: ^State) {
 	if s.dd_last >= 0 && s.dd_last < len(dropdown_items) {
 		last = dropdown_items[s.dd_last]
 	}
-	w_open_row(s, "prop-dd-row", {gap = 8, pad = 0})
-	w_label(s, "prop-dd-cap", "Last action")
-	w_label(s, "prop-dd-current", last, {grow = 1})
-	if w_button(s, "prop-dd-reset", "Clear last action", {align = .Start}) {
-		s.pend.dd_clear_set = true
-		fb_clear(s)
-		fb_add(s, "Dropdown last action cleared")
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Last action")
+	ui.label(&s.ctx, last, {id = "prop-dd-current", grow = 1})
+	if ui.button(&s.ctx, "Clear last action", {id = "prop-dd-reset", align = .Start}) {
+		s.dd_last = -1
+		s.dd_selected = 0
+		note(s, "Dropdown last action cleared")
 	}
-	w_close(s)
-	prop_disabled(s, s.dd_disabled)
-}
-
-props_select :: proc(s: ^State) {
-	w_open_row(s, "prop-sel-row", {gap = 8, pad = 0})
-	w_label(s, "prop-sel-cap", "Value")
-	for i in 0..<len(select_items) {
-		kind: ui.Button_Kind = .Primary if i == s.sel_selected else .Default
-		if w_button(s, select_prop_ids[i], select_items[i], {kind = kind, align = .Start}) {
-			s.pend.sel_sel_set = true
-			s.pend.sel_sel = i
-			fb_clear(s)
-			fb_add(s, "Select changed: ")
-			fb_add(s, select_items[i])
-		}
-	}
-	w_close(s)
-	prop_disabled(s, s.sel_disabled)
+	ui.end(&s.ctx)
+	prop_disabled(s, &s.dd_disabled)
 }
 
 select_prop_ids := [3]string{"prop-sel-0", "prop-sel-1", "prop-sel-2"}
+select_values := [3]int{0, 1, 2}
+
+props_select :: proc(s: ^State) {
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Value")
+	if prop_choice(s, select_prop_ids[:], select_items[:], select_values[:], &s.sel_selected) {
+		note(s, "Select changed: ", select_items[s.sel_selected])
+	}
+	ui.end(&s.ctx)
+	prop_disabled(s, &s.sel_disabled)
+}
 
 props_popover :: proc(s: ^State) {
-	prop_text_row(s, "prop-pop-body-row", "prop-pop-body-cap", "prop-pop-body",
-		"Body", buf_string(s.pop_body[:], s.pop_body_len), .Popover_Body, "Popover body changed")
-	prop_disabled(s, s.pop_disabled)
+	prop_text_row(s, "prop-pop-body", "Body", &s.pop_body, "Popover body changed")
+	prop_disabled(s, &s.pop_disabled)
 }
 
 props_popup :: proc(s: ^State) {
-	prop_text_row(s, "prop-popup-confirm-row", "prop-popup-confirm-cap", "prop-popup-confirm",
-		"Confirm", buf_string(s.popup_confirm[:], s.popup_confirm_len), .Popup_Confirm, "Popup confirm label changed")
-	prop_disabled(s, s.popup_disabled)
+	prop_text_row(s, "prop-popup-confirm", "Confirm", &s.popup_confirm, "Popup confirm label changed")
+	prop_disabled(s, &s.popup_disabled)
 }
 
 // --- trigger chevron (dropdown/select trailing strip) ---
 
-// paint_trigger_chevrons stamps a down chevron (up while its
-// overlay is open) in the reserved trailing strip of the current
-// dropdown/select trigger. The strip is reset to a uniform
-// surface first, so repeated stamps are pixel-stable. Runs after
-// the header chrome and before the overlay paints over it.
-paint_trigger_chevrons :: proc(s: ^State, c: ^canvas.Canvas) {
+// record_trigger_chevrons records the dropdown/select trailing chevron into l.
+record_trigger_chevrons :: proc(s: ^State, l: ^dl.List) {
 	if s.comp != .Dropdown && s.comp != .Select {
 		return
 	}
@@ -252,35 +236,16 @@ paint_trigger_chevrons :: proc(s: ^State, c: ^canvas.Canvas) {
 	}
 	n := &s.ctx.nodes[idx]
 	r := n.c_rect
-	if r.w < 24 || r.h <= 2 {
+	scale := ui.scale_of(&s.ctx)
+	if r.w < ui.scale_at(scale, 24) {
 		return
 	}
-	saved := c.clip
-	canvas.set_clip(c, {0, 0, c.width, c.height})
-	strip := canvas.Rect{r.x + r.w - 18, r.y + 1, 17, r.h - 2}
-	canvas.fill_rect(c, strip, s.th.surface)
-	bg := s.th.surface
-	if n.c_disabled {
-		bg = s.th.disabled
-	} else if n.pressed {
-		bg = s.th.pressed
-	} else if n.hovered {
-		bg = s.th.hover
-	}
-	if bg != s.th.surface {
-		canvas.fill_rect(c, strip, bg)
-	}
-	col := s.th.text
-	if n.c_disabled {
-		col = s.th.disabled
-	}
-	cx := f32(strip.x + strip.w / 2)
+	// Only the chevron: a filled strip would cut the button corners.
+	col := s.th.disabled if n.c_disabled else s.th.text
+	u := f32(scale) / 1000
+	cx := f32(r.x + r.w) - 10 * u
 	cy := f32(r.y + r.h / 2)
-	dir: f32 = 1
-	if overlay.is_open(&s.ov) {
-		dir = -1
-	}
-	canvas.stroke_line(c, cx - 4, cy - 2 * dir, cx, cy + 2 * dir, f32(3) / 2, col)
-	canvas.stroke_line(c, cx, cy + 2 * dir, cx + 4, cy - 2 * dir, f32(3) / 2, col)
-	c.clip = saved
+	dir: f32 = -u if overlay.is_open(&s.ov) else u
+	dl.stroke_line(l, cx - 4 * u, cy - 2 * dir, cx, cy + 2 * dir, 1.5 * u, col)
+	dl.stroke_line(l, cx, cy + 2 * dir, cx + 4 * u, cy - 2 * dir, 1.5 * u, col)
 }

@@ -8,58 +8,40 @@ package ui
 import "onaz:gfx/canvas"
 
 Container_Box_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	horizontal: bool,
-	gap:        i32,
-	pad:        i32,
-	min_width:  i32,
-	bg:         canvas.Color,
-	bordered:   bool,
-	style:      Style,
-	rounding:   Button_Rounding,
-	corners:    canvas.Corner_Radii,
-	hidden:     bool,
-	grow:       i32,
-	align:      Align,
+	using common: Common_Opts,
+	horizontal:   bool,
+	gap:          Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
+	min_width:    i32,
+	bg:           canvas.Color,
+	bordered:     bool,
+	rounding:     Button_Rounding,
+	corners:      canvas.Corner_Radii,
 }
 
 Card_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	title:     string,
-	gap:       i32,
-	pad:       i32,
-	min_width: i32,
-	rounding:  Button_Rounding,
-	corners:   canvas.Corner_Radii,
-	hidden:    bool,
-	grow:      i32,
-	align:     Align,
-	style:     Style,
+	using common: Common_Opts,
+	title:        string,
+	gap:          Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
+	min_width:    i32,
+	rounding:     Button_Rounding,
+	corners:      canvas.Corner_Radii,
 }
 
 Group_Box_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	gap:       i32,
-	pad:       i32,
-	min_width: i32,
-	hidden:    bool,
-	grow:      i32,
-	align:     Align,
+	using common: Common_Opts,
+	gap:          Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
+	min_width:    i32,
 }
 
 Grid_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	cols:   i32,
-	gap_x:  i32,
-	gap_y:  i32,
-	pad:    i32,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	cols:         i32,
+	gap_x:        Maybe(i32), // nil is the theme's
+	gap_y:        Maybe(i32), // nil is the theme's
+	pad:          Maybe(i32), // nil is the theme's
 }
 
 // grid_cols_of resolves a staged/committed column count.
@@ -88,20 +70,18 @@ grid_gap_y_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
 
 // container opens a general styled box (horizontal rows or a
 // vertical stack when horizontal is false); close with end.
-// gap/pad below zero mean theme defaults; bg alpha zero is
-// transparent unless bordered (surface fill) or explicit.
-@(require_results)
-container :: proc(ctx: ^Context, id: string, opts: Container_Box_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Container)
-	if rerr != nil {
-		return rerr
+// bg alpha zero is transparent unless bordered (surface fill).
+container :: proc(ctx: ^Context, opts := Container_Box_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Container, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	vertical := !opts.horizontal
+	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
 	if vertical != n.c_vertical || opts.bg != n.c_bg || opts.bordered != n.c_bordered ||
 	   opts.rounding != n.c_rounding || opts.corners != n.c_corners ||
-	   opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
+	   gap != n.c_gap || pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
 	set_node_style(ctx, n, opts.style)
@@ -111,97 +91,85 @@ container :: proc(ctx: ^Context, id: string, opts: Container_Box_Opts = {}) -> E
 	n.s_bordered = opts.bordered
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
+	n.s_gap = gap
+	n.s_pad = pad
 	n.s_min_width = max(0, opts.min_width)
 	n.s_visible = !opts.hidden
 	n.s_grow = opts.grow
 	n.s_align = opts.align
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // card opens a Precision Compact bordered card (surface fill,
 // 1px border with a darker bottom edge, optional bold header
 // title); close with end.
-@(require_results)
-card :: proc(ctx: ^Context, id: string, opts: Card_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Card)
-	if rerr != nil {
-		return rerr
+card :: proc(ctx: ^Context, opts := Card_Opts{}, loc := #caller_location) {
+	idx, n := stage_leaf(ctx, opts.common, .Card, opts.title, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, opts.title, "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
+	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
 	if opts.rounding != n.c_rounding || opts.corners != n.c_corners ||
-	   opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
+	   gap != n.c_gap || pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
-	set_node_style(ctx, n, opts.style)
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
+	n.s_gap = gap
+	n.s_pad = pad
 	n.s_min_width = max(0, opts.min_width)
 	n.s_vertical = true
 	n.s_bg, n.s_bordered = {}, false
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // group_box opens a labelled bordered fieldset; close with end.
-@(require_results)
-group_box :: proc(ctx: ^Context, id: string, title: string, opts: Group_Box_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Group_Box)
-	if rerr != nil {
-		return rerr
+group_box :: proc(ctx: ^Context, title: string, opts := Group_Box_Opts{}, loc := #caller_location) {
+	idx, n := stage_leaf(ctx, opts.common, .Group_Box, title, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, title, "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
-	if opts.gap != n.c_gap || opts.pad != n.c_pad || opts.min_width != n.s_min_width {
+	gap, pad := opts.gap.? or_else -1, opts.pad.? or_else -1
+	if gap != n.c_gap || pad != n.c_pad || opts.min_width != n.s_min_width {
 		n.prop_changed = true
 	}
-	n.s_gap = opts.gap
-	n.s_pad = opts.pad
+	n.s_gap = gap
+	n.s_pad = pad
 	n.s_min_width = max(0, opts.min_width)
 	n.s_vertical = true
 	n.s_bg, n.s_bordered = {}, false
 	n.s_rounding, n.s_corners = .Default, {}
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // grid opens a multi-column grid; close with end. cols <= 0
-// defaults to 2; gap_x/gap_y/pad below zero mean theme defaults.
-@(require_results)
-grid :: proc(ctx: ^Context, id: string, opts: Grid_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Grid)
-	if rerr != nil {
-		return rerr
+// defaults to 2.
+grid :: proc(ctx: ^Context, opts := Grid_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Grid, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	cols := grid_cols_of(opts.cols)
-	if cols != n.c_cols || opts.gap_x != n.c_gap_x || opts.gap_y != n.c_gap_y ||
-	   opts.pad != n.c_pad || !opts.hidden != n.c_visible {
+	gap_x, gap_y := opts.gap_x.? or_else -1, opts.gap_y.? or_else -1
+	pad := opts.pad.? or_else -1
+	if cols != n.c_cols || gap_x != n.c_gap_x || gap_y != n.c_gap_y ||
+	   pad != n.c_pad || !opts.hidden != n.c_visible {
 		n.prop_changed = true
 	}
+	set_node_style(ctx, n, opts.style)
 	n.s_text, n.s_name = "", ""
 	n.s_cols = cols
-	n.s_gap_x = opts.gap_x
-	n.s_gap_y = opts.gap_y
-	n.s_gap = opts.gap_y
-	n.s_pad = opts.pad
+	n.s_gap_x = gap_x
+	n.s_gap_y = gap_y
+	n.s_gap = gap_y
+	n.s_pad = pad
 	n.s_min_width = 0
 	n.s_visible = !opts.hidden
 	n.s_grow = opts.grow
 	n.s_align = opts.align
 	n.s_vertical = true
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // titled_header_h is the title line height (device px) for a
@@ -469,10 +437,10 @@ arrange_grid_cell :: proc(ctx: ^Context, idx: i32, cell: canvas.Rect, clip: canv
 	switch ch.s_align {
 	case .Stretch:
 		if style_fixed_kind(ch) {
-			if ch.s_style.has_width {
+			if ch.s_style.width != nil {
 				crect.w = max(0, min(ch.pref_w, cell.w))
 			}
-			if ch.s_style.has_height {
+			if ch.s_style.height != nil {
 				crect.h = max(0, min(ch.pref_h, cell.h))
 			}
 		}

@@ -77,7 +77,7 @@ shape_styled_slice :: proc(e: ^Engine, sub: string, slot: int, script: Text_Scri
 		return out, serr
 	}
 	for g in abs {
-		append(&out, Shaped_Glyph{font = g.font, id = u32(g.id), cluster = u32(g.cluster), advance = g.advance, x_offset = g.x_offset, y_offset = g.y_offset}) or_return
+		append(&out, Shaped_Glyph{font = i32(g.font), id = u32(g.id), cluster = u32(g.cluster), advance = g.advance, x_offset = g.x_offset, y_offset = g.y_offset}) or_return
 	}
 	return out, nil
 }

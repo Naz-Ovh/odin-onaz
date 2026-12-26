@@ -46,7 +46,7 @@ Glyph :: struct {
 // Shaped_Glyph records a glyph and its run position.
 // advance/x/y offsets are 26.6-style fixed point.
 Shaped_Glyph :: struct {
-	font:                        int,
+	font:                        i32,
 	id, cluster:                 u32,
 	advance, x_offset, y_offset: i32,
 }
@@ -268,18 +268,16 @@ ct_shape_text :: proc(
 	if runs == nil {
 		return nil
 	}
-	// UTF-8 byte map for the run text.
+	// UTF-8 byte map for the run text, reused from engine scratch.
 	units_total := utf16_units_for_text(sub)
-	byte_of_unit, berr := make([]i32, units_total + 1, context.temp_allocator)
-	if berr != nil {
-		return berr
+	if merr := resize(&e.ct_byte_of_unit, units_total + 1); merr != nil {
+		return merr
 	}
-	defer delete(byte_of_unit, context.temp_allocator)
-	units_buf, uerr := make([]u16, units_total, context.temp_allocator)
-	if uerr != nil {
-		return uerr
+	if merr := resize(&e.ct_units, units_total); merr != nil {
+		return merr
 	}
-	defer delete(units_buf, context.temp_allocator)
+	byte_of_unit := e.ct_byte_of_unit[:]
+	units_buf := e.ct_units[:]
 	_ = utf8_to_utf16_map(units_buf, byte_of_unit, sub)
 	return ct_shape_runs(e, sub, slot, use_face, runs, byte_of_unit, byte_base, out)
 }
@@ -296,7 +294,6 @@ ct_shape_runs :: proc(
 	byte_base: int,
 	out: ^[dynamic]Shaped_Glyph,
 ) -> Error {
-	_ = e
 	n_runs := int(CF.ArrayGetCount(runs))
 	for ri in 0 ..< n_runs {
 		run := cast(CT.RunRef)CF.ArrayGetValueAtIndex(runs, CF.Index(ri))
@@ -313,14 +310,22 @@ ct_shape_runs :: proc(
 		if own_font {
 			defer ct_font_release(run_font)
 		}
-		glyphs := ct_run_glyphs(run)
-		positions := ct_run_positions(run)
-		advances := ct_run_advances(run)
-		indices := ct_run_indices(run)
-		defer delete(glyphs, context.temp_allocator)
-		defer delete(positions, context.temp_allocator)
-		defer delete(advances, context.temp_allocator)
-		defer delete(indices, context.temp_allocator)
+		glyphs, gerr := ct_run_glyphs(e, run)
+		if gerr != nil {
+			return gerr
+		}
+		positions, perr := ct_run_positions(e, run)
+		if perr != nil {
+			return perr
+		}
+		advances, aerr := ct_run_advances(e, run)
+		if aerr != nil {
+			return aerr
+		}
+		indices, ierr := ct_run_indices(e, run)
+		if ierr != nil {
+			return ierr
+		}
 		for gi in 0 ..< len(glyphs) {
 			unit := 0
 			if gi < len(indices) {
@@ -334,7 +339,7 @@ ct_shape_runs :: proc(
 			x_off := round_fixed_26_6(f64(positions[gi].x))
 			y_off := round_fixed_26_6(f64(positions[gi].y))
 			append(out, Shaped_Glyph{
-				font = slot,
+				font = i32(slot),
 				id = u32(glyphs[gi]),
 				cluster = u32(byte_base + byte_off),
 				advance = adv,
@@ -369,80 +374,77 @@ ct_run_font :: proc(run: CT.RunRef) -> CT.FontRef {
 }
 
 @(private, require_results)
-ct_run_glyphs :: proc(run: CT.RunRef) -> []CG.Glyph {
+ct_run_glyphs :: proc(e: ^Engine, run: CT.RunRef) -> ([]CG.Glyph, Error) {
 	n := run_glyph_count(run)
 	if n <= 0 {
-		return nil
+		return nil, nil
 	}
-	buf, err := make([]CG.Glyph, n, context.temp_allocator)
-	if err != nil {
-		return nil
+	if merr := resize(&e.ct_glyphs, n); merr != nil {
+		return nil, merr
 	}
+	buf := e.ct_glyphs[:n]
 	CT.RunGetGlyphs(run, CF.Range{0, CF.Index(n)}, raw_data(buf))
-	return buf
+	return buf, nil
 }
 
 @(private, require_results)
-ct_run_positions :: proc(run: CT.RunRef) -> []CG.Point {
+ct_run_positions :: proc(e: ^Engine, run: CT.RunRef) -> ([]CG.Point, Error) {
 	n := run_glyph_count(run)
 	if n <= 0 {
-		return nil
+		return nil, nil
 	}
-	buf, err := make([]CG.Point, n, context.temp_allocator)
-	if err != nil {
-		return nil
+	if merr := resize(&e.ct_positions, n); merr != nil {
+		return nil, merr
 	}
+	buf := e.ct_positions[:n]
 	CT.RunGetPositions(run, CF.Range{0, CF.Index(n)}, raw_data(buf))
-	return buf
+	return buf, nil
 }
 
 @(private, require_results)
-ct_run_advances :: proc(run: CT.RunRef) -> []CG.Size {
+ct_run_advances :: proc(e: ^Engine, run: CT.RunRef) -> ([]CG.Size, Error) {
 	n := run_glyph_count(run)
 	if n <= 0 {
-		return nil
+		return nil, nil
 	}
-	buf, err := make([]CG.Size, n, context.temp_allocator)
-	if err != nil {
-		return nil
+	if merr := resize(&e.ct_advances, n); merr != nil {
+		return nil, merr
 	}
+	buf := e.ct_advances[:n]
 	CT.RunGetAdvances(run, CF.Range{0, CF.Index(n)}, raw_data(buf))
-	return buf
+	return buf, nil
 }
 
 @(private, require_results)
-ct_run_indices :: proc(run: CT.RunRef) -> []CF.Index {
+ct_run_indices :: proc(e: ^Engine, run: CT.RunRef) -> ([]CF.Index, Error) {
 	n := run_glyph_count(run)
 	if n <= 0 {
-		return nil
+		return nil, nil
 	}
-	buf, err := make([]CF.Index, n, context.temp_allocator)
-	if err != nil {
-		return nil
+	if merr := resize(&e.ct_indices, n); merr != nil {
+		return nil, merr
 	}
+	buf := e.ct_indices[:n]
 	CT.RunGetStringIndices(run, CF.Range{0, CF.Index(n)}, raw_data(buf))
-	return buf
+	return buf, nil
 }
 
-// shape_fresh appends shaped runs after replacing ASCII
-// controls with spaces (mirrors the one-line path on the
-// other backends: script/direction guessed per font run
-// by CoreText itself).
+// shape_fresh_into appends shaped runs after replacing ASCII controls with spaces into out, reusing engine scratch buffers.
 @(private, require_results)
-shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
-	out = make([dynamic]Shaped_Glyph, allocator)
+shape_fresh_into :: proc(e: ^Engine, text: string, out: ^[dynamic]Shaped_Glyph) -> Error {
 	if len(text) == 0 {
-		return out, nil
+		return nil
 	}
-	line := make([]u8, len(text), context.temp_allocator) or_return
-	defer delete(line, context.temp_allocator)
-	copy(line, transmute([]u8)text)
-	for &b in line {
+	if merr := resize(&e.shape_line, len(text)); merr != nil {
+		return merr
+	}
+	copy(e.shape_line[:], transmute([]u8)text)
+	for &b in e.shape_line {
 		if b < 0x20 || b == 0x7f {
 			b = ' '
 		}
 	}
-	s := string(line)
+	s := string(e.shape_line[:])
 	start, pos, previous := 0, 0, -1
 	for pos < len(s) {
 		r, size := utf8.decode_rune_in_string(s[pos:])
@@ -450,16 +452,20 @@ shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocato
 			size = 1
 		}
 		next: rune
-		if pos+size < len(s) {
-			next, _ = utf8.decode_rune_in_string(s[pos+size:])
+		if pos + size < len(s) {
+			next, _ = utf8.decode_rune_in_string(s[pos + size:])
+		}
+		if r >= RTL_FIRST && rune_is_rtl(r) && utf8.valid_string(s) {
+			clear(out)
+			return shape_bidi(e, s, out)
 		}
 		font := choose_font(e, r, next, previous)
 		if font < 0 {
-			return out, Text_Error.Face_Failed
+			return Text_Error.Face_Failed
 		}
 		if previous >= 0 && font != previous {
-			if serr := ct_shape_text(e, s[start:pos], previous, e.px, false, &out, start); serr != nil {
-				return out, serr
+			if serr := ct_shape_text(e, s[start:pos], previous, e.px, false, out, start); serr != nil {
+				return serr
 			}
 			start = pos
 		}
@@ -467,71 +473,19 @@ shape_fresh :: proc(e: ^Engine, text: string, allocator := context.temp_allocato
 		pos += size
 	}
 	if previous >= 0 {
-		err = ct_shape_text(e, s[start:pos], previous, e.px, false, &out, start)
+		return ct_shape_text(e, s[start:pos], previous, e.px, false, out, start)
 	}
-	// Cluster offsets are relative to their run start in
-	// ct_shape_text via byte_base; runs already carry
-	// absolute byte offsets.
-	return out, err
+	return nil
 }
 
-// shape_borrowed returns the shaped run for text as a
-// borrowed slice into engine-owned cache storage.
+// shape_segment shapes one font run of a resolved bidi direction; CTLine
+// takes the direction from the text and returns visual positions.
 @(private, require_results)
-shape_borrowed :: proc(e: ^Engine, text: string) -> ([]Shaped_Glyph, Error) {
-	e.shape_fonts = len(e.fonts)
-	if glyphs, hit := shape_cache_get(e, text); hit {
-		return glyphs, nil
-	}
-	fresh, serr := shape_fresh(e, text)
-	if serr != nil {
-		delete(fresh)
-		return nil, serr
-	}
-	stored := shape_cache_put(e, text, fresh[:])
-	if stored == nil {
-		return fresh[:], nil
-	}
-	delete(fresh)
-	return stored, nil
+shape_segment :: proc(e: ^Engine, s: string, start, end, font_index: int, rtl: bool, out: ^[dynamic]Shaped_Glyph) -> Error {
+	return ct_shape_text(e, s[start:end], font_index, e.px, rtl, out, start)
 }
 
-// shape is the owning entry point (cache hits copied).
-@(private, require_results)
-shape :: proc(e: ^Engine, text: string, allocator := context.temp_allocator) -> (out: [dynamic]Shaped_Glyph, err: Error) {
-	e.shape_fonts = len(e.fonts)
-	if glyphs, hit := shape_cache_get(e, text); hit {
-		out = make([dynamic]Shaped_Glyph, allocator)
-		append(&out, ..glyphs)
-		return out, nil
-	}
-	out, err = shape_fresh(e, text, allocator)
-	if err == nil {
-		_ = shape_cache_put(e, text, out[:])
-	}
-	return out, err
-}
-
-// measure returns the advance of one shaped line in
-// device pixels.
-@(require_results)
-measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {
-	if !e.loaded {
-		return 0, Text_Error.Shape_Failed
-	}
-	glyphs, shape_err := shape_borrowed(e, text)
-	if shape_err != nil {
-		return 0, shape_err
-	}
-	pen: i32
-	for g in glyphs {
-		pen += g.advance
-	}
-	return advance_sum(pen), nil
-}
-
-// draw shapes and paints a line, truncating at cluster
-// boundaries if necessary (ellipsized with U+2026).
+// draw shapes and paints a line, truncating at cluster boundaries if necessary (ellipsized with U+2026).
 @(require_results)
 draw :: proc(
 	e: ^Engine,
@@ -547,27 +501,34 @@ draw :: proc(
 	if !e.loaded {
 		return 0, Text_Error.Shape_Failed
 	}
-	glyphs, shape_err := shape_borrowed(e, text)
+	line, shape_err := shape_borrowed(e, text)
 	if shape_err != nil {
 		return 0, shape_err
 	}
-	total: i32
-	for g in glyphs {
-		total += g.advance
-	}
+	defer shape_release(e, &line)
+	glyphs := line.glyphs
+	total := line.advance
 	ellipsis: []Shaped_Glyph
+	eb: Shape_Borrow
+	eerr: Error
+	have_eb := false
+	defer if have_eb {
+		shape_release(e, &eb)
+	}
 	limit := len(glyphs)
 	if advance_sum(total) > max_width {
-		ellipsis, err = shape_borrowed(e, "…")
-		if err != nil {
-			return 0, err
+		eb, eerr = shape_borrowed(e, "…")
+		if eerr != nil {
+			return 0, eerr
 		}
-		ell_width: i32
-		for g in ellipsis {
-			ell_width += g.advance
-		}
+		have_eb = true
+		ellipsis = eb.glyphs
+		ell_width := eb.advance
 		if advance_sum(ell_width) > max_width {
 			return 0, nil
+		}
+		if text_is_rtl(text) {
+			return draw_rtl_ellipsized(e, c, x, baseline, glyphs, ellipsis, ell_width, color, max_width)
 		}
 		pen: i32
 		limit = 0
@@ -575,12 +536,12 @@ draw :: proc(
 			end := limit + 1
 			cluster_width := glyphs[limit].advance
 			for end < len(glyphs) &&
-				glyphs[end].font == glyphs[limit].font &&
-				glyphs[end].cluster == glyphs[limit].cluster {
+			    glyphs[end].font == glyphs[limit].font &&
+			    glyphs[end].cluster == glyphs[limit].cluster {
 				cluster_width += glyphs[end].advance
 				end += 1
 			}
-			if advance_sum(pen+cluster_width+ell_width) > max_width {
+			if advance_sum(pen + cluster_width + ell_width) > max_width {
 				break
 			}
 			pen += cluster_width
@@ -589,14 +550,14 @@ draw :: proc(
 	}
 	pen: i32
 	for g in glyphs[:limit] {
-		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[int(g.font)]))
 		if err != nil {
 			return 0, err
 		}
 		pen += g.advance
 	}
 	for g in ellipsis {
-		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[g.font]))
+		err = draw_glyph(e, c, x, baseline, pen, g, color, e.px, font_home_weight(e.fonts[int(g.font)]))
 		if err != nil {
 			return 0, err
 		}
@@ -617,7 +578,7 @@ draw_glyph :: proc(
 	px: i32,
 	weight: i16,
 ) -> Error {
-	g := rasterize(e, {shaped.font, shaped.id, px, weight}) or_return
+	g := rasterize(e, {int(shaped.font), shaped.id, px, weight}) or_return
 	if g.w == 0 || g.h == 0 {
 		return nil
 	}
@@ -625,7 +586,13 @@ draw_glyph :: proc(
 	py := baseline - ((shaped.y_offset + 32) >> 6) - g.top
 	n := int(g.w) * int(g.h)
 	if g.color {
-		canvas.blend_bitmap(c, gx, py, e.color_pixels[g.offset:][:n], g.w, g.h, g.w)
+		pixels := e.color_pixels[g.offset:][:n]
+		// A faded or disabled text colour fades colour glyphs with it.
+		if alpha := u8(u32(color) >> 24); alpha == 255 {
+			canvas.blend_bitmap(c, gx, py, pixels, g.w, g.h, g.w)
+		} else {
+			canvas.blend_bitmap_faded(c, gx, py, pixels, g.w, g.h, g.w, alpha)
+		}
 	} else {
 		canvas.blend_mask(c, gx, py, e.gray[g.offset:][:n], g.w, g.h, g.w, color)
 	}

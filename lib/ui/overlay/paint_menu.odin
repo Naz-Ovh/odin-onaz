@@ -21,12 +21,12 @@ menu_icon_slot :: proc(items: []Menu_Item, sc: i32 = 1000) -> i32 {
 }
 
 // menu_check_col is the fixed leading check column: one
-// column for every row when the menu is a Select or any row
+// column for every row when any row
 // is checkable/radio/checked, else 0. The icon column sits
 // after it (paint_rich_item/paint_sub_item), so check marks
 // never land in the icon slot and labels align menu-wide.
-menu_check_col :: proc(items: []Menu_Item, force: bool, sc: i32, gap: i32) -> i32 {
-	if force || items_need_check(items) {
+menu_check_col :: proc(items: []Menu_Item, sc: i32, gap: i32) -> i32 {
+	if items_need_check(items) {
 		return sat_add(spx(sc, 16), gap)
 	}
 	return 0
@@ -120,11 +120,12 @@ menu_window_fit :: proc(s: ^State, row_h: i32, avail_h: i32) -> int {
 	return vis
 }
 
-// menu_panel_height sums the visible row heights plus the 1px
-// border top and bottom (one normal row when empty).
+// menu_panel_height sums the visible row heights plus the border and
+// padding above and below (one normal row when empty).
 menu_panel_height :: proc(s: ^State, row_h: i32) -> i32 {
+	frame := 2 * menu_inset(s.scale if s.scale > 0 else 1000)
 	if s.item_count <= 0 || s.visible_n <= 0 {
-		return sat_add(row_h, 2)
+		return sat_add(row_h, frame)
 	}
 	sum: i32 = 0
 	for row in 0..<s.visible_n {
@@ -134,7 +135,7 @@ menu_panel_height :: proc(s: ^State, row_h: i32) -> i32 {
 		}
 		sum = sat_add(sum, row_height_at(s, idx))
 	}
-	return sat_add(sum, 2)
+	return sat_add(sum, frame)
 }
 
 // menu_total_height sums every row height (the full content
@@ -190,13 +191,13 @@ menu_lane_w :: proc(total_h: i32, visible_h: i32, th: theme.Theme) -> i32 {
 
 // menu_thumb_geom maps (total, visible, scroll_px) to a thumb
 // offset/height inside a visible_h lane (ui.list maths).
-menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32) -> (off: i32, thumb_h: i32, ok: bool) {
+menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32, min_thumb: i32 = SCROLLBAR_MIN_THUMB) -> (off: i32, thumb_h: i32, ok: bool) {
 	if total_h <= visible_h || visible_h <= 0 {
 		return 0, 0, false
 	}
 	th64 := i64(visible_h) * i64(visible_h) / i64(total_h)
-	if th64 < SCROLLBAR_MIN_THUMB {
-		th64 = SCROLLBAR_MIN_THUMB
+	if th64 < i64(min_thumb) {
+		th64 = i64(min_thumb)
 	}
 	if th64 > i64(visible_h) {
 		th64 = i64(visible_h)
@@ -214,74 +215,62 @@ menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32) -> (off: i
 	return i32(off64), i32(th64), true
 }
 
-// paint_menu_scrollbar paints the slim track/thumb in the
-// root lane (right inside the border) and stores the lane and
+// Scroll_Thumb is the scrollbar of one menu frame: the grab lane, the
+// thumb hit rect and the thumb as painted.
+Scroll_Thumb :: struct {
+	lane, hit, paint: canvas.Rect,
+}
+
+// scroll_thumb places the scrollbar inside the padding of bounds.
+scroll_thumb :: proc(bounds: canvas.Rect, total_h, scroll_px: i32, th: theme.Theme, sc: i32) -> (t: Scroll_Thumb, ok: bool) {
+	inset := menu_inset(sc if sc > 0 else 1000)
+	visible_h := max(0, sat_sub(bounds.h, 2 * inset))
+	lane_w := spx(sc, menu_lane_w(total_h, visible_h, th))
+	if lane_w <= 0 || bounds.w <= lane_w {
+		return
+	}
+	off, thumb_h := menu_thumb_geom(total_h, visible_h, scroll_px, spx(sc, SCROLLBAR_MIN_THUMB)) or_return
+	t.lane = {sat_sub(sat_sub(sat_add(bounds.x, bounds.w), spx(sc, ui.BORDER_W)), lane_w), sat_add(bounds.y, inset), lane_w, visible_h}
+	paint_w := max(1, i32((i64(lane_w) + 1) / 2))
+	paint_x := sat_add(t.lane.x, max(0, (lane_w - paint_w) / 2))
+	t.paint = {paint_x, sat_add(t.lane.y, off), paint_w, thumb_h}
+	t.hit = {t.lane.x, t.paint.y, lane_w, thumb_h}
+	return t, true
+}
+
+// sub_scroll is the content and scrolled heights of a submenu frame.
+sub_scroll :: proc(f: ^Sub_Frame) -> (total_h, scroll_px: i32) {
+	for i in 0..<len(f.items) {
+		h := sub_row_height(f.items, i, f.row_h, f.sep_h)
+		total_h = sat_add(total_h, h)
+		if i < f.scroll_off {
+			scroll_px = sat_add(scroll_px, h)
+		}
+	}
+	return
+}
+
+// paint_menu_scrollbar paints the root thumb and stores the lane and
 // thumb rects for input hit-testing. No-op without a lane.
 paint_menu_scrollbar :: proc(s: ^State, c: ^canvas.Canvas, th: theme.Theme) {
-	s.sb_lane = {}
-	s.sb_thumb = {}
-	visible_h := max(0, sat_sub(s.bounds_rect.h, 2))
-	total_h := menu_total_height(s, s.row_h)
-	lane_w := spx(s.scale, menu_lane_w(total_h, visible_h, th))
-	if lane_w <= 0 || s.bounds_rect.w <= lane_w {
-		return
+	t, ok := scroll_thumb(s.bounds_rect, menu_total_height(s, s.row_h), menu_scroll_px(s), th, s.scale)
+	s.sb_lane, s.sb_thumb = t.lane, t.hit
+	if ok {
+		canvas.fill_rounded_rect(c, t.paint, t.paint.w / 2, th.thumb)
 	}
-	lane := canvas.Rect{sat_sub(sat_sub(sat_add(s.bounds_rect.x, s.bounds_rect.w), 1), lane_w), sat_add(s.bounds_rect.y, 1), lane_w, visible_h}
-	off, thumb_h, ok := menu_thumb_geom(total_h, visible_h, menu_scroll_px(s))
-	if !ok {
-		return
-	}
-	paint_w := i32((i64(lane_w) + 1) / 2)
-	if paint_w < 1 {
-		paint_w = 1
-	}
-	paint_x := sat_add(lane.x, max(0, (lane_w - paint_w) / 2))
-	canvas.fill_rect(c, {paint_x, lane.y, paint_w, lane.h}, th.track)
-	thumb := canvas.Rect{paint_x, sat_add(lane.y, off), paint_w, thumb_h}
-	canvas.fill_rect(c, thumb, th.thumb)
-	s.sb_lane = lane
-	s.sb_thumb = {lane.x, thumb.y, lane_w, thumb_h}
 }
 
-// paint_sub_scrollbar paints the slim track/thumb in a
-// submenu lane (right inside the border), like the root menu.
+// paint_sub_scrollbar paints a submenu thumb, like the root menu.
 paint_sub_scrollbar :: proc(f: ^Sub_Frame, c: ^canvas.Canvas, th: theme.Theme, sc: i32 = 1000) {
-	visible_h := max(0, sat_sub(f.bounds.h, 2))
-	total_h: i32 = 0
-	for i in 0..<len(f.items) {
-		total_h = sat_add(total_h, sub_row_height(f.items, i, f.row_h, f.sep_h))
+	total_h, scroll_px := sub_scroll(f)
+	if t, ok := scroll_thumb(f.bounds, total_h, scroll_px, th, sc); ok {
+		canvas.fill_rounded_rect(c, t.paint, t.paint.w / 2, th.thumb)
 	}
-	lane_w := spx(sc, menu_lane_w(total_h, visible_h, th))
-	if lane_w <= 0 || f.bounds.w <= lane_w {
-		return
-	}
-	scroll_px: i32 = 0
-	for i in 0..<f.scroll_off {
-		if i >= len(f.items) {
-			break
-		}
-		scroll_px = sat_add(scroll_px, sub_row_height(f.items, i, f.row_h, f.sep_h))
-	}
-	off, thumb_h, ok := menu_thumb_geom(total_h, visible_h, scroll_px)
-	if !ok {
-		return
-	}
-	lane_x := sat_sub(sat_sub(sat_add(f.bounds.x, f.bounds.w), 1), lane_w)
-	paint_w := i32((i64(lane_w) + 1) / 2)
-	if paint_w < 1 {
-		paint_w = 1
-	}
-	paint_x := sat_add(lane_x, max(0, (lane_w - paint_w) / 2))
-	lane_y := sat_add(f.bounds.y, 1)
-	canvas.fill_rect(c, {paint_x, lane_y, paint_w, visible_h}, th.track)
-	canvas.fill_rect(c, {paint_x, sat_add(lane_y, off), paint_w, thumb_h}, th.thumb)
 }
 
-// Rows: highlight (single selection blend) beats hover, armed
-// shows pressed. No fill stacking. Disabled rows and
+// Rows: one rounded fill per row, chosen by row_fill. Disabled rows and
 // separators never get a fill.
-paint_menu_rows :: proc(s: ^State, c: ^canvas.Canvas, vis: int, row_h: i32, th: theme.Theme) {
-	_ = row_h
+paint_menu_rows :: proc(s: ^State, c: ^canvas.Canvas, vis: int, chosen: int, m: Menu_Look, th: theme.Theme) {
 	cy := s.row0.y
 	for row in 0..<vis {
 		idx := s.scroll_off + row
@@ -290,57 +279,15 @@ paint_menu_rows :: proc(s: ^State, c: ^canvas.Canvas, vis: int, row_h: i32, th: 
 		}
 		rh := row_height_at(s, idx)
 		if item_selectable(s, idx) {
-			rrect := canvas.Rect{s.row0.x, cy, s.row0.w, rh}
-			if idx == s.highlight {
-				fill := th.selection
-				if s.arm == .Item && s.arm_index == idx {
-					fill = th.pressed
-				}
-				canvas.fill_rect(c, rrect, fill)
-			} else if (s.arm == .Item && s.arm_index == idx) {
-				canvas.fill_rect(c, rrect, th.pressed)
-			} else if idx == s.hover_item {
-				canvas.fill_rect(c, rrect, th.hover)
+			if fill, ok := menu_row_fill(s, m, th, idx, chosen); ok {
+				canvas.fill_rounded_rect(c, {s.row0.x, cy, s.row0.w, rh}, m.item_radius, fill)
 			}
 		}
 		cy = sat_add(cy, rh)
 	}
 }
 
-paint_menu_check :: proc(s: ^State, c: ^canvas.Canvas, selected: int, vis: int, row_h: i32, pad_h: i32, th: theme.Theme) {
-	_ = row_h
-	if is_separator_index(s, selected) {
-		return
-	}
-	cy := s.row0.y
-	for row in 0..<vis {
-		idx := s.scroll_off + row
-		if idx < 0 || idx >= s.item_count {
-			break
-		}
-		rh := row_height_at(s, idx)
-		if idx == selected {
-			sc := s.scale
-			if sc <= 0 {
-				sc = 1000
-			}
-			box := spx(sc, 16)
-			bx := sat_add(s.bounds_rect.x, sat_add(1, pad_h))
-			by := sat_add(cy, (rh - box) / 2)
-			u := f32(sc) / 1000
-			pts := [3][2]f32{
-				{f32(bx) + 3.5 * u, f32(by) + 8.5 * u},
-				{f32(bx) + 6.5 * u, f32(by) + 11.5 * u},
-				{f32(bx) + 12.5 * u, f32(by) + 4.5 * u},
-			}
-			canvas.stroke_polyline(c, pts[:], f32(max(1, spx(sc, 2))), th.accent)
-		}
-		cy = sat_add(cy, rh)
-	}
-}
-
-paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, vis: int, row_h: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
-	_ = row_h
+paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme, vis: int, check_w: i32, m: Menu_Look) {
 	cy := s.row0.y
 	for row in 0..<vis {
 		idx := s.scroll_off + row
@@ -349,12 +296,13 @@ paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Tex
 		}
 		rh := row_height_at(s, idx)
 		if len(s.menu_items) > 0 {
-			paint_rich_item(s, c, s.menu_items[idx], text, th, cy, rh, check_w, pad_h, ascent, line_h, style)
+			paint_rich_item(s, c, s.menu_items[idx], text, th, cy, rh, check_w, m, idx == chosen_row(s, cfg))
 		} else {
-			base := baseline_in(cy, rh, ascent, line_h)
-			tx := sat_add(s.row0.x, sat_add(pad_h, check_w))
-			mw := max(0, sat_add(s.row0.w, -pad_h - pad_h - check_w))
-			draw_line_ellipsized(c, text, cfg.items[idx], tx, base, style, th.text, mw)
+			base := ui.text_baseline(text, cy, rh, m.style)
+			tx := sat_add(s.row0.x, sat_add(m.pad_h, check_w))
+			mw := max(0, sat_add(s.row0.w, -m.pad_h - m.pad_h - check_w))
+			ink := chosen_ink(th.text, th) if idx == chosen_row(s, cfg) else th.text
+			draw_line_ellipsized(c, text, cfg.items[idx], tx, base, m.style, ink, mw)
 		}
 		cy = sat_add(cy, rh)
 	}
@@ -364,12 +312,13 @@ paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Tex
 // a border rule centred in a separator row, otherwise the
 // label (disabled ink when disabled) plus, when set, the
 // shortcut hint right-aligned muted (disabled when disabled).
-paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, pad_h: i32, ascent: i32, line_h: i32, style: ui.Text_Style) {
+paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, m: Menu_Look, chosen: bool) {
+	pad_h, style := m.pad_h, m.style
 	if it.separator {
 		x1 := sat_add(s.row0.x, pad_h)
 		x2 := sat_sub(sat_add(s.row0.x, s.row0.w), pad_h)
 		if x2 > x1 {
-			canvas.fill_rect(c, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), 1}, th.border)
+			canvas.fill_rect(c, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), spx(s.scale, ui.BORDER_W)}, th.border)
 		}
 		return
 	}
@@ -378,10 +327,13 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 		sc = 1000
 	}
 	if it.checked && check_w > 0 {
-		paint_check_mark(c, s.bounds_rect.x, cy, rh, pad_h, it.radio, th, sc)
+		paint_check_mark(c, s.row0.x, cy, rh, pad_h, it.radio, th, sc)
 	}
 	ink := menu_item_ink(it, th)
-	base := baseline_in(cy, rh, ascent, line_h)
+	if chosen {
+		ink = chosen_ink(ink, th)
+	}
+	base := ui.text_baseline(text, cy, rh, style)
 	slot := menu_icon_slot(s.menu_items, sc)
 	tx := sat_add(s.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
 	if !ui.icon_ref_empty(it.icon_ref) {

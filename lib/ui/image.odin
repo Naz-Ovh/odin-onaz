@@ -8,10 +8,11 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Image_Fit selects how the source maps into the widget rect.
 // The zero value is Contain, so a bare Image_Opts{} letterboxes.
-Image_Fit :: enum {
+Image_Fit :: enum u8 {
 	Contain,
 	Cover,
 	Fill,
@@ -35,22 +36,16 @@ Image_View :: struct {
 // Button_Rounding exactly, except Full uses min(w, h) / 2 so a
 // square image becomes a circle. bordered adds a crisp 1px
 // theme.border stroke (the placeholder always draws it when
-// sized). alt is the accessible name, stored like icon_button's
-// tooltip text; it is never painted.
+// sized). name is the accessible name; it is never painted.
 Image_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	width:    i32,
-	height:   i32,
-	fit:      Image_Fit,
-	sample:   canvas.Sample_Mode,
-	rounding: Button_Rounding,
-	corners:  canvas.Corner_Radii, // logical px; used when rounding == .Custom
-	bordered: bool,
-	alt:      string,
-	hidden:   bool,
-	grow:     i32,
-	align:    Align,
+	using common: Common_Opts,
+	width:        i32,
+	height:       i32,
+	fit:          Image_Fit,
+	sample:       canvas.Sample_Mode,
+	rounding:     Button_Rounding,
+	corners:      canvas.Corner_Radii, // logical px; used when rounding == .Custom
+	bordered:     bool,
 }
 
 // image_eff_stride resolves a view stride (0 = width).
@@ -88,17 +83,10 @@ image_pixels_changed :: proc(n: ^Node, img: Image_View) -> bool {
 // image stages a borrowed bitmap. Non-focusable and never
 // interactive, like separator/spacer. A rolled-back frame keeps
 // the committed view, fit and options untouched.
-@(require_results)
-image :: proc(ctx: ^Context, id: string, img: Image_View, opts: Image_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Image)
-	if rerr != nil {
-		return rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", opts.alt, false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
+image :: proc(ctx: ^Context, img: Image_View, opts := Image_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Image, "", loc)
+	if n == nil {
+		return
 	}
 	if image_pixels_changed(n, img) || img.width != n.c_img_w || img.height != n.c_img_h ||
 		img.stride != n.c_img_stride || opts.fit != n.c_img_fit || opts.sample != n.c_sample ||
@@ -117,7 +105,6 @@ image :: proc(ctx: ^Context, id: string, img: Image_View, opts: Image_Opts = {})
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
 	n.s_bordered = opts.bordered
-	return nil
 }
 
 // image_logical_size resolves one axis: an explicit positive
@@ -228,23 +215,22 @@ paint_image :: proc(ctx: ^Context, n: ^Node) {
 	if !rect_area(rect) {
 		return
 	}
-	c := &ctx.surface
 	corners := image_corners(ctx, n, rect)
 	valid := image_view_valid(n.c_img_pixels, n.c_img_w, n.c_img_h, n.c_img_stride)
 	if !valid {
-		canvas.fill_rounded_rect_corners(c, rect, corners, ctx.theme.surface)
+		dl.fill_rounded_rect_corners(ctx.dl, rect, corners, ctx.theme.surface)
 	} else {
 		dst, src := image_fit_rects(ctx, n, rect)
-		saved_clip := c.clip
-		c.clip = rect_inter(saved_clip, rect)
-		canvas.blit_scaled_rounded(c, dst, corners, n.c_img_pixels, n.c_img_w, n.c_img_h,
-			image_eff_stride(n.c_img_w, n.c_img_stride), src, n.c_sample)
-		c.clip = saved_clip
+		if dl.push_clip(ctx.dl, rect) {
+			dl.blit_scaled_rounded(ctx.dl, dst, corners, n.c_img_pixels, n.c_img_w, n.c_img_h,
+				image_eff_stride(n.c_img_w, n.c_img_stride), src, n.c_sample)
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 	if n.c_bordered || !valid {
-		saved_clip := c.clip
-		c.clip = rect_inter(saved_clip, rect)
-		canvas.stroke_rounded_rect_corners(c, rect, corners, max(1, scale_px(ctx, 1)), ctx.theme.border)
-		c.clip = saved_clip
+		if dl.push_clip(ctx.dl, rect) {
+			dl.stroke_rounded_rect_corners(ctx.dl, rect, corners, max(1, scale_px(ctx, 1)), ctx.theme.border)
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 }

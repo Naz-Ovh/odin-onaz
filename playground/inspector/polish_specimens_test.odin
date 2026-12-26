@@ -6,6 +6,7 @@
 // is the hand-advanced specimen clock (tt_clock_set/tt_now_ms).
 package inspector
 
+import "core:strings"
 import "core:testing"
 import toast "onaz:ui/toast"
 import ui "onaz:ui"
@@ -16,7 +17,7 @@ key_ctrl :: proc(t: ^testing.T, r: ^Rig, code: ui.Key_Code) {
 }
 
 text_value_of :: proc(s: ^State) -> string {
-	return buf_string(s.text_value[:], s.text_value_len)
+	return strings.to_string(s.text_value)
 }
 
 @(test)

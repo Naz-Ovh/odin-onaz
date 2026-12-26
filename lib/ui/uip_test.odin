@@ -4,6 +4,7 @@
 // contrast in dark, and shared single-line control height.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
@@ -12,25 +13,24 @@ import theme "onaz:ui/theme"
 test_uip_settings_row_no_hint :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	row_style := Style{pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = settings_card(&r.ctx, "card", {gap = 0, pad = 0})
-		_ = settings_row(&r.ctx, "hinted", "Auto-resume", "Restart things", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
-		_, _ = toggle_switch(&r.ctx, "sw1", "", true, {align = .Start})
-		_ = end(&r.ctx)
-		_ = settings_row(&r.ctx, "blank", "Compact rows", "", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
-		_, _ = toggle_switch(&r.ctx, "sw2", "", true, {align = .Start})
-		_ = end(&r.ctx)
-		_ = settings_row(&r.ctx, "sentinel", "Folder", " ", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
-		_, _ = toggle_switch(&r.ctx, "sw3", "", true, {align = .Start})
-		_ = end(&r.ctx)
-		_ = settings_row(&r.ctx, "empty", "No saved logins", "", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		settings_card(&r.ctx, {id = "card", gap = 0, pad = 0})
+		settings_row(&r.ctx, "Auto-resume", "Restart things", {id = "hinted", pad = 11, style = {pad_x = 16, pad_y = 11}})
+		on := true
+		_ = toggle(&r.ctx, "", &on, {id = "sw1", align = .Start})
+		end(&r.ctx)
+		settings_row(&r.ctx, "Compact rows", "", {id = "blank", pad = 11, style = {pad_x = 16, pad_y = 11}})
+		_ = toggle(&r.ctx, "", &on, {id = "sw2", align = .Start})
+		end(&r.ctx)
+		settings_row(&r.ctx, "Folder", " ", {id = "sentinel", pad = 11, style = {pad_x = 16, pad_y = 11}})
+		_ = toggle(&r.ctx, "", &on, {id = "sw3", align = .Start})
+		end(&r.ctx)
+		settings_row(&r.ctx, "No saved logins", "", {id = "empty", pad = 11, style = {pad_x = 16, pad_y = 11}})
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
-	_ = row_style
 	rig_frame(t, r, draw)
 	hinted := &r.ctx.nodes[find_id(&r.ctx, "hinted")]
 	blank := &r.ctx.nodes[find_id(&r.ctx, "blank")]
@@ -55,28 +55,28 @@ test_uip_progress_thickness :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p-def", 0.5, {})
-		_ = progress(&r.ctx, "p-thick", 0.5, {thickness = 12})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		progress(&r.ctx, 0.5, {id = "p-def"})
+		progress(&r.ctx, 0.5, {id = "p-thick", thickness = 12})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	d := r.ctx.nodes[find_id(&r.ctx, "p-def")]
 	th := r.ctx.nodes[find_id(&r.ctx, "p-thick")]
 	testing.expect_value(t, d.c_cols, i32(0))
 	testing.expect_value(t, th.c_cols, i32(12))
-	testing.expect_value(t, d.c_rect.h, i32(8))
+	testing.expect_value(t, d.c_rect.h, i32(6))
 	testing.expect_value(t, th.c_rect.h, i32(12))
 	// Default 4px bar is centred in its 8px slot (2px track
 	// above the fill); the 12px bar fills its whole slot.
-	testing.expect(t, px_at(r, d.c_rect.x + d.c_rect.w / 4, d.c_rect.y + 1) != u32(r.theme.accent), "default bar fill starts below the slot top")
+	testing.expect(t, px_at(r, d.c_rect.x + d.c_rect.w / 4, d.c_rect.y + 1) == u32(r.theme.accent), "default bar fill fills its slot")
 	testing.expect_value(t, px_at(r, th.c_rect.x + th.c_rect.w / 4, th.c_rect.y + 1), u32(r.theme.accent))
 	// Thickness stages and damages like any other prop change.
 	draw2 :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = progress(&r.ctx, "p-def", 0.5, {thickness = 6})
-		_ = progress(&r.ctx, "p-thick", 0.5, {thickness = 12})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		progress(&r.ctx, 0.5, {id = "p-def", thickness = 6})
+		progress(&r.ctx, 0.5, {id = "p-thick", thickness = 12})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw2)
 	d2 := r.ctx.nodes[find_id(&r.ctx, "p-def")]
@@ -91,26 +91,25 @@ test_uip_segmented_none_state :: proc(t: ^testing.T) {
 	// step 0 encodes a passed active of -1 (none).
 	draw :: proc(r: ^Rig) {
 		labels := [3]string{"List", "Grid", "Map"}
-		_ = column(&r.ctx, "root", {pad = 8})
-		na, ch, _ := segmented(&r.ctx, "seg", labels[:], r.step - 1, {align = .Start})
-		r.a11y_tab = na
-		r.a11y_tab_new = int(ch)
-		if ch {
-			r.step = na + 1
+		column(&r.ctx, {id = "root", pad = 8})
+		r.a11y_tab = r.step - 1
+		r.a11y_chk = segmented(&r.ctx, labels[:], &r.a11y_tab, {id = "seg", align = .Start})
+		if r.a11y_chk {
+			r.step = r.a11y_tab + 1
 		}
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	n := &r.ctx.nodes[find_id(&r.ctx, "seg")]
 	testing.expect_value(t, r.a11y_tab, -1)
-	testing.expect(t, r.a11y_tab_new == 0, "passing -1 is not a change")
+	testing.expect(t, !r.a11y_chk, "passing -1 is not a change")
 	testing.expect_value(t, n.c_active, i32(-1))
 	// Clicking a segment from the none state activates it.
 	rect := n.c_rect
 	click(t, r, rect.x + 6, rect.y + rect.h / 2)
 	rig_frame(t, r, draw)
 	testing.expect_value(t, r.a11y_tab, 0)
-	testing.expect(t, r.a11y_tab_new != 0, "click from none reports a change")
+	testing.expect(t, r.a11y_chk, "click from none reports a change")
 	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "seg")].c_active, i32(0))
 }
 
@@ -126,9 +125,9 @@ test_uip_primary_contrast_dark :: proc(t: ^testing.T) {
 	ink := primary_ink(&r.ctx, fill)
 	testing.expect(t, theme.contrast_ratio(fill, ink) >= 4.5, "primary ink meets AA on the bright fill")
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "start", "Start Download", {kind = .Primary, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = button(&r.ctx, "Start Download", {id = "start", kind = .Primary, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	rect := r.ctx.nodes[find_id(&r.ctx, "start")].c_rect
@@ -145,19 +144,22 @@ test_uip_control_height_shared :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = row(&r.ctx, "controls", {gap = 6, pad = 0})
-		_, _ = button(&r.ctx, "btn", "Go", {align = .Start})
-		_, _ = select_button(&r.ctx, "sel", "Downloads", {align = .Start, style = {width = 120, has_width = true}})
-		_, _ = text_field(&r.ctx, "txt", "", {placeholder = "Name", align = .Start})
-		_, _, _ = stepper(&r.ctx, "step", 3, {min_val = 1, max_val = 8, align = .Start})
-		_, _ = search_field(&r.ctx, "search", "", {placeholder = "Search", align = .Start})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		row(&r.ctx, {id = "controls", gap = 6, pad = 0})
+		_ = button(&r.ctx, "Go", {id = "btn", align = .Start})
+		_ = select_button(&r.ctx, "Downloads", {id = "sel", align = .Start, style = {width = 120}})
+		text, query: strings.Builder
+		_ = text_field(&r.ctx, &text, {id = "txt", placeholder = "Name", align = .Start})
+		steps := 3
+		_ = stepper(&r.ctx, &steps, {id = "step", min = 1, max = 8, align = .Start})
+		_ = search_field(&r.ctx, &query, {id = "search", placeholder = "Search", align = .Start})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
-	want := scale_px(&r.ctx, CONTROL_H)
-	for id in ([5]string{"btn", "sel", "txt", "step", "search"}) {
+	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "btn")].c_rect.h, scale_px(&r.ctx, BUTTON_H))
+	want := scale_px(&r.ctx, FIELD_H)
+	for id in ([4]string{"sel", "txt", "step", "search"}) {
 		testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, id)].c_rect.h, want)
 	}
 }

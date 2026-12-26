@@ -123,14 +123,8 @@ apply_glyph_advances :: proc(text: string, clusters: []Cluster, advances: []i32,
 			raw[ci] += g.advance
 		}
 	}
+	round_advances(text, clusters, raw, advances)
 	for i in 0 ..< len(clusters) {
-		if cluster_is_hard_break(text, clusters[i]) {
-			advances[i] = 0
-		} else if raw[i] > 0 {
-			advances[i] = advance_sum(raw[i])
-		} else {
-			advances[i] = 0
-		}
 		if slots[i] >= 0 {
 			clusters[i].font = Font_Id(slots[i])
 		}
@@ -184,15 +178,12 @@ shape_paragraph_impl :: proc(
 	styled := spans != nil
 	a, d, h := metrics(e)
 	pm = {ascent = a, descent = d, line_height = h}
-	ellipsis, eerr := shape_borrowed(e, "…")
+	eb, eerr := shape_borrowed(e, "…")
 	if eerr != nil {
 		return nil, nil, {}, nil, nil, eerr
 	}
-	ell_raw: i32
-	for g in ellipsis {
-		ell_raw += g.advance
-	}
-	pm.ellipsis_w = advance_sum(ell_raw)
+	pm.ellipsis_w = advance_sum(eb.advance)
+	shape_release(e, &eb)
 	if !styled {
 		if cl, ad, cpm, hit := para_shape_cache_get(e, text, allocator); hit {
 			return cl, ad, cpm, nil, nil, nil

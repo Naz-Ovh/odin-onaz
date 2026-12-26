@@ -173,3 +173,41 @@ test_drag_threshold :: proc(t: ^testing.T) {
 	testing.expect(t, drag_threshold_passed(0, -4), "4px y starts")
 	testing.expect(t, drag_threshold_passed(-4, 3), "negative direction starts")
 }
+
+@(test)
+test_wheel_value120_and_finger_fractions :: proc(t: ^testing.T) {
+	acc_x, acc_y: f64
+	total_dy, total_v120: i32
+	for _ in 0 ..< 4 {
+		_, dy, _, dy_120, precise, emit := wheel_flush_compute(
+			&acc_x, &acc_y, 0, 3.75, 0, 30, true, POINTER_AXIS_SOURCE_WHEEL, true, 120,
+		)
+		testing.expect(t, emit && !precise, "value120 wheel emits non-precise")
+		total_dy += dy
+		total_v120 += dy_120
+	}
+	testing.expect_value(t, total_dy, i32(120))
+	testing.expect_value(t, total_v120, i32(120))
+
+	// Finger continuous source preserves sub-pixel remainder without snapping to 120.
+	acc_x, acc_y = 0, 0
+	_, dy1, _, _, p1, e1 := wheel_flush_compute(
+		&acc_x, &acc_y, 0, 2.5, 0, 0, false, POINTER_AXIS_SOURCE_FINGER, true, 120,
+	)
+	_, dy2, _, _, p2, e2 := wheel_flush_compute(
+		&acc_x, &acc_y, 0, 2.5, 0, 0, false, POINTER_AXIS_SOURCE_FINGER, true, 120,
+	)
+	testing.expect(t, e1 && p1 && e2 && p2, "finger emits precise")
+	testing.expect_value(t, dy1 + dy2, i32(5))
+
+	// Legacy axis without value120/source keeps wheel_rows accumulator.
+	acc_x, acc_y = 0, 0
+	_, ldy1, _, _, lp1, le1 := wheel_flush_compute(
+		&acc_x, &acc_y, 0, 7.0, 0, 0, false, 0, false, 120,
+	)
+	_, ldy2, _, lv2, lp2, le2 := wheel_flush_compute(
+		&acc_x, &acc_y, 0, 8.0, 0, 0, false, 0, false, 120,
+	)
+	testing.expect(t, !le1 && !lp1 && ldy1 == 0, "legacy partial accumulates")
+	testing.expect(t, le2 && !lp2 && ldy2 == 120 && lv2 == 120, "legacy full detent emits")
+}

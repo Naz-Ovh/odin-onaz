@@ -4,8 +4,10 @@
 package ui
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // Fake_Text is a deterministic Text_Iface: width = byte count x char_w
@@ -44,6 +46,9 @@ fake_metrics :: proc(ctx: rawptr, style: Text_Style) -> (i32, i32, i32) {
 // Rig owns all caller storage for one test context.
 Rig :: struct {
 	step:  int,
+	// App-owned text for the field tests (see rig_text).
+	field:     strings.Builder,
+	field_buf: [128]u8,
 	ctx:   Context,
 	fake:  Fake_Text,
 	theme: theme.Theme,
@@ -51,6 +56,7 @@ Rig :: struct {
 	sa:    []u8,
 	sb:    []u8,
 	dmg:   []canvas.Rect,
+	dl:    dl.List,
 	pixels: []u32,
 	anims:  []Anim_Entry,
 	tree_cbs: []Tree_Entry,
@@ -65,18 +71,13 @@ Rig :: struct {
 	// Per-test a11y specimen state (tests run in parallel;
 	// never file-scope globals). See a11y_test.odin.
 	a11y_chk:          bool,
-	a11y_chk_pending:  bool,
 	a11y_btn_clicked:  bool,
 	a11y_slider:       f32,
-	a11y_slider_new:   f32,
 	a11y_tab:          int,
-	a11y_tab_new:      int,
 	a11y_sort:         int,
 	a11y_lab:          string,
 	a11y_variant:      bool,
-	a11y_text_buf:     [64]u8,
-	a11y_text_len:     int,
-	a11y_text_res:     string,
+	a11y_menu:         Maybe(int),
 }
 
 rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200) -> ^Rig {
@@ -99,9 +100,10 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 	r.theme.focus_ring_w = 2
 	r.theme.scrollbar_w = 12
 	r.tree_cbs = make([]Tree_Entry, 8)
+	dl.init(&r.dl)
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		tree_cbs = r.tree_cbs,
 	}
@@ -111,6 +113,7 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 }
 
 rig_free :: proc(r: ^Rig) {
+	dl.destroy(&r.dl)
 	if r.anims != nil {
 		delete(r.anims)
 	}
@@ -141,6 +144,13 @@ rig_canvas :: proc(r: ^Rig) -> canvas.Canvas {
 	return canvas.canvas_make(r.pixels, 200, 200, 200)
 }
 
+// rig_text resets the rig's builder over its fixed buffer to value.
+rig_text :: proc(r: ^Rig, value: string) -> ^strings.Builder {
+	r.field = strings.builder_from_bytes(r.field_buf[:])
+	strings.write_string(&r.field, value)
+	return &r.field
+}
+
 // rig_frame runs one full committed frame with ack(true).
 rig_frame :: proc(t: ^testing.T, r: ^Rig, draw: proc(r: ^Rig)) {
 	err := frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000)
@@ -148,7 +158,9 @@ rig_frame :: proc(t: ^testing.T, r: ^Rig, draw: proc(r: ^Rig)) {
 	draw(r)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "frame_end committed")
-	testing.expect(t, context_present_ack(&r.ctx, true) == nil, "present_ack")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "present_ack")
+	}
 }
 
 find_id :: proc(ctx: ^Context, id: string) -> i32 {
@@ -179,9 +191,60 @@ test_bad_config :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	r.theme = {}
-	cfg := Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, theme = &r.theme, text = r.ctx.text}
+	cfg := Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, display_list = &r.dl, theme = &r.theme, text = r.ctx.text}
 	c2: Context
 	testing.expect(t, context_init(&c2, cfg) == Ui_Error.Bad_Config, "zero theme rejected")
+}
+
+// A text.draw error on frame N prevents display_list commit during
+// ack(true) and forces frame N+1 to repaint the whole surface cleanly.
+@(test)
+test_text_failure_rolls_back_display_list :: proc(t: ^testing.T) {
+	part := rig_make(t)
+	full := rig_make(t)
+	defer rig_free(part)
+	defer rig_free(full)
+
+	build := proc(t: ^testing.T, r: ^Rig, txt: string) -> (bool, Error) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		column(&r.ctx, {id = "root", pad = 8, gap = 4, grow = 1})
+		label(&r.ctx, txt, {id = "lbl"})
+		_ = button(&r.ctx, "Go", {id = "btn"})
+		end(&r.ctx)
+		return frame_end(&r.ctx)
+	}
+
+	// Frame 1 succeeds cleanly.
+	cm1, err1 := build(t, part, "Hello")
+	testing.expect(t, cm1 && err1 == nil, "frame 1 clean")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 1 ack")
+
+	// Frame 2 changes text while text.draw fails.
+	part.fake.fail_draw = true
+	cm2, err2 := build(t, part, "World")
+	testing.expect(t, cm2 && err2 == Ui_Error.Text_Failed, "frame 2 reports Text_Failed")
+	testing.expect(t, !part.ctx.dl_paint_ok, "dl_paint_ok false on text failure")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 2 ack")
+	testing.expect(t, part.ctx.dl_force_full, "ack after failed text forces full repaint")
+
+	// Frame 3 recovers and repaints full surface to match a clean render.
+	part.fake.fail_draw = false
+	for &p in part.pixels { p = 0xDEADBEEF }
+	cm3, err3 := build(t, part, "World")
+	testing.expect(t, cm3 && err3 == nil, "frame 3 recovers")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 3 ack")
+
+	cmf, errf := build(t, full, "World")
+	testing.expect(t, cmf && errf == nil, "full reference clean")
+	testing.expect(t, context_present_ack(&full.ctx, true) == nil, "full reference ack")
+
+	mismatch := 0
+	for i in 0..<len(part.pixels) {
+		if part.pixels[i] != full.pixels[i] {
+			mismatch += 1
+		}
+	}
+	testing.expect_value(t, mismatch, 0)
 }
 
 @(test)
@@ -192,9 +255,9 @@ test_button_activation_once :: proc(t: ^testing.T) {
 	// Manual frames (counting provisional clicks in t-local state).
 	begin := frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000)
 	testing.expect(t, begin == nil)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "ok", "OK")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = button(&r.ctx, "OK", {id = "ok"})
+	end(&r.ctx)
 	c1, e1 := frame_end(&r.ctx)
 	testing.expect(t, c1 && e1 == nil)
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
@@ -205,12 +268,12 @@ test_button_activation_once :: proc(t: ^testing.T) {
 	for frame_i in 0..<2 {
 		_ = frame_i
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		c, _ := button(&r.ctx, "ok", "OK")
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		c := button(&r.ctx, "OK", {id = "ok"})
 		if c {
 			clicked_frames += 1
 		}
-		_ = end(&r.ctx)
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil)
 		// Second loop frame is idle (focus/outline unchanged):
@@ -223,25 +286,28 @@ test_button_activation_once :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_duplicate_id_rolls_back :: proc(t: ^testing.T) {
+test_repeated_id_numbered_and_failed_frame_rolls_back :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_one :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "ok", "OK")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = button(&r.ctx, "OK", {id = "ok"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_one)
 	idx := find_id(&r.ctx, "ok")
 	cx, cy := center_of(r.ctx.nodes[idx].c_rect)
-	// Failing frame: duplicate id.
+	// A repeated id is a second button and no id is fine; a stray end fails.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _ = button(&r.ctx, "ok", "OK")
-	_, derr2 := button(&r.ctx, "ok", "again")
-	testing.expect(t, derr2 == Ui_Error.Duplicate_Id, "duplicate latched")
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = button(&r.ctx, "OK", {id = "ok"})
+	_ = button(&r.ctx, "again", {id = "ok"})
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "a repeated id is numbered, no id is fine")
+	end(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Duplicate_Id)
+	testing.expect(t, !committed && ferr == Ui_Error.Frame_Order)
 	// Old tree still dispatchable.
 	handled, _ := dispatch(&r.ctx, Event(Pointer_Down{x = cx, y = cy, button = 1, serial = 1}))
 	testing.expect(t, handled, "old tree still hits after rollback")
@@ -252,13 +318,11 @@ test_duplicate_id_rolls_back :: proc(t: ^testing.T) {
 test_rollback_pending_text :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	app_value := "ab"
-	applied := 0
 	// Frame 1: field with initial value.
 	rig_frame(t, r, proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "name", "ab")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = text_field(&r.ctx, rig_text(r, "ab"), {id = "name"})
+		end(&r.ctx)
 	})
 	idx := find_id(&r.ctx, "name")
 	cx, cy := center_of(r.ctx.nodes[idx].c_rect)
@@ -267,32 +331,25 @@ test_rollback_pending_text :: proc(t: ^testing.T) {
 	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = cx, y = cy, button = 1, serial = 1}))
 	th, _ := dispatch(&r.ctx, Event(Text_Input{bytes = transmute([]u8)string("XY")}))
 	testing.expect(t, th, "typing handled")
-	// Frame 2: measure fails -> rollback; app echoes pre-edit value.
+	// Frame 2: the edit is written to the builder, then measure fails.
 	r.fake.fail_measure = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res2, _ := text_field(&r.ctx, "name", app_value)
-	testing.expect(t, res2.changed && res2.value == "abXY", "pending edit wins over stale echo")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed := text_field(&r.ctx, &r.field, {id = "name"})
+	testing.expect(t, changed && strings.to_string(r.field) == "abXY", "edit written during build")
+	end(&r.ctx)
 	c2, _ := frame_end(&r.ctx)
 	testing.expect(t, !c2, "measure failure rolls back")
-	if c2 {
-		applied += 1
-	}
-	// Frame 3: succeeds; staged application happens exactly once.
+	// Frame 3: the retry reports it again and does not apply it twice.
 	r.fake.fail_measure = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	res3, _ := text_field(&r.ctx, "name", app_value)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed = text_field(&r.ctx, &r.field, {id = "name"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == nil)
-	if c3 && res3.changed {
-		applied += 1
-		app_value = res3.value
-	}
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
-	testing.expect(t, applied == 1 && app_value == "abXY", "edit applied exactly once")
+	testing.expect(t, changed && strings.to_string(r.field) == "abXY", "edit applied exactly once")
 }
 
 @(test)
@@ -302,9 +359,9 @@ test_thousands_of_changed_labels :: proc(t: ^testing.T) {
 	for i in 0..<2000 {
 		label_text := fmt.tprintf("v%d", i)
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "progress_text", label_text)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		label(&r.ctx, label_text, {id = "progress_text"})
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil, "label churn frame commits")
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil)
@@ -330,7 +387,7 @@ test_malformed_surface_rejected :: proc(t: ^testing.T) {
 	// Oversized valid buffer is accepted.
 	big := canvas.canvas_make(r.pixels, 200, 200, 200)
 	testing.expect(t, frame_begin(&r.ctx, big, 100, 100, 1000) == nil, "oversized buffer accepted")
-	_ = label(&r.ctx, "x", "ok")
+	label(&r.ctx, "ok", {id = "x"})
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil)
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)

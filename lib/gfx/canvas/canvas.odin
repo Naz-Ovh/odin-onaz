@@ -123,12 +123,7 @@ clear :: proc(c: ^Canvas, color: Color) {
 		}
 		return
 	}
-	for y in r.y ..< r.y + r.h {
-		row := c.pixels[int(y) * int(c.stride) + int(r.x):][:int(r.w)]
-		for &pixel in row {
-			pixel = u32(color)
-		}
-	}
+	span_fill_solid_rect(c.pixels, c.stride, r.x, r.y, r.w, r.h, u32(color))
 }
 
 // fill_rect composites a rectangle into the clip. With a
@@ -156,15 +151,10 @@ fill_rect :: proc(c: ^Canvas, r: Rect, color: Color) {
 	if bounds.w == 0 || bounds.h == 0 {
 		return
 	}
-	for y in bounds.y ..< bounds.y + bounds.h {
-		row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
-		for &pixel in row {
-			if a == 255 {
-				pixel = src
-			} else {
-				pixel = over(pixel, src)
-			}
-		}
+	if a == 255 {
+		span_fill_solid_rect(c.pixels, c.stride, bounds.x, bounds.y, bounds.w, bounds.h, src)
+	} else {
+		span_fill_over_rect(c.pixels, c.stride, bounds.x, bounds.y, bounds.w, bounds.h, src)
 	}
 }
 

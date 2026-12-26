@@ -75,20 +75,25 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 
 // ---- Text editing on the committed segment ----
 
-edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
+edit_insert :: proc(ctx: ^Context, n: ^Node, input: string) -> bool {
 	if n.c_read_only {
 		return false
 	}
-	if len(bytes) == 0 || !valid_utf8(bytes) {
+	if len(input) == 0 || !valid_utf8(input) {
 		return false
 	}
-	undo_snapshot(ctx, n, undo_insert_kind(ctx, string(transmute([]u8)bytes), 0))
 	buf := committed_text(ctx, n)
 	lo := clamp(min(n.caret, n.anchor), 0, i32(n.edit_len))
 	hi := clamp(max(n.caret, n.anchor), lo, i32(n.edit_len))
+	// A fixed builder takes only the whole characters that fit.
+	bytes := whole_prefix(input, text_room(n) - (len(buf) - int(hi - lo)))
+	if len(bytes) == 0 {
+		return false
+	}
+	undo_snapshot(ctx, n, undo_insert_kind(ctx, bytes, 0))
 	new_len := len(buf) - int(hi - lo) + len(bytes)
 	half := committed_half(ctx)
-	if new_len <= n.edit_cap {
+	if new_len <= int(n.edit_cap) {
 		seg := half[n.edit_start:n.edit_start + n.edit_cap]
 		copy(seg[lo + i32(len(bytes)):new_len], seg[hi:len(buf)])
 		copy(seg[lo:], transmute([]u8)bytes)
@@ -101,15 +106,14 @@ edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
 		copy(dst, transmute([]u8)buf[:lo])
 		copy(dst[lo:], transmute([]u8)bytes)
 		copy(dst[lo + i32(len(bytes)):], transmute([]u8)buf[hi:])
-		n.edit_start = new_start
-		n.edit_cap = new_len
+		n.edit_start = i32(new_start)
+		n.edit_cap = i32(new_len)
 		ctx.commit_high = new_start + new_len
 	}
-	n.edit_len = new_len
+	n.edit_len = i32(new_len)
 	n.caret = lo + i32(len(bytes))
 	n.anchor = n.caret
 	n.pending_text = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -126,11 +130,10 @@ edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bo
 	half := committed_half(ctx)
 	seg := half[n.edit_start:n.edit_start + n.edit_cap]
 	copy(seg[lo:], seg[hi:n.edit_len])
-	n.edit_len -= int(hi - lo)
+	n.edit_len -= hi - lo
 	n.caret = lo
 	n.anchor = lo
 	n.pending_text = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -322,7 +325,6 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	}
 	if e.code == .Z || e.code == .Y {
 		if undo_key(ctx, n, e) {
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -404,6 +406,5 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	case .Tab, .Escape, .Enter, .Space, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }

@@ -129,9 +129,8 @@ for again {
   window chrome and any overlay; `again` is set only on
   promote/hide transitions so the readout label updates without
   spinning when idle.
-- Toast: the specimen buttons push via a committed pending flag
-  (`toast.push` in `apply_polish_pending`, on the shared specimen
-  clock); `draw` ticks expiry before each frame and paints the
+- Toast: the specimen buttons call `toast.push` as they are built
+  (`push_toast`, on the shared specimen clock); `draw` ticks expiry before each frame and paints the
   stack after the base UI but below any open modal overlay, and
   `input` routes pointer events to `toast.input` before the base
   UI (returning early only when `res.handled`, so outside clicks
@@ -165,8 +164,9 @@ for again {
 - Fixed-buffer text (`set_buf`, event feedback) truncates only on
   UTF-8 rune boundaries: a multi-byte rune is kept whole or dropped,
   never split.
-- Specimen edits and activations apply only after a committed
-  frame; a rolled-back frame never applies them twice.
+- Widgets write specimen state as they are built. Only the work
+  that would change the frame being built (theme toggle, dialog
+  open, Event line) waits in `apply_pending` for the commit.
 - No allocation, teardown, commands, or tasks here: storage is fixed
   inside `State` (256 nodes, 2x8 KiB string halves), and text/present
   stay host-owned.

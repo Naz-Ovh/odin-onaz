@@ -5,6 +5,7 @@
 // partial-vs-full repaint parity. Shared Rig from ui_test.odin.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -18,9 +19,11 @@ tar_text :: proc(r: ^Rig) -> string {
 
 tar_frame :: proc(t: ^testing.T, r: ^Rig, val: string, opts: Text_Area_Opts = {}) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "tar begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = text_area(&r.ctx, "ta", val, opts)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	o := opts
+	o.id = "ta"
+	_ = text_area(&r.ctx, rig_echo(r, val), o)
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "tar commit")
 	if context_needs_ack(&r.ctx) {
@@ -163,7 +166,7 @@ test_ta_click_line2_and_drag_selection :: proc(t: ^testing.T) {
 	tar_frame(t, r, "abcd\nefgh\nijkl", {rows = 4})
 	rect := tar_node(r).c_rect
 	pad := cpad_px(&r.ctx, tar_node(r))
-	half := ta_half_pad(pad)
+	half := ta_pad_y(&r.ctx, tar_node(r).c_pad)
 	lh := tar_line_h(r)
 	// Click line 2 at column 2 (fake text: 6px per byte).
 	cx := rect.x + pad + 2*r.fake.char_w + 1
@@ -253,14 +256,14 @@ test_ta_invalid_border_placeholder_and_rows :: proc(t: ^testing.T) {
 	tar_frame(t, r, "", {placeholder = "type here", invalid = true})
 	n := tar_node(r)
 	lh := tar_line_h(r)
-	testing.expect(t, n.pref_h == sat_add(4*lh, sat_add(ta_half_pad(cpad_px(&r.ctx, n)), ta_half_pad(cpad_px(&r.ctx, n)))), "default rows is 4 lines")
+	testing.expect(t, n.pref_h == sat_add(4*lh, sat_add(ta_pad_y(&r.ctx, n.c_pad), ta_pad_y(&r.ctx, n.c_pad))), "default rows is 4 lines")
 	mid_x := n.c_rect.x + n.c_rect.w/2
 	testing.expect(t, px_at(r, mid_x, n.c_rect.y) == u32(danger_border_of(&r.ctx)), "invalid paints the danger border")
 	pad := cpad_px(&r.ctx, n)
-	inner := canvas.Rect{n.c_rect.x + pad, n.c_rect.y + ta_half_pad(pad), n.c_rect.w - 2*pad, lh}
+	inner := canvas.Rect{n.c_rect.x + pad, n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad), n.c_rect.w - 2*pad, lh}
 	testing.expect(t, count_px(r, inner, r.theme.muted) > 0, "placeholder paints muted when empty")
 	tar_frame(t, r, "x", {rows = 2})
-	testing.expect(t, tar_node(r).pref_h == sat_add(2*lh, sat_add(ta_half_pad(pad), ta_half_pad(pad))), "rows=2 sizes two lines")
+	testing.expect(t, tar_node(r).pref_h == sat_add(2*lh, sat_add(ta_pad_y(&r.ctx, n.c_pad), ta_pad_y(&r.ctx, n.c_pad))), "rows=2 sizes two lines")
 }
 
 @(test)
@@ -293,7 +296,7 @@ test_ta_selection_paint_and_focus_loss :: proc(t: ^testing.T) {
 	pad := cpad_px(&r.ctx, n)
 	lh := tar_line_h(r)
 	probe_x := n.c_rect.x + pad + 1
-	probe_y := n.c_rect.y + ta_half_pad(pad) + lh + 1
+	probe_y := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + lh + 1
 	want := te_over(u32(r.theme.surface), u32(r.theme.selection))
 	testing.expect(t, px_at(r, probe_x, probe_y) == want, "line 2 selection highlight painted")
 	eh, _ := dispatch(&r.ctx, Event(Key{code = .Escape, down = true}))
@@ -302,6 +305,99 @@ test_ta_selection_paint_and_focus_loss :: proc(t: ^testing.T) {
 	testing.expect(t, n2.anchor == n2.caret, "focus loss clears the selection")
 	tar_frame(t, r, tar_text(r), {})
 	testing.expect(t, px_at(r, probe_x, probe_y) == u32(r.theme.surface), "highlight gone after focus loss")
+}
+
+// tar_row_colors reads one pixel per line at x_off from the text start.
+tar_row_colors :: proc(r: ^Rig, x_off: i32) -> (rows: [3]u32) {
+	n := tar_node(r)
+	x := n.c_rect.x + cpad_px(&r.ctx, n) + x_off
+	y := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + 1
+	for i in i32(0) ..< 3 {
+		rows[i] = px_at(r, x, y + i * tar_line_h(r))
+	}
+	return
+}
+
+// tar_drag selects from one offset of text to another with the pointer.
+tar_drag :: proc(t: ^testing.T, r: ^Rig, text: string, from, to: i32) {
+	n := tar_node(r)
+	at :: proc(r: ^Rig, n: ^Node, text: string, off: i32) -> (x, y: i32) {
+		x = n.c_rect.x + cpad_px(&r.ctx, n) + ta_col_px(&r.ctx, text, off, text_style(&r.ctx, false))
+		y = n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + ta_line_index(text, off) * tar_line_h(r) + 1
+		return
+	}
+	x0, y0 := at(r, n, text, from)
+	x1, y1 := at(r, n, text, to)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = x0, y = y0, button = 1}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = x1, y = y1}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = x1, y = y1, button = 1}))
+	testing.expectf(t, tar_node(r).anchor == from && tar_node(r).caret == to, "drag %v to %v selects %v to %v", from, to, tar_node(r).anchor, tar_node(r).caret)
+}
+
+@(test)
+test_ta_selection_marks_only_its_lines :: proc(t: ^testing.T) {
+	Case :: struct {
+		lo, hi:  i32,
+		start:   [3]bool, // marked at the start of the line
+		tail:    [3]bool, // marked right of the text
+	}
+	// offsets: line 1 is 0..<2, line 2 is 3..<5, line 3 is 6..<8
+	cases := [?]Case{
+		{6, 8, {false, false, true}, {false, false, false}},
+		{4, 8, {false, false, true}, {false, true, false}},
+		{3, 8, {false, true, true}, {false, true, false}},
+		{2, 4, {false, true, false}, {true, false, false}},
+		{0, 2, {true, false, false}, {false, false, false}},
+		{0, 8, {true, true, true}, {true, true, false}},
+	}
+	for wrap in ([?]bool{false, true}) {
+		r := rig_make(t)
+		defer rig_free(r)
+		tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+		te_focus(t, r)
+		mark := te_over(u32(r.theme.surface), u32(r.theme.selection))
+		for c in cases {
+			for backwards in ([?]bool{false, true}) {
+				from, to := c.lo, c.hi
+				if backwards {
+					from, to = to, from
+				}
+				tar_drag(t, r, "ab\ncd\nef", from, to)
+				tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+				start, tail := tar_row_colors(r, 1), tar_row_colors(r, 60)
+				for i in 0 ..< 3 {
+					testing.expectf(t, (start[i] == mark) == c.start[i], "wrap %v, %v..%v: start of line %v", wrap, c.lo, c.hi, i + 1)
+					testing.expectf(t, (tail[i] == mark) == c.tail[i], "wrap %v, %v..%v: tail of line %v", wrap, c.lo, c.hi, i + 1)
+				}
+			}
+		}
+	}
+}
+
+@(test)
+test_ta_click_puts_caret_on_the_clicked_line :: proc(t: ^testing.T) {
+	for wrap in ([?]bool{false, true}) {
+		r := rig_make(t)
+		defer rig_free(r)
+		tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+		te_focus(t, r)
+		n := tar_node(r)
+		lh := tar_line_h(r)
+		x := n.c_rect.x + cpad_px(&r.ctx, n)
+		top := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad)
+		for line in i32(0) ..< 3 {
+			for y in ([?]i32{0, lh / 2, lh - 1}) {
+				_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = x, y = top + line * lh + y, button = 1}))
+				_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = x, y = top + line * lh + y, button = 1}))
+				testing.expectf(t, tar_node(r).caret == line * 3, "wrap %v: line %v, y %v gives caret %v", wrap, line + 1, y, tar_node(r).caret)
+			}
+			tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+			rect, ok := ime_caret_rect(&r.ctx)
+			testing.expectf(t, ok && rect.y == top + line * lh && rect.h == lh, "wrap %v: input caret of line %v is at %v", wrap, line + 1, rect)
+			testing.expectf(t, px_at(r, x, top + line * lh) == u32(r.theme.focus), "wrap %v: caret painted at the top of line %v", wrap, line + 1)
+			testing.expectf(t, px_at(r, x, top + line * lh + lh - 1) == u32(r.theme.focus), "wrap %v: caret painted at the end of line %v", wrap, line + 1)
+		}
+	}
 }
 
 @(test)
@@ -315,22 +411,22 @@ test_ta_rollback_pending_edit_once :: proc(t: ^testing.T) {
 	testing.expect(t, tar_text(r) == "XY\nZ", "pending edit in committed buffer")
 	r.fake.fail_measure = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	out2, changed2, _ := text_area(&r.ctx, "ta", "ab\ncd")
-	_ = end(&r.ctx)
-	testing.expect(t, changed2 && out2 == "XY\nZ", "pending edit wins over stale echo")
+	column(&r.ctx, {id = "root", pad = 8})
+	changed := text_area(&r.ctx, rig_echo(r, "ab\ncd"), {id = "ta"})
+	end(&r.ctx)
+	testing.expect(t, changed && strings.to_string(r.field) == "XY\nZ", "edit written during build")
 	c2, _ := frame_end(&r.ctx)
 	testing.expect(t, !c2, "measure failure rolls back")
 	testing.expect(t, tar_text(r) == "XY\nZ", "rollback keeps the committed edit")
 	r.fake.fail_measure = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	out3, changed3, _ := text_area(&r.ctx, "ta", "ab\ncd")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed = text_area(&r.ctx, rig_echo(r, "ab\ncd"), {id = "ta"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == nil, "retry commits")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
-	testing.expect(t, changed3 && out3 == "XY\nZ" && tar_text(r) == "XY\nZ", "edit applied exactly once")
+	testing.expect(t, changed && strings.to_string(r.field) == "XY\nZ" && tar_text(r) == "XY\nZ", "edit applied exactly once")
 }
 
 @(test)
@@ -352,10 +448,10 @@ tar_parity_frame :: proc(t: ^testing.T, r: ^Rig, full: bool) {
 	if full {
 		testing.expect(t, context_damage_all(&r.ctx) == nil, "parity damage_all")
 	}
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = text_area(&r.ctx, "ta", vals[r.step], {rows = 2, placeholder = "hint", invalid = r.step == 1})
-	_ = label(&r.ctx, "lab", "tail")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = text_area(&r.ctx, rig_echo(r, vals[r.step]), {id = "ta", rows = 2, placeholder = "hint", invalid = r.step == 1})
+	label(&r.ctx, "tail", {id = "lab"})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "parity commit")
 	if context_needs_ack(&r.ctx) {

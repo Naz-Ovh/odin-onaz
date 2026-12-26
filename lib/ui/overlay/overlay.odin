@@ -12,6 +12,7 @@ package overlay
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 
 // Kind selects the overlay behaviour and painting.
 Kind :: enum {
@@ -63,7 +64,7 @@ Menu_Item :: struct {
 // non-empty it drives the rows for Dropdown/Select/Context_Menu
 // instead, with Result.index counting into menu_items.
 // selected is the caller's current choice index for Select
-// (checkmark + initial highlight) and the initial highlight for
+// (chosen row + initial highlight) and the initial highlight for
 // Dropdown/Context_Menu. title/body are the Popover/Popup
 // heading and wrapped body text. confirm labels the accepting
 // action ("Dismiss" default for Popover, "OK" default for
@@ -131,7 +132,7 @@ SUBMENU_DELAY_MS :: 250
 MAX_VISIBLE_ROWS :: 8
 
 // SCROLLBAR_MIN_THUMB is the smallest painted scrollbar thumb
-// height (px), matching ui.list.
+// height (logical px), matching ui.list.
 SCROLLBAR_MIN_THUMB :: 12
 
 // MAX_BODY_LINES bounds wrapped Popover/Popup body text.
@@ -140,6 +141,9 @@ MAX_BODY_LINES :: 8
 // SEPARATOR_HEIGHT is the compact Menu_Item separator row
 // height in px (vs a full text row).
 SEPARATOR_HEIGHT :: 9
+
+// SUBMENU_OVERLAP is how far a submenu covers its parent panel.
+SUBMENU_OVERLAP :: 2
 
 // SHORTCUT_GAP is the px gap reserved between a Menu_Item label
 // and its right-aligned shortcut hint when sizing the menu.
@@ -153,6 +157,11 @@ MENU_ICON_GAP :: 8
 
 MENU_GAP :: 4 // px between anchor and an anchored panel
 ACTION_GAP :: 8 // px between info body text and the action row
+// The popup is a dialog: its padding, title size step and gaps.
+POPUP_PAD :: 16
+POPUP_TITLE_GROW :: 2
+POPUP_TITLE_GAP :: 4
+POPUP_ACTION_GAP :: 14
 EDGE_MARGIN :: 8 // px kept from the canvas edge when clamping
 
 @(private)
@@ -160,26 +169,6 @@ Arm :: enum {
 	None,
 	Item,
 	Action,
-}
-
-// Sub_Frame is one open submenu level (U9): its items, keyboard
-// highlight, scroll window, last-drawn geometry, and press arm.
-Sub_Frame :: struct {
-	items:      []Menu_Item,
-	parent_idx: int, // highlighted index in the parent frame
-	highlight:  int,
-	hover:      int,
-	scroll_off: int,
-	visible_n:  int,
-	bounds:     canvas.Rect,
-	row0:       canvas.Rect,
-	geom_valid: bool,
-	row_h:      i32,
-	sep_h:      i32,
-	armed:      bool,
-	arm_idx:    int,
-	arm_button: i32,
-	arm_clicks: i32,
 }
 
 // State is the retained overlay state. The zero value is a valid
@@ -240,6 +229,8 @@ State :: struct {
 	pend_idx:     int,
 	pend_due:     u64,
 	last_tick_ms: u64,
+	// The root panel's opening, restarted by open().
+	appear:       motion.Appear,
 }
 
 // open resets s for cfg and marks it open. The initial highlight

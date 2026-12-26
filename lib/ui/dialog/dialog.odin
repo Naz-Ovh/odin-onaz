@@ -21,15 +21,26 @@ package dialog
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
+
+// Every size here is in logical px (see Config.scale).
 
 // DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when
 // Config.width/height are <= 0 (clamped to the canvas minus the
 // edge margin on small canvases).
-DEFAULT_WIDTH :: 420
+DEFAULT_WIDTH :: 360
 DEFAULT_HEIGHT :: 260
 
 // EDGE_MARGIN is the px kept from the canvas edge when clamping
 // the panel (8px, matching overlay).
+// Padding inside the border, gaps under the title and above the buttons,
+// how much larger the title text is, and the close button inset.
+DIALOG_PAD :: 16
+TITLE_GAP :: 4
+ACTIONS_GAP :: 14
+TITLE_GROW :: 2
+CLOSE_INSET :: 8
+
 EDGE_MARGIN :: 8
 
 // Config is supplied on open() and on every layout()/draw_frame().
@@ -42,6 +53,8 @@ EDGE_MARGIN :: 8
 // non-empty, paint footer buttons at the panel's right inset
 // (secondary left of primary); danger_primary paints the
 // primary button with the theme danger tokens instead of accent.
+// scale is the frame scale in permille; 0 takes the scale of the
+// bound context (bind_context), then 1000. Sizes are logical px.
 Config :: struct {
 	title:               string,
 	width:               i32,
@@ -52,6 +65,7 @@ Config :: struct {
 	primary_label:       string,
 	secondary_label:     string,
 	danger_primary:      bool,
+	scale:               i32,
 }
 
 // Action identifies what closed (or was activated in) a dialog.
@@ -93,6 +107,8 @@ Target :: enum {
 State :: struct {
 	open_flag:   bool,
 	cfg:         Config,
+	// scale is the permille scale of the last layout.
+	scale:       i32,
 	geom_valid:  bool,
 	bounds_rect: canvas.Rect,
 	header_rect: canvas.Rect,
@@ -123,6 +139,9 @@ State :: struct {
 	root:        ui.Node_Handle,
 	bound:       bool,
 	pushed:      bool,
+	// Opening transition and the pose of the last record.
+	appear:      motion.Appear,
+	pose:        motion.Pose,
 }
 
 // open resets s for cfg and marks it open. Keyboard focus starts
@@ -184,6 +203,17 @@ bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle) {
 	if s.bound && s.open_flag && s.cfg.modal {
 		s.pushed = ui.push_modal(s.ctx, s.root)
 	}
+}
+
+// scale_for resolves the permille scale cfg is laid out at.
+scale_for :: proc(s: ^State, cfg: Config) -> i32 {
+	if cfg.scale > 0 {
+		return cfg.scale
+	}
+	if sc := ui.scale_of(s.ctx); sc > 0 {
+		return sc
+	}
+	return 1000
 }
 
 // is_open reports whether s is currently open.

@@ -8,6 +8,7 @@ import "core:time"
 import filedialog "onaz:platform/filedialog"
 import setup_ui "onaz:pack/setup_ui"
 import theme "onaz:ui/theme"
+import text_bridge "onaz:ui/text_bridge"
 
 Demo_Opts :: struct {
 	dark:      bool,
@@ -51,12 +52,12 @@ run :: proc() -> int {
 		theme.init(&th)
 	}
 
-	tb: Text_Bridge
-	if terr := load_text_bridge(&tb); terr != nil {
+	tb: text_bridge.Bridge
+	if terr := text_bridge.load(&tb); terr != nil {
 		fmt.eprintfln("setup_demo: text init failed: %v", terr)
 		return 1
 	}
-	defer unload_text_bridge(&tb)
+	defer text_bridge.unload(&tb)
 
 	demo := Demo_Context{opts = opts}
 	if derr := filedialog.dialogs_init(&demo.dialogs, nil, context.allocator); derr == nil {
@@ -105,7 +106,7 @@ run :: proc() -> int {
 		on_action = on_demo_action,
 		on_tick = on_demo_tick,
 	}
-	if !setup_ui.run_window(cfg, &state, cb, &th, text_iface(&tb), context.allocator) {
+	if !setup_ui.run_window(cfg, &state, cb, &th, text_bridge.iface(&tb), context.allocator) {
 		fmt.eprintln("setup_demo: window exited with error (check WAYLAND_DISPLAY / desktop session)")
 		return 1
 	}

@@ -15,6 +15,7 @@ package toast
 
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
+import "onaz:ui/motion"
 
 // MAX_TOASTS bounds the live stack; pushing past it evicts
 // the oldest toast.
@@ -30,12 +31,18 @@ DEFAULT_DURATION_MS :: 3500
 MAX_MESSAGE :: 128
 MAX_ACTION :: 32
 
-// MAX_TOAST_WIDTH caps a toast card width in px (the canvas
+// Every size here is in logical px (see State.scale).
+
+// MAX_TOAST_WIDTH caps a toast card width (the canvas
 // minus the edge margins caps it further on small canvases).
 MAX_TOAST_WIDTH :: 320
 
 EDGE_MARGIN :: 12 // px kept from the canvas edge (12px spec)
 STACK_GAP :: 8 // px between stacked toasts
+TOAST_PAD_X :: 11 // px inside the border, left and right
+TOAST_PAD_Y :: 8 // px inside the border, above and below
+TOAST_GAP :: 10 // px between message, action and dismiss
+TOAST_LINE_H :: 18 // px; the least content height
 
 // Kind selects the semantic tint of a toast.
 Kind :: enum {
@@ -81,14 +88,17 @@ Slot :: struct {
 	rect:         canvas.Rect,
 	action_rect:  canvas.Rect,
 	dismiss_rect: canvas.Rect,
+	appear:       motion.Appear,
 }
 
 // State is the retained toast stack. The zero value is a
 // valid empty stack anchored at Bottom_Right. corner may be
 // set by the caller at any time; it takes effect on the next
-// draw. Slots are kept compacted oldest-first.
+// draw. Slots are kept compacted oldest-first. scale is the
+// frame scale in permille (ui.scale_of; 0 = 1000), set like corner.
 State :: struct {
 	corner:       Corner,
+	scale:        i32,
 	slots:        [MAX_TOASTS]Slot,
 	live:         int,
 	next_id:      u32,

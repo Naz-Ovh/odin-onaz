@@ -4,6 +4,7 @@
 // progress-cell trailing text, segmented active fill.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -23,13 +24,13 @@ test_pola_scrollbar_lane_reserved_shrinks_content :: proc(t: ^testing.T) {
 }
 
 pola_fits_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
-	_, _ = button(&r.ctx, "only", "Only", {})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
+	_ = button(&r.ctx, "Only", {id = "only"})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -45,13 +46,14 @@ test_pola_scrollbar_no_lane_when_content_fits :: proc(t: ^testing.T) {
 }
 
 pola_toolbar_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	_ = row(&r.ctx, "tb", {gap = 4, pad = 0})
-	_, _ = button(&r.ctx, "add", "Add", {align = .Center, style = {has_height = true, height = 32}})
-	_ = separator(&r.ctx, "sep", {vertical = true, align = .Center})
-	_, _ = search_field(&r.ctx, "search", "", {placeholder = "Search", style = {has_width = true, width = 120, has_height = true, height = 32}})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	row(&r.ctx, {id = "tb", gap = 4, pad = 0})
+	_ = button(&r.ctx, "Add", {id = "add", align = .Center, style = {height = 32}})
+	separator(&r.ctx, {id = "sep", vertical = true, align = .Center})
+	query: strings.Builder
+	_ = search_field(&r.ctx, &query, {id = "search", placeholder = "Search", style = {width = 120, height = 32}})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -90,9 +92,10 @@ test_pola_progress_text_prefers_pct :: proc(t: ^testing.T) {
 pola_seg_labels := [3]string{"1", "4", "8"}
 
 pola_seg_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 0, pad = 8})
-	_, _, _ = segmented(&r.ctx, "seg", pola_seg_labels[:], 2, {align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 8})
+	active := 2
+		_ = segmented(&r.ctx, pola_seg_labels[:], &active, {id = "seg", align = .Start})
+	end(&r.ctx)
 }
 
 @(test)
@@ -113,16 +116,16 @@ test_pola_segmented_active_fill_visible :: proc(t: ^testing.T) {
 	iy := idle_rect.y + idle_rect.h / 2
 	testing.expect(t, px_at(r, ax, ay) == u32(r.theme.raised), "active segment interior paints the raised fill")
 	testing.expect(t, px_at(r, ix, iy) != px_at(r, ax, ay), "idle segment differs from the active fill")
-	testing.expect(t, px_at(r, ix, iy) == u32(r.theme.pressed), "idle segment shows the track fill")
+	testing.expect(t, px_at(r, ix, iy) == over(r.theme.surface, r.theme.hover_weak), "idle segment shows the track fill")
 	_ = canvas.Rect{}
 }
 
 disabled_ghost_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 8, pad = 8})
-	_, _ = button(&r.ctx, "ghost-btn", "Disabled", {kind = .Ghost, disabled = true})
-	_, _ = icon_button(&r.ctx, "ghost-ico", .Play, "Play", {kind = .Ghost, disabled = true, style = {has_width = true, width = 32, has_height = true, height = 32}})
-	_, _ = button(&r.ctx, "def-btn", "Default", {disabled = true})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 8, pad = 8})
+	_ = button(&r.ctx, "Disabled", {id = "ghost-btn", kind = .Ghost, disabled = true})
+	_ = icon_button(&r.ctx, .Play, "Play", {id = "ghost-ico", kind = .Ghost, disabled = true, style = {width = 32, height = 32}})
+	_ = button(&r.ctx, "Default", {id = "def-btn", disabled = true})
+	end(&r.ctx)
 }
 
 @(test)
@@ -142,8 +145,8 @@ test_disabled_ghost_button_no_fill_or_border :: proc(t: ^testing.T) {
 	def_idx := find_id(&r.ctx, "def-btn")
 	testing.expect(t, def_idx >= 0, "disabled default button exists")
 	dr := r.ctx.nodes[def_idx].c_rect
-	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == u32(r.theme.border), "disabled default button keeps border")
-	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == u32(disabled_bg_of(&r.ctx)), "disabled default button keeps disabled fill")
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y) == over(r.theme.surface, faded(r.theme.line_strong)), "disabled default button keeps border")
+	testing.expect(t, px_at(r, dr.x + dr.w / 2, dr.y + 2) == over(r.theme.surface, faded(r.theme.control_bg)), "disabled default button keeps its faded fill")
 }
 
 flat_table_cols := [2]Table_Column{
@@ -161,12 +164,13 @@ flat_table_cell :: proc(user: rawptr, row, col: int, buf: []u8) -> Table_Cell {
 
 flat_and_border_draw :: proc(r: ^Rig) {
 	custom := canvas.rgba(0xaa, 0x33, 0x44, 0xff)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 4})
-	_ = container(&r.ctx, "cbox", {bordered = true, pad = 4, style = {border = custom, has_height = true, height = 20}})
-	_ = end(&r.ctx)
-	_ = separator(&r.ctx, "csep", {style = {border = custom}})
-	_, _ = table_rich(&r.ctx, "ftbl", flat_table_cols[:], 1, -1, nil, flat_table_cell, {flat = true, row_height = 44, grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 4})
+	container(&r.ctx, {id = "cbox", bordered = true, pad = 4, style = {border = custom, height = 20}})
+	end(&r.ctx)
+	separator(&r.ctx, {id = "csep", style = {border = custom}})
+	sel := -1
+	_ = table(&r.ctx, flat_table_cols[:], 1, &sel, nil, nil, {id = "ftbl", flat = true, row_height = 44, grow = 1, rich_cell = flat_table_cell})
+	end(&r.ctx)
 }
 
 @(test)
@@ -185,9 +189,10 @@ test_flat_table_and_style_borders :: proc(t: ^testing.T) {
 }
 
 search_icon_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = search_field(&r.ctx, "sf", "", {placeholder = "Search", icon_ref = icon_ref_builtin(.Search), style = {has_width = true, width = 180, has_height = true, height = 32}})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	query: strings.Builder
+	_ = search_field(&r.ctx, &query, {id = "sf", placeholder = "Search", icon = canvas.Icon.Search, style = {width = 180, height = 32}})
+	end(&r.ctx)
 }
 
 @(test)
@@ -209,9 +214,9 @@ test_search_field_leading_icon :: proc(t: ^testing.T) {
 }
 
 icon_inset_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = icon_button(&r.ctx, "ib", .Play, "Play", {kind = .Ghost, style = {has_width = true, width = 32, has_height = true, height = 32, has_pad_x = true, pad_x = 8, ink = r.theme.muted}})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = icon_button(&r.ctx, .Play, "Play", {id = "ib", kind = .Ghost, style = {width = 32, height = 32, pad_x = 8, ink = r.theme.muted}})
+	end(&r.ctx)
 }
 
 @(test)

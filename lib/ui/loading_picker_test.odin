@@ -21,26 +21,26 @@ lp_end :: proc(t: ^testing.T, r: ^Rig) {
 
 lp_frame_spinner :: proc(t: ^testing.T, r: ^Rig, kind: Loading_Kind, phase: f32, size: i32, label: string) {
 	lp_begin(t, r)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = spinner(&r.ctx, "sp", phase, {kind = kind, size = size, label = label})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	spinner(&r.ctx, phase, {id = "sp", kind = kind, size = size, label = label})
+	end(&r.ctx)
 	lp_end(t, r)
 }
 
 lp_frame_button :: proc(t: ^testing.T, r: ^Rig, loading: bool, kind: Loading_Kind, phase: f32, loading_label: string) -> bool {
 	lp_begin(t, r)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	clicked, _ := button(&r.ctx, "btn", "Save", {kind = .Primary, loading = loading, loading_kind = kind, loading_label = loading_label, loading_phase = phase})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	clicked := button(&r.ctx, "Save", {id = "btn", kind = .Primary, loading = loading, loading_kind = kind, loading_label = loading_label, loading_phase = phase})
+	end(&r.ctx)
 	lp_end(t, r)
 	return clicked
 }
 
 lp_frame_picker :: proc(t: ^testing.T, r: ^Rig, selected: string, disabled: bool) -> File_Picker_Result {
 	lp_begin(t, r)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	res, _ := file_picker(&r.ctx, "pick", selected, {placeholder = "Drop file here", accept = ".png", disabled = disabled})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	res := file_picker(&r.ctx, selected, {id = "pick", placeholder = "Drop file here", accept = ".png", disabled = disabled})
+	end(&r.ctx)
 	lp_end(t, r)
 	return res
 }
@@ -265,16 +265,19 @@ test_file_picker_drop_rollback_safe :: proc(t: ^testing.T) {
 	rect := r.ctx.nodes[idx].c_rect
 	cx, cy := center_of(rect)
 	_, _ = dispatch(&r.ctx, Event(File_Drop{x = cx, y = cy, path = "/tmp/keep.png"}))
-	// A dup-id frame rolls back; the drop latch must survive.
+	// A failed frame rolls back; the drop latch must survive.
 	lp_begin(t, r)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	res1, _ := file_picker(&r.ctx, "pick", "", {})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	res1 := file_picker(&r.ctx, "", {id = "pick"})
 	testing.expect(t, res1.dropped && res1.dropped_path == "/tmp/keep.png", "provisional drop before rollback")
-	_, _ = button(&r.ctx, "dup", "A")
-	_, _ = button(&r.ctx, "dup", "B")
-	_ = end(&r.ctx)
+	_ = button(&r.ctx, "A", {id = "dup"})
+	_ = button(&r.ctx, "B", {id = "dup"})
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "a repeated id is numbered, no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr != nil, "dup frame rolls back")
+	testing.expect(t, !committed && ferr != nil, "failed frame rolls back")
 	res2 := lp_frame_picker(t, r, "", false)
 	testing.expect(t, res2.dropped && res2.dropped_path == "/tmp/keep.png", "drop survives rollback")
 	// Consumed exactly once after the successful commit.

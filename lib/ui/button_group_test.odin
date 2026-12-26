@@ -10,79 +10,79 @@ import "onaz:gfx/canvas"
 // --- shared draws ---
 
 bg_h_default :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	_, _ = button(&r.ctx, "ga", "Cut", {align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {align = .Start})
-	_, _ = button(&r.ctx, "gc", "Paste", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	_ = button(&r.ctx, "Cut", {id = "ga", align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "gc", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_h_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gc", "Paste", {kind = .Primary, align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "gc", kind = .Primary, align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_v_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {vertical = true, rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary})
-	_, _ = button(&r.ctx, "gc", "Paste", {kind = .Primary})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", vertical = true, rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary})
+	_ = button(&r.ctx, "Paste", {id = "gc", kind = .Primary})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_single_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "only", "Only", {kind = .Primary, align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Only", {id = "only", kind = .Primary, align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_hover :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	_, _ = button(&r.ctx, "ha", "Cut", {align = .Start})
-	_, _ = button(&r.ctx, "hm", "Copy", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "hc", "Paste", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	_ = button(&r.ctx, "Cut", {id = "ha", align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "hm", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "hc", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_clicks :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	ca, _ := button(&r.ctx, "ga", "Cut", {align = .Start})
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	ca := button(&r.ctx, "Cut", {id = "ga", align = .Start})
 	if ca {
 		r.step += 1
 	}
-	cb, _ := button(&r.ctx, "gb", "Copy", {align = .Start})
+	cb := button(&r.ctx, "Copy", {id = "gb", align = .Start})
 	if cb {
 		r.step += 10
 	}
-	cc, _ := button(&r.ctx, "gc", "Paste", {align = .Start})
+	cc := button(&r.ctx, "Paste", {id = "gc", align = .Start})
 	if cc {
 		r.step += 100
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_hidden :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary, align = .Start, hidden = r.step >= 1})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary, align = .Start, hidden = r.step >= 1})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -91,10 +91,10 @@ test_button_full_pill_pixels :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "pill", "Pill", {kind = .Primary, rounding = .Full, align = .Start})
-		_, _ = button(&r.ctx, "def", "Pill", {kind = .Primary, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Pill", {id = "pill", kind = .Primary, rounding = .Full, align = .Start})
+		_ = button(&r.ctx, "Pill", {id = "def", kind = .Primary, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -105,7 +105,7 @@ test_button_full_pill_pixels :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, pill.c_rect.x + 2, pill.c_rect.y + 2) == u32(th.surface), "pill second corner pixel outside the arc")
 	testing.expect(t, px_at(r, pill.c_rect.x + 8, pill.c_rect.y + 3) == u32(th.accent), "pill interior inside the arc")
 	testing.expect(t, px_at(r, pill.c_rect.x + pill.c_rect.w / 2, pill.c_rect.y) == u32(th.accent), "pill top middle filled")
-	testing.expect(t, px_at(r, def.x + 1, def.y + 1) == u32(th.accent), "default radius keeps its corner pixel")
+	testing.expect(t, px_at(r, def.x + 2, def.y + 2) == u32(th.accent), "default radius keeps its corner pixel")
 	// Direct resolution: Full follows the rect height, Custom scales.
 	r.ctx.scale = 2000
 	full := own_button_corners(&r.ctx, .Full, {}, {0, 0, 80, 24})
@@ -120,9 +120,9 @@ test_button_custom_asymmetric_pixels :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "asym", "Asym", {kind = .Primary, rounding = .Custom, corners = {12, 0, 0, 0}, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Asym", {id = "asym", kind = .Primary, rounding = .Custom, corners = {12, 0, 0, 0}, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -137,14 +137,14 @@ test_button_custom_asymmetric_pixels :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, rect.x + rect.w / 2, rect.y) == u32(th.accent), "custom top edge filled")
 	// Changing only the corners damages and repaints (Default again).
 	draw_def :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "asym", "Asym", {kind = .Primary, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Asym", {id = "asym", kind = .Primary, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_def)
 	n2 := r.ctx.nodes[find_id(&r.ctx, "asym")]
 	testing.expect(t, n2.c_rounding == .Default, "rounding mode switches back to Default")
-	testing.expect(t, px_at(r, rect.x + 1, rect.y + 1) == u32(th.accent), "Default corner pixel repainted after switch")
+	testing.expect(t, px_at(r, rect.x + 2, rect.y + 2) == u32(th.accent), "Default corner pixel repainted after switch")
 }
 
 @(test)
@@ -160,10 +160,10 @@ test_button_group_horizontal_seam :: proc(t: ^testing.T) {
 	testing.expect(t, gb.x == ga.x + ga.w - 1, "horizontal group overlaps by 1px (ga/gb)")
 	testing.expect(t, gc.x == gb.x + gb.w - 1, "horizontal group overlaps by 1px (gb/gc)")
 	midy := ga.y + ga.h / 2
-	testing.expect(t, px_at(r, gb.x, midy) == u32(th.border), "shared seam is the single border column")
+	testing.expect(t, px_at(r, gb.x, midy) == u32(th.line_strong), "shared seam is the single border column")
 	testing.expect(t, px_at(r, gb.x - 1, midy) == u32(th.surface), "no second border column before the seam")
 	testing.expect(t, px_at(r, gb.x + 1, midy) == u32(th.surface), "no second border column after the seam")
-	testing.expect(t, px_at(r, gc.x, midy) == u32(th.border), "second seam is the single border column")
+	testing.expect(t, px_at(r, gc.x, midy) == u32(th.line_strong), "second seam is the single border column")
 	testing.expect(t, px_at(r, gc.x - 1, midy) == u32(th.surface), "no double seam at the second join")
 	gidx := find_id(&r.ctx, "grp")
 	testing.expect(t, gidx >= 0 && r.ctx.nodes[gidx].kind == .Button_Group, "group node committed")
@@ -257,12 +257,12 @@ test_button_group_hovered_on_top_and_focus :: proc(t: ^testing.T) {
 	hm := r.ctx.nodes[find_id(&r.ctx, "hm")].c_rect
 	hc := r.ctx.nodes[find_id(&r.ctx, "hc")].c_rect
 	midy := hm.y + hm.h / 2
-	testing.expect(t, px_at(r, hc.x, midy) == u32(th.border), "rest seam right of middle is the next button border")
+	testing.expect(t, px_at(r, hc.x, midy) == u32(th.line_strong), "rest seam right of middle is the next button border")
 	mcx, mcy := center_of(hm)
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = mcx, y = mcy}))
 	rig_frame(t, r, bg_hover)
-	testing.expect(t, px_at(r, hc.x, midy) == u32(tint(th.accent, 10)), "hovered middle repaints its seam on top")
-	testing.expect(t, px_at(r, hc.x, midy) != u32(th.border), "hovered seam is not overwritten by the next sibling")
+	testing.expect(t, px_at(r, hc.x, midy) == u32(th.accent_hover), "hovered middle repaints its seam on top")
+	testing.expect(t, px_at(r, hc.x, midy) != u32(th.line_strong), "hovered seam is not overwritten by the next sibling")
 	// Focus the middle button: its ring survives the next sibling.
 	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = 199, y = 199}))
 	for _ in 0..<2 {
@@ -271,8 +271,8 @@ test_button_group_hovered_on_top_and_focus :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, r.ctx.focus_idx == find_id(&r.ctx, "hm"), "middle grouped button focused")
 	rig_frame(t, r, bg_hover)
-	testing.expect(t, px_at(r, hm.x + hm.w, midy) == u32(th.accent_text), "focused middle ring pixel outside its right edge")
-	testing.expect(t, px_at(r, hm.x + hm.w - 1, midy) == u32(th.accent_text), "focused middle seam column carries the ring")
+	testing.expect(t, px_at(r, hm.x + hm.w + 2, midy) == u32(th.focus), "focused middle ring pixel outside its right edge")
+	testing.expect(t, px_at(r, hm.x + hm.w + 3, midy) == u32(th.focus), "focused middle ring is two columns")
 }
 
 @(test)
@@ -362,12 +362,12 @@ test_button_group_no_alloc :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = button_group(&r.ctx, "grp", {rounding = .Full})
-		_, _ = button(&r.ctx, "ga", "Cut", {align = .Start})
-		_, _ = button(&r.ctx, "gb", "Copy", {align = .Start})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		button_group(&r.ctx, {id = "grp", rounding = .Full})
+		_ = button(&r.ctx, "Cut", {id = "ga", align = .Start})
+		_ = button(&r.ctx, "Copy", {id = "gb", align = .Start})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	testing.expect(t, context_damage_all(&r.ctx) == nil)

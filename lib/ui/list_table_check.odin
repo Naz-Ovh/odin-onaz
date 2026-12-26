@@ -9,6 +9,8 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
+import theme "onaz:ui/theme"
 
 LT_CHECK_BOX :: 16
 LT_CHECK_CHEV :: 16
@@ -58,6 +60,27 @@ lt_check_layout :: proc(ctx: ^Context, cell: Table_Cell, rect: canvas.Rect, alig
 	return
 }
 
+// lt_record_chevron records a right/down/up chevron into l.
+lt_record_chevron :: proc(l: ^dl.List, rect: canvas.Rect, st: Chevron_State, col: canvas.Color) {
+	if rect.w <= 0 || rect.h <= 0 || st == .None {
+		return
+	}
+	w := f32(max(1, rect.w))
+	h := f32(max(1, rect.h))
+	x0, y0 := f32(rect.x), f32(rect.y)
+	pts: [3][2]f32
+	switch st {
+	case .Right:
+		pts = {{x0 + 0.35 * w, y0 + 0.25 * h}, {x0 + 0.65 * w, y0 + 0.5 * h}, {x0 + 0.35 * w, y0 + 0.75 * h}}
+	case .Down:
+		pts = {{x0 + 0.25 * w, y0 + 0.35 * h}, {x0 + 0.5 * w, y0 + 0.65 * h}, {x0 + 0.75 * w, y0 + 0.35 * h}}
+	case .Up:
+		pts = {{x0 + 0.25 * w, y0 + 0.65 * h}, {x0 + 0.5 * w, y0 + 0.35 * h}, {x0 + 0.75 * w, y0 + 0.65 * h}}
+	case .None:
+	}
+	dl.stroke_polyline(l, pts[:], 2, col)
+}
+
 // lt_paint_chevron strokes a right/down chevron in rect.
 lt_paint_chevron :: proc(c: ^canvas.Canvas, rect: canvas.Rect, st: Chevron_State, col: canvas.Color) {
 	if rect.w <= 0 || rect.h <= 0 || st == .None {
@@ -83,21 +106,21 @@ lt_paint_chevron :: proc(c: ^canvas.Canvas, rect: canvas.Rect, st: Chevron_State
 // optional label, mirroring paint_checkbox's box/marks.
 lt_paint_check_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, rect: canvas.Rect, align: Table_Align) -> Error {
 	chev, box, text_x := lt_check_layout(ctx, cell, rect, align)
-	c := &ctx.surface
 	if chev.w > 0 {
-		lt_paint_chevron(c, chev, cell.chevron, lt_rich_icon_color(ctx, n, row, cell))
+		lt_record_chevron(ctx.dl, chev, cell.chevron, lt_rich_icon_color(ctx, n, row, cell))
 	}
 	if box.w > 0 && box.h > 0 {
-		rad := min(scale_px(ctx, ctx.theme.radius), min(box.w, box.h) / 2)
+		rad := min(scale_px(ctx, theme.radius_s_of(ctx.theme)), min(box.w, box.h) / 2)
 		if n.c_disabled {
-			canvas.fill_rounded_rect(c, box, rad, disabled_bg_of(ctx))
+			dl.fill_rounded_rect(ctx.dl, box, rad, disabled_bg_of(ctx))
 			paint_border(ctx, box, rad, ctx.theme.border, ctx.theme.border)
 		} else if cell.check != .Unchecked {
-			canvas.fill_rounded_rect(c, box, rad, ctx.theme.accent)
-			paint_border(ctx, box, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
+			dl.fill_rounded_rect(ctx.dl, box, rad, ctx.theme.accent)
+			paint_border(ctx, box, rad, ctx.theme.accent, ctx.theme.accent)
 		} else {
-			canvas.fill_rounded_rect(c, box, rad, ctx.theme.surface)
-			paint_border(ctx, box, rad, border_bottom_of(ctx), border_bottom_of(ctx))
+			dl.fill_rounded_rect(ctx.dl, box, rad, theme.field_bg_of(ctx.theme))
+			line := theme.control_outline_of(ctx.theme)
+			paint_border(ctx, box, rad, line, line)
 		}
 		bw, bh := f32(box.w), f32(box.h)
 		bx, by := f32(box.x), f32(box.y)
@@ -109,9 +132,9 @@ lt_paint_check_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell,
 		switch cell.check {
 		case .Checked:
 			pts := [3][2]f32{{bx + 0.22 * bw, by + 0.53 * bh}, {bx + 0.41 * bw, by + 0.72 * bh}, {bx + 0.78 * bw, by + 0.28 * bh}}
-			canvas.stroke_polyline(c, pts[:], lw, mark)
+			dl.stroke_polyline(ctx.dl, pts[:], lw, mark)
 		case .Partial:
-			canvas.stroke_line(c, bx + 0.22 * bw, by + 0.5 * bh, bx + 0.78 * bw, by + 0.5 * bh, lw, mark)
+			dl.stroke_line(ctx.dl, bx + 0.22 * bw, by + 0.5 * bh, bx + 0.78 * bw, by + 0.5 * bh, lw, mark)
 		case .Unchecked:
 		}
 	}
@@ -168,14 +191,14 @@ lt_cell_click_at :: proc(ctx: ^Context, n: ^Node, row: i32, col: i32, x: i32, y:
 // lt_cell_pending_set/get pack the pending cell click into
 // the node's kind-scoped edit_* ints (see file header).
 lt_cell_pending_set :: proc(n: ^Node, row: i32, col: i32, part: Cell_Click_Part, state: Check_State) {
-	n.edit_start = int(row) + 1
-	n.edit_len = int(col)
-	n.edit_cap = int(part) + int(state) * 4
+	n.edit_start = row + 1
+	n.edit_len = col
+	n.edit_cap = i32(part) + i32(state) * 4
 }
 
 lt_cell_pending_get :: proc(n: ^Node) -> (row: int, col: int, part: Cell_Click_Part, state: Check_State, ok: bool) {
 	if n.edit_start <= 0 {
 		return -1, -1, .None, .Unchecked, false
 	}
-	return n.edit_start - 1, n.edit_len, Cell_Click_Part(n.edit_cap % 4), Check_State(n.edit_cap / 4), true
+	return int(n.edit_start) - 1, int(n.edit_len), Cell_Click_Part(n.edit_cap % 4), Check_State(n.edit_cap / 4), true
 }

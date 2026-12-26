@@ -5,6 +5,7 @@ package ui
 
 import "base:runtime"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // Error is the shared-nil result union of every fallible proc here.
@@ -20,7 +21,6 @@ Ui_Error :: enum {
 	Bad_Config,
 	Bad_Theme,
 	Bad_Id,
-	Duplicate_Id,
 	Frame_Order,
 	Out_Of_Nodes,
 	Out_Of_Strings,
@@ -30,7 +30,7 @@ Ui_Error :: enum {
 }
 
 // Kind identifies what a retained node is.
-Kind :: enum {
+Kind :: enum u8 {
 	Root,
 	Column,
 	Row,
@@ -79,7 +79,7 @@ Kind :: enum {
 }
 
 // Align is cross-axis placement inside a row/column.
-Align :: enum {
+Align :: enum u8 {
 	Stretch,
 	Start,
 	Center,
@@ -98,7 +98,7 @@ Button_Kind :: enum {
 // theme.radius, Full is a pill (radius = height/2), Custom uses
 // the per-corner radii on the opts. The zero value is Default, so
 // existing callers keep the shipped look.
-Button_Rounding :: enum {
+Button_Rounding :: enum u8 {
 	Default,
 	Full,
 	Custom,
@@ -166,6 +166,9 @@ Text_Iface :: struct {
 	draw:         proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: Error),
 	metrics:      proc(ctx: rawptr, style: Text_Style) -> (ascent, descent, line_h: i32),
 	step_cluster: proc(ctx: rawptr, text: string, off: i32, dir: i32) -> i32,
+	// Optional: capital height in the unit of metrics. Nil (or zero) centres
+	// one-line text by its line box instead (see text_baseline).
+	cap_height: proc(ctx: rawptr, style: Text_Style) -> i32,
 	layout:           proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, out: []Para_Line) -> (count: int, err: Error),
 	caret:            proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, off: i32, downstream: bool) -> (x, y, h, line: i32, err: Error),
 	offset_for_point: proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, x, y: i32) -> (off: i32, err: Error),
@@ -183,15 +186,19 @@ Clipboard_Iface :: struct {
 	set: proc(ctx: rawptr, text: string) -> bool,
 }
 
+// Overlay_Record_Fn records host-side overlays into list after base UI nodes.
+Overlay_Record_Fn :: proc(user: rawptr, list: ^dl.List, width, height: i32)
+
 // Config binds caller storage. nodes/strings/damage are never grown
 // or freed by the core; theme must outlive the context.
 Config :: struct {
-	nodes:     []Node,
-	strings_a: []u8,
-	strings_b: []u8,
-	damage:    []canvas.Rect,
-	theme:     ^theme.Theme,
-	text:      Text_Iface,
+	nodes:        []Node,
+	strings_a:    []u8,
+	strings_b:    []u8,
+	damage:       []canvas.Rect,
+	display_list: ^dl.List,
+	theme:        ^theme.Theme,
+	text:         Text_Iface,
 	clipboard: Clipboard_Iface,
 	// Caller shortcut registry storage (see shortcuts.odin).
 	// nil/empty disables shortcuts; borrowed, never grown.
@@ -239,6 +246,10 @@ Config :: struct {
 }
 
 MAX_DEPTH :: 128
+
+// OPEN_SITES bounds the depths whose container location is kept; a
+// deeper container left open reports none.
+OPEN_SITES :: 32
 FAILED_RECTS_MAX :: 16
 
 // Context is one window surface's retained UI state. The zero value
@@ -259,6 +270,14 @@ Context :: struct {
 	dmg_store:   []canvas.Rect,
 	dmg_w:       i32,
 	dmg_h:       i32,
+	dl:          ^dl.List,
+	dl_force_full: bool,
+	dl_paint_ok:   bool,
+	ui_dirty:      bool,
+	overlay_record: Overlay_Record_Fn,
+	overlay_user:   rawptr,
+	canvas_view_ver:   u64,
+	canvas_view_dirty: bool,
 	// Text measurement cache bindings (perf_cache.odin):
 	// caller storage from Config (nil disables caching).
 	mcache: []Measure_Cache_Entry,
@@ -266,23 +285,19 @@ Context :: struct {
 	free_head:   i32, // slab free list via Node.free_next, -1 = empty
 	in_frame:    bool,
 	latched:     Error,
+	latched_loc: runtime.Source_Code_Location, // zero when latched has no call site
 	frame_stamp: u32,
 	stack:       [MAX_DEPTH]i32,
 	stack_len:   int,
+	clicked_idx: i32, // last primitive that returned clicked, 0 = none
+	built_idx:   i32, // last primitive built, 0 = none
+	redraw_due:  bool, // a control wrote an app value in the last frame
+	stack_loc:   [OPEN_SITES]runtime.Source_Code_Location, // where each open container was made
 	surface:     canvas.Canvas,
 	scale:       i32,
 	focus_idx:     i32,
 	focus_gen:     u32,
 	focus_visible: bool, // true for keyboard/a11y focus; pointer focus hides non-text outlines
-	// Last committed focus outline snapshot (expanded outset
-	// rect + ancestor outline clip, device px). Commits compare
-	// against it and damage the outset only when validity,
-	// bounds or clip actually changed — stable idle adds no
-	// damage (frame.odin damage_focus_bounds). Cleared on
-	// resize/scale change in frame_begin.
-	prev_focus_outset: canvas.Rect,
-	prev_focus_clip:   canvas.Rect,
-	prev_focus_valid:  bool,
 	capture_idx: i32,
 	capture_gen: u32,
 	hover_idx:   i32,
@@ -349,10 +364,15 @@ Context :: struct {
 	// binding plus the injected host clock. The clock is
 	// unset until the first context_tick, which keeps
 	// single-frame snapshot renders settled.
-	anims:           []Anim_Entry,
-	reduced_motion:  bool,
-	anim_clock_set:  bool,
-	anim_now_ms:     u64,
+	anims:                  []Anim_Entry,
+	reduced_motion:         bool,
+	anim_clock_set:         bool,
+	anim_now_ns:            u64,
+	anim_frame_interval_ns: u64,
+	wheel_rem_x:            i64,
+	wheel_rem_y:            i64,
+	wheel_last_ns:          u64,
+	wheel_last_node:        i32,
 	// Accessibility snapshot state (a11y.odin): bindings plus
 	// the live counts. All zero/inert while a11y_enabled is
 	// false, which is the default for every existing host.
@@ -382,11 +402,15 @@ Context :: struct {
 	ime_hi:     i32,
 	// Tree-view callback side pool binding (Config.tree_cbs).
 	tree_cbs: []Tree_Entry,
-	// Last painted combo popup panel union (combo_box.odin):
-	// frame_begin re-damages it so a closing/moving panel
-	// repaints cleanly; the popup pass refreshes it.
-	combo_panel_rect:  canvas.Rect,
-	combo_panel_valid: bool,
+	// Scroll-blit previous-frame pixels and buffer-age stale rects.
+	prev_pixels:      []u32,
+	prev_width:       i32,
+	prev_height:      i32,
+	prev_stride:      i32,
+	has_prev_surface: bool,
+	stale_rects:      [32]canvas.Rect,
+	stale_count:      int,
+	stale_overflow:   bool,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -411,6 +435,7 @@ slice_string :: proc(half: []u8, start: int, len_: int) -> string {
 latch :: proc(ctx: ^Context, err: Error) -> Error {
 	if ctx.latched == nil {
 		ctx.latched = err
+		ctx.latched_loc = {}
 	}
 	return ctx.latched
 }
@@ -462,68 +487,6 @@ scale_at :: proc(scale: i32, logical: i32) -> i32 {
 	return i32(v)
 }
 
-// add_damage clips and accumulates one rect in committed damage.
-add_damage :: proc(ctx: ^Context, r: canvas.Rect) {
-	if !dmg_ready(ctx) {
-		return
-	}
-	derr := canvas.damage_add(&ctx.damage, r)
-	if derr != .None {
-		latch(ctx, Ui_Error.Bad_Input)
-	}
-}
-
-dmg_ready :: proc(ctx: ^Context) -> bool {
-	return ctx.dmg_w > 0 && ctx.dmg_h > 0
-}
-
-// context_damage_all marks the whole surface dirty. A host that
-// switches to a fresh/cleared backing buffer must call this (or
-// present into a buffer that still holds the previous frame):
-// incremental paint only repaints damage rects.
-@(require_results)
-context_damage_all :: proc(ctx: ^Context) -> Error {
-	if ctx == nil || !ctx.initialized {
-		return Ui_Error.Bad_Config
-	}
-	if !dmg_ready(ctx) {
-		return Ui_Error.Bad_Input
-	}
-	add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
-	if ctx.latched != nil {
-		e := ctx.latched
-		ctx.latched = nil
-		return e
-	}
-	return nil
-}
-
-// context_damage_rects returns the live painted damage rects
-// (clipped, pairwise disjoint) awaiting ack, or nil when the
-// context is uninitialised. The slice is valid until the next
-// context_present_ack, dispatch or frame_begin; hosts use it to
-// present only the repainted regions.
-context_damage_rects :: proc(ctx: ^Context) -> []canvas.Rect {
-	if ctx == nil || !ctx.initialized {
-		return nil
-	}
-	return canvas.damage_rects(&ctx.damage)
-}
-
-// context_theme_changed damages the whole surface after the host
-// mutated its Theme (light/dark/accent) and repaints with new tokens.
-@(require_results)
-context_theme_changed :: proc(ctx: ^Context) -> Error {
-	if ctx == nil || !ctx.initialized {
-		return Ui_Error.Bad_Config
-	}
-	ctx.theme_gen += 1
-	if ctx.theme_gen == 0 {
-		ctx.theme_gen = 1
-	}
-	return context_damage_all(ctx)
-}
-
 // context_init binds caller storage after validating it. On error
 // the context is left uninitialised and nothing was allocated.
 @(require_results)
@@ -534,6 +497,8 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx^ = {}
 	if len(cfg.nodes) < 1 || len(cfg.strings_a) == 0 ||
 	   len(cfg.strings_a) != len(cfg.strings_b) || len(cfg.damage) == 0 ||
+	   len(cfg.strings_a) > int(max(i32)) || // nodes keep i32 text offsets
+	   cfg.display_list == nil ||
 	   cfg.theme == nil || !theme.valid(cfg.theme) ||
 	   cfg.text.measure == nil || cfg.text.draw == nil || cfg.text.metrics == nil {
 		return Ui_Error.Bad_Config
@@ -553,11 +518,15 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.mcache = cfg.measure_cache
 	ctx.pcache = cfg.para_cache
 	ctx.dmg_store = cfg.damage
+	ctx.dl = cfg.display_list
+	ctx.dl_force_full = true
+	ctx.ui_dirty = true
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
 	ctx.hover_idx = -1
 	ctx.drag_col = -1
 	ctx.last_click_idx = -1
+	ctx.wheel_last_node = -1
 	ctx.double_click_ms = cfg.double_click_ms if cfg.double_click_ms > 0 else DEFAULT_DOUBLE_CLICK_MS
 	ctx.double_click_dist = cfg.double_click_dist if cfg.double_click_dist > 0 else DEFAULT_DOUBLE_CLICK_DIST
 	ctx.anims = cfg.anims
@@ -604,6 +573,8 @@ context_reset :: proc(ctx: ^Context) {
 	mc := ctx.mcache
 	pc := ctx.pcache
 	dmg_store := ctx.dmg_store
+	dl_ptr := ctx.dl
+	ov_rec, ov_user := ctx.overlay_record, ctx.overlay_user
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	anims := ctx.anims
 	anim_reduced := ctx.reduced_motion
@@ -621,6 +592,10 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.mcache = mc
 	ctx.pcache = pc
 	ctx.dmg_store = dmg_store
+	ctx.dl = dl_ptr
+	ctx.overlay_record, ctx.overlay_user = ov_rec, ov_user
+	ctx.dl_force_full = true
+	ctx.ui_dirty = true
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
 	ctx.anims = anims
 	ctx.reduced_motion = anim_reduced
@@ -645,52 +620,6 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
 	ctx.drag_col = -1
 	ctx.last_click_idx = -1
+	ctx.wheel_last_node = -1
 	init_slab(ctx)
-}
-
-// context_needs_ack reports whether a painted frame awaits ack.
-context_needs_ack :: proc(ctx: ^Context) -> bool {
-	return ctx != nil && ctx.initialized && ctx.needs_ack
-}
-
-// context_present_ack settles a painted frame. presented=true clears
-// the painted snapshot except paint-failed rects; false retains ALL
-// unpresented damage. Must be called before the next dispatch or
-// frame_begin after a painted frame_end (see ui-core.md section 9).
-@(require_results)
-context_present_ack :: proc(ctx: ^Context, presented: bool) -> Error {
-	if ctx == nil || !ctx.initialized {
-		return Ui_Error.Bad_Config
-	}
-	if !ctx.needs_ack {
-		return Ui_Error.Frame_Order
-	}
-	ctx.needs_ack = false
-	if !presented {
-		ctx.failed_n = 0
-		ctx.failed_over = false
-		return nil
-	}
-	// No dispatch/build ran since paint (ack gate), so the current
-	// damage set is exactly the painted snapshot.
-	failed_n, failed_over := ctx.failed_n, ctx.failed_over
-	reset_err := canvas.damage_reset(&ctx.damage)
-	if reset_err != .None {
-		return Ui_Error.Bad_Input
-	}
-	if failed_over {
-		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
-	} else {
-		for i in 0..<failed_n {
-			add_damage(ctx, ctx.failed[i])
-		}
-	}
-	ctx.failed_n = 0
-	ctx.failed_over = false
-	if ctx.latched != nil {
-		e := ctx.latched
-		ctx.latched = nil
-		return e
-	}
-	return nil
 }

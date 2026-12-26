@@ -14,9 +14,9 @@ ime_dispatch :: proc(t: ^testing.T, r: ^Rig, ev: Event) -> bool {
 
 ime_field_frame :: proc(t: ^testing.T, r: ^Rig, value: string) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ime begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _ = text_field(&r.ctx, "f", value, {grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = text_field(&r.ctx, rig_text(r, value), {id = "f", grow = 1})
+	end(&r.ctx)
 	c, ferr := frame_end(&r.ctx)
 	testing.expect(t, c && ferr == nil, "ime frame commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -24,9 +24,9 @@ ime_field_frame :: proc(t: ^testing.T, r: ^Rig, value: string) {
 
 ime_area_frame :: proc(t: ^testing.T, r: ^Rig, value: string) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "ime area begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = text_area(&r.ctx, "ta", value, {rows = 3, grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = text_area(&r.ctx, rig_text(r, value), {id = "ta", rows = 3, grow = 1})
+	end(&r.ctx)
 	c, ferr := frame_end(&r.ctx)
 	testing.expect(t, c && ferr == nil, "ime area commits")
 	_ = context_present_ack(&r.ctx, true)

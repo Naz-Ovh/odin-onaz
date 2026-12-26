@@ -1,44 +1,11 @@
-// Widget tree build for the inspector. This file only builds the
-// current frame and records provisional results into s.pend; it
-// never mutates specimen state directly. Colours come solely from
+// Widget tree build for the inspector. Widgets write specimen state
+// through pointers as the frame is built. Colours come solely from
 // the theme (built-in button kinds paint theme.accent etc.), so the
 // shared palette applies here without inspector changes.
 package inspector
 
+import "core:strings"
 import ui "onaz:ui"
-
-// --- widget helpers (latched errors surface at frame_end) ---
-
-w_label :: proc(s: ^State, id: string, text: string, opts := ui.Label_Opts{}) {
-	_ = ui.label(&s.ctx, id, text, opts)
-}
-
-w_button :: proc(s: ^State, id: string, text: string, opts := ui.Button_Opts{}) -> bool {
-	clicked, _ := ui.button(&s.ctx, id, text, opts)
-	return clicked
-}
-
-w_checkbox :: proc(s: ^State, id: string, text: string, value: bool, opts := ui.Checkbox_Opts{}) -> bool {
-	v, _ := ui.checkbox(&s.ctx, id, text, value, opts)
-	return v
-}
-
-w_text :: proc(s: ^State, id: string, value: string, opts := ui.Text_Field_Opts{}) -> ui.Text_Result {
-	r, _ := ui.text_field(&s.ctx, id, value, opts)
-	return r
-}
-
-w_open_col :: proc(s: ^State, id: string, opts := ui.Container_Opts{}) {
-	_ = ui.column(&s.ctx, id, opts)
-}
-
-w_open_row :: proc(s: ^State, id: string, opts := ui.Container_Opts{}) {
-	_ = ui.row(&s.ctx, id, opts)
-}
-
-w_close :: proc(s: ^State) {
-	_ = ui.end(&s.ctx)
-}
 
 // --- event feedback buffer (pending until commit) ---
 
@@ -60,25 +27,11 @@ fb_bool :: proc(v: bool) -> string {
 	return "On" if v else "Off"
 }
 
-fb_add_int :: proc(s: ^State, v: i32) {
-	if v == 0 {
-		fb_add(s, "0")
-		return
-	}
-	neg := v < 0
-	u: u64 = u64(-i64(v)) if neg else u64(v)
-	rev: [16]u8
-	n := 0
-	for u > 0 {
-		rev[n] = u8('0' + u % 10)
-		n += 1
-		u /= 10
-	}
-	if neg {
-		fb_add(s, "-")
-	}
-	for i := n - 1; i >= 0; i -= 1 {
-		fb_add(s, string(rev[i:i + 1]))
+// note replaces the pending event line with parts.
+note :: proc(s: ^State, parts: ..string) {
+	fb_clear(s)
+	for part in parts {
+		fb_add(s, part)
 	}
 }
 
@@ -231,21 +184,21 @@ comp_hint :: proc(c: Component) -> string {
 build_tree :: proc(s: ^State) {
 	// Root grows to fill the whole surface: header, body, then the
 	// fixed bottom status strip. Nothing below the sheet.
-	w_open_col(s, "root", {gap = 0, pad = 0, grow = 1})
+	ui.column(&s.ctx, {id = "root", gap = 0, pad = 0, grow = 1})
 	build_top(s)
-	w_open_row(s, "body", {gap = 0, pad = 0, grow = 1})
+	ui.row(&s.ctx, {gap = 0, pad = 0, grow = 1})
 	build_nav(s)
 	build_main(s)
-	w_close(s) // body
+	ui.end(&s.ctx) // body
 	build_status(s)
-	w_close(s) // root
+	ui.end(&s.ctx) // root
 }
 
 build_status :: proc(s: ^State) {
-	w_open_row(s, "status", {gap = 8, pad = 6})
-	w_label(s, "event-title", "Event", {muted = true})
-	w_label(s, "event-value", event_text(s), {grow = 1})
-	w_close(s)
+	ui.row(&s.ctx, {id = "status", gap = 8, pad = 6})
+	ui.label(&s.ctx, "Event", {muted = true})
+	ui.label(&s.ctx, event_text(s), {grow = 1})
+	ui.end(&s.ctx)
 }
 
 build_top :: proc(s: ^State) {
@@ -255,25 +208,24 @@ build_top :: proc(s: ^State) {
 	// (empty button text; accessible names carry the words).
 	// Native mode: only the tool row — no title, no captions.
 	cfg := window_config(s)
-	w_open_row(s, "top", {gap = 8, pad = 8})
+	ui.row(&s.ctx, {id = "top", gap = 8, pad = 8})
 	if cfg.custom {
-		w_label(s, "title", "Onaz Playground")
+		ui.label(&s.ctx, "Onaz Playground", {id = "title"})
 	}
-	w_label(s, "top-spacer", "", {grow = 1})
-	if w_button(s, "dark-toggle", "Light" if s.dark else "Dark", {align = .Start}) {
-		s.pend.theme_toggle = true
-		fb_clear(s)
-		fb_add(s, "Theme: Dark" if !s.dark else "Theme: Light")
+	ui.label(&s.ctx, "", {grow = 1})
+	if ui.button(&s.ctx, "Light" if s.dark else "Dark", {id = "dark-toggle", align = .Start}) {
+		// The theme changes after commit: this frame still paints the old one.
+		s.theme_toggle = true
+		note(s, "Theme: Dark" if !s.dark else "Theme: Light")
 	}
-	if w_button(s, "reset", "Reset", {align = .Start}) {
-		s.pend.reset = true
-		fb_clear(s)
-		fb_add(s, "Reset to defaults")
+	if ui.button(&s.ctx, "Reset", {id = "reset", align = .Start}) {
+		reset_specimens(s)
+		note(s, "Reset to defaults")
 	}
 	if cfg.custom {
 		build_caption_buttons(s, cfg)
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 // build_caption_buttons builds the native-style window controls
@@ -283,25 +235,20 @@ build_top :: proc(s: ^State) {
 // paint_window_chrome strokes the glyphs over them. Fixed-size
 // windows omit the maximize/restore button.
 build_caption_buttons :: proc(s: ^State, cfg: Win_Cfg) {
-	if w_button(s, "window-minimize", "   ", {kind = .Ghost, align = .Start, name = "Minimize"}) {
-		s.pend.win_action_set = true
-		s.pend.win_action = .Minimize
-		fb_clear(s)
-		fb_add(s, "Window: minimize requested")
+	if ui.button(&s.ctx, "   ", {id = "window-minimize", kind = .Ghost, align = .Start, name = "Minimize"}) {
+		s.win_action_pending = .Minimize
+		note(s, "Window: minimize requested")
 	}
 	if cfg.resizable {
 		max_name := "Restore" if cfg.maximized else "Maximize"
-		if w_button(s, "window-maximize", "   ", {kind = .Ghost, align = .Start, name = max_name}) {
-			s.pend.win_action_set = true
-			s.pend.win_action = .Toggle_Maximize
-			fb_clear(s)
-			fb_add(s, "Window: restore requested" if cfg.maximized else "Window: maximize requested")
+		if ui.button(&s.ctx, "   ", {id = "window-maximize", kind = .Ghost, align = .Start, name = max_name}) {
+			s.win_action_pending = .Toggle_Maximize
+			note(s, "Window: restore requested" if cfg.maximized else "Window: maximize requested")
 		}
 	}
-	if w_button(s, "window-close", "   ", {kind = .Ghost, align = .Start, name = "Close"}) {
-		s.pend.close_set = true
-		fb_clear(s)
-		fb_add(s, "Close requested")
+	if ui.button(&s.ctx, "   ", {id = "window-close", kind = .Ghost, align = .Start, name = "Close"}) {
+		s.close_requested = true
+		note(s, "Close requested")
 	}
 }
 
@@ -313,48 +260,41 @@ build_nav :: proc(s: ^State) {
 	// (theme.scrollbar_w) so button labels never run under
 	// the slim scrollbar. Reserve fixed sidebar width that
 	// bolding the selection never shifts the preview.
-	w_open_row(s, "nav", {gap = 0, pad = 0, min_width = 148})
-	_ = ui.scroll_area(&s.ctx, "nav-scroll", {grow = 1, align = .Stretch})
-	w_open_row(s, "nav-content-row", {gap = 0, pad = 6})
-	w_open_col(s, "nav-content", {gap = 0, pad = 0, grow = 1})
-	for i in 0..<COMPONENT_COUNT {
-		build_nav_button(s, i)
+	ui.row(&s.ctx, {id = "nav", gap = 0, pad = 0, min_width = 148})
+	ui.scroll_area(&s.ctx, {id = "nav-scroll", grow = 1, align = .Stretch})
+	ui.row(&s.ctx, {gap = 0, pad = 6})
+	ui.column(&s.ctx, {gap = 0, pad = 0, grow = 1})
+	for title, i in component_titles {
+		kind: ui.Button_Kind = .Primary if Component(i) == s.comp else .Ghost
+		if ui.button(&s.ctx, title, {id = nav_ids[i], kind = kind}) {
+			s.comp = Component(i)
+			note(s, "Component: ", title)
+		}
 	}
-	w_close(s) // nav-content
-	_ = ui.spacer(&s.ctx, "nav-scroll-clear", {size = 12})
-	w_close(s) // nav-content-row
-	w_close(s) // nav-scroll
-	w_close(s) // nav
-}
-
-build_nav_button :: proc(s: ^State, i: int) {
-	kind: ui.Button_Kind = .Primary if Component(i) == s.comp else .Ghost
-	if w_button(s, nav_ids[i], component_titles[i], {kind = kind}) {
-		s.pend.comp_set = true
-		s.pend.comp = Component(i)
-		fb_clear(s)
-		fb_add(s, "Component: ")
-		fb_add(s, component_titles[i])
-	}
+	ui.end(&s.ctx)
+	ui.spacer(&s.ctx, {size = 12})
+	ui.end(&s.ctx)
+	ui.end(&s.ctx) // scroll
+	ui.end(&s.ctx) // nav
 }
 
 build_main :: proc(s: ^State) {
-	w_open_col(s, "main", {gap = 8, pad = 8, grow = 1})
-	w_open_row(s, "main-head", {gap = 8, pad = 0})
-	w_label(s, "comp-title", comp_title(s.comp))
-	w_label(s, "comp-hint", comp_hint(s.comp), {muted = true, grow = 1})
-	w_close(s)
+	ui.column(&s.ctx, {gap = 8, pad = 8, grow = 1})
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, comp_title(s.comp))
+	ui.label(&s.ctx, comp_hint(s.comp), {muted = true, grow = 1})
+	ui.end(&s.ctx)
 	// Preview grows only for the scroll specimen (bounded viewport);
 	// compact specimens size to content so Properties sit directly
 	// under the preview, with the surplus below Properties.
 	preview_grow: i32 = 1 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text || s.comp == .Tree_View || s.comp == .Ime_Preedit else 0
-	w_open_col(s, "preview", {gap = 8, pad = 12, grow = preview_grow})
+	ui.column(&s.ctx, {id = "preview", gap = 8, pad = 12, grow = preview_grow})
 	build_specimen(s)
-	w_close(s)
+	ui.end(&s.ctx)
 	build_props(s)
 	spacer_grow: i32 = 0 if s.comp == .Scroll || s.comp == .List || s.comp == .Table || s.comp == .Text_Area || s.comp == .Color_Picker || s.comp == .Canvas_View || s.comp == .Wrap_Text || s.comp == .Tree_View || s.comp == .Ime_Preedit else 1
-	w_label(s, "main-spacer", "", {grow = spacer_grow})
-	w_close(s)
+	ui.label(&s.ctx, "", {grow = spacer_grow})
+	ui.end(&s.ctx)
 }
 
 // --- specimens (the live preview) ---
@@ -443,55 +383,34 @@ build_specimen :: proc(s: ^State) {
 }
 
 specimen_checkbox :: proc(s: ^State) {
-	text := buf_string(s.chk_label[:], s.chk_label_len)
-	v := w_checkbox(s, "spec-checkbox", text, s.chk_checked, {indeterminate = s.polish.chk_indet, disabled = s.chk_disabled, align = .Start})
-	if v != s.chk_checked {
-		s.pend.chk_checked_set = true
-		s.pend.chk_checked = v
-		fb_clear(s)
-		fb_add(s, "Checkbox changed: ")
-		fb_add(s, fb_bool(v))
+	if ui.checkbox(&s.ctx, strings.to_string(s.chk_label), &s.chk_checked, {id = "spec-checkbox", indeterminate = s.polish.chk_indet, disabled = s.chk_disabled, align = .Start}) {
+		note(s, "Checkbox changed: ", fb_bool(s.chk_checked))
 	}
 }
 
 specimen_text_field :: proc(s: ^State) {
 	// Width comes from the preview column's stretch; the field
 	// keeps its preferred height (never stretched vertically).
-	res := w_text(s, "spec-text", buf_string(s.text_value[:], s.text_value_len), {
-		placeholder = buf_string(s.text_ph[:], s.text_ph_len),
+	if ui.text_field(&s.ctx, &s.text_value, {
+		id = "spec-text", placeholder = strings.to_string(s.text_ph),
 		password = s.polish.text_password, read_only = s.polish.text_read_only, invalid = s.polish.text_invalid,
 		disabled = s.text_disabled,
-	})
-	if res.changed {
-		s.pend.text_target = .Text_Value
-		s.pend.text_value = res.value
-		fb_clear(s)
-		fb_add(s, "Text changed: '")
-		fb_add(s, res.value)
-		fb_add(s, "'")
+	}) {
+		note(s, "Text changed: '", strings.to_string(s.text_value), "'")
 	}
 }
 
 specimen_progress :: proc(s: ^State) {
-	w_open_row(s, "spec-progress-row", {gap = 8, pad = 0})
-	_ = ui.progress(&s.ctx, "spec-progress", f32(s.progress_pct) / 100, {indeterminate = s.polish.progress_indet, phase = s.polish.progress_phase, disabled = s.progress_disabled, grow = 1})
-	w_label(s, "spec-progress-value", "Indeterminate" if s.polish.progress_indet else pct_text(s, s.progress_pct))
-	w_close(s)
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.progress(&s.ctx, f32(s.progress_pct) / 100, {id = "spec-progress", indeterminate = s.polish.progress_indet, phase = s.polish.progress_phase, disabled = s.progress_disabled, grow = 1})
+	ui.label(&s.ctx, "Indeterminate" if s.polish.progress_indet else pct_text(s, s.progress_pct))
+	ui.end(&s.ctx)
 }
 
 specimen_label :: proc(s: ^State) {
-	w_label(s, "spec-label", buf_string(s.label_text[:], s.label_text_len), {
-		muted = s.label_muted, disabled = s.label_disabled, align = .Start,
+	ui.label(&s.ctx, strings.to_string(s.label_text), {
+		id = "spec-label", muted = s.label_muted, disabled = s.label_disabled, align = .Start,
 	})
-}
-
-scroll_ids := [24]string{
-	"scroll-item-00", "scroll-item-01", "scroll-item-02", "scroll-item-03",
-	"scroll-item-04", "scroll-item-05", "scroll-item-06", "scroll-item-07",
-	"scroll-item-08", "scroll-item-09", "scroll-item-10", "scroll-item-11",
-	"scroll-item-12", "scroll-item-13", "scroll-item-14", "scroll-item-15",
-	"scroll-item-16", "scroll-item-17", "scroll-item-18", "scroll-item-19",
-	"scroll-item-20", "scroll-item-21", "scroll-item-22", "scroll-item-23",
 }
 
 scroll_texts := [24]string{
@@ -504,65 +423,53 @@ scroll_texts := [24]string{
 }
 
 specimen_scroll :: proc(s: ^State) {
-	_ = ui.scroll_area(&s.ctx, "spec-scroll", {grow = 1, align = .Stretch})
-	w_open_col(s, "spec-scroll-content", {gap = 6, pad = 8})
-	rows := clamp(int(s.scroll_rows), 0, 24)
-	for i in 0..<rows {
-		w_label(s, scroll_ids[i], scroll_texts[i], {align = .Start})
+	ui.scroll_area(&s.ctx, {id = "spec-scroll", grow = 1, align = .Stretch})
+	ui.column(&s.ctx, {gap = 6, pad = 8})
+	for text in scroll_texts[:clamp(int(s.scroll_rows), 0, len(scroll_texts))] {
+		ui.label(&s.ctx, text, {align = .Start})
 	}
-	if w_button(s, "spec-scroll-end", "End", {align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Button activated: End")
+	if ui.button(&s.ctx, "End", {align = .Start}) {
+		note(s, "Button activated: End")
 	}
-	w_close(s)
-	w_close(s)
+	ui.end(&s.ctx)
+	ui.end(&s.ctx)
 }
 
 specimen_row :: proc(s: ^State) {
-	w_open_row(s, "spec-row", {gap = s.row_gap, pad = 8})
+	ui.row(&s.ctx, {id = "spec-row", gap = s.row_gap, pad = 8})
 	grow_v: i32 = 1 if s.row_grow else 0
-	if w_button(s, "spec-row-open", "Open", {grow = grow_v, align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Row button: Open")
+	if ui.button(&s.ctx, "Open", {id = "spec-row-open", grow = grow_v, align = .Start}) {
+		note(s, "Row button: Open")
 	}
-	if w_button(s, "spec-row-new", "New", {grow = grow_v, align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Row button: New")
+	if ui.button(&s.ctx, "New", {grow = grow_v, align = .Start}) {
+		note(s, "Row button: New")
 	}
-	if w_button(s, "spec-row-delete", "Delete", {grow = grow_v, align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Row button: Delete")
+	if ui.button(&s.ctx, "Delete", {grow = grow_v, align = .Start}) {
+		note(s, "Row button: Delete")
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 specimen_column :: proc(s: ^State) {
 	align_v: ui.Align = .Stretch if s.col_stretch else .Start
-	w_open_col(s, "spec-column", {gap = s.col_gap, pad = 8, align = align_v})
-	if w_button(s, "spec-col-top", "Top action", {align = align_v}) {
-		fb_clear(s)
-		fb_add(s, "Column button: Top action")
+	ui.column(&s.ctx, {id = "spec-column", gap = s.col_gap, pad = 8, align = align_v})
+	if ui.button(&s.ctx, "Top action", {align = align_v}) {
+		note(s, "Column button: Top action")
 	}
-	if w_button(s, "spec-col-mid", "Middle action", {align = align_v}) {
-		fb_clear(s)
-		fb_add(s, "Column button: Middle action")
+	if ui.button(&s.ctx, "Middle action", {align = align_v}) {
+		note(s, "Column button: Middle action")
 	}
-	v := w_checkbox(s, "spec-col-check", "Check the column", s.col_checked, {align = align_v})
-	if v != s.col_checked {
-		s.pend.col_checked_set = true
-		s.pend.col_checked = v
-		fb_clear(s)
-		fb_add(s, "Checkbox changed: ")
-		fb_add(s, fb_bool(v))
+	if ui.checkbox(&s.ctx, "Check the column", &s.col_checked, {id = "spec-col-check", align = align_v}) {
+		note(s, "Checkbox changed: ", fb_bool(s.col_checked))
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 // --- properties ---
 
 build_props :: proc(s: ^State) {
-	w_open_col(s, "props", {gap = 6, pad = 8})
-	w_label(s, "props-title", "Properties", {muted = true})
+	ui.column(&s.ctx, {id = "props", gap = 6, pad = 8})
+	ui.label(&s.ctx, "Properties", {muted = true})
 	switch s.comp {
 	case .Button:
 		props_button(s)
@@ -639,177 +546,128 @@ build_props :: proc(s: ^State) {
 	case .Ime_Preedit:
 		props_ime_preedit(s)
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
-// prop_disabled is the shared Disabled checkbox for specimens that
-// support it. The pending value is routed by component at apply.
-prop_disabled :: proc(s: ^State, current: bool) {
-	v := w_checkbox(s, "prop-disabled", "Disabled", current, {align = .Start})
-	if v != current {
-		s.pend.disabled_set = true
-		s.pend.disabled = v
-		fb_clear(s)
-		fb_add(s, comp_title(s.comp))
-		fb_add(s, " disabled: ")
-		fb_add(s, fb_bool(v))
+// prop_toggle is one checkbox property row: it writes value and
+// reports prefix plus On or Off.
+prop_toggle :: proc(s: ^State, id, caption: string, value: ^bool, prefix: string) -> (changed: bool) {
+	changed = ui.checkbox(&s.ctx, caption, value, {id = id, align = .Start})
+	if changed {
+		note(s, prefix, fb_bool(value^))
+	}
+	return changed
+}
+
+// prop_disabled is the Disabled checkbox of the specimens that have one.
+prop_disabled :: proc(s: ^State, value: ^bool) {
+	if ui.checkbox(&s.ctx, "Disabled", value, {id = "prop-disabled", align = .Start}) {
+		note(s, comp_title(s.comp), " disabled: ", fb_bool(value^))
 	}
 }
 
-// prop_text_row is a caption plus a growing text field. Changed
-// results stage into pend and land after commit.
-prop_text_row :: proc(s: ^State, row_id: string, cap_id: string, field_id: string,
-	caption: string, value: string, target: Text_Target, fb_prefix: string) {
-	w_open_row(s, row_id, {gap = 8, pad = 0})
-	w_label(s, cap_id, caption)
-	res := w_text(s, field_id, value, {grow = 1})
-	if res.changed {
-		s.pend.text_target = target
-		s.pend.text_value = res.value
-		fb_clear(s)
-		fb_add(s, fb_prefix)
-		fb_add(s, ": '")
-		fb_add(s, res.value)
-		fb_add(s, "'")
+// prop_text_row is a caption plus a growing text field over text.
+prop_text_row :: proc(s: ^State, field_id, caption: string, text: ^strings.Builder, prefix: string, loc := #caller_location) {
+	ui.row(&s.ctx, {gap = 8, pad = 0}, loc)
+	ui.label(&s.ctx, caption)
+	if ui.text_field(&s.ctx, text, {id = field_id, grow = 1}) {
+		note(s, prefix, ": '", strings.to_string(text^), "'")
 	}
-	w_close(s)
+	ui.end(&s.ctx)
+}
+
+// prop_choice is one button per name, the chosen value Primary.
+// True when a button was pressed, also on the chosen one.
+prop_choice :: proc(s: ^State, ids, names: []string, values: []$T, value: ^T) -> (pressed: bool) {
+	for name, i in names {
+		kind: ui.Button_Kind = .Primary if values[i] == value^ else .Default
+		if ui.button(&s.ctx, name, {id = ids[i], kind = kind, align = .Start}) {
+			value^ = values[i]
+			pressed = true
+		}
+	}
+	return pressed
 }
 
 props_checkbox :: proc(s: ^State) {
-	prop_text_row(s, "prop-chk-label-row", "prop-chk-label-cap", "prop-chk-label",
-		"Label", buf_string(s.chk_label[:], s.chk_label_len), .Checkbox_Label, "Checkbox label changed")
-	prop_toggle(s, "prop-chk-indet", "Indeterminate", &s.polish.chk_indet, &s.pend.polish.chk_indet_set, &s.pend.polish.chk_indet, "Checkbox indeterminate: ")
-	prop_disabled(s, s.chk_disabled)
+	prop_text_row(s, "prop-chk-label", "Label", &s.chk_label, "Checkbox label changed")
+	prop_toggle(s, "prop-chk-indet", "Indeterminate", &s.polish.chk_indet, "Checkbox indeterminate: ")
+	prop_disabled(s, &s.chk_disabled)
 }
 
 props_text_field :: proc(s: ^State) {
-	prop_text_row(s, "prop-text-ph-row", "prop-text-ph-cap", "prop-text-ph",
-		"Placeholder", buf_string(s.text_ph[:], s.text_ph_len), .Text_Placeholder, "Placeholder changed")
-	prop_toggle(s, "prop-text-password", "Password", &s.polish.text_password, &s.pend.polish.text_password_set, &s.pend.polish.text_password, "Text password: ")
-	prop_toggle(s, "prop-text-readonly", "Read-only", &s.polish.text_read_only, &s.pend.polish.text_read_only_set, &s.pend.polish.text_read_only, "Text read-only: ")
-	prop_toggle(s, "prop-text-invalid", "Invalid", &s.polish.text_invalid, &s.pend.polish.text_invalid_set, &s.pend.polish.text_invalid, "Text invalid: ")
-	prop_disabled(s, s.text_disabled)
+	prop_text_row(s, "prop-text-ph", "Placeholder", &s.text_ph, "Placeholder changed")
+	prop_toggle(s, "prop-text-password", "Password", &s.polish.text_password, "Text password: ")
+	prop_toggle(s, "prop-text-readonly", "Read-only", &s.polish.text_read_only, "Text read-only: ")
+	prop_toggle(s, "prop-text-invalid", "Invalid", &s.polish.text_invalid, "Text invalid: ")
+	prop_disabled(s, &s.text_disabled)
 }
+
+progress_step_ids := [5]string{"prop-prog-dec", "prop-prog-inc", "prop-prog-zero", "prop-prog-half", "prop-prog-full"}
+progress_step_names := [5]string{"-10", "+10", "0%", "50%", "100%"}
 
 props_progress :: proc(s: ^State) {
-	w_open_row(s, "prop-prog-row", {gap = 8, pad = 0})
-	w_label(s, "prop-prog-cap", "Value")
-	if w_button(s, "prop-prog-dec", "-10", {align = .Start}) {
-		set_progress(s, s.progress_pct - 10)
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Value")
+	targets := [5]i32{s.progress_pct - 10, s.progress_pct + 10, 0, 50, 100}
+	for name, i in progress_step_names {
+		if ui.button(&s.ctx, name, {id = progress_step_ids[i], align = .Start}) {
+			s.progress_pct = clamp(targets[i], 0, 100)
+			note(s, "Progress: ", pct_text(s, s.progress_pct))
+		}
 	}
-	if w_button(s, "prop-prog-inc", "+10", {align = .Start}) {
-		set_progress(s, s.progress_pct + 10)
-	}
-	if w_button(s, "prop-prog-zero", "0%", {align = .Start}) {
-		set_progress(s, 0)
-	}
-	if w_button(s, "prop-prog-half", "50%", {align = .Start}) {
-		set_progress(s, 50)
-	}
-	if w_button(s, "prop-prog-full", "100%", {align = .Start}) {
-		set_progress(s, 100)
-	}
-	w_close(s)
-	prop_toggle(s, "prop-prog-indet", "Indeterminate", &s.polish.progress_indet, &s.pend.polish.progress_indet_set, &s.pend.polish.progress_indet, "Progress indeterminate: ")
+	ui.end(&s.ctx)
+	prop_toggle(s, "prop-prog-indet", "Indeterminate", &s.polish.progress_indet, "Progress indeterminate: ")
 	prop_phase_step(s)
-	prop_disabled(s, s.progress_disabled)
-}
-
-set_progress :: proc(s: ^State, pct: i32) {
-	v := clamp(pct, 0, 100)
-	s.pend.progress_set = true
-	s.pend.progress_pct = v
-	fb_clear(s)
-	fb_add(s, "Progress: ")
-	fb_add_int(s, v)
-	fb_add(s, "%")
+	prop_disabled(s, &s.progress_disabled)
 }
 
 props_label :: proc(s: ^State) {
-	prop_text_row(s, "prop-label-text-row", "prop-label-text-cap", "prop-label-text",
-		"Text", buf_string(s.label_text[:], s.label_text_len), .Label_Text, "Label text changed")
-	v := w_checkbox(s, "prop-label-muted", "Muted", s.label_muted, {align = .Start})
-	if v != s.label_muted {
-		s.pend.label_muted_set = true
-		s.pend.label_muted = v
-		fb_clear(s)
-		fb_add(s, "Label muted: ")
-		fb_add(s, fb_bool(v))
-	}
-	prop_disabled(s, s.label_disabled)
+	prop_text_row(s, "prop-label-text", "Text", &s.label_text, "Label text changed")
+	prop_toggle(s, "prop-label-muted", "Muted", &s.label_muted, "Label muted: ")
+	prop_disabled(s, &s.label_disabled)
 }
 
 props_scroll :: proc(s: ^State) {
-	w_open_row(s, "prop-scroll-row", {gap = 8, pad = 0})
-	w_label(s, "prop-scroll-cap", "Rows")
-	if w_button(s, "prop-scroll-dec", "Remove row", {align = .Start}) {
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Rows")
+	if ui.button(&s.ctx, "Remove row", {align = .Start}) {
 		set_scroll_rows(s, s.scroll_rows - 1)
 	}
-	if w_button(s, "prop-scroll-inc", "Add row", {align = .Start}) {
+	if ui.button(&s.ctx, "Add row", {id = "prop-scroll-inc", align = .Start}) {
 		set_scroll_rows(s, s.scroll_rows + 1)
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 set_scroll_rows :: proc(s: ^State, rows: i32) {
-	v := clamp(rows, 4, 24)
-	s.pend.scroll_rows_set = true
-	s.pend.scroll_rows = v
-	fb_clear(s)
-	fb_add(s, "Scroll rows: ")
-	fb_add_int(s, v)
+	s.scroll_rows = clamp(rows, 4, 24)
+	note(s, "Scroll rows: ", int_text(s, s.scroll_rows))
 }
 
-prop_gap_row :: proc(s: ^State, row_id: string, cap_id: string, dec_id: string, inc_id: string,
-	current: i32, fb_prefix: string, is_row: bool) {
-	w_open_row(s, row_id, {gap = 8, pad = 0})
-	w_label(s, cap_id, "Gap")
-	if w_button(s, dec_id, "-", {align = .Start}) {
-		set_gap(s, current - 4, fb_prefix, is_row)
+prop_gap_row :: proc(s: ^State, dec_id, inc_id: string, gap: ^i32, prefix: string, loc := #caller_location) {
+	ui.row(&s.ctx, {gap = 8, pad = 0}, loc)
+	ui.label(&s.ctx, "Gap")
+	step: i32
+	if ui.button(&s.ctx, "-", {id = dec_id, align = .Start}) {
+		step = -4
 	}
-	if w_button(s, inc_id, "+", {align = .Start}) {
-		set_gap(s, current + 4, fb_prefix, is_row)
+	if ui.button(&s.ctx, "+", {id = inc_id, align = .Start}) {
+		step = 4
 	}
-	w_close(s)
-}
-
-set_gap :: proc(s: ^State, gap: i32, fb_prefix: string, is_row: bool) {
-	v := clamp(gap, 0, 32)
-	if is_row {
-		s.pend.row_gap_set = true
-		s.pend.row_gap = v
-	} else {
-		s.pend.col_gap_set = true
-		s.pend.col_gap = v
+	if step != 0 {
+		gap^ = clamp(gap^ + step, 0, 32)
+		note(s, prefix, int_text(s, gap^), " px")
 	}
-	fb_clear(s)
-	fb_add(s, fb_prefix)
-	fb_add_int(s, v)
-	fb_add(s, " px")
+	ui.end(&s.ctx)
 }
 
 props_row :: proc(s: ^State) {
-	prop_gap_row(s, "prop-row-gap-row", "prop-row-gap-cap", "prop-row-gap-dec", "prop-row-gap-inc",
-		s.row_gap, "Row gap: ", true)
-	v := w_checkbox(s, "prop-row-grow", "Grow buttons", s.row_grow, {align = .Start})
-	if v != s.row_grow {
-		s.pend.row_grow_set = true
-		s.pend.row_grow = v
-		fb_clear(s)
-		fb_add(s, "Row buttons grow: ")
-		fb_add(s, fb_bool(v))
-	}
+	prop_gap_row(s, "prop-row-gap-dec", "prop-row-gap-inc", &s.row_gap, "Row gap: ")
+	prop_toggle(s, "prop-row-grow", "Grow buttons", &s.row_grow, "Row buttons grow: ")
 }
 
 props_column :: proc(s: ^State) {
-	prop_gap_row(s, "prop-col-gap-row", "prop-col-gap-cap", "prop-col-gap-dec", "prop-col-gap-inc",
-		s.col_gap, "Column gap: ", false)
-	v := w_checkbox(s, "prop-col-stretch", "Stretch", s.col_stretch, {align = .Start})
-	if v != s.col_stretch {
-		s.pend.col_stretch_set = true
-		s.pend.col_stretch = v
-		fb_clear(s)
-		fb_add(s, "Column stretch: ")
-		fb_add(s, fb_bool(v))
-	}
+	prop_gap_row(s, "prop-col-gap-dec", "prop-col-gap-inc", &s.col_gap, "Column gap: ")
+	prop_toggle(s, "prop-col-stretch", "Stretch", &s.col_stretch, "Column stretch: ")
 }

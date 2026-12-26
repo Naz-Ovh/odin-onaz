@@ -3,23 +3,15 @@
 // between collapsing_header and end like any container;
 // while collapsed the body measures, arranges and paints as
 // nothing (zero rects, unfocusable) without the caller
-// branching on the state. expanded_now is provisional
-// (pending activation flips it this frame); toggled reports
-// the activation frame, adopt expanded_now after commit.
+// branching on the state. An activation flips the app's open
+// flag and reports changed.
 // Storage: expanded=c_value, title=c_text.
 package ui
 
 import "onaz:gfx/canvas"
 
 Collapsing_Header_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
 }
 
 collapsing_header_h :: proc(ctx: ^Context, n: ^Node, expanded: bool) -> i32 {
@@ -37,42 +29,33 @@ collapsing_header_strip :: proc(ctx: ^Context, n: ^Node) -> canvas.Rect {
 	return {n.c_rect.x, n.c_rect.y, n.c_rect.w, min(h, n.c_rect.h)}
 }
 
-// collapsing_header builds the section and pushes its
-// container; close with end. Returns (expanded, toggled).
-@(require_results)
-collapsing_header :: proc(ctx: ^Context, id: string, title: string, expanded: bool, opts: Collapsing_Header_Opts = {}) -> (bool, bool, Error) {
-	idx, err := resolve(ctx, id, .Collapsing_Header)
-	if err != nil {
-		return expanded, false, err
+// collapsing_header builds the section over open and pushes its
+// container; close with end.
+collapsing_header :: proc(ctx: ^Context, title: string, open: ^bool, opts := Collapsing_Header_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if open == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, title, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return expanded, false, verr
+	idx, n := stage_leaf(ctx, opts.common, .Collapsing_Header, title, loc)
+	if n == nil {
+		return false
 	}
-	set_node_style(ctx, n, opts.style)
 	n.s_gap = -1
 	n.s_pad = 0
 	n.s_min_width = 0
-	n.s_align = opts.align
-	n.s_grow = opts.grow
-	n.s_visible = !opts.hidden
-	toggled := n.pending_act && !n.staged_new && !opts.disabled && !opts.hidden
-	eff := expanded
-	if toggled {
-		eff = !expanded
+	changed = activated(n, opts.common) && !n.staged_new
+	if changed {
+		open^ = !n.c_value
+		ctx.redraw_due = true
 	}
+	eff := open^
 	if eff != n.c_value {
 		n.prop_changed = true
 		// Damage the whole section: children appear/vanish.
-		add_damage(ctx, n.c_rect)
 	}
 	n.s_value = eff
-	if perr := push_container(ctx, idx); perr != nil {
-		return expanded, false, perr
-	}
-	return eff, toggled, nil
+	push_container(ctx, idx, loc)
+	return changed
 }
 
 // measure_collapsing_header sizes header plus body (body
@@ -146,7 +129,6 @@ arrange_collapsing_header :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, cl
 // damages the section (dispatch/a11y path).
 collapsing_toggle :: proc(ctx: ^Context, n: ^Node) {
 	n.c_value = !n.c_value
-	add_damage(ctx, n.c_rect)
 }
 
 // collapsing_press stages a toggle activation (pointer
@@ -157,5 +139,4 @@ collapsing_press :: proc(ctx: ^Context, n: ^Node) {
 	}
 	set_pending_click(n, 1, 1)
 	n.pending_act = true
-	add_damage(ctx, n.c_rect)
 }

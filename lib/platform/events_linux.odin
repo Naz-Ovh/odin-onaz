@@ -59,7 +59,15 @@ synthesize_frames :: proc(b: ^Linux_Backend) -> int {
 		w := &b.windows[i]
 		if frame_deliverable(w) && !queue_has_frame(b, w.handle) && b.queue_count < QUEUE_CAP {
 			w.frame_wanted = false
-			_ = queue_push(b, Event(Frame{window = w.handle, time_ms = u64(w.callback_time)}))
+			now_ns := mono_now_ns()
+			target_ns := predict_present_ns(now_ns, w.timing.last_present_ns, w.timing.refresh_ns, 0)
+			time_ms := target_ns / 1_000_000 if now_ns > 0 else u64(w.callback_time)
+			_ = queue_push(b, Event(Frame{
+				window = w.handle,
+				time_ms = time_ms,
+				time_ns = target_ns if now_ns > 0 else 0,
+				refresh_ns = w.timing.refresh_ns,
+			}))
 			pushed += 1
 		}
 	}

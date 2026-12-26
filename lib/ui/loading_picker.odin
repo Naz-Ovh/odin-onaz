@@ -22,6 +22,7 @@ package ui
 
 import "core:math"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Loading_Kind selects a loading animation style. The zero
 // value Spinner keeps bare opts working.
@@ -36,15 +37,11 @@ Loading_Kind :: enum {
 // to the right of the animation when non-empty. phase is
 // supplied per frame to spinner() and wraps cleanly.
 Spinner_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	kind:   Loading_Kind,
-	size:   i32,
-	label:  string,
-	color:  canvas.Color,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	kind:         Loading_Kind,
+	size:         i32,
+	label:        string,
+	color:        canvas.Color,
 }
 
 // File_Picker_Opts styles ui.file_picker. placeholder shows
@@ -53,17 +50,11 @@ Spinner_Opts :: struct {
 // placeholder; browse_label defaults to "Browse"; folder marks
 // a directory picker (stored, informational).
 File_Picker_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
+	using common: Common_Opts,
 	placeholder:  string,
 	accept:       string,
 	browse_label: string,
 	folder:       bool,
-	disabled:     bool,
-	hidden:       bool,
-	name:         string,
-	grow:         i32,
-	align:        Align,
 }
 
 // File_Picker_Result reports one committed frame of picker
@@ -97,6 +88,90 @@ fade_color :: proc(col: canvas.Color, pct: u32) -> canvas.Color {
 	return shade(col, pct, 100)
 }
 
+// record_loading_indicator records one loading animation centred
+// in rect (device px) into l, driven by phase wrapped into [0, 1).
+record_loading_indicator :: proc(l: ^dl.List, rect: canvas.Rect, kind: Loading_Kind, phase: f32, color: canvas.Color) {
+	if rect.w <= 0 || rect.h <= 0 || u32(color) >> 24 == 0 {
+		return
+	}
+	ph := prog_phase_wrap(phase)
+	if !dl.push_clip(l, rect) {
+		return
+	}
+	defer { _ = dl.pop_clip(l) }
+	switch kind {
+	case .Spinner:
+		record_spinner_arc(l, rect, ph, color)
+	case .Dots:
+		record_dots(l, rect, ph, color)
+	case .Pulse:
+		record_pulse(l, rect, ph, color)
+	}
+}
+
+record_spinner_arc :: proc(l: ^dl.List, rect: canvas.Rect, ph: f32, color: canvas.Color) {
+	side := f32(min(rect.w, rect.h))
+	cx := f32(rect.x) + f32(rect.w) / 2
+	cy := f32(rect.y) + f32(rect.h) / 2
+	width := f32(max(1, min(rect.w, rect.h) / 8))
+	r := side / 2 - width / 2 - 0.5
+	if r <= 0 {
+		return
+	}
+	dl.stroke_circle(l, cx, cy, r, width, fade_color(color, 22))
+	start := -math.PI / 2 + ph * 2 * math.PI
+	sweep := f32(1.5) * math.PI
+	pts: [33][2]f32
+	for i in 0..<33 {
+		a := start + sweep * f32(i) / 32
+		pts[i] = {cx + math.cos(a) * r, cy + math.sin(a) * r}
+	}
+	dl.stroke_polyline(l, pts[:], width, color)
+}
+
+record_dots :: proc(l: ^dl.List, rect: canvas.Rect, ph: f32, color: canvas.Color) {
+	side := f32(min(rect.w, rect.h))
+	cx := f32(rect.x) + f32(rect.w) / 2
+	cy := f32(rect.y) + f32(rect.h) / 2
+	base_r := side / 6
+	if base_r <= 0 {
+		return
+	}
+	spacing := base_r * 2 + max(f32(1), side / 16)
+	total := spacing * 2 + base_r * 2
+	if total > f32(rect.w) {
+		spacing = (f32(rect.w) - base_r * 2) / 2
+		if spacing < base_r {
+			spacing = base_r
+		}
+	}
+	x0 := cx - spacing
+	for i in 0..<3 {
+		local := prog_phase_wrap(ph + f32(i) / 3)
+		wave := 1 - abs(local - 0.5) * 2
+		rr := base_r * (0.75 + 0.5 * wave)
+		col := fade_color(color, u32(35 + 65 * wave))
+		dl.fill_circle(l, x0 + f32(i) * spacing, cy, rr, col)
+	}
+}
+
+record_pulse :: proc(l: ^dl.List, rect: canvas.Rect, ph: f32, color: canvas.Color) {
+	cx := f32(rect.x) + f32(rect.w) / 2
+	cy := f32(rect.y) + f32(rect.h) / 2
+	max_r := f32(min(rect.w, rect.h)) / 2 - 0.5
+	if max_r <= 0 {
+		return
+	}
+	width := f32(max(1, min(rect.w, rect.h) / 8))
+	dl.fill_circle(l, cx, cy, max_r * 0.38, color)
+	for k in 0..<2 {
+		lp := prog_phase_wrap(ph + f32(k) * 0.5)
+		rr := max_r * (0.42 + 0.55 * lp)
+		col := fade_color(color, u32(85 * (1 - lp)))
+		dl.stroke_circle(l, cx, cy, rr, width, col)
+	}
+}
+
 // paint_loading_indicator draws one loading animation centred
 // in rect (device px), driven by phase wrapped into [0, 1).
 // Zero allocation; all styles paint at every phase.
@@ -105,6 +180,11 @@ paint_loading_indicator :: proc(c: ^canvas.Canvas, rect: canvas.Rect, kind: Load
 		return
 	}
 	ph := prog_phase_wrap(phase)
+	// Smooth edges must stay inside the box, because only the box is
+	// repainted for the next step of the animation.
+	base_clip := c.clip
+	c.clip = canvas.intersect(base_clip, rect)
+	defer c.clip = base_clip
 	switch kind {
 	case .Spinner:
 		paint_spinner_arc(c, rect, ph, color)
@@ -180,18 +260,12 @@ paint_pulse :: proc(c: ^canvas.Canvas, rect: canvas.Rect, ph: f32, color: canvas
 
 // spinner stages a loading animation; phase is driven by the
 // caller (wrap with any frame clock, values wrap cleanly).
-@(require_results)
-spinner :: proc(ctx: ^Context, id: string, phase: f32, opts: Spinner_Opts = {}) -> Error {
-	idx, err := resolve(ctx, id, .Spinner)
-	if err != nil {
-		return err
+spinner :: proc(ctx: ^Context, phase: f32, opts := Spinner_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Spinner, opts.label, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, opts.label, "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
+	ctx.ui_dirty = true
 	eff_size: i32 = 16
 	if opts.size > 0 {
 		eff_size = opts.size
@@ -204,7 +278,6 @@ spinner :: proc(ctx: ^Context, id: string, phase: f32, opts: Spinner_Opts = {}) 
 	n.s_cols = i32(opts.kind)
 	n.s_phase = ph
 	n.s_bg = opts.color
-	return nil
 }
 
 measure_spinner_node :: proc(ctx: ^Context, n: ^Node) -> Error {
@@ -253,7 +326,7 @@ paint_spinner :: proc(ctx: ^Context, n: ^Node) {
 	if u32(color) == 0 {
 		color = ctx.theme.accent
 	}
-	paint_loading_indicator(&ctx.surface, anim, loading_kind_from_int(n.c_cols), n.c_phase, color)
+	record_loading_indicator(ctx.dl, anim, loading_kind_from_int(n.c_cols), n.c_phase, color)
 	if len(n.c_text) == 0 {
 		return
 	}
@@ -269,18 +342,18 @@ paint_spinner :: proc(ctx: ^Context, n: ^Node) {
 // while a button waits (enabled ink, never the disabled ink).
 paint_button_content :: proc(ctx: ^Context, n: ^Node, bold: bool, color: canvas.Color) -> Error {
 	if !n.c_value || n.c_disabled {
-		if n.c_indet && !n.c_disabled {
-			// Leading icon (button_ex opts.has_icon): glyph at
+		if n.c_indet {
+			// Leading icon (Button_Opts.icon): glyph at
 			// the pad inset, label after the theme gap, exactly
 			// the widths measure_button_node reserved.
 			rect := n.c_rect
 			pad := cpad_px(ctx, n)
-			size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
+			size := min(scale_px(ctx, ICON_SIZE), max(0, rect.h - 2 * scale_px(ctx, 2)))
 			if size > 0 {
-				draw_icon_ref(&ctx.surface, comm_icon_ref(n), rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
+				record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
 			}
 			style2 := committed_style(ctx, n, bold)
-			tx := rect.x + pad + max(0, size) + scale_px(ctx, ctx.theme.gap)
+			tx := rect.x + pad + max(0, size) + scale_px(ctx, BUTTON_ICON_GAP)
 			base := baseline_for(ctx, rect, style2)
 			return draw_text(ctx, tx, base, n.c_text, style2, color, max(0, rect.x + rect.w - pad - tx))
 		}
@@ -293,16 +366,16 @@ paint_button_content :: proc(ctx: ^Context, n: ^Node, bold: bool, color: canvas.
 	side = min(side, max(0, rect.h - 2 * inset))
 	if side > 0 {
 		anim := canvas.Rect{rect.x + pad, rect.y + (rect.h - side) / 2, side, side}
-		paint_loading_indicator(&ctx.surface, anim, loading_kind_from_int(n.c_cols), n.c_phase, color)
+		record_loading_indicator(ctx.dl, anim, loading_kind_from_int(n.c_cols), n.c_phase, color)
 	}
 	label := n.c_text
 	if len(n.c_ph) > 0 {
 		label = n.c_ph
 	}
-	style := text_style(ctx, bold)
+	style := committed_style(ctx, n, bold)
 	tx := rect.x + pad
 	if side > 0 {
-		tx = sat_add(tx, sat_add(side, scale_px(ctx, ctx.theme.gap)))
+		tx = sat_add(tx, sat_add(side, scale_px(ctx, BUTTON_ICON_GAP)))
 	}
 	base := baseline_for(ctx, rect, style)
 	return draw_text(ctx, tx, base, label, style, color, max(0, rect.x + rect.w - pad - tx))
@@ -390,25 +463,18 @@ pack_fp_display :: proc(ctx: ^Context, placeholder: string, accept: string) -> (
 // (or Enter/Space while focused) reports browse_clicked, a
 // click on the clear strip reports cleared, and a File_Drop
 // reports dropped with dropped_path (see File_Picker_Result).
-@(require_results)
-file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File_Picker_Opts = {}) -> (res: File_Picker_Result, err: Error) {
-	idx, rerr := resolve(ctx, id, .File_Picker)
-	if rerr != nil {
-		return {}, rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, selected_path, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return {}, verr
+file_picker :: proc(ctx: ^Context, path: string, opts := File_Picker_Opts{}, loc := #caller_location) -> (res: File_Picker_Result) {
+	_, n := stage_leaf(ctx, opts.common, .File_Picker, path, loc)
+	if n == nil {
+		return {}
 	}
 	if opts.folder != n.c_vertical {
 		n.prop_changed = true
 	}
 	n.s_vertical = opts.folder
 	disp, derr := pack_fp_display(ctx, opts.placeholder, opts.accept)
-	if derr != nil {
-		return {}, derr
+	if failed(ctx, derr, loc) {
+		return {}
 	}
 	if disp != n.c_ph {
 		n.prop_changed = true
@@ -418,8 +484,8 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 	if len(browse) == 0 {
 		browse = "Browse"
 	}
-	if berr := pack_buffer(ctx, n, browse); berr != nil {
-		return {}, berr
+	if failed(ctx, pack_buffer(ctx, n, browse), loc) {
+		return {}
 	}
 	if staged_text(ctx, n) != committed_text(ctx, n) {
 		n.prop_changed = true
@@ -432,7 +498,7 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 		res.browse_clicked = true
 		res.button, res.clicks = pending_click(n)
 	}
-	if enabled && n.pending_text && len(selected_path) > 0 {
+	if enabled && n.pending_text && len(path) > 0 {
 		res.cleared = true
 		res.button, res.clicks = pending_click(n)
 	}
@@ -440,14 +506,14 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 		raw := slice_string(committed_half(ctx), int(n.c_gap_x), int(n.c_gap_y))
 		if len(raw) > 0 {
 			packed, perr := pack_string(ctx, raw)
-			if perr != nil {
-				return {}, latch(ctx, perr)
+			if failed(ctx, perr, loc) {
+				return {}
 			}
 			res.dropped = true
 			res.dropped_path = packed
 		}
 	}
-	return res, nil
+	return res
 }
 
 measure_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
@@ -481,7 +547,6 @@ measure_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -492,7 +557,7 @@ paint_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if drag {
 		inset := max(1, scale_px(ctx, 1))
 		inner := canvas.Rect{rect.x + inset, rect.y + inset, max(0, rect.w - 2 * inset), max(0, rect.h - 2 * inset)}
-		canvas.fill_rounded_rect(c, inner, radius, tint(ctx.theme.accent, 18))
+		dl.fill_rounded_rect(ctx.dl, inner, radius, tint(ctx.theme.accent, 18))
 		paint_border(ctx, rect, radius, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else if n.c_disabled {
 		paint_border(ctx, rect, radius, ctx.theme.border, ctx.theme.border)
@@ -522,10 +587,10 @@ paint_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 		fill := ctx.theme.surface
 		if !n.c_disabled && n.pressed {
 			fill = ctx.theme.pressed
-		} else if !n.c_disabled && rect_contains(browse, ctx.ptr_x, ctx.ptr_y) && ctx.ptr_valid {
+		} else if !n.c_disabled && n.hovered && ctx.ptr_valid && rect_contains(browse, ctx.ptr_x, ctx.ptr_y) {
 			fill = ctx.theme.hover
 		}
-		canvas.fill_rounded_rect(c, browse, radius, fill)
+		dl.fill_rounded_rect(ctx.dl, browse, radius, fill)
 		paint_border(ctx, browse, radius, ctx.theme.border, border_bottom_of(ctx))
 		label := fp_browse_label_c(ctx, n)
 		lw := fp_text_w(ctx, label)
@@ -548,8 +613,8 @@ paint_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {
 		y0 := sat_add(cr.y + (cr.h - scale_px(ctx, 14)) / 2, 0)
 		y1 := sat_add(y0, scale_px(ctx, 14))
 		_ = iy
-		canvas.stroke_line(c, f32(x0), f32(y0), f32(x1), f32(y1), f32(max(1, scale_px(ctx, 1))), xcol)
-		canvas.stroke_line(c, f32(x0), f32(y1), f32(x1), f32(y0), f32(max(1, scale_px(ctx, 1))), xcol)
+		dl.stroke_line(ctx.dl, f32(x0), f32(y0), f32(x1), f32(y1), f32(max(1, scale_px(ctx, 1))), xcol)
+		dl.stroke_line(ctx.dl, f32(x0), f32(y1), f32(x1), f32(y0), f32(max(1, scale_px(ctx, 1))), xcol)
 	}
 	return nil
 }
@@ -582,7 +647,6 @@ on_drop_hover :: proc(ctx: ^Context, e: Drop_Hover) -> bool {
 		}
 		if n.c_value != want {
 			n.c_value = want
-			add_damage(ctx, n.c_rect)
 		}
 	}
 	return hit_any
@@ -597,7 +661,6 @@ on_drop_leave :: proc(ctx: ^Context) -> bool {
 		}
 		if n.c_value {
 			n.c_value = false
-			add_damage(ctx, n.c_rect)
 			any = true
 		}
 	}
@@ -636,6 +699,5 @@ on_file_drop :: proc(ctx: ^Context, e: File_Drop) -> bool {
 	n.c_gap_y = i32(cnt)
 	n.pending_tab_set = true
 	n.c_value = false
-	add_damage(ctx, n.c_rect)
 	return true
 }
