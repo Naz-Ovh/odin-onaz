@@ -39,6 +39,7 @@ import "onaz:net/sse"
 	if herr != .None { return {}, herr }
 	defer destroy_headers_bundle(&headers)
 	options := c.config.http_options
+	options.pool = client_pool(c)
 	options.headers = headers.headers
 	sse_stream, serr := sse.connect(url, sse.Client_Options{method = .POST, body = body, http_options = options}, alloc)
 	if serr != .None {
@@ -76,6 +77,7 @@ import "onaz:net/sse"
 // chat_stream_close closes the SSE stream and parser; it is idempotent.
 chat_stream_close :: proc (s: ^Chat_Stream) {
 	if s == nil { return }
+	if s.stream.res.body.conn != nil { s.stream.res.body.failed = true }
 	sse.stream_close(&s.stream)
 	alloc := s.allocator
 	s^ = Chat_Stream{allocator = alloc, closed = true}
@@ -132,6 +134,7 @@ chat_stream_close :: proc (s: ^Chat_Stream) {
 	if herr != .None { return {}, herr }
 	defer destroy_headers_bundle(&headers)
 	options := c.config.http_options
+	options.pool = client_pool(c)
 	options.headers = headers.headers
 	sse_stream, serr := sse.connect(url, sse.Client_Options{method = .POST, body = body, http_options = options}, alloc)
 	if serr != .None {
@@ -170,6 +173,7 @@ chat_stream_close :: proc (s: ^Chat_Stream) {
 // responses_stream_close closes the SSE stream and parser; it is idempotent.
 responses_stream_close :: proc (s: ^Responses_Stream) {
 	if s == nil { return }
+	if s.stream.res.body.conn != nil { s.stream.res.body.failed = true }
 	sse.stream_close(&s.stream)
 	alloc := s.allocator
 	s^ = Responses_Stream{allocator = alloc, closed = true}

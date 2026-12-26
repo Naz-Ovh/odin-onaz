@@ -47,8 +47,11 @@ client's lifetime. By default the client owns one `http.Pool` and reuses
 keep-alive connections across requests (idle connections expire with
 `http.DEFAULT_POOL_IDLE_TIMEOUT`); set `Config.no_connection_reuse = true` to
 dial fresh per request. `client_destroy` closes every idle pooled connection
-and frees the pool. `stream_close` discards an unfinished streaming response
-connection instead of draining a live SSE body. Standard headers are `x-api-key`, `anthropic-version`,
+and frees the pool. Idle expiry is lazy (checked at the next use); `http.pool_close`
+closes all idle connections and marks the pool closed (terminal), so call
+`client_destroy` before a background pause and re-init on return. `stream_close`
+discards an unfinished streaming response connection instead of draining a live
+SSE body. Standard headers are `x-api-key`, `anthropic-version`,
 optional `anthropic-beta` (when `beta` is set), and `Content-Type:
 application/json`; a caller-supplied header with the same name wins.
 API keys never appear in error messages.

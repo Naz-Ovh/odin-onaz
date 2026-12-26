@@ -5,6 +5,16 @@ import "core:strings"
 import "onaz:encoding/njson"
 import "onaz:net/http"
 import "onaz:net/http/multipart"
+// resolve_allocator returns the caller allocator or context.allocator for zero values.
+resolve_allocator :: proc (allocator: runtime.Allocator) -> runtime.Allocator {
+	if allocator.procedure == nil { return context.allocator }
+	return allocator
+}
+@(private, require_results) client_pool :: proc(client: ^Client) -> ^http.Pool {
+	if client == nil || client.config.no_connection_reuse { return nil }
+	if client.owns_pool { return &client.pool }
+	return client.config.http_options.pool
+}
 @(private) clone_opt_string :: proc (text: string, allocator: runtime.Allocator) -> (string, Error) {
 	if len(text) == 0 { return "", .None }
 	cloned, cerr := strings.clone(text, allocator)
@@ -68,12 +78,18 @@ import "onaz:net/http/multipart"
 	c.owned_http = http_headers
 	c.config.http_options = cfg.http_options
 	c.config.http_options.headers = http_headers
+	c.config.no_connection_reuse = cfg.no_connection_reuse
+	if !cfg.no_connection_reuse && cfg.http_options.pool == nil {
+		http.init_pool(&c.pool, {}, alloc)
+		c.owns_pool = true
+	}
 	return .None
 }
-// client_destroy frees the cloned configuration and resets the client to zero.
+// client_destroy frees the cloned configuration, closes the pool and resets the client to zero.
 client_destroy :: proc (c: ^Client) {
 	if c == nil { return }
 	alloc := resolve_allocator(c.allocator)
+	if c.owns_pool { http.pool_close(&c.pool) }
 	free_string(c.config.api_key, alloc)
 	free_string(c.config.base_url, alloc)
 	free_string(c.config.organization, alloc)
@@ -308,6 +324,7 @@ client_destroy :: proc (c: ^Client) {
 	if herr != .None { return nil, 0, {}, herr }
 	defer destroy_headers_bundle(&headers)
 	options := c.config.http_options
+	options.pool = client_pool(c)
 	options.headers = headers.headers
 	res, http_err := http.request(method, url, body, options, alloc)
 	defer http.result_destroy(&res)

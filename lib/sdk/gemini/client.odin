@@ -19,6 +19,13 @@ map_http_error :: proc (err: http.Error) -> Error {
 	}
 }
 
+@(private, require_results)
+client_pool :: proc (client: ^Client) -> ^http.Pool {
+	if client == nil || client.config.no_connection_reuse { return nil }
+	if client.owns_pool { return &client.pool }
+	return client.config.http_options.pool
+}
+
 @(require_results)
 client_init :: proc (
 	client: ^Client,
@@ -47,12 +54,17 @@ client_init :: proc (
 	client.allocator = alloc
 	client.owned_key = key_bytes
 	client.owned_base = base_bytes
+	if !config.no_connection_reuse && config.http_options.pool == nil {
+		http.init_pool(&client.pool, {}, alloc)
+		client.owns_pool = true
+	}
 	return .None
 }
 
 client_destroy :: proc (client: ^Client) {
 	if client == nil { return }
 	allocator := client.allocator
+	if client.owns_pool { http.pool_close(&client.pool) }
 	if client.owned_key != nil { runtime.delete(client.owned_key, allocator) }
 	if client.owned_base != nil { runtime.delete(client.owned_base, allocator) }
 	client^ = {}
@@ -253,6 +265,7 @@ do_request :: proc (
 	if herr != .None { return {}, herr }
 	defer runtime.delete(headers, alloc)
 	opts := c.config.http_options
+	opts.pool = client_pool(c)
 	opts.headers = headers
 	http_res, http_err := http.request(method, string(url_bytes), body, opts, alloc)
 	defer http.result_destroy(&http_res)

@@ -22,19 +22,22 @@ Error :: enum u8 {
 // client_init; extra_headers and http_options are borrowed for the client's
 // lifetime.
 Config :: struct {
-	api_key:       string,
-	base_url:      string,
-	extra_headers: []http.Header,
-	http_options:  http.Options,
+	api_key:             string,
+	base_url:            string,
+	extra_headers:       []http.Header,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 
 // Client is a configured Gemini REST client. Zero value is valid but unusable
 // until client_init succeeds.
 Client :: struct {
 	config:     Config,
+	pool:       http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	allocator:  runtime.Allocator,
 	owned_key:  []u8,
 	owned_base: []u8,
+	owns_pool:  bool,
 }
 
 // Api_Error_Info is the parsed Google API error envelope. Release owned

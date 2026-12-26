@@ -39,6 +39,13 @@ custom `base_url` are trimmed. An empty `api_key` sends no `Authorization`
 header. `organization`, `project`, `extra_headers` and `http_options` are
 optional; `extra_headers` and `http_options.headers` are cloned by
 `client_init`. A zero `Client` value is valid and uses the defaults.
+By default the client owns one `http.Pool` and reuses keep-alive connections
+across requests; set `Config.no_connection_reuse = true` to dial fresh per
+request. `client_destroy` closes every idle pooled connection and frees the
+pool. Idle expiry is lazy (checked at the next use); `http.pool_close` closes
+all idle connections and marks the pool closed (terminal), so call
+`client_destroy` before a background pause and re-init on return. Stream close
+discards an unfinished SSE response connection instead of draining it.
 
 ## Typed endpoints
 

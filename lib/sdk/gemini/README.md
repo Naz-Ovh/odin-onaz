@@ -54,7 +54,14 @@ in a URL query string or in generated error messages.
   trailing slashes) with the supplied allocator; `extra_headers` and
   `http_options` are borrowed for the client's lifetime.
 - `http.Options` fields such as timeouts, TLS roots, proxy, pool and body
-  caps pass through unchanged. `Config.extra_headers` and
+  caps pass through unchanged. By default the client owns one `http.Pool` and
+  reuses keep-alive connections across requests; set
+  `Config.no_connection_reuse = true` to dial fresh per request.
+  `client_destroy` closes every idle pooled connection and frees the pool.
+  Idle expiry is lazy (checked at the next use); `http.pool_close` closes all
+  idle connections and marks the pool closed (terminal), so call
+  `client_destroy` before a background pause and re-init on return.
+  `Config.extra_headers` and
   `http_options.headers` are merged into the request headers; the managed
   `x-goog-api-key` and default `Content-Type: application/json` are added
   when absent.

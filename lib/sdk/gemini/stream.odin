@@ -432,10 +432,11 @@ stream_next :: proc (s: ^Generate_Stream) -> (Generate_Response, Error) {
 	}
 }
 
-// stream_close destroys the HTTP response and SSE parser. It is idempotent
+// stream_close discards an unfinished SSE response connection; it is idempotent
 // and safe on nil or a zero stream.
 stream_close :: proc (s: ^Generate_Stream) {
 	if s == nil || s.closed { return }
+	if s.res.body.conn != nil { s.res.body.failed = true }
 	http.result_destroy(&s.res)
 	sse.parser_destroy(&s.parser)
 	allocator := s.allocator
@@ -471,6 +472,7 @@ stream_generate_content :: proc (
 	if herr != .None { return {}, herr }
 	defer runtime.delete(headers, alloc)
 	opts := c.config.http_options
+	opts.pool = client_pool(c)
 	opts.headers = headers
 	res, http_err := http.request(.POST, string(url_bytes), body, opts, alloc)
 	if http_err != nil { return Generate_Stream{}, map_http_error(http_err) }

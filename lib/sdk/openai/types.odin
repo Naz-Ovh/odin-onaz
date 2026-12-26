@@ -24,15 +24,18 @@ Config :: struct {
 	base_url:      string,
 	organization:  string,
 	project:       string,
-	extra_headers: []http.Header,
-	http_options:  http.Options,
+	extra_headers:       []http.Header,
+	http_options:        http.Options,
+	no_connection_reuse: bool,
 }
 // Client owns a cloned Config; the zero value is valid and uses defaults.
 Client :: struct {
 	config:           Config,
+	pool:             http.Pool, // internally locked; concurrent requests may share a Client with per-thread allocators.
 	owned_extra:      []http.Header,
 	owned_http:       []http.Header,
 	allocator:        runtime.Allocator,
+	owns_pool:        bool,
 }
 // Api_Error_Info is the parsed provider error body and Retry-After hints.
 Api_Error_Info :: struct {
@@ -224,11 +227,6 @@ Responses_Stream :: struct {
 	started:   bool,
 	done:      bool,
 	closed:    bool,
-}
-// resolve_allocator returns the caller allocator or context.allocator for zero values.
-resolve_allocator :: proc (allocator: runtime.Allocator) -> runtime.Allocator {
-	if allocator.procedure == nil { return context.allocator }
-	return allocator
 }
 // free_string releases one owned string; empty strings carry no allocation.
 free_string :: proc (s: string, allocator: runtime.Allocator) {
