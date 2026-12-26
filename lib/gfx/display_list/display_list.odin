@@ -68,6 +68,7 @@ Kind :: enum u8 {
 	Image,
 	Text,
 	Custom,
+	Shadow,
 }
 
 @(private)

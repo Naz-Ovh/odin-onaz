@@ -72,7 +72,7 @@ main :: proc() {
   stored clip. If `paint` touches the canvas and no `commit` follows,
   the next `changed` reports the whole surface.
 - **Commands.** Shape, icon, rounded-image, line-icon (stroked path with
-  scale), text, `clear` and `custom` commands are recorded. Recording
+  scale), shadow, text, `clear` and `custom` commands are recorded. Recording
   procedure names and parameter order match the canvas procedures, with
   an optional `version: u64` appended to the image calls.
 - **Text.** `text` copies the string and stores position, colour, maximum

@@ -44,7 +44,7 @@ prepare_paint :: proc(l: ^List) -> (max_points, max_subpaths: int, ok: bool) {
 			max_points = max(max_points, pts)
 		case .Clear, .Fill_Rect, .Fill_RRect, .Fill_RRect_Corners,
 			.Stroke_RRect, .Stroke_RRect_Corners, .Fill_Circle, .Stroke_Circle,
-			.Stroke_Line, .Fill_Triangle, .Icon, .Image, .Text, .Custom:
+			.Stroke_Line, .Fill_Triangle, .Icon, .Image, .Text, .Custom, .Shadow:
 		}
 	}
 	if max_points > 0 {
@@ -127,7 +127,7 @@ paint_rect_shapes :: proc(c: ^canvas.Canvas, rec: []u8, kind: Kind, offset: [2]i
 		color := canvas.Color(r_u32(&r))
 		canvas.stroke_rounded_rect_corners(c, rect, radii, width, color)
 	case .Fill_Circle, .Stroke_Circle, .Stroke_Line, .Stroke_Polyline,
-		.Fill_Triangle, .Icon, .Line_Icon, .Image, .Text, .Custom:
+		.Fill_Triangle, .Icon, .Line_Icon, .Image, .Text, .Custom, .Shadow:
 	}
 }
 
@@ -190,7 +190,7 @@ paint_float_shapes :: proc(
 		canvas.fill_triangle(c, a, b, p, color)
 	case .Clear, .Fill_Rect, .Fill_RRect, .Fill_RRect_Corners,
 		.Stroke_RRect, .Stroke_RRect_Corners, .Icon, .Line_Icon,
-		.Image, .Text, .Custom:
+		.Image, .Text, .Custom, .Shadow:
 	}
 }
 
@@ -342,6 +342,17 @@ paint_custom_command :: proc(c: ^canvas.Canvas, rec: []u8, offset: [2]i32) {
 }
 
 @(private)
+paint_shadow_command :: proc(c: ^canvas.Canvas, rec: []u8, offset: [2]i32) {
+	r := rec_reader(rec)
+	r.pos = 1
+	_ = r_rect(&r)
+	rect := shift_rect(r_rect(&r), offset)
+	radius, blur := r_i32(&r), r_i32(&r)
+	dx, dy := r_i32(&r), r_i32(&r)
+	canvas.fill_shadow(c, rect, radius, blur, dx, dy, canvas.Color(r_u32(&r)))
+}
+
+@(private)
 paint_command :: proc(
 	l: ^List,
 	c: ^canvas.Canvas,
@@ -370,6 +381,8 @@ paint_command :: proc(
 		paint_text_command(&l.current, c, rec, offset, text_proc, text_user)
 	case .Custom:
 		paint_custom_command(c, rec, offset)
+	case .Shadow:
+		paint_shadow_command(c, rec, offset)
 	}
 }
 

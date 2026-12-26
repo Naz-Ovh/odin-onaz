@@ -418,3 +418,47 @@ draw_icon :: proc(l: ^List, icon: canvas.Icon, x, y, size: i32, color: canvas.Co
 math_is_bad :: proc(v: f32) -> bool {
 	return math.is_nan(v) || math.is_inf(v)
 }
+
+// fill_shadow records canvas.fill_shadow without spread.
+fill_shadow :: proc(l: ^List, r: canvas.Rect, radius, blur, offset_x, offset_y: i32, color: canvas.Color) {
+	if l == nil || !l.active || l.record_failed {
+		return
+	}
+	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
+		return
+	}
+	lr := to_local_rect(l, r)
+	box := shadow_box(lr, blur, offset_x, offset_y)
+	if rect_empty(shift_rect_clip(box, l.offset, l.clip)) {
+		return
+	}
+	w, ho, ok := start_in_place_record(l, .Shadow, 36)
+	if !ok {
+		return
+	}
+	w_rect(&w, lr)
+	w_i32(&w, radius)
+	w_i32(&w, blur)
+	w_i32(&w, offset_x)
+	w_i32(&w, offset_y)
+	w_u32(&w, u32(color))
+	if !finish_in_place_record(l, &w, w.pos, ho) {
+		l.record_failed = true
+	}
+}
+
+// shadow_box is every pixel canvas.fill_shadow can touch: the shifted
+// rect grown by 3 sigma (sigma is half the blur), within canvas's reach.
+@(private)
+shadow_box :: proc(r: canvas.Rect, blur, offset_x, offset_y: i32) -> canvas.Rect {
+	reach: i32 = 0
+	if blur > 0 {
+		reach = i32(clamp((i64(blur) * 3 + 1) / 2, 1, canvas.SHADOW_MAX_REACH))
+	}
+	return {
+		sat_add(r.x, sat_add(offset_x, -reach)),
+		sat_add(r.y, sat_add(offset_y, -reach)),
+		sat_add(r.w, 2 * reach),
+		sat_add(r.h, 2 * reach),
+	}
+}

@@ -201,6 +201,12 @@ command_bounds_clip :: proc(f: ^Frame, index: int) -> (bounds: canvas.Rect, clip
 	case .Image:
 		dst := r_rect(&r)
 		return shift_rect_clip(dst, offset, clip), clip
+	case .Shadow:
+		rect := r_rect(&r)
+		_ = r_i32(&r)
+		blur := r_i32(&r)
+		dx, dy := r_i32(&r), r_i32(&r)
+		return shift_rect_clip(shadow_box(rect, blur, dx, dy), offset, clip), clip
 	case .Text, .Custom:
 		box := r_rect(&r)
 		return shift_rect_clip(box, offset, clip), clip
@@ -396,7 +402,7 @@ command_opaque_covers :: proc(f: ^Frame, index: int, region: canvas.Rect) -> boo
 		return rect_contains(rect, region)
 	case .Stroke_RRect, .Stroke_RRect_Corners, .Fill_Circle, .Stroke_Circle,
 		.Stroke_Line, .Stroke_Polyline, .Fill_Triangle, .Icon, .Line_Icon,
-		.Image, .Text, .Custom:
+		.Image, .Text, .Custom, .Shadow:
 		return false
 	}
 	return false

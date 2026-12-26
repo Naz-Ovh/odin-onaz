@@ -1,9 +1,10 @@
 // Cached 9-slice A8 Gaussian drop shadows for onaz:gfx/canvas.
 //
 // Keeps a fixed 16-slot static BSS cache (~38 KiB, zero heap allocs)
-// of separable Gaussian corner and edge masks for rounded rectangles.
-// Small boxes, oversized radii/blurs, and transformed draws fall back
-// to a zero-allocation exact separable Gaussian pass.
+// of separable Gaussian corner and edge masks for rounded rectangles,
+// or of the whole mask of a shadow too small to slice. Oversized
+// radii/blurs and transformed draws fall back to a zero-allocation
+// exact separable Gaussian pass.
 package canvas
 
 import "base:intrinsics"
@@ -16,12 +17,15 @@ SHADOW_MAX_BLUR_R :: 24
 SHADOW_MAX_CACHE_R :: 24
 SHADOW_MAX_PATCH :: 48
 
-@(private)
-SHADOW_FALLBACK_MAX_BLUR_R :: 64
+// SHADOW_MAX_REACH is the farthest a shadow spreads past its box in
+// pixels (3 sigma): a 28px design blur at 200% fits.
+SHADOW_MAX_REACH :: 96
 
 @(private)
 Shadow_Key :: struct {
 	rad, blur, blur_r, patch: i32,
+	// box is the casting box of a whole mask; zero for a 9-slice.
+	box_w, box_h: i32,
 }
 
 @(private)
@@ -47,8 +51,8 @@ shadow_cache_rw: sync.RW_Mutex
 shadow_blur_radius :: #force_inline proc(blur: i32) -> (sigma: f32, blur_r: i32) {
 	sigma = f32(blur) * 0.5
 	r_f := math.ceil(3.0 * sigma)
-	if r_f > f32(SHADOW_FALLBACK_MAX_BLUR_R) {
-		return f32(SHADOW_FALLBACK_MAX_BLUR_R) / 3.0, SHADOW_FALLBACK_MAX_BLUR_R
+	if r_f > f32(SHADOW_MAX_REACH) {
+		return f32(SHADOW_MAX_REACH) / 3.0, SHADOW_MAX_REACH
 	}
 	return sigma, max(i32(1), i32(r_f))
 }
@@ -112,6 +116,10 @@ shadow_find_slot :: proc(key: Shadow_Key) -> int {
 // Caller must hold shadow_cache_rw exclusively.
 @(private)
 shadow_build_slot :: proc(idx: int, key: Shadow_Key, sigma: f32) {
+	if key.box_w > 0 {
+		shadow_build_whole(idx, key, sigma)
+		return
+	}
 	rad, blur_r, patch := key.rad, key.blur_r, key.patch
 	kernel: [2 * SHADOW_MAX_BLUR_R + 1]f32
 	cdf: [2 * SHADOW_MAX_BLUR_R + 1]f32
@@ -164,10 +172,35 @@ shadow_build_slot :: proc(idx: int, key: Shadow_Key, sigma: f32) {
 			mask[dst_off + x] = u8(clamp(sum, 0, 1) * 255.0 + 0.5)
 		}
 	}
+	shadow_publish_slot(idx, key)
+}
+
+// shadow_publish_slot records key as the content of a built slot.
+// Caller must hold shadow_cache_rw exclusively.
+@(private)
+shadow_publish_slot :: proc(idx: int, key: Shadow_Key) {
 	shadow_keys[idx] = key
 	shadow_slot_valid[idx] = true
 	next := intrinsics.atomic_add_explicit(&shadow_cache_tick, 1, .Relaxed) + 1
 	intrinsics.atomic_store_explicit(&shadow_slot_ticks[idx], next, .Relaxed)
+}
+
+// shadow_draw_whole composites the clipped rows of a whole mask whose
+// top-left is (ox, oy) and whose rows are ow bytes.
+@(private)
+shadow_draw_whole :: proc(c: ^Canvas, idx: int, ox, oy, ow: i64, vx0, vy0, vx1, vy1: i32, color: Color, fast: bool) {
+	use_avx2 := false
+	if fast {
+		when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+			use_avx2 = span_cpu_has_avx2()
+		}
+	}
+	mask := &shadow_masks[idx]
+	lx, w := int(i64(vx0) - ox), int(vx1 - vx0)
+	for y in vy0 ..< vy1 {
+		row := int(i64(y) - oy) * int(ow)
+		shadow_blend_mask_span(c, vx0, y, mask[row + lx:][:w], color, fast, use_avx2)
+	}
 }
 
 // shadow_acquire_slot returns a cached slot index while holding
@@ -301,6 +334,24 @@ shadow_draw_9slice :: proc(c: ^Canvas, idx: int, patch: i32, ox, oy, ow, oh: i64
 	}
 }
 
+// shadow_build_whole fills a slot with the exact mask of a small box.
+// Caller must hold shadow_cache_rw exclusively.
+@(private)
+shadow_build_whole :: proc(idx: int, key: Shadow_Key, sigma: f32) {
+	kernel: [2 * SHADOW_MAX_BLUR_R + 1]f32
+	cdf: [2 * SHADOW_MAX_BLUR_R + 1]f32
+	shadow_gauss_kernel(sigma, key.blur_r, kernel[:], cdf[:])
+	sw, sh, br := i64(key.box_w), i64(key.box_h), i64(key.blur_r)
+	ow, oh := sw + 2 * br, sh + 2 * br
+	mask := &shadow_masks[idx]
+	for y in 0 ..< oh {
+		for x in 0 ..< ow {
+			mask[int(y * ow + x)] = u8(shadow_eval_point(x - br, y - br, sw, sh, key.rad, key.blur_r, kernel[:], cdf[:]))
+		}
+	}
+	shadow_publish_slot(idx, key)
+}
+
 // shadow_h_cov_corner evaluates horizontal Gaussian blur of one corner row.
 @(private)
 shadow_h_cov_corner :: proc(x, sw: i64, ry, rad, blur_r: i32, kernel, cdf: []f32) -> f32 {
@@ -335,8 +386,8 @@ shadow_eval_point :: proc(rx, ry, sw, sh: i64, rad, blur_r: i32, kernel, cdf: []
 // zero heap allocations (small boxes, oversized blur/rad, transforms).
 @(private)
 shadow_draw_fallback :: proc(c: ^Canvas, sx, sy, sw, sh: i64, rad, blur_r: i32, sigma: f32, color: Color, clip: Rect, fast, is_identity: bool) {
-	kernel: [2 * SHADOW_FALLBACK_MAX_BLUR_R + 1]f32
-	cdf: [2 * SHADOW_FALLBACK_MAX_BLUR_R + 1]f32
+	kernel: [2 * SHADOW_MAX_REACH + 1]f32
+	cdf: [2 * SHADOW_MAX_REACH + 1]f32
 	shadow_gauss_kernel(sigma, blur_r, kernel[:], cdf[:])
 	src, br64 := u32(color), i64(blur_r)
 	if is_identity {
@@ -427,6 +478,21 @@ fill_shadow :: proc(c: ^Canvas, r: Rect, radius, blur, offset_x, offset_y: i32, 
 			sync.rw_mutex_shared_unlock(&shadow_cache_rw)
 			return
 		}
+	}
+	// Too small to slice, small enough to keep whole in one slot.
+	if blur_r <= SHADOW_MAX_BLUR_R && ow <= SHADOW_MAX_PATCH * SHADOW_MAX_PATCH &&
+	   oh <= SHADOW_MAX_PATCH * SHADOW_MAX_PATCH && ow * oh <= SHADOW_MAX_PATCH * SHADOW_MAX_PATCH {
+		key := Shadow_Key{rad = rad, blur = blur, blur_r = blur_r, box_w = i32(sw), box_h = i32(sh)}
+		if idx := shadow_acquire_slot(key, sigma); idx >= 0 {
+			shadow_draw_whole(c, idx, ox, oy, ow, i32(vx0), i32(vy0), i32(vx1), i32(vy1), color, fast)
+			sync.rw_mutex_shared_unlock(&shadow_cache_rw)
+			return
+		}
+	}
+	// A blur the cache cannot hold, wide next to the corner.
+	if blur_r > SHADOW_MAX_BLUR_R && f32(rad) <= sigma {
+		shadow_draw_wide(c, sx, sy, sw, sh, rad, blur_r, sigma, color, clip, fast)
+		return
 	}
 	shadow_draw_fallback(c, sx, sy, sw, sh, rad, blur_r, sigma, color, clip, fast, true)
 }

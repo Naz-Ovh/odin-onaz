@@ -271,7 +271,7 @@ tail_len_of :: proc(kind: Kind) -> int {
 		return 8
 	case .Clear, .Fill_Rect, .Fill_RRect, .Fill_RRect_Corners,
 		.Stroke_RRect, .Stroke_RRect_Corners, .Fill_Circle, .Stroke_Circle,
-		.Stroke_Line, .Fill_Triangle, .Icon, .Custom:
+		.Stroke_Line, .Fill_Triangle, .Icon, .Custom, .Shadow:
 		return 0
 	}
 	return 0

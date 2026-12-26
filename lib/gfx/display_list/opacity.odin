@@ -55,6 +55,8 @@ color_offset :: proc(kind: Kind) -> int {
 		return 33
 	case .Fill_RRect:
 		return 37
+	case .Shadow:
+		return 49
 	case .Fill_RRect_Corners:
 		return 49
 	case .Stroke_RRect:
