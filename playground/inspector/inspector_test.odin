@@ -254,7 +254,7 @@ test_button_kinds_label_disabled :: proc(t: ^testing.T) {
 	testing.expect(t, r.s.btn_kind == .Danger, "danger kind state")
 	testing.expect(t, event_has(r.s, "Button kind: Danger"), "danger kind event")
 	type_id(t, r, "prop-btn-label", "!")
-	lbl := buf_string(r.s.btn_label[:], r.s.btn_label_len)
+	lbl := strings.to_string(r.s.btn_label)
 	testing.expect(t, strings.contains(lbl, "!"), "label edit landed")
 	testing.expect(t, event_has(r.s, "Button label changed"), "label event")
 	click_id(t, r, "prop-disabled")
@@ -307,22 +307,22 @@ test_text_field_edit_and_disabled :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	pump(t, r)
 	type_id(t, r, "spec-text", "X")
-	v := buf_string(r.s.text_value[:], r.s.text_value_len)
+	v := strings.to_string(r.s.text_value)
 	testing.expect(t, strings.contains(v, "X"), "typed text landed")
 	testing.expect(t, event_has(r.s, "Text changed"), "edit event")
 	n := len(v)
 	key(t, r, .Backspace)
-	v2 := buf_string(r.s.text_value[:], r.s.text_value_len)
+	v2 := strings.to_string(r.s.text_value)
 	testing.expect(t, len(v2) == n - 1, "backspace deletes")
 	click_id(t, r, "prop-disabled")
-	before := buf_string(r.s.text_value[:], r.s.text_value_len)
+	before := strings.to_string(r.s.text_value)
 	before_buf := make([]u8, len(before))
 	defer delete(before_buf)
 	copy(before_buf, transmute([]u8)before)
 	// Focus is gone with the disabled field; typing must not land.
 	send(t, r, ui.Event(ui.Text_Input{bytes = transmute([]u8)string("Y")}))
 	pump(t, r)
-	after := buf_string(r.s.text_value[:], r.s.text_value_len)
+	after := strings.to_string(r.s.text_value)
 	testing.expect(t, after == string(before_buf), "disabled field rejects edits")
 }
 
@@ -353,7 +353,7 @@ test_label_props :: proc(t: ^testing.T) {
 	testing.expect(t, idx >= 0 && r.s.ctx.nodes[idx].c_muted, "muted committed")
 	testing.expect(t, event_has(r.s, "Label muted: On"), "muted event")
 	type_id(t, r, "prop-label-text", "!")
-	lbl := buf_string(r.s.label_text[:], r.s.label_text_len)
+	lbl := strings.to_string(r.s.label_text)
 	testing.expect(t, strings.contains(lbl, "!"), "label text edit landed")
 }
 
@@ -450,7 +450,7 @@ test_theme_toggle_and_reset :: proc(t: ^testing.T) {
 	type_id(t, r, "prop-btn-label", "!")
 	click_id(t, r, "reset")
 	testing.expect(t, r.s.btn_kind == .Primary, "reset kind")
-	lbl := buf_string(r.s.btn_label[:], r.s.btn_label_len)
+	lbl := strings.to_string(r.s.btn_label)
 	testing.expect(t, lbl == "Save changes", "reset label")
 	testing.expect(t, event_has(r.s, "Reset to defaults"), "reset event")
 }

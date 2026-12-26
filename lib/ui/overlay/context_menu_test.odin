@@ -313,7 +313,7 @@ test_pola_overlay_scale_scales_metrics :: proc(t: ^testing.T) {
 
 pola_check_items :: proc() -> [3]Menu_Item {
 	return [3]Menu_Item{
-		{label = "Icon row", icon_ref = ui.icon_ref_builtin(.Trash)},
+		{label = "Icon row", icon_ref = canvas.Icon.Trash},
 		{label = "Download in order", checkable = true, checked = false},
 		{label = "Seed when finished", checkable = true, checked = true},
 	}

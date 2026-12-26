@@ -23,30 +23,30 @@ sb_filler_ids := [40]string{
 // Interactive tree: stretch-content column whose buttons span
 // the full viewport width, i.e. underneath the scrollbar lane.
 sb_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
 	for id in sb_btn_ids {
-		_, _ = button(&r.ctx, id, "Row", {})
+		_ = button(&r.ctx, "Row", {id = id})
 	}
 	for id in sb_filler_ids[:30] {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 sb_labels_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 8})
 	for id in sb_filler_ids {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 sb_view :: proc(t: ^testing.T, r: ^Rig) -> i32 {
@@ -323,16 +323,16 @@ test_scrollbar_later_sibling_still_wins :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	// Build the sibling tree directly (manual frame).
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "sibling frame_begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 8})
 	for id in sb_filler_ids[:24] {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_, _ = button(&r.ctx, "late", "Late", {align = .Start})
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	_ = button(&r.ctx, "Late", {id = "late", align = .Start})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "sibling frame commits")
 	if context_needs_ack(&r.ctx) {

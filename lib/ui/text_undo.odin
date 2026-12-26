@@ -216,6 +216,9 @@ undo_step :: proc(ctx: ^Context, n: ^Node, from_redo: bool) -> bool {
 		return false
 	}
 	s := &ctx.undo_snaps[top]
+	if s.len > text_room(n) {
+		return false // the builder shrank: keep the text whole
+	}
 	buf: [UNDO_BYTES_MAX]u8
 	tlen := s.len
 	copy(buf[:], s.bytes[:tlen])

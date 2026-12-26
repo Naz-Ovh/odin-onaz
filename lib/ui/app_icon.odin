@@ -20,43 +20,23 @@ App_Icon :: struct {
 	stroke_width: f32,
 }
 
-// Icon_Ref is the unified icon handle: an app glyph wins over
-// the built-in canvas.Icon when both are set, and the zero
-// value draws nothing. Widgets keep their old canvas.Icon
-// arguments; an Icon_Ref in opts (or in a menu item / table
-// cell) overrides them when it names an icon.
-Icon_Ref :: struct {
-	builtin:    canvas.Icon,
-	app:        ^App_Icon,
-	has_builtin: bool,
+// Icon_Ref names a built-in glyph or an app glyph; nil is no icon.
+Icon_Ref :: union {
+	canvas.Icon,
+	^App_Icon,
 }
 
-// icon_ref_builtin wraps a built-in glyph.
-icon_ref_builtin :: proc(icon: canvas.Icon) -> Icon_Ref {
-	return {builtin = icon, has_builtin = true}
-}
-
-// icon_ref_app wraps an app-owned glyph (nil stays empty).
-icon_ref_app :: proc(icon: ^App_Icon) -> Icon_Ref {
-	return {app = icon}
-}
-
-// icon_ref_empty reports whether ref names no glyph.
+// icon_ref_empty reports whether ref names no glyph: nil, or a nil
+// app glyph.
+@(require_results)
 icon_ref_empty :: proc(ref: Icon_Ref) -> bool {
-	return ref.app == nil && !ref.has_builtin
-}
-
-// eff_icon_ref resolves a widget's old canvas.Icon argument
-// plus its Icon_Ref override: a non-empty ref wins, otherwise
-// the positional built-in (when has_pos) is used.
-eff_icon_ref :: proc(pos: canvas.Icon, has_pos: bool, ref: Icon_Ref) -> Icon_Ref {
-	if !icon_ref_empty(ref) {
-		return ref
+	switch v in ref {
+	case canvas.Icon:
+		return false
+	case ^App_Icon:
+		return v == nil
 	}
-	if has_pos {
-		return icon_ref_builtin(pos)
-	}
-	return {}
+	return true
 }
 
 // app_icon_design_size resolves the design grid (24 units).
@@ -93,15 +73,14 @@ draw_app_icon :: proc(c: ^canvas.Canvas, icon: ^App_Icon, x, y, size: i32, color
 	canvas.stroke_path_paint(c, icon.subpaths, style, canvas.paint_solid(color))
 }
 
-// draw_icon_ref draws ref (app glyph first, then built-in) in
-// the size square at (x, y); an empty ref draws nothing.
+// draw_icon_ref draws ref in the size square at (x, y); an empty
+// ref draws nothing.
 draw_icon_ref :: proc(c: ^canvas.Canvas, ref: Icon_Ref, x, y, size: i32, color: canvas.Color) {
-	if ref.app != nil {
-		draw_app_icon(c, ref.app, x, y, size, color)
-		return
-	}
-	if ref.has_builtin {
-		canvas.draw_icon(c, ref.builtin, x, y, size, color)
+	switch v in ref {
+	case canvas.Icon:
+		canvas.draw_icon(c, v, x, y, size, color)
+	case ^App_Icon:
+		draw_app_icon(c, v, x, y, size, color)
 	}
 }
 
@@ -113,24 +92,14 @@ record_app_icon :: proc(l: ^dl.List, icon: ^App_Icon, x, y, size: i32, color: ca
 	dl.draw_line_icon(l, icon.subpaths, x, y, size, app_icon_design_size(icon), app_icon_stroke(icon), color)
 }
 
-// record_icon_ref records ref (app glyph first, then built-in) into l.
+// record_icon_ref records ref into l; an empty ref records nothing.
 record_icon_ref :: proc(l: ^dl.List, ref: Icon_Ref, x, y, size: i32, color: canvas.Color) {
-	if ref.app != nil {
-		record_app_icon(l, ref.app, x, y, size, color)
-		return
+	switch v in ref {
+	case canvas.Icon:
+		dl.draw_icon(l, v, x, y, size, color)
+	case ^App_Icon:
+		record_app_icon(l, v, x, y, size, color)
 	}
-	if ref.has_builtin {
-		dl.draw_icon(l, ref.builtin, x, y, size, color)
-	}
-}
-
-// comm_icon_ref resolves a committed node's icon: the staged
-// Icon_Ref when set, else its built-in canvas.Icon.
-comm_icon_ref :: proc(n: ^Node) -> Icon_Ref {
-	if !icon_ref_empty(n.c_icon_ref) {
-		return n.c_icon_ref
-	}
-	return icon_ref_builtin(n.c_icon)
 }
 
 // icon_slot_w is the device width a leading icon slot takes

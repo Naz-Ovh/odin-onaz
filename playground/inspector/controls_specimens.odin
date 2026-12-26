@@ -1,8 +1,6 @@
 // Toggle, radio, slider, separator, context-menu and tooltip
 // specimens over onaz:ui controls, onaz:ui/overlay and
-// onaz:ui/tooltip. Like the other specimen files, builds only
-// record provisional results into s.pend; state lands after a
-// committed frame via apply_controls_pending. Context-menu and
+// onaz:ui/tooltip. Context-menu and
 // tooltip event handling lives here and is delegated to from
 // inspector.odin / overlay_specimens.odin in one or two lines.
 package inspector
@@ -15,7 +13,7 @@ import tooltip "onaz:ui/tooltip"
 import dialog "onaz:ui/dialog"
 import ui "onaz:ui"
 
-// --- defaults and pending application ---
+// --- defaults ---
 
 reset_controls_specimens :: proc(s: ^State) {
 	s.tog_on = true
@@ -38,66 +36,19 @@ reset_controls_specimens :: proc(s: ^State) {
 	reset_button_specimens(s)
 }
 
-apply_controls_pending :: proc(s: ^State, p: Pending) -> bool {
-	again := false
-	if p.tog_on_set {
-		s.tog_on = p.tog_on
-		again = true
-	}
-	if p.radio_sel_set {
-		s.radio_selected = clamp(p.radio_sel, 0, 2)
-		again = true
-	}
-	if p.slider_val_set {
-		s.slider_val = clamp(p.slider_val, 0, 100)
-		again = true
-	}
-	if p.slider_step_set {
-		s.slider_stepped = p.slider_stepped
-		again = true
-	}
-	if p.sep_size_set {
-		s.sep_size = clamp(p.sep_size, 4, 32)
-		again = true
-	}
-	if p.tt_side_set {
-		s.tt_side = clamp(p.tt_side, 0, 4)
-		again = true
-	}
-	if p.tt_instant_set {
-		s.tt_instant = p.tt_instant
-		again = true
-	}
-	if p.ctx_anchor_clear_set {
-		s.ctx_anchor = {}
-		s.ctx_anchor_set = false
-		again = true
-	}
-	if p.ctx_clear_set {
-		s.ctx_last = -1
-		again = true
-	}
-	return again
-}
-
 // --- toggle ---
 
 specimen_toggle :: proc(s: ^State) {
-	w_open_row(s, "spec-toggle-row", {gap = 8, pad = 0})
-	changed, _ := ui.toggle(&s.ctx, "spec-toggle", "Notifications", s.tog_on, {disabled = s.tog_disabled, align = .Start})
-	if changed {
-		s.pend.tog_on_set = true
-		s.pend.tog_on = !s.tog_on
-		fb_clear(s)
-		fb_add(s, "Toggle: ")
-		fb_add(s, fb_bool(!s.tog_on))
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	if ui.toggle(&s.ctx, "Notifications", &s.tog_on, {id = "spec-toggle", disabled = s.tog_disabled, align = .Start}) {
+		note(s, "Toggle: ", fb_bool(s.tog_on))
 	}
-	w_label(s, "spec-toggle-value", fb_bool(s.tog_on))
-	w_close(s)
+	ui.label(&s.ctx, fb_bool(s.tog_on))
+	ui.end(&s.ctx)
 }
 
 props_toggle :: proc(s: ^State) {
-	prop_disabled(s, s.tog_disabled)
+	prop_disabled(s, &s.tog_disabled)
 }
 
 // --- radio ---
@@ -106,89 +57,67 @@ radio_ids := [3]string{"spec-radio-fast", "spec-radio-balanced", "spec-radio-qui
 radio_labels := [3]string{"Fast", "Balanced", "Quiet"}
 
 specimen_radio :: proc(s: ^State) {
-	w_open_col(s, "spec-radio-col", {gap = 6, pad = 0})
-	for i in 0..<3 {
-		selected_now, _ := ui.radio(&s.ctx, radio_ids[i], radio_labels[i], s.radio_selected == i, {disabled = s.radio_disabled, align = .Start})
-		if selected_now && i != s.radio_selected {
-			s.pend.radio_sel_set = true
-			s.pend.radio_sel = i
-			fb_clear(s)
-			fb_add(s, "Radio selected: ")
-			fb_add(s, radio_labels[i])
+	ui.column(&s.ctx, {gap = 6, pad = 0})
+	for text, i in radio_labels {
+		if ui.radio(&s.ctx, text, &s.radio_selected, i, {id = radio_ids[i], disabled = s.radio_disabled, align = .Start}) {
+			note(s, "Radio selected: ", text)
 		}
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 props_radio :: proc(s: ^State) {
-	prop_disabled(s, s.radio_disabled)
+	prop_disabled(s, &s.radio_disabled)
 }
 
 // --- slider ---
 
 specimen_slider :: proc(s: ^State) {
-	w_open_row(s, "spec-slider-row", {gap = 8, pad = 0})
+	ui.row(&s.ctx, {gap = 8, pad = 0})
 	step: f32 = 10 if s.slider_stepped else 0
-	new_val, changed, _ := ui.slider(&s.ctx, "spec-slider", s.slider_val, {min_val = 0, max_val = 100, step = step, disabled = s.slider_disabled, grow = 1})
-	if changed {
-		s.pend.slider_val_set = true
-		s.pend.slider_val = new_val
-		fb_clear(s)
-		fb_add(s, "Slider: ")
-		fb_add_int(s, i32(new_val + 0.5))
+	if ui.slider(&s.ctx, &s.slider_val, 0, 100, {id = "spec-slider", step = step, disabled = s.slider_disabled, grow = 1}) {
+		note(s, "Slider: ", int_text(s, i32(s.slider_val + 0.5)))
 	}
-	w_label(s, "spec-slider-value", int_text(s, i32(s.slider_val + 0.5)))
-	w_close(s)
+	ui.label(&s.ctx, int_text(s, i32(s.slider_val + 0.5)), {id = "spec-slider-value"})
+	ui.end(&s.ctx)
 }
 
 props_slider :: proc(s: ^State) {
-	v := w_checkbox(s, "prop-slider-step", "Step 10", s.slider_stepped, {align = .Start})
-	if v != s.slider_stepped {
-		s.pend.slider_step_set = true
-		s.pend.slider_stepped = v
-		fb_clear(s)
-		fb_add(s, "Slider step 10: ")
-		fb_add(s, fb_bool(v))
-	}
-	prop_disabled(s, s.slider_disabled)
+	prop_toggle(s, "prop-slider-step", "Step 10", &s.slider_stepped, "Slider step 10: ")
+	prop_disabled(s, &s.slider_disabled)
 }
 
 // --- separator and spacer ---
 
 specimen_separator :: proc(s: ^State) {
-	w_open_col(s, "spec-sep-col", {gap = 8, pad = 0})
-	w_label(s, "spec-sep-h-cap", "Horizontal")
-	_ = ui.separator(&s.ctx, "spec-sep-h", {})
-	_ = ui.spacer(&s.ctx, "spec-sep-spacer", {size = s.sep_size})
-	w_label(s, "spec-sep-spacer-cap", "Spacer")
-	w_open_row(s, "spec-sep-v-row", {gap = 8, pad = 0})
-	w_label(s, "spec-sep-left", "Left")
-	_ = ui.separator(&s.ctx, "spec-sep-v", {vertical = true})
-	w_label(s, "spec-sep-right", "Right")
-	w_close(s)
-	w_close(s)
+	ui.column(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Horizontal")
+	ui.separator(&s.ctx, {id = "spec-sep-h"})
+	ui.spacer(&s.ctx, {id = "spec-sep-spacer", size = s.sep_size})
+	ui.label(&s.ctx, "Spacer")
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Left")
+	ui.separator(&s.ctx, {id = "spec-sep-v", vertical = true})
+	ui.label(&s.ctx, "Right")
+	ui.end(&s.ctx)
+	ui.end(&s.ctx)
 }
 
 props_separator :: proc(s: ^State) {
-	w_open_row(s, "prop-sep-row", {gap = 8, pad = 0})
-	w_label(s, "prop-sep-cap", "Spacer size")
-	if w_button(s, "prop-sep-dec", "-", {align = .Start}) {
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Spacer size")
+	if ui.button(&s.ctx, "-", {align = .Start}) {
 		set_sep_size(s, s.sep_size - 1)
 	}
-	if w_button(s, "prop-sep-inc", "+", {align = .Start}) {
+	if ui.button(&s.ctx, "+", {id = "prop-sep-inc", align = .Start}) {
 		set_sep_size(s, s.sep_size + 1)
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 set_sep_size :: proc(s: ^State, size: i32) {
-	v := clamp(size, 4, 32)
-	s.pend.sep_size_set = true
-	s.pend.sep_size = v
-	fb_clear(s)
-	fb_add(s, "Spacer size: ")
-	fb_add_int(s, v)
-	fb_add(s, " px")
+	s.sep_size = clamp(size, 4, 32)
+	note(s, "Spacer size: ", int_text(s, s.sep_size), " px")
 }
 
 // --- context menu ---
@@ -202,15 +131,15 @@ context_menu_items := [5]overlay.Menu_Item{
 }
 
 specimen_context_menu :: proc(s: ^State) {
-	w_open_col(s, "spec-context-area", {gap = 8, pad = 8})
-	w_label(s, "spec-context-cap", "Right-click this area, or press the button")
-	if w_button(s, "spec-context-trigger", "Open menu", {disabled = s.ctx_disabled, align = .Start}) {
-		s.pend.ov_open_set = true
-		s.pend.ctx_anchor_clear_set = true
-		fb_clear(s)
-		fb_add(s, "Context menu opened")
+	ui.column(&s.ctx, {id = "spec-context-area", gap = 8, pad = 8})
+	ui.label(&s.ctx, "Right-click this area, or press the button")
+	if ui.button(&s.ctx, "Open menu", {id = "spec-context-trigger", disabled = s.ctx_disabled, align = .Start}) {
+		s.ov_open_pending = true
+		s.ctx_anchor = {}
+		s.ctx_anchor_set = false
+		note(s, "Context menu opened")
 	}
-	w_close(s)
+	ui.end(&s.ctx)
 }
 
 context_menu_config :: proc(s: ^State, cfg: ^overlay.Config) {
@@ -259,8 +188,7 @@ try_context_menu_right_click :: proc(s: ^State, pd: ui.Pointer_Down) -> bool {
 	s.ctx_anchor = {pd.x, pd.y, 0, 0}
 	s.ctx_anchor_set = true
 	overlay.open(&s.ov, overlay_config(s))
-	fb_clear(s)
-	fb_add(s, "Context menu opened")
+	note(s, "Context menu opened")
 	commit_event(s)
 	return true
 }
@@ -270,16 +198,15 @@ props_context_menu :: proc(s: ^State) {
 	if s.ctx_last >= 0 && s.ctx_last < len(context_menu_items) {
 		last = context_menu_items[s.ctx_last].label
 	}
-	w_open_row(s, "prop-ctx-row", {gap = 8, pad = 0})
-	w_label(s, "prop-ctx-cap", "Last action")
-	w_label(s, "prop-ctx-current", last, {grow = 1})
-	if w_button(s, "prop-ctx-reset", "Clear last action", {align = .Start}) {
-		s.pend.ctx_clear_set = true
-		fb_clear(s)
-		fb_add(s, "Context menu last action cleared")
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Last action")
+	ui.label(&s.ctx, last, {id = "prop-ctx-current", grow = 1})
+	if ui.button(&s.ctx, "Clear last action", {id = "prop-ctx-reset", align = .Start}) {
+		s.ctx_last = -1
+		note(s, "Context menu last action cleared")
 	}
-	w_close(s)
-	prop_disabled(s, s.ctx_disabled)
+	ui.end(&s.ctx)
+	prop_disabled(s, &s.ctx_disabled)
 }
 
 // --- tooltip ---
@@ -480,35 +407,22 @@ record_tooltip_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 }
 
 specimen_tooltip :: proc(s: ^State) {
-	w_open_row(s, "spec-tooltip-row", {gap = 8, pad = 0})
-	if w_button(s, "spec-tooltip-trigger", "Hover or focus me", {align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Tooltip button activated")
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	if ui.button(&s.ctx, "Hover or focus me", {id = "spec-tooltip-trigger", align = .Start}) {
+		note(s, "Tooltip button activated")
 	}
-	w_label(s, "spec-tooltip-value", tt_readout_text(s))
-	w_close(s)
+	ui.label(&s.ctx, tt_readout_text(s), {id = "spec-tooltip-value"})
+	ui.end(&s.ctx)
 }
 
+tt_side_values := [5]int{0, 1, 2, 3, 4}
+
 props_tooltip :: proc(s: ^State) {
-	w_open_row(s, "prop-tt-side-row", {gap = 8, pad = 0})
-	w_label(s, "prop-tt-side-cap", "Side")
-	for i in 0..<5 {
-		kind: ui.Button_Kind = .Primary if i == s.tt_side else .Default
-		if w_button(s, tt_side_ids[i], tt_side_names[i], {kind = kind, align = .Start}) {
-			s.pend.tt_side_set = true
-			s.pend.tt_side = i
-			fb_clear(s)
-			fb_add(s, "Tooltip side: ")
-			fb_add(s, tt_side_names[i])
-		}
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Side")
+	if prop_choice(s, tt_side_ids[:], tt_side_names[:], tt_side_values[:], &s.tt_side) {
+		note(s, "Tooltip side: ", tt_side_names[s.tt_side])
 	}
-	w_close(s)
-	v := w_checkbox(s, "prop-tt-instant", "Instant", s.tt_instant, {align = .Start})
-	if v != s.tt_instant {
-		s.pend.tt_instant_set = true
-		s.pend.tt_instant = v
-		fb_clear(s)
-		fb_add(s, "Tooltip instant: ")
-		fb_add(s, fb_bool(v))
-	}
+	ui.end(&s.ctx)
+	prop_toggle(s, "prop-tt-instant", "Instant", &s.tt_instant, "Tooltip instant: ")
 }

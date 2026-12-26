@@ -8,25 +8,17 @@ package ui
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 
-// Center_Opts for center. pad below zero clamps to 0 (unlike the
-// theme-default containers, an explicit zero pad means flush).
+// Center_Opts for center. A nil pad is flush, unlike the
+// theme-default containers.
 Center_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	pad:    i32,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	pad:          Maybe(i32),
 }
 
-// Stack_Opts for stack. pad below zero clamps to 0.
+// Stack_Opts for stack. A nil pad is flush.
 Stack_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	pad:    i32,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	pad:          Maybe(i32),
 }
 
 set_center_stack :: proc(ctx: ^Context, n: ^Node, pad: i32, hidden: bool, grow: i32, align: Align) {
@@ -45,30 +37,30 @@ set_center_stack :: proc(ctx: ^Context, n: ^Node, pad: i32, hidden: bool, grow: 
 
 // center opens a container that centers its children inside the
 // available rect (each visible child at its preferred size,
-// centered on both axes); close with end. Paired with stack/end.
-@(require_results)
-center :: proc(ctx: ^Context, id: string, opts: Center_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Center)
-	if rerr != nil {
-		return rerr
+// centered on both axes); close with end.
+center :: proc(ctx: ^Context, opts := Center_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Center, loc)
+	if n == nil {
+		return
 	}
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	set_center_stack(ctx, &ctx.nodes[idx], opts.pad, opts.hidden, opts.grow, opts.align)
-	return push_container(ctx, idx)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
+	set_node_style(ctx, n, opts.style)
+	set_center_stack(ctx, n, opts.pad.? or_else 0, opts.hidden, opts.grow, opts.align)
+	push_container(ctx, idx, loc)
 }
 
 // stack opens a container that layers all visible children over
 // the same (padded) rect; close with end. Later children paint
 // on top and win hit-testing (see hit_test in dispatch.odin).
-@(require_results)
-stack :: proc(ctx: ^Context, id: string, opts: Stack_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Stack)
-	if rerr != nil {
-		return rerr
+stack :: proc(ctx: ^Context, opts := Stack_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Stack, loc)
+	if n == nil {
+		return
 	}
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	set_center_stack(ctx, &ctx.nodes[idx], opts.pad, opts.hidden, opts.grow, opts.align)
-	return push_container(ctx, idx)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
+	set_node_style(ctx, n, opts.style)
+	set_center_stack(ctx, n, opts.pad.? or_else 0, opts.hidden, opts.grow, opts.align)
+	push_container(ctx, idx, loc)
 }
 
 // measure_center_stack sizes center/stack at the largest visible

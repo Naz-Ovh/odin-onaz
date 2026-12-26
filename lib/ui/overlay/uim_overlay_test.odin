@@ -14,7 +14,7 @@ test_uim_menu_item_icon_and_danger :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	fill_all(r, 0xffffffff)
 	items := [2]Menu_Item{
-		{label = "Delete this download forever", danger = true, icon_ref = ui.icon_ref_builtin(.Trash)},
+		{label = "Delete this download forever", danger = true, icon_ref = canvas.Icon.Trash},
 		{label = "Keep"},
 	}
 	open(&r.st, Config{kind = .Context_Menu, anchor = {10, 10, 0, 0}, menu_items = items[:]})

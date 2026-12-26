@@ -27,7 +27,6 @@ test_data_catalog :: proc(t: ^testing.T) {
 @(test)
 test_data_state_size_budget :: proc(t: ^testing.T) {
 	testing.expect(t, size_of(Data_State) < 1024, "Data_State stays under ~1 KiB")
-	testing.expect(t, size_of(Data_Pending) < 512, "Data_Pending stays small")
 }
 
 @(test)

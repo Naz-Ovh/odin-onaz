@@ -106,7 +106,7 @@ leaf_sizes :: proc(ctx: ^Context, n: ^Node, text: string, bold: bool, wrap_min: 
 	}
 	// A control without its own vertical padding is its nominal height,
 	// or the line inside the border when that is taller.
-	if control_h > 0 && !n.s_style.has_pad_y {
+	if control_h > 0 && n.s_style.pad_y == nil {
 		n.pref_h = max(scale_px(ctx, control_h), sat_add(line_h, 2 * scale_px(ctx, BORDER_W)))
 	} else {
 		half_pad := max(1, style_vpad_px(ctx, n) / 2)
@@ -192,7 +192,7 @@ PROGRESS_THICK_DEFAULT :: 6
 // logical px; a taller line (or an explicit pad_y) still wins.
 nominal_h :: proc(ctx: ^Context, n: ^Node, logical: i32) {
 	inner := n.pref_h
-	if !n.s_style.has_pad_y {
+	if n.s_style.pad_y == nil {
 		half_pad := max(1, style_vpad_px(ctx, n) / 2)
 		inner = sat_add(n.pref_h - 2 * half_pad, 2 * scale_px(ctx, BORDER_W))
 	}
@@ -216,7 +216,7 @@ measure_button_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 		n.min_w = n.pref_w
 	}
 	if n.s_indet {
-		// Leading icon (button_ex opts) and its gap, inside the
+		// Leading icon (Button_Opts.icon) and its gap, inside the
 		// pads leaf_sizes already added.
 		extra := sat_add(scale_px(ctx, ICON_SIZE), scale_px(ctx, BUTTON_ICON_GAP))
 		n.pref_w = max(0, sat_add(n.pref_w, extra))
@@ -254,8 +254,8 @@ measure_text_field_node :: proc(ctx: ^Context, n: ^Node) -> Error {
 // overrides apply after it. Zero Style changes nothing.
 measure_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	if n.s_style.has_pad_x && !is_box_container_kind(n.kind) {
-		n.s_pad = max(0, n.s_style.pad_x)
+	if pad, ok := n.s_style.pad_x.?; ok && !is_box_container_kind(n.kind) {
+		n.s_pad = max(0, pad)
 	}
 	err := measure_node_inner(ctx, idx)
 	if err == nil && n.s_visible {

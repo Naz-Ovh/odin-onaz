@@ -331,19 +331,25 @@ context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool {
 	return context_tick_ns(ctx, now_ns)
 }
 
-// context_next_frame_at_ns reports the next animation wake time in ns.
+// context_next_frame_at_ns reports when the next frame is wanted: the
+// next animation step, or one cadence after a control wrote an app value.
 context_next_frame_at_ns :: proc(ctx: ^Context) -> (at_ns: u64, active: bool) {
-	if ctx == nil || !ctx.initialized || !anim_smooths(ctx) {
+	if ctx == nil || !ctx.initialized {
 		return 0, false
 	}
-	anim_sync(ctx)
-	end, found := anim_next_deadline(ctx)
-	if !found {
+	end := max(u64)
+	found := false
+	if anim_smooths(ctx) {
+		anim_sync(ctx)
+		end, found = anim_next_deadline(ctx)
+	}
+	// After a write, nodes built before the control still show the old value.
+	if !found && !ctx.redraw_due {
 		return 0, false
 	}
 	cadence := ctx.anim_frame_interval_ns if ctx.anim_frame_interval_ns > 0 else ANIM_FRAME_NS
 	at := max(u64) if cadence > max(u64) - ctx.anim_now_ns else ctx.anim_now_ns + cadence
-	if end < at {
+	if found && end < at {
 		at = end
 	}
 	return at, true
@@ -361,8 +367,12 @@ context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool) {
 // context_anim_active reports whether any transition or
 // scroll flight is currently in flight at the last tick.
 context_anim_active :: proc(ctx: ^Context) -> bool {
-	_, active := context_next_frame_at(ctx)
-	return active
+	if ctx == nil || !ctx.initialized || !anim_smooths(ctx) {
+		return false
+	}
+	anim_sync(ctx)
+	_, found := anim_next_deadline(ctx)
+	return found
 }
 
 // context_set_reduced_motion flips the reduced-motion flag at

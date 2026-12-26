@@ -53,9 +53,10 @@ test_table_frame_complete :: proc(t: ^testing.T) {
 
 @(private = "file")
 fe_check :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _ = checkbox(&r.ctx, "check", "A long label", false)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	on := false
+	_ = checkbox(&r.ctx, "A long label", &on, {id = "check"})
+	end(&r.ctx)
 }
 
 @(test)

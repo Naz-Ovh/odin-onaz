@@ -1,18 +1,17 @@
 // U4/U11 specimens: IME preedit fields, number input,
-// combo box, tree view and collapsing headers. Provisional
-// results stage into Uwid_Pending and land in
-// apply_uwid_pending after a committed frame, like every
-// other specimen family.
+// combo box, tree view and collapsing headers.
 package inspector
 
+import "core:fmt"
+import "core:strings"
 import "onaz:gfx/canvas"
 import ui "onaz:ui"
 
 Uwid_State :: struct {
 	num_val:      f32,
 	num_disabled: bool,
+	combo:        strings.Builder, // over combo_buf
 	combo_buf:    [64]u8,
-	combo_len:    int,
 	combo_disabled: bool,
 	tree_selected: int,
 	tree_disabled: bool,
@@ -23,31 +22,9 @@ Uwid_State :: struct {
 	tree_checked: [6]bool,
 	tree_partial: [6]bool,
 	ch_expanded:  [2]bool,
+	ime:          strings.Builder, // over ime_buf
 	ime_buf:      [128]u8,
-	ime_len:      int,
 	tree_pool:    [8]ui.Tree_Entry,
-}
-
-Uwid_Pending :: struct {
-	num_set:      bool,
-	num_val:      f32,
-	combo_set:    bool,
-	combo_text:   string,
-	tree_sel_set: bool,
-	tree_sel:     int,
-	tree_toggle_row: int,
-	tree_toggle_to: bool,
-	tree_check_row: int,
-	tree_check_state: ui.Check_State,
-	has_toggle:   bool,
-	has_check:    bool,
-	ch_set:       bool,
-	ch_idx:       int,
-	ch_expanded:  bool,
-	ime_set:      bool,
-	ime_text:     string,
-	ime_area_set: bool,
-	ime_area_text: string,
 }
 
 // ime_caret_rect reports the focused text caret rect for
@@ -63,7 +40,7 @@ ime_caret_rect :: proc(s: ^State) -> (canvas.Rect, bool) {
 reset_uwid_specimens :: proc(s: ^State) {
 	s.uwid.num_val = 42
 	s.uwid.num_disabled = false
-	s.uwid.combo_len = set_buf(s.uwid.combo_buf[:], "ap")
+	text_over(&s.uwid.combo, s.uwid.combo_buf[:], "ap")
 	s.uwid.combo_disabled = false
 	s.uwid.tree_selected = 1
 	s.uwid.tree_disabled = false
@@ -74,81 +51,27 @@ reset_uwid_specimens :: proc(s: ^State) {
 	s.uwid.tree_checked = {false, true, false, false, false, true}
 	s.uwid.tree_partial = {true, false, false, true, false, false}
 	s.uwid.ch_expanded = {true, false}
-	s.uwid.ime_len = set_buf(s.uwid.ime_buf[:], "Hello")
-	s.ta_wrap_len = set_buf(s.ta_wrap_buf[:], "First line\nSecond line")
-}
-
-apply_uwid_pending :: proc(s: ^State, p: Pending) -> bool {
-	u := p.uwid
-	again := false
-	if u.num_set {
-		s.uwid.num_val = u.num_val
-		again = true
-	}
-	if u.combo_set {
-		s.uwid.combo_len = set_buf(s.uwid.combo_buf[:], u.combo_text)
-		again = true
-	}
-	if u.tree_sel_set {
-		s.uwid.tree_selected = u.tree_sel
-		again = true
-	}
-	if u.has_toggle && u.tree_toggle_row >= 0 && u.tree_toggle_row < 6 {
-		// toggle_row is a VISIBLE row: map through the model
-		// before the expansion state changes.
-		if idx := uwid_tree_visible_index(s, u.tree_toggle_row); idx >= 0 {
-			s.uwid.tree_exp[idx] = u.tree_toggle_to
-			again = true
-		}
-	}
-	if u.has_check && u.tree_check_row >= 0 && u.tree_check_row < 6 {
-		if idx := uwid_tree_visible_index(s, u.tree_check_row); idx >= 0 {
-			s.uwid.tree_checked[idx] = !s.uwid.tree_checked[idx]
-			s.uwid.tree_partial[idx] = false
-			again = true
-		}
-	}
-	if u.ch_set && u.ch_idx >= 0 && u.ch_idx < 2 {
-		s.uwid.ch_expanded[u.ch_idx] = u.ch_expanded
-		again = true
-	}
-	if u.ime_set {
-		s.uwid.ime_len = set_buf(s.uwid.ime_buf[:], u.ime_text)
-		again = true
-	}
-	if u.ime_area_set {
-		s.ta_wrap_len = set_buf(s.ta_wrap_buf[:], u.ime_area_text)
-		again = true
-	}
-	return again
+	text_over(&s.uwid.ime, s.uwid.ime_buf[:], "Hello")
+	text_over(&s.ta_wrap, s.ta_wrap_buf[:], "First line\nSecond line")
 }
 
 // ---- number input ----
 
 specimen_number_input :: proc(s: ^State) {
-	res, _ := ui.number_input(&s.ctx, "spec-number", s.uwid.num_val, {
-		min_val = 0, max_val = 100, step = 5,
+	res := ui.number_input(&s.ctx, &s.uwid.num_val, {
+		id = "spec-number", min = 0, max = 100, step = 5,
 		placeholder = "0 to 100", disabled = s.uwid.num_disabled, grow = 1,
 	})
+	buf: [48]u8
 	if res.changed {
-		s.pend.uwid.num_set = true
-		s.pend.uwid.num_val = res.value
-		fb_clear(s)
-		fb_add(s, "Number changed: ")
-		fb_add(s, res.text)
+		note(s, "Number changed: ", fmt.bprintf(buf[:], "%v", s.uwid.num_val))
 	}
-	nb: [48]u8
-	nn := copy(nb[:], transmute([]u8)string("Value "))
-	nn += copy(nb[nn:], transmute([]u8)res.text)
-	if res.invalid {
-		nn += copy(nb[nn:], transmute([]u8)string(" (invalid)"))
-	}
-	w_label(s, "spec-number-state", string(nb[:nn]), {muted = true})
+	ui.label(&s.ctx, fmt.bprintf(buf[:], "Value %v%s", s.uwid.num_val, "" if res.valid else " (invalid)"), {muted = true})
 }
 
 props_number_input :: proc(s: ^State) {
-	prop_disabled(s, s.uwid.num_disabled)
-	w_label(s, "prop-number-hint", "Enter commits (clamped). Up/Down and wheel step by 5.", {muted = true})
+	prop_disabled(s, &s.uwid.num_disabled)
+	ui.label(&s.ctx, "Enter commits (clamped). Up/Down and wheel step by 5.", {muted = true})
 }
 
 // ---- combo box ----
@@ -162,37 +85,29 @@ combo_choice_item :: proc(user: rawptr, row: int, buf: []u8) -> string {
 }
 
 specimen_combo_box :: proc(s: ^State) {
-	res, _ := ui.combo_box(&s.ctx, "spec-combo", buf_string(s.uwid.combo_buf[:], s.uwid.combo_len), 5, nil, combo_choice_item, {
-		placeholder = "Type to filter", open = true, disabled = s.uwid.combo_disabled, grow = 1,
+	res := ui.combo_box(&s.ctx, &s.uwid.combo, len(combo_choices), nil, combo_choice_item, {
+		id = "spec-combo", placeholder = "Type to filter", open = true, disabled = s.uwid.combo_disabled, grow = 1,
 	})
 	if res.changed {
-		s.pend.uwid.combo_set = true
-		s.pend.uwid.combo_text = res.text
-		fb_clear(s)
-		fb_add(s, "Combo text: '")
-		fb_add(s, res.text)
-		fb_add(s, "'")
+		note(s, "Combo text: '", strings.to_string(s.uwid.combo), "'")
 	}
 	if res.accepted {
-		fb_clear(s)
 		if res.accepted_index >= 0 {
-			fb_add(s, "Combo picked: ")
-			fb_add(s, combo_choices[res.accepted_index])
+			note(s, "Combo picked: ", combo_choices[res.accepted_index])
 		} else {
-			fb_add(s, "Combo accepted free text")
+			note(s, "Combo accepted free text")
 		}
 	}
 	// A widget directly below the field: the popup layer
 	// paints the open list over it (and hit-tests first).
-	if w_button(s, "spec-combo-below", "Below widget", {align = .Start}) {
-		fb_clear(s)
-		fb_add(s, "Below widget activated")
+	if ui.button(&s.ctx, "Below widget", {align = .Start}) {
+		note(s, "Below widget activated")
 	}
 }
 
 props_combo_box :: proc(s: ^State) {
-	prop_disabled(s, s.uwid.combo_disabled)
-	w_label(s, "prop-combo-hint", "Type to filter. Down/Up move, Enter picks, Esc closes.", {muted = true})
+	prop_disabled(s, &s.uwid.combo_disabled)
+	ui.label(&s.ctx, "Type to filter. Down/Up move, Enter picks, Esc closes.", {muted = true})
 }
 
 // ---- tree view ----
@@ -249,89 +164,61 @@ uwid_tree_get :: proc(user: rawptr, row: int, buf: []u8) -> ui.Tree_Row {
 }
 
 specimen_tree_view :: proc(s: ^State) {
-	res, _ := ui.tree_view(&s.ctx, "spec-tree", uwid_tree_visible_count(s), s.uwid.tree_selected, rawptr(s), uwid_tree_get, {grow = 1, checks = true, disabled = s.uwid.tree_disabled})
+	res := ui.tree_view(&s.ctx, uwid_tree_visible_count(s), &s.uwid.tree_selected, rawptr(s), uwid_tree_get, {id = "spec-tree", grow = 1, checks = true, disabled = s.uwid.tree_disabled})
 	if res.changed {
-		s.pend.uwid.tree_sel_set = true
-		s.pend.uwid.tree_sel = res.selected
-		fb_clear(s)
-		fb_add(s, "Tree selected row: ")
-		fb_add_int(s, i32(res.selected))
+		note(s, "Tree selected row: ", int_text(s, i32(s.uwid.tree_selected)))
 	}
+	// toggle_row and check_row are VISIBLE rows: map them through the model.
 	if res.toggle_row >= 0 {
-		s.pend.uwid.has_toggle = true
-		s.pend.uwid.tree_toggle_row = res.toggle_row
-		s.pend.uwid.tree_toggle_to = res.toggle_to
-		fb_clear(s)
-		fb_add(s, "Tree ")
-		fb_add(s, "expanded " if res.toggle_to else "collapsed ")
-		fb_add(s, "row ")
-		fb_add_int(s, i32(res.toggle_row))
+		if idx := uwid_tree_visible_index(s, res.toggle_row); idx >= 0 {
+			s.uwid.tree_exp[idx] = res.toggle_to
+		}
+		note(s, "Tree ", "expanded " if res.toggle_to else "collapsed ", "row ", int_text(s, i32(res.toggle_row)))
 	}
 	if res.check_row >= 0 {
-		s.pend.uwid.has_check = true
-		s.pend.uwid.tree_check_row = res.check_row
-		s.pend.uwid.tree_check_state = res.check_state
-		fb_clear(s)
-		fb_add(s, "Tree check row ")
-		fb_add_int(s, i32(res.check_row))
+		if idx := uwid_tree_visible_index(s, res.check_row); idx >= 0 {
+			s.uwid.tree_checked[idx] = !s.uwid.tree_checked[idx]
+			s.uwid.tree_partial[idx] = false
+		}
+		note(s, "Tree check row ", int_text(s, i32(res.check_row)))
 	}
 	if res.activated {
-		fb_clear(s)
-		fb_add(s, "Tree activated row ")
-		fb_add_int(s, i32(res.activated_row))
+		note(s, "Tree activated row ", int_text(s, i32(res.activated_row)))
 	}
 }
 
 props_tree_view :: proc(s: ^State) {
-	prop_disabled(s, s.uwid.tree_disabled)
-	w_label(s, "prop-tree-hint", "Arrows move. Left/Right collapse/expand. Box clicks toggle checks.", {muted = true})
+	prop_disabled(s, &s.uwid.tree_disabled)
+	ui.label(&s.ctx, "Arrows move. Left/Right collapse/expand. Box clicks toggle checks.", {muted = true})
 }
 
 // ---- collapsing header ----
 
 specimen_collapsing_header :: proc(s: ^State) {
-	for i in 0..<2 {
-		id := "spec-ch-0" if i == 0 else "spec-ch-1"
-		body_id := "spec-ch-0-body" if i == 0 else "spec-ch-1-body"
+	for &open, i in s.uwid.ch_expanded {
 		title := "General" if i == 0 else "Advanced"
-		eff, tog, _ := ui.collapsing_header(&s.ctx, id, title, s.uwid.ch_expanded[i])
-		if tog {
-			s.pend.uwid.ch_set = true
-			s.pend.uwid.ch_idx = i
-			s.pend.uwid.ch_expanded = eff
-			fb_clear(s)
-			fb_add(s, title)
-			fb_add(s, " expanded" if eff else " collapsed")
+		if ui.collapsing_header(&s.ctx, title, &open, {id = "spec-ch-0" if i == 0 else "spec-ch-1"}) {
+			note(s, title, " expanded" if open else " collapsed")
 		}
-		w_label(s, body_id, "General options" if i == 0 else "Advanced options", {muted = true})
-		_ = ui.end(&s.ctx)
+		ui.label(&s.ctx, "General options" if i == 0 else "Advanced options", {id = "spec-ch-0-body" if i == 0 else "spec-ch-1-body", muted = true})
+		ui.end(&s.ctx)
 	}
 }
 
 props_collapsing_header :: proc(s: ^State) {
-	w_label(s, "prop-ch-hint", "Click a header, or focus it and press Enter/Space.", {muted = true})
+	ui.label(&s.ctx, "Click a header, or focus it and press Enter/Space.", {muted = true})
 }
 
 // ---- IME preedit ----
 
 specimen_ime_preedit :: proc(s: ^State) {
-	res := w_text(s, "spec-ime-field", buf_string(s.uwid.ime_buf[:], s.uwid.ime_len), {placeholder = "Type with an IME…"})
-	if res.changed {
-		s.pend.uwid.ime_set = true
-		s.pend.uwid.ime_text = res.value
-		fb_clear(s)
-		fb_add(s, "Committed: '")
-		fb_add(s, res.value)
-		fb_add(s, "'")
+	if ui.text_field(&s.ctx, &s.uwid.ime, {id = "spec-ime-field", placeholder = "Type with an IME…"}) {
+		note(s, "Committed: '", strings.to_string(s.uwid.ime), "'")
 	}
-	area, achanged, _ := ui.text_area(&s.ctx, "spec-ime-area", buf_string(s.ta_wrap_buf[:], s.ta_wrap_len), {rows = 3})
-	if achanged {
-		s.pend.uwid.ime_area_set = true
-		s.pend.uwid.ime_area_text = area
-	}
-	w_label(s, "spec-ime-hint", "Compose with your IME: the preedit shows underlined at the caret.", {muted = true})
+	ui.text_area(&s.ctx, &s.ta_wrap, {id = "spec-ime-area", rows = 3})
+	ui.label(&s.ctx, "Compose with your IME: the preedit shows underlined at the caret.", {muted = true})
 }
 
 props_ime_preedit :: proc(s: ^State) {
-	w_label(s, "prop-ime-hint", "On Linux (IBus/Fcitx) and Windows (IMM32) the candidate window anchors at the caret.", {muted = true})
+	ui.label(&s.ctx, "On Linux (IBus/Fcitx) and Windows (IMM32) the candidate window anchors at the caret.", {muted = true})
 }

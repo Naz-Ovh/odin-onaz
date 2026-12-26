@@ -15,6 +15,9 @@ lt_set_sel_committed :: proc(ctx: ^Context, n: ^Node, row: i32) -> bool {
 	}
 	target := clamp(row, 0, n.c_cols - 1)
 	changed_any := target != lt_cur_sel(n)
+	if changed_any {
+		n.pending_moved = true
+	}
 	n.c_active = target
 	n.pending_tab = target
 	n.pending_tab_set = true

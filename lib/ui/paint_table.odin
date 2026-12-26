@@ -214,8 +214,8 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	defer { _ = dl.pop_clip(ctx.dl) }
 	rad := min(scale_px(ctx, ctx.theme.radius), min(rect.w, rect.h) / 2)
-	if n.c_style.has_radius {
-		rad = min(scale_px(ctx, max(0, n.c_style.radius)), min(rect.w, rect.h) / 2)
+	if radius, ok := n.c_style.radius.?; ok {
+		rad = min(scale_px(ctx, max(0, radius)), min(rect.w, rect.h) / 2)
 	}
 	framed := lt_framed(n)
 	bw := max(1, scale_px(ctx, BORDER_W))

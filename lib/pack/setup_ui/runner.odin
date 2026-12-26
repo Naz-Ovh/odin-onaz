@@ -104,8 +104,8 @@ run_window :: proc(
 setup_build_cb :: proc(r: ^app.Runner, win: ^app.Window) -> ui.Error {
 	rs := cast(^Run_State)r.cb.user
 	rs.state.custom_titlebar = win.custom_titlebar
-	_, err := wizard_build(&win.ctx, rs.cfg, rs.state)
-	return err
+	_ = wizard_build(&win.ctx, rs.cfg, rs.state)
+	return nil
 }
 
 @(private = "file")

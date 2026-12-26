@@ -75,17 +75,22 @@ caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
 
 // ---- Text editing on the committed segment ----
 
-edit_insert :: proc(ctx: ^Context, n: ^Node, bytes: string) -> bool {
+edit_insert :: proc(ctx: ^Context, n: ^Node, input: string) -> bool {
 	if n.c_read_only {
 		return false
 	}
-	if len(bytes) == 0 || !valid_utf8(bytes) {
+	if len(input) == 0 || !valid_utf8(input) {
 		return false
 	}
-	undo_snapshot(ctx, n, undo_insert_kind(ctx, string(transmute([]u8)bytes), 0))
 	buf := committed_text(ctx, n)
 	lo := clamp(min(n.caret, n.anchor), 0, i32(n.edit_len))
 	hi := clamp(max(n.caret, n.anchor), lo, i32(n.edit_len))
+	// A fixed builder takes only the whole characters that fit.
+	bytes := whole_prefix(input, text_room(n) - (len(buf) - int(hi - lo)))
+	if len(bytes) == 0 {
+		return false
+	}
+	undo_snapshot(ctx, n, undo_insert_kind(ctx, bytes, 0))
 	new_len := len(buf) - int(hi - lo) + len(bytes)
 	half := committed_half(ctx)
 	if new_len <= n.edit_cap {

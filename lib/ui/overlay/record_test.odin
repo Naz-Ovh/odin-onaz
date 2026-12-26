@@ -78,7 +78,7 @@ test_record_matches_draw_and_zero_damage :: proc(t: ^testing.T) {
 	rich_items := [4]Menu_Item{
 		{label = "More", children = sub_items[:]},
 		{separator = true},
-		{label = "Save", shortcut = "Ctrl+S", icon_ref = ui.icon_ref_builtin(.Folder)},
+		{label = "Save", shortcut = "Ctrl+S", icon_ref = canvas.Icon.Folder},
 		{label = "Delete", danger = true},
 	}
 	check_overlay_parity(t, "select", Config{kind = .Select, anchor = {20, 20, 120, 28}, items = items[:], selected = 1}, false)

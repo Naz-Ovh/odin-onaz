@@ -3,6 +3,7 @@
 package ui
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -11,10 +12,10 @@ test_row_layout_exact :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_row :: proc(r: ^Rig) {
-		_ = row(&r.ctx, "bar", {gap = 8, pad = 8})
-		_ = label(&r.ctx, "name", "aaaa")
-		_, _ = button(&r.ctx, "go", "B", {grow = 1})
-		_ = end(&r.ctx)
+		row(&r.ctx, {id = "bar", gap = 8, pad = 8})
+		label(&r.ctx, "aaaa", {id = "name"})
+		_ = button(&r.ctx, "B", {id = "go", grow = 1})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_row)
 	name := &r.ctx.nodes[find_id(&r.ctx, "name")]
@@ -38,17 +39,17 @@ test_scroll_wheel_and_clipped_hit :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_scroll :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_ = label(&r.ctx, "top", "top")
-		_ = scroll_area(&r.ctx, "view", {grow = 1})
-		_ = column(&r.ctx, "content", {gap = 4, pad = 0})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		label(&r.ctx, "top", {id = "top"})
+		scroll_area(&r.ctx, {id = "view", grow = 1})
+		column(&r.ctx, {id = "content", gap = 4, pad = 0})
 		for i in 0..<10 {
-			_, _ = button(&r.ctx, fmt_id(i), "row")
+			_ = button(&r.ctx, "row", {id = fmt_id(i)})
 		}
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = label(&r.ctx, "bottom", "bottom")
-		_ = end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		label(&r.ctx, "bottom", {id = "bottom"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_scroll)
 	view := &r.ctx.nodes[find_id(&r.ctx, "view")]
@@ -77,12 +78,13 @@ test_focus_tab_and_text_edit :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_form :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "a", "A")
-		_, _ = button(&r.ctx, "b", "B")
-		_, _ = text_field(&r.ctx, "f", "hi")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = button(&r.ctx, "A", {id = "a"})
+		_ = button(&r.ctx, "B", {id = "b"})
+		_ = text_field(&r.ctx, &r.field, {id = "f"})
+		end(&r.ctx)
 	}
+	_ = rig_text(r, "hi")
 	rig_frame(t, r, draw_form)
 	for _ in 0..<3 {
 		h, _ := dispatch(&r.ctx, Event(Key{code = .Tab, down = true}))
@@ -94,15 +96,14 @@ test_focus_tab_and_text_edit :: proc(t: ^testing.T) {
 	testing.expect(t, eh, "end key handled")
 	th, _ := dispatch(&r.ctx, Event(Key{code = .Backspace, down = true}))
 	testing.expect(t, th, "backspace handled")
-	// Rebuild: field now echoes new value from the app side (staged).
-	app_val := "h"
+	// Rebuild: the pending edit is written to the app's builder.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _ = button(&r.ctx, "a", "A")
-	_, _ = button(&r.ctx, "b", "B")
-	res, _ := text_field(&r.ctx, "f", app_val)
-	testing.expect(t, res.value == "h", "edit committed")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = button(&r.ctx, "A", {id = "a"})
+	_ = button(&r.ctx, "B", {id = "b"})
+	changed := text_field(&r.ctx, &r.field, {id = "f"})
+	testing.expect(t, changed && strings.to_string(r.field) == "h", "edit committed")
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil)
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
@@ -116,9 +117,9 @@ test_paint_ack_matrix :: proc(t: ^testing.T) {
 		r.pixels[i] = 0xDEADBEEF
 	}
 	draw_label :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "x", "X")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		label(&r.ctx, "X", {id = "x"})
+		end(&r.ctx)
 	}
 	// Painted, then cancelled: all damage retained.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
@@ -140,18 +141,18 @@ test_paint_ack_matrix :: proc(t: ^testing.T) {
 	// Paint error: commit stands, presented, failed rect retained.
 	r.fake.fail_draw = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = label(&r.ctx, "x", "Y")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	label(&r.ctx, "Y", {id = "x"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == Ui_Error.Text_Failed, "paint error after commit")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "failed rect retained")
 	r.fake.fail_draw = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = label(&r.ctx, "x", "Y")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	label(&r.ctx, "Y", {id = "x"})
+	end(&r.ctx)
 	c4, e4 := frame_end(&r.ctx)
 	testing.expect(t, c4 && e4 == nil)
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
@@ -163,9 +164,9 @@ test_damage_all_buffer_switch :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw_label :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "x", "hello")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		label(&r.ctx, "hello", {id = "x"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_label)
 	for i in 0..<len(r.pixels) {
@@ -181,17 +182,17 @@ test_out_of_nodes_rollback :: proc(t: ^testing.T) {
 	r := rig_make(t, 3)
 	defer rig_free(r)
 	draw_one :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "ok", "OK")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = button(&r.ctx, "OK", {id = "ok"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_one)
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _ = button(&r.ctx, "ok", "OK")
-	_ = label(&r.ctx, "l1", "one")
-	_ = label(&r.ctx, "l2", "two")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = button(&r.ctx, "OK", {id = "ok"})
+	label(&r.ctx, "one", {id = "l1"})
+	label(&r.ctx, "two", {id = "l2"})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, !cm && fe == Ui_Error.Out_Of_Nodes, "slab exhaustion rolls back")
 	testing.expect(t, find_id(&r.ctx, "ok") >= 0, "previous tree intact")
@@ -202,17 +203,12 @@ test_checkbox_toggle_staged :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	app_on := false
-	apply :: proc(on: bool, applied: ^int) {
-		if on {
-			applied^ += 1
-		}
-	}
 	applied := 0
-	frame_check :: proc(t: ^testing.T, r: ^Rig, app_on: bool) -> bool {
+	frame_check :: proc(t: ^testing.T, r: ^Rig, app_on: ^bool) -> bool {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {pad = 8})
-		v, _ := checkbox(&r.ctx, "c", "agree", app_on)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		v := checkbox(&r.ctx, "agree", app_on, {id = "c"})
+		end(&r.ctx)
 		cm, _ := frame_end(&r.ctx)
 		testing.expect(t, cm)
 		if context_needs_ack(&r.ctx) {
@@ -220,61 +216,64 @@ test_checkbox_toggle_staged :: proc(t: ^testing.T) {
 		}
 		return v
 	}
-	_ = frame_check(t, r, app_on)
+	_ = frame_check(t, r, &app_on)
 	idx := find_id(&r.ctx, "c")
 	cx, cy := center_of(r.ctx.nodes[idx].c_rect)
 	click(t, r, cx, cy)
-	v := frame_check(t, r, app_on)
-	testing.expect(t, v, "provisional toggle")
-	apply(v, &applied)
-	app_on = v
-	v2 := frame_check(t, r, app_on)
-	testing.expect(t, v2 && applied == 1, "toggle applied once, stable")
+	v := frame_check(t, r, &app_on)
+	testing.expect(t, v && app_on, "toggle written")
+	applied += int(v)
+	v2 := frame_check(t, r, &app_on)
+	testing.expect(t, !v2 && app_on && applied == 1, "toggle applied once, stable")
 }
 // oracle_draw builds the same screen on both rigs, selected by step.
 oracle_draw :: proc(r: ^Rig) {
 	switch r.step {
 	case 0:
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_ = label(&r.ctx, "a", "alpha")
-		_, _ = button(&r.ctx, "p", "Primary", {kind = .Primary})
-		_, _ = checkbox(&r.ctx, "c", "check", false)
-		_, _ = text_field(&r.ctx, "f", "", {placeholder = "ph1"})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		label(&r.ctx, "alpha", {id = "a"})
+		_ = button(&r.ctx, "Primary", {id = "p", kind = .Primary})
+		on := false
+		_ = checkbox(&r.ctx, "check", &on, {id = "c"})
+		_ = text_field(&r.ctx, rig_text(r, ""), {id = "f", placeholder = "ph1"})
 		oracle_scroll(r)
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	case 1:
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_ = label(&r.ctx, "a", "alpha", {muted = true})
-		_, _ = button(&r.ctx, "p", "Primary", {kind = .Ghost})
-		_, _ = checkbox(&r.ctx, "c", "check", true)
-		_, _ = text_field(&r.ctx, "f", "", {placeholder = "ph2"})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		label(&r.ctx, "alpha", {id = "a", muted = true})
+		_ = button(&r.ctx, "Primary", {id = "p", kind = .Ghost})
+		on := true
+		_ = checkbox(&r.ctx, "check", &on, {id = "c"})
+		_ = text_field(&r.ctx, rig_text(r, ""), {id = "f", placeholder = "ph2"})
 		oracle_scroll(r)
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	case 2:
 		// Label and button removed (sweep); field keeps typed text.
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_, _ = checkbox(&r.ctx, "c", "check", true)
-		_, _ = text_field(&r.ctx, "f", "zz", {placeholder = "ph2"})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		on := true
+		_ = checkbox(&r.ctx, "check", &on, {id = "c"})
+		_ = text_field(&r.ctx, rig_text(r, "zz"), {id = "f", placeholder = "ph2"})
 		oracle_scroll(r)
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	case 3:
-		_ = label(&r.ctx, "a", "alpha2")
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_, _ = checkbox(&r.ctx, "c", "check", true)
-		_, _ = text_field(&r.ctx, "f", "", {placeholder = "ph3"})
+		label(&r.ctx, "alpha2", {id = "a"})
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		on := true
+		_ = checkbox(&r.ctx, "check", &on, {id = "c"})
+		_ = text_field(&r.ctx, rig_text(r, ""), {id = "f", placeholder = "ph3"})
 		oracle_scroll(r)
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 }
 
 oracle_scroll :: proc(r: ^Rig) {
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {gap = 4, pad = 0})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", gap = 4, pad = 0})
 	for i in 0..<10 {
-		_, _ = button(&r.ctx, fmt_id(i), "row")
+		_ = button(&r.ctx, "row", {id = fmt_id(i)})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 // oracle_dispatch applies the same input script to both rigs.

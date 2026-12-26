@@ -1,8 +1,6 @@
 // UI3 specimens (U5/U9/U8): wrapped label + soft-wrapped text
 // area, menu bar with submenus/checkable/radio items over
-// onaz:ui/overlay, and an app-drawn canvas_view. Build results
-// land in Pending and apply only after a committed frame, like
-// every other specimen (see inspector.odin frame contract).
+// onaz:ui/overlay, and an app-drawn canvas_view.
 package inspector
 
 import "onaz:gfx/canvas"
@@ -12,8 +10,8 @@ import ui "onaz:ui"
 // --- wrap-text ---
 
 reset_ui3_specimens :: proc(s: ^State) {
-	s.ta_wrap_len = set_buf(s.ta_wrap_buf[:], "Soft wrap keeps caret motion visual: Down crosses folded lines, Home and End stop at visual edges. Type a long sentence here and watch the caret follow the width.")
-	s.mb_open = -1
+	text_over(&s.ta_wrap, s.ta_wrap_buf[:], "Soft wrap keeps caret motion visual: Down crosses folded lines, Home and End stop at visual edges. Type a long sentence here and watch the caret follow the width.")
+	s.mb_open = nil
 	s.ui3_disabled = false
 	s.ov_now_ms = 0
 	s.cv_x = 40
@@ -29,36 +27,11 @@ reset_ui3_specimens :: proc(s: ^State) {
 	mb_view_items[2].checked = true
 }
 
-// apply_ui3_pending lands UI3 build results after commit.
-apply_ui3_pending :: proc(s: ^State, p: Pending) -> bool {
-	again := false
-	if p.ta_wrap_set {
-		s.ta_wrap_len = copy(s.ta_wrap_buf[:], transmute([]u8)p.ta_wrap_value)
-		again = true
-	}
-	if p.mb_open_set {
-		s.mb_open = p.mb_open
-		if p.mb_open >= 0 {
-			s.ov_open_pending = true
-		}
-		again = true
-	}
-	if p.ui3_disabled_set {
-		s.ui3_disabled = p.ui3_disabled
-		again = true
-	}
-	return again
-}
-
 specimen_wrap_text :: proc(s: ^State) {
-	w_label(s, "wrap-label", "A wrapped label reflows to the width it is given, grows taller instead of clipping, and stops at three lines with an ellipsis when the text runs long.", {wrap = true, max_lines = 3, ellipsis = true, disabled = s.ui3_disabled})
-	w_label(s, "wrap-label-c", "Centred wrapped text stays centred on every visual line, even the short last one.", {wrap = true, text_align = .Center, disabled = s.ui3_disabled})
-	out, changed, _ := ui.text_area(&s.ctx, "spec-wrap-ta", buf_string(s.ta_wrap_buf[:], s.ta_wrap_len), {wrap = true, rows = 5, placeholder = "Wrapped text area", disabled = s.ui3_disabled})
-	if changed {
-		s.pend.ta_wrap_set = true
-		s.pend.ta_wrap_value = out
-		fb_clear(s)
-		fb_add(s, "Wrapped text edited")
+	ui.label(&s.ctx, "A wrapped label reflows to the width it is given, grows taller instead of clipping, and stops at three lines with an ellipsis when the text runs long.", {wrap = true, max_lines = 3, ellipsis = true, disabled = s.ui3_disabled})
+	ui.label(&s.ctx, "Centred wrapped text stays centred on every visual line, even the short last one.", {wrap = true, text_align = .Center, disabled = s.ui3_disabled})
+	if ui.text_area(&s.ctx, &s.ta_wrap, {id = "spec-wrap-ta", wrap = true, rows = 5, placeholder = "Wrapped text area", disabled = s.ui3_disabled}) {
+		note(s, "Wrapped text edited")
 	}
 }
 
@@ -107,20 +80,16 @@ mb_items_for :: proc(idx: int) -> []overlay.Menu_Item {
 }
 
 specimen_menu_bar :: proc(s: ^State) {
-	open_idx, changed, _ := ui.menu_bar(&s.ctx, "spec-menubar", mb_titles[:], {disabled = s.ui3_disabled})
-	if changed {
-		s.pend.mb_open_set = true
-		s.pend.mb_open = open_idx
-		fb_clear(s)
-		if open_idx >= 0 {
-			fb_add(s, "Menu bar opened: ")
-			fb_add(s, mb_titles[open_idx])
+	if ui.menu_bar(&s.ctx, mb_titles[:], &s.mb_open, {id = "spec-menubar", disabled = s.ui3_disabled}) {
+		if idx, open := s.mb_open.?; open {
+			s.ov_open_pending = true
+			note(s, "Menu bar opened: ", mb_titles[idx])
 		} else {
-			fb_add(s, "Menu bar closed")
+			note(s, "Menu bar closed")
 		}
 	}
 	state: string = "Closed. Alt or F10 focuses the bar."
-	switch open_idx {
+	switch s.mb_open.? or_else -1 {
 	case 0:
 		state = "File menu open."
 	case 1:
@@ -128,28 +97,28 @@ specimen_menu_bar :: proc(s: ^State) {
 	case 2:
 		state = "View menu open."
 	}
-	w_open_row(s, "mb-state-row", {gap = 8, pad = 0})
-	w_label(s, "mb-state", state, {muted = true})
-	w_close(s)
-	w_label(s, "mb-hint", "Hover a submenu parent, or press Right. Left/Escape step back out.", {muted = true})
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, state, {muted = true})
+	ui.end(&s.ctx)
+	ui.label(&s.ctx, "Hover a submenu parent, or press Right. Left/Escape step back out.", {muted = true})
 }
 
 menubar_overlay_config :: proc(s: ^State, cfg: ^overlay.Config) {
 	h := ui.handle_of_id(&s.ctx, "spec-menubar")
-	if rect, ok := ui.menu_bar_item_rect(&s.ctx, h, s.mb_open); ok {
+	if rect, ok := ui.menu_bar_item_rect(&s.ctx, h, s.mb_open.? or_else -1); ok {
 		cfg.anchor = rect
 	}
-	cfg.menu_items = mb_items_for(s.mb_open)
+	cfg.menu_items = mb_items_for(s.mb_open.? or_else -1)
 	cfg.selected = -1
 	cfg.shortcut_ctx = &s.ctx
 	cfg.shortcut_buf = s.sc_buf[:]
 }
 
 on_menubar_closed :: proc(s: ^State, res: overlay.Result) {
-	items := mb_items_for(s.mb_open)
+	items := mb_items_for(s.mb_open.? or_else -1)
 	h := ui.handle_of_id(&s.ctx, "spec-menubar")
 	_ = ui.menu_bar_close(&s.ctx, h)
-	s.mb_open = -1
+	s.mb_open = nil
 	if !res.accepted {
 		fb_add(s, "Menu dismissed")
 		return
@@ -175,13 +144,13 @@ on_menubar_closed :: proc(s: ^State, res: overlay.Result) {
 
 specimen_canvas :: proc(s: ^State) {
 	s.cv_cbs.user = rawptr(s)
-	_ = ui.canvas_view(&s.ctx, "spec-canvas", {user = rawptr(&s.cv_cbs), focusable = true, grow = 1, disabled = s.ui3_disabled})
-	w_open_row(s, "cv-state-row", {gap = 8, pad = 0})
-	w_label(s, "cv-state-cap", "Events", {muted = true})
-	w_label(s, "cv-state-n", int_text(s, i32(s.cv_events)), {grow = 1})
-	w_label(s, "cv-state-key", "last key code", {muted = true})
-	w_label(s, "cv-state-k", int_text(s, i32(s.cv_last_key)))
-	w_close(s)
+	ui.canvas_view(&s.ctx, {id = "spec-canvas", user = rawptr(&s.cv_cbs), focusable = true, grow = 1, disabled = s.ui3_disabled})
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Events", {muted = true})
+	ui.label(&s.ctx, int_text(s, i32(s.cv_events)), {grow = 1})
+	ui.label(&s.ctx, "last key code", {muted = true})
+	ui.label(&s.ctx, int_text(s, i32(s.cv_last_key)))
+	ui.end(&s.ctx)
 }
 
 ui3_cv_draw :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect, damage: []canvas.Rect) {
@@ -238,12 +207,5 @@ ui3_cv_event :: proc(user: rawptr, ctx: ^ui.Context, h: ui.Node_Handle, ev: ui.C
 // --- properties ---
 
 props_ui3 :: proc(s: ^State) {
-	v := w_checkbox(s, "prop-ui3-disabled", "Disabled", s.ui3_disabled, {align = .Start})
-	if v != s.ui3_disabled {
-		s.pend.ui3_disabled_set = true
-		s.pend.ui3_disabled = v
-		fb_clear(s)
-		fb_add(s, "Disabled: ")
-		fb_add(s, fb_bool(v))
-	}
+	prop_toggle(s, "prop-ui3-disabled", "Disabled", &s.ui3_disabled, "Disabled: ")
 }

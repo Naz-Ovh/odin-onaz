@@ -37,15 +37,11 @@ Loading_Kind :: enum {
 // to the right of the animation when non-empty. phase is
 // supplied per frame to spinner() and wraps cleanly.
 Spinner_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	kind:   Loading_Kind,
-	size:   i32,
-	label:  string,
-	color:  canvas.Color,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	kind:         Loading_Kind,
+	size:         i32,
+	label:        string,
+	color:        canvas.Color,
 }
 
 // File_Picker_Opts styles ui.file_picker. placeholder shows
@@ -54,17 +50,11 @@ Spinner_Opts :: struct {
 // placeholder; browse_label defaults to "Browse"; folder marks
 // a directory picker (stored, informational).
 File_Picker_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
+	using common: Common_Opts,
 	placeholder:  string,
 	accept:       string,
 	browse_label: string,
 	folder:       bool,
-	disabled:     bool,
-	hidden:       bool,
-	name:         string,
-	grow:         i32,
-	align:        Align,
 }
 
 // File_Picker_Result reports one committed frame of picker
@@ -270,19 +260,12 @@ paint_pulse :: proc(c: ^canvas.Canvas, rect: canvas.Rect, ph: f32, color: canvas
 
 // spinner stages a loading animation; phase is driven by the
 // caller (wrap with any frame clock, values wrap cleanly).
-@(require_results)
-spinner :: proc(ctx: ^Context, id: string, phase: f32, opts: Spinner_Opts = {}) -> Error {
-	idx, err := resolve(ctx, id, .Spinner)
-	if err != nil {
-		return err
+spinner :: proc(ctx: ^Context, phase: f32, opts := Spinner_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Spinner, opts.label, loc)
+	if n == nil {
+		return
 	}
 	ctx.ui_dirty = true
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, opts.label, "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
 	eff_size: i32 = 16
 	if opts.size > 0 {
 		eff_size = opts.size
@@ -295,7 +278,6 @@ spinner :: proc(ctx: ^Context, id: string, phase: f32, opts: Spinner_Opts = {}) 
 	n.s_cols = i32(opts.kind)
 	n.s_phase = ph
 	n.s_bg = opts.color
-	return nil
 }
 
 measure_spinner_node :: proc(ctx: ^Context, n: ^Node) -> Error {
@@ -361,14 +343,14 @@ paint_spinner :: proc(ctx: ^Context, n: ^Node) {
 paint_button_content :: proc(ctx: ^Context, n: ^Node, bold: bool, color: canvas.Color) -> Error {
 	if !n.c_value || n.c_disabled {
 		if n.c_indet {
-			// Leading icon (button_ex opts.has_icon): glyph at
+			// Leading icon (Button_Opts.icon): glyph at
 			// the pad inset, label after the theme gap, exactly
 			// the widths measure_button_node reserved.
 			rect := n.c_rect
 			pad := cpad_px(ctx, n)
 			size := min(scale_px(ctx, ICON_SIZE), max(0, rect.h - 2 * scale_px(ctx, 2)))
 			if size > 0 {
-				record_icon_ref(ctx.dl, comm_icon_ref(n), rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
+				record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - size) / 2, size, color)
 			}
 			style2 := committed_style(ctx, n, bold)
 			tx := rect.x + pad + max(0, size) + scale_px(ctx, BUTTON_ICON_GAP)
@@ -481,25 +463,18 @@ pack_fp_display :: proc(ctx: ^Context, placeholder: string, accept: string) -> (
 // (or Enter/Space while focused) reports browse_clicked, a
 // click on the clear strip reports cleared, and a File_Drop
 // reports dropped with dropped_path (see File_Picker_Result).
-@(require_results)
-file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File_Picker_Opts = {}) -> (res: File_Picker_Result, err: Error) {
-	idx, rerr := resolve(ctx, id, .File_Picker)
-	if rerr != nil {
-		return {}, rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, selected_path, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return {}, verr
+file_picker :: proc(ctx: ^Context, path: string, opts := File_Picker_Opts{}, loc := #caller_location) -> (res: File_Picker_Result) {
+	_, n := stage_leaf(ctx, opts.common, .File_Picker, path, loc)
+	if n == nil {
+		return {}
 	}
 	if opts.folder != n.c_vertical {
 		n.prop_changed = true
 	}
 	n.s_vertical = opts.folder
 	disp, derr := pack_fp_display(ctx, opts.placeholder, opts.accept)
-	if derr != nil {
-		return {}, derr
+	if failed(ctx, derr, loc) {
+		return {}
 	}
 	if disp != n.c_ph {
 		n.prop_changed = true
@@ -509,8 +484,8 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 	if len(browse) == 0 {
 		browse = "Browse"
 	}
-	if berr := pack_buffer(ctx, n, browse); berr != nil {
-		return {}, berr
+	if failed(ctx, pack_buffer(ctx, n, browse), loc) {
+		return {}
 	}
 	if staged_text(ctx, n) != committed_text(ctx, n) {
 		n.prop_changed = true
@@ -523,7 +498,7 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 		res.browse_clicked = true
 		res.button, res.clicks = pending_click(n)
 	}
-	if enabled && n.pending_text && len(selected_path) > 0 {
+	if enabled && n.pending_text && len(path) > 0 {
 		res.cleared = true
 		res.button, res.clicks = pending_click(n)
 	}
@@ -531,14 +506,14 @@ file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File
 		raw := slice_string(committed_half(ctx), int(n.c_gap_x), int(n.c_gap_y))
 		if len(raw) > 0 {
 			packed, perr := pack_string(ctx, raw)
-			if perr != nil {
-				return {}, latch(ctx, perr)
+			if failed(ctx, perr, loc) {
+				return {}
 			}
 			res.dropped = true
 			res.dropped_path = packed
 		}
 	}
-	return res, nil
+	return res
 }
 
 measure_file_picker :: proc(ctx: ^Context, n: ^Node) -> Error {

@@ -10,7 +10,7 @@
 package ui
 
 // a11y_stage_override records one widget build's explicit
-// a11y_name / a11y_description / required (text kinds) into
+// name / description / required (text kinds) into
 // the side table. Called once per widget proc per frame;
 // a no-op returning immediately while the snapshot is
 // disabled (the only cost then). Staged values promote at

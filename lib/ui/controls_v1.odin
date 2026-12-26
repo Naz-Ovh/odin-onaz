@@ -5,61 +5,31 @@
 // shared slider geometry below serves paint and dispatch alike.
 package ui
 
+import "base:runtime"
 import "core:math"
 import "onaz:gfx/canvas"
 
 Toggle_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
 }
 
 Radio_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
 }
 
 Slider_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	min_val:  f32,
-	max_val:  f32,
-	step:     f32,
-	disabled: bool,
-	hidden:   bool,
-	name:     string,
-	grow:     i32,
-	align:    Align,
+	using common: Common_Opts,
+	step:         f32, // 0 does not quantise
 }
 
 Separator_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	vertical: bool,
-	hidden:   bool,
-	grow:     i32,
-	align:    Align,
-	style:    Style,
+	using common: Common_Opts,
+	vertical:     bool,
 }
 
 Spacer_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	size:   i32,
-	hidden: bool,
-	grow:   i32,
-	align:  Align,
+	using common: Common_Opts,
+	size:         i32,
 }
 
 // finite_f32 reports whether v is neither NaN nor infinite
@@ -138,32 +108,25 @@ slider_step_for :: proc(lo: f32, hi: f32, step: f32) -> f32 {
 	return (hi - lo) * 0.05
 }
 
-// toggle returns changed=true only on the frame where a pending
-// activation (click release inside, or Space/Enter while focused)
-// is consumed provisionally, mirroring button's clicked. The app
-// flips its own state when committed: if changed { on = !on }.
-// The staged display value is !on on that frame regardless, so
-// an activated toggle paints its new side before the app adopts
-// it; a rolled-back frame keeps the pending activation for the
-// next committed build (exactly once, like checkbox).
-@(require_results)
-toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_Opts = {}) -> (changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Toggle)
-	if rerr != nil {
-		return false, rerr
+// toggle is a switch with an optional label; an empty text gives
+// the bare switch. The new value comes from the one on screen, so
+// a rolled-back frame's retry writes the same value again.
+toggle :: proc(ctx: ^Context, text: string, on: ^bool, opts := Toggle_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if on == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return false, verr
+	kind: Kind = .Toggle_Switch if len(text) == 0 else .Toggle
+	idx, n := stage_leaf(ctx, opts.common, kind, text, loc)
+	if n == nil {
+		return false
 	}
-	set_node_style(ctx, n, opts.style)
-	changed = n.pending_act && !opts.disabled && !opts.hidden
-	out := on
+	changed = activated(n, opts.common)
 	if changed {
-		out = !on
+		on^ = !n.c_value
+		ctx.redraw_due = true
 	}
+	out := on^
 	n.s_value = out
 	if out != n.c_value {
 		n.prop_changed = true
@@ -171,122 +134,96 @@ toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_
 			anim_hold(ctx, idx)
 		}
 	}
-	return changed, nil
+	return changed
 }
 
-// radio returns selected_now as the post-activation selected
-// state: true when the passed selected is already true (idle
-// frames included) or when a pending activation (click release
-// inside, or Space/Enter while focused) selects it this frame.
-// Clicking an already-selected radio therefore returns true
-// again (idempotent re-selection, no transition); the app
-// compares with its previous selection to detect a change, or
-// simply adopts: if selected_now { sel = this_id }.
+// radio sets value to choice when activated, and shows selected
+// while value equals choice.
+radio :: proc(ctx: ^Context, text: string, value: ^$T, choice: T, opts := Radio_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if value == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
+	}
+	changed = radio_at(ctx, text, value^ == choice, opts, loc)
+	if changed {
+		value^ = choice
+		ctx.redraw_due = true
+	}
+	return changed
+}
+
+// radio_at is radio without the value's type. It reports an
+// activation that the screen does not show as selected yet.
 @(require_results)
-radio :: proc(ctx: ^Context, id: string, label: string, selected: bool, opts: Radio_Opts = {}) -> (selected_now: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Radio)
-	if rerr != nil {
-		return selected, rerr
+radio_at :: proc(ctx: ^Context, text: string, selected: bool, #by_ptr opts: Radio_Opts, #by_ptr loc: runtime.Source_Code_Location) -> (chosen: bool) {
+	idx, n := stage_leaf(ctx, opts.common, .Radio, text, loc)
+	if n == nil {
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, label, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return selected, verr
-	}
-	set_node_style(ctx, n, opts.style)
-	activated := n.pending_act && !opts.disabled && !opts.hidden
-	selected_now = selected || activated
-	n.s_value = selected_now
-	if selected_now != n.c_value {
+	press := activated(n, opts.common)
+	out := selected || press
+	n.s_value = out
+	if out != n.c_value {
 		n.prop_changed = true
 		if !n.staged_new {
 			anim_hold(ctx, idx)
 		}
 	}
-	return selected_now, nil
+	return press && (!n.c_value || !selected)
 }
 
-// slider returns the effective value for this frame: the passed
-// value normalised (clamped to the effective range and quantised
-// to step when step > 0), except that a pending dispatch value
-// (drag or keyboard, stored on the committed node like scroll
-// offsets) wins over the passed value until a commit consumes
-// it, mirroring text_field. changed reports whether that
-// pending value differs from the normalised passed value, so an
-// idle frame with a matching app value reports false. The app
-// adopts new_val only after a committed frame_end.
-@(require_results)
-slider :: proc(ctx: ^Context, id: string, value: f32, opts: Slider_Opts = {}) -> (new_val: f32, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Slider)
-	if rerr != nil {
-		return value, false, rerr
+// slider keeps value in [low, high], quantised to step when that is
+// above zero. A drag or key press wins over value until a commit.
+slider :: proc(ctx: ^Context, value: ^f32, low, high: f32, opts := Slider_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if value == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return value, false, verr
+	_, n := stage_leaf(ctx, opts.common, .Slider, "", loc)
+	if n == nil {
+		return false
 	}
-	lo, hi, step := slider_range(opts.min_val, opts.max_val, opts.step)
-	input_norm := slider_normalize(lo, hi, step, value)
-	new_val = input_norm
-	pending_wins := n.pending_slider && !n.staged_new && !opts.disabled && !opts.hidden
-	if pending_wins {
-		new_val = slider_normalize(lo, hi, step, n.pending_slider_val)
+	lo, hi, step := slider_range(low, high, opts.step)
+	changed = n.pending_slider && !n.staged_new && !opts.disabled && !opts.hidden
+	out := slider_normalize(lo, hi, step, n.pending_slider_val if changed else value^)
+	if changed {
+		value^ = out
+		ctx.redraw_due = true
 	}
-	changed = pending_wins && new_val != input_norm
 	n.s_min_val, n.s_max_val, n.s_step_val = lo, hi, step
-	n.s_slider_val = new_val
-	if new_val != n.c_slider_val || lo != n.c_min_val || hi != n.c_max_val || step != n.c_step_val {
+	n.s_slider_val = out
+	if out != n.c_slider_val || lo != n.c_min_val || hi != n.c_max_val || step != n.c_step_val {
 		n.prop_changed = true
 	}
-	return new_val, changed, nil
+	return changed
 }
 
 // separator reserves a 1px line slot; it never takes focus and
 // paints only the line (see paint_controls.odin).
-@(require_results)
-separator :: proc(ctx: ^Context, id: string, opts: Separator_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Separator)
-	if rerr != nil {
-		return rerr
+separator :: proc(ctx: ^Context, opts := Separator_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Separator, "", loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
-	}
-	set_node_style(ctx, n, opts.style)
 	if opts.vertical != n.c_vertical {
 		n.prop_changed = true
 	}
 	n.s_vertical = opts.vertical
-	return nil
 }
 
 // spacer reserves size logical px on both axes (the container
 // main axis consumes it; the cross axis stretches or aligns as
 // usual), or expands from zero via grow. It never takes focus.
-@(require_results)
-spacer :: proc(ctx: ^Context, id: string, opts: Spacer_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Spacer)
-	if rerr != nil {
-		return rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", "", false, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
+spacer :: proc(ctx: ^Context, opts := Spacer_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Spacer, "", loc)
+	if n == nil {
+		return
 	}
 	size := max(0, opts.size)
 	if size != n.c_size {
 		n.prop_changed = true
 	}
 	n.s_size = size
-	return nil
 }
 
 // measure_check_like sizes toggle/radio like checkbox: control

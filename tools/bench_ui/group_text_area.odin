@@ -3,6 +3,7 @@
 package main
 
 import "base:runtime"
+import "core:strings"
 import "core:time"
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
@@ -117,16 +118,12 @@ text_area_frame :: proc(env: ^Text_Ui_Env, text: string) -> ui.Error {
 	if err := ui.frame_begin(&env.ctx, env.surface, env.w, env.h, 1000); err != nil {
 		return err
 	}
-	if err := ui.column(&env.ctx, "root", {pad = 4, gap = 2, grow = 1}); err != nil {
-		return err
-	}
-	_, _, terr := ui.text_area(&env.ctx, "ta", text, {rows = 4, wrap = true, align = .Stretch})
-	if terr != nil {
-		return terr
-	}
-	if err := ui.end(&env.ctx); err != nil {
-		return err
-	}
+	ui.column(&env.ctx, {pad = 4, gap = 2, grow = 1})
+	// A builder over the case's own bytes: no copy, and nothing is typed.
+	b := strings.builder_from_bytes(transmute([]u8)text)
+	non_zero_resize(&b.buf, len(text))
+	_ = ui.text_area(&env.ctx, &b, {rows = 4, wrap = true, align = .Stretch})
+	ui.end(&env.ctx)
 	committed, ferr := ui.frame_end(&env.ctx)
 	if ferr != nil {
 		return ferr
@@ -141,15 +138,9 @@ text_measure_frame :: proc(env: ^Text_Ui_Env, text: string) -> ui.Error {
 	if err := ui.frame_begin(&env.ctx, env.surface, env.w, env.h, 1000); err != nil {
 		return err
 	}
-	if err := ui.column(&env.ctx, "root", {pad = 0, gap = 0, grow = 1}); err != nil {
-		return err
-	}
-	if err := ui.label(&env.ctx, "lbl", text); err != nil {
-		return err
-	}
-	if err := ui.end(&env.ctx); err != nil {
-		return err
-	}
+	ui.column(&env.ctx, {pad = 0, gap = 0, grow = 1})
+	ui.label(&env.ctx, text)
+	ui.end(&env.ctx)
 	committed, ferr := ui.frame_end(&env.ctx)
 	if ferr != nil {
 		return ferr

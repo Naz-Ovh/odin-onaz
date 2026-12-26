@@ -14,12 +14,19 @@ press_at :: proc(t: ^testing.T, r: ^Rig, x: i32, y: i32, button: i32, time_ms: u
 	testing.expect(t, uerr == nil, "dispatch up")
 }
 
-// button_frame builds one frame reading button_ex into res.
-button_frame :: proc(t: ^testing.T, r: ^Rig, res: ^Button_Result) {
+// Click_Read is what one frame reported about the button.
+Click_Read :: struct {
+	clicked:        bool,
+	button, clicks: i32,
+}
+
+// button_frame builds one frame reading the click into res.
+button_frame :: proc(t: ^testing.T, r: ^Rig, res: ^Click_Read) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	res^, _ = button_ex(&r.ctx, "ok", "OK")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	res.clicked = button(&r.ctx, "OK", {id = "ok"})
+	res.button, res.clicks = last_click(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil)
 	if context_needs_ack(&r.ctx) {
@@ -29,7 +36,7 @@ button_frame :: proc(t: ^testing.T, r: ^Rig, res: ^Button_Result) {
 
 // button_center builds the idle button frame and returns its center.
 button_center :: proc(t: ^testing.T, r: ^Rig) -> (i32, i32) {
-	res: Button_Result
+	res: Click_Read
 	button_frame(t, r, &res)
 	idx := find_id(&r.ctx, "ok")
 	testing.expect(t, idx >= 0, "button exists")
@@ -42,7 +49,7 @@ test_button_right_click :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	cx, cy := button_center(t, r)
 	press_at(t, r, cx, cy, 3, 1000)
-	res: Button_Result
+	res: Click_Read
 	button_frame(t, r, &res)
 	testing.expect(t, res.clicked && res.button == 3 && res.clicks == 1, "right-click reports button 3, one click")
 	// Idle frame after commit: nothing pending any more.
@@ -55,7 +62,7 @@ test_button_double_click_thresholds :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	cx, cy := button_center(t, r)
-	res: Button_Result
+	res: Click_Read
 	press_at(t, r, cx, cy, 1, 1000)
 	button_frame(t, r, &res)
 	testing.expect(t, res.clicked && res.button == 1 && res.clicks == 1, "first press is a single click")
@@ -82,22 +89,23 @@ test_button_mismatched_release :: proc(t: ^testing.T) {
 	testing.expect(t, derr == nil)
 	_, uerr := dispatch(&r.ctx, Event(Pointer_Up{x = cx, y = cy, button = 3, serial = 7, time_ms = 1010}))
 	testing.expect(t, uerr == nil)
-	res: Button_Result
+	res: Click_Read
 	button_frame(t, r, &res)
 	testing.expect(t, !res.clicked, "release with a different button does not activate")
 }
 
 @(test)
-test_activation_of_any_widget :: proc(t: ^testing.T) {
+test_last_click_describes_actions_only :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	// Idle build creates the checkbox and shows no activation.
 	box_frame :: proc(t: ^testing.T, r: ^Rig, btn: ^i32, clicks: ^i32, ok: ^bool) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_, _ = checkbox(&r.ctx, "agree", "Agree", false)
-		btn^, clicks^, ok^ = activation_of(&r.ctx, "agree")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		checked := false
+		ok^ = checkbox(&r.ctx, "Agree", &checked, {id = "agree"})
+		btn^, clicks^ = last_click(&r.ctx)
+		end(&r.ctx)
 		committed, ferr := frame_end(&r.ctx)
 		testing.expect(t, committed && ferr == nil)
 		if context_needs_ack(&r.ctx) {
@@ -112,7 +120,7 @@ test_activation_of_any_widget :: proc(t: ^testing.T) {
 	cx, cy := center_of(r.ctx.nodes[idx].c_rect)
 	press_at(t, r, cx, cy, 3, 500)
 	box_frame(t, r, &btn, &clicks, &ok)
-	testing.expect(t, ok && btn == 3 && clicks == 1, "checkbox right-click is visible via activation_of")
+	testing.expect(t, ok && btn == 0 && clicks == 0, "a value widget reports changed and no click")
 }
 
 @(test)
@@ -128,8 +136,7 @@ test_list_row_button_and_clicks :: proc(t: ^testing.T) {
 	// Right-click row 1: selection lands, button reported.
 	press_at(t, r, row1_x, row1_y, 3, 1000)
 	lt_frame_list(t, r, &st)
-	testing.expect(t, st.res.selected == 1 && st.res.button == 3 && st.res.clicks == 1, "list row right-click reports button 3")
-	st.sel = st.res.selected
+	testing.expect(t, st.sel == 1 && st.res.button == 3 && st.res.clicks == 1, "list row right-click reports button 3")
 	// Double-click the same row with the primary button.
 	press_at(t, r, row1_x, row1_y, 1, 1100)
 	lt_frame_list(t, r, &st)

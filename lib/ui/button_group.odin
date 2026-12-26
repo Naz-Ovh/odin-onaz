@@ -13,31 +13,26 @@ import dl "onaz:gfx/display_list"
 // Button_Group_Opts: vertical stacks the buttons top-to-bottom,
 // rounding/corners give the group's outer corners.
 Button_Group_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	vertical: bool,
-	rounding: Button_Rounding,
-	corners:  canvas.Corner_Radii, // logical px; used when rounding == .Custom
-	hidden:   bool,
-	grow:     i32,
-	align:    Align,
+	using common: Common_Opts,
+	vertical:     bool,
+	rounding:     Button_Rounding,
+	corners:      canvas.Corner_Radii, // logical px; used when rounding == .Custom
 }
 
 // button_group opens a grouped pair with end, like row/column.
 // Visible button children overlap by one border width so the
 // shared seam is a single 1px border; only the group's outer
 // corners are rounded (see effective_button_corners).
-@(require_results)
-button_group :: proc(ctx: ^Context, id: string, opts: Button_Group_Opts = {}) -> Error {
-	idx, err := resolve(ctx, id, .Button_Group)
-	if err != nil {
-		return err
+button_group :: proc(ctx: ^Context, opts := Button_Group_Opts{}, loc := #caller_location) {
+	idx, n := resolve_at(ctx, opts.common, .Button_Group, loc)
+	if n == nil {
+		return
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
+	a11y_stage_override(ctx, idx, opts.name, opts.description, false)
 	if opts.vertical != n.c_vertical || opts.rounding != n.c_rounding || opts.corners != n.c_corners {
 		n.prop_changed = true
 	}
+	set_node_style(ctx, n, opts.style)
 	n.s_vertical = opts.vertical
 	n.s_rounding = opts.rounding
 	n.s_corners = opts.corners
@@ -47,7 +42,7 @@ button_group :: proc(ctx: ^Context, id: string, opts: Button_Group_Opts = {}) ->
 	n.s_gap = 0 // unused: the group gap is the fixed -1px overlap
 	n.s_pad = 0
 	n.s_min_width = 0
-	return push_container(ctx, idx)
+	push_container(ctx, idx, loc)
 }
 
 // scaled_corners converts logical-px corners to device px,
@@ -162,8 +157,8 @@ group_pos_staged :: proc(ctx: ^Context, n: ^Node) -> (pos: i32, count: i32, vert
 // radii for paint: its group's distributed outer corners when
 // grouped, else its own rounding.
 effective_button_corners :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii {
-	if n.c_style.has_radius {
-		return canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	if radius, ok := n.c_style.radius.?; ok {
+		return canvas.corners_all(scale_px(ctx, max(0, radius)))
 	}
 	if n.kind != .Button {
 		return canvas.corners_all(scale_px(ctx, ctx.theme.radius))
@@ -182,8 +177,8 @@ effective_button_corners :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii
 // layout time to flag buttons whose painted corners change even
 // when their rect does not (a sibling hiding, a group move).
 effective_button_corners_staged :: proc(ctx: ^Context, n: ^Node) -> canvas.Corner_Radii {
-	if n.s_style.has_radius {
-		return canvas.corners_all(scale_px(ctx, max(0, n.s_style.radius)))
+	if radius, ok := n.s_style.radius.?; ok {
+		return canvas.corners_all(scale_px(ctx, max(0, radius)))
 	}
 	if n.kind != .Button {
 		return canvas.corners_all(scale_px(ctx, ctx.theme.radius))

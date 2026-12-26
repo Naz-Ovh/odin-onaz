@@ -30,14 +30,14 @@ motion_frame :: proc(t: ^testing.T, a: ^Motion_App, now_ms: u64) {
 	r := a.rig
 	_ = context_tick(&r.ctx, now_ms)
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "frame_begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = checkbox(&r.ctx, "chk", "Check", a.on)
-	_, _ = toggle(&r.ctx, "tgl", "Toggle", a.on)
-	_, _ = toggle_switch(&r.ctx, "swi", "Switch", a.on)
-	_, _ = radio(&r.ctx, "rad0", "Zero", a.radio == 0)
-	_, _ = radio(&r.ctx, "rad1", "One", a.radio == 1)
-	_ = progress(&r.ctx, "bar", a.frac, {thickness = 8})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = checkbox(&r.ctx, "Check", &a.on, {id = "chk"})
+	_ = toggle(&r.ctx, "Toggle", &a.on, {id = "tgl"})
+	_ = toggle(&r.ctx, "Switch", &a.on, {id = "swi"})
+	_ = radio(&r.ctx, "Zero", &a.radio, 0, {id = "rad0"})
+	_ = radio(&r.ctx, "One", &a.radio, 1, {id = "rad1"})
+	progress(&r.ctx, a.frac, {id = "bar", thickness = 8})
+	end(&r.ctx)
 	committed, err := frame_end(&r.ctx)
 	testing.expect(t, committed && err == nil, "frame_end")
 	if context_needs_ack(&r.ctx) {
@@ -180,15 +180,15 @@ test_motion_custom_app_curve_through_theme :: proc(t: ^testing.T) {
 many_draw :: proc(t: ^testing.T, r: ^Rig, toggles: bool, on: []bool, ids: []string, now_ms: u64) {
 	_ = context_tick(&r.ctx, now_ms)
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "frame_begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
 	for id, i in ids {
 		if !toggles {
-			on[i], _ = checkbox(&r.ctx, id, "", on[i])
-		} else if changed, _ := toggle(&r.ctx, id, "", on[i]); changed {
-			on[i] = !on[i]
+			_ = checkbox(&r.ctx, "", &on[i], {id = id})
+		} else {
+			_ = toggle(&r.ctx, "", &on[i], {id = id})
 		}
 	}
-	_ = end(&r.ctx)
+	end(&r.ctx)
 	committed, err := frame_end(&r.ctx)
 	testing.expect(t, committed && err == nil, "frame_end")
 	if context_needs_ack(&r.ctx) {

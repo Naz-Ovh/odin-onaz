@@ -1,6 +1,7 @@
 // Scene setup, per-frame events and widget builds for the real-font scenes.
 package main
 
+import "core:strings"
 import text_bridge "onaz:ui/text_bridge"
 import ui "onaz:ui"
 import app "onaz:ui/app"
@@ -21,12 +22,14 @@ scene_setup_world :: proc(s: ^Ui_Scene) -> ui.Error {
 		return err
 	}
 	s.typing_char[0] = 'x'
-	base := TA_BASE_TEXT
-	if len(base) > len(s.ta_buf) {
-		return ui.Ui_Error.Bad_Input
-	}
-	copy(s.ta_buf[:], transmute([]u8)base)
-	s.ta_len = len(base)
+	s.ta = strings.builder_from_bytes(s.ta_buf[:])
+	s.name_text = strings.builder_from_bytes(s.name_buf[:])
+	s.find_text = strings.builder_from_bytes(s.find_buf[:])
+	s.combo_text = strings.builder_from_bytes(s.combo_buf[:])
+	strings.write_string(&s.ta, TA_BASE_TEXT)
+	strings.write_string(&s.name_text, "Quarterly report")
+	strings.write_string(&s.find_text, "report")
+	strings.write_string(&s.combo_text, "Item")
 	return nil
 }
 
@@ -125,159 +128,131 @@ scene_after_typing :: proc(s: ^Ui_Scene, frame: int) -> ui.Error {
 			return err
 		}
 	}
-	if len(s.ta_out) > len(s.ta_buf) {
-		return ui.Ui_Error.Bad_Input
-	}
-	copy(s.ta_buf[:], transmute([]u8)s.ta_out)
-	s.ta_len = len(s.ta_out)
 	return nil
 }
 
 @(require_results)
 scene_build_list :: proc(s: ^Ui_Scene) -> ui.Error {
-	_, err := ui.list(
-		&s.world.ctx, "list", LIST_ROWS, 0,
-		&s.fx.list_rows.items, table_row_fn, {grow = 1},
-	)
-	return err
+	selected := 0
+	_ = ui.list(&s.world.ctx, LIST_ROWS, &selected, &s.fx.list_rows.items, table_row_fn, {grow = 1})
+	return nil
 }
 
 @(require_results)
 scene_build_labels :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.scroll_area(ctx, "scroll", {grow = 1}); err != nil { return err }
-	if err := ui.column(ctx, "col", {gap = 4, pad = 8}); err != nil { return err }
+	ui.scroll_area(ctx, {grow = 1})
+	ui.column(ctx, {gap = 4, pad = 8})
 	for i in 0 ..< SCROLL_ROWS {
-		if err := ui.label(ctx, s.fx.ids_200.items[i], s.fx.labels_200.items[i]); err != nil {
-			return err
-		}
+		ui.label(ctx, s.fx.labels_200.items[i])
 	}
-	if err := ui.end(ctx); err != nil { return err }
-	return ui.end(ctx)
+	ui.end(ctx)
+	ui.end(ctx)
+	return nil
 }
 
 @(require_results)
 scene_build_buttons :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.scroll_area(ctx, "scroll", {grow = 1}); err != nil { return err }
-	if err := ui.column(ctx, "col", {gap = 4, pad = 8}); err != nil { return err }
+	ui.scroll_area(ctx, {grow = 1})
+	ui.column(ctx, {gap = 4, pad = 8})
 	for i in 0 ..< SCROLL_ROWS {
-		_, err := ui.button(ctx, s.fx.ids_200.items[i], s.fx.button_labels_200.items[i])
-		if err != nil {
-			return err
-		}
+		_ = ui.button(ctx, s.fx.button_labels_200.items[i])
 	}
-	if err := ui.end(ctx); err != nil { return err }
-	return ui.end(ctx)
+	ui.end(ctx)
+	ui.end(ctx)
+	return nil
 }
 
 @(require_results)
 scene_build_hover :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.column(ctx, "root", {pad = 16, gap = 12, grow = 1}); err != nil { return err }
-	if err := ui.container(ctx, "panel", {pad = 16, gap = 12, bordered = true}); err != nil { return err }
-	if err := ui.row(ctx, "button-row", {gap = 8}); err != nil { return err }
+	ui.column(ctx, {pad = 16, gap = 12, grow = 1})
+	ui.container(ctx, {pad = 16, gap = 12, bordered = true})
+	ui.row(ctx, {gap = 8, pad = 0})
 	ids := [4]string{"hover-a", "hover-b", "hover-c", "hover-d"}
 	labels := [4]string{"Alpha", "Beta", "Gamma", "Delta"}
 	for i in 0 ..< 4 {
-		_, err := ui.button(ctx, ids[i], labels[i], {
-			style = {width = 180, height = 36, has_width = true, has_height = true},
-		})
-		if err != nil {
-			return err
-		}
+		_ = ui.button(ctx, labels[i], {id = ids[i], style = {width = 180, height = 36}})
 	}
-	if err := ui.end(ctx); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
-	return ui.end(ctx)
+	ui.end(ctx)
+	ui.end(ctx)
+	ui.end(ctx)
+	return nil
 }
 
 @(require_results)
 scene_build_typing :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.column(ctx, "root", {pad = 12, gap = 8, grow = 1}); err != nil { return err }
-	if err := ui.label(ctx, "ta-heading", "Notes", {style = {font_size = 18, font_weight = 700}}); err != nil {
-		return err
-	}
-	out, _, err := ui.text_area(ctx, "ta", string(s.ta_buf[:s.ta_len]), {rows = 8})
-	if err != nil {
-		return err
-	}
-	s.ta_out = out
-	return ui.end(ctx)
+	ui.column(ctx, {pad = 12, gap = 8, grow = 1})
+	ui.label(ctx, "Notes", {style = {font_size = 18, font_weight = 700}})
+	_ = ui.text_area(ctx, &s.ta, {id = "ta", rows = 8})
+	ui.end(ctx)
+	return nil
 }
 
 @(require_results)
 scene_build_form :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.column(ctx, "root", {pad = 12, gap = 8, grow = 1}); err != nil { return err }
-	if err := ui.label(ctx, "form-title", "Project settings", {style = {font_size = 18, font_weight = 700}}); err != nil {
-		return err
-	}
-	if err := ui.separator(ctx, "sep-top"); err != nil { return err }
-	if err := ui.card(ctx, "card-main", {title = "General", pad = 12, gap = 8}); err != nil { return err }
+	auto_save, dark := true, true
+	choice := 1
+	progress: f32 = 0.35
+	count := 3
+	ui.column(ctx, {pad = 12, gap = 8, grow = 1})
+	ui.label(ctx, "Project settings", {style = {font_size = 18, font_weight = 700}})
+	ui.separator(ctx)
+	ui.card(ctx, {title = "General", pad = 12, gap = 8})
 
-	if err := ui.row(ctx, "row-name", {gap = 8}); err != nil { return err }
-	if err := ui.label(ctx, "lbl-name", "Name"); err != nil { return err }
-	if _, err := ui.text_field(ctx, "field-name", "Quarterly report", {
-		style = {width = 260, has_width = true},
-	}); err != nil { return err }
-	if _, err := ui.button(ctx, "btn-apply", "Apply", {kind = .Primary}); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
+	ui.row(ctx, {gap = 8, pad = 0})
+	ui.label(ctx, "Name")
+	_ = ui.text_field(ctx, &s.name_text, {style = {width = 260}})
+	_ = ui.button(ctx, "Apply", {kind = .Primary})
+	ui.end(ctx)
 
-	if err := ui.row(ctx, "row-checks", {gap = 16}); err != nil { return err }
-	if _, err := ui.checkbox(ctx, "chk-auto", "Auto save", true); err != nil { return err }
-	if _, err := ui.toggle(ctx, "tog-dark", "Dark mode", true); err != nil { return err }
-	if _, err := ui.radio(ctx, "rad-one", "One", true); err != nil { return err }
-	if _, err := ui.radio(ctx, "rad-two", "Two", false); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
+	ui.row(ctx, {gap = 16, pad = 0})
+	_ = ui.checkbox(ctx, "Auto save", &auto_save)
+	_ = ui.toggle(ctx, "Dark mode", &dark)
+	_ = ui.radio(ctx, "One", &choice, 1)
+	_ = ui.radio(ctx, "Two", &choice, 2)
+	ui.end(ctx)
 
-	if err := ui.row(ctx, "row-search", {gap = 8}); err != nil { return err }
-	if err := ui.label(ctx, "lbl-find", "Find"); err != nil { return err }
-	if _, err := ui.search_field(ctx, "search-main", "report", {placeholder = "Search"}); err != nil { return err }
-	if _, err := ui.select_button(ctx, "sel-kind", "Document"); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
+	ui.row(ctx, {gap = 8, pad = 0})
+	ui.label(ctx, "Find")
+	_ = ui.search_field(ctx, &s.find_text, {placeholder = "Search"})
+	_ = ui.select_button(ctx, "Document")
+	ui.end(ctx)
 
-	if err := ui.row(ctx, "row-slider", {gap = 8}); err != nil { return err }
-	if err := ui.label(ctx, "lbl-progress", "Progress"); err != nil { return err }
-	if _, _, err := ui.slider(ctx, "slider-progress", 0.35, {min_val = 0, max_val = 1, step = 0.05}); err != nil {
-		return err
-	}
-	if err := ui.progress(ctx, "progress-main", 0.35); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
+	ui.row(ctx, {gap = 8, pad = 0})
+	ui.label(ctx, "Progress")
+	_ = ui.slider(ctx, &progress, 0, 1, {step = 0.05})
+	ui.progress(ctx, 0.35)
+	ui.end(ctx)
 
-	if err := ui.row(ctx, "row-tools", {gap = 8}); err != nil { return err }
-	if _, _, err := ui.stepper(ctx, "step-count", 3, {min_val = 0, max_val = 10, step = 1}); err != nil {
-		return err
-	}
-	if _, err := ui.button(ctx, "btn-copy", "Copy"); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
+	ui.row(ctx, {gap = 8, pad = 0})
+	_ = ui.stepper(ctx, &count, {min = 0, max = 10, step = 1})
+	_ = ui.button(ctx, "Copy")
+	ui.end(ctx)
 
-	if err := ui.end(ctx); err != nil { return err }
-	if err := ui.separator(ctx, "sep-bottom"); err != nil { return err }
-	if err := ui.row(ctx, "row-actions", {gap = 8}); err != nil { return err }
-	if _, err := ui.button(ctx, "btn-cancel", "Cancel"); err != nil { return err }
-	if _, err := ui.button(ctx, "btn-save", "Save", {kind = .Primary}); err != nil { return err }
-	if err := ui.end(ctx); err != nil { return err }
-	return ui.end(ctx)
+	ui.end(ctx)
+	ui.separator(ctx)
+	ui.row(ctx, {gap = 8, pad = 0})
+	_ = ui.button(ctx, "Cancel")
+	_ = ui.button(ctx, "Save", {kind = .Primary})
+	ui.end(ctx)
+	ui.end(ctx)
+	return nil
 }
 
 @(require_results)
 scene_build_popup :: proc(s: ^Ui_Scene) -> ui.Error {
 	ctx := &s.world.ctx
-	if err := ui.column(ctx, "root", {pad = 0, gap = 0, grow = 1}); err != nil { return err }
-	if _, err := ui.combo_box(
-		ctx, "combo", "Item", COMBO_ITEMS,
-		&s.fx.combo_items.items, table_row_fn,
-		{open = true, max_visible = 6, style = {width = 420, has_width = true}},
-	); err != nil {
-		return err
-	}
-	if _, err := ui.list(
-		ctx, "list", LIST_ROWS, 0,
-		&s.fx.list_rows.items, table_row_fn, {grow = 1},
-	); err != nil {
-		return err
-	}
-	return ui.end(ctx)
+	selected := 0
+	ui.column(ctx, {pad = 0, gap = 0, grow = 1})
+	_ = ui.combo_box(
+		ctx, &s.combo_text, COMBO_ITEMS, &s.fx.combo_items.items, table_row_fn,
+		{open = true, max_visible = 6, style = {width = 420}},
+	)
+	_ = ui.list(ctx, LIST_ROWS, &selected, &s.fx.list_rows.items, table_row_fn, {grow = 1})
+	ui.end(ctx)
+	return nil
 }

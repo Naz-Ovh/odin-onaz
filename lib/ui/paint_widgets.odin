@@ -356,8 +356,8 @@ paint_field_border :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, radius: i
 // radius token (radius_m, falling back to radius) — the same
 // token search_field and select_button paint with.
 text_field_radius :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.c_style.has_radius {
-		return scale_px(ctx, max(0, n.c_style.radius))
+	if radius, ok := n.c_style.radius.?; ok {
+		return scale_px(ctx, max(0, radius))
 	}
 	return scale_px(ctx, theme.radius_m_of(ctx.theme))
 }

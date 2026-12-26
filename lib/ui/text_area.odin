@@ -8,6 +8,7 @@
 // the edit buffer fields shared with text_field.
 package ui
 
+import "core:strings"
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 
@@ -16,19 +17,13 @@ import dl "onaz:gfx/display_list"
 // Up/Down, Home/End and pointer hits then move over visual
 // (wrapped) lines; unwrapped areas keep hard-line behaviour.
 Text_Area_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	required: bool,
-	placeholder: string,
-	rows:        i32,
-	wrap:        bool,
-	read_only:   bool,
-	invalid:     bool,
-	disabled:    bool,
-	hidden:      bool,
-	name:        string,
-	grow:        i32,
-	align:       Align,
+	using common: Common_Opts,
+	required:     bool,
+	placeholder:  string,
+	rows:         i32,
+	wrap:         bool,
+	read_only:    bool,
+	invalid:      bool,
 }
 
 ta_norm_rows :: proc(rows: i32) -> i32 {
@@ -228,21 +223,16 @@ ta_clamp_scroll_staged :: proc(ctx: ^Context, n: ^Node, text: string) {
 
 // ---- staging ----
 
-// text_area is a multi-line editor with the same staged/
-// committed semantics as text_field: a pending dispatch edit
-// wins over the passed value until a commit acknowledges it,
-// and changed reports that pending edit for this frame.
-@(require_results)
-text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts = {}) -> (out: string, changed: bool, err: Error) {
-	idx, rerr := resolve(ctx, id, .Text_Area)
-	if rerr != nil {
-		return "", false, rerr
+// text_area is a multi-line editor over the caller's builder,
+// sharing it like text_field.
+text_area :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Area_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if text == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
-	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return "", false, verr
+	_, n := stage_leaf(ctx, opts.common, .Text_Area, "", loc, true)
+	if n == nil {
+		return false
 	}
 	if opts.read_only != n.c_read_only || opts.invalid != n.c_invalid {
 		n.prop_changed = true
@@ -254,14 +244,9 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 	n.s_read_only = opts.read_only
 	n.s_invalid = opts.invalid
 	n.s_password = false
-	ph, perr := pack_string(ctx, opts.placeholder)
-	if perr != nil {
-		return "", false, latch(ctx, perr)
+	if failed(ctx, stage_placeholder(ctx, n, opts.placeholder), loc) {
+		return false
 	}
-	if ph != n.c_ph {
-		n.prop_changed = true
-	}
-	n.s_ph = ph
 	rows := ta_norm_rows(opts.rows)
 	if rows != n.c_cols {
 		n.prop_changed = true
@@ -269,25 +254,12 @@ text_area :: proc(ctx: ^Context, id: string, value: string, opts: Text_Area_Opts
 	n.s_cols = rows
 	n.s_gap_x = n.c_gap_x // goal column survives commits
 	n.s_gap_y = n.c_gap_y
-	committed_buf := committed_text(ctx, n)
-	if !n.staged_new && n.pending_text {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return "", false, berr
-		}
-	} else if n.staged_new || value != committed_buf {
-		n.ext_set = !n.staged_new
-		if berr := pack_buffer(ctx, n, value); berr != nil {
-			return "", false, berr
-		}
-	} else {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return "", false, berr
-		}
+	edited, err := stage_input(ctx, n, text)
+	if failed(ctx, err, loc) {
+		return false
 	}
 	ta_clamp_scroll_staged(ctx, n, staged_text(ctx, n))
-	return staged_text(ctx, n), n.pending_text, nil
+	return edited
 }
 
 // ta_line_widths returns the widest line and the widest word

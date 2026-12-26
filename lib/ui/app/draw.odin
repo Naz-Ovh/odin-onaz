@@ -49,10 +49,8 @@ finish_frame_attempt :: proc(r: ^Runner, w: ^Window, prep_failed: bool) -> Frame
 	if r.cb.build != nil {
 		build_err = r.cb.build(r, w)
 	} else {
-		build_err = ui.column(&w.ctx, "root", {grow = 1})
-		if eerr := ui.end(&w.ctx); eerr != nil && build_err == nil {
-			build_err = eerr
-		}
+		ui.column(&w.ctx, {grow = 1, pad = 0, gap = 0})
+		ui.end(&w.ctx)
 	}
 	committed, ferr := ui.frame_end(&w.ctx)
 	if prep_failed {

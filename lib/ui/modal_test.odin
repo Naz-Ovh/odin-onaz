@@ -8,13 +8,13 @@ import "core:testing"
 
 modal_frame :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "outside", "Outside")
-	_ = column(&r.ctx, "dlg", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "in1", "One")
-	_, _ = button(&r.ctx, "in2", "Two")
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = button(&r.ctx, "Outside", {id = "outside"})
+	column(&r.ctx, {id = "dlg", gap = 4, pad = 8})
+	_ = button(&r.ctx, "One", {id = "in1"})
+	_ = button(&r.ctx, "Two", {id = "in2"})
+	end(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil)
 	if context_needs_ack(&r.ctx) {

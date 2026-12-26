@@ -13,9 +13,11 @@ test_undo_many_words_then_full_redo :: proc(t: ^testing.T) {
 	ctx := u2_rig_make(t, &u)
 	defer u2_free(&u)
 	testing.expect(t, frame_begin(ctx, rig_canvas(u.r), 200, 200, 1000) == nil)
-	_ = column(ctx, "root", {pad = 8})
-	_, _ = text_field(ctx, "f", "")
-	_ = end(ctx)
+	column(ctx, {id = "root", pad = 8})
+	field_buf: [128]u8
+	field := strings.builder_from_bytes(field_buf[:])
+	_ = text_field(ctx, &field, {id = "f"})
+	end(ctx)
 	cm, fe := frame_end(ctx)
 	testing.expect(t, cm && fe == nil)
 	if context_needs_ack(ctx) {

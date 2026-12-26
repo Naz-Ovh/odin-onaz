@@ -4,6 +4,7 @@ package main
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
+import "core:strings"
 import "core:time"
 import "onaz:gfx/text"
 import text_bridge "onaz:ui/text_bridge"
@@ -29,12 +30,16 @@ Ui_Scene :: struct {
 	alloc:        runtime.Allocator,
 	w, h:         i32,
 	world:        World,
-	hover_nodes:  [2]string,
 	hover_center: [2]Point,
 	hover_ready:  bool,
 	ta_buf:       [512]u8,
-	ta_len:       int,
-	ta_out:       string,
+	ta:           strings.Builder, // over ta_buf
+	name_buf:     [64]u8,
+	name_text:    strings.Builder,
+	find_buf:     [64]u8,
+	find_text:    strings.Builder,
+	combo_buf:    [64]u8,
+	combo_text:   strings.Builder,
 	typing_char:  [1]u8,
 }
 

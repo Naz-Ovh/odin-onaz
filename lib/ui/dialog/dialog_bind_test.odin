@@ -62,13 +62,13 @@ bind_iface :: proc(r: ^Bind_Rig) -> ui.Text_Iface {
 // bind_frame builds outside + dlg{in1, in2} and commits it.
 bind_frame :: proc(t: ^testing.T, r: ^Bind_Rig) {
 	testing.expect(t, ui.frame_begin(&r.ctx, bind_canvas(r), 800, 600, 1000) == nil)
-	_ = ui.column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = ui.button(&r.ctx, "outside", "Outside")
-	_ = ui.column(&r.ctx, "dlg", {gap = 4, pad = 8})
-	_, _ = ui.button(&r.ctx, "in1", "One")
-	_, _ = ui.button(&r.ctx, "in2", "Two")
-	_ = ui.end(&r.ctx)
-	_ = ui.end(&r.ctx)
+	ui.column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = ui.button(&r.ctx, "Outside", {id = "outside"})
+	ui.column(&r.ctx, {id = "dlg", gap = 4, pad = 8})
+	_ = ui.button(&r.ctx, "One", {id = "in1"})
+	_ = ui.button(&r.ctx, "Two", {id = "in2"})
+	ui.end(&r.ctx)
+	ui.end(&r.ctx)
 	committed, ferr := ui.frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil)
 	if ui.context_needs_ack(&r.ctx) {

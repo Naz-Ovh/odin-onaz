@@ -64,10 +64,10 @@ test_label_wrap_height_grows :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "lab", "aaaa bbbb cccc dddd eeee ffff gggg hhhh", {wrap = true})
-		_ = label(&r.ctx, "after", "next", {})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 0, pad = 8})
+		label(&r.ctx, "aaaa bbbb cccc dddd eeee ffff gggg hhhh", {id = "lab", wrap = true})
+		label(&r.ctx, "next", {id = "after"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	n := &r.ctx.nodes[find_id(&r.ctx, "lab")]
@@ -83,9 +83,9 @@ test_label_wrap_max_lines_height :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "lab", "aaaa bbbb cccc dddd eeee ffff gggg hhhh", {wrap = true, max_lines = 1, ellipsis = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 0, pad = 8})
+		label(&r.ctx, "aaaa bbbb cccc dddd eeee ffff gggg hhhh", {id = "lab", wrap = true, max_lines = 1, ellipsis = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	n := &r.ctx.nodes[find_id(&r.ctx, "lab")]
@@ -148,14 +148,13 @@ test_ta_unwrapped_unchanged_with_wrap_off :: proc(t: ^testing.T) {
 
 // ---- menu bar ----
 
-u3_mb_open: int
+u3_mb_open: Maybe(int)
 u3_mb_changed: bool
 
 u3_mb_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	open, changed, _ := menu_bar(&r.ctx, "mb", []string{"File", "Edit", "View"})
-	u3_mb_open, u3_mb_changed = open, changed
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	u3_mb_changed = menu_bar(&r.ctx, []string{"File", "Edit", "View"}, &u3_mb_open, {id = "mb"})
+	end(&r.ctx)
 }
 
 u3_mb_node :: proc(r: ^Rig) -> ^Node {
@@ -173,12 +172,12 @@ test_menu_bar_alt_focus_arrows_open_close :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	rig_frame(t, r, u3_mb_draw)
-	testing.expect(t, u3_mb_open == -1 && !u3_mb_changed, "bar starts closed")
+	testing.expect(t, u3_mb_open == nil && !u3_mb_changed, "bar starts closed")
 	testing.expect(t, u3_key(t, r, .Alt), "alt keydown handled")
 	testing.expect(t, r.ctx.focus_idx == find_id(&r.ctx, "mb"), "alt focuses the menu bar")
 	testing.expect(t, u3_key(t, r, .Right), "right moves active title")
 	rig_frame(t, r, u3_mb_draw)
-	testing.expect(t, u3_mb_node(r).c_active == 1 && u3_mb_open == -1, "active moved without opening")
+	testing.expect(t, u3_mb_node(r).c_active == 1 && u3_mb_open == nil, "active moved without opening")
 	testing.expect(t, u3_key(t, r, .Down), "down opens the menu")
 	rig_frame(t, r, u3_mb_draw)
 	testing.expect(t, u3_mb_open == 1 && u3_mb_changed, "build reports opened Edit")
@@ -190,7 +189,7 @@ test_menu_bar_alt_focus_arrows_open_close :: proc(t: ^testing.T) {
 	testing.expect(t, u3_mb_open == 2 && u3_mb_changed, "open menu follows to View")
 	testing.expect(t, u3_key(t, r, .Escape), "escape closes the menu")
 	rig_frame(t, r, u3_mb_draw)
-	testing.expect(t, u3_mb_open == -1 && u3_mb_changed, "build reports closed")
+	testing.expect(t, u3_mb_open == nil && u3_mb_changed, "build reports closed")
 	testing.expect(t, u3_key(t, r, .Escape), "escape again unfocuses")
 	testing.expect(t, r.ctx.focus_idx < 0, "focus released")
 	testing.expect(t, u3_key(t, r, .F10), "F10 focuses the bar again")
@@ -246,9 +245,9 @@ u3_cv_event :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_Even
 u3_cv_cbs := Canvas_Cbs{draw = u3_cv_draw, event = u3_cv_event}
 
 u3_cv_draw_tree :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = canvas_view(&r.ctx, "cv", {user = rawptr(&u3_cv_cbs), focusable = true, width = 120, height = 80, align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	canvas_view(&r.ctx, {id = "cv", user = rawptr(&u3_cv_cbs), focusable = true, width = 120, height = 80, align = .Start})
+	end(&r.ctx)
 }
 
 @(test)

@@ -144,7 +144,7 @@ a11y_is_text_kind :: proc(kind: Kind) -> bool {
 
 // a11y_name_desc resolves the accessible name and description
 // for one committed node. Precedence: explicit side-table
-// override (ov_name/ov_desc from opts.a11y_*), then the
+// override (ov_name/ov_desc from Common_Opts), then the
 // widget's own label/name slots (c_name already encodes
 // "opts.name or label" via set_props on most kinds; the
 // exceptions below read c_text/title slots directly), then a

@@ -2,6 +2,7 @@
 package inspector
 
 import "core:testing"
+import "onaz:gfx/canvas"
 import overlay "onaz:ui/overlay"
 import ui "onaz:ui"
 
@@ -80,7 +81,7 @@ test_refresh_uif_pieces :: proc(t: ^testing.T) {
 	testing.expect(t, name_idx >= 0, "UIF icon text field mounted")
 	if name_idx >= 0 {
 		nn := &r.s.ctx.nodes[name_idx]
-		testing.expect(t, nn.c_icon_ref.has_builtin, "leading icon staged")
+		testing.expect(t, nn.c_icon_ref == canvas.Icon.Folder, "leading icon staged")
 		// Nominal 28px field height at this density (the plain
 		// select/button parity is asserted in ui/uif_test.odin;
 		// r-sel carries a pad_x style, so it sizes taller).

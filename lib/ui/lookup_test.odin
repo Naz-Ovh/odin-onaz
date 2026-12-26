@@ -6,6 +6,12 @@ package ui
 
 import "core:testing"
 
+// resolve_new is resolve_at for an explicit id, with the frame's error.
+resolve_new :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
+	idx, _ := resolve_at(ctx, {id = id}, kind, #location())
+	return idx, ctx.latched
+}
+
 // resolve_ref is resolve by linear scan: the behavioural oracle for
 // the differential test (same errors, same nodes). Equal ids match
 // in sibling order.
@@ -13,10 +19,6 @@ import "core:testing"
 resolve_ref :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
 	if !ctx.in_frame || ctx.latched != nil {
 		return -1, latch(ctx, Ui_Error.Frame_Order)
-	}
-	if len(id) == 0 {
-		latch(ctx, Ui_Error.Bad_Id)
-		return -1, ctx.latched
 	}
 	parent := stack_parent(ctx)
 	for c := ctx.nodes[parent].c_first; c >= 0; c = ctx.nodes[c].c_next {
@@ -65,6 +67,7 @@ Op_Action :: enum {
 	Open,
 	Close,
 	Resolve,
+	Fail,
 }
 
 Frame_Op :: struct {
@@ -91,7 +94,8 @@ pick_leaf :: proc(rng: ^Test_Rng, used: ^[12]bool) -> (string, bool) {
 gen_frame_ops :: proc(rng: ^Test_Rng, frame: int, ops: ^[dynamic]Frame_Op) {
 	clear(ops)
 	if frame % 11 == 5 {
-		append(ops, Frame_Op{action = .Resolve, id = "", kind = .Label})
+		// A failing frame: the primitives after the error do nothing.
+		append(ops, Frame_Op{action = .Fail}, Frame_Op{action = .Resolve, id = "a", kind = .Label})
 		return
 	}
 	used_root: [12]bool
@@ -214,7 +218,7 @@ run_ops_pair :: proc(t: ^testing.T, a, b: ^Rig, ops: []Frame_Op, frame: int) -> 
 	for op, oi in ops {
 		switch op.action {
 		case .Open:
-			ia, ea := resolve(&a.ctx, op.id, .Container)
+			ia, ea := resolve_new(&a.ctx, op.id, .Container)
 			ib, eb := resolve_ref(&b.ctx, op.id, .Container)
 			testing.expectf(t, ia == ib && ea == eb,
 				"frame %d op %d open %q: a=(%d,%v) b=(%d,%v)", frame, oi, op.id, ia, ea, ib, eb)
@@ -227,6 +231,9 @@ run_ops_pair :: proc(t: ^testing.T, a, b: ^Rig, ops: []Frame_Op, frame: int) -> 
 			a.ctx.stack_len += 1
 			b.ctx.stack[b.ctx.stack_len] = ib
 			b.ctx.stack_len += 1
+		case .Fail:
+			latch(&a.ctx, Ui_Error.Bad_Input)
+			latch(&b.ctx, Ui_Error.Bad_Input)
 		case .Close:
 			if a.ctx.stack_len > 1 {
 				a.ctx.stack_len -= 1
@@ -235,7 +242,7 @@ run_ops_pair :: proc(t: ^testing.T, a, b: ^Rig, ops: []Frame_Op, frame: int) -> 
 				b.ctx.stack_len -= 1
 			}
 		case .Resolve:
-			ia, ea := resolve(&a.ctx, op.id, op.kind)
+			ia, ea := resolve_new(&a.ctx, op.id, op.kind)
 			ib, eb := resolve_ref(&b.ctx, op.id, op.kind)
 			testing.expectf(t, ia == ib && ea == eb,
 				"frame %d op %d resolve %q %v: a=(%d,%v) b=(%d,%v)",
@@ -330,9 +337,9 @@ test_lookup_hidden_duplicate_and_kind_change :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	frame_one :: proc(t: ^testing.T, r: ^Rig) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		testing.expect(t, column(&r.ctx, "box", {}) == nil)
-		testing.expect(t, label(&r.ctx, "a", "A") == nil)
-		testing.expect(t, end(&r.ctx) == nil)
+		column(&r.ctx, {id = "box"})
+		label(&r.ctx, "A", {id = "a"})
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil, "label frame commits")
 		if context_needs_ack(&r.ctx) {
@@ -350,15 +357,18 @@ test_lookup_hidden_duplicate_and_kind_change :: proc(t: ^testing.T) {
 	// Button "a" is a new node, then label "a" still finds the
 	// committed label: kind is part of identity.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "box", {}) == nil)
-	_, berr := button(&r.ctx, "a", "A")
-	testing.expect(t, berr == nil, "new button a is accepted")
-	lerr := label(&r.ctx, "a", "A")
-	testing.expect(t, lerr == nil, "the same id of another kind is accepted")
+	column(&r.ctx, {id = "box"})
+	_ = button(&r.ctx, "A", {id = "a"})
+	testing.expect(t, r.ctx.latched == nil, "new button a is accepted")
+	label(&r.ctx, "A", {id = "a"})
+	testing.expect(t, r.ctx.latched == nil, "the same id of another kind is accepted")
 	testing.expect(t, r.ctx.nodes[old_idx].seen == r.ctx.frame_stamp, "label claimed its committed node")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	cm, fe := frame_end(&r.ctx)
-	testing.expect(t, !cm && fe == Ui_Error.Bad_Id, "failed frame rolls back")
+	testing.expect(t, !cm && fe == Ui_Error.Frame_Order, "failed frame rolls back")
 	testing.expect(t, find_id(&r.ctx, "a") == old_idx, "committed label survives rollback")
 	expect_node_ok(t, r, old_h, true)
 	testing.expect(t, r.ctx.nodes[old_idx].generation == old_gen, "rollback keeps generation")
@@ -368,10 +378,10 @@ test_lookup_hidden_duplicate_and_kind_change :: proc(t: ^testing.T) {
 	testing.expect(t, r.ctx.nodes[old_idx].generation == old_gen, "identity keeps generation")
 	// Kind change drops the node of the old kind.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "box", {}) == nil)
-	_, berr2 := button(&r.ctx, "a", "A")
-	testing.expect(t, berr2 == nil, "button kind change accepted")
-	testing.expect(t, end(&r.ctx) == nil)
+	column(&r.ctx, {id = "box"})
+	_ = button(&r.ctx, "A", {id = "a"})
+	testing.expect(t, r.ctx.latched == nil, "button kind change accepted")
+	end(&r.ctx)
 	cm2, fe2 := frame_end(&r.ctx)
 	testing.expect(t, cm2 && fe2 == nil, "kind change frame commits")
 	if context_needs_ack(&r.ctx) {
@@ -395,15 +405,9 @@ test_lookup_same_id_two_parents_single_claim :: proc(t: ^testing.T) {
 		}
 		for oi in order {
 			id := ids[oi]
-			if err := column(&r.ctx, id, {}); err != nil {
-				return false, err
-			}
-			if _, err := button(&r.ctx, "x", "X"); err != nil {
-				return false, err
-			}
-			if err := end(&r.ctx); err != nil {
-				return false, err
-			}
+			column(&r.ctx, {id = id})
+			_ = button(&r.ctx, "X", {id = "x"})
+			end(&r.ctx)
 		}
 		cm, fe := frame_end(&r.ctx)
 		if context_needs_ack(&r.ctx) {
@@ -436,14 +440,17 @@ test_lookup_same_id_two_parents_single_claim :: proc(t: ^testing.T) {
 	testing.expect(t, r.ctx.nodes[x2].used && r.ctx.nodes[x2].c_id == "x" && r.ctx.nodes[x2].generation == g2, "x under p2 stable")
 	// A failed frame with a repeat in one parent touches neither.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "p1", {}) == nil)
-	_, e1 := button(&r.ctx, "x", "X")
-	testing.expect(t, e1 == nil, "first x claims p1")
-	_, e2 := button(&r.ctx, "x", "X")
-	testing.expect(t, e2 == nil, "second x under p1 is numbered")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
+	column(&r.ctx, {id = "p1"})
+	_ = button(&r.ctx, "X", {id = "x"})
+	testing.expect(t, r.ctx.latched == nil, "first x claims p1")
+	_ = button(&r.ctx, "X", {id = "x"})
+	testing.expect(t, r.ctx.latched == nil, "second x under p1 is numbered")
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	cm3, fe3 := frame_end(&r.ctx)
-	testing.expect(t, !cm3 && fe3 == Ui_Error.Bad_Id, "bad frame fails")
+	testing.expect(t, !cm3 && fe3 == Ui_Error.Frame_Order, "bad frame fails")
 	testing.expect(t, r.ctx.nodes[x1].used && r.ctx.nodes[x1].generation == g1, "p1 x survives failed frame")
 	testing.expect(t, r.ctx.nodes[x2].used && r.ctx.nodes[x2].generation == g2, "p2 x survives failed frame")
 }
@@ -457,10 +464,10 @@ test_lookup_swapped_ids_keep_nodes :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	build :: proc(t: ^testing.T, r: ^Rig, first, second: string) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		testing.expect(t, column(&r.ctx, "box", {}) == nil)
-		testing.expect(t, label(&r.ctx, first, "one") == nil)
-		testing.expect(t, label(&r.ctx, second, "two") == nil)
-		testing.expect(t, end(&r.ctx) == nil)
+		column(&r.ctx, {id = "box"})
+		label(&r.ctx, "one", {id = first})
+		label(&r.ctx, "two", {id = second})
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil, "collision frame commits")
 		if context_needs_ack(&r.ctx) {
@@ -476,12 +483,15 @@ test_lookup_swapped_ids_keep_nodes :: proc(t: ^testing.T) {
 	testing.expect(t, find_id(&r.ctx, ids[0]) == i0 && r.ctx.nodes[i0].generation == g0, "id0 found by key")
 	testing.expect(t, find_id(&r.ctx, ids[1]) == i1 && r.ctx.nodes[i1].generation == g1, "id1 found by key")
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "box", {}) == nil)
-	testing.expect(t, label(&r.ctx, ids[0], "one") == nil)
-	testing.expect(t, label(&r.ctx, ids[0], "one") == nil, "a repeated id is numbered")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
+	column(&r.ctx, {id = "box"})
+	label(&r.ctx, "one", {id = ids[0]})
+	label(&r.ctx, "one", {id = ids[0]})
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	_, fe := frame_end(&r.ctx)
-	testing.expect(t, fe == Ui_Error.Bad_Id, "bad frame fails")
+	testing.expect(t, fe == Ui_Error.Frame_Order, "bad frame fails")
 }
 
 // colliding_keys fills out with keys whose probes start at one slot.
@@ -553,10 +563,10 @@ test_lookup_frame_stamp_wrap :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	draw :: proc(t: ^testing.T, r: ^Rig, label_text: string) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		testing.expect(t, column(&r.ctx, "box", {}) == nil)
-		_, e := button(&r.ctx, "go", label_text)
-		testing.expect(t, e == nil, "button resolve")
-		testing.expect(t, end(&r.ctx) == nil)
+		column(&r.ctx, {id = "box"})
+		_ = button(&r.ctx, label_text, {id = "go"})
+	testing.expect(t, r.ctx.latched == nil, "button resolve")
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil, "wrap frame commits")
 		if context_needs_ack(&r.ctx) {
@@ -579,13 +589,16 @@ test_lookup_frame_stamp_wrap :: proc(t: ^testing.T) {
 		"lookup works in post-wrap frames")
 	// Repeats and rollback still work after init_slab cleared all nodes.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "box", {}) == nil)
-	_, e1 := button(&r.ctx, "go", "Four")
-	testing.expect(t, e1 == nil, "first post-wrap button")
-	_, e2 := button(&r.ctx, "go", "Four")
-	testing.expect(t, e2 == nil, "post-wrap repeat")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
+	column(&r.ctx, {id = "box"})
+	_ = button(&r.ctx, "Four", {id = "go"})
+	testing.expect(t, r.ctx.latched == nil, "first post-wrap button")
+	_ = button(&r.ctx, "Four", {id = "go"})
+	testing.expect(t, r.ctx.latched == nil, "post-wrap repeat")
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	cm, fe := frame_end(&r.ctx)
-	testing.expect(t, !cm && fe == Ui_Error.Bad_Id, "post-wrap failure rolls back")
+	testing.expect(t, !cm && fe == Ui_Error.Frame_Order, "post-wrap failure rolls back")
 	testing.expect(t, node_ok(&r.ctx, idx1, g1), "post-wrap committed tree survives rollback")
 }

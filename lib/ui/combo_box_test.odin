@@ -3,6 +3,7 @@
 // Enter/Escape acceptance, chevron and row mouse input.
 package ui
 
+import "core:strings"
 import "core:testing"
 
 combo_items := [4]string{"Apple", "Apricot", "Banana", "Grape"}
@@ -15,10 +16,9 @@ combo_item :: proc(user: rawptr, row: int, buf: []u8) -> string {
 
 combo_frame :: proc(t: ^testing.T, r: ^Rig, value: string) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "combo begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	res, _ := combo_box(&r.ctx, "c", value, 4, rawptr(&combo_items), combo_item, {grow = 1})
-	r.combo_res = res
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	r.combo_res = combo_box(&r.ctx, rig_text(r, value), 4, rawptr(&combo_items), combo_item, {id = "c", grow = 1})
+	end(&r.ctx)
 	c, ferr := frame_end(&r.ctx)
 	testing.expect(t, c && ferr == nil, "combo commits")
 	_ = context_present_ack(&r.ctx, true)
@@ -50,16 +50,16 @@ test_combo_filter_and_typing_opens :: proc(t: ^testing.T) {
 	testing.expect(t, combo_filter_with(combo_item, rawptr(&combo_items), 4, "zz", query_idx[:]) == 0, "no matches")
 	value := ""
 	combo_frame(t, r, value)
-	testing.expect(t, !r.combo_res.open && r.combo_res.selected == -1, "closed initially")
+	testing.expect(t, !r.combo_res.open && r.combo_res.accepted_index == -1, "closed initially")
 	combo_focus(t, r)
 	testing.expect(t, te_type(t, r, "ap"), "typing handled")
 	combo_frame(t, r, value)
 	testing.expect(t, r.combo_res.open, "typing opens the list")
-	testing.expect(t, r.combo_res.changed && r.combo_res.text == "ap", "text staged")
+	testing.expect(t, r.combo_res.changed && strings.to_string(r.field) == "ap", "text staged")
 	testing.expect(t, combo_node(r).c_value, "open state committed")
-	// Exact match reports selected.
+	// A value the app sets is adopted and is not an accept.
 	combo_frame(t, r, "Apple")
-	testing.expect(t, r.combo_res.selected == 0, "exact match selected index")
+	testing.expect(t, committed_text(&r.ctx, combo_node(r)) == "Apple" && !r.combo_res.accepted, "app value adopted")
 }
 
 @(test)
@@ -85,7 +85,7 @@ test_combo_keyboard_accept :: proc(t: ^testing.T) {
 	testing.expect(t, !r.combo_res.open, "closed after accept")
 	value = "Apricot"
 	combo_frame(t, r, value)
-	testing.expect(t, r.combo_res.selected == 1, "adopted selection exact")
+	testing.expect(t, strings.to_string(r.field) == "Apricot" && !r.combo_res.accepted, "adopted value stable")
 }
 
 @(test)
@@ -151,9 +151,9 @@ test_combo_a11y_expanded_state :: proc(t: ^testing.T) {
 	r := rig_make_a11y(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = combo_box(&r.ctx, "c", "ap", 4, rawptr(&combo_items), combo_item, {grow = 1})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = combo_box(&r.ctx, rig_text(r, "ap"), 4, rawptr(&combo_items), combo_item, {id = "c", grow = 1})
+		end(&r.ctx)
 	}
 	a11y_frame(t, r, draw)
 	e := num_a11y_find(&r.ctx, "c")
@@ -173,11 +173,10 @@ test_combo_popup_layer_over_sibling :: proc(t: ^testing.T) {
 	value := "ban"
 	frame :: proc(t: ^testing.T, r: ^Rig, v: string) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "popup begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		res, _ := combo_box(&r.ctx, "c", v, 4, rawptr(&combo_items), combo_item, {grow = 1})
-		r.combo_res = res
-		_, _ = button(&r.ctx, "below", "Below widget")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		r.combo_res = combo_box(&r.ctx, rig_text(r, v), 4, rawptr(&combo_items), combo_item, {id = "c", grow = 1})
+		_ = button(&r.ctx, "Below widget", {id = "below"})
+		end(&r.ctx)
 		c, ferr := frame_end(&r.ctx)
 		testing.expect(t, c && ferr == nil, "popup commits")
 		_ = context_present_ack(&r.ctx, true)
@@ -213,10 +212,10 @@ test_combo_popup_flips_above :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	frame :: proc(t: ^testing.T, r: ^Rig) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "flip begin")
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = spacer(&r.ctx, "push", {size = 150})
-		_, _ = combo_box(&r.ctx, "c", "ap", 4, rawptr(&combo_items), combo_item, {grow = 1, open = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		spacer(&r.ctx, {id = "push", size = 150})
+		_ = combo_box(&r.ctx, rig_text(r, "ap"), 4, rawptr(&combo_items), combo_item, {id = "c", grow = 1, open = true})
+		end(&r.ctx)
 		c, ferr := frame_end(&r.ctx)
 		testing.expect(t, c && ferr == nil, "flip commits")
 		_ = context_present_ack(&r.ctx, true)

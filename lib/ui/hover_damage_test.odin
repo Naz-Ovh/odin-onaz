@@ -7,31 +7,20 @@ package ui
 import "core:testing"
 import "onaz:gfx/canvas"
 
-build_hover_tree :: proc(ctx: ^Context) -> Error {
-	if err := column(ctx, "root", {pad = 8, gap = 4, grow = 1}); err != nil {
-		return err
-	}
-	if err := container(ctx, "panel", {pad = 20, gap = 8, grow = 1}); err != nil {
-		return err
-	}
-	if _, err := button(ctx, "ok", "OK"); err != nil {
-		return err
-	}
-	if _, err := checkbox(ctx, "chk", "Check", false); err != nil {
-		return err
-	}
-	if err := label(ctx, "note", "Note"); err != nil {
-		return err
-	}
-	if err := end(ctx); err != nil {
-		return err
-	}
-	return end(ctx)
+build_hover_tree :: proc(ctx: ^Context) {
+	column(ctx, {id = "root", pad = 8, gap = 4, grow = 1})
+	container(ctx, {id = "panel", pad = 20, gap = 8, grow = 1})
+	_ = button(ctx, "OK", {id = "ok"})
+	checked: bool
+	_ = checkbox(ctx, "Check", &checked, {id = "chk"})
+	label(ctx, "Note", {id = "note"})
+	end(ctx)
+	end(ctx)
 }
 
 hover_frame :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, build_hover_tree(&r.ctx) == nil)
+	build_hover_tree(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "hover frame commits")
 	if context_needs_ack(&r.ctx) {
@@ -41,7 +30,7 @@ hover_frame :: proc(t: ^testing.T, r: ^Rig) {
 
 hover_frame_no_ack :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, build_hover_tree(&r.ctx) == nil)
+	build_hover_tree(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "hover frame commits")
 }
@@ -112,10 +101,11 @@ test_hover_plain_container_no_damage_button_damages :: proc(t: ^testing.T) {
 counter_frame :: proc(t: ^testing.T, r: ^Rig, text: string) {
 	ctx := &r.ctx
 	testing.expect(t, frame_begin(ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(ctx, "root", {pad = 8, gap = 4, grow = 1}) == nil)
-	testing.expect(t, container(ctx, "panel", {pad = 20, gap = 8, grow = 1}) == nil)
-	testing.expect(t, label(ctx, "count", text) == nil)
-	testing.expect(t, end(ctx) == nil && end(ctx) == nil)
+	column(ctx, {id = "root", pad = 8, gap = 4, grow = 1})
+	container(ctx, {id = "panel", pad = 20, gap = 8, grow = 1})
+	label(ctx, text, {id = "count"})
+	end(ctx)
+	end(ctx)
 	committed, err := frame_end(ctx)
 	testing.expect(t, committed && err == nil, "counter frame commits")
 	if context_needs_ack(ctx) {

@@ -10,16 +10,17 @@ import "core:testing"
 import "onaz:gfx/canvas"
 
 build_cursor_tree :: proc(r: ^Rig, disabled: bool, hidden: bool, present: bool) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	if present {
-		_, _ = button(&r.ctx, "ok", "OK", {disabled = disabled, hidden = hidden, align = .Start})
+		_ = button(&r.ctx, "OK", {id = "ok", disabled = disabled, hidden = hidden, align = .Start})
 	} else {
-		_ = label(&r.ctx, "ok-ph", "Gone", {align = .Start})
+		label(&r.ctx, "Gone", {id = "ok-ph", align = .Start})
 	}
-	_, _ = checkbox(&r.ctx, "chk", "Check", false, {disabled = disabled, hidden = hidden, align = .Start})
-	_, _ = text_field(&r.ctx, "name", "ab", {disabled = disabled, hidden = hidden})
-	_ = label(&r.ctx, "note", "Note", {align = .Start})
-	_ = end(&r.ctx)
+	checked := false
+	_ = checkbox(&r.ctx, "Check", &checked, {id = "chk", disabled = disabled, hidden = hidden, align = .Start})
+	_ = text_field(&r.ctx, rig_text(r, "ab"), {id = "name", disabled = disabled, hidden = hidden})
+	label(&r.ctx, "Note", {id = "note", align = .Start})
+	end(&r.ctx)
 }
 
 cursor_frame :: proc(t: ^testing.T, r: ^Rig, disabled := false, hidden := false, present := true) {
@@ -223,16 +224,16 @@ filler_ids := [20]string{
 }
 
 build_scroll_tree :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "sc", {grow = 1})
-	_ = column(&r.ctx, "sc-content", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "sc-first", "First", {align = .Start})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "sc", grow = 1})
+	column(&r.ctx, {id = "sc-content", gap = 4, pad = 8})
+	_ = button(&r.ctx, "First", {id = "sc-first", align = .Start})
 	for id in filler_ids {
-		_ = label(&r.ctx, id, "Filler row", {align = .Start})
+		label(&r.ctx, "Filler row", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 scroll_frame :: proc(t: ^testing.T, r: ^Rig) {
@@ -246,16 +247,17 @@ scroll_frame :: proc(t: ^testing.T, r: ^Rig) {
 }
 
 build_split_cursor_tree :: proc(r: ^Rig, vertical: bool) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8, grow = 1})
-	_, _, _ = split_pane(&r.ctx, "split", 0.5, {vertical = vertical, grow = 1})
-	_ = column(&r.ctx, "left", {pad = 4})
-	_, _ = button(&r.ctx, "pane-btn", "B", {align = .Start})
-	_ = end(&r.ctx)
-	_ = column(&r.ctx, "right", {pad = 4})
-	_ = label(&r.ctx, "pane-lab", "R", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8, grow = 1})
+	ratio := f32(0.5)
+	_ = split_pane(&r.ctx, &ratio, {id = "split", vertical = vertical, grow = 1})
+	column(&r.ctx, {id = "left", pad = 4})
+	_ = button(&r.ctx, "B", {id = "pane-btn", align = .Start})
+	end(&r.ctx)
+	column(&r.ctx, {id = "right", pad = 4})
+	label(&r.ctx, "R", {id = "pane-lab", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 split_cursor_frame :: proc(t: ^testing.T, r: ^Rig, vertical: bool) {

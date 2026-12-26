@@ -16,45 +16,33 @@ onztabs_app_subs := [1]canvas.Path_Subpath{{points = onztabs_app_points[:]}}
 onztabs_app_icon := App_Icon{subpaths = onztabs_app_subs[:]}
 
 onztabs_icons := [3]Icon_Ref{
-	{builtin = .Files, has_builtin = true},
-	{},
-	{app = &onztabs_app_icon},
+	canvas.Icon.Files,
+	nil,
+	&onztabs_app_icon,
 }
 
 draw_onztabs_icons :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	na, ch, _ := tabs(&r.ctx, "tabs", onztabs_labels[:], r.step, {align = .Start, icons = onztabs_icons[:]})
-	if ch {
-		r.step = na
-	}
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = tabs(&r.ctx, onztabs_labels[:], &r.step, {id = "tabs", align = .Start, icons = onztabs_icons[:]})
+	end(&r.ctx)
 }
 
 draw_onztabs_top :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	na, ch, _ := tabs(&r.ctx, "tabs", onztabs_labels[:], r.step, {align = .Start, tab_style = .Underline_Top, icons = onztabs_icons[:]})
-	if ch {
-		r.step = na
-	}
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = tabs(&r.ctx, onztabs_labels[:], &r.step, {id = "tabs", align = .Start, tab_style = .Underline_Top, icons = onztabs_icons[:]})
+	end(&r.ctx)
 }
 
 draw_onztabs_bottom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	na, ch, _ := tabs(&r.ctx, "tabs", onztabs_labels[:], r.step, {align = .Start, tab_style = .Underline_Bottom, icons = onztabs_icons[:]})
-	if ch {
-		r.step = na
-	}
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = tabs(&r.ctx, onztabs_labels[:], &r.step, {id = "tabs", align = .Start, tab_style = .Underline_Bottom, icons = onztabs_icons[:]})
+	end(&r.ctx)
 }
 
 draw_onztabs_seg :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	na, ch, _ := segmented(&r.ctx, "seg", onztabs_labels[:], r.step, {align = .Start, icons = onztabs_icons[:]})
-	if ch {
-		r.step = na
-	}
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = segmented(&r.ctx, onztabs_labels[:], &r.step, {id = "seg", align = .Start, icons = onztabs_icons[:]})
+	end(&r.ctx)
 }
 
 // onztabs_icon_pixels counts non-background pixels in the
@@ -93,7 +81,7 @@ test_onztabs_icon_measure_paint_click :: proc(t: ^testing.T) {
 	// The committed pack round-trips built-in and app refs.
 	testing.expect(t, tab_icon_at(n.c_ph, 0) == onztabs_icons[0], "built-in icon ref committed")
 	testing.expect(t, icon_ref_empty(tab_icon_at(n.c_ph, 1)), "empty icon ref stays empty")
-	testing.expect(t, tab_icon_at(n.c_ph, 2).app == &onztabs_app_icon, "app icon ref pointer committed")
+	testing.expect(t, tab_icon_at(n.c_ph, 2) == Icon_Ref(&onztabs_app_icon), "app icon ref pointer committed")
 	// Painted: glyph strokes land in the icon box of seg 0.
 	testing.expect(t, onztabs_icon_pixels(r, s0, 8) > 0, "tab icon painted in its slot")
 	// Clicking the third segment (icon included) switches.
@@ -168,7 +156,7 @@ test_onztabs_segmented_icons :: proc(t: ^testing.T) {
 	s1, _ := segm_seg_rect(&r.ctx, n, 1)
 	s2, _ := segm_seg_rect(&r.ctx, n, 2)
 	testing.expect(t, s0.w == 36+slot && s1.w == 36 && s2.w == 48+slot, "segmented icon slots widen only their segments")
-	testing.expect(t, tab_icon_at(n.c_ph, 2).app == &onztabs_app_icon, "segmented app icon ref committed")
+	testing.expect(t, tab_icon_at(n.c_ph, 2) == Icon_Ref(&onztabs_app_icon), "segmented app icon ref committed")
 	testing.expect(t, onztabs_icon_pixels(r, s0, 11) > 0, "segmented icon painted in its slot")
 	cx, cy := center_of(s2)
 	click(t, r, cx, cy)
@@ -177,13 +165,10 @@ test_onztabs_segmented_icons :: proc(t: ^testing.T) {
 }
 
 draw_onztabs_a11y :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	na, ch, _ := tabs(&r.ctx, "tabs", onztabs_labels[:], r.step, {align = .Start, tab_style = .Underline_Top, icons = onztabs_icons[:]})
-	if ch {
-		r.step = na
-	}
-	_, _, _ = segmented(&r.ctx, "seg", onztabs_labels[:], r.step, {align = .Start, icons = onztabs_icons[:]})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = tabs(&r.ctx, onztabs_labels[:], &r.step, {id = "tabs", align = .Start, tab_style = .Underline_Top, icons = onztabs_icons[:]})
+	_ = segmented(&r.ctx, onztabs_labels[:], &r.step, {id = "seg", align = .Start, icons = onztabs_icons[:]})
+	end(&r.ctx)
 }
 
 @(test)

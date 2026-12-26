@@ -420,8 +420,8 @@ paint_self :: #force_inline proc(ctx: ^Context, idx: i32) -> Error {
 			dl.fill_rounded_rect(ctx.dl, rect, text_field_radius(ctx, n), bg)
 		} else if n.kind == .Text_Area || n.kind == .File_Picker {
 			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, ctx.theme.radius), bg)
-		} else if n.c_style.has_radius {
-			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
+		} else if radius, ok := n.c_style.radius.?; ok {
+			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, max(0, radius)), bg)
 		} else {
 			dl.fill_rect(ctx.dl, rect, bg)
 		}
@@ -515,8 +515,8 @@ paint_focus_outline :: proc(ctx: ^Context) {
 	} else if n.kind == .Nav_Row {
 		corners = canvas.corners_all(scale_px(ctx, theme.item_radius_of(ctx.theme)))
 	}
-	if n.c_style.has_radius {
-		corners = canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	if radius, ok := n.c_style.radius.?; ok {
+		corners = canvas.corners_all(scale_px(ctx, max(0, radius)))
 	}
 	if marked {
 		corners = canvas.corners_all(mark_radius)

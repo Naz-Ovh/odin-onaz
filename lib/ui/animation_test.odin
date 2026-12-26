@@ -31,9 +31,9 @@ anim_px :: proc(r: ^Rig, x: i32, y: i32) -> u32 {
 }
 
 anim_btn_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = button(&r.ctx, "abtn", "Go", {align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = button(&r.ctx, "Go", {id = "abtn", align = .Start})
+	end(&r.ctx)
 }
 
 anim_scroll_ids := [40]string{
@@ -44,23 +44,23 @@ anim_scroll_ids := [40]string{
 }
 
 anim_scroll_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_ = scroll_area(&r.ctx, "aview", {grow = 1})
-	_ = column(&r.ctx, "acontent", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	scroll_area(&r.ctx, {id = "aview", grow = 1})
+	column(&r.ctx, {id = "acontent", gap = 4, pad = 8})
 	for id in anim_scroll_ids {
-		_ = label(&r.ctx, id, "Filler", {align = .Start})
+		label(&r.ctx, "Filler", {id = id, align = .Start})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 anim_tog_on := false
 
 anim_toggle_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = toggle(&r.ctx, "atgl", "Power", anim_tog_on, {align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = toggle(&r.ctx, "Power", &anim_tog_on, {id = "atgl", align = .Start})
+	end(&r.ctx)
 }
 
 @(test)

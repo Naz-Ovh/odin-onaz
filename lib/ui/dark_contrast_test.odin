@@ -61,10 +61,11 @@ test_pold_dark_surface2_close_to_content :: proc(t: ^testing.T) {
 }
 
 pold_dark_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = checkbox(&r.ctx, "off", "Off", false)
-	_, _ = toggle(&r.ctx, "tgl", "Power", false, {align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	off, power := false, false
+	_ = checkbox(&r.ctx, "Off", &off, {id = "off"})
+	_ = toggle(&r.ctx, "Power", &power, {id = "tgl", align = .Start})
+	end(&r.ctx)
 }
 
 @(test)

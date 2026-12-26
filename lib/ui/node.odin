@@ -31,6 +31,7 @@ Node :: struct {
 	pending_ratio:     bool,
 	pending_sort_set:  bool,
 	pending_col_set:   bool,
+	pending_moved:     bool, // the pending selection or ratio differs from the shown one
 	c_value:           bool,
 	c_indet:           bool,
 	c_prog_indet:      bool,
@@ -59,8 +60,7 @@ Node :: struct {
 	s_ghost:           bool,
 	s_muted:           bool,
 	s_bordered:        bool,
-	c_icon:            canvas.Icon, // icon_button glyph (1-byte, packed here)
-	s_icon:            canvas.Icon,
+	anim_slot:         u16, // animation pool slot + 1, 0 = none (fills padding)
 
 	generation: u32,
 	kind:       Kind,
@@ -141,16 +141,20 @@ Node :: struct {
 	s_min_first:  i32,
 	c_min_second: i32, // split_pane minimum second pane (logical px)
 	s_min_second: i32,
-	c_icon_ref: Icon_Ref, // app/built-in override (UIM)
+	c_icon_ref: Icon_Ref, // built-in or app glyph
 	s_icon_ref: Icon_Ref,
 	c_img_pixels: []u32, // borrowed ARGB32 source (must outlive frame_end paint)
 	s_img_pixels: []u32,
 	c_img_h:      i32,
 	s_img_h:      i32,
-	c_img_stride: i32, // source stride, 0 = width
+	c_img_stride: i32, // source stride, 0 = width; text inputs: byte limit + 1, 0 = none
 	s_img_stride: i32,
 	c_img_fit:    Image_Fit,
 	s_img_fit:    Image_Fit,
+	// These three fill the padding before c_sample.
+	pending_button: i8, // activating pointer button (set_pending_click)
+	pending_clicks: u8, // click count of that activation
+	s_min_width:    i32, // container measurement only
 	c_sample:     canvas.Sample_Mode,
 	s_sample:     canvas.Sample_Mode,
 	c_img_opt_w:  i32, // requested logical size, <= 0 = natural size
@@ -198,15 +202,11 @@ Node :: struct {
 	// Interaction state (committed only, dispatch-owned).
 	pending_slider_val: f32,
 	pending_tab: i32,
-	pending_button:  i8, // activating pointer button (set_pending_click)
-	pending_clicks:  u8, // click count of that activation
-	anim_slot:       u16, // animation pool slot + 1, 0 = none (fills padding)
 	pending_ratio_val: f32,
 
 	// Scroll offsets (committed; staged clamp lands here at commit).
 	scroll_x: i32,
 	scroll_y: i32,
-	s_min_width: i32, // container measurement only
 
 	// Text field editing segment in the committed half, and its
 	// staged copy packed into the staging half during build.
@@ -332,8 +332,8 @@ node_rect :: proc(ctx: ^Context, h: Node_Handle) -> (canvas.Rect, bool) {
 // click count (1 = single, 2 = double) on n, read back by the
 // widget procs while the matching pending flag is live. The
 // pair lives in the dedicated pending_button/pending_clicks
-// fields (they sit in the struct padding after
-// pending_tab_set, so size_of(Node) does not grow); values
+// fields (they sit in struct padding, so size_of(Node)
+// does not grow); values
 // saturate to the field ranges. Only activatable kinds
 // (button-like, list/table, tabs, file picker) carry it.
 set_pending_click :: proc(n: ^Node, button: i32, clicks: i32) {

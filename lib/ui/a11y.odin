@@ -169,8 +169,8 @@ A11y_Changes :: struct {
 }
 
 // A11y_Override is one side-table entry: the explicit
-// a11y_name / a11y_description / required staged by a widget
-// build (opts.a11y_*), committed at a successful frame_end
+// name / description / required staged by a widget
+// build (Common_Opts), committed at a successful frame_end
 // like every other staged prop. Keyed by slab index plus
 // generation, so a reused slot never inherits a stale
 // override. Zeroed by context_init/context_reset.

@@ -3,34 +3,21 @@
 // clear button (shown while non-empty). Editing, focus and
 // caret behaviour are text_field's; the hint rides the
 // kind-scoped c_hint/s_hint pair (node.odin). A release inside
-// the clear rect stages an empty value (cleared = true).
+// the clear rect empties the builder.
 package ui
 
+import "core:strings"
 import "onaz:gfx/canvas"
 
 Search_Field_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	required: bool,
-	placeholder: string,
-	hint:        string, // trailing chip while empty; "" = none
-	password:    bool,
-	read_only:   bool,
-	invalid:     bool,
-	disabled:    bool,
-	hidden:      bool,
-	name:        string,
-	grow:        i32,
-	align:       Align,
-	style:       Style,
-	icon_ref:    Icon_Ref, // optional leading icon adornment (16 logical px + gap)
-}
-
-// Search_Result is search_field's return bundle.
-Search_Result :: struct {
-	value:   string,
-	changed: bool,
-	cleared: bool,
+	using common: Common_Opts,
+	required:     bool,
+	placeholder:  string,
+	hint:         string, // trailing chip while empty; "" = none
+	password:     bool,
+	read_only:    bool,
+	invalid:      bool,
+	icon:         Icon_Ref, // optional leading icon adornment (16 logical px + gap)
 }
 
 // is_text_edit_kind reports the single-line edit kinds.
@@ -40,73 +27,45 @@ is_text_edit_kind :: proc(kind: Kind) -> bool {
 
 // search_field is a text_field with hint/clear adornments. A
 // pending clear (release in the clear rect) wins over a pending
-// edit; both stage provisionally until the frame commits.
-@(require_results)
-search_field :: proc(ctx: ^Context, id: string, value: string, opts: Search_Field_Opts = {}) -> (res: Search_Result, err: Error) {
-	idx, rerr := resolve(ctx, id, .Search_Field)
-	if rerr != nil {
-		return {}, rerr
+// edit, and empties the builder.
+search_field :: proc(ctx: ^Context, text: ^strings.Builder, opts := Search_Field_Opts{}, loc := #caller_location) -> (changed: bool) {
+	if text == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return false
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, true)
-	verr := set_props(ctx, n, value, opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return {}, verr
+	_, n := stage_leaf(ctx, opts.common, .Search_Field, "", loc, true)
+	if n == nil {
+		return false
 	}
-	set_node_style(ctx, n, opts.style)
-	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid || opts.icon_ref != n.c_icon_ref {
+	if opts.password != n.c_password || opts.read_only != n.c_read_only || opts.invalid != n.c_invalid || opts.icon != n.c_icon_ref {
 		n.prop_changed = true
 	}
 	n.s_password = opts.password
 	n.s_read_only = opts.read_only
 	n.s_invalid = opts.invalid
-	n.s_icon_ref = opts.icon_ref
-	ph, perr := pack_string(ctx, opts.placeholder)
-	if perr != nil {
-		return {}, latch(ctx, perr)
+	n.s_icon_ref = opts.icon
+	if failed(ctx, stage_placeholder(ctx, n, opts.placeholder), loc) {
+		return false
 	}
-	if ph != n.c_ph {
-		n.prop_changed = true
-	}
-	n.s_ph = ph
 	hint, herr := pack_string(ctx, opts.hint)
-	if herr != nil {
-		return {}, latch(ctx, herr)
+	if failed(ctx, herr, loc) {
+		return false
 	}
 	if hint != n.c_hint {
 		n.prop_changed = true
 	}
 	n.s_hint = hint
-	committed_buf := committed_text(ctx, n)
-	clear_wins := n.pending_act && !n.staged_new && !opts.disabled && !opts.hidden && len(committed_buf) > 0
-	if clear_wins {
+	if activated(n, opts.common) && !n.staged_new && len(committed_text(ctx, n)) > 0 {
 		n.ext_set = false
-		if verr2 := pack_buffer(ctx, n, ""); verr2 != nil {
-			return {}, verr2
-		}
-		res.cleared = true
-		res.changed = true
-	} else if !n.staged_new && n.pending_text {
-		n.ext_set = false
-		if verr2 := pack_buffer(ctx, n, committed_buf); verr2 != nil {
-			return {}, verr2
-		}
-	} else if n.staged_new || value != committed_buf {
-		n.ext_set = !n.staged_new
-		if verr2 := pack_buffer(ctx, n, value); verr2 != nil {
-			return {}, verr2
-		}
-	} else {
-		n.ext_set = false
-		if verr2 := pack_buffer(ctx, n, committed_buf); verr2 != nil {
-			return {}, verr2
-		}
+		strings.builder_reset(text)
+		ctx.redraw_due = true
+		return !failed(ctx, pack_buffer(ctx, n, ""), loc)
 	}
-	res.value = staged_text(ctx, n)
-	if n.pending_text && !clear_wins {
-		res.changed = true
+	edited, err := stage_input(ctx, n, text)
+	if failed(ctx, err, loc) {
+		return false
 	}
-	return res, nil
+	return edited
 }
 
 // search_hint_w_staged measures the trailing chip for measure.

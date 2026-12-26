@@ -8,40 +8,35 @@
 // c_slider_val, the text rides the edit buffer shared with
 // text_field, so Node stays 1088 bytes. Changed fires only
 // on a commit gesture (Enter/arrows/wheel) whose parsed
-// value differs from the passed value; adopt res.value after
-// frame_end like slider. The last passed value is tracked in
+// value differs from the value on screen; it is written to value. The last passed value is tracked in
 // c_slider_val so re-passing it never clobbers typed text.
 package ui
 
 Number_Input_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	required:   bool,
-	placeholder: string,
-	min_val:    f32,
-	max_val:    f32,
-	step:       f32, // <= 0 (or non-finite) means 1
-	invalid:    bool,
-	read_only:  bool,
-	disabled:   bool,
-	hidden:     bool,
-	name:       string,
-	grow:       i32,
-	align:      Align,
-	style:      Style,
+	using common: Common_Opts,
+	required:     bool,
+	placeholder:  string,
+	min:          Maybe(f32), // nil is unbounded
+	max:          Maybe(f32), // nil is unbounded
+	step:         f32, // <= 0 (or non-finite) means 1
+	invalid:      bool,
+	read_only:    bool,
 }
 
 Number_Result :: struct {
-	value:   f32,
-	text:    string, // staged buffer view (valid this frame)
-	changed: bool,   // a commit gesture landed a new value
-	valid:   bool,   // staged text parses and is in range
-	invalid: bool,   // danger border shown this frame
+	changed: bool, // a commit gesture wrote a new value
+	valid:   bool, // the text parses and is in range
 }
 
 number_norm :: proc(opts: Number_Input_Opts) -> (lo: f32, hi: f32, step: f32) {
-	lo = opts.min_val if finite_f32(opts.min_val) else 0
-	hi = opts.max_val if finite_f32(opts.max_val) else lo + 1
+	lo = opts.min.? or_else -max(f32)
+	hi = opts.max.? or_else max(f32)
+	if !finite_f32(lo) {
+		lo = -max(f32)
+	}
+	if !finite_f32(hi) {
+		hi = max(f32)
+	}
 	if hi < lo {
 		lo, hi = hi, lo
 	}
@@ -350,60 +345,44 @@ number_wheel :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 
 // number_input stages the field. See the file header for the
 // commit/changed contract.
-@(require_results)
-number_input :: proc(ctx: ^Context, id: string, value: f32, opts: Number_Input_Opts = {}) -> (Number_Result, Error) {
-	idx, err := resolve(ctx, id, .Number_Input)
-	if err != nil {
-		return {}, err
+number_input :: proc(ctx: ^Context, value: ^f32, opts := Number_Input_Opts{}, loc := #caller_location) -> (res: Number_Result) {
+	if value == nil {
+		latch_at(ctx, Ui_Error.Bad_Input, loc)
+		return {}
 	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, opts.required)
-	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return {}, verr
+	_, n := stage_leaf(ctx, opts.common, .Number_Input, "", loc, opts.required)
+	if n == nil {
+		return {}
 	}
-	set_node_style(ctx, n, opts.style)
 	lo, hi, step := number_norm(opts)
-	passed := value if finite_f32(value) else lo
+	passed := value^ if finite_f32(value^) else lo
 	passed = clamp(passed, lo, hi)
 	if lo != n.c_min_val || hi != n.c_max_val || step != n.c_step_val {
 		n.prop_changed = true
 	}
 	n.s_min_val, n.s_max_val, n.s_step_val = lo, hi, step
-	n.s_slider_val = passed
-	ph, perr := pack_string(ctx, opts.placeholder)
-	if perr != nil {
-		return {}, latch(ctx, perr)
+	if failed(ctx, stage_placeholder(ctx, n, opts.placeholder), loc) {
+		return {}
 	}
-	if ph != n.c_ph || opts.invalid != n.c_invalid {
+	if opts.invalid != n.c_invalid {
 		n.prop_changed = true
 	}
-	n.s_ph = ph
 	n.s_password = false
 	n.s_read_only = opts.read_only
-	committed_buf := committed_text(ctx, n)
-	if !n.staged_new && n.pending_text {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return {}, berr
-		}
-	} else if n.staged_new || passed != n.c_slider_val {
+	n.ext_set = false
+	text := committed_text(ctx, n)
+	buf: [32]u8
+	if (n.staged_new || !n.pending_text) && (n.staged_new || passed != n.c_slider_val) {
 		// External value move (including the first frame):
 		// reformats the buffer. While typing with the old
 		// passed value this branch never fires (see header).
 		n.ext_set = !n.staged_new
-		buf: [32]u8
-		if berr := pack_buffer(ctx, n, number_format(buf[:], passed)); berr != nil {
-			return {}, berr
-		}
-	} else {
-		n.ext_set = false
-		if berr := pack_buffer(ctx, n, committed_buf); berr != nil {
-			return {}, berr
-		}
+		text = number_format(buf[:], passed)
+	}
+	if failed(ctx, pack_buffer(ctx, n, text), loc) {
+		return {}
 	}
 	staged := staged_text(ctx, n)
-	res := Number_Result{text = staged}
 	parsed, pok := number_parse(staged)
 	res.valid = pok && parsed >= lo && parsed <= hi
 	bad := opts.invalid || (len(staged) > 0 && !res.valid)
@@ -411,13 +390,17 @@ number_input :: proc(ctx: ^Context, id: string, value: f32, opts: Number_Input_O
 		n.prop_changed = true
 	}
 	n.s_invalid = bad
-	res.invalid = bad
-	commit_wins := n.pending_act && !n.staged_new && !opts.disabled && !opts.hidden
-	if commit_wins && pok {
-		res.value = clamp(parsed, lo, hi)
-		res.changed = res.value != passed
-	} else {
-		res.value = passed
+	if activated(n, opts.common) && !n.staged_new && pok {
+		out := clamp(parsed, lo, hi)
+		// c_slider_val is the value on screen: a rolled-back frame's
+		// retry still differs from it.
+		res.changed = out != passed || out != n.c_slider_val
+		if res.changed {
+			value^ = out
+			ctx.redraw_due = true
+			passed = out
+		}
 	}
-	return res, nil
+	n.s_slider_val = passed
+	return res
 }

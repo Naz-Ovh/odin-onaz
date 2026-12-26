@@ -61,17 +61,11 @@ Canvas_Event_Fn :: proc(user: rawptr, ctx: ^Context, h: Node_Handle, ev: Canvas_
 // node as its user pointer, so size_of(Node) does not grow);
 // nil user paints and delivers nothing.
 Canvas_View_Opts :: struct {
-	a11y_name: string,
-	a11y_description: string,
-	user:      rawptr,
-	width:     i32,
-	height:    i32,
-	focusable: bool,
-	disabled:  bool,
-	hidden:    bool,
-	name:      string,
-	grow:      i32,
-	align:     Align,
+	using common: Common_Opts,
+	user:         rawptr,
+	width:        i32,
+	height:       i32,
+	focusable:    bool,
 }
 
 // Canvas_Cbs is the app-owned callback bundle for a view.
@@ -89,16 +83,10 @@ canvas_cbs_of :: proc(n: ^Node) -> ^Canvas_Cbs {
 	return cast(^Canvas_Cbs)n.c_user
 }
 
-canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> Error {
-	idx, rerr := resolve(ctx, id, .Canvas_View)
-	if rerr != nil {
-		return rerr
-	}
-	n := &ctx.nodes[idx]
-	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
-	verr := set_props(ctx, n, "", opts.name, opts.disabled, !opts.hidden, opts.grow, opts.align)
-	if verr != nil {
-		return verr
+canvas_view :: proc(ctx: ^Context, opts := Canvas_View_Opts{}, loc := #caller_location) {
+	_, n := stage_leaf(ctx, opts.common, .Canvas_View, "", loc)
+	if n == nil {
+		return
 	}
 	if opts.user != n.c_user || opts.focusable != n.c_value ||
 	   opts.width != n.c_img_opt_w || opts.height != n.c_img_opt_h {
@@ -109,7 +97,6 @@ canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> E
 	n.s_img_opt_w = opts.width
 	n.s_img_opt_h = opts.height
 	ctx.ui_dirty = true
-	return nil
 }
 
 // canvas_view_damage requests a repaint of a node-relative

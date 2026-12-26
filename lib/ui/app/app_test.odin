@@ -135,9 +135,9 @@ test_anim_wake_needed_idle_and_active :: proc(t: ^testing.T) {
 	// Settled frame -> anim_wake_needed is false, next_wait_ms is -1.
 	_ = ui.context_tick(&ctx, 1000)
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 60, 1000) == nil, "frame_begin")
-	_ = ui.column(&ctx, "root", {})
-	_, _ = ui.button(&ctx, "b", "Go")
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	_ = ui.button(&ctx, "Go", {id = "b"})
+	ui.end(&ctx)
 	committed, _ := ui.frame_end(&ctx)
 	testing.expect(t, committed, "frame_end")
 	_ = ui.context_present_ack(&ctx, true)
@@ -149,9 +149,9 @@ test_anim_wake_needed_idle_and_active :: proc(t: ^testing.T) {
 	_, _ = ui.dispatch(&ctx, ui.Pointer_Move{x = 20, y = 12})
 	_ = ui.context_tick(&ctx, 1000)
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 60, 1000) == nil, "hover frame_begin")
-	_ = ui.column(&ctx, "root", {})
-	_, _ = ui.button(&ctx, "b", "Go")
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	_ = ui.button(&ctx, "Go", {id = "b"})
+	ui.end(&ctx)
 	committed, _ = ui.frame_end(&ctx)
 	testing.expect(t, committed, "hover frame_end")
 	_ = ui.context_present_ack(&ctx, true)
@@ -198,8 +198,8 @@ test_frame_target_fallback_and_stale_damage :: proc(t: ^testing.T) {
 	surface := canvas.canvas_make(pixels, 100, 80, 100)
 	// Frame 1 settles the surface.
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 80, 1000) == nil, "frame 1 begin")
-	_ = ui.column(&ctx, "root", {})
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	ui.end(&ctx)
 	committed, ferr := ui.frame_end(&ctx)
 	testing.expect(t, committed && ferr == nil, "frame 1 commits")
 	if ui.context_needs_ack(&ctx) {
@@ -210,8 +210,8 @@ test_frame_target_fallback_and_stale_damage :: proc(t: ^testing.T) {
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 80, 1000) == nil, "frame 2 begin")
 	stale := [1]plat.Rect{{x = 10, y = 12, w = 20, h = 15}}
 	testing.expect(t, add_stale_damage(&ctx, stale[:]), "stale damage added")
-	_ = ui.column(&ctx, "root", {})
-	_ = ui.end(&ctx)
+	ui.column(&ctx, {id = "root"})
+	ui.end(&ctx)
 	committed, ferr = ui.frame_end(&ctx)
 	testing.expect(t, committed && ferr == nil, "frame 2 commits")
 	out: [8]plat.Rect

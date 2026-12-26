@@ -3,7 +3,7 @@
 // two-line text, progress) instead of one text run. Text-only
 // Table_Cell_Fn callers keep working unchanged: rich painting
 // runs only when a Table_Rich_Cell_Fn is staged (Table_Opts
-// .rich_cell or table_rich). Strings and pixels in a cell are
+// .rich_cell). Strings and pixels in a cell are
 // borrowed from the row model and are read during that row's
 // paint only, like the old text callback's buffer views.
 package ui
@@ -53,7 +53,7 @@ Cell_Click_Part :: enum {
 // text is the main label (or the
 // text right of a tile/icon); meta is the muted second line
 // (Two_Line) or the trailing progress text (Progress, e.g.
-// "1.2 MB/s"; empty formats the percent from frac). icon_ref
+// "1.2 MB/s"; empty formats the percent from frac). icon
 // is the leading glyph (Icon_Text). tile_color 0 uses the
 // theme general tile tone; tile_label is the 2-3 letter type
 // label (empty derives it from the text extension). img, when
@@ -66,7 +66,7 @@ Table_Cell :: struct {
 	chevron:    Chevron_State,
 	text:       string,
 	meta:       string,
-	icon_ref:   Icon_Ref,
+	icon:       Icon_Ref,
 	tile_color: canvas.Color,
 	tile_label: string,
 	img:        Image_View,
@@ -77,12 +77,3 @@ Table_Cell :: struct {
 // Table_Rich_Cell_Fn fills up to len(buf) bytes for (row, col)
 // and returns the structured cell for the visible row only.
 Table_Rich_Cell_Fn :: proc(user: rawptr, row: int, col: int, buf: []u8) -> Table_Cell
-
-// table_rich stages a rich-celled table; identical to table
-// with Table_Opts.rich_cell set (get_cell is nil then).
-@(require_results)
-table_rich :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int, selected: int, user: rawptr, get_rich: Table_Rich_Cell_Fn, opts: Table_Opts = {}) -> (Table_Result, Error) {
-	o := opts
-	o.rich_cell = get_rich
-	return table(ctx, id, columns, row_count, selected, user, nil, o)
-}

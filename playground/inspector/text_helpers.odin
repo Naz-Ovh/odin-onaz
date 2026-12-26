@@ -3,6 +3,8 @@
 // line cap). Behaviour unchanged; see inspector README.
 package inspector
 
+import "core:strings"
+
 // utf8_prefix_len returns the largest byte count <= max_bytes
 // that ends on a rune boundary in s, so fixed-buffer truncation
 // never splits a multi-byte rune. An invalid byte counts as one
@@ -62,6 +64,12 @@ set_buf :: proc(dst: []u8, src: string) -> int {
 	n := utf8_prefix_len(src, len(dst))
 	copy(dst[:n], transmute([]u8)src)
 	return n
+}
+
+// text_over puts text into a builder over the fixed buffer buf.
+text_over :: proc(b: ^strings.Builder, buf: []u8, text: string) {
+	b^ = strings.builder_from_bytes(buf)
+	strings.write_string(b, text[:utf8_prefix_len(text, len(buf))])
 }
 
 event_text :: proc(s: ^State) -> string {

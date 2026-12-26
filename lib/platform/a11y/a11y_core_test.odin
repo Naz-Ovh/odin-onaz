@@ -73,9 +73,9 @@ a11y_make_rig :: proc(t: ^testing.T) -> ^A11y_Rig {
 a11y_rig_frame :: proc(t: ^testing.T, r: ^A11y_Rig) {
 	err := ui.frame_begin(&r.ctx, canvas.canvas_make(r.pixels, 400, 400, 400), 400, 400, 1000)
 	testing.expect(t, err == nil, "frame_begin")
-	_ = ui.column(&r.ctx, "root", {})
-	_, _ = ui.button(&r.ctx, "go", "Go")
-	_ = ui.end(&r.ctx)
+	ui.column(&r.ctx, {id = "root"})
+	_ = ui.button(&r.ctx, "Go", {id = "go"})
+	ui.end(&r.ctx)
 	committed, ferr := ui.frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "frame committed")
 	if ui.context_needs_ack(&r.ctx) {

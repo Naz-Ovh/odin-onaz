@@ -205,7 +205,7 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.c_indet {
 		size := min(scale_px(ctx, ICON_SIZE), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		if size > 0 {
-			record_icon_ref(ctx.dl, comm_icon_ref(n), x, rect.y + (rect.h - size) / 2, size, icon_col)
+			record_icon_ref(ctx.dl, n.c_icon_ref, x, rect.y + (rect.h - size) / 2, size, icon_col)
 		}
 		x += max(0, size) + scale_px(ctx, NAV_GAP)
 	}
@@ -239,16 +239,9 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
-	pad := cpad_px(ctx, n)
 	track := switch_track(ctx, n)
 	paint_switch(ctx, n, track, round_radius(ctx, track.h))
-	if len(n.c_text) == 0 {
-		return nil
-	}
-	style := committed_style(ctx, n, false)
-	tx := track.x + track.w + scale_px(ctx, ctx.theme.gap)
-	base := baseline_for(ctx, rect, style)
-	return draw_text(ctx, tx, base, n.c_text, style, label_color(ctx, n), max(0, rect.x + rect.w - pad - tx))
+	return nil
 }
 
 paint_settings_card :: proc(ctx: ^Context, n: ^Node) {
@@ -285,8 +278,8 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	pad := cpad_px(ctx, n)
 	vpad := pad
-	if n.c_style.has_pad_y {
-		vpad = scale_px(ctx, max(0, n.c_style.pad_y))
+	if pad_y, ok := n.c_style.pad_y.?; ok {
+		vpad = scale_px(ctx, max(0, pad_y))
 	}
 	tstyle := committed_style(ctx, n, false)
 	if n.c_style.font_weight == 0 {

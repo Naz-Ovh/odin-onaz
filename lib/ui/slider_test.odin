@@ -33,13 +33,6 @@ v1_focus_slider :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, r.ctx.focus_idx == idx, "tabs focus slider")
 }
 
-v1_adopt_slider :: proc(t: ^testing.T, r: ^Rig, st: ^V1_State) {
-	v1_frame(t, r, st)
-	if st.slider_changed {
-		st.slider_val = st.slider_new
-	}
-}
-
 @(test)
 test_v1_slider_layout_and_click_jump :: proc(t: ^testing.T) {
 	r := rig_make(t)
@@ -57,16 +50,15 @@ test_v1_slider_layout_and_click_jump :: proc(t: ^testing.T) {
 	// Midpoint is exactly 5, which quantises up to 6 on the step-2 grid.
 	testing.expect(t, st.slider_changed && v1_approx(st.slider_new, 6), "click on track mid jumps and quantises to 6")
 	testing.expect(t, v1_approx(r.ctx.nodes[idx].c_slider_val, 6) && !r.ctx.nodes[idx].pending_slider, "committed slider value, pending consumed")
-	st.slider_val = st.slider_new
 	v1_frame(t, r, &st)
 	testing.expect(t, !st.slider_changed, "idle after adopt reports no change")
 	right_x, right_y := v1_slider_point(t, r, 1, 1)
 	click(t, r, right_x, right_y)
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 10), "click at right end jumps to max")
 	left_x, left_y := v1_slider_point(t, r, 0, 1)
 	click(t, r, left_x, left_y)
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 0), "click at left end jumps to min")
 }
 
@@ -96,7 +88,6 @@ test_v1_slider_drag_capture_outside :: proc(t: ^testing.T) {
 	testing.expect(t, !r.ctx.nodes[idx].pressed && r.ctx.capture_idx < 0, "release outside ends capture")
 	v1_frame(t, r, &st)
 	testing.expect(t, st.slider_changed && v1_approx(st.slider_new, 6), "drag value reported once after release")
-	st.slider_val = st.slider_new
 	v1_frame(t, r, &st)
 	testing.expect(t, !st.slider_changed, "drag value does not refire")
 	// A plain move after release only hovers; it never drags.
@@ -126,12 +117,12 @@ test_v1_slider_keyboard_steps :: proc(t: ^testing.T) {
 	}{{.Right, 2}, {.Up, 4}, {.Down, 2}, {.Left, 0}, {.End, 10}, {.Home, 0}, {.Right, 2}, {.Left, 0}}
 	for c in cases {
 		testing.expect(t, v1_key(t, r, c.code), "slider arrow/home/end handled")
-		v1_adopt_slider(t, r, &st)
+		v1_frame(t, r, &st)
 		testing.expect(t, v1_approx(st.slider_val, c.want), "slider keyboard value")        
 	}
 	// At the max, Right is consumed but cannot move or report.
 	testing.expect(t, v1_key(t, r, .End), "end consumed")
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_key(t, r, .Right), "right at max consumed")
 	v1_frame(t, r, &st)
 	testing.expect(t, !st.slider_changed && v1_approx(st.slider_new, 10), "right at max reports no change")
@@ -147,16 +138,16 @@ test_v1_slider_keyboard_default_step :: proc(t: ^testing.T) {
 	v1_frame(t, r, &st)
 	v1_focus_slider(t, r)
 	testing.expect(t, v1_key(t, r, .Right), "right handled with default step")
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 5), "step 0 means 5% of range (5)")
 	testing.expect(t, v1_key(t, r, .End), "end handled")
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 100), "end jumps to max")
 	testing.expect(t, v1_key(t, r, .Left), "left handled")
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 95), "left steps down 5% from max")
 	testing.expect(t, v1_key(t, r, .Home), "home handled")
-	v1_adopt_slider(t, r, &st)
+	v1_frame(t, r, &st)
 	testing.expect(t, v1_approx(st.slider_val, 0), "home jumps to min")
 }
 
@@ -251,20 +242,19 @@ test_v1_slider_rollback :: proc(t: ^testing.T) {
 	click(t, r, mid_x, mid_y)
 	applications := 0
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "rollback begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = toggle(&r.ctx, "tgl", "Power", st.toggle_on, {align = .Start})
-	_, _ = radio(&r.ctx, "rad", "Mode", st.radio_sel, {align = .Start})
-	prov_new, prov_changed, _ := slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
-	_, _, dup_err := slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
-	testing.expect(t, prov_changed && v1_approx(prov_new, 6) && dup_err == nil, "provisional slider before rollback")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = toggle(&r.ctx, "Power", &st.toggle_on, {id = "tgl", align = .Start})
+	_ = radio(&r.ctx, "Mode", &st.radio_sel, true, {id = "rad", align = .Start})
+	prov_changed := slider(&r.ctx, &st.slider_val, 0, 10, {id = "sld", step = 2})
+	_ = slider(&r.ctx, &st.slider_val, 0, 10, {id = "sld", step = 2})
+	testing.expect(t, prov_changed && v1_approx(st.slider_val, 6) && r.ctx.latched == nil, "written before rollback, a repeated id is numbered")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id, "failed slider frame rolls back")
+	testing.expect(t, !committed && ferr == Ui_Error.Frame_Order, "failed slider frame rolls back")
 	testing.expect(t, r.ctx.nodes[idx].pending_slider, "slider pending survives rollback")
 	v1_frame(t, r, &st)
 	if st.slider_changed {
-		st.slider_val = st.slider_new
 		applications += 1
 	}
 	testing.expect(t, v1_approx(st.slider_val, 6) && applications == 1, "slider drag applied exactly once after rollback")
@@ -278,10 +268,11 @@ test_v1_slider_paint_pixels :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_, _, _ = slider(&r.ctx, "sld", 5, {min_val = 0, max_val = 10, step = 1})
-		_, _, _ = slider(&r.ctx, "sld-dis", 5, {min_val = 0, max_val = 10, step = 1, disabled = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		five, five_dis := f32(5), f32(5)
+		_ = slider(&r.ctx, &five, 0, 10, {id = "sld", step = 1})
+		_ = slider(&r.ctx, &five_dis, 0, 10, {id = "sld-dis", step = 1, disabled = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := r.theme
@@ -303,19 +294,19 @@ step_draw_v1 :: proc(r: ^Rig) {
 	sel := r.step >= 1
 	val := f32(2) + f32(r.step) * f32(3)
 	dis := r.step == 2
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = toggle(&r.ctx, "tgl", "Wi-Fi", on, {disabled = dis, align = .Start})
-	_, _ = radio(&r.ctx, "rad", "Auto", sel, {disabled = dis, align = .Start})
-	_, _, _ = slider(&r.ctx, "sld", val, {min_val = 0, max_val = 10, step = 1, disabled = dis})
-	_ = separator(&r.ctx, "sep", {align = .Start})
-	_ = row(&r.ctx, "row1", {gap = 4, pad = 0})
-	_ = separator(&r.ctx, "sep-v", {vertical = true})
-	_ = label(&r.ctx, "lab", "State", {align = .Start})
-	_ = spacer(&r.ctx, "sp", {size = 8})
-	_ = label(&r.ctx, "lab2", "End", {align = .Start})
-	_ = end(&r.ctx)
-	_ = spacer(&r.ctx, "sp-grow", {grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	_ = toggle(&r.ctx, "Wi-Fi", &on, {id = "tgl", disabled = dis, align = .Start})
+	_ = radio(&r.ctx, "Auto", &sel, true, {id = "rad", disabled = dis, align = .Start})
+	_ = slider(&r.ctx, &val, 0, 10, {id = "sld", step = 1, disabled = dis})
+	separator(&r.ctx, {id = "sep", align = .Start})
+	row(&r.ctx, {id = "row1", gap = 4, pad = 0})
+	separator(&r.ctx, {id = "sep-v", vertical = true})
+	label(&r.ctx, "State", {id = "lab", align = .Start})
+	spacer(&r.ctx, {id = "sp", size = 8})
+	label(&r.ctx, "End", {id = "lab2", align = .Start})
+	end(&r.ctx)
+	spacer(&r.ctx, {id = "sp-grow", grow = 1})
+	end(&r.ctx)
 }
 
 @(test)

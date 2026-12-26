@@ -326,8 +326,8 @@ lt_paint_rich_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, 
 	case .Icon_Text:
 		size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		tx := rect.x + pad
-		if size > 0 && !icon_ref_empty(cell.icon_ref) {
-			record_icon_ref(ctx.dl, cell.icon_ref, tx, rect.y + (rect.h - size) / 2, size, lt_rich_icon_color(ctx, n, row, cell))
+		if size > 0 && !icon_ref_empty(cell.icon) {
+			record_icon_ref(ctx.dl, cell.icon, tx, rect.y + (rect.h - size) / 2, size, lt_rich_icon_color(ctx, n, row, cell))
 			tx += size + scale_px(ctx, 6)
 		}
 		base := baseline_for(ctx, rect, lt_rich_name_style(ctx))

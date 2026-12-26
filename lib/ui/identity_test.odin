@@ -41,7 +41,7 @@ test_identity_loop_without_key_is_positional :: proc(t: ^testing.T) {
 	draw :: proc(t: ^testing.T, r: ^Rig, texts: []string) {
 		id_begin(t, r)
 		for s in texts {
-			label_at(&r.ctx, s)
+			label(&r.ctx, s)
 		}
 		id_commit(t, r)
 	}
@@ -74,14 +74,14 @@ test_identity_helper_called_twice :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	draw :: proc(t: ^testing.T, r: ^Rig) {
 		item :: proc(r: ^Rig, text: string) {
-			label_at(&r.ctx, text)
-			_ = button_at(&r.ctx, text)
+			label(&r.ctx, text)
+			_ = button(&r.ctx, text)
 		}
 		id_begin(t, r)
-		column_at(&r.ctx)
+		column(&r.ctx)
 		item(r, "one")
 		item(r, "two")
-		_ = end(&r.ctx)
+		end(&r.ctx)
 		id_commit(t, r)
 	}
 	draw(t, r)
@@ -102,9 +102,9 @@ test_identity_remove_middle_keyed_row :: proc(t: ^testing.T) {
 	draw :: proc(t: ^testing.T, r: ^Rig, keys: []int) {
 		id_begin(t, r)
 		for k in keys {
-			row_at(&r.ctx, {key = k})
-			label_at(&r.ctx, "x")
-			_ = end(&r.ctx)
+			row(&r.ctx, {key = k})
+			label(&r.ctx, "x")
+			end(&r.ctx)
 		}
 		id_commit(t, r)
 	}
@@ -128,17 +128,16 @@ ID_Form :: struct {
 id_form_draw :: proc(t: ^testing.T, r: ^Rig, f: ID_Form) {
 	id_begin(t, r)
 	for k in f.order {
-		row_at(&r.ctx, {key = k, style = {height = 40, has_height = true}})
-		_, ferr := text_field(&r.ctx, "field", "hello", {style = {width = 80, has_width = true}})
-		testing.expect(t, ferr == nil, "field")
-		testing.expect(t, scroll_area(&r.ctx, "view", {grow = 1}) == nil)
-		column_at(&r.ctx)
+		row(&r.ctx, {key = k, style = {height = 40}})
+		_ = text_field(&r.ctx, rig_text(r, "hello"), {id = "field", style = {width = 80}})
+		scroll_area(&r.ctx, {id = "view", grow = 1})
+		column(&r.ctx)
 		for _ in 0 ..< 6 {
-			label_at(&r.ctx, "line")
+			label(&r.ctx, "line")
 		}
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	id_commit(t, r)
 }
@@ -177,9 +176,9 @@ test_identity_explicit_id_twice :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	draw :: proc(t: ^testing.T, r: ^Rig) {
 		id_begin(t, r)
-		label_at(&r.ctx, "a", {id = "same"})
-		label_at(&r.ctx, "b", {id = "same"})
-		testing.expect(t, label(&r.ctx, "same", "c") == nil, "the string form numbers too")
+		label(&r.ctx, "a", {id = "same"})
+		label(&r.ctx, "b", {id = "same"})
+		label(&r.ctx, "c", {id = "same"})
 		id_commit(t, r)
 	}
 	draw(t, r)
@@ -201,13 +200,13 @@ test_identity_click_and_clean_strings :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	draw :: proc(t: ^testing.T, r: ^Rig) -> bool {
 		id_begin(t, r)
-		clicked := button_at(&r.ctx, "go")
+		clicked := button(&r.ctx, "go")
 		id_commit(t, r)
 		return clicked
 	}
 	testing.expect(t, !draw(t, r), "no click yet")
-	// Text once, plus the same text as the accessible name.
-	testing.expect_value(t, r.ctx.commit_high, 4)
+	// Text once: the accessible name taken from it shares its bytes.
+	testing.expect_value(t, r.ctx.commit_high, 2)
 	kids: [1]i32
 	testing.expect_value(t, id_children(r, 0, kids[:]), 1)
 	x, y := center_of(r.ctx.nodes[kids[0]].c_rect)
@@ -221,18 +220,18 @@ test_identity_error_location_and_silence_after :: proc(t: ^testing.T) {
 	r := rig_make(t, 3)
 	defer rig_free(r)
 	id_begin(t, r)
-	column_at(&r.ctx)
-	label_at(&r.ctx, "fits")
+	column(&r.ctx)
+	label(&r.ctx, "fits")
 	line := i32(#line + 1)
-	row_at(&r.ctx)
+	row(&r.ctx)
 	high := r.ctx.stage_high
-	label_at(&r.ctx, "ignored")
-	testing.expect(t, !button_at(&r.ctx, "ignored"), "zero result")
-	column_at(&r.ctx)
-	testing.expect(t, label(&r.ctx, "id", "ignored") == Ui_Error.Out_Of_Nodes, "string forms stop too")
+	label(&r.ctx, "ignored")
+	testing.expect(t, !button(&r.ctx, "ignored"), "zero result")
+	column(&r.ctx)
+	label(&r.ctx, "ignored", {id = "id"}) // an explicit id stops too
 	testing.expect_value(t, r.ctx.stage_high, high)
 	for _ in 0 ..< 4 {
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 	committed, err := frame_end(&r.ctx)
 	testing.expect(t, !committed && err == Ui_Error.Out_Of_Nodes, "first error returned")
@@ -246,16 +245,16 @@ test_identity_open_container_and_stray_end_location :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	id_begin(t, r)
-	column_at(&r.ctx)
+	column(&r.ctx)
 	line := i32(#line + 1)
-	row_at(&r.ctx)
+	row(&r.ctx)
 	committed, err := frame_end(&r.ctx)
 	testing.expect(t, !committed && err == Ui_Error.Frame_Order, "open containers")
 	testing.expect_value(t, context_error_location(&r.ctx).line, line)
 	id_begin(t, r)
 	testing.expect_value(t, context_error_location(&r.ctx).line, 0)
 	line = i32(#line + 1)
-	testing.expect(t, end(&r.ctx) == Ui_Error.Frame_Order, "stray end")
+	end(&r.ctx) // stray
 	_, serr := frame_end(&r.ctx)
 	testing.expect(t, serr == Ui_Error.Frame_Order, "reported")
 	testing.expect_value(t, context_error_location(&r.ctx).line, line)
@@ -267,7 +266,7 @@ test_identity_open_container_beyond_kept_sites :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	id_begin(t, r)
 	for _ in 0 ..< OPEN_SITES + 1 {
-		column_at(&r.ctx)
+		column(&r.ctx)
 	}
 	_, err := frame_end(&r.ctx)
 	testing.expect(t, err == Ui_Error.Frame_Order, "open containers")
@@ -280,7 +279,7 @@ test_identity_out_of_strings_location :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	id_begin(t, r)
 	line := i32(#line + 1)
-	label_at(&r.ctx, "too long for four bytes")
+	label(&r.ctx, "too long for four bytes")
 	_, err := frame_end(&r.ctx)
 	testing.expect(t, err == Ui_Error.Out_Of_Strings, "strings full")
 	testing.expect_value(t, context_error_location(&r.ctx).line, line)

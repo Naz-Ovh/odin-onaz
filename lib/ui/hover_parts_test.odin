@@ -32,10 +32,10 @@ hp_visible_rect :: proc(n: ^Node, r: canvas.Rect) -> canvas.Rect {
 
 hp_build_list_no_ack :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "root", {pad = 8, grow = 1}) == nil)
-	_, lerr := list(&r.ctx, "list", 20, -1, nil, hp_row_text, {grow = 1})
-	testing.expect(t, lerr == nil, "list builds")
-	testing.expect(t, end(&r.ctx) == nil)
+	column(&r.ctx, {id = "root", pad = 8, grow = 1, gap = 0})
+	sel := -1
+	_ = list(&r.ctx, 20, &sel, nil, hp_row_text, {id = "list", grow = 1})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "list frame commits")
 }
@@ -112,11 +112,11 @@ test_hover_list_damages_only_rows :: proc(t: ^testing.T) {
 
 hp_build_tabs_no_ack :: proc(t: ^testing.T, r: ^Rig) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	testing.expect(t, column(&r.ctx, "root", {pad = 8, grow = 1}) == nil)
+	column(&r.ctx, {id = "root", pad = 8, grow = 1, gap = 0})
 	labels := [3]string{"One", "Two", "Three"}
-	_, _, terr := tabs(&r.ctx, "tabs", labels[:], 2, {align = .Start})
-	testing.expect(t, terr == nil, "tabs build")
-	testing.expect(t, end(&r.ctx) == nil)
+	active := 2
+	_ = tabs(&r.ctx, labels[:], &active, {id = "tabs", align = .Start})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "tabs frame commits")
 }

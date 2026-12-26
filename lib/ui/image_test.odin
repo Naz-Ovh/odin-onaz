@@ -23,9 +23,11 @@ img_padded := [8]u32{
 
 img_frame :: proc(t: ^testing.T, r: ^Rig, view: Image_View, opts: Image_Opts, pad: i32 = 0) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "image frame_begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = pad})
-	testing.expect(t, image(&r.ctx, "img", view, opts) == nil, "image staged")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = pad})
+	o := opts
+	o.id = "img"
+	image(&r.ctx, view, o)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "image frame committed")
 	if context_needs_ack(&r.ctx) {
@@ -47,7 +49,7 @@ test_image_natural_explicit_and_alt :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	view := Image_View{img_src_4x2[:], 4, 2, 0}
-	img_frame(t, r, view, {alt = "dot", align = .Start})
+	img_frame(t, r, view, {name = "dot", align = .Start})
 	n := img_node(t, r)
 	testing.expect(t, n.c_rect == canvas.Rect{0, 0, 4, 2}, "natural size 4x2 at Start align")
 	testing.expect(t, n.c_name == "dot", "alt stored as accessible name")
@@ -249,14 +251,15 @@ test_image_damage_and_rollback :: proc(t: ^testing.T) {
 	f_opts.fit = .Fill
 	f_opts.width = 16
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "rollback frame_begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	testing.expect(t, image(&r.ctx, "img", blue, f_opts) == nil, "rollback frame stages blue")
-	dup_err := image(&r.ctx, "img", blue, f_opts)
-	testing.expect(t, dup_err == nil, "a repeated id is numbered")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	image(&r.ctx, blue, f_opts)
+	image(&r.ctx, blue, f_opts)
+	label(&r.ctx, "")
+	testing.expect(t, r.ctx.latched == nil, "a repeated id is numbered, no id is fine")
+	end(&r.ctx)
+	end(&r.ctx) // a stray end fails the frame
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id, "failed frame rolls back")
+	testing.expect(t, !committed && ferr == Ui_Error.Frame_Order, "failed frame rolls back")
 	n2 := img_node(t, r)
 	testing.expect(t, rawptr(&n2.c_img_pixels[0]) == rawptr(&img_green[0]), "rollback keeps committed buffer")
 	testing.expect(t, n2.c_img_fit == .None, "rollback keeps committed fit")
@@ -267,18 +270,18 @@ test_image_damage_and_rollback :: proc(t: ^testing.T) {
 }
 
 img_parity_build :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
 	switch r.step {
 	case 0:
-		_ = image(&r.ctx, "img", {img_red[:], 1, 1, 0}, {width = 16, height = 16, fit = .Fill, rounding = .Custom, align = .Start})
+		image(&r.ctx, {img_red[:], 1, 1, 0}, {id = "img", width = 16, height = 16, fit = .Fill, rounding = .Custom, align = .Start})
 	case 1:
-		_ = image(&r.ctx, "img", {img_src_4x2[:], 4, 2, 0}, {width = 16, height = 16, fit = .Cover, rounding = .Full, bordered = true, align = .Start})
+		image(&r.ctx, {img_src_4x2[:], 4, 2, 0}, {id = "img", width = 16, height = 16, fit = .Cover, rounding = .Full, bordered = true, align = .Start})
 	case 2:
-		_ = image(&r.ctx, "img", {width = 0, height = 2}, {width = 16, height = 16, rounding = .Custom, align = .Start})
+		image(&r.ctx, {width = 0, height = 2}, {id = "img", width = 16, height = 16, rounding = .Custom, align = .Start})
 	case:
-		_ = image(&r.ctx, "img", {img_red[:], 1, 1, 0}, {width = 16, height = 16, fit = .Fill, rounding = .Custom, align = .Start})
+		image(&r.ctx, {img_red[:], 1, 1, 0}, {id = "img", width = 16, height = 16, fit = .Fill, rounding = .Custom, align = .Start})
 	}
-	_ = end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -327,10 +330,10 @@ test_image_focus_cursor :: proc(t: ^testing.T) {
 	img_frame(t, r, {img_red[:], 1, 1, 0}, {width = 8, height = 8, rounding = .Custom, align = .Start})
 	// Rebuild with a button after the image to prove Tab skips it.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "focus tree begin")
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	_ = image(&r.ctx, "img", {img_red[:], 1, 1, 0}, {width = 8, height = 8, rounding = .Custom, align = .Start})
-	_, _ = button(&r.ctx, "btn", "B")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	image(&r.ctx, {img_red[:], 1, 1, 0}, {id = "img", width = 8, height = 8, rounding = .Custom, align = .Start})
+	_ = button(&r.ctx, "B", {id = "btn"})
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "focus tree commits")
 	if context_needs_ack(&r.ctx) {
@@ -356,9 +359,11 @@ test_image_no_allocations :: proc(t: ^testing.T) {
 	g: Counting_Guard
 	ls_guard_install(&g)
 	begin_err := frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000)
-	_ = column(&r.ctx, "root", {gap = 0, pad = 0})
-	_ = image(&r.ctx, "img", {img_src_4x2[:], 4, 2, 0}, opts)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 0})
+	o := opts
+	o.id = "img"
+	image(&r.ctx, {img_src_4x2[:], 4, 2, 0}, o)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
 	if context_needs_ack(&r.ctx) {
 		_ = context_present_ack(&r.ctx, true)

@@ -5,6 +5,7 @@
 // partial-vs-full repaint parity. Shared Rig from ui_test.odin.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 
@@ -18,9 +19,11 @@ tar_text :: proc(r: ^Rig) -> string {
 
 tar_frame :: proc(t: ^testing.T, r: ^Rig, val: string, opts: Text_Area_Opts = {}) {
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "tar begin")
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = text_area(&r.ctx, "ta", val, opts)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	o := opts
+	o.id = "ta"
+	_ = text_area(&r.ctx, rig_echo(r, val), o)
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "tar commit")
 	if context_needs_ack(&r.ctx) {
@@ -315,22 +318,22 @@ test_ta_rollback_pending_edit_once :: proc(t: ^testing.T) {
 	testing.expect(t, tar_text(r) == "XY\nZ", "pending edit in committed buffer")
 	r.fake.fail_measure = true
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	out2, changed2, _ := text_area(&r.ctx, "ta", "ab\ncd")
-	_ = end(&r.ctx)
-	testing.expect(t, changed2 && out2 == "XY\nZ", "pending edit wins over stale echo")
+	column(&r.ctx, {id = "root", pad = 8})
+	changed := text_area(&r.ctx, rig_echo(r, "ab\ncd"), {id = "ta"})
+	end(&r.ctx)
+	testing.expect(t, changed && strings.to_string(r.field) == "XY\nZ", "edit written during build")
 	c2, _ := frame_end(&r.ctx)
 	testing.expect(t, !c2, "measure failure rolls back")
 	testing.expect(t, tar_text(r) == "XY\nZ", "rollback keeps the committed edit")
 	r.fake.fail_measure = false
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-	_ = column(&r.ctx, "root", {pad = 8})
-	out3, changed3, _ := text_area(&r.ctx, "ta", "ab\ncd")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	changed = text_area(&r.ctx, rig_echo(r, "ab\ncd"), {id = "ta"})
+	end(&r.ctx)
 	c3, e3 := frame_end(&r.ctx)
 	testing.expect(t, c3 && e3 == nil, "retry commits")
 	testing.expect(t, context_present_ack(&r.ctx, true) == nil)
-	testing.expect(t, changed3 && out3 == "XY\nZ" && tar_text(r) == "XY\nZ", "edit applied exactly once")
+	testing.expect(t, changed && strings.to_string(r.field) == "XY\nZ" && tar_text(r) == "XY\nZ", "edit applied exactly once")
 }
 
 @(test)
@@ -352,10 +355,10 @@ tar_parity_frame :: proc(t: ^testing.T, r: ^Rig, full: bool) {
 	if full {
 		testing.expect(t, context_damage_all(&r.ctx) == nil, "parity damage_all")
 	}
-	_ = column(&r.ctx, "root", {pad = 8})
-	_, _, _ = text_area(&r.ctx, "ta", vals[r.step], {rows = 2, placeholder = "hint", invalid = r.step == 1})
-	_ = label(&r.ctx, "lab", "tail")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8})
+	_ = text_area(&r.ctx, rig_echo(r, vals[r.step]), {id = "ta", rows = 2, placeholder = "hint", invalid = r.step == 1})
+	label(&r.ctx, "tail", {id = "lab"})
+	end(&r.ctx)
 	cm, fe := frame_end(&r.ctx)
 	testing.expect(t, cm && fe == nil, "parity commit")
 	if context_needs_ack(&r.ctx) {

@@ -3,9 +3,7 @@
 // password/read-only/invalid text-field toggles, the in-memory
 // clipboard wired into ui.Config.clipboard, and the toast
 // timing/paint/input glue. Split out of inspector.odin and
-// build.odin (both near the line cap): builds record only
-// provisional results into s.pend.polish; state lands after a
-// committed frame via apply_polish_pending. The toast clock is
+// build.odin (both near the line cap). The toast clock is
 // the shared specimen clock (tooltip_now_ms): tests advance
 // tt_now_ms by hand, the host uses the monotonic core:time tick.
 package inspector
@@ -33,33 +31,7 @@ Polish_State :: struct {
 	stack_badge:       bool,
 }
 
-// Polish_Pending is the provisional counterpart, embedded in
-// Pending as pend.polish.
-Polish_Pending :: struct {
-	chk_indet_set:        bool,
-	chk_indet:            bool,
-	progress_indet_set:   bool,
-	progress_indet:       bool,
-	progress_phase_set:   bool,
-	progress_phase:       f32,
-	text_password_set:    bool,
-	text_password:      bool,
-	text_read_only_set:   bool,
-	text_read_only:     bool,
-	text_invalid_set:     bool,
-	text_invalid:       bool,
-	toast_push_set:       bool,
-	toast_kind:           toast.Kind,
-	toast_corner_set:     bool,
-	toast_corner:         toast.Corner,
-	toast_clear_set:      bool,
-	center_card_set:      bool,
-	center_card:          bool,
-	stack_badge_set:      bool,
-	stack_badge:          bool,
-}
-
-// --- defaults and pending application ---
+// --- defaults ---
 
 reset_polish_specimens :: proc(s: ^State) {
 	s.polish.chk_indet = false
@@ -72,55 +44,6 @@ reset_polish_specimens :: proc(s: ^State) {
 	s.polish.toast = {}
 	s.polish.center_card = true
 	s.polish.stack_badge = true
-}
-
-apply_polish_pending :: proc(s: ^State, p: Pending) -> bool {
-	again := false
-	if p.polish.chk_indet_set {
-		s.polish.chk_indet = p.polish.chk_indet
-		again = true
-	}
-	if p.polish.progress_indet_set {
-		s.polish.progress_indet = p.polish.progress_indet
-		again = true
-	}
-	if p.polish.progress_phase_set {
-		s.polish.progress_phase = p.polish.progress_phase
-		again = true
-	}
-	if p.polish.text_password_set {
-		s.polish.text_password = p.polish.text_password
-		again = true
-	}
-	if p.polish.text_read_only_set {
-		s.polish.text_read_only = p.polish.text_read_only
-		again = true
-	}
-	if p.polish.text_invalid_set {
-		s.polish.text_invalid = p.polish.text_invalid
-		again = true
-	}
-	if p.polish.center_card_set {
-		s.polish.center_card = p.polish.center_card
-		again = true
-	}
-	if p.polish.stack_badge_set {
-		s.polish.stack_badge = p.polish.stack_badge
-		again = true
-	}
-	if p.polish.toast_corner_set {
-		s.polish.toast.corner = p.polish.toast_corner
-		again = true
-	}
-	if p.polish.toast_clear_set {
-		toast.clear(&s.polish.toast)
-		again = true
-	}
-	if p.polish.toast_push_set {
-		push_toast(s, p.polish.toast_kind)
-		again = true
-	}
-	return again
 }
 
 // --- in-memory clipboard (ui.Config.clipboard) ---
@@ -160,36 +83,16 @@ painted_damage :: proc(s: ^State) -> []canvas.Rect {
 	return ui.context_damage_rects(&s.ctx)
 }
 
-// --- shared property toggle helper ---
-
-// prop_toggle is one checkbox property row whose value lives in
-// a Polish_State bool staged through a Polish_Pending bool. The
-// pointers are used only during this build call.
-prop_toggle :: proc(s: ^State, id: string, caption: string, value: ^bool,
-	set_flag: ^bool, pend_value: ^bool, fb_prefix: string) {
-	v := w_checkbox(s, id, caption, value^, {align = .Start})
-	if v != value^ {
-		set_flag^ = true
-		pend_value^ = v
-		fb_clear(s)
-		fb_add(s, fb_prefix)
-		fb_add(s, fb_bool(v))
-	}
-}
-
 // prop_phase_step is the indeterminate-progress phase stepper:
 // each click advances the phase by a quarter turn (wrapping),
 // so the sliding segment visibly steps with no timer polling.
 prop_phase_step :: proc(s: ^State) {
-	if w_button(s, "prop-prog-phase", "Advance phase", {align = .Start}) {
-		phase := s.polish.progress_phase + 0.25
-		if phase >= 1 {
-			phase -= 1
+	if ui.button(&s.ctx, "Advance phase", {id = "prop-prog-phase", align = .Start}) {
+		s.polish.progress_phase += 0.25
+		if s.polish.progress_phase >= 1 {
+			s.polish.progress_phase -= 1
 		}
-		s.pend.polish.progress_phase_set = true
-		s.pend.polish.progress_phase = phase
-		fb_clear(s)
-		fb_add(s, "Progress phase stepped")
+		note(s, "Progress phase stepped")
 	}
 }
 
@@ -236,77 +139,62 @@ on_toast_result :: proc(s: ^State, res: toast.Result) {
 // --- center specimen ---
 
 specimen_center :: proc(s: ^State) {
-	_ = ui.container(&s.ctx, "spec-center-box", {
-		gap = 8, pad = 8, bordered = true, align = .Start,
-	})
-	_ = ui.center(&s.ctx, "spec-center", {pad = 16, grow = 1})
+	ui.container(&s.ctx, {id = "spec-center-box", gap = 8, pad = 8, bordered = true, align = .Start})
+	ui.center(&s.ctx, {id = "spec-center", pad = 16, grow = 1})
 	if s.polish.center_card {
-		_ = ui.card(&s.ctx, "spec-center-card", {
-			title = "Centered", gap = 8, pad = 10, align = .Start,
-		})
-		w_label(s, "spec-center-card-body", "A card, centered.", {align = .Start})
-		if w_button(s, "spec-center-btn", "Centered button", {align = .Start}) {
-			fb_clear(s)
-			fb_add(s, "Center button activated")
+		ui.card(&s.ctx, {id = "spec-center-card", title = "Centered", gap = 8, pad = 10, align = .Start})
+		ui.label(&s.ctx, "A card, centered.", {align = .Start})
+		if ui.button(&s.ctx, "Centered button", {id = "spec-center-btn", align = .Start}) {
+			note(s, "Center button activated")
 		}
-		w_close(s)
+		ui.end(&s.ctx)
 	} else {
-		w_label(s, "spec-center-label", "Centered text", {align = .Start})
+		ui.label(&s.ctx, "Centered text", {id = "spec-center-label", align = .Start})
 	}
-	w_close(s) // center
-	w_close(s) // container
+	ui.end(&s.ctx) // center
+	ui.end(&s.ctx) // container
 }
 
 props_center :: proc(s: ^State) {
-	prop_toggle(s, "prop-center-card", "Centered card", &s.polish.center_card,
-		&s.pend.polish.center_card_set, &s.pend.polish.center_card, "Center card: ")
+	prop_toggle(s, "prop-center-card", "Centered card", &s.polish.center_card, "Center card: ")
 }
 
 // --- stack specimen ---
 
 specimen_stack :: proc(s: ^State) {
-	_ = ui.stack(&s.ctx, "spec-stack", {pad = 0})
-	view: ui.Image_View
-	if !s.w2_img_empty {
-		view = {pixels = s.w2_img_pixels^[:], width = WAVE2_IMAGE_W, height = WAVE2_IMAGE_H, stride = WAVE2_IMAGE_W}
-	}
-	_ = ui.image(&s.ctx, "spec-stack-image", view, {
-		width = 192, height = 80, fit = s.w2_img_fit,
+	ui.stack(&s.ctx, {id = "spec-stack", pad = 0})
+	ui.image(&s.ctx, wave2_image_view(s), {
+		id = "spec-stack-image", width = 192, height = 80, fit = s.w2_img_fit,
 		rounding = s.w2_img_rounding, corners = s.w2.img_corners,
-		bordered = s.w2_img_bordered, alt = "Stack base image", align = .Start,
+		bordered = s.w2_img_bordered, name = "Stack base image", align = .Start,
 	})
 	if s.polish.stack_badge {
-		if w_button(s, "spec-stack-badge", "Badge", {align = .Start}) {
-			fb_clear(s)
-			fb_add(s, "Stack badge activated")
+		if ui.button(&s.ctx, "Badge", {id = "spec-stack-badge", align = .Start}) {
+			note(s, "Stack badge activated")
 		}
 	}
-	w_close(s) // stack
+	ui.end(&s.ctx) // stack
 }
 
 props_stack :: proc(s: ^State) {
-	prop_toggle(s, "prop-stack-badge", "Show badge", &s.polish.stack_badge,
-		&s.pend.polish.stack_badge_set, &s.pend.polish.stack_badge, "Stack badge: ")
+	prop_toggle(s, "prop-stack-badge", "Show badge", &s.polish.stack_badge, "Stack badge: ")
 }
 
 // --- toast specimen ---
 
 specimen_toast :: proc(s: ^State) {
-	w_open_row(s, "spec-toast-row", {gap = 8, pad = 0})
-	for i in 0..<4 {
-		if w_button(s, toast_kind_ids[i], toast_kind_names[i], {align = .Start}) {
-			s.pend.polish.toast_push_set = true
-			s.pend.polish.toast_kind = toast_kind_values[i]
-			fb_clear(s)
-			fb_add(s, "Toast pushed: ")
-			fb_add(s, toast_kind_names[i])
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	for text, i in toast_kind_names {
+		if ui.button(&s.ctx, text, {id = toast_kind_ids[i], align = .Start}) {
+			push_toast(s, toast_kind_values[i])
+			note(s, "Toast pushed: ", text)
 		}
 	}
-	w_close(s)
-	w_open_row(s, "spec-toast-count-row", {gap = 8, pad = 0})
-	w_label(s, "spec-toast-count-cap", "Live toasts")
-	w_label(s, "spec-toast-count", int_text(s, i32(toast.count(&s.polish.toast))))
-	w_close(s)
+	ui.end(&s.ctx)
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Live toasts")
+	ui.label(&s.ctx, int_text(s, i32(toast.count(&s.polish.toast))))
+	ui.end(&s.ctx)
 }
 
 toast_corner_ids := [4]string{"prop-toast-corner-br", "prop-toast-corner-bl", "prop-toast-corner-tr", "prop-toast-corner-tl"}
@@ -314,23 +202,19 @@ toast_corner_names := [4]string{"Bottom right", "Bottom left", "Top right", "Top
 toast_corner_values := [4]toast.Corner{.Bottom_Right, .Bottom_Left, .Top_Right, .Top_Left}
 
 props_toast :: proc(s: ^State) {
-	w_open_row(s, "prop-toast-corner-row", {gap = 8, pad = 0})
-	w_label(s, "prop-toast-corner-cap", "Corner")
-	for i in 0..<4 {
-		kind: ui.Button_Kind = .Primary if toast_corner_values[i] == s.polish.toast.corner else .Default
-		if w_button(s, toast_corner_ids[i], toast_corner_names[i], {kind = kind, align = .Start}) {
-			s.pend.polish.toast_corner_set = true
-			s.pend.polish.toast_corner = toast_corner_values[i]
-			fb_clear(s)
-			fb_add(s, "Toast corner: ")
-			fb_add(s, toast_corner_names[i])
+	ui.row(&s.ctx, {gap = 8, pad = 0})
+	ui.label(&s.ctx, "Corner")
+	if prop_choice(s, toast_corner_ids[:], toast_corner_names[:], toast_corner_values[:], &s.polish.toast.corner) {
+		for value, i in toast_corner_values {
+			if value == s.polish.toast.corner {
+				note(s, "Toast corner: ", toast_corner_names[i])
+			}
 		}
 	}
-	w_close(s)
-	if w_button(s, "prop-toast-clear", "Clear", {align = .Start}) {
-		s.pend.polish.toast_clear_set = true
-		fb_clear(s)
-		fb_add(s, "Toasts cleared")
+	ui.end(&s.ctx)
+	if ui.button(&s.ctx, "Clear", {id = "prop-toast-clear", align = .Start}) {
+		toast.clear(&s.polish.toast)
+		note(s, "Toasts cleared")
 	}
 }
 

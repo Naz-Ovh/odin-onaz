@@ -15,9 +15,9 @@ V1_State :: struct {
 	toggle_on:     bool,
 	toggle_changed: bool,
 	radio_sel:     bool,
-	radio_now:     bool,
+	radio_changed: bool,
 	slider_val:    f32,
-	slider_new:    f32,
+	slider_new:    f32, // the value on screen after the frame
 	slider_changed: bool,
 	toggle_dis:    bool,
 	radio_dis:     bool,
@@ -28,11 +28,11 @@ V1_State :: struct {
 }
 
 build_v1_basic :: proc(r: ^Rig, st: ^V1_State) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	st.toggle_changed, _ = toggle(&r.ctx, "tgl", "Power", st.toggle_on, {disabled = st.toggle_dis, align = .Start})
-	st.radio_now, _ = radio(&r.ctx, "rad", "Mode", st.radio_sel, {disabled = st.radio_dis, align = .Start})
-	st.slider_new, st.slider_changed, _ = slider(&r.ctx, "sld", st.slider_val, {min_val = st.s_min, max_val = st.s_max, step = st.s_step, disabled = st.slider_dis})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	st.toggle_changed = toggle(&r.ctx, "Power", &st.toggle_on, {id = "tgl", disabled = st.toggle_dis, align = .Start})
+	st.radio_changed = radio(&r.ctx, "Mode", &st.radio_sel, true, {id = "rad", disabled = st.radio_dis, align = .Start})
+	st.slider_changed = slider(&r.ctx, &st.slider_val, st.s_min, st.s_max, {id = "sld", step = st.s_step, disabled = st.slider_dis})
+	end(&r.ctx)
 }
 
 v1_frame :: proc(t: ^testing.T, r: ^Rig, st: ^V1_State) {
@@ -40,6 +40,9 @@ v1_frame :: proc(t: ^testing.T, r: ^Rig, st: ^V1_State) {
 	build_v1_basic(r, st)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "v1 frame committed")
+	if i := find_id(&r.ctx, "sld"); i >= 0 {
+		st.slider_new = r.ctx.nodes[i].c_slider_val
+	}
 	if context_needs_ack(&r.ctx) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "v1 ack")
 	}
@@ -99,7 +102,6 @@ test_v1_toggle_layout_and_click :: proc(t: ^testing.T) {
 		v1_frame(t, r, &st)
 		testing.expect(t, st.toggle_changed, "click frame reports changed")
 		if st.toggle_changed {
-			st.toggle_on = !st.toggle_on
 			applications += 1
 		}
 		testing.expect(t, st.toggle_on == want_on, "app state flipped once per click")
@@ -128,7 +130,6 @@ test_v1_toggle_keyboard_and_disabled :: proc(t: ^testing.T) {
 	testing.expect(t, v1_key(t, r, .Space), "space handled on toggle")
 	v1_frame(t, r, &st)
 	testing.expect(t, st.toggle_changed && r.ctx.nodes[idx].c_value, "space toggles on")
-	st.toggle_on = true
 	testing.expect(t, v1_key(t, r, .Enter), "enter handled on toggle")
 	v1_frame(t, r, &st)
 	testing.expect(t, st.toggle_changed && !r.ctx.nodes[idx].c_value, "enter toggles back off")
@@ -156,19 +157,18 @@ test_v1_radio_activation_semantics :: proc(t: ^testing.T) {
 	st.s_min, st.s_max, st.s_step = 0, 10, 2
 	v1_frame(t, r, &st)
 	idx := find_id(&r.ctx, "rad")
-	testing.expect(t, idx >= 0 && !st.radio_now && !r.ctx.nodes[idx].c_value, "idle unselected radio")
+	testing.expect(t, idx >= 0 && !st.radio_sel && !r.ctx.nodes[idx].c_value, "idle unselected radio")
 	v1_click_id(t, r, "rad")
 	v1_frame(t, r, &st)
-	testing.expect(t, st.radio_now && r.ctx.nodes[idx].c_value, "click selects radio")
-	st.radio_sel = true
+	testing.expect(t, st.radio_changed && st.radio_sel && r.ctx.nodes[idx].c_value, "click selects radio")
 	v1_frame(t, r, &st)
-	testing.expect(t, st.radio_now, "already-selected radio reports true on idle frames")
+	testing.expect(t, st.radio_sel && !st.radio_changed, "selected radio stays on and reports no change when idle")
 	v1_click_id(t, r, "rad")
 	v1_frame(t, r, &st)
-	testing.expect(t, st.radio_now && r.ctx.nodes[idx].c_value, "clicking selected radio re-reports true (idempotent)")
+	testing.expect(t, st.radio_sel && !st.radio_changed && r.ctx.nodes[idx].c_value, "clicking the selected radio changes nothing")
 	st.radio_sel = false
 	v1_frame(t, r, &st)
-	testing.expect(t, !st.radio_now && !r.ctx.nodes[idx].c_value, "external deselect clears radio")
+	testing.expect(t, !st.radio_sel && !r.ctx.nodes[idx].c_value, "external deselect clears radio")
 	// Keyboard: Tab to toggle, Tab to radio, Space selects.
 	testing.expect(t, v1_key(t, r, .Escape), "escape clears focus")
 	_ = v1_key(t, r, .Tab)
@@ -176,28 +176,28 @@ test_v1_radio_activation_semantics :: proc(t: ^testing.T) {
 	testing.expect(t, r.ctx.focus_idx == idx, "tabs focus radio")
 	testing.expect(t, v1_key(t, r, .Enter), "enter handled on radio")
 	v1_frame(t, r, &st)
-	testing.expect(t, st.radio_now && r.ctx.nodes[idx].c_value, "enter selects radio")
+	testing.expect(t, st.radio_changed && st.radio_sel && r.ctx.nodes[idx].c_value, "enter selects radio")
 	// Disabled radio ignores activation.
 	st.radio_sel = false
 	st.radio_dis = true
 	v1_frame(t, r, &st)
 	v1_click_id(t, r, "rad")
 	v1_frame(t, r, &st)
-	testing.expect(t, !st.radio_now && !r.ctx.nodes[idx].c_value, "disabled radio ignores clicks")
+	testing.expect(t, !st.radio_sel && !r.ctx.nodes[idx].c_value, "disabled radio ignores clicks")
 }
 
 build_v1_sep_tree :: proc(r: ^Rig) {
 	hidden_spacer := r.step == 1
-	_ = column(&r.ctx, "root", {gap = 0, pad = 8, grow = 1})
-	_ = label(&r.ctx, "a", "A", {align = .Start})
-	_ = separator(&r.ctx, "sep-h", {align = .Start})
-	_ = spacer(&r.ctx, "sp", {size = 10, hidden = hidden_spacer, align = .Start})
-	_ = row(&r.ctx, "row1", {gap = 0, pad = 0})
-	_ = separator(&r.ctx, "sep-v", {vertical = true})
-	_ = label(&r.ctx, "b", "B", {align = .Start})
-	_ = end(&r.ctx)
-	_ = spacer(&r.ctx, "sp-grow", {grow = 1})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 0, pad = 8, grow = 1})
+	label(&r.ctx, "A", {id = "a", align = .Start})
+	separator(&r.ctx, {id = "sep-h", align = .Start})
+	spacer(&r.ctx, {id = "sp", size = 10, hidden = hidden_spacer, align = .Start})
+	row(&r.ctx, {id = "row1", gap = 0, pad = 0})
+	separator(&r.ctx, {id = "sep-v", vertical = true})
+	label(&r.ctx, "B", {id = "b", align = .Start})
+	end(&r.ctx)
+	spacer(&r.ctx, {id = "sp-grow", grow = 1})
+	end(&r.ctx)
 }
 
 @(test)
@@ -276,39 +276,38 @@ test_v1_toggle_radio_rollback :: proc(t: ^testing.T) {
 	rad_idx := find_id(&r.ctx, "rad")
 	v1_click_id(t, r, "tgl")
 	v1_click_id(t, r, "rad")
-	// Failing frame: the empty id rolls the build back.
+	// Failing frame: a stray end rolls the build back.
 	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "rollback frame_begin")
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	prov_changed, _ := toggle(&r.ctx, "tgl", "Power", st.toggle_on, {align = .Start})
-	_, _ = radio(&r.ctx, "rad", "Mode", st.radio_sel, {align = .Start})
-	_, _, _ = slider(&r.ctx, "sld", st.slider_val, {min_val = 0, max_val = 10, step = 2})
-	_, dup_err := toggle(&r.ctx, "tgl", "Power", st.toggle_on, {align = .Start})
-	testing.expect(t, prov_changed && dup_err == nil, "provisional returns before rollback")
-	testing.expect(t, label(&r.ctx, "", "") == Ui_Error.Bad_Id, "an empty id fails the frame")
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	prov_changed := toggle(&r.ctx, "Power", &st.toggle_on, {id = "tgl", align = .Start})
+	_ = radio(&r.ctx, "Mode", &st.radio_sel, true, {id = "rad", align = .Start})
+	_ = slider(&r.ctx, &st.slider_val, 0, 10, {id = "sld", step = 2})
+	_ = toggle(&r.ctx, "Power", &st.toggle_on, {id = "tgl", align = .Start})
+	testing.expect(t, prov_changed && r.ctx.latched == nil, "written before rollback, a repeated id is numbered")
+	end(&r.ctx)
+	end(&r.ctx)
 	committed, ferr := frame_end(&r.ctx)
-	testing.expect(t, !committed && ferr == Ui_Error.Bad_Id, "failed frame rolls back")
+	testing.expect(t, !committed && ferr == Ui_Error.Frame_Order, "failed frame rolls back")
 	testing.expect(t, !r.ctx.nodes[tgl_idx].c_value && !r.ctx.nodes[rad_idx].c_value, "committed values untouched by rollback")
 	testing.expect(t, r.ctx.nodes[tgl_idx].pending_act && r.ctx.nodes[rad_idx].pending_act, "pendings survive rollback")
 	// Next good frame fires each activation exactly once.
 	v1_frame(t, r, &st)
 	testing.expect(t, st.toggle_changed && r.ctx.nodes[tgl_idx].c_value, "toggle fires after rollback")
-	testing.expect(t, st.radio_now && r.ctx.nodes[rad_idx].c_value, "radio fires after rollback")
-	st.toggle_on = true
-	st.radio_sel = true
+	testing.expect(t, st.radio_sel && r.ctx.nodes[rad_idx].c_value, "radio fires after rollback")
 	v1_frame(t, r, &st)
 	testing.expect(t, !st.toggle_changed, "toggle does not refire after commit")
 }
 
 build_v1_paint_tree :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-	_, _ = toggle(&r.ctx, "tgl-on", "On", true, {align = .Start})
-	_, _ = toggle(&r.ctx, "tgl-off", "Off", false, {align = .Start})
-	_, _ = toggle(&r.ctx, "tgl-dis", "Dis", true, {disabled = true, align = .Start})
-	_, _ = radio(&r.ctx, "rad-on", "Sel", true, {align = .Start})
-	_, _ = radio(&r.ctx, "rad-off", "Off", false, {align = .Start})
-	_ = separator(&r.ctx, "sep", {align = .Start})
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
+	on, off, dis, sel, unsel := true, false, true, true, false
+	_ = toggle(&r.ctx, "On", &on, {id = "tgl-on", align = .Start})
+	_ = toggle(&r.ctx, "Off", &off, {id = "tgl-off", align = .Start})
+	_ = toggle(&r.ctx, "Dis", &dis, {id = "tgl-dis", disabled = true, align = .Start})
+	_ = radio(&r.ctx, "Sel", &sel, true, {id = "rad-on", align = .Start})
+	_ = radio(&r.ctx, "Off", &unsel, true, {id = "rad-off", align = .Start})
+	separator(&r.ctx, {id = "sep", align = .Start})
+	end(&r.ctx)
 }
 
 count_color_in :: proc(r: ^Rig, rect: canvas.Rect, col: u32) -> int {

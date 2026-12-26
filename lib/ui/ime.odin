@@ -158,7 +158,8 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 		return was
 	}
 	idx := ctx.focus_idx
-	if ctx.ime_active && ctx.ime_idx == idx && ctx.ime_gen == ctx.focus_gen {
+	composed := ctx.ime_active && ctx.ime_idx == idx && ctx.ime_gen == ctx.focus_gen
+	if composed {
 		lo := clamp(ctx.ime_lo, 0, i32(n.edit_len))
 		hi := clamp(ctx.ime_hi, lo, i32(n.edit_len))
 		ime_clear(ctx)
@@ -176,7 +177,7 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 	if ok2 && n.kind == .Text_Area {
 		ta_after_edit(ctx, n)
 	}
-	return ok2
+	return ok2 || composed // a full field still ends the composition
 }
 
 // on_ime_cancel drops the active composition.

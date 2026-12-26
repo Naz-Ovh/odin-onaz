@@ -71,14 +71,36 @@ context_error_location :: proc(ctx: ^Context) -> runtime.Source_Code_Location {
 	return ctx.latched_loc
 }
 
-// resolve_at finds or creates the staged node of the calling
-// primitive under the current parent. It returns -1 after an error,
-// this call's or an earlier one of the frame.
+// last_click is the button and click count of the click that the last
+// primitive to report clicked returned: button 1 is primary, 3 right
+// and 0 Enter or Space; clicks is 1 single, 2 double. Both are 0 when
+// nothing of this frame was clicked.
 @(require_results)
-resolve_at :: proc(ctx: ^Context, #by_ptr common: Common_Opts, kind: Kind, #by_ptr loc: runtime.Source_Code_Location) -> i32 {
+last_click :: proc(ctx: ^Context) -> (button: i32, clicks: i32) {
+	if ctx == nil || !ctx.in_frame || ctx.clicked_idx <= 0 {
+		return 0, 0
+	}
+	return pending_click(&ctx.nodes[ctx.clicked_idx])
+}
+
+// last_handle names the last primitive built this frame; the zero
+// handle when there is none.
+@(require_results)
+last_handle :: proc(ctx: ^Context) -> Node_Handle {
+	if ctx == nil || ctx.built_idx <= 0 {
+		return {}
+	}
+	return handle_of(ctx, ctx.built_idx)
+}
+
+// resolve_at finds or creates the staged node of the calling
+// primitive under the current parent. The node is nil after an
+// error, this call's or an earlier one of the frame.
+@(require_results)
+resolve_at :: proc(ctx: ^Context, #by_ptr common: Common_Opts, kind: Kind, #by_ptr loc: runtime.Source_Code_Location) -> (i32, ^Node) {
 	if !ctx.in_frame || ctx.latched != nil {
 		latch_at(ctx, Ui_Error.Frame_Order, loc)
-		return -1
+		return -1, nil
 	}
 	explicit := len(common.id) > 0
 	key := key_of_id(common.id) if explicit else key_of_location(loc)
@@ -93,16 +115,17 @@ resolve_at :: proc(ctx: ^Context, #by_ptr common: Common_Opts, kind: Kind, #by_p
 		idx, n = claim_off_cursor(ctx, p, parent, kind, key)
 		if n == nil {
 			note_error_location(ctx, loc)
-			return -1
+			return -1, nil
 		}
 	}
 	if explicit {
 		packed, perr := pack_string(ctx, common.id)
 		if perr != nil {
 			latch_at(ctx, perr, loc)
-			return -1
+			return -1, nil
 		}
 		n.s_id = packed
 	}
-	return idx
+	ctx.built_idx = idx
+	return idx, n
 }

@@ -13,7 +13,7 @@ import theme "onaz:ui/theme"
 @(private)
 Build_Mode :: enum {
 	Good,
-	Bad_Id,
+	Stray_End,
 }
 
 @(private)
@@ -45,15 +45,17 @@ Test_Rig :: struct {
 test_build_cb :: proc(r: ^Runner, win: ^Window) -> ui.Error {
 	_ = r
 	st := cast(^Test_Build_State)win.user
-	_ = ui.column(&win.ctx, "root", {grow = 1})
+	ui.column(&win.ctx, {id = "root", grow = 1})
 	kind := ui.Button_Kind.Primary if st.primary else ui.Button_Kind.Default
-	_, _ = ui.button(&win.ctx, "btn", st.text, {kind = kind})
-	if st.mode == .Bad_Id {
-		_ = ui.label(&win.ctx, "dup", "a")
-		_ = ui.label(&win.ctx, "dup", "b") // numbered, not an error
-		_ = ui.label(&win.ctx, "", "c")
+	_ = ui.button(&win.ctx, st.text, {id = "btn", kind = kind})
+	if st.mode == .Stray_End {
+		ui.label(&win.ctx, "a", {id = "dup"})
+		ui.label(&win.ctx, "b", {id = "dup"}) // numbered, not an error
+		ui.label(&win.ctx, "c")
+		ui.end(&win.ctx) // one end too many fails the frame
 	}
-	return ui.end(&win.ctx)
+	ui.end(&win.ctx)
+	return nil
 }
 
 @(private)
@@ -147,15 +149,15 @@ test_failed_frame_reports_and_recovers :: proc(t: ^testing.T) {
 	testing.expect(t, ui.context_present_ack(&rig.w.ctx, true) == nil, "good frame ack")
 
 	before := surface_hash(rig.pixels)
-	rig.state.mode = .Bad_Id
+	rig.state.mode = .Stray_End
 	rig.lease.full_redraw = false
 	attempt = frame_attempt(&rig.r, &rig.w, rig.lease, 1001)
 	testing.expect(t, !attempt.committed, "bad frame rolls back")
-	testing.expect(t, attempt.err == ui.Ui_Error.Bad_Id, "first error reported")
+	testing.expect(t, attempt.err == ui.Ui_Error.Frame_Order, "first error reported")
 	abort_failed_frame(&rig.r, &rig.w, rig.lease, attempt.err)
 	testing.expect(t, !rig.r.fatal, "ui frame failure is not fatal")
 	testing.expect(t, rig.state.errors == 1, "error callback told once")
-	testing.expect(t, rig.state.last_err == ui.Ui_Error.Bad_Id, "callback gets the error")
+	testing.expect(t, rig.state.last_err == ui.Ui_Error.Frame_Order, "callback gets the error")
 	testing.expect(t, surface_hash(rig.pixels) == before, "last good picture stays on screen")
 
 	rig.state.mode = .Good
@@ -182,7 +184,7 @@ test_failed_frame_full_repaint_after_recovery :: proc(t: ^testing.T) {
 	defer delete(before)
 	copy(before, rig.pixels)
 
-	rig.state.mode = .Bad_Id
+	rig.state.mode = .Stray_End
 	rig.state.text = "failed frame would have painted this"
 	rig.state.primary = true
 	rig.lease.full_redraw = false
@@ -249,7 +251,7 @@ test_failed_frame_animation_retry_paced :: proc(t: ^testing.T) {
 	_, active := ui.context_next_frame_at(&rig.w.ctx)
 	testing.expect(t, active, "animation in flight")
 
-	rig.state.mode = .Bad_Id
+	rig.state.mode = .Stray_End
 	attempt = frame_attempt(&rig.r, &rig.w, rig.lease, 1000)
 	testing.expect(t, !attempt.committed, "animated failed frame rolls back")
 	abort_failed_frame(&rig.r, &rig.w, rig.lease, attempt.err)
@@ -410,7 +412,7 @@ test_logger_failing_frame_dispatch_failing_frame_logs_once :: proc(t: ^testing.T
 	append(&rig.r.windows, &rig.w)
 	defer clear(&rig.r.windows)
 
-	rig.state.mode = .Bad_Id
+	rig.state.mode = .Stray_End
 	attempt := frame_attempt(&rig.r, &rig.w, rig.lease, 1000)
 	testing.expect(t, !attempt.committed, "first failing frame rolls back")
 	abort_failed_frame(&rig.r, &rig.w, rig.lease, attempt.err)

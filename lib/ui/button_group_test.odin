@@ -10,79 +10,79 @@ import "onaz:gfx/canvas"
 // --- shared draws ---
 
 bg_h_default :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	_, _ = button(&r.ctx, "ga", "Cut", {align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {align = .Start})
-	_, _ = button(&r.ctx, "gc", "Paste", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	_ = button(&r.ctx, "Cut", {id = "ga", align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "gc", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_h_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gc", "Paste", {kind = .Primary, align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "gc", kind = .Primary, align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_v_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {vertical = true, rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary})
-	_, _ = button(&r.ctx, "gc", "Paste", {kind = .Primary})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", vertical = true, rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary})
+	_ = button(&r.ctx, "Paste", {id = "gc", kind = .Primary})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_single_primary_custom :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "only", "Only", {kind = .Primary, align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Only", {id = "only", kind = .Primary, align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_hover :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	_, _ = button(&r.ctx, "ha", "Cut", {align = .Start})
-	_, _ = button(&r.ctx, "hm", "Copy", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "hc", "Paste", {align = .Start})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	_ = button(&r.ctx, "Cut", {id = "ha", align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "hm", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Paste", {id = "hc", align = .Start})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_clicks :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {})
-	ca, _ := button(&r.ctx, "ga", "Cut", {align = .Start})
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp"})
+	ca := button(&r.ctx, "Cut", {id = "ga", align = .Start})
 	if ca {
 		r.step += 1
 	}
-	cb, _ := button(&r.ctx, "gb", "Copy", {align = .Start})
+	cb := button(&r.ctx, "Copy", {id = "gb", align = .Start})
 	if cb {
 		r.step += 10
 	}
-	cc, _ := button(&r.ctx, "gc", "Paste", {align = .Start})
+	cc := button(&r.ctx, "Paste", {id = "gc", align = .Start})
 	if cc {
 		r.step += 100
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 bg_hidden :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = button_group(&r.ctx, "grp", {rounding = .Custom, corners = {12, 12, 12, 12}})
-	_, _ = button(&r.ctx, "ga", "Cut", {kind = .Primary, align = .Start})
-	_, _ = button(&r.ctx, "gb", "Copy", {kind = .Primary, align = .Start, hidden = r.step >= 1})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	button_group(&r.ctx, {id = "grp", rounding = .Custom, corners = {12, 12, 12, 12}})
+	_ = button(&r.ctx, "Cut", {id = "ga", kind = .Primary, align = .Start})
+	_ = button(&r.ctx, "Copy", {id = "gb", kind = .Primary, align = .Start, hidden = r.step >= 1})
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -91,10 +91,10 @@ test_button_full_pill_pixels :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "pill", "Pill", {kind = .Primary, rounding = .Full, align = .Start})
-		_, _ = button(&r.ctx, "def", "Pill", {kind = .Primary, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Pill", {id = "pill", kind = .Primary, rounding = .Full, align = .Start})
+		_ = button(&r.ctx, "Pill", {id = "def", kind = .Primary, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -120,9 +120,9 @@ test_button_custom_asymmetric_pixels :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "asym", "Asym", {kind = .Primary, rounding = .Custom, corners = {12, 0, 0, 0}, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Asym", {id = "asym", kind = .Primary, rounding = .Custom, corners = {12, 0, 0, 0}, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -137,9 +137,9 @@ test_button_custom_asymmetric_pixels :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, rect.x + rect.w / 2, rect.y) == u32(th.accent), "custom top edge filled")
 	// Changing only the corners damages and repaints (Default again).
 	draw_def :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "asym", "Asym", {kind = .Primary, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Asym", {id = "asym", kind = .Primary, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_def)
 	n2 := r.ctx.nodes[find_id(&r.ctx, "asym")]
@@ -362,12 +362,12 @@ test_button_group_no_alloc :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = button_group(&r.ctx, "grp", {rounding = .Full})
-		_, _ = button(&r.ctx, "ga", "Cut", {align = .Start})
-		_, _ = button(&r.ctx, "gb", "Copy", {align = .Start})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		button_group(&r.ctx, {id = "grp", rounding = .Full})
+		_ = button(&r.ctx, "Cut", {id = "ga", align = .Start})
+		_ = button(&r.ctx, "Copy", {id = "gb", align = .Start})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	testing.expect(t, context_damage_all(&r.ctx) == nil)

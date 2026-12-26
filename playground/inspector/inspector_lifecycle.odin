@@ -282,14 +282,12 @@ draw :: proc(s: ^State, c: canvas.Canvas) -> (again: bool, ok: bool) {
 	s.have_canvas = true
 	s.last_pixels = pix
 	s.last_w, s.last_h, s.last_stride = c.width, c.height, c.stride
-	s.pend = {}
-	s.pend_fb_len = 0
+	clear_pending(s)
 	s.ov_record_ok = true
 	build_tree(s)
 	committed, _ := ui.frame_end(&s.ctx)
 	if !committed {
-		s.pend = {}
-		s.pend_fb_len = 0
+		clear_pending(s)
 		return false, false
 	}
 	again = apply_pending(s)

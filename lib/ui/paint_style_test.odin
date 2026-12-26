@@ -54,13 +54,14 @@ test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_ = label(&r.ctx, "lab", "Label")
-		_, _ = button(&r.ctx, "btn", "B")
-		_, _ = text_field(&r.ctx, "fld", "x")
-		_, _ = checkbox(&r.ctx, "chk", "c", false)
-		_ = progress(&r.ctx, "prg", 0.5)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		label(&r.ctx, "Label", {id = "lab"})
+		_ = button(&r.ctx, "B", {id = "btn"})
+		_ = text_field(&r.ctx, rig_text(r, "x"), {id = "fld"})
+		on := false
+		_ = checkbox(&r.ctx, "c", &on, {id = "chk"})
+		progress(&r.ctx, 0.5, {id = "prg"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	btn := r.ctx.nodes[find_id(&r.ctx, "btn")]
@@ -81,10 +82,10 @@ test_precision_default_metrics_and_baseline :: proc(t: ^testing.T) {
 	testing.expect(t, r.ctx.nodes[find_id(&r.ctx, "btn")].c_rect.h == 48, "scaled nominal height 48px")
 	shipped(r)
 	draw_row :: proc(r: ^Rig) {
-		_ = row(&r.ctx, "bar", {gap = -1, pad = 8})
-		_, _ = button(&r.ctx, "b1", "A")
-		_, _ = button(&r.ctx, "b2", "B")
-		_ = end(&r.ctx)
+		row(&r.ctx, {id = "bar", gap = -1, pad = 8})
+		_ = button(&r.ctx, "A", {id = "b1"})
+		_ = button(&r.ctx, "B", {id = "b2"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_row)
 	b1 := r.ctx.nodes[find_id(&r.ctx, "b1")]
@@ -106,12 +107,12 @@ test_precision_button_edges :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
-		_, _ = button(&r.ctx, "def", "Cancel")
-		_, _ = button(&r.ctx, "dis", "Apply", {disabled = true})
-		_ = label(&r.ctx, "lab", "Label")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Save", {id = "pri", kind = .Primary})
+		_ = button(&r.ctx, "Cancel", {id = "def"})
+		_ = button(&r.ctx, "Apply", {id = "dis", disabled = true})
+		label(&r.ctx, "Label", {id = "lab"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -142,13 +143,14 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = checkbox(&r.ctx, "on", "On", true)
-		_, _ = checkbox(&r.ctx, "off", "Off", false)
-		_, _ = checkbox(&r.ctx, "dis", "Dis", true, {disabled = true})
-		_ = progress(&r.ctx, "prg", 0.5)
-		_, _ = text_field(&r.ctx, "fld", "name")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		on, off, dis := true, false, true
+		_ = checkbox(&r.ctx, "On", &on, {id = "on"})
+		_ = checkbox(&r.ctx, "Off", &off, {id = "off"})
+		_ = checkbox(&r.ctx, "Dis", &dis, {id = "dis", disabled = true})
+		progress(&r.ctx, 0.5, {id = "prg"})
+		_ = text_field(&r.ctx, rig_text(r, "name"), {id = "fld"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -222,19 +224,19 @@ test_precision_checkbox_progress_field :: proc(t: ^testing.T) {
 
 step_draw :: proc(r: ^Rig) {
 	on := r.step >= 1
-	_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-	_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
-	_, _ = checkbox(&r.ctx, "chk", "check", on)
-	_ = progress(&r.ctx, "prg", f32(0.25) + f32(r.step) * f32(0.25))
-	_, _ = text_field(&r.ctx, "fld", "zz")
-	_ = scroll_area(&r.ctx, "view", {grow = 1})
-	_ = column(&r.ctx, "content", {pad = 0})
+	column(&r.ctx, {id = "root", pad = 8, gap = 8})
+	_ = button(&r.ctx, "Save", {id = "pri", kind = .Primary})
+	_ = checkbox(&r.ctx, "check", &on, {id = "chk"})
+	progress(&r.ctx, f32(0.25) + f32(r.step) * f32(0.25), {id = "prg"})
+	_ = text_field(&r.ctx, rig_text(r, "zz"), {id = "fld"})
+	scroll_area(&r.ctx, {id = "view", grow = 1})
+	column(&r.ctx, {id = "content", pad = 0, gap = 0})
 	for i in 0..<6 {
-		_, _ = button(&r.ctx, fmt_id(i), "row")
+		_ = button(&r.ctx, "row", {id = fmt_id(i)})
 	}
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -285,14 +287,14 @@ test_precision_incremental_vs_forced_and_hits :: proc(t: ^testing.T) {
 	clicks := 0
 	hit_frame :: proc(t: ^testing.T, r: ^Rig, clicks: ^int) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		c, _ := button(&r.ctx, "go", "Go")
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		c := button(&r.ctx, "Go", {id = "go"})
 		if c {
 			clicks^ += 1
 		}
-		v, _ := checkbox(&r.ctx, "c", "agree", false)
-		_ = v
-		_ = end(&r.ctx)
+		v := false
+		_ = checkbox(&r.ctx, "agree", &v, {id = "c"})
+		end(&r.ctx)
 		cm, fe := frame_end(&r.ctx)
 		testing.expect(t, cm && fe == nil)
 		if context_needs_ack(&r.ctx) {
@@ -310,10 +312,11 @@ test_precision_incremental_vs_forced_and_hits :: proc(t: ^testing.T) {
 	cx2, cy2 := center_of(a.ctx.nodes[ci].c_rect)
 	click(t, a, cx2, cy2)
 	testing.expect(t, frame_begin(&a.ctx, rig_canvas(a), 200, 200, 1000) == nil)
-	_ = column(&a.ctx, "root", {pad = 8, gap = 8})
-	_, _ = button(&a.ctx, "go", "Go")
-	vv, _ := checkbox(&a.ctx, "c", "agree", false)
-	_ = end(&a.ctx)
+	column(&a.ctx, {id = "root", pad = 8, gap = 8})
+	_ = button(&a.ctx, "Go", {id = "go"})
+	vv := false
+	_ = checkbox(&a.ctx, "agree", &vv, {id = "c"})
+	end(&a.ctx)
 	cm2, fe2 := frame_end(&a.ctx)
 	testing.expect(t, cm2 && fe2 == nil)
 	testing.expect(t, context_present_ack(&a.ctx, true) == nil)
@@ -326,12 +329,13 @@ test_precision_paint_no_alloc :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
-		_, _ = checkbox(&r.ctx, "chk", "check", true)
-		_ = progress(&r.ctx, "prg", 0.5)
-		_, _ = text_field(&r.ctx, "fld", "zz")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Save", {id = "pri", kind = .Primary})
+		on := true
+		_ = checkbox(&r.ctx, "check", &on, {id = "chk"})
+		progress(&r.ctx, 0.5, {id = "prg"})
+		_ = text_field(&r.ctx, rig_text(r, "zz"), {id = "fld"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	// Force damage so the guarded frame actually paints (an
@@ -357,11 +361,11 @@ test_precision_primary_hover_focus_disabled :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
-		_, _ = button(&r.ctx, "def", "Cancel")
-		_, _ = button(&r.ctx, "dpri", "Apply", {kind = .Primary, disabled = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Save", {id = "pri", kind = .Primary})
+		_ = button(&r.ctx, "Cancel", {id = "def"})
+		_ = button(&r.ctx, "Apply", {id = "dpri", kind = .Primary, disabled = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -444,9 +448,9 @@ test_precision_rounded_corners_no_poke :: proc(t: ^testing.T) {
 	r.theme.radius = 10 // host override; shipped default is 5
 	draw :: proc(r: ^Rig) {
 		// Root-level widgets: backdrop is theme.bg, not a column.
-		_, _ = button(&r.ctx, "pri", "PrimaryLongLabel", {kind = .Primary})
-		_, _ = button(&r.ctx, "def", "DefaultLongLabel")
-		_, _ = text_field(&r.ctx, "fld", "fieldvalue")
+		_ = button(&r.ctx, "PrimaryLongLabel", {id = "pri", kind = .Primary})
+		_ = button(&r.ctx, "DefaultLongLabel", {id = "def"})
+		_ = text_field(&r.ctx, rig_text(r, "fieldvalue"), {id = "fld"})
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -477,9 +481,9 @@ test_precision_theme_overrides_and_dark :: proc(t: ^testing.T) {
 	r.theme.accent = custom
 	r.theme.accent_hover = {} // an unset hover tone is derived
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "pri", "Save", {kind = .Primary})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Save", {id = "pri", kind = .Primary})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	pri := r.ctx.nodes[find_id(&r.ctx, "pri")].c_rect
@@ -529,10 +533,10 @@ test_precision_danger_light_states :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
-		_, _ = button(&r.ctx, "ddel", "Delete", {kind = .Danger, disabled = true})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Delete", {id = "del", kind = .Danger})
+		_ = button(&r.ctx, "Delete", {id = "ddel", kind = .Danger, disabled = true})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -583,9 +587,9 @@ test_precision_danger_dark_and_fallback :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Delete", {id = "del", kind = .Danger})
+		end(&r.ctx)
 	}
 	theme.init_dark(&r.theme)
 	rig_frame(t, r, draw)
@@ -620,9 +624,9 @@ test_precision_danger_partial_parity :: proc(t: ^testing.T) {
 	shipped(a)
 	shipped(b)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8, gap = 8})
-		_, _ = button(&r.ctx, "del", "Delete", {kind = .Danger})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 8})
+		_ = button(&r.ctx, "Delete", {id = "del", kind = .Danger})
+		end(&r.ctx)
 	}
 	rig_frame(t, a, draw)
 	rig_frame(t, b, draw)

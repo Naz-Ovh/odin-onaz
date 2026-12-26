@@ -1,5 +1,4 @@
-// Group build: stub-text sibling button layouts measured as build and
-// frame_end, built by string id (build/) and by call site (build_at/).
+// Group build: stub-text sibling button layouts measured as build and frame_end.
 package main
 
 import "core:time"
@@ -64,70 +63,40 @@ build_checksum_ok :: proc(pixels: []u32) -> bool {
 	return surface_nonzero(pixels)
 }
 
-// build_tree emits the requested layout; it returns ui.Error like any frame build.
+// build_tree emits the requested layout: rows carry a key, buttons are told
+// apart by order. handles, when given, receives every button's handle.
+// Failures surface at frame_end.
 @(require_results)
-build_tree :: proc(ctx: ^ui.Context, fx: ^Fixtures, v: Build_Variant) -> ui.Error {
-	ui.column(ctx, "root", {pad = 8, gap = 4, grow = 1}) or_return
+build_tree :: proc(ctx: ^ui.Context, v: Build_Variant, handles: []ui.Node_Handle = nil) -> ui.Error {
+	ui.column(ctx, {pad = 8, gap = 4, grow = 1})
 	if v.row_groups == 0 {
 		for i in 0 ..< v.count {
-			_, err := ui.button(ctx, fx.build_ids.items[i], "Button")
-			if err != nil {
-				return err
+			_ = ui.button(ctx, "Button")
+			if handles != nil {
+				handles[i] = ui.last_handle(ctx)
 			}
 		}
 	} else {
 		per := v.count / v.row_groups
 		for g in 0 ..< v.row_groups {
-			ui.row(ctx, fx.row_ids.items[g], {gap = 4}) or_return
+			ui.row(ctx, {key = g, gap = 4, pad = 0})
 			for i in 0 ..< per {
-				idx := g * per + i
-				_, err := ui.button(ctx, fx.build_ids.items[idx], "Button")
-				if err != nil {
-					return err
+				_ = ui.button(ctx, "Button")
+				if handles != nil {
+					handles[g * per + i] = ui.last_handle(ctx)
 				}
 			}
-			ui.end(ctx) or_return
+			ui.end(ctx)
 		}
 	}
-	ui.end(ctx) or_return
+	ui.end(ctx)
 	return nil
 }
 
-// build_tree_at is build_tree through the call-site forms: rows carry a
-// key, buttons are told apart by order. Failures surface at frame_end.
 @(require_results)
-build_tree_at :: proc(ctx: ^ui.Context, v: Build_Variant) -> ui.Error {
-	ui.column_at(ctx, {pad = 8, gap = 4, grow = 1})
-	if v.row_groups == 0 {
-		for _ in 0 ..< v.count {
-			_ = ui.button_at(ctx, "Button")
-		}
-	} else {
-		per := v.count / v.row_groups
-		for g in 0 ..< v.row_groups {
-			ui.row_at(ctx, {key = g, gap = 4, pad = 0})
-			for _ in 0 ..< per {
-				_ = ui.button_at(ctx, "Button")
-			}
-			ui.end(ctx) or_return
-		}
-	}
-	ui.end(ctx) or_return
-	return nil
-}
-
-// Build_Form picks the signatures a build case goes through.
-Build_Form :: enum {
-	Id,
-	At,
-}
-
-BUILD_GROUPS := [Build_Form]string{.Id = "build", .At = "build_at"}
-
-@(require_results)
-run_build_variant :: proc(fx: ^Fixtures, v: Build_Variant, form: Build_Form, frame_override: int) -> (build_res, end_res: Result, ok: bool) {
-	build_name := result_make("%s/%s", BUILD_GROUPS[form], v.slug)
-	end_name := result_make("%s/%s/frame_end", BUILD_GROUPS[form], v.slug)
+run_build_variant :: proc(v: Build_Variant, frame_override: int) -> (build_res, end_res: Result, ok: bool) {
+	build_name := result_make("build/%s", v.slug)
+	end_name := result_make("build/%s/frame_end", v.slug)
 	build_res = build_name
 	end_res = end_name
 	frames := frames_for_case(result_name(&build_name), frame_override)
@@ -157,14 +126,7 @@ run_build_variant :: proc(fx: ^Fixtures, v: Build_Variant, form: Build_Form, fra
 			fail_case_err(result_name(&build_name), "frame_begin", err)
 			return build_res, end_res, false
 		}
-		berr: ui.Error
-		switch form {
-		case .Id:
-			berr = build_tree(&w.ctx, fx, v)
-		case .At:
-			berr = build_tree_at(&w.ctx, v)
-		}
-		if err := berr; err != nil {
+		if err := build_tree(&w.ctx, v); err != nil {
 			fail_case_err(result_name(&build_name), "build", err)
 			return build_res, end_res, false
 		}
@@ -210,26 +172,24 @@ run_build_variant :: proc(fx: ^Fixtures, v: Build_Variant, form: Build_Form, fra
 }
 
 @(require_results)
-run_build_cases :: proc(fx: ^Fixtures, frame_override: int, filter: string, results: ^[dynamic]Result) -> bool {
-	for form in Build_Form {
-		for v in BUILD_VARIANTS {
-			build_name := result_make("%s/%s", BUILD_GROUPS[form], v.slug)
-			end_name := result_make("%s/%s/frame_end", BUILD_GROUPS[form], v.slug)
-			need_build := filter == "" || contains_text(result_name(&build_name), filter)
-			need_end := filter == "" || contains_text(result_name(&end_name), filter)
-			if !need_build && !need_end {
-				continue
-			}
-			br, er, ok := run_build_variant(fx, v, form, frame_override)
-			if !ok {
-				return false
-			}
-			if need_build {
-				append(results, br)
-			}
-			if need_end {
-				append(results, er)
-			}
+run_build_cases :: proc(frame_override: int, filter: string, results: ^[dynamic]Result) -> bool {
+	for v in BUILD_VARIANTS {
+		build_name := result_make("build/%s", v.slug)
+		end_name := result_make("build/%s/frame_end", v.slug)
+		need_build := filter == "" || contains_text(result_name(&build_name), filter)
+		need_end := filter == "" || contains_text(result_name(&end_name), filter)
+		if !need_build && !need_end {
+			continue
+		}
+		br, er, ok := run_build_variant(v, frame_override)
+		if !ok {
+			return false
+		}
+		if need_build {
+			append(results, br)
+		}
+		if need_end {
+			append(results, er)
 		}
 	}
 	return true

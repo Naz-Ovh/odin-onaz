@@ -12,12 +12,12 @@ test_uis_zero_style_is_shipped_look :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "plain", "Same")
-		_, _ = button(&r.ctx, "zero", "Same", {style = {}})
-		_ = label(&r.ctx, "lplain", "Text")
-		_ = label(&r.ctx, "lzero", "Text", {style = {}})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Same", {id = "plain"})
+		_ = button(&r.ctx, "Same", {id = "zero", style = {}})
+		label(&r.ctx, "Text", {id = "lplain"})
+		label(&r.ctx, "Text", {id = "lzero", style = {}})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	b1 := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect
@@ -36,9 +36,9 @@ test_uis_style_size_radius_bg :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	custom_bg := canvas.Color(0xff_20_40_80)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "fixed", "Go", {style = {width = 120, height = 32, radius = 8, bg = canvas.Color(0xff_20_40_80), has_width = true, has_height = true, has_radius = true}, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Go", {id = "fixed", style = {width = 120, height = 32, radius = 8, bg = canvas.Color(0xff_20_40_80)}, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	rect := r.ctx.nodes[find_id(&r.ctx, "fixed")].c_rect
@@ -47,10 +47,10 @@ test_uis_style_size_radius_bg :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, rect.x + 1, rect.y + 1) != u32(custom_bg), "style radius cuts the corner")
 	// Pad override widens a plain button.
 	draw_pad :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "plain", "Go", {align = .Start})
-		_, _ = button(&r.ctx, "padded", "Go", {align = .Start, style = {pad_x = 24, has_pad_x = true}})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Go", {id = "plain", align = .Start})
+		_ = button(&r.ctx, "Go", {id = "padded", align = .Start, style = {pad_x = 24}})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw_pad)
 	pw := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect.w
@@ -64,10 +64,10 @@ test_uis_style_font_and_ink :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	ink := canvas.Color(0xff_c0_30_30)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = label(&r.ctx, "small", "Title")
-		_ = label(&r.ctx, "big", "Title", {style = {font_size = 20, font_weight = 650, ink = canvas.Color(0xff_c0_30_30)}})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		label(&r.ctx, "Title", {id = "small"})
+		label(&r.ctx, "Title", {id = "big", style = {font_size = 20, font_weight = 650, ink = canvas.Color(0xff_c0_30_30)}})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	small := r.ctx.nodes[find_id(&r.ctx, "small")]
@@ -83,11 +83,11 @@ test_uis_chip_click_and_paint :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		if c, _ := chip(&r.ctx, "chip", "All", {selected = r.step == 1, count = 8, show_count = true}); c {
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		if c := chip(&r.ctx, "All", {id = "chip", selected = r.step == 1, count = 8, show_count = true}); c {
 			r.step = 1
 		}
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	rect := r.ctx.nodes[find_id(&r.ctx, "chip")].c_rect
@@ -107,12 +107,12 @@ test_uis_segmented_click :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
 		labels := [3]string{"List", "Grid", "Map"}
-		_ = column(&r.ctx, "root", {pad = 8})
-		na, ch, _ := segmented(&r.ctx, "seg", labels[:], r.step, {align = .Start})
-		if ch {
-			r.step = na
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		act := r.step
+		if segmented(&r.ctx, labels[:], &act, {id = "seg", align = .Start}) {
+			r.step = act
 		}
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	rect := r.ctx.nodes[find_id(&r.ctx, "seg")].c_rect
@@ -129,17 +129,18 @@ test_uis_switch_select_nav_clicks :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		if ch, _ := toggle_switch(&r.ctx, "sw", "", r.step == 1, {}); ch {
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		on := r.step == 1
+		if toggle(&r.ctx, "", &on, {id = "sw"}) {
 			r.step = 1
 		}
-		if c, _ := select_button(&r.ctx, "sel", "Downloads", {}); c {
+		if c := select_button(&r.ctx, "Downloads", {id = "sel"}); c {
 			r.step = 2
 		}
-		if c, _ := nav_row(&r.ctx, "nav", "All downloads", .Files, r.step == 3, {count = 8, show_count = true, has_icon = true}); c {
+		if c := nav_row(&r.ctx, "All downloads", .Files, r.step == 3, {id = "nav", count = 8, show_count = true}); c {
 			r.step = 3
 		}
-		_ = end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	sw := r.ctx.nodes[find_id(&r.ctx, "sw")].c_rect
@@ -167,13 +168,14 @@ test_uis_settings_card_row :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = settings_card(&r.ctx, "card", {gap = 0, pad = 0})
-		_ = settings_row(&r.ctx, "row", "Auto-resume", "Restart things", {pad = 11, style = {pad_x = 16, pad_y = 11, has_pad_x = true, has_pad_y = true}})
-		_, _ = toggle_switch(&r.ctx, "sw", "", true, {align = .Start})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		settings_card(&r.ctx, {id = "card", gap = 0, pad = 0})
+		settings_row(&r.ctx, "Auto-resume", "Restart things", {id = "row", pad = 11, style = {pad_x = 16, pad_y = 11}, gap = 0})
+		on := true
+		_ = toggle(&r.ctx, "", &on, {id = "sw", align = .Start})
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	card := r.ctx.nodes[find_id(&r.ctx, "card")].c_rect
@@ -190,10 +192,10 @@ test_uis_primary_leading_icon :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "plain", "Open", {align = .Start})
-		_, _ = button(&r.ctx, "iconed", "Open", {kind = .Primary, icon = .Folder, has_icon = true, align = .Start})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = button(&r.ctx, "Open", {id = "plain", align = .Start})
+		_ = button(&r.ctx, "Open", {id = "iconed", kind = .Primary, icon = .Folder, align = .Start})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	plain := r.ctx.nodes[find_id(&r.ctx, "plain")].c_rect
@@ -207,14 +209,14 @@ test_uis_icon_and_select_style_width :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = icon_button(&r.ctx, "ibtn", canvas.Icon.Settings, "Settings", {align = .Start, style = {width = 40, height = 36, has_width = true, has_height = true}})
-		_, _ = select_button(&r.ctx, "sel", "Downloads", {align = .Start, style = {width = 180, has_width = true}})
-		_ = row(&r.ctx, "row2", {gap = 6, pad = 0})
-		_, _ = icon_button(&r.ctx, "ibtn2", canvas.Icon.Settings, "Settings2", {align = .Start, style = {width = 44, has_width = true}})
-		_, _ = select_button(&r.ctx, "sel2", "Downloads folder", {align = .Start, style = {width = 220, has_width = true}})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = icon_button(&r.ctx, canvas.Icon.Settings, "Settings", {id = "ibtn", align = .Start, style = {width = 40, height = 36}})
+		_ = select_button(&r.ctx, "Downloads", {id = "sel", align = .Start, style = {width = 180}})
+		row(&r.ctx, {id = "row2", gap = 6, pad = 0})
+		_ = icon_button(&r.ctx, canvas.Icon.Settings, "Settings2", {id = "ibtn2", align = .Start, style = {width = 44}})
+		_ = select_button(&r.ctx, "Downloads folder", {id = "sel2", align = .Start, style = {width = 220}})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	ib := r.ctx.nodes[find_id(&r.ctx, "ibtn")].c_rect
@@ -232,19 +234,19 @@ test_uis_icon_select_style_width_stretch :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = icon_button(&r.ctx, "s-ib", canvas.Icon.Settings, "A", {style = {width = 40, has_width = true}})
-		_, _ = select_button(&r.ctx, "s-sel", "Downloads", {style = {width = 180, has_width = true}})
-		_ = row(&r.ctx, "s-row", {gap = 6, pad = 0})
-		_, _ = icon_button(&r.ctx, "s-ib-center", canvas.Icon.Settings, "B", {align = .Center, style = {width = 40, has_width = true}})
-		_ = end(&r.ctx)
-		_ = row(&r.ctx, "s-row2", {gap = 6, pad = 0})
-		_, _ = select_button(&r.ctx, "s-sel-center", "Downloads", {align = .Center, style = {width = 150, has_width = true}})
-		_ = end(&r.ctx)
-		_ = settings_row(&r.ctx, "s-srow", "Lang", "", {})
-		_, _ = select_button(&r.ctx, "s-sel-srow", "Downloads", {align = .Center, style = {width = 120, has_width = true}})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8, gap = 0})
+		_ = icon_button(&r.ctx, canvas.Icon.Settings, "A", {id = "s-ib", style = {width = 40}})
+		_ = select_button(&r.ctx, "Downloads", {id = "s-sel", style = {width = 180}})
+		row(&r.ctx, {id = "s-row", gap = 6, pad = 0})
+		_ = icon_button(&r.ctx, canvas.Icon.Settings, "B", {id = "s-ib-center", align = .Center, style = {width = 40}})
+		end(&r.ctx)
+		row(&r.ctx, {id = "s-row2", gap = 6, pad = 0})
+		_ = select_button(&r.ctx, "Downloads", {id = "s-sel-center", align = .Center, style = {width = 150}})
+		end(&r.ctx)
+		settings_row(&r.ctx, "Lang", "", {id = "s-srow", gap = 0, pad = 0})
+		_ = select_button(&r.ctx, "Downloads", {id = "s-sel-srow", align = .Center, style = {width = 120}})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	testing.expect_value(t, r.ctx.nodes[find_id(&r.ctx, "s-ib")].c_rect.w, i32(40))
@@ -280,16 +282,18 @@ settings_centre_diff :: proc(r: ^Rig, row_id: string, toggle_id: string) -> i32 
 }
 
 settings_nohint_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {pad = 8})
-	_ = settings_card(&r.ctx, "card", {gap = 0, pad = 0})
-	_ = settings_row(&r.ctx, "row1", "Limit downloads by quota", "", {gap = 10, pad = 12})
-	_, _ = toggle_switch(&r.ctx, "tg1", "", true, {align = .Center})
-	_ = end(&r.ctx)
-	_ = settings_row(&r.ctx, "row2", "Warn when quota is nearly used", "", {gap = 10, pad = 12})
-	_, _ = toggle_switch(&r.ctx, "tg2", "", false, {align = .Center})
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
-	_ = end(&r.ctx)
+	column(&r.ctx, {id = "root", pad = 8, gap = 0})
+	settings_card(&r.ctx, {id = "card", gap = 0, pad = 0})
+	settings_row(&r.ctx, "Limit downloads by quota", "", {id = "row1", gap = 10, pad = 12})
+	on1 := true
+	_ = toggle(&r.ctx, "", &on1, {id = "tg1", align = .Center})
+	end(&r.ctx)
+	settings_row(&r.ctx, "Warn when quota is nearly used", "", {id = "row2", gap = 10, pad = 12})
+	on2 := false
+	_ = toggle(&r.ctx, "", &on2, {id = "tg2", align = .Center})
+	end(&r.ctx)
+	end(&r.ctx)
+	end(&r.ctx)
 }
 
 @(test)
@@ -324,14 +328,14 @@ test_container_pad_x_and_pad_y_independent :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 8, pad = 4})
-		_ = container(&r.ctx, "bar1", {horizontal = true, pad = 12, style = {has_height = true, height = 56, has_pad_x = true, pad_x = 20}})
-		_, _ = button(&r.ctx, "b1", "Go", {align = .Center, style = {has_height = true, height = 32}})
-		_ = end(&r.ctx)
-		_ = container(&r.ctx, "bar2", {horizontal = true, pad = 12, style = {has_height = true, height = 44, has_pad_x = true, pad_x = 20, has_pad_y = true, pad_y = 6}})
-		_, _ = button(&r.ctx, "b2", "Go2", {align = .Start, style = {has_height = true, height = 28}})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 8, pad = 4})
+		container(&r.ctx, {id = "bar1", horizontal = true, pad = 12, style = {height = 56, pad_x = 20}, gap = 0})
+		_ = button(&r.ctx, "Go", {id = "b1", align = .Center, style = {height = 32}})
+		end(&r.ctx)
+		container(&r.ctx, {id = "bar2", horizontal = true, pad = 12, style = {height = 44, pad_x = 20, pad_y = 6}, gap = 0})
+		_ = button(&r.ctx, "Go2", {id = "b2", align = .Start, style = {height = 28}})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	bar1 := r.ctx.nodes[find_id(&r.ctx, "bar1")].c_rect
@@ -350,12 +354,12 @@ test_single_line_label_ellipsis_and_align :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 6, pad = 8})
-		_ = container(&r.ctx, "narrow", {horizontal = true, pad = 0, align = .Start, style = {has_width = true, width = 90}})
-		_ = label(&r.ctx, "path", "/home/user/very/long/install/directory/name", {ellipsis = true, max_lines = 1, style = {has_pad_x = true, pad_x = 0}})
-		_ = end(&r.ctx)
-		_ = label(&r.ctx, "right", "OK", {text_align = .End, style = {has_pad_x = true, pad_x = 0}})
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 6, pad = 8})
+		container(&r.ctx, {id = "narrow", horizontal = true, pad = 0, align = .Start, style = {width = 90}, gap = 0})
+		label(&r.ctx, "/home/user/very/long/install/directory/name", {id = "path", ellipsis = true, max_lines = 1, style = {pad_x = 0}})
+		end(&r.ctx)
+		label(&r.ctx, "OK", {id = "right", text_align = .End, style = {pad_x = 0}})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	p := r.ctx.nodes[find_id(&r.ctx, "path")]
@@ -376,17 +380,17 @@ test_column_row_transparent_option :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	tint_bg := canvas.Color(0xff_d0_e4_f0)
 	draw :: proc(r: ^Rig) {
-		_ = container(&r.ctx, "tint", {horizontal = false, gap = 6, pad = 8, grow = 1, bg = canvas.Color(0xff_d0_e4_f0)})
-		_ = row(&r.ctx, "tr_row", {pad = 4, transparent = true})
-		_ = spacer(&r.ctx, "sp1", {size = 24})
-		_ = end(&r.ctx)
-		_ = column(&r.ctx, "tr_col", {pad = 4, transparent = true})
-		_ = spacer(&r.ctx, "sp2", {size = 24})
-		_ = end(&r.ctx)
-		_ = row(&r.ctx, "opaque_row", {pad = 4})
-		_ = spacer(&r.ctx, "sp3", {size = 24})
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		container(&r.ctx, {id = "tint", horizontal = false, gap = 6, pad = 8, grow = 1, bg = canvas.Color(0xff_d0_e4_f0)})
+		row(&r.ctx, {id = "tr_row", pad = 4, transparent = true, gap = 0})
+		spacer(&r.ctx, {id = "sp1", size = 24})
+		end(&r.ctx)
+		column(&r.ctx, {id = "tr_col", pad = 4, transparent = true, gap = 0})
+		spacer(&r.ctx, {id = "sp2", size = 24})
+		end(&r.ctx)
+		row(&r.ctx, {id = "opaque_row", pad = 4, gap = 0})
+		spacer(&r.ctx, {id = "sp3", size = 24})
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	tr_row := r.ctx.nodes[find_id(&r.ctx, "tr_row")].c_rect

@@ -20,12 +20,12 @@ INPUT_CASES := [?]Input_Case{
 }
 
 @(require_results)
-input_paint_frame :: proc(w: ^World, fx: ^Fixtures, v: Build_Variant, name: string) -> (area: i64, ok: bool) {
+input_paint_frame :: proc(w: ^World, v: Build_Variant, name: string, handles: []ui.Node_Handle = nil) -> (area: i64, ok: bool) {
 	if err := ui.frame_begin(&w.ctx, w.surface, w.w, w.h, 1000); err != nil {
 		fail_case_err(name, "frame_begin", err)
 		return 0, false
 	}
-	if err := build_tree(&w.ctx, fx, v); err != nil {
+	if err := build_tree(&w.ctx, v, handles); err != nil {
 		fail_case_err(name, "build", err)
 		return 0, false
 	}
@@ -48,10 +48,9 @@ input_paint_frame :: proc(w: ^World, fx: ^Fixtures, v: Build_Variant, name: stri
 }
 
 @(require_results)
-input_collect_points :: proc(ctx: ^ui.Context, fx: ^Fixtures, count: int, points: ^[INPUT_POINTS]Input_Point) -> int {
+input_collect_points :: proc(ctx: ^ui.Context, handles: []ui.Node_Handle, points: ^[INPUT_POINTS]Input_Point) -> int {
 	n := 0
-	for i in 0 ..< count {
-		h := ui.handle_of_id(ctx, fx.build_ids.items[i])
+	for h in handles {
 		r, ok := ui.node_rect(ctx, h)
 		if !ok || r.w <= 0 || r.h <= 0 {
 			continue
@@ -71,7 +70,7 @@ input_collect_points :: proc(ctx: ^ui.Context, fx: ^Fixtures, count: int, points
 }
 
 @(require_results)
-run_input_case :: proc(fx: ^Fixtures, c: Input_Case, frame_override: int) -> (Result, bool) {
+run_input_case :: proc(c: Input_Case, frame_override: int) -> (Result, bool) {
 	res := result_make("input/pointer_move/%d", c.count)
 	name := result_name(&res)
 	frames := frames_for_case(name, frame_override)
@@ -87,7 +86,9 @@ run_input_case :: proc(fx: ^Fixtures, c: Input_Case, frame_override: int) -> (Re
 	}
 	defer world_destroy(&w)
 
-	if area, ok := input_paint_frame(&w, fx, v, name); !ok {
+	handles := make([]ui.Node_Handle, c.count, context.allocator)
+	defer delete(handles)
+	if area, ok := input_paint_frame(&w, v, name, handles); !ok {
 		return res, false
 	} else if area <= 0 {
 		fail_case(name, "prime frame painted nothing")
@@ -98,7 +99,7 @@ run_input_case :: proc(fx: ^Fixtures, c: Input_Case, frame_override: int) -> (Re
 		return res, false
 	}
 	points: [INPUT_POINTS]Input_Point
-	npoints := input_collect_points(&w.ctx, fx, c.count, &points)
+	npoints := input_collect_points(&w.ctx, handles, &points)
 	if npoints < 2 {
 		fail_case(name, "needs at least two committed button points")
 		return res, false
@@ -118,7 +119,7 @@ run_input_case :: proc(fx: ^Fixtures, c: Input_Case, frame_override: int) -> (Re
 			fail_case_err(name, "pointer dispatch", derr)
 			return res, false
 		}
-		area, ok := input_paint_frame(&w, fx, v, name)
+		area, ok := input_paint_frame(&w, v, name)
 		if !ok {
 			return res, false
 		}
@@ -139,13 +140,13 @@ run_input_case :: proc(fx: ^Fixtures, c: Input_Case, frame_override: int) -> (Re
 }
 
 @(require_results)
-run_input_cases :: proc(fx: ^Fixtures, frame_override: int, filter: string, results: ^[dynamic]Result) -> bool {
+run_input_cases :: proc(frame_override: int, filter: string, results: ^[dynamic]Result) -> bool {
 	for c in INPUT_CASES {
 		probe := result_make("input/pointer_move/%d", c.count)
 		if !contains_text(result_name(&probe), filter) {
 			continue
 		}
-		res, ok := run_input_case(fx, c, frame_override)
+		res, ok := run_input_case(c, frame_override)
 		if !ok {
 			return false
 		}

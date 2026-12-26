@@ -55,6 +55,9 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	ctx.latched = nil
 	ctx.latched_loc = {}
 	ctx.in_frame = true
+	ctx.clicked_idx = 0
+	ctx.built_idx = 0
+	ctx.redraw_due = false
 	root := &ctx.nodes[0]
 	root.seen = ctx.frame_stamp
 	root.s_first = -1
@@ -120,36 +123,6 @@ claim_node :: proc(ctx: ^Context, p: ^Node, n: ^Node, idx: i32, parent: i32, kin
 	p.s_last = idx
 }
 
-// resolve is resolve_at for the signatures that take a string id.
-resolve :: proc(ctx: ^Context, id: string, kind: Kind) -> (i32, Error) {
-	if !ctx.in_frame || ctx.latched != nil {
-		return -1, latch(ctx, Ui_Error.Frame_Order)
-	}
-	if len(id) == 0 {
-		return -1, latch(ctx, Ui_Error.Bad_Id)
-	}
-	parent := stack_parent(ctx)
-	p := &ctx.nodes[parent]
-	// The cursor's node is confirmed by its id, which is cheaper here
-	// than hashing: an unchanged frame computes no key.
-	idx, n := lookup_cursor(ctx, p)
-	if n != nil && n.kind == kind && n.seen != ctx.frame_stamp && n.c_id == id {
-		p.lookup_scan = n.c_next
-		claim_node(ctx, p, n, idx, parent, kind)
-	} else {
-		idx, n = claim_off_cursor(ctx, p, parent, kind, key_of_id(id))
-		if n == nil {
-			return -1, ctx.latched
-		}
-	}
-	packed, perr := pack_string(ctx, id)
-	if perr != nil {
-		return idx, latch(ctx, perr)
-	}
-	n.s_id = packed
-	return idx, nil
-}
-
 // rollback_frame discards the staged build. Committed tree, rects,
 // damage and the committed string half are unchanged; the surface
 // was never painted. Pending actions stay pending.
@@ -161,6 +134,7 @@ rollback_frame :: proc(ctx: ^Context) {
 		}
 	}
 	ctx.stage_high = 0
+	ctx.redraw_due = false // the retry is the caller's, as for any failed frame
 }
 
 // commit_frame promotes staged state to committed, swaps string
@@ -231,7 +205,6 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_ratio = n.s_ratio
 		n.c_min_first = n.s_min_first
 		n.c_min_second = n.s_min_second
-		n.c_icon = n.s_icon
 		n.c_icon_ref = n.s_icon_ref
 		n.c_img_pixels = n.s_img_pixels
 		n.c_img_w = n.s_img_w
@@ -316,6 +289,7 @@ consume_pending :: proc(ctx: ^Context, n: ^Node) {
 	n.pending_slider = false
 	n.pending_tab_set = false
 	n.pending_ratio = false
+	n.pending_moved = false
 	n.pending_sort_set = false
 	if n.kind == .List || n.kind == .Table {
 		n.c_ratio = 0

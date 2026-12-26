@@ -56,18 +56,10 @@ Wizard_Action :: enum u8 {
 	Launch_And_Finish,
 }
 
+// Wizard_Staged is what waits for the frame to commit.
 @(private)
 Wizard_Staged :: struct {
-	dirty:            bool,
-	next_page:        Page,
-	has_page_change:  bool,
-	scope:            Scope,
-	parts_sel:        [MAX_PARTS]bool,
-	desktop_shortcut: bool,
-	launch_after:     bool,
-	dir_changed:      bool,
-	dir_buf:          [MAX_DIR_BYTES]u8,
-	dir_len:          int,
+	next_page:        Maybe(Page),
 	minimize_clicked: bool,
 	close_clicked:    bool,
 	action:           Wizard_Action,
@@ -184,32 +176,17 @@ wizard_selected_bytes :: proc(state: ^Wizard_State) -> u64 {
 	return total
 }
 
-// wizard_commit applies staged widget edits and page transitions after
-// ui.frame_end commits and returns the committed Wizard_Action.
+// wizard_commit applies page transitions after ui.frame_end commits
+// and returns the committed Wizard_Action.
 wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action {
-	if state == nil || !state.staged.dirty {
+	if state == nil {
 		return .None
 	}
-	if state.staged.has_page_change {
-		state.page = state.staged.next_page
-		if state.staged.next_page == .Options {
+	if page, ok := state.staged.next_page.?; ok {
+		state.page = page
+		if page == .Options {
 			state.visited_options = true
 		}
-	}
-	state.scope = state.staged.scope
-	for i in 0 ..< state.part_count {
-		if !state.parts[i].required {
-			state.parts[i].selected = state.staged.parts_sel[i]
-		}
-	}
-	state.desktop_shortcut = state.staged.desktop_shortcut
-	state.launch_after = state.staged.launch_after
-	if state.staged.dir_changed {
-		n := min(state.staged.dir_len, len(state.install_dir_buf))
-		if n > 0 {
-			copy(state.install_dir_buf[:n], state.staged.dir_buf[:n])
-		}
-		state.install_dir_len = n
 	}
 	state.minimize_requested = state.staged.minimize_clicked
 	act := state.staged.action

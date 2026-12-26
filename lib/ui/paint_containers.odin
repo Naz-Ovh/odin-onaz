@@ -17,8 +17,8 @@ icon_button_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 // container_corners resolves container/card/icon corners in
 // device px from the node's rounding mode and rect.
 container_corners :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect) -> canvas.Corner_Radii {
-	if n.c_style.has_radius {
-		return canvas.corners_all(scale_px(ctx, max(0, n.c_style.radius)))
+	if radius, ok := n.c_style.radius.?; ok {
+		return canvas.corners_all(scale_px(ctx, max(0, radius)))
 	}
 	if n.kind == .Chip {
 		return canvas.corners_all(max(0, rect.h / 2))
@@ -197,8 +197,8 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 		col = ctx.theme.text
 	}
 	size := scale_px(ctx, ICON_SIZE)
-	if n.c_style.has_pad_x {
-		size = min(rect.w, rect.h) - 2 * scale_px(ctx, max(0, n.c_style.pad_x))
+	if pad, ok := n.c_style.pad_x.?; ok {
+		size = min(rect.w, rect.h) - 2 * scale_px(ctx, max(0, pad))
 	}
 	size = min(size, min(rect.w, rect.h))
 	if size < 1 {
@@ -209,5 +209,5 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	ix := rect.x + (rect.w - size) / 2
 	iy := rect.y + (rect.h - size) / 2
-	record_icon_ref(ctx.dl, comm_icon_ref(n), ix, iy, size, col)
+	record_icon_ref(ctx.dl, n.c_icon_ref, ix, iy, size, col)
 }

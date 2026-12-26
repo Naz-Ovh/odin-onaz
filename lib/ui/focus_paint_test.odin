@@ -7,9 +7,18 @@
 // match forced-full frames pixel for pixel.
 package ui
 
+import "core:strings"
 import "core:testing"
 import "onaz:gfx/canvas"
 import theme "onaz:ui/theme"
+
+// fp_field is a text field over a throwaway copy of value.
+fp_field :: proc(ctx: ^Context, value: string, opts: Text_Field_Opts) {
+	buf: [32]u8
+	b := strings.builder_from_bytes(buf[:])
+	strings.write_string(&b, value)
+	_ = text_field(ctx, &b, opts)
+}
 
 @(test)
 test_focus_outline_geometry_and_scale :: proc(t: ^testing.T) {
@@ -17,10 +26,10 @@ test_focus_outline_geometry_and_scale :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = button(&r.ctx, "g", "Ghost", {kind = .Ghost})
-		_, _ = text_field(&r.ctx, "f", "x")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		_ = button(&r.ctx, "Ghost", {id = "g", kind = .Ghost})
+		fp_field(&r.ctx, "x", {id = "f"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -75,13 +84,13 @@ test_focus_outline_geometry_and_scale :: proc(t: ^testing.T) {
 }
 
 focus_switch_draw :: proc(r: ^Rig) {
-	_ = column(&r.ctx, "root", {gap = 4, pad = 8})
+	column(&r.ctx, {id = "root", gap = 4, pad = 8})
 	if r.step != 5 && r.step != 6 {
-		_, _ = text_field(&r.ctx, "f1", "aa")
+		fp_field(&r.ctx, "aa", {id = "f1"})
 	}
-	_, _ = text_field(&r.ctx, "f2", "bb", {disabled = r.step == 6})
-	_, _ = button(&r.ctx, "b", "B")
-	_ = end(&r.ctx)
+	fp_field(&r.ctx, "bb", {id = "f2", disabled = r.step == 6})
+	_ = button(&r.ctx, "B", {id = "b"})
+	end(&r.ctx)
 }
 
 // Two-field oracle: incremental rig vs forced-full rig over
@@ -165,16 +174,16 @@ test_focus_outline_scroll_clipped :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = scroll_area(&r.ctx, "view", {grow = 1})
-		_ = column(&r.ctx, "content", {pad = 0, gap = 8})
-		_, _ = text_field(&r.ctx, "sf", "x")
+		column(&r.ctx, {id = "root", pad = 8})
+		scroll_area(&r.ctx, {id = "view", grow = 1})
+		column(&r.ctx, {id = "content", pad = 0, gap = 8})
+		fp_field(&r.ctx, "x", {id = "sf"})
 		for i in 0..<8 {
-			_, _ = button(&r.ctx, fmt_id(i), "row")
+			_ = button(&r.ctx, "row", {id = fmt_id(i)})
 		}
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme
@@ -209,10 +218,10 @@ test_focus_cancel_and_theme_no_ghost :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hi")
-		_, _ = button(&r.ctx, "b", "B")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", pad = 8})
+		fp_field(&r.ctx, "hi", {id = "f"})
+		_ = button(&r.ctx, "B", {id = "b"})
+		end(&r.ctx)
 	}
 	manual_frame :: proc(t: ^testing.T, r: ^Rig, present: bool) {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
@@ -263,10 +272,10 @@ test_focus_idle_no_damage_and_transitions :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 4, pad = 8})
-		_, _ = text_field(&r.ctx, "f", "hi")
-		_, _ = text_field(&r.ctx, "f2", "yo")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 4, pad = 8})
+		fp_field(&r.ctx, "hi", {id = "f"})
+		fp_field(&r.ctx, "yo", {id = "f2"})
+		end(&r.ctx)
 	}
 	// One manual frame; returns the damage-rect count snapshot
 	// taken after frame_end, before any ack.
@@ -324,16 +333,16 @@ test_focus_scroll_transition_then_idle :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {pad = 8})
-		_ = scroll_area(&r.ctx, "view", {grow = 1})
-		_ = column(&r.ctx, "content", {pad = 0})
-		_, _ = text_field(&r.ctx, "sf", "x")
+		column(&r.ctx, {id = "root", pad = 8})
+		scroll_area(&r.ctx, {id = "view", grow = 1})
+		column(&r.ctx, {id = "content", pad = 0})
+		fp_field(&r.ctx, "x", {id = "sf"})
 		for i in 0..<8 {
-			_, _ = button(&r.ctx, fmt_id(i), "row")
+			_ = button(&r.ctx, "row", {id = fmt_id(i)})
 		}
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
-		_ = end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
+		end(&r.ctx)
 	}
 	frame_damage_n :: proc(t: ^testing.T, r: ^Rig) -> int {
 		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
@@ -370,11 +379,11 @@ test_focus_outline_pointer_hidden :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	shipped(r)
 	draw :: proc(r: ^Rig) {
-		_ = column(&r.ctx, "root", {gap = 6, pad = 8})
-		_, _ = nav_row(&r.ctx, "nav", "Compressed", canvas.Icon(0), true, {})
-		_, _ = button(&r.ctx, "btn", "Go", {kind = .Default})
-		_, _ = text_field(&r.ctx, "fld", "x")
-		_ = end(&r.ctx)
+		column(&r.ctx, {id = "root", gap = 6, pad = 8})
+		_ = nav_row(&r.ctx, "Compressed", canvas.Icon(0), true, {id = "nav"})
+		_ = button(&r.ctx, "Go", {id = "btn", kind = .Default})
+		fp_field(&r.ctx, "x", {id = "fld"})
+		end(&r.ctx)
 	}
 	rig_frame(t, r, draw)
 	th := &r.theme

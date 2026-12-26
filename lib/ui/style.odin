@@ -1,8 +1,8 @@
 // Per-widget style overrides (U13): a widget opts struct carries
 // one Style and the widget keeps its exact shipped look when the
-// Style is zero. Every field is opt-in: sizes need their has_*
-// flag (so an explicit zero is expressible), colours use alpha 0
-// as unset, font_size/font_weight use 0 as unset.
+// Style is zero. Every field is opt-in: sizes and italic are Maybe
+// (so an explicit zero is expressible), colours use alpha 0 as
+// unset, font_size/font_weight use 0 as unset.
 package ui
 
 import "onaz:gfx/canvas"
@@ -18,29 +18,23 @@ import "onaz:gfx/canvas"
 // is logical px; font_weight is 100-900 (values outside clamp
 // through the host request unchanged when positive).
 Style :: struct {
-	pad_x:      i32,
-	pad_y:      i32,
-	width:      i32,
-	height:     i32,
-	radius:     i32,
-	font_size:  i32,
+	pad_x:       Maybe(i32),
+	pad_y:       Maybe(i32),
+	width:       Maybe(i32),
+	height:      Maybe(i32),
+	radius:      Maybe(i32),
+	font_size:   i32,
 	font_weight: i16,
-	bg:         canvas.Color,
-	border:     canvas.Color,
-	ink:        canvas.Color,
-	has_pad_x:  bool,
-	has_pad_y:  bool,
-	has_width:  bool,
-	has_height: bool,
-	has_radius: bool,
-	has_italic: bool,
-	italic:     bool,
-	plain:      bool, // paint without the default style (see PLAIN)
+	italic:      Maybe(bool),
+	bg:          canvas.Color,
+	border:      canvas.Color,
+	ink:         canvas.Color,
+	plain:       bool, // paint without the default style (see PLAIN)
 }
 
 // PLAIN removes the default style from one primitive: no accent, shadow
 // or rounded corners. Sizes, keyboard, focus and accessibility stay.
-PLAIN :: Style{plain = true, has_radius = true}
+PLAIN :: Style{plain = true, radius = 0}
 
 // is_box_container_kind reports whether kind is a layout container
 // whose horizontal/vertical padding are resolved independently.
@@ -60,8 +54,8 @@ set_node_style :: proc(ctx: ^Context, n: ^Node, style: Style) {
 		n.prop_changed = true
 	}
 	n.s_style = style
-	if style.has_pad_x && !is_box_container_kind(n.kind) {
-		n.s_pad = max(0, style.pad_x)
+	if pad, ok := style.pad_x.?; ok && !is_box_container_kind(n.kind) {
+		n.s_pad = max(0, pad)
 	}
 }
 
@@ -80,7 +74,7 @@ resolve_style :: #force_inline proc(ctx: ^Context, style: Style, bold: bool, uns
 	}
 	// One literal: patching fields afterwards stalls the load of the
 	// whole value on every measure.
-	return {size_px = scale_px(ctx, size), bold = heavy, italic = style.has_italic && style.italic, weight = weight}
+	return {size_px = scale_px(ctx, size), bold = heavy, italic = style.italic.? or_else false, weight = weight}
 }
 
 MEDIUM_KINDS :: bit_set[Kind;u64]{.Button, .Select_Button, .Nav_Row, .Segmented, .Tabs}
@@ -102,10 +96,11 @@ committed_style :: proc(ctx: ^Context, n: ^Node, bold: bool) -> Text_Style {
 // style_radius reports the override corner radius in device px.
 style_radius :: proc(ctx: ^Context, style: Style, rect: canvas.Rect) -> (canvas.Corner_Radii, bool) {
 	_ = rect
-	if !style.has_radius {
+	radius, ok := style.radius.?
+	if !ok {
 		return {}, false
 	}
-	r := scale_px(ctx, max(0, style.radius))
+	r := scale_px(ctx, max(0, radius))
 	return canvas.corners_all(r), true
 }
 
@@ -114,12 +109,12 @@ style_radius :: proc(ctx: ^Context, style: Style, rect: canvas.Rect) -> (canvas.
 // containers reserve exactly that much (clipping handles a
 // too-narrow parent, as with any fixed-size widget).
 apply_style_sizes :: proc(ctx: ^Context, n: ^Node) {
-	if n.s_style.has_width {
-		w := scale_px(ctx, max(0, n.s_style.width))
+	if width, ok := n.s_style.width.?; ok {
+		w := scale_px(ctx, max(0, width))
 		n.pref_w, n.min_w = w, w
 	}
-	if n.s_style.has_height {
-		h := scale_px(ctx, max(0, n.s_style.height))
+	if height, ok := n.s_style.height.?; ok {
+		h := scale_px(ctx, max(0, height))
 		n.pref_h, n.min_h = h, h
 	}
 }
@@ -157,42 +152,42 @@ style_fixed_cross :: proc(n: ^Node, cross_is_width: bool) -> bool {
 	if !style_fixed_kind(n) {
 		return false
 	}
-	return n.s_style.has_width if cross_is_width else n.s_style.has_height
+	return n.s_style.width != nil if cross_is_width else n.s_style.height != nil
 }
 
 // style_vpad_px is the leaf vertical pad in device px: pad_y
 // when set, else the node's own pad or the theme pad.
 style_vpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.s_style.has_pad_y {
-		return scale_px(ctx, max(0, n.s_style.pad_y))
+	if pad, ok := n.s_style.pad_y.?; ok {
+		return scale_px(ctx, max(0, pad))
 	}
 	return scale_px(ctx, n.s_pad if n.s_pad >= 0 else ctx.theme.pad)
 }
 
 style_pad_x_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.s_style.has_pad_x {
-		return scale_px(ctx, max(0, n.s_style.pad_x))
+	if pad, ok := n.s_style.pad_x.?; ok {
+		return scale_px(ctx, max(0, pad))
 	}
 	return pad_px(ctx, n)
 }
 
 style_pad_y_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.s_style.has_pad_y {
-		return scale_px(ctx, max(0, n.s_style.pad_y))
+	if pad, ok := n.s_style.pad_y.?; ok {
+		return scale_px(ctx, max(0, pad))
 	}
 	return pad_px(ctx, n)
 }
 
 c_pad_x_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.c_style.has_pad_x {
-		return scale_px(ctx, max(0, n.c_style.pad_x))
+	if pad, ok := n.c_style.pad_x.?; ok {
+		return scale_px(ctx, max(0, pad))
 	}
 	return cpad_px(ctx, n)
 }
 
 c_pad_y_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	if n.c_style.has_pad_y {
-		return scale_px(ctx, max(0, n.c_style.pad_y))
+	if pad, ok := n.c_style.pad_y.?; ok {
+		return scale_px(ctx, max(0, pad))
 	}
 	return cpad_px(ctx, n)
 }
