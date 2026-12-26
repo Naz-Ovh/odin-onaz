@@ -2,16 +2,20 @@
 
 `ui-next` (31 commits, T1 to T13 and T14b) is in `main` since `2b5bda1`, with the owner's explicit yes. Nothing is pushed. New work starts from `main`. The table of single tasks is in the git history of this file.
 
-Run folder: `odin-onaz-ui-20261225-2216` in the owner's orchestrator state folder (worktrees `tree`, `t4` to `t7`, briefs in `prompts/`, measuring scripts and reference binaries in `base/`). The code of `main` equals the binary `t6/build/.tmp/cmp/bench_merge`: use it as the reference for the next speed-sensitive task.
+Run folder: `odin-onaz-ui-20261225-2216` in the owner's orchestrator state folder (worktrees `tree` and `t5` to `t7`; `t4` was retired on 2026-12-27, restore notes are in `backup/README.txt`; briefs in `prompts/`, measuring scripts and reference binaries in `base/`). `base/bench_main_ref` is the speed reference of the merged code.
 
 ## What is left
+The owner said on 2026-12-27: "finalize the ui work.. give it finishing." Work lands on `main`.
+
 | Work | State |
 | --- | --- |
-| T14a, docs for the new calls | Started after the merge (owner's order), in two parts: `prompts/t14a1.md` (package files, fixes the red test of `tools/onaz`) and `prompts/t14a2.md` (guide pages and READMEs) |
-| T15b, freeze the API | Not started: hide internals, check the public list in the gate, test in real windows ("reduce motion" never ran live, Windows and macOS code is only type-checked). T15a counted 1726 public names; apps use 386 of them, backends 49 |
-| Text editing | Asked, no answer yet: a single-line field never scrolls, so the caret leaves it; no double click, triple click or Shift+click; no scrolling while a selection is dragged past the edge |
-| Missing calls and small bugs from T15a | Asked, no answer yet. Missing: a popup that holds primitives, public focus and scroll calls, a visible-row helper. Bugs: right click inside a multi-selection clears it; `Key.mods` alone is ignored by Ctrl+A in lists and by Shift+Tab; `Table_Opts{}` marks column 0 as sorted; `spacer(size)` grows on both axes; `context_reset` never sets `initialized` again, so `frame_begin` returns `Bad_Config` after it |
-| Closed-pipe crash (SIGPIPE) | Asked, no answer yet. `lib/platform/clipboard_linux.odin:234` and `lib/platform/linux/dbus/connection_linux.odin:279` can end the whole app when the other side closes first. Proposed: `NOSIGNAL` for D-Bus, block the signal around the clipboard write |
+| T14a, docs for the new calls | Done: `a9c2982` (package files) and `cb7ff77` (guides, READMEs) |
+| F1, known bugs and calls for focus, scrolling, visible rows, keys and click details | Running in `t5`, brief `prompts/f1.md` |
+| F2, complete text editing | Running in `t7`, brief `prompts/f2.md` |
+| F3, `ui.popup` that holds any primitive | Running in `t6`, brief `prompts/f3.md` |
+| F4, hide internals, check the public list in the gate, freeze the API | After F1 to F3. T15a counted 1726 public names; apps use 386 of them, backends 49 (`base/trial/`) |
+| Test in real windows | After F4. "Reduce motion" never ran live; Windows and macOS code is only type-checked |
+| Closed-pipe crash (SIGPIPE), outside `ui` | Asked, no answer yet. `lib/platform/clipboard_linux.odin:234` and `lib/platform/linux/dbus/connection_linux.odin:279` can end the whole app when the other side closes first. Proposed: `NOSIGNAL` for D-Bus, block the signal around the clipboard write |
 | `gui` package | Do not start before the owner asks |
 
 ## Owner decisions
