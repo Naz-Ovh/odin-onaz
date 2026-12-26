@@ -29,6 +29,8 @@ Hono version 5 is the model. Fix the accept bug first (see "Older bugs"), then b
 - **Settings form:** `ono.use(&app, my_middleware, ono.Cors_Config{...})`. A small test of a union of procedures and settings structs compiled and ran. Every built-in middleware also takes a `skip` rule. Settings are checked and fixed headers prepared once at startup. Unused middleware costs nothing.
 - **Known cost to remove:** the audit measured 1,265,111 requests per second for one route and 372,561 with CORS and timing.
 - **Route lookup for number 1:** routes without parameters through one hash of method and path; the others through a compressed prefix tree without recursion. Keep today's order of precedence. This replaces the uncommitted hash change for wide levels unless measuring says otherwise.
+- **`matchit` may be copied (owner, 2026-12-27):** follow the design of the Rust router [`matchit`](https://github.com/ibraheemdev/matchit) 0.9.2 (commit `4b5a2c3`) in our own Odin style, and make it better where measuring proves it. Its license is MIT and BSD-3-Clause (parts from `httprouter`), so ported code keeps both copyright notices and license texts. Its benchmark gives about 19 ns per lookup with 130 routes; add the same route set to `tools/bench_ono`.
+- **The owner is asleep during the first run (2026-12-27, from 06:36):** make small design choices alone, inside the limits above, and list them in the report. Leave out anything that needs approval and go on with the next part.
 
 ## Earlier rounds
 
