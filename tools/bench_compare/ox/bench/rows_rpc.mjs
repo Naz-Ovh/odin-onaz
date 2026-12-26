@@ -70,9 +70,11 @@ function logsRow(f, raw, mode, iters) {
 		const parsed = JSON.parse(raw);
 		const result = RpcResponse.parse(parsed);
 		sink = (sink ^ result.length) | 0;
-		if (result.length > 0) {
-			sink = consumeLog(sink, Log.fromRpc(result[0]));
-			sink = consumeLog(sink, Log.fromRpc(result[result.length - 1]));
+		// Every library decodes every log; reading only two would skip the work.
+		const logs = result.map((rpcLog) => Log.fromRpc(rpcLog));
+		if (logs.length > 0) {
+			sink = consumeLog(sink, logs[0]);
+			sink = consumeLog(sink, logs[logs.length - 1]);
 		}
 	}
 	return sink;
