@@ -60,6 +60,7 @@ rig_make_size :: proc(t: ^testing.T, component: string, w: i32, h: i32) -> ^Rig 
 }
 
 rig_free :: proc(r: ^Rig) {
+	destroy(r.s)
 	free(r.s)
 	delete(r.pixels)
 	delete(r.pixels2)

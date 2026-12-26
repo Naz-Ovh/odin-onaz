@@ -25,7 +25,7 @@ u2_rig_make :: proc(t: ^testing.T, u: ^U2_Rig) -> ^Context {
 	}
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		shortcuts = u.shortcuts[:],
 		undo_snaps = u.snaps[:],

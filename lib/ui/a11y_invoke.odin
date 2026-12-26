@@ -177,12 +177,10 @@ a11y_press_node :: proc(ctx: ^Context, n: ^Node, action: A11y_Action) -> bool {
 		}
 		set_pending_click(n, 1, 1)
 		n.pending_act = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .List, .Tree_View:
 		set_pending_click(n, 1, 1)
 		n.pending_act = true // activation of the selected row
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Canvas_View:
 		cbs := canvas_cbs_of(n)
@@ -226,7 +224,6 @@ a11y_expand_menu_bar :: proc(ctx: ^Context, n: ^Node, idx: i32) -> bool {
 		n.c_active = target
 		menubar_set_open(ctx, n, target)
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -249,7 +246,6 @@ a11y_set_value :: proc(ctx: ^Context, n: ^Node, text_value: string, num_value: f
 		n.pending_tab = clamp(a11y_round_i32(num_value), n.c_cols, n.c_gap_x)
 		n.pending_tab_set = true
 		set_pending_click(n, 1, 1)
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Split_Pane:
 		if !finite_f32(num_value) {

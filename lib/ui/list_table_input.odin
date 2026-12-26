@@ -19,7 +19,6 @@ lt_set_sel_committed :: proc(ctx: ^Context, n: ^Node, row: i32) -> bool {
 	n.pending_tab = target
 	n.pending_tab_set = true
 	lt_ensure_visible(ctx, n, target)
-	add_damage(ctx, n.c_rect)
 	return changed_any
 }
 
@@ -34,7 +33,6 @@ lt_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		n.c_ratio = 1
 		n.c_min_second = 0
 		n.c_indet = true
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	if e.shift && (e.code == .Down || e.code == .Up || e.code == .Home || e.code == .End) && n.c_sel.contains != nil {
@@ -87,7 +85,6 @@ lt_toggle_sort :: proc(ctx: ^Context, n: ^Node, col: i32) {
 	n.c_gap_x = new_col
 	n.c_value = new_desc
 	n.pending_sort_set = true
-	add_damage(ctx, n.c_rect)
 }
 
 lt_col_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
@@ -106,7 +103,6 @@ lt_col_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
 	n.c_gap_y = col
 	n.c_size = logical
 	n.pending_col_set = true
-	add_damage(ctx, n.c_rect)
 }
 
 lt_dev_to_logical :: proc(ctx: ^Context, dev: i32) -> i32 {
@@ -137,7 +133,6 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 			bx, by := anim_scroll_pos(ctx, n)
 			anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
 		}
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	if n.kind == .Table {
@@ -148,7 +143,6 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 			_, cw, _ := lt_col_rect(ctx, n, div_col)
 			ctx.drag_col_w = cw
 			n.pressed = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		if hcol := lt_header_col_at(ctx, n, x, y); hcol >= 0 {
@@ -174,7 +168,6 @@ lt_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	}
 	start_capture(ctx, idx, false)
 	n.pressed = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -191,7 +184,6 @@ lt_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, y: i32) {
 	} else {
 		n.scroll_y = scroll_for_thumb_off(g, desired)
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 lt_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
@@ -204,7 +196,6 @@ lt_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 	}
 	bx, by := anim_scroll_pos(ctx, n)
 	anim_scroll_set(ctx, n, bx, clamp(by + dy, 0, max_s))
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -253,7 +244,6 @@ lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			lt_apply_range(ctx, n, anchor, target)
 		}
 		n.c_indet = true
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	#partial switch e.code {
@@ -274,7 +264,6 @@ lt_key_shift :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		lt_apply_range(ctx, n, anchor, target)
 	}
 	n.c_indet = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 

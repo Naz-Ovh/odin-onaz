@@ -265,7 +265,7 @@ a11y_reinit_context :: proc(b: ^A11y_Bridge, enabled: bool) -> ui.Error {
 	}
 	cfg := ui.Config{
 		nodes = ctx.nodes, strings_a = ctx.strings_a, strings_b = ctx.strings_b,
-		damage = ctx.dmg_store, theme = ctx.theme, text = ctx.text,
+		damage = ctx.dmg_store, display_list = ctx.dl, theme = ctx.theme, text = ctx.text,
 		clipboard = ctx.clipboard, shortcuts = ctx.shortcuts, undo_snaps = ctx.undo_snaps,
 		measure_cache = ctx.mcache, para_cache = ctx.pcache,
 		double_click_ms = ctx.double_click_ms, double_click_dist = ctx.double_click_dist,

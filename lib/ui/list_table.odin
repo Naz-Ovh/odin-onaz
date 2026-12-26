@@ -261,6 +261,7 @@ list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: raw
 	if rerr != nil {
 		return {}, rerr
 	}
+	ctx.ui_dirty = true
 	n := &ctx.nodes[idx]
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_node_style(ctx, n, opts.style)
@@ -311,6 +312,7 @@ table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int
 	if rerr != nil {
 		return {}, rerr
 	}
+	ctx.ui_dirty = true
 	n := &ctx.nodes[idx]
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_node_style(ctx, n, opts.style)

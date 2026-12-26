@@ -185,9 +185,19 @@ test_cursor_same_node_move_no_redamage :: proc(t: ^testing.T) {
 	btn := find_id(&r.ctx, "ok")
 	rect := r.ctx.nodes[btn].c_rect
 	move_to(t, r, rect.x + 2, rect.y + 2)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "enter frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_enter, fe_enter := frame_end(&r.ctx)
+	testing.expect(t, cm_enter && fe_enter == nil, "enter frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "hover entry damages the button")
-	testing.expect(t, canvas.damage_reset(&r.ctx.damage) == .None, "damage reset between moves")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "enter ack")
+	}
 	move_to(t, r, rect.x + rect.w - 3, rect.y + rect.h - 3)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "same-node move frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_same, fe_same := frame_end(&r.ctx)
+	testing.expect(t, cm_same && fe_same == nil, "same-node move frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "move within same node does not re-damage")
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer && r.ctx.nodes[btn].hovered, "still hovered after same-node move")
 	// A commit with a stationary pointer must not re-damage hover either.
@@ -200,6 +210,10 @@ test_cursor_same_node_move_no_redamage :: proc(t: ^testing.T) {
 		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "idle ack")
 	}
 	move_to(t, r, 195, 195)
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil, "leave frame_begin")
+	build_cursor_tree(r, false, false, true)
+	cm_leave, fe_leave := frame_end(&r.ctx)
+	testing.expect(t, cm_leave && fe_leave == nil, "leave frame commits")
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "leaving the node damages the transition")
 }
 

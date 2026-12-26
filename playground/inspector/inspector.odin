@@ -6,6 +6,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import overlay "onaz:ui/overlay"
 import tooltip "onaz:ui/tooltip"
 import ui "onaz:ui"
@@ -256,6 +257,7 @@ State :: struct {
 	strings_a:   [STRING_HALF]u8,
 	strings_b:   [STRING_HALF]u8,
 	damage:      [DAMAGE_COUNT]canvas.Rect,
+	dl:          dl.List,
 
 	comp: Component,
 	dark: bool,

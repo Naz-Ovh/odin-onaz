@@ -75,6 +75,7 @@ snapshot_render :: proc(opts: Options, text: ui.Text_Iface) -> (pixels: []u32, d
 	defer a11y_pools_destroy(&pools)
 
 	state: inspector.State
+	defer inspector.destroy(&state)
 	inited := false
 	if opts.a11y {
 		inited = inspector.init_with_a11y(&state, text, opts.component, nil, nil, nil, pools.nodes, pools.prev, pools.changes, pools.overrides)

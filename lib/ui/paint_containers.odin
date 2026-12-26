@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 
 // icon_button_bg mirrors widget_bg's Button case with the
@@ -119,7 +120,6 @@ paint_group_box :: proc(ctx: ^Context, n: ^Node) -> Error {
 // underline styles draw the active label strong (bold text
 // colour); inactive labels stay muted in every style.
 paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -144,9 +144,9 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		label := tabs_label_at(n.c_text, i)
 		is_active := i == active && count > 0
-		seg_hovered := hover_part_is(ctx, n, .Tab, i)
+		seg_hovered := n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y)
 		if !n.c_disabled && seg_hovered && !is_active {
-			canvas.fill_rect(c, seg, ctx.theme.hover)
+			dl.fill_rect(ctx.dl, seg, ctx.theme.hover)
 		}
 		_, _, plain_h := ctx.text.metrics(ctx.text.ctx, style)
 		base := seg.y + style.size_px * 4 / 5 + max(0, (rect.h - plain_h) / 2)
@@ -166,7 +166,7 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if slot > 0 {
 			icon_size := scale_px(ctx, TAB_ICON_SIZE)
 			iy := seg.y + max(0, (seg.h - icon_size) / 2)
-			draw_icon_ref(c, ref, tx, iy, icon_size, col)
+			record_icon_ref(ctx.dl, ref, tx, iy, icon_size, col)
 			tx += slot
 		}
 		avail := max(0, seg.x + seg.w - pad - tx)
@@ -178,7 +178,7 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 			if n.c_disabled {
 				ind_col = ctx.theme.disabled
 			}
-			canvas.fill_rect(c, {seg.x, bar_y, seg.w, indicator_h}, ind_col)
+			dl.fill_rect(ctx.dl, {seg.x, bar_y, seg.w, indicator_h}, ind_col)
 		}
 	}
 	return var_err
@@ -194,20 +194,19 @@ paint_split_pane :: proc(ctx: ^Context, n: ^Node) {
 	if div.w <= 0 || div.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	col := ctx.theme.border
 	if n.pressed {
 		col = ctx.theme.accent
-	} else if hover_part_is(ctx, n, .Split_Divider) {
+	} else if n.hovered && ctx.ptr_valid && rect_contains(div, ctx.ptr_x, ctx.ptr_y) {
 		col = border_bottom_of(ctx)
 	}
 	bw := max(1, scale_px(ctx, 1))
 	if n.c_vertical {
 		lh := min(bw, div.h)
-		canvas.fill_rect(c, {div.x, div.y + (div.h - lh) / 2, div.w, lh}, col)
+		dl.fill_rect(ctx.dl, {div.x, div.y + (div.h - lh) / 2, div.w, lh}, col)
 	} else {
 		lw := min(bw, div.w)
-		canvas.fill_rect(c, {div.x + (div.w - lw) / 2, div.y, lw, div.h}, col)
+		dl.fill_rect(ctx.dl, {div.x + (div.w - lw) / 2, div.y, lw, div.h}, col)
 	}
 }
 
@@ -267,5 +266,5 @@ paint_icon_button :: proc(ctx: ^Context, n: ^Node) {
 	}
 	ix := rect.x + (rect.w - size) / 2
 	iy := rect.y + (rect.h - size) / 2
-	draw_icon_ref(&ctx.surface, comm_icon_ref(n), ix, iy, size, col)
+	record_icon_ref(ctx.dl, comm_icon_ref(n), ix, iy, size, col)
 }

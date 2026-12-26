@@ -8,6 +8,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Image_Fit selects how the source maps into the widget rect.
 // The zero value is Contain, so a bare Image_Opts{} letterboxes.
@@ -228,23 +229,22 @@ paint_image :: proc(ctx: ^Context, n: ^Node) {
 	if !rect_area(rect) {
 		return
 	}
-	c := &ctx.surface
 	corners := image_corners(ctx, n, rect)
 	valid := image_view_valid(n.c_img_pixels, n.c_img_w, n.c_img_h, n.c_img_stride)
 	if !valid {
-		canvas.fill_rounded_rect_corners(c, rect, corners, ctx.theme.surface)
+		dl.fill_rounded_rect_corners(ctx.dl, rect, corners, ctx.theme.surface)
 	} else {
 		dst, src := image_fit_rects(ctx, n, rect)
-		saved_clip := c.clip
-		c.clip = rect_inter(saved_clip, rect)
-		canvas.blit_scaled_rounded(c, dst, corners, n.c_img_pixels, n.c_img_w, n.c_img_h,
-			image_eff_stride(n.c_img_w, n.c_img_stride), src, n.c_sample)
-		c.clip = saved_clip
+		if dl.push_clip(ctx.dl, rect) {
+			dl.blit_scaled_rounded(ctx.dl, dst, corners, n.c_img_pixels, n.c_img_w, n.c_img_h,
+				image_eff_stride(n.c_img_w, n.c_img_stride), src, n.c_sample)
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 	if n.c_bordered || !valid {
-		saved_clip := c.clip
-		c.clip = rect_inter(saved_clip, rect)
-		canvas.stroke_rounded_rect_corners(c, rect, corners, max(1, scale_px(ctx, 1)), ctx.theme.border)
-		c.clip = saved_clip
+		if dl.push_clip(ctx.dl, rect) {
+			dl.stroke_rounded_rect_corners(ctx.dl, rect, corners, max(1, scale_px(ctx, 1)), ctx.theme.border)
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 }

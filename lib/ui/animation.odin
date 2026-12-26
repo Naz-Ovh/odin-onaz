@@ -431,14 +431,11 @@ anim_damage_active :: proc(ctx: ^Context) {
 			continue
 		}
 		focus_active := anim_scalar_active(ctx, e.focus_from, e.focus_to, e.focus_start, ANIM_FOCUS_MS)
+		_ = focus_active
 		if !e.dirty && !anim_entry_active(ctx, e) {
 			continue
 		}
-		n := &ctx.nodes[e.index]
-		add_damage(ctx, n.c_rect)
-		if focus_active || (e.dirty && e.index == ctx.focus_idx && n.generation == ctx.focus_gen) {
-			add_damage(ctx, focus_outset_rect(ctx, n.c_rect))
-		}
+		ctx.ui_dirty = true
 		e.dirty = false
 	}
 }

@@ -6,6 +6,7 @@ import "core:log"
 import "core:mem"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -82,11 +83,13 @@ rig_init :: proc(rig: ^Test_Rig, width, height: i32, anim_cap := 0) -> bool {
 	rig.state.text = "A"
 	rig.w.user = &rig.state
 	frame_target_init(&rig.w.target, context.allocator)
+	dl.init(&rig.w.dl, context.allocator)
 	cfg := ui.Config{
 		nodes = rig.nodes,
 		strings_a = rig.sa,
 		strings_b = rig.sb,
 		damage = rig.dmg,
+		display_list = &rig.w.dl,
 		anims = rig.anims,
 		theme = &rig.th,
 		text = stub_text(),
@@ -112,6 +115,7 @@ rig_init :: proc(rig: ^Test_Rig, width, height: i32, anim_cap := 0) -> bool {
 @(private)
 rig_destroy :: proc(rig: ^Test_Rig) {
 	frame_target_destroy(&rig.w.target)
+	dl.destroy(&rig.w.dl)
 	delete(rig.r.windows)
 	if rig.anims != nil { delete(rig.anims) }
 	delete(rig.pixels)
@@ -238,7 +242,9 @@ test_failed_frame_animation_retry_paced :: proc(t: ^testing.T) {
 	rig.lease.full_redraw = false
 	attempt = frame_attempt(&rig.r, &rig.w, rig.lease, 1000)
 	testing.expect(t, attempt.committed && attempt.err == nil, "hover frame commits")
-	testing.expect(t, ui.context_present_ack(&rig.w.ctx, true) == nil, "hover frame ack")
+	if ui.context_needs_ack(&rig.w.ctx) {
+		testing.expect(t, ui.context_present_ack(&rig.w.ctx, true) == nil, "hover frame ack")
+	}
 	_, active := ui.context_next_frame_at(&rig.w.ctx)
 	testing.expect(t, active, "animation in flight")
 
@@ -292,7 +298,8 @@ test_window_storage_capacities_alloc_and_free :: proc(t: ^testing.T) {
 	testing.expect(t, window_storage_init(&r, w0, Window_Spec{
 		node_cap = 8, string_cap = 64, damage_cap = 4, anim_cap = 2,
 	}), "zero new caps init")
-	testing.expect_value(t, track.total_allocation_count - alloc_before, 6)
+	// +4 allocations for Window.dl (current/previous commands and data buffers).
+	testing.expect_value(t, track.total_allocation_count - alloc_before, 10)
 	testing.expect(t, w0.shortcuts == nil && w0.undo_snaps == nil, "no shortcut/undo storage")
 	testing.expect(t, w0.measure_cache == nil && w0.para_cache == nil, "no cache storage")
 	testing.expect(t, w0.tree_cbs == nil, "no tree storage")
@@ -302,7 +309,7 @@ test_window_storage_capacities_alloc_and_free :: proc(t: ^testing.T) {
 	testing.expect(t, !cfg0.a11y_enabled, "a11y off at zero caps")
 	testing.expect(t, len(cfg0.shortcuts) == 0 && len(cfg0.tree_cbs) == 0, "empty config slices")
 	destroy_window_mem(&r, w0)
-	testing.expect_value(t, track.total_free_count - free_before, 6)
+	testing.expect_value(t, track.total_free_count - free_before, 10)
 	testing.expect_value(t, track.current_memory_allocated, i64(0))
 
 	alloc_before = track.total_allocation_count
@@ -324,7 +331,7 @@ test_window_storage_capacities_alloc_and_free :: proc(t: ^testing.T) {
 		a11y_override_cap = 9,
 	}
 	testing.expect(t, window_storage_init(&r, w1, spec), "full caps init")
-	testing.expect_value(t, track.total_allocation_count - alloc_before, 15)
+	testing.expect_value(t, track.total_allocation_count - alloc_before, 19)
 	testing.expect_value(t, len(w1.shortcuts), 3)
 	testing.expect_value(t, len(w1.undo_snaps), 2)
 	testing.expect_value(t, len(w1.measure_cache), 4)
@@ -342,7 +349,7 @@ test_window_storage_capacities_alloc_and_free :: proc(t: ^testing.T) {
 	testing.expect(t, len(cfg1.a11y_prev) == 7 && len(cfg1.a11y_changes) == 8, "config a11y snapshot storage")
 	testing.expect(t, len(cfg1.a11y_overrides) == 9, "config a11y override storage")
 	destroy_window_mem(&r, w1)
-	testing.expect_value(t, track.total_free_count - free_before, 15)
+	testing.expect_value(t, track.total_free_count - free_before, 19)
 	testing.expect_value(t, track.current_memory_allocated, i64(0))
 }
 

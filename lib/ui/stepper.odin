@@ -147,6 +147,5 @@ stepper_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	n.pending_tab = target
 	n.pending_tab_set = true
 	set_pending_click(n, 0, 1)
-	add_damage(ctx, n.c_rect)
 	return true
 }

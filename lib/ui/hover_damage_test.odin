@@ -39,6 +39,13 @@ hover_frame :: proc(t: ^testing.T, r: ^Rig) {
 	}
 }
 
+hover_frame_no_ack :: proc(t: ^testing.T, r: ^Rig) {
+	testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+	testing.expect(t, build_hover_tree(&r.ctx) == nil)
+	cm, fe := frame_end(&r.ctx)
+	testing.expect(t, cm && fe == nil, "hover frame commits")
+}
+
 @(test)
 test_hover_plain_container_no_damage_button_damages :: proc(t: ^testing.T) {
 	r := rig_make(t)
@@ -59,35 +66,45 @@ test_hover_plain_container_no_damage_button_damages :: proc(t: ^testing.T) {
 	testing.expect(t, err == nil, "move to plain container")
 	testing.expect(t, r.ctx.hover_idx == panel_idx && r.ctx.nodes[panel_idx].hovered, "container hovered flag")
 	testing.expect(t, cursor_kind(&r.ctx) == .Default, "container keeps default cursor")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "plain container hover adds no damage")
 
 	_, err = dispatch(&r.ctx, Event(Pointer_Move{x = nx, y = ny}))
 	testing.expect(t, err == nil, "move to label")
 	testing.expect(t, r.ctx.hover_idx == note_idx && r.ctx.nodes[note_idx].hovered, "label hovered flag")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "container to label adds no damage")
 
 	_, err = dispatch(&r.ctx, Event(Pointer_Move{x = cx, y = cy}))
 	testing.expect(t, err == nil, "move to checkbox")
 	testing.expect(t, r.ctx.hover_idx == chk_idx && r.ctx.nodes[chk_idx].hovered, "checkbox hovered flag")
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "checkbox cursor still hand without repaint")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "checkbox hover adds no damage")
 
 	_, err = dispatch(&r.ctx, Event(Pointer_Move{x = bx, y = by}))
 	testing.expect(t, err == nil, "move to button")
 	testing.expect(t, r.ctx.hover_idx == ok_idx && r.ctx.nodes[ok_idx].hovered, "button hovered flag")
 	testing.expect(t, cursor_kind(&r.ctx) == .Pointer, "button cursor hand")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "hovering button damages it")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack hover button")
+	}
 
-	testing.expect(t, canvas.damage_reset(&r.ctx.damage) == .None, "clear damage")
 	_, err = dispatch(&r.ctx, Event(Pointer_Move{x = blank[0], y = blank[1]}))
 	testing.expect(t, err == nil, "leave button to container")
 	testing.expect(t, r.ctx.hover_idx == panel_idx && r.ctx.nodes[panel_idx].hovered, "panel hovered on leave")
 	testing.expect(t, !r.ctx.nodes[ok_idx].hovered, "old button unhovered")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) > 0, "leaving button damages it")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "ack leave button")
+	}
 
-	testing.expect(t, canvas.damage_reset(&r.ctx.damage) == .None, "clear damage again")
 	_, err = dispatch(&r.ctx, Event(Pointer_Move{x = blank[0] - 1, y = blank[1]}))
 	testing.expect(t, err == nil, "move inside same container")
+	hover_frame_no_ack(t, r)
 	testing.expect(t, len(canvas.damage_rects(&r.ctx.damage)) == 0, "same plain container move adds no damage")
 }
 
@@ -119,10 +136,16 @@ test_content_size_change_repaints_only_the_label :: proc(t: ^testing.T) {
 		px = marker
 	}
 	counter_frame(t, r, "10")
-	area := r.ctx.nodes[find_id(&r.ctx, "count")].c_rect
+	count_n := &r.ctx.nodes[find_id(&r.ctx, "count")]
+	area := count_n.c_rect
+	sty := committed_style(&r.ctx, count_n, false)
+	ascent, _, line_h := r.ctx.text.metrics(r.ctx.text.ctx, sty)
+	pad_y := max(max(ascent / 2, line_h / 2), 4)
+	// Allow the padded vertical text bounds reserved for tall Bangla marks.
+	text_area := canvas.Rect{area.x - 2, area.y - pad_y, area.w + 4, area.h + pad_y * 2}
 	outside := 0
 	for px, i in r.pixels {
-		if px != marker && !rect_contains(area, i32(i % 200), i32(i / 200)) {
+		if px != marker && !rect_contains(text_area, i32(i % 200), i32(i / 200)) {
 			outside += 1
 		}
 	}

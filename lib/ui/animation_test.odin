@@ -14,7 +14,7 @@ rig_anim_enable :: proc(t: ^testing.T, r: ^Rig, reduced: bool) {
 	r.anims = make([]Anim_Entry, 64)
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme, text = r.ctx.text,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme, text = r.ctx.text,
 		anims = r.anims, reduced_motion = reduced,
 	}
 	testing.expect(t, context_init(&r.ctx, cfg) == nil, "anim context_init")

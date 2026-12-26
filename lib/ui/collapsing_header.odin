@@ -66,7 +66,6 @@ collapsing_header :: proc(ctx: ^Context, id: string, title: string, expanded: bo
 	if eff != n.c_value {
 		n.prop_changed = true
 		// Damage the whole section: children appear/vanish.
-		add_damage(ctx, n.c_rect)
 	}
 	n.s_value = eff
 	if perr := push_container(ctx, idx); perr != nil {
@@ -146,7 +145,6 @@ arrange_collapsing_header :: proc(ctx: ^Context, idx: i32, rect: canvas.Rect, cl
 // damages the section (dispatch/a11y path).
 collapsing_toggle :: proc(ctx: ^Context, n: ^Node) {
 	n.c_value = !n.c_value
-	add_damage(ctx, n.c_rect)
 }
 
 // collapsing_press stages a toggle activation (pointer
@@ -157,5 +155,4 @@ collapsing_press :: proc(ctx: ^Context, n: ^Node) {
 	}
 	set_pending_click(n, 1, 1)
 	n.pending_act = true
-	add_damage(ctx, n.c_rect)
 }

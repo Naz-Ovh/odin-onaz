@@ -162,21 +162,6 @@ combo_dropdown_rect :: proc(ctx: ^Context, n: ^Node, shown: i32) -> canvas.Rect 
 	return {n.c_rect.x, below_y, n.c_rect.w, h}
 }
 
-// combo_damage_panels damages both possible panel sides (used
-// on open/close transitions, before the flip side is known
-// to the next layout).
-combo_damage_panels :: proc(ctx: ^Context, n: ^Node) {
-	shown := combo_max_visible(n)
-	rh := combo_row_h(ctx, n)
-	h := sat_add(sat_i32(i64(shown) * i64(rh)), scale_px(ctx, 2))
-	gap := scale_px(ctx, 2)
-	below := sat_add(sat_add(n.c_rect.y, n.c_rect.h), gap)
-	above := sat_i32(i64(n.c_rect.y) - i64(h) - i64(gap))
-	add_damage(ctx, {n.c_rect.x, below, n.c_rect.w, h})
-	add_damage(ctx, {n.c_rect.x, above, n.c_rect.w, h})
-	add_damage(ctx, n.c_rect)
-}
-
 // combo_shown_count caps the filtered count at max_visible.
 combo_shown_count :: proc(ctx: ^Context, n: ^Node, filtered: i32) -> i32 {
 	return min(filtered, combo_max_visible(n))
@@ -214,7 +199,6 @@ combo_open_set :: proc(ctx: ^Context, n: ^Node, open: bool) {
 	if !open {
 		n.c_active = -1
 	}
-	combo_damage_panels(ctx, n)
 }
 
 // combo_after_text_edit opens the list after typed input and
@@ -232,10 +216,7 @@ combo_after_text_edit :: proc(ctx: ^Context, n: ^Node) {
 	} else {
 		n.c_active = -1
 	}
-	add_damage(ctx, n.c_rect)
-	// The dropdown rows repaint too (they live below the
 	// field rect, outside its own damage).
-	add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
 }
 
 // combo_accept_item replaces the buffer with items[idx],
@@ -250,7 +231,6 @@ combo_accept_item :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if committed_text(ctx, n) != text {
 		number_replace_buffer(ctx, n, text)
 	} else {
-		add_damage(ctx, n.c_rect)
 	}
 }
 
@@ -294,8 +274,6 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			}
 			n.c_active = next
 		}
-		add_damage(ctx, n.c_rect)
-		add_damage(ctx, combo_dropdown_rect(ctx, n, combo_shown_count(ctx, n, count)))
 		return true
 	case .Up:
 		if !n.c_value {
@@ -312,8 +290,6 @@ combo_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			}
 			n.c_active = prev
 		}
-		add_damage(ctx, n.c_rect)
-		add_damage(ctx, combo_dropdown_rect(ctx, n, combo_shown_count(ctx, n, count)))
 		return true
 	case .Enter:
 		if !n.c_value {
@@ -348,7 +324,6 @@ combo_key_down_open :: proc(ctx: ^Context, n: ^Node) -> bool {
 	count := combo_filter_committed(ctx, n, query, buf[:])
 	n.c_value = true
 	n.c_active = count - 1 if count > 0 else -1
-	add_damage(ctx, n.c_rect)
 	return true
 }
 

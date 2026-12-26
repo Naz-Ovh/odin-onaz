@@ -5,6 +5,7 @@ package ui
 
 import "base:runtime"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // Error is the shared-nil result union of every fallible proc here.
@@ -186,12 +187,13 @@ Clipboard_Iface :: struct {
 // Config binds caller storage. nodes/strings/damage are never grown
 // or freed by the core; theme must outlive the context.
 Config :: struct {
-	nodes:     []Node,
-	strings_a: []u8,
-	strings_b: []u8,
-	damage:    []canvas.Rect,
-	theme:     ^theme.Theme,
-	text:      Text_Iface,
+	nodes:        []Node,
+	strings_a:    []u8,
+	strings_b:    []u8,
+	damage:       []canvas.Rect,
+	display_list: ^dl.List,
+	theme:        ^theme.Theme,
+	text:         Text_Iface,
 	clipboard: Clipboard_Iface,
 	// Caller shortcut registry storage (see shortcuts.odin).
 	// nil/empty disables shortcuts; borrowed, never grown.
@@ -259,6 +261,12 @@ Context :: struct {
 	dmg_store:   []canvas.Rect,
 	dmg_w:       i32,
 	dmg_h:       i32,
+	dl:          ^dl.List,
+	dl_force_full: bool,
+	dl_paint_ok:   bool,
+	ui_dirty:      bool,
+	canvas_view_ver:   u64,
+	canvas_view_dirty: bool,
 	// Text measurement cache bindings (perf_cache.odin):
 	// caller storage from Config (nil disables caching).
 	mcache: []Measure_Cache_Entry,
@@ -274,15 +282,6 @@ Context :: struct {
 	focus_idx:     i32,
 	focus_gen:     u32,
 	focus_visible: bool, // true for keyboard/a11y focus; pointer focus hides non-text outlines
-	// Last committed focus outline snapshot (expanded outset
-	// rect + ancestor outline clip, device px). Commits compare
-	// against it and damage the outset only when validity,
-	// bounds or clip actually changed — stable idle adds no
-	// damage (frame.odin damage_focus_bounds). Cleared on
-	// resize/scale change in frame_begin.
-	prev_focus_outset: canvas.Rect,
-	prev_focus_clip:   canvas.Rect,
-	prev_focus_valid:  bool,
 	capture_idx: i32,
 	capture_gen: u32,
 	hover_idx:   i32,
@@ -382,18 +381,6 @@ Context :: struct {
 	ime_hi:     i32,
 	// Tree-view callback side pool binding (Config.tree_cbs).
 	tree_cbs: []Tree_Entry,
-	// Last painted combo popup panel union (combo_box.odin):
-	// frame_begin re-damages it so a closing/moving panel
-	// repaints cleanly; the popup pass refreshes it.
-	combo_panel_rect:  canvas.Rect,
-	combo_panel_valid: bool,
-	// Hover part state (R2): the part under the pointer and the
-	// rect painted for it last time, so hover moves damage only
-	// the old and new parts while commit refreshes notice silent
-	// part changes (scroll, layout, data) without any Node growth.
-	hover_part_kind:  Hover_Part_Kind,
-	hover_part_index: i32,
-	hover_part_rect:  canvas.Rect,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -495,6 +482,7 @@ context_damage_rect :: proc(ctx: ^Context, r: canvas.Rect) -> Error {
 	if !dmg_ready(ctx) {
 		return Ui_Error.Bad_Input
 	}
+	ctx.ui_dirty = true
 	add_damage(ctx, r)
 	if ctx.latched != nil {
 		e := ctx.latched
@@ -516,6 +504,8 @@ context_damage_all :: proc(ctx: ^Context) -> Error {
 	if !dmg_ready(ctx) {
 		return Ui_Error.Bad_Input
 	}
+	ctx.dl_force_full = true
+	ctx.ui_dirty = true
 	add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
 	if ctx.latched != nil {
 		e := ctx.latched
@@ -561,6 +551,7 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx^ = {}
 	if len(cfg.nodes) < 1 || len(cfg.strings_a) == 0 ||
 	   len(cfg.strings_a) != len(cfg.strings_b) || len(cfg.damage) == 0 ||
+	   cfg.display_list == nil ||
 	   cfg.theme == nil || !theme.valid(cfg.theme) ||
 	   cfg.text.measure == nil || cfg.text.draw == nil || cfg.text.metrics == nil {
 		return Ui_Error.Bad_Config
@@ -580,6 +571,9 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx.mcache = cfg.measure_cache
 	ctx.pcache = cfg.para_cache
 	ctx.dmg_store = cfg.damage
+	ctx.dl = cfg.display_list
+	ctx.dl_force_full = true
+	ctx.ui_dirty = true
 	ctx.focus_idx = -1
 	ctx.capture_idx = -1
 	ctx.hover_idx = -1
@@ -631,6 +625,7 @@ context_reset :: proc(ctx: ^Context) {
 	mc := ctx.mcache
 	pc := ctx.pcache
 	dmg_store := ctx.dmg_store
+	dl_ptr := ctx.dl
 	dc_ms, dc_dist := ctx.double_click_ms, ctx.double_click_dist
 	anims := ctx.anims
 	anim_reduced := ctx.reduced_motion
@@ -648,6 +643,9 @@ context_reset :: proc(ctx: ^Context) {
 	ctx.mcache = mc
 	ctx.pcache = pc
 	ctx.dmg_store = dmg_store
+	ctx.dl = dl_ptr
+	ctx.dl_force_full = true
+	ctx.ui_dirty = true
 	ctx.double_click_ms, ctx.double_click_dist = dc_ms, dc_dist
 	ctx.anims = anims
 	ctx.reduced_motion = anim_reduced
@@ -694,18 +692,30 @@ context_present_ack :: proc(ctx: ^Context, presented: bool) -> Error {
 	}
 	ctx.needs_ack = false
 	if !presented {
+		ctx.dl_force_full = true
+		ctx.dl_paint_ok = false
 		ctx.failed_n = 0
 		ctx.failed_over = false
 		return nil
 	}
 	// No dispatch/build ran since paint (ack gate), so the current
 	// damage set is exactly the painted snapshot.
+	if ctx.dl != nil {
+		if ctx.dl_paint_ok {
+			dl.commit(ctx.dl)
+		} else {
+			ctx.dl_force_full = true
+		}
+	}
+	dl_ok := ctx.dl_paint_ok
+	ctx.dl_paint_ok = false
 	failed_n, failed_over := ctx.failed_n, ctx.failed_over
 	reset_err := canvas.damage_reset(&ctx.damage)
 	if reset_err != .None {
 		return Ui_Error.Bad_Input
 	}
-	if failed_over {
+	if !dl_ok || failed_over {
+		ctx.dl_force_full = true
 		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
 	} else {
 		for i in 0..<failed_n {

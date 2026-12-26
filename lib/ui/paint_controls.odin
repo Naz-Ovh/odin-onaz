@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // toggle_track_geom returns the pill track rect inside n: the
@@ -28,7 +29,6 @@ toggle_track_geom :: proc(ctx: ^Context, n: ^Node) -> (track: canvas.Rect, radiu
 }
 
 paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -40,13 +40,13 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		fill: canvas.Color
 		if n.c_disabled {
 			fill = disabled_bg_of(ctx)
-			canvas.fill_rounded_rect(c, track, radius, fill)
+			dl.fill_rounded_rect(ctx.dl, track, radius, fill)
 			paint_border(ctx, track, radius, ctx.theme.border, ctx.theme.border)
 		} else {
 			off_fill := anim_state_color(ctx, n, ctx.theme.surface, ctx.theme.hover, ctx.theme.pressed)
 			on_fill := anim_state_color(ctx, n, ctx.theme.accent, tint(ctx.theme.accent, 10), shade(ctx.theme.accent, 85, 100))
 			fill = blend_color(off_fill, on_fill, switch_t)
-			canvas.fill_rounded_rect(c, track, radius, fill)
+			dl.fill_rounded_rect(ctx.dl, track, radius, fill)
 			outline := theme.control_outline_of(ctx.theme)
 			main_col := blend_color(outline, on_fill, switch_t)
 			bottom_col := blend_color(outline, shade(on_fill, 7, 10), switch_t)
@@ -74,14 +74,14 @@ paint_toggle :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else {
 			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_switch_t(ctx, n))
 		}
-		canvas.fill_circle(c, kcx, kcy, kr, knob_fill)
+		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
 		stroke_r := kr - f32(bw) / 2
 		if stroke_r > 0 {
 			stroke_col := theme.control_outline_of(ctx.theme)
 			if n.c_disabled {
 				stroke_col = ctx.theme.border
 			}
-			canvas.stroke_circle(c, kcx, kcy, stroke_r, f32(bw), stroke_col)
+			dl.stroke_circle(ctx.dl, kcx, kcy, stroke_r, f32(bw), stroke_col)
 		}
 	}
 	style := committed_style(ctx, n, false)
@@ -111,7 +111,6 @@ radio_geom :: proc(ctx: ^Context, n: ^Node) -> (cx: f32, cy: f32, r: f32, bx: i3
 }
 
 paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -127,7 +126,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else if n.hovered {
 			fill = ctx.theme.hover
 		}
-		canvas.fill_circle(c, cx, cy, r, fill)
+		dl.fill_circle(ctx.dl, cx, cy, r, fill)
 		stroke_col := theme.control_outline_of(ctx.theme)
 		if n.c_disabled {
 			stroke_col = ctx.theme.border
@@ -136,7 +135,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		stroke_r := r - f32(bw) / 2
 		if stroke_r > 0 {
-			canvas.stroke_circle(c, cx, cy, stroke_r, f32(bw), stroke_col)
+			dl.stroke_circle(ctx.dl, cx, cy, stroke_r, f32(bw), stroke_col)
 		}
 		if n.c_value {
 			dot_r := f32(scale_px(ctx, 4))
@@ -148,7 +147,7 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 				if n.c_disabled {
 					dot_col = ctx.theme.disabled
 				}
-				canvas.fill_circle(c, cx, cy, dot_r, dot_col)
+				dl.fill_circle(ctx.dl, cx, cy, dot_r, dot_col)
 			}
 		}
 	}
@@ -161,14 +160,13 @@ paint_radio :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_slider :: proc(ctx: ^Context, n: ^Node) {
-	c := &ctx.surface
 	g, ok := slider_geom(ctx, n)
 	if !ok {
 		return
 	}
 	if g.track.w > 0 && g.track.h > 0 {
 		radius := min(scale_px(ctx, ctx.theme.radius), g.track.h / 2)
-		canvas.fill_rounded_rect(c, g.track, radius, ctx.theme.track)
+		dl.fill_rounded_rect(ctx.dl, g.track, radius, ctx.theme.track)
 		filled := ctx.theme.accent
 		if n.c_disabled {
 			filled = ctx.theme.disabled
@@ -177,7 +175,7 @@ paint_slider :: proc(ctx: ^Context, n: ^Node) {
 		if fw > 0 {
 			fr := g.track
 			fr.w = fw
-			canvas.fill_rounded_rect(c, fr, radius, filled)
+			dl.fill_rounded_rect(ctx.dl, fr, radius, filled)
 		}
 	}
 	if g.thumb_r > 0 {
@@ -190,14 +188,14 @@ paint_slider :: proc(ctx: ^Context, n: ^Node) {
 		} else if n.hovered {
 			thumb_fill = ctx.theme.hover
 		}
-		canvas.fill_circle(c, g.thumb_cx, g.thumb_cy, g.thumb_r, thumb_fill)
+		dl.fill_circle(ctx.dl, g.thumb_cx, g.thumb_cy, g.thumb_r, thumb_fill)
 		stroke_r := g.thumb_r - f32(bw) / 2
 		if stroke_r > 0 {
 			stroke_col := theme.control_outline_of(ctx.theme)
 			if n.c_disabled {
 				stroke_col = ctx.theme.border
 			}
-			canvas.stroke_circle(c, g.thumb_cx, g.thumb_cy, stroke_r, f32(bw), stroke_col)
+			dl.stroke_circle(ctx.dl, g.thumb_cx, g.thumb_cy, stroke_r, f32(bw), stroke_col)
 		}
 	}
 }
@@ -210,7 +208,6 @@ paint_separator :: proc(ctx: ^Context, n: ^Node) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	col := ctx.theme.border
 	if u32(n.c_style.border) != 0 {
 		col = n.c_style.border
@@ -218,10 +215,10 @@ paint_separator :: proc(ctx: ^Context, n: ^Node) {
 	bw := max(1, scale_px(ctx, 1))
 	if n.c_vertical {
 		lw := min(bw, rect.w)
-		canvas.fill_rect(c, {rect.x + (rect.w - lw) / 2, rect.y, lw, rect.h}, col)
+		dl.fill_rect(ctx.dl, {rect.x + (rect.w - lw) / 2, rect.y, lw, rect.h}, col)
 	} else {
 		lh := min(bw, rect.h)
-		canvas.fill_rect(c, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, col)
+		dl.fill_rect(ctx.dl, {rect.x, rect.y + (rect.h - lh) / 2, rect.w, lh}, col)
 	}
 }
 

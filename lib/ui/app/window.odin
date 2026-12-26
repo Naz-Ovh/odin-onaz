@@ -3,6 +3,7 @@
 package app
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import plat "onaz:platform"
 import ui "onaz:ui"
 
@@ -45,6 +46,7 @@ Window :: struct {
 	handle:          plat.Window_Handle,
 	user:            rawptr,
 	ctx:             ui.Context,
+	dl:              dl.List,
 	nodes:           []ui.Node,
 	strings_a:       []u8,
 	strings_b:       []u8,
@@ -154,6 +156,7 @@ window_storage_init :: proc(r: ^Runner, w: ^Window, spec: Window_Spec) -> bool {
 		}
 	}
 	frame_target_init(&w.target, r.allocator)
+	dl.init(&w.dl, r.allocator)
 	return true
 }
 
@@ -165,6 +168,7 @@ window_ui_config :: proc(r: ^Runner, w: ^Window) -> ui.Config {
 		strings_a = w.strings_a,
 		strings_b = w.strings_b,
 		damage = w.damage_store,
+		display_list = &w.dl,
 		theme = r.theme,
 		text = r.text,
 		anims = w.anims,
@@ -255,6 +259,7 @@ destroy_window_mem :: proc(r: ^Runner, w: ^Window) {
 		return
 	}
 	frame_target_destroy(&w.target)
+	dl.destroy(&w.dl)
 	if w.a11y_overrides != nil { delete(w.a11y_overrides, r.allocator) }
 	if w.a11y_changes != nil { delete(w.a11y_changes, r.allocator) }
 	if w.a11y_prev != nil { delete(w.a11y_prev, r.allocator) }

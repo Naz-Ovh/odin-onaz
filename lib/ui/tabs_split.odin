@@ -245,7 +245,6 @@ tabs_set_committed :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	n.c_active = target
 	n.pending_tab = target
 	n.pending_tab_set = true
-	add_damage(ctx, n.c_rect)
 }
 
 // tabs_key handles Left/Right/Home/End (switch immediately,
@@ -466,7 +465,6 @@ split_set_committed :: proc(ctx: ^Context, n: ^Node, ratio: f32) {
 	n.c_ratio = target
 	n.pending_ratio_val = target
 	n.pending_ratio = true
-	add_damage(ctx, n.c_rect)
 }
 
 split_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) {

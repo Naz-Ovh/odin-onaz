@@ -10,7 +10,7 @@
 // one lane when a lane shows; list/table bodies shrink alike.
 package ui
 
-import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 H_SCROLL_LANE :: 12
 
@@ -156,7 +156,6 @@ h_scroll_down :: proc(ctx: ^Context, idx: i32, g: Scrollbar_Geom, x: i32, y: i32
 		bx, by := anim_scroll_pos(ctx, n)
 		anim_scroll_set(ctx, n, i32(clamp(i64(bx) + page_delta, 0, i64(g.max_scroll))), by)
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -173,7 +172,6 @@ h_thumb_drag_to :: proc(ctx: ^Context, n: ^Node, x: i32) {
 	} else {
 		n.scroll_x = scroll_for_thumb_off(g, desired)
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 // wheel_bubble is the nested-scroll hand-off: innermost first,
@@ -254,7 +252,6 @@ wheel_bubble :: proc(ctx: ^Context, hit: i32, dx: i32, dy: i32) -> bool {
 		for idx := hit; idx > 0; idx = ctx.nodes[idx].c_parent {
 			n := &ctx.nodes[idx]
 			if n.kind == .Scroll_Area || n.kind == .List || n.kind == .Table || n.kind == .Text_Area || n.kind == .Tree_View {
-				add_damage(ctx, n.c_rect)
 			}
 		}
 		return true
@@ -268,9 +265,8 @@ paint_h_scrollbar :: proc(ctx: ^Context, idx: i32) {
 	if !ok {
 		return
 	}
-	c := &ctx.surface
-	canvas.fill_rect(c, g.track, ctx.theme.track)
-	canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+	dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
+	dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
 }
 
 scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
@@ -292,6 +288,5 @@ scroll_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	case .Backspace, .Delete, .Tab, .Escape, .Enter, .Space, .None, .A, .C, .X, .V, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }

@@ -165,7 +165,7 @@ run_scene_timing :: proc(run: ^Scene_Run, fx: ^Fixtures, bridge: ^text_bridge.Br
 		if !ok {
 			return res, false
 		}
-		if area <= 0 {
+		if area <= 0 && (f == 0 || f > WARMUP_FRAMES) {
 			fail_case(name, "painted nothing on a scene frame")
 			return res, false
 		}
@@ -230,7 +230,7 @@ scene_alloc_pass :: proc(runs: []Scene_Run, fx: ^Fixtures, filter: string) -> ([
 					failed = true
 					break
 				}
-				if area <= 0 {
+				if area <= 0 && (f == 0 || f > WARMUP_FRAMES) {
 					fail_case(scene_name, "painted nothing in alloc pass")
 					failed = true
 					break

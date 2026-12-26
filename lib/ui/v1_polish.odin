@@ -6,6 +6,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Center_Opts for center. pad below zero clamps to 0 (unlike the
 // theme-default containers, an explicit zero pad means flush).
@@ -182,7 +183,7 @@ paint_progress_indeterminate :: proc(ctx: ^Context, n: ^Node, bar: canvas.Rect) 
 	if n.c_disabled {
 		accent = ctx.theme.disabled
 	}
-	canvas.fill_rounded_rect(&ctx.surface, seg, radius, accent)
+	dl.fill_rounded_rect(ctx.dl, seg, radius, accent)
 }
 
 // mask_into writes one '*' (0x2a) per rune of text into buf and

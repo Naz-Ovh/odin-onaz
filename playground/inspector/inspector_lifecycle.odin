@@ -3,6 +3,7 @@
 package inspector
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 import overlay "onaz:ui/overlay"
@@ -37,11 +38,20 @@ init_with_a11y :: proc(s: ^State, text: ui.Text_Iface, component: string, measur
 	return init_full(s, text, component, measure_cache, para_cache, anims, true, a11y_nodes, a11y_prev, a11y_changes, a11y_overrides)
 }
 
+// destroy releases dynamic storage owned by s (safe on zero State).
+destroy :: proc(s: ^State) {
+	if s == nil {
+		return
+	}
+	dl.destroy(&s.dl)
+	s^ = {}
+}
+
 init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cache: []ui.Measure_Cache_Entry, para_cache: []ui.Para_Cache_Entry, anims: []ui.Anim_Entry, a11y_enabled: bool, a11y_nodes: []ui.A11y_Node, a11y_prev: []ui.A11y_Node, a11y_changes: []ui.A11y_Change, a11y_overrides: []ui.A11y_Override) -> bool {
 	if s == nil {
 		return false
 	}
-	s^ = {}
+	destroy(s)
 	if text.measure == nil || text.draw == nil || text.metrics == nil {
 		return false
 	}
@@ -50,9 +60,10 @@ init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cac
 		return false
 	}
 	theme.init(&s.th)
+	dl.init(&s.dl)
 	cfg := ui.Config{
 		nodes = s.nodes[:], strings_a = s.strings_a[:], strings_b = s.strings_b[:],
-		damage = s.damage[:], theme = &s.th, text = text,
+		damage = s.damage[:], display_list = &s.dl, theme = &s.th, text = text,
 		clipboard = ui.Clipboard_Iface{ctx = &s.polish, get = polish_clip_get, set = polish_clip_set},
 	}
 	cfg.measure_cache = measure_cache
@@ -74,7 +85,7 @@ init_full :: proc(s: ^State, text: ui.Text_Iface, component: string, measure_cac
 		s.snaps[i].bytes = s.snap_bufs^[i][:]
 	}
 	if err := ui.context_init(&s.ctx, cfg); err != nil {
-		s^ = {}
+		destroy(s)
 		return false
 	}
 	s.comp = comp

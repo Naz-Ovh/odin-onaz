@@ -9,6 +9,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Text_Area_Opts for text_area. rows <= 0 defaults to 4 visible
 // lines. wrap enables soft word wrap at the interior width:
@@ -461,7 +462,7 @@ ta_paint_caret :: proc(ctx: ^Context, n: ^Node, text: string, caret_off: i32, in
 	}
 	x := interior.x + col
 	if x >= interior.x && x < interior.x + interior.w {
-		canvas.fill_rect(&ctx.surface, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 }
 
@@ -500,19 +501,18 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 		lane_w = g.lane.w
 	}
 	interior := canvas.Rect{rect.x + pad, rect.y + half_pad, max(0, rect.w - 2*pad - lane_w), max(0, rect.h - 2*half_pad)}
-	c := &ctx.surface
-	saved_clip := c.clip
-	c.clip = rect_inter(saved_clip, interior)
 	err: Error = nil
-	if ta_wrap_flag(ctx, n) {
-		err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
-	} else {
-		err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+	if dl.push_clip(ctx.dl, interior) {
+		if ta_wrap_flag(ctx, n) {
+			err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
+		} else {
+			err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
+		}
+		_ = dl.pop_clip(ctx.dl)
 	}
-	c.clip = saved_clip
 	if has_bar {
-		canvas.fill_rect(c, g.track, ctx.theme.track)
-		canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+		dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
+		dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
 	}
 	return err
 }
@@ -554,7 +554,6 @@ ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		}
 		page_delta := -i64(g.lane.h) if y < g.thumb_lane.y else i64(g.lane.h)
 		n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	n.caret = ta_caret_from_xy(ctx, n, x, y)
@@ -562,7 +561,6 @@ ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	ta_goal_reset(ctx, n)
 	start_capture(ctx, idx, false)
 	n.pressed = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -577,12 +575,10 @@ ta_pointer_move :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) {
 				n.scroll_y = scroll_for_thumb_off(g, desired)
 			}
 		}
-		add_damage(ctx, n.c_rect)
 		return
 	}
 	n.caret = ta_caret_from_xy(ctx, n, x, y)
 	ta_goal_reset(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 ta_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
@@ -594,7 +590,6 @@ ta_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
 		return false
 	}
 	n.scroll_y = clamp(n.scroll_y + dy, 0, max_s)
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -635,7 +630,6 @@ ta_move_vertical :: proc(ctx: ^Context, n: ^Node, dir: i32, shift: bool) {
 		}
 	}
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 // ta_edit_key handles the buffer-mutating keys (delete words,
@@ -725,7 +719,6 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 	}
 	ta_goal_reset(ctx, n)
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 // ta_text_key applies one key to a focused text area: Left/
@@ -751,7 +744,6 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	}
 	if e.code == .Z || e.code == .Y {
 		if undo_key(ctx, n, e) {
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -779,6 +771,5 @@ ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	case .Tab, .Escape, .Enter, .Space, .None, .Unknown, .Insert, .Page_Up, .Page_Down, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .B, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .W, .Y, .Z, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Comma, .Period, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:
 		return false
 	}
-	add_damage(ctx, n.c_rect)
 	return true
 }

@@ -265,7 +265,6 @@ tree_part_at :: proc(ctx: ^Context, n: ^Node, row: i32, x: i32, y: i32, buf: []u
 // tree_toggle_request records a chevron toggle for row.
 tree_toggle_request :: proc(ctx: ^Context, n: ^Node, row: i32) {
 	tree_pending_set(n, row, .Chevron, .Unchecked)
-	add_damage(ctx, n.c_rect)
 }
 
 tree_parent_of :: proc(ctx: ^Context, n: ^Node, row: i32) -> i32 {
@@ -351,7 +350,6 @@ tree_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		}
 		set_pending_click(n, 0, 1)
 		n.pending_act = true
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	return false
@@ -384,7 +382,6 @@ tree_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 			bx, by := anim_scroll_pos(ctx, n)
 			anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
 		}
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	row := tree_row_at(ctx, n, x, y)
@@ -402,7 +399,6 @@ tree_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 	}
 	start_capture(ctx, idx, false)
 	n.pressed = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 
@@ -440,6 +436,7 @@ tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user
 	if rerr != nil {
 		return {}, rerr
 	}
+	ctx.ui_dirty = true
 	n := &ctx.nodes[idx]
 	a11y_stage_override(ctx, idx, opts.a11y_name, opts.a11y_description, false)
 	set_node_style(ctx, n, opts.style)

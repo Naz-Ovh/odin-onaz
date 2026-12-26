@@ -196,7 +196,6 @@ undo_restore :: proc(ctx: ^Context, n: ^Node, snap_text: string, caret: i32, anc
 	n.caret = snap_boundary(ctx, snap_text, clamp(caret, 0, i32(new_len)))
 	n.anchor = snap_boundary(ctx, snap_text, clamp(anchor, 0, i32(new_len)))
 	n.pending_text = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 

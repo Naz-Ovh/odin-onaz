@@ -8,6 +8,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Button_Group_Opts: vertical stacks the buttons top-to-bottom,
 // rounding/corners give the group's outer corners.
@@ -219,23 +220,23 @@ paint_border_corners :: proc(ctx: ^Context, rect: canvas.Rect, corners: canvas.C
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	bw := max(1, scale_px(ctx, 1))
 	// Clip to the rect: the centred stroke and the bottom-line
 	// caps AA-spill up to a pixel outside it, which partial
 	// repaint (damage = the rect) could never reproduce — the
 	// border is documented as inside the rect.
-	saved_clip := c.clip
-	c.clip = rect_inter(saved_clip, rect)
-	canvas.stroke_rounded_rect_corners(c, rect, corners, bw, main)
+	if !dl.push_clip(ctx.dl, rect) {
+		return
+	}
+	defer { _ = dl.pop_clip(ctx.dl) }
+	dl.stroke_rounded_rect_corners(ctx.dl, rect, corners, bw, main)
 	if bottom != main && i64(rect.w) > i64(corners.bl) + i64(corners.br) {
 		y := f32(rect.y + rect.h) - 0.5
-		canvas.stroke_line(
-			c,
+		dl.stroke_line(
+			ctx.dl,
 			f32(rect.x + corners.bl), y,
 			f32(rect.x + rect.w - 1 - corners.br), y,
 			f32(bw), bottom,
 		)
 	}
-	c.clip = saved_clip
 }

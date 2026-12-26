@@ -6,6 +6,7 @@ package app
 import "core:mem"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import plat "onaz:platform"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
@@ -116,8 +117,11 @@ test_anim_wake_needed_idle_and_active :: proc(t: ^testing.T) {
 	pixels := make([]u32, 100 * 60)
 	defer delete(pixels)
 	ctx: ui.Context
+	dlist: dl.List
+	dl.init(&dlist)
+	defer dl.destroy(&dlist)
 	testing.expect(t, ui.context_init(&ctx, {
-		nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, anims = anims, theme = &th, text = stub_text(),
+		nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &dlist, anims = anims, theme = &th, text = stub_text(),
 	}) == nil, "ctx init")
 	surface := canvas.canvas_make(pixels, 100, 60, 100)
 
@@ -180,7 +184,10 @@ test_frame_target_fallback_and_stale_damage :: proc(t: ^testing.T) {
 	pixels := make([]u32, 100 * 80)
 	defer delete(pixels)
 	ctx: ui.Context
-	testing.expect(t, ui.context_init(&ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, theme = &th, text = stub_text()}) == nil, "ctx init")
+	dlist: dl.List
+	dl.init(&dlist)
+	defer dl.destroy(&dlist)
+	testing.expect(t, ui.context_init(&ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &dlist, theme = &th, text = stub_text()}) == nil, "ctx init")
 	surface := canvas.canvas_make(pixels, 100, 80, 100)
 	// Frame 1 settles the surface.
 	testing.expect(t, ui.frame_begin(&ctx, surface, 100, 80, 1000) == nil, "frame 1 begin")
@@ -243,7 +250,11 @@ test_runner_multi_window_idle_and_extra_deadline :: proc(t: ^testing.T) {
 	anims := make([]ui.Anim_Entry, 8)
 	defer delete(anims)
 	w1, w2: Window
-	testing.expect(t, ui.context_init(&w1.ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, anims = anims, theme = &th, text = stub_text()}) == nil, "ctx1")
+	dl.init(&w1.dl)
+	defer dl.destroy(&w1.dl)
+	dl.init(&w2.dl)
+	defer dl.destroy(&w2.dl)
+	testing.expect(t, ui.context_init(&w1.ctx, {nodes = nodes, strings_a = sa, strings_b = sb, damage = dmg, display_list = &w1.dl, anims = anims, theme = &th, text = stub_text()}) == nil, "ctx1")
 	nodes2 := make([]ui.Node, 16)
 	defer delete(nodes2)
 	sa2 := make([]u8, 1024)
@@ -254,7 +265,7 @@ test_runner_multi_window_idle_and_extra_deadline :: proc(t: ^testing.T) {
 	defer delete(dmg2)
 	anims2 := make([]ui.Anim_Entry, 8)
 	defer delete(anims2)
-	testing.expect(t, ui.context_init(&w2.ctx, {nodes = nodes2, strings_a = sa2, strings_b = sb2, damage = dmg2, anims = anims2, theme = &th, text = stub_text()}) == nil, "ctx2")
+	testing.expect(t, ui.context_init(&w2.ctx, {nodes = nodes2, strings_a = sa2, strings_b = sb2, damage = dmg2, display_list = &w2.dl, anims = anims2, theme = &th, text = stub_text()}) == nil, "ctx2")
 	_ = ui.context_tick(&w1.ctx, 1000)
 	_ = ui.context_tick(&w2.ctx, 1000)
 	append(&r.windows, &w1)

@@ -4,28 +4,29 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // paint_stepper draws the pill, zone glyphs and centred value.
 paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
+	dec, inc := stepper_zones(ctx, n)
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
 	fill := ctx.theme.surface
 	if n.c_disabled {
 		fill = disabled_bg_of(ctx)
 	} else if n.pressed {
 		fill = ctx.theme.pressed
-	} else if hover_part_is(ctx, n, .Stepper_Dec) || hover_part_is(ctx, n, .Stepper_Inc) {
+	} else if n.hovered && ctx.ptr_valid && (rect_contains(dec, ctx.ptr_x, ctx.ptr_y) || rect_contains(inc, ctx.ptr_x, ctx.ptr_y)) {
 		fill = tint(ctx.theme.surface, 0)
 	}
 	if u32(n.c_style.bg) != 0 && !n.c_disabled {
 		fill = n.c_style.bg
 	}
-	canvas.fill_rounded_rect(c, rect, rad, fill)
+	dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
 	border_col := theme.line_strong_of(ctx.theme)
 	if u32(n.c_style.border) != 0 && !n.c_disabled {
 		border_col = n.c_style.border
@@ -34,9 +35,8 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 		border_col = ctx.theme.border
 	}
 	paint_border_corners(ctx, rect, canvas.corners_all(rad), border_col, border_col)
-	dec, inc := stepper_zones(ctx, n)
-	stepper_paint_zone_hover(ctx, n, dec, .Stepper_Dec)
-	stepper_paint_zone_hover(ctx, n, inc, .Stepper_Inc)
+	stepper_paint_zone_hover(ctx, n, dec)
+	stepper_paint_zone_hover(ctx, n, inc)
 	stepper_paint_glyph(ctx, n, dec, false)
 	stepper_paint_glyph(ctx, n, inc, true)
 	buf: [16]u8
@@ -56,16 +56,15 @@ paint_stepper :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 // stepper_paint_zone_hover fills a hovered/pressed end zone.
-stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect, part: Hover_Part_Kind) {
+stepper_paint_zone_hover :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect) {
 	if n.c_disabled || zone.w <= 0 || zone.h <= 0 {
 		return
 	}
-	c := &ctx.surface
-	inside := hover_part_is(ctx, n, part)
+	inside := n.hovered && ctx.ptr_valid && rect_contains(zone, ctx.ptr_x, ctx.ptr_y)
 	if n.pressed && inside {
-		canvas.fill_rounded_rect(c, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.pressed)
+		dl.fill_rounded_rect(ctx.dl, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.pressed)
 	} else if inside {
-		canvas.fill_rounded_rect(c, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.hover)
+		dl.fill_rounded_rect(ctx.dl, zone, scale_px(ctx, theme.radius_s_of(ctx.theme)), ctx.theme.hover)
 	}
 }
 
@@ -86,10 +85,9 @@ stepper_paint_glyph :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect, inc: boo
 	cy := f32(zone.y) + f32(zone.h) / 2
 	half := min(f32(zone.w), f32(zone.h)) / 4
 	w := f32(max(1, scale_px(ctx, 2)))
-	c := &ctx.surface
-	canvas.stroke_line(c, cx - half, cy, cx + half, cy, w, col)
+	dl.stroke_line(ctx.dl, cx - half, cy, cx + half, cy, w, col)
 	if inc {
-		canvas.stroke_line(c, cx, cy - half, cx, cy + half, w, col)
+		dl.stroke_line(ctx.dl, cx, cy - half, cx, cy + half, w, col)
 	}
 }
 
@@ -97,7 +95,6 @@ stepper_paint_glyph :: proc(ctx: ^Context, n: ^Node, zone: canvas.Rect, inc: boo
 // chip (empty) or clear glyph (non-empty) at the right inset.
 paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	rad := scale_px(ctx, theme.radius_m_of(ctx.theme))
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
@@ -107,7 +104,7 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	} else if u32(n.c_style.bg) != 0 {
 		fill = n.c_style.bg
 	}
-	canvas.fill_rounded_rect(c, rect, rad, fill)
+	dl.fill_rounded_rect(ctx.dl, rect, rad, fill)
 	if n.c_invalid && !n.c_disabled {
 		main := danger_border_of(ctx)
 		paint_border_corners(ctx, rect, canvas.corners_all(rad), main, shade(main, 85, 100))
@@ -133,7 +130,7 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		isize := min(scale_px(ctx, 14), rect.h)
 		if isize > 0 {
 			icol := ctx.theme.disabled if n.c_disabled else theme.faint_of(ctx.theme)
-			draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
 	}
 	text := committed_text(ctx, n)
@@ -157,7 +154,7 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
 		top := base - ascent
-		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	search_paint_adornment(ctx, n)
 	return err
@@ -178,20 +175,19 @@ search_paint_selection :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: 
 	interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
 	sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
 	if rect_area(sel) {
-		canvas.fill_rect(&ctx.surface, sel, ctx.theme.selection)
+		dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
 	}
 	return nil
 }
 
 // search_paint_adornment paints the hint chip or clear glyph.
 search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
-	c := &ctx.surface
 	if crect, ok := search_clear_rect(ctx, n); ok {
 		col := theme.faint_of(ctx.theme)
 		if n.c_disabled {
 			col = ctx.theme.disabled
-		} else if hover_part_is(ctx, n, .Search_Clear) {
-			canvas.fill_circle(c, f32(crect.x) + f32(crect.w) / 2, f32(crect.y) + f32(crect.h) / 2, f32(crect.w) / 2, ctx.theme.hover)
+		} else if n.hovered && ctx.ptr_valid && rect_contains(crect, ctx.ptr_x, ctx.ptr_y) {
+			dl.fill_circle(ctx.dl, f32(crect.x) + f32(crect.w) / 2, f32(crect.y) + f32(crect.h) / 2, f32(crect.w) / 2, ctx.theme.hover)
 			col = ctx.theme.text
 		}
 		inset := f32(crect.w) / 4
@@ -200,13 +196,13 @@ search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 		x1 := f32(crect.x + crect.w) - inset
 		y1 := f32(crect.y + crect.h) - inset
 		w := f32(max(1, scale_px(ctx, 2)))
-		canvas.stroke_line(c, x0, y0, x1, y1, w, col)
-		canvas.stroke_line(c, x0, y1, x1, y0, w, col)
+		dl.stroke_line(ctx.dl, x0, y0, x1, y1, w, col)
+		dl.stroke_line(ctx.dl, x0, y1, x1, y0, w, col)
 		return
 	}
 	if hrect, ok := search_hint_rect(ctx, n); ok {
 		rad := scale_px(ctx, theme.radius_s_of(ctx.theme))
-		canvas.fill_rounded_rect(c, hrect, rad, theme.surface_2_of(ctx.theme))
+		dl.fill_rounded_rect(ctx.dl, hrect, rad, theme.surface_2_of(ctx.theme))
 		main := theme.line_strong_of(ctx.theme)
 		paint_border_corners(ctx, hrect, canvas.corners_all(rad), main, main)
 		style := committed_style(ctx, n, false)

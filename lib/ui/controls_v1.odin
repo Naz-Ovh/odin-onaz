@@ -401,7 +401,6 @@ slider_set_committed :: proc(ctx: ^Context, n: ^Node, v: f32) -> bool {
 	n.c_slider_val = v
 	n.pending_slider_val = v
 	n.pending_slider = true
-	add_damage(ctx, n.c_rect)
 	return true
 }
 

@@ -438,3 +438,78 @@ test_list_table_no_allocations :: proc(t: ^testing.T) {
 	testing.expect(t, st.calls <= 60, "guarded frame still queries only visible rows")
 	_ = canvas.Color(0)
 }
+
+Sort_Stale_App :: struct {
+	cols:     [2]Table_Column,
+	order:    [3]string,
+	reversed: bool,
+	sort_col: int,
+}
+
+sort_stale_cell :: proc(user: rawptr, row: int, col: int, buf: []u8) -> string {
+	_ = buf
+	app := cast(^Sort_Stale_App)user
+	if row < 0 || row >= len(app.order) {
+		return ""
+	}
+	idx := len(app.order) - 1 - row if app.reversed else row
+	if col == 0 {
+		return app.order[idx]
+	}
+	return "1" if idx == 0 else ("2" if idx == 1 else "3")
+}
+
+// Re-ordering app-backed row strings without changing Table node
+// properties (including after a header click) must never leave stale rows.
+@(test)
+test_table_sort_no_stale_rows :: proc(t: ^testing.T) {
+	part := rig_make(t)
+	full := rig_make(t)
+	defer rig_free(part)
+	defer rig_free(full)
+	st: Sort_Stale_App
+	st.cols[0] = {"Name", 90, 48, .Left, true, false, 0}
+	st.cols[1] = {"Val", 60, 48, .Right, true, false, 0}
+	st.order = {"Alpha", "Beta", "Gamma"}
+	st.sort_col = 0
+
+	render := proc(t: ^testing.T, r: ^Rig, st: ^Sort_Stale_App, force_full: bool) -> Table_Result {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		if force_full {
+			for &p in r.pixels { p = 0xDEADBEEF }
+			testing.expect(t, context_damage_all(&r.ctx) == nil)
+		}
+		_ = column(&r.ctx, "root", {pad = 8, grow = 1})
+		tres, terr := table(&r.ctx, "tbl", st.cols[:], len(st.order), -1, st, sort_stale_cell, {grow = 1, sort_col = st.sort_col})
+		testing.expect(t, terr == nil)
+		_ = end(&r.ctx)
+		cm, fe := frame_end(&r.ctx)
+		testing.expect(t, cm && fe == nil)
+		if context_needs_ack(&r.ctx) {
+			testing.expect(t, context_present_ack(&r.ctx, true) == nil)
+		}
+		return tres
+	}
+
+	_ = render(t, part, &st, false)
+	// Click sortable header column 0, then reorder app-backed data while
+	// keeping sort_col/Table node properties unchanged on the next frame.
+	tidx := find_id(&part.ctx, "tbl")
+	testing.expect(t, tidx > 0)
+	trect := part.ctx.nodes[tidx].c_rect
+	click(t, part, trect.x + 20, trect.y + 8)
+	res := render(t, part, &st, false)
+	testing.expect(t, res.sort_changed, "header click reported sort_changed")
+	st.reversed = true
+	// Next frame keeps Table opts identical (same sort_col=0, sort_desc=false);
+	// only the strings returned by get_cell change.
+	_ = render(t, part, &st, false)
+	_ = render(t, full, &st, true)
+	mismatch := 0
+	for i in 0..<len(part.pixels) {
+		if part.pixels[i] != full.pixels[i] {
+			mismatch += 1
+		}
+	}
+	testing.expect_value(t, mismatch, 0)
+}

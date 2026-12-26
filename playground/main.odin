@@ -148,6 +148,7 @@ run_window :: proc(opts: Options) -> int {
 	a11y := a11y_pools_make(true)
 	defer a11y_pools_destroy(&a11y)
 	state: inspector.State
+	defer inspector.destroy(&state)
 	if !inspector.init_with_a11y(&state, text_bridge.iface(&bridge), opts.component, measure_cache, para_cache, anims, a11y.nodes, a11y.prev, a11y.changes, a11y.overrides) {
 		fmt.eprintfln("onaz-playground: inspector init failed for %q", opts.component)
 		return 1

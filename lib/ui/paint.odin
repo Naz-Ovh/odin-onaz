@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 cpad_px :: proc(ctx: ^Context, n: ^Node) -> i32 {
@@ -118,13 +119,12 @@ paint_border :: proc(ctx: ^Context, rect: canvas.Rect, radius: i32, main: canvas
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	bw := max(1, scale_px(ctx, 1))
-	canvas.stroke_rounded_rect(c, rect, radius, bw, main)
+	dl.stroke_rounded_rect(ctx.dl, rect, radius, bw, main)
 	if bottom != main && rect.w > 2 * radius {
 		y := f32(rect.y + rect.h) - 0.5
-		canvas.stroke_line(
-			c,
+		dl.stroke_line(
+			ctx.dl,
 			f32(rect.x + radius), y,
 			f32(rect.x + rect.w - 1 - radius), y,
 			f32(bw), bottom,
@@ -141,41 +141,81 @@ record_failed :: proc(ctx: ^Context, r: canvas.Rect) {
 	}
 }
 
-// paint_frame paints every damage rect and arms the ack gate.
-// Returns the first paint error (nil when clean).
+Ui_Dl_Text_State :: struct {
+	ctx: ^Context,
+	err: Error,
+}
+
+ui_dl_text_proc :: proc(
+	user: rawptr,
+	c: ^canvas.Canvas,
+	x, baseline: i32,
+	str: string,
+	color: canvas.Color,
+	max_w: i32,
+	font: u64,
+) {
+	st := cast(^Ui_Dl_Text_State)user
+	if st == nil || st.ctx == nil {
+		return
+	}
+	style := unpack_text_style(font)
+	_, err := st.ctx.text.draw(st.ctx.text.ctx, c, x, baseline, str, style, color, max_w)
+	if err != nil && st.err == nil {
+		st.err = Ui_Error.Text_Failed
+	}
+}
+
+// paint_frame records the committed tree into ctx.dl, computes
+// changed rects via dl.changed, and repaints only those rects.
 paint_frame :: proc(ctx: ^Context) -> Error {
-	rects := canvas.damage_rects(&ctx.damage)
-	if len(rects) == 0 {
+	if ctx.dl == nil {
+		return Ui_Error.Bad_Config
+	}
+	if !ctx.ui_dirty && !ctx.dl_force_full && ctx.dl.has_previous && len(canvas.damage_rects(&ctx.damage)) == 0 {
+		ctx.dl_paint_ok = true
 		ctx.needs_ack = false
 		return nil
 	}
+	ctx.ui_dirty = false
+	dl.begin(ctx.dl, ctx.dmg_w, ctx.dmg_h)
+	dl.clear(ctx.dl, ctx.theme.bg)
+	first := paint_node(ctx, 0)
+	paint_focus_outline(ctx)
+	paint_combo_popups(ctx)
+	if ctx.dl_force_full {
+		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
+		ctx.dl_force_full = false
+	}
+	cerr := dl.changed(ctx.dl, &ctx.damage)
+	if cerr != .None {
+		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
+	}
+	rects := canvas.damage_rects(&ctx.damage)
+	if len(rects) == 0 {
+		if cerr == .None && first == nil {
+			dl.commit(ctx.dl)
+		}
+		ctx.dl_paint_ok = (cerr == .None && first == nil)
+		ctx.needs_ack = false
+		return first
+	}
 	ctx.failed_n = 0
 	ctx.failed_over = false
-	first: Error = nil
-	for r in rects {
-		ctx.paint_rect = r
-		ctx.painting = true
-		canvas.set_clip(&ctx.surface, r)
-		clear_rect_pixels(ctx, r)
-		perr := paint_node(ctx, 0)
-		// Focus outline paints last, over every sibling, so its
-		// outer row cannot be overpainted by the next widget.
-		paint_focus_outline(ctx)
-		// Combo popup layer (U11 R2): open dropdowns paint
-		// after every node, over later siblings, clipped to
-		// the current damage rect (window-clipped panel).
-		paint_combo_popups(ctx)
-		if perr != nil {
-			record_failed(ctx, r)
-			if first == nil {
-				first = perr
-			}
-		}
-	}
-	canvas.reset_clip(&ctx.surface)
+	text_cb_state := Ui_Dl_Text_State{ctx = ctx}
+	ctx.painting = true
+	perr := dl.paint(ctx.dl, &ctx.surface, rects, ui_dl_text_proc, &text_cb_state)
 	ctx.painting = false
+	paint_err: Error = first
+	if text_cb_state.err != nil && paint_err == nil {
+		paint_err = text_cb_state.err
+	}
+	if (cerr != .None || perr != .None) && paint_err == nil {
+		paint_err = Ui_Error.Bad_Input
+	}
+	ctx.dl_paint_ok = (cerr == .None && perr == .None && text_cb_state.err == nil && first == nil)
 	ctx.needs_ack = true
-	return first
+	return paint_err
 }
 
 // focus_ring_geom returns the 1-logical-px border width (bw),
@@ -212,17 +252,31 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 	if !n.c_visible && idx != 0 {
 		return nil
 	}
-	c := &ctx.surface
-	saved_clip := c.clip
+	pushed := false
 	if idx != 0 {
-		// Nothing in this subtree can paint into the current
-		// damage rect: every paint below is clipped by the
-		// c_clip chain, so prune the whole subtree at once.
-		visible := canvas.intersect(n.c_clip, ctx.paint_rect)
-		if visible.w <= 0 || visible.h <= 0 {
+		// Prune subtrees entirely outside the viewport before recording.
+		vis := canvas.intersect(n.c_clip, {0, 0, ctx.dmg_w, ctx.dmg_h})
+		if vis.w <= 0 || vis.h <= 0 {
 			return nil
 		}
-		c.clip = rect_inter(saved_clip, n.c_clip)
+		if n.c_first < 0 {
+			r := n.c_rect
+			if r.x + r.w <= vis.x || r.x >= vis.x + vis.w ||
+			   r.y + r.h + 32 <= vis.y || r.y - 32 >= vis.y + vis.h {
+				return nil
+			}
+		}
+		if ctx.nodes[n.c_parent].c_clip != n.c_clip {
+			pushed = dl.push_clip(ctx.dl, n.c_clip)
+			if !pushed {
+				return Ui_Error.Bad_Input
+			}
+		}
+	}
+	defer {
+		if pushed {
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 	rect := n.c_rect
 	bg := widget_bg(ctx, n)
@@ -230,17 +284,17 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		if n.kind == .Button {
 			// Per-corner fill matches the per-corner border, so
 			// no square background corners poke out past it.
-			canvas.fill_rounded_rect_corners(c, rect, effective_button_corners(ctx, n), bg)
+			dl.fill_rounded_rect_corners(ctx.dl, rect, effective_button_corners(ctx, n), bg)
 		} else if n.kind == .Container || n.kind == .Card || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Segmented || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Settings_Card {
-			canvas.fill_rounded_rect_corners(c, rect, container_corners(ctx, n, rect), bg)
+			dl.fill_rounded_rect_corners(ctx.dl, rect, container_corners(ctx, n, rect), bg)
 		} else if n.kind == .Text_Field {
-			canvas.fill_rounded_rect(c, rect, text_field_radius(ctx, n), bg)
+			dl.fill_rounded_rect(ctx.dl, rect, text_field_radius(ctx, n), bg)
 		} else if n.kind == .Text_Area || n.kind == .File_Picker {
-			canvas.fill_rounded_rect(c, rect, scale_px(ctx, ctx.theme.radius), bg)
+			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, ctx.theme.radius), bg)
 		} else if n.c_style.has_radius {
-			canvas.fill_rounded_rect(c, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
+			dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, max(0, n.c_style.radius)), bg)
 		} else {
-			canvas.fill_rect(c, rect, bg)
+			dl.fill_rect(ctx.dl, rect, bg)
 		}
 	}
 	first := paint_widget(ctx, idx)
@@ -269,7 +323,6 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 			first = e
 		}
 	}
-	c.clip = saved_clip
 	return first
 }
 
@@ -349,12 +402,12 @@ paint_focus_outline :: proc(ctx: ^Context) {
 		}
 		band = blend_color(backdrop, band, ft)
 	}
-	c := &ctx.surface
-	base_clip := c.clip
-	c.clip = rect_inter(base_clip, ancestor_clip_of(ctx, idx))
+	if !dl.push_clip(ctx.dl, ancestor_clip_of(ctx, idx)) {
+		return
+	}
 	orect := focus_outset_rect(ctx, rect)
-	canvas.stroke_rounded_rect_corners(c, orect, canvas.Corner_Radii{corners.tl + outer, corners.tr + outer, corners.br + outer, corners.bl + outer}, ring, band)
-	c.clip = base_clip
+	dl.stroke_rounded_rect_corners(ctx.dl, orect, canvas.Corner_Radii{corners.tl + outer, corners.tr + outer, corners.br + outer, corners.bl + outer}, ring, band)
+	_ = dl.pop_clip(ctx.dl)
 }
 
 widget_bg :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {

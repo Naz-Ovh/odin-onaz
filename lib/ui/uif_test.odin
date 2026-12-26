@@ -8,6 +8,7 @@ package ui
 
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 @(test)
@@ -106,7 +107,12 @@ test_uif_tile_label_baseline_centred :: proc(t: ^testing.T) {
 	defer rig_free(r)
 	r.ctx.surface = rig_canvas(r)
 	box := canvas.Rect{20, 20, 32, 20}
+	dl.begin(&r.dl, 200, 200)
 	lt_paint_tile_label(&r.ctx, box, "MP4")
+	cb := Ui_Dl_Text_State{ctx = &r.ctx}
+	rects := [1]canvas.Rect{box}
+	testing.expect(t, dl.paint(&r.dl, &r.ctx.surface, rects[:], ui_dl_text_proc, &cb) == .None)
+	dl.commit(&r.dl)
 	sty := text_style(&r.ctx, false)
 	sty.size_px = scale_px(&r.ctx, 10)
 	sty.weight = 600

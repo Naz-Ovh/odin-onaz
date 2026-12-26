@@ -7,6 +7,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // App_Icon is one app-owned stroked glyph. subpaths are
 // polylines in design coordinates (the iconc 24-unit grid by
@@ -101,6 +102,25 @@ draw_icon_ref :: proc(c: ^canvas.Canvas, ref: Icon_Ref, x, y, size: i32, color: 
 	}
 	if ref.has_builtin {
 		canvas.draw_icon(c, ref.builtin, x, y, size, color)
+	}
+}
+
+// record_app_icon records icon into l scaled to the size square at (x, y).
+record_app_icon :: proc(l: ^dl.List, icon: ^App_Icon, x, y, size: i32, color: canvas.Color) {
+	if l == nil || icon == nil || size <= 0 || len(icon.subpaths) == 0 || u32(color) >> 24 == 0 {
+		return
+	}
+	dl.draw_line_icon(l, icon.subpaths, x, y, size, app_icon_design_size(icon), app_icon_stroke(icon), color)
+}
+
+// record_icon_ref records ref (app glyph first, then built-in) into l.
+record_icon_ref :: proc(l: ^dl.List, ref: Icon_Ref, x, y, size: i32, color: canvas.Color) {
+	if ref.app != nil {
+		record_app_icon(l, ref.app, x, y, size, color)
+		return
+	}
+	if ref.has_builtin {
+		dl.draw_icon(l, ref.builtin, x, y, size, color)
 	}
 }
 

@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -151,6 +152,7 @@ World :: struct {
 	strings_a: []u8,
 	strings_b: []u8,
 	damage:   []canvas.Rect,
+	dl:       dl.List,
 	anims:    []ui.Anim_Entry,
 	alloc:    runtime.Allocator,
 	w, h:     i32,
@@ -183,11 +185,13 @@ world_init :: proc(
 		return ui.Ui_Error.Bad_Config
 	}
 	w.surface = canvas.canvas_make(w.pixels, width, height, width)
+	dl.init(&w.dl, alloc)
 	cfg := ui.Config{
 		nodes     = w.nodes,
 		strings_a = w.strings_a,
 		strings_b = w.strings_b,
 		damage    = w.damage,
+		display_list = &w.dl,
 		theme     = &w.theme,
 		text      = iface,
 		anims     = w.anims,
@@ -204,6 +208,7 @@ world_destroy :: proc(w: ^World) {
 		return
 	}
 	alloc := w.alloc
+	dl.destroy(&w.dl)
 	if w.anims != nil { delete(w.anims, alloc) }
 	if w.damage != nil { delete(w.damage, alloc) }
 	if w.strings_b != nil { delete(w.strings_b, alloc) }

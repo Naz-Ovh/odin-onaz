@@ -165,7 +165,7 @@ ensure_capacity :: #force_inline proc(arr: ^[dynamic]$E, need: int) -> bool {
 		return true
 	}
 	cur := cap(arr^)
-	step := max(cur / 16, 4)
+	step := max(cur / 16, 256)
 	new_cap := max(need, cur + step)
 	return reserve(arr, new_cap) == nil
 }

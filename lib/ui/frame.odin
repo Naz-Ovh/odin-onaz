@@ -48,15 +48,11 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	if ctx.frame_stamp == 0 {
 		init_slab(ctx)
 		ctx.focus_idx, ctx.capture_idx, ctx.hover_idx = -1, -1, -1
-		hover_part_reset(ctx)
 		ctx.frame_stamp = 1
 	}
 	ctx.stage_high = 0
 	ctx.latched = nil
 	ctx.in_frame = true
-	if ctx.combo_panel_valid && rect_area(ctx.combo_panel_rect) {
-		add_damage(ctx, ctx.combo_panel_rect)
-	}
 	root := &ctx.nodes[0]
 	root.seen = ctx.frame_stamp
 	root.s_first = -1
@@ -65,16 +61,22 @@ frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, view
 	root.s_parent = -1
 	ctx.stack[0] = 0
 	ctx.stack_len = 1
+	if ctx.canvas_view_dirty {
+		ctx.canvas_view_ver += 1
+		if ctx.canvas_view_ver == 0 {
+			ctx.canvas_view_ver = 1
+		}
+		ctx.canvas_view_dirty = false
+		ctx.ui_dirty = true
+	}
 	for i in 0..<ctx.canvas_dmg_n {
 		add_damage(ctx, ctx.canvas_dmg[i])
 	}
 	ctx.canvas_dmg_n = 0
 	anim_sync(ctx)
-	anim_damage_active(ctx)
 	if resized || previous_scale != scale_permille {
-		// Full repaint covers any old outline; prev device-px
-		// bounds are meaningless at the new size/scale.
-		ctx.prev_focus_valid = false
+		ctx.dl_force_full = true
+		ctx.ui_dirty = true
 		add_damage(ctx, {0, 0, dw, dh})
 	}
 	if ctx.latched != nil {
@@ -207,9 +209,8 @@ rollback_frame :: proc(ctx: ^Context) {
 // actions, and repairs focus/capture into the survivors.
 commit_frame :: proc(ctx: ^Context) {
 	stamp := ctx.frame_stamp
-	// Most frames have no open combo and no removed node, so the
-	// passes for them run only when this pass has seen one.
-	has_open_combo, has_removed := false, false
+	has_removed := false
+	any_changed := false
 	for i in 0..<len(ctx.nodes) {
 		n := &ctx.nodes[i]
 		if !n.used {
@@ -221,15 +222,13 @@ commit_frame :: proc(ctx: ^Context) {
 		}
 		new_content_w := s_content_w(n, ctx)
 		new_content_h := s_content_h(n, ctx)
-		// A scrollbar depends on the content size alone. Other containers
-		// look the same, and repainting them would cost the whole window.
-		scrollbar_changed := n.kind == .Scroll_Area &&
-			(n.content_w != new_content_w || n.content_h != new_content_h)
-		if n.staged_new || n.prop_changed || n.c_rect != n.s_rect ||
-		   n.c_clip != n.s_clip || scrollbar_changed {
-			// Clip separately: the span between distant positions may exceed i32.
-			add_damage(ctx, n.c_rect)
-			add_damage(ctx, n.s_rect)
+		if !any_changed {
+			scrollbar_changed := n.kind == .Scroll_Area &&
+				(n.content_w != new_content_w || n.content_h != new_content_h)
+			if n.staged_new || n.prop_changed || n.c_rect != n.s_rect ||
+			   n.c_clip != n.s_clip || scrollbar_changed || n.ext_set {
+				any_changed = true
+			}
 		}
 		consume_pending(ctx, n)
 		n.c_parent = n.s_parent
@@ -307,28 +306,18 @@ commit_frame :: proc(ctx: ^Context) {
 		n.staged_new = false
 		n.prop_changed = false
 		n.ext_set = false
-		if n.kind == .Combo_Box && n.c_value && !n.c_disabled {
-			has_open_combo = true
-		}
-	}
-	// Open combo panels live outside the field rect: damage
-	// their (possibly flipped/moved) areas at the new rect.
-	if has_open_combo {
-		for i in 0..<len(ctx.nodes) {
-			n := &ctx.nodes[i]
-			if n.used && n.seen == stamp && n.kind == .Combo_Box && n.c_value && !n.c_disabled {
-				add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
-			}
-		}
 	}
 	if has_removed {
+		any_changed = true
 		for i in 1..<len(ctx.nodes) {
 			n := &ctx.nodes[i]
 			if n.used && n.seen != stamp {
-				add_damage(ctx, n.c_rect) // repaint the swept node's area
 				free_slot(ctx, i32(i))
 			}
 		}
+	}
+	if any_changed {
+		ctx.ui_dirty = true
 	}
 	ctx.pending_shortcut_set = false
 	ctx.pending_shortcut = ""
@@ -336,46 +325,6 @@ commit_frame :: proc(ctx: ^Context) {
 	ctx.commit_high = ctx.stage_high
 	ctx.stage_high = 0
 	repair_interaction(ctx)
-	damage_focus_bounds(ctx)
-}
-
-// damage_focus_bounds compares the current focus outline
-// snapshot (validity, expanded outset rect, ancestor outline
-// clip) with the previous commit's. Unchanged — the common
-// stable-idle case — adds no damage at all. On any change
-// (focus gained/lost/moved, node swept or disabled, layout or
-// scroll moved the rect, clip-only change) it damages the
-// actual old outset (ghost pixels repaint) and the actual new
-// outset, then snapshots the new state. Theme colour swaps go
-// through context_theme_changed's full damage and need no
-// outline damage here. Runs inside commit_frame, after
-// repair_interaction has settled focus, before paint_frame.
-// Plain rects only — no node references are retained.
-damage_focus_bounds :: proc(ctx: ^Context) {
-	cur_valid := false
-	cur_outset: canvas.Rect
-	cur_clip: canvas.Rect
-	if ctx.focus_idx >= 0 && node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
-		n := &ctx.nodes[ctx.focus_idx]
-		if focusable_kind(n.kind) && n.c_visible && rect_area(n.c_rect) && focus_outline_visible(ctx, n) {
-			cur_outset = focus_outset_rect(ctx, n.c_rect)
-			cur_clip = ancestor_clip_of(ctx, ctx.focus_idx)
-			cur_valid = true
-		}
-	}
-	if cur_valid == ctx.prev_focus_valid &&
-	   (!cur_valid || (cur_outset == ctx.prev_focus_outset && cur_clip == ctx.prev_focus_clip)) {
-		return // unchanged outline: no damage, idle stays idle
-	}
-	if ctx.prev_focus_valid {
-		add_damage(ctx, ctx.prev_focus_outset)
-	}
-	if cur_valid {
-		add_damage(ctx, cur_outset)
-	}
-	ctx.prev_focus_outset = cur_outset
-	ctx.prev_focus_clip = cur_clip
-	ctx.prev_focus_valid = cur_valid
 }
 
 // s_content_w/h read staged content sizes computed by layout. They
@@ -457,7 +406,6 @@ frame_end :: proc(ctx: ^Context) -> (bool, Error) {
 	ctx.in_frame = false
 	a11y_build(ctx)
 	anim_sync(ctx)
-	anim_damage_active(ctx)
 	perr := paint_frame(ctx)
 	return true, perr
 }

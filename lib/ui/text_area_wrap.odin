@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 // ---- soft-wrap geometry (wrap flag in the value field) ----
 
 // ta_wrap_flag reads the effective wrap flag: staged while a
@@ -47,7 +48,6 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 	}
 	_ = ch
 	ta_ensure_caret_visible(ctx, n)
-	add_damage(ctx, n.c_rect)
 }
 
 // ta_paint_lines_wrap draws visual lines of a wrapped area. The
@@ -83,7 +83,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 					x1 = interior.x + l.x + wrap_measure(ctx, display[l.start:seg_hi], style)
 				}
 				if x1 > x0 {
-					canvas.fill_rect(&ctx.surface, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
+					dl.fill_rect(ctx.dl, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
 				}
 			}
 		}
@@ -100,7 +100,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		if ch > 0 && top + ch > 0 && top < interior.h {
 			x := interior.x + cx
 			if x >= interior.x && x < interior.x + interior.w {
-				canvas.fill_rect(&ctx.surface, {x, interior.y + top, max(1, scale_px(ctx, 1)), ch}, ctx.theme.focus)
+				dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), ch}, ctx.theme.focus)
 			}
 		}
 	}
@@ -187,6 +187,6 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 		x1 = interior.x + w
 	}
 	if x1 > x0 {
-		canvas.fill_rect(&ctx.surface, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
+		dl.fill_rect(ctx.dl, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)
 	}
 }

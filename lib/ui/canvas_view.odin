@@ -13,6 +13,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 // Canvas_Draw_Fn paints the view. rect and damage are device
 // pixels; damage rects are intersected with rect and the
@@ -107,6 +108,7 @@ canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> E
 	n.s_value = opts.focusable
 	n.s_img_opt_w = opts.width
 	n.s_img_opt_h = opts.height
+	ctx.ui_dirty = true
 	return nil
 }
 
@@ -133,8 +135,14 @@ canvas_view_damage :: proc(ctx: ^Context, h: Node_Handle, rel: canvas.Rect) -> E
 			ctx.canvas_dmg[ctx.canvas_dmg_n] = r
 			ctx.canvas_dmg_n += 1
 		}
+		ctx.canvas_view_dirty = true
 		return nil
 	}
+	ctx.canvas_view_ver += 1
+	if ctx.canvas_view_ver == 0 {
+		ctx.canvas_view_ver = 1
+	}
+	ctx.ui_dirty = true
 	add_damage(ctx, r)
 	if ctx.latched != nil {
 		return ctx.latched
@@ -159,20 +167,27 @@ measure_canvas_view :: proc(ctx: ^Context, n: ^Node) -> Error {
 	return nil
 }
 
-// paint_canvas_view invokes the app draw proc over the current
-// damage intersection, clipped by the canvas clip paint_node
-// already installed.
+ui_canvas_view_custom :: proc(user: rawptr, c: ^canvas.Canvas, rect: canvas.Rect) {
+	cbs := cast(^Canvas_Cbs)user
+	if cbs == nil || cbs.draw == nil || !rect_area(rect) {
+		return
+	}
+	dmg := canvas.intersect(c.clip, rect)
+	if !rect_area(dmg) {
+		return
+	}
+	dlist := [1]canvas.Rect{dmg}
+	cbs.draw(cbs.user, c, rect, dlist[:])
+}
+
+// paint_canvas_view records the app draw proc as a display list
+// custom command versioned by ctx.canvas_view_ver.
 paint_canvas_view :: proc(ctx: ^Context, n: ^Node) -> Error {
 	cbs := canvas_cbs_of(n)
 	if cbs == nil || cbs.draw == nil || !rect_area(n.c_rect) {
 		return nil
 	}
-	dmg := canvas.intersect(canvas.intersect(ctx.paint_rect, n.c_rect), n.c_clip)
-	if !rect_area(dmg) {
-		return nil
-	}
-	dlist := [1]canvas.Rect{dmg}
-	cbs.draw(cbs.user, &ctx.surface, n.c_rect, dlist[:])
+	dl.custom(ctx.dl, n.c_rect, ctx.canvas_view_ver, ui_canvas_view_custom, rawptr(cbs))
 	return nil
 }
 

@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 paint_widget :: proc(ctx: ^Context, idx: i32) -> Error {
@@ -118,14 +119,42 @@ baseline_for :: proc(ctx: ^Context, rect: canvas.Rect, style: Text_Style) -> i32
 	return rect.y + ascent + max(0, (rect.h - line_h) / 2)
 }
 
+// pack_text_style packs Text_Style losslessly into a display_list font key.
+pack_text_style :: proc(style: Text_Style) -> u64 {
+	v := u64(u32(style.size_px))
+	v |= u64(u16(style.weight)) << 32
+	if style.bold {
+		v |= 1 << 48
+	}
+	if style.italic {
+		v |= 1 << 49
+	}
+	return v
+}
+
+// unpack_text_style restores a Text_Style packed by pack_text_style.
+unpack_text_style :: proc(font: u64) -> Text_Style {
+	return Text_Style{
+		size_px = i32(u32(font)),
+		weight  = i16(u16(font >> 32)),
+		bold    = (font & (1 << 48)) != 0,
+		italic  = (font & (1 << 49)) != 0,
+	}
+}
+
 draw_text :: proc(ctx: ^Context, x: i32, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> Error {
 	if len(text) == 0 || max_w <= 0 {
 		return nil
 	}
-	_, err := ctx.text.draw(ctx.text.ctx, &ctx.surface, x, baseline, text, style, color, max_w)
-	if err != nil {
-		return Ui_Error.Text_Failed
+	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	pad_y := max(max(ascent / 2, line_h / 2), 4)
+	bounds := canvas.Rect{
+		sat_i32(i64(x) - 2),
+		sat_i32(i64(baseline) - i64(ascent) - i64(pad_y)),
+		sat_add(max_w, 4),
+		sat_i32(i64(ascent) + i64(descent) + i64(pad_y) * 2),
 	}
+	dl.text(ctx.dl, bounds, x, baseline, text, color, max_w, pack_text_style(style))
 	return nil
 }
 
@@ -224,7 +253,6 @@ paint_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	pad := cpad_px(ctx, n)
 	box := scale_px(ctx, 16)
@@ -234,13 +262,13 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 	brect := canvas.Rect{bx, by, box, box}
 	rad := scale_px(ctx, ctx.theme.radius)
 	if n.c_disabled {
-		canvas.fill_rounded_rect(c, brect, rad, disabled_bg_of(ctx))
+		dl.fill_rounded_rect(ctx.dl, brect, rad, disabled_bg_of(ctx))
 		paint_border(ctx, brect, rad, ctx.theme.border, ctx.theme.border)
 	} else if n.c_value || n.c_indet {
-		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.accent)
+		dl.fill_rounded_rect(ctx.dl, brect, rad, ctx.theme.accent)
 		paint_border(ctx, brect, rad, ctx.theme.accent, shade(ctx.theme.accent, 7, 10))
 	} else {
-		canvas.fill_rounded_rect(c, brect, rad, ctx.theme.surface)
+		dl.fill_rounded_rect(ctx.dl, brect, rad, ctx.theme.surface)
 		outline := theme.control_outline_of(ctx.theme)
 		paint_border(ctx, brect, rad, outline, outline)
 	}
@@ -252,7 +280,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if n.c_disabled {
 			mark = ctx.theme.disabled
 		}
-		canvas.stroke_line(c, f32(bx) + 3.5 * u, f32(by) + 8 * u, f32(bx) + 12.5 * u, f32(by) + 8 * u, f32(max(1, scale_px(ctx, 2))), mark)
+		dl.stroke_line(ctx.dl, f32(bx) + 3.5 * u, f32(by) + 8 * u, f32(bx) + 12.5 * u, f32(by) + 8 * u, f32(max(1, scale_px(ctx, 2))), mark)
 	} else if n.c_value {
 		// Real check mark in box coordinates (logical px scaled
 		// by the frame scale), drawn over the box fill.
@@ -266,7 +294,7 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if n.c_disabled {
 			mark = ctx.theme.disabled
 		}
-		canvas.stroke_polyline(c, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
+		dl.stroke_polyline(ctx.dl, pts[:], f32(max(1, scale_px(ctx, 2))), mark)
 	}
 	style := committed_style(ctx, n, false)
 	tx := bx + box + gap
@@ -276,7 +304,6 @@ paint_checkbox :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_progress :: proc(ctx: ^Context, n: ^Node) {
-	c := &ctx.surface
 	// Thin bar (scaled, clamped to the slot) centred in the
 	// rect; the slot around it stays transparent (container bg).
 	// Thickness is the committed logical px (default 4).
@@ -287,7 +314,7 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 	}
 	bar := canvas.Rect{n.c_rect.x, n.c_rect.y + (n.c_rect.h - bar_h) / 2, n.c_rect.w, bar_h}
 	radius := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
-	canvas.fill_rounded_rect(c, bar, radius, ctx.theme.track)
+	dl.fill_rounded_rect(ctx.dl, bar, radius, ctx.theme.track)
 	if n.c_prog_indet {
 		paint_progress_indeterminate(ctx, n, bar)
 		return
@@ -300,7 +327,7 @@ paint_progress :: proc(ctx: ^Context, n: ^Node) {
 		if n.c_disabled {
 			accent = ctx.theme.disabled
 		}
-		canvas.fill_rounded_rect(c, fr, radius, accent)
+		dl.fill_rounded_rect(ctx.dl, fr, radius, accent)
 	}
 }
 
@@ -317,7 +344,6 @@ text_field_radius :: proc(ctx: ^Context, n: ^Node) -> i32 {
 
 paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	n := &ctx.nodes[idx]
-	c := &ctx.surface
 	rect := n.c_rect
 	radius := text_field_radius(ctx, n)
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
@@ -355,7 +381,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			isize := min(scale_px(ctx, 16), rect.h)
 			if isize > 0 {
 				icol := ctx.theme.muted
-				draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+				record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 			}
 		}
 		pre_buf: [1024]u8
@@ -380,7 +406,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 				sx1 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_ce, 0, i32(len(pre)))], style))
 				if sx1 > sx0 {
 					top := rect.y + max(0, (rect.h - line_h) / 2)
-					canvas.fill_rect(c, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+					dl.fill_rect(ctx.dl, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
 				}
 			}
 		}
@@ -395,7 +421,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		if focused {
 			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
 			top := base - ascent
-			canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 		return err
 	}
@@ -426,7 +452,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
 			sel := rect_inter({x0, rect.y + max(0, (rect.h - line_h) / 2), x1 - x0, line_h}, interior)
 			if rect_area(sel) {
-				canvas.fill_rect(c, sel, ctx.theme.selection)
+				dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
 			}
 		}
 	}
@@ -437,14 +463,14 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			if n.c_disabled {
 				icol = ctx.theme.disabled
 			}
-			draw_icon_ref(c, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
+			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
 	}
 	err := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w)
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
 		top := base - ascent
-		canvas.fill_rect(c, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	return err
 }
@@ -535,9 +561,8 @@ paint_scrollbar :: proc(ctx: ^Context, idx: i32) -> Error {
 	if !ok {
 		return nil
 	}
-	c := &ctx.surface
-	canvas.fill_rect(c, g.track, ctx.theme.track)
-	canvas.fill_rect(c, g.thumb, ctx.theme.thumb)
+	dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
+	dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
 	return nil
 }
 

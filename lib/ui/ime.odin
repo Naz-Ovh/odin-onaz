@@ -11,6 +11,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 IME_CAP :: 512
 
@@ -70,9 +71,6 @@ ime_utf8_prefix_len :: proc(b: []u8) -> int {
 ime_clear :: proc(ctx: ^Context) {
 	if !ctx.ime_active {
 		return
-	}
-	if n, ok := ime_active_for(ctx, ctx.ime_idx); ok {
-		add_damage(ctx, n.c_rect)
 	}
 	ctx.ime_active = false
 	ctx.ime_len = 0
@@ -142,7 +140,6 @@ on_ime_preedit :: proc(ctx: ^Context, e: Ime_Preedit) -> bool {
 		ctx.ime_ce = ctx.ime_cb
 	}
 	ctx.ime_active = true
-	add_damage(ctx, n.c_rect)
 	if n.kind == .Text_Area {
 		ta_ensure_caret_visible(ctx, n)
 	}
@@ -168,7 +165,6 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 		if len(e.bytes) == 0 {
 			n.caret = lo
 			n.anchor = lo
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		n.caret = lo
@@ -343,5 +339,5 @@ ime_paint_underline :: proc(ctx: ^Context, x: i32, base: i32, descent: i32, w: i
 	}
 	y := sat_add(base, max(1, descent))
 	th := max(1, scale_px(ctx, 1))
-	canvas.fill_rect(&ctx.surface, {x, y, w, th}, col)
+	dl.fill_rect(ctx.dl, {x, y, w, th}, col)
 }

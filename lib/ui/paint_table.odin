@@ -4,6 +4,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 lt_cell_pad :: proc(ctx: ^Context) -> i32 {
@@ -74,12 +75,14 @@ lt_lane_w :: proc(ctx: ^Context, n: ^Node) -> i32 {
 }
 
 lt_hover_row :: proc(ctx: ^Context, n: ^Node) -> i32 {
-	// Any row index: compare the stored row part kind and take its
-	// index (hover_part_at stores Row with the row number).
-	if n.c_disabled || !hover_part_is(ctx, n, .Row, ctx.hover_part_index) {
+	if n.c_disabled || !n.hovered || !ctx.ptr_valid {
 		return -1
 	}
-	return ctx.hover_part_index
+	row := lt_row_at(ctx, n, ctx.ptr_x, ctx.ptr_y)
+	if row >= 0 && row != n.c_active {
+		return row
+	}
+	return -1
 }
 
 lt_text_x :: proc(ctx: ^Context, cell: canvas.Rect, text: string, style: Text_Style, align: Table_Align, pad: i32) -> i32 {
@@ -146,15 +149,14 @@ lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
 	if rect.w <= 0 || rect.h <= 0 {
 		return
 	}
-	c := &ctx.surface
 	// Extra selected rows paint the selection tint underneath;
 	// the cursor row (n.c_active; -1 = no selection) paints its
 	// own fill over any tint.
 	if sel_contains(n.c_sel, int(row)) && n.c_sel.contains != nil && !n.c_disabled && row != n.c_active {
-		canvas.fill_rect(c, rect, ctx.theme.selection)
+		dl.fill_rect(ctx.dl, rect, ctx.theme.selection)
 	}
 	if row == n.c_active && !n.c_disabled {
-		canvas.fill_rect(c, rect, lt_sel_fill(ctx, n))
+		dl.fill_rect(ctx.dl, rect, lt_sel_fill(ctx, n))
 		if u32(n.c_style.border) != 0 {
 			// Left accent marker (style.border), pinned to the
 			// visible left edge so horizontal scrolling cannot
@@ -169,11 +171,11 @@ lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
 				if n.kind == .Table && mx < n.c_rect.x {
 					mx = n.c_rect.x
 				}
-				canvas.fill_rect(c, {mx, rect.y, w, rect.h}, n.c_style.border)
+				dl.fill_rect(ctx.dl, {mx, rect.y, w, rect.h}, n.c_style.border)
 			}
 		}
 	} else if row == lt_hover_row(ctx, n) {
-		canvas.fill_rect(c, rect, ctx.theme.hover)
+		dl.fill_rect(ctx.dl, rect, ctx.theme.hover)
 	}
 }
 
@@ -193,9 +195,10 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
 	}
-	c := &ctx.surface
-	saved_clip := c.clip
-	c.clip = rect_inter(saved_clip, rect)
+	if !dl.push_clip(ctx.dl, rect) {
+		return Ui_Error.Bad_Input
+	}
+	defer { _ = dl.pop_clip(ctx.dl) }
 	rad := min(scale_px(ctx, ctx.theme.radius), min(rect.w, rect.h) / 2)
 	if n.c_style.has_radius {
 		rad = min(scale_px(ctx, max(0, n.c_style.radius)), min(rect.w, rect.h) / 2)
@@ -213,11 +216,10 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 		var_err = e
 	}
 	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
-		canvas.fill_rect(&ctx.surface, g.track, ctx.theme.track)
-		canvas.fill_rect(&ctx.surface, g.thumb, ctx.theme.thumb)
+		dl.fill_rect(ctx.dl, g.track, ctx.theme.track)
+		dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)
 	}
 	paint_h_scrollbar(ctx, idx)
-	ctx.surface.clip = saved_clip
 	return var_err
 }
 
@@ -236,7 +238,7 @@ paint_lt_rows :: proc(ctx: ^Context, n: ^Node) -> Error {
 			}
 			if n.c_bordered && rrect.h > 0 && rrect.w > 0 {
 				bw := max(1, scale_px(ctx, 1))
-				canvas.fill_rect(&ctx.surface, {rrect.x, rrect.y + rrect.h - bw, rrect.w, bw}, theme.grid_line_of(ctx.theme))
+				dl.fill_rect(ctx.dl, {rrect.x, rrect.y + rrect.h - bw, rrect.w, bw}, theme.grid_line_of(ctx.theme))
 			}
 			continue
 		}
@@ -280,13 +282,12 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if hh <= 0 || rect.w <= 0 {
 		return nil
 	}
-	c := &ctx.surface
 	flat := n.c_bordered
 	header := canvas.Rect{rect.x, rect.y, max(0, rect.w - lt_lane_w(ctx, n)), hh}
-	canvas.fill_rect(c, header, ctx.theme.surface if flat else ctx.theme.hover)
+	dl.fill_rect(ctx.dl, header, ctx.theme.surface if flat else ctx.theme.hover)
 	bw := max(1, scale_px(ctx, 1))
 	line_col := theme.grid_line_of(ctx.theme) if flat else border_bottom_of(ctx)
-	canvas.fill_rect(c, {rect.x, rect.y + hh - bw, header.w, bw}, line_col)
+	dl.fill_rect(ctx.dl, {rect.x, rect.y + hh - bw, header.w, bw}, line_col)
 	style := text_style(ctx, !flat)
 	if flat {
 		style.size_px = max(1, scale_px(ctx, theme.type_muted_of(ctx.theme)))
@@ -327,7 +328,7 @@ paint_table_header :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if !flat && col + 1 < count {
 			boundary := sat_add(cx, cw)
 			dx := boundary - bw / 2
-			canvas.fill_rect(c, {dx, rect.y, bw, hh}, ctx.theme.border)
+			dl.fill_rect(ctx.dl, {dx, rect.y, bw, hh}, ctx.theme.border)
 		}
 	}
 	return var_err

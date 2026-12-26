@@ -6,10 +6,10 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 paint_chip :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -36,7 +36,7 @@ paint_chip :: proc(ctx: ^Context, n: ^Node) -> Error {
 			dot_col = ctx.theme.disabled
 		}
 		d := scale_px(ctx, 8)
-		canvas.fill_circle(c, f32(x) + f32(d) / 2, f32(rect.y) + f32(rect.h) / 2, f32(d) / 2, dot_col)
+		dl.fill_circle(ctx.dl, f32(x) + f32(d) / 2, f32(rect.y) + f32(rect.h) / 2, f32(d) / 2, dot_col)
 		x += d + scale_px(ctx, 7)
 	}
 	ink := ctx.theme.muted
@@ -71,7 +71,6 @@ paint_chip :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -89,7 +88,7 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		track_fill = theme.surface_2_of(ctx.theme)
 	}
 	if !n.c_disabled {
-		canvas.fill_rounded_rect(c, rect, scale_px(ctx, 9), track_fill)
+		dl.fill_rounded_rect(ctx.dl, rect, scale_px(ctx, 9), track_fill)
 	}
 	paint_border_corners(ctx, rect, corners, border_col, border_col)
 	count := tabs_count_committed(n)
@@ -104,9 +103,9 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 		is_active := i == active && count > 0
 		if !n.c_disabled && is_active {
-			canvas.fill_rounded_rect(c, seg, seg_rad, theme.raised_of(ctx.theme))
-		} else if !n.c_disabled && hover_part_is(ctx, n, .Segment, i) {
-			canvas.fill_rounded_rect(c, seg, seg_rad, ctx.theme.hover)
+			dl.fill_rounded_rect(ctx.dl, seg, seg_rad, theme.raised_of(ctx.theme))
+		} else if !n.c_disabled && n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y) {
+			dl.fill_rounded_rect(ctx.dl, seg, seg_rad, ctx.theme.hover)
 		}
 		style := committed_style(ctx, n, false)
 		if is_active && n.c_style.font_weight == 0 {
@@ -129,7 +128,7 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		if slot > 0 {
 			icon_size := scale_px(ctx, TAB_ICON_SIZE)
 			iy := seg.y + max(0, (seg.h - icon_size) / 2)
-			draw_icon_ref(c, ref, tx, iy, icon_size, col)
+			record_icon_ref(ctx.dl, ref, tx, iy, icon_size, col)
 			tx += slot
 		}
 		avail := max(0, seg.x + seg.w - seg_pad - tx)
@@ -138,6 +137,15 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		}
 	}
 	return var_err
+}
+
+record_chevron_down :: proc(l: ^dl.List, x: i32, y: i32, size: i32, color: canvas.Color) {
+	if size <= 0 {
+		return
+	}
+	u := f32(size) / 14
+	pts := [3][2]f32{{f32(x) + 1 * u, f32(y) + 5 * u}, {f32(x) + 7 * u, f32(y) + 11 * u}, {f32(x) + 13 * u, f32(y) + 5 * u}}
+	dl.stroke_polyline(l, pts[:], f32(max(1, scale_i32(size, 2))), color)
 }
 
 draw_chevron_down :: proc(c: ^canvas.Canvas, x: i32, y: i32, size: i32, color: canvas.Color) {
@@ -191,7 +199,7 @@ paint_select_button :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	cx := rect.x + rect.w - scale_px(ctx, 8) - chev
 	cy := rect.y + (rect.h - chev) / 2
-	draw_chevron_down(&ctx.surface, cx, cy, chev, ccol)
+	record_chevron_down(ctx.dl, cx, cy, chev, ccol)
 	return nil
 }
 
@@ -226,7 +234,7 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	if n.c_indet {
 		size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		if size > 0 {
-			draw_icon_ref(&ctx.surface, comm_icon_ref(n), x, rect.y + (rect.h - size) / 2, size, icon_col)
+			record_icon_ref(ctx.dl, comm_icon_ref(n), x, rect.y + (rect.h - size) / 2, size, icon_col)
 		}
 		x += max(0, size) + scale_px(ctx, 9)
 	}
@@ -256,7 +264,6 @@ paint_nav_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 }
 
 paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
-	c := &ctx.surface
 	rect := n.c_rect
 	if rect.w <= 0 || rect.h <= 0 {
 		return nil
@@ -286,7 +293,7 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 			// A style bg fills the node rect in paint_node; the
 			// track keeps its state colour over it.
 		}
-		canvas.fill_rounded_rect(c, track, radius, fill)
+		dl.fill_rounded_rect(ctx.dl, track, radius, fill)
 		border_col := fill
 		if n.c_disabled || !n.c_value {
 			border_col = fill
@@ -311,7 +318,7 @@ paint_toggle_switch :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else {
 			knob_fill = blend_color(ctx.theme.surface, ctx.theme.accent_text, anim_switch_t(ctx, n))
 		}
-		canvas.fill_circle(c, kcx, kcy, kr, knob_fill)
+		dl.fill_circle(ctx.dl, kcx, kcy, kr, knob_fill)
 	}
 	if len(n.c_text) == 0 {
 		return nil
@@ -390,7 +397,7 @@ paint_settings_row :: proc(ctx: ^Context, n: ^Node) -> Error {
 	}
 	if settings_has_next_sibling(ctx, n) {
 		bw := max(1, scale_px(ctx, 1))
-		canvas.fill_rect(&ctx.surface, {rect.x, rect.y + rect.h - bw, rect.w, bw}, theme.grid_line_of(ctx.theme))
+		dl.fill_rect(ctx.dl, {rect.x, rect.y + rect.h - bw, rect.w, bw}, theme.grid_line_of(ctx.theme))
 	}
 	return var_err
 }

@@ -10,6 +10,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 
 Menu_Bar_Opts :: struct {
 	a11y_name: string,
@@ -53,7 +54,6 @@ menubar_set_open :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if target >= 0 {
 		n.c_active = target
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 // menubar_set_active moves the highlighted title (dispatch-owned
@@ -68,7 +68,6 @@ menubar_set_active :: proc(ctx: ^Context, n: ^Node, idx: i32) {
 	if menubar_open_eff(n) >= 0 {
 		menubar_set_open(ctx, n, target)
 	}
-	add_damage(ctx, n.c_rect)
 }
 
 // menu_bar_close closes the bar's open menu (host calls this
@@ -298,9 +297,9 @@ paint_menu_bar :: proc(ctx: ^Context, n: ^Node) -> Error {
 			continue
 		}
 		if i == open {
-			canvas.fill_rect(&ctx.surface, seg, ctx.theme.hover)
+			dl.fill_rect(ctx.dl, seg, ctx.theme.hover)
 		} else if focused && i == n.c_active {
-			canvas.fill_rect(&ctx.surface, seg, ctx.theme.selection)
+			dl.fill_rect(ctx.dl, seg, ctx.theme.selection)
 		}
 		tx := seg.x + pad
 		mw := max(0, seg.w - 2 * pad)

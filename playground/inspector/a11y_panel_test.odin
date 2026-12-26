@@ -22,7 +22,10 @@ test_inspector_a11y_dump_live_page :: proc(t: ^testing.T) {
 	r := rig_make(t, "button")
 	defer rig_free(r)
 	s2 := new(State)
-	defer free(s2)
+	defer {
+		destroy(s2)
+		free(s2)
+	}
 	nodes := make([]ui.A11y_Node, A11Y_POOL)
 	defer delete(nodes)
 	prev := make([]ui.A11y_Node, A11Y_POOL)

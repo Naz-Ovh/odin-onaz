@@ -3,6 +3,7 @@ package a11y
 import "core:testing"
 import ui "onaz:ui"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // Headless tests for the portable bridge core: lazy-pool
@@ -15,6 +16,7 @@ A11y_Rig :: struct {
 	sa:      []u8,
 	sb:      []u8,
 	dmg:     []canvas.Rect,
+	dl:      dl.List,
 	pixels:  []u32,
 	th:      theme.Theme,
 	fake:    Fake_Text,
@@ -56,9 +58,10 @@ a11y_make_rig :: proc(t: ^testing.T) -> ^A11y_Rig {
 	r.pixels = make([]u32, 400 * 400)
 	r.fake.char_w = 6
 	theme.init(&r.th)
+	dl.init(&r.dl)
 	cfg := ui.Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.th,
+		damage = r.dmg, display_list = &r.dl, theme = &r.th,
 		text = ui.Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		a11y_enabled = false,
 	}
@@ -84,6 +87,7 @@ a11y_rig_frame :: proc(t: ^testing.T, r: ^A11y_Rig) {
 test_a11y_bridge_lazy_enable_cycle :: proc(t: ^testing.T) {
 	r := a11y_make_rig(t)
 	defer {
+		dl.destroy(&r.dl)
 		delete(r.nodes)
 		delete(r.sa)
 		delete(r.sb)

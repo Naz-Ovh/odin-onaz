@@ -4,6 +4,7 @@ package pack_setup_ui
 
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -42,6 +43,7 @@ Headless_Rig :: struct {
 	sa:     []u8,
 	sb:     []u8,
 	dmg:    []canvas.Rect,
+	dl:     dl.List,
 	pixels: []u32,
 }
 
@@ -58,9 +60,10 @@ rig_init :: proc(r: ^Headless_Rig, t: ^testing.T, dark := false) {
 	r.sb = make([]u8, 32768)
 	r.dmg = make([]canvas.Rect, 64)
 	r.pixels = make([]u32, 680 * 460)
+	dl.init(&r.dl)
 	ucfg := ui.Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.th,
+		damage = r.dmg, display_list = &r.dl, theme = &r.th,
 		text = ui.Text_Iface{ctx = &r.ft, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 	}
 	err := ui.context_init(&r.ctx, ucfg)
@@ -69,6 +72,7 @@ rig_init :: proc(r: ^Headless_Rig, t: ^testing.T, dark := false) {
 
 @(private = "file")
 rig_free :: proc(r: ^Headless_Rig) {
+	dl.destroy(&r.dl)
 	delete(r.nodes)
 	delete(r.sa)
 	delete(r.sb)

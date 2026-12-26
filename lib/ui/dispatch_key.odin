@@ -135,7 +135,6 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		if e.down && n.kind == .List {
 			set_pending_click(n, 0, 1)
 			n.pending_act = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		if e.down && n.kind == .Button && n.c_value {
@@ -144,13 +143,11 @@ on_key :: proc(ctx: ^Context, e: Key) -> bool {
 		if e.down && n.kind == .File_Picker {
 			set_pending_click(n, 0, 1)
 			n.pending_act = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		if e.down && (n.kind == .Button || n.kind == .Checkbox || n.kind == .Toggle || n.kind == .Radio || n.kind == .Icon_Button || n.kind == .Chip || n.kind == .Select_Button || n.kind == .Nav_Row || n.kind == .Toggle_Switch) {
 			set_pending_click(n, 0, 1)
 			n.pending_act = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 	case .Left, .Right, .Up, .Down, .Home, .End, .Page_Up, .Page_Down, .Backspace, .Delete, .Insert, .A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z, .Comma, .Period, .Unknown, .Shift, .Ctrl, .Alt, .Meta, .Caps_Lock, .Num_Lock, .Print_Screen, .Scroll_Lock, .Pause, .Menu, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12, .Digit_0, .Digit_1, .Digit_2, .Digit_3, .Digit_4, .Digit_5, .Digit_6, .Digit_7, .Digit_8, .Digit_9, .Slash, .Backslash, .Semicolon, .Apostrophe, .Bracket_Left, .Bracket_Right, .Minus, .Equal, .Grave:

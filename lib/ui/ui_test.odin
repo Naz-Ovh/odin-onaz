@@ -6,6 +6,7 @@ package ui
 import "core:fmt"
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // Fake_Text is a deterministic Text_Iface: width = byte count x char_w
@@ -51,6 +52,7 @@ Rig :: struct {
 	sa:    []u8,
 	sb:    []u8,
 	dmg:   []canvas.Rect,
+	dl:    dl.List,
 	pixels: []u32,
 	anims:  []Anim_Entry,
 	tree_cbs: []Tree_Entry,
@@ -99,9 +101,10 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 	r.theme.focus_ring_w = 2
 	r.theme.scrollbar_w = 12
 	r.tree_cbs = make([]Tree_Entry, 8)
+	dl.init(&r.dl)
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		tree_cbs = r.tree_cbs,
 	}
@@ -111,6 +114,7 @@ rig_make :: proc(t: ^testing.T, node_cap := 256, half := 16384, px := 200 * 200)
 }
 
 rig_free :: proc(r: ^Rig) {
+	dl.destroy(&r.dl)
 	if r.anims != nil {
 		delete(r.anims)
 	}
@@ -148,7 +152,9 @@ rig_frame :: proc(t: ^testing.T, r: ^Rig, draw: proc(r: ^Rig)) {
 	draw(r)
 	committed, ferr := frame_end(&r.ctx)
 	testing.expect(t, committed && ferr == nil, "frame_end committed")
-	testing.expect(t, context_present_ack(&r.ctx, true) == nil, "present_ack")
+	if context_needs_ack(&r.ctx) {
+		testing.expect(t, context_present_ack(&r.ctx, true) == nil, "present_ack")
+	}
 }
 
 find_id :: proc(ctx: ^Context, id: string) -> i32 {
@@ -179,9 +185,60 @@ test_bad_config :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
 	r.theme = {}
-	cfg := Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, theme = &r.theme, text = r.ctx.text}
+	cfg := Config{nodes = r.nodes, strings_a = r.sa, strings_b = r.sb, damage = r.dmg, display_list = &r.dl, theme = &r.theme, text = r.ctx.text}
 	c2: Context
 	testing.expect(t, context_init(&c2, cfg) == Ui_Error.Bad_Config, "zero theme rejected")
+}
+
+// A text.draw error on frame N prevents display_list commit during
+// ack(true) and forces frame N+1 to repaint the whole surface cleanly.
+@(test)
+test_text_failure_rolls_back_display_list :: proc(t: ^testing.T) {
+	part := rig_make(t)
+	full := rig_make(t)
+	defer rig_free(part)
+	defer rig_free(full)
+
+	build := proc(t: ^testing.T, r: ^Rig, txt: string) -> (bool, Error) {
+		testing.expect(t, frame_begin(&r.ctx, rig_canvas(r), 200, 200, 1000) == nil)
+		_ = column(&r.ctx, "root", {pad = 8, gap = 4, grow = 1})
+		_ = label(&r.ctx, "lbl", txt)
+		_, _ = button(&r.ctx, "btn", "Go")
+		_ = end(&r.ctx)
+		return frame_end(&r.ctx)
+	}
+
+	// Frame 1 succeeds cleanly.
+	cm1, err1 := build(t, part, "Hello")
+	testing.expect(t, cm1 && err1 == nil, "frame 1 clean")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 1 ack")
+
+	// Frame 2 changes text while text.draw fails.
+	part.fake.fail_draw = true
+	cm2, err2 := build(t, part, "World")
+	testing.expect(t, cm2 && err2 == Ui_Error.Text_Failed, "frame 2 reports Text_Failed")
+	testing.expect(t, !part.ctx.dl_paint_ok, "dl_paint_ok false on text failure")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 2 ack")
+	testing.expect(t, part.ctx.dl_force_full, "ack after failed text forces full repaint")
+
+	// Frame 3 recovers and repaints full surface to match a clean render.
+	part.fake.fail_draw = false
+	for &p in part.pixels { p = 0xDEADBEEF }
+	cm3, err3 := build(t, part, "World")
+	testing.expect(t, cm3 && err3 == nil, "frame 3 recovers")
+	testing.expect(t, context_present_ack(&part.ctx, true) == nil, "frame 3 ack")
+
+	cmf, errf := build(t, full, "World")
+	testing.expect(t, cmf && errf == nil, "full reference clean")
+	testing.expect(t, context_present_ack(&full.ctx, true) == nil, "full reference ack")
+
+	mismatch := 0
+	for i in 0..<len(part.pixels) {
+		if part.pixels[i] != full.pixels[i] {
+			mismatch += 1
+		}
+	}
+	testing.expect_value(t, mismatch, 0)
 }
 
 @(test)

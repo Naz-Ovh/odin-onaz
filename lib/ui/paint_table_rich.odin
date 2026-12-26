@@ -5,6 +5,7 @@
 package ui
 
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // lt_rich_name_style is the 13px/550 cell-name request.
@@ -109,11 +110,10 @@ lt_paint_tile :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, rect:
 	box := canvas.Rect{rect.x + pad, rect.y + (rect.h - box_h) / 2, box_h, box_h}
 	rad := scale_px(ctx, theme.radius_s_of(ctx.theme))
 	rad = min(rad, box_h / 2)
-	c := &ctx.surface
 	if image_view_valid(cell.img.pixels, cell.img.width, cell.img.height, cell.img.stride) {
 		stride := image_eff_stride(cell.img.width, cell.img.stride)
 		src := canvas.Rect{0, 0, cell.img.width, cell.img.height}
-		canvas.blit_scaled_rounded(c, box, canvas.corners_all(rad), cell.img.pixels,
+		dl.blit_scaled_rounded(ctx.dl, box, canvas.corners_all(rad), cell.img.pixels,
 			cell.img.width, cell.img.height, stride, src, .Bilinear)
 	} else {
 		fill := cell.tile_color
@@ -123,10 +123,10 @@ lt_paint_tile :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, rect:
 		if n.c_bordered {
 			bg := blend_color(ctx.theme.surface, fill, 0.15)
 			bd := blend_color(ctx.theme.surface, fill, 0.30)
-			canvas.fill_rounded_rect(c, box, rad, bg)
+			dl.fill_rounded_rect(ctx.dl, box, rad, bg)
 			paint_border(ctx, box, rad, bd, bd)
 		} else {
-			canvas.fill_rounded_rect(c, box, rad, fill)
+			dl.fill_rounded_rect(ctx.dl, box, rad, fill)
 		}
 		label := cell.tile_label
 		if len(label) == 0 {
@@ -269,7 +269,7 @@ lt_paint_progress_stacked :: proc(ctx: ^Context, n: ^Node, cell: Table_Cell, rec
 	if inner_w > 0 {
 		bar := canvas.Rect{rect.x + pad, top + line_h + gap, inner_w, bar_h}
 		rad := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
-		canvas.fill_rounded_rect(&ctx.surface, bar, rad, ctx.theme.hover)
+		dl.fill_rounded_rect(ctx.dl, bar, rad, ctx.theme.hover)
 		fw := i32(f32(inner_w) * clamp(cell.frac, 0, 1))
 		if fw > 0 {
 			fr := bar
@@ -278,7 +278,7 @@ lt_paint_progress_stacked :: proc(ctx: ^Context, n: ^Node, cell: Table_Cell, rec
 			if n.c_disabled {
 				fill = ctx.theme.disabled
 			}
-			canvas.fill_rounded_rect(&ctx.surface, fr, rad, fill)
+			dl.fill_rounded_rect(ctx.dl, fr, rad, fill)
 		}
 	}
 	return err
@@ -304,10 +304,9 @@ lt_paint_progress_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Ce
 	}
 	bar_h := min(rect.h, max(1, scale_px(ctx, 4)))
 	bar := canvas.Rect{rect.x + pad, rect.y + (rect.h - bar_h) / 2, bar_w, bar_h}
-	c := &ctx.surface
 	if bar_w > 0 {
 		rad := min(scale_px(ctx, ctx.theme.radius), bar_h / 2)
-		canvas.fill_rounded_rect(c, bar, rad, ctx.theme.track)
+		dl.fill_rounded_rect(ctx.dl, bar, rad, ctx.theme.track)
 		fw := i32(f32(bar_w) * clamp(cell.frac, 0, 1))
 		if fw > 0 {
 			fr := bar
@@ -318,7 +317,7 @@ lt_paint_progress_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Ce
 			} else if row == n.c_active {
 				fill = lt_sel_ink(ctx, n, ctx.theme.accent)
 			}
-			canvas.fill_rounded_rect(c, fr, rad, fill)
+			dl.fill_rounded_rect(ctx.dl, fr, rad, fill)
 		}
 	}
 	if tw == 0 {
@@ -343,7 +342,7 @@ lt_paint_rich_cell :: proc(ctx: ^Context, n: ^Node, row: i32, cell: Table_Cell, 
 		size := min(scale_px(ctx, 16), max(0, rect.h - 2 * scale_px(ctx, 2)))
 		tx := rect.x + pad
 		if size > 0 && !icon_ref_empty(cell.icon_ref) {
-			draw_icon_ref(&ctx.surface, cell.icon_ref, tx, rect.y + (rect.h - size) / 2, size, lt_rich_icon_color(ctx, n, row, cell))
+			record_icon_ref(ctx.dl, cell.icon_ref, tx, rect.y + (rect.h - size) / 2, size, lt_rich_icon_color(ctx, n, row, cell))
 			tx += size + scale_px(ctx, 6)
 		}
 		base := baseline_for(ctx, rect, lt_rich_name_style(ctx))

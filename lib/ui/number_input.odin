@@ -275,12 +275,10 @@ number_commit_value :: proc(ctx: ^Context, n: ^Node, target: f32) -> bool {
 	n.pending_act = true
 	set_pending_click(n, 0, 1)
 	if committed_text(ctx, n) == text {
-		add_damage(ctx, n.c_rect)
 		return true
 	}
 	ok := number_replace_buffer(ctx, n, text)
 	if ok {
-		add_damage(ctx, n.c_rect)
 	}
 	return ok
 }
@@ -321,7 +319,6 @@ number_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		if v, ok := number_parse(committed_text(ctx, n)); ok {
 			number_commit_value(ctx, n, clamp(v, n.c_min_val, n.c_max_val))
 		} else {
-			add_damage(ctx, n.c_rect)
 		}
 		return true
 	case .Up:

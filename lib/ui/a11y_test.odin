@@ -10,6 +10,7 @@ package ui
 
 import "core:testing"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import theme "onaz:ui/theme"
 
 // rig_make_a11y is rig_make with the accessibility pools
@@ -26,6 +27,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 	r.a11y_changes_o = make([]A11y_Change, pool)
 	r.a11y_overrides_o = make([]A11y_Override, 32)
 	r.tree_cbs = make([]Tree_Entry, 8)
+	dl.init(&r.dl)
 	r.fake.char_w = 6
 	theme.init(&r.theme)
 	r.theme.font_size = 13
@@ -36,7 +38,7 @@ rig_make_a11y :: proc(t: ^testing.T, enabled := true, pool := 192) -> ^Rig {
 	r.theme.scrollbar_w = 12
 	cfg := Config{
 		nodes = r.nodes, strings_a = r.sa, strings_b = r.sb,
-		damage = r.dmg, theme = &r.theme,
+		damage = r.dmg, display_list = &r.dl, theme = &r.theme,
 		text = Text_Iface{ctx = &r.fake, measure = fake_measure, draw = fake_draw, metrics = fake_metrics},
 		a11y_enabled = enabled,
 		a11y_nodes = r.a11y_nodes_o, a11y_prev = r.a11y_prev_o,

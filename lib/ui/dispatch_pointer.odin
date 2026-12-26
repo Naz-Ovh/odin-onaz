@@ -51,6 +51,7 @@ dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error) {
 	case File_Drop:
 		handled = on_file_drop(ctx, e)
 	}
+	ctx.ui_dirty = true
 	anim_sync(ctx)
 	return handled, nil
 }
@@ -201,7 +202,6 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 					cap.scroll_y = scroll_for_thumb_off(g, desired)
 				}
 			}
-			add_damage(ctx, cap.c_rect)
 			return true
 		}
 		if cap.kind == .Slider {
@@ -232,7 +232,6 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 		}
 		if is_text_edit_kind(cap.kind) && !(cap.kind == .Search_Field && ctx.drag_y != 0) {
 			cap.caret = caret_from_x(ctx, cap, e.x)
-			add_damage(ctx, cap.c_rect)
 			return true
 		}
 		if cap.kind == .Text_Area {
@@ -273,7 +272,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 	case .Icon_Button:
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Tabs:
 		if seg := tabs_at_x(ctx, n, e.x); seg >= 0 {
@@ -281,7 +279,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			n.pressed = true
 			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
 			tabs_set_committed(ctx, n, seg)
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -289,7 +286,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		start_capture(ctx, hit, false)
 		n.pressed = true
 		split_drag_to(ctx, n, e.x, e.y)
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Segmented:
 		if seg := segm_at_x(ctx, n, e.x, e.y); seg >= 0 {
@@ -297,7 +293,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			n.pressed = true
 			set_pending_click(n, ctx.capture_button, ctx.capture_clicks)
 			tabs_set_committed(ctx, n, seg)
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -307,13 +302,11 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		}
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Slider:
 		start_capture(ctx, hit, true)
 		n.pressed = true
 		slider_drag_to(ctx, n, e.x)
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Number_Input:
 		ime_cancel_for(ctx, n)
@@ -321,7 +314,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		n.anchor = n.caret
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Combo_Box:
 		{
@@ -340,7 +332,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 			start_capture(ctx, hit, false)
 			ctx.drag_col = armed_row
 			n.pressed = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 	case .Tree_View:
@@ -349,7 +340,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		if rect_contains(collapsing_header_strip(ctx, n), e.x, e.y) {
 			start_capture(ctx, hit, false)
 			n.pressed = true
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -359,7 +349,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		n.anchor = n.caret
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Search_Field:
 		ctx.drag_y = 0
@@ -371,20 +360,17 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		}
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Stepper:
 		start_capture(ctx, hit, false)
 		ctx.drag_y = i32(stepper_at(ctx, n, e.x, e.y))
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .Text_Area:
 		return ta_pointer_down(ctx, n, e.x, e.y)
 	case .Canvas_View:
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		canvas_deliver(ctx, hit, canvas_ptr_ev(.Pointer_Down, e.x, e.y, e.button, ctx.capture_clicks))
 		return true
 	case .Menu_Bar:
@@ -396,14 +382,12 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 				n.c_active = seg
 				menubar_set_open(ctx, n, seg)
 			}
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
 	case .File_Picker:
 		start_capture(ctx, hit, false)
 		n.pressed = true
-		add_damage(ctx, n.c_rect)
 		return true
 	case .List, .Table:
 		return lt_pointer_down(ctx, n, e.x, e.y)
@@ -429,7 +413,6 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 				bx, by := anim_scroll_pos(ctx, n)
 				anim_scroll_set(ctx, n, bx, i32(clamp(i64(by) + page_delta, 0, i64(g.max_scroll))))
 			}
-			add_damage(ctx, n.c_rect)
 			return true
 		}
 		return false
@@ -502,7 +485,6 @@ on_pointer_up :: proc(ctx: ^Context, e: Pointer_Up) -> bool {
 			cap.pending_act = true
 		}
 		cap.pressed = false
-		add_damage(ctx, cap.c_rect)
 	}
 	clear_capture(ctx)
 	set_hover(ctx, hit_test(ctx, 0, e.x, e.y))
@@ -565,7 +547,6 @@ clear_capture :: proc(ctx: ^Context) {
 		cap := &ctx.nodes[ctx.capture_idx]
 		if cap.pressed {
 			cap.pressed = false
-			add_damage(ctx, cap.c_rect)
 		}
 	}
 	ctx.capture_idx = -1

@@ -5,6 +5,7 @@ package main
 import "base:runtime"
 import "core:time"
 import "onaz:gfx/canvas"
+import dl "onaz:gfx/display_list"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -30,6 +31,7 @@ Text_Ui_Env :: struct {
 	strings_a: []u8,
 	strings_b: []u8,
 	damage:    []canvas.Rect,
+	dl:        dl.List,
 	mcache:    []ui.Measure_Cache_Entry,
 	pcache:    []ui.Para_Cache_Entry,
 	mctx:      Text_Measure_Ctx,
@@ -79,11 +81,13 @@ text_ui_env_init :: proc(env: ^Text_Ui_Env, w, h: i32, iface: ui.Text_Iface, all
 		return false
 	}
 	env.surface = canvas.canvas_make(env.pixels, w, h, w)
+	dl.init(&env.dl, alloc)
 	cfg := ui.Config{
 		nodes = env.nodes,
 		strings_a = env.strings_a,
 		strings_b = env.strings_b,
 		damage = env.damage,
+		display_list = &env.dl,
 		theme = &env.theme,
 		text = iface,
 		measure_cache = env.mcache,
@@ -98,6 +102,7 @@ text_ui_env_init :: proc(env: ^Text_Ui_Env, w, h: i32, iface: ui.Text_Iface, all
 
 text_ui_env_destroy :: proc(env: ^Text_Ui_Env) {
 	alloc := env.alloc
+	dl.destroy(&env.dl)
 	if env.pcache != nil { delete(env.pcache, alloc) }
 	if env.mcache != nil { delete(env.mcache, alloc) }
 	if env.damage != nil { delete(env.damage, alloc) }
