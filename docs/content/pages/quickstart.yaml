@@ -61,7 +61,7 @@ blocks:
   - h2: "3. Run the native Wayland playground"
   - p: >-
       On a Linux Wayland desktop, from the repository root, `just playground`
-      builds and opens the native inspector using the same widgets as an
+      builds and opens the native inspector using the same primitives as an
       application. The window host is separate from the library; applications
       using `onaz:ui` do not import the inspector.
   - code:

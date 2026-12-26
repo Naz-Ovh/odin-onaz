@@ -9,202 +9,109 @@ see:
   - ui-overlays
   - ui-theme
 blocks:
-  - h2: "Buttons: button and button_ex"
-  - p: >-
-      button(ctx, id, text, opts := Button_Opts{}) -> (clicked: bool, err: Error)
-      stages a button and reports clicked on the frame a pending activation is
-      consumed: a release inside after a press, or Space/Enter while focused.
-      button_ex returns Button_Result{clicked, button, clicks} when the host
-      needs the activating pointer button (1 primary, 3 right, 0 keyboard) or
-      click count (double-click). The clicked result is provisional; stage side
-      effects and apply them only after frame_end reports committed.
-  - p: >-
-      Button_Kind selects the paint: Default (neutral surface), Primary (accent
-      fill with derived accent ink), Danger (theme danger tokens) or Ghost
-      (transparent, for toolbars). Button_Rounding selects the corners: Default
-      uses theme.radius, Full draws a pill (radius = height/2), and Custom uses
-      per-corner corners in logical pixels. A disabled button is not focusable,
-      not activatable and paints in disabled tones; a loading button keeps its
-      kind identity, paints the loading animation and loading_label (or the
-      label when empty), ignores clicks and keyboard activation, and reports the
-      Default cursor until the caller clears loading.
-  - bullets:
-      - "Leading icons come from icon + has_icon (a built-in canvas.Icon) or icon_ref (Icon_Ref with a built-in or app glyph that wins over icon)."
-      - "Other opts: name for the accessible name, hidden, grow, align and style (Style overrides padding, size, radius, colours and typography)."
-      - "activation_of(ctx, id) returns the pending (button, clicks, ok) for any widget right after its build call in the same frame."
+  - h2: "button"
   - code:
       lang: odin
-      title: "Kinds, rounding, loading and staged side effects"
+      title: "Shortest and with options"
       code: |
-        _ = ui.row(&ctx, "actions", {gap = 6})
-        save, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-        delete_clicked, _ := ui.button(&ctx, "delete", "Delete", {kind = .Danger, disabled = app.read_only})
-        ghost, _ := ui.button(&ctx, "more", "More", {kind = .Ghost, rounding = .Full})
-        retry, _ := ui.button(&ctx, "retry", "Retry", {
-          kind = .Primary,
-          icon = canvas.Icon.Search,
-          has_icon = true,
-          loading = app.busy,
-          loading_label = "Working...",
-          loading_phase = app.spin_phase,
-        })
-        _ = ui.end(&ctx)
+        if ui.button(c, "Save") { a.save = true }
 
-        committed, _ := ui.frame_end(&ctx)
-        if committed {
-          if save { pending_save = true }
-          if delete_clicked { pending_delete = true }
-          if retry && !app.busy { app.start_retry() }
-          _ = ghost
-        }
-  - h2: "Icon buttons"
-  - p: >-
-      icon_button(ctx, id, icon: canvas.Icon, tooltip_text: string, opts :=
-      Icon_Button_Opts{}) -> (clicked: bool, err: Error) is a square 24 logical
-      px button drawing a built-in icon. tooltip_text is stored as the
-      accessible name. opts.pressed paints the pressed fill, opts.kind mirrors
-      button kinds, opts.rounding/corners mirror corner rounding, and
-      opts.icon_ref overrides the positional icon with an app or built-in glyph.
+        ui.button(c, "Delete", {kind = .Danger, disabled = a.read_only})
+        ui.button(c, "More", {kind = .Ghost, rounding = .Full, icon = .Search})
+        ui.button(c, "Sync", {kind = .Primary, loading = a.busy, loading_label = "Working...", loading_phase = a.phase})
+  - bullets:
+      - "clicked is true when a press and release land inside, or on Space or Enter while focused. A click stays pending until a frame commits; run effects after it."
+      - "last_click(c) gives the button (1 primary, 3 right, 0 keyboard) and the click count of the click just returned."
+      - "kind: Default, Primary (accent fill), Danger or Ghost. rounding: Default, Full (pill) or Custom with corners {tl, tr, br, bl}."
+      - "icon is an Icon_Ref: a built-in canvas.Icon or a pointer to your own ui.App_Icon{subpaths, design_size, stroke_width}, a stroked path on a 24 unit grid by default."
+      - "loading keeps the kind look, shows the animation and loading_label, ignores input and shows the default cursor. disabled paints neutral disabled tones."
+  - h2: "icon_button"
   - code:
       lang: odin
       title: "Icon button"
       code: |
-        settings_clicked, _ := ui.icon_button(&ctx, "open_settings", .Settings, "Settings", {
-          kind = .Ghost,
-          style = {width = 32, height = 32, has_width = true, has_height = true, pad_x = 8, has_pad_x = true},
-        })
-        pinned, _ := ui.icon_button(&ctx, "pin", .Pin, "Pin", {pressed = app.pinned})
-        if committed && settings_clicked { app.open_settings = true }
-        if committed && pinned { app.pinned = !app.pinned }
-  - h2: "Button groups"
-  - p: >-
-      button_group(ctx, id, opts := Button_Group_Opts{}) -> Error opens a grouped
-      row (or column with vertical = true) closed with end. Visible button
-      children overlap by one border width so their shared seam is a single 1px
-      border; only the group's outer corners are rounded, inner corners stay
-      sharp, and a hovered/pressed/focused child repaints on top at the seam.
-      rounding/corners apply to the group like button; a single child keeps all
-      four corners.
-  - code:
-      lang: odin
-      title: "button_group.odin"
-      code: |
-        _ = ui.button_group(&ctx, "view_mode", {rounding = .Default})
-        grid_clicked, _ := ui.button(&ctx, "view_grid", "Grid", {kind = .Ghost if app.view == .Grid else .Default})
-        list_clicked, _ := ui.button(&ctx, "view_list", "List", {kind = .Ghost if app.view == .List else .Default})
-        _ = ui.end(&ctx) // button_group
-        if committed {
-          if grid_clicked { app.view = .Grid }
-          if list_clicked { app.view = .List }
-        }
-  - h2: "Segmented controls and chips"
-  - p: >-
-      segmented(ctx, id, labels, active, opts := Segmented_Opts{}) -> (new_active:
-      int, changed: bool, err: Error) renders a pill-track segmented control with
-      one raised segment active. Activation and pending values mirror tabs: the
-      pending selection wins over passed active until a commit consumes it.
-      active < 0 means no segment active (useful when app values match no
-      preset). opts.icons takes per-item Icon_Ref entries.
-  - p: >-
-      chip(ctx, id, label, opts := Chip_Opts{}) -> (clicked: bool, err: Error)
-      renders a pill toggle or filter button with optional selected state, a
-      coloured dot, and a trailing count when show_count is set. clicked follows
-      the provisional button rule.
-  - code:
-      lang: odin
-      title: "segmented_chip.odin"
-      code: |
-        mode, mode_changed, _ := ui.segmented(&ctx, "density", []string{"Compact", "Comfortable", "Spacious"}, int(app.density))
-        if mode_changed {
-          pending_density = Density(mode) // adopt after commit
-        }
+        if ui.icon_button(c, .Settings, "Settings") { a.open_settings = true }
 
-        _ = ui.row(&ctx, "filters", {gap = 6})
-        all_clicked, _ := ui.chip(&ctx, "filter_all", "All", {selected = app.filter == .All, count = app.total, show_count = true})
-        hot_clicked, _ := ui.chip(&ctx, "filter_hot", "Hot", {selected = app.filter == .Hot, dot = th.danger})
-        _ = ui.end(&ctx)
-        if committed {
-          if all_clicked { app.filter = .All }
-          if hot_clicked { app.filter = .Hot }
-        }
-  - h2: "Menu bar and dropdown wiring"
+        ui.icon_button(c, .Pin, "Pin", {pressed = a.pinned, kind = .Ghost, style = {width = 32, height = 32, pad_x = 8}})
   - p: >-
-      menu_bar(ctx, id, titles, opts := Menu_Bar_Opts{}) -> (open_idx: int,
-      changed: bool, err: Error) builds a menu bar row. Alt/F10 focuses the
-      first bar, arrows/Home/End move, Down/Enter/Space open, Up/Escape close,
-      and click toggles a title. The core owns only the bar; the host renders
-      dropdown contents with onaz:ui/overlay and anchors them with
-      menu_bar_item_rect(ctx, handle, idx). open_idx is -1 when closed.
-      menu_bar_open_idx reads the committed open index, and menu_bar_close
-      stages closing the bar after the overlay dismisses.
+      The second argument is the accessible name (the tooltip text). The button
+      is 24 logical px square by default. kind, rounding and corners work as on
+      button.
+  - h2: "button_group"
   - code:
       lang: odin
-      title: "Menu bar with overlay dropdown"
+      title: "Grouped buttons"
       code: |
-        open_idx, bar_changed, _ := ui.menu_bar(&ctx, "app_menu", []string{"File", "Edit"})
+        ui.button_group(c)
+        if ui.button(c, "Grid") { a.grid = true }
+        if ui.button(c, "List") { a.grid = false }
+        ui.end(c)
+  - p: >-
+      Adjacent buttons share one border. Only the outer corners are rounded.
+      vertical = true stacks them. rounding and corners apply to the group.
+  - h2: "segmented and chip"
+  - code:
+      lang: odin
+      title: "Segmented control and chips"
+      code: |
+        ui.segmented(c, {"Compact", "Roomy"}, &a.density)
 
-        // After commit, when the bar reports an open title, anchor an overlay.
-        if bar_changed && open_idx >= 0 {
-          bar_h := ui.handle_of_id(&ctx, "app_menu")
-          if r, ok := ui.menu_bar_item_rect(&ctx, bar_h, open_idx); ok {
-            menu_cfg = overlay.Config{
-              kind = .Dropdown,
-              anchor = r,
-              menu_items = app.menus[open_idx],
-              selected = 0,
-              shortcut_ctx = &ctx,
-            }
-            overlay.open(&menu, menu_cfg)
+        ui.row(c, {gap = 6})
+        if ui.chip(c, "All", {selected = a.filter == 0, count = 12, show_count = true}) { a.filter = 0 }
+        if ui.chip(c, "Hot", {selected = a.filter == 1, dot = th.danger}) { a.filter = 1 }
+        ui.end(c)
+  - bullets:
+      - "segmented works like tabs and returns changed. A negative active shows no segment, for a value that matches no preset. icons takes one Icon_Ref per label."
+      - "chip returns clicked. dot adds a colour dot; count shows when show_count is set."
+  - h2: "menu_bar and dropdowns"
+  - p: >-
+      menu_bar(c, titles, &open) returns changed. open is a Maybe(int): the open
+      title, or nil. Alt or F10 focuses the bar, arrows move, Down, Enter or
+      Space open and Escape closes. The host draws the dropdown with
+      onaz:ui/overlay, anchored with menu_bar_item_rect, and calls
+      menu_bar_close when the overlay closes. Mnemonic letters are not handled.
+  - code:
+      lang: odin
+      title: "Menu bar with an overlay dropdown"
+      code: |
+        bar_changed := ui.menu_bar(c, {"File", "Edit"}, &a.open_menu)
+        bar := ui.last_handle(c)
+
+        // After the commit, open the overlay under the title.
+        if i, open := a.open_menu.?; open && bar_changed {
+          if r, ok := ui.menu_bar_item_rect(c, bar, i); ok {
+            a.menu_cfg = {kind = .Dropdown, anchor = r, menu_items = a.menus[i], shortcut_ctx = c}
+            overlay.open(&a.menu, a.menu_cfg)
           }
         }
 
-        // Event phase: while the dropdown is open it consumes every event.
-        if overlay.is_open(&menu) {
-          res := overlay.input(&menu, ev)
+        // Events: an open overlay takes them all.
+        if overlay.is_open(&a.menu) {
+          res := overlay.input(&a.menu, ev)
           if res.closed {
-            _ = ui.menu_bar_close(&ctx, ui.handle_of_id(&ctx, "app_menu"))
-            if res.accepted {
-              app.dispatch_menu(res.index)
-            }
+            _ = ui.menu_bar_close(c, bar)
+            if res.accepted { a.command = res.index }
           }
         }
 
-        // Paint phase: after painting the base frame, paint the open menu.
-        if overlay.is_open(&menu) {
-          _ = overlay.draw(&menu, surface, menu_cfg, iface, th)
-        }
+        // Paint, after the base frame.
+        _ = overlay.draw(&a.menu, surface, a.menu_cfg, iface, th)
   - h2: "Button traps: do and don't"
   - do_dont:
-      - title: "Save clicks until the frame commits"
+      - title: "Run effects after the commit"
         lang: odin
         do: |
-          clicked, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-          _ = ui.end(&ctx)
-          committed, _ := ui.frame_end(&ctx)
-          if committed && clicked { pending_save = true }
+          save := ui.button(c, "Save", {kind = .Primary})
+          committed, _ := ui.frame_end(c)
+          if committed && save { a.save = true }
         dont: |
-          clicked, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-          if clicked { app.save_now() } // side effect before commit
-          _ = ui.end(&ctx)
-          _ = ui.frame_end(&ctx)
-        note: "A rolled-back frame would leave app state ahead of the retained tree."
-      - title: "Adopt segmented selections after commit"
+          if ui.button(c, "Save", {kind = .Primary}) { write_file(a) }
+          _, _ = ui.frame_end(c)
+        note: "A rolled-back frame reports the click again."
+      - title: "Use loading for async work"
         lang: odin
         do: |
-          mode, changed, _ := ui.segmented(&ctx, "density", []string{"Compact", "Comfortable"}, app.density)
-          _ = ui.end(&ctx)
-          committed, _ := ui.frame_end(&ctx)
-          if committed && changed { app.density = mode }
+          ui.button(c, "Sync", {loading = a.busy, loading_phase = a.phase})
         dont: |
-          mode, changed, _ := ui.segmented(&ctx, "density", []string{"Compact", "Comfortable"}, app.density)
-          if changed { app.density = mode } // adopts pending value early
-          _ = ui.end(&ctx)
-          _ = ui.frame_end(&ctx)
-        note: "segmented returns a pending active index that wins until a commit consumes it."
-      - title: "Use loading instead of disabled for async buttons"
-        lang: odin
-        do: |
-          _, _ = ui.button(&ctx, "sync", "Sync", {loading = app.syncing, loading_phase = app.spin_phase})
-        dont: |
-          _, _ = ui.button(&ctx, "sync", "Sync", {disabled = app.syncing}) // loses primary/danger identity and cursor
-        note: "loading keeps the kind paint, suppresses activation and reports the default cursor; disabled paints neutral disabled tones."
+          ui.button(c, "Sync", {disabled = a.busy}) // loses the kind look
+        note: "loading suppresses clicks and keeps the identity of the button."

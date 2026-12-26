@@ -74,21 +74,19 @@ blocks:
       - "The existing TLS packages own their socket; a sans-I/O TLS core is crypto/tls (TLS 1.3)."
   - h3: "Immediate-style calls over a retained tree"
   - p: >-
-      Widget procs such as ui.button, ui.column and ui.label are called during
+      Primitives such as ui.button, ui.column and ui.label are called during
       each build, but they mutate a retained tree owned by the ui.Context. The
       core performs one hit-test, focus pass, layout pass and paint into a
-      caller-supplied canvas.Canvas. There are no widget objects with vtables
-      and no hidden heap for the tree.
+      caller-supplied canvas.Canvas. There are no widget objects with vtables,
+      and the tree lives in caller storage.
   - p: >-
-      Widget procs return provisional results. ui.button reports clicked on the
-      frame a pending activation is consumed; ui.toggle returns changed only on
-      that frame; ui.slider, ui.tabs and ui.split_pane return pending values
-      that win over the passed value until a commit consumes them. Adopt these
-      results after a committed frame_end.
+      Values go in by pointer and the call returns changed; actions such as
+      ui.button return clicked. A rolled-back frame reports them again, so run
+      effects only after a committed frame_end. See the ui guide.
   - h3: "Frame lifecycle: dispatch, begin, build, end, present, ack"
   - bullets:
       - "dispatch: host events are dispatched against the last committed rects before frame_begin; input never touches a half-built frame."
-      - "frame_begin: bind the surface, device size and permille scale, then build with widget calls."
+      - "frame_begin: bind the surface, device size and permille scale, then build with ui calls."
       - "frame_end: returns (committed, err); on success it commits the tree and paints damage rects; on failure it rolls back and leaves the previous tree, rects, damage and strings untouched."
       - "present: the host presents the surface; frame_end itself never presents."
       - "ack: call context_present_ack after presenting (true) or cancelling the buffer (false) before the next dispatch or frame_begin."
@@ -126,29 +124,25 @@ blocks:
       surface, text, muted, accent, accent_text, border, hover, pressed, focus,
       selection, track, thumb, disabled and optional extended tokens) and i32
       logical size fields (font_size, pad, gap, radius, focus_ring_w,
-      scrollbar_w). No widget hard-codes a colour or size. theme.init and
-      theme.init_dark fill Precision Compact defaults, theme.valid validates a
+      scrollbar_w). No primitive hard-codes a colour or size. theme.init and
+      theme.init_dark fill the default style, theme.valid validates a
       theme, and theme.set_accent derives accent_text for contrast.
   - h2: "Rules as do/don't pairs"
   - do_dont:
       - title: "Stage side effects until the frame commits"
         lang: odin
         do: |
-          clicked, _ := ui.button(&ctx, "save", "Save")
-          if clicked {
-            pending_save = true
-          }
-          committed, _ := ui.frame_end(&ctx)
-          if committed {
-            apply_pending(&app)
+          save := ui.button(c, "Save")
+          committed, _ := ui.frame_end(c)
+          if committed && save {
+            apply_pending(a)
           }
         dont: |
-          clicked, _ := ui.button(&ctx, "save", "Save")
-          if clicked {
-            apply_pending(&app)
+          if ui.button(c, "Save") {
+            apply_pending(a)
           }
-          _ = ui.frame_end(&ctx)
-        note: "Build returns are provisional; a rolled-back frame must not apply side effects."
+          _, _ = ui.frame_end(c)
+        note: "A rolled-back frame reports the click again, so run effects after the commit."
       - title: "Bind caller-owned storage to the UI context"
         lang: odin
         do: |
@@ -158,7 +152,11 @@ blocks:
           strings_a: [8192]u8
           strings_b: [8192]u8
           damage: [16]canvas.Rect
+          list: dl.List
+          dl.init(&list)
+          defer dl.destroy(&list)
           cfg := ui.Config{
+            display_list = &list,
             nodes = nodes[:],
             strings_a = strings_a[:],
             strings_b = strings_b[:],
@@ -175,7 +173,7 @@ blocks:
           // Storage, theme and text interface are caller-owned by design.
           ctx: ui.Context
           _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-        note: "The context has no valid zero configuration; pass slabs, theme and a text interface."
+        note: "The context has no valid zero configuration; pass slabs, display list, theme and a text interface."
       - title: "Pair explicit allocations with cleanup"
         lang: odin
         do: |
@@ -204,7 +202,7 @@ blocks:
         note: "Compile-time backends select OS code; the core never imports or calls a backend."
   - h2: "Common mistakes"
   - accordions:
-      - title: "Applying an effect as soon as a widget returns true"
+      - title: "Applying an effect as soon as a primitive returns true"
         blocks:
           - p: >-
               This breaks rollback: if frame_end fails, the previous tree is
@@ -242,7 +240,7 @@ blocks:
           - "Onaz calls also build from scratch each frame, but the result is a retained tree with staged/committed frames, caller-owned slabs, a headless core and damage-only paint into a caller canvas. Side effects wait for commit."
         - - "Retained GUI toolkits"
           - "The toolkit owns the widget tree, object model, event loop and often the windowing stack."
-          - "Onaz retains the tree internally but the caller owns storage, the loop, theme and surface. Widget calls are immediate-style, layout/hit-test/focus run once per frame, and there are no vtables or hidden threads."
+          - "Onaz retains the tree internally but the caller owns storage, the loop, theme and surface. Primitive calls are immediate-style, layout/hit-test/focus run once per frame, and there are no vtables or hidden threads."
         - - "Odin standard library"
           - "Provides general building blocks and platform primitives such as core:net, core:encoding/json and core:crypto."
           - "Onaz adds collection packages over those primitives: sans-I/O protocol cores with async and blocking drivers, pure-Odin encoders and crypto, a headless UI core, and native per-OS backends selected at compile time."
@@ -267,4 +265,4 @@ blocks:
         - - "Scale in permille"
           - "The frame scale where 1000 means 1x, used to convert logical pixels to device pixels."
         - - "Token"
-          - "A caller-owned colour or metric field in onaz:ui/theme that widgets read instead of hard-coding values."
+          - "A caller-owned colour or metric field in onaz:ui/theme that primitives read instead of hard-coding values."

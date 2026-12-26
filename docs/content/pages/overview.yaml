@@ -55,7 +55,7 @@ blocks:
         description: "Add Onaz to a project, run the playground, and run the repository gates."
       - key: ui
         title: "UI guide"
-        description: "onaz:ui, Precision Compact theme tokens, overlays and the frame contract."
+        description: "onaz:ui, theme tokens, overlays and the frame contract."
       - key: net
         title: "Network guide"
         description: "Sans-I/O protocol cores and drivers for loop, HTTP, WebSocket, SSH and more."

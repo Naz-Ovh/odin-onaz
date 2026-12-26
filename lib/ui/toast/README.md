@@ -26,7 +26,7 @@ is imported only by hosts that use it.
         // the click hit a toast button; res carries the id
     }
     // After painting the base UI, while any toast is live:
-    toast.draw(&toasts, canvas, text_iface, th)
+    toast.draw(&toasts, surface, text_iface, th)
 
 ## Contract
 
@@ -38,7 +38,8 @@ is imported only by hosts that use it.
   when `duration_ms == 0`.
 - `State{}` zero value is a valid empty stack in
   `Bottom_Right`. Set `state.corner` any time before a draw
-  to re-anchor the stack. All procs are nil-safe.
+  to re-anchor the stack, and `state.scale = ui.scale_of(c)`
+  (`0` means 1000). All procs are nil-safe.
 - `push(s, kind, message, now_ms, duration_ms = 0,
   action = "") -> id` returns a unique non-zero id. Text is
   copied into fixed inline slot buffers (`MAX_MESSAGE` 128 /
@@ -76,13 +77,10 @@ is imported only by hosts that use it.
 
 ## Behaviour notes
 
-- Painting is flat Precision Compact: `theme.surface` fill,
-  crisp 1px border tinted by kind (`theme.accent` Success,
-  `theme.danger_border`/`danger_text` Error, a fixed subtle
-  amber `WARNING_BORDER` Warning, neutral `theme.border`
-  Info), darker bottom tone, theme radius, compact padding.
-  The action button is a primary accent button (bold label);
-  the dismiss `×` is muted, brightening on hover/press.
+- Painting uses the theme: menu fill, shadow, `radius_l`
+  corner and a 1px border tinted by kind (`success`,
+  `danger_border`, `warning`, else `border`). The action is a
+  button and the dismiss `×` is muted.
 - Card width sizes to the message and action (capped at
   320px and by the canvas minus margins; overlong messages
   clip in the text draw). Placement saturates before

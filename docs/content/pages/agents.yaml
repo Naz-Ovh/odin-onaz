@@ -28,7 +28,7 @@ blocks:
       - "The `ai:` block states `purpose`, `use_when`, `not_when`, `memory`, `errors`, `example_runs`, `example` and `mistakes`. Read it before the package source."
       - "Package groups are in `docs/content/packages/groups/`, cross-package guides in `docs/content/pages/`, and `docs/content/README.md` states the `ai:` style rules."
       - "After `ai:`, open the package `README.md` and the public `.odin` files in `lib/<path>/` for exact signatures, tests and build notes."
-      - "Use `onaz docs pkg <name>` or `onaz docs details <key>` to read the catalog from the terminal; `llms.txt` is the compact index and `llms-full.txt` contains the full manual and `ai:` blocks."
+      - "Use `onaz docs pkg <name>` or `onaz docs details <key>` to read the catalog from the terminal. The docs website serves `llms.txt`, the compact index, and `llms-full.txt`, the full manual with the `ai:` blocks. `just docs-gen` builds both; they are not in Git."
       - "Generated files are outputs, not sources: edit YAML under `docs/content/`, then regenerate with the docs tools. Never hand-edit `docs/website/` or `tools/onaz/docs_embedded_gen.odin`."
   - h2: "3. Rules that hold everywhere"
   - bullets:
@@ -46,7 +46,7 @@ blocks:
   - table:
       headers: ["I want to...", "Package"]
       rows:
-        - ["Build immediate-style widgets and staged frames", "`onaz:ui`"]
+        - ["Build immediate-style primitives and staged frames", "`onaz:ui`"]
         - ["Run a desktop app loop or multi-window runner", "`onaz:ui/app`"]
         - ["Apply theme tokens", "`onaz:ui/theme`"]
         - ["Use menus or dialogs", "`onaz:ui/overlay`, `onaz:ui/dialog`"]

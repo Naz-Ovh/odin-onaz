@@ -1,8 +1,8 @@
 key: ui
 title: "UI"
-brief: "The headless onaz:ui retained core, Precision Compact theme, widget families, overlays and accessibility."
+brief: "The headless onaz:ui retained core: the call shape, the default style, primitives, overlays and accessibility."
 aliases:
-  - widgets
+  - primitives
   - theme
 see:
   - ui-frame
@@ -18,91 +18,125 @@ see:
 blocks:
   - h2: "Headless retained core: onaz:ui"
   - p: >-
-      onaz:ui is a portable immediate-style widget core over a retained tree. You
-      call widget procs during a build; they mutate caller-owned nodes, one
-      hit-test, focus and layout pass runs at commit, and painting writes into a
-      caller-supplied onaz:gfx/canvas.Canvas. The core has no OS code, no
-      windows, no task pool and no hidden allocation.
-  - bullets:
-      - "Caller owns everything: node slab, equal-length strings_a/strings_b ping-pong halves, damage rects, theme, Text_Iface and optional side pools for animations, shortcuts, undo, measure caches, tree callbacks and accessibility."
-      - "Frames are staged then committed: build results are provisional and side effects belong after frame_end reports committed. A rolled-back frame leaves the previous tree untouched."
-      - "Events dispatch against last committed rects before frame_begin; frame_end paints damage rects and arms an acknowledgement gate, never presenting for the host."
-      - "Theme tokens come from onaz:ui/theme; floating controls come from the five sibling subpackages onaz:ui/overlay, dialog, toast, tooltip and color_picker."
-      - "Steady-state layout allocates nothing; context_reset rewinds storage for reuse without freeing it."
-  - h2: "Guide map"
+      onaz:ui is a portable immediate-style primitive core over a retained tree. You
+      call primitives during a build. They fill caller-owned nodes, one layout
+      pass runs at commit, and painting writes into a caller-supplied
+      onaz:gfx/canvas.Canvas through a caller-owned onaz:gfx/display_list.List.
+      The core has no OS code, no windows and no task pool.
+  - h2: "The call shape"
   - p: >-
-      The eight child pages in this section go deep on each area. The website
-      renders them as the "In this section" cards; use this page as the map.
+      Name the context c. Every page in this section relies on the rules below.
+  - code:
+      lang: odin
+      title: "A screen"
+      code: |
+        ui.column(c, {gap = 8, pad = 12})
+        ui.label(c, "Project")
+        ui.text_field(c, &a.name, {placeholder = "Name"})
+        ui.checkbox(c, "Notify", &a.notify)
+        if ui.button(c, "Save", {kind = .Primary}) { a.save = true }
+        for f in a.files {
+          ui.row(c, {key = f.id}) // key: rows can move or be removed
+          ui.label(c, f.name, {grow = 1})
+          ui.end(c)
+        }
+        ui.end(c)
+  - bullets:
+      - "Identity comes from the call location. No id is passed. opts.key (an int) tells apart the items of one loop when they can move or be removed. opts.id is only for lookup by name (handle_of_id, tests, accessibility)."
+      - "Values go in by pointer. The call writes the new value and returns changed. Actions return clicked. ui never keeps the pointer."
+      - "Options are one optional struct. An omitted field means the default. Every struct starts with id, key, grow, align, hidden, disabled, name, description, motion and style."
+      - "Containers (column, row, card and the others) are closed with ui.end(c)."
+      - "Primitives return no error. frame_end returns the first one, and context_error_location(c) says where it happened."
+  - h2: "Act after the commit"
+  - p: >-
+      A frame can roll back. A click then stays pending and is reported again,
+      and a value is written again. Setting a flag or a value twice is harmless.
+      Run effects that must happen once (saving, sending, deleting) only after
+      frame_end reports committed.
+  - h2: "Smallest complete program"
+  - code:
+      lang: odin
+      title: "main.odin"
+      code: |
+        package main
+
+        import "onaz:gfx/canvas"
+        import dl "onaz:gfx/display_list"
+        import ui "onaz:ui"
+        import theme "onaz:ui/theme"
+        import "onaz:ui/text_bridge"
+
+        main :: proc() {
+          fonts: text_bridge.Bridge
+          if text_bridge.load(&fonts) != nil { return }
+          defer text_bridge.unload(&fonts)
+
+          th: theme.Theme
+          theme.init(&th)
+          list: dl.List
+          dl.init(&list)
+          defer dl.destroy(&list)
+
+          nodes: [256]ui.Node
+          strings_a, strings_b: [8192]u8
+          damage: [32]canvas.Rect
+          pixels := make([]u32, 800 * 600)
+          defer delete(pixels)
+
+          ctx: ui.Context
+          c := &ctx
+          if ui.context_init(c, {
+            nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+            damage = damage[:], display_list = &list, theme = &th,
+            text = text_bridge.iface(&fonts),
+          }) != nil { return }
+
+          surface := canvas.canvas_make(pixels, 800, 600, 800)
+          if ui.frame_begin(c, surface, 800, 600, 1000) != nil { return }
+          ui.column(c, {pad = 12})
+          clicked := ui.button(c, "Go", {kind = .Primary})
+          ui.end(c)
+          committed, _ := ui.frame_end(c)
+          if committed && clicked { /* run the effect */ }
+
+          if ui.context_needs_ack(c) {
+            // Present the surface here.
+            _ = ui.context_present_ack(c, true)
+          }
+        }
+  - h2: "Default style"
+  - p: >-
+      theme.init (light) and theme.init_dark (dark) give the built-in look:
+      compact, modern, mainly green. Change it with the theme fields or with
+      opts.style on one primitive. Remove it for the whole app with
+      theme.to_plain or theme.init_plain, or for one primitive with
+      style = ui.PLAIN. See ui-theme.
+  - h2: "Guide map"
   - table:
       headers:
         - "Child page"
         - "What it covers"
       rows:
         - - "Frame Loop & Retained Tree (ui-frame)"
-          - "Context and Config storage, dispatch before frame_begin, provisional results, frame_end, damage rects, present ack and timers."
+          - "Context storage, dispatch, frames, errors, damage, present ack and timers."
         - - "Theme & Tokens (ui-theme)"
-          - "Precision Compact light and dark defaults, valid, set_accent, contrast helpers, token overrides and custom brand themes."
+          - "The default style, Theme and Style, plain mode and motion."
         - - "Layout & Containers (ui-layout)"
-          - "column, row, container, card, group_box, grid, center, stack, scroll_area, tabs, split_pane, collapsing_header, settings_card/row and nav_row."
+          - "column, row, containers, grid, scroll areas, tabs, split panes and settings rows."
         - - "Buttons & Menus (ui-buttons)"
-          - "button kinds and rounding, icon_button, button_group, segmented, chip and menu_bar with overlay anchoring."
+          - "button, icon_button, button_group, segmented, chip and menu_bar."
         - - "Inputs & Forms (ui-inputs)"
-          - "text_field, search_field, text_area, number_input, select_button, combo_box, checkbox, toggle/toggle_switch, radio, slider, stepper and file_picker."
+          - "Text, number and choice controls, select, combo box and file picker."
         - - "Data Views & Media (ui-data)"
-          - "Virtualized list and table, tree_view, image, canvas_view, progress, spinner, separator and spacer."
+          - "list, table, tree_view, image, canvas_view, progress and spinner."
         - - "Overlays, Dialogs & Feedback (ui-overlays)"
-          - "onaz:ui/overlay, dialog, toast, tooltip and color_picker end-to-end flows."
+          - "overlay, dialog, toast, tooltip and color_picker."
         - - "Accessibility, Focus & IME (ui-a11y)"
-          - "A11y_Node snapshots, change lists, a11y_invoke, keyboard focus and modal traps, IME composition and the platform a11y bridge."
-  - h2: "Smallest complete frame"
-  - code:
-      lang: odin
-      title: "frame.odin"
-      code: |
-        package main
-
-        import "onaz:gfx/canvas"
-        import ui "onaz:ui"
-        import theme "onaz:ui/theme"
-
-        main :: proc() {
-          th: theme.Theme
-          theme.init(&th)
-          nodes: [256]ui.Node
-          strings_a: [8192]u8
-          strings_b: [8192]u8
-          damage: [32]canvas.Rect
-          pixels: [800 * 600]u32
-
-          ctx: ui.Context
-          cfg := ui.Config{
-            nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
-            damage = damage[:], theme = &th, text = my_text_iface,
-          }
-          if err := ui.context_init(&ctx, cfg); err != nil { return }
-          surface := canvas.canvas_make(pixels[:], 800, 600, 800)
-
-          // 1. Dispatch host events first (see ui-frame). 2. Build and end.
-          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-          _ = ui.column(&ctx, "root", {gap = 8, pad = 12})
-          clicked, _ := ui.button(&ctx, "go", "Go", {kind = .Primary})
-          _ = ui.end(&ctx)
-
-          // 3. Apply provisional results only after a committed frame.
-          committed, _ := ui.frame_end(&ctx)
-          if committed && clicked { apply_go() }
-
-          // 4. Present the surface, then acknowledge it.
-          if ui.context_needs_ack(&ctx) {
-            present(surface)
-            _ = ui.context_present_ack(&ctx, true)
-          }
-        }
+          - "Snapshots, actions, focus, modal traps and IME."
   - callout:
       kind: tip
       title: "Build a complete panel"
       body: >-
-        The build-ui recipe walks through a runnable Project panel with caller
-        storage, staged side effects and a toast on commit. Start there, then use
-        the child pages for the full widget and subsystem reference.
+        The build-ui recipe is a runnable Project panel with caller storage, an
+        effect after commit and a toast.
   - package_group: ui

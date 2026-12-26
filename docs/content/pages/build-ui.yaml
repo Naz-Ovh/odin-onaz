@@ -14,8 +14,8 @@ see:
 blocks:
   - h2: "A panel that follows the frame contract"
   - p: >-
-      This recipe builds a small Project panel with `onaz:ui`, Precision
-      Compact tokens from `onaz:ui/theme`, and a toast from `onaz:ui/toast`.
+      This recipe builds a small Project panel with `onaz:ui`, the default
+      style from `onaz:ui/theme`, and a toast from `onaz:ui/toast`.
       It runs headlessly against a pixel buffer so you can compile and execute
       it immediately; a Wayland or Win32 host replaces the text stub and pixel
       buffer with its own window surface, and the frame code stays identical.
@@ -29,198 +29,150 @@ blocks:
           - p: >-
               Everything the UI core needs is caller-owned: the `theme.Theme`,
               the node slab, the two equal-length string halves, the damage
-              rects, the pixel buffer and a host `Text_Iface`. `ui.context_init`
+              rects, the display list, the pixel buffer and a host `Text_Iface`. `ui.context_init`
               binds those slices once and never allocates behind your back.
-              `theme.init(&th)` selects the Precision Compact light defaults;
-              use `theme.init_dark(&th)` for dark, and override any token on the
-              struct. See `ui-theme` for the token list and `ui-frame` for the
+              `theme.init(&th)` selects the default style, light; use
+              `theme.init_dark(&th)` for dark, and change any field of the
+              struct. See `ui-theme` for the fields and `ui-frame` for the
               full context contract.
           - code:
               lang: odin
               title: "Storage, text interface and context"
               code: |
-                import "core:fmt"
-                import "onaz:gfx/canvas"
-                import ui "onaz:ui"
-                import theme "onaz:ui/theme"
-                import toast "onaz:ui/toast"
-
-                // The full file defines Text_Stub and its three Text_Iface procs.
-
                 th: theme.Theme
                 theme.init(&th)
+                list: dl.List
+                dl.init(&list)
+                defer dl.destroy(&list)
 
                 nodes: [128]ui.Node
-                strings_a: [8192]u8
-                strings_b: [8192]u8
+                strings_a, strings_b: [8192]u8
                 damage: [32]canvas.Rect
                 pixels := make([]u32, PANEL_W * PANEL_H)
                 defer delete(pixels)
 
                 stub := Text_Stub{char_w = 7}
-                iface := ui.Text_Iface{
-                  ctx = &stub,
-                  measure = stub_measure,
-                  draw = stub_draw,
-                  metrics = stub_metrics,
-                }
+                iface := ui.Text_Iface{ctx = &stub, measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 
                 ctx: ui.Context
-                cfg := ui.Config{
-                  nodes = nodes[:],
-                  strings_a = strings_a[:],
-                  strings_b = strings_b[:],
-                  damage = damage[:],
-                  theme = &th,
-                  text = iface,
-                }
-                if err := ui.context_init(&ctx, cfg); err != nil {
+                c := &ctx
+                if err := ui.context_init(c, {
+                  nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+                  damage = damage[:], display_list = &list, theme = &th, text = iface,
+                }); err != nil {
                   fmt.eprintfln("ui init failed: %v", err)
                   return
                 }
           - p: >-
-              The core cannot render text on its own, so the recipe fills
-              `Text_Iface` with a tiny `Text_Stub` that measures and fills boxes.
-              In a real host, wire the same three procs to `onaz:gfx/text`.
+              The core cannot draw text on its own, so the recipe fills
+              `Text_Iface` with a small `Text_Stub` that fills boxes. A real host
+              uses `onaz:ui/text_bridge`.
       - title: "2. Build the Layout, Inputs & Button"
         blocks:
           - p: >-
-              `ui.frame_begin(&ctx, surface, width, height, 1000)` binds the
-              canvas, logical viewport and scale in permille (`1000` means 1x).
-              `ui.column` and `ui.card` open retained containers that must be
-              closed with `ui.end`, while `ui.label`, `ui.text_field`,
-              `ui.toggle` and `ui.button` stage their state into the retained
-              tree. One hit-test, focus and layout pass runs at commit. See
-              `ui-layout` for containers, `ui-inputs` for fields and toggles,
-              and `ui-buttons` for button kinds.
+              `ui.frame_begin(c, surface, width, height, 1000)` binds the canvas,
+              the logical viewport and the scale in permille. `ui.column` and
+              `ui.card` are closed with `ui.end`. Inputs take a pointer to your
+              state; the text field edits a `strings.Builder` over a fixed
+              array. See `ui` for the call shape.
           - code:
               lang: odin
-              title: "Panel state and the retained tree"
+              title: "Panel state and the screen"
               code: |
                 Panel :: struct {
-                  name_buf: [64]u8,
-                  name_len: int,
-                  notify:   bool,
-                  toasts:   toast.State,
-                  now_ms:   u64,
+                  name_store: [64]u8,
+                  name:       strings.Builder,
+                  notify:     bool,
+                  toasts:     toast.State,
+                  now_ms:     u64,
                 }
 
-                panel_name :: proc(p: ^Panel) -> string {
-                  return string(p.name_buf[:p.name_len])
-                }
-
-                panel_set_name :: proc(p: ^Panel, value: string) {
-                  n := min(len(value), len(p.name_buf))
-                  copy(p.name_buf[:], value[:n])
-                  p.name_len = n
-                }
+                panel: Panel
+                panel.name = strings.builder_from_bytes(panel.name_store[:])
+                strings.write_string(&panel.name, "onaz-notes")
 
                 surface := canvas.canvas_make(pixels, PANEL_W, PANEL_H, PANEL_W)
-                panel := Panel{}
-                panel_set_name(&panel, "onaz-notes")
-
-                if err := ui.frame_begin(&ctx, surface, PANEL_W, PANEL_H, 1000); err != nil {
+                if err := ui.frame_begin(c, surface, PANEL_W, PANEL_H, 1000); err != nil {
                   fmt.eprintfln("frame_begin failed: %v", err)
                   return
                 }
-
-                _ = ui.column(&ctx, "root", {gap = 10, pad = 12})
-                _ = ui.card(&ctx, "project", {title = "Project"})
-                _ = ui.label(&ctx, "name_label", "Project name")
-
-                edit, _ := ui.text_field(&ctx, "name", panel_name(&panel), {placeholder = "Project name", grow = 1})
-                toggled, _ := ui.toggle(&ctx, "notify", "Show toast after save", panel.notify)
-                save_clicked, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-                _ = ui.end(&ctx) // card
-                _ = ui.end(&ctx) // column
-          - bullets:
-              - "Widget returns are provisional: store them and apply effects only after commit."
-              - "The very first frame and resize paths paint the whole surface; after a fresh or cleared backing buffer, call `ui.context_damage_all(&ctx)` before `frame_begin` so incremental damage paint does not leave stale pixels."
-      - title: "3. Stage Side Effects & Commit on frame_end"
+                ui.column(c, {gap = 10, pad = 12})
+                ui.card(c, {title = "Project"})
+                ui.label(c, "Project name")
+                ui.text_field(c, &panel.name, {placeholder = "Project name"})
+                ui.toggle(c, "Show toast after save", &panel.notify)
+                save := ui.button(c, "Save", {kind = .Primary})
+                ui.end(c) // card
+                ui.end(c) // column
+      - title: "3. Act After the Commit"
         blocks:
           - p: >-
-              `ui.frame_end(&ctx)` commits the retained tree and returns
-              `(committed, err)`. Mutate `Panel` only when `committed` is true, so
-              a rolled-back frame leaves the tree and application state in
-              agreement. Copy the edited string into fixed app storage when
-              adopting it: widget strings borrow the context's ping-pong halves
-              and are only valid until the next frame begins.
+              `ui.frame_end(c)` returns `(committed, err)`. The name and the
+              toggle are already written. Run effects, here the toast, only when
+              `committed` is true: a rolled-back frame reports the click again.
           - code:
               lang: odin
-              title: "Commit, then adopt staged results"
+              title: "Commit, then act"
               code: |
-                committed, ferr := ui.frame_end(&ctx)
+                committed, ferr := ui.frame_end(c)
                 if committed {
-                  if edit.changed {
-                    panel_set_name(&panel, edit.value)
-                  }
-                  if toggled {
-                    panel.notify = !panel.notify
-                  }
-                  if save_clicked && panel.notify {
+                  if save && panel.notify {
+                    panel.toasts.scale = ui.scale_of(c)
                     toast.push(&panel.toasts, .Success, "Project saved", panel.now_ms)
                   }
                 } else if ferr != nil {
-                  fmt.eprintfln("frame rolled back: %v", ferr)
+                  at := ui.context_error_location(c)
+                  fmt.eprintfln("frame rolled back: %v at %v", ferr, at)
                 }
           - p: >-
-              A successful Save pushes a `.Success` toast with `toast.push` using
-              the host-supplied timestamp `now_ms`. Toast text is copied into
-              fixed inline buffers, so no allocation happens.
-      - title: "4. Trigger Toast Notifications & Acknowledge Present"
+              `toast.push` copies the text into fixed buffers and uses your clock
+              value `now_ms`.
+      - title: "4. Draw Toasts and Acknowledge Present"
         blocks:
           - p: >-
               `ui.frame_end` paints the damaged rects and arms an
-              acknowledgement gate; it never presents. A host presents the
-              surface (or cancels the buffer) and then calls
-              `ui.context_present_ack(&ctx, true)` for a presented buffer or
-              `false` to retain all unpresented damage. The next dispatch or
-              `frame_begin` must wait for that acknowledgement. `toast.draw`
-              paints the stack onto the surface after `frame_end` and before
-              presenting, so the notification appears over the committed panel.
-              See `ui-overlays` for forwarding pointer events to `toast.input`
-              and expiring toasts with `toast.tick` or `toast.next_deadline_ms`.
+              acknowledgement gate; it never presents. Draw the toasts over the
+              committed panel, present, then call
+              `ui.context_present_ack(c, true)`, or `false` when the buffer is
+              discarded. See `ui-overlays` for `toast.input`, `toast.tick` and
+              `toast.next_deadline_ms`.
           - code:
               lang: odin
-              title: "Draw toasts, then acknowledge the presented buffer"
+              title: "Draw toasts, then acknowledge"
               code: |
-                if ui.context_needs_ack(&ctx) {
+                if ui.context_needs_ack(c) {
                   if toast.count(&panel.toasts) > 0 {
                     _ = toast.draw(&panel.toasts, surface, iface, th)
                   }
-                  _ = ui.context_present_ack(&ctx, true)
+                  _ = ui.context_present_ack(c, true)
                 }
-  - h2: "Why toasts and side effects are staged"
+  - h2: "Why effects wait for the commit"
   - do_dont:
-      - title: "Apply button effects only on a committed frame"
+      - title: "Act on a click only after a committed frame"
         lang: odin
         do: |
-          save_clicked, _ := ui.button(&ctx, "save", "Save")
-          committed, _ := ui.frame_end(&ctx)
-          if committed && save_clicked {
+          save := ui.button(c, "Save")
+          committed, _ := ui.frame_end(c)
+          if committed && save {
             apply_save(&panel)
-            toast.push(&panel.toasts, .Success, "Project saved", panel.now_ms)
           }
         dont: |
-          save_clicked, _ := ui.button(&ctx, "save", "Save")
-          if save_clicked {
-            apply_save(&panel) // runs even if frame_end rolls back
+          if ui.button(c, "Save") {
+            apply_save(&panel) // runs again if the frame rolls back
           }
-          _ = ui.frame_end(&ctx)
-        note: "A rolled-back frame keeps the previous tree; side effects must wait for committed."
+          _, _ = ui.frame_end(c)
+        note: "A click stays pending until a frame commits."
       - title: "Wait for the present acknowledgement"
         lang: odin
         do: |
-          if ui.context_needs_ack(&ctx) {
+          if ui.context_needs_ack(c) {
             present_surface(surface)
-            _ = ui.context_present_ack(&ctx, true)
+            _ = ui.context_present_ack(c, true)
           }
         dont: |
-          // Skipping the ack leaves the frame order gate armed,
-          // so the next dispatch or frame_begin fails with Frame_Order.
-          _ = ui.frame_end(&ctx)
-          present_surface(surface)
-        note: "Call context_present_ack(true) after presenting or (false) after discarding the buffer."
+          _, _ = ui.frame_end(c)
+          present_surface(surface) // the gate stays armed
+        note: "Without the ack the next dispatch or frame_begin fails with Frame_Order."
   - callout:
       kind: tip
       title: "Native host next"
@@ -229,7 +181,7 @@ blocks:
         previous pixels between frames. When idle, call
         `ui.context_next_frame_at`; `(0, false)` means arm no timer and block
         on the platform event loop. See the UI guide for overlays, dialogs,
-        accessibility and the full widget list.
+        accessibility and the full primitive list.
   - accordions:
       - title: "Complete runnable main.odin (click to expand)"
         blocks:
@@ -240,7 +192,9 @@ blocks:
                 package main
 
                 import "core:fmt"
+                import "core:strings"
                 import "onaz:gfx/canvas"
+                import dl "onaz:gfx/display_list"
                 import ui "onaz:ui"
                 import theme "onaz:ui/theme"
                 import toast "onaz:ui/toast"
@@ -275,99 +229,72 @@ blocks:
                 }
 
                 Panel :: struct {
-                  name_buf: [64]u8,
-                  name_len: int,
-                  notify:   bool,
-                  toasts:   toast.State,
-                  now_ms:   u64,
-                }
-
-                panel_name :: proc(p: ^Panel) -> string {
-                  return string(p.name_buf[:p.name_len])
-                }
-
-                panel_set_name :: proc(p: ^Panel, value: string) {
-                  n := min(len(value), len(p.name_buf))
-                  copy(p.name_buf[:], value[:n])
-                  p.name_len = n
+                  name_store: [64]u8,
+                  name:       strings.Builder,
+                  notify:     bool,
+                  toasts:     toast.State,
+                  now_ms:     u64,
                 }
 
                 main :: proc() {
                   th: theme.Theme
                   theme.init(&th)
+                  list: dl.List
+                  dl.init(&list)
+                  defer dl.destroy(&list)
 
                   nodes: [128]ui.Node
-                  strings_a: [8192]u8
-                  strings_b: [8192]u8
+                  strings_a, strings_b: [8192]u8
                   damage: [32]canvas.Rect
                   pixels := make([]u32, PANEL_W * PANEL_H)
                   defer delete(pixels)
 
                   stub := Text_Stub{char_w = 7}
-                  iface := ui.Text_Iface{
-                    ctx = &stub,
-                    measure = stub_measure,
-                    draw = stub_draw,
-                    metrics = stub_metrics,
-                  }
+                  iface := ui.Text_Iface{ctx = &stub, measure = stub_measure, draw = stub_draw, metrics = stub_metrics}
 
                   ctx: ui.Context
-                  cfg := ui.Config{
-                    nodes = nodes[:],
-                    strings_a = strings_a[:],
-                    strings_b = strings_b[:],
-                    damage = damage[:],
-                    theme = &th,
-                    text = iface,
-                  }
-                  if err := ui.context_init(&ctx, cfg); err != nil {
+                  c := &ctx
+                  if err := ui.context_init(c, {
+                    nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
+                    damage = damage[:], display_list = &list, theme = &th, text = iface,
+                  }); err != nil {
                     fmt.eprintfln("ui init failed: %v", err)
                     return
                   }
 
-                  surface := canvas.canvas_make(pixels, PANEL_W, PANEL_H, PANEL_W)
-                  panel := Panel{}
-                  panel_set_name(&panel, "onaz-notes")
+                  panel: Panel
+                  panel.name = strings.builder_from_bytes(panel.name_store[:])
+                  strings.write_string(&panel.name, "onaz-notes")
 
-                  if err := ui.frame_begin(&ctx, surface, PANEL_W, PANEL_H, 1000); err != nil {
+                  surface := canvas.canvas_make(pixels, PANEL_W, PANEL_H, PANEL_W)
+                  if err := ui.frame_begin(c, surface, PANEL_W, PANEL_H, 1000); err != nil {
                     fmt.eprintfln("frame_begin failed: %v", err)
                     return
                   }
+                  ui.column(c, {gap = 10, pad = 12})
+                  ui.card(c, {title = "Project"})
+                  ui.label(c, "Project name")
+                  ui.text_field(c, &panel.name, {placeholder = "Project name"})
+                  ui.toggle(c, "Show toast after save", &panel.notify)
+                  save := ui.button(c, "Save", {kind = .Primary})
+                  ui.end(c) // card
+                  ui.end(c) // column
 
-                  _ = ui.column(&ctx, "root", {gap = 10, pad = 12})
-                  _ = ui.card(&ctx, "project", {title = "Project"})
-                  _ = ui.label(&ctx, "name_label", "Project name")
-
-                  edit, _ := ui.text_field(&ctx, "name", panel_name(&panel), {placeholder = "Project name", grow = 1})
-                  toggled, _ := ui.toggle(&ctx, "notify", "Show toast after save", panel.notify)
-                  save_clicked, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-                  _ = ui.end(&ctx) // card
-                  _ = ui.end(&ctx) // column
-
-                  committed, ferr := ui.frame_end(&ctx)
+                  committed, ferr := ui.frame_end(c)
                   if committed {
-                    if edit.changed {
-                      panel_set_name(&panel, edit.value)
-                    }
-                    if toggled {
-                      panel.notify = !panel.notify
-                    }
-                    if save_clicked && panel.notify {
+                    if save && panel.notify {
+                      panel.toasts.scale = ui.scale_of(c)
                       toast.push(&panel.toasts, .Success, "Project saved", panel.now_ms)
                     }
                   } else if ferr != nil {
-                    fmt.eprintfln("frame rolled back: %v", ferr)
+                    at := ui.context_error_location(c)
+                    fmt.eprintfln("frame rolled back: %v at %v", ferr, at)
                   }
 
-                  if ui.context_needs_ack(&ctx) {
+                  if ui.context_needs_ack(c) {
                     if toast.count(&panel.toasts) > 0 {
                       _ = toast.draw(&panel.toasts, surface, iface, th)
                     }
-                    _ = ui.context_present_ack(&ctx, true)
+                    _ = ui.context_present_ack(c, true)
                   }
                 }
-          - code:
-              lang: sh
-              title: "Build and run"
-              code: |
-                odin run . -collection:onaz=/path/to/odin-onaz/lib

@@ -1,7 +1,7 @@
 key: ui-theme
 slug: ui/theme
 title: "Theme & Tokens"
-brief: "Precision Compact light and dark defaults, validation, accent contrast helpers, token overrides and custom brand themes."
+brief: "The default style, theme and Style overrides, plain mode, motion, accent helpers and custom themes."
 see:
   - ui
   - ui-frame
@@ -9,13 +9,12 @@ see:
   - ui-inputs
   - build-ui
 blocks:
-  - h2: "One geometry, two palettes: onaz:ui/theme"
+  - h2: "The default style: onaz:ui/theme"
   - p: >-
-      Theme tokens live in the sibling package onaz:ui/theme. The caller owns the
-      theme.Theme value; widgets never hard-code colours or sizes. theme.init
-      and theme.init_dark fill the same Precision Compact geometry with light or
-      dark colours, and every field remains overridable after init. The theme is
-      bound to a ui.Context through Config.theme and must outlive the context.
+      The caller owns a theme.Theme and binds it through Config.theme. It must
+      outlive the context. theme.init (light) and theme.init_dark (dark) fill the
+      default style: compact, modern, mainly green, with soft shadows. Both
+      share the same sizes, and every field can be changed after init.
   - table:
       headers:
         - "Metric"
@@ -26,22 +25,73 @@ blocks:
           - "13 logical px"
           - "8..128"
         - - "pad, gap"
-          - "8, 6 logical px"
+          - "8, 8 logical px"
           - "0..128"
-        - - "radius"
-          - "2 logical px (near-square controls)"
+        - - "radius (radius_s, radius_m, radius_l)"
+          - "5 (4, 5, 9) logical px"
           - "0..64"
         - - "focus_ring_w"
           - "2 logical px"
           - "1..16"
         - - "scrollbar_w"
-          - "12 logical px (hit lane; visible rail is half)"
+          - "10 logical px"
           - "1..64"
   - bullets:
-      - "Light defaults: bg #f6f7f6, surface #ffffff, text #26303a, muted #5a646c, accent #087b47, accent_text #ffffff, border #cdd3d9, focus #087b47."
-      - "Dark defaults: bg #1f2329, surface #262c34, text #e8edf2, muted #9aa6b2, accent #49d68b, accent_text #06281a, border #4a545f, focus #49d68b."
-      - "State fills and neutrals: hover, pressed, selection, track, thumb and disabled complete the base set; border_bottom supplies the darker 1px bottom edge."
-      - "The geometry is flat Precision Compact: no bevel, raised, inner-line, 3D or shadow painting. Borders are crisp 1px strokes with a darker bottom tone."
+      - "Heights: buttons 24, text fields, dropdowns and list or table rows 28 logical px."
+      - "Light: bg #f2f5f3, surface #ffffff, text #1a241f, muted #5b6660, accent #00884b, border #e0e4e1."
+      - "Dark: bg #101411, surface #191e1b, text #e8ecea, muted #9ea7a2, accent #00884b, border #2c322f."
+  - h2: "Change one primitive: Style"
+  - p: >-
+      Every options struct has style: ui.Style. An unset field keeps the theme's
+      value. pad_x, pad_y, width, height, radius and italic are Maybe values, so
+      zero is a real setting. bg, border and ink are colours (alpha 0 is unset),
+      and font_size and font_weight use 0 as unset. A fixed width or height sets
+      both the preferred and the minimum size.
+  - code:
+      lang: odin
+      title: "Style overrides"
+      code: |
+        ui.button(c, "Wide", {style = {width = 160, radius = 0}})
+        ui.label(c, "Title", {style = {font_size = 20, font_weight = 700}})
+        ui.icon_button(c, .Settings, "Settings", {style = {width = 32, height = 32, pad_x = 8}})
+  - h2: "Remove the default style"
+  - p: >-
+      theme.to_plain(&th) removes the style from a theme: ink on surface, grey
+      lines, square corners, no shadows and no accent. Sizes, ink and the focus
+      ring stay. theme.init_plain(&th) is theme.init followed by the same
+      removal, with bg set to surface. For one primitive, pass style = ui.PLAIN.
+      Layout, keyboard, focus and accessibility do not change.
+  - code:
+      lang: odin
+      title: "Plain app or plain primitive"
+      code: |
+        theme.init_plain(&th)                    // the whole app, light
+        theme.init_dark(&th); theme.to_plain(&th) // the whole app, dark
+        ui.button(c, "Plain", {style = ui.PLAIN}) // one primitive
+  - h2: "Motion"
+  - p: >-
+      The default times are 90 ms for hover, press, focus and check fill, 140 ms
+      for toggles and menus, and 220 ms for progress and dialogs, all with
+      cubic-bezier(0.2, 0.8, 0.2, 1). Change them in theme.motion, a motion.Set
+      of fast, mid and slow. Change one primitive with opts.motion. A zero field
+      falls back to the theme.
+  - bullets:
+      - "motion.Motion{ease, curve, ms}: ms 0 takes the default time, a negative ms is instant, and a set curve wins over ease."
+      - "motion.Ease: Default, Linear, Ease, Ease_In, Ease_Out, Ease_In_Out, the Sine, Quad, Cubic, Quart, Expo, Circ and Back families, Spring_Soft, Spring_Bouncy, Bounce and Steps_4."
+      - "motion.Curve{x1, y1, x2, y2} is your own CSS cubic-bezier. All zero means unset."
+      - "What moves: hover and press fades, the toggle knob, the focus ring, progress, and wheel, keyboard and page scrolling. Scrollbar thumb drags are instant."
+      - "Animations need a Config.anims pool and context_tick. Without them, or with reduced motion, every change is instant."
+      - "Reduced motion: set Config.reduced_motion or call context_set_reduced_motion at runtime. The ui/app runner follows the system setting."
+      - "Menus, tooltips, dialogs and toasts animate their opening when recorded with their record procedures and a now_ns; draw paints the settled panel."
+  - code:
+      lang: odin
+      title: "Theme speeds and one primitive"
+      code: |
+        th.motion.mid = {ease = .Out_Back, ms = 200}
+        th.motion.fast = {curve = {0.3, 1.4, 0.6, 1}}
+        ui.toggle(c, "Sync", &a.sync, {motion = {ease = .Spring_Soft, ms = 300}})
+        ui.button(c, "No fade", {motion = {ms = -1}})
+        _ = ui.context_set_reduced_motion(c, a.reduce_motion)
   - h2: "Init, validation and safe zero values"
   - p: >-
       theme.init(&th) fills the light defaults and theme.init_dark(&th) fills the
@@ -76,21 +126,19 @@ blocks:
   - bullets:
       - "theme.on_accent_ink(accent) returns opaque white or black, whichever contrasts more; the better choice always reaches WCAG AA 4.5:1 on any opaque accent."
       - "theme.contrast_ratio(a, b) returns the WCAG ratio (1..21) with alpha handled by unpremultiplying."
-      - "Widgets paint primary buttons with theme.accent_text when it meets 4.5:1 against the fill and otherwise pick the best-contrast candidate."
+      - "Primitives paint primary buttons with theme.accent_text when it meets 4.5:1 against the fill and otherwise pick the best-contrast candidate."
   - code:
       lang: odin
       title: "Runtime accent and contrast check"
       code: |
         theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
         ink := theme.on_accent_ink(th.accent)
-        if theme.contrast_ratio(ink, th.accent) < 4.5 {
-          // impossible for an opaque accent, but a useful assertion in host themes
-        }
-        if err := ui.context_theme_changed(&ctx); err != nil { return }
+        assert(theme.contrast_ratio(ink, th.accent) >= 4.5)
+        if ui.context_theme_changed(c) != nil { return }
   - h2: "Extended tokens and fallback accessors"
   - p: >-
-      Precision Compact appends optional tokens at the end of Theme so
-      pre-existing named and positional literals keep their meaning. Zero means
+      Theme keeps optional tokens at the end so
+      older named and positional literals keep their meaning. Zero means
       unset; tokens.odin exposes accessors that resolve to the closest shipped
       token so a hand-built theme still paints sanely.
   - table:
@@ -110,61 +158,49 @@ blocks:
           - "line_strong, grid_line resolved by line_strong_of and grid_line_of (fall back to border)."
         - - "File tiles"
           - "tile_folder, tile_video, tile_music, tile_document, tile_program, tile_archive, tile_general with Tile_Kind and tile_color(t, kind)."
+        - - "Default-style tones"
+          - "control_bg, field_bg, hover_weak, on_danger, menu_bg, dialog_bg, tooltip_bg, tooltip_text, backdrop and the shadow colours (zero shadow = none), with matching *_of accessors for the fills and inks; focus_gap."
         - - "Radius and type scale"
           - "radius_s, radius_m, radius_l, window_radius and type_title, type_row, type_muted, type_upper with matching *_of accessors falling back to radius and font_size."
   - h2: "Custom dark and brand theme"
   - p: >-
-      Override fields after init_dark or init, validate, then tell the context.
-      context_theme_changed bumps the internal theme generation (invalidating
-      theme-keyed measure caches) and marks the whole surface dirty so the next
-      committed frame repaints with the new tokens.
+      Override fields after init, validate, then tell the context.
+      context_theme_changed invalidates cached text measurements and repaints the
+      whole surface.
   - code:
       lang: odin
       title: "brand_theme.odin"
       code: |
-        import "onaz:gfx/canvas"
-        import ui "onaz:ui"
-        import theme "onaz:ui/theme"
-
         make_brand_dark :: proc(th: ^theme.Theme) -> bool {
           theme.init_dark(th)
           th.bg = canvas.Color(0xff101418)
           th.surface = canvas.Color(0xff161c22)
-          th.surface_2 = canvas.Color(0xff1b232b)
           th.border = canvas.Color(0xff303a44)
-          th.border_bottom = canvas.Color(0xff232c35)
-          th.text = canvas.Color(0xffe9eef3)
-          th.muted = canvas.Color(0xff93a0ad)
-          th.radius = 4
           th.radius_m = 6
           theme.set_accent(th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
           return theme.valid(th)
         }
 
-        apply_theme :: proc(ctx: ^ui.Context, th: ^theme.Theme) -> ui.Error {
+        apply_theme :: proc(c: ^ui.Context, th: ^theme.Theme) -> ui.Error {
           if !make_brand_dark(th) {
             return ui.Ui_Error.Bad_Theme
           }
-          return ui.context_theme_changed(ctx)
+          return ui.context_theme_changed(c)
         }
   - h2: "Overrides: do and don't"
   - do_dont:
-      - title: "Notify the context after mutating tokens"
+      - title: "Notify the context after changing tokens"
         lang: odin
         do: |
-          th.accent = canvas.Color(0xff2f81f7)
-          theme.set_accent(&th, th.accent)
-          _ = ui.context_theme_changed(&ctx)
+          th.radius = 0
+          _ = ui.context_theme_changed(c)
         dont: |
-          th.accent = canvas.Color(0xff2f81f7)
-          // no context_theme_changed: stale surface and cached measurements
-        note: "context_theme_changed bumps theme_gen and damages the full surface so theme-keyed caches and pixels refresh."
-      - title: "Use set_accent for derived ink"
+          th.radius = 0 // no context_theme_changed: stale pixels
+        note: "context_theme_changed damages the whole surface."
+      - title: "Use set_accent for derived tones"
         lang: odin
         do: |
-          theme.set_accent(&th, canvas.rgba(0x08, 0x7b, 0x47, 0xff))
-          _ = th.accent_text // derived via contrast
+          theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
         dont: |
-          th.accent = canvas.rgba(0x08, 0x7b, 0x47, 0xff)
-          th.accent_text = canvas.Color(0xffffffff) // may fail contrast on bright accents
-        note: "set_accent derives accent_text, hover, focus, selection and tints from one opaque accent."
+          th.accent = canvas.rgba(0x2f, 0x81, 0xf7, 0xff) // hover and ink keep the old accent
+        note: "set_accent derives hover, ink, focus, selection and tints from one opaque accent."

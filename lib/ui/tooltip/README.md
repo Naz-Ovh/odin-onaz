@@ -24,19 +24,20 @@ is imported only by hosts that use it.
     tooltip.hide(&tip)
 
     // After painting the base UI, while visible:
-    tooltip.draw(&tip, canvas, tooltip.Config{
+    tooltip.draw(&tip, surface, tooltip.Config{
         text = "Download again", anchor = trigger_rect,
-        side = .Top,
+        side = .Top, scale = ui.scale_of(c),
     }, text_iface, th)
 
 ## Contract
 
 - `Side :: enum {Auto, Top, Bottom, Left, Right}`; `Auto`
   (the zero value) prefers `Top`.
-- `Config{text, anchor, side, delay_ms, max_width}` is
-  supplied on every `draw`. `text` and `anchor` are borrowed
+- `Config{text, anchor, side, delay_ms, max_width, scale}` is
+  supplied on every `draw`. Pass `scale = ui.scale_of(c)`
+  (`0` means 1000). `text` and `anchor` are borrowed
   — keep them valid until the next `arm`/`draw`, as with
-  `onaz:ui` widgets. `max_width <= 0` caps the panel at
+  `onaz:ui` primitives. `max_width <= 0` caps the panel at
   260px; timing is governed by `arm`, not `Config`.
 - `State{}` zero value is a valid hidden state. All procs are
   nil-safe and allocation-free.
@@ -73,10 +74,9 @@ is imported only by hosts that use it.
   `max_width`, capped at `MAX_LINES` (6) lines and by the
   canvas height. A single word wider than the panel occupies
   its own line and is clipped by the text draw.
-- Painting is flat Precision Compact: `theme.surface` fill,
-  crisp 1px `theme.border` with the darker `border_bottom`
-  tone on the bottom edge, 2px radius, compact 8px/4px
-  padding, `theme.text` ink. No shadows, bevels or arrows.
+- Painting uses `theme.tooltip_bg` and `tooltip_text` with the
+  `radius_s` corner. A border is drawn when the fill equals the
+  surface.
 - Placement arithmetic saturates (no signed overflow on
   extreme anchors) before clamping.
 

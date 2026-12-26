@@ -8,7 +8,7 @@ accent preferences and applies overrides after `init`.
     import "onaz:ui/theme"
 
     th: theme.Theme
-    theme.init(&th) // built-in light defaults; use init_dark for dark
+    theme.init(&th) // the default style, light; init_dark for dark
     // th.accent = ... // host overrides on top
 
 ## Contract
@@ -17,7 +17,7 @@ accent preferences and applies overrides after `init`.
   accent_text, border, hover, pressed, focus, selection, track,
   thumb, disabled` as premultiplied `canvas.Color`; size fields
   `font_size, pad, gap, radius, focus_ring_w, scrollbar_w` as `i32`
-  logical pixels. No widget hard-codes a colour or size. Two
+  logical pixels. No primitive hard-codes a colour or size. Two
   optional colour fields are appended at the end:
   `border_bottom` (crisp 1px border's darker bottom tone),
   `disabled_bg` (disabled fill, distinct from the disabled ink), and
@@ -51,9 +51,7 @@ accent preferences and applies overrides after `init`.
 - `valid(^Theme) -> bool`: non-nil, every colour a visible
   premultiplied colour (alpha > 0, channels <= alpha), and metrics
   in bounds: `font_size` 8..128, `pad`/`gap` 0..128, `radius` 0..64,
-  `focus_ring_w` 1..16, `scrollbar_w` 1..64. The scrollbar width sets
-  the hit area (default 12px); the visible rail and thumb use half
-  that width, rounded up. The zero `Theme` is
+  `focus_ring_w` 1..16, `scrollbar_w` 1..64 (default 10). The zero `Theme` is
   invalid.
 
 The built-in defaults are the locked look in

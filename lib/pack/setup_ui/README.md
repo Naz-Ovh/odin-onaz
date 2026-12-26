@@ -12,7 +12,7 @@ Two usage modes:
    `Wizard_State`, and `Setup_Callbacks` to launch a ready-made themed
    setup window with custom draggable titlebar and zero idle CPU usage.
 2. **Custom host (`wizard_build` + `wizard_commit`)**: call
-   `wizard_build` inside your own `ui` frame loop (widgets write `Wizard_State`) and commit staged
+   `wizard_build` inside your own `ui` frame loop (primitives write `Wizard_State`) and commit staged
    page navigation and actions with `wizard_commit` after
    `ui.frame_end` commits (plus `titlebar_drag_rect` and `stamp_window_chrome`
    when `state.custom_titlebar` is enabled).

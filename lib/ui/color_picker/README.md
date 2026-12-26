@@ -19,13 +19,14 @@ allocation.
     picker_cfg := color_picker.Config{
         bounds = canvas.Rect{x = 8, y = 8, w = 260, h = 220},
         show_alpha = true, show_swatches = true,
+        scale = ui.scale_of(c),
     }
     color_picker.init(&picker, initial)
     // per frame: forward events before the base UI, then paint
     res := color_picker.input(&picker, ev, picker_cfg)
     if res.handled { /* consumed */ }
     if res.changed { chosen = color_picker.color(&picker) }
-    color_picker.draw(&picker, canvas, picker_cfg, text, th)
+    color_picker.draw(&picker, surface, picker_cfg, text, th)
 
 Floating popover over a preview button instead:
 
@@ -85,7 +86,8 @@ edges blend cleanly over light and dark surfaces.
   writes `#RRGGBB` / `#RRGGBBAA` of the straight color
   into the caller buffer (zero alloc; `""` when too small).
 - `Config{bounds, show_alpha, show_swatches, presets,
-  disabled}`: bounds is the picker rect. Non-empty
+  disabled, scale}`: pass `scale = ui.scale_of(c)` (`0` means
+  1000). bounds is the picker rect in surface pixels. Non-empty
   `presets` (at most `MAX_PRESETS` = 32, laid out
   `SWATCH_COLS` = 8 per row) fill the preset rows; empty
   with `show_swatches` uses the built-in `BUILTIN_PRESETS`

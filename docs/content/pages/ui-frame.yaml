@@ -17,9 +17,9 @@ blocks:
       theme and text interface, and optional side pools. The zero value is
       invalid; ui.context_init binds caller storage once and validates it.
   - p: >-
-      Widget calls resolve or allocate nodes in the retained tree by string id,
-      stage properties into the staging string half, and record parent/child
-      links. At frame_end one measure/arrange pass runs, the frame commits by
+      Each primitive resolves or allocates a node from its call location (see the
+      call shape in ui), stages properties into the staging string half and
+      records parent and child links. At frame_end one measure/arrange pass runs, the frame commits by
       swapping string halves, and paint walks damage rects. The core never grows
       or frees storage; ui.context_reset clears the tree and interaction state
       while keeping the storage, theme and text bindings, invalidating every
@@ -31,9 +31,11 @@ blocks:
         - "Purpose"
       rows:
         - - "nodes"
-          - "ui.Node slab, at least 1. Size for peak committed nodes plus one frame of staged replacements (whole-tree swaps can need up to 2x)."
+          - "ui.Node slab, at least 1. Size for peak committed nodes plus one frame of staged replacements (whole-tree swaps can need up to 2x); too few fails the frame with Out_Of_Nodes."
         - - "strings_a, strings_b"
-          - "Two equal-length byte buffers. Each build packs the live string set into the staging half; equal length is required."
+          - "Two equal-length byte buffers. Each build packs the live strings into one half, so each must hold the largest live set plus typing growth."
+        - - "display_list"
+          - "Required *display_list.List. Call dl.init once and dl.destroy when done. Frames are recorded into it and only changed commands are repainted."
         - - "damage"
           - "canvas.Rect storage for canvas.Damage; capacity overflow falls back to a full-surface repaint."
         - - "theme, text"
@@ -63,28 +65,33 @@ blocks:
         strings_b: [16384]u8
         damage: [64]canvas.Rect
         anims: [64]ui.Anim_Entry
+        list: dl.List
+        dl.init(&list)
+        defer dl.destroy(&list)
 
         ctx: ui.Context
+        c := &ctx
         cfg := ui.Config{
           nodes = nodes[:],
           strings_a = strings_a[:],
           strings_b = strings_b[:],
           damage = damage[:],
+          display_list = &list,
           theme = &th,
           text = my_text_iface,
           anims = anims[:],
         }
-        if err := ui.context_init(&ctx, cfg); err != nil {
-          // Bad_Config covers empty storage, mismatched string halves,
+        if err := ui.context_init(c, cfg); err != nil {
+          // Bad_Config: empty storage, unequal string halves, no display list,
           // invalid theme, missing Text_Iface procs or half-enabled a11y.
         }
   - h2: "Event dispatch before frame_begin"
   - p: >-
       Translate host events into ui.Event values and pass each one to
-      ui.dispatch(&ctx, ev) -> (handled: bool, err: Error) before frame_begin.
+      ui.dispatch(c, ev) -> (handled: bool, err: Error) before frame_begin.
       Dispatch hit-tests the last committed rects, updates focus, capture and
       hover, and records pending activations, edits, selections and values on
-      committed nodes. Pending work becomes visible to widget procs during the
+      committed nodes. Pending work becomes visible to primitive procs during the
       next build and is consumed only by a successful commit. Pending edits
       fire once from the application's point of view, even after a rollback.
   - bullets:
@@ -97,42 +104,40 @@ blocks:
       title: "Dispatch a host event batch"
       code: |
         for host_ev in batch {
-          ev, ok := translate_host_event(host_ev, now_ms)
+          e, ok := translate_host_event(host_ev, now_ms)
           if !ok { continue }
-          handled, err := ui.dispatch(&ctx, ev)
+          handled, err := ui.dispatch(c, e)
           if err != nil { return }
           if !handled {
             handle_window_chrome(host_ev)
           }
         }
-  - h2: "Build, frame_end and provisional results"
+  - h2: "Build, frame_end and errors"
   - p: >-
-      frame_begin(&ctx, surface, viewport_w, viewport_h, scale_permille) binds
-      the pixel surface, logical viewport and frame scale (1000 = 1x). Layout
-      and metrics are logical pixels converted to device pixels by the permille
-      scale; viewport dimensions must fit inside the surface. Widget calls open
-      containers with column/row/card/etc. and close them with ui.end. Calling
-      frame_end with an unclosed container or a latched error rolls back.
+      frame_begin(c, surface, viewport_w, viewport_h, scale_permille) binds the
+      pixel surface, the logical viewport and the frame scale (1000 = 1x). The
+      viewport must fit inside the surface at that scale. Close every container
+      with ui.end. An open container or an error rolls the frame back.
   - p: >-
-      frame_end(&ctx) -> (committed: bool, err: Error) runs layout, commits the
-      tree, builds accessibility data and animations, then paints damage rects
-      into the surface and arms the acknowledgement gate. It never presents. On
-      committed=false the previous tree, rects, damage and committed strings are
-      left untouched; the host must not present and no ack is due. On
+      frame_end(c) -> (committed: bool, err: Error) runs layout, commits the
+      tree, builds accessibility data and animations, paints the damage into the
+      surface and arms the acknowledgement gate. It never presents. On
+      committed=false the previous tree and pixels stay, and no ack is due. On
       committed=true pending actions are consumed even if painting returned an
-      error, so the host must present or cancel and acknowledge.
+      error, so present or discard and acknowledge.
   - bullets:
-      - "Treat every widget return as provisional: button clicked, toggle/checkbox changed, text_field value, slider/tabs/split_pane pending values, list/table selection, sort and column resize."
-      - "Stage side effects in application state during the build; apply them only after frame_end reports committed."
-      - "Widget strings are views into context string halves and are valid only until the next frame_begin; copy them into fixed app buffers before then."
-      - "context_init is the only setup call; context_reset clears and rewinds storage for reuse without reallocating."
+      - "After the first error of a frame, the remaining primitives do nothing and return zero values. context_error_location(c) gives the call site; an unclosed container gives the location of that container."
+      - "Actions (clicked) and values (changed) are retried after a rollback. Run effects only after a committed frame; see ui."
+      - "Strings that ui returns, such as a dropped path, are valid until the next frame_begin."
+      - "context_reset clears the tree and interaction state and keeps the storage, theme and text bindings. Old handles become invalid."
+      - "A build with -source-code-locations:none fails to compile, because primitives are identified by call location."
   - h2: "Damage rects and present acknowledgement"
   - p: >-
       Painting is damage-driven: the core adds rects only for changed nodes and
       focuses, paints those rects, and arms context_needs_ack. After the host
-      presents the submitted buffer, call context_present_ack(&ctx, true) to
+      presents the submitted buffer, call context_present_ack(c, true) to
       clear painted damage (retaining only rects whose paint failed). Call
-      context_present_ack(&ctx, false) when discarding the buffer to retain all
+      context_present_ack(c, false) when discarding the buffer to retain all
       unpresented damage. The next dispatch or frame_begin is rejected with
       Frame_Order until the ack settles.
   - p: >-
@@ -142,114 +147,138 @@ blocks:
       frame_begin. After changing any theme token, call context_theme_changed to
       bump the theme generation and damage the whole surface.
   - bullets:
-      - "context_needs_ack(ctx) -> bool reports whether a painted frame awaits acknowledgement."
-      - "context_damage_all(ctx) -> Error marks the whole surface dirty; context_theme_changed(ctx) -> Error also invalidates theme-keyed caches."
-      - "context_damage_rects(ctx) -> []canvas.Rect exposes the live, clipped, pairwise-disjoint painted rects for partial host presents; valid until the next ack, dispatch or frame_begin."
-      - "context_present_ack(ctx, presented) returns Frame_Order if no painted frame awaits ack; false retains all damage, true after a paint error retains only failed rects."
+      - "context_needs_ack(c) -> bool reports whether a painted frame awaits acknowledgement."
+      - "context_damage_all(c) -> Error marks the whole surface dirty; context_theme_changed(c) -> Error also invalidates theme-keyed caches."
+      - "context_damage_rects(c) -> []canvas.Rect exposes the live, clipped, pairwise-disjoint painted rects for partial host presents; valid until the next ack, dispatch or frame_begin."
+      - "context_present_ack(c, presented) returns Frame_Order if no painted frame awaits ack; false retains all damage, true after a paint error retains only failed rects."
   - h2: "Timers, animation and zero idle cost"
   - p: >-
       Optional animations bind a caller-owned []ui.Anim_Entry through
       Config.anims. The core never reads an OS clock: inject monotonic
-      milliseconds with context_tick(&ctx, now_ms) before dispatching a batch
-      and before frame_begin. context_next_frame_at(&ctx) -> (at_ms: u64, active:
+      milliseconds with context_tick(c, now_ms) before dispatching a batch
+      and before frame_begin. context_next_frame_at(c) -> (at_ms: u64, active:
       bool) returns (0, false) when idle, meaning the host should block with no
       timer armed, or the next wake time while a transition or scroll flight is
       in flight. Reduced motion can be toggled at runtime with
       context_set_reduced_motion.
   - bullets:
+      - "Animations need a Config.anims pool. See ui-theme for motion."
       - "context_tick returns whether another frame is needed; Pointer_Down/Up time_ms is for double-click intervals only and never advances the animation clock."
       - "context_next_frame_at is safe after dispatch or frame_end; returning (0, false) is the zero-polling idle contract."
       - "context_anim_active reports whether any transition or scroll flight is in flight at the last tick."
   - code:
       lang: odin
-      title: "Full host loop with dispatch, ack and timers"
+      title: "One host tick: time, events, frame, present, timer"
       code: |
-        // One host tick: advance time, dispatch events, then build one frame.
-        _ = ui.context_tick(&ctx, now_ms)
+        _ = ui.context_tick(c, now_ms)
 
-        for ev in translated_events {
-          _, err := ui.dispatch(&ctx, ev)
+        for e in a.events {
+          _, err := ui.dispatch(c, e)
           if err != nil { return }
         }
 
-        // Fresh/cleared backing buffer? Mark the whole surface before building.
-        if buffer_was_reallocated {
-          _ = ui.context_damage_all(&ctx)
+        // A fresh or cleared backing buffer needs a full repaint.
+        if a.buffer_reallocated {
+          _ = ui.context_damage_all(c)
         }
 
-        if err := ui.frame_begin(&ctx, surface, 800, 600, 1000); err != nil { return }
-        _ = ui.column(&ctx, "root", {gap = 8, pad = 12})
-        _ = ui.label(&ctx, "title", "Project")
-        clicked, _ := ui.button(&ctx, "save", "Save", {kind = .Primary})
-        _ = ui.end(&ctx)
-        committed, perr := ui.frame_end(&ctx)
+        if ui.frame_begin(c, surface, 800, 600, 1000) != nil { return }
+        ui.column(c, {pad = 12})
+        ui.label(c, "Project")
+        save := ui.button(c, "Save", {kind = .Primary})
+        ui.end(c)
+        committed, perr := ui.frame_end(c)
 
         if committed {
-          if clicked { stage_save(app) }
-          if ui.context_needs_ack(&ctx) {
-            if perr == nil {
-              present(surface)
-              _ = ui.context_present_ack(&ctx, true)
-            } else {
-              _ = ui.context_present_ack(&ctx, false)
-            }
+          if save { stage_save(a) }
+          if ui.context_needs_ack(c) {
+            if perr == nil { present(surface) }
+            _ = ui.context_present_ack(c, perr == nil)
           }
         }
 
-        // Host event loop: block indefinitely when idle, or arm one timer.
-        if at_ms, active := ui.context_next_frame_at(&ctx); active {
+        // Arm one timer only while something animates.
+        if at_ms, active := ui.context_next_frame_at(c); active {
           wake_in_ms(at_ms - now_ms)
         } else {
           wait_for_events_no_timer()
         }
-  - h2: "Staged side effects and lifecycle: do and don't"
+  - h2: "Text interface"
+  - p: >-
+      Config.text is a Text_Iface{measure, draw, metrics} in device pixels; ui
+      scales the font size first. text_bridge.iface gives one over
+      onaz:gfx/text. A measure error fails the frame. A draw error fails only
+      that run and is reported after the commit.
+  - bullets:
+      - "Optional: step_cluster for grapheme stepping (without it ui steps by UTF-8 rune), cap_height to centre one-line text, and the paragraph procs layout, caret, offset_for_point and selection_rects (without them ui wraps with measure)."
+  - h2: "Pointer, cursor and shortcuts"
+  - p: >-
+      A press captures the primitive, and only a release with the same button
+      activates it. Pointer_Down and Pointer_Up carry your time_ms; repeat
+      presses inside the double-click limits count as 2, 3 and so on. A positive
+      wheel dy or dx scrolls down or right.
+  - p: >-
+      cursor_kind(c) returns Default, Pointer, Text, Col_Resize or Row_Resize for
+      the tracked pointer. Call it after a batch of events and set the OS cursor.
+  - p: >-
+      Bind Config.shortcuts to use shortcut_register, shortcut_register_scoped
+      and shortcut_unregister. After a dispatch, shortcut_pending returns the
+      action that matched; shortcut_text_of formats a chord. Shortcuts are
+      looked up before primitive keys, but plain typing in a focused text field
+      never fires a plain chord.
+  - code:
+      lang: odin
+      title: "A shortcut and the cursor"
+      code: |
+        _ = ui.shortcut_register(c, .S, {.Ctrl}, "save")
+        _, _ = ui.dispatch(c, ev)
+        if action, ok := ui.shortcut_pending(c); ok && action == "save" {
+          a.save = true
+        }
+        a.cursor = ui.cursor_kind(c)
+  - h2: "Lifecycle: do and don't"
   - do_dont:
       - title: "Dispatch before frame_begin"
         lang: odin
         do: |
-          _, _ = ui.dispatch(&ctx, ui.Event(ui.Pointer_Down{x = 40, y = 20, button = 1}))
-          _, _ = ui.dispatch(&ctx, ui.Event(ui.Pointer_Up{x = 40, y = 20, button = 1}))
-          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
+          _, _ = ui.dispatch(c, ui.Pointer_Down{x = 40, y = 20, button = 1})
+          _, _ = ui.dispatch(c, ui.Pointer_Up{x = 40, y = 20, button = 1})
+          _ = ui.frame_begin(c, surface, 800, 600, 1000)
         dont: |
-          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-          _, _ = ui.dispatch(&ctx, ui.Event(ui.Pointer_Down{x = 40, y = 20, button = 1}))
-        note: "Dispatch against committed rects only; Frame_Order is returned inside a build or before present ack."
-      - title: "Apply widget results after commit"
+          _ = ui.frame_begin(c, surface, 800, 600, 1000)
+          _, _ = ui.dispatch(c, ui.Pointer_Down{x = 40, y = 20, button = 1})
+        note: "dispatch returns Frame_Order inside a build or before the present ack."
+      - title: "Run effects after the commit"
         lang: odin
         do: |
-          clicked, _ := ui.button(&ctx, "delete", "Delete", {kind = .Danger})
-          _ = ui.end(&ctx)
-          committed, _ := ui.frame_end(&ctx)
-          if committed && clicked {
-            remove_selected(&app)
-          }
+          remove := ui.button(c, "Delete", {kind = .Danger})
+          committed, _ := ui.frame_end(c)
+          if committed && remove { remove_selected(a) }
         dont: |
-          clicked, _ := ui.button(&ctx, "delete", "Delete", {kind = .Danger})
-          if clicked {
-            remove_selected(&app) // runs before frame_end
+          if ui.button(c, "Delete", {kind = .Danger}) {
+            remove_selected(a) // runs again if the frame rolls back
           }
-          _ = ui.end(&ctx)
-          _ = ui.frame_end(&ctx)
-        note: "On rollback the retained tree still shows the old state while the app already changed."
-      - title: "Present the surface and acknowledge"
+          _, _ = ui.frame_end(c)
+        note: "A click stays pending until a frame commits."
+      - title: "Present and acknowledge"
         lang: odin
         do: |
-          committed, _ := ui.frame_end(&ctx)
-          if committed && ui.context_needs_ack(&ctx) {
+          committed, _ := ui.frame_end(c)
+          if committed && ui.context_needs_ack(c) {
             present(surface)
-            _ = ui.context_present_ack(&ctx, true)
+            _ = ui.context_present_ack(c, true)
           }
         dont: |
-          _ = ui.frame_end(&ctx)
-          present(surface) // no ack: gate stays armed
-        note: "frame_end never presents. Ack true only after submitting the buffer, or false when discarding it."
-      - title: "Invalidate fresh buffers and theme changes"
+          _, _ = ui.frame_end(c)
+          present(surface) // no ack: the gate stays armed
+        note: "Ack true after submitting the buffer, false after discarding it."
+      - title: "Repaint after fresh buffers and theme changes"
         lang: odin
         do: |
           th.bg = canvas.Color(0xff101418)
-          _ = ui.context_theme_changed(&ctx)
-          _ = ui.frame_begin(&ctx, new_surface, 800, 600, 1000)
+          _ = ui.context_theme_changed(c)
+          _ = ui.frame_begin(c, surface, 800, 600, 1000)
         dont: |
           th.bg = canvas.Color(0xff101418)
-          _ = ui.frame_begin(&ctx, new_surface, 800, 600, 1000) // stale damage and cache
-        note: "Theme mutations need context_theme_changed; switched or cleared buffers need context_damage_all."
+          _ = ui.frame_begin(c, surface, 800, 600, 1000) // stale cache and pixels
+        note: "Call context_theme_changed after theme edits, context_damage_all after switching buffers."

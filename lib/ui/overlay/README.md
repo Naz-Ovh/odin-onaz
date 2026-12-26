@@ -31,6 +31,8 @@ package is imported only by hosts that use it.
 ## Contract
 
 - `Kind :: enum {Dropdown, Select, Context_Menu, Popover, Popup}`.
+- Set `scale = ui.scale_of(c)` in `Config`, or set `shortcut_ctx = c` and leave
+  `scale` unset.
 - `Config{kind, anchor, items, menu_items, selected, title,
   body, confirm}`: `anchor` is the trigger rect (Popup
   centres instead and ignores it; Context_Menu takes a
@@ -42,8 +44,8 @@ package is imported only by hosts that use it.
   original plain-string behaviour unchanged.
   `title`/`body`/`confirm` drive Popover (dismiss action) and
   Popup (Cancel + confirm). All strings are borrowed — keep
-  them valid until the next `draw`, as with `onaz:ui` widgets.
-- `Menu_Item{label, shortcut, action, children, checked, checkable, radio, group, disabled, separator}`: optional
+  them valid until the next `draw`, as with `onaz:ui` primitives.
+- `Menu_Item{label, shortcut, action, children, checked, checkable, radio, group, disabled, separator, icon_ref, danger}`: optional
   right-aligned `shortcut` hint (e.g. `"Ctrl+C"`, muted, or
   disabled-toned when `disabled`); `disabled` rows paint in
   the disabled ink with no hover/highlight and are skipped;
@@ -52,7 +54,7 @@ package is imported only by hosts that use it.
   are ignored. Disabled/separator rows are non-focusable and
   non-activatable by keyboard or pointer. `Config.scale`
   (permille, 0 = unset) scales every panel metric like base
-  widgets — text size, pads, row/separator heights, icon and
+  primitives — text size, pads, row/separator heights, icon and
   check columns, minimum width and edge margins; unset falls
   back to `shortcut_ctx`'s frame scale (`ui.scale_of`), then
   1000. A menu with any checkable/radio/checked row
@@ -99,7 +101,7 @@ package is imported only by hosts that use it.
   panel rect (zero when closed/undrawn). `cursor_kind(s)`
   returns `ui.Cursor_Kind` Pointer over enabled rows/buttons
   (Default over disabled/separator rows), else Default.
-- The caller owns the trigger (`ui.button`) and, for Select,
+- The caller owns the trigger (`ui.button(c, "Open")`) and, for Select,
   the final selected index: apply `Result.index` on accept.
 
 ## Behaviour notes
@@ -127,9 +129,8 @@ package is imported only by hosts that use it.
   activation). Popup is modal over one subtle backdrop wash
   (composited once per draw) with Cancel (initial keyboard
   focus) and a primary confirm button; backdrop click cancels.
-- Painting uses the shared flat theme tokens: surface panel,
-  crisp 1px border with darker bottom tone, 2px radius,
-  8px+ insets, 8px body-to-action gap, actions contained
+- Painting uses the theme tokens: menu panel, 1px border,
+  theme radius and shadow, 8px+ insets, 8px body-to-action gap, actions contained
   inside the panel. Text is measured/drawn only through the
   caller's `ui.Text_Iface` (bold primary labels measure bold).
   Focus rings use the centred 2px stroke with contrast

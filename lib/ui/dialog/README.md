@@ -21,13 +21,15 @@ footer, around a caller-filled content rect. No OS code, no
     // per frame, after repainting the base UI:
     res := dialog.input(&dlg, ev)          // before base UI
     if res.handled { /* consumed: skip base dispatch */ }
-    content, ok := dialog.draw_frame(&dlg, canvas, dlg_cfg, text, th)
-    if ok { /* draw inner widgets inside content */ }
+    content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, text, th)
+    if ok { /* draw inner controls inside content */ }
 
 ## Contract
 
 - `Config{title, width, height, modal, dismiss_on_backdrop,
-  show_close, primary_label, secondary_label, danger_primary}`:
+  show_close, primary_label, secondary_label, danger_primary, scale}`:
+  pass `scale = ui.scale_of(c)`. `0` takes the scale of a context bound with
+  `bind_context`, else 1000.
   `width`/`height <= 0` use 360x260, clamped to the canvas minus
   an 8px edge margin. `show_close` adds a compact `×` button at
   the header's right edge. Non-empty `primary_label`/
@@ -54,7 +56,7 @@ footer, around a caller-filled content rect. No OS code, no
   flat panel, centred
   title, optional `×`, header/footer rules, footer buttons.
   Both return the exact content rect for an inner `ui.Context`
-  or custom widgets. `bounds(s)`/`content_rect(s)` return the
+  or custom controls. `bounds(s)`/`content_rect(s)` return the
   last laid-out rects (zero when closed/undrawn). Layout tolerates
   a nil text iface (theme-font fallback metrics); draw_frame
   requires one.
@@ -68,21 +70,21 @@ footer, around a caller-filled content rect. No OS code, no
   fires exactly once. When modal,
   every pointer/wheel event outside content is consumed (no
   click-through); events inside content return `handled=false`
-  for forwarding to inner widgets. Modeless dialogs consume only
+  for forwarding to inner controls. Modeless dialogs consume only
   the panel; outside events pass through. Tab cycles keyboard
   focus (Close, Secondary, Primary; initial focus Primary) and
   Enter/Space activate the focused button; other keys, key
   releases, `Text_Input` and `Cancel` are never consumed, so
-  inner widgets keep their input. `cursor_kind(s)` is Pointer
+  inner controls keep their input. `cursor_kind(s)` is Pointer
   over `×`/footer buttons, else Default. Optional
   `bind_context(s, ctx, root)` ties the dialog to a `ui.Context`
   subtree (root from `ui.handle_of_id`): opening a modal dialog
   then traps Tab inside that subtree (`ui.push_modal`) and
   closing restores the pre-dialog focus; unbound dialogs behave
   exactly as before.
-- Painting is flat Precision Compact: surface panel, 1px border
-  with darker bottom tone, 2px theme radius, crisp header/footer
-  rules, subtle hover/press fills, centred 2px focus ring.
+- Painting uses the theme tokens: dialog panel, 1px border,
+  theme radius and shadow, header/footer rules, hover/press
+  fills and a 2px focus ring.
 
 ## Tests
 

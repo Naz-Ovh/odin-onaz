@@ -39,7 +39,7 @@ blocks:
         - - "close_window(&r, w) / runner_destroy(&r)"
           - "Closes the OS handle, releases slabs and fallback buffers; destroy closes every remaining window and any owned Platform."
   - p: >-
-      Callbacks is a plain struct of optional hooks: build emits the widget
+      Callbacks is a plain struct of optional hooks: build emits the primitive
       tree (a nil build emits an empty root column), post_commit runs after
       ui.frame_end commits and before present, on_input runs before
       ui.dispatch and may consume an event, drag_rect returns a custom-titlebar
@@ -55,35 +55,38 @@ blocks:
         import theme "onaz:ui/theme"
 
         App :: struct {
-          ctx:            ^ui.Context,
-          clicks:         int,
-          pending_clicks: int,
+          save: bool,
         }
 
         app_build :: proc(r: ^app.Runner, win: ^app.Window) -> ui.Error {
           a := cast(^App)win.user
-          _ = ui.column(&win.ctx, "root", {gap = 8, pad = 12})
-          clicked, err := ui.button(&win.ctx, "go", "Go", {kind = .Primary})
-          _ = ui.end(&win.ctx)
-          if clicked { a.pending_clicks += 1 }
-          return err
+          c := &win.ctx
+          ui.column(c, {pad = 12})
+          if ui.button(c, "Save", {kind = .Primary}) { a.save = true }
+          ui.end(c)
+          return nil // frame_end reports the first ui error
         }
 
-        main :: proc() {
+        app_post_commit :: proc(r: ^app.Runner, win: ^app.Window, surface: ^canvas.Canvas) -> bool {
+          a := cast(^App)win.user
+          if a.save {
+            a.save = false // run the effect here
+          }
+          return false // true asks for another frame
+        }
+
+        run_app :: proc(fonts: ui.Text_Iface) {
           th: theme.Theme
           theme.init(&th)
-          app_state: App
+          state: App
           r: app.Runner
-          cfg := app.Runner_Config{
+          if !app.runner_init(&r, {
             theme = &th,
-            text = my_text_iface,
-            cb = {build = app_build},
-          }
-          if !app.runner_init(&r, cfg, context.allocator) { return }
+            text = fonts,
+            cb = {build = app_build, post_commit = app_post_commit},
+          }, context.allocator) { return }
           defer app.runner_destroy(&r)
-          win := app.open_window(&r, {title = "Demo", width = 800, height = 600, user = &app_state})
-          if win == nil { return }
-          app_state.ctx = &win.ctx
+          if app.open_window(&r, {title = "Demo", width = 800, height = 600, user = &state}) == nil { return }
           _ = app.run(&r)
         }
   - h2: "Clock and idle-safe waiting"
@@ -142,29 +145,28 @@ blocks:
       code: |
         lease, ok := app.frame_acquire(&target, p, handle, phys_w, phys_h, scale)
         if !ok { return false }
-        if err := ui.frame_begin(&ctx, lease.surface, logical_w, logical_h, lease.scale); err != nil {
+        if ui.frame_begin(c, lease.surface, logical_w, logical_h, lease.scale) != nil {
           app.frame_abort(p, handle, lease)
           return false
         }
-        if !app.frame_prepare_damage(&target, &ctx, lease) {
+        if !app.frame_prepare_damage(&target, c, lease) {
           app.frame_abort(p, handle, lease)
           return false
         }
-        _ = ui.column(&ctx, "root", {grow = 1})
-        clicked, _ := ui.button(&ctx, "save", "Save")
-        _ = ui.end(&ctx)
-        committed, _ := ui.frame_end(&ctx)
+        ui.column(c, {grow = 1})
+        save := ui.button(c, "Save")
+        ui.end(c)
+        committed, _ := ui.frame_end(c)
         if !committed {
           app.frame_abort(p, handle, lease)
           return false
         }
-        if committed && clicked { apply_save() }
-        presented, ok := app.frame_present_and_ack(&target, p, handle, &ctx, lease)
-        _ = presented
+        if save { apply_save() }
+        _, ok = app.frame_present_and_ack(&target, p, handle, c, lease)
         return ok
   - h2: "Host tips and traps"
   - bullets:
-      - "Apply widget results only after ui.frame_end reports committed; Runner's post_commit is the right place for overlays, caption glyphs and pending state."
+      - "Apply primitive results only after ui.frame_end reports committed; Runner's post_commit is the right place for overlays, caption glyphs and pending state."
       - "On Custom titlebars, return the physical-pixel drag rect from Callbacks.drag_rect; the runner forwards it to window_set_drag_region each frame."
       - "Configure/Scale_Changed update both physical and logical sizes and the permille scale; request a frame again for the new surface size."
       - "Pointer_Leave is synthesized as Pointer_Move(-100,-100) followed by ui.Cancel so hover and grabs clear without a fake leave event variant."
@@ -183,9 +185,9 @@ blocks:
       - title: "Apply post-commit work after frame_end"
         lang: odin
         do: |
-          committed, _ := ui.frame_end(&ctx)
-          if committed && save_clicked { apply_save() }
+          save := ui.button(c, "Save")
+          committed, _ := ui.frame_end(c)
+          if committed && save { apply_save() }
         dont: |
-          save_clicked, _ := ui.button(&ctx, "save", "Save")
-          if save_clicked { apply_save() } // before frame_end
-        note: "A rolled-back frame must not advance application state ahead of the retained tree."
+          if ui.button(c, "Save") { apply_save() } // before frame_end
+        note: "A rolled-back frame reports the click again, so the effect would run twice."

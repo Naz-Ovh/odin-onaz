@@ -245,7 +245,7 @@ blocks:
       animated progress bar and light/dark theme support.
   - bullets:
       - "Preset window: run_window(cfg: Wizard_Config, state: ^Wizard_State, cb: Setup_Callbacks, th: ^theme.Theme, text: ui.Text_Iface, allocator) -> bool runs the ready-made themed window with zero idle CPU through onaz:ui/app."
-      - "Custom host: wizard_build(ctx, cfg, state) -> (Wizard_Action, ui.Error) inside a UI frame; call wizard_commit(state) after ui.frame_end commits. titlebar_drag_rect and stamp_window_chrome handle custom titlebar overlays."
+      - "Custom host: wizard_build(c, cfg, state) -> Wizard_Action inside a UI frame; call wizard_commit(state) after ui.frame_end commits. titlebar_drag_rect and stamp_window_chrome handle custom titlebar overlays."
       - "State helpers: wizard_state_init(state, install_dir := \"\", already_installed := false), wizard_add_part(state, Part_Option) -> bool, wizard_set_dir, wizard_dir_string, wizard_selected_bytes. Wizard_Action covers Start_Install/Repair/Uninstall, Cancel, Browse_Folder, Open_Done_Folder, Finish and Launch_And_Finish."
       - "Setup_Callbacks{user, on_action(user, act, state) -> bool, on_tick(user, state) -> bool}. Try the repository demo with just setup-demo [--dark|--installed|--fail]."
   - code:

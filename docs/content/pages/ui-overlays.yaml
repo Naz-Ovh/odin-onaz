@@ -1,7 +1,7 @@
 key: ui-overlays
 slug: ui/overlays
 title: "Overlays, Dialogs & Feedback"
-brief: "Action menus and popovers, dialog frames, transient toasts, hover tooltips and the HSV color picker."
+brief: "Menus and popovers, dialog frames, toasts, tooltips and the HSV color picker, painted by the host over the base frame."
 see:
   - ui
   - ui-frame
@@ -12,13 +12,18 @@ see:
 blocks:
   - h2: "Shared host pattern"
   - p: >-
-      The five sibling subpackages are portable, allocation-free and OS-free.
-      Each is painted by the host over the committed base frame: repaint the
+      The five sibling subpackages are portable and OS-free. Each is painted by the host over the committed base frame: repaint the
       base UI first every frame while the panel is open, forward events to the
       subpackage before base dispatch so clicks do not leak through, then draw
       the overlay last. Strings in Config structs are borrowed and must stay
       valid until the next draw/open; all state types are caller-owned and their
-      zero values are valid closed/hidden/empty states.
+      zero values are valid closed/hidden/empty states. Pass the frame scale,
+      scale = ui.scale_of(c), to dialogs, toasts, tooltips and the color picker,
+      or they are laid out at 1x. A dialog bound with bind_context and an
+      overlay with shortcut_ctx set take the scale from that context. draw
+      paints a settled panel; the record procedures of overlay, dialog, toast
+      and tooltip draw into a display_list.List with a now_ns and animate the
+      opening.
   - h2: "onaz:ui/overlay: menus, selects, popovers and modals"
   - bullets:
       - "Kind: Dropdown, Select, Context_Menu, Popover or Popup."
@@ -37,98 +42,62 @@ blocks:
       canvas, text, th) -> bool and select_dropdown_config(s).
   - code:
       lang: odin
-      title: "overlay_menu.odin"
+      title: "Context menu"
       code: |
-        import "onaz:ui/overlay"
+        a.items = {
+          {label = "Copy", shortcut = "Ctrl+C"},
+          {separator = true},
+          {label = "Wrap lines", checkable = true, checked = true},
+          {label = "Delete", danger = true},
+        }
+        a.menu_cfg = {kind = .Context_Menu, anchor = {x = a.x, y = a.y}, menu_items = a.items[:], shortcut_ctx = c}
+        overlay.open(&a.menu, a.menu_cfg)
 
-        Menu :: struct {
-          items: [5]overlay.Menu_Item, // mutable caller storage for checkable rows
-          ov:    overlay.State,
-          cfg:   overlay.Config,
+        // Events, before ui.dispatch:
+        if overlay.is_open(&a.menu) {
+          overlay.input_tick(&a.menu, now_ms)
+          res := overlay.input(&a.menu, ev)
+          if res.closed && res.accepted { a.command = res.index }
         }
 
-        open_actions_menu :: proc(m: ^Menu, anchor: canvas.Rect, ctx: ^ui.Context) {
-          m.items = [5]overlay.Menu_Item{
-            {label = "Copy", shortcut = "Ctrl+C", action = "copy"},
-            {label = "Paste", action = "paste"},
-            {separator = true},
-            {label = "Wrap lines", action = "wrap", checkable = true, checked = true},
-            {label = "Delete", action = "delete", danger = true},
-          }
-          m.cfg = overlay.Config{
-            kind = .Context_Menu,
-            anchor = anchor,
-            menu_items = m.items[:],
-            selected = 0,
-            shortcut_ctx = ctx,
-          }
-          overlay.open(&m.ov, m.cfg)
-        }
-
-        // Event phase, before base dispatch:
-        if overlay.is_open(&m.ov) {
-          overlay.input_tick(&m.ov, now_ms)
-          res := overlay.input(&m.ov, ev)
-          if res.closed {
-            if res.accepted {
-              app.dispatch_action(res.index, res.checked)
-            }
-          }
-        }
-
-        // Paint phase, after painting the base UI:
-        if overlay.is_open(&m.ov) {
-          _ = overlay.draw(&m.ov, surface, m.cfg, iface, th)
-        }
+        // Paint, after the base frame:
+        _ = overlay.draw(&a.menu, surface, a.menu_cfg, iface, th)
   - h2: "onaz:ui/dialog: centred frames and footer buttons"
   - p: >-
-      dialog draws a centred Precision Compact panel around a caller-filled
-      content rect. Config fields: title, width, height (<= 0 use 420x260,
+      dialog draws a centred panel around a caller-filled
+      content rect. Config fields: title, width, height (<= 0 use 360x260,
       clamped to canvas minus an 8px margin), modal, dismiss_on_backdrop,
-      show_close, primary_label, secondary_label, danger_primary. Non-empty
+      show_close, primary_label, secondary_label, danger_primary, scale. Non-empty
       footer labels paint buttons at the right inset (secondary left of primary).
   - bullets:
       - "State/API: open(s, cfg), close(s), is_open(s), bounds(s), content_rect(s), cursor_kind(s), input(s, ev) -> Result, layout(s, canvas_w, canvas_h, cfg, text, th) -> (content, ok), draw_frame(s, canvas, cfg, text, th) -> (content, ok), bind_context(s, ctx, root)."
       - "Result{handled, closed, action, button, clicks}; Action is None, Primary, Secondary, Close, Escape or Backdrop."
-      - "Modal dialogs consume pointer/wheel events outside content (no click-through) while events inside content return handled=false for forwarding to inner widgets. Escape closes; backdrop down closes only when modal && dismiss_on_backdrop. Modeless dialogs pass outside events through."
-      - "Tab cycles Close/Secondary/Primary (initial focus Primary); Enter/Space activate. Other keys, key releases, Text_Input and Cancel are never consumed so inner widgets keep their input."
+      - "Modal dialogs consume pointer/wheel events outside content (no click-through) while events inside content return handled=false for forwarding to inner controls. Escape closes; backdrop down closes only when modal && dismiss_on_backdrop. Modeless dialogs pass outside events through."
+      - "Tab cycles Close/Secondary/Primary (initial focus Primary); Enter/Space activate. Other keys, key releases, Text_Input and Cancel are never consumed so inner controls keep their input."
       - "layout computes the content rect without painting and tolerates a nil Text_Iface; draw_frame requires a Text_Iface. Content painted into the rect before draw_frame stays visible because backdrop and panel fills avoid the content rect."
-      - "bind_context(s, ctx, ui.handle_of_id(&ctx, root_id)) ties a modal dialog to a UI subtree: opening pushes a focus trap (ui.push_modal) and closing restores the previous focus. a11y_snapshot(s, out) and a11y_invoke(s, id, action) cover panel and buttons in reserved id tag 2."
+      - "bind_context(s, c, ui.handle_of_id(c, root_id)) ties a modal dialog to a UI subtree: opening pushes a focus trap (ui.push_modal) and closing restores the previous focus. a11y_snapshot(s, out) and a11y_invoke(s, id, action) cover panel and buttons in reserved id tag 2."
   - code:
       lang: odin
-      title: "dialog_flow.odin"
+      title: "Dialog"
       code: |
-        import "onaz:ui/dialog"
-
-        dlg_cfg := dialog.Config{
+        cfg := dialog.Config{
           title = "Rename file",
-          width = 420,
-          height = 200,
           modal = true,
-          dismiss_on_backdrop = true,
           show_close = true,
           primary_label = "Rename",
           secondary_label = "Cancel",
+          scale = ui.scale_of(c),
         }
-        dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "rename_dialog"))
-        dialog.open(&dlg, dlg_cfg)
+        dialog.bind_context(&a.dlg, c, ui.handle_of_id(c, "rename")) // a container with id "rename"
+        dialog.open(&a.dlg, cfg)
 
-        // Event phase, before base dispatch:
-        dlg_res := dialog.input(&dlg, ev)
-        if dlg_res.handled {
-          // consumed by the dialog chrome or modal backdrop
-        }
-        if dlg_res.closed && dlg_res.action == .Primary {
-          pending_rename = true
-        }
+        // Events, before ui.dispatch:
+        res := dialog.input(&a.dlg, ev)
+        if !res.handled { _, _ = ui.dispatch(c, ev) }
+        if res.closed && res.action == .Primary { a.rename = true }
 
-        // Paint phase: paint the base frame, then the dialog frame.
-        content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, iface, th)
-        if ok {
-          // Paint inner widgets inside content, or use content with the
-          // layout-then-paint pattern after dialog.layout(...).
-          _ = content
-        }
+        // Paint, after the base frame. Draw your controls inside content.
+        content, ok := dialog.draw_frame(&a.dlg, surface, cfg, iface, th)
   - h2: "onaz:ui/toast: transient notifications"
   - p: >-
       toast.State is a zero-allocation stack of up to MAX_TOASTS (6) bubbles
@@ -144,37 +113,24 @@ blocks:
       - "input consumes only pointer presses on a visible toast's action or dismiss button in the last drawn geometry; everything else reaches the base UI. Any stack mutation invalidates stored hit rects until the next draw."
   - code:
       lang: odin
-      title: "toast_flow.odin"
+      title: "Toast"
       code: |
-        import "onaz:ui/toast"
+        a.toasts.scale = ui.scale_of(c)
+        _ = toast.push(&a.toasts, .Success, "Project saved", now_ms, 0, "Open")
 
-        // After a committed action:
-        if committed && save_clicked {
-          _ = toast.push(&app.toasts, .Success, "Project saved", now_ms, 0, "Open")
-        }
+        // Events, before ui.dispatch:
+        res := toast.input(&a.toasts, ev)
+        if res.action_id != 0 { a.open_saved = true }
 
-        // Event phase, before base dispatch:
-        t_res := toast.input(&app.toasts, ev)
-        if t_res.handled {
-          if t_res.action_id != 0 {
-            app.open_saved_project()
-          }
-          if t_res.dismissed_id != 0 {
-            // dismissed by the user
-          }
-        }
-
-        // Expiry and one-shot timers:
-        if toast.tick(&app.toasts, now_ms) {
-          app.request_redraw()
-        }
-        if deadline, armed := toast.next_deadline_ms(&app.toasts); armed {
+        // Time: redraw when one expires, and arm one timer.
+        if toast.tick(&a.toasts, now_ms) { a.redraw = true }
+        if deadline, armed := toast.next_deadline_ms(&a.toasts); armed {
           arm_one_shot_timer(deadline - now_ms)
         }
 
-        // Paint phase, after frame_end and before present:
-        if toast.count(&app.toasts) > 0 {
-          _ = toast.draw(&app.toasts, surface, iface, th)
+        // Paint, after frame_end and before present:
+        if toast.count(&a.toasts) > 0 {
+          _ = toast.draw(&a.toasts, surface, iface, th)
         }
   - h2: "onaz:ui/tooltip: hover and focus hints"
   - p: >-
@@ -186,45 +142,31 @@ blocks:
       DEFAULT_DELAY_MS (250). tooltip.tick(&tip, now_ms) promotes once when the
       delay elapses; hide(&tip) dismisses and disarms.
   - bullets:
-      - "Side: Auto (zero, prefers Top), Top, Bottom, Left, Right. Config{text, anchor, side, delay_ms, max_width} is supplied on every draw; max_width <= 0 uses DEFAULT_MAX_WIDTH (260)."
+      - "Side: Auto (zero, prefers Top), Top, Bottom, Left, Right. Config{text, anchor, side, delay_ms, max_width, scale} is supplied on every draw; max_width <= 0 uses DEFAULT_MAX_WIDTH (260)."
       - "API: arm, tick, hide, is_visible, next_deadline_ms -> (deadline_ms, armed), bounds(s) -> canvas.Rect and draw(s, canvas, cfg, text, th) -> bool. Timing is governed by arm, not Config.delay_ms."
       - "Placement centres on the requested side, flips at the canvas edge, and clamps to an 8px margin. Text wraps through the caller's Text_Iface, explicit newlines split lines, capped at MAX_LINES (6). Strings/anchors are borrowed until the next arm/draw."
   - code:
       lang: odin
-      title: "tooltip_flow.odin"
+      title: "Tooltip"
       code: |
-        import "onaz:ui/tooltip"
-
-        // While a control is hovered or focused:
-        tooltip.arm(&app.tip, button_rect, "Download again", now_ms)
-        if deadline, armed := tooltip.next_deadline_ms(&app.tip); armed {
+        rect, _ := ui.node_rect(c, ui.handle_of_id(c, "download"))
+        tooltip.arm(&a.tip, rect, "Download again", now_ms) // while hovered or focused
+        if deadline, armed := tooltip.next_deadline_ms(&a.tip); armed {
           arm_one_shot_timer(deadline - now_ms)
         }
-        if tooltip.tick(&app.tip, now_ms) {
-          app.request_redraw()
-        }
-        // When the hover/focus leaves:
-        if left {
-          _ = tooltip.hide(&app.tip)
-        }
+        if tooltip.tick(&a.tip, now_ms) { a.redraw = true }
+        if a.pointer_left { _ = tooltip.hide(&a.tip) }
 
-        // Paint phase, after painting the base UI:
-        if tooltip.is_visible(&app.tip) {
-          _ = tooltip.draw(&app.tip, surface, tooltip.Config{
-            text = "Download again",
-            anchor = button_rect,
-            side = .Auto,
-            max_width = 220,
-          }, iface, th)
-        }
+        // Paint, after the base frame:
+        _ = tooltip.draw(&a.tip, surface, {text = "Download again", anchor = rect, scale = ui.scale_of(c)}, iface, th)
   - h2: "onaz:ui/color_picker: HSV wheel and presets"
   - p: >-
       color_picker implements a hue wheel with a rotating saturation/value
       triangle, optional vertical alpha pill, current-color chip, hex/RGBA
       readouts and preset swatches. HSVA{h, s, v, a} uses h in [0, 360) and
       s/v/a in [0, 1]; all colors are premultiplied canvas.Color values.
-      Config{bounds, show_alpha, show_swatches, presets, disabled}: bounds is the
-      picker rect with 16px inner padding, non-empty presets fill two rows of 8
+      Config{bounds, show_alpha, show_swatches, presets, disabled, scale}: bounds is
+      the picker rect in surface pixels with 16px inner padding, non-empty presets fill two rows of 8
       (capped at MAX_PRESETS 32), and show_swatches with empty presets uses the
       16-color BUILTIN_PRESETS palette.
   - bullets:
@@ -233,94 +175,66 @@ blocks:
       - "Popover mode: open_popover(s), close_popover(s), is_popover_open(s), popover_bounds(s), input_popover(s, ev, cfg) -> (Result, closed), draw_popover(s, canvas, anchor, cfg, text, th) -> bool. The panel is ~276x320 anchored below anchor, flips above near the bottom edge, clamps with a 12px margin, and closes on Escape or outside Pointer_Down."
   - code:
       lang: odin
-      title: "picker_flow.odin"
+      title: "Color picker, inline and popover"
       code: |
-        import "onaz:ui/color_picker"
-
-        picker_cfg := color_picker.Config{
+        cfg := color_picker.Config{
           bounds = {x = 16, y = 16, w = 260, h = 320},
           show_alpha = true,
           show_swatches = true,
+          scale = ui.scale_of(c),
         }
-        color_picker.init(&picker, app.accent)
+        color_picker.init(&a.picker, a.accent) // once
 
-        // Inline event phase, before base dispatch:
-        pres := color_picker.input(&picker, ev, picker_cfg)
-        if pres.handled {
-          // consumed by the wheel, triangle, alpha pill, chip or preset
-        }
-        if pres.changed {
-          pending_accent = color_picker.color(&picker)
-          accent_dirty = true
-        }
+        // Inline: events before ui.dispatch, paint after the frame.
+        if color_picker.input(&a.picker, ev, cfg).changed { a.accent = color_picker.color(&a.picker) }
+        _ = color_picker.draw(&a.picker, surface, cfg, iface, th)
 
-        // Inline paint phase, into the configured bounds:
-        _ = color_picker.draw(&picker, surface, picker_cfg, iface, th)
-
-        // --- Floating popover variant over a preview button ---
-        if preview_clicked {
-          color_picker.open_popover(&picker)
-        }
-        if color_picker.is_popover_open(&picker) {
-          pop_res, closed := color_picker.input_popover(&picker, ev, picker_cfg)
-          if closed {
-            // dismissed by Escape, outside click or focus loss
-          }
-          if pop_res.changed {
-            pending_accent = color_picker.color(&picker)
-            accent_dirty = true
-          }
-        }
-        // After painting the base UI:
-        if color_picker.is_popover_open(&picker) {
-          _ = color_picker.draw_popover(&picker, surface, preview_rect, picker_cfg, iface, th)
+        // Popover under a preview button:
+        if a.preview_clicked { color_picker.open_popover(&a.picker) }
+        if color_picker.is_popover_open(&a.picker) {
+          res, closed := color_picker.input_popover(&a.picker, ev, cfg)
+          if res.changed { a.accent = color_picker.color(&a.picker) }
+          _ = closed // true once on Escape or an outside press
+          _ = color_picker.draw_popover(&a.picker, surface, a.preview_rect, cfg, iface, th)
         }
 
-        // Hex readout into a caller buffer (zero allocation):
-        hex_buf: [16]u8
-        hex := color_picker.format_hex(color_picker.color(&picker), true, hex_buf[:])
+        buf: [16]u8
+        hex := color_picker.format_hex(color_picker.color(&a.picker), true, buf[:])
   - h2: "Overlay traps: do and don't"
   - do_dont:
-      - title: "Forward events to overlays before base dispatch"
+      - title: "Overlays get events first"
         lang: odin
         do: |
-          if overlay.is_open(&menu) {
-            res := overlay.input(&menu, ev)
-            if res.closed && res.accepted { app.dispatch_action(res.index) }
+          if overlay.is_open(&a.menu) {
+            res := overlay.input(&a.menu, ev)
+            if res.closed && res.accepted { a.command = res.index }
           } else {
-            _, _ = ui.dispatch(&ctx, ev)
+            _, _ = ui.dispatch(c, ev)
           }
         dont: |
-          _, _ = ui.dispatch(&ctx, ev) // base widget steals the click
-          if overlay.is_open(&menu) {
-            _ = overlay.input(&menu, ev)
+          _, _ = ui.dispatch(c, ev) // the base UI takes the click
+          if overlay.is_open(&a.menu) {
+            _ = overlay.input(&a.menu, ev)
           }
-        note: "While open, overlay input consumes every event so clicks never pass through to the base UI and base widgets never steal the click."
-      - title: "Draw overlays after the committed base frame"
+        note: "An open overlay consumes every event."
+      - title: "Draw overlays after the base frame"
         lang: odin
         do: |
-          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-          _ = ui.column(&ctx, "root", {pad = 8})
-          _ = ui.end(&ctx)
-          _, _ = ui.frame_end(&ctx)
-          if overlay.is_open(&menu) {
-            _ = overlay.draw(&menu, surface, menu_cfg, iface, th)
-          }
+          _, _ = ui.frame_end(c)
+          _ = overlay.draw(&a.menu, surface, a.menu_cfg, iface, th)
         dont: |
-          if overlay.is_open(&menu) {
-            _ = overlay.draw(&menu, surface, menu_cfg, iface, th) // before base paint
-          }
-          _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-        note: "Base frame painting repaints damage and would erase an overlay painted before it; paint overlays last, before present."
-      - title: "Use one-shot timers for toast and tooltip deadlines"
+          _ = overlay.draw(&a.menu, surface, a.menu_cfg, iface, th)
+          _, _ = ui.frame_end(c) // the base paint covers the menu
+        note: "Paint overlays last, before present."
+      - title: "Use one-shot timers"
         lang: odin
         do: |
-          if deadline, armed := toast.next_deadline_ms(&toasts); armed {
+          if deadline, armed := toast.next_deadline_ms(&a.toasts); armed {
             arm_one_shot_timer(deadline - now_ms)
           }
-          if toast.tick(&toasts, now_ms) { app.request_redraw() }
+          if toast.tick(&a.toasts, now_ms) { a.redraw = true }
         dont: |
-          for { // busy polling loop burns CPU while idle
-            _ = toast.tick(&toasts, now_ms())
+          for {
+            _ = toast.tick(&a.toasts, now_ms) // busy loop while idle
           }
-        note: "The host owns the clock and blocks on OS events; deadline helpers report when to arm a one-shot timer."
+        note: "Block on OS events; the deadline helpers say when to wake."
