@@ -140,6 +140,15 @@ without testing them. The Odin tool
 outside the repository, such as fonts or installed programs, so run the full
 `just test` before a release.
 
+Daily commands (the playground, the tools, `just check`, `just test`,
+`just test-changed` and the example builds) reuse finished programs from
+`.odin-cache` in the repository root, so unchanged work runs without
+compiling again. Odin does not notice a changed C library, so `just
+native-libs` clears that folder after building the archives; delete
+`.odin-cache` yourself after rebuilding a C library another way. Deleting
+`.odin-cache` at any time is safe, and the tools trim the oldest folders
+down to 512 MiB whenever it grows past 1 GiB.
+
 The platform live-compositor smoke tests
 (`platform.test_linux_window_compositor_smoke` and siblings) need
 a focused Wayland desktop; they self-skip when `WAYLAND_DISPLAY`

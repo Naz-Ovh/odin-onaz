@@ -149,6 +149,7 @@ function writeOverlay(onazDir) {
 
 function odinBuild(onazDir, overlay, extra, outName) {
 	const out = path.join(BUILD, outName);
+	// Benchmarks always build fresh: no -internal-cached.
 	run("odin", ["build", "tools/bench_compare/odin", "-collection:onaz=" + onazDir, ...extra, "-out:" + out]);
 	return out;
 }

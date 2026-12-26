@@ -3,9 +3,9 @@
 "use strict";
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
+const { write_overlay, run_cached_odin } = require("../../odin_cache.cjs");
 
 const TEST_DIR = __dirname;
 const REPO_ROOT = path.resolve(TEST_DIR, "..", "..", "..");
@@ -56,7 +56,7 @@ function odin_root() {
 	return execFileSync("odin", ["root"], { encoding: "utf8" }).trim();
 }
 
-function write_test_overlay(file_path) {
+function test_replace() {
 	const replace = {};
 	function walk(dir) {
 		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -72,41 +72,25 @@ function write_test_overlay(file_path) {
 		}
 	}
 	walk(path.join(REPO_ROOT, "lib"));
-	fs.writeFileSync(file_path, JSON.stringify({ Replace: replace }));
+	return replace;
 }
 
 function build_opt_in_wasm(wasm_path, define_events = true) {
-	const temp_dir = fs.mkdtempSync(path.join(os.tmpdir(), "onaz-provider-events-test-"));
-	const overlay_path = path.join(temp_dir, "overlay.json");
-	try {
-		write_test_overlay(overlay_path);
-		const args = [
-			"build",
-			TEST_DIR,
-			`-collection:onaz=${path.join(REPO_ROOT, "lib")}`,
-			"-target:js_wasm32",
-			`-overlay:${overlay_path}`,
-			...VET,
-			`-out:${wasm_path}`,
-		];
-		if (define_events) {
-			args.splice(4, 0, "-define:EVM_PROVIDER_EVENTS=true");
-		}
-		const result = spawnSync("odin", args, { stdio: "inherit" });
-		if (result.status !== 0) {
-			throw new Error(`odin build failed with exit ${result.status}`);
-		}
-	} finally {
-		try {
-			fs.unlinkSync(overlay_path);
-		} catch (_err) {
-			// Already gone.
-		}
-		try {
-			fs.rmdirSync(temp_dir);
-		} catch (_err) {
-			// Already gone.
-		}
+	const overlay_path = write_overlay(REPO_ROOT, test_replace());
+	const args = [
+		"build",
+		TEST_DIR,
+		`-collection:onaz=${path.join(REPO_ROOT, "lib")}`,
+		"-target:js_wasm32",
+		`-overlay:${overlay_path}`,
+		...VET,
+	];
+	if (define_events) {
+		args.splice(4, 0, "-define:EVM_PROVIDER_EVENTS=true");
+	}
+	const result = run_cached_odin(args, wasm_path, REPO_ROOT);
+	if (result.status !== 0) {
+		throw new Error(`odin build failed with exit ${result.status}`);
 	}
 }
 

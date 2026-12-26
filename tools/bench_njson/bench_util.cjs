@@ -276,6 +276,7 @@ function buildBinary(srcDir, profile, side, shifted) {
 		`-out:${cached}.tmp-${process.pid}`,
 	];
 	if (shifted) args.push('-define:LAYOUT_SHIFT=1');
+	// Benchmarks always build fresh: no -internal-cached.
 	const res = spawnSync(ODIN, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
 	if (res.status !== 0) {
 		fs.rmSync(`${cached}.tmp-${process.pid}`, { force: true });

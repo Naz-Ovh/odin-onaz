@@ -3,6 +3,7 @@ package main
 
 import "base:runtime"
 import "core:fmt"
+import "core:hash"
 import "core:os"
 import tool_format "core:odin/tool-format"
 import "core:path/filepath"
@@ -172,41 +173,43 @@ check_ai_example_compile :: proc(source, target: string, allocator: runtime.Allo
 }
 
 @(private)
+example_work_dir :: proc(source: string, allocator: runtime.Allocator) -> string {
+	return fmt.aprintf("build/docs_examples/%x", hash.fnv64a(transmute([]u8)source), allocator = allocator)
+}
+
+@(private)
 run_ai_example :: proc(source: string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
-	temp_dir, derr := os.make_directory_temp("", "onaz-ai-example-*", allocator)
-	if derr != nil {
-		return fmt.aprintf("cannot create temp directory: %v", derr, allocator = allocator), false
-	}
-	defer {
-		_ = os.remove_all(temp_dir)
-		delete(temp_dir, allocator)
-	}
 	transformed, transformed_ok := rename_example_main(source, allocator)
 	if !transformed_ok {
 		return fmt.aprintf("example has no main proc to run", allocator = allocator), false
 	}
 	defer delete(transformed, allocator)
-	if !write_example_file(temp_dir, "example.odin", transformed, allocator) {
+	// A stable folder keeps the Odin build cache hitting across runs.
+	work_dir := example_work_dir(transformed, allocator)
+	defer delete(work_dir, allocator)
+	if err := os.make_directory_all(work_dir); err != nil && err != .Exist {
+		return fmt.aprintf("cannot create example directory: %v", err, allocator = allocator), false
+	}
+	if !write_example_file(work_dir, "example.odin", transformed, allocator) {
 		return fmt.aprintf("cannot write example", allocator = allocator), false
 	}
-	if !write_example_file(temp_dir, "wrapper.odin", DOC_EXAMPLE_WRAPPER, allocator) {
+	if !write_example_file(work_dir, "wrapper.odin", DOC_EXAMPLE_WRAPPER, allocator) {
 		return fmt.aprintf("cannot write wrapper", allocator = allocator), false
 	}
-	bin_name := "example.bin"
-	when ODIN_OS == .Windows {
-		bin_name = "example.exe"
+	// -out must stay in the repository root so .odin-cache lands there.
+	temp_suffix := ".exe" when ODIN_OS == .Windows else ".bin"
+	prefix := "" when ODIN_OS == .Windows else "./"
+	temp_out := fmt.aprintf("%s.onaz-docs-example-%d%s", prefix, os.get_pid(), temp_suffix, allocator = allocator)
+	defer {
+		_ = os.remove(temp_out)
+		delete(temp_out, allocator)
 	}
-	bin_path, jerr := filepath.join({temp_dir, bin_name}, allocator)
-	if jerr != nil {
-		return fmt.aprintf("cannot build example binary path", allocator = allocator), false
-	}
-	defer delete(bin_path, allocator)
 	build_cmd: [dynamic]string
 	build_cmd.allocator = allocator
 	defer delete(build_cmd)
-	append(&build_cmd, "odin", "build", temp_dir, "-collection:onaz=lib")
+	append(&build_cmd, "odin", "build", work_dir, "-collection:onaz=lib", "-internal-cached")
 	append_example_flags(&build_cmd)
-	out_flag := fmt.aprintf("-out:%s", bin_path, allocator = allocator)
+	out_flag := fmt.aprintf("-out:%s", temp_out, allocator = allocator)
 	defer delete(out_flag, allocator)
 	append(&build_cmd, out_flag)
 	build_message, built := run_example_process(build_cmd[:], allocator)
@@ -216,7 +219,7 @@ run_ai_example :: proc(source: string, allocator: runtime.Allocator) -> (message
 	if len(build_message) > 0 {
 		delete(build_message, allocator)
 	}
-	run_cmd := []string{bin_path}
+	run_cmd := []string{temp_out}
 	return run_example_process(run_cmd, allocator)
 }
 

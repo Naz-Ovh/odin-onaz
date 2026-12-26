@@ -7,6 +7,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const { write_overlay, run_cached_odin } = require("../../odin_cache.cjs");
 
 const HERE = __dirname;
 const REPO = path.resolve(HERE, "..", "..", "..");
@@ -82,7 +83,7 @@ function walk(dir) {
 }
 walk(path.join(REPO, "lib"));
 
-const overlay_path = path.join(os.tmpdir(), `onaz-aa-test-overlay-${process.pid}.json`);
+const overlay_path = write_overlay(REPO, replace);
 const odin_args = [
 	check_only ? "check" : "build",
 	HERE,
@@ -96,7 +97,6 @@ if (!check_only) {
 		"-lto:thin",
 		"-min-link-libs",
 		`-extra-linker-flags:${EXPORT_LINK_FLAGS}`,
-		`-out:${out_path}`,
 	);
 }
 if (strict) {
@@ -124,21 +124,14 @@ function verify_exports(file) {
 	return matches;
 }
 
-try {
-	fs.writeFileSync(overlay_path, JSON.stringify({ Replace: replace }));
-	const result = spawnSync("odin", odin_args, { stdio: "inherit" });
-	process.exitCode = result.status === null ? 1 : result.status;
-	if (result.status === 0 && !check_only) {
-		if (!verify_exports(out_path)) {
-			process.exitCode = 1;
-		} else {
-			console.log(`aa_test wasm: ${fs.statSync(out_path).size} bytes`);
-		}
-	}
-} finally {
-	try {
-		fs.unlinkSync(overlay_path);
-	} catch (_err) {
-		// Temporary overlay already gone.
+const result = check_only
+	? spawnSync("odin", odin_args, { stdio: "inherit", cwd: REPO })
+	: run_cached_odin(odin_args, out_path, REPO);
+process.exitCode = result.status === null ? 1 : result.status;
+if (result.status === 0 && !check_only) {
+	if (!verify_exports(out_path)) {
+		process.exitCode = 1;
+	} else {
+		console.log(`aa_test wasm: ${fs.statSync(out_path).size} bytes`);
 	}
 }

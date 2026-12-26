@@ -19,6 +19,7 @@ import "core:os"
 import "core:path/filepath"
 import "core:sort"
 import "core:strings"
+import cache_limit "../cache_limit"
 
 VET :: "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 SKIP_ENV :: "ONAZ_SKIP_COMPOSITOR_SMOKE"
@@ -441,6 +442,9 @@ wasm_args :: proc(root: string, pkg_path: string, overlay_path: string, allocato
 run_gate :: proc(root: string, pkgs: []Pkg, testing_mode: bool, targets: []string, allocator := context.allocator) -> int {
 	failures := 0
 	run_count := 0
+	if testing_mode {
+		cache_limit.limit_cache()
+	}
 	targets := targets
 	if len(targets) == 0 {
 		targets = {""}
@@ -493,7 +497,8 @@ gate_args :: proc(root: string, pkg: Pkg, testing_mode: bool, target: string, al
 		append(&args, flag)
 	}
 	if testing_mode {
-		append(&args, "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-thread-count:6")
+		// Only odin test has a build cache; odin check ignores the flag.
+		append(&args, "-internal-cached", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-thread-count:6")
 	}
 	result := make([]string, len(args), allocator)
 	copy(result, args[:])

@@ -23,8 +23,9 @@ exe_suffix := if os() == "windows" { ".exe" } else { "" }
 bin := "onaz-playground" + exe_suffix
 demo_bin := "onaz-setup-demo" + exe_suffix
 onaz_bin := "onaz" + exe_suffix
-# Reuse the last build when nothing changed (.odin-cache). Odin does not notice
-# a changed C library, so native-libs deletes the cache. Not for release builds.
+# Reuse the last build when nothing changed (.odin-cache). Odin misses changed
+# C libraries, so native-libs clears it. Not for benchmarks, release builds or
+# pack/setup installers: those stay fresh.
 cached := "-internal-cached"
 vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
@@ -181,7 +182,7 @@ js-lib:
 js-windows:
     pwsh -NoLogo -NoProfile -File lib/js/build_lib.ps1
     odin check lib/js -collection:onaz=lib -no-entry-point {{ vet }}
-    odin test lib/js -collection:onaz=lib {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+    odin test lib/js -collection:onaz=lib {{ cached }} {{ vet }} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
 
 # Cross-check the js package for Windows and macOS (check only; no archive
 # is built for those targets here). Run on any host with Odin.

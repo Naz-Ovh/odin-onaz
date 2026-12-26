@@ -136,6 +136,7 @@ function ensureOdinWorker(srcDir) {
 	const out = path.join(BIN_DIR, 'njson-native');
 	if (!fs.existsSync(cached)) {
 		const tmp = `${cached}.tmp-${process.pid}`;
+		// Benchmarks always build fresh: no -internal-cached.
 		const res = spawnSync('odin', [
 			'build', path.dirname(src),
 			`-collection:onaz=${path.join(srcDir, 'lib')}`,

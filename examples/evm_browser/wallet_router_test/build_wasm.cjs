@@ -2,6 +2,7 @@
 "use strict";
 const fs = require("fs"), os = require("os"), path = require("path");
 const { spawnSync } = require("child_process");
+const { write_overlay, run_cached_odin } = require("../../odin_cache.cjs");
 const HERE = __dirname;
 const REPO = path.resolve(HERE, "..", "..", "..");
 const VET = ["-vet","-vet-style","-vet-semicolon","-vet-tabs","-vet-using-param","-vet-nil-deref","-vet-uninitialized","-vet-atomic-access","-disallow-do","-warnings-as-errors"];
@@ -26,14 +27,10 @@ function walk(dir) {
   }
 }
 walk(path.join(REPO, "lib"));
-const overlay = path.join(os.tmpdir(), `onaz-wallet-router-overlay-${process.pid}.json`);
+const overlay = write_overlay(REPO, replace);
 const odin_args = [check_only ? "check" : "build", HERE, `-collection:onaz=${path.join(REPO, "lib")}`, "-target:js_wasm32", `-overlay:${overlay}`];
-if (!check_only) odin_args.push(`-out:${out_path}`);
 if (strict) odin_args.push(...VET);
-try {
-  fs.writeFileSync(overlay, JSON.stringify({ Replace: replace }));
-  const result = spawnSync("odin", odin_args, { stdio: "inherit" });
-  process.exitCode = result.status === null ? 1 : result.status;
-} finally {
-  try { fs.unlinkSync(overlay); } catch (_) {}
-}
+const result = check_only
+  ? spawnSync("odin", odin_args, { stdio: "inherit", cwd: REPO })
+  : run_cached_odin(odin_args, out_path, REPO);
+process.exitCode = result.status === null ? 1 : result.status;

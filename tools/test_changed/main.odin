@@ -9,13 +9,14 @@ import "core:mem/virtual"
 import "core:os"
 import "core:strings"
 import "core:time"
+import cache_limit "../cache_limit"
 
 BUILD_DIR :: "build"
 RECORD_PATH :: "build/test-changed.record"
 
 // TEST_FLAGS keeps every check of the test flags in tools/gate/main.odin.
 // -o:none only shortens the build.
-TEST_FLAGS :: "-collection:onaz=lib -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6 -o:none"
+TEST_FLAGS :: "-collection:onaz=lib -internal-cached -vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -thread-count:6 -o:none"
 
 SKIP_SMOKE_ENV :: "ONAZ_SKIP_COMPOSITOR_SMOKE"
 SMOKE_PACKAGE :: "lib/platform"
@@ -43,6 +44,7 @@ main :: proc() {
 // cancelled run keeps its progress. It keeps going after a failure.
 run :: proc(list_only: bool, allocator := context.allocator) -> bool {
 	started := time.tick_now()
+	cache_limit.limit_cache()
 	pkgs, scan_err := scan_packages(".", allocator)
 	if scan_err != nil {
 		fmt.eprintfln("test-changed: cannot read the packages: %v", scan_err)
@@ -126,15 +128,13 @@ smoke_environment :: proc(allocator := context.allocator) -> (environment: []str
 	return kept[:], true, nil
 }
 
-// test_package runs odin test for one package. The binary name holds the
-// process id, so it never collides with another run.
+// test_package runs odin test for one package. -internal-cached keeps the
+// output in the root .odin-cache, so no separate -out path is needed.
 @(require_results)
 test_package :: proc(dir: string, environment: []string, allocator := context.allocator) -> bool {
 	command := make([dynamic]string, allocator)
 	append(&command, "odin", "test", dir)
 	append(&command, ..strings.fields(TEST_FLAGS, allocator))
-	extension := ".exe" when ODIN_OS == .Windows else ".bin"
-	append(&command, fmt.aprintf("-out:%s/test-changed-%d%s", BUILD_DIR, os.get_pid(), extension, allocator = allocator))
 	process, start_err := os.process_start({command = command[:], env = environment, stdout = os.stdout, stderr = os.stderr})
 	if start_err != nil {
 		fmt.eprintfln("test-changed: cannot start odin: %v", start_err)

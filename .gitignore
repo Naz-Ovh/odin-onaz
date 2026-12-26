@@ -15,6 +15,10 @@
 # odin build cache (-internal-cached)
 /.odin-cache/
 
+# temporary cached build outputs in the repository root
+/.onaz-build-*
+/.onaz-docs-example-*
+
 # odin test binaries and worker scratch
 *.bin
 /build/
