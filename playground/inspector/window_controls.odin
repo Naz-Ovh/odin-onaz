@@ -10,6 +10,7 @@ package inspector
 
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
+import ui "onaz:ui"
 import overlay "onaz:ui/overlay"
 
 // Window_Action is a committed caption-button request, delivered
@@ -131,7 +132,7 @@ record_window_chrome :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	}
 	record_caption(s, l, "window-close", .Close_Button)
 	if cfg.resizable && !cfg.maximized {
-		record_resize_grip(l, width, height, s.th.muted, s.th.surface)
+		record_resize_grip(l, width, height, s.th.muted, s.th.surface, ui.scale_of(&s.ctx))
 	}
 }
 
@@ -160,18 +161,15 @@ record_caption :: proc(s: ^State, l: ^dl.List, id: string, kind: Glyph_Kind) {
 		bg = s.th.hover
 		dl.fill_rect(l, inner, bg)
 	}
+	sc := ui.scale_of(&s.ctx)
 	switch kind {
 	case .Minimize:
-		record_min_glyph(l, r, col)
+		record_min_glyph(l, r, col, sc)
 	case .Maximize_Button:
-		record_max_glyph(l, r, col, bg, applied_window_config(s).maximized)
+		record_max_glyph(l, r, col, bg, applied_window_config(s).maximized, sc)
 	case .Close_Button:
-		record_close_glyph(l, r, col)
+		record_close_glyph(l, r, col, sc)
 	}
-}
-
-glyph_unit :: proc(r: canvas.Rect) -> i32 {
-	return max(1, min(r.w, r.h) / 28)
 }
 
 glyph_bar :: proc(l: ^dl.List, x: i32, y: i32, w: i32, h: i32, col: canvas.Color) {
@@ -180,13 +178,12 @@ glyph_bar :: proc(l: ^dl.List, x: i32, y: i32, w: i32, h: i32, col: canvas.Color
 	}
 }
 
-record_min_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color) {
-	k := glyph_unit(r)
+record_min_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, sc: i32) {
 	cx := r.x + r.w / 2
 	cy := r.y + r.h / 2
-	w := 11 * k
-	t := max(1, k)
-	glyph_bar(l, cx - w / 2, cy + 4 * k - t / 2, w, t, col)
+	w := ui.scale_at(sc, 11)
+	t := max(1, ui.scale_at(sc, 1))
+	glyph_bar(l, cx - w / 2, cy + ui.scale_at(sc, 4) - t / 2, w, t, col)
 }
 
 glyph_box :: proc(l: ^dl.List, x0: i32, y0: i32, side: i32, t: i32, col: canvas.Color) {
@@ -196,18 +193,17 @@ glyph_box :: proc(l: ^dl.List, x0: i32, y0: i32, side: i32, t: i32, col: canvas.
 	glyph_bar(l, x0 + side - t, y0, t, side, col)
 }
 
-record_max_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, bg: canvas.Color, restored: bool) {
-	k := glyph_unit(r)
-	t := max(1, k)
+record_max_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, bg: canvas.Color, restored: bool, sc: i32) {
+	t := max(1, ui.scale_at(sc, 1))
 	cx := r.x + r.w / 2
 	cy := r.y + r.h / 2
 	if !restored {
-		side := 10 * k
+		side := ui.scale_at(sc, 10)
 		glyph_box(l, cx - side / 2, cy - side / 2, side, t, col)
 		return
 	}
-	side := 9 * k
-	d := 3 * k
+	side := ui.scale_at(sc, 9)
+	d := ui.scale_at(sc, 3)
 	glyph_box(l, cx - side / 2 + d, cy - side / 2 - d, side, t, col)
 	fx := cx - side / 2 - d
 	fy := cy - side / 2 + d
@@ -215,25 +211,23 @@ record_max_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, bg: can
 	glyph_box(l, fx, fy, side, t, col)
 }
 
-record_close_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color) {
-	k := glyph_unit(r)
+record_close_glyph :: proc(l: ^dl.List, r: canvas.Rect, col: canvas.Color, sc: i32) {
+	k := f32(sc) / 1000
 	cx := f32(r.x + r.w / 2)
 	cy := f32(r.y + r.h / 2)
-	m := f32(5 * k)
-	wdt := f32(3) / 2 * f32(k)
+	m := 5 * k
+	wdt := 1.5 * k
 	dl.stroke_line(l, cx - m, cy - m, cx + m, cy + m, wdt, col)
 	dl.stroke_line(l, cx - m, cy + m, cx + m, cy - m, wdt, col)
 }
 
-record_resize_grip :: proc(l: ^dl.List, width, height: i32, col: canvas.Color, bg: canvas.Color) {
-	box := canvas.Rect{max(0, width - 22), max(0, height - 22), 22, 22}
-	dl.fill_rect(l, box, bg)
-	for i in 0..<3 {
-		inset := i32(5 + i * 4)
-		x1 := f32(width - inset - 6)
-		y1 := f32(height - inset)
-		x2 := f32(width - inset)
-		y2 := f32(height - inset - 6)
-		dl.stroke_line(l, x1, y1, x2, y2, f32(3) / 2, col)
+record_resize_grip :: proc(l: ^dl.List, width, height: i32, col: canvas.Color, bg: canvas.Color, sc: i32) {
+	side := ui.scale_at(sc, 22)
+	dl.fill_rect(l, {max(0, width - side), max(0, height - side), side, side}, bg)
+	k := f32(sc) / 1000
+	right, bottom := f32(width), f32(height)
+	for i in 0 ..< 3 {
+		inset := f32(5 + i * 4) * k
+		dl.stroke_line(l, right - inset - 6 * k, bottom - inset, right - inset, bottom - inset - 6 * k, 1.5 * k, col)
 	}
 }
