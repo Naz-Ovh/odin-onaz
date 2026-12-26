@@ -1,10 +1,9 @@
 package sui_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 
 @(private, require_results)
-decode_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Balance, Error) {
+decode_balance_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Balance, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -23,7 +22,7 @@ decode_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Ba
 	if err != nil {
 		return {}, err
 	}
-	total_v, has_total := obj["totalBalance"]
+	total_v, has_total := json_field(obj, "totalBalance")
 	if !has_total {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -31,7 +30,7 @@ decode_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Ba
 	if err != nil {
 		return {}, err
 	}
-	if funds_v, has_funds := obj["fundsInAddressBalance"]; has_funds && !json_is_null(funds_v) {
+	if funds_v, has_funds := json_field(obj, "fundsInAddressBalance"); has_funds && !json_is_null(funds_v) {
 		funds, ferr := decode_json_u128_string_value(funds_v)
 		if ferr != nil {
 			return {}, ferr
@@ -45,27 +44,29 @@ decode_balance_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Ba
 // decode_result_balance decodes a suix_getBalance result object.
 @(require_results)
 decode_result_balance :: proc(raw: string, allocator := context.allocator) -> (Balance, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	return decode_balance_value(root, allocator)
 }
 
 // decode_result_all_balances decodes a suix_getAllBalances result array.
 @(require_results)
 decode_result_all_balances :: proc(raw: string, allocator := context.allocator) -> ([]Balance, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return nil, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	arr, ok := json_as_array(root)
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	out := make([dynamic]Balance, 0, len(arr), allocator)
+	out := make([dynamic]Balance, 0, json_array_len(arr), allocator)
 	success := false
 	defer if !success {
 		for i in 0 ..< len(out) {
@@ -73,7 +74,12 @@ decode_result_all_balances :: proc(raw: string, allocator := context.allocator) 
 		}
 		delete(out)
 	}
-	for elem in arr {
+	it := json_array_iter(arr)
+	for {
+		elem, next_ok := json_array_next(&it)
+		if !next_ok {
+			break
+		}
 		item, ierr := decode_balance_value(elem, allocator)
 		if ierr != nil {
 			return nil, ierr
@@ -88,7 +94,7 @@ decode_result_all_balances :: proc(raw: string, allocator := context.allocator) 
 }
 
 @(private, require_results)
-decode_coin_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Coin, Error) {
+decode_coin_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Coin, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -129,11 +135,12 @@ decode_coin_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Coin,
 
 @(private, require_results)
 decode_coin_page_value :: proc(raw: string, allocator: runtime.Allocator) -> (Coin_Page, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -143,7 +150,7 @@ decode_coin_page_value :: proc(raw: string, allocator: runtime.Allocator) -> (Co
 	defer if !success {
 		coin_page_destroy(&out, allocator)
 	}
-	data_v, has_data := obj["data"]
+	data_v, has_data := json_field(obj, "data")
 	if !has_data {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -151,7 +158,7 @@ decode_coin_page_value :: proc(raw: string, allocator: runtime.Allocator) -> (Co
 	if !aok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	coins := make([dynamic]Coin, 0, len(arr), allocator)
+	coins := make([dynamic]Coin, 0, json_array_len(arr), allocator)
 	moved := false
 	defer if !moved {
 		for i in 0 ..< len(coins) {
@@ -159,7 +166,12 @@ decode_coin_page_value :: proc(raw: string, allocator: runtime.Allocator) -> (Co
 		}
 		delete(coins)
 	}
-	for elem in arr {
+	it := json_array_iter(arr)
+	for {
+		elem, next_ok := json_array_next(&it)
+		if !next_ok {
+			break
+		}
 		coin, cerr := decode_coin_value(elem, allocator)
 		if cerr != nil {
 			return {}, cerr
@@ -191,7 +203,7 @@ decode_result_coins :: proc(raw: string, allocator := context.allocator) -> (Coi
 }
 
 @(private, require_results)
-decode_object_data_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Object_Data, Error) {
+decode_object_data_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Object_Data, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -218,7 +230,7 @@ decode_object_data_value :: proc(v: json.Value, allocator: runtime.Allocator) ->
 	if err != nil {
 		return {}, err
 	}
-	if owner_v, has_owner := obj["owner"]; has_owner && !json_is_null(owner_v) {
+	if owner_v, has_owner := json_field(obj, "owner"); has_owner && !json_is_null(owner_v) {
 		owner, oerr := decode_owner_value(owner_v)
 		if oerr != nil {
 			return {}, oerr
@@ -242,7 +254,10 @@ decode_object_data_value :: proc(v: json.Value, allocator: runtime.Allocator) ->
 }
 
 @(private, require_results)
-decode_object_error_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Object_Response_Error, Error) {
+decode_object_error_value :: proc(
+	v: Json_Val,
+	allocator: runtime.Allocator,
+) -> (Object_Response_Error, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -252,7 +267,7 @@ decode_object_error_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 	defer if !success {
 		object_response_error_destroy(&out, allocator)
 	}
-	code_v, has_code := obj["code"]
+	code_v, has_code := json_field(obj, "code")
 	if !has_code {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -305,7 +320,10 @@ decode_object_error_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 }
 
 @(private, require_results)
-decode_object_response_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Object_Response, Error) {
+decode_object_response_value :: proc(
+	v: Json_Val,
+	allocator: runtime.Allocator,
+) -> (Object_Response, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -315,14 +333,14 @@ decode_object_response_value :: proc(v: json.Value, allocator: runtime.Allocator
 	defer if !success {
 		object_response_destroy(&out, allocator)
 	}
-	if data_v, has_data := obj["data"]; has_data && !json_is_null(data_v) {
+	if data_v, has_data := json_field(obj, "data"); has_data && !json_is_null(data_v) {
 		data, derr := decode_object_data_value(data_v, allocator)
 		if derr != nil {
 			return {}, derr
 		}
 		out.data = data
 	}
-	if err_v, has_err := obj["error"]; has_err && !json_is_null(err_v) {
+	if err_v, has_err := json_field(obj, "error"); has_err && !json_is_null(err_v) {
 		resp_err, rerr := decode_object_error_value(err_v, allocator)
 		if rerr != nil {
 			return {}, rerr
@@ -337,27 +355,29 @@ decode_object_response_value :: proc(v: json.Value, allocator: runtime.Allocator
 // object is a normal result whose error field holds the notExists details.
 @(require_results)
 decode_result_object :: proc(raw: string, allocator := context.allocator) -> (Object_Response, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	return decode_object_response_value(root, allocator)
 }
 
 // decode_result_objects decodes a sui_multiGetObjects result array.
 @(require_results)
 decode_result_objects :: proc(raw: string, allocator := context.allocator) -> ([]Object_Response, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return nil, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	arr, ok := json_as_array(root)
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	out := make([dynamic]Object_Response, 0, len(arr), allocator)
+	out := make([dynamic]Object_Response, 0, json_array_len(arr), allocator)
 	success := false
 	defer if !success {
 		for i in 0 ..< len(out) {
@@ -365,7 +385,12 @@ decode_result_objects :: proc(raw: string, allocator := context.allocator) -> ([
 		}
 		delete(out)
 	}
-	for elem in arr {
+	it := json_array_iter(arr)
+	for {
+		elem, next_ok := json_array_next(&it)
+		if !next_ok {
+			break
+		}
 		item, ierr := decode_object_response_value(elem, allocator)
 		if ierr != nil {
 			return nil, ierr
@@ -384,11 +409,12 @@ decode_result_objects :: proc(raw: string, allocator := context.allocator) -> ([
 // (or a JSON integer for older servers).
 @(require_results)
 decode_result_u64 :: proc(raw: string, allocator := context.allocator) -> (u64, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return 0, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	return decode_json_u64_value(root)
 }
 
@@ -398,11 +424,12 @@ decode_result_chain_identifier :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (string, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return "", err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	s, ok := json_as_string(root)
 	if !ok {
 		return "", Decode_Error.Wrong_Type

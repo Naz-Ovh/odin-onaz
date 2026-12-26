@@ -2,7 +2,6 @@ package sui_rpc
 
 import "base:runtime"
 import "core:encoding/base64"
-import json "core:encoding/json"
 import "core:strings"
 import base58 "onaz:encoding/base58"
 import sui "onaz:chain/sui/core"
@@ -205,66 +204,4 @@ clone_string_alloc :: proc(s: string, allocator: runtime.Allocator) -> (string, 
 		return "", Decode_Error.Allocation_Failed
 	}
 	return cloned, nil
-}
-
-@(private, require_results)
-parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json.Value, Error) {
-	v, err := json.parse_string(raw, json.DEFAULT_SPECIFICATION, true, allocator)
-	if err != nil {
-		return nil, Decode_Error.Invalid_Json
-	}
-	return v, nil
-}
-
-@(private, require_results)
-json_as_object :: proc(v: json.Value) -> (json.Object, bool) {
-	switch val in v {
-	case json.Object:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Array:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_as_array :: proc(v: json.Value) -> (json.Array, bool) {
-	switch val in v {
-	case json.Array:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Object:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_as_string :: proc(v: json.Value) -> (string, bool) {
-	switch val in v {
-	case json.String:
-		return string(val), true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
-		return "", false
-	}
-	return "", false
-}
-
-@(private, require_results)
-json_is_null :: proc(v: json.Value) -> bool {
-	switch _ in v {
-	case json.Null:
-		return true
-	case json.Integer, json.Float, json.Boolean, json.String, json.Array, json.Object:
-		return false
-	}
-	return false
-}
-
-@(private, require_results)
-json_unparse_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (string, Error) {
-	s, err := json.unparse(v, {}, allocator)
-	if err != nil {
-		return "", Decode_Error.Allocation_Failed
-	}
-	return s, nil
 }

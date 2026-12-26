@@ -1,12 +1,11 @@
 package sui_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import base58 "onaz:encoding/base58"
 
 @(private, require_results)
 decode_execution_status_value :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> (Execution_Status, Error) {
 	obj, ok := json_as_object(v)
@@ -42,7 +41,7 @@ decode_execution_status_value :: proc(
 }
 
 @(private, require_results)
-decode_gas_used_value :: proc(v: json.Value) -> (Gas_Used, Error) {
+decode_gas_used_value :: proc(v: Json_Val) -> (Gas_Used, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -73,7 +72,7 @@ decode_gas_used_value :: proc(v: json.Value) -> (Gas_Used, Error) {
 
 @(private, require_results)
 decode_transaction_effects_value :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> (Transaction_Effects, Error) {
 	obj, ok := json_as_object(v)
@@ -85,7 +84,7 @@ decode_transaction_effects_value :: proc(
 	defer if !success {
 		transaction_effects_destroy(&out, allocator)
 	}
-	status_v, has_status := obj["status"]
+	status_v, has_status := json_field(obj, "status")
 	if !has_status {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -94,7 +93,7 @@ decode_transaction_effects_value :: proc(
 		return {}, serr
 	}
 	out.status = status
-	gas_v, has_gas := obj["gasUsed"]
+	gas_v, has_gas := json_field(obj, "gasUsed")
 	if !has_gas {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -123,7 +122,7 @@ decode_transaction_effects_value :: proc(
 
 @(private, require_results)
 decode_balance_change_value :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> (Balance_Change, Error) {
 	obj, ok := json_as_object(v)
@@ -135,7 +134,7 @@ decode_balance_change_value :: proc(
 	defer if !success {
 		balance_change_destroy(&out, allocator)
 	}
-	owner_v, has_owner := obj["owner"]
+	owner_v, has_owner := json_field(obj, "owner")
 	if !has_owner {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -149,7 +148,7 @@ decode_balance_change_value :: proc(
 		return {}, cerr
 	}
 	out.coin_type = coin_type
-	amount_v, has_amount := obj["amount"]
+	amount_v, has_amount := json_field(obj, "amount")
 	if !has_amount {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -164,7 +163,7 @@ decode_balance_change_value :: proc(
 
 @(private, require_results)
 decode_balance_changes_array :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> ([]Balance_Change, Error) {
 	if json_is_null(v) {
@@ -174,7 +173,7 @@ decode_balance_changes_array :: proc(
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	out := make([dynamic]Balance_Change, 0, len(arr), allocator)
+	out := make([dynamic]Balance_Change, 0, json_array_len(arr), allocator)
 	success := false
 	defer if !success {
 		for i in 0 ..< len(out) {
@@ -182,7 +181,12 @@ decode_balance_changes_array :: proc(
 		}
 		delete(out)
 	}
-	for elem in arr {
+	it := json_array_iter(arr)
+	for {
+		elem, next_ok := json_array_next(&it)
+		if !next_ok {
+			break
+		}
 		item, ierr := decode_balance_change_value(elem, allocator)
 		if ierr != nil {
 			return nil, ierr
@@ -198,7 +202,7 @@ decode_balance_changes_array :: proc(
 
 @(private, require_results)
 decode_event_id_value :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> (Event_Id, Error) {
 	obj, ok := json_as_object(v)
@@ -225,10 +229,10 @@ decode_event_id_value :: proc(
 
 @(private, require_results)
 decode_event_bcs :: proc(
-	obj: json.Object,
+	obj: Json_Val,
 	allocator: runtime.Allocator,
 ) -> ([]u8, Error) {
-	bcs_v, has_bcs := obj["bcs"]
+	bcs_v, has_bcs := json_field(obj, "bcs")
 	if !has_bcs || json_is_null(bcs_v) {
 		return nil, nil
 	}
@@ -257,7 +261,7 @@ decode_event_bcs :: proc(
 
 @(private, require_results)
 decode_event_value :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> (Event, Error) {
 	obj, ok := json_as_object(v)
@@ -269,7 +273,7 @@ decode_event_value :: proc(
 	defer if !success {
 		event_destroy(&out, allocator)
 	}
-	id_v, has_id := obj["id"]
+	id_v, has_id := json_field(obj, "id")
 	if !has_id {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -295,7 +299,7 @@ decode_event_value :: proc(
 	if err != nil {
 		return {}, err
 	}
-	parsed_v, has_parsed := obj["parsedJson"]
+	parsed_v, has_parsed := json_field(obj, "parsedJson")
 	if !has_parsed {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -317,7 +321,7 @@ decode_event_value :: proc(
 
 @(private, require_results)
 decode_events_array :: proc(
-	v: json.Value,
+	v: Json_Val,
 	allocator: runtime.Allocator,
 ) -> ([]Event, Error) {
 	if json_is_null(v) {
@@ -327,7 +331,7 @@ decode_events_array :: proc(
 	if !ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	out := make([dynamic]Event, 0, len(arr), allocator)
+	out := make([dynamic]Event, 0, json_array_len(arr), allocator)
 	success := false
 	defer if !success {
 		for i in 0 ..< len(out) {
@@ -335,7 +339,12 @@ decode_events_array :: proc(
 		}
 		delete(out)
 	}
-	for elem in arr {
+	it := json_array_iter(arr)
+	for {
+		elem, next_ok := json_array_next(&it)
+		if !next_ok {
+			break
+		}
 		item, ierr := decode_event_value(elem, allocator)
 		if ierr != nil {
 			return nil, ierr
@@ -355,11 +364,12 @@ decode_result_dry_run :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (Dry_Run_Result, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -376,7 +386,7 @@ decode_result_dry_run :: proc(
 	if d, has := digest.?; has {
 		out.digest = d
 	}
-	effects_v, has_effects := obj["effects"]
+	effects_v, has_effects := json_field(obj, "effects")
 	if !has_effects {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -385,14 +395,14 @@ decode_result_dry_run :: proc(
 		return {}, eerr
 	}
 	out.effects = effects
-	if changes_v, has_changes := obj["balanceChanges"]; has_changes {
+	if changes_v, has_changes := json_field(obj, "balanceChanges"); has_changes {
 		changes, cerr := decode_balance_changes_array(changes_v, allocator)
 		if cerr != nil {
 			return {}, cerr
 		}
 		out.balance_changes = changes
 	}
-	if events_v, has_events := obj["events"]; has_events {
+	if events_v, has_events := json_field(obj, "events"); has_events {
 		events, everr := decode_events_array(events_v, allocator)
 		if everr != nil {
 			return {}, everr
@@ -410,11 +420,12 @@ decode_result_transaction_block :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (Transaction_Block_Result, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -428,21 +439,21 @@ decode_result_transaction_block :: proc(
 	if err != nil {
 		return {}, err
 	}
-	if effects_v, has_effects := obj["effects"]; has_effects && !json_is_null(effects_v) {
+	if effects_v, has_effects := json_field(obj, "effects"); has_effects && !json_is_null(effects_v) {
 		effects, eerr := decode_transaction_effects_value(effects_v, allocator)
 		if eerr != nil {
 			return {}, eerr
 		}
 		out.effects = effects
 	}
-	if changes_v, has_changes := obj["balanceChanges"]; has_changes {
+	if changes_v, has_changes := json_field(obj, "balanceChanges"); has_changes {
 		changes, cerr := decode_balance_changes_array(changes_v, allocator)
 		if cerr != nil {
 			return {}, cerr
 		}
 		out.balance_changes = changes
 	}
-	if events_v, has_events := obj["events"]; has_events {
+	if events_v, has_events := json_field(obj, "events"); has_events {
 		events, everr := decode_events_array(events_v, allocator)
 		if everr != nil {
 			return {}, everr
@@ -459,11 +470,12 @@ decode_result_events :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (Event_Page, Error) {
-	root, err := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, err := parse_result_json(raw, allocator, &doc)
 	if err != nil {
 		return {}, err
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -473,7 +485,7 @@ decode_result_events :: proc(
 	defer if !success {
 		event_page_destroy(&out, allocator)
 	}
-	data_v, has_data := obj["data"]
+	data_v, has_data := json_field(obj, "data")
 	if !has_data {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -486,7 +498,7 @@ decode_result_events :: proc(
 	if err != nil {
 		return {}, err
 	}
-	if cursor_v, has_cursor := obj["nextCursor"]; has_cursor && !json_is_null(cursor_v) {
+	if cursor_v, has_cursor := json_field(obj, "nextCursor"); has_cursor && !json_is_null(cursor_v) {
 		cursor, cerr := decode_event_id_value(cursor_v, allocator)
 		if cerr != nil {
 			return {}, cerr
