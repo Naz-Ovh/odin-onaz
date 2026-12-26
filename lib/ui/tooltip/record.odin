@@ -74,7 +74,7 @@ record_tooltip_text :: proc(l: ^dl.List, cfg: Config, text: ui.Text_Iface, th: t
 		if !ok {
 			break
 		}
-		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.text_h)
+		base := ui.text_baseline(text, cur_y, lay.line_h, style)
 		t := th
 		ui.record_text(l, text, inner_x, base, line, style, theme.tooltip_text_of(&t), lay.inner_w)
 		cur_y = sat_add(cur_y, lay.line_h)

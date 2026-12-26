@@ -100,10 +100,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -351,7 +347,7 @@ paint_tooltip_text :: proc(c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, 
 		if !ok {
 			break
 		}
-		base := baseline_in(cur_y, lay.line_h, lay.ascent, lay.text_h)
+		base := ui.text_baseline(text, cur_y, lay.line_h, style)
 		t := th
 		draw_line(c, text, line, inner_x, base, style, theme.tooltip_text_of(&t), lay.inner_w)
 		cur_y = sat_add(cur_y, lay.line_h)

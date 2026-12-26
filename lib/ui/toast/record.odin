@@ -111,7 +111,7 @@ record_toast :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, rec
 	if slot.item.kind == .Error && u32(th.danger_text) != 0 {
 		ink = th.danger_text
 	}
-	base := baseline_in(content_y, lay.content_h, lay.ascent, lay.line_h)
+	base := ui.text_baseline(text, content_y, lay.content_h, style)
 	ui.record_text(l, text, inner_x, base, slot.item.message, style, ink, lay.msg_w)
 	if lay.action_w > 0 {
 		record_action(l, s, slot, lay, text, th)
@@ -133,10 +133,9 @@ record_action :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, te
 	record_panel_border(l, rect, radius, look.border, look.bottom, lay.bw)
 	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
 	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, slot.item.action, style)
 	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ui.record_text(l, text, tx, base, slot.item.action, style, look.ink, max(0, rect.w - 2 * btn_pad))
 }
 
@@ -154,10 +153,9 @@ record_dismiss :: proc(l: ^dl.List, s: ^State, slot: ^Slot, lay: Toast_Layout, t
 		dl.fill_rounded_rect(l, rect, ui.scale_at(lay.scale, th.radius), th.hover)
 	}
 	style := ui.Text_Style{size_px = ui.scale_at(lay.scale, th.font_size)}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ink := th.text if hovered || pressed else th.muted
 	ui.record_text(l, text, tx, base, "×", style, ink, rect.w)
 }

@@ -146,10 +146,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -458,14 +454,14 @@ button_style :: proc(th: theme.Theme, sc: i32 = 1000) -> ui.Text_Style {
 
 // title_line places the title: its x, baseline and widest width.
 title_line :: proc(s: ^State, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> (x, baseline, max_w: i32) {
-	ascent, line_h := metrics_of(text, title_style(th, s.scale))
+	_, line_h := metrics_of(text, title_style(th, s.scale))
 	pad := ui.scale_at(s.scale, DIALOG_PAD)
 	max_w = sat_sub(s.header_rect.w, 2 * pad)
 	if cfg.show_close && s.close_r.w > 0 {
 		max_w = sat_sub(max_w, sat_add(s.close_r.w, ui.scale_at(s.scale, max(6, th.gap))))
 	}
 	line_y := sat_sub(sat_add(s.header_rect.y, s.header_rect.h), line_h)
-	return sat_add(s.header_rect.x, pad), baseline_in(line_y, line_h, ascent, line_h), max(0, max_w)
+	return sat_add(s.header_rect.x, pad), ui.text_baseline(text, line_y, line_h, title_style(th, s.scale)), max(0, max_w)
 }
 
 paint_header :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text_Iface, th: theme.Theme) {
@@ -516,10 +512,9 @@ paint_footer_button :: proc(s: ^State, c: ^canvas.Canvas, rect: canvas.Rect, lab
 	}
 	style := button_style(th, sc)
 	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
 	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	draw_line(c, text, label, tx, base, style, look.ink, max(0, sat_sub(rect.w, 2 * btn_pad)))
 }
 
@@ -547,10 +542,9 @@ paint_close_button :: proc(s: ^State, c: ^canvas.Canvas, th: theme.Theme, text: 
 		draw_focus_ring(c, rect, rad, fill, false, th, s.scale)
 	}
 	style := ui.Text_Style{size_px = ui.scale_at(s.scale, font_size_of(th))}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ink := th.text if hovered || pressed else th.muted
 	draw_line(c, text, "×", tx, base, style, ink, rect.w)
 }

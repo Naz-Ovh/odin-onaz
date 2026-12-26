@@ -134,9 +134,8 @@ lt_paint_tile_label :: proc(ctx: ^Context, box: canvas.Rect, label: string, col 
 	style.weight = 600
 	style.bold = true
 	tw, _ := measure_w_cached(ctx, label, style)
-	asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	tx := box.x + max(0, (box.w - max(0, tw)) / 2)
-	base := box.y + asc + max(0, (box.h - line_h) / 2)
+	base := baseline_for(ctx, box, style)
 	_ = draw_text(ctx, tx, base, label, style, col, max(0, box.x + box.w - tx))
 }
 

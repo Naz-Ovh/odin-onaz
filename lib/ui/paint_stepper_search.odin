@@ -98,8 +98,8 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	base := baseline_for(ctx, rect, style)
 	reserve := search_right_w(ctx, n)
 	if reserve > 0 {
 		reserve += scale_px(ctx, 6)
@@ -128,7 +128,7 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-		top := base - ascent
+		top := rect.y + max(0, (rect.h - line_h) / 2)
 		dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	search_paint_adornment(ctx, n)
@@ -185,8 +185,7 @@ search_paint_adornment :: proc(ctx: ^Context, n: ^Node) {
 		style.bold = true
 		tw, _ := measure_w_cached(ctx, n.c_hint, style)
 		tx := hrect.x + max(0, (hrect.w - max(0, tw)) / 2)
-		asc, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-		base := hrect.y + asc + max(0, (hrect.h - line_h) / 2)
+		base := baseline_for(ctx, hrect, style)
 		col := theme.faint_of(ctx.theme)
 		_ = draw_text(ctx, tx, base, n.c_hint, style, col, max(0, hrect.x + hrect.w - tx))
 	}

@@ -499,10 +499,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 || text.draw == nil {
 		return
@@ -552,11 +548,10 @@ append_dec :: proc(buf: []u8, n: int, v: u32) -> int {
 // from stack buffers (zero alloc).
 paint_readout :: proc(c: ^canvas.Canvas, g: Geom, cfg: Config, text: ui.Text_Iface, th: theme.Theme, cur: canvas.Color) {
 	style := ui.Text_Style{size_px = ui.scale_at(g.scale, font_size_of(th))}
-	ascent, line_h := metrics_of(text, style)
 	hexbuf: [9]u8
 	hexs := format_hex(cur, cfg.show_alpha, hexbuf[:])
 	if g.hex_rect.w > 0 && g.hex_rect.h > 0 && len(hexs) > 0 {
-		base := baseline_in(g.hex_rect.y, g.hex_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.hex_rect.y, g.hex_rect.h, style)
 		draw_line(c, text, hexs, g.hex_rect.x, base, style, text_color_of(th), g.hex_rect.w)
 	}
 	if g.rgba_rect.w > 0 && g.rgba_rect.h > 0 {
@@ -570,7 +565,7 @@ paint_readout :: proc(c: ^canvas.Canvas, g: Geom, cfg: Config, text: ui.Text_Ifa
 		n = append_dec(buf[:], n, u32(b8))
 		n = append_str(buf[:], n, " A:")
 		n = append_dec(buf[:], n, u32(a8))
-		base := baseline_in(g.rgba_rect.y, g.rgba_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.rgba_rect.y, g.rgba_rect.h, style)
 		draw_line(c, text, string(buf[:n]), g.rgba_rect.x, base, style, muted_color_of(th), g.rgba_rect.w)
 	}
 }

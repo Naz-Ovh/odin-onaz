@@ -124,8 +124,14 @@ paint_tabs :: proc(ctx: ^Context, n: ^Node) -> Error {
 		label := tabs_label_at(n.c_text, i)
 		is_active := i == active && count > 0
 		seg_hovered := n.hovered && ctx.ptr_valid && rect_contains(seg, ctx.ptr_x, ctx.ptr_y)
-		_, _, plain_h := ctx.text.metrics(ctx.text.ctx, style)
-		base := seg.y + style.size_px * 4 / 5 + max(0, (rect.h - plain_h) / 2)
+		base: i32
+		if ctx.text.cap_height != nil {
+			text_y := rect.y + indicator_h if tstyle == .Underline_Top else rect.y
+			base = text_baseline(ctx.text, text_y, rect.h - indicator_h, style, true)
+		} else {
+			_, _, plain_h := ctx.text.metrics(ctx.text.ctx, style)
+			base = seg.y + style.size_px * 4 / 5 + max(0, (rect.h - plain_h) / 2)
+		}
 		col := ctx.theme.text if seg_hovered else ctx.theme.muted
 		if n.c_disabled {
 			col = ctx.theme.disabled

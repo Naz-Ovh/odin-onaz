@@ -79,6 +79,7 @@ Engine :: struct {
 	dw_glyph_text:    [dynamic]i32,
 	pshaped:          [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick:      u32,
+	caps: [CAP_SLOTS]Cap_Slot, // capital heights of the default font by size
 }
 
 // dw_release calls Release on a COM object of any of this
@@ -357,6 +358,45 @@ metrics :: proc(e: ^Engine) -> (ascent, descent, line_height: i32) {
 		return 0, 0, 0
 	}
 	return dw_face_metrics_at(e.fonts[slot].face, e.px)
+}
+
+// cap_height returns the default face's capital height in the unit and
+// scale of metrics: DWRITE_FONT_METRICS capHeight, else the height of
+// "H". It is kept per size.
+cap_height :: proc(e: ^Engine) -> i32 {
+	if !e.loaded || e.px <= 0 {
+		return 0
+	}
+	slot_of := &e.caps[e.px & (CAP_SLOTS - 1)]
+	if slot_of.px == e.px {
+		return slot_of.height
+	}
+	slot := dw_ensure_default_slot(e)
+	if slot < 0 {
+		return 0
+	}
+	face := e.fonts[slot].face
+	if face == nil {
+		return 0
+	}
+	m: Dw_Font_Metrics
+	face.vtbl.get_metrics(face, &m)
+	units := i64(m.cap_height)
+	if units == 0 {
+		letter: u32 = 'H'
+		glyph: u16
+		g: Dw_Glyph_Metrics
+		if dw_hr_ok(face.vtbl.get_glyph_indices(face, &letter, 1, &glyph)) && glyph != 0 &&
+		   dw_hr_ok(face.vtbl.get_design_glyph_metrics(face, &glyph, 1, &g, dw_bool(false))) {
+			units = max(0, i64(g.vertical_origin_y) - i64(g.top_side_bearing))
+		}
+	}
+	upem := i64(m.design_units_per_em)
+	if upem <= 0 {
+		return 0
+	}
+	slot_of^ = {e.px, i32((units * i64(e.px) + upem / 2) / upem)}
+	return slot_of.height
 }
 
 // font_home_weight is the weight a slot shapes at when no

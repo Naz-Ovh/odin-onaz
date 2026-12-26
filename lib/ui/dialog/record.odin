@@ -170,10 +170,9 @@ record_footer_button :: proc(s: ^State, l: ^dl.List, rect: canvas.Rect, label: s
 	}
 	style := button_style(th, sc)
 	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
 	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ui.record_text(l, text, tx, base, label, style, look.ink, max(0, sat_sub(rect.w, 2 * btn_pad)))
 }
 
@@ -203,10 +202,9 @@ record_close_button :: proc(s: ^State, l: ^dl.List, th: theme.Theme, text: ui.Te
 		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
 	}
 	style := ui.Text_Style{size_px = ui.scale_at(s.scale, font_size_of(th))}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ink := th.text if hovered || pressed else th.muted
 	ui.record_text(l, text, tx, base, "×", style, ink, rect.w)
 }

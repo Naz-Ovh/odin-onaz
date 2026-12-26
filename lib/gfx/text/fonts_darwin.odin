@@ -73,6 +73,7 @@ Engine :: struct {
 	ct_indices:       [dynamic]CF.Index,
 	pshaped:          [PARA_SHAPE_CACHE_MAX]Para_Shape_Cache_Entry,
 	pshape_tick:      u32,
+	caps: [CAP_SLOTS]Cap_Slot, // capital heights of the default font by size
 }
 
 // load records engine state only; the default face is
@@ -207,6 +208,42 @@ metrics :: proc(e: ^Engine) -> (ascent, descent, line_height: i32) {
 		return 0, 0, 0
 	}
 	return ct_face_metrics_at(e.fonts[slot].face, e.px)
+}
+
+// cap_height returns the default face's capital height in the unit and
+// scale of metrics: CTFontGetCapHeight, else the height of "H". It is
+// kept per size.
+cap_height :: proc(e: ^Engine) -> i32 {
+	if !e.loaded || e.px <= 0 {
+		return 0
+	}
+	slot_of := &e.caps[e.px & (CAP_SLOTS - 1)]
+	if slot_of.px == e.px {
+		return slot_of.height
+	}
+	slot := ct_ensure_default_slot(e)
+	if slot < 0 {
+		return 0
+	}
+	face := e.fonts[slot].face
+	if face == nil {
+		return 0
+	}
+	size := f64(CT.FontGetSize(face))
+	if !(size > 0) {
+		size = f64(e.px)
+	}
+	height := f64(CT.FontGetCapHeight(face))
+	if !(height > 0) {
+		letter := CF.UniChar('H')
+		glyph: CG.Glyph
+		if CT.FontGetGlyphsForCharacters(face, &letter, &glyph, 1) {
+			box := CT.FontGetBoundingRectsForGlyphs(face, .Default, &glyph, nil, 1)
+			height = f64(box.origin.y + box.size.height)
+		}
+	}
+	slot_of^ = {e.px, i32(max(0, height) * f64(e.px) / size + 0.5)}
+	return slot_of.height
 }
 
 // font_home_weight is the weight a slot shapes at when no

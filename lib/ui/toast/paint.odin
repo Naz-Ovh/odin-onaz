@@ -164,10 +164,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -305,7 +301,7 @@ paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout
 	if slot.item.kind == .Error && u32(th.danger_text) != 0 {
 		ink = th.danger_text
 	}
-	base := baseline_in(content_y, lay.content_h, lay.ascent, lay.line_h)
+	base := ui.text_baseline(text, content_y, lay.content_h, style)
 	draw_line(c, text, slot.item.message, inner_x, base, style, ink, lay.msg_w)
 	if lay.action_w > 0 {
 		paint_action(c, s, slot, lay, text, th)
@@ -333,10 +329,9 @@ paint_action :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layou
 	panel_border(c, rect, radius, look.border, look.bottom, lay.bw)
 	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
 	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, slot.item.action, style)
 	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	draw_line(c, text, slot.item.action, tx, base, style, look.ink, max(0, rect.w - 2 * btn_pad))
 }
 
@@ -353,10 +348,9 @@ paint_dismiss :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layo
 		canvas.fill_rounded_rect(c, rect, ui.scale_at(lay.scale, th.radius), th.hover)
 	}
 	style := ui.Text_Style{size_px = ui.scale_at(lay.scale, th.font_size)}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ink := th.text if hovered || pressed else th.muted
 	draw_line(c, text, "×", tx, base, style, ink, rect.w)
 }

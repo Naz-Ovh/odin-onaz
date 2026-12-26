@@ -118,7 +118,7 @@ record_menu_items :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifa
 		if len(s.menu_items) > 0 {
 			record_menu_item_row(s, l, s.row0, s.menu_items, s.menu_items[idx], text, th, cy, rh, check_w, m, false, idx == chosen_row(s, cfg))
 		} else {
-			base := baseline_in(cy, rh, m.ascent, m.line_h)
+			base := ui.text_baseline(text, cy, rh, m.style)
 			tx := sat_add(s.row0.x, sat_add(m.pad_h, check_w))
 			mw := max(0, sat_add(s.row0.w, -m.pad_h - m.pad_h - check_w))
 			ink := chosen_ink(th.text, th) if idx == chosen_row(s, cfg) else th.text
@@ -148,7 +148,7 @@ record_check_mark :: proc(l: ^dl.List, row_x, cy, rh, pad_h: i32, radio: bool, t
 
 @(private="file")
 record_menu_item_row :: proc(s: ^State, l: ^dl.List, row0: canvas.Rect, items: []Menu_Item, it: Menu_Item, text: ui.Text_Iface, th: theme.Theme, cy, rh, check_w: i32, m: Menu_Look, is_sub: bool, chosen := false) {
-	pad_h, ascent, line_h, style := m.pad_h, m.ascent, m.line_h, m.style
+	pad_h, style := m.pad_h, m.style
 	if it.separator {
 		x1 := sat_add(row0.x, pad_h)
 		x2 := sat_sub(sat_add(row0.x, row0.w), pad_h)
@@ -165,7 +165,7 @@ record_menu_item_row :: proc(s: ^State, l: ^dl.List, row0: canvas.Rect, items: [
 	if chosen {
 		ink = chosen_ink(ink, th)
 	}
-	base := baseline_in(cy, rh, ascent, line_h)
+	base := ui.text_baseline(text, cy, rh, style)
 	slot := menu_icon_slot(items, sc)
 	tx := sat_add(row0.x, sat_add(pad_h, sat_add(check_w, slot)))
 	if !ui.icon_ref_empty(it.icon_ref) {

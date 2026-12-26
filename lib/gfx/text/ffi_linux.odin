@@ -70,6 +70,8 @@ HarfBuzz :: struct {
 	hb_ft_font_create_referenced:       proc "c" (_: ^FT_Face) -> rawptr,
 	hb_ft_font_changed:                 proc "c" (_: rawptr),
 	hb_font_destroy:                    proc "c" (_: rawptr),
+	// Optional (HarfBuzz 2.6): nil falls back to measuring "H".
+	hb_ot_metrics_get_position:         proc "c" (_: rawptr, _: u32, _: ^i32) -> c.int,
 }
 // Fc_Font_Set is the public fontconfig font set layout.
 Fc_Font_Set :: struct {
@@ -185,3 +187,5 @@ FT_RENDER_MODE_NORMAL :: 0
 FT_RENDER_MODE_LIGHT :: 1
 FT_PIXEL_MODE_GRAY :: 2
 FT_PIXEL_MODE_BGRA :: 7
+// HB_OT_METRICS_TAG_CAP_HEIGHT is the tag 'cpht' (OS/2 sCapHeight).
+HB_OT_METRICS_TAG_CAP_HEIGHT :: u32('c') << 24 | u32('p') << 16 | u32('h') << 8 | u32('t')

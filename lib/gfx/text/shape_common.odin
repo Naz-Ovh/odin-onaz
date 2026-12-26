@@ -3,6 +3,15 @@
 // real shaping backends. Each backend supplies shape_fresh_into.
 package text
 
+// Cap_Slot is one kept capital height; engines hold CAP_SLOTS of them,
+// picked by pixel size, so a size change does not read the font again.
+Cap_Slot :: struct {
+	px, height: i32,
+}
+
+// CAP_SLOTS is how many sizes keep their capital height.
+CAP_SLOTS :: 8
+
 // shape_advance_raw sums raw glyph advances.
 @(private, require_results)
 shape_advance_raw :: proc(glyphs: []Shaped_Glyph) -> i32 {

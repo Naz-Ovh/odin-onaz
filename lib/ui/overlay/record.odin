@@ -53,7 +53,8 @@ record_line_ellipsized :: proc(l: ^dl.List, text: ui.Text_Iface, str: string, x:
 		return
 	}
 	ew := measure_w(text, "…", style)
-	if ew <= 0 || ew > max_w {
+	// The text engine cuts a right-to-left line on the correct side itself.
+	if ew <= 0 || ew > max_w || ui.text_is_rtl(str) {
 		ui.record_text(l, text, x, baseline, str, style, color, max_w)
 		return
 	}
@@ -99,11 +100,10 @@ record_action_button :: proc(l: ^dl.List, rect: canvas.Rect, label: string, prim
 		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
 	}
 	style := ui.Text_Style{size_px = spx(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
 	pad_h := spx(sc, ui.BUTTON_PAD_X)
 	tx := rect.x + max(pad_h, (rect.w - w) / 2)
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	ui.record_text(l, text, tx, base, label, style, look.ink, max(0, rect.w - 2 * pad_h))
 }
 
@@ -117,7 +117,7 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
 	cur_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_y))
 	if lay.title_h > 0 {
-		base := baseline_in(cur_y, lay.title_h, lay.ascent_b, lay.line_b)
+		base := ui.text_baseline(text, cur_y, lay.title_h, lay.title)
 		ui.record_text(l, text, inner_x, base, cfg.title, lay.title, th.text, lay.inner_w)
 		cur_y = sat_add(cur_y, sat_add(lay.title_h, lay.gap))
 	}
@@ -128,7 +128,7 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 			if !ok {
 				break
 			}
-			base := baseline_in(cur_y, lay.line_n, lay.ascent_n, lay.line_n)
+			base := ui.text_baseline(text, cur_y, lay.line_n, normal)
 			ui.record_text(l, text, inner_x, base, line, normal, lay.body_ink, lay.inner_w)
 			cur_y = sat_add(cur_y, lay.line_n)
 		}

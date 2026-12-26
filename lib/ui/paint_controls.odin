@@ -220,13 +220,28 @@ paint_label_wrap :: proc(ctx: ^Context, n: ^Node) -> Error {
 	var_err: Error = nil
 	for l, i in lines {
 		baseline := top + i32(i) * line_h + ascent
+		// A label of one line sits like the controls beside it.
+		if len(lines) == 1 {
+			baseline = baseline_for(ctx, n.c_rect, style)
+		}
 		x := n.c_rect.x + pad + l.x
 		seg := n.c_text[l.start:l.end]
-		if e := draw_text(ctx, x, baseline, seg, style, color, max_w(inner_w - l.x)); e != nil && var_err == nil {
+		// Right-to-left lines end on the left: the ellipsis goes there.
+		ew_x := x + l.width
+		room := max_w(inner_w - l.x)
+		if rtl := text_is_rtl(seg); rtl {
+			// A right-aligned line has no spare width, and the engine
+			// must not cut one that shapes a pixel wider than its layout.
+			room = inner_w
+			if l.ellipsized {
+				ew_x = x
+				x += text_w_or(ctx, "…", style)
+			}
+		}
+		if e := draw_text(ctx, x, baseline, seg, style, color, room); e != nil && var_err == nil {
 			var_err = e
 		}
 		if l.ellipsized {
-			ew_x := x + l.width
 			if e := draw_text(ctx, ew_x, baseline, "…", style, color, max_w(inner_w - l.x - l.width)); e != nil && var_err == nil {
 				var_err = e
 			}
@@ -250,7 +265,8 @@ paint_label_single :: proc(ctx: ^Context, n: ^Node) -> Error {
 	align := Align(n.c_gap_y)
 	base := baseline_for(ctx, n.c_rect, style)
 	tw := wrap_measure(ctx, n.c_text, style)
-	if n.c_gap_x & LABEL_ELLIPSIS != 0 && tw > inner_w {
+	// The text engine cuts a right-to-left line on the correct side itself.
+	if n.c_gap_x & LABEL_ELLIPSIS != 0 && tw > inner_w && !text_is_rtl(n.c_text) {
 		buf: [2]Para_Line
 		opts := Para_Opts{max_w = inner_w, max_lines = 1, align = align, ellipsis = true}
 		count := para_layout(ctx, n.c_text, style, opts, buf[:])

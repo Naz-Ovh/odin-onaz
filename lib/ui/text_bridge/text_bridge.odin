@@ -98,6 +98,7 @@ iface :: proc(b: ^Bridge) -> ui.Text_Iface {
 		measure = bridge_measure,
 		draw = bridge_draw,
 		metrics = bridge_metrics,
+		cap_height = bridge_cap_height,
 		layout = bridge_layout,
 		caret = bridge_caret,
 		offset_for_point = bridge_offset,
@@ -441,4 +442,19 @@ bridge_metrics :: proc(ctx: rawptr, style: ui.Text_Style) -> (ascent, descent, l
 		return size * 4 / 5, size / 5, size * 6 / 5
 	}
 	return text.metrics(engine)
+}
+
+// bridge_cap_height returns the capital height the engine keeps per size;
+// zero after a resize failure, which centres the line box instead.
+@(private)
+bridge_cap_height :: proc(ctx: rawptr, style: ui.Text_Style) -> i32 {
+	b := cast(^Bridge)ctx
+	if b == nil || !b.loaded {
+		return 0
+	}
+	engine, eerr := bridge_engine(b, style)
+	if eerr != nil {
+		return 0
+	}
+	return text.cap_height(engine)
 }

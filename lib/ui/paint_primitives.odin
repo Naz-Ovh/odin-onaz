@@ -108,7 +108,8 @@ paint_segmented :: proc(ctx: ^Context, n: ^Node) -> Error {
 		} else if u32(n.c_style.ink) != 0 && is_active {
 			col = n.c_style.ink
 		}
-		base := baseline_for(ctx, seg, style)
+		// A segment's spare pixel stays below, as in tabs.
+		base := text_baseline(ctx.text, seg.y, seg.h, style, true)
 		tx := seg.x + seg_pad
 		ref := tab_icon_at(n.c_ph, i)
 		slot := icon_slot_w(ctx, ref, TAB_ICON_SIZE)

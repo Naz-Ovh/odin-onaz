@@ -359,11 +359,10 @@ record_outer_border :: proc(l: ^dl.List, r: canvas.Rect, th: theme.Theme, sc: i3
 @(private="file")
 record_readout :: proc(l: ^dl.List, g: Geom, cfg: Config, text: ui.Text_Iface, th: theme.Theme, cur: canvas.Color) {
 	style := ui.Text_Style{size_px = ui.scale_at(g.scale, font_size_of(th))}
-	ascent, line_h := metrics_of(text, style)
 	hexbuf: [9]u8
 	hexs := format_hex(cur, cfg.show_alpha, hexbuf[:])
 	if g.hex_rect.w > 0 && g.hex_rect.h > 0 && len(hexs) > 0 {
-		base := baseline_in(g.hex_rect.y, g.hex_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.hex_rect.y, g.hex_rect.h, style)
 		ui.record_text(l, text, g.hex_rect.x, base, hexs, style, text_color_of(th), g.hex_rect.w)
 	}
 	if g.rgba_rect.w > 0 && g.rgba_rect.h > 0 {
@@ -377,7 +376,7 @@ record_readout :: proc(l: ^dl.List, g: Geom, cfg: Config, text: ui.Text_Iface, t
 		n = append_dec(buf[:], n, u32(b8))
 		n = append_str(buf[:], n, " A:")
 		n = append_dec(buf[:], n, u32(a8))
-		base := baseline_in(g.rgba_rect.y, g.rgba_rect.h, ascent, line_h)
+		base := ui.text_baseline(text, g.rgba_rect.y, g.rgba_rect.h, style)
 		ui.record_text(l, text, g.rgba_rect.x, base, string(buf[:n]), style, muted_color_of(th), g.rgba_rect.w)
 	}
 }

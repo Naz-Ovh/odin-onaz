@@ -51,6 +51,10 @@ shape_fresh_into :: proc(e: ^Engine, text: string, out: ^[dynamic]Shaped_Glyph) 
 		if pos + size < len(s) {
 			next, _ = utf8.decode_rune_in_string(s[pos + size:])
 		}
+		if r >= RTL_FIRST && rune_is_rtl(r) && utf8.valid_string(s) {
+			clear(out)
+			return shape_bidi(e, s, out)
+		}
 		font := choose_font(e, r, next, previous)
 		if previous >= 0 && font != previous {
 			err := shape_run(e, s, start, pos, previous, out)
@@ -75,6 +79,7 @@ shape_run :: proc(
 	line: string,
 	start, end, font_index: int,
 	out: ^[dynamic]Shaped_Glyph,
+	direction: u32 = 0, // 0 = let HarfBuzz guess from the script
 ) -> Error {
 	if !open_font(e, font_index) {
 		return Text_Error.Face_Failed
@@ -86,6 +91,9 @@ shape_run :: proc(
 	e.hb.hb_buffer_clear_contents(e.buffer)
 	e.hb.hb_buffer_add_utf8(e.buffer, raw_data(line), i32(len(line)), u32(start), i32(end - start))
 	e.hb.hb_buffer_guess_segment_properties(e.buffer)
+	if direction != 0 {
+		e.hb.hb_buffer_set_direction(e.buffer, direction)
+	}
 	e.hb.hb_shape(font.hb, e.buffer, nil, 0)
 	count: u32
 	infos := e.hb.hb_buffer_get_glyph_infos(e.buffer, &count)
@@ -112,6 +120,12 @@ shape_run :: proc(
 	}
 	return nil
 }
+// shape_segment shapes one font run of a resolved bidi direction.
+@(private, require_results)
+shape_segment :: proc(e: ^Engine, s: string, start, end, font_index: int, rtl: bool, out: ^[dynamic]Shaped_Glyph) -> Error {
+	return shape_run(e, s, start, end, font_index, out, HB_DIRECTION_RTL if rtl else HB_DIRECTION_LTR)
+}
+
 // rasterize loads and caches a glyph bitmap.
 @(private, require_results)
 rasterize :: proc(e: ^Engine, key: Glyph_Key) -> (g: Glyph, err: Error) {
@@ -241,6 +255,9 @@ draw :: proc(
 		if (ell_width + 32) >> 6 > max_width {
 			return 0, nil
 		}
+		if text_is_rtl(text) {
+			return draw_rtl_ellipsized(e, c, x, baseline, glyphs, ellipsis, ell_width, color, max_width)
+		}
 		pen: i32
 		limit = 0
 		for limit < len(glyphs) {
@@ -295,7 +312,13 @@ draw_glyph :: proc(
 	py := baseline - ((shaped.y_offset + 32) >> 6) - g.top
 	n := int(g.w) * int(g.h)
 	if g.color {
-		canvas.blend_bitmap(c, gx, py, e.color_pixels[g.offset:][:n], g.w, g.h, g.w)
+		pixels := e.color_pixels[g.offset:][:n]
+		// A faded or disabled text colour fades colour glyphs with it.
+		if alpha := u8(u32(color) >> 24); alpha == 255 {
+			canvas.blend_bitmap(c, gx, py, pixels, g.w, g.h, g.w)
+		} else {
+			canvas.blend_bitmap_faded(c, gx, py, pixels, g.w, g.h, g.w, alpha)
+		}
 	} else {
 		canvas.blend_mask(c, gx, py, e.gray[g.offset:][:n], g.w, g.h, g.w, color)
 	}

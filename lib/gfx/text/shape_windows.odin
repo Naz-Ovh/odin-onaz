@@ -14,6 +14,7 @@ package text
 import "onaz:gfx/canvas"
 
 import win "core:sys/windows"
+import "core:slice"
 import "core:unicode/utf8"
 
 // GLYPH_CACHE_MAX bounds cached glyphs; the whole cache flushes at the cap.
@@ -195,12 +196,16 @@ shape_fresh_into :: proc(e: ^Engine, text: string, out: ^[dynamic]Shaped_Glyph) 
 		if pos + size < len(s) {
 			next, _ = utf8.decode_rune_in_string(s[pos + size:])
 		}
+		if r >= RTL_FIRST && rune_is_rtl(r) && utf8.valid_string(s) {
+			clear(out)
+			return shape_bidi(e, s, out)
+		}
 		font := choose_font(e, r, next, previous)
 		if font < 0 {
 			return Text_Error.Face_Failed
 		}
 		if previous >= 0 && font != previous {
-			if serr := shape_run(e, s, start, pos, previous, out); serr != nil {
+			if serr := shape_run(e, s, start, pos, previous, false, out); serr != nil {
 				return serr
 			}
 			start = pos
@@ -209,25 +214,37 @@ shape_fresh_into :: proc(e: ^Engine, text: string, out: ^[dynamic]Shaped_Glyph) 
 		pos += size
 	}
 	if previous >= 0 {
-		return shape_run(e, s, start, pos, previous, out)
+		return shape_run(e, s, start, pos, previous, false, out)
 	}
 	return nil
 }
 
 // shape_run shapes one font run of the one-line path by guessing its script/direction.
 @(private, require_results)
-shape_run :: proc(e: ^Engine, line: string, start, end, font_index: int, out: ^[dynamic]Shaped_Glyph) -> Error {
+shape_run :: proc(e: ^Engine, line: string, start, end, font_index: int, rtl: bool, out: ^[dynamic]Shaped_Glyph) -> Error {
 	abs := &e.shape_abs
 	clear(abs)
 	sub := line[start:end]
 	script := dw_guess_script(sub)
-	rtl := dw_guess_rtl(sub)
 	weight := font_home_weight(e.fonts[font_index])
 	if err := dw_shape_run(e, line, start, end, font_index, script, rtl, e.px, weight, abs); err != nil {
 		return err
 	}
 	for g in abs^ {
 		append(out, Shaped_Glyph{font = i32(g.font), id = u32(g.id), cluster = u32(g.cluster), advance = g.advance, x_offset = g.x_offset, y_offset = g.y_offset}) or_return
+	}
+	return nil
+}
+
+// shape_segment shapes one font run of a resolved bidi direction.
+// DirectWrite returns right-to-left glyphs in logical order, so they
+// are turned around: the one-line pen only moves to the right.
+@(private, require_results)
+shape_segment :: proc(e: ^Engine, s: string, start, end, font_index: int, rtl: bool, out: ^[dynamic]Shaped_Glyph) -> Error {
+	first := len(out)
+	shape_run(e, s, start, end, font_index, rtl, out) or_return
+	if rtl {
+		slice.reverse(out[first:])
 	}
 	return nil
 }
@@ -273,6 +290,9 @@ draw :: proc(
 		ell_width := eb.advance
 		if (ell_width + 32) >> 6 > max_width {
 			return 0, nil
+		}
+		if text_is_rtl(text) {
+			return draw_rtl_ellipsized(e, c, x, baseline, glyphs, ellipsis, ell_width, color, max_width)
 		}
 		pen: i32
 		limit = 0
@@ -330,7 +350,13 @@ draw_glyph :: proc(
 	py := baseline - ((shaped.y_offset + 32) >> 6) - g.top
 	n := int(g.w) * int(g.h)
 	if g.color {
-		canvas.blend_bitmap(c, gx, py, e.color_pixels[g.offset:][:n], g.w, g.h, g.w)
+		pixels := e.color_pixels[g.offset:][:n]
+		// A faded or disabled text colour fades colour glyphs with it.
+		if alpha := u8(u32(color) >> 24); alpha == 255 {
+			canvas.blend_bitmap(c, gx, py, pixels, g.w, g.h, g.w)
+		} else {
+			canvas.blend_bitmap_faded(c, gx, py, pixels, g.w, g.h, g.w, alpha)
+		}
 	} else {
 		canvas.blend_mask(c, gx, py, e.gray[g.offset:][:n], g.w, g.h, g.w, color)
 	}

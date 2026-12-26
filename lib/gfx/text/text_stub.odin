@@ -71,6 +71,12 @@ metrics :: proc(e: ^Engine) -> (ascent, descent, line_height: i32) {
 	return
 }
 
+// cap_height returns zero on this platform.
+cap_height :: proc(e: ^Engine) -> i32 {
+	_ = e
+	return 0
+}
+
 // measure always fails on this platform.
 @(require_results)
 measure :: proc(e: ^Engine, text: string) -> (width: i32, err: Error) {

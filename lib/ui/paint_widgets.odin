@@ -115,8 +115,7 @@ label_color :: proc(ctx: ^Context, n: ^Node) -> canvas.Color {
 }
 
 baseline_for :: proc(ctx: ^Context, rect: canvas.Rect, style: Text_Style) -> i32 {
-	ascent, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	return rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	return text_baseline(ctx.text, rect.y, rect.h, style)
 }
 
 // pack_text_style packs Text_Style losslessly into a display_list font key.
@@ -371,8 +370,10 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	base := baseline_for(ctx, rect, style)
+	// Caret and preedit selection share the field's centred line.
+	line_top := rect.y + max(0, (rect.h - line_h) / 2)
 	text := committed_text(ctx, n)
 	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
 	max_w := max(0, rect.w - 2 * pad - slot)
@@ -410,8 +411,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 				sx0 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_cb, 0, i32(len(pre)))], style))
 				sx1 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_ce, 0, i32(len(pre)))], style))
 				if sx1 > sx0 {
-					top := rect.y + max(0, (rect.h - line_h) / 2)
-					dl.fill_rect(ctx.dl, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+					dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
 				}
 			}
 		}
@@ -425,8 +425,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			top := base - ascent
-			dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 		return err
 	}
@@ -470,8 +469,7 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	err := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w)
 	if focused {
 		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-		top := base - ascent
-		dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 	}
 	return err
 }

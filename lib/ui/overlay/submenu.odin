@@ -601,7 +601,7 @@ paint_check_mark :: proc(c: ^canvas.Canvas, row_x: i32, cy: i32, rh: i32, pad_h:
 }
 
 paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^canvas.Canvas, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, m: Menu_Look) {
-	pad_h, ascent, line_h, style := m.pad_h, m.ascent, m.line_h, m.style
+	pad_h, style := m.pad_h, m.style
 	if it.separator {
 		x1 := sat_add(f.row0.x, pad_h)
 		x2 := sat_sub(sat_add(f.row0.x, f.row0.w), pad_h)
@@ -618,7 +618,7 @@ paint_sub_item :: proc(s: ^State, f: ^Sub_Frame, it: Menu_Item, idx: int, c: ^ca
 		paint_check_mark(c, f.row0.x, cy, rh, pad_h, it.radio, th, sc)
 	}
 	ink := menu_item_ink(it, th)
-	base := baseline_in(cy, rh, ascent, line_h)
+	base := ui.text_baseline(text, cy, rh, style)
 	slot := menu_icon_slot(f.items, sc)
 	tx := sat_add(f.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
 	if !ui.icon_ref_empty(it.icon_ref) {

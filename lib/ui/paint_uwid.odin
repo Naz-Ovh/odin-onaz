@@ -25,8 +25,9 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	ascent, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := rect.y + ascent + max(0, (rect.h - line_h) / 2)
+	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
+	base := baseline_for(ctx, rect, style)
+	line_top := rect.y + max(0, (rect.h - line_h) / 2)
 	chev := combo_chevron_rect(ctx, n)
 	max_w := max(0, rect.w - 2 * pad - chev.w)
 	text := committed_text(ctx, n)
@@ -50,8 +51,7 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 			sx0 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_cb, 0, i32(ctx.ime_len))], style))
 			sx1 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_ce, 0, i32(ctx.ime_len))], style))
 			if sx1 > sx0 {
-				top := rect.y + max(0, (rect.h - line_h) / 2)
-				dl.fill_rect(ctx.dl, {sx0, top, sx1 - sx0, line_h}, ctx.theme.selection)
+				dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
 			}
 		}
 		if e := draw_text(ctx, x, base, ime_text(ctx), style, color, max(0, avail - (x - rect.x - pad))); e != nil && err == nil {
@@ -64,8 +64,7 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			top := base - ascent
-			dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 	} else {
 		display_text := text
@@ -96,8 +95,7 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 		if focused {
 			cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-			top := base - ascent
-			dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
 		}
 	}
 	// Chevron toggle glyph.

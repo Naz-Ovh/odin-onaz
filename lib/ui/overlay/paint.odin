@@ -155,10 +155,6 @@ metrics_of :: proc(text: ui.Text_Iface, style: ui.Text_Style) -> (ascent: i32, l
 	return max(0, a), max(0, l)
 }
 
-baseline_in :: proc(y: i32, h: i32, ascent: i32, line_h: i32) -> i32 {
-	return sat_add(y, sat_add(ascent, max(0, (h - line_h) / 2)))
-}
-
 draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, baseline: i32, style: ui.Text_Style, color: canvas.Color, max_w: i32) {
 	if len(str) == 0 || max_w <= 0 {
 		return
@@ -193,7 +189,8 @@ draw_line_ellipsized :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string
 		return
 	}
 	ew := measure_w(text, "…", style)
-	if ew <= 0 || ew > max_w {
+	// The text engine cuts a right-to-left line on the correct side itself.
+	if ew <= 0 || ew > max_w || ui.text_is_rtl(str) {
 		draw_line(c, text, str, x, baseline, style, color, max_w)
 		return
 	}
@@ -247,11 +244,10 @@ paint_action_button :: proc(c: ^canvas.Canvas, rect: canvas.Rect, label: string,
 		draw_focus_ring(c, rect, radius, look.fill, primary, th, sc)
 	}
 	style := ui.Text_Style{size_px = spx(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
-	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
 	pad_h := spx(sc, ui.BUTTON_PAD_X)
 	tx := rect.x + max(pad_h, (rect.w - w) / 2)
-	base := baseline_in(rect.y, rect.h, ascent, line_h)
+	base := ui.text_baseline(text, rect.y, rect.h, style)
 	draw_line(c, text, label, tx, base, style, look.ink, max(0, rect.w - 2 * pad_h))
 }
 
@@ -622,7 +618,7 @@ paint_info_text :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
 	cur_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_y))
 	if lay.title_h > 0 {
-		base := baseline_in(cur_y, lay.title_h, lay.ascent_b, lay.line_b)
+		base := ui.text_baseline(text, cur_y, lay.title_h, lay.title)
 		draw_line(c, text, cfg.title, inner_x, base, lay.title, th.text, lay.inner_w)
 		cur_y = sat_add(cur_y, sat_add(lay.title_h, lay.gap))
 	}
@@ -633,7 +629,7 @@ paint_info_text :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Text
 			if !ok {
 				break
 			}
-			base := baseline_in(cur_y, lay.line_n, lay.ascent_n, lay.line_n)
+			base := ui.text_baseline(text, cur_y, lay.line_n, normal)
 			draw_line(c, text, line, inner_x, base, normal, lay.body_ink, lay.inner_w)
 			cur_y = sat_add(cur_y, lay.line_n)
 		}

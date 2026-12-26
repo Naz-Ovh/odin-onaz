@@ -298,7 +298,7 @@ paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Tex
 		if len(s.menu_items) > 0 {
 			paint_rich_item(s, c, s.menu_items[idx], text, th, cy, rh, check_w, m, idx == chosen_row(s, cfg))
 		} else {
-			base := baseline_in(cy, rh, m.ascent, m.line_h)
+			base := ui.text_baseline(text, cy, rh, m.style)
 			tx := sat_add(s.row0.x, sat_add(m.pad_h, check_w))
 			mw := max(0, sat_add(s.row0.w, -m.pad_h - m.pad_h - check_w))
 			ink := chosen_ink(th.text, th) if idx == chosen_row(s, cfg) else th.text
@@ -313,7 +313,7 @@ paint_menu_items :: proc(s: ^State, c: ^canvas.Canvas, cfg: Config, text: ui.Tex
 // label (disabled ink when disabled) plus, when set, the
 // shortcut hint right-aligned muted (disabled when disabled).
 paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Text_Iface, th: theme.Theme, cy: i32, rh: i32, check_w: i32, m: Menu_Look, chosen: bool) {
-	pad_h, ascent, line_h, style := m.pad_h, m.ascent, m.line_h, m.style
+	pad_h, style := m.pad_h, m.style
 	if it.separator {
 		x1 := sat_add(s.row0.x, pad_h)
 		x2 := sat_sub(sat_add(s.row0.x, s.row0.w), pad_h)
@@ -333,7 +333,7 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 	if chosen {
 		ink = chosen_ink(ink, th)
 	}
-	base := baseline_in(cy, rh, ascent, line_h)
+	base := ui.text_baseline(text, cy, rh, style)
 	slot := menu_icon_slot(s.menu_items, sc)
 	tx := sat_add(s.row0.x, sat_add(pad_h, sat_add(check_w, slot)))
 	if !ui.icon_ref_empty(it.icon_ref) {

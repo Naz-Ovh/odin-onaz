@@ -166,6 +166,9 @@ Text_Iface :: struct {
 	draw:         proc(ctx: rawptr, c: ^canvas.Canvas, x, baseline: i32, text: string, style: Text_Style, color: canvas.Color, max_w: i32) -> (w: i32, err: Error),
 	metrics:      proc(ctx: rawptr, style: Text_Style) -> (ascent, descent, line_h: i32),
 	step_cluster: proc(ctx: rawptr, text: string, off: i32, dir: i32) -> i32,
+	// Optional: capital height in the unit of metrics. Nil (or zero) centres
+	// one-line text by its line box instead (see text_baseline).
+	cap_height: proc(ctx: rawptr, style: Text_Style) -> i32,
 	layout:           proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, out: []Para_Line) -> (count: int, err: Error),
 	caret:            proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, off: i32, downstream: bool) -> (x, y, h, line: i32, err: Error),
 	offset_for_point: proc(ctx: rawptr, text: string, style: Text_Style, opts: Para_Opts, x, y: i32) -> (off: i32, err: Error),
