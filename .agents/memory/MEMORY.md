@@ -6,3 +6,7 @@
 - secp256k1 stays a C binding (decided 2026-12-23). A pure-Odin port was built and removed the same day: it was not faster than C, and unused C code is now dropped by the linker. Do not propose a new port. The code is in git history just before its removal commit.
 - Trakit project `ONAZ` (Odin Onaz). Save improvement ideas as Markdown. Only create Trakit tasks when explicitly requested.
 - Worker agents (hard rule): inspect the worker CLI's commands and flags first, decide the cleanest setup, and tell the user before starting. NEVER choose fast mode, a less economical model, or any different model on your own — if there is any model confusion, error, or fallback needed, always ask the user first before continuing. If a worker hangs or stalls, kill it and rerun it on the agreed model.
+- [Performance rule](performance-rule.md) (owner): zero slowdown in low-level code; 1% only for higher-level APIs; compare with a fixed reference.
+- [BLAKE3 and quantum-safe cryptography](blake3-and-quantum-safe.md) (owner): BLAKE3 yes; quantum-safe key exchange only in our TLS client; prepare Ethereum frame transactions and a signer slot.
+- [EVM and JSON speed work](evm-speed-finish-line.md): finished 2026-12-26; owner decisions and rules for night shifts.
+- [For the owner to review](owner-review.md): findings and parked work that need a yes or no.

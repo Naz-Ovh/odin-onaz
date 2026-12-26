@@ -30,6 +30,104 @@ odin build tools/<tool> -collection:onaz=lib -o:speed -lto:thin -min-link-libs -
 - Keep shipped `tools/bench_*` output separate from temporary probes or tests; label temporary probes as not shipped.
 - Report measured units directly (ns/op, ns/head, ns/event, ns/frame, bytes, allocation counts). Do not add ratings or imply that results guarantee speed elsewhere.
 
+## 2026-12-26: EVM and JSON after the speed work
+
+Commit `43c0a6a` for the EVM table, `91ee61b` for JSON. Linux x86-64, Intel
+i3-10100, `powersave` governor, Odin `dev-2026-12-nightly:709b1cf`, desktop
+session open but unused. Every table prints medians.
+
+### EVM against Alloy and Ox
+
+`node tools/bench_compare/run.cjs --prepare-base --onaz=build/compare/base/lib
+--rounds=9`, baseline CPU builds. Alloy 2.9.1 is the faster of its two builds;
+Ox 1.10.7 runs in Node 26.15.1. All libraries produced identical results.
+
+| Row | Odin (ns) | Alloy (ns) | Ox (ns) | Odin against Alloy |
+| --- | ---: | ---: | ---: | --- |
+| `keccak_32` | 407.2 | 352.3 | 2,115 | 1.16x slower |
+| `keccak_68` | 407.5 | 354.8 | 1,605 | 1.15x slower |
+| `keccak_4096` | 12,146 | 9,742 | 51,041 | 1.25x slower |
+| `address_parse_lower` | 25.8 | 16.0 | 312.0 | 1.61x slower |
+| `address_parse_checksum` | 539.3 | 422.3 | 6,557 | 1.28x slower |
+| `address_checksum_write` | 608.9 | 393.4 | 4,059 | 1.55x slower |
+| `u256_dec_read` | 28.1 | 45.0 | 265.8 | 1.60x faster |
+| `u256_hex_read` | 13.5 | 24.1 | 244.9 | 1.79x faster |
+| `u256_dec_write` | 23.8 | 69.6 | 250.9 | 2.92x faster |
+| `u256_hex_write` | 9.9 | 59.8 | 425.0 | 6.04x faster |
+| `erc20_encode_static` | 220.9 | 72.9 | 2,205 | 3.03x slower |
+| `erc20_encode_dynamic` | 666.7 | 967.4 | 9,673 | 1.45x faster |
+| `erc20_decode_static` | 138.5 | 11.2 | 4,355 | 12.37x slower |
+| `erc20_decode_dynamic` | 584.0 | 916.6 | 6,627 | 1.57x faster |
+| `tuple_array_encode` | 1,624 | 1,214 | 15,885 | 1.34x slower |
+| `tuple_array_decode` | 1,163 | 774.9 | 28,753 | 1.50x slower |
+| `tx1559_encode` | 276.6 | 291.9 | 7,406 | 1.06x faster |
+| `tx1559_decode` | 380.4 | 417.4 | 21,357 | 1.10x faster |
+| `tx1559_hash` | 874.3 | 808.0 | 19,564 | 1.08x slower |
+| `tx7702_encode` | 345.1 | 405.9 | 10,552 | 1.18x faster |
+| `eip712_permit_hash` | 4,962 | 4,553 | 62,313 | 1.09x slower |
+| `eip712_mail_hash` | 7,252 | 7,121 | 77,648 | 1.02x slower |
+| `secp256k1_sign` | 23,563 | 28,474 | 699,517 | 1.21x faster |
+| `secp256k1_recover` | 34,265 | 37,721 | 1,714,806 | 1.10x faster |
+| `rpc_logs_1` | 614.4 | 802.0 | 6,324 | 1.31x faster |
+| `rpc_logs_1000` | 347,597 | 760,863 | 1,473,902 | 2.19x faster |
+| `rpc_logs_4000` | 1,893,459 | 3,456,880 | 6,893,723 | 1.83x faster |
+| `rpc_receipt` | 1,661 | 3,031 | 10,112 | 1.82x faster |
+| `rpc_block` | 1,126 | 2,471 | 10,806 | 2.20x faster |
+| `rpc_get_balance_request` | 413.7 | 211.6 | 1,119 | 1.96x slower |
+
+Alloy has no `userop_v08_hash`; ours takes 3,538 ns, Ox 71,710 ns.
+
+- Odin is faster than Alloy on 16 of 30 rows and faster than Ox on all 31.
+- `erc20_encode_static` and `erc20_decode_static` compare our general ABI API,
+  which works with any type at run time, with code that Alloy generates for one
+  contract at compile time. Code from `tools/abigen` is not in this table yet.
+- Peak memory for 1,000 and 4,000 logs is higher than in Alloy (918 KB against
+  350 KB, 3.7 MB against 1.4 MB). Receipt and block need less than Alloy.
+- Our WebAssembly build is slower than Ox by median on `rpc_receipt` (2.2x),
+  `rpc_get_balance_request` (1.7x), `rpc_logs_1000` (1.1x) and `rpc_block`
+  (1.1x). These rows vary by more than 2x between rounds.
+- Smallest "sign and send a transfer" program, stripped: Odin 486,336 bytes,
+  Alloy 466,856, Odin WebAssembly 419,970, Ox bundle 85,091.
+
+### Full client call, exact instruction counts
+
+Native `-o:speed`, transport stub, request included, before and after `43c0a6a`.
+
+| Call | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `get_balance` | 4,692 | 4,406 | -6% |
+| receipt | 28,672 | 20,628 | -28% |
+| block with transactions | 20,575 | 15,767 | -23% |
+| 10 logs | 74,800 | 52,453 | -30% |
+| 1,000 logs | 8,364,797 | 5,525,105 | -34% |
+| 1,000 logs, Geth field order | 9,065,599 | 6,068,914 | -33% |
+
+### JSON against the fixed reference `07d91ea`
+
+`node tools/bench_njson/run.cjs`, 31 paired runs, native and release builds:
+of the 48 `njson` rows, 30 are faster, 0 slower and 18 not proven. No row needs
+more allocations or memory. The other 46 rows run `core:encoding/json`, which did
+not change, and only show the noise of the machine. The reference stays at
+`07d91ea`, because it moves only when every row is proven.
+
+An earlier run on `43c0a6a` found `struct_unmarshal/flat_1000` 5% slower in the
+release build. The cause was a split of `unmarshal.odin`; `c4d523f` joined the
+file again.
+
+### JSON against yyjson 0.13.0 and sonic-rs 0.5.12
+
+`node tools/bench_njson/run.cjs --competitors`, against the fastest rival of
+each row, with a 99% interval.
+
+| Result | Rows |
+| --- | --- |
+| Faster (15) | `marshal/bench_config` -58%, `marshal/flat_1000` -57%, `unmarshal/owned/bench_config` -42%, `unmarshal/owned/flat_1000` -41%, `skip_scan/twitter` -24%, `dom_parse/citm_catalog` -23%, `dom_parse/twitter` -18%, `dom_write/gsoc-2018` -18%, `dom_write/bench_config` -16%, `dom_write/twitter` -15%, `dom_parse/canada` -10%, `dom_write/canada` -9%, `dom_write/citm_catalog` -6%, `get_field/nested_config` -6%, `dom_parse/bench_config` -4% |
+| Not proven (1) | `dom_parse/gsoc-2018` -4% |
+| Slower (5) | `marshal/nested_config` +81%, `many_small_docs` +34%, `unmarshal/owned/nested_config` +27%, `dom_parse/book` +6%, `dom_write/book` +6% |
+
+The two `nested_config` losses are the default mode without a `Schema_Cache`.
+The cached mode is not in this comparison.
+
 ## 2026-12-19: `id/nuuid` parsing and generation
 
 `cdffde9` to `e7f15f0`, same Linux host as below. A temporary UUID-only
