@@ -207,9 +207,16 @@ rollback_frame :: proc(ctx: ^Context) {
 // actions, and repairs focus/capture into the survivors.
 commit_frame :: proc(ctx: ^Context) {
 	stamp := ctx.frame_stamp
+	// Most frames have no open combo and no removed node, so the
+	// passes for them run only when this pass has seen one.
+	has_open_combo, has_removed := false, false
 	for i in 0..<len(ctx.nodes) {
 		n := &ctx.nodes[i]
-		if !n.used || n.seen != stamp {
+		if !n.used {
+			continue
+		}
+		if n.seen != stamp {
+			has_removed = true
 			continue
 		}
 		new_content_w := s_content_w(n, ctx)
@@ -300,20 +307,27 @@ commit_frame :: proc(ctx: ^Context) {
 		n.staged_new = false
 		n.prop_changed = false
 		n.ext_set = false
+		if n.kind == .Combo_Box && n.c_value && !n.c_disabled {
+			has_open_combo = true
+		}
 	}
 	// Open combo panels live outside the field rect: damage
 	// their (possibly flipped/moved) areas at the new rect.
-	for i in 0..<len(ctx.nodes) {
-		n := &ctx.nodes[i]
-		if n.used && n.seen == stamp && n.kind == .Combo_Box && n.c_value && !n.c_disabled {
-			add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
+	if has_open_combo {
+		for i in 0..<len(ctx.nodes) {
+			n := &ctx.nodes[i]
+			if n.used && n.seen == stamp && n.kind == .Combo_Box && n.c_value && !n.c_disabled {
+				add_damage(ctx, combo_dropdown_rect(ctx, n, combo_max_visible(n)))
+			}
 		}
 	}
-	for i in 1..<len(ctx.nodes) {
-		n := &ctx.nodes[i]
-		if n.used && n.seen != stamp {
-			add_damage(ctx, n.c_rect) // repaint the swept node's area
-			free_slot(ctx, i32(i))
+	if has_removed {
+		for i in 1..<len(ctx.nodes) {
+			n := &ctx.nodes[i]
+			if n.used && n.seen != stamp {
+				add_damage(ctx, n.c_rect) // repaint the swept node's area
+				free_slot(ctx, i32(i))
+			}
 		}
 	}
 	ctx.pending_shortcut_set = false
