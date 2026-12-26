@@ -1,3 +1,5 @@
+#+build !amd64
+
 package keccak256
 
 // Keccak-f[1600] with XKCP's lane complementing (lanes 1, 2, 8, 12, 17 and 20 are
@@ -5,6 +7,7 @@ package keccak256
 // rho/pi cycle runs through one temporary lane and four rounds are unrolled, so
 // no state is copied between rounds. The caller's state stays plain lanes.
 
+import "core:encoding/endian"
 import "core:math/bits"
 
 @(private, rodata)
@@ -15,6 +18,31 @@ round_constants := [24]u64{
 	0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
 	0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
 	0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+}
+
+// Keccak_Workspace is empty on non-amd64 targets; their permutation is in place.
+@(private)
+Keccak_Workspace :: struct{}
+
+// keccak_permute_with permutes plain lanes with the in-place Odin permutation.
+@(private)
+keccak_permute_with :: #force_inline proc "contextless" (st: ^[25]u64, _: ^Keccak_Workspace) {
+	keccak_f1600(st)
+}
+
+// keccak_absorb_blocks absorbs every whole block at the start of data into st
+// and returns the tail; ws is unused because the permutation is in place.
+@(private)
+keccak_absorb_blocks :: proc "contextless" (st: ^[25]u64, data: []u8, _: ^Keccak_Workspace) -> []u8 #no_bounds_check {
+	d := data
+	for len(d) >= BLOCK_SIZE {
+		for i in 0 ..< 17 {
+			st[i] ~= endian.unchecked_get_u64le(d[i * 8:])
+		}
+		d = d[BLOCK_SIZE:]
+		keccak_f1600(st)
+	}
+	return d
 }
 
 // keccak_f1600 applies the 24-round Keccak-f[1600] permutation to st.

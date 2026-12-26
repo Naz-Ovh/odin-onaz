@@ -1,12 +1,24 @@
 # onaz:crypto/keccak256
 
-Ethereum Keccak-256 (original Keccak padding `0x01`, not NIST SHA-3) in
-pure Odin. The permutation is Keccak-f[1600] with XKCP's `bebigokimisa`
-lane complementing, 8-NOT chi formulas, in-place theta/rho/pi/chi rounds
-through one temporary lane, and four-round unrolling; absorption uses
-whole 64-bit lanes through `core:encoding/endian`, so big-endian targets
-stay correct through `u64le` loads/stores. No C, no allocation and no
-external dependency.
+Ethereum Keccak-256 (original Keccak padding `0x01`, not NIST SHA-3).
+The permutation is Keccak-f[1600] with XKCP's `bebigokimisa` lane
+complementing. No C, no allocation, no external dependency.
+
+## Targets and code paths
+
+- **amd64**: `keccak_f1600_amd64.odin` runs the 24 rounds in one
+  `#force_no_inline` Odin `asm` template (`keccak_f1600_asm`): 14 general
+  registers (no 25-lane register set), one plane of chi at a time, theta D
+  computed in place, two unrolled rounds per loop, and a second 200-byte
+  stack buffer in `Keccak_Workspace`. `keccak_absorb_blocks` reads unaligned
+  u64 blocks in plain Odin and complements the six lanes once around the
+  whole batch; `keccak_f1600` and `keccak_absorb_blocks` are the private
+  target interface with the same contract as on other targets.
+  `Context` is always `{st, pos}` with plain lanes. Public calls wipe all
+  secret state exactly once before returning, in one combined wipe.
+- **arm64 and js_wasm32**: `keccak_f1600.odin` keeps the in-place Odin
+  permutation with 8-NOT chi and four-round unrolling; lanes stay plain.
+  `keccak_absorb_blocks` uses that permutation per block.
 
 ## API
 
@@ -35,12 +47,15 @@ keccak256.final(&ctx, &out)   // pads, writes digest, wipes ctx
   `Context` with `core:crypto.zero_explicit`. The context is left as a
   valid zero value, so it can be reused for a new message. Pass `nil`
   for `out` to discard the digest while still wiping state.
-- One-shot `hash`/`hash_multi` use stack state and wipe it before return.
+- One-shot `hash`/`hash_multi` use one combined stack state/workspace and
+  wipe it before return. On amd64 `update` wipes the workspace only after a
+  permutation, and `final` wipes context and workspace with one fence.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `keccak256.odin` | Context, `init`/`update`/`final`, `hash`, `hash_multi`, lane absorption. |
-| `keccak_f1600.odin` | Keccak-f[1600] permutation (lane-complemented, fused round). |
-| `keccak256_test.odin` | Vectors, legacy differential over 0..600 bytes, chunked streaming, zero-init and wipe checks. |
+| `keccak_f1600_amd64.odin` | amd64 asm permutation, plain-Odin block absorption, toggles, workspace helpers. |
+| `keccak_f1600.odin` | Non-amd64 in-place Odin permutation and no-op workspace helpers. |
+| `keccak256_test.odin` | Vectors, streaming, wipe checks, reference permutation, 10,000 chained states, live-register call test. |
