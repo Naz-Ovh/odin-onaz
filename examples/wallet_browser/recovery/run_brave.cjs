@@ -7,6 +7,7 @@
 
 const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 const { spawn, spawnSync, execFileSync } = require("child_process");
 
@@ -454,7 +455,7 @@ async function main() {
 		process.exit(2);
 	}
 	ensure_brave_available();
-	const temp_root = fs.mkdtempSync("/tmp/opencode/wallet-browser-recovery-");
+	const temp_root = fs.mkdtempSync(path.join(os.tmpdir(), "onaz-wallet-recovery-brave-"));
 	const ext = path.join(temp_root, "ext");
 	const profile = path.join(temp_root, "profile");
 	let child = null;

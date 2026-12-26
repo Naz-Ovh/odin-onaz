@@ -486,7 +486,7 @@ Minimal "sign and encode a transfer" binary sizes (stripped):
 ### Evidence for each lost row (largest ratio first)
 
 Source lines are from `git archive HEAD` (`build/compare/base/lib`). Profiler
-scratch programs live in `/tmp/opencode/evm-run/T21/prof` and `prof2` (not
+scratch programs live in a scratch directory (not
 committed); `prof` measures RPC envelope / njson scan / DOM parse phases,
 `prof2` measures isolated Odin subcomponents. Perf events and ptrace are
 blocked in this environment (`perf_event_paranoid=4`, `ptrace_scope=1`), so

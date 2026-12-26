@@ -207,7 +207,7 @@ odin test lib/chain/evm/abi -collection:onaz=lib \
 
 ## Measured baseline
 
-Scratch harness `/tmp/opencode/r6-selectors-final`, release flags
+A scratch program, release flags
 `-o:speed -lto:thin -min-link-libs`; native Linux amd64 and `js_wasm32` in
 Node. Three runs, medians; native wall matched process CPU, WASM CPU is `n/a`
 so wall is reported. Workloads use 1/8/64/512 function or error definitions

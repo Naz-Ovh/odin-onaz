@@ -10,10 +10,10 @@ or default artifacts.
 
 ```sh
 node examples/wallet_browser/recovery/build_wasm.cjs --check --strict
-node examples/wallet_browser/recovery/build_wasm.cjs --strict --out /tmp/opencode/onaz_wallet_recovery.wasm
+node examples/wallet_browser/recovery/build_wasm.cjs --strict --out /tmp/onaz_wallet_recovery.wasm
 node examples/wallet_browser/recovery/run_brave.cjs --opt-in
 # optional prebuilt module / retained temporary profile:
-node examples/wallet_browser/recovery/run_brave.cjs --opt-in --wasm /tmp/opencode/onaz_wallet_recovery.wasm
+node examples/wallet_browser/recovery/run_brave.cjs --opt-in --wasm /tmp/onaz_wallet_recovery.wasm
 node examples/wallet_browser/recovery/run_brave.cjs --opt-in --keep-temp
 ```
 

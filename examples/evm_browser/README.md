@@ -39,13 +39,13 @@ Default lightweight sample (`EVMB_CLIENT=false`, `api.odin` overlaid out):
 ```sh
 node examples/evm_browser/build_wasm.cjs
 node examples/evm_browser/build_wasm.cjs --strict
-node examples/evm_browser/build_wasm.cjs --strict --out:/tmp/opencode/evm_browser.wasm
+node examples/evm_browser/build_wasm.cjs --strict --out:/tmp/evm_browser.wasm
 ```
 
 Opt-in client integration (`EVMB_CLIENT=true`, includes `api.odin`):
 
 ```sh
-node examples/evm_browser/build_wasm.cjs --strict --with-client --out:/tmp/opencode/evm_browser_client.wasm
+node examples/evm_browser/build_wasm.cjs --strict --with-client --out:/tmp/evm_browser_client.wasm
 ```
 
 Default output is `examples/evm_browser/evm_browser.wasm` (git-ignored). Use
@@ -67,7 +67,7 @@ The default page logs `completed=18` without the provider query and
 Opt-in client module (serve it through the same fixture server with `--wasm`):
 
 ```sh
-node examples/evm_browser/fixture_server.cjs --wasm /tmp/opencode/evm_browser_client.wasm
+node examples/evm_browser/fixture_server.cjs --wasm /tmp/evm_browser_client.wasm
 # open the printed URL; logged result: completed=23 without query, 27 with ?provider=fixture
 ```
 
@@ -105,8 +105,8 @@ node examples/evm_browser/run_node.cjs --no-provider examples/evm_browser/evm_br
 Opt-in client module (expects 27/23 jobs and exact wire/hash assertions):
 
 ```sh
-node examples/evm_browser/run_node.cjs --with-client /tmp/opencode/evm_browser_client.wasm
-node examples/evm_browser/run_node.cjs --with-client --no-provider /tmp/opencode/evm_browser_client.wasm
+node examples/evm_browser/run_node.cjs --with-client /tmp/evm_browser_client.wasm
+node examples/evm_browser/run_node.cjs --with-client --no-provider /tmp/evm_browser_client.wasm
 ```
 
 The runner starts the local fixture server, loads Odin's

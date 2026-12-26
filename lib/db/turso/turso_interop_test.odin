@@ -1,5 +1,6 @@
 package turso
 
+import "core:fmt"
 import "core:os"
 import "core:testing"
 
@@ -22,9 +23,9 @@ _test_cleanup_files :: proc(path: string) {
 	}
 }
 
-_test_run_python :: proc(t: ^testing.T, script: string) {
+_test_run_python :: proc(t: ^testing.T, script: string, path: string) {
 	state, stdout, stderr, err := os.process_exec(
-		os.Process_Desc{command = []string{"python3", "-c", script}},
+		os.Process_Desc{command = []string{"python3", "-c", script, path}},
 		context.allocator,
 	)
 	if err != nil {
@@ -41,12 +42,20 @@ _test_run_python :: proc(t: ^testing.T, script: string) {
 
 @(test)
 test_live_sqlite_standard_interop :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_std.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-std-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/std.db", dir)
+	defer delete(path, context.allocator)
 	_test_cleanup_files(path)
 	defer _test_cleanup_files(path)
 	script := `
-import sqlite3, os
-p = '/tmp/opencode/onaz_turso_std.db'
+import sqlite3, os, sys
+p = sys.argv[1]
 for s in ('', '-wal', '-shm', '-journal'):
     try: os.remove(p + s)
     except FileNotFoundError: pass
@@ -64,7 +73,7 @@ con.execute('INSERT INTO big VALUES(2, ?)', ('B' * 9000,))
 con.commit()
 con.close()
 `
-	_test_run_python(t, script)
+	_test_run_python(t, script, path)
 	c, err := open_file(path)
 	testing.expect_value(t, err, Error.None)
 	if c == nil {
@@ -208,12 +217,20 @@ _test_check_big_body :: proc(t: ^testing.T, values: []Value, want_len: int) {
 
 @(test)
 test_live_sqlite_wal_interop :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_wal.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-wal-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/wal.db", dir)
+	defer delete(path, context.allocator)
 	_test_cleanup_files(path)
 	defer _test_cleanup_files(path)
 	script := `
 import sqlite3, os, sys
-p = '/tmp/opencode/onaz_turso_wal.db'
+p = sys.argv[1]
 for s in ('', '-wal', '-shm', '-journal'):
     try: os.remove(p + s)
     except FileNotFoundError: pass
@@ -238,7 +255,7 @@ for i in range(1000, 1200):
 sys.stdout.flush()
 os._exit(0)
 `
-	_test_run_python(t, script)
+	_test_run_python(t, script, path)
 	c, err := open_file(path)
 	testing.expect_value(t, err, Error.None)
 	if c == nil {
@@ -455,12 +472,20 @@ _test_memory_appended_frames :: proc(t: ^testing.T, main_bytes, wal_bytes: []u8,
 
 @(test)
 test_corrupt_db_and_wal_fuzz :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_fuzz.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-fuzz-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/fuzz.db", dir)
+	defer delete(path, context.allocator)
 	_test_cleanup_files(path)
 	defer _test_cleanup_files(path)
 	script := `
 import sqlite3, os, sys
-p = '/tmp/opencode/onaz_turso_fuzz.db'
+p = sys.argv[1]
 for s in ('', '-wal', '-shm', '-journal'):
     try: os.remove(p + s)
     except FileNotFoundError: pass
@@ -477,7 +502,7 @@ con.commit()
 sys.stdout.flush()
 os._exit(0)
 `
-	_test_run_python(t, script)
+	_test_run_python(t, script, path)
 	main_bytes, merr := os.read_entire_file_from_path(path, context.allocator)
 	wal_path_buf: [128]u8
 	for i in 0 ..< len(path) {

@@ -510,7 +510,17 @@ test_json_unmarshal_errors_paths_hooks :: proc(t: ^testing.T) {
 
 @(test)
 test_json_unmarshal_file_and_any :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_json_unmarshal_t7.json"
+	dir, derr := os.make_directory_temp("", "onaz-njson-unmarshal-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/doc.json", dir)
+	defer delete(path, context.allocator)
+	missing_path := fmt.aprintf("%s/missing.json", dir)
+	defer delete(missing_path, context.allocator)
 	write_err := os.write_entire_file_from_string(path, `{"name":"from-file","port":8080}`)
 	testing.expect_value(t, write_err, os.Error(nil))
 	File_Doc :: struct {
@@ -526,7 +536,7 @@ test_json_unmarshal_file_and_any :: proc(t: ^testing.T) {
 	rm_err := os.remove(path)
 	testing.expect_value(t, rm_err, os.Error(nil))
 	missing: File_Doc
-	merr := unmarshal_file("/tmp/opencode/onaz_json_unmarshal_missing_t7.json", &missing)
+	merr := unmarshal_file(missing_path, &missing)
 	testing.expect_value(t, merr.kind, Unmarshal_Error_Kind.Io_Error)
 
 	n: i64

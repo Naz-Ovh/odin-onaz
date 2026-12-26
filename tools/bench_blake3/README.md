@@ -18,7 +18,7 @@ odin build tools/bench_blake3 -collection:onaz=lib -o:speed \
 ```
 
 `--ops N` runs exactly N operations and prints the digest accumulator, for
-exact instruction counts with `/tmp/opencode/evm-run/step`; run N and 2N and
+exact instruction counts with the harness `step`; run N and 2N and
 take the difference to cancel process startup.
 
 ## Official reference

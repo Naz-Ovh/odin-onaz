@@ -1,6 +1,7 @@
 // Tests for Phase 2 SQL execution, WAL writer, transactions and struct scanning.
 package turso
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -29,9 +30,9 @@ sqlw_cleanup :: proc(path: string) {
 }
 
 @(private)
-sqlw_python :: proc(t: ^testing.T, script: string) -> string {
+sqlw_python :: proc(t: ^testing.T, script: string, path: string) -> string {
 	state, stdout, stderr, err := os.process_exec(
-		os.Process_Desc{command = []string{"python3", "-c", script}},
+		os.Process_Desc{command = []string{"python3", "-c", script, path}},
 		context.allocator,
 	)
 	defer delete(stderr, context.allocator)
@@ -112,7 +113,15 @@ test_sql_memory_crud_and_queries :: proc(t: ^testing.T) {
 
 @(test)
 test_sql_file_wal_interop_and_checkpoint :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_p2_basic.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-basic-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/basic.db", dir)
+	defer delete(path, context.allocator)
 	sqlw_cleanup(path)
 	defer sqlw_cleanup(path)
 	c: Conn
@@ -125,20 +134,20 @@ test_sql_file_wal_interop_and_checkpoint :: proc(t: ^testing.T) {
 	testing.expect_value(t, exec_params(&c, "INSERT INTO t(name, v) VALUES (?, ?)", "auto", 3.25), Error.None)
 	testing.expect(t, wal_frame_count(&c) > 0, "wal frames written")
 	script := `
-import sqlite3
-con = sqlite3.connect('/tmp/opencode/onaz_turso_p2_basic.db')
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 ic = con.execute('PRAGMA integrity_check').fetchall()
 assert ic == [('ok',)], ic
 rows = con.execute('SELECT id, name, v FROM t ORDER BY id').fetchall()
 assert rows == [(1, 'a', 1.5), (2, None, None), (3, 'auto', 3.25)], rows
 print('OK')
 `
-	out := sqlw_python(t, script)
+	out := sqlw_python(t, script, path)
 	testing.expect_value(t, strings.trim_space(out), "OK")
 	delete(out, context.allocator)
 	testing.expect_value(t, wal_checkpoint(&c), Error.None)
 	testing.expect_value(t, wal_frame_count(&c), 0)
-	out = sqlw_python(t, script)
+	out = sqlw_python(t, script, path)
 	testing.expect_value(t, strings.trim_space(out), "OK")
 	delete(out, context.allocator)
 	close(&c)
@@ -146,7 +155,15 @@ print('OK')
 
 @(test)
 test_sql_large_btree_overflow_and_mutation_interop :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_p2_large.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-large-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/large.db", dir)
+	defer delete(path, context.allocator)
 	sqlw_cleanup(path)
 	defer sqlw_cleanup(path)
 	c: Conn
@@ -210,8 +227,8 @@ test_sql_large_btree_overflow_and_mutation_interop :: proc(t: ^testing.T) {
 	testing.expect_value(t, wal_checkpoint(&c), Error.None)
 	close(&c)
 	script := `
-import sqlite3
-con = sqlite3.connect('/tmp/opencode/onaz_turso_p2_large.db')
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 ic = con.execute('PRAGMA integrity_check').fetchall()
 assert ic == [('ok',)], ic
 assert con.execute('SELECT COUNT(*), MIN(id), MAX(id) FROM big').fetchone() == (500, 21, 520)
@@ -219,19 +236,27 @@ assert con.execute('SELECT payload FROM big WHERE id = 250').fetchone() == ('upd
 assert con.execute('SELECT id, txt, b FROM ov ORDER BY id').fetchall() == [(2, 'after', None)]
 print('OK')
 `
-	out := sqlw_python(t, script)
+	out := sqlw_python(t, script, path)
 	testing.expect_value(t, strings.trim_space(out), "OK")
 	delete(out, context.allocator)
 }
 
 @(test)
 test_sql_existing_sqlite_file_and_params_struct_scan :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_p2_existing.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-existing-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/existing.db", dir)
+	defer delete(path, context.allocator)
 	sqlw_cleanup(path)
 	defer sqlw_cleanup(path)
 	create := `
-import sqlite3
-con = sqlite3.connect('/tmp/opencode/onaz_turso_p2_existing.db')
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 con.execute('PRAGMA page_size = 1024')
 con.executescript("""
 CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, age INTEGER);
@@ -241,7 +266,7 @@ con.commit()
 con.close()
 print('OK')
 `
-	out := sqlw_python(t, create)
+	out := sqlw_python(t, create, path)
 	delete(out, context.allocator)
 	c: Conn
 	if err := open_file_rw(&c, path); err != .None {
@@ -297,15 +322,15 @@ print('OK')
 	testing.expect_value(t, wal_checkpoint(&c), Error.None)
 	close(&c)
 	verify := `
-import sqlite3
-con = sqlite3.connect('/tmp/opencode/onaz_turso_p2_existing.db')
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 ic = con.execute('PRAGMA integrity_check').fetchall()
 assert ic == [('ok',)], ic
 rows = con.execute('SELECT id, name, age FROM people ORDER BY id').fetchall()
 assert rows == [(1, 'alice', 30), (2, 'bob', 42), (4, 'dave', 51), (5, "x'); DROP TABLE people;--", 35)], rows
 print('OK')
 `
-	out = sqlw_python(t, verify)
+	out = sqlw_python(t, verify, path)
 	testing.expect_value(t, strings.trim_space(out), "OK")
 	delete(out, context.allocator)
 }
@@ -387,12 +412,20 @@ Scan_Maybe_Row :: struct {
 
 @(test)
 test_sql_live_c_wal_mutation_and_file_rollback :: proc(t: ^testing.T) {
-	path := "/tmp/opencode/onaz_turso_p2_livewal.db"
+	dir, derr := os.make_directory_temp("", "onaz-turso-livewal-*", context.allocator)
+	testing.expectf(t, derr == nil, "make_directory_temp: %v", derr)
+	if derr != nil {
+		return
+	}
+	defer delete(dir, context.allocator)
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/livewal.db", dir)
+	defer delete(path, context.allocator)
 	sqlw_cleanup(path)
 	defer sqlw_cleanup(path)
 	create := `
 import sqlite3, os, sys
-p = '/tmp/opencode/onaz_turso_p2_livewal.db'
+p = sys.argv[1]
 con = sqlite3.connect(p)
 con.execute('PRAGMA page_size=1024')
 con.execute('PRAGMA journal_mode=WAL')
@@ -405,7 +438,7 @@ con.commit()
 sys.stdout.flush()
 os._exit(0)
 `
-	out := sqlw_python(t, create)
+	out := sqlw_python(t, create, path)
 	delete(out, context.allocator)
 	c: Conn
 	if err := open_file_rw(&c, path); err != .None {
@@ -456,15 +489,15 @@ os._exit(0)
 	testing.expect_value(t, wal_checkpoint(&c), Error.None)
 	close(&c)
 	verify := `
-import sqlite3
-con = sqlite3.connect('/tmp/opencode/onaz_turso_p2_livewal.db')
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
 ic = con.execute('PRAGMA integrity_check').fetchall()
 assert ic == [("ok",)], ic
 assert con.execute('SELECT COUNT(*) FROM kv').fetchone()[0] == 29
 assert con.execute('SELECT k, v FROM kv WHERE k IN (5, 6) ORDER BY k').fetchall() == [(5, 'updated'), (6, 'z')]
 print('OK')
 `
-	out = sqlw_python(t, verify)
+	out = sqlw_python(t, verify, path)
 	testing.expect_value(t, strings.trim_space(out), "OK")
 	delete(out, context.allocator)
 }

@@ -68,7 +68,7 @@ All suites ran on 2026-12-26 on `91ee61b` and passed (exit code 0). The three
 | Suite | Command | Result |
 | --- | --- | --- |
 | `examples/evm_browser/run_node.cjs` (default) | `node examples/evm_browser/build_wasm.cjs --strict && node examples/evm_browser/run_node.cjs examples/evm_browser/evm_browser.wasm` | completed=22, failed=0 |
-| `examples/evm_browser/run_node.cjs --with-client` | `node examples/evm_browser/build_wasm.cjs --strict --with-client --out:/tmp/opencode/evm_browser_client.wasm && node examples/evm_browser/run_node.cjs --with-client /tmp/opencode/evm_browser_client.wasm` | completed=27, failed=0 |
+| `examples/evm_browser/run_node.cjs --with-client` | `node examples/evm_browser/build_wasm.cjs --strict --with-client --out:/tmp/evm_browser_client.wasm && node examples/evm_browser/run_node.cjs --with-client /tmp/evm_browser_client.wasm` | completed=27, failed=0 |
 | `tests/evm_browser/aa_test/run_node.cjs` | `node tests/evm_browser/aa_test/run_node.cjs` | 238 assertions |
 | `tests/evm_browser/bundler_test/run_node.cjs` | `node tests/evm_browser/bundler_test/run_node.cjs` | 540 assertions |
 | `tests/evm_browser/contract_test/run_node.cjs` | `node tests/evm_browser/contract_test/run_node.cjs` | 46 assertions |
@@ -84,7 +84,7 @@ All suites ran on 2026-12-26 on `91ee61b` and passed (exit code 0). The three
 | `examples/wallet_browser/run_brave.cjs` | `node examples/wallet_browser/run_brave.cjs --opt-in` | ok, 2 phases, 14 and 8 completed |
 | `examples/wallet_browser/recovery/run_brave.cjs` | `node examples/wallet_browser/recovery/run_brave.cjs --opt-in` | ok, 2 phases, 9 and 16 completed |
 | `examples/webauthn_browser/run_brave.cjs` | `node examples/webauthn_browser/run_brave.cjs --opt-in` | ok, status 0 |
-| `lib/crypto/secp256k1/example_wasm/run_node.cjs` | `odin build lib/crypto/secp256k1/example_wasm -collection:onaz=lib -target:js_wasm32 -out:/tmp/opencode/example_wasm.wasm && node lib/crypto/secp256k1/example_wasm/run_node.cjs /tmp/opencode/example_wasm.wasm` | recovered vector ok |
+| `lib/crypto/secp256k1/example_wasm/run_node.cjs` | `odin build lib/crypto/secp256k1/example_wasm -collection:onaz=lib -target:js_wasm32 -out:/tmp/example_wasm.wasm && node lib/crypto/secp256k1/example_wasm/run_node.cjs /tmp/example_wasm.wasm` | recovered vector ok |
 
 Related Node-only browser-module checks:
 
