@@ -251,7 +251,9 @@ emit_dynamic_encode :: proc(g: ^Generator, fn: G_Fn) {
 		emit(g, "\t\ttotal = next")
 		emit(g, "\t}")
 	}
-	emit(g, "\tout, oerr := make([]u8, total, allocator)")
+	// Every head word, payload byte and padded tail byte is written below
+	// (word_put_bytes zeroes each final padded word), so no zero fill is needed.
+	emit(g, "\tout, oerr := non_zero_make([]u8, total, allocator)")
 	emit(g, "\tif oerr != nil {")
 	emit(g, "\t\treturn nil, abi.Error.Alloc_Failed")
 	emit(g, "\t}")

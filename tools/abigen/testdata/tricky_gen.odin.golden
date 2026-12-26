@@ -495,15 +495,11 @@ abigen_dec_7 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^in
 }
 @(require_results)
 noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, NOOP_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -520,15 +516,11 @@ noop_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Noop_
 
 @(require_results)
 get_pair_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, GET_PAIR_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -570,15 +562,11 @@ get_pair_decode_result :: proc(data: []u8, allocator := context.allocator) -> (G
 
 @(require_results)
 over_1_encode :: proc(x: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, OVER_1_SELECTOR)
 	abi.word_put_u256(&w, x)
 	_, derr := abi.word_writer_done(&w)
@@ -628,7 +616,7 @@ over_0_encode :: proc(s: string, flags: []bool, allocator := context.allocator) 
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -717,7 +705,7 @@ process_encode :: proc(order: Process_Order_Tuple, matrix_: [][2]types.U256, lab
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}

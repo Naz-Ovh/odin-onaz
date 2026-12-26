@@ -97,15 +97,11 @@ f_encode :: proc(w_2: types.U256, out_2: types.Address, oerr_2: bool, werr_2: [4
 			return nil, abi.Error.Out_Of_Range
 		}
 	}
-	out, oerr := make([]u8, 420, allocator)
+	out, oerr := non_zero_make([]u8, 420, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 420)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, F_SELECTOR)
 	abi.word_put_u256(&w, w_2)
 	abi.word_put_address(&w, out_2)
@@ -190,7 +186,7 @@ g_encode :: proc(type_strs: string, values: [][]u8, total_2: types.U256, base_: 
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}

@@ -63,15 +63,11 @@ static_abigen_enc_write_26 :: proc(w: ^abi.Word_Writer, v: []u8) {
 }
 @(require_results)
 Static_noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_NOOP_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -88,15 +84,11 @@ Static_noop_decode_result :: proc(data: []u8, allocator := context.allocator) ->
 
 @(require_results)
 Static_transfer_encode :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_TRANSFER_SELECTOR)
 	abi.word_put_address(&w, to)
 	abi.word_put_u256(&w, amount)
@@ -169,15 +161,11 @@ Static_widths_encode :: proc(a_u8: types.U256, a_u16: types.U256, a_u32: types.U
 	if !abi.int_fits_bits(a_i224, 224) {
 		return nil, abi.Error.Out_Of_Range
 	}
-	out, oerr := make([]u8, 644, allocator)
+	out, oerr := non_zero_make([]u8, 644, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 644)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_WIDTHS_SELECTOR)
 	abi.word_put_u256(&w, a_u8)
 	abi.word_put_u256(&w, a_u16)
@@ -214,15 +202,11 @@ Static_widths_decode_result :: proc(data: []u8, allocator := context.allocator) 
 
 @(require_results)
 Static_atoms_encode :: proc(who: types.Address, ok: bool, b1: [1]u8, b4: [4]u8, b20: [20]u8, b31: [31]u8, b32: [32]u8, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 228, allocator)
+	out, oerr := non_zero_make([]u8, 228, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 228)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_ATOMS_SELECTOR)
 	abi.word_put_address(&w, who)
 	abi.word_put_bool(&w, ok)
@@ -266,15 +250,11 @@ Static_fixed_arrays_encode :: proc(smalls: [3]types.U256, owners: [2]types.Addre
 			return nil, abi.Error.Out_Of_Range
 		}
 	}
-	out, oerr := make([]u8, 356, allocator)
+	out, oerr := non_zero_make([]u8, 356, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 356)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_FIXED_ARRAYS_SELECTOR)
 	for Loop_1 in 0 ..< 3 {
 		abi.word_put_u256(&w, smalls[Loop_1])
@@ -319,15 +299,11 @@ Static_static_tuple_encode :: proc(order: Static_Static_Tuple_Order_Tuple, tag: 
 	if types.u256_bit_len(tag) > 8 {
 		return nil, abi.Error.Out_Of_Range
 	}
-	out, oerr := make([]u8, 260, allocator)
+	out, oerr := non_zero_make([]u8, 260, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 260)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_STATIC_TUPLE_SELECTOR)
 	abi.word_put_address(&w, order.maker)
 	abi.word_put_u256(&w, order.amount)
@@ -361,15 +337,11 @@ Static_tuple_array_encode :: proc(items: [2]Static_Tuple_Array_Items_Tuple, allo
 			return nil, abi.Error.Out_Of_Range
 		}
 	}
-	out, oerr := make([]u8, 132, allocator)
+	out, oerr := non_zero_make([]u8, 132, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 132)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Static_TUPLE_ARRAY_SELECTOR)
 	for Loop_1 in 0 ..< 2 {
 		abi.word_put_bool(&w, items[Loop_1].ok)
@@ -402,7 +374,7 @@ Static_mixed_dynamic_encode :: proc(to: types.Address, payload_2: []u8, allocato
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}

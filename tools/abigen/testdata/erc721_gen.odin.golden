@@ -172,15 +172,11 @@ abigen_dec_3 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^in
 }
 @(require_results)
 balance_of_encode :: proc(owner: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, BALANCE_OF_SELECTOR)
 	abi.word_put_address(&w, owner)
 	_, derr := abi.word_writer_done(&w)
@@ -207,15 +203,11 @@ balance_of_decode_result :: proc(data: []u8, allocator := context.allocator) -> 
 
 @(require_results)
 owner_of_encode :: proc(token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, OWNER_OF_SELECTOR)
 	abi.word_put_u256(&w, token_id)
 	_, derr := abi.word_writer_done(&w)
@@ -242,15 +234,11 @@ owner_of_decode_result :: proc(data: []u8, allocator := context.allocator) -> (t
 
 @(require_results)
 approve_encode :: proc(to: types.Address, token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, APPROVE_SELECTOR)
 	abi.word_put_address(&w, to)
 	abi.word_put_u256(&w, token_id)
@@ -269,15 +257,11 @@ approve_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Ap
 
 @(require_results)
 get_approved_encode :: proc(token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, GET_APPROVED_SELECTOR)
 	abi.word_put_u256(&w, token_id)
 	_, derr := abi.word_writer_done(&w)
@@ -304,15 +288,11 @@ get_approved_decode_result :: proc(data: []u8, allocator := context.allocator) -
 
 @(require_results)
 set_approval_for_all_encode :: proc(operator: types.Address, approved: bool, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, SET_APPROVAL_FOR_ALL_SELECTOR)
 	abi.word_put_address(&w, operator)
 	abi.word_put_bool(&w, approved)
@@ -331,15 +311,11 @@ set_approval_for_all_decode_result :: proc(data: []u8, allocator := context.allo
 
 @(require_results)
 is_approved_for_all_encode :: proc(owner: types.Address, operator: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, IS_APPROVED_FOR_ALL_SELECTOR)
 	abi.word_put_address(&w, owner)
 	abi.word_put_address(&w, operator)
@@ -367,15 +343,11 @@ is_approved_for_all_decode_result :: proc(data: []u8, allocator := context.alloc
 
 @(require_results)
 transfer_from_encode :: proc(from: types.Address, to: types.Address, token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 100, allocator)
+	out, oerr := non_zero_make([]u8, 100, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 100)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, TRANSFER_FROM_SELECTOR)
 	abi.word_put_address(&w, from)
 	abi.word_put_address(&w, to)
@@ -395,15 +367,11 @@ transfer_from_decode_result :: proc(data: []u8, allocator := context.allocator) 
 
 @(require_results)
 safe_transfer_from_0_encode :: proc(from: types.Address, to: types.Address, token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 100, allocator)
+	out, oerr := non_zero_make([]u8, 100, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 100)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, SAFE_TRANSFER_FROM_0_SELECTOR)
 	abi.word_put_address(&w, from)
 	abi.word_put_address(&w, to)
@@ -435,7 +403,7 @@ safe_transfer_from_1_encode :: proc(from: types.Address, to: types.Address, toke
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -474,15 +442,11 @@ safe_transfer_from_1_decode_result :: proc(data: []u8, allocator := context.allo
 
 @(require_results)
 token_uri_encode :: proc(token_id: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, TOKEN_URI_SELECTOR)
 	abi.word_put_u256(&w, token_id)
 	_, derr := abi.word_writer_done(&w)

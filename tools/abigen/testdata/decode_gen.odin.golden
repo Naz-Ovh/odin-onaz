@@ -782,15 +782,11 @@ dec_abigen_dec_22 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero
 }
 @(require_results)
 Dec_balance_of_encode :: proc(account: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_BALANCE_OF_SELECTOR)
 	abi.word_put_address(&w, account)
 	_, derr := abi.word_writer_done(&w)
@@ -817,15 +813,11 @@ Dec_balance_of_decode_result :: proc(data: []u8, allocator := context.allocator)
 
 @(require_results)
 Dec_text_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_TEXT_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -856,15 +848,11 @@ Dec_text_decode_result :: proc(data: []u8, allocator := context.allocator) -> (s
 
 @(require_results)
 Dec_records_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_RECORDS_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -895,15 +883,11 @@ Dec_records_decode_result :: proc(data: []u8, allocator := context.allocator) ->
 
 @(require_results)
 Dec_many_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_MANY_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -990,15 +974,11 @@ Dec_many_decode_result :: proc(data: []u8, allocator := context.allocator) -> (D
 
 @(require_results)
 Dec_nested_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_NESTED_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -1029,15 +1009,11 @@ Dec_nested_decode_result :: proc(data: []u8, allocator := context.allocator) -> 
 
 @(require_results)
 Dec_grid_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_GRID_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -1068,15 +1044,11 @@ Dec_grid_decode_result :: proc(data: []u8, allocator := context.allocator) -> ([
 
 @(require_results)
 Dec_strings_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_STRINGS_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -1107,15 +1079,11 @@ Dec_strings_decode_result :: proc(data: []u8, allocator := context.allocator) ->
 
 @(require_results)
 Dec_uints_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_UINTS_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -1146,15 +1114,11 @@ Dec_uints_decode_result :: proc(data: []u8, allocator := context.allocator) -> (
 
 @(require_results)
 Dec_static_tuple_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_STATIC_TUPLE_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -1180,15 +1144,11 @@ Dec_static_tuple_decode_result :: proc(data: []u8, allocator := context.allocato
 
 @(require_results)
 Dec_empty_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, Dec_EMPTY_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {

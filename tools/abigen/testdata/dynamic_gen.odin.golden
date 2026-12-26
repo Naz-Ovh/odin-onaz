@@ -404,7 +404,7 @@ Dyn_str_bytes_encode :: proc(s: string, b: []u8, allocator := context.allocator)
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -460,7 +460,7 @@ Dyn_strings_encode :: proc(items: []string, allocator := context.allocator) -> (
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -508,7 +508,7 @@ Dyn_bytes_grid_encode :: proc(rows: [][][]u8, allocator := context.allocator) ->
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -556,7 +556,7 @@ Dyn_records_encode :: proc(entries: []Dyn_Records_Entries_Tuple, allocator := co
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -604,7 +604,7 @@ Dyn_nested_fixed_encode :: proc(pairs: [2]Dyn_Nested_Fixed_Pairs_Tuple, allocato
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
@@ -657,7 +657,7 @@ Dyn_uints_encode :: proc(values: []types.U256, allocator := context.allocator) -
 		}
 		total = next
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}

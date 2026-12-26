@@ -211,15 +211,14 @@ emit_static_encode :: proc(g: ^Generator, fn: G_Fn) {
 		field := fn.inputs[i]
 		static_checks(g, g.descs[field.desc], fn.input_abi[i], field.name, "\t", &loops)
 	}
-	emitf(g, "\tout, oerr := make([]u8, %d, allocator)", total)
+	// Every byte is written: the selector fills 4 bytes and every word put
+	// fills all 32 bytes (fixed-bytes zeroes its word first), so no zero fill
+	// is needed and the writer size check is true by construction.
+	emitf(g, "\tout, oerr := non_zero_make([]u8, %d, allocator)", total)
 	emit(g, "\tif oerr != nil {")
 	emit(g, "\t\treturn nil, abi.Error.Alloc_Failed")
 	emit(g, "\t}")
-	emitf(g, "\tw, werr := abi.word_writer_init(out, %d)", total)
-	emit(g, "\tif werr != .None {")
-	emit(g, "\t\tdelete(out, allocator)")
-	emit(g, "\t\treturn nil, werr")
-	emit(g, "\t}")
+	emit(g, "\tw := abi.Word_Writer{dst = out}")
 	emitf(g, "\tabi.word_put_selector(&w, %s)", fn.selector_con)
 	for field in fn.inputs {
 		static_writes(g, field.desc, field.name, "\t", "&w", &loops)

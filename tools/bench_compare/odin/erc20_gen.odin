@@ -149,15 +149,11 @@ abigen_dec_4 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^in
 }
 @(require_results)
 name_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, NAME_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -188,15 +184,11 @@ name_decode_result :: proc(data: []u8, allocator := context.allocator) -> (strin
 
 @(require_results)
 symbol_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, SYMBOL_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -227,15 +219,11 @@ symbol_decode_result :: proc(data: []u8, allocator := context.allocator) -> (str
 
 @(require_results)
 decimals_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, DECIMALS_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -261,15 +249,11 @@ decimals_decode_result :: proc(data: []u8, allocator := context.allocator) -> (t
 
 @(require_results)
 total_supply_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 4, allocator)
+	out, oerr := non_zero_make([]u8, 4, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 4)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, TOTAL_SUPPLY_SELECTOR)
 	_, derr := abi.word_writer_done(&w)
 	if derr != .None {
@@ -295,15 +279,11 @@ total_supply_decode_result :: proc(data: []u8, allocator := context.allocator) -
 
 @(require_results)
 balance_of_encode :: proc(account: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 36, allocator)
+	out, oerr := non_zero_make([]u8, 36, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 36)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, BALANCE_OF_SELECTOR)
 	abi.word_put_address(&w, account)
 	_, derr := abi.word_writer_done(&w)
@@ -330,15 +310,11 @@ balance_of_decode_result :: proc(data: []u8, allocator := context.allocator) -> 
 
 @(require_results)
 transfer_encode :: proc(to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, TRANSFER_SELECTOR)
 	abi.word_put_address(&w, to)
 	abi.word_put_u256(&w, amount)
@@ -366,15 +342,11 @@ transfer_decode_result :: proc(data: []u8, allocator := context.allocator) -> (b
 
 @(require_results)
 allowance_encode :: proc(owner: types.Address, spender: types.Address, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, ALLOWANCE_SELECTOR)
 	abi.word_put_address(&w, owner)
 	abi.word_put_address(&w, spender)
@@ -402,15 +374,11 @@ allowance_decode_result :: proc(data: []u8, allocator := context.allocator) -> (
 
 @(require_results)
 approve_encode :: proc(spender: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 68, allocator)
+	out, oerr := non_zero_make([]u8, 68, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 68)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, APPROVE_SELECTOR)
 	abi.word_put_address(&w, spender)
 	abi.word_put_u256(&w, amount)
@@ -438,15 +406,11 @@ approve_decode_result :: proc(data: []u8, allocator := context.allocator) -> (bo
 
 @(require_results)
 transfer_from_encode :: proc(from: types.Address, to: types.Address, amount: types.U256, allocator := context.allocator) -> ([]u8, abi.Error) {
-	out, oerr := make([]u8, 100, allocator)
+	out, oerr := non_zero_make([]u8, 100, allocator)
 	if oerr != nil {
 		return nil, abi.Error.Alloc_Failed
 	}
-	w, werr := abi.word_writer_init(out, 100)
-	if werr != .None {
-		delete(out, allocator)
-		return nil, werr
-	}
+	w := abi.Word_Writer{dst = out}
 	abi.word_put_selector(&w, TRANSFER_FROM_SELECTOR)
 	abi.word_put_address(&w, from)
 	abi.word_put_address(&w, to)
