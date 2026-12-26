@@ -9,27 +9,34 @@ import "core:simd"
 Compact_Cold :: struct { data: [^]u8, pos, cap: int, ok: bool }
 
 @(private)
-// Bounds: caller gives dst[doff..doff+need) and src[soff..soff+avail), need covers the 32-byte tail; Alignment: unaligned; Lifetime: live, non-overlapping.
+// Bounds: callers prove avail >= n and dst has max(n,32) writable bytes at doff;
+// long copies stay inside n bytes; Alignment: unaligned; Lifetime: live, non-overlapping.
 copy_wide :: #force_inline proc "contextless" (dst: [^]u8, doff: int, src: [^]u8, soff: int, n, avail: int) #no_bounds_check {
 	when simd.HAS_HARDWARE_SIMD {
-		if avail >= 32 {
-			if n <= 32 {
+		if n <= 32 {
+			if avail >= 32 {
 				intrinsics.unaligned_store((^simd.u8x32)(&dst[doff]), intrinsics.unaligned_load((^simd.u8x32)(&src[soff])))
 				return
 			}
-			i := 0
-			for i + 32 <= n {
-				intrinsics.unaligned_store((^simd.u8x32)(&dst[doff + i]), intrinsics.unaligned_load((^simd.u8x32)(&src[soff + i])))
-				i += 32
-			}
-			intrinsics.unaligned_store((^simd.u8x32)(&dst[doff + n - 32]), intrinsics.unaligned_load((^simd.u8x32)(&src[soff + n - 32])))
+			copy_small(dst, doff, src, soff, n)
 			return
 		}
+		i := 0
+		for i + 32 <= n {
+			intrinsics.unaligned_store((^simd.u8x32)(&dst[doff + i]), intrinsics.unaligned_load((^simd.u8x32)(&src[soff + i])))
+			i += 32
+		}
+		intrinsics.unaligned_store((^simd.u8x32)(&dst[doff + n - 32]), intrinsics.unaligned_load((^simd.u8x32)(&src[soff + n - 32])))
+		return
 	} else {
 		if n <= 8 && avail >= 8 {
 			intrinsics.unaligned_store((^u64le)(&dst[doff]), intrinsics.unaligned_load((^u64le)(&src[soff])))
 			return
 		}
+	}
+	if n <= 32 {
+		copy_small(dst, doff, src, soff, n)
+		return
 	}
 	copy_exact_bytes(dst, doff, src, soff, n)
 }
@@ -296,7 +303,9 @@ format_f64_after_short :: proc(out: [^]u8, raw: u64) -> (int, bool) #no_bounds_c
 	return format_f64_digits(out, p, count, int(exp_dec) + count)
 }
 @(private)
-// Bounds: wide needs n+35 free, near-end exact path needs n+3 and grows safely; Alignment: unaligned; Lifetime: output live.
+// Bounds: caller leaves >=64 free after a key/top check, so n<=32 writes at most
+// 32-byte copy + quote/comma inside it; longer strings check n+35 or grow safely;
+// Alignment: unaligned; Lifetime: output live.
 compact_emit_value_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, off_payload, n_payload: u64) -> Marshal_Error #no_bounds_check {
 	off := off_payload
 	n64 := n_payload
@@ -304,6 +313,15 @@ compact_emit_value_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u
 	n := int(n64)
 	data := pdata^
 	pos := ppos^
+	if n <= 32 {
+		data[pos] = '"'
+		copy_wide(data, pos + 1, src, int(off), n, int(src_len - off))
+		pos += n + 1
+		intrinsics.unaligned_store((^u16le)(&data[pos]), u16le(0x2c22))
+		pos += 2
+		ppos^ = pos
+		return .None
+	}
 	cap_n := pcap^
 	if cap_n - pos >= n + 3 + 32 {
 		data[pos] = '"'
@@ -326,7 +344,7 @@ compact_emit_value_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u
 
 @(private)
 // Bounds: plain key reserves n+67 (key+colon+32 over-store+64 scalar), escaped key grows inside cold_compact_escape then ensures 65; Alignment: unaligned.
-compact_emit_object_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, une: [^]u8, une_len: u64, node: Node) -> Marshal_Error #no_bounds_check {
+compact_emit_object_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, doc: ^Document, node: Node) -> Marshal_Error #no_bounds_check {
 	tag := node.tag
 	n := node.tag >> 32
 	off := node.payload
@@ -352,6 +370,8 @@ compact_emit_object_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8,
 		pcap^ = cap_n
 		return .None
 	}
+	une := raw_data(doc.unescaped)
+	une_len := u64(len(doc.unescaped))
 	if off > une_len || n > une_len - off { return .Unsupported_Type }
 	c := cold_compact_escape(dst, data, pos, cap_n, une[int(off):][:int(n)], 65)
 	if !c.ok { return .Out_Of_Memory }
@@ -368,12 +388,12 @@ compact_emit_object_key :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8,
 
 @(private)
 // Bounds: 64 free bytes cover 8-byte null/bool stores and the 40-byte float window; Alignment: unaligned; Lifetime: output live.
-compact_emit_scalar :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, une: [^]u8, une_len: u64, node: Node, kind: Kind) -> Marshal_Error #no_bounds_check {
+compact_emit_scalar :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, doc: ^Document, node: Node, kind: Kind) -> Marshal_Error #no_bounds_check {
 	data := pdata^
 	pos := ppos^
 	switch kind {
 	case .String:
-		return compact_emit_string(dst, pdata, ppos, pcap, src, src_len, une, une_len, node)
+		return compact_emit_string(dst, pdata, ppos, pcap, src, src_len, doc, node)
 	case .Int:
 		v := i64(node.payload)
 		if v < 0 {
@@ -426,13 +446,15 @@ compact_emit_scalar :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppo
 
 @(private)
 // Bounds: plain string validates src, escaped copies unescaped after bounds check; Alignment: unaligned; Lifetime: doc/output live.
-compact_emit_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, une: [^]u8, une_len: u64, node: Node) -> Marshal_Error #no_bounds_check {
+compact_emit_string :: #force_inline proc( dst: ^[dynamic]u8, pdata: ^[^]u8, ppos: ^int, pcap: ^int, src: [^]u8, src_len: u64, doc: ^Document, node: Node) -> Marshal_Error #no_bounds_check {
 	tag := node.tag
 	n := tag >> 32
 	off := node.payload
 	if tag & 0xff00 == 0 {
 		return compact_emit_value_string(dst, pdata, ppos, pcap, src, src_len, off, n)
 	}
+	une := raw_data(doc.unescaped)
+	une_len := u64(len(doc.unescaped))
 	if off > une_len || n > une_len - off { return .Unsupported_Type }
 	c := cold_compact_escape(dst, pdata^, ppos^, pcap^, une[int(off):][:int(n)], 2)
 	if !c.ok { return .Out_Of_Memory }
@@ -455,8 +477,6 @@ emit_compact :: proc(doc: ^Document, dst: ^[dynamic]u8) -> (Marshal_Error, bool)
 	if root == 0 || root >= n_nodes { return .Unsupported_Type, false }
 	src := raw_data(doc.src)
 	src_len := u64(len(doc.src))
-	une := raw_data(doc.unescaped)
-	une_len := u64(len(doc.unescaped))
 	data := raw_data(dst^)
 	pos := len(dst^)
 	cap_n := cap(dst^)
@@ -476,7 +496,7 @@ emit_compact :: proc(doc: ^Document, dst: ^[dynamic]u8) -> (Marshal_Error, bool)
 		node := nodes[id]
 		if cur & OBJ != 0 {
 			if node.tag & 0xff != u64(Kind.String) { return .Unsupported_Type, false }
-			if e := compact_emit_object_key(dst, &data, &pos, &cap_n, src, src_len, une, une_len, node); e != .None { return e, false }
+			if e := compact_emit_object_key(dst, &data, &pos, &cap_n, src, src_len, doc, node); e != .None { return e, false }
 			id += 1
 			if id >= n_nodes { return .Unsupported_Type, false }
 			node = nodes[id]
@@ -519,7 +539,7 @@ emit_compact :: proc(doc: ^Document, dst: ^[dynamic]u8) -> (Marshal_Error, bool)
 					continue
 				}
 			}
-		} else if e := compact_emit_scalar(dst, &data, &pos, &cap_n, src, src_len, une, une_len, node, kind); e != .None {
+		} else if e := compact_emit_scalar(dst, &data, &pos, &cap_n, src, src_len, doc, node, kind); e != .None {
 			return e, false
 		}
 		for depth > 0 && (cur & END) == id {

@@ -376,10 +376,10 @@ scan_string_fast :: proc "contextless" (src: []u8, quote_pos: int) -> Scan_Strin
 	res.next_pos = end + 1
 	return res
 }
-// scan_string_clean: state 0 clean quote, 1 backslash, 2 control/UTF-8 stop, 3 resume after 32 clean bytes.
-// Bounds: 0 <= quote_pos < len(src); unaligned load needs p+32 <= n; src is immutable.
+// scan_string_clean_full is the full-parser 32-byte fast scan used on big docs.
+// Bounds: 0 <= quote_pos < len(src); SIMD needs p+32<=n; src immutable.
 @(private, require_results)
-scan_string_clean :: #force_inline proc "contextless" (src: []u8, quote_pos: int) -> (end: int, state: u8) #no_bounds_check {
+scan_string_clean_full :: #force_inline proc "contextless" (src: []u8, quote_pos: int) -> (end: int, state: u8) #no_bounds_check {
 	p := quote_pos + 1
 	when simd.HAS_HARDWARE_SIMD {
 		n := len(src)
@@ -403,8 +403,88 @@ scan_string_clean :: #force_inline proc "contextless" (src: []u8, quote_pos: int
 	}
 	return p, 3
 }
+// scan_string_tail handles the no-32-byte-window case (near end/small input).
+// Bounds: 16-byte load guards p+16<=n, SWAR guards p+8<=n, scalar guards p<n;
+// Alignment: unaligned loads; Lifetime: src immutable.
 @(private, require_results)
-hex4_at :: proc "contextless" (src: []u8, pos: int) -> (val: u32, bad: int, ok: bool) {
+scan_string_tail :: #force_no_inline proc "contextless" (src: []u8, start: int) -> (end: int, state: u8) #no_bounds_check {
+	p := start
+	n := len(src)
+	when simd.HAS_HARDWARE_SIMD {
+		if p + 16 <= n {
+			SV :: simd.i8x16
+			V :: simd.u8x16
+			base_ptr := uintptr(raw_data(src))
+			v := intrinsics.unaligned_load((^simd.u8x16)(base_ptr + uintptr(p)))
+			stop := simd.lanes_lt(transmute(SV)v, SV(0x20)) | simd.lanes_eq(v, V('"')) | simd.lanes_eq(v, V('\\'))
+			bits := transmute(u16)intrinsics.simd_extract_msbs(stop)
+			if bits != 0 {
+				off := int(intrinsics.count_trailing_zeros(bits))
+				ch := src[p + off]
+				if ch == '"' { return p + off, 0 }
+				if ch == '\\' { return p + off, 1 }
+				return p + off, 2
+			}
+			p += 16
+		}
+	}
+	HIGH :: u64(0x8080_8080_8080_8080)
+	ONES :: u64(0x0101_0101_0101_0101)
+	CTRL :: u64(0x2020_2020_2020_2020)
+	QUOTE :: u64(0x2222_2222_2222_2222)
+	BSLASH :: u64(0x5c5c_5c5c_5c5c_5c5c)
+	for p + 8 <= n {
+		v := u64(intrinsics.unaligned_load((^u64le)(&src[p])))
+		vq := v ~ QUOTE
+		vs := v ~ BSLASH
+		bits := (v & HIGH) | ((v - CTRL) & ~v & HIGH) | ((vq - ONES) & ~vq & HIGH) | ((vs - ONES) & ~vs & HIGH)
+		if bits != 0 {
+			q := p + (int(intrinsics.count_trailing_zeros(bits)) >> 3)
+			if src[q] == '"' { return q, 0 }
+			if src[q] == '\\' { return q, 1 }
+			return q, 2
+		}
+		p += 8
+	}
+	for p < n {
+		c := src[p]
+		if c == '"' { return p, 0 }
+		if c == '\\' { return p, 1 }
+		if c < 0x20 || c >= 0x80 { return p, 2 }
+		p += 1
+	}
+	return n, 3
+}
+// scan_string_clean: state 0 clean quote, 1 backslash, 2 control/UTF-8 stop, 3 resume after 32 clean bytes.
+// Bounds: 0 <= quote_pos < len(src); SIMD needs p+32<=n else tail checks; src immutable.
+@(private, require_results)
+scan_string_clean :: #force_inline proc "contextless" (src: []u8, quote_pos: int) -> (end: int, state: u8) #no_bounds_check {
+	p := quote_pos + 1
+	when simd.HAS_HARDWARE_SIMD {
+		n := len(src)
+		if p + 32 <= n {
+			SV :: simd.i8x32
+			V :: simd.u8x32
+			base_ptr := uintptr(raw_data(src))
+			v := intrinsics.unaligned_load((^simd.u8x32)(base_ptr + uintptr(p)))
+			eqq := simd.lanes_eq(v, V('"'))
+			stop := simd.lanes_lt(transmute(SV)v, SV(0x20)) | eqq | simd.lanes_eq(v, V('\\'))
+			bits := transmute(u32)intrinsics.simd_extract_msbs(stop)
+			if bits != 0 {
+				off := int(intrinsics.count_trailing_zeros(bits))
+				qbits := transmute(u32)intrinsics.simd_extract_msbs(eqq)
+				if (qbits & (bits & (u32(0) - bits))) != 0 { return p + off, 0 }
+				if src[p + off] == '\\' { return p + off, 1 }
+				return p + off, 2
+			}
+			return p + 32, 3
+		}
+	}
+	return scan_string_tail(src, p)
+}
+@(private, require_results)
+// Bounds: callers prove pos>=0 and pos+4<=len(src); hex_table index is u8.
+hex4_at :: proc "contextless" (src: []u8, pos: int) -> (val: u32, bad: int, ok: bool) #no_bounds_check {
 	v: u32
 	for k in 0 ..< 4 {
 		idx := pos + k
@@ -422,7 +502,8 @@ hex4_at :: proc "contextless" (src: []u8, pos: int) -> (val: u32, bad: int, ok: 
 // pairs are combined; lone high/low surrogates and invalid escapes fail with
 // .Escape, while truncated input fails with .Eof.
 @(private, require_results)
-parse_escape :: proc "contextless" (src: []u8, p: int, out_cp: ^u32) -> (next_pos: int, err_code: Error_Code, err_pos: int) {
+// Bounds: every read checks p<p+1<p+6<=len(src); hex4_at validates its own 4 bytes.
+parse_escape :: proc "contextless" (src: []u8, p: int, out_cp: ^u32) -> (next_pos: int, err_code: Error_Code, err_pos: int) #no_bounds_check {
 	n := len(src)
 	if p < 0 || p >= n || src[p] != '\\' { return p, .Syntax, p }
 	if p + 1 >= n { return n, .Eof, n }

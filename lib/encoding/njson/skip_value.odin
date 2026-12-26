@@ -302,6 +302,29 @@ skip_value :: #force_no_inline proc "contextless" (src: []u8, pos: int, max_dept
 	}
 }
 
+@(private, require_results)
+// Bounds: skip_ws keeps pos<=len(src); scalar helpers validate every read; containers
+// delegate to skip_value. Alignment: helper scalar/unaligned loads. Lifetime: src immutable.
+cursor_skip_inline :: #force_inline proc (c: ^Cursor) -> Error #no_bounds_check {
+	cursor_skip_ws(c)
+	max_depth := cursor_max_depth(c)
+	if c.depth > max_depth {
+		return make_error(c.src, c.pos, .Depth, "maximum nesting depth exceeded")
+	}
+	pos := c.pos
+	n := len(c.src)
+	if pos < n {
+		ch := c.src[pos]
+		if ch == '"' || ch == '-' || is_digit(ch) || ch == 't' || ch == 'f' || ch == 'n' {
+			next, ec, ep := skip_scalar_value_fast(c.src, pos)
+			if ec != .None { return make_error(c.src, ep, ec, "invalid JSON value") }
+			c.pos = next
+			return Error{}
+		}
+	}
+	return cursor_skip(c)
+}
+
 @(require_results)
 cursor_skip :: proc(c: ^Cursor) -> Error {
 	cursor_skip_ws(c)
@@ -351,7 +374,7 @@ cursor_find_field :: proc(c: ^Cursor, target_key: string, key_scratch: ^[dynamic
 		if key == target_key {
 			return true, Error{}
 		}
-		skip_err := cursor_skip(c)
+		skip_err := cursor_skip_inline(c)
 		if skip_err.code != .None {
 			return false, skip_err
 		}
@@ -405,7 +428,7 @@ cursor_finish_object :: proc(c: ^Cursor) -> Error {
 			return make_error(c.src, c.pos, .Syntax, "expected ':' after field name")
 		}
 		c.pos += 1
-		serr := cursor_skip(c)
+		serr := cursor_skip_inline(c)
 		if serr.code != .None {
 			return serr
 		}

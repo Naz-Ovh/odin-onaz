@@ -75,6 +75,25 @@ if v, ok := njson.object_get(&doc, doc.root, "n"); ok {
 | [unmarshal_file.odin](unmarshal_file.odin) | `#+build !js` / `#+build !freestanding` `unmarshal_file` helper. |
 | [marshal.odin](marshal.odin) | Direct-to-buffer struct marshaler (`marshal`, `marshal_string`, `marshal_to_buffer`). |
 
+## Optional Schema Cache
+
+`marshal` and `unmarshal` rebuild struct field plans per call by default. To reuse
+plans across calls, pass one caller-owned cache (one cache per thread; `Schema_Cache{}` is valid and empty):
+
+```odin
+cache: njson.Schema_Cache
+njson.schema_cache_init(&cache, context.allocator)
+defer njson.schema_cache_destroy(&cache)
+
+mopts := njson.MARSHAL_DEFAULT
+mopts.cache = &cache
+uopts := njson.UNMARSHAL_DEFAULT
+uopts.cache = &cache
+```
+
+The cache allocates only exact plan blocks for new types/option sets from its allocator;
+allocation failure falls back to per-call plans, and `schema_cache_destroy` frees everything.
+
 ## Targets & Gates
 
 * Native (`linux_amd64`, `windows_amd64`, `darwin_arm64`) and WASM (`js_wasm32`, via `just check-wasm`).

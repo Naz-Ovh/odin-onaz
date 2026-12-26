@@ -145,6 +145,7 @@ Marshal_Options :: struct {
 	indent:            int,
 	escape_html:       bool,
 	custom_marshalers: []Custom_Marshal_Entry,
+	cache:             ^Schema_Cache,
 }
 
 MARSHAL_DEFAULT :: Marshal_Options{
@@ -178,6 +179,7 @@ Unmarshal_Options :: struct {
 	disallow_unknown_fields: bool,
 	max_depth:               u32,
 	custom_unmarshalers:     []Custom_Unmarshal_Entry,
+	cache:                   ^Schema_Cache,
 }
 
 UNMARSHAL_DEFAULT :: Unmarshal_Options{}

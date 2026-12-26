@@ -347,6 +347,16 @@ import "onaz:encoding/codec"
 }
 @(private, require_results) mar_plan_get :: #force_no_inline proc(m: ^Marshal_Ctx, tid: typeid) -> (Field_Plan, bool) {
 	if m.last_plan_ok && m.last_plan_tid == tid { return m.last_plan, true }
+	if m.opts.cache != nil {
+		flags, hooks_hash := schema_marshal_flags(m.opts)
+		key := Schema_Plan_Key{tid = tid, flags = flags, hooks_hash = hooks_hash}
+		if cached, hit := schema_marshal_get(m.opts.cache, key); hit {
+			m.last_plan = cached
+			m.last_plan_tid = tid
+			m.last_plan_ok = true
+			return cached, true
+		}
+	}
 	if m.plans == nil { m.plans = make(map[typeid]Field_Plan, 8, m.alloc) }
 	if existing, found := m.plans[tid]; found {
 		m.last_plan = existing
@@ -356,6 +366,10 @@ import "onaz:encoding/codec"
 	}
 	plan, ok := mar_plan_build(m, tid)
 	if !ok { return {}, false }
+	if m.opts.cache != nil {
+		flags, hooks_hash := schema_marshal_flags(m.opts)
+		schema_marshal_put(m.opts.cache, Schema_Plan_Key{tid = tid, flags = flags, hooks_hash = hooks_hash}, plan)
+	}
 	m.plans[tid] = plan
 	m.last_plan = plan
 	m.last_plan_tid = tid

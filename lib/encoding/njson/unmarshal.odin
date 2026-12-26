@@ -170,6 +170,16 @@ import "onaz:encoding/codec"
 }
 @(private, require_results) unmarshal_plan_get :: #force_no_inline proc(u: ^Unmarshal_Ctx, tid: typeid) -> (plan: Unmarshal_Field_Plan, ok: bool) {
 	if u.last_plan_ok && u.last_plan_tid == tid { return u.last_plan, true }
+	if u.opts.cache != nil {
+		flags, hooks_hash := schema_unmarshal_flags(u.opts)
+		key := Schema_Plan_Key{tid = tid, flags = flags, hooks_hash = hooks_hash}
+		if cached, hit := schema_unmarshal_get(u.opts.cache, key); hit {
+			u.last_plan = cached
+			u.last_plan_tid = tid
+			u.last_plan_ok = true
+			return cached, true
+		}
+	}
 	if u.plans == nil { u.plans = make(map[typeid]Unmarshal_Field_Plan, 8, u.alloc) }
 	if existing, found := u.plans[tid]; found {
 		u.last_plan = existing
@@ -180,6 +190,10 @@ import "onaz:encoding/codec"
 	plan, ok = unmarshal_plan_build(u, tid)
 	if !ok {
 		return {}, false
+	}
+	if u.opts.cache != nil {
+		flags, hooks_hash := schema_unmarshal_flags(u.opts)
+		schema_unmarshal_put(u.opts.cache, Schema_Plan_Key{tid = tid, flags = flags, hooks_hash = hooks_hash}, plan)
 	}
 	u.plans[tid] = plan
 	u.last_plan = plan
