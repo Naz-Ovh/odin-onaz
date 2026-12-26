@@ -1,0 +1,81 @@
+import: "onaz:platform/preferences"
+name: "preferences"
+path: "lib/platform/preferences"
+brief: "Reads the desktop accessibility preferences and follows their changes."
+details: >-
+  Reports reduced motion. Linux asks the XDG settings portal, Windows uses SystemParametersInfoW and macOS reads NSWorkspace once. A missing source leaves the zero value. Changes arrive through the platform idle wait. onaz:ui/app uses it for its windows.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:platform", "onaz:platform/linux/dbus"]
+guide: "gfx-platform"
+highlights:
+  - "No polling: changes come through platform.wait_events."
+  - "A missing source is not fatal."
+api:
+  - name: "start"
+    sig: "start :: proc(w: ^Watcher, p: ^platform.Platform, allocator := context.allocator) -> Error"
+    brief: "Reads the preferences and starts to follow them."
+    details: >-
+      On Linux only the connection blocks, briefly. Answers arrive later through handle.
+    example: |
+      _ = preferences.start(&watcher, p)
+  - name: "handle"
+    sig: "handle :: proc(w: ^Watcher, ev: platform.External_Ready) -> (mine: bool, changed: bool)"
+    brief: "Reads an External_Ready event if it belongs to the watcher."
+    example: |
+      if ready, ok := ev.(platform.External_Ready); ok {
+          mine, changed := preferences.handle(&watcher, ready)
+      }
+  - name: "current"
+    sig: "current :: proc(w: ^Watcher) -> Preferences"
+    brief: "Returns the last value read."
+    details: >-
+      Zero before any answer.
+    example: |
+      reduced := preferences.current(&watcher).reduced_motion
+  - name: "stop"
+    sig: "stop :: proc(w: ^Watcher)"
+    brief: "Unregisters and frees the watcher."
+    details: >-
+      Call it before platform_destroy.
+    example: |
+      preferences.stop(&watcher)
+example: |
+  watcher: preferences.Watcher
+  _ = preferences.start(&watcher, p)
+  defer preferences.stop(&watcher)
+ai:
+  purpose: "Read what the user asked the system for, now reduced motion."
+  use_when: "Use in a custom host loop that must honour the preference."
+  not_when: "Not needed with onaz:ui/app, which already applies it."
+  memory: "The Watcher is caller-owned and allocates its connection with the start allocator; stop releases it. It borrows the Platform."
+  errors: "Error is an enum: None, Bad_Input, Unavailable, Out_Of_Memory, Limit_Reached, Os_Failed. None of them is fatal to an app."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:platform"
+    import "onaz:platform/preferences"
+
+    main :: proc() {
+    	p, err := platform.platform_init()
+    	if err != nil { return }
+    	defer platform.platform_destroy(p)
+    	watcher: preferences.Watcher
+    	_ = preferences.start(&watcher, p)
+    	defer preferences.stop(&watcher)
+    	events, werr := platform.wait_events(p, 100)
+    	if werr != nil { return }
+    	for ev in events {
+    		if ready, ok := ev.(platform.External_Ready); ok {
+    			_, _ = preferences.handle(&watcher, ready)
+    		}
+    	}
+    	fmt.println(preferences.current(&watcher).reduced_motion)
+    }
+  mistakes:
+    - "Destroying the platform before stop -> call preferences.stop first."
+    - "Treating a start error as fatal -> keep the zero value and continue."
+    - "Expecting the Linux value right after start -> pass External_Ready events to handle."

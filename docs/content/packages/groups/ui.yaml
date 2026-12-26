@@ -4,6 +4,8 @@ description: "Headless retained UI core, theme tokens, and portable in-window co
 packages:
   - "onaz:ui"
   - "onaz:ui/theme"
+  - "onaz:ui/motion"
+  - "onaz:ui/text_bridge"
   - "onaz:ui/overlay"
   - "onaz:ui/tooltip"
   - "onaz:ui/toast"

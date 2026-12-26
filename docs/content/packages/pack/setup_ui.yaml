@@ -37,15 +37,14 @@ api:
         id = "core", title = "Core", size_bytes = 12_000_000, required = true, selected = true,
       })
   - name: "wizard_build"
-    sig: "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> (Wizard_Action, ui.Error)"
-    brief: "Builds the wizard widgets inside a UI frame."
+    sig: "wizard_build :: proc(ctx: ^ui.Context, cfg: Wizard_Config, state: ^Wizard_State) -> Wizard_Action"
+    brief: "Builds the wizard primitives inside a UI frame."
     details: >-
       Returns the action staged for this build; call wizard_commit after
-      frame_end commits.
+      frame_end commits. ui errors come from frame_end.
     example: |
-      action, err := setup.wizard_build(&ctx, wizard_cfg, &state)
+      action := setup.wizard_build(&ctx, wizard_cfg, &state)
       _ = action
-      _ = err
   - name: "wizard_commit"
     sig: "wizard_commit :: proc(state: ^Wizard_State) -> Wizard_Action"
     brief: "Commits staged edits and navigation after frame_end."
@@ -71,6 +70,21 @@ api:
     brief: "Paints caption buttons and window chrome overlays."
     example: |
       setup.stamp_window_chrome(&ctx, surface, &th, true)
+  - name: "wizard_set_dir"
+    sig: "wizard_set_dir :: proc(state: ^Wizard_State, dir: string)"
+    brief: "Copies a directory into the state."
+    example: |
+      setup.wizard_set_dir(&state, "/opt/demo")
+  - name: "wizard_dir_string"
+    sig: "wizard_dir_string :: proc(state: ^Wizard_State) -> string"
+    brief: "Returns the install directory held in the state."
+    example: |
+      dir := setup.wizard_dir_string(&state)
+  - name: "wizard_selected_bytes"
+    sig: "wizard_selected_bytes :: proc(state: ^Wizard_State) -> u64"
+    brief: "Returns the total size of the selected parts."
+    example: |
+      total := setup.wizard_selected_bytes(&state)
 example: |
   import setup "onaz:pack/setup_ui"
 
@@ -81,16 +95,16 @@ example: |
 ai:
   purpose: "Customizable 680x460 two-column graphical installer wizard over onaz:ui, with preset run_window and embeddable wizard_build/wizard_commit host mode."
   use_when: "Use when building a graphical installer with a step sidebar, progress page, light/dark theme and custom titlebar on Linux, Windows or macOS."
-  not_when: "Not for package archive creation or console prompts; use onaz:pack/linux, onaz:pack/windows, onaz:pack/squashfs for builders and onaz:term/widget for terminal widgets."
+  not_when: "Not for package archive creation or console prompts; use onaz:pack/linux, onaz:pack/windows, onaz:pack/squashfs for builders and onaz:term/primitive for terminal primitives."
   memory: "Wizard_State is caller-owned and uses fixed inline buffers for part lists and install directory; Part_Option and Wizard_Config strings are borrowed. run_window owns the window loop and returns bool; UI/app theme and Text_Iface are borrowed. No heap destroy proc is required for state."
-  errors: "wizard_add_part returns false when state is full; wizard_build returns ui.Error such as Bad_Input for nil context or theme; run_window returns false on window init failure; Wizard_Action carries page and navigation decisions."
+  errors: "wizard_add_part returns false when state is full; wizard_build returns .None for a nil context, state or theme, and ui errors come from frame_end; run_window returns false on window init failure; Wizard_Action carries page and navigation decisions."
   example_runs: false
   example: |
     package main
 
     import "core:fmt"
     import setup "onaz:pack/setup_ui"
-    import "onaz:ui"
+    import "onaz:ui/text_bridge"
     import "onaz:ui/theme"
 
     main :: proc() {
@@ -101,9 +115,11 @@ ai:
     	})
     	cfg := setup.Wizard_Config{app_name = "Demo", version = "1.0.0"}
     	th: theme.Theme
-    	text: ui.Text_Iface
-    	if !ok { return }
-    	if !setup.run_window(cfg, &state, {}, &th, text) { return }
+    	theme.init(&th)
+    	bridge: text_bridge.Bridge
+    	if !ok || text_bridge.load(&bridge) != nil { return }
+    	defer text_bridge.unload(&bridge)
+    	if !setup.run_window(cfg, &state, {}, &th, text_bridge.iface(&bridge)) { return }
     	fmt.println("wizard closed")
     }
   mistakes:

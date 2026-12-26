@@ -91,6 +91,13 @@ api:
       if toast.count(&toasts) > 0 {
           _ = toast.draw(&toasts, surface, text_iface, th)
       }
+  - name: "record"
+    sig: "record :: proc(s: ^State, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool"
+    brief: "Records the live toasts into the display list and stores hit rects."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      _ = toast.record(&toasts, list, width, height, text, th, ui.motion_clock(&c))
 example: |
   import "onaz:ui/toast"
 
@@ -109,7 +116,7 @@ example: |
 ai:
   purpose: "Show transient notification toasts with optional action and dismiss buttons, inline safe message buffers and host-driven expiry timers."
   use_when: "Use when an onaz:ui app needs non-blocking success/info/warning/error notifications stacked at a corner, with action clicks and explicit expiry or deadline scheduling."
-  not_when: "Not for modal confirmations or persistent banners; use onaz:ui/dialog or a custom overlay widget for those."
+  not_when: "Not for modal confirmations or persistent banners; use onaz:ui/dialog or a custom overlay primitive for those."
   memory: "State is caller-owned and contains fixed inline message/action buffers, so push copies strings without allocating. Item snapshots borrow those buffers until the next stack mutation. No proc allocates or needs a destroy proc."
   errors: "No proc returns an error. Result reports handled, dismissed_id and action_id; push returns 0 only for a nil State, and draw returns false when empty or text/canvas are unusable."
   example_runs: true

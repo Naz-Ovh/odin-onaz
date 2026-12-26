@@ -55,7 +55,7 @@ api:
       Result{handled, closed, action, button, clicks}; Action is None/Primary/
       Secondary/Close/Escape/Backdrop. Modal dialogs consume pointer/wheel
       outside content while events inside content return handled=false for
-      inner widgets; modeless dialogs consume only the panel. Tab cycles
+      inner primitives; modeless dialogs consume only the panel. Tab cycles
       footer/close buttons and Enter/Space activate.
     example: |
       res := dialog.input(&dlg, ev)
@@ -84,14 +84,14 @@ api:
     example: |
       content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, my_text_iface, th)
       if ok {
-          // draw inner widgets inside content
+          // draw inner primitives inside content
       }
   - name: "bind_context"
     sig: "bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle)"
     brief: "Ties modal focus trapping to a UI context subtree."
     details: >-
-      root is typically ui.handle_of_id of the container holding the dialog
-      content widgets. Binding survives open; a stale root simply never pushes
+      root is typically ui.handle_of_id of a container built with an id option that
+      holds the dialog content primitives. Binding survives open; a stale root simply never pushes
       a trap, while footer focus still works.
     example: |
       dialog.bind_context(&dlg, &ctx, ui.handle_of_id(&ctx, "dlg_content"))
@@ -101,6 +101,13 @@ api:
   - name: "a11y_invoke"
     sig: "a11y_invoke :: proc(s: ^State, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
     brief: "Synthesizes a click for an accessibility action on a dialog button and returns input's Result."
+  - name: "record_frame"
+    sig: "record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> (content: canvas.Rect, ok: bool)"
+    brief: "Records the open dialog into the display list and returns the content rect."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      content, ok := dialog.record_frame(&dlg, list, width, height, dlg_cfg, text, th, ui.motion_clock(&c))
 example: |
   import "onaz:ui/dialog"
 
@@ -118,11 +125,11 @@ example: |
   // Paint phase after the base frame:
   content, ok := dialog.draw_frame(&dlg, surface, dlg_cfg, text, th)
   if ok {
-      // draw inner widgets inside content
+      // draw inner primitives inside content
   }
 ai:
   purpose: "Provide portable centered dialog frames with optional modal backdrop, title bar close button, footer actions and a caller-filled content rect."
-  use_when: "Use when an onaz:ui host needs a modal or modeless settings/about/confirm frame around arbitrary widgets, with Escape, backdrop and button dismissal."
+  use_when: "Use when an onaz:ui host needs a modal or modeless settings/about/confirm frame around arbitrary primitives, with Escape, backdrop and button dismissal."
   not_when: "Not for native OS dialogs or in-window menus; use onaz:platform/filedialog for native pickers and onaz:ui/overlay for menus and popovers."
   memory: "State is caller-owned with a valid closed zero state; Config strings are borrowed until the next open/layout/draw_frame and never copied. The package allocates nothing. Optional bind_context borrows the ui.Context and root handle."
   errors: "No proc returns an error. layout returns ok=false when closed or the canvas is empty; draw_frame also returns false when the text interface or canvas is unusable. Result reports handled, closed, action and button fields."
@@ -150,7 +157,7 @@ ai:
     	fmt.println(ok, content.w, res.closed, res.action == .Escape)
     }
   mistakes:
-    - "Forwarding input to inner widgets before the dialog -> call dialog.input first; modal dialogs consume outside events while content events return handled=false for the widget."
+    - "Forwarding input to inner primitives before the dialog -> call dialog.input first; modal dialogs consume outside events while content events return handled=false for the primitive."
     - "Freeing or reusing Config strings after open -> strings are borrowed until the next open/layout/draw_frame; keep them valid."
     - "Centering content manually -> use the returned content rect from layout/draw_frame; the dialog fills around it so caller-painted content stays visible."
     - "Binding a context root that is destroyed or recreated -> bind a live committed subtree; stale roots simply skip modal focus trapping."

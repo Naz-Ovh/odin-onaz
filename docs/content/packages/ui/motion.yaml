@@ -1,0 +1,72 @@
+import: "onaz:ui/motion"
+name: "motion"
+path: "lib/ui/motion"
+brief: "Easing curves and transition times for onaz:ui."
+details: >-
+  Named eases, CSS cubic-bezier curves and the three theme speeds. Pure math with no allocation, OS code or dependency on onaz:ui. A primitive takes a Motion in its motion option, and a Theme holds a Set.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: []
+guide: "ui"
+highlights:
+  - "Named eases, spring, bounce and step shapes."
+  - "Custom cubic-bezier curves."
+  - "A zero Motion takes the default time and shape."
+api:
+  - name: "progress"
+    sig: "progress :: proc \"contextless\" (m: Motion, t: f32) -> f32"
+    brief: "Maps linear time to the eased position."
+    details: >-
+      Exactly 0 at t <= 0 and 1 at t >= 1. Back and spring shapes leave 0..1 in between. A set curve wins over ease.
+    example: |
+      p := motion.progress({ease = .Out_Cubic}, 0.5)
+  - name: "merged"
+    sig: "merged :: proc \"contextless\" (over, base: Motion) -> Motion"
+    brief: "Fills the unset time and shape of one Motion from another."
+    example: |
+      m := motion.merged({ms = 300}, {ease = .Spring_Soft})
+  - name: "duration_ns"
+    sig: "duration_ns :: proc \"contextless\" (m: Motion, default_ms: i32) -> u64"
+    brief: "Returns the transition time in nanoseconds."
+    details: >-
+      ms 0 takes default_ms. A negative ms is instant and returns 0.
+    example: |
+      ns := motion.duration_ns({}, motion.FAST_MS)
+  - name: "bezier"
+    sig: "bezier :: proc \"contextless\" (c: Curve, t: f32) -> f32"
+    brief: "Evaluates a CSS cubic-bezier curve."
+    example: |
+      p := motion.bezier({0.2, 0.8, 0.2, 1}, 0.5)
+  - name: "appear_step"
+    sig: "appear_step :: proc \"contextless\" (a: ^Appear, m: Motion, default_ms: i32, distance: i32, now_ns: u64) -> Pose"
+    brief: "Advances the opening transition of a panel and returns how to draw it."
+    details: >-
+      A now_ns of 0 or an instant motion settles at once.
+    example: |
+      pose := motion.appear_step(&appear, {}, motion.MID_MS, 8, now_ns)
+example: |
+  ui.button(&c, "Save", {motion = {ease = .Out_Back, ms = 200}})
+  th.motion.mid = {ease = .Spring_Soft}
+ai:
+  purpose: "Describe the shape and time of a transition and evaluate it."
+  use_when: "Use to set the motion option of a primitive, the speeds of a theme, or to animate custom drawing."
+  not_when: "Not for scheduling frames; use ui.context_tick and ui.context_next_frame_at."
+  memory: "All types are plain values. Nothing is allocated."
+  errors: "No proc returns an error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:ui/motion"
+
+    main :: proc() {
+    	m := motion.merged({ms = 200}, {ease = .Out_Back})
+    	for i in 0 ..= 4 {
+    		fmt.println(motion.progress(m, f32(i) / 4))
+    	}
+    }
+  mistakes:
+    - "Setting ms = 0 for an instant change -> 0 means the default time; use a negative ms."
+    - "Clamping progress to 0..1 for a position -> back and spring shapes overshoot on purpose; clamp only values such as opacity."

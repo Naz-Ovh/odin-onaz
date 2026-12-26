@@ -105,6 +105,20 @@ api:
     example: |
       res, closed := color_picker.input_popover(&picker, ev, picker_cfg)
       if closed { /* dismissed */ }
+  - name: "record"
+    sig: "record :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Records the picker into the display list and stores hit geometry."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      _ = color_picker.record(&picker, list, picker_cfg, text, th)
+  - name: "record_popover"
+    sig: "record_popover :: proc(s: ^State, l: ^dl.List, width, height: i32, anchor: canvas.Rect, cfg: Config, text: ui.Text_Iface, th: theme.Theme) -> bool"
+    brief: "Records the floating picker into the display list."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      _ = color_picker.record_popover(&picker, list, width, height, anchor, picker_cfg, text, th)
 example: |
   import "onaz:ui/color_picker"
 
@@ -128,7 +142,7 @@ example: |
   }
 ai:
   purpose: "Provide a portable HSV color picker with hue wheel, saturation-value triangle, alpha pill, readouts, presets and optional floating popover."
-  use_when: "Use when an onaz:ui host needs a color chooser for a theme or custom widget: update HSVA state from pointer or keyboard events, read the selected color and paint inline or as a popover."
+  use_when: "Use when an onaz:ui host needs a color chooser for a theme or custom primitive: update HSVA state from pointer or keyboard events, read the selected color and paint inline or as a popover."
   not_when: "Not for native OS color dialogs or full theme token management; use onaz:platform or onaz:ui/theme for those."
   memory: "State and HSVA are caller-owned values with a valid zero state; init resets them. Config strings and preset slices are borrowed for the call. format_hex writes into the caller buffer; no proc allocates."
   errors: "No proc returns an error. Result{changed, handled} reports input effects; draw returns false when the wheel does not fit or text/canvas are unusable, and format_hex returns an empty string when the buffer is too small."
@@ -150,7 +164,7 @@ ai:
     	fmt.println(text, hsva.h > 0)
     }
   mistakes:
-    - "Forwarding picker events after base widgets -> call color_picker.input before base dispatch and skip base dispatch when Result.handled is true."
+    - "Forwarding picker events after base primitives -> call color_picker.input before base dispatch and skip base dispatch when Result.handled is true."
     - "Keeping a pointer to a preset slice or Config strings past the call -> Config borrows them; keep them alive for input/draw."
     - "Assuming a popover closes itself -> call input_popover while open and close/draw_popover explicitly based on the returned closed flag."
     - "Expecting format_hex to allocate -> pass a buffer of at least 10 bytes; it returns an empty string when the buffer is too small."

@@ -4,6 +4,7 @@ description: "Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images
 packages:
   - "onaz:ui/app"
   - "onaz:gfx/canvas"
+  - "onaz:gfx/display_list"
   - "onaz:gfx/image"
   - "onaz:nimage/webp"
   - "onaz:nimage/ico"
@@ -11,6 +12,7 @@ packages:
   - "onaz:platform"
   - "onaz:platform/a11y"
   - "onaz:platform/filedialog"
+  - "onaz:platform/preferences"
   - "onaz:platform/linux/wayland"
   - "onaz:platform/linux/dbus"
   - "onaz:platform/linux/xkb"

@@ -103,6 +103,30 @@ api:
         paint_scene(&c)
       }
       canvas.reset_clip(&c)
+  - name: "fill_rounded_rect_corners"
+    sig: "fill_rounded_rect_corners :: proc(c: ^Canvas, r: Rect, radii: Corner_Radii, color: Color)"
+    brief: "Fills a rectangle with a radius for each corner."
+    details: >-
+      corners_all gives the same radius on every corner.
+    example: |
+      canvas.fill_rounded_rect_corners(&c, {8, 8, 96, 32}, canvas.corners_all(6), color)
+  - name: "stroke_rounded_rect"
+    sig: "stroke_rounded_rect :: proc(c: ^Canvas, r: Rect, radius, width: i32, color: Color)"
+    brief: "Draws an antialiased border inside a rounded rectangle."
+    example: |
+      canvas.stroke_rounded_rect(&c, {8, 8, 96, 32}, 6, 1, color)
+  - name: "fill_shadow"
+    sig: "fill_shadow :: proc(c: ^Canvas, r: Rect, radius, blur, offset_x, offset_y: i32, color: Color, spread: i32 = 0)"
+    brief: "Draws a rounded-rect drop shadow."
+    details: >-
+      Draw it before the shape that casts it. It does not allocate.
+    example: |
+      canvas.fill_shadow(&c, {8, 8, 96, 32}, 6, 12, 0, 4, shadow)
+  - name: "draw_icon"
+    sig: "draw_icon :: proc(c: ^Canvas, icon: Icon, x, y, size: i32, color: Color)"
+    brief: "Draws a built-in icon in a square box."
+    example: |
+      canvas.draw_icon(&c, .Folder, 8, 8, 16, color)
 example: |
   package main
 

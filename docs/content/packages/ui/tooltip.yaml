@@ -72,6 +72,13 @@ api:
       _ = tooltip.draw(&tip, surface, tooltip.Config{
           text = "Download again", anchor = trigger_rect, side = .Top,
       }, text_iface, th)
+  - name: "record"
+    sig: "record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool"
+    brief: "Records the visible tooltip into the display list and stores its bounds."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      _ = tooltip.record(&tip, list, width, height, tip_cfg, text, th, ui.motion_clock(&c))
 example: |
   import "onaz:ui/tooltip"
 
@@ -87,7 +94,7 @@ example: |
   }, text_iface, th)
 ai:
   purpose: "Show portable hover and focus tooltips with timer-driven visibility, word-wrapped text and edge-aware placement."
-  use_when: "Use when an onaz:ui app needs delayed tooltips anchored to a widget rect, with explicit arm/tick/hide timing and optional one-shot deadline scheduling."
+  use_when: "Use when an onaz:ui app needs delayed tooltips anchored to a primitive rect, with explicit arm/tick/hide timing and optional one-shot deadline scheduling."
   not_when: "Not for rich popovers, context menus or modal help; use onaz:ui/overlay or onaz:ui/dialog for those."
   memory: "State and Config are caller-owned values; State holds borrowed text and anchor until the next arm or draw and allocates nothing. The caller's Text_Iface and theme are borrowed; there is no destroy proc."
   errors: "No proc returns an error. tick and hide report visible_changed; draw returns false when hidden, text is empty or the text interface/canvas are unusable. next_deadline_ms reports armed=false once visible."

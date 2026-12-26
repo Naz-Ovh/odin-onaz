@@ -15,8 +15,10 @@ License: zlib
 
 Headless retained UI core, theme tokens, and portable in-window controls that paint into caller-owned canvas pixels.
 
-- **ui** (`onaz:ui`): Headless immediate-style widget core over caller-owned retained storage with staged and committed frames, hit testing, focus, layout and painting. - YAML: `docs/content/packages/ui.yaml`
+- **ui** (`onaz:ui`): Build a UI from primitive calls into a caller-owned pixel surface. The core handles layout, input, focus and painting. - YAML: `docs/content/packages/ui.yaml`
 - **theme** (`onaz:ui/theme`): Define portable UI color and metric design tokens with Precision Compact light and dark defaults, optional tokens and WCAG contrast helpers. - YAML: `docs/content/packages/ui/theme.yaml`
+- **motion** (`onaz:ui/motion`): Describe the shape and time of a transition and evaluate it. - YAML: `docs/content/packages/ui/motion.yaml`
+- **text_bridge** (`onaz:ui/text_bridge`): Give onaz:ui real fonts through onaz:gfx/text. - YAML: `docs/content/packages/ui/text_bridge.yaml`
 - **overlay** (`onaz:ui/overlay`): Provide portable in-window menus, context menus, single-choice selects, anchored popovers and modal popups for onaz:ui hosts. - YAML: `docs/content/packages/ui/overlay.yaml`
 - **tooltip** (`onaz:ui/tooltip`): Show portable hover and focus tooltips with timer-driven visibility, word-wrapped text and edge-aware placement. - YAML: `docs/content/packages/ui/tooltip.yaml`
 - **toast** (`onaz:ui/toast`): Show transient notification toasts with optional action and dismiss buttons, inline safe message buffers and host-driven expiry timers. - YAML: `docs/content/packages/ui/toast.yaml`
@@ -29,6 +31,7 @@ Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping
 
 - **app** (`onaz:ui/app`): Run a managed multi-window UI loop or use standalone monotonic clock, platform-to-UI event translation and draw-in-place frame helpers. - YAML: `docs/content/packages/ui/app.yaml`
 - **canvas** (`onaz:gfx/canvas`): Rasterize premultiplied-ARGB shapes, paths, strokes, gradients, text masks and scaled blits onto caller-owned pixels with damage tracking and tiles. - YAML: `docs/content/packages/gfx/canvas.yaml`
+- **display_list** (`onaz:gfx/display_list`): Record drawing commands, find what changed and repaint only that. - YAML: `docs/content/packages/gfx/display_list.yaml`
 - **gfx_image** (`onaz:gfx/image`): Decode PNG and JPEG bytes into premultiplied-ARGB canvas images and build area-average Fit or Cover thumbnails. - YAML: `docs/content/packages/gfx/image.yaml`
 - **webp** (`onaz:nimage/webp`): Probe and decode WebP still images (lossless VP8L, lossy VP8, VP8X with ALPH) and encode lossless RGBA8 WebP. - YAML: `docs/content/packages/nimage/webp.yaml`
 - **ico** (`onaz:nimage/ico`): Probe, decode and encode Windows ICO and CUR containers with uncompressed DIB entries and embedded PNG entries. - YAML: `docs/content/packages/nimage/ico.yaml`
@@ -36,6 +39,7 @@ Opt-in application loop, software canvas, PNG/JPEG/WebP/ICO images, text shaping
 - **platform** (`onaz:platform`): Portable window, event, clipboard, popup, drag-and-drop and frame-buffer ownership layer with native Linux Wayland, Windows Win32 and macOS AppKit backends. - YAML: `docs/content/packages/platform.yaml`
 - **a11y** (`onaz:platform/a11y`): Bridge onaz:ui accessibility snapshots to Windows UI Automation, Linux AT-SPI2 and macOS NSAccessibility. - YAML: `docs/content/packages/platform/a11y.yaml`
 - **filedialog** (`onaz:platform/filedialog`): Open native folder, open-file and save-as dialogs over xdg-desktop-portal, Win32 file dialogs and macOS panels behind one handle and result pair. - YAML: `docs/content/packages/platform/filedialog.yaml`
+- **preferences** (`onaz:platform/preferences`): Read what the user asked the system for, now reduced motion. - YAML: `docs/content/packages/platform/preferences.yaml`
 - **wayland** (`onaz:platform/linux/wayland`): Implement the Wayland client wire protocol and Linux socket connection without linking libwayland. - YAML: `docs/content/packages/platform/linux/wayland.yaml`
 - **dbus** (`onaz:platform/linux/dbus`): Implement D-Bus wire encoding and decoding, session or system bus connections, and a client/server layer without libdbus. - YAML: `docs/content/packages/platform/linux/dbus.yaml`
 - **xkb** (`onaz:platform/linux/xkb`): Wrap libxkbcommon lazily for keymap installation, keycode-to-keysym and text translation, modifiers, locks, layouts and compose sequences on Linux. - YAML: `docs/content/packages/platform/linux/xkb.yaml`

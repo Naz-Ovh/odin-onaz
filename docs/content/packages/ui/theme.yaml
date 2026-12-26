@@ -10,11 +10,12 @@ details: >-
   appended optional tokens use zero as unset with accessors falling back to
   shipped tokens. valid enforces colour premultiplication and metric bounds;
   set_accent derives contrast-safe ink and tint tokens; on_accent_ink and
-  contrast_ratio expose WCAG helpers.
+  contrast_ratio expose WCAG helpers. Theme.motion holds the fast, mid and
+  slow speeds of onaz:ui/motion; zero is 90, 140 and 220 ms.
 platforms: [linux, windows, darwin]
 wasm_safe: true
 status: "stable"
-depends: ["onaz:gfx/canvas"]
+depends: ["onaz:gfx/canvas", "onaz:ui/motion"]
 guide: "ui-theme"
 highlights:
   - "Precision Compact light and dark defaults covering surfaces, accents, borders, typography, and spacing."
@@ -60,7 +61,7 @@ api:
       theme.set_accent(&th, canvas.rgba(0x2f, 0x81, 0xf7, 0xff))
       _ = ui.context_theme_changed(&ctx)
   - name: "contrast_ratio"
-    sig: "contrast_ratio :: proc(a, b: canvas.Color) -> f32"
+    sig: "contrast_ratio :: proc(a: canvas.Color, b: canvas.Color) -> f32"
     brief: "Returns the WCAG contrast ratio (1..21) between two premultiplied colours."
     example: |
       ok := theme.contrast_ratio(th.accent_text, th.accent) >= 4.5
@@ -99,7 +100,7 @@ example: |
   }
 ai:
   purpose: "Define portable UI color and metric design tokens with Precision Compact light and dark defaults, optional tokens and WCAG contrast helpers."
-  use_when: "Use when initializing or validating an onaz:ui theme, overriding accent colors with derived contrast-safe tokens, or sharing colors and spacing across custom widgets."
+  use_when: "Use when initializing or validating an onaz:ui theme, overriding accent colors with derived contrast-safe tokens, or sharing colors and spacing across custom primitives."
   not_when: "Not for runtime theming of native OS controls or image color management; use platform APIs or canvas operations for those."
   memory: "Theme is a plain caller-owned value with no allocations and no destroy proc; optional tokens use zero as unset with accessors falling back to shipped tokens. init/init_dark overwrite the value; set_accent only mutates tokens."
   errors: "valid returns false for a nil or invalid theme: missing/invalid colors, non-premultiplied colors or metrics outside bounds. set_accent and accessors are nil-safe and do not return errors."

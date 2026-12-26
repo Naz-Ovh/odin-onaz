@@ -1,0 +1,68 @@
+import: "onaz:ui/text_bridge"
+name: "text_bridge"
+path: "lib/ui/text_bridge"
+brief: "Real-font ui.Text_Iface over onaz:gfx/text."
+details: >-
+  Bridge holds a regular and a bold text engine. iface returns a ui.Text_Iface with measure, draw, metrics, capital height, paragraph layout, caret, hit testing and selection. Italic requests use the regular face. Paragraph layout is cached for one paragraph.
+platforms: [linux, windows, darwin]
+wasm_safe: false
+status: "stable"
+depends: ["onaz:gfx/canvas", "onaz:gfx/text", "onaz:ui"]
+guide: "ui"
+highlights:
+  - "One call gives onaz:ui system fonts."
+  - "Wrapped text, caret and selection through the text package."
+api:
+  - name: "load"
+    sig: "load :: proc(b: ^Bridge, allocator := context.allocator) -> text.Error"
+    brief: "Opens the regular and bold engines."
+    details: >-
+      On failure both are unloaded. A second call on a loaded bridge does nothing.
+    example: |
+      bridge: text_bridge.Bridge
+      if text_bridge.load(&bridge) != nil { return }
+      defer text_bridge.unload(&bridge)
+  - name: "unload"
+    sig: "unload :: proc(b: ^Bridge)"
+    brief: "Releases both engines and the cached layout."
+    details: >-
+      Safe on a zero Bridge.
+    example: |
+      text_bridge.unload(&bridge)
+  - name: "iface"
+    sig: "iface :: proc(b: ^Bridge) -> ui.Text_Iface"
+    brief: "Returns the text interface for ui.Config."
+    details: >-
+      It points into the Bridge, which must outlive the context.
+    example: |
+      cfg.text = text_bridge.iface(&bridge)
+example: |
+  bridge: text_bridge.Bridge
+  if text_bridge.load(&bridge) != nil { return }
+  defer text_bridge.unload(&bridge)
+  cfg.text = text_bridge.iface(&bridge)
+ai:
+  purpose: "Give onaz:ui real fonts through onaz:gfx/text."
+  use_when: "Use in an app that wants system fonts in its UI."
+  not_when: "Not for drawing text outside the UI; use onaz:gfx/text."
+  memory: "load allocates the engines and the layout cache with its allocator; unload releases them. iface borrows the Bridge. Paragraph calls use context.temp_allocator, so free it each frame."
+  errors: "load returns text.Error, for example Unsupported or a missing library. The interface procs return ui.Error."
+  example_runs: false
+  example: |
+    package main
+
+    import "onaz:ui"
+    import "onaz:ui/text_bridge"
+
+    main :: proc() {
+    	bridge: text_bridge.Bridge
+    	if text_bridge.load(&bridge) != nil { return }
+    	defer text_bridge.unload(&bridge)
+    	cfg := ui.Config{text = text_bridge.iface(&bridge)}
+    	// Bind nodes, strings, damage, display list and theme, then call ui.context_init.
+    	_ = cfg
+    }
+  mistakes:
+    - "Calling iface before load -> check load first; the engines are unloaded."
+    - "Letting the Bridge go out of scope while the context lives -> keep it as long as the context."
+    - "Never freeing context.temp_allocator -> call free_all on it after each frame."

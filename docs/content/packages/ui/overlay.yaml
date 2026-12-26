@@ -91,7 +91,9 @@ api:
       }
   - name: "select_anchor"
     sig: "select_anchor :: proc(ctx: ^ui.Context, id: string) -> (canvas.Rect, bool)"
-    brief: "Resolves a committed widget rect by id for anchoring a select list."
+    brief: "Resolves a committed primitive rect by id for anchoring a select list."
+    details: >-
+      The primitive must be built with that id option.
     example: |
       rect, ok := overlay.select_anchor(&ctx, "theme_button")
   - name: "select_dropdown_input"
@@ -120,6 +122,20 @@ api:
   - name: "a11y_invoke"
     sig: "a11y_invoke :: proc(s: ^State, cfg: Config, id: ui.A11y_Id, action: ui.A11y_Action) -> (res: Result, ok: bool)"
     brief: "Synthesizes the matching click for an accessibility action and returns input's Result."
+  - name: "record"
+    sig: "record :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool"
+    brief: "Records the open overlay into the display list and stores its hit geometry."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame. Pass ui.motion_clock as now_ns to animate the opening.
+    example: |
+      _ = overlay.record(&ov, list, width, height, ov_cfg, text, th, ui.motion_clock(&c))
+  - name: "select_dropdown_record"
+    sig: "select_dropdown_record :: proc(s: ^Select_Dropdown, l: ^dl.List, width, height: i32, text: ui.Text_Iface, th: theme.Theme, now_ns: u64 = 0) -> bool"
+    brief: "Records the open select list into the display list."
+    details: >-
+      Use it in a callback set with ui.context_set_overlay_recorder, so the panel is painted and damaged with the frame.
+    example: |
+      _ = overlay.select_dropdown_record(&dropdown, list, width, height, text, th)
 example: |
   import "onaz:ui/overlay"
 
@@ -161,7 +177,7 @@ ai:
     	fmt.println(res.closed)
     }
   mistakes:
-    - "Letting base widgets receive events while an overlay is open -> forward events to overlay.input first; it consumes every event while open."
+    - "Letting base primitives receive events while an overlay is open -> forward events to overlay.input first; it consumes every event while open."
     - "Retaining Config or menu slices only for open -> keep them valid until the next draw because items and menu_items are borrowed."
-    - "Forgetting to repaint the base UI while open -> repaint base widgets each frame, then draw the overlay last and invalidate on close."
+    - "Forgetting to repaint the base UI while open -> repaint base primitives each frame, then draw the overlay last and invalidate on close."
     - "Using hover submenu opening without input_tick -> call input_tick with a monotonic clock so SUBMENU_DELAY_MS hover timing can advance."

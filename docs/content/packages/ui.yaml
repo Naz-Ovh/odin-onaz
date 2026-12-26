@@ -1,539 +1,672 @@
 import: "onaz:ui"
 name: "ui"
 path: "lib/ui"
-brief: "Portable immediate-style widget core over a retained tree with caller-owned storage and staged frames."
+brief: "Portable immediate-style primitives over a retained tree, with caller-owned storage."
 details: >-
-  Headless retained-tree core with an immediate-style widget API. The caller
-  binds nodes, equal-length strings_a/strings_b ping-pong halves, damage
-  rects, a theme.Theme and a host Text_Iface through Config; the core never
-  grows or frees storage, imports OS code or allocates in steady state.
-  Events dispatch against last committed rects before frame_begin, widget
-  returns are provisional and staged side effects apply only after frame_end
-  reports committed, and frame_end paints damage and arms an acknowledgement
-  gate that the host settles with context_present_ack after presenting.
+  Headless UI core. A host binds storage, a theme, a display list and a
+  Text_Iface through Config, sends events with dispatch, builds primitives
+  between frame_begin and frame_end, presents the pixels and calls
+  context_present_ack. Each primitive takes its identity from the call site, so
+  a primitive needs an id only for lookup and a key only when items in a loop can
+  move. Values go in by pointer and the call returns true when it wrote them.
+  Primitives return no error; frame_end returns the first one. The core has no OS
+  code.
 platforms: [linux, windows, darwin]
 wasm_safe: true
 status: "stable"
-depends: ["onaz:gfx/canvas", "onaz:ui/theme"]
+depends: ["onaz:gfx/canvas", "onaz:gfx/display_list", "onaz:ui/motion", "onaz:ui/theme"]
 guide: "ui"
 highlights:
-  - "Staged and committed frames with rollback and one hit-test, focus, and layout pass."
-  - "Zero OS code, foreign imports, or heap allocation: all storage is caller-owned."
-  - "Keyboard, mouse, IME, clipboard, accessibility, animation, undo, virtualization, and a broad widget set."
+  - "One call per primitive: values by pointer, containers closed with end."
+  - "Zero options mean the theme default; Style and motion override one primitive."
+  - "Frames commit or roll back, and only changed areas are painted."
 api:
   - name: "context_init"
     sig: "context_init :: proc(ctx: ^Context, cfg: Config) -> Error"
-    brief: "Binds caller storage, theme, text interface, and damage storage to a context."
+    brief: "Binds caller storage, theme, text interface and display list to a context."
     details: >-
-      Validates non-empty nodes, non-empty damage rects, equal-length strings_a
-      and strings_b, a theme passing theme.valid and a Text_Iface with non-nil
-      measure/draw/metrics. When a11y_enabled is set, a11y_nodes and a11y_prev
-      must be non-empty. On failure the context stays uninitialised.
+      Needs non-empty nodes and damage, equal-length strings_a and strings_b, an initialised display list, a theme that passes theme.valid and a Text_Iface with measure, draw and metrics. With a11y_enabled, a11y_nodes and a11y_prev must be non-empty. Returns Bad_Config otherwise and leaves the context uninitialised.
     example: |
-      ctx: ui.Context
+      list: dl.List
+      dl.init(&list)
       cfg := ui.Config{
           nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
-          damage = damage[:], theme = &th, text = my_text_iface,
+          damage = damage[:], display_list = &list, theme = &th, text = text_iface,
       }
-      if err := ui.context_init(&ctx, cfg); err != nil { return }
+      c: ui.Context
+      if err := ui.context_init(&c, cfg); err != nil { return }
   - name: "context_reset"
     sig: "context_reset :: proc(ctx: ^Context)"
-    brief: "Clears the tree and interaction state, rewinding storage for reuse."
+    brief: "Clears the tree and interaction state and keeps the bound storage."
     details: >-
-      Keeps the bound nodes, string halves, damage rects, theme, Text_Iface,
-      clipboard and side pools; invalidates every outstanding handle.
+      Every outstanding Node_Handle becomes invalid.
     example: |
-      ui.context_reset(&ctx) // reuse the same storage for a new view
+      ui.context_reset(&c)
   - name: "frame_begin"
     sig: "frame_begin :: proc(ctx: ^Context, surface: canvas.Canvas, viewport_w: i32, viewport_h: i32, scale_permille: i32) -> Error"
-    brief: "Starts a build and paint pass into the supplied canvas surface."
+    brief: "Starts a build into a canvas surface."
     details: >-
-      viewport_w/viewport_h are logical pixels scaled by scale_permille
-      (1000 = 1x) to fit the surface. Returns Frame_Order while a frame is open
-      or a painted frame awaits acknowledgement, Bad_Scale for a non-positive
-      scale, Bad_Theme for an invalid theme and Bad_Input for an unusable surface.
+      viewport_w and viewport_h are logical pixels; scale_permille 1000 is 1x. Returns Frame_Order while a frame is open or a painted frame waits for context_present_ack, Bad_Scale, Bad_Theme or Bad_Input.
     example: |
-      if err := ui.frame_begin(&ctx, surface, 800, 600, 1000); err != nil { return }
+      if err := ui.frame_begin(&c, surface, 800, 600, 1000); err != nil { return }
   - name: "frame_end"
     sig: "frame_end :: proc(ctx: ^Context) -> (bool, Error)"
-    brief: "Commits the staged frame and reports whether it committed."
+    brief: "Lays out, commits and paints the built frame."
     details: >-
-      Runs layout, commits the tree, rebuilds accessibility data and animations,
-      then paints damage rects and arms the acknowledgement gate. It never
-      presents. committed=false rolls the frame back and leaves the previous
-      tree, rects, damage and committed strings untouched; committed=true
-      consumes pending actions even when paint returned an error, so the host
-      must present or cancel and call context_present_ack.
+      Returns (committed, error). The first error of the frame comes back here; a container left open is a Frame_Order error. committed=false rolls the frame back. committed=true can still carry a paint error, so present or cancel and call context_present_ack.
     example: |
-      committed, err := ui.frame_end(&ctx)
-      if !committed && err != nil { return }
-      if ui.context_needs_ack(&ctx) {
+      committed, err := ui.frame_end(&c)
+      if err != nil { fmt.eprintln(err, ui.context_error_location(&c)) }
+      if committed && ui.context_needs_ack(&c) {
           present(surface)
-          _ = ui.context_present_ack(&ctx, true)
+          _ = ui.context_present_ack(&c, true)
       }
-  - name: "context_damage_all"
-    sig: "context_damage_all :: proc(ctx: ^Context) -> Error"
-    brief: "Marks the whole surface dirty for the next paint."
+  - name: "context_error_location"
+    sig: "context_error_location :: proc(ctx: ^Context) -> runtime.Source_Code_Location"
+    brief: "Returns the call site of the first error of the last frame."
     details: >-
-      Call before frame_begin when switching to a fresh or cleared pixel buffer,
-      resizing a reallocated surface, or after mutating image pixels behind an
-      unchanged Image_View.
+      Zero when the error has no call site.
     example: |
-      if buffer_was_cleared { _ = ui.context_damage_all(&ctx) }
-  - name: "context_damage_rects"
-    sig: "context_damage_rects :: proc(ctx: ^Context) -> []canvas.Rect"
-    brief: "Returns the painted damage rects awaiting acknowledgement."
-    details: >-
-      Rects are clipped and pairwise disjoint; the slice is valid until the next
-      context_present_ack, dispatch or frame_begin.
-    example: |
-      for r in ui.context_damage_rects(&ctx) {
-          host_present_rect(r)
-      }
-  - name: "context_theme_changed"
-    sig: "context_theme_changed :: proc(ctx: ^Context) -> Error"
-    brief: "Bumps the theme generation and damages the whole surface after token edits."
-    example: |
-      th.bg = canvas.Color(0xff101418)
-      _ = ui.context_theme_changed(&ctx)
+      where_ := ui.context_error_location(&c)
   - name: "context_needs_ack"
     sig: "context_needs_ack :: proc(ctx: ^Context) -> bool"
-    brief: "Reports whether a painted frame awaits context_present_ack."
+    brief: "Reports whether a painted frame waits for context_present_ack."
+  - name: "context_damage_rects"
+    sig: "context_damage_rects :: proc(ctx: ^Context) -> []canvas.Rect"
+    brief: "Returns the painted damage rects that wait for acknowledgement."
+    details: >-
+      The slice is valid until the next context_present_ack, dispatch or frame_begin.
+    example: |
+      for r in ui.context_damage_rects(&c) { present_rect(r) }
   - name: "context_present_ack"
     sig: "context_present_ack :: proc(ctx: ^Context, presented: bool) -> Error"
-    brief: "Settles a painted frame after presenting or discarding its buffer."
+    brief: "Settles a painted frame after it was presented or dropped."
     details: >-
-      presented=true clears painted damage except rects whose paint failed;
-      presented=false retains all unpresented damage. Returns Frame_Order if no
-      painted frame awaits ack. Must run before the next dispatch or frame_begin.
+      true clears the painted damage; false keeps it for the next frame. Returns Frame_Order when no frame waits. Call it before the next dispatch or frame_begin.
     example: |
-      if ui.context_needs_ack(&ctx) {
-          present(surface)
-          _ = ui.context_present_ack(&ctx, true)
-      }
-  - name: "context_tick"
-    sig: "context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool"
-    brief: "Injects the host monotonic clock and advances transitions and scroll flights."
+      _ = ui.context_present_ack(&c, true)
+  - name: "context_damage_all"
+    sig: "context_damage_all :: proc(ctx: ^Context) -> Error"
+    brief: "Marks the whole surface dirty."
     details: >-
-      Call before dispatching a batch and before frame_begin. Returns whether
-      another frame is needed; a regressed timestamp is ignored.
+      Call it for a new or cleared pixel buffer, or after changing image pixels in place.
     example: |
-      _ = ui.context_tick(&ctx, now_ms) // returns true while animations need frames
-  - name: "context_next_frame_at"
-    sig: "context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool)"
-    brief: "Reports the next animation wake time or idle (0, false) with no timer armed."
-    details: >-
-      Safe after dispatch or frame_end. When active is false the host should
-      block on OS events with no timer armed.
+      _ = ui.context_damage_all(&c)
+  - name: "context_theme_changed"
+    sig: "context_theme_changed :: proc(ctx: ^Context) -> Error"
+    brief: "Applies edited theme tokens and damages the whole surface."
     example: |
-      if at_ms, active := ui.context_next_frame_at(&ctx); active {
-          arm_one_shot_timer(at_ms - now_ms)
-      }
+      th.bg = canvas.Color(0xff101418)
+      _ = ui.context_theme_changed(&c)
   - name: "dispatch"
     sig: "dispatch :: proc(ctx: ^Context, ev: Event) -> (bool, Error)"
-    brief: "Applies one event against committed state and reports whether the core consumed it."
+    brief: "Applies one host event to the committed frame."
     details: >-
-      Runs before frame_begin; returns Frame_Order inside a build or before
-      present ack. Pending clicks, edits, selections and values stage on
-      committed nodes and land on the next committed build.
+      Returns (consumed, error). Call it before frame_begin; it returns Frame_Order inside a build or before the present acknowledgement. Results appear on the next build.
     example: |
-      handled, err := ui.dispatch(&ctx, ui.Event(ui.Pointer_Down{x = 40, y = 20, button = 1}))
+      used, err := ui.dispatch(&c, ui.Event(ui.Pointer_Down{x = 40, y = 20, button = 1}))
       if err != nil { return }
-      _ = handled
+  - name: "context_tick"
+    sig: "context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool"
+    brief: "Gives the context the host clock and advances animations."
+    details: >-
+      Call it before dispatching a batch and before frame_begin. Returns true when another frame is needed. An earlier timestamp is ignored. Transitions need Config.anims; without it there is no animation.
+    example: |
+      _ = ui.context_tick(&c, now_ms)
+  - name: "context_next_frame_at"
+    sig: "context_next_frame_at :: proc(ctx: ^Context) -> (at_ms: u64, active: bool)"
+    brief: "Returns the time of the next animation frame."
+    details: >-
+      active=false means the host can block on events with no timer.
+    example: |
+      if at_ms, active := ui.context_next_frame_at(&c); active {
+          arm_timer(at_ms - now_ms)
+      }
+  - name: "context_set_reduced_motion"
+    sig: "context_set_reduced_motion :: proc(ctx: ^Context, reduced: bool) -> Error"
+    brief: "Turns transitions off or on."
+    example: |
+      _ = ui.context_set_reduced_motion(&c, true)
+  - name: "context_set_overlay_recorder"
+    sig: "context_set_overlay_recorder :: proc(ctx: ^Context, fn: Overlay_Record_Fn, user: rawptr)"
+    brief: "Sets a callback that records panels after the primitives."
+    details: >-
+      Use it to record onaz:ui/overlay, dialog, toast and tooltip panels, so they are painted and damaged with the frame.
+    example: |
+      ui.context_set_overlay_recorder(&c, record_panels, &app_state)
+  - name: "motion_clock"
+    sig: "motion_clock :: proc(ctx: ^Context) -> u64"
+    brief: "Returns the animation clock in nanoseconds, or 0 when animations are off."
+    details: >-
+      Pass it as now_ns to the record calls of the overlay packages.
+    example: |
+      now_ns := ui.motion_clock(&c)
   - name: "column"
-    sig: "column :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error"
-    brief: "Opens a vertical layout container."
+    sig: "column :: proc(ctx: ^Context, opts := Container_Opts{}, loc := #caller_location)"
+    brief: "Opens a vertical container."
     details: >-
-      Close with ui.end. Negative gap/pad resolve to theme.gap/theme.pad;
-      transparent = true inherits the parent background.
+      Close it with end. A nil gap or pad is the theme's.
     example: |
-      _ = ui.column(&ctx, "root", {gap = 8, pad = 12})
-      _ = ui.label(&ctx, "hello", "Hello")
-      _ = ui.end(&ctx)
+      ui.column(&c, {gap = 8, pad = 12})
+      ui.label(&c, "Name")
+      ui.end(&c)
   - name: "row"
-    sig: "row :: proc(ctx: ^Context, id: string, opts := Container_Opts{}) -> Error"
-    brief: "Opens a horizontal layout container."
+    sig: "row :: proc(ctx: ^Context, opts := Container_Opts{}, loc := #caller_location)"
+    brief: "Opens a horizontal container."
+    details: >-
+      Close it with end. A nil gap or pad is the theme's.
     example: |
-      _ = ui.row(&ctx, "toolbar", {gap = 6})
-      _, _ = ui.button(&ctx, "save", "Save", {kind = .Primary})
-      _ = ui.end(&ctx)
+      ui.row(&c, {gap = 8})
+      if ui.button(&c, "Save", {kind = .Primary}) { save = true }
+      ui.end(&c)
+  - name: "end"
+    sig: "end :: proc(ctx: ^Context, loc := #caller_location)"
+    brief: "Closes the innermost container."
+    details: >-
+      Every container call below also closes with end. An end without an open container is a Frame_Order error.
+    example: |
+      ui.column(&c)
+      ui.end(&c)
+  - name: "card"
+    sig: "card :: proc(ctx: ^Context, opts := Card_Opts{}, loc := #caller_location)"
+    brief: "Opens a bordered card with an optional title."
+    details: >-
+      Close it with end. A nil gap or pad is the theme's.
+    example: |
+      ui.card(&c, {title = "Account"})
+      ui.label(&c, "Signed in")
+      ui.end(&c)
+  - name: "group_box"
+    sig: "group_box :: proc(ctx: ^Context, title: string, opts := Group_Box_Opts{}, loc := #caller_location)"
+    brief: "Opens a titled bordered group."
+    details: >-
+      Close it with end. A nil gap or pad is the theme's.
+    example: |
+      ui.group_box(&c, "Network")
+      ui.end(&c)
+  - name: "container"
+    sig: "container :: proc(ctx: ^Context, opts := Container_Box_Opts{}, loc := #caller_location)"
+    brief: "Opens a box with optional background, border and corners."
+    details: >-
+      Vertical unless horizontal is set. Close it with end.
+    example: |
+      ui.container(&c, {bordered = true, horizontal = true})
+      ui.end(&c)
+  - name: "grid"
+    sig: "grid :: proc(ctx: ^Context, opts := Grid_Opts{}, loc := #caller_location)"
+    brief: "Opens a grid with equal-width columns."
+    details: >-
+      cols <= 0 means 2. Children fill row by row. Close it with end.
+    example: |
+      ui.grid(&c, {cols = 3})
+      ui.end(&c)
+  - name: "scroll_area"
+    sig: "scroll_area :: proc(ctx: ^Context, opts := Scroll_Opts{}, loc := #caller_location)"
+    brief: "Opens a scrolling viewport."
+    details: >-
+      Close it with end. Give it grow or a Style height so it has a fixed size.
+    example: |
+      ui.scroll_area(&c, {grow = 1})
+      ui.end(&c)
+  - name: "center"
+    sig: "center :: proc(ctx: ^Context, opts := Center_Opts{}, loc := #caller_location)"
+    brief: "Opens a container that centres each child."
+    details: >-
+      A nil pad is flush. Close it with end.
+    example: |
+      ui.center(&c)
+      ui.label(&c, "No files", {muted = true})
+      ui.end(&c)
+  - name: "stack"
+    sig: "stack :: proc(ctx: ^Context, opts := Stack_Opts{}, loc := #caller_location)"
+    brief: "Opens a container that layers its children."
+    details: >-
+      Later children paint on top and win hit tests. A nil pad is flush. Close it with end.
+    example: |
+      ui.stack(&c)
+      ui.end(&c)
+  - name: "split_pane"
+    sig: "split_pane :: proc(ctx: ^Context, ratio: ^f32, opts := Split_Pane_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Opens two panes around a draggable divider."
+    details: >-
+      The first two visible children fill the panes. ratio is kept in [0.05, 0.95] and min_first and min_second apply. vertical splits top and bottom. Returns true when the user moved the divider. Close it with end.
+    example: |
+      if ui.split_pane(&c, &ratio, {min_first = 160, grow = 1}) { layout_changed = true }
+      ui.column(&c)
+      ui.end(&c)
+      ui.column(&c)
+      ui.end(&c)
+      ui.end(&c)
+  - name: "collapsing_header"
+    sig: "collapsing_header :: proc(ctx: ^Context, title: string, open: ^bool, opts := Collapsing_Header_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Opens a section that the user can open and close."
+    details: >-
+      Writes open. Call end even while the section is closed.
+    example: |
+      ui.collapsing_header(&c, "Advanced", &advanced)
+      ui.label(&c, "Proxy settings")
+      ui.end(&c)
+  - name: "settings_card"
+    sig: "settings_card :: proc(ctx: ^Context, opts := Settings_Card_Opts{}, loc := #caller_location)"
+    brief: "Opens a card for settings rows."
+    details: >-
+      Close it with end.
+    example: |
+      ui.settings_card(&c)
+      ui.settings_row(&c, "Notifications", "Show a popup")
+      ui.toggle(&c, "", &notify)
+      ui.end(&c)
+      ui.end(&c)
+  - name: "settings_row"
+    sig: "settings_row :: proc(ctx: ^Context, title: string, hint: string, opts := Settings_Row_Opts{}, loc := #caller_location)"
+    brief: "Opens a row with a title, a hint and trailing controls."
+    details: >-
+      Controls built before end sit at the trailing edge. Close it with end.
+    example: |
+      ui.settings_row(&c, "Retries", "Failed downloads")
+      ui.stepper(&c, &retries, {min = 0, max = 9})
+      ui.end(&c)
+  - name: "label"
+    sig: "label :: proc(ctx: ^Context, text: string, opts := Label_Opts{}, loc := #caller_location)"
+    brief: "Draws static text."
+    details: >-
+      wrap breaks lines at the arranged width; max_lines and ellipsis cut the text; muted uses the secondary ink.
+    example: |
+      ui.label(&c, "Downloads", {grow = 1})
+      ui.label(&c, help, {muted = true, wrap = true})
+  - name: "separator"
+    sig: "separator :: proc(ctx: ^Context, opts := Separator_Opts{}, loc := #caller_location)"
+    brief: "Draws a 1px line."
+    details: >-
+      vertical draws an upright line.
+    example: |
+      ui.separator(&c)
+  - name: "spacer"
+    sig: "spacer :: proc(ctx: ^Context, opts := Spacer_Opts{}, loc := #caller_location)"
+    brief: "Adds empty space."
+    details: >-
+      size is in logical pixels; grow takes the free space.
+    example: |
+      ui.spacer(&c, {grow = 1})
+  - name: "progress"
+    sig: "progress :: proc(ctx: ^Context, frac: f32, opts := Progress_Opts{}, loc := #caller_location)"
+    brief: "Draws a progress bar."
+    details: >-
+      frac is clamped to 0..1. indeterminate draws a moving segment at phase.
+    example: |
+      ui.progress(&c, done / total)
+  - name: "spinner"
+    sig: "spinner :: proc(ctx: ^Context, phase: f32, opts := Spinner_Opts{}, loc := #caller_location)"
+    brief: "Draws a loading animation."
+    details: >-
+      The caller drives phase; values wrap.
+    example: |
+      ui.spinner(&c, phase, {label = "Loading"})
+  - name: "image"
+    sig: "image :: proc(ctx: ^Context, img: Image_View, opts := Image_Opts{}, loc := #caller_location)"
+    brief: "Draws a borrowed premultiplied ARGB32 bitmap."
+    details: >-
+      The pixels must stay valid until frame_end. An invalid view draws a placeholder. Set name for screen readers.
+    example: |
+      ui.image(&c, {pixels = avatar[:], width = 64, height = 64}, {width = 48, height = 48, rounding = .Full, name = "Avatar"})
+  - name: "canvas_view"
+    sig: "canvas_view :: proc(ctx: ^Context, opts := Canvas_View_Opts{}, loc := #caller_location)"
+    brief: "Adds a surface that the app draws itself."
+    details: >-
+      opts.user points to a Canvas_Cbs that stays valid with the node. width and height <= 0 mean 160 by 96.
+    example: |
+      ui.canvas_view(&c, {id = "plot", user = &callbacks, width = 240, height = 120, focusable = true})
+  - name: "canvas_view_damage"
+    sig: "canvas_view_damage :: proc(ctx: ^Context, h: Node_Handle, rel: canvas.Rect) -> Error"
+    brief: "Requests a repaint of part of a canvas_view."
+    details: >-
+      rel is in device pixels, relative to the node.
+    example: |
+      _ = ui.canvas_view_damage(&c, ui.handle_of_id(&c, "plot"), {0, 0, 240, 120})
   - name: "button"
-    sig: "button :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (bool, Error)"
-    brief: "Draws a button and reports whether it was activated in this frame."
+    sig: "button :: proc(ctx: ^Context, text: string, opts := Button_Opts{}, loc := #caller_location) -> (clicked: bool)"
+    brief: "Draws a button and returns true when it was activated."
     details: >-
-      clicked is provisional (release inside or Space/Enter while focused) and
-      clears only at a successful commit. Button_Opts supports kind
-      Default/Primary/Danger/Ghost, rounding Default/Full/Custom, disabled,
-      loading with loading_kind/loading_label/loading_phase, leading icon or
-      icon_ref and Style overrides. Use button_ex for button/clicks or
-      activation_of for other widgets.
+      Activation is a release inside the button, or Space or Enter while focused. A click stays pending until a frame commits. kind, icon, loading and rounding are in Button_Opts. A loading button ignores activation.
     example: |
-      clicked, _ := ui.button(&ctx, "go", "Go", {kind = .Primary})
-      committed, _ := ui.frame_end(&ctx)
-      if committed && clicked { apply_go() }
-  - name: "button_ex"
-    sig: "button_ex :: proc(ctx: ^Context, id: string, text: string, opts := Button_Opts{}) -> (Button_Result, Error)"
-    brief: "Draws a button and reports clicked plus the pointer button and click count."
-    example: |
-      res, _ := ui.button_ex(&ctx, "file", "File")
-      if res.clicked && res.button == 3 { open_context_menu() }
-  - name: "text_field"
-    sig: "text_field :: proc(ctx: ^Context, id: string, value: string, opts := Text_Field_Opts{}) -> (Text_Result, Error)"
-    brief: "Single-line text editor with caller state and staged edits."
+      if ui.button(&c, "Delete", {kind = .Danger}) { confirm = true }
+  - name: "icon_button"
+    sig: "icon_button :: proc(ctx: ^Context, icon: Icon_Ref, tooltip: string, opts := Icon_Button_Opts{}, loc := #caller_location) -> (clicked: bool)"
+    brief: "Draws a square icon button."
     details: >-
-      Text_Result{value, changed}: value views the staging string half and is
-      valid this frame; copy to caller storage before the next frame_begin.
-      Options include placeholder, password, read_only, invalid, required and
-      leading icon_ref. Clipboard chords use Config.clipboard and undo uses
-      Config.undo_snaps.
+      tooltip is the accessible name; the call draws no tooltip window. pressed paints the pressed fill.
     example: |
-      res, _ := ui.text_field(&ctx, "name", app_name(app), {placeholder = "Name"})
-      if res.changed {
-      	pending_name_len = copy(pending_name_buf[:], res.value)
-      	pending_name_set = true
+      if ui.icon_button(&c, canvas.Icon.Trash, "Delete", {kind = .Ghost}) { confirm = true }
+  - name: "button_group"
+    sig: "button_group :: proc(ctx: ^Context, opts := Button_Group_Opts{}, loc := #caller_location)"
+    brief: "Opens a group of joined buttons."
+    details: >-
+      Close it with end.
+    example: |
+      ui.button_group(&c)
+      if ui.button(&c, "Copy") { copy_it = true }
+      if ui.button(&c, "Paste") { paste_it = true }
+      ui.end(&c)
+  - name: "select_button"
+    sig: "select_button :: proc(ctx: ^Context, text: string, opts := Select_Button_Opts{}, loc := #caller_location) -> (clicked: bool)"
+    brief: "Draws the current value with a chevron and returns true when activated."
+    details: >-
+      The app opens the list, for example with onaz:ui/overlay.
+    example: |
+      if ui.select_button(&c, choices[chosen], {id = "size"}) { open_list = true }
+  - name: "chip"
+    sig: "chip :: proc(ctx: ^Context, text: string, opts := Chip_Opts{}, loc := #caller_location) -> (clicked: bool)"
+    brief: "Draws a pill button with an optional dot, count and selected state."
+    details: >-
+      The app owns the selected state.
+    example: |
+      if ui.chip(&c, "Failed", {selected = only_failed, count = 3, show_count = true}) {
+          only_failed = !only_failed
+      }
+  - name: "nav_row"
+    sig: "nav_row :: proc(ctx: ^Context, text: string, icon: Icon_Ref, selected: bool, opts := Nav_Row_Opts{}, loc := #caller_location) -> (clicked: bool)"
+    brief: "Draws a sidebar entry with an icon and a selected state."
+    details: >-
+      A nil icon reserves no slot.
+    example: |
+      if ui.nav_row(&c, "Downloads", canvas.Icon.Folder, page == 0) { page = 0 }
+  - name: "last_click"
+    sig: "last_click :: proc(ctx: ^Context) -> (button: i32, clicks: i32)"
+    brief: "Returns the button and click count of the click just reported."
+    details: >-
+      button 1 is primary, 3 is secondary, 0 is a key. clicks 1 is single, 2 is double. Both are 0 when nothing was clicked this frame.
+    example: |
+      if ui.button(&c, "File") {
+          button, clicks := ui.last_click(&c)
+          open_menu = button == 3 || clicks == 2
       }
   - name: "checkbox"
-    sig: "checkbox :: proc(ctx: ^Context, id: string, text: string, value: bool, opts := Checkbox_Opts{}) -> (bool, Error)"
-    brief: "Draws a checkbox and returns the provisional post-activation value."
+    sig: "checkbox :: proc(ctx: ^Context, text: string, on: ^bool, opts := Checkbox_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a checkbox bound to a bool."
     details: >-
-      Returns the new boolean (toggled on the activation frame), not a changed
-      flag. opts.indeterminate paints the mixed dash.
+      Returns true on the frame it writes the new value. indeterminate draws a dash.
     example: |
-      checked, _ := ui.checkbox(&ctx, "agree", "I agree", app.agree)
-      committed, _ := ui.frame_end(&ctx)
-      if committed { app.agree = checked }
+      if ui.checkbox(&c, "Notify me", &notify) { dirty = true }
   - name: "toggle"
-    sig: "toggle :: proc(ctx: ^Context, id: string, label: string, on: bool, opts: Toggle_Opts = {}) -> (changed: bool, err: Error)"
-    brief: "Draws a labelled toggle and reports changed only on its activation frame."
+    sig: "toggle :: proc(ctx: ^Context, text: string, on: ^bool, opts := Toggle_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a switch bound to a bool."
     details: >-
-      The staged pill paints the flipped side on the activation frame; flip
-      your own state after commit.
+      Returns true on the frame it writes the new value. Empty text draws the switch alone.
     example: |
-      changed, _ := ui.toggle(&ctx, "notify", "Notify", app.notify)
-      committed, _ := ui.frame_end(&ctx)
-      if committed && changed { app.notify = !app.notify }
+      ui.toggle(&c, "Dark mode", &dark)
+  - name: "radio"
+    sig: "radio :: proc(ctx: ^Context, text: string, value: ^$T, choice: T, opts := Radio_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a radio button that sets a value to one choice."
+    details: >-
+      Returns true on the frame it writes the new value.
+    example: |
+      ui.radio(&c, "Small", &size, Size.Small)
+      ui.radio(&c, "Large", &size, Size.Large)
   - name: "slider"
-    sig: "slider :: proc(ctx: ^Context, id: string, value: f32, opts: Slider_Opts = {}) -> (new_val: f32, changed: bool, err: Error)"
-    brief: "Draws a slider and returns the clamped, quantised effective value."
+    sig: "slider :: proc(ctx: ^Context, value: ^f32, low, high: f32, opts := Slider_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a slider bound to an f32."
     details: >-
-      The zero opts means 0..1; min_val/max_val/step define the range. A pending
-      drag or keyboard value wins over the passed value until a commit consumes
-      it, and changed reports whether that pending value differs from the
-      normalised passed value. Adopt after commit.
+      Returns true on the frame it writes the new value. The value stays in [low, high] and snaps to step when step is above 0.
     example: |
-      val, changed, _ := ui.slider(&ctx, "volume", app.volume, {min_val = 0, max_val = 100, step = 1})
-      if changed {
-      	pending_volume = val
-      	volume_dirty = true
-      }
-  - name: "tabs"
-    sig: "tabs :: proc(ctx: ^Context, id: string, labels: []string, active: int, opts: Tabs_Opts = {}) -> (new_active: int, changed: bool, err: Error)"
-    brief: "Draws a tab strip with pending selection semantics and optional per-item icons."
+      ui.slider(&c, &volume, 0, 100, {step = 1})
+  - name: "stepper"
+    sig: "stepper :: proc(ctx: ^Context, value: ^int, opts := Stepper_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws an integer with minus and plus zones."
     details: >-
-      A pending click or keyboard selection wins over active until a commit
-      consumes it. Tabs_Opts.tab_style selects Default or Underline_Bottom/
-      Underline_Top chrome; Tabs_Opts.icons takes parallel Icon_Ref entries.
+      Returns true on the frame it writes the new value. min and max nil are unbounded; step <= 0 means 1.
     example: |
-      active, changed, _ := ui.tabs(&ctx, "tabs", []string{"Files", "Settings"}, app.tab)
-      if changed { pending_tab = active }
-  - name: "split_pane"
-    sig: "split_pane :: proc(ctx: ^Context, id: string, ratio: f32, opts: Split_Pane_Opts = {}) -> (new_ratio: f32, changed: bool, err: Error)"
-    brief: "Arranges the first two visible children around a draggable divider."
-    details: >-
-      ratio clamps to [0.05, 0.95] and to min_first/min_second; vertical splits
-      top/bottom. Pending ratios win until a commit consumes them.
-    example: |
-      ratio, changed, _ := ui.split_pane(&ctx, "split", app.ratio, {min_first = 160, min_second = 240})
-      _ = ui.column(&ctx, "left", {grow = 1})
-      _ = ui.end(&ctx)
-      _ = ui.column(&ctx, "right", {grow = 1})
-      _ = ui.end(&ctx)
-      _ = ui.end(&ctx)
-      committed, _ := ui.frame_end(&ctx)
-      if committed && changed { app.ratio = ratio }
-  - name: "collapsing_header"
-    sig: "collapsing_header :: proc(ctx: ^Context, id: string, title: string, expanded: bool, opts: Collapsing_Header_Opts = {}) -> (bool, bool, Error)"
-    brief: "Opens a collapsible section container closed with end; returns (expanded_now, toggled)."
-    details: >-
-      expanded_now is provisional on the activation frame; toggled reports that
-      frame. While collapsed the body measures, arranges and paints as nothing.
-    example: |
-      now, toggled, _ := ui.collapsing_header(&ctx, "adv", "Advanced", app.advanced)
-      _ = ui.label(&ctx, "hint", "Details")
-      _ = ui.end(&ctx)
-      if toggled { pending_advanced = now }
-  - name: "menu_bar"
-    sig: "menu_bar :: proc(ctx: ^Context, id: string, titles: []string, opts: Menu_Bar_Opts = {}) -> (open_idx: int, changed: bool, err: Error)"
-    brief: "Draws a menu bar and reports the open title index (-1 closed) and open/close/move changes."
-    details: >-
-      The core owns only the bar; host code paints dropdowns with onaz:ui/overlay
-      anchored via menu_bar_item_rect and calls menu_bar_close when the overlay
-      dismisses. Alt/F10 focuses, arrows navigate, Down/Enter/Space open and
-      Up/Escape close.
-    example: |
-      open_idx, changed, _ := ui.menu_bar(&ctx, "menu", []string{"File", "Edit"})
-      if changed && open_idx >= 0 {
-          if r, ok := ui.menu_bar_item_rect(&ctx, ui.handle_of_id(&ctx, "menu"), open_idx); ok {
-              _ = r // anchor overlay.Config below this rect
-          }
-      }
-  - name: "list"
-    sig: "list :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: List_Row_Fn, opts: List_Opts = {}) -> (res: List_Result, err: Error)"
-    brief: "Virtualized scrolling list that queries only visible rows with a stack buffer."
-    details: >-
-      Borrowed user/callback must stay valid until frame_end paints.
-      List_Result reports selected/changed/sel_changed/activated/button/clicks;
-      negative selected means no selection. List_Opts.selection supports
-      multi-select through Selection_Iface or Bitset_Sel.
-    example: |
-      res, _ := ui.list(&ctx, "files", len(model.rows), app.sel, &model, get_row, {grow = 1})
-      committed, _ := ui.frame_end(&ctx)
-      if committed && res.changed { app.sel = res.selected }
-  - name: "table"
-    sig: "table :: proc(ctx: ^Context, id: string, columns: []Table_Column, row_count: int, selected: int, user: rawptr, get_cell: Table_Cell_Fn, opts: Table_Opts = {}) -> (res: Table_Result, err: Error)"
-    brief: "Virtualized sortable, resizable table with borrowed columns and cell callbacks."
-    details: >-
-      Only visible rows are queried. Table_Result reports selection, sort and
-      divider resize pendings plus body cell clicks; adopt after commit.
-      Table_Opts.flat removes the outer border and uses surface headers/tiles;
-      table_rich stages structured cells.
-    example: |
-      columns := []ui.Table_Column{{title = "Name", width = 240, sortable = true}, {title = "Size", width = 96, align = .Right}}
-      res, _ := ui.table(&ctx, "files", columns, len(rows), app.sel, &model, get_cell, {grow = 1})
-      committed, _ := ui.frame_end(&ctx)
-      if committed {
-          if res.changed { app.sel = res.selected }
-          if res.sort_changed {
-              app.sort_col = res.sort_col
-              app.sort_desc = res.sort_desc
-          }
-      }
-  - name: "tree_view"
-    sig: "tree_view :: proc(ctx: ^Context, id: string, row_count: int, selected: int, user: rawptr, get_row: Tree_Row_Fn, opts: Tree_Opts = {}) -> (Tree_Result, Error)"
-    brief: "Virtualized tree rows over a caller-flattened visible-row model."
-    details: >-
-      Requires Config.tree_cbs caller storage for the row callback. The caller
-      owns expansion and check state; Tree_Result reports toggle_row/toggle_to
-      and check_row/check_state for one committed frame.
-    example: |
-      res, _ := ui.tree_view(&ctx, "tree", len(flat), app.sel, &flat, get_tree_row, {checks = true})
-      committed, _ := ui.frame_end(&ctx)
-      if committed && res.toggle_row >= 0 { app.set_expanded(res.toggle_row, res.toggle_to) }
-  - name: "image"
-    sig: "image :: proc(ctx: ^Context, id: string, img: Image_View, opts: Image_Opts = {}) -> Error"
-    brief: "Draws a borrowed premultiplied ARGB32 bitmap with fit, sampling, rounding and alt text."
-    details: >-
-      Pixels stay borrowed until frame_end paints; invalid views paint a muted
-      placeholder and never panic. Mutating pixels in place behind an unchanged
-      view requires context_damage_all.
-    example: |
-      _ = ui.image(&ctx, "avatar", {pixels = av[:], width = 64, height = 64}, {width = 48, height = 48, rounding = .Full, alt = "Avatar"})
-  - name: "canvas_view"
-    sig: "canvas_view :: proc(ctx: ^Context, id: string, opts: Canvas_View_Opts = {}) -> Error"
-    brief: "Hosts an app-drawn surface inside the tree with draw and event callbacks."
-    details: >-
-      opts.user points at caller-owned Canvas_Cbs{draw, event, user}. Draw gets
-      the host canvas clipped to damage intersect node clip, device rect and
-      intersecting damage; events arrive node-relative. canvas_view_damage
-      requests partial redraws and queues requests made inside draw.
-    example: |
-      cbs := ui.Canvas_Cbs{draw = my_draw, event = my_event}
-      _ = ui.canvas_view(&ctx, "surface", {user = rawptr(&cbs), width = 240, height = 120, focusable = true})
+      ui.stepper(&c, &retries, {min = 0, max = 9})
   - name: "number_input"
-    sig: "number_input :: proc(ctx: ^Context, id: string, value: f32, opts: Number_Input_Opts = {}) -> (Number_Result, Error)"
-    brief: "Single-line numeric field with range/step sanitisation and danger-border feedback."
+    sig: "number_input :: proc(ctx: ^Context, value: ^f32, opts := Number_Input_Opts{}, loc := #caller_location) -> (res: Number_Result)"
+    brief: "Draws a numeric text field."
     details: >-
-      Number_Result{value, text, changed, valid, invalid}: changed fires only on
-      a commit gesture (Enter, arrows, wheel); unparseable or out-of-range text
-      reports valid=false and paints the danger border. Adopt value after commit.
+      Returns Number_Result{changed, valid}. Enter, arrow keys and the wheel write the value. Text outside min and max, or not a number, reports valid=false and draws the danger border.
     example: |
-      res, _ := ui.number_input(&ctx, "width", app.width, {min_val = 16, max_val = 4096, step = 1})
-      if res.changed {
-      	pending_width = res.value
-      	width_dirty = true
-      }
+      res := ui.number_input(&c, &width, {min = 16, max = 4096, step = 1})
+      if res.changed { resize = true }
+  - name: "text_field"
+    sig: "text_field :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Field_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a single-line editor over a strings.Builder."
+    details: >-
+      Returns true when an edit was written to the builder. A builder over a fixed buffer caps the text at its capacity. Options include placeholder, password, read_only, invalid, required and icon.
+    example: |
+      if ui.text_field(&c, &name, {placeholder = "Name"}) { dirty = true }
+  - name: "text_area"
+    sig: "text_area :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Area_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a multi-line editor over a strings.Builder."
+    details: >-
+      rows <= 0 means 4 lines. wrap turns on word wrap. The builder rules are those of text_field.
+    example: |
+      ui.text_area(&c, &notes, {rows = 6, wrap = true})
+  - name: "search_field"
+    sig: "search_field :: proc(ctx: ^Context, text: ^strings.Builder, opts := Search_Field_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a text field with a hint chip and a clear button."
+    details: >-
+      Returns true on an edit or a clear.
+    example: |
+      if ui.search_field(&c, &query, {placeholder = "Search", hint = "Ctrl K"}) { refilter = true }
   - name: "combo_box"
-    sig: "combo_box :: proc(ctx: ^Context, id: string, value: string, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts: Combo_Box_Opts = {}) -> (Combo_Result, Error)"
-    brief: "Editable field with case-insensitive filtered suggestions in a popup layer."
+    sig: "combo_box :: proc(ctx: ^Context, text: ^strings.Builder, item_count: int, user: rawptr, get_item: Combo_Item_Fn, opts := Combo_Box_Opts{}, loc := #caller_location) -> (res: Combo_Result)"
+    brief: "Draws an editable field with filtered suggestions."
     details: >-
-      Combo_Item_Fn is proc(user, row, buf) -> string. Typing opens the list,
-      Down/Up move, Enter accepts the highlighted suggestion or free text, and
-      Escape closes. Combo_Result reports text/changed/selected/accepted/
-      accepted_index/open; text is a staged view valid this frame.
+      Suggestions match the text without case. get_item and user must stay valid until frame_end. Combo_Result reports changed, accepted, accepted_index and open.
     example: |
-      res, _ := ui.combo_box(&ctx, "env", app_env(app), len(envs), &envs, get_env, {placeholder = "Environment"})
-      if res.changed {
-      	pending_env_len = copy(pending_env_buf[:], res.text)
-      	env_dirty = true
-      }
+      res := ui.combo_box(&c, &env, len(envs), &envs, get_env, {placeholder = "Environment"})
+      if res.accepted { apply = true }
+  - name: "tabs"
+    sig: "tabs :: proc(ctx: ^Context, labels: []string, active: ^int, opts := Tabs_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a tab strip bound to the active index."
+    details: >-
+      Returns true on the frame it writes the new value. tab_style picks the look and icons are parallel to labels.
+    example: |
+      ui.tabs(&c, {"Files", "Settings"}, &tab)
+  - name: "segmented"
+    sig: "segmented :: proc(ctx: ^Context, labels: []string, active: ^int, opts := Segmented_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a segmented control bound to the active index."
+    details: >-
+      Returns true on the frame it writes the new value. A negative index shows no active segment.
+    example: |
+      ui.segmented(&c, {"Day", "Week", "Month"}, &range)
+  - name: "menu_bar"
+    sig: "menu_bar :: proc(ctx: ^Context, titles: []string, open: ^Maybe(int), opts := Menu_Bar_Opts{}, loc := #caller_location) -> (changed: bool)"
+    brief: "Draws a row of menu titles."
+    details: >-
+      open holds the open title index, nil when closed. Returns true when it changes. The app draws the menu, for example with onaz:ui/overlay.
+    example: |
+      if ui.menu_bar(&c, {"File", "Edit"}, &menu, {id = "menu"}) { menu_changed = true }
+  - name: "menu_bar_item_rect"
+    sig: "menu_bar_item_rect :: proc(ctx: ^Context, h: Node_Handle, idx: int) -> (canvas.Rect, bool)"
+    brief: "Returns the committed rect of one title."
+    details: >-
+      Use it to anchor the dropdown.
+    example: |
+      rect, ok := ui.menu_bar_item_rect(&c, ui.handle_of_id(&c, "menu"), 0)
+  - name: "menu_bar_close"
+    sig: "menu_bar_close :: proc(ctx: ^Context, h: Node_Handle) -> Error"
+    brief: "Closes the open title of a menu bar."
+    details: >-
+      Call it when the dropdown is dismissed.
+    example: |
+      _ = ui.menu_bar_close(&c, ui.handle_of_id(&c, "menu"))
   - name: "file_picker"
-    sig: "file_picker :: proc(ctx: ^Context, id: string, selected_path: string, opts: File_Picker_Opts = {}) -> (res: File_Picker_Result, err: Error)"
-    brief: "Drop zone with Browse and clear strips plus drag-and-drop results."
+    sig: "file_picker :: proc(ctx: ^Context, path: string, opts := File_Picker_Opts{}, loc := #caller_location) -> (res: File_Picker_Result)"
+    brief: "Draws a file drop zone with browse and clear buttons."
     details: >-
-      File_Picker_Result reports browse_clicked, cleared, dropped,
-      dropped_path, button and clicks. dropped_path is a staged view; copy it
-      into fixed app storage before the next frame. Drop events arrive through
-      dispatch (Drop_Hover, Drop_Leave, File_Drop).
+      Returns File_Picker_Result{browse_clicked, cleared, dropped, dropped_path, button, clicks}. dropped_path is valid for this frame only. The app opens the file dialog.
     example: |
-      res, _ := ui.file_picker(&ctx, "import", app_path(app), {accept = ".png,.jpg"})
-      if res.dropped {
-      	pending_path_len = copy(pending_path_buf[:], res.dropped_path)
-      	pending_path_set = true
-      }
-  - name: "a11y_snapshot"
-    sig: "a11y_snapshot :: proc(ctx: ^Context) -> []A11y_Node"
-    brief: "Returns the latest committed preorder accessibility snapshot."
+      res := ui.file_picker(&c, path, {accept = ".png,.jpg"})
+      if res.dropped { path_len = copy(path_buf[:], res.dropped_path) }
+  - name: "list"
+    sig: "list :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, get_row: List_Row_Fn, opts := List_Opts{}, loc := #caller_location) -> (res: List_Result)"
+    brief: "Draws a scrolling list that asks only for visible rows."
     details: >-
-      Returns nil unless Config.a11y_enabled is set with caller pools. Strings
-      borrow the committed half until the next frame_begin; pool overflow
-      truncates and sets A11y_Changes.overflow.
+      selected is -1 for none. get_row, user and any selection store must stay valid until frame_end. List_Result reports changed, sel_changed, activated, button and clicks. Set row options with List_Opts.
     example: |
-      for node in ui.a11y_snapshot(&ctx) {
-          _ = node.name // copy or emit before next frame_begin
-      }
-  - name: "a11y_change_list"
-    sig: "a11y_change_list :: proc(ctx: ^Context) -> A11y_Changes"
-    brief: "Returns the latest committed frame's added/changed/removed diff and focus movement."
-    example: |
-      ch := ui.a11y_change_list(&ctx)
-      for entry in ch.entries {
-          _ = entry.kind
-      }
-  - name: "a11y_invoke"
-    sig: "a11y_invoke :: proc(ctx: ^Context, id: A11y_Id, action: A11y_Action, text_value: string = \"\", num_value: f32 = 0) -> (bool, Error)"
-    brief: "Dispatches an accessibility action on a snapshot id between frames."
+      res := ui.list(&c, len(files), &chosen, &files, get_row, {grow = 1})
+      if res.activated { open_it = true }
+  - name: "table"
+    sig: "table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: ^int, user: rawptr, get_cell: Table_Cell_Fn, opts := Table_Opts{}, loc := #caller_location) -> (res: Table_Result)"
+    brief: "Draws a virtualized table with sortable and resizable columns."
     details: >-
-      Stages the same pending slots as real input for Press/Toggle/Set_Value/
-      Expand; Focus and Scroll_Into_View act immediately. Returns (false, nil)
-      when unavailable, (false, Bad_Handle) for stale ids, and Frame_Order
-      inside a build. Pending results land on the next committed build.
+      columns, callbacks and user must stay valid until frame_end. The app owns sort order and column widths: apply Table_Result.sort_col, sort_desc and new_col_width. sort_col -1 is unsorted; 0 marks the first column. rich_cell draws structured cells.
     example: |
-      if ok, err := ui.a11y_invoke(&ctx, node_id, .Press); err != nil {
-          // Bad_Handle or bridge error
-      }
+      res := ui.table(&c, columns, len(rows), &chosen, &rows, get_cell, {sort_col = sort_col, sort_desc = sort_desc, grow = 1})
+      if res.sort_changed { sort_col, sort_desc = res.sort_col, res.sort_desc }
+  - name: "tree_view"
+    sig: "tree_view :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, get_row: Tree_Row_Fn, opts := Tree_Opts{}, loc := #caller_location) -> (res: Tree_Result)"
+    brief: "Draws tree rows from a flat list of visible rows."
+    details: >-
+      Needs Config.tree_cbs. The app owns expansion and check state and applies Tree_Result.toggle_row and check_row.
+    example: |
+      res := ui.tree_view(&c, len(flat), &chosen, &flat, get_tree_row, {checks = true})
+      if res.toggle_row >= 0 { expand(res.toggle_row, res.toggle_to) }
+  - name: "bitset_sel_init"
+    sig: "bitset_sel_init :: proc(s: ^Bitset_Sel, bits: []u8, rows: int)"
+    brief: "Binds a bit per row for multi-selection."
+    details: >-
+      Use bitset_sel_len to size bits, then pass bitset_sel_iface as the selection option.
+    example: |
+      sel: ui.Bitset_Sel
+      bits: [128]u8
+      ui.bitset_sel_init(&sel, bits[:], 1000)
+  - name: "bitset_sel_iface"
+    sig: "bitset_sel_iface :: proc(s: ^Bitset_Sel) -> Selection_Iface"
+    brief: "Returns a Selection_Iface over a Bitset_Sel."
+    example: |
+      res := ui.list(&c, 1000, &chosen, &files, get_row, {selection = ui.bitset_sel_iface(&sel)})
+  - name: "handle_of_id"
+    sig: "handle_of_id :: proc(ctx: ^Context, id: string) -> Node_Handle"
+    brief: "Returns the handle of a primitive built with an id."
+    details: >-
+      Zero when no node has that id.
+    example: |
+      h := ui.handle_of_id(&c, "drawer")
+  - name: "last_handle"
+    sig: "last_handle :: proc(ctx: ^Context) -> Node_Handle"
+    brief: "Returns the handle of the last primitive built in this frame."
+    example: |
+      h := ui.last_handle(&c)
+  - name: "node_rect"
+    sig: "node_rect :: proc(ctx: ^Context, h: Node_Handle) -> (canvas.Rect, bool)"
+    brief: "Returns the committed rect of a node in device pixels."
+    example: |
+      rect, ok := ui.node_rect(&c, ui.handle_of_id(&c, "drawer"))
   - name: "push_modal"
     sig: "push_modal :: proc(ctx: ^Context, root: Node_Handle) -> bool"
-    brief: "Traps Tab/Shift+Tab and pointer focus inside a subtree, saving current focus."
+    brief: "Keeps keyboard and pointer focus inside one subtree."
     details: >-
-      Nesting is capped at MODAL_MAX (8). pop_modal restores saved focus, and
-      modal_depth/focused_handle report state. Onaz:ui/dialog bind_context uses
-      this for modal dialogs.
+      Returns false for a stale handle or past MODAL_MAX (8). pop_modal restores the earlier focus.
     example: |
-      if ui.push_modal(&ctx, ui.handle_of_id(&ctx, "drawer")) {
-          defer _ = ui.pop_modal(&ctx)
-      }
+      ok := ui.push_modal(&c, ui.handle_of_id(&c, "drawer"))
+  - name: "pop_modal"
+    sig: "pop_modal :: proc(ctx: ^Context) -> bool"
+    brief: "Leaves the innermost modal subtree."
+    example: |
+      _ = ui.pop_modal(&c)
+  - name: "shortcut_register"
+    sig: "shortcut_register :: proc(ctx: ^Context, code: Key_Code, mods: Modifiers, action: string) -> bool"
+    brief: "Registers a key chord for an action name."
+    details: >-
+      Needs Config.shortcuts. action is borrowed. Returns false when full or for an empty action.
+    example: |
+      ok := ui.shortcut_register(&c, .S, {.Ctrl}, "save")
+  - name: "shortcut_pending"
+    sig: "shortcut_pending :: proc(ctx: ^Context) -> (action: string, ok: bool)"
+    brief: "Returns the action of a matched shortcut."
+    example: |
+      if action, ok := ui.shortcut_pending(&c); ok { run_action(action) }
   - name: "ime_caret_rect"
     sig: "ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool)"
-    brief: "Returns the focused text caret rect in physical surface pixels for the host IME candidate window."
-    example: |
-      if rect, ok := ui.ime_caret_rect(&ctx); ok {
-          _ = plat.window_set_ime_area(p, window, rect)
-      }
-  - name: "end"
-    sig: "end :: proc(ctx: ^Context) -> Error"
-    brief: "Closes the current container opened by column or row."
+    brief: "Returns the caret rect of the focused text input in surface pixels."
     details: >-
-      Works for every container widget that pushes onto the build stack
-      (card, group_box, grid, scroll_area, tabs children, split_pane,
-      collapsing_header, settings_card, settings_row, button_group, center,
-      stack). An unclosed container fails frame_end with Frame_Order and rolls
-      the frame back.
+      Use it to place the IME window.
     example: |
-      _ = ui.column(&ctx, "root", {pad = 8})
-      _ = ui.label(&ctx, "hello", "Hello")
-      _ = ui.end(&ctx)
+      if rect, ok := ui.ime_caret_rect(&c); ok { place_ime(rect) }
+  - name: "a11y_snapshot"
+    sig: "a11y_snapshot :: proc(ctx: ^Context) -> []A11y_Node"
+    brief: "Returns the accessibility tree of the last committed frame."
+    details: >-
+      nil unless Config.a11y_enabled is set. Strings are borrowed until the next frame_begin. A full pool sets A11y_Changes.overflow.
+    example: |
+      for node in ui.a11y_snapshot(&c) { publish(node.name) }
+  - name: "a11y_change_list"
+    sig: "a11y_change_list :: proc(ctx: ^Context) -> A11y_Changes"
+    brief: "Returns the added, changed and removed nodes of the last frame."
+    example: |
+      changes := ui.a11y_change_list(&c)
+  - name: "a11y_invoke"
+    sig: "a11y_invoke :: proc(ctx: ^Context, id: A11y_Id, action: A11y_Action, text_value: string = \"\", num_value: f32 = 0) -> (bool, Error)"
+    brief: "Runs an accessibility action on a snapshot id."
+    details: >-
+      Call it between frames. Returns (false, nil) when the action is not available and Bad_Handle for a stale id.
+    example: |
+      ok, err := ui.a11y_invoke(&c, node_id, .Press)
 example: |
-  package main
-
-  import "onaz:gfx/canvas"
-  import ui "onaz:ui"
-  import theme "onaz:ui/theme"
-
-  main :: proc() {
-      th: theme.Theme
-      theme.init(&th)
-      nodes: [256]ui.Node
-      strings_a: [8192]u8
-      strings_b: [8192]u8
-      damage: [16]canvas.Rect
-      pixels: [800 * 600]u32
-
-      ctx: ui.Context
-      cfg := ui.Config{
-          nodes = nodes[:], strings_a = strings_a[:], strings_b = strings_b[:],
-          damage = damage[:], theme = &th, text = my_text_iface,
-      }
-      if err := ui.context_init(&ctx, cfg); err != nil { return }
-      surface := canvas.canvas_make(pixels[:], 800, 600, 800)
-
-      _ = ui.frame_begin(&ctx, surface, 800, 600, 1000)
-      _ = ui.column(&ctx, "root", {gap = 8, pad = 8})
-      clicked, _ := ui.button(&ctx, "go", "Go")
-      _ = ui.end(&ctx)
-      committed, _ := ui.frame_end(&ctx)
-      if committed && clicked {
-          // Stage and apply side effects only after commit.
-      }
-      if ui.context_needs_ack(&ctx) {
-          present(surface)
-          _ = ui.context_present_ack(&ctx, true)
-      }
+  ui.column(&c, {gap = 8})
+  for f in files {
+      ui.row(&c, {key = f.id})
+      ui.label(&c, f.name, {grow = 1})
+      if ui.button(&c, "Remove") { remove_id = f.id }
+      ui.end(&c)
   }
+  ui.button(&c, "Upload", {kind = .Primary, motion = {ease = .Out_Back}, style = {radius = 12}})
+  ui.button(&c, "Plain", {style = ui.PLAIN})
+  ui.end(&c)
 ai:
-  purpose: "Headless immediate-style widget core over caller-owned retained storage with staged and committed frames, hit testing, focus, layout and painting."
-  use_when: "Use for a portable desktop or embedded widget UI driven by the host's own event loop and pixel surface, with no OS code and no heap allocation in steady state."
-  not_when: "Not for window creation, native menus, OS dialogs or text shaping and font rendering; use onaz:platform, onaz:ui/app, onaz:ui/overlay, onaz:ui/dialog, onaz:platform/filedialog and onaz:gfx/text for those."
-  memory: "The app owns all storage bound in Config (nodes, equal-length strings_a/strings_b halves, damage rects, theme and Text_Iface); the core never grows or frees it. Widget values and strings are staged in the inactive half and committed by frame_end. Staged strings such as Text_Result.value borrow staging storage and are valid only this frame; after frame_end reports committed, copy app state (for example into a fixed buffer) before the next frame_begin. frame_end paints damage and arms an acknowledgement gate: present then call context_present_ack(true) to clear painted damage or false to retain it before the next dispatch or frame_begin."
-  errors: "Error is a union #shared_nil of Ui_Error and runtime.Allocator_Error. Ui_Error covers Bad_Config, Bad_Handle, Bad_Id, Duplicate_Id, Frame_Order, Out_Of_Nodes, Out_Of_Strings, Bad_Scale, Bad_Theme, Bad_Input and Text_Failed; widget calls also report frame-order and layout failures."
+  purpose: "Build a UI from primitive calls into a caller-owned pixel surface. The core handles layout, input, focus and painting."
+  use_when: "Use for a desktop or embedded UI driven by the host's own event loop and pixel buffer."
+  not_when: "Not for windows or an event loop; use onaz:ui/app. Not for font shaping; use onaz:ui/text_bridge. Menus, dialogs and tooltips are in onaz:ui/overlay, onaz:ui/dialog and onaz:ui/tooltip."
+  memory: "The app owns everything bound in Config and keeps it alive as long as the context; the core never grows or frees those slices. The display list allocates its own storage: pair dl.init with dl.destroy. Value pointers are not kept. Borrowed pixels, callbacks and columns must stay valid until frame_end. Strings returned by file_picker are valid for one frame."
+  errors: "Error is a union #shared_nil of Ui_Error and runtime.Allocator_Error. Primitives return no error: frame_end returns the first one and context_error_location says where. Ui_Error includes Bad_Config, Bad_Handle, Bad_Id, Frame_Order, Out_Of_Nodes, Out_Of_Strings, Bad_Scale, Bad_Theme, Bad_Input and Text_Failed."
   example_runs: true
   example: |
     package main
 
     import "core:fmt"
+    import "core:strings"
     import "onaz:gfx/canvas"
-    import ui "onaz:ui"
-    import theme "onaz:ui/theme"
-
-    measure :: proc(_: rawptr, text: string, style: ui.Text_Style) -> (i32, i32, ui.Error) {
-    	return i32(len(text)) * 6, style.size_px, nil
+    import dl "onaz:gfx/display_list"
+    import "onaz:ui"
+    import "onaz:ui/theme"
+    // Stand-in text interface; use onaz:ui/text_bridge for real fonts.
+    measure :: proc(_: rawptr, s: string, style: ui.Text_Style) -> (i32, i32, ui.Error) {
+    	return i32(len(s)) * 6, style.size_px, nil
     }
-
-    draw :: proc(_: rawptr, _: ^canvas.Canvas, _: i32, _: i32, text: string, _: ui.Text_Style, _: canvas.Color, max_w: i32) -> (i32, ui.Error) {
-    	return min(i32(len(text)) * 6, max_w), nil
+    draw :: proc(_: rawptr, _: ^canvas.Canvas, _, _: i32, s: string, _: ui.Text_Style, _: canvas.Color, max_w: i32) -> (i32, ui.Error) {
+    	return min(i32(len(s)) * 6, max_w), nil
     }
-
     metrics :: proc(_: rawptr, style: ui.Text_Style) -> (i32, i32, i32) {
-    	return style.size_px * 4 / 5, style.size_px / 5, style.size_px * 6 / 5
+    	return style.size_px, 0, style.size_px
     }
-
     main :: proc() {
     	th: theme.Theme
     	theme.init(&th)
-    	nodes: [128]ui.Node
-    	damage: [16]canvas.Rect
-    	pixels: [320 * 200]u32
+    	list: dl.List
+    	dl.init(&list)
+    	defer dl.destroy(&list)
+    	nodes: [64]ui.Node
     	sa, sb: [4096]u8
+    	damage: [16]canvas.Rect
+    	c: ui.Context
+    	pixels: [320 * 200]u32
     	text := ui.Text_Iface{measure = measure, draw = draw, metrics = metrics}
-    	ctx: ui.Context
-    	cfg := ui.Config{
-    		nodes = nodes[:], strings_a = sa[:], strings_b = sb[:],
-    		damage = damage[:], theme = &th, text = text,
-    	}
-    	if err := ui.context_init(&ctx, cfg); err != nil { return }
+    	if ui.context_init(&c, {nodes = nodes[:], strings_a = sa[:], strings_b = sb[:], damage = damage[:], display_list = &list, theme = &th, text = text}) != nil { return }
     	name_buf: [64]u8
-    	name_len := 0
-    	_ = ui.frame_begin(&ctx, canvas.canvas_make(pixels[:], 320, 200, 320), 320, 200, 1000)
-    	_ = ui.column(&ctx, "root", {gap = 8, pad = 8})
-    	clicked, _ := ui.button(&ctx, "go", "Save", {kind = .Primary})
-    	edit, _ := ui.text_field(&ctx, "name", string(name_buf[:name_len]), {placeholder = "Name"})
-    	_ = ui.end(&ctx)
-    	committed, _ := ui.frame_end(&ctx)
-    	if committed && edit.changed { name_len = copy(name_buf[:], edit.value) }
-    	if committed && clicked { fmt.println("saved", string(name_buf[:name_len])) }
-    	if ui.context_needs_ack(&ctx) { _ = ui.context_present_ack(&ctx, true) }
+    	name := strings.builder_from_bytes(name_buf[:])
+    	notify := true
+    	if ui.frame_begin(&c, canvas.canvas_make(pixels[:], 320, 200, 320), 320, 200, 1000) != nil { return }
+    	ui.column(&c)
+    	ui.text_field(&c, &name, {placeholder = "Name"})
+    	ui.checkbox(&c, "Notify me", &notify)
+    	save := ui.button(&c, "Save", {kind = .Primary})
+    	ui.end(&c)
+    	committed, err := ui.frame_end(&c)
+    	if err != nil { fmt.eprintln(err, ui.context_error_location(&c)) }
+    	if committed && save { fmt.println("saved", strings.to_string(name), notify) }
+    	if ui.context_needs_ack(&c) { _ = ui.context_present_ack(&c, true) }
     }
   mistakes:
-    - "Applying widget results before frame_end reports committed -> stage side effects and adopt clicked, edited and selected values only after a committed frame."
-    - "Keeping Text_Result.value or other staged strings past the frame -> copy them into app-owned storage before the next frame_begin because they borrow the inactive string half."
-    - "Binding stack arrays that die before the Context does -> keep nodes, strings, damage store, theme and Text_Iface alive until context_reset or teardown; the core never grows or frees them."
-    - "Omitting context_present_ack after frame_end -> present the painted damage, then call context_present_ack(true or false) before dispatching or beginning the next frame."
+    - "Building primitives in a loop that can reorder -> set key from the item, so state follows the item."
+    - "Running a one-time action inside the build -> record the click and act after frame_end reports committed, because a rolled-back frame reports it again."
+    - "Forgetting context_present_ack after a painted frame -> call it before the next dispatch or frame_begin."
+    - "Checking each primitive for errors -> primitives return none; check frame_end and context_error_location."

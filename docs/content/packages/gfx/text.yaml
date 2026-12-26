@@ -126,6 +126,13 @@ api:
       font_bytes := load_font_ttf()
       _, err := text.register_font_memory(&e, "Brand", font_bytes[:], 700)
       _ = err
+  - name: "cap_height"
+    sig: "cap_height :: proc(e: ^Engine) -> i32"
+    brief: "Returns the capital height in the unit of metrics."
+    details: >-
+      Use it to centre text by its capital letters. Zero on a platform without a text backend.
+    example: |
+      cap_h := text.cap_height(&e)
 example: |
   import "onaz:gfx/canvas"
   import "onaz:gfx/text"

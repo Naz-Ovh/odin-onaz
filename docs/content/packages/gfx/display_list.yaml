@@ -1,0 +1,130 @@
+import: "onaz:gfx/display_list"
+name: "display_list"
+path: "lib/gfx/display_list"
+brief: "Retained drawing commands for onaz:gfx/canvas with exact change tracking."
+details: >-
+  Each frame records commands, compares them with the last painted frame, adds the changed area to canvas.Damage and paints only that area. onaz:ui records its frames into a List given in ui.Config. No OS code.
+platforms: [linux, windows, darwin]
+wasm_safe: true
+status: "stable"
+depends: ["onaz:gfx/canvas"]
+guide: "gfx-canvas"
+highlights:
+  - "Partial repaint gives the same pixels as a full repaint."
+  - "A repeated frame of equal or smaller size allocates nothing."
+  - "Clips, scroll layers, opacity groups, text and custom commands."
+api:
+  - name: "init"
+    sig: "init :: proc(l: ^List, allocator := context.allocator)"
+    brief: "Binds an allocator to a List."
+    example: |
+      list: dl.List
+      dl.init(&list)
+      defer dl.destroy(&list)
+  - name: "destroy"
+    sig: "destroy :: proc(l: ^List)"
+    brief: "Releases all storage of the List."
+    example: |
+      dl.destroy(&list)
+  - name: "begin"
+    sig: "begin :: proc(l: ^List, width, height: i32)"
+    brief: "Starts recording a frame."
+    details: >-
+      The last committed frame stays until commit.
+    example: |
+      dl.begin(&list, 640, 400)
+  - name: "fill_rect"
+    sig: "fill_rect :: proc(l: ^List, r: canvas.Rect, color: canvas.Color)"
+    brief: "Records a filled rectangle."
+    details: >-
+      The other shape calls follow the canvas names and parameter order.
+    example: |
+      dl.fill_rect(&list, {8, 8, 20, 12}, color)
+  - name: "text"
+    sig: "text :: proc(l: ^List, bounds: canvas.Rect, x, baseline: i32, str: string, color: canvas.Color, max_w: i32, font: u64)"
+    brief: "Records a text command with a copy of the string."
+    details: >-
+      paint calls the Text_Proc for it. bounds must include marks outside the nominal box.
+    example: |
+      dl.text(&list, {8, 8, 200, 20}, 8, 24, "Hello", color, 200, 0)
+  - name: "custom"
+    sig: "custom :: proc(l: ^List, bounds: canvas.Rect, version: u64, draw: Custom_Proc, user: rawptr)"
+    brief: "Records an app callback."
+    details: >-
+      A new version reports a change. The callback must honour the clip.
+    example: |
+      dl.custom(&list, rect, version, draw_chart, &data)
+  - name: "push_clip"
+    sig: "push_clip :: proc(l: ^List, rect: canvas.Rect) -> bool"
+    brief: "Clips the following commands."
+    details: >-
+      Pair it with pop_clip.
+    example: |
+      if dl.push_clip(&list, rect) { _ = dl.pop_clip(&list) }
+  - name: "push_opacity"
+    sig: "push_opacity :: proc(l: ^List, opacity: u8) -> bool"
+    brief: "Fades the following commands as a group."
+    details: >-
+      Pair it with pop_opacity. Overlapping commands show through each other.
+    example: |
+      if dl.push_opacity(&list, 128) { _ = dl.pop_opacity(&list) }
+  - name: "changed"
+    sig: "changed :: proc(l: ^List, d: ^canvas.Damage) -> Error"
+    brief: "Adds the changed area of the recorded frame to the damage tracker."
+    details: >-
+      On Out_Of_Memory or Unbalanced the repaint covers the surface.
+    example: |
+      err := dl.changed(&list, &damage)
+  - name: "paint"
+    sig: "paint :: proc(l: ^List, c: ^canvas.Canvas, rects: []canvas.Rect, draw_text: Text_Proc = nil, text_user: rawptr = nil) -> Error"
+    brief: "Paints the recorded frame inside the rects."
+    example: |
+      err := dl.paint(&list, &c, canvas.damage_rects(&damage))
+  - name: "commit"
+    sig: "commit :: proc(l: ^List)"
+    brief: "Makes the recorded frame the last painted frame."
+    details: >-
+      A frame whose recording or paint failed is ignored.
+    example: |
+      dl.commit(&list)
+example: |
+  dl.begin(&list, 64, 48)
+  dl.fill_rect(&list, {0, 0, 64, 48}, background)
+  _ = dl.changed(&list, &damage)
+  _ = dl.paint(&list, &c, canvas.damage_rects(&damage))
+  dl.commit(&list)
+ai:
+  purpose: "Record drawing commands, find what changed and repaint only that."
+  use_when: "Use for custom rendering that redraws often and changes little, and to give onaz:ui its required list."
+  not_when: "Not for one-time drawing; use onaz:gfx/canvas."
+  memory: "The List owns its storage from the init allocator; call destroy. text copies the string. Image pixels stay caller-owned until the commit of the next frame."
+  errors: "Error is an enum: None, Out_Of_Memory, Unbalanced, Bad_Damage, Bad_Input, Not_Recording."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:gfx/canvas"
+    import dl "onaz:gfx/display_list"
+
+    main :: proc() {
+    	pixels: [64 * 48]u32
+    	c := canvas.canvas_make(pixels[:], 64, 48, 64)
+    	store: [16]canvas.Rect
+    	damage: canvas.Damage
+    	if canvas.damage_init(&damage, store[:], 64, 48) != .None { return }
+    	list: dl.List
+    	dl.init(&list)
+    	defer dl.destroy(&list)
+
+    	dl.begin(&list, 64, 48)
+    	dl.fill_rect(&list, {8, 8, 20, 12}, canvas.rgba(220, 80, 60, 255))
+    	if dl.changed(&list, &damage) != .None { return }
+    	if dl.paint(&list, &c, canvas.damage_rects(&damage)) != .None { return }
+    	dl.commit(&list)
+    	fmt.println(len(canvas.damage_rects(&damage)))
+    }
+  mistakes:
+    - "Skipping commit after a painted frame -> commit it, or the next changed reports the whole surface."
+    - "Never resetting the damage tracker -> call canvas.damage_reset between frames."
+    - "Changing image pixels in place -> pass a new version so the change is seen."

@@ -14,7 +14,7 @@ details: >-
 platforms: [linux, windows, darwin]
 wasm_safe: false
 status: "stable"
-depends: ["onaz:gfx/canvas", "onaz:platform", "onaz:ui", "onaz:ui/theme"]
+depends: ["onaz:gfx/canvas", "onaz:platform", "onaz:platform/preferences", "onaz:ui", "onaz:ui/theme"]
 guide: "gfx-app"
 highlights:
   - "Ready-made run loop or custom step loop with zero idle CPU when no animation or deadline is armed."
@@ -135,7 +135,7 @@ example: |
 ai:
   purpose: "Run a managed multi-window UI loop or use standalone monotonic clock, platform-to-UI event translation and draw-in-place frame helpers."
   use_when: "Use when building an onaz:ui application: run Runner for managed windows and idle-safe waits, drive step from a custom loop, or reuse the clock, event conversion and Frame_Target helpers."
-  not_when: "Not for headless UI model logic or custom widget code; use onaz:ui directly. Not for native window APIs without onaz:platform."
+  not_when: "Not for headless UI model logic or custom primitive code; use onaz:ui directly. Not for native window APIs without onaz:platform."
   memory: "runner_init allocates the runner window list and may create and own a Platform; open_window allocates per-window UI slabs and callbacks borrow caller data. runner_destroy closes windows and frees owned Platform and slabs. frame_target_init binds an allocator for the lazily allocated fallback buffer freed with frame_target_destroy."
   errors: "Callbacks return ui.Error (union #shared_nil of Ui_Error and runtime.Allocator_Error). runner_init and open_window return bool; platform and UI failures surface through callback errors or step returning false."
   example_runs: true
