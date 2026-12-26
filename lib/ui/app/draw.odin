@@ -148,6 +148,7 @@ draw_window :: proc(r: ^Runner, w: ^Window, time_ns: u64 = 0, refresh_ns: u64 = 
 		r.fatal = true
 		return
 	}
+	start_preferences(r)
 	retry := again || anim_wake_needed_ns(&w.ctx, now_ns())
 	if attempt.err == nil {
 		clear_logged_error(r, w)

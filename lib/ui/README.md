@@ -372,7 +372,9 @@ arm a one-shot timeout of `at_ms - now`; on the wake call
 first `context_tick`, transitions settle instantly, so
 single-frame snapshot renders are byte-identical to the
 settled look. `context_set_reduced_motion` flips the flag at
-runtime (snaps in-flight transitions and damages all).
+runtime (snaps in-flight transitions and damages all). `ui/app`
+calls it for every window when the system's own reduced-motion
+setting changes (`onaz:platform/preferences`).
 
 ## Accessibility (U10)
 

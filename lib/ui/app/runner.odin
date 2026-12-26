@@ -7,6 +7,7 @@ package app
 import "base:runtime"
 import "onaz:gfx/canvas"
 import plat "onaz:platform"
+import "onaz:platform/preferences"
 import ui "onaz:ui"
 import theme "onaz:ui/theme"
 
@@ -52,6 +53,8 @@ Runner :: struct {
 	fatal:         bool,
 	logged_error:        ui.Error,
 	logged_error_window: plat.Window_Handle,
+	preferences:         preferences.Watcher,
+	preferences_started: bool,
 }
 
 // Runner_Config initializes Runner. Leave platform nil to have
@@ -106,6 +109,7 @@ runner_destroy :: proc(r: ^Runner) {
 	if r.windows != nil {
 		delete(r.windows)
 	}
+	preferences.stop(&r.preferences)
 	if r.owns_platform && r.platform != nil {
 		plat.platform_destroy(r.platform)
 	}

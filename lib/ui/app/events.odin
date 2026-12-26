@@ -84,9 +84,7 @@ process_platform_event :: proc(r: ^Runner, ev: plat.Event, stamp_ms: u64) {
 			}
 		}
 	case plat.External_Ready:
-		if r.cb.on_external != nil {
-			r.cb.on_external(r, e.token)
-		}
+		handle_external(r, e)
 	case plat.Wake:
 		for w in r.windows {
 			request_frame(r, w)

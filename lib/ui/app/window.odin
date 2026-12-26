@@ -5,6 +5,7 @@ package app
 import "onaz:gfx/canvas"
 import dl "onaz:gfx/display_list"
 import plat "onaz:platform"
+import "onaz:platform/preferences"
 import ui "onaz:ui"
 
 // Default per-window ui storage slab sizes (override in Window_Spec).
@@ -172,6 +173,7 @@ window_ui_config :: proc(r: ^Runner, w: ^Window) -> ui.Config {
 		theme = r.theme,
 		text = r.text,
 		anims = w.anims,
+		reduced_motion = preferences.current(&r.preferences).reduced_motion,
 		clipboard = clipboard_iface(w),
 		shortcuts = w.shortcuts,
 		undo_snaps = w.undo_snaps,
@@ -383,11 +385,9 @@ wait_first_configure :: proc(r: ^Runner, w: ^Window) -> bool {
 					}
 				}
 			case plat.External_Ready:
-				if r.cb.on_external != nil {
-					r.cb.on_external(r, e.token)
-					if !window_live(r, w) {
-						return false
-					}
+				handle_external(r, e)
+				if !window_live(r, w) {
+					return false
 				}
 			}
 		}
