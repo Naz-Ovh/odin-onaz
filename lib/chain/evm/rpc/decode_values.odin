@@ -121,7 +121,7 @@ decode_log_value :: proc(p: ^Decode_Parser) -> (Log, Decode_Error) {
 		return fast, ferr
 	}
 	out: Log
-	if err := decode_object_fields(p, &out, LOG_FIELDS[:]); err != .None {
+	if err := decode_log_fields(p, &out); err != .None {
 		log_destroy(&out, p.allocator)
 		return {}, err
 	}

@@ -37,6 +37,12 @@ Decode_Field :: struct {
 // decode_field_optional reads one nullable Maybe field, consuming null.
 @(private, require_results)
 decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind: Decode_Field_Kind) -> Decode_Error {
+	#partial switch kind {
+	case .Opt_Hash:
+		return decode_fast_opt_hash(p, (^Maybe(types.Hash))(dst))
+	case .Opt_U64:
+		return decode_fast_opt_u64(p, (^Maybe(u64))(dst))
+	}
 	json_kind, kerr := decode_peek(p)
 	if kerr != .None {
 		return kerr
@@ -51,18 +57,6 @@ decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind
 			return err
 		}
 		(^Maybe(types.Address))(dst)^ = v
-	case .Opt_Hash:
-		v, err := decode_read_hash_kind(p, json_kind)
-		if err != .None {
-			return err
-		}
-		(^Maybe(types.Hash))(dst)^ = v
-	case .Opt_U64:
-		v, err := decode_read_u64_kind(p, json_kind)
-		if err != .None {
-			return err
-		}
-		(^Maybe(u64))(dst)^ = v
 	case .Opt_U256:
 		v, err := decode_read_u256_kind(p, json_kind)
 		if err != .None {
@@ -75,8 +69,8 @@ decode_field_optional :: #force_inline proc(p: ^Decode_Parser, dst: rawptr, kind
 			return err
 		}
 		(^Maybe([]u8))(dst)^ = v
-	case .Address, .Hash, .U64, .U256, .Bool, .Bytes, .F64, .Topics,
-		.Logs, .Block_Transactions, .Receipt, .Raw_Object:
+	case .Opt_Hash, .Opt_U64, .Address, .Hash, .U64, .U256, .Bool, .Bytes,
+		.F64, .Topics, .Logs, .Block_Transactions, .Receipt, .Raw_Object:
 		return Decode_Error.Wrong_Type
 	}
 	return nil
@@ -92,7 +86,10 @@ decode_field_nested :: #force_inline proc(
 ) -> Decode_Error {
 	switch kind {
 	case .Topics:
-		topics, err := decode_topics_value(p)
+		topics, handled, err := decode_topics_fast(p)
+		if !handled {
+			topics, err = decode_topics_value(p)
+		}
 		if err != .None {
 			return err
 		}

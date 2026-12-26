@@ -47,6 +47,7 @@ Decode_Parser :: struct {
 	cursor:    njson.Cursor,
 	allocator: runtime.Allocator,
 	scratch:   [dynamic]u8,
+	log_order: Log_Order_State,
 }
 
 @(private)
@@ -384,22 +385,6 @@ decode_read_address :: proc(p: ^Decode_Parser) -> (types.Address, Decode_Error) 
 		return {}, kerr
 	}
 	return decode_read_address_kind(p, kind)
-}
-
-@(private, require_results)
-decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Decode_Error) {
-	kind, kerr := decode_peek(p)
-	if kerr != .None {
-		return false, kerr
-	}
-	if kind != .Bool {
-		return false, Decode_Error.Wrong_Type
-	}
-	v, err := njson.cursor_read_bool(&p.cursor)
-	if err.code != .None {
-		return false, decode_syntax_error(err)
-	}
-	return v, nil
 }
 
 @(private, require_results)

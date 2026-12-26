@@ -5,8 +5,10 @@ import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
 
 // decode_fast_key consumes a compact expected field key plus colon.
+// #no_bounds_check proof: pos+klen+3 < n is checked before each src byte,
+// and key byte loads stay inside key because klen covers every offset.
 @(private, require_results)
-decode_fast_key :: #force_inline proc(p: ^Decode_Parser, first: bool, key: string) -> bool {
+decode_fast_key :: #force_inline proc(p: ^Decode_Parser, first: bool, key: string) -> bool #no_bounds_check {
 	c := &p.cursor
 	src := c.src
 	pos := c.pos
@@ -69,16 +71,37 @@ decode_fast_key :: #force_inline proc(p: ^Decode_Parser, first: bool, key: strin
 @(private, require_results)
 decode_fast_opt_u64 :: #force_inline proc(p: ^Decode_Parser, out: ^Maybe(u64)) -> Decode_Error {
 	c := &p.cursor
-	if c.pos < len(c.src) && c.src[c.pos] == 'n' {
-		if err := decode_take_null(p); err != .None {
-			return err
+	if c.pos < len(c.src) {
+		ch := c.src[c.pos]
+		if ch == 'n' {
+			if err := decode_take_null(p); err != .None {
+				return err
+			}
+			out^ = nil
+			return .None
 		}
-		out^ = nil
-		return .None
-	}
-	if c.pos < len(c.src) && c.src[c.pos] == '"' {
-		v: u64
-		if decode_raw_u64(p, &v) {
+		if ch == '"' {
+			v: u64
+			if decode_raw_u64(p, &v) {
+				out^ = v
+				return .None
+			}
+		} else if ch <= ' ' {
+			kind, kerr := decode_peek(p)
+			if kerr != .None {
+				return kerr
+			}
+			if kind == .Null {
+				if err := decode_take_null(p); err != .None {
+					return err
+				}
+				out^ = nil
+				return .None
+			}
+			v, err := decode_read_u64_kind(p, kind)
+			if err != .None {
+				return err
+			}
 			out^ = v
 			return .None
 		}
@@ -93,17 +116,38 @@ decode_fast_opt_u64 :: #force_inline proc(p: ^Decode_Parser, out: ^Maybe(u64)) -
 @(private, require_results)
 decode_fast_opt_hash :: #force_inline proc(p: ^Decode_Parser, out: ^Maybe(types.Hash)) -> Decode_Error {
 	c := &p.cursor
-	if c.pos < len(c.src) && c.src[c.pos] == 'n' {
-		if err := decode_take_null(p); err != .None {
-			return err
+	if c.pos < len(c.src) {
+		ch := c.src[c.pos]
+		if ch == 'n' {
+			if err := decode_take_null(p); err != .None {
+				return err
+			}
+			out^ = nil
+			return .None
 		}
-		out^ = nil
-		return .None
-	}
-	if c.pos < len(c.src) && c.src[c.pos] == '"' {
-		h: types.Hash
-		if decode_raw_hash(p, &h) {
-			out^ = h
+		if ch == '"' {
+			h: types.Hash
+			if decode_raw_hash(p, &h) {
+				out^ = h
+				return .None
+			}
+		} else if ch <= ' ' {
+			kind, kerr := decode_peek(p)
+			if kerr != .None {
+				return kerr
+			}
+			if kind == .Null {
+				if err := decode_take_null(p); err != .None {
+					return err
+				}
+				out^ = nil
+				return .None
+			}
+			value, err := decode_read_hash_kind(p, kind)
+			if err != .None {
+				return err
+			}
+			out^ = value
 			return .None
 		}
 	}
@@ -181,7 +225,7 @@ decode_log_fast :: proc(p: ^Decode_Parser) -> (out: Log, handled: bool, err: Dec
 		return {}, false, .None
 	}
 	handover :: proc(p: ^Decode_Parser, out: ^Log, seen: u64, first: bool, hint: int) -> (Log, bool, Decode_Error) {
-		err := decode_object_fields_at(p, out, LOG_FIELDS[:], seen, first, hint)
+		err := decode_log_fields_at(p, out, seen, first, hint)
 		if err != .None {
 			log_destroy(out, p.allocator)
 			out^ = {}
@@ -364,8 +408,9 @@ decode_topics_fast :: proc(p: ^Decode_Parser) -> (out: []types.Hash, handled: bo
 }
 
 // decode_fast_bool reads a compact JSON boolean and advances past it.
+// #no_bounds_check proof: each branch checks pos+lit_len <= len(src) first.
 @(private, require_results)
-decode_fast_bool :: #force_inline proc(p: ^Decode_Parser) -> (value: bool, ok: bool) {
+decode_fast_bool :: #force_inline proc(p: ^Decode_Parser) -> (value: bool, ok: bool) #no_bounds_check {
 	c := &p.cursor
 	src := c.src
 	pos := c.pos

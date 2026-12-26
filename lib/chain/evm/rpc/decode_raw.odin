@@ -2,6 +2,7 @@ package evm_rpc
 
 import "base:intrinsics"
 import "core:strings"
+import njson "onaz:encoding/njson"
 import types "onaz:chain/evm/types"
 
 
@@ -352,4 +353,44 @@ decode_raw_key_step :: #force_inline proc(
 	}
 	c.pos = close + 2
 	return index, true, true
+}
+
+// decode_read_bool reads one JSON boolean with a compact literal fast path.
+// #no_bounds_check proof: pos+4/pos+5 <= n guard every literal byte read;
+// later reads go through njson cursor helpers.
+@(private, require_results)
+decode_read_bool :: proc(p: ^Decode_Parser) -> (bool, Decode_Error) #no_bounds_check {
+	c := &p.cursor
+	src := c.src
+	pos := c.pos
+	n := len(src)
+	if pos < n {
+		if ch := src[pos]; ch == 't' && pos + 4 <= n && src[pos + 1] == 'r' &&
+			src[pos + 2] == 'u' && src[pos + 3] == 'e' &&
+			(pos + 4 == n || src[pos + 4] == ' ' || src[pos + 4] == '\t' ||
+				src[pos + 4] == '\n' || src[pos + 4] == '\r' || src[pos + 4] == ',' ||
+				src[pos + 4] == ']' || src[pos + 4] == '}') {
+			c.pos = pos + 4
+			return true, nil
+		} else if ch == 'f' && pos + 5 <= n && src[pos + 1] == 'a' &&
+			src[pos + 2] == 'l' && src[pos + 3] == 's' && src[pos + 4] == 'e' &&
+			(pos + 5 == n || src[pos + 5] == ' ' || src[pos + 5] == '\t' ||
+				src[pos + 5] == '\n' || src[pos + 5] == '\r' || src[pos + 5] == ',' ||
+				src[pos + 5] == ']' || src[pos + 5] == '}') {
+			c.pos = pos + 5
+			return false, nil
+		}
+	}
+	kind, kerr := decode_peek(p)
+	if kerr != .None {
+		return false, kerr
+	}
+	if kind != .Bool {
+		return false, Decode_Error.Wrong_Type
+	}
+	v, err := njson.cursor_read_bool(&p.cursor)
+	if err.code != .None {
+		return false, decode_syntax_error(err)
+	}
+	return v, nil
 }
