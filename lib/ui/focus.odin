@@ -203,6 +203,7 @@ set_focus :: proc(ctx: ^Context, target: i32, visible := true) {
 	}
 	ctx.focus_idx = idx
 	ctx.focus_visible = want_vis
+	ctx.edit = {} // a field shows from its start again
 	if idx >= 0 {
 		ctx.focus_gen = ctx.nodes[idx].generation
 		reveal_focus(ctx, idx)

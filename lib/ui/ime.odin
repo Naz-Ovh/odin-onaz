@@ -17,7 +17,7 @@ IME_CAP :: 512
 
 @(private, require_results)
 ime_eligible_kind :: proc "contextless" (kind: Kind) -> bool {
-	return kind == .Text_Field || kind == .Text_Area || kind == .Number_Input || kind == .Combo_Box
+	return kind == .Text_Field || kind == .Search_Field || kind == .Text_Area || kind == .Number_Input || kind == .Combo_Box
 }
 
 // ime_focused_node returns the focused node when it may take a
@@ -174,6 +174,9 @@ on_ime_commit :: proc(ctx: ^Context, e: Ime_Commit) -> bool {
 		return false
 	}
 	ok2 := edit_insert(ctx, n, string(e.bytes))
+	if ok2 && n.kind == .Combo_Box {
+		combo_after_text_edit(ctx, n)
+	}
 	if ok2 && n.kind == .Text_Area {
 		ta_after_edit(ctx, n)
 	}
@@ -242,28 +245,6 @@ ime_compose_text_area :: proc(ctx: ^Context, n: ^Node, text: string, buf: []u8) 
 	return string(buf[:w])
 }
 
-// text_x_for_ime_caret is the device x of the display caret in
-// a single-line field (committed prefix + preedit prefix). The
-// inactive path is exactly text_x_for_field (icon slot and
-// password mask included, matching the shipped paint).
-text_x_for_ime_caret :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, style: Text_Style) -> i32 {
-	lo, _, active := ime_range(ctx, n)
-	if !active {
-		return text_x_for_field(ctx, n, rect, pad, n.caret, style)
-	}
-	x := text_x_for_field(ctx, n, rect, pad, lo, style)
-	pre := ime_text(ctx)[:clamp(ctx.ime_cb, 0, i32(ctx.ime_len))]
-	if n.c_password {
-		mask_buf: [1024]u8
-		pre = mask_into(mask_buf[:], pre)
-	}
-	w, err := measure_w_cached(ctx, pre, style)
-	if err != nil {
-		return x
-	}
-	return sat_add(x, max(0, w))
-}
-
 // ime_caret_rect reports the focused text caret rectangle in
 // device (physical surface) pixels for the host to anchor the
 // IME candidate window (platform window_set_ime_area). The
@@ -288,7 +269,7 @@ ime_caret_rect :: proc(ctx: ^Context) -> (canvas.Rect, bool) {
 	if n.kind == .Text_Area {
 		return ime_caret_rect_area(ctx, n, rect, pad, style, ta_line_h(ctx))
 	}
-	x := text_x_for_ime_caret(ctx, n, rect, pad, style)
+	x := field_caret_x(ctx, n)
 	top := rect.y + max(0, (rect.h-line_h)/2)
 	w := max(1, scale_px(ctx, 1))
 	return {x, top, w, line_h}, true
@@ -319,12 +300,12 @@ ime_caret_rect_area :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32
 		buf: [4096]u8
 		comp := ime_compose_text_area(ctx, n, text, buf[:])
 		col_off = lo + ctx.ime_cb
-		col := ta_col_px(ctx, comp, col_off, style)
+		col := ta_col_px(ctx, comp, col_off, style) + ta_line_shift(ctx, n, comp, col_off, style)
 		_ = ls
 		top := sat_i32(i64(line) * i64(line_h) - i64(scroll))
 		return {sat_add(interior.x, col), sat_add(interior.y, top), w, line_h}, true
 	}
-	col := ta_col_px(ctx, text, col_off, style)
+	col := ta_col_px(ctx, text, col_off, style) + ta_line_shift(ctx, n, text, col_off, style)
 	top := sat_i32(i64(line) * i64(line_h) - i64(scroll))
 	return {sat_add(interior.x, col), sat_add(interior.y, top), w, line_h}, true
 }

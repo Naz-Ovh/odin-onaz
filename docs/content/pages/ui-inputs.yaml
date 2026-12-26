@@ -37,9 +37,14 @@ blocks:
         name := strings.to_string(a.name)
   - bullets:
       - "text_field: placeholder, password, read_only, invalid, required and a leading icon."
-      - "search_field: the same, plus a hint chip while empty and a clear button while it has text. Clearing empties the builder and counts as a change."
+      - "search_field: the same, typing methods (IME) included, plus a hint chip while empty and a clear button while it has text. Clearing empties the builder and counts as a change."
       - "text_area: rows (default 4), wrap for soft wrapping, read_only and invalid. Enter inserts a newline."
-      - "Editing covers caret moves, Shift selection, Ctrl+word motion, Ctrl+A, and undo and redo with Config.undo_snaps. Ctrl+C, X and V need Config.clipboard."
+      - "Editing covers caret moves, Shift selection, Ctrl+Left, Right, Home, End, Backspace and Delete, Ctrl+A, and undo and redo with Config.undo_snaps. Ctrl+C, X and V need Config.clipboard."
+      - "Double click selects a word and triple click a line (the whole text in a single-line field). A drag after them extends by that unit. Shift+click extends from the anchor."
+      - "A focused single-line field scrolls sideways to keep the caret visible, and shows from its start again when focus leaves."
+      - "A drag held past an edge scrolls, faster the further out. It runs on context_tick and context_next_frame_at; a host that never ticks scrolls one step per pointer move."
+      - "Words and caret steps follow grapheme clusters in every script. A password is one word."
+      - "Fields and text areas place caret, selection and clicks for right-to-left and mixed text when Text_Iface has caret, offset_for_point and selection_rects. On a right-to-left line Left and Right follow the screen, and an overflowing line shows its start."
       - "One paste inserts at most 1024 bytes. A password mask covers at most 1024 bytes. Undo keeps up to 64 snapshots of 4 KiB each and joins a typed word into one step."
       - "With wrap, text_area moves Up and Down over visual lines, and Home and End stop at the visual line."
       - "A password field keeps the real text in the builder and paints '*'. Copy and cut are blocked. read_only stays focusable and copyable. invalid paints the danger border."

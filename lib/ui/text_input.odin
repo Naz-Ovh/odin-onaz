@@ -1,7 +1,9 @@
-// Text input routing and UTF-8 rune stepping for onaz:ui.
+// Text input routing and cluster stepping for onaz:ui.
 // Split from dispatch.odin to keep each file under the line
 // cap; behaviour is unchanged.
 package ui
+
+import "core:unicode/utf8"
 
 on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 	if ctx.focus_idx < 0 || !node_ok(ctx, ctx.focus_idx, ctx.focus_gen) {
@@ -33,7 +35,7 @@ on_text_input :: proc(ctx: ^Context, e: Text_Input) -> bool {
 	return ok
 }
 
-// ---- UTF-8 rune stepping (host cluster stepping overrides it) ----
+// ---- grapheme cluster stepping (host cluster stepping overrides it) ----
 
 rune_len_at :: proc(s: string, off: i32) -> (i32, bool) {
 	if off < 0 || off >= i32(len(s)) {
@@ -87,11 +89,13 @@ next_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
 	if off >= i32(len(text)) {
 		return i32(len(text))
 	}
-	size, ok := rune_len_at(text, off)
-	if !ok {
-		return off + 1
+	// Two ASCII bytes always break between them, except CR LF.
+	if int(off) + 1 >= len(text) || (text[off] < 0x80 && text[off + 1] < 0x80 && text[off] != '\r') {
+		return off + next_rune_len(text, off)
 	}
-	return off + size
+	it := utf8.decode_grapheme_iterator_make(text[off:])
+	cluster, _, _ := utf8.decode_grapheme_iterate(&it)
+	return off + max(1, i32(len(cluster)))
 }
 
 prev_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
@@ -102,26 +106,34 @@ prev_boundary :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
 			return r
 		}
 	}
-	pos: i32 = 0
+	if off <= 0 {
+		return 0
+	}
+	if text[off - 1] < 0x80 && (off < 2 || (text[off - 2] < 0x80 && !(text[off - 2] == '\r' && text[off - 1] == '\n'))) {
+		return off - 1
+	}
+	// A line break is always a boundary, so the walk starts at the line.
+	pos := off - 1
+	for pos > 0 && text[pos - 1] != '\n' {
+		pos -= 1
+	}
 	for pos < off {
-		next := next_boundary_rune(text, pos)
+		next := next_boundary(ctx, text, pos)
 		if next >= off {
-			return pos
+			break
 		}
 		pos = next
 	}
 	return pos
 }
 
-next_boundary_rune :: proc(text: string, off: i32) -> i32 {
+// next_rune_len is the byte length of the rune at off, 0 past the end.
+next_rune_len :: proc(text: string, off: i32) -> i32 {
 	if off >= i32(len(text)) {
-		return i32(len(text))
+		return 0
 	}
 	size, ok := rune_len_at(text, off)
-	if !ok {
-		return off + 1
-	}
-	return off + size
+	return size if ok else 1
 }
 
 // snap_boundary returns the largest rune/cluster boundary <= off.

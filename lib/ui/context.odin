@@ -157,7 +157,7 @@ MAX_PARA_LINES :: 256
 // maps a point relative to the paragraph origin (0,0) back to the
 // nearest byte offset; selection_rects writes one rect per covered
 // line segment. Coordinates are relative to the paragraph origin.
-// step_cluster is optional (nil = core UTF-8 rune stepping fallback):
+// step_cluster is optional (nil = core grapheme cluster stepping):
 // it moves one grapheme cluster from byte offset off in dir (+1/-1)
 // and returns the new offset clamped to [0, len(text)].
 Text_Iface :: struct {
@@ -400,6 +400,8 @@ Context :: struct {
 	ime_ce:     i32,
 	ime_lo:     i32,
 	ime_hi:     i32,
+	// Scroll and selection drag of the one edited input (text_scroll.odin).
+	edit: Edit_State,
 	// Tree-view callback side pool binding (Config.tree_cbs).
 	tree_cbs: []Tree_Entry,
 	// Scroll-blit previous-frame pixels and buffer-age stale rects.

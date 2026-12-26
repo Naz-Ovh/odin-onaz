@@ -367,68 +367,22 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	radius := text_field_radius(ctx, n)
 	focused := idx == ctx.focus_idx && n.generation == ctx.focus_gen && !n.c_disabled
 	paint_field_border(ctx, n, rect, radius, focused)
-	mask_buf: [1024]u8
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := baseline_for(ctx, rect, style)
-	// Caret and preedit selection share the field's centred line.
-	line_top := rect.y + max(0, (rect.h - line_h) / 2)
-	text := committed_text(ctx, n)
 	slot := icon_slot_w(ctx, n.c_icon_ref, 16)
-	max_w := max(0, rect.w - 2 * pad - slot)
-	color := ctx.theme.text
-	// IME preedit (U4): prefix + underlined preedit + suffix,
-	// caret and selection inside the preedit. The committed
-	// buffer (and placeholder when empty-but-composing) is
-	// untouched until commit.
-	if ilo, ihi, ime_on := ime_range(ctx, n); ime_on && !n.c_disabled {
-		if slot > 0 {
-			isize := min(scale_px(ctx, 16), rect.h)
-			if isize > 0 {
-				icol := ctx.theme.muted
-				record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
-			}
+	if slot > 0 {
+		isize := min(scale_px(ctx, 16), rect.h)
+		if isize > 0 {
+			icol := ctx.theme.muted
+			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
-		pre_buf: [1024]u8
-		suf_buf: [1024]u8
-		pre := ime_text(ctx)
-		if n.c_password {
-			pre = mask_into(pre_buf[:], pre)
-		}
-		prefix := text[:ilo]
-		suffix := text[ihi:]
-		if n.c_password {
-			prefix = mask_into(mask_buf[:], text[:ilo])
-			suffix = mask_into(suf_buf[:], text[ihi:])
-		}
-		err := draw_text(ctx, rect.x + pad + slot, base, prefix, style, color, max_w)
-		x := sat_add(rect.x + pad + slot, text_w_or(ctx, prefix, style))
-		// Selection inside the preedit.
-		{
-			slo, shi := ime_disp_sel(ctx, n)
-			if shi > slo {
-				sx0 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_cb, 0, i32(len(pre)))], style))
-				sx1 := sat_add(x, text_w_or(ctx, pre[:clamp(ctx.ime_ce, 0, i32(len(pre)))], style))
-				if sx1 > sx0 {
-					dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
-				}
-			}
-		}
-		if e := draw_text(ctx, x, base, pre, style, color, max(0, max_w - text_w_or(ctx, prefix, style))); e != nil && err == nil {
-			err = e
-		}
-		ime_paint_underline(ctx, x, base, descent, text_w_or(ctx, pre, style), color)
-		x = sat_add(x, text_w_or(ctx, pre, style))
-		if e := draw_text(ctx, x, base, suffix, style, color, max(0, max_w - text_w_or(ctx, prefix, style) - text_w_or(ctx, pre, style))); e != nil && err == nil {
-			err = e
-		}
-		if focused {
-			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-		}
-		return err
 	}
+	if focused {
+		return paint_field_edit(ctx, idx, n, style, ctx.theme.text)
+	}
+	text := committed_text(ctx, n)
+	color := ctx.theme.text
+	mask_buf: [1024]u8
 	display_text := text
 	if n.c_password && len(text) > 0 {
 		display_text = mask_into(mask_buf[:], text)
@@ -439,39 +393,8 @@ paint_text_field :: proc(ctx: ^Context, idx: i32) -> Error {
 		display_text = n.c_ph
 		color = ctx.theme.muted
 	}
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
-	if focused && lo != hi {
-		// Selection highlight: the theme selection token is a
-		// translucent accent-derived tint, so glyphs drawn over
-		// it stay readable in both themes. Clipped to the field
-		// interior (inside the 1px border) as well as the node
-		// clip paint_node already applied.
-		x0 := text_x_for_field(ctx, n, rect, pad, lo, style)
-		x1 := text_x_for_field(ctx, n, rect, pad, hi, style)
-		if x1 > x0 {
-			bw := max(1, scale_px(ctx, 1))
-			interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-			band_y, band_h := field_band(rect, line_h)
-			sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
-			if rect_area(sel) {
-				dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
-			}
-		}
-	}
-	if slot > 0 {
-		isize := min(scale_px(ctx, 16), rect.h)
-		if isize > 0 {
-			icol := ctx.theme.muted
-			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
-		}
-	}
-	err := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w)
-	if focused {
-		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-		dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-	}
-	return err
+	max_w := max(0, rect.w - 2 * pad - slot)
+	return draw_field_rest(ctx, n, display_text, rect.x + pad + slot, baseline_for(ctx, rect, style), style, color, max_w)
 }
 
 text_x_for :: proc(ctx: ^Context, rect: canvas.Rect, pad: i32, text: string, off: i32, style: Text_Style) -> i32 {

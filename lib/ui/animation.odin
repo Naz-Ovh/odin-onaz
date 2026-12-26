@@ -331,8 +331,11 @@ context_tick_ns :: proc(ctx: ^Context, now_ns: u64) -> bool {
 	anim_set_clock_ns(ctx, now_ns)
 	anim_sync(ctx)
 	anim_damage_active(ctx)
+	if ctx.edit.auto {
+		drag_scroll_step(ctx)
+	}
 	_, active := anim_next_deadline(ctx)
-	return active && anim_smooths(ctx)
+	return (active && anim_smooths(ctx)) || ctx.edit.auto
 }
 
 // context_tick injects the host monotonic time in ms.
@@ -354,7 +357,7 @@ context_next_frame_at_ns :: proc(ctx: ^Context) -> (at_ns: u64, active: bool) {
 		end, found = anim_next_deadline(ctx)
 	}
 	// After a write, nodes built before the control still show the old value.
-	if !found && !ctx.redraw_due {
+	if !found && !ctx.redraw_due && !(ctx.edit.auto && ctx.capture_idx >= 0) {
 		return 0, false
 	}
 	cadence := ctx.anim_frame_interval_ns if ctx.anim_frame_interval_ns > 0 else ANIM_FRAME_NS

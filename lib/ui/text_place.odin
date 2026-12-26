@@ -27,12 +27,31 @@ text_baseline :: proc(text: Text_Iface, y, h: i32, style: Text_Style, spare_belo
 // Hebrew, Arabic or another right-to-left script.
 text_is_rtl :: proc(s: string) -> bool {
 	for r in s {
-		switch r {
-		case 0x0590 ..= 0x08ff, 0xfb1d ..= 0xfdff, 0xfe70 ..= 0xfeff, 0x10800 ..= 0x10fff, 0x1e800 ..= 0x1efff:
+		if rune_is_rtl(r) {
 			return true
 		}
 		if unicode.is_letter(r) {
 			return false
+		}
+	}
+	return false
+}
+
+// rune_is_rtl reports a letter or mark of a right-to-left script.
+rune_is_rtl :: #force_inline proc "contextless" (r: rune) -> bool {
+	switch r {
+	case 0x0590 ..= 0x08ff, 0xfb1d ..= 0xfdff, 0xfe70 ..= 0xfeff, 0x10800 ..= 0x10fff, 0x1e800 ..= 0x1efff:
+		return true
+	}
+	return false
+}
+
+// text_has_rtl reports any right-to-left letter, so byte order and
+// screen order may differ.
+text_has_rtl :: proc(s: string) -> bool {
+	for r in s {
+		if r >= 0x590 && rune_is_rtl(r) {
+			return true
 		}
 	}
 	return false

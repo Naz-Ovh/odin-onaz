@@ -108,7 +108,11 @@ ta_bounds_of_line :: proc(text: string, line_in: i32) -> (start: i32, end: i32) 
 // ta_col_px measures the pixel column of off within its line.
 ta_col_px :: proc(ctx: ^Context, text: string, off: i32, style: Text_Style) -> i32 {
 	ls := ta_line_start(text, off)
-	off_c := clamp(off, ls, ta_line_end(text, off))
+	le := ta_line_end(text, off)
+	off_c := clamp(off, ls, le)
+	if field_bidi(ctx, text[ls:le]) {
+		return field_x(ctx, text[ls:le], off_c - ls, style, true)
+	}
 	w, err := measure_w_cached(ctx, text[ls:off_c], style)
 	if err != nil {
 		return 0
@@ -120,6 +124,10 @@ ta_col_px :: proc(ctx: ^Context, text: string, off: i32, style: Text_Style) -> i
 // measured width is closest to target_px (nearest boundary,
 // ties keep the earlier offset, matching caret_from_x).
 ta_off_for_px :: proc(ctx: ^Context, text: string, start: i32, end: i32, target_px: i32, style: Text_Style) -> i32 {
+	if ctx.text.offset_for_point != nil && field_bidi(ctx, text[start:end]) {
+		near, _ := bidi_hit(ctx, text[start:end], target_px, style)
+		return start + near
+	}
 	best := start
 	best_d: i32 = -1
 	pos := start
@@ -203,10 +211,9 @@ ta_goal_reset :: proc(ctx: ^Context, n: ^Node) {
 	text := committed_text(ctx, n)
 	style := text_style(ctx, false)
 	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
-		cx, _, _, _ := para_caret_pos(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, true)
-		n.c_gap_x = cx
+		n.c_gap_x, _ = ta_caret_pos_wrap(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, ta_line_h(ctx))
 	} else {
-		n.c_gap_x = ta_col_px(ctx, text, n.caret, style)
+		n.c_gap_x = ta_col_px(ctx, text, n.caret, style) + ta_line_shift(ctx, n, text, n.caret, style)
 	}
 	n.c_gap_y = 1
 }
@@ -386,14 +393,15 @@ ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focus
 		top := sat_i32(i64(line) * i64(line_h) - i64(scroll))
 		if line_h > 0 && top + line_h > 0 && top < interior.h {
 			top_y := interior.y + top
+			shift := ta_line_shift(ctx, n, display, pos, style)
 			if focused && len(display) > 0 {
-				ta_paint_selection_line(ctx, display, interior, style, pos, end, top_y, line_h, lo, hi)
+				ta_paint_selection_line(ctx, display, interior, style, pos, end, top_y, line_h, lo, hi, shift)
 			}
-			if e := draw_text(ctx, interior.x, top_y + ascent, display[pos:end], style, color, interior.w); e != nil && var_err == nil {
+			if e := draw_text(ctx, interior.x + shift, top_y + ascent, display[pos:end], style, color, interior.w - shift); e != nil && var_err == nil {
 				var_err = e
 			}
 			if ime_on {
-				ta_paint_ime_line(ctx, display, interior, style, pos, end, top_y + ascent, color)
+				ta_paint_ime_line(ctx, display, {interior.x + shift, interior.y, interior.w, interior.h}, style, pos, end, top_y + ascent, color)
 			}
 		}
 		if end >= i32(len(display)) {
@@ -408,37 +416,13 @@ ta_paint_lines :: proc(ctx: ^Context, n: ^Node, idx: i32, display: string, focus
 	return var_err
 }
 
-// ta_paint_ime_line underlines the preedit segment of one
-// display line (display offsets; the committed range is
-// lo..hi with the preedit inserted at lo).
-ta_paint_ime_line :: proc(ctx: ^Context, display: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, base: i32, color: canvas.Color) {
-	plo: i32 = 0
-	if ctx.focus_idx >= 0 {
-		ilo, _, _ := ime_range(ctx, &ctx.nodes[ctx.focus_idx])
-		plo = ilo
-	}
-	phi := plo + i32(ctx.ime_len)
-	seg_lo := max(plo, line_start)
-	seg_hi := min(phi, line_end)
-	if seg_lo >= seg_hi {
-		return
-	}
-	x0 := interior.x + text_w_or(ctx, display[line_start:seg_lo], style)
-	x1 := interior.x + text_w_or(ctx, display[line_start:seg_hi], style)
-	_, descent, _ := ctx.text.metrics(ctx.text.ctx, style)
-	ime_paint_underline(ctx, x0, base, descent, x1 - x0, color)
-}
-
 ta_paint_caret :: proc(ctx: ^Context, n: ^Node, text: string, caret_off: i32, interior: canvas.Rect, style: Text_Style, line_h: i32, scroll: i32) {
-	col := ta_col_px(ctx, text, caret_off, style)
+	col := ta_col_px(ctx, text, caret_off, style) + ta_line_shift(ctx, n, text, caret_off, style)
 	top := sat_i32(i64(ta_line_index(text, caret_off)) * i64(line_h) - i64(scroll))
 	if line_h <= 0 || top + line_h <= 0 || top >= interior.h {
 		return
 	}
-	x := interior.x + col
-	if x >= interior.x && x < interior.x + interior.w {
-		dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-	}
+	ta_fill_caret(ctx, text, interior, interior.x + col, interior.y + top, line_h)
 }
 
 paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
@@ -518,7 +502,8 @@ ta_caret_from_xy :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> i32 {
 	return ta_off_for_px(ctx, text, start, end, target, style)
 }
 
-ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
+ta_pointer_down :: proc(ctx: ^Context, n: ^Node, e: Pointer_Down) -> bool {
+	x, y := e.x, e.y
 	ime_cancel_for(ctx, n)
 	idx := lt_index_of(ctx, n)
 	if g, ok := ta_scrollbar_geom(ctx, idx); ok && rect_contains(g.hit_lane, x, y) {
@@ -535,9 +520,7 @@ ta_pointer_down :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) -> bool {
 		n.scroll_y = i32(clamp(i64(n.scroll_y) + page_delta, 0, i64(g.max_scroll)))
 		return true
 	}
-	n.caret = ta_caret_from_xy(ctx, n, x, y)
-	n.anchor = n.caret
-	ta_goal_reset(ctx, n)
+	ta_press(ctx, n, e)
 	start_capture(ctx, idx, false)
 	n.pressed = true
 	return true
@@ -556,8 +539,7 @@ ta_pointer_move :: proc(ctx: ^Context, n: ^Node, x: i32, y: i32) {
 		}
 		return
 	}
-	n.caret = ta_caret_from_xy(ctx, n, x, y)
-	ta_goal_reset(ctx, n)
+	ta_drag(ctx, n, x, y)
 }
 
 ta_wheel_scroll :: proc(ctx: ^Context, n: ^Node, dy: i32) -> bool {
@@ -590,7 +572,7 @@ ta_move_vertical :: proc(ctx: ^Context, n: ^Node, dir: i32, shift: bool) {
 	line := ta_line_index(text, n.caret)
 	goal := n.c_gap_x
 	if n.c_gap_y != 1 {
-		goal = ta_col_px(ctx, text, n.caret, style)
+		goal = ta_col_px(ctx, text, n.caret, style) + ta_line_shift(ctx, n, text, n.caret, style)
 	}
 	n.c_gap_x = goal
 	n.c_gap_y = 1
@@ -603,7 +585,7 @@ ta_move_vertical :: proc(ctx: ^Context, n: ^Node, dir: i32, shift: bool) {
 		}
 	} else {
 		start, end := ta_bounds_of_line(text, target)
-		n.caret = ta_off_for_px(ctx, text, start, end, goal, style)
+		n.caret = ta_off_for_px(ctx, text, start, end, goal - ta_line_shift(ctx, n, text, start, style), style)
 		if !shift {
 			n.anchor = n.caret
 		}
@@ -650,9 +632,9 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 	#partial switch e.code {
 	case .Left:
 		if e.shift {
-			n.caret = prev_word_offset(ctx, text, n.caret) if e.ctrl else prev_boundary(ctx, text, n.caret)
+			n.caret = word_start_left(ctx, text, n.caret) if e.ctrl else prev_boundary(ctx, text, n.caret)
 		} else if e.ctrl {
-			n.caret = prev_word_offset(ctx, text, n.caret)
+			n.caret = word_start_left(ctx, text, n.caret)
 			n.anchor = n.caret
 		} else if has_sel {
 			n.caret = lo
@@ -675,7 +657,9 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 			n.anchor = n.caret
 		}
 	case .Home:
-		if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		if e.ctrl {
+			n.caret = 0
+		} else if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 			st, _, _ := para_line_bounds(ctx, text, text_style(ctx, false), ta_para_opts(ctx, n, text), n.caret, true)
 			n.caret = st
 		} else {
@@ -685,7 +669,9 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 			n.anchor = n.caret
 		}
 	case .End:
-		if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
+		if e.ctrl {
+			n.caret = i32(len(text))
+		} else if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 			_, en, _ := para_line_bounds(ctx, text, text_style(ctx, false), ta_para_opts(ctx, n, text), n.caret, true)
 			n.caret = en
 		} else {
@@ -704,8 +690,9 @@ ta_move_horizontal :: proc(ctx: ^Context, n: ^Node, e: Key, text: string, lo: i3
 // Right by cluster (Ctrl by word), Up/Down by line preserving
 // the goal column, Home/End at the current line's bounds,
 // Shift extends the selection, Ctrl+A selects all.
-ta_text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
+ta_text_key :: proc(ctx: ^Context, n: ^Node, key: Key) -> bool {
 	text := committed_text(ctx, n)
+	e := ta_visual_key(text, n.caret, key)
 	lo := min(n.caret, n.anchor)
 	hi := max(n.caret, n.anchor)
 	has_sel := lo != hi

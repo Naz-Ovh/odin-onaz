@@ -98,7 +98,6 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)
 	base := baseline_for(ctx, rect, style)
 	reserve := search_right_w(ctx, n)
 	if reserve > 0 {
@@ -113,47 +112,20 @@ paint_search_field :: proc(ctx: ^Context, idx: i32) -> Error {
 			record_icon_ref(ctx.dl, n.c_icon_ref, rect.x + pad, rect.y + (rect.h - isize) / 2, isize, icol)
 		}
 	}
-	text := committed_text(ctx, n)
-	color := ctx.theme.text
-	display_text := text
-	if len(display_text) == 0 {
-		display_text = n.c_ph
-		color = ctx.theme.muted
-	}
-	lo := min(n.caret, n.anchor)
-	hi := max(n.caret, n.anchor)
-	err := search_paint_selection(ctx, n, rect, pad, lo, hi, line_h, focused)
-	if err2 := draw_text(ctx, rect.x + pad + slot, base, display_text, style, color, max_w); err2 != nil && err == nil {
-		err = err2
-	}
+	err: Error = nil
 	if focused {
-		cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-		top := rect.y + max(0, (rect.h - line_h) / 2)
-		dl.fill_rect(ctx.dl, {cx, top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
+		err = paint_field_edit(ctx, idx, n, style, ctx.theme.text)
+	} else {
+		display_text := committed_text(ctx, n)
+		color := ctx.theme.text
+		if len(display_text) == 0 {
+			display_text = n.c_ph
+			color = ctx.theme.muted
+		}
+		err = draw_field_rest(ctx, n, display_text, rect.x + pad + slot, base, style, color, max_w)
 	}
 	search_paint_adornment(ctx, n)
 	return err
-}
-
-// search_paint_selection highlights the caret selection range.
-search_paint_selection :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32, lo: i32, hi: i32, line_h: i32, focused: bool) -> Error {
-	if !focused || lo == hi {
-		return nil
-	}
-	style := committed_style(ctx, n, false)
-	x0 := text_x_for_field(ctx, n, rect, pad, lo, style)
-	x1 := text_x_for_field(ctx, n, rect, pad, hi, style)
-	if x1 <= x0 {
-		return nil
-	}
-	bw := max(1, scale_px(ctx, 1))
-	interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-	band_y, band_h := field_band(rect, line_h)
-	sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
-	if rect_area(sel) {
-		dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
-	}
-	return nil
 }
 
 // search_paint_adornment paints the hint chip or clear glyph.

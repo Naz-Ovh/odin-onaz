@@ -18,8 +18,8 @@ ta_wrap_flag :: proc(ctx: ^Context, n: ^Node) -> bool {
 // the paragraph-relative caret x, restored on the target line.
 ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text_Style, dir: i32, shift: bool) {
 	opts := ta_para_opts(ctx, n, text)
-	cx, cy, ch, cur_line := para_caret_pos(ctx, text, style, opts, n.caret, true)
-	_ = cy
+	_, _, _, cur_line := para_caret_pos(ctx, text, style, opts, n.caret, true)
+	cx, _ := ta_caret_pos_wrap(ctx, text, style, opts, n.caret, ta_line_h(ctx))
 	goal := n.c_gap_x
 	if n.c_gap_y != 1 {
 		goal = cx
@@ -41,12 +41,11 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 		}
 	} else {
 		ty := target * line_h + line_h / 2
-		n.caret = para_offset_for_pt(ctx, text, style, opts, goal, ty)
+		n.caret = ta_wrap_off(ctx, n, text, style, opts, goal, target, ty)
 		if !shift {
 			n.anchor = n.caret
 		}
 	}
-	_ = ch
 	ta_ensure_caret_visible(ctx, n)
 }
 
@@ -54,6 +53,15 @@ ta_move_vertical_wrap :: proc(ctx: ^Context, n: ^Node, text: string, style: Text
 // lines are line_h apart and not one glyph height as in a paragraph.
 ta_caret_pos_wrap :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Para_Opts, off: i32, line_h: i32) -> (x, y: i32) {
 	cx, _, _, line := para_caret_pos(ctx, text, style, opts, off, true)
+	// Each line is drawn on its own, so mixed text is placed by that line.
+	if field_bidi(ctx, text) {
+		buf: [MAX_PARA_LINES]Para_Line
+		if count := para_layout(ctx, text, style, opts, buf[:]); int(line) < min(count, len(buf)) {
+			l := buf[line]
+			sub := text[l.start:l.end]
+			cx = l.x + field_x(ctx, sub, clamp(off - i32(l.start), 0, i32(len(sub))), style, field_bidi(ctx, sub))
+		}
+	}
 	return cx, sat_i32(i64(line) * i64(line_h))
 }
 
@@ -80,7 +88,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		// start of the next line, where such a selection begins.
 		starts_below := i + 1 < len(lines) && lo >= i32(lines[i + 1].start)
 		if focused && len(display) > 0 && !starts_below {
-			ta_paint_selection_line(ctx, display, interior, style, i32(l.start), i32(l.end), top_y, line_h, lo, hi)
+			ta_paint_selection_line(ctx, display, interior, style, i32(l.start), i32(l.end), top_y, line_h, lo, hi, l.x)
 		}
 		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, interior.w - l.x + LINE_SLACK); e != nil && var_err == nil {
 			var_err = e
@@ -93,10 +101,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		cx, cy := ta_caret_pos_wrap(ctx, display, style, opts, caret_off, line_h)
 		top := sat_i32(i64(cy) - i64(scroll))
 		if line_h > 0 && top + line_h > 0 && top < interior.h {
-			x := interior.x + cx
-			if x >= interior.x && x < interior.x + interior.w {
-				dl.fill_rect(ctx.dl, {x, interior.y + top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-			}
+			ta_fill_caret(ctx, display, interior, interior.x + cx, interior.y + top, line_h)
 		}
 	}
 	return var_err
@@ -143,10 +148,10 @@ ta_paint_border :: proc(ctx: ^Context, n: ^Node, focused: bool) {
 	paint_field_border(ctx, n, rect, scale_px(ctx, ctx.theme.radius), focused)
 }
 
-// ta_paint_selection_line highlights [lo,hi] on one line; a
-// selection continuing past the line end extends to the
-// interior's right edge.
-ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, top_y: i32, line_h: i32, lo: i32, hi: i32) {
+// ta_paint_selection_line highlights [lo,hi] on one line that starts
+// ox into the area; a selection continuing past the line end extends to
+// the interior's right edge.
+ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Rect, style: Text_Style, line_start: i32, line_end: i32, top_y: i32, line_h: i32, lo: i32, hi: i32, ox: i32 = 0) {
 	if lo == hi || lo > line_end || hi < line_start {
 		return
 	}
@@ -155,7 +160,11 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 	if seg_lo >= seg_hi && hi <= line_end {
 		return
 	}
-	x0 := interior.x
+	if field_bidi(ctx, text[line_start:line_end]) && ctx.text.selection_rects != nil {
+		ta_paint_selection_bidi(ctx, text[line_start:line_end], interior, style, ox, top_y, line_h, seg_lo - line_start, seg_hi - line_start, hi > line_end)
+		return
+	}
+	x0 := interior.x + ox
 	if seg_lo > line_start {
 		w, err := measure_w_cached(ctx, text[line_start:seg_lo], style)
 		if err != nil {
@@ -169,7 +178,7 @@ ta_paint_selection_line :: proc(ctx: ^Context, text: string, interior: canvas.Re
 		if err != nil {
 			return
 		}
-		x1 = interior.x + w
+		x1 = interior.x + ox + w
 	}
 	if x1 > x0 {
 		dl.fill_rect(ctx.dl, {x0, top_y, x1 - x0, line_h}, ctx.theme.selection)

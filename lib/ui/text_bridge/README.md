@@ -25,7 +25,8 @@ releases both engines and the cached paragraph layout.
 - `iface(b)` returns `ui.Text_Iface` with `measure`, `draw`, `metrics`
   and the optional paragraph procs `layout`, `caret`, `offset_for_point`
   and `selection_rects`. `step_cluster` stays nil so ui falls back to
-  UTF-8 rune stepping.
+  its own grapheme
+  cluster stepping.
 - Measure/draw/metrics forward directly to `onaz:gfx/text` at the
   requested device-pixel `Text_Style`; a non-positive size falls back to
   13px. An explicit `weight` picks the bold face at 600 and above,

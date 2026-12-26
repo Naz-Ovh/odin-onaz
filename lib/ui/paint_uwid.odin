@@ -25,78 +25,22 @@ paint_combo_box :: proc(ctx: ^Context, idx: i32) -> Error {
 	paint_field_border(ctx, n, rect, rad, focused)
 	pad := cpad_px(ctx, n)
 	style := committed_style(ctx, n, false)
-	_, descent, line_h := ctx.text.metrics(ctx.text.ctx, style)
-	base := baseline_for(ctx, rect, style)
-	line_top := rect.y + max(0, (rect.h - line_h) / 2)
 	chev := combo_chevron_rect(ctx, n)
-	max_w := max(0, rect.w - 2 * pad - chev.w)
-	text := committed_text(ctx, n)
 	color := ctx.theme.text
 	if u32(n.c_style.ink) != 0 {
 		color = n.c_style.ink
 	}
 	err: Error = nil
-	lo, hi, ime_active := ime_range(ctx, n)
-	if ime_active && !n.c_disabled {
-		x := rect.x + pad
-		avail := max_w
-		if e := draw_text(ctx, x, base, text[:lo], style, color, avail); e != nil && err == nil {
-			err = e
-		}
-		x = sat_add(x, text_w_or(ctx, text[:lo], style))
-		pre_w := text_w_or(ctx, ime_text(ctx), style)
-		slo, shi := ime_disp_sel(ctx, n)
-		_ = shi
-		if shi > slo {
-			sx0 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_cb, 0, i32(ctx.ime_len))], style))
-			sx1 := sat_add(x, text_w_or(ctx, ime_text(ctx)[:clamp(ctx.ime_ce, 0, i32(ctx.ime_len))], style))
-			if sx1 > sx0 {
-				dl.fill_rect(ctx.dl, {sx0, line_top, sx1 - sx0, line_h}, ctx.theme.selection)
-			}
-		}
-		if e := draw_text(ctx, x, base, ime_text(ctx), style, color, max(0, avail - (x - rect.x - pad))); e != nil && err == nil {
-			err = e
-		}
-		ime_paint_underline(ctx, x, base, descent, pre_w, color)
-		x = sat_add(x, pre_w)
-		if e := draw_text(ctx, x, base, text[hi:], style, color, max(0, avail - (x - rect.x - pad))); e != nil && err == nil {
-			err = e
-		}
-		if focused {
-			cx := text_x_for_ime_caret(ctx, n, rect, pad, style)
-			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-		}
+	if focused {
+		err = paint_field_edit(ctx, idx, n, style, color)
 	} else {
-		display_text := text
-		dcolor := color
+		display_text := committed_text(ctx, n)
 		if len(display_text) == 0 {
 			display_text = n.c_ph
-			dcolor = ctx.theme.muted
+			color = ctx.theme.muted
 		}
-		if focused && text != "" {
-			slo := min(n.caret, n.anchor)
-			shi := max(n.caret, n.anchor)
-			if slo != shi {
-				x0 := text_x_for_field(ctx, n, rect, pad, slo, style)
-				x1 := text_x_for_field(ctx, n, rect, pad, shi, style)
-				if x1 > x0 {
-					bw := max(1, scale_px(ctx, 1))
-					interior := canvas.Rect{rect.x + bw, rect.y + bw, max(0, rect.w - 2 * bw), max(0, rect.h - 2 * bw)}
-					band_y, band_h := field_band(rect, line_h)
-					sel := rect_inter({x0, band_y, x1 - x0, band_h}, interior)
-					if rect_area(sel) {
-						dl.fill_rect(ctx.dl, sel, ctx.theme.selection)
-					}
-				}
-			}
-		}
-		if e := draw_text(ctx, rect.x + pad, base, display_text, style, dcolor, max_w); e != nil && err == nil {
-			err = e
-		}
-		if focused {
-			cx := text_x_for_field(ctx, n, rect, pad, n.caret, style)
-			dl.fill_rect(ctx.dl, {cx, line_top, max(1, scale_px(ctx, 1)), line_h}, ctx.theme.focus)
-		}
+		max_w := max(0, rect.w - 2 * pad - chev.w)
+		err = draw_field_rest(ctx, n, display_text, rect.x + pad, baseline_for(ctx, rect, style), style, color, max_w)
 	}
 	// Chevron toggle glyph.
 	if chev.w > 0 {

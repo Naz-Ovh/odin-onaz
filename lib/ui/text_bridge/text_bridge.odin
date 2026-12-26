@@ -90,8 +90,8 @@ unload :: proc(b: ^Bridge) {
 // layout with bidi and hit testing; layouts are built on the
 // temp allocator and released before returning, so hosts must
 // free the temp allocator per frame as with the shaping
-// scratch. step_cluster stays nil: ui falls back to UTF-8 rune
-// stepping.
+// scratch. step_cluster stays nil: ui steps by grapheme cluster
+// itself.
 iface :: proc(b: ^Bridge) -> ui.Text_Iface {
 	return ui.Text_Iface{
 		ctx = rawptr(b),

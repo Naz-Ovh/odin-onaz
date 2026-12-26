@@ -1,5 +1,5 @@
 // Text-field editing on the committed segment: insert/delete,
-// caret clamping, pointer-to-caret mapping and word motion.
+// caret clamping and keys (words: text_words.odin, mouse: text_drag.odin).
 package ui
 
 // clamp_caret forces caret/anchor inside text on
@@ -11,66 +11,6 @@ clamp_caret :: proc(ctx: ^Context, n: ^Node, text: string) {
 	}
 	n.caret = snap_boundary(ctx, text, n.caret)
 	n.anchor = snap_boundary(ctx, text, n.anchor)
-}
-
-
-caret_from_x :: proc(ctx: ^Context, n: ^Node, x: i32) -> i32 {
-	text := committed_text(ctx, n)
-	style := text_style(ctx, false)
-	pad := cpad_px(ctx, n) + icon_slot_w(ctx, n.c_icon_ref, 16)
-	target := x - (n.c_rect.x + pad)
-	// Bounded search: collect byte boundaries once (cheap rune or
-	// host cluster steps), then binary-search with O(log n) measure
-	// calls instead of measuring every prefix.
-	bounds: [dynamic]i32 = make([dynamic]i32, context.temp_allocator) // temp-owned
-	append(&bounds, 0)
-	for off: i32 = 0; off < i32(len(text)); {
-		off = next_boundary(ctx, text, off)
-		append(&bounds, off)
-	}
-	measure_w :: proc(ctx: ^Context, n: ^Node, text: string, off: i32, style: Text_Style) -> i32 {
-		src := text[:off]
-		if n.c_password {
-			mask_buf: [1024]u8
-			src = mask_into(mask_buf[:], src)
-		}
-		w, err := measure_w_cached(ctx, src, style)
-		if err != nil {
-			return -1
-		}
-		return w
-	}
-	lo, hi := 0, len(bounds) - 1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		w := measure_w(ctx, n, text, bounds[mid], style)
-		if w < 0 {
-			return n.caret
-		}
-		if w <= target {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
-	}
-	best := bounds[lo]
-	best_w := measure_w(ctx, n, text, best, style)
-	if best_w < 0 {
-		return n.caret
-	}
-	if lo + 1 < len(bounds) {
-		nw := measure_w(ctx, n, text, bounds[lo + 1], style)
-		if nw >= 0 {
-			d0 := best_w - target
-			if d0 < 0 { d0 = -d0 }
-			d1 := nw - target
-			if d1 < 0 { d1 = -d1 }
-			if d1 < d0 {
-				best = bounds[lo + 1]
-			}
-		}
-	}
-	return best
 }
 
 // ---- Text editing on the committed segment ----
@@ -137,168 +77,6 @@ edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bo
 	return true
 }
 
-// ---- Word boundaries (browser-style Ctrl+arrows / word deletion) ----
-
-Char_Class :: enum {
-	Space,
-	Word,
-	Punct,
-}
-
-// decode_rune_at decodes one UTF-8 rune at off; invalid bytes
-// decode as their own byte value with size 1.
-decode_rune_at :: proc(s: string, off: i32) -> (cp: rune, size: i32) {
-	if off < 0 || off >= i32(len(s)) {
-		return 0, 0
-	}
-	b := s[off]
-	if b < 0x80 {
-		return rune(b), 1
-	}
-	sz, ok := rune_len_at(s, off)
-	if !ok {
-		return rune(b), 1
-	}
-	cp = rune(b & u8(0xff >> uint(sz + 1)))
-	for i: i32 = 1; i < sz; i += 1 {
-		cp = (cp << 6) | rune(s[off + i] & 0x3f)
-	}
-	return cp, sz
-}
-
-// classify_rune buckets a code point for word motion: ASCII
-// alphanumerics and underscore are word characters, as are all
-// non-ASCII letters (any code point >= 0x80 outside the space
-// ranges below); everything else printable is punctuation.
-classify_rune :: proc(cp: rune) -> Char_Class {
-	switch cp {
-	case ' ', '\t', '\n', '\r', 0x0b, 0x0c, 0xa0, 0x1680, 0x202f, 0x205f, 0x3000, 0xfeff:
-		return .Space
-	case:
-	}
-	if cp >= 0x2000 && cp <= 0x200a {
-		return .Space
-	}
-	if cp == '_' || (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'z') ||
-	   (cp >= 'A' && cp <= 'Z') || cp >= 0x80 {
-		return .Word
-	}
-	return .Punct
-}
-
-// class_at returns the class of the rune/cluster starting at off
-// (Space past the end, so callers never spin on a boundary).
-class_at :: proc(text: string, off: i32) -> Char_Class {
-	if off < 0 || off >= i32(len(text)) {
-		return .Space
-	}
-	cp, _ := decode_rune_at(text, off)
-	return classify_rune(cp)
-}
-
-// class_before returns the class of the rune/cluster ending at off.
-class_before :: proc(ctx: ^Context, text: string, off: i32) -> Char_Class {
-	off_c := clamp(off, 0, i32(len(text)))
-	if off_c <= 0 {
-		return .Space
-	}
-	return class_at(text, prev_boundary(ctx, text, off_c))
-}
-
-// word_start_left is the Ctrl+Backspace / Ctrl+Left target: skip
-// whitespace left of the caret, then the word or punctuation run
-// left of it (the skipped whitespace is inside the deleted /
-// jumped-over range, matching browser behaviour).
-word_start_left :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	pos := clamp(off_in, 0, i32(len(text)))
-	for pos > 0 && class_before(ctx, text, pos) == .Space {
-		prev := prev_boundary(ctx, text, pos)
-		if prev >= pos {
-			break
-		}
-		pos = prev
-	}
-	if pos <= 0 {
-		return 0
-	}
-	cls := class_before(ctx, text, pos)
-	for pos > 0 && class_before(ctx, text, pos) == cls {
-		prev := prev_boundary(ctx, text, pos)
-		if prev >= pos {
-			break
-		}
-		pos = prev
-	}
-	return pos
-}
-
-// word_end_right is the Ctrl+Delete target: skip whitespace right
-// of the caret, then the following word or punctuation run.
-word_end_right :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	pos := clamp(off_in, 0, i32(len(text)))
-	for pos < i32(len(text)) && class_at(text, pos) == .Space {
-		next := next_boundary(ctx, text, pos)
-		if next <= pos {
-			break
-		}
-		pos = next
-	}
-	if pos >= i32(len(text)) {
-		return pos
-	}
-	cls := class_at(text, pos)
-	for pos < i32(len(text)) && class_at(text, pos) == cls {
-		next := next_boundary(ctx, text, pos)
-		if next <= pos {
-			break
-		}
-		pos = next
-	}
-	return pos
-}
-
-// prev_word_offset is the Ctrl+Left landing spot (start of the
-// previous word / punctuation run).
-prev_word_offset :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	return word_start_left(ctx, text, off_in)
-}
-
-// next_word_offset is the Ctrl+Right landing spot: start of the
-// next word / punctuation run (the current run plus any following
-// whitespace is skipped over).
-next_word_offset :: proc(ctx: ^Context, text: string, off_in: i32) -> i32 {
-	pos := clamp(off_in, 0, i32(len(text)))
-	if pos >= i32(len(text)) {
-		return pos
-	}
-	if class_at(text, pos) == .Space {
-		for pos < i32(len(text)) && class_at(text, pos) == .Space {
-			next := next_boundary(ctx, text, pos)
-			if next <= pos {
-				break
-			}
-			pos = next
-		}
-		return pos
-	}
-	cls := class_at(text, pos)
-	for pos < i32(len(text)) && class_at(text, pos) == cls {
-		next := next_boundary(ctx, text, pos)
-		if next <= pos {
-			break
-		}
-		pos = next
-	}
-	for pos < i32(len(text)) && class_at(text, pos) == .Space {
-		next := next_boundary(ctx, text, pos)
-		if next <= pos {
-			break
-		}
-		pos = next
-	}
-	return pos
-}
-
 // text_key applies one key to a focused text field. Plain
 // Backspace/Delete remove one cluster; with Ctrl they remove a
 // word (see word_start_left / word_end_right); an active
@@ -309,6 +87,11 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 	hi := max(n.caret, n.anchor)
 	has_sel := lo != hi
 	text := committed_text(ctx, n)
+	code := e.code
+	// In right-to-left text the arrows follow the eye, not the bytes.
+	if (code == .Left || code == .Right) && !n.c_password && text_is_rtl(text) {
+		code = .Right if code == .Left else .Left
+	}
 	if !e.down {
 		switch e.code {
 		case .Left, .Right, .Up, .Down, .Home, .End:
@@ -329,7 +112,7 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		}
 		return false
 	}
-	switch e.code {
+	switch code {
 	case .A:
 		if !e.ctrl || e.alt {
 			return false
@@ -356,7 +139,7 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			return edit_delete_range(ctx, n, lo, hi)
 		}
 		if e.ctrl {
-			return edit_delete_range(ctx, n, word_start_left(ctx, text, n.caret), n.caret)
+			return edit_delete_range(ctx, n, word_left(ctx, n, text, n.caret), n.caret)
 		}
 		return edit_delete_range(ctx, n, prev_boundary(ctx, text, n.caret), n.caret)
 	case .Delete:
@@ -364,14 +147,14 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 			return edit_delete_range(ctx, n, lo, hi)
 		}
 		if e.ctrl {
-			return edit_delete_range(ctx, n, n.caret, word_end_right(ctx, text, n.caret))
+			return edit_delete_range(ctx, n, n.caret, word_right_end(ctx, n, text, n.caret))
 		}
 		return edit_delete_range(ctx, n, n.caret, next_boundary(ctx, text, n.caret))
 	case .Left:
 		if e.shift {
-			n.caret = prev_word_offset(ctx, text, n.caret) if e.ctrl else prev_boundary(ctx, text, n.caret)
+			n.caret = word_left(ctx, n, text, n.caret) if e.ctrl else prev_boundary(ctx, text, n.caret)
 		} else if e.ctrl {
-			n.caret = prev_word_offset(ctx, text, n.caret)
+			n.caret = word_left(ctx, n, text, n.caret)
 			n.anchor = n.caret
 		} else if has_sel {
 			n.caret = lo
@@ -382,9 +165,9 @@ text_key :: proc(ctx: ^Context, n: ^Node, e: Key) -> bool {
 		}
 	case .Right:
 		if e.shift {
-			n.caret = next_word_offset(ctx, text, n.caret) if e.ctrl else next_boundary(ctx, text, n.caret)
+			n.caret = word_right(ctx, n, text, n.caret) if e.ctrl else next_boundary(ctx, text, n.caret)
 		} else if e.ctrl {
-			n.caret = next_word_offset(ctx, text, n.caret)
+			n.caret = word_right(ctx, n, text, n.caret)
 			n.anchor = n.caret
 		} else if has_sel {
 			n.caret = hi

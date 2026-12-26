@@ -231,7 +231,7 @@ on_pointer_move :: proc(ctx: ^Context, e: Pointer_Move) -> bool {
 			return true // chevron/row-armed press: no caret drag
 		}
 		if is_text_edit_kind(cap.kind) && !(cap.kind == .Search_Field && ctx.drag_y != 0) {
-			cap.caret = caret_from_x(ctx, cap, e.x)
+			field_drag(ctx, cap, e.x)
 			return true
 		}
 		if cap.kind == .Text_Area {
@@ -310,8 +310,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		return true
 	case .Number_Input:
 		ime_cancel_for(ctx, n)
-		n.caret = caret_from_x(ctx, n, e.x)
-		n.anchor = n.caret
+		field_press(ctx, n, e)
 		start_capture(ctx, hit, false)
 		n.pressed = true
 		return true
@@ -326,8 +325,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 				armed_row = row_pos
 			} else {
 				ime_cancel_for(ctx, n)
-				n.caret = caret_from_x(ctx, n, e.x)
-				n.anchor = n.caret
+				field_press(ctx, n, e)
 			}
 			start_capture(ctx, hit, false)
 			ctx.drag_col = armed_row
@@ -345,18 +343,17 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		return false
 	case .Text_Field:
 		ime_cancel_for(ctx, n)
-		n.caret = caret_from_x(ctx, n, e.x)
-		n.anchor = n.caret
+		field_press(ctx, n, e)
 		start_capture(ctx, hit, false)
 		n.pressed = true
 		return true
 	case .Search_Field:
+		ime_cancel_for(ctx, n)
 		ctx.drag_y = 0
 		if crect, ok := search_clear_rect(ctx, n); ok && rect_contains(crect, e.x, e.y) {
 			ctx.drag_y = 1 // clear-armed press: no caret placement
 		} else {
-			n.caret = caret_from_x(ctx, n, e.x)
-			n.anchor = n.caret
+			field_press(ctx, n, e)
 		}
 		start_capture(ctx, hit, false)
 		n.pressed = true
@@ -367,7 +364,7 @@ on_pointer_down :: proc(ctx: ^Context, e: Pointer_Down) -> bool {
 		n.pressed = true
 		return true
 	case .Text_Area:
-		return ta_pointer_down(ctx, n, e.x, e.y)
+		return ta_pointer_down(ctx, n, e)
 	case .Canvas_View:
 		start_capture(ctx, hit, false)
 		n.pressed = true
@@ -576,5 +573,6 @@ clear_capture :: proc(ctx: ^Context) {
 	ctx.drag_col = -1
 	ctx.capture_button = 0
 	ctx.capture_clicks = 0
+	ctx.edit.auto = false
 }
 

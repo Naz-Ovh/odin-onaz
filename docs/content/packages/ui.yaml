@@ -110,7 +110,7 @@ api:
     sig: "context_tick :: proc(ctx: ^Context, now_ms: u64) -> bool"
     brief: "Gives the context the host clock and advances animations."
     details: >-
-      Call it before dispatching a batch and before frame_begin. Returns true when another frame is needed. An earlier timestamp is ignored. Transitions need Config.anims; without it there is no animation.
+      Call it before dispatching a batch and before frame_begin. Returns true when another frame is needed, also while a selection drag scrolls. An earlier timestamp is ignored. Transitions need Config.anims; without it there is no animation.
     example: |
       _ = ui.context_tick(&c, now_ms)
   - name: "context_next_frame_at"
@@ -428,14 +428,14 @@ api:
     sig: "text_field :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Field_Opts{}, loc := #caller_location) -> (changed: bool)"
     brief: "Draws a single-line editor over a strings.Builder."
     details: >-
-      Returns true when an edit was written to the builder. A builder over a fixed buffer caps the text at its capacity. Options include placeholder, password, read_only, invalid, required and icon.
+      Returns true when an edit was written to the builder. While focused it scrolls sideways to the caret; double click takes a word, triple click all, and Shift+click extends. A builder over a fixed buffer caps the text at its capacity. Options include placeholder, password, read_only, invalid, required and icon.
     example: |
       if ui.text_field(&c, &name, {placeholder = "Name"}) { dirty = true }
   - name: "text_area"
     sig: "text_area :: proc(ctx: ^Context, text: ^strings.Builder, opts := Text_Area_Opts{}, loc := #caller_location) -> (changed: bool)"
     brief: "Draws a multi-line editor over a strings.Builder."
     details: >-
-      rows <= 0 means 4 lines. wrap turns on word wrap. The builder rules are those of text_field.
+      rows <= 0 means 4 lines. wrap turns on word wrap. Double click takes a word, triple click a line, and a drag past the top or bottom scrolls. The builder rules are those of text_field.
     example: |
       ui.text_area(&c, &notes, {rows = 6, wrap = true})
   - name: "search_field"

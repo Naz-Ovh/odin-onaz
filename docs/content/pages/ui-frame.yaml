@@ -164,6 +164,7 @@ blocks:
   - bullets:
       - "Animations need a Config.anims pool. See ui-theme for motion."
       - "context_tick returns whether another frame is needed; Pointer_Down/Up time_ms is for double-click intervals only and never advances the animation clock."
+      - "While a text selection is dragged past an edge, context_tick scrolls and returns true, and context_next_frame_at returns the next step, with or without Config.anims."
       - "context_next_frame_at is safe after dispatch or frame_end; returning (0, false) is the zero-polling idle contract."
       - "context_anim_active reports whether any transition or scroll flight is in flight at the last tick."
   - code:
@@ -210,7 +211,7 @@ blocks:
       onaz:gfx/text. A measure error fails the frame. A draw error fails only
       that run and is reported after the commit.
   - bullets:
-      - "Optional: step_cluster for grapheme stepping (without it ui steps by UTF-8 rune), cap_height to centre one-line text, and the paragraph procs layout, caret, offset_for_point and selection_rects (without them ui wraps with measure)."
+      - "Optional: step_cluster to replace the built-in grapheme cluster stepping, cap_height to centre one-line text, and the paragraph procs layout, caret, offset_for_point and selection_rects (without them ui wraps with measure)."
   - h2: "Pointer, cursor and shortcuts"
   - p: >-
       A press captures the primitive, and only a release with the same button
