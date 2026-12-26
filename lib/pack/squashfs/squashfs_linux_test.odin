@@ -16,8 +16,8 @@ test_squashfs_unsquashfs_roundtrip :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	work, terr := os.make_directory_temp(tmp_base, "onaz-sqfs-*", context.temp_allocator)
 	testing.expect(t, terr == nil, "make_directory_temp")
-	defer _ = os.remove_all(work)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(work)
 
 	big := make([]u8, 150_000, context.temp_allocator)
 	for i in 0 ..< len(big) {

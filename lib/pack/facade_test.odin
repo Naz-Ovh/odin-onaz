@@ -13,8 +13,8 @@ test_single_config_facade :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	work, terr := os.make_directory_temp(tmp_base, "onaz-facade-*", context.temp_allocator)
 	testing.expect(t, terr == nil, "make_directory_temp")
-	defer _ = os.remove_all(work)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(work)
 
 	bin_dir := fmt.tprintf("%s/bin", work)
 	ext_dir := fmt.tprintf("%s/ext/chromium", work)
@@ -98,8 +98,8 @@ test_load_yaml_and_run_all :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	work, terr := os.make_directory_temp(tmp_base, "onaz-yml-pack-*", context.temp_allocator)
 	testing.expect(t, terr == nil, "make_directory_temp")
-	defer _ = os.remove_all(work)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(work)
 
 	bin_dir := fmt.tprintf("%s/bin", work)
 	ext_dir := fmt.tprintf("%s/ext", work)

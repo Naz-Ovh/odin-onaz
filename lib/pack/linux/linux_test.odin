@@ -53,8 +53,8 @@ test_deb_structure :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-deb-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info, files, opts := sample_app()
 	res, err := build_deb(info, files[:], opts, out_dir)
@@ -76,8 +76,8 @@ test_rpm_structure :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-rpm-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info, files, opts := sample_app()
 	res, err := build_rpm(info, files[:], opts, out_dir)
@@ -115,8 +115,8 @@ test_tarball_gzip_and_run_roundtrip :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-run-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info, files, opts := sample_app()
 	tgz_res, terr := build_tarball(info, files[:], opts, .Gzip, out_dir)
@@ -161,8 +161,8 @@ test_install_script_and_zstd_packages :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-script-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	sopts := Script_Options{
 		app_name = "Custom Tool",
@@ -207,8 +207,8 @@ test_appimage_with_stub_runtime :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-appimg-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info, files, opts := sample_app()
 	opts.appimage_runtime = []u8{0x7f, 'E', 'L', 'F', 'A', 'I', 0x02, 0x00}

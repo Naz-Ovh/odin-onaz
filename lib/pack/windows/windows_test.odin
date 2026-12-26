@@ -85,8 +85,8 @@ test_build_msi_native_and_embedded :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-msi-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info := pack.App_Info{
 		name = "Sample App",
@@ -146,8 +146,8 @@ test_pwsh_script_and_windows_manifest :: proc(t: ^testing.T) {
 	tmp_base, _ := os.temp_directory(context.temp_allocator)
 	out_dir, derr := os.make_directory_temp(tmp_base, "onaz-pwsh-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(out_dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(out_dir)
 
 	info := pack.App_Info{name = "Custom Tool", id = "custom-tool", version = "1.0.0"}
 	files := [1]pack.File_Entry{{rel_path = "custom.exe", data = transmute([]u8)string("MZ"), part = "App", executable = true}}

@@ -146,8 +146,8 @@ test_manifest_upsert :: proc(t: ^testing.T) {
 	testing.expect(t, terr == nil, "temp_directory")
 	dir, derr := os.make_directory_temp(tmp_base, "onaz-pack-man-*", context.temp_allocator)
 	testing.expect(t, derr == nil, "make_directory_temp")
-	defer _ = os.remove_all(dir)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(dir)
 
 	parts := make(map[string]Part_Stats, 2, context.temp_allocator)
 	parts["app"] = {size = 100, files = 2}

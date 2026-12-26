@@ -385,8 +385,8 @@ test_ssh_keygen_live :: proc(t: ^testing.T) {
 	if werr != nil {
 		return
 	}
-	defer _ = os.remove_all(work)
 	defer free_all(context.temp_allocator)
+	defer _ = os.remove_all(work)
 	ciphers := []string{"aes256-ctr", "aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"}
 	for cipher, idx in ciphers {
 		path := fmt.tprintf("%s/key_%d", work, idx)
