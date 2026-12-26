@@ -113,7 +113,7 @@ everywhere) and `Tabs_Opts.tab_style` picks the chrome:
 in strong/bold text, inactive labels muted, hover tint, the
 generic focus ring around the strip). Icons are packed into
 the kind-scoped placeholder slot like the labels, so
-`size_of(Node)` stays 1088; segment geometry, hit-testing
+`size_of(Node)` stays 960; segment geometry, hit-testing
 and a11y bounds include the icon slots automatically.
 `split_pane(ratio, opts)` returns `(new_ratio, changed)` the
 same way: it lays out the first two visible children around a
@@ -334,7 +334,7 @@ Optional, caller-owned, zero-idle-cost. Bind storage with
 `Config.anims` (a fixed `[]Anim_Entry` side pool; nil/empty
 disables animation and keeps the settled pre-U12 look) and set
 `Config.reduced_motion` for instant transitions. `Node` is
-unchanged (1088 bytes): entries are keyed by node-id hash plus
+unchanged (960 bytes): entries are keyed by node-id hash plus
 slab index plus generation. The core reads no clock: the host
 injects monotonic milliseconds with `context_tick(&ctx, now_ms)`
 before dispatching a batch and before `frame_begin` (`Pointer_Down`
@@ -389,7 +389,7 @@ hidden, indeterminate), action bits and device-px
 events without re-diffing. Pool overflow truncates and
 sets `A11y_Changes.overflow`. Strings borrow the
 committed half (valid until the next `frame_begin`).
-`size_of(Node)` stays 1088: names/values compute from
+`size_of(Node)` stays 960: names/values compute from
 committed fields; overrides live in the side table.
 
 Names: explicit `opts.name` wins, then the widget label,
@@ -584,13 +584,13 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   Mnemonic letters are not interpreted.
 - `canvas_view(ctx, id, opts)`: app-drawn node. `opts.user` points
   at an app-owned `Canvas_Cbs{draw, event, user}` (stored on the
-  node, so `size_of(Node)` is 1088 bytes (UIS added two 48-byte Style slots; UIM added icon refs, rich-cell and search-hint slots)). Draw gets
+  node, so `size_of(Node)` is 960 bytes (UIS added two 48-byte Style slots; UIM added icon refs, rich-cell and search-hint slots)). Draw gets
   the host canvas clipped to damage intersect node clip, the
   device rect, and intersecting damage; pointer (hover/capture),
   wheel (hover) and key/text (focused, `opts.focusable`) events
   arrive node-relative. `canvas_view_damage(ctx, handle, rel)`
   requests sub-rect redraws (queued when called inside draw).
-- Node size: 1088 bytes (UIS Style slots + UIM slots; other fields remain label wrap flags, text-area
+- Node size: 960 bytes (UIS Style slots + UIM slots; other fields remain label wrap flags, text-area
   wrap flag, menu-bar open/active and canvas size ride
   kind-scoped fields). Context grew 4296 -> 4480 bytes (paint
   rect/phase + canvas damage queue).
@@ -707,7 +707,7 @@ standard vet flags and `-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
   with `select_button`/`button`.
 - A11y: visible virtualized rows/cells materialized (above).
 All zero-value defaults keep the shipped look; `size_of(Node)`
-stays 1088 (selection style rides `c_style`, marker width
+stays 960 (selection style rides `c_style`, marker width
 a kind-scoped field).
 
 ## UWID additions (U4 IME preedit, U11 controls)

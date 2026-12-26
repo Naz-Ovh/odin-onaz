@@ -485,5 +485,5 @@ test_prim_nil_value_is_bad_input :: proc(t: ^testing.T) {
 
 @(test)
 test_prim_node_size :: proc(t: ^testing.T) {
-	testing.expect(t, size_of(Node) == 1088, "Node stays 1088 bytes")
+	testing.expect(t, size_of(Node) == 960, "Node stays 960 bytes")
 }

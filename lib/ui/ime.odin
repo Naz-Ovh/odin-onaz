@@ -7,7 +7,7 @@
 // deliver the platform contract shapes (onaz:platform
 // Ime_Preedit/Ime_Commit): a cleared preedit arrives as empty
 // text with -1/-1 cursors, a commit arrives after the clear.
-// Context storage only: Node stays 1088 bytes.
+// Context storage only: Node stays 960 bytes.
 package ui
 
 import "onaz:gfx/canvas"

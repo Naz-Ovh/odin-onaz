@@ -205,7 +205,7 @@ test_anim_focus_ring_fade :: proc(t: ^testing.T) {
 
 @(test)
 test_anim_pool_key_and_node_size :: proc(t: ^testing.T) {
-	testing.expect(t, size_of(Node) == 1088, "animation state lives in the side pool, Node unchanged")
+	testing.expect(t, size_of(Node) == 960, "animation state lives in the side pool, Node unchanged")
 	r := rig_make(t)
 	defer rig_free(r)
 	rig_anim_enable(t, r, false)

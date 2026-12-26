@@ -290,5 +290,5 @@ test_canvas_view_draw_events_partial_damage :: proc(t: ^testing.T) {
 	// Bad handle is an explicit error, never a silent clamp.
 	bad := canvas_view_damage(&r.ctx, Node_Handle{9999, 1}, {0, 0, 5, 5})
 	testing.expect(t, bad == Ui_Error.Bad_Handle, "stale handle rejected")
-	testing.expect(t, size_of(Node) == 1088, "Node size budget: UI3 kind-scoped storage, UIS Style (48 bytes each), UIM icon refs/rich cells/search hints")
+	testing.expect(t, size_of(Node) == 960, "Node size budget: UI3 kind-scoped storage, UIS Style (48 bytes each), UIM icon refs/rich cells/search hints")
 }

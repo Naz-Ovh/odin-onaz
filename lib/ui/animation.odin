@@ -106,27 +106,37 @@ anim_value_target :: proc(n: ^Node) -> f32 {
 	}
 }
 
-// anim_channel_motion picks the theme speed of one channel.
-anim_channel_motion :: proc(ctx: ^Context, kind: Kind, ch: Anim_Channel) -> (m: motion.Motion, dur: u64) {
+// anim_channel_motion picks one channel's curve and time: the node's
+// own Common_Opts.motion, and the theme's for what that leaves unset.
+anim_channel_motion :: proc(ctx: ^Context, n: ^Node, ch: Anim_Channel) -> (m: motion.Motion, dur: u64) {
 	set: motion.Set
 	if ctx.theme != nil {
 		set = ctx.theme.motion
 	}
+	default_ms: i32 = motion.FAST_MS
+	m = set.fast
 	if ch == .Value {
-		#partial switch kind {
+		#partial switch n.kind {
 		case .Toggle, .Toggle_Switch, .Combo_Box:
-			return set.mid, motion.duration_ns(set.mid, motion.MID_MS)
+			m, default_ms = set.mid, motion.MID_MS
 		case .Progress:
-			return set.slow, motion.duration_ns(set.slow, motion.SLOW_MS)
+			m, default_ms = set.slow, motion.SLOW_MS
 		}
 	}
-	return set.fast, motion.duration_ns(set.fast, motion.FAST_MS)
+	if n.c_motion != 0 {
+		own := committed_motion(ctx, n)
+		if own.ms == 0 {
+			own.ms = m.ms
+		}
+		m = own
+	}
+	return m, motion.duration_ns(m, default_ms)
 }
 
 // anim_step evaluates every channel in flight at the clock time,
 // once per clock step. A finished channel lands exactly on its
 // target and dirties the entry so that frame is painted.
-anim_step :: proc(ctx: ^Context, kind: Kind, e: ^Anim_Entry) {
+anim_step :: proc(ctx: ^Context, n: ^Node, e: ^Anim_Entry) {
 	smooth := anim_smooths(ctx)
 	if smooth && e.eval_ns == ctx.anim_now_ns {
 		return
@@ -136,7 +146,7 @@ anim_step :: proc(ctx: ^Context, kind: Kind, e: ^Anim_Entry) {
 		if e.from[ch] == e.to[ch] {
 			continue
 		}
-		m, dur := anim_channel_motion(ctx, kind, ch)
+		m, dur := anim_channel_motion(ctx, n, ch)
 		elapsed := ctx.anim_now_ns - min(ctx.anim_now_ns, e.start[ch])
 		if !smooth || elapsed >= dur {
 			e.from[ch] = e.to[ch]
@@ -151,17 +161,17 @@ anim_step :: proc(ctx: ^Context, kind: Kind, e: ^Anim_Entry) {
 
 // anim_retarget starts a transition from the value on screen, or
 // lands at once when this transition is instant.
-anim_retarget :: proc(ctx: ^Context, kind: Kind, e: ^Anim_Entry, ch: Anim_Channel, desired: f32) {
+anim_retarget :: proc(ctx: ^Context, n: ^Node, e: ^Anim_Entry, ch: Anim_Channel, desired: f32) {
 	if desired == e.to[ch] {
 		return
 	}
 	e.to[ch] = desired
-	if _, dur := anim_channel_motion(ctx, kind, ch); dur == 0 || !anim_smooths(ctx) {
+	if _, dur := anim_channel_motion(ctx, n, ch); dur == 0 || !anim_smooths(ctx) {
 		e.from[ch], e.val[ch] = desired, desired
 		return
 	}
 	e.from[ch] = e.val[ch]
-	e.start[ch] = ANIM_UNSHOWN if kind == .Combo_Box && ch == .Value else ctx.anim_now_ns
+	e.start[ch] = ANIM_UNSHOWN if n.kind == .Combo_Box && ch == .Value else ctx.anim_now_ns
 }
 
 anim_color_kind :: proc(kind: Kind) -> bool {
@@ -212,16 +222,16 @@ anim_sync_node :: proc(ctx: ^Context, idx: i32) {
 			return
 		}
 	}
-	anim_step(ctx, kind, e)
-	anim_retarget(ctx, kind, e, .Hover, hover_to)
-	anim_retarget(ctx, kind, e, .Press, press_to)
-	anim_retarget(ctx, kind, e, .Focus, focus_to)
+	anim_step(ctx, n, e)
+	anim_retarget(ctx, n, e, .Hover, hover_to)
+	anim_retarget(ctx, n, e, .Press, press_to)
+	anim_retarget(ctx, n, e, .Focus, focus_to)
 	value_to := anim_value_target(n)
 	// A combo list closes at once.
 	if n.c_disabled || (kind == .Progress && n.c_prog_indet) || (kind == .Combo_Box && (!n.c_value || !n.c_visible)) {
 		e.from[.Value], e.to[.Value], e.val[.Value] = value_to, value_to, value_to
 	} else {
-		anim_retarget(ctx, kind, e, .Value, value_to)
+		anim_retarget(ctx, n, e, .Value, value_to)
 	}
 	if e.scroll_on {
 		anim_sync_scroll(ctx, n, e)
@@ -259,12 +269,12 @@ anim_next_deadline :: proc(ctx: ^Context) -> (u64, bool) {
 			continue
 		}
 		if anim_entry_moving(e) && anim_smooths(ctx) {
-			kind := ctx.nodes[e.index].kind
+			n := &ctx.nodes[e.index]
 			for ch in Anim_Channel {
 				if e.from[ch] == e.to[ch] {
 					continue
 				}
-				_, dur := anim_channel_motion(ctx, kind, ch)
+				_, dur := anim_channel_motion(ctx, n, ch)
 				if ctx.anim_now_ns >= e.start[ch] && ctx.anim_now_ns - e.start[ch] < dur {
 					consider(e.start[ch] + dur, &earliest, &found)
 				}

@@ -20,7 +20,7 @@ Text_Field_Opts :: struct {
 // pack_buffer copies a buffer's bytes into the staging segment.
 pack_buffer :: proc(ctx: ^Context, n: ^Node, bytes: string) -> Error {
 	if len(bytes) == 0 {
-		n.s_edit_start = ctx.stage_high
+		n.s_edit_start = i32(ctx.stage_high) // context_init bounds the halves
 		n.s_edit_len = 0
 		return nil
 	}
@@ -28,8 +28,8 @@ pack_buffer :: proc(ctx: ^Context, n: ^Node, bytes: string) -> Error {
 	if err != nil {
 		return latch(ctx, err)
 	}
-	n.s_edit_start = start
-	n.s_edit_len = len(bytes)
+	n.s_edit_start = i32(start)
+	n.s_edit_len = i32(len(bytes))
 	return nil
 }
 
@@ -45,7 +45,7 @@ builder_limit :: #force_inline proc(b: ^strings.Builder) -> i32 {
 
 // text_room is the most bytes n's text may hold; edits never pass it.
 text_room :: #force_inline proc(n: ^Node) -> int {
-	return int(n.c_img_stride) - 1 if n.c_img_stride > 0 else max(int)
+	return int(n.c_limit) - 1 if n.c_limit > 0 else max(int)
 }
 
 // whole_prefix is the longest prefix of s within n bytes that does not
@@ -81,7 +81,7 @@ builder_replace :: proc(b: ^strings.Builder, s: string) -> (whole: bool) {
 stage_input :: proc(ctx: ^Context, n: ^Node, text: ^strings.Builder) -> (edited: bool, err: Error) {
 	committed := committed_text(ctx, n)
 	n.ext_set = false
-	n.s_img_stride = builder_limit(text)
+	n.s_limit = builder_limit(text)
 	if !n.staged_new && n.pending_text && builder_replace(text, committed) {
 		ctx.redraw_due = true
 		return true, pack_buffer(ctx, n, committed)

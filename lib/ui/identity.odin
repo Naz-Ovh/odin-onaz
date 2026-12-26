@@ -19,7 +19,7 @@ Common_Opts :: struct {
 	disabled:    bool,
 	name:        string, // accessible name
 	description: string, // accessible description
-	motion:      motion.Motion, // reserved: not read yet
+	motion:      motion.Motion, // zero = the theme's speed and curve
 	style:       Style,
 }
 
@@ -126,6 +126,41 @@ resolve_at :: proc(ctx: ^Context, #by_ptr common: Common_Opts, kind: Kind, #by_p
 		}
 		n.s_id = packed
 	}
+	if common.motion != {} {
+		at, merr := pack_motion(ctx, common.motion)
+		if merr != nil {
+			latch_at(ctx, merr, loc)
+			return -1, nil
+		}
+		n.s_motion = at
+	}
 	ctx.built_idx = idx
 	return idx, n
+}
+
+// pack_motion copies a set motion into the staging half, so that only
+// a node which sets one pays for it. Returns its offset plus one.
+@(require_results)
+pack_motion :: proc(ctx: ^Context, m: motion.Motion) -> (u32, Error) {
+	value := m
+	// The bytes of a local value: size and lifetime match the copy.
+	at, err := pack_bytes(ctx, (cast([^]u8)&value)[:size_of(value)])
+	if err != nil {
+		return 0, err
+	}
+	return u32(at) + 1, nil
+}
+
+// committed_motion reads back the motion of a node whose c_motion is
+// set; zero when the offset does not fit the half.
+@(require_results)
+committed_motion :: proc(ctx: ^Context, n: ^Node) -> (m: motion.Motion) {
+	half := committed_half(ctx)
+	at := int(n.c_motion) - 1
+	if at < 0 || at > len(half) - size_of(m) {
+		return
+	}
+	// Copied byte by byte, so the half's alignment does not matter.
+	copy((cast([^]u8)&m)[:size_of(m)], half[at:])
+	return
 }

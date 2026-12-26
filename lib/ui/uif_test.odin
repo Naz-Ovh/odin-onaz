@@ -94,7 +94,7 @@ test_uif_sel_style_paint_pixels :: proc(t: ^testing.T) {
 	idx := lt_idx(t, r, "table")
 	n := &r.ctx.nodes[idx]
 	testing.expect_value(t, u32(n.c_style.bg), u32(canvas.Color(0xff204080)))
-	testing.expect_value(t, n.c_img_w, i32(3))
+	testing.expect_value(t, n.c_mark_w, i32(3))
 	rrect := lt_row_rect(&r.ctx, n, 1)
 	mid_y := rrect.y + rrect.h / 2
 	fill_px := r.pixels[mid_y * 200 + (rrect.x + rrect.w - 2)]

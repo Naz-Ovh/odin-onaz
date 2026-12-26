@@ -191,14 +191,14 @@ lt_cell_click_at :: proc(ctx: ^Context, n: ^Node, row: i32, col: i32, x: i32, y:
 // lt_cell_pending_set/get pack the pending cell click into
 // the node's kind-scoped edit_* ints (see file header).
 lt_cell_pending_set :: proc(n: ^Node, row: i32, col: i32, part: Cell_Click_Part, state: Check_State) {
-	n.edit_start = int(row) + 1
-	n.edit_len = int(col)
-	n.edit_cap = int(part) + int(state) * 4
+	n.edit_start = row + 1
+	n.edit_len = col
+	n.edit_cap = i32(part) + i32(state) * 4
 }
 
 lt_cell_pending_get :: proc(n: ^Node) -> (row: int, col: int, part: Cell_Click_Part, state: Check_State, ok: bool) {
 	if n.edit_start <= 0 {
 		return -1, -1, .None, .Unchecked, false
 	}
-	return n.edit_start - 1, n.edit_len, Cell_Click_Part(n.edit_cap % 4), Check_State(n.edit_cap / 4), true
+	return int(n.edit_start) - 1, int(n.edit_len), Cell_Click_Part(n.edit_cap % 4), Check_State(n.edit_cap / 4), true
 }

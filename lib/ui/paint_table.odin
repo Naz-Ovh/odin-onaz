@@ -152,7 +152,7 @@ lt_paint_row_bg :: proc(ctx: ^Context, n: ^Node, row: i32, rect: canvas.Rect) {
 			// Left accent marker (style.border), pinned to the
 			// visible left edge so horizontal scrolling cannot
 			// carry it off-screen.
-			mw := n.c_img_w
+			mw := n.c_mark_w
 			if mw <= 0 {
 				mw = 3
 			}

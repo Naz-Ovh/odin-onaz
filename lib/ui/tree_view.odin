@@ -4,7 +4,7 @@
 // retained node; only visible rows are queried during paint.
 // The row callback rides a caller-owned side pool keyed by
 // node index plus generation (Config.tree_cbs), so Node
-// stays 1088 bytes. Storage is kind-scoped like list:
+// stays 960 bytes. Storage is kind-scoped like list:
 // rows=c_cols, row_h=c_min_first, sel=c_active, pending
 // selection via pending_tab, pending part pack in edit_*
 // (row+1/part|state<<2, like lt_cell_pending). The caller
@@ -173,16 +173,16 @@ a11y_walk_tree_rows :: proc(ctx: ^Context, idx: i32, parent: A11y_Id, parent_ent
 }
 
 tree_pending_set :: proc(n: ^Node, row: i32, part: Tree_Part, state: Check_State) {
-	n.edit_start = int(row) + 1
-	n.edit_len = int(part)
-	n.edit_cap = int(state)
+	n.edit_start = row + 1
+	n.edit_len = i32(part)
+	n.edit_cap = i32(state)
 }
 
 tree_pending_get :: proc(n: ^Node) -> (row: int, part: Tree_Part, state: Check_State, ok: bool) {
 	if n.edit_start <= 0 {
 		return -1, .None, .Unchecked, false
 	}
-	return n.edit_start - 1, Tree_Part(n.edit_len), Check_State(n.edit_cap), true
+	return int(n.edit_start) - 1, Tree_Part(n.edit_len), Check_State(n.edit_cap), true
 }
 
 tree_indent_px :: proc(ctx: ^Context, n: ^Node, row: Tree_Row) -> i32 {
@@ -440,10 +440,10 @@ tree_view :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, g
 	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, -1, 0), loc) {
 		return {}
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true
 	}
-	n.s_img_w = opts.sel_marker_w
+	n.s_mark_w = opts.sel_marker_w
 	if opts.checks != n.c_indet {
 		n.prop_changed = true
 	}

@@ -205,7 +205,7 @@ a11y_change_has :: proc(ctx: ^Context, kind: A11y_Change_Kind, id: A11y_Id) -> b
 test_a11y_off_by_default :: proc(t: ^testing.T) {
 	r := rig_make(t)
 	defer rig_free(r)
-	testing.expect(t, size_of(Node) == 1088, "Node stays 1088 bytes")
+	testing.expect(t, size_of(Node) == 960, "Node stays 960 bytes")
 	testing.expect(t, !a11y_enabled(&r.ctx), "disabled by default")
 	rig_frame(t, r, draw_a11y_small)
 	testing.expect(t, a11y_snapshot(&r.ctx) == nil, "no snapshot while off")

@@ -252,10 +252,10 @@ list :: proc(ctx: ^Context, row_count: int, selected: ^int, user: rawptr, get_ro
 	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, -1, 0), loc) {
 		return {}
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true // kind-scoped: list/table marker width
 	}
-	n.s_img_w = opts.sel_marker_w
+	n.s_mark_w = opts.sel_marker_w
 	passed := lt_clamp_sel(selected^, rows)
 	pending_wins := n.pending_tab_set && !n.staged_new && !opts.disabled && !opts.hidden
 	eff := lt_eff_sel(n, passed, rows, pending_wins)
@@ -317,10 +317,10 @@ table :: proc(ctx: ^Context, columns: []Table_Column, row_count: int, selected: 
 		new_w = max(n.c_size, lt_col_min(columns[n.c_gap_y]))
 		over_col, over_w = col_resized, new_w
 	}
-	if opts.sel_marker_w != n.c_img_w {
+	if opts.sel_marker_w != n.c_mark_w {
 		n.prop_changed = true // kind-scoped: list/table marker width
 	}
-	n.s_img_w = opts.sel_marker_w
+	n.s_mark_w = opts.sel_marker_w
 	if failed(ctx, lt_stage_common(ctx, n, opts.common, rows, row_h, over_col, over_w), loc) {
 		return {}
 	}

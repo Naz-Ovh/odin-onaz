@@ -114,6 +114,7 @@ claim_node :: proc(ctx: ^Context, p: ^Node, n: ^Node, idx: i32, parent: i32, kin
 	n.s_first = -1
 	n.s_last = -1
 	n.s_next = -1
+	n.s_motion = 0
 	n.lookup_scan = n.c_first
 	if p.s_first < 0 {
 		p.s_first = idx
@@ -181,10 +182,6 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_read_only = n.s_read_only
 		n.c_invalid = n.s_invalid
 		n.c_frac = n.s_frac
-		n.c_min_val = n.s_min_val
-		n.c_max_val = n.s_max_val
-		n.c_step_val = n.s_step_val
-		n.c_slider_val = n.s_slider_val
 		n.c_vertical = n.s_vertical
 		n.c_size = n.s_size
 		n.c_disabled = n.s_disabled
@@ -206,20 +203,10 @@ commit_frame :: proc(ctx: ^Context) {
 		n.c_min_first = n.s_min_first
 		n.c_min_second = n.s_min_second
 		n.c_icon_ref = n.s_icon_ref
-		n.c_img_pixels = n.s_img_pixels
-		n.c_img_w = n.s_img_w
-		n.c_img_h = n.s_img_h
-		n.c_img_stride = n.s_img_stride
-		n.c_img_fit = n.s_img_fit
-		n.c_sample = n.s_sample
-		n.c_img_opt_w = n.s_img_opt_w
-		n.c_img_opt_h = n.s_img_opt_h
+		commit_kind_props(n)
+		n.c_motion = n.s_motion
 		n.c_user = n.s_user
-		n.c_get_row = n.s_get_row
-		n.c_get_cell = n.s_get_cell
-		n.c_get_rich = n.s_get_rich
-		n.c_table_cols = n.s_table_cols
-		n.c_sel = n.s_sel
+		n.c_limit = n.s_limit
 		n.c_min_second = n.s_min_second
 		n.c_indet = n.s_indet
 		n.c_grow = n.s_grow
@@ -257,6 +244,29 @@ commit_frame :: proc(ctx: ^Context) {
 	ctx.commit_high = ctx.stage_high
 	ctx.stage_high = 0
 	repair_interaction(ctx)
+}
+
+// commit_kind_props commits the one group of by_kind that n's kind uses.
+commit_kind_props :: #force_inline proc "contextless" (n: ^Node) {
+	#partial switch n.kind {
+	case .Slider, .Number_Input:
+		n.c_min_val, n.c_max_val = n.s_min_val, n.s_max_val
+		n.c_step_val, n.c_slider_val = n.s_step_val, n.s_slider_val
+	case .Image, .Canvas_View:
+		n.c_img_pixels = n.s_img_pixels
+		n.c_img_w, n.c_img_h = n.s_img_w, n.s_img_h
+		n.c_img_stride = n.s_img_stride
+		n.c_img_opt_w, n.c_img_opt_h = n.s_img_opt_w, n.s_img_opt_h
+		n.c_img_fit = n.s_img_fit
+		n.c_sample = n.s_sample
+	case .List, .Table, .Tree_View, .Combo_Box:
+		n.c_get_row = n.s_get_row
+		n.c_get_cell = n.s_get_cell
+		n.c_get_rich = n.s_get_rich
+		n.c_table_cols = n.s_table_cols
+		n.c_sel = n.s_sel
+		n.c_mark_w = n.s_mark_w
+	}
 }
 
 // s_content_w/h read staged content sizes computed by layout. They

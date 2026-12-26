@@ -15,7 +15,7 @@
 // all storage is caller-provided via Config (a11y_nodes /
 // a11y_prev / a11y_changes / a11y_overrides, sized like the
 // PF2/U12 side pools); the core never allocates. Node is
-// unchanged (1088 bytes): everything is computed from
+// unchanged (960 bytes): everything is computed from
 // committed fields at commit time (a11y_map.odin) or held in
 // the override side table (a11y_invoke.odin).
 //

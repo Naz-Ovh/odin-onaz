@@ -6,7 +6,7 @@
 // reports valid=false. Storage is kind-scoped like slider:
 // lo/hi/step/value ride c_min_val/c_max_val/c_step_val/
 // c_slider_val, the text rides the edit buffer shared with
-// text_field, so Node stays 1088 bytes. Changed fires only
+// text_field, so Node stays 960 bytes. Changed fires only
 // on a commit gesture (Enter/arrows/wheel) whose parsed
 // value differs from the value on screen; it is written to value. The last passed value is tracked in
 // c_slider_val so re-passing it never clobbers typed text.

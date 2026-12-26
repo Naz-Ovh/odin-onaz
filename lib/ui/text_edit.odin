@@ -93,7 +93,7 @@ edit_insert :: proc(ctx: ^Context, n: ^Node, input: string) -> bool {
 	undo_snapshot(ctx, n, undo_insert_kind(ctx, bytes, 0))
 	new_len := len(buf) - int(hi - lo) + len(bytes)
 	half := committed_half(ctx)
-	if new_len <= n.edit_cap {
+	if new_len <= int(n.edit_cap) {
 		seg := half[n.edit_start:n.edit_start + n.edit_cap]
 		copy(seg[lo + i32(len(bytes)):new_len], seg[hi:len(buf)])
 		copy(seg[lo:], transmute([]u8)bytes)
@@ -106,11 +106,11 @@ edit_insert :: proc(ctx: ^Context, n: ^Node, input: string) -> bool {
 		copy(dst, transmute([]u8)buf[:lo])
 		copy(dst[lo:], transmute([]u8)bytes)
 		copy(dst[lo + i32(len(bytes)):], transmute([]u8)buf[hi:])
-		n.edit_start = new_start
-		n.edit_cap = new_len
+		n.edit_start = i32(new_start)
+		n.edit_cap = i32(new_len)
 		ctx.commit_high = new_start + new_len
 	}
-	n.edit_len = new_len
+	n.edit_len = i32(new_len)
 	n.caret = lo + i32(len(bytes))
 	n.anchor = n.caret
 	n.pending_text = true
@@ -130,7 +130,7 @@ edit_delete_range :: proc(ctx: ^Context, n: ^Node, lo_in: i32, hi_in: i32) -> bo
 	half := committed_half(ctx)
 	seg := half[n.edit_start:n.edit_start + n.edit_cap]
 	copy(seg[lo:], seg[hi:n.edit_len])
-	n.edit_len -= int(hi - lo)
+	n.edit_len -= hi - lo
 	n.caret = lo
 	n.anchor = lo
 	n.pending_text = true

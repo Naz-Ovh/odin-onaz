@@ -30,7 +30,7 @@ Ui_Error :: enum {
 }
 
 // Kind identifies what a retained node is.
-Kind :: enum {
+Kind :: enum u8 {
 	Root,
 	Column,
 	Row,
@@ -79,7 +79,7 @@ Kind :: enum {
 }
 
 // Align is cross-axis placement inside a row/column.
-Align :: enum {
+Align :: enum u8 {
 	Stretch,
 	Start,
 	Center,
@@ -98,7 +98,7 @@ Button_Kind :: enum {
 // theme.radius, Full is a pill (radius = height/2), Custom uses
 // the per-corner radii on the opts. The zero value is Default, so
 // existing callers keep the shipped look.
-Button_Rounding :: enum {
+Button_Rounding :: enum u8 {
 	Default,
 	Full,
 	Custom,
@@ -494,6 +494,7 @@ context_init :: proc(ctx: ^Context, cfg: Config) -> Error {
 	ctx^ = {}
 	if len(cfg.nodes) < 1 || len(cfg.strings_a) == 0 ||
 	   len(cfg.strings_a) != len(cfg.strings_b) || len(cfg.damage) == 0 ||
+	   len(cfg.strings_a) > int(max(i32)) || // nodes keep i32 text offsets
 	   cfg.display_list == nil ||
 	   cfg.theme == nil || !theme.valid(cfg.theme) ||
 	   cfg.text.measure == nil || cfg.text.draw == nil || cfg.text.metrics == nil {

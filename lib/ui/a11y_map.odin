@@ -2,7 +2,7 @@
 // pure functions of a committed node. Everything here reads
 // only committed node fields (plus the override side table),
 // so the snapshot built in a11y.odin never needs new Node
-// storage and size_of(Node) stays 1088. No allocation.
+// storage and size_of(Node) stays 960. No allocation.
 package ui
 
 // a11y_role maps a widget kind to its accessibility role.

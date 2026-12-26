@@ -93,7 +93,7 @@ test_refresh_uif_pieces :: proc(t: ^testing.T) {
 		rn := &r.s.ctx.nodes[rich_idx]
 		testing.expect(t, u32(rn.c_style.bg) != 0, "selection wash staged")
 		testing.expect(t, u32(rn.c_style.border) != 0, "selection marker staged")
-		testing.expect_value(t, rn.c_img_w, i32(3))
+		testing.expect_value(t, rn.c_mark_w, i32(3))
 	}
 	testing.expect(t, COMPONENT_COUNT == 40, "sidebar count stays frozen at forty")
 }
