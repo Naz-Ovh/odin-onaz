@@ -6,9 +6,9 @@
 "use strict";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { write_overlay, run_cached_odin } = require("../odin_cache.cjs");
 
 const repo_root = path.resolve(__dirname, "..", "..");
 const args = process.argv.slice(2);
@@ -57,7 +57,7 @@ if (!with_client) {
 	replace[path.resolve(__dirname, "api.odin")] = "";
 }
 
-const overlay_path = write_overlay(repo_root, replace);
+const overlay_path = path.join(os.tmpdir(), `onaz-evm-browser-overlay-${process.pid}.json`);
 const odin_args = [
 	check_only ? "check" : "build",
 	path.join(repo_root, "examples", "evm_browser"),
@@ -65,6 +65,9 @@ const odin_args = [
 	"-target:js_wasm32",
 	`-overlay:${overlay_path}`,
 ];
+if (!check_only) {
+	odin_args.push(`-out:${out_path}`);
+}
 if (with_client) {
 	odin_args.push("-define:EVMB_CLIENT=true");
 }
@@ -83,7 +86,14 @@ if (strict) {
 	);
 }
 
-const result = check_only
-	? spawnSync("odin", odin_args, { stdio: "inherit", cwd: repo_root })
-	: run_cached_odin(odin_args, out_path, repo_root);
-process.exitCode = result.status === null ? 1 : result.status;
+try {
+	fs.writeFileSync(overlay_path, JSON.stringify({ Replace: replace }));
+	const result = spawnSync("odin", odin_args, { stdio: "inherit" });
+	process.exitCode = result.status === null ? 1 : result.status;
+} finally {
+	try {
+		fs.unlinkSync(overlay_path);
+	} catch (_err) {
+		// Temporary overlay already gone.
+	}
+}

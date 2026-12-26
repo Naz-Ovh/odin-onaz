@@ -4,9 +4,9 @@
 
 const fs = require("fs");
 const http = require("http");
+const os = require("os");
 const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
-const { write_overlay, run_cached_odin } = require("../../odin_cache.cjs");
 
 const TEST_DIR = __dirname;
 const REPO_ROOT = path.resolve(TEST_DIR, "..", "..", "..");
@@ -93,7 +93,7 @@ function odin_root() {
 	return execFileSync("odin", ["root"], { encoding: "utf8" }).trim();
 }
 
-function test_replace() {
+function write_test_overlay(file_path) {
 	const replace = {};
 	function walk(dir) {
 		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -109,23 +109,39 @@ function test_replace() {
 		}
 	}
 	walk(path.join(REPO_ROOT, "lib"));
-	return replace;
+	fs.writeFileSync(file_path, JSON.stringify({ Replace: replace }));
 }
 
 function build_opt_in_wasm(wasm_path) {
-	const overlay_path = write_overlay(REPO_ROOT, test_replace());
-	const args = [
-		"build",
-		TEST_DIR,
-		`-collection:onaz=${path.join(REPO_ROOT, "lib")}`,
-		"-target:js_wasm32",
-		"-o:speed",
-		`-overlay:${overlay_path}`,
-		...VET,
-	];
-	const result = run_cached_odin(args, wasm_path, REPO_ROOT);
-	if (result.status !== 0) {
-		throw new Error(`odin build failed with exit ${result.status}`);
+	const temp_dir = fs.mkdtempSync(path.join(os.tmpdir(), "onaz-bundler-test-"));
+	const overlay_path = path.join(temp_dir, "overlay.json");
+	try {
+		write_test_overlay(overlay_path);
+		const args = [
+			"build",
+			TEST_DIR,
+			`-collection:onaz=${path.join(REPO_ROOT, "lib")}`,
+			"-target:js_wasm32",
+			"-o:speed",
+			`-overlay:${overlay_path}`,
+			...VET,
+			`-out:${wasm_path}`,
+		];
+		const result = spawnSync("odin", args, { stdio: "inherit" });
+		if (result.status !== 0) {
+			throw new Error(`odin build failed with exit ${result.status}`);
+		}
+	} finally {
+		try {
+			fs.unlinkSync(overlay_path);
+		} catch (_err) {
+			// Already gone.
+		}
+		try {
+			fs.rmdirSync(temp_dir);
+		} catch (_err) {
+			// Already gone.
+		}
 	}
 }
 

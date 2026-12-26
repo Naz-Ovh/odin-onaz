@@ -8,7 +8,6 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { write_overlay, run_cached_odin } = require("../odin_cache.cjs");
 
 const repo_root = path.resolve(__dirname, "..", "..");
 const WASM_EXPORTS = [
@@ -68,7 +67,7 @@ function walk(dir) {
 }
 walk(path.join(repo_root, "lib"));
 
-const overlay_path = write_overlay(repo_root, replace);
+const overlay_path = path.join(os.tmpdir(), `onaz-wallet-browser-overlay-${process.pid}.json`);
 const odin_args = [
 	check_only ? "check" : "build",
 	path.join(repo_root, "examples", "wallet_browser"),
@@ -84,6 +83,7 @@ if (!check_only) {
 		"-lto:thin",
 		"-min-link-libs",
 		`-extra-linker-flags:${EXPORT_LINK_FLAGS}`,
+		`-out:${out_path}`,
 	);
 }
 if (strict) {
@@ -123,14 +123,21 @@ function verify_exports(file) {
 	return matches;
 }
 
-const result = check_only
-	? spawnSync("odin", odin_args, { stdio: "inherit", cwd: repo_root })
-	: run_cached_odin(odin_args, out_path, repo_root);
-process.exitCode = result.status === null ? 1 : result.status;
-if (result.status === 0 && !check_only) {
-	if (!verify_exports(out_path)) {
-		process.exitCode = 1;
-	} else {
-		console.log(`wallet_browser wasm: ${out_path}`);
+try {
+	fs.writeFileSync(overlay_path, JSON.stringify({ Replace: replace }));
+	const result = spawnSync("odin", odin_args, { stdio: "inherit" });
+	process.exitCode = result.status === null ? 1 : result.status;
+	if (result.status === 0 && !check_only) {
+		if (!verify_exports(out_path)) {
+			process.exitCode = 1;
+		} else {
+			console.log(`wallet_browser wasm: ${out_path}`);
+		}
+	}
+} finally {
+	try {
+		fs.unlinkSync(overlay_path);
+	} catch (_err) {
+		// Temporary overlay already gone.
 	}
 }
