@@ -290,6 +290,136 @@ encode_seq_view_at :: proc(
 	return tail_cur, .None
 }
 
+// encode_uint_value_at encodes a uint value as one word.
+@(private, require_results)
+encode_uint_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Uint)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	word := types.u256_to_be_bytes(vv.value)
+	return put_word_at(dst, pos, mode, word)
+}
+
+// encode_int_value_at encodes an int value as one word.
+@(private, require_results)
+encode_int_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Int)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	word := types.u256_to_be_bytes(types.U256{limbs = vv.value.limbs})
+	return put_word_at(dst, pos, mode, word)
+}
+
+// encode_address_value_at encodes an address as one left-padded word.
+@(private, require_results)
+encode_address_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Address)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	word: [WORD_BYTES]u8
+	addr := vv.value
+	copy(word[12:], addr[:])
+	return put_word_at(dst, pos, mode, word)
+}
+
+// encode_bool_value_at encodes a bool as one word.
+@(private, require_results)
+encode_bool_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Bool)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	word: [WORD_BYTES]u8
+	if vv.value {
+		word[31] = 1
+	}
+	return put_word_at(dst, pos, mode, word)
+}
+
+// encode_fixed_bytes_value_at encodes fixed bytes as one right-padded word.
+@(private, require_results)
+encode_fixed_bytes_value_at :: #force_inline proc(size: u8, v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Fixed_Bytes)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	n := int(size)
+	if n > WORD_BYTES {
+		return pos, .Invalid_Type
+	}
+	word: [WORD_BYTES]u8
+	copy(word[:n], vv.data[:n])
+	return put_word_at(dst, pos, mode, word)
+}
+
+// encode_bytes_value_at encodes dynamic bytes with length and padding.
+@(private, require_results)
+encode_bytes_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_Bytes)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	return encode_bytes_tail_at(vv.data, dst, pos, mode)
+}
+
+// encode_string_value_at encodes a string with length and padding.
+@(private, require_results)
+encode_string_value_at :: #force_inline proc(v: Abi_Value, dst: []u8, pos: int, mode: Encode_Mode) -> (int, Error) {
+	vv, ok := v.(Val_String)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	// Same byte length and alignment; read-only during this call, disjoint from dst.
+	return encode_bytes_tail_at(transmute([]u8)vv.value, dst, pos, mode)
+}
+
+// encode_fixed_array_value_at encodes a fixed array under t.
+@(private, require_results)
+encode_fixed_array_value_at :: #force_inline proc(
+	t: Abi_Type,
+	tv: Type_Fixed_Array,
+	v: Abi_Value,
+	dst: []u8,
+	pos: int,
+	mode: Encode_Mode,
+	depth: int,
+	dyn_hint: i8,
+) -> (int, Error) {
+	vv, ok := v.(Val_Array)
+	if !ok {
+		return pos, .Type_Mismatch
+	}
+	if tv.elem == nil {
+		return pos, .Invalid_Type
+	}
+	if tv.len == 0 {
+		return pos, .None
+	}
+	if len(vv.items) != tv.len {
+		return pos, .Invalid_Length
+	}
+	is_dyn := dyn_hint
+	if is_dyn < 0 {
+		is_dyn = 1 if type_is_dynamic(t) else 0
+	}
+	if is_dyn != 0 {
+		view := Seq_View{kind = .Repeated, elem = tv.elem^}
+		return encode_seq_view_at(view, vv.items, dst, pos, mode, depth + 1)
+	}
+	cur := pos
+	for item in vv.items {
+		next, err := encode_value_at(tv.elem^, item, dst, cur, mode, depth + 1, 0)
+		if err != .None {
+			return pos, err
+		}
+		cur = next
+	}
+	return cur, .None
+}
+
 // encode_value_at encodes v under t at pos. Count mode returns the end
 // position; Write mode writes the full encoding (including nested
 // sequence offsets) into dst.
@@ -308,94 +438,21 @@ encode_value_at :: proc(
 	}
 	switch tv in t {
 	case Type_Uint:
-		vv, ok := v.(Val_Uint)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		word := types.u256_to_be_bytes(vv.value)
-		return put_word_at(dst, pos, mode, word)
+		return encode_uint_value_at(v, dst, pos, mode)
 	case Type_Int:
-		vv, ok := v.(Val_Int)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		word := types.u256_to_be_bytes(types.U256{limbs = vv.value.limbs})
-		return put_word_at(dst, pos, mode, word)
+		return encode_int_value_at(v, dst, pos, mode)
 	case Type_Address:
-		vv, ok := v.(Val_Address)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		word: [WORD_BYTES]u8
-		addr := vv.value
-		copy(word[12:], addr[:])
-		return put_word_at(dst, pos, mode, word)
+		return encode_address_value_at(v, dst, pos, mode)
 	case Type_Bool:
-		vv, ok := v.(Val_Bool)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		word: [WORD_BYTES]u8
-		if vv.value {
-			word[31] = 1
-		}
-		return put_word_at(dst, pos, mode, word)
+		return encode_bool_value_at(v, dst, pos, mode)
 	case Type_Fixed_Bytes:
-		vv, ok := v.(Val_Fixed_Bytes)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		n := int(tv.len)
-		if n > WORD_BYTES {
-			return pos, .Invalid_Type
-		}
-		word: [WORD_BYTES]u8
-		copy(word[:n], vv.data[:n])
-		return put_word_at(dst, pos, mode, word)
+		return encode_fixed_bytes_value_at(tv.len, v, dst, pos, mode)
 	case Type_Bytes:
-		vv, ok := v.(Val_Bytes)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		return encode_bytes_tail_at(vv.data, dst, pos, mode)
+		return encode_bytes_value_at(v, dst, pos, mode)
 	case Type_String:
-		vv, ok := v.(Val_String)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		// Same byte length and alignment; read-only during this call, disjoint from dst.
-		return encode_bytes_tail_at(transmute([]u8)vv.value, dst, pos, mode)
+		return encode_string_value_at(v, dst, pos, mode)
 	case Type_Fixed_Array:
-		vv, ok := v.(Val_Array)
-		if !ok {
-			return pos, .Type_Mismatch
-		}
-		if tv.elem == nil {
-			return pos, .Invalid_Type
-		}
-		if tv.len == 0 {
-			return pos, .None
-		}
-		if len(vv.items) != tv.len {
-			return pos, .Invalid_Length
-		}
-		is_dyn := dyn_hint
-		if is_dyn < 0 {
-			is_dyn = 1 if type_is_dynamic(t) else 0
-		}
-		if is_dyn != 0 {
-			view := Seq_View{kind = .Repeated, elem = tv.elem^}
-			return encode_seq_view_at(view, vv.items, dst, pos, mode, depth + 1)
-		}
-		cur := pos
-		for item in vv.items {
-			next, err := encode_value_at(tv.elem^, item, dst, cur, mode, depth + 1, 0)
-			if err != .None {
-				return pos, err
-			}
-			cur = next
-		}
-		return cur, .None
+		return encode_fixed_array_value_at(t, tv, v, dst, pos, mode, depth, dyn_hint)
 	case Type_Array:
 		vv, ok := v.(Val_Array)
 		if !ok {

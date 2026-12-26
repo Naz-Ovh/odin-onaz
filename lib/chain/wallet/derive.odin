@@ -1,6 +1,7 @@
 // Low-level key derivation, public keys and address rendering.
 package wallet
 
+import "base:runtime"
 import "core:crypto/ed25519"
 import "core:mem"
 import secp "onaz:crypto/secp256k1"
@@ -177,6 +178,30 @@ address_of :: proc(chain: Chain, secret: [32]u8, allocator := context.allocator)
 	return address_of_secret(chain, &key, allocator)
 }
 
+// address_from_public_solana renders a Solana address.
+@(private, require_results)
+address_from_public_solana :: #force_inline proc(pub: []u8, allocator: runtime.Allocator) -> (string, Error) {
+	if len(pub) != solana.PUBKEY_BYTES {
+		return "", .Invalid_Public_Key
+	}
+	pk: solana.Pubkey
+	copy(pk[:], pub)
+	out := solana.pubkey_to_base58(pk, allocator)
+	if len(out) == 0 {
+		return "", .Out_Of_Memory
+	}
+	return out, .None
+}
+
+// address_from_public_hedera_ed25519 renders a Hedera Ed25519 address.
+@(private, require_results)
+address_from_public_hedera_ed25519 :: #force_inline proc(pub: []u8, allocator: runtime.Allocator) -> (string, Error) {
+	if len(pub) != 32 {
+		return "", .Invalid_Public_Key
+	}
+	return hex_lower_alloc(pub, allocator)
+}
+
 // address_from_public renders the native-format address from a public key.
 // Accepted forms:
 //   Evm              64-byte X||Y, 65-byte 0x04-prefixed or 33-byte compressed
@@ -225,16 +250,7 @@ address_from_public :: proc(chain: Chain, pub: []u8, allocator := context.alloca
 		}
 		return out, .None
 	case .Solana:
-		if len(pub) != solana.PUBKEY_BYTES {
-			return "", .Invalid_Public_Key
-		}
-		pk: solana.Pubkey
-		copy(pk[:], pub)
-		out := solana.pubkey_to_base58(pk, allocator)
-		if len(out) == 0 {
-			return "", .Out_Of_Memory
-		}
-		return out, .None
+		return address_from_public_solana(pub, allocator)
 	case .Sui:
 		if len(pub) != 32 {
 			return "", .Invalid_Public_Key
@@ -248,10 +264,7 @@ address_from_public :: proc(chain: Chain, pub: []u8, allocator := context.alloca
 		}
 		return out, .None
 	case .Hedera_Ed25519:
-		if len(pub) != 32 {
-			return "", .Invalid_Public_Key
-		}
-		return hex_lower_alloc(pub, allocator)
+		return address_from_public_hedera_ed25519(pub, allocator)
 	case .Hedera_Ecdsa:
 		compressed: [33]u8
 		switch len(pub) {
