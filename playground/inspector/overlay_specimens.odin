@@ -72,7 +72,7 @@ trigger_text :: proc(s: ^State, item: string) -> string {
 // stay valid until the next draw, per the overlay contract.
 overlay_config :: proc(s: ^State) -> overlay.Config {
 	anchor, _ := rect_of(s, trigger_id_of(s.comp))
-	cfg := overlay.Config{kind = overlay_kind_of(s.comp), anchor = anchor}
+	cfg := overlay.Config{kind = overlay_kind_of(s.comp), anchor = anchor, scale = ui.scale_of(&s.ctx)}
 	switch s.comp {
 	case .Dropdown:
 		cfg.items = dropdown_items[:]
@@ -236,14 +236,16 @@ record_trigger_chevrons :: proc(s: ^State, l: ^dl.List) {
 	}
 	n := &s.ctx.nodes[idx]
 	r := n.c_rect
-	if r.w < 24 {
+	scale := ui.scale_of(&s.ctx)
+	if r.w < ui.scale_at(scale, 24) {
 		return
 	}
 	// Only the chevron: a filled strip would cut the button corners.
 	col := s.th.disabled if n.c_disabled else s.th.text
-	cx := f32(r.x + r.w - 10)
+	u := f32(scale) / 1000
+	cx := f32(r.x + r.w) - 10 * u
 	cy := f32(r.y + r.h / 2)
-	dir: f32 = -1 if overlay.is_open(&s.ov) else 1
-	dl.stroke_line(l, cx - 4, cy - 2 * dir, cx, cy + 2 * dir, f32(3) / 2, col)
-	dl.stroke_line(l, cx, cy + 2 * dir, cx + 4, cy - 2 * dir, f32(3) / 2, col)
+	dir: f32 = -u if overlay.is_open(&s.ov) else u
+	dl.stroke_line(l, cx - 4 * u, cy - 2 * dir, cx, cy + 2 * dir, 1.5 * u, col)
+	dl.stroke_line(l, cx, cy + 2 * dir, cx + 4 * u, cy - 2 * dir, 1.5 * u, col)
 }

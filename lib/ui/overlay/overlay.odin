@@ -132,7 +132,7 @@ SUBMENU_DELAY_MS :: 250
 MAX_VISIBLE_ROWS :: 8
 
 // SCROLLBAR_MIN_THUMB is the smallest painted scrollbar thumb
-// height (px), matching ui.list.
+// height (logical px), matching ui.list.
 SCROLLBAR_MIN_THUMB :: 12
 
 // MAX_BODY_LINES bounds wrapped Popover/Popup body text.
@@ -141,6 +141,9 @@ MAX_BODY_LINES :: 8
 // SEPARATOR_HEIGHT is the compact Menu_Item separator row
 // height in px (vs a full text row).
 SEPARATOR_HEIGHT :: 9
+
+// SUBMENU_OVERLAP is how far a submenu covers its parent panel.
+SUBMENU_OVERLAP :: 2
 
 // SHORTCUT_GAP is the px gap reserved between a Menu_Item label
 // and its right-aligned shortcut hint when sizing the menu.

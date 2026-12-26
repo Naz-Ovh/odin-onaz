@@ -31,7 +31,9 @@ DEFAULT_DURATION_MS :: 3500
 MAX_MESSAGE :: 128
 MAX_ACTION :: 32
 
-// MAX_TOAST_WIDTH caps a toast card width in px (the canvas
+// Every size here is in logical px (see State.scale).
+
+// MAX_TOAST_WIDTH caps a toast card width (the canvas
 // minus the edge margins caps it further on small canvases).
 MAX_TOAST_WIDTH :: 320
 
@@ -92,9 +94,11 @@ Slot :: struct {
 // State is the retained toast stack. The zero value is a
 // valid empty stack anchored at Bottom_Right. corner may be
 // set by the caller at any time; it takes effect on the next
-// draw. Slots are kept compacted oldest-first.
+// draw. Slots are kept compacted oldest-first. scale is the
+// frame scale in permille (ui.scale_of; 0 = 1000), set like corner.
 State :: struct {
 	corner:       Corner,
+	scale:        i32,
 	slots:        [MAX_TOASTS]Slot,
 	live:         int,
 	next_id:      u32,

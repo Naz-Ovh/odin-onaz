@@ -23,6 +23,8 @@ import "onaz:gfx/canvas"
 import ui "onaz:ui"
 import "onaz:ui/motion"
 
+// Every size here is in logical px (see Config.scale).
+
 // DEFAULT_WIDTH and DEFAULT_HEIGHT are the panel size used when
 // Config.width/height are <= 0 (clamped to the canvas minus the
 // edge margin on small canvases).
@@ -51,6 +53,8 @@ EDGE_MARGIN :: 8
 // non-empty, paint footer buttons at the panel's right inset
 // (secondary left of primary); danger_primary paints the
 // primary button with the theme danger tokens instead of accent.
+// scale is the frame scale in permille; 0 takes the scale of the
+// bound context (bind_context), then 1000. Sizes are logical px.
 Config :: struct {
 	title:               string,
 	width:               i32,
@@ -61,6 +65,7 @@ Config :: struct {
 	primary_label:       string,
 	secondary_label:     string,
 	danger_primary:      bool,
+	scale:               i32,
 }
 
 // Action identifies what closed (or was activated in) a dialog.
@@ -102,6 +107,8 @@ Target :: enum {
 State :: struct {
 	open_flag:   bool,
 	cfg:         Config,
+	// scale is the permille scale of the last layout.
+	scale:       i32,
 	geom_valid:  bool,
 	bounds_rect: canvas.Rect,
 	header_rect: canvas.Rect,
@@ -196,6 +203,17 @@ bind_context :: proc(s: ^State, ctx: ^ui.Context, root: ui.Node_Handle) {
 	if s.bound && s.open_flag && s.cfg.modal {
 		s.pushed = ui.push_modal(s.ctx, s.root)
 	}
+}
+
+// scale_for resolves the permille scale cfg is laid out at.
+scale_for :: proc(s: ^State, cfg: Config) -> i32 {
+	if cfg.scale > 0 {
+		return cfg.scale
+	}
+	if sc := ui.scale_of(s.ctx); sc > 0 {
+		return sc
+	}
+	return 1000
 }
 
 // is_open reports whether s is currently open.

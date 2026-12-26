@@ -402,7 +402,7 @@ record_tooltip_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 	}
 	anchor, _ := rect_of(s, "spec-tooltip-trigger")
 	delay: u32 = 1 if s.tt_instant else tooltip.DEFAULT_DELAY_MS
-	cfg := tooltip.Config{text = TT_TEXT, anchor = anchor, side = tooltip_side_of(s), delay_ms = delay, max_width = 0}
+	cfg := tooltip.Config{text = TT_TEXT, anchor = anchor, side = tooltip_side_of(s), delay_ms = delay, max_width = 0, scale = ui.scale_of(&s.ctx)}
 	_ = tooltip.record(&s.tt, l, width, height, cfg, s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 }
 

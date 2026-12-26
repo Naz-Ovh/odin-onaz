@@ -72,15 +72,15 @@ record_line_ellipsized :: proc(l: ^dl.List, text: ui.Text_Iface, str: string, x:
 }
 
 @(private="package")
-record_panel_border :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color) {
+record_panel_border :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, bw: i32) {
 	if rect.w <= 0 || rect.h <= 0 || rect.w <= 2 * radius {
-		dl.stroke_rounded_rect(l, rect, radius, 1, main)
+		dl.stroke_rounded_rect(l, rect, radius, bw, main)
 		return
 	}
-	dl.stroke_rounded_rect(l, rect, radius, 1, main)
+	dl.stroke_rounded_rect(l, rect, radius, bw, main)
 	if bottom != main {
-		y := f32(rect.y + rect.h) - 0.5
-		dl.stroke_line(l, f32(rect.x + radius), y, f32(rect.x + rect.w - 1 - radius), y, 1, bottom)
+		y := f32(rect.y + rect.h) - f32(bw) * 0.5
+		dl.stroke_line(l, f32(rect.x + radius), y, f32(rect.x + rect.w - bw - radius), y, f32(bw), bottom)
 	}
 }
 
@@ -93,7 +93,7 @@ record_action_button :: proc(l: ^dl.List, rect: canvas.Rect, label: string, prim
 	look := ui.panel_button_look(th, primary, false, pressed, hovered)
 	ui.record_shadow(l, rect, radius, spx(sc, ui.SHADOW_LIFT_Y), spx(sc, ui.SHADOW_LIFT_BLUR), th.shadow_lift)
 	dl.fill_rounded_rect(l, rect, radius, look.fill)
-	record_panel_border(l, rect, radius, look.border, look.bottom)
+	record_panel_border(l, rect, radius, look.border, look.bottom, spx(sc, ui.BORDER_W))
 	if focused {
 		ring := ui.panel_focus_ring(th, rect, radius, look.fill, primary, sc)
 		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
@@ -114,8 +114,8 @@ record_info_text :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Ifac
 		sc = 1000
 	}
 	normal := ui.Text_Style{size_px = spx(sc, th.font_size)}
-	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
-	cur_y := sat_add(rect.y, sat_add(1, lay.pad_y))
+	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
+	cur_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_y))
 	if lay.title_h > 0 {
 		base := baseline_in(cur_y, lay.title_h, lay.ascent_b, lay.line_b)
 		ui.record_text(l, text, inner_x, base, cfg.title, lay.title, th.text, lay.inner_w)
@@ -165,6 +165,6 @@ record_info_panel :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config
 	if lay.is_popup {
 		record_action_button(l, s.btn1, lay.label1, true, s.focus_act == 1, s.arm == .Action && s.arm_index == 1, s.hover_act == 1, th, text, s.scale)
 	}
-	record_panel_border(l, rect, lay.radius, th.border, th.border)
+	record_panel_border(l, rect, lay.radius, th.border, th.border, lay.bw)
 	return true
 }

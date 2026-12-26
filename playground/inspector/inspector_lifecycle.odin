@@ -327,6 +327,7 @@ record_inspector_overlays :: proc(user: rawptr, l: ^dl.List, width, height: i32)
 		ov_ok = overlay.record(&s.ov, l, width, height, overlay_config(s), s.ctx.text, s.th, ui.motion_clock(&s.ctx))
 	}
 	if overlay.select_dropdown_is_open(&s.refresh.sel_dd) {
+		s.refresh.sel_dd.scale = ui.scale_of(&s.ctx)
 		if !overlay.select_dropdown_record(&s.refresh.sel_dd, l, width, height, s.ctx.text, s.th, ui.motion_clock(&s.ctx)) {
 			ov_ok = false
 		}

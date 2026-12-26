@@ -296,6 +296,7 @@ data_dialog_config :: proc(s: ^State) -> dialog.Config {
 		show_close = s.data.dlg_show_close,
 		primary_label = "Download", secondary_label = "Cancel",
 		danger_primary = s.data.dlg_danger,
+		scale = ui.scale_of(&s.ctx),
 	}
 }
 
@@ -439,7 +440,8 @@ record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 		"Verify checksums after each download.",
 		"Press Download, or Cancel to dismiss.",
 	}
-	fs := s.th.font_size if s.th.font_size > 0 else 13
+	scale := ui.scale_of(&s.ctx)
+	fs := ui.scale_at(scale, s.th.font_size if s.th.font_size > 0 else 13)
 	style := ui.Text_Style{size_px = fs}
 	ascent, _, line_h := s.ctx.text.metrics(s.ctx.text.ctx, style)
 	if line_h <= 0 {
@@ -450,13 +452,14 @@ record_dialog_content :: proc(s: ^State, l: ^dl.List, content: canvas.Rect) {
 	}
 	// The dialog leaves its content area to the app.
 	dl.fill_rect(l, content, theme.dialog_bg_of(&s.th))
-	baseline := content.y + ascent + 2
+	inset := ui.scale_at(scale, 2)
+	baseline := content.y + ascent + inset
 	for line in lines {
 		if baseline > content.y + content.h {
 			break
 		}
-		ui.record_text(l, s.ctx.text, content.x + 2, baseline, line, style, s.th.text, content.w - 4)
-		baseline += line_h + 4
+		ui.record_text(l, s.ctx.text, content.x + inset, baseline, line, style, s.th.text, content.w - 2 * inset)
+		baseline += line_h + 2 * inset
 	}
 	_ = dl.pop_clip(l)
 }

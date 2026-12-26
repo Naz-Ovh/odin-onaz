@@ -7,7 +7,7 @@ import ui "onaz:ui"
 import "onaz:ui/motion"
 import theme "onaz:ui/theme"
 
-// OPEN_RISE is how far above its place a dialog starts, in px.
+// OPEN_RISE is how far above its place a dialog starts, in logical px.
 OPEN_RISE :: 4
 
 // opening reports that the last record was not the final one, so the
@@ -46,7 +46,7 @@ record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, te
 		return {}, false
 	}
 	compute_geometry(s, cfg, width, height, text, th)
-	s.pose = motion.appear_step(&s.appear, th.motion.slow, motion.SLOW_MS, -OPEN_RISE, now_ns)
+	s.pose = motion.appear_step(&s.appear, th.motion.slow, motion.SLOW_MS, -ui.scale_at(s.scale, OPEN_RISE), now_ns)
 	if cfg.modal {
 		// The backdrop appears at once; a panel still fading in needs
 		// it behind itself too.
@@ -54,18 +54,18 @@ record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, te
 		record_surface_excluding(l, {0, 0, width, height}, hole, 0, backdrop_color(th), false)
 		// A full wash has the corners already.
 		if hole.w > 0 {
-			for corner in corner_squares(hole, radius_for(hole, th)) {
+			for corner in corner_squares(hole, radius_for(hole, th, s.scale)) {
 				dl.fill_rect(l, corner, backdrop_color(th))
 			}
 		}
 	}
-	group := ui.panel_begin(l, ui.pop_shadow_bounds(s.bounds_rect, 1000, th.shadow_pop), s.pose)
+	group := ui.panel_begin(l, ui.pop_shadow_bounds(s.bounds_rect, s.scale, th.shadow_pop), s.pose)
 	defer ui.panel_end(l, group)
-	rad := radius_for(s.bounds_rect, th)
-	strips, n := shadow_strips(s.bounds_rect, s.content_r, th.shadow_pop)
+	rad := radius_for(s.bounds_rect, th, s.scale)
+	strips, n := shadow_strips(s.bounds_rect, s.content_r, th.shadow_pop, s.scale)
 	for strip in strips[:n] {
 		if strip.w > 0 && strip.h > 0 && dl.push_clip(l, strip) {
-			ui.record_pop_shadow(l, s.bounds_rect, rad, 1000, th.shadow_pop, th.shadow_pop_near)
+			ui.record_pop_shadow(l, s.bounds_rect, rad, s.scale, th.shadow_pop, th.shadow_pop_near)
 			_ = dl.pop_clip(l)
 		}
 	}
@@ -73,20 +73,20 @@ record_frame :: proc(s: ^State, l: ^dl.List, width, height: i32, cfg: Config, te
 	record_surface_excluding(l, s.bounds_rect, s.content_r, rad, theme.dialog_bg_of(&t), true)
 	record_header(s, l, cfg, text, th)
 	record_footer(s, l, cfg, text, th)
-	record_panel_border(l, s.bounds_rect, rad, th.border, th.border)
+	record_panel_border(l, s.bounds_rect, rad, th.border, th.border, line_w(s.scale))
 	return s.content_r, true
 }
 
 @(private="file")
-record_panel_border :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color) {
+record_panel_border :: proc(l: ^dl.List, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, bw: i32) {
 	if rect.w <= 0 || rect.h <= 0 || rect.w <= 2 * radius {
-		dl.stroke_rounded_rect(l, rect, radius, 1, main)
+		dl.stroke_rounded_rect(l, rect, radius, bw, main)
 		return
 	}
-	dl.stroke_rounded_rect(l, rect, radius, 1, main)
+	dl.stroke_rounded_rect(l, rect, radius, bw, main)
 	if bottom != main {
-		y := f32(sat_add(rect.y, rect.h)) - 0.5
-		dl.stroke_line(l, f32(sat_add(rect.x, radius)), y, f32(sat_sub(sat_sub(sat_add(rect.x, rect.w), 1), radius)), y, 1, bottom)
+		y := f32(sat_add(rect.y, rect.h)) - f32(bw) * 0.5
+		dl.stroke_line(l, f32(sat_add(rect.x, radius)), y, f32(sat_sub(sat_sub(sat_add(rect.x, rect.w), bw), radius)), y, f32(bw), bottom)
 	}
 }
 
@@ -137,7 +137,7 @@ record_header :: proc(s: ^State, l: ^dl.List, cfg: Config, text: ui.Text_Iface, 
 		return
 	}
 	x, base, max_w := title_line(s, cfg, text, th)
-	ui.record_text(l, text, x, base, cfg.title, title_style(th), th.text, max_w)
+	ui.record_text(l, text, x, base, cfg.title, title_style(th, s.scale), th.text, max_w)
 }
 
 @(private="file")
@@ -159,20 +159,22 @@ record_footer_button :: proc(s: ^State, l: ^dl.List, rect: canvas.Rect, label: s
 		return
 	}
 	look, focused := footer_button_look(s, rect, primary, cfg, th)
-	rad := button_radius(rect, th)
-	ui.record_shadow(l, rect, rad, ui.SHADOW_LIFT_Y, ui.SHADOW_LIFT_BLUR, th.shadow_lift)
+	sc := s.scale
+	rad := button_radius(rect, th, sc)
+	ui.record_shadow(l, rect, rad, ui.scale_at(sc, ui.SHADOW_LIFT_Y), ui.scale_at(sc, ui.SHADOW_LIFT_BLUR), th.shadow_lift)
 	dl.fill_rounded_rect(l, rect, rad, look.fill)
-	record_panel_border(l, rect, rad, look.border, look.bottom)
+	record_panel_border(l, rect, rad, look.border, look.bottom, line_w(sc))
 	if focused {
-		ring := ui.panel_focus_ring(th, rect, rad, look.fill, primary, 1000)
+		ring := ui.panel_focus_ring(th, rect, rad, look.fill, primary, sc)
 		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
 	}
-	style := button_style(th)
+	style := button_style(th, sc)
+	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
 	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, label, style)
-	tx := sat_add(rect.x, max(ui.BUTTON_PAD_X, (rect.w - w) / 2))
+	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	ui.record_text(l, text, tx, base, label, style, look.ink, max(0, sat_sub(rect.w, 2 * ui.BUTTON_PAD_X)))
+	ui.record_text(l, text, tx, base, label, style, look.ink, max(0, sat_sub(rect.w, 2 * btn_pad)))
 }
 
 @(private="file")
@@ -183,7 +185,7 @@ record_close_button :: proc(s: ^State, l: ^dl.List, th: theme.Theme, text: ui.Te
 	}
 	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
 	pressed := s.arm == .Close
-	rad := button_radius(rect, th)
+	rad := button_radius(rect, th, s.scale)
 	if pressed {
 		dl.fill_rounded_rect(l, rect, rad, th.pressed)
 	} else if hovered {
@@ -197,10 +199,10 @@ record_close_button :: proc(s: ^State, l: ^dl.List, th: theme.Theme, text: ui.Te
 		} else if hovered {
 			fill = th.hover
 		}
-		ring := ui.panel_focus_ring(th, rect, rad, fill, false, 1000)
+		ring := ui.panel_focus_ring(th, rect, rad, fill, false, s.scale)
 		dl.stroke_rounded_rect(l, ring.rect, ring.radius, ring.width, ring.color)
 	}
-	style := ui.Text_Style{size_px = font_size_of(th)}
+	style := ui.Text_Style{size_px = ui.scale_at(s.scale, font_size_of(th))}
 	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))

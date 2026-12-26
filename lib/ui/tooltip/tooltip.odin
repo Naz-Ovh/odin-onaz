@@ -29,31 +29,34 @@ Side :: enum {
 // to max_width). anchor is the trigger rect in canvas pixels.
 // delay_ms and max_width are informational here — timing is
 // governed by arm() — except max_width, which caps the panel
-// width on this draw (<= 0 uses DEFAULT_MAX_WIDTH).
+// width on this draw (<= 0 uses DEFAULT_MAX_WIDTH). scale is the
+// frame scale in permille (ui.scale_of; 0 = 1000). anchor is in
+// canvas pixels, every other size in logical px.
 Config :: struct {
 	text:      string,
 	anchor:    canvas.Rect,
 	side:      Side,
 	delay_ms:  u32,
 	max_width: i32,
+	scale:     i32,
 }
 
 // DEFAULT_DELAY_MS is the hover delay used when arm() (or a
 // Config) passes 0.
 DEFAULT_DELAY_MS :: 250
 
-// DEFAULT_MAX_WIDTH is the panel width cap in px used when a
+// DEFAULT_MAX_WIDTH is the panel width cap used when a
 // Config passes max_width <= 0.
 DEFAULT_MAX_WIDTH :: 260
 
 // MAX_LINES bounds wrapped tooltip text lines.
 MAX_LINES :: 6
 
-GAP :: 4 // px between anchor and tooltip panel
-TIP_PAD_X :: 8 // px inside the border, left and right
-TIP_PAD_Y :: 4 // px inside the border, above and below
+GAP :: 4 // between anchor and tooltip panel
+TIP_PAD_X :: 8 // inside the border, left and right
+TIP_PAD_Y :: 4 // inside the border, above and below
 TIP_LINE_H :: 18 // least height of one text line
-EDGE_MARGIN :: 8 // px kept from the canvas edge when clamping
+EDGE_MARGIN :: 8 // kept from the canvas edge when clamping
 
 // State is the retained tooltip state. The zero value is a
 // valid hidden state; arm() starts timing and hide() resets

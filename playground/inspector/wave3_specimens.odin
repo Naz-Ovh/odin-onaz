@@ -325,6 +325,7 @@ wave3_color_config :: proc(s: ^State) -> color_picker.Config {
 		show_alpha = s.w3.color_show_alpha,
 		show_swatches = s.w3.color_show_swatches,
 		disabled = s.w3.color_disabled,
+		scale = ui.scale_of(&s.ctx),
 	}
 }
 
@@ -447,13 +448,15 @@ wave3_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 
 // record_color_button_chip records the swatch disc inside the Color Preview Button.
 record_color_button_chip :: proc(s: ^State, l: ^dl.List, btn: canvas.Rect) {
-	if btn.w <= 24 || btn.h <= 4 {
+	scale := ui.scale_of(&s.ctx)
+	if btn.w <= ui.scale_at(scale, 24) || btn.h <= ui.scale_at(scale, 4) {
 		return
 	}
-	cx := f32(btn.x) + 17
+	u := f32(scale) / 1000
+	cx := f32(btn.x) + 17 * u
 	cy := f32(btn.y) + f32(btn.h) / 2
-	dl.fill_circle(l, cx, cy, 8, s.th.border)
-	dl.fill_circle(l, cx, cy, 7, color_picker.color(&s.w3.picker))
+	dl.fill_circle(l, cx, cy, 8 * u, s.th.border)
+	dl.fill_circle(l, cx, cy, 7 * u, color_picker.color(&s.w3.picker))
 }
 
 // record_color_stamp records the color picker or popover button chip into l.
@@ -468,7 +471,7 @@ record_color_stamp :: proc(s: ^State, l: ^dl.List, width, height: i32) {
 		}
 		s.w3.color_bounds = canvas.Rect{
 			x = anchor.x, y = anchor.y,
-			w = min(anchor.w, W3_COLOR_W), h = anchor.h,
+			w = min(anchor.w, ui.scale_at(ui.scale_of(&s.ctx), W3_COLOR_W)), h = anchor.h,
 		}
 		_ = color_picker.record(&s.w3.picker, l, wave3_color_config(s), s.ctx.text, s.th)
 		return

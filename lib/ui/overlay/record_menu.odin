@@ -57,7 +57,7 @@ record_menu :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, text
 		s.sb_lane = {}
 		s.sb_thumb = {}
 	}
-	record_panel_border(l, rect, m.radius, th.border, th.border)
+	record_panel_border(l, rect, m.radius, th.border, th.border, spx(sc, ui.BORDER_W))
 	ui.panel_end(l, group)
 	record_submenus(s, l, c, cfg, text, th, now_ns)
 	return true
@@ -153,7 +153,7 @@ record_menu_item_row :: proc(s: ^State, l: ^dl.List, row0: canvas.Rect, items: [
 		x1 := sat_add(row0.x, pad_h)
 		x2 := sat_sub(sat_add(row0.x, row0.w), pad_h)
 		if x2 > x1 {
-			dl.fill_rect(l, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), 1}, th.border)
+			dl.fill_rect(l, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), spx(s.scale, ui.BORDER_W)}, th.border)
 		}
 		return
 	}
@@ -254,9 +254,10 @@ record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, 
 			lane_w = 0
 		}
 		pb, _ := frame_bounds(s, depth - 1)
-		x := sat_add(pb.x, sat_sub(pb.w, 2))
+		overlap := spx(sc, SUBMENU_OVERLAP)
+		x := sat_add(pb.x, sat_sub(pb.w, overlap))
 		if sat_add(x, w) > sat_sub(c.width, margin_x) {
-			x = sat_sub(pb.x, sat_sub(w, 2))
+			x = sat_sub(pb.x, sat_sub(w, overlap))
 		}
 		x = clamp_axis(x, w, c.width, margin_x)
 		y := clamp_axis(parent_row_top(s, depth), h, c.height, margin_y)
@@ -281,7 +282,7 @@ record_submenus :: proc(s: ^State, l: ^dl.List, c: ^canvas.Canvas, cfg: Config, 
 		if lane_w > 0 {
 			record_sub_scrollbar(f, l, th, sc)
 		}
-		record_panel_border(l, rect, m.radius, th.border, th.border)
+		record_panel_border(l, rect, m.radius, th.border, th.border, spx(sc, ui.BORDER_W))
 		ui.panel_end(l, group)
 	}
 }

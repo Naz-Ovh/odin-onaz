@@ -191,13 +191,13 @@ menu_lane_w :: proc(total_h: i32, visible_h: i32, th: theme.Theme) -> i32 {
 
 // menu_thumb_geom maps (total, visible, scroll_px) to a thumb
 // offset/height inside a visible_h lane (ui.list maths).
-menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32) -> (off: i32, thumb_h: i32, ok: bool) {
+menu_thumb_geom :: proc(total_h: i32, visible_h: i32, scroll_px: i32, min_thumb: i32 = SCROLLBAR_MIN_THUMB) -> (off: i32, thumb_h: i32, ok: bool) {
 	if total_h <= visible_h || visible_h <= 0 {
 		return 0, 0, false
 	}
 	th64 := i64(visible_h) * i64(visible_h) / i64(total_h)
-	if th64 < SCROLLBAR_MIN_THUMB {
-		th64 = SCROLLBAR_MIN_THUMB
+	if th64 < i64(min_thumb) {
+		th64 = i64(min_thumb)
 	}
 	if th64 > i64(visible_h) {
 		th64 = i64(visible_h)
@@ -229,8 +229,8 @@ scroll_thumb :: proc(bounds: canvas.Rect, total_h, scroll_px: i32, th: theme.The
 	if lane_w <= 0 || bounds.w <= lane_w {
 		return
 	}
-	off, thumb_h := menu_thumb_geom(total_h, visible_h, scroll_px) or_return
-	t.lane = {sat_sub(sat_sub(sat_add(bounds.x, bounds.w), ui.BORDER_W), lane_w), sat_add(bounds.y, inset), lane_w, visible_h}
+	off, thumb_h := menu_thumb_geom(total_h, visible_h, scroll_px, spx(sc, SCROLLBAR_MIN_THUMB)) or_return
+	t.lane = {sat_sub(sat_sub(sat_add(bounds.x, bounds.w), spx(sc, ui.BORDER_W)), lane_w), sat_add(bounds.y, inset), lane_w, visible_h}
 	paint_w := max(1, i32((i64(lane_w) + 1) / 2))
 	paint_x := sat_add(t.lane.x, max(0, (lane_w - paint_w) / 2))
 	t.paint = {paint_x, sat_add(t.lane.y, off), paint_w, thumb_h}
@@ -318,7 +318,7 @@ paint_rich_item :: proc(s: ^State, c: ^canvas.Canvas, it: Menu_Item, text: ui.Te
 		x1 := sat_add(s.row0.x, pad_h)
 		x2 := sat_sub(sat_add(s.row0.x, s.row0.w), pad_h)
 		if x2 > x1 {
-			canvas.fill_rect(c, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), 1}, th.border)
+			canvas.fill_rect(c, {x1, sat_add(cy, rh / 2), sat_sub(x2, x1), spx(s.scale, ui.BORDER_W)}, th.border)
 		}
 		return
 	}

@@ -9,10 +9,10 @@ import theme "onaz:ui/theme"
 // MENU_MIN_W is the narrowest menu; a select list follows its button.
 MENU_MIN_W :: 180
 
-// menu_inset is the distance from a panel edge to its rows: the 1px
+// menu_inset is the distance from a panel edge to its rows: the
 // border and the menu padding.
 menu_inset :: proc(sc: i32) -> i32 {
-	return spx(sc, ui.MENU_PAD) + ui.BORDER_W
+	return spx(sc, ui.MENU_PAD) + spx(sc, ui.BORDER_W)
 }
 
 // Menu_Look is the scaled measures and colours of one menu frame.

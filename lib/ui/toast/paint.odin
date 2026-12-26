@@ -41,18 +41,20 @@ draw :: proc(s: ^State, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) 
 		return false
 	}
 	cc := c
-	style := ui.Text_Style{size_px = th.font_size}
+	sc := scale_for(s)
+	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size)}
 	ascent, line_h := metrics_of(text, style)
 	if line_h <= 0 {
-		line_h = max(1, max(ascent, th.font_size))
+		line_h = max(1, max(ascent, style.size_px))
 	}
+	stack_gap := ui.scale_at(sc, STACK_GAP)
 	n := count(s)
 	lays: [MAX_TOASTS]Toast_Layout
 	for i in 0 ..< n {
-		lays[i] = toast_layout(&s.slots[i], &cc, text, th, ascent, line_h)
+		lays[i] = toast_layout(&s.slots[i], &cc, text, th, ascent, line_h, sc)
 	}
-	margin_x := edge_margin(cc.width)
-	margin_y := edge_margin(cc.height)
+	margin_x := edge_margin(cc.width, sc)
+	margin_y := edge_margin(cc.height, sc)
 	cursor_y: i32
 	at_bottom := s.corner == .Bottom_Right || s.corner == .Bottom_Left
 	if at_bottom {
@@ -64,9 +66,9 @@ draw :: proc(s: ^State, c: canvas.Canvas, text: ui.Text_Iface, th: theme.Theme) 
 		lay := lays[i]
 		y := sat_sub(cursor_y, lay.h) if at_bottom else cursor_y
 		if at_bottom {
-			cursor_y = sat_sub(y, STACK_GAP)
+			cursor_y = sat_sub(y, stack_gap)
 		} else {
-			cursor_y = sat_add(sat_add(y, lay.h), STACK_GAP)
+			cursor_y = sat_add(sat_add(y, lay.h), stack_gap)
 		}
 		x := margin_x
 		if s.corner == .Bottom_Right || s.corner == .Top_Right {
@@ -102,8 +104,14 @@ clamp_axis :: proc(v: i32, size: i32, span: i32, margin: i32) -> i32 {
 	return min(max(v, margin), hi)
 }
 
-edge_margin :: proc(span: i32) -> i32 {
-	return EDGE_MARGIN if span > 2 * EDGE_MARGIN else 0
+edge_margin :: proc(span: i32, sc: i32) -> i32 {
+	m := ui.scale_at(sc, EDGE_MARGIN)
+	return m if span > 2 * m else 0
+}
+
+// scale_for is the permille scale the stack is laid out at.
+scale_for :: proc(s: ^State) -> i32 {
+	return s.scale if s.scale > 0 else 1000
 }
 
 border_bottom_of :: proc(th: theme.Theme) -> canvas.Color {
@@ -167,18 +175,18 @@ draw_line :: proc(c: ^canvas.Canvas, text: ui.Text_Iface, str: string, x: i32, b
 	_, _ = text.draw(text.ctx, c, x, baseline, str, style, color, max_w)
 }
 
-// panel_border strokes the crisp continuous 1px border inside
+// panel_border strokes the crisp continuous border inside
 // rect with a slightly darker bottom-edge tone. Flat: no
 // bevel, inner line, or shadow.
-panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color) {
+panel_border :: proc(c: ^canvas.Canvas, rect: canvas.Rect, radius: i32, main: canvas.Color, bottom: canvas.Color, bw: i32 = 1) {
 	if rect.w <= 0 || rect.h <= 0 || rect.w <= 2 * radius {
-		canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+		canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 		return
 	}
-	canvas.stroke_rounded_rect(c, rect, radius, 1, main)
+	canvas.stroke_rounded_rect(c, rect, radius, bw, main)
 	if bottom != main {
-		y := f32(rect.y + rect.h) - 0.5
-		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - 1 - radius), y, 1, bottom)
+		y := f32(rect.y + rect.h) - f32(bw) * 0.5
+		canvas.stroke_line(c, f32(rect.x + radius), y, f32(rect.x + rect.w - bw - radius), y, f32(bw), bottom)
 	}
 }
 
@@ -208,15 +216,17 @@ kind_border :: proc(kind: Kind, th: theme.Theme) -> canvas.Color {
 }
 
 // toast_radius is the card corner.
-toast_radius :: proc(th: theme.Theme) -> i32 {
+toast_radius :: proc(th: theme.Theme, sc: i32 = 1000) -> i32 {
 	t := th
-	return max(0, theme.radius_l_of(&t))
+	return ui.scale_at(sc, theme.radius_l_of(&t))
 }
 
 // Toast_Layout is the measured geometry of one card: size,
 // inner message width and the fixed metrics shared by the
 // placement and painting passes of a single draw.
 Toast_Layout :: struct {
+	scale:     i32, // permille
+	bw:        i32,
 	pad_h:     i32,
 	pad_v:     i32,
 	radius:    i32,
@@ -231,49 +241,51 @@ Toast_Layout :: struct {
 	line_h:    i32,
 }
 
-toast_layout :: proc(slot: ^Slot, c: ^canvas.Canvas, text: ui.Text_Iface, th: theme.Theme, ascent: i32, line_h: i32) -> Toast_Layout {
+toast_layout :: proc(slot: ^Slot, c: ^canvas.Canvas, text: ui.Text_Iface, th: theme.Theme, ascent: i32, line_h: i32, sc: i32 = 1000) -> Toast_Layout {
 	lay: Toast_Layout
-	lay.pad_h = TOAST_PAD_X
-	lay.pad_v = TOAST_PAD_Y
-	lay.radius = toast_radius(th)
-	lay.inner_gap = TOAST_GAP
-	lay.btn_h = max(ui.BUTTON_H, line_h)
+	lay.scale = sc
+	lay.bw = ui.scale_at(sc, ui.BORDER_W)
+	lay.pad_h = ui.scale_at(sc, TOAST_PAD_X)
+	lay.pad_v = ui.scale_at(sc, TOAST_PAD_Y)
+	lay.radius = toast_radius(th, sc)
+	lay.inner_gap = ui.scale_at(sc, TOAST_GAP)
+	lay.btn_h = max(ui.scale_at(sc, ui.BUTTON_H), line_h)
 	lay.ascent = ascent
 	lay.line_h = line_h
-	style := ui.Text_Style{size_px = th.font_size}
-	button := ui.Text_Style{size_px = th.font_size, weight = ui.BUTTON_WEIGHT}
+	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size)}
+	button := ui.Text_Style{size_px = style.size_px, weight = ui.BUTTON_WEIGHT}
 	msg_nat := measure_w(text, slot.item.message, style)
 	if len(slot.item.action) > 0 {
-		lay.action_w = sat_add(measure_w(text, slot.item.action, button), 2 * ui.BUTTON_PAD_X)
+		lay.action_w = sat_add(measure_w(text, slot.item.action, button), 2 * ui.scale_at(sc, ui.BUTTON_PAD_X))
 	}
-	desired := sat_add(sat_add(2, 2 * lay.pad_h), msg_nat)
+	desired := sat_add(sat_add(2 * lay.bw, 2 * lay.pad_h), msg_nat)
 	if lay.action_w > 0 {
 		desired = sat_add(desired, sat_add(lay.inner_gap, lay.action_w))
 	}
 	desired = sat_add(desired, sat_add(lay.inner_gap, lay.btn_h))
-	margin_x := edge_margin(c.width)
+	margin_x := edge_margin(c.width, sc)
 	avail_w: i32 = c.width
 	if c.width > 2 * margin_x {
-		avail_w = min(c.width - 2 * margin_x, MAX_TOAST_WIDTH)
+		avail_w = min(c.width - 2 * margin_x, ui.scale_at(sc, MAX_TOAST_WIDTH))
 	}
 	lay.w = max(0, min(desired, avail_w))
-	lay.msg_w = sat_sub(sat_sub(sat_sub(lay.w, 2), 2 * lay.pad_h), sat_add(lay.inner_gap, lay.btn_h))
+	lay.msg_w = sat_sub(sat_sub(sat_sub(lay.w, 2 * lay.bw), 2 * lay.pad_h), sat_add(lay.inner_gap, lay.btn_h))
 	if lay.action_w > 0 {
 		lay.msg_w = sat_sub(lay.msg_w, sat_add(lay.inner_gap, lay.action_w))
 	}
 	lay.msg_w = max(0, lay.msg_w)
 	// Without an action the card is as high as its line; the dismiss
 	// box reaches into the padding.
-	lay.content_h = max(line_h, lay.btn_h if lay.action_w > 0 else TOAST_LINE_H)
-	lay.h = sat_add(sat_add(2, 2 * lay.pad_v), lay.content_h)
+	lay.content_h = max(line_h, lay.btn_h if lay.action_w > 0 else ui.scale_at(sc, TOAST_LINE_H))
+	lay.h = sat_add(sat_add(2 * lay.bw, 2 * lay.pad_v), lay.content_h)
 	return lay
 }
 
 paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout, rect: canvas.Rect, text: ui.Text_Iface, th: theme.Theme) {
 	slot.rect = rect
 	slot.action_rect = {}
-	inner_x := sat_add(rect.x, sat_add(1, lay.pad_h))
-	content_y := sat_add(rect.y, sat_add(1, lay.pad_v))
+	inner_x := sat_add(rect.x, sat_add(lay.bw, lay.pad_h))
+	content_y := sat_add(rect.y, sat_add(lay.bw, lay.pad_v))
 	btn_y := sat_add(content_y, (lay.content_h - lay.btn_h) / 2)
 	cur_x := sat_add(inner_x, lay.msg_w)
 	if lay.action_w > 0 {
@@ -283,12 +295,12 @@ paint_toast :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout
 	}
 	dx := sat_add(cur_x, lay.inner_gap)
 	slot.dismiss_rect = {dx, btn_y, lay.btn_h, lay.btn_h}
-	ui.draw_pop_shadow(c, rect, lay.radius, 1000, th.shadow_pop, th.shadow_pop_near)
+	ui.draw_pop_shadow(c, rect, lay.radius, lay.scale, th.shadow_pop, th.shadow_pop_near)
 	t := th
 	canvas.fill_rounded_rect(c, rect, lay.radius, theme.menu_bg_of(&t))
 	main_border := kind_border(slot.item.kind, th)
-	panel_border(c, rect, lay.radius, main_border, main_border)
-	style := ui.Text_Style{size_px = th.font_size}
+	panel_border(c, rect, lay.radius, main_border, main_border, lay.bw)
+	style := ui.Text_Style{size_px = ui.scale_at(lay.scale, th.font_size)}
 	ink := th.text
 	if slot.item.kind == .Error && u32(th.danger_text) != 0 {
 		ink = th.danger_text
@@ -314,16 +326,18 @@ paint_action :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layou
 		return
 	}
 	look := action_look(s, slot, th)
-	radius := max(0, th.radius)
-	ui.draw_shadow(c, rect, radius, ui.SHADOW_LIFT_Y, ui.SHADOW_LIFT_BLUR, th.shadow_lift)
+	sc := lay.scale
+	radius := ui.scale_at(sc, th.radius)
+	ui.draw_shadow(c, rect, radius, ui.scale_at(sc, ui.SHADOW_LIFT_Y), ui.scale_at(sc, ui.SHADOW_LIFT_BLUR), th.shadow_lift)
 	canvas.fill_rounded_rect(c, rect, radius, look.fill)
-	panel_border(c, rect, radius, look.border, look.bottom)
-	style := ui.Text_Style{size_px = th.font_size, weight = ui.BUTTON_WEIGHT}
+	panel_border(c, rect, radius, look.border, look.bottom, lay.bw)
+	style := ui.Text_Style{size_px = ui.scale_at(sc, th.font_size), weight = ui.BUTTON_WEIGHT}
+	btn_pad := ui.scale_at(sc, ui.BUTTON_PAD_X)
 	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, slot.item.action, style)
-	tx := sat_add(rect.x, max(ui.BUTTON_PAD_X, (rect.w - w) / 2))
+	tx := sat_add(rect.x, max(btn_pad, (rect.w - w) / 2))
 	base := baseline_in(rect.y, rect.h, ascent, line_h)
-	draw_line(c, text, slot.item.action, tx, base, style, look.ink, max(0, rect.w - 2 * ui.BUTTON_PAD_X))
+	draw_line(c, text, slot.item.action, tx, base, style, look.ink, max(0, rect.w - 2 * btn_pad))
 }
 
 paint_dismiss :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layout, text: ui.Text_Iface, th: theme.Theme) {
@@ -334,11 +348,11 @@ paint_dismiss :: proc(c: ^canvas.Canvas, s: ^State, slot: ^Slot, lay: Toast_Layo
 	pressed := s.armed && s.arm_id == slot.item.id && s.arm_dismiss
 	hovered := s.ptr_valid && point_in(rect, s.ptr_x, s.ptr_y)
 	if pressed {
-		canvas.fill_rounded_rect(c, rect, max(0, th.radius), th.pressed)
+		canvas.fill_rounded_rect(c, rect, ui.scale_at(lay.scale, th.radius), th.pressed)
 	} else if hovered {
-		canvas.fill_rounded_rect(c, rect, max(0, th.radius), th.hover)
+		canvas.fill_rounded_rect(c, rect, ui.scale_at(lay.scale, th.radius), th.hover)
 	}
-	style := ui.Text_Style{size_px = th.font_size}
+	style := ui.Text_Style{size_px = ui.scale_at(lay.scale, th.font_size)}
 	ascent, line_h := metrics_of(text, style)
 	w := measure_w(text, "×", style)
 	tx := sat_add(rect.x, max(0, (rect.w - w) / 2))
