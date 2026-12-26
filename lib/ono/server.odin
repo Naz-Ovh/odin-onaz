@@ -39,19 +39,33 @@ Loop_Worker :: struct($State: typeid) {
 	running:      int,
 }
 
-@(private)
+// worker_alloc_pending builds and registers one pool slot, or returns nil and keeps nothing.
+@(private, require_results)
 worker_alloc_pending :: proc(w: ^Loop_Worker($S)) -> ^Pending_Req {
-	p := new(Pending_Req, w.allocator)
-	if p == nil {
+	p, perr := new(Pending_Req, w.allocator)
+	if perr != nil {
 		return nil
 	}
-	p^ = Pending_Req{
-		head_bytes = make([dynamic]u8, 0, 4096, w.allocator),
-		headers = make([dynamic]parse.Header, 0, 16, w.allocator),
-		body = make([dynamic]u8, 0, 16384, w.allocator),
+	head_err, headers_err, body_err: mem.Allocator_Error
+	p.head_bytes, head_err = make([dynamic]u8, 0, 4096, w.allocator)
+	p.headers, headers_err = make([dynamic]parse.Header, 0, 16, w.allocator)
+	p.body, body_err = make([dynamic]u8, 0, 16384, w.allocator)
+	if head_err == nil && headers_err == nil && body_err == nil {
+		if _, aerr := append(&w.pending_all, p); aerr == nil {
+			return p
+		}
 	}
-	append(&w.pending_all, p)
-	return p
+	worker_free_pending(w, p)
+	return nil
+}
+
+// worker_free_pending releases the memory of one slot, complete or partly built.
+@(private)
+worker_free_pending :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
+	delete(p.head_bytes)
+	delete(p.headers)
+	delete(p.body)
+	free(p, w.allocator)
 }
 
 @(private)
@@ -83,7 +97,8 @@ worker_pending_release :: proc(w: ^Loop_Worker($S), p: ^Pending_Req) {
 	}
 	if cap(p.body) > 64 * 1024 {
 		delete(p.body)
-		p.body = make([dynamic]u8, 0, 16384, w.allocator)
+		// A failed make is empty but keeps the allocator, so the next checked append allocates.
+		p.body, _ = make([dynamic]u8, 0, 16384, w.allocator)
 	}
 	p.next_free = w.pending_free
 	w.pending_free = p
@@ -95,10 +110,7 @@ worker_cleanup_pool :: proc(w: ^Loop_Worker($S)) {
 		if p == nil {
 			continue
 		}
-		delete(p.head_bytes)
-		delete(p.headers)
-		delete(p.body)
-		free(p, w.allocator)
+		worker_free_pending(w, p)
 	}
 	delete(w.pending_all)
 	w.pending_all = nil
@@ -205,6 +217,14 @@ dispatch_request :: proc (
 	flush_outcome(&ctx, res)
 }
 
+// worker_send_no_memory answers 500, or closes the connection if the engine cannot answer.
+@(private)
+worker_send_no_memory :: proc(req: ^server.Request) {
+	if !server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n")) {
+		loop.close(&req.server.lp, req.sock)
+	}
+}
+
 @(private)
 worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 	req.user_data = nil
@@ -216,12 +236,12 @@ worker_on_request :: proc(w: ^Loop_Worker($S), req: ^server.Request) {
 	}
 	p := worker_pending_acquire(w)
 	if p == nil {
-		_ = server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n"))
+		worker_send_no_memory(req)
 		return
 	}
 	if !copy_pending_request(w, p, req) {
 		worker_pending_release(w, p)
-		_ = server.response_send(req.resp, 500, transmute([]u8)string("Internal Server Error\n"))
+		worker_send_no_memory(req)
 		return
 	}
 	req.user_data = rawptr(p)
@@ -234,7 +254,13 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 		return
 	}
 	if len(data) > 0 {
-		append(&p.body, ..data)
+		if _, aerr := append(&p.body, ..data); aerr != nil {
+			// With no slot attached, later pieces and aborts of this request are ignored.
+			worker_pending_release(w, p)
+			req.user_data = nil
+			worker_send_no_memory(req)
+			return
+		}
 	}
 	if !last {
 		return
@@ -246,7 +272,13 @@ worker_on_body :: proc(w: ^Loop_Worker($S), req: ^server.Request, data: []u8, la
 
 @(private)
 worker_run :: proc(w: ^Loop_Worker($S)) {
-	w.pending_all = make([dynamic]^Pending_Req, 0, 4, w.allocator)
+	perr: mem.Allocator_Error
+	w.pending_all, perr = make([dynamic]^Pending_Req, 0, 4, w.allocator)
+	if perr != nil {
+		w.err = .Allocation
+		sync.atomic_store(&w.ready, 1)
+		return
+	}
 	if aerr := vmem.arena_init_growing(&w.arena); aerr != .None {
 		w.err = .Allocation
 		sync.atomic_store(&w.ready, 1)
