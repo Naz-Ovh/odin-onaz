@@ -38,6 +38,7 @@ Conn_Config :: struct {
 	disable_channel_binding: bool,
 	client_nonce:            string,
 	quantum_safe:            bool,
+	timeout_ms:              i64, // longest wait for one socket read or write; 0 waits forever
 }
 
 // Field_Data is one owned high-tier column value.
@@ -84,7 +85,7 @@ connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> E
 	}
 	c^ = {}
 	c.allocator = allocator
-	if len(cfg.host) == 0 || len(cfg.user) == 0 || cfg.port < 0 || cfg.port > 65535 {
+	if len(cfg.host) == 0 || len(cfg.user) == 0 || cfg.port < 0 || cfg.port > 65535 || cfg.timeout_ms < 0 {
 		return .Invalid_Argument
 	}
 	port := cfg.port if cfg.port != 0 else 5432
@@ -112,6 +113,10 @@ connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> E
 	}
 	c.socket = sock
 	c.socket_open = true
+	if aerr := _conn_arm_timeouts(c, cfg.timeout_ms); aerr != .None {
+		_conn_cleanup(c)
+		return aerr
+	}
 	use_tls := cfg.ssl_mode == .Direct
 	if cfg.ssl_mode == .Prefer || cfg.ssl_mode == .Require {
 		n, werr := core_start_ssl_request(&c.core, c.send_buf)
@@ -126,7 +131,7 @@ connect :: proc(c: ^Conn, cfg: Conn_Config, allocator := context.allocator) -> E
 		rn, rerr2 := _conn_raw_recv(c, c.recv_buf[:1])
 		if rerr2 != .None || rn != 1 {
 			_conn_cleanup(c)
-			return .IO_Error
+			return .Timeout if rerr2 == .Timeout else .IO_Error
 		}
 		consumed, _, _, ferr := core_feed(&c.core, c.recv_buf[:rn], c.send_buf)
 		if ferr != .None || consumed != 1 {
@@ -578,28 +583,6 @@ _conn_shrink :: proc(c: ^Conn) {
 			c.tls_recv = buf
 		}
 	}
-}
-
-@(private)
-_conn_raw_send_all :: proc(c: ^Conn, data: []byte) -> Error {
-	sent := 0
-	for sent < len(data) {
-		n, err := net.send_tcp(c.socket, data[sent:])
-		if err != nil || n <= 0 {
-			return .IO_Error
-		}
-		sent += n
-	}
-	return .None
-}
-
-@(private)
-_conn_raw_recv :: proc(c: ^Conn, dst: []byte) -> (int, Error) {
-	n, err := net.recv_tcp(c.socket, dst)
-	if err != nil || n <= 0 {
-		return 0, .IO_Error
-	}
-	return n, .None
 }
 
 @(private)

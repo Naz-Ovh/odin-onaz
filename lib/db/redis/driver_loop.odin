@@ -66,25 +66,6 @@ _conn_tls_compact :: proc(c: ^Conn, consumed: int) {
 }
 
 @(private, require_results)
-_conn_raw_send_all :: proc(c: ^Conn, data: []u8) -> Error {
-	sent := 0
-	for sent < len(data) {
-		n, serr := net.send_tcp(c.socket, data[sent:])
-		if serr != nil || n <= 0 { return .Io_Error }
-		sent += n
-	}
-	return .None
-}
-
-@(private, require_results)
-_conn_raw_recv_some :: proc(c: ^Conn, dst: []u8) -> (int, Error) {
-	n, rerr := net.recv_tcp(c.socket, dst)
-	if rerr != nil || n < 0 { return 0, .Io_Error }
-	if n == 0 { return 0, .Closed }
-	return n, .None
-}
-
-@(private, require_results)
 _conn_send_all :: proc(c: ^Conn, data: []u8) -> Error {
 	if !c.use_tls { return _conn_raw_send_all(c, data) }
 	out: [tls.MAX_CIPHERTEXT_RECORD]u8

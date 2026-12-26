@@ -73,6 +73,7 @@ Error :: enum u16 {
 	Unknown_Savepoint,
 	No_Such_Savepoint,
 	Driver_Error,
+	Timeout,
 }
 
 // error_from_postgres maps PostgreSQL driver errors into the shared Error enum.
@@ -107,6 +108,7 @@ error_from_postgres :: proc(e: postgres.Error) -> Error {
 	case .Tx_Already_Active: return .Tx_Already_Active
 	case .No_Rows: return .No_Rows
 	case .Too_Many_Rows: return .Too_Many_Rows
+	case .Timeout: return .Timeout
 	}
 	return .Driver_Error
 }
@@ -143,6 +145,7 @@ error_from_mysql :: proc(e: mysql.Error) -> Error {
 	case .Tx_Already_Active: return .Tx_Already_Active
 	case .No_Rows: return .No_Rows
 	case .Too_Many_Rows: return .Too_Many_Rows
+	case .Timeout: return .Timeout
 	}
 	return .Driver_Error
 }

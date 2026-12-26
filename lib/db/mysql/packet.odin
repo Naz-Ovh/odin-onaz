@@ -33,6 +33,7 @@ Error :: enum {
 	Tx_Already_Active,
 	No_Rows,
 	Too_Many_Rows,
+	Timeout, // the server stayed silent past timeout_ms; the connection is closed
 }
 
 // Compression_Mode selects the wire compression algorithm.

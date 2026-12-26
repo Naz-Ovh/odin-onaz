@@ -36,6 +36,8 @@ Scram_Client (scram.odin)   Codec (codec.odin)   Pool (pool.odin)
   driver with 8 KiB read / 2 KiB write buffers that grow for large messages
   and shrink back. The core files import no `core:net`, `core:os` or
   `foreign`.
+- `socket_blocking.odin`: the blocking driver's socket reads and writes,
+  `timeout_ms` and dead connections.
 - `sanitize.odin`: zero-allocation `quote_ident_into` / `quote_literal_into`
   (standard `"` and `'` doubling, empty identifier and NUL-byte rejection),
   allocating `quote_ident` / `quote_literal` wrappers, and the `Param` union
@@ -125,6 +127,15 @@ pure policy state. Per-loop pools divide `max_size` across loops, so a
 `query_all` copies rows and command tag into caller-provided allocator
 memory, released with `result_destroy`. `close` sends Terminate, TLS
 close_notify and frees buffers and Core spills.
+
+`Conn_Config.timeout_ms` is the longest wait for one socket read or write,
+from the open TCP connection on (TLS and login included, dialing excluded).
+`0`, the default, waits forever; a negative value is `.Invalid_Argument`.
+After `.Timeout` the socket is closed, so a late answer is never read. Later
+calls return `.Invalid_State`, and `close` still frees everything. A commit
+that timed out may or may not have been applied by the server. The pool does
+no I/O: when `c.socket_open` is false, `pool_discard` the handle instead of
+releasing it. The async driver does not use `timeout_ms`.
 
 ### Transactions, parameterized queries and sanitization
 

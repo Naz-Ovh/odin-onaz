@@ -16,6 +16,7 @@ BLOCK_SEND_BASE :: 4 * 1024
 BLOCK_TLS_WIRE :: tls.MAX_CIPHERTEXT_RECORD * 2
 
 // Connect_Options configures blocking and async Redis connections.
+// timeout_ms (blocking driver only) bounds one socket read or write; 0 waits forever.
 Connect_Options :: struct {
 	host:       string,
 	port:       u16,
@@ -179,7 +180,7 @@ connect :: proc(c: ^Conn, opts: Connect_Options, allocator := context.allocator)
 	if c == nil { return .Invalid_Argument }
 	c^ = {}
 	c.allocator = allocator
-	if len(opts.host) == 0 || opts.db < 0 { return .Invalid_Argument }
+	if len(opts.host) == 0 || opts.db < 0 || opts.timeout_ms < 0 { return .Invalid_Argument }
 	alloc := _conn_alloc(c)
 	recv, rerr := make([]u8, BLOCK_RECV_BASE, alloc)
 	if rerr != nil { return .Out_Of_Memory }
@@ -208,6 +209,10 @@ connect :: proc(c: ^Conn, opts: Connect_Options, allocator := context.allocator)
 	c.socket = sock
 	c.socket_open = true
 	c.timeout_ms = opts.timeout_ms
+	if aerr := _conn_arm_timeouts(c, opts.timeout_ms); aerr != .None {
+		_conn_cleanup(c)
+		return aerr
+	}
 	if opts.use_tls {
 		if terr := _conn_tls_handshake(c, opts); terr != .None {
 			_conn_cleanup(c)
