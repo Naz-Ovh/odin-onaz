@@ -350,6 +350,20 @@ test_emit_deep_nesting_iterative :: proc(t: ^testing.T) {
 	et_check_buffer(t, &doc, EMIT_DEFAULT, string(want[:]))
 }
 
+@(private, require_results)
+et_append_json_string :: proc(dst: ^[dynamic]u8, s: string, escape_html: bool) -> bool {
+	w: Buf_Writer
+	writer_init(&w, dst)
+	if !writer_append_json_string(&w, transmute([]u8)s, escape_html) { return false }
+	return writer_flush(&w)
+}
+@(private, require_results)
+et_append_indent :: proc(dst: ^[dynamic]u8, depth, indent: int) -> bool {
+	w: Buf_Writer
+	writer_init(&w, dst)
+	if !writer_indent(&w, depth, indent) { return false }
+	return writer_flush(&w)
+}
 @(test)
 test_append_json_string_lengths :: proc(t: ^testing.T) {
 	buf: [96]u8
@@ -382,7 +396,7 @@ test_append_json_string_lengths :: proc(t: ^testing.T) {
 		for html in ([2]bool{false, true}) {
 			dst: [dynamic]u8
 			defer delete(dst)
-			ok := append_json_string(&dst, string(s), html)
+			ok := et_append_json_string(&dst, string(s), html)
 			testing.expect(t, ok)
 			want := et_ref_escape(s, html)
 			defer delete(want)
@@ -394,7 +408,7 @@ test_append_json_string_lengths :: proc(t: ^testing.T) {
 	dst: [dynamic]u8
 	defer delete(dst)
 	et_push_str(&dst, "pre")
-	testing.expect(t, append_json_string(&dst, "x\"y"))
+	testing.expect(t, et_append_json_string(&dst, "x\"y", false))
 	testing.expect_value(t, string(dst[:]), "pre\"x\\\"y\"")
 }
 
@@ -403,9 +417,9 @@ test_append_indent :: proc(t: ^testing.T) {
 	dst: [dynamic]u8
 	defer delete(dst)
 	et_push_str(&dst, "x")
-	testing.expect(t, append_indent(&dst, 2, 3))
+	testing.expect(t, et_append_indent(&dst, 2, 3))
 	testing.expect_value(t, string(dst[:]), "x\n      ")
-	testing.expect(t, append_indent(&dst, 0, 4))
-	testing.expect(t, append_indent(&dst, 2, 0))
+	testing.expect(t, et_append_indent(&dst, 0, 4))
+	testing.expect(t, et_append_indent(&dst, 2, 0))
 	testing.expect_value(t, string(dst[:]), "x\n      \n\n")
 }

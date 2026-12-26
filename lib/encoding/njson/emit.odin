@@ -213,13 +213,6 @@ writer_append_json_string :: #force_no_inline proc(w: ^Buf_Writer, s: []u8, esca
 	return writer_put_byte(w, '"')
 }
 @(private, require_results)
-append_json_string :: proc(dst: ^[dynamic]u8, s: string, escape_html := false) -> bool {
-	w: Buf_Writer
-	writer_init(&w, dst)
-	if !writer_append_json_string(&w, transmute([]u8)s, escape_html) { return false }
-	return writer_flush(&w)
-}
-@(private, require_results)
 writer_indent :: proc(w: ^Buf_Writer, depth, indent: int) -> bool {
 	spaces := 0
 	if depth > 0 && indent > 0 { spaces = depth * indent }
@@ -229,13 +222,6 @@ writer_indent :: proc(w: ^Buf_Writer, depth, indent: int) -> bool {
 	for i in 0 ..< spaces { w.data[w.pos + i] = ' ' }
 	w.pos += spaces
 	return true
-}
-@(private, require_results)
-append_indent :: proc(dst: ^[dynamic]u8, depth, indent: int) -> bool {
-	w: Buf_Writer
-	writer_init(&w, dst)
-	if !writer_indent(&w, depth, indent) { return false }
-	return writer_flush(&w)
 }
 @(private, require_results)
 // Bounds: ensure 20 then format_u64_dec start in 0..19 so copy lies in pos..pos+20; Alignment: byte/overlapping copy; Lifetime: w valid for call.

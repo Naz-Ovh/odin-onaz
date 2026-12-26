@@ -9,14 +9,10 @@ import "base:intrinsics"
 @(private)
 POW10_SIG_MIN_EXP :: -343
 
-@(private)
-POW10_SIG_MAX_EXP :: 324
 
 @(private)
 EISEL_POW5_MIN_EXP :: -342
 
-@(private)
-EISEL_POW5_MAX_EXP :: 308
 
 @(private, rodata)
 POW10_SIG_TABLE := [668][2]u64{

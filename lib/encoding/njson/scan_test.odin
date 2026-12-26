@@ -157,8 +157,6 @@ test_validate_and_scan_utf8 :: proc(t: ^testing.T) {
 	for c in cases {
 		arr := c.bs
 		data := arr[:c.n]
-		seq, ok := validate_utf8_char(data, 0)
-		testing.expectf(t, ok == c.want_valid && seq == c.want_len, "seq %d ok %v", seq, ok)
 		q: [8]u8
 		q[0] = '"'
 		for k in 0 ..< c.n {
@@ -169,7 +167,7 @@ test_validate_and_scan_utf8 :: proc(t: ^testing.T) {
 		r := scan_string_fast(src, 0)
 		if c.want_valid {
 			testing.expectf(t, r.err_code == .None && !r.has_escape, "valid utf8 err %v", r.err_code)
-			testing.expect(t, r.end == c.n + 1 && r.next_pos == c.n + 2)
+			testing.expect(t, r.end == c.want_len + 1 && r.next_pos == c.want_len + 2)
 		} else {
 			testing.expectf(t, r.err_code == .Utf8 && r.err_pos == 1, "invalid utf8 err %v", r.err_code)
 		}

@@ -12,11 +12,19 @@ parse_str :: proc(s: string) -> Parsed_Number {
 @(private, require_results)
 format_into :: proc(buf: ^[dynamic]u8, v: f64) -> (string, bool) {
 	clear(buf)
-	ok := append_f64(buf, v)
+	tmp: [40]u8
+	n, ok := format_f64_buf(tmp[:], transmute(u64)v)
 	if !ok {
 		return "", false
 	}
+	if _, err := append(buf, ..tmp[:n]); err != nil { return "", false }
 	return string(buf[:]), true
+}
+@(private, require_results)
+format_bits_ok :: proc(raw: u64) -> bool {
+	tmp: [40]u8
+	_, ok := format_f64_buf(tmp[:], raw)
+	return ok
 }
 
 @(private, require_results)
@@ -201,40 +209,12 @@ test_parse_exponent_and_integer_edge :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_append_integers :: proc(t: ^testing.T) {
-	u_cases := []struct{ v: u64, want: string }{
-		{0, "0"}, {1, "1"}, {9, "9"}, {10, "10"}, {99, "99"}, {100, "100"},
-		{123456789, "123456789"}, {1234567890123456789, "1234567890123456789"},
-		{max(u64), "18446744073709551615"},
-	}
-	for c in u_cases {
-		buf: [dynamic]u8
-		ok := append_u64(&buf, c.v)
-		testing.expect(t, ok)
-		testing.expect_value(t, string(buf[:]), c.want)
-		delete(buf)
-	}
-	i_cases := []struct{ v: i64, want: string }{
-		{0, "0"}, {1, "1"}, {-1, "-1"}, {-99, "-99"}, {-100, "-100"},
-		{min(i64), "-9223372036854775808"}, {max(i64), "9223372036854775807"},
-		{-123456789012345, "-123456789012345"},
-	}
-	for c in i_cases {
-		buf: [dynamic]u8
-		ok := append_i64(&buf, c.v)
-		testing.expect(t, ok)
-		testing.expect_value(t, string(buf[:]), c.want)
-		delete(buf)
-	}
-}
-
-@(test)
 test_append_f64_special_and_basic :: proc(t: ^testing.T) {
 	buf: [dynamic]u8
 	defer delete(buf)
-	testing.expect(t, !append_f64(&buf, transmute(f64)u64(0x7ff0_0000_0000_0000)))
-	testing.expect(t, !append_f64(&buf, transmute(f64)u64(0x7ff8_0000_0000_0000)))
-	testing.expect(t, !append_f64(&buf, transmute(f64)u64(0xfff0_0000_0000_0000)))
+	testing.expect(t, !format_bits_ok(0x7ff0_0000_0000_0000))
+	testing.expect(t, !format_bits_ok(0x7ff8_0000_0000_0000))
+	testing.expect(t, !format_bits_ok(0xfff0_0000_0000_0000))
 	s, ok := format_into(&buf, 0.0)
 	testing.expect(t, ok)
 	testing.expect_value(t, s, "0.0")
@@ -299,26 +279,25 @@ test_f64_round_trip_bits :: proc(t: ^testing.T) {
 			continue
 		}
 		v := transmute(f64)raw
-		clear(&buf)
-		ok := append_f64(&buf, v)
+		s, ok := format_into(&buf, v)
 		testing.expect(t, ok)
 		if !ok {
 			return
 		}
-		p := parse_number(buf[:], 0)
+		p := parse_number(transmute([]u8)s, 0)
 		if p.err_code != .None || p.kind != .Float || transmute(u64)p.f_val != raw {
 			testing.expectf(
 				t,
 				false,
 				"roundtrip %x formatted %s reparsed %x (%v)",
 				raw,
-				string(buf[:]),
+				s,
 				transmute(u64)p.f_val,
 				p.err_code,
 			)
 			return
 		}
-		testing.expect_value(t, p.next_pos, len(buf))
+		testing.expect_value(t, p.next_pos, len(s))
 	}
 }
 

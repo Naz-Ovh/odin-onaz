@@ -7,15 +7,6 @@ import "core:simd"
 SKIP_STACK_WORDS :: 64
 SKIP_STACK_DEPTH :: SKIP_STACK_WORDS * 64
 
-@(private)
-Skip_State :: enum u8 {
-	Value,
-	Array_First,
-	Object_Key,
-	Object_Colon,
-	After_Value,
-}
-
 // all_digits8 reports whether the 8 bytes at src[i] are ASCII digits.
 // Bounds: caller proves i+8<=len(src); Alignment: unaligned u64le load; Lifetime: src immutable.
 @(private, require_results)
