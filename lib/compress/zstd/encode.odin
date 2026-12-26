@@ -40,6 +40,11 @@ Encoder :: struct {
 
 	hash4: []u64,
 	hash8: []u64,
+	// Index bits dropped from each hash for a table smaller than full size.
+	hash4_drop: uint,
+	hash8_drop: uint,
+	// Tables are still zero from allocation, so the next frame need not clear them.
+	tables_fresh: bool,
 	hist:  []u8,
 	literals: []u8,
 	literals_len: int,
@@ -139,6 +144,12 @@ encoder_init :: proc(e: ^Encoder, cfg := Encoder_Config{}, allocator := context.
 		encoder_destroy(e)
 	}
 	e^ = Encoder{}
+	return encoder_setup(e, cfg, allocator, ENCODER_INPUT_ANY)
+}
+
+// encoder_setup configures a zero Encoder and allocates for input_len bytes, or ENCODER_INPUT_ANY.
+@(private, require_results)
+encoder_setup :: proc(e: ^Encoder, cfg: Encoder_Config, allocator: runtime.Allocator, input_len: int) -> Error {
 	alloc := allocator
 	if alloc.procedure == nil {
 		alloc = context.allocator
@@ -154,39 +165,43 @@ encoder_init :: proc(e: ^Encoder, cfg := Encoder_Config{}, allocator := context.
 	e.dfast = e.level >= 3
 	e.rep = {1, 4, 8}
 
-	hash4_len := 1 << uint(ENCODER_HASH4_LOG)
-	buf4, aerr4 := make([]u64, hash4_len, alloc)
+	sizes := encoder_sizes(e.window_size, input_len)
+	e.hash4_drop = ENCODER_HASH4_LOG - sizes.hash4_log
+	// Full tables are cleared per frame as before: their first page touch then stays a write.
+	e.tables_fresh = input_len != ENCODER_INPUT_ANY && sizes.hash8_log < ENCODER_HASH8_LOG
+	buf4, aerr4 := make([]u64, 1 << sizes.hash4_log, alloc)
 	if aerr4 != nil {
 		return .Out_Of_Memory
 	}
 	e.hash4 = buf4
 	if e.dfast {
-		buf8, aerr8 := make([]u64, 1 << uint(ENCODER_HASH8_LOG), alloc)
+		e.hash8_drop = ENCODER_HASH8_LOG - sizes.hash8_log
+		buf8, aerr8 := make([]u64, 1 << sizes.hash8_log, alloc)
 		if aerr8 != nil {
 			encoder_destroy(e)
 			return .Out_Of_Memory
 		}
 		e.hash8 = buf8
 	}
-	hist, herr := make([]u8, e.window_size + MAX_BLOCK_SIZE + 16, alloc)
+	hist, herr := make([]u8, sizes.hist, alloc)
 	if herr != nil {
 		encoder_destroy(e)
 		return .Out_Of_Memory
 	}
 	e.hist = hist
-	lit, lerr := make([]u8, MAX_LITERAL_SIZE, alloc)
+	lit, lerr := make([]u8, sizes.literals, alloc)
 	if lerr != nil {
 		encoder_destroy(e)
 		return .Out_Of_Memory
 	}
 	e.literals = lit
-	seqs, serr := make([]Sequence, MAX_SEQUENCES, alloc)
+	seqs, serr := make([]Sequence, sizes.seqs, alloc)
 	if serr != nil {
 		encoder_destroy(e)
 		return .Out_Of_Memory
 	}
 	e.seqs = seqs
-	out, oerr := make([]u8, ENCODER_OUT_CAP, alloc)
+	out, oerr := make([]u8, sizes.out, alloc)
 	if oerr != nil {
 		encoder_destroy(e)
 		return .Out_Of_Memory
@@ -343,7 +358,10 @@ compress_into :: proc(e: ^Encoder, dst, src: []u8) -> (written: int, err: Error)
 		}
 	}
 	encoder_reset(e)
-	encoder_clear_tables(e)
+	if !e.tables_fresh {
+		encoder_clear_tables(e)
+	}
+	e.tables_fresh = false
 
 	header_len, herr := write_frame_header(
 		dst,
@@ -600,7 +618,7 @@ compress_stream_end :: proc(e: ^Encoder, dst: []u8) -> (written: int, err: Error
 	return written, .None
 }
 
-// compress allocates the output and builds on the public low-tier API.
+// compress allocates the output and a temporary encoder sized to src.
 @(require_results)
 compress :: proc(
 	src: []u8,
@@ -610,7 +628,7 @@ compress :: proc(
 ) -> ([]u8, Error) {
 	cfg := Encoder_Config{level = level, checksum = checksum}
 	e: Encoder
-	if ierr := encoder_init(&e, cfg, allocator); ierr != .None {
+	if ierr := encoder_setup(&e, cfg, allocator, len(src)); ierr != .None {
 		return nil, ierr
 	}
 	defer encoder_destroy(&e)

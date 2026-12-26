@@ -193,12 +193,41 @@ find_best_match :: #force_inline proc(
 	return best_len, best_off
 }
 
-match_block :: proc(
+match_block :: #force_inline proc(
 	e: ^Encoder,
 	buf: []u8,
 	buf_base: u64,
 	block_start: u64,
 	block_end: u64,
+) {
+	if e.hash4_drop == 0 && e.hash8_drop == 0 {
+		match_block_tables(e, buf, buf_base, block_start, block_end, false)
+	} else {
+		match_block_sized(e, buf, buf_base, block_start, block_end)
+	}
+}
+
+// match_block_sized stays out of line so the full-table loop is compiled as before.
+@(private)
+match_block_sized :: #force_no_inline proc(
+	e: ^Encoder,
+	buf: []u8,
+	buf_base: u64,
+	block_start: u64,
+	block_end: u64,
+) {
+	match_block_tables(e, buf, buf_base, block_start, block_end, true)
+}
+
+// match_block_tables is built twice so full-size tables keep constant shifts in the loop.
+@(private)
+match_block_tables :: #force_inline proc(
+	e: ^Encoder,
+	buf: []u8,
+	buf_base: u64,
+	block_start: u64,
+	block_end: u64,
+	$SIZED: bool,
 ) {
 	start_idx := int(block_start - buf_base)
 	end_idx := int(block_end - buf_base)
@@ -213,6 +242,9 @@ match_block :: proc(
 	for ip + 4 <= end_idx {
 		abs_ip := buf_base + u64(ip)
 		h4 := hash4_at(buf, ip)
+		when SIZED {
+			h4 >>= e.hash4_drop
+		}
 		cand4_abs := u64(0)
 		if e.hash4[h4] != 0 {
 			cand4_abs = e.hash4[h4] - 1
@@ -222,6 +254,9 @@ match_block :: proc(
 		cand8_abs := u64(0)
 		if e.dfast && ip + 8 <= end_idx {
 			h8 := hash8_at(buf, ip)
+			when SIZED {
+				h8 >>= e.hash8_drop
+			}
 			if e.hash8[h8] != 0 {
 				cand8_abs = e.hash8[h8] - 1
 			}
@@ -233,6 +268,9 @@ match_block :: proc(
 		)
 		if e.level >= 4 && best_len >= 4 && best_len <= 8 && ip + 5 <= end_idx {
 			nh4 := hash4_at(buf, ip + 1)
+			when SIZED {
+				nh4 >>= e.hash4_drop
+			}
 			next_c4 := u64(0)
 			if e.hash4[nh4] != 0 {
 				next_c4 = e.hash4[nh4] - 1
@@ -240,6 +278,9 @@ match_block :: proc(
 			next_c8 := u64(0)
 			if e.dfast && ip + 9 <= end_idx {
 				nh8 := hash8_at(buf, ip + 1)
+				when SIZED {
+					nh8 >>= e.hash8_drop
+				}
 				if e.hash8[nh8] != 0 {
 					next_c8 = e.hash8[nh8] - 1
 				}

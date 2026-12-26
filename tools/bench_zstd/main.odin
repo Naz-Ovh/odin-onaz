@@ -401,6 +401,10 @@ print_row :: proc(level: int, tool: string, r: Tool_Result) {
 }
 
 main :: proc() {
+	if len(os.args) > 1 && os.args[1] == "small" {
+		bench_small()
+		return
+	}
 	corpus := make_corpus()
 	defer delete(corpus)
 	dir, derr := os.make_directory_temp("", "onaz-zstd-bench-*", context.allocator)
@@ -450,4 +454,5 @@ main :: proc() {
 		cli := bench_zstd_level(input_path, comp_path, time_path, dir, len(corpus), level)
 		print_row(level, "zstd-cli", cli)
 	}
+	bench_small()
 }
