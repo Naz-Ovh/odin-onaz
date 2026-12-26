@@ -25,6 +25,8 @@ Fill_Case_Kind :: enum {
 	Text_Lines,
 	Image_Copy,
 	Image_Scaled,
+	Shadow,
+	Image_Scaled_Cached,
 }
 
 Fill_Def :: struct {
@@ -41,6 +43,8 @@ FILL_DEFS := [?]Fill_Def{
 	{kind = .Text_Lines, slug = "text_lines"},
 	{kind = .Image_Copy, slug = "image_copy"},
 	{kind = .Image_Scaled, slug = "image_scaled"},
+	{kind = .Shadow, slug = "shadow"},
+	{kind = .Image_Scaled_Cached, slug = "image_scaled_cached"},
 }
 
 Fill_Env :: struct {
@@ -52,6 +56,7 @@ Fill_Env :: struct {
 	src_small:     []u32,
 	small_w:       i32,
 	small_h:       i32,
+	scaled_cache:  canvas.Scaled_Image_Cache,
 	iface:         ui.Text_Iface,
 	style:         ui.Text_Style,
 	line_rects:    [TEXT_LINES]canvas.Rect,
@@ -72,6 +77,36 @@ fill_source_pattern :: proc(pixels: []u32, w, h: i32) {
 			pixels[int(y) * int(w) + int(x)] = 0xff000000 | (u32(r) << 16) | (u32(g) << 8) | u32(b)
 		}
 	}
+}
+
+fill_init_box_grid :: proc(env: ^Fill_Env, w, h: i32, with_colors: bool) -> (box_w, box_h: i32, ok: bool) {
+	margin := i32(16)
+	gap := i32(12)
+	box_w = (w - 2 * margin - (FILL_BOX_COLS - 1) * gap) / FILL_BOX_COLS
+	box_h = (h - 2 * margin - (FILL_BOX_ROWS - 1) * gap) / FILL_BOX_ROWS
+	if box_w < 8 || box_h < 8 {
+		return 0, 0, false
+	}
+	for r in 0 ..< FILL_BOX_ROWS {
+		for c in 0 ..< FILL_BOX_COLS {
+			i := r * FILL_BOX_COLS + c
+			env.boxes[i] = canvas.Rect{
+				x = margin + i32(c) * (box_w + gap),
+				y = margin + i32(r) * (box_h + gap),
+				w = box_w,
+				h = box_h,
+			}
+			if with_colors {
+				env.box_colors[i] = canvas.rgba(
+					u8(40 + (i * 17) % 120),
+					u8(70 + (i * 29) % 100),
+					u8(110 + (i * 13) % 100),
+					255,
+				)
+			}
+		}
+	}
+	return box_w, box_h, true
 }
 
 @(require_results)
@@ -100,29 +135,9 @@ fill_env_setup :: proc(
 	case .Small_Opaque, .Small_Translucent:
 		env.painted_area = i64(SMALL_RECTS) * SMALL_W * SMALL_H
 	case .Rounded_Boxes:
-		margin := i32(16)
-		gap := i32(12)
-		box_w := (w - 2 * margin - (FILL_BOX_COLS - 1) * gap) / FILL_BOX_COLS
-		box_h := (h - 2 * margin - (FILL_BOX_ROWS - 1) * gap) / FILL_BOX_ROWS
-		if box_w < 8 || box_h < 8 {
+		box_w, box_h, ok := fill_init_box_grid(env, w, h, true)
+		if !ok {
 			return false
-		}
-		for r in 0 ..< FILL_BOX_ROWS {
-			for c in 0 ..< FILL_BOX_COLS {
-				i := r * FILL_BOX_COLS + c
-				env.boxes[i] = canvas.Rect{
-					x = margin + i32(c) * (box_w + gap),
-					y = margin + i32(r) * (box_h + gap),
-					w = box_w,
-					h = box_h,
-				}
-				env.box_colors[i] = canvas.rgba(
-					u8(40 + (i * 17) % 120),
-					u8(70 + (i * 29) % 100),
-					u8(110 + (i * 13) % 100),
-					255,
-				)
-			}
 		}
 		env.painted_area = i64(FILL_BOXES) * i64(box_w) * i64(box_h)
 	case .Text_Lines:
@@ -173,12 +188,31 @@ fill_env_setup :: proc(
 		}
 		fill_source_pattern(env.src_small, env.small_w, env.small_h)
 		env.painted_area = i64(w) * i64(h)
+	case .Shadow:
+		box_w, box_h, ok := fill_init_box_grid(env, w, h, false)
+		if !ok {
+			return false
+		}
+		pad := i64(12 * 2)
+		env.painted_area = i64(FILL_BOXES) * (i64(box_w) + pad) * (i64(box_h) + pad)
+	case .Image_Scaled_Cached:
+		env.small_w = max(1, w / 4)
+		env.small_h = max(1, h / 4)
+		env.src_small = make([]u32, int(env.small_w) * int(env.small_h), alloc)
+		if env.src_small == nil {
+			return false
+		}
+		fill_source_pattern(env.src_small, env.small_w, env.small_h)
+		max_bytes := max(canvas.SCALED_CACHE_DEFAULT_BYTES, int(w) * int(h) * size_of(u32))
+		canvas.scaled_cache_init(&env.scaled_cache, max_bytes, alloc)
+		env.painted_area = i64(w) * i64(h)
 	}
 	return env.painted_area > 0
 }
 
 fill_env_destroy :: proc(env: ^Fill_Env) {
 	alloc := env.alloc
+	canvas.scaled_cache_destroy(&env.scaled_cache)
 	if env.src_small != nil { delete(env.src_small, alloc) }
 	if env.src_full != nil { delete(env.src_full, alloc) }
 	if env.pixels != nil { delete(env.pixels, alloc) }
@@ -233,6 +267,19 @@ fill_draw :: proc(env: ^Fill_Env, frame: int) -> bool {
 		if env.src_small == nil { return false }
 		canvas.blit_scaled(
 			c, {0, 0, env.w, env.h},
+			env.src_small, env.small_w, env.small_h, env.small_w,
+			{0, 0, env.small_w, env.small_h}, .Bilinear,
+		)
+	case .Shadow:
+		shadow_color := canvas.rgba(0, 0, 0, 96)
+		for r in env.boxes {
+			canvas.fill_shadow(c, r, 8, 8, 0, 4, shadow_color)
+		}
+	case .Image_Scaled_Cached:
+		if env.src_small == nil { return false }
+		canvas.blit_scaled_cached(
+			&env.scaled_cache, c, {0, 0, env.w, env.h},
+			1, 1,
 			env.src_small, env.small_w, env.small_h, env.small_w,
 			{0, 0, env.small_w, env.small_h}, .Bilinear,
 		)
@@ -294,6 +341,9 @@ run_fill_cases :: proc(
 ) -> bool {
 	for def in FILL_DEFS {
 		for sz in SCREEN_SIZES {
+			if def.kind == .Shadow && sz.w != 1920 {
+				continue
+			}
 			probe := result_make("fill/%s/%s", def.slug, sz.tag)
 			name := result_name(&probe)
 			if !contains_text(name, filter) {

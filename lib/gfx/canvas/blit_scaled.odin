@@ -123,7 +123,182 @@ blit_scaled_impl :: proc(c: ^Canvas, dst: Rect, radii: Corner_Radii, rounded: bo
 		blit_scaled_impl_per_pixel(c, dst, corners, rounded, src_pixels, src_stride, source, bounds, mode, fast)
 		return
 	}
+	if dst.w == source.w && dst.h == source.h && (mode == .Nearest || scaled_exact_bilinear_1to1(dst.w, dst.h)) {
+		if !rounded {
+			blit_scaled_impl_1to1(c, dst, src_pixels, src_stride, source, bounds)
+		} else {
+			blit_scaled_impl_1to1_rounded(c, dst, corners, src_pixels, src_stride, source, bounds)
+		}
+		return
+	}
 	blit_scaled_impl_fast(c, dst, corners, rounded, src_pixels, src_stride, source, bounds, mode)
+}
+
+// scaled_exact_bilinear_1to1 reports whether (pos+0.5)*n/n-0.5 is exact
+// in IEEE-754 f32 for every 0 <= pos < n.
+@(private)
+scaled_exact_bilinear_1to1 :: #force_inline proc(w, h: i32) -> bool {
+	wx := w <= 2896 || ((w & 1) == 0 && w <= 4096)
+	hx := h <= 2896 || ((h & 1) == 0 && h <= 4096)
+	return wx && hx
+}
+
+// blit_scaled_impl_1to1 composites a non-overlapping 1:1 source slice
+// directly with the shared blend_over span kernels.
+@(private)
+blit_scaled_impl_1to1 :: proc(c: ^Canvas, dst: Rect, src_pixels: []u32, src_stride: i32, source, bounds: Rect) {
+	src_dx := source.x - dst.x
+	src_dy := source.y - dst.y
+	when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+		avx := span_cpu_has_avx2()
+		for y in bounds.y ..< bounds.y + bounds.h {
+			dst_row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+			src_row := src_pixels[int(y + src_dy) * int(src_stride) + int(bounds.x + src_dx):][:int(bounds.w)]
+			if avx {
+				blend_over_vec8(dst_row, src_row)
+			} else {
+				blend_over_vec4(dst_row, src_row)
+			}
+		}
+	} else {
+		for y in bounds.y ..< bounds.y + bounds.h {
+			dst_row := c.pixels[int(y) * int(c.stride) + int(bounds.x):][:int(bounds.w)]
+			src_row := src_pixels[int(y + src_dy) * int(src_stride) + int(bounds.x + src_dx):][:int(bounds.w)]
+			span_blend_over(dst_row, src_row)
+		}
+	}
+}
+
+// blit_scaled_corner_1to1 composites a 1:1 corner span using the
+// cached A8 fill mask row when eligible, keeping exact legacy semantics.
+@(private)
+blit_scaled_corner_1to1 :: #force_inline proc(
+	dst_row, src_row: []u32,
+	dst: Rect,
+	corners: Corner_Radii,
+	lo, hi, ly, rad, ry, origin: i32,
+	right, use_cache: bool,
+) {
+	if lo >= hi {
+		return
+	}
+	if use_cache && rad > 0 && rad <= CORNER_CACHE_MAX_R {
+		mask_row := corner_fill_row(rad, ry, right)
+		for lx in lo ..< hi {
+			cov := u32(mask_row[int(lx - origin)])
+			if cov == 0 {
+				continue
+			}
+			sample := src_row[int(lx - lo)]
+			if cov != 255 {
+				sample = scale(sample, cov)
+			}
+			a := sample >> 24
+			idx := int(lx - lo)
+			if a == 255 {
+				dst_row[idx] = sample
+			} else if a != 0 {
+				dst_row[idx] = over(dst_row[idx], sample)
+			}
+		}
+		return
+	}
+	for lx in lo ..< hi {
+		cov := blit_scaled_coverage(lx, ly, dst, corners)
+		if cov == 0 {
+			continue
+		}
+		idx := int(lx - lo)
+		sample := src_row[idx]
+		if cov != 255 {
+			sample = scale(sample, cov)
+		}
+		a := sample >> 24
+		if a == 255 {
+			dst_row[idx] = sample
+		} else if a != 0 {
+			dst_row[idx] = over(dst_row[idx], sample)
+		}
+	}
+}
+
+// blit_scaled_impl_1to1_rounded composites a 1:1 rounded source using
+// corner_fill_row on eligible corner spans and span_blend_over on the
+// interior span.
+@(private)
+blit_scaled_impl_1to1_rounded :: proc(c: ^Canvas, dst: Rect, corners: Corner_Radii, src_pixels: []u32, src_stride: i32, source, bounds: Rect) {
+	use_cache := dst.w <= 1 << 20 && dst.h <= 1 << 20 &&
+		((corners.tl > 0 && corners.tl <= CORNER_CACHE_MAX_R) ||
+		 (corners.tr > 0 && corners.tr <= CORNER_CACHE_MAX_R) ||
+		 (corners.br > 0 && corners.br <= CORNER_CACHE_MAX_R) ||
+		 (corners.bl > 0 && corners.bl <= CORNER_CACHE_MAX_R))
+	if use_cache {
+		corner_cache_ensure()
+	}
+	when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+		use_avx2 := span_cpu_has_avx2()
+	}
+	x0 := bounds.x - dst.x
+	x_hi := x0 + bounds.w
+	src_dx := source.x - dst.x
+	src_dy := source.y - dst.y
+	for y in bounds.y ..< bounds.y + bounds.h {
+		ly := y - dst.y
+		left_rad, left_ry: i32
+		if ly < corners.tl {
+			left_rad, left_ry = corners.tl, ly
+		} else if ly >= dst.h - corners.bl {
+			left_rad, left_ry = corners.bl, dst.h - 1 - ly
+		}
+		right_rad, right_ry: i32
+		if ly < corners.tr {
+			right_rad, right_ry = corners.tr, ly
+		} else if ly >= dst.h - corners.br {
+			right_rad, right_ry = corners.br, dst.h - 1 - ly
+		}
+		dst_base := int(y) * int(c.stride) + int(dst.x)
+		src_base := int(y + src_dy) * int(src_stride) + int(dst.x + src_dx)
+		right_start := dst.w - right_rad
+		if left_rad <= right_start {
+			l_hi := min(left_rad, x_hi)
+			if x0 < l_hi {
+				blit_scaled_corner_1to1(
+					c.pixels[dst_base + int(x0):][:int(l_hi - x0)],
+					src_pixels[src_base + int(x0):][:int(l_hi - x0)],
+					dst, corners, x0, l_hi, ly, left_rad, left_ry, 0, false, use_cache,
+				)
+			}
+			mid_lo := max(x0, left_rad)
+			mid_hi := min(right_start, x_hi)
+			if mid_lo < mid_hi {
+				d_mid := c.pixels[dst_base + int(mid_lo):][:int(mid_hi - mid_lo)]
+				s_mid := src_pixels[src_base + int(mid_lo):][:int(mid_hi - mid_lo)]
+				when simd.HAS_HARDWARE_SIMD && ODIN_ARCH == .amd64 {
+					if use_avx2 {
+						blend_over_vec8(d_mid, s_mid)
+					} else {
+						blend_over_vec4(d_mid, s_mid)
+					}
+				} else {
+					span_blend_over(d_mid, s_mid)
+				}
+			}
+			r_lo := max(x0, right_start)
+			if r_lo < x_hi {
+				blit_scaled_corner_1to1(
+					c.pixels[dst_base + int(r_lo):][:int(x_hi - r_lo)],
+					src_pixels[src_base + int(r_lo):][:int(x_hi - r_lo)],
+					dst, corners, r_lo, x_hi, ly, right_rad, right_ry, right_start, true, use_cache,
+				)
+			}
+		} else {
+			blit_scaled_corner_1to1(
+				c.pixels[dst_base + int(x0):][:int(x_hi - x0)],
+				src_pixels[src_base + int(x0):][:int(x_hi - x0)],
+				dst, corners, x0, x_hi, ly, 0, 0, 0, false, false,
+			)
+		}
+	}
 }
 
 // blit_scaled_impl_fast precomputes column axes once per chunk and
