@@ -42,3 +42,8 @@ Never interrupt, re-scope or kill commands of a worker that is running. Let it f
 All items above are on `main` (`e735954` to `91ee61b`), nothing is pushed. Results: `docs/benchmarks.md`.
 Platform and browser state: `docs/feature/evm-native-wasm-parity.md`. Open decisions for the owner: [owner-review.md](owner-review.md).
 "Later, only when the owner asks" above is done as well, except the parked async Redis TLS.
+
+## Assembly (owner, 2026-12-26)
+- Keccak assembly is written by us as an Odin `asm` template, not taken from CRYPTOGAMS: no FFI, no outside code, no license note.
+- Tiny assembly is inlined. Big assembly lives once in one normal procedure that everybody calls.
+- Code that nobody calls must not reach the binary: no `@(export)`, no `@(require)`, no global tables that keep it alive.

@@ -1,6 +1,7 @@
 - [I/O model](io-model.md): sans-I/O core with `net/loop` and `core:net` drivers.
 - [Package naming](naming.md): prefix colliding names with `n`, e.g. `nimage` and `nhttp`.
 - [Valo design decisions](valo.md)
+- GUI direction (owner, 2026-12-25): `onaz:ui` stays low-level and extremely fast, with no compromise for the higher layer; a separate Flutter-like declarative package sits on top. Draft under discussion: [ui-and-gui-plan.md](../../docs/ui-and-gui-plan.md); model: [gui-plan.md](../../docs/gui-plan.md). Terms (owner): `ui` has primitives; only the higher package has widgets. The renderer must compete with the best, CPU first and then GPU, from one draw-command list. `ui` competes with Dear ImGui, Clay and 2D renderers; Flutter and Qt compete with the higher package. Research is done (2026-12-25) and ranked in the plan; full reports are in `~/.local/state/orchestrator/odin-onaz-ui-research-2026-12-25/`. Building is approved (owner, 2026-12-25): new branch in its own worktree, up to four DeepSeek workers, after the other orchestration is finished (not yet, 2026-12-25). The default style is LOCKED by the owner: [final-style.md](../../docs/design/final-style.md) and its HTML page. Never change it without asking. Bangla text must look perfect. Centre control text by capital height, never by line box, and check designs in the owner's browser: their system font (Google Sans Flex) is wider than the headless Chrome fallback.
 - [Library backlog](library-backlog.md): 21 proposed packages, 14 extensions, priorities, dependencies, suggested rounds and scope decisions.
 - [Terminal improvement ideas](../Reports/term-improvements.md) from the Tern review.
 - secp256k1 stays a C binding (decided 2026-12-23). A pure-Odin port was built and removed the same day: it was not faster than C, and unused C code is now dropped by the linker. Do not propose a new port. The code is in git history just before its removal commit.
@@ -10,3 +11,5 @@
 - [BLAKE3 and quantum-safe cryptography](blake3-and-quantum-safe.md) (owner): BLAKE3 yes; quantum-safe key exchange only in our TLS client; prepare Ethereum frame transactions and a signer slot.
 - [EVM and JSON speed work](evm-speed-finish-line.md): finished 2026-12-26; owner decisions and rules for night shifts.
 - [For the owner to review](owner-review.md): findings and parked work that need a yes or no.
+- [ui rebuild, paused](ui-next-paused.md) (2026-12-26): what is saved on `ui-next`, what is unfinished on disk, and how to continue.
+- [scope-rule.md](scope-rule.md): what may change in a task, and why examples stay free of our own tooling
