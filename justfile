@@ -27,6 +27,8 @@ onaz_bin := "onaz" + exe_suffix
 # C libraries, so native-libs clears it. Not for benchmarks, release builds or
 # pack/setup installers: those stay fresh.
 cached := "-internal-cached"
+# Temporary files of every recipe go to build/.tmp; Windows keeps its own folder.
+export TMPDIR := if os() == "windows" { env("TEMP", "") } else { `mkdir -p build/.tmp && cd build/.tmp && pwd` }
 vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List recipes

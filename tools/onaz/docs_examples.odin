@@ -174,7 +174,7 @@ check_ai_example_compile :: proc(source, target: string, allocator: runtime.Allo
 
 @(private)
 example_work_dir :: proc(source: string, allocator: runtime.Allocator) -> string {
-	return fmt.aprintf("build/docs_examples/%x", hash.fnv64a(transmute([]u8)source), allocator = allocator)
+	return fmt.aprintf("build/.tmp/docs_examples/%x", hash.fnv64a(transmute([]u8)source), allocator = allocator)
 }
 
 @(private)

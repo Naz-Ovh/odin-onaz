@@ -149,6 +149,9 @@ native-libs` clears that folder after building the archives; delete
 `.odin-cache` at any time is safe, and the tools trim the oldest folders
 down to 512 MiB whenever it grows past 1 GiB.
 
+Temporary files of the `just` commands go to `build/.tmp/`; deleting that
+folder is safe when nothing is running.
+
 The platform live-compositor smoke tests
 (`platform.test_linux_window_compositor_smoke` and siblings) need
 a focused Wayland desktop; they self-skip when `WAYLAND_DISPLAY`

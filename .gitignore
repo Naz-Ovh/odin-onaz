@@ -5,7 +5,9 @@
 /text/unicode_norm/ucd/
 /tools/ensip15_gen/data/
 
-# playground and demo launcher build output
+# programs we build into the repository root
+/onaz
+/onaz.exe
 /onaz-playground
 /onaz-playground.exe
 /onaz-setup-demo
@@ -15,7 +17,13 @@
 # odin build cache (-internal-cached)
 /.odin-cache/
 
-# temporary cached build outputs in the repository root
+# Odin keeps a cached program next to .odin-cache while it runs, then deletes it
+/gate
+/gate.exe
+/test_changed
+/test_changed.exe
+/native_libs
+/native_libs.exe
 /.onaz-docs-example-*
 
 # odin test binaries and worker scratch
