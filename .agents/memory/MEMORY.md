@@ -13,3 +13,4 @@
 - [For the owner to review](owner-review.md): findings and parked work that need a yes or no.
 - [ui rebuild, merged](ui-next-paused.md) (2026-12-27): what is left, owner decisions, open questions and how to measure.
 - [scope-rule.md](scope-rule.md): what may change in a task, and why examples stay free of our own tooling
+- `llms.txt` and `llms-full.txt` (owner, 2026-12-27): only for the docs website, built by `just docs-gen`, and never in Git.
