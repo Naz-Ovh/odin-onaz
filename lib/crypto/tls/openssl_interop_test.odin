@@ -19,6 +19,8 @@ Interop_Scenario :: struct {
 	alpn:          string,
 	suite:         Cipher_Suite,
 	expect_hrr:    bool,
+	use_hybrid:    bool,
+	group:         Named_Group,
 }
 
 interop_verify_cert :: proc(certs_der: [][]u8, server_name: string, user_data: rawptr) -> bool {
@@ -94,11 +96,15 @@ interop_pump_handshake :: proc(
 	sock: net.TCP_Socket,
 	client: ^Client,
 	sc: Interop_Scenario,
+	hybrid_state: ^X25519MLKEM768_State,
 ) -> (flushes: int, ok: bool) {
 	cfg := Client_Config{
 		server_name = "localhost",
 		alpn = interop_alpn_protos[:],
 		verify_cert = interop_verify_cert,
+	}
+	if sc.use_hybrid {
+		cfg.hybrid = hybrid_state
 	}
 	if err := client_init(client, cfg); err != .None {
 		testing.expectf(t, false, "client_init: %v", err)
@@ -298,14 +304,20 @@ interop_run_scenario :: proc(t: ^testing.T, dir, cert, key: string, sc: Interop_
 	}
 	defer net.close(sock)
 	client: Client
-	flushes, hok := interop_pump_handshake(t, sock, &client, sc)
+	hybrid_state: X25519MLKEM768_State = {}
+	defer x25519mlkem768_clear(&hybrid_state)
+	flushes, hok := interop_pump_handshake(t, sock, &client, sc, &hybrid_state)
 	if !hok {
 		return false
 	}
 	defer client_reset(&client)
 	testing.expect_value(t, client_negotiated_cipher(&client), sc.suite)
 	testing.expectf(t, client_negotiated_alpn(&client) == sc.alpn, "%s ALPN mismatch", sc.name)
+	testing.expect_value(t, client_negotiated_group(&client), sc.group)
 	testing.expect_value(t, client.hrr_done, sc.expect_hrr)
+	if sc.use_hybrid {
+		expect_zero(t, state_bytes(&hybrid_state), "hybrid state zero after interop handshake")
+	}
 	if sc.expect_hrr {
 		testing.expectf(t, flushes >= 1, "%s expected HelloRetryRequest flush", sc.name)
 	}
@@ -341,11 +353,14 @@ test_live_openssl_interop :: proc(t: ^testing.T) {
 	if !interop_generate_cert(t, cert_path, key_path) {
 		return
 	}
-	scenarios := [4]Interop_Scenario{
-		{"AES-128-GCM X25519", "TLS_AES_128_GCM_SHA256", "X25519", "http/1.1", .TLS_AES_128_GCM_SHA256, false},
-		{"AES-256-GCM X25519", "TLS_AES_256_GCM_SHA384", "X25519", "http/1.1", .TLS_AES_256_GCM_SHA384, false},
-		{"ChaCha20-Poly1305 X25519", "TLS_CHACHA20_POLY1305_SHA256", "X25519", "http/1.1", .TLS_CHACHA20_POLY1305_SHA256, false},
-		{"AES-128-GCM P-256 HRR", "TLS_AES_128_GCM_SHA256", "P-256", "http/1.1", .TLS_AES_128_GCM_SHA256, true},
+	scenarios := [7]Interop_Scenario{
+		{"AES-128-GCM X25519", "TLS_AES_128_GCM_SHA256", "X25519", "http/1.1", .TLS_AES_128_GCM_SHA256, false, false, .X25519},
+		{"AES-256-GCM X25519", "TLS_AES_256_GCM_SHA384", "X25519", "http/1.1", .TLS_AES_256_GCM_SHA384, false, false, .X25519},
+		{"ChaCha20-Poly1305 X25519", "TLS_CHACHA20_POLY1305_SHA256", "X25519", "http/1.1", .TLS_CHACHA20_POLY1305_SHA256, false, false, .X25519},
+		{"AES-128-GCM P-256 HRR", "TLS_AES_128_GCM_SHA256", "P-256", "http/1.1", .TLS_AES_128_GCM_SHA256, true, false, .SECP256R1},
+		{"AES-128-GCM X25519MLKEM768", "TLS_AES_128_GCM_SHA256", "X25519MLKEM768", "http/1.1", .TLS_AES_128_GCM_SHA256, false, true, .X25519MLKEM768},
+		{"AES-128-GCM X25519 hybrid offered", "TLS_AES_128_GCM_SHA256", "X25519", "http/1.1", .TLS_AES_128_GCM_SHA256, false, true, .X25519},
+		{"AES-128-GCM P-256 HRR hybrid offered", "TLS_AES_128_GCM_SHA256", "P-256", "http/1.1", .TLS_AES_128_GCM_SHA256, true, true, .SECP256R1},
 	}
 	for sc, idx in scenarios {
 		if !interop_run_scenario(t, dir, cert_path, key_path, sc, idx) {

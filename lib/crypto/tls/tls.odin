@@ -83,13 +83,25 @@ Cipher_Suite :: enum u16 {
 	TLS_CHACHA20_POLY1305_SHA256 = 0x1303,
 }
 
+// Named_Group is a TLS 1.3 supported group.
+Named_Group :: enum u16 {
+	None            = 0,
+	X25519MLKEM768  = 0x11EC,
+	X25519          = 0x001D,
+	SECP256R1       = 0x0017,
+}
+
 // Client_Config configures a client before client_init.
+// hybrid nil keeps the default X25519 ClientHello; non-nil enables X25519MLKEM768.
+// Its memory belongs to the caller, serves one connection at a time and must stay
+// valid until the handshake finished or failed, or until client_reset.
 Client_Config :: struct {
 	server_name:          string,
 	alpn:                 []string,
 	insecure_skip_verify: bool,
 	verify_cert:          proc(certs_der: [][]u8, server_name: string, user_data: rawptr) -> bool,
 	verify_user_data:     rawptr,
+	hybrid:               ^X25519MLKEM768_State,
 }
 
 // Event_Kind identifies what client_feed produced.
@@ -127,6 +139,7 @@ Client :: struct {
 	cfg:               Client_Config,
 	state:             State,
 	suite:             Cipher_Suite,
+	negotiated_group:  Named_Group,
 	hash_algo:         hash.Algorithm,
 	aead_algo:         aead.Algorithm,
 	hash_len:          int,
@@ -359,6 +372,7 @@ client_reset :: proc(c: ^Client) {
 	if c == nil {
 		return
 	}
+	hybrid_clear_client(c)
 	crypto.zero_explicit(c, size_of(Client))
 }
 
@@ -458,6 +472,14 @@ client_negotiated_alpn :: proc(c: ^Client) -> string {
 		return ""
 	}
 	return c.negotiated_alpn
+}
+
+// client_negotiated_group returns the key exchange group used by the handshake.
+client_negotiated_group :: proc(c: ^Client) -> Named_Group {
+	if c == nil {
+		return .None
+	}
+	return c.negotiated_group
 }
 
 // client_channel_binding_exporter derives RFC 9266 tls-exporter channel binding bytes.

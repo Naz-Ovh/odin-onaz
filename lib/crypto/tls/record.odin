@@ -359,6 +359,7 @@ process_record :: proc(c: ^Client, rec: []u8, fs: ^Feed_State) -> Error {
 // feed_fail marks the connection failed and writes a best-effort alert.
 feed_fail :: proc(c: ^Client, send_buf: []u8, err: Error) -> (written: int, event: Event, out_err: Error) {
 	c.state = .Failed
+	hybrid_clear_client(c)
 	ecdh.private_key_clear(&c.x25519_priv)
 	ecdh.private_key_clear(&c.p256_priv)
 	c.has_x25519 = false

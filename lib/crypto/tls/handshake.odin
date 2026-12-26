@@ -103,26 +103,20 @@ write_client_hello :: proc(
 		return 0, .Output_Too_Small
 	}
 	// supported_groups
-	if !writer_u16(&w, ext_supported_groups) || !writer_u16(&w, 6) ||
+	if c.cfg.hybrid != nil {
+		if !writer_u16(&w, ext_supported_groups) || !writer_u16(&w, 8) ||
+		   !writer_u16(&w, 6) || !writer_u16(&w, GROUP_X25519MLKEM768) ||
+		   !writer_u16(&w, group_x25519) || !writer_u16(&w, group_secp256r1) {
+			return 0, .Output_Too_Small
+		}
+	} else if !writer_u16(&w, ext_supported_groups) || !writer_u16(&w, 6) ||
 	   !writer_u16(&w, 4) || !writer_u16(&w, group_x25519) || !writer_u16(&w, group_secp256r1) {
 		return 0, .Output_Too_Small
 	}
-	// key_share
-	pub_len := 0
-	pub: [65]u8 = ---
-	switch group {
-	case group_x25519:
-		pub_len = 32
-	case group_secp256r1:
-		pub_len = 65
-	case:
-		return 0, .Invalid_Argument
-	}
-	ecdh.private_key_public_bytes(priv, pub[:pub_len])
-	if !writer_u16(&w, ext_key_share) || !writer_u16(&w, u16(6 + pub_len)) ||
-	   !writer_u16(&w, u16(4 + pub_len)) || !writer_u16(&w, group) ||
-	   !writer_u16(&w, u16(pub_len)) || !writer_bytes(&w, pub[:pub_len]) {
-		return 0, .Output_Too_Small
+	// key_share (reuse of the X25519 component is allowed by RFC 9954 Section 3.2;
+	// this sends an independent X25519 key instead)
+	if kerr := write_client_key_share(&w, c, group, priv); kerr != .None {
+		return 0, kerr
 	}
 	// ALPN
 	if len(c.cfg.alpn) > 0 {
@@ -162,32 +156,39 @@ write_client_hello :: proc(
 // handshake_start generates keys and writes the initial ClientHello record.
 handshake_start :: proc(c: ^Client, out: []u8) -> (written: int, err: Error) {
 	if len(out) < RECORD_HEADER_LEN {
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, .Output_Too_Small
 	}
 	if !crypto.HAS_RAND_BYTES {
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, .Handshake_Failed
 	}
 	crypto.rand_bytes(c.random[:])
 	crypto.rand_bytes(c.session_id[:])
 	ecdh.private_key_clear(&c.x25519_priv)
 	if !ecdh.private_key_generate(&c.x25519_priv, .X25519) {
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, .Handshake_Failed
 	}
 	c.has_x25519 = true
+	c.negotiated_group = .None
 	n, werr := write_client_hello(c, out[RECORD_HEADER_LEN:], group_x25519, &c.x25519_priv, nil)
 	if werr != .None {
 		ecdh.private_key_clear(&c.x25519_priv)
 		c.has_x25519 = false
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, werr
 	}
 	if n > MAX_PLAINTEXT_LEN {
 		ecdh.private_key_clear(&c.x25519_priv)
 		c.has_x25519 = false
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, .Record_Overflow
 	}
 	if herr := record_plain_header(out, content_handshake, TLS10_VERSION, n); herr != .None {
 		ecdh.private_key_clear(&c.x25519_priv)
 		c.has_x25519 = false
+		x25519mlkem768_clear(c.cfg.hybrid)
 		return 0, herr
 	}
 	ch := out[RECORD_HEADER_LEN:RECORD_HEADER_LEN + n]
@@ -279,7 +280,16 @@ parse_sh_header :: proc(c: ^Client, body: []u8) -> (hdr: Server_Hello_Header, er
 }
 
 // handle_hello_retry_request processes HRR, builds ClientHello2 and updates the transcript.
-handle_hello_retry_request :: proc(c: ^Client, msg: []u8, hdr: Server_Hello_Header, fs: ^Feed_State) -> Error {
+handle_hello_retry_request :: proc(c: ^Client, msg: []u8, hdr: Server_Hello_Header, fs: ^Feed_State) -> (err: Error) {
+	// HRR selects secp256r1; hybrid state is no longer needed on any exit.
+	defer {
+		if c.cfg.hybrid != nil {
+			x25519mlkem768_clear(c.cfg.hybrid)
+			if err != .Output_Too_Small {
+				c.cfg.hybrid = nil
+			}
+		}
+	}
 	if c.hrr_done {
 		return .Protocol_Violation
 	}
@@ -327,7 +337,7 @@ handle_hello_retry_request :: proc(c: ^Client, msg: []u8, hdr: Server_Hello_Head
 	if !got_version || !got_keyshare {
 		return .Protocol_Violation
 	}
-	if selected_group == group_x25519 {
+	if selected_group == group_x25519 || selected_group == GROUP_X25519MLKEM768 {
 		return .Protocol_Violation
 	}
 	if selected_group != group_secp256r1 {
