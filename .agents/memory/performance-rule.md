@@ -16,3 +16,11 @@ The level is decided by the API layer, not by the package. Most packages have bo
 - Noise is not an excuse. Use paired, interleaved runs and exact instruction counts. "Not proven" is not a pass.
 - If no benchmark covers the changed code, add one before the change. T12 (`85edc44`) was accepted under a wrong 1% allowance, and its type parser got an extra scan that no benchmark covered.
 - When unsure which level applies, use 0%.
+
+## Splitting a hot file can cost speed (measured 2026-12-26)
+
+Release builds (`-lto:thin`) compile every file on its own. Moving code to another
+file, with no other change, made `njson` struct decoding 6% slower. Joining the
+file again won it back. So: after a split of a hot file, run
+`node tools/bench_njson/run.cjs` (or the bench of that package) in the release
+build, not only step counts of a plain `-o:speed` build.
