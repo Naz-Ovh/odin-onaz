@@ -52,9 +52,30 @@ G_Fn :: struct {
 	inputs_static: bool,
 	outputs:       []G_Field,
 	output_types: []string,
+	output_abi:   []abi.Abi_Type,
+	output_dec:   []int,
 	result_desc:  int,
 	result_single: bool,
 	result_type:  string,
+}
+
+G_Dec_Field :: struct {
+	name: string,
+	node: int,
+}
+
+G_Dec_Node :: struct {
+	id:         int,
+	desc_id:    int,
+	kind:       Desc_Kind,
+	odin_type:  string,
+	canonical:  string,
+	bits:       u16,
+	fixed_len:  int,
+	elem:       int,
+	fields:     []G_Dec_Field,
+	is_dyn:     bool,
+	head_words: int,
 }
 
 G_Event :: struct {
@@ -87,6 +108,7 @@ Generator :: struct {
 	prefix:        string,
 	helper_prefix: string,
 	descs:         [dynamic]Desc,
+	decs:          [dynamic]G_Dec_Node,
 	fns:           [dynamic]G_Fn,
 	events:        [dynamic]G_Event,
 	errs:          [dynamic]G_Error,

@@ -328,9 +328,9 @@ emit_all_helpers :: proc(g: ^Generator) -> abi.Error {
 			mark_enc_reachable(g, field.desc, need_enc)
 		}
 		if len(fn.outputs) == 1 {
-			mark_from_reachable(g, fn.outputs[0].desc, need_from, need_destroy)
+			mark_destroy_reachable(g, fn.outputs[0].desc, need_destroy)
 		} else if len(fn.outputs) > 1 {
-			mark_from_reachable(g, fn.result_desc, need_from, need_destroy)
+			mark_destroy_reachable(g, fn.result_desc, need_destroy)
 		}
 	}
 	for ev in g.events {
@@ -339,7 +339,9 @@ emit_all_helpers :: proc(g: ^Generator) -> abi.Error {
 	for er in g.errs {
 		mark_from_reachable(g, er.struct_desc, need_from, need_destroy)
 	}
-	emit_parse_helpers(g)
+	if len(g.events) > 0 || len(g.errs) > 0 {
+		emit_parse_helpers(g)
+	}
 	for d in g.descs {
 		if need_enc[d.id] {
 			emit_enc_size_helper(g, d)
@@ -351,6 +353,9 @@ emit_all_helpers :: proc(g: ^Generator) -> abi.Error {
 		if need_destroy[d.id] {
 			emit_destroy(g, d)
 		}
+	}
+	for node in g.decs {
+		emit_dec_helper(g, node)
 	}
 	if g.failed {
 		return .Alloc_Failed

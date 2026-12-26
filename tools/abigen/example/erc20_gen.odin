@@ -86,16 +86,12 @@ abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator)
 		delete(ts, allocator)
 	}
 }
-@(private, require_results)
-abigen_from_abi_0 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (string, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_String)
-	if !ok {
-		return "", .Type_Mismatch
+@(private)
+abigen_destroy_0 :: proc(v: ^string, allocator := context.allocator) {
+	if len(v^) > 0 {
+		delete(v^, allocator)
 	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
+	v^ = ""
 }
 @(private, require_results)
 abigen_from_abi_1 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (types.U256, abi.Error) {
@@ -129,16 +125,10 @@ abigen_destroy_2 :: proc(v: ^types.Address, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private, require_results)
-abigen_from_abi_3 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (bool, abi.Error) {
+@(private)
+abigen_destroy_3 :: proc(v: ^bool, allocator := context.allocator) {
+	_ = v
 	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_Bool)
-	if !ok {
-		return false, .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
 }
 @(private, require_results)
 abigen_from_abi_4 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Transfer_Event, abi.Error) {
@@ -222,6 +212,54 @@ abigen_destroy_5 :: proc(v: ^Approval_Event, allocator := context.allocator) {
 	abigen_destroy_2(&v.spender, allocator)
 	abigen_destroy_1(&v.value, allocator)
 }
+@(private, require_results)
+abigen_dec_0 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (string, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return "", abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	view, verr := abi.word_reader_bytes(&r)
+	if verr != .None {
+		return "", verr
+	}
+	if len(view) == 0 {
+		return "", .None
+	}
+	out, oerr := make([]u8, len(view), allocator)
+	if oerr != nil {
+		return "", abi.Error.Alloc_Failed
+	}
+	copy(out, view)
+	return string(out), .None
+}
+@(private, require_results)
+abigen_dec_1 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (types.U256, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_uint(&r, 8)
+}
+@(private, require_results)
+abigen_dec_2 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (types.U256, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_uint(&r, 256)
+}
+@(private, require_results)
+abigen_dec_3 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (bool, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return false, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_bool(&r)
+}
 @(require_results)
 name_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 	out, oerr := make([]u8, 4, allocator)
@@ -244,22 +282,20 @@ name_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 
 @(require_results)
 name_decode_result :: proc(data: []u8, allocator := context.allocator) -> (string, abi.Error) {
-	type_strs := [1]string{"string"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return "", terr
+	if 32 > len(data) {
+		return "", abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	r := abi.word_reader_at(data, 0, 0)
+	target, oerr := abi.word_reader_offset(&r, 32)
+	if oerr != .None {
+		return "", oerr
+	}
+	out, derr := abigen_dec_0(data, target, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return "", derr
 	}
-	out, ferr := abigen_from_abi_0(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return "", ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -285,22 +321,20 @@ symbol_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 
 @(require_results)
 symbol_decode_result :: proc(data: []u8, allocator := context.allocator) -> (string, abi.Error) {
-	type_strs := [1]string{"string"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return "", terr
+	if 32 > len(data) {
+		return "", abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	r := abi.word_reader_at(data, 0, 0)
+	target, oerr := abi.word_reader_offset(&r, 32)
+	if oerr != .None {
+		return "", oerr
+	}
+	out, derr := abigen_dec_0(data, target, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return "", derr
 	}
-	out, ferr := abigen_from_abi_0(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return "", ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -326,22 +360,15 @@ decimals_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 
 @(require_results)
 decimals_decode_result :: proc(data: []u8, allocator := context.allocator) -> (types.U256, abi.Error) {
-	type_strs := [1]string{"uint8"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 32 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_1(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return {}, derr
 	}
-	out, ferr := abigen_from_abi_1(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -367,22 +394,15 @@ total_supply_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error)
 
 @(require_results)
 total_supply_decode_result :: proc(data: []u8, allocator := context.allocator) -> (types.U256, abi.Error) {
-	type_strs := [1]string{"uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 32 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_2(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return {}, derr
 	}
-	out, ferr := abigen_from_abi_1(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -409,22 +429,15 @@ balance_of_encode :: proc(account: types.Address, allocator := context.allocator
 
 @(require_results)
 balance_of_decode_result :: proc(data: []u8, allocator := context.allocator) -> (types.U256, abi.Error) {
-	type_strs := [1]string{"uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 32 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_2(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return {}, derr
 	}
-	out, ferr := abigen_from_abi_1(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -452,22 +465,15 @@ transfer_encode :: proc(to: types.Address, amount: types.U256, allocator := cont
 
 @(require_results)
 transfer_decode_result :: proc(data: []u8, allocator := context.allocator) -> (bool, abi.Error) {
-	type_strs := [1]string{"bool"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return false, terr
+	if 32 > len(data) {
+		return false, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_3(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return false, derr
 	}
-	out, ferr := abigen_from_abi_3(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return false, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -495,22 +501,15 @@ allowance_encode :: proc(owner: types.Address, spender: types.Address, allocator
 
 @(require_results)
 allowance_decode_result :: proc(data: []u8, allocator := context.allocator) -> (types.U256, abi.Error) {
-	type_strs := [1]string{"uint256"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 32 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_2(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return {}, derr
 	}
-	out, ferr := abigen_from_abi_1(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -538,22 +537,15 @@ approve_encode :: proc(spender: types.Address, amount: types.U256, allocator := 
 
 @(require_results)
 approve_decode_result :: proc(data: []u8, allocator := context.allocator) -> (bool, abi.Error) {
-	type_strs := [1]string{"bool"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return false, terr
+	if 32 > len(data) {
+		return false, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_3(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return false, derr
 	}
-	out, ferr := abigen_from_abi_3(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return false, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -582,22 +574,15 @@ transfer_from_encode :: proc(from: types.Address, to: types.Address, amount: typ
 
 @(require_results)
 transfer_from_decode_result :: proc(data: []u8, allocator := context.allocator) -> (bool, abi.Error) {
-	type_strs := [1]string{"bool"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return false, terr
+	if 32 > len(data) {
+		return false, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_3(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return false, derr
 	}
-	out, ferr := abigen_from_abi_3(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return false, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 

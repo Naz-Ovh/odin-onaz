@@ -1,0 +1,30 @@
+[
+  {"type":"function","name":"balanceOf","inputs":[{"name":"account","type":"address"}],"outputs":[{"name":"","type":"uint256"}],"stateMutability":"view"},
+  {"type":"function","name":"text","inputs":[],"outputs":[{"name":"","type":"string"}],"stateMutability":"view"},
+  {"type":"function","name":"records","inputs":[],"outputs":[{"name":"","type":"tuple[]","components":[{"name":"id","type":"uint256"},{"name":"note","type":"string"}]}],"stateMutability":"view"},
+  {"type":"function","name":"many","inputs":[],"outputs":[
+    {"name":"small","type":"uint8"},
+    {"name":"delta","type":"int16"},
+    {"name":"who","type":"address"},
+    {"name":"ok","type":"bool"},
+    {"name":"code","type":"bytes4"},
+    {"name":"digest","type":"bytes32"},
+    {"name":"pair","type":"uint256[2]"}
+  ],"stateMutability":"view"},
+  {"type":"function","name":"nested","inputs":[],"outputs":[{"name":"","type":"tuple[2]","components":[
+    {"name":"id","type":"uint256"},
+    {"name":"inner","type":"tuple","components":[
+      {"name":"data","type":"bytes"},
+      {"name":"owners","type":"address[]"}
+    ]}
+  ]}],"stateMutability":"view"},
+  {"type":"function","name":"grid","inputs":[],"outputs":[{"name":"","type":"bytes[][]"}],"stateMutability":"view"},
+  {"type":"function","name":"strings","inputs":[],"outputs":[{"name":"","type":"string[]"}],"stateMutability":"view"},
+  {"type":"function","name":"uints","inputs":[],"outputs":[{"name":"","type":"uint16[]"}],"stateMutability":"view"},
+  {"type":"function","name":"staticTuple","inputs":[],"outputs":[{"name":"","type":"tuple","components":[
+    {"name":"maker","type":"address"},
+    {"name":"amount","type":"uint256"},
+    {"name":"small","type":"uint48"}
+  ]}],"stateMutability":"pure"},
+  {"type":"function","name":"empty","inputs":[],"outputs":[],"stateMutability":"pure"}
+]

@@ -43,37 +43,6 @@ Dyn_Nested_Fixed_Result :: struct {}
 Dyn_Uints_Result :: struct {}
 
 @(private, require_results)
-dyn_abigen_parse_types :: proc(type_strs: []string, allocator := context.allocator) -> ([]abi.Abi_Type, abi.Error) {
-	if len(type_strs) == 0 {
-		return nil, .None
-	}
-	out, oerr := make([]abi.Abi_Type, len(type_strs), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(type_strs) {
-		t, terr := abi.parse_type(type_strs[i], allocator)
-		if terr != .None {
-			for k in 0 ..< i {
-				abi.type_destroy(&out[k], allocator)
-			}
-			delete(out, allocator)
-			return nil, terr
-		}
-		out[i] = t
-	}
-	return out, .None
-}
-@(private)
-dyn_abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator) {
-	for i in 0 ..< len(ts) {
-		abi.type_destroy(&ts[i], allocator)
-	}
-	if len(ts) > 0 {
-		delete(ts, allocator)
-	}
-}
-@(private, require_results)
 dyn_abigen_enc_size_0 :: proc(v: string) -> (int, abi.Error) {
 	return abi.word_bytes_span(len(v))
 }
@@ -474,16 +443,6 @@ Dyn_str_bytes_encode :: proc(s: string, b: []u8, allocator := context.allocator)
 
 @(require_results)
 Dyn_str_bytes_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Str_Bytes_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -532,16 +491,6 @@ Dyn_strings_encode :: proc(items_2: []string, allocator := context.allocator) ->
 
 @(require_results)
 Dyn_strings_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Strings_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -590,16 +539,6 @@ Dyn_bytes_grid_encode :: proc(rows: [][][]u8, allocator := context.allocator) ->
 
 @(require_results)
 Dyn_bytes_grid_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Bytes_Grid_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -648,16 +587,6 @@ Dyn_records_encode :: proc(entries: []Dyn_Records_Entries_Tuple, allocator := co
 
 @(require_results)
 Dyn_records_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Records_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -706,16 +635,6 @@ Dyn_nested_fixed_encode :: proc(pairs: [2]Dyn_Nested_Fixed_Pairs_Tuple, allocato
 
 @(require_results)
 Dyn_nested_fixed_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Nested_Fixed_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -769,15 +688,5 @@ Dyn_uints_encode :: proc(values_2: []types.U256, allocator := context.allocator)
 
 @(require_results)
 Dyn_uints_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Dyn_Uints_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := dyn_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer dyn_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }

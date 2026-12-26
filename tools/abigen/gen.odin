@@ -68,7 +68,9 @@ register_functions :: proc(g: ^Generator, contract: ^abi.Contract_Abi) -> abi.Er
 		out_names := make_param_names(g, fn.outputs, "result", nil)
 		gf.outputs = make([]G_Field, len(fn.outputs), g.alloc)
 		gf.output_types = make([]string, len(fn.outputs), g.alloc)
+		gf.output_abi = make([]abi.Abi_Type, len(fn.outputs), g.alloc)
 		for j in 0 ..< len(fn.outputs) {
+			gf.output_abi[j] = fn.outputs[j].type
 			canon, cerr := abi.type_canonical(fn.outputs[j].type, g.alloc)
 			if cerr != .None {
 				return cerr
@@ -483,6 +485,7 @@ generate_odin :: proc(
 		g.helper_prefix = "abigen"
 	}
 	g.descs.allocator = ga
+	g.decs.allocator = ga
 	g.fns.allocator = ga
 	g.events.allocator = ga
 	g.errs.allocator = ga
@@ -500,6 +503,9 @@ generate_odin :: proc(
 		return "", err
 	}
 	if err := register_errors(&g, &contract); err != .None {
+		return "", err
+	}
+	if err := register_decode_types(&g); err != .None {
 		return "", err
 	}
 	compute_imports(&g)

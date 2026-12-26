@@ -15,37 +15,6 @@ F_Result :: struct {}
 G_Result :: struct {}
 
 @(private, require_results)
-abigen_parse_types :: proc(type_strs: []string, allocator := context.allocator) -> ([]abi.Abi_Type, abi.Error) {
-	if len(type_strs) == 0 {
-		return nil, .None
-	}
-	out, oerr := make([]abi.Abi_Type, len(type_strs), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(type_strs) {
-		t, terr := abi.parse_type(type_strs[i], allocator)
-		if terr != .None {
-			for k in 0 ..< i {
-				abi.type_destroy(&out[k], allocator)
-			}
-			delete(out, allocator)
-			return nil, terr
-		}
-		out[i] = t
-	}
-	return out, .None
-}
-@(private)
-abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator) {
-	for i in 0 ..< len(ts) {
-		abi.type_destroy(&ts[i], allocator)
-	}
-	if len(ts) > 0 {
-		delete(ts, allocator)
-	}
-}
-@(private, require_results)
 abigen_enc_size_9 :: proc(v: string) -> (int, abi.Error) {
 	return abi.word_bytes_span(len(v))
 }
@@ -168,16 +137,6 @@ f_encode :: proc(w_2: types.U256, out_2: types.Address, oerr_2: bool, werr_2: [4
 
 @(require_results)
 f_decode_result :: proc(data: []u8, allocator := context.allocator) -> (F_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -288,15 +247,5 @@ g_encode :: proc(type_strs_2: string, values_2: [][]u8, total_2: types.U256, bas
 
 @(require_results)
 g_decode_result :: proc(data: []u8, allocator := context.allocator) -> (G_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }

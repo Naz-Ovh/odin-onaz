@@ -264,51 +264,6 @@ emit_fn_encode :: proc(g: ^Generator, fn: G_Fn) {
 }
 
 @(private)
-emit_fn_decode :: proc(g: ^Generator, fn: G_Fn) {
-	emit(g, "@(require_results)")
-	emitf(g, "%s :: proc(data: []u8, allocator := context.allocator) -> (%s, abi.Error) {", fn.decode_proc, fn.result_type)
-	emit_string_array_line(g, "type_strs", fn.output_types, "\t")
-	emitf(g, "\tparam_types, terr := %s_parse_types(type_strs[:], allocator)", g.helper_prefix)
-	emit(g, "\tif terr != .None {")
-	emitf(g, "\t\treturn %s, terr", result_zero(g, fn))
-	emit(g, "\t}")
-	emitf(g, "\tdefer %s_destroy_types(param_types, allocator)", g.helper_prefix)
-	if len(fn.outputs) == 0 {
-		emit(g, "\t_, derr := abi.decode_params(param_types, data, allocator)")
-		emit(g, "\tif derr != .None {")
-		emitf(g, "\t\treturn %s, derr", result_zero(g, fn))
-		emit(g, "\t}")
-		emitf(g, "\treturn %s, .None", result_zero(g, fn))
-	} else {
-		emit(g, "\tvals, derr := abi.decode_params(param_types, data, allocator)")
-		emit(g, "\tif derr != .None {")
-		emitf(g, "\t\treturn %s, derr", result_zero(g, fn))
-		emit(g, "\t}")
-		if fn.result_single {
-			from_name := helper_name(g, "from_abi", fn.outputs[0].desc)
-			emitf(g, "\tout, ferr := %s(&vals[0], allocator)", from_name)
-			emit(g, "\tif ferr != .None {")
-			emit(g, "\t\tabi.values_destroy(vals, allocator)")
-			emitf(g, "\t\treturn %s, ferr", result_zero(g, fn))
-			emit(g, "\t}")
-			emit(g, "\tabi.values_destroy(vals, allocator)")
-			emit(g, "\treturn out, .None")
-		} else {
-			from_name := helper_name(g, "from_abi", fn.result_desc)
-			emit(g, "\ttmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}")
-			emitf(g, "\tout, ferr := %s(&tmp, allocator)", from_name)
-			emit(g, "\tif ferr != .None {")
-			emit(g, "\t\tabi.values_destroy(vals, allocator)")
-			emitf(g, "\t\treturn %s, ferr", result_zero(g, fn))
-			emit(g, "\t}")
-			emit(g, "\treturn out, .None")
-		}
-	}
-	emit(g, "}")
-	emit(g, "")
-}
-
-@(private)
 emit_event_decode :: proc(g: ^Generator, ev: G_Event) {
 	emit(g, "@(require_results)")
 	emitf(g, "%s :: proc(log_topics: []types.Hash, log_data: []u8, allocator := context.allocator) -> (%s, abi.Error) {", ev.proc_name, ev.struct_name)

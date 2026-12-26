@@ -150,35 +150,6 @@ abigen_destroy_2 :: proc(v: ^types.Address, allocator := context.allocator) {
 	_ = v
 	_ = allocator
 }
-@(private, require_results)
-abigen_from_abi_3 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Get_Pair_Result, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: Get_Pair_Result
-	item_0, err_0 := abigen_from_abi_1(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_3(&out, allocator)
-		return {}, err_0
-	}
-	out.a = item_0
-	item_1, err_1 := abigen_from_abi_2(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_3(&out, allocator)
-		return {}, err_1
-	}
-	out.b = item_1
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
 @(private)
 abigen_destroy_3 :: proc(v: ^Get_Pair_Result, allocator := context.allocator) {
 	abigen_destroy_1(&v.a, allocator)
@@ -212,17 +183,6 @@ abigen_enc_size_5 :: proc(v: string) -> (int, abi.Error) {
 @(private)
 abigen_enc_write_5 :: proc(w: ^abi.Word_Writer, v: string) {
 	abi.word_put_string(w, v)
-}
-@(private, require_results)
-abigen_from_abi_6 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (bool, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_Bool)
-	if !ok {
-		return false, .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.value, .None
 }
 @(private)
 abigen_destroy_6 :: proc(v: ^bool, allocator := context.allocator) {
@@ -464,17 +424,6 @@ abigen_enc_size_17 :: proc(v: []u8) -> (int, abi.Error) {
 abigen_enc_write_17 :: proc(w: ^abi.Word_Writer, v: []u8) {
 	abi.word_put_bytes(w, v)
 }
-@(private, require_results)
-abigen_from_abi_17 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> ([]u8, abi.Error) {
-	_ = allocator
-	current := src^
-	vv, ok := current.(abi.Val_Bytes)
-	if !ok {
-		return nil, .Type_Mismatch
-	}
-	src^ = abi.Val_Uint{}
-	return vv.data, .None
-}
 @(private)
 abigen_destroy_17 :: proc(v: ^[]u8, allocator := context.allocator) {
 	if len(v^) > 0 {
@@ -482,68 +431,10 @@ abigen_destroy_17 :: proc(v: ^[]u8, allocator := context.allocator) {
 	}
 	v^ = nil
 }
-@(private, require_results)
-abigen_from_abi_18 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Result_Tuple, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: Process_Result_Tuple
-	item_0, err_0 := abigen_from_abi_1(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_18(&out, allocator)
-		return {}, err_0
-	}
-	out.value = item_0
-	item_1, err_1 := abigen_from_abi_17(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_18(&out, allocator)
-		return {}, err_1
-	}
-	out.data = item_1
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
-}
 @(private)
 abigen_destroy_18 :: proc(v: ^Process_Result_Tuple, allocator := context.allocator) {
 	abigen_destroy_1(&v.value, allocator)
 	abigen_destroy_17(&v.data, allocator)
-}
-@(private, require_results)
-abigen_from_abi_19 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) -> (Process_Result, abi.Error) {
-	current := src^
-	vv, ok := current.(abi.Val_Tuple)
-	if !ok {
-		return {}, .Type_Mismatch
-	}
-	if len(vv.fields) != 2 {
-		return {}, .Type_Mismatch
-	}
-	out: Process_Result
-	item_0, err_0 := abigen_from_abi_6(&vv.fields[0], allocator)
-	if err_0 != .None {
-		abigen_destroy_19(&out, allocator)
-		return {}, err_0
-	}
-	out.ok = item_0
-	item_1, err_1 := abigen_from_abi_18(&vv.fields[1], allocator)
-	if err_1 != .None {
-		abigen_destroy_19(&out, allocator)
-		return {}, err_1
-	}
-	out.result = item_1
-	if len(vv.fields) > 0 {
-		delete(vv.fields, allocator)
-	}
-	src^ = abi.Val_Uint{}
-	return out, .None
 }
 @(private)
 abigen_destroy_19 :: proc(v: ^Process_Result, allocator := context.allocator) {
@@ -741,6 +632,101 @@ abigen_from_abi_25 :: proc(src: ^abi.Abi_Value, allocator := context.allocator) 
 @(private)
 abigen_destroy_25 :: proc(v: ^Empty_Error_Error, allocator := context.allocator) {
 }
+@(private, require_results)
+abigen_dec_0 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (types.U256, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_uint(&r, 256)
+}
+@(private, require_results)
+abigen_dec_1 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (types.Address, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_address(&r)
+}
+@(private, require_results)
+abigen_dec_2 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> ([32]u8, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_fixed_bytes(&r, 32)
+}
+@(private, require_results)
+abigen_dec_3 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (bool, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return false, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	return abi.word_reader_bool(&r)
+}
+@(private, require_results)
+abigen_dec_4 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> ([]u8, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return nil, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	r := abi.word_reader_at(data, pos, pos)
+	view, verr := abi.word_reader_bytes(&r)
+	if verr != .None {
+		return nil, verr
+	}
+	if len(view) == 0 {
+		return nil, .None
+	}
+	out, oerr := make([]u8, len(view), allocator)
+	if oerr != nil {
+		return nil, abi.Error.Alloc_Failed
+	}
+	copy(out, view)
+	return out, .None
+}
+@(private, require_results)
+abigen_dec_5 :: proc(data: []u8, pos: int, budget_values: ^int, budget_zero: ^int, allocator := context.allocator) -> (Process_Result_Tuple, abi.Error) {
+	if budget_values^ >= abi.MAX_DECODE_VALUES {
+		return {}, abi.Error.Invalid_Length
+	}
+	budget_values^ += 1
+	if pos < 0 || pos > len(data) || 64 > len(data) - pos {
+		return {}, abi.Error.Input_Too_Short
+	}
+	out: Process_Result_Tuple
+	cursor := pos
+	head_end := pos + 64
+	{
+		item, derr := abigen_dec_0(data, cursor, budget_values, budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_18(&out, allocator)
+			return {}, derr
+		}
+		out.value = item
+	}
+	cursor += 32
+	{
+		r := abi.word_reader_at(data, pos, cursor)
+		target, oerr := abi.word_reader_offset(&r, head_end)
+		if oerr != .None {
+			abigen_destroy_18(&out, allocator)
+			return {}, oerr
+		}
+		item, derr := abigen_dec_4(data, target, budget_values, budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_18(&out, allocator)
+			return {}, derr
+		}
+		out.data = item
+	}
+	cursor += 32
+	return out, .None
+}
 @(require_results)
 noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 	out, oerr := make([]u8, 4, allocator)
@@ -763,16 +749,6 @@ noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 
 @(require_results)
 noop_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Noop_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -798,22 +774,31 @@ get_pair_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) {
 
 @(require_results)
 get_pair_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Get_Pair_Result, abi.Error) {
-	type_strs := [2]string{"uint256", "address"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 64 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
+	out: Get_Pair_Result
+	cursor := 0
+	budget_values := 0
+	budget_zero := 0
+	{
+		item, derr := abigen_dec_0(data, cursor, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_3(&out, allocator)
+			return {}, derr
+		}
+		out.a = item
 	}
-	tmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}
-	out, ferr := abigen_from_abi_3(&tmp, allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
+	cursor += 32
+	{
+		item, derr := abigen_dec_1(data, cursor, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_3(&out, allocator)
+			return {}, derr
+		}
+		out.b = item
 	}
+	cursor += 32
 	return out, .None
 }
 
@@ -840,22 +825,15 @@ over_1_encode :: proc(x: types.U256, allocator := context.allocator) -> ([]u8, a
 
 @(require_results)
 over_1_decode_result :: proc(data: []u8, allocator := context.allocator) -> ([32]u8, abi.Error) {
-	type_strs := [1]string{"bytes32"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 32 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
+	budget_values := 0
+	budget_zero := 0
+	out, derr := abigen_dec_2(data, 0, &budget_values, &budget_zero, allocator)
 	if derr != .None {
 		return {}, derr
 	}
-	out, ferr := abigen_from_abi_4(&vals[0], allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
-	}
-	abi.values_destroy(vals, allocator)
 	return out, .None
 }
 
@@ -923,16 +901,6 @@ over_0_encode :: proc(s: string, flags: []bool, allocator := context.allocator) 
 
 @(require_results)
 over_0_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Over_0_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -1038,22 +1006,38 @@ process_encode :: proc(order: Process_Order_Tuple, matrix_: [][2]types.U256, lab
 
 @(require_results)
 process_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Process_Result, abi.Error) {
-	type_strs := [2]string{"bool", "(uint256,bytes)"}
-	param_types, terr := abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
+	if 64 > len(data) {
+		return {}, abi.Error.Input_Too_Short
 	}
-	defer abigen_destroy_types(param_types, allocator)
-	vals, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
+	out: Process_Result
+	cursor := 0
+	head_end := 64
+	budget_values := 0
+	budget_zero := 0
+	{
+		item, derr := abigen_dec_3(data, cursor, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_19(&out, allocator)
+			return {}, derr
+		}
+		out.ok = item
 	}
-	tmp: abi.Abi_Value = abi.Val_Tuple{fields = vals}
-	out, ferr := abigen_from_abi_19(&tmp, allocator)
-	if ferr != .None {
-		abi.values_destroy(vals, allocator)
-		return {}, ferr
+	cursor += 32
+	{
+		r := abi.word_reader_at(data, 0, cursor)
+		target, oerr := abi.word_reader_offset(&r, head_end)
+		if oerr != .None {
+			abigen_destroy_19(&out, allocator)
+			return {}, oerr
+		}
+		item, derr := abigen_dec_5(data, target, &budget_values, &budget_zero, allocator)
+		if derr != .None {
+			abigen_destroy_19(&out, allocator)
+			return {}, derr
+		}
+		out.result = item
 	}
+	cursor += 32
 	return out, .None
 }
 

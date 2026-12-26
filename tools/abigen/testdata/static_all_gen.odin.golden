@@ -54,37 +54,6 @@ Static_Tuple_Array_Result :: struct {}
 Static_Mixed_Dynamic_Result :: struct {}
 
 @(private, require_results)
-static_abigen_parse_types :: proc(type_strs: []string, allocator := context.allocator) -> ([]abi.Abi_Type, abi.Error) {
-	if len(type_strs) == 0 {
-		return nil, .None
-	}
-	out, oerr := make([]abi.Abi_Type, len(type_strs), allocator)
-	if oerr != nil {
-		return nil, .Alloc_Failed
-	}
-	for i in 0 ..< len(type_strs) {
-		t, terr := abi.parse_type(type_strs[i], allocator)
-		if terr != .None {
-			for k in 0 ..< i {
-				abi.type_destroy(&out[k], allocator)
-			}
-			delete(out, allocator)
-			return nil, terr
-		}
-		out[i] = t
-	}
-	return out, .None
-}
-@(private)
-static_abigen_destroy_types :: proc(ts: []abi.Abi_Type, allocator := context.allocator) {
-	for i in 0 ..< len(ts) {
-		abi.type_destroy(&ts[i], allocator)
-	}
-	if len(ts) > 0 {
-		delete(ts, allocator)
-	}
-}
-@(private, require_results)
 static_abigen_enc_size_26 :: proc(v: []u8) -> (int, abi.Error) {
 	return abi.word_bytes_span(len(v))
 }
@@ -114,16 +83,6 @@ Static_noop_encode :: proc(allocator := context.allocator) -> ([]u8, abi.Error) 
 
 @(require_results)
 Static_noop_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Noop_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -151,16 +110,6 @@ Static_transfer_encode :: proc(to: types.Address, amount: types.U256, allocator 
 
 @(require_results)
 Static_transfer_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Transfer_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -260,16 +209,6 @@ Static_widths_encode :: proc(a_u8: types.U256, a_u16: types.U256, a_u32: types.U
 
 @(require_results)
 Static_widths_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Widths_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -317,16 +256,6 @@ Static_atoms_encode :: proc(who: types.Address, ok_2: bool, b1: [1]u8, b4: [4]u8
 
 @(require_results)
 Static_atoms_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Atoms_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -374,16 +303,6 @@ Static_fixed_arrays_encode :: proc(smalls: [3]types.U256, owners: [2]types.Addre
 
 @(require_results)
 Static_fixed_arrays_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Fixed_Arrays_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -432,16 +351,6 @@ Static_static_tuple_encode :: proc(order: Static_Static_Tuple_Order_Tuple, tag: 
 
 @(require_results)
 Static_static_tuple_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Static_Tuple_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -476,16 +385,6 @@ Static_tuple_array_encode :: proc(items_2: [2]Static_Tuple_Array_Items_2_Tuple, 
 
 @(require_results)
 Static_tuple_array_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Tuple_Array_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
 
@@ -535,15 +434,5 @@ Static_mixed_dynamic_encode :: proc(to: types.Address, payload: []u8, allocator 
 
 @(require_results)
 Static_mixed_dynamic_decode_result :: proc(data: []u8, allocator := context.allocator) -> (Static_Mixed_Dynamic_Result, abi.Error) {
-	type_strs := [0]string{}
-	param_types, terr := static_abigen_parse_types(type_strs[:], allocator)
-	if terr != .None {
-		return {}, terr
-	}
-	defer static_abigen_destroy_types(param_types, allocator)
-	_, derr := abi.decode_params(param_types, data, allocator)
-	if derr != .None {
-		return {}, derr
-	}
 	return {}, .None
 }
