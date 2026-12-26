@@ -1,0 +1,9 @@
+#+build !js
+package main
+
+import "core:fmt"
+
+// Native-safe stub so repository checks type-check this opt-in package.
+main :: proc() {
+	fmt.println("contract_test: run tests/evm_browser/contract_test/run_node.cjs for js_wasm32 tests")
+}

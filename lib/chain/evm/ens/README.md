@@ -237,7 +237,7 @@ and reverse lookups, exact request wire and shared resolver/block tag
 across both reverse steps, forward mismatch, malformed and empty
 responses, oversized session and ABI results, revert mapping, cancel at
 each step, stale responses, and allocation-failure sweeps at zero leaks.
-The browser runtime suite in `examples/evm_browser/ens_test` runs the
+The browser runtime suite in `tests/evm_browser/ens_test` runs the
 async lookups through the Fetch adapter against a loopback fixture.
 
 Covers EIP-137 namehash vectors (`""`, `eth`, `foo.eth`), ENS docs

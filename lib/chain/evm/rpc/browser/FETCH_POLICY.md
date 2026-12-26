@@ -196,7 +196,7 @@ borrowed.
 
 ## Memory, allocation and artifact measurements
 
-Measured on `js_wasm32` by `examples/evm_browser/fetch_policy_test` (strict
+Measured on `js_wasm32` by `tests/evm_browser/fetch_policy_test` (strict
 release `-o:speed` build, test-file overlay): `Fetch_Policy=128 B`,
 `Fetch_Policy_Endpoint=28 B`, `Fetch_Policy_Binding=48 B`,
 `Fetch_Policy_Options=96 B`, `Fetch_Policy_Event=88 B`,
@@ -237,7 +237,7 @@ order relative to adapters.
 Run the dedicated opt-in suite:
 
 ```sh
-node examples/evm_browser/fetch_policy_test/run_node.cjs
+node tests/evm_browser/fetch_policy_test/run_node.cjs
 ```
 
 It builds its own `js_wasm32` module with `-o:speed`, strict flags and the

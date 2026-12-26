@@ -446,10 +446,10 @@ before considering resubmission.
 See [`examples/evm_browser/README.md`](../../../../../examples/evm_browser/README.md)
 for a complete `js_wasm32` sample, local Node fixture server and runtime test
 commands. The dedicated opt-in event regression suite is in
-`examples/evm_browser/provider_events_test/`:
+`tests/evm_browser/provider_events_test/`:
 
 ```sh
-node examples/evm_browser/provider_events_test/run_node.cjs
+node tests/evm_browser/provider_events_test/run_node.cjs
 ```
 
 It builds its own `js_wasm32` module with `-define:EVM_PROVIDER_EVENTS=true`,
