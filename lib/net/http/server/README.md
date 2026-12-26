@@ -6,7 +6,7 @@ that initialized it. Requests are parsed in place in the loop's shared
 receive buffer; only a split head is copied into a bounded per-connection
 buffer. Keep-alive, pipelining, Content-Length and chunked request bodies,
 Expect: 100-continue, chunked responses, async handlers, backpressure,
-keep-alive/header timeouts, a small router, an Upgrade handoff and
+keep-alive/header/body timeouts, a small router, an Upgrade handoff and
 `SO_REUSEPORT` multi-core serving are included. Transport is plain HTTP;
 the TLS insertion points are marked in `server_listen` (egress) and
 `conn_data` (ingress), alongside the loop's receive/write hooks. Persistent
@@ -36,14 +36,19 @@ connections retain no request-sized state.
 
 - `Server_Options` — `capacity`, `max_backpressure`, `max_head_bytes`,
   `max_body_bytes`, `max_carry_bytes`, `max_pending_bytes`,
-  `idle_timeout_seconds`, `header_timeout_seconds`, `reuse_port`,
-  `handler`, `router`, `upgrade`. Zero values use the `DEFAULT_*`
+  `idle_timeout_seconds`, `header_timeout_seconds`, `body_timeout_seconds`,
+  `reuse_port`, `handler`, `router`, `upgrade`. Zero values use the `DEFAULT_*`
   constants; a negative timeout disables that timer. Timeouts use the
   loop's 4-second sweep ticks (seconds round up).
+- `body_timeout_seconds` (default 60) is the longest gap between two reads of a
+  request body, like nginx `client_body_timeout`. A slow upload that keeps
+  moving is never cut. It adds one tick, so it fires between the value and about
+  8 seconds later. An unanswered request gets 408; a half-sent or finished answer
+  is only cut off. The connection is then closed.
 - `Handler{user_data, on_request, on_body, on_writable, on_aborted}`.
   `on_aborted` fires once for a request whose `on_request` ran and which the
   engine ends before the handler finished it: a rejected body (400 or 413), a
-  client that left, or a closed connection. No callback of that request
+  stalled body (408), a client that left, or a closed connection. No callback of that request
   follows, and the handler must not answer. It can run inside a callback of
   the same request, such as when a send fails. It never fires after the
   handler ended the response, and `server_destroy` does not call it.
@@ -127,7 +132,7 @@ main :: proc() {
 | router.odin | Exact and wildcard route table, HEAD fallback, 404/405 Allow |
 | http_util.odin | Date/status formatting, header token helpers, bounded dynamic appends, overlap move |
 | example/main.odin | Multi-thread SO_REUSEPORT example using high- and low-level response APIs |
-| server_test.odin, features_test.odin, timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
+| server_test.odin, features_test.odin, timeout_test.odin, body_timeout_test.odin, test_support.odin | Loopback TCP tests and raw test client |
 | send_file_test.odin | sendfile streaming, ranges, ETag/If-Range, path safety and abort fd tests |
 | ../../tools/bench_http_server/main.odin | Keep-alive throughput and idle RSS benchmark |
 
@@ -141,6 +146,7 @@ Linux loopback tests (real TCP) cover:
 - a request head split byte by byte;
 - oversized head (431), oversized Content-Length and chunked body (413);
 - slowloris header timeout (408) and idle keep-alive timeout;
+- stalled request bodies (408 or close), slow uploads and late answers;
 - Expect: 100-continue;
 - delayed async response through `loop_defer`;
 - client disconnect mid-response and mid-body, and rejected bodies

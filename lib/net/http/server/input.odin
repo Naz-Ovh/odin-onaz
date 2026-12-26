@@ -145,13 +145,15 @@ deliver_body :: proc (c: ^Conn_State, data: []u8, last: bool) {
 	if x == nil {
 		return
 	}
+	if last {
+		// Cancelled before the callback: from here on the server is not waiting for the client.
+		x.body_last_sent = true
+		if c.timer_kind == .Body {
+			cancel_timer(c)
+		}
+	}
 	if x.handler.on_body != nil {
 		x.handler.on_body(c.server, &x.req, data, last)
-		if last && c.extra != nil {
-			c.extra.body_last_sent = true
-		}
-	} else if last {
-		x.body_last_sent = true
 	}
 }
 

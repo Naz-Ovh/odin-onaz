@@ -13,6 +13,7 @@ DEFAULT_MAX_CARRY_BYTES :: 64 * 1024
 DEFAULT_MAX_PENDING_BYTES :: 64 * 1024
 DEFAULT_IDLE_TIMEOUT_SECONDS :: 30
 DEFAULT_HEADER_TIMEOUT_SECONDS :: 10
+DEFAULT_BODY_TIMEOUT_SECONDS :: 60
 
 // Request_Proc is called once when a complete request head has been parsed.
 // The Request view is zero-copy: method, target, path, query, headers and
@@ -61,8 +62,9 @@ Upgrade_Hooks :: struct {
 	on_close:    Upgrade_Socket_Proc,
 }
 
-// Server_Options zero fields take defaults. Negative idle/header timeouts
+// Server_Options zero fields take defaults. Negative idle/header/body timeouts
 // disable that timeout. Zero max_body_bytes uses DEFAULT_MAX_BODY_BYTES.
+// body_timeout_seconds is the longest gap between two reads of a body, not a limit on the upload.
 Server_Options :: struct {
 	capacity:               int,
 	max_backpressure:       int,
@@ -72,6 +74,7 @@ Server_Options :: struct {
 	max_pending_bytes:      int,
 	idle_timeout_seconds:   int,
 	header_timeout_seconds: int,
+	body_timeout_seconds:   int,
 	reuse_port:             bool,
 	handler:                Handler,
 	router:                 ^Router,

@@ -14,6 +14,7 @@ Timer_Kind :: enum u8 {
 	None,
 	Idle,
 	Header,
+	Body,
 }
 
 // Conn_Extra holds per-request parse and response state. Connections acquire
@@ -234,6 +235,36 @@ arm_header_timer :: proc (c: ^Conn_State) {
 	arm_timer(c, .Header, c.server.options.header_timeout_seconds)
 }
 
+// The sweep may tick right after arming, so one extra 4 s tick keeps the whole gap allowed.
+@(private)
+arm_body_timer :: proc (c: ^Conn_State) {
+	seconds := c.server.options.body_timeout_seconds
+	if seconds > 0 {
+		arm_timer(c, .Body, min(seconds + 4, 1020))
+	}
+}
+
+// arm_unread_body times a body that will be discarded because the server already shut down.
+// unread counts received bytes the parser did not consume.
+@(private)
+arm_unread_body :: proc (c: ^Conn_State, unread: int) {
+	if c.closed || !c.shutdown_started {
+		return
+	}
+	x := c.extra
+	if x == nil || x.body_last_sent {
+		return
+	}
+	#partial switch x.input_state {
+	case .Body_Length:
+		if x.body_remaining > u64(unread) {
+			arm_body_timer(c)
+		}
+	case .Body_Chunked:
+		arm_body_timer(c)
+	}
+}
+
 @(private)
 arm_idle_after_input :: proc (c: ^Conn_State) {
 	if c.closed || c.upgraded || c.shutdown_started {
@@ -242,6 +273,9 @@ arm_idle_after_input :: proc (c: ^Conn_State) {
 	if x := c.extra; x != nil {
 		if x.input_state != .Head || len(x.head_buf) > 0 || len(x.carry) > 0 ||
 		   x.resp.active || len(x.resp.pending) > 0 || x.resp.ended {
+			if x.input_state == .Body_Length || x.input_state == .Body_Chunked {
+				arm_body_timer(c)
+			}
 			return
 		}
 	}
@@ -378,6 +412,13 @@ conn_timeout :: proc (l: ^loop.Loop, s: loop.Socket) {
 		loop.close(l, s)
 	case .Header:
 		send_error_close(c, 408)
+	case .Body:
+		// A finished answer, or a connection already shutting down, gets no second response.
+		if x := c.extra; x != nil && x.resp.active && !x.resp.ended && !c.shutdown_started {
+			reject_request(c, 408)
+		}
+		// A FIN alone would let a silent client keep the connection.
+		loop.close(l, s)
 	}
 }
 
@@ -436,6 +477,10 @@ conn_data :: proc (l: ^loop.Loop, s: loop.Socket, data: []u8) {
 		return
 	}
 	if c.shutdown_started {
+		// Discarded bytes still show that the upload is moving.
+		if c.timer_kind == .Body {
+			arm_body_timer(c)
+		}
 		return
 	}
 	was_idle := c.timer_kind == .Idle
@@ -481,6 +526,7 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 		used := process_buffer(c, x.carry[:])
 		x.in_feed = false
 		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+			arm_unread_body(c, old_carry - used + len(data))
 			return
 		}
 		if used < old_carry {
@@ -503,6 +549,7 @@ feed_incoming :: proc (c: ^Conn_State, data: []u8) {
 	used := process_buffer(c, data)
 	x.in_feed = false
 	if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+		arm_unread_body(c, len(data) - used)
 		return
 	}
 	if used < len(data) {
@@ -532,6 +579,7 @@ resume_input :: proc (c: ^Conn_State) {
 		used := process_buffer(c, x.carry[:])
 		x.in_feed = false
 		if c.closed || c.upgraded || c.shutdown_started || c.extra == nil {
+			arm_unread_body(c, old_carry - used)
 			return
 		}
 		if used >= old_carry {

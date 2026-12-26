@@ -40,7 +40,13 @@ normalize_options :: proc (raw: Server_Options) -> (out: Server_Options, ok: boo
 	} else if out.header_timeout_seconds < 0 {
 		out.header_timeout_seconds = 0
 	}
-	if out.idle_timeout_seconds > 1020 || out.header_timeout_seconds > 1020 {
+	if out.body_timeout_seconds == 0 {
+		out.body_timeout_seconds = DEFAULT_BODY_TIMEOUT_SECONDS
+	} else if out.body_timeout_seconds < 0 {
+		out.body_timeout_seconds = 0
+	}
+	if out.idle_timeout_seconds > 1020 || out.header_timeout_seconds > 1020 ||
+	   out.body_timeout_seconds > 1020 {
 		return out, false
 	}
 	return out, true
