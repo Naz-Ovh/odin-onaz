@@ -75,8 +75,10 @@ tokens. Nothing under `lib/` refers to Alloy or Ox.
 | `u256_dec_write` | decimal U256 format | |
 | `u256_hex_write` | QUANTITY hex U256 format | |
 | `erc20_encode_static` | ERC-20 `transfer(address,uint256)` calldata encode, static types | Odin prebuilt `Abi_Type`, Alloy `sol!`, Ox prebuilt `AbiFunction` |
+| `erc20_encode_generated` | same encode with build-time generated code | Odin `tools/abigen` `transfer_encode`; Alloy/Ox run the same static code |
 | `erc20_encode_dynamic` | same encode, runtime ABI | Odin `parse_type` + `encode_call`, Alloy runtime dyn-abi/`Function::parse`, Ox `AbiFunction.from` per call |
 | `erc20_decode_static` | static calldata decode | |
+| `erc20_decode_direct` | same decode for one known function | Odin: written by hand with the strict `abi.Word_Reader`; Alloy/Ox run the same static code |
 | `erc20_decode_dynamic` | runtime ABI calldata decode | |
 | `tuple_array_encode` | `(address,uint256,bytes)[]` encode | runtime type parsed per call in each |
 | `tuple_array_decode` | `(address,uint256,bytes)[]` decode | |
@@ -93,6 +95,13 @@ tokens. Nothing under `lib/` refers to Alloy or Ox.
 | `rpc_block` | decode one JSON-RPC block reply (hash transactions) | |
 | `rpc_get_balance_request` | build an `eth_getBalance` request | JSON strings are canonicalized (sorted keys) before comparing checksums |
 | `userop_v08_hash` | ERC-4337 v0.8 userOp hash | Ox has it; Alloy is `n/a` (not emulated) |
+
+`erc20_encode_static` and `erc20_decode_static` measure our general API, which
+works with types at run time. `erc20_encode_generated` uses code that
+`tools/abigen` wrote for one contract (`odin/erc20_gen.odin`, the command is in
+its header), like Alloy's `sol!`. `abigen` has no decoder for call inputs yet, so
+`erc20_decode_direct` is written by hand with the reader that generated code
+uses. Alloy and Ox run the same code in both kinds of rows.
 
 All offered rows are verified equal across implementations before timing.
 Canonical checksum streams are FNV-1a/64 over fields in a fixed order; text

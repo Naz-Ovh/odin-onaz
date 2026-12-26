@@ -40,6 +40,14 @@ pub fn row_erc20_encode_static(ctx: &mut Ctx, mode: Mode, iters: usize) -> u64 {
     sink
 }
 
+pub fn row_erc20_encode_generated(ctx: &mut Ctx, mode: Mode, iters: usize) -> u64 {
+    row_erc20_encode_static(ctx, mode, iters)
+}
+
+pub fn row_erc20_decode_direct(ctx: &mut Ctx, mode: Mode, iters: usize) -> u64 {
+    row_erc20_decode_static(ctx, mode, iters)
+}
+
 pub fn row_erc20_encode_dynamic(ctx: &mut Ctx, mode: Mode, iters: usize) -> u64 {
     if mode == Mode::Verify {
         let mut h = FNV_OFFSET;

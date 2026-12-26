@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:strings"
 
 @(private)
-ROW_TABLE := [31]Row_Def{
+ROW_TABLE := [33]Row_Def{
 	{"keccak_32", 5000, 100, row_keccak_32, true},
 	{"keccak_68", 10000, 100, row_keccak_68, true},
 	{"keccak_4096", 200, 20, row_keccak_4096, true},
@@ -16,8 +16,10 @@ ROW_TABLE := [31]Row_Def{
 	{"u256_dec_write", 20000, 100, row_u256_dec_write, true},
 	{"u256_hex_write", 20000, 100, row_u256_hex_write, true},
 	{"erc20_encode_static", 20000, 100, row_erc20_encode_static, true},
+	{"erc20_encode_generated", 20000, 100, row_erc20_encode_generated, true},
 	{"erc20_encode_dynamic", 5000, 100, row_erc20_encode_dynamic, true},
 	{"erc20_decode_static", 20000, 100, row_erc20_decode_static, true},
+	{"erc20_decode_direct", 20000, 100, row_erc20_decode_direct, true},
 	{"erc20_decode_dynamic", 5000, 100, row_erc20_decode_dynamic, true},
 	{"tuple_array_encode", 2000, 50, row_tuple_array_encode, true},
 	{"tuple_array_decode", 2000, 50, row_tuple_array_decode, true},

@@ -3,6 +3,7 @@ package bench_compare
 import "core:strings"
 
 import abi "onaz:chain/evm/abi"
+import types "onaz:chain/evm/types"
 
 @(private)
 transfer_type_strings :: proc(sig: string) -> (addr_t: string, uint_t: string) {
@@ -69,6 +70,34 @@ row_erc20_encode_static :: proc(ctx: ^Ctx, mode: Row_Mode, iters: int) -> u64 {
 		out, err := abi.encode_call_selector(
 			sel, ctx.transfer_types_static[:], ctx.transfer_values_static[idx][:], context.allocator,
 		)
+		if err == .None {
+			consume_bytes(&sink, out)
+			delete(out, context.allocator)
+		}
+		sink = (sink ~ u64(i)) * FNV_PRIME
+	}
+	return sink
+}
+
+row_erc20_encode_generated :: proc(ctx: ^Ctx, mode: Row_Mode, iters: int) -> u64 {
+	if mode == .Verify {
+		h := FNV_OFFSET
+		for i in 0 ..< 8 {
+			out, err := transfer_encode(ctx.transfer_addr[i], ctx.transfer_amount[i], context.allocator)
+			assert(err == .None, "generated encode failed")
+			assert(len(out) == len(ctx.transfer_calldata[i]))
+			for j in 0 ..< len(out) {
+				assert(out[j] == ctx.transfer_calldata[i][j], "generated encode fixture mismatch")
+			}
+			h = fnv_bytes(h, out)
+			delete(out, context.allocator)
+		}
+		return h
+	}
+	sink: u64 = 0
+	for i in 0 ..< iters {
+		idx := i & 7
+		out, err := transfer_encode(ctx.transfer_addr[idx], ctx.transfer_amount[idx], context.allocator)
 		if err == .None {
 			consume_bytes(&sink, out)
 			delete(out, context.allocator)
@@ -208,6 +237,52 @@ row_erc20_decode_static :: proc(ctx: ^Ctx, mode: Row_Mode, iters: int) -> u64 {
 
 row_erc20_decode_dynamic :: proc(ctx: ^Ctx, mode: Row_Mode, iters: int) -> u64 {
 	return row_erc20_decode_common(ctx, true, mode, iters)
+}
+
+@(private)
+decode_transfer_direct :: proc(data: []u8) -> (types.Address, types.U256, abi.Error) {
+	if len(data) < 4 {
+		return {}, {}, .Input_Too_Short
+	}
+	actual: [4]u8
+	copy(actual[:], data[:4])
+	if actual != TRANSFER_SELECTOR {
+		return {}, {}, .Selector_Mismatch
+	}
+	r := abi.word_reader_at(data, 4, 4)
+	to, aerr := abi.word_reader_address(&r)
+	if aerr != .None {
+		return {}, {}, aerr
+	}
+	amount, uerr := abi.word_reader_uint(&r, 256)
+	if uerr != .None {
+		return {}, {}, uerr
+	}
+	return to, amount, .None
+}
+
+row_erc20_decode_direct :: proc(ctx: ^Ctx, mode: Row_Mode, iters: int) -> u64 {
+	if mode == .Verify {
+		h := FNV_OFFSET
+		for i in 0 ..< 8 {
+			to, amount, err := decode_transfer_direct(ctx.transfer_calldata[i])
+			assert(err == .None, "direct decode failed")
+			h = fnv_addr(h, to)
+			h = fnv_u256(h, amount)
+		}
+		return h
+	}
+	sink: u64 = 0
+	for i in 0 ..< iters {
+		idx := i & 7
+		to, amount, err := decode_transfer_direct(ctx.transfer_calldata[idx])
+		if err == .None {
+			sink ~= u64(to[0]) | (u64(to[19]) << 8)
+			sink ~= amount.limbs[0] ~ (amount.limbs[3] << 1)
+		}
+		sink = (sink ~ u64(i)) * FNV_PRIME
+	}
+	return sink
 }
 
 @(private)

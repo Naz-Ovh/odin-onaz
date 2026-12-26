@@ -43,6 +43,7 @@ export function row_erc20_encode_static(f, mode, iters) {
 	return sink;
 }
 
+export function row_erc20_encode_generated(f, mode, iters) { return row_erc20_encode_static(f, mode, iters); }
 export function row_erc20_encode_dynamic(f, mode, iters) {
 	if (mode === VERIFY) {
 		let h = FNV_OFFSET;
@@ -85,6 +86,7 @@ function decodeRow(f, isDynamic, mode, iters) {
 }
 
 export function row_erc20_decode_static(f, mode, iters) { return decodeRow(f, false, mode, iters); }
+export function row_erc20_decode_direct(f, mode, iters) { return decodeRow(f, false, mode, iters); }
 export function row_erc20_decode_dynamic(f, mode, iters) { return decodeRow(f, true, mode, iters); }
 
 function feedNested(h, result) {
