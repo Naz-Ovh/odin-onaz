@@ -1,117 +1,103 @@
 package sol_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
-import "core:strconv"
 import "core:strings"
+import njson "onaz:encoding/njson"
 import core "onaz:chain/solana/core"
-import "onaz:net/jsonrpc"
 
 @(private, require_results)
-parse_result_json :: proc(raw: string, allocator: runtime.Allocator) -> (json.Value, Error) {
-	v, jerr := json.parse_string(raw, json.DEFAULT_SPECIFICATION, true, allocator)
-	if jerr != nil {
-		return nil, Decode_Error.Invalid_Json
-	}
-	return v, nil
-}
-
-@(private, require_results)
-json_as_object :: proc(v: json.Value) -> (json.Object, bool) {
-	switch val in v {
-	case json.Object:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Array:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_as_array :: proc(v: json.Value) -> (json.Array, bool) {
-	switch val in v {
-	case json.Array:
-		return val, true
-	case json.Null, json.Integer, json.Float, json.Boolean, json.String, json.Object:
-		return nil, false
-	}
-	return nil, false
-}
-
-@(private, require_results)
-json_is_null :: proc(v: json.Value) -> bool {
-	switch _ in v {
-	case json.Null:
-		return true
-	case json.Integer, json.Float, json.Boolean, json.String, json.Array, json.Object:
-		return false
-	}
-	return false
-}
-
-@(private, require_results)
-decode_u64_json :: proc(v: json.Value) -> (u64, Error) {
-	switch val in v {
-	case json.Integer:
-		// core:encoding/json stores u64 values above i64 max as the
-		// two's-complement bit pattern; casting back recovers the value.
-		return u64(val), nil
-	case json.String:
-		return parse_decimal_u64(string(val))
-	case json.Null, json.Float, json.Boolean, json.Array, json.Object:
+decode_u64_json :: proc(v: Json_Val) -> (u64, Error) {
+	switch njson.node_kind(v.doc, v.id) {
+	case .Int:
+		n, ok := njson.node_as_i64(v.doc, v.id)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		if n < 0 {
+			return 0, Decode_Error.Overflow
+		}
+		return u64(n), nil
+	case .Uint:
+		n, ok := njson.node_as_u64(v.doc, v.id)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		return n, nil
+	case .String:
+		s, ok := json_as_string(v)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		return parse_decimal_u64(s)
+	case .Null, .Float, .Bool, .Array, .Object:
 		return 0, Decode_Error.Wrong_Type
 	}
 	return 0, Decode_Error.Wrong_Type
 }
 
 @(private, require_results)
-decode_i64_json :: proc(v: json.Value) -> (i64, Error) {
-	switch val in v {
-	case json.Integer:
-		return i64(val), nil
-	case json.Null, json.Float, json.Boolean, json.String, json.Array, json.Object:
+decode_i64_json :: proc(v: Json_Val) -> (i64, Error) {
+	switch njson.node_kind(v.doc, v.id) {
+	case .Int:
+		n, ok := njson.node_as_i64(v.doc, v.id)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		return n, nil
+	case .Uint:
+		return 0, Decode_Error.Overflow
+	case .Null, .Float, .Bool, .String, .Array, .Object:
 		return 0, Decode_Error.Wrong_Type
 	}
 	return 0, Decode_Error.Wrong_Type
 }
 
 @(private, require_results)
-decode_f64_json :: proc(v: json.Value) -> (f64, Error) {
-	switch val in v {
-	case json.Float:
-		return f64(val), nil
-	case json.Integer:
-		return f64(i64(val)), nil
-	case json.Null, json.Boolean, json.String, json.Array, json.Object:
+decode_f64_json :: proc(v: Json_Val) -> (f64, Error) {
+	switch njson.node_kind(v.doc, v.id) {
+	case .Float:
+		n, ok := njson.node_as_f64(v.doc, v.id)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		return n, nil
+	case .Int:
+		n, ok := njson.node_as_i64(v.doc, v.id)
+		if !ok {
+			return 0, Decode_Error.Wrong_Type
+		}
+		return f64(n), nil
+	case .Uint:
+		return 0, Decode_Error.Overflow
+	case .Null, .Bool, .String, .Array, .Object:
 		return 0, Decode_Error.Wrong_Type
 	}
 	return 0, Decode_Error.Wrong_Type
 }
 
 @(private, require_results)
-decode_bool_json :: proc(v: json.Value) -> (bool, Error) {
-	switch val in v {
-	case json.Boolean:
-		return bool(val), nil
-	case json.Null, json.Integer, json.Float, json.String, json.Array, json.Object:
+decode_bool_json :: proc(v: Json_Val) -> (bool, Error) {
+	if njson.node_kind(v.doc, v.id) != .Bool {
 		return false, Decode_Error.Wrong_Type
 	}
-	return false, Decode_Error.Wrong_Type
+	b, ok := njson.node_as_bool(v.doc, v.id)
+	if !ok {
+		return false, Decode_Error.Wrong_Type
+	}
+	return b, nil
 }
 
 @(private, require_results)
-decode_string_json :: proc(v: json.Value) -> (string, Error) {
-	switch val in v {
-	case json.String:
-		return string(val), nil
-	case json.Null, json.Integer, json.Float, json.Boolean, json.Array, json.Object:
+decode_string_json :: proc(v: Json_Val) -> (string, Error) {
+	s, ok := json_as_string(v)
+	if !ok {
 		return "", Decode_Error.Wrong_Type
 	}
-	return "", Decode_Error.Wrong_Type
+	return s, nil
 }
 
 @(private, require_results)
-decode_u8_json :: proc(v: json.Value) -> (u8, Error) {
+decode_u8_json :: proc(v: Json_Val) -> (u8, Error) {
 	n, err := decode_u64_json(v)
 	if err != nil {
 		return 0, err
@@ -123,7 +109,7 @@ decode_u8_json :: proc(v: json.Value) -> (u8, Error) {
 }
 
 @(private, require_results)
-decode_pubkey_json :: proc(v: json.Value) -> (core.Pubkey, Error) {
+decode_pubkey_json :: proc(v: Json_Val) -> (core.Pubkey, Error) {
 	s, err := decode_string_json(v)
 	if err != nil {
 		return {}, err
@@ -132,7 +118,7 @@ decode_pubkey_json :: proc(v: json.Value) -> (core.Pubkey, Error) {
 }
 
 @(private, require_results)
-decode_hash_json :: proc(v: json.Value) -> (core.Hash, Error) {
+decode_hash_json :: proc(v: Json_Val) -> (core.Hash, Error) {
 	s, err := decode_string_json(v)
 	if err != nil {
 		return {}, err
@@ -141,7 +127,7 @@ decode_hash_json :: proc(v: json.Value) -> (core.Hash, Error) {
 }
 
 @(private, require_results)
-decode_signature_json :: proc(v: json.Value) -> (core.Signature, Error) {
+decode_signature_json :: proc(v: Json_Val) -> (core.Signature, Error) {
 	s, err := decode_string_json(v)
 	if err != nil {
 		return {}, err
@@ -150,8 +136,8 @@ decode_signature_json :: proc(v: json.Value) -> (core.Signature, Error) {
 }
 
 @(private, require_results)
-decode_required_u64 :: proc(obj: json.Object, key: string) -> (u64, Error) {
-	v, has := obj[key]
+decode_required_u64 :: proc(obj: Json_Val, key: string) -> (u64, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return 0, Decode_Error.Missing_Field
 	}
@@ -159,8 +145,8 @@ decode_required_u64 :: proc(obj: json.Object, key: string) -> (u64, Error) {
 }
 
 @(private, require_results)
-decode_required_i64 :: proc(obj: json.Object, key: string) -> (i64, Error) {
-	v, has := obj[key]
+decode_required_i64 :: proc(obj: Json_Val, key: string) -> (i64, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return 0, Decode_Error.Missing_Field
 	}
@@ -168,8 +154,8 @@ decode_required_i64 :: proc(obj: json.Object, key: string) -> (i64, Error) {
 }
 
 @(private, require_results)
-decode_required_bool :: proc(obj: json.Object, key: string) -> (bool, Error) {
-	v, has := obj[key]
+decode_required_bool :: proc(obj: Json_Val, key: string) -> (bool, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return false, Decode_Error.Missing_Field
 	}
@@ -177,8 +163,8 @@ decode_required_bool :: proc(obj: json.Object, key: string) -> (bool, Error) {
 }
 
 @(private, require_results)
-decode_required_string :: proc(obj: json.Object, key: string) -> (string, Error) {
-	v, has := obj[key]
+decode_required_string :: proc(obj: Json_Val, key: string) -> (string, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return "", Decode_Error.Missing_Field
 	}
@@ -186,8 +172,8 @@ decode_required_string :: proc(obj: json.Object, key: string) -> (string, Error)
 }
 
 @(private, require_results)
-decode_required_pubkey :: proc(obj: json.Object, key: string) -> (core.Pubkey, Error) {
-	v, has := obj[key]
+decode_required_pubkey :: proc(obj: Json_Val, key: string) -> (core.Pubkey, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -195,8 +181,8 @@ decode_required_pubkey :: proc(obj: json.Object, key: string) -> (core.Pubkey, E
 }
 
 @(private, require_results)
-decode_required_hash :: proc(obj: json.Object, key: string) -> (core.Hash, Error) {
-	v, has := obj[key]
+decode_required_hash :: proc(obj: Json_Val, key: string) -> (core.Hash, Error) {
+	v, has := json_field(obj, key)
 	if !has {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -204,8 +190,8 @@ decode_required_hash :: proc(obj: json.Object, key: string) -> (core.Hash, Error
 }
 
 @(private, require_results)
-decode_opt_u64_field :: proc(obj: json.Object, key: string) -> (Maybe(u64), Error) {
-	v, has := obj[key]
+decode_opt_u64_field :: proc(obj: Json_Val, key: string) -> (Maybe(u64), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -217,8 +203,8 @@ decode_opt_u64_field :: proc(obj: json.Object, key: string) -> (Maybe(u64), Erro
 }
 
 @(private, require_results)
-decode_opt_i64_field :: proc(obj: json.Object, key: string) -> (Maybe(i64), Error) {
-	v, has := obj[key]
+decode_opt_i64_field :: proc(obj: Json_Val, key: string) -> (Maybe(i64), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -230,8 +216,8 @@ decode_opt_i64_field :: proc(obj: json.Object, key: string) -> (Maybe(i64), Erro
 }
 
 @(private, require_results)
-decode_opt_bool_field :: proc(obj: json.Object, key: string) -> (Maybe(bool), Error) {
-	v, has := obj[key]
+decode_opt_bool_field :: proc(obj: Json_Val, key: string) -> (Maybe(bool), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -243,8 +229,8 @@ decode_opt_bool_field :: proc(obj: json.Object, key: string) -> (Maybe(bool), Er
 }
 
 @(private, require_results)
-decode_opt_f64_field :: proc(obj: json.Object, key: string) -> (Maybe(f64), Error) {
-	v, has := obj[key]
+decode_opt_f64_field :: proc(obj: Json_Val, key: string) -> (Maybe(f64), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -256,8 +242,8 @@ decode_opt_f64_field :: proc(obj: json.Object, key: string) -> (Maybe(f64), Erro
 }
 
 @(private, require_results)
-decode_opt_string_field :: proc(obj: json.Object, key: string) -> (Maybe(string), Error) {
-	v, has := obj[key]
+decode_opt_string_field :: proc(obj: Json_Val, key: string) -> (Maybe(string), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -269,8 +255,8 @@ decode_opt_string_field :: proc(obj: json.Object, key: string) -> (Maybe(string)
 }
 
 @(private, require_results)
-decode_opt_string_owned :: proc(obj: json.Object, key: string, allocator: runtime.Allocator) -> (Maybe(string), Error) {
-	v, has := obj[key]
+decode_opt_string_owned :: proc(obj: Json_Val, key: string, allocator: runtime.Allocator) -> (Maybe(string), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -286,8 +272,8 @@ decode_opt_string_owned :: proc(obj: json.Object, key: string, allocator: runtim
 }
 
 @(private, require_results)
-decode_opt_signature_field :: proc(obj: json.Object, key: string) -> (Maybe(core.Signature), Error) {
-	v, has := obj[key]
+decode_opt_signature_field :: proc(obj: Json_Val, key: string) -> (Maybe(core.Signature), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -299,8 +285,8 @@ decode_opt_signature_field :: proc(obj: json.Object, key: string) -> (Maybe(core
 }
 
 @(private, require_results)
-decode_opt_commitment_field :: proc(obj: json.Object, key: string) -> (Maybe(Commitment), Error) {
-	v, has := obj[key]
+decode_opt_commitment_field :: proc(obj: Json_Val, key: string) -> (Maybe(Commitment), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -315,67 +301,9 @@ decode_opt_commitment_field :: proc(obj: json.Object, key: string) -> (Maybe(Com
 	return c, nil
 }
 
-@(private)
-write_json_value :: proc(b: ^strings.Builder, v: json.Value) {
-	switch val in v {
-	case json.Null:
-		strings.write_string(b, "null")
-	case json.Integer:
-		buf: [32]u8
-		s, _ := strconv.write_int(buf[:], i64(val), 10)
-		strings.write_string(b, s)
-	case json.Float:
-		buf: [64]u8
-		s, ok := strconv.write_float(buf[:], f64(val), 'g', -1, 64, {})
-		if !ok || len(s) == 0 {
-			strings.write_string(b, "0")
-		} else {
-			strings.write_string(b, s)
-		}
-	case json.Boolean:
-		strings.write_string(b, bool(val) ? "true" : "false")
-	case json.String:
-		jsonrpc.write_json_string(b, string(val))
-	case json.Array:
-		strings.write_byte(b, '[')
-		for elem, i in val {
-			if i > 0 {
-				strings.write_byte(b, ',')
-			}
-			write_json_value(b, elem)
-		}
-		strings.write_byte(b, ']')
-	case json.Object:
-		strings.write_byte(b, '{')
-		first := true
-		for key, elem in val {
-			if !first {
-				strings.write_byte(b, ',')
-			}
-			first = false
-			jsonrpc.write_json_string(b, key)
-			strings.write_byte(b, ':')
-			write_json_value(b, elem)
-		}
-		strings.write_byte(b, '}')
-	}
-}
-
 @(private, require_results)
-json_value_to_raw_string :: proc(v: json.Value, allocator: runtime.Allocator) -> (string, Error) {
-	b := strings.builder_make(allocator)
-	defer strings.builder_destroy(&b)
-	write_json_value(&b, v)
-	cloned, cerr := strings.clone(strings.to_string(b), allocator)
-	if cerr != nil {
-		return "", Decode_Error.Allocation_Failed
-	}
-	return cloned, nil
-}
-
-@(private, require_results)
-decode_opt_raw_json_field :: proc(obj: json.Object, key: string, allocator: runtime.Allocator) -> (Maybe(string), Error) {
-	v, has := obj[key]
+decode_opt_raw_json_field :: proc(obj: Json_Val, key: string, allocator: runtime.Allocator) -> (Maybe(string), Error) {
+	v, has := json_field(obj, key)
 	if !has || json_is_null(v) {
 		return nil, nil
 	}
@@ -387,7 +315,7 @@ decode_opt_raw_json_field :: proc(obj: json.Object, key: string, allocator: runt
 }
 
 @(private, require_results)
-decode_context_value :: proc(v: json.Value) -> (Context, Error) {
+decode_context_value :: proc(v: Json_Val) -> (Context, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -400,29 +328,34 @@ decode_context_value :: proc(v: json.Value) -> (Context, Error) {
 }
 
 @(private, require_results)
-decode_account_info_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Account_Info, Error) {
+decode_account_info_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Account_Info, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
 	out: Account_Info
-	data_v, has_data := obj["data"]
+	data_v, has_data := json_field(obj, "data")
 	if !has_data {
 		return {}, Decode_Error.Missing_Field
 	}
 	data_arr, arr_ok := json_as_array(data_v)
-	if !arr_ok || len(data_arr) < 2 {
+	if !arr_ok || json_array_len(data_arr) < 2 {
 		return {}, Decode_Error.Wrong_Type
 	}
-	data_s, sok := json_as_string_value(data_arr[0])
+	data_el, data_ok := json_array_at(data_arr, 0)
+	encoding_el, enc_ok := json_array_at(data_arr, 1)
+	if !data_ok || !enc_ok {
+		return {}, Decode_Error.Wrong_Type
+	}
+	data_s, sok := json_as_string(data_el)
 	if !sok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	encoding_s, eok := json_as_string_value(data_arr[1])
-	if !eok || string(encoding_s) != "base64" {
+	encoding_s, eok := json_as_string(encoding_el)
+	if !eok || encoding_s != "base64" {
 		return {}, Decode_Error.Invalid_Encoding
 	}
-	data, derr := parse_base64_bytes(string(data_s), allocator)
+	data, derr := parse_base64_bytes(data_s, allocator)
 	if derr != nil {
 		return {}, derr
 	}
@@ -457,7 +390,7 @@ decode_account_info_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 }
 
 @(private, require_results)
-decode_account_info_maybe_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Maybe(Account_Info), Error) {
+decode_account_info_maybe_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Maybe(Account_Info), Error) {
 	if json_is_null(v) {
 		return nil, nil
 	}

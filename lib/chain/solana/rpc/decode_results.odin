@@ -1,23 +1,23 @@
 package sol_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strings"
 import core "onaz:chain/solana/core"
 
 // decode_result_balance decodes a getBalance result.
 @(require_results)
 decode_result_balance :: proc(raw: string, allocator := context.allocator) -> (Balance_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -37,20 +37,21 @@ decode_result_balance :: proc(raw: string, allocator := context.allocator) -> (B
 // decode_result_account_info decodes a getAccountInfo result.
 @(require_results)
 decode_result_account_info :: proc(raw: string, allocator := context.allocator) -> (Account_Info_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -70,20 +71,21 @@ decode_result_account_info :: proc(raw: string, allocator := context.allocator) 
 // decode_result_multiple_accounts decodes a getMultipleAccounts result.
 @(require_results)
 decode_result_multiple_accounts :: proc(raw: string, allocator := context.allocator) -> (Multiple_Accounts_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -97,16 +99,23 @@ decode_result_multiple_accounts :: proc(raw: string, allocator := context.alloca
 	if var_err != nil {
 		return {}, var_err
 	}
-	if len(arr) == 0 {
+	n := json_array_len(arr)
+	if n == 0 {
 		return out, nil
 	}
-	values, aerr := make([]Maybe(Account_Info), len(arr), allocator)
+	values, aerr := make([]Maybe(Account_Info), n, allocator)
 	if aerr != nil {
 		return {}, Decode_Error.Allocation_Failed
 	}
 	out.value = values
-	for i in 0 ..< len(arr) {
-		item, ierr := decode_account_info_maybe_value(arr[i], allocator)
+	it := json_array_iter(arr)
+	for i in 0 ..< n {
+		elem, elem_ok := json_array_next(&it)
+		if !elem_ok {
+			multiple_accounts_result_destroy(&out, allocator)
+			return {}, Decode_Error.Wrong_Type
+		}
+		item, ierr := decode_account_info_maybe_value(elem, allocator)
 		if ierr != nil {
 			multiple_accounts_result_destroy(&out, allocator)
 			return {}, ierr
@@ -119,20 +128,21 @@ decode_result_multiple_accounts :: proc(raw: string, allocator := context.alloca
 // decode_result_latest_blockhash decodes a getLatestBlockhash result.
 @(require_results)
 decode_result_latest_blockhash :: proc(raw: string, allocator := context.allocator) -> (Latest_Blockhash_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -160,20 +170,21 @@ decode_result_latest_blockhash :: proc(raw: string, allocator := context.allocat
 // decode_result_fee_for_message decodes a getFeeForMessage result.
 @(require_results)
 decode_result_fee_for_message :: proc(raw: string, allocator := context.allocator) -> (Fee_For_Message_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -195,11 +206,12 @@ decode_result_fee_for_message :: proc(raw: string, allocator := context.allocato
 
 @(private, require_results)
 decode_result_u64_raw :: proc(raw: string, allocator: runtime.Allocator) -> (u64, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return 0, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	return decode_u64_json(root)
 }
 
@@ -223,7 +235,7 @@ decode_result_block_height :: proc(raw: string, allocator := context.allocator) 
 }
 
 @(private, require_results)
-decode_signature_status_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Signature_Status, Error) {
+decode_signature_status_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Signature_Status, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -254,20 +266,21 @@ decode_signature_status_value :: proc(v: json.Value, allocator: runtime.Allocato
 // decode_result_signature_statuses decodes a getSignatureStatuses result.
 @(require_results)
 decode_result_signature_statuses :: proc(raw: string, allocator := context.allocator) -> (Signature_Statuses_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -281,19 +294,26 @@ decode_result_signature_statuses :: proc(raw: string, allocator := context.alloc
 	if var_err != nil {
 		return {}, var_err
 	}
-	if len(arr) == 0 {
+	n := json_array_len(arr)
+	if n == 0 {
 		return out, nil
 	}
-	values, aerr := make([]Maybe(Signature_Status), len(arr), allocator)
+	values, aerr := make([]Maybe(Signature_Status), n, allocator)
 	if aerr != nil {
 		return {}, Decode_Error.Allocation_Failed
 	}
 	out.value = values
-	for i in 0 ..< len(arr) {
-		if json_is_null(arr[i]) {
+	it := json_array_iter(arr)
+	for i in 0 ..< n {
+		elem, elem_ok := json_array_next(&it)
+		if !elem_ok {
+			signature_statuses_result_destroy(&out, allocator)
+			return {}, Decode_Error.Wrong_Type
+		}
+		if json_is_null(elem) {
 			continue
 		}
-		status, serr := decode_signature_status_value(arr[i], allocator)
+		status, serr := decode_signature_status_value(elem, allocator)
 		if serr != nil {
 			signature_statuses_result_destroy(&out, allocator)
 			return {}, serr
@@ -307,29 +327,40 @@ decode_result_signature_statuses :: proc(raw: string, allocator := context.alloc
 // sendTransaction).
 @(require_results)
 decode_result_signature :: proc(raw: string, allocator := context.allocator) -> (core.Signature, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	return decode_signature_json(root)
 }
 
 @(private, require_results)
-decode_string_array_value :: proc(v: json.Value, allocator: runtime.Allocator) -> ([]string, Error) {
+decode_string_array_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> ([]string, Error) {
 	arr, arr_ok := json_as_array(v)
 	if !arr_ok {
 		return nil, Decode_Error.Wrong_Type
 	}
-	if len(arr) == 0 {
+	n := json_array_len(arr)
+	if n == 0 {
 		return nil, nil
 	}
-	out, aerr := make([]string, len(arr), allocator)
+	out, aerr := make([]string, n, allocator)
 	if aerr != nil {
 		return nil, Decode_Error.Allocation_Failed
 	}
-	for i in 0 ..< len(arr) {
-		s, sok := json_as_string_value(arr[i])
+	it := json_array_iter(arr)
+	for i in 0 ..< n {
+		elem, elem_ok := json_array_next(&it)
+		if !elem_ok {
+			for j in 0 ..< i {
+				delete(out[j], allocator)
+			}
+			delete(out, allocator)
+			return nil, Decode_Error.Wrong_Type
+		}
+		s, sok := json_as_string(elem)
 		if !sok {
 			for j in 0 ..< i {
 				delete(out[j], allocator)
@@ -337,7 +368,7 @@ decode_string_array_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 			delete(out, allocator)
 			return nil, Decode_Error.Wrong_Type
 		}
-		cloned, cerr := strings.clone(string(s), allocator)
+		cloned, cerr := strings.clone(s, allocator)
 		if cerr != nil {
 			for j in 0 ..< i {
 				delete(out[j], allocator)
@@ -351,7 +382,7 @@ decode_string_array_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 }
 
 @(private, require_results)
-decode_simulate_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Simulate_Value, Error) {
+decode_simulate_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Simulate_Value, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -362,7 +393,7 @@ decode_simulate_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (S
 	if var_err != nil {
 		return {}, var_err
 	}
-	if logs_v, has_logs := obj["logs"]; has_logs && !json_is_null(logs_v) {
+	if logs_v, has_logs := json_field(obj, "logs"); has_logs && !json_is_null(logs_v) {
 		out.logs, var_err = decode_string_array_value(logs_v, allocator)
 		if var_err != nil {
 			simulate_value_destroy(&out, allocator)
@@ -380,20 +411,21 @@ decode_simulate_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (S
 // decode_result_simulate_transaction decodes a simulateTransaction result.
 @(require_results)
 decode_result_simulate_transaction :: proc(raw: string, allocator := context.allocator) -> (Simulate_Transaction_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}

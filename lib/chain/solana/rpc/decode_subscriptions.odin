@@ -1,25 +1,24 @@
 package sol_rpc
 
-import json "core:encoding/json"
-
 // decode_account_update decodes an accountNotification result payload
 // ({"context":{...},"value":{...}}).
 @(require_results)
 decode_account_update :: proc(raw: string, allocator := context.allocator) -> (Account_Update, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -39,20 +38,21 @@ decode_account_update :: proc(raw: string, allocator := context.allocator) -> (A
 // decode_signature_update decodes a signatureNotification result payload.
 @(require_results)
 decode_signature_update :: proc(raw: string, allocator := context.allocator) -> (Signature_Update, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -81,20 +81,21 @@ decode_signature_update :: proc(raw: string, allocator := context.allocator) -> 
 // decode_logs_update decodes a logsNotification result payload.
 @(require_results)
 decode_logs_update :: proc(raw: string, allocator := context.allocator) -> (Logs_Update, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -117,7 +118,7 @@ decode_logs_update :: proc(raw: string, allocator := context.allocator) -> (Logs
 		logs_update_destroy(&out, allocator)
 		return {}, var_err
 	}
-	if logs_v, has_logs := val_obj["logs"]; has_logs && !json_is_null(logs_v) {
+	if logs_v, has_logs := json_field(val_obj, "logs"); has_logs && !json_is_null(logs_v) {
 		out.logs, var_err = decode_string_array_value(logs_v, allocator)
 		if var_err != nil {
 			logs_update_destroy(&out, allocator)
@@ -130,20 +131,21 @@ decode_logs_update :: proc(raw: string, allocator := context.allocator) -> (Logs
 // decode_slot_update decodes a slotNotification result payload.
 @(require_results)
 decode_slot_update :: proc(raw: string, allocator := context.allocator) -> (Slot_Update, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}

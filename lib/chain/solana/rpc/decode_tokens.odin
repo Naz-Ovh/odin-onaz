@@ -1,11 +1,10 @@
 package sol_rpc
 
 import "base:runtime"
-import json "core:encoding/json"
 import "core:strings"
 
 @(private, require_results)
-decode_token_amount_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Token_Amount, Error) {
+decode_token_amount_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Token_Amount, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -19,7 +18,7 @@ decode_token_amount_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 	if aerr != nil {
 		return {}, aerr
 	}
-	decimals_v, has_dec := obj["decimals"]
+	decimals_v, has_dec := json_field(obj, "decimals")
 	if !has_dec {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -31,7 +30,7 @@ decode_token_amount_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 	if aerr != nil {
 		return {}, aerr
 	}
-	ui_s, has_ui := obj["uiAmountString"]
+	ui_s, has_ui := json_field(obj, "uiAmountString")
 	if !has_ui {
 		token_amount_destroy(&out, allocator)
 		return {}, Decode_Error.Missing_Field
@@ -51,7 +50,7 @@ decode_token_amount_value :: proc(v: json.Value, allocator: runtime.Allocator) -
 }
 
 @(private, require_results)
-decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) -> (Token_Account, Error) {
+decode_token_account_value :: proc(v: Json_Val, allocator: runtime.Allocator) -> (Token_Account, Error) {
 	obj, ok := json_as_object(v)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
@@ -62,7 +61,7 @@ decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 	if var_err != nil {
 		return {}, var_err
 	}
-	account_v, has_account := obj["account"]
+	account_v, has_account := json_field(obj, "account")
 	if !has_account {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -86,7 +85,7 @@ decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 	if var_err != nil {
 		return {}, var_err
 	}
-	data_v, has_data := account["data"]
+	data_v, has_data := json_field(account, "data")
 	if !has_data {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -94,7 +93,7 @@ decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 	if !dok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	parsed_v, has_parsed := data_obj["parsed"]
+	parsed_v, has_parsed := json_field(data_obj, "parsed")
 	if !has_parsed {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -102,7 +101,7 @@ decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 	if !pok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	info_v, has_info := parsed_obj["info"]
+	info_v, has_info := json_field(parsed_obj, "info")
 	if !has_info {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -118,7 +117,7 @@ decode_token_account_value :: proc(v: json.Value, allocator: runtime.Allocator) 
 	if var_err != nil {
 		return {}, var_err
 	}
-	amount_v, has_amount := info_obj["tokenAmount"]
+	amount_v, has_amount := json_field(info_obj, "tokenAmount")
 	if !has_amount {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -152,20 +151,21 @@ decode_result_token_accounts_by_owner :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (Token_Accounts_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
@@ -179,16 +179,23 @@ decode_result_token_accounts_by_owner :: proc(
 	if var_err != nil {
 		return {}, var_err
 	}
-	if len(arr) == 0 {
+	n := json_array_len(arr)
+	if n == 0 {
 		return out, nil
 	}
-	accounts, aerr := make([]Token_Account, len(arr), allocator)
+	accounts, aerr := make([]Token_Account, n, allocator)
 	if aerr != nil {
 		return {}, Decode_Error.Allocation_Failed
 	}
 	out.value = accounts
-	for i in 0 ..< len(arr) {
-		account, aerr2 := decode_token_account_value(arr[i], allocator)
+	it := json_array_iter(arr)
+	for i in 0 ..< n {
+		elem, elem_ok := json_array_next(&it)
+		if !elem_ok {
+			token_accounts_result_destroy(&out, allocator)
+			return {}, Decode_Error.Wrong_Type
+		}
+		account, aerr2 := decode_token_account_value(elem, allocator)
 		if aerr2 != nil {
 			token_accounts_result_destroy(&out, allocator)
 			return {}, aerr2
@@ -204,20 +211,21 @@ decode_result_token_account_balance :: proc(
 	raw: string,
 	allocator := context.allocator,
 ) -> (Token_Account_Balance_Result, Error) {
-	root, perr := parse_result_json(raw, allocator)
+	doc: Json_Doc
+	root, perr := parse_result_json(raw, allocator, &doc)
 	if perr != nil {
 		return {}, perr
 	}
-	defer json.destroy_value(root, allocator)
+	defer destroy_json_doc(&doc)
 	obj, ok := json_as_object(root)
 	if !ok {
 		return {}, Decode_Error.Wrong_Type
 	}
-	ctx_v, has_ctx := obj["context"]
+	ctx_v, has_ctx := json_field(obj, "context")
 	if !has_ctx {
 		return {}, Decode_Error.Missing_Field
 	}
-	val_v, has_val := obj["value"]
+	val_v, has_val := json_field(obj, "value")
 	if !has_val {
 		return {}, Decode_Error.Missing_Field
 	}
