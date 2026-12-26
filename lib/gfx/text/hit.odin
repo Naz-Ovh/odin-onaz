@@ -377,12 +377,13 @@ offset_for_point :: proc(
 	if len(layout.lines) == 0 {
 		return -1, .Bad_Range
 	}
-	line_idx := len(layout.lines) - 1
+	// The last line that starts at or above y.
+	line_idx := 0
 	for l, li in layout.lines {
 		if y < l.baseline_y-hit_line_ascent_at(layout, li) {
-			line_idx = li
 			break
 		}
+		line_idx = li
 	}
 	runs, ok := run_line_runs(layout, line_idx)
 	if !ok {

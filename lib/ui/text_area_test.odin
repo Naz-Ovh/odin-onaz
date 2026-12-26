@@ -307,6 +307,99 @@ test_ta_selection_paint_and_focus_loss :: proc(t: ^testing.T) {
 	testing.expect(t, px_at(r, probe_x, probe_y) == u32(r.theme.surface), "highlight gone after focus loss")
 }
 
+// tar_row_colors reads one pixel per line at x_off from the text start.
+tar_row_colors :: proc(r: ^Rig, x_off: i32) -> (rows: [3]u32) {
+	n := tar_node(r)
+	x := n.c_rect.x + cpad_px(&r.ctx, n) + x_off
+	y := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + 1
+	for i in i32(0) ..< 3 {
+		rows[i] = px_at(r, x, y + i * tar_line_h(r))
+	}
+	return
+}
+
+// tar_drag selects from one offset of text to another with the pointer.
+tar_drag :: proc(t: ^testing.T, r: ^Rig, text: string, from, to: i32) {
+	n := tar_node(r)
+	at :: proc(r: ^Rig, n: ^Node, text: string, off: i32) -> (x, y: i32) {
+		x = n.c_rect.x + cpad_px(&r.ctx, n) + ta_col_px(&r.ctx, text, off, text_style(&r.ctx, false))
+		y = n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad) + ta_line_index(text, off) * tar_line_h(r) + 1
+		return
+	}
+	x0, y0 := at(r, n, text, from)
+	x1, y1 := at(r, n, text, to)
+	_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = x0, y = y0, button = 1}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Move{x = x1, y = y1}))
+	_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = x1, y = y1, button = 1}))
+	testing.expectf(t, tar_node(r).anchor == from && tar_node(r).caret == to, "drag %v to %v selects %v to %v", from, to, tar_node(r).anchor, tar_node(r).caret)
+}
+
+@(test)
+test_ta_selection_marks_only_its_lines :: proc(t: ^testing.T) {
+	Case :: struct {
+		lo, hi:  i32,
+		start:   [3]bool, // marked at the start of the line
+		tail:    [3]bool, // marked right of the text
+	}
+	// offsets: line 1 is 0..<2, line 2 is 3..<5, line 3 is 6..<8
+	cases := [?]Case{
+		{6, 8, {false, false, true}, {false, false, false}},
+		{4, 8, {false, false, true}, {false, true, false}},
+		{3, 8, {false, true, true}, {false, true, false}},
+		{2, 4, {false, true, false}, {true, false, false}},
+		{0, 2, {true, false, false}, {false, false, false}},
+		{0, 8, {true, true, true}, {true, true, false}},
+	}
+	for wrap in ([?]bool{false, true}) {
+		r := rig_make(t)
+		defer rig_free(r)
+		tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+		te_focus(t, r)
+		mark := te_over(u32(r.theme.surface), u32(r.theme.selection))
+		for c in cases {
+			for backwards in ([?]bool{false, true}) {
+				from, to := c.lo, c.hi
+				if backwards {
+					from, to = to, from
+				}
+				tar_drag(t, r, "ab\ncd\nef", from, to)
+				tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+				start, tail := tar_row_colors(r, 1), tar_row_colors(r, 60)
+				for i in 0 ..< 3 {
+					testing.expectf(t, (start[i] == mark) == c.start[i], "wrap %v, %v..%v: start of line %v", wrap, c.lo, c.hi, i + 1)
+					testing.expectf(t, (tail[i] == mark) == c.tail[i], "wrap %v, %v..%v: tail of line %v", wrap, c.lo, c.hi, i + 1)
+				}
+			}
+		}
+	}
+}
+
+@(test)
+test_ta_click_puts_caret_on_the_clicked_line :: proc(t: ^testing.T) {
+	for wrap in ([?]bool{false, true}) {
+		r := rig_make(t)
+		defer rig_free(r)
+		tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+		te_focus(t, r)
+		n := tar_node(r)
+		lh := tar_line_h(r)
+		x := n.c_rect.x + cpad_px(&r.ctx, n)
+		top := n.c_rect.y + ta_pad_y(&r.ctx, n.c_pad)
+		for line in i32(0) ..< 3 {
+			for y in ([?]i32{0, lh / 2, lh - 1}) {
+				_, _ = dispatch(&r.ctx, Event(Pointer_Down{x = x, y = top + line * lh + y, button = 1}))
+				_, _ = dispatch(&r.ctx, Event(Pointer_Up{x = x, y = top + line * lh + y, button = 1}))
+				testing.expectf(t, tar_node(r).caret == line * 3, "wrap %v: line %v, y %v gives caret %v", wrap, line + 1, y, tar_node(r).caret)
+			}
+			tar_frame(t, r, "ab\ncd\nef", {wrap = wrap})
+			rect, ok := ime_caret_rect(&r.ctx)
+			testing.expectf(t, ok && rect.y == top + line * lh && rect.h == lh, "wrap %v: input caret of line %v is at %v", wrap, line + 1, rect)
+			testing.expectf(t, px_at(r, x, top + line * lh) == u32(r.theme.focus), "wrap %v: caret painted at the top of line %v", wrap, line + 1)
+			testing.expectf(t, px_at(r, x, top + line * lh + lh - 1) == u32(r.theme.focus), "wrap %v: caret painted at the end of line %v", wrap, line + 1)
+		}
+	}
+}
+
 @(test)
 test_ta_rollback_pending_edit_once :: proc(t: ^testing.T) {
 	r := rig_make(t)

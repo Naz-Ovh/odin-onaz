@@ -175,7 +175,7 @@ ta_ensure_caret_visible :: proc(ctx: ^Context, n: ^Node) {
 	top64: i64
 	if ta_wrap_flag(ctx, n) && rect_area(n.c_rect) {
 		style := text_style(ctx, false)
-		_, cy, _, _ := para_caret_pos(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, true)
+		_, cy := ta_caret_pos_wrap(ctx, text, style, ta_para_opts(ctx, n, text), n.caret, line_h)
 		top64 = i64(cy)
 	} else {
 		top64 = i64(ta_line_index(text, n.caret)) * i64(line_h)

@@ -304,13 +304,9 @@ ime_caret_rect_area :: proc(ctx: ^Context, n: ^Node, rect: canvas.Rect, pad: i32
 		buf: [4096]u8
 		display := ime_compose_text_area(ctx, n, text, buf[:])
 		caret := ime_disp_caret(ctx, n)
-		opts := Para_Opts{max_w = interior.w, align = .Start}
-		cx, cy, ch, _ := para_caret_pos(ctx, display, style, opts, caret, true)
-		if ch <= 0 {
-			ch = line_h
-		}
+		cx, cy := ta_caret_pos_wrap(ctx, display, style, ta_para_opts(ctx, n, display), caret, line_h)
 		top := sat_i32(i64(interior.y) + i64(cy) - i64(scroll))
-		return {sat_add(interior.x, cx), top, w, ch}, true
+		return {sat_add(interior.x, cx), top, w, line_h}, true
 	}
 	caret := ime_disp_caret(ctx, n)
 	lo, _, active := ime_range(ctx, n)

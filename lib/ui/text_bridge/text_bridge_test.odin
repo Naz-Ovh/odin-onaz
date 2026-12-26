@@ -79,6 +79,10 @@ test_bridge_paragraph_wrap_and_hit :: proc(t: ^testing.T) {
 	off, oerr := bridge_offset(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, 2, line_h + 2)
 	testing.expect(t, oerr == nil, "offset_for_point succeeds")
 	testing.expect(t, off > i32(out[0].end), "point below line 1 hits a later line")
+	off, oerr = bridge_offset(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, 0, line_h / 2)
+	testing.expect(t, oerr == nil && off == 0, "point on line 1 hits line 1")
+	off, oerr = bridge_offset(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, 0, line_h + line_h / 2)
+	testing.expect(t, oerr == nil && off == i32(out[1].start), "point on line 2 hits line 2")
 	cx, cy, ch, line, cerr := bridge_caret(rawptr(&bridge), text, style, ui.Para_Opts{max_w = 90}, i32(out[1].start), true)
 	testing.expect(t, cerr == nil && line >= 1 && ch > 0 && cy >= line_h, "caret on line 2 reports its line")
 	_ = cx
