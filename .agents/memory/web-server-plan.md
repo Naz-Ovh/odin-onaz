@@ -3,9 +3,34 @@
 Goal, in the owner's words (2026-12-19): a fully functional, super fast web framework, a library like Hono. Findings and acceptance criteria: [ono-audit.md](../Reports/ono-audit.md).
 
 - Work happens on branch `web-next` in its own worktree. `main` stays untouched until the owner agrees to a merge.
-- Workers: paused. The owner asked to slow down and start no more Sonnet agents (2026-12-26). Ask before starting any.
+- Workers: none. The owner asked to start no more Sonnet agents (2026-12-26), and approved the list below to be built without them (2026-12-27).
 - Out of scope: HTTPS inside the server (nginx does it), HTTP/2, UI and blockchain.
-- The owner sees API examples and picks one before "answer later" (T6) is built.
+- "Answer later" gets both forms, as agreed with the owner: `ono.defer_reply` and `ono.get_blocking`.
+
+## Agreed list of 12 (owner, 2026-12-27)
+
+Hono version 5 is the model. Fix the accept bug first (see "Older bugs"), then build in this order. One commit per feature, nothing slower than before.
+
+| # | Feature | Contents |
+| --- | --- | --- |
+| 1 | Full routing | `all`, `on` (any method, many paths), optional `:type?`, rules like `:id{[0-9]+}`, `*` in the middle, host routing, named routes, request values, `some` / `every` / `except`, group middleware also for unmatched paths, faster route lookup |
+| 2 | Middleware: protection | Settings form, faster core, real client address behind nginx; CORS, security headers, CSRF, IP filter, rate limit, body limit per route |
+| 3 | Middleware: login | Basic, Bearer / API key, JWT / JWK, sessions |
+| 4 | Middleware: speed and logs | Compression (gzip, zstd), ETag, response cache, idempotency, URL rules, request ID, access log, metrics, Server-Timing |
+| 5 | Graceful stop | Finish running requests within a time limit (T13) |
+| 6 | Input and validation | Repeated query values, forms, uploads in pieces, `valo` with an error for each field (T11, T16) |
+| 7 | Slow work without blocking | Late answers, blocking work on threads, Timeout middleware, cancelling, Redis stores for sessions and idempotency (T6 to T9) |
+| 8 | Live streams | Long-lived text and SSE streams (T10) |
+| 9 | WebSocket | On the same port (T12) |
+| 10 | Proxy and mount | Forward to another server, one app inside another |
+| 11 | HTML pages | Safe templates, layouts, language detection with `i18n` |
+| 12 | Tests and API docs | Handlers without a network (T18), route list, OpenAPI from `valo` rules |
+
+- **Settings form:** `ono.use(&app, my_middleware, ono.Cors_Config{...})`. A small test of a union of procedures and settings structs compiled and ran. Every built-in middleware also takes a `skip` rule. Settings are checked and fixed headers prepared once at startup. Unused middleware costs nothing.
+- **Known cost to remove:** the audit measured 1,265,111 requests per second for one route and 372,561 with CORS and timing.
+- **Route lookup for number 1:** routes without parameters through one hash of method and path; the others through a compressed prefix tree without recursion. Keep today's order of precedence. This replaces the uncommitted hash change for wide levels unless measuring says otherwise.
+
+## Earlier rounds
 
 | Round | Tasks |
 | --- | --- |
@@ -22,16 +47,13 @@ Known trap for T12: the HTTP server and the WebSocket hub both store their own p
 
 Done on `web-next`: T1, T2, T3, T4, T5, T14, the stalled upload limit from T8, and cheap zstd for small answers from T21.
 
-Waiting for the owner:
+Not committed: hash lookup for levels with 128 or more routes (T21). The first routes of such a level cost about 7 ns more, so number 1 looks for a better way.
 
-- Hash lookup for levels with 128 or more routes (T21) is ready but not committed. The first routes of such a level cost about 7 ns more.
-- T6 and T7: `ono.defer_reply`, `ono.get_blocking`, or both.
-
-Older bugs, found and not fixed:
+Older bugs, found and not fixed. Only the first one is approved:
 
 | Bug | Where |
 | --- | --- |
-| **A failed accept ends the loop for good.** Reproduced at the connection limit and when file descriptors run out | `accept_ready` in `lib/net/loop/events.odin`; `lib/ono/server.odin` ignores the result of `server_run` |
+| **A failed accept ends the loop for good.** Fix approved, comes before number 1. Reproduced at the connection limit and when file descriptors run out | `accept_ready` in `lib/net/loop/events.odin`; `lib/ono/server.odin` ignores the result of `server_run` |
 | After some errors or `Connection: close`, a client that never closes keeps its connection | `send_error_close`, `begin_shutdown` in `lib/net/http/server/connection.odin` |
 | No time limit for a client that stops reading an answer | `lib/net/http/server` |
 | A bad body after a finished answer gets a second answer | `reject_request` in `lib/net/http/server/connection.odin` |
