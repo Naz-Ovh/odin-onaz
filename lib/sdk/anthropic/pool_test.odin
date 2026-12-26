@@ -137,13 +137,14 @@ data: {"type":"message_stop"}
 			"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n",
 			status, reason, content_type, content_length,
 		)
-		ok := k1_send_all(sock, transmute([]u8)resp_head)
-		if ok && len(send_payload) > 0 { ok = k1_send_all(sock, transmute([]u8)send_payload) }
-		if !ok { return false }
+		// Counted before the reply, so a client that has its reply sees the count.
 		sync.mutex_lock(&server.mu)
 		server.served += 1
 		close_after := server.close_after_reply
 		sync.mutex_unlock(&server.mu)
+		ok := k1_send_all(sock, transmute([]u8)resp_head)
+		if ok && len(send_payload) > 0 { ok = k1_send_all(sock, transmute([]u8)send_payload) }
+		if !ok { return false }
 		if close_after { return true }
 		consumed := head_end + 4 + body_len
 		remain := have - consumed
