@@ -1,7 +1,9 @@
 package abi
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:encoding/endian"
+import math_bits "core:math/bits"
 import types "onaz:chain/evm/types"
 
 // Strict Solidity ABI decoding: bounds-checked offsets and lengths,
@@ -30,28 +32,33 @@ Decode_Traits :: struct {
 	head_words: int,
 }
 
-// type_traits computes type_is_dynamic and type_head_words in one walk.
+// type_traits_ptr computes type_is_dynamic and type_head_words in one walk.
 @(private, require_results)
-type_traits :: #force_inline proc(t: Abi_Type) -> (is_dynamic: bool, head_words: int) {
-	switch v in t {
+type_traits_ptr :: #force_inline proc(t: ^Abi_Type) -> (is_dynamic: bool, head_words: int) {
+	switch &v in t^ {
 	case Type_Bytes, Type_String, Type_Array:
 		return true, 1
 	case Type_Uint, Type_Int, Type_Address, Type_Bool, Type_Fixed_Bytes:
 		return false, 1
 	case Type_Fixed_Array, Type_Tuple:
-		return type_traits_deep(t)
+		return type_traits_composite(t)
 	}
 	return false, 1
 }
 
+// type_traits_composite walks fixed arrays and tuples for type_traits_ptr.
 @(private, require_results)
-type_traits_deep :: proc(t: Abi_Type) -> (is_dynamic: bool, head_words: int) {
-	switch v in t {
+type_traits_composite :: proc(t: ^Abi_Type) -> (is_dynamic: bool, head_words: int) {
+	switch &v in t^ {
+	case Type_Bytes, Type_String, Type_Array:
+		return true, 1
+	case Type_Uint, Type_Int, Type_Address, Type_Bool, Type_Fixed_Bytes:
+		return false, 1
 	case Type_Fixed_Array:
 		if v.len == 0 || v.elem == nil {
 			return false, 0
 		}
-		ed, ew := type_traits(v.elem^)
+		ed, ew := type_traits_ptr(v.elem)
 		if ed {
 			return true, 1
 		}
@@ -62,8 +69,8 @@ type_traits_deep :: proc(t: Abi_Type) -> (is_dynamic: bool, head_words: int) {
 	case Type_Tuple:
 		total := 0
 		overflow := false
-		for comp in v.components {
-			cd, cw := type_traits(comp.type)
+		for i in 0 ..< len(v.components) {
+			cd, cw := type_traits_ptr(&v.components[i].type)
 			if cd {
 				return true, 1
 			}
@@ -77,12 +84,15 @@ type_traits_deep :: proc(t: Abi_Type) -> (is_dynamic: bool, head_words: int) {
 			}
 		}
 		return false, total
-	case Type_Bytes, Type_String, Type_Array:
-		return true, 1
-	case Type_Uint, Type_Int, Type_Address, Type_Bool, Type_Fixed_Bytes:
-		return false, 1
 	}
 	return false, 1
+}
+
+// type_traits is type_traits_ptr for callers that hold the type by value.
+@(private, require_results)
+type_traits :: #force_inline proc(t: Abi_Type) -> (bool, int) {
+	tt := t
+	return type_traits_ptr(&tt)
 }
 
 // SMALL_SEQ_TRAITS is how many element layouts are cached on the stack.
@@ -122,18 +132,80 @@ read_word_bytes :: #force_inline proc(data: []u8, pos: int) -> ([32]u8, Error) {
 	return out, .None
 }
 
+// word_to_u64 reads a word that must fit u64; non-zero top bytes are Invalid_Length.
 @(require_results)
-word_to_u64 :: proc(data: []u8, pos: int) -> (u64, Error) {
-	word, err := read_word_bytes(data, pos)
-	if err != .None {
-		return 0, err
+word_to_u64 :: #force_inline proc(data: []u8, pos: int) -> (u64, Error) {
+	p, werr := word_window(data, pos)
+	if werr != .None {
+		return 0, werr
 	}
-	v := types.u256_from_be_bytes(word)
-	n, terr := types.u256_to_u64(v)
-	if terr != .None {
+	// p addresses 32 bytes from word_window; top 24 bytes must be zero, low 8
+	// are big-endian; unaligned_load accepts any alignment.
+	if intrinsics.unaligned_load((^u64)(p)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 8)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 16)) != 0 {
 		return 0, .Invalid_Length
 	}
-	return n, .None
+	return math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24))), .None
+}
+
+// read_offset_word reads a dynamic offset word: top 24 zero, low 8 big-endian.
+@(private, require_results)
+read_offset_word :: #force_inline proc(data: []u8, pos: int) -> (u64, Error) {
+	p, werr := word_window(data, pos)
+	if werr != .None {
+		return 0, werr
+	}
+	// p addresses 32 bytes from word_window; offsets must fit u64; unaligned loads.
+	if intrinsics.unaligned_load((^u64)(p)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 8)) != 0 ||
+		intrinsics.unaligned_load((^u64)(p + 16)) != 0 {
+		return 0, .Invalid_Offset
+	}
+	return math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24))), .None
+}
+
+// load_u256_at loads 32 bytes at p (proven readable by word_window) as a U256.
+@(private, require_results)
+load_u256_at :: #force_inline proc(p: uintptr) -> types.U256 {
+	// p addresses 32 readable bytes; four big-endian limb loads, any alignment.
+	return types.U256{limbs = {
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 16))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 8))),
+		math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p))),
+	}}
+}
+
+// decode_uint_word_into reads one uintN word with padding validation.
+@(private, require_results)
+decode_uint_word_into :: #force_inline proc(data: []u8, pos: int, bits: u16, out: ^Abi_Value) -> Error {
+	p, werr := word_window(data, pos)
+	if werr != .None {
+		return werr
+	}
+	u := load_u256_at(p)
+	unused := WORD_BYTES - int(bits) / 8
+	if unused > 0 && !word_high_zero(u, unused) {
+		return .Invalid_Padding
+	}
+	out^ = Val_Uint{value = u}
+	return .None
+}
+
+// decode_address_word_into reads one address word with padding validation.
+@(private, require_results)
+decode_address_word_into :: #force_inline proc(data: []u8, pos: int, out: ^Abi_Value) -> Error {
+	p, werr := word_window(data, pos)
+	if werr != .None {
+		return werr
+	}
+	if intrinsics.unaligned_load((^u64)(p)) != 0 ||
+		intrinsics.unaligned_load((^u32)(p + 8)) != 0 {
+		return .Invalid_Padding
+	}
+	out^ = Val_Address{value = (^types.Address)(p + 12)^}
+	return .None
 }
 
 // bytes_all_zero checks a slice bytewise in 8-byte chunks.
@@ -161,9 +233,7 @@ destroy_partial_values :: proc(vals: []Abi_Value, count: int, allocator := conte
 	for i in 0 ..< count {
 		value_destroy(&vals[i], allocator)
 	}
-	if len(vals) > 0 {
-		delete(vals, allocator)
-	}
+	delete(vals, allocator)
 }
 
 // decode_seq decodes a tuple-like sequence whose head block starts
@@ -171,13 +241,22 @@ destroy_partial_values :: proc(vals: []Abi_Value, count: int, allocator := conte
 // types (0 at the top level) for MAX_DEPTH enforcement.
 @(require_results)
 decode_seq :: proc(param_types: []Abi_Type, data: []u8, base: int, allocator := context.allocator, type_depth := 0) -> ([]Abi_Value, Error) {
-	for t in param_types {
-		if err := validate_type(t, type_depth); err != .None {
+	for i in 0 ..< len(param_types) {
+		if err := validate_type(param_types[i], type_depth); err != .None {
 			return nil, err
 		}
 	}
 	budget := Decode_Budget{}
 	return decode_seq_inner(param_types, nil, data, base, allocator, type_depth, &budget)
+}
+
+// seq_type_ptr returns the element type of a sequence view without copying.
+@(private, require_results)
+seq_type_ptr :: #force_inline proc(seq_types: []Abi_Type, seq_params: []Abi_Param, use_params: bool, i: int) -> ^Abi_Type {
+	if use_params {
+		return &seq_params[i].type
+	}
+	return &seq_types[i]
 }
 
 // decode_seq_inner decodes one head/tail sequence of types or params.
@@ -204,17 +283,18 @@ decode_seq_inner :: proc(
 		count = len(seq_params)
 	}
 	small := count <= SMALL_SEQ_TRAITS
-	traits: [SMALL_SEQ_TRAITS]Decode_Traits
+	// Plain array; entries below count are written before read.
+	traits: [SMALL_SEQ_TRAITS]Decode_Traits = ---
 	words := 0
 	for i in 0 ..< count {
-		t := seq_params[i].type if use_params else seq_types[i]
+		t := seq_type_ptr(seq_types, seq_params, use_params, i)
 		hw := 0
 		if small {
-			dyn, thw := type_traits(t)
+			dyn, thw := type_traits_ptr(t)
 			traits[i] = Decode_Traits{dyn = dyn, head_words = thw}
 			hw = thw
 		} else {
-			hw = type_head_words(t)
+			hw = type_head_words(t^)
 		}
 		if hw > 0 && words > max(int) / hw - 1 {
 			return nil, .Invalid_Length
@@ -231,33 +311,27 @@ decode_seq_inner :: proc(
 	if count == 0 {
 		return nil, .None
 	}
-	out, oerr := make([]Abi_Value, count, allocator)
+	out, oerr := non_zero_make([]Abi_Value, count, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
 	head_end := base + head_bytes
 	cursor := base
 	for i in 0 ..< count {
-		t := seq_params[i].type if use_params else seq_types[i]
+		t := seq_type_ptr(seq_types, seq_params, use_params, i)
 		dyn := false
 		hw := 0
 		if small {
 			dyn = traits[i].dyn
 			hw = traits[i].head_words
 		} else {
-			dyn, hw = type_traits(t)
+			dyn, hw = type_traits_ptr(t)
 		}
 		if dyn {
-			off_word, werr := read_word_bytes(data, cursor)
+			off64, werr := read_offset_word(data, cursor)
 			if werr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, werr
-			}
-			off_v := types.u256_from_be_bytes(off_word)
-			off64, terr := types.u256_to_u64(off_v)
-			if terr != .None {
-				destroy_partial_values(out, i, allocator)
-				return nil, .Invalid_Offset
 			}
 			if off64 % WORD_BYTES != 0 || off64 > u64(len(data) - base) {
 				destroy_partial_values(out, i, allocator)
@@ -268,20 +342,37 @@ decode_seq_inner :: proc(
 				destroy_partial_values(out, i, allocator)
 				return nil, .Invalid_Offset
 			}
-			val, derr := decode_value_known(t, data, target, allocator, type_depth, budget, dyn, hw)
-			if derr != .None {
+			if derr := decode_value_known_into(t, data, target, allocator, type_depth, budget, dyn, hw, &out[i]); derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
 			}
-			out[i] = val
 			cursor += WORD_BYTES
 		} else {
-			val, derr := decode_value_known(t, data, cursor, allocator, type_depth, budget, dyn, hw)
+			derr: Error
+			handled := false
+			#partial switch &tv in t^ {
+			case Type_Uint:
+				handled = true
+				if !decode_budget_consume(budget, false) {
+					derr = .Invalid_Length
+				} else {
+					derr = decode_uint_word_into(data, cursor, tv.bits, &out[i])
+				}
+			case Type_Address:
+				handled = true
+				if !decode_budget_consume(budget, false) {
+					derr = .Invalid_Length
+				} else {
+					derr = decode_address_word_into(data, cursor, &out[i])
+				}
+			}
+			if !handled {
+				derr = decode_value_known_into(t, data, cursor, allocator, type_depth, budget, dyn, hw, &out[i])
+			}
 			if derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
 			}
-			out[i] = val
 			cursor += hw * WORD_BYTES
 		}
 	}
@@ -353,7 +444,7 @@ check_repeated_count :: proc(elem: Abi_Type, count: u64, data: []u8, seq_pos: in
 // decode_repeated_items decodes count copies of elem starting at base.
 @(private, require_results)
 decode_repeated_items :: proc(
-	elem: Abi_Type,
+	elem: ^Abi_Type,
 	count: int,
 	data: []u8,
 	base: int,
@@ -386,24 +477,36 @@ decode_repeated_items :: proc(
 	if count == 0 {
 		return nil, .None
 	}
-	out, oerr := make([]Abi_Value, count, allocator)
+	out, oerr := non_zero_make([]Abi_Value, count, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
 	head_end := base + head_bytes
 	cursor := base
+	if !dyn {
+		// Tight loop for integer arrays, the common large array.
+		#partial switch &tv in elem^ {
+		case Type_Uint:
+			for i in 0 ..< count {
+				if !decode_budget_consume(budget, false) {
+					destroy_partial_values(out, i, allocator)
+					return nil, .Invalid_Length
+				}
+				if derr := decode_uint_word_into(data, cursor, tv.bits, &out[i]); derr != .None {
+					destroy_partial_values(out, i, allocator)
+					return nil, derr
+				}
+				cursor += WORD_BYTES
+			}
+			return out, .None
+		}
+	}
 	for i in 0 ..< count {
 		if dyn {
-			off_word, werr := read_word_bytes(data, cursor)
+			off64, werr := read_offset_word(data, cursor)
 			if werr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, werr
-			}
-			off_v := types.u256_from_be_bytes(off_word)
-			off64, terr := types.u256_to_u64(off_v)
-			if terr != .None {
-				destroy_partial_values(out, i, allocator)
-				return nil, .Invalid_Offset
 			}
 			if off64 % WORD_BYTES != 0 || off64 > u64(len(data) - base) {
 				destroy_partial_values(out, i, allocator)
@@ -414,20 +517,16 @@ decode_repeated_items :: proc(
 				destroy_partial_values(out, i, allocator)
 				return nil, .Invalid_Offset
 			}
-			val, derr := decode_value_known(elem, data, target, allocator, seq_depth, budget, dyn, elem_words)
-			if derr != .None {
+			if derr := decode_value_known_into(elem, data, target, allocator, seq_depth, budget, dyn, elem_words, &out[i]); derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
 			}
-			out[i] = val
 			cursor += WORD_BYTES
 		} else {
-			val, derr := decode_value_known(elem, data, cursor, allocator, seq_depth, budget, dyn, elem_words)
-			if derr != .None {
+			if derr := decode_value_known_into(elem, data, cursor, allocator, seq_depth, budget, dyn, elem_words, &out[i]); derr != .None {
 				destroy_partial_values(out, i, allocator)
 				return nil, derr
 			}
-			out[i] = val
 			cursor += elem_words * WORD_BYTES
 		}
 	}
@@ -458,57 +557,82 @@ decode_composite_inner :: proc(
 	if budget == nil {
 		return {}, .Invalid_Type
 	}
-	switch tv in t {
+	out: Abi_Value
+	tt := t
+	if err := decode_composite_into(&tt, data, pos, allocator, depth, budget, &out); err != .None {
+		return {}, err
+	}
+	return out, .None
+}
+
+@(private, require_results)
+decode_composite_into :: proc(
+	t: ^Abi_Type,
+	data: []u8,
+	pos: int,
+	allocator: runtime.Allocator,
+	depth: int,
+	budget: ^Decode_Budget,
+	out: ^Abi_Value,
+) -> Error {
+	if budget == nil {
+		return .Invalid_Type
+	}
+	switch &tv in t^ {
 	case Type_Fixed_Array:
 		if tv.len == 0 {
-			return Val_Array{items = nil}, .None
+			out^ = Val_Array{items = nil}
+			return .None
 		}
-		elem := tv.elem^
-		dyn, hw := type_traits(elem)
+		elem := tv.elem
+		dyn, hw := type_traits_ptr(elem)
 		if cerr := check_repeated_count_words(hw, u64(tv.len), data, pos); cerr != .None {
-			return {}, cerr
+			return cerr
 		}
 		zw := !dyn && hw == 0
 		if !decode_budget_allows_repeat(budget, tv.len, zw) {
-			return {}, .Invalid_Length
+			return .Invalid_Length
 		}
 		vals, derr := decode_repeated_items(elem, tv.len, data, pos, allocator, depth + 1, budget, dyn, hw)
 		if derr != .None {
-			return {}, derr
+			return derr
 		}
-		return Val_Array{items = vals}, .None
+		out^ = Val_Array{items = vals}
+		return .None
 	case Type_Array:
 		n64, lerr := word_to_u64(data, pos)
 		if lerr != .None {
-			return {}, lerr
+			return lerr
 		}
 		if n64 > u64(max(int)) {
-			return {}, .Invalid_Length
+			return .Invalid_Length
 		}
-		elem := tv.elem^
-		dyn, hw := type_traits(elem)
+		elem := tv.elem
+		dyn, hw := type_traits_ptr(elem)
 		if cerr := check_repeated_count_words(hw, n64, data, pos + WORD_BYTES); cerr != .None {
-			return {}, cerr
+			return cerr
 		}
 		zw := !dyn && hw == 0
 		if !decode_budget_allows_repeat(budget, int(n64), zw) {
-			return {}, .Invalid_Length
+			return .Invalid_Length
 		}
 		vals, derr := decode_repeated_items(elem, int(n64), data, pos + WORD_BYTES, allocator, depth + 1, budget, dyn, hw)
 		if derr != .None {
-			return {}, derr
+			return derr
 		}
-		return Val_Array{items = vals}, .None
+		out^ = Val_Array{items = vals}
+		return .None
 	case Type_Tuple:
 		vals, derr := decode_seq_inner(nil, tv.components, data, pos, allocator, depth + 1, budget)
 		if derr != .None {
-			return {}, derr
+			return derr
 		}
-		return Val_Tuple{fields = vals}, .None
+		out^ = Val_Tuple{fields = vals}
+		return .None
 	case Type_Uint, Type_Int, Type_Address, Type_Bool, Type_Fixed_Bytes, Type_Bytes, Type_String:
-		return {}, .Invalid_Type
+		return .Invalid_Type
 	}
-	return {}, .Invalid_Type
+	return .Invalid_Type
 }
 
 // decode_value_at decodes the value of type t whose encoding starts
@@ -533,12 +657,17 @@ decode_value_at_budget :: proc(t: Abi_Type, data: []u8, pos: int, allocator := c
 		return {}, .Invalid_Type
 	}
 	dyn, hw := type_traits(t)
-	return decode_value_known(t, data, pos, allocator, depth, budget, dyn, hw)
+	out: Abi_Value
+	tt := t
+	if err := decode_value_known_into(&tt, data, pos, allocator, depth, budget, dyn, hw, &out); err != .None {
+		return {}, err
+	}
+	return out, .None
 }
 
 @(private, require_results)
-decode_value_known :: proc(
-	t: Abi_Type,
+decode_value_known_into :: proc(
+	t: ^Abi_Type,
 	data: []u8,
 	pos: int,
 	allocator: runtime.Allocator,
@@ -546,86 +675,86 @@ decode_value_known :: proc(
 	budget: ^Decode_Budget,
 	dyn: bool,
 	hw: int,
-) -> (Abi_Value, Error) {
+	out: ^Abi_Value,
+) -> Error {
 	zero_width := !dyn && hw == 0
 	if !decode_budget_consume(budget, zero_width) {
-		return {}, .Invalid_Length
+		return .Invalid_Length
 	}
-	switch tv in t {
+	switch &tv in t^ {
 	case Type_Uint:
-		word, werr := read_word_bytes(data, pos)
-		if werr != .None {
-			return {}, werr
-		}
-		unused := WORD_BYTES - int(tv.bits) / 8
-		if unused > 0 && !bytes_all_zero(word[:unused]) {
-			return {}, .Invalid_Padding
-		}
-		return Val_Uint{value = types.u256_from_be_bytes(word)}, .None
+		return decode_uint_word_into(data, pos, tv.bits, out)
 	case Type_Int:
-		word, werr := read_word_bytes(data, pos)
+		p, werr := word_window(data, pos)
 		if werr != .None {
-			return {}, werr
+			return werr
 		}
+		u := load_u256_at(p)
 		if tv.bits < 256 {
 			low_idx := WORD_BYTES - int(tv.bits) / 8
-			want: u8 = 0xFF if (word[low_idx] >> 7) & 1 == 1 else 0
-			for i in 0 ..< low_idx {
-				if word[i] != want {
-					return {}, .Invalid_Padding
+			sign := intrinsics.unaligned_load((^u8)(p + uintptr(low_idx)))
+			if sign & 0x80 != 0 {
+				if !word_high_all_ones(u, low_idx) {
+					return .Invalid_Padding
 				}
+			} else if !word_high_zero(u, low_idx) {
+				return .Invalid_Padding
 			}
 		}
-		return Val_Int{value = types.I256{limbs = types.u256_from_be_bytes(word).limbs}}, .None
+		out^ = Val_Int{value = types.I256{limbs = u.limbs}}
+		return .None
 	case Type_Address:
-		word, werr := read_word_bytes(data, pos)
-		if werr != .None {
-			return {}, werr
-		}
-		if !bytes_all_zero(word[:12]) {
-			return {}, .Invalid_Padding
-		}
-		addr: types.Address
-		copy(addr[:], word[12:])
-		return Val_Address{value = addr}, .None
+		return decode_address_word_into(data, pos, out)
 	case Type_Bool:
-		word, werr := read_word_bytes(data, pos)
+		p, werr := word_window(data, pos)
 		if werr != .None {
-			return {}, werr
+			return werr
 		}
-		if !bytes_all_zero(word[:31]) {
-			return {}, .Invalid_Padding
+		// p addresses 32 bytes; top 31 zero, last byte 0 or 1.
+		if intrinsics.unaligned_load((^u64)(p)) != 0 ||
+			intrinsics.unaligned_load((^u64)(p + 8)) != 0 ||
+			intrinsics.unaligned_load((^u64)(p + 16)) != 0 {
+			return .Invalid_Padding
 		}
-		if word[31] > 1 {
-			return {}, .Invalid_Bool
+		tail := math_bits.from_be_u64(intrinsics.unaligned_load((^u64)(p + 24)))
+		if tail >> 8 != 0 {
+			return .Invalid_Padding
 		}
-		return Val_Bool{value = word[31] == 1}, .None
+		last := u8(tail)
+		if last > 1 {
+			return .Invalid_Bool
+		}
+		out^ = Val_Bool{value = last == 1}
+		return .None
 	case Type_Fixed_Bytes:
-		word, werr := read_word_bytes(data, pos)
+		p, werr := word_window(data, pos)
 		if werr != .None {
-			return {}, werr
+			return werr
 		}
 		n := int(tv.len)
-		if !bytes_all_zero(word[n:]) {
-			return {}, .Invalid_Padding
+		if !word_low_zero(load_u256_at(p), WORD_BYTES - n) {
+			return .Invalid_Padding
 		}
-		return Val_Fixed_Bytes{data = word, len = tv.len}, .None
+		out^ = Val_Fixed_Bytes{data = (^[32]u8)(p)^, len = tv.len}
+		return .None
 	case Type_Bytes:
 		raw, derr := decode_len_prefixed_bytes(data, pos, allocator)
 		if derr != .None {
-			return {}, derr
+			return derr
 		}
-		return Val_Bytes{data = raw}, .None
+		out^ = Val_Bytes{data = raw}
+		return .None
 	case Type_String:
 		raw, derr := decode_len_prefixed_bytes(data, pos, allocator)
 		if derr != .None {
-			return {}, derr
+			return derr
 		}
-		return Val_String{value = string(raw)}, .None
+		out^ = Val_String{value = string(raw)}
+		return .None
 	case Type_Fixed_Array, Type_Array, Type_Tuple:
-		return decode_composite_inner(t, data, pos, allocator, depth, budget)
+		return decode_composite_into(t, data, pos, allocator, depth, budget, out)
 	}
-	return {}, .Invalid_Type
+	return .Invalid_Type
 }
 
 // decode_params strictly decodes data against param_types. The
@@ -634,8 +763,8 @@ decode_value_known :: proc(
 // and no allocation is leaked.
 @(require_results)
 decode_params :: proc(param_types: []Abi_Type, data: []u8, allocator := context.allocator) -> ([]Abi_Value, Error) {
-	for t in param_types {
-		if err := validate_type(t); err != .None {
+	for i in 0 ..< len(param_types) {
+		if err := validate_type(param_types[i], 0); err != .None {
 			return nil, err
 		}
 	}
@@ -655,8 +784,8 @@ decode_call :: proc(selector: [4]u8, param_types: []Abi_Type, calldata: []u8, al
 	if actual != selector {
 		return nil, .Selector_Mismatch
 	}
-	for t in param_types {
-		if err := validate_type(t); err != .None {
+	for i in 0 ..< len(param_types) {
+		if err := validate_type(param_types[i], 0); err != .None {
 			return nil, err
 		}
 	}

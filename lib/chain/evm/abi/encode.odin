@@ -53,117 +53,24 @@ int_fits_bits :: proc(v: types.I256, bits: u16) -> bool {
 
 @(require_results)
 validate_value :: proc(t: Abi_Type, v: Abi_Value, depth := 0) -> Error {
-	if depth > MAX_DEPTH {
-		return .Max_Depth_Exceeded
-	}
-	switch tv in t {
-	case Type_Uint:
-		vv, ok := v.(Val_Uint)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if tv.bits >= 8 && tv.bits <= 256 && types.u256_bit_len(vv.value) > int(tv.bits) {
-			return .Out_Of_Range
-		}
-	case Type_Int:
-		vv, ok := v.(Val_Int)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if tv.bits >= 8 && tv.bits <= 256 && !int_fits_bits(vv.value, tv.bits) {
-			return .Out_Of_Range
-		}
-	case Type_Address:
-		if _, ok := v.(Val_Address); !ok {
-			return .Type_Mismatch
-		}
-	case Type_Bool:
-		if _, ok := v.(Val_Bool); !ok {
-			return .Type_Mismatch
-		}
-	case Type_Fixed_Bytes:
-		vv, ok := v.(Val_Fixed_Bytes)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if int(vv.len) != int(tv.len) {
-			return .Invalid_Length
-		}
-	case Type_Bytes:
-		if _, ok := v.(Val_Bytes); !ok {
-			return .Type_Mismatch
-		}
-	case Type_String:
-		if _, ok := v.(Val_String); !ok {
-			return .Type_Mismatch
-		}
-	case Type_Fixed_Array:
-		vv, ok := v.(Val_Array)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if tv.elem == nil {
-			return .Invalid_Type
-		}
-		if len(vv.items) != tv.len {
-			return .Invalid_Length
-		}
-		for item in vv.items {
-			if err := validate_value(tv.elem^, item, depth + 1); err != .None {
-				return err
-			}
-		}
-	case Type_Array:
-		vv, ok := v.(Val_Array)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if tv.elem == nil {
-			return .Invalid_Type
-		}
-		for item in vv.items {
-			if err := validate_value(tv.elem^, item, depth + 1); err != .None {
-				return err
-			}
-		}
-	case Type_Tuple:
-		vv, ok := v.(Val_Tuple)
-		if !ok {
-			return .Type_Mismatch
-		}
-		if len(vv.fields) != len(tv.components) {
-			return .Invalid_Length
-		}
-		for i in 0 ..< len(tv.components) {
-			if err := validate_value(tv.components[i].type, vv.fields[i], depth + 1); err != .None {
-				return err
-			}
-		}
-	}
-	return .None
+	tt := t
+	vv := v
+	overflow := false
+	_, _, err := validate_value_sized(&tt, &vv, depth, &overflow)
+	return err
 }
 
 @(require_results)
 validate_params :: proc(param_types: []Abi_Type, values: []Abi_Value) -> Error {
-	if len(param_types) != len(values) {
-		return .Type_Mismatch
-	}
-	for i in 0 ..< len(param_types) {
-		if err := validate_type(param_types[i]); err != .None {
-			return err
-		}
-		if err := validate_value(param_types[i], values[i]); err != .None {
-			return err
-		}
-	}
-	return .None
+	_, _, err := validate_params_sized_raw(param_types, values)
+	return err
 }
 
 @(require_results)
 seq_head_bytes :: proc(param_types: []Abi_Type) -> (int, Error) {
 	words := 0
-	for t in param_types {
-		hw := type_head_words(t)
+	for i in 0 ..< len(param_types) {
+		_, hw := type_traits_ptr(&param_types[i])
 		if hw > 0 && words > max(int) / hw - 1 {
 			return 0, .Out_Of_Range
 		}
@@ -179,21 +86,23 @@ seq_head_bytes :: proc(param_types: []Abi_Type) -> (int, Error) {
 // owned by the caller; release it with delete(result, allocator).
 @(require_results)
 encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator := context.allocator) -> ([]u8, Error) {
-	if err := validate_params(param_types, values); err != .None {
-		return nil, err
-	}
-	view := Seq_View{kind = .Types, types = param_types}
-	size, serr := encode_seq_view_at(view, values, nil, 0, .Count, 0)
+	size, serr := validate_params_sized(param_types, values)
 	if serr != .None {
 		return nil, serr
 	}
-	out, oerr := make([]u8, size, allocator)
+	view := Seq_View{kind = .Types, types = param_types}
+	out, oerr := non_zero_make([]u8, size, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
-	if _, werr := encode_seq_view_at(view, values, out, 0, .Write, 0); werr != .None {
+	end, werr := encode_seq_view_at(&view, values, out, 0, .Write, 0)
+	if werr != .None {
 		delete(out, allocator)
 		return nil, werr
+	}
+	if end != size {
+		delete(out, allocator)
+		return nil, .Out_Of_Range
 	}
 	return out, .None
 }
@@ -203,20 +112,21 @@ encode_params :: proc(param_types: []Abi_Type, values: []Abi_Value, allocator :=
 // short buffer yields .Buffer_Too_Small.
 @(require_results)
 encode_params_buf :: proc(param_types: []Abi_Type, values: []Abi_Value, dst: []u8) -> ([]u8, Error) {
-	if err := validate_params(param_types, values); err != .None {
-		return nil, err
-	}
-	view := Seq_View{kind = .Types, types = param_types}
-	size, serr := encode_seq_view_at(view, values, nil, 0, .Count, 0)
+	size, serr := validate_params_sized(param_types, values)
 	if serr != .None {
 		return nil, serr
 	}
+	view := Seq_View{kind = .Types, types = param_types}
 	if len(dst) < size {
 		return nil, .Buffer_Too_Small
 	}
 	out := dst[:size]
-	if _, werr := encode_seq_view_at(view, values, out, 0, .Write, 0); werr != .None {
+	end, werr := encode_seq_view_at(&view, values, out, 0, .Write, 0)
+	if werr != .None {
 		return nil, werr
+	}
+	if end != size {
+		return nil, .Out_Of_Range
 	}
 	return out, .None
 }
@@ -226,14 +136,11 @@ encode_call_prepare :: proc(
 	param_types: []Abi_Type,
 	values: []Abi_Value,
 ) -> (Seq_View, int, Error) {
-	if verr := validate_params(param_types, values); verr != .None {
-		return {}, 0, verr
-	}
-	view := Seq_View{kind = .Types, types = param_types}
-	params_size, serr := encode_seq_view_at(view, values, nil, 0, .Count, 0)
+	params_size, serr := validate_params_sized(param_types, values)
 	if serr != .None {
 		return {}, 0, serr
 	}
+	view := Seq_View{kind = .Types, types = param_types}
 	total, terr := checked_add_pos(4, params_size)
 	if terr != .None {
 		return {}, 0, terr
@@ -244,7 +151,7 @@ encode_call_prepare :: proc(
 @(private, require_results)
 encode_call_write_at :: proc(
 	selector: [4]u8,
-	view: Seq_View,
+	view: ^Seq_View,
 	values: []Abi_Value,
 	dst: []u8,
 ) -> Error {
@@ -253,8 +160,12 @@ encode_call_write_at :: proc(
 	out[1] = selector[1]
 	out[2] = selector[2]
 	out[3] = selector[3]
-	if _, werr := encode_seq_view_at(view, values, dst, 4, .Write, 0); werr != .None {
+	end, werr := encode_seq_view_at(view, values, dst, 4, .Write, 0)
+	if werr != .None {
 		return werr
+	}
+	if end != len(dst) {
+		return .Out_Of_Range
 	}
 	return .None
 }
@@ -267,12 +178,12 @@ encode_call :: proc(signature: string, param_types: []Abi_Type, values: []Abi_Va
 	if perr != .None {
 		return nil, perr
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
 	sel := function_selector(signature)
-	if werr := encode_call_write_at(sel, view, values, out); werr != .None {
+	if werr := encode_call_write_at(sel, &view, values, out); werr != .None {
 		delete(out, allocator)
 		return nil, werr
 	}
@@ -292,11 +203,11 @@ encode_call_selector :: proc(
 	if perr != .None {
 		return nil, perr
 	}
-	out, oerr := make([]u8, total, allocator)
+	out, oerr := non_zero_make([]u8, total, allocator)
 	if oerr != nil {
 		return nil, .Alloc_Failed
 	}
-	if werr := encode_call_write_at(selector, view, values, out); werr != .None {
+	if werr := encode_call_write_at(selector, &view, values, out); werr != .None {
 		delete(out, allocator)
 		return nil, werr
 	}
@@ -316,7 +227,7 @@ encode_call_buf :: proc(signature: string, param_types: []Abi_Type, values: []Ab
 	}
 	sel := function_selector(signature)
 	out := dst[:total]
-	if werr := encode_call_write_at(sel, view, values, out); werr != .None {
+	if werr := encode_call_write_at(sel, &view, values, out); werr != .None {
 		return nil, werr
 	}
 	return out, .None
