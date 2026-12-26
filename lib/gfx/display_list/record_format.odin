@@ -60,8 +60,13 @@ start_in_place_record :: #force_inline proc(
 	if has_offset {
 		flags |= FLAG_OFFSET
 	}
+	clip_to_write := l.clip
+	if has_offset && l.has_local_clip {
+		flags |= FLAG_LOCAL_CLIP
+		clip_to_write = l.local_clip
+	}
 	w_u8(&w, flags)
-	w_rect(&w, l.clip)
+	w_rect(&w, clip_to_write)
 	return w, has_offset, true
 }
 
@@ -253,6 +258,11 @@ has_offset_of :: proc(rec: []u8) -> bool {
 }
 
 @(private)
+has_local_clip_of :: #force_inline proc(rec: []u8) -> bool {
+	return rec[0] & FLAG_LOCAL_CLIP != 0
+}
+
+@(private)
 tail_len_of :: proc(kind: Kind) -> int {
 	switch kind {
 	case .Stroke_Polyline, .Line_Icon, .Text:
@@ -334,7 +344,12 @@ frame_count :: proc(f: ^Frame) -> int {
 }
 
 @(private)
-frame_record :: proc(f: ^Frame, index: int) -> []u8 {
+// #no_bounds_check avoids ThinLTO emitting indirect bounds-check calls when
+// inlined into commands_equal; index, start, and end are all validated here.
+frame_record :: proc(f: ^Frame, index: int) -> []u8 #no_bounds_check {
+	if index < 0 || index >= len(f.offsets) {
+		return nil
+	}
 	start := int(f.offsets[index])
 	end := len(f.commands)
 	if index + 1 < len(f.offsets) {

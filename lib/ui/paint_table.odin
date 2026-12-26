@@ -212,8 +212,23 @@ paint_list_table :: proc(ctx: ^Context, idx: i32) -> Error {
 			var_err = e
 		}
 	}
+	body_w := rect.w if n.kind == .Table else max(0, rect.w - lt_lane_w(ctx, n))
+	body_rect := canvas.Rect{rect.x, lt_body_top(ctx, n), body_w, lt_body_h(ctx, n)}
+	want_layer := rect_area(body_rect) && (n.kind == .Table || i64(body_rect.w) * i64(body_rect.h) * 4 < 8 * 1024 * 1024)
+	layer_pushed := false
+	if want_layer {
+		layer_pushed = dl.push_layer_screen(
+			ctx.dl,
+			scroll_layer_key(idx, n.generation),
+			body_rect,
+			{-h_eff_scroll(ctx, n), -lt_eff_scroll(ctx, n)},
+		)
+	}
 	if e := paint_lt_rows(ctx, n); e != nil && var_err == nil {
 		var_err = e
+	}
+	if layer_pushed {
+		_ = dl.pop_layer(ctx.dl)
 	}
 	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
 		dl.fill_rect(ctx.dl, g.track, ctx.theme.track)

@@ -10,6 +10,7 @@
 package canvas
 
 import "base:intrinsics"
+import "core:mem"
 import "core:simd"
 
 // FILL_STREAM_MIN_BYTES is the total rectangle size above which opaque
@@ -499,5 +500,49 @@ span_fill_over_rect :: proc(pixels: []u32, stride, x, y, w, h: i32, color: u32) 
 			dst := pixels[int(row) * int(stride) + int(x):][:int(w)]
 			span_fill_over(dst, color)
 		}
+	}
+}
+
+// ---- rect copy ----
+
+// copy_rect_pixels copies src_rect from src into dst_rect of dst, safe
+// for overlapping in-place moves via mem.copy (single call when full
+// contiguous rows match).
+copy_rect_pixels :: proc(src, dst: ^Canvas, src_rect, dst_rect: Rect) {
+	if src == nil || dst == nil {
+		return
+	}
+	w := min(src_rect.w, dst_rect.w)
+	h := min(src_rect.h, dst_rect.h)
+	if w <= 0 || h <= 0 || src_rect.x < 0 || src_rect.y < 0 || dst_rect.x < 0 || dst_rect.y < 0 {
+		return
+	}
+	if src.stride < src.width || dst.stride < dst.width {
+		return
+	}
+	if i64(src_rect.x) + i64(w) > i64(src.width) || i64(src_rect.y) + i64(h) > i64(src.height) ||
+	   i64(dst_rect.x) + i64(w) > i64(dst.width) || i64(dst_rect.y) + i64(h) > i64(dst.height) {
+		return
+	}
+	if i64(len(src.pixels)) < i64(src.stride) * i64(src.height) ||
+	   i64(len(dst.pixels)) < i64(dst.stride) * i64(dst.height) {
+		return
+	}
+	sstride := int(src.stride)
+	dstride := int(dst.stride)
+	row_bytes := int(w) * size_of(u32)
+	if w == src.width && src.stride == w && dst.stride == w && src_rect.x == 0 && dst_rect.x == 0 {
+		so := int(src_rect.y) * sstride
+		do_off := int(dst_rect.y) * dstride
+		mem.copy(&dst.pixels[do_off], &src.pixels[so], int(h) * row_bytes)
+		return
+	}
+	same_buf := raw_data(src.pixels) == raw_data(dst.pixels)
+	reverse := same_buf && dst_rect.y > src_rect.y
+	for step in 0 ..< int(h) {
+		row := int(h) - 1 - step if reverse else step
+		so := (int(src_rect.y) + row) * sstride + int(src_rect.x)
+		do_off := (int(dst_rect.y) + row) * dstride + int(dst_rect.x)
+		mem.copy(&dst.pixels[do_off], &src.pixels[so], row_bytes)
 	}
 }

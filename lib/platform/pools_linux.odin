@@ -45,9 +45,10 @@ Pool_Entry :: struct {
 	src_w:       i32,
 	src_h:       i32,
 	src_stride:  i32,
-	stale:       [FRAME_BUFFERS_PER_POOL][POOL_STALE_MAX]Rect,
-	stale_n:     [FRAME_BUFFERS_PER_POOL]int,
-	stale_full:  [FRAME_BUFFERS_PER_POOL]bool,
+	stale:               [FRAME_BUFFERS_PER_POOL][POOL_STALE_MAX]Rect,
+	stale_n:             [FRAME_BUFFERS_PER_POOL]int,
+	stale_full:          [FRAME_BUFFERS_PER_POOL]bool,
+	last_presented_slot: i32,
 }
 
 @(private, require_results)
@@ -203,6 +204,7 @@ create_pool_os :: proc(b: ^Linux_Backend, entry: ^Pool_Entry, logical_w, logical
 	entry.src_pixels = nil
 	entry.stale_full = {true, true}
 	entry.stale_n = {}
+	entry.last_presented_slot = -1
 	pool_id, ie := wayland.new_id(&b.conn)
 	if ie != nil {
 		return false
@@ -739,6 +741,7 @@ present_pixels :: proc(b: ^Linux_Backend, idx: int, buf: Pixel_Buffer, damage: [
 		return Platform_Error.Os_Failed
 	}
 	pool_present_bookkeep(entry, slot, buf, changed[:changed_n] if !eff_full else nil)
+	entry.last_presented_slot = i32(slot)
 	entry.submitted[slot] = hh
 	entry.slot_free[slot] = false
 	// Attach, damage, frame callback, commit (draw_linux.odin

@@ -14,8 +14,13 @@ begin_record :: #force_inline proc(l: ^List, kind: Kind, w: ^Rec_Writer) -> (has
 	if has_offset {
 		flags |= FLAG_OFFSET
 	}
+	clip_to_write := l.clip
+	if has_offset && l.has_local_clip {
+		flags |= FLAG_LOCAL_CLIP
+		clip_to_write = l.local_clip
+	}
 	w_u8(w, flags)
-	w_rect(w, l.clip)
+	w_rect(w, clip_to_write)
 	return has_offset
 }
 
@@ -51,7 +56,8 @@ fill_rect :: #force_inline proc(l: ^List, r: canvas.Rect, color: canvas.Color) {
 	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	visible := shift_rect_clip(r, l.offset, l.clip)
+	lr := to_local_rect(l, r)
+	visible := shift_rect_clip(lr, l.offset, l.clip)
 	if rect_empty(visible) {
 		return
 	}
@@ -59,7 +65,7 @@ fill_rect :: #force_inline proc(l: ^List, r: canvas.Rect, color: canvas.Color) {
 	if !ok {
 		return
 	}
-	w_rect(&w, r)
+	w_rect(&w, lr)
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {
 		l.record_failed = true
@@ -74,14 +80,15 @@ fill_rounded_rect :: proc(l: ^List, r: canvas.Rect, radius: i32, color: canvas.C
 	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	if rect_empty(shift_rect_clip(r, l.offset, l.clip)) {
+	lr := to_local_rect(l, r)
+	if rect_empty(shift_rect_clip(lr, l.offset, l.clip)) {
 		return
 	}
 	w, ho, ok := start_in_place_record(l, .Fill_RRect, 24)
 	if !ok {
 		return
 	}
-	w_rect(&w, r)
+	w_rect(&w, lr)
 	w_i32(&w, radius)
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {
@@ -97,14 +104,15 @@ fill_rounded_rect_corners :: proc(l: ^List, r: canvas.Rect, radii: canvas.Corner
 	if r.w <= 0 || r.h <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	if rect_empty(shift_rect_clip(r, l.offset, l.clip)) {
+	lr := to_local_rect(l, r)
+	if rect_empty(shift_rect_clip(lr, l.offset, l.clip)) {
 		return
 	}
 	w, ho, ok := start_in_place_record(l, .Fill_RRect_Corners, 36)
 	if !ok {
 		return
 	}
-	w_rect(&w, r)
+	w_rect(&w, lr)
 	w_i32(&w, radii.tl)
 	w_i32(&w, radii.tr)
 	w_i32(&w, radii.br)
@@ -123,14 +131,15 @@ stroke_rounded_rect :: proc(l: ^List, r: canvas.Rect, radius, width: i32, color:
 	if r.w <= 0 || r.h <= 0 || width <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	if rect_empty(shift_rect_clip(r, l.offset, l.clip)) {
+	lr := to_local_rect(l, r)
+	if rect_empty(shift_rect_clip(lr, l.offset, l.clip)) {
 		return
 	}
 	w, ho, ok := start_in_place_record(l, .Stroke_RRect, 28)
 	if !ok {
 		return
 	}
-	w_rect(&w, r)
+	w_rect(&w, lr)
 	w_i32(&w, radius)
 	w_i32(&w, width)
 	w_u32(&w, u32(color))
@@ -147,14 +156,15 @@ stroke_rounded_rect_corners :: proc(l: ^List, r: canvas.Rect, radii: canvas.Corn
 	if r.w <= 0 || r.h <= 0 || width <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	if rect_empty(shift_rect_clip(r, l.offset, l.clip)) {
+	lr := to_local_rect(l, r)
+	if rect_empty(shift_rect_clip(lr, l.offset, l.clip)) {
 		return
 	}
 	w, ho, ok := start_in_place_record(l, .Stroke_RRect_Corners, 40)
 	if !ok {
 		return
 	}
-	w_rect(&w, r)
+	w_rect(&w, lr)
 	w_i32(&w, radii.tl)
 	w_i32(&w, radii.tr)
 	w_i32(&w, radii.br)
@@ -174,8 +184,9 @@ fill_circle :: proc(l: ^List, cx, cy, radius: f32, color: canvas.Color) {
 	if radius <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	scx := f32_shift(cx, l.offset[0])
-	scy := f32_shift(cy, l.offset[1])
+	lc := to_local_pt(l, {cx, cy})
+	scx := f32_shift(lc[0], l.offset[0])
+	scy := f32_shift(lc[1], l.offset[1])
 	pad := radius + 1
 	if rect_empty(shape_bounds_clip(l.clip, scx - pad, scy - pad, scx + pad, scy + pad)) {
 		return
@@ -184,8 +195,8 @@ fill_circle :: proc(l: ^List, cx, cy, radius: f32, color: canvas.Color) {
 	if !ok {
 		return
 	}
-	w_f32(&w, cx)
-	w_f32(&w, cy)
+	w_f32(&w, lc[0])
+	w_f32(&w, lc[1])
 	w_f32(&w, radius)
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {
@@ -201,8 +212,9 @@ stroke_circle :: proc(l: ^List, cx, cy, radius, width: f32, color: canvas.Color)
 	if radius < 0 || width <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	scx := f32_shift(cx, l.offset[0])
-	scy := f32_shift(cy, l.offset[1])
+	lc := to_local_pt(l, {cx, cy})
+	scx := f32_shift(lc[0], l.offset[0])
+	scy := f32_shift(lc[1], l.offset[1])
 	pad := radius + width / 2 + 1
 	if rect_empty(shape_bounds_clip(l.clip, scx - pad, scy - pad, scx + pad, scy + pad)) {
 		return
@@ -211,8 +223,8 @@ stroke_circle :: proc(l: ^List, cx, cy, radius, width: f32, color: canvas.Color)
 	if !ok {
 		return
 	}
-	w_f32(&w, cx)
-	w_f32(&w, cy)
+	w_f32(&w, lc[0])
+	w_f32(&w, lc[1])
 	w_f32(&w, radius)
 	w_f32(&w, width)
 	w_u32(&w, u32(color))
@@ -229,10 +241,12 @@ stroke_line :: proc(l: ^List, x0, y0, x1, y1, width: f32, color: canvas.Color) {
 	if width <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	sx0 := f32_shift(x0, l.offset[0])
-	sy0 := f32_shift(y0, l.offset[1])
-	sx1 := f32_shift(x1, l.offset[0])
-	sy1 := f32_shift(y1, l.offset[1])
+	p0 := to_local_pt(l, {x0, y0})
+	p1 := to_local_pt(l, {x1, y1})
+	sx0 := f32_shift(p0[0], l.offset[0])
+	sy0 := f32_shift(p0[1], l.offset[1])
+	sx1 := f32_shift(p1[0], l.offset[0])
+	sy1 := f32_shift(p1[1], l.offset[1])
 	pad := width / 2 + 1
 	if rect_empty(shape_bounds_clip(l.clip,
 		min(sx0, sx1) - pad, min(sy0, sy1) - pad,
@@ -243,10 +257,10 @@ stroke_line :: proc(l: ^List, x0, y0, x1, y1, width: f32, color: canvas.Color) {
 	if !ok {
 		return
 	}
-	w_f32(&w, x0)
-	w_f32(&w, y0)
-	w_f32(&w, x1)
-	w_f32(&w, y1)
+	w_f32(&w, p0[0])
+	w_f32(&w, p0[1])
+	w_f32(&w, p1[0])
+	w_f32(&w, p1[1])
 	w_f32(&w, width)
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {
@@ -272,8 +286,9 @@ stroke_polyline :: proc(l: ^List, points: [][2]f32, width: f32, color: canvas.Co
 	minx, miny, maxx, maxy: f32
 	nonfinite := false
 	for p in points {
-		x := f32_shift(p[0], l.offset[0])
-		y := f32_shift(p[1], l.offset[1])
+		lp := to_local_pt(l, p)
+		x := f32_shift(lp[0], l.offset[0])
+		y := f32_shift(lp[1], l.offset[1])
 		if math_is_bad(x) || math_is_bad(y) {
 			nonfinite = true
 			break
@@ -321,8 +336,9 @@ stroke_polyline :: proc(l: ^List, points: [][2]f32, width: f32, color: canvas.Co
 	}
 	pw := rec_writer_slice(payload)
 	for p in points {
-		w_f32(&pw, p[0])
-		w_f32(&pw, p[1])
+		lp := to_local_pt(l, p)
+		w_f32(&pw, lp[0])
+		w_f32(&pw, lp[1])
 	}
 	if !finalize_data(l, &w, prefix_len, payload) {
 		l.record_failed = true
@@ -337,12 +353,15 @@ fill_triangle :: proc(l: ^List, a, b, p: [2]f32, color: canvas.Color) {
 	if u32(color) >> 24 == 0 {
 		return
 	}
-	ax := f32_shift(a[0], l.offset[0])
-	ay := f32_shift(a[1], l.offset[1])
-	bx := f32_shift(b[0], l.offset[0])
-	by := f32_shift(b[1], l.offset[1])
-	px := f32_shift(p[0], l.offset[0])
-	py := f32_shift(p[1], l.offset[1])
+	la := to_local_pt(l, a)
+	lb := to_local_pt(l, b)
+	lp := to_local_pt(l, p)
+	ax := f32_shift(la[0], l.offset[0])
+	ay := f32_shift(la[1], l.offset[1])
+	bx := f32_shift(lb[0], l.offset[0])
+	by := f32_shift(lb[1], l.offset[1])
+	px := f32_shift(lp[0], l.offset[0])
+	py := f32_shift(lp[1], l.offset[1])
 	if rect_empty(shape_bounds_clip(l.clip,
 		min(ax, min(bx, px)) - 1, min(ay, min(by, py)) - 1,
 		max(ax, max(bx, px)) + 1, max(ay, max(by, py)) + 1)) {
@@ -352,12 +371,12 @@ fill_triangle :: proc(l: ^List, a, b, p: [2]f32, color: canvas.Color) {
 	if !ok {
 		return
 	}
-	w_f32(&w, a[0])
-	w_f32(&w, a[1])
-	w_f32(&w, b[0])
-	w_f32(&w, b[1])
-	w_f32(&w, p[0])
-	w_f32(&w, p[1])
+	w_f32(&w, la[0])
+	w_f32(&w, la[1])
+	w_f32(&w, lb[0])
+	w_f32(&w, lb[1])
+	w_f32(&w, lp[0])
+	w_f32(&w, lp[1])
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {
 		l.record_failed = true
@@ -372,8 +391,10 @@ draw_icon :: proc(l: ^List, icon: canvas.Icon, x, y, size: i32, color: canvas.Co
 	if size <= 0 || u32(color) >> 24 == 0 {
 		return
 	}
-	sx := sat_add(x, l.offset[0])
-	sy := sat_add(y, l.offset[1])
+	lx := sat_sub(x, l.offset[0]) if l.input_shifted else x
+	ly := sat_sub(y, l.offset[1]) if l.input_shifted else y
+	sx := sat_add(lx, l.offset[0])
+	sy := sat_add(ly, l.offset[1])
 	side := sat_i32(i64(size) + 4)
 	box := canvas.Rect{sat_add(sx, -2), sat_add(sy, -2), side, side}
 	if rect_empty(shift_rect_clip(box, {}, l.clip)) {
@@ -384,8 +405,8 @@ draw_icon :: proc(l: ^List, icon: canvas.Icon, x, y, size: i32, color: canvas.Co
 		return
 	}
 	w_u8(&w, u8(icon))
-	w_i32(&w, x)
-	w_i32(&w, y)
+	w_i32(&w, lx)
+	w_i32(&w, ly)
 	w_i32(&w, size)
 	w_u32(&w, u32(color))
 	if !finish_in_place_record(l, &w, w.pos, ho) {

@@ -212,6 +212,11 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 	pad := lt_cell_pad(ctx)
 	var_err: Error = nil
 	buf: [256]u8
+	body_rect := canvas.Rect{rect.x, lt_body_top(ctx, n), max(0, rect.w - lt_lane_w(ctx, n)), lt_body_h(ctx, n)}
+	layer_pushed := false
+	if rect_area(body_rect) {
+		layer_pushed = dl.push_layer_screen(ctx.dl, scroll_layer_key(idx, n.generation), body_rect, {-h_eff_scroll(ctx, n), -lt_eff_scroll(ctx, n)})
+	}
 	for row in first..<last {
 		data := tree_row_of(ctx, n, row, buf[:])
 		data.checkable = data.checkable || n.c_indet
@@ -246,6 +251,9 @@ paint_tree_view :: proc(ctx: ^Context, idx: i32) -> Error {
 		if e := draw_text(ctx, tx, base, data.label, style, ink, max(0, rrect.x + rrect.w - pad - tx)); e != nil && var_err == nil {
 			var_err = e
 		}
+	}
+	if layer_pushed {
+		_ = dl.pop_layer(ctx.dl)
 	}
 	if g, ok := lt_scrollbar_geom(ctx, idx); ok {
 		dl.fill_rect(ctx.dl, g.thumb, ctx.theme.thumb)

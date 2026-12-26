@@ -263,6 +263,12 @@ window_acquire_draw :: proc(p: ^Platform, h: Window_Handle, opts: Draw_Options =
 	w.draw_handle = hh
 	w.draw_stale_n = n
 	w.draw_full = full
+	prev_pixels: []u32
+	prev_stride: i32
+	if !full && entry.last_presented_slot >= 0 && int(entry.last_presented_slot) < FRAME_BUFFERS_PER_POOL {
+		prev_pixels = pool_slot_pixels(entry, int(entry.last_presented_slot))
+		prev_stride = entry.pixel_width
+	}
 	return Draw_Buffer{
 		pixels = pool_slot_pixels(entry, slot),
 		width = entry.pixel_width,
@@ -270,6 +276,8 @@ window_acquire_draw :: proc(p: ^Platform, h: Window_Handle, opts: Draw_Options =
 		stride = entry.pixel_width,
 		scale_permille = scale_permille_for(w.scale),
 		stale = w.draw_stale[:n],
+		prev_pixels = prev_pixels,
+		prev_stride = prev_stride,
 		full_redraw = full,
 	}, nil
 }
@@ -315,6 +323,7 @@ window_present_draw :: proc(p: ^Platform, h: Window_Handle, damage: []Rect) -> E
 		return Platform_Error.Os_Failed
 	}
 	pool_present_bookkeep_direct(entry, slot, rects[:n] if !full else nil)
+	entry.last_presented_slot = i32(slot)
 	entry.submitted[slot] = w.draw_handle
 	entry.slot_free[slot] = false
 	draw_reset(w)

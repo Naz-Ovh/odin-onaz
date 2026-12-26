@@ -186,6 +186,7 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	if ctx.overlay_record != nil {
 		ctx.overlay_record(ctx.overlay_user, ctx.dl, ctx.dmg_w, ctx.dmg_h)
 	}
+	force_full := ctx.dl_force_full || ctx.stale_overflow
 	if ctx.dl_force_full {
 		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
 		ctx.dl_force_full = false
@@ -193,11 +194,18 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	cerr := dl.changed(ctx.dl, &ctx.damage)
 	if cerr != .None {
 		add_damage(ctx, {0, 0, ctx.dmg_w, ctx.dmg_h})
+		force_full = true
 	}
 	rects := canvas.damage_rects(&ctx.damage)
 	if len(rects) == 0 {
 		if cerr == .None && first == nil {
 			dl.commit(ctx.dl)
+		}
+		if ctx.has_prev_surface || ctx.stale_count > 0 || ctx.stale_overflow {
+			ctx.stale_count = 0
+			ctx.stale_overflow = false
+			ctx.prev_pixels = nil
+			ctx.has_prev_surface = false
 		}
 		ctx.dl_paint_ok = (cerr == .None && first == nil)
 		ctx.needs_ack = false
@@ -206,9 +214,26 @@ paint_frame :: proc(ctx: ^Context) -> Error {
 	ctx.failed_n = 0
 	ctx.failed_over = false
 	text_cb_state := Ui_Dl_Text_State{ctx = ctx}
+	prev_surf: canvas.Canvas
+	prev_ptr: ^canvas.Canvas = nil
+	if ctx.has_prev_surface && ctx.prev_width > 0 && ctx.prev_height > 0 &&
+	   ctx.prev_stride >= ctx.prev_width && i64(len(ctx.prev_pixels)) >= i64(ctx.prev_stride) * i64(ctx.prev_height) {
+		prev_surf = canvas.canvas_make(ctx.prev_pixels, ctx.prev_width, ctx.prev_height, ctx.prev_stride)
+		prev_ptr = &prev_surf
+	}
+	extra_stale: []canvas.Rect = nil
+	if ctx.stale_count > 0 && !ctx.stale_overflow {
+		extra_stale = ctx.stale_rects[:ctx.stale_count]
+	}
 	ctx.painting = true
-	perr := dl.paint(ctx.dl, &ctx.surface, rects, ui_dl_text_proc, &text_cb_state)
+	perr := dl.paint_with_prev(ctx.dl, &ctx.surface, prev_ptr, rects, ui_dl_text_proc, &text_cb_state, extra_stale, force_full)
 	ctx.painting = false
+	if ctx.has_prev_surface || ctx.stale_count > 0 || ctx.stale_overflow {
+		ctx.stale_count = 0
+		ctx.stale_overflow = false
+		ctx.prev_pixels = nil
+		ctx.has_prev_surface = false
+	}
 	paint_err: Error = first
 	if text_cb_state.err != nil && paint_err == nil {
 		paint_err = text_cb_state.err
@@ -301,10 +326,23 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	first := paint_widget(ctx, idx)
+	scroll_layer := false
+	if n.kind == .Scroll_Area && (n.content_h > n.c_rect.h || n.content_w > n.c_rect.w) && rect_area(n.c_rect) {
+		layer_rect := n.c_rect
+		if g, ok := scrollbar_geom(ctx, idx); ok {
+			layer_rect.w = max(0, layer_rect.w - g.lane.w)
+		}
+		if rect_area(layer_rect) {
+			scroll_layer = dl.push_layer_screen(ctx.dl, scroll_layer_key(idx, n.generation), layer_rect, {-n.scroll_x, -n.scroll_y})
+		}
+	}
 	for ch := n.c_first; ch >= 0; ch = ctx.nodes[ch].c_next {
 		if e := paint_node(ctx, ch); e != nil && first == nil {
 			first = e
 		}
+	}
+	if scroll_layer {
+		_ = dl.pop_layer(ctx.dl)
 	}
 	if n.kind == .Button_Group {
 		// Hovered/pressed/focused children repaint on top, so
@@ -327,6 +365,10 @@ paint_node :: proc(ctx: ^Context, idx: i32) -> Error {
 		}
 	}
 	return first
+}
+
+scroll_layer_key :: #force_inline proc(idx: i32, gen: u32) -> u64 {
+	return (u64(gen) << 32) | u64(u32(idx))
 }
 
 // paint_focus_outline draws the centred focus stroke for the

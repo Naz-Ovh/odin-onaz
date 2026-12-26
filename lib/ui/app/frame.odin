@@ -34,11 +34,13 @@ Frame_Target :: struct {
 // frame_acquire and consumed by frame_present_and_ack or
 // frame_abort.
 Frame_Lease :: struct {
-	surface:     canvas.Canvas,
-	scale:       i32,
-	use_draw:    bool,
-	full_redraw: bool,
-	stale_n:     int,
+	surface:      canvas.Canvas,
+	prev_surface: canvas.Canvas,
+	has_prev:     bool,
+	scale:        i32,
+	use_draw:     bool,
+	full_redraw:  bool,
+	stale_n:      int,
 }
 
 // frame_target_init binds allocator to a zero Frame_Target.
@@ -144,8 +146,15 @@ frame_acquire :: proc(ft: ^Frame_Target, p: ^plat.Platform, handle: plat.Window_
 	draw, aerr := plat.window_acquire_draw(p, handle, {stale = ft.stale_buf[:]})
 	if aerr == nil && len(draw.pixels) > 0 && draw.width > 0 && draw.height > 0 && draw.stride >= draw.width {
 		sc := draw.scale_permille if draw.scale_permille > 0 else scale_permille
+		has_prev := len(draw.prev_pixels) > 0 && draw.prev_stride >= draw.width
+		prev_surf: canvas.Canvas
+		if has_prev {
+			prev_surf = canvas.canvas_make(draw.prev_pixels, draw.width, draw.height, draw.prev_stride)
+		}
 		return Frame_Lease{
 			surface = canvas.canvas_make(draw.pixels, draw.width, draw.height, draw.stride),
+			prev_surface = prev_surf,
+			has_prev = has_prev,
 			scale = sc,
 			use_draw = true,
 			full_redraw = draw.full_redraw,
@@ -171,11 +180,16 @@ frame_prepare_damage :: proc(ft: ^Frame_Target, ctx: ^ui.Context, lease: Frame_L
 	if ft == nil || ctx == nil {
 		return false
 	}
+	ui.context_set_prev_surface(ctx, lease.prev_surface, lease.has_prev)
 	if lease.full_redraw {
 		return ui.context_damage_all(ctx) == nil
 	}
 	if lease.use_draw && lease.stale_n > 0 {
-		return add_stale_damage(ctx, ft.stale_buf[:lease.stale_n])
+		for r in ft.stale_buf[:lease.stale_n] {
+			if err := ui.context_add_stale_rect(ctx, canvas.Rect{x = r.x, y = r.y, w = r.w, h = r.h}); err != nil {
+				return ui.context_damage_all(ctx) == nil
+			}
+		}
 	}
 	return true
 }

@@ -123,7 +123,9 @@ draw_line_icon :: proc(
 		return
 	}
 	payload_len := int(payload_len_i64)
-	local, sentinel := line_icon_local_bounds(subpaths, x, y, k, stroke)
+	lx := sat_sub(x, l.offset[0]) if l.input_shifted else x
+	ly := sat_sub(y, l.offset[1]) if l.input_shifted else y
+	local, sentinel := line_icon_local_bounds(subpaths, lx, ly, k, stroke)
 	visible := l.clip if sentinel else shift_rect_clip(local, l.offset, l.clip)
 	if rect_empty(visible) {
 		return
@@ -135,8 +137,8 @@ draw_line_icon :: proc(
 		return
 	}
 	w_rect(&w, local)
-	w_i32(&w, x)
-	w_i32(&w, y)
+	w_i32(&w, lx)
+	w_i32(&w, ly)
 	w_i32(&w, size)
 	w_f32(&w, design)
 	w_f32(&w, stroke)
@@ -179,7 +181,8 @@ record_image :: proc(
 	if needed <= 0 || i64(len(src_pixels)) < needed {
 		return
 	}
-	if rect_empty(shift_rect_clip(dst, l.offset, l.clip)) {
+	ldst := to_local_rect(l, dst)
+	if rect_empty(shift_rect_clip(ldst, l.offset, l.clip)) {
 		return
 	}
 	buf: [RECORD_MAX]u8 = ---
@@ -188,7 +191,7 @@ record_image :: proc(
 	if l.record_failed || l.clip.w <= 0 {
 		return
 	}
-	w_rect(&w, dst)
+	w_rect(&w, ldst)
 	w_rect(&w, src_rect)
 	w_i32(&w, radii.tl)
 	w_i32(&w, radii.tr)
@@ -248,22 +251,25 @@ text :: proc(
 	if l == nil || !l.active || l.record_failed {
 		return
 	}
-	if rect_empty(bounds) || rect_empty(shift_rect_clip(bounds, l.offset, l.clip)) {
+	lbounds := to_local_rect(l, bounds)
+	if rect_empty(lbounds) || rect_empty(shift_rect_clip(lbounds, l.offset, l.clip)) {
 		return
 	}
 	if u64(len(str)) > u64(max(u32)) {
 		l.record_failed = true
 		return
 	}
+	lx := sat_sub(x, l.offset[0]) if l.input_shifted else x
+	lb := sat_sub(baseline, l.offset[1]) if l.input_shifted else baseline
 	buf: [RECORD_MAX]u8 = ---
 	w := rec_writer_stack(&buf)
 	ho := begin_record(l, .Text, &w)
 	if l.record_failed || l.clip.w <= 0 {
 		return
 	}
-	w_rect(&w, bounds)
-	w_i32(&w, x)
-	w_i32(&w, baseline)
+	w_rect(&w, lbounds)
+	w_i32(&w, lx)
+	w_i32(&w, lb)
 	w_u32(&w, u32(color))
 	w_i32(&w, max_w)
 	w_u64(&w, font)
@@ -293,7 +299,8 @@ custom :: proc(
 	if l == nil || !l.active || l.record_failed || draw == nil {
 		return
 	}
-	if rect_empty(bounds) || rect_empty(shift_rect_clip(bounds, l.offset, l.clip)) {
+	lbounds := to_local_rect(l, bounds)
+	if rect_empty(lbounds) || rect_empty(shift_rect_clip(lbounds, l.offset, l.clip)) {
 		return
 	}
 	buf: [RECORD_MAX]u8 = ---
@@ -302,7 +309,7 @@ custom :: proc(
 	if l.record_failed || l.clip.w <= 0 {
 		return
 	}
-	w_rect(&w, bounds)
+	w_rect(&w, lbounds)
 	w_u64(&w, version)
 	w_u64(&w, u64(uintptr(rawptr(draw))))
 	w_u64(&w, u64(uintptr(user)))

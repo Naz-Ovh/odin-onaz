@@ -94,8 +94,34 @@ record_clip :: proc(rec: []u8) -> canvas.Rect {
 	return r_rect(&r)
 }
 
+// layer_visible_for_command returns the innermost layer visible rect
+// containing command index, or the full frame rect if none.
+@(private)
+layer_visible_for_command :: proc(f: ^Frame, index: int) -> canvas.Rect {
+	idx := u32(index)
+	best := canvas.Rect{0, 0, f.width, f.height}
+	best_depth: u8 = 0
+	for layer in f.layers {
+		if idx >= layer.cmd_start && idx < layer.cmd_end && layer.depth >= best_depth {
+			best = layer.visible
+			best_depth = layer.depth
+		}
+	}
+	return best
+}
+
+// resolve_record_clip converts a stored local clip to device space when
+// FLAG_LOCAL_CLIP is set; otherwise bytes 1..17 are already device space.
+@(private)
+resolve_record_clip :: #force_inline proc(f: ^Frame, index: int, rec: []u8, stored_clip: canvas.Rect, offset: [2]i32) -> canvas.Rect {
+	if !has_local_clip_of(rec) {
+		return stored_clip
+	}
+	return shift_rect_clip(stored_clip, offset, layer_visible_for_command(f, index))
+}
+
 // command_bounds_clip returns the command's visible device bounds and
-// its stored final clip rectangle.
+// its resolved final device clip rectangle.
 @(private)
 command_bounds_clip :: proc(f: ^Frame, index: int) -> (bounds: canvas.Rect, clip: canvas.Rect) {
 	rec := frame_record(f, index)
@@ -106,7 +132,7 @@ command_bounds_clip :: proc(f: ^Frame, index: int) -> (bounds: canvas.Rect, clip
 	offset := record_offset(rec)
 	r := rec_reader(rec)
 	r.pos = 1
-	clip = r_rect(&r)
+	clip = resolve_record_clip(f, index, rec, r_rect(&r), offset)
 	switch kind {
 	case .Clear:
 		return clip, clip
@@ -219,10 +245,15 @@ polyline_bounds :: proc(data: []u8, dlen: u32, width: f32, offset: [2]i32, clip:
 		maxx + pad, maxy + pad)
 }
 
-// commands_equal reports exact pixel-command equality; hash match is
-// followed by byte comparisons so a collision cannot hide a change.
+// commands_equal_content compares command identity without the trailing
+// layer offset; equal local clips still match across scroll frames.
+// #no_bounds_check avoids ThinLTO emitting indirect bounds-check calls on
+// this measured hot path; ia/ib, pa/pb, and ra/rb lengths are checked here.
 @(private)
-commands_equal :: proc(fa: ^Frame, ia: int, fb: ^Frame, ib: int) -> bool {
+commands_equal_content :: proc(fa: ^Frame, ia: int, fb: ^Frame, ib: int) -> bool #no_bounds_check {
+	if ia < 0 || ib < 0 || ia >= len(fa.hashes) || ib >= len(fb.hashes) {
+		return false
+	}
 	if fa.hashes[ia] != fb.hashes[ib] {
 		return false
 	}
@@ -233,14 +264,49 @@ commands_equal :: proc(fa: ^Frame, ia: int, fb: ^Frame, ib: int) -> bool {
 	}
 	pa := prefix_len_of(ra)
 	pb := prefix_len_of(rb)
-	if pa <= 0 || pa != pb {
+	if pa <= 0 || pa != pb || pa > len(ra) || pb > len(rb) {
+		return false
+	}
+	if mem.compare(ra[:pa], rb[:pb]) != 0 {
+		return false
+	}
+	if is_data_kind(kind_of(ra)) {
+		da := record_data_slice(fa, ra)
+		db := record_data_slice(fb, rb)
+		if len(da) != len(db) || mem.compare(da, db) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// commands_equal reports exact pixel-command equality; hash match is
+// followed by byte comparisons so a collision cannot hide a change.
+// #no_bounds_check avoids ThinLTO emitting indirect bounds-check calls on
+// this measured hot path; ia/ib, pa/pb, and ra/rb lengths are checked here.
+@(private)
+commands_equal :: proc(fa: ^Frame, ia: int, fb: ^Frame, ib: int) -> bool #no_bounds_check {
+	if ia < 0 || ib < 0 || ia >= len(fa.hashes) || ib >= len(fb.hashes) {
+		return false
+	}
+	if fa.hashes[ia] != fb.hashes[ib] {
+		return false
+	}
+	ra := frame_record(fa, ia)
+	rb := frame_record(fb, ib)
+	if len(ra) == 0 || len(rb) == 0 {
+		return false
+	}
+	pa := prefix_len_of(ra)
+	pb := prefix_len_of(rb)
+	if pa <= 0 || pa != pb || pa > len(ra) || pb > len(rb) {
 		return false
 	}
 	if mem.compare(ra[:pa], rb[:pb]) != 0 {
 		return false
 	}
 	if has_offset_of(ra) {
-		if mem.compare(ra[len(ra) - 8:], rb[len(rb) - 8:]) != 0 {
+		if len(ra) < 8 || len(rb) < 8 || mem.compare(ra[len(ra) - 8:], rb[len(rb) - 8:]) != 0 {
 			return false
 		}
 	}
@@ -300,7 +366,7 @@ command_opaque_covers :: proc(f: ^Frame, index: int, region: canvas.Rect) -> boo
 	offset := record_offset(rec)
 	r := rec_reader(rec)
 	r.pos = 1
-	clip := r_rect(&r)
+	clip := resolve_record_clip(f, index, rec, r_rect(&r), offset)
 	if !rect_contains(clip, region) {
 		return false
 	}

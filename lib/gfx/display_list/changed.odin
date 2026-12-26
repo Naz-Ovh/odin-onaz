@@ -40,6 +40,7 @@ hash_slot :: proc(h: u64, slots: int) -> int {
 match_build_index :: proc(
 	new: ^Frame,
 	new_start, m: int,
+	$IGNORE_OFFSET: bool,
 	heads: []u32,
 	keys: []u64,
 	rep: []u32,
@@ -63,7 +64,8 @@ match_build_index :: proc(
 			}
 			if keys[slot] == h {
 				rep_local := int(rep[slot]) - 1
-				if commands_equal(new, new_start + rep_local, new, new_start + k) {
+				eq := commands_equal_content(new, new_start + rep_local, new, new_start + k) when IGNORE_OFFSET else commands_equal(new, new_start + rep_local, new, new_start + k)
+				if eq {
 					next[pos] = head
 					heads[slot] = pos
 					placed = true
@@ -88,6 +90,7 @@ match_pair_old :: proc(
 	new: ^Frame,
 	new_start: int,
 	h: u64,
+	$IGNORE_OFFSET: bool,
 	heads: []u32,
 	keys: []u64,
 	rep: []u32,
@@ -102,7 +105,8 @@ match_pair_old :: proc(
 		}
 		if keys[slot] == h {
 			rep_local := int(rep[slot]) - 1
-			if commands_equal(old, oi, new, new_start + rep_local) {
+			eq := commands_equal_content(old, oi, new, new_start + rep_local) when IGNORE_OFFSET else commands_equal(old, oi, new, new_start + rep_local)
+			if eq {
 				if head == SLOT_EXHAUSTED {
 					return 0
 				}
@@ -166,14 +170,20 @@ match_lis_mark :: proc(
 }
 
 @(private)
-match_middle :: proc(
+match_middle_ex :: proc(
 	l: ^List,
 	old: ^Frame,
 	old_start, old_end: int,
 	new: ^Frame,
 	new_start, new_end: int,
+	$IGNORE_OFFSET: bool,
+	shift_old: [2]i32,
+	shift_clip: canvas.Rect,
 	d: ^canvas.Damage,
+	d_secondary: ^canvas.Damage,
 	bad: ^bool,
+	bad_secondary: ^bool,
+	$NO_INFLATE: bool,
 ) -> bool {
 	m_old := old_end - old_start
 	m_new := new_end - new_start
@@ -202,26 +212,58 @@ match_middle :: proc(
 	pairs := l.scratch_pairs[:m_old]
 	pred := l.scratch_pred[:m_old]
 	tails := l.scratch_tails[:min(m_old, m_new)]
-	if !match_build_index(new, new_start, m_new, heads, keys, rep, next) {
+	if !match_build_index(new, new_start, m_new, IGNORE_OFFSET, heads, keys, rep, next) {
 		return false
 	}
 	for oi in old_start ..< old_end {
 		pairs[oi - old_start] = match_pair_old(
-			old, oi, new, new_start, old.hashes[oi],
+			old, oi, new, new_start, old.hashes[oi], IGNORE_OFFSET,
 			heads, keys, rep, next)
 	}
 	match_lis_mark(m_old, pairs, pred, tails, next)
 	for i in 0 ..< m_old {
 		if pairs[i] & MATCHED_BIT == 0 {
-			add_command_bounds(old, old_start + i, d, bad)
+			b, _ := command_bounds_clip(old, old_start + i)
+			when IGNORE_OFFSET {
+				b = shift_rect_clip(b, shift_old, shift_clip)
+			}
+			when NO_INFLATE {
+				add_paint_rect(d, b, bad)
+			} else {
+				add_damage_rect(d, b, bad)
+			}
+			if d_secondary != nil {
+				add_damage_rect(d_secondary, b, bad_secondary)
+			}
 		}
 	}
 	for k in 0 ..< m_new {
 		if next[k + 1] & MATCHED_BIT == 0 {
-			add_command_bounds(new, new_start + k, d, bad)
+			b, _ := command_bounds_clip(new, new_start + k)
+			when NO_INFLATE {
+				add_paint_rect(d, b, bad)
+			} else {
+				add_damage_rect(d, b, bad)
+			}
+			if d_secondary != nil {
+				add_damage_rect(d_secondary, b, bad_secondary)
+			}
 		}
 	}
 	return true
+}
+
+@(private)
+match_middle :: proc(
+	l: ^List,
+	old: ^Frame,
+	old_start, old_end: int,
+	new: ^Frame,
+	new_start, new_end: int,
+	d: ^canvas.Damage,
+	bad: ^bool,
+) -> bool {
+	return match_middle_ex(l, old, old_start, old_end, new, new_start, new_end, false, {}, {}, d, nil, bad, nil, false)
 }
 
 // changed adds changed intervals for the recorded frame to d.
@@ -229,6 +271,8 @@ changed :: proc(l: ^List, d: ^canvas.Damage) -> Error {
 	if l == nil || !l.initialized || !l.active {
 		return .Not_Recording
 	}
+	l.has_blit_plan = false
+	l.blit_count = 0
 	cur := &l.current
 	prev := &l.previous
 	full := canvas.Rect{0, 0, cur.width, cur.height}
@@ -252,8 +296,16 @@ changed :: proc(l: ^List, d: ^canvas.Damage) -> Error {
 	if frame_exact_equal(prev, cur) {
 		return .None
 	}
+	if len(cur.layers) > 0 && len(prev.layers) > 0 {
+		if used, oom := plan_scroll_blits(l, d, &bad_damage); oom {
+			add_damage_rect(d, full, &bad_damage)
+			return .Out_Of_Memory
+		} else if used {
+			return .Bad_Damage if bad_damage else .None
+		}
+	}
 	// A layer whose offset changed conservatively changes its whole
-	// visible rectangle for this task (moving pixels comes later).
+	// visible rectangle when scroll-blitting is not eligible.
 	for cl in cur.layers {
 		for pl in prev.layers {
 			if cl.key == pl.key && cl.offset != pl.offset {

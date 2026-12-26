@@ -502,13 +502,18 @@ paint_text_area :: proc(ctx: ^Context, idx: i32) -> Error {
 	}
 	interior := canvas.Rect{rect.x + pad, rect.y + half_pad, max(0, rect.w - 2*pad - lane_w), max(0, rect.h - 2*half_pad)}
 	err: Error = nil
-	if dl.push_clip(ctx.dl, interior) {
+	ta_layer := has_bar && rect_area(interior) && dl.push_layer_screen(ctx.dl, scroll_layer_key(idx, n.generation), interior, {0, -ta_eff_scroll(ctx, n)})
+	if ta_layer || dl.push_clip(ctx.dl, interior) {
 		if ta_wrap_flag(ctx, n) {
 			err = ta_paint_lines_wrap(ctx, n, display, focused, interior, style, ascent, line_h, color)
 		} else {
 			err = ta_paint_lines(ctx, n, idx, display, focused, interior, style, ascent, line_h, color)
 		}
-		_ = dl.pop_clip(ctx.dl)
+		if ta_layer {
+			_ = dl.pop_layer(ctx.dl)
+		} else {
+			_ = dl.pop_clip(ctx.dl)
+		}
 	}
 	if has_bar {
 		dl.fill_rect(ctx.dl, g.track, ctx.theme.track)

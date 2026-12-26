@@ -46,12 +46,20 @@ window_acquire_draw :: proc(p: ^Platform, h: Window_Handle, opts: Draw_Options =
 	fresh = fresh || !w.draw_painted
 	w.draw_active = true
 	w.draw_fresh = fresh
+	prev_pixels: []u32
+	prev_stride: i32
+	if !fresh {
+		prev_pixels = w.back_pixels
+		prev_stride = w.back_w
+	}
 	return Draw_Buffer{
 		pixels = w.back_pixels,
 		width = w.back_w,
 		height = w.back_h,
 		stride = w.back_w,
 		scale_permille = w.scale_permille,
+		prev_pixels = prev_pixels,
+		prev_stride = prev_stride,
 		full_redraw = fresh,
 	}, nil
 }

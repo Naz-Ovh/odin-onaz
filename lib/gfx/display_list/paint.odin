@@ -373,42 +373,127 @@ paint_command :: proc(
 	}
 }
 
-// paint draws the recorded frame inside rects using draw_text for text
-// commands; changed areas are painted over the existing picture.
-paint :: proc(
+// subtract_rects subtracts cut from every live rect in buf[0:count].
+@(private)
+subtract_rect_list :: proc(buf: []canvas.Rect, count: ^int, cut: canvas.Rect) -> bool {
+	if rect_empty(cut) {
+		return true
+	}
+	n := count^
+	i := 0
+	for i < n {
+		cur := buf[i]
+		inter := canvas.intersect(cur, cut)
+		if rect_empty(inter) {
+			i += 1
+			continue
+		}
+		// Remove cur by shifting tail down? Swap last in after emitting pieces.
+		n -= 1
+		buf[i] = buf[n]
+		cx1 := sat_add(cur.x, cur.w)
+		cy1 := sat_add(cur.y, cur.h)
+		ix1 := sat_add(inter.x, inter.w)
+		iy1 := sat_add(inter.y, inter.h)
+		pieces: [4]canvas.Rect
+		np := 0
+		if inter.y > cur.y {
+			pieces[np] = {cur.x, cur.y, cur.w, inter.y - cur.y}
+			np += 1
+		}
+		if iy1 < cy1 {
+			pieces[np] = {cur.x, iy1, cur.w, cy1 - iy1}
+			np += 1
+		}
+		if inter.x > cur.x {
+			pieces[np] = {cur.x, inter.y, inter.x - cur.x, inter.h}
+			np += 1
+		}
+		if ix1 < cx1 {
+			pieces[np] = {ix1, inter.y, cx1 - ix1, inter.h}
+			np += 1
+		}
+		if n + np > len(buf) {
+			return false
+		}
+		for p in 0 ..< np {
+			buf[n] = pieces[p]
+			n += 1
+		}
+	}
+	count^ = n
+	return true
+}
+
+@(private)
+valid_prev_canvas :: proc(prev, dst: ^canvas.Canvas) -> bool {
+	if prev == nil || prev.width != dst.width || prev.height != dst.height {
+		return false
+	}
+	if prev.width <= 0 || prev.height <= 0 || prev.stride < prev.width {
+		return false
+	}
+	need := i64(prev.stride) * i64(prev.height)
+	return need > 0 && need <= i64(len(prev.pixels))
+}
+
+@(private)
+build_blit_paint_rects :: proc(
+	l: ^List,
+	has_clean_prev: bool,
+	extra_stale: []canvas.Rect,
+	out_buf: ^[256]canvas.Rect,
+) -> (out: []canvas.Rect, ok: bool) {
+	d: canvas.Damage
+	if canvas.damage_init(&d, out_buf[:], l.current.width, l.current.height) != .None {
+		return nil, false
+	}
+	bad := false
+	for r in canvas.damage_rects(&l.paint_damage) {
+		add_paint_rect(&d, r, &bad)
+	}
+	for sr in extra_stale {
+		if rect_empty(sr) {
+			continue
+		}
+		if has_clean_prev {
+			rem: [64]canvas.Rect
+			rem[0] = sr
+			rem_n := 1
+			sub_ok := true
+			for bi in 0 ..< l.blit_count {
+				if !subtract_rect_list(rem[:], &rem_n, l.blits[bi].dst_rect) {
+					sub_ok = false
+					break
+				}
+			}
+			if !sub_ok {
+				return nil, false
+			}
+			for ri in 0 ..< rem_n {
+				add_paint_rect(&d, rem[ri], &bad)
+			}
+		} else {
+			add_paint_rect(&d, sr, &bad)
+		}
+	}
+	if bad || d.full {
+		return nil, false
+	}
+	return canvas.damage_rects(&d), true
+}
+
+@(private)
+paint_regions :: proc(
 	l: ^List,
 	c: ^canvas.Canvas,
 	rects: []canvas.Rect,
-	draw_text: Text_Proc = nil,
-	text_user: rawptr = nil,
-) -> Error {
-	if l == nil || !l.initialized || !l.active {
-		return .Not_Recording
-	}
-	if c == nil {
-		return .Bad_Input
-	}
-	if l.record_failed {
-		l.paint_failed = true
-		return .Out_Of_Memory
-	}
-	if len(rects) == 0 {
-		return .None
-	}
-	max_points, _, ok := prepare_paint(l)
-	if !ok {
-		l.paint_failed = true
-		return .Out_Of_Memory
-	}
-	points_buf := l.scratch_points[:max_points]
-	subs_buf := l.scratch_subpaths[:]
-	saved_clip := c.clip
-	saved_transform := canvas.canvas_current_transform(c)
-	canvas.canvas_set_transform(c, canvas.transform_identity())
-	defer {
-		c.clip = saved_clip
-		canvas.canvas_set_transform(c, saved_transform)
-	}
+	saved_clip: canvas.Rect,
+	points_buf: [][2]f32,
+	subs_buf: []canvas.Path_Subpath,
+	draw_text: Text_Proc,
+	text_user: rawptr,
+) -> bool {
 	f := &l.current
 	compositing_default := canvas.canvas_compositing_is_default(c)
 	touched := false
@@ -441,8 +526,6 @@ paint :: proc(
 			if !rects_intersect(bounds, region) {
 				continue
 			}
-			// Every command is clipped to its own bounds as well as the
-			// paint rectangle; bounds already lie inside cmd_clip.
 			clip := canvas.intersect(bounds, region)
 			if rect_empty(clip) {
 				continue
@@ -455,8 +538,101 @@ paint :: proc(
 			paint_command(l, c, rec, points_buf, subs_buf, draw_text, text_user)
 		}
 	}
-	if touched {
+	return touched
+}
+
+// run_scroll_blits keeps eff_buf (4 KiB) off paint_with_prev's stack frame
+// so non-scroll paints do not pay stack-zeroing overhead.
+@(private)
+run_scroll_blits :: #force_no_inline proc(
+	l: ^List,
+	c: ^canvas.Canvas,
+	prev: ^canvas.Canvas,
+	saved_clip: canvas.Rect,
+	extra_stale: []canvas.Rect,
+	points_buf: [][2]f32,
+	subs_buf: []canvas.Path_Subpath,
+	draw_text: Text_Proc,
+	text_user: rawptr,
+) -> (handled: bool, touched: bool) {
+	eff_buf: [256]canvas.Rect
+	has_prev := valid_prev_canvas(prev, c)
+	distinct_prev := has_prev && raw_data(prev.pixels) != raw_data(c.pixels)
+	eff, eff_ok := build_blit_paint_rects(l, distinct_prev, extra_stale, &eff_buf)
+	if !eff_ok {
+		return false, false
+	}
+	src := prev if has_prev else c
+	for bi in 0 ..< l.blit_count {
+		b := l.blits[bi]
+		canvas.copy_rect_pixels(src, c, b.src_rect, b.dst_rect)
+	}
+	_ = paint_regions(l, c, eff, saved_clip, points_buf, subs_buf, draw_text, text_user)
+	return true, true
+}
+
+// paint_with_prev draws the recorded frame inside rects, executing any
+// planned scroll blits from prev (or in-place on c when prev is nil).
+paint_with_prev :: proc(
+	l: ^List,
+	c: ^canvas.Canvas,
+	prev: ^canvas.Canvas,
+	rects: []canvas.Rect,
+	draw_text: Text_Proc = nil,
+	text_user: rawptr = nil,
+	extra_stale: []canvas.Rect = nil,
+	force_full := false,
+) -> Error {
+	if l == nil || !l.initialized || !l.active {
+		return .Not_Recording
+	}
+	if c == nil {
+		return .Bad_Input
+	}
+	if l.record_failed {
+		l.paint_failed = true
+		return .Out_Of_Memory
+	}
+	if len(rects) == 0 {
+		return .None
+	}
+	max_points, _, ok := prepare_paint(l)
+	if !ok {
+		l.paint_failed = true
+		return .Out_Of_Memory
+	}
+	points_buf := l.scratch_points[:max_points]
+	subs_buf := l.scratch_subpaths[:]
+	saved_clip := c.clip
+	saved_transform := canvas.canvas_current_transform(c)
+	canvas.canvas_set_transform(c, canvas.transform_identity())
+	defer {
+		c.clip = saved_clip
+		canvas.canvas_set_transform(c, saved_transform)
+	}
+	if !force_full && l.has_blit_plan && l.blit_count > 0 &&
+	   canvas.canvas_compositing_is_default(c) {
+		if handled, touched := run_scroll_blits(l, c, prev, saved_clip, extra_stale, points_buf, subs_buf, draw_text, text_user); handled {
+			if touched {
+				l.painted_uncommitted = true
+			}
+			return .None
+		}
+	}
+	if paint_regions(l, c, rects, saved_clip, points_buf, subs_buf, draw_text, text_user) {
 		l.painted_uncommitted = true
 	}
 	return .None
+}
+
+// paint draws the recorded frame inside rects using draw_text for text
+// commands; changed areas are painted over the existing picture.
+paint :: proc(
+	l: ^List,
+	c: ^canvas.Canvas,
+	rects: []canvas.Rect,
+	draw_text: Text_Proc = nil,
+	text_user: rawptr = nil,
+) -> Error {
+	return paint_with_prev(l, c, nil, rects, draw_text, text_user)
 }

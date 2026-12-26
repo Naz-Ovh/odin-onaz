@@ -45,12 +45,21 @@ window_acquire_draw :: proc(p: ^Platform, h: Window_Handle, opts: Draw_Options =
 	total := int(w.dib_w) * int(w.dib_h)
 	w.draw_active = true
 	w.draw_fresh = fresh
+	pixels := ([^]u32)(w.dib_bits)[:total]
+	prev_pixels: []u32
+	prev_stride: i32
+	if !fresh {
+		prev_pixels = pixels
+		prev_stride = w.dib_w
+	}
 	return Draw_Buffer{
-		pixels = ([^]u32)(w.dib_bits)[:total],
+		pixels = pixels,
 		width = w.dib_w,
 		height = w.dib_h,
 		stride = w.dib_w,
 		scale_permille = w.scale_permille,
+		prev_pixels = prev_pixels,
+		prev_stride = prev_stride,
 		full_redraw = fresh,
 	}, nil
 }

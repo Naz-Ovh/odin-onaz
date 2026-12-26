@@ -47,8 +47,9 @@ DEFAULT_DESIGN_SIZE :: 24
 @(private="package")
 DEFAULT_STROKE_WIDTH :: 1.5
 
-// Kind identifies one serialized command. Stored in the low 7 bits of
-// the record's first byte; bit 7 marks a trailing layer offset.
+// Kind identifies one serialized command. Stored in the low 6 bits of
+// the record's first byte; bit 6 marks a layer-local clip and bit 7
+// marks a trailing layer offset.
 @(private="package")
 Kind :: enum u8 {
 	Clear,
@@ -70,30 +71,40 @@ Kind :: enum u8 {
 }
 
 @(private)
-KIND_MASK :: u8(0x7f)
+KIND_MASK :: u8(0x3f)
+
+@(private)
+FLAG_LOCAL_CLIP :: u8(0x40)
 
 @(private)
 FLAG_OFFSET :: u8(0x80)
 
-// Layer_Info is one recorded layer's visible rectangle and offset.
+// Layer_Info is one recorded layer's visible rectangle, offset and command span.
 @(private="package")
 Layer_Info :: struct {
-	key:     u64,
-	visible: canvas.Rect,
-	offset:  [2]i32,
+	key:       u64,
+	visible:   canvas.Rect,
+	offset:    [2]i32,
+	cmd_start: u32,
+	cmd_end:   u32,
+	depth:     u8,
 }
 
 @(private)
-Stack_Kind :: enum {
+Stack_Kind :: enum u8 {
 	Clip,
 	Layer,
 }
 
 @(private)
 Stack_Entry :: struct {
-	kind:   Stack_Kind,
-	clip:   canvas.Rect,
-	offset: [2]i32,
+	clip:           canvas.Rect,
+	local_clip:     canvas.Rect,
+	offset:         [2]i32,
+	layer_index:    i32,
+	kind:           Stack_Kind,
+	has_local_clip: bool,
+	input_shifted:  bool,
 }
 
 // Frame is one recorded frame: a flat command byte blob, parallel
@@ -119,15 +130,24 @@ List :: struct {
 	current:  Frame,
 	previous: Frame,
 
-	clip:          canvas.Rect,
-	stack:         [MAX_DEPTH]Stack_Entry,
-	stack_depth:   int,
-	layer_depth:   int,
-	offset:        [2]i32,
-	record_failed: bool,
-	frame_error:   bool,
-	paint_failed:  bool,
+	clip:                canvas.Rect,
+	stack:               [dynamic]Stack_Entry,
+	stack_depth:         int,
+	layer_depth:         int,
+	offset:              [2]i32,
+	local_clip:          canvas.Rect,
+	has_local_clip:      bool,
+	input_shifted:       bool,
+	record_failed:       bool,
+	frame_error:         bool,
+	paint_failed:        bool,
 	painted_uncommitted: bool,
+
+	blits:           [MAX_SCROLL_BLITS]Scroll_Blit,
+	blit_count:      int,
+	paint_rects_buf: [dynamic]canvas.Rect,
+	paint_damage:    canvas.Damage,
+	has_blit_plan:   bool,
 
 	scratch_heads:   [dynamic]u32,
 	scratch_keys:    [dynamic]u64,
@@ -220,6 +240,9 @@ init :: proc(l: ^List, allocator := context.allocator) {
 	l.allocator = alloc
 	ok := frame_init(&l.current, alloc) && frame_init(&l.previous, alloc)
 	if ok {
+		ok = dyn_make(&l.stack, alloc) && dyn_make(&l.paint_rects_buf, alloc)
+	}
+	if ok {
 		ok = dyn_make(&l.scratch_heads, alloc) &&
 			dyn_make(&l.scratch_keys, alloc) &&
 			dyn_make(&l.scratch_rep, alloc) &&
@@ -243,6 +266,8 @@ init :: proc(l: ^List, allocator := context.allocator) {
 release_storage :: proc(l: ^List) {
 	frame_destroy(&l.current)
 	frame_destroy(&l.previous)
+	dyn_free(&l.stack)
+	dyn_free(&l.paint_rects_buf)
 	dyn_free(&l.scratch_heads)
 	dyn_free(&l.scratch_keys)
 	dyn_free(&l.scratch_rep)
@@ -288,6 +313,11 @@ begin :: proc(l: ^List, width, height: i32) {
 	l.stack_depth = 0
 	l.layer_depth = 0
 	l.offset = {}
+	l.local_clip = {}
+	l.has_local_clip = false
+	l.input_shifted = false
+	l.blit_count = 0
+	l.has_blit_plan = false
 	l.clip = {0, 0, w, h}
 	frame_clear(&l.current)
 	l.current.width = w
@@ -339,11 +369,45 @@ sat_i32 :: proc(v: i64) -> i32 {
 }
 
 @(private)
-sat_add :: proc(a, b: i32) -> i32 {
+sat_add :: #force_inline proc(a, b: i32) -> i32 {
 	return sat_i32(i64(a) + i64(b))
 }
 
-// push_clip intersects the active clip with rect in current-layer coords.
+@(private)
+sat_sub :: #force_inline proc(a, b: i32) -> i32 {
+	return sat_i32(i64(a) - i64(b))
+}
+
+@(private)
+to_local_rect :: #force_inline proc(l: ^List, r: canvas.Rect) -> canvas.Rect {
+	if !l.input_shifted {
+		return r
+	}
+	return {sat_sub(r.x, l.offset[0]), sat_sub(r.y, l.offset[1]), r.w, r.h}
+}
+
+@(private)
+to_local_pt :: #force_inline proc(l: ^List, p: [2]f32) -> [2]f32 {
+	if !l.input_shifted {
+		return p
+	}
+	return {p[0] - f32(l.offset[0]), p[1] - f32(l.offset[1])}
+}
+
+@(private)
+ensure_stack :: proc(l: ^List) -> bool {
+	if len(l.stack) >= MAX_DEPTH {
+		return true
+	}
+	if err := resize(&l.stack, MAX_DEPTH); err != nil {
+		l.record_failed = true
+		return false
+	}
+	return true
+}
+
+// push_clip intersects the active clip with rect in current-layer coords
+// (or screen coords inside push_layer_screen).
 @(require_results)
 push_clip :: proc(l: ^List, rect: canvas.Rect) -> bool {
 	if l == nil || !l.active {
@@ -353,9 +417,41 @@ push_clip :: proc(l: ^List, rect: canvas.Rect) -> bool {
 		l.frame_error = true
 		return false
 	}
-	l.stack[l.stack_depth] = Stack_Entry{kind = .Clip, clip = l.clip, offset = l.offset}
+	if !ensure_stack(l) {
+		return false
+	}
+	l.stack[l.stack_depth] = Stack_Entry{
+		kind           = .Clip,
+		clip           = l.clip,
+		offset         = l.offset,
+		local_clip     = l.local_clip,
+		has_local_clip = l.has_local_clip,
+		input_shifted  = l.input_shifted,
+		layer_index    = -1,
+	}
 	l.stack_depth += 1
-	l.clip = shift_rect_clip(rect, l.offset, l.clip)
+	if l.layer_depth == 0 {
+		l.clip = shift_rect_clip(rect, l.offset, l.clip)
+	} else if l.input_shifted {
+		if !rect_contains(rect, l.clip) {
+			loc := canvas.Rect{sat_sub(rect.x, l.offset[0]), sat_sub(rect.y, l.offset[1]), rect.w, rect.h}
+			if l.has_local_clip {
+				l.local_clip = canvas.intersect(l.local_clip, loc)
+			} else {
+				l.local_clip = loc
+				l.has_local_clip = true
+			}
+			l.clip = shift_rect_clip(l.local_clip, l.offset, l.clip)
+		}
+	} else {
+		if l.has_local_clip {
+			l.local_clip = canvas.intersect(l.local_clip, rect)
+		} else {
+			l.local_clip = rect
+			l.has_local_clip = true
+		}
+		l.clip = shift_rect_clip(rect, l.offset, l.clip)
+	}
 	return true
 }
 
@@ -373,12 +469,14 @@ pop_clip :: proc(l: ^List) -> bool {
 	saved := l.stack[l.stack_depth]
 	l.clip = saved.clip
 	l.offset = saved.offset
+	l.local_clip = saved.local_clip
+	l.has_local_clip = saved.has_local_clip
+	l.input_shifted = saved.input_shifted
 	return true
 }
 
-// push_layer opens a scroll layer: rect is in current-layer coordinates.
-@(require_results)
-push_layer :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32) -> bool {
+@(private)
+push_layer_impl :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32, input_shifted: bool) -> bool {
 	if l == nil || !l.active {
 		return false
 	}
@@ -386,17 +484,57 @@ push_layer :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32) -> boo
 		l.frame_error = true
 		return false
 	}
-	l.stack[l.stack_depth] = Stack_Entry{kind = .Layer, clip = l.clip, offset = l.offset}
-	l.stack_depth += 1
-	l.layer_depth += 1
-	l.clip = shift_rect_clip(rect, l.offset, l.clip)
-	l.offset = {sat_add(l.offset[0], offset[0]), sat_add(l.offset[1], offset[1])}
-	info := Layer_Info{key = key, visible = l.clip, offset = l.offset}
+	if !ensure_stack(l) {
+		return false
+	}
+	base_off := [2]i32{} if input_shifted else l.offset
+	new_clip := shift_rect_clip(rect, base_off, l.clip)
+	new_off := [2]i32{sat_add(l.offset[0], offset[0]), sat_add(l.offset[1], offset[1])}
+	new_depth := l.layer_depth + 1
+	layer_idx := len(l.current.layers)
+	cmd_start := u32(frame_count(&l.current))
+	info := Layer_Info{
+		key       = key,
+		visible   = new_clip,
+		offset    = new_off,
+		cmd_start = cmd_start,
+		cmd_end   = cmd_start,
+		depth     = u8(min(new_depth, 255)),
+	}
 	if !frame_add_layer(&l.current, info) {
 		l.record_failed = true
 		return false
 	}
+	l.stack[l.stack_depth] = Stack_Entry{
+		kind           = .Layer,
+		clip           = l.clip,
+		offset         = l.offset,
+		local_clip     = l.local_clip,
+		has_local_clip = l.has_local_clip,
+		input_shifted  = l.input_shifted,
+		layer_index    = i32(layer_idx),
+	}
+	l.stack_depth += 1
+	l.layer_depth = new_depth
+	l.clip = new_clip
+	l.offset = new_off
+	l.local_clip = {}
+	l.has_local_clip = false
+	l.input_shifted = input_shifted
 	return true
+}
+
+// push_layer opens a scroll layer: rect is in current-layer coordinates.
+@(require_results)
+push_layer :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32) -> bool {
+	return push_layer_impl(l, key, rect, offset, false)
+}
+
+// push_layer_screen opens a scroll layer whose incoming command and clip
+// coordinates are already shifted by offset and are converted to layer-local.
+@(require_results)
+push_layer_screen :: proc(l: ^List, key: u64, rect: canvas.Rect, offset: [2]i32) -> bool {
+	return push_layer_impl(l, key, rect, offset, true)
 }
 
 // pop_layer restores the clip and offset saved by push_layer.
@@ -412,8 +550,14 @@ pop_layer :: proc(l: ^List) -> bool {
 	l.stack_depth -= 1
 	l.layer_depth -= 1
 	saved := l.stack[l.stack_depth]
+	if saved.layer_index >= 0 && int(saved.layer_index) < len(l.current.layers) {
+		l.current.layers[saved.layer_index].cmd_end = u32(frame_count(&l.current))
+	}
 	l.clip = saved.clip
 	l.offset = saved.offset
+	l.local_clip = saved.local_clip
+	l.has_local_clip = saved.has_local_clip
+	l.input_shifted = saved.input_shifted
 	return true
 }
 

@@ -386,6 +386,15 @@ Context :: struct {
 	ime_hi:     i32,
 	// Tree-view callback side pool binding (Config.tree_cbs).
 	tree_cbs: []Tree_Entry,
+	// Scroll-blit previous-frame pixels and buffer-age stale rects.
+	prev_pixels:      []u32,
+	prev_width:       i32,
+	prev_height:      i32,
+	prev_stride:      i32,
+	has_prev_surface: bool,
+	stale_rects:      [32]canvas.Rect,
+	stale_count:      int,
+	stale_overflow:   bool,
 }
 
 // committed_half returns the half dispatch and committed slices read.
@@ -483,6 +492,45 @@ context_set_overlay_recorder :: proc(ctx: ^Context, fn: Overlay_Record_Fn, user:
 	}
 	ctx.overlay_record = fn
 	ctx.overlay_user = user
+}
+
+// context_set_prev_surface binds the last-presented canvas for scroll blits.
+context_set_prev_surface :: proc(ctx: ^Context, prev: canvas.Canvas, valid: bool) {
+	if ctx == nil || !ctx.initialized {
+		return
+	}
+	if valid {
+		ctx.prev_pixels = prev.pixels
+		ctx.prev_width = prev.width
+		ctx.prev_height = prev.height
+		ctx.prev_stride = prev.stride
+		ctx.has_prev_surface = true
+	} else {
+		ctx.prev_pixels = nil
+		ctx.prev_width = 0
+		ctx.prev_height = 0
+		ctx.prev_stride = 0
+		ctx.has_prev_surface = false
+	}
+}
+
+// context_add_stale_rect records one buffer-age stale rect and unions it into damage.
+@(require_results)
+context_add_stale_rect :: proc(ctx: ^Context, r: canvas.Rect) -> Error {
+	if ctx == nil || !ctx.initialized {
+		return Ui_Error.Bad_Config
+	}
+	if ctx.stale_count < len(ctx.stale_rects) {
+		ctx.stale_rects[ctx.stale_count] = r
+		ctx.stale_count += 1
+	} else {
+		ctx.stale_overflow = true
+	}
+	if err := canvas.damage_add(&ctx.damage, r); err != .None {
+		ctx.stale_overflow = true
+		return Ui_Error.Bad_Input
+	}
+	return nil
 }
 
 // context_damage_all marks the whole surface dirty. A host that
