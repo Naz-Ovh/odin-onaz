@@ -15640,6 +15640,56 @@ Depends: onaz:crypto/tls12, onaz:net/dial, onaz:net/http/parse
 - TLS 1.3 first with automatic TLS 1.2 fallback, proxies, redirects, ranges, gzip/deflate decoding, cookies, and connection pooling.
 - Streaming body readers and a low-level Conn tier with zero-copy response heads and bounded uploads.
 
+## AI Guide
+
+Purpose: Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier.
+
+Use when: Use for blocking HTTP requests where the caller owns allocators and buffers, including streaming bodies, ranges, redirects, proxies, cookies and connection pooling.
+
+Not when: Not for non-blocking or event-loop work; calls block up to socket timeouts. Use an async HTTP client or a server package for concurrent serving.
+
+Memory: Caller owns all allocations. Free returned bodies with delete(body, allocator), destroy Results with result_destroy and release Response headers with free_response. Streaming chunks borrow buffers until the next body call.
+
+Errors: Error is a union carrying Http_Error values such as Bad_Status, Body_Too_Large, Timed_Out and Eof, plus network, TLS and allocator errors.
+
+Example runs in check: false
+
+### Example
+
+```odin
+package main
+
+import "core:fmt"
+import "core:time"
+import "onaz:net/http"
+
+main :: proc() {
+	res, err := http.request(.GET, "https://example.com/", nil, {timeout = 5 * time.Second})
+	if err != nil {
+		fmt.eprintln("request failed:", err)
+		return
+	}
+	defer http.result_destroy(&res)
+	if res.status != 200 {
+		fmt.printfln("unexpected status: %d %s", res.status, res.reason)
+		return
+	}
+	body, berr := http.body_read_all(&res)
+	if berr != nil {
+		fmt.eprintln("read body failed:", berr)
+		return
+	}
+	defer delete(body)
+	fmt.printfln("200 OK, %d bytes", len(body))
+}
+```
+
+### Mistakes
+
+- Forgetting to free a response body -> delete the owned body or defer result_destroy on streaming Results.
+- Assuming request only returns 2xx responses -> check res.status; request returns any response status.
+- Copying a Conn after dial -> keep the Conn in place and close it with http.close.
+
 - getget :: proc(url: string, options: Options = {}, allocator := context.allocator) -> ([]u8, Error) - Performs a GET request and returns the owned response body for 2xx responses.
   Non-2xx returns Http_Error.Bad_Status. Zero Options uses defaults: 30 s timeout, 10 redirects, 64 MiB body cap, gzip/deflate decoding and User-Agent onaz-http/1. A 206 is success when range was asked for. Free the body with delete(body, allocator).
   ```odin
@@ -17635,6 +17685,56 @@ Depends: onaz:encoding/codec
 - Cursor streaming: zero allocations, borrowed clean strings, caller scratch for escapes and skips.
 - 16-byte flat pre-order DOM with typed getters, iterators and object_get/array_at.
 - Direct struct marshal/unmarshal with tags, custom hooks, omit_empty_all, enum names and formatted error paths.
+
+## AI Guide
+
+Purpose: Parse and emit RFC 8259 JSON through a zero-allocation cursor, a flat DOM or direct struct marshal/unmarshal.
+
+Use when: Use when decoding JSON into known structs, streaming large documents with a cursor, or needing zero-copy strings without a dependency.
+
+Not when: Not for schema validation, JSONPath queries or editable JSON trees; use a DOM parser or a schema library for those.
+
+Memory: Caller owns all allocators. document_destroy frees the node tape and unescaped-string buffer; clean strings borrow src and escaped strings live in the Document or cursor scratch. Free marshal output with the allocator that produced it.
+
+Errors: parse and cursor calls return Error with code, byte offset, line, column and message. unmarshal returns Unmarshal_Error with kind and field path; marshal returns Marshal_Error.
+
+Example runs in check: true
+
+### Example
+
+```odin
+package main
+
+import "core:fmt"
+import "onaz:encoding/njson"
+
+Config :: struct {
+	host: string `json:"host"`,
+	port: int    `json:"port"`,
+}
+
+main :: proc() {
+	cfg: Config
+	if err := njson.unmarshal_string(`{"host":"localhost","port":8080}`, &cfg); err.kind != .None {
+		fmt.eprintln("unmarshal:", err.kind)
+		return
+	}
+	defer delete(cfg.host)
+	out, merr := njson.marshal_string(cfg)
+	if merr != .None {
+		fmt.eprintln("marshal:", merr)
+		return
+	}
+	defer delete(out)
+	fmt.println(out)
+}
+```
+
+### Mistakes
+
+- Parsing into a Document just to read one field -> use a Cursor with cursor_find_field and skip the rest.
+- Keeping string slices after src is reused or freed -> copy them or keep src alive until the values are consumed.
+- Ignoring the error on parse or unmarshal -> check the error code or kind before using the result.
 
 - parseparse :: proc(src: string, opts := OPTS_DEFAULT, allocator := context.allocator) -> (Document, Error) - Parses an RFC 8259 JSON string into a borrowed-source flat Document.
   Rejects invalid literals, numbers, escapes, UTF-8, depth and trailing data. Parse_Opts defaults max_depth 512; allow_comments and allow_trailing_comma are opt-in extensions. On failure partial storage is freed and an empty Document returned. Pair success with document_destroy and keep src alive.
@@ -19833,6 +19933,61 @@ Depends: onaz:chain/evm/abi, onaz:chain/evm/eip712, onaz:chain/evm/rpc, onaz:cha
 - Fills, signs, sends, and waits for transactions with cached chain id and nonce handling.
 - Contract calls with ABI encoding, decoding, and revert decoding plus ERC-20, ERC-721, ERC-1155, and Multicall3 helpers.
 - EIP-1193 wallet request bridge with opt-in eth_sign controls and calldata builders.
+
+## AI Guide
+
+Purpose: High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests.
+
+Use when: Use when an application needs one client over chain/evm/rpc for transactions, ERC-20/721/1155 calls, Multicall3 or the wallet request bridge.
+
+Not when: Not for pure ABI encoding, standalone transaction encoding or transport setup; use chain/evm/abi, chain/evm/tx and chain/evm/rpc directly for those.
+
+Memory: Caller owns the allocator and every returned value. Pair client_init with defer client_destroy, free calldata, receipts, JSON and decoded values with their destroy/delete procs, and call error_destroy on errors that may own Rpc_Error or Revert.
+
+Errors: Error is a tagged union of Client_Error, Eip1193_Error, Revert and lower-layer errors. Invalid params return Invalid_Params, fee overflow returns Fee_Overflow, and error_code maps wallet failures to EIP-1193 codes.
+
+Example runs in check: false
+
+### Example
+
+```odin
+package main
+import "core:fmt"
+import "onaz:chain/evm/client"
+import rpc "onaz:chain/evm/rpc"
+import types "onaz:chain/evm/types"
+main :: proc() {
+	token, terr := types.address_from_hex("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")
+	owner, oerr := types.address_from_hex("0xd8da6bf26964af9d7eed9e03e53415d37aa96045")
+	if terr != .None || oerr != .None {
+		fmt.eprintln("bad address")
+		return
+	}
+	c := client.client_init(rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com")))
+	defer client.client_destroy(&c)
+	bal, berr := client.erc20_balance_of(&c, token, owner)
+	if berr != nil {
+		fmt.eprintln("balance failed:", berr)
+		client.error_destroy(&berr)
+		return
+	}
+	dec, derr := client.erc20_decimals(&c, token)
+	if derr != nil {
+		fmt.eprintln("decimals failed:", derr)
+		client.error_destroy(&derr)
+		return
+	}
+	text := types.format_units(bal, dec)
+	defer delete(text)
+	fmt.printfln("balance: %s (decimals %d)", text, dec)
+}
+```
+
+### Mistakes
+
+- Calling a wallet signing method without client_set_approval_hook -> install the hook first, otherwise the request fails with code 4001.
+- Passing a Client by value to helpers -> keep the Client value stable and pass its address; call client_destroy when done.
+- Dropping an error that may carry Rpc_Error or Revert -> call error_destroy before returning.
 
 - client_initclient_init :: proc(rpc_client: rpc.Client, sign_signer: Maybe(signer.Signer) = nil, allocator := context.allocator) -> Client - Creates a high-level client from RPC transport and optional signer.
 - client_destroyclient_destroy :: proc(c: ^Client) - Frees client state and owned caches.

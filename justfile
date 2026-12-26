@@ -97,6 +97,11 @@ build-onaz:
 # Validate the canonical YAML documentation catalog
 docs-validate: build-onaz
     ./{{ onaz_bin }} docs validate
+    ./{{ onaz_bin }} docs check-examples
+
+# Compile every package's AI guide example
+docs-check-examples: build-onaz
+    ./{{ onaz_bin }} docs check-examples
 
 # Regenerate embedded docs, rebuild the CLI, and export website/LLM data
 docs-gen: build-onaz

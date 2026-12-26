@@ -21,6 +21,7 @@ Docs commands (also available under man):
   llms.txt                   Print the concise llms.txt index
   llms-full.txt              Print the complete llms.txt manual
   validate [--content-dir <dir>]
+  check-examples [--content-dir <dir>]
   export [--content-dir <dir>] [--json <path>]
          [--llms-dir <dir>]
   codegen [--content-dir <dir>] [--out <path>]

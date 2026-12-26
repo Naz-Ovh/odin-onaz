@@ -1,0 +1,198 @@
+// Compiles and optionally runs the AI guide examples with the project vet flags.
+package main
+
+import "base:runtime"
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import docs_ir "../docs_ir"
+
+@(private)
+DOC_EXAMPLE_WRAPPER :: `package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+
+main :: proc() {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	context.allocator = mem.tracking_allocator(&track)
+	example_main()
+	if len(track.allocation_map) > 0 {
+		fmt.eprintfln("leaked %d allocations", len(track.allocation_map))
+		for _, entry in track.allocation_map {
+			fmt.eprintfln("  %v bytes at %v", entry.size, entry.location)
+		}
+		os.exit(1)
+	}
+}
+`
+
+@(private)
+append_example_flags :: proc(cmd: ^[dynamic]string) {
+	append(cmd, "-vet", "-vet-style", "-vet-semicolon", "-vet-tabs", "-vet-using-param")
+	append(cmd, "-vet-nil-deref", "-vet-uninitialized", "-vet-atomic-access", "-disallow-do", "-warnings-as-errors")
+}
+
+@(private)
+run_example_process :: proc(cmd: []string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
+	state, stdout, stderr, perr := os.process_exec(os.Process_Desc{command = cmd}, allocator)
+	defer {
+		delete(stdout, allocator)
+		delete(stderr, allocator)
+	}
+	if perr != nil {
+		return fmt.aprintf("cannot run %s: %v", cmd[0], perr, allocator = allocator), false
+	}
+	if !state.exited || !state.success || state.exit_code != 0 {
+		return fmt.aprintf("%s exited %d\n%s%s", cmd[0], state.exit_code, string(stdout), string(stderr), allocator = allocator), false
+	}
+	return "", true
+}
+
+@(private)
+rename_example_main :: proc(source: string, allocator: runtime.Allocator) -> (string, bool) {
+	marker := "main :: proc"
+	index := strings.index(source, marker)
+	if index < 0 {
+		return "", false
+	}
+	b: strings.Builder
+	strings.builder_init(&b, allocator)
+	strings.write_string(&b, source[:index])
+	strings.write_string(&b, "example_main :: proc")
+	strings.write_string(&b, source[index + len(marker):])
+	return strings.to_string(b), true
+}
+
+@(private)
+write_example_file :: proc(dir, name, content: string, allocator: runtime.Allocator) -> bool {
+	path, jerr := filepath.join({dir, name}, allocator)
+	if jerr != nil {
+		return false
+	}
+	defer delete(path, allocator)
+	return os.write_entire_file(path, content) == nil
+}
+
+@(private)
+check_ai_example_compile :: proc(source: string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
+	temp_dir, derr := os.make_directory_temp("", "onaz-ai-example-*", allocator)
+	if derr != nil {
+		return fmt.aprintf("cannot create temp directory: %v", derr, allocator = allocator), false
+	}
+	defer {
+		_ = os.remove_all(temp_dir)
+		delete(temp_dir, allocator)
+	}
+	if !write_example_file(temp_dir, "main.odin", source, allocator) {
+		return fmt.aprintf("cannot write example", allocator = allocator), false
+	}
+	cmd: [dynamic]string
+	cmd.allocator = allocator
+	defer delete(cmd)
+	append(&cmd, "odin", "check", temp_dir, "-collection:onaz=lib")
+	append_example_flags(&cmd)
+	return run_example_process(cmd[:], allocator)
+}
+
+@(private)
+run_ai_example :: proc(source: string, allocator: runtime.Allocator) -> (message: string, ok: bool) {
+	temp_dir, derr := os.make_directory_temp("", "onaz-ai-example-*", allocator)
+	if derr != nil {
+		return fmt.aprintf("cannot create temp directory: %v", derr, allocator = allocator), false
+	}
+	defer {
+		_ = os.remove_all(temp_dir)
+		delete(temp_dir, allocator)
+	}
+	transformed, transformed_ok := rename_example_main(source, allocator)
+	if !transformed_ok {
+		return fmt.aprintf("example has no main proc to run", allocator = allocator), false
+	}
+	defer delete(transformed, allocator)
+	if !write_example_file(temp_dir, "example.odin", transformed, allocator) {
+		return fmt.aprintf("cannot write example", allocator = allocator), false
+	}
+	if !write_example_file(temp_dir, "wrapper.odin", DOC_EXAMPLE_WRAPPER, allocator) {
+		return fmt.aprintf("cannot write wrapper", allocator = allocator), false
+	}
+	bin_name := "example.bin"
+	when ODIN_OS == .Windows {
+		bin_name = "example.exe"
+	}
+	bin_path, jerr := filepath.join({temp_dir, bin_name}, allocator)
+	if jerr != nil {
+		return fmt.aprintf("cannot build example binary path", allocator = allocator), false
+	}
+	defer delete(bin_path, allocator)
+	build_cmd: [dynamic]string
+	build_cmd.allocator = allocator
+	defer delete(build_cmd)
+	append(&build_cmd, "odin", "build", temp_dir, "-collection:onaz=lib")
+	append_example_flags(&build_cmd)
+	out_flag := fmt.aprintf("-out:%s", bin_path, allocator = allocator)
+	defer delete(out_flag, allocator)
+	append(&build_cmd, out_flag)
+	build_message, built := run_example_process(build_cmd[:], allocator)
+	if !built {
+		return build_message, false
+	}
+	if len(build_message) > 0 {
+		delete(build_message, allocator)
+	}
+	run_cmd := []string{bin_path}
+	return run_example_process(run_cmd, allocator)
+}
+
+// check_ai_examples compiles each package's ai.example and runs the ones marked example_runs.
+@(require_results)
+check_ai_examples :: proc(cat: ^docs_ir.Catalog, allocator := context.allocator) -> (report: string, ok: bool) {
+	b: strings.Builder
+	strings.builder_init(&b, allocator)
+	if cat == nil {
+		return strings.to_string(b), true
+	}
+	checked := 0
+	ran := 0
+	compile_only := 0
+	failed := 0
+	for group in cat.package_groups {
+		for pkg in group.packages {
+			ai, has_ai := pkg.ai.?
+			if !has_ai {
+				continue
+			}
+			checked += 1
+			runs := false
+			if value, has_runs := ai.example_runs.?; has_runs {
+				runs = value
+			}
+			message: string
+			passed: bool
+			if runs {
+				ran += 1
+				message, passed = run_ai_example(ai.example, allocator)
+			} else {
+				compile_only += 1
+				message, passed = check_ai_example_compile(ai.example, allocator)
+			}
+			if !passed {
+				failed += 1
+				fmt.sbprintf(&b, "%s: %s\n", pkg.import_path, message)
+			}
+			if len(message) > 0 {
+				delete(message, allocator)
+			}
+		}
+	}
+	if failed > 0 {
+		fmt.sbprintf(&b, "%d of %d AI examples failed (%d run, %d compile-only)\n", failed, checked, ran, compile_only)
+		return strings.to_string(b), false
+	}
+	fmt.sbprintf(&b, "ok: %d AI examples checked (%d run, %d compile-only)\n", checked, ran, compile_only)
+	return strings.to_string(b), true
+}

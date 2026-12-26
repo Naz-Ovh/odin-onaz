@@ -59,3 +59,45 @@ example: |
   defer client.client_destroy(&c)
   bal, err := client.erc20_balance_of(&c, token, owner)
   _ = bal; _ = err
+ai:
+  purpose: "High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests."
+  use_when: "Use when an application needs one client over chain/evm/rpc for transactions, ERC-20/721/1155 calls, Multicall3 or the wallet request bridge."
+  not_when: "Not for pure ABI encoding, standalone transaction encoding or transport setup; use chain/evm/abi, chain/evm/tx and chain/evm/rpc directly for those."
+  memory: "Caller owns the allocator and every returned value. Pair client_init with defer client_destroy, free calldata, receipts, JSON and decoded values with their destroy/delete procs, and call error_destroy on errors that may own Rpc_Error or Revert."
+  errors: "Error is a tagged union of Client_Error, Eip1193_Error, Revert and lower-layer errors. Invalid params return Invalid_Params, fee overflow returns Fee_Overflow, and error_code maps wallet failures to EIP-1193 codes."
+  example_runs: false
+  example: |
+    package main
+    import "core:fmt"
+    import "onaz:chain/evm/client"
+    import rpc "onaz:chain/evm/rpc"
+    import types "onaz:chain/evm/types"
+    main :: proc() {
+    	token, terr := types.address_from_hex("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")
+    	owner, oerr := types.address_from_hex("0xd8da6bf26964af9d7eed9e03e53415d37aa96045")
+    	if terr != .None || oerr != .None {
+    		fmt.eprintln("bad address")
+    		return
+    	}
+    	c := client.client_init(rpc.client_init(rpc.http_transport_init("https://eth.llamarpc.com")))
+    	defer client.client_destroy(&c)
+    	bal, berr := client.erc20_balance_of(&c, token, owner)
+    	if berr != nil {
+    		fmt.eprintln("balance failed:", berr)
+    		client.error_destroy(&berr)
+    		return
+    	}
+    	dec, derr := client.erc20_decimals(&c, token)
+    	if derr != nil {
+    		fmt.eprintln("decimals failed:", derr)
+    		client.error_destroy(&derr)
+    		return
+    	}
+    	text := types.format_units(bal, dec)
+    	defer delete(text)
+    	fmt.printfln("balance: %s (decimals %d)", text, dec)
+    }
+  mistakes:
+    - "Calling a wallet signing method without client_set_approval_hook -> install the hook first, otherwise the request fails with code 4001."
+    - "Passing a Client by value to helpers -> keep the Client value stable and pass its address; call client_destroy when done."
+    - "Dropping an error that may carry Rpc_Error or Revert -> call error_destroy before returning."

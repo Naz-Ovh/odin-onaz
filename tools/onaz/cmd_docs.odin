@@ -16,6 +16,7 @@ Admin_Mode :: enum {
 	Validate,
 	Export,
 	Codegen,
+	Check_Examples,
 }
 Admin_Options :: struct {
 	content_dir: string,
@@ -203,6 +204,8 @@ admin_label :: proc(mode: Admin_Mode) -> string {
 		return "export"
 	case .Codegen:
 		return "codegen"
+	case .Check_Examples:
+		return "check-examples"
 	}
 	return ""
 }
@@ -511,8 +514,29 @@ cmd_export :: proc(args: []string) -> int {
 	return 0
 }
 
+@(require_results)
+cmd_check_examples :: proc(args: []string) -> int {
+	opts, ok := parse_admin_args(args, .Check_Examples)
+	if !ok {
+		return 2
+	}
+	lc, loaded := load_validated_live(opts.content_dir, "check-examples")
+	if !loaded {
+		return 1
+	}
+	defer docs_ir.loaded_catalog_destroy(&lc)
+	report, passed := check_ai_examples(&lc.catalog)
+	defer delete(report)
+	if !passed {
+		fmt.eprint(report)
+		return 1
+	}
+	fmt.print(report)
+	return 0
+}
+
 print_docs_help :: proc() {
-	fmt.println("usage: onaz docs [index|details|pkg|packages|search|llms.txt|llms-full.txt|validate|export|codegen] [args...]")
+	fmt.println("usage: onaz docs [index|details|pkg|packages|search|llms.txt|llms-full.txt|validate|check-examples|export|codegen] [args...]")
 	fmt.println("       onaz man is an alias for onaz docs")
 	fmt.println("Read commands accept --content-dir <dir> to load live YAML instead of the embedded catalog.")
 }
@@ -540,6 +564,8 @@ run_docs :: proc(args: []string) -> int {
 		return cmd_read_llms(rest, true)
 	case "validate":
 		return cmd_validate(rest)
+	case "check-examples":
+		return cmd_check_examples(rest)
 	case "export":
 		return cmd_export(rest)
 	case "codegen":

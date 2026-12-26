@@ -195,3 +195,40 @@ example: |
       out, merr := njson.marshal_string(cfg)
       if merr == .None { defer delete(out) }
   }
+ai:
+  purpose: "Parse and emit RFC 8259 JSON through a zero-allocation cursor, a flat DOM or direct struct marshal/unmarshal."
+  use_when: "Use when decoding JSON into known structs, streaming large documents with a cursor, or needing zero-copy strings without a dependency."
+  not_when: "Not for schema validation, JSONPath queries or editable JSON trees; use a DOM parser or a schema library for those."
+  memory: "Caller owns all allocators. document_destroy frees the node tape and unescaped-string buffer; clean strings borrow src and escaped strings live in the Document or cursor scratch. Free marshal output with the allocator that produced it."
+  errors: "parse and cursor calls return Error with code, byte offset, line, column and message. unmarshal returns Unmarshal_Error with kind and field path; marshal returns Marshal_Error."
+  example_runs: true
+  example: |
+    package main
+
+    import "core:fmt"
+    import "onaz:encoding/njson"
+
+    Config :: struct {
+    	host: string `json:"host"`,
+    	port: int    `json:"port"`,
+    }
+
+    main :: proc() {
+    	cfg: Config
+    	if err := njson.unmarshal_string(`{"host":"localhost","port":8080}`, &cfg); err.kind != .None {
+    		fmt.eprintln("unmarshal:", err.kind)
+    		return
+    	}
+    	defer delete(cfg.host)
+    	out, merr := njson.marshal_string(cfg)
+    	if merr != .None {
+    		fmt.eprintln("marshal:", merr)
+    		return
+    	}
+    	defer delete(out)
+    	fmt.println(out)
+    }
+  mistakes:
+    - "Parsing into a Document just to read one field -> use a Cursor with cursor_find_field and skip the rest."
+    - "Keeping string slices after src is reused or freed -> copy them or keep src alive until the values are consumed."
+    - "Ignoring the error on parse or unmarshal -> check the error code or kind before using the result."

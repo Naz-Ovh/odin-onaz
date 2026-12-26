@@ -257,3 +257,9 @@ Cross-platform packaging and SquashFS builders, cron scheduling and bounded task
 - **js** (`onaz:js`): Sandboxed QuickJS-ng engine with limits, typed values, bytecode, and host callbacks.
 - **applog** (`onaz:log`): Central rotating application log file with structured fields, multiple outputs, JSON lines, and URL redaction.
 
+
+## AI Guides
+
+- [onaz:net/http](https://odin-onaz.com/packages/net/http): Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier.
+- [onaz:encoding/njson](https://odin-onaz.com/packages/encoding/njson): Parse and emit RFC 8259 JSON through a zero-allocation cursor, a flat DOM or direct struct marshal/unmarshal.
+- [onaz:chain/evm/client](https://odin-onaz.com/packages/chain/evm/client): High-level EVM client for filling, signing and sending transactions, ABI contract calls, token helpers and EIP-1193 wallet requests.

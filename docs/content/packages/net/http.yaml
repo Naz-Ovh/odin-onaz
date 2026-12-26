@@ -202,3 +202,40 @@ example: |
       defer delete(body, context.allocator)
     }
   }
+ai:
+  purpose: "Synchronous HTTP/1.1 client with one-call body helpers, a streaming Result body and a low-level Conn tier."
+  use_when: "Use for blocking HTTP requests where the caller owns allocators and buffers, including streaming bodies, ranges, redirects, proxies, cookies and connection pooling."
+  not_when: "Not for non-blocking or event-loop work; calls block up to socket timeouts. Use an async HTTP client or a server package for concurrent serving."
+  memory: "Caller owns all allocations. Free returned bodies with delete(body, allocator), destroy Results with result_destroy and release Response headers with free_response. Streaming chunks borrow buffers until the next body call."
+  errors: "Error is a union carrying Http_Error values such as Bad_Status, Body_Too_Large, Timed_Out and Eof, plus network, TLS and allocator errors."
+  example_runs: false
+  example: |
+    package main
+
+    import "core:fmt"
+    import "core:time"
+    import "onaz:net/http"
+
+    main :: proc() {
+    	res, err := http.request(.GET, "https://example.com/", nil, {timeout = 5 * time.Second})
+    	if err != nil {
+    		fmt.eprintln("request failed:", err)
+    		return
+    	}
+    	defer http.result_destroy(&res)
+    	if res.status != 200 {
+    		fmt.printfln("unexpected status: %d %s", res.status, res.reason)
+    		return
+    	}
+    	body, berr := http.body_read_all(&res)
+    	if berr != nil {
+    		fmt.eprintln("read body failed:", berr)
+    		return
+    	}
+    	defer delete(body)
+    	fmt.printfln("200 OK, %d bytes", len(body))
+    }
+  mistakes:
+    - "Forgetting to free a response body -> delete the owned body or defer result_destroy on streaming Results."
+    - "Assuming request only returns 2xx responses -> check res.status; request returns any response status."
+    - "Copying a Conn after dial -> keep the Conn in place and close it with http.close."

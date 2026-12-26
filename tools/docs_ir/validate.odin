@@ -358,7 +358,56 @@ validate_api_items :: proc(pkg: ^Package_Spec, issues: ^[dynamic]string, allocat
 			add_issuef(issues, allocator, "package %q api item is missing signature", pkg.import_path)
 		}
 		if len(item.brief) == 0 {
-			add_issuef(issues, allocator, "package %q api item %q is missing brief", pkg.import_path, item.name)
+			add_issuef(issues, allocator, "package %q api item is missing brief", pkg.import_path)
+		}
+	}
+}
+
+@(private)
+validate_ai_guide :: proc(
+	pkg: ^Package_Spec,
+	ai: Ai_Guide,
+	issues: ^[dynamic]string,
+	allocator: runtime.Allocator,
+) {
+	if len(ai.purpose) == 0 {
+		add_issuef(issues, allocator, "package %q ai.purpose is required", pkg.import_path)
+	}
+	if len(ai.use_when) == 0 {
+		add_issuef(issues, allocator, "package %q ai.use_when is required", pkg.import_path)
+	}
+	if len(ai.not_when) == 0 {
+		add_issuef(issues, allocator, "package %q ai.not_when is required", pkg.import_path)
+	}
+	if len(ai.memory) == 0 {
+		add_issuef(issues, allocator, "package %q ai.memory is required", pkg.import_path)
+	}
+	if len(ai.errors) == 0 {
+		add_issuef(issues, allocator, "package %q ai.errors is required", pkg.import_path)
+	}
+	if _, has_runs := ai.example_runs.?; !has_runs {
+		add_issuef(issues, allocator, "package %q ai.example_runs is required", pkg.import_path)
+	}
+	if len(ai.example) == 0 {
+		add_issuef(issues, allocator, "package %q ai.example is required", pkg.import_path)
+	} else {
+		text := strings.trim_right_space(ai.example)
+		lines := 1
+		for i in 0 ..< len(text) {
+			if text[i] == '\n' {
+				lines += 1
+			}
+		}
+		if lines > 30 {
+			add_issuef(issues, allocator, "package %q ai.example exceeds 30 lines", pkg.import_path)
+		}
+	}
+	if len(ai.mistakes) < 2 || len(ai.mistakes) > 4 {
+		add_issuef(issues, allocator, "package %q ai.mistakes needs 2 to 4 items", pkg.import_path)
+	}
+	for item in ai.mistakes {
+		if len(item) == 0 {
+			add_issuef(issues, allocator, "package %q ai.mistakes has an empty item", pkg.import_path)
 		}
 	}
 }
@@ -420,6 +469,9 @@ validate_package_group :: proc(
 			}
 		}
 		validate_api_items(pkg, issues, allocator)
+		if ai, has_ai := pkg.ai.?; has_ai {
+			validate_ai_guide(pkg, ai, issues, allocator)
+		}
 	}
 }
 
@@ -469,5 +521,6 @@ validate_catalog :: proc(cat: ^Catalog, allocator := context.allocator) -> ([]st
 	validate_page_blocks(cat, all_pages, &issues, allocator)
 	validate_package_groups(cat, &issues, allocator)
 	validate_unlisted_package_files(cat, &issues, allocator)
+	validate_package_sources(cat, &issues, allocator)
 	return issues[:], len(issues) == 0
 }

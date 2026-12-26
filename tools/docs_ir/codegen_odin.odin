@@ -446,6 +446,31 @@ emit_package_spec :: proc(g: ^Codegen, pkg: ^Package_Spec) -> string {
 	if len(pkg.api) > 0 {
 		fmt.sbprintf(&b, ", api = %s", api)
 	}
+	if ai, has_ai := pkg.ai.?; has_ai {
+		ai_b: strings.Builder
+		strings.builder_init(&ai_b, g.scratch_alloc)
+		strings.write_string(&ai_b, "docs_ir.Ai_Guide{purpose = ")
+		write_odin_string(&ai_b, ai.purpose)
+		strings.write_string(&ai_b, ", use_when = ")
+		write_odin_string(&ai_b, ai.use_when)
+		strings.write_string(&ai_b, ", not_when = ")
+		write_odin_string(&ai_b, ai.not_when)
+		strings.write_string(&ai_b, ", memory = ")
+		write_odin_string(&ai_b, ai.memory)
+		strings.write_string(&ai_b, ", errors = ")
+		write_odin_string(&ai_b, ai.errors)
+		if runs, has := ai.example_runs.?; has {
+			fmt.sbprintf(&ai_b, ", example_runs = %v", runs)
+		}
+		strings.write_string(&ai_b, ", example = ")
+		write_odin_string(&ai_b, ai.example)
+		if len(ai.mistakes) > 0 {
+			mistakes := emit_string_slice(g, ai.mistakes)
+			fmt.sbprintf(&ai_b, ", mistakes = %s", mistakes)
+		}
+		strings.write_byte(&ai_b, '}')
+		fmt.sbprintf(&b, ", ai = %s", strings.to_string(ai_b))
+	}
 	strings.write_byte(&b, '}')
 	return strings.to_string(b)
 }

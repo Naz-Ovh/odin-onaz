@@ -338,6 +338,29 @@ render_packages :: proc(cat: ^Catalog, group_filter := "", allocator := context.
 	return strings.to_string(b)
 }
 
+@(private)
+write_ai_guide_markdown :: proc(b: ^strings.Builder, ai: Ai_Guide) {
+	strings.write_string(b, "## AI Guide\n\n")
+	fmt.sbprintf(b, "Purpose: %s\n\n", ai.purpose)
+	fmt.sbprintf(b, "Use when: %s\n\n", ai.use_when)
+	fmt.sbprintf(b, "Not when: %s\n\n", ai.not_when)
+	fmt.sbprintf(b, "Memory: %s\n\n", ai.memory)
+	fmt.sbprintf(b, "Errors: %s\n\n", ai.errors)
+	if runs, has := ai.example_runs.?; has {
+		fmt.sbprintf(b, "Example runs in check: %v\n\n", runs)
+	}
+	strings.write_string(b, "### Example\n\n```odin\n")
+	strings.write_string(b, ai.example)
+	if len(ai.example) > 0 && ai.example[len(ai.example) - 1] != '\n' {
+		strings.write_byte(b, '\n')
+	}
+	strings.write_string(b, "```\n\n### Mistakes\n\n")
+	for item in ai.mistakes {
+		fmt.sbprintf(b, "- %s\n", item)
+	}
+	strings.write_byte(b, '\n')
+}
+
 // render_package_detail renders one package and its API summary.
 render_package_detail :: proc(cat: ^Catalog, pkg: ^Package_Spec, group: ^Package_Group, allocator := context.allocator) -> string {
 	b: strings.Builder
@@ -372,6 +395,9 @@ render_package_detail :: proc(cat: ^Catalog, pkg: ^Package_Spec, group: ^Package
 		fmt.sbprintf(&b, "- Guide: %s\n", pkg.guide)
 	}
 	strings.write_byte(&b, '\n')
+	if ai, has_ai := pkg.ai.?; has_ai {
+		write_ai_guide_markdown(&b, ai)
+	}
 	if len(pkg.highlights) > 0 {
 		strings.write_string(&b, "## Highlights\n\n")
 		for item in pkg.highlights {
@@ -559,6 +585,33 @@ write_llms_txt_body :: proc(b: ^strings.Builder, cat: ^Catalog, allocator: runti
 		}
 		strings.write_byte(b, '\n')
 	}
+	ai_count := 0
+	for group in cat.package_groups {
+		for pkg in group.packages {
+			if _, has_ai := pkg.ai.?; has_ai {
+				ai_count += 1
+			}
+		}
+	}
+	if ai_count == 0 {
+		return
+	}
+	strings.write_string(b, "\n## AI Guides\n\n")
+	base := strings.trim_right(cat.site.base_url, "/")
+	for group in cat.package_groups {
+		for pkg in group.packages {
+			ai, has_ai := pkg.ai.?
+			if !has_ai {
+				continue
+			}
+			rel := strings.trim_prefix(pkg.import_path, "onaz:")
+			if len(base) > 0 {
+				fmt.sbprintf(b, "- [%s](%s/packages/%s): %s\n", pkg.import_path, base, rel, ai.purpose)
+			} else {
+				fmt.sbprintf(b, "- [%s](/packages/%s): %s\n", pkg.import_path, rel, ai.purpose)
+			}
+		}
+	}
 }
 
 // render_llms_txt emits the concise llms.txt index.
@@ -595,6 +648,9 @@ write_llms_package :: proc(b: ^strings.Builder, pkg: ^Package_Spec) {
 			fmt.sbprintf(b, "- %s\n", item)
 		}
 		strings.write_byte(b, '\n')
+	}
+	if ai, has_ai := pkg.ai.?; has_ai {
+		write_ai_guide_markdown(b, ai)
 	}
 	if len(pkg.api) > 0 {
 		for item in pkg.api {

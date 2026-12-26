@@ -1,6 +1,7 @@
 // Tests for the embedded catalog and CLI helpers.
 package main
 
+import "core:strings"
 import "core:testing"
 import docs_ir "../docs_ir"
 
@@ -93,4 +94,43 @@ test_cli_helpers :: proc(t: ^testing.T) {
 	testing.expect(t, skip_output(""))
 	testing.expect(t, skip_output("none"))
 	testing.expect(t, !skip_output("docs/website/static"))
+}
+
+@(test)
+test_ai_example_run_reports_leak :: proc(t: ^testing.T) {
+	ai := docs_ir.Ai_Guide{
+		example = "package main\n\nmain :: proc() {\n\tp := new(int)\n\t_ = p\n}\n",
+		example_runs = true,
+	}
+	packages := [1]docs_ir.Package_Spec{
+		{import_path = "onaz:ui", name = "ui", ai = ai},
+	}
+	groups := [1]docs_ir.Package_Group{
+		{id = "ui", title = "UI", description = "Widgets", packages = packages[:]},
+	}
+	cat := docs_ir.Catalog{package_groups = groups[:]}
+	report, passed := check_ai_examples(&cat, context.allocator)
+	defer delete(report, context.allocator)
+	testing.expect(t, !passed)
+	testing.expect(t, strings.contains(report, "onaz:ui"))
+	testing.expect(t, strings.contains(report, "leaked"))
+}
+
+@(test)
+test_ai_example_check_reports_broken_example :: proc(t: ^testing.T) {
+	ai := docs_ir.Ai_Guide{
+		example = "package main\n\nmain :: proc() {\n\tundefined_ai_example_symbol()\n}\n",
+	}
+	packages := [1]docs_ir.Package_Spec{
+		{import_path = "onaz:ui", name = "ui", ai = ai},
+	}
+	groups := [1]docs_ir.Package_Group{
+		{id = "ui", title = "UI", description = "Widgets", packages = packages[:]},
+	}
+	cat := docs_ir.Catalog{package_groups = groups[:]}
+	report, passed := check_ai_examples(&cat, context.allocator)
+	defer delete(report, context.allocator)
+	testing.expect(t, !passed)
+	testing.expect(t, strings.contains(report, "onaz:ui"))
+	testing.expect(t, strings.contains(report, "undefined_ai_example_symbol"))
 }

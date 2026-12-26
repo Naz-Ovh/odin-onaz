@@ -155,6 +155,17 @@ Api_Item :: struct {
 	example: string,
 }
 
+Ai_Guide :: struct {
+	purpose:      string,
+	use_when:     string,
+	not_when:     string,
+	memory:       string,
+	errors:       string,
+	example:      string,
+	example_runs: Maybe(bool),
+	mistakes:     []string,
+}
+
 Package_Spec :: struct {
 	import_path: string,
 	name:        string,
@@ -169,6 +180,7 @@ Package_Spec :: struct {
 	depends:     []string,
 	highlights:  []string,
 	api:         []Api_Item,
+	ai:          Maybe(Ai_Guide),
 }
 
 Package_Group :: struct {

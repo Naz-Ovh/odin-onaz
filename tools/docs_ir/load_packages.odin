@@ -51,6 +51,48 @@ decode_api_items :: proc(c: ^Decode_Ctx, node: yaml.Node_Id) -> ([]Api_Item, Loa
 }
 
 @(private)
+decode_ai_guide :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id) -> (Ai_Guide, Load_Error) {
+	ai: Ai_Guide
+	err: Load_Error
+	ai.purpose, err = map_string(c, map_id, "purpose")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	ai.use_when, err = map_string(c, map_id, "use_when")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	ai.not_when, err = map_string(c, map_id, "not_when")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	ai.memory, err = map_string(c, map_id, "memory")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	ai.errors, err = map_string(c, map_id, "errors")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	if runs_node := map_val_id(c, map_id, "example_runs"); runs_node != yaml.NO_NODE {
+		runs, rerr := map_bool(c, map_id, "example_runs", false)
+		if len(rerr.message) > 0 {
+			return ai, rerr
+		}
+		ai.example_runs = runs
+	}
+	ai.example, err = map_string(c, map_id, "example")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	ai.mistakes, err = map_string_seq(c, map_id, "mistakes")
+	if len(err.message) > 0 {
+		return ai, err
+	}
+	return ai, {}
+}
+
+@(private)
 decode_package_spec :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id) -> (Package_Spec, Load_Error) {
 	pkg: Package_Spec
 	err: Load_Error
@@ -110,6 +152,13 @@ decode_package_spec :: proc(c: ^Decode_Ctx, map_id: yaml.Node_Id) -> (Package_Sp
 		if len(err.message) > 0 {
 			return pkg, err
 		}
+	}
+	if ai_node := map_val_id(c, map_id, "ai"); ai_node != yaml.NO_NODE {
+		ai, aerr := decode_ai_guide(c, ai_node)
+		if len(aerr.message) > 0 {
+			return pkg, aerr
+		}
+		pkg.ai = ai
 	}
 	return pkg, {}
 }

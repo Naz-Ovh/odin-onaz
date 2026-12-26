@@ -152,12 +152,26 @@ highlights:
   - "Low memory"
   - "Fast"
 api:
-  - name: "init"
-    sig: ":: proc()"
-    brief: "Initializes UI."
-    details: "Call once on the owner thread before the first frame."
-    example: "ui.init()"
-example: "ui.init()"
+  - name: "button"
+    sig: "button :: proc(ctx: ^Context, id, text: string) -> (bool, Error)"
+    brief: "Draws a button."
+    details: "Call during a frame build before frame_end."
+    example: "ui.button()"
+ai:
+  purpose: "Example UI package."
+  use_when: "When testing documentation fixtures."
+  not_when: "Never for production code."
+  memory: "Caller owns the storage passed to context_init."
+  errors: "Errors are returned by value."
+  example_runs: false
+  example: |
+    package main
+
+    main :: proc() {}
+  mistakes:
+    - "Applying effects before commit -> stage them and apply after frame_end."
+    - "Using hidden allocation -> pass caller-owned storage."
+example: "ui.button()"
 `
 
 TEST_CANVAS_PACKAGE_YAML :: `
@@ -548,7 +562,7 @@ test_cli_rendering_and_llms :: proc(t: ^testing.T) {
 	detail := render_package_detail(cat, pkg, group, context.allocator)
 	defer delete(detail, context.allocator)
 	testing.expect(t, strings.contains(detail, "Core UI widgets."))
-	testing.expect(t, strings.contains(detail, "ui.init()"))
+	testing.expect(t, strings.contains(detail, "ui.button()"))
 	testing.expect(t, strings.contains(detail, "## API"))
 
 	search_page := render_search(cat, "NESTED", context.allocator)
@@ -660,8 +674,8 @@ test_details_and_example_exports :: proc(t: ^testing.T) {
 	testing.expect_value(t, pkg.details, "Retained-tree widgets with one layout, hit-test and paint pass per frame.")
 	testing.expect_value(t, len(pkg.api), 1)
 	api := pkg.api[0]
-	testing.expect_value(t, api.details, "Call once on the owner thread before the first frame.")
-	testing.expect_value(t, api.example, "ui.init()")
+	testing.expect_value(t, api.details, "Call during a frame build before frame_end.")
+	testing.expect_value(t, api.example, "ui.button()")
 
 	json_text := render_site_json(cat, context.allocator)
 	defer delete(json_text, context.allocator)

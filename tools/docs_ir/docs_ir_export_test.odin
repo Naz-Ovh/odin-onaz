@@ -149,7 +149,7 @@ verify_codegen_output :: proc(t: ^testing.T, cat: ^Catalog, root: string) {
 		"docs_ir.Accordions_Block",
 		"docs_ir.Do_Dont_Block",
 		"docs_ir.Package_Group_Block",
-		"ui.init()",
+		"ui.button()",
 	}
 	for needle in gen_checks {
 		if !strings.contains(gen_text, needle) {
