@@ -11,6 +11,9 @@ import "core:os"
 
 USAGE :: "usage: native_libs [all|js|secp256k1]"
 
+// BUILD_CACHE_DIR is where `odin build -internal-cached` keeps finished builds.
+BUILD_CACHE_DIR :: ".odin-cache"
+
 main :: proc() {
 	when ODIN_DEBUG {
 		track: mem.Tracking_Allocator
@@ -39,6 +42,10 @@ run :: proc(args: []string) -> int {
 		return 2
 	}
 	code := 0
+	// Odin's build cache does not notice a changed C library.
+	defer if err := os.remove_all(BUILD_CACHE_DIR); err != nil && err != .Not_Exist {
+		fmt.eprintfln("native_libs: delete %s yourself: %v", BUILD_CACHE_DIR, err)
+	}
 	for pin in PINS {
 		if choice == "all" || pin.target == choice {
 			if !build_target(pin) {

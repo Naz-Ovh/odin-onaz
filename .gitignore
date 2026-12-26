@@ -12,6 +12,9 @@
 /onaz-setup-demo.exe
 /.playground-build/
 
+# odin build cache (-internal-cached)
+/.odin-cache/
+
 # odin test binaries and worker scratch
 *.bin
 /build/

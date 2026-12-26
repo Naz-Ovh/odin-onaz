@@ -23,6 +23,9 @@ exe_suffix := if os() == "windows" { ".exe" } else { "" }
 bin := "onaz-playground" + exe_suffix
 demo_bin := "onaz-setup-demo" + exe_suffix
 onaz_bin := "onaz" + exe_suffix
+# Reuse the last build when nothing changed (.odin-cache). Odin does not notice
+# a changed C library, so native-libs deletes the cache. Not for release builds.
+cached := "-internal-cached"
 vet := "-vet -vet-style -vet-semicolon -vet-tabs -vet-using-param -vet-nil-deref -vet-uninitialized -vet-atomic-access -disallow-do -warnings-as-errors"
 
 # List recipes
@@ -52,7 +55,7 @@ playground *args: build-playground
 
 # Build the playground executable into packages/onaz/
 build-playground:
-    odin build playground -collection:onaz=lib -thread-count:6 -out:{{ bin }}
+    odin build playground -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ bin }}
 
 # Build and run the reusable pack/setup_ui demo (--dark, --installed, --fail)
 [linux]
@@ -72,7 +75,7 @@ setup-demo *args: build-setup-demo
 
 # Build the reusable pack/setup_ui demo executable into packages/onaz/
 build-setup-demo:
-    odin build tools/setup_demo -collection:onaz=lib -thread-count:6 -out:{{ demo_bin }}
+    odin build tools/setup_demo -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ demo_bin }}
 
 # Build and run the onaz documentation CLI
 [linux]
@@ -92,7 +95,7 @@ onaz *args: build-onaz
 
 # Build the onaz CLI binary into the repo root
 build-onaz:
-    odin build tools/onaz -collection:onaz=lib -thread-count:6 -out:{{ onaz_bin }}
+    odin build tools/onaz -collection:onaz=lib {{ cached }} -thread-count:6 -out:{{ onaz_bin }}
 
 # Validate the canonical YAML documentation catalog
 docs-validate: build-onaz
@@ -119,26 +122,26 @@ docs-build: docs-gen
 
 # Type-check every package in the collection (host OS only)
 check:
-    odin run tools/gate -collection:onaz=lib -- check
+    odin run tools/gate -collection:onaz=lib {{ cached }} -- check
 
 # Type-check every package for Windows and macOS (arm64)
 check-cross:
-    odin run tools/gate -collection:onaz=lib -- check-cross
+    odin run tools/gate -collection:onaz=lib {{ cached }} -- check-cross
 
 # Type-check the WASM-safe pure packages for js_wasm32 (test files excluded)
 check-wasm:
-    odin run tools/gate -collection:onaz=lib -- check-wasm
+    odin run tools/gate -collection:onaz=lib {{ cached }} -- check-wasm
 
 # Run every package's tests (only packages with *_test.odin).
 # ONAZ_SKIP_COMPOSITOR_SMOKE=1 just test skips the platform
 # live-compositor smoke tests (README.md).
 test:
-    odin run tools/gate -collection:onaz=lib -- test
+    odin run tools/gate -collection:onaz=lib {{ cached }} -- test
 
 # Test only packages changed since their tests last passed, plus the
 # packages that import them. --list shows them without testing.
 test-changed *args:
-    odin run tools/test_changed -collection:onaz=lib -- {{ args }}
+    odin run tools/test_changed -collection:onaz=lib {{ cached }} -- {{ args }}
 
 # tools/native_libs; args: all|js|secp256k1 (default all).
 # Fetch the pinned C sources and build the native archives
