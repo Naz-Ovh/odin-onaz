@@ -363,7 +363,7 @@ specimen_color_picker :: proc(s: ^State) {
 	ui.row(&s.ctx, {id = "spec-color-anchor", gap = 8, pad = 0})
 	ui.label(&s.ctx, "Color")
 	hexs := color_picker.format_hex(color_picker.color(&s.w3.picker), s.w3.color_show_alpha, buf[:])
-	if ui.button(&s.ctx, hexs, {id = "spec-color-button", grow = 1, align = .Start, disabled = s.w3.color_disabled}) && !s.w3.color_disabled {
+	if ui.button(&s.ctx, hexs, {id = "spec-color-button", grow = 1, align = .Start, disabled = s.w3.color_disabled, style = {pad_x = COLOR_CHIP_ROOM}}) && !s.w3.color_disabled {
 		color_picker.open_popover(&s.w3.picker)
 		note(s, "Color picker opened")
 	}
@@ -445,6 +445,9 @@ wave3_cursor_kind :: proc(s: ^State) -> (ui.Cursor_Kind, bool) {
 	ck := color_picker.cursor_kind(&s.w3.picker, wave3_color_config(s))
 	return ck, ck == .Pointer
 }
+
+// COLOR_CHIP_ROOM is the padding that keeps the hex text clear of the disc.
+COLOR_CHIP_ROOM :: 32
 
 // record_color_button_chip records the swatch disc inside the Color Preview Button.
 record_color_button_chip :: proc(s: ^State, l: ^dl.List, btn: canvas.Rect) {

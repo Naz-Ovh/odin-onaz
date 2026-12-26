@@ -157,3 +157,27 @@ test_bridge_layout_128bit_key :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, true, "bridge hash passed")
 }
+
+// A line's layout width must match how it is drawn, or the engine cuts a
+// wrapped line with an ellipsis although it fits.
+@(test)
+test_bridge_wrapped_lines_draw_as_wide_as_their_layout :: proc(t: ^testing.T) {
+	bridge: Bridge
+	if err := load(&bridge); err != nil {
+		testing.expect(t, !bridge.loaded)
+		return
+	}
+	defer unload(&bridge)
+	style := ui.Text_Style{size_px = 13}
+	text := "A wrapped label reflows to the width it is given, grows taller instead of clipping, and stops at three lines with an ellipsis when the text runs long."
+	out: [32]ui.Para_Line
+	for width in i32(80) ..< 700 {
+		count, err := bridge_layout(rawptr(&bridge), text, style, ui.Para_Opts{max_w = width}, out[:])
+		testing.expect(t, err == nil && count <= len(out), "layout")
+		for l in out[:count] {
+			drawn, _, merr := bridge_measure(rawptr(&bridge), text[l.start:l.end], style)
+			testing.expect(t, merr == nil, "measure")
+			testing.expectf(t, abs(drawn - l.width) <= 1, "width %v: %q is laid out %v px wide and drawn %v px wide", width, text[l.start:l.end], l.width, drawn)
+		}
+	}
+}

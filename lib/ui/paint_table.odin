@@ -111,7 +111,7 @@ lt_row_rect :: proc(ctx: ^Context, n: ^Node, row: i32) -> canvas.Rect {
 	top := sat_add(lt_body_top(ctx, n), sat_i32(i64(row) * i64(row_h) - i64(lt_eff_scroll(ctx, n))))
 	w := max(0, n.c_rect.w - lt_lane_w(ctx, n))
 	if n.kind == .Table {
-		w = h_content_w(ctx, n)
+		w = max(w, h_content_w(ctx, n)) // a fill reaches the frame, not only the last column
 	}
 	x := sat_i32(i64(n.c_rect.x) - i64(h_eff_scroll(ctx, n)))
 	return {x, top, w, row_h}

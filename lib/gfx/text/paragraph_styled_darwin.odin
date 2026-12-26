@@ -123,14 +123,8 @@ apply_glyph_advances :: proc(text: string, clusters: []Cluster, advances: []i32,
 			raw[ci] += g.advance
 		}
 	}
+	round_advances(text, clusters, raw, advances)
 	for i in 0 ..< len(clusters) {
-		if cluster_is_hard_break(text, clusters[i]) {
-			advances[i] = 0
-		} else if raw[i] > 0 {
-			advances[i] = advance_sum(raw[i])
-		} else {
-			advances[i] = 0
-		}
 		if slots[i] >= 0 {
 			clusters[i].font = Font_Id(slots[i])
 		}

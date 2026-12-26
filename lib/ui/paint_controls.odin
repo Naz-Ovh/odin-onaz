@@ -228,11 +228,10 @@ paint_label_wrap :: proc(ctx: ^Context, n: ^Node) -> Error {
 		seg := n.c_text[l.start:l.end]
 		// Right-to-left lines end on the left: the ellipsis goes there.
 		ew_x := x + l.width
-		room := max_w(inner_w - l.x)
+		room := inner_w - l.x + LINE_SLACK
 		if rtl := text_is_rtl(seg); rtl {
-			// A right-aligned line has no spare width, and the engine
-			// must not cut one that shapes a pixel wider than its layout.
-			room = inner_w
+			// A right-aligned line has no spare width.
+			room = inner_w + LINE_SLACK
 			if l.ellipsized {
 				ew_x = x
 				x += text_w_or(ctx, "…", style)

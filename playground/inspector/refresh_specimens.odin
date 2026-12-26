@@ -307,7 +307,7 @@ tab_labels := [3]string{"Overview", "Peers", "Files"}
 // without pushing the rig-fold click targets down.
 specimen_refresh_onztabs :: proc(s: ^State) {
 	ui.row(&s.ctx, {gap = 12, pad = 0})
-	ui.label(&s.ctx, "Underline tabs + icons:", {muted = true})
+	ui.label(&s.ctx, "Underline", {muted = true})
 	tab_icons := [3]ui.Icon_Ref{canvas.Icon.Files, canvas.Icon.Play, canvas.Icon.Folder}
 	if ui.tabs(&s.ctx, tab_labels[:], &s.refresh.tab_active, {id = "r-tabs-top", align = .Start, tab_style = .Underline_Top, icons = tab_icons[:]}) {
 		note(s, "Refresh: top tab ", tab_labels[s.refresh.tab_active])

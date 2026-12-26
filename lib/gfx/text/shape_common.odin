@@ -12,6 +12,23 @@ Cap_Slot :: struct {
 // CAP_SLOTS is how many sizes keep their capital height.
 CAP_SLOTS :: 8
 
+// round_advances turns 26.6 cluster widths into whole pixels. The
+// remainder carries on to the next cluster, so that any stretch of a line
+// stays within one pixel of its drawn width. Hard breaks are zero.
+@(private)
+round_advances :: proc(text: string, clusters: []Cluster, raw, advances: []i32) {
+	pen: i32
+	for c, i in clusters {
+		if cluster_is_hard_break(text, c) {
+			advances[i], pen = 0, 0
+			continue
+		}
+		before := (pen + 32) >> 6
+		pen += max(0, raw[i])
+		advances[i] = (pen + 32) >> 6 - before
+	}
+}
+
 // shape_advance_raw sums raw glyph advances.
 @(private, require_results)
 shape_advance_raw :: proc(glyphs: []Shaped_Glyph) -> i32 {

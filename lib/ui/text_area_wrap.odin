@@ -82,7 +82,7 @@ ta_paint_lines_wrap :: proc(ctx: ^Context, n: ^Node, display: string, focused: b
 		if focused && len(display) > 0 && !starts_below {
 			ta_paint_selection_line(ctx, display, interior, style, i32(l.start), i32(l.end), top_y, line_h, lo, hi)
 		}
-		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, max(0, interior.w - l.x)); e != nil && var_err == nil {
+		if e := draw_text(ctx, interior.x + l.x, top_y + ascent, display[l.start:l.end], style, color, interior.w - l.x + LINE_SLACK); e != nil && var_err == nil {
 			var_err = e
 		}
 		if _, _, ime_on := ime_range(ctx, n); ime_on {

@@ -213,6 +213,11 @@ para_count :: proc(ctx: ^Context, text: string, style: Text_Style, opts: Para_Op
 	return para_layout(ctx, text, style, opts, buf[:])
 }
 
+// LINE_SLACK is the spare width for drawing a laid-out line: it can shape a
+// pixel wider than its layout, and the engine must not cut it then.
+@(private)
+LINE_SLACK :: 1
+
 // para_line_height is the uniform line height for a style.
 para_line_height :: proc(ctx: ^Context, style: Text_Style) -> i32 {
 	_, _, line_h := ctx.text.metrics(ctx.text.ctx, style)

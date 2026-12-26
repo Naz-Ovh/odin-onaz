@@ -290,3 +290,26 @@ test_paragraph_unloaded_engine_errors :: proc(t: ^testing.T) {
 	testing.expect(t, err != nil)
 	delete_paragraph_layout(&lay)
 }
+
+@(test)
+test_round_advances_carries_the_remainder :: proc(t: ^testing.T) {
+	text := "aaaaaaaaaa\naaaaaaaaaa"
+	cs: [24]Cluster
+	ad: [24]i32
+	clusters, advances := fake_data(text, cs[:], ad[:], 0)
+	raw: [24]i32
+	for _, i in clusters {
+		raw[i] = 7 * 64 + 28 // 7.44 pixels
+	}
+	round_advances(text, clusters, raw[:], advances)
+	testing.expect_value(t, advances[10], i32(0)) // the hard break
+	for first in 0 ..< 10 {
+		sum: i32
+		for i in first ..< 10 {
+			sum += advances[i]
+			exact := (raw[0] * i32(i - first + 1) + 32) >> 6
+			testing.expectf(t, abs(sum - exact) <= 1, "clusters %v to %v take %v px instead of %v", first, i, sum, exact)
+			testing.expect_value(t, advances[11 + i], advances[i]) // a new line starts over
+		}
+	}
+}

@@ -376,3 +376,24 @@ test_uif_a11y_no_selection_parent_quiet :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_uif_selected_table_row_reaches_the_frame :: proc(t: ^testing.T) {
+	r := rig_make(t)
+	defer rig_free(r)
+	st: LT_App
+	lt_reset_app(&st)
+	st.rows, st.sel = 3, 1
+	for &c in st.cols {
+		c.width = 40
+	}
+	uif_frame_table_styled(t, r, &st)
+	n := &r.ctx.nodes[lt_idx(t, r, "table")]
+	testing.expect(t, h_content_w(&r.ctx, n) < n.c_rect.w - 8, "the columns leave room on the right")
+	row := lt_row_rect(&r.ctx, n, 1)
+	testing.expect_value(t, row.x + row.w, n.c_rect.x + n.c_rect.w - lt_lane_w(&r.ctx, n))
+	bw := scale_px(&r.ctx, BORDER_W)
+	y := row.y + row.h / 2
+	left := px_at(r, n.c_rect.x + bw + 5, y)
+	testing.expect(t, px_at(r, row.x + row.w - bw - 1, y) == left, "the fill ends at the frame, not at the last column")
+}
